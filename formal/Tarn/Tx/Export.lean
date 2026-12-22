@@ -36,13 +36,39 @@ inductive Arms where
   | leaf (body : Ap)
   | deploy (body : Ap)
   | sel (test : Ap) (yes no : Arms)
+  /-- `pre` ends in the first values of the carried words and the count.
+      The index is variable `slot`, the carried words come after it. -/
+  | loop (pre : Ap) (slot : Nat) (body rest : Arms)
+  /-- The words the next turn starts from. -/
+  | next (body : Ap)
 
-/-- The LOG data count that stands for a read of the code's own words. -/
+/-! `Effect` is a pinned type. A LOG data count that no LOG has stands
+for one of these: a read of the code's own words, ecrecover, a calldata
+word at a computed offset, a hash of parts of words. -/
 def argCount := 8
+def recoverCount := 9
+def readCount := 10
+def hashCount := 11
 
 private def codeRead (op : Effect) (xs : List E) : Option Nat :=
   match op,xs with
   | .log, [.num n,.num i] => if n == argCount then some i else none
+  | _, _ => none
+
+private def hashOf : List E → Option (E × List (Nat × Nat))
+  | [] => some (.last,[])
+  | x :: .num start :: .num len :: rest => (hashOf rest).map fun (xs,cuts) => (.more x xs,(start,len)::cuts)
+  | _ => none
+
+-- What a bound word is when no effect makes it.
+private def pureRead (op : Effect) (xs : List E) : Option E :=
+  match op,xs with
+  | .log, .num n :: xs =>
+    if n == readCount then match xs with
+      | [x] => some (.read x)
+      | _ => none
+    else if n == hashCount then (hashOf xs).map fun (words,cuts) => .hashOf words cuts
+    else none
   | _, _ => none
 
 private abbrev Exit := Trie Nat → List Nat → Emit (Nat × Flow)
@@ -56,6 +82,9 @@ private def graph (done : Exit) (ctx : Trie Nat) : Ap → Emit (Nat × Flow)
       let j ← effect s!"CodeArg({at_})" []
       let (r,p) ← graph done (ctx.put (i+1) i j) rest
       return (r,.arg at_ j p)
+    if let some x := pureRead op xs then
+      let j ← scalar ctx x
+      return ← graph done (ctx.put (i+1) i j) rest
     let (count, xs) ← match op,xs with
       | .log, .num n :: rest => pure (n,rest)
       | .log, _ => throw "missing LOG data length"
@@ -81,7 +110,10 @@ private def graph (done : Exit) (ctx : Trie Nat) : Ap → Emit (Nat × Flow)
       | .basefee, [] => pure ("BaseFee", Flow.read .basefee)
       | .blobbasefee, [] => pure ("BlobBaseFee", Flow.read .blobbasefee)
       | .log, ds =>
-        if count ≤ ds.length && ds.length - count ≤ 4 then
+        if count == recoverCount then
+          unless ds.length == 4 do throw "ecrecover takes four words"
+          pure ("Recover", Flow.recover ds)
+        else if count ≤ ds.length && ds.length - count ≤ 4 then
           pure (if count == 1 then "Log" else s!"LogWords({count})",
             fun _ => .log (ds.take count) (ds.drop count))
         else throw "invalid LOG arity"
@@ -102,25 +134,54 @@ private def graph (done : Exit) (ctx : Trie Nat) : Ap → Emit (Nat × Flow)
     done ctx xs
   | _ => throw "unsupported ordered Ap operation"
 
-private def lowerArms (env : Trie Nat) : Arms → Emit (Nat × Flow)
+-- `turn` holds, inside a loop, its carried words and the next index. A
+-- turn's arms end at the back edge, so none of them is a method.
+private def lowerArms (turn : Option (List Nat × Nat)) (env : Trie Nat) : Arms → Emit (Nat × Flow)
   | .leaf body => graph (fun _ xs => do
       let id ← effect "Return" xs
       return (id,.finish xs)) env body
   | .deploy body => graph (fun _ xs => do
       let id ← effect "Deploy" xs
       return (id,.deploy xs)) env body
+  | .next body => graph (fun _ ys => do
+      let some (js,up) := turn | throw "a turn ends outside a loop"
+      unless ys.length == js.length do throw "a turn ends with other words than it starts from"
+      -- Named again, so that the layout can hold old and new at once.
+      let zs ← (up :: ys).mapM fun y => effect "Carry" [y]
+      let id ← effect "Next" zs
+      return (id,.next js ys)) env body
+  | .loop pre slot body rest => graph (fun ctx xs => do
+      let some n := xs.getLast? | throw "a loop has a count"
+      let inits := xs.dropLast
+      let start ← appendLine (.num 0) (← liftM (exportKernelNode (.num 0)))
+      let i ← effect "Carry" [start]
+      let node (x : Kernel.Node) : Emit Nat := do appendLine x (← liftM (exportKernelNode x))
+      -- The next index comes before the words it must not depend on.
+      let one ← node (.num 1)
+      let up ← node (.op .add [i,one])
+      let js ← inits.mapM fun x => effect "Carry" [x]
+      let head ← effect "Head" (i::js)
+      let test ← node (.op .lt [i,n])
+      let ctx := ((i::js).foldl (fun (t : Trie Nat × Nat) j => (t.1.put (t.2+1) t.2 j,t.2+1)) (ctx,slot)).1
+      let (a,y) ← lowerArms (some (js,up)) ctx body
+      modify fun g => {g with last := some head}
+      let (b,k) ← lowerArms turn ctx rest
+      modify fun g => {g with last := some head}
+      let id ← effect "Select" [test,a,b]
+      return (id,.loop ⟨i,start,test,up,n,js,inits⟩ y k)) env pre
   | .sel preludeAp yes no => graph (fun ctx xs => do
       let [x] := xs | throw "expected a selector predicate"
       let prev := (← get).last
-      let (a,y) ← lowerArms ctx yes
+      let (a,y) ← lowerArms turn ctx yes
       modify fun g => {g with last := prev}
-      let (b,n) ← lowerArms ctx no
+      let (b,n) ← lowerArms turn ctx no
       modify fun g => {g with last := prev}
       let id ← effect "Select" [x,a,b]
+      if turn.isSome then return (id,.choose x y n)
       return (id,.choose x (.method y) (if no matches .sel .. then n else .method n))) env preludeAp
 
 def lowerMany (body : Arms) : Except String (Entry × Tarn.Graph) := do
-  let ((out,p),g) ← (lowerArms .nil body).run {}
+  let ((out,p),g) ← (lowerArms none .nil body).run {}
   return (⟨g.nodes.toList,p⟩,⟨P, [], g.lines.toList, [out], []⟩)
 
 scoped instance : Exports Arms where

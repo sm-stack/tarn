@@ -101,6 +101,47 @@ theorem upper_ok {src w} (h : upper src w = true) : Valid src w := by
 def bindWord (e : Kernel.Env) (j a : Nat) : Kernel.Env :=
   {e with word := put e.word j a}
 
+/-- `e'` is `e` with words of `ids` bound again. -/
+def Same (ids : List Nat) (e e' : Kernel.Env) : Prop :=
+  ∃ f, e' = {e with word := f} ∧ ∀ j, j ∉ ids → f j = e.word j
+
+/-- The environments that binding `ids` again leads to. -/
+def Reach (ids : List Nat) (z : Kernel.Env → Prop) (e' : Kernel.Env) : Prop :=
+  ∃ e, z e ∧ Same ids e e'
+
+theorem Same.refl (ids e) : Same ids e e := ⟨e.word,rfl,fun _ _ => rfl⟩
+
+theorem Same.symm {ids e e'} (h : Same ids e e') : Same ids e' e := by
+  obtain ⟨f,rfl,hf⟩ := h
+  exact ⟨e.word,rfl,fun j hj => (hf j hj).symm⟩
+
+theorem Same.trans {xs ys zs e e' e''} (a : Same xs e e') (b : Same ys e' e'')
+    (hx : ∀ j ∈ xs, j ∈ zs) (hy : ∀ j ∈ ys, j ∈ zs) : Same zs e e'' := by
+  obtain ⟨f,rfl,hf⟩ := a
+  obtain ⟨f',rfl,hf'⟩ := b
+  exact ⟨f',rfl,fun j hj => (hf' j fun h => hj (hy j h)).trans (hf j fun h => hj (hx j h))⟩
+
+theorem same_bind (e j a) : Same [j] e (bindWord e j a) :=
+  ⟨_,rfl,fun i hi => by simp only [List.mem_singleton] at hi; simp [put,hi]⟩
+
+theorem reach_bind {z : Kernel.Env → Prop} {e} (h : z e) (j a) : Reach [j] z (bindWord e j a) :=
+  ⟨e,h,same_bind e j a⟩
+
+theorem reach_self {z : Kernel.Env → Prop} {e} (ids) (h : z e) : Reach ids z e := ⟨e,h,.refl _ _⟩
+
+/-- Binding twice, as one binding of any list that covers both. -/
+theorem reach_reach {xs ys zs} {z : Kernel.Env → Prop} (hx : ∀ j ∈ xs, j ∈ zs) (hy : ∀ j ∈ ys, j ∈ zs)
+    (e) (h : Reach ys (Reach xs z) e) : Reach zs z e := by
+  obtain ⟨b,⟨a,ha,s⟩,t⟩ := h
+  exact ⟨a,ha,s.trans t hx hy⟩
+
+theorem reach_more {xs ys} {z : Kernel.Env → Prop} (h : ∀ j ∈ xs, j ∈ ys) (e) (r : Reach xs z e) : Reach ys z e := by
+  obtain ⟨a,ha,f,rfl,hf⟩ := r
+  exact ⟨a,ha,f,rfl,fun j hj => hf j fun m => hj (h j m)⟩
+
+theorem reach_step {j xs} {z : Kernel.Env → Prop} (e) (h : Reach xs (Reach [j] z) e) : Reach (j::xs) z e :=
+  reach_reach (by simp) (fun _ h => List.mem_cons_of_mem _ h) e h
+
 private def freeOf (j : Nat) : Kernel.Node → Bool
   | .wvar k | .var k | .pick _ _ k => k != j
   | _ => true

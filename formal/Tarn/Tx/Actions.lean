@@ -26,6 +26,19 @@ def U256.field (shift mask : Nat) (w : U256) : U256 :=
 def argument (off : Nat) : Tx U256 := fun cd s =>
   .pure ⟨cd.toCall off, cd.toCall.word_lt off⟩ s
 
+/-- What the ABI decoder asks of one array element. -/
+class Element (α : Type) where
+  read : Nat → Tx α
+
+instance : Element U256 := ⟨argument⟩
+instance : Element Address := ⟨fun off => Core.callWord off >>= fun x =>
+  Core.req (decide (x ≤ 2^160-1)) [] >>= fun _ => pure (Address.ofWord x)⟩
+
+/-- Element `i` of a calldata array. An index past the end reverts with
+    empty data, where Solidity gives Panic(0x32). -/
+def _root_.Tarn.CallArray.item {α : Type} [Element α] (xs : CallArray α) (i : Nat) : Tx α :=
+  Core.req (decide (i < xs.len)) [] >>= fun _ => Element.read (wadd xs.off (wmul 32 i))
+
 def readSlot (key : Nat) : Tx U256 := fun _ s =>
   .pure ⟨s.slot key % W, Nat.mod_lt _ (by decide)⟩ s
 

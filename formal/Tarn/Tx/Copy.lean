@@ -25,7 +25,7 @@ def arg (w : Witness) (code : List Nat) (s : CState) (len i j : Nat) : Option CS
   | _ => none
 
 theorem arg_ok {z g w code cd} {ex : Extra} {s len i j t k} (v : Valid g w) (size : ex.image.length = len)
-    (h : arg w code s len i j = some t) (next : Resume w.low code cd ex t z k) :
+    (h : arg w code s len i j = some t) (next : Resume w.low code cd ex t (Reach [j] z) k) :
     Resume w.low code cd ex s z fun e own => k (bindWord e j (wordAt ex.args i)) own := by
   intro e own m hz he hm
   simp only [arg,opcode_eq] at h
@@ -56,7 +56,7 @@ theorem arg_ok {z g w code cd} {ex : Extra} {s len i j t k} (v : Valid g w) (siz
     (by simp only [step,d1,execute,baseStep,baseRet,execI]; rfl) ?_
   refine onward (m' := ⟨⟨s.pc+3,wordAt ex.args i::r,copyCode (ex.full code) (code.length + ex.image.length + 32*i) 0 32 m.mem⟩,own,ex.ret⟩)
     (by simp only [step,d2,execute,baseStep,baseRet,execI,arg_word]; rfl) ?_
-  refine next _ _ _ hz bound ⟨rfl,⟨⟨?_,lt⟩,rebind fr _ h3⟩,memOk_nil' _⟩
+  refine next _ _ _ (reach_bind hz j _) bound ⟨rfl,⟨⟨?_,lt⟩,rebind fr _ h3⟩,memOk_nil' _⟩
   rw [Kernel.den_wvar _ _ _ _ _ (ctx_node v.low node)]
   simp [bindWord,put]
 

@@ -1,0 +1,6 @@
+kind = "tx"
+name = "erc721"
+entry = "dispatch"
+constructor = "create"
+optimizer_runs = 2000
+immutables = 1

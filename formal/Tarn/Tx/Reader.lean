@@ -2,6 +2,7 @@
 import Tarn.Surface.Read
 import Tarn.Tx.Link
 import Tarn.Tx.Immutable
+import Tarn.Tx.Turns
 import Tarn.Tx.Export
 
 namespace Tarn.Read
@@ -39,7 +40,38 @@ private def primitive (a : Expr) : MetaM Expr := do
     if b.isAppOf ``mappingSlot || b.isAppOf ``logWord then return b
   return a
 
+-- The words of a loop's state, and a state of the words given.
+private partial def stateWords (type a : Expr) : MetaM (Array Expr) := do
+  let type ← whnfR type
+  if type.isAppOf ``PUnit then return #[]
+  if ← isDefEq type (mkConst ``U256) then return #[scalarArg (mkApp2 (mkConst ``Word256.val) (type.getArg! 0) a)]
+  unless type.isAppOfArity ``Prod 2 do throwError "a loop carries U256 values, not {type}"
+  let part (i : Nat) := if a.isAppOfArity ``Prod.mk 4 then a.getArg! (2+i) else .proj ``Prod i a
+  return (← stateWords (type.getArg! 0) (part 0)) ++ (← stateWords (type.getArg! 1) (part 1))
+
+private partial def stateOf (type : Expr) (xs : List Expr) : MetaM Expr := do
+  let type ← whnfR type
+  if type.isAppOf ``PUnit then return mkConst ``PUnit.unit type.getAppFn.constLevels!
+  if type.isAppOfArity ``Prod 2 then
+    return mkAppN (mkConst ``Prod.mk type.getAppFn.constLevels!)
+      #[type.getArg! 0,type.getArg! 1,← stateOf (type.getArg! 0) (xs.take 1),← stateOf (type.getArg! 1) (xs.drop 1)]
+  return mkApp (mkConst ``taggedWord) xs.head!
+
+-- A name for what the exporter knows and the pinned `Effect` does not.
+private def marked (n : Nat) (args : Array Expr) (k : Expr) : Option ActionHead :=
+  some (.bind ``Effect.log (#[mkRawNatLit n] ++ args) k)
+
+private partial def hashArgs (e : Expr) : MetaM (Array Expr) := do
+  let e ← whnfR e
+  if e.isAppOf ``List.nil then return #[]
+  unless e.isAppOf ``List.cons do throwError "expected a literal list of the parts of a hash"
+  let part ← whnfR e.appFn!.appArg!
+  let cut ← whnfR part.appArg!
+  unless part.isAppOf ``Prod.mk && cut.isAppOf ``Prod.mk do throwError "expected (word, first byte, length)"
+  return #[scalarArg part.appFn!.appArg!,cut.appFn!.appArg!,cut.appArg!] ++ (← hashArgs e.appArg!)
+
 private def txHead (e : Expr) : MetaM (Option ActionHead) := do
+  if e.isAppOf ``Link.loop || e.isAppOf ``Link.leave then return some (.result e)
   -- The image is no operand. The checker takes its length from the layout.
   if e.isAppOfArity ``deploy 2 then
     let ws ← txWords e.appArg!
@@ -67,11 +99,18 @@ private def txHead (e : Expr) : MetaM (Option ActionHead) := do
   if a.isAppOf ``Core.req && a.appArg!.consumeMData.isAppOf ``List.nil then
     let b := a.appFn!.appArg!.consumeMData
     if b.isAppOf ``decide then return some (.guard (scalarArg (b.getArg! 0)) k)
-  if a.isAppOf ``Core.callWord then return step ``E.arg #[a.appArg!]
+  if a.isAppOf ``Core.callWord || a.isAppOf ``argument then
+    let k := if a.isAppOf ``argument then taggedCont k else k
+    if a.appArg!.hasExprMVar then return marked DAG.readCount #[scalarArg a.appArg!] k
+    return some (.bind ``E.arg #[a.appArg!] k)
+  if a.isAppOf ``Core.hashPacked then
+    let ps ← hashArgs a.appArg!
+    unless ps.size ≤ 21 do throwError "a hash takes at most seven parts"
+    return marked DAG.hashCount ps k
+  if a.isAppOfArity ``Tx.recover 4 then return marked DAG.recoverCount (a.getAppArgs.map scalarArg) k
   if a.isAppOf ``Core.callSize then return step ``E.size
   if a.isAppOf ``Core.callValue then return step ``E.value
   if a.isAppOf ``Tx.selector then return step ``Tarn.Op.shr #[a.appArg!]
-  if a.isAppOf ``argument then return step ``E.arg #[a.appArg!] true
   -- Effect is a pinned type. A data count no LOG has names this read.
   if a.isAppOf ``codeArg then
     return step ``Effect.log #[mkRawNatLit DAG.argCount, a.appArg!] true
@@ -135,6 +174,24 @@ private partial def readArms (call : Expr) : ReadM Expr := do
     let yes ← readArms (t.getArg! 3)
     set parent
     return mkApp3 (mkConst ``DAG.Arms.sel) pre yes (← readArms t.appArg!)
+  if t.isAppOf ``Link.leave then
+    let xs ← items (← head #[] (← mkListLit (mkConst ``Nat) (← stateWords (t.getArg! 0) t.appArg!).toList))
+    return mkApp (mkConst ``DAG.Arms.next) (← block xs.toArray)
+  if t.isAppOf ``Link.loop then
+    let #[type,n,init,turn,rest] := t.getAppArgs | throwError "expected a loop"
+    let inits ← stateWords type init
+    let xs ← items (← head #[] (← mkListLit (mkConst ``Nat) (inits.push (scalarArg n)).toList))
+    let pre ← block xs.toArray
+    let slot := (← get).depth
+    modify fun s => {s with depth := slot + 1 + inits.size}
+    let vars ← (List.range (1 + inits.size)).mapM fun j =>
+      newAtom (mkApp (mkConst ``E.var) (mkRawNatLit (slot+j))) false
+    let a ← stateOf type vars.tail
+    let parent ← get
+    let body ← withLocalDeclD `next (← mkArrow type (← mkArrow (mkConst ``Own) (mkConst ``Run))) fun next =>
+      readArms (turn.beta #[vars.head!,a,next])
+    set parent
+    return mkApp4 (mkConst ``DAG.Arms.loop) pre (mkRawNatLit slot) body (← readArms (rest.beta #[a]))
   let last := if t.isAppOf ``deploy then ``DAG.Arms.deploy else ``DAG.Arms.leaf
   let xs ← items (← head #[] (if t.isAppOf ``deploy then t.appArg! else t))
   return mkApp (mkConst last) (← block xs.toArray)
@@ -154,6 +211,7 @@ deriving instance ToExpr for Tarn.Kernel.Part
 deriving instance ToExpr for Tarn.Kernel.Out
 deriving instance ToExpr for Tarn.Kernel.Node
 deriving instance ToExpr for DAG.Read
+deriving instance ToExpr for DAG.Head
 deriving instance ToExpr for DAG.Flow
 deriving instance ToExpr for DAG.Entry
 
@@ -168,7 +226,24 @@ elab "ordered_entry% " f:ident : term => do
 private partial def linkAction (cd hash eq s src : Expr) : MetaM Expr := do
   let e := src.headBeta.consumeMData
   if let .letE _ _ v body _ := e then return ← linkAction cd hash eq s (body.instantiate1 v)
-  if e.isAppOf ``deploy then return ← mkEqRefl (mkApp2 e cd s)
+  if e.isAppOf ``deploy || e.isAppOf ``Link.leave then return ← mkEqRefl (mkApp2 e cd s)
+  if e.isAppOf ``Link.loop then
+    let #[type,n,init,turn,rest] := e.getAppArgs | throwError "expected a loop"
+    let inst ← synthInstance (← mkAppM ``Carried #[type])
+    let list := toTypeExpr (List Nat)
+    let make (ys : Expr) := mkApp3 (mkConst ``Carried.make) type inst ys
+    let own := mkConst ``Own
+    let run ← mkArrow list (← mkArrow own (mkConst ``Run))
+    let (B,hb) ← withLocalDeclD `i (mkConst ``Nat) fun i => withLocalDeclD `ys list fun ys =>
+      withLocalDeclD `k run fun k => withLocalDeclD `s own fun s => do
+        let next ← withLocalDeclD `b type fun b =>
+          mkLambdaFVars #[b] (mkApp k (mkApp3 (mkConst ``Carried.words) type inst b))
+        let h ← linkAction cd hash eq s (turn.beta #[i,make ys,next])
+        return (← mkLambdaFVars #[i,ys,k,s] (← inferType h).appArg!,← mkLambdaFVars #[i,ys,k,s] h)
+    let (R,hr) ← withLocalDeclD `ys list fun ys => withLocalDeclD `s own fun s => do
+      let h ← linkAction cd hash eq s (rest.beta #[make ys])
+      return (← mkLambdaFVars #[ys,s] (← inferType h).appArg!,← mkLambdaFVars #[ys,s] h)
+    return mkAppN (mkConst ``Link.turned) #[type,inst,cd,s,n,init,turn,rest,B,R,hb,hr]
   if let some b ← actionBody? ``Tx e then return ← linkAction cd hash eq s b
   let continueWith (rule : Expr) : MetaM Expr := do
     let t ← inferType rule
@@ -198,7 +273,7 @@ private partial def linkAction (cd hash eq s src : Expr) : MetaM Expr := do
     let y := p.appArg!
     if p.isAppOf ``Eq && (← isDefEq y (mkRawNatLit 0)) then
       return ← continueWith (mkApp4 (mkConst ``Link.zero) cd s x k)
-    let r := if p.isAppOf ``LE.le then ``Link.le else ``Link.eq
+    let r := if p.isAppOf ``LE.le then ``Link.le else if p.isAppOf ``LT.lt then ``Link.lt else ``Link.eq
     return ← continueWith (mkApp5 (mkConst r) cd s x y k)
   if a.isAppOf ``HAdd.hAdd || a.isAppOf ``HSub.hSub then
     let r := if a.isAppOf ``HAdd.hAdd then ``Link.add else ``Link.sub
@@ -209,6 +284,11 @@ private partial def linkAction (cd hash eq s src : Expr) : MetaM Expr := do
     let rule := if a.isAppOf ``mappingSlot then ``Link.mapping else ``Link.logged
     let args := if rule == ``Link.mapping then #[cd,hash,eq] else #[cd]
     return ← continueWith (mkAppN (mkConst rule) (args ++ #[s,a.appFn!.appArg!,a.appArg!,k]))
+  if a.isAppOfArity ``Tx.recover 4 then
+    let (R,hk) ← withLocalDeclD `d (toTypeExpr (List Nat)) fun d => withLocalDeclD `a (mkConst ``Nat) fun x => do
+      let h ← linkAction cd hash eq s (k.beta #[x])
+      return (← mkLambdaFVars #[d,x] (← inferType h).appArg!,← mkLambdaFVars #[d,x] h)
+    return mkAppN (mkConst ``Link.recovered) (#[cd,s] ++ a.getAppArgs ++ #[k,R,hk])
   if a.isAppOf ``mappingKey then
     return ← continueWith (mkApp6 (mkConst ``Link.key) cd hash eq s a.appArg! k)
   if a.isAppOf ``sstore || a.isAppOf ``tstore then
@@ -230,6 +310,7 @@ private theorem not_flag (n : Nat) :
   by_cases h : n = 1 <;> simp [weq, h]
 
 private theorem addr_word (n : Nat) : (Address.ofWord n).val = wand n (2^160-1) := rfl
+private theorem small_word (x : Nat) : (Fp.ofWord x : Fp 256).val = wmod x 256 := rfl
 private theorem field_word (s m : Nat) (w : U256) : (U256.field s m w).val = wand (wshr s w.val) m := rfl
 private theorem of_word (s m w : Nat) : fieldOf s m w = wand (wshr s w) m := rfl
 private theorem with_word (s k w v : Nat) : withField s k w v = wor (wand w k) (wshl s v) := rfl
@@ -240,16 +321,18 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) : CommandElabM Unit
   let .defnInfo info ← getConstInfo name | throwError "expected a definition"
   let (value,proof) ← liftTermElabM do
     let mut rules : SimpTheorems := {}
-    for n in rulesABI ++ #[``not_flag,``flag_word,``flag_nat,``addr_word,``field_word,``of_word,``with_word,
+    for n in rulesABI ++ #[``not_flag,``flag_word,``flag_nat,``addr_word,``small_word,``field_word,``of_word,``with_word,
         ``View.lift_pure,``View.lift_bind,``View.lift_word,``View.lift_size,``View.lift_value,
         ``View.slot_eq,``View.arg_eq,``View.caller_eq,``View.address_eq,``View.map_eq,
         ``View.bind_eq,``View.pure_eq,``View.lift_eq,
         ``View.origin_eq,``View.gasprice_eq,``View.blockhash_eq,``View.coinbase_eq,
         ``View.timestamp_eq,``View.number_eq,``View.prevrandao_eq,``View.gaslimit_eq,
         ``View.chainid_eq,``View.selfbalance_eq,``View.basefee_eq,``View.blobbasefee_eq,``View.immutable_eq,
+        ``Link.range,``Link.settled,``Link.stopped,``Link.split,
         ``Tx.bind_assoc,``Tx.pure_bind,``eq_self,``ite_true,``ite_false,``Bool.false_eq_true] do
       rules ← rules.addConst n
-    for n in (accessors.getState (← getEnv)) ++ decls do rules ← rules.addDeclToUnfold n
+    for n in (accessors.getState (← getEnv)) ++ decls ++
+        #[``CallArray.item,``Element.read,``instElementU256,``instElementAddress] do rules ← rules.addDeclToUnfold n
     let ctx ← Simp.mkContext (simpTheorems := #[rules])
     let (r,_) ← Meta.simp info.value ctx
     return (r.expr, ← r.getProof)
@@ -309,13 +392,13 @@ private def linkEntry (name source : Name) : MetaM Unit := do
     info.type.getForallBody.isAppOf ``Tx && (← liftTermElabM <| forallTelescope info.type fun xs _ =>
       xs.allM fun x => do isDefEq (← inferType x) (toTypeExpr (List Nat)))
   unless create || info.type.isAppOf ``Tx do throwUnsupportedSyntax
-  liftTermElabM <| checkControl name
   let used := info.value.getUsedConstants
   let wrappers := accessors.getState (← getEnv)
-  let source ← if used.any wrappers.contains || used.contains ``View.toTx || used.contains ``liftM then do
+  let source ← if used.any wrappers.contains || [``View.toTx,``liftM,``ForIn.forIn].any used.contains then do
     specializeTx name #[] #[]
     pure (name ++ `specialized)
   else pure name
+  liftTermElabM <| checkControl source
   let id := mkIdent (`_root_ ++ name)
   let normalized := mkIdent (`_root_ ++ source)
   let body := mkIdent (`_root_ ++ name ++ `read)

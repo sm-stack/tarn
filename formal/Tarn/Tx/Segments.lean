@@ -10,7 +10,8 @@ def Flow.methods : Flow → List Flow
   | .method p => p :: p.methods
   | .choose _ a b => a.methods ++ b.methods
   | .branch _ a b p => a.methods ++ b.methods ++ p.methods
-  | .require _ _ p | .read _ _ p | .write _ _ _ p | .log _ _ p | .arg _ _ p => p.methods
+  | .require _ _ p | .read _ _ p | .write _ _ _ p | .log _ _ p | .arg _ _ p | .recover _ _ p => p.methods
+  | .loop _ a p => a.methods ++ p.methods
   | _ => []
 
 def armAt (a : Entry) (states : List Tarn.Kernel.CState) (i : Nat) : Arm :=
@@ -26,7 +27,7 @@ theorem addArm {g w l code a} {as : List Arm}
   intro v cd ex size b hb
   rcases List.mem_cons.mp hb with rfl | mem
   · intro z k
-    exact checkWith_ok v cd ex size (by rintro _ ⟨⟩; exact hs v cd ex size)
+    exact checkWith_ok v cd ex size (by rintro _ ⟨⟩ a ha d; exact hs v cd {ex with ret := d} size a ha)
       _ _ none z k h (by simp)
   · exact hs v cd ex size b mem
 
@@ -38,9 +39,9 @@ theorem segmentedWith {a : Entry} {w l code arms}
     (image args : List Nat) (size : image.length = l.image) (cd pre) :
     Runs cd pre (code ++ (image ++ args)) (a.runWith image args cd pre) :=
   checkWith_ok (upper_ok u) cd ⟨[],image,args⟩ size
-    (by rintro _ ⟨⟩; exact hs (upper_ok u) cd _ size)
-    _ _ none 0 (fun _ _ => .halts) h (by simp) Tarn.Kernel.noEnv pre
-    ⟨0,[],fun _ => 0⟩ rfl (fun _ => Nat.zero_lt_succ _) ⟨rfl,trivial,Tarn.Kernel.memOk_nil' _⟩
+    (by rintro _ ⟨⟩ a ha d; exact hs (upper_ok u) cd ⟨d,image,args⟩ size a ha)
+    _ _ none (fun _ => True) (fun _ _ => .halts) h (by simp) Tarn.Kernel.noEnv pre
+    ⟨0,[],fun _ => 0⟩ trivial (fun _ => Nat.zero_lt_succ _) ⟨rfl,trivial,Tarn.Kernel.memOk_nil' _⟩
 
 theorem segmented {a : Entry} {src w l code arms} (eq : src = a.run)
     (u : upper a.nodes w = true) (hs : Checked a.nodes w code l.image arms)

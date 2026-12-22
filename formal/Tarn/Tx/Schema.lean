@@ -33,7 +33,8 @@ private structure Field where
   sol : String
   leaf : String
   size : Nat
-  depth : Nat := 0
+  /-- The key types of a mapping, the outermost first. -/
+  keys : List String := []
 
 -- How a getter and a setter see one field: a word of its own, or bits
 -- `shift` up to `shift + 8*size` of a word it shares.
@@ -74,19 +75,21 @@ private partial def field (t : Term) : CommandElabM Field := do
   match t with
   | `(($inner:term)) => field inner
   | `($m:ident $key:ident $value:term) =>
-    unless m.getId == `Mapping && key.getId == `Address do
-      throwErrorAt t "expected Mapping Address value"
+    let k ← match m.getId, key.getId with
+      | `Mapping, `Address => pure "address"
+      | `Mapping, `U256 => pure "uint256"
+      | _, _ => throwErrorAt t "expected Mapping Address value or Mapping U256 value"
     let v ← field value
-    return ⟨"mapping(address=>" ++ v.sol ++ ")", v.leaf, 32, v.depth + 1⟩
+    return ⟨"mapping(" ++ k ++ "=>" ++ v.sol ++ ")", v.leaf, 32, k :: v.keys⟩
   | `($id:ident) =>
     match id.getId with
-    | `Bool => return ⟨"bool", "bool", 1, 0⟩
-    | `Address => return ⟨"address", "address", 20, 0⟩
+    | `Bool => return ⟨"bool", "bool", 1, []⟩
+    | `Address => return ⟨"address", "address", 20, []⟩
     | _ =>
       let name := id.getId.toString
       if name.startsWith "U" then
         if let some w := (name.drop 1).toString.toNat? then
-          if 0 < w && w ≤ 256 && w % 8 == 0 then return ⟨s!"uint{w}", s!"uint{w}", w / 8, 0⟩
+          if 0 < w && w ≤ 256 && w % 8 == 0 then return ⟨s!"uint{w}", s!"uint{w}", w / 8, []⟩
       throwErrorAt t "expected Bool, Address or a byte-aligned U8 through U256"
   | _ => throwErrorAt t "unsupported storage type"
 
@@ -109,10 +112,10 @@ elab "storage! " ns:ident " {" fields:(ident " : " term),* "}" : command => do
     let place : Place := ⟨8*offset,(places.filter (·.2.1 == slot)).size > 1⟩
     let name := mkIdent (ns.getId ++ id)
     let n := quote slot
-    if ty.depth == 0 then
+    let args := ty.keys.toArray.mapIdx fun i _ => mkIdent (.mkSimple s!"key{i}")
+    if args.isEmpty then
       elabCommand (← `(abbrev $name : Nat := $n))
     else
-      let args := (Array.range ty.depth).map fun i => mkIdent (.mkSimple s!"key{i}")
       elabCommand (← `(def $name $[($args : Nat)]* : Tx Nat := mappingSlot [$args,*] $n))
     -- Retain the raw slot/path for specifications about storage layout.
     if place.shared then
@@ -122,8 +125,8 @@ elab "storage! " ns:ident " {" fields:(ident " : " term),* "}" : command => do
     do
       let getId := mkIdent (name.getId ++ `get)
       let setId := mkIdent (name.getId ++ `set)
-      let args := (Array.range ty.depth).map fun i => mkIdent (.mkSimple s!"key{i}")
       let keys ← args.mapM (fieldWord "address")
+      let kinds ← ty.keys.toArray.mapM scalarType
       let t ← if ["bool","address"].contains ty.leaf then scalarType ty.leaf else `(U256)
       let x := mkIdent `newValue
       let load (key : Term) : CommandElabM Term := do
@@ -135,14 +138,14 @@ elab "storage! " ns:ident " {" fields:(ident " : " term),* "}" : command => do
         `(View.mappingSlot [$keys,*] $n >>= fun $key => $(← load key))
       let write ← if args.isEmpty then putField ty place n x else
         `(mappingSlot [$keys,*] $n >>= fun $key => $(← putField ty place key x))
-      elabCommand (← `(def $getId $[($args : Address)]* : View $t := $read))
-      elabCommand (← `(def $setId $[($args : Address)]* ($x : $t) : Tx Unit := $write))
+      elabCommand (← `(def $getId $[($args : $kinds)]* : View $t := $read))
+      elabCommand (← `(def $setId $[($args : $kinds)]* ($x : $t) : Tx Unit := $write))
       expose getId
       expose setId
     slots := slots.push <| Json.mkObj [
       ("name", toJson id.toString), ("type", toJson ty.sol), ("slot", toJson slot),
       ("offset", toJson offset), ("bytes", toJson ty.size),
-      ("mappingBase", if ty.depth > 0 then toJson slot else Json.null)]
+      ("mappingBase", if !ty.keys.isEmpty then toJson slot else Json.null)]
   let lock := mkIdent (ns.getId ++ `layout)
   let json := Json.mkObj [("version", toJson 1), ("fields", Json.arr slots)]
   elabCommand (← `(def $lock : String := $(quote (json.pretty ++ "\n"))))

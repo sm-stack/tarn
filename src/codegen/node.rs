@@ -1,6 +1,6 @@
 use super::ops::pack_low;
 use super::{
-    push2, push_bytes, rom_width, Builder, MemoryMap, Op, RelocKind, TailSite, ARRAY_SELECT,
+    push2, push_bytes, rom_width, Builder, MemoryMap, Op, RelocKind, TailSite, ARRAY_SELECT, RECOVER,
     CALL_COPY, CLAMP_BYTES, COPY_WORDS, IMM,
 };
 use crate::lower::{LOp, MemDomain};
@@ -215,8 +215,19 @@ impl<'a> Builder<'a> {
                             self.emit(ops, &[word], false, false, None, 0x52, 3, Some(U256::from(base + i * 32)));
                         }
                     }
-                    Finish | Check | Panic => {
-                        self.emit(ops, &args, false, false, (op == Finish).then_some(id as u32), 0, 0, None);
+                    // The emitter settles the stack there (`structured/turns.rs`).
+                    Head | Next(_) => {}
+                    Recover => {
+                        for (i, &word) in args.iter().enumerate() {
+                            self.emit(ops, &[word], false, false, None, 0x52, 3, Some(U256::from(i * 32)));
+                        }
+                        self.emit(ops, &[], false, false, r, 0, 3151, None);
+                        let op = ops.last_mut().unwrap();
+                        op.tail = RECOVER.to_vec();
+                        op.relocate(RelocKind::Recover, 0, RECOVER.len());
+                    }
+                    Finish | Carry | Check | Panic => {
+                        self.emit(ops, &args, false, false, matches!(op, Finish | Carry).then_some(id as u32), 0, 0, None);
                         ops.last_mut().unwrap().tail.clear();
                     }
                 }

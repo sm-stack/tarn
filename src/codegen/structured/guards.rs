@@ -14,6 +14,7 @@ impl<'a> Emitter<'a> {
             if self.region[id] != region {
                 continue;
             }
+            self.kept(id).into_iter().for_each(|v| into[v as usize] += 1);
             for op in &self.ops[id] {
                 for v in op.values() {
                     into[v as usize] += 1;

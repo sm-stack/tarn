@@ -17,11 +17,12 @@ def fork (g : Nodes) (w : Witness) (code : List Nat) (s : CState) (i : Nat) :
     else none
   | _ => none
 
-theorem fork_ok {g w code cd ex s i a b yes no z} (v : Valid g w)
+/-- Each side is asked for only where the value leads to it. -/
+theorem fork_to {g w code cd} {ex : Extra} {s i a b k} {z : Kernel.Env → Prop} (v : Valid g w)
     (h : fork g w code s i = some (a,b))
-    (ha : Resume w.low code cd ex a z yes) (hb : Resume w.low code cd ex b z no) :
-    Resume w.low code cd ex s z fun e own =>
-      if value g cd e i = 0 then no e own else yes e own := by
+    (ha : Resume w.low code cd ex a (fun e => z e ∧ value g cd e i ≠ 0) k)
+    (hb : Resume w.low code cd ex b (fun e => z e ∧ value g cd e i = 0) k) :
+    Resume w.low code cd ex s z k := by
   intro e own m hz he hm
   simp only [fork,opcode_eq] at h
   split at h <;> try contradiction
@@ -39,14 +40,20 @@ theorem fork_ok {g w code cd ex s i a b yes no z} (v : Valid g w)
   change x = d at hx
   obtain ⟨r,rfl,hs⟩ := pop v args he tail
   subst x
-  dsimp only
-  split
-  · rename_i zero
-    refine onward ?_ (hb e own ⟨s.pc+1,r,m.mem⟩ hz he ⟨rfl,hs,memOk_nil' _⟩)
+  by_cases zero : value g cd e i = 0
+  · refine onward ?_ (hb e own ⟨s.pc+1,r,m.mem⟩ ⟨hz,zero⟩ he ⟨rfl,hs,memOk_nil' _⟩)
     simp [step,hm.1,dec,execute,baseStep,execI,eq,zero,liftStep,baseRet]
-  · rename_i nz
-    refine onward ?_ (ha e own ⟨d,r,m.mem⟩ hz he ⟨rfl,hs,memOk_nil' _⟩)
-    simp [step,hm.1,dec,execute,baseStep,execI,eq,nz,dest,liftStep,baseRet]
+  · refine onward ?_ (ha e own ⟨d,r,m.mem⟩ ⟨hz,zero⟩ he ⟨rfl,hs,memOk_nil' _⟩)
+    simp [step,hm.1,dec,execute,baseStep,execI,eq,zero,dest,liftStep,baseRet]
+
+theorem fork_ok {g w code cd ex s i a b yes no z} (v : Valid g w)
+    (h : fork g w code s i = some (a,b))
+    (ha : Resume w.low code cd ex a z yes) (hb : Resume w.low code cd ex b z no) :
+    Resume w.low code cd ex s z fun e own =>
+      if value g cd e i = 0 then no e own else yes e own := by
+  refine fork_to v h (fun e own m hz he hm => ?_) (fun e own m hz he hm => ?_)
+  · rw [ite_eq_right hz.2]; exact ha e own m hz.1 he hm
+  · rw [ite_eq_left hz.2]; exact hb e own m hz.1 he hm
 
 def pass (code : List Nat) (s t : CState) :=
   decide (cut s.pc s.tags = t) ||

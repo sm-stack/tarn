@@ -779,6 +779,7 @@ pub(super) fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: 
         minus, delayed: HashMap::new(),
         ordered: b.ordered,
         direct_returns,
+        heads: HashMap::new(),
         compact: variant.compact && frame.is_none() && opt.array_base == 0,
         failure: None,
         position,

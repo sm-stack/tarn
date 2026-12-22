@@ -76,12 +76,19 @@ def load (g : Nodes) (w : Witness) (code : List Nat) (s : CState) (q : Read) (j 
 
 abbrev Tail := Kernel.Env → Own → Run
 
-def Resume (g : Nodes) (code : List Nat) (cd : TxCall) (ex : Extra) (s : CState) (z : Nat) (k : Tail) :=
-  ∀ (e : Kernel.Env) own m, e.kept 0 = z → Bounded e → At g cd e s m → From cd (ex.full code) ⟨m,own,ex.ret⟩ (k e own)
+/-- From state `s` the code does what `k` says, in every environment that
+    `z` admits. -/
+def Resume (g : Nodes) (code : List Nat) (cd : TxCall) (ex : Extra) (s : CState)
+    (z : Kernel.Env → Prop) (k : Tail) :=
+  ∀ (e : Kernel.Env) own m, z e → Bounded e → At g cd e s m → From cd (ex.full code) ⟨m,own,ex.ret⟩ (k e own)
+
+theorem Resume.mono {g code cd ex s k} {z z' : Kernel.Env → Prop} (h : ∀ e, z' e → z e)
+    (r : Resume g code cd ex s z k) : Resume g code cd ex s z' k :=
+  fun e own m hz => r e own m (h e hz)
 
 theorem load_ok {z g w code cd ex s q j t k} (v : Valid g w)
     (h : load g w code s q j = some t)
-    (next : Resume w.low code cd ex t z k) :
+    (next : Resume w.low code cd ex t (Reach [j] z) k) :
     Resume w.low code cd ex s z fun e own =>
       k (bindWord e j (q.get cd own ex (value g cd e))) own := by
   intro e own m hz he hm
@@ -102,7 +109,7 @@ theorem load_ok {z g w code cd ex s q j t k} (v : Valid g w)
     simp only [bindWord,put]
     split <;> first | exact ha | exact he k
   refine onward (m' := ⟨⟨s.pc+1,a::rest,m.mem⟩,own,ex.ret⟩) ?_
-    (next _ _ _ hz bound ⟨rfl,⟨⟨?_,ha⟩,rebind fr a hs⟩,memOk_nil' _⟩)
+    (next _ _ _ (reach_bind hz j a) bound ⟨rfl,⟨⟨?_,ha⟩,rebind fr a hs⟩,memOk_nil' _⟩)
   · simp only [step,hm.1,dec]
     obtain ⟨pc,st,mem⟩ := m
     simp only at eq

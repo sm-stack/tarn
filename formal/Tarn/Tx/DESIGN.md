@@ -77,8 +77,8 @@ kernel checks the specialization and `dispatch.run_eq`. The final
 canonical Solidity calls, with arbitrary initial ownership and static flag.
 
 `storage!` supplies `.get` in View and `.set` in Tx for whole-slot
-`U256`, `Address` and `Bool` values. Nested `Mapping Address` keys
-are applied from the outside in. Addresses read the low 160 bits.
+`U256`, `Address` and `Bool` values. Nested `Mapping Address` and
+`Mapping U256` keys are applied from the outside in. Addresses read the low 160 bits.
 A Boolean reads true for the word 1 and writes 0 or 1. Raw base slots
 and paths remain available to specifications. `event!` supplies
 `.emit` with typed fields in declaration order. The signature includes
@@ -87,8 +87,9 @@ zero to seven words occupy consecutive 32-byte memory slots. From a
 fixture's `formal/` directory, `tarn inspect --tx Api` compares each
 elaborated topic with Rust Keccak of its signature. Omit `Api` for `Main`.
 
-The Tx adapter accepts static scalar arguments and returns either a
-`U256` or explicit ABI words. `abiString! "Tarn"` generates a literal
+The Tx adapter accepts static scalar arguments, `Bytes32` and a `uint8`
+among them, and [arrays](#array-arguments) of `U256` or `Address`. It returns
+either a `U256` or explicit ABI words. `abiString! "Tarn"` generates a literal
 offset, UTF-8 byte count and right-padded words. The fixtures check those
 bytes against `SolidityABI.encodeTuple` and Osaka. The reader keeps a selector tree with
 one Ap per method and lowers all arms into the same graph. Each terminal
@@ -175,7 +176,8 @@ A CREATE address depends on the creator's nonce. `Store` has no nonce, so
 the model cannot state that formula, and `Created.ok addr` allows any
 address. The formula belongs to the bridge.
 
-The generated-code checker has no rule for a question.
+The generated-code checker has no rule for a question. Its one call is the
+closed one of [ecrecover](#ecrecover).
 [AskSlice](../../Test/Tx/AskSlice.lean) is a test of the interface. It adds
 rules at `DAG.Resume` for GAS, for CALL with an empty return window and for a
 one-word RETURNDATACOPY, and joins them with the production Flow checker.
@@ -260,7 +262,7 @@ are checked U256 actions. Both arithmetic failures revert with the full
 6. From the fixture's Lake package, `tarn audit --tx dispatch Witness.hex --raw-entry`
    checks the literal and compiled runtime, kernel type, transitive proof
    dependencies and fresh replay. It reports the 27 stateless pins and
-   40 additional SHA-256 pins for the kernel language, checked
+   43 additional SHA-256 pins for the kernel language, checked
    surface, stateful semantics and simulation proofs. The reviewed
    [pins](../../../src/project/pins.rs) are independent of the project
    being audited. The dispatch closure requires pins even for proof
@@ -377,6 +379,74 @@ a preserved neighbour, an offset or CODECOPY itself and the checker refuses.
 The [Osaka runner](../../../evmrun/examples/vault.rs) finds a difference from
 its model for these changes too, so none of them is an equivalent program.
 
+### ecrecover
+
+`Tx.recover h v r s` in [Recover](Recover.lean) is precompile 1 under all the
+gas there is. It returns the answered word, zero for an invalid signature,
+and reverts with empty data when the call fails. The rule accepts one
+sequence of 27 bytes: the output word at 128 is cleared, STATICCALL runs with
+gas `W - 1` on the 128 bytes at 0, a zero status falls into PUSH0, PUSH0,
+REVERT, and the word is loaded. Neither the reader nor the optimizer can
+leave out the clearing or the branch. The digest goes through the ordinary
+hash rule before it.
+
+The answer is `cd.chain.precompile`, a parameter. No theorem says that it is
+the address whose key signed. The new return buffer is bound for the rest of
+the arm, so the rule is refused under an `if` whose sides join again and
+inside a turn of a loop.
+
+The [permit fixture](../../../tests/permit/README.md) proves an EIP-2612
+permit. Its [Negative](../../../tests/permit/formal/Negative.lean) drops the
+branch, lets both of its sides go on, and returns or stops on status zero.
+On Osaka the runner repeats one permit at rising gas limits and finds
+those at which ecrecover fails and this REVERT is the last instruction.
+
+### Loops that carry words
+
+A `for i in [0:n]` over `Tx` with `U256` variables becomes `Flow.loop`.
+[Turns](Turns.lean) links the source to a loop in continuation form, where a
+turn ends in `next` with the words for the turn after it, and
+[Loop](Loop.lean) has the rule. The head of the loop is a cut with one state,
+and `headOk` asks that
+
+- the index and the carried words are distinct word variables, which
+  no node before the count reads,
+- the state before the loop matches the head with zero and the first words in
+  their places, and the head with the index raised matches the head again,
+- the test is `i < n` and the next index `i + 1`.
+
+The check runs once through a turn and once through the rest, for any words
+at the head. Each end of a turn has to reach the head's state with the index
+raised and the named words in place. `loop_ok` inducts on the turns left, so
+nothing bounds `n`, and `Own` is whatever the last turn left. A REVERT in a
+turn ends the frame and has no state. A `break` continues with a copy of what
+follows the loop.
+
+Every other word on the stack at the head is the same in every turn. Memory
+is forgotten there. The reader takes a step of one and carried words of type
+`U256` only. No fixture has one loop inside another.
+
+[Inverse](Inverse.lean) is for functional claims. `looped` turns an invariant
+of the source's turns into a fact about what a returned loop carried.
+The [batch fixture](../../../tests/batch/README.md) uses it for the sum of
+the amounts. Its [Negative](../../../tests/batch/formal/Negative.lean) sends
+the back edge to four other places, leaves a word of the last turn in place
+and gives the checker five wrong states at the head.
+The older countdown loop of the generated fixtures is in
+[Countdown](Countdown.lean).
+
+### Array arguments
+
+`uint256[]` and `address[]` decode to a `CallArray` of offset and length. The
+decoder asks for an offset at a multiple of 32 past the head and a body wholly
+inside the calldata, with one combined test per array. solc also takes
+unaligned offsets and offsets into the head. `xs.item i` in
+[Actions](Actions.lean) reads one element. An `Address` element with high
+bits reverts when it is read, as in solc. An index past the end reverts with
+empty data where Solidity gives `Panic(0x32)`.
+[ExternalProof](ExternalProof.lean) proves the combined test equal to the
+decoder of `External`. Writing or returning arrays is not supported.
+
 ### Osaka costs
 
 The 287-byte dispatcher consumes 12,123 execution gas on a transfer
@@ -415,14 +485,14 @@ such failure continuation reverts or halts. An open tree alone permits
 a program to handle failure and commit. The discipline rules out that
 success leaf wherever a gas-induced failure must roll back. This
 distinction also requires explicit open-call classification for fallible
-queries to known addresses. The generated fragment currently rejects
-external calls. The original tree fixtures cover open interactions
-independently. Apply this gate before adding queries to generated Tx.
+queries to known addresses. [Recover](Recover.lean) applies this gate to
+precompile 1. The generated fragment rejects every other external call. The original tree fixtures cover open interactions
+independently. Apply this gate before adding further queries to generated Tx.
 
 ### Remaining integration work
 
-The reader handles mixed-width returns, intra-method joins,
-nested address mappings, up to seven data words per event, and a limited set of
+The reader handles mixed-width returns, intra-method joins, counted loops,
+nested mappings, up to seven data words per event, and a limited set of
 source primitives. The public dispatcher checks payability. Its standalone
 transfer helper assumes its caller already dispatched. Neither imposes
 a zero-address policy. Execution equivalence needs no hash injectivity.
@@ -529,7 +599,9 @@ edge. Arms can leave different stores and logs. The builder takes
 `Build Unit` arms and uses a zero control token, so distinct branch-local
 values cannot be merged into a new user register at the cut.
 
-[Loop](Loop.lean) supports one top-level countdown loop. The count is
+See [above](#loops-that-carry-words) for the loops of the reader.
+[Countdown](Countdown.lean) supports one top-level countdown loop of
+[Build](Build.lean). The count is
 the first calldata word. Zero skips the body. Each nonzero iteration
 runs the same stack-balanced prefix, decrements by one and jumps back.
 The generator requires a straight body ending at an effect boundary,
@@ -571,23 +643,22 @@ raw heartbeats per unit to 125% of the smallest instance in each
 series. Times depend on host load. The finite series detects repeated
 path or expression expansion and gives no asymptotic guarantee.
 
-On Lean 4.36.0, arm64 with two Lean threads, two invocations of
-`cd tests/phaseb/formal && lake env lean ../Measure.lean` gave identical
-heartbeat counts. Times below are from the second run. Sharing squares
+On Lean 4.36.0, arm64 with two Lean threads, one run of
+`cd tests/phaseb/formal && lake env lean ../Measure.lean`. Sharing squares
 the previous loaded value at each level. Each diamond writes on both
 paths, then the common tail loads the last slot, stores it and emits LOG1.
 
 | Case | Raw heartbeats | Kernel ms |
 | --- | ---: | ---: |
-| XOR with zero removed | 745,973 | 58.912 |
-| Share 4 | 906,606 | 66.594 |
-| Share 8 | 1,413,294 | 109.275 |
-| Share 12 | 1,954,568 | 150.296 |
-| Share 16 | 2,530,631 | 208.885 |
-| Diamond 2 | 2,979,904 | 249.035 |
-| Diamond 4 | 5,667,172 | 493.684 |
-| Diamond 6 | 8,693,654 | 845.046 |
-| Diamond 8 | 12,059,929 | 1,102.530 |
+| XOR with zero removed | 747,232 | 56.405 |
+| Share 4 | 907,879 | 65.622 |
+| Share 8 | 1,414,597 | 105.772 |
+| Share 12 | 1,955,902 | 154.394 |
+| Share 16 | 2,531,988 | 211.401 |
+| Diamond 2 | 2,984,129 | 266.701 |
+| Diamond 4 | 5,673,901 | 509.363 |
+| Diamond 6 | 8,702,908 | 846.760 |
+| Diamond 8 | 12,071,719 | 1,170.977 |
 
 The held-out accumulation kernel stores and returns
 `(sload(7) + calldata[0]) XOR 0`. The simplify trace selected 17 bytes

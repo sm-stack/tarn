@@ -56,6 +56,10 @@ private theorem getArg (i : Nat) (k : Nat → Entry) (cd : TxCall) (s : Own) :
     (Core.callWord (wadd 4 (wmul 32 i)) >>= k) cd s = k (Prelude.argWord cd.toCall i) cd s := by
   unfold Core.callWord; rfl
 
+private theorem getWord (a : Nat) (k : Nat → Entry) (cd : TxCall) (s : Own) :
+    (Core.callWord a >>= k) cd s = k (cd.toCall a) cd s := by
+  unfold Core.callWord; rfl
+
 theorem nil : dispatch [] = throw [] := by
   funext cd s
   simp only [dispatch, ABI.dispatch, ABI.selectMethod,ite_self]
@@ -71,23 +75,149 @@ theorem cons (m : Method) (ms : List Method) :
     by_cases hn : 4 ≤ dataSize cd.toCall <;>
     simp [dispatch,ABI.dispatch,serve,ABI.selectMethod,weq,h,hn] <;> rfl
 
-private theorem flat (cd w i) (ps : List Scalar) :
-    ABI.overlaps cd w (ps.map param) i = [] := by
-  induction ps generalizing i with
-  | nil => rfl
-  | cons p ps ih => cases p <;> simp [ABI.overlaps,param,ABI.AbiParam.dynamic,ih]
+/-! ### Arrays -/
 
-private theorem checkSize (cd : Call) (m : Method)
-    (h : ABI.overlaps cd (ABI.width m.params) m.params 0 = []) :
+private theorem bit_and (p q : Prop) [Decidable p] [Decidable q] :
+    wand (if p then 1 else 0) (if q then 1 else 0) = if p ∧ q then 1 else 0 := by
+  by_cases p <;> by_cases q <;> simp [*,wand]
+
+private theorem bit_not (p : Prop) [Decidable p] :
+    wiszero (if p then 1 else 0) = if ¬p then 1 else 0 := by
+  by_cases p <;> simp [*,wiszero]
+
+/-- What the decoder of an array in slot `i` asks. -/
+private abbrev Lies (n rel len w i : Nat) : Prop :=
+  i < w ∧ ¬ n < 4 ∧ wmod rel 32 = 0 ∧ ¬ wdiv rel 32 < w ∧ ¬ wsub n 4 < rel ∧
+  ¬ wsub n (wadd 4 rel) < 32 ∧ ¬ wdiv (wsub n (wadd (wadd 4 rel) 32)) 32 < len
+
+/-- Zero where the array lies as the decoder asks. -/
+def misplaced (n rel len w i : Nat) : Nat :=
+  wor (wiszero (wlt i w)) (wor (wlt n 4) (wor (wmod rel 32) (wor (wlt (wdiv rel 32) w)
+    (wor (wlt (wsub n 4) rel) (wor (wlt (wsub n (wadd 4 rel)) 32)
+      (wlt (wdiv (wsub n (wadd (wadd 4 rel) 32)) 32) len))))))
+
+private theorem misplaced_zero (n rel len w i) : misplaced n rel len w i = 0 ↔ Lies n rel len w i := by
+  have lt (a b : Nat) : wlt a b = 0 ↔ ¬ a < b := by unfold wlt; split <;> simp [*]
+  have iz (a b : Nat) : wiszero (wlt a b) = 0 ↔ a < b := by
+    unfold wiszero wlt; by_cases h : a < b <;> simp [h]
+  simp only [misplaced,Lies,bad_zero,lt,iz]
+
+private theorem readTail_eq (cd : Call) (w i : Nat) :
+    let rel := Prelude.argWord cd i
+    let len := cd (wadd 4 rel)
+    ABI.readTail cd w i false false =
+      if misplaced (dataSize cd) rel len w i = 0 then .ok (wadd (wadd 4 rel) 32,len) else .error [] := by
+  intro rel len
+  have slot : cd (wadd 4 (wmul i 32)) = rel := by
+    show _ = cd (wadd 4 (wmul 32 i))
+    unfold wmul; rw [Nat.mul_comm]
+  have small : wmul len 1 = len := by
+    unfold wmul; rw [Nat.mul_one]; exact Nat.mod_eq_of_lt (cd.word_lt _)
+  simp only [ABI.readTail,Bool.false_eq_true,ite_false,Prelude.abiTailAt,Prelude.withAbiPointer,slot]
+  rw [ite_congr (propext (misplaced_zero ..)) (fun _ => rfl) (fun _ => rfl)]
+  have iz (x : Nat) : wiszero x = if x = 0 then 1 else 0 := rfl
+  simp only [wlt,bit_not,iz (wmod rel 32),bit_and]
+  by_cases a : i < w <;> by_cases b : dataSize cd < 4 <;> by_cases c : wmod rel 32 = 0 <;>
+    by_cases d : wdiv rel 32 < w <;> by_cases e : wsub (dataSize cd) 4 < rel <;>
+    simp only [Lies,a,b,c,d,e,not_true_eq_false,not_false_eq_true,and_self,and_true,true_and,and_false,false_and,
+      ite_true,ite_false,Nat.one_ne_zero,choose]
+  by_cases f : wsub (dataSize cd) (wadd 4 rel) < 32 <;>
+    by_cases g : wdiv (wsub (dataSize cd) (wadd (wadd 4 rel) 32)) 32 < cd (wadd 4 rel) <;>
+    simp only [f,g,id_eq,not_true_eq_false,not_false_eq_true,and_self,and_true,true_and,and_false,false_and,
+      ite_true,ite_false,Nat.one_ne_zero]
+  · exact (ite_eq_right (not_not_intro g)).symm
+  · exact (congrArg (fun x => Except.ok (wadd (wadd 4 rel) 32,x)) small).trans (ite_eq_left g).symm
+
+private theorem scalar_error {cd : Call} {w i p α} {k : (param p).Value → May α}
+    (h : ∀ x, k x = .error []) : ABI.readParam cd w i (param p) k = .error [] := by
+  cases p <;> simp only [param,ABI.readParam]
+  case word => exact h _
+  case addr => unfold Prelude.checkedAddress Prelude.checkedWord; split <;> first | rfl | exact h _
+  case flag => unfold Prelude.checkedBool; split <;> first | rfl | exact h _
+  case digest => exact h _
+  case byte => unfold Prelude.checkedWord; split <;> first | rfl | exact h _
+  all_goals
+    rw [show (some _).isNone = false from rfl,readTail_eq]
+    split <;> first | rfl | exact h _
+
+/-- An array whose offset points into the head: its decoder refuses it. -/
+private theorem overlap_error (cd : Call) (w : Nat) {α} : ∀ (ps : List Scalar) i
+    (k : ABI.ParamsType (ps.map param) → May α), (∃ x ∈ ABI.overlaps cd w (ps.map param) i, x ≠ 0) →
+    ABI.readParams cd w (ps.map param) i k = .error []
+  | [], _, _, ⟨_,h,_⟩ => by cases h
+  | p::ps, i, k, ⟨x,h,ne⟩ => by
+    have rest (h : x ∈ ABI.overlaps cd w (ps.map param) (i+(param p).width)) :
+        ABI.readParams cd w ((p::ps).map param) i k = .error [] :=
+      scalar_error fun _ => overlap_error cd w ps _ _ ⟨x,h,ne⟩
+    simp only [List.map_cons,ABI.overlaps] at h
+    split at h
+    · rename_i d
+      rcases List.mem_cons.mp h with rfl | h
+      · have small : Prelude.argWord cd i < 32*w := Decidable.byContradiction fun no => ne (by simp [wlt,no])
+        have no : misplaced (dataSize cd) (Prelude.argWord cd i) (cd (wadd 4 (Prelude.argWord cd i))) w i ≠ 0 := by
+          rw [Ne,misplaced_zero]
+          rintro ⟨_,_,_,far,_⟩
+          exact far (by unfold wdiv; simp; omega)
+        cases p <;> simp only [param,ABI.AbiParam.dynamic,Bool.false_and,Bool.false_eq_true] at d
+        all_goals
+          show (ABI.readTail cd w i false false).bind _ = _
+          rw [readTail_eq,ite_eq_right no]
+          rfl
+      · exact rest h
+    · exact rest h
+
+private theorem all_zero : ∀ (xs : List Nat) a, xs.foldl wor a = 0 ↔ a = 0 ∧ ∀ x ∈ xs, x = 0
+  | [], a => by simp
+  | x::xs, a => by
+    rw [List.foldl_cons,all_zero xs,bad_zero]
+    simp [and_assoc]
+
+private theorem checkSize (cd : Call) (sel pay ps k) :
+    let m := method sel pay ps k
     ABI.arm cd 0 m =
       (if ABI.width m.params = 0 then m.invoke cd else
         if 4+32*ABI.width m.params ≤ dataSize cd then m.invoke cd else .error []) := by
-  unfold ABI.arm
-  simp only [h, List.nil_append]
-  by_cases hz : ABI.width m.params = 0 <;> simp [hz,wlt]
-  by_cases h : dataSize cd < 4 + 32 * ABI.width m.params
-  · rw [ite_eq_left h,ite_eq_right (Nat.not_le.mpr h)]
-  · rw [ite_eq_right h,ite_eq_left (Nat.le_of_not_lt h)]
+  intro m
+  let w := ABI.width m.params
+  by_cases bad : ∃ x ∈ ABI.overlaps cd w m.params 0, x ≠ 0
+  · have fails : m.invoke cd = .error [] := overlap_error cd w ps 0 _ bad
+    rw [fails,ite_self,ite_self]
+    unfold ABI.arm
+    dsimp only
+    split
+    · exact fails
+    · rw [fails]; split <;> rfl
+  · have zero : ∀ x ∈ ABI.overlaps cd w m.params 0, x = 0 := fun x h =>
+      Decidable.byContradiction fun ne => bad ⟨x,h,ne⟩
+    unfold ABI.arm
+    dsimp only
+    split
+    · rename_i eq
+      have := (List.append_eq_nil_iff.mp eq).2
+      split at this <;> simp_all
+    · rename_i h t eq
+      have sum : t.foldl wor h = 0 ↔ ∀ x ∈ h::t, x = 0 := by
+        rw [all_zero]; simp
+      rw [← eq] at sum
+      by_cases hz : ABI.width m.params = 0
+      · have : t.foldl wor h = 0 := sum.mpr fun x hx => by
+          rcases List.mem_append.mp hx with hx | hx
+          · exact zero x hx
+          · rw [ite_eq_left hz] at hx; cases hx
+        simp [this,hz]
+      · by_cases fit : 4+32*ABI.width m.params ≤ dataSize cd
+        · have : t.foldl wor h = 0 := sum.mpr fun x hx => by
+            rcases List.mem_append.mp hx with hx | hx
+            · exact zero x hx
+            · rw [ite_eq_right hz] at hx
+              rw [List.mem_singleton.mp hx]
+              simp [wlt,Nat.not_lt.mpr fit]
+          simp [this,hz,fit]
+        · have : t.foldl wor h ≠ 0 := fun s => by
+            have := sum.mp s (wlt (dataSize cd) (4+32*ABI.width m.params))
+              (List.mem_append_right _ (by rw [ite_eq_right hz]; exact List.mem_singleton_self _))
+            simp [wlt,Nat.lt_of_not_le fit] at this
+          simp [this,hz,fit]
 
 theorem paid (sel pay ps k) :
     serve (method sel pay ps k) =
@@ -96,7 +226,7 @@ theorem paid (sel pay ps k) :
        if pay then args (wlt n (4+32*w)) w 0 ps k else
          Core.callValue >>= fun v => args (wor v (wlt n (4+32*w))) w 0 ps k) := by
   funext cd s
-  have hit := checkSize cd.toCall (method sel pay ps k) (flat ..)
+  have hit := checkSize cd.toCall sel pay ps k
   dsimp only [method] at hit
   rw [getSize]
   have ok : wlt (dataSize cd.toCall) (4+32*ABI.width (ps.map param)) = 0 ↔ 4+32*ABI.width (ps.map param) ≤ dataSize cd.toCall := by
@@ -175,5 +305,66 @@ theorem flag (bad w i ps k) : args bad w i (.flag :: ps) k =
   simp only [e]
   by_cases h : bad = 0 <;> by_cases a : x ≤ 1 <;> simp only [h,a,ite_true,ite_false,
     true_and,false_and,Nat.one_ne_zero] <;> rfl
+
+theorem digest (bad w i ps k) : args bad w i (.digest :: ps) k =
+    (argument (4+i*32) >>= fun x => args bad w (i+1) ps fun xs => k (⟨x.val,x.bound⟩,xs)) := by
+  funext cd s
+  change _ = args bad w (i+1) ps (fun xs => k (Word256.read cd.toCall (4+i*32),xs)) cd s
+  unfold args
+  split <;> rfl
+
+theorem byte (bad w i ps k) : args bad w i (.byte :: ps) k =
+    (Core.callWord (wadd 4 (wmul 32 i)) >>= fun x =>
+      args (wor bad (wlt 255 x)) w (i+1) ps fun xs => k (Fp.ofWord x,xs)) := by
+  funext cd s
+  rw [getArg]
+  let x := Prelude.argWord cd.toCall i
+  have e : x < 256 ↔ x ≤ 255 := Nat.lt_succ_iff
+  change (if bad = 0 then run ((Prelude.checkedWord x 256).bind (fun y => ABI.readParams cd.toCall w
+    (ps.map param) (i+1) fun xs => .ok (k (Fp.ofWord y,xs)))) cd else fun _ => .reverts []) s = _
+  unfold args
+  simp only [bad_zero]
+  have ok : wlt 255 x = 0 ↔ x ≤ 255 := by simp [wlt]
+  simp only [show Prelude.argWord cd.toCall i = x from rfl,ok]
+  unfold Prelude.checkedWord wlt
+  simp only [e]
+  by_cases h : bad = 0 <;> by_cases a : x ≤ 255 <;> simp only [h,a,ite_true,ite_false,
+    true_and,false_and,Nat.one_ne_zero] <;> rfl
+
+private theorem array (p : Scalar) (el : SolidityABI.AbiType) (hp : param p = .tail (some el) false)
+    (bad w i ps) (k : ABI.ParamsType ((p::ps).map param) → Entry) : args bad w i (p :: ps) k =
+    (Core.callSize >>= fun n => Core.callWord (wadd 4 (wmul 32 i)) >>= fun rel =>
+      Core.callWord (wadd 4 rel) >>= fun len =>
+      args (wor bad (misplaced n rel len w i)) w (i+1) ps fun xs =>
+        k (cast (congrArg ABI.AbiParam.Value hp.symm) (wadd (wadd 4 rel) 32,len),xs)) := by
+  funext cd s
+  rw [getSize,getArg,getWord]
+  unfold args
+  simp only [bad_zero]
+  by_cases h : bad = 0 <;> simp only [h,ite_true,ite_false,true_and,false_and]
+  have step : ABI.readParams cd.toCall w ((p::ps).map param) i (fun xs => .ok (k xs)) =
+      (ABI.readTail cd.toCall w i false false).bind fun x => ABI.readParams cd.toCall w (ps.map param) (i+1)
+        fun xs => .ok (k (cast (congrArg ABI.AbiParam.Value hp.symm) x,xs)) := by
+    clear h
+    revert k
+    show ∀ k : (param p).Value × ABI.ParamsType (ps.map param) → Entry, ABI.readParam cd.toCall w i (param p)
+      (fun x => ABI.readParams cd.toCall w (ps.map param) (i+(param p).width) fun xs => .ok (k (x,xs))) = _
+    generalize param p = q at hp
+    subst hp
+    exact fun _ => rfl
+  rw [step,readTail_eq]
+  split <;> rfl
+
+theorem words (bad w i ps k) : args bad w i (.words :: ps) k =
+    (Core.callSize >>= fun n => Core.callWord (wadd 4 (wmul 32 i)) >>= fun rel =>
+      Core.callWord (wadd 4 rel) >>= fun len =>
+      args (wor bad (misplaced n rel len w i)) w (i+1) ps fun xs => k ((wadd (wadd 4 rel) 32,len),xs)) :=
+  array .words .uint256 rfl ..
+
+theorem addrs (bad w i ps k) : args bad w i (.addrs :: ps) k =
+    (Core.callSize >>= fun n => Core.callWord (wadd 4 (wmul 32 i)) >>= fun rel =>
+      Core.callWord (wadd 4 rel) >>= fun len =>
+      args (wor bad (misplaced n rel len w i)) w (i+1) ps fun xs => k ((wadd (wadd 4 rel) 32,len),xs)) :=
+  array .addrs .address rfl ..
 
 end Tarn.Tx.External

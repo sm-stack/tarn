@@ -17,31 +17,48 @@ private theorem closed_deploy (image ws : List Nat) (cd : TxCall) (s : Own) :
   unfold deploy output
   split <;> trivial
 
+private theorem closed_iterate {turn : Nat → List Nat → (List Nat → Own → Run) → Own → Run}
+    {fin : List Nat → Own → Run} (n : Nat)
+    (body : ∀ m ys k s, (∀ xs s, Closed (k xs s)) → Closed (turn m ys k s))
+    (rest : ∀ xs s, Closed (fin xs s)) : ∀ r xs s, Closed (iterate turn fin n r xs s)
+  | 0, xs, s => rest xs s
+  | r+1, _, _ => body _ _ _ _ (closed_iterate n body rest r)
+
 -- Every terminal Flow exit is local. Induct also over branch continuations
 -- so this argument is independent of selector order and return width.
 private theorem closed_eval (v : Tarn.Kernel.Env → Nat → Nat) (cd : TxCall)
     (ex : Extra) (p : Flow) (k : Tail) (hk : ∀ e s, Closed (k e s)) (e : Tarn.Kernel.Env) (s : Own) :
     Closed (p.eval v cd ex k e s) := by
-  induction p generalizing k e s with
+  induction p generalizing ex k e s with
   | branch _ _ _ _ y n rest =>
     simp only [Flow.eval]
     split
-    · exact n _ (rest k hk) _ _
-    · exact y _ (rest k hk) _ _
+    · exact n ex _ (rest ex k hk) _ _
+    · exact y ex _ (rest ex k hk) _ _
   | choose _ _ _ y n =>
     simp only [Flow.eval]
     split
-    · exact n k hk _ _
-    · exact y k hk _ _
+    · exact n ex k hk _ _
+    · exact y ex k hk _ _
   | pass => exact hk e s
   | read _ _ _ ih | arg _ _ _ ih | method _ ih =>
     simp only [Flow.eval]
-    exact ih k hk _ _
+    exact ih ex k hk _ _
   | write _ _ _ _ ih | log _ _ _ ih | require _ _ _ ih =>
     simp only [Flow.eval]
-    split <;> first | exact ih k hk _ _ | trivial
+    split <;> first | exact ih ex k hk _ _ | trivial
   | revert | finish | buffer => trivial
   | deploy => simp only [Flow.eval]; exact closed_deploy _ _ _ _
+  | recover _ _ _ ih =>
+    simp only [Flow.eval,recovered]
+    split
+    · trivial
+    · exact ih _ k hk _ _
+  | loop h _ _ body rest =>
+    simp only [Flow.eval,Head.eval]
+    exact closed_iterate _ (fun _ _ _ _ hk => body ex _ (fun _ _ => hk _ _) _ _)
+      (fun _ _ => rest ex k hk _ _) _ _ _
+  | next => exact hk _ _
 
 private theorem entry_closed (a : DAG.Entry) (image args : List Nat) {f : External.Entry}
     (h : f = a.runWith image args) (cd : TxCall) (s : Own) : Closed (f cd s) := by

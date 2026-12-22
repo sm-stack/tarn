@@ -2,14 +2,14 @@
    that a runtime deployed from those bytes reads them. The chain's part, that
    the account holds what was returned, is the hypothesis `own`. -/
 import Statements
-import Tarn.Tx.Normalize
+import Tarn.Tx.Inverse
 import Tarn.Tx.PackedProof
 
 set_option maxRecDepth 16000
 
 namespace VaultSpec
 open Tarn hiding dispatch
-open Tarn.Tx
+open Tarn.Tx Tarn.Tx.Inverse
 
 /-- The fields of slot 0, in order, and those of slot 2. -/
 def first (s : Own) : List Nat :=
@@ -26,16 +26,6 @@ def Only (k w : Nat) (s t : Own) : Prop := t = s.sstore k w
 theorem Only.other {k w s t} (h : Only k w s t) : ∀ q, q ≠ k → t.slot q = s.slot q := by
   subst h
   exact fun q ne => ite_eq_right ne
-
-private theorem put_slot (s : Own) (k v : Nat) : (s.sstore k v).slot k = v := ite_eq_left rfl
-
-private theorem stored {cd : TxCall} {k v : Nat} {s t : Own}
-    (h : sstore k v cd s = .pure () t) : t = s.sstore k v := by
-  unfold sstore write at h
-  split at h
-  · cases h
-  · injection h with _ e
-    exact e.symm
 
 private theorem fitted {cd : TxCall} {v max k : Nat} {f : U256 → Nat} {s t : Own}
     (h : (Core.req (decide (v ≤ max)) [] >>= fun _ => readSlot k >>= fun old => sstore k (f old) :
@@ -131,13 +121,6 @@ theorem high_set {cd : TxCall} {s t : Own} {v : U256} (h : Vault.high.set v cd s
 
 /-! Deployment and what the runtime then reads. -/
 
-private theorem ran {α β : Type} {x : Tx α} {k : α → Tx β} {cd : TxCall} {s t : Own} {b : β}
-    (h : (x >>= k) cd s = .pure b t) : ∃ a u, x cd s = .pure a u ∧ k a cd u = .pure b t := by
-  rw [Tx.bind_apply] at h
-  cases e : x cd s <;> rw [e] at h
-  case pure a u => exact ⟨a,u,rfl,h⟩
-  all_goals cases h
-
 private theorem addr_val {x : Nat} (h : x < 2^160) : (Address.ofWord x).val = x := and_mask 160 x h
 
 private theorem addr_eq (a : Address) : Address.ofWord a.val = a := by
@@ -158,32 +141,6 @@ private theorem fit_ok {cd : TxCall} (live : cd.static = false) {v max : Nat} (l
       .pure () (s.sstore k (f ⟨s.slot k % W,Nat.mod_lt _ (by decide)⟩)) := by
   rw [Tx.bind_apply,req_apply,decide_eq_true le]
   exact set_ok live _ _ _
-
-private theorem required {b : Bool} {cd : TxCall} {s t : Own} {u : Unit}
-    (h : (Core.req b [] : Tx Unit) cd s = .pure u t) : b = true ∧ s = t := by
-  rw [req_apply] at h
-  cases b
-  · cases h
-  · injection h with _ e
-    exact ⟨rfl,e⟩
-
-private theorem added {cd : TxCall} {s t : Own} {x y z : U256} (h : (x + y : Tx U256) cd s = .pure z t) :
-    z.val = x.val + y.val ∧ s = t := by
-  change ((if (x.val + y.val) % W < x.val then throw (Surface.panicPayload 17) else
-    pure (Surface.Checked.Operand.pack (wadd x.val y.val))) : Tx U256) cd s = _ at h
-  rw [Link.packAdd] at h
-  have hx : x.val < W := x.bound
-  have hy : y.val < W := y.bound
-  split at h
-  · cases h
-  · injection h with e same
-    subst e
-    refine ⟨?_,same⟩
-    change (x.val + y.val) % W = _
-    by_cases fit : x.val + y.val < W
-    · exact Nat.mod_eq_of_lt fit
-    · rw [Nat.mod_eq_sub_mod (Nat.le_of_not_gt fit),Nat.mod_eq_of_lt (by omega)] at *
-      omega
 
 /-- The creation frame returns the proved runtime with the two words after
     it, and sets the two fields it names in a word that held others. -/

@@ -80,7 +80,12 @@ impl<'a> Emitter<'a> {
             if !matches!(self.low.ops[id], LOp::Ite(..)) {
                 self.held_here(id, &at)?;
                 pending.extend(self.ops[id].iter().cloned());
-                use crate::graph::Effect::{Check, Panic};
+                use crate::graph::Effect::{Check, Head, Panic};
+                if let LOp::Effect(Head, ..) = self.low.ops[id] {
+                    at = self.run_with(&std::mem::take(&mut pending), at, need, false, false)?;
+                    at = self.head(id, at, need)?;
+                    continue;
+                }
                 if let LOp::Effect(op @ (Check | Panic), ..) = self.low.ops[id] {
                     at = self.run_with(&std::mem::take(&mut pending), at, need, false, region == 0)?;
                     let mut data = Vec::new();
@@ -847,7 +852,13 @@ impl<'a> Emitter<'a> {
         pending.extend(tail);
         let at = self.run(&pending, at, need)?;
         if self.direct_returns {
-            let cost = self.return_tail(last.ok_or("missing terminal operation")?);
+            let last = last.ok_or("missing terminal operation")?;
+            if matches!(self.low.ops[last], LOp::Effect(crate::graph::Effect::Next(_), ..)) {
+                let cost = self.turn_back(last, at, need)?;
+                join.costs.push(cost);
+                return Ok(());
+            }
+            let cost = self.return_tail(last);
             if cost == 0 { return Err("expected a terminal return".into()); }
             join.costs.push(at.cost + cost as u32);
             return Ok(());

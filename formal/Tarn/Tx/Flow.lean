@@ -3,6 +3,8 @@
 import Tarn.Tx.Control
 import Tarn.Tx.Counted
 import Tarn.Tx.Copy
+import Tarn.Tx.Loop
+import Tarn.Tx.Recover
 
 namespace Tarn.Tx.DAG
 open Kernel
@@ -25,6 +27,11 @@ inductive Flow where
   | arg (i j : Nat) (next : Flow)
   /-- Return the image and then words `xs`. -/
   | deploy (xs : List Nat)
+  /-- ecrecover of four words. A failed call reverts. -/
+  | recover (xs : List Nat) (id : Nat) (next : Flow)
+  | loop (h : Head) (body rest : Flow)
+  /-- The end of a turn: words `js` become the values of nodes `ys`. -/
+  | next (js ys : List Nat)
   deriving Repr, DecidableEq
 
 structure Entry where
@@ -53,6 +60,20 @@ def Flow.eval (v : Kernel.Env → Nat → Nat) (cd : TxCall) (ex : Extra) : Flow
   | .finish xs,_ => fun e s => .pure (xs.map (v e)) s
   | .arg i j p,k => fun e s => eval v cd ex p k (bindWord e j (wordAt ex.args i)) s
   | .deploy xs,_ => fun e s => Tx.deploy ex.image (xs.map (v e)) cd s
+  | .recover xs j p,k => fun e s =>
+    recovered cd (xs.map (v e)) fun d a => eval v cd {ex with ret := d} p k (bindWord e j a) s
+  | .loop h body rest,k => h.eval v (eval v cd ex body) (eval v cd ex rest k)
+  | .next js ys,k => fun e => k (assign e js (ys.map (v e)))
+
+/-- The words a flow may bind before it goes on. -/
+def Flow.binds : Flow → List Nat
+  | .read _ j p | .arg _ j p | .recover _ j p => j :: p.binds
+  | .write _ _ _ p | .log _ _ p | .require _ _ p | .method p => p.binds
+  | .branch _ a b p => a.binds ++ b.binds ++ p.binds
+  | .choose _ a b => a.binds ++ b.binds
+  | .loop h _ rest => h.ids ++ rest.binds
+  | .next js _ => js
+  | _ => []
 
 def Flow.run (g : Nodes) (cd : TxCall) := Flow.eval (value g cd) cd
 
@@ -178,6 +199,14 @@ def checkWith (arms : Option (List Arm)) (g : Nodes) (w : Witness) (l : Layout) 
   | .arg i j p, s, goal =>
     ((l.next w code s).bind fun t => arg w code t l.image i j).any (checkWith arms g w l code p · goal)
   | .deploy xs, s, _ => (l.next w code s).any fun t => installs g w code t l.image xs
+  -- The call changes the return buffer, so no join may wait for it.
+  | .recover xs j p, s, goal =>
+    goal.isNone && ((l.next w code s).bind fun t => recover g w code t xs j).any (checkWith arms g w l code p · goal)
+  | .loop h body rest, s, goal => (l.next w code s).any fun t => (l.joins.get t.pc).any fun j =>
+      headOk g w h body.binds t j && (l.next w code j).any fun u =>
+        (fork g w code u h.test).any fun (a,b) =>
+          checkWith arms g w l code body a (some (turned w h j)) && checkWith arms g w l code rest b goal
+  | .next js ys, s, goal => goal.any fun j => (l.next w code s).any fun t => ends g w code t j js ys
 
 theorem next_ok {g w l code s t k cd ex z} (v : Valid g w)
     (h : Layout.next l w code s = some t) (next : Resume w.low code cd ex t z k) :
@@ -188,10 +217,10 @@ theorem next_ok {g w l code s t k cd ex z} (v : Valid g w)
 abbrev check := checkWith none
 
 theorem checkWith_ok {arms g w l code} (v : Valid g w) (cd) (ex : Extra) (size : ex.image.length = l.image)
-    (known : ∀ as, arms = some as → ∀ a ∈ as, ∀ z k,
-      Resume w.low code cd ex a.2 z (a.1.run g cd ex k)) :
+    (known : ∀ as, arms = some as → ∀ a ∈ as, ∀ d z k,
+      Resume w.low code cd {ex with ret := d} a.2 z (a.1.run g cd {ex with ret := d} k)) :
     ∀ p s goal z k, checkWith arms g w l code p s goal = true →
-      (∀ t, goal = some t → Resume w.low code cd ex t z k) →
+      (∀ t, goal = some t → Resume w.low code cd ex t (Reach p.binds z) k) →
       Resume w.low code cd ex s z (p.run g cd ex k)
   | .require i data p,s,goal,z,k,h,hk => by
     simp only [checkWith,Option.any_eq_true,Bool.and_eq_true] at h
@@ -205,19 +234,22 @@ theorem checkWith_ok {arms g w l code} (v : Valid g w) (cd) (ex : Extra) (size :
   | .choose i a b,s,goal,z,k,h,hk => by
     simp only [checkWith,Option.any_eq_true,Bool.and_eq_true] at h
     obtain ⟨t,hs,⟨u,r⟩,hf,ha,hb⟩ := h
-    exact next_ok v hs (fork_ok v hf (checkWith_ok v cd ex size known a u goal z k ha hk)
-      (checkWith_ok v cd ex size known b r goal z k hb hk))
+    exact next_ok v hs (fork_ok v hf (checkWith_ok v cd ex size known a u goal z k ha
+        fun t ht => (hk t ht).mono (reach_more fun _ h => List.mem_append_left _ h))
+      (checkWith_ok v cd ex size known b r goal z k hb
+        fun t ht => (hk t ht).mono (reach_more fun _ h => List.mem_append_right _ h)))
   | .method p,s,goal,z,k,h,hk => by
     rw [checkWith] at h
     unfold methodOk at h
     split at h
     · exact checkWith_ok v cd ex size known p s goal z k h hk
     · rename_i as
-      exact known as rfl (p,s) (of_decide_eq_true (Bool.and_eq_true_iff.mp h).2) z k
+      exact known as rfl (p,s) (of_decide_eq_true (Bool.and_eq_true_iff.mp h).2) ex.ret z k
   | .read q j p,s,goal,z,k,h,hk => by
     simp only [checkWith,Option.any_eq_true,Option.bind_eq_some_iff] at h
     obtain ⟨u,⟨t,hs,ht⟩,hp⟩ := h
-    exact next_ok v hs (load_ok v ht (checkWith_ok v cd ex size known p u goal z k hp hk))
+    exact next_ok v hs (load_ok v ht (checkWith_ok v cd ex size known p u goal _ k hp
+      fun t ht => (hk t ht).mono reach_step))
   | .write temp x y p,s,goal,z,k,h,hk => by
     simp only [checkWith,Option.any_eq_true,Option.bind_eq_some_iff] at h
     obtain ⟨u,⟨t,hs,ht⟩,hp⟩ := h
@@ -229,14 +261,17 @@ theorem checkWith_ok {arms g w l code} (v : Valid g w) (cd) (ex : Extra) (size :
   | .branch i a b p,s,goal,z,k,h,hk => by
     simp only [checkWith,Option.any_eq_true,Bool.and_eq_true] at h
     obtain ⟨t,hs,⟨u,r⟩,hf,j,_,⟨ha,hb⟩,hp⟩ := h
-    have join := checkWith_ok v cd ex size known p j goal z k hp hk
+    have join := checkWith_ok v cd ex size known p j goal (Reach (a.binds ++ b.binds) z) k hp
+      fun t ht => (hk t ht).mono (reach_reach (fun _ h => List.mem_append_left _ h) fun _ h => List.mem_append_right _ h)
     exact next_ok v hs (fork_ok v hf
-      (checkWith_ok v cd ex size known a u (some j) z _ ha (by rintro _ ⟨⟩; exact join))
-      (checkWith_ok v cd ex size known b r (some j) z _ hb (by rintro _ ⟨⟩; exact join)))
+      (checkWith_ok v cd ex size known a u (some j) z _ ha (by
+        rintro _ ⟨⟩; exact join.mono (reach_more fun _ h => List.mem_append_left _ h)))
+      (checkWith_ok v cd ex size known b r (some j) z _ hb (by
+        rintro _ ⟨⟩; exact join.mono (reach_more fun _ h => List.mem_append_right _ h))))
   | .pass,s,goal,z,k,h,hk => by
     simp only [checkWith,Option.any_eq_true] at h
     obtain ⟨j,hj,t,hs,ht⟩ := h
-    exact next_ok v hs (pass_ok ht (hk j hj))
+    exact next_ok v hs (pass_ok ht ((hk j hj).mono fun _ => reach_self _))
   | .buffer dyn xs,s,_,z,_,h,_ => by
     simp only [checkWith,Option.any_eq_true] at h
     obtain ⟨t,hs,ht⟩ := h
@@ -251,15 +286,32 @@ theorem checkWith_ok {arms g w l code} (v : Valid g w) (cd) (ex : Extra) (size :
   | .arg i j p,s,goal,z,k,h,hk => by
     simp only [checkWith,Option.any_eq_true,Option.bind_eq_some_iff] at h
     obtain ⟨u,⟨t,hs,ht⟩,hp⟩ := h
-    exact next_ok v hs (arg_ok v size ht (checkWith_ok v cd ex size known p u goal z k hp hk))
+    exact next_ok v hs (arg_ok v size ht (checkWith_ok v cd ex size known p u goal _ k hp
+      fun t ht => (hk t ht).mono reach_step))
   | .deploy xs,s,_,z,_,h,_ => by
     simp only [checkWith,Option.any_eq_true] at h
     obtain ⟨t,hs,ht⟩ := h
     exact next_ok v hs (installs_ok v size ht)
+  | .recover xs j p,s,goal,z,k,h,hk => by
+    simp only [checkWith,Bool.and_eq_true,Option.isNone_iff_eq_none,Option.any_eq_true,Option.bind_eq_some_iff] at h
+    obtain ⟨rfl,u,⟨t,hs,ht⟩,hp⟩ := h
+    exact next_ok v hs (recover_ok v ht fun d =>
+      checkWith_ok v cd {ex with ret := d} size known p u none _ k hp (by simp))
+  | .loop h body rest,s,goal,z,k,c,hk => by
+    simp only [checkWith,Option.any_eq_true,Bool.and_eq_true] at c
+    obtain ⟨t,hs,j,_,ok,u,hu,⟨a,b⟩,hf,hb,hr⟩ := c
+    refine next_ok v hs (loop_ok v ok rfl (fun z k ha hb => next_ok v hu (fork_to v hf ha hb))
+      (fun z k back => checkWith_ok v cd ex size known body a _ z k hb (by rintro _ ⟨⟩; exact back)) ?_)
+    exact checkWith_ok v cd ex size known rest b goal _ k hr
+      fun t ht => (hk t ht).mono (reach_reach (fun _ h => List.mem_append_left _ h) fun _ h => List.mem_append_right _ h)
+  | .next js ys,s,goal,z,k,h,hk => by
+    simp only [checkWith,Option.any_eq_true] at h
+    obtain ⟨j,hj,t,hs,ht⟩ := h
+    exact next_ok v hs (ends_ok v ht (hk j hj))
 
 theorem check_ok {g w l code} (v : Valid g w) (cd) (ex : Extra) (size : ex.image.length = l.image) :
     ∀ p s goal z k, check g w l code p s goal = true →
-      (∀ t, goal = some t → Resume w.low code cd ex t z k) →
+      (∀ t, goal = some t → Resume w.low code cd ex t (Reach p.binds z) k) →
       Resume w.low code cd ex s z (p.run g cd ex k) :=
   checkWith_ok v cd ex size (by simp)
 
@@ -270,8 +322,8 @@ theorem verified {a w l code} (h : accepts a w l code = true) (cd pre) :
     Runs cd pre code (a.run cd pre) := by
   simp only [accepts,Bool.and_eq_true,decide_eq_true_eq] at h
   obtain ⟨⟨u,size⟩,c⟩ := h
-  have run := check_ok (upper_ok u) cd {} size.symm _ _ none 0 (fun _ _ => .halts) c (by simp) Kernel.noEnv pre
-    ⟨0,[],fun _ => 0⟩ rfl (fun _ => Nat.zero_lt_succ _) ⟨rfl,trivial,memOk_nil' _⟩
+  have run := check_ok (upper_ok u) cd {} size.symm _ _ none (fun _ => True) (fun _ _ => .halts) c (by simp) Kernel.noEnv pre
+    ⟨0,[],fun _ => 0⟩ trivial (fun _ => Nat.zero_lt_succ _) ⟨rfl,trivial,memOk_nil' _⟩
   rwa [Extra.full_ret] at run
 
 theorem verifiedSource {f : Tx (List Nat)} {a : Entry} {w l code} (eq : f = a.run)
