@@ -4,6 +4,7 @@ namespace Created
 end Created
 open Tarn.Tx.DAG
 namespace Created
+set_option maxRecDepth 65536
 def states : List Tarn.Kernel.CState := []
 def witness : Witness := ⟨[.num 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, .num 0xffffffffffffffffffffffffffffffffffffffff, .value, .op .iszero [2], .wvar 2, .wvar 3, .op .lt [1, 5], .op .iszero [6], .wvar 7, .op .and [5, 1], .wvar 10],[2, 3, 4, 5, 1, 6, 7, 8, 1, 9, 10],
   [.value, .op .iszero [0], .wvar 2, .wvar 3, .num 0xffffffffffffffffffffffffffffffffffffffff, .op .lt [4, 3], .op .iszero [5], .wvar 7, .num 0xffffffffffffffffffffffffffffffffffffffff, .op .and [3, 8], .wvar 10],[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10],

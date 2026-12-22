@@ -403,6 +403,9 @@ are checked U256 actions. Both arithmetic failures revert with the full
    unrelated nodes while linking, [Link](Link.lean) proves that
    demand-driven lookup agrees with the stock graph denotation.
    The kernel checks the equation independently of serialization.
+   Each method, and what is left of one after every 16 tests and calls, is
+   linked by a theorem of its own, stated with its part of `f.read`:
+   the kernel keeps what it computes until a declaration ends.
 4. Scalar operands use `ecomp` and `exportKernelNode`. In the Rust
    [graph](../../../src/graph.rs), each ordered node carries a predecessor.
    The two sides of a branch inherit the same predecessor. Terminal return edges
@@ -967,6 +970,8 @@ imports it. The simplification regression uses `tarn_do` directly.
    `factsOk` and `outsOk` connect rewritten IDs to the lowered nodes.
    `upper_ok` uses `refine_outs` to supply equality at any boundary
    under any bounded word environment. Every span uses this same graph.
+   A graph of more than 512 nodes or facts is checked 512 at a time
+   (`Stretch`), each stretch a theorem of its own, and `upper_of` joins them.
 4. [Piece](Piece.lean) builds a local `Ctx` over a suffix of the original
    bytes. `pieceOk` checks instruction boundaries. The stock lower
    checker `crun` checks a whole span and returns stack and memory tags.
