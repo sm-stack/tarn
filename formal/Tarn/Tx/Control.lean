@@ -17,10 +17,10 @@ def fork (g : Nodes) (w : Witness) (code : List Nat) (s : CState) (i : Nat) :
     else none
   | _ => none
 
-theorem fork_ok {g w code cd ret s i a b yes no z} (v : Valid g w)
+theorem fork_ok {g w code cd ex s i a b yes no z} (v : Valid g w)
     (h : fork g w code s i = some (a,b))
-    (ha : Resume w.low code cd ret a z yes) (hb : Resume w.low code cd ret b z no) :
-    Resume w.low code cd ret s z fun e own =>
+    (ha : Resume w.low code cd ex a z yes) (hb : Resume w.low code cd ex b z no) :
+    Resume w.low code cd ex s z fun e own =>
       if value g cd e i = 0 then no e own else yes e own := by
   intro e own m hz he hm
   simp only [fork,opcode_eq] at h
@@ -31,6 +31,8 @@ theorem fork_ok {g w code cd ret s i a b yes no z} (v : Valid g w)
   simp only [Option.some.injEq,Prod.mk.injEq] at h
   obtain ⟨rfl,rfl⟩ := h
   obtain ⟨dec,dest,args⟩ := ok
+  replace dec := ex.fetch dec
+  replace dest := ex.dest dest
   have stack := hm.2.1
   rw [tags] at stack
   obtain ⟨x,xs,eq,hx,tail⟩ := rel_cons stack
@@ -53,8 +55,8 @@ def pass (code : List Nat) (s t : CState) :=
         isDest code d = true ∧ cut d ts = t)
     | _ => false
 
-theorem pass_ok {g code cd ret s t z k} (h : pass code s t = true)
-    (next : Resume g code cd ret t z k) : Resume g code cd ret s z k := by
+theorem pass_ok {g code cd ex s t z k} (h : pass code s t = true)
+    (next : Resume g code cd ex t z k) : Resume g code cd ex s z k := by
   intro e own m hz he hm
   simp only [pass,opcode_eq,Bool.or_eq_true,decide_eq_true_eq] at h
   rcases h with rfl|h
@@ -62,6 +64,8 @@ theorem pass_ok {g code cd ret s t z k} (h : pass code s t = true)
   split at h <;> try contradiction
   rename_i d ts tags
   obtain ⟨dec,dest,rfl⟩ := of_decide_eq_true h
+  replace dec := ex.fetch dec
+  replace dest := ex.dest dest
   have stack := hm.2.1
   rw [tags] at stack
   obtain ⟨x,r,eq,hx,hs⟩ := rel_cons stack

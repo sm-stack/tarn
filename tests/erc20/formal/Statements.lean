@@ -1,6 +1,8 @@
 import Main
 import Witness
+import Creation
 import Tarn.Tx.Segments
+import Tarn.Tx.Constructor
 
 open Tarn.Tx
 
@@ -17,6 +19,8 @@ tx_segments dispatch code witness cuts states [initToken, totalSupply, balanceOf
 
 tx_encoded_call dispatch code
 
+theorem codeBytes : ∀ b ∈ code, b < 256 := by decide +kernel
+
 /-- info: 'Verified.encodedCall' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Verified.encodedCall
 
@@ -32,3 +36,11 @@ end Verified
 
 /-- info: 'dispatch.stdCore' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms dispatch.stdCore
+
+-- The constructor, for the runtime above and any bytes after it.
+namespace Created
+tx_deploys create Verified.code code witness cuts
+
+/-- info: 'Created.bytecode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Created.bytecode
+end Created

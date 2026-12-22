@@ -396,6 +396,26 @@ fn ordered_guard_cannot_cross_a_write() {
 }
 
 #[test]
+fn a_constructor_reads_its_arguments_and_returns_the_image() {
+    // Arrange: 35 bytes of image, so that neither suffix is aligned.
+    let (low, words) = lowered_with_stops("effect CodeArg(1) -\neffect CodeArg(0) 0\n\
+        effect SStore 1 1 0\neffect Deploy 2 0 1\nO 3\n", true);
+    let image: Vec<u8> = (1..=35).collect();
+    let options = Options { image: image.len(), ..Options::default() };
+    let built = emit_structured(&low, &words.places, &options, 0).unwrap();
+    let [a, b] = [U256::from(7), U256::MAX - U256::from(5)].map(|w| w.to_be_bytes::<32>());
+    let code = [&built.linked()[..], &image, &a, &b, &[0xff; 3]].concat();
+
+    // Act
+    let mut world = evmrun::World::new(&code);
+    let (out, _) = world.transact(Default::default(), U256::ZERO, &[]);
+
+    // Assert
+    assert_eq!(out.output().unwrap().as_ref(), [&image[..], &b, &a].concat());
+    assert_eq!(world.storage(evmrun::TARGET), [(U256::from(7), U256::from_be_bytes(b))].into());
+}
+
+#[test]
 fn effect_dependencies_survive_dead_results_and_repeated_operands() {
     let (_, _, built) = laid("effect Caller -\neffect Address 0\neffect SLoad 1 0\n\
         effect SLoad 2 0\neffect SStore 3 1 3\neffect SStore 4 1 3\n\

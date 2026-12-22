@@ -296,7 +296,8 @@ The ERC-20 `Statements.lean` checks the layout and replays each certificate
 locally.
 To regenerate and compare the witness with Cargo installed, run
 `./token.sh` here. It uses the existing ERC-20 regeneration target and
-compares its output with [Witness.lean](Witness.lean). Normal proof builds
+compares its output with [Witness.lean](Witness.lean) and
+[Creation.lean](Creation.lean), the 140-byte constructor. Normal proof builds
 use the checked-in witness and require no Rust build. Lake reads `Main`,
 `Statements` and `Spec` directly from `../../tests/erc20/formal`.
 
@@ -304,10 +305,8 @@ use the checked-in witness and require no Rust build. Lake reads `Main`,
 invalid inputs. `Token.runtime` and `Token.successful_runtime` apply
 `Verified.bytecode` to the two execution modes. `Token.initialization`
 assumes fresh zeroed persistent slots, a valid non-static initialization call
-and separation of the flag from the owner's key. The deployment factory must
-install this code and initialize atomically before exposing the contract.
-Factory behavior, authorization of the first caller and deployment are
-external. `Token.reinitialization` proves an empty revert and rollback for
+and separation of the flag from the owner's key. It is for code installed
+without the constructor. `Token.reinitialization` proves an empty revert and rollback for
 an already set flag. `Token.approval` and `Token.transferFrom_result` expose
 the approval and finite/infinite allowance results.
 
@@ -318,6 +317,27 @@ and unchanged supply directly on EthLib storage, alongside the success word.
 This is a single-call, two-balance statement. No global injectivity of
 Keccak, induction over transaction histories or aggregate supply invariant
 is claimed.
+
+### Creation messages
+
+[Create.lean](Bridge/Create.lean) follows `processCreateMessage` of EthLib.
+`creation_parts` splits it into the preparation, the frame of the init code
+and the deposit. `creation_installs` states that a creation that succeeds
+leaves an account whose code is the bytes the constructor theorem returns
+(`returnedBytes`), with the storage and logs of its final `Own`.
+`prepared_storage` proves that preparation leaves every slot zero, so no
+freshness of the address is assumed. `Token.creation` applies this to
+`initcode ++ abi.encode(owner, amount)`. The account then has the proved
+runtime, the whole supply belongs to the owner, and the other slots are zero.
+
+The theorems assume a message without value whose target is no precompile,
+`Execution` and `Discipline` for the frame as for any other run, and that
+Keccak-256 of the returned code is not the hash of empty code. `Execution`
+includes `Supported`, which `supported_of_scan` cannot supply here because the
+arguments after the code are arbitrary. Success is a premise. A deposit that
+cannot be paid, more than 24,576 bytes (EIP-170) and a first byte 0xef
+(EIP-3541) make the creation fail. The choice of the address, its collision
+check, the sender's nonce and the rest of the transaction are outside.
 
 ### Kernel replay and dependencies
 

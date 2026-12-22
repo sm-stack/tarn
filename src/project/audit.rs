@@ -449,16 +449,25 @@ fn tx_sources(entry: &str) -> Result<PathBuf> {
     Ok(core)
 }
 
+/// A constructor in Main and the code that runs it before the runtime.
+pub(super) struct Creation {
+    pub(super) entry: String,
+    pub(super) prologue: Vec<u8>,
+}
+
 // One Lean process checks Main and, when a runtime is supplied, the compiled
 // claim. Main's own checks come first in both the probe and the report.
-fn tx_probe(entry: &str, raw: bool, core: &Path, supplied: Option<&[u8]>) -> Result<String> {
+fn tx_probe(entry: &str, raw: bool, core: &Path, supplied: Option<(&[u8], Option<&Creation>)>) -> Result<String> {
     let mut modules = vec!["+Main"];
     let mut root = "Main";
     let mut claim = "none".to_owned();
-    if let Some(code) = supplied {
+    if let Some((code, creation)) = supplied {
         root = "Statements";
         modules.push("+Statements");
-        claim = format!("(some ({}, 0x{}))", code.len(), evmrun::to_hex(code));
+        let bytes = |code: &[u8]| format!("{}, 0x{}", code.len(), evmrun::to_hex(code));
+        let creation = creation.map_or("none".into(), |c|
+            format!("(some (\"{}\".toName, {}))", c.entry, bytes(&c.prologue)));
+        claim = format!("(some ({}, {creation}))", bytes(code));
     }
     let report = tx::probe(
         &modules,
@@ -489,15 +498,26 @@ pub(super) fn tx_main(entry: &str, raw: bool) -> Result<()> {
 }
 
 // Check the entry, the generated runtime, the compiled claim and fresh replay.
-pub(super) fn tx(entry: &str, raw: bool, supplied: &[u8], fresh: bool) -> Result<()> {
+pub(super) fn tx(entry: &str, raw: bool, supplied: &[u8], creation: Option<&Creation>, fresh: bool) -> Result<()> {
     let core = tx_sources(entry)?;
     let witness = fs::read_to_string("Witness.lean")?;
     compare(supplied, &literal(&witness)?)?;
-    let report = tx_probe(entry, raw, &core, Some(supplied))?;
+    if let Some(c) = creation {
+        if !c.entry.split('.').all(valid_name) {
+            return Err("invalid Tx constructor name".into());
+        }
+        compare(&c.prologue, &literal(&fs::read_to_string("Creation.lean")?)?)?;
+    }
+    let report = tx_probe(entry, raw, &core, Some((supplied, creation)))?;
     let claim = report.lines().find(|s| s.starts_with("Verified.bytecode Tx kernel type checked "))
         .ok_or("missing Tx kernel type check")?;
+    let created = report.lines().find(|s| s.starts_with("Created.bytecode Tx kernel type checked "));
+    if creation.is_some() != created.is_some() {
+        return Err("missing constructor kernel type check".into());
+    }
     if !fresh {
         println!("  {claim}");
+        created.iter().for_each(|line| println!("  {line}"));
         return Ok(());
     }
     lake(&["env", "leanchecker", "--fresh", "Statements"])?;
@@ -506,6 +526,12 @@ pub(super) fn tx(entry: &str, raw: bool, supplied: &[u8], fresh: bool) -> Result
         println!("  {name} SHA-256 {digest}");
     }
     println!("  {claim}");
+    created.iter().for_each(|line| println!("  {line}"));
+    if let Some(c) = creation {
+        let initcode = [&c.prologue, supplied].concat();
+        println!("  constructor {} B, initcode {} B · SHA-256 {:x}",
+            c.prologue.len(), initcode.len(), Sha256::digest(&initcode));
+    }
     println!("  {} B · SHA-256 {:x} · {} library pins · fresh Tx replay passed",
         supplied.len(), Sha256::digest(supplied), hashes.len());
     Ok(())

@@ -483,6 +483,75 @@ theorem runtime_transferFrom_infinite (cd : TxCall) (s : Own) (h : SpendCall cd)
   obtain ⟨r, effects, slot⟩ := runtime_spend cd s h safe ok
   exact ⟨r, effects, slot.trans (by rw [reserved, ite_eq_left (show limit cd s = W - 1 from inf)])⟩
 
+/-! Creation. Arguments are any bytes after the runtime, read as two words. -/
+
+def minted (cd : TxCall) (s : Own) (owner amount : Nat) :=
+  (((s.sstore Ledger.initialized 1).sstore Ledger.totalSupply amount).sstore (key cd owner) amount).emit
+    ⟨[Transfer.topic, 0, owner], bytesOf 32 amount⟩
+
+theorem create_result (image args : List Nat) (cd : TxCall) (s : Own) :
+    create image args cd s =
+      if callValue cd.toCall = 0 ∧ wordAt args 0 < 2^160 then
+        if cd.static then .halts
+        else deploy image [] cd (minted cd s (wordAt args 0) (wordAt args 1))
+      else .reverts [] := by
+  have value (k : Nat → External.Entry) : (Core.callValue >>= k) cd s = k (callValue cd.toCall) cd s := by
+    unfold Core.callValue; rfl
+  simp only [create, Constructor.unpaid, value]
+  by_cases free : callValue cd.toCall = 0
+  case neg => simp only [free, decide_false, Tx.bind_apply, req_apply, Bool.false_eq_true, ite_false, false_and, Run.bind]
+  by_cases ok : wordAt args 0 < 2^160
+  · have le : wordAt args 0 ≤ 2^160-1 := by omega
+    simp only [free, ok, le, Constructor.addr, Constructor.word, codeArg, construct, Ledger.initialized.set,
+      Ledger.totalSupply.set, Ledger.balances.set, Transfer.emit, Tx.bind_apply, req_apply, Run.bind,
+      decide_true, ite_true, true_and, sstore, write, addr_val ok]
+    cases hs : cd.static <;> simp only [hs, Run.bind, Bool.false_eq_true, ite_false, ite_true, Tx.bind_apply,
+      write, mappingSlot, List.foldl, logWords, wordsBytes, List.append_nil, Tx.emit, boolWord, minted, key]
+    rfl
+  · have le : ¬ wordAt args 0 ≤ 2^160-1 := by omega
+    simp only [free, ok, le, Constructor.addr, codeArg, Tx.bind_apply, req_apply, Run.bind,
+      decide_true, decide_false, ite_true, and_false, ite_false, Bool.false_eq_true]
+
+/-- The creation frame returns exactly the proved runtime and mints once. -/
+theorem runtime_create (cd : TxCall) (s : Own) (owner : Address) (amount : U256) (rest : List Nat)
+    (free : callValue cd.toCall = 0) (live : cd.static = false)
+    (sep : Ledger.initialized ≠ key cd owner.val) :
+    let args := wordsBytes [owner.val, amount.val] ++ rest
+    let t := minted cd s owner.val amount.val
+    let out := create Verified.code args cd s
+    Runs cd s (Created.code ++ (Verified.code ++ args)) out ∧
+    returnedBytes out = some (Verified.code, t) ∧
+    t.slot Ledger.initialized = 1 ∧ t.slot Ledger.totalSupply = amount.val ∧
+    t.slot (key cd owner.val) = amount.val ∧
+    t.logs = s.logs ++ [⟨[Transfer.topic, 0, owner.val], bytesOf 32 amount.val⟩] ∧
+    ∀ q, q ≠ Ledger.initialized → q ≠ Ledger.totalSupply → q ≠ key cd owner.val →
+      t.slot q = s.slot q := by
+  have a0 : wordAt (wordsBytes [owner.val, amount.val] ++ rest) 0 = owner.val :=
+    (wordAt_words rest [owner.val, amount.val] 0 (Nat.zero_lt_succ 1)).trans
+      (Nat.mod_eq_of_lt (Nat.lt_trans owner.bound (by decide)))
+  have a1 : wordAt (wordsBytes [owner.val, amount.val] ++ rest) 1 = amount.val :=
+    (wordAt_words rest [owner.val, amount.val] 1 (Nat.lt_succ_self 1)).trans (Nat.mod_eq_of_lt amount.bound)
+  have eq := create_result Verified.code (wordsBytes [owner.val, amount.val] ++ rest) cd s
+  rw [a0, a1, ite_eq_left ⟨free, owner.bound⟩, live, ite_eq_right (by decide)] at eq
+  refine ⟨Created.bytecode _ cd s, ?_, ?_, ?_, ?_, rfl, fun q ha hb hc => ?_⟩
+  · rw [eq, returned_deploy Verified.codeBytes, wordsBytes, List.append_nil]
+  all_goals simp only [minted, Own.slot, Own.sstore, Own.emit, put, ite_true, ite_eq_right sep,
+    ite_eq_right (show Ledger.initialized ≠ Ledger.totalSupply by decide)]
+  · split <;> rfl
+  · rw [ite_eq_right hc, ite_eq_right hb, ite_eq_right ha]
+
+/-- Nobody initializes a created token, in this transaction or later. -/
+theorem runtime_created_once (first second : TxCall) (s later : Own) (owner : Address) (amount : U256)
+    (h : InitCall second) (sep : Ledger.initialized ≠ key first owner.val)
+    (kept : later.slot Ledger.initialized = (minted first s owner.val amount.val).slot Ledger.initialized) :
+    Runs second later Verified.code (.reverts []) ∧ committed later (dispatch second later) = some later := by
+  refine runtime_reinitialize second later h (kept.trans ?_)
+  simp only [minted, Own.slot, Own.sstore, Own.emit, put, ite_true, ite_eq_right sep,
+    ite_eq_right (show Ledger.initialized ≠ Ledger.totalSupply by decide)]
+
+#print axioms create_result
+#print axioms runtime_create
+#print axioms runtime_created_once
 #print axioms approve_result
 #print axioms approve_succeeds
 #print axioms runtime_approve

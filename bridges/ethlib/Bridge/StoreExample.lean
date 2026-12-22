@@ -210,7 +210,7 @@ theorem agrees : Agree root z tree :=
 /-- `Agree` is not satisfied by any tree with this question. Here the
     source stores 1 in place of the answer. -/
 theorem refuted : ¬ Agree root z (.ask .gas pre fun _ => .pure [] (pre.sstore 0 1)) := by
-  rintro ⟨_,f,_,_,_,_,msg,_,w⟩
+  rintro ⟨_,f,_,_,_,_,msg,_,w,_⟩
   have eq := w.slot 0
   rw [msg] at eq
   exact absurd (eq.trans funded_gas.2.2.2) (by decide)

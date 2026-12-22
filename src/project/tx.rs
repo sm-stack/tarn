@@ -8,6 +8,7 @@ pub(super) struct TxProject {
     kind: String,
     name: String,
     entry: String,
+    constructor: Option<String>,
     optimizer_runs: Option<u64>,
     #[serde(default)]
     raw_entry: bool,
@@ -27,12 +28,13 @@ pub(super) fn manifest() -> Result<Option<TxProject>> {
     let p: TxProject = toml::from_str(&config)?;
     if p.kind != "tx"
         || !valid_name(&p.name)
-        || !p
-            .entry
-            .split('.')
+        || ![Some(&p.entry), p.constructor.as_ref()]
+            .into_iter()
+            .flatten()
+            .flat_map(|name| name.split('.'))
             .all(|s| valid_name(s) && !s.contains('-') && !s.as_bytes()[0].is_ascii_digit())
     {
-        return Err("expected kind = \"tx\", a project name and a Lean entry name".into());
+        return Err("expected kind = \"tx\", a project name and Lean names of the entry and any constructor".into());
     }
     Ok(Some(p))
 }
@@ -66,7 +68,8 @@ impl TxProject {
             ("build", []) => self.build(self.optimizer_runs.unwrap_or(500)),
             ("build", [flag, n]) if flag == "--runs" => self.build(n.parse()?),
             ("verify", []) | ("audit", [] | [_]) => {
-                if !Path::new("../out/Witness.hex").exists() {
+                let created = self.constructor.is_some() && !Path::new("../out/Creation.hex").exists();
+                if created || !Path::new("../out/Witness.hex").exists() {
                     audit::tx_main(&self.entry, self.raw_entry)?;
                     self.build(self.optimizer_runs.unwrap_or(500))?;
                 }
@@ -74,7 +77,8 @@ impl TxProject {
                 if let Some(actual) = supplied {
                     audit::compare(&actual, &bytes)?;
                 }
-                audit::tx(&self.entry, self.raw_entry, &bytes, cmd == "audit")
+                let creation = self.creation(&bytes)?;
+                audit::tx(&self.entry, self.raw_entry, &bytes, creation.as_ref(), cmd == "audit")
             }
             _ => Err(
                 "Tx commands: build [--runs N], verify, inspect [module], audit [file|0xHEX]"
@@ -101,6 +105,39 @@ impl TxProject {
         write_changed("Witness.lean", &fs::read_to_string("../out/Witness.lean")?)?;
         write_changed("Witness.hex", &fs::read_to_string("../out/Witness.hex")?)?;
         println!("{} built out/Witness.hex", self.name);
+        if let Some(name) = &self.constructor {
+            self.create(name)?;
+        }
         Ok(())
+    }
+
+    /// Lay out the prologue for the runtime just built. It runs once and no
+    /// byte of it is deposited, so size decides. Creation.hex is what a
+    /// creation transaction carries before the ABI words of the arguments.
+    fn create(&self, name: &str) -> Result<()> {
+        let runtime = audit::input("../out/Witness.hex")?;
+        let script = include_str!("TxCreate.lean").replace("@CREATE@", name);
+        write_changed(".lake/TxCreate.lean", &script)?;
+        let trace = run_command(
+            Command::new("lake")
+                .args(["env", "lean", "--run", ".lake/TxCreate.lean", &runtime.len().to_string()])
+                .arg(own_exe()?)
+                .args(["lean", "../out/Prologue.graph", "../out", "Prologue"])
+                .args(["--verify-ir", "--runs", "1", "--image", &runtime.len().to_string()]),
+        )?;
+        fs::write("../out/Prologue.trace", &trace)?;
+        print!("{}", String::from_utf8(trace)?);
+        write_changed("Creation.lean", &fs::read_to_string("../out/Prologue.lean")?)?;
+        let initcode = [audit::input("../out/Prologue.hex")?, runtime].concat();
+        write_changed("../out/Creation.hex", &evmrun::to_hex(&initcode))?;
+        println!("{} built out/Creation.hex", self.name);
+        Ok(())
+    }
+
+    fn creation(&self, runtime: &[u8]) -> Result<Option<audit::Creation>> {
+        let Some(name) = &self.constructor else { return Ok(None) };
+        let initcode = audit::input("../out/Creation.hex")?;
+        let prologue = initcode.strip_suffix(runtime).ok_or("Creation.hex does not end in the runtime")?;
+        Ok(Some(audit::Creation { entry: name.clone(), prologue: prologue.to_vec() }))
     }
 }

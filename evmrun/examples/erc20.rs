@@ -1,8 +1,8 @@
 //! Stateful Osaka differential runner. Invoke via tests/erc20/Makefile after
 //! regenerating the checked runtime. Only the optional comparison needs solc.
 use evmrun::{keccak, load_code, to_hex, World, TARGET};
-use revm::context::result::ExecutionResult;
-use revm::primitives::{address, Address, Bytes, Log, U256};
+use revm::context::result::{ExecutionResult, Output};
+use revm::primitives::{address, Address, Bytes, Log, TxKind, U256};
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, fs};
 
@@ -92,8 +92,8 @@ fn invalid(label: &'static str, from: Address, data: Vec<u8>) -> Tx {
     }
 }
 
-#[derive(Default)]
 struct Model {
+    at: Address,
     initialized: bool,
     supply: U256,
     balances: BTreeMap<Address, U256>,
@@ -109,17 +109,27 @@ use Failure::*;
 
 type Expected = Result<(U256, Option<Log>), Failure>;
 
-fn event(signature: &str, from: Address, to: Address, amount: U256) -> Expected {
+fn event(at: Address, signature: &str, from: Address, to: Address, amount: U256) -> Expected {
     let topics = vec![
         keccak(signature.as_bytes()).into(),
         from.into_word(),
         to.into_word(),
     ];
     let data = Bytes::from(amount.to_be_bytes::<32>());
-    Ok((ONE, Some(Log::new(TARGET, topics, data).unwrap())))
+    Ok((ONE, Some(Log::new(at, topics, data).unwrap())))
 }
 
 impl Model {
+    fn new(at: Address) -> Self {
+        Model {
+            at,
+            initialized: false,
+            supply: ZERO,
+            balances: BTreeMap::new(),
+            allowances: BTreeMap::new(),
+        }
+    }
+
     fn balance(&self, a: Address) -> U256 {
         self.balances.get(&a).copied().unwrap_or_default()
     }
@@ -152,7 +162,7 @@ impl Model {
             Allowance(a, b) => return Ok((self.limit(a, b), None)),
             Approve(b, n) => {
                 self.allowances.insert((caller, b), n);
-                return event("Approval(address,address,uint256)", caller, b, n);
+                return event(self.at, "Approval(address,address,uint256)", caller, b, n);
             }
             op @ (Transfer(b, n) | Spend(_, b, n)) => {
                 let a = if let Spend(a, _, _) = op { a } else { caller };
@@ -172,7 +182,7 @@ impl Model {
                 (a, b, n)
             }
         };
-        event("Transfer(address,address,uint256)", src, dst, n)
+        event(self.at, "Transfer(address,address,uint256)", src, dst, n)
     }
 
     // Equality of the complete sparse maps checks zeros as well as all
@@ -252,7 +262,7 @@ fn run(
     model: &Model,
     solady: bool,
 ) -> Value {
-    let (result, profile) = w.transact(t.from, t.value, &t.data);
+    let (result, profile) = w.transact_to(TxKind::Call(model.at), t.from, t.value, &t.data);
     match (&result, expected) {
         (ExecutionResult::Success { .. }, Ok((n, log))) => {
             let output = result.output().unwrap().as_ref();
@@ -286,7 +296,7 @@ fn run(
         }
         _ => panic!("{t:?} expected {expected:?}, got {result:?}"),
     }
-    assert_eq!(w.storage(TARGET), model.storage(solady), "{t:?}");
+    assert_eq!(w.storage(model.at), model.storage(solady), "{t:?}");
     let mut floor = 0;
     let mut overhead = 0;
     // Include all instructions through the matching selector JUMPI.
@@ -472,7 +482,7 @@ const GAS_LIMITS: [(&str, u64); 26] = [
 
 fn differential(code: &[u8]) {
     let mut w = world(code);
-    let mut model = Model::default();
+    let mut model = Model::new(TARGET);
     let mut seed = SEED;
     let abi = abi_cases();
     let offset = abi.len();
@@ -515,6 +525,70 @@ fn differential(code: &[u8]) {
     );
 }
 
+/// Creation transactions with the init code and the ABI words after it. The
+/// account must hold the checked runtime and what `initialize` would leave,
+/// and the calls that follow must agree with the model as before.
+fn creation(init: &[u8], runtime: &[u8]) {
+    let [a, b, ..] = PEOPLE;
+    let supply = UNIT * U256::from(1000);
+    let send = |w: &mut World, value: U256, args: &[u8]| {
+        w.transact_to(TxKind::Create, a, value, &[init, args].concat()).0
+    };
+    let words = |owner: Address, n: U256| Init(owner, n).encode()[4..].to_vec();
+    let created = |owner: Address, n: U256, args: &[u8]| {
+        let mut w = world(&[]);
+        let result = send(&mut w, ZERO, args);
+        let ExecutionResult::Success { output: Output::Create(code, Some(at)), .. } = &result else {
+            panic!("creation failed {result:?}")
+        };
+        let at = *at;
+        let mut model = Model::new(at);
+        let expected = model.apply(&tx("create", a, Init(owner, n)));
+        assert_eq!(code.as_ref(), runtime);
+        assert_eq!(w.code_at(at), runtime);
+        assert_eq!(result.logs(), expected.unwrap().1.as_slice());
+        assert_eq!(w.storage(at), model.storage(false));
+        (w, model, result.tx_gas_used())
+    };
+
+    let (mut w, mut model, gas) = created(b, supply, &words(b, supply));
+    // The one-shot initializer is spent before anybody can call it.
+    for t in [
+        tx("initialize", a, Init(a, supply)),
+        tx("transfer", b, Transfer(a, supply)),
+    ]
+    .into_iter()
+    .chain(abi_cases())
+    .chain(cases())
+    {
+        let expected = model.apply(&t);
+        run(runtime, &mut w, &t, &expected, &model, false);
+    }
+    created(b, ZERO, &words(b, ZERO));
+    created(Address::ZERO, MAX, &words(Address::ZERO, MAX));
+    created(b, ONE, &[words(b, ONE), vec![0xff; 40]].concat());
+    // Words past the end of the code read as zero, where solc reverts.
+    created(b, ZERO, &words(b, ZERO)[..32]);
+
+    let mut dirty = words(b, ONE);
+    dirty[11] = 1;
+    for (value, args) in [(ONE, words(b, ONE)), (ZERO, dirty)] {
+        let mut w = world(&[]);
+        let result = send(&mut w, value, &args);
+        let ExecutionResult::Revert { output, .. } = &result else {
+            panic!("expected a revert, got {result:?}")
+        };
+        assert!(output.is_empty() && result.logs().is_empty());
+        let at = a.create(0);
+        assert!(w.code_at(at).is_empty() && w.storage(at).is_empty());
+    }
+    println!(
+        "Creation of {} B from {} B init code passed, {gas} gas with its arguments",
+        runtime.len(),
+        init.len()
+    );
+}
+
 fn artifact(name: &str) -> Value {
     let file = format!("out/reference/out/Reference.sol/{name}.json");
     serde_json::from_str(&fs::read_to_string(file).unwrap()).unwrap()
@@ -550,7 +624,7 @@ fn compare(code: &[u8]) {
         reference["methodIdentifiers"].as_object().unwrap().len()
     );
     let (mut tarn, mut solady) = (world(code), world(&other));
-    let mut model = Model::default();
+    let mut model = Model::new(TARGET);
     let mut rows = vec![];
     for t in cases().into_iter().chain([
         tx("name", PEOPLE[0], Name),
@@ -580,7 +654,10 @@ fn compare(code: &[u8]) {
 fn main() {
     let code = load_code("formal/Witness.hex");
     match std::env::args().nth(1).as_deref() {
-        None => differential(&code),
+        None => {
+            differential(&code);
+            creation(&load_code("out/Creation.hex"), &code);
+        }
         Some("--solady") => compare(&code),
         _ => panic!("expected no arguments or --solady"),
     }

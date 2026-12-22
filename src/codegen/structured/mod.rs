@@ -1250,7 +1250,14 @@ pub fn emit_structured(low: &Lowered, places: &Places, opt: &Options, base: usiz
             Ok(built)
         })
     };
-    if !arrays { return build_one(low, opt).map_err(|e| e.to_string()); }
+    if !arrays {
+        let mut built = build_one(low, opt).map_err(|e| e.to_string())?;
+        // Only an ordered frame reads its own code without a table.
+        if built.relocs.iter().any(|site| matches!(site.kind, RelocKind::CodeEnd(_))) {
+            link_rom(&mut built, Vec::new(), base, false)?;
+        }
+        return Ok(built);
+    }
     let build = |low: &Lowered, opt: &Options| {
         if opt.pressure {
             let mut projected = low.clone();

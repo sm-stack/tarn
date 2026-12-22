@@ -38,6 +38,10 @@ private def primitive (a : Expr) : MetaM Expr := do
   return a
 
 private def txHead (e : Expr) : MetaM (Option ActionHead) := do
+  -- The image is no operand. The checker takes its length from the layout.
+  if e.isAppOfArity ``deploy 2 then
+    let ws ← txWords e.appArg!
+    return some (.result (mkApp2 (mkConst ``deploy) (e.getArg! 0) (← mkListLit (mkConst ``Nat) ws.toList)))
   if let some b ← actionBody? ``Tx e then return some (.unfold b)
   if e.isAppOfArity ``_root_.ite 5 && (e.getArg! 0).isAppOf ``Tx then
     -- Stop before mayIf packs terminal alternatives into one result tuple.
@@ -66,6 +70,9 @@ private def txHead (e : Expr) : MetaM (Option ActionHead) := do
   if a.isAppOf ``Core.callValue then return step ``E.value
   if a.isAppOf ``Tx.selector then return step ``Tarn.Op.shr #[a.appArg!]
   if a.isAppOf ``argument then return step ``E.arg #[a.appArg!] true
+  -- Effect is a pinned type. A data count no LOG has names this read.
+  if a.isAppOf ``codeArg then
+    return step ``Effect.log #[mkRawNatLit DAG.argCount, a.appArg!] true
   if a.isAppOf ``mappingKey then return step ``E.hash2 #[mkRawNatLit 0, scalarArg a.appArg!]
   if a.isAppOf ``mappingSlot then
     return step ``E.hash2 (#[a.appArg!] ++ (← txWords a.appFn!.appArg!))
@@ -124,14 +131,20 @@ private partial def readArms (call : Expr) : ReadM Expr := do
     let yes ← readArms (t.getArg! 3)
     set parent
     return mkApp3 (mkConst ``DAG.Arms.sel) pre yes (← readArms t.appArg!)
-  let xs ← items (← head #[] t)
-  return mkApp (mkConst ``DAG.Arms.leaf) (← block xs.toArray)
+  let last := if t.isAppOf ``deploy then ``DAG.Arms.deploy else ``DAG.Arms.leaf
+  let xs ← items (← head #[] (if t.isAppOf ``deploy then t.appArg! else t))
+  return mkApp (mkConst last) (← block xs.toArray)
 
 elab "ordered_ap% " f:ident : term => do
   let name ← realizeGlobalConstNoOverloadWithInfo f
-  let (tree, _) ← (readArms (mkConst name)).run
-    {imperative := true, action? := some txHead, path := #[name]}
-  return tree
+  -- A constructor also takes its image and its arguments. Neither may
+  -- reach the graph except as the operand of a read of the code.
+  forallTelescope (← getConstInfo name).type fun xs _ => do
+    let (tree, _) ← (readArms (mkAppN (mkConst name) xs)).run
+      {imperative := true, action? := some txHead, path := #[name]}
+    if tree.hasAnyFVar (fun x => xs.contains (.fvar x)) then
+      throwError "the constructor uses its bytes other than through codeArg and deploy"
+    return tree
 
 deriving instance ToExpr for Tarn.Kernel.Part
 deriving instance ToExpr for Tarn.Kernel.Out
@@ -151,6 +164,7 @@ elab "ordered_entry% " f:ident : term => do
 private partial def linkAction (cd hash eq s src : Expr) : MetaM Expr := do
   let e := src.headBeta.consumeMData
   if let .letE _ _ v body _ := e then return ← linkAction cd hash eq s (body.instantiate1 v)
+  if e.isAppOf ``deploy then return ← mkEqRefl (mkApp2 e cd s)
   if let some b ← actionBody? ``Tx e then return ← linkAction cd hash eq s b
   let continueWith (rule : Expr) : MetaM Expr := do
     let t ← inferType rule
@@ -233,6 +247,23 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) : CommandElabM Unit
   liftCoreM <| addDecl (.defnDecl {info with name := spec, value})
   liftTermElabM <| Read.checkEquation (spec ++ `same) (mkConst name) (mkConst spec) proof
 
+private def linkCreate (name source : Name) : MetaM Unit := do
+  let list := toTypeExpr (List Nat)
+  let lhs := mkConst source
+  let read := mkConst (name ++ `read)
+  let proof ← withLocalDeclD `image list fun image => withLocalDeclD `args list fun args =>
+    withLocalDeclD `cd (mkConst ``TxCall) fun cd => do
+    withLocalDeclD `hash (← mkArrow list (mkConst ``Nat)) fun hash =>
+    withLocalDeclD `eq (mkApp2 (mkConst ``DAG.Represents) cd hash) fun eq =>
+    withLocalDeclD `pre (mkConst ``Own) fun pre => do
+      let h ← linkAction cd hash eq pre (mkApp2 lhs image args)
+      mkLambdaFVars #[image,args,cd,hash,eq,pre] h
+  let type ← withLocalDeclD `image list fun image => withLocalDeclD `args list fun args => do
+    mkForallFVars #[image,args] (← mkEq (mkApp2 (mkConst name) image args)
+      (mkApp3 (mkConst ``DAG.Entry.runWith) read image args))
+  let value := mkApp3 (mkConst ``DAG.linkedWith) read lhs proof
+  addDecl (.thmDecl {name := name ++ `stdCore, type, value, levelParams := []})
+
 private def linkEntry (name source : Name) : MetaM Unit := do
   let lhs := mkConst source
   let rhs := mkApp (mkConst ``DAG.Entry.run) (mkConst (name ++ `read))
@@ -250,7 +281,10 @@ private def linkEntry (name source : Name) : MetaM Unit := do
   let f := stx[1]
   let name ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo f
   let .defnInfo info ← getConstInfo name | throwUnsupportedSyntax
-  unless info.type.isAppOf ``Tx do throwUnsupportedSyntax
+  let create := info.type.isArrow && info.type.getNumHeadForalls == 2 &&
+    info.type.getForallBody.isAppOf ``Tx && (← liftTermElabM <| forallTelescope info.type fun xs _ =>
+      xs.allM fun x => do isDefEq (← inferType x) (toTypeExpr (List Nat)))
+  unless create || info.type.isAppOf ``Tx do throwUnsupportedSyntax
   liftTermElabM <| checkControl name
   let used := info.value.getUsedConstants
   let wrappers := accessors.getState (← getEnv)
@@ -265,6 +299,11 @@ private def linkEntry (name source : Name) : MetaM Unit := do
   elabCommand (← `(def $ap : DAG.Arms := ordered_ap% $normalized))
   elabCommand (← `(def $body : DAG.Entry := ordered_entry% $ap))
   unless (← get).messages.hasErrors do
+    if create then
+      -- Wrappers are normalized before, by tx_constructor.
+      unless source == name do throwError "use tx_constructor for typed constructor arguments"
+      liftTermElabM <| linkCreate name source
+      return
     liftTermElabM <| linkEntry name source
     let eq := mkIdent (`_root_ ++ name ++ `stdCore)
     let runEq := mkIdent (`_root_ ++ name ++ `run_eq)

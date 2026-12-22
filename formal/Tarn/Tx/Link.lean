@@ -69,17 +69,27 @@ private theorem pair (cd : TxCall) (x y : Nat) :
     hashPair cd x y = cd.toCall.hashWords [x,y] := by
   simp [hashPair, Call.hashWords, Kernel.wordBytes_eq, bytes_mod]
 
-def sourceRun (a : Entry) (cd : TxCall) (hash : List Nat → Nat) (s : Own) :=
-  a.body.eval (fun e => lookup a.nodes cd hash e a.nodes.length) cd [] (fun _ _ => .halts) Kernel.noEnv s
+def sourceRun (a : Entry) (cd : TxCall) (hash : List Nat → Nat) (s : Own) (ex : Extra := {}) :=
+  a.body.eval (fun e => lookup a.nodes cd hash e a.nodes.length) cd ex (fun _ _ => .halts) Kernel.noEnv s
 
 def Represents (cd : TxCall) (hash : List Nat → Nat) :=
   ∀ x y, hashPair cd x y = hash [x,y]
+
+theorem linkedWith (a : Entry) (f : List Nat → List Nat → Tx (List Nat))
+    (h : ∀ image args cd hash, Represents cd hash → ∀ s,
+      f image args cd s = sourceRun a cd hash s ⟨[],image,args⟩) (image args : List Nat) :
+    f image args = a.runWith image args := by
+  funext cd s
+  rw [h image args cd cd.toCall.hashWords (pair cd)]
+  unfold sourceRun Entry.runWith Flow.run
+  rw [show (fun e => lookup a.nodes cd cd.toCall.hashWords e a.nodes.length) = value a.nodes cd from
+    funext fun e => lookup_eq _ _ e _]
 
 theorem linked (a : Entry) (f : Tx (List Nat))
     (h : ∀ cd hash, Represents cd hash → ∀ s, f cd s = sourceRun a cd hash s) : f = a.run := by
   funext cd s
   rw [h cd cd.toCall.hashWords (pair cd)]
-  unfold sourceRun Entry.run Flow.run
+  unfold sourceRun Entry.run Entry.runWith Flow.run
   rw [show (fun e => lookup a.nodes cd cd.toCall.hashWords e a.nodes.length) = value a.nodes cd from
     funext fun e => lookup_eq _ _ e _]
 

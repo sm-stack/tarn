@@ -34,9 +34,9 @@ theorem bounded {e j a} (he : Bounded e) (ha : a < W) : Bounded (bindWord e j a)
   simp only [bindWord,put]
   split <;> first | exact ha | exact he k
 
-theorem gas_ok {z g w code cd ret s j t k} (v : Valid g w)
-    (h : gas w code s j = some t) (next : Resume w.low code cd ret t z k) :
-    Resume w.low code cd ret s z fun e own =>
+theorem gas_ok {z g w code cd} {ex : Extra} {s j t k} (v : Valid g w)
+    (h : gas w code s j = some t) (next : Resume w.low code cd ex t z k) :
+    Resume w.low code cd ex s z fun e own =>
       .ask .gas own fun a => k (bindWord e j (a % W)) own := by
   intro e own m hz he hm
   simp only [gas,opcode_eq] at h
@@ -44,8 +44,9 @@ theorem gas_ok {z g w code cd ret s j t k} (v : Valid g w)
   rename_i ok
   cases h
   obtain ⟨dec,node,fr⟩ := ok
+  replace dec := ex.fetch dec
   rw [From]
-  refine ⟨1,fun a => ⟨⟨s.pc+1,a % W :: m.stack,m.mem⟩,own,ret⟩,?_,fun a => ?_⟩
+  refine ⟨1,fun a => ⟨⟨s.pc+1,a % W :: m.stack,m.mem⟩,own,ex.ret⟩,?_,fun a => ?_⟩
   · simp only [segment,step,hm.1,dec,execute]
   · have lt : a % W < W := Nat.mod_lt _ (by decide)
     exact next _ _ _ hz (bounded he lt) ⟨rfl,bound v lt node fr hm.2.1,memOk_nil' _⟩
@@ -78,10 +79,10 @@ def asks (v : Kernel.Env → Nat → Nat) (cd : TxCall) (gas addr value : Nat) (
     .ask (.call (v e addr) (v e value) (v e gas) (wordsBytes (data.map (v e)))) own
       (reply j k e own)
 
-theorem call_ok {z g w code cd ret s gas addr value data j t k} (v : Valid g w)
+theorem call_ok {z g w code cd} {ex : Extra} {s gas addr value data j t k} (v : Valid g w)
     (h : call g w code s gas addr value data j = some t)
-    (next : ∀ d, Resume w.low code cd d t z (k d)) :
-    Resume w.low code cd ret s z
+    (next : ∀ d, Resume w.low code cd {ex with ret := d} t z (k d)) :
+    Resume w.low code cd ex s z
       (asks (DAG.value g cd) cd gas addr value data j k) := by
   intro e own m hz he hm
   simp only [call,opcode_eq] at h
@@ -91,6 +92,7 @@ theorem call_ok {z g w code cd ret s gas addr value data j t k} (v : Valid g w)
   rename_i ok
   cases h
   obtain ⟨⟨dec,args,small⟩,⟨rfl,lt,outs⟩,node,fr⟩ := ok
+  replace dec := ex.fetch dec
   obtain ⟨rest,eq,hs⟩ := pop v args he hm.2.1
   have stack := hm.2.1
   rw [tags] at stack hs
@@ -157,9 +159,9 @@ def copies (ret : List Nat) (off j : Nat) (k : Tail) : Tail := fun e own =>
     k (bindWord e j (loadWord (fun i => (ret.drop off).getD i 0) 0)) own
   else .halts
 
-theorem copy_ok {z g w code cd ret s off j t k} (v : Valid g w)
-    (h : copy w code s off j = some t) (next : Resume w.low code cd ret t z k) :
-    Resume w.low code cd ret s z (copies ret off j k) := by
+theorem copy_ok {z g w code cd} {ex : Extra} {s off j t k} (v : Valid g w)
+    (h : copy w code s off j = some t) (next : Resume w.low code cd ex t z k) :
+    Resume w.low code cd ex s z (copies ex.ret off j k) := by
   intro e own m hz he hm
   simp only [copy,opcode_eq] at h
   split at h <;> try contradiction
@@ -168,6 +170,7 @@ theorem copy_ok {z g w code cd ret s off j t k} (v : Valid g w)
   rename_i ok
   cases h
   obtain ⟨⟨dec,rfl,rfl⟩,node,fr⟩ := ok
+  replace dec := ex.fetch dec
   have stack := hm.2.1
   rw [tags] at stack
   obtain ⟨_,_,eq,ha,h1⟩ := rel_cons stack
@@ -177,12 +180,12 @@ theorem copy_ok {z g w code cd ret s off j t k} (v : Valid g w)
   unfold copies
   split
   · rename_i enough
-    have lt := loadWord_lt (fun i => (ret.drop o).getD i 0) 0
+    have lt := loadWord_lt (fun i => (ex.ret.drop o).getD i 0) 0
     have top := bound v lt node fr h3
-    refine onward (m' := ⟨⟨s.pc+1,r,copyBytes (ret.drop o) dst 32 m.mem⟩,own,ret⟩)
+    refine onward (m' := ⟨⟨s.pc+1,r,copyBytes (ex.ret.drop o) dst 32 m.mem⟩,own,ex.ret⟩)
       (by simp only [step,hm.1,dec,execute,eq,enough,ite_true])
       (next _ _ _ hz (bounded he lt) ⟨rfl,top.2,fun asm _ => ?_⟩)
-    have len : min 32 (ret.drop o).length = 32 := by
+    have len : min 32 (ex.ret.drop o).length = 32 := by
       rw [List.length_drop]; exact Nat.min_eq_left (by omega)
     refine holds_here (w := Seg.word dst _) (a := dst) rfl top.1 (fun k h1 h2 => ?_)
       (fun k hk => ?_) (fun _ _ => lt) (memOk_nil' m.mem asm ‹_›)
@@ -205,12 +208,12 @@ inductive Slice where
   | seq (p : Flow) (cut : CState) (next : Slice)
   | flow (p : Flow)
 
-def Slice.eval (v : Kernel.Env → Nat → Nat) (cd : TxCall) : Slice → List Nat → Tail
-  | .gas j p,ret => fun e own => .ask .gas own fun a => eval v cd p ret (bindWord e j (a % W)) own
-  | .call a b c d j p,_ => asks v cd a b c d j (eval v cd p)
-  | .copy off j p,ret => copies ret off j (eval v cd p ret)
-  | .seq p _ q,ret => p.eval v cd ret (eval v cd q ret)
-  | .flow p,ret => p.eval v cd ret fun _ _ => .halts
+def Slice.eval (v : Kernel.Env → Nat → Nat) (cd : TxCall) : Slice → Extra → Tail
+  | .gas j p,ex => fun e own => .ask .gas own fun a => eval v cd p ex (bindWord e j (a % W)) own
+  | .call a b c d j p,ex => asks v cd a b c d j fun d => eval v cd p {ex with ret := d}
+  | .copy off j p,ex => copies ex.ret off j (eval v cd p ex)
+  | .seq p _ q,ex => p.eval v cd ex (eval v cd q ex)
+  | .flow p,ex => p.eval v cd ex fun _ _ => .halts
 
 def Slice.check (g : Nodes) (w : Witness) (l : Layout) (code : List Nat) :
     Slice → CState → Bool
@@ -222,35 +225,37 @@ def Slice.check (g : Nodes) (w : Witness) (l : Layout) (code : List Nat) :
   | .seq p t q,s => DAG.check g w l code p s (some t) && check g w l code q t
   | .flow p,s => DAG.check g w l code p s none
 
-theorem Slice.check_ok {g w l code} (v : Valid g w) (cd z) :
-    ∀ (p : Slice) s ret, check g w l code p s = true →
-      Resume w.low code cd ret s z (p.eval (DAG.value g cd) cd ret)
-  | .gas j p,s,ret,h => by
+theorem Slice.check_ok {g w l code} (v : Valid g w) (size : l.image = 0) (cd z) :
+    ∀ (p : Slice) s (ex : Extra), ex.image = [] → check g w l code p s = true →
+      Resume w.low code cd ex s z (p.eval (DAG.value g cd) cd ex)
+  | .gas j p,s,ex,no,h => by
     simp only [check,Option.any_eq_true,Option.bind_eq_some_iff] at h
     obtain ⟨u,⟨t,hs,ht⟩,hp⟩ := h
-    exact next_ok v hs (gas_ok v ht (check_ok v cd z p u ret hp))
-  | .call a b c d j p,s,ret,h => by
+    exact next_ok v hs (gas_ok v ht (check_ok v size cd z p u ex no hp))
+  | .call a b c d j p,s,ex,no,h => by
     simp only [check,Option.any_eq_true,Option.bind_eq_some_iff] at h
     obtain ⟨u,⟨t,hs,ht⟩,hp⟩ := h
-    exact next_ok v hs (call_ok v ht fun d => check_ok v cd z p u d hp)
-  | .copy off j p,s,ret,h => by
+    exact next_ok v hs (call_ok v ht fun d => check_ok v size cd z p u {ex with ret := d} no hp)
+  | .copy off j p,s,ex,no,h => by
     simp only [check,Option.any_eq_true,Option.bind_eq_some_iff] at h
     obtain ⟨u,⟨t,hs,ht⟩,hp⟩ := h
-    exact next_ok v hs (copy_ok v ht (check_ok v cd z p u ret hp))
-  | .seq p t q,s,ret,h => by
+    exact next_ok v hs (copy_ok v ht (check_ok v size cd z p u ex no hp))
+  | .seq p t q,s,ex,no,h => by
     simp only [check,Bool.and_eq_true] at h
-    exact DAG.check_ok v cd ret p s (some t) z _ h.1
-      (by rintro _ ⟨⟩; exact check_ok v cd z q t ret h.2)
-  | .flow p,s,ret,h => DAG.check_ok v cd ret p s none z _ h (by simp)
+    exact DAG.check_ok v cd ex (by rw [no,size]; rfl) p s (some t) z _ h.1
+      (by rintro _ ⟨⟩; exact check_ok v size cd z q t ex no h.2)
+  | .flow p,s,ex,no,h => DAG.check_ok v cd ex (by rw [no,size]; rfl) p s none z _ h (by simp)
 
 def accepts (g : Nodes) (p : Slice) (w : Witness) (l : Layout) (code : List Nat) :=
-  upper g w && p.check g w l code ⟨0,[],[]⟩
+  upper g w && decide (l.image = 0) && p.check g w l code ⟨0,[],[]⟩
 
 theorem verified {g p w l code} (h : accepts g p w l code = true) (cd pre) :
-    Runs cd pre code (p.eval (DAG.value g cd) cd [] Kernel.noEnv pre) := by
-  obtain ⟨u,c⟩ := Bool.and_eq_true_iff.mp h
-  exact p.check_ok (upper_ok u) cd 0 _ [] c Kernel.noEnv pre
+    Runs cd pre code (p.eval (DAG.value g cd) cd {} Kernel.noEnv pre) := by
+  simp only [accepts,Bool.and_eq_true,decide_eq_true_eq] at h
+  obtain ⟨⟨u,size⟩,c⟩ := h
+  have run := p.check_ok (upper_ok u) size cd 0 _ {} rfl c Kernel.noEnv pre
     ⟨0,[],fun _ => 0⟩ rfl (fun _ => Nat.zero_lt_succ _) ⟨rfl,trivial,memOk_nil' _⟩
+  rwa [Extra.full_ret] at run
 
 /-! GAS, then a Flow that returns the answer. -/
 
@@ -333,7 +338,7 @@ theorem relay_checked :
 
 /-- What follows a successful CALL, with the bound words in place. -/
 private theorem relay_reply (cd : TxCall) (own : Own) (d : List Nat) (e : Kernel.Env) :
-    (replyPath 0 10).eval (DAG.value relayNodes cd) cd d (bindWord e 5 1) own =
+    (replyPath 0 10).eval (DAG.value relayNodes cd) cd ⟨d,[],[]⟩ (bindWord e 5 1) own =
       if (if 31 < d.length % W then 1 else 0) = 0 then .reverts [] else
       if 0 + 32 ≤ d.length then
         if cd.static then .halts else
@@ -341,7 +346,7 @@ private theorem relay_reply (cd : TxCall) (own : Own) (d : List Nat) (e : Kernel
           .pure [first,e.word 1] ((own.emit ⟨[],wordsBytes [first]⟩).sstore 0 (e.word 2))
       else .halts := by
   have tree (v : Kernel.Env → Nat → Nat) (e : Kernel.Env) :
-      (replyPath 0 10).eval v cd d e own =
+      (replyPath 0 10).eval v cd ⟨d,[],[]⟩ e own =
         let e7 := bindWord e 7 (d.length % W)
         let e10 := bindWord e7 10 (loadWord (fun i => (d.drop 0).getD i 0) 0)
         if v e 5 = 0 then .reverts [] else if v e7 9 = 0 then .reverts [] else
@@ -361,7 +366,7 @@ private theorem relay_reply (cd : TxCall) (own : Own) (d : List Nat) (e : Kernel
   cases cd.static <;> rfl
 
 theorem relay_runs (cd : TxCall) (pre : Own) : Runs cd pre relayCode (relay cd pre) := by
-  have eq : relay cd pre = (relayPath 2 3 1 [4] 0 10).eval (DAG.value relayNodes cd) cd []
+  have eq : relay cd pre = (relayPath 2 3 1 [4] 0 10).eval (DAG.value relayNodes cd) cd {}
       Kernel.noEnv pre := by
     simp only [relay,bind,Run.bind,sload,Tx.gas,Tx.call,MonadTarn.readCall]
     refine congrArg (RunWith.ask _ _) (funext fun a => ?_)

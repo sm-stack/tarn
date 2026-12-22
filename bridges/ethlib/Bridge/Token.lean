@@ -1,6 +1,7 @@
-/- Transport the checked ERC-20 dispatch and TokenSpec results to Fusaka
-   frames. Deployment and ordering of calls remain external. -/
-import Bridge.StateRun
+/- Transport the checked ERC-20 constructor, dispatch and TokenSpec results
+   to Fusaka frames. The transaction around the creation message and the
+   order of later calls remain external. -/
+import Bridge.Create
 import Spec
 
 namespace Osaka.Tx.Token
@@ -11,11 +12,16 @@ open EthLib.Execution.State (TransactionState)
 
 open Tarn.Tx.DAG
 
+private theorem closed_deploy (image ws : List Nat) (cd : TxCall) (s : Own) :
+    Closed (deploy image ws cd s) := by
+  unfold deploy output
+  split <;> trivial
+
 -- Every terminal Flow exit is local. Induct also over branch continuations
 -- so this argument is independent of selector order and return width.
 private theorem closed_eval (v : Tarn.Kernel.Env → Nat → Nat) (cd : TxCall)
-    (p : Flow) (k : Tail) (hk : ∀ e s, Closed (k e s)) (e : Tarn.Kernel.Env) (s : Own) :
-    Closed (p.eval v cd [] k e s) := by
+    (ex : Extra) (p : Flow) (k : Tail) (hk : ∀ e s, Closed (k e s)) (e : Tarn.Kernel.Env) (s : Own) :
+    Closed (p.eval v cd ex k e s) := by
   induction p generalizing k e s with
   | branch _ _ _ _ y n rest =>
     simp only [Flow.eval]
@@ -28,22 +34,27 @@ private theorem closed_eval (v : Tarn.Kernel.Env → Nat → Nat) (cd : TxCall)
     · exact n k hk _ _
     · exact y k hk _ _
   | pass => exact hk e s
-  | read _ _ _ ih | method _ ih =>
+  | read _ _ _ ih | arg _ _ _ ih | method _ ih =>
     simp only [Flow.eval]
     exact ih k hk _ _
   | write _ _ _ _ ih | log _ _ _ ih | require _ _ _ ih =>
     simp only [Flow.eval]
     split <;> first | exact ih k hk _ _ | trivial
   | revert | finish | buffer => trivial
+  | deploy => simp only [Flow.eval]; exact closed_deploy _ _ _ _
 
-private theorem entry_closed (a : DAG.Entry) {f : External.Entry} (h : f = a.run)
-    (cd : TxCall) (s : Own) : Closed (f cd s) := by
+private theorem entry_closed (a : DAG.Entry) (image args : List Nat) {f : External.Entry}
+    (h : f = a.runWith image args) (cd : TxCall) (s : Own) : Closed (f cd s) := by
   subst f
-  exact closed_eval (DAG.value a.nodes cd) cd a.body
+  exact closed_eval (DAG.value a.nodes cd) cd _ a.body
     (fun _ _ => .halts) (fun _ _ => trivial) Tarn.Kernel.noEnv s
 
 theorem dispatch_closed (cd : TxCall) (s : Own) : Closed (_root_.dispatch cd s) :=
-  entry_closed _root_.dispatch.read _root_.dispatch.stdCore cd s
+  entry_closed _root_.dispatch.read [] [] _root_.dispatch.stdCore cd s
+
+theorem create_closed (image args : List Nat) (cd : TxCall) (s : Own) :
+    Closed (create image args cd s) :=
+  entry_closed create.read image args (create.stdCore image args) cd s
 
 -- Execution retains Matching as a hypothesis. The scan establishes opcode
 -- coverage, independent of the frame's chain services or gas funding.
@@ -136,7 +147,7 @@ theorem storage_conservation (ex : Execution cd s Verified.code msg t u g z true
     z.error = none ∧ bytes z.output = bytesOf 32 1 ∧
     storage z.state a src + storage z.state a dst = storage t a src + storage t a dst ∧
     storage z.state a Ledger.totalSupply = storage t a Ledger.totalSupply := by
-  obtain ⟨⟨result,w⟩,sum,supply,_⟩ := conservation ex paid sel free ok different safe
+  obtain ⟨⟨result,w,_⟩,sum,supply,_⟩ := conservation ex paid sel free ok different safe
   change World msg.currentTarget _ _ _ at w
   refine ⟨result.error,result.output,?_,?_⟩
   · rw [read_key w,read_key w,read_key ex.world,read_key ex.world]
@@ -144,5 +155,42 @@ theorem storage_conservation (ex : Execution cd s Verified.code msg t u g z true
   · unfold storage
     rw [← w.slot,← ex.world.slot]
     exact congrArg (· % W) supply
+
+open EthLib.Execution.Evm in
+/-- A creation message with the init code, the runtime and the encoded owner
+    and amount after it. If it succeeds, the account has the proved runtime,
+    the owner holds the whole supply, the flag is set and every other slot is
+    zero, whatever the storage was before. -/
+theorem creation {p : TransactionState} {final : Frame} {held} {owner : Address} {amount : U256}
+    {rest : List Nat} (value : msg.value = 0) (ordinary : precompileAddress .fusaka msg = none)
+    (run : processCreateMessage .fusaka msg t u = .ok ⟨final,held⟩) (ok : final.error = none)
+    (prep : prepareCreation .fusaka t msg.currentTarget = .ok p)
+    (ex : Execution cd s (Created.code ++ (Verified.code ++ (wordsBytes [owner.val,amount.val] ++ rest)))
+      msg p u msg.gas z false)
+    (guarded : Discipline (start msg p u msg.gas) z)
+    (free : callValue cd.toCall = 0) (live : cd.static = false)
+    (sep : Ledger.initialized ≠ key cd owner.val)
+    (real : EthLib.Cryptography.Hash.Keccak.keccak256 z.output ≠ EthLib.Execution.State.EMPTY_CODE_HASH) :
+    let a := msg.currentTarget
+    ∃ code, bytes code = Verified.code ∧ codeOf final.state a = .ok code ∧
+      storage final.state a Ledger.initialized = 1 ∧
+      storage final.state a Ledger.totalSupply = amount.val ∧
+      storage final.state a (key cd owner.val) = amount.val ∧
+      ∀ k : EthLib.Base.U256, k.toNat ≠ Ledger.initialized → k.toNat ≠ Ledger.totalSupply →
+        k.toNat ≠ key cd owner.val → storage final.state a k.toNat = 0 := by
+  obtain ⟨model,ret,flag,supply,mint,_,other⟩ := runtime_create cd s owner amount rest free live sep
+  have agree := no_oog_forgery_under_arbitrary_gas ex model (create_closed _ _ cd s) guarded
+    (creation_ran value ordinary run ok prep ex.eth)
+  obtain ⟨code,same,installed,w⟩ := creation_installs value ordinary run ok prep ex.eth agree ret real
+  have at_ (k : Nat) (lt : k < 2^256) : storage final.state msg.currentTarget k =
+      (minted cd s owner.val amount.val).slot k % W := by
+    have eq := w.slot (BitVec.ofNat 256 k)
+    rw [BitVec.toNat_ofNat,Nat.mod_eq_of_lt lt] at eq
+    exact eq.symm
+  refine ⟨code,same,installed,?_,?_,?_,fun k ha hb hc => ?_⟩
+  · rw [at_ _ (by decide),flag]; rfl
+  · rw [at_ _ (by decide),supply]; exact Nat.mod_eq_of_lt amount.bound
+  · rw [at_ _ (show key cd owner.val < 2^256 from Nat.mod_lt _ (by decide : 0 < W)),mint]; exact Nat.mod_eq_of_lt amount.bound
+  · rw [at_ _ k.isLt,other _ ha hb hc,ex.world.slot k,prepared_storage prep]; rfl
 
 end Osaka.Tx.Token

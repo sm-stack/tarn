@@ -14,7 +14,7 @@ def rebase (n : Nat) : Kernel.Env := {Kernel.noEnv with kept := fun _ => n}
 
 def Loop.iter (a : Loop) (cd : TxCall) : Nat → Own → Run
   | 0 => a.after.run cd
-  | n+1 => a.turn.run a.after.nodes cd [] (fun _ => a.iter cd n) (rebase (n+1))
+  | n+1 => a.turn.run a.after.nodes cd {} (fun _ => a.iter cd n) (rebase (n+1))
 
 def Loop.run (a : Loop) : Tx (List Nat) := fun cd => a.iter cd (cd.toCall 0)
 
@@ -38,7 +38,7 @@ def border (code : List Nat) (b : Nat) := decide (
 def Loop.accepts (a : Loop) (w : Witness) (l : Layout) (code : List Nat) (b : Nat) :=
   upper a.after.nodes w && border code b &&
     check a.after.nodes w l code a.turn (cut 9 [.kept 0]) (some (cut b [.kept 0])) &&
-    check a.after.nodes w l code a.after.body (cut (b+9) []) none
+    check a.after.nodes w l code a.after.body (cut (b+9) []) none && decide (l.image = 0)
 
 private theorem move {cd code own mem pc st pc' st' out}
     (h : step cd code ⟨⟨pc,st,mem⟩,own,[]⟩ = .next ⟨⟨pc',st',mem⟩,own,[]⟩)
@@ -48,9 +48,12 @@ private theorem move {cd code own mem pc st pc' st' out}
 theorem Loop.verified {a w l code b} (ok : Loop.accepts a w l code b = true) (cd pre) :
     Runs cd pre code (a.run cd pre) := by
   simp only [Loop.accepts,Bool.and_eq_true,border,decide_eq_true_eq] at ok
-  obtain ⟨⟨⟨up,h⟩,body⟩,done⟩ := ok
+  obtain ⟨⟨⟨⟨up,h⟩,body⟩,done⟩,size⟩ := ok
   obtain ⟨p0,p1,p2,p3,p4,p5,p8,h0,h2,h3,h4,h6,h7,h8,d2,de⟩ := h
   have v := upper_ok up
+  have full := Extra.full_ret code []
+  have start {p s goal z k} (h : check a.after.nodes w l code p s goal = true) hk e own m hz he hm :
+      From cd code ⟨m,own,[]⟩ _ := full ▸ check_ok v cd {} size.symm p s goal z k h hk e own m hz he hm
   have header_ok (n : Nat) (lt : n < W) (own : Own) (mem : Nat → Nat) :
       From cd code ⟨⟨2,[n],mem⟩,own,[]⟩ (a.iter cd n own) := by
     induction n generalizing own mem with
@@ -62,12 +65,13 @@ theorem Loop.verified {a w l code b} (ok : Loop.accepts a w l code b = true) (cd
         move (pc' := b+7) (st' := [0]) ?_ <|
         move (pc' := b+8) (st' := [0]) ?_ <|
         move (pc' := b+9) (st' := []) ?_ <|
-        check_ok v cd [] _ _ _ 0 (fun _ _ => .halts) done (by simp) Kernel.noEnv
+        start (z := 0) (k := fun _ _ => .halts) done (by simp) Kernel.noEnv
           own ⟨b+9,[],mem⟩ rfl (fun _ => Nat.zero_lt_succ _) ⟨rfl,trivial,memOk_nil' _⟩
       all_goals simp only [step,p2,p3,p4,p5,p8,h7,h8,execute,baseStep,execI,de] <;> rfl
     | succ n ih =>
-      have back : Resume w.low code cd [] (cut b [.kept 0]) (n+1) (fun _ => a.iter cd n) := by
+      have back : Resume w.low code cd {} (cut b [.kept 0]) (n+1) (fun _ => a.iter cd n) := by
         intro e s m hz he hm
+        rw [full]
         obtain ⟨pc,st,r⟩ := m
         obtain ⟨hp,hs,_⟩ := hm
         change pc = b at hp
@@ -90,7 +94,7 @@ theorem Loop.verified {a w l code b} (ok : Loop.accepts a w l code b = true) (cd
         move (pc' := 5) (st' := [0,n+1]) ?_ <|
         move (pc' := 8) (st' := [b+7,0,n+1]) ?_ <|
         move (pc' := 9) (st' := [n+1]) ?_ <|
-        check_ok v cd [] _ _ _ (n+1) (fun _ => a.iter cd n) body
+        start (z := n+1) (k := fun _ => a.iter cd n) body
           (by rintro _ ⟨⟩; exact back) (rebase (n+1)) own ⟨9,[n+1],mem⟩ rfl (fun _ => Nat.zero_lt_succ _)
           ⟨rfl,⟨⟨rfl,lt⟩,trivial⟩,memOk_nil' _⟩
       all_goals simp only [step,p2,p3,p4,p5,p8] <;> rfl

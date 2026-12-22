@@ -1,4 +1,4 @@
-import Tarn.Tx.Dispatch
+import Tarn.Tx.Constructor
 
 open Tarn hiding dispatch
 open Tarn.Tx
@@ -13,7 +13,8 @@ storage! Ledger {
 event! Transfer (indexed from : Address) (indexed to : Address) (value : U256)
 event! Approval (indexed owner : Address) (indexed spender : Address) (value : U256)
 
--- The deployment factory must invoke this in the creation transaction.
+-- For a proxy or a factory without constructor data. After `construct` it
+-- can only revert.
 @[external "initialize(address,uint256)(bool)"]
 def initToken (owner : Address) (amount : U256) : Tx (List Nat) := tarn_do
   let used ← Ledger.initialized.get
@@ -87,3 +88,12 @@ set_option maxHeartbeats 4000000
 
 tx_dispatch dispatch [initToken, totalSupply, balanceOf, allowance, transfer, approve,
   transferFrom, name, symbol, decimals]
+
+-- The creation transaction itself mints, so nobody can come first.
+def construct (owner : Address) (amount : U256) : Tx Unit := tarn_do
+  Ledger.initialized.set true
+  Ledger.totalSupply.set amount
+  Ledger.balances.set owner amount
+  Transfer.emit 0 owner amount
+
+tx_constructor create := construct

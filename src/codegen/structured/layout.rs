@@ -76,7 +76,7 @@ pub(super) fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: 
     };
     let mut b = Builder::new(low, opt);
     let direct_returns = b.ordered && low.ops.iter().any(|op|
-        matches!(op, LOp::Effect(crate::graph::Effect::Return, ..)));
+        matches!(op, LOp::Effect(crate::graph::Effect::Return | crate::graph::Effect::Deploy, ..)));
     if let Some(frame) = turn {
         // A turn pushes its own constants, and finds its tables in memory.
         b.pin = false;

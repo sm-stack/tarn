@@ -11,7 +11,7 @@ def effects (e : Frame) :=
   (e.state.parent, e.state.storageWrites, e.state.storageClears,
    e.state.transientStorage, e.state.accountWrites, e.substate.logs)
 
-def snapshot (e : Frame) := (effects e, e.returnData)
+def snapshot (e : Frame) := (effects e, e.returnData, e.message)
 
 private theorem next_ok {a : Except EvmError Frame} {f : Frame} :
     (StepResult.next <$> a) = .ok (.next f) ↔ a = .ok f := by

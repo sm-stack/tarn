@@ -4,6 +4,7 @@
 import Tarn.Proof.Sound
 import Tarn.Proof.WordBounds
 import Tarn.Tx.Lift
+import Tarn.Tx.Image
 
 namespace Tarn.Tx.DAG
 open Kernel
@@ -92,12 +93,12 @@ private theorem relocate {cd : TxCall} {bs i pc m t} (ok : localOp i = true)
 /-- The middle-of-frame form of lift_runs. Run the stock lower checker once
     on the suffix. The continuation sees the original frame and absolute PC. -/
 theorem lift_segment {p code g} (v : Cache.Valid g code p)
-    {cd : TxCall} {env : Kernel.Env} {own ret out} {b : CState}
+    {cd : TxCall} {env : Kernel.Env} {own ret out} {b : CState} (t : List Nat)
     (k : ∀ m', StateOk P cd.toCall Kernel.noLoops env g b m' →
-      From cd code ⟨shift p.base m',own,ret⟩ out) :
+      From cd (code ++ t) ⟨shift p.base m',own,ret⟩ out) :
     ∀ (n : Nat) (s : CState) (w : List Nat) (m : Machine),
       StateOk P cd.toCall Kernel.noLoops env g s m → crun P p.ctx n s w = .at b →
-      From cd code ⟨shift p.base m,own,ret⟩ out
+      From cd (code ++ t) ⟨shift p.base m,own,ret⟩ out
   | 0, _, _, m, hs, h => by
     cases h
     exact k m hs
@@ -106,7 +107,7 @@ theorem lift_segment {p code g} (v : Cache.Valid g code p)
     split at h <;> try contradiction
     rename_i s' w' st
     obtain ⟨m', step', hs'⟩ := cstep_next v.valid hs st
-    apply onward _ (lift_segment v k n s' w' m' hs' h)
+    apply onward _ (lift_segment v t k n s' w' m' hs' h)
     obtain ⟨_,_,raw,_⟩ := cstep_raw st
     unfold rawStep at raw
     split at raw <;> try contradiction
@@ -117,8 +118,8 @@ theorem lift_segment {p code g} (v : Cache.Valid g code p)
     have ok := List.all_eq_true.mp v.linear s.pc (List.mem_range.mpr lt)
     simp only [hi] at ok
     simp only [Tarn.step,hs.1,instr_decode v.valid hi] at step'
-    simp only [step,shift,hs.1,hit v hi]
-    exact relocate ok step' code p.base own ret
+    simp only [step,shift,hs.1,fetch_append (hit v hi) t]
+    exact relocate ok step' (code ++ t) p.base own ret
 
 end Tarn.Tx.DAG
 
@@ -165,9 +166,9 @@ abbrev At (g : List Kernel.Node) (cd : TxCall) (e : Kernel.Env) :=
   StateOk P cd.toCall Kernel.noLoops e g
 
 theorem advance_ok {x g code s b t} (v : Graph.Valid g x) (h : advance x code s b = some t)
-    {m cd e own ret out} (hs : At g cd e s m)
-    (k : ∀ m', At g cd e t m' → From cd code ⟨m',own,ret⟩ out) :
-    From cd code ⟨m,own,ret⟩ out := by
+    {m cd e own ret out} (tail : List Nat) (hs : At g cd e s m)
+    (k : ∀ m', At g cd e t m' → From cd (code ++ tail) ⟨m',own,ret⟩ out) :
+    From cd (code ++ tail) ⟨m,own,ret⟩ out := by
   unfold advance at h
   simp only [suffix_eq] at h
   split at h <;> try contradiction
@@ -179,7 +180,7 @@ theorem advance_ok {x g code s b t} (v : Graph.Valid g x) (h : advance x code s 
   have vp : Cache.Valid g code p := ⟨context_ok v ok,rfl,(Bool.and_eq_true_iff.mp ok).2⟩
   have eq : shift p.base {m with pc := 0} = m := by simp [p,shift,← hs.1]
   rw [← eq]
-  refine lift_segment (b := a) vp ?_ b.steps {s with pc := 0} b.witness _ ⟨rfl,hs.2⟩ run
+  refine lift_segment (b := a) vp tail ?_ b.steps {s with pc := 0} b.witness _ ⟨rfl,hs.2⟩ run
   exact fun u hu => k _ ⟨congrArg (p.base + ·) hu.1,hu.2⟩
 
 end Tarn.Tx.DAG

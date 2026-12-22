@@ -210,8 +210,13 @@ impl World {
     /// Profile a full transaction and commit its journal, including sender nonce.
     /// Each transaction gets fresh warm sets and transient storage.
     pub fn transact(&mut self, caller: Address, value: U256, data: &[u8]) -> (ExecutionResult, Profile) {
+        self.transact_to(TxKind::Call(TARGET), caller, value, data)
+    }
+
+    /// The same for any recipient, or a creation whose `data` is the init code.
+    pub fn transact_to(&mut self, kind: TxKind, caller: Address, value: U256, data: &[u8]) -> (ExecutionResult, Profile) {
         let nonce = self.db.load_account(caller).expect("empty backing database").info.nonce;
-        let tx = TxEnv { caller, value, nonce, ..self.tx(data) };
+        let tx = TxEnv { caller, value, nonce, kind, ..self.tx(data) };
         let context = Context::mainnet().with_db(&mut self.db).modify_cfg_chained(|cfg| cfg.spec = SpecId::OSAKA);
         let mut evm = context.build_mainnet_with_inspector(Tracer::default());
         let result = evm.inspect_one_tx(tx).expect("transaction is valid");

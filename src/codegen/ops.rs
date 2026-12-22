@@ -93,6 +93,8 @@ pub(super) enum RelocKind {
     ExternalRom(usize),
     SwitchTable,
     CallCopy,
+    /// PUSH2 of an offset past the end of the linked code.
+    CodeEnd(usize),
 }
 
 impl Op {

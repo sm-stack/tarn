@@ -8,11 +8,11 @@ private local instance : Modulus P := ⟨by decide, by decide⟩
 -- A stock straight-line block can be verified at any offset. Its proof
 -- is parameterized by the original code, so no PC-invariance assumption
 -- about its opcodes is necessary. Tx cuts the stock rule of EXTCODECOPY.
-theorem block_back {cd : TxCall} {code base c g ops s m t p pc last own out}
+theorem block_back {cd : TxCall} {code tail base c g ops s m t p pc last own out}
     (hc : CtxOk g c) (suffix : c.code = drop base code) (no : .extcodecopy ∉ ops)
-    (b : Rom.Block cd.toCall code ops s m t p) (h : Rom.trace c ops pc = some last)
-    (endOk : ∀ ret, From cd code ⟨⟨base+last,t,p⟩,own,ret⟩ out) :
-    ∀ ret, From cd code ⟨⟨base+pc,s,m⟩,own,ret⟩ out := by
+    (b : Rom.Block cd.toCall (code ++ tail) ops s m t p) (h : Rom.trace c ops pc = some last)
+    (endOk : ∀ ret, From cd (code ++ tail) ⟨⟨base+last,t,p⟩,own,ret⟩ out) :
+    ∀ ret, From cd (code ++ tail) ⟨⟨base+pc,s,m⟩,own,ret⟩ out := by
   induction b generalizing pc with
   | nil => cases h; exact endOk
   | @cons i is s m t n u p step _ ih =>
@@ -23,11 +23,12 @@ theorem block_back {cd : TxCall} {code base c g ops s m t p pc last own out}
       · subst j
         have dec := instr_decode hc hi
         rw [suffix, drop_drop] at dec
-        have next : Tarn.step cd.toCall code ⟨base+pc,s,m⟩ = .next ⟨base+(pc+d),t,n⟩ := by
+        replace dec := decode_drop dec tail
+        have next : Tarn.step cd.toCall (code ++ tail) ⟨base+pc,s,m⟩ = .next ⟨base+(pc+d),t,n⟩ := by
           simp only [Tarn.step, dec, ← Nat.add_assoc]
           exact step _ _
         intro ret
-        obtain ⟨_, eq⟩ := step_lift cd code _ own ret (by rw [next]; nofun) fun _ copy =>
+        obtain ⟨_, eq⟩ := step_lift cd (code ++ tail) _ own ret (by rw [next]; nofun) fun _ copy =>
           absurd (dec.symm.trans copy) (by rintro ⟨⟩; exact no (.head _))
         rw [next] at eq
         exact onward eq (ih (fun mem => no (.tail _ mem)) h endOk _)
@@ -66,8 +67,8 @@ def counted (g : Nodes) (w : Witness) (code : List Nat) (s : CState)
     (Rom.trace c ops 0).any fun pc => decide (decode (drop pc bs) = some (.ret,1))
 
 theorem counted_ok {g w code s dyn xs z} (v : Valid g w)
-    (h : counted g w code s dyn xs = true) (cd ret) :
-    Resume w.low code cd ret s z fun e own => .pure (response dyn cd.toCall (xs.map (value g cd e))) own := by
+    (h : counted g w code s dyn xs = true) (cd) (ex : Extra) :
+    Resume w.low code cd ex s z fun e own => .pure (response dyn cd.toCall (xs.map (value g cd e))) own := by
   intro e own m _ he hm
   simp only [counted,Bool.and_eq_true,decide_eq_true_eq,Option.any_eq_true] at h
   obtain ⟨⟨⟨⟨lt,outs⟩,table⟩,sz,fit⟩,last,ht,dec⟩ := h
@@ -79,10 +80,11 @@ theorem counted_ok {g w code s dyn xs z} (v : Valid g w)
   have le : h ≤ slots := by unfold h count; split <;> omega
   change 32*(slots+1) < DynamicReturn.limit at fit
   have big : DynamicReturn.limit < W := by decide
-  have init := setup cd.toCall code m.stack m.mem _ (Nat.lt_trans fit big)
+  have init := setup cd.toCall (ex.full code) m.stack m.mem _ (Nat.lt_trans fit big)
   rw [drop_drop] at dec
-  suffices run : ∀ ret, From cd code ⟨m,own,ret⟩
-      (.pure (response dyn cd.toCall (xs.map (value g cd e))) own) from run ret
+  replace dec : decode (drop (s.pc+last) (code ++ (ex.image ++ ex.args))) = some (.ret,1) := decode_drop dec _
+  suffices run : ∀ ret, From cd (ex.full code) ⟨m,own,ret⟩
+      (.pure (response dyn cd.toCall (xs.map (value g cd e))) own) from run ex.ret
   rw [← read]
   have len : xs.length = slots + header dyn := by unfold slots; omega
   rw [len]
@@ -92,13 +94,13 @@ theorem counted_ok {g w code s dyn xs z} (v : Valid g w)
   · change ∀ ret, From _ _ _ (.pure ((readWords m.mem 32 slots).take (count ((readWords m.mem 32 slots).length+1) (loadWord m.mem 0))) own)
     rw [DynamicReturn.length_words,takeWords _ _ _ _ le]
     simp only [epilogue,Bool.false_eq_true,ite_false,List.append_nil] at ht
-    apply block_back hc (base := s.pc) rfl (by simp [program]) init ht
+    apply block_back hc (tail := ex.image ++ ex.args) (base := s.pc) rfl (by simp [program]) init ht
     apply returned_at
     simp [Tarn.step,dec,execI,h]
   · change ∀ ret, From _ _ _ (.pure (DynamicReturn.encode cd.toCall (loadWord m.mem 0 ::
       loadWord m.mem 32 :: loadWord m.mem 64 :: readWords m.mem 96 slots)) own)
     rw [DynamicReturn.encode,DynamicReturn.length_words,takeWords _ _ _ _ le]
-    apply block_back hc (base := s.pc) rfl
+    apply block_back hc (tail := ex.image ++ ex.args) (base := s.pc) rfl
       (by simp [program,DynamicReturn.suffixFor])
       (init.append (DynamicReturn.blockFor 96 64 32 (by decide) cd.toCall _ _ _ h (by omega))) ht
     apply returned_at
