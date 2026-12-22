@@ -1,10 +1,12 @@
-# Each works in directories of its own.
+# One at a time: `make check` already runs directories side by side. With
+# `--workspace` cargo builds the same `tarn` as `make build`. Without it,
+# the two replace each other in target/release while tests run them.
 PROJECTS := highlevel_frontend highlevel_types highlevel_returns region_return mixed_static_returns
 
 .PHONY: check
 check:
 	lake build
-	cd ../.. && cargo test --release --test project -- --ignored --exact --nocapture --test-threads=2 $(PROJECTS)
+	cd ../.. && cargo test --release --workspace --test project -- --ignored --exact --nocapture --test-threads=1 $(PROJECTS)
 	cd nested-calldata && ../../../target/release/tarn test
 	cd nested-calldata && ../../../target/release/tarn build --fast
 	cd nested-calldata && ../../../target/release/tarn verify -j 2

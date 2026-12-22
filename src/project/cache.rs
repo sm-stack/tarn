@@ -51,7 +51,7 @@ impl Key {
             return Ok(key.clone());
         }
         let mut key = Key::default();
-        key.file(env::current_exe()?)?;
+        key.add(fs::read(own_exe()?)?);
         let _ = HASH.set(key.clone());
         Ok(key)
     }
@@ -200,6 +200,47 @@ mod tests {
         assert!(!key(b"fast").matches(&stamp));
         fs::remove_file(dir.join("other")).unwrap();
         assert!(!key(b"fast").matches(&stamp));
+    }
+
+    /// The copy waits until its file is replaced, then starts itself.
+    #[test]
+    fn a_replaced_binary_starts_itself_again() {
+        const NAME: &str = "project::cache::tests::a_replaced_binary_starts_itself_again";
+        const DIR: &str = "TARN_TEST_REPLACED";
+        let wait = |path: PathBuf| {
+            for _ in 0..2000 {
+                if path.exists() {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            panic!("timed out waiting for {}", path.display());
+        };
+        if let Some(dir) = env::var_os(DIR).map(PathBuf::from) {
+            fs::write(dir.join("ready"), "").unwrap();
+            wait(dir.join("replaced"));
+            let list = Command::new(own_exe().unwrap()).arg("--list").output().unwrap();
+            assert!(String::from_utf8_lossy(&list.stdout).contains(NAME));
+            return;
+        }
+        // Arrange
+        let tmp = tempfile::tempdir().unwrap();
+        let (exe, other) = (tmp.path().join("tarn"), tmp.path().join("other"));
+        fs::copy(env::current_exe().unwrap(), &exe).unwrap();
+        fs::copy(&exe, &other).unwrap();
+        let copy = Command::new(&exe)
+            .args([NAME, "--exact"])
+            .env(DIR, tmp.path())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        wait(tmp.path().join("ready"));
+        // Act
+        fs::rename(&other, &exe).unwrap();
+        fs::write(tmp.path().join("replaced"), "").unwrap();
+        // Assert
+        let out = copy.wait_with_output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
     }
 
     #[test]

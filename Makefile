@@ -76,7 +76,6 @@ rules: build test lean opcodes
 # once: the binaries, the library, the test programs, and the packages
 # under tests/fixtures/legacy that both tests/do and tests/fixtures require.
 prepare: build test lean opcodes
-	cargo test --release --test project --no-run
 	cd tests/fixtures && lake build
 
 check: prepare
