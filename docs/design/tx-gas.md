@@ -49,22 +49,22 @@ more. An optimization goes in only if none does. Build the projects first.
 | erc20 | a byte short | reverts | 182 | 182 |
 | erc20 | value where none is taken | reverts | 182 | 182 |
 | erc20 | initialize | ok | 68306 | 332166 |
-| vault | creation transaction | ok | 300852 | 1916230 |
-| vault | deposit, first | ok | 50187 | 233427 |
-| vault | deposit, later | ok | 15987 | 37587 |
-| vault | deposit, the same words | ok | 13187 | 27587 |
-| vault | deposit, over the cap | reverts | 13074 | 27474 |
-| vault | deposit, a sum past 256 bits | reverts | 5577 | 12777 |
+| vault | creation transaction | ok | 298632 | 1902034 |
+| vault | deposit, first | ok | 49889 | 233129 |
+| vault | deposit, later | ok | 15689 | 37289 |
+| vault | deposit, the same words | ok | 12889 | 27289 |
+| vault | deposit, over the cap | reverts | 12776 | 27176 |
+| vault | deposit, a sum past 256 bits | reverts | 5379 | 12579 |
 | vault | setOwner | ok | 5250 | 12450 |
 | vault | setFee | ok | 6703 | 13903 |
 | vault | setPaused | ok | 5273 | 12473 |
-| vault | deposit, paused | reverts | 2348 | 2348 |
+| vault | deposit, paused | reverts | 2351 | 2351 |
 | vault | setOwner, by another | reverts | 213 | 213 |
 | vault | setFee, by another | reverts | 236 | 236 |
 | vault | setPaused, by another | reverts | 235 | 235 |
 | vault | admin | ok | 111 | 111 |
 | vault | cap | ok | 127 | 127 |
-| vault | fields | ok | 7012 | 7012 |
+| vault | fields | ok | 6615 | 6615 |
 | vault | unknown selector | reverts | 178 | 178 |
 | vault | a byte short | reverts | 208 | 208 |
 | vault | value where none is taken | reverts | 208 | 208 |
@@ -187,8 +187,8 @@ more. An optimization goes in only if none does. Build the projects first.
 | errors | range, low is zero | reverts | 209 | 209 |
 | errors | range, below | reverts | 283 | 283 |
 | errors | range, above | reverts | 332 | 332 |
-| errors | close, by another | reverts | 2278 | 2278 |
-| errors | close | ok | 5270 | 12470 |
+| errors | close, by another | reverts | 2281 | 2281 |
+| errors | close | ok | 5171 | 12371 |
 | errors | deposit, closed | reverts | 2240 | 2240 |
 | errors | withdraw, closed | reverts | 2267 | 2267 |
 | errors | withdrawPlain, closed | reverts | 2276 | 2276 |
@@ -212,7 +212,7 @@ more. An optimization goes in only if none does. Build the projects first.
 | Project | Runtime bytes | Deposit, Osaka | Deposit, Glamsterdam |
 | --- | --- | --- | --- |
 | erc20 | 1155 | 231000 | 1767150 |
-| vault | 968 | 193600 | 1481040 |
+| vault | 959 | 191800 | 1467270 |
 | permit | 1089 | 217800 | 1666170 |
 | erc721 | 804 | 160800 | 1230120 |
 | router/vault | 964 | 192800 | 1474920 |
@@ -220,5 +220,5 @@ more. An optimization goes in only if none does. Build the projects first.
 | factory/factory | 878 | 175600 | 1343340 |
 | factory/wallet | 235 | 47000 | 359550 |
 | payouts | 1029 | 205800 | 1574370 |
-| errors | 933 | 186600 | 1427490 |
+| errors | 932 | 186400 | 1425960 |
 | deployer | 410 | 82000 | 627300 |

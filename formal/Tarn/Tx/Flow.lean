@@ -48,6 +48,8 @@ inductive Flow where
   | loop (h : Head) (body rest : Flow)
   /-- The end of a turn: words `js` become the values of nodes `ys`. -/
   | next (js ys : List Nat)
+  /-- Word `j` becomes the value of node `y`. No instruction does it. -/
+  | alias (y j : Nat) (next : Flow)
   deriving Repr, DecidableEq
 
 structure Entry where
@@ -94,11 +96,12 @@ def Flow.eval (v : Kernel.Env → Nat → Nat) (cd : TxCall) (ex : Extra) : Flow
   | .relay ok,_ => fun _ s => if ok then output (replyBytes ex.ret) s else .reverts (replyBytes ex.ret)
   | .loop h body rest,k => h.eval v (eval v cd ex body) (eval v cd ex rest k)
   | .next js ys,k => fun e => k (assign e js (ys.map (v e)))
+  | .alias y j p,k => fun e s => eval v cd ex p k (bindWord e j (v e y % W)) s
 
 /-- The words a flow may bind before it goes on. -/
 def Flow.binds : Flow → List Nat
   | .read _ j p | .arg _ j p | .recover _ j p | .ask _ _ j p | .look _ j p | .reply _ j p
-  | .create _ _ _ j p => j :: p.binds
+  | .create _ _ _ j p | .alias _ j p => j :: p.binds
   | .code _ _ js p => js ++ p.binds
   | .write _ _ _ p | .log _ _ p | .require _ _ p | .method p => p.binds
   | .branch _ a b p => a.binds ++ b.binds ++ p.binds
@@ -118,7 +121,7 @@ that nothing after the cut reads the buffer before the next call. -/
 def Flow.deaf : Flow → Bool
   | .read .retSize _ _ | .reply _ _ _ | .relay _ => false
   | .read _ _ p | .write _ _ _ p | .log _ _ p | .require _ _ p | .method p | .arg _ _ p | .look _ _ p
-  | .code _ _ _ p => p.deaf
+  | .code _ _ _ p | .alias _ _ p => p.deaf
   | .branch _ a b p => a.deaf && b.deaf && p.deaf
   | .choose _ a b => a.deaf && b.deaf
   | .loop _ body rest => body.deaf && rest.deaf
@@ -128,7 +131,7 @@ def Flow.deaf : Flow → Bool
 def Flow.still : Flow → Bool
   | .recover _ _ _ | .ask _ _ _ _ | .create _ _ _ _ _ => false
   | .read _ _ p | .write _ _ _ p | .log _ _ p | .require _ _ p | .method p | .arg _ _ p | .look _ _ p
-  | .code _ _ _ p | .reply _ _ p => p.still
+  | .code _ _ _ p | .reply _ _ p | .alias _ _ p => p.still
   | .branch _ a b p => a.still && b.still && p.still
   | .choose _ a b => a.still && b.still
   | .loop _ body rest => body.still && rest.still
@@ -141,7 +144,7 @@ theorem deaf_eval (v cd) (ex : Extra) (d : List Nat) : ∀ (p : Flow) (k : Tail)
       | cases h
       | (funext e s; simp only [Flow.eval,Read.get]; rw [deaf_eval v cd ex d p k h])
   | .write _ _ _ p,k,h | .log _ _ p,k,h | .require _ _ p,k,h | .arg _ _ p,k,h | .look _ _ p,k,h
-  | .code _ _ _ p,k,h => by
+  | .code _ _ _ p,k,h | .alias _ _ p,k,h => by
     funext e s; simp only [Flow.eval]; rw [deaf_eval v cd ex d p k h]
   | .method p,k,h => by simp only [Flow.eval]; exact deaf_eval v cd ex d p k h
   | .branch _ a b p,k,h => by
@@ -256,6 +259,66 @@ def exitOk (g : Nodes) (w : Witness) (l : Layout) (code : List Nat) (t : CState)
   finish g w code t xs || (jump t).any fun j =>
     pass code t j && (l.next w code j).any fun r => finish g w code r xs
 
+/-- The stacks in which one slot of node `y` is that of node `r` instead. -/
+def retag (c : Ctx) (y r : Nat) : List Tag → List (List Tag)
+  | [] => []
+  | t::ts => cond (exactIs P c t y && ts.all (live r)) [.is r :: ts] [] ++
+      cond (live r t) ((retag c y r ts).map (t :: ·)) []
+
+/-- A slot with node `y` is word `j` from here on. Any slot will do, and
+    what follows says which. -/
+def rename (g : Nodes) (w : Witness) (s : CState) (y j : Nat) : List CState :=
+  let r := w.atN j
+  cond (Nat.blt y g.length && decide ((bare w.low).node r = some (.wvar j)) && fresh w.low j r [])
+    ((retag (bare w.low) (w.atN y) r s.tags).map fun ts => ⟨s.pc,ts,[]⟩) []
+
+private theorem retag_ok {g : Nodes} {cd e y j r} (hc : CtxOk g (bare g)) (node : (bare g).node r = some (.wvar j))
+    (fr : fresh g j r [] = true) :
+    ∀ ts st, Stack g cd e ts st → ∀ us ∈ retag (bare g) y r ts,
+      value g cd e y < W ∧ Stack g cd (bindWord e j (value g cd e y)) us st
+  | [],_,_,_,h => by cases h
+  | t::ts,st,hs,us,h => by
+    obtain ⟨x,xs,rfl,hx,ht⟩ := rel_cons hs
+    have more {ts} (h : ts.all (live r) = true) : fresh g j r ts = true := by
+      simp only [fresh,List.all_nil,Bool.and_true] at fr
+      simp only [fresh,fr,h,Bool.and_self]
+    rcases List.mem_append.mp h with h | h
+    · cases ok : exactIs P (bare g) t y && ts.all (live r) <;> rw [ok] at h
+      · cases h
+      obtain ⟨is,all⟩ := Bool.and_eq_true_iff.mp ok
+      cases List.mem_singleton.mp h
+      obtain ⟨eq,lt⟩ := exactIs_sound hc hx is
+      refine ⟨Nat.lt_of_le_of_lt (Nat.le_of_eq eq.symm) lt,⟨?_,lt⟩,rebind (more all) _ ht⟩
+      rw [Kernel.den_wvar _ _ _ _ _ (ctx_node hc node),eq]
+      simp [bindWord,put]
+    · cases ok : live r t <;> rw [ok] at h
+      · cases h
+      obtain ⟨vs,mem,rfl⟩ := List.mem_map.mp h
+      obtain ⟨lt,rest⟩ := retag_ok hc node fr ts xs ht vs mem
+      exact ⟨lt,(rebind (ts := [t]) (st := [x]) (more (by simp [ok])) _ ⟨hx,trivial⟩).1,rest⟩
+
+theorem rename_ok {z g w code cd ex s y j t k} (v : Valid g w) (h : t ∈ rename g w s y j)
+    (next : Resume w.low code cd ex t (Reach [j] z) k) :
+    Resume w.low code cd ex s z fun e own => k (bindWord e j (value g cd e y % W)) own := by
+  intro e own m hz he hm
+  unfold rename at h
+  dsimp only at h
+  cases ok : Nat.blt y g.length && decide ((bare w.low).node (w.atN j) = some (.wvar j)) &&
+      fresh w.low j (w.atN j) [] <;> rw [ok] at h
+  · cases h
+  simp only [Bool.and_eq_true,decide_eq_true_eq] at ok
+  obtain ⟨⟨below,node⟩,fr⟩ := ok
+  obtain ⟨ts,mem,rfl⟩ := List.mem_map.mp h
+  obtain ⟨lt,hs⟩ := retag_ok v.low node fr _ _ hm.2.1 ts mem
+  rw [v.refines cd e y he (Nat.blt_eq.mp below)] at lt hs
+  show From _ _ _ (k (bindWord e j (value g cd e y % W)) own)
+  rw [Nat.mod_eq_of_lt lt]
+  have bound : Bounded (bindWord e j (value g cd e y)) := by
+    intro k
+    simp only [bindWord,put]
+    split <;> first | exact lt | exact he k
+  exact next _ _ m (reach_bind hz j _) bound ⟨hm.1,hs,memOk_nil' _⟩
+
 abbrev Arm := Flow × CState
 
 def methodOk (arms : Option (List Arm)) (p : Flow) (s : CState) (goal : Option CState)
@@ -309,6 +372,9 @@ def checkWith (arms : Option (List Arm)) (g : Nodes) (w : Witness) (l : Layout) 
         (fork g w code u h.test).any fun (a,b) =>
           checkWith arms g w l code body a (some (turned w h j)) && checkWith arms g w l code rest b goal
   | .next js ys, s, goal => goal.any fun j => (l.next w code s).any fun t => ends g w code t j js ys
+  -- A span leads to it only where the slot is not there yet.
+  | .alias y j p, s, goal => (rename g w s y j).any (checkWith arms g w l code p · goal) ||
+    (l.next w code s).any fun t => (rename g w t y j).any (checkWith arms g w l code p · goal)
 
 theorem next_ok {g w l code s t k cd ex z} (v : Valid g w)
     (h : Layout.next l w code s = some t) (next : Resume w.low code cd ex t z k) :
@@ -465,6 +531,13 @@ theorem checkWith_ok {arms g w l code} (v : Valid g w) (cd) (ex : Extra) (size :
     simp only [checkWith,Option.any_eq_true] at h
     obtain ⟨j,hj,t,hs,ht⟩ := h
     exact next_ok v hs (ends_ok v ht (hk ex.ret j hj fun _ => rfl))
+  | .alias y j p,s,goal,z,k,h,hk => by
+    have after {t} (hp : checkWith arms g w l code p t goal = true) :=
+      checkWith_ok v cd ex size known p t goal (Reach [j] z) k hp fun d t ht st => (hk d t ht st).mono reach_step
+    simp only [checkWith,Bool.or_eq_true,Option.any_eq_true,List.any_eq_true] at h
+    rcases h with ⟨u,hu,hp⟩ | ⟨t,hs,u,hu,hp⟩
+    · exact rename_ok v hu (after hp)
+    · exact next_ok v hs (rename_ok v hu (after hp))
 
 theorem check_ok {g w l code} (v : Valid g w) (cd) (ex : Extra) (size : ex.image.length = l.image) :
     ∀ p s goal z k, check g w l code p s goal = true →

@@ -1,0 +1,78 @@
+/- What `fuse` leaves out of small flows, and what it must not. Each flow is
+   over the same nodes: two constant keys, one of them twice, and words. -/
+import Tarn.Tx.Fuse
+
+namespace Test.Tx.Fuse
+open Tarn.Tx.DAG Tarn.Kernel
+
+-- 0 and 2 are one key, 1 is another, 3 is a key that the calldata gives.
+private def nodes : Nodes :=
+  [.num 5,.num 6,.num 5,.word 4,.wvar 4,.wvar 5,.wvar 6,.wvar 7,.op .add [4,0],.wvar 9,.wvar 10]
+
+private def fused (p : Flow) : Flow := (Entry.mk nodes p).fuse.body
+private def kept (p : Flow) : Bool := fused p == p
+
+example : (Entry.mk nodes .pass).plain = true := by decide +kernel
+
+/-! ### Reads -/
+
+-- The same key again, and the word that was written.
+example : fused (.read (.slot 0) 4 (.read (.slot 2) 5 (.finish [4,5]))) =
+    .read (.slot 0) 4 (.alias 4 5 (.finish [4,5])) := by decide +kernel
+example : fused (.write true 3 1 (.read (.temp 3) 5 (.finish [5]))) =
+    .write true 3 1 (.alias 1 5 (.finish [5])) := by decide +kernel
+-- A write to another constant, to the other store, a log and a check leave it known.
+example : fused (.read (.slot 0) 4 (.write false 1 4 (.write true 0 1 (.log [4] [] (.require 4 []
+      (.read (.slot 0) 5 (.finish [5]))))))) =
+    .read (.slot 0) 4 (.write false 1 4 (.write true 0 1 (.log [4] [] (.require 4 []
+      (.alias 4 5 (.finish [5])))))) := by decide +kernel
+-- Both arms know what was read before the fork.
+example : fused (.read (.slot 0) 4 (.choose 4 (.read (.slot 0) 5 (.finish [5])) (.finish [4]))) =
+    .read (.slot 0) 4 (.choose 4 (.alias 4 5 (.finish [5])) (.finish [4])) := by decide +kernel
+
+private def loop (body rest : Flow) : Flow := .loop ⟨9,0,3,8,1,[10],[4]⟩ body rest
+
+-- What stands between two reads of slot 5 and may change it, or ends what is known.
+example : ([(.write false 3 1),(.ask (.call 1 1 1) (.words []) 6),(.create 1 none (.plain (.words [])) 6),
+    (.recover [0,0,0,0] 6),(.branch 4 (.write false 0 1 .pass) .pass),(loop (.next [10] [4]))] : List (Flow → Flow)).all
+      (fun f => kept (.read (.slot 0) 4 (f (.read (.slot 0) 5 (.finish [5]))))) = true := by decide +kernel
+-- Another key, the other store, and a turn that starts anew.
+example : kept (.read (.slot 0) 4 (.read (.slot 1) 5 (.read (.slot 3) 6 (.read (.temp 0) 7 (.finish [5])))))
+    = true := by decide +kernel
+example : kept (.read (.slot 0) 4 (loop (.read (.slot 0) 5 (.next [10] [5])) (.finish [4]))) = true := by
+  decide +kernel
+
+/-! ### Writes -/
+
+-- The next write covers the first, past everything on the list.
+example : fused (.write false 0 1 (.write false 2 3 (.finish []))) = .write false 2 3 (.finish []) := by
+  decide +kernel
+example : ([id,(.arg 0 4),(.read .caller 4),(.read (.temp 0) 4),(.write true 0 1),(.write false 3 1)] :
+    List (Flow → Flow)).all (fun f =>
+      fused (.write false 0 1 (f (.write false 0 3 (.finish [])))) == f (.write false 0 3 (.finish []))) = true := by
+  decide +kernel
+-- A read of the word that goes is an alias first.
+example : fused (.write false 0 1 (.read (.slot 0) 4 (.write false 0 8 (.finish [])))) =
+    .alias 1 4 (.write false 0 8 (.finish [])) := by decide +kernel
+
+-- Everything else keeps it: another key of the store may be this one.
+example : ([(.read (.slot 3) 4),(.log [1] []),(.require 3 []),(.recover [0,0,0,0] 4),(.look .gas 4),
+    (.look (.balance 1) 4),(.code 1 1 [4]),(.create 1 none (.plain (.words [])) 4),(.ask (.static 1 1) (.words []) 4),
+    (.reply 0 4),(.method),(fun p => .choose 3 p p),(.branch 3 .pass .pass),(loop (.next [10] [4]))] :
+    List (Flow → Flow)).all (fun f => kept (.write false 0 1 (f (.write false 0 3 (.finish []))))) = true := by
+  decide +kernel
+example : ([.finish [],.revert (.words []),.destroys 1,.relay true,.pass,.deploy [],
+    .write true 0 3 (.finish []),.write false 1 3 (.finish [])] : List Flow).all
+      (fun p => kept (.write false 0 1 p)) = true := by decide +kernel
+-- The key is made of a word that is bound in between.
+example : kept (.write false 8 1 (.read .caller 4 (.write false 8 3 (.finish [])))) = true := by decide +kernel
+example : kept (.read (.slot 8) 5 (.read .caller 4 (.read (.slot 8) 6 (.finish [6])))) = true := by decide +kernel
+
+-- Nothing is done where words have other numbers than their nodes.
+example : (Entry.mk [.num 5,.wvar 2,.wvar 1] (.write false 0 1 (.write false 0 2 .pass))).fuse.body =
+    .write false 0 1 (.write false 0 2 .pass) := by decide +kernel
+
+/-- info: 'Tarn.Tx.DAG.fuse_eval' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Tarn.Tx.DAG.fuse_eval
+
+end Test.Tx.Fuse

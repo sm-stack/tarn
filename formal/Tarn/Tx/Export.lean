@@ -1,6 +1,6 @@
 /- Extend Tarn's graph exporter with ordered edges. Scalar expressions
    compile through ecomp and exportKernelNode, including Cnd.word and hash2. -/
-import Tarn.Tx.Flow
+import Tarn.Tx.Fuse
 import Tarn.Surface.DoArr
 import Tarn.Surface.Checked
 import Tarn.Surface.Export
@@ -307,7 +307,50 @@ def lowerMany (body : Arms) : Except String (Entry × Tarn.Graph) := do
   let ((out,p),g) ← (lowerArms none .nil body).run {}
   return (⟨g.nodes.toList,p⟩,⟨P, [], g.lines.toList, [out], []⟩)
 
+/-- The aliases in a forwarded flow, and for each write in the order of
+    the graph whether it is covered. -/
+private def edits (c : Kernel.Ctx) (n : Nat) : Flow → Array (Nat × Nat) × Array Bool
+  | .alias y j p => let (a,w) := edits c n p; (#[(j,y)] ++ a,w)
+  | .write t x _ p => let (a,w) := edits c n p; (a,#[covered c n t x p] ++ w)
+  | .choose _ p q | .loop _ p q => both (edits c n p) (edits c n q)
+  | .branch _ p q r => both (both (edits c n p) (edits c n q)) (edits c n r)
+  | .read _ _ p | .arg _ _ p | .log _ _ p | .require _ _ p | .method p | .recover _ _ p | .ask _ _ _ p
+  | .look _ _ p | .code _ _ _ p | .create _ _ _ _ p | .reply _ _ p => edits c n p
+  | _ => (#[],#[])
+where
+  both (x y : Array (Nat × Nat) × Array Bool) := (x.1 ++ y.1,x.2 ++ y.2)
+
+/-- The text for the entry that `fuse` leaves. An alias is a `Carry`. A
+    write that is gone leaves a number, and what followed it follows what
+    was before it. -/
+def redraw (a : Entry) (g : Tarn.Graph) : Except String Tarn.Graph := do
+  unless a.plain do return g
+  let c := bare a.nodes
+  let n := a.nodes.length
+  let (aliases,writes) := edits c n (forward c n [] a.body)
+  let zero ← exportKernelNode (.num 0)
+  let mut out := #[]
+  let mut at_ := 0
+  let mut before : Array (String × String) := #[]
+  for line in g.nodes do
+    let i := out.size
+    let mut line := line
+    if let "effect"::op::prev::xs := line.splitOn " " then
+      let prev := ((before.find? (·.1 == prev)).map (·.2)).getD prev
+      line := " ".intercalate ("effect"::op::prev::xs)
+      if op == "SStore" || op == "TStore" then
+        if writes.getD at_ false then
+          before := before.push (toString i,prev)
+          line := zero
+        at_ := at_+1
+      if let some (_,y) := aliases.find? (·.1 == i) then line := s!"effect Carry {prev} {y}"
+    out := out.push line
+  unless at_ == writes.size do throw "the graph has other writes than the flow"
+  return {g with nodes := out.toList}
+
 scoped instance : Exports Arms where
-  graph body := return (← lowerMany body).2
+  graph body := do
+    let (a,g) ← lowerMany body
+    redraw a g
 
 end Tarn.Tx.DAG

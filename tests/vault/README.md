@@ -12,7 +12,7 @@ exists for the masks, the code suffix and the rules that check them.
 | 2 | `low` uint128, `high` uint128 |
 
 Deploy `out/Creation.hex` followed by four ABI words, `admin`, `owner`, `cap`
-and `paused`. The account then holds the 968-byte runtime and the words
+and `paused`. The account then holds the 959-byte runtime and the words
 `admin` and `cap`. The manifest says `immutables = 2`.
 
 ## What is proved
@@ -54,17 +54,16 @@ the same outputs, logs and storage. It compares every field of the
 [lock](storage.lock.json) with solc's `storageLayout`. The flag is only ever
 0 or 1 there: for any other byte solc reads true and Tarn false.
 
-Mean receipt gas of the successful calls, both at 2,000 runs. A read and a
-write of a shared word stay apart in the ordered graph, and each further load
-of a warm slot costs 100 gas. solc merges some of them, which is why
-`deposit` and `fields` lose.
+Mean receipt gas of the successful calls, both at 2,000 runs. A shared word
+that is read again with no write between is loaded once. In `deposit` a check
+of the 128-bit width stands between the two writes of slot 2, so both stay.
 
 | Method | Calls | Tarn | solc | Difference |
 | --- | ---: | ---: | ---: | ---: |
 | `admin` | 24 | 21,187 | 21,360 | −173 |
 | `cap` | 24 | 21,199 | 21,291 | −92 |
-| `deposit` | 275 | 38,088 | 37,731 | +357 |
-| `fields` | 96 | 28,084 | 27,742 | +342 |
+| `deposit` | 275 | 37,790 | 37,731 | +59 |
+| `fields` | 96 | 27,687 | 27,742 | −55 |
 | `setFee` | 853 | 27,906 | 27,938 | −32 |
 | `setOwner` | 845 | 26,688 | 26,667 | +21 |
 | `setPaused` | 902 | 24,761 | 24,759 | +2 |

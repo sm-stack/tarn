@@ -1,13 +1,13 @@
 /- Untrusted certificate discovery. Only the resulting graph and proposed
    span lengths and IDs cross into the kernel. -/
-import Tarn.Tx.Flow
+import Tarn.Tx.Fuse
 import Tarn.Gen.Gen
 
 namespace Tarn.Tx.DAG
 open Kernel
 
-private def parse (src : Nodes) (ir : String) : Except String Nodes := do
-  let mut ids := src.filterMap fun | .wvar j => some j | _ => none
+private def parse (src : Nodes) (gone : List Nat) (ir : String) : Except String Nodes := do
+  let mut ids := src.filterMap fun | .wvar j => if gone.contains j then none else some j | _ => none
   let mut low := #[]
   for line in ir.splitOn "\n" do
     match Gen.words line with
@@ -72,7 +72,9 @@ private def merge (low : Array Kernel.Node) (entries : Array Kernel.Entry) (ids 
 -- Read the same rewrite and fact files as the stock proof generator.
 -- An effect's incoming edges belong to Flow, so the upper graph sees
 -- a parameter at its original source ID and no arithmetic premises.
-def propose (src : Nodes) (graph ir factsText : String) : Except String Witness := do
+-- `gone` are the effects that `fuse` left out. Their words have a node of
+-- their own, since the text has none.
+def propose (src : Nodes) (graph ir factsText : String) (gone : List Nat := []) : Except String Witness := do
   let (rewrite,midText) ← match graph.splitOn "\n" with
     | line::lines => match Gen.words line with
       | "MAP" :: "0" :: ns => do
@@ -80,8 +82,10 @@ def propose (src : Nodes) (graph ir factsText : String) : Except String Witness 
         pure (ids.take src.length, String.intercalate "\n" lines)
       | _ => pure (List.range src.length,graph)
     | _ => throw "empty graph"
-  let mid ← parse src midText
-  let mut low := (← parse src ir).toArray
+  let first ← parse src gone midText
+  let mid := first ++ gone.map Kernel.Node.wvar
+  let rewrite := rewrite.mapIdx fun i r => ((gone.idxOf? i).map (first.length + ·)).getD r
+  let mut low := (← parse src gone ir).toArray
   let mut entries : Array Kernel.Entry := #[]
   for row in (← Gen.parseFacts factsText).entries do
     match row with
@@ -93,6 +97,9 @@ def propose (src : Nodes) (graph ir factsText : String) : Except String Witness 
         entries := entries.push (Kernel.Entry.node {f with pre := []})
       else entries := entries.push row
     | _ => entries := entries.push row
+  for j in gone, k in [0:gone.length] do
+    entries := entries.push (.node ⟨low.size,.is (first.length+k),[]⟩)
+    low := low.push (.wvar j)
   let mut ids := #[]
   let mut links := #[]
   let c := bare mid
@@ -167,7 +174,7 @@ structure Discovery where
   methods : List CState := []
 
 private def focusId : Flow → Option Nat
-  | .require i .. | .choose i .. | .read _ i _ | .arg _ i _ => some i
+  | .require i .. | .choose i .. | .read _ i _ | .arg _ i _ | .alias i .. => some i
   | .write _ x y _ => some (max x y)
   | .log xs .. => xs.head?
   | .ask _ (.words xs) .. => xs.head?
@@ -185,7 +192,7 @@ def discover (a : Entry) (w : Witness) (code : List Nat) (image : Nat) :
       let some pc := seek code p code.length s.pc | throw s!"no {what} after PC {s.pc}"
       return some pc
     let (b,t) ← match p with
-      | .method .. | .loop .. => pure (⟨0,[]⟩,s)
+      | .method .. | .loop .. | .alias .. => pure (⟨0,[]⟩,s)
       | .recover .. =>
         let start pc := (recoverCode (pc+23)).all fun (k,i,n) => opcode code (pc+k) == some (.base i,pc+n)
         span w code s (← stop "call of ecrecover" start)
@@ -287,6 +294,24 @@ def discover (a : Entry) (w : Witness) (code : List Nat) (image : Nat) :
               return {next with spans := (s.pc,b)::inner.spans ++ next.spans, joins := inner.joins ++ next.joins}
         throw failed
 
+      | .alias y j p => do
+        -- No instruction says where. Take the first place that leads on, and
+        -- as the checker does, the first slot there.
+        let bs := drop s.pc code
+        let stopAt := s.pc + width bs.length bs
+        let mut failed := s!"node {y} has no slot after PC {s.pc}, {Gen.state s}"
+        let mut pc := s.pc
+        for _ in [:code.length] do
+          if pc > stopAt then break
+          let here := if pc == s.pc then .ok (⟨0,[]⟩,s) else span w code s (some pc) (some (w.atN y))
+          if let .ok (b,t) := here then
+            for u in rename a.nodes w t y j do
+              match discover a w code image p u goal turn with
+              | .ok next => return if pc == s.pc then next else {next with spans := (s.pc,b)::next.spans}
+              | .error e => failed := e
+          let some (_,q) := opcode code pc | break
+          pc := q
+        throw failed
       | .next js ys => do
         let some j := turn | throw "a turn ends outside a loop"
         unless ends a.nodes w code t j js ys do throw s!"end of a turn at PC {t.pc}, {Gen.state t}, head {Gen.state j}"
@@ -320,15 +345,20 @@ def render (name : String) (code : List Nat) (hex : String) (w : Witness)
     s!"def back : Nat := {back}\ndef cuts : Layout := layout {spans} {joins}{if image == 0 then "" else s!" {image}"}\nend {name}\n"
 
 -- Generate only data. Statements imports the compiler's actual runtime
--- independently and certifies every arm against that same constant.
+-- independently and certifies every arm against that same constant. The
+-- certificate is of the entry that `fuse` leaves, as the graph is.
 def emitEntry (graphName file : String) (a : Entry) (image := 0) (ns := "Verified") : IO Unit := do
   let path := "../out/" ++ file
   let rew := path ++ ".rewrite"
   let graph ← IO.FS.readFile (if ← System.FilePath.pathExists rew then rew else "../out/" ++ graphName ++ ".graph")
   let ir ← IO.FS.readFile (path ++ ".ir")
   let facts ← IO.FS.readFile (path ++ ".facts")
+  let source := (← IO.FS.readFile ("../out/" ++ graphName ++ ".graph")).splitOn "\n"
+  let gone := (a.nodes.zip source).zipIdx.filterMap fun ((n,line),i) =>
+    if n matches .wvar _ && !line.startsWith "effect " then some i else none
+  let a := a.fuse
   let code := Gen.fromHex (← IO.FS.readFile (path ++ ".hex")).trimAscii.toString
-  let w ← IO.ofExcept (propose a.nodes graph ir facts)
+  let w ← IO.ofExcept (propose a.nodes graph ir facts gone)
   let d ← IO.ofExcept (discover a w code image a.body (cut 0 []) none)
   unless upper a.nodes w && check a.nodes w (layout d.spans d.joins image) code a.body (cut 0 []) none do throw (IO.userError s!"invalid certificate for {file}")
   let runtime := (← IO.FS.readFile (path ++ ".lean")).replace "Verified" ns
