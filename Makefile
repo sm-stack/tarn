@@ -60,6 +60,8 @@ check-bridge:
 	  echo "Missing EthLib sources. Run bridges/ethlib/fetch.sh to fetch the pinned sources." >&2; \
 	  exit 1; \
 	fi
+	$(MAKE) build
+	for p in erc20 router factory; do $(MAKE) -C tests/$$p regen || exit 1; done
 	cd bridges/ethlib && lake build
 	cd bridges/ethlib && lake env leanchecker --fresh --verbose AxiomsCheck
 

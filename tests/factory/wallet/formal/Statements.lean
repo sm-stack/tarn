@@ -1,7 +1,7 @@
 import Wallet
 import Main
-import Witness
-import Creation
+import Wallet.Witness
+import Wallet.Creation
 import Tarn.Tx.Segments
 
 open Tarn.Tx
@@ -12,6 +12,9 @@ set_option maxRecDepth 16000
 theorem layoutLocked : Wallet.Book.layout = include_str "../storage.lock.json" := by decide +kernel
 
 namespace Verified
+open Wallet.Witness (witness cuts states)
+
+@[irreducible] def code : List Nat := Wallet.Witness.code
 
 tx_segments Wallet.dispatch code witness cuts states [got, owner, pay, payDone, payFailed, close]
 
@@ -28,6 +31,10 @@ end Verified
 
 -- The constructor, for the runtime above and any bytes after it.
 namespace Created
+open Wallet.Creation (witness cuts)
+
+@[irreducible] def code : List Nat := Wallet.Creation.code
+
 tx_deploys Wallet.create Verified.code code witness cuts
 
 /-- info: 'Created.bytecode' depends on axioms: [propext, Quot.sound] -/

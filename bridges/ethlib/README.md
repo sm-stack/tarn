@@ -28,7 +28,9 @@ a successful call-free EthLib frame. [The dispatch example](Bridge/Examples.lean
 constructs a successful four-gas frame for a method accepting the word 7
 and proves its empty return decodes correctly. This standalone package needs neither Mathlib nor VCVio.
 
-`make check-bridge` fails if `.upstream/` is missing. Otherwise it runs
+`make check-bridge` fails if `.upstream/` is missing. Otherwise it builds the
+optimizer, generates the witnesses of `tests/erc20`, `tests/router` and
+`tests/factory` where they are, since none is checked in, and runs
 `lake build` in `bridges/ethlib/`, including [regression tests](Bridge/Examples.lean)
 and [221 axiom checks](AxiomsCheck.lean) using `#guard_msgs`. It then runs
 `lake env leanchecker --fresh --verbose AxiomsCheck` over the entire
@@ -382,7 +384,8 @@ the test that such runs exist, and [MakeExample](Bridge/MakeExample.lean) is
 the concrete run for the theorems underneath.
 
 [WalletRun](Bridge/WalletRun.lean) proves the three bytecode theorems again
-from copies of the witnesses, which `make -C tests/factory check` compares.
+from the projects' own `Wallet.Witness`, `Wallet.Creation` and
+`Factory.Witness`.
 
 ### Reentrancy
 
@@ -429,21 +432,16 @@ the hash does not put the caller's balance in slot 0. No theorem here covers
 the vault's ether, and no EthLib run of this code is constructed. The calls in
 revm are the test that such runs exist.
 
-[SafeWitness.lean](SafeWitness.lean) is the project's `Witness.lean` under
-another namespace. `make -C tests/router check` compares the two, and
-[VaultRun](Bridge/VaultRun.lean) proves its bytecode theorem again here.
+[VaultRun](Bridge/VaultRun.lean) proves the bytecode theorem again from the
+project's `Safe.Witness`. A module cannot import the `Statements` of two
+projects, since both state `Verified.bytecode`.
 
 ### ERC-20
 
-`Witness.lean` contains the 1,155-byte runtime, graph certificate and method cuts.
-The ERC-20 `Statements.lean` checks the layout and replays each certificate
-locally.
-To regenerate and compare the witness with Cargo installed, run
-`./token.sh` here. It uses the existing ERC-20 regeneration target and
-compares its output with [Witness.lean](Witness.lean) and
-[Creation.lean](Creation.lean), the 140-byte constructor. Normal proof builds
-use the checked-in witness and require no Rust build. Lake reads `Main`,
-`Statements` and `Spec` directly from `../../tests/erc20/formal`.
+Lake reads `Main`, `Statements`, `Spec` and the generated `Witness` and
+`Creation` directly from `../../tests/erc20/formal`: the 1,155-byte runtime
+and the 140-byte constructor with their certificates. `Statements` checks the
+layout and each certificate.
 
 `Token.runtime` and `Token.successful_runtime` apply
 `Verified.bytecode` to the two execution modes. `Token.initialization`

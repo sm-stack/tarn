@@ -21,6 +21,10 @@ With `constructor = "create"` in the manifest it also writes
 `formal/Creation.lean` and `out/Creation.hex`, see [Constructors](#constructors).
 `immutables = n` says that `n` words follow the deployed runtime, see
 [Immutable words](#immutable-words).
+With `namespace = "Safe"` the two modules are `formal/Safe/Witness.lean` and
+`formal/Safe/Creation.lean`, and so are their namespaces. One module can then
+import the witnesses of several projects, as the bridge does. `Statements`
+still has to define `Verified.code` and prove `Verified.bytecode`.
 `tarn verify` checks the compiled claim and `tarn inspect [module]` prints
 selectors and event topics. `tarn audit [file|0xHEX]` additionally runs
 fresh replay. The standalone `--tx` audit and inspection forms still work

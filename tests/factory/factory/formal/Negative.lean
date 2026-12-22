@@ -10,6 +10,7 @@ open Tarn.Tx Tarn.Tx.DAG
 set_option maxRecDepth 16000
 
 namespace Verified
+open Factory.Witness (witness cuts)
 
 private def accepts (a : Arm) (bs : List Nat) :=
   check Factory.dispatch.read.nodes witness cuts bs a.1 a.2 none

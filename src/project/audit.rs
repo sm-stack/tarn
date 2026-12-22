@@ -464,6 +464,13 @@ pub(super) struct Claim<'a> {
     pub(super) embedded: &'a [u8],
     pub(super) immutables: usize,
     pub(super) creation: Option<&'a Creation>,
+    /// The modules that hold the generated code and prologue.
+    pub(super) files: &'a [String; 2],
+}
+
+/// Where a generated module stands, below the project's `formal/`.
+pub(super) fn module_path(module: &str) -> PathBuf {
+    Path::new(&module.replace('.', "/")).with_extension("lean")
 }
 
 // One Lean process checks Main and, when a runtime is supplied, the compiled
@@ -510,15 +517,15 @@ pub(super) fn tx_main(entry: &str, raw: bool) -> Result<()> {
 
 // Check the entry, the generated runtime, the compiled claim and fresh replay.
 pub(super) fn tx(entry: &str, raw: bool, claimed: Claim, fresh: bool) -> Result<()> {
-    let Claim { code: supplied, embedded, immutables, creation } = claimed;
+    let Claim { code: supplied, embedded, immutables, creation, files } = claimed;
     let core = tx_sources(entry)?;
-    let witness = fs::read_to_string("Witness.lean")?;
+    let witness = fs::read_to_string(module_path(&files[0]))?;
     compare(supplied, &literal(&witness)?)?;
     if let Some(c) = creation {
         if !c.entry.split('.').all(valid_name) {
             return Err("invalid Tx constructor name".into());
         }
-        compare(&c.prologue, &literal(&fs::read_to_string("Creation.lean")?)?)?;
+        compare(&c.prologue, &literal(&fs::read_to_string(module_path(&files[1]))?)?)?;
     }
     let report = tx_probe(entry, raw, &core, Some(claimed))?;
     let claim = report.lines().find(|s| s.starts_with("Verified.bytecode Tx kernel type checked "))

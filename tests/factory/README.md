@@ -46,5 +46,4 @@ have the changed codes that the checker refuses. `evmrun/tests/factory.rs`
 runs both contracts in revm, with a wallet that ends in the transaction that
 made it and one that ends later (EIP-6780).
 
-After a change of the wallet run `make code`, then copy the three witnesses
-that `make check` names to `bridges/ethlib/`.
+After a change of the wallet run `make code`.

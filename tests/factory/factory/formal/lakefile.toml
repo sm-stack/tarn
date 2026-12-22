@@ -7,7 +7,7 @@ path = "../../../../formal"
 
 [[lean_lib]]
 name = "Statements"
-roots = ["Main", "Factory", "WalletCode", "Statements", "Witness"]
+roots = ["Main", "Factory", "WalletCode", "Statements", "Factory.Witness"]
 
 # Checked by name, and again only when something they import changes.
 [[lean_lib]]

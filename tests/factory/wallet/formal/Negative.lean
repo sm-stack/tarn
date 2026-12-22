@@ -9,6 +9,7 @@ open Tarn.Tx Tarn.Tx.DAG
 set_option maxRecDepth 16000
 
 namespace Verified
+open Wallet.Witness (witness cuts)
 
 private def accepts (a : Arm) (bs : List Nat) :=
   check Wallet.dispatch.read.nodes witness cuts bs a.1 a.2 none
@@ -32,6 +33,7 @@ theorem rejectReturn : (closeArm.1 != Flow.finish [] && accepts closeArm code &&
 end Verified
 
 namespace Created
+open Wallet.Creation (witness cuts)
 
 private def accepts (bs : List Nat) :=
   check Wallet.create.read.nodes witness cuts bs Wallet.create.read.body (cut 0 []) none

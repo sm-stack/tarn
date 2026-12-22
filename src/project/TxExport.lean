@@ -17,4 +17,4 @@ def main (args : List String) : IO Unit := do
   -- The child prints the trace on this process's output.
   let code ← (← IO.Process.spawn { cmd, args := args.toArray }).wait
   unless code == 0 do throw (IO.userError s!"the optimizer exited with {code}")
-  Tarn.Tx.DAG.emitEntry "Witness" "Witness" _root_.@ENTRY@.read image.length
+  Tarn.Tx.DAG.emitEntry "Witness" "Witness" _root_.@ENTRY@.read image.length "@NAMESPACE@"
