@@ -2,12 +2,15 @@
    Each rule rewrites `Run.wp` of an action and what follows it, for every
    `allowed` and every postcondition over `Resolved`, so a SELFDESTRUCT can be
    spoken of too. `simp only [f, tx_wp]` turns a claim about `f` into one about
-   words and states. Actions that ask have their rule in `Run.wp` itself, loops
-   in `Run.wp_forIn`. Compilation does not use this. -/
+   words and states. After a question it covers every answer that `allowed`
+   leaves. A loop needs an invariant: `Run.wp_forIn` in `Inverse`. Compilation
+   does not use this. -/
 import Tarn.Proof.CheckedNat
 import Tarn.Tx.RuleSets
 import Tarn.Tx.Cases
 import Tarn.Tx.Calls
+import Tarn.Tx.Recover
+import Tarn.Tx.Immutable
 
 namespace Tarn.Tx
 open Surface
@@ -85,11 +88,55 @@ theorem wp_dite_bind {p : Prop} [Decidable p] {x : p → Tx α} {y : Tx α} {k :
 
 attribute [tx_wp] View.lift_eq View.bind_eq View.pure_eq View.map_eq View.slot_eq View.caller_eq View.arg_eq
 
-/-- A read whose result is known, such as an immutable word of a deployed
-    account. -/
-theorem wp_known {x : Tx α} {a : α} (h : ∀ s, x cd s = .pure a s) {k : α → Tx (List Nat)} :
-    wp allowed ((x >>= k) cd s) post ↔ wp allowed (k a cd s) post := by
-  rw [Tx.bind_apply,h]; rfl
+/-- A view that only reads: the block and the transaction, or an immutable
+    word. `tx_wp` unfolds these names to this form. -/
+@[tx_wp] theorem wp_read {f : TxCall → Own → α} {k : α → Tx (List Nat)} :
+    wp allowed ((View.toTx (fun cd s => .ok (f cd s)) >>= k) cd s) post ↔ wp allowed (k (f cd s) cd s) post := Iff.rfl
+
+attribute [tx_wp] Tx.origin Tx.gasprice Tx.blockhash Tx.coinbase Tx.timestamp Tx.number Tx.prevrandao
+  Tx.gaslimit Tx.chainid Tx.selfbalance Tx.basefee Tx.blobbasefee Tx.blobhash View.origin.eq_unfold
+  View.gasprice.eq_unfold View.blockhash.eq_unfold View.coinbase.eq_unfold View.timestamp.eq_unfold
+  View.number.eq_unfold View.prevrandao.eq_unfold View.gaslimit.eq_unfold View.chainid.eq_unfold
+  View.selfbalance.eq_unfold View.basefee.eq_unfold View.blobbasefee.eq_unfold View.blobhash.eq_unfold
+
+/-- What is read of the calldata, hashes of words among it. -/
+@[tx_wp] theorem wp_readCall {f : Call → α} {k : α → Tx (List Nat)} :
+    wp allowed ((MonadTarn.readCall f >>= k) cd s) post ↔ wp allowed (k (f cd.toCall) cd s) post := Iff.rfl
+
+attribute [tx_wp] Core.callWord Core.callSize Core.callValue Core.hashPacked
+
+/-- An immutable word of an account whose code is the runtime and then `ws`.
+    Give `own` to `simp`, which finds the word. -/
+theorem wp_immutable {code ws : List Nat} (own : cd.chain.codeAt (cd.self % 2^160) = code ++ wordsBytes ws)
+    {n i : Nat} (size : ws.length = n) (h : i < ws.length) {k : U256 → Tx (List Nat)} :
+    wp allowed (((View.immutable n i).toTx >>= k) cd s) post ↔
+      wp allowed (k ⟨ws[i] % W,Nat.mod_lt _ (by decide)⟩ cd s) post := by
+  have e : (View.immutable n i).toTx cd s = .pure ⟨ws[i] % W,Nat.mod_lt _ (by decide)⟩ s := by
+    change RunWith.pure (⟨wordAt (ownData n cd) i,_⟩ : U256) s = _
+    simp only [immutable_word size own h]
+  rw [Tx.bind_apply,e]; rfl
+
+/-- An array element. An index past the end reverts with empty data, and so
+    does a word that is no address. -/
+@[tx_wp] theorem wp_itemWord {xs : CallArray U256} {i : Nat} {k : U256 → Tx (List Nat)} :
+    wp allowed ((xs.item i >>= k) cd s) post ↔
+      (i < xs.len → wp allowed (k ⟨cd.toCall (wadd xs.off (wmul 32 i)),cd.toCall.word_lt _⟩ cd s) post) ∧
+      (xs.len ≤ i → post (.reverts [])) := by
+  unfold CallArray.item
+  rw [wp_bind,wp_req,decide_eq_true_eq,decide_eq_false_iff_not,Nat.not_lt]; rfl
+
+@[tx_wp] theorem wp_itemAddress {xs : CallArray Address} {i : Nat} {k : Address → Tx (List Nat)} :
+    wp allowed ((xs.item i >>= k) cd s) post ↔
+      (i < xs.len →
+        (cd.toCall (wadd xs.off (wmul 32 i)) ≤ 2^160-1 →
+          wp allowed (k (Address.ofWord (cd.toCall (wadd xs.off (wmul 32 i)))) cd s) post) ∧
+        (2^160-1 < cd.toCall (wadd xs.off (wmul 32 i)) → post (.reverts []))) ∧
+      (xs.len ≤ i → post (.reverts [])) := by
+  unfold CallArray.item
+  rw [wp_bind,wp_req,decide_eq_true_eq,decide_eq_false_iff_not,Nat.not_lt]
+  change (_ → wp allowed (((Core.callWord _ >>= fun x => Core.req (decide (x ≤ 2^160-1)) [] >>= fun _ =>
+    (pure (Address.ofWord x) : Tx Address)) >>= k) cd s) post) ∧ _ ↔ _
+  rw [wp_bind,Core.callWord,wp_readCall,wp_bind,wp_req,decide_eq_true_eq,decide_eq_false_iff_not,Nat.not_le]; rfl
 
 /-! Writes. A static frame halts at the first one. -/
 
@@ -128,6 +175,96 @@ private theorem wp_write {f : Own → Own} {k : Unit → Tx (List Nat)} :
   rw [Link.destroy_eq,wp_destroy]
 
 attribute [tx_wp] logWords logWord wordsBytes List.append_nil
+
+/-! Questions. What follows is owed for each allowed answer. -/
+
+/-- A call that sends value halts in a static frame. -/
+@[tx_wp] theorem wp_call {a v g : Nat} {i : List Nat} {k : Bool × List Nat → Tx (List Nat)} :
+    wp allowed ((call a v g i >>= k) cd s) post ↔
+      (cd.static = true ∧ 0 < v → post .halts) ∧
+      (¬ (cd.static = true ∧ 0 < v) →
+        (∀ d, allowed (.call (a % 2^160) v g i) s (.failed d) → wp allowed (k (false,d) cd s) post) ∧
+        ∀ d st added, allowed (.call (a % 2^160) v g i) s (.ok d st added) →
+          wp allowed (k (true,d) cd (s.afterCall st added)) post) := by
+  rw [Tx.bind_apply]
+  unfold call
+  rw [← decide_eq_true_eq (p := 0 < v),← Bool.and_eq_true]
+  split
+  · rename_i h; exact ⟨fun w => ⟨fun _ => w,fun n => absurd h n⟩,fun w => w.1 h⟩
+  · rename_i h
+    refine ⟨fun w => ⟨fun p => absurd p h,fun _ => ⟨fun d => w (.failed d),fun d st l => w (.ok d st l)⟩⟩,
+      fun w a => ?_⟩
+    cases a
+    · exact (w.2 h).1 _
+    · exact (w.2 h).2 _ _ _
+
+@[tx_wp] theorem wp_static {a g : Nat} {i : List Nat} {k : Bool × List Nat → Tx (List Nat)} :
+    wp allowed ((static a g i >>= k) cd s) post ↔
+      ∀ r, allowed (.static (a % 2^160) g i) s r → wp allowed (k r cd s) post := Iff.rfl
+
+@[tx_wp] theorem wp_create {v : Nat} {salt : Option Nat} {i : List Nat} {k : Nat × List Nat → Tx (List Nat)} :
+    wp allowed ((Tx.create v salt i >>= k) cd s) post ↔
+      (cd.static = true ∨ 49152 < i.length → post .halts) ∧
+      (¬ (cd.static = true ∨ 49152 < i.length) →
+        (∀ d, allowed (.create v salt i) s (.failed d) → wp allowed (k (0,d) cd s) post) ∧
+        ∀ a st added, allowed (.create v salt i) s (.ok a st added) →
+          wp allowed (k (a % 2^160,[]) cd (s.afterCall st added)) post) := by
+  rw [Tx.bind_apply]
+  unfold Tx.create
+  have e : (cd.static || decide (49152 < i.length)) = true ↔ cd.static = true ∨ 49152 < i.length := by
+    rw [Bool.or_eq_true,decide_eq_true_eq]
+  split
+  · rename_i h; exact ⟨fun w => ⟨fun _ => w,fun n => absurd (e.mp h) n⟩,fun w => w.1 (e.mp h)⟩
+  · rename_i h
+    replace h := mt e.mpr h
+    refine ⟨fun w => ⟨fun p => absurd p h,fun _ => ⟨fun d => w (.failed d),fun a st l => w (.ok a st l)⟩⟩,
+      fun w a => ?_⟩
+    cases a
+    · exact (w.2 h).1 _
+    · exact (w.2 h).2 _ _ _
+
+/-- ecrecover is a closed call: its answer is the chain's, not `allowed`'s. -/
+@[tx_wp] theorem wp_recover {h v r t : Nat} {k : Nat → Tx (List Nat)} :
+    wp allowed ((Tx.recover h v r t >>= k) cd s) post ↔
+      (∀ w, precompileWord cd.toCall .ecRecover ([h,v,r,t].flatMap wordBytes) = some w →
+        wp allowed (k w cd s) post) ∧
+      (precompileWord cd.toCall .ecRecover ([h,v,r,t].flatMap wordBytes) = none → post (.reverts [])) := by
+  rw [Tx.bind_apply]
+  unfold Tx.recover
+  split <;> rename_i e <;> rw [e]
+  · exact ⟨fun w => ⟨nofun,fun _ => w⟩,fun w => w.2 rfl⟩
+  · exact ⟨fun w => ⟨fun _ e => Option.some.inj e ▸ w,nofun⟩,fun w => w.1 _ rfl⟩
+
+/-! What the assumptions of `Answers` say of one answer. -/
+
+@[tx_wp] theorem _root_.Tarn.Tx.locked_iff {lock : Nat} {q : Question} {a : q.Answer} :
+    Locked lock q s a ↔ (s.temp lock % W = 1 → match q.brings a with
+      | some (st,added) => Own.Same s (s.afterCall st added) ∧ added = []
+      | none => True) := by
+  unfold Locked
+  cases q.brings a with
+  | none => exact ⟨fun _ _ => trivial,fun _ _ _ _ => nofun⟩
+  | some x => exact ⟨fun h l => h l _ _ rfl,fun h l _ _ e => by cases e; exact h l⟩
+
+/-- `Own.Same` as equations that `simp` can rewrite with. -/
+theorem _root_.Tarn.Tx.Own.same_iff {t : Own} : Own.Same s t ↔
+    (∀ k, k < W → t.slot k % W = s.slot k % W) ∧ ∀ k, k < W → t.temp k % W = s.temp k % W :=
+  ⟨fun h => ⟨h.slot,h.temp⟩,fun h => ⟨h.1,h.2⟩⟩
+
+attribute [tx_wp] Preserves Own.after Question.brings Leaves
+
+/-! What a source does with a reply. -/
+
+@[tx_wp] theorem wp_bubble {d : List Nat} :
+    wp allowed ((bubble d : Tx (List Nat)) cd s) post ↔ post (.reverts (replyBytes d)) := Iff.rfl
+
+@[tx_wp] theorem wp_bubble_bind {d : List Nat} {k : α → Tx (List Nat)} :
+    wp allowed (((bubble d : Tx α) >>= k) cd s) post ↔ post (.reverts (replyBytes d)) := Iff.rfl
+
+@[tx_wp] theorem wp_replySize {d : List Nat} {k : Nat → Tx (List Nat)} :
+    wp allowed ((replySize d >>= k) cd s) post ↔ wp allowed (k (d.length % W) cd s) post := Iff.rfl
+
+attribute [tx_wp] succeed installed tryCall tryCreate
 
 /-! Checked arithmetic. The word that goes on has the exact value. -/
 
@@ -174,10 +311,12 @@ attribute [tx_wp] logWords logWord wordsBytes List.append_nil
 
 end Run
 
-attribute [tx_wp] decide_true decide_false ne_eq not_true_eq_false not_false_eq_true true_and and_true false_and
-  and_false implies_true false_implies forall_const decide_eq_true_eq decide_eq_false_iff_not Bool.not_eq_true' Bool.not_eq_false' Bool.and_eq_true
-  Bool.or_eq_true List.foldl_cons List.foldl_nil imp_false Nat.not_lt Nat.not_le
-attribute [tx_wp_proc] reduceCtorEq reduceIte
+attribute [tx_wp] decide_true decide_false ne_eq not_true_eq_false not_false_eq_true true_and and_true
+  false_and and_false true_or or_true false_or or_false implies_true false_implies forall_const
+  decide_eq_true_eq decide_eq_false_iff_not Bool.not_eq_true' Bool.not_eq_false' Bool.and_eq_true
+  Bool.or_eq_true List.foldl_cons List.foldl_nil List.length_cons List.length_nil List.getElem_cons_zero
+  List.getElem_cons_succ imp_false Nat.not_lt Nat.not_le
+attribute [tx_wp_proc] reduceCtorEq reduceIte Nat.reduceAdd Nat.reduceLT Nat.reduceEqDiff
 
 /-! ### Claims about a call that returned
 
@@ -233,16 +372,25 @@ variable {x : Tx α}
 private theorem none (h : ∀ cd s q t k, x cd s ≠ .ask q t k) : x.Silent := ⟨Asks.none h⟩
 theorem bind {k : α → Tx β} (h : x.Silent) (g : ∀ a, (k a).Silent) : (x >>= k).Silent :=
   ⟨.bind h.asks fun a => (g a).asks⟩
+/-- An action that asks nothing asks only what `P` allows. -/
+theorem any {P : Question → Prop} [h : x.Silent] : x.Asks P := by
+  have weaken : ∀ r : RunWith α, Asks.go (fun _ => False) r → Asks.go P r := fun r h => by
+    cases r <;> first | trivial | exact h.1.elim
+  exact fun cd s => weaken _ (h.asks cd s)
 instance {a : α} : (pure a : Tx α).Silent := ⟨.pure a⟩
 instance {e : List Nat} : (throw e : Tx α).Silent := ⟨.fail e⟩
+theorem branch {p : Prop} [Decidable p] {y : Tx α} (h : x.Silent) (g : y.Silent) :
+    (if p then x else y).Silent := ⟨.branch h.asks g.asks⟩
 instance {p : Prop} [Decidable p] {y : Tx α} [h : x.Silent] [g : y.Silent] : (if p then x else y).Silent :=
-  ⟨.branch h.asks g.asks⟩
+  h.branch g
 instance {p : Prop} [Decidable p] {x : p → Tx α} {y : Tx α} [h : ∀ i, (x i).Silent] [g : y.Silent] :
     (if i : p then x i else y).Silent := by split; exact h _; exact g
 instance {b : Bool} {e : List Nat} : (Core.req b e : Tx Unit).Silent := by
   unfold Core.req; cases b; exact ⟨.fail e⟩; exact ⟨.pure ()⟩
 instance {v : View α} : v.toTx.Silent := ⟨.view v⟩
 instance {v : View α} : (liftM v : Tx α).Silent := ⟨.view v⟩
+instance {r : Bool × List Nat} : (succeed r).Silent := ⟨.succeed r⟩
+instance {d : List Nat} : (replySize d).Silent := none (by intros; exact nofun)
 instance {q : Nat} : (sload q).Silent := none (by intros; exact nofun)
 instance {q : Nat} : (tload q).Silent := none (by intros; exact nofun)
 instance {q : Nat} : (readSlot q).Silent := none (by intros; exact nofun)
@@ -263,7 +411,9 @@ end Tx.Silent
 -- One step at a time: the instance of a long source passes Lean's size limit.
 macro "tx_silent " "[" fs:ident,* "]" : tactic => do
   let fs := fs.getElems
-  `(tactic| (unfold $fs*; repeat' first | intro _ | infer_instance | refine Tx.Silent.bind ?_ ?_))
+  `(tactic| (
+    unfold $fs*
+    repeat' first | intro _ | infer_instance | refine Tx.Silent.bind ?_ ?_ | refine Tx.Silent.branch ?_ ?_))
 
 @[tx_wp] theorem returns_same {o out : List Nat} {t : Own} :
     Resolved.returns o s = .returns out t ↔ out = o ∧ t = s := by

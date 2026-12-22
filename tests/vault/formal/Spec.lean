@@ -190,14 +190,6 @@ private theorem admin_apply {cd : TxCall} {admin : Address} {cap : U256} (own : 
   change RunWith.pure (Address.ofWord (admin.val % W)) s = _
   rw [Nat.mod_eq_of_lt (Nat.lt_trans admin.bound (by decide)),addr_eq]
 
-private theorem cap_apply {cd : TxCall} {admin : Address} {cap : U256} (own : Deployed cd admin cap)
-    (s : Own) : Config.cap.toTx cd s = .pure cap s := by
-  have w := immutable_word (n := 2) (i := 1) rfl own (Nat.lt_succ_self 1)
-  change RunWith.pure (⟨wordAt (ownData 2 cd) 1,_⟩ : U256) s = _
-  have e : wordAt (ownData 2 cd) 1 = cap.val := w.trans (Nat.mod_eq_of_lt cap.bound)
-  cases cap
-  simp only [e]
-
 private theorem onlyAdmin_apply {cd : TxCall} {admin : Address} {cap : U256}
     (own : Deployed cd admin cap) (s : Own) :
     onlyAdmin cd s = if cd.sender = admin.val then .pure cd.sender s else .reverts [] := by
@@ -258,7 +250,7 @@ theorem deposit_result {cd : TxCall} {s t : Own} {a b total : U256} {admin : Add
     ∀ q, q ≠ 0 → q ≠ 1 → q ≠ 2 → t.slot q = s.slot q := by
   refine returnedWord total t h ?_
   simp +contextual only [deposit, Vault.paused.get, Vault.nonce.get, Vault.nonce.set, Vault.low.set,
-    Vault.high.set, Vault.total.get, Vault.total.set, Run.wp_known (cap_apply own), first, third, List.set,
+    Vault.high.set, Vault.total.get, Vault.total.set, Config.cap, Run.wp_immutable own, first, third, List.set,
     Vault.owner.of, Vault.paused.of, Vault.fee.of, Vault.nonce.of, Vault.low.of, Vault.high.of, tx_wp, tx_frame]
 
 /-- info: 'VaultSpec.deposit_result' depends on axioms: [propext, Quot.sound] -/

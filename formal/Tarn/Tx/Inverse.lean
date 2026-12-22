@@ -116,17 +116,19 @@ namespace Tarn.Tx
 
 /-- A postcondition over every allowed answer, for a loop and what follows it.
     `I i a s` holds before turn `i` of the carried words and the state, so it
-    has to survive each question that a turn asks. `next` is what a turn goes
-    on with. Every end of a turn that is not a next turn or a break has to
-    meet the postcondition itself. -/
+    has to survive each question that a turn asks. `Q` holds where the loop is
+    left: a break owes it at once, the last turn through `finish`. `next` is
+    what a turn goes on with. Every other end of a turn has to meet the
+    postcondition itself. -/
 theorem Run.wp_forIn {σ : Type} {n : Nat} {pos : 0 < 1} {init : σ} {f : Nat → σ → Tx (ForInStep σ)}
     {k : σ → Tx (List Nat)} {cd : TxCall} {s : Own} {allowed : Allowed} {post : Resolved → Prop}
-    (I : Nat → σ → Own → Prop) (first : I 0 init s)
+    (I : Nat → σ → Own → Prop) (Q : σ → Own → Prop) (first : I 0 init s)
     (turn : ∀ i a s (next : ForInStep σ → Tx (List Nat)), i < n → I i a s →
       (∀ b t, I (i+1) b t → Run.wp allowed (next (.yield b) cd t) post) →
-      (∀ b t, I n b t → Run.wp allowed (next (.done b) cd t) post) →
+      (∀ b t, Q b t → Run.wp allowed (next (.done b) cd t) post) →
       Run.wp allowed ((f i a >>= next) cd s) post)
-    (last : ∀ a s, I n a s → Run.wp allowed (k a cd s) post) :
+    (finish : ∀ a s, I n a s → Q a s)
+    (last : ∀ a s, Q a s → Run.wp allowed (k a cd s) post) :
     Run.wp allowed ((forIn (m := Tx) (Std.Legacy.Range.mk 0 n 1 pos) init f >>= k) cd s) post := by
   rw [Link.range]
   suffices ∀ r a s, r ≤ n → I (n-r) a s →
@@ -134,7 +136,7 @@ theorem Run.wp_forIn {σ : Type} {n : Nat} {pos : 0 < 1} {init : σ} {f : Nat �
     this n init s (Nat.le_refl _) (by rwa [Nat.sub_self])
   intro r
   induction r with
-  | zero => exact fun a s _ h => last a s h
+  | zero => exact fun a s _ h => last a s (finish a s h)
   | succ r ih =>
     intro a s le h
     rw [Link.loopFrom,Nat.min_eq_left le]

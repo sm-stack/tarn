@@ -93,7 +93,7 @@ def quote (n : U256) : Tx (List Nat) := tarn_do
   Pot.shares.set next
   return [part.val, left.val]
 
-example (n : U256) :
+theorem quote_ends (n : U256) :
     let total := s.slot 1 % W
     let scaled := n.val * (s.slot 2 % W)
     Run.wp allowed (quote n cd s) fun
@@ -105,6 +105,89 @@ example (n : U256) :
       | _ => False := by
   simp +contextual only [quote, Pot.total.get, Pot.shares.get, Pot.shares.set, tx_wp, tx_frame]
   exact fun _ some less => absurd (Nat.mod_lt _ (Nat.pos_of_ne_zero some)) (Nat.lt_asymm less)
+
+/-- info: 'RulesTest.quote_ends' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms quote_ends
+
+/-! Questions. `Locked` says what the store holds after a call, and nothing
+is known of an answer that has no assumption. -/
+
+/-- Pays under the lock. A payee that fails is noted, and the rest goes on. -/
+def pay (dst : Address) (n : U256) : Tx (List Nat) := tarn_do
+  tstore 0 1
+  let before ← Pot.total.get
+  Tx.tryCall (Tx.call dst.val n.val 50000 []) (fun _ => pure ()) fun _ => Pot.shut.set true
+  let after ← Pot.total.get
+  return [before.val, after.val]
+
+example (dst : Address) (n : U256) :
+    Run.wp (Locked 0) (pay dst n cd s) fun
+      | .returns out _ => out = [s.slot 1 % W, s.slot 1 % W]
+      | .halts => cd.static = true
+      | _ => False := by
+  simp +contextual only [pay, Pot.total.get, Pot.shut.set, Own.same_iff, tx_wp, tx_frame]
+
+/-- One word that another account answers with, or its data in a revert. -/
+def ask (other : Address) : Tx (List Nat) := tarn_do
+  let r ← Tx.static other.val 50000 []
+  succeed r
+  let size ← replySize r.2
+  return [size]
+
+example (other : Address) (answer : Bool × List Nat → Prop) :
+    Run.wp (fun q _ a => match q, a with | .static .., r => answer r | _, _ => True) (ask other cd s) fun
+      | .returns out t => t = s ∧ ∃ d, answer (true,d) ∧ out = [d.length % W]
+      | .reverts e => ∃ d, answer (false,d) ∧ e = replyBytes d
+      | _ => False := by
+  simp only [ask, tx_wp]
+  intro ⟨done,d⟩ given
+  cases done
+  · exact ⟨nofun,fun _ => ⟨d,given,rfl⟩⟩
+  · exact ⟨fun _ => ⟨d,given,rfl⟩,nofun⟩
+
+/-- A child, or the length of what its initcode reverted with. -/
+def make (init : List Nat) : Tx (List Nat) := tarn_do
+  Tx.tryCreate (Tx.create 0 none init) (fun a => pure [a]) fun d => do
+    let size ← replySize d
+    pure [size]
+
+example (init : List Nat) (long : 49152 < init.length) :
+    Run.wp allowed (make init cd s) (· = .halts) := by
+  simp +contextual only [make, long, tx_wp]
+
+example (init : List Nat) (live : cd.static = false) (short : init.length ≤ 49152) :
+    Run.wp (fun _ _ _ => True) (make init cd s) fun
+      | .returns _ _ => True
+      | _ => False := by
+  simp +contextual only [make, live, short, tx_wp]
+
+/-- The signer that precompile 1 answers, or a revert without data. -/
+def signer (h v r t : Nat) : Tx (List Nat) := tarn_do
+  let who ← Tx.recover h v r t
+  return [who]
+
+example (h v r t : Nat) :
+    Run.wp allowed (signer h v r t cd s) fun
+      | .returns out u => u = s ∧ ∃ w, out = [w] ∧
+          precompileWord cd.toCall .ecRecover ([h,v,r,t].flatMap wordBytes) = some w
+      | .reverts e => e = []
+      | _ => False := by
+  simp +contextual only [signer, tx_wp]
+  exact fun w _ => ⟨w,rfl,rfl⟩
+
+/-- An element of an array and a word of the block. -/
+def pick (xs : CallArray Address) (i : Nat) : Tx (List Nat) := tarn_do
+  let a ← xs.item i
+  let now ← Tx.timestamp
+  return [a.val, now]
+
+example (xs : CallArray Address) (i : Nat) :
+    Run.wp allowed (pick xs i cd s) fun
+      | .returns out _ => i < xs.len ∧ out = [cd.toCall (wadd xs.off (wmul 32 i)) % 2^160, cd.blockCtx.timestamp % W]
+      | .reverts e => e = [] ∧ (i < xs.len → 2^160 ≤ cd.toCall (wadd xs.off (wmul 32 i)))
+      | _ => False := by
+  simp +contextual only [pick, tx_wp, tx_frame]
+  exact ⟨fun _ => id,fun h l => absurd l (Nat.not_lt.mpr h)⟩
 
 /-! SELFDESTRUCT ends a run, and a postcondition can speak of it. -/
 
@@ -141,7 +224,11 @@ theorem add_triple [Answered] (n : U256) (before : Nat) :
   all_goals first | cases ‹_ = Except.ok _› | cases ‹_ = Except.error _›
   all_goals simp_all [tx_frame]
 
-/-- A triple of an entry is a claim in `Run.wp`. -/
+-- `Std.WP` brings choice, so only the route through `Triple` has it.
+/-- info: 'RulesTest.add_triple' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms add_triple
+
+/-- A final claim is one in `Run.wp`. -/
 example (n : U256) (live : cd.static = false) :
     Run.wp (Locked 0) (add n cd s) fun
       | .returns out _ => out = [s.slot 1 % W + n.val]

@@ -731,9 +731,15 @@ arithmetic has to be named.
 | Module | What it gives |
 | --- | --- |
 | [Rules](Rules.lean), `tx_wp` | `Run.wp` of each action followed by any continuation, for every `allowed` and every postcondition over `Resolved` |
-| [Frame](Frame.lean), `tx_frame` | What a slot, a transient word, the logs or a packed field reads after writes |
+| [Frame](Frame.lean), `tx_frame` | What a slot, a transient word, the logs or a packed field reads after writes and answers |
 | [Frame](Frame.lean), `tx_apart` | Inequalities out of `[k₁, k₂, …].Pairwise (· ≠ ·)` |
-| [Triples](Triples.lean), `@[spec]` | The rules of `Rules` as `Std.WP` triples for `vcgen` |
+| [Inverse](Inverse.lean), `Run.wp_forIn` | A loop by an invariant `I` and an exit predicate `Q` |
+| [Triples](Triples.lean), `@[spec]` | The rules of `Rules` as `Std.WP` triples for `vcgen`, an experiment |
+
+**State a final claim as `Run.wp allowed ..` and never as a `Triple`.** The
+allowed answers of a `Triple` come from an instance that its statement does
+not show. Use one inside a proof and leave it by `runTriple`. No Spec of a
+project uses `Triples` yet, and questions and loops have no triple.
 
 A claim starts in one of three ways. `returnedWord` and `returnedWords` take
 `f cd s = .pure a t` and leave a goal in `Run.wp`. `returns_iff` turns the
@@ -747,17 +753,37 @@ result on `Nat`, under the bound that makes it one, or revert with the panic.
 [CheckedNat](../Proof/CheckedNat.lean) proves this once for every monad that
 can revert, and `Tarn.Spec` uses the same equations.
 
+After `call`, `static` or `create` a proof goes on once for a failure and once
+for a success, each under what `allowed` says of that answer. `tx_wp` unfolds
+`Locked` and `Preserves` there, and `Own.same_iff` turns "the storage is the
+same" into equations to rewrite with. The answer of `recover` is the chain's
+and not `allowed`'s. An immutable word is rewritten by `Run.wp_immutable own`,
+where `own` says that the account's code is the runtime and then the words.
+
+In a loop, `I i a s` holds before turn `i`. Since a turn may ask, `I` has to
+survive `Own.after`: put into it only what `allowed` keeps or what the turn
+writes again after the answer. `Q` holds where the loop is left. A break owes
+`Q` at once, and the last turn owes it by `finish : I n a s → Q a s`, as in
+`forLoop_spec` of `CoreSpec`.
+[The payouts Spec](../../../tests/payouts/formal/Spec.lean) has both kinds:
+`payAll` keeps "at least `n` is booked", which `Preserves` grants, and
+`makeAll` keeps a list of the addresses made, which no callee can change.
+
 Slots of mappings are values of the hash, which is a parameter. A claim that
 two of them do not meet has the `Pairwise` hypothesis in its statement, over
 the slots that the call touches. `move_apart` of the
-[ERC-20](../../../tests/erc20/formal/Spec.lean) is an example. Packed fields
-need no hypothesis: their layout is literal and `simp` computes it.
+[ERC-20](../../../tests/erc20/formal/Spec.lean) is an example. Two keys may
+also be equal, as in a transfer to oneself. `Pairwise` would rule that out, so
+state instead that equal slots mean equal keys, `key a = key b → a = b`, and
+split on `a = b`: `Separation.pair` there. A claim that holds either way
+splits on the slots and needs no hypothesis (`move_conservation`). Packed
+fields need none: their layout is literal and `simp` computes it.
 
-`Rules` and `Frame` stay within `[propext, Quot.sound]`. `Triples` depends on
-`Classical.choice` through `Std.WP`. None has a rule for a call, a creation,
-`recover` or `CallArray.item`. For a call or a creation unfold `Run.wp`,
-whose `ask` case ranges over the allowed answers. All of these are claims in
-the gasless model.
+`Rules`, `Frame` and `Inverse` stay within `[propext, Quot.sound]`. `Triples`
+depends on `Classical.choice` through `Std.WP`. There is no rule for
+`delegate`, `callcode`, `gas`, `balance`, `codeSize`, `codeHash`, `codeWords`,
+`replyWord` or `relay`: unfold those, and `Run.wp` ranges over the answers.
+All of these are claims in the gasless model.
 
 ### Remaining integration work
 

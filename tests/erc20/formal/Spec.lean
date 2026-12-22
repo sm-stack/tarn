@@ -23,12 +23,6 @@ theorem views (cd : TxCall) (pre : Own) (a b : Address) :
   ⟨View.preserves _ _ _, View.preserves _ _ _, View.preserves _ _ _,
    View.preserves _ _ _, View.preserves _ _ _, View.preserves _ _ _⟩
 
-private theorem checked_debit {a b : Nat} (h : b ≤ a % W) :
-    wsub (a % W) b = a % W - b := by
-  unfold wsub
-  rw [Nat.add_comm]
-  exact masked_debit h
-
 def key (cd : TxCall) (owner : Nat) := hashPair cd owner 2
 def balance (cd : TxCall) (s : Own) (owner : Nat) := s.slot (key cd owner) % W
 
@@ -56,17 +50,6 @@ private theorem size_apply (cd : TxCall) (s : Own) :
     (Core.callSize : Tx Nat) cd s = .pure (dataSize cd.toCall) s := by
   unfold Core.callSize
   rfl
-
-private theorem sub_apply (cd : TxCall) (s : Own) (x y : U256) :
-    (x - y : Tx U256) cd s =
-      if x.val < y.val then .reverts (Surface.panicPayload 17)
-      else .pure (Link.debit x y) s := by
-  change (Surface.Checked.sub x y : Tx U256) cd s = _
-  unfold Surface.Checked.sub
-  change ((if x.val < y.val then throw (Surface.panicPayload 17) else
-    pure (Surface.Checked.Operand.pack (wsub x.val y.val))) : Tx U256) cd s = _
-  rw [Link.packSub]
-  split <;> rfl
 
 private theorem move_result (cd : TxCall) (s t : Own) (out : List Nat) (a b : Address) (n : U256) :
     moveTokens a b n cd s = .pure out t ↔
@@ -387,23 +370,15 @@ theorem spend_result (cd : TxCall) (s t : Own) (out : List Nat) (h : SpendCall c
     simp [Prelude.checkedAddress,Prelude.checkedWord,wlt,show 1 <<< 160 = (2^160 : Nat) by decide,hx]
   rw [ok _ h.owner,ok _ h.recipient]
   change transferFrom (Address.ofWord (cd.toCall 4)) (Address.ofWord (cd.toCall 36)) (Word256.read cd.toCall 68) cd s = _ ↔ _
-  simp only [transferFrom,Tx.bind_apply,Run.bind,caller,Ledger.allowances.get,Ledger.allowances.set,
-    View.lift_eq,View.bind_eq,View.map_eq,View.slot_eq,mappingSlot,List.foldl,readSlot,
-    addr_val h.owner,addr_val (sender_lt cd),Word256.read,
-    show U256.max.val = W - 1 from rfl]
-  unfold CanSpend spent reserved limit spendKey limitKey
-  split
-  · rename_i inf
-    have enough := Nat.le_pred_of_lt (show cd.toCall 68 < W from cd.toCall.word_lt 68)
-    simp only [inf, show cd.toCall 68 ≤ W - 1 from enough, true_and, move_result,addr_val h.owner,addr_val h.recipient]
-  · simp only [Tx.bind_apply, sub_apply]
-    split
-    · rename_i low
-      simp only [Run.bind, reduceCtorEq, Nat.not_le.mpr low, false_and]
-    · rename_i ge
-      have enough := Nat.le_of_not_gt ge
-      simp only [Run.bind, Tx.bind_apply, mappingSlot,List.foldl,sstore, write, h.live, Bool.false_eq_true, ite_false,
-        Link.debit, checked_debit enough, enough, true_and, move_result,addr_val h.owner,addr_val h.recipient]
+  rw [returns_iff (by tx_silent [transferFrom, moveTokens, Ledger.allowances.set, Ledger.balances.set, Transfer.emit])]
+  have top : cd.toCall 68 ≤ W - 1 := Nat.le_pred_of_lt (cd.toCall.word_lt 68)
+  by_cases inf : limit cd s = W - 1 <;>
+    simp only [CanSpend, spent, reserved, inf, ite_true, ite_false] <;>
+    simp only [limit, spendKey, limitKey] at inf ⊢ <;>
+    simp only [transferFrom, moveTokens, Ledger.allowances.get, Ledger.allowances.set, Ledger.balances.get,
+      Ledger.balances.set, Transfer.emit, CanMove, moved, TokenSpec.balance, debit, key, Word256.read,
+      address_val h.owner, address_val h.recipient, address_val (sender_lt cd), h.live, inf, top,
+      show U256.max.val = W - 1 from rfl, tx_wp, and_assoc]
 
 structure SpendSeparation (cd : TxCall) : Prop where
   source : spendKey cd ≠ key cd (cd.toCall 4)
