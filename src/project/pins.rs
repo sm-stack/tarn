@@ -130,8 +130,12 @@ pub const TX: &[(&str, &str)] = &[
         "d13e2955a47505383807ad9632e70359412f5620d1a5b59198b83df68fa4e81f",
     ),
     (
+        "Tx/Tree",
+        "418eef4ff2fff0d9dcc98b9b3582ecd29a240e6b8de51dac81ffd4b179887875",
+    ),
+    (
         "Tx/Run",
-        "caab57ac328249e4aa83302e0481d67d2c2cb69eab8f98c21498156b388949c9",
+        "7f0ba5761d057d5defb5622671b813c463299357d60ef24b2a74dca886859e92",
     ),
     (
         "Tx/Machine",

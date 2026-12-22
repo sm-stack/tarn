@@ -1382,7 +1382,7 @@ end Sample
 /-! ### What the definitions rest on -/
 
 open Lean Elab Command in
-/-- info: [Tarn.Lang, Tarn.Machine, Tarn.Plain, Tarn.Tx.Run] -/
+/-- info: [Tarn.Lang, Tarn.Machine, Tarn.Plain, Tarn.Tx.Tree] -/
 #guard_msgs in
 run_cmd do
   let env ← getEnv

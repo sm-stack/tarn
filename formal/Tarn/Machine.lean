@@ -4,7 +4,7 @@
    Trusted once theorems are stated with it. Today it is a probe: no
    artifact uses it, and Test/MachineProbe proves that it agrees with
    Evm.lean and Tx/Machine.lean. It uses the words of Lang and Plain and
-   the trees of Run, and no definition of the other two machines.
+   the trees of Tree, and no definition of the other two machines.
 
    Where the model does not follow the EVM it is stuck, and a stuck run
    gives no evidence, not even of a halt:
@@ -20,7 +20,7 @@
    precompiles are the chain's (`Chain`), functions nothing is assumed of. -/
 import Tarn.Lang
 import Tarn.Plain
-import Tarn.Tx.Run
+import Tarn.Tx.Tree
 
 namespace Tarn.EVM
 open Tx
