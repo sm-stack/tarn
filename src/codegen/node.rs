@@ -202,10 +202,17 @@ impl<'a> Builder<'a> {
                         self.emit(ops, topics, false, false, None, 0, gas, None);
                         ops.last_mut().unwrap().tail = vec![0x60, 32 * count as u8, 0x5f, 0xa0 + topics.len() as u8];
                     }
+                    CodeArg(i) => {
+                        self.emit(ops, &[], false, false, r, 0, 19, None);
+                        let op = ops.last_mut().unwrap();
+                        op.tail = vec![0x60, 32, 0x61, 0, 0, 0x5f, 0x39, 0x5f, 0x51];
+                        op.relocate(RelocKind::CodeEnd(self.image + 32 * usize::from(i)), 2, 3);
+                    }
                     Select => return Err("unplanned terminal branch".into()),
-                    Return => {
+                    Return | Deploy => {
+                        let base = if op == Deploy { self.image } else { 0 };
                         for (i, &word) in args.iter().enumerate() {
-                            self.emit(ops, &[word], false, false, None, 0x52, 3, Some(U256::from(i * 32)));
+                            self.emit(ops, &[word], false, false, None, 0x52, 3, Some(U256::from(base + i * 32)));
                         }
                     }
                     Finish | Check | Panic => {

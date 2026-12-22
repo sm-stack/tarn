@@ -23,6 +23,9 @@ pub enum CallInput {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Effect {
     Caller, Address, SLoad, SStore, TLoad, TStore, Log, LogWords(u8), Check, Panic, Finish, Select, Return,
+    /// Word `i` of what follows the code and its image, and a return of
+    /// the image with every operand after it. `Options::image` is its size.
+    CodeArg(u16), Deploy,
     Origin, GasPrice, BlockHash, Coinbase, Timestamp, Number, PrevRandao,
     GasLimit, ChainId, SelfBalance, BaseFee, BlobBaseFee, ReturnDataSize,
 }
@@ -34,6 +37,10 @@ impl Effect {
             let n: u8 = count.parse().expect("LOG data words");
             assert!(n <= 7 && (n as usize..=n as usize + 4).contains(&arity));
             return LogWords(n);
+        }
+        if let Some(i) = s.strip_prefix("CodeArg(").and_then(|n| n.strip_suffix(')')) {
+            assert_eq!(arity, 0);
+            return CodeArg(i.parse().expect("code argument index"));
         }
         match (s, arity) {
             ("Origin", 0) => Origin,
@@ -53,7 +60,7 @@ impl Effect {
             ("SLoad", 1) => SLoad, ("SStore", 2) => SStore,
             ("TLoad", 1) => TLoad, ("TStore", 2) => TStore,
             ("Log", 1..=5) => Log, ("Check", 1) => Check,
-            ("Select", 3) => Select, ("Return", _) => Return,
+            ("Select", 3) => Select, ("Return", _) => Return, ("Deploy", _) => Deploy,
             ("Panic", 1) => Panic, ("Finish", 1) => Finish,
             _ => panic!("invalid effect {s} with {arity} operands"),
         }

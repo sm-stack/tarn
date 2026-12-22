@@ -513,3 +513,27 @@ open Osaka
 /-- info: 'Osaka.Tx.LogExample.foreign_refused' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Osaka.Tx.LogExample.foreign_refused
+
+/-- info: 'Osaka.Tx.prepared_storage' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.prepared_storage
+
+/-- info: 'Osaka.Tx.installed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.installed
+
+/-- info: 'Osaka.Tx.creation_parts' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.creation_parts
+
+/-- info: 'Osaka.Tx.creation_installs' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.creation_installs
+
+/-- info: 'Osaka.Tx.Token.create_closed' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.Token.create_closed
+
+/-- info: 'Osaka.Tx.Token.creation' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.Token.creation

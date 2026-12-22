@@ -4,11 +4,22 @@ RUN := cargo run --offline --release -p evmrun --example erc20
 SOLADY ?= out/reference/src/ERC20.sol
 SOLADY_SHA := 0b96ce470f2ab3facccaa56c7aa9dd244dffb967ac9331f0747b5ad1c68f203d
 
-.PHONY: check layout regen audit osaka measure
+.PHONY: check layout regen tamper audit osaka measure
 
-check: regen
+check: tamper
 	cd formal && lake build +Spec +Negative +Dependencies
 	$(RUN)
+
+# Change the first byte of the constructor, then the last of its runtime.
+tamper: regen
+	cp out/Creation.hex out/Creation.good
+	sed "s/^../00/" out/Creation.good > out/Creation.hex
+	! $(TARN) verify > out/tamper.log 2>&1
+	sed "s/..$$/00/" out/Creation.good > out/Creation.hex
+	! $(TARN) verify >> out/tamper.log 2>&1
+	mv out/Creation.good out/Creation.hex
+	grep -q "runtime mismatch at byte 0" out/tamper.log
+	grep -q "does not end in the runtime" out/tamper.log
 
 layout:
 	mkdir -p out

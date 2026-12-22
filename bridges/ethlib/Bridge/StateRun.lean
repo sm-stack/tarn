@@ -48,8 +48,10 @@ def Answered (e f : Frame) : (q : Question) → q.Answer → Prop
     it passes a frame whose account is `s`, takes EthLib's answer there and
     follows that branch of the tree from the next frame on. -/
 def Agree (e z : Frame) : Run → Prop
-  | .pure ws t => SameOutcome (.returns ws) z ∧ World e.message.currentTarget t z.state z.substate
-  | .raw bs t => SameOutcome (.raw bs) z ∧ World e.message.currentTarget t z.state z.substate
+  | .pure ws t => SameOutcome (.returns ws) z ∧ World e.message.currentTarget t z.state z.substate ∧
+      z.message = e.message
+  | .raw bs t => SameOutcome (.raw bs) z ∧ World e.message.currentTarget t z.state z.substate ∧
+      z.message = e.message
   | .reverts bs => SameOutcome (.reverts bs) z
   | .halts => z.error ≠ none
   | .destroys .. => False
@@ -194,11 +196,11 @@ theorem segment_agrees (matchingEnv : Matching cd.chain root result mode)
           rw [stopped tail hout.halted]
           have w := World.move (e := e) (f := f) h.world (congrArg Prod.fst keep)
           rename_i o
-          cases o <;> first | exact ⟨hout,w⟩ | exact hout
+          cases o <;> first | exact ⟨hout,w,congrArg (·.2.2) keep⟩ | exact hout
         | next nextRel code msg =>
           have w := World.move (e := e) (f := f) h.world (congrArg Prod.fst keep)
           rw [← msg] at w
-          have ret : f.returnData = e.returnData := congrArg Prod.snd keep
+          have ret : f.returnData = e.returnData := congrArg (·.2.1) keep
           have rel' : StateRel (view f) f := nextRel.machine ▸ nextRel
           apply go (s' := s) ⟨rel',h.env.move msg,w,rfl⟩ code msg
           simp only [liftStep,nextRel.machine,← ret] at model

@@ -16,11 +16,15 @@ run_cmd do
       `Verified.transferFromCheck, `Verified.infiniteCheck, `Verified.finiteCheck,
       `Verified.nameCheck, `Verified.symbolCheck, `Verified.decimalsCheck] do
     unless used.contains n do throwError "runtime proof skipped {n}"
+  let some (.thmInfo proof) := env.find? `Created.bytecode | throwError "missing creation proof"
+  let used := proof.value.getUsedConstants
+  for n in [`create.stdCore, `Tarn.Tx.Constructor.deploys, `Created.upperCheck, `Created.checked] do
+    unless used.contains n do throwError "creation proof skipped {n}"
   let mut checked : Nat := 0
   for (n, c) in env.constants do
     if let .thmInfo _ := c then
       let short := (privateToUserName? n).getD n
-      if [`Tarn.Tx, `Verified, `TokenSpec, `dispatch.stdCore, `transfer.stdCore,
+      if [`Tarn.Tx, `Verified, `Created, `TokenSpec, `dispatch.stdCore, `create, `transfer.stdCore,
           `layoutLocked].any (·.isPrefixOf short) then
         let deps ← collectAxioms n
         if deps.any (fun dep => dep != `propext && dep != `Quot.sound) then

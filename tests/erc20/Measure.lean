@@ -5,6 +5,7 @@ set_option maxRecDepth 16000
 #print axioms dispatch.stdCore
 #print axioms Tarn.Tx.DAG.segmented
 #print axioms Verified.bytecode
+#print axioms Created.bytecode
 
 open Lean Elab Command
 
@@ -27,5 +28,6 @@ run_cmd do
       ``Verified.totalSupplyCheck, ``Verified.balanceOfCheck, ``Verified.allowanceCheck,
       ``Verified.transferCheck, ``Verified.approveCheck, ``Verified.transferFromCheck,
       ``Verified.infiniteCheck, ``Verified.finiteCheck, ``Verified.nameCheck, ``Verified.symbolCheck,
-      ``Verified.decimalsCheck] do
+      ``Verified.decimalsCheck,
+      ``Created.upperCheck, ``Created.checked] do
     discard <| measureKernel n

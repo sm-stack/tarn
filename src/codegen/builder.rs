@@ -68,6 +68,8 @@ pub(super) struct Builder<'a> {
     /// only the late stores may move, after the final call.
     pub(crate) stores: HashMap<usize, (usize, usize)>,
     pub(super) runs: Option<u64>,
+    /// See `Options::image`.
+    pub(super) image: usize,
     /// See `Options::array_base`.
     pub(super) array_base: usize,
     pub(super) rom_scratch: usize,
@@ -128,6 +130,7 @@ impl<'a> Builder<'a> {
             fn_writes: HashMap::new(),
             stores: HashMap::new(),
             runs: (!opt.objects).then_some(opt.runs),
+            image: opt.image,
             array_base: opt.array_base,
             rom_scratch: opt.rom_scratch,
             external_rom: opt.external_rom,

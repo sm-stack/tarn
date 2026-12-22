@@ -42,6 +42,9 @@ pub struct Options {
     /// Output word zero counts the payload words to return, excluding itself.
     /// An out-of-capacity count returns no data. Structured kernels only.
     pub counted_return: bool,
+    /// Bytes between the end of the code and the words that `CodeArg`
+    /// reads: the runtime a constructor installs.
+    pub image: usize,
     /// Checked head plus a dynamically sized calldata slice.
     pub dynamic_return: bool,
     /// Stream two slices with a checked ABI length word between them.
@@ -153,6 +156,7 @@ impl Default for Options {
             literal_turns: false,
             hot: false,
             counted_return: false,
+            image: 0,
             dynamic_return: false,
             pair_return: false,
             beam: 24,

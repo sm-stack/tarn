@@ -98,6 +98,7 @@ pub(super) fn link_rom(built: &mut Structured, data: Vec<Vec<u8>>, base: usize, 
             RelocKind::RomTable(id) => {
                 built.rom.get_mut(id).ok_or("invalid literal array relocation")?.1.push(at + 1);
             }
+            RelocKind::CodeEnd(offset) => built.refs.push((at + 1, offset)),
             RelocKind::SwitchTable => {} // Resolved with the enclosing frame's labels.
         }
     }

@@ -4,13 +4,26 @@ impl<'a> Emitter<'a> {
     /// The scheduler has stored every result. Nested forks have
     /// already returned on both sides and need no common suffix.
     pub(super) fn return_tail(&mut self, id: usize) -> u64 {
-        let LOp::Effect(crate::graph::Effect::Return, args, _) = self.low.ops[id] else { return 0 };
-        let bytes = args.words().len() * 32;
+        use crate::graph::Effect::{Deploy, Return};
+        let LOp::Effect(end @ (Return | Deploy), args, _) = self.low.ops[id] else { return 0 };
+        let mut bytes = args.words().len() * 32;
+        let mut copy = 0;
+        if end == Deploy {
+            // The image goes below the words. Nothing reads memory after.
+            let image = self.opt.image;
+            self.code.extend(push_bytes(U256::from(image)));
+            self.relocs.push(RelocSite { at: self.code.len(), len: 3, kind: RelocKind::CodeEnd(0), frame: 0 });
+            self.code.extend([0x61, 0, 0, 0x5f, 0x39]);
+            self.steps += 4;
+            bytes += image;
+            copy = 11 + 3 * image.div_ceil(32) as u64;
+            self.inner_end = self.inner_end.max(bytes);
+        }
         self.code.extend(push_bytes(U256::from(bytes)));
         self.code.extend([0x5f, 0xf3]);
         self.steps += 3;
         self.cut("END");
-        if bytes == 0 { 4 } else { 5 }
+        copy + if bytes == 0 { 4 } else { 5 }
     }
 
     /// Lay out `region`, then `tail`.

@@ -2,8 +2,8 @@
 
 `Tarn.Tx` is an opt-in experiment. The proofs target the **gasless
 Tx model**. The [EthLib bridge](../../../bridges/ethlib/README.md#phase-c-stateful-frames)
-relates closed runs to Osaka execution after message setup. Atomic
-initialization in creation code remains external. The original
+relates closed runs to Osaka execution after message setup, and a creation
+message to the code and storage it leaves. The original
 fixtures check hand-assembled runtimes against independent Lean programs. The
 [transfer regression](../../../tests/tx/formal/Main.lean) and the
 [ten-entry ERC-20](../../../tests/erc20/README.md) run the source
@@ -17,6 +17,8 @@ name, the Lean entry and optionally optimizer runs (default 500). Put the
 Lake package in `formal/`. Define the entry in Main and supply the composition
 of the kernel checks in Statements. Run `tarn build [--runs N]` to generate
 `out/Witness.hex` and the Lake inputs `formal/Witness.{lean,hex}`.
+With `constructor = "create"` in the manifest it also writes
+`formal/Creation.lean` and `out/Creation.hex`, see [Constructors](#constructors).
 `tarn verify` checks the compiled claim and `tarn inspect [module]` prints
 selectors and event topics. `tarn audit [file|0xHEX]` additionally runs
 fresh replay. The standalone `--tx` audit and inspection forms still work
@@ -256,7 +258,7 @@ are checked U256 actions. Both arithmetic failures revert with the full
 6. From the fixture's Lake package, `tarn audit --tx dispatch Witness.hex --raw-entry`
    checks the literal and compiled runtime, kernel type, transitive proof
    dependencies and fresh replay. It reports the 27 stateless pins and
-   36 additional SHA-256 pins for the kernel language, checked
+   39 additional SHA-256 pins for the kernel language, checked
    surface, stateful semantics and simulation proofs. The reviewed
    [pins](../../../src/project/pins.rs) are independent of the project
    being audited. The dispatch closure requires pins even for proof
@@ -288,6 +290,37 @@ gas and refunds without a node or RPC.
 [Dependencies](../../../tests/tx/Dependencies.lean) walks the dependencies
 of the compiled proof to guard use of the reader equation, actual arm
 certificates, upper refinement, stock lower steps and revert rule.
+
+### Constructors
+
+[Constructor](Constructor.lean) expands `tx_constructor create := construct`
+into `create image args`. It refuses value, decodes `U256`, `Address` and
+`Bool` arguments from the bytes after the image, runs the body and returns
+the image. `tx_deploys` states for one runtime and **every** `args`
+
+```
+Runs cd pre (code ++ (runtime ++ args)) (create runtime args cd pre)
+```
+
+where `code` is the prologue alone. The checker computes on the prologue.
+[Image](Image.lean) carries what follows it as two symbolic lists, so a
+proof costs the same for any runtime size. [Copy](Copy.lean) has two rules.
+`arg` accepts exactly PUSH1 32, PUSH2 offset, PUSH0, CODECOPY, PUSH0, MLOAD
+at the offset of argument `i` past the image. `installs` accepts the copy of
+the whole image to memory 0 and the RETURN of it with the words stored after
+it. No other CODECOPY passes in an ordered entry.
+
+The model returns `pure` words for a multiple of 32 bytes and `raw` bytes
+otherwise. `returnedBytes` in Image reads both, and `returned_deploy`
+gives the bytes of a `deploy` whatever their number. Arguments past the end
+of the code read as zeros, where solc reverts.
+
+`tarn build` lays out the prologue for size after the runtime.
+`out/Creation.hex` is the prologue and the runtime. Append the ABI words of
+the arguments to it. `tarn audit` compares both parts with the Lean literals
+and checks the kernel type and axioms of `Created.bytecode`.
+[Osaka.Tx.creation_installs](../../../bridges/ethlib/Bridge/Create.lean)
+continues from the returned bytes to the installed code.
 
 ### Osaka costs
 
@@ -375,11 +408,10 @@ both transferFrom branches, with local separation of allowance, balances
 and supply. The proofs cover the Approval event and allowance update,
 finite spending, preservation of unlimited approval, minting and a
 second initialization that reverts with the first frame intact.
-The [Osaka fixture](../../../tests/erc20/README.md)
+`runtime_create` states what the creation frame returns and writes for any
+owner and amount, and `runtime_created_once` that `initialize` can only
+revert afterwards. The [Osaka fixture](../../../tests/erc20/README.md)
 explains the independent Solady comparison and the deployment conditions.
-Use fresh zeroed storage and initialize from a factory atomically. The
-initializer accepts the first caller. Revert the creation transaction
-if initialization fails. There is no creation code in this proof.
 
 The gasless model abstracts hashes, precompiles and external replies.
 The EthLib bridge assumes matching inputs and world state. Exact agreement

@@ -6,19 +6,20 @@ canonical addresses and at least the ABI head length. A successful mutation
 returns the ABI word 1. Name and symbol return three ABI words each. The other getters return one. Bad ABI, unknown
 selectors and repeated initialization revert with empty data. Arithmetic
 failure reverts with `Panic(0x11)`. Zero amounts, self-transfers and the
-zero address are permitted. There is no burn, mint after initialization,
+zero address are permitted. There is no burn, mint after creation,
 permit or privileged spender. Spending a finite allowance
 decrements it without emitting Approval. A maximum allowance never changes.
 
-**Deployment requires a fresh account and atomic initialization.**
-No constructor is generated or verified. The first caller of
-`initialize(address,uint256)` selects the recipient and the entire supply.
-A factory must create the runtime with zeroed storage, immediately call
-initialize before any external handoff and revert the entire transaction
-on failure. An intervening caller could claim the initial supply.
-Other entries have no initialization guard. Reusing nonempty storage can
-invalidate the supply invariant. The local harness installs runtime bytes
-directly and controls the first transaction.
+**Deploy with the constructor.** `construct(owner, amount)` in Main sets the
+flag, mints the supply and emits Transfer in the creation transaction itself.
+Send `out/Creation.hex` followed by the two ABI words. It is a 140-byte
+prologue and the runtime. The constructor refuses value and an owner wider
+than 160 bits. Missing argument bytes read as zeros, where solc reverts.
+
+`initialize(address,uint256)` is for runtimes installed without the
+constructor. After a creation it can only revert. A factory or a proxy that
+uses it needs zeroed storage and must call it before any other caller can,
+in the same transaction.
 
 ## Reproduction
 
@@ -67,6 +68,14 @@ Credit overflow is unreachable with a conserved word-sized supply. One
 additional probe sets a funded sender and a recipient at the maximum
 balance after the sequence. The harness requires `Panic(0x11)`, no logs
 and full rollback of the debit.
+
+`creation` in the same runner sends creation transactions with
+`out/Creation.hex` and the ABI words. It compares the installed code with the
+proved runtime, and the storage and the log with the model, then runs the
+directed calls above on the created account. Zero and maximal amounts, the
+zero owner, trailing and missing argument bytes are covered. A payment and a
+wide owner revert and leave neither code nor storage. `make tamper` changes a
+byte of the prologue and of the runtime and requires `tarn verify` to fail.
 
 ## Storage and events
 
@@ -128,6 +137,12 @@ or preservation of the entire unlimited allowance word, local conservation,
 unchanged supply, the Transfer log and unchanged unrelated slots. The
 allowance cell must be separate from both balances and all three locations
 from supply. The two balance keys may alias.
+
+`runtime_create` proves for any owner, amount and trailing bytes that the
+creation frame returns exactly `Verified.code`, with the supply, the flag,
+the owner's balance, the Transfer log and every other slot unchanged. It
+assumes that the owner's key is not the flag's slot. `runtime_created_once`
+then gives the empty revert of any later `initialize`.
 
 `runtime_initialize` proves the first mint, supply, flag, Transfer log
 and unchanged unrelated slots given a clear flag and a mint key disjoint

@@ -108,12 +108,12 @@ structure Discovery where
   methods : List CState := []
 
 private def focusId : Flow → Option Nat
-  | .require i .. | .choose i .. | .read _ i _ => some i
+  | .require i .. | .choose i .. | .read _ i _ | .arg _ i _ => some i
   | .write _ x y _ => some (max x y)
   | .log xs .. => xs.head?
   | _ => none
 
-def discover (a : Entry) (w : Witness) (code : List Nat) :
+def discover (a : Entry) (w : Witness) (code : List Nat) (image : Nat) :
     Flow → CState → Option Nat → Except String Discovery
   | p,s,goal => do
     let (b,t) ← match p with
@@ -121,38 +121,38 @@ def discover (a : Entry) (w : Witness) (code : List Nat) :
       | _ => span w code s (if p matches .pass then goal else none) ((focusId p).map w.atN)
     let rest ← match p with
       | .method p => do
-        let inner ← discover a w code p s goal
+        let inner ← discover a w code image p s goal
         return {inner with methods := s :: inner.methods}
       | .require i data p => do
         let some (u,v) := fork a.nodes w code t i | throw s!"guard {i} at PC {t.pc}, {Gen.state t}"
         let (f,r) ← span w code v none
         unless reverts w code r data do throw s!"revert payload at PC {r.pc}"
-        let next ← discover a w code p u goal
+        let next ← discover a w code image p u goal
         pure {next with spans := (v.pc,f)::next.spans}
       | .revert data => do
         unless reverts w code t data do throw s!"revert at PC {t.pc}"
         pure {}
       | .choose i y n => do
         let some (u,v) := fork a.nodes w code t i | throw s!"condition {i} at PC {t.pc}, {Gen.state t}"
-        let yes ← discover a w code y u goal
-        let no ← discover a w code n v goal
+        let yes ← discover a w code image y u goal
+        let no ← discover a w code image n v goal
         pure {spans := yes.spans ++ no.spans, joins := yes.joins ++ no.joins,
               methods := yes.methods ++ no.methods}
       | .read q j p => do
         let some u := load a.nodes w code t q j | throw s!"read {repr q} at PC {t.pc}"
-        discover a w code p u goal
+        discover a w code image p u goal
       | .write temp x y p => do
         let some u := store a.nodes w code t temp x y | throw s!"write at PC {t.pc}"
-        discover a w code p u goal
+        discover a w code image p u goal
       | .log d ts p => do
         let some u := record a.nodes w code t d ts | throw s!"log at PC {t.pc}"
-        discover a w code p u goal
+        discover a w code image p u goal
       | .branch i y n p => do
         let some (u,v) := fork a.nodes w code t i | throw s!"fork at PC {t.pc}"
-        let left ← discover a w code n v none
+        let left ← discover a w code image n v none
         let some j := left.exit | throw "missing join"
-        let right ← discover a w code y u (some j.pc)
-        let tail ← discover a w code p j goal
+        let right ← discover a w code image y u (some j.pc)
+        let tail ← discover a w code image p j goal
         pure {tail with spans := left.spans ++ right.spans ++ tail.spans,
                         joins := (t.pc,j)::(left.joins ++ right.joins ++ tail.joins)}
       | .pass => do
@@ -162,6 +162,12 @@ def discover (a : Entry) (w : Witness) (code : List Nat) :
           pure {exit := some (cut d ts)}
       | .buffer dyn xs => do
         unless counted a.nodes w code t dyn xs do throw s!"buffer at PC {t.pc}"
+        pure {}
+      | .arg i j p => do
+        let some u := arg w code t image i j | throw s!"argument {i} at PC {t.pc}, {Gen.state t}"
+        discover a w code image p u goal
+      | .deploy xs => do
+        unless installs a.nodes w code t image xs do throw s!"deploy at PC {t.pc}, {Gen.state t}"
         pure {}
       | .finish xs => do
         if finish a.nodes w code t xs then pure {}
@@ -174,17 +180,17 @@ def discover (a : Entry) (w : Witness) (code : List Nat) :
     return {rest with spans := (s.pc,b)::rest.spans}
 
 def render (name : String) (code : List Nat) (hex : String) (w : Witness)
-    (d : Discovery) (back := 0) : String :=
+    (d : Discovery) (back := 0) (image := 0) : String :=
   let joins := Gen.list (d.joins.map fun (pc,j) => s!"({pc},cut {j.pc} {Gen.list (j.tags.map Gen.tag)})")
   let spans := Gen.list (d.spans.map fun (pc,b) => s!"({pc},⟨{b.steps},{b.witness}⟩)")
   let runtime := if hex.isEmpty then "" else s!"@[irreducible] def code : List Nat := Tarn.bytesOf {code.length} 0x{hex}\n"
   s!"namespace {name}\n{runtime}def states : List Tarn.Kernel.CState := {Gen.list (d.methods.map Gen.state)}\n" ++
     s!"def witness : Witness := ⟨{Gen.list (w.low.map Gen.node)},{w.ids},\n  {Gen.list (w.mid.map Gen.node)},{w.rewrite},\n  {Gen.list (w.facts.map Gen.entry)},{w.links}⟩\n" ++
-    s!"def back : Nat := {back}\ndef cuts : Layout := layout {spans} {joins}\nend {name}\n"
+    s!"def back : Nat := {back}\ndef cuts : Layout := layout {spans} {joins}{if image == 0 then "" else s!" {image}"}\nend {name}\n"
 
 -- Generate only data. Statements imports the compiler's actual runtime
 -- independently and certifies every arm against that same constant.
-def emitEntry (graphName file : String) (a : Entry) : IO Unit := do
+def emitEntry (graphName file : String) (a : Entry) (image := 0) (ns := "Verified") : IO Unit := do
   let path := "../out/" ++ file
   let rew := path ++ ".rewrite"
   let graph ← IO.FS.readFile (if ← System.FilePath.pathExists rew then rew else "../out/" ++ graphName ++ ".graph")
@@ -192,9 +198,9 @@ def emitEntry (graphName file : String) (a : Entry) : IO Unit := do
   let facts ← IO.FS.readFile (path ++ ".facts")
   let code := Gen.fromHex (← IO.FS.readFile (path ++ ".hex")).trimAscii.toString
   let w ← IO.ofExcept (propose a.nodes graph ir facts)
-  let d ← IO.ofExcept (discover a w code a.body (cut 0 []) none)
-  unless accepts a w (layout d.spans d.joins) code do throw (IO.userError s!"invalid certificate for {file}")
-  let runtime ← IO.FS.readFile (path ++ ".lean")
-  IO.FS.writeFile (path ++ ".lean") (runtime ++ "open Tarn.Tx.DAG\n" ++ render "Verified" code "" w d)
+  let d ← IO.ofExcept (discover a w code image a.body (cut 0 []) none)
+  unless upper a.nodes w && check a.nodes w (layout d.spans d.joins image) code a.body (cut 0 []) none do throw (IO.userError s!"invalid certificate for {file}")
+  let runtime := (← IO.FS.readFile (path ++ ".lean")).replace "Verified" ns
+  IO.FS.writeFile (path ++ ".lean") (runtime ++ "open Tarn.Tx.DAG\n" ++ render ns code "" w d (image := image))
 
 end Tarn.Tx.DAG

@@ -115,7 +115,7 @@ def abi (env : Environment) (modules : Array ModuleIdx) (target : Name) : MetaM 
 
 /-- Check the compiled claim against `entry` of Main and the supplied bytes. -/
 def claim (compiled : Environment) (main : Array ModuleIdx) (entry : Name)
-    (length bytes : Nat) : MetaM Unit := do
+    (length bytes : Nat) (creation : Option (Name × Nat × Nat)) : MetaM Unit := do
   let some fn := definition? compiled main entry
     | throwError "expected a Tx definition from Main"
   let txType := mkApp (mkConst `Tarn.Tx.Tx) (mkApp (mkConst `List [0]) (mkConst `Nat))
@@ -136,9 +136,33 @@ def claim (compiled : Environment) (main : Array ModuleIdx) (entry : Name)
   unless deps.all (fun n => n == `propext || n == `Quot.sound) do
     throwError "unexpected Tx proof dependencies {deps}"
   IO.println s!"Verified.bytecode Tx kernel type checked {deps.toList}"
+  let some (create,size,prologue) := creation | return
+  -- The runtime's own bytes stand between the prologue and any arguments.
+  let words := mkApp (mkConst `List [0]) (mkConst `Nat)
+  let some fn := definition? compiled main create
+    | throwError "expected a constructor from Main"
+  let createType ← mkArrow words (← mkArrow words txType)
+  unless fn.levelParams.isEmpty && equal fn.type createType do
+    throwError "expected a constructor over its image and arguments"
+  let some (.thmInfo thm) := compiled.find? `Created.bytecode
+    | throwError "missing compiled Created.bytecode"
+  let init := mkApp2 (mkConst `Tarn.bytesOf) (mkRawNatLit size) (mkRawNatLit prologue)
+  unless equal (mkConst `Created.code) init do throwError "different compiled Tx constructor"
+  let expected ← withLocalDeclD `args words fun args =>
+    withLocalDeclD `cd (mkConst `Tarn.Tx.TxCall) fun cd =>
+    withLocalDeclD `pre (mkConst `Tarn.Tx.Own) fun pre => do
+      let append (xs ys : Expr) := mkApp3 (mkConst `List.append [0]) (mkConst `Nat) xs ys
+      mkForallFVars #[args, cd, pre] (mkApp4 (mkConst `Tarn.Tx.Runs) cd pre
+        (append init (append code args)) (mkApp4 (mkConst create) code args cd pre))
+  unless thm.levelParams.isEmpty && equal thm.type expected do
+    throwError "compiled Tx constructor theorem has the wrong kernel type"
+  let deps ← withEnv compiled (collectAxioms `Created.bytecode)
+  unless deps.all (fun n => n == `propext || n == `Quot.sound) do
+    throwError "unexpected constructor proof dependencies {deps}"
+  IO.println s!"Created.bytecode Tx kernel type checked {deps.toList}"
 
 /-- Report on `target` as Main gives it, reading Main from `root`. -/
-def main (root target : Name) (claimed : Option (Nat × Nat)) : MetaM Unit := do
+def main (root target : Name) (claimed : Option (Nat × Nat × Option (Name × Nat × Nat))) : MetaM Unit := do
   let own ← getEnv
   imports own `Tarn.Tx.Dispatch (← closure own `Tarn.Tx.Dispatch)
   let env ← load root
@@ -150,9 +174,9 @@ def main (root target : Name) (claimed : Option (Nat × Nat)) : MetaM Unit := do
   let modules ← closure env `Main
   imports env `Main modules
   abi env modules target
-  if let some (length,bytes) := claimed then
+  if let some (length,bytes,creation) := claimed then
     imports env root (← closure env root)
-    claim env modules target length bytes
+    claim env modules target length bytes creation
 
 /-- Report on the tables of any one module. -/
 def inspect (root : Name) : MetaM Unit := do

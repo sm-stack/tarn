@@ -34,7 +34,16 @@ private def effect (op : String) (xs : List Nat) : Emit Nat := do
 -- Each test has its own straight-line prefix. Only a leaf has a return ABI.
 inductive Arms where
   | leaf (body : Ap)
+  | deploy (body : Ap)
   | sel (test : Ap) (yes no : Arms)
+
+/-- The LOG data count that stands for a read of the code's own words. -/
+def argCount := 8
+
+private def codeRead (op : Effect) (xs : List E) : Option Nat :=
+  match op,xs with
+  | .log, [.num n,.num i] => if n == argCount then some i else none
+  | _, _ => none
 
 private abbrev Exit := Trie Nat → List Nat → Emit (Nat × Flow)
 
@@ -43,6 +52,10 @@ private def graph (done : Exit) (ctx : Trie Nat) : Ap → Emit (Nat × Flow)
     let j ← scalar ctx x
     graph done (ctx.put (i+1) i j) rest
   | .word i (.effect op xs) rest => do
+    if let some at_ := codeRead op xs then
+      let j ← effect s!"CodeArg({at_})" []
+      let (r,p) ← graph done (ctx.put (i+1) i j) rest
+      return (r,.arg at_ j p)
     let (count, xs) ← match op,xs with
       | .log, .num n :: rest => pure (n,rest)
       | .log, _ => throw "missing LOG data length"
@@ -93,6 +106,9 @@ private def lowerArms (env : Trie Nat) : Arms → Emit (Nat × Flow)
   | .leaf body => graph (fun _ xs => do
       let id ← effect "Return" xs
       return (id,.finish xs)) env body
+  | .deploy body => graph (fun _ xs => do
+      let id ← effect "Deploy" xs
+      return (id,.deploy xs)) env body
   | .sel preludeAp yes no => graph (fun ctx xs => do
       let [x] := xs | throw "expected a selector predicate"
       let prev := (← get).last

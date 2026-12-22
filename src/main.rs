@@ -1342,6 +1342,7 @@ fn options(args: &[String]) -> codegen::Options {
             }
             "--literal-turns" => opt.literal_turns = value != 0,
             "--spill" => opt.spill = value,
+            "--image" => opt.image = value,
             "--counted-return" => opt.counted_return = value != 0,
             "--places" => opt.places = value,
             "--turn-jumps" => opt.turn_jumps = value != 0,
