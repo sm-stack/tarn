@@ -5,14 +5,14 @@
 use revm::bytecode::opcode::OpCode;
 use revm::bytecode::Bytecode;
 use revm::context::result::ExecutionResult;
-use revm::context::{Context, TxEnv};
+use revm::context::{Context, TransactionType, TxEnv};
 use revm::database::{CacheDB, EmptyDB};
 use revm::inspector::inspectors::GasInspector;
 use revm::interpreter::interpreter::EthInterpreter;
 use revm::interpreter::interpreter_types::{Jumps, MemoryTr};
 use revm::interpreter::Interpreter;
 use revm::primitives::hardfork::SpecId;
-use revm::primitives::{address, Address, Bytes, TxKind, U256};
+use revm::primitives::{address, Address, Bytes, TxKind, B256, U256};
 use revm::state::AccountInfo;
 use revm::{DatabaseCommit, ExecuteEvm, InspectEvm, Inspector, MainBuilder, MainContext};
 use std::collections::BTreeMap;
@@ -150,6 +150,8 @@ pub struct World {
     value: U256,
     /// The gas limit of every transaction.
     limit: u64,
+    /// The versioned hashes of the blobs of every `transact`.
+    blobs: Vec<B256>,
 }
 
 /// What every transaction pays before its first opcode.
@@ -170,7 +172,7 @@ fn outcome(result: ExecutionResult, calldata: &[u8]) -> Outcome {
 
 impl World {
     pub fn new(code: &[u8]) -> Self {
-        let mut world = World { db: CacheDB::new(EmptyDB::new()), value: U256::ZERO, limit: GAS_LIMIT };
+        let mut world = World { db: CacheDB::new(EmptyDB::new()), value: U256::ZERO, limit: GAS_LIMIT, blobs: vec![] };
         world.deploy(TARGET, code);
         world
     }
@@ -215,6 +217,12 @@ impl World {
         self
     }
 
+    /// Every later `transact` carries blobs with these versioned hashes.
+    pub fn carrying(mut self, blobs: Vec<B256>) -> Self {
+        self.blobs = blobs;
+        self
+    }
+
     /// Profile a full transaction and commit its journal, including sender nonce.
     /// Each transaction gets fresh warm sets and transient storage.
     pub fn transact(&mut self, caller: Address, value: U256, data: &[u8]) -> (ExecutionResult, Profile) {
@@ -224,7 +232,12 @@ impl World {
     /// The same for any recipient, or a creation whose `data` is the init code.
     pub fn transact_to(&mut self, kind: TxKind, caller: Address, value: U256, data: &[u8]) -> (ExecutionResult, Profile) {
         let nonce = self.db.load_account(caller).expect("empty backing database").info.nonce;
-        let tx = TxEnv { caller, value, nonce, kind, ..self.tx(data) };
+        let mut tx = TxEnv { caller, value, nonce, kind, ..self.tx(data) };
+        if !self.blobs.is_empty() {
+            tx.tx_type = TransactionType::Eip4844 as u8;
+            tx.blob_hashes = self.blobs.clone();
+            tx.max_fee_per_blob_gas = 1;
+        }
         let context = Context::mainnet().with_db(&mut self.db).modify_cfg_chained(|cfg| cfg.spec = SpecId::OSAKA);
         let mut evm = context.build_mainnet_with_inspector(Tracer::default());
         let result = evm.inspect_one_tx(tx).expect("transaction is valid");

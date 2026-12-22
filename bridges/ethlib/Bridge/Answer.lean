@@ -45,6 +45,18 @@ def Answers (s : Own) (e f : Frame) : (q : Question) → q.Answer → Prop
   | .delegate addr gas input, r => ∃ w, Calls .delegatecall e f addr 0 gas input w ∧ Replied s f w r
   | .static addr gas input, r => ∃ w, Calls .staticcall e f addr 0 gas input w ∧ r = told w ∧
       World f.message.currentTarget s f.state f.substate
+  | .balance addr, n => extension (Tarn.drop e.pc (bytes e.code)) = some .balance ∧
+      EthLib.Execution.Evm.step .fusaka e = .ok (.next f) ∧
+      ∃ x, e.stack.val.head? = some x ∧ x.toNat % 2^160 = addr ∧
+        n = (e.state.getAccount (toAddressMasked x)).balance.toNat
+  | .codeHash addr, n => extension (Tarn.drop e.pc (bytes e.code)) = some .codeHash ∧
+      EthLib.Execution.Evm.step .fusaka e = .ok (.next f) ∧
+      ∃ x, e.stack.val.head? = some x ∧ x.toNat % 2^160 = addr ∧
+        n = (codeHashWord (e.state.getAccount (toAddressMasked x))).toNat
+  | .code addr, bs => decode (Tarn.drop e.pc (bytes e.code)) = some (.extcodecopy,1) ∧
+      EthLib.Execution.Evm.step .fusaka e = .ok (.next f) ∧
+      ∃ x code, e.stack.val.head? = some x ∧ x.toNat % 2^160 = addr ∧
+        codeOf e.state (toAddressMasked x) = .ok code ∧ bs = bytes code
   | .codeSize addr, n => extension (Tarn.drop e.pc (bytes e.code)) = some .codeSize ∧
       EthLib.Execution.Evm.step .fusaka e = .ok (.next f) ∧
       ∃ x code, e.stack.val.head? = some x ∧ x.toNat % 2^160 = addr ∧
@@ -145,7 +157,7 @@ theorem Went.replied {kind : CallKind} {o : Operands} {w : Option Frame}
     simp only [Tarn.Tx.replied,resume,state,← rel.machine,ret]
     rfl
   | @ran c m k child hs launch body back =>
-    obtain ⟨st,_,_,logs⟩ := launch.returns back
+    obtain ⟨st,_,_,logs,_⟩ := launch.returns back
     by_cases ok : child.error = none
     · obtain ⟨added,ha⟩ := decoded e.message.currentTarget (own e.message.currentTarget child.substate)
         fun x hx => by simpa [own] using (List.mem_filter.mp hx).2
@@ -186,7 +198,7 @@ theorem Went.told_static {o : Operands} {w : Option Frame} (h : Rel cd (state e 
     cases g with
     | refused _ why => exact World.still h.world (.of_world why.held.state) why.held.logs
     | @ran c m k child hs launch body back =>
-      obtain ⟨st,_,_,logs⟩ := launch.returns back
+      obtain ⟨st,_,_,logs,_⟩ := launch.returns back
       obtain ⟨still,none⟩ := call_static launch body (.inl rfl) alive
       refine World.still h.world (st ▸ still) (logs.trans ?_)
       split
@@ -282,53 +294,5 @@ theorem Went.meets_static {o : Operands} {w : Option Frame} (h : Rel cd (state e
     ?_,⟨h.base.running,w,⟨at_,o,g,rfl,g.free rfl,rfl,rfl⟩,rfl,world⟩,next,rest⟩
   simp only [Tarn.Tx.step,fetch,decodeAt,dec,state,Tarn.Tx.execute,baseStep,view,stack,
     List.map_cons,ite_eq_right gas,ite_eq_left low]
-
-/-- EXTCODESIZE reads the code as it is at this step. -/
-theorem size_meets (h : Rel cd (state e s) e)
-    (dec : decode (Tarn.drop e.pc (bytes e.code)) = none)
-    (ext : extension (Tarn.drop e.pc (bytes e.code)) = some .codeSize)
-    (hs : EthLib.Execution.Evm.step .fusaka e = .ok (.next f)) :
-    Meets cd s e f (Tarn.Tx.step cd (bytes e.code) (state e s)) := by
-  have run := hs
-  rw [size_dispatch ext] at run
-  cases hr : extcodesizeStep e with
-  | error => rw [hr] at run; cases run
-  | ok g =>
-  rw [hr] at run
-  cases run
-  obtain ⟨⟨x,e1⟩,h1,hr⟩ := bind_ok_iff.mp hr
-  obtain ⟨e2,h2,hr⟩ := bind_ok_iff.mp hr
-  obtain ⟨code,h3,hr⟩ := bind_ok_iff.mp hr
-  obtain ⟨e3,h4,hr⟩ := bind_ok_iff.mp hr
-  cases hr
-  have first := (popped h1).trans (accessed (x := toAddressMasked x))
-  have all := (first.trans (charged h2)).trans (touched (x := toAddressMasked x))
-  have found : codeOf e.state (toAddressMasked x) = .ok code := (same_code all.state _).symm.trans (mapped h3)
-  have at_ : e.stack.val.head? = some x := by
-    rcases e with ⟨_,⟨_|⟨_,_⟩,_⟩,_⟩ <;> cases h1; rfl
-  have w : World e.message.currentTarget s (advance e3).state (advance e3).substate := by
-    have last : Held e (advance e3) := all.trans ((pushed h4).trans ⟨rfl,rfl,rfl,rfl⟩)
-    exact World.still h.world (.of_world last.state) last.logs
-  have base := h.base
-  refine ⟨.codeSize (x.toNat % 2^160),
-    fun n => ⟨⟨e.pc+1,n % W :: e.stack.val.tail.map BitVec.toNat,mem e.memory⟩,s,bytes e.returnData⟩,
-    code.size,s,?_,⟨h.base.running,ext,hs,x,code,at_,rfl,found,rfl⟩,?_⟩
-  · clear hs first all found w
-    have pc : (view e).pc = e.pc := rfl
-    simp only [Tarn.Tx.step,fetch,decodeAt,pc,dec,ext,Option.map_some,state]
-    rcases e with ⟨p,⟨_|⟨y,st⟩,_⟩,_⟩ <;> cases h1
-    rfl
-  clear hs first all found at_ ext dec h3
-  have env := h.env
-  rcases e with ⟨p,⟨_|⟨y,st⟩,hy⟩,m,cd',j,g,r,msg,o,t,a,u,z⟩ <;> cases h1
-  obtain ⟨_,-,h2⟩ := bind_ok_iff.mp h2
-  cases h2
-  obtain ⟨q,hq,h4⟩ := bind_ok_iff.mp h4
-  cases h4
-  unfold Stack.push at hq
-  split at hq <;> cases hq
-  refine ⟨?_,⟨⟨rfl,base.running,base.clean,base.aligned,base.flags⟩,env.move rfl,w,rfl⟩,rfl,rfl⟩
-  simp only [state,view,advance,recordAccountRead,List.map_cons,BitVec.toNat_ofNat,List.tail_cons]
-  rfl
 
 end Osaka.Tx

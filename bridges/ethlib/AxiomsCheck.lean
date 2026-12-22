@@ -1,5 +1,7 @@
 import Bridge.CreateExample
 import Bridge.StoreExample
+import Bridge.LockExample
+import Bridge.DestroyExample
 import Bridge.Token
 import Bridge.Vault
 import Bridge.Examples
@@ -604,9 +606,9 @@ open Osaka
 #guard_msgs in
 #print axioms Osaka.Tx.Drive.Trace.runs
 
-/-- info: 'Osaka.Tx.Drive.Trace.matching' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Osaka.Tx.Drive.Trace.matches' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
-#print axioms Osaka.Tx.Drive.Trace.matching
+#print axioms Osaka.Tx.Drive.Trace.matches
 
 /-- info: 'Osaka.Tx.Drive.Trace.discipline' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
@@ -679,3 +681,87 @@ open Osaka
 /-- info: 'Osaka.Tx.Vault.withdrawal' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Osaka.Tx.Vault.withdrawal
+
+/-- info: 'Osaka.Tx.blob_inside' depends on axioms: [propext] -/
+#guard_msgs in
+#print axioms Osaka.Tx.blob_inside
+
+/-- info: 'Osaka.Tx.blob_outside' depends on axioms: [propext] -/
+#guard_msgs in
+#print axioms Osaka.Tx.blob_outside
+
+/-- info: 'Osaka.Tx.balance_meets' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.balance_meets
+
+/-- info: 'Osaka.Tx.hash_meets' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.hash_meets
+
+/-- info: 'Osaka.Tx.code_meets' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.code_meets
+
+/-- info: 'Osaka.Tx.own_balance' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.own_balance
+
+/-- info: 'Osaka.Tx.dead_hash' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.dead_hash
+
+/-- info: 'Osaka.Tx.live_hash' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.live_hash
+
+/-- info: 'Osaka.Tx.known_hash' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.known_hash
+
+/-- info: 'Osaka.Tx.destroy_ends' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.destroy_ends
+
+/-- info: 'Osaka.Tx.Spent.either' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.Spent.either
+
+/-- info: 'Osaka.Matching.matches' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Matching.matches
+
+/-- info: 'Osaka.Tx.LockExample.runs' depends on axioms: [propext] -/
+#guard_msgs in
+#print axioms Osaka.Tx.LockExample.runs
+
+/-- info: 'Osaka.Tx.LockExample.locks' depends on axioms: [propext] -/
+#guard_msgs in
+#print axioms Osaka.Tx.LockExample.locks
+
+/-- info: 'Osaka.Tx.LockExample.outer' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.LockExample.outer
+
+/-- info: 'Osaka.Tx.LockExample.unchanged' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.LockExample.unchanged
+
+/-- info: 'Osaka.Tx.LockExample.reentered' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.LockExample.reentered
+
+/-- info: 'Osaka.Tx.DestroyExample.agrees' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.DestroyExample.agrees
+
+/-- info: 'Osaka.Tx.DestroyExample.sent' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.DestroyExample.sent
+
+/-- info: 'Osaka.Tx.DestroyExample.answered' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.DestroyExample.answered
+
+/-- info: 'Osaka.Tx.DestroyExample.refuted' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.DestroyExample.refuted

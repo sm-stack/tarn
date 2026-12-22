@@ -114,6 +114,9 @@ def View.basefee : View Nat := fun cd _ => .ok (cd.blockCtx.basefee % W)
 def basefee : Tx Nat := View.basefee.toTx
 def View.blobbasefee : View Nat := fun cd _ => .ok (cd.blockCtx.blobbasefee % W)
 def blobbasefee : Tx Nat := View.blobbasefee.toTx
+/-- The versioned hash of blob `i` of the transaction, zero past the last. -/
+def View.blobhash (i : Nat) : View Nat := fun cd _ => .ok (cd.blockCtx.blobhash i % W)
+def blobhash (i : Nat) : Tx Nat := (View.blobhash i).toTx
 
 
 /-! ### Calls of unknown code
@@ -134,10 +137,42 @@ def callcode (addr value gas : Nat) (input : List Nat) : Tx (Bool × List Nat) :
     | .failed d => .pure (false, d) s
     | .ok d st added => .pure (true, d) (s.afterCall st added)
 
+/-- What an account holds now. `selfbalance` is cheaper for the own one. -/
+def balance (addr : Nat) : Tx Nat := fun _ s =>
+  .ask (.balance (addr % 2^160)) s fun n => .pure (n % W) s
+
+/-- The hash of an account's code now: zero for an account that is empty or
+    not there, and the hash of no bytes for one that has only no code. -/
+def codeHash (addr : Nat) : Tx Nat := fun _ s =>
+  .ask (.codeHash (addr % 2^160)) s fun n => .pure (n % W) s
+
 /-- How long the code of an account is now. Zero says that it has none yet
-    or that it is under construction. -/
+    or that it is under construction. More than zero does not say that a
+    call runs this code: under EIP-7702 it can name another account's. -/
 def codeSize (addr : Nat) : Tx Nat := fun _ s =>
   .ask (.codeSize (addr % 2^160)) s fun n => .pure (n % W) s
+
+/-- What follows once the code of an account is known. `codeAt` has it, or
+    it is a question. -/
+def withCode {α : Type} (cd : TxCall) (addr : Nat) (s : Own) (k : List Nat → RunWith α) : RunWith α :=
+  if (cd.chain.codeAt (addr % 2^160)).isEmpty then .ask (.code (addr % 2^160)) s k
+  else k (cd.chain.codeAt (addr % 2^160))
+
+/-- Word `i` of some bytes from offset `off` on, zeros past their end. -/
+def codeWord (bs : List Nat) (off i : Nat) : Nat := loadWord (fun k => bs.getD k 0) (off + 32*i)
+
+theorem codeWord_lt (bs : List Nat) (off i : Nat) : codeWord bs off i < W := Kernel.loadWord_lt _ _
+
+/-- One EXTCODECOPY of `n` words of an account's code, from byte `off` on.
+    The result gives word `i` of them, and zero past the last. -/
+def codeWords (addr off n : Nat) : Tx (Nat → U256) := fun cd s =>
+  withCode cd addr s fun bs => .pure (fun i => if i < n then ⟨codeWord bs off i,codeWord_lt _ _ _⟩ else 0) s
+
+/-- SELFDESTRUCT. The frame succeeds and keeps what it wrote. The balance
+    goes to `to`, and the code stays until the transaction ends. Whether the
+    account is deleted then is not said here. -/
+def destroy {α : Type} (to : Nat) : Tx α := fun cd s =>
+  if cd.static then .halts else .destroys (to % 2^160) s
 
 /-- The input of a typed call: the four bytes of the selector, then the
     argument words. -/
@@ -179,31 +214,41 @@ theorem replyBytes_eq {data : List Nat} (small : data.length < W) (bytes : ∀ b
 
 /-! ### Read-only methods that ask other accounts
 
-`View` cannot ask anything. `Query` can, but only with STATICCALL and
-EXTCODESIZE, and it has no way to write. -/
+`View` cannot ask anything. `Query` can, but no question whose answer could
+bring a new state, and it has no way to write. -/
+
+/-- The questions that leave the account as it is. -/
+def Question.reads : Question → Bool
+  | .static .. | .gas | .balance _ | .codeSize _ | .codeHash _ | .code _ => true
+  | _ => false
 
 inductive Asking (α : Type) where
   | ok (a : α)
   | error (data : List Nat)
   | halts
-  | static (addr gas : Nat) (input : List Nat) (next : Bool × List Nat → Asking α)
-  | codeSize (addr : Nat) (next : Nat → Asking α)
+  | ask (q : Question) (reads : q.reads = true) (next : q.Answer → Asking α)
 
 def Asking.bind {α β : Type} (x : Asking α) (k : α → Asking β) : Asking β :=
   match x with
   | .ok a => k a
   | .error d => .error d
   | .halts => .halts
-  | .static a g i f => .static a g i fun r => (f r).bind k
-  | .codeSize a f => .codeSize a fun n => (f n).bind k
+  | .ask q h f => .ask q h fun a => (f a).bind k
+
+/-- As `Run.recover`: a revert goes to the handler, a halt does not. -/
+def Asking.recover {α : Type} (x : Asking α) (k : List Nat → Asking α) : Asking α :=
+  match x with
+  | .ok a => .ok a
+  | .error d => k d
+  | .halts => .halts
+  | .ask q h f => .ask q h fun a => (f a).recover k
 
 /-- The same questions in a frame whose account is `s` throughout. -/
 def Asking.run {α : Type} (s : Own) : Asking α → RunWith α
   | .ok a => .pure a s
   | .error d => .reverts d
   | .halts => .halts
-  | .static a g i f => .ask (.static a g i) s fun r => (f r).run s
-  | .codeSize a f => .ask (.codeSize a) s fun n => (f n).run s
+  | .ask q _ f => .ask q s fun a => (f a).run s
 
 def Query (α : Type) := TxCall → Own → Asking α
 
@@ -218,7 +263,7 @@ instance : Monad Query where
 
 instance : MonadExceptOf (List Nat) Query where
   throw e := fun _ _ => .error e
-  tryCatch x _ := x
+  tryCatch x k := fun cd s => (x cd s).recover fun e => k e cd s
 
 -- The reader has no rule for a loop here.
 instance : MonadTarn Query where
@@ -237,9 +282,15 @@ instance : MonadLift View Query := ⟨View.toQuery⟩
 instance (priority := low) : MonadLift Query Tx := ⟨Query.toTx⟩
 
 def Query.static (addr gas : Nat) (input : List Nat) : Query (Bool × List Nat) := fun _ _ =>
-  .static (addr % 2^160) gas input .ok
-def Query.codeSize (addr : Nat) : Query Nat := fun _ _ =>
-  .codeSize (addr % 2^160) fun n => .ok (n % W)
+  .ask (.static (addr % 2^160) gas input) rfl .ok
+def Query.gas : Query Nat := fun _ _ => .ask .gas rfl fun g => .ok (g % W)
+def Query.balance (addr : Nat) : Query Nat := fun _ _ => .ask (.balance (addr % 2^160)) rfl fun n => .ok (n % W)
+def Query.codeSize (addr : Nat) : Query Nat := fun _ _ => .ask (.codeSize (addr % 2^160)) rfl fun n => .ok (n % W)
+def Query.codeHash (addr : Nat) : Query Nat := fun _ _ => .ask (.codeHash (addr % 2^160)) rfl fun n => .ok (n % W)
+def Query.codeWords (addr off n : Nat) : Query (Nat → U256) := fun cd _ =>
+  let words bs := .ok fun i => if i < n then ⟨codeWord bs off i,codeWord_lt _ _ _⟩ else 0
+  if (cd.chain.codeAt (addr % 2^160)).isEmpty then .ask (.code (addr % 2^160)) rfl words
+  else words (cd.chain.codeAt (addr % 2^160))
 def Query.replySize (data : List Nat) : Query Nat := fun _ _ => .ok (data.length % W)
 def Query.replyWord (data : List Nat) (off : Nat) : Query U256 := fun _ _ =>
   if off + 32 ≤ data.length then .ok ⟨replyAt data off, replyAt_lt _ _⟩ else .halts

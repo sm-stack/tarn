@@ -33,7 +33,7 @@ private theorem base_lift (tx : TxCall) (code : List Nat) (m : State) (pc : Nat)
       · rfl
     · rename_i other
       exact absurd (by simp only [execI, hs, ne_eq, other, not_false_eq_true, ite_true]) ok
-  · rename_i addr st hs
+  · rename_i addr _ _ _ _ hs
     rw [rom rfl addr (by rw [hs]; rfl)]
     rfl
   · rfl

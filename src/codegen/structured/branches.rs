@@ -4,8 +4,13 @@ impl<'a> Emitter<'a> {
     /// The scheduler has stored every result. Nested forks have
     /// already returned on both sides and need no common suffix.
     pub(super) fn return_tail(&mut self, id: usize) -> u64 {
-        use crate::graph::Effect::{Bubble, Deploy, Relay, Return};
-        let LOp::Effect(end @ (Return | Deploy | Relay | Bubble), args, _) = self.low.ops[id] else { return 0 };
+        use crate::graph::Effect::{Bubble, Deploy, Relay, Return, SelfDestruct};
+        let LOp::Effect(end @ (Return | Deploy | Relay | Bubble | SelfDestruct), args, _) = self.low.ops[id] else { return 0 };
+        // The operation itself is the exit.
+        if end == SelfDestruct {
+            self.cut("END");
+            return 5000;
+        }
         if matches!(end, Relay | Bubble) {
             // The whole return buffer to 0, over what no exit reads.
             self.code.extend([0x3d, 0x5f, 0x5f, 0x3e, 0x3d, 0x5f, if end == Relay { 0xf3 } else { 0xfd }]);

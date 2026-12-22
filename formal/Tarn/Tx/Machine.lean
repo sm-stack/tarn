@@ -4,8 +4,7 @@
 
    Every rule here has a proved step in the EthLib bridge, and the bridge
    covers every tree that a run can have. Nothing else has a rule, so
-   CREATE, CREATE2, SELFDESTRUCT, BALANCE, EXTCODEHASH, BLOBHASH and
-   SLOTNUM are stuck. -/
+   CREATE, CREATE2 and SLOTNUM are stuck. -/
 import Tarn.Tx.Run
 import Tarn.Evm
 
@@ -30,17 +29,20 @@ inductive Op where
   | origin | gasprice | blockhash | coinbase | timestamp | number
   | prevrandao | gaslimit | chainid | selfbalance | basefee | blobbasefee
   | address | retSize | retCopy | caller | sload | sstore | tload | tstore | gas
-  | call | callcode | delegate | codeSize
+  | call | callcode | delegate | balance | codeSize | codeHash
+  | blobhash | selfdestruct
   | log (topics : Nat)
 
 def extension : List Nat → Option Op
   | 0x30 :: _ => some .address
+  | 0x31 :: _ => some .balance
   | 0x32 :: _ => some .origin
   | 0x33 :: _ => some .caller
   | 0x3a :: _ => some .gasprice
   | 0x3b :: _ => some .codeSize
   | 0x3d :: _ => some .retSize
   | 0x3e :: _ => some .retCopy
+  | 0x3f :: _ => some .codeHash
   | 0x40 :: _ => some .blockhash
   | 0x41 :: _ => some .coinbase
   | 0x42 :: _ => some .timestamp
@@ -50,6 +52,7 @@ def extension : List Nat → Option Op
   | 0x46 :: _ => some .chainid
   | 0x47 :: _ => some .selfbalance
   | 0x48 :: _ => some .basefee
+  | 0x49 :: _ => some .blobhash
   | 0x4a :: _ => some .blobbasefee
   | 0x54 :: _ => some .sload
   | 0x55 :: _ => some .sstore
@@ -59,6 +62,7 @@ def extension : List Nat → Option Op
   | 0xf1 :: _ => some .call
   | 0xf2 :: _ => some .callcode
   | 0xf4 :: _ => some .delegate
+  | 0xff :: _ => some .selfdestruct
   | op :: _ =>
     if 0xa0 ≤ op ∧ op ≤ 0xa4 then some (.log (op - 0xa0)) else none
   | [] => none
@@ -120,7 +124,8 @@ def baseRet (cd : TxCall) (m : State) (i : Instr) : List Nat :=
     even at a precompile or a satellite, since the callee may run out.
 
     EXTCODECOPY: stock reads `codeAt` as of the frame's start. Code there
-    stays, but an account without code can get some during an open call. -/
+    stays. An account that has none in `codeAt` can get some during an open
+    call, so its code is a question. Bytes past its end are zero. -/
 def baseStep (cd : TxCall) (code : List Nat) (m : State) (pc : Nat) (i : Instr) : Action :=
   let result := execI cd.toCall code i pc m.toMachine
   match i, m.stack with
@@ -131,8 +136,10 @@ def baseStep (cd : TxCall) (code : List Nat) (m : State) (pc : Nat) (i : Instr) 
       .exit (.ask (.static addr gas (bytesAt m.mem off len)) m.own fun a =>
         resume pc st m.mem o l m.own a.1 a.2)
     else .stuck
-  | .extcodecopy, addr :: _ =>
-    if (cd.chain.codeAt (addr % 2^160)).isEmpty then .stuck
+  | .extcodecopy, addr :: dst :: off :: len :: st =>
+    if (cd.chain.codeAt (addr % 2^160)).isEmpty then
+      .exit (.ask (.code (addr % 2^160)) m.own fun bs =>
+        ⟨⟨pc, st, copyCode bs off dst len m.mem⟩, m.own, m.ret⟩)
     else liftStep m.own (baseRet cd m i) result
   | _, _ => liftStep m.own (baseRet cd m i) result
 
@@ -178,8 +185,15 @@ def execute (cd : TxCall) (code : List Nat) (m : State) (pc : Nat) (op : Op) : A
   | .delegate, gas :: addr :: i :: n :: o :: l :: st =>
     if 2^160 ≤ addr then .stuck else
     .exit (.ask (.delegate addr gas (bytesAt mem i n)) s (replied pc st mem o l s))
+  | .balance, a :: st =>
+    .exit (.ask (.balance (a % 2^160)) s fun n => ⟨⟨pc, n % W :: st, mem⟩, s, m.ret⟩)
   | .codeSize, a :: st =>
     .exit (.ask (.codeSize (a % 2^160)) s fun n => ⟨⟨pc, n % W :: st, mem⟩, s, m.ret⟩)
+  | .codeHash, a :: st =>
+    .exit (.ask (.codeHash (a % 2^160)) s fun n => ⟨⟨pc, n % W :: st, mem⟩, s, m.ret⟩)
+  | .blobhash, i :: st => .next ⟨⟨pc, cd.blockCtx.blobhash i % W :: st, mem⟩, s, m.ret⟩
+  | .selfdestruct, to :: _ =>
+    if cd.static then .exit (.done .halts) else .exit (.done (.destroys (to % 2^160) s))
   | .base i, _ => baseStep cd code m pc i
   | _, _ => .stuck
 

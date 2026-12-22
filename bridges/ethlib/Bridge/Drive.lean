@@ -1,6 +1,6 @@
 /- A concrete run, written as a chain of single steps, and what the bridge
    assumes of it. Only for examples: a chain has no creation, precompile,
-   call with value or exceptional halt, and no STATICCALL or EXTCODECOPY.
+   call with value or exceptional halt, and no STATICCALL.
    Prove each step by itself. The kernel cannot evaluate a whole run in a
    reasonable amount of memory. -/
 import Bridge.Reentry
@@ -14,20 +14,17 @@ open Tarn hiding Address U256 Bytes32
 def plain (msg : Msg) : Bool :=
   msg.target.isSome && msg.value == 0 && (precompileAddress .fusaka msg).isNone
 
-/-- No account read and no STATICCALL, so nothing is left to assume of the
-    chain. -/
+/-- No STATICCALL. All other code is a question when the chain function is
+    empty, and then nothing is left to assume of it. -/
 def calm (e : Frame) : Bool :=
   !e.running || match decode (Tarn.drop e.pc (bytes e.code)) with
-    | some (.extcodecopy,_) | some (.staticcall,_) => false
+    | some (.staticcall,_) => false
     | _ => true
 
-private theorem calm_at {e : Frame} (h : calm e = true) (live : e.running = true) :
-    (∀ n, decode (Tarn.drop e.pc (bytes e.code)) ≠ some (.extcodecopy,n)) ∧ ¬ AtCall e := by
+private theorem calm_at {e : Frame} (h : calm e = true) (live : e.running = true) : ¬ AtCall e := by
   unfold calm at h
   rw [live] at h
-  constructor
-  · intro n eq; rw [eq] at h; cases h
-  · intro eq; unfold AtCall at eq; rw [eq] at h; cases h
+  intro eq; unfold AtCall at eq; rw [eq] at h; cases h
 
 /-- The run from `e` ends in `z`. `H` holds of every message in it. -/
 inductive Trace (H : Msg → Prop) : Frame → Frame → Prop where
@@ -134,27 +131,29 @@ private theorem visited {root z e y : Frame} (tr : Trace H root z) (vis : Visit 
   | enter _ live closed _ _ _ _ _ _ ih =>
     cases ih with
     | stop halt => rw [live] at halt; cases halt
-    | next _ quiet | call _ quiet => exact absurd closed.1 (calm_at quiet live).2
+    | next _ quiet | call _ quiet => exact absurd closed.1 (calm_at quiet live)
 
 private theorem visited_calm {root z e y : Frame} (tr : Trace H root z) (vis : Visit root z e y)
-    (live : e.running = true) :
-    (∀ n, decode (Tarn.drop e.pc (bytes e.code)) ≠ some (.extcodecopy,n)) ∧ ¬ AtCall e := by
+    (live : e.running = true) : ¬ AtCall e := by
   cases visited tr vis with
   | stop halt => rw [live] at halt; cases halt
   | next _ quiet | call _ quiet => exact calm_at quiet live
 
-theorem Trace.matching {root z : Frame} (tr : Trace H root z) (ch : Chain) (mode : Bool) :
-    Matching ch root z mode := by
-  intro e y vis live _
-  obtain ⟨no,never⟩ := visited_calm tr vis live
-  exact ⟨fun _ _ n h => absurd h (no n),fun h => absurd h.1 never⟩
+/-- A chain function without code leaves every copy a question. -/
+theorem Trace.matches {root z : Frame} (tr : Trace H root z) {ch : Chain} (none : ∀ a, ch.codeAt a = [])
+    (mode : Bool) : Matches ch root z mode := by
+  intro e vis live _
+  refine ⟨fun _ _ _ _ => ?_,fun h => absurd h.1 (visited_calm tr vis live)⟩
+  cases hs : e.stack.val with
+  | nil => exact .inr fun _ _ eq => by rw [hs] at eq; cases eq
+  | cons x st => exact .inl ⟨x,by rw [hs]; rfl,none _⟩
 
 theorem Trace.discipline {root z : Frame} (tr : Trace H root z) : Discipline root z :=
-  fun _ _ _ vis live closed => absurd closed.1 (visited_calm tr vis live).2
+  fun _ _ _ vis live closed => absurd closed.1 (visited_calm tr vis live)
 
 theorem Trace.funded {root z : Frame} (tr : Trace H root z) : Funded root z := by
   refine ⟨fun e y vis live => ⟨fun err bad => ?_,fun c msg k child err hs run bad => ?_,fun closed =>
-    absurd closed.1 (visited_calm tr vis live).2⟩,fun e f vis live _ hs => ?_⟩
+    absurd closed.1 (visited_calm tr vis live)⟩,fun e f vis live _ hs => ?_⟩
   all_goals cases visited tr vis with
     | stop halt => rw [live] at halt; cases halt
     | next _ _ hs' clean => _
@@ -233,7 +232,7 @@ theorem Trace.faithful {root z : Frame} {code : List Nat} {b : Address}
     rw [enters_only p enters]
     refine ⟨callOf _,env _ _ _ _,fun z run => ?_⟩
     rw [tr.only run]
-    exact ⟨tr.matching _ _,tr.discipline⟩
+    exact ⟨tr.matches (fun _ => rfl) _,tr.discipline⟩
   | deeper enters sent _ ih =>
     rw [enters_only p enters] at sent
     obtain ⟨p,holds,y,tr⟩ := sent_in tr sent
@@ -244,7 +243,7 @@ theorem Trace.execution {code : List Nat} {msg : Msg} {t : TransactionState} {u 
     {z : Frame} {s : Own} (tr : Trace H (start msg t u g) z) (same : code = bytes msg.code)
     (world : World msg.currentTarget s t u) (alive : Occupied msg.currentTarget t) (mode : Bool) :
     Execution (callOf msg) s code msg t u g z mode :=
-  ⟨same,env msg t u g,world,tr.runs _ _,tr.matching _ _,alive⟩
+  ⟨same,env msg t u g,world,tr.runs _ _,tr.matches (fun _ => rfl) _,alive⟩
 
 /-- The same frame with another counter, stack and meter. -/
 def move (e : Frame) (pc : Nat) (st : List U256) (gas : Nat) : Frame :=

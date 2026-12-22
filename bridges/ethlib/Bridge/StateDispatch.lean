@@ -120,6 +120,22 @@ theorem blockhash_step : Local .blockhash blockhashStep := by
       h.env.move rfl,h.world,rfl⟩,rfl,rfl⟩
     simp only [Tarn.Tx.execute,ctx,context,state,view,advance,List.map_cons,word_mod]
 
+theorem blobhash_step : Local .blobhash (blobhashStep (by decide)) := by
+  intro cd e f s h hr _
+  have ctx := h.env.block
+  rcases e with ⟨p,⟨_|⟨x,st⟩,hs⟩,m,k,j,g,live,msg,o,t,a,u,z⟩
+  · cases hr
+  dsimp only at ctx
+  simp only [blobhashStep,popWord,Stack.pop,chargeGas,GasMeter.charge,
+    pushWord,Stack.push,bindIf,bindDif,bindOk,bindErr,Pure.pure,Except.pure] at hr
+  repeat' first | (split at hr) | (cases hr; done)
+  all_goals
+    cases hr
+    refine ⟨s,?_,⟨⟨rfl,h.base.running,h.base.clean,h.base.aligned,h.base.flags⟩,
+      h.env.move rfl,h.world,rfl⟩,rfl,rfl⟩
+    simp only [Tarn.Tx.execute,ctx,context,state,view,advance,List.map_cons,word_mod,
+      BitVec.ofNat_toNat,BitVec.setWidth_eq]
+
 theorem selfbalance_step : Local .selfbalance (fun e => readFrame OPCODE_SELFBALANCE
     (fun e => (e.state.getAccount e.message.currentTarget).balance)
     (recordAccountRead e e.message.currentTarget)) := by
@@ -142,6 +158,7 @@ def localOp : Tarn.Tx.Op → Option Opcode
   | .origin => some .origin
   | .gasprice => some .gasprice
   | .blockhash => some .blockhash
+  | .blobhash => some .blobhash
   | .coinbase => some .coinbase
   | .timestamp => some .timestamp
   | .number => some .number
@@ -162,13 +179,16 @@ def localOp : Tarn.Tx.Op → Option Opcode
   | .retCopy => some .returndatacopy
   | _ => none
 
--- Not local: Tx asks for the answer.
+-- Not local: Tx asks for the answer, or the frame ends.
 private def tagOf : Tarn.Tx.Op → Option Opcode
   | .gas => some .gas
   | .call => some .call
   | .callcode => some .callcode
   | .delegate => some .delegatecall
+  | .balance => some .balance
   | .codeSize => some .extcodesize
+  | .codeHash => some .extcodehash
+  | .selfdestruct => some .selfdestruct
   | op => localOp op
 
 set_option maxHeartbeats 5000000 in
@@ -205,6 +225,7 @@ theorem extension_step {e : Frame} {op : Tarn.Tx.Op} {tag : Opcode}
       | exact ⟨_,origin_step,rfl⟩
       | exact ⟨_,gasprice_step,rfl⟩
       | exact ⟨_,blockhash_step,rfl⟩
+      | exact ⟨_,blobhash_step,rfl⟩
       | exact ⟨_,coinbase_step,rfl⟩
       | exact ⟨_,timestamp_step,rfl⟩
       | exact ⟨_,number_step,rfl⟩
@@ -224,9 +245,12 @@ theorem extension_step {e : Frame} {op : Tarn.Tx.Op} {tag : Opcode}
       | exact ⟨_,retCopy_step,rfl⟩
       | exact ⟨_,log_step _,rfl⟩
 
+/-- The opcodes that are not a step of the account alone. -/
+def far : List Tarn.Tx.Op :=
+  [.gas,.call,.callcode,.delegate,.balance,.codeSize,.codeHash,.selfdestruct]
+
 theorem op_cases (op : Tarn.Tx.Op) (ext : ∃ l, extension l = some op) :
-    op = .gas ∨ op = .call ∨ op = .callcode ∨ op = .delegate ∨ op = .codeSize ∨
-      ∃ tag, localOp op = some tag := by
+    op ∈ far ∨ ∃ tag, localOp op = some tag := by
   have low (b : Nat) (h : 0xa0 ≤ b ∧ b ≤ 0xa4) : ∃ tag, localOp (.log (b - 0xa0)) = some tag := by
     have lt : b - 0xa0 < 5 := by omega
     simp [localOp,lt]
@@ -234,15 +258,11 @@ theorem op_cases (op : Tarn.Tx.Op) (ext : ∃ l, extension l = some op) :
   unfold extension at ext
   split at ext
   all_goals try (cases ext <;> first
-    | exact .inl rfl
-    | exact .inr (.inl rfl)
-    | exact .inr (.inr (.inl rfl))
-    | exact .inr (.inr (.inr (.inl rfl)))
-    | exact .inr (.inr (.inr (.inr (.inl rfl))))
-    | exact .inr (.inr (.inr (.inr (.inr ⟨_,rfl⟩)))))
+    | exact .inr ⟨_,rfl⟩
+    | (left; simp only [far,List.mem_cons,reduceCtorEq,true_or,or_true]; done))
   split at ext <;> cases ext
   rename_i h
-  exact .inr (.inr (.inr (.inr (.inr (low _ h)))))
+  exact .inr (low _ h)
 
 abbrev readGas := readFrame (fork := .fusaka) (Meter := Nat) OPCODE_GAS
   fun e => BitVec.ofNat 256 (GasMeter.gasLeft e.gas)
@@ -273,6 +293,24 @@ theorem delegate_dispatch {e : Frame} (dec : extension (Tarn.drop e.pc (bytes e.
 
 theorem size_dispatch {e : Frame} (dec : extension (Tarn.drop e.pc (bytes e.code)) = some .codeSize) :
     EthLib.Execution.Evm.step .fusaka e = (.next <$> extcodesizeStep e) := by
+  obtain ⟨hp,ht⟩ := fetched dec rfl
+  simp only [EthLib.Execution.Evm.step,stepWith,dite_eq_left hp,ht,id]
+  rfl
+
+theorem balance_dispatch {e : Frame} (dec : extension (Tarn.drop e.pc (bytes e.code)) = some .balance) :
+    EthLib.Execution.Evm.step .fusaka e = (.next <$> balanceStep e) := by
+  obtain ⟨hp,ht⟩ := fetched dec rfl
+  simp only [EthLib.Execution.Evm.step,stepWith,dite_eq_left hp,ht,id]
+  rfl
+
+theorem hash_dispatch {e : Frame} (dec : extension (Tarn.drop e.pc (bytes e.code)) = some .codeHash) :
+    EthLib.Execution.Evm.step .fusaka e = (.next <$> extcodehashStep e) := by
+  obtain ⟨hp,ht⟩ := fetched dec rfl
+  simp only [EthLib.Execution.Evm.step,stepWith,dite_eq_left hp,ht,id]
+  rfl
+
+theorem destroy_dispatch {e : Frame} (dec : extension (Tarn.drop e.pc (bytes e.code)) = some .selfdestruct) :
+    EthLib.Execution.Evm.step .fusaka e = (.next <$> selfdestructStep .fusaka e) := by
   obtain ⟨hp,ht⟩ := fetched dec rfl
   simp only [EthLib.Execution.Evm.step,stepWith,dite_eq_left hp,ht,id]
   rfl
@@ -329,16 +367,16 @@ theorem extension_next {cd : TxCall} {s : Own} {e : Frame} {res : Result}
     simp only [Tarn.Tx.step,fetch,decodeAt,pc,dec,ext,Option.map_some]
     exact sim h he (fun hs => clean hs f rfl)
 
--- No extra path assumptions for these twelve bytes. This also checks
+-- No extra path assumptions for these thirteen bytes. This also checks
 -- that stock decoding cannot shadow any of them, for any suffix.
 theorem context_step {cd : TxCall} {s : Own} {e : Frame} {res : Result}
     {b : Nat} {rest : List Nat} (h : Rel cd (state e s) e)
     (atPC : Tarn.drop e.pc (bytes e.code) = b :: rest)
-    (read : b ∈ [0x32, 0x3a, 0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47, 0x48, 0x4a])
+    (read : b ∈ [0x32, 0x3a, 0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47, 0x48, 0x49, 0x4a])
     (hr : EthLib.Execution.Evm.step .fusaka e = .ok res) :
     ∃ f, res = .next f ∧ Advances cd e f (Tarn.Tx.step cd (bytes e.code) (state e s)) := by
   simp only [List.mem_cons,List.not_mem_nil,or_false] at read
-  rcases read with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  rcases read with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
   all_goals
     exact extension_next h (by rw [atPC]; rfl) (by rw [atPC]; rfl) rfl
       (by intro eq; cases eq) hr

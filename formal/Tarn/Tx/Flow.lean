@@ -6,6 +6,7 @@ import Tarn.Tx.Copy
 import Tarn.Tx.Loop
 import Tarn.Tx.Recover
 import Tarn.Tx.Open
+import Tarn.Tx.Code
 
 namespace Tarn.Tx.DAG
 open Kernel
@@ -32,7 +33,11 @@ inductive Flow where
   | recover (xs : List Nat) (id : Nat) (next : Flow)
   /-- A call of unknown code. Its status becomes word `id`. -/
   | ask (q : Ask) (input : Input) (id : Nat) (next : Flow)
-  | codeSize (addr id : Nat) (next : Flow)
+  | look (q : Look) (id : Nat) (next : Flow)
+  /-- Words of an account's code from the offset in node `off` on. -/
+  | code (addr off : Nat) (ids : List Nat) (next : Flow)
+  /-- SELFDESTRUCT to the account in node `to`. -/
+  | destroys (to : Nat)
   /-- The word of the last reply at the offset in node `off`. -/
   | reply (off id : Nat) (next : Flow)
   /-- Return the last reply, or revert with it. -/
@@ -73,8 +78,10 @@ def Flow.eval (v : Kernel.Env → Nat → Nat) (cd : TxCall) (ex : Extra) : Flow
   | .ask q x j p,k => fun e s =>
     q.eval cd (v e) s (x.bytes cd.toCall (v e)) fun d a s =>
       eval v cd {ex with ret := d} p k (bindWord e j a) s
-  | .codeSize a j p,k => fun e s =>
-    .ask (.codeSize (v e a % 2^160)) s fun n => eval v cd ex p k (bindWord e j (n % W)) s
+  | .look q j p,k => fun e s => q.eval (v e) s fun n => eval v cd ex p k (bindWord e j n) s
+  | .code a off js p,k => fun e s => withCode cd (v e a) s fun bs =>
+    eval v cd ex p k (assign e js (pick (codeWord bs (v e off)) js.length 0)) s
+  | .destroys to,_ => fun e s => if cd.static then .halts else .destroys (v e to % 2^160) s
   | .reply off j p,k => fun e s =>
     if v e off + 32 ≤ ex.ret.length then
       eval v cd ex p k (bindWord e j (replyAt ex.ret (v e off))) s else .halts
@@ -84,7 +91,8 @@ def Flow.eval (v : Kernel.Env → Nat → Nat) (cd : TxCall) (ex : Extra) : Flow
 
 /-- The words a flow may bind before it goes on. -/
 def Flow.binds : Flow → List Nat
-  | .read _ j p | .arg _ j p | .recover _ j p | .ask _ _ j p | .codeSize _ j p | .reply _ j p => j :: p.binds
+  | .read _ j p | .arg _ j p | .recover _ j p | .ask _ _ j p | .look _ j p | .reply _ j p => j :: p.binds
+  | .code _ _ js p => js ++ p.binds
   | .write _ _ _ p | .log _ _ p | .require _ _ p | .method p => p.binds
   | .branch _ a b p => a.binds ++ b.binds ++ p.binds
   | .choose _ a b => a.binds ++ b.binds
@@ -221,8 +229,11 @@ def checkWith (arms : Option (List Arm)) (g : Nodes) (w : Witness) (l : Layout) 
     goal.isNone && ((l.next w code s).bind fun t => recover g w code t xs j).any (checkWith arms g w l code p · goal)
   | .ask q x j p, s, goal =>
     goal.isNone && ((l.next w code s).bind fun t => ask g w code t q x j).any (checkWith arms g w l code p · goal)
-  | .codeSize a j p, s, goal =>
-    ((l.next w code s).bind fun t => codeSize g w code t a j).any (checkWith arms g w l code p · goal)
+  | .look q j p, s, goal =>
+    ((l.next w code s).bind fun t => look g w code t q j).any (checkWith arms g w l code p · goal)
+  | .code a off js p, s, goal =>
+    ((l.next w code s).bind fun t => codeCopy g w code t a off js).any (checkWith arms g w l code p · goal)
+  | .destroys to, s, _ => (l.next w code s).any fun t => destroys g w code t to
   | .reply off j p, s, goal =>
     ((l.next w code s).bind fun t => copy g w code t off j).any (checkWith arms g w l code p · goal)
   | .relay ok, s, _ => (l.next w code s).any fun t => relays code t ok
@@ -326,11 +337,20 @@ theorem checkWith_ok {arms g w l code} (v : Valid g w) (cd) (ex : Extra) (size :
     obtain ⟨rfl,u,⟨t,hs,ht⟩,hp⟩ := h
     exact next_ok v hs (ask_ok v ht fun d =>
       checkWith_ok v cd {ex with ret := d} size known p u none _ k hp (by simp))
-  | .codeSize a j p,s,goal,z,k,h,hk => by
+  | .look q j p,s,goal,z,k,h,hk => by
     simp only [checkWith,Option.any_eq_true,Option.bind_eq_some_iff] at h
     obtain ⟨u,⟨t,hs,ht⟩,hp⟩ := h
-    exact next_ok v hs (codeSize_ok v ht (checkWith_ok v cd ex size known p u goal _ k hp
+    exact next_ok v hs (look_ok v ht (checkWith_ok v cd ex size known p u goal _ k hp
       fun t ht => (hk t ht).mono reach_step))
+  | .code a off js p,s,goal,z,k,h,hk => by
+    simp only [checkWith,Option.any_eq_true,Option.bind_eq_some_iff] at h
+    obtain ⟨u,⟨t,hs,ht⟩,hp⟩ := h
+    exact next_ok v hs (codeCopy_ok v ht (checkWith_ok v cd ex size known p u goal _ k hp
+      fun t ht => (hk t ht).mono (reach_reach (fun _ h => List.mem_append_left _ h) fun _ h => List.mem_append_right _ h)))
+  | .destroys to,s,_,z,_,h,_ => by
+    simp only [checkWith,Option.any_eq_true] at h
+    obtain ⟨t,hs,ht⟩ := h
+    exact next_ok v hs (destroys_ok v ht)
   | .reply off j p,s,goal,z,k,h,hk => by
     simp only [checkWith,Option.any_eq_true,Option.bind_eq_some_iff] at h
     obtain ⟨u,⟨t,hs,ht⟩,hp⟩ := h

@@ -35,11 +35,15 @@ pub enum Form {
 /// Call, CallCode, Delegate and Static take the address, the value where
 /// there is one, the gas and the input, and answer with the status. Relay
 /// and Bubble end an arm with the bytes of the last reply.
+/// CodeCopy(n) puts n words of an account's code in memory, from the byte
+/// at its second operand on, and CodeWord reads one of them right after.
+/// SelfDestruct ends an arm and names who takes the balance.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Effect {
     Caller, Address, SLoad, SStore, TLoad, TStore, Log, LogWords(u8), Check, Panic, Finish, Select, Return,
     Carry, Head, Next(u32), Recover,
     Call(Form), CallCode(Form), Delegate(Form), Static(Form), CodeSize, ReplyWord, Relay, Bubble,
+    Gas, Balance, CodeHash, BlobHash, CodeCopy(u8), CodeWord(u8), SelfDestruct,
     /// Word `i` of what follows the code and its image, and a return of
     /// the image with every operand after it. `Options::image` is its size.
     CodeArg(u16), Deploy,
@@ -60,7 +64,7 @@ impl Effect {
 
     /// Whether an arm ends here with what it returns or reverts with.
     pub fn exits(self) -> bool {
-        matches!(self, Effect::Return | Effect::Deploy | Effect::Relay | Effect::Bubble)
+        matches!(self, Effect::Return | Effect::Deploy | Effect::Relay | Effect::Bubble | Effect::SelfDestruct)
     }
 
     fn parse(s: &str, arity: usize) -> Self {
@@ -73,6 +77,14 @@ impl Effect {
         if let Some(i) = s.strip_prefix("CodeArg(").and_then(|n| n.strip_suffix(')')) {
             assert_eq!(arity, 0);
             return CodeArg(i.parse().expect("code argument index"));
+        }
+        if let Some(n) = s.strip_prefix("CodeCopy(").and_then(|n| n.strip_suffix(')')) {
+            assert_eq!(arity, 2);
+            return CodeCopy(n.parse().ok().filter(|n| (1..=7).contains(n)).expect("words of code"));
+        }
+        if let Some(i) = s.strip_prefix("CodeWord(").and_then(|n| n.strip_suffix(')')) {
+            assert_eq!(arity, 0);
+            return CodeWord(i.parse().ok().filter(|i| *i < 7).expect("word of code"));
         }
         if let Some((call, form)) = s.strip_suffix(')').and_then(|s| s.split_once('(')) {
             let (form, least) = match form {
@@ -93,6 +105,8 @@ impl Effect {
         }
         match (s, arity) {
             ("CodeSize", 1) => CodeSize, ("ReplyWord", 1) => ReplyWord,
+            ("Gas", 0) => Gas, ("Balance", 1) => Balance, ("CodeHash", 1) => CodeHash,
+            ("BlobHash", 1) => BlobHash, ("SelfDestruct", 1) => SelfDestruct,
             ("Relay", 0) => Relay, ("Bubble", 0) => Bubble,
             ("Origin", 0) => Origin,
             ("GasPrice", 0) => GasPrice,

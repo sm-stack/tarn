@@ -501,6 +501,32 @@ fn a_call_of_unknown_code_sends_its_input_and_relays_the_reply() {
 }
 
 #[test]
+fn reads_of_an_account_keep_their_order_and_the_contract_can_end() {
+    // Arrange: word 0 names an account with 7 wei and code. The balance is
+    // read twice, around a store of the gas left.
+    let input = [&[0; 12][..], evmrun::PROXY.as_slice()].concat();
+    let (_, _, built) = laid("W 0\nU ffffffffffffffffffffffffffffffffffffffff\nD 0 1\nU 0\n\
+        effect Balance - 2\neffect Gas 4\neffect SStore 5 3 5\neffect Balance 6 2\neffect CodeHash 7 2\n\
+        effect BlobHash 8 3\neffect CodeCopy(1) 9 2 3\neffect CodeWord(0) 10\neffect Log 11 4 7 8 9 11\n\
+        effect SelfDestruct 12 2\nO 13\n");
+    let mut world = evmrun::World::new(&built.linked());
+    let callee = [0x60, 1, 0x5f, 0x55];
+    world.deploy(evmrun::PROXY, &callee);
+    world.fund(evmrun::PROXY, U256::from(7));
+    world.fund(evmrun::TARGET, U256::from(5));
+
+    // Act
+    let (out, trace) = world.profile(&input);
+
+    // Assert
+    assert_eq!((out.error, out.output), (None, vec![]));
+    let effects: Vec<_> = trace.steps.iter().map(|s| s.1)
+        .filter(|op| matches!(op, 0x31 | 0x3c | 0x3f | 0x49 | 0x55 | 0x5a | 0xa0..=0xa4 | 0xff))
+        .collect();
+    assert_eq!(effects, [0x31, 0x5a, 0x55, 0x31, 0x3f, 0x49, 0x3c, 0xa4, 0xff]);
+}
+
+#[test]
 fn effect_dependencies_survive_dead_results_and_repeated_operands() {
     let (_, _, built) = laid("effect Caller -\neffect Address 0\neffect SLoad 1 0\n\
         effect SLoad 2 0\neffect SStore 3 1 3\neffect SStore 4 1 3\n\

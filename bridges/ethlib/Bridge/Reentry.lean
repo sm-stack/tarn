@@ -3,8 +3,9 @@
    answers are: a contract that keeps its side of a lock or of an invariant
    gets it from every callee, however deep it calls back.
 
-   Self-destruction acts at the end of a transaction, outside of a message.
-   The balance of the contract is not covered, since anyone can raise it. -/
+   A SELFDESTRUCT keeps code and storage until the transaction ends. What is
+   deleted then is outside of a message. The balance of the contract is not
+   covered, since anyone can raise it. -/
 import Bridge.StateRun
 import Bridge.Inner
 import Tarn.Tx.Answers
@@ -19,7 +20,7 @@ def Ended (a : Address) (z : Frame) : Resolved → Prop
   | .raw bs s => SameOutcome (.raw bs) z ∧ World a s z.state z.substate
   | .reverts bs => SameOutcome (.reverts bs) z
   | .halts => z.error ≠ none
-  | .destroys .. => False
+  | .destroys to s => Destroyed a to s z
 
 def Holds (post : Resolved → Prop) (z : Frame) : Prop :=
   ∃ x, post x ∧ Ended z.message.currentTarget z x
@@ -74,7 +75,10 @@ theorem Answered.reach {s : Own} {e f : Frame} {q : Question} {ans : q.Answer}
   obtain ⟨live,h⟩ := h
   cases q <;> try contradiction
   case gas => exact .next live h.2.1 .refl
+  case balance => exact .next live h.2.1 .refl
   case codeSize => exact .next live h.2.1 .refl
+  case codeHash => exact .next live h.2.1 .refl
+  case code => exact .next live h.2.1 .refl
   all_goals
     obtain ⟨w,⟨_,o,g,_⟩,_⟩ := h
     exact g.reach live
@@ -95,22 +99,12 @@ theorem Agree.wp_along {e z : Frame} {r : Run} {allowed : Allowed} {post : Resol
   | raw bs s => exact ⟨_,h,ag.2.1,ag.2.2.2 ▸ ag.2.2.1⟩
   | reverts bs => exact ⟨_,h,ag.2⟩
   | halts => exact ⟨_,h,ag.2⟩
-  | destroys => cases ag
+  | destroys to s => exact ⟨_,h,ag.2.2 ▸ ag.2.1⟩
 
 theorem Agree.wp {e z : Frame} {r : Run} {allowed : Allowed} {post : Resolved → Prop}
     (ag : Agree e z r) (h : r.wp allowed post)
     (env : ∀ a f q ans s, Answered s a f q ans → allowed q s ans) : Holds post z :=
   ag.wp_along h fun a f q ans s _ _ answered => env a f q ans s answered
-
-theorem World.same {a : Address} {s : Own} {t : TransactionState} {u : Substate}
-    (w : World a s t u) : Own.Same s (seen a t) := by
-  constructor <;> intro k lt
-  · have := w.slot (BitVec.ofNat 256 k)
-    rw [BitVec.toNat_ofNat,Nat.mod_eq_of_lt (show k < 2^256 from lt)] at this
-    rw [this]; exact Nat.mod_eq_of_lt (BitVec.isLt _)
-  · have := w.temp (BitVec.ofNat 256 k)
-    rw [BitVec.toNat_ofNat,Nat.mod_eq_of_lt (show k < 2^256 from lt)] at this
-    rw [this]; exact Nat.mod_eq_of_lt (BitVec.isLt _)
 
 theorem Unmoved.same {a : Address} {t p : TransactionState} (h : Unmoved a t p) :
     Own.Same (seen a t) (seen a p) := by
@@ -131,7 +125,6 @@ theorem Agree.cut {I : Own → Prop} (same : ∀ {s t}, Own.Same s t → I s →
   | ask q s k ih =>
     obtain ⟨a,f,ans,path,w,answered,msg,rest⟩ := ag
     exact .ask path (same w.same asks.1) answered (msg ▸ ih ans rest (asks.2 ans))
-  | destroys => cases ag
   | _ => exact .last ag.1
 
 theorem unmoved_of_same {a : Address} {t p : TransactionState}
@@ -166,7 +159,7 @@ def Honours {ι : Type} (J : ι → Own → Prop) (L : List Tarn.Tx.Log → Prop
     with the assumptions of `no_oog_forgery_under_arbitrary_gas`. -/
 def Faithful (code : List Nat) (c : Frame) (msg : Msg) : Prop :=
   precompileAddress .fusaka msg = none ∧ code = bytes msg.code ∧ ∀ s, Enters c msg s →
-    ∃ cd : TxCall, Env cd s ∧ ∀ z, RunsFrame s z → Matching cd.chain s z false ∧ Discipline s z
+    ∃ cd : TxCall, Env cd s ∧ ∀ z, RunsFrame s z → Matches cd.chain s z false ∧ Discipline s z
 
 variable {ι : Type} {b : Address} {J : ι → Own → Prop} {L : List Tarn.Tx.Log → Prop}
   {code : List Nat} {entry : TxCall → Own → Run}
@@ -193,7 +186,10 @@ private theorem honoured (lasting : Lasting J L) {s : Own} {a f : Frame} {q : Qu
   case callcode => exact .inl rfl
   case delegate => exact .inl rfl
   case gas => exact .inr fun _ _ _ _ h => by cases h
+  case balance => exact .inr fun _ _ _ _ h => by cases h
   case codeSize => exact .inr fun _ _ _ _ h => by cases h
+  case codeHash => exact .inr fun _ _ _ _ h => by cases h
+  case code => exact .inr fun _ _ _ _ h => by cases h
   case static => exact .inr fun _ _ _ _ h => by cases h
   case call =>
     refine .inr fun i hi st added h => ?_
@@ -217,7 +213,7 @@ private theorem honoured (lasting : Lasting J L) {s : Own} {a f : Frame} {q : Qu
           lasting.same (w.same.trans (Unmoved.of_world launch.held.state).same) hi
         obtain ⟨kept,logs⟩ := below (.here live hs) body aim spares i first
         obtain ⟨more,hm,lm⟩ := logs good
-        obtain ⟨state,_,_,logs⟩ := launch.returns back
+        obtain ⟨state,_,_,logs,_⟩ := launch.returns back
         refine ⟨lasting.same w'.same.symm (state ▸ kept),lasting.alike (a := b) ?_ lm⟩
         have all := w'.logs
         have old := w.logs
@@ -271,7 +267,7 @@ private theorem self_fixes (lasting : Lasting J L)
       exact ⟨lasting.same ended.2.same hx.1,fun _ => ⟨s.logs,ended.2.logs,hx.2⟩⟩
     | reverts bs => have bad := ended.error; rw [good] at bad; cases bad
     | halts => exact absurd good ended
-    | destroys => cases ended
+    | destroys to s => exact ⟨lasting.same ended.same hx.1,fun _ => ⟨s.logs,ended.logs,hx.2⟩⟩
 
 /-- Whoever sends the message, and however deep it calls back, `J` lasts.
     Every message to the contract inside of it runs the proved code. -/
@@ -443,7 +439,7 @@ theorem static_answer {s : Own} {a f : Frame} {q : Question} {ans : q.Answer}
     cases g with
     | refused hs => exact local_ hs
     | @ran c m k child hs launch body back =>
-      obtain ⟨st,_,_,logs⟩ := launch.returns back
+      obtain ⟨st,_,_,logs,_⟩ := launch.returns back
       obtain ⟨still,none⟩ := call_static launch body (.inr static) alive
       refine w.still (st ▸ still) (logs.trans ?_)
       split
@@ -452,7 +448,10 @@ theorem static_answer {s : Own} {a f : Frame} {q : Question} {ans : q.Answer}
       · exact launch.held.logs
   cases q <;> try contradiction
   case gas => exact local_ answered.2.1
+  case balance => exact local_ answered.2.1
   case codeSize => exact local_ answered.2.1
+  case codeHash => exact local_ answered.2.1
+  case code => exact local_ answered.2.1
   all_goals
     obtain ⟨_,⟨_,_,g,_⟩,_⟩ := answered
     exact call_ g

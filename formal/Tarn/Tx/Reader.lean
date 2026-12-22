@@ -97,12 +97,39 @@ private def askHead (q input k : Expr) : MetaM (Option ActionHead) := do
   let k := .lam `status (mkConst ``Nat) (k.beta #[.bvar 0,mkConst ``DAG.latest]) .default
   return marked DAG.askCount (#[mkRawNatLit kind,mkRawNatLit form] ++ q.getAppArgs.map scalarArg ++ xs) k
 
+-- One bind for the copy and one for each word. What follows may use a word
+-- only by a literal index.
+private def copyHead (a off n k : Expr) : MetaM ActionHead := do
+  let some n ← getNatValue? n | throwError "a copy of code takes a literal number of words"
+  unless 1 ≤ n && n ≤ 7 do throwError "a copy of code takes one to seven words"
+  let nat := mkConst ``Nat
+  let tagged (x : Expr) := mkApp (mkConst ``taggedWord) x
+  let rec binds (i : Nat) (xs : Array Expr) : MetaM Expr := do
+    if i < n then
+      let next ← withLocalDeclD `word nat fun x => do mkLambdaFVars #[x] (← binds (i+1) (xs.push x))
+      return ← mkAppOptM ``Bind.bind #[mkConst ``Tx,none,nat,toTypeExpr (List Nat),
+        mkApp (mkConst ``DAG.codeWord) (mkRawNatLit i),next]
+    let words := mkApp (mkConst ``DAG.given) (← mkListLit (mkConst ``U256) (xs.map tagged).toList)
+    let body ← Meta.transform (k.beta #[words]) (pre := fun e => do
+      unless e.isAppOfArity ``DAG.given 2 do return .continue
+      let some j ← getNatValue? (← instantiateMVars e.appArg!) | return .continue
+      let some x := xs[j]? | throwError "word {j} of a copy of {n} words"
+      return .done (tagged x))
+    if (body.find? (·.isConstOf ``DAG.given)).isSome then
+      throwError "the words of a copy of code are read by a literal index"
+    return body
+  let some h := marked DAG.copyCount #[mkRawNatLit n,scalarArg a,scalarArg off] (.lam `copied nat (← binds 0 #[]) .default)
+    | unreachable!
+  return h
+
 private def txHead (e : Expr) : MetaM (Option ActionHead) := do
   if e.isAppOf ``Link.loop || e.isAppOf ``Link.leave then return some (.result e)
   if e.isAppOfArity ``Link.asked 3 then return ← askHead (e.getArg! 0) (e.getArg! 1) e.appArg!
   if e.isAppOf ``Tx.relay || e.isAppOf ``Tx.bubble then
     isReply e.appArg!
     return some (.result e)
+  if e.isAppOfArity ``Tx.destroy 2 then
+    return some (.result (mkApp2 (mkConst ``Tx.destroy) (e.getArg! 0) (scalarArg e.appArg!)))
   -- The image is no operand. The checker takes its length from the layout.
   if e.isAppOfArity ``deploy 2 then
     let ws ← txWords e.appArg!
@@ -145,7 +172,12 @@ private def txHead (e : Expr) : MetaM (Option ActionHead) := do
     return step ``E.size #[] |>.map fun
       | .bind op args k => .bind op args (.lam `size (mkConst ``Nat) (k.beta #[mkApp (mkConst ``DAG.whole) (.bvar 0)]) .default)
       | h => h
-  if a.isAppOfArity ``Tx.codeSize 1 then return marked DAG.codeSizeCount #[scalarArg a.appArg!] k
+  if a.isConstOf ``Tx.gas then return marked DAG.lookCount #[mkRawNatLit 0] k
+  for (name,kind) in [(``Tx.balance,1),(``Tx.codeSize,2),(``Tx.codeHash,3)] do
+    if a.isAppOfArity name 1 then return marked DAG.lookCount #[mkRawNatLit kind,scalarArg a.appArg!] k
+  if a.isAppOfArity ``Tx.blobhash 1 then return marked DAG.blobCount #[scalarArg a.appArg!] k
+  if a.isAppOfArity ``Tx.codeWords 3 then return some (← copyHead (a.getArg! 0) (a.getArg! 1) (a.getArg! 2) k)
+  if a.isAppOfArity ``DAG.codeWord 1 then return marked DAG.codeWordCount #[a.appArg!] k
   if a.isAppOfArity ``Tx.replySize 1 then
     isReply a.appArg!
     return marked DAG.replySizeCount #[] k
@@ -197,6 +229,8 @@ private def txHead (e : Expr) : MetaM (Option ActionHead) := do
     if a.isAppOf ``tstore then return step ``Effect.tstore pair
     if a.isAppOf ``HAdd.hAdd then return step ``Tarn.Op.add pair true
     if a.isAppOf ``HSub.hSub then return step ``Tarn.Op.sub pair true
+  if (a.find? fun e => e.isConstOf ``tryCatch || e.isConstOf ``tryCatchThe || e.isConstOf ``MonadExceptOf.tryCatch).isSome then
+    throwError "no rule for a handler, a revert must propagate"
   throwError "unsupported Tx primitive {a.getAppFn}"
 
 -- Read each alternative in its parent's lexical environment. The exporter
@@ -241,6 +275,9 @@ private partial def readArms (call : Expr) : ReadM Expr := do
     return mkApp4 (mkConst ``DAG.Arms.loop) pre (mkRawNatLit slot) body (← readArms (rest.beta #[a]))
   if t.isAppOf ``Tx.relay || t.isAppOf ``Tx.bubble then
     return mkApp2 (mkConst ``DAG.Arms.relay) (toExpr (t.isAppOf ``Tx.relay)) (← block #[])
+  if t.isAppOf ``Tx.destroy then
+    let xs ← items (← head #[] (← mkListLit (mkConst ``Nat) [t.appArg!]))
+    return mkApp (mkConst ``DAG.Arms.destroy) (← block xs.toArray)
   let last := if t.isAppOf ``deploy then ``DAG.Arms.deploy else ``DAG.Arms.leaf
   let xs ← items (← head #[] (if t.isAppOf ``deploy then t.appArg! else t))
   return mkApp (mkConst last) (← block xs.toArray)
@@ -263,6 +300,7 @@ deriving instance ToExpr for DAG.Read
 deriving instance ToExpr for DAG.Head
 deriving instance ToExpr for DAG.Ask
 deriving instance ToExpr for DAG.Input
+deriving instance ToExpr for DAG.Look
 deriving instance ToExpr for DAG.Flow
 deriving instance ToExpr for DAG.Entry
 
@@ -277,7 +315,7 @@ elab "ordered_entry% " f:ident : term => do
 private partial def linkAction (cd hash eq s src : Expr) : MetaM Expr := do
   let e := src.headBeta.consumeMData
   if let .letE _ _ v body _ := e then return ← linkAction cd hash eq s (body.instantiate1 v)
-  if [``deploy,``Link.leave,``Tx.relay,``Tx.bubble].any e.isAppOf then return ← mkEqRefl (mkApp2 e cd s)
+  if [``deploy,``Link.leave,``Tx.relay,``Tx.bubble,``Tx.destroy].any e.isAppOf then return ← mkEqRefl (mkApp2 e cd s)
   if e.isAppOf ``Link.loop then
     let #[type,n,init,turn,rest] := e.getAppArgs | throwError "expected a loop"
     let inst ← synthInstance (← mkAppM ``Carried #[type])
@@ -347,11 +385,17 @@ private partial def linkAction (cd hash eq s src : Expr) : MetaM Expr := do
       let h ← linkAction cd hash eq s (k.beta #[x])
       return (← mkLambdaFVars #[d,x] (← inferType h).appArg!,← mkLambdaFVars #[d,x] h)
     return mkAppN (mkConst ``Link.recovered) (#[cd,s] ++ a.getAppArgs ++ #[k,R,hk])
-  if a.isAppOfArity ``Tx.codeSize 1 then
-    let (R,hk) ← withLocalDeclD `n (mkConst ``Nat) fun n => do
-      let h ← linkAction cd hash eq s (k.beta #[n])
-      return (← mkLambdaFVars #[n] (← inferType h).appArg!,← mkLambdaFVars #[n] h)
-    return mkAppN (mkConst ``Link.sized) #[cd,s,a.appArg!,k,R,hk]
+  let under (x : Name) (type : Expr) : MetaM (Expr × Expr) := withLocalDeclD x type fun x => do
+    let h ← linkAction cd hash eq s (k.beta #[x])
+    return (← mkLambdaFVars #[x] (← inferType h).appArg!,← mkLambdaFVars #[x] h)
+  for (name,look) in [(``Tx.gas,``DAG.Look.gas),(``Tx.balance,``DAG.Look.balance),
+      (``Tx.codeSize,``DAG.Look.codeSize),(``Tx.codeHash,``DAG.Look.codeHash)] do
+    if a.getAppFn.isConstOf name then
+      let (R,hk) ← under `n (mkConst ``Nat)
+      return mkAppN (mkConst ``Link.looked) #[cd,s,mkAppN (mkConst look) a.getAppArgs,k,R,hk]
+  if a.isAppOfArity ``Tx.codeWords 3 then
+    let (R,hk) ← under `f (← mkArrow (mkConst ``Nat) (mkConst ``U256))
+    return mkAppN (mkConst ``Link.coded) (#[cd,s] ++ a.getAppArgs ++ #[k,R,hk])
   if a.isAppOfArity ``Tx.replyWord 2 then
     return ← continueWith (mkApp5 (mkConst ``Link.replied) cd s (a.getArg! 0) a.appArg! k)
   if a.isAppOf ``mappingKey then
@@ -392,11 +436,12 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) : CommandElabM Unit
         ``View.bind_eq,``View.pure_eq,``View.lift_eq,
         ``View.origin_eq,``View.gasprice_eq,``View.blockhash_eq,``View.coinbase_eq,
         ``View.timestamp_eq,``View.number_eq,``View.prevrandao_eq,``View.gaslimit_eq,
-        ``View.chainid_eq,``View.selfbalance_eq,``View.basefee_eq,``View.blobbasefee_eq,``View.immutable_eq,
+        ``View.chainid_eq,``View.selfbalance_eq,``View.basefee_eq,``View.blobbasefee_eq,``View.immutable_eq,``View.blobhash_eq,
         ``Query.bind_eq,``Query.pure_eq,``Query.lift_eq,``Query.throw_eq,``Query.req_eq,``Query.word_eq,
         ``Query.size_eq,``Query.value_eq,``Query.view_eq,``Query.static_eq,``Query.codeSize_eq,
+        ``Query.hash_eq,``Query.gas_eq,``Query.balance_eq,``Query.codeHash_eq,``Query.codeWords_eq,
         ``Query.replySize_eq,``Query.replyWord_eq,``Query.bubble_eq,``Query.succeed_eq,
-        ``Link.call_eq,``Link.callcode_eq,``Link.delegate_eq,``Link.static_eq,``Link.succeed_eq,``Link.bubble_eq,``Link.wide,
+        ``Link.call_eq,``Link.callcode_eq,``Link.delegate_eq,``Link.static_eq,``Link.succeed_eq,``Link.bubble_eq,``Link.destroy_eq,``Link.wide,
         ``decide_eq_true_eq,``Link.range,``Link.settled,``Link.stopped,``Link.split,
         ``Tx.bind_assoc,``Tx.pure_bind,``eq_self,``ite_true,``ite_false,``Bool.false_eq_true] do
       rules ← rules.addConst n

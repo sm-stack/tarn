@@ -118,7 +118,7 @@ theorem run_fixes (rule : Rule b K L) {e z : Frame} (run : RunsFrame e z)
     have keep := m.spares o
     obtain ⟨kc,lc⟩ := children (.here live hs) body aim keep i
       (rule.same (m.moves.state.other o (Ne.symm ne)) k)
-    obtain ⟨st,hm,_,hl⟩ := m.returns back
+    obtain ⟨st,hm,_,hl,_⟩ := m.returns back
     obtain ⟨kz,l,logs,ll⟩ := run_fixes rule tail (by rw [hm,m.moves.msg]; exact ne)
       (fun sent => children (.later live hs body back sent))
       (st ▸ child_occupied body keep) (st ▸ kc)
