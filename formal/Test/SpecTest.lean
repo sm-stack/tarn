@@ -74,4 +74,33 @@ theorem refinesTotal (n : Nat) :
 #guard_msgs in
 #print axioms refinesTotal
 
+/-! The same runtime for entries that describe their result: one head word and
+an empty tail. -/
+
+def slice : Pure (List Nat) := fun cd => .ok [1, 0, 0, cd 0 % W]
+def pair : Pure (List Nat) := fun cd => .ok [1, 0, 0, 0, 0, 0, 0, cd 0 % W]
+
+theorem slice_total : Succeeds (fun _ => True) slice (fun r cd => r = [1, 0, 0, cd 0 % W]) := by
+  rw [Succeeds, Triple.iff]
+  exact fun _ _ => rfl
+
+theorem pair_total : Succeeds (fun _ => True) pair (fun r cd => r = [1, 0, 0, 0, 0, 0, 0, cd 0 % W]) := by
+  rw [Succeeds, Triple.iff]
+  exact fun _ _ => rfl
+
+example (cd : Call) : ∃ r, Returns cd code (Kernel.DynamicReturn.encode cd r) ∧ r = [1, 0, 0, cd 0 % W] :=
+  slice_total.runs_slice bytecode cd trivial
+
+example (cd : Call) (res : List Nat) (run : Returns cd code res) : res = [cd 0 % W] := by
+  obtain ⟨_,eq,rfl⟩ := slice_total.onSuccess.returns_slice bytecode cd trivial res run
+  exact eq
+
+example (cd : Call) :
+    ∃ r, Returns cd code (Kernel.DynamicReturn.Pair.encode cd r) ∧ r = [1, 0, 0, 0, 0, 0, 0, cd 0 % W] :=
+  pair_total.runs_pair bytecode cd trivial
+
+example (cd : Call) (res : List Nat) (run : Returns cd code res) : res = [cd 0 % W] := by
+  obtain ⟨_,eq,rfl⟩ := pair_total.onSuccess.returns_pair bytecode cd trivial res run
+  exact eq
+
 end SpecTest

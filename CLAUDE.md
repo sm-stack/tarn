@@ -40,6 +40,7 @@ make lean                              # Checker and its soundness proof
 make rules                             # Tests, the library, then the check of each kernel under tests/
 make check-smoke                       # Prebuild Lean, run isolated project tests on four workers
 make check                             # Rules, examples and ABI proofs in one queue, separate from check-smoke
+make check-tx                          # The stateful projects alone, for a change to formal/Tarn/Tx
 make -C tests/do check                 # Lean proofs, tamper rejection, EVM comparison and packaging
 make -C tests/do regen                 # Rebuild the proved artifact
 make -C tests/do proofs                # Rewrite only its Lean proof
@@ -204,7 +205,8 @@ and `tarn audit [runtime]`. The default runtime is `out/Witness.hex`.
    `Tx.recover` in `Recover`: its answer is a parameter of the model. With
    immutables also read `ownData` and `View.immutable` in `Immutable`: the
    theorem assumes that the account's code is the runtime and then the words. For a constructor also read `Constructor` and, in `ImageDef`,
-   `codeArg`, `deploy`, `output`, `wordAt` and `returnedBytes`. The gasless model begins after message setup. For
+   `codeArg`, `deploy`, `output`, `wordAt` and `returnedBytes`. `ImageDef`
+   imports `Proof/WordBounds` (64 lines over `Lang`): bounds of words, no definition. The gasless model begins after message setup. For
    calls of unknown code also read `delegate`, `callcode`, `codeSize`,
    `callData`, `replyBytes`, `replyAt`, `relay` and `succeed` in `Calls`,
    `received` in `Actions`, `Query` in `Query` and `output` in `ImageDef`. For what is read of accounts and for
@@ -228,7 +230,7 @@ and `tarn audit [runtime]`. The default runtime is `out/Witness.hex`.
    `Boundary`, `Copy`, `Control`, `Counted`, `Loop`, `Turns`, `Countdown`, `Recover`, `Open`, `Code`, `Create`, `Flow`,
    `Export`, `Generate`,
    normalization and the Rust optimizer produce or check witnesses. `Inverse`,
-   `Cases` and `Patch` serve the Spec and Negative files of projects. The
+   `Cases`, `Questions` and `Patch` serve the Spec and Negative files of projects. The
    public claim names the source directly. `Bridge.Token`,
    `Bridge.Vault` and `Bridge.Deploy` are separate Osaka refinements. Matching,
    Separation and Enabled remain hypotheses, along with funding for the exact

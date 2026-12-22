@@ -1,7 +1,7 @@
 /- Functional claims about the source of Verified.bytecode. No global
    assumption on Keccak, the initial balances or the rest of storage. -/
 import Statements
-import Tarn.Tx.Normalize
+import Tarn.Tx.Cases
 
 namespace TokenSpec
 open Tarn hiding dispatch
@@ -180,6 +180,14 @@ theorem conservation (cd : TxCall) (s t : Own) (out : List Nat)
   obtain ⟨⟨_, _, h⟩, _, rfl⟩ := (transfer_result cd s t out).mp ok
   obtain ⟨sum,other⟩ := move_conservation cd s _ _ _ h
   exact ⟨sum, other _ safe.source safe.target, other⟩
+
+/-- A call of `totalSupply()` in Solidity's encoding returns the stored word
+    and leaves the frame alone. -/
+theorem totalSupply_encoded (cd : TxCall) (s : Own) (free : cd.value = 0) (allowed : Allowed) :
+    ∃ r, Runs (External.input dispatch.methods[1] [] cd) s Verified.code r ∧
+      r.wp allowed (· = .returns [s.slot Ledger.totalSupply % W] s) :=
+  External.encodedCall_wp dispatch.distinct (List.getElem_mem _) (by decide +kernel) cd s (.inr free)
+    (Verified.bytecode _ s) rfl
 
 -- The table is fixed, but calldata (including trailing bytes) is arbitrary.
 private theorem selected (cd : TxCall) (ms : List External.Method) (m : External.Method)
@@ -569,4 +577,7 @@ theorem runtime_created_once (first second : TxCall) (s later : Own) (owner : Ad
 #print axioms runtime_transfer
 #print axioms runtime_conservation
 #print axioms self_balance
+
+/-- info: 'TokenSpec.totalSupply_encoded' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms totalSupply_encoded
 end TokenSpec
