@@ -144,7 +144,9 @@ of a library file. Others edit a pinned file of a copied library, one that
 the statement reaches and one that is only imported, name or run another
 toolchain, put a module named `Lean`, `Init` or `Std` or a stray object file
 into a package, and hide a definition and a missing proof in a file that begins
-with `module`.
+with `module`. One states a claim with a module that has no pin, and one holds
+the compiler's own claims about tests/batch, tests/erc721 and tests/permit to
+having no such module and no edited pin.
 
 Keep CLI coverage for `tarn inspect`, `calldata_file` in tests and
 benchmarks, a returned allocation and a prefix product without explicit

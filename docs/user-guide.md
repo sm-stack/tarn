@@ -780,8 +780,9 @@ first: `Main`, a module under `src/`, or `Statements` for
 an error if the proof rests on an axiom other than `propext`, `Quot.sound`
 and `Classical.choice`. `--strict-axioms`, which claims in `Verified` always
 have, refuses `Classical.choice` too, and also an edited pinned module among
-the imports and a toolchain other than the library's. It replays no proof,
-which `tarn audit` does for the theorems listed in `Tarn.toml`.
+the imports, a definition of Tarn in the statement that no pin covers and a
+toolchain other than the library's. It replays no proof, which `tarn audit`
+does for the theorems listed in `Tarn.toml`.
 
 The **Safety notes (unchecked & wrapping)** section points to source
 locations for `unchecked do`, wrapping `Word` uses, wrapping operators and
