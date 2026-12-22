@@ -81,7 +81,7 @@ frame's ancestor lookup and `View.selfbalance` includes incoming value.
 | Errors | `error!` with `throw` or `require!`, claimed by `RevertsWhen` and its payload | `error!` with `throw` or `Core.req`, claimed in `post`, which ranges over `Resolved`: `reverts`, `halts`, `raw` and `destroys` |
 | Assumed of the world | Hash, precompiles and `codeAt` in `cd.chain` | The same, the `allowed` answers and any `Pairwise` slots in the statement |
 | Axioms of a user's claim | `Classical.choice` comes in with `Std.WP` | None beyond `[propext, Quot.sound]` without `Triples` |
-| Audit | `tarn audit`, 29 pins | `tarn audit`, 77 pins, and the import closure of Main |
+| Audit | `tarn audit`, 29 pins | `tarn audit`, 78 pins, and the import closure of Main |
 | Reading list | `tarn inspect --claim Main.f`, `Spec.f` or `Statements.Verified.bytecode` | `tarn inspect --claim Spec.f`, `Statements.Verified.bytecode` or `Statements.Created.bytecode` |
 
 ### What a claim says and rests on
@@ -98,7 +98,7 @@ module comes with its lines and with those that the constants stand on. A
 module counts as pinned only if the hash of its file is the pin, so an edited
 one is named as such. Every constant that is neither pinned nor Lean's is
 listed under WARNING with its place and the constant that led to it. That
-includes this library's own unpinned modules, such as Answers. An axiom or
+includes this library's own unpinned modules, such as Reenter. An axiom or
 opaque constant in the statement is named wherever it comes from.
 
 `axioms` enters every proof under the theorem and does not take the list that
@@ -108,12 +108,13 @@ its own for each `native_decide`. `Classical.choice` is reported either way,
 allowed for a user's claim and refused for one in `Verified` or `Created` or
 under `--strict-axioms`.
 
-Those claims are refused for two more reasons, which the report of a user's
+Those claims are refused for three more reasons, which the report of a user's
 claim only names. One is a pinned module whose file is not the pinned one,
 anywhere among the imports: an edited macro or elaborator changes what a
-statement says and leaves no constant in it. The other is a toolchain that is
-not the library's: the version that `lean` prints and the package's
-`lean-toolchain` both have to match.
+statement says and leaves no constant in it. The second is a constant of the
+statement in a module of the library that has no pin. A proof may use such
+modules. The third is a toolchain that is not the library's: the version that
+`lean` prints and the package's `lean-toolchain` both have to match.
 
 A package with a module `Lean`, `Init` or `Std` of its own, as source or as an
 object file, is refused before anything of it is loaded: the report is made by

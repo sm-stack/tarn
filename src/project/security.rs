@@ -249,6 +249,7 @@ fn audit_checks_the_compiled_type_even_with_identical_source() {
     assert!(!claim.contains("Tarn.Evm "), "{claim}");
     assert!(closure_lines(&claim, "Export", "project") > 0, "{claim}");
     assert!(claim.contains("Allowed here: [propext, Quot.sound]\n"), "{claim}");
+    assert_eq!(off_the_pins(&claim), [""; 0]);
     let work = dir.join(".tarn");
     let source = work.join("Statements.lean");
     let original = fs::read_to_string(&source).unwrap();
@@ -613,6 +614,11 @@ fn closure_lines(log: &str, module: &str, label: &str) -> usize {
     count(0)
 }
 
+/// The modules of Tarn in a report that no pin covers or that differ from it.
+fn off_the_pins(log: &str) -> Vec<&str> {
+    log.lines().filter(|l| l.contains("[Tarn, not pinned]") || l.contains("DIFFERS")).collect()
+}
+
 /// What the report warns of, by name.
 fn unpinned<'a>(log: &'a str, name: &str) -> Option<&'a str> {
     log.lines().skip_while(|l| !l.contains("in no pinned module")).find(|l| l.split_whitespace().nth(1) == Some(name))
@@ -786,6 +792,50 @@ fn strict_claims_refuse_an_edited_pin() {
     // A user's claim is reported and not judged.
     let log = tarn(&client, &["inspect", "--claim", "Spec.word"], true);
     assert!(closure_lines(&log, "Tarn.Lang", "Tarn, DIFFERS FROM ITS PIN") > 0);
+}
+
+/// The library's own files may use a module that no pin covers in a proof.
+/// A strict claim may not say anything with one.
+#[test]
+fn strict_claims_refuse_a_statement_over_an_unpinned_module() {
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let tmp = copied_library();
+    let (library, client) = (tmp.path().join("library"), tmp.path().join("client"));
+    fs::write(library.join("Tarn/Loose.lean"), "import Tarn.Lang\ndef Tarn.Good (_ : Nat) : Prop := True\n\
+        theorem Tarn.good (n : Nat) : Tarn.Good n := trivial\ntheorem Tarn.word : Tarn.W = 2^256 := rfl\n").unwrap();
+    fs::write(library.join("lakefile.toml"), "name='tarn'\n[[lean_lib]]\nname='Tarn'\nroots=['Tarn.Lang','Tarn.Loose']\n").unwrap();
+    let mut spec = String::from("import Tarn.Loose\n");
+    for name in ["Spec", "Spec.Verified", "Spec.Created"] {
+        spec += &format!("theorem {name}.says : Tarn.Good 3 := Tarn.good 3\ntheorem {name}.proves : Tarn.W = 2^256 := Tarn.word\n");
+    }
+    fs::write(client.join("Spec.lean"), spec).unwrap();
+    let strict: [(&str, &[&str]); 3] = [("Spec", &["--strict-axioms"]), ("Spec.Verified", &[]), ("Spec.Created", &[])];
+    for (name, flag) in strict {
+        let claim = |theorem: &str, ok| tarn(&client, &[&["inspect", "--claim", &format!("{name}.{theorem}")], flag].concat(), ok);
+        let log = claim("says", false);
+        assert!(closure_lines(&log, "Tarn.Loose", "Tarn, not pinned") > 0);
+        assert!(log.contains("that no pin covers: Tarn.Loose"), "{log}");
+        assert_eq!(off_the_pins(&claim("proves", true)), [""; 0]);
+    }
+    // A user's claim is reported and not judged.
+    let log = tarn(&client, &["inspect", "--claim", "Spec.says"], true);
+    assert!(closure_lines(&log, "Tarn.Loose", "Tarn, not pinned") > 0);
+}
+
+/// The compiler's claims about the projects whose witnesses are committed:
+/// arrays, ecrecover and constructors. All they say is under a pin.
+#[test]
+fn the_compilers_claims_are_all_under_pins() {
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    for project in ["batch", "erc721", "permit"] {
+        for claim in ["Verified", "Created"] {
+            let log = tarn(&Path::new("tests").join(project), &["inspect", "--claim", &format!("Statements.{claim}.bytecode")], true);
+            assert!(log.starts_with(&format!("Claim {claim}.bytecode  formal/Statements.lean:")), "{log}");
+            assert!(closure_lines(&log, "Tarn.Machine", "pinned") > 0);
+            assert!(closure_lines(&log, "Main", "project") > 0);
+            assert_eq!(off_the_pins(&log), [""; 0], "{project} {claim}");
+        }
+    }
 }
 
 /// Syntax and elaborators decide what a statement says and leave no constant

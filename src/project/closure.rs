@@ -4,8 +4,9 @@
 //! statement reaches, so that none can hide behind another, and marks those
 //! that no pin covers. The second one is judged: an axiom outside the allowed
 //! set is an error. Under a compiler claim or `--strict-axioms` so is a pinned
-//! module that was edited, wherever it is imported, and another toolchain than
-//! the library's. Neither section replays a proof, as `audit` does.
+//! module that was edited, wherever it is imported, a definition of the
+//! library in the statement that no pin covers, and another toolchain than the
+//! library's. Neither section replays a proof, as `audit` does.
 use super::{doctor::PIN, *};
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeSet, fmt::Write};
@@ -287,6 +288,17 @@ fn imported(report: &Report, sources: &[Option<Source>]) -> (String, Option<Stri
     (out, error)
 }
 
+/// A strict claim is read against the pins, so what it says may use nothing of
+/// the library that has none. A proof may: only the statement is looked at.
+fn loose(report: &Report, sources: &[Option<Source>]) -> Option<String> {
+    let names: BTreeSet<_> = report.closure.iter()
+        .filter(|c| sources[c.module].as_ref().is_some_and(|s| s.owner == Owner::Library))
+        .map(|c| report.modules[c.module].name.as_str())
+        .collect();
+    let names: Vec<_> = names.into_iter().collect();
+    (!names.is_empty()).then(|| format!("{} says something with modules of Tarn that no pin covers: {}", report.claim.name, names.join(", ")))
+}
+
 /// The report's line on the toolchain and, if it is not the library's, the
 /// error. `version` is what the active `lean --version` prints, and `file` the
 /// text of the package's lean-toolchain. An override of elan shows only in the
@@ -394,7 +406,8 @@ impl Request {
         let (section, error) = axioms(&report, self.strict);
         print!("{section}");
         println!("  No proof was replayed. `lake env leanchecker --fresh {}` does that.", report.modules[report.claim.module].name);
-        let errors: Vec<_> = edited.filter(|_| self.strict).into_iter().chain(error).collect();
+        let pins = edited.into_iter().chain(loose(&report, &sources)).filter(|_| self.strict);
+        let errors: Vec<_> = pins.chain(error).collect();
         if errors.is_empty() { Ok(()) } else { Err(errors.join("\n").into()) }
     }
 
