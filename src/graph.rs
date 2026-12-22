@@ -16,6 +16,13 @@ pub enum CallInput {
     BytePrefix = 3,
 }
 
+/// What a call of unknown code sends: whole words, the last four bytes of a
+/// word and then words, or all of the calldata.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Form {
+    Words, Typed, Whole,
+}
+
 /// Ordered operations. Check and Panic consume a success predicate.
 /// Select connects a predicate to two terminal control edges. Return
 /// consumes every word in one arm. Neither produces a value.
@@ -25,10 +32,14 @@ pub enum CallInput {
 /// of a turn's arm, the words that take their places. The number of the
 /// head in Next is the layout's (`structured/turns.rs`).
 /// Recover calls ecrecover and reverts where the call fails.
+/// Call, CallCode, Delegate and Static take the address, the value where
+/// there is one, the gas and the input, and answer with the status. Relay
+/// and Bubble end an arm with the bytes of the last reply.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Effect {
     Caller, Address, SLoad, SStore, TLoad, TStore, Log, LogWords(u8), Check, Panic, Finish, Select, Return,
     Carry, Head, Next(u32), Recover,
+    Call(Form), CallCode(Form), Delegate(Form), Static(Form), CodeSize, ReplyWord, Relay, Bubble,
     /// Word `i` of what follows the code and its image, and a return of
     /// the image with every operand after it. `Options::image` is its size.
     CodeArg(u16), Deploy,
@@ -37,6 +48,21 @@ pub enum Effect {
 }
 
 impl Effect {
+    /// How many operands of a call come before its input.
+    pub fn operands(self) -> usize {
+        use Effect::*;
+        match self {
+            Call(_) | CallCode(_) => 3,
+            Delegate(_) | Static(_) => 2,
+            _ => 0,
+        }
+    }
+
+    /// Whether an arm ends here with what it returns or reverts with.
+    pub fn exits(self) -> bool {
+        matches!(self, Effect::Return | Effect::Deploy | Effect::Relay | Effect::Bubble)
+    }
+
     fn parse(s: &str, arity: usize) -> Self {
         use Effect::*;
         if let Some(count) = s.strip_prefix("LogWords(").and_then(|n| n.strip_suffix(')')) {
@@ -48,7 +74,26 @@ impl Effect {
             assert_eq!(arity, 0);
             return CodeArg(i.parse().expect("code argument index"));
         }
+        if let Some((call, form)) = s.strip_suffix(')').and_then(|s| s.split_once('(')) {
+            let (form, least) = match form {
+                "Words" => (Form::Words, 0),
+                "Typed" => (Form::Typed, 1),
+                "Whole" => (Form::Whole, 1),
+                _ => panic!("invalid call input {form}"),
+            };
+            let op = match call {
+                "Call" => Call(form),
+                "CallCode" => CallCode(form),
+                "Delegate" => Delegate(form),
+                "Static" => Static(form),
+                _ => panic!("invalid effect {s}"),
+            };
+            assert!(arity >= op.operands() + least && (form != Form::Whole || arity == op.operands() + 1));
+            return op;
+        }
         match (s, arity) {
+            ("CodeSize", 1) => CodeSize, ("ReplyWord", 1) => ReplyWord,
+            ("Relay", 0) => Relay, ("Bubble", 0) => Bubble,
             ("Origin", 0) => Origin,
             ("GasPrice", 0) => GasPrice,
             ("BlockHash", 1) => BlockHash,

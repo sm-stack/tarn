@@ -110,7 +110,8 @@ def propose (src : Nodes) (graph ir factsText : String) : Except String Witness 
 
 -- Try a witness only on an operation that consumes one. crun independently
 -- replays the entire span with the resulting list.
-private def span (w : Witness) (code : List Nat) (start : CState) (endPc : Option Nat) (focus : Option Nat := none) :
+private def span (w : Witness) (code : List Nat) (start : CState) (endPc : Option Nat) (focus : Option Nat := none)
+    (counts : Bool := false) :
     Except String (Span × CState) := do
   let bs := drop start.pc code
   let len := min (width bs.length bs) (endPc.getD code.length - start.pc)
@@ -126,7 +127,7 @@ private def span (w : Witness) (code : List Nat) (start : CState) (endPc : Optio
   let mut count := 0
   for _ in [:len] do
     if s.pc == len then break
-    if endPc.isNone && (drop s.pc bs).take 2 == [0x5f,0x51] then break
+    if counts && (drop s.pc bs).take 2 == [0x5f,0x51] then break
     let guessed := order.findSome? fun j =>
       -- A hash of parts of words takes a second witness, unused here.
       let js := match w.low[j]? with | some (.hash ..) => [j,j] | _ => ([j] : List Nat)
@@ -169,6 +170,9 @@ private def focusId : Flow → Option Nat
   | .require i .. | .choose i .. | .read _ i _ | .arg _ i _ => some i
   | .write _ x y _ => some (max x y)
   | .log xs .. => xs.head?
+  | .ask _ (.words xs) .. => xs.head?
+  | .ask _ (.typed _ xs) .. => xs.head?
+  | .codeSize i .. | .reply i .. => some i
   | .loop h .. => h.xs.head?
   | _ => none
 
@@ -183,8 +187,12 @@ def discover (a : Entry) (w : Witness) (code : List Nat) (image : Nat) :
       | .recover .. =>
         let start pc := (recoverCode (pc+23)).all fun (k,i,n) => opcode code (pc+k) == some (.base i,pc+n)
         span w code s (← stop "call of ecrecover" start)
+      | .ask q x .. =>
+        let start pc := (x.copied code pc).any fun pc => opcode code pc == some (q.op,pc+1)
+        span w code s (← stop "call" start) ((focusId p).map w.atN)
       | .loop h .. => span w code s (← stop "loop head" fun pc => opcode code pc == some (.base .jumpdest,pc+1)) (h.xs.head?.map w.atN)
       | _ => span w code s (if p matches .pass then goal else none) ((focusId p).map w.atN)
+              (goal.isNone && p matches .buffer ..)
     let rest ← match p with
       | .method p => do
         let inner ← discover a w code image p s goal turn
@@ -229,6 +237,18 @@ def discover (a : Entry) (w : Witness) (code : List Nat) (image : Nat) :
       | .recover xs j p => do
         let some u := recover a.nodes w code t xs j | throw s!"ecrecover at PC {t.pc}, {Gen.state t}"
         discover a w code image p u goal turn
+      | .ask q x j p => do
+        let some u := ask a.nodes w code t q x j | throw s!"call {repr q} at PC {t.pc}, {Gen.state t}"
+        discover a w code image p u goal turn
+      | .codeSize i j p => do
+        let some u := codeSize a.nodes w code t i j | throw s!"code size at PC {t.pc}, {Gen.state t}"
+        discover a w code image p u goal turn
+      | .reply i j p => do
+        let some u := copy a.nodes w code t i j | throw s!"copy of a reply at PC {t.pc}, {Gen.state t}"
+        discover a w code image p u goal turn
+      | .relay ok => do
+        unless relays code t ok do throw s!"relay at PC {t.pc}"
+        pure {}
       | .loop h body rest => do
         let tries := (heads a.nodes w t.tags.reverse (h.ids.zip (h.start::h.xs))).map fun tags => cut t.pc tags.reverse
         let mut failed := s!"no head state at PC {t.pc}, {Gen.state t}"

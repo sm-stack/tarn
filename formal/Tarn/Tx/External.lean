@@ -1,6 +1,7 @@
 /- The Tx specialization of the shared ABI interpreter. A handler is an
    action. Decoding cannot touch the frame, even on a failing call.
-   Empty calldata reverts even with value (no receive). encodedCall covers
+   Without a `receive` or a `fallback` what no method takes reverts, empty
+   calldata with value too. encodedCall covers
    the handler's returned word list. String ABI encoding is proved separately
    by comparing those bytes with SolidityABI.encodeTuple. -/
 import Tarn.Tx.Actions
@@ -50,5 +51,23 @@ def list {α : Type} (x : Nat × Nat) : CallArray α := ⟨x.1,x.2⟩
 abbrev method (sel : BitVec 32) (pay : Bool) (ps : List Scalar)
     (k : ABI.ParamsType (ps.map param) → Entry) : Method :=
   ⟨sel, ps.map param, fun _ xs => .ok (k xs), pay⟩
+
+/-- A handler that takes no value, as Solidity's functions without `payable`. -/
+def unpaid (f : Entry) : Entry := Core.callValue >>= fun v => Core.req (decide (v = 0)) [] >>= fun _ => f
+
+/-- A handler that returns nothing. -/
+def quiet (f : Tx Unit) : Entry := f >>= fun _ => pure []
+
+/-- Whether the calldata has a selector and the table has it too. -/
+def named (ms : List Method) (cd : Call) : Bool :=
+  decide (4 ≤ dataSize cd) && ms.any fun m => Prelude.selector cd == m.selector.toNat
+
+/-- Solidity's order: `receive` for empty calldata where there is one, then
+    the method the selector names, then `fallback`. -/
+def route (ms : List Method) (receive : Option Entry) (fallback : Entry) : Entry := fun cd =>
+  let rest := if named ms cd.toCall then dispatch ms cd else fallback cd
+  match receive with
+  | some f => if dataSize cd.toCall = 0 then f cd else rest
+  | none => rest
 
 end Tarn.Tx.External

@@ -202,8 +202,12 @@ and `tarn audit [runtime]`. The default runtime is `out/Witness.hex`.
    `Tx.recover` in `Recover`: its answer is a parameter of the model. With
    immutables also read `ownData` and `View.immutable` in `Immutable`: the
    theorem assumes that the account's code is the runtime and then the words. For a constructor also read `Constructor` and, in `Image`,
-   `codeArg`, `deploy`, `output`, `wordAt` and `returnedBytes`. The gasless model begins after message setup. There is
-   no receive() support. Empty calldata reverts even with value.
+   `codeArg`, `deploy`, `output`, `wordAt` and `returnedBytes`. The gasless model begins after message setup. For
+   calls of unknown code also read `delegate`, `callcode`, `codeSize`,
+   `callData`, `received`, `replyBytes`, `replyAt`, `relay`, `succeed` and `Query` in
+   `Actions`, and `output` in `Image`. `route` in `External` says when
+   `receive` and `fallback` run. Without them empty calldata reverts even
+   with value.
    The types in `Run` are frozen as v2: a tree has one interaction form,
    `ask`, and `Question.Answer` types the reply. A closed STATICCALL has the
    gas operand `W - 1` and nothing else does. EXTCODECOPY of an account
@@ -213,15 +217,15 @@ and `tarn audit [runtime]`. The default runtime is `out/Witness.hex`.
    the shared frontend. Action types register through `Surface/Helpers`.
    Rust recomputes selectors and event topic0 from the elaborated signatures.
 3. **Proof production.** `Link`, `ExternalProof`, `Lift`, `Graph`, `Piece`,
-   `Boundary`, `Copy`, `Control`, `Counted`, `Loop`, `Turns`, `Countdown`, `Recover`, `Flow`,
+   `Boundary`, `Copy`, `Control`, `Counted`, `Loop`, `Turns`, `Countdown`, `Recover`, `Open`, `Flow`,
    `Export`, `Generate`,
-   normalization and the Rust optimizer produce or check witnesses. `Inverse`
-   and `Patch` serve the Spec and Negative files of projects. The
+   normalization and the Rust optimizer produce or check witnesses. `Inverse`,
+   `Cases` and `Patch` serve the Spec and Negative files of projects. The
    public claim names the source directly. `Bridge.Token` is a separate
    Osaka refinement. Matching, Separation and Enabled remain hypotheses,
    along with funding for the exact execution result.
 
-Tx audit checks **70 pins** (27 stateless plus 43 additional). The
+Tx audit checks **71 pins** (27 stateless plus 44 additional). The
 additional pins include shared proof modules that introduce syntax or
 instances. The transitive `Tarn.Tx.Dispatch` guard has no proof-directory
 exception. Audit scans all project Lean sources under `formal/` outside

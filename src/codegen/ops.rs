@@ -104,6 +104,12 @@ impl Op {
         matches!(self.call, Some(TailSite::Call(_)))
     }
 
+    /// CALL, CALLCODE, DELEGATECALL or STATICCALL with all its operands on
+    /// the stack: more of them than a search of the moves reaches.
+    pub(super) fn is_unknown_call(&self) -> bool {
+        self.req.len() >= 6 && matches!(self.tail.last(), Some(0xf1 | 0xf2 | 0xf4 | 0xfa))
+    }
+
     pub(super) fn relocate(&mut self, kind: RelocKind, start: usize, len: usize) {
         self.call = Some(TailSite::Reloc {
             kind,

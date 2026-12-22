@@ -473,6 +473,34 @@ fn ecrecover_answers_with_a_word_and_a_failed_call_reverts() {
 }
 
 #[test]
+fn a_call_of_unknown_code_sends_its_input_and_relays_the_reply() {
+    // Arrange: the callee's address in word 0, a value in word 32. It
+    // returns what it is sent, or reverts with it.
+    let input = [&[0; 12][..], evmrun::PROXY.as_slice(), &U256::from(3).to_be_bytes::<32>()].concat();
+    let run = |call: &str, args: &str, end: u8| {
+        // Node 4 is the size, 5 a selector, 6 the address as the checker takes it.
+        let text = format!("W 0\nW 32\nU ffff\nU ffffffffffffffffffffffffffffffffffffffff\nsize\nU 12345678\nD 0 3\n\
+            effect {call} - 6 {args}\neffect Relay 7\neffect Bubble 7\neffect Select - 7 8 9\nO 10\n");
+        let mut world = evmrun::World::new(&laid(&text).2.linked());
+        world.deploy(evmrun::PROXY, &[0x36, 0x5f, 0x5f, 0x37, 0x36, 0x5f, end]);
+        world.fund(evmrun::TARGET, U256::from(9));
+        let (out, trace) = world.profile(&input);
+        let op = trace.steps.iter().map(|s| s.1).find(|op| matches!(op, 0xf1 | 0xf2 | 0xf4 | 0xfa));
+        (op, out.reverted, out.output)
+    };
+    let typed = [&[0x12, 0x34, 0x56, 0x78][..], &input[32..]].concat();
+
+    // Act and Assert: each opcode with each form of input.
+    for (call, op, value) in [("Call", 0xf1, "1 "), ("CallCode", 0xf2, "1 "), ("Delegate", 0xf4, ""), ("Static", 0xfa, "")] {
+        for (form, data, sent) in [("Words", "0 1", &input), ("Typed", "5 1", &typed), ("Whole", "4", &input)] {
+            let (call, args) = (format!("{call}({form})"), format!("{value}2 {data}"));
+            assert_eq!(run(&call, &args, 0xf3), (Some(op), false, sent.clone()), "{call}");
+            assert_eq!(run(&call, &args, 0xfd), (Some(op), true, sent.clone()), "{call}");
+        }
+    }
+}
+
+#[test]
 fn effect_dependencies_survive_dead_results_and_repeated_operands() {
     let (_, _, built) = laid("effect Caller -\neffect Address 0\neffect SLoad 1 0\n\
         effect SLoad 2 0\neffect SStore 3 1 3\neffect SStore 4 1 3\n\

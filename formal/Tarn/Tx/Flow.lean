@@ -5,6 +5,7 @@ import Tarn.Tx.Counted
 import Tarn.Tx.Copy
 import Tarn.Tx.Loop
 import Tarn.Tx.Recover
+import Tarn.Tx.Open
 
 namespace Tarn.Tx.DAG
 open Kernel
@@ -29,6 +30,13 @@ inductive Flow where
   | deploy (xs : List Nat)
   /-- ecrecover of four words. A failed call reverts. -/
   | recover (xs : List Nat) (id : Nat) (next : Flow)
+  /-- A call of unknown code. Its status becomes word `id`. -/
+  | ask (q : Ask) (input : Input) (id : Nat) (next : Flow)
+  | codeSize (addr id : Nat) (next : Flow)
+  /-- The word of the last reply at the offset in node `off`. -/
+  | reply (off id : Nat) (next : Flow)
+  /-- Return the last reply, or revert with it. -/
+  | relay (ok : Bool)
   | loop (h : Head) (body rest : Flow)
   /-- The end of a turn: words `js` become the values of nodes `ys`. -/
   | next (js ys : List Nat)
@@ -62,12 +70,21 @@ def Flow.eval (v : Kernel.Env → Nat → Nat) (cd : TxCall) (ex : Extra) : Flow
   | .deploy xs,_ => fun e s => Tx.deploy ex.image (xs.map (v e)) cd s
   | .recover xs j p,k => fun e s =>
     recovered cd (xs.map (v e)) fun d a => eval v cd {ex with ret := d} p k (bindWord e j a) s
+  | .ask q x j p,k => fun e s =>
+    q.eval cd (v e) s (x.bytes cd.toCall (v e)) fun d a s =>
+      eval v cd {ex with ret := d} p k (bindWord e j a) s
+  | .codeSize a j p,k => fun e s =>
+    .ask (.codeSize (v e a % 2^160)) s fun n => eval v cd ex p k (bindWord e j (n % W)) s
+  | .reply off j p,k => fun e s =>
+    if v e off + 32 ≤ ex.ret.length then
+      eval v cd ex p k (bindWord e j (replyAt ex.ret (v e off))) s else .halts
+  | .relay ok,_ => fun _ s => if ok then output (replyBytes ex.ret) s else .reverts (replyBytes ex.ret)
   | .loop h body rest,k => h.eval v (eval v cd ex body) (eval v cd ex rest k)
   | .next js ys,k => fun e => k (assign e js (ys.map (v e)))
 
 /-- The words a flow may bind before it goes on. -/
 def Flow.binds : Flow → List Nat
-  | .read _ j p | .arg _ j p | .recover _ j p => j :: p.binds
+  | .read _ j p | .arg _ j p | .recover _ j p | .ask _ _ j p | .codeSize _ j p | .reply _ j p => j :: p.binds
   | .write _ _ _ p | .log _ _ p | .require _ _ p | .method p => p.binds
   | .branch _ a b p => a.binds ++ b.binds ++ p.binds
   | .choose _ a b => a.binds ++ b.binds
@@ -202,6 +219,13 @@ def checkWith (arms : Option (List Arm)) (g : Nodes) (w : Witness) (l : Layout) 
   -- The call changes the return buffer, so no join may wait for it.
   | .recover xs j p, s, goal =>
     goal.isNone && ((l.next w code s).bind fun t => recover g w code t xs j).any (checkWith arms g w l code p · goal)
+  | .ask q x j p, s, goal =>
+    goal.isNone && ((l.next w code s).bind fun t => ask g w code t q x j).any (checkWith arms g w l code p · goal)
+  | .codeSize a j p, s, goal =>
+    ((l.next w code s).bind fun t => codeSize g w code t a j).any (checkWith arms g w l code p · goal)
+  | .reply off j p, s, goal =>
+    ((l.next w code s).bind fun t => copy g w code t off j).any (checkWith arms g w l code p · goal)
+  | .relay ok, s, _ => (l.next w code s).any fun t => relays code t ok
   | .loop h body rest, s, goal => (l.next w code s).any fun t => (l.joins.get t.pc).any fun j =>
       headOk g w h body.binds t j && (l.next w code j).any fun u =>
         (fork g w code u h.test).any fun (a,b) =>
@@ -297,6 +321,25 @@ theorem checkWith_ok {arms g w l code} (v : Valid g w) (cd) (ex : Extra) (size :
     obtain ⟨rfl,u,⟨t,hs,ht⟩,hp⟩ := h
     exact next_ok v hs (recover_ok v ht fun d =>
       checkWith_ok v cd {ex with ret := d} size known p u none _ k hp (by simp))
+  | .ask q x j p,s,goal,z,k,h,hk => by
+    simp only [checkWith,Bool.and_eq_true,Option.isNone_iff_eq_none,Option.any_eq_true,Option.bind_eq_some_iff] at h
+    obtain ⟨rfl,u,⟨t,hs,ht⟩,hp⟩ := h
+    exact next_ok v hs (ask_ok v ht fun d =>
+      checkWith_ok v cd {ex with ret := d} size known p u none _ k hp (by simp))
+  | .codeSize a j p,s,goal,z,k,h,hk => by
+    simp only [checkWith,Option.any_eq_true,Option.bind_eq_some_iff] at h
+    obtain ⟨u,⟨t,hs,ht⟩,hp⟩ := h
+    exact next_ok v hs (codeSize_ok v ht (checkWith_ok v cd ex size known p u goal _ k hp
+      fun t ht => (hk t ht).mono reach_step))
+  | .reply off j p,s,goal,z,k,h,hk => by
+    simp only [checkWith,Option.any_eq_true,Option.bind_eq_some_iff] at h
+    obtain ⟨u,⟨t,hs,ht⟩,hp⟩ := h
+    exact next_ok v hs (copy_ok v ht (checkWith_ok v cd ex size known p u goal _ k hp
+      fun t ht => (hk t ht).mono reach_step))
+  | .relay ok,s,_,z,_,h,_ => by
+    simp only [checkWith,Option.any_eq_true] at h
+    obtain ⟨t,hs,ht⟩ := h
+    exact next_ok v hs (relays_ok ht)
   | .loop h body rest,s,goal,z,k,c,hk => by
     simp only [checkWith,Option.any_eq_true,Bool.and_eq_true] at c
     obtain ⟨t,hs,j,_,ok,u,hu,⟨a,b⟩,hf,hb,hr⟩ := c

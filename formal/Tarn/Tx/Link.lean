@@ -193,6 +193,11 @@ def runOf (eq : Name) (read : Ident) : MetaM Term := do
 
 end DAG
 
+-- What the reader puts for the reply of the last call, and for all the
+-- calldata of a size. The equation it proves names neither.
+def DAG.latest : List Nat := []
+def DAG.whole (_ : Nat) : List Nat := []
+
 namespace Link
 
 abbrev Entry := Tx (List Nat)
@@ -338,6 +343,97 @@ theorem add (cd : TxCall) (s : Own) (a b : U256) (k : U256 → Entry) {r : Run}
   · simp [invert, test, ok]; rfl
   · simpa [invert, test, ok, Tx.pure_bind] using h
 
+/-! ### Calls of unknown code
+
+`Ask.eval` with the identity for its nodes is the call on values. The
+reader's normal form gives the continuation the status word and the reply
+as two arguments, so nothing after a call takes a pair apart. -/
+
+def asked (q : DAG.Ask) (input : List Nat) (k : Nat → List Nat → Entry) : Entry :=
+  fun cd s => q.eval cd id s input fun d w s => k w d cd s
+
+theorem wide (a : Nat) : wand (wand a (2^160-1)) (2^160-1) = wand a (2^160-1) := by
+  show (a &&& _) &&& _ = _
+  rw [Nat.and_assoc,Nat.and_self]
+  rfl
+
+private theorem low (a : Nat) : a % 2^160 = wand a (2^160-1) := (and_low 160 a).symm
+
+theorem call_eq (a v g : Nat) (i : List Nat) (k : Bool × List Nat → Entry) :
+    (Tx.call a v g i >>= k) = asked (.call (wand a (2^160-1)) v g) i fun w d => k (decide (w = 1),d) := by
+  funext cd s
+  rw [← low]
+  unfold asked DAG.Ask.eval
+  show Run.bind (Tx.call a v g i cd s) (fun a => k a cd) = _
+  unfold Tx.call
+  simp only [id]
+  split
+  · rfl
+  · simp only [Run.bind]
+    congr 1
+    funext r
+    cases r <;> rfl
+
+theorem callcode_eq (a v g : Nat) (i : List Nat) (k : Bool × List Nat → Entry) :
+    (Tx.callcode a v g i >>= k) = asked (.callcode (wand a (2^160-1)) v g) i fun w d => k (decide (w = 1),d) := by
+  funext cd s
+  rw [← low]
+  show RunWith.ask _ _ _ = RunWith.ask _ _ _
+  congr 1
+  funext r
+  cases r <;> rfl
+
+theorem delegate_eq (a g : Nat) (i : List Nat) (k : Bool × List Nat → Entry) :
+    (Tx.delegate a g i >>= k) = asked (.delegate (wand a (2^160-1)) g) i fun w d => k (decide (w = 1),d) := by
+  funext cd s
+  rw [← low]
+  show RunWith.ask _ _ _ = RunWith.ask _ _ _
+  congr 1
+  funext r
+  cases r <;> rfl
+
+theorem static_eq (a g : Nat) (i : List Nat) (k : Bool × List Nat → Entry) :
+    (Tx.static a g i >>= k) = asked (.static (wand a (2^160-1)) g) i fun w d => k (decide (w = 1),d) := by
+  funext cd s
+  rw [← low]
+  show RunWith.ask _ _ _ = RunWith.ask _ _ _
+  congr 1
+  funext r
+  obtain ⟨ok,d⟩ := r
+  cases ok <;> rfl
+
+theorem succeed_eq (r : Bool × List Nat) (k : Unit → Entry) :
+    (Tx.succeed r >>= k) = (if r.1 = true then k () else Tx.bubble r.2 : Tx (List Nat)) := by
+  unfold Tx.succeed
+  split <;> rfl
+
+theorem bubble_eq {α : Type} (d : List Nat) (k : α → Entry) : (Tx.bubble d >>= k) = Tx.bubble d := rfl
+
+theorem asks (cd : TxCall) (s : Own) (q : DAG.Ask) (i : List Nat) (k : Nat → List Nat → Entry)
+    {R : List Nat → Nat → Own → Run} (h : ∀ d w s, k w d cd s = R d w s) :
+    asked q i k cd s = q.eval cd id s i R := by
+  unfold asked
+  congr 1
+  funext d w s
+  exact h d w s
+
+theorem sized (cd : TxCall) (s : Own) (a : Nat) (k : Nat → Entry) {R : Nat → Run}
+    (h : ∀ n, k n cd s = R n) :
+    (Tx.codeSize a >>= k) cd s = .ask (.codeSize (a % 2^160)) s fun n => R (n % W) := by
+  show RunWith.ask _ _ _ = _
+  congr 1
+  funext n
+  exact h _
+
+theorem replied (cd : TxCall) (s : Own) (d : List Nat) (off : Nat) (k : U256 → Entry) {r : Run}
+    (h : k ⟨replyAt d off,replyAt_lt _ _⟩ cd s = r) :
+    (Tx.replyWord d off >>= k) cd s = if off + 32 ≤ d.length then r else .halts := by
+  show Run.bind (Tx.replyWord d off cd s) (fun a => k a cd) = _
+  unfold Tx.replyWord
+  split
+  · exact h
+  · rfl
+
 end Link
 
 /-- A successful view returns exactly the input store and log prefix.
@@ -396,5 +492,58 @@ theorem View.chainid_eq : (View.chainid).toTx = Tx.chainid := rfl
 theorem View.selfbalance_eq : (View.selfbalance).toTx = Tx.selfbalance := rfl
 theorem View.basefee_eq : (View.basefee).toTx = Tx.basefee := rfl
 theorem View.blobbasefee_eq : (View.blobbasefee).toTx = Tx.blobbasefee := rfl
+
+/-! ### Queries -/
+
+/-- Every question a query asks is a STATICCALL or an EXTCODESIZE, and it
+    ends with the account it began with or reverts. -/
+def Reads {α : Type} (pre : Own) : RunWith α → Prop
+  | .pure _ s => s = pre
+  | .ask q s f => s = pre ∧ ((∃ a g i, q = .static a g i) ∨ ∃ a, q = .codeSize a) ∧ ∀ r, Reads pre (f r)
+  | .reverts _ | .halts => True
+  | .raw .. | .destroys .. => False
+
+theorem Query.preserves (x : Query α) (cd : TxCall) (pre : Own) : Reads pre (x.toTx cd pre) := by
+  unfold Query.toTx
+  induction x cd pre with
+  | ok | error | halts => simp [Asking.run,Reads]
+  | static a g i f ih => exact ⟨rfl,.inl ⟨a,g,i,rfl⟩,ih⟩
+  | codeSize a f ih => exact ⟨rfl,.inr ⟨a,rfl⟩,ih⟩
+
+theorem Query.bind_eq (x : Query α) (k : α → Query β) :
+    (x >>= k).toTx = (x.toTx >>= fun a => (k a).toTx) := by
+  funext cd s
+  show ((x cd s).bind fun a => k a cd s).run s = Run.bind ((x cd s).run s) fun a s => (k a cd s).run s
+  induction x cd s with
+  | ok | error | halts => rfl
+  | static a g i f ih => simp only [Asking.bind,Asking.run,Run.bind,ih]
+  | codeSize a f ih => simp only [Asking.bind,Asking.run,Run.bind,ih]
+
+theorem Query.pure_eq (a : α) : (pure a : Query α).toTx = pure a := rfl
+theorem Query.lift_eq (x : Query α) : (liftM x : Tx α) = x.toTx := rfl
+theorem Query.req_eq (b : Bool) (e : List Nat) : (Core.req b e : Query Unit).toTx = Core.req b e := by
+  unfold Core.req
+  cases b <;> rfl
+theorem Query.word_eq (off : Nat) : (Core.callWord off : Query Nat).toTx = Core.callWord off := by
+  unfold Core.callWord; rfl
+theorem Query.size_eq : (Core.callSize : Query Nat).toTx = Core.callSize := by unfold Core.callSize; rfl
+theorem Query.value_eq : (Core.callValue : Query Nat).toTx = Core.callValue := by unfold Core.callValue; rfl
+theorem Query.throw_eq (e : List Nat) : (throw e : Query α).toTx = throw e := rfl
+theorem Query.view_eq (x : View α) : (liftM x : Query α).toTx = x.toTx := by
+  funext cd s
+  show (View.toQuery x cd s).run s = _
+  unfold View.toQuery View.toTx
+  cases x cd s <;> rfl
+theorem Query.static_eq (a g : Nat) (i : List Nat) : (Query.static a g i).toTx = Tx.static a g i := rfl
+theorem Query.codeSize_eq (a : Nat) : (Query.codeSize a).toTx = Tx.codeSize a := rfl
+theorem Query.replySize_eq (d : List Nat) : (Query.replySize d).toTx = Tx.replySize d := rfl
+theorem Query.replyWord_eq (d : List Nat) (off : Nat) : (Query.replyWord d off).toTx = Tx.replyWord d off := by
+  funext cd s
+  unfold Query.toTx Query.replyWord Tx.replyWord
+  split <;> rfl
+theorem Query.bubble_eq (d : List Nat) : (Query.bubble d : Query α).toTx = Tx.bubble d := rfl
+theorem Query.succeed_eq (r : Bool × List Nat) : (Query.succeed r).toTx = Tx.succeed r := by
+  unfold Query.succeed Tx.succeed
+  split <;> rfl
 
 end Tarn.Tx

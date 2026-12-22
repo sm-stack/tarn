@@ -25,7 +25,7 @@ theorem viewCall (cd : TxCall) (pre : Own) :
   @encodedCall dispatch.methods[1] [] (List.getElem_mem _)
     (by decide +kernel) {cd with value := 0, static := true} pre (.inr rfl)
 
-/-- error: @[payable] requires a Tx or View method -/
+/-- error: @[payable] requires a Tx, View or Query method -/
 #guard_msgs in
 @[external, payable] def invalidPayment : Tarn.Surface.Pure Tarn.U256 := pure 1
 

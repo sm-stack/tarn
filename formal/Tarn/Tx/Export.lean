@@ -35,6 +35,8 @@ private def effect (op : String) (xs : List Nat) : Emit Nat := do
 inductive Arms where
   | leaf (body : Ap)
   | deploy (body : Ap)
+  /-- The bytes of the last reply, returned or reverted with. -/
+  | relay (ok : Bool) (body : Ap)
   | sel (test : Ap) (yes no : Arms)
   /-- `pre` ends in the first values of the carried words and the count.
       The index is variable `slot`, the carried words come after it. -/
@@ -44,11 +46,16 @@ inductive Arms where
 
 /-! `Effect` is a pinned type. A LOG data count that no LOG has stands
 for one of these: a read of the code's own words, ecrecover, a calldata
-word at a computed offset, a hash of parts of words. -/
+word at a computed offset, a hash of parts of words, a call of unknown code
+with its kind and the form of its input, and reads of its reply. -/
 def argCount := 8
 def recoverCount := 9
 def readCount := 10
 def hashCount := 11
+def askCount := 12
+def codeSizeCount := 13
+def replySizeCount := 14
+def replyWordCount := 15
 
 private def codeRead (op : Effect) (xs : List E) : Option Nat :=
   match op,xs with
@@ -71,6 +78,21 @@ private def pureRead (op : Effect) (xs : List E) : Option E :=
     else none
   | _, _ => none
 
+-- Kind, form of the input, then address, value, gas and the input's words.
+private def askOf (kind form : Nat) (xs : List Nat) : Option (String × (Nat → Flow → Flow)) := do
+  let (name,q,rest) ← match kind,xs with
+    | 0,a::x::g::rest => some ("Call",Ask.call a x g,rest)
+    | 1,a::x::g::rest => some ("CallCode",Ask.callcode a x g,rest)
+    | 2,a::g::rest => some ("Delegate",Ask.delegate a g,rest)
+    | 3,a::g::rest => some ("Static",Ask.static a g,rest)
+    | _,_ => none
+  let (form,x) ← match form,rest with
+    | 0,ws => some ("Words",Input.words ws)
+    | 1,sel::ws => some ("Typed",Input.typed sel ws)
+    | 2,[n] => some ("Whole",Input.whole n)
+    | _,_ => none
+  return (s!"{name}({form})",.ask q x)
+
 private abbrev Exit := Trie Nat → List Nat → Emit (Nat × Flow)
 
 private def graph (done : Exit) (ctx : Trie Nat) : Ap → Emit (Nat × Flow)
@@ -85,10 +107,13 @@ private def graph (done : Exit) (ctx : Trie Nat) : Ap → Emit (Nat × Flow)
     if let some x := pureRead op xs then
       let j ← scalar ctx x
       return ← graph done (ctx.put (i+1) i j) rest
-    let (count, xs) ← match op,xs with
-      | .log, .num n :: rest => pure (n,rest)
+    let (count, call, xs) ← match op,xs with
+      | .log, .num n :: rest =>
+        if n != askCount then pure (n,(0,0),rest) else match rest with
+        | .num kind :: .num form :: rest => pure (n,(kind,form),rest)
+        | _ => throw "a call names its kind and its input"
       | .log, _ => throw "missing LOG data length"
-      | _, _ => pure (0,xs)
+      | _, _ => pure (0,(0,0),xs)
     let args ← xs.mapM (scalar ctx)
     let (name, f) : String × (Nat → Flow → Flow) ← match op, args with
       | .caller, [] => pure ("Caller", Flow.read .caller)
@@ -113,6 +138,16 @@ private def graph (done : Exit) (ctx : Trie Nat) : Ap → Emit (Nat × Flow)
         if count == recoverCount then
           unless ds.length == 4 do throw "ecrecover takes four words"
           pure ("Recover", Flow.recover ds)
+        else if count == askCount then
+          let some x := askOf call.1 call.2 ds | throw "invalid call operands"
+          pure x
+        else if count == codeSizeCount then
+          let [a] := ds | throw "EXTCODESIZE takes an address"
+          pure ("CodeSize",Flow.codeSize a)
+        else if count == replySizeCount && ds.isEmpty then pure ("ReturnDataSize",Flow.read .retSize)
+        else if count == replyWordCount then
+          let [off] := ds | throw "a word of a reply takes an offset"
+          pure ("ReplyWord",Flow.reply off)
         else if count ≤ ds.length && ds.length - count ≤ 4 then
           pure (if count == 1 then "Log" else s!"LogWords({count})",
             fun _ => .log (ds.take count) (ds.drop count))
@@ -143,6 +178,9 @@ private def lowerArms (turn : Option (List Nat × Nat)) (env : Trie Nat) : Arms 
   | .deploy body => graph (fun _ xs => do
       let id ← effect "Deploy" xs
       return (id,.deploy xs)) env body
+  | .relay ok body => graph (fun _ _ => do
+      let id ← effect (if ok then "Relay" else "Bubble") []
+      return (id,.relay ok)) env body
   | .next body => graph (fun _ ys => do
       let some (js,up) := turn | throw "a turn ends outside a loop"
       unless ys.length == js.length do throw "a turn ends with other words than it starts from"

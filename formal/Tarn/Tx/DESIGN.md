@@ -44,7 +44,7 @@ a trusted toolchain and build environment. Run untrusted projects in isolation.
 
 The gasless proof starts after message setup. In Bridge.Token, Matching,
 Separation and Enabled remain hypotheses. Exact agreement also requires
-funding. Empty calldata with value reverts. No receive() method exists.
+funding. Empty calldata with value reverts unless the entry names `receive`.
 
 ## Source tiers
 
@@ -95,8 +95,18 @@ bytes against `SolidityABI.encodeTuple` and Osaka. The reader keeps a selector t
 one Ap per method and lowers all arms into the same graph. Each terminal
 effect carries its own list of return words. Only intra-method joins
 need to agree on live values. The encoded-call theorem relates the EVM to
-the handler's word list. Empty calldata reverts even with value, since
-there is no receive() hook.
+the handler's word list.
+
+`tx_dispatch entry [f, g] receive r fallback h` names what runs where no
+method does. Either part can be left out, and the table can be empty where
+one is there. [`route`](External.lean) is the statement: `receive` for empty
+calldata, then the method the selector names, then `fallback`, which also
+gets calldata shorter than a selector. `receive` takes any value, `fallback`
+only with `@[payable]`. Both are `Tx Unit` or `Tx (List Nat)` without
+arguments. Without them the rest reverts, empty calldata with value too.
+The reader tests one key for each method, the selector with bit 32 set for
+short calldata, so `fallback` stands once in the code. `encodedCall` holds
+with either part, `route_empty` and `route_miss` say when they run.
 
 ## Frozen v2 frame interface
 
@@ -212,7 +222,9 @@ callee. `Locked lock` says that while the transient word `lock` is 1 a call
 leaves storage and own logs alone. `Preserves I` says that a call made in a
 state with `I` comes back to one. In Tx both are assumptions. The bridge proves
 them for EthLib runs from what the contract's own entries keep
-(`locked_sound`, `invariant_sound`). Neither holds across DELEGATECALL or
+(`locked_sound`, `invariant_sound`). [Cases](Cases.lean) helps with the
+latter: `route_all` splits a claim about every call of a contract into one for
+each handler, and `Tx.Asks` says which questions a source asks. Neither holds across DELEGATECALL or
 CALLCODE, which `Question.sharesStorage` marks.
 
 ## Hand-assembled model tests
@@ -276,7 +288,7 @@ are checked U256 actions. Both arithmetic failures revert with the full
 6. From the fixture's Lake package, `tarn audit --tx dispatch Witness.hex --raw-entry`
    checks the literal and compiled runtime, kernel type, transitive proof
    dependencies and fresh replay. It reports the 27 stateless pins and
-   43 additional SHA-256 pins for the kernel language, checked
+   44 additional SHA-256 pins for the kernel language, checked
    surface, stateful semantics and simulation proofs. The reviewed
    [pins](../../../src/project/pins.rs) are independent of the project
    being audited. The dispatch closure requires pins even for proof
@@ -485,6 +497,47 @@ at slot 0 and total supply at slot 2. The 385 gas difference includes
 other selectors and token policy. It does not establish a general
 compiler saving.
 
+### Calls of unknown code
+
+[Actions](Actions.lean) has `call`, `static`, `delegate` and `callcode`. Each
+gives the status and the bytes of the reply. The reader takes `wordsBytes`
+of words, `callData` of a selector and words, or `calldata`, all of the
+frame's own. Of a reply it takes `replySize`, `replyWord` at any offset,
+`relay` and `bubble`, which return or revert with all of its bytes, and
+`succeed`, which reverts with them where the call failed. `codeSize` is
+EXTCODESIZE. The address is cut to 160 bits in the source as on the machine.
+
+[Open](Open.lean) has a rule for each and [Flow](Flow.lean) a node. What
+follows a call is checked once, for **every** answer: any status, any bytes,
+and for CALL, CALLCODE and DELEGATECALL any new storage, transient storage,
+balance and logs of this account. The rules fix these points:
+
+- The gas of an open STATICCALL is a constant other than `W - 1`, which is
+  the closed call's. `W - 2` forwards everything. The other calls take any
+  word as gas.
+- No call has an output window. RETURNDATACOPY reads the reply, one word to
+  the place it is loaded from at once, or all of it before RETURN or REVERT.
+  Past the end of the reply it halts, in the source too, so the source
+  checks `replySize` first where it wants a revert.
+- The reply belongs to the last call. The reader refuses one that is read
+  after another call or an ecrecover.
+- Each call ends a segment. The optimizer works on what lies between two of
+  them, and the checker has the source's effects and reads in their order,
+  so an SLOAD does not cross a call in either direction.
+- A call cannot stand in a loop or before the join of a branch, since the
+  state there names one return buffer. `Link.asked` in a loop is an error.
+
+`received` is the value sent with the call as a `U256`, for a payable method
+that counts with it. `Query` is `View` with `static` and `codeSize`. `Query.preserves` says that
+it asks nothing else and ends with the account it began with. What another
+account answers is as open as for any call. `replyBytes` cuts a reply to
+what RETURNDATASIZE counts, and `replyBytes_eq` says that this is all of a
+reply that a chain can give.
+
+The fixture with one method for each rule is
+[tests/calls](../../../tests/calls/README.md), and its Negative file has the
+codes that the rules refuse.
+
 ### Discipline for external calls
 
 The closed STATICCALL rule for a satellite or default precompile must
@@ -502,8 +555,9 @@ a program to handle failure and commit. The discipline rules out that
 success leaf wherever a gas-induced failure must roll back. This
 distinction also requires explicit open-call classification for fallible
 queries to known addresses. [Recover](Recover.lean) applies this gate to
-precompile 1. The generated fragment rejects every other external call. The original tree fixtures cover open interactions
-independently. Apply this gate before adding further queries to generated Tx.
+precompile 1. Every other call in generated code is an open one, whose
+failure the source decides about. A source that goes on after status zero is
+still proved, for every answer.
 
 ### Remaining integration work
 
@@ -558,9 +612,9 @@ The gasless model abstracts hashes, precompiles and external replies.
 The EthLib bridge assumes matching inputs and world state. Exact agreement
 requires funding and call depth conditions. Agreement on successful runs
 under arbitrary gas requires failure propagation. The proof covers closed
-STATICCALLs to stateless satellites and precompiles. Open calls still need
-a reply relation covering reentrancy, value transfer and rollback across
-frames. The bridge compares only logs emitted by the current account, so logs
+STATICCALLs to stateless satellites and precompiles. An open call is bound to
+the EthLib run that answered it, reentrancy and rollback included. The bridge
+compares only logs emitted by the current account, so logs
 of a callee at another address do not disturb the relation.
 
 ## Stock DAG entries
