@@ -29,9 +29,15 @@ namespace Own
 @[tx_frame] theorem balance_sstore : (s.sstore k v).store.balance = s.store.balance := rfl
 @[tx_frame] theorem balance_tstore : (s.tstore k v).store.balance = s.store.balance := rfl
 @[tx_frame] theorem balance_emit : (s.emit l).store.balance = s.store.balance := rfl
+
+/-! What an answer leaves is the store that it brought. -/
+@[tx_frame] theorem slot_after {st : Store} {ls : List Log} : (s.afterCall st ls).slot q = st.slot q := rfl
+@[tx_frame] theorem temp_after {st : Store} {ls : List Log} : (s.afterCall st ls).temp q = st.temp q := rfl
+@[tx_frame] theorem logs_after {st : Store} {ls : List Log} : (s.afterCall st ls).logs = s.logs ++ ls := rfl
 end Own
 
-attribute [tx_frame] ite_true ite_false Nat.mod_mod ne_eq not_true_eq_false not_false_eq_true
+attribute [tx_frame] ite_true ite_false Nat.mod_mod Nat.zero_mod List.append_nil ne_eq
+  not_true_eq_false not_false_eq_true
   true_and and_true false_and and_false true_or or_true false_or or_false and_self implies_true forall_const
 attribute [tx_frame_proc] Nat.reduceAdd Nat.reduceSub Nat.reduceMul Nat.reduceDiv Nat.reduceMod Nat.reducePow
   Nat.reduceLog2 Nat.reduceLT Nat.reduceLeDiff Nat.reduceEqDiff reduceIte reduceCtorEq
@@ -53,6 +59,9 @@ attribute [tx_frame] List.mem_cons List.not_mem_nil not_or or_false
 @[tx_frame] theorem word_mod {d : Domain} (a : Word256 d) : a.val % W = a.val := Nat.mod_eq_of_lt a.bound
 @[tx_frame] theorem word_literal {d : Domain} (n : Nat) :
     (no_index (OfNat.ofNat n) : Word256 d).val = OfNat.ofNat n % 2^256 := (rfl)
+-- For literals: slots of fields, and the 1 of a lock.
+@[tx_frame] theorem lt_word {n : Nat} (h : n < 2^256) : n < W := h
+@[tx_frame] theorem one_mod_word : 1 % W = 1 := (rfl)
 @[tx_frame] theorem address_mod (a : Address) : a.val % W = a.val :=
   Nat.mod_eq_of_lt (Nat.lt_trans a.bound (by decide))
 @[tx_frame] theorem sub_mod_word (a b : Nat) : (a % W - b) % W = a % W - b :=
@@ -66,8 +75,12 @@ theorem address_val {n : Nat} (h : n < 2^160) : (Address.ofWord n).val = n := an
   cases a
   simp only [Address.ofWord] at *
   congr
-@[tx_frame] theorem address_sender (cd : TxCall) : (Address.ofWord cd.sender).val = cd.sender :=
-  address_val (sender_lt cd)
+@[tx_frame low] theorem address_word (n : Nat) : (Address.ofWord n).val = n % 2^160 := and_low 160 n
+@[tx_frame] theorem address_low (a : Address) :
+    a.val % 1461501637330902918203684832716283019655932542976 = a.val := Nat.mod_eq_of_lt a.bound
+@[tx_frame] theorem address_cut (n : Nat) : n % 1461501637330902918203684832716283019655932542976 % W =
+    n % 1461501637330902918203684832716283019655932542976 :=
+  Nat.mod_eq_of_lt (Nat.lt_trans (Nat.mod_lt _ (by decide)) (by decide))
 @[tx_frame] theorem sender_mod (cd : TxCall) :
     cd.sender % 1461501637330902918203684832716283019655932542976 = cd.sender := sender_mask cd
 @[tx_frame] theorem field_lt {shift mask w n : Nat} (h : mask < n) : fieldOf shift mask w < n :=

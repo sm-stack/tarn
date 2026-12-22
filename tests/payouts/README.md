@@ -9,9 +9,19 @@
 `Verified.bytecode` says that the runtime does what `dispatch` in
 [Main.lean](formal/Main.lean) does for every answer of every payee and every
 number of turns. A payee may call back in the middle of a batch: the theorem
-allows any change of the storage then. Nothing here takes a lock, so nothing
-is claimed about what `paid` means after such a call. The theorem says nothing
-of gas, so a long batch may run out of it and is then taken back whole.
+allows any change of the storage then. The theorem says nothing of gas, so a
+long batch may run out of it and is then taken back whole.
+
+[Spec.lean](formal/Spec.lean) says what the loops have done when they return:
+
+| Theorem | Claim | Assumed of each answer |
+| --- | --- | --- |
+| `runtime_payAll` | the amounts add up to what is returned, are booked on top of the `n` there, and are logged in order | it does not lower what is booked below `n` |
+| `runtime_makeAll` | `count` children at consecutive salts, and the last of them returned | CREATE2 answers an address with `P` |
+| `runtime_books` | no call of this contract lowers what is booked below `n` | the same as for `payAll` |
+
+Nothing here takes a lock, so a callee may raise `paid` and may log. That the
+chain keeps the assumptions is not proved here, nor is anything said of ether.
 
 A turn leaves a reply in the return buffer that the next turn and the rest do
 not read. [Tx design](../../formal/Tarn/Tx/DESIGN.md#the-return-buffer-where-paths-meet)

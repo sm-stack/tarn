@@ -1,5 +1,5 @@
-# check   the layout lock, the build, the theorems, Negative, and the
-#         runtime in revm.
+# check   the layout lock, the build, the theorems, Spec and Negative, and
+#         the runtime in revm.
 # audit   check, then `tarn audit` of the runtime.
 RUNS ?= 2000
 TARN := ../../target/release/tarn
@@ -7,7 +7,7 @@ TARN := ../../target/release/tarn
 .PHONY: check layout regen audit
 
 check: regen
-	cd formal && lake build +Negative
+	cd formal && lake build +Spec +Negative
 	cd ../.. && cargo test --offline --release -p evmrun --test payouts -- --ignored
 
 layout:

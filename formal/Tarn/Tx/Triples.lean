@@ -1,9 +1,15 @@
-/- `Std.WP` triples for `Tx` actions, so that `vcgen` can walk one. Every rule
-   here is a rule of `Rules` in another form and proves nothing new: `wp` of an
-   action is what `Run.wp` owes whatever follows it. The exceptional
-   postcondition ranges over `Resolved`, so it can speak of a SELFDESTRUCT.
-   Like `Tarn.Spec` this depends on `Classical.choice` through `Std.WP`, and
-   `Rules` does not. -/
+/- `Std.WP` triples for `Tx` actions, so that `vcgen` can walk one. An
+   experiment: no Spec of a project uses it yet. Every rule here is a rule of
+   `Rules` in another form and proves nothing new: `wp` of an action is what
+   `Run.wp` owes whatever follows it.
+
+   A `Triple` is a tool of a proof and never a final claim. It takes the
+   allowed answers from an instance, which its statement does not show. State
+   a claim as `Run.wp allowed ..` and get it from a triple by `runTriple`.
+
+   The exceptional postcondition ranges over `Resolved`, so it can speak of a
+   SELFDESTRUCT. Questions and loops have no triple. Like `Tarn.Spec` this
+   depends on `Classical.choice` through `Std.WP`, and `Rules` does not. -/
 import Tarn.Tx.Rules
 import Std.WP
 
@@ -15,8 +21,9 @@ open Surface Std.WP Lean.Order
 class Answered where
   allowed : Allowed
 
-/-- An end other than a return. -/
-def Resolved.Fails : Resolved → Prop
+/-- An end other than a return of words. A return of raw bytes counts here
+    too, though it commits: an action that goes on cannot end in one. -/
+def Resolved.Unreturned : Resolved → Prop
   | .returns .. => False
   | _ => True
 
@@ -25,7 +32,7 @@ variable {α β : Type} [Answered]
 /-- `Q` is owed by a return of the action and `E` by any other end. -/
 instance tripleTx : WP (Tx α) α (TxCall → Own → Prop) (Resolved → Prop) where
   trans x := ⟨fun Q E cd s => ∀ (k : α → Tx (List Nat)) (post : Resolved → Prop),
-    (∀ r, r.Fails → E r → post r) → (∀ a t, Q a cd t → Run.wp Answered.allowed (k a cd t) post) →
+    (∀ r, r.Unreturned → E r → post r) → (∀ a t, Q a cd t → Run.wp Answered.allowed (k a cd t) post) →
     Run.wp Answered.allowed ((x >>= k) cd s) post⟩
   trans_monotone _ := fun _ _ _ _ he hq cd _ h k post fails goes =>
     h k post (fun r f e => fails r f (he r e)) fun a t q => goes a t (hq a cd t q)
@@ -33,7 +40,7 @@ instance tripleTx : WP (Tx α) α (TxCall → Own → Prop) (Resolved → Prop) 
 variable {Q : α → TxCall → Own → Prop} {E : Resolved → Prop}
 
 private theorem shell {x : Tx α} {P : TxCall → Own → Prop}
-    (h : ∀ cd s (k : α → Tx (List Nat)) post, P cd s → (∀ r, r.Fails → E r → post r) →
+    (h : ∀ cd s (k : α → Tx (List Nat)) post, P cd s → (∀ r, r.Unreturned → E r → post r) →
       (∀ a t, Q a cd t → Run.wp Answered.allowed (k a cd t) post) →
       Run.wp Answered.allowed ((x >>= k) cd s) post) : Triple x P Q E :=
   ⟨fun cd s p k post fails goes => h cd s k post p fails goes⟩

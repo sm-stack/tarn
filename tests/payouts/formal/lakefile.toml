@@ -12,4 +12,4 @@ roots = ["Main", "Statements", "Witness"]
 # Checked by name, and again only when something they import changes.
 [[lean_lib]]
 name = "Checks"
-roots = ["Negative"]
+roots = ["Spec", "Negative"]

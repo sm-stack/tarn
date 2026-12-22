@@ -1,8 +1,10 @@
 /- `Run.wp_forIn` over a loop that calls. Whatever each payee answers, a
    contract that holds its lock while it pays ends with the storage it had,
-   or reverts. Compiling such a loop is checked in tests/payouts. -/
+   or reverts. A loop with a break has an exit predicate of its own.
+   Compiling such loops is checked in tests/payouts. -/
 import Tarn.Tx.Dispatch
 import Tarn.Tx.Inverse
+import Tarn.Tx.Rules
 
 namespace Loops
 open Tarn hiding dispatch
@@ -28,7 +30,7 @@ theorem unchanged (n first each : Nat) (cd : TxCall) (s : Own) (live : cd.static
     (lock : s.temp 0 % W = 1) :
     Run.wp (Locked 0) (payAll n first each cd s) (Leaves (Own.Same s)) := by
   unfold payAll
-  refine Run.wp_forIn (fun _ _ t => Own.Same s t) .refl ?_ fun _ _ h => h
+  refine Run.wp_forIn (fun _ _ => Own.Same s) (fun _ => Own.Same s) .refl ?_ (fun _ _ h => h) fun _ _ h => h
   intro i a t next _ same go _
   have held : t.temp 0 % W = 1 := (same.temp 0 (by decide)).trans lock
   rw [Tx.bind_assoc,Tx.bind_apply]
@@ -38,6 +40,38 @@ theorem unchanged (n first each : Nat) (cd : TxCall) (s : Own) (live : cd.static
   cases x with
   | failed d => exact go _ _ kept
   | ok d st added => exact go _ _ kept
+
+/-- The first slot below `n` that holds something, or `n`. -/
+def search (n : Nat) : Tx (List Nat) := do
+  let mut at_ := n
+  for i in [0:n] do
+    let v ← sload i
+    if v ≠ 0 then
+      at_ := i
+      break
+  return [at_]
+
+/-- A break owes `Q` where it leaves, and not the invariant of the last turn:
+    here the slots from the break on are not known to be empty. -/
+theorem found (n : Nat) (cd : TxCall) (s : Own) (allowed : Allowed) :
+    Run.wp allowed (search n cd s) fun r => ∃ k, r = .returns [k] s ∧
+      (∀ j, j < k → s.slot j % W = 0) ∧ (k < n → s.slot k % W ≠ 0) := by
+  unfold search
+  refine Run.wp_forIn (fun i a t => t = s ∧ a = n ∧ ∀ j, j < i → s.slot j % W = 0)
+    (fun a t => t = s ∧ (∀ j, j < a → s.slot j % W = 0) ∧ (a < n → s.slot a % W ≠ 0))
+    ⟨rfl,rfl,nofun⟩ ?_ ?_ fun a t h => ⟨a,by rw [h.1],h.2⟩
+  · rintro i a t next lt ⟨rfl,rfl,empty⟩ again leave
+    simp only [tx_wp]
+    refine ⟨fun some => leave _ _ ⟨rfl,empty,fun _ => some⟩,fun zero =>
+      again _ _ ⟨rfl,rfl,fun j below => ?_⟩⟩
+    rcases Nat.lt_succ_iff_lt_or_eq.mp below with h | rfl
+    · exact empty j h
+    · exact Decidable.not_not.mp zero
+  · rintro a t ⟨rfl,rfl,empty⟩
+    exact ⟨rfl,empty,fun h => absurd h (Nat.lt_irrefl _)⟩
+
+/-- info: 'Loops.found' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms found
 
 /-- info: 'Tarn.Tx.Run.wp_forIn' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Run.wp_forIn
