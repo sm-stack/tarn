@@ -2,8 +2,9 @@
 //!
 //! The first section is for a person. It lists every definition that the
 //! statement reaches, so that none can hide behind another, and marks those
-//! that no pin covers. The second one decides the exit code: an axiom outside
-//! the allowed set is an error. Neither replays a proof, as `audit` does.
+//! that no pin covers. The second one is judged: an axiom outside the allowed
+//! set is an error. So is an edited pinned module under a compiler claim or
+//! `--strict-axioms`. Neither section replays a proof, as `audit` does.
 use super::*;
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeSet, fmt::Write};
@@ -107,14 +108,31 @@ impl Owner {
     }
 }
 
-fn source_dirs() -> Result<Vec<PathBuf>> {
-    let paths = run_command(Command::new("lake").args(["env", "printenv", "LEAN_SRC_PATH"]))?;
+/// The directories of a search path that exist.
+fn search_path(variable: &str) -> Result<Vec<PathBuf>> {
+    let paths = run_command(Command::new("lake").args(["env", "printenv", variable]))?;
     let mut dirs: Vec<PathBuf> = env::split_paths(String::from_utf8(paths)?.trim())
         .filter_map(|p| p.canonicalize().ok())
         .collect();
     dirs.sort();
     dirs.dedup();
     Ok(dirs)
+}
+
+/// The probe imports `Lean`, and Lake searches packages before the toolchain.
+/// A package with a module of that name could answer in its place.
+fn refuse_shadows(dirs: &[PathBuf], toolchain: &Path) -> Result<()> {
+    for dir in dirs.iter().filter(|d| !d.starts_with(toolchain)) {
+        for root in ["Lean", "Init", "Std"] {
+            for name in [root.to_owned(), format!("{root}.lean"), format!("{root}.olean")] {
+                let path = dir.join(name);
+                if path.exists() {
+                    return Err(format!("{}: reserved root module name {root}, which is the toolchain's", path.display()).into());
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 fn read_lines(path: &Path) -> Result<usize> {
@@ -247,6 +265,16 @@ fn closure(report: &Report, sources: &[Option<Source>], main: Option<&Embedded>)
     out
 }
 
+/// A compiler claim means what the pinned files say. In an edited one its
+/// words may mean something else.
+fn edited(report: &Report, sources: &[Option<Source>], strict: bool) -> Option<String> {
+    let names: Vec<_> = report.modules.iter().zip(sources)
+        .filter(|(_, s)| strict && s.as_ref().is_some_and(|s| s.owner == Owner::Edited))
+        .map(|(m, _)| m.name.as_str())
+        .collect();
+    (!names.is_empty()).then(|| format!("{} is stated over modules that differ from their pins: {}", report.claim.name, names.join(", ")))
+}
+
 /// The section and, if the proof rests on more than is allowed, the error.
 fn axioms(report: &Report, strict: bool) -> (String, Option<String>) {
     let mut out = String::from("axioms (what the proof rests on: every proof under it is entered)\n");
@@ -285,7 +313,10 @@ impl Request {
     /// embedded Main of a stateless project.
     fn run(&self, root: &Path, main: Option<&Embedded>) -> Result<()> {
         let root = root.canonicalize()?;
-        let dirs = source_dirs()?;
+        let dirs = search_path("LEAN_SRC_PATH")?;
+        let toolchain = String::from_utf8(run_command(Command::new("lean").arg("--print-prefix"))?)?;
+        let toolchain = Path::new(toolchain.trim()).canonicalize()?;
+        refuse_shadows(&dirs, &toolchain)?;
         let parts: Vec<&str> = self.name.split('.').collect();
         // The theorem may or may not repeat its module's name.
         let mut claims = vec![];
@@ -305,6 +336,8 @@ impl Request {
         let mut build = vec!["build".to_owned()];
         build.extend(claims.iter().map(|(m, _)| format!("+{m}")));
         run_command(Command::new("lake").args(&build))?;
+        // Object files without a source count too.
+        refuse_shadows(&search_path("LEAN_PATH")?, &toolchain)?;
         let pairs: Vec<_> = claims.iter().map(|(m, n)| format!("(\"{m}\".toName, [\"{n}\".toName, \"{}\".toName])", self.name)).collect();
         write_changed(".lake/Closure.lean", &format!(
             "{}\nrun_cmd liftTermElabM (Closure.run [{}])\n", include_str!("Closure.lean"), pairs.join(", ")))?;
@@ -322,7 +355,8 @@ impl Request {
         let (section, error) = axioms(&report, self.strict);
         print!("{section}");
         println!("  No proof was replayed. `lake env leanchecker --fresh {}` does that.", report.modules[report.claim.module].name);
-        error.map_or(Ok(()), |e| Err(e.into()))
+        let errors: Vec<_> = edited(&report, &sources, self.strict).into_iter().chain(error).collect();
+        if errors.is_empty() { Ok(()) } else { Err(errors.join("\n").into()) }
     }
 
     /// In the directory of a manifest, or in a Lake package without one.

@@ -106,7 +106,15 @@ an object file carries for `#print axioms`. What is not allowed is an error
 and not a warning. The allowed set decides, since Lean 4.36 mints an axiom of
 its own for each `native_decide`. `Classical.choice` is reported either way,
 allowed for a user's claim and refused for one in `Verified` or `Created` or
-under `--strict-axioms`.
+under `--strict-axioms`. Those claims are refused too where the statement
+reaches a pinned module whose file is not the pinned one. For a user's claim
+that is only named in the report.
+
+A package with a module `Lean`, `Init` or `Std` of its own, as source or as an
+object file, is refused before anything of it is loaded: the report is made by
+Lean code that imports the toolchain's. A file that begins with `module` keeps
+the bodies of its definitions and its private lemmas from those who import it.
+The report reads the private part of its object file and enters both.
 
 The command loads modules as data and replays no proof. It cannot tell whether
 an environment was filled past the kernel, which `leanchecker --fresh` does.

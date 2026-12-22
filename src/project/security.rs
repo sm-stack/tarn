@@ -735,6 +735,108 @@ fn claim_axioms_fail_closed() {
     }
 }
 
+/// A Lake package without a manifest, over a copy of one library module.
+fn copied_library() -> tempfile::TempDir {
+    let tmp = tempfile::tempdir().unwrap();
+    let (library, client) = (tmp.path().join("library"), tmp.path().join("client"));
+    fs::create_dir_all(library.join("Tarn")).unwrap();
+    fs::create_dir(&client).unwrap();
+    fs::copy("formal/Tarn/Lang.lean", library.join("Tarn/Lang.lean")).unwrap();
+    fs::write(library.join("lakefile.toml"), "name='tarn'\n[[lean_lib]]\nname='Tarn'\nroots=['Tarn.Lang']\n").unwrap();
+    fs::write(
+        client.join("lakefile.toml"),
+        "name='client'\n[[require]]\nname='tarn'\npath='../library'\n[[lean_lib]]\nname='Spec'\n[[lean_lib]]\nname='Sealed'\n",
+    )
+    .unwrap();
+    for dir in [&library, &client] {
+        fs::copy("formal/lean-toolchain", dir.join("lean-toolchain")).unwrap();
+    }
+    fs::write(
+        client.join("Spec.lean"),
+        "import Tarn.Lang\ntheorem Spec.word : Tarn.W = 2^256 := rfl\ntheorem Spec.Verified.word : Tarn.W = 2^256 := rfl\n",
+    )
+    .unwrap();
+    tmp
+}
+
+#[test]
+fn strict_claims_refuse_an_edited_pin() {
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let tmp = copied_library();
+    let client = tmp.path().join("client");
+    let strict: [&[&str]; 2] = [&["Spec.word", "--strict-axioms"], &["Spec.Verified.word"]];
+    for args in strict {
+        let log = tarn(&client, &[&["inspect", "--claim"], args].concat(), true);
+        assert!(closure_lines(&log, "Tarn.Lang", "pinned") > 0);
+    }
+
+    let lang = tmp.path().join("library/Tarn/Lang.lean");
+    let text = fs::read_to_string(&lang).unwrap();
+    fs::write(lang, format!("{text}\n-- altered\n")).unwrap();
+    for args in strict {
+        let log = tarn(&client, &[&["inspect", "--claim"], args].concat(), false);
+        assert!(closure_lines(&log, "Tarn.Lang", "Tarn, DIFFERS FROM ITS PIN") > 0);
+        assert!(log.contains("is stated over modules that differ from their pins: Tarn.Lang"), "{log}");
+    }
+    // A user's claim is reported and not judged.
+    let log = tarn(&client, &["inspect", "--claim", "Spec.word"], true);
+    assert!(closure_lines(&log, "Tarn.Lang", "Tarn, DIFFERS FROM ITS PIN") > 0);
+}
+
+#[test]
+fn claims_refuse_a_shadow_of_the_toolchain() {
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let tmp = copied_library();
+    let client = tmp.path().join("client");
+    for (file, root) in [
+        ("client/Lean/Elab/Command.lean", "Lean"),
+        ("client/Init.lean", "Init"),
+        ("library/Std/Data.lean", "Std"),
+        // An object file that no source explains.
+        ("client/.lake/build/lib/lean/Lean/Elab/Command.olean", "Lean"),
+    ] {
+        let path = tmp.path().join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, "").unwrap();
+        let log = tarn(&client, &["inspect", "--claim", "Spec.word"], false);
+        assert!(log.contains(&format!("reserved root module name {root}")) && !log.contains("Claim "), "{file}: {log}");
+        fs::remove_file(&path).unwrap();
+        if path.parent().unwrap() != client {
+            fs::remove_dir_all(path.ancestors().find(|p| p.ends_with(root)).unwrap()).unwrap();
+        }
+    }
+    tarn(&client, &["inspect", "--claim", "Spec.word"], true);
+}
+
+/// A file that starts with `module` hides the body of a definition and a
+/// private lemma from those who import it. The report must enter both.
+#[test]
+fn claims_enter_the_private_part_of_a_module() {
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let tmp = copied_library();
+    let client = tmp.path().join("client");
+    fs::write(
+        client.join("Sealed.lean"),
+        concat!("module\n\npublic section\ndef Sealed.anything : Prop := True\n",
+            "def Sealed.Good (_ : Nat) : Prop := Sealed.anything\n",
+            "private theorem Sealed.hidden : 1 = 2 := by ", "sor", "ry\n",
+            "theorem Sealed.good (n : Nat) : Sealed.Good n := trivial\n",
+            "theorem Sealed.bad : 1 = 2 := Sealed.hidden\n"),
+    )
+    .unwrap();
+    fs::write(client.join("Spec.lean"), "import Sealed\ntheorem Spec.good : Sealed.Good 3 := Sealed.good 3\n\
+        theorem Spec.bad : 1 = 2 := Sealed.bad\n").unwrap();
+
+    for claim in ["Sealed.good", "Spec.good"] {
+        let log = tarn(&client, &["inspect", "--claim", claim], true);
+        assert!(unpinned(&log, "Sealed.anything").is_some_and(|l| l.ends_with("via Sealed.Good")), "{log}");
+    }
+    for claim in ["Sealed.bad", "Spec.bad"] {
+        let log = tarn(&client, &["inspect", "--claim", claim], false);
+        assert!(log.contains("REFUSED: a proof is missing"), "{log}");
+    }
+}
+
 #[test]
 fn claims_of_a_stateless_project() {
     let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());

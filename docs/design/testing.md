@@ -140,7 +140,9 @@ The `claim` tests of `src/project/security.rs` build theorems whose
 statements hide a condition in a definition, an instance or a notation, and
 theorems that rest on a missing proof, compiled code or an axiom. The latter
 must fail. They live in a temporary package, and no test names a line count
-of a library file.
+of a library file. Others edit a pinned file of a copied library, put a
+module named `Lean`, `Init` or `Std` or a stray object file into a package,
+and hide a definition and a missing proof in a file that begins with `module`.
 
 Keep CLI coverage for `tarn inspect`, `calldata_file` in tests and
 benchmarks, a returned allocation and a prefix product without explicit
