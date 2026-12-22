@@ -24,6 +24,7 @@ import Test.SwarTest
 import Test.TxTest
 import Test.Tx.Conditions
 import Test.Tx.Loops
+import Test.Tx.Questions
 import Test.Tx.Try
 import Test.TypesTest
 import Test.WordCopyTest

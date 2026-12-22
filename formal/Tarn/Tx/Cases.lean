@@ -2,7 +2,7 @@
    calldata either reverts in the decoder or runs one handler, so a claim
    about the entry follows from one claim for each. Which handler runs is
    not said here (`route_encodeCall` and `route_miss` do). -/
-import Tarn.Tx.External
+import Tarn.Tx.ExternalProof
 import Tarn.Tx.Answers
 import Tarn.Tx.Link
 import Tarn.Tx.Normalize
@@ -106,6 +106,41 @@ theorem unpaid_all {f : Entry} {cd : TxCall} {s : Own} {P : Run → Prop}
   split
   · exact runs
   · exact fails
+
+/-! ### From a call in Solidity's encoding to a postcondition
+
+`model` is what `Verified.bytecode` says of this call, so a runtime with an
+image or immutable words after it fits too. `ok` says that the arguments
+encode, `pay` that the method takes the value. Every answer that `allowed`
+leaves is covered, and nothing is said of the others. -/
+
+/-- The runtime, called with the encoding of `vs`, runs a tree whose every
+    allowed path ends in `post`, if the method with those arguments does. -/
+theorem encodedCall_wp {ms : List Method} {m : Method} {vs : List SolidityABI.AbiValue}
+    {code : List Nat} {allowed : Allowed} {post : Resolved → Prop}
+    (distinct : ABI.Distinct ms) (mem : m ∈ ms) (ok : ABI.Canonical m vs)
+    (cd : TxCall) (pre : Own) (pay : m.payable = true ∨ cd.value = 0)
+    (model : Runs (input m vs cd) pre code (dispatch ms (input m vs cd) pre))
+    (spec : Run.wp allowed (invoked m vs cd (input m vs cd) pre) post) :
+    ∃ r, Runs (input m vs cd) pre code r ∧ Run.wp allowed r post :=
+  ⟨_,runs_encodeCall distinct mem ok cd pre pay model,spec⟩
+
+/-- The same for an entry with a `receive` or a `fallback`. -/
+theorem encodedRoute_wp {ms : List Method} {m : Method} {vs : List SolidityABI.AbiValue}
+    {code : List Nat} {receive : Option Entry} {miss : Entry} {allowed : Allowed}
+    {post : Resolved → Prop}
+    (distinct : ABI.Distinct ms) (mem : m ∈ ms) (ok : ABI.Canonical m vs)
+    (cd : TxCall) (pre : Own) (pay : m.payable = true ∨ cd.value = 0)
+    (model : Runs (input m vs cd) pre code (route ms receive miss (input m vs cd) pre))
+    (spec : Run.wp allowed (invoked m vs cd (input m vs cd) pre) post) :
+    ∃ r, Runs (input m vs cd) pre code r ∧ Run.wp allowed r post :=
+  ⟨_,runs_route distinct mem ok cd pre pay model,spec⟩
+
+/-- What `invoked` runs for a method of `tx_dispatch`: the handler with the
+    arguments decoded. -/
+theorem invoked_method (sel : BitVec 32) (pay : Bool) (ps : List Scalar)
+    (k : ABI.ParamsType (ps.map param) → Entry) (vs : List SolidityABI.AbiValue) (cd : TxCall) :
+    invoked (method sel pay ps k) vs cd = k (ABI.decodeArgs (ps.map param) vs) := rfl
 
 end Tarn.Tx.External
 

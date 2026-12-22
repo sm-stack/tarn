@@ -118,6 +118,12 @@ The reader tests one key for each method, the selector with bit 32 set for
 short calldata, so `fallback` stands once in the code. `encodedCall` holds
 with either part, `route_empty` and `route_miss` say when they run.
 
+`External.encodedCall_wp` and `encodedRoute_wp` in [Cases](Cases.lean) join
+`encodedCall` with a claim about the method: the runtime, called with the
+encoding of the arguments, runs a tree whose every allowed path ends in the
+postcondition. That the arguments encode (`Canonical`), that the selectors
+differ (`Distinct`) and that the method takes the value stay hypotheses.
+
 ## Frozen v2 frame interface
 
 | Type | Fields and meaning |
@@ -380,7 +386,9 @@ it. No other CODECOPY passes in an ordered entry.
 
 The model returns `pure` words for a multiple of 32 bytes and `raw` bytes
 otherwise. `returnedBytes` in [ImageDef](ImageDef.lean) reads both, and `returned_deploy`
-gives the bytes of a `deploy` whatever their number. Arguments past the end
+gives the bytes of a `deploy` whatever their number. `ImageDef` imports
+[WordBounds](../Proof/WordBounds.lean), 64 lines over `Lang` alone, for the bound of
+a word that it reads. That file defines nothing, so it adds nothing to read. Arguments past the end
 of the code read as zeros, where solc reverts.
 
 `tarn build` lays out the prologue for size after the runtime.
