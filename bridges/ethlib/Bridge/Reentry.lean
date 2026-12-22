@@ -162,14 +162,16 @@ def Honours {ι : Type} (J : ι → Own → Prop) (L : List Tarn.Tx.Log → Prop
   q.sharesStorage = true ∨ ∀ i, J i s → ∀ st added, q.brings a = some (st,added) →
     J i (s.afterCall st added) ∧ L added
 
-/-- A message runs `code`, in an environment that the model can state and
-    with the assumptions of `no_oog_forgery_under_arbitrary_gas`. -/
-def Faithful (code : List Nat) (c : Frame) (msg : Msg) : Prop :=
+/-- A message runs `code`, in an environment that the model can state, that
+    the bytecode theorem covers (`fits`) and that has the assumptions of
+    `no_oog_forgery_under_arbitrary_gas`. A contract with immutables reads
+    its own code, and its theorem holds where `codeAt` has that code. -/
+def Faithful (fits : TxCall → Prop) (code : List Nat) (c : Frame) (msg : Msg) : Prop :=
   precompileAddress .fusaka msg = none ∧ code = bytes msg.code ∧ ∀ s, Enters c msg s →
-    ∃ cd : TxCall, Env cd s ∧ ∀ z, RunsFrame s z → Matches cd.chain s z false ∧ Discipline s z
+    ∃ cd : TxCall, Env cd s ∧ fits cd ∧ ∀ z, RunsFrame s z → Matches cd.chain s z false ∧ Discipline s z
 
 variable {ι : Type} {b : Address} {J : ι → Own → Prop} {L : List Tarn.Tx.Log → Prop}
-  {code : List Nat} {entry : TxCall → Own → Run}
+  {code : List Nat} {entry : TxCall → Own → Run} {fits : TxCall → Prop}
 
 private def Held' (b : Address) (J : ι → Own → Prop) (i : ι) (t : TransactionState) : Prop := J i (seen b t)
 private def Adds (b : Address) (L : List Tarn.Tx.Log → Prop) (l : List EthLib.Execution.Blocks.Log) : Prop :=
@@ -258,11 +260,11 @@ private theorem honoured (lasting : Lasting J L) {s : Own} {a f : Frame} {q : Qu
 
 /-- A message to the contract itself, given the messages below it. -/
 private theorem self_fixes (lasting : Lasting J L)
-    (runs : ∀ cd s, Tarn.Tx.Runs cd s code (entry cd s))
+    (runs : ∀ cd s, fits cd → Tarn.Tx.Runs cd s code (entry cd s))
     (obeys : ∀ cd s i, J i s → s.logs = [] →
       (entry cd s).wp (Honours J L) (Leaves fun t => J i t ∧ L t.logs))
     {c child : Frame} {msg : Msg} (run : ChildRun c msg child) (aim : Aimed b c msg)
-    (faithful : Faithful code c msg)
+    (faithful : Faithful fits code c msg)
     (below : ∀ {s c' msg' child'}, Enters c msg s → Sent s c' msg' → ChildRun c' msg' child' →
       (Aimed b c' msg' ∨ msg'.currentTarget ≠ b) → Fixes b (Held' b J) (Adds b L) c' msg' child') :
     Fixes b (Held' b J) (Adds b L) c msg child := by
@@ -278,7 +280,7 @@ private theorem self_fixes (lasting : Lasting J L)
     case inr => exact absurd ordinary bad
     have enters : Enters c msg (start msg p v msg.gas) := .call target ordinary opens
     have loop : RunsFrame (start msg p v msg.gas) child := ⟨msg.gas,Nat.le_refl _,ex⟩
-    obtain ⟨cd,env,rest⟩ := env _ enters
+    obtain ⟨cd,env,fit,rest⟩ := env _ enters
     obtain ⟨matching,guarded⟩ := rest _ loop
     obtain ⟨alive,un⟩ := opens.all.2 spares.1
     have quiet : own msg.currentTarget v = [] := by unfold own; rw [opens.logs]; rfl
@@ -286,7 +288,7 @@ private theorem self_fixes (lasting : Lasting J L)
       rw [← self]; exact World.of_seen (l := []) (by rw [quiet]; rfl)
     have agree := no_oog_forgery_under_arbitrary_gas
       (⟨same,env,world,ex,matching,self ▸ alive⟩ : Execution cd (seen b p) code msg p v msg.gas child false)
-      (runs cd (seen b p)) guarded good
+      (runs cd (seen b p) fit) guarded good
     obtain ⟨x,hx,ended⟩ := agree.wp_along (obeys cd _ i (lasting.rule.same un hi) rfl) (by
       intro a f q ans s reach w answered
       have keep := reach.keeps (b := b)
@@ -304,11 +306,11 @@ private theorem self_fixes (lasting : Lasting J L)
 
 /-- Whoever sends the message, and however deep it calls back, `J` lasts.
     Every message to the contract inside of it runs the proved code. -/
-theorem lasts (lasting : Lasting J L) (runs : ∀ cd s, Tarn.Tx.Runs cd s code (entry cd s))
+theorem lasts (lasting : Lasting J L) (runs : ∀ cd s, fits cd → Tarn.Tx.Runs cd s code (entry cd s))
     (obeys : ∀ cd s i, J i s → s.logs = [] →
       (entry cd s).wp (Honours J L) (Leaves fun t => J i t ∧ L t.logs))
     {c child : Frame} {msg : Msg} (run : ChildRun c msg child)
-    (faithful : ∀ {c' msg'}, Inner c msg c' msg' → Aimed b c' msg' → Faithful code c' msg')
+    (faithful : ∀ {c' msg'}, Inner c msg c' msg' → Aimed b c' msg' → Faithful fits code c' msg')
     (aim : Aimed b c msg ∨ msg.currentTarget ≠ b) (spares : Spares b msg c.state) :
     ∀ i, J i (seen b c.state) → J i (seen b child.state) ∧ (child.error = none →
       ∃ added : List Tarn.Tx.Log, added.map (emitted b) = (own b child.substate).map observed ∧ L added) :=
@@ -354,9 +356,9 @@ private theorem Locks.obeys {lock : Nat} (h : Locks lock entry) (small : lock < 
     or logs in its name: not a call of the contract, and not a call of
     anyone who calls it back, at any depth. -/
 theorem locked_sound {lock : Nat} (small : lock < W)
-    (runs : ∀ cd s, Tarn.Tx.Runs cd s code (entry cd s)) (locks : Locks lock entry)
+    (runs : ∀ cd s, fits cd → Tarn.Tx.Runs cd s code (entry cd s)) (locks : Locks lock entry)
     {c child : Frame} {msg : Msg} (run : ChildRun c msg child)
-    (faithful : ∀ {c' msg'}, Inner c msg c' msg' → Aimed b c' msg' → Faithful code c' msg')
+    (faithful : ∀ {c' msg'}, Inner c msg c' msg' → Aimed b c' msg' → Faithful fits code c' msg')
     (aim : Aimed b c msg ∨ msg.currentTarget ≠ b) (spares : Spares b msg c.state)
     (taken : (seen b c.state).temp lock % W = 1) :
     Unmoved b c.state child.state ∧ (child.error = none → own b child.substate = []) := by
@@ -369,20 +371,21 @@ theorem locked_sound {lock : Nat} (small : lock < W)
 
 /-- The frame of the contract itself, after EthLib set up its message. Its
     messages run the proved code when they come back to it. -/
-structure Outer (code : List Nat) (cd : TxCall) (s : Own) (msg : Msg) (t : TransactionState)
+structure Outer (fits : TxCall → Prop) (code : List Nat) (cd : TxCall) (s : Own) (msg : Msg) (t : TransactionState)
     (u : Substate) (g : Nat) (z : Frame) : Prop extends Execution cd s code msg t u g z false where
   guarded : Discipline (start msg t u g) z
+  covered : fits cd
   faithful : ∀ {c m c' m'}, Sent (start msg t u g) c m → Inner c m c' m' →
-    Aimed msg.currentTarget c' m' → Faithful code c' m'
+    Aimed msg.currentTarget c' m' → Faithful fits code c' m'
 
 private theorem outer_holds (lasting : Lasting J L)
-    (runs : ∀ cd s, Tarn.Tx.Runs cd s code (entry cd s))
+    (runs : ∀ cd s, fits cd → Tarn.Tx.Runs cd s code (entry cd s))
     (obeys : ∀ cd s i, J i s → s.logs = [] →
       (entry cd s).wp (Honours J L) (Leaves fun t => J i t ∧ L t.logs))
     {cd : TxCall} {s : Own} {msg : Msg} {t : TransactionState} {u : Substate} {g : Nat} {z : Frame}
-    (ex : Outer code cd s msg t u g z) (good : z.error = none) {post : Resolved → Prop}
+    (ex : Outer fits code cd s msg t u g z) (good : z.error = none) {post : Resolved → Prop}
     (h : (entry cd s).wp (Honours J L) post) : Holds post z := by
-  refine (no_oog_forgery_under_arbitrary_gas ex.toExecution (runs cd s) ex.guarded good).wp_along h ?_
+  refine (no_oog_forgery_under_arbitrary_gas ex.toExecution (runs cd s ex.covered) ex.guarded good).wp_along h ?_
   intro a f q ans s' reach w answered
   have keep := reach.keeps (b := msg.currentTarget)
   exact honoured lasting (congrArg (·.currentTarget) keep.1) (keep.2 ex.alive) w answered
@@ -392,23 +395,27 @@ private theorem outer_holds (lasting : Lasting J L)
 /-- What a source proves of a call under `Locked` holds of the EthLib frame
     that ran it, whoever it called. No assumption about a callee is left. -/
 theorem locked_run {lock : Nat} (small : lock < W)
-    (runs : ∀ cd s, Tarn.Tx.Runs cd s code (entry cd s)) (locks : Locks lock entry)
+    (runs : ∀ cd s, fits cd → Tarn.Tx.Runs cd s code (entry cd s)) (locks : Locks lock entry)
     {cd : TxCall} {s : Own} {msg : Msg} {t : TransactionState} {u : Substate} {g : Nat} {z : Frame}
-    (ex : Outer code cd s msg t u g z) (good : z.error = none) {post : Resolved → Prop}
+    (ex : Outer fits code cd s msg t u g z) (good : z.error = none) {post : Resolved → Prop}
     (h : (entry cd s).wp (Locked lock) post) : Holds post z :=
   outer_holds (locked_lasting lock) runs (fun cd s i => locks.obeys small cd s i) ex good
     (Run.wp_mono (fun _ _ _ h plain => honours_locked plain h) (fun _ h => h)
       (Run.wp_asks (locks.plain cd s) h))
 
-/-- An invariant of storage: every entry that starts with it has it at each
-    question and where it ends, given that its calls come back with it. -/
-structure Invariant (I : Own → Prop) (entry : TxCall → Own → Run) : Prop where
+/-- An invariant of storage: every call that starts with it and does not fail
+    ends with it, given that its own calls come back with it. -/
+structure Keeps (I : Own → Prop) (entry : TxCall → Own → Run) : Prop where
   same : ∀ {s t}, Own.Same s t → I s → I t
   plain : ∀ cd s, (entry cd s).allAsks fun q _ => q.sharesStorage = false
-  asks : ∀ cd s, I s → (entry cd s).allAsks fun _ s => I s
   ends : ∀ cd s, I s → (entry cd s).wp (Preserves I) (Leaves I)
 
-private theorem invariant_lasting {I : Own → Prop} (h : Invariant I entry) :
+/-- One that also holds wherever the contract asks, so that a callee that
+    comes in then finds it. -/
+structure Invariant (I : Own → Prop) (entry : TxCall → Own → Run) : Prop extends Keeps I entry where
+  asks : ∀ cd s, I s → (entry cd s).allAsks fun _ s => I s
+
+private theorem keeps_lasting {I : Own → Prop} (h : Keeps I entry) :
     Lasting (fun (_ : Unit) => I) (fun _ => True) :=
   ⟨h.same,trivial,fun _ _ => trivial,fun _ _ => trivial⟩
 
@@ -423,13 +430,13 @@ private theorem honours_preserves {I : Own → Prop} {q : Question} {s : Own} {a
     · rename_i st added eq; exact (h () hi st added eq).1
     · exact hi
 
-private theorem Invariant.weaken {I : Own → Prop} (h : Invariant I entry) {cd : TxCall} {s : Own}
+private theorem Keeps.weaken {I : Own → Prop} (h : Keeps I entry) {cd : TxCall} {s : Own}
     {post : Resolved → Prop} (w : (entry cd s).wp (Preserves I) post) :
     (entry cd s).wp (Honours (fun (_ : Unit) => I) (fun _ => True)) post :=
   Run.wp_mono (fun _ _ _ h plain => honours_preserves plain h) (fun _ h => h)
     (Run.wp_asks (h.plain cd s) w)
 
-private theorem Invariant.obeys {I : Own → Prop} (h : Invariant I entry) (cd : TxCall) (s : Own)
+private theorem Keeps.obeys {I : Own → Prop} (h : Keeps I entry) (cd : TxCall) (s : Own)
     (_ : Unit) (hi : I s) (_ : s.logs = []) :
     (entry cd s).wp (Honours (fun (_ : Unit) => I) (fun _ => True)) (Leaves fun t => I t ∧ True) :=
   Run.wp_mono (fun _ _ _ h => h) (fun x hx => by cases x <;> first | exact ⟨hx,trivial⟩ | trivial)
@@ -437,23 +444,30 @@ private theorem Invariant.obeys {I : Own → Prop} (h : Invariant I entry) (cd :
 
 /-- Every message keeps the invariant, whoever sends it and at any depth. A
     message that fails puts back the state it started from. -/
-theorem invariant_sound {I : Own → Prop} (runs : ∀ cd s, Tarn.Tx.Runs cd s code (entry cd s))
-    (inv : Invariant I entry) {c child : Frame} {msg : Msg} (run : ChildRun c msg child)
-    (faithful : ∀ {c' msg'}, Inner c msg c' msg' → Aimed b c' msg' → Faithful code c' msg')
+theorem invariant_sound {I : Own → Prop} (runs : ∀ cd s, fits cd → Tarn.Tx.Runs cd s code (entry cd s))
+    (inv : Keeps I entry) {c child : Frame} {msg : Msg} (run : ChildRun c msg child)
+    (faithful : ∀ {c' msg'}, Inner c msg c' msg' → Aimed b c' msg' → Faithful fits code c' msg')
     (aim : Aimed b c msg ∨ msg.currentTarget ≠ b) (spares : Spares b msg c.state)
     (hi : I (seen b c.state)) : I (seen b child.state) :=
-  (lasts (invariant_lasting inv) runs (fun cd s i => inv.obeys cd s i) run faithful aim spares () hi).1
+  (lasts (keeps_lasting inv) runs (fun cd s i => inv.obeys cd s i) run faithful aim spares () hi).1
+
+/-- The invariant may be assumed of every answer in the contract's own frame. -/
+theorem keeps_run {I : Own → Prop} (runs : ∀ cd s, fits cd → Tarn.Tx.Runs cd s code (entry cd s))
+    (inv : Keeps I entry) {cd : TxCall} {s : Own} {msg : Msg} {t : TransactionState}
+    {u : Substate} {g : Nat} {z : Frame} (ex : Outer fits code cd s msg t u g z) (good : z.error = none)
+    {post : Resolved → Prop} (h : (entry cd s).wp (Preserves I) post) : Holds post z :=
+  outer_holds (keeps_lasting inv) runs (fun cd s i => inv.obeys cd s i) ex good (inv.weaken h)
 
 /-- The invariant also holds in the frame of the contract wherever it asks,
     so a callee that enters the contract finds it. Only a run that commits is
     covered: one that fails may do so between two writes. -/
-theorem invariant_run {I : Own → Prop} (runs : ∀ cd s, Tarn.Tx.Runs cd s code (entry cd s))
+theorem invariant_run {I : Own → Prop} (runs : ∀ cd s, fits cd → Tarn.Tx.Runs cd s code (entry cd s))
     (inv : Invariant I entry) {cd : TxCall} {s : Own} {msg : Msg} {t : TransactionState}
-    {u : Substate} {g : Nat} {z : Frame} (ex : Outer code cd s msg t u g z) (good : z.error = none)
+    {u : Substate} {g : Nat} {z : Frame} (ex : Outer fits code cd s msg t u g z) (good : z.error = none)
     (hi : I s) {post : Resolved → Prop} (h : (entry cd s).wp (Preserves I) post) :
     Holds post z ∧ Cut (fun a => I (seen msg.currentTarget a.state)) (start msg t u g) z :=
-  ⟨outer_holds (invariant_lasting inv) runs (fun cd s i => inv.obeys cd s i) ex good (inv.weaken h),
-    (no_oog_forgery_under_arbitrary_gas ex.toExecution (runs cd s) ex.guarded good).cut inv.same
+  ⟨keeps_run runs inv.toKeeps ex good h,
+    (no_oog_forgery_under_arbitrary_gas ex.toExecution (runs cd s ex.covered) ex.guarded good).cut inv.same
       (inv.asks cd s hi)⟩
 
 /-- In a static frame an open call brings nothing: the account reads the same

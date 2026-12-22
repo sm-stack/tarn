@@ -4,6 +4,7 @@
    a time. The contract is no example of how to use a lock: it ignores the
    status of its call, and a second entry returns instead of reverting. -/
 import Bridge.StoreExample
+import Bridge.Template
 
 namespace Osaka.Tx.LockExample
 open EthLib.Base EthLib.Execution.Evm EthLib.Execution.State Tarn.Tx StoreExample Drive
@@ -25,46 +26,51 @@ def entry (cd : TxCall) (s : Own) : Run :=
       | .failed _ => .pure [] ((taken s).tstore 0 0)
   else .pure [] s
 
+variable {tail : List Nat}
+
 private theorem go {cd : TxCall} {m m' : Tarn.Tx.State} {n : Nat} {b : Boundary}
-    (h : Tarn.Tx.step cd code m = .next m') (rest : segment cd code n m' = some b) :
-    segment cd code (n+1) m = some b := by
+    (h : Tarn.Tx.step cd (code ++ tail) m = .next m') (rest : segment cd (code ++ tail) n m' = some b) :
+    segment cd (code ++ tail) (n+1) m = some b := by
   rw [segment,h]; exact rest
 
 private theorem ends {cd : TxCall} {m : Tarn.Tx.State} {b : Boundary} (n : Nat)
-    (h : Tarn.Tx.step cd code m = .exit b) : segment cd code (n+1) m = some b := by
+    (h : Tarn.Tx.step cd (code ++ tail) m = .exit b) : segment cd (code ++ tail) (n+1) m = some b := by
   rw [segment,h]
 
 private theorem falls {cd : TxCall} {s : Own} {ret : List Nat} (h : s.temp 0 % W = 0) :
-    Tarn.Tx.step cd code ⟨⟨4,[27,s.temp 0 % W],fun _ => 0⟩,s,ret⟩ = .next ⟨⟨5,[],fun _ => 0⟩,s,ret⟩ :=
+    Tarn.Tx.step cd (code ++ tail) ⟨⟨4,[27,s.temp 0 % W],fun _ => 0⟩,s,ret⟩ = .next ⟨⟨5,[],fun _ => 0⟩,s,ret⟩ :=
   congrArg (liftStep s ret) (ite_eq_left (t := Step.next ⟨5,[],fun _ => 0⟩)
-    (e := if isDest code 27 = true then Step.next ⟨27,[],fun _ => 0⟩ else .fail) h)
+    (e := if isDest (code ++ tail) 27 = true then Step.next ⟨27,[],fun _ => 0⟩ else .fail) h)
 private theorem jumps {cd : TxCall} {s : Own} {ret : List Nat} (h : ¬ s.temp 0 % W = 0) :
-    Tarn.Tx.step cd code ⟨⟨4,[27,s.temp 0 % W],fun _ => 0⟩,s,ret⟩ = .next ⟨⟨27,[],fun _ => 0⟩,s,ret⟩ :=
+    Tarn.Tx.step cd (code ++ tail) ⟨⟨4,[27,s.temp 0 % W],fun _ => 0⟩,s,ret⟩ = .next ⟨⟨27,[],fun _ => 0⟩,s,ret⟩ :=
   congrArg (liftStep s ret) ((ite_eq_right (t := Step.next ⟨5,[],fun _ => 0⟩)
-    (e := if isDest code 27 = true then Step.next ⟨27,[],fun _ => 0⟩ else .fail) h).trans
-      (ite_eq_left (by decide)))
+    (e := if isDest (code ++ tail) 27 = true then Step.next ⟨27,[],fun _ => 0⟩ else .fail) h).trans
+      (ite_eq_left rfl))
 
-theorem runs (cd : TxCall) (s : Own) : Runs cd s code (entry cd s) := by
+/-- Bytes behind the code change nothing. They may be immutable words. -/
+theorem runs_tail (tail : List Nat) (cd : TxCall) (s : Own) : Runs cd s (code ++ tail) (entry cd s) := by
   unfold entry
   split
   case isFalse taken =>
     exact ⟨8,go rfl (go rfl (go rfl (go (jumps taken) (go rfl (go rfl (go rfl (ends 0 rfl)))))))⟩
   rename_i free
   have start {n : Nat} {b : Boundary}
-      (rest : segment cd code n ⟨⟨8,[0,1],fun _ => 0⟩,s,[]⟩ = some b) :
-      segment cd code (n+6) ⟨fresh,s,[]⟩ = some b :=
+      (rest : segment cd (code ++ tail) n ⟨⟨8,[0,1],fun _ => 0⟩,s,[]⟩ = some b) :
+      segment cd (code ++ tail) (n+6) ⟨fresh,s,[]⟩ = some b :=
     go rfl (go rfl (go rfl (go (falls free) (go rfl (go rfl rest)))))
   split
   case isTrue static => exact ⟨7,start (ends 0 (ite_eq_left static))⟩
   rename_i dynamic
   have write {m : Tarn.Tx.State} : protect cd m = .next m := ite_eq_right dynamic
   have open_ (m : Tarn.Tx.State) (st : List Nat) (at_ : m.pc = 20) (hs : m.stack = 65535::512::0::0::0::0::0::st) :
-      Tarn.Tx.step cd code m = .exit (.ask (.call 512 0 65535 []) m.own fun r => replied 21 st m.mem 0 0 m.own r) := by
+      Tarn.Tx.step cd (code ++ tail) m = .exit (.ask (.call 512 0 65535 []) m.own fun r => replied 21 st m.mem 0 0 m.own r) := by
     rcases m with ⟨⟨_,_,_⟩,_,_⟩
     cases at_; cases hs
     exact ite_eq_right (c := (cd.static && decide (0 > 0)) = true) (by simp)
   refine ⟨15,_,start (go write (go rfl (go rfl (go rfl (go rfl (go rfl (go rfl (go rfl (ends 0 (open_ _ [] rfl rfl)))))))))),fun a => ?_⟩
   cases a <;> exact ⟨6,go rfl (go rfl (go write (go rfl (go rfl (ends 0 rfl)))))⟩
+
+theorem runs (cd : TxCall) (s : Own) : Runs cd s code (entry cd s) := runs_tail [] cd s
 
 /-- A run that finds the lock taken changes nothing. -/
 theorem locks : Locks 0 entry where
@@ -144,10 +150,11 @@ theorem trace : Trace Known root z :=
 theorem succeeds : z.error = none := by decide +kernel
 
 /-- Every hypothesis about the frame and about the messages below it. -/
-theorem outer : Outer code cd pre msg tx .empty 200000 z where
+theorem outer : Outer (fun _ => True) code cd pre msg tx .empty 200000 z where
   toExecution := trace.execution (by decide +kernel) ⟨fun _ => rfl,fun _ => rfl,rfl,rfl⟩
     (.inl (by decide +kernel)) _
   guarded := trace.discipline
+  covered := trivial
   faithful sent inner aim := trace.faithful sent inner aim
 
 /-- `locked_run` at this frame. The storage where EthLib ends is the one it
@@ -155,7 +162,7 @@ theorem outer : Outer code cd pre msg tx .empty 200000 z where
 theorem unchanged :
     (∀ k : U256, (z.state.getStorage z.message.currentTarget (U256.toBeBytes k)).toNat = 0) ∧
     own z.message.currentTarget z.substate = [] := by
-  obtain ⟨x,hx,ended⟩ := locked_run (by decide) runs locks outer succeeds (kept cd pre)
+  obtain ⟨x,hx,ended⟩ := locked_run (by decide) (fun cd s _ => runs cd s) locks outer succeeds (kept cd pre)
   have done {t : Own} (h : (∀ k, k < W → t.slot k % W = pre.slot k % W) ∧ t.logs = pre.logs)
       (w : World z.message.currentTarget t z.state z.substate) :
       (∀ k : U256, (z.state.getStorage z.message.currentTarget (U256.toBeBytes k)).toNat = 0) ∧
@@ -171,6 +178,22 @@ theorem unchanged :
   | destroys _ t =>
     obtain ⟨_,left,w,_⟩ := ended
     exact done (t := {t with store := {t.store with balance := left}}) hx w
+
+/-- `Template.locked_sound` for the same code with anything behind it: 0xfa,
+    0x3c and JUMPDEST bytes that nothing reaches. The bytecode theorem is
+    used only where `codeAt` has the whole code, as for immutables. -/
+theorem untouched (tail : List Nat) {b : Address} {c child : Frame} {msg : Msg} (run : ChildRun c msg child)
+    (carries : ∀ {c' msg'}, Inner c msg c' msg' → Aimed b c' msg' → Carries (code ++ tail) msg')
+    (aim : Aimed b c msg ∨ msg.currentTarget ≠ b) (spares : Spares b msg c.state)
+    (taken : (c.state.getTransientStorage b (U256.toBeBytes 0)).toNat = 1) (k : Bytes32) :
+    child.state.getStorage b k = c.state.getStorage b k :=
+  (Template.locked_sound (ms := []) (receive := none) (miss := entry) (copies := false)
+    (fits := fun cd => cd.chain.codeAt (cd.self % 2^160) = code ++ tail) (by decide) nofun nofun locks
+    (fun cd s _ => (External.route_miss [] none entry cd (Bool.and_false _) (.inl rfl)).symm ▸ runs_tail tail cd s)
+    (fun _ own => own rfl) (.front (by decide +kernel) tail) run carries aim spares taken).1 k
+
+example : Scanned false (code ++ [0x5b,0xfa,0x3c]) := .front (by decide +kernel) _
+example : plainCode false (code ++ [0x5b,0xfa,0x3c]) = false := by decide +kernel
 
 private theorem on {e f c : Frame} {m : Msg}
     (h : (good e f,EthLib.Execution.Evm.step .fusaka e) = (true,.ok (.next f))) (rest : Sent f c m) :
