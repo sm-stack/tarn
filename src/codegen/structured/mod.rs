@@ -95,6 +95,7 @@ mod stack;
 mod guards;
 mod loops;
 mod branches;
+mod turns;
 mod direct;
 mod exits;
 mod frames;
@@ -868,6 +869,8 @@ struct Emitter<'a> {
     compact: bool,
     ordered: bool,
     direct_returns: bool,
+    /// The heads of ordered loops laid out so far (`turns.rs`).
+    heads: HashMap<usize, turns::Turn>,
     failure: Option<usize>,
     /// Loop-invariant -1 and the single-use calldata loads deferred to entry.
     minus: Option<u32>,
@@ -1252,8 +1255,9 @@ pub fn emit_structured(low: &Lowered, places: &Places, opt: &Options, base: usiz
     };
     if !arrays {
         let mut built = build_one(low, opt).map_err(|e| e.to_string())?;
-        // Only an ordered frame reads its own code without a table.
-        if built.relocs.iter().any(|site| matches!(site.kind, RelocKind::CodeEnd(_))) {
+        // Only an ordered frame reads its own code without a table, or calls
+        // ecrecover.
+        if built.relocs.iter().any(|site| matches!(site.kind, RelocKind::CodeEnd(_) | RelocKind::Recover)) {
             link_rom(&mut built, Vec::new(), base, false)?;
         }
         return Ok(built);

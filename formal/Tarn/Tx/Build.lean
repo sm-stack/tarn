@@ -1,6 +1,6 @@
 /- Internal graph builder for synthetic checker fixtures. Word references survive every effect.
    Use the same graph printer as the imperative reader. -/
-import Tarn.Tx.Loop
+import Tarn.Tx.Countdown
 import Tarn.Tx.Generate
 import Tarn.Surface.Export
 

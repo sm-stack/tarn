@@ -1,0 +1,15 @@
+name = "erc721"
+defaultTargets = ["Statements"]
+
+[[require]]
+name = "tarn"
+path = "../../../formal"
+
+[[lean_lib]]
+name = "Statements"
+roots = ["Main", "Statements", "Witness", "Creation", "Spec"]
+
+# Checked by name, and again only when something they import changes.
+[[lean_lib]]
+name = "Checks"
+roots = ["Negative"]

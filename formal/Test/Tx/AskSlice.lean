@@ -35,7 +35,7 @@ theorem bounded {e j a} (he : Bounded e) (ha : a < W) : Bounded (bindWord e j a)
   split <;> first | exact ha | exact he k
 
 theorem gas_ok {z g w code cd} {ex : Extra} {s j t k} (v : Valid g w)
-    (h : gas w code s j = some t) (next : Resume w.low code cd ex t z k) :
+    (h : gas w code s j = some t) (next : Resume w.low code cd ex t (Reach [j] z) k) :
     Resume w.low code cd ex s z fun e own =>
       .ask .gas own fun a => k (bindWord e j (a % W)) own := by
   intro e own m hz he hm
@@ -49,7 +49,7 @@ theorem gas_ok {z g w code cd} {ex : Extra} {s j t k} (v : Valid g w)
   refine ⟨1,fun a => ⟨⟨s.pc+1,a % W :: m.stack,m.mem⟩,own,ex.ret⟩,?_,fun a => ?_⟩
   · simp only [segment,step,hm.1,dec,execute]
   · have lt : a % W < W := Nat.mod_lt _ (by decide)
-    exact next _ _ _ hz (bounded he lt) ⟨rfl,bound v lt node fr hm.2.1,memOk_nil' _⟩
+    exact next _ _ _ (reach_bind hz j _) (bounded he lt) ⟨rfl,bound v lt node fr hm.2.1,memOk_nil' _⟩
 
 /-- CALL with operands gas, address and value from the graph, input words
     `data` from memory and an empty return window. The success bit becomes
@@ -81,7 +81,7 @@ def asks (v : Kernel.Env → Nat → Nat) (cd : TxCall) (gas addr value : Nat) (
 
 theorem call_ok {z g w code cd} {ex : Extra} {s gas addr value data j t k} (v : Valid g w)
     (h : call g w code s gas addr value data j = some t)
-    (next : ∀ d, Resume w.low code cd {ex with ret := d} t z (k d)) :
+    (next : ∀ d, Resume w.low code cd {ex with ret := d} t (Reach [j] z) (k d)) :
     Resume w.low code cd ex s z
       (asks (DAG.value g cd) cd gas addr value data j k) := by
   intro e own m hz he hm
@@ -135,10 +135,10 @@ theorem call_ok {z g w code cd} {ex : Extra} {s gas addr value data j t k} (v : 
     · intro a
       cases a with
       | failed d =>
-        exact next d _ _ _ hz (bounded he (by decide))
+        exact next d _ _ _ (reach_bind hz j _) (bounded he (by decide))
           ⟨rfl,bound v (by decide) node fr h4,memOk_nil' _⟩
       | ok d store added =>
-        exact next d _ _ _ hz (bounded he (by decide))
+        exact next d _ _ _ (reach_bind hz j _) (bounded he (by decide))
           ⟨rfl,bound v (by decide) node fr h4,memOk_nil' _⟩
 
 /-- RETURNDATACOPY of one word. The word becomes word `j` and is all that
@@ -160,7 +160,7 @@ def copies (ret : List Nat) (off j : Nat) (k : Tail) : Tail := fun e own =>
   else .halts
 
 theorem copy_ok {z g w code cd} {ex : Extra} {s off j t k} (v : Valid g w)
-    (h : copy w code s off j = some t) (next : Resume w.low code cd ex t z k) :
+    (h : copy w code s off j = some t) (next : Resume w.low code cd ex t (Reach [j] z) k) :
     Resume w.low code cd ex s z (copies ex.ret off j k) := by
   intro e own m hz he hm
   simp only [copy,opcode_eq] at h
@@ -184,7 +184,7 @@ theorem copy_ok {z g w code cd} {ex : Extra} {s off j t k} (v : Valid g w)
     have top := bound v lt node fr h3
     refine onward (m' := ⟨⟨s.pc+1,r,copyBytes (ex.ret.drop o) dst 32 m.mem⟩,own,ex.ret⟩)
       (by simp only [step,hm.1,dec,execute,eq,enough,ite_true])
-      (next _ _ _ hz (bounded he lt) ⟨rfl,top.2,fun asm _ => ?_⟩)
+      (next _ _ _ (reach_bind hz j _) (bounded he lt) ⟨rfl,top.2,fun asm _ => ?_⟩)
     have len : min 32 (ex.ret.drop o).length = 32 := by
       rw [List.length_drop]; exact Nat.min_eq_left (by omega)
     refine holds_here (w := Seg.word dst _) (a := dst) rfl top.1 (fun k h1 h2 => ?_)
@@ -225,26 +225,26 @@ def Slice.check (g : Nodes) (w : Witness) (l : Layout) (code : List Nat) :
   | .seq p t q,s => DAG.check g w l code p s (some t) && check g w l code q t
   | .flow p,s => DAG.check g w l code p s none
 
-theorem Slice.check_ok {g w l code} (v : Valid g w) (size : l.image = 0) (cd z) :
-    ∀ (p : Slice) s (ex : Extra), ex.image = [] → check g w l code p s = true →
+theorem Slice.check_ok {g w l code} (v : Valid g w) (size : l.image = 0) (cd) :
+    ∀ (p : Slice) s (ex : Extra) z, ex.image = [] → check g w l code p s = true →
       Resume w.low code cd ex s z (p.eval (DAG.value g cd) cd ex)
-  | .gas j p,s,ex,no,h => by
+  | .gas j p,s,ex,z,no,h => by
     simp only [check,Option.any_eq_true,Option.bind_eq_some_iff] at h
     obtain ⟨u,⟨t,hs,ht⟩,hp⟩ := h
-    exact next_ok v hs (gas_ok v ht (check_ok v size cd z p u ex no hp))
-  | .call a b c d j p,s,ex,no,h => by
+    exact next_ok v hs (gas_ok v ht (check_ok v size cd p u ex _ no hp))
+  | .call a b c d j p,s,ex,z,no,h => by
     simp only [check,Option.any_eq_true,Option.bind_eq_some_iff] at h
     obtain ⟨u,⟨t,hs,ht⟩,hp⟩ := h
-    exact next_ok v hs (call_ok v ht fun d => check_ok v size cd z p u {ex with ret := d} no hp)
-  | .copy off j p,s,ex,no,h => by
+    exact next_ok v hs (call_ok v ht fun d => check_ok v size cd p u {ex with ret := d} _ no hp)
+  | .copy off j p,s,ex,z,no,h => by
     simp only [check,Option.any_eq_true,Option.bind_eq_some_iff] at h
     obtain ⟨u,⟨t,hs,ht⟩,hp⟩ := h
-    exact next_ok v hs (copy_ok v ht (check_ok v size cd z p u ex no hp))
-  | .seq p t q,s,ex,no,h => by
+    exact next_ok v hs (copy_ok v ht (check_ok v size cd p u ex _ no hp))
+  | .seq p t q,s,ex,z,no,h => by
     simp only [check,Bool.and_eq_true] at h
     exact DAG.check_ok v cd ex (by rw [no,size]; rfl) p s (some t) z _ h.1
-      (by rintro _ ⟨⟩; exact check_ok v size cd z q t ex no h.2)
-  | .flow p,s,ex,no,h => DAG.check_ok v cd ex (by rw [no,size]; rfl) p s none z _ h (by simp)
+      (by rintro _ ⟨⟩; exact check_ok v size cd q t ex _ no h.2)
+  | .flow p,s,ex,z,no,h => DAG.check_ok v cd ex (by rw [no,size]; rfl) p s none z _ h (by simp)
 
 def accepts (g : Nodes) (p : Slice) (w : Witness) (l : Layout) (code : List Nat) :=
   upper g w && decide (l.image = 0) && p.check g w l code ⟨0,[],[]⟩
@@ -253,8 +253,8 @@ theorem verified {g p w l code} (h : accepts g p w l code = true) (cd pre) :
     Runs cd pre code (p.eval (DAG.value g cd) cd {} Kernel.noEnv pre) := by
   simp only [accepts,Bool.and_eq_true,decide_eq_true_eq] at h
   obtain ⟨⟨u,size⟩,c⟩ := h
-  have run := p.check_ok (upper_ok u) size cd 0 _ {} rfl c Kernel.noEnv pre
-    ⟨0,[],fun _ => 0⟩ rfl (fun _ => Nat.zero_lt_succ _) ⟨rfl,trivial,memOk_nil' _⟩
+  have run := p.check_ok (upper_ok u) size cd _ {} (fun _ => True) rfl c Kernel.noEnv pre
+    ⟨0,[],fun _ => 0⟩ trivial (fun _ => Nat.zero_lt_succ _) ⟨rfl,trivial,memOk_nil' _⟩
   rwa [Extra.full_ret] at run
 
 /-! GAS, then a Flow that returns the answer. -/

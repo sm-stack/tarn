@@ -338,6 +338,7 @@ fn emit_unit_as(low: &Lowered, places: &Places, opt: &Options, base: usize, func
         // original effect nodes in both graphs and in the fact certificates.
         if low.ops.iter().any(|op| matches!(op, LOp::Effect(crate::graph::Effect::Select, ..))) {
             let mut tree = low.clone();
+            super::turns::plan(&mut tree);
             for op in &mut tree.ops {
                 if let LOp::Effect(crate::graph::Effect::Select, args, _) = *op {
                     let [c, y, n] = args.words()[..] else { return Err("invalid selector".into()) };

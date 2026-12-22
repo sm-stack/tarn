@@ -30,7 +30,7 @@ pub use structured::{emit_structured, link, try_link, Structured};
 use beam::{run_with, Chunk, State};
 use builder::Builder;
 use ops::{
-    memory_gas, push2, push_bytes, push_const, rom_width, Op, RelocKind, TailSite, ARRAY_SELECT,
+    memory_gas, push2, push_bytes, push_const, rom_width, Op, RelocKind, TailSite, ARRAY_SELECT, RECOVER,
     CALL_COPY, CLAMP_BYTES, COPY_WORDS, IMM,
 };
 #[cfg(test)]

@@ -416,6 +416,63 @@ fn a_constructor_reads_its_arguments_and_returns_the_image() {
 }
 
 #[test]
+fn a_turn_carries_its_words_and_keeps_what_was_there() {
+    // Arrange: sum i * x * x for i < n, with every sum stored at slot i.
+    // The square comes before the loop and every turn reads it.
+    let (_, _, built) = laid("W 0\nW 32\nwmul 1 1\nU 0\neffect Carry - 3\neffect Carry 4 3\neffect Head 5 4 5\n\
+        S 4 0\nwmul 4 2\nwadd 5 8\neffect SStore 6 4 9\nU 1\nwadd 4 11\neffect Carry 10 12\neffect Carry 13 9\n\
+        effect Next 14 13 14\nU ff\neffect SStore 6 16 5\neffect Return 17 5\neffect Select 6 7 15 18\nO 19\n");
+    let code = built.linked();
+
+    for n in [0u64, 1, 2, 7] {
+        // Act
+        let mut world = evmrun::World::new(&code);
+        let input = [U256::from(n), U256::from(5)].map(|w| w.to_be_bytes::<32>()).concat();
+        let (out, trace) = world.transact(Default::default(), U256::ZERO, &input);
+
+        // Assert
+        let sums: Vec<u64> = (0..n).map(|i| (0..=i).map(|k| 25 * k).sum()).collect();
+        let total = sums.last().copied().unwrap_or(0);
+        assert_eq!(out.output().unwrap().as_ref(), U256::from(total).to_be_bytes::<32>());
+        let mut slots: std::collections::BTreeMap<_, _> = sums.iter().enumerate()
+            .map(|(i, &s)| (U256::from(i), U256::from(s))).collect();
+        slots.insert(U256::from(0xff), U256::from(total));
+        slots.retain(|_, v| !v.is_zero());
+        assert_eq!(world.storage(evmrun::TARGET), slots);
+        // The square is computed once.
+        assert_eq!(trace.ops["MUL"].1, n + 1);
+    }
+}
+
+#[test]
+fn ecrecover_answers_with_a_word_and_a_failed_call_reverts() {
+    // Arrange: a signature known to be of the key at `signer`.
+    let (_, _, built) = laid("W 0\nW 32\nW 64\nW 96\neffect Caller -\neffect Recover 4 0 1 2 3\neffect Return 5 5\nO 6\n");
+    let code = built.linked();
+    let words = |v: u8| [
+        evmrun::from_hex("456e9aea5e197a1f1af7a3e85a3212fa4049a3ba34c2289b4c860fc0b0c64ef3"),
+        U256::from(v).to_be_bytes::<32>().to_vec(),
+        evmrun::from_hex("9242685bf161793cc25603c231bc2f568eb630ea16aa137d2664ac8038825608"),
+        evmrun::from_hex("4f8ae3bd7535248d0bd448298cc2e2071e56992d0774dc340c368ae950852ada"),
+    ].concat();
+    let signer = evmrun::from_hex("0000000000000000000000007156526fbd7a3c72969b54f64e42c10fbb768c8a");
+    let world = evmrun::World::new(&code);
+
+    // Act
+    let (good, trace) = world.profile(&words(28));
+    let bad = world.call(&words(29));
+
+    // Assert: the status is tested right after the call, and the side of
+    // status zero is REVERT with nothing.
+    assert_eq!((good.output, good.error), (signer, None));
+    assert_eq!((bad.output, bad.error), (vec![0; 32], None));
+    let call = trace.steps.iter().position(|s| s.1 == 0xfa).unwrap();
+    assert_eq!((trace.steps[call + 1].1, trace.steps[call + 2].1), (0x61, 0x57));
+    let branch = trace.steps[call + 2].0;
+    assert_eq!(code[branch + 1..branch + 5], [0x5f, 0x5f, 0xfd, 0x5b]);
+}
+
+#[test]
 fn effect_dependencies_survive_dead_results_and_repeated_operands() {
     let (_, _, built) = laid("effect Caller -\neffect Address 0\neffect SLoad 1 0\n\
         effect SLoad 2 0\neffect SStore 3 1 3\neffect SStore 4 1 3\n\
@@ -913,6 +970,7 @@ fn leaving_preserves_both_spill_maps_for_the_continuing_arm() {
     low.ops = vec![LOp::Var(0), LOp::Var(1), LOp::Var(2), LOp::Ite(0, 1, 2)];
     let opt = Options { keep_spills: true, kept_from: 96, places: 15, ..Options::default() };
     let mut e = Emitter {
+        heads: Default::default(),
         low: &low, opt: &opt, body_opt: opt, functions: &BTreeMap::new(), inner: &[], numbers: &[],
         memory: 0, nested: vec![], keeps_p: false, sites: vec![], rets: vec![], calls: vec![],
         orient_turns: false, in_body: false, turn: true, focused: false, arrays: false, compact: false, ordered: false, direct_returns: false,

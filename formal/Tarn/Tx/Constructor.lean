@@ -72,8 +72,8 @@ theorem deploys {a : DAG.Entry} {src : List Nat → List Nat → Entry} {w l cod
     Runs cd pre (code ++ (image ++ args)) (src image args cd pre) := by
   rw [eq]
   exact DAG.check_ok (DAG.upper_ok u) cd ⟨[],image,args⟩ size
-    _ _ none 0 (fun _ _ => .halts) h (by simp) Tarn.Kernel.noEnv pre
-    ⟨0,[],fun _ => 0⟩ rfl (fun _ => Nat.zero_lt_succ _) ⟨rfl,trivial,Tarn.Kernel.memOk_nil' _⟩
+    _ _ none (fun _ => True) (fun _ _ => .halts) h (by simp) Tarn.Kernel.noEnv pre
+    ⟨0,[],fun _ => 0⟩ trivial (fun _ => Nat.zero_lt_succ _) ⟨rfl,trivial,Tarn.Kernel.memOk_nil' _⟩
 
 /-- `tx_deploys create runtime code witness cuts` states the theorem for one
     runtime: whatever ABI words follow it. -/

@@ -20,9 +20,15 @@ pub enum CallInput {
 /// Select connects a predicate to two terminal control edges. Return
 /// consumes every word in one arm. Neither produces a value.
 /// Finish anchors an arm's last effect to its returned word.
+/// Carry renames a word a loop starts from or a turn ends with. Head reads
+/// the index and the carried words where a turn starts, and Next, the end
+/// of a turn's arm, the words that take their places. The number of the
+/// head in Next is the layout's (`structured/turns.rs`).
+/// Recover calls ecrecover and reverts where the call fails.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Effect {
     Caller, Address, SLoad, SStore, TLoad, TStore, Log, LogWords(u8), Check, Panic, Finish, Select, Return,
+    Carry, Head, Next(u32), Recover,
     /// Word `i` of what follows the code and its image, and a return of
     /// the image with every operand after it. `Options::image` is its size.
     CodeArg(u16), Deploy,
@@ -62,6 +68,8 @@ impl Effect {
             ("Log", 1..=5) => Log, ("Check", 1) => Check,
             ("Select", 3) => Select, ("Return", _) => Return, ("Deploy", _) => Deploy,
             ("Panic", 1) => Panic, ("Finish", 1) => Finish,
+            ("Carry", 1) => Carry, ("Head", 1..) => Head, ("Next", 1..) => Next(0),
+            ("Recover", 4) => Recover,
             _ => panic!("invalid effect {s} with {arity} operands"),
         }
     }

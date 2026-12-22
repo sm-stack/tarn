@@ -25,6 +25,15 @@ private theorem scalar_eq (o : Tarn.Op) (xs : List Nat) : scalar o xs = o.eval x
   · rfl
   · rfl
 
+-- The parts of a hash when all of them are of words.
+private def cutsOf : List Part → Option (List Nat × List (Nat × Nat))
+  | [] => some ([],[])
+  | .word x start len :: ps =>
+    match cutsOf ps with
+    | some (xs,cuts) => some (x::xs,(start,len)::cuts)
+    | none => none
+  | _ => none
+
 -- For the reader equation reduce just the referenced nodes. Reducing
 -- evalFrom at each bind would materialize every unrelated method too.
 -- The kernel unfolds a taller word operation before it decides an `if`,
@@ -36,6 +45,17 @@ private def lookup (g : Nodes) (cd : TxCall) (hash : List Nat → Nat) (e : Kern
     | some (.num x) => x
     | some (.word x) => cd.toCall x
     | some .size => cd.size % W
+    | some (.read x) =>
+      match Nat.blt x i with
+      | true => cd.toCall (lookup g cd hash e n x)
+      | false => value g cd e i
+    | some (.hashOf ps) =>
+      match cutsOf ps with
+      | some (xs,cuts) =>
+        match allBelowB i xs with
+        | true => cd.toCall.hashParts (xs.map (lookup g cd hash e n)) cuts
+        | false => value g cd e i
+      | none => value g cd e i
     | some .value => cd.value % W
     | some (.wvar j) => e.word j
     | some (.keccak xs) =>
@@ -47,6 +67,36 @@ private def lookup (g : Nodes) (cd : TxCall) (hash : List Nat → Nat) (e : Kern
       | true => scalar op (xs.map (lookup g cd hash e n))
       | false => value g cd e i
     | _ => value g cd e i
+
+private theorem den_read {g : Nodes} {cd : TxCall} {e i x} (h : Kernel.nodeAt g i = some (.read x)) (lt : x < i) :
+    value g cd e i = cd.toCall (value g cd e x) := by
+  show Kernel.den _ _ _ _ _ _ = _
+  rw [Kernel.den_eq _ _ _ _ _ _ _ h lt]; rfl
+
+private theorem den_parts {g : Nodes} {cd : TxCall} {e i ps xs cuts} (h : Kernel.nodeAt g i = some (.hashOf ps))
+    (cut : cutsOf ps = some (xs,cuts)) (lt : allBelow i xs) :
+    value g cd e i = cd.toCall.hashParts (xs.map (value g cd e)) cuts := by
+  have both : ∀ {ps xs cuts}, cutsOf ps = some (xs,cuts) → allBelow i xs → partsBelow i ps ∧
+      ∀ vals avals, ps.flatMap (partBytes cd.toCall vals avals) = cutBytes (xs.map (nth vals)) cuts := by
+    intro ps
+    induction ps with
+    | nil => intro xs cuts cut _; cases cut; exact ⟨trivial,fun _ _ => rfl⟩
+    | cons p ps ih =>
+      intro xs cuts cut lt
+      cases p <;> simp only [cutsOf] at cut <;> try contradiction
+      split at cut <;> try contradiction
+      rename_i eq
+      cases cut
+      obtain ⟨a,b⟩ := ih eq lt.2
+      refine ⟨⟨lt.1,a⟩,fun vals avals => ?_⟩
+      rw [List.flatMap_cons,b]
+      rfl
+  obtain ⟨below,bytes⟩ := both cut lt
+  show Kernel.den _ _ _ _ _ _ = _
+  rw [Kernel.den_eq _ _ _ _ _ _ _ h below]
+  show cd.toCall.chain.hash _ % W = _
+  rw [bytes]
+  rfl
 
 private theorem lookup_eq (g : Nodes) (cd : TxCall) (e : Kernel.Env) (n : Nat) :
     lookup g cd cd.toCall.hashWords e n = value g cd e := by
@@ -60,6 +110,19 @@ private theorem lookup_eq (g : Nodes) (cd : TxCall) (e : Kernel.Env) (n : Nat) :
     · exact (Kernel.den_num _ _ _ _ _ hn).symm
     · exact (Kernel.den_word _ _ _ _ _ hn).symm
     · exact (Kernel.den_size _ _ _ _ _ hn).symm
+    · split
+      · rename_i lt
+        rw [ih]
+        exact (den_read hn (Nat.blt_eq.mp lt)).symm
+      · rfl
+    · split
+      · rename_i cut
+        split
+        · rename_i below
+          rw [ih]
+          exact (den_parts hn cut (allBelowB_sound _ below)).symm
+        · rfl
+      · rfl
     · exact (Kernel.den_value _ _ _ _ _ hn).symm
     · exact (Kernel.den_wvar _ _ _ _ _ hn).symm
     · rw [ih]; split
@@ -199,6 +262,15 @@ theorem le (cd : TxCall) (s : Own) (x y : Nat) (k : Unit → Entry) {r : Run}
   by_cases ok : x ≤ y
   · simpa [ok, invert, test, Nat.not_lt.mpr ok, Tx.pure_bind] using h
   · simp [ok, invert, test, Nat.lt_of_not_ge ok]; rfl
+
+theorem lt (cd : TxCall) (s : Own) (x y : Nat) (k : Unit → Entry) {r : Run}
+    (h : k () cd s = r) :
+    (Core.req (decide (x < y)) [] >>= k) cd s =
+      if test (x < y) = 0 then .reverts [] else r := by
+  unfold Core.req
+  by_cases ok : x < y
+  · simpa [ok, test, Tx.pure_bind] using h
+  · simp [ok, test]; rfl
 
 theorem zero (cd : TxCall) (s : Own) (x : Nat) (k : Unit → Entry) {r : Run}
     (h : k () cd s = r) :

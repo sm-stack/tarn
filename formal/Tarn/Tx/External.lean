@@ -26,14 +26,26 @@ def input (m : Method) (vs : List SolidityABI.AbiValue) (cd : TxCall) : TxCall :
 def invoked (m : Method) (vs : List SolidityABI.AbiValue) (cd : TxCall) : Entry :=
   run (m.handler (input m vs cd).toCall (ABI.decodeArgs m.params vs))
 
--- Static scalar heads accepted by the ordered reader.
+-- What the ordered reader accepts: static scalar heads, and arrays of
+-- words or addresses as views of the calldata. The decoder checks where an
+-- array lies and its length. `CallArray.item` checks its elements.
 inductive Scalar where
-  | word | addr | flag
+  | word | addr | flag | digest | byte | words | addrs
 
 def param : Scalar → ABI.AbiParam
   | .word => .uint256
   | .addr => .address
   | .flag => .bool
+  | .digest => .bytes32
+  -- A uint8 is a word below 2^8. The table's selector names the type.
+  | .byte => .field 256
+  | .words => .tail (some .uint256) false
+  | .addrs => .tail (some .address) false
+
+def small (x : Fp 256) : U256 := ⟨x.val,Nat.lt_trans x.bound (by decide)⟩
+
+/-- The decoded view of an array. -/
+def list {α : Type} (x : Nat × Nat) : CallArray α := ⟨x.1,x.2⟩
 
 abbrev method (sel : BitVec 32) (pay : Bool) (ps : List Scalar)
     (k : ABI.ParamsType (ps.map param) → Entry) : Method :=

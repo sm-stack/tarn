@@ -148,6 +148,8 @@ pub struct World {
     db: CacheDB<EmptyDB>,
     /// What every call sends: nothing, unless `sending` said otherwise.
     value: U256,
+    /// The gas limit of every transaction.
+    limit: u64,
 }
 
 /// What every transaction pays before its first opcode.
@@ -168,7 +170,7 @@ fn outcome(result: ExecutionResult, calldata: &[u8]) -> Outcome {
 
 impl World {
     pub fn new(code: &[u8]) -> Self {
-        let mut world = World { db: CacheDB::new(EmptyDB::new()), value: U256::ZERO };
+        let mut world = World { db: CacheDB::new(EmptyDB::new()), value: U256::ZERO, limit: GAS_LIMIT };
         world.deploy(TARGET, code);
         world
     }
@@ -205,6 +207,12 @@ impl World {
     /// Native balance after the last committed transaction.
     pub fn balance(&mut self, at: Address) -> U256 {
         self.db.load_account(at).expect("empty backing database").info.balance
+    }
+
+    /// Give every later transaction this gas limit.
+    pub fn limiting(mut self, gas: u64) -> Self {
+        self.limit = gas;
+        self
     }
 
     /// Profile a full transaction and commit its journal, including sender nonce.
@@ -265,7 +273,7 @@ impl World {
             .value(self.value)
             .kind(TxKind::Call(to))
             .data(Bytes::copy_from_slice(calldata))
-            .gas_limit(GAS_LIMIT)
+            .gas_limit(self.limit)
             .build()
             .expect("transaction")
     }

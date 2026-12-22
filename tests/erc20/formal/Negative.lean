@@ -11,7 +11,7 @@ storage! TooWide { field : U264 }
 storage! Packed { x : Bool, y : U8 }
 example : Packed.x = 0 ∧ Packed.y = 0 ∧ Packed.y.of 0x0703 = 7 := by decide +kernel
 
-/-- error: expected Mapping Address value -/
+/-- error: expected Mapping Address value or Mapping U256 value -/
 #guard_msgs in
 storage! WrongKey { bad : Mapping Bool U256 }
 

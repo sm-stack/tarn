@@ -197,7 +197,9 @@ and `tarn audit [runtime]`. The default runtime is `out/Witness.hex`.
    shared definitions in `Lang.lean`, `Plain.lean`, `Core.lean`, `Evm.lean`,
    `Surface/Types.lean`, `Surface/Checked.lean`, the ABI definitions and
    `Tarn.Tx` modules `Run`, `Machine`, `Actions` (including `boolWord`, and
-   `fieldOf` and `withField` for fields that share a slot) and `External`. With
+   `fieldOf` and `withField` for fields that share a slot, and `Element` and
+   `CallArray.item` for arrays) and `External`. For ecrecover also read
+   `Tx.recover` in `Recover`: its answer is a parameter of the model. With
    immutables also read `ownData` and `View.immutable` in `Immutable`: the
    theorem assumes that the account's code is the runtime and then the words. For a constructor also read `Constructor` and, in `Image`,
    `codeArg`, `deploy`, `output`, `wordAt` and `returnedBytes`. The gasless model begins after message setup. There is
@@ -211,13 +213,15 @@ and `tarn audit [runtime]`. The default runtime is `out/Witness.hex`.
    the shared frontend. Action types register through `Surface/Helpers`.
    Rust recomputes selectors and event topic0 from the elaborated signatures.
 3. **Proof production.** `Link`, `ExternalProof`, `Lift`, `Graph`, `Piece`,
-   `Boundary`, `Copy`, `Control`, `Counted`, `Loop`, `Flow`, `Export`, `Generate`,
-   normalization and the Rust optimizer produce or check witnesses. The
+   `Boundary`, `Copy`, `Control`, `Counted`, `Loop`, `Turns`, `Countdown`, `Recover`, `Flow`,
+   `Export`, `Generate`,
+   normalization and the Rust optimizer produce or check witnesses. `Inverse`
+   and `Patch` serve the Spec and Negative files of projects. The
    public claim names the source directly. `Bridge.Token` is a separate
    Osaka refinement. Matching, Separation and Enabled remain hypotheses,
    along with funding for the exact execution result.
 
-Tx audit checks **67 pins** (27 stateless plus 40 additional). The
+Tx audit checks **70 pins** (27 stateless plus 43 additional). The
 additional pins include shared proof modules that introduce syntax or
 instances. The transitive `Tarn.Tx.Dispatch` guard has no proof-directory
 exception. Audit scans all project Lean sources under `formal/` outside

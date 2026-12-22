@@ -20,6 +20,55 @@ private def parse (src : Nodes) (ir : String) : Except String Nodes := do
       low := low.push n
   return low.toList
 
+-- The fact and the lowered node of word `r`. A constant or an operation
+-- that simplification removed can still have a source ID: append it.
+private def word (mid : Nodes) (c : Ctx) (low : Array Kernel.Node) (entries : Array Kernel.Entry) :
+    Nat → Nat → Except String (Nat × Nat × Array Kernel.Node × Array Kernel.Entry)
+  | 0, r => throw s!"missing word fact for node {r}"
+  | fuel+1, r => do
+    let found : Option (Nat × Nat) := (List.range entries.size).findSome? fun (k : Nat) =>
+      match (entries[k]? : Option Kernel.Entry) with
+      | some (Kernel.Entry.node f) => if exactIs P c f.tag r then some (k,f.w) else none
+      | _ => none
+    if let some (k,id) := found then return (k,id,low,entries)
+    match mid[r]? with
+    | some (.num n) =>
+      return (entries.size,low.size,low.push (.num n),entries.push (.node ⟨low.size,.lit n,[]⟩))
+    | some (.op o args) =>
+      let mut low := low
+      let mut entries := entries
+      let mut pre := #[]
+      let mut ids := #[]
+      for a in args do
+        let (k,id,low',entries') ← word mid c low entries fuel a
+        low := low'
+        entries := entries'
+        pre := pre.push k
+        ids := ids.push id
+      return (entries.size,low.size,low.push (.op o ids.toList),entries.push (.node ⟨low.size,.is r,pre.toList⟩))
+    | _ => throw s!"missing word fact for node {r}"
+
+-- Equal nodes stand for one value, but a tag names one of them. Have every
+-- reader and every fact name the first, and leave a constant for the others.
+private def merge (low : Array Kernel.Node) (entries : Array Kernel.Entry) (ids : Array Nat) :
+    Array Kernel.Node × Array Kernel.Entry × Array Nat := Id.run do
+  let mut to := #[]
+  let mut out : Array Kernel.Node := #[]
+  for n in low, i in [:low.size] do
+    let f x := to.getD x x
+    let n := match n with
+      | .op o xs => .op o (xs.map f)
+      | .read x => .read (f x)
+      | .keccak xs => .keccak (xs.map f)
+      | .hash xs cuts => .hash (xs.map f) cuts
+      | .ite c x y => .ite (f c) (f x) (f y)
+      | n => n
+    let first := (out.idxOf? n).getD i
+    to := to.push first
+    out := out.push (if first < i then .num 0 else n)
+  let entries := entries.map fun | .node f => .node {f with w := to.getD f.w f.w} | e => e
+  return (out,entries,ids.map fun i => to.getD i i)
+
 -- Read the same rewrite and fact files as the stock proof generator.
 -- An effect's incoming edges belong to Flow, so the upper graph sees
 -- a parameter at its original source ID and no arithmetic premises.
@@ -48,20 +97,12 @@ def propose (src : Nodes) (graph ir factsText : String) : Except String Witness 
   let mut links := #[]
   let c := bare mid
   for r in rewrite do
-    let found : Option (Nat × Nat) := (List.range entries.size).findSome? fun (k : Nat) =>
-      match (entries[k]? : Option Kernel.Entry) with
-      | some (Kernel.Entry.node f) => if exactIs P c f.tag r then some (k,f.w) else none
-      | _ => none
-    if let some (k,id) := found then
-      ids := ids.push id
-      links := links.push k
-    else
-      -- Constants removed by simplification can still have a source ID.
-      let some (.num n) := mid[r]? | throw s!"missing word fact for node {r}"
-      ids := ids.push low.size
-      links := links.push entries.size
-      entries := entries.push (.node ⟨low.size,.lit n,[]⟩)
-      low := low.push (.num n)
+    let (fact,id,low',entries') ← word mid c low entries (r+1) r
+    low := low'
+    entries := entries'
+    ids := ids.push id
+    links := links.push fact
+  (low,entries,ids) := merge low entries ids
   let facts ← Gen.fillSums P c (bare low.toList) entries.toList
   let w := Witness.mk low.toList ids.toList mid rewrite facts links.toList
   unless upper src w do throw "invalid Tx rewrite or lowering facts"
@@ -87,11 +128,13 @@ private def span (w : Witness) (code : List Nat) (start : CState) (endPc : Optio
     if s.pc == len then break
     if endPc.isNone && (drop s.pc bs).take 2 == [0x5f,0x51] then break
     let guessed := order.findSome? fun j =>
-      match cstep P c s [j] with
-      | .next t [] => some (j,t)
+      -- A hash of parts of words takes a second witness, unused here.
+      let js := match w.low[j]? with | some (.hash ..) => [j,j] | _ => ([j] : List Nat)
+      match cstep P c s js with
+      | .next t [] => some (js.toArray,t)
       | _ => none
-    if let some (j,t) := guessed then
-      ids := ids.push j
+    if let some (js,t) := guessed then
+      ids := ids ++ js
       s := t
     else
       let .next t _ := cstep P c s [] | throw s!"no witness at PC {start.pc+s.pc}, {Gen.state s}, focus {focus}"
@@ -100,6 +143,21 @@ private def span (w : Witness) (code : List Nat) (start : CState) (endPc : Optio
   let b := Span.mk count ids.toList
   let some t := advance w.graph code start b | throw s!"span replay failed at PC {start.pc}"
   return (b,t)
+
+/-- The first offset from `pc` on at which `p` holds, an instruction at a
+    time. -/
+private def seek (code : List Nat) (p : Nat → Bool) : Nat → Nat → Option Nat
+  | 0, _ => none
+  | n+1, pc => if p pc then some pc else (opcode code pc).bind fun (_,q) => seek code p n q
+
+/-- The head states a loop can have: each of `ids` names one slot that
+    holds its first value, or none. Slots come from the bottom up. -/
+private def heads (g : Nodes) (w : Witness) : List Tag → List (Nat × Nat) → List (List Tag)
+  | [], _ => [[]]
+  | a::as, ids =>
+    let named := ids.filter fun p => operands g w [a] [p.2]
+    named.flatMap (fun p => (heads g w as (ids.erase p)).map (.is (w.atN p.1) :: ·)) ++
+      (heads g w as ids).map (a :: ·)
 
 structure Discovery where
   spans : Spans := []
@@ -111,48 +169,56 @@ private def focusId : Flow → Option Nat
   | .require i .. | .choose i .. | .read _ i _ | .arg _ i _ => some i
   | .write _ x y _ => some (max x y)
   | .log xs .. => xs.head?
+  | .loop h .. => h.xs.head?
   | _ => none
 
 def discover (a : Entry) (w : Witness) (code : List Nat) (image : Nat) :
-    Flow → CState → Option Nat → Except String Discovery
-  | p,s,goal => do
+    Flow → CState → Option Nat → (turn : Option CState := none) → Except String Discovery
+  | p,s,goal,turn => do
+    let stop (what : String) (p : Nat → Bool) : Except String (Option Nat) := do
+      let some pc := seek code p code.length s.pc | throw s!"no {what} after PC {s.pc}"
+      return some pc
     let (b,t) ← match p with
       | .method .. => pure (⟨0,[]⟩,s)
+      | .recover .. =>
+        let start pc := (recoverCode (pc+23)).all fun (k,i,n) => opcode code (pc+k) == some (.base i,pc+n)
+        span w code s (← stop "call of ecrecover" start)
+      | .loop h .. => span w code s (← stop "loop head" fun pc => opcode code pc == some (.base .jumpdest,pc+1)) (h.xs.head?.map w.atN)
       | _ => span w code s (if p matches .pass then goal else none) ((focusId p).map w.atN)
     let rest ← match p with
       | .method p => do
-        let inner ← discover a w code image p s goal
+        let inner ← discover a w code image p s goal turn
         return {inner with methods := s :: inner.methods}
       | .require i data p => do
         let some (u,v) := fork a.nodes w code t i | throw s!"guard {i} at PC {t.pc}, {Gen.state t}"
         let (f,r) ← span w code v none
         unless reverts w code r data do throw s!"revert payload at PC {r.pc}"
-        let next ← discover a w code image p u goal
+        let next ← discover a w code image p u goal turn
         pure {next with spans := (v.pc,f)::next.spans}
       | .revert data => do
         unless reverts w code t data do throw s!"revert at PC {t.pc}"
         pure {}
       | .choose i y n => do
         let some (u,v) := fork a.nodes w code t i | throw s!"condition {i} at PC {t.pc}, {Gen.state t}"
-        let yes ← discover a w code image y u goal
-        let no ← discover a w code image n v goal
+        let yes ← discover a w code image y u goal turn
+        let no ← discover a w code image n v goal turn
         pure {spans := yes.spans ++ no.spans, joins := yes.joins ++ no.joins,
               methods := yes.methods ++ no.methods}
       | .read q j p => do
         let some u := load a.nodes w code t q j | throw s!"read {repr q} at PC {t.pc}"
-        discover a w code image p u goal
+        discover a w code image p u goal turn
       | .write temp x y p => do
         let some u := store a.nodes w code t temp x y | throw s!"write at PC {t.pc}"
-        discover a w code image p u goal
+        discover a w code image p u goal turn
       | .log d ts p => do
         let some u := record a.nodes w code t d ts | throw s!"log at PC {t.pc}"
-        discover a w code image p u goal
+        discover a w code image p u goal turn
       | .branch i y n p => do
         let some (u,v) := fork a.nodes w code t i | throw s!"fork at PC {t.pc}"
-        let left ← discover a w code image n v none
+        let left ← discover a w code image n v none turn
         let some j := left.exit | throw "missing join"
-        let right ← discover a w code image y u (some j.pc)
-        let tail ← discover a w code image p j goal
+        let right ← discover a w code image y u (some j.pc) turn
+        let tail ← discover a w code image p j goal turn
         pure {tail with spans := left.spans ++ right.spans ++ tail.spans,
                         joins := (t.pc,j)::(left.joins ++ right.joins ++ tail.joins)}
       | .pass => do
@@ -160,12 +226,35 @@ def discover (a : Entry) (w : Witness) (code : List Nat) (image : Nat) :
         else
           let .lit d :: ts := t.tags | throw s!"jump at PC {t.pc}"
           pure {exit := some (cut d ts)}
+      | .recover xs j p => do
+        let some u := recover a.nodes w code t xs j | throw s!"ecrecover at PC {t.pc}, {Gen.state t}"
+        discover a w code image p u goal turn
+      | .loop h body rest => do
+        let tries := (heads a.nodes w t.tags.reverse (h.ids.zip (h.start::h.xs))).map fun tags => cut t.pc tags.reverse
+        let mut failed := s!"no head state at PC {t.pc}, {Gen.state t}"
+        for j in tries do
+          unless headOk a.nodes w h body.binds t j do continue
+          let found : Except String (Discovery × CState) := do
+            let (f,u) ← span w code j none (some (w.atN h.test))
+            let some (x,y) := fork a.nodes w code u h.test | throw s!"loop test at PC {u.pc}, {Gen.state u}"
+            let inner ← discover a w code image body x none (some (turned w h j))
+            pure ({inner with spans := (j.pc,f)::inner.spans, joins := (t.pc,j)::inner.joins},y)
+          match found with
+          | .error e => failed := e
+          | .ok (inner,y) =>
+            let next ← discover a w code image rest y goal turn
+            return {next with spans := (s.pc,b)::inner.spans ++ next.spans, joins := inner.joins ++ next.joins}
+        throw failed
+      | .next js ys => do
+        let some j := turn | throw "a turn ends outside a loop"
+        unless ends a.nodes w code t j js ys do throw s!"end of a turn at PC {t.pc}, {Gen.state t}, head {Gen.state j}"
+        pure {}
       | .buffer dyn xs => do
         unless counted a.nodes w code t dyn xs do throw s!"buffer at PC {t.pc}"
         pure {}
       | .arg i j p => do
         let some u := arg w code t image i j | throw s!"argument {i} at PC {t.pc}, {Gen.state t}"
-        discover a w code image p u goal
+        discover a w code image p u goal turn
       | .deploy xs => do
         unless installs a.nodes w code t image xs do throw s!"deploy at PC {t.pc}, {Gen.state t}"
         pure {}

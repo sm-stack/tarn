@@ -32,13 +32,20 @@ private def buildMethod (id : Ident) : CommandElabM (Name × Term) := do
   let mut rest : Term := xs
   let mut app : Term := id
   for ty in ins do
+    let mut x ← `(($rest).1)
     let p ← match ty with
       | "uint256" => `(Scalar.word)
       | "address" => `(Scalar.addr)
       | "bool" => `(Scalar.flag)
+      | "bytes32" => `(Scalar.digest)
+      | "uint8" => `(Scalar.byte)
+      | "uint256[]" => `(Scalar.words)
+      | "address[]" => `(Scalar.addrs)
       | _ => throwErrorAt id "unsupported Tx argument {ty}"
     params := params.push p
-    app ← `($app ($rest).1)
+    if ty.endsWith "[]" then x ← `(list $x)
+    if ty == "uint8" then x ← `(small $x)
+    app ← `($app $x)
     rest ← `(($rest).2)
   if result.isAppOf ``View then app ← `(View.toTx $app)
   if ← liftTermElabM <| isDefEq result.appArg! (mkConst ``U256) then
@@ -56,8 +63,8 @@ elab "tx_dispatch " id:ident " [" fs:ident,+ "]" : command => do
   elabCommand (← `(def $id : Tx (List Nat) := dispatch $table))
   let name ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo id
   modifyEnv fun env => tables.addEntry env (name, methods.map Prod.fst)
-  Read.specializeTx name ((methods.map Prod.fst).push (name ++ `methods))
-    #[``cons,``nil,``paid,``word,``addr,``flag,``empty]
+  Read.specializeTx name ((methods.map Prod.fst).push (name ++ `methods) ++ #[``list,``small,``misplaced])
+    #[``cons,``nil,``paid,``word,``addr,``flag,``digest,``byte,``words,``addrs,``empty]
   let sub (n : Name) := mkIdent (`_root_ ++ name ++ n)
   let distinct := sub `distinct
   elabCommand (← `(theorem $distinct : ABI.Distinct $table :=

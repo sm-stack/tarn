@@ -1,0 +1,5 @@
+kind = "tx"
+name = "batch"
+entry = "dispatch"
+constructor = "create"
+optimizer_runs = 2000

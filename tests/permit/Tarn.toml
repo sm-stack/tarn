@@ -1,0 +1,5 @@
+kind = "tx"
+name = "permit"
+entry = "dispatch"
+constructor = "create"
+optimizer_runs = 2000
