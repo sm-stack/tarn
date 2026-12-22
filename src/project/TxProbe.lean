@@ -216,7 +216,7 @@ def main (root target : Name) (claimed : Option (Nat × Nat × Nat × (Nat × Na
   -- Kernel expressions refer to declarations by name. Require the actual
   -- entry and model imports before interpreting those names in Statements.
   if claimed.isSome then
-    for n in [`Main, `Tarn.Tx.Run, `Tarn.Lang, `Tarn.Tx.Machine, `Tarn.Machine] do
+    for n in [`Main, `Tarn.Tx.Run, `Tarn.Lang, `Tarn.Machine] do
       unless (env.getModuleIdx? n).isSome do throwError "Statements must import {n}"
   let modules ← closure env `Main
   imports env `Main modules

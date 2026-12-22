@@ -10,6 +10,7 @@ namespace Osaka.Tx.LockExample
 open EthLib.Base EthLib.Execution.Evm EthLib.Execution.State Tarn.Tx StoreExample Drive
 open ReentryExample (other hash otherHash caller)
 open Tarn hiding Address U256 Bytes32
+open EVM (segment From Boundary)
 
 /-- With transient slot 0 clear: set it, CALL 512 and clear it. -/
 def code : List Nat :=
@@ -28,47 +29,53 @@ def entry (cd : TxCall) (s : Own) : Run :=
 
 variable {tail : List Nat}
 
-private theorem go {cd : TxCall} {m m' : Tarn.Tx.State} {n : Nat} {b : Boundary}
-    (h : Tarn.Tx.step cd (code ++ tail) m = .next m') (rest : segment cd (code ++ tail) n m' = some b) :
+private theorem go {cd : TxCall} {m m' : EVM.State} {n : Nat} {b : Boundary}
+    (h : EVM.step cd (code ++ tail) m = .next m') (rest : segment cd (code ++ tail) n m' = some b) :
     segment cd (code ++ tail) (n+1) m = some b := by
   rw [segment,h]; exact rest
 
-private theorem ends {cd : TxCall} {m : Tarn.Tx.State} {b : Boundary} (n : Nat)
-    (h : Tarn.Tx.step cd (code ++ tail) m = .exit b) : segment cd (code ++ tail) (n+1) m = some b := by
+private theorem ends {cd : TxCall} {m : EVM.State} {b : Boundary} (n : Nat)
+    (h : EVM.step cd (code ++ tail) m = .exit b) : segment cd (code ++ tail) (n+1) m = some b := by
   rw [segment,h]
 
 private theorem falls {cd : TxCall} {s : Own} {ret : List Nat} (h : s.temp 0 % W = 0) :
-    Tarn.Tx.step cd (code ++ tail) ⟨⟨4,[27,s.temp 0 % W],fun _ => 0⟩,s,ret⟩ = .next ⟨⟨5,[],fun _ => 0⟩,s,ret⟩ :=
-  congrArg (liftStep s ret) (ite_eq_left (t := Step.next ⟨5,[],fun _ => 0⟩)
-    (e := if isDest (code ++ tail) 27 = true then Step.next ⟨27,[],fun _ => 0⟩ else .fail) h)
+    EVM.step cd (code ++ tail) ⟨4,[27,s.temp 0 % W],fun _ => 0,s,ret⟩ = .next ⟨5,[],fun _ => 0,s,ret⟩ :=
+  ite_eq_left (t := EVM.Action.next ⟨5,[],fun _ => 0,s,ret⟩)
+    (e := if EVM.isDest (code ++ tail) 27 then .next ⟨27,[],fun _ => 0,s,ret⟩ else .stuck) h
 private theorem jumps {cd : TxCall} {s : Own} {ret : List Nat} (h : ¬ s.temp 0 % W = 0) :
-    Tarn.Tx.step cd (code ++ tail) ⟨⟨4,[27,s.temp 0 % W],fun _ => 0⟩,s,ret⟩ = .next ⟨⟨27,[],fun _ => 0⟩,s,ret⟩ :=
-  congrArg (liftStep s ret) ((ite_eq_right (t := Step.next ⟨5,[],fun _ => 0⟩)
-    (e := if isDest (code ++ tail) 27 = true then Step.next ⟨27,[],fun _ => 0⟩ else .fail) h).trans
-      (ite_eq_left rfl))
+    EVM.step cd (code ++ tail) ⟨4,[27,s.temp 0 % W],fun _ => 0,s,ret⟩ = .next ⟨27,[],fun _ => 0,s,ret⟩ :=
+  (ite_eq_right (t := EVM.Action.next ⟨5,[],fun _ => 0,s,ret⟩)
+    (e := if EVM.isDest (code ++ tail) 27 then .next ⟨27,[],fun _ => 0,s,ret⟩ else .stuck) h).trans
+      (ite_eq_left rfl)
 
 /-- Bytes behind the code change nothing. They may be immutable words. -/
 theorem runs_tail (tail : List Nat) (cd : TxCall) (s : Own) : Runs cd s (code ++ tail) (entry cd s) := by
   unfold entry
   split
   case isFalse taken =>
-    exact ⟨8,go rfl (go rfl (go rfl (go (jumps taken) (go rfl (go rfl (go rfl (ends 0 rfl)))))))⟩
+    exact ⟨8,go rfl (go rfl (go rfl (go (jumps taken) (go (m' := ⟨28,[],_,s,[]⟩) rfl
+      (go (m' := ⟨29,[0],_,s,[]⟩) rfl (go (m' := ⟨30,[0,0],_,s,[]⟩) rfl (ends 0 rfl)))))))⟩
   rename_i free
   have start {n : Nat} {b : Boundary}
-      (rest : segment cd (code ++ tail) n ⟨⟨8,[0,1],fun _ => 0⟩,s,[]⟩ = some b) :
-      segment cd (code ++ tail) (n+6) ⟨fresh,s,[]⟩ = some b :=
+      (rest : segment cd (code ++ tail) n ⟨8,[0,1],fun _ => 0,s,[]⟩ = some b) :
+      segment cd (code ++ tail) (n+6) (EVM.start s) = some b :=
     go rfl (go rfl (go rfl (go (falls free) (go rfl (go rfl rest)))))
   split
   case isTrue static => exact ⟨7,start (ends 0 (ite_eq_left static))⟩
   rename_i dynamic
-  have write {m : Tarn.Tx.State} : protect cd m = .next m := ite_eq_right dynamic
-  have open_ (m : Tarn.Tx.State) (st : List Nat) (at_ : m.pc = 20) (hs : m.stack = 65535::512::0::0::0::0::0::st) :
-      Tarn.Tx.step cd (code ++ tail) m = .exit (.ask (.call 512 0 65535 []) m.own fun r => replied 21 st m.mem 0 0 m.own r) := by
-    rcases m with ⟨⟨_,_,_⟩,_,_⟩
+  have write {m : EVM.State} : (if cd.static then .exit (.done .halts) else .next m) = EVM.Action.next m :=
+    ite_eq_right dynamic
+  have open_ (m : EVM.State) (st : List Nat) (at_ : m.pc = 20) (hs : m.stack = 65535::512::0::0::0::0::0::st) :
+      EVM.step cd (code ++ tail) m = .exit (.ask (.call 512 0 65535 []) m.own fun r => replied 21 st m.mem 0 0 m.own r) := by
+    rcases m with ⟨_,_,_,_,_⟩
     cases at_; cases hs
-    exact ite_eq_right (c := (cd.static && decide (0 > 0)) = true) (by simp)
+    exact ite_eq_right (c := cd.static = true ∧ 0 < 0) (by simp)
   refine ⟨15,_,start (go write (go rfl (go rfl (go rfl (go rfl (go rfl (go rfl (go rfl (ends 0 (open_ _ [] rfl rfl)))))))))),fun a => ?_⟩
-  cases a <;> exact ⟨6,go rfl (go rfl (go write (go rfl (go rfl (ends 0 rfl)))))⟩
+  have closes {own : Own} {b : Nat} {mem : Nat → Nat} {ret : List Nat} :
+      segment cd (code ++ tail) 6 ⟨21,[b],mem,own,ret⟩ = some (.done (.pure [] (own.tstore 0 0))) :=
+    go (m' := ⟨22,[0,b],_,_,_⟩) rfl (go (m' := ⟨23,[0,0,b],_,_,_⟩) rfl (go write
+      (go (m' := ⟨25,[0,b],_,_,_⟩) rfl (go (m' := ⟨26,[0,0,b],_,_,_⟩) rfl (ends 0 rfl)))))
+  cases a <;> exact ⟨6,closes⟩
 
 theorem runs (cd : TxCall) (s : Own) : Runs cd s code (entry cd s) := runs_tail [] cd s
 

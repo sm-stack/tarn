@@ -4,7 +4,7 @@
    that the machine does not follow is EXTCODECOPY of an account whose code
    the chain does not know, so a whole run has to be `Served`. -/
 import Tarn.Tx.Run
-import Tarn.Tx.Machine
+import Tarn.Machine
 import Tarn.Proof.Machine
 
 namespace Tarn.Tx

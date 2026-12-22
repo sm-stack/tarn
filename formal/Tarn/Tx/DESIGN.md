@@ -81,7 +81,7 @@ frame's ancestor lookup and `View.selfbalance` includes incoming value.
 | Errors | `error!` with `throw` or `require!`, claimed by `RevertsWhen` and its payload | `error!` with `throw` or `Core.req`, claimed in `post`, which ranges over `Resolved`: `reverts`, `halts`, `raw` and `destroys` |
 | Assumed of the world | Hash, precompiles and `codeAt` in `cd.chain` | The same, the `allowed` answers and any `Pairwise` slots in the statement |
 | Axioms of a user's claim | `Classical.choice` comes in with `Std.WP` | None beyond `[propext, Quot.sound]` without `Triples` |
-| Audit | `tarn audit`, 27 pins | `tarn audit`, 78 pins, and the import closure of Main |
+| Audit | `tarn audit`, 27 pins | `tarn audit`, 77 pins, and the import closure of Main |
 | Reading list | `tarn inspect --claim Main.f`, `Spec.f` or `Statements.Verified.bytecode` | `tarn inspect --claim Spec.f`, `Statements.Verified.bytecode` or `Statements.Created.bytecode` |
 
 ### What a claim says and rests on
@@ -422,7 +422,7 @@ are checked U256 actions. Both arithmetic failures revert with the full
 6. From the fixture's Lake package, `tarn audit --tx dispatch Witness.hex --raw-entry`
    checks the literal and compiled runtime, kernel type, transitive proof
    dependencies and fresh replay. It reports the 27 stateless pins and
-   51 additional SHA-256 pins for the kernel language, checked
+   50 additional SHA-256 pins for the kernel language, checked
    surface, stateful semantics and simulation proofs. The reviewed
    [pins](../../../src/project/pins.rs) are independent of the project
    being audited. The dispatch closure requires pins even for proof
