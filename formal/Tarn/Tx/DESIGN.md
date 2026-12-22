@@ -407,6 +407,9 @@ data.length = 32*n → codeAt self = code ++ data →
   Runs cd pre (code ++ data) (dispatch cd pre)
 ```
 
+Where the entry embeds initcode, `code` there is the checked code and the
+initcode after it.
+
 The second hypothesis is about the chain, like those of satellites, and must
 hold at each call. Under DELEGATECALL the running code is not the code of
 `self`, and the theorem says nothing. So a proxy that delegates to a contract
@@ -625,8 +628,10 @@ Runs cd pre (code ++ child) (dispatch cd pre)
   a second creation writes its initcode again. No effect or read crosses it.
 - The return buffer after it is the creation's. After a success it is empty.
 - A creation cannot stand in a loop or before the join of a branch.
-- An entry embeds one child. A constructor, or an entry with immutable words,
-  embeds none, since the bytes after their code have another meaning.
+- An entry embeds one child. A constructor embeds none, since the bytes after
+  its code have another meaning. With `immutables` the words follow the child:
+  the account has `code ++ image ++ data`, see
+  [tests/deployer](../../../tests/deployer/README.md).
 
 `tarn build` writes `out/Witness.hex` with the child in it. `tarn audit`
 compares both parts with the Lean literals. The theorem does not say which

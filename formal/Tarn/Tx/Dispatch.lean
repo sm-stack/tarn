@@ -115,6 +115,11 @@ elab "tx_encoded_call " source:ident runtime:ident : command => do
   let proof := mkIdent `bytecode
   let routed := (← getConstInfo name).value?.any fun v => v.isAppOf ``route
   let rule := mkIdent (if routed then ``runs_route else ``runs_encodeCall)
+  -- What follows the code: an image, then immutable words.
+  let image ← liftTermElabM <| DAG.runImage (name ++ `stdCore)
+  let runtime ← match image with
+    | some c => `($runtime ++ $(mkIdent (`_root_ ++ c)))
+    | none => `($runtime)
   if let some n ← liftTermElabM <| DAG.runWords (name ++ `stdCore) then
     elabCommand (← `(theorem $(mkIdent `encodedCall) {m : Method} {vs : List SolidityABI.AbiValue}
         (mem : m ∈ $table) (ok : ABI.Canonical m vs) (cd : TxCall) (pre : Own)
@@ -122,13 +127,6 @@ elab "tx_encoded_call " source:ident runtime:ident : command => do
         (own : cd.chain.codeAt (cd.self % 2^160) = $runtime ++ data) :
         Runs (input m vs cd) pre ($runtime ++ data) (invoked m vs cd (input m vs cd) pre) :=
       $rule $distinct mem ok cd pre pay ($proof data size _ _ own)))
-    return
-  if let some c ← liftTermElabM <| DAG.runImage (name ++ `stdCore) then
-    elabCommand (← `(theorem $(mkIdent `encodedCall) {m : Method} {vs : List SolidityABI.AbiValue}
-        (mem : m ∈ $table) (ok : ABI.Canonical m vs) (cd : TxCall) (pre : Own)
-        (pay : m.payable = true ∨ cd.value = 0) :
-        Runs (input m vs cd) pre ($runtime ++ $(mkIdent (`_root_ ++ c))) (invoked m vs cd (input m vs cd) pre) :=
-      $rule $distinct mem ok cd pre pay ($proof _ _)))
     return
   elabCommand (← `(theorem $(mkIdent `encodedCall) {m : Method} {vs : List SolidityABI.AbiValue}
       (mem : m ∈ $table) (ok : ABI.Canonical m vs) (cd : TxCall) (pre : Own)

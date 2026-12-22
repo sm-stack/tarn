@@ -179,11 +179,24 @@ theorem linkedData (a : Entry) (n : Nat) (f : Tx (List Nat))
   rw [show (fun e => lookup a.nodes cd cd.toCall.hashWords e a.nodes.length) = value a.nodes cd from
     funext fun e => lookup_eq _ _ e _]
 
+/-- Both: the image after the code, then the immutable words. -/
+def Entry.runBoth (a : Entry) (image : List Nat) (n : Nat) : Tx (List Nat) := fun cd =>
+  a.runWith image (ownData n cd) cd
+
+theorem linkedBoth (a : Entry) (image : List Nat) (n : Nat) (f : Tx (List Nat))
+    (h : ∀ cd hash, Represents cd hash → ∀ s, f cd s = sourceRun a cd hash s ⟨[],image,ownData n cd⟩) :
+    f = a.runBoth image n := by
+  funext cd s
+  rw [h cd cd.toCall.hashWords (pair cd)]
+  unfold sourceRun Entry.runBoth Entry.runWith Flow.run
+  rw [show (fun e => lookup a.nodes cd cd.toCall.hashWords e a.nodes.length) = value a.nodes cd from
+    funext fun e => lookup_eq _ _ e _]
+
 open Lean Meta in
-/-- The number of immutable words in an equation `f = read.runData n`. -/
+/-- The number of immutable words in the equation `eq` of an entry. -/
 def runWords (eq : Name) : MetaM (Option Nat) := do
   let some (_,_,rhs) := (← getConstInfo eq).type.eq? | throwError "expected an equation {eq}"
-  if rhs.isAppOf ``Entry.runData then getNatValue? rhs.appArg! else return none
+  if rhs.isAppOf ``Entry.runData || rhs.isAppOf ``Entry.runBoth then getNatValue? rhs.appArg! else return none
 
 /-- The entry of an account whose code ends in the image its creations run. -/
 theorem linkedImage (a : Entry) (image : List Nat) (f : Tx (List Nat))
@@ -196,17 +209,20 @@ theorem linkedImage (a : Entry) (image : List Nat) (f : Tx (List Nat))
     funext fun e => lookup_eq _ _ e _]
 
 open Lean Meta in
-/-- The image in an equation `f = read.runWith image []`, a definition. -/
+/-- The image in the equation `eq` of an entry, a definition. -/
 def runImage (eq : Name) : MetaM (Option Name) := do
   let some (_,_,rhs) := (← getConstInfo eq).type.eq? | throwError "expected an equation {eq}"
-  if rhs.isAppOfArity ``Entry.runWith 3 then return (rhs.getArg! 1).constName? else return none
+  if rhs.isAppOfArity ``Entry.runWith 3 || rhs.isAppOfArity ``Entry.runBoth 3 then
+    return (rhs.getArg! 1).constName?
+  return none
 
 open Lean Meta in
 def runOf (eq : Name) (read : Ident) : MetaM Term := do
-  if let some image ← runImage eq then return ← `(($read).runWith $(mkIdent (`_root_ ++ image)) [])
-  match ← runWords eq with
-  | none => `(($read).run)
-  | some n => `(($read).runData $(quote n))
+  match ← runWords eq,← runImage eq with
+  | none,none => `(($read).run)
+  | some n,none => `(($read).runData $(quote n))
+  | none,some c => `(($read).runWith $(mkIdent (`_root_ ++ c)) [])
+  | some n,some c => `(($read).runBoth $(mkIdent (`_root_ ++ c)) $(quote n))
 
 end DAG
 

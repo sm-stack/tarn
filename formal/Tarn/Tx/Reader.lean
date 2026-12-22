@@ -593,12 +593,12 @@ private def linkEntry (name source : Name) : MetaM Unit := do
   let words ← dataWords (← getConstInfo source).value!
   let read := mkConst (name ++ `read)
   let image ← embedded (← getConstInfo source).value!
-  if words.isSome && image.isSome then throwError "an entry with immutable words cannot embed initcode"
   let nil := toExpr ([] : List Nat)
   let rhs := match words,image with
-    | _, some c => mkApp3 (mkConst ``DAG.Entry.runWith) read (mkConst c) nil
-    | none, _ => mkApp (mkConst ``DAG.Entry.run) read
-    | some n, _ => mkApp2 (mkConst ``DAG.Entry.runData) read n
+    | none, none => mkApp (mkConst ``DAG.Entry.run) read
+    | some n, none => mkApp2 (mkConst ``DAG.Entry.runData) read n
+    | none, some c => mkApp3 (mkConst ``DAG.Entry.runWith) read (mkConst c) nil
+    | some n, some c => mkApp3 (mkConst ``DAG.Entry.runBoth) read (mkConst c) n
   let proof ← withLocalDeclD `cd (mkConst ``TxCall) fun cd => do
     withLocalDeclD `hash (← mkArrow (toTypeExpr (List Nat)) (mkConst ``Nat)) fun hash =>
     withLocalDeclD `eq (mkApp2 (mkConst ``DAG.Represents) cd hash) fun eq =>
@@ -606,9 +606,10 @@ private def linkEntry (name source : Name) : MetaM Unit := do
       let h ← linkAction cd hash eq pre lhs
       mkLambdaFVars #[cd,hash,eq,pre] h
   let linked := match words,image with
-    | _, some c => mkApp4 (mkConst ``DAG.linkedImage) read (mkConst c) lhs proof
-    | none, _ => mkApp3 (mkConst ``DAG.linked) read lhs proof
-    | some n, _ => mkApp4 (mkConst ``DAG.linkedData) read n lhs proof
+    | none, none => mkApp3 (mkConst ``DAG.linked) read lhs proof
+    | some n, none => mkApp4 (mkConst ``DAG.linkedData) read n lhs proof
+    | none, some c => mkApp4 (mkConst ``DAG.linkedImage) read (mkConst c) lhs proof
+    | some n, some c => mkApp5 (mkConst ``DAG.linkedBoth) read (mkConst c) n lhs proof
   let pr ← if name == source then pure linked else mkEqTrans (mkConst (source ++ `same)) linked
   checkEquation (name ++ `stdCore) (mkConst name) rhs pr
 

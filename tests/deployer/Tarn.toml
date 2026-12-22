@@ -1,0 +1,7 @@
+kind = "tx"
+name = "deployer"
+entry = "dispatch"
+constructor = "create"
+immutables = 1
+optimizer_runs = 2000
+namespace = "Deployer"
