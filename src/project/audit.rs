@@ -381,22 +381,14 @@ fn scan_tx() -> Result<Vec<PathBuf>> {
     Ok(paths)
 }
 
-// Both probes import Main alone. The claim probe loads Statements into a
-// separate environment and reports the modules from that exact environment.
-fn tx_probe(path: &str, body: &str) -> Result<String> {
-    let prelude = include_str!("TxImports.lean");
-    write_changed(path, &format!("{prelude}\n{body}"))?;
-    let out = run_command(Command::new("lake").args(["env", "lean", path]))?;
-    Ok(String::from_utf8(out)?)
-}
-
 // The module name alone does not establish provenance. In particular, a
 // dependency can share a name with a scanned (but unused) project file.
 fn tx_imports(root: &str, text: &str, core: &Path, sources: &[PathBuf]) -> Result<()> {
+    let prefix = format!("Tx imports {root} ");
     let line = text
         .lines()
         .rev()
-        .find_map(|s| s.strip_prefix("Tx imports "))
+        .find_map(|s| s.strip_prefix(&prefix))
         .ok_or_else(|| format!("missing {root} import closure"))?;
     let modules: Vec<(String, PathBuf)> = serde_json::from_str(line)?;
     let project = env::current_dir()?;
@@ -442,47 +434,66 @@ fn tx_imports(root: &str, text: &str, core: &Path, sources: &[PathBuf]) -> Resul
     Ok(())
 }
 
-// Check Main before generating or importing any witness, including on a
-// clean audit where no runtime exists yet.
-pub(super) fn tx_frontend(entry: &str, raw: bool) -> Result<PathBuf> {
+// Scan the project and check the pins before Lake builds anything.
+fn tx_sources(entry: &str) -> Result<PathBuf> {
     if !entry.split('.').all(valid_name) {
         return Err("invalid Tx entry name".into());
     }
-    let sources = scan_tx()?;
+    scan_tx()?;
     let paths = run_command(Command::new("lake").args(["env", "printenv", "LEAN_SRC_PATH"]))?;
     let core = env::split_paths(String::from_utf8(paths)?.trim())
         .map(|p| p.join("Tarn"))
         .find(|p| p.join("Tx/Machine.lean").is_file())
         .ok_or("cannot locate Tx in the Lake source path")?;
     library_hashes(&core, pins::TX)?;
-    let abi = inspect::tx_abi("Main", entry)?;
-    let report = tx_probe(
-        ".lake/TxImports.lean",
-        "run_meta do reportTxImports (← Lean.getEnv)",
+    Ok(core)
+}
+
+// One Lean process checks Main and, when a runtime is supplied, the compiled
+// claim. Main's own checks come first in both the probe and the report.
+fn tx_probe(entry: &str, raw: bool, core: &Path, supplied: Option<&[u8]>) -> Result<String> {
+    let mut modules = vec!["+Main"];
+    let mut root = "Main";
+    let mut claim = "none".to_owned();
+    if let Some(code) = supplied {
+        root = "Statements";
+        modules.push("+Statements");
+        claim = format!("(some ({}, 0x{}))", code.len(), evmrun::to_hex(code));
+    }
+    let report = tx::probe(
+        &modules,
+        &format!("TxProbe.main `{root} \"{entry}\".toName {claim}"),
     )?;
-    tx_imports("Main", &report, &core, &sources)?;
+    // A build can run a dependency's code, so scan what is there now.
+    let sources = scan_tx()?;
+    tx_imports("Tarn.Tx.Dispatch", &report, core, &sources)?;
+    let abi = inspect::tx_abi("Main", &report)?;
+    tx_imports("Main", &report, core, &sources)?;
     if !abi.registered {
         if abi.uses_abi || !raw {
             return Err(format!("entry {entry} requires a registered tx_dispatch table").into());
         }
         println!("  {entry}: selectors not checked (raw_entry)");
     }
-    Ok(core)
+    if supplied.is_some() {
+        tx_imports("Statements", &report, core, &sources)?;
+    }
+    Ok(report)
 }
 
-// Check the generated runtime, compiled claim and fresh replay.
-pub(super) fn tx(entry: &str, supplied: &[u8], fresh: bool, core: &Path) -> Result<()> {
-    // A clean audit can generate Witness after the Main preflight.
-    let sources = scan_tx()?;
+// On a clean checkout there is no witness yet. Check Main before one is
+// generated or imported.
+pub(super) fn tx_main(entry: &str, raw: bool) -> Result<()> {
+    let core = tx_sources(entry)?;
+    tx_probe(entry, raw, &core, None).map(|_| ())
+}
+
+// Check the entry, the generated runtime, the compiled claim and fresh replay.
+pub(super) fn tx(entry: &str, raw: bool, supplied: &[u8], fresh: bool) -> Result<()> {
+    let core = tx_sources(entry)?;
     let witness = fs::read_to_string("Witness.lean")?;
     compare(supplied, &literal(&witness)?)?;
-    lake(&["build", "+Statements"])?;
-    let probe = include_str!("TxAudit.lean")
-        .replace("@ENTRY@", entry)
-        .replace("@LENGTH@", &supplied.len().to_string())
-        .replace("@HEX@", &evmrun::to_hex(&supplied));
-    let report = tx_probe(".lake/TxAudit.lean", &probe)?;
-    tx_imports("Statements", &report, core, &sources)?;
+    let report = tx_probe(entry, raw, &core, Some(supplied))?;
     let claim = report.lines().find(|s| s.starts_with("Verified.bytecode Tx kernel type checked "))
         .ok_or("missing Tx kernel type check")?;
     if !fresh {
@@ -490,13 +501,13 @@ pub(super) fn tx(entry: &str, supplied: &[u8], fresh: bool, core: &Path) -> Resu
         return Ok(());
     }
     lake(&["env", "leanchecker", "--fresh", "Statements"])?;
-    let hashes = library_hashes(core, pins::TX)?;
+    let hashes = library_hashes(&core, pins::TX)?;
     for (name, digest) in &hashes {
         println!("  {name} SHA-256 {digest}");
     }
     println!("  {claim}");
     println!("  {} B · SHA-256 {:x} · {} library pins · fresh Tx replay passed",
-        supplied.len(), Sha256::digest(&supplied), hashes.len());
+        supplied.len(), Sha256::digest(supplied), hashes.len());
     Ok(())
 }
 

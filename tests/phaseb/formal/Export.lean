@@ -1,4 +1,5 @@
 import Fixtures
+import Pipeline
 open Tarn.Tx.DAG
 
 def fixtures : List Fixture :=
@@ -8,5 +9,7 @@ def fixtures : List Fixture :=
   ([2,4,6,8].map fun k => {name := s!"Diamond{k}", program := diamonds k}) ++
   ([4,8,12,16].map fun d => {name := s!"Share{d}", program := sharing d})
 
-def main (args : List String) : IO Unit := do
-  emitFixtures fixtures args
+def main (optimize : List String) : IO Unit := do
+  emitFixtures fixtures ["graph"]
+  Pipeline.run optimize
+  Pipeline.keep "Kernels.lean" (emitFixtures fixtures [])

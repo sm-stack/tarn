@@ -3,7 +3,7 @@
 # lean    the checker, its soundness proof and the Lean test suite.
 # rules   test, lean, then the check of every kernel under tests/: those
 #         written to take a rule of the checker or a path of the optimizer.
-# check   rules, then every example's own check.
+# check   what rules runs and every example's own check, in one queue.
 # rerun   every graph laid out again by the optimizer as it is, each by
 #         the lines of its directory's `regen` that run `tarn lean`, and
 #         any artifact that differs said. Needs the graphs a `regen` left
@@ -12,8 +12,9 @@
 #         for some. Not part of check.
 #
 # The directories of `rules` and of `check` are checked `CHECK_JOBS` at a
-# time (2) and those of `rerun` laid out `RERUN_JOBS` at a time (4), each
-# into a log of its own, `target/check/<directory>.log` and
+# time (2) and those of `rerun` laid out `RERUN_JOBS` at a time (4). The
+# queue of `check` holds the Rust tests and the ABI proofs as well. Each
+# goes into a log of its own, `target/check/<directory>.log` and
 # `target/rerun/<directory>.out`. One that fails ends the run, after
 # those already started, with the end of its log.
 
@@ -22,6 +23,14 @@ EXAMPLES := $(patsubst %/Makefile,%,$(wildcard examples/*/Makefile))
 TX_TESTS := tests/tx tests/erc20 tests/phaseb
 TESTS    := $(filter-out tests/fixtures $(TX_TESTS),$(patsubst %/Makefile,%,$(wildcard tests/*/Makefile))) $(TX_TESTS)
 ALL      := $(TESTS) $(EXAMPLES)
+# Goals of this file that `check` queues beside the directories.
+GOALS    := test check-abi
+# The longest first, so that none is left to run alone at the end. The
+# order decides only the time: what is not listed runs last.
+LONGEST  := test examples/highlevel tests/array examples/clz tests/control \
+  examples/rom tests/tx check-abi tests/do tests/phaseb tests/erc20 \
+  tests/hash tests/straight tests/meaning
+QUEUE    := $(filter $(ALL) $(GOALS),$(LONGEST)) $(filter-out $(LONGEST),$(GOALS) $(ALL))
 
 CHECK_JOBS ?= 2
 RERUN_JOBS ?= 4
@@ -29,7 +38,7 @@ RERUN_JOBS ?= 4
 # the threads of each are held to this.
 export LEAN_NUM_THREADS ?= 2
 
-.PHONY: build test check-smoke check-abi check-bridge lean rules check rerun $(addprefix check@,$(ALL)) $(addprefix rerun@,$(ALL))
+.PHONY: build test check-smoke check-abi check-bridge lean opcodes prepare rules check rerun $(addprefix check@,$(ALL) $(GOALS)) $(addprefix rerun@,$(ALL))
 
 build:
 	cargo build --release --workspace
@@ -56,36 +65,45 @@ lean:
 	cd formal && lake build Tarn Test tarn-gen-worker
 
 # The opcodes `tarn pack` reads a code by are the model's.
-rules: build test lean
+opcodes: build lean
 	./target/release/tarn opcodes > target/opcodes.txt
 	cd formal && lake env lean --run scripts/Opcodes.lean | diff ../target/opcodes.txt -
+
+rules: build test lean opcodes
 	@$(MAKE) -j$(CHECK_JOBS) $(addprefix check@,$(TESTS))
 
-check: rules check-abi
-	@$(MAKE) -j$(CHECK_JOBS) $(addprefix check@,$(EXAMPLES))
+# Build first what several of the queue use, so that no two write it at
+# once: the binaries, the library, the test programs, and the packages
+# under tests/fixtures/legacy that both tests/do and tests/fixtures require.
+prepare: build lean opcodes
+	cargo test --release --workspace --no-run
+	cargo test --release --test project --no-run
+	cd tests/fixtures && lake build
 
-# One directory's check, into its log. The directory's own make is given
-# one job, so that what its `check` lists runs in the order written.
+check: prepare
+	@$(MAKE) -j$(CHECK_JOBS) $(addprefix check@,$(QUEUE))
+
+# One directory's check, or one goal of this file, into its log. Its make
+# is given one job, so that what it lists runs in the order written.
 # Recursive make still runs under -n, while mkdir does not. Print the
 # subcommands directly in that case and leave existing logs untouched.
 dry_run := $(findstring n,$(filter-out --%,$(firstword $(MAKEFLAGS))))
-$(addprefix check@,$(ALL)): check@%:
+queued = $(if $(filter $(GOALS),$*),$*,-C $* check)
+$(addprefix check@,$(ALL) $(GOALS)): check@%:
 ifneq ($(dry_run),)
-	@$(MAKE) -j1 -C $* check
+	@$(MAKE) -j1 $(queued)
 else
 	@mkdir -p target/check
 	@echo "$*: check started"
-	@$(MAKE) -j1 -C $* check > target/check/$(subst /,-,$*).log 2>&1 \
+	@$(MAKE) -j1 $(queued) > target/check/$(subst /,-,$*).log 2>&1 \
 	  || { echo "failed in $*, the end of target/check/$(subst /,-,$*).log:"; tail -30 target/check/$(subst /,-,$*).log; exit 1; }
 	@echo "$*: check passed"
 endif
 
 # A directory whose Lake package requires another's by a path is checked
-# after that one, where both are of the tests or both of the examples:
-# two builds of one package at once may each write its files.
+# after that one: two builds of one package at once may each write its files.
 requires = $(patsubst $(CURDIR)/%/formal,%,$(abspath $(addprefix $(1)/formal/,$(if $(wildcard $(1)/formal/lakefile.toml),$(shell sed -n 's/^path *= *"\(.*\)"/\1/p' $(1)/formal/lakefile.toml)))))
-beside   = $(if $(filter $(1),$(TESTS)),$(TESTS),$(EXAMPLES))
-$(foreach d,$(ALL),$(eval check@$(d): $(addprefix check@,$(filter $(call beside,$(d)),$(call requires,$(d))))))
+$(foreach d,$(ALL),$(eval check@$(d): $(addprefix check@,$(filter $(ALL),$(call requires,$(d))))))
 
 rerun: build
 	@$(MAKE) -j$(RERUN_JOBS) $(addprefix rerun@,$(or $(DIRS),$(ALL)))

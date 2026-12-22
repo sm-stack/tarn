@@ -7,9 +7,7 @@ SOLADY_SHA := 0b96ce470f2ab3facccaa56c7aa9dd244dffb967ac9331f0747b5ad1c68f203d
 .PHONY: check layout regen audit osaka measure
 
 check: regen
-	cd formal && lake build +Spec
-	cd formal && lake env lean Negative.lean
-	cd formal && lake env lean ../Dependencies.lean
+	cd formal && lake build +Spec +Negative +Dependencies
 	$(RUN)
 
 layout:
