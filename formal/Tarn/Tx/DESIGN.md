@@ -536,7 +536,10 @@ reply that a chain can give.
 
 The fixture with one method for each rule is
 [tests/calls](../../../tests/calls/README.md), and its Negative file has the
-codes that the rules refuse.
+codes that the rules refuse. [tests/router](../../../tests/router/README.md) has a
+vault that pays under a transient lock and a router that calls it, a proxy for
+the rest. Its Spec proves the source's side of the lock and the bridge that no
+callee gets around it.
 
 ### Discipline for external calls
 

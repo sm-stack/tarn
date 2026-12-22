@@ -34,3 +34,13 @@ name = "Witness"
 
 [[lean_lib]]
 name = "Creation"
+
+[[lean_lib]]
+name = "Safe"
+srcDir = "../../tests/router/vault/formal"
+roots = ["Safe", "SafeSpec"]
+
+# The vault's Witness.lean in a namespace of its own, since a module cannot
+# import two that are called Verified. `make -C tests/router check` compares.
+[[lean_lib]]
+name = "SafeWitness"

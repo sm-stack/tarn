@@ -1,6 +1,7 @@
 import Bridge.CreateExample
 import Bridge.StoreExample
 import Bridge.Token
+import Bridge.Vault
 import Bridge.Examples
 
 open Osaka
@@ -662,3 +663,19 @@ open Osaka
 /-- info: 'Osaka.Tx.CreateExample.installs' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Osaka.Tx.CreateExample.installs
+
+/-- info: 'SafeRun.bytecode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms SafeRun.bytecode
+
+/-- info: 'Osaka.Tx.Vault.locks' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.Vault.locks
+
+/-- info: 'Osaka.Tx.Vault.untouched' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.Vault.untouched
+
+/-- info: 'Osaka.Tx.Vault.withdrawal' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.Vault.withdrawal

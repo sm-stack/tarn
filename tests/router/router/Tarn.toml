@@ -1,0 +1,4 @@
+kind = "tx"
+name = "router"
+entry = "dispatch"
+optimizer_runs = 2000
