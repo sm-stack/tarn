@@ -367,4 +367,120 @@ theorem addrs (bad w i ps k) : args bad w i (.addrs :: ps) k =
       args (wor bad (misplaced n rel len w i)) w (i+1) ps fun xs => k ((wadd (wadd 4 rel) 32,len),xs)) :=
   array .addrs .address rfl ..
 
+/-! ### `receive` and `fallback` -/
+
+/-- One test for each method, on a key no selector equals when the calldata
+    is shorter than one. -/
+def tree (ms : List Method) (key : Nat) (miss : Entry) : Entry :=
+  match ms with
+  | [] => miss
+  | m :: ms => if key = m.selector.toNat then serve m else tree ms key miss
+
+def routeKey (n x : Nat) : Nat := wor (wshr 224 x) (wshl 32 (wlt n 4))
+
+private theorem key_short {n x : Nat} (h : n < 4) (sel : BitVec 32) : routeKey n x ≠ sel.toNat := by
+  have big : 2^32 ≤ routeKey n x := by
+    unfold routeKey
+    rw [show wlt n 4 = 1 by simp [wlt,h],show wshl 32 1 = 2^32 from by decide +kernel]
+    exact Nat.right_le_or
+  have := sel.isLt
+  omega
+
+private theorem key_long {n x : Nat} (h : 4 ≤ n) : routeKey n x = wshr 224 x := by
+  unfold routeKey
+  rw [show wlt n 4 = 0 by simp [wlt,Nat.not_lt.mpr h],show wshl 32 0 = 0 from by decide +kernel]
+  exact Nat.or_zero _
+
+private theorem tree_miss {key : Nat} {miss : Entry} : ∀ {ms : List Method},
+    (∀ m ∈ ms, key ≠ m.selector.toNat) → tree ms key miss = miss
+  | [], _ => rfl
+  | m :: ms, h => by
+    rw [tree,ite_eq_right (h m (List.mem_cons_self ..))]
+    exact tree_miss fun x hx => h x (List.mem_cons_of_mem _ hx)
+
+private theorem named_cons (m : Method) (ms : List Method) (cd : Call) (enough : 4 ≤ dataSize cd) :
+    named (m :: ms) cd = (Prelude.selector cd == m.selector.toNat || named ms cd) := by
+  simp [named,enough]
+
+private theorem tree_eq (cd : TxCall) (s : Own) (miss : Entry) (enough : 4 ≤ dataSize cd.toCall) : ∀ ms : List Method,
+    tree ms (Prelude.selector cd.toCall) miss cd s = (if named ms cd.toCall then dispatch ms cd else miss cd) s
+  | [] => by simp [tree,named]
+  | m :: ms => by
+    have hit : dispatch (m :: ms) cd =
+        (if Prelude.selector cd.toCall = m.selector.toNat then serve m else dispatch ms) cd := by
+      rw [cons]; unfold Core.callWord; rfl
+    rw [tree,named_cons _ _ _ enough,hit]
+    by_cases eq : Prelude.selector cd.toCall = m.selector.toNat
+    · rw [ite_eq_left eq,ite_eq_left eq,beq_iff_eq.mpr eq,Bool.true_or,ite_eq_left rfl]
+    · rw [ite_eq_right eq,ite_eq_right eq,beq_eq_false_iff_ne.mpr eq,Bool.false_or]
+      exact tree_eq cd s miss enough ms
+
+private theorem keyed (ms : List Method) (miss : Entry) (cd : TxCall) (s : Own) :
+    tree ms (routeKey (dataSize cd.toCall) (cd.toCall 0)) miss cd s =
+      (if named ms cd.toCall then dispatch ms cd else miss cd) s := by
+  by_cases enough : 4 ≤ dataSize cd.toCall
+  · rw [key_long enough]; exact tree_eq cd s miss enough ms
+  · rw [tree_miss fun m _ => key_short (Nat.lt_of_not_le enough) m.selector]
+    simp [named,enough]
+
+theorem route_none (ms : List Method) (miss : Entry) :
+    route ms none miss = (Core.callSize >>= fun n => Core.callWord 0 >>= fun x =>
+      tree ms (routeKey n x) miss) := by
+  funext cd s
+  rw [getSize,getWord,keyed]
+  rfl
+
+theorem route_some (ms : List Method) (f miss : Entry) :
+    route ms (some f) miss = (Core.callSize >>= fun n =>
+      if n = 0 then f else Core.callWord 0 >>= fun x => tree ms (routeKey n x) miss) := by
+  funext cd s
+  rw [getSize]
+  by_cases z : dataSize cd.toCall = 0
+  · simp only [route,z,ite_true]
+  · simp only [route,z,ite_false]
+    rw [getWord,keyed]
+
+theorem tree_nil (key : Nat) (miss : Entry) : tree [] key miss = miss := rfl
+theorem tree_cons (m : Method) (ms : List Method) (key : Nat) (miss : Entry) :
+    tree (m :: ms) key miss =
+      (if key = m.selector.toNat then serve m else tree ms key miss : Tx (List Nat)) := rfl
+
+/-- Empty calldata runs `receive`, with whatever value. -/
+theorem route_empty (ms : List Method) (f miss : Entry) (cd : TxCall) (h : dataSize cd.toCall = 0) :
+    route ms (some f) miss cd = f cd := by simp only [route,h,ite_true]
+
+/-- Calldata without a selector of the table runs `fallback`. Without a
+    `receive` that includes empty calldata. -/
+theorem route_miss (ms : List Method) (receive : Option Entry) (miss : Entry) (cd : TxCall)
+    (h : named ms cd.toCall = false) (some : receive = none ∨ dataSize cd.toCall ≠ 0) :
+    route ms receive miss cd = miss cd := by
+  cases receive with
+  | none => simp only [route,h,Bool.false_eq_true,ite_false]
+  | some f =>
+    have some : dataSize cd.toCall ≠ 0 := some.resolve_left (by simp)
+    simp only [route,h,some,Bool.false_eq_true,ite_false]
+
+/-- An encoded call of a method in the table never reaches the other two. -/
+theorem route_encodeCall {ms : List Method} {m : Method} {vs : List SolidityABI.AbiValue}
+    (receive : Option Entry) (miss : Entry)
+    (distinct : ABI.Distinct ms) (mem : m ∈ ms) (ok : ABI.Canonical m vs)
+    (cd : TxCall) (pre : Own) (pay : m.payable = true ∨ cd.value = 0) :
+    route ms receive miss (input m vs cd) pre = invoked m vs cd (input m vs cd) pre := by
+  obtain ⟨sel,size,_,_,_⟩ := ok.layout cd.chain cd.value
+  have enough : 4 ≤ dataSize (input m vs cd).toCall := Nat.le_trans (Nat.le_add_right ..) size
+  have hit : named ms (input m vs cd).toCall = true := by
+    simp only [named,Bool.and_eq_true,decide_eq_true_eq,List.any_eq_true,beq_iff_eq]
+    exact ⟨enough,m,mem,sel⟩
+  rw [← dispatch_encodeCall distinct mem ok cd pre pay]
+  have some : dataSize (input m vs cd).toCall ≠ 0 := by omega
+  cases receive <;> simp only [route,hit,some,ite_true,ite_false]
+
+theorem runs_route {ms : List Method} {m : Method} {vs : List SolidityABI.AbiValue}
+    {code : List Nat} {receive : Option Entry} {miss : Entry}
+    (distinct : ABI.Distinct ms) (mem : m ∈ ms) (ok : ABI.Canonical m vs)
+    (cd : TxCall) (pre : Own) (pay : m.payable = true ∨ cd.value = 0)
+    (model : Runs (input m vs cd) pre code (route ms receive miss (input m vs cd) pre)) :
+    Runs (input m vs cd) pre code (invoked m vs cd (input m vs cd) pre) := by
+  rwa [← route_encodeCall receive miss distinct mem ok cd pre pay]
+
 end Tarn.Tx.External

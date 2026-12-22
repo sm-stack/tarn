@@ -10,7 +10,8 @@ def Flow.methods : Flow → List Flow
   | .method p => p :: p.methods
   | .choose _ a b => a.methods ++ b.methods
   | .branch _ a b p => a.methods ++ b.methods ++ p.methods
-  | .require _ _ p | .read _ _ p | .write _ _ _ p | .log _ _ p | .arg _ _ p | .recover _ _ p => p.methods
+  | .require _ _ p | .read _ _ p | .write _ _ _ p | .log _ _ p | .arg _ _ p | .recover _ _ p | .ask _ _ _ p | .codeSize _ _ p
+  | .reply _ _ p => p.methods
   | .loop _ a p => a.methods ++ p.methods
   | _ => []
 

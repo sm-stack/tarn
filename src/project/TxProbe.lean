@@ -70,9 +70,17 @@ def abi (env : Environment) (modules : Array ModuleIdx) (target : Name) : MetaM 
     selectors := selectors.push (sig, sel)
   -- Read the selector from each table literal, independently of route inference.
   let mut registered := false
+  let mut doors : Array String := #[]
   for (entry, handlers) in rows Tarn.Tx.External.tables env modules do
+    -- A route names the entries for calldata that no method takes.
+    let mut here : Array String := #[]
+    if let some d := definition? env modules entry then
+      if d.value.isAppOfArity ``Tarn.Tx.External.route 3 then
+        if (d.value.getArg! 1).isAppOf ``Option.some then here := here.push "receive()"
+        unless d.value.appArg!.isAppOf ``throw do here := here.push "fallback()"
+    doors := doors ++ here
     if entry == target then
-      if handlers.isEmpty then throwError "empty tx_dispatch table for {entry}"
+      if handlers.isEmpty && here.isEmpty then throwError "empty tx_dispatch table for {entry}"
       registered := true
     let some d := definition? env modules (entry ++ `methods) | throwError "missing table {entry}"
     let mut ms := d.value
@@ -104,12 +112,12 @@ def abi (env : Environment) (modules : Array ModuleIdx) (target : Name) : MetaM 
     pending := pending.tail!
     if seen.contains n then continue
     seen := seen.insert n
-    if n == ``Tarn.Tx.External.dispatch || n == ``Tarn.ABI.dispatch then
+    if n == ``Tarn.Tx.External.dispatch || n == ``Tarn.Tx.External.route || n == ``Tarn.ABI.dispatch then
       usesABI := true
       break
     if let some (.defnInfo d) := env.find? n then
       pending := d.value.getUsedConstants.toList ++ pending
-  let report := Json.mkObj [("selectors", toJson selectors), ("events", toJson topics),
+  let report := Json.mkObj [("selectors", toJson selectors), ("doors", toJson doors), ("events", toJson topics),
     ("registered", toJson registered), ("uses_abi", toJson usesABI)]
   IO.println s!"Tx ABI {report.compress}"
 

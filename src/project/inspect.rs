@@ -189,6 +189,8 @@ fn inline_dispatch_uses_entry_without_manifest_label() {
 #[derive(Deserialize)]
 pub(super) struct TxAbi {
     selectors: Vec<(String, u32)>,
+    /// `receive()` and `fallback()`, where the table has them.
+    doors: Vec<String>,
     events: Vec<(String, String)>,
     pub registered: bool,
     pub uses_abi: bool,
@@ -223,6 +225,9 @@ pub(super) fn tx_abi(module: &str, text: &str) -> Result<TxAbi> {
             .into());
         }
         println!("  {sig}  selector 0x{id:08x}");
+    }
+    for door in &report.doors {
+        println!("  {door}");
     }
     println!("Events in {module}");
     for (sig, topic) in &report.events {

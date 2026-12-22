@@ -1,0 +1,199 @@
+/- Code that calls, sizes or copies something other than the source says.
+   Each case replaces bytes of the checked artifact and is refused where the
+   original passes, or keeps the bytes and changes the order in the source. -/
+import Statements
+import Tarn.Tx.Patch
+
+open Tarn hiding dispatch
+open Tarn.Tx Tarn.Tx.DAG
+
+set_option maxRecDepth 16000
+
+/-- error: expected a Tx without arguments -/
+#guard_msgs in
+tx_dispatch wrongDoor [] receive pay
+
+/-- error: an entry has a method, receive or fallback -/
+#guard_msgs in
+tx_dispatch nothing []
+
+-- The buffer holds the second reply when the first is read.
+def stale : Tx (List Nat) := tarn_do
+  let a ← Tx.call 5 0 9 []
+  let b ← Tx.call 6 0 9 []
+  succeed b
+  relay a.2
+
+/-- error: a reply is read after another call replaced it
+---
+error: cannot evaluate code because 'readsStale.specialized.ap' uses 'sorry' and/or contains errors -/
+#guard_msgs in
+tx_dispatch readsStale [] fallback stale
+
+def payAll : Tx (List Nat) := tarn_do
+  let n ← Core.callSize
+  for i in [0:n] do
+    let r ← Tx.call i 0 9 []
+    succeed r
+  return []
+
+/-- error: a loop cannot make a call of unknown code
+---
+error: cannot evaluate code because 'paysEach.specialized.ap' uses 'sorry' and/or contains errors -/
+#guard_msgs in
+tx_dispatch paysEach [] fallback payAll
+
+namespace Verified
+
+private def accepts (a : Arm) (bs : List Nat) :=
+  check dispatch.read.nodes witness cuts bs a.1 a.2 none
+
+/-- The patch applies, the arm passes before it and is refused after it. -/
+private def refused (a : Arm) (old new : List Nat) : Bool :=
+  match patch code a.2.pc old new with
+  | some bs => accepts a code && !accepts a bs
+  | none => false
+
+example : (patch code payArm.2.pc [0xf1] [0xf1]).any (accepts payArm) = true := by decide +kernel
+
+/-! ### CALL -/
+
+theorem rejectCallAsCallcode : refused payArm [0xf1] [0xf2] = true := by decide +kernel
+theorem rejectCallAsBalance : refused payArm [0xf1] [0x31] = true := by decide +kernel
+theorem rejectCallGas : refused payArm [0x61,0xc3,0x50,0xf1] [0x61,0xc3,0x51,0xf1] = true := by decide +kernel
+-- The value and the address change places.
+theorem rejectCallOperands : refused payArm [0x84,0x86,0x61,0xc3,0x50] [0x86,0x84,0x61,0xc3,0x50] = true := by
+  decide +kernel
+-- An output window, input nobody asked for, and an address of all 32 bytes.
+theorem rejectCallOutput : refused sendArm [0x5f,0x5f,0x60,0x40,0x5f] [0x30,0x5f,0x60,0x40,0x5f] = true := by
+  decide +kernel
+theorem rejectCallLength : refused sendArm [0x5f,0x5f,0x60,0x40,0x5f] [0x5f,0x5f,0x60,0x20,0x5f] = true := by
+  decide +kernel
+theorem rejectCallInput : refused sendArm [0x60,0x44,0x35,0x60,0x20,0x52] [0x60,0x24,0x35,0x60,0x20,0x52] = true := by
+  decide +kernel
+theorem rejectWideAddress : refused sendArm [0x85,0x16] [0x80,0x16] = true := by decide +kernel
+-- Status zero goes on.
+theorem rejectIgnoredFailure : refused sendArm [0xf1,0x60,0x01,0x90,0x14] [0xf1,0x60,0x00,0x90,0x14] = true := by
+  decide +kernel
+
+/-! ### CALLCODE and DELEGATECALL -/
+
+theorem rejectCallcodeAsCall : refused borrowArm [0xf2] [0xf1] = true := by decide +kernel
+theorem rejectCallcodeOperands : refused borrowArm [0x84,0x86,0x8a,0xf2] [0x86,0x84,0x8a,0xf2] = true := by
+  decide +kernel
+theorem rejectSelector : refused borrowArm [0x77,0x16,0x02,0xf7] [0x77,0x16,0x02,0xf8] = true := by decide +kernel
+theorem rejectSelectorOffset : refused borrowArm [0x60,0x44,0x60,0x1c] [0x60,0x44,0x60,0x1b] = true := by
+  decide +kernel
+theorem rejectTypedLength : refused borrowArm [0x60,0x44,0x60,0x1c] [0x60,0x43,0x60,0x1c] = true := by
+  decide +kernel
+
+/-- `forward` is the end of the routing tree, outside every method. -/
+private def rest : Arm := (dispatch.read.body,Tarn.Tx.DAG.cut 0 [])
+
+theorem rejectDelegateAsCallcode : refused rest [0xf4] [0xf2] = true := by decide +kernel
+theorem rejectDelegateOperands : refused rest [0x84,0x87,0x36,0x5f,0x5f,0x37] [0x87,0x84,0x36,0x5f,0x5f,0x37] = true := by
+  decide +kernel
+theorem rejectShortForward : refused rest [0x36,0x5f,0x5f,0x37,0xf4] [0x34,0x5f,0x5f,0x37,0xf4] = true := by
+  decide +kernel
+theorem rejectShiftedForward : refused rest [0x36,0x5f,0x5f,0x37,0xf4] [0x36,0x59,0x5f,0x37,0xf4] = true := by
+  decide +kernel
+
+/-! ### STATICCALL and EXTCODESIZE
+
+`W - 1` is the gas of a closed call alone. The words at the top of the code
+hold `W - 2`, and `sum` takes it from the stack. -/
+
+theorem rejectClosedGas : refused rest ((0x7f :: Tarn.bytesOf 32 (Tarn.W-2)) ++ [0x5f,0x19])
+    ((0x7f :: Tarn.bytesOf 32 (Tarn.W-1)) ++ [0x5f,0x19]) = true := by decide +kernel
+-- The other of the two gas operands on the stack is `W - 1`.
+theorem rejectStaticGas : refused sumArm [0x84,0x89,0xfa] [0x84,0x88,0xfa] = true := by decide +kernel
+theorem rejectStaticAsDelegate : refused sumArm [0xfa] [0xf4] = true := by decide +kernel
+theorem rejectStaticAddress : refused sumArm [0x84,0x89,0xfa] [0x83,0x89,0xfa] = true := by decide +kernel
+theorem rejectCodeHash : refused sumArm [0x3b] [0x3f] = true := by decide +kernel
+theorem rejectOtherCodeSize : refused sumArm [0x80,0x3b] [0x30,0x3b] = true := by decide +kernel
+theorem rejectOwnCodeSize : refused sumArm [0x3b] [0x38] = true := by decide +kernel
+
+-- The same bytes, and a source in which the size is another word.
+private def renamed : Flow → Flow
+  | .codeSize a j p => .codeSize a (j+1) p
+  | .require c d p => .require c d (renamed p)
+  | p => p
+
+theorem rejectSizeBinding : renamed sumArm.1 ≠ sumArm.1 ∧
+    accepts (renamed sumArm.1,sumArm.2) code = false := by decide +kernel
+
+/-! ### What is read of a reply -/
+
+theorem rejectSkippedCopy : refused sumDoneArm [0x5f,0x3e,0x5f,0x51] [0x50,0x50,0x5f,0x51] = true := by decide +kernel
+theorem rejectCopyOffset : refused sendArm [0x60,0x20,0x5f,0x5f,0x3e] [0x60,0x20,0x59,0x5f,0x3e] = true := by
+  decide +kernel
+theorem rejectCopyLength : refused sendArm [0x60,0x20,0x5f,0x5f,0x3e] [0x60,0x1f,0x5f,0x5f,0x3e] = true := by
+  decide +kernel
+theorem rejectCopyTarget : refused sumDoneArm [0x60,0x24,0x35,0x60,0x20,0x90,0x5f,0x3e]
+    [0x60,0x24,0x35,0x60,0x20,0x90,0x59,0x3e] = true := by decide +kernel
+theorem rejectCalldataCopy : refused sumDoneArm [0x3e] [0x37] = true := by decide +kernel
+theorem rejectReplySize : refused sumDoneArm [0x3d] [0x36] = true := by decide +kernel
+
+theorem rejectRelayedRevert : refused borrowDoneArm [0xf3] [0xfd] = true := by decide +kernel
+theorem rejectReturnedFailure : refused payFailedArm [0xfd] [0xf3] = true := by decide +kernel
+theorem rejectRelayLength : refused borrowDoneArm [0x3e,0x3d,0x5f,0xf3] [0x3e,0x36,0x5f,0xf3] = true := by
+  decide +kernel
+theorem rejectRelayOffset : refused borrowDoneArm [0x3d,0x5f,0x5f,0x3e] [0x3d,0x59,0x5f,0x3e] = true := by
+  decide +kernel
+
+/-! ### Nothing crosses a call
+
+`pay` writes its count, calls, and reads the count again. Here the code is
+the same and the source reads or writes on the other side of the call. -/
+
+private def early : Flow → Flow
+  | .ask q x j p => .read (.slot 1) (j+4) (.ask q x j p)
+  | .require c d p => .require c d (early p)
+  | .read q j p => .read q j (early p)
+  | .write t k v p => .write t k v (early p)
+  | p => p
+
+private def late : Flow → Flow
+  | .write t k v (.ask q x j p) => .ask q x j (.write t k v p)
+  | .require c d p => .require c d (late p)
+  | .read q j p => .read q j (late p)
+  | p => p
+
+theorem rejectEarlyRead : early payArm.1 ≠ payArm.1 ∧ accepts (early payArm.1,payArm.2) code = false := by
+  decide +kernel
+theorem rejectLateWrite : late payArm.1 ≠ payArm.1 ∧ accepts (late payArm.1,payArm.2) code = false := by
+  decide +kernel
+
+end Verified
+
+/-! The same with the code changed. A contract that calls and returns its
+slot 0, assembled by hand once in order and once with the SLOAD first. -/
+namespace Hoisted
+
+private def entry : DAG.Entry :=
+  ⟨[.num 5,.num 0,.num 9,.wvar 3,.wvar 4],
+   .ask (.call 0 1 2) (.words []) 3 (.read (.slot 1) 4 (.finish [4]))⟩
+
+private def call := [0x5f,0x5f,0x5f,0x5f,0x5f,0x60,5,0x60,9,0xf1,0x50]
+private def answer := [0x5f,0x52,0x60,32,0x5f,0xf3]
+private def inOrder := call ++ [0x5f,0x54] ++ answer
+private def hoisted := [0x5f,0x54] ++ call ++ answer
+
+private def node (i : Nat) (tag : Tarn.Kernel.Tag) : Tarn.Kernel.Entry := .node ⟨i,tag,[]⟩
+private def witness : Witness :=
+  ⟨entry.nodes,[0,1,2,3,4],entry.nodes,[0,1,2,3,4],
+   [node 0 (.lit 5),node 1 (.lit 0),node 2 (.lit 9),node 3 (.is 3),node 4 (.is 4)],[0,1,2,3,4]⟩
+
+private def cuts := layout [(0,⟨7,[]⟩),(10,⟨2,[]⟩),(13,⟨4,[]⟩)]
+
+theorem acceptInOrder : accepts entry witness cuts inOrder = true := by decide +kernel
+
+/-- Whatever cuts are proposed: the code has no call where the source has
+    its first effect. -/
+theorem rejectHoisted (spans : List (Nat × Span)) :
+    spans ∈ (List.range 20).map (fun n => [(0,⟨n,[]⟩),(10,⟨2,[]⟩),(13,⟨4,[]⟩)]) →
+    accepts entry witness (layout spans) hoisted = false := by
+  revert spans
+  decide +kernel
+
+end Hoisted

@@ -68,6 +68,51 @@ impl<'a> Builder<'a> {
         (tail, gas)
     }
 
+    /// A call whose reply is a status and the return buffer: it names no
+    /// output window. The input is written from 0, a selector as the end of
+    /// the word before the arguments. The gas is the call's own on a warm
+    /// account without a value, and not what the callee takes.
+    fn call_unknown(&mut self, ops: &mut Vec<Op>, call: crate::graph::Effect, form: crate::graph::Form,
+        mut args: Vec<u32>, input: &[u32], r: Option<u32>) {
+        use crate::graph::{Effect, Form};
+        let words = if form == Form::Whole { &[] } else { input };
+        for (i, &word) in words.iter().enumerate() {
+            self.emit(ops, &[word], false, false, None, 0x52, 3, Some(U256::from(i * 32)));
+        }
+        // The address is on top of the value, and the gas on top of both.
+        if args.len() == 3 {
+            args.swap(0, 1);
+        }
+        if form == Form::Whole {
+            args.insert(0, input[0]);
+        }
+        self.emit(ops, &args, false, false, r, 0, 100, None);
+        let op = ops.last_mut().unwrap();
+        let imm = |op: &mut Op, at: usize, value: usize| {
+            op.req.insert(at, IMM | op.imms.len() as u32);
+            op.imms.push(U256::from(value));
+            op.gas += 3 - u32::from(value == 0);
+        };
+        let (offset, len) = if form == Form::Typed { (28, 32 * words.len() - 28) } else { (0, 32 * words.len()) };
+        if form == Form::Whole {
+            imm(op, 1, 0);
+            op.tail = vec![0x36, 0x5f, 0x5f, 0x37];
+            op.gas += 9;
+        } else {
+            imm(op, 0, offset);
+            imm(op, 0, len);
+            op.tail.clear();
+        }
+        imm(op, 0, 0);
+        imm(op, 0, 0);
+        op.tail.push(match call {
+            Effect::Call(_) => 0xf1,
+            Effect::CallCode(_) => 0xf2,
+            Effect::Delegate(_) => 0xf4,
+            _ => 0xfa,
+        });
+    }
+
     pub(super) fn node(&mut self, id: usize, ops: &mut Vec<Op>) -> Result<(), String> {
         let r = Some(id as u32);
         // A loop, a call or a hash of whole words may write where the
@@ -215,6 +260,21 @@ impl<'a> Builder<'a> {
                             self.emit(ops, &[word], false, false, None, 0x52, 3, Some(U256::from(base + i * 32)));
                         }
                     }
+                    Call(form) | CallCode(form) | Delegate(form) | Static(form) => {
+                        let input = args.split_off(op.operands());
+                        self.call_unknown(ops, op, form, args, &input, r);
+                    }
+                    CodeSize => self.emit(ops, &args, false, false, r, 0x3b, 100, None),
+                    // The word goes to 0 and is read back at once.
+                    ReplyWord => {
+                        self.emit(ops, &args, false, false, r, 0, 14, Some(U256::ZERO));
+                        let op = ops.last_mut().unwrap();
+                        op.req.insert(0, IMM | op.imms.len() as u32);
+                        op.imms.push(U256::from(32));
+                        op.tail = vec![0x3e, 0x5f, 0x51];
+                    }
+                    // `return_tail` writes the exit.
+                    Relay | Bubble => {}
                     // The emitter settles the stack there (`structured/turns.rs`).
                     Head | Next(_) => {}
                     Recover => {

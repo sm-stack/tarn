@@ -144,7 +144,7 @@ pub(super) fn arrangements_new(
 ) -> Vec<(Vec<u32>, u32, Vec<u8>)> {
     // For a wide call, compare copying every operand with moving
     // last uses into place. Avoid enumerating full stack permutations.
-    if (op.is_call() || !op.more.is_empty()) && op.req.len() > 4 {
+    if (op.is_call() || !op.more.is_empty() || op.is_unknown_call()) && op.req.len() > 4 {
         let moved = swapped_up(start, op, need, opt, mem);
         let (mut stack, mut cost, mut bytes) = (start.to_vec(), 0u32, Vec::new());
         let direct = op.req.iter().all(|&r| {

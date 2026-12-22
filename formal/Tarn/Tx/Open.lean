@@ -1,0 +1,484 @@
+/- Calls whose callee is unknown, in generated code: CALL, CALLCODE,
+   DELEGATECALL and an open STATICCALL, the size of an account's code, and
+   what is read of the reply. A call leaves no output window. The code
+   copies what it reads from the return buffer, and copying past its end
+   halts. A closed STATICCALL has the gas operand `W - 1` and no rule here.
+
+   Each rule ends at one point of the code, and what follows is proved for
+   every answer. So the optimizer works between two calls and never moves
+   an effect or a read across one. -/
+import Tarn.Tx.Boundary
+import Tarn.Tx.Actions
+
+namespace Tarn.Tx.DAG
+open Kernel
+
+private local instance : Modulus P := ⟨by decide, by decide⟩
+
+/-- A call, with the graph IDs of its operands. -/
+inductive Ask where
+  | call (addr value gas : Nat)
+  | callcode (addr value gas : Nat)
+  | delegate (addr gas : Nat)
+  | static (addr gas : Nat)
+  deriving Repr, DecidableEq
+
+/-- The input bytes. `typed` puts four bytes of a word before the others,
+    and `whole` is the calldata, whose size is node `n`. -/
+inductive Input where
+  | words (xs : List Nat)
+  | typed (sel : Nat) (xs : List Nat)
+  | whole (n : Nat)
+  deriving Repr, DecidableEq
+
+def Input.bytes (cd : Call) (v : Nat → Nat) : Input → List Nat
+  | .words xs => wordsBytes (xs.map v)
+  | .typed s xs => callData (v s) (xs.map v)
+  | .whole n => bytesAt cd.data 0 (v n)
+
+/-- A reply as the code sees it: the return buffer, the status and what is
+    left of the account. -/
+def heard (s : Own) (k : List Nat → Nat → Own → Run) : Reply → Run
+  | .failed d => k d 0 s
+  | .ok d st added => k d 1 (s.afterCall st added)
+
+def Ask.eval (cd : TxCall) (v : Nat → Nat) (s : Own) (input : List Nat)
+    (k : List Nat → Nat → Own → Run) : Ask → Run
+  | .call a x g =>
+    if cd.static && v x > 0 then .halts else .ask (.call (v a) (v x) (v g) input) s (heard s k)
+  | .callcode a x g => .ask (.callcode (v a) (v x) (v g) input) s (heard s k)
+  | .delegate a g => .ask (.delegate (v a) (v g) input) s (heard s k)
+  | .static a g => .ask (.static (v a) (v g) input) s fun r => k r.2 (boolWord r.1) s
+
+def Ask.op : Ask → Tx.Op
+  | .call .. => .call
+  | .callcode .. => .callcode
+  | .delegate .. => .delegate
+  | .static .. => .base .staticcall
+
+/-- The operands above the input, the top of the stack first. -/
+def Ask.args : Ask → List Nat
+  | .call a x g | .callcode a x g => [g,a,x]
+  | .delegate a g | .static a g => [g,a]
+
+def Ask.addr : Ask → Nat
+  | .call a .. | .callcode a .. | .delegate a _ | .static a _ => a
+
+/-- The machine is stuck at a wider address, so the code has to cut it. -/
+def narrow (c : Ctx) (i : Nat) : Bool :=
+  match c.node i with
+  | some (.num a) => decide (a < 2^160)
+  | some (.op .and [x,m]) => decide (x < i ∧ m < i ∧ c.node m = some (.num (2^160-1)))
+  | _ => false
+
+/-- An open STATICCALL has a constant gas operand other than `W - 1`. -/
+def Ask.gasOk (c : Ctx) (w : Witness) : Ask → Bool
+  | .static _ g => match c.node (w.atN g) with
+    | some (.num n) => decide (n % W ≠ W - 1)
+    | _ => false
+  | _ => true
+
+/-- The input lies in memory as the graph says, and is as long. `whole` is
+    copied right before the call, so nothing is asked of memory. -/
+def Input.lies (g : Nodes) (w : Witness) (s : CState) (off : Nat) (len : Tag) : Input → Bool
+  | .words xs => decide (len = .lit (32 * xs.length)) && allBelowB g.length xs &&
+      checkOuts P (bare w.low) s.mem off (xs.map w.atN)
+  | .typed sel xs => decide (28 ≤ off ∧ len = .lit (4 + 32 * xs.length)) && allBelowB g.length (sel::xs) &&
+      checkOuts P (bare w.low) s.mem (off-28) ((sel::xs).map w.atN)
+  | .whole n => decide (off = 0 ∧ n < g.length) && exactIs P (bare w.low) len (w.atN n) &&
+      decide ((bare w.low).node (w.atN n) = some .size)
+
+/-- CALLDATACOPY of all the calldata to 0. -/
+def wholeCode : List (Nat × Instr × Nat) :=
+  [(0,.cdsize,1),(1,.push 0,2),(2,.push 0,3),(3,.cdcopy,4)]
+
+def Input.copied (code : List Nat) (pc : Nat) : Input → Option Nat
+  | .whole _ => if (wholeCode.all fun (k,i,n) => decide (opcode code (pc+k) = some (.base i,pc+n))) = true
+      then some (pc+4) else none
+  | _ => some pc
+
+/-- The call at `s`. Its status becomes word `j`. -/
+def ask (g : Nodes) (w : Witness) (code : List Nat) (s : CState) (q : Ask) (x : Input) (j : Nat) :
+    Option CState :=
+  match drop q.args.length s.tags with
+  | .lit off :: len :: .lit _ :: .lit 0 :: ts =>
+    let r := w.atN j
+    (x.copied code s.pc).bind fun pc =>
+      if (opcode code pc = some (q.op,pc+1) ∧ operands g w s.tags q.args = true ∧
+          narrow (bare w.low) (w.atN q.addr) = true ∧ q.gasOk (bare w.low) w = true) ∧
+          x.lies g w s off len = true ∧
+          (bare w.low).node r = some (.wvar j) ∧ fresh w.low j r ts = true then
+        some ⟨pc+1,.is r :: ts,[]⟩
+      else none
+  | _ => none
+
+/-- What a bound word leaves on the stack. -/
+theorem bound {g w cd e j a ts st} (v : Valid g w) (ha : a < W)
+    (node : (bare w.low).node (w.atN j) = some (.wvar j))
+    (fr : fresh w.low j (w.atN j) ts = true) (hs : Stack w.low cd e ts st) :
+    Stack w.low cd (bindWord e j a) (.is (w.atN j) :: ts) (a :: st) := by
+  refine ⟨⟨?_,ha⟩,rebind fr a hs⟩
+  rw [Kernel.den_wvar _ _ _ _ _ (ctx_node v.low node)]
+  simp [bindWord,put]
+
+theorem bounded {e j a} (he : Bounded e) (ha : a < W) : Bounded (bindWord e j a) := by
+  intro k
+  simp only [bindWord,put]
+  split <;> first | exact ha | exact he k
+
+theorem narrow_ok {g w i cd e} (v : Valid g w) (h : narrow (bare w.low) i = true) :
+    value w.low cd e i < 2^160 := by
+  unfold narrow at h
+  show Kernel.den _ _ _ _ _ _ < _
+  split at h
+  · rename_i n
+    rw [Kernel.den_num _ _ _ _ _ (ctx_node v.low n)]
+    exact of_decide_eq_true h
+  · rename_i n
+    obtain ⟨lx,lm,m⟩ := of_decide_eq_true h
+    rw [Kernel.den_op _ _ _ _ _ (ctx_node v.low n) ⟨lx,lm,trivial⟩]
+    simp only [Op.eval,List.map_cons,List.map_nil]
+    rw [Kernel.den_num _ _ _ _ _ (ctx_node v.low m)]
+    exact Nat.lt_of_le_of_lt Nat.and_le_right (by decide)
+  · cases h
+
+/-- The selector is the end of a word, and the arguments come after it. -/
+theorem typed_bytes (f : Nat → Nat) (o n : Nat) :
+    bytesAt f (o+28) (4+32*n) = callData (loadWord f o) (readWords f (o+32) n) := by
+  have word := bytesAt_word f o
+  rw [show 32 = 28+4 from rfl,bytesAt_add,bytesOf_split] at word
+  have len : (bytesAt f o 28).length = (bytesOf 28 (loadWord f o >>> (8*4))).length := by
+    rw [bytesAt_length,bytesOf_length]
+  rw [bytesAt_add,(List.append_inj word len).2,Nat.add_assoc,bytesAt_words]
+  rfl
+
+
+/-- The call instruction itself. The stack and the input are given. -/
+theorem asks_ok {code cd} {ex : Extra} {pc : Nat} {q : Ask} {v : Nat → Nat} {own : Own}
+    {off len o : Nat} {rest : List Nat} {mem : Nat → Nat} {e : Kernel.Env} {j : Nat}
+    {k : List Nat → Tail}
+    (dec : fetch (ex.full code) pc = some (q.op,pc+1)) (near : v q.addr < 2^160)
+    (far : ∀ a n, q = .static a n → v n ≠ W - 1)
+    (next : ∀ d a own, a < 2 → From cd (ex.full code) ⟨⟨pc+1,a::rest,mem⟩,own,d⟩ (k d (bindWord e j a) own)) :
+    From cd (ex.full code) ⟨⟨pc,q.args.map v ++ off::len::o::0::rest,mem⟩,own,ex.ret⟩
+      (q.eval cd v own (bytesAt mem off len) fun d a s => k d (bindWord e j a) s) := by
+  have near : ¬ 2^160 ≤ v q.addr := Nat.not_le.mpr near
+  have after : ∀ r, From cd (ex.full code) (replied (pc+1) rest mem o 0 own r)
+      (heard own (fun d a s => k d (bindWord e j a) s) r) := by
+    intro r
+    have none : ∀ d : List Nat, copyBytes d o 0 mem = mem := fun d => by
+      funext i; simp only [copyBytes,Nat.zero_min]; exact ite_eq_right (by omega)
+    cases r <;> simp only [replied,resume,heard,none] <;> exact next _ _ _ (by decide)
+  cases q with
+  | call a x n =>
+    have near : ¬ 2^160 ≤ v a := near
+    simp only [Ask.eval]
+    split
+    · rename_i yes
+      rw [From]
+      exact ⟨1,by simp only [segment,step,dec,Ask.op,Ask.args,execute,List.map_cons,List.map_nil,List.cons_append,
+        List.nil_append,ite_eq_right near,ite_eq_left yes]⟩
+    · rename_i no
+      rw [From]
+      exact ⟨1,_,by simp only [segment,step,dec,Ask.op,Ask.args,execute,List.map_cons,List.map_nil,List.cons_append,
+        List.nil_append,ite_eq_right near,ite_eq_right no],after⟩
+  | callcode a x n =>
+    have near : ¬ 2^160 ≤ v a := near
+    simp only [Ask.eval]
+    rw [From]
+    exact ⟨1,_,by simp only [segment,step,dec,Ask.op,Ask.args,execute,List.map_cons,List.map_nil,List.cons_append,
+      List.nil_append,ite_eq_right near],after⟩
+  | delegate a n =>
+    have near : ¬ 2^160 ≤ v a := near
+    simp only [Ask.eval]
+    rw [From]
+    exact ⟨1,_,by simp only [segment,step,dec,Ask.op,Ask.args,execute,List.map_cons,List.map_nil,List.cons_append,
+      List.nil_append,ite_eq_right near],after⟩
+  | static a n =>
+    have far := far a n rfl
+    have near : ¬ 2^160 ≤ v a := near
+    simp only [Ask.eval]
+    rw [From]
+    refine ⟨1,fun a => resume (pc+1) rest mem o 0 own a.1 a.2,by simp only [segment,step,dec,Ask.op,Ask.args,execute,baseStep,List.map_cons,List.map_nil,List.cons_append,
+      List.nil_append,ite_eq_right far,ite_eq_left (Nat.not_le.mp near)],fun r => ?_⟩
+    have none : copyBytes r.2 o 0 mem = mem := by
+      funext i; simp only [copyBytes,Nat.zero_min]; exact ite_eq_right (by omega)
+    simp only [resume,none]
+    exact next r.2 (boolWord r.1) own (by unfold boolWord; split <;> decide)
+
+theorem ask_ok {z g w code cd} {ex : Extra} {s q x j t} {k : List Nat → Tail} (v : Valid g w)
+    (h : ask g w code s q x j = some t)
+    (next : ∀ d, Resume w.low code cd {ex with ret := d} t (Reach [j] z) (k d)) :
+    Resume w.low code cd ex s z fun e own =>
+      q.eval cd (value g cd e) own (x.bytes cd.toCall (value g cd e)) fun d a s => k d (bindWord e j a) s := by
+  intro e own m hz he hm
+  simp only [ask] at h
+  split at h <;> try contradiction
+  rename_i off len o ts tags
+  obtain ⟨pc,copied,h⟩ := Option.bind_eq_some_iff.mp h
+  split at h <;> try contradiction
+  rename_i ok
+  cases h
+  obtain ⟨⟨dec,args,near,gas⟩,lies,node,fr⟩ := ok
+  rw [opcode_eq] at dec
+  replace dec := ex.fetch dec
+  obtain ⟨rest,eq,hs⟩ := pop v args he hm.2.1
+  rw [tags] at hs
+  obtain ⟨o',_,rfl,ho,h1⟩ := rel_cons hs
+  obtain ⟨n,_,rfl,hn,h2⟩ := rel_cons h1
+  obtain ⟨x',_,rfl,_,h3⟩ := rel_cons h2
+  obtain ⟨y,r,rfl,hy,h4⟩ := rel_cons h3
+  change o' = off at ho
+  change y = 0 at hy
+  subst o' y
+  have addr : q.addr < g.length := by
+    have lt := allBelowB_sound _ (Bool.and_eq_true_iff.mp args).1
+    cases q <;> exact lt.2.1
+  have gasLt : ∀ a n, q = .static a n → n < g.length := by
+    rintro a n rfl
+    exact (allBelowB_sound _ (Bool.and_eq_true_iff.mp args).1).1
+  have near : value g cd e q.addr < 2^160 := by
+    rw [← v.refines cd e _ he addr]
+    exact narrow_ok v near
+  have far : ∀ a n, q = .static a n → value g cd e n ≠ W - 1 := by
+    rintro a n eq
+    have lt := gasLt a n eq
+    subst eq
+    simp only [Ask.gasOk] at gas
+    split at gas <;> try contradiction
+    rename_i c nd
+    have ne := of_decide_eq_true gas
+    rw [← v.refines cd e _ he lt]
+    show Kernel.den _ _ _ _ _ _ ≠ _
+    rw [Kernel.den_num _ _ _ _ _ (ctx_node v.low nd)]
+    rintro rfl
+    exact ne (by decide)
+  have go (mem : Nat → Nat) (same : bytesAt mem off n = x.bytes cd.toCall (value g cd e)) :
+      From cd (ex.full code) ⟨⟨pc,m.stack,mem⟩,own,ex.ret⟩
+        (q.eval cd (value g cd e) own (x.bytes cd.toCall (value g cd e)) fun d a s => k d (bindWord e j a) s) := by
+    rw [eq,← same]
+    refine asks_ok dec near far fun d a own lt => ?_
+    have lt : a < W := Nat.lt_trans lt (by decide)
+    exact next d _ _ _ (reach_bind hz j _) (bounded he lt) ⟨rfl,bound v lt node fr h4,memOk_nil' _⟩
+  cases x with
+  | words xs =>
+    cases copied
+    simp only [Input.lies,Bool.and_eq_true,decide_eq_true_eq] at lies
+    obtain ⟨⟨rfl,lt⟩,outs⟩ := lies
+    change n = 32 * xs.length at hn
+    subst n
+    have mem := checkOuts_sound v.low hm.2.2 _ _ outs
+    rw [List.length_map,refs v cd e he xs lt] at mem
+    have run := go m.mem (by rw [bytesAt_words,mem]; rfl)
+    rwa [← hm.1] at run
+  | typed sel xs =>
+    cases copied
+    simp only [Input.lies,Bool.and_eq_true,decide_eq_true_eq] at lies
+    obtain ⟨⟨⟨big,rfl⟩,lt⟩,outs⟩ := lies
+    change n = 4 + 32 * xs.length at hn
+    subst n
+    have mem := checkOuts_sound v.low hm.2.2 _ _ outs
+    rw [List.length_map,refs v cd e he _ lt] at mem
+    simp only [List.length_cons,readWords,List.map_cons,List.cons.injEq] at mem
+    have run := go m.mem (by
+      have b := typed_bytes m.mem (off-28) xs.length
+      rw [Nat.sub_add_cancel big,mem.1,mem.2] at b
+      exact b)
+    rwa [← hm.1] at run
+  | whole i =>
+    simp only [Input.copied] at copied
+    split at copied <;> try contradiction
+    rename_i steps
+    cases copied
+    simp only [Input.lies,Bool.and_eq_true,decide_eq_true_eq] at lies
+    obtain ⟨⟨⟨rfl,lt⟩,tag⟩,sized⟩ := lies
+    simp only [wholeCode,List.all_cons,List.all_nil,Bool.and_true,Bool.and_eq_true,decide_eq_true_eq,opcode_eq] at steps
+    obtain ⟨p0,p1,p2,p3⟩ := steps
+    replace p0 := ex.fetch p0
+    rw [Nat.add_zero] at p0
+    replace p1 := ex.fetch p1
+    replace p2 := ex.fetch p2
+    replace p3 := ex.fetch p3
+    have hn : n = value w.low cd e (w.atN i) := (exactIs_sound v.low hn tag).1
+    have size : value w.low cd e (w.atN i) = cd.size % W := Kernel.den_size _ _ _ _ _ (ctx_node v.low sized)
+    have width : n = cd.size % W := hn.trans size
+    have run := go (copyData cd.data 0 0 n m.mem) (by
+      show _ = bytesAt cd.data 0 (value g cd e i)
+      rw [← v.refines cd e i he lt,← hn]
+      refine bytesAt_congr _ _ _ fun i hi => ?_
+      simp only [copyData,Nat.zero_add]
+      rw [ite_eq_left ⟨Nat.zero_le _,hi⟩,Nat.sub_zero,Nat.mod_mod])
+    obtain ⟨pc,st,mem⟩ := m
+    have hpc : pc = s.pc := hm.1
+    subst hpc
+    refine onward (m' := ⟨⟨s.pc+1,n::st,mem⟩,own,ex.ret⟩) ?_ <|
+      onward (m' := ⟨⟨s.pc+2,0::n::st,mem⟩,own,ex.ret⟩) ?_ <|
+      onward (m' := ⟨⟨s.pc+3,0::0::n::st,mem⟩,own,ex.ret⟩) ?_ <|
+      onward (m' := ⟨⟨s.pc+4,st,copyData cd.data 0 0 n mem⟩,own,ex.ret⟩) ?_ run
+    · rw [width]; simp only [step,p0]; rfl
+    · simp only [step,p1]; rfl
+    · simp only [step,p2]; rfl
+    · simp only [step,p3]; rfl
+
+/-- EXTCODESIZE. The machine cuts the address itself. -/
+def codeSize (g : Nodes) (w : Witness) (code : List Nat) (s : CState) (a j : Nat) : Option CState :=
+  let r := w.atN j
+  let ts := drop 1 s.tags
+  if opcode code s.pc = some (Tx.Op.codeSize,s.pc+1) ∧ operands g w s.tags [a] = true ∧
+      (bare w.low).node r = some (.wvar j) ∧ fresh w.low j r ts = true then
+    some ⟨s.pc+1,.is r :: ts,[]⟩
+  else none
+
+theorem codeSize_ok {z g w code cd} {ex : Extra} {s a j t k} (v : Valid g w)
+    (h : codeSize g w code s a j = some t) (next : Resume w.low code cd ex t (Reach [j] z) k) :
+    Resume w.low code cd ex s z fun e own =>
+      .ask (.codeSize (value g cd e a % 2^160)) own fun n => k (bindWord e j (n % W)) own := by
+  intro e own m hz he hm
+  simp only [codeSize,opcode_eq] at h
+  split at h <;> try contradiction
+  rename_i ok
+  cases h
+  obtain ⟨dec,args,node,fr⟩ := ok
+  replace dec := ex.fetch dec
+  obtain ⟨rest,eq,hs⟩ := pop v args he hm.2.1
+  obtain ⟨pc,st,mem⟩ := m
+  have hpc : pc = s.pc := hm.1
+  subst hpc
+  simp only at eq
+  subst eq
+  rw [From]
+  refine ⟨1,fun n => ⟨⟨s.pc+1,n % W :: rest,mem⟩,own,ex.ret⟩,?_,fun n => ?_⟩
+  · simp only [segment,step,dec,execute,List.map_cons,List.map_nil,List.cons_append,List.nil_append]
+  · have lt : n % W < W := Nat.mod_lt _ (by decide)
+    exact next _ _ _ (reach_bind hz j _) (bounded he lt) ⟨rfl,bound v lt node fr hs,memOk_nil' _⟩
+
+/-- RETURNDATACOPY of the word at offset `at_`. The word becomes word `j`
+    and is all that is known of memory afterwards. -/
+def copy (g : Nodes) (w : Witness) (code : List Nat) (s : CState) (at_ j : Nat) : Option CState :=
+  match s.tags with
+  | .lit dst :: o :: .lit len :: ts =>
+    let r := w.atN j
+    if (opcode code s.pc = some (Tx.Op.retCopy,s.pc+1) ∧ operands g w [o] [at_] = true ∧ len = 32) ∧
+        (bare w.low).node r = some (.wvar j) ∧ fresh w.low j r ts = true then
+      some ⟨s.pc+1,ts,[Seg.word dst (.is r)]⟩
+    else none
+  | _ => none
+
+theorem copy_ok {z g w code cd} {ex : Extra} {s at_ j t k} (v : Valid g w)
+    (h : copy g w code s at_ j = some t) (next : Resume w.low code cd ex t (Reach [j] z) k) :
+    Resume w.low code cd ex s z fun e own =>
+      if value g cd e at_ + 32 ≤ ex.ret.length then
+        k (bindWord e j (replyAt ex.ret (value g cd e at_))) own
+      else .halts := by
+  intro e own m hz he hm
+  simp only [copy,opcode_eq] at h
+  split at h <;> try contradiction
+  rename_i dst o len ts tags
+  split at h <;> try contradiction
+  rename_i ok
+  cases h
+  obtain ⟨⟨dec,args,rfl⟩,node,fr⟩ := ok
+  replace dec := ex.fetch dec
+  have stack := hm.2.1
+  rw [tags] at stack
+  obtain ⟨_,_,eq,ha,h1⟩ := rel_cons stack
+  obtain ⟨b,_,rfl,hb,h2⟩ := rel_cons h1
+  obtain ⟨_,r,rfl,hc,h3⟩ := rel_cons h2
+  cases ha; cases hc
+  obtain ⟨_,at_eq,_⟩ := pop v args he (st := [b]) ⟨hb,trivial⟩
+  simp only [List.map_cons,List.map_nil,List.cons_append,List.nil_append,List.cons.injEq] at at_eq
+  dsimp only
+  rw [← at_eq.1]
+  split
+  · rename_i enough
+    have lt := loadWord_lt (fun i => (ex.ret.drop b).getD i 0) 0
+    have top := bound (cd := cd) (e := e) v lt node fr h3
+    refine onward (m' := ⟨⟨s.pc+1,r,copyBytes (ex.ret.drop b) dst 32 m.mem⟩,own,ex.ret⟩)
+      (by simp only [step,hm.1,dec,execute,eq,enough,ite_true])
+      (next _ _ _ (reach_bind hz j _) (bounded he lt) ⟨rfl,top.2,fun asm _ => ?_⟩)
+    have len : min 32 (ex.ret.drop b).length = 32 := by
+      rw [List.length_drop]; exact Nat.min_eq_left (by omega)
+    refine holds_here (w := Seg.word dst _) (a := dst) rfl top.1 (fun k h1 h2 => ?_)
+      (fun k hk => ?_) (fun _ _ => lt) (memOk_nil' m.mem asm ‹_›)
+    · have h2' : k < dst + 32 := h2
+      rw [Nat.zero_add,getD_loadWord _ 0 (by omega : k - dst < 32)]
+      simp only [copyBytes,len]
+      rw [ite_eq_left ⟨h1,h2'⟩,Nat.mod_mod,Nat.zero_add]
+    · have hk' : k < dst ∨ dst + 32 ≤ k := hk
+      simp only [copyBytes,len]
+      rw [ite_eq_right (by omega)]
+  · rename_i short
+    rw [From]
+    exact ⟨1,by simp only [segment,step,hm.1,dec,execute,eq,short,ite_false]⟩
+
+/-- The whole return buffer to 0, then its size and 0 for the exit. -/
+def relayCode : List (Nat × Tx.Op × Nat) :=
+  [(0,.retSize,1),(1,.base (.push 0),2),(2,.base (.push 0),3),(3,.retCopy,4),(4,.retSize,5),(5,.base (.push 0),6)]
+
+/-- RETURN or REVERT with all the bytes of the last reply. -/
+def relays (code : List Nat) (s : CState) (ok : Bool) : Bool :=
+  (relayCode.all fun (k,i,n) => decide (opcode code (s.pc+k) = some (i,s.pc+n))) &&
+    decide (opcode code (s.pc+6) = some (.base (if ok then .ret else .revert),s.pc+7))
+
+theorem relays_ok {z low code cd} {ex : Extra} {s ok} (h : relays code s ok = true) :
+    Resume low code cd ex s z fun _ own =>
+      if ok then output (replyBytes ex.ret) own else .reverts (replyBytes ex.ret) := by
+  intro e own m _ _ hm
+  simp only [relays,relayCode,List.all_cons,List.all_nil,Bool.and_true,Bool.and_eq_true,decide_eq_true_eq,opcode_eq] at h
+  obtain ⟨⟨p0,p1,p2,p3,p4,p5⟩,p6⟩ := h
+  replace p0 := ex.fetch p0
+  rw [Nat.add_zero] at p0
+  replace p1 := ex.fetch p1
+  replace p2 := ex.fetch p2
+  replace p3 := ex.fetch p3
+  replace p4 := ex.fetch p4
+  replace p5 := ex.fetch p5
+  replace p6 := ex.fetch p6
+  obtain ⟨pc,st,mem⟩ := m
+  have hpc : pc = s.pc := hm.1
+  subst hpc
+  let n := ex.ret.length % W
+  let μ := copyBytes (ex.ret.drop 0) 0 n mem
+  have fits : 0 + n ≤ ex.ret.length := by rw [Nat.zero_add]; exact Nat.mod_le _ _
+  have bytes : bytesAt μ 0 n = replyBytes ex.ret := by
+    have len : min n ex.ret.length = n := Nat.min_eq_left (by simpa using fits)
+    have cut := bytesAt_cut μ (ex.ret.map (· % 256)) n 0 0 (by simpa using fits) (fun i hi => by
+      simp only [μ,copyBytes,List.drop_zero,Nat.zero_add,len,Nat.sub_zero]
+      rw [ite_eq_left ⟨Nat.zero_le _,hi⟩,Nat.mod_mod]
+      have lt : i < ex.ret.length := by omega
+      rw [getD_of_lt _ lt,getD_of_lt _ (show i < (ex.ret.map (· % 256)).length by simpa using lt),List.getElem_map])
+    rw [List.drop_zero] at cut
+    rw [cut,replyBytes,List.map_take]
+  refine onward (m' := ⟨⟨s.pc+1,n::st,mem⟩,own,ex.ret⟩) ?_ <|
+    onward (m' := ⟨⟨s.pc+2,0::n::st,mem⟩,own,ex.ret⟩) ?_ <|
+    onward (m' := ⟨⟨s.pc+3,0::0::n::st,mem⟩,own,ex.ret⟩) ?_ <|
+    onward (m' := ⟨⟨s.pc+4,st,μ⟩,own,ex.ret⟩) ?_ <|
+    onward (m' := ⟨⟨s.pc+5,n::st,μ⟩,own,ex.ret⟩) ?_ <|
+    onward (m' := ⟨⟨s.pc+6,0::n::st,μ⟩,own,ex.ret⟩) ?_ ?_
+  case refine_7 =>
+    rw [← bytes]
+    cases ok
+    · show From _ _ _ (.reverts _)
+      rw [From]
+      exact ⟨1,by simp only [segment,step,p6]; rfl⟩
+    · show From _ _ _ (output _ _)
+      rw [output_mem]
+      split
+      · rename_i whole
+        rw [From]
+        refine ⟨1,?_⟩
+        simp only [segment,step,p6,execute,baseStep,execI,ite_true,ite_eq_left whole]
+        rfl
+      · rename_i part
+        rw [From]
+        refine ⟨1,?_⟩
+        simp only [segment,step,p6,execute,baseStep,execI,ite_true,ite_eq_right part]
+        rfl
+  · simp only [step,p0]; rfl
+  · simp only [step,p1]; rfl
+  · simp only [step,p2]; rfl
+  · simp only [step,p3,execute,ite_eq_left fits]; rfl
+  · simp only [step,p4]; rfl
+  · simp only [step,p5]; rfl
+
+end Tarn.Tx.DAG
