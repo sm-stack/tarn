@@ -78,6 +78,19 @@ theorem segmentedImage {a : Entry} {src w l code arms image} (eq : src = a.runWi
   have run := segmentedWith u hs h image [] size cd pre
   rwa [List.append_nil] at run
 
+/-- With both: the image and then the immutable words. -/
+theorem segmentedBoth {a : Entry} {src w l code arms image n} (eq : src = a.runBoth image n)
+    (u : upper a.nodes w = true) (hs : Checked a.nodes w code l.image arms)
+    (size : image.length = l.image)
+    (h : checkWith (some arms) a.nodes w l code a.body (cut 0 []) none = true)
+    (data : List Nat) (words : data.length = 32*n) (cd pre)
+    (own : cd.chain.codeAt (cd.self % 2^160) = code ++ image ++ data) :
+    Runs cd pre (code ++ image ++ data) (src cd pre) := by
+  subst src
+  have run := segmentedWith u hs h image data size cd pre
+  unfold Entry.runBoth
+  rwa [ownData_eq words own,List.append_assoc]
+
 elab "tx_segments " source:ident runtime:ident w:ident l:ident states:ident "[" names:ident,* "]" : command => do
   let src ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo source
   let body := mkIdent (`_root_ ++ src ++ `read)
@@ -104,22 +117,28 @@ elab "tx_segments " source:ident runtime:ident w:ident l:ident states:ident "[" 
   elabCommand (← `(def $all : List Arm := [$ids,*]))
   elabCommand (← `(theorem $checked : checkWith (some $all) ($body).nodes $w $l $runtime
       ($body).body (cut 0 []) none = true := by decide +kernel))
-  if let some n ← liftTermElabM <| runWords (src ++ `stdCore) then
+  let words ← liftTermElabM <| runWords (src ++ `stdCore)
+  let some c ← liftTermElabM <| runImage (src ++ `stdCore) | do
+    if let some n := words then
+      elabCommand (← `(theorem $bytecode (data : List Nat) (size : data.length = 32*$(quote n))
+          (cd : TxCall) (pre : Own) (own : cd.chain.codeAt (cd.self % 2^160) = $runtime ++ data) :
+          Runs cd pre ($runtime ++ data) ($source cd pre) :=
+        segmentedData (arms := $all) $eq $upperProof $proofs rfl $checked data size cd pre own))
+    else
+      elabCommand (← `(theorem $bytecode (cd : TxCall) (pre : Own) :
+          Runs cd pre $runtime ($source cd pre) :=
+        segmented (arms := $all) $eq $upperProof $proofs rfl $checked cd pre))
+  let image := mkIdent (`_root_ ++ c)
+  let size := mkIdent `imageSize
+  elabCommand (← `(theorem $size : ($image).length = ($l).image := by decide +kernel))
+  if let some n := words then
     elabCommand (← `(theorem $bytecode (data : List Nat) (size : data.length = 32*$(quote n))
-        (cd : TxCall) (pre : Own) (own : cd.chain.codeAt (cd.self % 2^160) = $runtime ++ data) :
-        Runs cd pre ($runtime ++ data) ($source cd pre) :=
-      segmentedData (arms := $all) $eq $upperProof $proofs rfl $checked data size cd pre own))
-    return
-  if let some c ← liftTermElabM <| runImage (src ++ `stdCore) then
-    let image := mkIdent (`_root_ ++ c)
-    let size := mkIdent `imageSize
-    elabCommand (← `(theorem $size : ($image).length = ($l).image := by decide +kernel))
+        (cd : TxCall) (pre : Own) (own : cd.chain.codeAt (cd.self % 2^160) = $runtime ++ $image ++ data) :
+        Runs cd pre ($runtime ++ $image ++ data) ($source cd pre) :=
+      segmentedBoth (arms := $all) $eq $upperProof $proofs $size $checked data size cd pre own))
+  else
     elabCommand (← `(theorem $bytecode (cd : TxCall) (pre : Own) :
         Runs cd pre ($runtime ++ $image) ($source cd pre) :=
       segmentedImage (arms := $all) $eq $upperProof $proofs $size $checked cd pre))
-    return
-  elabCommand (← `(theorem $bytecode (cd : TxCall) (pre : Own) :
-      Runs cd pre $runtime ($source cd pre) :=
-    segmented (arms := $all) $eq $upperProof $proofs rfl $checked cd pre))
 
 end Tarn.Tx.DAG

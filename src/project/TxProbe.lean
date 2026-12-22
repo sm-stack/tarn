@@ -126,7 +126,7 @@ def abi (env : Environment) (modules : Array ModuleIdx) (target : Name) : MetaM 
 def imageOf (env : Environment) (entry : Name) : Option Expr := do
   let .thmInfo thm ← env.find? (entry ++ `stdCore) | none
   let (_,_,rhs) ← thm.type.eq?
-  guard (rhs.isAppOfArity `Tarn.Tx.DAG.Entry.runWith 3)
+  guard (rhs.isAppOfArity `Tarn.Tx.DAG.Entry.runWith 3 || rhs.isAppOfArity `Tarn.Tx.DAG.Entry.runBoth 3)
   return rhs.getArg! 1
 
 /-- Check the compiled claim against `entry` of Main and the supplied bytes.
@@ -159,16 +159,16 @@ def claim (compiled : Environment) (main : Array ModuleIdx) (entry : Name)
       let run := mkApp2 (mkConst entry) cd pre
       if immutables == 0 then
         return ← mkForallFVars #[cd, pre] (mkApp4 (mkConst `Tarn.Tx.Runs) cd pre runtime run)
-      -- The account's own code is the checked bytes and then its words.
+      -- The account's own code is the checked bytes, any image and its words.
       let self := mkApp2 (mkConst `Nat.mod) (mkApp (mkConst `Tarn.Tx.TxCall.self) cd) (mkRawNatLit (2^160))
       let chain := mkApp (mkConst `Tarn.Call.chain) (mkApp (mkConst `Tarn.Tx.TxCall.toCall) cd)
       withLocalDeclD `data words fun data => do
         let size := equation (mkConst `Nat) (mkApp2 (mkConst `List.length [0]) (mkConst `Nat) data)
           (mkRawNatLit (32*immutables))
-        let own := equation words (mkApp2 (mkConst `Tarn.Chain.codeAt) chain self) (append code data)
+        let own := equation words (mkApp2 (mkConst `Tarn.Chain.codeAt) chain self) (append runtime data)
         withLocalDeclD `size size fun size => withLocalDeclD `own own fun own =>
           mkForallFVars #[data, size, cd, pre, own]
-            (mkApp4 (mkConst `Tarn.Tx.Runs) cd pre (append code data) run)
+            (mkApp4 (mkConst `Tarn.Tx.Runs) cd pre (append runtime data) run)
   unless thm.levelParams.isEmpty && equal thm.type expected do
     throwError "compiled Tx theorem has the wrong kernel type"
   let deps ← withEnv compiled (collectAxioms `Verified.bytecode)
