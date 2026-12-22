@@ -316,6 +316,101 @@ theorem eq (cd : TxCall) (s : Own) (x y : Nat) (k : Unit → Entry) {r : Run}
   · simpa [ok, test, Tx.pure_bind] using h
   · simp [ok, test]; rfl
 
+/-! ### Tests
+
+A test of two words, and tests joined by `¬`, `∨` and `∧`. `word` and `nword`
+give the word that the exporter tests for it, as `Cnd.word` does. -/
+
+inductive Test where
+  | lt (x y : Nat)
+  | le (x y : Nat)
+  | eq (x y : Nat)
+  | zero (x : Nat)
+  | not (t : Test)
+  | or (a b : Test)
+  | and (a b : Test)
+
+def Test.holds : Test → Prop
+  | .lt x y => x < y
+  | .le x y => x ≤ y
+  | .eq x y => x = y
+  | .zero x => x = 0
+  | .not t => ¬ t.holds
+  | .or a b => a.holds ∨ b.holds
+  | .and a b => a.holds ∧ b.holds
+
+mutual
+def Test.word : Test → Nat
+  | .lt x y => test (x < y)
+  | .le x y => invert (test (y < x))
+  | .eq x y => test (x = y)
+  | .zero x => invert x
+  | .not t => t.nword
+  | .or a b => wor a.word b.word
+  | .and a b => invert (wor a.nword b.nword)
+def Test.nword : Test → Nat
+  | .lt x y => invert (test (x < y))
+  | .le x y => test (y < x)
+  | .eq x y => invert (test (x = y))
+  | .zero x => x
+  | .not t => t.word
+  | .or a b => invert (wor a.word b.word)
+  | .and a b => wor a.nword b.nword
+end
+
+theorem Test.words (t : Test) : (t.word = 0 ↔ ¬ t.holds) ∧ (t.nword = 0 ↔ t.holds) := by
+  have flip {n : Nat} {p : Prop} (h : n = 0 ↔ p) : invert n = 0 ↔ ¬ p := by
+    rw [← h]; unfold invert; split <;> rename_i z <;> simp [z]
+  have ors (m n : Nat) : wor m n = 0 ↔ m = 0 ∧ n = 0 := Nat.or_eq_zero_iff
+  have tests (p : Prop) [Decidable p] : test p = 0 ↔ ¬ p := by unfold test; split <;> simp [*]
+  have twice {p : Prop} (h : Decidable p) : ¬ ¬ p ↔ p := Decidable.not_not
+  induction t with
+  | lt x y => exact ⟨tests _,(flip (tests _)).trans (twice inferInstance)⟩
+  | le x y => exact ⟨flip ((tests _).trans Nat.not_lt),(tests _).trans Nat.not_lt⟩
+  | eq x y => exact ⟨tests _,(flip (tests _)).trans (twice inferInstance)⟩
+  | zero x => exact ⟨flip Iff.rfl,Iff.rfl⟩
+  | not t ih => exact ⟨ih.2.trans (twice (decidable_of_iff _ ih.2)).symm,ih.1⟩
+  | or a b ha hb =>
+    have key : wor a.word b.word = 0 ↔ ¬ (a.holds ∨ b.holds) := by rw [ors,ha.1,hb.1,not_or]
+    have := decidable_of_iff _ ha.2
+    have := decidable_of_iff _ hb.2
+    exact ⟨key,(flip key).trans (twice inferInstance)⟩
+  | and a b ha hb =>
+    have key : wor a.nword b.nword = 0 ↔ a.holds ∧ b.holds := by rw [ors,ha.2,hb.2]
+    exact ⟨flip key,key⟩
+
+/-- A test and what follows where it holds, for the word the graph has. -/
+theorem chosen (t : Test) (p : Prop) [Decidable p] (is : p ↔ t.holds) (a b : Run) :
+    (if p then a else b) = if t.word = 0 then b else a := by
+  have h := t.words.1
+  by_cases ok : p
+  · rw [ite_eq_left ok,ite_eq_right (fun z => h.mp z (is.mp ok))]
+  · rw [ite_eq_right ok,ite_eq_left (h.mpr fun z => ok (is.mpr z))]
+
+theorem required (cd : TxCall) (s : Own) (t : Test) (p : Prop) [Decidable p] (b : Bool) (same : b = decide p)
+    (is : p ↔ t.holds) (k : Unit → Entry) {r : Run} (h : k () cd s = r) :
+    (Core.req b [] >>= k) cd s = if t.word = 0 then .reverts [] else r := by
+  subst same
+  rw [← chosen t p is]
+  unfold Core.req
+  by_cases ok : p
+  · simpa [ok, Tx.pure_bind] using h
+  · simp [ok]; rfl
+
+theorem split_on (cd : TxCall) (s : Own) (t : Test) (p : Prop) [Decidable p] (is : p ↔ t.holds)
+    (a b : Entry) {r u : Run} (ha : a cd s = r) (hb : b cd s = u) :
+    (if p then a else b) cd s = if t.word = 0 then u else r := by
+  rw [← chosen t p is]
+  split <;> assumption
+
+theorem flag_not {b : Bool} {p : Prop} [Decidable p] (h : b = decide p) : (!b) = decide (¬ p) := by
+  rw [h,decide_not]
+theorem flag_or {a b : Bool} {p q : Prop} [Decidable p] [Decidable q] (h : a = decide p) (g : b = decide q) :
+    (a || b) = decide (p ∨ q) := by rw [h,g,Bool.decide_or]
+theorem flag_and {a b : Bool} {p q : Prop} [Decidable p] [Decidable q] (h : a = decide p) (g : b = decide q) :
+    (a && b) = decide (p ∧ q) := by rw [h,g,Bool.decide_and]
+theorem flag_is {b : Bool} {p : Prop} [Decidable p] (h : b = decide p) : b = true ↔ p := by simp [h]
+
 theorem write (cd : TxCall) (s : Own) (f : Own → Own) (k : Unit → Entry) {r : Run}
     (h : k () cd (f s) = r) :
     (Tx.write f >>= k) cd s = if cd.static then .halts else r := by
