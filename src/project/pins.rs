@@ -146,8 +146,12 @@ pub const TX: &[(&str, &str)] = &[
         "6c73a43a0814e1457fec7b491a72258ca1abc72965d022c7645d0aa8be11db42",
     ),
     (
+        "Tx/ImageDef",
+        "548a038409efebe3f864603a47b5770ee4fd0f7530f4947972961e499c412694",
+    ),
+    (
         "Tx/Image",
-        "1eebab417a1c868a456667cc16edf90b9f57b8f92589d61feeb49ee92671260c",
+        "9417f7ae2adc7c81e320cfca286493e49a7790cfeb9b57492c4c220df4e2cef4",
     ),
     (
         "Tx/Immutable",
@@ -199,11 +203,11 @@ pub const TX: &[(&str, &str)] = &[
     ),
     (
         "Tx/Open",
-        "3224daa8f877193d1a6fdc8a98eea93dcfe444d924a21985f6b6541e76e98a44",
+        "db170422aba2d64573419fae231a8031b75209ba997a1e6c5c676132812b2c27",
     ),
     (
         "Tx/Code",
-        "f577283a5bfaace74478204856dfe6e5629b32c5391e61dc200ccbb432b62b8d",
+        "4a41fef3b7876e3f741e396c765aebe12c669a0529079ac4e5a11364d043cd17",
     ),
     (
         "Tx/Turns",
@@ -211,7 +215,15 @@ pub const TX: &[(&str, &str)] = &[
     ),
     (
         "Tx/Actions",
-        "e2d72a9d0c89bef19f90dc62031994a1e6caafd40bc8041f66cb0887d0638b58",
+        "2ad40eebd07be383d01884767af622353ccbb6e5212cce2d53f3c419b2cef2b0",
+    ),
+    (
+        "Tx/Calls",
+        "0d589de56579ccedece64344041d3d3dd170fe577056de2f04acd8d0118481d7",
+    ),
+    (
+        "Tx/Query",
+        "fcc9339b5b196773520e324b856aab521e654d1a9d699fc24bc8a6ca14b2eccf",
     ),
     (
         "Tx/Export",

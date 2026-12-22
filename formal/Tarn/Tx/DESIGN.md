@@ -316,7 +316,7 @@ are checked U256 actions. Both arithmetic failures revert with the full
 6. From the fixture's Lake package, `tarn audit --tx dispatch Witness.hex --raw-entry`
    checks the literal and compiled runtime, kernel type, transitive proof
    dependencies and fresh replay. It reports the 27 stateless pins and
-   46 additional SHA-256 pins for the kernel language, checked
+   49 additional SHA-256 pins for the kernel language, checked
    surface, stateful semantics and simulation proofs. The reviewed
    [pins](../../../src/project/pins.rs) are independent of the project
    being audited. The dispatch closure requires pins even for proof
@@ -369,7 +369,7 @@ the whole image to memory 0 and the RETURN of it with the words stored after
 it. No other CODECOPY passes in an ordered entry.
 
 The model returns `pure` words for a multiple of 32 bytes and `raw` bytes
-otherwise. `returnedBytes` in Image reads both, and `returned_deploy`
+otherwise. `returnedBytes` in [ImageDef](ImageDef.lean) reads both, and `returned_deploy`
 gives the bytes of a `deploy` whatever their number. Arguments past the end
 of the code read as zeros, where solc reverts.
 
@@ -527,7 +527,8 @@ compiler saving.
 
 ### Calls of unknown code
 
-[Actions](Actions.lean) has `call`, `static`, `delegate` and `callcode`. Each
+[Run](Run.lean) has `call` and `static`, and [Calls](Calls.lean) `delegate`,
+`callcode` and what is read of a reply. Each call
 gives the status and the bytes of the reply. The reader takes `wordsBytes`
 of words, `callData` of a selector and words, or `calldata`, all of the
 frame's own. Of a reply it takes `replySize`, `replyWord` at any offset,
@@ -556,13 +557,13 @@ balance and logs of this account. The rules fix these points:
   state there names one return buffer. `Link.asked` in a loop is an error.
 
 `received` is the value sent with the call as a `U256`, for a payable method
-that counts with it. `Query` is `View` with `static` and the reads of the
+that counts with it. [Query](Query.lean) is `View` with `static` and the reads of the
 section below. `Query.preserves` says that
 it asks nothing else and ends with the account it began with. A handler in a
 `Query` runs where its body reverts, as in Lean. The reader has no rule for
 one and says so. What another
 account answers is as open as for any call. `replyBytes` cuts a reply to
-what RETURNDATASIZE counts, and `replyBytes_eq` says that this is all of a
+what RETURNDATASIZE counts, and `replyBytes_eq` in [Open](Open.lean) says that this is all of a
 reply that a chain can give.
 
 The fixture with one method for each of these rules is
@@ -593,10 +594,10 @@ method for each, and its Negative file the codes that the rules refuse.
 
 ### Creations
 
-`create value salt init` in [Actions](Actions.lean) gives the address and the
+`create value salt init` in [Calls](Calls.lean) gives the address and the
 bytes of the reply, `installed` the address alone, reverting with those bytes
 when it is zero. The initcode is one of the inputs of a call, or
-`embed child words` in [Image](Image.lean): a list of bytes with a name of its
+`embed child words` in [ImageDef](ImageDef.lean): a list of bytes with a name of its
 own, and then words. The build appends those bytes to the runtime, and the
 theorem is about both:
 
