@@ -10,7 +10,7 @@ Deploy `out/Creation.hex` followed by two ABI words, `owner` and `amount`.
 ## What is proved
 
 `Verified.bytecode` in [Statements](formal/Statements.lean) states that the
-1,091-byte runtime behaves as `dispatch` for every call and storage.
+1,089-byte runtime behaves as `dispatch` for every call and storage.
 `Created.bytecode` covers the creation frame. [Spec](formal/Spec.lean)
 derives `permit_result`: a permit that returned was in time, had the low `s`,
 and ecrecover answered with the owner for the digest at the owner's nonce.
@@ -47,12 +47,12 @@ Mean receipt gas of the successful calls, both at 2,000 runs.
 
 | Method | Calls | Tarn | solc | Difference |
 | --- | ---: | ---: | ---: | ---: |
-| `permit` | 513 | 39,562 | 40,356 | −794 |
+| `permit` | 513 | 39,558 | 40,356 | −798 |
 | `transferFrom` | 129 | 39,931 | 40,037 | −106 |
 | `DOMAIN_SEPARATOR` | 1 | 21,362 | 21,560 | −198 |
 | `allowance` | 1 | 24,217 | 24,490 | −273 |
 | `balanceOf` | 2 | 23,730 | 23,900 | −170 |
 | `nonces` | 2 | 23,774 | 23,922 | −148 |
 | `totalSupply` | 1 | 23,255 | 23,311 | −56 |
-| Runtime bytes | | 1,091 | 1,450 | −359 |
-| Init code bytes | | 1,226 | 1,631 | −405 |
+| Runtime bytes | | 1,089 | 1,450 | −361 |
+| Init code bytes | | 1,224 | 1,631 | −407 |

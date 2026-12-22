@@ -201,6 +201,8 @@ exhibits a concrete frame satisfying both `Execution` and `Funded` with
 The result `Agree e z r` follows the tree `r` from the frame `e`. At a leaf it
 compares RETURN bytes (word or raw) and the final `World`, or REVERT error and data.
 A SELFDESTRUCT ends as [below](#the-end-of-an-account).
+A STOP ends as a RETURN of no words (`stop_ends` in
+[StateDispatch](Bridge/StateDispatch.lean)).
 At a question it gives a frame that EthLib reaches from `e` with the same
 `World`, the answer EthLib produces there and `Agree` from the next frame
 with the continuation at that answer. The path between two questions is

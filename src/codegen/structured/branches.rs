@@ -2,21 +2,22 @@ use super::*;
 
 impl<'a> Emitter<'a> {
     /// The scheduler has stored every result. Nested forks have
-    /// already returned on both sides and need no common suffix.
-    pub(super) fn return_tail(&mut self, id: usize) -> u64 {
+    /// already returned on both sides and need no common suffix. The gas
+    /// of the exit, or none if `id` is no exit.
+    pub(super) fn return_tail(&mut self, id: usize) -> Option<u64> {
         use crate::graph::Effect::{Bubble, Deploy, Relay, Return, Revert, SelfDestruct};
-        let LOp::Effect(end @ (Return | Deploy | Relay | Bubble | Revert | SelfDestruct), args, _) = self.low.ops[id] else { return 0 };
+        let LOp::Effect(end @ (Return | Deploy | Relay | Bubble | Revert | SelfDestruct), args, _) = self.low.ops[id] else { return None };
         // The operation itself is the exit.
         if end == SelfDestruct {
             self.cut("END");
-            return 5000;
+            return Some(5000);
         }
         if matches!(end, Relay | Bubble) {
             // The whole return buffer to 0, over what no exit reads.
             self.code.extend([0x3d, 0x5f, 0x5f, 0x3e, 0x3d, 0x5f, if end == Relay { 0xf3 } else { 0xfd }]);
             self.steps += 7;
             self.cut("END");
-            return 13;
+            return Some(13);
         }
         let mut bytes = args.words().len() * 32;
         if end == Revert {
@@ -25,7 +26,7 @@ impl<'a> Emitter<'a> {
             self.code.extend([0x60, 28, 0xfd]);
             self.steps += 3;
             self.cut("END");
-            return 6;
+            return Some(6);
         }
         let mut copy = 0;
         if end == Deploy {
@@ -39,11 +40,18 @@ impl<'a> Emitter<'a> {
             copy = 11 + 3 * image.div_ceil(32) as u64;
             self.inner_end = self.inner_end.max(bytes);
         }
+        if end == Return && bytes == 0 {
+            // STOP returns nothing, and memory is not read for it.
+            self.code.push(0);
+            self.steps += 1;
+            self.cut("END");
+            return Some(0);
+        }
         self.code.extend(push_bytes(U256::from(bytes)));
         self.code.extend([0x5f, 0xf3]);
         self.steps += 3;
         self.cut("END");
-        copy + if bytes == 0 { 4 } else { 5 }
+        Some(copy + 5)
     }
 
     /// Lay out `region`, then `tail`.
@@ -878,8 +886,7 @@ impl<'a> Emitter<'a> {
                 join.costs.push(cost);
                 return Ok(());
             }
-            let cost = self.return_tail(last);
-            if cost == 0 { return Err("expected a terminal return".into()); }
+            let cost = self.return_tail(last).ok_or("expected a terminal return")?;
             join.costs.push(at.cost + cost as u32);
             return Ok(());
         }

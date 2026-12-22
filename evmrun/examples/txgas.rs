@@ -1,0 +1,479 @@
+//! The gas of every method of the Tx projects under tests/, on each path
+//! that ends in another way, under Osaka and under Glamsterdam. Prints the
+//! table of docs/design/tx-gas.md. `--against <table>` compares with an
+//! older one and fails where a call that succeeds costs more. Every project
+//! has to be built. revm has the prices of both forks: EIP-8037 charges
+//! Glamsterdam's new slots, accounts and code as state gas, counted here.
+use evmrun::{create2_address, from_hex, keccak, load_code, World, TARGET};
+use revm::context::result::{ExecutionResult, Output};
+use revm::primitives::hardfork::SpecId;
+use revm::primitives::{address, Address, TxKind, U256};
+use std::{collections::BTreeMap, fs, process::exit};
+
+const FORKS: [SpecId; 2] = [SpecId::OSAKA, SpecId::AMSTERDAM];
+/// What a byte of deployed code costs under each.
+const BYTE: [u64; 2] = [200, 1530];
+
+const ANN: Address = address!("f39fd6e51aad88f6f4ce6ab8827279cfffb92266");
+const BOB: Address = address!("70997970c51812dc3a010c7d01b50e0d17dc79c8");
+const EVE: Address = address!("3c44cdddb6a900fa2b585dd299e03d12fa4293bc");
+const ROUTER: Address = address!("000000000000000000000000000000000000b0de");
+const OTHER: Address = address!("0000000000000000000000000000000000000309");
+/// Takes ether, stores nothing and answers with no data.
+const SINK: Address = address!("000000000000000000000000000000000000030a");
+/// Reverts with three bytes.
+const DEAF: Address = address!("000000000000000000000000000000000000030b");
+
+fn n(x: u64) -> U256 {
+    U256::from(x)
+}
+
+fn word(a: Address) -> U256 {
+    U256::from_be_bytes(a.into_word().0)
+}
+
+fn bytes(words: &[U256]) -> Vec<u8> {
+    words.iter().flat_map(|w| w.to_be_bytes::<32>()).collect()
+}
+
+fn encode(signature: &str, args: &[U256]) -> Vec<u8> {
+    [&keccak(signature.as_bytes())[..4], &bytes(args)].concat()
+}
+
+/// Two arrays, or one and a word after its offset.
+fn pairs(signature: &str, xs: &[U256], ys: &[U256]) -> Vec<u8> {
+    let (a, b) = (n(xs.len() as u64), n(ys.len() as u64));
+    encode(signature, &[&[n(64), n(96) + (a << 5), a][..], xs, &[b], ys].concat())
+}
+
+struct Row {
+    project: String,
+    path: String,
+    ok: bool,
+    /// Execution gas before any refund, state gas included.
+    gas: [u64; 2],
+}
+
+/// One project in both forks, call by call.
+struct Run {
+    project: &'static str,
+    worlds: [World; 2],
+    /// Where a call goes unless it says otherwise.
+    at: Address,
+    rows: Vec<Row>,
+    code: Vec<(&'static str, usize)>,
+}
+
+fn root() -> String {
+    format!("{}/../tests", env!("CARGO_MANIFEST_DIR"))
+}
+
+fn runtime(project: &str) -> Vec<u8> {
+    load_code(&format!("{}/{project}/out/Witness.hex", root()))
+}
+
+impl Run {
+    fn new(project: &'static str) -> Self {
+        let code = runtime(project);
+        let mut worlds = FORKS.map(|fork| World::new(&code).under(fork));
+        for w in &mut worlds {
+            for who in [ANN, BOB, EVE] {
+                w.fund(who, n(1 << 40));
+            }
+            w.deploy(SINK, &[0]);
+            w.deploy(DEAF, &from_hex("626162635f526003601dfd"));
+        }
+        Run { project, worlds, at: TARGET, rows: vec![], code: vec![(project, code.len())] }
+    }
+
+    /// The same, made by its constructor. The row is the whole transaction.
+    fn created(project: &'static str, args: &[U256]) -> Self {
+        let mut run = Run::new(project);
+        let init = [load_code(&format!("{}/{project}/out/Creation.hex", root())), bytes(args)].concat();
+        let made = run.worlds.each_mut().map(|w| w.transact_to(TxKind::Create, ANN, U256::ZERO, &init).0);
+        let gas = made.each_ref().map(|r| r.gas().total_gas_spent());
+        let ExecutionResult::Success { output: Output::Create(_, Some(at)), .. } = made[0] else { panic!("{made:?}") };
+        assert!(made[1].is_success(), "{made:?}");
+        run.at = at;
+        run.rows.push(Row { project: project.into(), path: "creation transaction".into(), ok: true, gas });
+        run
+    }
+
+    fn set(&mut self, slot: U256, value: U256) {
+        let at = self.at;
+        self.worlds.iter_mut().for_each(|w| w.set_storage(at, slot, value));
+    }
+
+    fn to(&mut self, to: Address, ok: bool, path: &str, from: Address, value: u64, data: &[u8]) -> Vec<u8> {
+        let mut said = vec![];
+        let gas = [0, 1].map(|i| {
+            let result = self.worlds[i].transact_to(TxKind::Call(to), from, n(value), data).0;
+            assert_eq!(result.is_success(), ok, "{} {path} {:?}: {result:?}", self.project, FORKS[i]);
+            said = result.output().map_or(vec![], |out| out.to_vec());
+            // What the transaction costs when the account's code is a STOP.
+            let mut idle = World::new(&[]).under(FORKS[i]);
+            idle.fund(from, n(1 << 40));
+            idle.deploy(to, &[0]);
+            let base = idle.transact_to(TxKind::Call(to), from, n(value), data).0;
+            result.gas().total_gas_spent() - base.gas().total_gas_spent()
+        });
+        self.rows.push(Row { project: self.project.into(), path: path.into(), ok, gas });
+        said
+    }
+
+    fn ok(&mut self, path: &str, from: Address, value: u64, data: &[u8]) -> Vec<u8> {
+        self.to(self.at, true, path, from, value, data)
+    }
+
+    fn fails(&mut self, path: &str, from: Address, value: u64, data: &[u8]) {
+        self.to(self.at, false, path, from, value, data);
+    }
+
+    /// The ways out that every dispatcher has.
+    fn misses(&mut self, data: &[u8]) {
+        self.fails("unknown selector", BOB, 0, &[1, 2, 3, 4]);
+        self.fails("a byte short", BOB, 0, &data[..data.len() - 1]);
+        self.fails("value where none is taken", BOB, 1, data);
+    }
+}
+
+fn entry(key: U256, base: U256) -> U256 {
+    U256::from_be_bytes(keccak(&bytes(&[key, base])))
+}
+
+fn erc20() -> Run {
+    let mut r = Run::created("erc20", &[word(ANN), n(1000)]);
+    let transfer = |to, v| encode("transfer(address,uint256)", &[word(to), v]);
+    let from = |a, to, v| encode("transferFrom(address,address,uint256)", &[word(a), word(to), v]);
+    let approve = |to, v| encode("approve(address,uint256)", &[word(to), v]);
+    r.ok("transfer, new holder", ANN, 0, &transfer(BOB, n(100)));
+    r.ok("transfer, old holder", ANN, 0, &transfer(BOB, n(100)));
+    r.ok("transfer, to the sender", ANN, 0, &transfer(ANN, n(100)));
+    r.ok("transfer, all of it", BOB, 0, &transfer(ANN, n(200)));
+    r.fails("transfer, too much", BOB, 0, &transfer(ANN, n(201)));
+    r.ok("approve, new", ANN, 0, &approve(BOB, n(500)));
+    r.ok("approve, again", ANN, 0, &approve(BOB, n(400)));
+    r.ok("transferFrom, new holder", BOB, 0, &from(ANN, EVE, n(100)));
+    r.ok("transferFrom, old holder", BOB, 0, &from(ANN, EVE, n(100)));
+    r.fails("transferFrom, over the allowance", BOB, 0, &from(ANN, EVE, n(201)));
+    r.ok("approve, infinite", ANN, 0, &approve(BOB, U256::MAX));
+    r.ok("transferFrom, infinite", BOB, 0, &from(ANN, EVE, n(100)));
+    r.fails("transferFrom, infinite, too much", BOB, 0, &from(ANN, EVE, n(5000)));
+    r.set(entry(word(EVE), n(2)), U256::MAX);
+    r.ok("totalSupply", BOB, 0, &encode("totalSupply()", &[]));
+    r.ok("balanceOf", BOB, 0, &encode("balanceOf(address)", &[word(ANN)]));
+    r.ok("allowance", BOB, 0, &encode("allowance(address,address)", &[word(ANN), word(BOB)]));
+    r.ok("name", BOB, 0, &encode("name()", &[]));
+    r.ok("symbol", BOB, 0, &encode("symbol()", &[]));
+    r.ok("decimals", BOB, 0, &encode("decimals()", &[]));
+    r.fails("initialize, a second time", BOB, 0, &encode("initialize(address,uint256)", &[word(BOB), n(1)]));
+    r.misses(&transfer(ANN, n(1)));
+    // The same code behind a proxy: nothing is set yet.
+    r.at = SINK;
+    r.worlds.iter_mut().for_each(|w| w.deploy(SINK, &runtime("erc20")));
+    r.ok("initialize", BOB, 0, &encode("initialize(address,uint256)", &[word(BOB), n(1)]));
+    r
+}
+
+fn vault() -> Run {
+    let mut r = Run::created("vault", &[word(ANN), word(BOB), n(1000), n(0)]);
+    let deposit = |a, b| encode("deposit(uint256,uint256)", &[a, b]);
+    r.ok("deposit, first", BOB, 0, &deposit(n(5), n(7)));
+    r.ok("deposit, later", BOB, 0, &deposit(n(6), n(8)));
+    r.ok("deposit, the same words", BOB, 0, &deposit(n(6), n(8)));
+    r.fails("deposit, over the cap", BOB, 0, &deposit(n(1000), n(1)));
+    r.fails("deposit, a sum past 256 bits", BOB, 0, &deposit(U256::MAX, n(1)));
+    r.ok("setOwner", ANN, 0, &encode("setOwner(address)", &[word(EVE)]));
+    r.ok("setFee", ANN, 0, &encode("setFee(uint256)", &[n(30)]));
+    r.ok("setPaused", ANN, 0, &encode("setPaused(bool)", &[n(1)]));
+    r.fails("deposit, paused", BOB, 0, &deposit(n(1), n(1)));
+    r.fails("setOwner, by another", BOB, 0, &encode("setOwner(address)", &[word(EVE)]));
+    r.fails("setFee, by another", BOB, 0, &encode("setFee(uint256)", &[n(1)]));
+    r.fails("setPaused, by another", BOB, 0, &encode("setPaused(bool)", &[n(0)]));
+    r.ok("admin", BOB, 0, &encode("admin()", &[]));
+    r.ok("cap", BOB, 0, &encode("cap()", &[]));
+    r.ok("fields", BOB, 0, &encode("fields()", &[]));
+    r.misses(&deposit(n(1), n(1)));
+    r
+}
+
+/// Signed by the key 0xa11ce for the contract at `at`, nonce 0.
+const SIGNED: [&str; 3] = ["1c", "cc6b3001bceb6495f842f3c7fbe5dc3acb15fa61e6ffdb9d9542ca1c0cc2095c", "65691a9aab99e7d2b807b8073fcb9b828a53b5b063a3d3fc054f943990a99b49"];
+const SIGNER: Address = address!("e05fcc23807536bee418f142d19fa0d21bb0cff7");
+
+fn permit() -> Run {
+    let mut r = Run::created("permit", &[word(SIGNER), n(1000)]);
+    let hex = |s: &str| U256::from_be_slice(&from_hex(s));
+    let [v, rr, s] = SIGNED.map(hex);
+    let give = |value: u64, deadline| encode("permit(address,address,uint256,uint256,uint8,bytes32,bytes32)",
+        &[word(SIGNER), word(BOB), n(value), deadline, v, rr, s]);
+    let from = |to, v| encode("transferFrom(address,address,uint256)", &[word(SIGNER), word(to), v]);
+    r.fails("permit, expired", EVE, 0, &give(500, n(0)));
+    r.fails("permit, another signer", EVE, 0, &give(501, U256::MAX));
+    r.ok("permit", EVE, 0, &give(500, U256::MAX));
+    r.fails("permit, used", EVE, 0, &give(500, U256::MAX));
+    r.ok("transferFrom, new holder", BOB, 0, &from(EVE, n(100)));
+    r.ok("transferFrom, old holder", BOB, 0, &from(EVE, n(100)));
+    r.ok("transferFrom, to the owner", BOB, 0, &from(SIGNER, n(100)));
+    r.fails("transferFrom, over the allowance", BOB, 0, &from(EVE, n(900)));
+    r.ok("totalSupply", BOB, 0, &encode("totalSupply()", &[]));
+    r.ok("balanceOf", BOB, 0, &encode("balanceOf(address)", &[word(SIGNER)]));
+    r.ok("allowance", BOB, 0, &encode("allowance(address,address)", &[word(SIGNER), word(BOB)]));
+    r.ok("nonces", BOB, 0, &encode("nonces(address)", &[word(SIGNER)]));
+    r.ok("DOMAIN_SEPARATOR", BOB, 0, &encode("DOMAIN_SEPARATOR()", &[]));
+    r.misses(&from(EVE, n(1)));
+    r
+}
+
+fn erc721() -> Run {
+    let mut r = Run::created("erc721", &[word(ANN)]);
+    let mint = |to, id| encode("mint(address,uint256)", &[word(to), n(id)]);
+    let approve = |to, id| encode("approve(address,uint256)", &[word(to), n(id)]);
+    let from = |a, to, id| encode("transferFrom(address,address,uint256)", &[word(a), word(to), n(id)]);
+    r.ok("mint, new holder", ANN, 0, &mint(BOB, 1));
+    r.ok("mint, old holder", ANN, 0, &mint(BOB, 2));
+    r.fails("mint, by another", BOB, 0, &mint(BOB, 3));
+    r.fails("mint, a second time", ANN, 0, &mint(BOB, 1));
+    r.fails("mint, to nobody", ANN, 0, &mint(Address::ZERO, 3));
+    r.ok("transferFrom, by the owner", BOB, 0, &from(BOB, EVE, 1));
+    r.ok("transferFrom, to the owner", BOB, 0, &from(BOB, BOB, 2));
+    r.ok("approve", BOB, 0, &approve(ANN, 2));
+    r.fails("approve, by another", EVE, 0, &approve(ANN, 2));
+    r.fails("approve, no token", BOB, 0, &approve(ANN, 9));
+    r.ok("getApproved", EVE, 0, &encode("getApproved(uint256)", &[n(2)]));
+    r.fails("transferFrom, by another", EVE, 0, &from(BOB, EVE, 2));
+    r.ok("transferFrom, approved", ANN, 0, &from(BOB, EVE, 2));
+    r.fails("transferFrom, not the owner", BOB, 0, &from(BOB, ANN, 2));
+    r.fails("transferFrom, to nobody", EVE, 0, &from(EVE, Address::ZERO, 2));
+    r.fails("transferFrom, no token", EVE, 0, &from(EVE, BOB, 9));
+    r.ok("ownerOf", BOB, 0, &encode("ownerOf(uint256)", &[n(1)]));
+    r.fails("ownerOf, no token", BOB, 0, &encode("ownerOf(uint256)", &[n(9)]));
+    r.fails("getApproved, no token", BOB, 0, &encode("getApproved(uint256)", &[n(9)]));
+    r.ok("balanceOf", BOB, 0, &encode("balanceOf(address)", &[word(EVE)]));
+    r.fails("balanceOf, nobody", BOB, 0, &encode("balanceOf(address)", &[n(0)]));
+    r.misses(&from(BOB, EVE, 1));
+    r
+}
+
+/// The vault and the router, each called directly.
+fn router() -> Run {
+    let mut r = Run::new("router/vault");
+    let deposit = encode("deposit()", &[]);
+    let withdraw = |v| encode("withdraw(uint256)", &[n(v)]);
+    r.ok("vault deposit, first", ANN, 500, &deposit);
+    r.ok("vault deposit, new holder", BOB, 500, &deposit);
+    r.ok("vault deposit, old holder", BOB, 500, &deposit);
+    r.ok("vault receive", BOB, 5, &[]);
+    r.ok("vault receive, no value", BOB, 0, &[]);
+    r.ok("vault fallback", BOB, 5, b"hello");
+    r.fails("vault fallback, no value", BOB, 0, b"hello");
+    r.ok("vault withdraw", BOB, 0, &withdraw(100));
+    r.ok("vault withdraw, all of it", ANN, 0, &withdraw(500));
+    r.fails("vault withdraw, too much", ANN, 0, &withdraw(1));
+    r.ok("vault total", ANN, 0, &encode("total()", &[]));
+    r.ok("vault balanceOf", ANN, 0, &encode("balanceOf(address)", &[word(BOB)]));
+    let across = |other| encode("across(address,address)", &[word(other), word(BOB)]);
+    r.worlds.iter_mut().for_each(|w| w.deploy(OTHER, &runtime("router/vault")));
+    r.ok("vault across", ANN, 0, &across(OTHER));
+    r.fails("vault across, no code", ANN, 0, &across(EVE));
+    r.fails("vault across, a revert", ANN, 0, &across(DEAF));
+    r.fails("vault, a byte short", BOB, 0, &withdraw(1)[..35]);
+    r.fails("vault, value where none is taken", BOB, 1, &withdraw(1));
+
+    let code = runtime("router/router");
+    r.code.push(("router/router", code.len()));
+    r.worlds.iter_mut().for_each(|w| w.deploy(ROUTER, &code));
+    r.at = ROUTER;
+    let init = encode("init(address,address)", &[word(TARGET), word(SINK)]);
+    let (put, take) = (encode("put()", &[]), |v| encode("take(uint256)", &[n(v)]));
+    r.ok("router init", ANN, 0, &init);
+    r.fails("router init, a second time", ANN, 0, &init);
+    r.ok("router put, new holder", ANN, 100, &put);
+    r.ok("router put, old holder", ANN, 100, &put);
+    r.ok("router take", ANN, 0, &take(50));
+    r.fails("router take, too much", ANN, 0, &take(500));
+    r.ok("router shares", BOB, 0, &encode("shares(address)", &[word(ANN)]));
+    r.ok("router backing", BOB, 0, &encode("backing()", &[]));
+    r.ok("router proxy", BOB, 0, b"hello");
+    r.fails("router receive, by another", BOB, 5, &[]);
+    r.fails("router, a byte short", BOB, 0, &take(1)[..35]);
+    r.fails("router, value where none is taken", BOB, 1, &take(1));
+    r
+}
+
+fn factory() -> Run {
+    let mut r = Run::new("factory/factory");
+    r.code.push(("factory/wallet", runtime("factory/wallet").len()));
+    let deploy = |salt, owner| encode("deploy(uint256,address)", &[n(salt), word(owner)]);
+    let collect = encode("collect(uint256,address)", &[n(5), word(EVE)]);
+    let made = r.ok("deploy, first", BOB, 0, &deploy(1, ANN));
+    r.ok("deploy, later", BOB, 0, &deploy(2, ANN));
+    r.fails("deploy, a taken address", BOB, 0, &deploy(1, ANN));
+    r.fails("deploy, for the factory", BOB, 0, &deploy(1, TARGET));
+    r.ok("spawn", BOB, 0, &encode("spawn(address)", &[word(ANN)]));
+    let init = [load_code(&format!("{}/factory/wallet/out/Creation.hex", root())), bytes(&[word(TARGET)])].concat();
+    let place = create2_address(TARGET, &keccak(&bytes(&[word(ANN), n(5)])), &init);
+    r.worlds.iter_mut().for_each(|w| w.fund(place, n(40)));
+    r.ok("collect", ANN, 0, &collect);
+    r.ok("collect, nothing there", ANN, 0, &collect);
+    let wallet = Address::from_word(U256::from_be_slice(&made).into());
+    r.ok("inspect, a wallet", BOB, 0, &encode("inspect(address)", &[word(wallet)]));
+    r.ok("inspect, nobody", BOB, 0, &encode("inspect(address)", &[word(OTHER)]));
+    r.misses(&deploy(1, ANN));
+
+    r.at = wallet;
+    let pay = |to, v| encode("pay(address,uint256)", &[word(to), n(v)]);
+    r.ok("wallet receive", BOB, 90, &[]);
+    r.ok("wallet owner", BOB, 0, &encode("owner()", &[]));
+    r.ok("wallet pay", ANN, 0, &pay(SINK, 30));
+    r.fails("wallet pay, by another", BOB, 0, &pay(SINK, 30));
+    r.fails("wallet pay, a revert", ANN, 0, &pay(DEAF, 1));
+    r.fails("wallet close, by another", BOB, 0, &encode("close(address)", &[word(EVE)]));
+    r.ok("wallet close", ANN, 0, &encode("close(address)", &[word(EVE)]));
+    r.fails("wallet, unknown selector", BOB, 0, &[1, 2, 3, 4]);
+    r
+}
+
+fn payouts() -> Run {
+    let mut r = Run::new("payouts");
+    let all = |to: &[Address], v: u64| {
+        let (to, v): (Vec<_>, Vec<_>) = to.iter().map(|&a| (word(a), n(v))).unzip();
+        pairs("payAll(address[],uint256[])", &to, &v)
+    };
+    let one = |to, v, tell: bool| encode("payOne(address,uint256,bool)", &[word(to), n(v), n(tell.into())]);
+    let make = |count, salt| encode("makeAll(uint256,uint256,uint256)", &[n(count), n(salt), n(77)]);
+    r.ok("payAll, none", ANN, 0, &all(&[], 0));
+    r.ok("payAll, 1", ANN, 100, &all(&[SINK], 1));
+    r.ok("payAll, 4", ANN, 0, &all(&[SINK, BOB, SINK, BOB], 1));
+    r.fails("payAll, the second refuses", ANN, 0, &all(&[SINK, DEAF], 1));
+    r.fails("payAll, two lengths", ANN, 0, &pairs("payAll(address[],uint256[])", &[word(SINK)], &[]));
+    r.ok("payOne", ANN, 0, &one(SINK, 5, false));
+    r.ok("payOne, told", ANN, 0, &one(SINK, 5, true));
+    // Takes ether and reverts when it is told something.
+    r.worlds.iter_mut().for_each(|w| w.deploy(OTHER, &from_hex("36600557005b5f5ffd")));
+    r.ok("payOne, told in vain, first", ANN, 0, &one(OTHER, 5, true));
+    r.ok("payOne, told in vain, later", ANN, 0, &one(OTHER, 5, true));
+    r.fails("payOne, refused", ANN, 0, &one(DEAF, 5, true));
+    r.ok("makeAll, none", ANN, 0, &make(0, 1));
+    r.ok("makeAll, 1", ANN, 0, &make(1, 1));
+    r.ok("makeAll, 3", ANN, 0, &make(3, 5));
+    r.fails("makeAll, the second is taken", ANN, 0, &make(2, 4));
+    r.fails("unknown selector", ANN, 0, &[1, 2, 3, 4]);
+    r
+}
+
+fn errors() -> Run {
+    let mut r = Run::new("errors");
+    r.set(n(0), word(ANN));
+    let deposit = encode("deposit()", &[]);
+    let draw = |v| encode("withdraw(uint256)", &[n(v)]);
+    let plain = |v| encode("withdrawPlain(uint256)", &[n(v)]);
+    let close = |on| encode("close(bool)", &[n(on)]);
+    let sum = |xs: &[u64], limit| {
+        let xs: Vec<_> = xs.iter().map(|&x| n(x)).collect();
+        encode("sum(uint256[],uint256)", &[&[n(64), n(limit), n(xs.len() as u64)], &xs[..]].concat())
+    };
+    let range = |a, x, b| encode("range(uint256,uint256,uint256)", &[n(a), n(x), n(b)]);
+    r.ok("deposit, new holder", ANN, 100, &deposit);
+    r.ok("deposit, old holder", ANN, 100, &deposit);
+    r.ok("withdraw", ANN, 0, &draw(40));
+    r.fails("withdraw, too much", ANN, 0, &draw(500));
+    r.ok("withdrawPlain", ANN, 0, &plain(40));
+    r.fails("withdrawPlain, too much", ANN, 0, &plain(500));
+    r.ok("sum, 1", BOB, 0, &sum(&[3], 9));
+    r.ok("sum, 3", BOB, 0, &sum(&[3, 9, 5], 9));
+    r.fails("sum, the second is over", BOB, 0, &sum(&[3, 9, 5], 8));
+    r.ok("range", BOB, 0, &range(1, 2, 3));
+    r.fails("range, low is zero", BOB, 0, &range(0, 2, 3));
+    r.fails("range, below", BOB, 0, &range(3, 2, 3));
+    r.fails("range, above", BOB, 0, &range(1, 4, 3));
+    r.fails("close, by another", BOB, 0, &close(1));
+    r.ok("close", ANN, 0, &close(1));
+    r.fails("deposit, closed", ANN, 1, &deposit);
+    r.fails("withdraw, closed", ANN, 0, &draw(1));
+    r.fails("withdrawPlain, closed", ANN, 0, &plain(1));
+    r.misses(&draw(1));
+    r
+}
+
+fn deployer() -> Run {
+    let mut r = Run::created("deployer", &[word(ANN), n(3)]);
+    let open = |on| encode("open(bool)", &[n(on)]);
+    let make = |salt, x| encode("make(uint256,uint256)", &[n(salt), n(x)]);
+    r.ok("operator", BOB, 0, &encode("operator()", &[]));
+    r.ok("make, by the operator", ANN, 0, &make(1, 5));
+    r.fails("make, by another", BOB, 0, &make(2, 5));
+    r.fails("make, zero", ANN, 0, &make(2, 0));
+    r.fails("make, a taken address", ANN, 0, &make(1, 5));
+    r.fails("open, by another", BOB, 0, &open(1));
+    r.ok("open", ANN, 0, &open(1));
+    r.ok("make, opened", BOB, 0, &make(2, 5));
+    r.ok("open, off", ANN, 0, &open(0));
+    r.misses(&make(3, 5));
+    r
+}
+
+const HEAD: &str = "| Project | Path | Ends | Osaka | Glamsterdam |\n| --- | --- | --- | --- | --- |";
+const SIZES: &str = "| Project | Runtime bytes | Deposit, Osaka | Deposit, Glamsterdam |\n| --- | --- | --- | --- |";
+
+/// The figures of each row of a table that this program printed.
+fn parse(text: &str) -> BTreeMap<(String, String), Vec<u64>> {
+    text.lines().filter_map(|line| {
+        let cells: Vec<_> = line.trim_matches(['|', ' ']).split('|').map(str::trim).collect();
+        let (names, figures) = match cells.len() {
+            5 => ((cells[0], cells[1]), &cells[3..]),
+            4 => ((cells[0], "runtime bytes"), &cells[1..2]),
+            _ => return None,
+        };
+        let figures = figures.iter().map(|x| x.parse().ok()).collect::<Option<_>>()?;
+        Some(((names.0.into(), names.1.into()), figures))
+    }).collect()
+}
+
+fn compare(old: &str, runs: &[Run]) -> bool {
+    let old = parse(old);
+    let mut worse = false;
+    println!("| Project | Path | Ends | Osaka | Glamsterdam |\n| --- | --- | --- | --- | --- |");
+    let change = |was: u64, is: u64| if was == is { format!("{is}") } else { format!("{was} → {is} ({:+})", is as i64 - was as i64) };
+    for row in runs.iter().flat_map(|r| &r.rows) {
+        let Some(was) = old.get(&(row.project.clone(), row.path.clone())) else {
+            println!("| {} | {} | new | {} | {} |", row.project, row.path, row.gas[0], row.gas[1]);
+            continue;
+        };
+        worse |= row.ok && (0..2).any(|i| row.gas[i] > was[i]);
+        let ends = if row.ok { "ok" } else { "reverts" };
+        println!("| {} | {} | {ends} | {} | {} |", row.project, row.path, change(was[0], row.gas[0]), change(was[1], row.gas[1]));
+    }
+    println!("\n{SIZES}");
+    for &(name, size) in runs.iter().flat_map(|r| &r.code) {
+        let was = old.get(&(name.into(), "runtime bytes".into())).map_or(size as u64, |x| x[0]);
+        let cost = BYTE.map(|b| change(b * was, b * size as u64));
+        println!("| {name} | {} | {} | {} |", change(was, size as u64), cost[0], cost[1]);
+    }
+    worse
+}
+
+fn main() {
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    let runs = [erc20(), vault(), permit(), erc721(), router(), factory(), payouts(), errors(), deployer()];
+    match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+        [] => {
+            println!("{HEAD}");
+            for row in runs.iter().flat_map(|r| &r.rows) {
+                let ends = if row.ok { "ok" } else { "reverts" };
+                println!("| {} | {} | {ends} | {} | {} |", row.project, row.path, row.gas[0], row.gas[1]);
+            }
+            println!("\n{SIZES}");
+            for (name, size) in runs.iter().flat_map(|r| &r.code) {
+                println!("| {name} | {size} | {} | {} |", BYTE[0] * *size as u64, BYTE[1] * *size as u64);
+            }
+        }
+        ["--against", file] => {
+            if compare(&fs::read_to_string(file).expect("a table"), &runs) {
+                eprintln!("a call that succeeds costs more than in {file}");
+                exit(1);
+            }
+        }
+        _ => panic!("expected nothing or --against <table>"),
+    }
+}

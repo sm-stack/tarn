@@ -251,7 +251,7 @@ theorem segment_agrees (matchingEnv : Matches cd.chain root result mode)
           rcases op_cases op ⟨_,ext⟩ with away | ⟨tag,ht⟩
           case inl =>
             simp only [far,List.mem_cons,List.not_mem_nil,or_false] at away
-            rcases away with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+            rcases away with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
             · obtain ⟨_,k,eq,ask,ans,next,code,msg⟩ := gas_next h dec ext hs
               cases eq
               exact meets here tail lives mute (.inr ⟨_,k,f.gas,s,ask,⟨live,ext,hs,rfl⟩,ans,next,code,msg⟩)
@@ -274,6 +274,11 @@ theorem segment_agrees (matchingEnv : Matches cd.chain root result mode)
               exact meets here tail lives mute (.inr (made.meets h alive dec (at_make salted ext)))
             · obtain ⟨o,made,salted⟩ := unmade dec (create2_dispatch ext ▸ hs)
               exact meets here tail lives mute (.inr (made.meets h alive dec (at_make salted ext)))
+            · obtain ⟨eq,out,w,msg⟩ := stop_ends h silent dec ext hs
+              rw [segment,eq] at model
+              cases model
+              rw [stopped tail out.halted]
+              exact ⟨.next live hs .refl,out,w,msg⟩
           rw [segment] at model
           have clean : op = .sstore → ∀ b, (.next f : Result) = .next b → ¬ Exceptional b := by
             rintro _ b eq bad
@@ -341,7 +346,7 @@ theorem segment_agrees (matchingEnv : Matches cd.chain root result mode)
           rcases op_cases op ⟨_,ext⟩ with away | ⟨tag,ht⟩
           case inl =>
             simp only [far,List.mem_cons,List.not_mem_nil,or_false] at away
-            rcases away with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+            rcases away with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
             · rw [gas_dispatch ext] at hs
               cases hr : readGas e <;> rw [hr] at hs <;> cases hs
             · obtain ⟨o,went,dynamic⟩ := ran (call_dispatch ext ▸ hs)
@@ -362,6 +367,8 @@ theorem segment_agrees (matchingEnv : Matches cd.chain root result mode)
               exact meets here tail lives mute (.inr (made.meets h alive dec (at_make salted ext)))
             · obtain ⟨o,made,salted⟩ := made (create2_dispatch ext ▸ hs)
               exact meets here tail lives mute (.inr (made.meets h alive dec (at_make salted ext)))
+            · rw [stop_dispatch ext] at hs
+              cases hs
           obtain ⟨run,_,eq⟩ := extension_step ext ht
           rw [eq] at hs
           cases hr : run e <;> rw [hr] at hs <;> cases hs

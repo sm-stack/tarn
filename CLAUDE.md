@@ -48,6 +48,7 @@ make -C tests/do proofs                # Rewrite only its Lean proof
 ./target/release/evmrun prof <code> <nwords>   # Gas by opcode
 ./target/release/evmrun split <code> <nwords> <count> [...]   # Where the gas goes: computing, copies needed, SWAP and POP, jumps, calls
 ./target/release/evmrun stretches <code> <calldata> <opcode> <n> ...   # One call's gas cut after the n-th run of an opcode, for each n
+cargo run --release -p evmrun --example txgas -- --against docs/design/tx-gas.md   # Tx projects under Osaka and Glamsterdam: a success path that costs more fails
 ./target/release/evmrun cost <code> <gas file> <nwords> <count> [...]   # The optimizer's cost model beside the runs: any difference fails
 ```
 
@@ -239,8 +240,9 @@ and `tarn audit [runtime]`. The default runtime is `out/Witness.hex`.
    The types in `Run` are frozen as v2: a tree has one interaction form,
    `ask`, and `Question.Answer` types the reply. A closed STATICCALL has the
    gas operand `W - 1` and nothing else does. EXTCODECOPY of an account
-   without code in `codeAt` asks for it. Opcodes without a rule are listed at the head of
-   `Machine.lean`.
+   without code in `codeAt` asks for it. STOP ends a run with no words, and a run past the last byte
+   is stuck. Opcodes without a rule are listed at the head of `Machine.lean`: SIGNEXTEND,
+   CODESIZE, PC, MSIZE, INVALID and SLOTNUM, for the reasons in the Tx design.
 2. **Frontend.** Review `Schema`, `Dispatch`, `Reader` and `Segments` with
    the shared frontend. Action types register through `Surface/Helpers`.
    Rust recomputes the selectors of methods and of each `error!` and event
