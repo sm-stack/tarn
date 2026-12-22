@@ -103,12 +103,13 @@ theorem fork_to {g w code cd} {ex : Extra} {s i a b k} {z : Kernel.Env → Prop}
 
 theorem fork_ok {g w code cd ex s i a b yes no z} (v : Valid g w)
     (h : fork g w code s i = some (a,b))
-    (ha : Resume w.low code cd ex a z yes) (hb : Resume w.low code cd ex b z no) :
+    (ha : Resume w.low code cd ex a (fun e => z e ∧ value g cd e i ≠ 0) yes)
+    (hb : Resume w.low code cd ex b (fun e => z e ∧ value g cd e i = 0) no) :
     Resume w.low code cd ex s z fun e own =>
       if value g cd e i = 0 then no e own else yes e own := by
   refine fork_to v h (fun e own m hz he hm => ?_) (fun e own m hz he hm => ?_)
-  · rw [ite_eq_right hz.2]; exact ha e own m hz.1 he hm
-  · rw [ite_eq_left hz.2]; exact hb e own m hz.1 he hm
+  · rw [ite_eq_right hz.2]; exact ha e own m hz he hm
+  · rw [ite_eq_left hz.2]; exact hb e own m hz he hm
 
 def pass (code : List Nat) (s t : CState) :=
   decide (cut s.pc s.tags = t) ||

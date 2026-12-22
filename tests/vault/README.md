@@ -12,7 +12,7 @@ exists for the masks, the code suffix and the rules that check them.
 | 2 | `low` uint128, `high` uint128 |
 
 Deploy `out/Creation.hex` followed by four ABI words, `admin`, `owner`, `cap`
-and `paused`. The account then holds the 849-byte runtime and the words
+and `paused`. The account then holds the 776-byte runtime and the words
 `admin` and `cap`. The manifest says `immutables = 2`.
 
 ## What is proved
@@ -55,15 +55,16 @@ the same outputs, logs and storage. It compares every field of the
 0 or 1 there: for any other byte solc reads true and Tarn false.
 
 Mean receipt gas of the successful calls, both at 2,000 runs. A shared word
-that is read again with no write between is loaded once. In `deposit` a check
-of the 128-bit width stands between the two writes of slot 2, so both stay.
+that is read again with no write between is loaded once. `deposit` writes both
+halves of slot 2 with one SSTORE, though a check of the 128-bit width stands
+between them in the source. `setOwner` still costs 3 gas more than solc's.
 
 | Method | Calls | Tarn | solc | Difference |
 | --- | ---: | ---: | ---: | ---: |
 | `admin` | 24 | 21,185 | 21,360 | −175 |
 | `cap` | 24 | 21,195 | 21,291 | −96 |
-| `deposit` | 275 | 37,754 | 37,731 | +23 |
-| `fields` | 96 | 27,683 | 27,742 | −59 |
-| `setFee` | 853 | 27,898 | 27,938 | −40 |
-| `setOwner` | 845 | 26,684 | 26,667 | +17 |
-| `setPaused` | 902 | 24,757 | 24,759 | −2 |
+| `deposit` | 275 | 37,603 | 37,731 | −128 |
+| `fields` | 96 | 27,658 | 27,742 | −84 |
+| `setFee` | 853 | 27,889 | 27,938 | −49 |
+| `setOwner` | 845 | 26,670 | 26,667 | +3 |
+| `setPaused` | 902 | 24,751 | 24,759 | −8 |

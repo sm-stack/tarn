@@ -257,7 +257,8 @@ and `tarn audit [runtime]`. The default runtime is `out/Witness.hex`.
    Rust recomputes the selectors of methods and of each `error!` and event
    topic0 from the elaborated signatures.
 3. **Proof production.** `Link`, `ExternalProof`, `Lift`, `Graph`, `Piece`,
-   `Boundary`, `Copy`, `Control`, `Counted`, `Loop`, `Turns`, `Countdown`, `Recover`, `Open`, `Code`, `Create`, `Flow`, `Fuse`,
+   `Boundary`, `Copy`, `Control`, `Counted`, `Loop`, `Turns`, `Countdown`, `Recover`, `Open`, `Code`, `Create`, `Narrow`, `Flow`, `Fuse`,
+   `Tidy`, `TidyProof`, `Tidying`,
    `Export`, `Generate`,
    normalization and the Rust optimizer produce or check witnesses. `Inverse`,
    `Cases`, `Reenter`, `Questions` and `Patch` serve the Spec and Negative files of projects,

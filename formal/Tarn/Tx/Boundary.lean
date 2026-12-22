@@ -46,6 +46,11 @@ def Read.get (cd : TxCall) (s : Own) (ex : Extra) (v : Nat → Nat) : Read → N
   | .blobbasefee => cd.blockCtx.blobbasefee % W
   | .retSize => ex.ret.length % W
 
+/-- The machine gives an address. -/
+def Read.narrow : Read → Bool
+  | .caller | .address => true
+  | _ => false
+
 def operands (g : Nodes) (w : Witness) (ts : List Tag) (xs : List Nat) :=
   allBelowB g.length xs && exactAll P (bare w.low) ts (xs.map w.atN)
 
@@ -88,7 +93,7 @@ theorem Resume.mono {g code cd ex s k} {z z' : Kernel.Env → Prop} (h : ∀ e, 
 
 theorem load_ok {z g w code cd ex s q j t k} (v : Valid g w)
     (h : load g w code s q j = some t)
-    (next : Resume w.low code cd ex t (Reach [j] z) k) :
+    (next : Resume w.low code cd ex t (fun e => Reach [j] z e ∧ (q.narrow = true → e j < 2^160)) k) :
     Resume w.low code cd ex s z fun e own =>
       k (bindWord e j (q.get cd own ex (value g cd e))) own := by
   intro e own m hz he hm
@@ -104,12 +109,16 @@ theorem load_ok {z g w code cd ex s q j t k} (v : Valid g w)
     cases q <;> first
       | exact Nat.mod_lt _ (by decide)
       | exact Nat.lt_trans (Nat.mod_lt _ (by decide : 0 < 2^160)) (by decide : 2^160 < W)
+  have near : q.narrow = true → bindWord e j a j < 2^160 := by
+    intro h
+    have : a < 2^160 := by cases q <;> first | exact Nat.mod_lt _ (by decide) | exact nomatch h
+    simpa [bindWord,put] using this
   have bound : Bounded (bindWord e j a) := by
     intro k
     simp only [bindWord,put]
     split <;> first | exact ha | exact he k
   refine onward (m' := frame ⟨s.pc+1,a::rest,m.mem⟩ own ex.ret) ?_
-    (next _ _ _ (reach_bind hz j a) bound ⟨rfl,⟨⟨?_,ha⟩,rebind fr a hs⟩,memOk_nil' _⟩)
+    (next _ _ _ ⟨reach_bind hz j a,near⟩ bound ⟨rfl,⟨⟨?_,ha⟩,rebind fr a hs⟩,memOk_nil' _⟩)
   · rw [EVM.step,show (frame m own ex.ret).pc = s.pc from hm.1,dec]
     obtain ⟨pc,st,mem⟩ := m
     simp only at eq

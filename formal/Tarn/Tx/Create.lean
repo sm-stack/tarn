@@ -79,7 +79,7 @@ def make (g : Nodes) (w : Witness) (code : List Nat) (image : Nat) (s : CState)
 theorem creates_ok {code cd} {ex : Extra} {pc v off len : Nat} {salt : Option Nat} {own : Own}
     {rest : List Nat} {mem : Nat → Nat} {e : Kernel.Env} {j : Nat} {k : List Nat → Tail}
     (dec : EVM.fetch (ex.full code) pc = some (createOp salt,pc+1))
-    (next : ∀ d a own, a < W → From cd (ex.full code) (frame ⟨pc+1,a::rest,mem⟩ own d) (k d (bindWord e j a) own)) :
+    (next : ∀ d a own, a < 2^160 → From cd (ex.full code) (frame ⟨pc+1,a::rest,mem⟩ own d) (k d (bindWord e j a) own)) :
     From cd (ex.full code) (frame ⟨pc,v::off::len::(salt.toList ++ rest),mem⟩ own ex.ret)
       (creates cd own v salt (bytesAt mem off len) fun d a s => k d (bindWord e j a) s) := by
   have after : ∀ f : Created → EVM.State,
@@ -91,7 +91,7 @@ theorem creates_ok {code cd} {ex : Extra} {pc v off len : Nat} {salt : Option Na
     | failed d => rw [no]; exact next _ _ _ (by decide)
     | ok a st l =>
       rw [yes]
-      exact next _ _ _ (Nat.lt_trans (Nat.mod_lt _ (by decide : 0 < 2^160)) (by decide))
+      exact next _ _ _ (Nat.mod_lt _ (by decide))
   unfold creates
   rw [bytesAt_length]
   cases salt <;> (
@@ -156,7 +156,7 @@ theorem init_ok {g w code cd} {ex : Extra} {s x pc tags e m own} (v : Valid g w)
 
 theorem make_ok {z g w code cd} {ex : Extra} {image s value salt x j t} {k : List Nat → Tail} (v : Valid g w)
     (size : ex.image.length = image) (h : make g w code image s value salt x j = some t)
-    (next : ∀ d, Resume w.low code cd {ex with ret := d} t (Reach [j] z) (k d)) :
+    (next : ∀ d, Resume w.low code cd {ex with ret := d} t (fun e => Reach [j] z e ∧ e j < 2^160) (k d)) :
     Resume w.low code cd ex s z fun e own =>
       creates cd own (DAG.value g cd e value) (salt.map (DAG.value g cd e))
         (x.bytes ex.image cd.toCall (DAG.value g cd e)) fun d a s => k d (bindWord e j a) s := by
@@ -190,7 +190,9 @@ theorem make_ok {z g w code cd} {ex : Extra} {image s value salt x j t} {k : Lis
   have op : createOp salt = createOp (salt.map (DAG.value g cd e)) := by cases salt <;> rfl
   rw [op] at dec
   rw [same]
-  exact creates_ok dec fun d a own lt =>
-    next d _ _ _ (reach_bind hz j _) (bounded he lt) ⟨rfl,bound v lt node fr h3,memOk_nil' _⟩
+  exact creates_ok dec fun d a own near =>
+    have lt := Nat.lt_trans near (by decide : 2^160 < W)
+    next d _ _ _ ⟨reach_bind hz j _,by simpa [bindWord,Tx.put] using near⟩ (bounded he lt)
+      ⟨rfl,bound v lt node fr h3,memOk_nil' _⟩
 
 end Tarn.Tx.DAG

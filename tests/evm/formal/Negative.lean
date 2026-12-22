@@ -51,7 +51,7 @@ tx_dispatch readsPast [] fallback pastEnd
 namespace Verified
 
 private def accepts (a : Arm) (bs : List Nat) :=
-  check dispatch.read.nodes witness cuts bs a.1 a.2 none
+  check tidied.nodes witness cuts bs a.1 a.2 none
 
 /-- The patch applies, the arm passes before it and is refused after it. -/
 private def refused (a : Arm) (old new : List Nat) : Bool :=
@@ -77,25 +77,29 @@ theorem rejectOneGas : refused meterArm [0x5a,0x90,0x5f,0x52] [0x80,0x90,0x5f,0x
 
 theorem rejectBalanceAsHash : refused accountArm [0x31] [0x3f] = true := by decide +kernel
 theorem rejectBalanceAsWord : refused accountArm [0x31] [0x35] = true := by decide +kernel
-theorem rejectOwnBalance : refused accountArm [0x80,0x31] [0x30,0x31] = true := by decide +kernel
-theorem rejectBalanceOfWord : refused accountArm [0x82,0x16,0x80,0x31] [0x82,0x50,0x80,0x31] = true := by decide +kernel
+theorem rejectOwnBalance : refused accountArm [0x81,0x31] [0x30,0x31] = true := by decide +kernel
+theorem rejectBalanceOfWord : refused accountArm [0x80,0x93,0x10,0x17] [0x5f,0x93,0x10,0x17] = true := by
+  decide +kernel
 theorem rejectHashAsSize : refused accountArm [0x3f] [0x3b] = true := by decide +kernel
 theorem rejectHashAsBalance : refused accountArm [0x3f] [0x31] = true := by decide +kernel
-theorem rejectOwnHash : refused accountArm [0x91,0x3f] [0x30,0x3f] = true := by decide +kernel
+theorem rejectOwnHash : refused accountArm [0x83,0x3f] [0x30,0x3f] = true := by decide +kernel
 
 /-! ### EXTCODECOPY -/
 
 theorem rejectOwnCode : refused codeArm [0x3c] [0x39] = true := by decide +kernel
 theorem rejectCalldata : refused codeArm [0x3c] [0x37] = true := by decide +kernel
-theorem rejectShortCopy : refused codeArm [0x5f,0x60,0x60,0x92,0x3c] [0x5f,0x60,0x40,0x92,0x3c] = true := by decide +kernel
-theorem rejectCopyTarget : refused codeArm [0x5f,0x60,0x60,0x92,0x3c] [0x36,0x60,0x60,0x92,0x3c] = true := by decide +kernel
+theorem rejectShortCopy : refused codeArm [0x5f,0x60,0x60,0x92,0x93,0x3c] [0x5f,0x60,0x40,0x92,0x93,0x3c] = true := by
+  decide +kernel
+theorem rejectCopyTarget : refused codeArm [0x5f,0x60,0x60,0x92,0x93,0x3c] [0x36,0x60,0x60,0x92,0x93,0x3c] = true := by
+  decide +kernel
 theorem rejectCopyOffset : refused codeArm [0x60,0x24,0x35,0x5f] [0x60,0x04,0x35,0x5f] = true := by decide +kernel
 theorem rejectOtherWord : refused codeArm [0x60,0x20,0x51] [0x60,0x40,0x51] = true := by decide +kernel
 theorem rejectUnalignedWord : refused codeArm [0x60,0x20,0x51] [0x60,0x21,0x51] = true := by decide +kernel
 -- The account under the copy is the caller.
-theorem rejectCopyAccount : refused twiceArm [0x83,0x3c] [0x33,0x3c] = true := by decide +kernel
+theorem rejectCopyAccount : refused twiceArm [0x84,0x3c] [0x33,0x3c] = true := by decide +kernel
 -- The second question is left out, and the first copy is still in memory.
-theorem rejectOneCopy : refused twiceArm [0x84,0x3c,0x5f,0x51,0x90] [0x50,0x50,0x5f,0x51,0x90] = true := by decide +kernel
+theorem rejectOneCopy : refused twiceArm [0x85,0x3c,0x5f,0x51,0x90] [0x50,0x50,0x5f,0x51,0x90] = true := by
+  decide +kernel
 
 /-! ### BLOBHASH -/
 
@@ -105,11 +109,12 @@ theorem rejectBlobFee : refused blobArm [0x35,0x49] [0x50,0x4a] = true := by dec
 
 /-! ### SELFDESTRUCT -/
 
-theorem rejectReturn : refused closeArm [0x16,0xff] [0x16,0xf3] = true := by decide +kernel
-theorem rejectRevert : refused closeArm [0x16,0xff] [0x16,0xfd] = true := by decide +kernel
-theorem rejectStop : refused closeArm [0x16,0xff] [0x16,0x00] = true := by decide +kernel
-theorem rejectHeir : refused closeArm [0x55,0x16,0xff] [0x55,0x30,0xff] = true := by decide +kernel
-theorem rejectLostWrite : refused closeArm [0x5f,0x55,0x16,0xff] [0x50,0x50,0x16,0xff] = true := by decide +kernel
+theorem rejectReturn : refused closeArm [0x55,0xff] [0x55,0xf3] = true := by decide +kernel
+theorem rejectRevert : refused closeArm [0x55,0xff] [0x55,0xfd] = true := by decide +kernel
+theorem rejectStop : refused closeArm [0x55,0xff] [0x55,0x00] = true := by decide +kernel
+-- ADDRESS stands before the end, over the JUMPDEST of the next method.
+theorem rejectHeir : refused closeArm [0x55,0xff,0x5b] [0x55,0x30,0xff] = true := by decide +kernel
+theorem rejectLostWrite : refused closeArm [0x5f,0x55,0xff] [0x50,0x5b,0xff] = true := by decide +kernel
 
 /-! ### Nothing crosses a question
 

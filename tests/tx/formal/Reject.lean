@@ -41,7 +41,7 @@ private def changeFirst (op replacement : Nat) : List Nat → Nat → List Nat
 open DAG
 
 private def lower (bytes : List Nat) (l := cuts) :=
-  check dispatch.read.nodes witness l bytes dispatch.read.body (cut 0 []) none
+  check tidied.nodes witness l bytes tidied.body (cut 0 []) none
 
 private def rejected (op replacement : Nat) : Bool :=
   let bad := changeFirst op replacement code 0
@@ -60,8 +60,8 @@ theorem rejectDroppedGuard : rejected 0x57 0x56 = true := by decide +kernel
 
 -- Also remove the source guard while retaining the same runtime and graph.
 theorem rejectMissingRequire :
-    (match dispatch.read.body with
-     | .require _ [] p => check dispatch.read.nodes witness cuts code p (cut 0 []) none
+    (match tidied.body with
+     | .require _ [] p => check tidied.nodes witness cuts code p (cut 0 []) none
      | _ => true) = false := by decide +kernel
 
 -- Mutate PUSH1 0x11 in a real Panic payload, keeping the revert and stack.
@@ -74,12 +74,12 @@ private def stubs := code.length - 27
 
 -- Exercise a standalone revert at the empty-payload exit as well.
 theorem standaloneRevert :
-    check dispatch.read.nodes witness cuts code (.revert (.words [])) (cut stubs []) none = true ∧
-    check dispatch.read.nodes witness cuts code (.revert (.words [0])) (cut stubs []) none = false :=
+    check tidied.nodes witness cuts code (.revert (.words [])) (cut stubs []) none = true ∧
+    check tidied.nodes witness cuts code (.revert (.words [0])) (cut stubs []) none = false :=
   by decide +kernel
 
 private def route (as : List Arm) :=
-  checkWith (some as) dispatch.read.nodes witness cuts code dispatch.read.body (cut 0 []) none
+  checkWith (some as) tidied.nodes witness cuts code tidied.body (cut 0 []) none
 
 theorem rejectMissingArm : route [balanceOfArm] = false := by decide +kernel
 theorem rejectWrongTarget :

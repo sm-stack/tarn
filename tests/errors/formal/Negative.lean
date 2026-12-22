@@ -12,7 +12,7 @@ set_option maxRecDepth 16000
 namespace Verified
 
 private def refused (a : Arm) (old new : List Nat) : Bool :=
-  stands dispatch.read.nodes witness cuts code a old && refuses dispatch.read.nodes witness cuts code a old new
+  stands tidied.nodes witness cuts code a old && refuses tidied.nodes witness cuts code a old new
 
 /-! ### The code -/
 
@@ -56,7 +56,7 @@ theorem shared : (find paused code 0 0).any (fun i => find paused code 0 (i+1) =
 -- It stands between the two methods.
 theorem rejectSharedSelector : (match patch code 0 (0x63 :: paused) (0x63 :: short) with
     | some bs => [withdrawArm,depositArm].all fun a =>
-        check dispatch.read.nodes witness cuts code a.1 a.2 none && !check dispatch.read.nodes witness cuts bs a.1 a.2 none
+        check tidied.nodes witness cuts code a.1 a.2 none && !check tidied.nodes witness cuts bs a.1 a.2 none
     | none => false) = true := by decide +kernel
 theorem rejectSharedWords : refused rangeArm [0x60,0x20,0x52,0x60,0x40,0x52] [0x60,0x40,0x52,0x60,0x20,0x52] = true := by
   decide +kernel
@@ -74,7 +74,7 @@ private def retell (f : Input → Input) : Flow → Flow
   | p => p
 
 private def tells (f : Input → Input) : Bool :=
-  check dispatch.read.nodes witness cuts code (retell f rangeArm.1) rangeArm.2 none
+  check tidied.nodes witness cuts code (retell f rangeArm.1) rangeArm.2 none
 
 theorem sameError : tells id = true := by decide +kernel
 theorem rejectSwapped : tells (fun | .typed s xs => .typed s xs.reverse | x => x) = false := by decide +kernel
@@ -83,7 +83,7 @@ theorem rejectPlainWords : tells (fun | .typed s xs => .words (s::xs) | x => x) 
 theorem rejectRenamed : tells (fun | .typed _ xs => .typed (xs.headD 0) xs | x => x) = false := by decide +kernel
 /-- A node that the graph does not have. -/
 theorem rejectUnknownWord :
-    tells (fun | .typed s _ => .typed s [dispatch.read.nodes.length,0] | x => x) = false := by decide +kernel
+    tells (fun | .typed s _ => .typed s [tidied.nodes.length,0] | x => x) = false := by decide +kernel
 
 end Verified
 

@@ -44,23 +44,23 @@ open DAG
 
 -- Run the infinite body at the finite cut, skipping the allowance debit.
 theorem rejectUnlimitedPlan :
-    check dispatch.read.nodes witness cuts code infiniteArm.1 finiteArm.2 none = false :=
+    check tidied.nodes witness cuts code infiniteArm.1 finiteArm.2 none = false :=
   by decide +kernel
 
 -- The nested branch must use both certified continuations.
 theorem rejectMissingFinite :
-    checkWith (some [infiniteArm]) dispatch.read.nodes witness cuts code
+    checkWith (some [infiniteArm]) tidied.nodes witness cuts code
       transferFromArm.1 transferFromArm.2 none = false := by decide +kernel
 
 theorem rejectMissingTransferFrom :
-    checkWith (some (arms.take 6)) dispatch.read.nodes witness cuts code
-      dispatch.read.body (cut 0 []) none = false := by decide +kernel
+    checkWith (some (arms.take 6)) tidied.nodes witness cuts code
+      tidied.body (cut 0 []) none = false := by decide +kernel
 -- Locate the literal RETURN suffix inside the actual name arm. The
 -- second mutation replaces it by PUSH2/JUMP to decimals, which returns one
 -- word.
 private def suffix := nameArm.2.pc + (code.drop nameArm.2.pc).idxOf 0xf3 - 3
 private def acceptsName (bs : List Nat) :=
-  check dispatch.read.nodes witness cuts bs nameArm.1 nameArm.2 none
+  check tidied.nodes witness cuts bs nameArm.1 nameArm.2 none
 
 theorem rejectShortName :
     (code.drop suffix).take 4 = [0x60,96,0x5f,0xf3] ∧
@@ -78,7 +78,7 @@ The code ends with the two stubs that all methods share, the empty revert
 and `Panic(0x11)`. -/
 
 private def refused (a : Arm) (old new : List Nat) : Bool :=
-  stands dispatch.read.nodes witness cuts code a old && refuses dispatch.read.nodes witness cuts code a old new
+  stands tidied.nodes witness cuts code a old && refuses tidied.nodes witness cuts code a old new
 
 private def panic := code.length - 23
 private def empty := panic - 4
@@ -90,7 +90,7 @@ theorem stubs : code.drop empty = [0x5b,0x5f,0x5f,0xfd,
 
 /-- `transfer` as if it asked for the overflow and not for its absence. -/
 private def flipped : Flow → Flow
-  | .require i d p => match dispatch.read.nodes[i]? with
+  | .require i d p => match tidied.nodes[i]? with
     | some (.op .iszero [x]) => .require x d p
     | _ => .require i d (flipped p)
   | .read q j p => .read q j (flipped p)
@@ -98,8 +98,8 @@ private def flipped : Flow → Flow
   | p => p
 
 theorem rejectFlippedSource : (flipped transferArm.1 != transferArm.1 &&
-    check dispatch.read.nodes witness cuts code transferArm.1 transferArm.2 none &&
-    !check dispatch.read.nodes witness cuts code (flipped transferArm.1) transferArm.2 none) = true := by
+    check tidied.nodes witness cuts code transferArm.1 transferArm.2 none &&
+    !check tidied.nodes witness cuts code (flipped transferArm.1) transferArm.2 none) = true := by
   decide +kernel
 /-- EQ for OR: without value it reverts where the calldata is long enough,
     and goes on where it is not. -/
@@ -128,13 +128,14 @@ namespace Created
 open DAG
 
 private def rejects (bad : List Nat) (l : Layout := cuts) : Bool :=
-  !check create.read.nodes witness l bad create.read.body (cut 0 []) none
+  !check tidied.nodes witness l bad tidied.body (cut 0 []) none
 
 -- The runtime follows the constructor, and the arguments follow it.
 private def size := Verified.code.length
 -- PUSH1 32, PUSH2 offset, PUSH0, CODECOPY, PUSH0, MLOAD for each argument.
-private def first := code.idxOf 0x39 - 6
-private def second := first + 7 + (code.drop (first+7)).idxOf 0x39 - 6
+private def load (n : Nat) := (DAG.find [0x5f,0x39] code 0 n).getD 0 - 5
+private def first := load 0
+private def second := load (first+7)
 -- PUSH2 length, PUSH2 offset, PUSH0, CODECOPY, PUSH2 total, PUSH0, RETURN
 -- and the stub where the constructor reverts.
 private def last := code.length - 17

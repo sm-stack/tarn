@@ -7,7 +7,7 @@ open Tarn.Tx.DAG Tarn.Kernel
 
 -- 0 and 2 are one key, 1 is another, 3 is a key that the calldata gives.
 private def nodes : Nodes :=
-  [.num 5,.num 6,.num 5,.word 4,.wvar 4,.wvar 5,.wvar 6,.wvar 7,.op .add [4,0],.wvar 9,.wvar 10]
+  [.num 5,.num 6,.num 5,.word 4,.wvar 4,.wvar 5,.wvar 6,.wvar 7,.op .add [4,0],.wvar 9,.wvar 10,.wvar 11,.wvar 12]
 
 private def fused (p : Flow) : Flow := (Entry.mk nodes p).fuse.body
 private def kept (p : Flow) : Bool := fused p == p
@@ -34,12 +34,40 @@ private def loop (body rest : Flow) : Flow := .loop ⟨9,0,3,8,1,[10],[4]⟩ bod
 
 -- What stands between two reads of slot 5 and may change it, or ends what is known.
 example : ([(.write false 3 1),(.ask (.call 1 1 1) (.words []) 6),(.create 1 none (.plain (.words [])) 6),
-    (.recover [0,0,0,0] 6),(.branch 4 (.write false 0 1 .pass) .pass),(loop (.next [10] [4]))] : List (Flow → Flow)).all
+    (.recover [0,0,0,0] 6),(.branch 4 (.write false 0 1 .pass) .pass),(loop (.write false 3 1 (.next [10] [4]))),
+    (loop (.look .gas 6 (.next [10] [4])))] : List (Flow → Flow)).all
       (fun f => kept (.read (.slot 0) 4 (f (.read (.slot 0) 5 (.finish [5]))))) = true := by decide +kernel
--- Another key, the other store, and a turn that starts anew.
+-- Another key and the other store.
 example : kept (.read (.slot 0) 4 (.read (.slot 1) 5 (.read (.slot 3) 6 (.read (.temp 0) 7 (.finish [5])))))
     = true := by decide +kernel
-example : kept (.read (.slot 0) 4 (loop (.read (.slot 0) 5 (.next [10] [5])) (.finish [4]))) = true := by
+
+/-! ### Joins and loops -/
+
+-- What was known before stays where no arm changes it. An arm that ends has no say.
+example : ([(.branch 4 .pass .pass),(.branch 4 (.write false 1 3 .pass) (.write true 0 3 .pass)),
+    (.branch 4 (.write false 0 1 (.finish [])) .pass),(.branch 4 (.revert (.words [])) (.log [1] [] .pass))] :
+    List (Flow → Flow)).all (fun f => fused (.read (.slot 0) 4 (f (.read (.slot 0) 5 (.finish [5])))) ==
+      .read (.slot 0) 4 (f (.alias 4 5 (.finish [5])))) = true := by decide +kernel
+-- Both arms write one value, or different ones, or only one of them writes.
+example : fused (.branch 3 (.write false 0 1 .pass) (.write false 2 1 .pass) (.read (.slot 0) 5 (.finish [5]))) =
+    .branch 3 (.write false 0 1 .pass) (.write false 2 1 .pass) (.alias 1 5 (.finish [5])) := by decide +kernel
+example : kept (.branch 3 (.write false 0 1 .pass) (.write false 2 3 .pass) (.read (.slot 0) 5 (.finish [5]))) =
+    true := by decide +kernel
+example : kept (.branch 3 (.write false 0 1 .pass) .pass (.read (.slot 0) 5 (.finish [5]))) = true := by
+  decide +kernel
+
+-- Known in every turn and after the last: the turns write another key.
+example : fused (.read (.slot 0) 4 (loop (.read (.slot 0) 11 (.write false 1 11 (.next [10] [11])))
+      (.read (.slot 0) 12 (.finish [12])))) =
+    .read (.slot 0) 4 (loop (.alias 4 11 (.write false 1 11 (.next [10] [11])))
+      (.alias 4 12 (.finish [12]))) := by decide +kernel
+-- A turn that writes the key itself, even at its end, one that may, and one
+-- that calls. A key made of a word that the turn binds is another in each.
+example : ([(.write false 0 3),(.write false 3 1),(.ask (.static 1 1) (.words []) 12),
+    (.create 1 none (.plain (.words [])) 12),(.choose 11 (.write false 2 1 (.next [10] [11]))),(loop (.write false 0 3 (.next [10] [4])))] :
+    List (Flow → Flow)).all (fun f => kept (.read (.slot 0) 4
+      (loop (.read (.slot 0) 11 (f (.next [10] [11]))) (.read (.slot 0) 12 (.finish [12]))))) = true := by decide +kernel
+example : kept (loop (.read (.slot 9) 11 (.next [10] [11])) (.read (.slot 9) 12 (.finish [12]))) = true := by
   decide +kernel
 
 /-! ### Writes -/
@@ -55,8 +83,36 @@ example : ([id,(.arg 0 4),(.read .caller 4),(.read (.temp 0) 4),(.write true 0 1
 example : fused (.write false 0 1 (.read (.slot 0) 4 (.write false 0 8 (.finish [])))) =
     .alias 1 4 (.write false 0 8 (.finish [])) := by decide +kernel
 
+-- After a write or a log that stays the frame is no static one, so checks
+-- may stand between.
+example : ([(.write true 0 1),(.log [1] []),(.write false 1 1)] : List (Flow → Flow)).all (fun f =>
+    fused (f (.write false 0 1 (.require 3 [] (.log [1] [3] (.write false 0 3 (.finish [])))))) ==
+      f (.require 3 [] (.log [1] [3] (.write false 0 3 (.finish []))))) = true := by decide +kernel
+example : fused (.write false 0 1 (.log [1] [] (.require 3 [] (.write false 0 3 (.finish []))))) =
+    .log [1] [] (.require 3 [] (.write false 0 3 (.finish []))) := by decide +kernel
+-- What stood before in one arm says nothing of the other.
+example : fused (.choose 3 (.write false 1 1 (.write false 0 1 (.require 3 [] (.write false 0 3 (.finish [])))))
+      (.write false 0 1 (.require 3 [] (.write false 0 3 (.finish []))))) =
+    .choose 3 (.write false 1 1 (.require 3 [] (.write false 0 3 (.finish []))))
+      (.write false 0 1 (.require 3 [] (.write false 0 3 (.finish [])))) := by decide +kernel
+-- A read of the store, a call and a way out still end it.
+example : ([(.read (.slot 3) 4),(.look .gas 4),(.ask (.static 1 1) (.words []) 4),(.choose 3 (.finish []))] :
+    List (Flow → Flow)).all (fun f => kept (.write false 1 1 (.write false 0 1 (.require 3 []
+      (f (.write false 0 3 (.finish []))))))) = true := by decide +kernel
+
+/-- Without a write before, the first one matters. A static frame halts at
+    it, and without it the check reverts: `prune` must not take it. -/
+theorem static_sees (cd : Tarn.Tx.TxCall) (st : cd.static = true) (zero : cd.toCall.word 4 = 0) (s) :
+    let p : Flow := .require 3 [] (.write false 0 3 (.finish []))
+    (Entry.mk nodes (.write false 0 1 p)).run cd s = .halts ∧ (Entry.mk nodes p).run cd s = .reverts [] := by
+  constructor
+  · simp [Entry.run,Entry.runWith,Flow.run,Flow.eval,st]
+  · have : value nodes cd noEnv 3 = 0 :=
+      (den_word _ _ _ _ _ (by decide)).trans zero
+    simp [Entry.run,Entry.runWith,Flow.run,Flow.eval,this]
+
 -- Everything else keeps it: another key of the store may be this one.
-example : ([(.read (.slot 3) 4),(.log [1] []),(.require 3 []),(.recover [0,0,0,0] 4),(.look .gas 4),
+example : ([(.read (.slot 3) 4),(.require 3 []),(.recover [0,0,0,0] 4),(.look .gas 4),
     (.look (.balance 1) 4),(.code 1 1 [4]),(.create 1 none (.plain (.words [])) 4),(.ask (.static 1 1) (.words []) 4),
     (.reply 0 4),(.method),(fun p => .choose 3 p p),(.branch 3 .pass .pass),(loop (.next [10] [4]))] :
     List (Flow → Flow)).all (fun f => kept (.write false 0 1 (f (.write false 0 3 (.finish []))))) = true := by

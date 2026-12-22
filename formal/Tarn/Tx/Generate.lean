@@ -1,6 +1,6 @@
 /- Untrusted certificate discovery. Only the resulting graph and proposed
    span lengths and IDs cross into the kernel. -/
-import Tarn.Tx.Fuse
+import Tarn.Tx.Tidying
 import Tarn.Gen.Gen
 
 namespace Tarn.Tx.DAG
@@ -199,8 +199,9 @@ private def focusId : Flow → Option Nat
   | _ => none
 
 def discover (a : Entry) (w : Witness) (code : List Nat) (image : Nat) :
-    Flow → CState → Option Nat → (turn : Option CState := none) → Except String Discovery
-  | p,s,goal,turn => do
+    Flow → CState → Option Nat → (turn : Option CState := none) → (fs : List Nat := []) → Except String Discovery
+  | p,s,goal,turn,fs => do
+    let c := bare a.nodes
     let stop (what : String) (p : Nat → Bool) : Except String (Option Nat) := do
       let some pc := seek code p code.length s.pc | throw s!"no {what} after PC {s.pc}"
       return some pc
@@ -211,7 +212,8 @@ def discover (a : Entry) (w : Witness) (code : List Nat) (image : Nat) :
         span w code s (← stop "call of ecrecover" start)
       | .ask q x .. =>
         let start pc := (x.copied code pc).any fun pc => opcode code pc == some (q.op,pc+1)
-        span w code s (← stop "call" start) ((focusId p).map w.atN)
+        -- The last of its operands: two calls may take turned sums.
+        span w code s (← stop "call" start) ((q.args ++ x.args).map w.atN).max?
       | .create _ salt x .. =>
         let start pc := (x.start code pc).any fun pc => opcode code pc == some (createOp salt,pc+1)
         span w code s (← stop "creation" start) ((focusId p).map w.atN)
@@ -226,32 +228,32 @@ def discover (a : Entry) (w : Witness) (code : List Nat) (image : Nat) :
         let some (u,v) := fork a.nodes w code t i | throw s!"guard {i} at PC {t.pc}, {Gen.state t}"
         let (f,r) ← span w code v none
         unless reverts w code r data do throw s!"revert payload at PC {r.pc}"
-        let next ← discover a w code image p u goal turn
+        let next ← discover a w code image p u goal turn (learn c 16 true i fs)
         pure {next with spans := (v.pc,f)::next.spans}
       | .revert x => do
         unless raises a.nodes w code t x do throw s!"revert at PC {t.pc}, {Gen.state t}"
         pure {}
       | .choose i y n => do
         let some (u,v) := fork a.nodes w code t i | throw s!"condition {i} at PC {t.pc}, {Gen.state t}"
-        let yes ← discover a w code image y u goal turn
-        let no ← discover a w code image n v goal turn
+        let yes ← discover a w code image y u goal turn (learn c 16 true i fs)
+        let no ← discover a w code image n v goal turn (learn c 16 false i fs)
         pure {spans := yes.spans ++ no.spans, joins := yes.joins ++ no.joins,
               methods := yes.methods ++ no.methods}
       | .read q j p => do
         let some u := load a.nodes w code t q j | throw s!"read {repr q} at PC {t.pc}"
-        discover a w code image p u goal turn
+        discover a w code image p u goal turn (cond q.narrow (address c j (kept a.nodes [j] fs)) (kept a.nodes [j] fs))
       | .write temp x y p => do
         let some u := store a.nodes w code t temp x y | throw s!"write at PC {t.pc}"
-        discover a w code image p u goal turn
+        discover a w code image p u goal turn fs
       | .log d ts p => do
         let some u := record a.nodes w code t d ts | throw s!"log at PC {t.pc}"
-        discover a w code image p u goal turn
+        discover a w code image p u goal turn fs
       | .branch i y n p => do
         let some (u,v) := fork a.nodes w code t i | throw s!"fork at PC {t.pc}"
-        let left ← discover a w code image n v none turn
+        let left ← discover a w code image n v none turn (learn c 16 false i fs)
         let some j := left.exit | throw "missing join"
-        let right ← discover a w code image y u (some j.pc) turn
-        let tail ← discover a w code image p j goal turn
+        let right ← discover a w code image y u (some j.pc) turn (learn c 16 true i fs)
+        let tail ← discover a w code image p j goal turn (kept a.nodes (y.binds ++ n.binds) fs)
         pure {tail with spans := left.spans ++ right.spans ++ tail.spans,
                         joins := (t.pc,j)::(left.joins ++ right.joins ++ tail.joins)}
       | .pass => do
@@ -261,25 +263,25 @@ def discover (a : Entry) (w : Witness) (code : List Nat) (image : Nat) :
           pure {exit := some (cut d ts)}
       | .recover xs j p => do
         let some u := recover a.nodes w code t xs j | throw s!"ecrecover at PC {t.pc}, {Gen.state t}"
-        discover a w code image p u goal turn
+        discover a w code image p u goal turn (kept a.nodes [j] fs)
       | .ask q x j p => do
-        let some u := ask a.nodes w code t q x j | throw s!"call {repr q} at PC {t.pc}, {Gen.state t}"
-        discover a w code image p u goal turn
+        let some u := ask a.nodes w code t q x j (elem q.addr fs) | throw s!"call {repr q} at PC {t.pc}, {Gen.state t}"
+        discover a w code image p u goal turn (kept a.nodes [j] fs)
       | .create v salt x j p => do
         let some u := make a.nodes w code image t v salt x j | throw s!"creation at PC {t.pc}, {Gen.state t}"
-        discover a w code image p u goal turn
+        discover a w code image p u goal turn (address c j (kept a.nodes [j] fs))
       | .look q j p => do
         let some u := look a.nodes w code t q j | throw s!"question {repr q} at PC {t.pc}, {Gen.state t}"
-        discover a w code image p u goal turn
+        discover a w code image p u goal turn (kept a.nodes [j] fs)
       | .code i off js p => do
         let some u := codeCopy a.nodes w code t i off js | throw s!"copy of code at PC {t.pc}, {Gen.state t}"
-        discover a w code image p u goal turn
+        discover a w code image p u goal turn (kept a.nodes js fs)
       | .destroys i => do
         unless destroys a.nodes w code t i do throw s!"SELFDESTRUCT at PC {t.pc}, {Gen.state t}"
         pure {}
       | .reply i j p => do
         let some u := copy a.nodes w code t i j | throw s!"copy of a reply at PC {t.pc}, {Gen.state t}"
-        discover a w code image p u goal turn
+        discover a w code image p u goal turn (kept a.nodes [j] fs)
       | .relay ok => do
         unless relays code t ok do throw s!"relay at PC {t.pc}"
         pure {}
@@ -303,7 +305,7 @@ def discover (a : Entry) (w : Witness) (code : List Nat) (image : Nat) :
             match found with
             | .error e => failed := e
             | .ok (inner,y) =>
-              let next ← discover a w code image rest y goal turn
+              let next ← discover a w code image rest y goal turn (kept a.nodes h.ids fs)
               return {next with spans := (s.pc,b)::inner.spans ++ next.spans, joins := inner.joins ++ next.joins}
         throw failed
 
@@ -319,7 +321,7 @@ def discover (a : Entry) (w : Witness) (code : List Nat) (image : Nat) :
           let here := if pc == s.pc then .ok (⟨0,[]⟩,s) else span w code s (some pc) (some (w.atN y))
           if let .ok (b,t) := here then
             for u in rename a.nodes w t y j do
-              match discover a w code image p u goal turn with
+              match discover a w code image p u goal turn (kept a.nodes [j] fs) with
               | .ok next => return if pc == s.pc then next else {next with spans := (s.pc,b)::next.spans}
               | .error e => failed := e
           let some (_,q) := opcode code pc | break
@@ -334,7 +336,7 @@ def discover (a : Entry) (w : Witness) (code : List Nat) (image : Nat) :
         pure {}
       | .arg i j p => do
         let some u := arg w code t image i j | throw s!"argument {i} at PC {t.pc}, {Gen.state t}"
-        discover a w code image p u goal turn
+        discover a w code image p u goal turn (kept a.nodes [j] fs)
       | .deploy xs => do
         unless installs a.nodes w code t image xs do throw s!"deploy at PC {t.pc}, {Gen.state t}"
         pure {}
@@ -360,7 +362,7 @@ def render (name : String) (code : List Nat) (hex : String) (w : Witness)
 
 -- Generate only data. Statements imports the compiler's actual runtime
 -- independently and certifies every arm against that same constant. The
--- certificate is of the entry that `fuse` leaves, as the graph is.
+-- certificate is of the entry that `tidied` gives, as the graph is.
 def emitEntry (graphName file : String) (a : Entry) (image := 0) (ns := "Verified") : IO Unit := do
   let path := "../out/" ++ file
   let rew := path ++ ".rewrite"
@@ -368,9 +370,10 @@ def emitEntry (graphName file : String) (a : Entry) (image := 0) (ns := "Verifie
   let ir ← IO.FS.readFile (path ++ ".ir")
   let facts ← IO.FS.readFile (path ++ ".facts")
   let source := (← IO.FS.readFile ("../out/" ++ graphName ++ ".graph")).splitOn "\n"
+  let a := a.tidied
+  -- What `fuse` alone left out still has a node.
   let gone := (a.nodes.zip source).zipIdx.filterMap fun ((n,line),i) =>
     if n matches .wvar _ && !line.startsWith "effect " then some i else none
-  let a := a.fuse
   let code := Gen.fromHex (← IO.FS.readFile (path ++ ".hex")).trimAscii.toString
   let w ← IO.ofExcept (propose a.nodes graph ir facts gone)
   let d ← IO.ofExcept (discover a w code image a.body (cut 0 []) none)

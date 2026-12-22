@@ -13,7 +13,7 @@ namespace Verified
 open Deployer.Witness (witness cuts)
 
 private def accepts (a : Arm) (bs : List Nat) (l : Layout := cuts) :=
-  check dispatch.read.nodes witness l bs a.1 a.2 none
+  check tidied.nodes witness l bs a.1 a.2 none
 
 /-- The patch applies, the arm passes before it and is refused after it. -/
 private def refused (a : Arm) (old new : List Nat) : Bool :=
@@ -22,7 +22,7 @@ private def refused (a : Arm) (old new : List Nat) : Bool :=
   | none => false
 
 /-- `make` is the end of the routing tree, outside every method. -/
-private def makeArm : Arm := (dispatch.read.body,cut 0 [])
+private def makeArm : Arm := (tidied.body,cut 0 [])
 
 example : (patch code makeArm.2.pc [0xf5] [0xf5]).any (accepts makeArm) = true := by decide +kernel
 
@@ -57,9 +57,9 @@ theorem rejectOtherImage : (accepts operatorArm code &&
 
 /-! ### Who may make a child -/
 
-theorem rejectAnyone : refused makeArm [0x83,0x16] [0x83,0x17] = true := by decide +kernel
+theorem rejectAnyone : refused makeArm [0x84,0x16] [0x84,0x17] = true := by decide +kernel
 theorem rejectOpened : refused makeArm [0x60,0xa0,0x1c] [0x60,0xa1,0x1c] = true := by decide +kernel
-theorem rejectBoth : refused makeArm [0x82,0x14,0x17] [0x82,0x14,0x16] = true := by decide +kernel
+theorem rejectBoth : refused makeArm [0x16,0x90,0x14,0x17] [0x16,0x90,0x14,0x16] = true := by decide +kernel
 theorem rejectZero : refused makeArm [0x24,0x35,0x80,0x61] [0x24,0x35,0x59,0x61] = true := by decide +kernel
 theorem rejectOpenByAnyone : refused setOpenArm [0x84,0x16,0x90,0x14] [0x80,0x16,0x90,0x14] = true := by decide +kernel
 

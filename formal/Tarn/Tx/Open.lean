@@ -105,15 +105,17 @@ def Input.copied (code : List Nat) (pc : Nat) : Input → Option Nat
       then some (pc+4) else none
   | _ => some pc
 
-/-- The call at `s`. Its status becomes word `j`. -/
-def ask (g : Nodes) (w : Witness) (code : List Nat) (s : CState) (q : Ask) (x : Input) (j : Nat) :
+/-- The call at `s`. Its status becomes word `j`. The code cuts the address
+    unless the way here says that it is `near`. -/
+def ask (g : Nodes) (w : Witness) (code : List Nat) (s : CState) (q : Ask) (x : Input) (j : Nat)
+    (near : Bool := false) :
     Option CState :=
   match drop q.args.length s.tags with
   | .lit off :: len :: .lit _ :: .lit 0 :: ts =>
     let r := w.atN j
     (x.copied code s.pc).bind fun pc =>
       if (opcode code pc = some (q.op,pc+1) ∧ operands g w s.tags q.args = true ∧
-          narrow (bare w.low) (w.atN q.addr) = true ∧ q.gasOk (bare w.low) w = true) ∧
+          (narrow (bare w.low) (w.atN q.addr) || near) = true ∧ q.gasOk (bare w.low) w = true) ∧
           x.lies g w s off len = true ∧
           (bare w.low).node r = some (.wvar j) ∧ fresh w.low j r ts = true then
         some ⟨pc+1,.is r :: ts,[]⟩
@@ -320,8 +322,9 @@ theorem asks_ok {code cd} {ex : Extra} {pc : Nat} {q : Ask} {v : Nat → Nat} {o
       List.cons_append,List.nil_append,ite_eq_right near,ne_eq,far,not_false_eq_true,ite_true]; rfl,fun r => ?_⟩
     exact (state (boolWord r.1) own r.2).symm ▸ (next r.2 (boolWord r.1) own (by unfold boolWord; split <;> decide))
 
-theorem ask_ok {z g w code cd} {ex : Extra} {s q x j t} {k : List Nat → Tail} (v : Valid g w)
-    (h : ask g w code s q x j = some t)
+theorem ask_ok {z g w code cd} {ex : Extra} {s q x j t low} {k : List Nat → Tail} (v : Valid g w)
+    (h : ask g w code s q x j low = some t)
+    (small : low = true → ∀ e, z e → value g cd e q.addr < 2^160)
     (next : ∀ d, Resume w.low code cd {ex with ret := d} t (Reach [j] z) (k d)) :
     Resume w.low code cd ex s z fun e own =>
       q.eval cd (value g cd e) own (x.bytes cd.toCall (value g cd e)) fun d a s => k d (bindWord e j a) s := by
@@ -352,8 +355,10 @@ theorem ask_ok {z g w code cd} {ex : Extra} {s q x j t} {k : List Nat → Tail} 
     rintro a n rfl
     exact (allBelowB_sound _ (Bool.and_eq_true_iff.mp args).1).1
   have near : value g cd e q.addr < 2^160 := by
-    rw [← v.refines cd e _ he addr]
-    exact narrow_ok v near
+    rcases Bool.or_eq_true_iff.mp near with near | near
+    · rw [← v.refines cd e _ he addr]
+      exact narrow_ok v near
+    · exact small near e hz
   have far : ∀ a n, q = .static a n → value g cd e n ≠ W - 1 := by
     rintro a n eq
     have lt := gasLt a n eq

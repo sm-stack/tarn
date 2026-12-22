@@ -55,7 +55,7 @@ tx_dispatch readsInside [] fallback staleInside
 namespace Verified
 
 private def accepts (a : Arm) (bs : List Nat) :=
-  check dispatch.read.nodes witness cuts bs a.1 a.2 none
+  check tidied.nodes witness cuts bs a.1 a.2 none
 
 /-- The patch applies, the arm passes before it and is refused after it. -/
 private def refused (a : Arm) (old new : List Nat) : Bool :=
@@ -71,7 +71,7 @@ theorem rejectCallAsCallcode : refused payArm [0xf1] [0xf2] = true := by decide 
 theorem rejectCallAsBalance : refused payArm [0xf1] [0x31] = true := by decide +kernel
 theorem rejectCallGas : refused payArm [0x61,0xc3,0x50,0xf1] [0x61,0xc3,0x51,0xf1] = true := by decide +kernel
 -- The value and the address change places.
-theorem rejectCallOperands : refused payArm [0x84,0x86,0x61,0xc3,0x50] [0x86,0x84,0x61,0xc3,0x50] = true := by
+theorem rejectCallOperands : refused payArm [0x84,0x88,0x61,0xc3,0x50] [0x88,0x84,0x61,0xc3,0x50] = true := by
   decide +kernel
 -- An output window, input nobody asked for, and an address of all 32 bytes.
 theorem rejectCallOutput : refused sendArm [0x5f,0x5f,0x60,0x40,0x5f] [0x30,0x5f,0x60,0x40,0x5f] = true := by
@@ -80,15 +80,16 @@ theorem rejectCallLength : refused sendArm [0x5f,0x5f,0x60,0x40,0x5f] [0x5f,0x5f
   decide +kernel
 theorem rejectCallInput : refused sendArm [0x60,0x44,0x35,0x60,0x20,0x52] [0x60,0x24,0x35,0x60,0x20,0x52] = true := by
   decide +kernel
-theorem rejectWideAddress : refused sendArm [0x85,0x16] [0x80,0x16] = true := by decide +kernel
+theorem rejectWideAddress : refused sendArm [0x80,0x94,0x10,0x17] [0x5f,0x94,0x10,0x17] = true := by
+  decide +kernel
 -- Status zero goes on.
-theorem rejectIgnoredFailure : refused sendArm [0xf1,0x60,0x01,0x90,0x14] [0xf1,0x60,0x00,0x90,0x14] = true := by
+theorem rejectIgnoredFailure : refused sendArm [0xf1,0x61,0x01,0x83,0x57,0x5f,0x5f,0xfd] [0xf1,0x61,0x01,0x83,0x57,0x5b,0x5b,0x5b] = true := by
   decide +kernel
 
 /-! ### CALLCODE and DELEGATECALL -/
 
 theorem rejectCallcodeAsCall : refused borrowArm [0xf2] [0xf1] = true := by decide +kernel
-theorem rejectCallcodeOperands : refused borrowArm [0x84,0x86,0x8a,0xf2] [0x86,0x84,0x8a,0xf2] = true := by
+theorem rejectCallcodeOperands : refused borrowArm [0x84,0x88,0x87,0xf2] [0x88,0x84,0x87,0xf2] = true := by
   decide +kernel
 theorem rejectSelector : refused borrowArm [0x77,0x16,0x02,0xf7] [0x77,0x16,0x02,0xf8] = true := by decide +kernel
 theorem rejectSelectorOffset : refused borrowArm [0x60,0x44,0x60,0x1c] [0x60,0x44,0x60,0x1b] = true := by
@@ -97,10 +98,10 @@ theorem rejectTypedLength : refused borrowArm [0x60,0x44,0x60,0x1c] [0x60,0x43,0
   decide +kernel
 
 /-- `forward` is the end of the routing tree, outside every method. -/
-private def rest : Arm := (dispatch.read.body,Tarn.Tx.DAG.cut 0 [])
+private def rest : Arm := (tidied.body,Tarn.Tx.DAG.cut 0 [])
 
 theorem rejectDelegateAsCallcode : refused rest [0xf4] [0xf2] = true := by decide +kernel
-theorem rejectDelegateOperands : refused rest [0x84,0x87,0x36,0x5f,0x5f,0x37] [0x87,0x84,0x36,0x5f,0x5f,0x37] = true := by
+theorem rejectDelegateOperands : refused rest [0x84,0x86,0x36,0x5f,0x5f,0x37] [0x86,0x84,0x36,0x5f,0x5f,0x37] = true := by
   decide +kernel
 theorem rejectShortForward : refused rest [0x36,0x5f,0x5f,0x37,0xf4] [0x34,0x5f,0x5f,0x37,0xf4] = true := by
   decide +kernel
@@ -115,11 +116,11 @@ hold `W - 2`, and `sum` takes it from the stack. -/
 theorem rejectClosedGas : refused rest ((0x7f :: Tarn.bytesOf 32 (Tarn.W-2)) ++ [0x5f,0x19])
     ((0x7f :: Tarn.bytesOf 32 (Tarn.W-1)) ++ [0x5f,0x19]) = true := by decide +kernel
 -- The other of the two gas operands on the stack is `W - 1`.
-theorem rejectStaticGas : refused sumArm [0x84,0x89,0xfa] [0x84,0x88,0xfa] = true := by decide +kernel
+theorem rejectStaticGas : refused sumArm [0x86,0x86,0xfa] [0x86,0x85,0xfa] = true := by decide +kernel
 theorem rejectStaticAsDelegate : refused sumArm [0xfa] [0xf4] = true := by decide +kernel
-theorem rejectStaticAddress : refused sumArm [0x84,0x89,0xfa] [0x83,0x89,0xfa] = true := by decide +kernel
+theorem rejectStaticAddress : refused sumArm [0x86,0x86,0xfa] [0x85,0x86,0xfa] = true := by decide +kernel
 theorem rejectCodeHash : refused sumArm [0x3b] [0x3f] = true := by decide +kernel
-theorem rejectOtherCodeSize : refused sumArm [0x80,0x3b] [0x30,0x3b] = true := by decide +kernel
+theorem rejectOtherCodeSize : refused sumArm [0x82,0x3b] [0x30,0x3b] = true := by decide +kernel
 theorem rejectOwnCodeSize : refused sumArm [0x3b] [0x38] = true := by decide +kernel
 
 -- The same bytes, and a source in which the size is another word.
@@ -206,3 +207,31 @@ theorem rejectHoisted (spans : List (Nat × Span)) :
   decide +kernel
 
 end Hoisted
+
+/-! A CALL whose address no mask cuts. The machine is stuck at an address
+above 2^160, so there has to be a reason why it is none. CALLER is one and
+ORIGIN, which the model does not bound, is not. The two contracts differ in
+that opcode alone. -/
+namespace Narrowed
+
+private def entry (q : DAG.Read) : DAG.Entry :=
+  ⟨[.wvar 0,.num 0,.num 9,.wvar 3],.read q 0 (.ask (.call 0 1 2) (.words []) 3 (.finish [1]))⟩
+
+private def runtime (op : Nat) := [op,0x5f,0x5f,0x5f,0x5f,0x5f,0x85,0x60,9,0xf1,0x50,0x5f,0x5f,0x52,0x60,32,0x5f,0xf3]
+
+private def node (i : Nat) (tag : Tarn.Kernel.Tag) : Tarn.Kernel.Entry := .node ⟨i,tag,[]⟩
+private def witness : Witness :=
+  ⟨(entry .caller).nodes,[0,1,2,3],(entry .caller).nodes,[0,1,2,3],
+   [node 0 (.is 0),node 1 (.lit 0),node 2 (.lit 9),node 3 (.is 3)],[0,1,2,3]⟩
+private def cuts := layout [(0,⟨0,[]⟩),(1,⟨7,[]⟩),(10,⟨6,[]⟩)]
+
+theorem acceptCaller : accepts (entry .caller) witness cuts (runtime 0x33) = true := by decide +kernel
+theorem rejectOrigin : accepts (entry .origin) witness cuts (runtime 0x32) = false := by decide +kernel
+/-- With the fact given, ORIGIN passes too: nothing else is wrong with it. -/
+theorem onlyFact :
+    checkFrom none (entry .origin).nodes witness cuts (runtime 0x32)
+      (.ask (.call 0 1 2) (.words []) 3 (.finish [1])) [0] ⟨1,[.is 0],.nil⟩ none = true ∧
+    checkFrom none (entry .origin).nodes witness cuts (runtime 0x32)
+      (.ask (.call 0 1 2) (.words []) 3 (.finish [1])) [] ⟨1,[.is 0],.nil⟩ none = false := by decide +kernel
+
+end Narrowed

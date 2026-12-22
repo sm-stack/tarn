@@ -14,8 +14,8 @@ check: regen
 	cd formal && lake build +ExtraProofs +Negative
 	cd formal && lake env lean ../Measure.lean
 	grep -q 'simplified, shared.*17 B' out/Witness.trace
-	grep -q '^xor ' out/Witness.graph
-	! grep -q '^xor ' out/Witness.ir
+	grep -q '^wsub ' out/Witness.graph
+	! grep -q '^wsub ' out/Witness.ir
 	test -s out/Witness.rewrite
 	cd ../.. && cargo test --offline --release -p evmrun --test phaseb -- kernels --ignored --nocapture --test-threads=1
 

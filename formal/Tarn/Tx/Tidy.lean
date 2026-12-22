@@ -1,0 +1,459 @@
+/- What the way to a point says of the words there, used to leave out checks
+   that hold, masks that change nothing, and shifts and sums with zero. A
+   packed word that is overwritten field by field needs none of the masks
+   that kept what the later fields take.
+
+   The simpler entry is a proposal. `tidyOk` follows both entries side by
+   side and holds for each node that the first one uses which node of the
+   second has its value. `tidy_eval` proves that no run changes. What it
+   goes by: how many bits each node can have, which tests came out how on
+   this way, and which words are equal since. A fact ends with its arm. In a
+   loop stays what was known before it, with the test of the turn. An entry
+   with a `branch`, whose arms meet again, is left as it is. -/
+import Tarn.Tx.Fuse
+
+namespace Tarn.Tx.DAG
+open Kernel
+
+/-! ### What is known -/
+
+/-- Bit `n` of a set of nodes. -/
+def bit (m n : Nat) : Bool := Nat.beq (Nat.land (Nat.shiftRight m n) 1) 1
+
+def mark (m n : Nat) : Nat := Nat.lor m (Nat.shiftLeft 1 n)
+
+/-- All bits of `a` are bits of `m`. -/
+def inside (a m : Nat) : Bool := Nat.beq (Nat.land a m) a
+
+/-- A mask over every number up to `m`. -/
+def ones (m : Nat) : Nat := cond (Nat.beq m 0) 0 (2^(Nat.log2 m+1)-1)
+
+/-- The two graphs, the node of `b` for each node of `a` that is used, and
+    the bits a node of `a` can have where those are fewer than a word's. -/
+structure Match where
+  a : Ctx
+  b : Ctx
+  to : Trie Nat
+  bits : Trie Nat
+
+/-- What is known at a point. Nodes of `a` are below `top` and those of `b`
+    below `tip`, so that no later word changes one. -/
+structure Seen where
+  /-- Nodes of `a` whose bits are checked. -/
+  seen : Nat := 0
+  /-- Nodes of `a` that are worth what their node of `b` is. -/
+  done : Nat := 0
+  top : Nat := 0
+  tip : Nat := 0
+  yes : List Nat := []
+  no : List Nat := []
+  caps : List (Nat × Nat) := []
+  same : List (Nat × Nat) := []
+
+namespace Match
+
+variable (m : Match) (st : Seen)
+
+def at_ (x : Nat) : Nat := (m.to.get x).getD 0
+
+def claim (x : Nat) : Nat := (m.bits.get x).getD (W-1)
+
+def capped (x : Nat) : List (Nat × Nat) → Nat → Nat
+  | [],r => r
+  | p::ps,r => capped x ps (cond (Nat.beq p.1 x) (Nat.land r p.2) r)
+
+/-- The bits node `x` can have here. -/
+def reach (x : Nat) : Nat := capped x st.caps (m.claim x)
+
+def number (c : Ctx) (x : Nat) : Option Nat :=
+  match c.node x with
+  | some (.num v) => some v
+  | _ => none
+
+/-- A constant, or zero for what is none. -/
+def least (x : Nat) : Nat := (number m.a x).getD 0
+
+/-- The bits an operation leaves of words with such bits. -/
+def range : Tarn.Op → List Nat → Nat
+  | .and,[x,y] => Nat.land (m.reach st x) (m.reach st y)
+  | .or,[x,y] | .xor,[x,y] => Nat.lor (m.reach st x) (m.reach st y)
+  | .lt,[_,_] | .eq,[_,_] | .iszero,[_] => 1
+  | .add,[x,y] => let t := m.reach st x + m.reach st y; cond (Nat.blt t W) (ones t) (W-1)
+  | .mul,[x,y] => let t := m.reach st x * m.reach st y; cond (Nat.blt t W) (ones t) (W-1)
+  | .div,[x,_] | .mod,[x,_] => ones (m.reach st x)
+  | .shl,[k,x] => match number m.a k with
+    | some s => Nat.land (Nat.shiftLeft (m.reach st x) s) (W-1)
+    | none => W-1
+  | .shr,[k,x] => match number m.a k with
+    | some s => Nat.shiftRight (m.reach st x) s
+    | none => W-1
+  | _,_ => W-1
+
+/-- The same for a node, where its operands are seen. -/
+def own (x : Nat) : Option Nat :=
+  match m.a.node x with
+  | some (.num v) => cond (Nat.blt v W) (some v) none
+  | some (.op o xs) => cond (allBelowB x xs && xs.all (bit st.seen) && Nat.beq xs.length o.arity)
+      (some (m.range st o xs)) none
+  | some (.read y) => cond (Nat.blt y x) (some (W-1)) none
+  | some (.keccak xs) | some (.hash xs _) => cond (allBelowB x xs) (some (W-1)) none
+  | some (.word _) | some .size | some .value => some (W-1)
+  | _ => none
+
+/-- Node `x` of `a`, or one that is equal here, has the value of node `t`. -/
+def like (x t : Nat) : Bool :=
+  (bit st.done x && Nat.beq (m.at_ x) t) || st.same.any fun p =>
+    (Nat.beq p.1 x && bit st.done p.2 && Nat.beq (m.at_ p.2) t) ||
+    (Nat.beq p.2 x && bit st.done p.1 && Nat.beq (m.at_ p.1) t)
+
+def among (x : Nat) (xs : List Nat) : Bool :=
+  bit st.done x && xs.any fun y => bit st.done y && Nat.beq (m.at_ y) (m.at_ x)
+
+def nonzero (x : Nat) : Bool :=
+  !Nat.beq (m.least x) 0 || (bit st.done x && !Nat.beq ((number m.b (m.at_ x)).getD 0) 0) || m.among st x st.yes
+
+def zero (x : Nat) : Bool :=
+  (bit st.seen x && Nat.beq (m.reach st x) 0) ||
+    (bit st.done x && Nat.beq ((number m.b (m.at_ x)).getD 1) 0) || m.among st x st.no
+
+/-- Nodes `x` and `y` are one, or have one image. -/
+def twins (x y : Nat) : Bool := Nat.beq x y || m.among st x [y]
+
+/-- An operation with one value here. -/
+def told : Tarn.Op → List Nat → Option Nat
+  | .lt,[x,y] => cond (Nat.blt (m.reach st x) (m.least y)) (some 1) <|
+      cond (Nat.ble (m.reach st y) (m.least x)) (some 0) <|
+      match m.a.node x with
+      | some (.op .add [u,v]) => cond (Nat.blt u x && Nat.blt v x && bit st.seen u && bit st.seen v &&
+          (m.twins st u y || m.twins st v y) && Nat.blt (m.reach st u + m.reach st v) W) (some 0) none
+      | _ => none
+  | .iszero,[x] => cond (m.zero st x) (some 1) (cond (m.nonzero st x) (some 0) none)
+  | _,_ => none
+
+/-- An operation that leaves one of its operands, whose value `t` has. -/
+def leaves (t : Nat) : Tarn.Op → List Nat → Bool
+  | .and,[x,y] => (inside (m.reach st x) (m.least y) && m.like st x t) ||
+      (inside (m.reach st y) (m.least x) && m.like st y t)
+  | .or,[x,y] | .xor,[x,y] | .add,[x,y] => (Nat.beq (m.reach st y) 0 && m.like st x t) ||
+      (Nat.beq (m.reach st x) 0 && m.like st y t)
+  | .shl,[k,x] | .shr,[k,x] => Nat.beq (m.reach st k) 0 && m.like st x t
+  | .eq,[x,y] => (Nat.beq (m.least x) 1 && Nat.ble (m.reach st y) 1 && m.like st y t) ||
+      (Nat.beq (m.least y) 1 && Nat.ble (m.reach st x) 1 && m.like st x t)
+  | _,_ => false
+
+/-- The word that `x` is another name of. -/
+def named (x : Nat) : List (Nat × Nat) → Option Nat
+  | [] => none
+  | p::ps => cond (Nat.beq p.1 x) (some p.2) (named x ps)
+
+/-- Node `t` is worth the bits of node `x` that are in `k`. -/
+def cut : Nat → Nat → Nat → Nat → Bool
+  | 0,_,_,_ => false
+  | n+1,x,k,t => bit st.seen x && (
+    (inside (m.reach st x) k && m.like st x t) ||
+    (Nat.beq (Nat.land (m.reach st x) k) 0 && (match m.b.node t with | some (.num v) => Nat.beq v 0 | _ => false)) ||
+    (match m.a.node x with
+      | some (.op .and [p,q]) => Nat.blt p x && Nat.blt q x && match number m.a q with
+        | some v => cut n p (Nat.land k v) t
+        | none => match number m.a p with
+          | some v => cut n q (Nat.land k v) t
+          | none => false
+      | some (.op .or [p,q]) => Nat.blt p x && Nat.blt q x && bit st.seen p && bit st.seen q && (
+          (Nat.beq (Nat.land (m.reach st p) k) 0 && cut n q k t) ||
+          (Nat.beq (Nat.land (m.reach st q) k) 0 && cut n p k t) ||
+          match m.b.node t with
+          | some (.op .or [u,v]) => Nat.blt u t && Nat.blt v t && cut n p k u && cut n q k v
+          | _ => false)
+      | some (.wvar _) => match named x st.same with
+        | some y => cut n y k t
+        | none => false
+      | _ => false) ||
+    (match m.b.node t with
+      | some (.op .and [u,v]) => Nat.blt u t && Nat.blt v t && m.like st x u && match number m.b v with
+        | some c => Nat.beq (Nat.land (m.reach st x) c) (Nat.land (m.reach st x) k)
+        | none => false
+      | _ => false))
+
+/-- Node `t` of `b` is worth what node `i` of `a` is. -/
+def pair (i t : Nat) : Bool :=
+  match m.a.node i,m.b.node t with
+  | some (.num v),some (.num w) | some (.word v),some (.word w) => Nat.beq v w
+  | some .size,some .size | some .value,some .value => true
+  | some (.read x),some (.read y) => Nat.blt x i && Nat.blt y t && m.like st x y
+  | some (.keccak xs),some (.keccak ys) => allBelowB i xs && allBelowB t ys && Kernel.all2 (m.like st) xs ys
+  | some (.hash xs c),some (.hash ys d) => decide (c = d) && allBelowB i xs && allBelowB t ys &&
+      Kernel.all2 (m.like st) xs ys
+  | some (.op o xs),some y => allBelowB i xs && ((match y with
+      | .op o' ys => decide (o = o') && allBelowB t ys && Kernel.all2 (m.like st) xs ys
+      | .num v => xs.all (bit st.seen) && (m.told st o xs).any (Nat.beq v)
+      | _ => false) || (xs.all (bit st.seen) && m.leaves st t o xs) ||
+      (bit st.seen i && m.cut st 24 i (W-1) t))
+  | _,_ => false
+
+/-- The bits of node `i` are what the match claims. -/
+def see (i : Nat) (st : Seen) : Seen :=
+  match m.own st i with
+  | some v => cond (inside v (m.claim i)) {st with seen := mark st.seen i, top := max st.top (i+1)} st
+  | none => st
+
+def visit (i : Nat) (st : Seen) : Seen :=
+  let st := m.see i st
+  match m.to.get i with
+  | some t => cond (m.pair st i t) {st with done := mark st.done i, top := max st.top (i+1), tip := max st.tip (t+1)} st
+  | none => st
+
+def visits : Nat → Nat → Seen → Seen
+  | 0,_,st => st
+  | n+1,i,st => visits n (i+1) (m.visit i st)
+
+/-- What follows from node `x` being zero or not. -/
+def know : Nat → Bool → Nat → Seen → Seen
+  | 0,_,_,st => st
+  | n+1,true,x,st => cond (bit st.seen x) (
+      let st := {st with yes := x::st.yes}
+      match m.a.node x with
+      | some (.op o xs) => cond (allBelowB x xs) (match o,xs with
+        | .iszero,[y] => know n false y st
+        | .and,[p,q] => know n true q (know n true p st)
+        | .lt,[p,q] => cond (bit st.seen p && bit st.seen q) {st with caps := (p,ones (m.reach st q))::st.caps} st
+        | .eq,[p,q] => cond (bit st.seen p && bit st.seen q)
+            {st with same := (p,q)::st.same, caps := (p,m.reach st q)::(q,m.reach st p)::st.caps} st
+        | _,_ => st) st
+      | _ => st) st
+  | n+1,false,x,st => cond (bit st.seen x) (
+      let st := {st with no := x::st.no}
+      match m.a.node x with
+      | some (.op o xs) => cond (allBelowB x xs) (match o,xs with
+        | .iszero,[y] => know n true y st
+        | .or,[p,q] => know n false q (know n false p st)
+        | .lt,[p,q] => cond (bit st.seen p && bit st.seen q) {st with caps := (q,ones (m.reach st p))::st.caps} st
+        | _,_ => st) st
+      | _ => st) st
+
+/-- Word `j` of `a` is bound, to a value with bits in `v`. -/
+def one (v j : Nat) : Option Seen :=
+  cond (Nat.ble st.top j && decide (m.a.node j = some (.wvar j)) && inside v (m.claim j) && inside v (W-1))
+    (some {st with seen := mark st.seen j, top := j+1}) none
+
+/-- The same with the word of `b` for it. -/
+def both (v j : Nat) : Option Seen :=
+  match m.to.get j with
+  | some t => cond (Nat.ble st.tip t && decide (m.b.node t = some (.wvar t)))
+      ((m.one st v j).map fun st => {st with done := mark st.done j, tip := t+1}) none
+  | none => none
+
+/-- Whole words, one after another. -/
+def boths : List Nat → Seen → Option Seen
+  | [],st => some st
+  | j::js,st => (m.both st (W-1) j).bind (boths js)
+
+end Match
+
+def Seen.has (st : Seen) (xs : List Nat) : Bool := xs.all (bit st.done)
+
+/-! ### The operands of an effect -/
+
+def Read.map (f : Nat → Nat) : Read → Read
+  | .slot k => .slot (f k)
+  | .temp k => .temp (f k)
+  | .blockhash k => .blockhash (f k)
+  | .blobhash k => .blobhash (f k)
+  | q => q
+
+/-- The bits a read can give. -/
+def Read.width : Read → Nat
+  | .caller | .address => 2^160-1
+  | _ => W-1
+
+def Ask.map (f : Nat → Nat) : Ask → Ask
+  | .call a x g => .call (f a) (f x) (f g)
+  | .callcode a x g => .callcode (f a) (f x) (f g)
+  | .delegate a g => .delegate (f a) (f g)
+  | .static a g => .static (f a) (f g)
+
+def Look.map (f : Nat → Nat) : Look → Look
+  | .gas => .gas
+  | .balance a => .balance (f a)
+  | .codeSize a => .codeSize (f a)
+  | .codeHash a => .codeHash (f a)
+
+def Input.args : Input → List Nat
+  | .words xs => xs
+  | .typed s xs => s::xs
+  | .whole n => [n]
+
+def Input.map (f : Nat → Nat) : Input → Input
+  | .words xs => .words (xs.map f)
+  | .typed s xs => .typed (f s) (xs.map f)
+  | .whole n => .whole (f n)
+
+def Init.args : Init → List Nat
+  | .plain x => x.args
+  | .image xs => xs
+
+def Init.map (f : Nat → Nat) : Init → Init
+  | .plain x => .plain (x.map f)
+  | .image xs => .image (xs.map f)
+
+/-! ### Side by side -/
+
+/-- For each step of the first entry: the nodes before it, from `lo` on and
+    below `hi`, and whether the second leaves the step out. -/
+inductive Plan where
+  | done
+  | step (lo hi : Nat) (skip : Bool) (next other : Plan)
+
+namespace Plan
+
+def lo : Plan → Nat | .step a .. => a | _ => 0
+def size : Plan → Nat | .step a b .. => b-a | _ => 0
+def skip : Plan → Bool | .step _ _ s .. => s | _ => false
+def next : Plan → Plan | .step _ _ _ p _ => p | _ => .done
+def other : Plan → Plan | .step _ _ _ _ p => p | _ => .done
+
+end Plan
+
+/-- `b` does what `a` does. `js` are the words that a turn of the loop
+    around it goes on with, in both. -/
+def follow (m : Match) (js : List Nat × List Nat) : Flow → Plan → Seen → Flow → Bool
+  | .read q j p,pl,st,b =>
+    let st := m.visits pl.size pl.lo st
+    cond pl.skip ((m.one st q.width j).any fun st => follow m js p pl.next st b) <| match b with
+      | .read q' j' p' => decide (q' = q.map m.at_) && st.has q.args && Nat.beq j' (m.at_ j) &&
+          (m.both st q.width j).any fun st => follow m js p pl.next st p'
+      | _ => false
+  | .write t x y p,pl,st,b =>
+    let st := m.visits pl.size pl.lo st
+    match b with
+    | .write t' x' y' p' => t == t' && m.like st x x' && m.like st y y' && follow m js p pl.next st p'
+    | _ => false
+  | .log d ts p,pl,st,b =>
+    let st := m.visits pl.size pl.lo st
+    match b with
+    | .log d' ts' p' => decide (d' = d.map m.at_ ∧ ts' = ts.map m.at_) && st.has d && st.has ts &&
+        follow m js p pl.next st p'
+    | _ => false
+  | .require i d p,pl,st,b =>
+    let st := m.visits pl.size pl.lo st
+    cond pl.skip (m.nonzero st i && follow m js p pl.next st b) <| match b with
+      | .require i' d' p' => decide (d = d') && m.like st i i' && follow m js p pl.next (m.know 16 true i st) p'
+      | _ => false
+  | .revert x,pl,st,b =>
+    let st := m.visits pl.size pl.lo st
+    decide (b = .revert (x.map m.at_)) && st.has x.args
+  | .choose i p q,pl,st,b =>
+    let st := m.visits pl.size pl.lo st
+    match b with
+    | .choose i' p' q' => m.like st i i' && follow m js p pl.next (m.know 16 true i st) p' &&
+        follow m js q pl.other (m.know 16 false i st) q'
+    | _ => false
+  | .method p,pl,st,b => match b with
+    | .method p' => follow m js p pl.next st p'
+    | _ => false
+  | .buffer dyn xs,pl,st,b =>
+    let st := m.visits pl.size pl.lo st
+    decide (b = .buffer dyn (xs.map m.at_)) && st.has xs
+  | .finish xs,pl,st,b =>
+    let st := m.visits pl.size pl.lo st
+    decide (b = .finish (xs.map m.at_)) && st.has xs
+  | .deploy xs,pl,st,b =>
+    let st := m.visits pl.size pl.lo st
+    decide (b = .deploy (xs.map m.at_)) && st.has xs
+  | .destroys x,pl,st,b =>
+    let st := m.visits pl.size pl.lo st
+    decide (b = .destroys (m.at_ x)) && st.has [x]
+  | .relay ok,_,_,b => decide (b = .relay ok)
+  | .arg i j p,pl,st,b =>
+    let st := m.visits pl.size pl.lo st
+    match b with
+    | .arg i' j' p' => Nat.beq i i' && Nat.beq j' (m.at_ j) &&
+        (m.both st (W-1) j).any fun st => follow m js p pl.next st p'
+    | _ => false
+  | .recover xs j p,pl,st,b =>
+    let st := m.visits pl.size pl.lo st
+    match b with
+    | .recover xs' j' p' => decide (xs' = xs.map m.at_) && st.has xs && Nat.beq j' (m.at_ j) &&
+        (m.both st (W-1) j).any fun st => follow m js p pl.next st p'
+    | _ => false
+  | .ask q x j p,pl,st,b =>
+    let st := m.visits pl.size pl.lo st
+    match b with
+    | .ask q' x' j' p' => decide (q' = q.map m.at_ ∧ x' = x.map m.at_) && st.has q.args && st.has x.args &&
+        Nat.beq j' (m.at_ j) && (m.both st 1 j).any fun st => follow m js p pl.next st p'
+    | _ => false
+  | .look q j p,pl,st,b =>
+    let st := m.visits pl.size pl.lo st
+    match b with
+    | .look q' j' p' => decide (q' = q.map m.at_) && st.has q.args && Nat.beq j' (m.at_ j) &&
+        (m.both st (W-1) j).any fun st => follow m js p pl.next st p'
+    | _ => false
+  | .code x off ids p,pl,st,b =>
+    let st := m.visits pl.size pl.lo st
+    match b with
+    | .code x' off' ids' p' => decide (ids' = ids.map m.at_) && Nat.beq x' (m.at_ x) && Nat.beq off' (m.at_ off) &&
+        st.has [x,off] && (m.boths ids st).any fun st => follow m js p pl.next st p'
+    | _ => false
+  | .create x salt init j p,pl,st,b =>
+    let st := m.visits pl.size pl.lo st
+    match b with
+    | .create x' salt' init' j' p' => decide (salt' = salt.map m.at_ ∧ init' = init.map m.at_) &&
+        Nat.beq x' (m.at_ x) && st.has [x] && st.has salt.toList && st.has init.args && Nat.beq j' (m.at_ j) &&
+        (m.both st (2^160-1) j).any fun st => follow m js p pl.next st p'
+    | _ => false
+  | .reply off j p,pl,st,b =>
+    let st := m.visits pl.size pl.lo st
+    match b with
+    | .reply off' j' p' => m.like st off off' && Nat.beq j' (m.at_ j) &&
+        (m.both st (W-1) j).any fun st => follow m js p pl.next st p'
+    | _ => false
+  | .alias y j p,pl,st,b =>
+    let st := m.visits pl.size pl.lo st
+    bit st.seen y && cond pl.skip
+      ((m.one st (m.reach st y) j).any fun st => follow m js p pl.next
+        (let st := {st with same := (j,y)::st.same}
+         cond (bit st.done y && Nat.beq (m.at_ j) (m.at_ y)) {st with done := mark st.done j} st) b) (match b with
+      | .alias y' j' p' => m.like st y y' && Nat.beq j' (m.at_ j) && (m.both st (m.reach st y) j).any fun st =>
+          follow m js p pl.next {st with same := (j,y)::st.same} p'
+      | _ => false)
+  | .loop h p q,pl,st,b =>
+    let st := m.visits pl.size pl.lo st
+    match b with
+    | .loop h' p' q' =>
+      decide (h'.i = m.at_ h.i ∧ h'.js = h.js.map m.at_ ∧ h'.xs = h.xs.map m.at_ ∧ h'.count = m.at_ h.count ∧
+        h.i ∉ h.js ∧ h.js.Nodup ∧ h'.js.Nodup ∧ h.js.length = h.xs.length ∧
+        m.a.node h.test = some (.op .lt [h.i,h.count])) &&
+      st.has (h.count::h.xs) && bit st.seen h.count && Nat.blt h.i h.test && Nat.blt h.count h.test &&
+      (m.both st (ones (m.reach st h.count)) h.i).any fun st => (m.boths h.js st).any fun st =>
+        let st := m.visits (h.test+1-h.i) h.i st
+        follow m (h.js,h'.js) p pl.next (m.know 4 true h.test st) p' &&
+        follow m js q pl.other (let st := m.know 4 false h.test st
+          cond (bit st.seen h.i && bit st.seen h.count) {st with same := (h.i,h.count)::st.same} st) q'
+    | _ => false
+  | .next js' ys,pl,st,b =>
+    let st := m.visits pl.size pl.lo st
+    match b with
+    | .next js'' ys' => decide (js' = js.1 ∧ js'' = js.2 ∧ ys' = ys.map m.at_ ∧ ys.length = js'.length ∧
+        js'.length = js''.length ∧ js'.Nodup ∧ js''.Nodup) && st.has ys
+    | _ => false
+  | .pass,_,_,_ | .branch _ _ _ _,_,_,_ => false
+
+/-- What shows that one entry does what another does. -/
+structure Tidy where
+  to : List (Option Nat)
+  bits : List (Nat × Nat)
+  plan : Plan
+
+/-- A trie with nothing where the list has none. -/
+def sparse (xs : List (Option Nat)) : Trie Nat :=
+  (xs.foldl (fun (t : Trie Nat × Nat) a => (match a with | some a => t.1.put (t.2+1) t.2 a | none => t.1,t.2+1)) (.nil,0)).1
+
+def Tidy.paired (t : Tidy) (a b : Entry) : Match :=
+  ⟨bare a.nodes,bare b.nodes,sparse t.to,t.bits.foldl (fun t p => t.put (p.1+1) p.1 p.2) .nil⟩
+
+def tidyOk (a b : Entry) (t : Tidy) : Bool :=
+  a.plain && b.plain && follow (t.paired a b) ([],[]) a.body t.plan {} b.body
+
+/-- `b` runs as `a` does, whatever follows the code. -/
+def Entry.Same (b a : Entry) : Prop := ∀ image args, b.runWith image args = a.runWith image args
+
+end Tarn.Tx.DAG
