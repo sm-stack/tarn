@@ -30,7 +30,7 @@ and proves its empty return decodes correctly. This standalone package needs nei
 
 `make check-bridge` fails if `.upstream/` is missing. Otherwise it runs
 `lake build` in `bridges/ethlib/`, including [regression tests](Bridge/Examples.lean)
-and [127 axiom checks](AxiomsCheck.lean) using `#guard_msgs`. It then runs
+and [168 axiom checks](AxiomsCheck.lean) using `#guard_msgs`. It then runs
 `lake env leanchecker --fresh --verbose AxiomsCheck` over the entire
 stateless and stateful import closure. The offline
 `make check` target runs separately. To repeat just the axiom checks after
@@ -319,6 +319,24 @@ two are empty for a contract without a closed STATICCALL or EXTCODECOPY.
 `Trace.faithful` proves them for `ReentryExample`. The invariant is stated at
 questions and at the end of a run that commits. A run that fails may stop
 between two writes, and EthLib then restores the state it started from.
+
+### A vault under a lock
+
+[Bridge.Vault](Bridge/Vault.lean) applies this to the ether vault of
+[tests/router](../../tests/router/README.md), whose `withdraw` pays with a
+CALL that forwards all gas. `Vault.locks` is the source's side of the lock.
+`Vault.untouched` is `locked_sound` for its runtime: while the lock is 1, no
+message changes the vault's storage or logs in its name. `Vault.withdrawal`
+says of a `withdraw` frame that did not fail that the caller's balance and the
+total fell by the amount once, the lock is open and one event was added,
+whoever was paid. Its premises are `Outer`, a call of the right shape and that
+the hash does not put the caller's balance in slot 0. No theorem here covers
+the vault's ether, and no EthLib run of this code is constructed. The calls in
+revm are the test that such runs exist.
+
+[SafeWitness.lean](SafeWitness.lean) is the project's `Witness.lean` under
+another namespace. `make -C tests/router check` compares the two, and
+[VaultRun](Bridge/VaultRun.lean) proves its bytecode theorem again here.
 
 ### ERC-20
 
