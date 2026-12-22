@@ -106,9 +106,14 @@ an object file carries for `#print axioms`. What is not allowed is an error
 and not a warning. The allowed set decides, since Lean 4.36 mints an axiom of
 its own for each `native_decide`. `Classical.choice` is reported either way,
 allowed for a user's claim and refused for one in `Verified` or `Created` or
-under `--strict-axioms`. Those claims are refused too where the statement
-reaches a pinned module whose file is not the pinned one. For a user's claim
-that is only named in the report.
+under `--strict-axioms`.
+
+Those claims are refused for two more reasons, which the report of a user's
+claim only names. One is a pinned module whose file is not the pinned one,
+anywhere among the imports: an edited macro or elaborator changes what a
+statement says and leaves no constant in it. The other is a toolchain that is
+not the library's: the version that `lean` prints and the package's
+`lean-toolchain` both have to match.
 
 A package with a module `Lean`, `Init` or `Std` of its own, as source or as an
 object file, is refused before anything of it is loaded: the report is made by

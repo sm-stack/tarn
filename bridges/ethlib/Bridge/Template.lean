@@ -4,13 +4,34 @@
    any call as bytes of output and EthLib state. The last two are for a
    factory that makes a child with CREATE2 and no value.
 
-   What stays a premise: that a message to the contract runs its code
-   (`Carries`), that the frame did not fail, and that its code passes the
-   scan. A code with a closed STATICCALL does not pass, and then `Matches`
-   and `Discipline` have to be given to `locked_run` of `Reentry` itself.
-   The ether of the contract is not covered, and neither is what happens
-   after the message, as the deletion of a contract at the end of its
-   transaction. -/
+   What stays a premise, besides those facts, the source's own claim and the
+   bytecode theorems (`runs`, `constructs`):
+
+   - `ex` (`Started`): the frame is set up from the call and runs this code.
+     `good`: it did not fail.
+   - `back`, `carries`: a message to the contract runs its code (`Carries`).
+   - `scanned`, `child`: the code passes the scan. One with a closed
+     STATICCALL does not, and then `Matches` and `Discipline` have to be
+     given to `locked_run` of `Reentry` itself.
+   - `blank`: where the scan lets an EXTCODECOPY pass (`copies`), the chain
+     function of the call has no code at any address.
+   - `covered`: the call meets the condition `fits` of the bytecode theorem,
+     such as the account's code for immutables. `fit` gives it for the calls
+     that come back.
+   - `aim`, `spares` of the two `_sound` theorems: the message calls the
+     contract or runs as another account (`Aimed`). The contract is there
+     and the message does not create one at its address (`Spares`).
+   - `makes`: what the child's constructor returns and stores when it is
+     called without value on empty storage.
+   - `real`: `keccak256 b ≠ EMPTY_CODE_HASH` for the bytes `b` of the child's
+     runtime. EthLib takes an account with that hash for one without code.
+
+   `create2_installs` and `factory_run` state the child's code and storage at
+   `f.state`, right after CREATE2. They do not say that either is still so in
+   `z.state`, where the call of the factory ends: the factory may call the
+   child in between. The ether of the contract is not covered, and neither is
+   what happens after the message, as the deletion of a contract at the end of
+   its transaction. -/
 import Bridge.Scan
 import Tarn.Tx.Cases
 

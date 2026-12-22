@@ -3,9 +3,10 @@
 //! The first section is for a person. It lists every definition that the
 //! statement reaches, so that none can hide behind another, and marks those
 //! that no pin covers. The second one is judged: an axiom outside the allowed
-//! set is an error. So is an edited pinned module under a compiler claim or
-//! `--strict-axioms`. Neither section replays a proof, as `audit` does.
-use super::*;
+//! set is an error. Under a compiler claim or `--strict-axioms` so is a pinned
+//! module that was edited, wherever it is imported, and another toolchain than
+//! the library's. Neither section replays a proof, as `audit` does.
+use super::{doctor::PIN, *};
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeSet, fmt::Write};
 
@@ -139,14 +140,18 @@ fn read_lines(path: &Path) -> Result<usize> {
     Ok(fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?.lines().count())
 }
 
+fn pin(module: &str) -> Option<&'static str> {
+    let rel = module.strip_prefix("Tarn.")?.replace('.', "/");
+    pins::all().chain(pins::TX).find(|&&(n, _)| n == rel).map(|&(_, hash)| hash)
+}
+
 fn owner(module: &str, package: &Path, project: &Path, text: &[u8]) -> Owner {
-    let Some(rel) = module.strip_prefix("Tarn.").map(|s| s.replace('.', "/")) else {
-        return if package == project { Owner::Project } else { Owner::Package };
-    };
-    match pins::all().chain(pins::TX).find(|&&(n, _)| n == rel) {
-        None => Owner::Library,
-        Some(&(_, hash)) if format!("{:x}", Sha256::digest(text)) == hash => Owner::Pinned,
+    match pin(module) {
+        Some(hash) if format!("{:x}", Sha256::digest(text)) == hash => Owner::Pinned,
         Some(_) => Owner::Edited,
+        None if module.starts_with("Tarn.") => Owner::Library,
+        None if package == project => Owner::Project,
+        None => Owner::Package,
     }
 }
 
@@ -265,14 +270,36 @@ fn closure(report: &Report, sources: &[Option<Source>], main: Option<&Embedded>)
     out
 }
 
-/// A compiler claim means what the pinned files say. In an edited one its
-/// words may mean something else.
-fn edited(report: &Report, sources: &[Option<Source>], strict: bool) -> Option<String> {
-    let names: Vec<_> = report.modules.iter().zip(sources)
-        .filter(|(_, s)| strict && s.as_ref().is_some_and(|s| s.owner == Owner::Edited))
+/// A compiler claim means what the pinned files say. An edited one may give
+/// its words another meaning, and a macro or an elaborator can do so without
+/// a constant in the closure. So every pinned module that is imported counts.
+fn imported(report: &Report, sources: &[Option<Source>]) -> (String, Option<String>) {
+    let named = |owner| report.modules.iter().zip(sources)
+        .filter(|(_, s)| s.as_ref().is_some_and(|s| s.owner == owner))
         .map(|(m, _)| m.name.as_str())
-        .collect();
-    (!names.is_empty()).then(|| format!("{} is stated over modules that differ from their pins: {}", report.claim.name, names.join(", ")))
+        .collect::<Vec<_>>();
+    let (same, edited) = (named(Owner::Pinned), named(Owner::Edited));
+    let mut out = format!("imports (macros and elaborators act without a constant above)\n  {} pinned modules have the pinned bytes\n", same.len());
+    for name in &edited {
+        writeln!(out, "  {name}  DIFFERS FROM ITS PIN").unwrap();
+    }
+    let error = (!edited.is_empty()).then(|| format!("{} imports modules that differ from their pins: {}", report.claim.name, edited.join(", ")));
+    (out, error)
+}
+
+/// The report's line on the toolchain and, if it is not the library's, the
+/// error. `version` is what the active `lean --version` prints, and `file` the
+/// text of the package's lean-toolchain. An override of elan shows only in the
+/// first and a fork of the same version only in the second.
+fn toolchain(version: &str, file: Option<&str>) -> (String, Option<String>) {
+    let pin = PIN.trim();
+    let number = |s: &str| s.split_whitespace().nth(2).map(|v| v.trim_end_matches(',').to_owned());
+    let named = file.map_or("no lean-toolchain", str::trim);
+    let same = named == pin && number(version).as_deref() == pin.rsplit(":v").next();
+    let shown = format!("{}, {named}", version.trim());
+    let label = if same { "pinned".into() } else { format!("DIFFERS FROM THE PIN {pin}") };
+    let error = (!same).then(|| format!("the active toolchain is not the pinned {pin}: {shown}"));
+    (format!("Toolchain {shown}  [{label}]"), error)
 }
 
 /// The section and, if the proof rests on more than is allowed, the error.
@@ -313,6 +340,16 @@ impl Request {
     /// embedded Main of a stateless project.
     fn run(&self, root: &Path, main: Option<&Embedded>) -> Result<()> {
         let root = root.canonicalize()?;
+        let version = String::from_utf8(run_command(Command::new("lean").arg("--version"))?)?;
+        let here = env::current_dir()?;
+        let file = here.ancestors().map(|d| d.join("lean-toolchain")).find(|p| p.is_file());
+        let file = file.map(fs::read_to_string).transpose()?;
+        let (active, foreign) = toolchain(&version, file.as_deref());
+        // Another Lean may fail on the probe, so say why first.
+        if let Some(e) = foreign.filter(|_| self.strict) {
+            println!("{active}");
+            return Err(e.into());
+        }
         let dirs = search_path("LEAN_SRC_PATH")?;
         let toolchain = String::from_utf8(run_command(Command::new("lean").arg("--print-prefix"))?)?;
         let toolchain = Path::new(toolchain.trim()).canonicalize()?;
@@ -346,16 +383,18 @@ impl Request {
         let report: Report = serde_json::from_str(line)?;
         let mut sources = vec![];
         for (i, m) in report.modules.iter().enumerate() {
-            let read = i == report.claim.module || report.closure.iter().any(|c| c.module == i);
+            let read = i == report.claim.module || pin(&m.name).is_some() || report.closure.iter().any(|c| c.module == i);
             sources.push(if m.core || !read { None } else { Some(source(m, &dirs, &root, main)?) });
         }
         let at = sources[report.claim.module].as_ref().map_or("Lean".into(), |s| place(&report.claim, s, main));
-        println!("Claim {}  {at}\n", report.claim.name);
+        println!("Claim {}  {at}\n{active}\n", report.claim.name);
         println!("{}", closure(&report, &sources, main));
+        let (section, edited) = imported(&report, &sources);
+        println!("{section}");
         let (section, error) = axioms(&report, self.strict);
         print!("{section}");
         println!("  No proof was replayed. `lake env leanchecker --fresh {}` does that.", report.modules[report.claim.module].name);
-        let errors: Vec<_> = edited(&report, &sources, self.strict).into_iter().chain(error).collect();
+        let errors: Vec<_> = edited.filter(|_| self.strict).into_iter().chain(error).collect();
         if errors.is_empty() { Ok(()) } else { Err(errors.join("\n").into()) }
     }
 
@@ -429,6 +468,23 @@ mod tests {
         assert!(owner("Tarn.Tx.Rules", dir, dir, &text) == Owner::Library);
         assert!(owner("Run", dir, dir, &text) == Owner::Project);
         assert!(owner("Run", Path::new("elsewhere"), dir, &text) == Owner::Package);
+    }
+
+    #[test]
+    fn only_the_librarys_toolchain_is_pinned() {
+        let ours = "Lean (version 4.36.0, arm64-apple-darwin, commit 0, Release)\n";
+        assert!(toolchain(ours, Some(PIN)).1.is_none());
+        for (version, file) in [
+            (ours.replace("4.36.0", "4.35.0"), Some(PIN)),
+            (ours.replace("4.36.0", "4.36.0-rc1"), Some(PIN)),
+            (String::new(), Some(PIN)),
+            (ours.into(), Some("leanprover/lean4:v4.35.0\n")),
+            (ours.into(), Some("elsewhere/lean4:v4.36.0\n")),
+            (ours.into(), None),
+        ] {
+            let (line, error) = toolchain(&version, file);
+            assert!(line.contains("DIFFERS FROM THE PIN") && error.is_some(), "{line}");
+        }
     }
 
     // Lean 4.36 gives each `native_decide` an axiom of its own and has none of

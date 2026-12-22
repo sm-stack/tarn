@@ -776,11 +776,91 @@ fn strict_claims_refuse_an_edited_pin() {
     for args in strict {
         let log = tarn(&client, &[&["inspect", "--claim"], args].concat(), false);
         assert!(closure_lines(&log, "Tarn.Lang", "Tarn, DIFFERS FROM ITS PIN") > 0);
-        assert!(log.contains("is stated over modules that differ from their pins: Tarn.Lang"), "{log}");
+        assert!(log.contains("imports modules that differ from their pins: Tarn.Lang"), "{log}");
     }
     // A user's claim is reported and not judged.
     let log = tarn(&client, &["inspect", "--claim", "Spec.word"], true);
     assert!(closure_lines(&log, "Tarn.Lang", "Tarn, DIFFERS FROM ITS PIN") > 0);
+}
+
+/// Syntax and elaborators decide what a statement says and leave no constant
+/// in its closure. PreludeABI is the real file and Forward a stand-in.
+#[test]
+fn strict_claims_refuse_an_edited_pin_that_is_only_imported() {
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let tmp = copied_library();
+    let (library, client) = (tmp.path().join("library"), tmp.path().join("client"));
+    let abi = library.join("Tarn/Surface/PreludeABI.lean");
+    fs::create_dir(library.join("Tarn/Surface")).unwrap();
+    fs::copy("formal/Tarn/Surface/PreludeABI.lean", &abi).unwrap();
+    fs::write(library.join("lakefile.toml"), "name='tarn'\n[[lean_lib]]\nname='Tarn'\n\
+        roots=['Tarn.Lang','Tarn.Surface.PreludeABI','Tarn.Surface.Forward']\n").unwrap();
+    let spec = |module: &str, sum: &str| fs::write(client.join("Spec.lean"),
+        format!("import Tarn.Surface.{module}\ntheorem Spec.Verified.sum : {sum} := rfl\ntheorem Spec.sum : {sum} := rfl\n")).unwrap();
+    let refused = |module: &str| {
+        for args in [&["Spec.sum", "--strict-axioms"][..], &["Spec.Verified.sum"]] {
+            let log = tarn(&client, &[&["inspect", "--claim"], args].concat(), false);
+            // Nothing of the module is in the closure.
+            let modules = log.split("\nimports (").next().unwrap();
+            assert!(modules.contains("closure (") && !modules.contains(module), "{log}");
+            assert!(log.contains(&format!("imports modules that differ from their pins: Tarn.Surface.{module}")), "{log}");
+        }
+        // A user's claim is reported and not judged.
+        let log = tarn(&client, &["inspect", "--claim", "Spec.sum"], true);
+        assert!(log.contains(&format!("  Tarn.Surface.{module}  DIFFERS FROM ITS PIN")), "{log}");
+    };
+
+    spec("PreludeABI", "1 + 1 = 2");
+    let log = tarn(&client, &["inspect", "--claim", "Spec.Verified.sum"], true);
+    assert!(log.contains("  1 pinned modules have the pinned bytes\n"), "{log}");
+    let text = fs::read_to_string(&abi).unwrap();
+    fs::write(&abi, format!("{text}\n-- altered\n")).unwrap();
+    refused("PreludeABI");
+
+    fs::write(library.join("Tarn/Surface/Forward.lean"), "macro \"three\" : term => `(2)\n").unwrap();
+    spec("Forward", "1 + 1 = three");
+    refused("Forward");
+}
+
+/// The Lean that runs and the one that the package names both count. The
+/// overrides need no second toolchain on the machine.
+#[cfg(unix)]
+#[test]
+fn strict_claims_refuse_another_toolchain() {
+    use std::{env, os::unix::fs::PermissionsExt, process::Command};
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let tmp = copied_library();
+    let client = tmp.path().join("client");
+    let log = tarn(&client, &["inspect", "--claim", "Spec.word", "--strict-axioms"], true);
+    let pin = fs::read_to_string("formal/lean-toolchain").unwrap();
+    let line = log.lines().find(|l| l.starts_with("Toolchain Lean (version ")).unwrap_or_else(|| panic!("{log}"));
+    assert!(line.ends_with(&format!(", {}  [pinned]", pin.trim())), "{line}");
+
+    let bin = tmp.path().join("bin");
+    fs::create_dir(&bin).unwrap();
+    fs::write(bin.join("lean"), "#!/bin/sh\necho 'Lean (version 4.35.0, other, commit 0, Release)'\n").unwrap();
+    fs::set_permissions(bin.join("lean"), fs::Permissions::from_mode(0o755)).unwrap();
+    let path = env::join_paths([bin].into_iter().chain(env::split_paths(&env::var_os("PATH").unwrap()))).unwrap();
+    for args in [&["Spec.word", "--strict-axioms"][..], &["Spec.Verified.word"]] {
+        let out = Command::new(env!("CARGO_BIN_EXE_tarn")).current_dir(&client).env("PATH", &path)
+            .args(["inspect", "--claim"]).args(args).output().unwrap();
+        let log = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{log}");
+        assert!(log.contains("the active toolchain is not the pinned") && log.contains("4.35.0"), "{log}");
+    }
+
+    // The name alone, with the pinned Lean still running.
+    let lean = Command::new("lean").current_dir(&client).arg("--print-prefix").output().unwrap();
+    let real = Path::new(String::from_utf8(lean.stdout).unwrap().trim()).join("bin");
+    let path = env::join_paths([real].into_iter().chain(env::split_paths(&env::var_os("PATH").unwrap()))).unwrap();
+    fs::write(client.join("lean-toolchain"), "elsewhere/lean4:v4.36.0\n").unwrap();
+    for (args, code) in [(&["Spec.word"][..], 0), (&["Spec.word", "--strict-axioms"], 1)] {
+        let out = Command::new(env!("CARGO_BIN_EXE_tarn")).current_dir(&client).env("PATH", &path)
+            .args(["inspect", "--claim"]).args(args).output().unwrap();
+        let log = String::from_utf8_lossy(&out.stdout);
+        assert_eq!(out.status.code(), Some(code), "{log}{}", String::from_utf8_lossy(&out.stderr));
+        assert!(log.contains("elsewhere/lean4:v4.36.0  [DIFFERS FROM THE PIN"), "{log}");
+    }
 }
 
 #[test]
