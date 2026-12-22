@@ -1,6 +1,6 @@
 import Tarn.Spec
 
-open Tarn Tarn.Surface Tarn.Spec Std.WP
+open Tarn Tarn.Tx Tarn.Surface Tarn.Spec Std.WP
 set_option experimental.vcgen true
 
 namespace SpecTest
@@ -9,10 +9,13 @@ namespace SpecTest
 def code : List Nat := [0x5f, 0x35, 0x5f, 0x52, 0x60, 32, 0x5f, 0xf3]
 def entry : Pure (List Nat) := fun cd => .ok [cd 0 % W]
 
-theorem bytecode (cd : Call) : Runs cd code (Outcome.of (entry cd)) := by
+theorem stock (cd : Call) : Tarn.Runs cd code (Outcome.of (entry cd)) := by
   refine ⟨7, ?_⟩
   change some (Outcome.returns [Tarn.loadWord (storeWord (fun _ => 0) 0 (cd 0)) 0]) = some (.returns [cd 0 % W])
   rw [Kernel.loadWord_store_same]
+
+theorem bytecode (cd : TxCall) (own : Own) : EVM.Runs cd own code (EVM.ended own (Outcome.of (entry cd.toCall))) :=
+  EVM.runs_of_stock (F := fun cd => Outcome.of (entry cd)) (by decide +kernel) stock cd own
 
 /-- info: 'SpecTest.bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
@@ -28,9 +31,9 @@ theorem echoTotal : RefinesTotal (fun cd => cd 0 < W) entry (fun cd => [cd 0]) :
 #guard_msgs in
 #print axioms echoTotal
 
-theorem evm_echo_total (cd : Call) (h : cd 0 < W) :
-    ∃ res, Returns cd code res ∧ res = [cd 0] :=
-  echoTotal.runs bytecode cd h
+theorem evm_echo_total (cd : TxCall) (own : Own) (h : cd.toCall 0 < W) :
+    ∃ res, EVM.Runs cd own code (.pure res own) ∧ res = [cd.toCall 0] :=
+  echoTotal.runs bytecode cd own h
 
 /-- info: 'SpecTest.evm_echo_total' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
@@ -39,9 +42,9 @@ theorem evm_echo_total (cd : Call) (h : cd 0 < W) :
 theorem echo : Refines (fun cd => cd 0 < W) entry (fun cd => [cd 0]) :=
   echoTotal.onSuccess
 
-theorem evm_echo (cd : Call) (h : cd 0 < W) (res : List Nat) (run : Returns cd code res) :
-    res = [cd 0] :=
-  echo.returns bytecode cd h res run
+theorem evm_echo (cd : TxCall) (own t : Own) (h : cd.toCall 0 < W) (res : List Nat)
+    (run : EVM.Runs cd own code (.pure res t)) : res = [cd.toCall 0] :=
+  echo.returns bytecode cd own h res t run
 
 /-- info: 'SpecTest.evm_echo' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
@@ -88,19 +91,24 @@ theorem pair_total : Succeeds (fun _ => True) pair (fun r cd => r = [1, 0, 0, 0,
   rw [Succeeds, Triple.iff]
   exact fun _ _ => rfl
 
-example (cd : Call) : ∃ r, Returns cd code (Kernel.DynamicReturn.encode cd r) ∧ r = [1, 0, 0, cd 0 % W] :=
-  slice_total.runs_slice bytecode cd trivial
+example (cd : TxCall) (own : Own) :
+    ∃ r, EVM.Runs cd own code (.pure (Kernel.DynamicReturn.encode cd.toCall r) own) ∧
+      r = [1, 0, 0, cd.toCall 0 % W] :=
+  slice_total.runs_slice bytecode cd own trivial
 
-example (cd : Call) (res : List Nat) (run : Returns cd code res) : res = [cd 0 % W] := by
-  obtain ⟨_,eq,rfl⟩ := slice_total.onSuccess.returns_slice bytecode cd trivial res run
+example (cd : TxCall) (own t : Own) (res : List Nat) (run : EVM.Runs cd own code (.pure res t)) :
+    res = [cd.toCall 0 % W] := by
+  obtain ⟨_,eq,rfl⟩ := slice_total.onSuccess.returns_slice bytecode cd own trivial res t run
   exact eq
 
-example (cd : Call) :
-    ∃ r, Returns cd code (Kernel.DynamicReturn.Pair.encode cd r) ∧ r = [1, 0, 0, 0, 0, 0, 0, cd 0 % W] :=
-  pair_total.runs_pair bytecode cd trivial
+example (cd : TxCall) (own : Own) :
+    ∃ r, EVM.Runs cd own code (.pure (Kernel.DynamicReturn.Pair.encode cd.toCall r) own) ∧
+      r = [1, 0, 0, 0, 0, 0, 0, cd.toCall 0 % W] :=
+  pair_total.runs_pair bytecode cd own trivial
 
-example (cd : Call) (res : List Nat) (run : Returns cd code res) : res = [cd 0 % W] := by
-  obtain ⟨_,eq,rfl⟩ := pair_total.onSuccess.returns_pair bytecode cd trivial res run
+example (cd : TxCall) (own t : Own) (res : List Nat) (run : EVM.Runs cd own code (.pure res t)) :
+    res = [cd.toCall 0 % W] := by
+  obtain ⟨_,eq,rfl⟩ := pair_total.onSuccess.returns_pair bytecode cd own trivial res t run
   exact eq
 
 end SpecTest

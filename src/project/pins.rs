@@ -3,7 +3,7 @@
 pub const CORE: &[(&str, &str)] = &[
     (
         "Lang",
-        "4cb3ca0742a657c9a628b09c0f22695c02879e537c1bc3aa68b406a9907576ea",
+        "7ab1e775b0ae2dc523ac8dfd69186f3d1917471c88dca171ae938a6fb04f2020",
     ),
     (
         "Plain",
@@ -11,7 +11,7 @@ pub const CORE: &[(&str, &str)] = &[
     ),
     (
         "Evm",
-        "4f74e252f2e270bd8111d60d78a3c84af0fd0cdba358f954d6a095ceccbf766f",
+        "0917dceeadf0ecfba3e8826a9f885891a11bb73242cb77a8fdf3ae710dee83f8",
     ),
     (
         "Check",
@@ -23,7 +23,7 @@ pub const CORE: &[(&str, &str)] = &[
     ),
     (
         "DynamicReturnDef",
-        "bd3db4ee04b39b02d24947eb7891a1ef5f7dda503c25f43b73302d1b787d04c1",
+        "f5f1cbb8d65d42d0fe596c8ff0f4f7bc18e59a0f6e16358b38c16cdf6f2661f6",
     ),
     (
         "IR",
@@ -139,11 +139,11 @@ pub const TX: &[(&str, &str)] = &[
     ),
     (
         "Machine",
-        "a15aed52f1dc9263890a45bb05fafaa71eaa01567b346dc39cea7e2e4337b800",
+        "4ffa4897bc0cc02c276f318411b09396534c352519b687e6af374fd9580eab6b",
     ),
     (
         "Tx/Lift",
-        "14151d8dfb454e1800f715da12f62bf91efccdcbad795461b2d2aee057e6702b",
+        "227541374a388e2a99faa893814e81ab179cdd443119a8763708ed5929aed1db",
     ),
     (
         "Tx/Schema",
@@ -151,7 +151,7 @@ pub const TX: &[(&str, &str)] = &[
     ),
     (
         "Tx/ImageDef",
-        "548a038409efebe3f864603a47b5770ee4fd0f7530f4947972961e499c412694",
+        "9b0ef0f91b7e520cb0e734a460355bd7e8d91a5f6128d1d9737093fd708701f3",
     ),
     (
         "Tx/Image",
@@ -183,7 +183,7 @@ pub const TX: &[(&str, &str)] = &[
     ),
     (
         "Tx/Counted",
-        "5c67733dffbca0fdb7c66678fc44267cab8138dd687fccaaf828fbc64e2e6322",
+        "2e07c4866419678ddec9ea0fd1c1cc657be14e1d29186fd8b1f52fb5be321edc",
     ),
     (
         "Tx/Flow",

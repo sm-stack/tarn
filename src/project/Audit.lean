@@ -1,4 +1,5 @@
 import @MODULE@
+import Tarn.Machine
 set_option maxRecDepth 65536
 set_option maxHeartbeats 64000000
 
@@ -7,7 +8,7 @@ set_option maxHeartbeats 64000000
 open Lean Meta in
 run_meta do
   let src ← getEnv
-  if src.contains `Verified.Tarn.Runs || src.contains `Verified.Tarn.Returns then
+  if [`Verified.Tarn.EVM.Runs,`Verified.Tarn.EVM.ended,`Verified.Tarn.Runs].any src.contains then
     throwError "reserved Verified.Tarn namespace shadows the audit claim"
   let configured := "@ENTRY@".toName
   let entry := if (Tarn.ABI.routes.getState src).isEmpty then configured else configured ++ `entry
@@ -22,23 +23,27 @@ run_meta do
   unless equal (mkConst `Verified.code) (literal @LENGTH@ 0x@HEX@) do
     throwError "compiled Verified.code differs from supplied bytes"
   let pins : List (Nat × Nat × Nat) := [@PINS@]
-  let expected ← withLocalDeclD `cd (mkConst `Tarn.Call) fun cd => do
+  let expected ← withLocalDeclD `cd (mkConst `Tarn.Tx.TxCall) fun frame => do
+    withLocalDeclD `own (mkConst `Tarn.Tx.Own) fun own => do
+    let cd := mkApp (mkConst `Tarn.Tx.TxCall.toCall) frame
     let mut value := mkConst f
     if call then value := mkApp value cd
     for i in [:n] do
       value := mkApp value (mkApp2 (mkConst `Tarn.Call.word) cd (mkRawNatLit (4 + 32*i)))
-    let (claim, result) ← if dynamic then
-        pure (`Tarn.Runs, mkApp (mkConst (f ++ `response)) cd)
+    let returns := mkApp (mkConst `Tarn.Outcome.returns)
+    let result ← if dynamic then
+        pure (mkApp (mkConst (f ++ `response)) cd)
       else match kind with
-        | .number => pure (`Tarn.Returns, ← mkListLit (mkConst `Nat) [value])
-        | .list => pure (`Tarn.Returns, value)
-        | .outcome => pure (`Tarn.Runs, value)
-        | .may => pure (`Tarn.Runs, mkApp (mkConst `Tarn.Outcome.of) value)
-    let mut goal := mkApp3 (mkConst claim) cd (mkConst `Verified.code) result
+        | .number => pure (returns (← mkListLit (mkConst `Nat) [value]))
+        | .list => pure (returns value)
+        | .outcome => pure value
+        | .may => pure (mkApp (mkConst `Tarn.Outcome.of) value)
+    let mut goal := mkApp4 (mkConst `Tarn.EVM.Runs) frame own (mkConst `Verified.code)
+      (mkApp2 (mkConst `Tarn.EVM.ended) own result)
     for (addr, len, num) in pins.reverse do
       let atAddr := mkApp2 (mkConst `Tarn.Chain.codeAt) (mkApp (mkConst `Tarn.Call.chain) cd) (mkRawNatLit addr)
       goal := ← mkArrow (← mkEq atAddr (literal len num)) goal
-    mkForallFVars #[cd] goal
+    mkForallFVars #[frame, own] goal
   unless thm.levelParams.isEmpty && equal thm.type expected do
     throwError "compiled Verified.bytecode has the wrong kernel type"
   IO.println "Verified.bytecode kernel type checked"

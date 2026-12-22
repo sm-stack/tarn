@@ -29,7 +29,7 @@ theorem block_back {cd : TxCall} {code tail base c g ops s m t p pc last own out
           simp only [Tarn.step, dec, ← Nat.add_assoc]
           exact step _ _
         intro ret
-        have eq := (step_lift cd (code ++ tail) _ own ret (by rw [next]; nofun) fun _ copy =>
+        have eq := (EVM.step_lift cd (code ++ tail) _ own ret (by rw [next]; nofun) fun _ copy =>
           absurd (dec.symm.trans copy) (by rintro ⟨⟩; exact no (.head _))).1
         rw [next] at eq
         obtain ⟨_,_,eq⟩ := eq
@@ -40,7 +40,7 @@ theorem block_back {cd : TxCall} {code tail base c g ops s m t p pc last own out
 private theorem returned_at {cd : TxCall} {code m own ws}
     (h : Tarn.step cd.toCall code m = .done (.returns ws)) (ret : List Nat) :
     From cd code (frame m own ret) (.pure ws own) := by
-  have eq := (step_lift cd code m own ret (by rw [h]; nofun) fun n copy _ _ => by
+  have eq := (EVM.step_lift cd code m own ret (by rw [h]; nofun) fun n copy _ _ => by
     simp only [Tarn.step,copy,execI] at h
     split at h <;> cases h).1
   rw [h] at eq

@@ -31,9 +31,9 @@ theorem same_code : sixteenCode = sixteenBuildCode := by
     two argument words. -/
 theorem sixteenBuild_is_sixteen (cd : Call) :
     denote sixteenBuild cd = sixteen (cd 4) (cd 36) := by
-  have h := sixteen_bytecode cd
+  have h := sixteen_stock cd
   rw [same_code] at h
-  exact Outcome.returns.inj (Runs.unique (sixteenBuild_bytecode cd) h)
+  exact Outcome.returns.inj (Runs.unique (sixteenBuild_stock cd) h)
 
 /-- info: 'Straight.sixteenBuild_is_sixteen' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in

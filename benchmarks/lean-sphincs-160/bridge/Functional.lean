@@ -33,7 +33,7 @@ theorem entry_equiv_upstream (cd : Call) (abi : Canonical cd) (oracle : Matches 
 theorem bytecode_equiv_upstream (cd : Call) (abi : Canonical cd) (oracle : Matches cd) :
     Runs cd Verified.code (Outcome.of (.ok [(run concrete
       (Spec.verify (publicKey cd) (payload cd) (signature cd))).toNat])) := by
-  have proof := Verified.bytecode cd
+  have proof := Verified.stock cd
   change Runs cd Verified.code (Outcome.of (contract.entry cd)) at proof
   rw [entry_equiv_upstream cd abi oracle] at proof
   exact proof
@@ -43,7 +43,7 @@ theorem bytecode_equiv_upstream (cd : Call) (abi : Canonical cd) (oracle : Match
 theorem bytecode_returns_one_implies_spec_true (cd : Call) (oracle : Matches cd)
     (ok : Runs cd Verified.code (Outcome.of (.ok [1]))) :
     ValidABI cd ∧ run concrete (Spec.verify (publicKey cd) (payload cd) (signature cd)) = true := by
-  have out := (Verified.bytecode cd).unique ok
+  have out := (Verified.stock cd).unique ok
   change Outcome.of (contract.entry cd) = Outcome.returns [1] at out
   have entry : contract.entry cd = .ok [1] := by
     cases h : contract.entry cd <;> simp [h, Outcome.of] at out ⊢

@@ -1,10 +1,11 @@
 /- The EVM as one machine: what an account's code does when it is called,
    as a tree of what the frame asks of its environment (`Run`).
 
-   Tx theorems are stated with it (`Runs`), so it is trusted. It uses the
+   Every compiler theorem is stated with it (`Runs`), stateful or not, so it
+   is trusted. A pure function's outcome is the tree `ended`. It uses the
    words of Lang and Plain and the trees of Tree, and nothing of Evm.lean,
-   the machine of the stateless theorems. Proof/Machine proves that the two
-   agree on what both have, and Test/MachineTest runs lines that revm runs.
+   the stock machine that the checker is proved against: Proof/Machine takes
+   those runs over. Test/MachineTest runs lines that revm runs.
 
    Where the model does not follow the EVM it is stuck, and a stuck run
    gives no evidence, not even of a halt:
@@ -421,6 +422,13 @@ def answer : Run → Option (Bool × List Nat)
   | .raw data _ => some (true, data)
   | .reverts data => some (false, data)
   | _ => none
+
+/-- How a frame ends that does what a pure function says: with its outcome,
+    and the account as it was. -/
+def ended (own : Own) : Outcome → Run
+  | .returns ws => .pure ws own
+  | .raw d => .raw d own
+  | .reverts d => .reverts d
 
 /-- The account that a callee starts with. No answer depends on it. -/
 def blank : Own := ⟨⟨fun _ => 0, fun _ => 0, 0⟩, []⟩

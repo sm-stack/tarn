@@ -11,7 +11,7 @@ examples; `Do/For.lean`, with `Merkle.hashPair` and
 bytes raised as the bytes of the revert; the arithmetic on words,
 `iterate`, `dataSize`, `callValue`, the hash, the field arithmetic and
 `entryAt`), Lean's own `do`, `if`, `throw`, `for ... in [0:n]` with
-`let mut` and `break`, and Nat's `+`, `*`, `-`, `<`, `≤`, `=`, and `Evm.lean` with `Call`, `W` and
+`let mut` and `break`, and Nat's `+`, `*`, `-`, `<`, `≤`, `=`, and `Machine.lean` with `Call`, `W` and
 `Outcome` from `Lang.lean`. Nothing of the kernel language, of `DoArr.lean`
 or of the reader: a `+` of the function is Nat's, whatever the code does
 to compute it.
@@ -27,8 +27,12 @@ bytes and by runs, and no theorem here states it. That `sumUntil`,
 5,000 calls laid out as the ABI lays them out, and a call that is not so
 laid out is not compared. The hash is a parameter
 (`Chain`): nothing here is about Keccak-256. The model has no gas.
+
+`Machine.lean` reads with `Tx/Tree.lean`. Each `_stock` theorem is what the
+checker proves, on the machine of `Evm.lean`: a step of the proof, and
+nothing to review.
 -/
-import Tarn.Proof.Sound
+import Tarn.Proof.Machine
 import Do.Pow
 import Do.PowArtifact
 import Do.Sum
@@ -45,6 +49,7 @@ import Do.LargestArtifact
 import Do.SumOddArtifact
 
 open Tarn
+open Tx (TxCall Own)
 
 namespace Do
 
@@ -62,11 +67,15 @@ example : sumOdd.kernel.modulus = P := rfl
 /-- The bytes compiled from `powChecked`. -/
 noncomputable def powCode : List Nat := PowArtifact.code
 
-/-- On every call the code does what `powChecked` does: it returns the
-    words the function returns, or reverts with the bytes it raises. -/
-theorem pow_bytecode (cd : Call) :
+theorem pow_stock (cd : Call) :
     Runs cd powCode (.of (powChecked cd (cd 4) (cd 36) (cd 68))) :=
   PowArtifact.function cd
+
+/-- On every call the code does what `powChecked` does: it returns the
+    words the function returns, or reverts with the bytes it raises. -/
+theorem pow_bytecode (cd : TxCall) (own : Own) :
+    EVM.Runs cd own powCode (EVM.ended own (.of (powChecked cd.toCall (cd.toCall 4) (cd.toCall 36) (cd.toCall 68)))) :=
+  (EVM.runs_of_stock (by decide +kernel) pow_stock cd own :)
 
 /-- info: 'Do.pow_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
@@ -75,9 +84,14 @@ theorem pow_bytecode (cd : Call) :
 /-- The bytes compiled from `sumChecked`. -/
 noncomputable def sumCheckedCode : List Nat := SumCheckedArtifact.code
 
-/-- On every call the code does what `sumChecked` does. -/
-theorem sumChecked_bytecode (cd : Call) : Runs cd sumCheckedCode (.of (sumChecked cd (cd 4))) :=
+theorem sumChecked_stock (cd : Call) :
+    Runs cd sumCheckedCode (.of (sumChecked cd (cd 4))) :=
   SumCheckedArtifact.function cd
+
+/-- On every call the code does what `sumChecked` does. -/
+theorem sumChecked_bytecode (cd : TxCall) (own : Own) :
+    EVM.Runs cd own sumCheckedCode (EVM.ended own (.of (sumChecked cd.toCall (cd.toCall 4)))) :=
+  (EVM.runs_of_stock (by decide +kernel) sumChecked_stock cd own :)
 
 /-- info: 'Do.sumChecked_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
@@ -87,9 +101,14 @@ theorem sumChecked_bytecode (cd : Call) : Runs cd sumCheckedCode (.of (sumChecke
 /-- The bytes compiled from `verify`. -/
 noncomputable def verifyCode : List Nat := VerifyArtifact.code
 
-/-- On every call the code does what `verify` does, its path walked by a `for`. -/
-theorem verify_bytecode (cd : Call) : Runs cd verifyCode (.of (verify cd (cd 4) (cd 36) (cd 68))) :=
+theorem verify_stock (cd : Call) :
+    Runs cd verifyCode (.of (verify cd (cd 4) (cd 36) (cd 68))) :=
   VerifyArtifact.function cd
+
+/-- On every call the code does what `verify` does, its path walked by a `for`. -/
+theorem verify_bytecode (cd : TxCall) (own : Own) :
+    EVM.Runs cd own verifyCode (EVM.ended own (.of (verify cd.toCall (cd.toCall 4) (cd.toCall 36) (cd.toCall 68)))) :=
+  (EVM.runs_of_stock (by decide +kernel) verify_stock cd own :)
 
 /-- info: 'Do.verify_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
@@ -98,10 +117,14 @@ theorem verify_bytecode (cd : Call) : Runs cd verifyCode (.of (verify cd (cd 4) 
 /-- The bytes compiled from `verifyAt`. -/
 noncomputable def verifyAtCode : List Nat := VerifyAtArtifact.code
 
-/-- On every call the code does what `verifyAt` does, an `if` in its `for`. -/
-theorem verifyAt_bytecode (cd : Call) :
+theorem verifyAt_stock (cd : Call) :
     Runs cd verifyAtCode (.of (verifyAt cd (cd 4) (cd 36) (cd 68) (cd 100))) :=
   VerifyAtArtifact.function cd
+
+/-- On every call the code does what `verifyAt` does, an `if` in its `for`. -/
+theorem verifyAt_bytecode (cd : TxCall) (own : Own) :
+    EVM.Runs cd own verifyAtCode (EVM.ended own (.of (verifyAt cd.toCall (cd.toCall 4) (cd.toCall 36) (cd.toCall 68) (cd.toCall 100)))) :=
+  (EVM.runs_of_stock (by decide +kernel) verifyAt_stock cd own :)
 
 /-- info: 'Do.verifyAt_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
@@ -110,10 +133,15 @@ theorem verifyAt_bytecode (cd : Call) :
 /-- The bytes compiled from `rounds`. -/
 noncomputable def roundsCode : List Nat := RoundsArtifact.code
 
+theorem rounds_stock (cd : Call) :
+    Runs cd roundsCode (.of (rounds (cd 4) (cd 36))) :=
+  RoundsArtifact.function cd
+
 /-- On every call the code does what `rounds` does: it reverts with no data
     where `n` is 17 or more, and else returns what the `for` leaves. -/
-theorem rounds_bytecode (cd : Call) : Runs cd roundsCode (.of (rounds (cd 4) (cd 36))) :=
-  RoundsArtifact.function cd
+theorem rounds_bytecode (cd : TxCall) (own : Own) :
+    EVM.Runs cd own roundsCode (EVM.ended own (.of (rounds (cd.toCall 4) (cd.toCall 36)))) :=
+  (EVM.runs_of_stock (by decide +kernel) rounds_stock cd own :)
 
 /-- info: 'Do.rounds_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
@@ -122,13 +150,18 @@ theorem rounds_bytecode (cd : Call) : Runs cd roundsCode (.of (rounds (cd 4) (cd
 /-- The bytes compiled from `sumUntil`. -/
 noncomputable def sumUntilCode : List Nat := SumUntilArtifact.code
 
+theorem sumUntil_stock (cd : Call) :
+    Runs cd sumUntilCode (.of (sumUntil cd (cd 4) (cd 36))) :=
+  SumUntilArtifact.function cd
+
 /-- On every call the code does what `sumUntil` does: it returns the sum
     of the words before the first zero, or reverts with `TooBig`'s four
     bytes where a word before it is over the limit. The `for` runs as many
     turns as the function's does: the code leaves it where it breaks or
     raises. -/
-theorem sumUntil_bytecode (cd : Call) : Runs cd sumUntilCode (.of (sumUntil cd (cd 4) (cd 36))) :=
-  SumUntilArtifact.function cd
+theorem sumUntil_bytecode (cd : TxCall) (own : Own) :
+    EVM.Runs cd own sumUntilCode (EVM.ended own (.of (sumUntil cd.toCall (cd.toCall 4) (cd.toCall 36)))) :=
+  (EVM.runs_of_stock (by decide +kernel) sumUntil_stock cd own :)
 
 /-- info: 'Do.sumUntil_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
@@ -137,10 +170,15 @@ theorem sumUntil_bytecode (cd : Call) : Runs cd sumUntilCode (.of (sumUntil cd (
 /-- The bytes compiled from `firstOver`. -/
 noncomputable def firstOverCode : List Nat := FirstOverArtifact.code
 
+theorem firstOver_stock (cd : Call) :
+    Runs cd firstOverCode (.of (firstOver cd (cd 4) (cd 36))) :=
+  FirstOverArtifact.function cd
+
 /-- On every call the code does what `firstOver` does, a `break` on one
     side of an `if` in its `for`. -/
-theorem firstOver_bytecode (cd : Call) : Runs cd firstOverCode (.of (firstOver cd (cd 4) (cd 36))) :=
-  FirstOverArtifact.function cd
+theorem firstOver_bytecode (cd : TxCall) (own : Own) :
+    EVM.Runs cd own firstOverCode (EVM.ended own (.of (firstOver cd.toCall (cd.toCall 4) (cd.toCall 36)))) :=
+  (EVM.runs_of_stock (by decide +kernel) firstOver_stock cd own :)
 
 /-- info: 'Do.firstOver_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
@@ -149,10 +187,15 @@ theorem firstOver_bytecode (cd : Call) : Runs cd firstOverCode (.of (firstOver c
 /-- The bytes compiled from `mixUntil`. -/
 noncomputable def mixUntilCode : List Nat := MixUntilArtifact.code
 
+theorem mixUntil_stock (cd : Call) :
+    Runs cd mixUntilCode (.of (mixUntil cd (cd 4) (cd 36))) :=
+  MixUntilArtifact.function cd
+
 /-- On every call the code does what `mixUntil` does, a call of `blend`
     and a hash in each turn of a `for` it may leave. -/
-theorem mixUntil_bytecode (cd : Call) : Runs cd mixUntilCode (.of (mixUntil cd (cd 4) (cd 36))) :=
-  MixUntilArtifact.function cd
+theorem mixUntil_bytecode (cd : TxCall) (own : Own) :
+    EVM.Runs cd own mixUntilCode (EVM.ended own (.of (mixUntil cd.toCall (cd.toCall 4) (cd.toCall 36)))) :=
+  (EVM.runs_of_stock (by decide +kernel) mixUntil_stock cd own :)
 
 /-- info: 'Do.mixUntil_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
@@ -161,10 +204,15 @@ theorem mixUntil_bytecode (cd : Call) : Runs cd mixUntilCode (.of (mixUntil cd (
 /-- The bytes compiled from `largest`. -/
 noncomputable def largestCode : List Nat := LargestArtifact.code
 
+theorem largest_stock (cd : Call) :
+    Runs cd largestCode (.of (largest cd (cd 4) (cd 36))) :=
+  LargestArtifact.function cd
+
 /-- On every call the code does what `largest` does, the choice of each
     turn of its `for` computed with no branch. -/
-theorem largest_bytecode (cd : Call) : Runs cd largestCode (.of (largest cd (cd 4) (cd 36))) :=
-  LargestArtifact.function cd
+theorem largest_bytecode (cd : TxCall) (own : Own) :
+    EVM.Runs cd own largestCode (EVM.ended own (.of (largest cd.toCall (cd.toCall 4) (cd.toCall 36)))) :=
+  (EVM.runs_of_stock (by decide +kernel) largest_stock cd own :)
 
 /-- info: 'Do.largest_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
@@ -173,10 +221,15 @@ theorem largest_bytecode (cd : Call) : Runs cd largestCode (.of (largest cd (cd 
 /-- The bytes compiled from `sumOdd`. -/
 noncomputable def sumOddCode : List Nat := SumOddArtifact.code
 
+theorem sumOdd_stock (cd : Call) :
+    Runs cd sumOddCode (.of (sumOdd cd (cd 4) (cd 36))) :=
+  SumOddArtifact.function cd
+
 /-- On every call the code does what `sumOdd` does, a `break` and a
     `throw` inside a side of an `if` in a `for` included. -/
-theorem sumOdd_bytecode (cd : Call) : Runs cd sumOddCode (.of (sumOdd cd (cd 4) (cd 36))) :=
-  SumOddArtifact.function cd
+theorem sumOdd_bytecode (cd : TxCall) (own : Own) :
+    EVM.Runs cd own sumOddCode (EVM.ended own (.of (sumOdd cd.toCall (cd.toCall 4) (cd.toCall 36)))) :=
+  (EVM.runs_of_stock (by decide +kernel) sumOdd_stock cd own :)
 
 /-- info: 'Do.sumOdd_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
