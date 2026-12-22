@@ -469,3 +469,11 @@ def Runs (cd : TxCall) (own : Own) (code : List Nat) (r : Run) : Prop :=
   From cd code (start own) r
 
 end Tarn.EVM
+
+namespace Tarn.Tx
+
+/-- The name that Tx theorems are stated with: called as `cd` with its
+    account in state `pre`, the code behaves as the tree says. -/
+abbrev Runs (cd : TxCall) (pre : Own) (code : List Nat) (r : Run) : Prop := EVM.Runs cd pre code r
+
+end Tarn.Tx

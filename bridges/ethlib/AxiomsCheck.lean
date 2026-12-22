@@ -293,6 +293,22 @@ open Osaka
 #guard_msgs in
 #print axioms Osaka.Tx.extension_step
 
+/-- info: 'Osaka.Tx.signextend_eq' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.signextend_eq
+
+/-- info: 'Osaka.Tx.signextend_step' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.signextend_step
+
+/-- info: 'Osaka.Tx.op_cases' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.op_cases
+
+/-- info: 'Osaka.Tx.closed_agrees' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.closed_agrees
+
 /-- info: 'Osaka.Tx.closed_child' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Osaka.Tx.closed_child
@@ -337,7 +353,7 @@ open Osaka
 #guard_msgs in
 #print axioms Osaka.Tx.child_oog_no_commit
 
-/-- info: 'Osaka.Tx.static_halt' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Osaka.Tx.static_halt' depends on axioms: [propext] -/
 #guard_msgs in
 #print axioms Osaka.Tx.static_halt
 

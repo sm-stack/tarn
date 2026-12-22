@@ -6,9 +6,23 @@ namespace Osaka.Tx
 open EthLib.Base EthLib.Execution.Evm Tarn.Tx GasCosts
 open Tarn hiding Address U256 Bytes32
 
-abbrev state (e : Frame) (s : Own) : Tarn.Tx.State := ⟨view e,s,bytes e.returnData⟩
+abbrev state (e : Frame) (s : Own) : EVM.State := EVM.frame (view e) s (bytes e.returnData)
 
-def Advances (cd : TxCall) (e f : Frame) (action : Action) : Prop :=
+/-- For a concrete frame, which nothing then has to unfold. -/
+theorem Rel.here {cd : TxCall} {e : Frame} {s : Own} (base : StateRel (view e) e) (env : Env cd e)
+    (world : World e.message.currentTarget s e.state e.substate) : Rel cd (state e s) e :=
+  ⟨base,env,world,rfl⟩
+
+/-- The instruction where the frame stands. A PUSH takes more than one byte
+    and is not one of these. -/
+abbrev Fetches (e : Frame) (op : EVM.Instr) : Prop :=
+  EVM.fetch (bytes e.code) e.pc = some (op,e.pc+1)
+
+theorem steps {cd : TxCall} {e : Frame} {s : Own} {op : EVM.Instr} (h : Fetches e op) :
+    EVM.step cd (bytes e.code) (state e s) = EVM.execute cd (bytes e.code) (state e s) (e.pc+1) op := by
+  rw [EVM.step,show EVM.fetch (bytes e.code) (state e s).pc = _ from h]
+
+def Advances (cd : TxCall) (e f : Frame) (action : EVM.Action) : Prop :=
   ∃ s, action = .next (state f s) ∧ Rel cd (state f s) f ∧ f.code = e.code ∧ f.message = e.message
 
 def Exceptional (f : Frame) := ∃ prior : Frame, ∃ err, f = exceptionalHalt prior err
@@ -17,10 +31,46 @@ theorem Exceptional.failed {f : Frame} (h : Exceptional f) : f.error ≠ none :=
   obtain ⟨_,_,rfl⟩ := h
   intro eq; cases eq
 
-def Local (op : Tarn.Tx.Op) (run : Frame → Except EvmError Frame) :=
+def Local (op : EVM.Instr) (run : Frame → Except EvmError Frame) :=
   ∀ {cd : TxCall} {e f : Frame} {s : Own}, Rel cd (state e s) e → run e = .ok f →
     (op = .sstore → ¬ Exceptional f) →
-      Advances cd e f (Tarn.Tx.execute cd (bytes e.code) (state e s) (e.pc+1) op)
+      Advances cd e f (EVM.execute cd (bytes e.code) (state e s) (e.pc+1) op)
+
+theorem signextend_eq (b x : U256) : (signextend b x).toNat = EVM.signextendW b.toNat x.toNat := by
+  unfold signextend EVM.signextendW
+  have top : x.toNat < 2^256 := x.isLt
+  by_cases last : 31 ≤ b.toNat
+  · rw [ite_eq_right (Nat.not_lt.mpr last),show x.toNat % W = x.toNat from Nat.mod_eq_of_lt top]
+    split
+    · rfl
+    have eq : b.toNat = 31 := by omega
+    simp only [eq,Nat.mod_eq_of_lt top]
+    split <;> rw [BitVec.toNat_ofNat] <;> omega
+  have small : b.toNat < 31 := by omega
+  rw [ite_eq_right (show ¬ b.toNat > 31 by omega),ite_eq_left small]
+  dsimp only
+  rw [show 8*(b.toNat+1) = 8*b.toNat+8 by omega,show 8*b.toNat+8-1 = 8*b.toNat+7 from rfl]
+  have fits : 2^(8*b.toNat+8) ≤ 2^256 := Nat.pow_le_pow_right (by decide) (by omega)
+  have below := Nat.mod_lt x.toNat (Nat.two_pow_pos (8*b.toNat+8))
+  by_cases sign : 2^(8*b.toNat+7) ≤ x.toNat % 2^(8*b.toNat+8)
+  · rw [ite_eq_right (Nat.not_lt.mpr sign),ite_eq_left sign,BitVec.toNat_ofNat]
+    exact Nat.mod_eq_of_lt (by omega)
+  · rw [ite_eq_left (Nat.not_le.mp sign),ite_eq_right sign,BitVec.toNat_ofNat]
+    exact Nat.mod_eq_of_lt (by omega)
+
+/-- SIGNEXTEND, which the stock decoder does not have. -/
+theorem signextend_step : Local .signextend (binaryOp OPCODE_SIGNEXTEND signextend) := by
+  intro cd e f s h hr _
+  rcases e with ⟨p, ⟨_|⟨x,_|⟨y,st⟩⟩, hs⟩,m,k,j,g,r,msg,o,t,a,u,z⟩
+  · cases hr
+  · cases hr
+  simp only [binaryOp, popWord, Stack.pop, chargeGas, GasMeter.charge, pushWord, Stack.push,
+    bindIf, bindDif, bindOk, bindErr, Pure.pure, Except.pure] at hr
+  repeat' first | (split at hr) | (cases hr; done)
+  all_goals cases hr
+  refine ⟨s, ?_, ⟨⟨rfl,h.base.running,h.base.clean,h.base.aligned,h.base.flags⟩,
+    h.env.move rfl,h.world,rfl⟩,rfl,rfl⟩
+  simp only [state, EVM.frame, view, EVM.execute, advance, List.map_cons, signextend_eq]
 
 theorem caller_step : Local .caller (readFrame OPCODE_CALLER fun e => e.message.caller.toU256) := by
   intro cd e f s h hr _
@@ -31,9 +81,9 @@ theorem caller_step : Local .caller (readFrame OPCODE_CALLER fun e => e.message.
   all_goals cases hr
   refine ⟨s, ?_, ⟨⟨rfl,h.base.running,h.base.clean,h.base.aligned,h.base.flags⟩,
     h.env.move rfl,h.world,rfl⟩,rfl,rfl⟩
-  have eq := h.env.sender
+  have eq : cd.sender = _ := (Nat.mod_mod _ _).symm.trans h.env.sender
   dsimp only at eq
-  simp only [state, view, Tarn.Tx.execute, advance, eq]
+  simp only [state, EVM.frame, view, EVM.execute, advance, eq]
   <;> rfl
 
 theorem address_step : Local .address (readFrame OPCODE_ADDRESS fun e => e.message.currentTarget.toU256) := by
@@ -47,7 +97,7 @@ theorem address_step : Local .address (readFrame OPCODE_ADDRESS fun e => e.messa
     h.env.move rfl,h.world,rfl⟩,rfl,rfl⟩
   have eq := h.env.self
   dsimp only at eq
-  simp only [state, view, Tarn.Tx.execute, advance, eq]
+  simp only [state, EVM.frame, view, EVM.execute, advance, eq]
   <;> rfl
 
 theorem sload_step : Local .sload sloadStep := by
@@ -62,8 +112,8 @@ theorem sload_step : Local .sload sloadStep := by
   refine ⟨s, ?_, ⟨⟨rfl,h.base.running,h.base.clean,h.base.aligned,h.base.flags⟩,
     h.env.move rfl,⟨h.world.slot,h.world.temp,h.world.balance,h.world.logs⟩,rfl⟩,rfl,rfl⟩
   have eq := h.world.slot x
-  dsimp only at eq
-  simp only [state, view, Tarn.Tx.execute, advance, List.map_cons, eq]
+  dsimp only [state,EVM.frame] at eq
+  simp only [state, EVM.frame, view, EVM.execute, advance, List.map_cons, eq]
   <;> rfl
 
 theorem tload_step : Local .tload tloadStep := by
@@ -77,8 +127,8 @@ theorem tload_step : Local .tload tloadStep := by
   refine ⟨s, ?_, ⟨⟨rfl,h.base.running,h.base.clean,h.base.aligned,h.base.flags⟩,
     h.env.move rfl,h.world,rfl⟩,rfl,rfl⟩
   have eq := h.world.temp x
-  dsimp only at eq
-  simp only [state, view, Tarn.Tx.execute, advance, List.map_cons, eq]
+  dsimp only [state,EVM.frame] at eq
+  simp only [state, EVM.frame, view, EVM.execute, advance, List.map_cons, eq]
   <;> rfl
 
 theorem tstore_step : Local .tstore tstoreStep := by
@@ -92,8 +142,8 @@ theorem tstore_step : Local .tstore tstoreStep := by
   all_goals cases hr
   refine ⟨s.tstore x.toNat y.toNat, ?_, ⟨⟨rfl,h.base.running,h.base.clean,h.base.aligned,h.base.flags⟩,
     h.env.move rfl,h.world.tstore x y,rfl⟩,rfl,rfl⟩
-  unfold Tarn.Tx.execute protect
-  simp only [state, view, List.map_cons, h.env.static]
+  unfold EVM.execute
+  simp only [state, EVM.frame, view, List.map_cons, h.env.static]
   split <;> first | contradiction | rfl
 
 theorem sstore_step : Local .sstore sstoreStep := by
@@ -119,7 +169,7 @@ theorem sstore_step : Local .sstore sstoreStep := by
         ⟨h.world.slot,h.world.temp,h.world.balance,h.world.logs⟩
       refine ⟨s.sstore x.toNat y.toNat, ?_, ⟨⟨rfl,h.base.running,h.base.clean,h.base.aligned,h.base.flags⟩,
         h.env.move rfl,?_,rfl⟩,rfl,rfl⟩
-      · simp only [state, view, List.map_cons, Tarn.Tx.execute, protect, stat, Bool.false_eq_true, ite_false]
+      · simp only [state, EVM.frame, view, List.map_cons, EVM.execute, stat, Bool.false_eq_true, ite_false]
       · have wp := w.sstore x y hw
         exact ⟨wp.slot,wp.temp,wp.balance,wp.logs⟩
   · exact False.elim (clean rfl ⟨_,err,rfl⟩)
@@ -152,6 +202,11 @@ theorem log_step (n : Nat) : Local (.log n) (logStep n) := by
   obtain ⟨⟨ts,b⟩,ht,hr⟩ := bind_ok_iff.mp hr
   obtain ⟨l,sp,rfl,eq⟩ := topics ht
   dsimp only at sp hr
+  rw [EVM.splitN_eq] at sp
+  split at sp
+  case isFalse => cases sp
+  rename_i le
+  obtain ⟨took,left⟩ := Prod.mk.inj (Option.some.inj sp)
   rw [eq] at hr
   simp only [chargeGasAndMemory,chargeGas,GasMeter.charge,bindIf,bindOk,bindErr,
     Pure.pure,Except.pure,asGrow] at hr
@@ -165,12 +220,12 @@ theorem log_step (n : Nat) : Local (.log n) (logStep n) := by
   refine ⟨s.emit ⟨l.map BitVec.toNat,bytesAt (mem m) x.toNat y.toNat⟩, ?_,
     ⟨⟨rfl,h.base.running,h.base.clean,hg.1,h.base.flags⟩,h.env.move rfl,
       ⟨h.world.slot,h.world.temp,h.world.balance,?_⟩,rfl⟩,rfl,rfl⟩
-  · simp only [state,view,Tarn.Tx.execute,List.map_cons,sp,protect,stat,advance,mem_grow]
+  · simp only [state,EVM.frame,view,EVM.execute,List.map_cons,ite_eq_left le,took,left,stat,advance,mem_grow]
     split <;> first | contradiction | rfl
   · have old := h.world.logs
-    dsimp only [state] at old
+    dsimp only [state,EVM.frame] at old
     unfold own at old ⊢
-    simp [Own.emit,advance,old,observed,emitted,data,Function.comp_def,List.filter_append]
+    simp [state,EVM.frame,Own.emit,advance,old,observed,emitted,data,Function.comp_def,List.filter_append]
     rfl
 
 end Osaka.Tx

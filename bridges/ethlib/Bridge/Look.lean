@@ -15,7 +15,7 @@ private theorem pushes {x v : U256} {n : Nat} {e1 e2 e3 : Frame} (h : Rel cd (st
     (h1 : popWord e = .ok (x,e1)) (h2 : chargeGas (accessAddress e1 (toAddressMasked x)).2 n = .ok e2)
     (h3 : pushWord (recordAccountRead e2 (toAddressMasked x)) v = .ok e3) :
     world e2.state = world e.state ∧ e.stack.val.head? = some x ∧
-      (⟨⟨e.pc+1,v.toNat % W :: e.stack.val.tail.map BitVec.toNat,mem e.memory⟩,s,bytes e.returnData⟩ : Tarn.Tx.State) =
+      (⟨e.pc+1,v.toNat % W :: e.stack.val.tail.map BitVec.toNat,mem e.memory,s,bytes e.returnData⟩ : EVM.State) =
         state (advance e3) s ∧
       Rel cd (state (advance e3) s) (advance e3) ∧ (advance e3).code = e.code ∧ (advance e3).message = e.message := by
   have paid := ((popped h1).trans (accessed (x := toAddressMasked x))).trans (charged h2)
@@ -34,7 +34,7 @@ private theorem pushes {x v : U256} {n : Nat} {e1 e2 e3 : Frame} (h : Rel cd (st
   unfold Stack.push at hq
   split at hq <;> cases hq
   refine ⟨rfl,?_,⟨⟨rfl,base.running,base.clean,base.aligned,base.flags⟩,env.move rfl,w,rfl⟩,rfl,rfl⟩
-  simp only [state,view,advance,recordAccountRead,List.map_cons,List.tail_cons,
+  simp only [state,EVM.frame,view,advance,recordAccountRead,List.map_cons,List.tail_cons,
     Nat.mod_eq_of_lt (show v.toNat < W from v.isLt)]
   rfl
 
@@ -46,10 +46,9 @@ theorem ran {run : Frame → Except EvmError Frame}
   rfl
 
 theorem size_meets (h : Rel cd (state e s) e)
-    (dec : decode (Tarn.drop e.pc (bytes e.code)) = none)
-    (ext : extension (Tarn.drop e.pc (bytes e.code)) = some .codeSize)
+    (ext : Fetches e .extcodesize)
     (hs : EthLib.Execution.Evm.step .fusaka e = .ok (.next f)) :
-    Meets cd s e f (Tarn.Tx.step cd (bytes e.code) (state e s)) := by
+    Meets cd s e f (EVM.step cd (bytes e.code) (state e s)) := by
   have hr := ran (size_dispatch ext) hs
   obtain ⟨⟨x,e1⟩,h1,hr⟩ := bind_ok_iff.mp hr
   obtain ⟨e2,h2,hr⟩ := bind_ok_iff.mp hr
@@ -60,21 +59,19 @@ theorem size_meets (h : Rel cd (state e s) e)
   have found : codeOf e.state (toAddressMasked x) = .ok code :=
     (same_code (p := (recordAccountRead e2 (toAddressMasked x)).state) same _).symm.trans (mapped h3)
   refine ⟨.codeSize (x.toNat % 2^160),
-    fun n => ⟨⟨e.pc+1,n % W :: e.stack.val.tail.map BitVec.toNat,mem e.memory⟩,s,bytes e.returnData⟩,
+    fun n => ⟨e.pc+1,n % W :: e.stack.val.tail.map BitVec.toNat,mem e.memory,s,bytes e.returnData⟩,
     code.size,s,?_,⟨h.base.running,ext,hs,x,code,at_,rfl,found,rfl⟩,?_,rest⟩
   · clear hs same next rest found
-    have pc : (view e).pc = e.pc := rfl
-    simp only [Tarn.Tx.step,fetch,decodeAt,pc,dec,ext,Option.map_some,state]
+    rw [steps ext]
     rcases e with ⟨p,⟨_|⟨y,st⟩,_⟩,_⟩ <;> cases h1
     rfl
   · rw [← next,BitVec.toNat_ofNat]
-    exact congrArg (fun n => (⟨⟨e.pc+1,n :: _,_⟩,s,_⟩ : Tarn.Tx.State)) (Nat.mod_mod _ _).symm
+    exact congrArg (fun n => (⟨e.pc+1,n :: _,_,s,_⟩ : EVM.State)) (Nat.mod_mod _ _).symm
 
 theorem balance_meets (h : Rel cd (state e s) e)
-    (dec : decode (Tarn.drop e.pc (bytes e.code)) = none)
-    (ext : extension (Tarn.drop e.pc (bytes e.code)) = some .balance)
+    (ext : Fetches e .balance)
     (hs : EthLib.Execution.Evm.step .fusaka e = .ok (.next f)) :
-    Meets cd s e f (Tarn.Tx.step cd (bytes e.code) (state e s)) := by
+    Meets cd s e f (EVM.step cd (bytes e.code) (state e s)) := by
   have hr := ran (balance_dispatch ext) hs
   obtain ⟨⟨x,e1⟩,h1,hr⟩ := bind_ok_iff.mp hr
   obtain ⟨e2,h2,hr⟩ := bind_ok_iff.mp hr
@@ -83,19 +80,17 @@ theorem balance_meets (h : Rel cd (state e s) e)
   obtain ⟨same,at_,next,rest⟩ := pushes h h1 h2 h4
   have found := same_account (p := (recordAccountRead e2 (toAddressMasked x)).state) same (toAddressMasked x)
   refine ⟨.balance (x.toNat % 2^160),
-    fun n => ⟨⟨e.pc+1,n % W :: e.stack.val.tail.map BitVec.toNat,mem e.memory⟩,s,bytes e.returnData⟩,
+    fun n => ⟨e.pc+1,n % W :: e.stack.val.tail.map BitVec.toNat,mem e.memory,s,bytes e.returnData⟩,
     _,s,?_,⟨h.base.running,ext,hs,x,at_,rfl,congrArg (·.balance.toNat) found⟩,next,rest⟩
   clear hs same next rest found
-  have pc : (view e).pc = e.pc := rfl
-  simp only [Tarn.Tx.step,fetch,decodeAt,pc,dec,ext,Option.map_some,state]
+  rw [steps ext]
   rcases e with ⟨p,⟨_|⟨y,st⟩,_⟩,_⟩ <;> cases h1
   rfl
 
 theorem hash_meets (h : Rel cd (state e s) e)
-    (dec : decode (Tarn.drop e.pc (bytes e.code)) = none)
-    (ext : extension (Tarn.drop e.pc (bytes e.code)) = some .codeHash)
+    (ext : Fetches e .extcodehash)
     (hs : EthLib.Execution.Evm.step .fusaka e = .ok (.next f)) :
-    Meets cd s e f (Tarn.Tx.step cd (bytes e.code) (state e s)) := by
+    Meets cd s e f (EVM.step cd (bytes e.code) (state e s)) := by
   have hr := ran (hash_dispatch ext) hs
   obtain ⟨⟨x,e1⟩,h1,hr⟩ := bind_ok_iff.mp hr
   obtain ⟨e2,h2,hr⟩ := bind_ok_iff.mp hr
@@ -104,11 +99,10 @@ theorem hash_meets (h : Rel cd (state e s) e)
   obtain ⟨same,at_,next,rest⟩ := pushes h h1 h2 h4
   have found := same_account (p := (recordAccountRead e2 (toAddressMasked x)).state) same (toAddressMasked x)
   refine ⟨.codeHash (x.toNat % 2^160),
-    fun n => ⟨⟨e.pc+1,n % W :: e.stack.val.tail.map BitVec.toNat,mem e.memory⟩,s,bytes e.returnData⟩,
+    fun n => ⟨e.pc+1,n % W :: e.stack.val.tail.map BitVec.toNat,mem e.memory,s,bytes e.returnData⟩,
     _,s,?_,⟨h.base.running,ext,hs,x,at_,rfl,congrArg (fun a => (codeHashWord a).toNat) found⟩,next,rest⟩
   clear hs same next rest found
-  have pc : (view e).pc = e.pc := rfl
-  simp only [Tarn.Tx.step,fetch,decodeAt,pc,dec,ext,Option.map_some,state]
+  rw [steps ext]
   rcases e with ⟨p,⟨_|⟨y,st⟩,_⟩,_⟩ <;> cases h1
   rfl
 
@@ -118,8 +112,8 @@ def Blank (ch : Chain) (e : Frame) : Prop :=
 
 private theorem copies (h : Rel cd (state e s) e) (hr : extcodecopyStep e = .ok f) :
     ∃ x d o l st code, e.stack.val = x::d::o::l::st ∧ codeOf e.state (toAddressMasked x) = .ok code ∧
-      (⟨⟨e.pc+1,st.map BitVec.toNat,copyCode (bytes code) o.toNat d.toNat l.toNat (mem e.memory)⟩,s,
-        bytes e.returnData⟩ : Tarn.Tx.State) = state f s ∧
+      (⟨e.pc+1,st.map BitVec.toNat,EVM.write (mem e.memory) d.toNat l.toNat (EVM.bytesFrom (bytes code) o.toNat),s,
+        bytes e.returnData⟩ : EVM.State) = state f s ∧
       Rel cd (state f s) f ∧ f.code = e.code ∧ f.message = e.message := by
   rcases e with ⟨p, ⟨_|⟨v,_|⟨x,_|⟨y,_|⟨w,st⟩⟩⟩⟩, hs⟩,m,k,j,g,r,msg,o,t,a,u,z⟩
   · cases hr
@@ -138,8 +132,8 @@ private theorem copies (h : Rel cd (state e s) e) (hr : extcodecopyStep e = .ok 
   obtain ⟨sz,wr⟩ := copy_eq (hg.2 (x,w) (by simp)) (padded b y.toNat w.toNat)
   refine ⟨v,x,y,w,st,b,rfl,hb,?_,⟨⟨rfl,h.base.running,h.base.clean,sz.symm ▸ hg.1,h.base.flags⟩,
     h.env.move rfl,⟨h.world.slot,h.world.temp,h.world.balance,h.world.logs⟩,rfl⟩,rfl,rfl⟩
-  simp only [state,view,advance,recordAccountRead,asGrow,wr,mem_grow]
-  unfold copyCode
+  simp only [state,EVM.frame,view,advance,recordAccountRead,asGrow,wr,mem_grow]
+  unfold EVM.write EVM.bytesFrom
   simp only [asMem,mem_mod]
 
 /-- EXTCODECOPY that is a question. The bytes are all of the account's code
@@ -147,7 +141,7 @@ private theorem copies (h : Rel cd (state e s) e) (hr : extcodecopyStep e = .ok 
 theorem code_meets {n : Nat} (h : Rel cd (state e s) e)
     (dec : decode (Tarn.drop e.pc (bytes e.code)) = some (.extcodecopy,n)) (none : Blank cd.chain e)
     (hs : EthLib.Execution.Evm.step .fusaka e = .ok (.next f)) :
-    Meets cd s e f (Tarn.Tx.step cd (bytes e.code) (state e s)) := by
+    Meets cd s e f (EVM.step cd (bytes e.code) (state e s)) := by
   obtain ⟨op,tr,eq⟩ := decode_eq e dec
   obtain ⟨rfl,hr⟩ : n = 1 ∧ extcodecopyStep e = .ok f := by
     cases op <;> cases tr
@@ -157,12 +151,11 @@ theorem code_meets {n : Nat} (h : Rel cd (state e s) e)
   rw [stack] at hx
   cases hx
   refine ⟨.code (x.toNat % 2^160),
-    fun bs => ⟨⟨e.pc+1,st.map BitVec.toNat,copyCode bs o.toNat d.toNat l.toNat (mem e.memory)⟩,s,bytes e.returnData⟩,
-    bytes code,s,?_,⟨h.base.running,dec,hs,x,code,by rw [stack]; rfl,rfl,found,rfl⟩,next,rest⟩
+    fun bs => ⟨e.pc+1,st.map BitVec.toNat,EVM.write (mem e.memory) d.toNat l.toNat (EVM.bytesFrom bs o.toNat),s,bytes e.returnData⟩,
+    bytes code,s,?_,⟨h.base.running,EVM.fetch_stock dec,hs,x,code,by rw [stack]; rfl,rfl,found,rfl⟩,next,rest⟩
   clear hs hr next rest found eq
-  have pc : (view e).pc = e.pc := rfl
-  simp only [Tarn.Tx.step,fetch,decodeAt,pc,dec,state,Tarn.Tx.execute]
-  simp only [baseStep,view,stack,List.map_cons,none,List.isEmpty_nil,ite_true]
+  rw [steps (EVM.fetch_stock dec)]
+  simp only [EVM.execute,EVM.ofStock,state,EVM.frame,view,stack,List.map_cons,none]
 
 /-! ### What the answers say -/
 

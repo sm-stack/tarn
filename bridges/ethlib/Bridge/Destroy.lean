@@ -73,7 +73,7 @@ private theorem sent_all {t p : TransactionState} {a b : Address} (o : Occupied 
 
 variable {cd : TxCall} {s : Own} {e f : Frame}
 
-theorem destroy_stops (ext : extension (Tarn.drop e.pc (bytes e.code)) = some .selfdestruct)
+theorem destroy_stops (ext : Fetches e .selfdestruct)
     (hs : EthLib.Execution.Evm.step .fusaka e = .ok (.next f)) : f.running = false := by
   have hr := ran (destroy_dispatch ext) hs
   unfold selfdestructStep at hr
@@ -93,10 +93,9 @@ theorem destroy_stops (ext : extension (Tarn.drop e.pc (bytes e.code)) = some .s
 
 theorem destroy_ends (h : Rel cd (state e s) e) (alive : Occupied e.message.currentTarget e.state)
     (fresh : e.output = .empty)
-    (dec : decode (Tarn.drop e.pc (bytes e.code)) = none)
-    (ext : extension (Tarn.drop e.pc (bytes e.code)) = some .selfdestruct)
+    (ext : Fetches e .selfdestruct)
     (hs : EthLib.Execution.Evm.step .fusaka e = .ok (.next f)) (good : f.error = none) :
-    ∃ to, Tarn.Tx.step cd (bytes e.code) (state e s) = .exit (.done (.destroys to s)) ∧
+    ∃ to, EVM.step cd (bytes e.code) (state e s) = .exit (.done (.destroys to s)) ∧
       Destroyed e.message.currentTarget to s f ∧ f.message = e.message := by
   have hr := ran (destroy_dispatch ext) hs
   unfold selfdestructStep at hr
@@ -137,10 +136,9 @@ theorem destroy_ends (h : Rel cd (state e s) e) (alive : Occupied e.message.curr
   refine ⟨x.toNat % 2^160,?_,⟨⟨rfl,good,by rw [show bytes _ = bytes e4.output from rfl,out]; rfl,
     fun _ _ => ?_⟩,?_⟩,rfl⟩
   · clear hs hp w o all on out msg good
-    have pc : (view e).pc = e.pc := rfl
-    simp only [Tarn.Tx.step,fetch,decodeAt,pc,dec,ext,Option.map_some,state]
+    rw [steps ext]
     rcases e with ⟨p,⟨_|⟨y,st⟩,_⟩,_⟩ <;> cases h1
-    simp only [Tarn.Tx.execute,view,List.map_cons,quiet,Bool.false_eq_true,ite_false]
+    simp only [EVM.execute,state,EVM.frame,view,List.map_cons,quiet,Bool.false_eq_true,ite_false]
   · rw [show words _ = words e4.output from rfl,out]; rfl
   unfold selfdestructTransfer at hp
   simp only [show Fork.fusaka ≥ .dencun by decide,ite_true] at hp
@@ -173,7 +171,7 @@ theorem destroy_ends (h : Rel cd (state e s) e) (alive : Occupied e.message.curr
     · unfold Spent
       rw [ite_eq_right old',one]
       by_cases eq : toAddressMasked x = e4.message.currentTarget
-      · rw [ite_eq_left eq,ite_eq_left (by rw [← masked_word,eq]),w.balance]
+      · rw [ite_eq_left eq,ite_eq_left (by rw [← masked_word,eq]),show s.store.balance = _ from w.balance]
       · rw [ite_eq_right eq,ite_eq_right (fun h => eq (masked_self h))]; rfl
 
 end Osaka.Tx

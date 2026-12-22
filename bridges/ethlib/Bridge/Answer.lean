@@ -9,13 +9,14 @@ import Tarn.Proof.WordBounds
 namespace Osaka.Tx
 open EthLib.Base EthLib.Execution.Evm EthLib.Execution.State Tarn.Tx
 open Tarn hiding Address U256 Bytes32
+open EVM (Action)
 
 /-- The frame is at the opcode of this kind. -/
 def At (kind : CallKind) (e : Frame) : Prop :=
   match kind with
-  | .call => extension (Tarn.drop e.pc (bytes e.code)) = some .call
-  | .callcode => extension (Tarn.drop e.pc (bytes e.code)) = some .callcode
-  | .delegatecall => extension (Tarn.drop e.pc (bytes e.code)) = some .delegate
+  | .call => Fetches e .call
+  | .callcode => Fetches e .callcode
+  | .delegatecall => Fetches e .delegatecall
   | .staticcall => AtCall e
 
 /-- The frame `e` makes the call that a question describes, and `f` is where
@@ -37,7 +38,7 @@ def Replied (s : Own) (f : Frame) : Option Frame → Reply → Prop
 
 /-- The frame is at CREATE, or at CREATE2 for a salt. -/
 def AtMake (salt : Option Nat) (e : Frame) : Prop :=
-  extension (Tarn.drop e.pc (bytes e.code)) = some (if salt.isSome then .create2 else .create)
+  Fetches e (if salt.isSome then .create2 else .create)
 
 /-- The frame `e` makes the creation that a question describes. Its memory
     is whole words, as in every frame. -/
@@ -58,7 +59,7 @@ def Installed (s : Own) (f : Frame) : Option (Address × Frame) → Created → 
 
 /-- What the step from `e` to `f` says to a question. -/
 def Answers (s : Own) (e f : Frame) : (q : Question) → q.Answer → Prop
-  | .gas, g => extension (Tarn.drop e.pc (bytes e.code)) = some .gas ∧
+  | .gas, g => Fetches e .gas ∧
       EthLib.Execution.Evm.step .fusaka e = .ok (.next f) ∧ g = f.gas
   | .call addr value gas input, r => ∃ w, Calls .call e f addr value gas input w ∧ Replied s f w r
   | .callcode addr value gas input, r => ∃ w, Calls .callcode e f addr value gas input w ∧ Replied s f w r
@@ -66,19 +67,19 @@ def Answers (s : Own) (e f : Frame) : (q : Question) → q.Answer → Prop
   | .static addr gas input, r => ∃ w, Calls .staticcall e f addr 0 gas input w ∧ r = told w ∧
       World f.message.currentTarget s f.state f.substate
   | .create value salt init, r => ∃ w, Makes e f value salt init w ∧ Installed s f w r
-  | .balance addr, n => extension (Tarn.drop e.pc (bytes e.code)) = some .balance ∧
+  | .balance addr, n => Fetches e .balance ∧
       EthLib.Execution.Evm.step .fusaka e = .ok (.next f) ∧
       ∃ x, e.stack.val.head? = some x ∧ x.toNat % 2^160 = addr ∧
         n = (e.state.getAccount (toAddressMasked x)).balance.toNat
-  | .codeHash addr, n => extension (Tarn.drop e.pc (bytes e.code)) = some .codeHash ∧
+  | .codeHash addr, n => Fetches e .extcodehash ∧
       EthLib.Execution.Evm.step .fusaka e = .ok (.next f) ∧
       ∃ x, e.stack.val.head? = some x ∧ x.toNat % 2^160 = addr ∧
         n = (codeHashWord (e.state.getAccount (toAddressMasked x))).toNat
-  | .code addr, bs => decode (Tarn.drop e.pc (bytes e.code)) = some (.extcodecopy,1) ∧
+  | .code addr, bs => Fetches e .extcodecopy ∧
       EthLib.Execution.Evm.step .fusaka e = .ok (.next f) ∧
       ∃ x code, e.stack.val.head? = some x ∧ x.toNat % 2^160 = addr ∧
         codeOf e.state (toAddressMasked x) = .ok code ∧ bs = bytes code
-  | .codeSize addr, n => extension (Tarn.drop e.pc (bytes e.code)) = some .codeSize ∧
+  | .codeSize addr, n => Fetches e .extcodesize ∧
       EthLib.Execution.Evm.step .fusaka e = .ok (.next f) ∧
       ∃ x code, e.stack.val.head? = some x ∧ x.toNat % 2^160 = addr ∧
         codeOf e.state (toAddressMasked x) = .ok code ∧ n = code.size
@@ -159,13 +160,27 @@ theorem failed_world {c child : Frame} {msg : Msg} (run : ChildRun c msg child)
 
 variable {cd : TxCall} {s : Own} {e f : Frame}
 
+/-- The frame once a call has answered: the status, and the data in memory
+    and in the buffer. These name what `execute` does after an answer. -/
+def resume (pc : Nat) (st : List Nat) (m : Nat → Nat) (dst cap : Nat) (s : Own) (a : Bool × List Nat) : EVM.State :=
+  ⟨pc,(if a.1 then 1 else 0) :: st,EVM.writeReply m dst cap a.2,s,a.2⟩
+
+def replied (pc : Nat) (st : List Nat) (m : Nat → Nat) (dst cap : Nat) (s : Own) : Reply → EVM.State
+  | .failed d => resume pc st m dst cap s (false,d)
+  | .ok d store added => resume pc st m dst cap (s.afterCall store added) (true,d)
+
+def created (pc : Nat) (st : List Nat) (m : Nat → Nat) (s : Own) : Created → EVM.State
+  | .failed d => ⟨pc,0 :: st,m,s,d⟩
+  | .ok a store added => ⟨pc,a % 2^160 :: st,m,s.afterCall store added,[]⟩
+
 /-- A call always has a reply, and the model goes on from it as EthLib does. -/
 theorem Went.replied {kind : CallKind} {o : Operands} {w : Option Frame}
     (h : Rel cd (state e s) e) (g : Went kind e f o w) :
     ∃ r s', Replied s f w r ∧
-      Tarn.Tx.replied (e.pc+1) (o.rest.map BitVec.toNat) (mem e.memory) o.dst.toNat o.cap.toNat s r =
+      replied (e.pc+1) (o.rest.map BitVec.toNat) (mem e.memory) o.dst.toNat o.cap.toNat s r =
         state f s' ∧ Rel cd (state f s') f ∧ f.code = e.code ∧ f.message = e.message := by
   obtain ⟨rel,ret,code,msg⟩ := g.machine h.base
+  rw [EVM.reply_eq] at rel
   have rel' : StateRel (view f) f := rel.machine ▸ rel
   have env := h.env.move msg
   have world := h.world
@@ -174,7 +189,7 @@ theorem Went.replied {kind : CallKind} {o : Operands} {w : Option Frame}
     have w : World f.message.currentTarget s f.state f.substate := by
       rw [msg]; exact world.still (.of_world why.held.state) why.held.logs
     refine ⟨.failed [],s,⟨rfl,w⟩,?_,⟨rel',env,w,rfl⟩,code,msg⟩
-    simp only [Tarn.Tx.replied,resume,state,← rel.machine,ret]
+    simp only [state,EVM.frame,← rel.machine,ret]
     rfl
   | @ran c m k child hs launch body back =>
     obtain ⟨st,_,_,logs,_⟩ := launch.returns back
@@ -193,7 +208,7 @@ theorem Went.replied {kind : CallKind} {o : Operands} {w : Option Frame}
           launch.held.logs]
         exact congrArg (· ++ _) old
       refine ⟨.ok (bytes child.output) _ added,_,⟨ok,rfl,w⟩,?_,⟨rel',env,w,rfl⟩,code,msg⟩
-      simp only [Tarn.Tx.replied,resume,state,← rel.machine,ret,told,ok,Option.isNone_none]
+      simp only [state,EVM.frame,← rel.machine,ret,told,ok,Option.isNone_none]
       rfl
     · have bad : child.error.isNone = false := by
         cases h : child.error <;> first | exact absurd h ok | rfl
@@ -202,16 +217,18 @@ theorem Went.replied {kind : CallKind} {o : Operands} {w : Option Frame}
         refine world.still (.of_world (st ▸ (failed_world body ok).trans launch.held.state)) ?_
         rw [logs,bad]; exact launch.held.logs
       refine ⟨.failed (bytes child.output),s,⟨ok,rfl,w⟩,?_,⟨rel',env,w,rfl⟩,code,msg⟩
-      simp only [Tarn.Tx.replied,resume,state,← rel.machine,ret,told,bad]
+      simp only [state,EVM.frame,← rel.machine,ret,told,bad]
+      rfl
 
 /-- A STATICCALL tells a status and bytes. The account is untouched. -/
 theorem Went.told_static {o : Operands} {w : Option Frame} (h : Rel cd (state e s) e)
     (alive : Occupied e.message.currentTarget e.state) (g : Went .staticcall e f o w) :
     World f.message.currentTarget s f.state f.substate ∧
       resume (e.pc+1) (o.rest.map BitVec.toNat) (mem e.memory) o.dst.toNat o.cap.toNat s
-        (told w).1 (told w).2 = state f s ∧ Rel cd (state f s) f ∧ f.code = e.code ∧
+        (told w) = state f s ∧ Rel cd (state f s) f ∧ f.code = e.code ∧
       f.message = e.message := by
   obtain ⟨rel,ret,code,msg⟩ := g.machine h.base
+  rw [EVM.reply_eq] at rel
   have rel' : StateRel (view f) f := rel.machine ▸ rel
   have w : World f.message.currentTarget s f.state f.substate := by
     rw [msg]
@@ -226,7 +243,7 @@ theorem Went.told_static {o : Operands} {w : Option Frame} (h : Rel cd (state e 
         rw [none (by simpa using ok),launch.held.logs]; simp
       · exact launch.held.logs
   refine ⟨w,?_,⟨rel',h.env.move msg,w,rfl⟩,code,msg⟩
-  simp only [resume,state,← rel.machine,ret]
+  simp only [resume,state,EVM.frame,← rel.machine,ret]
 
 /-- The model asks at `e`, EthLib answers with its step to `f`, and both go
     on together. -/
@@ -260,7 +277,7 @@ theorem Made.replied {o : Making} {w : Option (Address × Frame)} (h : Rel cd (s
     have w : World f.message.currentTarget s f.state f.substate := by
       rw [msg]; exact world.kept (why.kept alive) why.logs
     refine ⟨.failed [],s,⟨rfl,w⟩,?_,⟨rel',env,w,rfl⟩,code,msg⟩
-    simp only [created,state,← rel.machine,ret]
+    simp only [created,state,EVM.frame,← rel.machine,ret]
     rfl
   | @ran c m k child hs starts body back =>
     obtain ⟨st,_,_,logs,_⟩ := starts.returns back
@@ -281,7 +298,7 @@ theorem Made.replied {o : Making} {w : Option (Address × Frame)} (h : Rel cd (s
       refine ⟨.ok m.currentTarget.toU256.toNat _ added,_,⟨ok,rfl,w⟩,?_,⟨rel',env,w,rfl⟩,code,msg⟩
       have low : m.currentTarget.toU256.toNat % 2^160 = m.currentTarget.toU256.toNat :=
         Nat.mod_eq_of_lt (address_low _)
-      simp only [created,state,← rel.machine,ret,tells,ok,Option.isNone_none,ite_true,low]
+      simp only [created,state,EVM.frame,← rel.machine,ret,tells,ok,Option.isNone_none,ite_true,low]
       rfl
     · have bad : child.error.isNone = false := by
         cases h : child.error <;> first | exact absurd h ok | rfl
@@ -290,18 +307,17 @@ theorem Made.replied {o : Making} {w : Option (Address × Frame)} (h : Rel cd (s
         refine world.kept ((starts.state.kept alive).then (st ▸ failed_world body ok)) ?_
         rw [logs,bad]; exact starts.logs
       refine ⟨.failed (bytes child.output),s,⟨ok,rfl,w⟩,?_,⟨rel',env,w,rfl⟩,code,msg⟩
-      simp only [created,state,← rel.machine,ret,tells,bad,Bool.false_eq_true,ite_false]
+      simp only [created,state,EVM.frame,← rel.machine,ret,tells,bad,Bool.false_eq_true,ite_false]
 
 /-- CREATE and CREATE2 against the model. -/
 theorem Made.meets {o : Making} {w : Option (Address × Frame)} (h : Rel cd (state e s) e)
     (alive : Occupied e.message.currentTarget e.state)
-    (dec : decode (Tarn.drop e.pc (bytes e.code)) = none) (at_ : AtMake (o.salt.map BitVec.toNat) e)
-    (g : Made e f o w) : Meets cd s e f (Tarn.Tx.step cd (bytes e.code) (state e s)) := by
+    (at_ : AtMake (o.salt.map BitVec.toNat) e)
+    (g : Made e f o w) : Meets cd s e f (EVM.step cd (bytes e.code) (state e s)) := by
   obtain ⟨r,s',replied,next,rest⟩ := g.replied h alive
-  have pc : (view e).pc = e.pc := rfl
-  have calm : (cd.static || decide (initLimit < o.size.toNat)) = false := by
-    rw [h.env.static,g.dynamic,Bool.false_or,decide_eq_false_iff_not]
-    exact Nat.not_lt.mpr (g.small h.base)
+  have calm : ¬ (cd.static ∨ EVM.initLimit < o.size.toNat) := by
+    rw [h.env.static,g.dynamic]
+    exact fun bad => bad.elim nofun (Nat.not_lt.mpr (g.small h.base))
   refine ⟨.create o.value.toNat (o.salt.map BitVec.toNat) (bytesAt (mem e.memory) o.start.toNat o.size.toNat),
     _,r,s',?_,⟨h.base.running,w,⟨at_,h.base.aligned,o,g,rfl,rfl,rfl⟩,replied⟩,next,rest⟩
   have stack := g.stack
@@ -310,13 +326,15 @@ theorem Made.meets {o : Making} {w : Option (Address × Frame)} (h : Rel cd (sta
   | none =>
     simp only [hs,Option.map_none,Option.isSome_none,Bool.false_eq_true,ite_false,Making.stack,
       Option.toList_none,List.nil_append] at at_ stack
-    simp only [Tarn.Tx.step,fetch,decodeAt,pc,dec,at_,Option.map_some,state]
-    simp only [Tarn.Tx.execute,view,stack,List.map_cons,calm,Bool.false_eq_true,ite_false,Option.map_none]
+    rw [steps at_]
+    simp only [EVM.execute,state,EVM.frame,view,stack,List.map_cons,ite_eq_right calm,Option.map_none]
+    rfl
   | some x =>
     simp only [hs,Option.map_some,Option.isSome_some,ite_true,Making.stack,Option.toList_some,
       List.cons_append,List.nil_append] at at_ stack
-    simp only [Tarn.Tx.step,fetch,decodeAt,pc,dec,at_,Option.map_some,state]
-    simp only [Tarn.Tx.execute,view,stack,List.map_cons,calm,Bool.false_eq_true,ite_false]
+    rw [steps at_]
+    simp only [EVM.execute,state,EVM.frame,view,stack,List.map_cons,ite_eq_right calm]
+    rfl
 
 theorem Went.stack {kind : CallKind} {o : Operands} {w : Option Frame} (g : Went kind e f o w) :
     e.stack.val = o.stack kind := by
@@ -332,57 +350,56 @@ theorem Went.free {kind : CallKind} {o : Operands} {w : Option Frame} (g : Went 
 
 /-- The three calls that can change the caller's account. -/
 theorem Went.meets {kind : CallKind} {o : Operands} {w : Option Frame} (h : Rel cd (state e s) e)
-    (dec : decode (Tarn.drop e.pc (bytes e.code)) = none) (at_ : At kind e) (ne : kind ≠ .staticcall)
+    (at_ : At kind e) (ne : kind ≠ .staticcall)
     (g : Went kind e f o w) (dynamic : kind = .call → e.message.isStatic = true → o.value = 0) :
-    Tarn.Tx.step cd (bytes e.code) (state e s) = .stuck ∨
-      Meets cd s e f (Tarn.Tx.step cd (bytes e.code) (state e s)) := by
+    EVM.step cd (bytes e.code) (state e s) = .stuck ∨
+      Meets cd s e f (EVM.step cd (bytes e.code) (state e s)) := by
   obtain ⟨r,s',replied,next,rest⟩ := g.replied h
   have stack := g.stack
-  have pc : (view e).pc = e.pc := rfl
   by_cases high : 2^160 ≤ o.addr.toNat
   · left
     cases kind <;> simp only [At,Operands.stack] at at_ stack <;> try contradiction
     all_goals
-      simp only [Tarn.Tx.step,fetch,decodeAt,pc,dec,at_,Option.map_some,state]
-      simp only [Tarn.Tx.execute,view,stack,List.map_cons,ite_eq_left high]
+      rw [steps at_]
+      simp only [EVM.execute,state,EVM.frame,view,stack,List.map_cons,ite_eq_left high]
   right
   cases kind <;> try contradiction
   case call =>
-    have calm : (cd.static && decide (o.value.toNat > 0)) = false := by
+    have calm : ¬ (cd.static ∧ 0 < o.value.toNat) := by
       rw [h.env.static]
-      cases hs : e.message.isStatic with
-      | false => rfl
-      | true => rw [dynamic rfl hs]; rfl
+      exact fun bad => absurd bad.2 (by rw [dynamic rfl bad.1]; decide)
     have at' := at_
     simp only [At,Operands.stack] at at' stack
     refine ⟨.call o.addr.toNat o.value.toNat o.gas.toNat (bytesAt (mem e.memory) o.src.toNat o.len.toNat),_,r,s',
       ?_,⟨h.base.running,w,⟨at_,o,g,rfl,rfl,rfl,rfl⟩,replied⟩,next,rest⟩
-    simp only [Tarn.Tx.step,fetch,decodeAt,pc,dec,at',Option.map_some,state]
-    simp only [Tarn.Tx.execute,view,stack,List.map_cons,ite_eq_right high,calm,Bool.false_eq_true,ite_false]
+    rw [steps at']
+    simp only [EVM.execute,state,EVM.frame,view,stack,List.map_cons,ite_eq_right high,ite_eq_right calm]
+    rfl
   case callcode =>
     have at' := at_
     simp only [At,Operands.stack] at at' stack
     refine ⟨.callcode o.addr.toNat o.value.toNat o.gas.toNat (bytesAt (mem e.memory) o.src.toNat o.len.toNat),_,r,s',
       ?_,⟨h.base.running,w,⟨at_,o,g,rfl,rfl,rfl,rfl⟩,replied⟩,next,rest⟩
-    simp only [Tarn.Tx.step,fetch,decodeAt,pc,dec,at',Option.map_some,state]
-    simp only [Tarn.Tx.execute,view,stack,List.map_cons,ite_eq_right high]
+    rw [steps at']
+    simp only [EVM.execute,state,EVM.frame,view,stack,List.map_cons,ite_eq_right high]
+    rfl
   case delegatecall =>
     have at' := at_
     simp only [At,Operands.stack] at at' stack
     refine ⟨.delegate o.addr.toNat o.gas.toNat (bytesAt (mem e.memory) o.src.toNat o.len.toNat),_,r,s',
       ?_,⟨h.base.running,w,⟨at_,o,g,rfl,g.free rfl,rfl,rfl⟩,replied⟩,next,rest⟩
-    simp only [Tarn.Tx.step,fetch,decodeAt,pc,dec,at',Option.map_some,state]
-    simp only [Tarn.Tx.execute,view,stack,List.map_cons,ite_eq_right high]
+    rw [steps at']
+    simp only [EVM.execute,state,EVM.frame,view,stack,List.map_cons,ite_eq_right high]
+    rfl
 
 /-- A STATICCALL that is not closed. -/
 theorem Went.meets_static {o : Operands} {w : Option Frame} (h : Rel cd (state e s) e)
     (alive : Occupied e.message.currentTarget e.state) (at_ : AtCall e) (opened : ¬ Sealed e)
     (g : Went .staticcall e f o w) :
-    Tarn.Tx.step cd (bytes e.code) (state e s) = .stuck ∨
-      Meets cd s e f (Tarn.Tx.step cd (bytes e.code) (state e s)) := by
+    EVM.step cd (bytes e.code) (state e s) = .stuck ∨
+      Meets cd s e f (EVM.step cd (bytes e.code) (state e s)) := by
   obtain ⟨world,next,rest⟩ := g.told_static h alive
   have stack := g.stack
-  have pc : (view e).pc = e.pc := rfl
   have gas : ¬ o.gas.toNat = W - 1 := fun eq => opened ⟨at_,by rw [stack]; exact congrArg some eq⟩
   have dec := at_
   unfold AtCall at dec
@@ -390,13 +407,15 @@ theorem Went.meets_static {o : Operands} {w : Option Frame} (h : Rel cd (state e
   by_cases low : o.addr.toNat < 2^160
   case neg =>
     left
-    simp only [Tarn.Tx.step,fetch,decodeAt,dec,state,Tarn.Tx.execute,baseStep,view,stack,
-      List.map_cons,ite_eq_right gas,ite_eq_right low]
+    rw [steps (EVM.fetch_stock dec)]
+    simp only [EVM.execute,EVM.ofStock,state,EVM.frame,view,stack,List.map_cons,ite_eq_left (Nat.not_lt.mp low)]
   right
   refine ⟨.static o.addr.toNat o.gas.toNat (bytesAt (mem e.memory) o.src.toNat o.len.toNat),
-    fun a => resume (e.pc+1) (o.rest.map BitVec.toNat) (mem e.memory) o.dst.toNat o.cap.toNat s a.1 a.2,told w,s,
+    resume (e.pc+1) (o.rest.map BitVec.toNat) (mem e.memory) o.dst.toNat o.cap.toNat s,told w,s,
     ?_,⟨h.base.running,w,⟨at_,o,g,rfl,g.free rfl,rfl,rfl⟩,rfl,world⟩,next,rest⟩
-  simp only [Tarn.Tx.step,fetch,decodeAt,dec,state,Tarn.Tx.execute,baseStep,view,stack,
-    List.map_cons,ite_eq_right gas,ite_eq_left low]
+  rw [steps (EVM.fetch_stock dec)]
+  simp only [EVM.execute,EVM.ofStock,state,EVM.frame,view,stack,List.map_cons,ite_eq_right (Nat.not_le.mpr low),
+    ite_eq_left gas]
+  rfl
 
 end Osaka.Tx

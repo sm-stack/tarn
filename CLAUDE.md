@@ -218,7 +218,8 @@ and `tarn audit [runtime]`. The default runtime is `out/Witness.hex`.
 
 1. **Statement definitions.** Read the entry and its dependencies, the
    shared definitions in `Lang.lean`, `Plain.lean`, `Core.lean`,
-   `Machine.lean` (the EVM, with `Runs`; not `Evm.lean`), `Surface/Types.lean`, `Surface/Checked.lean`, `Surface/PreludeSpec.lean`
+   `Machine.lean` (the EVM, with `Runs`; of `Evm.lean` only the byte helpers
+   `bytesRev`, `bytesOf` and `wordsBytes`), `Surface/Types.lean`, `Surface/Checked.lean`, `Surface/PreludeSpec.lean`
    (`errorPayload`, `argWord` and selectors), the ABI definitions
    (`Surface/Dispatch.lean`, `SolidityABI.lean`) and `Tarn.Tx` modules
    `Tree`, `Run`, `Actions` (including `boolWord`, and
@@ -264,7 +265,7 @@ and `tarn audit [runtime]`. The default runtime is `out/Witness.hex`.
    execution result. `Bridge.Vault` also has `Outer` and `Faithful`,
    and `Bridge.Deploy` has `Builds` for the frame of the child's constructor.
 
-Tx audit checks **78 pins** (27 stateless plus 51 additional). The
+Tx audit checks **77 pins** (27 stateless plus 50 additional). The
 additional pins include shared proof modules that introduce syntax or
 instances. The transitive `Tarn.Tx.Dispatch` guard has no proof-directory
 exception. Audit scans all project Lean sources under `formal/` outside

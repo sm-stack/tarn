@@ -54,6 +54,8 @@ structure Launch (kind : CallKind) (e c : Frame) (msg : Msg) (resume : Resume) (
   loads : Loads c.state (toAddressMasked o.addr) msg
   back : ∃ fee, resume = resumeCall .fusaka c fee o.dst o.cap
   valued : kind.sendsValue = false → o.value = 0
+  /-- The callee sees the block and the transaction of its caller. -/
+  around : msg.blockEnv = e.message.blockEnv ∧ msg.txEnv = e.message.txEnv
 
 /-- A call that starts no callee: the caller is too deep, or lacks the
     value. It pushes zero and empties the return buffer. -/
@@ -213,7 +215,7 @@ theorem call_cases {kind : CallKind} {e : Frame} {r : Result} (h : callStep kind
     refine .inr (.inl ⟨f,o,rfl,stay hf (.inl ?_),dynamic⟩)
     rwa [hmsg] at deep
   cases h
-  refine .inr (.inr ⟨_,_,_,o,rfl,stack,?_,held,rfl,?_,rfl,?_,?_,rfl,?_,dynamic,?_,⟨_,rfl⟩,valued⟩)
+  refine .inr (.inr ⟨_,_,_,o,rfl,stack,?_,held,rfl,?_,rfl,?_,?_,rfl,?_,dynamic,?_,⟨_,rfl⟩,valued,?_⟩)
   · simp only [core,hp,hs,hm,hr,hz,hj,hk,hmsg]
   · cases kind <;> simp only [callMessage,hmsg] <;> first | rfl | exact valued rfl
   · cases kind <;> simp only [callMessage,hmsg] <;> rfl
@@ -224,6 +226,7 @@ theorem call_cases {kind : CallKind} {e : Frame} {r : Result} (h : callStep kind
     rcases rest with ⟨ha,hcode,del⟩ | ⟨d,hd,rfl,hdc,del⟩
     · exact .inl ⟨congrArg some ha,hcode,del⟩
     · exact .inr ⟨_,hd,rfl,hdc,del⟩
+  · simp only [callMessage,hmsg,and_self]
 
 /-- What the caller learns: the status and the return buffer. -/
 def told : Option Frame → Bool × List Nat

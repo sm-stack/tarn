@@ -32,7 +32,7 @@ and proves its empty return decodes correctly. This standalone package needs nei
 optimizer, generates the witnesses of `tests/erc20`, `tests/router` and
 `tests/factory` where they are, since none is checked in, and runs
 `lake build` in `bridges/ethlib/`, including [regression tests](Bridge/Examples.lean)
-and [239 axiom checks](AxiomsCheck.lean) using `#guard_msgs`. It then runs
+and [243 axiom checks](AxiomsCheck.lean) using `#guard_msgs`. It then runs
 `lake env leanchecker --fresh --verbose AxiomsCheck` over the entire
 stateless and stateful import closure. The offline
 `make check` target runs separately. To repeat just the axiom checks after
@@ -86,7 +86,7 @@ All statements below take the actual initial frame gas `g : Nat`. See
   No lower bound on gas and no success assumption on subcalls is needed.
 - [Covered](Bridge/Reverse.lean) requires decoding only on successful paths,
   all-ones STATICCALL gas operands, 160-bit addresses and nonempty ordinary targets. It assumes
-  no Tarn run. Tarn omits STOP, fall-through, SIGNEXTEND, EXTCODEHASH and
+  no Tarn run. The stock machine omits STOP, fall-through, SIGNEXTEND, EXTCODEHASH and
   INVALID, and rejects short PUSH data and non-byte immediates. Osaka zero-pads
   short PUSH data. Its code already consists of bytes. For a
   non-word-sized RETURN Tarn uses `.raw`.
@@ -164,12 +164,13 @@ child and continuation fuel witnesses.
 
 ## Phase C stateful frames
 
-Import [Bridge.StateRun](Bridge/StateRun.lean) for the frozen v2 Tx model
+Import [Bridge.StateRun](Bridge/StateRun.lean) for the machine of Tx, [Machine](../../formal/Tarn/Machine.lean),
 and [Bridge.Token](Bridge/Token.lean) for the ERC-20 application. Names in
 this section are relative to `Osaka.Tx` unless qualified. The stateless API in
 `Bridge` still uses `Osaka`.
 
-`Rel cd m e` adds three pieces to `Osaka.StateRel m.toMachine e`.
+`Rel cd m e` adds three pieces to `Osaka.StateRel`, taken of the PC, stack and
+memory of `m : Tarn.EVM.State`.
 
 * `Env` extends `Inputs` with the low 160 bits of caller and self, the static
   flag and all fields of `context e.message`. The last one, `slotnum`, is
@@ -193,8 +194,11 @@ own instructions, except that an EXTCODECOPY of an account without code in
 `codeAt` asks nothing of the chain function: it is a question. A chain function
 without any code leaves only closed STATICCALLs to match. `Occupied` means that
 the account has a nonce or code, so no CREATE of a callee can take its address.
-Every opcode with a rule in Tx has one here, so no scan of the bytecode is
-needed. RETURNDATASIZE pushes the length modulo 2^256 on both sides, so it needs
+Every instruction with a rule in the machine has a step proved here, so no scan
+of the bytecode is needed. `op_cases` in [StateDispatch](Bridge/StateDispatch.lean)
+holds that: it checks over all 256 bytes that what the stock decoder does not
+have is in `localOp` or in `far`, and a rule in neither fails the build.
+SIGNEXTEND is `signextend_step` in [StateStep](Bridge/StateStep.lean). RETURNDATASIZE pushes the length modulo 2^256 on both sides, so it needs
 no bound on the buffer. [StoreExample.funded_store](Bridge/StoreExample.lean)
 exhibits a concrete frame satisfying both `Execution` and `Funded` with
 30,000 gas and a successful write of 1 to slot 0.
@@ -216,6 +220,7 @@ not identify error codes for every exceptional halt.
 | `no_oog_forgery_under_arbitrary_gas` | Any successful execution under `Discipline` agrees with the supplied run, including its storage, transient storage and logs |
 | `halt_rejected` | A modeled halt cannot succeed under the same discipline |
 | `static_halt`, `static_no_commit` | With valid operands Tx halts on a protected static operation. EthLib exceptionally halts at a static SSTORE, TSTORE or LOG0–4 even without a gas bound |
+| `closed_agrees` | What the model computes for the callee of a closed STATICCALL is what EthLib's callee returns, with the world unchanged |
 | `rollback`, `zero_status_no_commit`, `child_oog_no_commit` | After failure, EthLib's `rollbackOnError` followed by `incorporateChild` restores the snapshot's persistent writes, clears, account writes and transient map and retains the parent's logs |
 
 `Funded` includes `Osaka.Paid`. Additionally it rules out an error-bearing
@@ -228,13 +233,15 @@ excludes step errors. A failed raw frame can still contain tentative changes.
 frame with the supplied pre-message snapshot and parent. It makes no claim
 about refunds, access accounting, simulation logs or final transaction receipts.
 
-`Osaka.simulate_effects` strengthens the stock simulation to preserve the
-world fields and logs of a stateless run. `closed_child` uses this result for
-ordinary satellites and the actual EthLib precompile runner for precompiles.
-`Osaka.resume_effects` handles success and rollback. This proof uses
-`Osaka.single_step`, `Tx.liftStep` and the recursive stock `Tarn.exec`
-inside `segment`. `Tx.lift_exec` alone covers only a wholly stateless
-run that copies no code from an empty account. The arbitrary-gas result assumes a Tarn run. It does not construct a
+The callee of a closed STATICCALL runs by every rule of the machine, those the
+stock machine lacks included. `closed_agrees` in
+[Satellite](Bridge/Satellite.lean) proves that an answer the model computes for
+it is EthLib's status and output, and that the callee leaves the world fields
+and logs as they were. The model gives none where the callee asks, reads its own
+account, writes or halts. `closed_child` goes on from there in the caller, and
+takes precompiles from the actual EthLib runner. `Osaka.resume_effects` handles
+success and rollback. The stock instructions come through `EVM.base_step` and
+`Osaka.single_step`. The arbitrary-gas result assumes a Tarn run. It does not construct a
 reverse run from arbitrary Osaka bytecode. Discipline is still a caller
 obligation.
 
@@ -244,7 +251,7 @@ obligation.
 GASPRICE, BLOCKHASH, COINBASE, TIMESTAMP, NUMBER, PREVRANDAO, GASLIMIT,
 CHAINID, SELFBALANCE, BASEFEE and BLOBBASEFEE. Given related frames and
 one of these bytes at the PC, a successful EthLib step produces a related
-successor under `Tx.step`. The proof covers arbitrary instruction
+successor under the machine's `step`. The proof covers arbitrary instruction
 suffixes. The same `extension_next` lemma feeds `segment_agrees`.
 
 [World](Bridge/World.lean) uses EthLib's `blockHash` for the 256 ancestors,

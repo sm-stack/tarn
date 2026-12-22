@@ -139,15 +139,11 @@ pub const TX: &[(&str, &str)] = &[
     ),
     (
         "Machine",
-        "b9856d55a4a015dd8c5a4a79b87e10db6c5c6d6c5912d31bac29656169b5eb6d",
-    ),
-    (
-        "Tx/Machine",
-        "ec76869ad6f6a2e6834ca88e7849ff57ea71caa408ac867d0738a1af66a8388b",
+        "a15aed52f1dc9263890a45bb05fafaa71eaa01567b346dc39cea7e2e4337b800",
     ),
     (
         "Tx/Lift",
-        "7f27ca3e8652614ed69fb31352e599420ba37e04e445d6ae5598d28a4b0d1c2a",
+        "14151d8dfb454e1800f715da12f62bf91efccdcbad795461b2d2aee057e6702b",
     ),
     (
         "Tx/Schema",

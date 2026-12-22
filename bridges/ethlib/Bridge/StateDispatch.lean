@@ -1,13 +1,13 @@
-/- Relate the pinned extension decoder to Fusaka dispatch, including
-   return-buffer operations. What Tx asks its environment is matched with
-   the EthLib step here, and answered in Answer.lean. -/
+/- The instructions that the machine has and the stock decoder has not, each
+   matched with Fusaka dispatch. What a frame asks its environment is
+   matched with the EthLib step here, and answered in Answer.lean. -/
 import Bridge.StateStep
 
 namespace Osaka.Tx
 open EthLib.Base EthLib.Execution.Evm Tarn.Tx GasCosts
 open Tarn hiding Address U256 Bytes32
 
-theorem retCopy_step : Local .retCopy returndatacopyStep := by
+theorem retCopy_step : Local .retcopy returndatacopyStep := by
   intro cd e f s h hr _
   rcases e with ⟨p, ⟨_|⟨x,_|⟨y,_|⟨w,st⟩⟩⟩, hs⟩,m,k,j,g,r,msg,o,t,a,u,z⟩
   · cases hr
@@ -23,16 +23,14 @@ theorem retCopy_step : Local .retCopy returndatacopyStep := by
     (slice (show Fits t y.toNat w.toNat from .inr bound))
   refine ⟨s, ?_, ⟨⟨rfl,h.base.running,h.base.clean,sz.symm ▸ hg.1,h.base.flags⟩,
     h.env.move rfl,h.world,rfl⟩,rfl,rfl⟩
-  simp only [state,view,Tarn.Tx.execute,List.map_cons,length_bytes,bound,ite_true,advance,
+  simp only [state,EVM.frame,view,EVM.execute,List.map_cons,length_bytes,bound,ite_true,advance,
     asGrow,wr,mem_grow]
-  unfold copyBytes
-  rw [List.length_drop,length_bytes,Nat.min_eq_left (by omega)]
+  unfold EVM.write EVM.bytesFrom
   congr 3
   funext i
-  simp only [mem,List.getD_eq_getElem?_getD,List.getElem?_drop]
   split <;> first | rfl | exact mem_mod _ _
 
-theorem retSize_step : Local .retSize
+theorem retSize_step : Local .retsize
     (readFrame OPCODE_RETURNDATASIZE fun e => BitVec.ofNat 256 e.returnData.size) := by
   intro cd e f s h hr _
   rcases e with ⟨p, ⟨st, hs⟩,m,k,j,g,r,msg,o,t,a,u,z⟩
@@ -42,7 +40,7 @@ theorem retSize_step : Local .retSize
   all_goals cases hr
   refine ⟨s, ?_, ⟨⟨rfl,h.base.running,h.base.clean,h.base.aligned,h.base.flags⟩,
     h.env.move rfl,h.world,rfl⟩,rfl,rfl⟩
-  simp only [state,view,Tarn.Tx.execute,advance,List.map_cons,length_bytes,BitVec.toNat_ofNat]
+  simp only [state,EVM.frame,view,EVM.execute,advance,List.map_cons,length_bytes,BitVec.toNat_ofNat]
   rfl
 
 -- EthLib's readNumber rejects overflows. A successful read pushes the
@@ -61,7 +59,7 @@ local macro "prove_context_read" : tactic => `(tactic| (
     cases hr
     refine ⟨s,?_,⟨⟨rfl,h.base.running,h.base.clean,h.base.aligned,h.base.flags⟩,
       h.env.move rfl,h.world,rfl⟩,rfl,rfl⟩
-    simp only [Tarn.Tx.execute,ctx,context,state,view,advance,List.map_cons,
+    simp only [EVM.execute,ctx,context,state,EVM.frame,view,advance,List.map_cons,
       BitVec.toNat_ofNat,word_mod]
     all_goals rfl))
 
@@ -118,7 +116,7 @@ theorem blockhash_step : Local .blockhash blockhashStep := by
     cases hr
     refine ⟨s,?_,⟨⟨rfl,h.base.running,h.base.clean,h.base.aligned,h.base.flags⟩,
       h.env.move rfl,h.world,rfl⟩,rfl,rfl⟩
-    simp only [Tarn.Tx.execute,ctx,context,state,view,advance,List.map_cons,word_mod]
+    simp only [EVM.execute,ctx,context,state,EVM.frame,view,advance,List.map_cons,word_mod]
 
 theorem blobhash_step : Local .blobhash (blobhashStep (by decide)) := by
   intro cd e f s h hr _
@@ -133,7 +131,7 @@ theorem blobhash_step : Local .blobhash (blobhashStep (by decide)) := by
     cases hr
     refine ⟨s,?_,⟨⟨rfl,h.base.running,h.base.clean,h.base.aligned,h.base.flags⟩,
       h.env.move rfl,h.world,rfl⟩,rfl,rfl⟩
-    simp only [Tarn.Tx.execute,ctx,context,state,view,advance,List.map_cons,word_mod,
+    simp only [EVM.execute,ctx,context,state,EVM.frame,view,advance,List.map_cons,word_mod,
       BitVec.ofNat_toNat,BitVec.setWidth_eq]
 
 theorem selfbalance_step : Local .selfbalance (fun e => readFrame OPCODE_SELFBALANCE
@@ -142,7 +140,7 @@ theorem selfbalance_step : Local .selfbalance (fun e => readFrame OPCODE_SELFBAL
   intro cd e f s h hr _
   have bal := h.world.balance
   rcases e with ⟨p,⟨st,hs⟩,m,k,j,g,live,msg,o,t,a,u,z⟩
-  dsimp only [state] at bal
+  dsimp only [state,EVM.frame] at bal
   dsimp only [recordAccountRead] at hr
   simp only [readFrame,chargeGas,GasMeter.charge,bindIf,bindOk,bindErr,
     Pure.pure,Except.pure,pushWord,Stack.push,bindDif] at hr
@@ -151,10 +149,11 @@ theorem selfbalance_step : Local .selfbalance (fun e => readFrame OPCODE_SELFBAL
     cases hr
     refine ⟨s,?_,⟨⟨rfl,h.base.running,h.base.clean,h.base.aligned,h.base.flags⟩,
       h.env.move rfl,⟨h.world.slot,h.world.temp,h.world.balance,h.world.logs⟩,rfl⟩,rfl,rfl⟩
-    simp only [Tarn.Tx.execute,state,view,advance,List.map_cons,bal,word_mod]
+    simp only [EVM.execute,state,EVM.frame,view,advance,List.map_cons,bal,word_mod]
     <;> rfl
 
-def localOp : Tarn.Tx.Op → Option Opcode
+def localOp : EVM.Instr → Option Opcode
+  | .signextend => some .signextend
   | .origin => some .origin
   | .gasprice => some .gasprice
   | .blockhash => some .blockhash
@@ -175,19 +174,19 @@ def localOp : Tarn.Tx.Op → Option Opcode
   | .tload => some .tload
   | .tstore => some .tstore
   | .log n => if h : n < 5 then some (.log ⟨n,h⟩) else none
-  | .retSize => some .returndatasize
-  | .retCopy => some .returndatacopy
+  | .retsize => some .returndatasize
+  | .retcopy => some .returndatacopy
   | _ => none
 
 -- Not local: Tx asks for the answer, or the frame ends.
-private def tagOf : Tarn.Tx.Op → Option Opcode
+private def tagOf : EVM.Instr → Option Opcode
   | .gas => some .gas
   | .call => some .call
   | .callcode => some .callcode
-  | .delegate => some .delegatecall
+  | .delegatecall => some .delegatecall
   | .balance => some .balance
-  | .codeSize => some .extcodesize
-  | .codeHash => some .extcodehash
+  | .extcodesize => some .extcodesize
+  | .extcodehash => some .extcodehash
   | .selfdestruct => some .selfdestruct
   | .create => some .create
   | .create2 => some .create2
@@ -196,28 +195,40 @@ private def tagOf : Tarn.Tx.Op → Option Opcode
 
 set_option maxHeartbeats 5000000 in
 private theorem ext_table : ∀ i : Fin 256,
-    let tag := (extension [i.val]).bind tagOf
+    let tag := (EVM.opcode i.val).bind tagOf
     tag = none ∨ EthLib.Execution.Evm.Op.ofByte .fusaka (UInt8.ofNat i.val) = tag := by
   decide +kernel
 
-private theorem fetched {e : Frame} {op : Tarn.Tx.Op} {tag : Opcode}
-    (dec : extension (Tarn.drop e.pc (bytes e.code)) = some op) (supported : tagOf op = some tag) :
-    ∃ hp : e.pc < e.code.size, EthLib.Execution.Evm.Op.ofByte .fusaka e.code[e.pc] = some tag := by
-  rw [drop_eq] at dec
+/-- The byte at the counter, and what the machine reads there. -/
+private theorem front_op {e : Frame} {op : EVM.Instr} {n : Nat}
+    (dec : EVM.fetch (bytes e.code) e.pc = some (op,n)) :
+    ∃ hp : e.pc < e.code.size, ∃ rest, Tarn.drop e.pc (bytes e.code) = e.code[e.pc].toNat :: rest ∧
+      ∃ len, EVM.decode (e.code[e.pc].toNat :: rest) = some (op,len) ∧ n = e.pc+len := by
+  obtain ⟨⟨op',len⟩,read,eq⟩ := Option.map_eq_some_iff.mp dec
+  obtain ⟨rfl,rfl⟩ := Prod.mk.inj eq
   by_cases hp : e.pc < e.code.size
-  · rw [front _ hp] at dec
-    have one (x : Nat) (l : List Nat) : extension (x::l) = extension [x] := by
-      unfold extension; split <;> rename_i he <;> cases he <;> try rfl
-      symm; split <;> rename_i he <;> cases he <;> first | rfl | contradiction
-    rw [one] at dec
-    have ht := ext_table ⟨_,e.code[e.pc].toNat_lt⟩
-    simp only [UInt8.ofNat_toNat, dec, Option.bind_some, supported, reduceCtorEq, false_or] at ht
-    exact ⟨hp,ht⟩
-  · rw [List.drop_eq_nil_of_le (by rw [length_bytes]; omega)] at dec
-    cases dec
+  · rw [front _ hp] at read
+    exact ⟨hp,_,by rw [drop_eq,front _ hp],len,read,rfl⟩
+  · rw [List.drop_eq_nil_of_le (by rw [length_bytes]; omega)] at read
+    cases read
 
-theorem extension_step {e : Frame} {op : Tarn.Tx.Op} {tag : Opcode}
-    (dec : extension (Tarn.drop e.pc (bytes e.code)) = some op) (supported : localOp op = some tag) :
+private theorem fetched {e : Frame} {op : EVM.Instr} {tag : Opcode}
+    (dec : Fetches e op) (supported : tagOf op = some tag) :
+    ∃ hp : e.pc < e.code.size, EthLib.Execution.Evm.Op.ofByte .fusaka e.code[e.pc] = some tag := by
+  obtain ⟨hp,rest,_,len,dec,_⟩ := front_op dec
+  refine ⟨hp,?_⟩
+  rw [EVM.decode] at dec
+  split at dec
+  · dsimp only at dec
+    split at dec <;> cases dec
+    cases supported
+  obtain ⟨op',byte,eq⟩ := Option.map_eq_some_iff.mp dec
+  obtain ⟨rfl,-⟩ := Prod.mk.inj eq
+  have ht := ext_table ⟨_,e.code[e.pc].toNat_lt⟩
+  simpa only [UInt8.ofNat_toNat, byte, Option.bind_some, supported, reduceCtorEq, false_or] using ht
+
+theorem extension_step {e : Frame} {op : EVM.Instr} {tag : Opcode}
+    (dec : Fetches e op) (supported : localOp op = some tag) :
     ∃ run, Local op run ∧ EthLib.Execution.Evm.step .fusaka e = (.next <$> run e) := by
   obtain ⟨hp,ht⟩ := fetched dec (tag := tag) (by cases op <;> first | exact supported | cases supported)
   · simp only [EthLib.Execution.Evm.step,stepWith,dite_eq_left hp,ht,id]
@@ -225,6 +236,7 @@ theorem extension_step {e : Frame} {op : Tarn.Tx.Op} {tag : Opcode}
     all_goals try split at supported
     all_goals cases supported
     all_goals first
+      | exact ⟨_,signextend_step,rfl⟩
       | exact ⟨_,origin_step,rfl⟩
       | exact ⟨_,gasprice_step,rfl⟩
       | exact ⟨_,blockhash_step,rfl⟩
@@ -249,88 +261,106 @@ theorem extension_step {e : Frame} {op : Tarn.Tx.Op} {tag : Opcode}
       | exact ⟨_,log_step _,rfl⟩
 
 /-- The opcodes that are not a step of the account alone. -/
-def far : List Tarn.Tx.Op :=
-  [.gas,.call,.callcode,.delegate,.balance,.codeSize,.codeHash,.selfdestruct,.create,.create2,.stop]
+def far : List EVM.Instr :=
+  [.gas,.call,.callcode,.delegatecall,.balance,.extcodesize,.extcodehash,.selfdestruct,.create,.create2,.stop]
 
-theorem op_cases (op : Tarn.Tx.Op) (ext : ∃ l, extension l = some op) :
-    op ∈ far ∨ ∃ tag, localOp op = some tag := by
-  have low (b : Nat) (h : 0xa0 ≤ b ∧ b ≤ 0xa4) : ∃ tag, localOp (.log (b - 0xa0)) = some tag := by
-    have lt : b - 0xa0 < 5 := by omega
-    simp [localOp,lt]
-  obtain ⟨l,ext⟩ := ext
-  unfold extension at ext
-  split at ext
-  all_goals try (cases ext <;> first
-    | exact .inr ⟨_,rfl⟩
-    | (left; simp only [far,List.mem_cons,reduceCtorEq,true_or,or_true]; done))
-  split at ext <;> cases ext
-  rename_i h
-  exact .inr (low _ h)
+set_option maxHeartbeats 5000000 in
+private theorem beyond : ∀ i : Fin 256, EVM.isPush i.val = false → opInstr i.val = none →
+    (EVM.opcode i.val).all (fun op => far.contains op || (localOp op).isSome) = true := by
+  decide +kernel
+
+/-- Where the stock decoder has nothing, the instruction is one of these. -/
+theorem op_cases {e : Frame} {op : EVM.Instr} {n : Nat} (dec : decode (Tarn.drop e.pc (bytes e.code)) = none)
+    (ext : EVM.fetch (bytes e.code) e.pc = some (op,n)) :
+    Fetches e op ∧ (op ∈ far ∨ ∃ tag, localOp op = some tag) := by
+  obtain ⟨hp,rest,at_,len,read,rfl⟩ := front_op ext
+  rw [at_] at dec
+  cases push : EVM.isPush e.code[e.pc].toNat with
+  | true =>
+    rw [EVM.push_bytes _ _ push,read] at dec
+    rw [EVM.decode,ite_eq_left push] at read
+    dsimp only at read
+    split at read <;> cases read
+    cases dec
+  | false =>
+    have none_ : opInstr e.code[e.pc].toNat = none := by
+      have p := of_decide_eq_false push
+      rw [decode,ite_eq_right p] at dec
+      cases h : opInstr e.code[e.pc].toNat with
+      | none => rfl
+      | some => rw [h] at dec; cases dec
+    rw [EVM.decode,ite_eq_right (by rw [push]; decide)] at read
+    obtain ⟨op',byte,eq⟩ := Option.map_eq_some_iff.mp read
+    obtain ⟨rfl,rfl⟩ := Prod.mk.inj eq
+    have all := beyond ⟨_,e.code[e.pc].toNat_lt⟩ push none_
+    rw [show EVM.opcode _ = _ from byte,Option.all_some,Bool.or_eq_true,List.contains_iff_mem,
+      Option.isSome_iff_exists] at all
+    exact ⟨ext,all⟩
 
 abbrev readGas := readFrame (fork := .fusaka) (Meter := Nat) OPCODE_GAS
   fun e => BitVec.ofNat 256 (GasMeter.gasLeft e.gas)
 
-theorem gas_dispatch {e : Frame} (dec : extension (Tarn.drop e.pc (bytes e.code)) = some .gas) :
+theorem gas_dispatch {e : Frame} (dec : Fetches e .gas) :
     EthLib.Execution.Evm.step .fusaka e = (.next <$> readGas e) := by
   obtain ⟨hp,ht⟩ := fetched dec rfl
   simp only [EthLib.Execution.Evm.step,stepWith,dite_eq_left hp,ht,id]
   rfl
 
-theorem call_dispatch {e : Frame} (dec : extension (Tarn.drop e.pc (bytes e.code)) = some .call) :
+theorem call_dispatch {e : Frame} (dec : Fetches e .call) :
     EthLib.Execution.Evm.step .fusaka e = callStep .call e := by
   obtain ⟨hp,ht⟩ := fetched dec rfl
   simp only [EthLib.Execution.Evm.step,stepWith,dite_eq_left hp,ht,id]
   rfl
 
-theorem callcode_dispatch {e : Frame} (dec : extension (Tarn.drop e.pc (bytes e.code)) = some .callcode) :
+theorem callcode_dispatch {e : Frame} (dec : Fetches e .callcode) :
     EthLib.Execution.Evm.step .fusaka e = callStep .callcode e := by
   obtain ⟨hp,ht⟩ := fetched dec rfl
   simp only [EthLib.Execution.Evm.step,stepWith,dite_eq_left hp,ht,id]
   rfl
 
-theorem delegate_dispatch {e : Frame} (dec : extension (Tarn.drop e.pc (bytes e.code)) = some .delegate) :
+theorem delegate_dispatch {e : Frame} (dec : Fetches e .delegatecall) :
     EthLib.Execution.Evm.step .fusaka e = callStep .delegatecall e := by
   obtain ⟨hp,ht⟩ := fetched dec rfl
   simp only [EthLib.Execution.Evm.step,stepWith,dite_eq_left hp,ht,id]
   rfl
 
-theorem create_dispatch {e : Frame} (dec : extension (Tarn.drop e.pc (bytes e.code)) = some .create) :
+theorem create_dispatch {e : Frame} (dec : Fetches e .create) :
     EthLib.Execution.Evm.step .fusaka e = createStep false e := by
   obtain ⟨hp,ht⟩ := fetched dec rfl
   simp only [EthLib.Execution.Evm.step,stepWith,dite_eq_left hp,ht,id]
   rfl
 
-theorem create2_dispatch {e : Frame} (dec : extension (Tarn.drop e.pc (bytes e.code)) = some .create2) :
+theorem create2_dispatch {e : Frame} (dec : Fetches e .create2) :
     EthLib.Execution.Evm.step .fusaka e = createStep true e := by
   obtain ⟨hp,ht⟩ := fetched dec rfl
   simp only [EthLib.Execution.Evm.step,stepWith,dite_eq_left hp,ht,id]
   rfl
 
-theorem size_dispatch {e : Frame} (dec : extension (Tarn.drop e.pc (bytes e.code)) = some .codeSize) :
+theorem size_dispatch {e : Frame} (dec : Fetches e .extcodesize) :
     EthLib.Execution.Evm.step .fusaka e = (.next <$> extcodesizeStep e) := by
   obtain ⟨hp,ht⟩ := fetched dec rfl
   simp only [EthLib.Execution.Evm.step,stepWith,dite_eq_left hp,ht,id]
   rfl
 
-theorem balance_dispatch {e : Frame} (dec : extension (Tarn.drop e.pc (bytes e.code)) = some .balance) :
+theorem balance_dispatch {e : Frame} (dec : Fetches e .balance) :
     EthLib.Execution.Evm.step .fusaka e = (.next <$> balanceStep e) := by
   obtain ⟨hp,ht⟩ := fetched dec rfl
   simp only [EthLib.Execution.Evm.step,stepWith,dite_eq_left hp,ht,id]
   rfl
 
-theorem hash_dispatch {e : Frame} (dec : extension (Tarn.drop e.pc (bytes e.code)) = some .codeHash) :
+theorem hash_dispatch {e : Frame} (dec : Fetches e .extcodehash) :
     EthLib.Execution.Evm.step .fusaka e = (.next <$> extcodehashStep e) := by
   obtain ⟨hp,ht⟩ := fetched dec rfl
   simp only [EthLib.Execution.Evm.step,stepWith,dite_eq_left hp,ht,id]
   rfl
 
-theorem destroy_dispatch {e : Frame} (dec : extension (Tarn.drop e.pc (bytes e.code)) = some .selfdestruct) :
+theorem destroy_dispatch {e : Frame} (dec : Fetches e .selfdestruct) :
     EthLib.Execution.Evm.step .fusaka e = (.next <$> selfdestructStep .fusaka e) := by
   obtain ⟨hp,ht⟩ := fetched dec rfl
   simp only [EthLib.Execution.Evm.step,stepWith,dite_eq_left hp,ht,id]
   rfl
 
-theorem stop_dispatch {e : Frame} (dec : extension (Tarn.drop e.pc (bytes e.code)) = some .stop) :
+theorem stop_dispatch {e : Frame} (dec : Fetches e .stop) :
     EthLib.Execution.Evm.step .fusaka e = (.next <$> stopStep e) := by
   obtain ⟨hp,ht⟩ := fetched dec rfl
   simp only [EthLib.Execution.Evm.step,stepWith,dite_eq_left hp,ht,id]
@@ -338,17 +368,16 @@ theorem stop_dispatch {e : Frame} (dec : extension (Tarn.drop e.pc (bytes e.code
 
 /-- STOP ends the frame with no output and keeps the account as it is. -/
 theorem stop_ends {cd : TxCall} {s : Own} {e f : Frame} (h : Rel cd (state e s) e) (fresh : e.output = .empty)
-    (dec : decode (Tarn.drop e.pc (bytes e.code)) = none)
-    (ext : extension (Tarn.drop e.pc (bytes e.code)) = some .stop)
+    (ext : Fetches e .stop)
     (hs : EthLib.Execution.Evm.step .fusaka e = .ok (.next f)) :
-    Tarn.Tx.step cd (bytes e.code) (state e s) = .exit (.done (.pure [] s)) ∧
+    EVM.step cd (bytes e.code) (state e s) = .exit (.done (.pure [] s)) ∧
       SameOutcome (.returns []) f ∧ World e.message.currentTarget s f.state f.substate ∧
       f.message = e.message := by
   rw [stop_dispatch ext] at hs
   cases hs
   refine ⟨?_,⟨rfl,h.base.clean,?_,fun _ _ => ?_⟩,h.world,rfl⟩
   · have pc : (view e).pc = e.pc := rfl
-    simp only [Tarn.Tx.step,fetch,decodeAt,pc,dec,ext,Option.map_some,state,Tarn.Tx.execute]
+    rw [steps ext]; rfl
   · show bytes e.output = _
     rw [fresh]; rfl
   · show _ = Outcome.returns (words e.output)
@@ -357,7 +386,7 @@ theorem stop_ends {cd : TxCall} {s : Own} {e f : Frame} (h : Rel cd (state e s) 
 /-- The answer to GAS is the gas left after its own charge. -/
 theorem gas_step {cd : TxCall} {s : Own} {e f : Frame} (h : Rel cd (state e s) e)
     (hr : readGas e = .ok f) :
-    ∃ k, Tarn.Tx.execute cd (bytes e.code) (state e s) (e.pc+1) .gas = .exit (.ask .gas s k) ∧
+    ∃ k, EVM.execute cd (bytes e.code) (state e s) (e.pc+1) .gas = .exit (.ask .gas s k) ∧
       k f.gas = state f s ∧ Rel cd (state f s) f ∧ f.code = e.code ∧ f.message = e.message := by
   rcases e with ⟨p,⟨st,hs⟩,m,k,j,g,r,msg,o,t,a,u,z⟩
   simp only [readGas,readFrame,chargeGas,GasMeter.charge,bindIf,bindOk,bindErr,
@@ -366,15 +395,14 @@ theorem gas_step {cd : TxCall} {s : Own} {e f : Frame} (h : Rel cd (state e s) e
   all_goals cases hr
   refine ⟨_,rfl,?_,⟨⟨rfl,h.base.running,h.base.clean,h.base.aligned,h.base.flags⟩,
     h.env.move rfl,h.world,rfl⟩,rfl,rfl⟩
-  simp only [state,view,advance,List.map_cons,BitVec.toNat_ofNat,GasMeter.gasLeft]
+  simp only [state,EVM.frame,view,advance,List.map_cons,BitVec.toNat_ofNat,GasMeter.gasLeft]
   rfl
 
 theorem gas_next {cd : TxCall} {s : Own} {e : Frame} {res : Result} (h : Rel cd (state e s) e)
-    (dec : decode (Tarn.drop e.pc (bytes e.code)) = none)
-    (ext : extension (Tarn.drop e.pc (bytes e.code)) = some .gas)
+    (ext : Fetches e .gas)
     (hr : EthLib.Execution.Evm.step .fusaka e = .ok res) :
     ∃ f k, res = .next f ∧
-      Tarn.Tx.step cd (bytes e.code) (state e s) = .exit (.ask .gas s k) ∧
+      EVM.step cd (bytes e.code) (state e s) = .exit (.ask .gas s k) ∧
       k f.gas = state f s ∧ Rel cd (state f s) f ∧ f.code = e.code ∧ f.message = e.message := by
   rw [gas_dispatch ext] at hr
   cases he : readGas e with
@@ -383,18 +411,16 @@ theorem gas_next {cd : TxCall} {s : Own} {e : Frame} {res : Result} (h : Rel cd 
     rw [he] at hr; cases hr
     obtain ⟨k,ask,rest⟩ := gas_step h he
     refine ⟨f,k,rfl,?_,rest⟩
-    have pc : (view e).pc = e.pc := rfl
-    simp only [Tarn.Tx.step,fetch,decodeAt,pc,dec,ext,Option.map_some]
+    rw [steps ext]
     exact ask
 
 theorem extension_next {cd : TxCall} {s : Own} {e : Frame} {res : Result}
-    {op : Tarn.Tx.Op} {tag : Opcode} (h : Rel cd (state e s) e)
-    (dec : decode (Tarn.drop e.pc (bytes e.code)) = none)
-    (ext : extension (Tarn.drop e.pc (bytes e.code)) = some op)
+    {op : EVM.Instr} {tag : Opcode} (h : Rel cd (state e s) e)
+    (ext : Fetches e op)
     (supported : localOp op = some tag)
     (clean : op = .sstore → ∀ f, res = .next f → ¬ Exceptional f)
     (hr : EthLib.Execution.Evm.step .fusaka e = .ok res) :
-    ∃ f, res = .next f ∧ Advances cd e f (Tarn.Tx.step cd (bytes e.code) (state e s)) := by
+    ∃ f, res = .next f ∧ Advances cd e f (EVM.step cd (bytes e.code) (state e s)) := by
   obtain ⟨run,sim,eq⟩ := extension_step ext supported
   rw [eq] at hr
   cases he : run e with
@@ -402,22 +428,20 @@ theorem extension_next {cd : TxCall} {s : Own} {e : Frame} {res : Result}
   | ok f =>
     rw [he] at hr; cases hr
     refine ⟨f,rfl,?_⟩
-    have pc : (view e).pc = e.pc := rfl
-    simp only [Tarn.Tx.step,fetch,decodeAt,pc,dec,ext,Option.map_some]
+    rw [steps ext]
     exact sim h he (fun hs => clean hs f rfl)
 
--- No extra path assumptions for these thirteen bytes. This also checks
--- that stock decoding cannot shadow any of them, for any suffix.
+-- No extra path assumptions for these thirteen bytes, whatever follows.
 theorem context_step {cd : TxCall} {s : Own} {e : Frame} {res : Result}
     {b : Nat} {rest : List Nat} (h : Rel cd (state e s) e)
     (atPC : Tarn.drop e.pc (bytes e.code) = b :: rest)
     (read : b ∈ [0x32, 0x3a, 0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47, 0x48, 0x49, 0x4a])
     (hr : EthLib.Execution.Evm.step .fusaka e = .ok res) :
-    ∃ f, res = .next f ∧ Advances cd e f (Tarn.Tx.step cd (bytes e.code) (state e s)) := by
+    ∃ f, res = .next f ∧ Advances cd e f (EVM.step cd (bytes e.code) (state e s)) := by
   simp only [List.mem_cons,List.not_mem_nil,or_false] at read
   rcases read with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
   all_goals
-    exact extension_next h (by rw [atPC]; rfl) (by rw [atPC]; rfl) rfl
+    exact extension_next h (by rw [Fetches,EVM.fetch,← EVM.drop_eq,atPC]; rfl) rfl
       (by intro eq; cases eq) hr
 
 end Osaka.Tx

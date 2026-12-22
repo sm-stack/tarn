@@ -56,8 +56,8 @@ structure World (a : Address) (s : Own) (t : TransactionState) (u : Substate) : 
   balance : s.store.balance = (t.getAccount a).balance.toNat
   logs : s.logs.map (emitted a) = (own a u).map observed
 
-structure Rel (cd : TxCall) (m : Tarn.Tx.State) (e : Frame) : Prop where
-  base : StateRel m.toMachine e
+structure Rel (cd : TxCall) (m : EVM.State) (e : Frame) : Prop where
+  base : StateRel ⟨m.pc,m.stack,m.mem⟩ e
   env : Env cd e
   world : World e.message.currentTarget m.own e.state e.substate
   ret : m.ret = bytes e.returnData

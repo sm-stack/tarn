@@ -1,81 +1,63 @@
-/- Resume a closed STATICCALL with the whole return buffer. The satellite
-   proof is supplied by the stock simulation, never an open reply oracle. -/
+/- A closed STATICCALL, from the caller's side. The model computes the answer
+   and goes on with the whole return buffer. What a callee computes is taken
+   as a hypothesis here and proved in Satellite. -/
 import Bridge.StateDispatch
+import Bridge.Open
 
 namespace Osaka.Tx
 open EthLib.Base EthLib.Execution.Evm Tarn.Tx
 open Tarn hiding Address U256 Bytes32
 
+open EVM (closed blank)
+
+/-- The step at a closed STATICCALL, whose callee ended as `child`. Where the
+    model goes on, it does as EthLib does, and the callee left no effects. -/
 theorem closed_child {cd : TxCall} {s : Own} {e c child : Frame} {msg : Msg} {a : Args} {k : Resume}
     (h : StateRel (view e) e) (p : Prepared e c msg k a) (body : ChildRun c msg child)
-    (target : Target cd.chain a c msg)
-    {fuel : Nat} (satellite : Precompile.ofAddr a.addr.toNat = none →
-      ∀ out, exec (a.input e cd.chain) (cd.chain.codeAt a.addr.toNat) fuel
-        ⟨0,[],fun _ => 0⟩ = some out →
-        child.error = failure out ∧ bytes child.output = payload out ∧
-          (effects child = effects (initial c msg)))
-    {b : Boundary} (closed : Sealed e)
-    (hr : segment cd (bytes e.code) (fuel+1) (state e s) = some b) :
-    segment cd (bytes e.code) fuel ⟨a.after e child,s,bytes child.output⟩ = some b ∧
-      effects child = effects (initial c msg) := by
-  obtain ⟨dec,full⟩ := closed
-  change decode _ = _ at dec
+    (target : Target cd.chain a c msg) (shut : Sealed e)
+    {fuel : Nat} (satellite : Precompile.ofAddr a.addr.toNat = none → ∀ ans,
+      closed (EVM.callee cd a.addr.toNat (mem e.memory) a.src.toNat a.len.toNat)
+        (cd.chain.codeAt a.addr.toNat) fuel (EVM.start blank) = some ans →
+      ans = told (some child) ∧ effects child = effects (initial c msg)) :
+    let next := EVM.frame (a.after e child) s (bytes child.output)
+    EVM.step cd (bytes e.code) (state e s) = .stuck ∨
+    (EVM.step cd (bytes e.code) (state e s) = .next next ∧ effects child = effects (initial c msg)) ∨
+    ∃ input code back, EVM.step cd (bytes e.code) (state e s) = .invoke input code back ∧
+      ∀ ans, closed input code fuel (EVM.start blank) = some ans →
+        back ans = next ∧ effects child = effects (initial c msg) := by
+  obtain ⟨dec,full⟩ := shut
   rw [p.stack] at full
   have gas : a.gas.toNat = W - 1 := Option.some.inj full
-  rw [segment, Tarn.Tx.step] at hr
-  simp only [fetch, decodeAt, state, view, dec, Tarn.Tx.execute, baseStep,
-    p.stack, Args.stack, List.map_cons] at hr
-  rw [ite_eq_left gas] at hr
-  by_cases opened : isOpen cd a.addr.toNat = true
-  · rw [ite_eq_left opened] at hr; cases hr
-  · rw [ite_eq_right opened] at hr
-    simp only [execI,baseRet] at hr
-    simp only [gas, ne_eq, not_true_eq_false, ↓reduceIte] at hr
-    by_cases high : a.addr.toNat ≥ 2^160
-    · rw [ite_eq_left high] at hr; cases hr
-    rw [ite_eq_right high] at hr
-    unfold Target at target
-    cases hp : Precompile.ofAddr a.addr.toNat with
-    | some pre =>
-      rw [hp] at target hr
-      obtain ⟨addr,enabled,t,run,oracle⟩ := target
-      obtain ⟨err,output,empty,safe⟩ := precompile_result_effects body (by rw [p.target]; rfl)
-        p.zero addr enabled run
+  dsimp only
+  rw [steps (EVM.fetch_stock dec)]
+  simp only [EVM.execute,EVM.ofStock,state,EVM.frame,view,p.stack,Args.stack,List.map_cons,gas,ne_eq,
+    not_true_eq_false,ite_false,Args.after,EVM.reply_eq]
+  by_cases high : 2^160 ≤ a.addr.toNat
+  · exact .inl (ite_eq_left high)
+  rw [ite_eq_right high]
+  unfold Target at target
+  cases hp : Precompile.ofAddr a.addr.toNat with
+  | some pre =>
+    rw [hp] at target
+    obtain ⟨addr,enabled,t,run,oracle⟩ := target
+    obtain ⟨err,output,empty,safe⟩ := precompile_result_effects body (by rw [p.target]; rfl)
+      p.zero addr enabled run
+    refine .inr (.inl ⟨?_,safe⟩)
+    rw [← err, ← output, input_eq h p] at oracle
+    simp only [oracle,status]
+    cases he : child.error.isNone with
+    | true => simp only [ite_true]; rfl
+    | false => simp only [Bool.false_eq_true,ite_false,empty he]; rfl
+  | none =>
+    dsimp only
+    cases hc : cd.chain.codeAt a.addr.toNat with
+    | nil => exact .inl rfl
+    | cons b rest =>
+      refine .inr (.inr ⟨_,_,_,rfl,fun ans run => ?_⟩)
+      obtain ⟨rfl,safe⟩ := satellite hp ans (by rw [hc]; exact run)
       refine ⟨?_,safe⟩
-      rw [← err, ← output, input_eq h p] at oracle
-      simp only [oracle] at hr
-      cases he : child.error.isNone with
-      | true =>
-        simp only [he, ↓reduceIte,liftStep,Option.getD] at hr
-        have cap (l : List Nat) (o n : Nat) (m : Nat → Nat) :
-            copyBytes l o (min n l.length) m = copyBytes l o n m := by
-          unfold copyBytes; rw [Nat.min_assoc, Nat.min_self]
-        rw [cap] at hr
-        simp only [Args.after, status, he, ↓reduceIte]
-        exact hr
-      | false =>
-        simp only [he, Bool.false_eq_true, ↓reduceIte,liftStep,Option.getD] at hr
-        have copy : copyBytes (bytes child.output) a.dst.toNat a.cap.toNat (mem e.memory) =
-            mem e.memory := by
-          rw [empty he]
-          funext i
-          simp [copyBytes]
-          omega
-        simp only [Args.after, status, he, Bool.false_eq_true, ↓reduceIte, copy]
-        rw [empty he]
-        exact hr
-    | none =>
-      simp only [hp] at hr
-      by_cases empty : (cd.chain.codeAt a.addr.toNat).isEmpty = true
-      · simp only [empty, ↓reduceIte] at hr; cases hr
-      simp only [empty, Bool.false_eq_true, ↓reduceIte,liftStep] at hr
-      split at hr
-      · rename_i y hy
-        have eq := satellite hp y hy
-        refine ⟨?_,eq.2.2⟩
-        unfold Args.after status
-        rw [eq.1,eq.2.1]
-        cases y <;> exact hr
-      · cases hr
+      simp only [told,status]
+      rcases Bool.eq_false_or_eq_true child.error.isNone with ok | ok <;>
+        simp only [ok,Bool.false_eq_true,ite_true,ite_false] <;> rfl
 
 end Osaka.Tx

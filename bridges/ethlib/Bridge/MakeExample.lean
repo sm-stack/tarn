@@ -7,6 +7,7 @@ namespace Osaka.Tx.MakeExample
 open EthLib.Base EthLib.Execution.Evm EthLib.Execution.State Tarn.Tx StoreExample Drive
 open EthLib.Cryptography.Hash.Keccak (keccak256)
 open Tarn hiding Address U256 Bytes32
+open EVM (segment From Boundary)
 
 /-- CALLER, SELFDESTRUCT. -/
 def runtime : List Nat := [0x33,0xff]
@@ -86,16 +87,16 @@ def rest (b : Nat) (s : Own) : Run := .ask .gas s fun g => .ask (.call b 0 (g % 
 def tree : Run := .ask (.create 0 (some 7) init) pre fun r => rest (told r) (left r)
 
 private theorem at_call {b : Nat} (low : ¬ 2^160 ≤ b) (g : Nat) (s : Own) (mem : Nat → Nat) (ret : List Nat) :
-    segment cd code 1 ⟨⟨28,[g,b,0,0,0,0,0,b],mem⟩,s,ret⟩ =
+    segment cd code 1 ⟨28,[g,b,0,0,0,0,0,b],mem,s,ret⟩ =
       some (.ask (.call b 0 g []) s (replied 29 [b] mem 0 0 s)) := by
-  have calm : (cd.static && decide (0 > 0)) = false := by cases cd.static <;> rfl
-  have at_ : fetch code 28 = some (.call,29) := rfl
-  simp only [segment,Tarn.Tx.step,at_,Tarn.Tx.execute,ite_eq_right low,calm,Bool.false_eq_true,ite_false]
+  have calm : ¬ (cd.static = true ∧ 0 < 0) := fun bad => absurd bad.2 (by decide)
+  have at_ : EVM.fetch code 28 = some (.call,29) := rfl
+  simp only [segment,EVM.step,at_,EVM.execute,ite_eq_right low,ite_eq_right calm]
   rfl
 
 private theorem tail {b : Nat} (low : ¬ 2^160 ≤ b) (s : Own) (mem : Nat → Nat) (ret : List Nat) :
-    From cd code ⟨⟨21,[b],mem⟩,s,ret⟩ (rest b s) := by
-  refine ⟨7,fun g => ⟨⟨28,[g % W,b,0,0,0,0,0,b],mem⟩,s,ret⟩,rfl,fun g =>
+    From cd code ⟨21,[b],mem,s,ret⟩ (rest b s) := by
+  refine ⟨7,fun g => ⟨28,[g % W,b,0,0,0,0,0,b],mem,s,ret⟩,rfl,fun g =>
     ⟨1,_,at_call low (g % W) s mem ret,fun q => ⟨3,?_⟩⟩⟩
   cases q <;> rfl
 
@@ -121,15 +122,14 @@ theorem formula : create2At cd.chain.hash (cd.self % 2^160) 7 init = place := by
   rw [eip1014] at eq
   exact eq.symm
 
-kernel_rfl at_create2 : extension (Tarn.drop asks.pc (bytes asks.code)) = some .create2
-private theorem no_base : decode (Tarn.drop asks.pc (bytes asks.code)) = none := by decide +kernel
+kernel_rfl at_create2 : EVM.fetch (bytes asks.code) asks.pc = some (.create2,asks.pc+1)
 kernel_rfl stacked : e2.stack.val.map BitVec.toNat = [place]
 kernel_rfl grown : asks.memory.size = 32
 kernel_rfl flags : asks.validJumpDestinations = validJumpDestinations asks.code
 
 private theorem related : Rel cd (state asks pre) asks :=
-  ⟨⟨rfl,rfl,rfl,by rw [show _ = 32 from grown],flags⟩,(env msg tx .empty 200000).move rfl,
-    ⟨fun _ => rfl,fun _ => rfl,rfl,rfl⟩,rfl⟩
+  .here ⟨rfl,rfl,rfl,by rw [show _ = 32 from grown],flags⟩ ((env msg tx .empty 200000).move rfl)
+    ⟨fun _ => rfl,fun _ => rfl,rfl,rfl⟩
 
 kernel_rfl operands : asks.stack.val.map BitVec.toNat = [0,22,10,7]
 private theorem input_ : bytesAt (mem asks.memory) 22 10 = init := by decide +kernel
@@ -139,16 +139,15 @@ private theorem live : asks.running = true := rfl
 
 /-- CREATE2 in the model, at any frame. -/
 private theorem create2_at {cd : TxCall} {e : Frame} {s : Own} {v o n x : Nat} {st : List Nat}
-    (dec : decode (Tarn.drop e.pc (bytes e.code)) = none)
-    (ext : extension (Tarn.drop e.pc (bytes e.code)) = some .create2)
+    (ext : Fetches e .create2)
     (stack : e.stack.val.map BitVec.toNat = v :: o :: n :: x :: st)
-    (calm : (cd.static || decide (initLimit < n)) = false) :
-    Tarn.Tx.step cd (bytes e.code) (state e s) =
+    (calm : ¬ (cd.static = true ∨ EVM.initLimit < n)) :
+    EVM.step cd (bytes e.code) (state e s) =
       .exit (.ask (.create v (some x) (bytesAt (mem e.memory) o n)) s
         (created (e.pc+1) st (mem e.memory) s)) := by
-  have pc : (view e).pc = e.pc := rfl
-  simp only [Tarn.Tx.step,fetch,decodeAt,pc,dec,ext,Option.map_some,state]
-  simp only [Tarn.Tx.execute,view,stack,calm,Bool.false_eq_true,ite_false]
+  rw [steps ext]
+  simp only [EVM.execute,state,EVM.frame,view,stack,ite_eq_right calm]
+  rfl
 
 seal asks e2 b0 b2
 
@@ -157,8 +156,8 @@ theorem answered : ∃ st added, Answered pre asks e2 (.create 0 (some 7) init) 
   obtain ⟨o,w,made,salted⟩ := makes_child
   have at_ : AtMake (o.salt.map BitVec.toNat) asks := by
     unfold AtMake; rw [Option.isSome_map,salted]; exact at_create2
-  obtain ⟨q,k,ans,s',ask,answered,next,_⟩ := made.meets related (.inl (by decide +kernel)) no_base at_
-  rw [create2_at no_base at_create2 operands (by decide +kernel),input_] at ask
+  obtain ⟨q,k,ans,s',ask,answered,next,_⟩ := made.meets related (.inl (by decide +kernel)) at_
+  rw [create2_at at_create2 operands (by decide +kernel),input_] at ask
   cases ask
   have top : (state e2 s').stack = [place] := stacked
   cases ans with

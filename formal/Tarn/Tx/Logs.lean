@@ -1,6 +1,6 @@
 /- Frame logs along all successful paths, including nested replies.
    Rollback has no successful state to which this property applies. -/
-import Tarn.Tx.Machine
+import Tarn.Machine
 
 namespace Tarn.Tx
 open EVM (State From segment)
