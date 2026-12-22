@@ -8,6 +8,7 @@ import Tarn.Tx.Image
 
 namespace Tarn.Tx.DAG
 open Kernel
+open EVM (ofStock From frame)
 
 private local instance : Modulus P := ⟨by decide, by decide⟩
 
@@ -76,30 +77,32 @@ structure Cache.Valid (g : List Kernel.Node) (code : List Nat) (p : Cache) : Pro
 
 theorem hit {p code g} (v : Cache.Valid g code p) {pc i len}
     (h : p.ctx.instr pc = some (i,len)) :
-    fetch code (p.base + pc) = some (.base i,p.base + (pc+len)) := by
+    EVM.fetch code (p.base + pc) = some (ofStock i,p.base + (pc+len)) := by
   have d := instr_decode v.valid h
   rw [v.suffix, drop_drop] at d
-  simp only [fetch, decodeAt, d, Nat.add_assoc]
+  rw [EVM.fetch_stock d,Nat.add_assoc]
 
 def shift (base : Nat) (m : Machine) : Machine := {m with pc := base + m.pc}
 
 private theorem relocate {cd : TxCall} {bs i pc m t} (ok : localOp i = true)
     (h : execI cd.toCall bs i pc m = .next t) (code base own ret) :
-    execute cd code ⟨shift base m,own,ret⟩ (base+pc) (.base i) =
-      .next ⟨shift base t,own,ret⟩ := by
-  cases i <;> simp only [localOp] at ok <;> try contradiction
-  all_goals simp only [execute, baseStep, baseRet, execI, shift] at h ⊢
-  all_goals repeat' first | cases h <;> rfl | split at h
+    EVM.execute cd code (frame (shift base m) own ret) (base+pc) (ofStock i) =
+      .next (frame (shift base t) own ret) := by
+  have run : execI cd.toCall code i (base+pc) (shift base m) = .next (shift base t) := by
+    cases i <;> simp only [localOp] at ok <;> try contradiction
+    all_goals simp only [execI, shift] at h ⊢
+    all_goals repeat' first | cases h <;> rfl | split at h
+  exact stock_next run own ret ⟨fun e => (by subst e; cases ok),fun e => (by subst e; cases ok)⟩
 
 /-- The middle-of-frame form of lift_runs. Run the stock lower checker once
     on the suffix. The continuation sees the original frame and absolute PC. -/
 theorem lift_segment {p code g} (v : Cache.Valid g code p)
     {cd : TxCall} {env : Kernel.Env} {own ret out} {b : CState} (t : List Nat)
     (k : ∀ m', StateOk P cd.toCall Kernel.noLoops env g b m' →
-      From cd (code ++ t) ⟨shift p.base m',own,ret⟩ out) :
+      From cd (code ++ t) (frame (shift p.base m') own ret) out) :
     ∀ (n : Nat) (s : CState) (w : List Nat) (m : Machine),
       StateOk P cd.toCall Kernel.noLoops env g s m → crun P p.ctx n s w = .at b →
-      From cd (code ++ t) ⟨shift p.base m,own,ret⟩ out
+      From cd (code ++ t) (frame (shift p.base m) own ret) out
   | 0, _, _, m, hs, h => by
     cases h
     exact k m hs
@@ -119,13 +122,15 @@ theorem lift_segment {p code g} (v : Cache.Valid g code p)
     have ok := List.all_eq_true.mp v.linear s.pc (List.mem_range.mpr lt)
     simp only [hi] at ok
     simp only [Tarn.step,hs.1,instr_decode v.valid hi] at step'
-    simp only [step,shift,hs.1,fetch_append (hit v hi) t]
+    rw [EVM.step,show (frame (shift p.base m) own ret).pc = p.base + s.pc from congrArg (p.base + ·) hs.1,
+      fetch_append (hit v hi) t]
     exact relocate ok step' (code ++ t) p.base own ret
 
 end Tarn.Tx.DAG
 
 namespace Tarn.Tx.DAG
 open Kernel
+open EVM (ofStock From frame)
 
 structure Span where
   steps : Nat
@@ -149,10 +154,11 @@ def suffixAt (code : List Nat) (pc : Nat) := drop (pc%16) (chunk code (pc/16))
 theorem suffix_eq (code : List Nat) (pc : Nat) : suffixAt code pc = drop pc code := by
   rw [suffixAt,chunk_eq,drop_drop,Nat.div_add_mod]
 
-def opcode (code : List Nat) (pc : Nat) := decodeAt (suffixAt code pc) pc
+def opcode (code : List Nat) (pc : Nat) : Option (EVM.Instr × Nat) :=
+  (EVM.decode (suffixAt code pc)).map fun (i,len) => (i,pc+len)
 
-theorem opcode_eq (code : List Nat) (pc : Nat) : opcode code pc = fetch code pc := by
-  rw [opcode,suffix_eq]; rfl
+theorem opcode_eq (code : List Nat) (pc : Nat) : opcode code pc = EVM.fetch code pc := by
+  rw [opcode,suffix_eq,EVM.drop_eq]; rfl
 
 def advance (x : Graph) (code : List Nat) (s : CState) (b : Span) : Option CState :=
   let bs := suffixAt code s.pc
@@ -168,8 +174,8 @@ abbrev At (g : List Kernel.Node) (cd : TxCall) (e : Kernel.Env) :=
 
 theorem advance_ok {x g code s b t} (v : Graph.Valid g x) (h : advance x code s b = some t)
     {m cd e own ret out} (tail : List Nat) (hs : At g cd e s m)
-    (k : ∀ m', At g cd e t m' → From cd (code ++ tail) ⟨m',own,ret⟩ out) :
-    From cd (code ++ tail) ⟨m,own,ret⟩ out := by
+    (k : ∀ m', At g cd e t m' → From cd (code ++ tail) (frame m' own ret) out) :
+    From cd (code ++ tail) (frame m own ret) out := by
   unfold advance at h
   simp only [suffix_eq] at h
   split at h <;> try contradiction

@@ -9,7 +9,7 @@
      (`Runs.mono`).
    - SIGNEXTEND, bit by bit.
 
-   Nothing here mentions Tx/Machine: Test/MachineProbe compares with it. -/
+   Tx/Lift takes runs of the stock machine over with these. -/
 import Tarn.Machine
 import Tarn.Proof.Sound
 
@@ -205,7 +205,7 @@ theorem decode_stock {bytes : List Nat} {i : Tarn.Instr} {n : Nat} (h : Tarn.dec
         rw [opcode_stock op p _ t]; rfl
 
 /-- A stock machine inside a frame. -/
-def lift (m : Tarn.Machine) (own : Own) (ret : List Nat) : State := ⟨m.pc,m.stack,m.mem,own,ret⟩
+def frame (m : Tarn.Machine) (own : Own) (ret : List Nat) : State := ⟨m.pc,m.stack,m.mem,own,ret⟩
 
 /-- What a caller sees of a stock outcome. -/
 def said : Outcome → Bool × List Nat
@@ -221,10 +221,10 @@ def ended (own : Own) : Outcome → Run
 /-- The action is the stock step, in a frame whose account it leaves alone.
     `buffer` is what RETURNDATACOPY reads after it. -/
 def Agrees (own : Own) (buffer : List Nat → Prop) : Tarn.Step → Action → Prop
-  | .next m, a => ∃ ret, buffer ret ∧ a = .next (lift m own ret)
+  | .next m, a => ∃ ret, buffer ret ∧ a = .next (frame m own ret)
   | .done out, a => a = .exit (.done (ended own out))
   | .invoke input target k, a => ∃ cd k', a = .invoke cd target k' ∧ cd.toCall = input ∧
-      ∀ out, k' (said out) = lift (k out) own (said out).2
+      ∀ out, k' (said out) = frame (k out) own (said out).2
   | .fail, a => a = .stuck
 
 /-- Where a frame asks its environment and the stock machine cannot: a
@@ -235,13 +235,6 @@ def Opens (ch : Chain) (i : Tarn.Instr) (stack : List Nat) : Prop :=
   | .staticcall, gas :: a :: _ :: _ :: _ :: _ :: _ => a < 2^160 ∧ gas ≠ W-1
   | .extcodecopy, a :: _ :: _ :: _ :: _ => ch.codeAt (a%2^160) = []
   | _, _ => False
-
-instance (ch : Chain) (i : Tarn.Instr) (stack : List Nat) : Decidable (Opens ch i stack) := by
-  unfold Opens
-  split
-  · exact inferInstance
-  · exact match ch.codeAt _ with | [] => isTrue rfl | _ :: _ => isFalse nofun
-  · exact isFalse id
 
 /-- Everywhere else each stock instruction does what `execI` says. -/
 theorem base_step (cd : TxCall) (code : List Nat) (m : State) (pc : Nat) (i : Tarn.Instr)
@@ -270,7 +263,7 @@ theorem base_step (cd : TxCall) (code : List Nat) (m : State) (pc : Nat) (i : Ta
         | nil => rfl
         | cons b bs =>
           refine ⟨_,_,rfl,rfl,fun out => ?_⟩
-          cases out <;> simp only [said,reply_eq,lift] <;> rfl
+          cases out <;> simp only [said,reply_eq,frame] <;> rfl
   case extcodecopy =>
     rcases stack with _|⟨a,_|⟨dst,_|⟨off,_|⟨len,st⟩⟩⟩⟩ <;> try rfl
     simp only [ofStock,execI,execute]

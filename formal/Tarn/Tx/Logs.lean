@@ -3,6 +3,7 @@
 import Tarn.Tx.Machine
 
 namespace Tarn.Tx
+open EVM (State From segment)
 
 -- Start a new prefix obligation at every interaction.
 def Run.KeepsLogs (before : List Log) : Run → Prop
@@ -10,73 +11,42 @@ def Run.KeepsLogs (before : List Log) : Run → Prop
   | .reverts _ | .halts => True
   | .ask _ s k => before <+: s.logs ∧ ∀ a, KeepsLogs s.logs (k a)
 
-private def Boundary.keeps (ls : List Log) : Boundary → Prop
+private def boundaryKeeps (ls : List Log) : EVM.Boundary → Prop
   | .done r => Run.KeepsLogs ls r
   | .ask _ s k => ls <+: s.logs ∧ ∀ a, s.logs <+: (k a).own.logs
 
-private def Action.keeps (ls : List Log) : Action → Prop
+private def actionKeeps (ls : List Log) : EVM.Action → Prop
   | .next m => ls <+: m.own.logs
-  | .exit b => b.keeps ls
+  | .exit b => boundaryKeeps ls b
   | .invoke _ _ k => ∀ r, ls <+: (k r).own.logs
   | .stuck => True
 
-private theorem lift_keeps (s : Own) (d : List Nat) (step : Step) (ls : List Log)
-    (h : ls <+: s.logs) : (liftStep s d step).keeps ls := by
-  cases step with
-  | done r => cases r <;> first | exact h | trivial
-  | next => exact h
-  | invoke => exact fun _ => h
-  | fail => trivial
-
-private theorem base_keeps (cd code) (m : State) (pc i ls) (h : ls <+: m.own.logs) :
-    (baseStep cd code m pc i).keeps ls := by
-  unfold baseStep
-  dsimp only
-  repeat' split
-  all_goals first
-    | trivial
-    | exact lift_keeps _ _ _ _ h
-    | exact ⟨h, fun _ => List.prefix_refl _⟩
-
-private theorem replied_keeps (pc st mem o l) (s : Own) (r : Reply) :
-    s.logs <+: (replied pc st mem o l s r).own.logs := by
-  cases r
-  · exact List.prefix_refl _
-  · exact List.prefix_append _ _
-
-private theorem created_keeps (pc st mem) (s : Own) (r : Created) :
-    s.logs <+: (created pc st mem s r).own.logs := by
-  cases r
-  · exact List.prefix_refl _
-  · exact List.prefix_append _ _
-
 private theorem step_keeps (cd code) (m : State) (ls : List Log) (h : ls <+: m.own.logs) :
-    (step cd code m).keeps ls := by
-  unfold step
+    actionKeeps ls (EVM.step cd code m) := by
+  unfold EVM.step
   split
-  · unfold execute
+  · unfold EVM.execute
     dsimp only
     split
-    all_goals try exact h
-    all_goals try exact base_keeps _ _ _ _ _ _ h
-    all_goals try unfold protect
-    all_goals repeat' first | exact h | trivial | split
-    · exact h.trans (List.prefix_append _ _)
-    all_goals first
-      | exact ⟨h, fun _ => List.prefix_refl _⟩
-      | exact ⟨h, replied_keeps _ _ _ _ _ _⟩
-      | exact ⟨h, created_keeps _ _ _ _⟩
+    all_goals repeat' first
+      | exact h
+      | trivial
+      | exact h.trans (List.prefix_append _ _)
+      | exact fun _ => h
+      | exact ⟨h,fun _ => List.prefix_refl _⟩
+      | exact ⟨h,fun r => by cases r <;> first | exact List.prefix_refl _ | exact List.prefix_append _ _⟩
+      | split
   · trivial
 
 private theorem segment_keeps {cd code} (ls : List Log) (n : Nat) (m : State)
-    (h : ls <+: m.own.logs) (b : Boundary) (run : segment cd code n m = some b) :
-    b.keeps ls := by
+    (h : ls <+: m.own.logs) (b : EVM.Boundary) (run : segment cd code n m = some b) :
+    boundaryKeeps ls b := by
   induction n generalizing m with
   | zero => contradiction
   | succ n ih =>
     have p := step_keeps cd code m ls h
     rw [segment] at run
-    cases hs : step cd code m <;> rw [hs] at p run
+    cases hs : EVM.step cd code m <;> rw [hs] at p run
     · exact ih _ p run
     · cases run; exact p
     · dsimp only at run

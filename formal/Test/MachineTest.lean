@@ -1,156 +1,28 @@
-/- Tarn.Machine against the two machines it is to replace.
+/- Tarn.Machine beside the stock machine of Evm.lean, and by example.
 
-   1. A stock instruction does in it what `execI` says, but where a frame
-      with an environment has to ask.
-   2. A closed call computes what `exec` does.
-   3. An instruction of Tx.Machine does the same in it, and so `Runs` is
-      `Tx.Runs`.
-   4. SIGNEXTEND, which neither of them has, by example.
-   5. A stock theorem about code with a table or satellites holds in it
+   1. A closed call computes what `exec` does, also read the other way: where
+      the callees hold stock instructions alone, its answer is one of `exec`.
+   2. SIGNEXTEND, which the stock machine does not have.
+   3. A stock theorem about code with a table or satellites holds in it
       under the `codeAt` equations that the theorem has today.
 
-   Then the lines that revm runs too, and what Machine.lean imports. The
-   proofs that stay when the old machines go are in Proof/Machine. -/
+   Then the lines that revm runs too, and what Machine.lean imports. That a
+   stock step and a stock run are its own is in Proof/Machine and Tx/Lift. -/
 import Tarn.Proof.Machine
 import Tarn.Tx.Lift
 
 namespace Tarn.EVM
-open Tx (TxCall Own Run Question BackedStep)
+open Tx (TxCall Own Run Question BackedStep Served step_lift exec_closed lift_runs)
 open Kernel (wordBytes_eq bytesOf_lt)
 
-/-! ### 1. A step of a stock run -/
+/-! ### 1. Closed calls, the other way -/
 
-/-- One step of a frame whose next instruction is a stock one. -/
-theorem step_stock (cd : TxCall) (code : List Nat) (m : Tarn.Machine) (own : Own) (ret : List Nat)
-    (runs : Tarn.step cd.toCall code m ≠ .fail) (backed : BackedStep cd.toCall code m) :
-    Agrees own (fun _ => True) (Tarn.step cd.toCall code m) (step cd code (lift m own ret)) ∧
-    readsOwn code m.pc = false := by
-  unfold Tarn.step at runs ⊢
-  cases d : Tarn.decode (Tarn.drop m.pc code) with
-  | none => rw [d] at runs; exact absurd rfl runs
-  | some x =>
-    obtain ⟨i,n⟩ := x
-    simp only [d] at runs ⊢
-    have f := fetch_stock d
-    have shut : ¬ Opens cd.chain i m.stack := by
-      intro opens
-      unfold Opens at opens
-      split at opens
-      · rename_i eq
-        exact runs (by simp only [execI,eq]; rw [ite_eq_left opens.2])
-      · rename_i a _ _ _ _ eq
-        have some_ := backed n d a (by rw [eq]; rfl)
-        rw [show cd.toCall.chain.codeAt (a%2^160) = [] from opens] at some_
-        cases some_
-      · exact opens
-    refine ⟨?_,by rw [readsOwn,f]; cases i <;> rfl⟩
-    have b := base_step cd code (lift m own ret) (m.pc+n) i shut
-    rw [step,show (lift m own ret).pc = m.pc from rfl,f]
-    revert b
-    show Agrees own _ (execI cd.toCall code i (m.pc+n) m) _ → Agrees own _ (execI cd.toCall code i (m.pc+n) m) _
-    cases execI cd.toCall code i (m.pc+n) m with
-    | next m' => exact fun ⟨r,_,h⟩ => ⟨r,trivial,h⟩
-    | done | invoke | fail => exact id
-
-/-! ### 2. Closed calls -/
-
-/-- Along a run, in the code and in each callee, EXTCODECOPY names only
-    accounts whose code the chain knows. `Tx.Backed` asks it of the code
-    alone. -/
-def Served (cd : Call) (code : List Nat) : Nat → Tarn.Machine → Prop
-  | 0, _ => True
-  | n+1, m => BackedStep cd code m ∧
-    match Tarn.step cd code m with
-    | .next m' => Served cd code n m'
-    | .invoke input target k => Served input target n ⟨0,[],fun _ => 0⟩ ∧
-        ∀ out, exec input target n ⟨0,[],fun _ => 0⟩ = some out → Served cd code n (k out)
-    | _ => True
-
-/-- What `exec` computes the closed driver computes, for any caller, block
-    and account. -/
-theorem exec_closed : ∀ (fuel : Nat) (cd : TxCall) (code : List Nat) (m : Tarn.Machine) (own : Own)
-    (ret : List Nat) (out : Outcome), exec cd.toCall code fuel m = some out → Served cd.toCall code fuel m →
-    closed cd code fuel (lift m own ret) = some (said out)
-  | 0, _, _, _, _, _, _, h, _ => by cases h
-  | n+1, cd, code, m, own, ret, out, h, served => by
-    rw [exec] at h
-    obtain ⟨here,rest⟩ := served
-    have runs : Tarn.step cd.toCall code m ≠ .fail := fun f => by rw [f] at h; cases h
-    obtain ⟨b,reads⟩ := step_stock cd code m own ret runs here
-    rw [closed,show (lift m own ret).pc = m.pc from rfl,reads]
-    cases s : Tarn.step cd.toCall code m with
-    | next m' =>
-      simp only [s] at h rest b
-      obtain ⟨r,_,b⟩ := b
-      rw [b]
-      exact exec_closed n cd code m' own r out h rest
-    | done o =>
-      simp only [s] at h b
-      cases h
-      rw [show step cd code (lift m own ret) = _ from b]
-      cases out <;> simp only [ended,answer,said,Kernel.flatMap_wordBytes] <;> rfl
-    | invoke input target k =>
-      simp only [s] at h rest b
-      obtain ⟨cd',k',b,same,back⟩ := b
-      subst same
-      cases e : exec cd'.toCall target n ⟨0,[],fun _ => 0⟩ with
-      | none => rw [e] at h; cases h
-      | some o =>
-        rw [e] at h
-        rw [b]
-        have inner := exec_closed n cd' target ⟨0,[],fun _ => 0⟩ blank [] o e rest.1
-        simp only [Bool.false_eq_true,ite_false]
-        rw [show start blank = lift ⟨0,[],fun _ => 0⟩ blank [] from rfl,inner]
-        dsimp only
-        rw [back o]
-        exact exec_closed n cd code (k o) own _ out h (rest.2 o e)
-    | fail => exact absurd s runs
-
-/-- A stock run is a run of the unified machine, with the account as it was.
-    With this, stateless theorems can be stated by `Runs` (13d). -/
-theorem exec_segment : ∀ (fuel : Nat) (cd : TxCall) (code : List Nat) (m : Tarn.Machine) (own : Own)
-    (ret : List Nat) (out : Outcome), exec cd.toCall code fuel m = some out → Served cd.toCall code fuel m →
-    segment cd code fuel (lift m own ret) = some (.done (ended own out))
-  | 0, _, _, _, _, _, _, h, _ => by cases h
-  | n+1, cd, code, m, own, ret, out, h, served => by
-    rw [exec] at h
-    obtain ⟨here,rest⟩ := served
-    have runs : Tarn.step cd.toCall code m ≠ .fail := fun f => by rw [f] at h; cases h
-    have b := (step_stock cd code m own ret runs here).1
-    rw [segment]
-    cases s : Tarn.step cd.toCall code m with
-    | next m' =>
-      simp only [s] at h rest b
-      obtain ⟨r,_,b⟩ := b
-      rw [b]
-      exact exec_segment n cd code m' own r out h rest
-    | done o =>
-      simp only [s] at h b
-      cases h
-      rw [show step cd code (lift m own ret) = _ from b]
-    | invoke input target k =>
-      simp only [s] at h rest b
-      obtain ⟨cd',k',b,same,back⟩ := b
-      subst same
-      cases e : exec cd'.toCall target n ⟨0,[],fun _ => 0⟩ with
-      | none => rw [e] at h; cases h
-      | some o =>
-        rw [e] at h
-        rw [b]
-        have inner := exec_closed n cd' target ⟨0,[],fun _ => 0⟩ blank [] o e rest.1
-        dsimp only
-        rw [show start blank = lift ⟨0,[],fun _ => 0⟩ blank [] from rfl,inner]
-        dsimp only
-        rw [back o]
-        exact exec_segment n cd code (k o) own _ out h (rest.2 o e)
-    | fail => exact absurd s runs
-
-theorem lift_runs {cd : TxCall} {code : List Nat} {out : Outcome} (h : Tarn.Runs cd.toCall code out)
-    (own : Own) (served : ∀ n, Served cd.toCall code n ⟨0,[],fun _ => 0⟩) :
-    Runs cd own code (ended own out) := by
-  obtain ⟨fuel,h⟩ := h
-  have run := exec_segment fuel cd code _ own [] out h (served fuel)
-  cases out <;> exact ⟨fuel,run⟩
+instance (ch : Chain) (i : Tarn.Instr) (stack : List Nat) : Decidable (Opens ch i stack) := by
+  unfold Opens
+  split
+  · exact inferInstance
+  · exact match ch.codeAt _ with | [] => isTrue rfl | _ :: _ => isFalse nofun
+  · exact isFalse id
 
 /-- The instructions in the image of `ofStock`. -/
 def stock : Instr → Bool
@@ -284,467 +156,7 @@ theorem closed_exec (ch : Chain) (sat : ∀ a, OnlyStock (ch.codeAt a)) : ∀ (f
         rw [show execute _ _ _ _ _ = _ from b] at h
         cases h
 
-/-! ### 3. The instructions of Tx.Machine -/
-
-def State.toTx (m : State) : Tx.State := ⟨⟨m.pc,m.stack,m.mem⟩,m.own,m.ret⟩
-
-def toOp : Instr → Option Tx.Op
-  | .signextend => none
-  | .stop => some .stop
-  | .address => some .address | .balance => some .balance | .origin => some .origin
-  | .caller => some .caller | .gasprice => some .gasprice | .extcodesize => some .codeSize
-  | .retsize => some .retSize | .retcopy => some .retCopy | .extcodehash => some .codeHash
-  | .blockhash => some .blockhash | .coinbase => some .coinbase | .timestamp => some .timestamp
-  | .number => some .number | .prevrandao => some .prevrandao | .gaslimit => some .gaslimit
-  | .chainid => some .chainid | .selfbalance => some .selfbalance | .basefee => some .basefee
-  | .blobhash => some .blobhash | .blobbasefee => some .blobbasefee
-  | .sload => some .sload | .sstore => some .sstore | .tload => some .tload | .tstore => some .tstore
-  | .gas => some .gas | .log n => some (.log n) | .create => some .create | .create2 => some .create2
-  | .call => some .call | .callcode => some .callcode | .delegatecall => some .delegate
-  | .selfdestruct => some .selfdestruct
-  | .add => some (.base .add) | .mul => some (.base .mul) | .sub => some (.base .sub)
-  | .div => some (.base .div) | .sdiv => some (.base .sdiv) | .mod => some (.base .mod)
-  | .smod => some (.base .smod) | .addmod => some (.base .addmod) | .mulmod => some (.base .mulmod)
-  | .exp => some (.base .exp) | .lt => some (.base .lt) | .gt => some (.base .gt)
-  | .slt => some (.base .slt) | .sgt => some (.base .sgt) | .eq => some (.base .eq)
-  | .iszero => some (.base .iszero) | .and => some (.base .and) | .or => some (.base .or)
-  | .xor => some (.base .xor) | .not => some (.base .not) | .byte => some (.base .byte)
-  | .shl => some (.base .shl) | .shr => some (.base .shr) | .sar => some (.base .sar)
-  | .clz => some (.base .clz) | .keccak => some (.base .keccak) | .callvalue => some (.base .callvalue)
-  | .cdload => some (.base .cdload) | .cdsize => some (.base .cdsize) | .cdcopy => some (.base .cdcopy)
-  | .codecopy => some (.base .codecopy) | .extcodecopy => some (.base .extcodecopy)
-  | .pop => some (.base .pop) | .mload => some (.base .mload) | .mstore => some (.base .mstore)
-  | .mstore8 => some (.base .mstore8) | .mcopy => some (.base .mcopy) | .jump => some (.base .jump)
-  | .jumpi => some (.base .jumpi) | .jumpdest => some (.base .jumpdest) | .ret => some (.base .ret)
-  | .revert => some (.base .revert) | .staticcall => some (.base .staticcall)
-  | .push v => some (.base (.push v)) | .dup j => some (.base (.dup j)) | .swap j => some (.base (.swap j))
-
-/-- Every instruction but SIGNEXTEND is one of Tx.Machine. -/
-theorem toOp_none {i : Instr} (h : toOp i = none) : i = .signextend := by
-  cases i <;> first | rfl | cases h
-
-deriving instance DecidableEq for Tx.Op
-
-/-- Both machines read the same instruction at each place. -/
-theorem fetch_tx (code : List Nat) (pc : Nat) :
-    Tx.fetch code pc = (fetch code pc).bind fun x => (toOp x.1).map (·,x.2) := by
-  have table : ∀ op : Fin 256, if isPush op = true then Tx.extension [op.val] = none else
-      (match opInstr op with
-        | some i => some (Tx.Op.base i)
-        | none => Tx.extension [op.val]) = (opcode op).bind toOp := by decide +kernel
-  rw [Tx.fetch,drop_eq,fetch]
-  cases bs : code.drop pc with
-  | nil => rfl
-  | cons op rest =>
-    have ext : Tx.extension (op :: rest) = Tx.extension [op] := by
-      unfold Tx.extension
-      split <;> rename_i h <;> cases h <;> first | rfl | simp_all
-    rw [Tx.decodeAt,ext]
-    by_cases lt : op < 256
-    · have t := table ⟨op,lt⟩
-      dsimp only at t
-      cases p : isPush op with
-      | true =>
-        rw [ite_eq_left p] at t
-        rw [push_bytes op rest p,t]
-        simp only [decode,p,ite_true]
-        by_cases c : (rest.take (dataLen op)).length = dataLen op ∧ (rest.take (dataLen op)).all (· < 256) = true
-        · rw [ite_eq_left c]; rfl
-        · rw [ite_eq_right c]; rfl
-      | false =>
-        rw [ite_eq_right (by rw [p]; decide)] at t
-        simp only [Tarn.decode,decode,p,of_decide_eq_false p,Bool.false_eq_true,ite_false]
-        revert t
-        cases opInstr op with
-        | some i =>
-          intro t
-          cases o : opcode op with
-          | none => rw [o] at t; cases t
-          | some j =>
-            rw [o] at t
-            simp only [Option.map_some,Option.bind_some]
-            rw [← show some (Tx.Op.base i) = toOp j from t]; rfl
-        | none =>
-          intro t
-          dsimp only
-          rw [show Tx.extension [op] = (opcode op).bind toOp from t]
-          cases opcode op <;> rfl
-    · have p : isPush op = false := decide_eq_false (by omega)
-      have st : opInstr op = none := by
-        unfold opInstr
-        repeat (rw [ite_eq_right (by omega)])
-      have no : Tx.extension [op] = none := by
-        unfold Tx.extension
-        split <;> first | (rename_i h; cases h; omega) | rfl | skip
-        all_goals (rename_i h; cases h; exact ite_eq_right (by omega))
-      simp only [Tarn.decode,decode,p,of_decide_eq_false p,Bool.false_eq_true,ite_false,st,no,
-        opcode_big op (by omega)]
-      rfl
-
-def Boundary.toTx : Boundary → Tx.Boundary
-  | .done r => .done r
-  | .ask q s k => .ask q s fun a => (k a).toTx
-
-def Action.toTx : Action → Tx.Action
-  | .next m => .next m.toTx
-  | .exit b => .exit b.toTx
-  | .invoke cd code k => .invoke cd.toCall code fun out => (k (said out)).toTx
-  | .stuck => .stuck
-
-/-- Each of them does the same in both, in every state and frame. -/
-theorem execute_tx (cd : TxCall) (code : List Nat) (m : State) (pc : Nat) {i : Instr} {op : Tx.Op}
-    (h : toOp i = some op) : Tx.execute cd code m.toTx pc op = (execute cd code m pc i).toTx := by
-  obtain ⟨p,stack,mem,own,ret⟩ := m
-  cases i <;> cases h
-  case staticcall =>
-    rcases stack with _|⟨gas,_|⟨a,_|⟨i,_|⟨n,_|⟨o,_|⟨l,st⟩⟩⟩⟩⟩⟩ <;> try rfl
-    simp only [Tx.execute,Tx.baseStep,State.toTx,execI,execute,Tx.baseRet]
-    by_cases g : gas = W-1
-    · subst g
-      rw [ite_eq_left rfl,ite_eq_right (not_not_intro rfl),ite_eq_right (not_not_intro rfl)]
-      by_cases big : 2^160 ≤ a
-      · rw [ite_eq_left (show a ≥ 2^160 from big),ite_eq_left big]
-        exact ite_self Tx.Action.stuck
-      · rw [ite_eq_right (show ¬ a ≥ 2^160 from big),ite_eq_right big]
-        cases at_ : Precompile.ofAddr a with
-        | some p =>
-          rw [show Tx.isOpen cd a = false by simp only [Tx.isOpen,at_]; rfl,ite_eq_right Bool.false_ne_true]
-          cases pr : cd.chain.precompile p (bytesAt mem i n) with
-          | some out => simp only [Tx.liftStep,pr,reply_min,Option.getD_some]; rfl
-          | none => simp only [Tx.liftStep,pr,Option.getD_none,Action.toTx,State.toTx,reply_nil]; rfl
-        | none =>
-          cases known : cd.chain.codeAt a with
-          | nil => rw [show Tx.isOpen cd a = true by simp only [Tx.isOpen,at_,known]; rfl,ite_eq_left rfl]; rfl
-          | cons b bs =>
-            rw [show Tx.isOpen cd a = false by simp only [Tx.isOpen,at_,known]; rfl,ite_eq_right Bool.false_ne_true]
-            simp only [List.isEmpty_cons,Bool.false_eq_true,ite_false,Tx.liftStep,Action.toTx]
-            refine congrArg (Tx.Action.invoke _ _) (funext fun out => ?_)
-            cases out <;> simp only [Tx.returned,said,State.toTx,reply_eq] <;> rfl
-    · rw [ite_eq_right g]
-      by_cases big : 2^160 ≤ a
-      · rw [ite_eq_right (Nat.not_lt.mpr big),ite_eq_left big]; rfl
-      · rw [ite_eq_left (Nat.not_le.mp big),ite_eq_right big,ite_eq_left g]
-        simp only [Tx.resume,reply_eq]; rfl
-  case extcodecopy =>
-    rcases stack with _|⟨a,_|⟨dst,_|⟨off,_|⟨len,st⟩⟩⟩⟩ <;> try rfl
-    simp only [Tx.execute,Tx.baseStep,State.toTx,execI,execute]
-    cases cd.chain.codeAt (a%2^160) <;> rfl
-  case dup j =>
-    simp only [Tx.execute,Tx.baseStep,State.toTx,execI,execute,dupN,nth?_eq]
-    cases stack[j-1]? <;> rfl
-  case swap j =>
-    cases stack with
-    | nil => rfl
-    | cons a st =>
-      simp only [Tx.execute,Tx.baseStep,State.toTx,execI,execute,swapN,nth?_eq,setN_eq]
-      cases st[j-1]? <;> rfl
-  case jump =>
-    rcases stack with _|⟨d,st⟩ <;> try rfl
-    simp only [Tx.execute,Tx.baseStep,State.toTx,execI,execute,isDest_eq]
-    split <;> rfl
-  case jumpi =>
-    rcases stack with _|⟨d,_|⟨c,st⟩⟩ <;> try rfl
-    simp only [Tx.execute,Tx.baseStep,State.toTx,execI,execute,isDest_eq]
-    repeat' split
-    all_goals rfl
-  case ret =>
-    rcases stack with _|⟨off,_|⟨len,st⟩⟩ <;> try rfl
-    simp only [Tx.execute,Tx.baseStep,State.toTx,execI,execute,readWords_eq]
-    split <;> rfl
-  case sub =>
-    rcases stack with _|⟨a,_|⟨b,st⟩⟩ <;> try rfl
-    simp only [Tx.execute,Tx.baseStep,State.toTx,execI,execute,wsub_eq]; rfl
-  case mstore =>
-    rcases stack with _|⟨a,_|⟨b,st⟩⟩ <;> try rfl
-    simp only [Tx.execute,Tx.baseStep,State.toTx,execI,execute,storeWord_eq]; rfl
-  case mstore8 =>
-    rcases stack with _|⟨a,_|⟨b,st⟩⟩ <;> try rfl
-    simp only [Tx.execute,Tx.baseStep,State.toTx,execI,execute,storeByte_eq]; rfl
-  case retcopy =>
-    rcases stack with _|⟨dst,_|⟨off,_|⟨len,st⟩⟩⟩ <;> try rfl
-    simp only [Tx.execute,State.toTx,execute]
-    by_cases fits : off+len ≤ ret.length
-    · refine (ite_eq_left fits).trans ?_
-      rw [ite_eq_left fits,reply_part _ _ _ _ _ fits]; rfl
-    · refine (ite_eq_right fits).trans ?_
-      rw [ite_eq_right fits]; rfl
-  case log n =>
-    rcases stack with _|⟨off,_|⟨len,st⟩⟩ <;> try rfl
-    simp only [Tx.execute,State.toTx,execute,splitN_eq]
-    by_cases fits : n ≤ st.length
-    · simp only [fits,ite_true,Tx.protect]; split <;> rfl
-    · simp only [fits,ite_false]; rfl
-  case sstore | tstore =>
-    rcases stack with _|⟨a,_|⟨b,st⟩⟩ <;> try rfl
-    simp only [Tx.execute,State.toTx,execute,Tx.protect]
-    split <;> rfl
-  case selfdestruct =>
-    rcases stack with _|⟨a,st⟩ <;> try rfl
-    simp only [Tx.execute,State.toTx,execute]
-    split <;> rfl
-  case call =>
-    rcases stack with _|⟨gas,_|⟨a,_|⟨v,_|⟨i,_|⟨n,_|⟨o,_|⟨l,st⟩⟩⟩⟩⟩⟩⟩ <;> try rfl
-    simp only [Tx.execute,State.toTx,execute,Bool.and_eq_true,decide_eq_true_eq,GT.gt]
-    split
-    · rfl
-    split
-    · rfl
-    refine congrArg (fun k => Tx.Action.exit (.ask _ _ k)) (funext fun r => ?_)
-    cases r <;> simp only [Tx.replied,Tx.resume,reply_eq] <;> rfl
-  case callcode =>
-    rcases stack with _|⟨gas,_|⟨a,_|⟨v,_|⟨i,_|⟨n,_|⟨o,_|⟨l,st⟩⟩⟩⟩⟩⟩⟩ <;> try rfl
-    simp only [Tx.execute,State.toTx,execute]
-    split
-    · rfl
-    refine congrArg (fun k => Tx.Action.exit (.ask _ _ k)) (funext fun r => ?_)
-    cases r <;> simp only [Tx.replied,Tx.resume,reply_eq] <;> rfl
-  case delegatecall =>
-    rcases stack with _|⟨gas,_|⟨a,_|⟨i,_|⟨n,_|⟨o,_|⟨l,st⟩⟩⟩⟩⟩⟩ <;> try rfl
-    simp only [Tx.execute,State.toTx,execute]
-    split
-    · rfl
-    refine congrArg (fun k => Tx.Action.exit (.ask _ _ k)) (funext fun r => ?_)
-    cases r <;> simp only [Tx.replied,Tx.resume,reply_eq] <;> rfl
-  case create =>
-    rcases stack with _|⟨v,_|⟨off,_|⟨len,st⟩⟩⟩ <;> try rfl
-    simp only [Tx.execute,State.toTx,execute]
-    have same : (cd.static || decide (Tx.initLimit < len)) = true ↔ cd.static = true ∨ initLimit < len := by
-      rw [Bool.or_eq_true,decide_eq_true_eq]; exact Iff.rfl
-    by_cases bad : cd.static = true ∨ initLimit < len
-    · refine (ite_eq_left (same.mpr bad)).trans ?_
-      rw [ite_eq_left bad]; rfl
-    refine (ite_eq_right (mt same.mp bad)).trans ?_
-    rw [ite_eq_right bad]
-    refine congrArg (fun k => Tx.Action.exit (.ask _ _ k)) (funext fun r => ?_)
-    cases r <;> rfl
-  case create2 =>
-    rcases stack with _|⟨v,_|⟨off,_|⟨len,_|⟨salt,st⟩⟩⟩⟩ <;> try rfl
-    simp only [Tx.execute,State.toTx,execute]
-    have same : (cd.static || decide (Tx.initLimit < len)) = true ↔ cd.static = true ∨ initLimit < len := by
-      rw [Bool.or_eq_true,decide_eq_true_eq]; exact Iff.rfl
-    by_cases bad : cd.static = true ∨ initLimit < len
-    · refine (ite_eq_left (same.mpr bad)).trans ?_
-      rw [ite_eq_left bad]; rfl
-    refine (ite_eq_right (mt same.mp bad)).trans ?_
-    rw [ite_eq_right bad]
-    refine congrArg (fun k => Tx.Action.exit (.ask _ _ k)) (funext fun r => ?_)
-    cases r <;> rfl
-  case caller => simp only [Tx.execute,State.toTx,execute,TxCall.sender,Nat.mod_mod]; rfl
-  all_goals
-    first
-    | rfl
-    | (rcases stack with _|⟨a,_|⟨b,_|⟨c,st⟩⟩⟩ <;> rfl)
-
-theorem step_tx (cd : TxCall) (code : List Nat) (m : State) (no : ∀ n, fetch code m.pc ≠ some (.signextend,n)) :
-    Tx.step cd code m.toTx = (step cd code m).toTx := by
-  rw [Tx.step,step,show m.toTx.pc = m.pc from rfl,fetch_tx]
-  cases f : fetch code m.pc with
-  | none => rfl
-  | some x =>
-    obtain ⟨i,n⟩ := x
-    cases o : toOp i with
-    | none => exact absurd (toOp_none o ▸ f) (no n)
-    | some op =>
-      simp only [Option.bind_some,o,Option.map_some]
-      exact execute_tx cd code m n o
-
-/-- Tx.Machine is stuck at the one instruction that it does not have. -/
-theorem step_signextend (cd : TxCall) (code : List Nat) (m : State) {n : Nat}
-    (f : fetch code m.pc = some (.signextend,n)) : Tx.step cd code m.toTx = .stuck := by
-  rw [Tx.step,show m.toTx.pc = m.pc from rfl,fetch_tx,f]; rfl
-
-/-- If the action is a closed call, it is one of the chain's codes. -/
-def Action.known (ch : Chain) : Action → Prop
-  | .invoke cd target _ => (∃ a, target = ch.codeAt a) ∧ cd.chain = ch
-  | _ => True
-
-theorem step_known (cd : TxCall) (code : List Nat) (m : State) : (step cd code m).known cd.chain := by
-  obtain ⟨p,stack,mem,own,ret⟩ := m
-  unfold step
-  dsimp only
-  cases fetch code p with
-  | none => trivial
-  | some x =>
-    obtain ⟨i,n⟩ := x
-    dsimp only
-    cases i
-    case dup | swap | jump | jumpi | ret | retcopy | sstore | tstore | log | selfdestruct | extcodecopy
-        | staticcall | create | create2 =>
-      rcases stack with _|⟨a,_|⟨b,_|⟨c,_|⟨d,_|⟨e,_|⟨f,_|⟨g,st⟩⟩⟩⟩⟩⟩⟩ <;> first
-        | trivial
-        | (simp only [execute]; repeat' split) <;> first
-          | trivial
-          | exact ⟨⟨_,rfl⟩,rfl⟩
-    case callcode | delegatecall =>
-      rcases stack with _|⟨a,_|⟨b,_|⟨c,_|⟨d,_|⟨e,_|⟨f,_|⟨g,st⟩⟩⟩⟩⟩⟩⟩ <;> try trivial
-      all_goals
-        simp only [execute]
-        by_cases big : 2^160 ≤ b
-        · simp only [big,ite_true] <;> trivial
-        · simp only [big,ite_false] <;> trivial
-    case call =>
-      rcases stack with _|⟨gas,_|⟨a,_|⟨v,_|⟨i,_|⟨n,_|⟨o,_|⟨l,st⟩⟩⟩⟩⟩⟩⟩ <;> try trivial
-      simp only [execute]
-      by_cases big : 2^160 ≤ a
-      · simp only [big,ite_true] <;> trivial
-      · simp only [big,ite_false]
-        by_cases paid : cd.static = true ∧ 0 < v
-        · simp only [paid,and_self,ite_true] <;> trivial
-        · simp only [paid,ite_false] <;> trivial
-    all_goals first
-      | trivial
-      | (rcases stack with _|⟨a,_|⟨b,_|⟨c,st⟩⟩⟩ <;> trivial)
-
-theorem invokes_tx {cd cd' : TxCall} {code target : List Nat} {m : State} {k : Bool × List Nat → State}
-    (h : step cd code m = .invoke cd' target k) :
-    (∃ a, target = cd.chain.codeAt a) ∧ cd'.chain = cd.chain := by
-  have known := step_known cd code m
-  rwa [h] at known
-
-/-- What the satellites of a chain run is `Served`. -/
-def Satellites (ch : Chain) : Prop :=
-  ∀ (cd : Call) a n, cd.chain = ch → Served cd (ch.codeAt a) n ⟨0,[],fun _ => 0⟩
-
-theorem segment_of_tx (cd : TxCall) (code : List Nat) (sat : Satellites cd.chain) : ∀ (n : Nat) (m : State)
-    (b : Tx.Boundary), Tx.segment cd code n m.toTx = some b → ∃ b', segment cd code n m = some b' ∧ b'.toTx = b
-  | 0, _, _, h => by cases h
-  | n+1, m, b, h => by
-    rw [Tx.segment] at h
-    have step_eq : Tx.step cd code m.toTx = (step cd code m).toTx := by
-      cases f : fetch code m.pc with
-      | none => exact step_tx cd code m fun n g => by rw [f] at g; cases g
-      | some x =>
-        by_cases sx : x.1 = .signextend
-        · rw [step_signextend cd code m (n := x.2) (by rw [f,← sx])] at h; cases h
-        · exact step_tx cd code m fun n g => sx (by rw [f] at g; cases g; rfl)
-    rw [step_eq] at h
-    rw [segment]
-    cases s : step cd code m with
-    | next m' => rw [s] at h; exact segment_of_tx cd code sat n m' b h
-    | exit b' => rw [s] at h; exact ⟨b',rfl,Option.some.inj h⟩
-    | stuck => rw [s] at h; cases h
-    | invoke cd' target k =>
-      obtain ⟨⟨a,rfl⟩,chain⟩ := invokes_tx s
-      rw [s] at h
-      simp only [Action.toTx] at h
-      cases e : exec cd'.toCall (cd.chain.codeAt a) n ⟨0,[],fun _ => 0⟩ with
-      | none => rw [e] at h; cases h
-      | some o =>
-        rw [e] at h
-        have c := exec_closed n cd' _ ⟨0,[],fun _ => 0⟩ blank [] o e (sat cd'.toCall a n chain)
-        dsimp only
-        rw [show start blank = lift ⟨0,[],fun _ => 0⟩ blank [] from rfl,c]
-        exact segment_of_tx cd code sat n _ b h
-
-theorem segment_to_tx (cd : TxCall) (code : List Nat) (no : ∀ pc n, fetch code pc ≠ some (.signextend,n))
-    (sat : ∀ a, OnlyStock (cd.chain.codeAt a)) : ∀ (n : Nat) (m : State) (b : Boundary),
-    segment cd code n m = some b → Tx.segment cd code n m.toTx = some b.toTx
-  | 0, _, _, h => by cases h
-  | n+1, m, b, h => by
-    rw [segment] at h
-    rw [Tx.segment,step_tx cd code m (no m.pc)]
-    cases s : step cd code m with
-    | next m' => rw [s] at h; exact segment_to_tx cd code no sat n m' b h
-    | exit b' => rw [s] at h; cases h; rfl
-    | stuck => rw [s] at h; cases h
-    | invoke cd' target k =>
-      obtain ⟨⟨a,rfl⟩,chain⟩ := invokes_tx s
-      rw [s] at h
-      dsimp only at h
-      cases c : closed cd' (cd.chain.codeAt a) n (start blank) with
-      | none => rw [c] at h; cases h
-      | some y =>
-        rw [c] at h
-        obtain ⟨o,ran,rfl⟩ := closed_exec cd.chain sat n cd' _ _ y chain (sat a) c
-        simp only [Action.toTx]
-        rw [show exec cd'.toCall (cd.chain.codeAt a) n ⟨0,[],fun _ => 0⟩ = some o from ran]
-        exact segment_to_tx cd code no sat n _ b h
-
-/-- What is proved of a code by Tx.Machine holds in the unified one. -/
-theorem runs_of_tx {cd : TxCall} {code : List Nat} (sat : Satellites cd.chain) {own : Own} {r : Run}
-    (h : Tx.Runs cd own code r) : Runs cd own code r := by
-  have go : ∀ (r : Run) (m : State), Tx.From cd code m.toTx r → From cd code m r := by
-    intro r
-    induction r with
-    | ask q s f ih =>
-      intro m h
-      rw [Tx.From] at h
-      obtain ⟨n,k,run,rest⟩ := h
-      obtain ⟨b,run',same⟩ := segment_of_tx cd code sat n m _ run
-      cases b with
-      | done r => cases same
-      | ask q' s' k' =>
-        simp only [Boundary.toTx,Tx.Boundary.ask.injEq] at same
-        obtain ⟨rfl,rfl,same⟩ := same
-        cases same
-        rw [From]
-        exact ⟨n,k',run',fun a => ih a (k' a) (rest a)⟩
-    | pure | raw | reverts | halts | destroys =>
-      intro m h
-      rw [Tx.From] at h
-      obtain ⟨n,run⟩ := h
-      obtain ⟨b,run,same⟩ := segment_of_tx cd code sat n m _ run
-      cases b with
-      | done r => cases same; rw [From]; exact ⟨n,run⟩
-      | ask => cases same
-  exact go r (start own) h
-
-/-- And the other way for a code without SIGNEXTEND, where the satellites
-    have none of what the stock machine lacks. -/
-theorem runs_to_tx {cd : TxCall} {code : List Nat} (no : ∀ pc n, fetch code pc ≠ some (.signextend,n))
-    (sat : ∀ a, OnlyStock (cd.chain.codeAt a)) {own : Own} {r : Run} (h : Runs cd own code r) :
-    Tx.Runs cd own code r := by
-  have go : ∀ (r : Run) (m : State), From cd code m r → Tx.From cd code m.toTx r := by
-    intro r
-    induction r with
-    | ask q s f ih =>
-      intro m h
-      rw [From] at h
-      obtain ⟨n,k,run,rest⟩ := h
-      rw [Tx.From]
-      exact ⟨n,_,segment_to_tx cd code no sat n m _ run,fun a => ih a (k a) (rest a)⟩
-    | pure | raw | reverts | halts | destroys =>
-      intro m h
-      rw [From] at h
-      obtain ⟨n,run⟩ := h
-      rw [Tx.From]
-      exact ⟨n,segment_to_tx cd code no sat n m _ run⟩
-  exact go r (start own) h
-
-/-- Satellites of stock instructions without EXTCODECOPY meet both. A chain
-    that knows no code has none, so this holds of it. -/
-def Plain (ch : Chain) : Prop :=
-  ∀ a pc i n, fetch (ch.codeAt a) pc = some (i,n) → ∃ j, i = ofStock j ∧ j ≠ .extcodecopy
-
-theorem Plain.served {ch : Chain} (plain : Plain ch) : ∀ (n : Nat) (cd : Call) (code : List Nat)
-    (m : Tarn.Machine), cd.chain = ch → (∃ a, code = ch.codeAt a) → Served cd code n m
-  | 0, _, _, _, _, _ => trivial
-  | n+1, cd, code, m, chain, ⟨a,at_⟩ => by
-    subst at_
-    refine ⟨fun k d => ?_,?_⟩
-    · obtain ⟨j,e,ne⟩ := plain a _ _ _ (fetch_stock d)
-      cases j <;> first | exact absurd rfl ne | cases e
-    · cases s : Tarn.step cd (ch.codeAt a) m with
-      | next m' => exact plain.served n cd _ m' chain ⟨a,rfl⟩
-      | done | fail => trivial
-      | invoke input target k =>
-        unfold Tarn.step at s
-        split at s
-        · obtain ⟨⟨b,rfl⟩,same⟩ := invokes s
-          exact ⟨plain.served n input _ _ (same.trans chain) ⟨b,by rw [chain]⟩,
-            fun out _ => plain.served n cd _ (k out) chain ⟨a,rfl⟩⟩
-        · cases s
-
-theorem runs_tx {cd : TxCall} {code : List Nat} (no : ∀ pc n, fetch code pc ≠ some (.signextend,n))
-    (plain : Plain cd.chain) {own : Own} {r : Run} : Runs cd own code r ↔ Tx.Runs cd own code r :=
-  ⟨runs_to_tx no fun a pc i n f => let ⟨j,e,_⟩ := plain a pc i n f; ⟨j,e⟩,
-    runs_of_tx fun cd' a n chain => plain.served n cd' _ _ chain ⟨a,rfl⟩⟩
-
-theorem plain_blank {ch : Chain} (h : ∀ a, ch.codeAt a = []) : Plain ch := by
-  intro a pc i n f
-  rw [h a,fetch,List.drop_nil] at f; cases f
-
-/-! ### 4. SIGNEXTEND -/
+/-! ### 2. SIGNEXTEND -/
 
 /-- The same as the shifts that the compiler writes today. -/
 def shifted (b x : Nat) : Nat := sarW (248 - 8*b) (wshl (248 - 8*b) x)
@@ -773,19 +185,7 @@ theorem signextend_runs (cd : TxCall) (own : Own) :
       [loadWord (write (fun _ => 0) 0 32 (bytesFrom (wordBytes (signextendW (cd.toCall 0) (cd.toCall 0x20))) 0)) 0] own)) := rfl
   rw [h,← storeWord_eq,Kernel.loadWord_store_same,Nat.mod_eq_of_lt (signextendW_lt ..)]
 
-/-- And Tx.Machine says nothing of it. -/
-theorem signextend_stuck (cd : TxCall) (own : Own) (r : Run) : ¬ Tx.Runs cd own signextendCode r := by
-  have stuck (n : Nat) : Tx.segment cd signextendCode n ⟨⟨0,[],fun _ => 0⟩,own,[]⟩ = none := by
-    match n with
-    | 0 | 1 | 2 | 3 | 4 => rfl
-    | n+5 => rfl
-  unfold Tx.Runs
-  cases r <;> rw [Tx.From]
-  case ask => intro ⟨n,_,h,_⟩; rw [stuck] at h; cases h
-  all_goals intro ⟨n,h⟩; rw [stuck] at h; cases h
-
-
-/-! ### 5. A stock theorem on every chain with its satellites
+/-! ### 3. A stock theorem on every chain with its satellites
 
 A theorem of today assumes `cd.chain.codeAt addr = rom` for each account of
 its bundle and nothing of the others. `lift_runs` wants `Served`, which such
@@ -1262,7 +662,7 @@ def call (data : List Nat) (callee : List Nat) : TxCall where
   caller := 0xabc
   static := false
   self := 0x1000
-  blockCtx := { Sample.block with timestamp := 1700000000 }
+  blockCtx := { Sample.block with timestamp := 1700000000, origin := 0xabc }
 
 /-- The bytes that the frame returns. -/
 def returned (cd : TxCall) (code : List Nat) : Option (List Nat) :=
@@ -1275,7 +675,7 @@ def returned (cd : TxCall) (code : List Nat) : Option (List Nat) :=
 def signextends : List (List String) := rows (include_str "../../evmrun/tests/machine/signextend.txt")
 def closeds : List (List String) := rows (include_str "../../evmrun/tests/machine/closed.txt")
 
-#guard signextends.length = 54 ∧ closeds.length = 11
+#guard signextends.length = 54 ∧ closeds.length = 13
 #guard signextends.all fun
   | [byte,word,extended] => returned (call (hex byte ++ hex word) []) signextendCode == some (hex extended)
   | _ => false
@@ -1318,57 +718,27 @@ run_cmd do
 /-- info: 'Tarn.EVM.base_asks' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms base_asks
-/-- info: 'Tarn.EVM.step_stock' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.Tx.step_lift' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
-#print axioms step_stock
-/-- info: 'Tarn.EVM.exec_closed' depends on axioms: [propext, Quot.sound] -/
+#print axioms step_lift
+/-- info: 'Tarn.Tx.exec_closed' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms exec_closed
 /-- info: 'Tarn.EVM.closed_exec' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms closed_exec
-/-- info: 'Tarn.EVM.exec_segment' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in
-#print axioms exec_segment
-/-- info: 'Tarn.EVM.lift_runs' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in
-#print axioms lift_runs
 /-- info: 'Tarn.EVM.closed_own' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms closed_own
 /-- info: 'Tarn.EVM.static_keeps' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms static_keeps
-/-- info: 'Tarn.EVM.fetch_tx' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in
-#print axioms fetch_tx
-/-- info: 'Tarn.EVM.execute_tx' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in
-#print axioms execute_tx
-/-- info: 'Tarn.EVM.step_tx' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in
-#print axioms step_tx
-/-- info: 'Tarn.EVM.step_signextend' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in
-#print axioms step_signextend
-/-- info: 'Tarn.EVM.runs_of_tx' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in
-#print axioms runs_of_tx
-/-- info: 'Tarn.EVM.runs_to_tx' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in
-#print axioms runs_to_tx
-/-- info: 'Tarn.EVM.runs_tx' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in
-#print axioms runs_tx
 /-- info: 'Tarn.EVM.signextendW_bit' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms signextendW_bit
 /-- info: 'Tarn.EVM.signextend_runs' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms signextend_runs
-/-- info: 'Tarn.EVM.signextend_stuck' depends on axioms: [propext] -/
-#guard_msgs in
-#print axioms signextend_stuck
 /-- info: 'Tarn.EVM.step_blind' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms step_blind

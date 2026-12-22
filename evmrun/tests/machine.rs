@@ -1,6 +1,6 @@
 //! formal/Tarn/Machine.lean against revm: SIGNEXTEND, and what a callee
 //! sees that is called for good (a STATICCALL with all of the gas). The
-//! expected words are in machine/*.txt, which formal/Test/MachineProbe.lean
+//! expected words are in machine/*.txt, which formal/Test/MachineTest.lean
 //! reads too, so that the model and revm are held to the same lines.
 use evmrun::{from_hex, to_hex};
 use revm::bytecode::Bytecode;
@@ -69,7 +69,7 @@ fn signextend_is_the_model() {
 #[test]
 fn a_closed_callee_sees_what_the_model_says() {
     let rows = rows::<4>(include_str!("machine/closed.txt"));
-    assert_eq!(rows.len(), 11);
+    assert_eq!(rows.len(), 13);
     for [name, callee, success, answer] in rows {
         let output = run(&[(ROOT, ROOT_CODE), (CALLEE, callee), (NEXT, NEXT_CODE)], &[]);
 

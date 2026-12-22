@@ -194,7 +194,7 @@ def discover (a : Entry) (w : Witness) (code : List Nat) (image : Nat) :
     let (b,t) ← match p with
       | .method .. | .loop .. | .alias .. => pure (⟨0,[]⟩,s)
       | .recover .. =>
-        let start pc := (recoverCode (pc+23)).all fun (k,i,n) => opcode code (pc+k) == some (.base i,pc+n)
+        let start pc := (recoverCode (pc+23)).all fun (k,i,n) => opcode code (pc+k) == some (EVM.ofStock i,pc+n)
         span w code s (← stop "call of ecrecover" start)
       | .ask q x .. =>
         let start pc := (x.copied code pc).any fun pc => opcode code pc == some (q.op,pc+1)
@@ -272,7 +272,7 @@ def discover (a : Entry) (w : Witness) (code : List Nat) (image : Nat) :
         pure {}
       | .loop h body rest => do
         -- A guard right before the loop ends at a JUMPDEST of its own.
-        let dest pc := opcode code pc == some (.base .jumpdest,pc+1)
+        let dest pc := opcode code pc == some (.jumpdest,pc+1)
         let first ← stop "loop head" dest
         let later := if first == some s.pc then seek code dest code.length (s.pc+1) else none
         let mut failed := ""

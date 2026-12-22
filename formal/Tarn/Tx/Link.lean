@@ -569,7 +569,7 @@ theorem create_eq (v : Nat) (salt : Option Nat) (i : List Nat) (k : Nat × List 
     (Tx.create v salt i >>= k) = made v salt i fun a d => k (a,d) := by
   funext cd s
   show Run.bind (Tx.create v salt i cd s) (fun a => k a cd) = _
-  unfold Tx.create made DAG.creates initLimit
+  unfold Tx.create made DAG.creates EVM.initLimit
   split
   · rfl
   · simp only [Run.bind]

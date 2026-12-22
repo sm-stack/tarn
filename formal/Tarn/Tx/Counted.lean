@@ -3,6 +3,7 @@ import Tarn.Surface.DynamicReturn
 
 namespace Tarn.Tx.DAG
 open Kernel CountedReturn
+open EVM (From frame segment)
 private local instance : Modulus P := ⟨by decide, by decide⟩
 
 -- A stock straight-line block can be verified at any offset. Its proof
@@ -11,8 +12,8 @@ private local instance : Modulus P := ⟨by decide, by decide⟩
 theorem block_back {cd : TxCall} {code tail base c g ops s m t p pc last own out}
     (hc : CtxOk g c) (suffix : c.code = drop base code) (no : .extcodecopy ∉ ops)
     (b : Rom.Block cd.toCall (code ++ tail) ops s m t p) (h : Rom.trace c ops pc = some last)
-    (endOk : ∀ ret, From cd (code ++ tail) ⟨⟨base+last,t,p⟩,own,ret⟩ out) :
-    ∀ ret, From cd (code ++ tail) ⟨⟨base+pc,s,m⟩,own,ret⟩ out := by
+    (endOk : ∀ ret, From cd (code ++ tail) (frame ⟨base+last,t,p⟩ own ret) out) :
+    ∀ ret, From cd (code ++ tail) (frame ⟨base+pc,s,m⟩ own ret) out := by
   induction b generalizing pc with
   | nil => cases h; exact endOk
   | @cons i is s m t n u p step _ ih =>
@@ -28,21 +29,22 @@ theorem block_back {cd : TxCall} {code tail base c g ops s m t p pc last own out
           simp only [Tarn.step, dec, ← Nat.add_assoc]
           exact step _ _
         intro ret
-        obtain ⟨_, eq⟩ := step_lift cd (code ++ tail) _ own ret (by rw [next]; nofun) fun _ copy =>
-          absurd (dec.symm.trans copy) (by rintro ⟨⟩; exact no (.head _))
+        have eq := (step_lift cd (code ++ tail) _ own ret (by rw [next]; nofun) fun _ copy =>
+          absurd (dec.symm.trans copy) (by rintro ⟨⟩; exact no (.head _))).1
         rw [next] at eq
+        obtain ⟨_,_,eq⟩ := eq
         exact onward eq (ih (fun mem => no (.tail _ mem)) h endOk _)
       · contradiction
     · contradiction
 
 private theorem returned_at {cd : TxCall} {code m own ws}
     (h : Tarn.step cd.toCall code m = .done (.returns ws)) (ret : List Nat) :
-    From cd code ⟨m,own,ret⟩ (.pure ws own) := by
-  obtain ⟨_, eq⟩ := step_lift cd code m own ret (by rw [h]; nofun) fun n copy _ _ => by
+    From cd code (frame m own ret) (.pure ws own) := by
+  have eq := (step_lift cd code m own ret (by rw [h]; nofun) fun n copy _ _ => by
     simp only [Tarn.step,copy,execI] at h
-    split at h <;> cases h
+    split at h <;> cases h).1
   rw [h] at eq
-  exact ⟨1,by rw [segment,eq]; rfl⟩
+  exact ⟨1,by rw [segment,show EVM.step cd code (frame m own ret) = _ from eq]; rfl⟩
 
 def response (dyn : Bool) (cd : Call) (xs : List Nat) :=
   if dyn then DynamicReturn.encode cd xs else
@@ -83,7 +85,7 @@ theorem counted_ok {g w code s dyn xs z} (v : Valid g w)
   have init := setup cd.toCall (ex.full code) m.stack m.mem _ (Nat.lt_trans fit big)
   rw [drop_drop] at dec
   replace dec : decode (drop (s.pc+last) (code ++ (ex.image ++ ex.args))) = some (.ret,1) := decode_drop dec _
-  suffices run : ∀ ret, From cd (ex.full code) ⟨m,own,ret⟩
+  suffices run : ∀ ret, From cd (ex.full code) (frame m own ret)
       (.pure (response dyn cd.toCall (xs.map (value g cd e))) own) from run ex.ret
   rw [← read]
   have len : xs.length = slots + header dyn := by unfold slots; omega

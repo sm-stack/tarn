@@ -8,6 +8,7 @@ import Tarn.Tx.Calls
 
 namespace Tarn.Tx.DAG
 open Kernel
+open EVM (ofStock From frame segment)
 
 private local instance : Modulus P := ⟨by decide, by decide⟩
 
@@ -25,7 +26,7 @@ def codeCopy (g : Nodes) (w : Witness) (code : List Nat) (s : CState) (a off : N
     Option CState :=
   match s.tags with
   | x :: .lit dst :: o :: .lit len :: ts =>
-    if (opcode code s.pc = some (.base .extcodecopy,s.pc+1) ∧ operands g w [x,o] [a,off] = true ∧
+    if (opcode code s.pc = some (ofStock .extcodecopy,s.pc+1) ∧ operands g w [x,o] [a,off] = true ∧
         len = 32 * js.length ∧ js.Nodup) ∧
         (js.all fun j => decide ((bare w.low).node (w.atN j) = some (.wvar j)) &&
           fresh w.low j (w.atN j) ts) = true then
@@ -114,7 +115,7 @@ theorem codeCopy_ok {z g w code cd} {ex : Extra} {s a off js t k} (v : Valid g w
       fresh w.low j (w.atN j) ts = true := by
     simpa only [Bool.and_eq_true,decide_eq_true_eq] using List.all_eq_true.mp named j hj
   have go (bs : List Nat) : From cd (ex.full code)
-      ⟨⟨s.pc+1,r,copyCode bs (value g cd e off) dst (32*js.length) m.mem⟩,own,ex.ret⟩
+      (frame ⟨s.pc+1,r,copyCode bs (value g cd e off) dst (32*js.length) m.mem⟩ own ex.ret)
       (k (assign e js (pick (codeWord bs (value g cd e off)) js.length 0)) own) := by
     have lt : Bounded (assign e js (pick (codeWord bs (value g cd e off)) js.length 0)) :=
       assign_lt _ _ he fun x hx => by obtain ⟨_,rfl⟩ := pick_mem hx; exact codeWord_lt _ _ _
@@ -138,11 +139,14 @@ theorem codeCopy_ok {z g w code cd} {ex : Extra} {s a off js t k} (v : Valid g w
   split
   · rename_i none
     rw [From]
-    exact ⟨1,_,by simp only [segment,step,dec,execute,baseStep,ite_eq_left none],go⟩
+    replace none := List.isEmpty_iff.mp none
+    exact ⟨1,_,by simp only [segment,EVM.step,frame,dec,ofStock,EVM.execute,none]; rfl,go⟩
   · rename_i some_
-    refine onward (m' := ⟨⟨s.pc+1,r,copyCode (cd.chain.codeAt (value g cd e a % 2^160)) (value g cd e off) dst
-      (32*js.length) mem⟩,own,ex.ret⟩) ?_ (go _)
-    simp only [step,dec,execute,baseStep,ite_eq_right some_,execI]
-    rfl
+    refine onward (m' := frame ⟨s.pc+1,r,copyCode (cd.chain.codeAt (value g cd e a % 2^160)) (value g cd e off) dst
+      (32*js.length) mem⟩ own ex.ret) ?_ (go _)
+    simp only [EVM.step,frame,dec,ofStock,EVM.execute]
+    cases known : cd.chain.codeAt (value g cd e a % 2^160) with
+    | nil => exact absurd (List.isEmpty_iff.mpr known) some_
+    | cons => rfl
 
 end Tarn.Tx.DAG

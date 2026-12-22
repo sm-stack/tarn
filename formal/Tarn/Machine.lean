@@ -1,10 +1,10 @@
 /- The EVM as one machine: what an account's code does when it is called,
    as a tree of what the frame asks of its environment (`Run`).
 
-   Trusted once theorems are stated with it. Today it is a probe: no
-   artifact uses it. Proof/Machine and Test/MachineProbe prove that it agrees
-   with Evm.lean and Tx/Machine.lean. It uses the words of Lang and Plain
-   and the trees of Tree, and no definition of the other two machines.
+   Tx theorems are stated with it (`Runs`), so it is trusted. It uses the
+   words of Lang and Plain and the trees of Tree, and nothing of Evm.lean,
+   the machine of the stateless theorems. Proof/Machine proves that the two
+   agree on what both have, and Test/MachineTest runs lines that revm runs.
 
    Where the model does not follow the EVM it is stuck, and a stuck run
    gives no evidence, not even of a halt:

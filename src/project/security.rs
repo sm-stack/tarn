@@ -425,8 +425,8 @@ fn tx_statements_rejects_external_import() {
         "import Witness\nimport Fault",
         "by
   unfold Verified.code Runs
-  change From cd _ _ (.pure [] pre)
-  rw [From]
+  change Tarn.EVM.From cd _ _ (.pure [] pre)
+  rw [Tarn.EVM.From]
   exact ⟨3, rfl⟩",
         "unscanned external import Fault in Statements",
     );
@@ -674,7 +674,7 @@ fn claim_closure_enters_definitions_and_instances() {
     let inspect = |name: &str| tarn(tmp.path(), &["inspect", "--claim", name], true);
 
     let log = inspect("Spec.Hidden.byDefinition");
-    for module in ["Tarn.Tx.Tree", "Tarn.Tx.Run", "Tarn.Tx.Machine", "Tarn.Lang", "Tarn.Evm"] {
+    for module in ["Tarn.Tx.Tree", "Tarn.Tx.Run", "Tarn.Tx.Machine", "Tarn.Machine", "Tarn.Lang"] {
         assert!(closure_lines(&log, module, "pinned") > 0);
     }
     assert!(closure_lines(&log, "Main", "project") > 0);

@@ -78,7 +78,7 @@ def resumeLoop (cd : TxCall) : Tail :=
   fun m => notifications cd (m.stack.headD 0) m.own m.ret
 
 theorem notifications_sound (cd : TxCall) (n : Nat) (s : Own) (d : List Nat) (hn : n < W) :
-    From cd code ⟨⟨3, [n], storeWord (fun _ => 0) 0 (cd.toCall 0)⟩, s, d⟩
+    EVM.From cd code ⟨3, [n], storeWord (fun _ => 0) 0 (cd.toCall 0), s, d⟩
       (notifications cd n s d) := by
   induction n generalizing s d with
   | zero =>
@@ -88,15 +88,15 @@ theorem notifications_sound (cd : TxCall) (n : Nat) (s : Own) (d : List Nat) (hn
   | succ n ih =>
     have small := Nat.mod_eq_of_lt (show n < W by omega)
     have h := checkSegments_sound loop_checked (resumeLoop cd) (Env.start cd s (n+1) d)
-      (by simp [loopPath, Segments.Ready, Plan.Needs, Sym.den, notify, back, Frame.den,
+      (by simp [loopPath, Segments.Ready, Plan.Needs, Sym.den, notify, back, Frame.den, EVM.frame,
         Mem.den, payload, SymStore.den, SymStore.gen, Env.start, Env.reply, Env.success,
         resumeLoop, small, ih _ _ (by omega)])
     rw [notifications]
-    simp [loopPath, Segments.start, Segments.den, headFrame, Frame.den, Plan.eval,
+    simp [loopPath, Segments.start, Segments.den, headFrame, Frame.den, EVM.frame, Plan.eval,
       notify, back, resumeLoop, Env.start, Env.reply, Env.success, payload, Mem.den,
       Sym.den, SymStore.den, SymStore.gen, small, Input.den, Kernel.bytesAt_word,
       Kernel.loadWord_store_same, message, TxCall.sender] at h ⊢
-    refine Eq.mp (congrArg (From cd code _) ?_) h
+    refine Eq.mp (congrArg (EVM.From cd code _) ?_) h
     apply congrArg (RunWith.ask _ _)
     funext r
     cases r <;> rfl

@@ -443,7 +443,7 @@ fn tx_sources(entry: &str) -> Result<PathBuf> {
     let paths = run_command(Command::new("lake").args(["env", "printenv", "LEAN_SRC_PATH"]))?;
     let core = env::split_paths(String::from_utf8(paths)?.trim())
         .map(|p| p.join("Tarn"))
-        .find(|p| p.join("Tx/Machine.lean").is_file())
+        .find(|p| p.join("Machine.lean").is_file())
         .ok_or("cannot locate Tx in the Lake source path")?;
     library_hashes(&core, pins::TX)?;
     Ok(core)

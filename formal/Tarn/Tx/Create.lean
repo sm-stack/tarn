@@ -12,6 +12,7 @@ import Tarn.Tx.Open
 
 namespace Tarn.Tx.DAG
 open Kernel
+open EVM (ofStock From frame segment)
 
 private local instance : Modulus P := ⟨by decide, by decide⟩
 
@@ -34,16 +35,16 @@ def born (s : Own) (k : List Nat → Nat → Own → Run) : Created → Run
 
 def creates (cd : TxCall) (s : Own) (value : Nat) (salt : Option Nat) (init : List Nat)
     (k : List Nat → Nat → Own → Run) : Run :=
-  if (cd.static || decide (initLimit < init.length)) = true then .halts
+  if (cd.static || decide (EVM.initLimit < init.length)) = true then .halts
   else .ask (.create value salt init) s (born s k)
 
-def createOp (salt : Option Nat) : Tx.Op := if salt.isSome then .create2 else .create
+def createOp (salt : Option Nat) : EVM.Instr := if salt.isSome then .create2 else .create
 
 /-- Where the instruction is, for code at `pc` that puts the initcode in
     memory. -/
 def Init.start (code : List Nat) (pc : Nat) : Init → Option Nat
   | .plain x => x.copied code pc
-  | .image _ => if opcode code pc = some (.base .codecopy,pc+1) then some (pc+1) else none
+  | .image _ => if opcode code pc = some (ofStock .codecopy,pc+1) then some (pc+1) else none
 
 /-- The stack there. CODECOPY takes the whole image to 0. -/
 def Init.stack (code : List Nat) (image : Nat) (ts : List Tag) : Init → Option (List Tag)
@@ -77,28 +78,37 @@ def make (g : Nodes) (w : Witness) (code : List Nat) (image : Nat) (s : CState)
 /-- The instruction. The stack and the initcode are given. -/
 theorem creates_ok {code cd} {ex : Extra} {pc v off len : Nat} {salt : Option Nat} {own : Own}
     {rest : List Nat} {mem : Nat → Nat} {e : Kernel.Env} {j : Nat} {k : List Nat → Tail}
-    (dec : fetch (ex.full code) pc = some (createOp salt,pc+1))
-    (next : ∀ d a own, a < W → From cd (ex.full code) ⟨⟨pc+1,a::rest,mem⟩,own,d⟩ (k d (bindWord e j a) own)) :
-    From cd (ex.full code) ⟨⟨pc,v::off::len::(salt.toList ++ rest),mem⟩,own,ex.ret⟩
+    (dec : EVM.fetch (ex.full code) pc = some (createOp salt,pc+1))
+    (next : ∀ d a own, a < W → From cd (ex.full code) (frame ⟨pc+1,a::rest,mem⟩ own d) (k d (bindWord e j a) own)) :
+    From cd (ex.full code) (frame ⟨pc,v::off::len::(salt.toList ++ rest),mem⟩ own ex.ret)
       (creates cd own v salt (bytesAt mem off len) fun d a s => k d (bindWord e j a) s) := by
-  have after : ∀ r, From cd (ex.full code) (Tx.created (pc+1) rest mem own r)
-      (born own (fun d a s => k d (bindWord e j a) s) r) := by
-    intro r
+  have after : ∀ f : Created → EVM.State,
+      (∀ d, f (.failed d) = frame ⟨pc+1,0::rest,mem⟩ own d) →
+      (∀ a st l, f (.ok a st l) = frame ⟨pc+1,a % 2^160::rest,mem⟩ (own.afterCall st l) []) →
+      ∀ r, From cd (ex.full code) (f r) (born own (fun d a s => k d (bindWord e j a) s) r) := by
+    intro f no yes r
     cases r with
-    | failed d => exact next _ _ _ (by decide)
-    | ok a st added => exact next _ _ _ (Nat.lt_trans (Nat.mod_lt _ (by decide : 0 < 2^160)) (by decide))
+    | failed d => rw [no]; exact next _ _ _ (by decide)
+    | ok a st l =>
+      rw [yes]
+      exact next _ _ _ (Nat.lt_trans (Nat.mod_lt _ (by decide : 0 < 2^160)) (by decide))
   unfold creates
   rw [bytesAt_length]
   cases salt <;> (
     split
     · rename_i yes
+      replace yes : cd.static = true ∨ EVM.initLimit < len := by
+        simpa only [Bool.or_eq_true,decide_eq_true_eq] using yes
       rw [From]
-      exact ⟨1,by simp only [segment,step,dec,createOp,execute,Option.isSome,Option.toList,List.cons_append,
+      exact ⟨1,by simp only [segment,EVM.step,frame,dec,createOp,EVM.execute,Option.isSome,Option.toList,List.cons_append,
         List.nil_append,ite_true,ite_false,Bool.false_eq_true,ite_eq_left yes]⟩
     · rename_i no
+      replace no : ¬ (cd.static = true ∨ EVM.initLimit < len) := by
+        simpa only [Bool.or_eq_true,decide_eq_true_eq] using no
       rw [From]
-      exact ⟨1,_,by simp only [segment,step,dec,createOp,execute,Option.isSome,Option.toList,List.cons_append,
-        List.nil_append,ite_true,ite_false,Bool.false_eq_true,ite_eq_right no],after⟩)
+      refine ⟨1,_,by simp only [segment,EVM.step,frame,dec,createOp,EVM.execute,Option.isSome,Option.toList,List.cons_append,
+        List.nil_append,ite_true,ite_false,Bool.false_eq_true,ite_eq_right no]; rfl,?_⟩
+      exact after _ (fun _ => rfl) fun _ _ _ => rfl)
 
 /-- The initcode is in memory at the instruction, and the code up to it
     takes only what CODECOPY needs from the stack. -/
@@ -108,7 +118,7 @@ theorem init_ok {g w code cd} {ex : Extra} {s x pc tags e m own} (v : Valid g w)
     ∃ st, Stack w.low cd e tags st ∧ ∀ off len n, TagOk P cd.toCall Kernel.noLoops e w.low len n →
       x.lies g w ex.image.length s off len = true →
       ∃ mem, bytesAt mem off n = x.bytes ex.image cd.toCall (value g cd e) ∧ ∀ r,
-        From cd (ex.full code) ⟨⟨pc,st,mem⟩,own,ex.ret⟩ r → From cd (ex.full code) ⟨m,own,ex.ret⟩ r := by
+        From cd (ex.full code) (frame ⟨pc,st,mem⟩ own ex.ret) r → From cd (ex.full code) (frame m own ex.ret) r := by
   cases x with
   | plain x =>
     cases stack
@@ -142,7 +152,7 @@ theorem init_ok {g w code cd} {ex : Extra} {s x pc tags e m own} (v : Valid g w)
     refine ⟨copyCode (ex.full code) code.length 0 ex.image.length m.mem,?_,fun q run => ?_⟩
     · rw [image_bytes ex code xs.length m.mem,read]
       rfl
-    · exact onward (by simp only [step,hm.1,dec,execute,baseStep,baseRet,execI,eq]; rfl) run
+    · exact onward (step_next (hm.1.symm ▸ dec) (by simp only [execI,eq,hm.1])) run
 
 theorem make_ok {z g w code cd} {ex : Extra} {image s value salt x j t} {k : List Nat → Tail} (v : Valid g w)
     (size : ex.image.length = image) (h : make g w code image s value salt x j = some t)

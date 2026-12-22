@@ -28,7 +28,7 @@ inductive Plan where
   | back (frame : Frame)
   deriving DecidableEq
 
-abbrev Tail := State → Run
+abbrev Tail := EVM.State → Run
 
 def Plan.eval (next : Env → Run) (tail : Tail) (e : Env) : Plan → Run
   | .invalid => .halts -- excluded by valid
@@ -63,7 +63,7 @@ def Plan.Needs (next : Env → Prop) (code : List Nat) (tail : Tail) (e : Env) :
   | .asks _ _ _ i f k => (∀ d, f.Needs next code tail (e.reply i.retId d)) ∧
       ∀ d, k.Needs next code tail (e.reply i.retId d)
   | .join => next e
-  | .back f => From e.cd code (f.den e) (tail (f.den e))
+  | .back f => EVM.From e.cd code (f.den e) (tail (f.den e))
 
 abbrev Plan.Ready := Plan.Needs (fun _ => False)
 
@@ -92,42 +92,42 @@ def Sym.addrOK : Sym → Bool
   | _ => false
 
 def tick (destOK : Nat → Bool) (go : Frame → Plan) (pc : Nat) (s : SymStore) (retId : Nat) :
-    Op → List Sym → Mem → Plan
-  | .base (.push v), st, m => go ⟨pc, .lit v :: st, m, s, retId⟩
-  | .base .not, .lit n :: st, m => go ⟨pc, .lit (W - 1 - n) :: st, m, s, retId⟩
-  | .base .pop, _ :: st, m => go ⟨pc, st, m, s, retId⟩
-  | .base (.dup j), st, m =>
+    EVM.Instr → List Sym → Mem → Plan
+  | .push v, st, m => go ⟨pc, .lit v :: st, m, s, retId⟩
+  | .not, .lit n :: st, m => go ⟨pc, .lit (W - 1 - n) :: st, m, s, retId⟩
+  | .pop, _ :: st, m => go ⟨pc, st, m, s, retId⟩
+  | .dup j, st, m =>
     match dupN j st with
     | some xs => go ⟨pc, xs, m, s, retId⟩
     | none => .invalid
-  | .base (.swap j), st, m =>
+  | .swap j, st, m =>
     match swapN j st with
     | some xs => go ⟨pc, xs, m, s, retId⟩
     | none => .invalid
-  | .base .cdload, .lit o :: st, m => go ⟨pc, .arg o :: st, m, s, retId⟩
-  | .base .cdsize, st, m => go ⟨pc, .calldataSize :: st, m, s, retId⟩
-  | .base .callvalue, st, m => go ⟨pc, .value :: st, m, s, retId⟩
-  | .base .shr, .lit n :: a :: st, m => go ⟨pc, .shr n a :: st, m, s, retId⟩
-  | .base .shl, .lit n :: .lit a :: st, m =>
+  | .cdload, .lit o :: st, m => go ⟨pc, .arg o :: st, m, s, retId⟩
+  | .cdsize, st, m => go ⟨pc, .calldataSize :: st, m, s, retId⟩
+  | .callvalue, st, m => go ⟨pc, .value :: st, m, s, retId⟩
+  | .shr, .lit n :: a :: st, m => go ⟨pc, .shr n a :: st, m, s, retId⟩
+  | .shl, .lit n :: .lit a :: st, m =>
     go ⟨pc, .lit (if n < 256 then (a * 2 ^ n) % W else 0) :: st, m, s, retId⟩
   | .caller, st, m => go ⟨pc, .caller :: st, m, s, retId⟩
   | .address, st, m => go ⟨pc, .address :: st, m, s, retId⟩
-  | .retSize, st, m => go ⟨pc, .size retId :: st, m, s, retId⟩
-  | .retCopy, .lit dst :: .lit off :: .lit len :: st, m =>
+  | .retsize, st, m => go ⟨pc, .size retId :: st, m, s, retId⟩
+  | .retcopy, .lit dst :: .lit off :: .lit len :: st, m =>
     .bounds retId (off + len) (go ⟨pc, st, m.copy retId dst off len, s, retId⟩)
-  | .base .and, .lit mask :: a :: st, m =>
+  | .and, .lit mask :: a :: st, m =>
     if mask = 2^160 - 1 then go ⟨pc, .low160 a :: st, m, s, retId⟩ else .invalid
-  | .base .eq, a :: b :: st, m => go ⟨pc, .eq a b :: st, m, s, retId⟩
-  | .base .add, a :: b :: st, m => go ⟨pc, .add a b :: st, m, s, retId⟩
-  | .base .sub, a :: b :: st, m => go ⟨pc, .sub a b :: st, m, s, retId⟩
-  | .base .gt, a :: b :: st, m => go ⟨pc, .lt b a :: st, m, s, retId⟩
-  | .base .lt, a :: b :: st, m => go ⟨pc, .lt a b :: st, m, s, retId⟩
-  | .base .iszero, a :: st, m => go ⟨pc, .zero a :: st, m, s, retId⟩
-  | .base .mstore, .lit o :: v :: st, m => go ⟨pc, st, m.store o v, s, retId⟩
-  | .base .mload, .lit o :: st, m => go ⟨pc, .read m o :: st, m, s, retId⟩
-  | .base .keccak, .lit 0 :: .lit 64 :: st, .store (.store m 32 base) 0 key =>
+  | .eq, a :: b :: st, m => go ⟨pc, .eq a b :: st, m, s, retId⟩
+  | .add, a :: b :: st, m => go ⟨pc, .add a b :: st, m, s, retId⟩
+  | .sub, a :: b :: st, m => go ⟨pc, .sub a b :: st, m, s, retId⟩
+  | .gt, a :: b :: st, m => go ⟨pc, .lt b a :: st, m, s, retId⟩
+  | .lt, a :: b :: st, m => go ⟨pc, .lt a b :: st, m, s, retId⟩
+  | .iszero, a :: st, m => go ⟨pc, .zero a :: st, m, s, retId⟩
+  | .mstore, .lit o :: v :: st, m => go ⟨pc, st, m.store o v, s, retId⟩
+  | .mload, .lit o :: st, m => go ⟨pc, .read m o :: st, m, s, retId⟩
+  | .keccak, .lit 0 :: .lit 64 :: st, .store (.store m 32 base) 0 key =>
     go ⟨pc, .hash key base :: st, .store (.store m 32 base) 0 key, s, retId⟩
-  | .base .keccak, .lit 0 :: .lit 64 :: st, .store (.store m 0 key) 32 base =>
+  | .keccak, .lit 0 :: .lit 64 :: st, .store (.store m 0 key) 32 base =>
     go ⟨pc, .hash key base :: st, .store (.store m 0 key) 32 base, s, retId⟩
   | .sload, k :: st, m => go ⟨pc, s.load false k :: st, m, s, retId⟩
   | .tload, k :: st, m => go ⟨pc, s.load true k :: st, m, s, retId⟩
@@ -137,26 +137,26 @@ def tick (destOK : Nat → Bool) (go : Frame → Plan) (pc : Nat) (s : SymStore)
     match splitN n st with
     | some (ts, rest) => .write (go ⟨pc, rest, .store m 0 v, s.log ts v, retId⟩)
     | none => .invalid
-  | .base .jumpdest, st, m => go ⟨pc, st, m, s, retId⟩
-  | .base .jumpi, .lit d :: c :: st, m =>
+  | .jumpdest, st, m => go ⟨pc, st, m, s, retId⟩
+  | .jumpi, .lit d :: c :: st, m =>
     if destOK d then branchOn c (go ⟨pc, st, m, s, retId⟩) (go ⟨d, st, m, s, retId⟩)
     else .invalid
-  | .base .jump, .lit d :: st, m =>
+  | .jump, .lit d :: st, m =>
     if destOK d then
       let dest : Frame := ⟨d, st, m, s, retId⟩
       if d < pc then .back dest else go dest
     else .invalid
-  | .base .ret, .lit 0 :: .lit 0 :: _, _ => .ret s none
-  | .base .ret, .lit 0 :: .lit 32 :: _, .store _ 0 v => .ret s (some v)
-  | .base .revert, .lit 0 :: .lit 0 :: _, _ => .revert
-  | .base .revert, .lit 0 :: .lit 36 :: _, .store (.store _ 0 (.lit a)) 32 (.lit b) => .error36 a b
+  | .ret, .lit 0 :: .lit 0 :: _, _ => .ret s none
+  | .ret, .lit 0 :: .lit 32 :: _, .store _ 0 v => .ret s (some v)
+  | .revert, .lit 0 :: .lit 0 :: _, _ => .revert
+  | .revert, .lit 0 :: .lit 36 :: _, .store (.store _ 0 (.lit a)) 32 (.lit b) => .error36 a b
   | .call, .lit gas :: a :: v :: .lit i :: .lit n :: .lit o :: .lit l :: st, m =>
     if a.addrOK && inScope s retId st m then
       let out := m.output (retId+1) o l
       .calls s a v gas ⟨retId,m,i,n⟩ (go ⟨pc, .lit 0 :: st, out, s, retId+1⟩)
         (go ⟨pc, .lit 1 :: st, out, .root (s.gen+1), retId+1⟩)
     else .invalid
-  | .base .staticcall, .lit gas :: a :: .lit i :: .lit n :: .lit o :: .lit l :: st, m =>
+  | .staticcall, .lit gas :: a :: .lit i :: .lit n :: .lit o :: .lit l :: st, m =>
     if decide (gas ≠ W - 1) && a.addrOK && inScope s retId st m then
       let out := m.output (retId+1) o l
       .asks s a gas ⟨retId,m,i,n⟩ (go ⟨pc, .lit 0 :: st, out, s, retId+1⟩)
@@ -184,7 +184,8 @@ def Cursor.advance : Nat → Cursor → Cursor
     advance n ⟨pc+1, rest, left⟩
 
 def Cursor.fetch (code : List Nat) (c : Cursor) (pc : Nat) :=
-  if pc < c.pc then Tx.fetch code pc else decodeAt (drop (pc - c.pc) c.bytes) pc
+  if pc < c.pc then EVM.fetch code pc else
+    (EVM.decode (drop (pc - c.pc) c.bytes)).map fun (i, len) => (i, pc + len)
 
 def Cursor.dest (code : List Nat) (c : Cursor) (d : Nat) :=
   if d < c.pc then isDest code d else elem d (jumpdests c.bytes c.pc c.skip)
