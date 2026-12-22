@@ -1074,6 +1074,10 @@ computed, and a slot that is written over whole is not read. A `require` that
 goes was never going to fail, so no revert changes.
 
 An entry with a `branch`, whose arms meet again, is left as `fuse` leaves it.
+The reader makes none of a source, so only a program written with
+[Build](Build.lean) has one. The trace of the build then has
+`tidy skipped: entry contains branch`, and any other reason why the search
+gave up is named the same way.
 Facts are about words and never about storage, and a bound of one word by
 another that is no constant is used only for its bits.
 
@@ -1085,6 +1089,72 @@ creation. `checkFrom` in [Flow](Flow.lean) passes them on, and `ask` takes the
 address of a node on the list as it is. The list is empty where a method or
 the body of a loop begins, and a node leaves it when a word is bound that it
 may read.
+
+### Each rule, its mutant and its users
+
+This table is of Phase 11d and stays as it was then. *Refused* is what the
+check turns down where the rule would be unsound: a source that differs in the
+one fact under the same proposal, or a proposal that claims too much. Names
+without a file are of [Test/Tx/Tidy](../../Test/Tx/Tidy.lean) for Tidy and
+Narrow and of [Test/Tx/Fuse](../../Test/Tx/Fuse.lean) for Fuse. *Needed by*
+was measured with the rule taken out of a copy of the checker: those projects'
+certificates then fail, or `fuse` leaves another entry. 18 runtimes and their
+constructors were tried. A rule with no user there is held by its tests alone.
+
+| Rule | Refused | Needed by |
+| --- | --- | --- |
+| **Tidy: bits** | | |
+| AND | `count (2^64)`, `again (2^64)` | deployer, pool, vault |
+| OR, XOR | `joined` of 256, and with ADD | batch, errors, payouts, pool |
+| LT, EQ, ISZERO are 0 or 1 | `sign` with SUB, XOR, OR | 15 projects, all but create, phaseb and tx |
+| ADD below 2^256 | `count (2^256-1)` | vault |
+| MUL below 2^256 | `product` with a factor of 65 or 256 bits | pool |
+| DIV by its dividend | `part .div` of 65 bits, and with its operands exchanged | none |
+| MOD by its first operand | `part .mod` of 65 bits | none |
+| SHL by a constant | `halves` by 127 | pool, vault |
+| SHR by a constant | `shifted` by 95 and by a word | pool, vault |
+| CALLER, ADDRESS | `who` with ORIGIN; `rejectWideOwner` in vault | 13 projects |
+| CREATE, CREATE2 | `child` with GAS, a reply, an argument or EXTCODEHASH, and as 159 bits | create, deployer, factory, payouts |
+| The flag of a call | `sent` with GAS, a reply or an argument | calls, errors, factory and its wallet, payouts, pool, router and its vault |
+| An index has the bits of its count | `bounded (2^65-1)` | none |
+| **Tidy: operations with one value** | | |
+| LT that the bits make true | `below m64 m64`, `below (2^65-1)` | none |
+| LT that the bits make false | `above m64 (m64-1)`, `above (2^65-1)` | pool |
+| A sum is not below its operand | `needed (count (2^256-1))`; `rejectWideNonce` in vault | vault |
+| The operand by another name | `again (2^64)`; `rejectMisnamed` in vault | vault |
+| **Tidy: operations that leave a word** | | |
+| AND with a mask that covers it, or a part of a packed slot (`cut`) | `bareWord`, `halves (low-1)`, `halves (low+2^128)` | 15 projects need one of the two, pool and vault `cut` |
+| OR, XOR, ADD with zero | the same with 1 | pool |
+| SHL, SHR by zero | the same with 1 | deployer, errors, pool, vault |
+| EQ of a flag with 1 | `flag 3 1`, `flag 1 0`, `flag 3 2` | 10 projects |
+| A read whose word is written over | `halves (low+2^128)` | vault |
+| **Tidy: tests on the way** | | |
+| A test that held holds | `arms 2 3`, `lengths` without its first test | batch, errors, payouts |
+| A test that failed fails | `arms 3 2`, `needed ways` | errors |
+| Both sides of an AND that held | `sided` with OR, XOR, ADD, and of one that failed | none |
+| Both sides of an OR that failed | `sided` with AND, XOR, ADD, and of one that held | 15 projects |
+| `x < c` held bounds `x` | `under (2^160+1)` | none |
+| `c < x` failed bounds `x` | `ranged (addr+1)`, `fork`; `rejectHighBound` in payouts | 15 projects |
+| EQ held: one word for the other | `lengths` with LT, `lengths` without its first test | batch, payouts |
+| EQ held: the bits of the other | `equals` with XOR, with other words and without its test; `either` | none |
+| A turn knows its test | `walk 8` | batch, errors, payouts |
+| After the last turn the test failed | `needed` in a turn of the same test | none |
+| After the last turn the index is the count | `asCount true` | none |
+| **Narrow: an address without a mask** | | |
+| `c < x` failed | `facts (ranged (addr+1))`; `rejectUnboundedAddress` in payouts | calls, payouts, factory/wallet, router/vault |
+| `x < c` held | `facts` under `2^160+1` | none |
+| Through ISZERO and an OR that failed | `facts` with the test the other way, `oneOf` that held | calls, payouts, factory/wallet, router/vault |
+| Through an AND that held | `two` that failed | none |
+| CALLER, ADDRESS | `rejectOrigin` in calls | errors, router/vault |
+| CREATE, CREATE2 | `rejectGasAsChild`, `rejectAfterChild` in calls | factory |
+| **Fuse** | | |
+| A key that is read or written again | a write, a call or a creation between | errors, pool, vault |
+| Constant keys that differ | a key from the calldata | pool |
+| Known where arms meet, if both leave it | arms that write different words, or one that writes | none |
+| Known through a loop without calls | a turn that writes the key, may write it, or calls | none |
+| A write that the next one covers | a read of the store, a call or a way out between | pool, vault |
+| The same past a `require` | `static_sees`; `keepsFirstWrite` in vault | pool, vault |
+| The same past a log | as past a `require` | none |
 
 ### A schedule for each method
 

@@ -17,6 +17,8 @@ check: regen
 	grep -q '^wsub ' out/Witness.graph
 	! grep -q '^wsub ' out/Witness.ir
 	test -s out/Witness.rewrite
+	cd formal && lake build +Tarn.Tx.Generate && lake env lean --run Skipped.lean > ../out/Skipped.trace
+	grep -qx '  tidy skipped: entry contains branch' out/Skipped.trace
 	cd ../.. && cargo test --offline --release -p evmrun --test phaseb -- kernels --ignored --nocapture --test-threads=1
 
 .PHONY: audit

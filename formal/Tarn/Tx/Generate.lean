@@ -370,7 +370,8 @@ def emitEntry (graphName file : String) (a : Entry) (image := 0) (ns := "Verifie
   let ir ← IO.FS.readFile (path ++ ".ir")
   let facts ← IO.FS.readFile (path ++ ".facts")
   let source := (← IO.FS.readFile ("../out/" ++ graphName ++ ".graph")).splitOn "\n"
-  let a := a.tidied
+  let (a,skipped) := a.tidied
+  if let some why := skipped then IO.println s!"  {why}"
   -- What `fuse` alone left out still has a node.
   let gone := (a.nodes.zip source).zipIdx.filterMap fun ((n,line),i) =>
     if n matches .wvar _ && !line.startsWith "effect " then some i else none

@@ -3,7 +3,7 @@
    entry with the checker's own functions, gives each node the simplest one
    that they accept, and then drops what nothing reads any more. An entry
    that has a `branch` stays as `fuse` leaves it, and so does one for which
-   the check fails. -/
+   the check fails. The trace of the build names the reason. -/
 import Tarn.Tx.Tidy
 
 namespace Tarn.Tx.DAG
@@ -292,7 +292,7 @@ private partial def walk (c : Ctx) (n : Nat) : Flow → Path → Walk (Flow × P
     | .destroys x => last fun f => .destroys (f x)
     | .relay ok => last fun _ => .relay ok
     | .revert x => last fun f => .revert (x.map f)
-    | .pass | .branch .. => throw "arms that meet again"
+    | .pass | .branch .. => throw "entry contains branch"
 
 /-- Nodes and words with other numbers. -/
 private def Flow.map (f : Nat → Nat) : Flow → Flow
@@ -494,10 +494,11 @@ def find (a : Entry) : Except String Result := do
 
 end Tidying
 
-/-- The entry that is lowered: a simpler one, or what `fuse` leaves. -/
-def Entry.tidied (a : Entry) : Entry :=
+/-- The entry that is lowered: a simpler one, or what `fuse` leaves with a
+    line for the trace that says why. -/
+def Entry.tidied (a : Entry) : Entry × Option String :=
   match Tidying.find a with
-  | .ok r => r.entry
-  | .error _ => a.fuse
+  | .ok r => (r.entry,none)
+  | .error why => (a.fuse,some s!"tidy skipped: {why}")
 
 end Tarn.Tx.DAG
