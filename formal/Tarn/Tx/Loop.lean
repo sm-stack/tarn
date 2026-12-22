@@ -6,6 +6,7 @@ import Tarn.Tx.Control
 
 namespace Tarn.Tx.DAG
 open Kernel
+open EVM (ofStock From frame)
 
 private local instance : Modulus P := ⟨by decide, by decide⟩
 
@@ -396,7 +397,7 @@ theorem loop_ok {g w code cd} {ex : Extra} {h : Head} {ids s t back a b z} {body
 def ends (g : Nodes) (w : Witness) (code : List Nat) (s t : CState) (js ys : List Nat) : Bool :=
   match s.tags with
   | .lit d :: ts =>
-    decide (opcode code s.pc = some (.base .jump,s.pc+1) ∧ isDest code d = true ∧ t = cut d t.tags ∧
+    decide (opcode code s.pc = some (ofStock .jump,s.pc+1) ∧ isDest code d = true ∧ t = cut d t.tags ∧
       js.Nodup ∧ js.length = ys.length) && g.all wordy &&
     slots g w (w.low.takeWhile (avoids js)).length js ys ts t.tags
   | _ => false
@@ -422,7 +423,7 @@ theorem ends_ok {g w code cd} {ex : Extra} {s t js ys z k} (v : Valid g w)
     obtain ⟨y,_,rfl⟩ := List.mem_map.mp hx
     exact value_lt words he cd y
   refine onward ?_ (next _ own ⟨d,r,m.mem⟩ ⟨e,hz,same⟩ lt ⟨by rw [tt]; rfl,?_,by rw [tt]; exact memOk_nil' _⟩)
-  · simp [step,hm.1,dec,execute,baseStep,execI,eq,dest,liftStep,baseRet]
+  · exact step_next (hm.1.symm ▸ dec) (by simp [execI,eq,dest])
   · refine slots_ok v he lt (taken _ _) same (fun p hp => ?_) ok hs
     refine assigned e js _ nd (by simpa using len) (p.1,value g cd e p.2) ?_
     rw [List.zip_map_right]

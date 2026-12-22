@@ -217,11 +217,11 @@ From the manifest directory run `tarn build`, `tarn verify`, `tarn inspect`
 and `tarn audit [runtime]`. The default runtime is `out/Witness.hex`.
 
 1. **Statement definitions.** Read the entry and its dependencies, the
-   shared definitions in `Lang.lean`, `Plain.lean`, `Core.lean`, `Evm.lean`,
-   `Surface/Types.lean`, `Surface/Checked.lean`, `Surface/PreludeSpec.lean`
+   shared definitions in `Lang.lean`, `Plain.lean`, `Core.lean`,
+   `Machine.lean` (the EVM, with `Runs`; not `Evm.lean`), `Surface/Types.lean`, `Surface/Checked.lean`, `Surface/PreludeSpec.lean`
    (`errorPayload`, `argWord` and selectors), the ABI definitions
    (`Surface/Dispatch.lean`, `SolidityABI.lean`) and `Tarn.Tx` modules
-   `Tree`, `Run`, `Machine`, `Actions` (including `boolWord`, and
+   `Tree`, `Run`, `Actions` (including `boolWord`, and
    `fieldOf` and `withField` for fields that share a slot, and `Element` and
    `CallArray.item` for arrays) and `External`. For ecrecover also read
    `Tx.recover` in `Recover`: its answer is a parameter of the model. With
@@ -233,8 +233,8 @@ and `tarn audit [runtime]`. The default runtime is `out/Witness.hex`.
    `callData`, `replyBytes`, `replyAt`, `relay` and `succeed` in `Calls`,
    `received` in `Actions`, `Query` in `Query` and `output` in `ImageDef`. For what is read of accounts and for
    SELFDESTRUCT also read `withCode`, `codeWord`, `codeWords` and `destroy`
-   in `Calls`. For creations also read `create` and `installed` there, `created`
-   and `initLimit` in `Machine` and `embed` in `ImageDef`: the bytes of an
+   in `Calls`. For creations also read `create` and `installed` there, `initLimit`
+   in `Machine.lean` and `embed` in `ImageDef`: the bytes of an
    embedded child follow the runtime in the theorem. A Spec about replies uses `Allowed`, `Run.wp`, `Locked`,
    `Preserves` and `Leaves` in `Answers`. `route` in `External` says when
    `receive` and `fallback` run. Without them empty calldata reverts even
@@ -243,7 +243,7 @@ and `tarn audit [runtime]`. The default runtime is `out/Witness.hex`.
    `ask`, and `Question.Answer` types the reply. A closed STATICCALL has the
    gas operand `W - 1` and nothing else does. EXTCODECOPY of an account
    without code in `codeAt` asks for it. STOP ends a run with no words, and a run past the last byte
-   is stuck. Opcodes without a rule are listed at the head of `Machine.lean`: SIGNEXTEND,
+   is stuck. Opcodes without a rule are listed at the head of `Machine.lean`:
    CODESIZE, PC, MSIZE, INVALID and SLOTNUM, for the reasons in the Tx design.
 2. **Frontend.** Review `Schema`, `Dispatch`, `Reader` and `Segments` with
    the shared frontend. Action types register through `Surface/Helpers`.
@@ -264,7 +264,7 @@ and `tarn audit [runtime]`. The default runtime is `out/Witness.hex`.
    execution result. `Bridge.Vault` also has `Outer` and `Faithful`,
    and `Bridge.Deploy` has `Builds` for the frame of the child's constructor.
 
-Tx audit checks **77 pins** (27 stateless plus 50 additional). The
+Tx audit checks **78 pins** (27 stateless plus 51 additional). The
 additional pins include shared proof modules that introduce syntax or
 instances. The transitive `Tarn.Tx.Dispatch` guard has no proof-directory
 exception. Audit scans all project Lean sources under `formal/` outside
@@ -337,8 +337,8 @@ handler output. The EthLib layer retains its own assumptions.
   `IR.lean` and its default `P` in `Lang.lean`, the `Mod` operations in
   `Plain.lean`, and the `rfl` line in the example's `Statements.lean` that
   pins it.
-- Report every edit to `Lang.lean`, `Plain.lean`, `Evm.lean`, `Core.lean`,
-  `DynamicReturnDef.lean`, or `IR.lean` as a change to what is trusted. Fail
+- Report every edit to `Lang.lean`, `Plain.lean`, `Evm.lean`, `Machine.lean`,
+  `Core.lean`, `DynamicReturnDef.lean`, or `IR.lean` as a change to what is trusted. Fail
   on unmodelled behavior.
 - Never weaken `Check.lean` to make an artifact pass. Fix the optimizer or
   the witness.

@@ -2,6 +2,7 @@ import Tarn.Tx.Boundary
 
 namespace Tarn.Tx.DAG
 open Kernel
+open EVM (ofStock From frame segment)
 
 -- Forget scratch memory at a cut. Both predecessors must establish
 -- exactly the same live stack, including any saved loop counter.
@@ -11,7 +12,7 @@ def fork (g : Nodes) (w : Witness) (code : List Nat) (s : CState) (i : Nat) :
     Option (CState × CState) :=
   match s.tags with
   | .lit d :: ts =>
-    if opcode code s.pc = some (.base .jumpi,s.pc+1) ∧ isDest code d = true ∧
+    if opcode code s.pc = some (ofStock .jumpi,s.pc+1) ∧ isDest code d = true ∧
         operands g w ts [i] = true then
       some (cut d (drop 1 ts), cut (s.pc+1) (drop 1 ts))
     else none
@@ -42,9 +43,9 @@ theorem fork_to {g w code cd} {ex : Extra} {s i a b k} {z : Kernel.Env → Prop}
   subst x
   by_cases zero : value g cd e i = 0
   · refine onward ?_ (hb e own ⟨s.pc+1,r,m.mem⟩ ⟨hz,zero⟩ he ⟨rfl,hs,memOk_nil' _⟩)
-    simp [step,hm.1,dec,execute,baseStep,execI,eq,zero,liftStep,baseRet]
+    exact step_next (hm.1.symm ▸ dec) (by simp [execI,eq,zero,hm.1])
   · refine onward ?_ (ha e own ⟨d,r,m.mem⟩ ⟨hz,zero⟩ he ⟨rfl,hs,memOk_nil' _⟩)
-    simp [step,hm.1,dec,execute,baseStep,execI,eq,zero,dest,liftStep,baseRet]
+    exact step_next (hm.1.symm ▸ dec) (by simp [execI,eq,zero,dest])
 
 theorem fork_ok {g w code cd ex s i a b yes no z} (v : Valid g w)
     (h : fork g w code s i = some (a,b))
@@ -58,7 +59,7 @@ theorem fork_ok {g w code cd ex s i a b yes no z} (v : Valid g w)
 def pass (code : List Nat) (s t : CState) :=
   decide (cut s.pc s.tags = t) ||
     match s.tags with
-    | .lit d :: ts => decide (opcode code s.pc = some (.base .jump,s.pc+1) ∧
+    | .lit d :: ts => decide (opcode code s.pc = some (ofStock .jump,s.pc+1) ∧
         isDest code d = true ∧ cut d ts = t)
     | _ => false
 
@@ -79,6 +80,6 @@ theorem pass_ok {g code cd ex s t z k} (h : pass code s t = true)
   change x = d at hx
   subst x
   refine onward ?_ (next e own ⟨d,r,m.mem⟩ hz he ⟨rfl,hs,memOk_nil' _⟩)
-  simp [step,hm.1,dec,execute,baseStep,execI,eq,dest,liftStep,baseRet]
+  exact step_next (hm.1.symm ▸ dec) (by simp [execI,eq,dest])
 
 end Tarn.Tx.DAG

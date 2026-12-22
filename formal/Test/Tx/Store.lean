@@ -1,6 +1,6 @@
 /- Immutable generations for storage and returndata. A word and its
    captured memory keep their original indices across later replies. -/
-import Tarn.Tx.Machine
+import Tarn.Tx.Lift
 import Tarn.Proof.Sound
 import Tarn.Proof.WordBounds
 
@@ -160,7 +160,7 @@ structure Frame where
   retId : Nat := 0
   deriving DecidableEq
 
-def Frame.den (e : Env) (s : Frame) : State :=
-  ⟨⟨s.pc, s.stack.map (Sym.den e), s.mem.den e⟩, s.own.den e, e.replies s.retId⟩
+def Frame.den (e : Env) (s : Frame) : EVM.State :=
+  EVM.frame ⟨s.pc, s.stack.map (Sym.den e), s.mem.den e⟩ (s.own.den e) (e.replies s.retId)
 
 end Tarn.Tx

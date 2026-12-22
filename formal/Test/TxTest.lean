@@ -7,83 +7,99 @@ import Tarn.Tx.Lift
 import Tarn.Tx.Query
 
 namespace Tarn.Tx.Test
+open EVM (From)
 
 -- Exercise the real decoder with a nonempty stack tail and arbitrary
 -- memory, account, return data and call value. Only BLOCKHASH pops a word.
 section
 variable (cd : TxCall) (s : Own) (st ret : List Nat) (mem : Nat → Nat)
 
+/-- The frame after a call without an output window, by the status. -/
+private def back (st : List Nat) (mem : Nat → Nat) (s : Own) (a : Bool × List Nat) : EVM.State :=
+  ⟨1, (if a.1 then 1 else 0) :: st, EVM.writeReply mem 0 0 a.2, s, a.2⟩
+
+private def replied (st : List Nat) (mem : Nat → Nat) (s : Own) : Reply → EVM.State
+  | .failed d => back st mem s (false, d)
+  | .ok d new l => back st mem (s.afterCall new l) (true, d)
+
+/-- A creation that succeeds empties the return buffer and pushes 160 bits. One
+    that fails pushes zero, keeps the account and gives what the initcode
+    reverted with. -/
+private def created (st : List Nat) (mem : Nat → Nat) (s : Own) : Created → EVM.State
+  | .failed d => ⟨1, 0 :: st, mem, s, d⟩
+  | .ok a new l => ⟨1, a % 2^160 :: st, mem, s.afterCall new l, []⟩
+
 example : [0x32, 0x3a, 0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47, 0x48, 0x4a].all
     (fun b => (decode [b]).isNone) = true := by decide +kernel
 
-example : step cd [0x32] ⟨⟨0, st, mem⟩, s, ret⟩ =
-    .next ⟨⟨1, cd.blockCtx.origin % W :: st, mem⟩, s, ret⟩ := rfl
+example : EVM.step cd [0x32] ⟨0, st, mem, s, ret⟩ =
+    .next ⟨1, cd.blockCtx.origin % W :: st, mem, s, ret⟩ := rfl
 
-example : step cd [0x3a] ⟨⟨0, st, mem⟩, s, ret⟩ =
-    .next ⟨⟨1, cd.blockCtx.gasprice % W :: st, mem⟩, s, ret⟩ := rfl
+example : EVM.step cd [0x3a] ⟨0, st, mem, s, ret⟩ =
+    .next ⟨1, cd.blockCtx.gasprice % W :: st, mem, s, ret⟩ := rfl
 
-example (n : Nat) : step cd [0x40] ⟨⟨0, n :: st, mem⟩, s, ret⟩ =
-    .next ⟨⟨1, cd.blockCtx.blockhash n % W :: st, mem⟩, s, ret⟩ := rfl
+example (n : Nat) : EVM.step cd [0x40] ⟨0, n :: st, mem, s, ret⟩ =
+    .next ⟨1, cd.blockCtx.blockhash n % W :: st, mem, s, ret⟩ := rfl
 
-example : step cd [0x41] ⟨⟨0, st, mem⟩, s, ret⟩ =
-    .next ⟨⟨1, cd.blockCtx.coinbase % W :: st, mem⟩, s, ret⟩ := rfl
+example : EVM.step cd [0x41] ⟨0, st, mem, s, ret⟩ =
+    .next ⟨1, cd.blockCtx.coinbase % W :: st, mem, s, ret⟩ := rfl
 
-example : step cd [0x42] ⟨⟨0, st, mem⟩, s, ret⟩ =
-    .next ⟨⟨1, cd.blockCtx.timestamp % W :: st, mem⟩, s, ret⟩ := rfl
+example : EVM.step cd [0x42] ⟨0, st, mem, s, ret⟩ =
+    .next ⟨1, cd.blockCtx.timestamp % W :: st, mem, s, ret⟩ := rfl
 
-example : step cd [0x43] ⟨⟨0, st, mem⟩, s, ret⟩ =
-    .next ⟨⟨1, cd.blockCtx.number % W :: st, mem⟩, s, ret⟩ := rfl
+example : EVM.step cd [0x43] ⟨0, st, mem, s, ret⟩ =
+    .next ⟨1, cd.blockCtx.number % W :: st, mem, s, ret⟩ := rfl
 
-example : step cd [0x44] ⟨⟨0, st, mem⟩, s, ret⟩ =
-    .next ⟨⟨1, cd.blockCtx.prevrandao % W :: st, mem⟩, s, ret⟩ := rfl
+example : EVM.step cd [0x44] ⟨0, st, mem, s, ret⟩ =
+    .next ⟨1, cd.blockCtx.prevrandao % W :: st, mem, s, ret⟩ := rfl
 
-example : step cd [0x45] ⟨⟨0, st, mem⟩, s, ret⟩ =
-    .next ⟨⟨1, cd.blockCtx.gaslimit % W :: st, mem⟩, s, ret⟩ := rfl
+example : EVM.step cd [0x45] ⟨0, st, mem, s, ret⟩ =
+    .next ⟨1, cd.blockCtx.gaslimit % W :: st, mem, s, ret⟩ := rfl
 
-example : step cd [0x46] ⟨⟨0, st, mem⟩, s, ret⟩ =
-    .next ⟨⟨1, cd.blockCtx.chainid % W :: st, mem⟩, s, ret⟩ := rfl
+example : EVM.step cd [0x46] ⟨0, st, mem, s, ret⟩ =
+    .next ⟨1, cd.blockCtx.chainid % W :: st, mem, s, ret⟩ := rfl
 
-example : step cd [0x47] ⟨⟨0, st, mem⟩, s, ret⟩ =
-    .next ⟨⟨1, s.store.balance % W :: st, mem⟩, s, ret⟩ := rfl
+example : EVM.step cd [0x47] ⟨0, st, mem, s, ret⟩ =
+    .next ⟨1, s.store.balance % W :: st, mem, s, ret⟩ := rfl
 
-example : step cd [0x48] ⟨⟨0, st, mem⟩, s, ret⟩ =
-    .next ⟨⟨1, cd.blockCtx.basefee % W :: st, mem⟩, s, ret⟩ := rfl
+example : EVM.step cd [0x48] ⟨0, st, mem, s, ret⟩ =
+    .next ⟨1, cd.blockCtx.basefee % W :: st, mem, s, ret⟩ := rfl
 
-example : step cd [0x4a] ⟨⟨0, st, mem⟩, s, ret⟩ =
-    .next ⟨⟨1, cd.blockCtx.blobbasefee % W :: st, mem⟩, s, ret⟩ := rfl
+example : EVM.step cd [0x4a] ⟨0, st, mem, s, ret⟩ =
+    .next ⟨1, cd.blockCtx.blobbasefee % W :: st, mem, s, ret⟩ := rfl
 
-example : step cd [0x40] ⟨⟨0, [], mem⟩, s, ret⟩ = .stuck := rfl
+example : EVM.step cd [0x40] ⟨0, [], mem, s, ret⟩ = .stuck := rfl
 
 -- SLOTNUM is not part of Osaka and has no rule.
 example : [0x4b].all
-    (fun b => (decodeAt [b] 0).isNone) = true := by decide +kernel
+    (fun b => (EVM.decode [b]).isNone) = true := by decide +kernel
 
-example : step cd [0x4b] ⟨⟨0, st, mem⟩, s, ret⟩ = .stuck := rfl
+example : EVM.step cd [0x4b] ⟨0, st, mem, s, ret⟩ = .stuck := rfl
 
 -- RETURNDATASIZE is a word whatever the length of the buffer.
-example : step cd [0x3d] ⟨⟨0, st, mem⟩, s, ret⟩ =
-    .next ⟨⟨1, ret.length % W :: st, mem⟩, s, ret⟩ := rfl
+example : EVM.step cd [0x3d] ⟨0, st, mem, s, ret⟩ =
+    .next ⟨1, ret.length % W :: st, mem, s, ret⟩ := rfl
 
-example : step cd [0x5a] ⟨⟨0, st, mem⟩, s, ret⟩ =
-    .exit (.ask .gas s fun g => ⟨⟨1, g % W :: st, mem⟩, s, ret⟩) := rfl
+example : EVM.step cd [0x5a] ⟨0, st, mem, s, ret⟩ =
+    .exit (.ask .gas s fun g => ⟨1, g % W :: st, mem, s, ret⟩) := rfl
 
 -- EXTCODESIZE asks of the low 160 bits, as the EVM does.
-example (a : Nat) : step cd [0x3b] ⟨⟨0, a :: st, mem⟩, s, ret⟩ =
-    .exit (.ask (.codeSize (a % 2^160)) s fun n => ⟨⟨1, n % W :: st, mem⟩, s, ret⟩) := rfl
+example (a : Nat) : EVM.step cd [0x3b] ⟨0, a :: st, mem, s, ret⟩ =
+    .exit (.ask (.codeSize (a % 2^160)) s fun n => ⟨1, n % W :: st, mem, s, ret⟩) := rfl
 
 -- A balance and a code hash are questions even about the own account.
-example (a : Nat) : step cd [0x31] ⟨⟨0, a :: st, mem⟩, s, ret⟩ =
-    .exit (.ask (.balance (a % 2^160)) s fun n => ⟨⟨1, n % W :: st, mem⟩, s, ret⟩) := rfl
+example (a : Nat) : EVM.step cd [0x31] ⟨0, a :: st, mem, s, ret⟩ =
+    .exit (.ask (.balance (a % 2^160)) s fun n => ⟨1, n % W :: st, mem, s, ret⟩) := rfl
 
-example (a : Nat) : step cd [0x3f] ⟨⟨0, a :: st, mem⟩, s, ret⟩ =
-    .exit (.ask (.codeHash (a % 2^160)) s fun n => ⟨⟨1, n % W :: st, mem⟩, s, ret⟩) := rfl
+example (a : Nat) : EVM.step cd [0x3f] ⟨0, a :: st, mem, s, ret⟩ =
+    .exit (.ask (.codeHash (a % 2^160)) s fun n => ⟨1, n % W :: st, mem, s, ret⟩) := rfl
 
-example (i : Nat) : step cd [0x49] ⟨⟨0, i :: st, mem⟩, s, ret⟩ =
-    .next ⟨⟨1, cd.blockCtx.blobhash i % W :: st, mem⟩, s, ret⟩ := rfl
+example (i : Nat) : EVM.step cd [0x49] ⟨0, i :: st, mem, s, ret⟩ =
+    .next ⟨1, cd.blockCtx.blobhash i % W :: st, mem, s, ret⟩ := rfl
 
 -- SELFDESTRUCT names the account that takes the balance, and halts in a
 -- static frame.
-example (to : Nat) : step cd [0xff] ⟨⟨0, to :: st, mem⟩, s, ret⟩ =
+example (to : Nat) : EVM.step cd [0xff] ⟨0, to :: st, mem, s, ret⟩ =
     if cd.static then .exit (.done .halts) else .exit (.done (.destroys (to % 2^160) s)) := rfl
 
 -- A query's handler gets a revert, before and after a question.
@@ -95,90 +111,85 @@ example (k : List Nat → Query Nat) :
 
 -- CALLCODE pops a value and DELEGATECALL has none. EIP-214 stops only a
 -- CALL with value in a static frame, so neither looks at the flag.
-example (gas v : Nat) : step cd [0xf2] ⟨⟨0, gas :: 7 :: v :: 0 :: 0 :: 0 :: 0 :: st, mem⟩, s, ret⟩ =
-    .exit (.ask (.callcode 7 v gas []) s (replied 1 st mem 0 0 s)) := rfl
+example (gas v : Nat) : EVM.step cd [0xf2] ⟨0, gas :: 7 :: v :: 0 :: 0 :: 0 :: 0 :: st, mem, s, ret⟩ =
+    .exit (.ask (.callcode 7 v gas []) s (replied st mem s)) := rfl
 
-example (gas : Nat) : step cd [0xf4] ⟨⟨0, gas :: 7 :: 0 :: 0 :: 0 :: 0 :: st, mem⟩, s, ret⟩ =
-    .exit (.ask (.delegate 7 gas []) s (replied 1 st mem 0 0 s)) := rfl
+example (gas : Nat) : EVM.step cd [0xf4] ⟨0, gas :: 7 :: 0 :: 0 :: 0 :: 0 :: st, mem, s, ret⟩ =
+    .exit (.ask (.delegate 7 gas []) s (replied st mem s)) := rfl
 
-example : step cd [0xf2] ⟨⟨0, 0 :: 2^160 :: 0 :: 0 :: 0 :: 0 :: 0 :: st, mem⟩, s, ret⟩ = .stuck := rfl
-example : step cd [0xf4] ⟨⟨0, 0 :: 2^160 :: 0 :: 0 :: 0 :: 0 :: st, mem⟩, s, ret⟩ = .stuck := rfl
+example : EVM.step cd [0xf2] ⟨0, 0 :: 2^160 :: 0 :: 0 :: 0 :: 0 :: 0 :: st, mem, s, ret⟩ = .stuck := rfl
+example : EVM.step cd [0xf4] ⟨0, 0 :: 2^160 :: 0 :: 0 :: 0 :: 0 :: st, mem, s, ret⟩ = .stuck := rfl
+
+private theorem step_at {cd : TxCall} {b : Nat} {op : EVM.Instr} {m : EVM.State} (at_ : EVM.fetch [b] m.pc = some (op, 1)) :
+    EVM.step cd [b] m = EVM.execute cd [b] m 1 op := by unfold EVM.step; rw [at_]
 
 -- CALL records any gas operand. Only the address is checked.
-example (gas : Nat) : ∃ k, step cd [0xf1] ⟨⟨0, [gas, 7, 0, 0, 0, 0, 0], mem⟩, s, ret⟩ =
+example (gas : Nat) : ∃ k, EVM.step cd [0xf1] ⟨0, [gas, 7, 0, 0, 0, 0, 0], mem, s, ret⟩ =
     .exit (.ask (.call 7 0 gas []) s k) := by
-  cases hs : cd.static <;> exact ⟨_, by simp [step, fetch, decodeAt, decode, opInstr, extension, execute, hs]; rfl⟩
+  refine ⟨replied [] mem s, ?_⟩
+  rw [step_at rfl]
+  simp [EVM.execute, bytesAt]; rfl
 
 example (gas : Nat) :
-    step cd [0xf1] ⟨⟨0, [gas, 2^160, 0, 0, 0, 0, 0], mem⟩, s, ret⟩ = .stuck := rfl
+    EVM.step cd [0xf1] ⟨0, [gas, 2^160, 0, 0, 0, 0, 0], mem, s, ret⟩ = .stuck := rfl
 
 -- STATICCALL: a gas operand of W - 1 cannot open a call, and any other
 -- cannot run a closed one, whatever the chain says of the address.
-example (h : isOpen cd 32 = true) :
-    step cd [0xfa] ⟨⟨0, [W-1, 32, 0, 0, 0, 0], mem⟩, s, ret⟩ = .stuck := by
-  change baseStep cd [0xfa] ⟨⟨0, [W-1, 32, 0, 0, 0, 0], mem⟩, s, ret⟩ 1 .staticcall = _
-  simp [baseStep, h]
+example (h : cd.chain.codeAt 32 = []) :
+    EVM.step cd [0xfa] ⟨0, [W-1, 32, 0, 0, 0, 0], mem, s, ret⟩ = .stuck := by
+  rw [step_at rfl]; simp [EVM.execute, h, show Precompile.ofAddr 32 = none from rfl]
 
 example (gas addr : Nat) (hg : gas ≠ W-1) (ha : addr < 2^160) :
-    step cd [0xfa] ⟨⟨0, [gas, addr, 0, 0, 0, 0], mem⟩, s, ret⟩ =
-      .exit (.ask (.static addr gas []) s fun a => resume 1 [] mem 0 0 s a.1 a.2) := by
-  change baseStep cd [0xfa] ⟨⟨0, [gas, addr, 0, 0, 0, 0], mem⟩, s, ret⟩ 1 .staticcall = _
-  simp [baseStep, hg, ha, bytesAt]
+    EVM.step cd [0xfa] ⟨0, [gas, addr, 0, 0, 0, 0], mem, s, ret⟩ =
+      .exit (.ask (.static addr gas []) s (back [] mem s)) := by
+  rw [step_at rfl]; simp [EVM.execute, hg, Nat.not_le.mpr ha, bytesAt]; rfl
 
-example (gas : Nat) (hg : gas ≠ W-1) :
-    step cd [0xfa] ⟨⟨0, [gas, 2^160, 0, 0, 0, 0], mem⟩, s, ret⟩ = .stuck := by
-  change baseStep cd [0xfa] ⟨⟨0, [gas, 2^160, 0, 0, 0, 0], mem⟩, s, ret⟩ 1 .staticcall = _
-  simp [baseStep, hg]
+example (gas : Nat) :
+    EVM.step cd [0xfa] ⟨0, [gas, 2^160, 0, 0, 0, 0], mem, s, ret⟩ = .stuck := by
+  rw [step_at rfl]; simp [EVM.execute]
 
 -- EXTCODECOPY of an account without code in `codeAt` is one question, and
 -- one of an account with code is none.
-example (addr : Nat) (h : (cd.chain.codeAt (addr % 2^160)).isEmpty = true) :
-    step cd [0x3c] ⟨⟨0, [addr, 0, 0, 32], mem⟩, s, ret⟩ =
-      .exit (.ask (.code (addr % 2^160)) s fun bs => ⟨⟨1, [], Tarn.copyCode bs 0 0 32 mem⟩, s, ret⟩) := by
-  change baseStep cd [0x3c] ⟨⟨0, [addr, 0, 0, 32], mem⟩, s, ret⟩ 1 .extcodecopy = _
-  simp [baseStep, h]
+example (addr : Nat) (h : cd.chain.codeAt (addr % 2^160) = []) :
+    EVM.step cd [0x3c] ⟨0, [addr, 0, 0, 32], mem, s, ret⟩ =
+      .exit (.ask (.code (addr % 2^160)) s fun bs => ⟨1, [], Tarn.copyCode bs 0 0 32 mem, s, ret⟩) := by
+  rw [step_at rfl]; simp [EVM.execute, h]; rfl
 
 example (addr : Nat) (h : (cd.chain.codeAt (addr % 2^160)).isEmpty = false) :
-    step cd [0x3c] ⟨⟨0, [addr, 0, 0, 32], mem⟩, s, ret⟩ =
-      .next ⟨⟨1, [], Tarn.copyCode (cd.chain.codeAt (addr % 2^160)) 0 0 32 mem⟩, s, ret⟩ := by
-  change baseStep cd [0x3c] ⟨⟨0, [addr, 0, 0, 32], mem⟩, s, ret⟩ 1 .extcodecopy = _
-  simp [baseStep, h, execI, liftStep, baseRet]
-
-private theorem step_at {cd : TxCall} {b : Nat} {op : Op} {m : State} (at_ : fetch [b] m.pc = some (op, 1)) :
-    step cd [b] m = execute cd [b] m 1 op := by unfold step; rw [at_]
+    EVM.step cd [0x3c] ⟨0, [addr, 0, 0, 32], mem, s, ret⟩ =
+      .next ⟨1, [], Tarn.copyCode (cd.chain.codeAt (addr % 2^160)) 0 0 32 mem, s, ret⟩ := by
+  rw [step_at rfl]; simp only [EVM.execute]
+  cases known : cd.chain.codeAt (addr % 2^160) with
+  | nil => rw [known] at h; cases h
+  | cons => rfl
 
 -- A creation is a question about the bytes in memory. In a static frame it
 -- halts, and so does one of more than 49152 bytes. The flag is read first.
 example (v salt : Nat) (h : cd.static = false) :
-    step cd [0xf0] ⟨⟨0, v :: 0 :: 1 :: st, mem⟩, s, ret⟩ =
-      .exit (.ask (.create v none [mem 0 % 256]) s (created 1 st mem s)) ∧
-    step cd [0xf5] ⟨⟨0, v :: 0 :: 1 :: salt :: st, mem⟩, s, ret⟩ =
-      .exit (.ask (.create v (some salt) [mem 0 % 256]) s (created 1 st mem s)) := by
+    EVM.step cd [0xf0] ⟨0, v :: 0 :: 1 :: st, mem, s, ret⟩ =
+      .exit (.ask (.create v none [mem 0 % 256]) s (created st mem s)) ∧
+    EVM.step cd [0xf5] ⟨0, v :: 0 :: 1 :: salt :: st, mem, s, ret⟩ =
+      .exit (.ask (.create v (some salt) [mem 0 % 256]) s (created st mem s)) := by
   constructor
-  · rw [step_at rfl]; simp [execute, h, initLimit, bytesAt]
-  · rw [step_at rfl]; simp [execute, h, initLimit, bytesAt]
+  · rw [step_at rfl]; simp [EVM.execute, h, EVM.initLimit, bytesAt]; rfl
+  · rw [step_at rfl]; simp [EVM.execute, h, EVM.initLimit, bytesAt]; rfl
 
 example (v off len salt : Nat) (h : cd.static = true) :
-    step cd [0xf0] ⟨⟨0, v :: off :: len :: st, mem⟩, s, ret⟩ = .exit (.done .halts) ∧
-    step cd [0xf5] ⟨⟨0, v :: off :: len :: salt :: st, mem⟩, s, ret⟩ = .exit (.done .halts) := by
+    EVM.step cd [0xf0] ⟨0, v :: off :: len :: st, mem, s, ret⟩ = .exit (.done .halts) ∧
+    EVM.step cd [0xf5] ⟨0, v :: off :: len :: salt :: st, mem, s, ret⟩ = .exit (.done .halts) := by
   constructor
-  · rw [step_at rfl]; simp [execute, h]
-  · rw [step_at rfl]; simp [execute, h]
+  · rw [step_at rfl]; simp [EVM.execute, h]
+  · rw [step_at rfl]; simp [EVM.execute, h]
 
 example (v off salt : Nat) :
-    step cd [0xf0] ⟨⟨0, v :: off :: 49153 :: st, mem⟩, s, ret⟩ = .exit (.done .halts) ∧
-    step cd [0xf5] ⟨⟨0, v :: off :: 49153 :: salt :: st, mem⟩, s, ret⟩ = .exit (.done .halts) := by
+    EVM.step cd [0xf0] ⟨0, v :: off :: 49153 :: st, mem, s, ret⟩ = .exit (.done .halts) ∧
+    EVM.step cd [0xf5] ⟨0, v :: off :: 49153 :: salt :: st, mem, s, ret⟩ = .exit (.done .halts) := by
   constructor
-  · rw [step_at rfl]; simp [execute, initLimit]
-  · rw [step_at rfl]; simp [execute, initLimit]
+  · rw [step_at rfl]; simp [EVM.execute, EVM.initLimit]
+  · rw [step_at rfl]; simp [EVM.execute, EVM.initLimit]
 
-example : step cd [0xf5] ⟨⟨0, [0, 0, 0], mem⟩, s, ret⟩ = .stuck := rfl
+example : EVM.step cd [0xf5] ⟨0, [0, 0, 0], mem, s, ret⟩ = .stuck := rfl
 
--- A success empties the return buffer and pushes 160 bits. A failure pushes
--- zero, keeps the account and gives what the initcode reverted with.
-example (a : Nat) (new : Store) (l : List Log) : created 1 st mem s (.ok a new l) =
-    ⟨⟨1, a % 2^160 :: st, mem⟩, s.afterCall new l, []⟩ := rfl
-example (d : List Nat) : created 1 st mem s (.failed d) = ⟨⟨1, 0 :: st, mem⟩, s, d⟩ := rfl
 end
 
 -- Remove the acquisition, or discard the balance and amount without
@@ -337,6 +348,7 @@ theorem masked_reads (cd : TxCall) (pre : Own) :
       [0x33,0x30,0x55,0x5f,0x5c,0x5f,0x54,0x55,0x5f,0x5f,0xf3]
       (.returns [] (let s := pre.sstore (cd.self % 2^160) (cd.sender % 2^160)
                     s.sstore (s.slot 0 % W) (s.temp 0 % W))) := by
+  rw [show cd.sender % 2^160 = cd.sender from Nat.mod_mod _ _]
   exact ⟨12, rfl⟩
 
 -- A log topic is observable even if the caller subsequently reverts.
@@ -408,7 +420,7 @@ theorem static_halts (cd : TxCall) (pre : Own) :
 example (cd : TxCall) (pre : Own) :
     Runs { cd with static := true } pre (invoke ++ abort)
       (.ask (.call 1 0 (W-1) []) pre fun _ => .reverts []) := by
-  unfold Runs
+  unfold Runs EVM.Runs
   rw [From]
   refine ⟨9, _, rfl, ?_⟩
   intro r
@@ -428,7 +440,7 @@ def spinPlan := Plan.branch (.zero .count)
   (.back {spinHead with stack := [.sub .count (.lit 1)]}) (.ret .init none)
 
 private theorem spin (cd : TxCall) (pre : Own) (n : Nat) (d : List Nat) (hn : n < W) :
-    From cd spinCode ⟨⟨3, [n], fun _ => 0⟩, pre, d⟩ (.pure [] pre) := by
+    From cd spinCode ⟨3, [n], fun _ => 0, pre, d⟩ (.pure [] pre) := by
   have checked : check spinCode 14 spinHead spinPlan = true := by decide +kernel
   induction n generalizing d with
   | zero =>
@@ -436,10 +448,10 @@ private theorem spin (cd : TxCall) (pre : Own) (n : Nat) (d : List Nat) (hn : n 
       (by simp [spinPlan, Plan.Ready, Plan.Needs, spinHead, Sym.den, Env.start])
   | succ n ih =>
     have run := check_sound checked spinTail (Env.start cd pre (n+1) d)
-      (by simp [spinPlan, Plan.Ready, Plan.Needs, spinHead, Frame.den, Mem.den, Sym.den,
+      (by simp [spinPlan, Plan.Ready, Plan.Needs, spinHead, Frame.den, EVM.frame, Mem.den, Sym.den,
           SymStore.den, Env.start, spinTail,
           Nat.mod_eq_of_lt (show n < W by omega), ih _ (by omega)])
-    simpa [spinHead, Frame.den, Sym.den, SymStore.den, Mem.den, Env.start, spinPlan, Plan.den, Plan.eval,
+    simpa [spinHead, Frame.den, EVM.frame, Sym.den, SymStore.den, Mem.den, Env.start, spinPlan, Plan.den, Plan.eval,
       spinTail] using run
 
 theorem reply_dependent_fuel (cd : TxCall) (pre : Own) :

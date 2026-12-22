@@ -10,6 +10,7 @@ import Tarn.Tx.Code
 
 namespace Tarn.Tx.DAG
 open Kernel
+open EVM (ofStock From frame segment)
 
 private local instance : Modulus P := ⟨by decide, by decide⟩
 
@@ -192,7 +193,7 @@ def Layout.next (l : Layout) (w : Witness) (code : List Nat) (s : CState) : Opti
 def finish (g : Nodes) (w : Witness) (code : List Nat) (s : CState) (xs : List Nat) :=
   (xs.isEmpty && decide (opcode code s.pc = some (.stop,s.pc+1))) || match s.tags with
   | .lit off :: .lit len :: _ =>
-    decide (opcode code s.pc = some (Tx.Op.base .ret,s.pc+1) ∧ len = 32 * xs.length) &&
+    decide (opcode code s.pc = some (ofStock .ret,s.pc+1) ∧ len = 32 * xs.length) &&
     allBelowB g.length xs && checkOuts P (bare w.low) s.mem off (xs.map w.atN)
   | _ => false
 
@@ -205,7 +206,7 @@ theorem finish_ok {g w code s xs} (v : Valid g w)
   · simp only [Bool.and_eq_true,decide_eq_true_eq,List.isEmpty_iff] at h
     obtain ⟨rfl,dec⟩ := h
     replace dec := ex.fetch dec
-    exact ⟨1,by simp only [segment,step,hm.1,dec,execute,List.map_nil]⟩
+    exact ⟨1,by simp only [segment,EVM.step,frame,hm.1,dec,EVM.execute,List.map_nil]⟩
   split at h <;> try contradiction
   rename_i off len ts tags
   simp only [Bool.and_eq_true,decide_eq_true_eq] at h
@@ -220,15 +221,14 @@ theorem finish_ok {g w code s xs} (v : Valid g w)
   change a = off at ha
   change b = 32 * xs.length at hb
   subst a b
-  refine ⟨1,?_⟩
-  simp only [segment,step,hm.1,dec,execute,baseStep,execI,eq]
+  refine ⟨1,step_done (out := .returns _) (hm.1.symm ▸ dec) ?_⟩
+  simp only [execI,eq]
   rw [Nat.mul_mod_right,ite_eq_left rfl,Nat.mul_div_cancel_left _ (by decide : 0 < 32),mem]
-  rfl
 
 -- The stock revert checker reads the literal bytes from the actual
 -- memory tags, including unaligned tails such as Panic(uint256).
 def reverts (w : Witness) (code : List Nat) (s : CState) (data : List Nat) :=
-  decide (opcode code s.pc = some (.base .revert,s.pc+1) ∧
+  decide (opcode code s.pc = some (ofStock .revert,s.pc+1) ∧
     crevert (context w.graph [0xfd] 1) {s with pc := 0} = some data)
 
 theorem reverts_ok {g w code s data} (v : Valid g w)
@@ -242,11 +242,7 @@ theorem reverts_ok {g w code s data} (v : Valid g w)
   have last := crevert_sound (s := {s with pc := 0}) (m := {m with pc := 0}) (μ := P) (cd := cd.toCall)
     (L := Kernel.noLoops) (env := e) valid ⟨rfl,hm.2⟩ hc
   change execI cd.toCall [0xfd] .revert 1 {m with pc := 0} = _ at last
-  refine ⟨1,?_⟩
-  simp only [segment,step,hm.1,dec,execute,baseStep,baseRet]
-  have same : execI cd.toCall (ex.full code) .revert (s.pc+1) m = .done (.reverts data) := last
-  rw [same]
-  rfl
+  exact ⟨1,step_done (i := .revert) (out := .reverts data) (hm.1.symm ▸ dec) last⟩
 
 -- A terminal arm may jump to the common return. Keep the complete
 -- incoming stack, dropping just the destination and scratch memory.

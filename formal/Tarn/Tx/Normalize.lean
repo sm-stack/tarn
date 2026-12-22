@@ -1,6 +1,6 @@
 /- Normalize standard do to trees. These lemmas only concern the source,
    independently of bytecode reflection. -/
-import Tarn.Tx.Machine
+import Tarn.Tx.Run
 import Tarn.Proof.Sound
 
 namespace Tarn.Tx

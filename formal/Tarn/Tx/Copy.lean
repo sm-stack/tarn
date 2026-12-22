@@ -6,6 +6,7 @@ import Tarn.Tx.Boundary
 
 namespace Tarn.Tx.DAG
 open Kernel
+open EVM (ofStock From frame segment)
 
 private local instance : Modulus P := ⟨by decide, by decide⟩
 
@@ -15,9 +16,9 @@ def arg (w : Witness) (code : List Nat) (s : CState) (len i j : Nat) : Option CS
   match s.tags with
   | .lit dst :: .lit off :: .lit n :: ts =>
     let r := w.atN j
-    if (opcode code s.pc = some (.base .codecopy,s.pc+1) ∧
-        opcode code (s.pc+1) = some (.base (.push 0),s.pc+2) ∧
-        opcode code (s.pc+2) = some (.base .mload,s.pc+3)) ∧
+    if (opcode code s.pc = some (ofStock .codecopy,s.pc+1) ∧
+        opcode code (s.pc+1) = some (ofStock (.push 0),s.pc+2) ∧
+        opcode code (s.pc+2) = some (ofStock .mload,s.pc+3)) ∧
         (dst = 0 ∧ off = code.length + len + 32*i ∧ n = 32) ∧
         (bare w.low).node r = some (.wvar j) ∧ fresh w.low j r ts = true then
       some ⟨s.pc+3,.is r :: ts,[]⟩
@@ -50,12 +51,12 @@ theorem arg_ok {z g w code cd} {ex : Extra} {s len i j t k} (v : Valid g w) (siz
     intro q
     simp only [bindWord,put]
     split <;> first | exact lt | exact he q
-  refine onward (m' := ⟨⟨s.pc+1,r,copyCode (ex.full code) (code.length + ex.image.length + 32*i) 0 32 m.mem⟩,own,ex.ret⟩)
-    (by simp only [step,hm.1,d0,execute,baseStep,baseRet,execI,eq]; rfl) ?_
-  refine onward (m' := ⟨⟨s.pc+2,0::r,copyCode (ex.full code) (code.length + ex.image.length + 32*i) 0 32 m.mem⟩,own,ex.ret⟩)
-    (by simp only [step,d1,execute,baseStep,baseRet,execI]; rfl) ?_
-  refine onward (m' := ⟨⟨s.pc+3,wordAt ex.args i::r,copyCode (ex.full code) (code.length + ex.image.length + 32*i) 0 32 m.mem⟩,own,ex.ret⟩)
-    (by simp only [step,d2,execute,baseStep,baseRet,execI,arg_word]; rfl) ?_
+  refine onward (m' := frame ⟨s.pc+1,r,copyCode (ex.full code) (code.length + ex.image.length + 32*i) 0 32 m.mem⟩ own ex.ret)
+    (step_next (hm.1.symm ▸ d0) (by simp only [execI,eq,hm.1])) ?_
+  refine onward (m' := frame ⟨s.pc+2,0::r,copyCode (ex.full code) (code.length + ex.image.length + 32*i) 0 32 m.mem⟩ own ex.ret)
+    (step_next d1 rfl) ?_
+  refine onward (m' := frame ⟨s.pc+3,wordAt ex.args i::r,copyCode (ex.full code) (code.length + ex.image.length + 32*i) 0 32 m.mem⟩ own ex.ret)
+    (step_next d2 (by simp only [execI,arg_word])) ?_
   refine next _ _ _ (reach_bind hz j _) bound ⟨rfl,⟨⟨?_,lt⟩,rebind fr _ h3⟩,memOk_nil' _⟩
   rw [Kernel.den_wvar _ _ _ _ _ (ctx_node v.low node)]
   simp [bindWord,put]
@@ -64,9 +65,9 @@ theorem arg_ok {z g w code cd} {ex : Extra} {s len i j t k} (v : Valid g w) (siz
     memory. CODECOPY puts the image below them and RETURN takes both. -/
 def installs (g : Nodes) (w : Witness) (code : List Nat) (s : CState) (len : Nat) (xs : List Nat) : Bool :=
   match s.tags, opcode code (s.pc+1) with
-  | .lit dst :: .lit off :: .lit n :: _, some (.base (.push total),pc) =>
-    decide ((opcode code s.pc = some (.base .codecopy,s.pc+1) ∧
-      opcode code pc = some (.base (.push 0),pc+1) ∧ opcode code (pc+1) = some (.base .ret,pc+2)) ∧
+  | .lit dst :: .lit off :: .lit n :: _, some (.push total,pc) =>
+    decide ((opcode code s.pc = some (ofStock .codecopy,s.pc+1) ∧
+      opcode code pc = some (ofStock (.push 0),pc+1) ∧ opcode code (pc+1) = some (ofStock .ret,pc+2)) ∧
       dst = 0 ∧ off = code.length ∧ n = len ∧ total = len + 32 * xs.length) &&
     allBelowB g.length xs && checkOuts P (bare w.low) s.mem len (xs.map w.atN)
   | _, _ => false
@@ -100,16 +101,16 @@ theorem installs_ok {z g w code cd} {ex : Extra} {s len xs} (v : Valid g w) (siz
   dsimp only
   rw [← bytes,output_mem]
   generalize total : ex.image.length + 32 * xs.length = n at *
-  refine onward (m' := ⟨⟨s.pc+1,r,copyCode (ex.full code) code.length 0 ex.image.length m.mem⟩,own,ex.ret⟩)
-    (by simp only [step,hm.1,d0,execute,baseStep,baseRet,execI,eq]; rfl) ?_
-  refine onward (m' := ⟨⟨pc,n::r,copyCode (ex.full code) code.length 0 ex.image.length m.mem⟩,own,ex.ret⟩)
-    (by simp only [step,d1,execute,baseStep,baseRet,execI]; rfl) ?_
-  refine onward (m' := ⟨⟨pc+1,0::n::r,copyCode (ex.full code) code.length 0 ex.image.length m.mem⟩,own,ex.ret⟩)
-    (by simp only [step,d2,execute,baseStep,baseRet,execI]; rfl) ?_
+  refine onward (m' := frame ⟨s.pc+1,r,copyCode (ex.full code) code.length 0 ex.image.length m.mem⟩ own ex.ret)
+    (step_next (hm.1.symm ▸ d0) (by simp only [execI,eq,hm.1])) ?_
+  refine onward (m' := frame ⟨pc,n::r,copyCode (ex.full code) code.length 0 ex.image.length m.mem⟩ own ex.ret)
+    (step_next (i := .push n) d1 rfl) ?_
+  refine onward (m' := frame ⟨pc+1,0::n::r,copyCode (ex.full code) code.length 0 ex.image.length m.mem⟩ own ex.ret)
+    (step_next d2 rfl) ?_
   split
   · rename_i whole
-    exact ⟨1,by simp only [segment,step,d3,execute,baseStep,baseRet,execI,whole,ite_true]; rfl⟩
+    exact ⟨1,step_done (i := .ret) (out := .returns _) d3 (by simp only [execI,whole,ite_true])⟩
   · rename_i part
-    exact ⟨1,by simp only [segment,step,d3,execute,baseStep,baseRet,execI,part,ite_false]; rfl⟩
+    exact ⟨1,step_done (i := .ret) (out := .raw _) d3 (by simp only [execI,part,ite_false])⟩
 
 end Tarn.Tx.DAG

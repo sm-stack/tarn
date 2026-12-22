@@ -72,7 +72,7 @@ frame's ancestor lookup and `View.selfbalance` includes incoming value.
 | | Stateless | Stateful |
 | --- | --- | --- |
 | Source | `Pure α`: a `Call` to a value or a revert | `View α` and `Tx α`: a `TxCall` and an `Own` to a `Run` |
-| Semantics | [Evm](../Evm.lean): `Runs cd code out`, where `out : Outcome` | [Machine](Machine.lean): `Runs cd pre code run`, where `run` is a tree that goes on at each `ask` for every answer |
+| Semantics | [Evm](../Evm.lean): `Runs cd code out`, where `out : Outcome` | [Machine](../Machine.lean): `Runs cd pre code run`, where `run` is a tree that goes on at each `ask` for every answer |
 | Compiler theorem | `Verified.bytecode`, for every `cd`, and `Verified.encodedCall` | `Verified.bytecode`, for every `cd` and `pre`, `Created.bytecode` for a constructor, and `tx_encoded_call` |
 | Claim of a user | `OnSuccess`, `Succeeds`, `Refines`, `RefinesTotal` of [Spec](../Spec.lean) | `Run.wp allowed run post` of [Answers](Answers.lean) |
 | Its proof | `vcgen` with the `@[spec]` rules of [CoreSpec](../CoreSpec.lean) | `simp only [f, tx_wp, tx_frame]`, see [Claims about a source](#claims-about-a-source) |
@@ -81,7 +81,7 @@ frame's ancestor lookup and `View.selfbalance` includes incoming value.
 | Errors | `error!` with `throw` or `require!`, claimed by `RevertsWhen` and its payload | `error!` with `throw` or `Core.req`, claimed in `post`, which ranges over `Resolved`: `reverts`, `halts`, `raw` and `destroys` |
 | Assumed of the world | Hash, precompiles and `codeAt` in `cd.chain` | The same, the `allowed` answers and any `Pairwise` slots in the statement |
 | Axioms of a user's claim | `Classical.choice` comes in with `Std.WP` | None beyond `[propext, Quot.sound]` without `Triples` |
-| Audit | `tarn audit`, 27 pins | `tarn audit`, 77 pins, and the import closure of Main |
+| Audit | `tarn audit`, 27 pins | `tarn audit`, 78 pins, and the import closure of Main |
 | Reading list | `tarn inspect --claim Main.f`, `Spec.f` or `Statements.Verified.bytecode` | `tarn inspect --claim Spec.f`, `Statements.Verified.bytecode` or `Statements.Created.bytecode` |
 
 ### What a claim says and rests on
@@ -195,7 +195,7 @@ differ (`Distinct`) and that the method takes the value stay hypotheses.
 | `Reply` | `failed data` resumes with the saved frame. `ok data store addedLogs` replaces account state after reentrancy and appends the child logs to the saved prefix. |
 | `Created` | `failed data`, or `ok addr store addedLogs`. |
 | `RunWith α` | `pure a own`, terminal `raw data own`, `reverts data`, `halts`, `destroys to own` or `ask q own k` with `k : q.Answer → RunWith α`. The `own` of `destroys` is the state before the transfer to `to`. |
-| `State extends Machine` | Keep PC, stack and memory. Add `own` and the complete latest return buffer `ret`, initially empty. |
+| `EVM.State` | PC, stack, memory, `own` and the complete latest return buffer `ret`, initially empty. |
 
 `Tx α = TxCall → Own → RunWith α`. Bind threads ownership through `pure`
 and beneath a question's continuation. Revert and exceptional halt
@@ -203,9 +203,13 @@ discard frame effects. A failed child still supplies returndata. `From`
 requires finite execution to the next node for **each** answer separately.
 An unmodelled instruction or exhausted reflection budget supplies no proof.
 
-[Machine](Machine.lean) gives the stock decoder priority and delegates base
-operations to `execI`. Extend decoding only where needed. Mask storage reads
-to 256 bits and address reads to 160 bits. Static writes, logs and nonzero
+[Machine](../Machine.lean) is one machine with every rule: `execute` runs one
+instruction, `step` fetches it, and `segment` goes on to the frame's end or its
+next question. It uses nothing of [Evm](../Evm.lean), the stock machine that
+the stateless theorems are stated with. [Proof/Machine](../Proof/Machine.lean)
+proves that the two agree on what both have, and through it the stock lower
+checker serves here too. Storage reads are masked to 256 bits and address reads
+to 160 bits. Static writes, logs and nonzero
 value calls halt for supported operands. An address of 2^160 or more is
 stuck, so dynamic targets must be narrowed in the code itself. Resuming
 copies only the returned prefix that fits in the output window, retaining
@@ -213,7 +217,7 @@ the full buffer even on failure. Out-of-bounds RETURNDATACOPY halts.
 
 Every supported non-halting CALL is a question, whatever its gas operand.
 STATICCALL is cut on that operand. With `gas = W - 1` the call is closed and
-runs the stock precompile or satellite. An open target is then stuck. With any other
+runs the precompile or the satellite. An unknown target is then stuck. With any other
 gas it is always a question, even at a precompile or a satellite, because
 the callee may run out. The source forwards everything with `W - 2`.
 The closed path stays because `Surface.Pure` lifts into Tx: it computes a
@@ -222,14 +226,17 @@ has no way to ask.
 
 EXTCODECOPY reads `codeAt`, the code as of the frame's start. Code that is
 there stays for the transaction, but an account without code can get some
-during an open call. The rule is therefore stock where `codeAt` has code and
+during an open call. The rule therefore copies where `codeAt` has code and
 asks `code addr` where it is empty. The answer is all of the code, and the
 instruction copies its window of it, padded with zeros. One execution of the
 opcode is one question, so two copies of one account are two answers that
 nothing ties together. [Piece](Piece.lean) refuses the instruction in a span,
-since the stock lower checker would follow the uncut rule. The cut applies
-to the frame's own instructions. Code run by a closed satellite still
-follows stock, and the bridge's `Matching` has to hold there.
+since the stock lower checker would follow the uncut rule.
+
+A closed satellite takes the same `step` as its caller, so it may use what the
+stock machine has no rule for, like CALLER or TIMESTAMP. What it computes has to
+follow from the call and the chain alone. So it gives no answer at a question,
+at a read of its own account or at a halt, and its frame is static.
 
 BALANCE (0x31) and EXTCODEHASH (0x3f) always ask, for the own address too.
 The answers are taken modulo `W`. That BALANCE of the own address equals
@@ -247,7 +254,7 @@ created the account, which `Store` does not say. The bridge does.
 GAS (0x5a) asks `gas` and pushes the answer modulo `W`. The model puts no
 bound on it and does not relate two answers.
 
-The types in [Tree](Tree.lean) are frozen. `Boundary` in [Machine](Machine.lean)
+The types in [Tree](Tree.lean) are frozen. `Boundary` in [Machine](../Machine.lean)
 has two forms, `done` and `ask`. An opcode gets a rule there together with its
 step in the EthLib bridge.
 At frame entry, `pre.store.balance` is the post-transfer balance, already
@@ -285,9 +292,11 @@ what is not in the code. `DAG.finish` takes a STOP where a method returns no
 words, and the layout writes one there instead of PUSH0 PUSH0 RETURN: 1 byte
 instead of 3 and 4 gas less.
 
-Six opcodes have no rule, so a run that reaches one proves nothing, and the
-generator emits none of them. SIGNEXTEND (0x0b) would need an instruction in
-the shared core, and a source writes a sign extension as arithmetic. CODESIZE
+SIGNEXTEND (0x0b) has a rule, and the generator does not emit it: a source
+writes a sign extension as arithmetic.
+
+Five opcodes have no rule, so a run that reaches one proves nothing, and the
+generator emits none of them. CODESIZE
 (0x38), PC (0x58) and MSIZE (0x59) tell of the code's own layout or of memory,
 for which a source has no name. INVALID (0xfe) takes all the gas, and no
 source asks for that: a check reverts. SLOTNUM (0x4b, EIP-7843) is not in
@@ -312,9 +321,8 @@ Its largest program calls, checks RETURNDATASIZE in a Flow piece, copies the
 reply and then logs, writes and returns in another, for every reply.
 
 [Lift](Lift.lean) proves `lift_runs` for every extension of a stock run's
-call and every initial `Own`, given `Backed`: the run copies code only from
-accounts that have some. `Backed.of_code` supplies it for a code without
-EXTCODECOPY. [Logs](Logs.lean) proves preservation
+call and every initial `Own`, given `Served`: the run, with what it calls,
+copies code only from accounts that have some. [Logs](Logs.lean) proves preservation
 along instruction sequences. [Spec](Spec.lean) derives `call_final_logs`
 for every reply and every successful leaf, including raw returns, with
 no restrictions on the store or log suffix supplied by the callee.
@@ -414,7 +422,7 @@ are checked U256 actions. Both arithmetic failures revert with the full
 6. From the fixture's Lake package, `tarn audit --tx dispatch Witness.hex --raw-entry`
    checks the literal and compiled runtime, kernel type, transitive proof
    dependencies and fresh replay. It reports the 27 stateless pins and
-   50 additional SHA-256 pins for the kernel language, checked
+   51 additional SHA-256 pins for the kernel language, checked
    surface, stateful semantics and simulation proofs. The reviewed
    [pins](../../../src/project/pins.rs) are independent of the project
    being audited. The dispatch closure requires pins even for proof

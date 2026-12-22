@@ -4,7 +4,7 @@
    instructions over to the whole code. What a source names is defined in
    ImageDef, the semantics in Machine. -/
 import Tarn.Tx.ImageDef
-import Tarn.Tx.Machine
+import Tarn.Tx.Lift
 import Tarn.Proof.Sound
 
 namespace Tarn.Tx
@@ -109,44 +109,28 @@ theorem decode_drop {code : List Nat} {pc p} (h : decode (drop pc code) = some p
   · rw [drop_end pc code (Nat.le_of_not_lt lt)] at h
     cases h
 
-private theorem extension_push {op : Nat} (h : 0x5f ≤ op ∧ op ≤ 0x7f) (rest : List Nat) :
-    extension (op :: rest) = none := by
-  unfold extension
-  split <;> first | rfl | (rename_i eq; injection eq; omega) | skip
-  rename_i eq
-  injection eq
-  subst_vars
-  rw [ite_eq_right (by omega)]
-
-theorem fetch_append {code : List Nat} {pc p} (h : fetch code pc = some p) (t : List Nat) :
-    fetch (code ++ t) pc = some p := by
-  unfold fetch at h ⊢
+theorem fetch_append {code : List Nat} {pc p} (h : EVM.fetch code pc = some p) (t : List Nat) :
+    EVM.fetch (code ++ t) pc = some p := by
+  unfold EVM.fetch at h ⊢
   by_cases lt : pc < code.length
-  · rw [drop_append pc code t (Nat.le_of_lt lt)]
-    generalize drop pc code = bs at h
-    unfold decodeAt at h ⊢
-    cases hd : decode bs with
-    | some q => rw [decode_append hd]; rw [hd] at h; exact h
-    | none =>
-      rw [hd] at h
-      cases bs with
-      | nil => cases h
-      | cons op rest =>
-        by_cases push : 0x5f ≤ op ∧ op ≤ 0x7f
-        · rw [extension_push push] at h; cases h
-        · have same : decode (op :: rest ++ t) = none := by
-            rw [decode] at hd
-            rw [ite_eq_right push] at hd
-            rw [List.cons_append,decode,ite_eq_right push]
-            exact hd
-          rw [same]
-          have ext : extension (op :: rest ++ t) = extension (op :: rest) := by
-            rw [List.cons_append]
-            unfold extension
-            split <;> simp_all
-          rw [ext]
-          exact h
-  · rw [drop_end pc code (Nat.le_of_not_lt lt)] at h
+  · rw [List.drop_append_of_le_length (Nat.le_of_lt lt)]
+    cases bs : code.drop pc with
+    | nil => rw [bs] at h; cases h
+    | cons op rest =>
+      rw [bs] at h
+      rw [List.cons_append]
+      rw [EVM.decode] at h ⊢
+      by_cases push : EVM.isPush op = true
+      · rw [ite_eq_left push] at h ⊢
+        dsimp only at h ⊢
+        by_cases len : EVM.dataLen op ≤ rest.length
+        · rw [List.take_append_of_le_length len]; exact h
+        · have short : ¬ (rest.take (EVM.dataLen op)).length = EVM.dataLen op := by
+            rw [List.length_take]; omega
+          rw [ite_eq_right fun both => short both.1] at h
+          cases h
+      · rw [ite_eq_right push] at h ⊢; exact h
+  · rw [List.drop_eq_nil_of_le (Nat.le_of_not_lt lt)] at h
     cases h
 
 private theorem jumpdests_append (t : List Nat) (d : Nat) : ∀ (bs : List Nat) (pc skip : Nat),
@@ -182,8 +166,8 @@ private theorem getD_left {a : List Nat} (b : List Nat) {k : Nat} (h : k < a.len
     (a ++ b).getD k 0 = a.getD k 0 := by
   simp [List.getD_eq_getElem?_getD,List.getElem?_append_left h]
 
-theorem Extra.fetch (x : Extra) {code : List Nat} {pc p} (h : Tx.fetch code pc = some p) :
-    Tx.fetch (x.full code) pc = some p := fetch_append h _
+theorem Extra.fetch (x : Extra) {code : List Nat} {pc p} (h : EVM.fetch code pc = some p) :
+    EVM.fetch (x.full code) pc = some p := fetch_append h _
 
 theorem Extra.dest (x : Extra) {code : List Nat} {d} (h : isDest code d = true) :
     isDest (x.full code) d = true := dest_append h _

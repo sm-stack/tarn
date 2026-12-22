@@ -9,6 +9,7 @@ import Tarn.Tx.Answers
 
 namespace Tarn.Tx
 open Std.WP
+open EVM (From)
 
 -- Every interaction in an executable tree preserves its observed log
 -- prefix through all later successful returns, including raw returns.

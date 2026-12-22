@@ -138,12 +138,16 @@ pub const TX: &[(&str, &str)] = &[
         "7f0ba5761d057d5defb5622671b813c463299357d60ef24b2a74dca886859e92",
     ),
     (
+        "Machine",
+        "b9856d55a4a015dd8c5a4a79b87e10db6c5c6d6c5912d31bac29656169b5eb6d",
+    ),
+    (
         "Tx/Machine",
-        "5be62b543f8a873958105ddc80eec79e46b0b54ac24945803a9f4931e4473c0d",
+        "ec76869ad6f6a2e6834ca88e7849ff57ea71caa408ac867d0738a1af66a8388b",
     ),
     (
         "Tx/Lift",
-        "88366f6e685f9d8dd0df610af812455c248a52f1f7e4674f738b778046dc4522",
+        "7f27ca3e8652614ed69fb31352e599420ba37e04e445d6ae5598d28a4b0d1c2a",
     ),
     (
         "Tx/Schema",
@@ -155,7 +159,7 @@ pub const TX: &[(&str, &str)] = &[
     ),
     (
         "Tx/Image",
-        "9417f7ae2adc7c81e320cfca286493e49a7790cfeb9b57492c4c220df4e2cef4",
+        "7c9986a5d86a39b62ccb99a8278c299e57fae1c330b89998000a75f41195e7c5",
     ),
     (
         "Tx/Immutable",
@@ -163,7 +167,7 @@ pub const TX: &[(&str, &str)] = &[
     ),
     (
         "Tx/Piece",
-        "8f5f0c8095691c4c346fbf48f12efac41745ad036fb92390dfcb4ca913f92938",
+        "0cdda1b110c369eb10efdcf4f3692e21afbc522ca17d30ea7ed9222294b6663b",
     ),
     (
         "Tx/Graph",
@@ -171,47 +175,47 @@ pub const TX: &[(&str, &str)] = &[
     ),
     (
         "Tx/Boundary",
-        "655f6a2d0544e6103d2896638db677210d1e79baa6051017fc3643d6844969e8",
+        "bf9c7c3f5c8198d91c0a5ca47116653a9fbc9ea9b72f483331a29ebc8f5ec818",
     ),
     (
         "Tx/Copy",
-        "d0cb7191f941d90d3a27ad43ef980502b6b3a028da19ff186d9a6d67553580ab",
+        "6fcaab5b25cdfb22fbcec1920cc29e84159b91465efc5af06e65c9450c55b3f7",
     ),
     (
         "Tx/Control",
-        "86f7d6592cf3aa1ceee95baa3a6a9a7f888a696b47d4c2110626e74a92c4fedf",
+        "bebe490d42763d3442ac8ce673906814f518c50b84291c6037551ba6e2a39b55",
     ),
     (
         "Tx/Counted",
-        "da6c7bd00ef29a608a109e638f50623080578fc224c18cc1d3f9c0e57ac14ccd",
+        "5c67733dffbca0fdb7c66678fc44267cab8138dd687fccaaf828fbc64e2e6322",
     ),
     (
         "Tx/Flow",
-        "a20f171af956cb53e562db25a3dd91d3ca358c220df713aa71e51532856756ba",
+        "83ab1691686969cced9bbcf95ef4d1915df64957d2118d252f1a40ca92895523",
     ),
     (
         "Tx/Loop",
-        "9bf774de209f2ae06d18c77c4ce5c0b9b34a5ed3af74798e6b3afcf5eb83dacb",
+        "3fefa11584024c3b31429c9d63a7f18de80ed0c4262df6c12462b88880e7bfff",
     ),
     (
         "Tx/Countdown",
-        "9e9d47872f4c6d34bb6ae1f7e4b58ae0ec5358de732083fec44b9446e312d2e4",
+        "62495caf471cf45e2dc28fa05e0421658f0f703c273070807b3fb28a3bd79680",
     ),
     (
         "Tx/Recover",
-        "7ab6c037fa599464a445fa37d4740a0378ac769cc6cfc75c8f02fcf70b4ec002",
+        "909cc2d4ebf9524732540ee564c775df9657d8005290c074982558b3677d67d3",
     ),
     (
         "Tx/Create",
-        "a77860126c04cbabcb6e5aca5b6f33f75fdf473c2bf694cd99c504cb16bec808",
+        "8fb02ed5757315fad8fed8c2b7efa4b225046ac4376d6f2c72d47b24d2ec1a95",
     ),
     (
         "Tx/Open",
-        "e75bb5339e51bae901b1461fd97ce1863a3eae287b5bba5d888b232913b6dda5",
+        "dfd265f1690f4549b64e38b24f2d2f848571520d76a0c895fad9312f006b453e",
     ),
     (
         "Tx/Code",
-        "4a41fef3b7876e3f741e396c765aebe12c669a0529079ac4e5a11364d043cd17",
+        "76d955d83d12e8219f8c5b4da12f213bbf447ad37c95c824770a92ce5cb8efbd",
     ),
     (
         "Tx/Turns",
@@ -319,6 +323,6 @@ pub const TX: &[(&str, &str)] = &[
     ),
     (
         "Tx/Normalize",
-        "6c4289bdff70fd8ea9794829a0dc3672d47ff7a9ffdb1db48e50c2f20aa42d41",
+        "cc234bc84039f00ca5a5ca3387f88920130293999b62664c2074388217b3f7ea",
     ),
 ];

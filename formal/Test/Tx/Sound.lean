@@ -6,6 +6,7 @@ import Tarn.Proof.Simplify
 
 namespace Tarn.Tx
 open Kernel
+open EVM (From segment ofStock)
 
 private theorem stack_rel (e : Env) (xs : List Sym) :
     Rel (fun x v => x.den e = v) xs (xs.map (Sym.den e)) := by
@@ -28,9 +29,8 @@ private theorem mask_address (a : Nat) : Nat.land (2^160 - 1) a = a % 2^160 := b
   simp only [Nat.testBit_and, Kernel.Simplify.bit_mask, Nat.testBit_mod_two_pow]
 
 private theorem protected_step {cd code m m' r}
-    (h : step cd code m = protect cd m') (tail : From cd code m' r) :
+    (h : EVM.step cd code m = if cd.static then .exit (.done .halts) else .next m') (tail : From cd code m' r) :
     From cd code m (if cd.static then .halts else r) := by
-  unfold protect at h
   split at h
   · rename_i hs
     rw [ite_eq_left hs, From]
@@ -38,6 +38,9 @@ private theorem protected_step {cd code m m' r}
   · rename_i hs
     rw [ite_eq_right hs]
     exact onward h tail
+
+private theorem stopped {cd code m b} (h : EVM.step cd code m = .exit b) : segment cd code 1 m = some b := by
+  rw [segment, h]
 
 private theorem empty_copy (dst : Nat) (d : List Nat) (m : Nat → Nat) : copyBytes d dst 0 m = m := by
   funext i
@@ -59,6 +62,17 @@ private theorem split_topics (e : Env) {n : Nat} {st ts rest : List Sym}
         simp only [List.map_cons, splitN, ih hs]
       · contradiction
 
+private theorem split_parts {n : Nat} {l a b : List Nat} (h : splitN n l = some (a, b)) :
+    n ≤ l.length ∧ l.take n = a ∧ l.drop n = b := by
+  rw [EVM.splitN_eq] at h
+  split at h
+  · cases h; exact ⟨‹_›, rfl, rfl⟩
+  · contradiction
+
+/-- The frame that a call goes back to. -/
+private def resume (pc : Nat) (st : List Nat) (mem : Nat → Nat) (o l : Nat) (own : Own) (b : Bool)
+    (d : List Nat) : EVM.State := ⟨pc, (if b then 1 else 0) :: st, EVM.writeReply mem o l d, own, d⟩
+
 private theorem output_den (m : Mem) (e : Env) (i dst len : Nat) :
     (m.output i dst len).den e = copyBytes (e.replies i) dst len (m.den e) := by
   unfold Mem.output
@@ -73,7 +87,7 @@ private theorem resume_same (e : Env) (s : SymStore) (st : List Sym) (m : Mem)
   simp only [inScope, Bool.and_eq_true] at ok
   have h := reply_extends e s.gen r d
   simp only [Frame.den, List.map_cons, Sym.den, output_den, h.stack ok.1.1, h.live.2 m ok.1.2,
-    h.store ok.2, resume]
+    h.store ok.2, resume, EVM.frame, EVM.reply_eq]
   simp [Env.reply]
 
 private theorem resume_ok (e : Env) (s : SymStore) (st : List Sym) (m : Mem)
@@ -84,7 +98,7 @@ private theorem resume_ok (e : Env) (s : SymStore) (st : List Sym) (m : Mem)
   simp only [inScope, Bool.and_eq_true] at ok
   have h := success_extends e s.gen r w d
   simp only [Frame.den, List.map_cons, Sym.den, output_den, h.stack ok.1.1, h.live.2 m ok.1.2,
-    SymStore.den, resume]
+    SymStore.den, resume, EVM.frame, EVM.reply_eq]
   simp [Env.success, Env.reply]
 
 theorem pair_bytes (mem : Nat → Nat) (k b : Nat) :
@@ -142,134 +156,140 @@ private theorem forkValStep {P : Prop} (cd : Call) (code : List Nat) (pc next d 
 set_option maxHeartbeats 1500000 in
 private theorem tick_sound {code tail cont needs go} {destOK : Nat → Bool}
     (dest_sound : ∀ d, destOK d = true → isDest code d = true) (ih : Sound code tail cont needs go)
-    (e : Env) (old pc : Nat) (s : SymStore) (r : Nat) (op : Op) (st : List Sym) (mem : Mem)
-    (h : fetch code old = some (op, pc)) :
+    (e : Env) (old pc : Nat) (s : SymStore) (r : Nat) (op : EVM.Instr) (st : List Sym) (mem : Mem)
+    (h : EVM.fetch code old = some (op, pc)) :
     let p := tick destOK go pc s r op st mem
     p.Needs needs code tail e → From e.cd code (Frame.den e ⟨old, st, mem, s, r⟩) (p.eval cont tail e) := by
-  have hs : step e.cd code (Frame.den e ⟨old, st, mem, s, r⟩) =
-      execute e.cd code (Frame.den e ⟨old, st, mem, s, r⟩) pc op := by
-    unfold step
-    simp only [Frame.den, h]
+  have hs : EVM.step e.cd code (Frame.den e ⟨old, st, mem, s, r⟩) =
+      EVM.execute e.cd code (Frame.den e ⟨old, st, mem, s, r⟩) pc op := by
+    unfold EVM.step
+    simp only [Frame.den, EVM.frame, h]
   clear h
+  -- The stock instructions, by what `execI` says of them.
+  have stock {i : Instr} {m'} (is : op = ofStock i)
+      (run : execI e.cd.toCall code i pc ⟨old, st.map (Sym.den e), mem.den e⟩ = .next m')
+      (plain : i ≠ .staticcall ∧ i ≠ .extcodecopy := by exact ⟨nofun, nofun⟩) :
+      EVM.step e.cd code (Frame.den e ⟨old, st, mem, s, r⟩) = .next (EVM.frame m' (s.den e) (e.replies r)) :=
+    hs.trans (is ▸ stock_next run _ _ plain)
+  have ends {i : Instr} {out} (is : op = ofStock i)
+      (run : execI e.cd.toCall code i pc ⟨old, st.map (Sym.den e), mem.den e⟩ = .done out)
+      (plain : i ≠ .staticcall ∧ i ≠ .extcodecopy := by exact ⟨nofun, nofun⟩) :
+      segment e.cd code 1 (Frame.den e ⟨old, st, mem, s, r⟩) = some (.done (EVM.ended (s.den e) out)) :=
+    stopped (hs.trans (is ▸ stock_done run _ _ plain))
   unfold tick
   dsimp only
   split
   all_goals try first
+    | (have on := stock (i := .sub) rfl rfl; exact fun h => onward on (ih e _ h))
+    | (have on := stock (i := .shr) rfl rfl; exact fun h => onward on (ih e _ h))
+    | (have on := stock (i := .shl) rfl rfl; exact fun h => onward on (ih e _ h))
+    | (have on := stock (i := .mstore) rfl rfl; exact fun h => onward on (ih e _ h))
     | exact fun h => onward hs (ih e _ h)
     | exact fun h => protected_step hs (ih e _ h)
+    -- CALLER, whose address the symbol cuts again.
+    | (have on := hs.trans (congrArg (fun a => EVM.Action.next ⟨pc, a :: _, _, _, _⟩) (Nat.mod_mod _ _).symm)
+       exact fun h => onward on (ih e _ h))
   · split
     · rename_i dup
       obtain ⟨_, hd, ht⟩ := rel_dupN (stack_rel e _) dup
       rw [stack_eq e ht] at hd
-      simp only [Frame.den, execute, baseStep, execI, hd, liftStep, baseRet] at hs
-      exact fun h => onward hs (ih e _ h)
+      exact fun h => onward (stock (i := .dup _) rfl (by simp only [execI, hd])) (ih e _ h)
     · exact fun h => False.elim h
   · split
     · rename_i swap
       obtain ⟨_, hd, ht⟩ := rel_swapN (stack_rel e _) swap
       rw [stack_eq e ht] at hd
-      simp only [Frame.den, execute, baseStep, execI, hd, liftStep, baseRet] at hs
-      exact fun h => onward hs (ih e _ h)
+      exact fun h => onward (stock (i := .swap _) rfl (by simp only [execI, hd])) (ih e _ h)
     · exact fun h => False.elim h
   · rw [Plan.Needs, Plan.eval]
     intro hr
-    simp only [Frame.den, List.map_cons, execute, Sym.den] at hs
+    simp only [Frame.den, EVM.frame, List.map_cons, EVM.execute, Sym.den] at hs
     split <;> rename_i bound
-    · rw [ite_eq_left bound] at hs
+    · rw [ite_eq_left bound, ← EVM.reply_part _ _ _ _ _ bound] at hs
       exact onward hs (ih e _ hr)
     · rw [ite_eq_right bound] at hs
       rw [From]
-      exact ⟨1, by simp only [segment, Frame.den, List.map_cons, Sym.den, hs]⟩
+      exact ⟨1, stopped hs⟩
   · split
     · subst_vars
-      simp only [Frame.den, List.map_cons, execute, baseStep, execI, Sym.den,
-        liftStep, baseRet] at hs
-      rw [mask_address] at hs
-      exact fun h => onward hs (ih e _ h)
+      exact fun h => onward (stock (i := .and) rfl (by
+        simp only [List.map_cons, execI, Sym.den]; rw [mask_address])) (ih e _ h)
     · exact fun h => False.elim h
   · intro hr
-    simp only [Frame.den, List.map_cons, execute, baseStep, execI, Sym.den,
-      Mem.den, pair_bytes, liftStep, baseRet] at hs
-    exact onward hs (ih e _ hr)
+    exact onward (stock (i := .keccak) rfl (by
+      simp only [List.map_cons, execI, Sym.den, Mem.den, pair_bytes]; rfl)) (ih e _ hr)
   · intro hr
-    simp only [Frame.den, List.map_cons, execute, baseStep, execI, Sym.den,
-      Mem.den, pair_forward, liftStep, baseRet] at hs
-    exact onward hs (ih e _ hr)
+    exact onward (stock (i := .keccak) rfl (by
+      simp only [List.map_cons, execI, Sym.den, Mem.den, pair_forward]; rfl)) (ih e _ hr)
   · intro hr
     refine onward hs ?_
-    simpa only [Frame.den, List.map_cons, SymStore.load_den, Bool.false_eq_true,
+    simpa only [Frame.den, EVM.frame, List.map_cons, SymStore.load_den, Bool.false_eq_true,
       ite_false] using ih e _ hr
   · intro hr
     refine onward hs ?_
-    simpa only [Frame.den, List.map_cons, SymStore.load_den, ite_true] using ih e _ hr
+    simpa only [Frame.den, EVM.frame, List.map_cons, SymStore.load_den, ite_true] using ih e _ hr
   · split
     · rename_i topics
       intro hr
-      simp only [Frame.den, List.map_cons, execute, Sym.den, split_topics e topics,
+      obtain ⟨fits, taken, left⟩ := split_parts (split_topics e topics)
+      simp only [Frame.den, EVM.frame, List.map_cons, EVM.execute, Sym.den, ite_eq_left fits, taken, left,
         Mem.den, bytesAt_word, loadWord_store_same] at hs
       exact protected_step hs (ih e _ hr)
     · exact fun h => False.elim h
   · split
     · rename_i d c st dest
-      simp only [Frame.den, List.map_cons, execute, baseStep, Sym.den, baseRet] at hs
       rw [branch_ready, branch_den]
       refine forkValStep e.cd.toCall code old pc d (c.den e) (st.map (Sym.den e))
         (mem.den e) (dest_sound _ dest) ?_ ?_
       · intro nz hop
         change c.den e ≠ 0 at nz
-        rw [hop] at hs
         rw [ite_eq_right nz, ite_eq_right nz]
-        exact fun h => onward hs (ih e _ h)
+        exact fun h => onward (stock (i := .jumpi) rfl hop) (ih e _ h)
       · intro z hop
         change c.den e = 0 at z
-        rw [hop] at hs
         rw [ite_eq_left z, ite_eq_left z]
-        exact fun h => onward hs (ih e _ h)
+        exact fun h => onward (stock (i := .jumpi) rfl hop) (ih e _ h)
     · exact fun h => False.elim h
   · split
     · rename_i dest
       have found := dest_sound _ dest
-      simp only [Frame.den, List.map_cons, execute, baseStep, execI, Sym.den, found, ite_true, liftStep] at hs
+      replace hs := stock (i := .jump) rfl (by simp only [List.map_cons, execI, Sym.den, found, ite_true]; rfl)
       split
       · exact fun h => onward hs h
       · exact fun h => onward hs (ih e _ h)
     · exact fun h => False.elim h
   · intro _
     rw [Plan.eval, From]
-    refine ⟨1, ?_⟩
-    rw [segment, hs]
-    simp [Frame.den, execute, baseStep, execI, Sym.den, liftStep, ofOutcome, readWords]
+    exact ⟨1, ends (i := .ret) (out := .returns []) rfl (by simp [execI, Sym.den, readWords])⟩
   · intro _
     rw [Plan.eval, From]
-    refine ⟨1, ?_⟩
-    rw [segment, hs]
-    simp only [Frame.den, List.map_cons, execute, baseStep, execI, Sym.den, Mem.den,
-      liftStep, ofOutcome, readWords, loadWord_store_same]
-    rfl
+    exact ⟨1, ends (i := .ret) (out := .returns [_]) rfl (by
+      simp only [List.map_cons, execI, Sym.den, Mem.den, readWords, loadWord_store_same]; rfl)⟩
   · intro _
     rw [Plan.eval, From]
-    exact ⟨1, by rw [segment, hs]; rfl⟩
+    exact ⟨1, ends (i := .revert) (out := .reverts []) rfl rfl⟩
   · intro _
     rw [Plan.eval, From]
-    refine ⟨1, ?_⟩
-    rw [segment, hs]
-    simp only [Frame.den, List.map_cons, execute, baseStep, execI, Sym.den, Mem.den,
-      liftStep, ofOutcome, error_bytes]
+    exact ⟨1, ends (i := .revert) (out := .reverts _) rfl (by
+      simp only [List.map_cons, execI, Sym.den, Mem.den, error_bytes])⟩
   · split
     · rename_i o l st clean
       obtain ⟨addrOk, clean⟩ := Bool.and_eq_true_iff.mp clean
       have small := Sym.addrOK_lt e _ addrOk
       rw [Plan.eval, Plan.Needs]
       intro hr
-      simp only [Frame.den, List.map_cons, execute, Sym.den, Nat.not_le.mpr small, ite_false] at hs
+      simp only [Frame.den, EVM.frame, List.map_cons, EVM.execute, Sym.den, Nat.not_le.mpr small, ite_false] at hs
       rw [Nat.mod_eq_of_lt small]
       split <;> rename_i guard
-      · rw [From]
-        exact ⟨1, by simp only [segment, Frame.den, List.map_cons, Sym.den, hs, guard, ite_true]⟩
-      · rw [From]
+      · simp only [Bool.and_eq_true, decide_eq_true_eq] at guard
+        rw [ite_eq_left guard] at hs
+        rw [From]
+        exact ⟨1, stopped hs⟩
+      · simp only [Bool.and_eq_true, decide_eq_true_eq] at guard
+        rw [From]
         rw [ite_eq_right guard] at hs
         refine ⟨1, ?_⟩
-        simp only [segment, Frame.den, List.map_cons, Sym.den, hs, Input.den]
+        simp only [segment, Frame.den, EVM.frame, List.map_cons, Sym.den, hs, Input.den]
         refine ⟨_, rfl, ?_⟩
         intro reply
         cases reply with
@@ -292,10 +312,10 @@ private theorem tick_sound {code tail cont needs go} {destOK : Nat → Bool}
       rw [Plan.eval, Plan.Needs, From]
       rintro ⟨hf, hk⟩
       rw [Nat.mod_eq_of_lt small]
-      simp only [Frame.den, List.map_cons, execute, baseStep, Sym.den, small, ite_true,
-        of_decide_eq_true gasOk, ite_false] at hs
+      simp only [Frame.den, EVM.frame, List.map_cons, EVM.execute, Sym.den, Nat.not_le.mpr small, ite_true,
+        ne_eq, not_false_eq_true, of_decide_eq_true gasOk, ite_false] at hs
       refine ⟨1, ?_⟩
-      simp only [segment, Frame.den, List.map_cons, Sym.den, hs, Input.den]
+      simp only [segment, Frame.den, EVM.frame, List.map_cons, Sym.den, hs, Input.den]
       refine ⟨_, rfl, ?_⟩
       rintro ⟨b, d⟩
       cases b
@@ -349,11 +369,11 @@ theorem Cursor.Valid.advance {code c} (h : Cursor.Valid code c) (n : Nat) :
           · exact hd
 
 theorem Cursor.Valid.fetch {code c} (h : Cursor.Valid code c) (pc : Nat) :
-    c.fetch code pc = Tx.fetch code pc := by
+    c.fetch code pc = EVM.fetch code pc := by
   unfold Cursor.fetch
   split
   · rfl
-  · rw [← h.suffix, drop_drop, Nat.add_sub_of_le (by omega)]
+  · rw [← h.suffix, drop_drop, Nat.add_sub_of_le (by omega), EVM.drop_eq]
     rfl
 
 theorem Cursor.Valid.isDest {code c} (h : Cursor.Valid code c) (d : Nat) :
@@ -408,7 +428,7 @@ theorem walkRegion_sound {code tail cont needs c} {cut : Frame → Option Plan}
     | mk pc st mem s r =>
       dsimp only
       rw [hc.fetch]
-      cases hf : fetch code pc with
+      cases hf : EVM.fetch code pc with
       | none => exact fun h => False.elim h
       | some pair =>
         obtain ⟨op, pc'⟩ := pair

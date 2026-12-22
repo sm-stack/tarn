@@ -8,6 +8,7 @@ import Tarn.Tx.Normalize
 
 namespace Tarn.Tx.AskSlice
 open Kernel DAG
+open EVM (From frame segment)
 
 private local instance : Modulus P := ⟨by decide, by decide⟩
 
@@ -15,7 +16,7 @@ private local instance : Modulus P := ⟨by decide, by decide⟩
     after a storage read. -/
 def gas (w : Witness) (code : List Nat) (s : CState) (j : Nat) : Option CState :=
   let r := w.atN j
-  if opcode code s.pc = some (Tx.Op.gas,s.pc+1) ∧ (bare w.low).node r = some (.wvar j) ∧
+  if opcode code s.pc = some (EVM.Instr.gas,s.pc+1) ∧ (bare w.low).node r = some (.wvar j) ∧
       fresh w.low j r s.tags = true then
     some ⟨s.pc+1,.is r :: s.tags,[]⟩
   else none
@@ -46,8 +47,8 @@ theorem gas_ok {z g w code cd} {ex : Extra} {s j t k} (v : Valid g w)
   obtain ⟨dec,node,fr⟩ := ok
   replace dec := ex.fetch dec
   rw [From]
-  refine ⟨1,fun a => ⟨⟨s.pc+1,a % W :: m.stack,m.mem⟩,own,ex.ret⟩,?_,fun a => ?_⟩
-  · simp only [segment,step,hm.1,dec,execute]
+  refine ⟨1,fun a => frame ⟨s.pc+1,a % W :: m.stack,m.mem⟩ own ex.ret,?_,fun a => ?_⟩
+  · simp only [segment,EVM.step,frame,hm.1,dec,EVM.execute]
   · have lt : a % W < W := Nat.mod_lt _ (by decide)
     exact next _ _ _ (reach_bind hz j _) (bounded he lt) ⟨rfl,bound v lt node fr hm.2.1,memOk_nil' _⟩
 
@@ -59,7 +60,7 @@ def call (g : Nodes) (w : Witness) (code : List Nat) (s : CState)
   match s.tags with
   | _ :: .lit a :: _ :: .lit off :: .lit len :: .lit 0 :: .lit 0 :: ts =>
     let r := w.atN j
-    if (opcode code s.pc = some (Tx.Op.call,s.pc+1) ∧ operands g w s.tags [gas,addr,value] = true ∧
+    if (opcode code s.pc = some (EVM.Instr.call,s.pc+1) ∧ operands g w s.tags [gas,addr,value] = true ∧
         a < 2^160) ∧ (len = 32 * data.length ∧ allBelowB g.length data = true ∧
         checkOuts P (bare w.low) s.mem off (data.map w.atN) = true) ∧
         (bare w.low).node r = some (.wvar j) ∧ fresh w.low j r ts = true then
@@ -120,18 +121,25 @@ theorem call_ok {z g w code cd} {ex : Extra} {s gas addr value data j t k} (v : 
   unfold asks
   split
   · rename_i yes
+    replace yes : cd.static = true ∧ 0 < DAG.value g cd e value := by
+      simpa only [Bool.and_eq_true,decide_eq_true_eq] using yes
     rw [From]
     refine ⟨1,?_⟩
-    simp only [segment,step,dec,execute,List.map_cons,List.map_nil,List.cons_append,
+    simp only [segment,EVM.step,frame,dec,EVM.execute,List.map_cons,List.map_nil,List.cons_append,
       List.nil_append,ite_eq_right near,ite_eq_left yes]
   · rename_i no
+    replace no : ¬ (cd.static = true ∧ 0 < DAG.value g cd e value) := by
+      simpa only [Bool.and_eq_true,decide_eq_true_eq] using no
     rw [← input,From]
+    have quiet : ∀ d, EVM.writeReply mm 0 0 d = mm := fun d => by
+      funext i; simp only [EVM.writeReply,EVM.write,Nat.zero_min]; exact ite_eq_right (by omega)
     refine ⟨1,fun
-      | .failed d => resume (s.pc+1) r mm 0 0 own false d
-      | .ok d store added => resume (s.pc+1) r mm 0 0 (own.afterCall store added) true d,?_,?_⟩
-    · simp only [segment,step,dec,execute,List.map_cons,List.map_nil,List.cons_append,
+      | .failed d => frame ⟨s.pc+1,0::r,mm⟩ own d
+      | .ok d store added => frame ⟨s.pc+1,1::r,mm⟩ (own.afterCall store added) d,?_,?_⟩
+    · simp only [segment,EVM.step,frame,dec,EVM.execute,List.map_cons,List.map_nil,List.cons_append,
         List.nil_append,ite_eq_right near,ite_eq_right no]
-      exact congrArg some (congrArg (Boundary.ask _ _) (funext fun a => by cases a <;> rfl))
+      exact congrArg some (congrArg (EVM.Boundary.ask _ _) (funext fun a => by
+        cases a <;> dsimp only <;> rw [quiet] <;> rfl))
     · intro a
       cases a with
       | failed d =>
@@ -147,7 +155,7 @@ def copy (w : Witness) (code : List Nat) (s : CState) (off j : Nat) : Option CSt
   match s.tags with
   | .lit dst :: .lit o :: .lit len :: ts =>
     let r := w.atN j
-    if (opcode code s.pc = some (Tx.Op.retCopy,s.pc+1) ∧ o = off ∧ len = 32) ∧
+    if (opcode code s.pc = some (EVM.Instr.retcopy,s.pc+1) ∧ o = off ∧ len = 32) ∧
         (bare w.low).node r = some (.wvar j) ∧ fresh w.low j r ts = true then
       some ⟨s.pc+1,ts,[Seg.word dst (.is r)]⟩
     else none
@@ -182,8 +190,8 @@ theorem copy_ok {z g w code cd} {ex : Extra} {s off j t k} (v : Valid g w)
   · rename_i enough
     have lt := loadWord_lt (fun i => (ex.ret.drop o).getD i 0) 0
     have top := bound v lt node fr h3
-    refine onward (m' := ⟨⟨s.pc+1,r,copyBytes (ex.ret.drop o) dst 32 m.mem⟩,own,ex.ret⟩)
-      (by simp only [step,hm.1,dec,execute,eq,enough,ite_true])
+    refine onward (m' := frame ⟨s.pc+1,r,copyBytes (ex.ret.drop o) dst 32 m.mem⟩ own ex.ret)
+      (by simp only [EVM.step,frame,hm.1,dec,EVM.execute,eq,ite_eq_left enough,EVM.reply_part _ _ _ _ _ enough])
       (next _ _ _ (reach_bind hz j _) (bounded he lt) ⟨rfl,top.2,fun asm _ => ?_⟩)
     have len : min 32 (ex.ret.drop o).length = 32 := by
       rw [List.length_drop]; exact Nat.min_eq_left (by omega)
@@ -198,7 +206,7 @@ theorem copy_ok {z g w code cd} {ex : Extra} {s off j t k} (v : Valid g w)
       rw [ite_eq_right (by omega)]
   · rename_i short
     rw [From]
-    exact ⟨1,by simp only [segment,step,hm.1,dec,execute,eq,short,ite_false]⟩
+    exact ⟨1,by simp only [segment,EVM.step,frame,hm.1,dec,EVM.execute,eq,short,ite_false]⟩
 
 inductive Slice where
   | gas (j : Nat) (next : Slice)

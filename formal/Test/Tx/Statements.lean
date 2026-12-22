@@ -1,11 +1,12 @@
 /- Review the source in Contracts, the runtimes in Programs, and the
-   gasless Runs relation in Machine. No assumptions on replies, pre-state
+   gasless Runs relation in Tarn/Machine. No assumptions on replies, pre-state
    or calldata. This does not relate the model to an external EVM. -/
 import Test.Tx.Relay
 import Test.Tx.Diamonds
 import Test.Tx.StdDo
 
 namespace Tarn.Tx
+open EVM (From)
 
 private def closedTail : Tail := fun _ => .halts
 
@@ -48,7 +49,7 @@ theorem copy_runs (cd : TxCall) (pre : Own) :
   simp [copyPlan, Plan.Ready, Plan.Needs, Env.start]
 
 theorem loop_calls_sound (cd : TxCall) (n : Nat) (pre : Own) (d : List Nat) (hn : n < W) :
-    From cd batchCode ⟨⟨2, [n], fun _ => 0⟩, pre, d⟩ (repeatCalls cd.sender n pre) := by
+    From cd batchCode ⟨2, [n], fun _ => 0, pre, d⟩ (repeatCalls cd.sender n pre) := by
   induction n generalizing pre d with
   | zero =>
     exact check_sound batch_checked (loopTail cd.sender) (Env.start cd pre 0 d)
@@ -58,32 +59,33 @@ theorem loop_calls_sound (cd : TxCall) (n : Nat) (pre : Own) (d : List Nat) (hn 
     rw [← countedPlan_den 2 .caller cd pre _ d hn (sender_mask cd)]
     refine check_sound batch_checked (loopTail cd.sender) (Env.start cd pre (n+1) d) ?_
     simp [batchPlan, countedPlan, Plan.Ready, Plan.Needs, Sym.den, SymStore.den,
-      loopTail, Frame.den, Mem.den, Env.start, Env.reply, Env.success, SymStore.gen,
+      loopTail, Frame.den, EVM.frame, Mem.den, Env.start, Env.reply, Env.success, SymStore.gen,
       small, ih _ _ (by omega)]
 
 theorem batchCall_runs (cd : TxCall) (pre : Own) :
     Runs cd pre batchCode (batchCall cd pre) := by
   simp only [batchCall_normalized, batchPlan,
     countedPlan_den 2 .caller cd pre _ [] (cd.toCall.word_lt 0) (sender_mask cd)]
-  apply onward (m' := ⟨⟨1, [0], fun _ => 0⟩, pre, []⟩) (by rfl)
+  apply onward (m' := ⟨1, [0], fun _ => 0, pre, []⟩) (by rfl)
   exact onward (by rfl) (loop_calls_sound cd (cd.toCall 0) pre [] (cd.toCall.word_lt 0))
 
 end Tarn.Tx
 
 namespace Tarn.Tx.Relay
+open EVM (From)
 
 theorem relay_runs (cd : TxCall) (pre : Own) :
     Runs cd pre code (relay cd pre) := by
   have h := checkSegments_sound dispatch_checked (resumeLoop cd) (Env.start cd pre 0)
     (by simp [dispatch, Segments.Ready, Plan.Ready, Plan.Needs, diamond, arm,
       continuation, Sym.den, Env.start, Env.success, Env.reply, SymStore.gen, pending,
-      resumeLoop, joined, Frame.den, Mem.den, payload, SymStore.den,
+      resumeLoop, joined, Frame.den, EVM.frame, Mem.den, payload, SymStore.den,
       notifications_sound cd _ _ _ (cd.toCall.word_lt 0)])
   unfold Runs relay
   cases hs : cd.static <;> by_cases routeFlag : cd.toCall 32 = 0 <;>
     simp [dispatch, Segments.start, entry, Segments.den, Plan.den, Plan.eval, diamond,
       arm, continuation, pending, Env.start, Env.success, Env.reply, SymStore.gen,
-      resumeLoop, joined, Frame.den, Mem.den, payload, Sym.den, SymStore.den, Input.den,
+      resumeLoop, joined, Frame.den, EVM.frame, Mem.den, payload, Sym.den, SymStore.den, Input.den,
       Kernel.bytesAt_word, Kernel.loadWord_store_same, message, routeFlag, hs] at h ⊢
   all_goals try exact h
   all_goals

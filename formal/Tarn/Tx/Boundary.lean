@@ -4,10 +4,9 @@ import Tarn.Tx.Graph
 
 namespace Tarn.Tx.DAG
 open Kernel
+open EVM (ofStock From frame segment)
 
 private local instance : Modulus P := ⟨by decide, by decide⟩
-
-deriving instance DecidableEq for Tx.Op
 
 inductive Read where
   | slot (key : Nat) | temp (key : Nat) | blockhash (number : Nat) | blobhash (i : Nat)
@@ -15,13 +14,13 @@ inductive Read where
   | prevrandao | gaslimit | chainid | selfbalance | basefee | blobbasefee | retSize
   deriving Repr, DecidableEq
 
-def Read.op : Read → Tx.Op
+def Read.op : Read → EVM.Instr
   | .slot _ => .sload | .temp _ => .tload | .blockhash _ => .blockhash | .blobhash _ => .blobhash
   | .caller => .caller | .address => .address | .origin => .origin | .gasprice => .gasprice
   | .coinbase => .coinbase | .timestamp => .timestamp | .number => .number
   | .prevrandao => .prevrandao | .gaslimit => .gaslimit | .chainid => .chainid
   | .selfbalance => .selfbalance | .basefee => .basefee | .blobbasefee => .blobbasefee
-  | .retSize => .retSize
+  | .retSize => .retsize
 
 def Read.args : Read → List Nat
   | .slot k | .temp k | .blockhash k | .blobhash k => [k]
@@ -81,7 +80,7 @@ abbrev Tail := Kernel.Env → Own → Run
     `z` admits. -/
 def Resume (g : Nodes) (code : List Nat) (cd : TxCall) (ex : Extra) (s : CState)
     (z : Kernel.Env → Prop) (k : Tail) :=
-  ∀ (e : Kernel.Env) own m, z e → Bounded e → At g cd e s m → From cd (ex.full code) ⟨m,own,ex.ret⟩ (k e own)
+  ∀ (e : Kernel.Env) own m, z e → Bounded e → At g cd e s m → From cd (ex.full code) (frame m own ex.ret) (k e own)
 
 theorem Resume.mono {g code cd ex s k} {z z' : Kernel.Env → Prop} (h : ∀ e, z' e → z e)
     (r : Resume g code cd ex s z k) : Resume g code cd ex s z' k :=
@@ -109,17 +108,17 @@ theorem load_ok {z g w code cd ex s q j t k} (v : Valid g w)
     intro k
     simp only [bindWord,put]
     split <;> first | exact ha | exact he k
-  refine onward (m' := ⟨⟨s.pc+1,a::rest,m.mem⟩,own,ex.ret⟩) ?_
+  refine onward (m' := frame ⟨s.pc+1,a::rest,m.mem⟩ own ex.ret) ?_
     (next _ _ _ (reach_bind hz j a) bound ⟨rfl,⟨⟨?_,ha⟩,rebind fr a hs⟩,memOk_nil' _⟩)
-  · simp only [step,hm.1,dec]
+  · rw [EVM.step,show (frame m own ex.ret).pc = s.pc from hm.1,dec]
     obtain ⟨pc,st,mem⟩ := m
     simp only at eq
     subst st
-    cases q <;> rfl
+    cases q <;> first | rfl | exact congrArg (fun a => EVM.Action.next ⟨_,a :: rest,mem,own,ex.ret⟩) (Nat.mod_mod _ _).symm
   · rw [Kernel.den_wvar _ _ _ _ _ (ctx_node v.low node)]
     simp [a,bindWord,put]
 
-def storeOp (temp : Bool) : Tx.Op := if temp then .tstore else .sstore
+def storeOp (temp : Bool) : EVM.Instr := if temp then .tstore else .sstore
 
 def store (g : Nodes) (w : Witness) (code : List Nat) (s : CState) (temp : Bool) (x y : Nat) :
     Option CState :=
@@ -151,10 +150,10 @@ theorem store_ok {z g w code cd ex s temp x y t k} (v : Valid g w)
   split
   · rename_i yes
     refine ⟨1,?_⟩
-    cases temp <;> simp [storeOp] at dec <;> simp [segment,step,dec,execute,protect,yes]
+    cases temp <;> simp [storeOp] at dec <;> simp [segment,EVM.step,frame,dec,EVM.execute,yes]
   · rename_i no
     refine onward ?_ (next _ _ ⟨s.pc+1,rest,mem⟩ hz he ⟨rfl,hs,hm.2.2⟩)
-    cases temp <;> simp [storeOp] at dec <;> simp [step,dec,execute,protect,no,update]
+    cases temp <;> simp [storeOp] at dec <;> simp [EVM.step,frame,dec,EVM.execute,no,update]
 
 def record (g : Nodes) (w : Witness) (code : List Nat) (s : CState) (data topics : List Nat) :
     Option CState :=
@@ -166,12 +165,6 @@ def record (g : Nodes) (w : Witness) (code : List Nat) (s : CState) (data topics
       some ⟨s.pc+1,drop topics.length ts,s.mem⟩
     else none
   | _ => none
-
-private theorem splitTopics (topics rest : List Nat) :
-    splitN topics.length (topics ++ rest) = some (topics,rest) := by
-  induction topics with
-  | nil => rfl
-  | cons x xs ih => simp only [List.length_cons,List.cons_append,splitN,ih]
 
 theorem record_ok {z g w code cd ex s data topics t k} (v : Valid g w)
     (h : record g w code s data topics = some t) (next : Resume w.low code cd ex t z k) :
@@ -195,16 +188,18 @@ theorem record_ok {z g w code cd ex s data topics t k} (v : Valid g w)
   change b = 32 * data.length at hb
   subst a b
   obtain ⟨r,rfl,tail⟩ := pop v args he hs2
-  have split := splitTopics (topics.map (value g cd e)) r
-  rw [List.length_map] at split
+  have count : topics.length ≤ (topics.map (value g cd e) ++ r).length := by simp
+  have taken : (topics.map (value g cd e) ++ r).take topics.length = topics.map (value g cd e) :=
+    List.take_left' (List.length_map _)
+  have left : (topics.map (value g cd e) ++ r).drop topics.length = r := List.drop_left' (List.length_map _)
   have mem := checkOuts_sound v.low hm.2.2 _ _ outs
   rw [List.length_map,refs v cd e he data lt] at mem
   split
   · rename_i yes
     refine ⟨1,?_⟩
-    simp [segment,step,hm.1,dec,execute,eq,split,protect,yes]
+    simp only [segment,EVM.step,frame,hm.1,dec,EVM.execute,eq,count,yes,ite_true]
   · rename_i no
     refine onward ?_ (next _ _ ⟨s.pc+1,r,m.mem⟩ hz he ⟨rfl,tail,hm.2.2⟩)
-    simp [step,hm.1,dec,execute,eq,split,protect,no,bytesAt_words,mem]
+    simp only [EVM.step,frame,hm.1,dec,EVM.execute,eq,count,taken,left,ite_true,ite_eq_right no,bytesAt_words,mem]
 
 end Tarn.Tx.DAG

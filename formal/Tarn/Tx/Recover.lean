@@ -17,6 +17,7 @@ def recover (h v r s : Nat) : Tx Nat := fun cd own =>
 
 namespace DAG
 open Kernel
+open EVM (ofStock From frame segment)
 
 private local instance : Modulus P := ⟨by decide, by decide⟩
 
@@ -41,7 +42,7 @@ def recoverCode (d : Nat) : List (Nat × Instr × Nat) :=
 def recover (g : Nodes) (w : Witness) (code : List Nat) (s : CState) (xs : List Nat) (j : Nat) :
     Option CState :=
   let r := w.atN j
-  if ((recoverCode (s.pc+23)).all fun (k,i,n) => decide (opcode code (s.pc+k) = some (.base i,s.pc+n))) = true ∧
+  if ((recoverCode (s.pc+23)).all fun (k,i,n) => decide (opcode code (s.pc+k) = some (ofStock i,s.pc+n))) = true ∧
       isDest code (s.pc+23) = true ∧ xs.length = 4 ∧ allBelowB g.length xs = true ∧
       checkOuts P (bare w.low) s.mem 0 (xs.map w.atN) = true ∧
       (bare w.low).node r = some (.wvar j) ∧ fresh w.low j r s.tags = true then
@@ -103,42 +104,42 @@ theorem recover_ok {z g w code cd} {ex : Extra} {s xs j t} {k : List Nat → Tai
     exact loadWord_lt _ _
   unfold recovered
   let d := s.pc+23
-  refine onward (m' := ⟨⟨s.pc+1,0::st,μ⟩,own,ex.ret⟩) ?_ <|
-    onward (m' := ⟨⟨s.pc+3,128::0::st,μ⟩,own,ex.ret⟩) ?_ <|
-    onward (m' := ⟨⟨s.pc+4,st,μ'⟩,own,ex.ret⟩) ?_ <|
-    onward (m' := ⟨⟨s.pc+6,32::st,μ'⟩,own,ex.ret⟩) ?_ <|
-    onward (m' := ⟨⟨s.pc+8,128::32::st,μ'⟩,own,ex.ret⟩) ?_ <|
-    onward (m' := ⟨⟨s.pc+10,128::128::32::st,μ'⟩,own,ex.ret⟩) ?_ <|
-    onward (m' := ⟨⟨s.pc+11,0::128::128::32::st,μ'⟩,own,ex.ret⟩) ?_ <|
-    onward (m' := ⟨⟨s.pc+13,1::0::128::128::32::st,μ'⟩,own,ex.ret⟩) ?_ <|
-    onward (m' := ⟨⟨s.pc+14,0::1::0::128::128::32::st,μ'⟩,own,ex.ret⟩) ?_ <|
-    onward (m' := ⟨⟨s.pc+15,(W-1)::1::0::128::128::32::st,μ'⟩,own,ex.ret⟩) ?_ ?_
+  refine onward (m' := frame ⟨s.pc+1,0::st,μ⟩ own ex.ret) ?_ <|
+    onward (m' := frame ⟨s.pc+3,128::0::st,μ⟩ own ex.ret) ?_ <|
+    onward (m' := frame ⟨s.pc+4,st,μ'⟩ own ex.ret) ?_ <|
+    onward (m' := frame ⟨s.pc+6,32::st,μ'⟩ own ex.ret) ?_ <|
+    onward (m' := frame ⟨s.pc+8,128::32::st,μ'⟩ own ex.ret) ?_ <|
+    onward (m' := frame ⟨s.pc+10,128::128::32::st,μ'⟩ own ex.ret) ?_ <|
+    onward (m' := frame ⟨s.pc+11,0::128::128::32::st,μ'⟩ own ex.ret) ?_ <|
+    onward (m' := frame ⟨s.pc+13,1::0::128::128::32::st,μ'⟩ own ex.ret) ?_ <|
+    onward (m' := frame ⟨s.pc+14,0::1::0::128::128::32::st,μ'⟩ own ex.ret) ?_ <|
+    onward (m' := frame ⟨s.pc+15,(W-1)::1::0::128::128::32::st,μ'⟩ own ex.ret) ?_ ?_
   case refine_11 =>
     dsimp only
     cases out : precompileBytes cd.toCall .ecRecover (wordsBytes (xs.map (value g cd e))) with
     | none =>
       rw [out] at call
-      refine onward (m' := ⟨⟨s.pc+16,0::st,μ'⟩,own,[]⟩) ?_ <|
-        onward (m' := ⟨⟨s.pc+19,d::0::st,μ'⟩,own,[]⟩) ?_ <|
-        onward (m' := ⟨⟨s.pc+20,st,μ'⟩,own,[]⟩) ?_ <|
-        onward (m' := ⟨⟨s.pc+21,0::st,μ'⟩,own,[]⟩) ?_ <|
-        onward (m' := ⟨⟨s.pc+22,0::0::st,μ'⟩,own,[]⟩) ?_ ⟨1,?_⟩
-      · simp [step,p15,execute,baseStep,isOpen,baseRet,execI,Precompile.ofAddr,call,liftStep]
-      · simp only [step,p16]; rfl
-      · simp [step,p19,execute,baseStep,execI,liftStep,baseRet]
-      · simp only [step,p20]; rfl
-      · simp only [step,p21]; rfl
-      · simp only [segment,step,p22]; rfl
+      refine onward (m' := frame ⟨s.pc+16,0::st,μ'⟩ own []) ?_ <|
+        onward (m' := frame ⟨s.pc+19,d::0::st,μ'⟩ own []) ?_ <|
+        onward (m' := frame ⟨s.pc+20,st,μ'⟩ own []) ?_ <|
+        onward (m' := frame ⟨s.pc+21,0::st,μ'⟩ own []) ?_ <|
+        onward (m' := frame ⟨s.pc+22,0::0::st,μ'⟩ own []) ?_ ⟨1,?_⟩
+      · exact (step_precompile p15 (by decide) rfl).trans (by rw [call])
+      · exact step_next p16 rfl
+      · exact step_next p19 (by simp only [execI,ite_true])
+      · exact step_next p20 rfl
+      · exact step_next p21 rfl
+      · exact step_done (out := .reverts []) p22 rfl
     | some bs =>
       rw [out] at call
       let ν := copyBytes bs 128 (min 32 bs.length) μ'
       have word : loadWord ν 128 = firstWord bs := PureCall.padded μ 128 bs
-      refine onward (m' := ⟨⟨s.pc+16,1::st,ν⟩,own,bs⟩) ?_ <|
-        onward (m' := ⟨⟨s.pc+19,d::1::st,ν⟩,own,bs⟩) ?_ <|
-        onward (m' := ⟨⟨d,st,ν⟩,own,bs⟩) ?_ <|
-        onward (m' := ⟨⟨s.pc+24,st,ν⟩,own,bs⟩) ?_ <|
-        onward (m' := ⟨⟨s.pc+26,128::st,ν⟩,own,bs⟩) ?_ <|
-        onward (m' := ⟨⟨s.pc+27,firstWord bs::st,ν⟩,own,bs⟩) ?_ ?_
+      refine onward (m' := frame ⟨s.pc+16,1::st,ν⟩ own bs) ?_ <|
+        onward (m' := frame ⟨s.pc+19,d::1::st,ν⟩ own bs) ?_ <|
+        onward (m' := frame ⟨d,st,ν⟩ own bs) ?_ <|
+        onward (m' := frame ⟨s.pc+24,st,ν⟩ own bs) ?_ <|
+        onward (m' := frame ⟨s.pc+26,128::st,ν⟩ own bs) ?_ <|
+        onward (m' := frame ⟨s.pc+27,firstWord bs::st,ν⟩ own bs) ?_ ?_
       case refine_7 =>
         refine next bs _ _ ⟨s.pc+27,firstWord bs::st,ν⟩ (reach_bind hz j _) ?_ ⟨rfl,⟨⟨?_,low bs⟩,rebind fr (firstWord bs) (st := st) hm.2.1⟩,memOk_nil' _⟩
         · intro i
@@ -146,22 +147,22 @@ theorem recover_ok {z g w code cd} {ex : Extra} {s xs j t} {k : List Nat → Tai
           split <;> first | exact low bs | exact he i
         · rw [Kernel.den_wvar _ _ _ _ _ (ctx_node v.low node)]
           simp [bindWord,put]
-      · simp [step,p15,execute,baseStep,isOpen,baseRet,execI,Precompile.ofAddr,call,liftStep,ν]
-      · simp only [step,p16]; rfl
-      · simp [step,p19,execute,baseStep,execI,dest,liftStep,baseRet,d]
-      · simp only [step,d,p23]; rfl
-      · simp only [step,p24]; rfl
-      · simp only [step,p26,← word]; rfl
-  · simp only [step,p0]; rfl
-  · simp only [step,p1]; rfl
-  · simp only [step,p3]; rfl
-  · simp only [step,p4]; rfl
-  · simp only [step,p6]; rfl
-  · simp only [step,p8]; rfl
-  · simp only [step,p10]; rfl
-  · simp only [step,p11]; rfl
-  · simp only [step,p13]; rfl
-  · simp only [step,p14]; rfl
+      · exact (step_precompile p15 (by decide) rfl).trans (by rw [call])
+      · exact step_next p16 rfl
+      · exact step_next p19 (by simp only [execI,d,dest]; rfl)
+      · exact step_next p23 rfl
+      · exact step_next p24 rfl
+      · exact step_next p26 (by rw [← word]; rfl)
+  · exact step_next p0 rfl
+  · exact step_next p1 rfl
+  · exact step_next p3 rfl
+  · exact step_next p4 rfl
+  · exact step_next p6 rfl
+  · exact step_next p8 rfl
+  · exact step_next p10 rfl
+  · exact step_next p11 rfl
+  · exact step_next p13 rfl
+  · exact step_next p14 rfl
 
 end DAG
 end Tarn.Tx
