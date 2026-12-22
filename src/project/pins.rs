@@ -234,6 +234,10 @@ pub const TX: &[(&str, &str)] = &[
         "fcc9339b5b196773520e324b856aab521e654d1a9d699fc24bc8a6ca14b2eccf",
     ),
     (
+        "Tx/Reenter",
+        "7adc2c78d6cdaa2fb083246563f38fcc528617b54a211844855e5d2748108f1c",
+    ),
+    (
         "Tx/Export",
         "7f44a6be3235036df104d1ccbfef097ff39521f68de245c6d297c5e98a7f56b6",
     ),
