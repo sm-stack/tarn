@@ -21,8 +21,8 @@ out here:
 
 | Call | With errors | With no data |
 | --- | ---: | ---: |
-| `withdraw` that succeeds | 35,452 | 35,454 |
-| `withdraw` of too much | 25,706 | 25,676 |
+| `withdraw` that succeeds | 35,439 | 35,441 |
+| `withdraw` of too much | 25,696 | 25,666 |
 
 [Negative.lean](formal/Negative.lean) has the changed codes and the changed
 sources that the checker refuses.

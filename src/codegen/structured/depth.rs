@@ -71,7 +71,7 @@ pub(super) fn frame(
             Mark::Ways(ways) => {
                 edges.ways.insert(*pc, ways);
             }
-            Mark::Fail(_) => {
+            Mark::Fail(..) => {
                 edges.failures.insert(*pc);
             }
             _ => {}
@@ -108,6 +108,15 @@ pub(in crate::codegen) fn straight(code: &[u8], inputs: usize) -> Result<usize, 
     walk(code, inputs, 0, None, Edges::default())
 }
 
+/// Whether the code from `pc` runs into a REVERT with no jump before it.
+fn reverts(code: &[u8], mut pc: usize) -> bool {
+    while let Some(&op) = code.get(pc) {
+        if matches!(op, 0x00 | 0x56 | 0x57 | 0xf3 | 0xfd | 0xff) { return op == 0xfd; }
+        pc += 1 + if (0x60..=0x7f).contains(&op) { (op - 0x5f) as usize } else { 0 };
+    }
+    false
+}
+
 fn walk(
     code: &[u8],
     inputs: usize,
@@ -132,7 +141,10 @@ fn walk(
             }
             let prev = seen.get_mut(pc).ok_or("jump outside frame")?;
             if let Some(old) = prev {
-                if *old != height {
+                // Arms that revert alike are one, whatever lies under them.
+                if *old != height && reverts(code, pc) {
+                    peak = peak.max(straight(&code[pc..], height)?);
+                } else if *old != height {
                     return Err(format!(
                         "inconsistent stack depth at pc {pc}: {old} and {height}"
                     ));

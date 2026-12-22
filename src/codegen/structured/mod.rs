@@ -96,6 +96,7 @@ mod guards;
 mod loops;
 mod branches;
 mod turns;
+mod polarity;
 mod direct;
 mod exits;
 mod frames;
@@ -481,8 +482,8 @@ pub enum Mark {
     /// the turns before this one and a whole turn taken off, as a run
     /// counts them (`lay_loop`): it may be below zero.
     Revert(i64, u32),
-    /// Failure takes the jump to a shared empty revert.
-    Fail(i64),
+    /// Failure takes the jump to a shared revert, whose gas is the second.
+    Fail(i64, u32),
 }
 
 impl Mark {
@@ -568,7 +569,7 @@ impl Structured {
             .map(|(at, mark)| match mark {
                 Mark::Side(taken, other) => format!("side {at} {taken} {other}\n"),
                 Mark::Ways(ways) => format!("ways {at}{}\n", ways.iter().map(|(place, less)| format!(" {place}:{less}")).collect::<String>()),
-                Mark::Fail(upto) => format!("fail {at} {upto} 5\n"),
+                Mark::Fail(upto, tail) => format!("fail {at} {upto} {tail}\n"),
                 Mark::Revert(upto, tail) => format!("revert {at} {upto} {tail}\n"),
             })
             .collect();
@@ -872,6 +873,10 @@ struct Emitter<'a> {
     /// The heads of ordered loops laid out so far (`turns.rs`).
     heads: HashMap<usize, turns::Turn>,
     failure: Option<usize>,
+    /// Of an ordered frame (`polarity.rs`): each stub to lay out and each
+    /// arm that reverts, with its label.
+    stubs: Vec<(Vec<u8>, usize)>,
+    reverts: Vec<(Vec<u8>, usize)>,
     /// Loop-invariant -1 and the single-use calldata loads deferred to entry.
     minus: Option<u32>,
     delayed: HashMap<usize, Vec<Op>>,

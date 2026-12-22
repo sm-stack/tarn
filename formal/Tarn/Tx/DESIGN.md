@@ -428,7 +428,7 @@ are checked U256 actions. Both arithmetic failures revert with the full
 6. From the fixture's Lake package, `tarn audit --tx dispatch Witness.hex --raw-entry`
    checks the literal and compiled runtime, kernel type, transitive proof
    dependencies and fresh replay. It reports the 29 stateless pins and
-   48 additional SHA-256 pins for the kernel language, checked
+   49 additional SHA-256 pins for the kernel language, checked
    surface, stateful semantics and simulation proofs. The reviewed
    [pins](../../../src/project/pins.rs) are independent of the project
    being audited. The dispatch closure requires pins even for proof
@@ -656,13 +656,13 @@ decoder of `External`. Writing or returning arrays is not supported.
 
 ### Osaka costs
 
-The 287-byte dispatcher consumes 12,123 execution gas on a transfer
+The 241-byte dispatcher consumes 12,103 execution gas on a transfer
 between two nonzero balances that remain nonzero. Of this, 4,200 goes
 to the cold reads, 5,800 to warm writes, 84 to the hashes and 1,756 to
 LOG3. An empty recipient slot costs another 17,100. The calldata for
 `transfer(0x1111111111111111111111111111111111111111, 10^18)` costs
-21,632 including transaction base gas. Receipts use 33,755 and 50,855
-respectively. A self-transfer executes in 7,323 gas before the 2,800
+21,632 including transaction base gas. Receipts use 33,735 and 50,835
+respectively. A self-transfer executes in 7,303 gas before the 2,800
 refund for restoring a slot. Receipt totals also depend on calldata
 and the transaction gas floor. The optimizer's model omits dynamic
 storage charges. These are execution measurements on seeded balances.
@@ -672,7 +672,7 @@ For scale, an OpenZeppelin
 subclass with only a constructor calling `ERC20("Token", "TKN")`, built
 with solc 0.8.34 `--via-ir --optimize --optimize-runs 500 --evm-version osaka`,
 used 34,140 and 51,240 receipt gas in the same two cases. Seed balances
-at slot 0 and total supply at slot 2. The 385 gas difference includes
+at slot 0 and total supply at slot 2. The 405 gas difference includes
 other selectors and token policy. It does not establish a general
 compiler saving.
 
@@ -1030,6 +1030,28 @@ The warm read that goes costs 100 gas and an alias at most a DUP. A path that
 reverts between the two reads can cost those 3 gas more, since the word has
 been kept for nothing. The table of both forks is in
 [Gas of the Tx projects](../../../docs/design/tx-gas.md).
+
+### Tests that jump where they fail
+
+A source test is `ISZERO(x)` more often than not: no carry, enough calldata,
+no lock. [polarity.rs](../../../src/codegen/structured/polarity.rs) has the
+code test `x`, unless something else reads the ISZERO, and jump where the
+source test fails. The way on pays no ISZERO and no JUMPDEST, 4 gas less for
+each test.
+A call that fails there costs 2 gas less.
+
+Checks with the same revert data jump to one stub after the rest of the code.
+Arms that end in the same bytes of PUSH, DUP, SWAP, POP, MSTORE and REVERT
+are one as well, such as those of a custom error with its words at the same
+depth. A step that computes keeps an arm apart, since its witness names nodes.
+A test that holds where its word is not zero, such as `caller = owner`, has
+its REVERT inline.
+
+`fork` in [Control](Control.lean) returns the two ways of a JUMPI, first where
+the source word is not zero. It reads the polarity from the tag on the stack:
+the word itself, or what the graph says it is the ISZERO of. Then the ways
+change places. Nothing in the witness says which, and nothing says that a
+revert is shared: every test checks the bytes where it leads.
 
 ### Joins, loops and results
 

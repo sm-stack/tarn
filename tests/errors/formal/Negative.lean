@@ -38,6 +38,31 @@ theorem rejectTurn : refused sumArm [0x60,0x44,0x60,0x1c,0xfd] [0x60,0x44,0x60,0
 /-- An error where the source has none. -/
 theorem rejectAddedError : refused withdrawPlainArm [0x5f,0x5f,0xfd] [0x36,0x5f,0xfd] = true := by decide +kernel
 
+/-! Checks that fail with the same bytes share the code that reverts. -/
+
+/-- PUSH2 of the arm that reverts with this error, from byte `n` on, JUMPI. -/
+private def jump (n : Nat) (selector : List Nat) : List Nat :=
+  match find (0x5b :: 0x63 :: selector) code 0 n with
+  | some pc => 0x61 :: Tarn.bytesOf 2 pc ++ [0x57]
+  | none => []
+
+private def paused := [0x1c,0xdd,0xe6,0x7b]
+private def short := [0x99,0x4f,0xec,0xf5]
+
+/-- `Paused()` is there once, for two methods, and `range` has one error for
+    two checks. -/
+theorem shared : (find paused code 0 0).any (fun i => find paused code 0 (i+1) == none) ∧
+    (find (jump 0 short) code 0 0).any (fun i => (find (jump 0 short) code 0 (i+1)).isSome) := by decide +kernel
+-- It stands between the two methods.
+theorem rejectSharedSelector : (match patch code 0 (0x63 :: paused) (0x63 :: short) with
+    | some bs => [withdrawArm,depositArm].all fun a =>
+        check dispatch.read.nodes witness cuts code a.1 a.2 none && !check dispatch.read.nodes witness cuts bs a.1 a.2 none
+    | none => false) = true := by decide +kernel
+theorem rejectSharedWords : refused rangeArm [0x60,0x20,0x52,0x60,0x40,0x52] [0x60,0x40,0x52,0x60,0x20,0x52] = true := by
+  decide +kernel
+/-- `withdraw` jumps to the error of `range`, whose stack is another. -/
+theorem rejectOtherArm : refused withdrawArm (jump 0 paused) (jump 0 short) = true := by decide +kernel
+
 /-! ### The source -/
 
 private def retell (f : Input → Input) : Flow → Flow

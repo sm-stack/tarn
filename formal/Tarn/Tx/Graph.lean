@@ -135,7 +135,7 @@ theorem upper_of {src w} (graphs : (Kernel.graphOk src (index src) src.length &&
     | zero => rfl
     | succ n ih => rw [pairsFrom,pairs,ih,Nat.zero_add]
   simp only [Stretch.ok,whole] at rewrite facts paired
-  simp only [upper,rewrite,facts,paired,graphs,Bool.true_and,Bool.and_true]
+  simp only [upper,rewrite,facts,paired,graphs,Bool.and_true]
 
 def bindWord (e : Kernel.Env) (j a : Nat) : Kernel.Env :=
   {e with word := put e.word j a}

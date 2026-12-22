@@ -51,6 +51,9 @@ pub enum Effect {
     /// Word `i` of what follows the code and its image, and a return of
     /// the image with every operand after it. `Options::image` is its size.
     CodeArg(u16), Deploy,
+    /// `Check`, or `Panic` where true, of a word that must be zero. Only the
+    /// layout of a frame has it (`codegen/structured/polarity.rs`).
+    Refuse(bool),
     Origin, GasPrice, BlockHash, Coinbase, Timestamp, Number, PrevRandao,
     GasLimit, ChainId, SelfBalance, BaseFee, BlobBaseFee, ReturnDataSize,
 }

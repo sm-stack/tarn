@@ -6,7 +6,9 @@
 # check   what rules runs and every example's own check, in one queue.
 # check-tx  the stateful projects alone, for a change to `formal/Tarn/Tx`
 #         or to one of them. It runs no Rust unit test, no other suite and no
-#         example, so `check` still has to pass.
+#         example, so `check` still has to pass. At the end a call that
+#         succeeds and costs more than docs/design/tx-gas.md says, under
+#         Osaka or Glamsterdam, fails.
 # rerun   every graph laid out again by the optimizer as it is, each by
 #         the lines of its directory's `regen` that run `tarn lean`, and
 #         any artifact that differs said. Needs the graphs a `regen` left
@@ -92,6 +94,7 @@ check: prepare
 
 check-tx: build lean
 	@$(MAKE) -j$(CHECK_JOBS) $(addprefix check@,$(filter $(TX_TESTS),$(QUEUE)))
+	cargo run --release -p evmrun --example txgas -- --against docs/design/tx-gas.md
 
 # What a failed log says: a panic with what follows it, the other lines
 # that name an error, then the end. Tests that expect errors print some too.

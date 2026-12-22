@@ -78,7 +78,7 @@ theorem rejectReadUnmasked : refused fieldsArm [0x61,0xff,0xff,0x16] [0x61,0xff,
     is read from has to hold it. -/
 
 -- The nonce is taken from the slot below, and the fee from no slot at all.
-theorem rejectOtherSlot : refused depositArm [0x5b,0x80,0x60,0xb8,0x1c] [0x5b,0x81,0x60,0xb8,0x1c] = true := by
+theorem rejectOtherSlot : refused depositArm [0x80,0x60,0xb8,0x1c] [0x81,0x60,0xb8,0x1c] = true := by
   decide +kernel
 theorem rejectNoSlot : refused fieldsArm [0x54,0x80,0x81,0x82] [0x54,0x80,0x81,0x5f] = true := by decide +kernel
 -- The high half is written over another word than the one just written.
@@ -100,41 +100,43 @@ theorem rejectMisnamed : (accepts depositArm code && accepts fieldsArm code &&
     !accepts (misnamed depositArm.1,depositArm.2) code &&
     !accepts (misnamed fieldsArm.1,fieldsArm.2) code) = true := by decide +kernel
 
-/-! Word 0 is at 959 and word 1 at 991. -/
+/-! The two words follow the code. -/
 
-theorem dataOffset : code.length = 959 := by decide +kernel
+/-- PUSH2 of a place in them. -/
+def past (n : Nat) := 0x61 :: Tarn.bytesOf 2 (code.length + n)
 
-theorem rejectOffsetBefore : refused setFeeArm [0x61,0x03,0xbf,0x5f,0x39] [0x61,0x03,0xbe,0x5f,0x39] = true := by
+private def loads (n : Nat) := past n ++ [0x5f,0x39]
+
+theorem rejectOffsetBefore : refused setFeeArm (loads 0) (0x61 :: Tarn.bytesOf 2 (code.length-1) ++ [0x5f,0x39]) = true := by
   decide +kernel
-theorem rejectOffsetAfter : refused setFeeArm [0x61,0x03,0xbf,0x5f,0x39] [0x61,0x03,0xc0,0x5f,0x39] = true := by
-  decide +kernel
-theorem rejectOtherWord : refused setFeeArm [0x61,0x03,0xbf,0x5f,0x39] [0x61,0x03,0xdf,0x5f,0x39] = true := by
-  decide +kernel
-theorem rejectPastEnd : refused capOfArm [0x61,0x03,0xdf,0x5f,0x39] [0x61,0x03,0xff,0x5f,0x39] = true := by
-  decide +kernel
-theorem rejectShortCopy : refused capOfArm [0x60,0x20,0x61,0x03,0xdf] [0x60,0x1f,0x61,0x03,0xdf] = true := by
+theorem rejectOffsetAfter : refused setFeeArm (loads 0) (loads 1) = true := by decide +kernel
+theorem rejectOtherWord : refused setFeeArm (loads 0) (loads 32) = true := by decide +kernel
+theorem rejectPastEnd : refused capOfArm (loads 32) (loads 64) = true := by decide +kernel
+theorem rejectShortCopy : refused capOfArm ([0x60,0x20] ++ past 32) ([0x60,0x1f] ++ past 32) = true := by
   decide +kernel
 -- The caller must not choose the word.
-theorem rejectCalldata : refused capOfArm [0x61,0x03,0xdf,0x5f,0x39] [0x61,0x03,0xdf,0x5f,0x37] = true := by
-  decide +kernel
+theorem rejectCalldata : refused capOfArm (loads 32) (past 32 ++ [0x5f,0x37]) = true := by decide +kernel
 
 end Verified
 
 namespace Created
+
+private def returns (n : Nat) := Verified.past n ++ [0x5f,0xf3]
+private def stores (n : Nat) := Verified.past n ++ [0x52]
 
 private def refused (old new : List Nat) : Bool :=
   match patch code 0 old new with
   | some bs => !check create.read.nodes witness cuts bs fused.body (cut 0 []) none
   | none => false
 
-example : refused [0x61,0x03,0xff,0x5f,0xf3] [0x61,0x03,0xff,0x5f,0xf3] = false ∧
-    (patch code 0 [0x61,0x03,0xff,0x5f,0xf3] [0x61,0x03,0xff,0x5f,0xf3]).isSome = true := by decide +kernel
+example : refused (returns 64) (returns 64) = false ∧
+    (patch code 0 (returns 64) (returns 64)).isSome = true := by decide +kernel
 
 -- The words are not returned, or only the first is.
-theorem rejectNoWords : refused [0x61,0x03,0xff,0x5f,0xf3] [0x61,0x03,0xbf,0x5f,0xf3] = true := by decide +kernel
-theorem rejectOneWord : refused [0x61,0x03,0xff,0x5f,0xf3] [0x61,0x03,0xdf,0x5f,0xf3] = true := by decide +kernel
+theorem rejectNoWords : refused (returns 64) (returns 0) = true := by decide +kernel
+theorem rejectOneWord : refused (returns 64) (returns 32) = true := by decide +kernel
 -- Word 0 is stored a byte off, or where word 1 goes.
-theorem rejectStoreOffset : refused [0x61,0x03,0xbf,0x52] [0x61,0x03,0xc0,0x52] = true := by decide +kernel
-theorem rejectStoreSwap : refused [0x61,0x03,0xbf,0x52] [0x61,0x03,0xdf,0x52] = true := by decide +kernel
+theorem rejectStoreOffset : refused (stores 0) (stores 1) = true := by decide +kernel
+theorem rejectStoreSwap : refused (stores 0) (stores 32) = true := by decide +kernel
 
 end Created
