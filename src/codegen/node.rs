@@ -304,7 +304,7 @@ impl<'a> Builder<'a> {
                         op.relocate(RelocKind::CodeEnd(self.image + 32 * usize::from(i)), 2, 3);
                     }
                     Select => return Err("unplanned terminal branch".into()),
-                    Return | Deploy => {
+                    Return | Deploy | Revert => {
                         let base = if op == Deploy { self.image } else { 0 };
                         for (i, &word) in args.iter().enumerate() {
                             self.emit(ops, &[word], false, false, None, 0x52, 3, Some(U256::from(base + i * 32)));

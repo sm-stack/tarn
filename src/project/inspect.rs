@@ -192,6 +192,7 @@ pub(super) struct TxAbi {
     /// `receive()` and `fallback()`, where the table has them.
     doors: Vec<String>,
     events: Vec<(String, String)>,
+    errors: Vec<(String, u32)>,
     pub registered: bool,
     pub uses_abi: bool,
 }
@@ -217,14 +218,7 @@ pub(super) fn tx_abi(module: &str, text: &str) -> Result<TxAbi> {
     let report: TxAbi = serde_json::from_str(line)?;
     println!("Selectors in {module}");
     for (sig, id) in &report.selectors {
-        let expected = u32::from_be_bytes(deploy::selector(&Signature::parse(sig)?));
-        if *id != expected {
-            return Err(format!(
-                "selector mismatch for {sig}: Lean 0x{id:08x}, Rust 0x{expected:08x}"
-            )
-            .into());
-        }
-        println!("  {sig}  selector 0x{id:08x}");
+        println!("  {}", checked_selector(sig, *id)?);
     }
     for door in &report.doors {
         println!("  {door}");
@@ -233,7 +227,22 @@ pub(super) fn tx_abi(module: &str, text: &str) -> Result<TxAbi> {
     for (sig, topic) in &report.events {
         println!("  {}", checked_event(sig, topic)?);
     }
+    println!("Errors in {module}");
+    for (sig, id) in &report.errors {
+        println!("  {}", checked_selector(sig, *id)?);
+    }
     Ok(report)
+}
+
+fn checked_selector(signature: &str, id: u32) -> Result<String> {
+    let expected = u32::from_be_bytes(deploy::selector(&Signature::parse(signature)?));
+    if id != expected {
+        return Err(format!(
+            "selector mismatch for {signature}: Lean 0x{id:08x}, Rust 0x{expected:08x}"
+        )
+        .into());
+    }
+    Ok(format!("{signature}  selector 0x{id:08x}"))
 }
 
 fn checked_event(signature: &str, topic: &str) -> Result<String> {
@@ -250,4 +259,11 @@ fn reject_wrong_topic() {
     let topic = "ddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
     assert!(checked_event(sig, topic).is_ok());
     assert!(checked_event(sig, &"00".repeat(32)).is_err());
+}
+
+#[test]
+fn reject_wrong_error_selector() {
+    let sig = "ERC20InsufficientBalance(address,uint256,uint256)";
+    assert!(checked_selector(sig, 0xe450d38c).is_ok());
+    assert!(checked_selector(sig, 0xe450d38d).is_err());
 }

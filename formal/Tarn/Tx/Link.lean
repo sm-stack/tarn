@@ -539,6 +539,17 @@ theorem succeed_eq (r : Bool × List Nat) (k : Unit → Entry) :
   unfold Tx.succeed
   split <;> rfl
 
+/-- A revert with an `error!`: the selector and its words. -/
+def abort {α : Type} (sel : Nat) (args : List Nat) : Tx α := throw (callData sel args)
+
+theorem abort_eq {α : Type} (sel : Nat) (xs : List Nat) : (throw (callData sel xs) : Tx α) = abort sel xs := rfl
+theorem abort_bind {α β : Type} (sel : Nat) (xs : List Nat) (k : α → Tx β) :
+    (abort sel xs >>= k) = abort sel xs := rfl
+theorem abort_req {β : Type} (b : Bool) (sel : Nat) (xs : List Nat) (k : Unit → Tx β) :
+    (Core.req b (callData sel xs) >>= k) = if b then k () else abort sel xs := by
+  unfold Core.req
+  cases b <;> rfl
+
 theorem bubble_eq {α : Type} (d : List Nat) (k : α → Entry) : (Tx.bubble d >>= k) = Tx.bubble d := rfl
 
 theorem asks (cd : TxCall) (s : Own) (q : DAG.Ask) (i : List Nat) (k : Nat → List Nat → Entry)

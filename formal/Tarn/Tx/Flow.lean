@@ -19,7 +19,8 @@ inductive Flow where
   | log (data topics : List Nat) (next : Flow)
   | branch (cond : Nat) (yes no rest : Flow)
   | require (cond : Nat) (data : List Nat) (next : Flow)
-  | revert (data : List Nat)
+  /-- Revert with these bytes, an error and its words. -/
+  | revert (data : Input)
   | choose (cond : Nat) (yes no : Flow)
   | method (body : Flow)
   | pass
@@ -66,7 +67,7 @@ def Flow.eval (v : Kernel.Env → Nat → Nat) (cd : TxCall) (ex : Extra) : Flow
     if v e i = 0 then eval v cd ex b next e s else eval v cd ex a next e s
   | .require i data p,k => fun e s =>
     if v e i = 0 then .reverts data else eval v cd ex p k e s
-  | .revert data,_ => fun _ _ => .reverts data
+  | .revert x,_ => fun e _ => .reverts (x.bytes cd.toCall (v e))
   | .choose i a b,k => fun e s =>
     if v e i = 0 then eval v cd ex b k e s else eval v cd ex a k e s
   | .method p,k => eval v cd ex p k
@@ -261,7 +262,7 @@ def checkWith (arms : Option (List Arm)) (g : Nodes) (w : Witness) (l : Layout) 
   | .require i data p, s, goal => (l.next w code s).any fun t =>
       (fork g w code t i).any fun (u,v) =>
         ((l.next w code v).any fun r => reverts w code r data) && checkWith arms g w l code p u goal
-  | .revert data, s, _ => (l.next w code s).any fun t => reverts w code t data
+  | .revert x, s, _ => (l.next w code s).any fun t => raises g w code t x
   | .choose i a b, s, goal => (l.next w code s).any fun t =>
       (fork g w code t i).any fun (u,v) =>
         checkWith arms g w l code a u goal && checkWith arms g w l code b v goal
@@ -323,10 +324,10 @@ theorem checkWith_ok {arms g w l code} (v : Valid g w) (cd) (ex : Extra) (size :
     obtain ⟨t,hs,⟨u,r⟩,hf,⟨f,hv,hf'⟩,hp⟩ := h
     exact next_ok v hs (fork_ok v hf (checkWith_ok v cd ex size known p u goal z k hp hk)
       (next_ok v hv (reverts_ok v hf' cd ex z)))
-  | .revert data,s,_,z,_,h,_ => by
+  | .revert x,s,_,z,_,h,_ => by
     simp only [checkWith,Option.any_eq_true] at h
     obtain ⟨t,hs,ht⟩ := h
-    exact next_ok v hs (reverts_ok v ht cd ex z)
+    exact next_ok v hs (raises_ok v ht)
   | .choose i a b,s,goal,z,k,h,hk => by
     simp only [checkWith,Option.any_eq_true,Bool.and_eq_true] at h
     obtain ⟨t,hs,⟨u,r⟩,hf,ha,hb⟩ := h

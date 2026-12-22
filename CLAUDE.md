@@ -222,7 +222,8 @@ and `tarn audit [runtime]`. The default runtime is `out/Witness.hex`.
    `Machine.lean`.
 2. **Frontend.** Review `Schema`, `Dispatch`, `Reader` and `Segments` with
    the shared frontend. Action types register through `Surface/Helpers`.
-   Rust recomputes selectors and event topic0 from the elaborated signatures.
+   Rust recomputes the selectors of methods and of each `error!` and event
+   topic0 from the elaborated signatures.
 3. **Proof production.** `Link`, `ExternalProof`, `Lift`, `Graph`, `Piece`,
    `Boundary`, `Copy`, `Control`, `Counted`, `Loop`, `Turns`, `Countdown`, `Recover`, `Open`, `Code`, `Create`, `Flow`,
    `Export`, `Generate`,

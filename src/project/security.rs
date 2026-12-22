@@ -453,6 +453,31 @@ run_cmd modifyEnv fun env => events.addEntry env ("Paid(uint256)", ``wrongTopic)
 }
 
 #[test]
+fn tx_audit_rejects_tampered_error() {
+    // The selector of another signature.
+    tx_audit_fault(
+        "import Fault\n",
+        r#"
+error! Short (held : U256) (asked : U256)
+run_cmd modifyEnv fun env => errors.addEntry env ("Short(address,uint256)", ``Short, ``Short.selector)
+"#,
+        false,
+        "selector mismatch for Short(address,uint256)",
+    );
+    // Bytes that begin with another selector than the one that is reported.
+    tx_audit_fault(
+        "import Fault\n",
+        r#"
+error! Short (held : U256) (asked : U256)
+def Other (a b : Nat) : List Nat := callData 42 [a, b]
+run_cmd modifyEnv fun env => errors.addEntry env ("Short(uint256,uint256)", ``Other, ``Short.selector)
+"#,
+        false,
+        "invalid error",
+    );
+}
+
+#[test]
 fn tx_audit_rejects_external_import() {
     tx_audit_fault(
         "import Fault\nopen Tarn.Tx\ndef dispatch : Tx (List Nat) := pure [1]\n",
