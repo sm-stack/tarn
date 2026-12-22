@@ -37,6 +37,21 @@ pub(super) fn manifest() -> Result<Option<TxProject>> {
     Ok(Some(p))
 }
 
+/// Build `modules` and run one step of TxProbe.lean on them, in one Lean
+/// process that imports nothing of the project itself.
+pub(super) fn probe(modules: &[&str], step: &str) -> Result<String> {
+    let mut args = vec!["build", "+Tarn.Tx.Dispatch"];
+    args.extend(modules);
+    run_command(Command::new("lake").args(args))?;
+    let lib = include_str!("TxProbe.lean");
+    write_changed(
+        ".lake/TxProbe.lean",
+        &format!("{lib}\nrun_cmd liftTermElabM ({step})\n"),
+    )?;
+    let out = run_command(Command::new("lake").args(["env", "lean", ".lake/TxProbe.lean"]))?;
+    Ok(String::from_utf8(out)?)
+}
+
 impl TxProject {
     pub(super) fn execute(self, cmd: &str, args: &[String]) -> Result<()> {
         let supplied = if cmd == "audit" {
@@ -51,15 +66,15 @@ impl TxProject {
             ("build", []) => self.build(self.optimizer_runs.unwrap_or(500)),
             ("build", [flag, n]) if flag == "--runs" => self.build(n.parse()?),
             ("verify", []) | ("audit", [] | [_]) => {
-                let core = audit::tx_frontend(&self.entry, self.raw_entry)?;
                 if !Path::new("../out/Witness.hex").exists() {
+                    audit::tx_main(&self.entry, self.raw_entry)?;
                     self.build(self.optimizer_runs.unwrap_or(500))?;
                 }
                 let bytes = audit::input("../out/Witness.hex")?;
                 if let Some(actual) = supplied {
                     audit::compare(&actual, &bytes)?;
                 }
-                audit::tx(&self.entry, &bytes, cmd == "audit", &core)
+                audit::tx(&self.entry, self.raw_entry, &bytes, cmd == "audit")
             }
             _ => Err(
                 "Tx commands: build [--runs N], verify, inspect [module], audit [file|0xHEX]"
@@ -73,24 +88,16 @@ impl TxProject {
         lake(&["build", "+Main", "+Tarn.Tx.Generate"])?;
         let script = include_str!("TxExport.lean").replace("@ENTRY@", &self.entry);
         write_changed(".lake/TxExport.lean", &script)?;
-        let export = || {
-            let mut cmd = Command::new("lake");
-            cmd.args(["env", "lean", "--run", ".lake/TxExport.lean"]);
-            cmd
-        };
-        fs::write("../out/Witness.graph", run_command(&mut export())?)?;
-        let trace = run_command(Command::new(env::current_exe()?).args([
-            "lean",
-            "../out/Witness.graph",
-            "../out",
-            "Witness",
-            "--verify-ir",
-            "--runs",
-            &runs.to_string(),
-        ]))?;
+        // Lean runs the optimizer between the graph and the certificate.
+        let trace = run_command(
+            Command::new("lake")
+                .args(["env", "lean", "--run", ".lake/TxExport.lean"])
+                .arg(env::current_exe()?)
+                .args(["lean", "../out/Witness.graph", "../out", "Witness"])
+                .args(["--verify-ir", "--runs", &runs.to_string()]),
+        )?;
         fs::write("../out/Witness.trace", &trace)?;
         print!("{}", String::from_utf8(trace)?);
-        run_command(export().arg("cert"))?;
         write_changed("Witness.lean", &fs::read_to_string("../out/Witness.lean")?)?;
         write_changed("Witness.hex", &fs::read_to_string("../out/Witness.hex")?)?;
         println!("{} built out/Witness.hex", self.name);

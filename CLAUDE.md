@@ -39,7 +39,7 @@ make test                              # Rust unit tests
 make lean                              # Checker and its soundness proof
 make rules                             # Tests, the library, then the check of each kernel under tests/
 make check-smoke                       # Prebuild Lean, run isolated project tests on four workers
-make check                             # Rules and examples, separate from check-smoke
+make check                             # Rules, examples and ABI proofs in one queue, separate from check-smoke
 make -C tests/do check                 # Lean proofs, tamper rejection, EVM comparison and packaging
 make -C tests/do regen                 # Rebuild the proved artifact
 make -C tests/do proofs                # Rewrite only its Lean proof

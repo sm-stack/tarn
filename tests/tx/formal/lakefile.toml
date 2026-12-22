@@ -8,3 +8,17 @@ path = "../../../formal"
 [[lean_lib]]
 name = "Statements"
 roots = ["ExtraProofs", "Api", "ApiWitness", "Main", "Statements", "Witness", "Single", "Effects", "Spend", "Ordered", "Kernels", "OrderedProofs"]
+
+# Checked by name, and again only when something they import changes.
+[[lean_lib]]
+name = "Checks"
+roots = ["Reject"]
+
+[[lean_lib]]
+name = "Dependencies"
+srcDir = ".."
+
+[[lean_lib]]
+name = "Shared"
+srcDir = "../.."
+roots = ["Pipeline", "ApiProof"]

@@ -195,20 +195,18 @@ pub(super) struct TxAbi {
 }
 
 pub(super) fn tx(module: &str) -> Result<()> {
-    tx_abi(module, "").map(|_| ())
-}
-
-pub(super) fn tx_abi(module: &str, entry: &str) -> Result<TxAbi> {
     if !module.split('.').all(|s| valid_name(s) && !s.contains('-')) {
         return Err("invalid Tx module name".into());
     }
-    run_command(Command::new("lake").args(["build", &format!("+{module}"), "+Tarn.Tx.Dispatch"]))?;
-    let probe = include_str!("TxInspect.lean")
-        .replace("@MODULE@", module)
-        .replace("@ENTRY@", entry);
-    write_changed(".lake/TxInspect.lean", &probe)?;
-    let output = run_command(Command::new("lake").args(["env", "lean", ".lake/TxInspect.lean"]))?;
-    let text = String::from_utf8(output)?;
+    let report = tx::probe(
+        &[&format!("+{module}")],
+        &format!("TxProbe.inspect \"{module}\".toName"),
+    )?;
+    tx_abi(module, &report).map(|_| ())
+}
+
+// Recompute every selector and topic of the probe's report.
+pub(super) fn tx_abi(module: &str, text: &str) -> Result<TxAbi> {
     let line = text
         .lines()
         .rev()

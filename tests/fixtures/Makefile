@@ -1,11 +1,10 @@
+# Each works in directories of its own.
+PROJECTS := highlevel_frontend highlevel_types highlevel_returns region_return mixed_static_returns
+
 .PHONY: check
 check:
 	lake build
-	cd ../.. && cargo test --release --test project highlevel_frontend -- --ignored --exact --nocapture
-	cd ../.. && cargo test --release --test project highlevel_types -- --ignored --exact --nocapture
-	cd ../.. && cargo test --release --test project highlevel_returns -- --ignored --exact --nocapture
-	cd ../.. && cargo test --release --test project region_return -- --ignored --exact --nocapture
-	cd ../.. && cargo test --release --test project mixed_static_returns -- --ignored --exact --nocapture
+	cd ../.. && cargo test --release --test project -- --ignored --exact --nocapture --test-threads=2 $(PROJECTS)
 	cd nested-calldata && ../../../target/release/tarn test
 	cd nested-calldata && ../../../target/release/tarn build --fast
 	cd nested-calldata && ../../../target/release/tarn verify -j 2
