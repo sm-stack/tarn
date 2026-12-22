@@ -208,6 +208,36 @@ more. An optimization goes in only if none does. Build the projects first.
 | deployer | unknown selector | reverts | 84 | 84 |
 | deployer | a byte short | reverts | 114 | 114 |
 | deployer | value where none is taken | reverts | 114 | 114 |
+| pool | creation transaction | ok | 1030059 | 7134817 |
+| pool | swap, no shares yet | reverts | 2608 | 2608 |
+| pool | seed | ok | 75443 | 340303 |
+| pool | seed, a second time | reverts | 2554 | 2554 |
+| pool | swap, new price sums | ok | 64247 | 255487 |
+| pool | swap, later | ok | 30047 | 59647 |
+| pool | swap, in the same second | ok | 24447 | 39647 |
+| pool | swap, the other way | ok | 24447 | 39647 |
+| pool | swap, expired | reverts | 474 | 474 |
+| pool | swap, less than asked | reverts | 9853 | 9853 |
+| pool | swap, nothing out | reverts | 9845 | 9845 |
+| pool | mint, new holder | ok | 46081 | 149301 |
+| pool | mint, old holder | ok | 28981 | 51381 |
+| pool | mint, more than allowed | reverts | 9652 | 9652 |
+| pool | burn | ok | 28972 | 51372 |
+| pool | burn, less than asked | reverts | 14731 | 21931 |
+| pool | burn, too much | reverts | 11643 | 11643 |
+| pool | burn, all of it | ok | 28972 | 51372 |
+| pool | collect | ok | 11290 | 19290 |
+| pool | collect, nothing there | ok | 8490 | 9290 |
+| pool | collect, by another | reverts | 340 | 340 |
+| pool | setFee | ok | 6285 | 13485 |
+| pool | setFee, too high | reverts | 219 | 219 |
+| pool | setFee, by another | reverts | 212 | 212 |
+| pool | reserves | ok | 2286 | 2286 |
+| pool | sharesOf | ok | 2316 | 2316 |
+| pool | swap, the token refuses | reverts | 19247 | 34047 |
+| pool | unknown selector | reverts | 220 | 220 |
+| pool | a byte short | reverts | 197 | 197 |
+| pool | value where none is taken | reverts | 197 | 197 |
 
 | Project | Runtime bytes | Deposit, Osaka | Deposit, Glamsterdam |
 | --- | --- | --- | --- |
@@ -222,3 +252,4 @@ more. An optimization goes in only if none does. Build the projects first.
 | payouts | 1029 | 205800 | 1574370 |
 | errors | 932 | 186400 | 1425960 |
 | deployer | 410 | 82000 | 627300 |
+| pool | 4311 | 862200 | 6595830 |

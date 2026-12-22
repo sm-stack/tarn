@@ -98,6 +98,45 @@ theorem upper_ok {src w} (h : upper src w = true) : Valid src w := by
     covered _ _ _ pair
   exact (List.cons.inj lower).1.trans same
 
+/-! What `upper` checks, a stretch at a time. The kernel keeps what it
+    computes until a declaration ends, so a large graph gets several. -/
+
+def pairsFrom (w : Witness) (lo : Nat) : Nat → Bool
+  | 0 => true
+  | n+1 => outsOk P (bare w.mid) (index w.facts) w.facts.length
+      [mw (index w.rewrite) (lo+n)] [w.atN (lo+n)] [mw (index w.links) (lo+n)] && pairsFrom w lo n
+
+/-- Three checks that go from an index over a count. -/
+inductive Stretch where | rewrite | facts | pairs
+
+def Stretch.ok (src : Nodes) (w : Witness) : Stretch → Nat → Nat → Bool
+  | .rewrite => Simplify.checks (w.cert src) [] none
+  | .facts => factsOk P w.frame (bare w.mid) (bare w.low) (index w.facts)
+  | .pairs => pairsFrom w
+
+theorem Stretch.join {src w} (a : Stretch) {lo m : Nat} (h : a.ok src w lo m = true) :
+    ∀ {n}, a.ok src w (lo+m) n = true → a.ok src w lo (m+n) = true
+  | 0, _ => h
+  | n+1, g => by
+    have next := fun g => join a h (n := n) g
+    rw [← Nat.add_assoc]
+    cases a <;> simp only [Stretch.ok,Simplify.checks,factsOk,pairsFrom,Bool.and_eq_true] at * <;>
+      exact ⟨Nat.add_assoc .. ▸ g.1,next g.2⟩
+
+theorem upper_of {src w} (graphs : (Kernel.graphOk src (index src) src.length &&
+      Kernel.graphOk w.mid (index w.mid) w.mid.length && Kernel.graphOk w.low (index w.low) w.low.length) = true)
+    {n m : Nat} (size : n = src.length) (count : m = w.facts.length)
+    (rewrite : Stretch.rewrite.ok src w 0 n = true) (facts : Stretch.facts.ok src w 0 m = true)
+    (paired : Stretch.pairs.ok src w 0 n = true) : upper src w = true := by
+  subst size count
+  have whole : ∀ n, pairsFrom w 0 n = pairs w n := by
+    intro n
+    induction n with
+    | zero => rfl
+    | succ n ih => rw [pairsFrom,pairs,ih,Nat.zero_add]
+  simp only [Stretch.ok,whole] at rewrite facts paired
+  simp only [upper,rewrite,facts,paired,graphs,Bool.true_and,Bool.and_true]
+
 def bindWord (e : Kernel.Env) (j a : Nat) : Kernel.Env :=
   {e with word := put e.word j a}
 

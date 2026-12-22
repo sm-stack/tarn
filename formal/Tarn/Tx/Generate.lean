@@ -69,6 +69,17 @@ private def merge (low : Array Kernel.Node) (entries : Array Kernel.Entry) (ids 
   let entries := entries.map fun | .node f => .node {f with w := to.getD f.w f.w} | e => e
   return (out,entries,ids.map fun i => to.getD i i)
 
+/-- What `upper` checks, with each index built once. The kernel keeps what
+    it computes, and the interpreter does not. -/
+private def certified (src : Nodes) (w : Witness) : Bool :=
+  let mid := bare w.mid
+  let facts := index w.facts
+  let (ids,rewrite,links) := (index w.ids,index w.rewrite,index w.links)
+  Kernel.graphOk src (index src) src.length && Kernel.graphOk w.mid mid.graph w.mid.length &&
+  Kernel.graphOk w.low (index w.low) w.low.length && Simplify.checks (w.cert src) [] none 0 src.length &&
+  factsOk P w.frame mid (bare w.low) facts 0 w.facts.length &&
+  (List.range src.length).all fun n => outsOk P mid facts w.facts.length [mw rewrite n] [mw ids n] [mw links n]
+
 -- Read the same rewrite and fact files as the stock proof generator.
 -- An effect's incoming edges belong to Flow, so the upper graph sees
 -- a parameter at its original source ID and no arithmetic premises.
@@ -112,7 +123,7 @@ def propose (src : Nodes) (graph ir factsText : String) (gone : List Nat := []) 
   (low,entries,ids) := merge low entries ids
   let facts ← Gen.fillSums P c (bare low.toList) entries.toList
   let w := Witness.mk low.toList ids.toList mid rewrite facts links.toList
-  unless upper src w do throw "invalid Tx rewrite or lowering facts"
+  unless certified src w do throw "invalid Tx rewrite or lowering facts"
   return w
 
 -- Try a witness only on an operation that consumes one. crun independently
@@ -135,7 +146,9 @@ private def span (w : Witness) (code : List Nat) (start : CState) (endPc : Optio
   for _ in [:len] do
     if s.pc == len then break
     if counts && (drop s.pc bs).take 2 == [0x5f,0x51] then break
-    let guessed := order.findSome? fun j =>
+    -- Most instructions leave a witness where it is, whichever it is.
+    let idle := cstep P c s [0] matches .next _ [_]
+    let guessed := if idle then none else order.findSome? fun j =>
       -- A hash of parts of words takes a second witness, unused here.
       let js := match w.low[j]? with | some (.hash ..) => [j,j] | _ => ([j] : List Nat)
       match cstep P c s js with
@@ -340,7 +353,7 @@ def render (name : String) (code : List Nat) (hex : String) (w : Witness)
   let joins := Gen.list (d.joins.map fun (pc,j) => s!"({pc},cut {j.pc} {Gen.list (j.tags.map Gen.tag)})")
   let spans := Gen.list (d.spans.map fun (pc,b) => s!"({pc},⟨{b.steps},{b.witness}⟩)")
   let runtime := if hex.isEmpty then "" else s!"@[irreducible] def code : List Nat := Tarn.bytesOf {code.length} 0x{hex}\n"
-  s!"namespace {name}\n{runtime}def states : List Tarn.Kernel.CState := {Gen.list (d.methods.map Gen.state)}\n" ++
+  s!"namespace {name}\nset_option maxRecDepth 65536\n{runtime}def states : List Tarn.Kernel.CState := {Gen.list (d.methods.map Gen.state)}\n" ++
     s!"def witness : Witness := ⟨{Gen.list (w.low.map Gen.node)},{w.ids},\n  {Gen.list (w.mid.map Gen.node)},{w.rewrite},\n  {Gen.list (w.facts.map Gen.entry)},{w.links}⟩\n" ++
     s!"def back : Nat := {back}\ndef cuts : Layout := layout {spans} {joins}{if image == 0 then "" else s!" {image}"}\nend {name}\n"
 
@@ -360,7 +373,7 @@ def emitEntry (graphName file : String) (a : Entry) (image := 0) (ns := "Verifie
   let code := Gen.fromHex (← IO.FS.readFile (path ++ ".hex")).trimAscii.toString
   let w ← IO.ofExcept (propose a.nodes graph ir facts gone)
   let d ← IO.ofExcept (discover a w code image a.body (cut 0 []) none)
-  unless upper a.nodes w && check a.nodes w (layout d.spans d.joins image) code a.body (cut 0 []) none do throw (IO.userError s!"invalid certificate for {file}")
+  unless check a.nodes w (layout d.spans d.joins image) code a.body (cut 0 []) none do throw (IO.userError s!"invalid certificate for {file}")
   let runtime := (← IO.FS.readFile (path ++ ".lean")).replace "Verified" ns
   IO.FS.writeFile (path ++ ".lean") (runtime ++ "open Tarn.Tx.DAG\n" ++ render ns code "" w d (image := image))
 
