@@ -36,7 +36,7 @@ private theorem installed_real : keccak256 installed ≠ EMPTY_CODE_HASH :=
 /-- The factory makes no STATICCALL. It copies code in `inspect`. -/
 theorem plain : tightCode true FactoryRun.code = true := by decide +kernel
 
-/-- No run of the wallet's constructor gets past its own 66 bytes. -/
+/-- No run of the wallet's constructor gets past its own code. -/
 theorem tight : tightCode false WalletMade.code = true := by decide +kernel
 
 private theorem initOf_eq (owner : Nat) :

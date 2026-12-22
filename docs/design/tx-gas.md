@@ -255,3 +255,40 @@ does. Build the projects first.
 | errors | 787 | 157400 | 1204110 |
 | deployer | 397 | 79400 | 607410 |
 | pool | 3569 | 713800 | 5460570 |
+
+## What the stack costs
+
+`--stack` splits a call that succeeds in two. *Fixed* is storage, logs, calls,
+creations and precompiles, which no arrangement of the stack changes. *The
+rest* is what the code decides on, by kind of opcode. These are hot methods of
+four projects and two views, under Osaka:
+
+| Project | Path | Gas | Fixed | The rest | SWAP, POP | DUP | PUSH | Memory | Jumps | Computing | SWAP, POP of the rest |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| erc20 | transfer, old holder | 12198 | 11756 | 442 | 31 | 57 | 102 | 24 | 81 | 147 | 7.0% |
+| erc20 | transferFrom, old holder | 17453 | 16756 | 697 | 38 | 93 | 148 | 36 | 121 | 261 | 5.5% |
+| vault | deposit, later | 15653 | 15100 | 553 | 30 | 75 | 157 | 6 | 161 | 124 | 5.4% |
+| vault | fields | 6611 | 6300 | 311 | 38 | 30 | 96 | 42 | 41 | 64 | 12.2% |
+| payouts | payAll, 4 | 44310 | 42724 | 1586 | 121 | 303 | 387 | 18 | 345 | 412 | 7.6% |
+| payouts | payOne, told | 14729 | 14400 | 329 | 24 | 36 | 115 | 15 | 74 | 65 | 7.3% |
+| payouts | makeAll, 3 | 173193 | 172562 | 631 | 50 | 81 | 192 | 18 | 175 | 115 | 7.9% |
+| pool | swap, in the same second | 24375 | 22500 | 1875 | 223 | 399 | 390 | 54 | 320 | 489 | 11.9% |
+| pool | swap, later | 29975 | 28100 | 1875 | 223 | 399 | 390 | 54 | 320 | 489 | 11.9% |
+| pool | swap, new price sums | 64175 | 62300 | 1875 | 223 | 399 | 390 | 54 | 320 | 489 | 11.9% |
+| pool | mint, old holder | 28921 | 27400 | 1521 | 172 | 279 | 365 | 69 | 288 | 348 | 11.3% |
+| pool | burn | 28920 | 27500 | 1420 | 153 | 255 | 353 | 60 | 267 | 332 | 10.8% |
+| pool | seed | 75395 | 74300 | 1095 | 85 | 159 | 310 | 66 | 237 | 238 | 7.8% |
+| pool | collect | 11274 | 10532 | 742 | 35 | 84 | 254 | 45 | 176 | 148 | 4.7% |
+| pool | reserves | 2282 | 2100 | 182 | 22 | 18 | 63 | 18 | 21 | 40 | 12.1% |
+
+The figures decide whether the layout needs a second layer that plans the
+stack across a whole method. It is worth its cost if SWAP and POP take more
+than 15% of the rest, or if no layout reaches a word. Neither holds. The
+largest share of all 110 paths that `--stack` prints is 12.2%, in `fields` of
+tests/vault. A swap in tests/pool has up to 24 words on the stack and a mint
+28. The kept layouts reach each word they use and spill none to memory. One
+kind of candidate, which keeps local words in memory, does fail there for want
+of reach, and another is taken.
+
+`--against` does not read this table. Print it again after a change to the
+layout.

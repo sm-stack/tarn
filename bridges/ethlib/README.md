@@ -507,8 +507,8 @@ projects, since both state `Verified.bytecode`.
 ### ERC-20
 
 Lake reads `Main`, `Statements`, `Spec` and the generated `Witness` and
-`Creation` directly from `../../tests/erc20/formal`: the 1,155-byte runtime
-and the 140-byte constructor with their certificates. `Statements` checks the
+`Creation` directly from `../../tests/erc20/formal`: the 959-byte runtime
+and the 134-byte constructor with their certificates. `Statements` checks the
 layout and each certificate.
 
 `Token.runtime` and `Token.successful_runtime` apply
