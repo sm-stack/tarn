@@ -155,7 +155,7 @@ private theorem safe_visit {msg : Msg} {s : TransactionState} {u : Substate} {g 
     obtain ⟨_,eq,next⟩ := (ih running).advance hs
     cases eq
     exact next live
-  | resume _ running hs _ _ _ ih | enter _ running hs _ _ _ _ _ ih =>
+  | resume _ running hs _ _ _ ih | enter _ running _ hs _ _ _ _ _ ih =>
     obtain ⟨_,eq,_⟩ := (ih running).advance hs
     cases eq
 
@@ -163,7 +163,7 @@ variable {msg : Msg} {s : TransactionState} {u : Substate} {g : Nat} {z : Frame}
 
 theorem discipline_of_callFree (ok : callFree localOnly (bytes msg.code) 0 = true) :
     Discipline (start msg s u g) z := by
-  intro e f _ vis live dec
+  intro e f _ vis live ⟨dec,_⟩
   rw [AtCall,drop_eq] at dec
   exact absurd rfl (fall_scan (safe_visit ok vis live).here dec).1
 
@@ -176,7 +176,7 @@ theorem matching_of_callFree {ch : Chain} {mode : Bool}
   · intro cd _ n dec
     rw [drop_eq] at dec
     exact absurd rfl ((fall_scan here dec).2.1 rfl)
-  · intro dec
+  · intro ⟨dec,_⟩
     rw [AtCall,drop_eq] at dec
     exact absurd rfl (fall_scan here dec).1
 

@@ -1,5 +1,6 @@
 /- Relate the pinned extension decoder to Fusaka dispatch, including
-   return-buffer operations and GAS. Open calls are excluded. -/
+   return-buffer operations. What Tx asks its environment is matched with
+   the EthLib step here, and answered in Answer.lean. -/
 import Bridge.StateStep
 
 namespace Osaka.Tx
@@ -161,9 +162,13 @@ def localOp : Tarn.Tx.Op → Option Opcode
   | .retCopy => some .returndatacopy
   | _ => none
 
--- GAS is not local: Tx asks for its value.
+-- Not local: Tx asks for the answer.
 private def tagOf : Tarn.Tx.Op → Option Opcode
   | .gas => some .gas
+  | .call => some .call
+  | .callcode => some .callcode
+  | .delegate => some .delegatecall
+  | .codeSize => some .extcodesize
   | op => localOp op
 
 set_option maxHeartbeats 5000000 in
@@ -219,11 +224,55 @@ theorem extension_step {e : Frame} {op : Tarn.Tx.Op} {tag : Opcode}
       | exact ⟨_,retCopy_step,rfl⟩
       | exact ⟨_,log_step _,rfl⟩
 
+theorem op_cases (op : Tarn.Tx.Op) (ext : ∃ l, extension l = some op) :
+    op = .gas ∨ op = .call ∨ op = .callcode ∨ op = .delegate ∨ op = .codeSize ∨
+      ∃ tag, localOp op = some tag := by
+  have low (b : Nat) (h : 0xa0 ≤ b ∧ b ≤ 0xa4) : ∃ tag, localOp (.log (b - 0xa0)) = some tag := by
+    have lt : b - 0xa0 < 5 := by omega
+    simp [localOp,lt]
+  obtain ⟨l,ext⟩ := ext
+  unfold extension at ext
+  split at ext
+  all_goals try (cases ext <;> first
+    | exact .inl rfl
+    | exact .inr (.inl rfl)
+    | exact .inr (.inr (.inl rfl))
+    | exact .inr (.inr (.inr (.inl rfl)))
+    | exact .inr (.inr (.inr (.inr (.inl rfl))))
+    | exact .inr (.inr (.inr (.inr (.inr ⟨_,rfl⟩)))))
+  split at ext <;> cases ext
+  rename_i h
+  exact .inr (.inr (.inr (.inr (.inr (low _ h)))))
+
 abbrev readGas := readFrame (fork := .fusaka) (Meter := Nat) OPCODE_GAS
   fun e => BitVec.ofNat 256 (GasMeter.gasLeft e.gas)
 
 theorem gas_dispatch {e : Frame} (dec : extension (Tarn.drop e.pc (bytes e.code)) = some .gas) :
     EthLib.Execution.Evm.step .fusaka e = (.next <$> readGas e) := by
+  obtain ⟨hp,ht⟩ := fetched dec rfl
+  simp only [EthLib.Execution.Evm.step,stepWith,dite_eq_left hp,ht,id]
+  rfl
+
+theorem call_dispatch {e : Frame} (dec : extension (Tarn.drop e.pc (bytes e.code)) = some .call) :
+    EthLib.Execution.Evm.step .fusaka e = callStep .call e := by
+  obtain ⟨hp,ht⟩ := fetched dec rfl
+  simp only [EthLib.Execution.Evm.step,stepWith,dite_eq_left hp,ht,id]
+  rfl
+
+theorem callcode_dispatch {e : Frame} (dec : extension (Tarn.drop e.pc (bytes e.code)) = some .callcode) :
+    EthLib.Execution.Evm.step .fusaka e = callStep .callcode e := by
+  obtain ⟨hp,ht⟩ := fetched dec rfl
+  simp only [EthLib.Execution.Evm.step,stepWith,dite_eq_left hp,ht,id]
+  rfl
+
+theorem delegate_dispatch {e : Frame} (dec : extension (Tarn.drop e.pc (bytes e.code)) = some .delegate) :
+    EthLib.Execution.Evm.step .fusaka e = callStep .delegatecall e := by
+  obtain ⟨hp,ht⟩ := fetched dec rfl
+  simp only [EthLib.Execution.Evm.step,stepWith,dite_eq_left hp,ht,id]
+  rfl
+
+theorem size_dispatch {e : Frame} (dec : extension (Tarn.drop e.pc (bytes e.code)) = some .codeSize) :
+    EthLib.Execution.Evm.step .fusaka e = (.next <$> extcodesizeStep e) := by
   obtain ⟨hp,ht⟩ := fetched dec rfl
   simp only [EthLib.Execution.Evm.step,stepWith,dite_eq_left hp,ht,id]
   rfl

@@ -74,9 +74,10 @@ theorem simulate_effects (matchingEnv : Matching ch root result mode)
       | @next f hs tail =>
         rcases next_effects rel env (fun eq => acc cd chain n (eq ▸ dec)) dec hs with
           ⟨rfl,rfl,hc⟩ | ⟨_,effect,keep⟩
-        · cases mode with
-          | true => exact False.elim ((paid rfl vis live).2.2 dec f hc)
-          | false => exact False.elim (no_direct_success (guarded rfl) vis live dec hc tail
+        · have closed : Sealed e := sealed_of dec fun bad => by rw [bad] at model; cases model
+          cases mode with
+          | true => exact False.elim ((paid rfl vis live).2.2 closed f hc)
+          | false => exact False.elim (no_direct_success (guarded rfl) vis live closed hc tail
               (goal.resolve_left (by decide)))
         · generalize hx : execI cd (bytes e.code) i (e.pc+n) (view e) = action at effect model
           cases effect with
@@ -95,12 +96,13 @@ theorem simulate_effects (matchingEnv : Matching ch root result mode)
         | call hi hn hc prep _ =>
           subst i n
           obtain ⟨a,p⟩ := prep rfl
+          have closed : Sealed e := sealed_of dec fun bad => by rw [bad] at model; cases model
           have subGoal : mode = true ∨ child.error = none := by
             cases mode with
             | true => exact .inl rfl
-            | false => exact .inr (child_success (guarded rfl) vis live dec hc p body back tail
+            | false => exact .inr (child_success (guarded rfl) vis live closed hc p body back tail
                 (goal.resolve_left (by decide)))
-          have target := targets dec hc p body subGoal
+          have target := targets closed hc p body subGoal
           rw [← chain] at target
           have cont := from_child_with rel p body target id (fuel := fuel) (out := out) (by
             intro hp y childModel
@@ -110,7 +112,7 @@ theorem simulate_effects (matchingEnv : Matching ch root result mode)
             change exec _ _ _ fresh = some y at childModel
             rw [target.2, subRel.machine] at childModel
             have same := ih (cd := a.input e cd.chain) chain (input_matches rel env p)
-              (subRel.machine ▸ subRel) (.enter vis live hs body target.1 subLoop err output)
+              (subRel.machine ▸ subRel) (.enter vis live closed hs body target.1 subLoop err output)
               subLoop (by rwa [← err]) childModel
             exact ⟨err.trans same.1.error, (congrArg bytes output).trans same.1.output,
               kept same.2⟩) model

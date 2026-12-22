@@ -102,7 +102,9 @@ theorem reflect_run {ch : Chain} {root result : Frame}
     cases single_step rel env (fun eq => acc cd chain n (eq ▸ dec)) dec hs with
     | call hi hn hc _ _ =>
       subst i n
-      exact False.elim (no_direct_success guarded vis live dec hc tail success)
+      obtain ⟨a,stack⟩ := called_stack hc
+      have closed : Sealed e := ⟨dec,by rw [stack]; exact congrArg some (calls dec a stack).1⟩
+      exact False.elim (no_direct_success guarded vis live closed hc tail success)
     | localStep eq effect =>
       cases eq
       have pc : (view e).pc = e.pc := rfl
@@ -133,8 +135,9 @@ theorem reflect_run {ch : Chain} {root result : Frame}
     | call hi hn hc prep _ =>
       subst i n
       obtain ⟨a,p⟩ := prep rfl
-      have good := child_success guarded vis live dec hc p body back tail success
-      have target := targets dec hc p body (.inr good)
+      have closed : Sealed e := ⟨dec,by rw [p.stack]; exact congrArg some (calls dec a p.stack).1⟩
+      have good := child_success guarded vis live closed hc p body back tail success
+      have target := targets closed hc p body (.inr good)
       obtain ⟨gas,low,nonempty⟩ := calls dec a p.stack
       rw [← chain] at nonempty target
       obtain ⟨nextRel,code,message⟩ := resume_sim rel p back
@@ -148,7 +151,7 @@ theorem reflect_run {ch : Chain} {root result : Frame}
       have subRel : StateRel fresh (initial c msg) := start_rel ..
       obtain ⟨y,hr,hy⟩ := reflect_run matchingEnv guarded covered
         (cd := a.input e cd.chain) chain (input_matches rel env p)
-        (subRel.machine ▸ subRel) (.enter vis live hs body target.1 subLoop err output)
+        (subRel.machine ▸ subRel) (.enter vis live closed hs body target.1 subLoop err output)
         subLoop (err.symm.trans good)
       refine ⟨y,?_,err.trans hy.error,(congrArg bytes output).trans hy.output⟩
       rw [target.2]

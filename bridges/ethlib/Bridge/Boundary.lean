@@ -3,6 +3,25 @@ import Bridge.Call
 namespace Osaka
 open EthLib.Base EthLib.Execution.Evm Tarn
 
+def AtCall (e : Frame) :=
+  decode (Tarn.drop e.pc (bytes e.code)) = some (.staticcall, 1)
+
+-- A closed STATICCALL. Any other gas operand makes the call open: the Tx
+-- model asks for its answer, and nothing here constrains its callee.
+def Sealed (e : Frame) : Prop :=
+  AtCall e ∧ e.stack.val.head?.map BitVec.toNat = some (W - 1)
+
+theorem sealed_of {cd : Call} {e : Frame} {n : Nat} (dec : AtCall e)
+    (runs : execI cd (bytes e.code) .staticcall n (view e) ≠ .fail) : Sealed e := by
+  refine ⟨dec,?_⟩
+  cases hs : e.stack.val with
+  | nil => exact absurd (by simp only [view,hs,List.map_nil,execI]) runs
+  | cons g st =>
+    refine congrArg some (Decidable.byContradiction fun bad => runs ?_)
+    rcases st with _|⟨a,_|⟨b,_|⟨c,_|⟨d,_|⟨f,st⟩⟩⟩⟩⟩ <;>
+      simp only [view,hs,List.map_cons,List.map_nil,execI]
+    exact ite_eq_left bad
+
 -- The first two indices are the original invocation. The last two are a
 -- suffix of that run, possibly inside a nested ordinary message.
 inductive Visit (root result : Frame) : Frame → Frame → Prop where
@@ -14,7 +33,7 @@ inductive Visit (root result : Frame) : Frame → Frame → Prop where
       (stepOk : EthLib.Execution.Evm.step .fusaka e = .ok (.child c msg k))
       (body : ChildRun c msg child) (back : k child = .ok f)
       (tail : RunsFrame f z) : Visit root result f z
-  | enter {e z c msg k child f} (here : Visit root result e z) (running : e.running = true)
+  | enter {e z c msg k child f} (here : Visit root result e z) (running : e.running = true) (closed : Sealed e)
       (stepOk : EthLib.Execution.Evm.step .fusaka e = .ok (.child c msg k))
       (body : ChildRun c msg child) (ordinary : precompileAddress .fusaka msg = none)
       (loop : RunsFrame (initial c msg) f)
@@ -32,15 +51,12 @@ def Target (ch : Chain) (a : Args) (c : Frame) (msg : Msg) : Prop :=
       ch.precompile p (bytes msg.data) =
         if t.error.isNone then some (bytes t.output) else none
 
-def AtCall (e : Frame) :=
-  decode (Tarn.drop e.pc (bytes e.code)) = some (.staticcall, 1)
-
 def Matching (ch : Chain) (root result : Frame) (exactMode : Bool) : Prop :=
   ∀ ⦃e z⦄, Visit root result e z → e.running = true →
     (exactMode = true ∨ z.error = none) →
     (∀ cd : Call, cd.chain = ch → ∀ n,
       decode (Tarn.drop e.pc (bytes e.code)) = some (.extcodecopy,n) → Accounts cd e) ∧
-    (AtCall e → ∀ ⦃c msg k child a⦄, callStep .staticcall e = .ok (.child c msg k) →
+    (Sealed e → ∀ ⦃c msg k child a⦄, callStep .staticcall e = .ok (.child c msg k) →
       Prepared e c msg k a → ChildRun c msg child →
       (exactMode = true ∨ child.error = none) → Target ch a c msg)
 
@@ -51,7 +67,7 @@ def Paid (root result : Frame) : Prop :=
     (∀ err, EthLib.Execution.Evm.step .fusaka e ≠ .error err) ∧
     (∀ ⦃c msg k child err⦄, EthLib.Execution.Evm.step .fusaka e = .ok (.child c msg k) →
       ChildRun c msg child → k child ≠ .error err) ∧
-    (AtCall e → ∀ f, callStep .staticcall e ≠ .ok (.next f))
+    (Sealed e → ∀ f, callStep .staticcall e ≠ .ok (.next f))
 
 inductive AfterCall (e : Frame) : Frame → Prop where
   | direct {f} (step : callStep .staticcall e = .ok (.next f)) : AfterCall e f
@@ -61,12 +77,12 @@ inductive AfterCall (e : Frame) : Frame → Prop where
 -- The continuation after status zero must revert or halt exceptionally.
 -- This only constrains the frame that made the call.
 def Discipline (root result : Frame) : Prop :=
-  ∀ ⦃e z f⦄, Visit root result e z → e.running = true → AtCall e →
+  ∀ ⦃e z f⦄, Visit root result e z → e.running = true → Sealed e →
     AfterCall e f → RunsFrame f z → f.stack.val.head? = some 0 → z.error ≠ none
 
 theorem no_direct_success {root result e z f : Frame}
     (guarded : Discipline root result) (vis : Visit root result e z)
-    (live : e.running = true) (dec : AtCall e)
+    (live : e.running = true) (dec : Sealed e)
     (hc : callStep .staticcall e = .ok (.next f)) (tail : RunsFrame f z)
     (success : z.error = none) : False := by
   rcases direct_call hc with ⟨halt,err⟩ | zero
@@ -76,7 +92,7 @@ theorem no_direct_success {root result e z f : Frame}
 
 theorem child_success {root result e z c child f : Frame} {msg : Msg} {k : Resume} {a : Args}
     (guarded : Discipline root result) (vis : Visit root result e z)
-    (live : e.running = true) (dec : AtCall e)
+    (live : e.running = true) (dec : Sealed e)
     (hc : callStep .staticcall e = .ok (.child c msg k)) (p : Prepared e c msg k a)
     (body : ChildRun c msg child) (back : k child = .ok f) (tail : RunsFrame f z)
     (success : z.error = none) : child.error = none := by

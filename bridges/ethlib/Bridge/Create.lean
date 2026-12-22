@@ -13,17 +13,13 @@ open Tarn hiding Address U256 Bytes32
 variable {cd : TxCall} {s s' : Own} {msg : Msg} {t p : TransactionState} {u : Substate}
   {z final : Frame} {out : Run} {a : Address} {bs : List Nat}
 
-/-- The code an account has. -/
-def codeOf (t : TransactionState) (a : Address) : Except StateError ByteArray :=
-  t.getCode (t.getAccount a).codeHash
-
 theorem Agree.returned {e : Frame} (h : Agree e z out) (ret : returnedBytes out = some (bs,s')) :
     z.error = none ∧ bytes z.output = bs ∧ World e.message.currentTarget s' z.state z.substate ∧
       z.message = e.message := by
   cases out <;> simp only [returnedBytes,Option.some.injEq,Prod.mk.injEq,reduceCtorEq] at ret
   all_goals
     obtain ⟨rfl,rfl⟩ := ret
-    exact ⟨h.1.error,h.1.output,h.2⟩
+    exact ⟨h.2.1.error,h.2.1.output,h.2.2⟩
 
 /-- An account with code stays where its other fields change. -/
 private theorem modified {f : Account → Except StateError Account} {b : Account}
@@ -105,6 +101,34 @@ theorem creation_parts {held} (value : msg.value = 0)
       split at run
       · cases run
       · rename_i eq; cases run; exact eq
+
+/-- The converse of `creation_parts`: its three parts make up the message. -/
+theorem creation_runs (value : msg.value = 0) (ordinary : precompileAddress .fusaka msg = none)
+    (prep : prepareCreation .fusaka t msg.currentTarget = .ok p) (eth : Executes msg p u msg.gas z)
+    (deposit : depositCode .fusaka t (rollbackOnError p z) = .ok final) :
+    ∃ held, processCreateMessage .fusaka msg t u = .ok ⟨final,held⟩ := by
+  unfold processCreateMessage
+  rw [processCreateMessageWith.eq_1,prep]
+  simp only [liftExcept,Pure.pure,Except.pure,bindOk]
+  rw [processMessageWith.eq_1]
+  simp only [value, ne_eq, not_true_eq_false, and_false, ↓reduceIte, Pure.pure, Except.pure,
+    bindOk, ordinary, startState, show ¬ Fork.fusaka < .paris by decide]
+  generalize hr : runFrameWith (M := Except EvmError) (fork := .fusaka) (Meter := Nat) _ _ _ _ _ _ _ = result
+  have eq : Subtype.val <$> result = .ok z := by rw [← hr]; exact eth
+  cases result with
+  | error => cases eq
+  | ok f =>
+    cases eq
+    simp only [Functor.map,Except.map,bindOk]
+    split
+    · rename_i bad; rw [deposit] at bad; cases bad
+    · rename_i good; rw [deposit] at good; cases good
+      exact ⟨Nat.le_trans (gasHeld_depositCode_le deposit) (Nat.le_trans (by
+        unfold rollbackOnError
+        split
+        · dsimp only
+          split <;> first | exact LawfulGasMeter.gasHeld_rollback _ | exact Nat.le_refl _
+        · exact Nat.le_refl _) f.property),rfl⟩
 
 /-- The deposit reports the failure of the init code. -/
 theorem creation_ran {held} (value : msg.value = 0) (ordinary : precompileAddress .fusaka msg = none)

@@ -1,3 +1,4 @@
+import Bridge.CreateExample
 import Bridge.StoreExample
 import Bridge.Token
 import Bridge.Examples
@@ -394,10 +395,6 @@ open Osaka
 #guard_msgs in
 #print axioms Osaka.Tx.context_step
 
-/-- info: 'Osaka.Tx.Token.dispatch_closed' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in
-#print axioms Osaka.Tx.Token.dispatch_closed
-
 /-- info: 'Osaka.Tx.Token.runtime' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Osaka.Tx.Token.runtime
@@ -433,14 +430,6 @@ open Osaka
 /-- info: 'Osaka.Tx.StoreExample.funded_store' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Osaka.Tx.StoreExample.funded_store
-
-/-- info: 'Osaka.Tx.Token.scan_ok' depends on axioms: [propext] -/
-#guard_msgs in
-#print axioms Osaka.Tx.Token.scan_ok
-
-/-- info: 'Osaka.Tx.Token.supported' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in
-#print axioms Osaka.Tx.Token.supported
 
 /-- info: 'Osaka.Tx.gas_dispatch' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
@@ -486,14 +475,6 @@ open Osaka
 #guard_msgs in
 #print axioms Osaka.Tx.World.foreign
 
-/-- info: 'Osaka.Tx.LogExample.drive_runs' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in
-#print axioms Osaka.Tx.LogExample.drive_runs
-
-/-- info: 'Osaka.Tx.LogExample.runs' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in
-#print axioms Osaka.Tx.LogExample.runs
-
 /-- info: 'Osaka.Tx.LogExample.emitters' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Osaka.Tx.LogExample.emitters
@@ -530,10 +511,154 @@ open Osaka
 #guard_msgs in
 #print axioms Osaka.Tx.creation_installs
 
-/-- info: 'Osaka.Tx.Token.create_closed' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in
-#print axioms Osaka.Tx.Token.create_closed
-
 /-- info: 'Osaka.Tx.Token.creation' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Osaka.Tx.Token.creation
+
+/-- info: 'Osaka.Tx.Answered.world' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.Answered.world
+
+/-- info: 'Osaka.Tx.Went.replied' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.Went.replied
+
+/-- info: 'Osaka.Tx.Went.told_static' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.Went.told_static
+
+/-- info: 'Osaka.Tx.Went.meets' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.Went.meets
+
+/-- info: 'Osaka.Tx.Went.meets_static' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.Went.meets_static
+
+/-- info: 'Osaka.Tx.size_meets' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.size_meets
+
+/-- info: 'Osaka.Tx.child_ends' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.child_ends
+
+/-- info: 'Osaka.Tx.run_steady' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.run_steady
+
+/-- info: 'Osaka.Tx.run_static' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.run_static
+
+/-- info: 'Osaka.Tx.call_static' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.call_static
+
+/-- info: 'Osaka.Tx.all_fix' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.all_fix
+
+/-- info: 'Osaka.Tx.Agree.wp_along' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.Agree.wp_along
+
+/-- info: 'Osaka.Tx.Agree.wp' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.Agree.wp
+
+/-- info: 'Osaka.Tx.Agree.cut' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.Agree.cut
+
+/-- info: 'Osaka.Tx.lasts' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.lasts
+
+/-- info: 'Osaka.Tx.locked_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.locked_sound
+
+/-- info: 'Osaka.Tx.locked_run' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.locked_run
+
+/-- info: 'Osaka.Tx.invariant_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.invariant_sound
+
+/-- info: 'Osaka.Tx.invariant_run' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.invariant_run
+
+/-- info: 'Osaka.Tx.static_answer' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.static_answer
+
+/-- info: 'Osaka.Tx.creation_runs' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.creation_runs
+
+/-- info: 'Osaka.Tx.Drive.Trace.runs' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.Drive.Trace.runs
+
+/-- info: 'Osaka.Tx.Drive.Trace.matching' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.Drive.Trace.matching
+
+/-- info: 'Osaka.Tx.Drive.Trace.discipline' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.Drive.Trace.discipline
+
+/-- info: 'Osaka.Tx.Drive.Trace.funded' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.Drive.Trace.funded
+
+/-- info: 'Osaka.Tx.Drive.Trace.faithful' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.Drive.Trace.faithful
+
+/-- info: 'Osaka.Tx.Drive.Trace.execution' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.Drive.Trace.execution
+
+/-- info: 'Osaka.Tx.LogExample.agrees' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.LogExample.agrees
+
+/-- info: 'Osaka.Tx.LogExample.answered' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.LogExample.answered
+
+/-- info: 'Osaka.Tx.ReentryExample.trace' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.ReentryExample.trace
+
+/-- info: 'Osaka.Tx.ReentryExample.model' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.ReentryExample.model
+
+/-- info: 'Osaka.Tx.ReentryExample.rewritten' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.ReentryExample.rewritten
+
+/-- info: 'Osaka.Tx.ReentryExample.agrees' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.ReentryExample.agrees
+
+/-- info: 'Osaka.Tx.ReentryExample.answered' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.ReentryExample.answered
+
+/-- info: 'Osaka.Tx.CreateExample.assumptions' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.CreateExample.assumptions
+
+/-- info: 'Osaka.Tx.CreateExample.model' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.CreateExample.model
+
+/-- info: 'Osaka.Tx.CreateExample.installs' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.CreateExample.installs

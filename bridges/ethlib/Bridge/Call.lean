@@ -238,6 +238,14 @@ theorem resume_effects (hc : callStep .staticcall e = .ok (.child c msg resume))
   simp only [effects,advance,hp,hs,hc,ht,ha,hl,Array.append_empty]
   exact ⟨rfl,trivial⟩
 
+theorem called_stack {r : EthLib.Execution.Evm.StepResult .fusaka Nat} (h : callStep .staticcall e = .ok r) :
+    ∃ a : Args, e.stack.val = a.stack := by
+  rw [callStep_eq] at h
+  obtain ⟨_,pop,-⟩ := bind_ok_iff.mp h
+  rcases e with ⟨p,⟨_|⟨g,_|⟨x,_|⟨a1,_|⟨a2,_|⟨a3,_|⟨a4,st⟩⟩⟩⟩⟩⟩,hs⟩,m,k,j,l,r,msg,o,t,a,u,z⟩
+  all_goals cases pop
+  exact ⟨⟨g,x,a1,a2,a3,a4,st⟩,rfl⟩
+
 theorem failed_resume (p : Prepared e c msg resume a) (back : resume child = .ok f)
     (failed : child.error ≠ none) : f.stack.val.head? = some 0 := by
   obtain ⟨fee,eq⟩ := p.back

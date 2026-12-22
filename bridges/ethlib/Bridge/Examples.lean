@@ -170,7 +170,7 @@ private theorem LocalRun.reachable {root result e z : Frame} (run : LocalRun roo
     cases ih with
     | halt h => simp [h] at live
     | next hs _ _ tail => rw [hs] at step; cases step; exact tail
-  | resume _ live step _ _ _ ih | enter _ live step _ _ _ _ _ ih =>
+  | resume _ live step _ _ _ ih | enter _ live _ step _ _ _ _ _ ih =>
     cases ih with
     | halt h => simp [h] at live
     | next hs => rw [hs] at step; cases step
@@ -213,12 +213,12 @@ theorem verified_empty (msg : Msg) (s : TransactionState) (u : Substate) :
     intro e t vis live _
     cases trace.reachable vis with
     | halt h => simp [h] at live
-    | next _ op nc => exact ⟨fun _ _ n h => (op n h).elim, fun h => (nc h).elim⟩
+    | next _ op nc => exact ⟨fun _ _ n h => (op n h).elim, fun h => (nc h.1).elim⟩
   have discipline : Discipline a z := by
     intro e t f vis live call
     cases trace.reachable vis with
     | halt h => simp [h] at live
-    | next _ _ nc => exact (nc call).elim
+    | next _ _ nc => exact (nc call.1).elim
   have env := input_ok m s u 4
   exact ⟨z, execOk, rfl, env, matchesEnv, discipline,
     verified_bytecode emptyEntry emptyBytecode 4 rfl env execOk matchesEnv discipline rfl⟩
