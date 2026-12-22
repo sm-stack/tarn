@@ -311,6 +311,10 @@ impl<'a> Emitter<'a> {
         self.marks.push((self.code.len(), Mark::Side(0, 0)));
         self.code.push(0x57);
 
+        let arm = (self.direct_returns && home == self.spine.0).then(|| {
+            self.spine = (other, self.spine.1 + 1);
+            self.spine.1 - 1
+        });
         // What each side still reads: everything ahead but the other side.
         let (mut in_taken, mut in_other) = (vec![0u32; need.len()], vec![0u32; need.len()]);
         self.reads(taken, &mut in_taken)?;
@@ -473,8 +477,23 @@ impl<'a> Emitter<'a> {
             if second.is_none() {
                 start.path.push((c, true));
             }
+            // An arm of the dispatch may have a schedule of its own.
+            let opt = self.opt;
+            let form = arm.and_then(|k| opt.arm_forms.get(k)).copied().unwrap_or(0);
+            if form != 0 { self.opt = &self.forms[(form % crate::codegen::DROPS) as usize]; }
+            if form >= crate::codegen::DROPS {
+                // A loop's head has no dead word. On top one costs a POP.
+                let live = |stack: &[u32]| stack.last().is_none_or(|&v| need_taken[v as usize] > 0);
+                start = self.settle(start, &need_taken, live, None)?;
+            }
+            let start_at = self.code.len();
             self.side(taken, start, &mut need_taken, Vec::new(), ends(self, true), join, !apart && falls)?;
+            self.opt = opt;
             if self.direct_returns { self.share_revert(to_taken); }
+            if let Some(k) = arm {
+                if self.methods.len() <= k { self.methods.resize(k + 1, Method::default()); }
+                self.methods[k] = Method { size: self.code.len() - start_at, returns: join.costs[between..].to_vec() };
+            }
             let mut steps_taken = self.trace.pop().expect("the side's steps");
             // What each side costs at most, to where the sides meet: a call
             // that goes the cheaper way costs that much less than the model's.

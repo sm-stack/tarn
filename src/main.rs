@@ -625,10 +625,34 @@ impl Kernel {
                 } else {
                     size <= old_size && ((size <= tarn::pack::CODE_LIMIT && old_size > tarn::pack::CODE_LIMIT)
                         || new.improves(&built)
+                        || new.improves_ways(&built, opt.runs)
                         || fixed.is_some_and(|n| new.improves_fixed(&built, n)))
                 };
                 println!("  [{label}, {how}] {} B, modelled gas {}{}", new.linked().len(), new.gas, if take { ", kept" } else { "" });
                 if take { built = new; }
+            }
+            // No call takes two methods of an ordered frame: each has the
+            // schedule that is cheapest for it.
+            let lay = |arm_forms: [u8; 32]| {
+                let trial = codegen::Options { pressure: true, shapes: false, arm_forms, ..*opt };
+                codegen::worked(|| codegen::emit_structured(&low, &words.places, &trial, base)).0.ok()
+            };
+            let ways: usize = built.methods.iter().map(|m| m.returns.len()).sum();
+            if ways > 1 {
+                let loops = low.ops.iter().any(|op| matches!(op, LOp::Effect(tarn::graph::Effect::Head, ..)));
+                let forms = (0..5u8).chain((0..5).filter(|_| loops).map(|form| form + codegen::DROPS));
+                let all: Vec<(u8, codegen::Structured)> = forms.filter_map(|form| Some((form, lay([form; 32])?))).collect();
+                let mut mixed = [0u8; 32];
+                for (k, form) in mixed.iter_mut().enumerate() {
+                    let price = |(_, built): &&(u8, codegen::Structured)| built.methods.get(k).map_or(u64::MAX, |m| m.price(opt.runs, ways));
+                    *form = all.iter().min_by_key(price).map_or(0, |(form, _)| *form);
+                }
+                if let Some(new) = lay(mixed) {
+                    let take = new.improves_ways(&built, opt.runs);
+                    let said: String = mixed.iter().take(new.methods.len()).map(|form| format!(" {form}")).collect();
+                    println!("  [{label}, each method by its own schedule:{said}] {} B, modelled gas {}{}", new.linked().len(), new.gas, if take { ", kept" } else { "" });
+                    if take { built = new; }
+                }
             }
         }
         Some((built, words))
