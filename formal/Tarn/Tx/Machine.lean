@@ -1,9 +1,11 @@
 /- Gasless bytecode semantics. Reuse Tarn's decoder and stateless machine
    for ordinary instructions and closed STATICCALLs. Unknown instructions
-   and stuck executions give no evidence, even for a halt. An opcode gets
-   a rule here with its step in the EthLib bridge. Until then it is stuck:
-   DELEGATECALL, CALLCODE, CREATE, CREATE2, SELFDESTRUCT, BALANCE,
-   EXTCODESIZE, EXTCODEHASH, BLOBHASH and SLOTNUM. -/
+   and stuck executions give no evidence, even for a halt.
+
+   Every rule here has a proved step in the EthLib bridge, and the bridge
+   covers every tree that a run can have. Nothing else has a rule, so
+   CREATE, CREATE2, SELFDESTRUCT, BALANCE, EXTCODEHASH, BLOBHASH and
+   SLOTNUM are stuck. -/
 import Tarn.Tx.Run
 import Tarn.Evm
 
@@ -27,7 +29,8 @@ inductive Op where
   | base (i : Instr)
   | origin | gasprice | blockhash | coinbase | timestamp | number
   | prevrandao | gaslimit | chainid | selfbalance | basefee | blobbasefee
-  | address | retSize | retCopy | caller | sload | sstore | tload | tstore | gas | call
+  | address | retSize | retCopy | caller | sload | sstore | tload | tstore | gas
+  | call | callcode | delegate | codeSize
   | log (topics : Nat)
 
 def extension : List Nat → Option Op
@@ -35,6 +38,7 @@ def extension : List Nat → Option Op
   | 0x32 :: _ => some .origin
   | 0x33 :: _ => some .caller
   | 0x3a :: _ => some .gasprice
+  | 0x3b :: _ => some .codeSize
   | 0x3d :: _ => some .retSize
   | 0x3e :: _ => some .retCopy
   | 0x40 :: _ => some .blockhash
@@ -53,6 +57,8 @@ def extension : List Nat → Option Op
   | 0x5c :: _ => some .tload
   | 0x5d :: _ => some .tstore
   | 0xf1 :: _ => some .call
+  | 0xf2 :: _ => some .callcode
+  | 0xf4 :: _ => some .delegate
   | op :: _ =>
     if 0xa0 ≤ op ∧ op ≤ 0xa4 then some (.log (op - 0xa0)) else none
   | [] => none
@@ -86,6 +92,13 @@ def isOpen (cd : TxCall) (addr : Nat) : Bool :=
 def resume (pc : Nat) (stack : List Nat) (mem : Nat → Nat) (off len : Nat)
     (own : Own) (ok : Bool) (data : List Nat) : State :=
   ⟨⟨pc, (if ok then 1 else 0) :: stack, copyBytes data off len mem⟩, own, data⟩
+
+/-- Where the frame goes on after a call that may change its account. A
+    failed one leaves the account as it was when the frame asked. -/
+def replied (pc : Nat) (stack : List Nat) (mem : Nat → Nat) (off len : Nat)
+    (own : Own) : Reply → State
+  | .failed d => resume pc stack mem off len own false d
+  | .ok d store added => resume pc stack mem off len (own.afterCall store added) true d
 
 def protect (cd : TxCall) (m : State) : Action :=
   if cd.static then .exit (.done .halts) else .next m
@@ -158,9 +171,15 @@ def execute (cd : TxCall) (code : List Nat) (m : State) (pc : Nat) (op : Op) : A
   | .call, gas :: addr :: v :: i :: n :: o :: l :: st =>
     if 2^160 ≤ addr then .stuck else
     if cd.static && v > 0 then .exit (.done .halts) else
-    .exit (.ask (.call addr v gas (bytesAt mem i n)) s fun
-      | .failed d => resume pc st mem o l s false d
-      | .ok d store added => resume pc st mem o l (s.afterCall store added) true d)
+    .exit (.ask (.call addr v gas (bytesAt mem i n)) s (replied pc st mem o l s))
+  | .callcode, gas :: addr :: v :: i :: n :: o :: l :: st =>
+    if 2^160 ≤ addr then .stuck else
+    .exit (.ask (.callcode addr v gas (bytesAt mem i n)) s (replied pc st mem o l s))
+  | .delegate, gas :: addr :: i :: n :: o :: l :: st =>
+    if 2^160 ≤ addr then .stuck else
+    .exit (.ask (.delegate addr gas (bytesAt mem i n)) s (replied pc st mem o l s))
+  | .codeSize, a :: st =>
+    .exit (.ask (.codeSize (a % 2^160)) s fun n => ⟨⟨pc, n % W :: st, mem⟩, s, m.ret⟩)
   | .base i, _ => baseStep cd code m pc i
   | _, _ => .stuck
 

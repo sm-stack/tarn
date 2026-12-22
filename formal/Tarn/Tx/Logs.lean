@@ -38,6 +38,12 @@ private theorem base_keeps (cd code) (m : State) (pc i ls) (h : ls <+: m.own.log
     | exact lift_keeps _ _ _ _ h
     | exact ⟨h, fun _ => List.prefix_refl _⟩
 
+private theorem replied_keeps (pc st mem o l) (s : Own) (r : Reply) :
+    s.logs <+: (replied pc st mem o l s r).own.logs := by
+  cases r
+  · exact List.prefix_refl _
+  · exact List.prefix_append _ _
+
 private theorem step_keeps (cd code) (m : State) (ls : List Log) (h : ls <+: m.own.logs) :
     (step cd code m).keeps ls := by
   unfold step
@@ -50,12 +56,9 @@ private theorem step_keeps (cd code) (m : State) (ls : List Log) (h : ls <+: m.o
     all_goals try unfold protect
     all_goals repeat' first | exact h | trivial | split
     · exact h.trans (List.prefix_append _ _)
-    · exact ⟨h, fun _ => List.prefix_refl _⟩
-    · refine ⟨h, ?_⟩
-      intro r
-      cases r
-      · exact List.prefix_refl _
-      · exact List.prefix_append _ _
+    all_goals first
+      | exact ⟨h, fun _ => List.prefix_refl _⟩
+      | exact ⟨h, replied_keeps _ _ _ _ _ _⟩
   · trivial
 
 private theorem segment_keeps {cd code} (ls : List Log) (n : Nat) (m : State)

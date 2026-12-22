@@ -1,15 +1,15 @@
-/- Two concrete funded frames, PUSH1 1 PUSH0 SSTORE STOP and
-   GAS PUSH0 SSTORE PUSH0 PUSH0 RETURN. They check satisfiability of the
-   frame hypotheses after message setup, the second with a question.
-   LogExample runs a frame whose CALL reaches a callee that logs. It relates
-   the last state only: `Agree` has no rule for an open CALL yet. -/
-import Bridge.Scan
+/- Concrete frames after message setup, each proved one EVM step at a time.
+   They show that the hypotheses of the bridge can hold together, and that
+   its conclusion refuses a wrong tree or a wrong reply. StoreExample asks
+   nothing, GasExample asks for the gas left, LogExample calls an account
+   that logs and ReentryExample is called back while it waits. -/
+import Bridge.Drive
 
 namespace Osaka.Tx.StoreExample
-open EthLib.Base EthLib.Execution.Evm EthLib.Execution.State Tarn.Tx
+open EthLib.Base EthLib.Execution.Evm EthLib.Execution.State Tarn.Tx Drive
 open Tarn hiding Address U256 Bytes32
 
-def addr := toAddressMasked 256
+def addr := toAddressMasked 768
 def msg : Msg := {
   blockEnv := {
     chainId := 1, coinbase := addr, number := 1, gasLimit := 30000000,
@@ -21,116 +21,43 @@ def msg : Msg := {
   value := 0, data := .empty, codeAddress := some addr, code := ⟨#[0x60,1,0x5f,0x55,0]⟩,
   depth := 0, shouldTransferValue := false, isStatic := false, disablePrecompiles := false }
 
+/-- The account exists before the transaction, as a contract does. -/
 def tx : TransactionState :=
-  .ofBlock ⟨⟨(∅ : Std.ExtTreeMap Address Account).insert addr EMPTY_ACCOUNT,∅,∅⟩,∅,∅,∅,∅⟩
+  .ofBlock ⟨⟨(∅ : Std.ExtTreeMap Address Account).insert addr ⟨1,0,EMPTY_CODE_HASH⟩,∅,∅⟩,∅,∅,∅,∅⟩
 
-def cd : TxCall := ⟨inputOf msg,256,false,256,context msg⟩
+def cd : TxCall := callOf msg
 def pre : Own := ⟨⟨fun _ => 0,fun _ => 0,0⟩,[]⟩
 def root := start msg tx .empty 30000
 
-def after (e : Frame) : Frame :=
-  match EthLib.Execution.Evm.step .fusaka e with
-  | .ok (.next f) => f
-  | _ => e
-
-def a := after root
-def b := after a
-def c := after b
-def z := after c
-
-set_option maxRecDepth 4096
-set_option maxHeartbeats 1000000
-private theorem advance_run {e f : Frame} {b : Nat} (h : e.gas ≤ b) (live : e.running = true)
-    (hs : EthLib.Execution.Evm.step .fusaka e = .ok (.next f)) :
-    execute b e h = execute b f
-      (Nat.le_trans (gasHeld_le_of_measure_lt (step_decreases _ live hs)) h) := by
-  unfold execute runFrame
-  rw [runFrameWith.eq_1, dite_eq_left live]
-  split
-  · rename_i he; rw [hs] at he; cases he
-  · rename_i he; rw [hs] at he; cases he; rfl
-  · rename_i he; rw [hs] at he; cases he
-
-private theorem end_run {e : Frame} {b : Nat} (h : e.gas ≤ b) (halted : e.running = false) :
-    execute b e h = .ok e := by
-  unfold execute runFrame
-  rw [runFrameWith.eq_1, dite_eq_right (by simp [halted])]
-  rfl
-
-private inductive Live : Frame → Prop where
-  | first : Live root
-  | second : Live a
-  | store : Live b
-  | stop : Live c
-
-private theorem progress {e : Frame} (h : Live e) :
-    EthLib.Execution.Evm.step .fusaka e = .ok (.next (after e)) ∧
-    (after e).error = none ∧ ((after e).running = true → Live (after e)) ∧
-    (∀ n, decode (Tarn.drop e.pc (bytes e.code)) ≠ some (.extcodecopy,n)) ∧
-    ¬ AtCall e ∧
-    (∀ op, extension (Tarn.drop e.pc (bytes e.code)) = some op →
-      Stepped op) := by
-  cases h
-  all_goals
-    refine ⟨rfl,rfl,?_,?_,?_,?_⟩
-    · intro live
-      first | exact .second | exact .store | exact .stop | cases live
-    · intro n h; cases h
-    · intro h; cases h
-    · intro op eq; cases eq <;> exact .inr ⟨_,rfl⟩
-
-private theorem visited {e f : Frame} (v : Visit root z e f) (run : e.running = true) :
-    Live e := by
-  induction v with
-  | start => exact .first
-  | next _ live hs _ ih =>
-    obtain ⟨step,_,next,_⟩ := progress (ih live)
-    rw [step] at hs
-    cases hs
-    exact next run
-  | resume _ live hs _ _ _ ih | enter _ live hs _ _ _ _ _ ih =>
-    rw [(progress (ih live)).1] at hs
-    cases hs
+trail run : root [(2,[1],29997), (3,[0,1],29995)]
+def stored := after (put root (3,[0,1],29995))
+def z := after stored
+theorem trace {H : Msg → Prop} : Trace H root z :=
+  run (.skip (by decide +kernel) (.last (by decide +kernel)))
 
 theorem funded_store :
     Execution cd pre [0x60,1,0x5f,0x55,0] msg tx .empty 30000 z true ∧
-    Funded root z ∧ z.error = none ∧ (z.state.getStorage addr (U256.toBeBytes 0)).toNat = 1 := by
-  refine ⟨⟨rfl,⟨input_ok ..,rfl,rfl,rfl,rfl⟩,⟨fun _ => rfl,fun _ => rfl,rfl,rfl⟩,?_,?_,?_⟩,
-    ⟨?_,?_⟩,rfl,rfl⟩
-  · change Osaka.execute 30000 root _ = .ok z
-    erw [advance_run _ rfl (progress .first).1, advance_run _ rfl (progress .second).1,
-      advance_run _ rfl (progress .store).1, advance_run _ rfl (progress .stop).1]
-    exact end_run _ rfl
-  · intro e f vis live _
-    obtain ⟨_,_,_,no,never,_⟩ := progress (visited vis live)
-    exact ⟨fun _ _ n h => absurd h (no n),fun h => absurd h never⟩
-  · intro e vis live
-    exact (progress (visited vis live)).2.2.2.2.2
-  · intro e f vis live
-    obtain ⟨step,_,_,_,never,_⟩ := progress (visited vis live)
-    refine ⟨fun _ => by rw [step]; simp,?_,fun h => absurd h never⟩
-    intro _ _ _ _ _ h; rw [step] at h; cases h
-  · intro e f vis live _ hs
-    obtain ⟨step,good,_⟩ := progress (visited vis live)
-    rw [step] at hs
-    cases hs
-    exact good
+    Funded root z ∧ z.error = none ∧ (z.state.getStorage addr (U256.toBeBytes 0)).toNat = 1 :=
+  ⟨(trace (H := fun _ => True)).execution rfl ⟨fun _ => rfl,fun _ => rfl,rfl,rfl⟩ (.inl (by decide +kernel)) _,
+    (trace (H := fun _ => True)).funded,by decide +kernel,by decide +kernel⟩
 
 end Osaka.Tx.StoreExample
 
 namespace Osaka.Tx.GasExample
-open EthLib.Base EthLib.Execution.Evm Tarn.Tx StoreExample
+open EthLib.Base EthLib.Execution.Evm Tarn.Tx StoreExample Drive
 open Tarn hiding Address U256 Bytes32
 
 def code : List Nat := [0x5a,0x5f,0x55,0x5f,0x5f,0xf3]
 def msg : Msg := {StoreExample.msg with code := ⟨#[0x5a,0x5f,0x55,0x5f,0x5f,0xf3]⟩}
+def cd : TxCall := callOf msg
 def root := start msg tx .empty 30000
-def a := after root
-def b := after a
-def c := after b
-def d := after c
-def e := after d
-def z := after e
+
+trail run : root [(1,[29998],29998), (2,[0,29998],29996)]
+def stored := after (put root (2,[0,29998],29996))
+trail run1 : stored [(4,[0],7894), (5,[0,0],7892)]
+def z := after (put stored (5,[0,0],7892))
+theorem trace {H : Msg → Prop} : Trace H root z :=
+  run (.skip (by decide +kernel) (run1 (.last (by decide +kernel))))
 
 /-- The source: ask, then store the answer. -/
 def tree : Run := .ask .gas pre fun g => .pure [] (pre.sstore 0 (g % W))
@@ -138,79 +65,21 @@ def tree : Run := .ask .gas pre fun g => .pure [] (pre.sstore 0 (g % W))
 theorem model : Runs cd pre code tree :=
   ⟨1,_,rfl,fun _ => ⟨6,rfl⟩⟩
 
-private inductive Live : Frame → Prop where
-  | ask : Live root
-  | push : Live a
-  | store : Live b
-  | off : Live c
-  | len : Live d
-  | ret : Live e
-
-set_option maxRecDepth 4096
-set_option maxHeartbeats 1000000
-private theorem progress {e : Frame} (h : Live e) :
-    EthLib.Execution.Evm.step .fusaka e = .ok (.next (after e)) ∧
-    (after e).error = none ∧ ((after e).running = true → Live (after e)) ∧
-    (∀ n, decode (Tarn.drop e.pc (bytes e.code)) ≠ some (.extcodecopy,n)) ∧
-    ¬ AtCall e ∧
-    (∀ op, extension (Tarn.drop e.pc (bytes e.code)) = some op →
-      Stepped op) := by
-  cases h
-  all_goals
-    refine ⟨rfl,rfl,?_,?_,?_,?_⟩
-    · intro live
-      first | exact .push | exact .store | exact .off | exact .len | exact .ret | cases live
-    · intro n h; cases h
-    · intro h; cases h
-    · intro op eq; cases eq <;> first | exact .inl rfl | exact .inr ⟨_,rfl⟩
-
-private theorem visited {e f : Frame} (v : Visit root z e f) (run : e.running = true) :
-    Live e := by
-  induction v with
-  | start => exact .ask
-  | next _ live hs _ ih =>
-    obtain ⟨step,_,next,_⟩ := progress (ih live)
-    rw [step] at hs
-    cases hs
-    exact next run
-  | resume _ live hs _ _ _ ih | enter _ live hs _ _ _ _ _ ih =>
-    rw [(progress (ih live)).1] at hs
-    cases hs
-
 /-- 30,000 gas less the 2 that GAS itself costs is what the slot holds. -/
 theorem funded_gas :
     Execution cd pre code msg tx .empty 30000 z true ∧
-    Funded root z ∧ z.error = none ∧ (z.state.getStorage addr (U256.toBeBytes 0)).toNat = 29998 := by
-  refine ⟨⟨rfl,⟨input_ok msg tx .empty 30000,rfl,rfl,rfl,rfl⟩,⟨fun _ => rfl,fun _ => rfl,rfl,rfl⟩,?_,?_,?_⟩,
-    ⟨?_,?_⟩,rfl,rfl⟩
-  · change Osaka.execute 30000 root _ = .ok z
-    erw [advance_run _ rfl (progress .ask).1, advance_run _ rfl (progress .push).1,
-      advance_run _ rfl (progress .store).1, advance_run _ rfl (progress .off).1,
-      advance_run _ rfl (progress .len).1, advance_run _ rfl (progress .ret).1]
-    exact end_run _ rfl
-  · intro e f vis live _
-    obtain ⟨_,_,_,no,never,_⟩ := progress (visited vis live)
-    exact ⟨fun _ _ n h => absurd h (no n),fun h => absurd h never⟩
-  · intro e vis live
-    exact (progress (visited vis live)).2.2.2.2.2
-  · intro e f vis live
-    obtain ⟨step,_,_,_,never,_⟩ := progress (visited vis live)
-    refine ⟨fun _ => by rw [step]; simp,?_,fun h => absurd h never⟩
-    intro _ _ _ _ _ h; rw [step] at h; cases h
-  · intro e f vis live _ hs
-    obtain ⟨step,good,_⟩ := progress (visited vis live)
-    rw [step] at hs
-    cases hs
-    exact good
+    Funded root z ∧ z.error = none ∧ (z.state.getStorage addr (U256.toBeBytes 0)).toNat = 29998 :=
+  ⟨(trace (H := fun _ => True)).execution rfl ⟨fun _ => rfl,fun _ => rfl,rfl,rfl⟩ (.inl (by decide +kernel)) _,
+    (trace (H := fun _ => True)).funded,by decide +kernel,by decide +kernel⟩
 
 /-- The bridge follows the question to EthLib's frame. -/
 theorem agrees : Agree root z tree :=
-  runs_refines_ethlib_fusaka funded_gas.1 model (fun _ => trivial) funded_gas.2.1
+  runs_refines_ethlib_fusaka funded_gas.1 model funded_gas.2.1
 
 /-- `Agree` is not satisfied by any tree with this question. Here the
     source stores 1 in place of the answer. -/
 theorem refuted : ¬ Agree root z (.ask .gas pre fun _ => .pure [] (pre.sstore 0 1)) := by
-  rintro ⟨_,f,_,_,_,_,msg,_,w,_⟩
+  rintro ⟨_,f,_,_,_,_,msg,_,_,w,_⟩
   have eq := w.slot 0
   rw [msg] at eq
   exact absurd (eq.trans funded_gas.2.2.2) (by decide)
@@ -218,104 +87,14 @@ theorem refuted : ¬ Agree root z (.ask .gas pre fun _ => .pure [] (pre.sstore 0
 end Osaka.Tx.GasExample
 
 namespace Osaka.Tx.LogExample
-open EthLib.Base EthLib.Execution.Evm EthLib.Execution.State Tarn.Tx StoreExample
+open EthLib.Base EthLib.Execution.Evm EthLib.Execution.State Tarn.Tx StoreExample Drive
 open Tarn hiding Address U256 Bytes32
-
-/-- Run a concrete frame and the ordinary calls it makes. Creations,
-    precompiles, calls with value and exceptional halts give nothing. -/
-def drive : Nat → Frame → Option Frame
-  | 0, _ => none
-  | n+1, e =>
-    if e.running then
-      match EthLib.Execution.Evm.step .fusaka e with
-      | .ok (.next f) => drive n f
-      | .ok (.child c msg resume) =>
-        if msg.target.isSome ∧ msg.value = 0 ∧ precompileAddress .fusaka msg = none then
-          match drive n (initial c msg) with
-          | some f =>
-            match resume (rollbackOnError c.state f) with
-            | .ok g => drive n g
-            | .error _ => none
-          | none => none
-        else none
-      | .error _ => none
-    else some e
-
-private theorem child_run {c f : Frame} {msg : Msg} (target : msg.target.isSome = true)
-    (value : msg.value = 0) (ordinary : precompileAddress .fusaka msg = none)
-    (run : ∀ b h, execute b (initial c msg) h = .ok f) (b : Nat) (h : msg.gas < b) :
-    Subtype.val <$> children b c msg h = .ok (rollbackOnError c.state f) := by
-  have run := run msg.gas (Nat.le_refl _)
-  unfold children
-  cases ht : msg.target with
-  | none => simp [ht] at target
-  | some a =>
-    simp only [processMessage]
-    rw [processMessageWith.eq_1]
-    simp only [value,ne_eq,not_true_eq_false,and_false,↓reduceIte,Pure.pure,Except.pure,
-      bindOk,ordinary,startState,show ¬ Fork.fusaka < .paris by decide]
-    generalize hr : runFrameWith (M := Except EvmError) (fork := .fusaka) (Meter := Nat) _ _ _ _ _ _ _ = result
-    have eq : Subtype.val <$> result = .ok f := by rw [← hr]; exact run
-    cases result with
-    | error => cases eq
-    | ok g => cases eq; rfl
-
-theorem drive_runs {n : Nat} {e z : Frame} (ok : drive n e = some z) :
-    ∀ b h, execute b e h = .ok z := by
-  induction n generalizing e z with
-  | zero => cases ok
-  | succ n ih =>
-    intro b h
-    unfold execute runFrame
-    rw [drive] at ok
-    split at ok
-    case isFalse stop =>
-      cases ok
-      rw [runFrameWith.eq_1,dite_eq_right stop]
-      rfl
-    rename_i live
-    rw [runFrameWith.eq_1,dite_eq_left live]
-    split at ok
-    · rename_i f hs
-      split
-      · rename_i he; rw [hs] at he; cases he
-      · rename_i he; rw [hs] at he; cases he; exact ih ok _ _
-      · rename_i he; rw [hs] at he; cases he
-    · rename_i c msg resume hs
-      split at ok
-      case isFalse => cases ok
-      rename_i plain
-      split at ok
-      case h_2 => cases ok
-      rename_i f hf
-      split at ok
-      case h_2 => cases ok
-      rename_i g hg
-      split
-      · rename_i he; rw [hs] at he; cases he
-      · rename_i he; rw [hs] at he; cases he
-      · rename_i he
-        rw [hs] at he; cases he
-        have lt := Nat.lt_of_lt_of_le (step_decreases _ live hs).1 h
-        have body := child_run plain.1 plain.2.1 plain.2.2 (ih hf) b lt
-        cases hc : children b c msg lt with
-        | error => rw [hc] at body; cases body
-        | ok child =>
-          obtain ⟨child,held⟩ := child
-          rw [hc] at body
-          have eq : child = rollbackOnError c.state f := Except.ok.inj body
-          subst eq
-          simp only [hc,bindOk]
-          split
-          · rename_i he; rw [hg] at he; cases he
-          · rename_i he; rw [hg] at he; cases he; exact ih ok _ _
-    · cases ok
 
 def callee := toAddressMasked 512
 def calleeHash := U256.toBeBytes 1
-def calleeCode : ByteArray := ⟨#[0x60,7,0x5f,0x5f,0xa1,0x5f,0x5f,0xf3]⟩
+def calleeCode : ByteArray := ⟨#[0x60,7,0x5f,0x5f,0xa1]⟩
 
-/-- LOG0, a CALL of 512, LOG1 of the status, RETURN. The callee emits
+/-- LOG0, a CALL of 512 and LOG1 of the status, then RETURN. The callee emits
     LOG1 with topic 7. -/
 def code : List Nat :=
   [0x5f,0x5f,0xa0,0x5f,0x5f,0x5f,0x5f,0x5f,0x61,2,0,0x61,0xff,0xff,0xf1,
@@ -327,16 +106,27 @@ def tx : TransactionState := {StoreExample.tx with
   accountWrites := (∅ : Std.ExtTreeMap Address (Option Account)).insert callee
     (some ⟨1,0,calleeHash⟩)
   codeWrites := (∅ : Std.ExtTreeMap Hash32 ByteArray).insert calleeHash calleeCode}
+def cd : TxCall := callOf msg
 def root := start msg tx .empty 30000
-def z : Frame := (drive 32 root).getD root
 
-private theorem halted : (drive 32 root).isSome = true := by decide +kernel
+trail run0 : root [(1,[0],29998), (2,[0,0],29996)]
+def e1 := after (put root (2,[0,0],29996))
+trail run1 : e1 [(4,[0],29619), (5,[0,0],29617), (6,[0,0,0],29615), (7,[0,0,0,0],29613),
+  (8,[0,0,0,0,0],29611), (11,[512,0,0,0,0,0],29608), (14,[65535,512,0,0,0,0,0],29605)]
+def asks := put e1 (14,[65535,512,0,0,0,0,0],29605)
+def c0 := inside asks
+trail run2 : c0 [(2,[7],26581), (3,[0,7],26579), (4,[0,0,7],26577)]
+def c1 := after (put c0 (4,[0,0,7],26577))
+def e2 := back asks (after c1)
+trail run3 : e2 [(16,[0,1],26246), (17,[0,0,1],26244)]
+def e3 := after (put e2 (17,[0,0,1],26244))
+trail run4 : e3 [(19,[0],25492), (20,[0,0],25490)]
+def z := after (put e3 (20,[0,0],25490))
 
-private theorem got {α : Type} {o : Option α} {d : α} (h : o.isSome = true) :
-    o = some (o.getD d) := by
-  cases o <;> first | rfl | cases h
-
-theorem runs : RunsFrame root z := ⟨30000,Nat.le_refl _,drive_runs (got halted) _ _⟩
+theorem trace : Trace (fun _ => True) root z :=
+  run0 (.skip (by decide +kernel) (run1 (.child (by decide +kernel) (by decide +kernel) trivial
+    (run2 (.skip (by decide +kernel) (.last (by decide +kernel))))
+    (run3 (.skip (by decide +kernel) (run4 (.last (by decide +kernel))))))))
 
 /-- EthLib keeps three logs in order. The one in the middle is the callee's. -/
 theorem emitters : z.error = none ∧
@@ -346,7 +136,6 @@ theorem emitters : z.error = none ∧
 
 def first : Tarn.Tx.Log := ⟨[],[]⟩
 def second (status : Nat) : Tarn.Tx.Log := ⟨[status],[]⟩
-def cd : TxCall := ⟨inputOf msg,256,false,256,context msg⟩
 
 /-- The source. What it emits after the call follows its own logs from
     a reentrant call. -/
@@ -360,9 +149,6 @@ theorem model : Runs cd pre code tree := by
 
 /-- Where `tree` ends if the call succeeds and adds no log of this account. -/
 def post : Own := (pre.emit first).emit (second 1)
-
-theorem answered : ∃ k, tree = .ask (.call 512 0 65535 []) (pre.emit first) k ∧
-    k (.ok [] pre.store []) = .pure [] post := ⟨_,rfl,rfl⟩
 
 private theorem logs : post.logs.map (emitted addr) = (own addr z.substate).map observed := by
   decide +kernel
@@ -386,4 +172,135 @@ theorem foreign_refused :
     ¬ World addr (((pre.emit first).emit ⟨[7],[]⟩).emit (second 1)) z.state z.substate :=
   fun h => absurd (h.logs.trans logs.symm) (by decide)
 
+/-- The whole run follows the source through the open call. -/
+theorem agrees : Agree root z tree :=
+  no_oog_forgery_under_arbitrary_gas
+    (trace.execution rfl ⟨fun _ => rfl,fun _ => rfl,rfl,rfl⟩ (.inl (by decide +kernel)) _) model trace.discipline emitters.1
+
+/-- The reply is that of the callee: a success without a log of this
+    account. A reply that adds one is refused. -/
+theorem answered : ∃ a f d st, Quiet root a ∧
+    Answered (pre.emit first) a f (.call 512 0 65535 []) (.ok d st []) ∧
+    ∀ d st l, l ≠ [] → ¬ Answered (pre.emit first) a f (.call 512 0 65535 []) (.ok d st l) := by
+  obtain ⟨a,f,ans,path,_,answered,same,rest⟩ := agrees
+  cases ans with
+  | failed d =>
+    have w := rest.2.2.1.logs
+    rw [same] at w
+    exact absurd (w.trans logs.symm) (by decide)
+  | ok d st added =>
+    have w := rest.2.2.1.logs
+    rw [same] at w
+    have none : added = [] := by
+      have len := congrArg List.length (w.trans logs.symm)
+      simp [Own.emit,Own.afterCall,post,pre] at len
+      exact len
+    subst none
+    refine ⟨a,f,d,st,path,answered,fun d' st' l some h => some ?_⟩
+    have eq : (first :: l).map (emitted f.message.currentTarget) = [first].map _ :=
+      h.world.logs.trans answered.world.logs.symm
+    simpa using congrArg List.length eq
+
 end Osaka.Tx.LogExample
+
+namespace Osaka.Tx.ReentryExample
+open EthLib.Base EthLib.Execution.Evm EthLib.Execution.State Tarn.Tx StoreExample Drive
+open Tarn hiding Address U256 Bytes32
+
+def other := toAddressMasked 512
+def hash := U256.toBeBytes 1
+def otherHash := U256.toBeBytes 2
+
+/-- With transient slot 0 clear: set it and CALL 512. Otherwise store 7 in
+    slot 1. So the second entry writes while the first one waits. -/
+def code : List Nat :=
+  [0x5f,0x5c,0x60,0x18,0x57,0x60,1,0x5f,0x5d,0x5f,0x5f,0x5f,0x5f,0x5f,0x61,2,0,0x61,0xff,0xff,0xf1,
+   0x5f,0x5f,0xf3,0x5b,0x60,7,0x60,1,0x55]
+def image : ByteArray := ⟨(code.map UInt8.ofNat).toArray⟩
+/-- CALL 768. -/
+def caller : ByteArray := ⟨#[0x5f,0x5f,0x5f,0x5f,0x5f,0x61,3,0,0x61,0xff,0xff,0xf1]⟩
+
+def msg : Msg := {StoreExample.msg with code := image}
+def tx : TransactionState := {StoreExample.tx with
+  accountWrites := ((∅ : Std.ExtTreeMap Address (Option Account)).insert other
+    (some ⟨1,0,otherHash⟩)).insert addr (some ⟨1,0,hash⟩)
+  codeWrites := ((∅ : Std.ExtTreeMap Hash32 ByteArray).insert hash image).insert otherHash caller}
+def cd : TxCall := callOf msg
+def root := start msg tx .empty 200000
+
+trail run0 : root [(1,[0],199998), (2,[0],199898), (4,[24,0],199895), (5,[],199885), (7,[1],199882),
+  (8,[0,1],199880)]
+def e1 := after (put root (8,[0,1],199880))
+trail run1 : e1 [(10,[0],199778), (11,[0,0],199776), (12,[0,0,0],199774), (13,[0,0,0,0],199772),
+  (14,[0,0,0,0,0],199770), (17,[512,0,0,0,0,0],199767), (20,[65535,512,0,0,0,0,0],199764)]
+def asks := put e1 (20,[65535,512,0,0,0,0,0],199764)
+
+def b0 := inside asks
+trail run2 : b0 [(1,[0],65533), (2,[0,0],65531), (3,[0,0,0],65529), (4,[0,0,0,0],65527),
+  (5,[0,0,0,0,0],65525), (8,[768,0,0,0,0,0],65522), (11,[65535,768,0,0,0,0,0],65519)]
+def callsBack := put b0 (11,[65535,768,0,0,0,0,0],65519)
+
+def c0 := inside callsBack
+trail run3 : c0 [(1,[0],61934), (2,[1],61834), (4,[24,1],61831), (24,[],61821), (25,[],61820),
+  (27,[7],61817), (29,[1,7],61814)]
+def c1 := after (put c0 (29,[1,7],61814))
+
+def b1 := back callsBack (after c1)
+def e2 := back asks (after b1)
+trail run4 : e2 [(22,[0,1],172324), (23,[0,0,1],172322)]
+def z := after (put e2 (23,[0,0,1],172322))
+
+/-- What `locked_sound` and `invariant_sound` ask of each message. -/
+def Known (m : Msg) : Prop := m.currentTarget = addr → code = bytes m.code
+instance (m : Msg) : Decidable (Known m) := inferInstanceAs (Decidable (_ → _))
+
+theorem trace : Trace Known root z :=
+  run0 (.skip (by decide +kernel) (run1 (.child (by decide +kernel) (by decide +kernel) (by decide +kernel)
+    (run2 (.child (by decide +kernel) (by decide +kernel) (by decide +kernel)
+      (run3 (.skip (by decide +kernel) (.last (by decide +kernel))))
+      (.last (by decide +kernel))))
+    (run4 (.last (by decide +kernel))))))
+
+def held : Own := pre.tstore 0 1
+def tree : Run := .ask (.call 512 0 65535 []) held fun
+  | .ok _ st added => .pure [] (held.afterCall st added)
+  | .failed _ => .pure [] held
+
+theorem model : Runs cd pre code tree := by
+  refine ⟨20,_,rfl,fun a => ?_⟩
+  cases a <;> exact ⟨8,rfl⟩
+
+/-- Slot 1 is 7 where the outer frame ends, which only the inner one wrote. -/
+theorem rewritten : z.error = none ∧ (z.state.getStorage addr (U256.toBeBytes 1)).toNat = 7 := by
+  decide +kernel
+
+theorem agrees : Agree root z tree :=
+  no_oog_forgery_under_arbitrary_gas
+    (trace.execution (by decide +kernel) ⟨fun _ => rfl,fun _ => rfl,rfl,rfl⟩ (.inl (by decide +kernel)) _) model trace.discipline rewritten.1
+
+/-- EthLib's reply to the call carries a store that the callee changed by
+    calling back. A reply that keeps the old store, one with another value,
+    and one that claims failure are all refused. -/
+theorem answered : ∃ a f d st added, Quiet root a ∧
+    Answered held a f (.call 512 0 65535 []) (.ok d st added) ∧
+    st.slot 1 % W = 7 ∧ held.slot 1 = 0 ∧
+    (∀ d' st' l, Answered held a f (.call 512 0 65535 []) (.ok d' st' l) → st'.slot 1 % W = 7) ∧
+    ∀ d', ¬ Answered held a f (.call 512 0 65535 []) (.failed d') := by
+  obtain ⟨a,f,ans,path,_,answered,msg,rest⟩ := agrees
+  have last := answered.world
+  cases ans with
+  | failed d =>
+    have bad := rest.2.2.1.slot 1
+    rw [msg] at bad
+    exact absurd (bad.trans rewritten.2) (by decide)
+  | ok d st added =>
+    have seven : st.slot 1 % W = 7 := by
+      have w := rest.2.2.1.slot 1
+      rw [msg] at w
+      exact w.trans rewritten.2
+    have now := (last.slot 1).symm.trans seven
+    exact ⟨a,f,d,st,added,path,answered,seven,rfl,
+      fun _ _ _ h => (h.world.slot 1).trans now,
+      fun _ h => absurd (show held.slot 1 % W = 7 from (h.world.slot 1).trans now) (by decide)⟩
+
+end Osaka.Tx.ReentryExample

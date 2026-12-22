@@ -135,7 +135,7 @@ pub const TX: &[(&str, &str)] = &[
     ),
     (
         "Tx/Machine",
-        "7c3a31d44ff4f9981e8b0683bf00171f6c90e3b364471825c94be4c04f081b25",
+        "d6aebb5675bd70776cbed361655dc3d8aea2349d75becf513a493f673ea3156e",
     ),
     (
         "Tx/Lift",

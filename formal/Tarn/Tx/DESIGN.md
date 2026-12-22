@@ -163,8 +163,14 @@ window. EthLib reads the big-endian hash at index `number - n - 1` in
 the reversed list when `n < number ≤ n + 256`, returning zero outside
 that window or for a missing list entry. An empty stack is stuck.
 
-DELEGATECALL, CALLCODE, CREATE, CREATE2, SELFDESTRUCT, BALANCE,
-EXTCODESIZE, EXTCODEHASH, BLOBHASH and SLOTNUM (0x4b) are stuck.
+CALLCODE (0xf2) and DELEGATECALL (0xf4) are questions like CALL. Their answer
+can change the account's storage, and nothing in the question limits how:
+the code of the target runs as this account. CALLCODE sends its value to the
+account itself, so a static frame allows it. EXTCODESIZE (0x3b) asks for a
+number, taken modulo `W`. The bridge ties each answer to the callee's own run.
+
+CREATE, CREATE2, SELFDESTRUCT, BALANCE, EXTCODEHASH, BLOBHASH and SLOTNUM
+(0x4b) are stuck.
 
 RETURNDATASIZE pushes the length of the buffer modulo `W`, as EthLib does.
 `Reply` puts no bound on the length, and `DAG.check_ok` needs none. A source
@@ -200,6 +206,14 @@ refutes a specification that makes them equal. `Allowed` sees no history, so a
 tie between two answers belongs in the theorem that uses them. A question
 without an allowed answer makes the statement vacuous. `Open allowed` carries
 the same predicate into `Std.WP` triples.
+
+[Answers](Answers.lean) holds these definitions and two assumptions about the
+callee. `Locked lock` says that while the transient word `lock` is 1 a call
+leaves storage and own logs alone. `Preserves I` says that a call made in a
+state with `I` comes back to one. In Tx both are assumptions. The bridge proves
+them for EthLib runs from what the contract's own entries keep
+(`locked_sound`, `invariant_sound`). Neither holds across DELEGATECALL or
+CALLCODE, which `Question.sharesStorage` marks.
 
 ## Hand-assembled model tests
 
@@ -345,7 +359,9 @@ data.length = 32*n → codeAt self = code ++ data →
 
 The second hypothesis is about the chain, like those of satellites, and must
 hold at each call. Under DELEGATECALL the running code is not the code of
-`self`, and the theorem says nothing. `immutable_word` turns the hypothesis
+`self`, and the theorem says nothing. So a proxy that delegates to a contract
+with immutables is not covered: the runtime reads its words from its own
+code, but `codeAt self` is the code of the proxy. `immutable_word` turns the hypothesis
 into the word the constructor returned.
 
 `tarn verify` requires this form exactly when the manifest has `immutables`.

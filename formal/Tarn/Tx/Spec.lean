@@ -5,6 +5,7 @@ import Tarn.Spec
 import Tarn.Tx.Normalize
 import Tarn.Tx.Contracts
 import Tarn.Tx.Logs
+import Tarn.Tx.Answers
 
 namespace Tarn.Tx
 open Std.WP
@@ -68,10 +69,6 @@ theorem withdraw_tree (cd : TxCall) (pre : Own) :
         Tx.bind_apply, Tx.map_apply, Own.tstore, Own.slot, word_apply])
     | split
 
-def Run.allAsks (P : Question → Own → Prop) : Run → Prop
-  | .ask q s k => P q s ∧ ∀ a, allAsks P (k a)
-  | _ => True
-
 theorem withdraw_safe (cd : TxCall) (pre : Own) :
     Run.allAsks (fun q s => q = payment cd ∧ s.temp LOCK = 1 ∧
       s.slot cd.sender = pre.slot cd.sender % W - cd.toCall 0) (withdraw cd pre) := by
@@ -88,40 +85,6 @@ def Enabled (cd : TxCall) (pre : Own) : Prop :=
 theorem withdraw_live (cd : TxCall) (pre : Own) (h : Enabled cd pre) :
     withdraw cd pre = .ask (payment cd) (debited cd pre) (afterPayment (debited cd pre)) := by
   simp [withdraw_tree, h.1, h.2.1, h.2.2]
-
-/-- Which answers the environment may give to a question in a state. It is
-    a relation, not a function: GAS asked twice in one state, or one call
-    made twice, may be answered differently. It sees no history, so a tie
-    between two answers belongs in the statement that uses them. -/
-abbrev Allowed := (q : Question) → Own → q.Answer → Prop
-
-/-- How a path of the tree ends. -/
-inductive Resolved where
-  | returns (out : List Nat) (s : Own)
-  | raw (data : List Nat) (s : Own)
-  | reverts (data : List Nat)
-  | halts
-  | destroys (to : Nat) (s : Own)
-
-/-- Every path along allowed answers ends in `post`. A question that has no
-    allowed answer makes this true, so show that one exists where it
-    matters. -/
-def Run.wp (allowed : Allowed) (r : Run) (post : Resolved → Prop) : Prop :=
-  match r with
-  | .pure a s => post (.returns a s)
-  | .raw d s => post (.raw d s)
-  | .reverts d => post (.reverts d)
-  | .halts => post .halts
-  | .destroys to s => post (.destroys to s)
-  | .ask q s k => ∀ a, allowed q s a → wp allowed (k a) post
-
-/-- Fewer answers and a weaker postcondition keep it. -/
-theorem Run.wp_mono {allowed fewer : Allowed} {r : Run} {post post' : Resolved → Prop}
-    (sub : ∀ q s a, fewer q s a → allowed q s a) (imp : ∀ x, post x → post' x)
-    (h : r.wp allowed post) : r.wp fewer post' := by
-  induction r with
-  | ask q s k ih => exact fun a ok => ih a (h a (sub q s a ok))
-  | _ => exact imp _ h
 
 /-- A run with the answers it may get, as a program of `Std.WP`. -/
 structure Open (allowed : Allowed) where

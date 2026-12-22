@@ -1,5 +1,7 @@
 name = "osakaBridge"
 defaultTargets = ["AxiomsCheck"]
+# Evaluating EthLib in the kernel can take all memory. Fail at 4 GB instead.
+weakLeanArgs = ["-M4096"]
 
 [[require]]
 name = "tarn"

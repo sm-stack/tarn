@@ -6,12 +6,6 @@ namespace Osaka.Tx
 open EthLib.Base EthLib.Execution.Evm Tarn.Tx
 open Tarn hiding Address U256 Bytes32
 
-/-- The boundaries that StateRun relates to EthLib. A question joins with
-    its step. Until then no theorem of the bridge speaks about it. -/
-def Known : Boundary → Prop
-  | .done _ | .ask .gas .. => True
-  | _ => False
-
 theorem closed_child {cd : TxCall} {s : Own} {e c child : Frame} {msg : Msg} {a : Args} {k : Resume}
     (h : StateRel (view e) e) (p : Prepared e c msg k a) (body : ChildRun c msg child)
     (target : Target cd.chain a c msg)
@@ -20,21 +14,17 @@ theorem closed_child {cd : TxCall} {s : Own} {e c child : Frame} {msg : Msg} {a 
         ⟨0,[],fun _ => 0⟩ = some out →
         child.error = failure out ∧ bytes child.output = payload out ∧
           (effects child = effects (initial c msg)))
-    {b : Boundary} (known : Known b)
-    (dec : AtCall e)
+    {b : Boundary} (closed : Sealed e)
     (hr : segment cd (bytes e.code) (fuel+1) (state e s) = some b) :
     segment cd (bytes e.code) fuel ⟨a.after e child,s,bytes child.output⟩ = some b ∧
       effects child = effects (initial c msg) := by
+  obtain ⟨dec,full⟩ := closed
   change decode _ = _ at dec
+  rw [p.stack] at full
+  have gas : a.gas.toNat = W - 1 := Option.some.inj full
   rw [segment, Tarn.Tx.step] at hr
   simp only [fetch, decodeAt, state, view, dec, Tarn.Tx.execute, baseStep,
     p.stack, Args.stack, List.map_cons] at hr
-  by_cases gas : a.gas.toNat = W - 1
-  case neg =>
-    rw [ite_eq_right gas] at hr
-    by_cases small : a.addr.toNat < 2^160
-    · rw [ite_eq_left small] at hr; cases hr; cases known
-    · rw [ite_eq_right small] at hr; cases hr
   rw [ite_eq_left gas] at hr
   by_cases opened : isOpen cd a.addr.toNat = true
   · rw [ite_eq_left opened] at hr; cases hr

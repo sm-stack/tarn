@@ -53,9 +53,9 @@ example : step cd [0x4a] ⟨⟨0, st, mem⟩, s, ret⟩ =
 
 example : step cd [0x40] ⟨⟨0, [], mem⟩, s, ret⟩ = .stuck := rfl
 
--- DELEGATECALL, CALLCODE, CREATE, CREATE2, SELFDESTRUCT, BALANCE,
--- EXTCODESIZE, EXTCODEHASH, BLOBHASH and SLOTNUM have types but no rule yet.
-example : [0xf4, 0xf2, 0xf0, 0xf5, 0xff, 0x31, 0x3b, 0x3f, 0x49, 0x4b].all
+-- CREATE, CREATE2, SELFDESTRUCT, BALANCE, EXTCODEHASH, BLOBHASH and
+-- SLOTNUM have types but no rule yet.
+example : [0xf0, 0xf5, 0xff, 0x31, 0x3f, 0x49, 0x4b].all
     (fun b => (decodeAt [b] 0).isNone) = true := by decide +kernel
 
 example : step cd [0x4b] ⟨⟨0, st, mem⟩, s, ret⟩ = .stuck := rfl
@@ -66,6 +66,21 @@ example : step cd [0x3d] ⟨⟨0, st, mem⟩, s, ret⟩ =
 
 example : step cd [0x5a] ⟨⟨0, st, mem⟩, s, ret⟩ =
     .exit (.ask .gas s fun g => ⟨⟨1, g % W :: st, mem⟩, s, ret⟩) := rfl
+
+-- EXTCODESIZE asks of the low 160 bits, as the EVM does.
+example (a : Nat) : step cd [0x3b] ⟨⟨0, a :: st, mem⟩, s, ret⟩ =
+    .exit (.ask (.codeSize (a % 2^160)) s fun n => ⟨⟨1, n % W :: st, mem⟩, s, ret⟩) := rfl
+
+-- CALLCODE pops a value and DELEGATECALL has none. EIP-214 stops only a
+-- CALL with value in a static frame, so neither looks at the flag.
+example (gas v : Nat) : step cd [0xf2] ⟨⟨0, gas :: 7 :: v :: 0 :: 0 :: 0 :: 0 :: st, mem⟩, s, ret⟩ =
+    .exit (.ask (.callcode 7 v gas []) s (replied 1 st mem 0 0 s)) := rfl
+
+example (gas : Nat) : step cd [0xf4] ⟨⟨0, gas :: 7 :: 0 :: 0 :: 0 :: 0 :: st, mem⟩, s, ret⟩ =
+    .exit (.ask (.delegate 7 gas []) s (replied 1 st mem 0 0 s)) := rfl
+
+example : step cd [0xf2] ⟨⟨0, 0 :: 2^160 :: 0 :: 0 :: 0 :: 0 :: 0 :: st, mem⟩, s, ret⟩ = .stuck := rfl
+example : step cd [0xf4] ⟨⟨0, 0 :: 2^160 :: 0 :: 0 :: 0 :: 0 :: st, mem⟩, s, ret⟩ = .stuck := rfl
 
 -- CALL records any gas operand. Only the address is checked.
 example (gas : Nat) : ∃ k, step cd [0xf1] ⟨⟨0, [gas, 7, 0, 0, 0, 0, 0], mem⟩, s, ret⟩ =

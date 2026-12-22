@@ -73,10 +73,12 @@ All statements below take the actual initial frame gas `g : Nat`. See
   match the real result for the input. Exact mode includes failures. Success
   mode requires matching only in successful invocations and for successful
   children. No ordinary child outcome is assumed.
-- `Paid` excludes step and resume errors and requires each STATICCALL to
-  actually launch a child. The depth limit can skip a call even with ample gas.
+- `Sealed` marks a closed STATICCALL, one with the gas operand `W - 1`. Only
+  there do `Matching`, `Paid` and `Discipline` ask anything of a call.
+- `Paid` excludes step and resume errors and requires each closed STATICCALL
+  to actually launch a child. The depth limit can skip a call even with ample gas.
   Ordinary reverts are allowed. Exact precompile failures must match the oracle.
-- `Discipline` requires a zero status on the caller stack to lead to REVERT or
+- `Discipline` requires a zero status of a closed STATICCALL to lead to REVERT or
   an exceptional halt in that invocation. It is a semantic obligation on the
   caller and its nested code. A bytecode theorem alone does not establish it.
   No lower bound on gas and no success assumption on subcalls is needed.
@@ -184,28 +186,26 @@ this section are relative to `Osaka.Tx` unless qualified. The stateless API in
 * `ret` compares the entire return buffer, even for a short copy window.
 
 `Execution` packages code equality, the initial environment and world, actual
-`Executes`, `Matching` and `Supported`. The latter restricts extension bytes at
-running suffixes ending in the original result to local instructions and GAS.
+`Executes`, `Matching` and `Occupied`: the account has a nonce or code, so no
+CREATE of a callee can take its address. Every opcode with a rule in Tx has
+one here, so no scan of the bytecode is needed.
 RETURNDATASIZE pushes the length modulo 2^256 on both sides, so it needs no
-bound on the buffer. [Token.supported](Bridge/Scan.lean)
-derives this path premise from the token bytecode scan and the existing
-environment and world relations. The scan skips PUSH data, checks fallthrough
-and follows valid jump destinations. It excludes calls, external code reads
-and GAS. [StoreExample.funded_store](Bridge/StoreExample.lean)
+bound on the buffer. [StoreExample.funded_store](Bridge/StoreExample.lean)
 exhibits a concrete frame satisfying both `Execution` and `Funded` with
-30,000 gas and a successful write of 1 to slot 0. `Closed` allows GAS as the only question.
+30,000 gas and a successful write of 1 to slot 0.
 The result `Agree e z r` follows the tree `r` from the frame `e`. At a leaf it
 compares RETURN bytes (word or raw) and the final `World`, or REVERT error and data.
 At a question it gives a frame that EthLib reaches from `e` with the same
 `World`, the answer EthLib produces there and `Agree` from the next frame
-with the continuation at that answer. A modeled halt excludes success. The proof does
+with the continuation at that answer. The path between two questions is
+`Quiet`: it holds no open call, so a run cannot hide one from the tree. A modeled halt excludes success. The proof does
 not identify error codes for every exceptional halt.
 
 | Theorem | What it proves |
 | --- | --- |
 | `segment_agrees`, `lift_segment` | Simulation from a related suffix and from a fresh bytecode frame |
-| `runs_refines_ethlib_fusaka` | Exact mode with a closed Tx run and `Funded` |
-| `no_oog_forgery_under_arbitrary_gas` | Any successful execution under `Discipline` agrees with the supplied closed run, including its storage, transient storage and logs |
+| `runs_refines_ethlib_fusaka` | Exact mode with a Tx run and `Funded` |
+| `no_oog_forgery_under_arbitrary_gas` | Any successful execution under `Discipline` agrees with the supplied run, including its storage, transient storage and logs |
 | `halt_rejected` | A modeled halt cannot succeed under the same discipline |
 | `static_halt`, `static_no_commit` | With valid operands Tx halts on a protected static operation. EthLib exceptionally halts at a static SSTORE, TSTORE or LOG0–4 even without a gas bound |
 | `rollback`, `zero_status_no_commit`, `child_oog_no_commit` | After failure, EthLib's `rollbackOnError` followed by `incorporateChild` restores the snapshot's persistent writes, clears, account writes and transient map and retains the parent's logs |
@@ -260,34 +260,65 @@ says what one execution answered. It proves no bound on gas.
 
 ### Open calls
 
-The other questions have no bridge rule. `Answered` is false for them, so
-no refinement theorem here covers a tree that asks one.
+`Answered s e f q ans` says that the step of EthLib from `e` to `f` answers
+the question. For CALL, CALLCODE, DELEGATECALL and an open STATICCALL it names
+the operands on the stack, the input bytes in memory and the callee's own
+`ChildRun`. The reply is what that run left: its status, its output, and for
+a success the storage, balance and own logs of the account at `f`. A call
+that starts no callee (depth, balance) is answered `failed []`. EXTCODESIZE is
+answered with the size of the code EthLib loads. The gas a callee gets is
+EthLib's business and not part of the answer. BALANCE, EXTCODEHASH, CREATE and
+CREATE2 have no rule in either model, and `Answered` is false for them. A
+CREATE address depends on the creator's nonce, which `Store` does not hold.
 
-What is proved is how a callee's logs enter `World`. After
-`incorporateChild`, `World.returned` appends the logs that a successful callee
-tree emitted from this address, as in a reentrant call. `World.foreign` keeps
-the own logs unchanged when every callee log has another address, whether the
-callee succeeds or fails. Both assume that slots, transient slots and balance
-already match the state the callee left.
-[LogExample](Bridge/StoreExample.lean) runs a concrete frame with 30,000 gas:
-LOG0, a CALL to address 512 whose code emits LOG1, LOG1 and RETURN.
-`emitters` shows that EthLib keeps three logs with the callee's in the middle.
-`world` relates the last state to the two own logs. `missing_refused` and
-`foreign_refused` show that dropping an own log or claiming the callee's breaks
-the relation. `model` runs the same bytes in Tx, and `answered` evaluates the
-tree at the reply that EthLib's callee corresponds to. That correspondence is
-read off here, not derived by a bridge rule for CALL.
+A callee can run any code, so three facts are proved of every EthLib run, by
+induction over its messages. [Message](Bridge/Message.lean) and
+[Callee](Bridge/Callee.lean) describe the message each opcode sends.
+[Isolate](Bridge/Isolate.lean) shows that a run which never executes as the
+account leaves its storage alone, that a failed one puts everything back,
+and that a static one changes nothing. A callee may run the code of an
+EIP-7702 delegate, which `Loads` names.
 
-CREATE and CREATE2 stay without a rule. A CREATE address depends on the
-creator's nonce, which `Store` does not hold, so only a bridge rule could
-constrain `Created.ok addr`.
+The [examples](Bridge/StoreExample.lean) are concrete runs that
+[Drive](Bridge/Drive.lean) chains from single EVM steps, each a theorem of its
+own. The kernel cannot evaluate a whole run in a reasonable amount of memory.
 
-Phase D needs a relation on open CALL and open STATICCALL replies, including
-target resolution, value transfer, depth failures, reentrancy, nested changes
-to the caller's storage and rollback across frames.
-The current proof covers only stateless satellites and precompiles for closed
-STATICCALL. It starts after message setup and assumes an execution returning
-a frame. It excludes transaction validation and host aborts.
+* `LogExample`: LOG0, a CALL to an account that emits LOG1, then LOG1. EthLib
+  keeps three logs. `agrees` follows the source through the call,
+  `answered` shows that the reply adds no log, and `missing_refused` and
+  `foreign_refused` that dropping an own log or claiming the callee's breaks
+  the relation.
+* `ReentryExample`: the contract sets a transient flag and calls an account
+  that calls it back. The second entry stores 7 in slot 1. `answered` shows that
+  the reply carries the changed store, and that a reply with the old store,
+  with another value, or claiming failure is not `Answered`.
+
+### Reentrancy
+
+[Reentry](Bridge/Reentry.lean) turns what a source proves about its replies
+([Answers](../../formal/Tarn/Tx/Answers.lean)) into facts about EthLib runs.
+
+| Theorem | What it proves |
+| --- | --- |
+| `Agree.wp` | A postcondition proved over all allowed answers holds of the EthLib frame, if EthLib's answers are allowed |
+| `locked_sound` | While a transient word is 1, no message changes the contract's storage or logs in its name, at any depth of calling back |
+| `locked_run` | What a source proves under `Locked` holds of the frame, with no assumption about any callee |
+| `invariant_sound` | A storage invariant that each entry keeps across its questions survives every message |
+| `invariant_run` | The same for the contract's own frame, and the invariant holds wherever it asks |
+| `static_answer` | In a static frame no open call changes storage, balance or own logs |
+
+The source has to prove `Locks` or `Invariant` for its entry. Both exclude
+DELEGATECALL and CALLCODE, which run foreign code as the account itself.
+`locked_sound` also requires that an entry under the lock changes nothing.
+`Locked` says nothing of the balance: anyone can send ether.
+
+`Faithful` and `Outer` are hypotheses about the messages that come back to the
+contract. Each runs the proved code (no precompile address, no code changed by
+EIP-7702), and has an `Env`, `Matching` and `Discipline` of its own. The last
+two are empty for a contract without a closed STATICCALL or EXTCODECOPY.
+`Trace.faithful` proves them for `ReentryExample`. The invariant is stated at
+questions and at the end of a run that commits. A run that fails may stop
+between two writes, and EthLib then restores the state it started from.
 
 ### ERC-20
 
@@ -301,8 +332,7 @@ compares its output with [Witness.lean](Witness.lean) and
 use the checked-in witness and require no Rust build. Lake reads `Main`,
 `Statements` and `Spec` directly from `../../tests/erc20/formal`.
 
-`Token.dispatch_closed` proves closure for all ten entries, including
-invalid inputs. `Token.runtime` and `Token.successful_runtime` apply
+`Token.runtime` and `Token.successful_runtime` apply
 `Verified.bytecode` to the two execution modes. `Token.initialization`
 assumes fresh zeroed persistent slots, a valid non-static initialization call
 and separation of the flag from the owner's key. It is for code installed
@@ -332,9 +362,9 @@ runtime, the whole supply belongs to the owner, and the other slots are zero.
 
 The theorems assume a message without value whose target is no precompile,
 `Execution` and `Discipline` for the frame as for any other run, and that
-Keccak-256 of the returned code is not the hash of empty code. `Execution`
-includes `Supported`, which `supported_of_scan` cannot supply here because the
-arguments after the code are arbitrary. Success is a premise. A deposit that
+Keccak-256 of the returned code is not the hash of empty code.
+[CreateExample](Bridge/CreateExample.lean) is a concrete creation for which all
+of these hold together. The kernel evaluates EthLib's Keccak-256 there. Success is a premise. A deposit that
 cannot be paid, more than 24,576 bytes (EIP-170) and a first byte 0xef
 (EIP-3541) make the creation fail. The choice of the address, its collision
 check, the sender's nonce and the rest of the transaction are outside.
