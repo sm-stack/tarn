@@ -1,3 +1,4 @@
+import Tarn.Proof.CheckedNat
 import Tarn.Core
 import Std.WP
 
@@ -222,108 +223,61 @@ end Tarn.Core
 namespace Tarn.Surface.Checked
 open Std.WP Lean.Order
 
--- On success the result's own bound certifies that the exact Nat value fits.
--- On failure the exception postcondition records both the cause and the panic.
-private theorem pack_val {n : Nat} (h : n < 2^256) : (Operand.pack n : U256).val = n :=
-  Nat.mod_eq_of_lt h
+variable {Q : U256 → Prop} {E : List Nat → Prop}
 
-theorem wsub_val {a b : U256} (h : b.val ≤ a.val) : wsub a.val b.val = a.val - b.val := by
-  rw [wsub, Nat.add_sub_assoc h, Nat.add_mod_left]
-  exact Nat.mod_eq_of_lt (Nat.lt_of_le_of_lt (Nat.sub_le ..) a.bound)
+/-! `Proof/CheckedNat` says what each operation computes on `Nat`. The word
+that goes on has the exact value, whose bound certifies that it fits. On
+failure the exception postcondition gets the panic and its cause. -/
+
+theorem add_wp {a b : U256} : wp (add a b : May U256) Q E ↔
+    (∀ h : a.val + b.val < 2^256, Q ⟨a.val + b.val,h⟩) ∧ (2^256 ≤ a.val + b.val → E (panicPayload 0x11)) := by
+  rw [add_eq,← Nat.not_lt]
+  exact dite_iff (wp · Q E)
+
+theorem sub_wp {a b : U256} : wp (sub a b : May U256) Q E ↔
+    (b.val ≤ a.val → Q ⟨a.val - b.val,sub_lt a b⟩) ∧ (a.val < b.val → E (panicPayload 0x11)) := by
+  rw [sub_eq,← Nat.not_le]
+  exact ite_iff (wp · Q E)
+
+theorem mul_wp {a b : U256} : wp (mul a b : May U256) Q E ↔
+    (∀ h : a.val * b.val < 2^256, Q ⟨a.val * b.val,h⟩) ∧ (2^256 ≤ a.val * b.val → E (panicPayload 0x11)) := by
+  rw [mul_eq,← Nat.not_lt]
+  exact dite_iff (wp · Q E)
+
+theorem div_wp {a b : U256} : wp (div a b : May U256) Q E ↔
+    (b.val ≠ 0 → Q ⟨a.val / b.val,div_lt a b⟩) ∧ (b.val = 0 → E (panicPayload 0x12)) := by
+  rw [div_eq,and_comm]
+  exact ite_iff (wp · Q E)
+
+theorem mod_wp {a b : U256} : wp (mod a b : May U256) Q E ↔
+    (b.val ≠ 0 → Q ⟨a.val % b.val,mod_lt a b⟩) ∧ (b.val = 0 → E (panicPayload 0x12)) := by
+  rw [mod_eq,and_comm]
+  exact ite_iff (wp · Q E)
 
 @[spec] theorem add_spec (a b : U256) :
     Triple (add a b : May U256) True (fun r => r.val = a.val + b.val)
-      (fun e => e = panicPayload 0x11 ∧ 2^256 ≤ a.val + b.val) := by
-  refine ⟨?_⟩
-  intro _
-  unfold add
-  simp only [Operand.val]
-  split
-  · rename_i h
-    refine ⟨rfl, ?_⟩
-    unfold wadd at h
-    omega
-  · rename_i h
-    change (Operand.pack (wadd a.val b.val) : U256).val = _
-    rw [wadd, pack_val (Nat.mod_lt _ (by decide))]
-    unfold wadd at h
-    have := b.bound
-    omega
+      (fun e => e = panicPayload 0x11 ∧ 2^256 ≤ a.val + b.val) :=
+  ⟨fun _ => add_wp.mpr ⟨fun _ => rfl,fun h => ⟨rfl,h⟩⟩⟩
 
 @[spec] theorem sub_spec (a b : U256) :
     Triple (sub a b : May U256) True (fun r => b.val ≤ a.val ∧ r.val = a.val - b.val)
-      (fun e => e = panicPayload 0x11 ∧ a.val < b.val) := by
-  refine ⟨?_⟩
-  intro _
-  unfold sub
-  simp only [Operand.val]
-  split
-  · exact ⟨rfl, by assumption⟩
-  · rename_i h
-    have le := Nat.le_of_not_lt h
-    refine ⟨le, ?_⟩
-    rw [wsub_val le]
-    exact pack_val (Nat.lt_of_le_of_lt (Nat.sub_le ..) a.bound)
-
-private theorem mul_guard (a b : U256) :
-    (wand (wiszero (wiszero a.val)) (wiszero (weq (wdiv (wmul a.val b.val) a.val) b.val)) ≠ 0) ↔
-      2^256 ≤ a.val * b.val := by
-  by_cases ha : a.val = 0
-  · simp [ha, wiszero, wand, Nat.zero_and]
-  have ha' := Nat.pos_of_ne_zero ha
-  by_cases h : a.val * b.val < 2^256
-  · simp [wiszero, ha, weq, wdiv, wmul, Nat.mod_eq_of_lt h, Nat.mul_div_cancel_left _ ha',
-      wand, Nat.not_le_of_lt h]
-  -- After overflow, dividing the wrapped product cannot recover the multiplier.
-  have ne : (a.val * b.val % 2^256) / a.val ≠ b.val := by
-    intro eq
-    have le := Nat.div_mul_le_self (a.val * b.val % 2^256) a.val
-    rw [eq, Nat.mul_comm b.val] at le
-    exact h (Nat.lt_of_le_of_lt le (Nat.mod_lt _ (by decide)))
-  simp [wiszero, ha, weq, wdiv, wmul, ne, Nat.le_of_not_lt h]
-  decide
+      (fun e => e = panicPayload 0x11 ∧ a.val < b.val) :=
+  ⟨fun _ => sub_wp.mpr ⟨fun h => ⟨h,rfl⟩,fun h => ⟨rfl,h⟩⟩⟩
 
 @[spec] theorem mul_spec (a b : U256) :
     Triple (mul a b : May U256) True (fun r => r.val = a.val * b.val)
-      (fun e => e = panicPayload 0x11 ∧ 2^256 ≤ a.val * b.val) := by
-  refine ⟨?_⟩
-  intro _
-  unfold mul
-  simp only [Operand.val, mul_guard]
-  split
-  · exact ⟨rfl, by assumption⟩
-  · rename_i h
-    have lt := Nat.lt_of_not_ge h
-    change (Operand.pack (wmul a.val b.val) : U256).val = _
-    rw [wmul, Nat.mod_eq_of_lt lt, pack_val lt]
+      (fun e => e = panicPayload 0x11 ∧ 2^256 ≤ a.val * b.val) :=
+  ⟨fun _ => mul_wp.mpr ⟨fun _ => rfl,fun h => ⟨rfl,h⟩⟩⟩
 
 @[spec] theorem div_spec (a b : U256) :
     Triple (div a b : May U256) True (fun r => b.val ≠ 0 ∧ r.val = a.val / b.val)
-      (fun e => e = panicPayload 0x12 ∧ b.val = 0) := by
-  refine ⟨?_⟩
-  intro _
-  unfold div
-  simp only [Operand.val]
-  split
-  · exact ⟨rfl, by assumption⟩
-  · rename_i h
-    refine ⟨h, ?_⟩
-    rw [wdiv, ite_eq_right h]
-    exact pack_val (Nat.lt_of_le_of_lt (Nat.div_le_self ..) a.bound)
+      (fun e => e = panicPayload 0x12 ∧ b.val = 0) :=
+  ⟨fun _ => div_wp.mpr ⟨fun h => ⟨h,rfl⟩,fun h => ⟨rfl,h⟩⟩⟩
 
 @[spec] theorem mod_spec (a b : U256) :
     Triple (mod a b : May U256) True (fun r => b.val ≠ 0 ∧ r.val = a.val % b.val)
-      (fun e => e = panicPayload 0x12 ∧ b.val = 0) := by
-  refine ⟨?_⟩
-  intro _
-  unfold mod
-  simp only [Operand.val]
-  split
-  · exact ⟨rfl, by assumption⟩
-  · rename_i h
-    refine ⟨h, ?_⟩
-    rw [wmod, ite_eq_right h]
-    exact pack_val (Nat.lt_of_le_of_lt (Nat.mod_le ..) a.bound)
+      (fun e => e = panicPayload 0x12 ∧ b.val = 0) :=
+  ⟨fun _ => mod_wp.mpr ⟨fun h => ⟨h,rfl⟩,fun h => ⟨rfl,h⟩⟩⟩
 
 -- The frontend calls the overloaded operations through Arithmetic.
 variable (a b : U256) (Q : U256 → Prop) (E : List Nat → Prop)

@@ -722,6 +722,43 @@ precompile 1. Every other call in generated code is an open one, whose
 failure the source decides about. A source that goes on after status zero is
 still proved, for every answer.
 
+### Claims about a source
+
+A proof about a method unfolds the method and its accessors and hands the
+rest to two simp sets. No internal definition of the frame or of the checked
+arithmetic has to be named.
+
+| Module | What it gives |
+| --- | --- |
+| [Rules](Rules.lean), `tx_wp` | `Run.wp` of each action followed by any continuation, for every `allowed` and every postcondition over `Resolved` |
+| [Frame](Frame.lean), `tx_frame` | What a slot, a transient word, the logs or a packed field reads after writes |
+| [Frame](Frame.lean), `tx_apart` | Inequalities out of `[k₁, k₂, …].Pairwise (· ≠ ·)` |
+| [Triples](Triples.lean), `@[spec]` | The rules of `Rules` as `Std.WP` triples for `vcgen` |
+
+A claim starts in one of three ways. `returnedWord` and `returnedWords` take
+`f cd s = .pure a t` and leave a goal in `Run.wp`. `returns_iff` turns the
+same equation into its exact condition, for an action that asks nothing,
+which `tx_silent` shows. A goal in `Run.wp` itself needs neither, and its
+postcondition can speak of a revert's bytes, of `halts` and of `destroys`.
+[Test/Tx/Rules](../../Test/Tx/Rules.lean) has one of each.
+
+Checked `+`, `-`, `*`, `/` and `%` go on with a word whose value is the exact
+result on `Nat`, under the bound that makes it one, or revert with the panic.
+[CheckedNat](../Proof/CheckedNat.lean) proves this once for every monad that
+can revert, and `Tarn.Spec` uses the same equations.
+
+Slots of mappings are values of the hash, which is a parameter. A claim that
+two of them do not meet has the `Pairwise` hypothesis in its statement, over
+the slots that the call touches. `move_apart` of the
+[ERC-20](../../../tests/erc20/formal/Spec.lean) is an example. Packed fields
+need no hypothesis: their layout is literal and `simp` computes it.
+
+`Rules` and `Frame` stay within `[propext, Quot.sound]`. `Triples` depends on
+`Classical.choice` through `Std.WP`. None has a rule for a call, a creation,
+`recover` or `CallArray.item`. For a call or a creation unfold `Run.wp`,
+whose `ask` case ranges over the allowed answers. All of these are claims in
+the gasless model.
+
 ### Remaining integration work
 
 The reader handles mixed-width returns, intra-method joins, counted loops,
