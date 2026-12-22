@@ -172,7 +172,8 @@ private def focusId : Flow → Option Nat
   | .log xs .. => xs.head?
   | .ask _ (.words xs) .. => xs.head?
   | .ask _ (.typed _ xs) .. => xs.head?
-  | .codeSize i .. | .reply i .. => some i
+  | .reply i .. | .code i .. | .destroys i => some i
+  | .look q .. => q.args.head?
   | .loop h .. => h.xs.head?
   | _ => none
 
@@ -240,9 +241,15 @@ def discover (a : Entry) (w : Witness) (code : List Nat) (image : Nat) :
       | .ask q x j p => do
         let some u := ask a.nodes w code t q x j | throw s!"call {repr q} at PC {t.pc}, {Gen.state t}"
         discover a w code image p u goal turn
-      | .codeSize i j p => do
-        let some u := codeSize a.nodes w code t i j | throw s!"code size at PC {t.pc}, {Gen.state t}"
+      | .look q j p => do
+        let some u := look a.nodes w code t q j | throw s!"question {repr q} at PC {t.pc}, {Gen.state t}"
         discover a w code image p u goal turn
+      | .code i off js p => do
+        let some u := codeCopy a.nodes w code t i off js | throw s!"copy of code at PC {t.pc}, {Gen.state t}"
+        discover a w code image p u goal turn
+      | .destroys i => do
+        unless destroys a.nodes w code t i do throw s!"SELFDESTRUCT at PC {t.pc}, {Gen.state t}"
+        pure {}
       | .reply i j p => do
         let some u := copy a.nodes w code t i j | throw s!"copy of a reply at PC {t.pc}, {Gen.state t}"
         discover a w code image p u goal turn

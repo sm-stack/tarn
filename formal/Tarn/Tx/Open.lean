@@ -1,6 +1,6 @@
 /- Calls whose callee is unknown, in generated code: CALL, CALLCODE,
-   DELEGATECALL and an open STATICCALL, the size of an account's code, and
-   what is read of the reply. A call leaves no output window. The code
+   DELEGATECALL and an open STATICCALL, the questions answered with one
+   word, and what is read of the reply. A call leaves no output window. The code
    copies what it reads from the return buffer, and copying past its end
    halts. A closed STATICCALL has the gas operand `W - 1` and no rule here.
 
@@ -320,21 +320,44 @@ theorem ask_ok {z g w code cd} {ex : Extra} {s q x j t} {k : List Nat → Tail} 
     · simp only [step,p2]; rfl
     · simp only [step,p3]; rfl
 
-/-- EXTCODESIZE. The machine cuts the address itself. -/
-def codeSize (g : Nodes) (w : Witness) (code : List Nat) (s : CState) (a j : Nat) : Option CState :=
+/-- A question about one word: the gas left, or what an account has at this
+    point. The machine cuts the address itself. -/
+inductive Look where
+  | gas
+  | balance (addr : Nat)
+  | codeSize (addr : Nat)
+  | codeHash (addr : Nat)
+  deriving Repr, DecidableEq
+
+def Look.eval (v : Nat → Nat) (s : Own) (k : Nat → Run) : Look → Run
+  | .gas => .ask .gas s fun n => k (n % W)
+  | .balance a => .ask (.balance (v a % 2^160)) s fun n => k (n % W)
+  | .codeSize a => .ask (.codeSize (v a % 2^160)) s fun n => k (n % W)
+  | .codeHash a => .ask (.codeHash (v a % 2^160)) s fun n => k (n % W)
+
+def Look.op : Look → Tx.Op
+  | .gas => .gas
+  | .balance _ => .balance
+  | .codeSize _ => .codeSize
+  | .codeHash _ => .codeHash
+
+def Look.args : Look → List Nat
+  | .gas => []
+  | .balance a | .codeSize a | .codeHash a => [a]
+
+def look (g : Nodes) (w : Witness) (code : List Nat) (s : CState) (q : Look) (j : Nat) : Option CState :=
   let r := w.atN j
-  let ts := drop 1 s.tags
-  if opcode code s.pc = some (Tx.Op.codeSize,s.pc+1) ∧ operands g w s.tags [a] = true ∧
+  let ts := drop q.args.length s.tags
+  if opcode code s.pc = some (q.op,s.pc+1) ∧ operands g w s.tags q.args = true ∧
       (bare w.low).node r = some (.wvar j) ∧ fresh w.low j r ts = true then
     some ⟨s.pc+1,.is r :: ts,[]⟩
   else none
 
-theorem codeSize_ok {z g w code cd} {ex : Extra} {s a j t k} (v : Valid g w)
-    (h : codeSize g w code s a j = some t) (next : Resume w.low code cd ex t (Reach [j] z) k) :
-    Resume w.low code cd ex s z fun e own =>
-      .ask (.codeSize (value g cd e a % 2^160)) own fun n => k (bindWord e j (n % W)) own := by
+theorem look_ok {z g w code cd} {ex : Extra} {s q j t k} (v : Valid g w)
+    (h : look g w code s q j = some t) (next : Resume w.low code cd ex t (Reach [j] z) k) :
+    Resume w.low code cd ex s z fun e own => q.eval (value g cd e) own fun n => k (bindWord e j n) own := by
   intro e own m hz he hm
-  simp only [codeSize,opcode_eq] at h
+  simp only [look,opcode_eq] at h
   split at h <;> try contradiction
   rename_i ok
   cases h
@@ -346,11 +369,32 @@ theorem codeSize_ok {z g w code cd} {ex : Extra} {s a j t k} (v : Valid g w)
   subst hpc
   simp only at eq
   subst eq
-  rw [From]
-  refine ⟨1,fun n => ⟨⟨s.pc+1,n % W :: rest,mem⟩,own,ex.ret⟩,?_,fun n => ?_⟩
-  · simp only [segment,step,dec,execute,List.map_cons,List.map_nil,List.cons_append,List.nil_append]
-  · have lt : n % W < W := Nat.mod_lt _ (by decide)
-    exact next _ _ _ (reach_bind hz j _) (bounded he lt) ⟨rfl,bound v lt node fr hs,memOk_nil' _⟩
+  have go (n : Nat) : From cd (ex.full code) ⟨⟨s.pc+1,n % W :: rest,mem⟩,own,ex.ret⟩ (k (bindWord e j (n % W)) own) :=
+    have lt : n % W < W := Nat.mod_lt _ (by decide)
+    next _ _ _ (reach_bind hz j _) (bounded he lt) ⟨rfl,bound v lt node fr hs,memOk_nil' _⟩
+  cases q <;> simp only [Look.eval] <;> rw [From] <;>
+    exact ⟨1,_,by simp only [segment,step,dec,Look.op,Look.args,execute,List.map_cons,List.map_nil,
+      List.cons_append,List.nil_append],go⟩
+
+/-- SELFDESTRUCT ends the frame. Nothing is asked of what lies below. -/
+def destroys (g : Nodes) (w : Witness) (code : List Nat) (s : CState) (to : Nat) : Bool :=
+  decide (opcode code s.pc = some (.selfdestruct,s.pc+1)) && operands g w s.tags [to]
+
+theorem destroys_ok {z g w code cd} {ex : Extra} {s to} (v : Valid g w) (h : destroys g w code s to = true) :
+    Resume w.low code cd ex s z fun e own =>
+      if cd.static then .halts else .destroys (value g cd e to % 2^160) own := by
+  intro e own m _ he hm
+  simp only [destroys,opcode_eq,Bool.and_eq_true,decide_eq_true_eq] at h
+  obtain ⟨dec,args⟩ := h
+  replace dec := ex.fetch dec
+  obtain ⟨rest,eq,_⟩ := pop v args he hm.2.1
+  split
+  · rename_i yes
+    rw [From]
+    exact ⟨1,by simp only [segment,step,hm.1,dec,execute,eq,List.map_cons,List.cons_append,yes,ite_true]⟩
+  · rename_i no
+    rw [From]
+    exact ⟨1,by simp only [segment,step,hm.1,dec,execute,eq,List.map_cons,List.cons_append,ite_eq_right no]⟩
 
 /-- RETURNDATACOPY of the word at offset `at_`. The word becomes word `j`
     and is all that is known of memory afterwards. -/

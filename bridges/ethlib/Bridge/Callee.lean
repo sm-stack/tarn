@@ -12,16 +12,16 @@ open Tarn hiding Address U256 Bytes32
 /-- The frame `c` goes on after a message with the state the message left. -/
 def Returns (c : Frame) (k : Resume) : Prop := ∀ ⦃child f⦄, k child = .ok f →
   f.state = child.state ∧ f.message = c.message ∧ f.code = c.code ∧
-  f.substate.logs = if child.error.isNone then c.substate.logs ++ child.substate.logs
-    else c.substate.logs
+  (f.substate.logs = if child.error.isNone then c.substate.logs ++ child.substate.logs
+    else c.substate.logs) ∧ Mute c f
 
 theorem Launch.returns {kind : CallKind} {e c : Frame} {msg : Msg} {k : Resume} {o : Operands}
     (l : Launch kind e c msg k o) : Returns c k := by
   intro child f h
   obtain ⟨_,rfl⟩ := l.back
-  obtain ⟨hc,_,hs,hl⟩ := resumed h
+  obtain ⟨hc,_,hs,hl,ho⟩ := resumed h
   simp only [core,Prod.mk.injEq] at hc
-  exact ⟨hs,hc.2.2.2.2.2.2.2,hc.2.2.2.2.2.2.1,hl⟩
+  exact ⟨hs,hc.2.2.2.2.2.2.2,hc.2.2.2.2.2.2.1,hl,fun r => ⟨hc.2.2.2.1 ▸ r,ho⟩⟩
 
 private theorem created {c : Frame} {fee : Nat} {a : Address} :
     Returns c (resumeCreate .fusaka c fee a) := by
@@ -29,10 +29,10 @@ private theorem created {c : Frame} {fee : Nat} {a : Address} :
   cases hs : child.error.isNone <;>
     simp only [resumeCreate, incorporateChild, hs, Bool.false_eq_true, ↓reduceIte,
       refillStateGas, pushWord, Stack.push, bindDif, bindOk, bindErr, Pure.pure,
-      Except.pure] at h <;> split at h <;> cases h <;> exact ⟨rfl,rfl,rfl,rfl⟩
+      Except.pure] at h <;> split at h <;> cases h <;> exact ⟨rfl,rfl,rfl,rfl,fun r => ⟨r,rfl⟩⟩
 
 theorem pushed {e f : Frame} {x : U256} (h : pushWord e x = .ok f) : Held e f := by
-  obtain ⟨_,-,h⟩ := bind_ok_iff.mp h; cases h; exact ⟨rfl,rfl,rfl,rfl⟩
+  obtain ⟨_,-,h⟩ := bind_ok_iff.mp h; cases h; exact ⟨rfl,rfl,rfl,rfl,fun r => ⟨r,rfl⟩⟩
 
 private theorem salted {b : Bool} {e f : Frame} {x} (h : popSalt b e = .ok (x,f)) : Held e f := by
   unfold popSalt at h
@@ -62,7 +62,7 @@ theorem create_cases {two : Bool} {e : Frame} {r : Result} (h : createStep two e
   unfold launchCreateUsing at h
   dsimp only at h
   have cleared : Held w (recordAccountRead {w with returnData := .empty} w.message.currentTarget) :=
-    ⟨rfl,rfl,rfl,rfl⟩
+    ⟨rfl,rfl,rfl,rfl,fun r => ⟨r,rfl⟩⟩
   generalize recordAccountRead {w with returnData := .empty} w.message.currentTarget = v at h cleared
   have start := start.trans cleared
   split at h
@@ -83,7 +83,7 @@ theorem create_cases {two : Bool} {e : Frame} {r : Result} (h : createStep two e
   obtain ⟨t,h8,h⟩ := bind_ok_iff.mp h
   have start := start.trans ((state_charged h6).trans (charged h7))
   have shift := nonce_shift (mapped h8)
-  have go : Moves e {y with state := t} [] := start.then ⟨.of_all shift,by simp,rfl,by simp,rfl⟩
+  have go : Moves e {y with state := t} [] := start.then ⟨.of_all shift,by simp,rfl,by simp,rfl,fun r => ⟨r,rfl⟩⟩
   split at h
   · rename_i free
     cases h
@@ -97,7 +97,7 @@ theorem create_cases {two : Bool} {e : Frame} {r : Result} (h : createStep two e
   · obtain ⟨f,h9,h⟩ := bind_ok_iff.mp h
     cases h
     have last := pushed h9
-    refine .inl ⟨_,rfl,⟨go.state.trans (.of_world last.state),?_,last.msg.trans go.msg,by simp,last.code.trans start.code⟩,
+    refine .inl ⟨_,rfl,⟨go.state.trans (.of_world last.state),?_,last.msg.trans go.msg,by simp,last.code.trans start.code,go.mute.trans last.mute⟩,
       fun s => by rw [live] at s; cases s⟩
     exact (congrArg Array.toList last.logs).trans go.logs
 
@@ -109,7 +109,7 @@ theorem step_cases {e : Frame} {r : Result} (h : EthLib.Execution.Evm.step .fusa
   split at h
   case isFalse =>
     cases h
-    have all : Held e (advance {e with running := false}) := ⟨rfl,rfl,rfl,rfl⟩
+    have all : Held e (advance {e with running := false}) := ⟨rfl,rfl,rfl,rfl,nofun⟩
     exact .inl ⟨_,[],rfl,all.moves,fun _ => all⟩
   split at h
   · cases h

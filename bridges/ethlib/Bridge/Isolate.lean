@@ -166,7 +166,7 @@ private theorem both {e z : Frame} (run : RunsFrame e z) : Whole e z :=
       exact ⟨tail.1.trans m.msg,m.state.steady.trans tail.2⟩)
     (fun hs body back tail => by
       rcases step_cases hs with ⟨_,_,eq,_⟩ | ⟨_,_,_,eq,m⟩ <;> cases eq
-      obtain ⟨st,hm,_,_⟩ := m.returns back
+      obtain ⟨st,hm,_⟩ := m.returns back
       refine ⟨tail.1.trans (hm.trans m.moves.msg),
         Steady.trans ⟨?_,fun o => ?_⟩ tail.2⟩
       · rw [st]; exact body.1.trans m.moves.state.parent
@@ -199,7 +199,7 @@ theorem Still.of_world {b : Address} {t p : TransactionState} (h : world p = wor
 theorem Still.occupied {b : Address} {t p : TransactionState} (h : Still b t p) (o : Occupied b t) :
     Occupied b p := by unfold Occupied; rw [h.account]; exact o
 
-private theorem changed {t p : TransactionState} {a : Address} {y : Account}
+theorem changed {t p : TransactionState} {a : Address} {y : Account}
     {f : Account → Except StateError Account} (hy : f (t.getAccount a) = .ok y)
     (alive : y.nonce ≠ 0 ∨ y.codeHash ≠ EMPTY_CODE_HASH)
     (h : t.modifyState .fusaka a f = .ok p) : p.getAccount a = y := by
@@ -219,7 +219,7 @@ private theorem changed {t p : TransactionState} {a : Address} {y : Account}
   · simp [TransactionState.getAccount,TransactionState.getAccountOptional,TransactionState.setAccount]
 
 /-- A transfer from an account to itself. -/
-private theorem returned {t p : TransactionState} {a b : Address} {n : U256} (o : Occupied b t)
+theorem returned {t p : TransactionState} {a b : Address} {n : U256} (o : Occupied b t)
     (h : t.moveEther .fusaka a a n = .ok p) : Still b t p := by
   refine ⟨((moved_shift h).2 o).2,?_⟩
   obtain ⟨m,h1,h2⟩ := bind_ok_iff.mp h
@@ -308,7 +308,7 @@ private theorem steady_static {e z : Frame} (run : RunsFrame e z) : Fixed e z :=
       | some a =>
         have some_ : msg.target.isSome = true := by rw [ht]; rfl
         obtain ⟨kind,o,l⟩ := m.target some_
-        obtain ⟨st,hm,_,hl⟩ := m.returns back
+        obtain ⟨st,hm,_,hl,_⟩ := m.returns back
         obtain ⟨si,idle⟩ := l.idle (.inr s)
         obtain ⟨no,same⟩ := body si some_ idle
         obtain ⟨logs,still⟩ := tail (by rw [hm,m.moves.msg]; exact s)

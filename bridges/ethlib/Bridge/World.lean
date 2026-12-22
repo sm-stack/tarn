@@ -17,6 +17,22 @@ def context (m : Msg) : BlockCtx :=
    fun n => (blockHash b.blockHashes b.number n).toNat,
    fun n => (blobHash (m.txEnv.blobVersionedHashes (by decide)) (BitVec.ofNat 256 n)).toNat, 0⟩
 
+/-- BLOBHASH at the index of a blob of the transaction. -/
+theorem blob_inside {m : Msg} {i : Nat} (small : i < W)
+    (lt : i < (m.txEnv.blobVersionedHashes (by decide)).length) :
+    (context m).blobhash i = (U256.fromBeBytes ((m.txEnv.blobVersionedHashes (by decide))[i]).bytes).toNat := by
+  unfold context blobHash
+  dsimp only
+  rw [BitVec.toNat_ofNat,Nat.mod_eq_of_lt (show i < 2^256 from small),List.getElem?_eq_getElem lt]
+
+/-- At any other word it is 0. -/
+theorem blob_outside {m : Msg} {i : Nat} (small : i < W)
+    (past : (m.txEnv.blobVersionedHashes (by decide)).length ≤ i) : (context m).blobhash i = 0 := by
+  unfold context blobHash
+  dsimp only
+  rw [BitVec.toNat_ofNat,Nat.mod_eq_of_lt (show i < 2^256 from small),List.getElem?_eq_none past]
+  rfl
+
 structure Env (cd : TxCall) (e : Frame) : Prop extends Inputs cd.toCall e where
   self : cd.self % 2^160 = e.message.currentTarget.toU256.toNat
   sender : cd.sender % 2^160 = e.message.caller.toU256.toNat

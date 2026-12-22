@@ -264,7 +264,25 @@ impl<'a> Builder<'a> {
                         let input = args.split_off(op.operands());
                         self.call_unknown(ops, op, form, args, &input, r);
                     }
-                    CodeSize => self.emit(ops, &args, false, false, r, 0x3b, 100, None),
+                    CodeSize | Gas | Balance | CodeHash | BlobHash => {
+                        let (opcode, gas) = match op {
+                            CodeSize => (0x3b, 100), Gas => (0x5a, 2), Balance => (0x31, 100),
+                            CodeHash => (0x3f, 100), _ => (0x49, 3),
+                        };
+                        self.emit(ops, &args, false, false, r, opcode, gas, None);
+                    }
+                    // To 0, from the bottom: length, offset, 0, address.
+                    CodeCopy(n) => {
+                        args.reverse();
+                        self.emit(ops, &args, false, false, None, 0x3c, 105 + 3 * u32::from(n), None);
+                        let op = ops.last_mut().unwrap();
+                        for (at, value) in [(1, 0), (0, 32 * u32::from(n))] {
+                            op.req.insert(at, IMM | op.imms.len() as u32);
+                            op.imms.push(U256::from(value));
+                        }
+                    }
+                    CodeWord(i) => self.emit(ops, &[], false, false, r, 0x51, 3, Some(U256::from(32 * u32::from(i)))),
+                    SelfDestruct => self.emit(ops, &args, false, false, None, 0xff, 0, None),
                     // The word goes to 0 and is read back at once.
                     ReplyWord => {
                         self.emit(ops, &args, false, false, r, 0, 14, Some(U256::ZERO));

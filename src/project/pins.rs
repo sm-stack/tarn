@@ -135,11 +135,11 @@ pub const TX: &[(&str, &str)] = &[
     ),
     (
         "Tx/Machine",
-        "d6aebb5675bd70776cbed361655dc3d8aea2349d75becf513a493f673ea3156e",
+        "14e5a48c53340ac72f39c1d07d6eeca4a65b9e48fbc28aefba65f01bce2a92b3",
     ),
     (
         "Tx/Lift",
-        "56f2811a15351c97ca83ca0330ecaa8834a1588af34a12ce90b4ea01ebc02dd8",
+        "88366f6e685f9d8dd0df610af812455c248a52f1f7e4674f738b778046dc4522",
     ),
     (
         "Tx/Schema",
@@ -155,7 +155,7 @@ pub const TX: &[(&str, &str)] = &[
     ),
     (
         "Tx/Piece",
-        "50975605afa6afaa5e2df7f6d28450b391ff1755c571b6d714814dd97673a81d",
+        "8f5f0c8095691c4c346fbf48f12efac41745ad036fb92390dfcb4ca913f92938",
     ),
     (
         "Tx/Graph",
@@ -163,7 +163,7 @@ pub const TX: &[(&str, &str)] = &[
     ),
     (
         "Tx/Boundary",
-        "99d0c2a00b062cbec3f67ad79e50ecece8b5206bd5b5e0605e8e8042ce526a5e",
+        "655f6a2d0544e6103d2896638db677210d1e79baa6051017fc3643d6844969e8",
     ),
     (
         "Tx/Copy",
@@ -179,11 +179,11 @@ pub const TX: &[(&str, &str)] = &[
     ),
     (
         "Tx/Flow",
-        "10ba3d9720fa26742b1ba6f5ed2fb69ba19273828ab06ad582d82729b99303ef",
+        "58fb62e8ad045da93e67524061a0282db690a74ac69bdbc6da1fee555871668e",
     ),
     (
         "Tx/Loop",
-        "fb0a65222f4db1772ccf72708822654204dd99b9c3c64f978417e126d466f99e",
+        "908051ca8f7cea0bb73cdf43f42d37e52c92fcd24dded08b612cd7ffd7b8d697",
     ),
     (
         "Tx/Countdown",
@@ -195,7 +195,11 @@ pub const TX: &[(&str, &str)] = &[
     ),
     (
         "Tx/Open",
-        "17ffe15e6ae3924a4da44867f4eb279f23af46ecbda31999d9097cf72f761750",
+        "a1c83db36aac36bd4cb3730d017ea23cc7df62fb92d5c7c741bffd0981919e0d",
+    ),
+    (
+        "Tx/Code",
+        "f577283a5bfaace74478204856dfe6e5629b32c5391e61dc200ccbb432b62b8d",
     ),
     (
         "Tx/Turns",
@@ -203,11 +207,11 @@ pub const TX: &[(&str, &str)] = &[
     ),
     (
         "Tx/Actions",
-        "a3c6099c47dd6620b80ebce488a7b68163c0cabcb9cc2861739b8f748f5405c4",
+        "0ebcc7a69e3cc7954e2f4b770782a500a22b623a7d97a2f92244357302c4f8fe",
     ),
     (
         "Tx/Export",
-        "ea6ea5bb24cce73ebaf569cd20e635cff3dbc1b2a34e844cb6f4a5f90111dcd8",
+        "67e917f5f4c65bd8ef68cf716eaf63b641c1762d5c0aa8e9eaf966ac7f7db699",
     ),
     (
         "Tx/External",
@@ -223,11 +227,11 @@ pub const TX: &[(&str, &str)] = &[
     ),
     (
         "Tx/Reader",
-        "1d6e13f7ffa74831e83e57028848c2cdef427258e4bf34b5ec5785ab8e479059",
+        "77fe4c3a0301e8bd75c63e1b3b17e0b99b83544c125a9230a63096670a3d3b93",
     ),
     (
         "Tx/Segments",
-        "eae1801e2eacaeaddfcf92ba7c4b34a4cad882a88dfbca5b9c0877ec7a28b8ba",
+        "25cc903edda131b898e57db64597d2699025da1a5acc1644f19714a2bf21d615",
     ),
     (
         "KernelProps",

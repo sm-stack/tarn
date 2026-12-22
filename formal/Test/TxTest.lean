@@ -53,9 +53,8 @@ example : step cd [0x4a] ⟨⟨0, st, mem⟩, s, ret⟩ =
 
 example : step cd [0x40] ⟨⟨0, [], mem⟩, s, ret⟩ = .stuck := rfl
 
--- CREATE, CREATE2, SELFDESTRUCT, BALANCE, EXTCODEHASH, BLOBHASH and
--- SLOTNUM have types but no rule yet.
-example : [0xf0, 0xf5, 0xff, 0x31, 0x3f, 0x49, 0x4b].all
+-- CREATE, CREATE2 and SLOTNUM have no rule yet.
+example : [0xf0, 0xf5, 0x4b].all
     (fun b => (decodeAt [b] 0).isNone) = true := by decide +kernel
 
 example : step cd [0x4b] ⟨⟨0, st, mem⟩, s, ret⟩ = .stuck := rfl
@@ -70,6 +69,28 @@ example : step cd [0x5a] ⟨⟨0, st, mem⟩, s, ret⟩ =
 -- EXTCODESIZE asks of the low 160 bits, as the EVM does.
 example (a : Nat) : step cd [0x3b] ⟨⟨0, a :: st, mem⟩, s, ret⟩ =
     .exit (.ask (.codeSize (a % 2^160)) s fun n => ⟨⟨1, n % W :: st, mem⟩, s, ret⟩) := rfl
+
+-- A balance and a code hash are questions even about the own account.
+example (a : Nat) : step cd [0x31] ⟨⟨0, a :: st, mem⟩, s, ret⟩ =
+    .exit (.ask (.balance (a % 2^160)) s fun n => ⟨⟨1, n % W :: st, mem⟩, s, ret⟩) := rfl
+
+example (a : Nat) : step cd [0x3f] ⟨⟨0, a :: st, mem⟩, s, ret⟩ =
+    .exit (.ask (.codeHash (a % 2^160)) s fun n => ⟨⟨1, n % W :: st, mem⟩, s, ret⟩) := rfl
+
+example (i : Nat) : step cd [0x49] ⟨⟨0, i :: st, mem⟩, s, ret⟩ =
+    .next ⟨⟨1, cd.blockCtx.blobhash i % W :: st, mem⟩, s, ret⟩ := rfl
+
+-- SELFDESTRUCT names the account that takes the balance, and halts in a
+-- static frame.
+example (to : Nat) : step cd [0xff] ⟨⟨0, to :: st, mem⟩, s, ret⟩ =
+    if cd.static then .exit (.done .halts) else .exit (.done (.destroys (to % 2^160) s)) := rfl
+
+-- A query's handler gets a revert, before and after a question.
+example (e : List Nat) (k : List Nat → Query Nat) :
+    (tryCatch (throw e) k : Query Nat).toTx cd s = (k e).toTx cd s := rfl
+example (k : List Nat → Query Nat) :
+    (tryCatch (Query.gas >>= fun _ => throw [1]) k : Query Nat).toTx cd s =
+      .ask .gas s fun _ => (k [1]).toTx cd s := rfl
 
 -- CALLCODE pops a value and DELEGATECALL has none. EIP-214 stops only a
 -- CALL with value in a static frame, so neither looks at the flag.
@@ -108,9 +129,11 @@ example (gas : Nat) (hg : gas ≠ W-1) :
   change baseStep cd [0xfa] ⟨⟨0, [gas, 2^160, 0, 0, 0, 0], mem⟩, s, ret⟩ 1 .staticcall = _
   simp [baseStep, hg]
 
--- EXTCODECOPY reads a ROM and nothing else.
+-- EXTCODECOPY of an account without code in `codeAt` is one question, and
+-- one of an account with code is none.
 example (addr : Nat) (h : (cd.chain.codeAt (addr % 2^160)).isEmpty = true) :
-    step cd [0x3c] ⟨⟨0, [addr, 0, 0, 32], mem⟩, s, ret⟩ = .stuck := by
+    step cd [0x3c] ⟨⟨0, [addr, 0, 0, 32], mem⟩, s, ret⟩ =
+      .exit (.ask (.code (addr % 2^160)) s fun bs => ⟨⟨1, [], Tarn.copyCode bs 0 0 32 mem⟩, s, ret⟩) := by
   change baseStep cd [0x3c] ⟨⟨0, [addr, 0, 0, 32], mem⟩, s, ret⟩ 1 .extcodecopy = _
   simp [baseStep, h]
 

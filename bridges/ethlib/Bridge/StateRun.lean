@@ -2,7 +2,7 @@
    with one EthLib run, question by question, and every answer is EthLib's
    own. These theorems start after message setup and do not model
    transaction validation. -/
-import Bridge.Answer
+import Bridge.Destroy
 import Bridge
 
 namespace Osaka.Tx
@@ -50,7 +50,7 @@ def Agree (e z : Frame) : Run → Prop
       z.message = e.message
   | .reverts bs => Quiet e z ∧ SameOutcome (.reverts bs) z
   | .halts => Quiet e z ∧ z.error ≠ none
-  | .destroys .. => False
+  | .destroys to t => Quiet e z ∧ Destroyed e.message.currentTarget to t z ∧ z.message = e.message
   | .ask q s k => ∃ a f ans, Quiet e a ∧ World e.message.currentTarget s a.state a.substate ∧
       Answered s a f q ans ∧ f.message = e.message ∧ Agree f z (k ans)
 
@@ -66,20 +66,60 @@ def Funded (root result : Frame) :=
     (decode (Tarn.drop e.pc (bytes e.code)) = none ∨ AtCall e) →
     EthLib.Execution.Evm.step .fusaka e = .ok (.next f) → f.error = none
 
--- Stuck only at an EXTCODECOPY of an account without code.
-theorem base {i : Instr} {n : Nat} (hi : i ≠ .staticcall)
+theorem base {i : Instr} {n : Nat} (hi : i ≠ .staticcall) (known : i = .extcodecopy → ¬ Blank cd.chain e)
     (dec : decode (Tarn.drop e.pc (bytes e.code)) = some (i,n)) :
-    Tarn.Tx.step cd (bytes e.code) (state e s) = .stuck ∨
     Tarn.Tx.step cd (bytes e.code) (state e s) =
     liftStep s (bytes e.returnData) (execI cd.toCall (bytes e.code) i (e.pc+n) (view e)) := by
   simp only [Tarn.Tx.step,fetch,decodeAt,view,dec,Tarn.Tx.execute,baseStep,baseRet]
   split
   · contradiction
   · split
-    · exact .inl rfl
-    · exact .inr rfl
-  · refine .inr ?_
-    split <;> first | contradiction | rfl
+    · rename_i eq none
+      exfalso
+      refine known rfl ?_
+      cases hs : e.stack.val with
+      | nil => rw [hs] at eq; cases eq
+      | cons x st =>
+        rw [hs,List.map_cons] at eq
+        have eq := (List.cons.inj eq).1
+        exact ⟨x,by rw [hs]; rfl,by simpa [eq] using none⟩
+    · rfl
+  · split <;> first | contradiction | rfl
+
+/-- What a run assumes of the chain function, for the frames of `root` itself.
+    A copied account has the code that `ch` gives, or none there and then the
+    copy is a question. A closed STATICCALL meets `Matching`. -/
+def Matches (ch : Chain) (root result : Frame) (mode : Bool) : Prop :=
+  ∀ ⦃e⦄, Visit root result e result → e.running = true → (mode = true ∨ result.error = none) →
+    (∀ cd : Call, cd.chain = ch → ∀ n,
+      decode (Tarn.drop e.pc (bytes e.code)) = some (.extcodecopy,n) → Blank ch e ∨ Accounts cd e) ∧
+    (Sealed e → ∀ ⦃c msg k child a⦄, callStep .staticcall e = .ok (.child c msg k) →
+      Prepared e c msg k a → ChildRun c msg child → (mode = true ∨ child.error = none) →
+      Target ch a c msg ∧ ∀ f, precompileAddress .fusaka msg = none → RunsFrame (initial c msg) f →
+        child.error = f.error → child.output = f.output → Matching ch (initial c msg) f mode)
+
+theorem _root_.Osaka.Visit.trans {root result r r' e z : Frame} (h : Visit root result r r') (g : Visit r r' e z) :
+    Visit root result e z := by
+  induction g with
+  | start => exact h
+  | next _ live hs tail ih => exact .next ih live hs tail
+  | resume _ live hs body back tail ih => exact .resume ih live hs body back tail
+  | enter _ live closed hs body ordinary loop err out ih =>
+    exact .enter ih live closed hs body ordinary loop err out
+
+private theorem at_call {e c : Frame} {msg : Msg} {k : Resume} (at_ : AtCall e)
+    (hc : callStep .staticcall e = .ok (.child c msg k)) :
+    EthLib.Execution.Evm.step .fusaka e = .ok (.child c msg k) := by
+  obtain ⟨op,tr,eq⟩ := decode_eq e at_
+  cases op <;> cases tr
+  exact eq.trans hc
+
+theorem _root_.Osaka.Matching.matches {ch : Chain} (h : Matching ch root result mode) : Matches ch root result mode := by
+  intro e vis live goal
+  obtain ⟨acc,targets⟩ := h vis live goal
+  refine ⟨fun cd chain n dec => .inr (acc cd chain n dec),fun closed c msg k child a hc p body good => ?_⟩
+  refine ⟨targets closed hc p body good,fun f ordinary loop err out => ?_⟩
+  exact fun _ _ v => h ((Visit.enter vis live closed (at_call closed.1 hc) body ordinary loop err out).trans v)
 
 /-- What a segment from `e` leaves: the end of the run, or a question with
     its answer and the frame from which the model goes on. -/
@@ -87,7 +127,8 @@ def Stops (cd : TxCall) (root e z : Frame) : Boundary → Prop
   | .done out => Agree e z out
   | .ask q s k => ∃ a f ans s', Quiet e a ∧ World e.message.currentTarget s a.state a.substate ∧
       Answered s a f q ans ∧ k ans = state f s' ∧ Rel cd (state f s') f ∧ f.code = e.code ∧
-      f.message = e.message ∧ Occupied f.message.currentTarget f.state ∧ Visit root z f z ∧ RunsFrame f z
+      f.message = e.message ∧ Occupied f.message.currentTarget f.state ∧ f.output = .empty ∧
+      Visit root z f z ∧ RunsFrame f z
 
 theorem Stops.before {b : Boundary} (path : Quiet e f) (code : f.code = e.code)
     (msg : f.message = e.message) (h : Stops cd root f z b) : Stops cd root e z b := by
@@ -109,12 +150,34 @@ private theorem back_alive {b : Address} {c child : Frame} {msg : Msg} {k : Resu
   rw [(m.returns back).1]
   exact child_occupied body (m.spares o)
 
-theorem segment_agrees (matchingEnv : Matching cd.chain root result mode)
+private theorem next_silent (hs : EthLib.Execution.Evm.step .fusaka e = .ok (.next f)) (live : f.running = true)
+    (o : e.output = .empty) : f.output = .empty := by
+  rcases step_cases hs with ⟨_,_,eq,m,_⟩ | ⟨_,_,_,eq,_⟩ <;> cases eq
+  exact (m.mute live).2.trans o
+
+private theorem back_silent {c child : Frame} {msg : Msg} {k : Resume}
+    (hs : EthLib.Execution.Evm.step .fusaka e = .ok (.child c msg k)) (back : k child = .ok f)
+    (live : f.running = true) (o : e.output = .empty) : f.output = .empty := by
+  rcases step_cases hs with ⟨_,_,eq,_⟩ | ⟨_,_,_,eq,m⟩ <;> cases eq
+  obtain ⟨_,_,_,_,mute⟩ := m.returns back
+  exact ((m.moves.mute.trans mute) live).2.trans o
+
+private theorem copy_goes_on {c : Frame} {msg : Msg} {k : Resume} {n : Nat}
+    (dec : decode (Tarn.drop e.pc (bytes e.code)) = some (.extcodecopy,n)) :
+    EthLib.Execution.Evm.step .fusaka e ≠ .ok (.child c msg k) := by
+  intro hs
+  obtain ⟨op,tr,eq⟩ := decode_eq e dec
+  cases op <;> cases tr
+  have eq : EthLib.Execution.Evm.step .fusaka e = (.next <$> extcodecopyStep e) := eq
+  rw [eq] at hs
+  cases hr : extcodecopyStep e <;> rw [hr] at hs <;> cases hs
+
+theorem segment_agrees (matchingEnv : Matches cd.chain root result mode)
     (paid : mode = true → Funded root result)
     (guarded : mode = false → Discipline root result)
     (goal : mode = true ∨ result.error = none)
     (fuel : Nat) {b : Boundary} (h : Rel cd (state e s) e)
-    (alive : Occupied e.message.currentTarget e.state)
+    (alive : Occupied e.message.currentTarget e.state) (silent : e.output = .empty)
     (vis : Visit root result e result) (loop : RunsFrame e result)
     (model : segment cd (bytes e.code) fuel (state e s) = some b) :
     Stops cd root e result b := by
@@ -126,7 +189,7 @@ theorem segment_agrees (matchingEnv : Matching cd.chain root result mode)
     have env := h.env.toInputs
     obtain ⟨acc,targets⟩ := matchingEnv vis live goal
     have meets {f : Frame} (vis : Visit root result f result) (tail : RunsFrame f result)
-        (o : Occupied e.message.currentTarget f.state)
+        (o : Occupied e.message.currentTarget f.state) (quiet : f.running = true → f.output = .empty)
         (h : Tarn.Tx.step cd (bytes e.code) (state e s) = .stuck ∨
           Meets cd s e f (Tarn.Tx.step cd (bytes e.code) (state e s))) : Stops cd root e result b := by
       rw [segment] at model
@@ -134,7 +197,8 @@ theorem segment_agrees (matchingEnv : Matching cd.chain root result mode)
       · rw [stuck] at model; cases model
       rw [ask] at model
       cases model
-      exact ⟨e,f,ans,s',.refl,World.still h.world (.of_world rfl) rfl,answered,eq,next,code,msg,by rw [msg]; exact o,vis,tail⟩
+      exact ⟨e,f,ans,s',.refl,World.still h.world (.of_world rfl) rfl,answered,eq,next,code,msg,by rw [msg]; exact o,
+        quiet next.base.running,vis,tail⟩
     cases unroll loop live with
     | error hs eq =>
       rcases goal with exactMode | success
@@ -150,9 +214,11 @@ theorem segment_agrees (matchingEnv : Matching cd.chain root result mode)
           (run : segment cd (bytes e.code) fuel (state f s') = some b) :
           Stops cd root e result b := by
         rw [← code] at run
-        exact .before (.next live hs .refl) code msg (ih next (by rw [msg]; exact next_alive hs alive) (.next vis live hs tail) tail run)
+        exact .before (.next live hs .refl) code msg (ih next (by rw [msg]; exact next_alive hs alive)
+          (next_silent hs next.base.running silent) (.next vis live hs tail) tail run)
       have here : Visit root result f result := .next vis live hs tail
       have lives := next_alive hs alive
+      have mute := fun r => next_silent hs r silent
       have sound (at_ : decode (Tarn.drop e.pc (bytes e.code)) = none ∨ AtCall e)
           (halt : f.running = false) (bad : f.error ≠ none) : False := by
         rcases goal with exactMode | success
@@ -170,17 +236,28 @@ theorem segment_agrees (matchingEnv : Matching cd.chain root result mode)
         cases ext : extension (Tarn.drop e.pc (bytes e.code)) with
         | none => simp [segment,Tarn.Tx.step,view,fetch,decodeAt,dec,ext] at model
         | some op =>
-          rcases op_cases op ⟨_,ext⟩ with rfl | rfl | rfl | rfl | rfl | ⟨tag,ht⟩
-          · obtain ⟨_,k,eq,ask,ans,next,code,msg⟩ := gas_next h dec ext hs
-            cases eq
-            exact meets here tail lives (.inr ⟨_,k,f.gas,s,ask,⟨live,ext,hs,rfl⟩,ans,next,code,msg⟩)
-          · obtain ⟨o,went,dynamic⟩ := refused (.inl dec) (call_dispatch ext ▸ hs)
-            exact meets here tail lives (went.meets h dec (show At .call e from ext) (by decide) dynamic)
-          · obtain ⟨o,went,dynamic⟩ := refused (.inl dec) (callcode_dispatch ext ▸ hs)
-            exact meets here tail lives (went.meets h dec (show At .callcode e from ext) (by decide) dynamic)
-          · obtain ⟨o,went,dynamic⟩ := refused (.inl dec) (delegate_dispatch ext ▸ hs)
-            exact meets here tail lives (went.meets h dec (show At .delegatecall e from ext) (by decide) dynamic)
-          · exact meets here tail lives (.inr (size_meets h dec ext hs))
+          rcases op_cases op ⟨_,ext⟩ with away | ⟨tag,ht⟩
+          case inl =>
+            simp only [far,List.mem_cons,List.not_mem_nil,or_false] at away
+            rcases away with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+            · obtain ⟨_,k,eq,ask,ans,next,code,msg⟩ := gas_next h dec ext hs
+              cases eq
+              exact meets here tail lives mute (.inr ⟨_,k,f.gas,s,ask,⟨live,ext,hs,rfl⟩,ans,next,code,msg⟩)
+            · obtain ⟨o,went,dynamic⟩ := refused (.inl dec) (call_dispatch ext ▸ hs)
+              exact meets here tail lives mute (went.meets h dec (show At .call e from ext) (by decide) dynamic)
+            · obtain ⟨o,went,dynamic⟩ := refused (.inl dec) (callcode_dispatch ext ▸ hs)
+              exact meets here tail lives mute (went.meets h dec (show At .callcode e from ext) (by decide) dynamic)
+            · obtain ⟨o,went,dynamic⟩ := refused (.inl dec) (delegate_dispatch ext ▸ hs)
+              exact meets here tail lives mute (went.meets h dec (show At .delegatecall e from ext) (by decide) dynamic)
+            · exact meets here tail lives mute (.inr (balance_meets h dec ext hs))
+            · exact meets here tail lives mute (.inr (size_meets h dec ext hs))
+            · exact meets here tail lives mute (.inr (hash_meets h dec ext hs))
+            · have good : f.error = none := Decidable.byContradiction fun bad => sound (.inl dec) (destroy_stops ext hs) bad
+              obtain ⟨to,eq,ends,msg⟩ := destroy_ends h alive silent dec ext hs good
+              rw [segment,eq] at model
+              cases model
+              rw [stopped tail (destroy_stops ext hs)]
+              exact ⟨.next live hs .refl,ends,msg⟩
           rw [segment] at model
           have clean : op = .sstore → ∀ b, (.next f : Result) = .next b → ¬ Exceptional b := by
             rintro _ b eq bad
@@ -193,20 +270,23 @@ theorem segment_agrees (matchingEnv : Matching cd.chain root result mode)
           exact go next code msg model
       | some pair =>
         obtain ⟨i,n⟩ := pair
-        rcases next_effects rel env (fun eq => acc _ rfl n (eq ▸ dec)) dec hs with
+        by_cases blank : i = .extcodecopy ∧ Blank cd.chain e
+        case pos =>
+          obtain ⟨rfl,none⟩ := blank
+          exact meets here tail lives mute (.inr (code_meets h dec none hs))
+        have known := fun (eq : i = .extcodecopy) none => blank ⟨eq,none⟩
+        rcases next_effects rel env (fun eq => (acc _ rfl n (eq ▸ dec)).resolve_left (known eq)) dec hs with
           ⟨rfl,rfl,hc⟩ | ⟨hi,effect,keep⟩
         · by_cases closed : Sealed e
           case neg =>
             obtain ⟨o,went,_⟩ := refused (.inr dec) hc
-            exact meets here tail lives (went.meets_static h alive dec closed)
+            exact meets here tail lives mute (went.meets_static h alive dec closed)
           cases mode with
           | true => exact False.elim (((paid rfl).1 vis live).2.2 closed f hc)
           | false => exact False.elim (no_direct_success (guarded rfl) vis live closed hc tail
               (goal.resolve_left (by decide)))
         rw [segment] at model
-        rcases base (cd := cd) (s := s) hi dec with stuck | eq
-        · rw [stuck] at model; cases model
-        rw [eq] at model
+        rw [base (s := s) hi known dec] at model
         generalize hx : execI cd.toCall (bytes e.code) i (e.pc+n) (view e) = action at effect model
         cases effect with
         | done hout =>
@@ -227,6 +307,7 @@ theorem segment_agrees (matchingEnv : Matching cd.chain root result mode)
     | @child c msg k child f hs body back tail =>
       have here : Visit root result f result := .resume vis live hs body back tail
       have lives := back_alive hs body back alive
+      have mute := fun r => back_silent hs back r silent
       have ran {kind : CallKind} (hc : callStep kind e = .ok (.child c msg k)) :
           ∃ o, Went kind e f o (some child) ∧
             (kind = .call → e.message.isStatic = true → o.value = 0) := by
@@ -237,37 +318,46 @@ theorem segment_agrees (matchingEnv : Matching cd.chain root result mode)
         cases ext : extension (Tarn.drop e.pc (bytes e.code)) with
         | none => simp [segment,Tarn.Tx.step,view,fetch,decodeAt,dec,ext] at model
         | some op =>
-          rcases op_cases op ⟨_,ext⟩ with rfl | rfl | rfl | rfl | rfl | ⟨tag,ht⟩
-          · rw [gas_dispatch ext] at hs
-            cases hr : readGas e <;> rw [hr] at hs <;> cases hs
-          · obtain ⟨o,went,dynamic⟩ := ran (call_dispatch ext ▸ hs)
-            exact meets here tail lives (went.meets h dec (show At .call e from ext) (by decide) dynamic)
-          · obtain ⟨o,went,dynamic⟩ := ran (callcode_dispatch ext ▸ hs)
-            exact meets here tail lives (went.meets h dec (show At .callcode e from ext) (by decide) dynamic)
-          · obtain ⟨o,went,dynamic⟩ := ran (delegate_dispatch ext ▸ hs)
-            exact meets here tail lives (went.meets h dec (show At .delegatecall e from ext) (by decide) dynamic)
-          · rw [size_dispatch ext] at hs
-            cases hr : extcodesizeStep e <;> rw [hr] at hs <;> cases hs
-          · obtain ⟨run,_,eq⟩ := extension_step ext ht
-            rw [eq] at hs
-            cases hr : run e <;> rw [hr] at hs <;> cases hs
+          rcases op_cases op ⟨_,ext⟩ with away | ⟨tag,ht⟩
+          case inl =>
+            simp only [far,List.mem_cons,List.not_mem_nil,or_false] at away
+            rcases away with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+            · rw [gas_dispatch ext] at hs
+              cases hr : readGas e <;> rw [hr] at hs <;> cases hs
+            · obtain ⟨o,went,dynamic⟩ := ran (call_dispatch ext ▸ hs)
+              exact meets here tail lives mute (went.meets h dec (show At .call e from ext) (by decide) dynamic)
+            · obtain ⟨o,went,dynamic⟩ := ran (callcode_dispatch ext ▸ hs)
+              exact meets here tail lives mute (went.meets h dec (show At .callcode e from ext) (by decide) dynamic)
+            · obtain ⟨o,went,dynamic⟩ := ran (delegate_dispatch ext ▸ hs)
+              exact meets here tail lives mute (went.meets h dec (show At .delegatecall e from ext) (by decide) dynamic)
+            · rw [balance_dispatch ext] at hs
+              cases hr : balanceStep e <;> rw [hr] at hs <;> cases hs
+            · rw [size_dispatch ext] at hs
+              cases hr : extcodesizeStep e <;> rw [hr] at hs <;> cases hs
+            · rw [hash_dispatch ext] at hs
+              cases hr : extcodehashStep e <;> rw [hr] at hs <;> cases hs
+            · rw [destroy_dispatch ext] at hs
+              cases hr : selfdestructStep .fusaka e <;> rw [hr] at hs <;> cases hs
+          obtain ⟨run,_,eq⟩ := extension_step ext ht
+          rw [eq] at hs
+          cases hr : run e <;> rw [hr] at hs <;> cases hs
       | some pair =>
         obtain ⟨i,n⟩ := pair
-        cases single_step rel env (fun eq => acc _ rfl n (eq ▸ dec)) dec hs with
+        cases single_step rel env (fun eq => absurd hs (copy_goes_on (eq ▸ dec))) dec hs with
         | localStep eq _ => cases eq
         | call hi hn hc prep _ =>
           subst i n
           by_cases closed : Sealed e
           case neg =>
             obtain ⟨o,went,_⟩ := ran hc
-            exact meets here tail lives (went.meets_static h alive dec closed)
+            exact meets here tail lives mute (went.meets_static h alive dec closed)
           obtain ⟨a,p⟩ := prep rfl
           have subGoal : mode = true ∨ child.error = none := by
             cases mode with
             | true => exact .inl rfl
             | false => exact .inr (child_success (guarded rfl) vis live closed hc p body back tail
                 (goal.resolve_left (by decide)))
-          have target := targets closed hc p body subGoal
+          obtain ⟨target,inside⟩ := targets closed hc p body subGoal
           have cont := closed_child (cd := cd) (s := s) rel p body target (fuel := fuel) (by
             intro hp y childModel
             simp only [Target, hp] at target
@@ -275,9 +365,10 @@ theorem segment_agrees (matchingEnv : Matching cd.chain root result mode)
             have subRel : StateRel fresh (initial c msg) := start_rel ..
             change exec _ _ _ fresh = some y at childModel
             rw [target.2, subRel.machine] at childModel
-            have same := simulate_effects matchingEnv (fun hm => (paid hm).1) guarded fuel
-              (cd := a.input e cd.chain) rfl (input_matches rel env p)
-              (subRel.machine ▸ subRel) (.enter vis live closed hs body target.1 subLoop err output)
+            have deep := Visit.enter vis live closed hs body target.1 subLoop err output
+            have same := simulate_effects (inside sub target.1 subLoop err output)
+              (fun hm _ _ v => (paid hm).1 (deep.trans v)) (fun hm _ _ _ v => guarded hm (deep.trans v)) fuel
+              (cd := a.input e cd.chain) rfl (input_matches rel env p) (subRel.machine ▸ subRel) .start
               subLoop (by rwa [← err]) childModel
             exact ⟨err.trans same.1.error, (congrArg bytes output).trans same.1.output,
               kept same.2⟩) closed model
@@ -289,7 +380,7 @@ theorem segment_agrees (matchingEnv : Matching cd.chain root result mode)
           rw [nextRel.machine,← code,← ret] at cont
           refine .before (.child live hs p.static closed body back .refl) code message ?_
           exact ih (s := s) ⟨(show StateRel (view f) f from nextRel.machine ▸ nextRel),h.env.move message,w,rfl⟩ (by rw [message]; exact lives)
-            (.resume vis live hs body back tail) tail cont
+            (mute (nextRel.machine ▸ nextRel).running) (.resume vis live hs body back tail) tail cont
 
 end Osaka.Tx
 
@@ -302,24 +393,24 @@ variable {cd : TxCall} {s : Own} {msg : Msg} {t : TransactionState} {u : Substat
 
 variable {root result e : Frame}
 
-theorem from_agrees {mode : Bool} (matchingEnv : Matching cd.chain root result mode)
+theorem from_agrees {mode : Bool} (matchingEnv : Matches cd.chain root result mode)
     (paid : mode = true → Funded root result)
     (guarded : mode = false → Discipline root result)
     (goal : mode = true ∨ result.error = none)
     (h : Rel cd (state e s) e) (alive : Occupied e.message.currentTarget e.state)
-    (vis : Visit root result e result) (loop : RunsFrame e result)
+    (silent : e.output = .empty) (vis : Visit root result e result) (loop : RunsFrame e result)
     (model : From cd (bytes e.code) (state e s) out) : Agree e result out := by
   induction out generalizing e s with
   | ask q own next ih =>
     rw [From] at model
     obtain ⟨fuel,k,run,rest⟩ := model
-    obtain ⟨a,f,ans,s',path,w,answered,eq,rel,code,msg,alive,vis,tail⟩ :=
-      segment_agrees matchingEnv paid guarded goal fuel h alive vis loop run
-    exact ⟨a,f,ans,path,w,answered,msg,ih ans rel alive vis tail (code ▸ eq ▸ rest ans)⟩
+    obtain ⟨a,f,ans,s',path,w,answered,eq,rel,code,msg,alive,silent,vis,tail⟩ :=
+      segment_agrees matchingEnv paid guarded goal fuel h alive silent vis loop run
+    exact ⟨a,f,ans,path,w,answered,msg,ih ans rel alive silent vis tail (code ▸ eq ▸ rest ans)⟩
   | _ =>
     rw [From] at model
     obtain ⟨fuel,run⟩ := model
-    exact segment_agrees matchingEnv paid guarded goal fuel h alive vis loop run
+    exact segment_agrees matchingEnv paid guarded goal fuel h alive silent vis loop run
 
 structure Execution (cd : TxCall) (s : Own) (code : List Nat) (msg : Msg)
     (t : TransactionState) (u : Substate) (g : Nat) (z : Frame) (mode : Bool) : Prop where
@@ -327,7 +418,7 @@ structure Execution (cd : TxCall) (s : Own) (code : List Nat) (msg : Msg)
   env : Env cd (start msg t u g)
   world : World msg.currentTarget s t u
   eth : Executes msg t u g z
-  matchingEnv : Matching cd.chain (start msg t u g) z mode
+  matchingEnv : Matches cd.chain (start msg t u g) z mode
   /-- A deployed contract has code. One being created has a nonce. -/
   alive : Occupied msg.currentTarget t
 
@@ -342,7 +433,7 @@ theorem lift_segment {mode : Bool} (ex : Execution cd s code msg t u g z mode)
     ⟨(show StateRel (view _) _ from init.machine ▸ init),ex.env,ex.world,rfl⟩
   change From cd code ⟨fresh,s,[]⟩ out at model
   rw [ex.bytesEq,init.machine] at model
-  exact from_agrees ex.matchingEnv paid guarded goal rel ex.alive .start
+  exact from_agrees ex.matchingEnv paid guarded goal rel ex.alive rfl .start
     ⟨g,Nat.le_refl g,ex.eth⟩ model
 
 theorem runs_refines_ethlib_fusaka (ex : Execution cd s code msg t u g z true)
@@ -401,7 +492,7 @@ theorem child_oog_no_commit {root result e z c child f : Frame} {msg : Msg}
     (failed_resume p back (by rw [oog]; simp)) parent before
 
 def Protected : Tarn.Tx.Op → Prop
-  | .sstore | .tstore | .log _ => True
+  | .sstore | .tstore | .log _ | .selfdestruct => True
   | _ => False
 
 theorem static_halt {cd : TxCall} {code : List Nat} {m : Tarn.Tx.State}

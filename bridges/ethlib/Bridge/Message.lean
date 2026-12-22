@@ -1,7 +1,7 @@
 /- What any code can do to an account. The other files follow one contract.
    This one covers every Fusaka opcode, since the callee of an open call may
    be anything. The balance of an account is not followed: anyone can raise
-   it. Nothing is said about gas, outputs or termination. -/
+   it. Nothing is said about gas, termination or what a frame returns. -/
 import Bridge.World
 
 namespace Osaka.Tx
@@ -12,16 +12,23 @@ open Tarn hiding Address U256 Bytes32
 def world (t : TransactionState) :=
   (t.parent,t.accountWrites,t.storageWrites,t.codeWrites,t.storageClears,t.transientStorage)
 
+/-- A frame that goes on has set no output. -/
+def Mute (e f : Frame) : Prop := f.running = true → e.running = true ∧ f.output = e.output
+
+theorem Mute.trans {e f g : Frame} (h : Mute e f) (k : Mute f g) : Mute e g := fun r =>
+  ⟨(h (k r).1).1,(k r).2.trans (h (k r).1).2⟩
+
 /-- A step that changes no account, no code and no log. -/
 structure Held (e f : Frame) : Prop where
   state : world f.state = world e.state
   logs : f.substate.logs = e.substate.logs
   msg : f.message = e.message
   code : f.code = e.code
+  mute : Mute e f
 
-theorem Held.refl {e : Frame} : Held e e := ⟨rfl,rfl,rfl,rfl⟩
+theorem Held.refl {e : Frame} : Held e e := ⟨rfl,rfl,rfl,rfl,fun r => ⟨r,rfl⟩⟩
 theorem Held.trans {e f g : Frame} (h : Held e f) (k : Held f g) : Held e g :=
-  ⟨k.state.trans h.state,k.logs.trans h.logs,k.msg.trans h.msg,k.code.trans h.code⟩
+  ⟨k.state.trans h.state,k.logs.trans h.logs,k.msg.trans h.msg,k.code.trans h.code,h.mute.trans k.mute⟩
 
 private theorem either {α : Type} {a b : Option α} {x : α} (h : (a <|> b) = some x) :
     a = some x ∨ b = some x := by
@@ -58,7 +65,7 @@ theorem held {op : Opcode} {run : Frame → Except EvmError Frame} {e f : Frame}
     repeat' first
       | (obtain ⟨_, -, h⟩ := bind_ok_iff.mp h; try dsimp only at h)
       | split at h
-      | (cases h <;> exact ⟨rfl,rfl,rfl,rfl⟩)
+      | (cases h <;> first | exact ⟨rfl,rfl,rfl,rfl,fun r => ⟨r,rfl⟩⟩ | exact ⟨rfl,rfl,rfl,rfl,nofun⟩)
 
 /-- An account that a change of balance cannot delete. A contract has a
     nonce from its creation on. -/
@@ -233,36 +240,37 @@ structure Moves (e f : Frame) (added : List EthLib.Execution.Blocks.Log) : Prop 
   msg : f.message = e.message
   own : ∀ l ∈ added, l.address = e.message.currentTarget
   code : f.code = e.code
+  mute : Mute e f
 
 theorem Held.moves {e f : Frame} (h : Held e f) : Moves e f [] :=
-  ⟨.of_world h.state,by simp [h.logs],h.msg,by simp,h.code⟩
+  ⟨.of_world h.state,by simp [h.logs],h.msg,by simp,h.code,h.mute⟩
 
 theorem Held.then {e f g : Frame} {l} (h : Held e f) (k : Moves f g l) : Moves e g l :=
   ⟨Shift.trans (.of_world h.state) (h.msg ▸ k.state),by rw [k.logs,h.logs],k.msg.trans h.msg,
-    by rw [← h.msg]; exact k.own,k.code.trans h.code⟩
+    by rw [← h.msg]; exact k.own,k.code.trans h.code,h.mute.trans k.mute⟩
 
 theorem Shift.of_all (h : p.parent = t.parent ∧ ∀ {c}, Occupied c t → Occupied c p ∧ Unmoved c t p) :
     Shift a t p := ⟨h.1,fun o => (h.2 o).1,fun o _ => (h.2 o).2⟩
 
 theorem popped {e f : Frame} {x : U256} (h : popWord e = .ok (x,f)) : Held e f := by
-  obtain ⟨_,-,h⟩ := bind_ok_iff.mp h; cases h; exact ⟨rfl,rfl,rfl,rfl⟩
+  obtain ⟨_,-,h⟩ := bind_ok_iff.mp h; cases h; exact ⟨rfl,rfl,rfl,rfl,fun r => ⟨r,rfl⟩⟩
 theorem charged {e f : Frame} {n : Nat} (h : chargeGas e n = .ok f) : Held e f := by
-  obtain ⟨_,-,h⟩ := bind_ok_iff.mp h; cases h; exact ⟨rfl,rfl,rfl,rfl⟩
+  obtain ⟨_,-,h⟩ := bind_ok_iff.mp h; cases h; exact ⟨rfl,rfl,rfl,rfl,fun r => ⟨r,rfl⟩⟩
 theorem state_charged {e f : Frame} {n : Nat} (h : chargeStateGas e n = .ok f) : Held e f := by
-  obtain ⟨_,-,h⟩ := bind_ok_iff.mp h; cases h; exact ⟨rfl,rfl,rfl,rfl⟩
+  obtain ⟨_,-,h⟩ := bind_ok_iff.mp h; cases h; exact ⟨rfl,rfl,rfl,rfl,fun r => ⟨r,rfl⟩⟩
 theorem grown {e f : Frame} {n : Nat} {rs} (h : chargeGasAndMemory e n rs = .ok f) : Held e f := by
   obtain ⟨_,h1,h⟩ := bind_ok_iff.mp h; cases h
   have := charged h1
-  exact ⟨this.state,this.logs,this.msg,this.code⟩
+  exact ⟨this.state,this.logs,this.msg,this.code,this.mute⟩
 theorem accessed {e : Frame} {x : Address} : Held e (accessAddress e x).2 := by
-  unfold accessAddress; split <;> exact ⟨rfl,rfl,rfl,rfl⟩
-theorem touched {e : Frame} {x : Address} : Held e (recordAccountRead e x) := ⟨rfl,rfl,rfl,rfl⟩
-theorem halted {e : Frame} {err} : Held e (exceptionalHalt e err) := ⟨rfl,rfl,rfl,rfl⟩
+  unfold accessAddress; split <;> exact ⟨rfl,rfl,rfl,rfl,fun r => ⟨r,rfl⟩⟩
+theorem touched {e : Frame} {x : Address} : Held e (recordAccountRead e x) := ⟨rfl,rfl,rfl,rfl,fun r => ⟨r,rfl⟩⟩
+theorem halted {e : Frame} {err} : Held e (exceptionalHalt e err) := ⟨rfl,rfl,rfl,rfl,nofun⟩
 
 private theorem topped {e f : Frame} {ts : List Hash32} {n : Nat}
     (h : popTopics e n = .ok (ts,f)) : Held e f := by
   induction n generalizing e ts with
-  | zero => cases h; exact ⟨rfl,rfl,rfl,rfl⟩
+  | zero => cases h; exact ⟨rfl,rfl,rfl,rfl,fun r => ⟨r,rfl⟩⟩
   | succ n ih =>
     obtain ⟨⟨_,_⟩,hx,h⟩ := bind_ok_iff.mp h
     obtain ⟨⟨_,_⟩,ht,h⟩ := bind_ok_iff.mp h
@@ -300,12 +308,12 @@ theorem moves {op : Opcode} {run : Frame → Except EvmError Frame} {e f : Frame
       have start := (popped hx).trans (popped hy)
       have read (k) : Held e2 (recordStorageRead (accessStorageKey e2 e2.message.currentTarget k).2
           e2.message.currentTarget k) := by
-        unfold accessStorageKey; split <;> exact ⟨rfl,rfl,rfl,rfl⟩
+        unfold accessStorageKey; split <;> exact ⟨rfl,rfl,rfl,rfl,fun r => ⟨r,rfl⟩⟩
       rcases rest with ⟨e4,e5,t',gas,cost,live,write,rfl⟩ | ⟨err,_,rfl⟩
-      · have all := ((start.trans (read _)).trans ((show Held _ _ from ⟨rfl,rfl,rfl,rfl⟩).trans (charged gas))).trans
+      · have all := ((start.trans (read _)).trans ((show Held _ _ from ⟨rfl,rfl,rfl,rfl,fun r => ⟨r,rfl⟩⟩).trans (charged gas))).trans
           (state_charged cost)
         have s := sstored (mapped write)
-        refine ⟨[],Held.then all ⟨?_,by simp [advance],rfl,by simp,rfl⟩,fun s => ?_⟩
+        refine ⟨[],Held.then all ⟨?_,by simp [advance],rfl,by simp,rfl,fun r => ⟨r,rfl⟩⟩,fun s => ?_⟩
         case refine_2 => rw [← all.msg,live] at s; cases s
         have eq : e5.message = e2.message := all.msg.trans start.msg.symm
         rw [eq]; exact s
@@ -318,7 +326,7 @@ theorem moves {op : Opcode} {run : Frame → Except EvmError Frame} {e f : Frame
       obtain ⟨_,h3,h⟩ := bind_ok_iff.mp h
       have all := ((popped h1).trans (popped h2)).trans (charged h3)
       split at h <;> cases h
-      exact ⟨[],Held.then all ⟨tstored,by simp [advance],rfl,by simp,rfl⟩,
+      exact ⟨[],Held.then all ⟨tstored,by simp [advance],rfl,by simp,rfl,fun r => ⟨r,rfl⟩⟩,
         fun s => by rw [← all.msg] at s; contradiction⟩
     case log =>
       cases at_
@@ -328,7 +336,7 @@ theorem moves {op : Opcode} {run : Frame → Except EvmError Frame} {e f : Frame
       obtain ⟨_,h4,h⟩ := bind_ok_iff.mp h
       have all := (((popped h1).trans (popped h2)).trans (topped h3)).trans (grown h4)
       split at h <;> cases h
-      exact ⟨_,Held.then all ⟨.refl,Array.toList_push ..,rfl,by simp,rfl⟩,
+      exact ⟨_,Held.then all ⟨.refl,Array.toList_push ..,rfl,by simp,rfl,fun r => ⟨r,rfl⟩⟩,
         fun s => by rw [← all.msg] at s; contradiction⟩
     case selfdestruct =>
       cases at_
@@ -347,7 +355,7 @@ theorem moves {op : Opcode} {run : Frame → Except EvmError Frame} {e f : Frame
         obtain ⟨s,hs,h⟩ := bind_ok_iff.mp h
         cases h
         have hs := mapped hs
-        refine ⟨[],Held.then all ⟨?_,?_,rfl,by simp,rfl⟩,
+        refine ⟨[],Held.then all ⟨?_,?_,rfl,by simp,rfl,nofun⟩,
           fun s => by rw [← all.msg] at s; contradiction⟩
         · unfold selfdestructTransfer at hs
           simp only [show Fork.fusaka ≥ .dencun by decide,ite_true] at hs

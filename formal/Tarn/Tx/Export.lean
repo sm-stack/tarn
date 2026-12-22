@@ -37,6 +37,8 @@ inductive Arms where
   | deploy (body : Ap)
   /-- The bytes of the last reply, returned or reverted with. -/
   | relay (ok : Bool) (body : Ap)
+  /-- SELFDESTRUCT. The body ends in the account that takes the balance. -/
+  | destroy (body : Ap)
   | sel (test : Ap) (yes no : Arms)
   /-- `pre` ends in the first values of the carried words and the count.
       The index is variable `slot`, the carried words come after it. -/
@@ -47,15 +49,20 @@ inductive Arms where
 /-! `Effect` is a pinned type. A LOG data count that no LOG has stands
 for one of these: a read of the code's own words, ecrecover, a calldata
 word at a computed offset, a hash of parts of words, a call of unknown code
-with its kind and the form of its input, and reads of its reply. -/
+with its kind and the form of its input, a question about one word with
+its kind, reads of a reply, a blob's hash, and a copy of words of an
+account's code followed by a bind for each word. -/
 def argCount := 8
 def recoverCount := 9
 def readCount := 10
 def hashCount := 11
 def askCount := 12
-def codeSizeCount := 13
+def lookCount := 13
 def replySizeCount := 14
 def replyWordCount := 15
+def blobCount := 16
+def copyCount := 17
+def codeWordCount := 18
 
 private def codeRead (op : Effect) (xs : List E) : Option Nat :=
   match op,xs with
@@ -66,6 +73,26 @@ private def hashOf : List E → Option (E × List (Nat × Nat))
   | [] => some (.last,[])
   | x :: .num start :: .num len :: rest => (hashOf rest).map fun (xs,cuts) => (.more x xs,(start,len)::cuts)
   | _ => none
+
+-- A copy of words, and the words bound right after it.
+private def copyRead (op : Effect) (xs : List E) : Option (Nat × E × E) :=
+  match op,xs with
+  | .log, [.num n,.num count,a,off] => if n == copyCount then some (count,a,off) else none
+  | _, _ => none
+
+private def copiedWords : Nat → Nat → Ap → Option (List Nat × Ap)
+  | 0,_,p => some ([],p)
+  | n+1,k,.word i (.effect .log [.num c,.num j]) p =>
+    if c == codeWordCount && j == k then (copiedWords n (k+1) p).map fun (xs,p) => (i::xs,p) else none
+  | _,_,_ => none
+
+private def lookOf (kind : Nat) (xs : List Nat) : Option (String × (Nat → Flow → Flow)) :=
+  match kind,xs with
+  | 0,[] => some ("Gas",.look .gas)
+  | 1,[a] => some ("Balance",.look (.balance a))
+  | 2,[a] => some ("CodeSize",.look (.codeSize a))
+  | 3,[a] => some ("CodeHash",.look (.codeHash a))
+  | _,_ => none
 
 -- What a bound word is when no effect makes it.
 private def pureRead (op : Effect) (xs : List E) : Option E :=
@@ -95,7 +122,9 @@ private def askOf (kind form : Nat) (xs : List Nat) : Option (String × (Nat →
 
 private abbrev Exit := Trie Nat → List Nat → Emit (Nat × Flow)
 
-private def graph (done : Exit) (ctx : Trie Nat) : Ap → Emit (Nat × Flow)
+private instance : Inhabited Flow := ⟨.pass⟩
+
+private partial def graph (done : Exit) (ctx : Trie Nat) : Ap → Emit (Nat × Flow)
   | .word i (.of x) rest => do
     let j ← scalar ctx x
     graph done (ctx.put (i+1) i j) rest
@@ -104,14 +133,27 @@ private def graph (done : Exit) (ctx : Trie Nat) : Ap → Emit (Nat × Flow)
       let j ← effect s!"CodeArg({at_})" []
       let (r,p) ← graph done (ctx.put (i+1) i j) rest
       return (r,.arg at_ j p)
+    if let some (n,a,off) := copyRead op xs then
+      let a ← scalar ctx a
+      let off ← scalar ctx off
+      discard <| effect s!"CodeCopy({n})" [a,off]
+      let some (vars,rest) := copiedWords n 0 rest | throw "a copy of code binds its words"
+      let ids ← (List.range n).mapM fun k => effect s!"CodeWord({k})" []
+      let ctx := (i::vars).zip ((ids.headD 0)::ids) |>.foldl (fun t (i,j) => t.put (i+1) i j) ctx
+      let (r,p) ← graph done ctx rest
+      return (r,.code a off ids p)
     if let some x := pureRead op xs then
       let j ← scalar ctx x
       return ← graph done (ctx.put (i+1) i j) rest
     let (count, call, xs) ← match op,xs with
       | .log, .num n :: rest =>
-        if n != askCount then pure (n,(0,0),rest) else match rest with
-        | .num kind :: .num form :: rest => pure (n,(kind,form),rest)
-        | _ => throw "a call names its kind and its input"
+        if n == askCount then match rest with
+          | .num kind :: .num form :: rest => pure (n,(kind,form),rest)
+          | _ => throw "a call names its kind and its input"
+        else if n == lookCount then match rest with
+          | .num kind :: rest => pure (n,(kind,0),rest)
+          | _ => throw "a question names its kind"
+        else pure (n,(0,0),rest)
       | .log, _ => throw "missing LOG data length"
       | _, _ => pure (0,(0,0),xs)
     let args ← xs.mapM (scalar ctx)
@@ -141,9 +183,12 @@ private def graph (done : Exit) (ctx : Trie Nat) : Ap → Emit (Nat × Flow)
         else if count == askCount then
           let some x := askOf call.1 call.2 ds | throw "invalid call operands"
           pure x
-        else if count == codeSizeCount then
-          let [a] := ds | throw "EXTCODESIZE takes an address"
-          pure ("CodeSize",Flow.codeSize a)
+        else if count == lookCount then
+          let some x := lookOf call.1 ds | throw "invalid question operands"
+          pure x
+        else if count == blobCount then
+          let [k] := ds | throw "BLOBHASH takes an index"
+          pure ("BlobHash",Flow.read (.blobhash k))
         else if count == replySizeCount && ds.isEmpty then pure ("ReturnDataSize",Flow.read .retSize)
         else if count == replyWordCount then
           let [off] := ds | throw "a word of a reply takes an offset"
@@ -181,6 +226,10 @@ private def lowerArms (turn : Option (List Nat × Nat)) (env : Trie Nat) : Arms 
   | .relay ok body => graph (fun _ _ => do
       let id ← effect (if ok then "Relay" else "Bubble") []
       return (id,.relay ok)) env body
+  | .destroy body => graph (fun _ xs => do
+      let [to] := xs | throw "SELFDESTRUCT takes an address"
+      let id ← effect "SelfDestruct" [to]
+      return (id,.destroys to)) env body
   | .next body => graph (fun _ ys => do
       let some (js,up) := turn | throw "a turn ends outside a loop"
       unless ys.length == js.length do throw "a turn ends with other words than it starts from"

@@ -10,13 +10,13 @@ private local instance : Modulus P := ⟨by decide, by decide⟩
 deriving instance DecidableEq for Tx.Op
 
 inductive Read where
-  | slot (key : Nat) | temp (key : Nat) | blockhash (number : Nat)
+  | slot (key : Nat) | temp (key : Nat) | blockhash (number : Nat) | blobhash (i : Nat)
   | caller | address | origin | gasprice | coinbase | timestamp | number
   | prevrandao | gaslimit | chainid | selfbalance | basefee | blobbasefee | retSize
   deriving Repr, DecidableEq
 
 def Read.op : Read → Tx.Op
-  | .slot _ => .sload | .temp _ => .tload | .blockhash _ => .blockhash
+  | .slot _ => .sload | .temp _ => .tload | .blockhash _ => .blockhash | .blobhash _ => .blobhash
   | .caller => .caller | .address => .address | .origin => .origin | .gasprice => .gasprice
   | .coinbase => .coinbase | .timestamp => .timestamp | .number => .number
   | .prevrandao => .prevrandao | .gaslimit => .gaslimit | .chainid => .chainid
@@ -24,13 +24,14 @@ def Read.op : Read → Tx.Op
   | .retSize => .retSize
 
 def Read.args : Read → List Nat
-  | .slot k | .temp k | .blockhash k => [k]
+  | .slot k | .temp k | .blockhash k | .blobhash k => [k]
   | _ => []
 
 def Read.get (cd : TxCall) (s : Own) (ex : Extra) (v : Nat → Nat) : Read → Nat
   | .slot k => s.slot (v k) % W
   | .temp k => s.temp (v k) % W
   | .blockhash k => cd.blockCtx.blockhash (v k) % W
+  | .blobhash k => cd.blockCtx.blobhash (v k) % W
   | .caller => cd.sender % 2^160
   | .address => cd.self % 2^160
   | .origin => cd.blockCtx.origin % W

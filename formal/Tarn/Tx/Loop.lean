@@ -54,7 +54,7 @@ private theorem same_carry (e : Kernel.Env) : ∀ js xs, Same js e (carry e js x
   | j::js, xs => (same_bind e j _).trans (same_carry _ js _)
       (by simp) (fun _ h => List.mem_cons_of_mem _ h)
 
-private theorem same_assign (e : Kernel.Env) : ∀ js xs, Same js e (assign e js xs)
+theorem same_assign (e : Kernel.Env) : ∀ js xs, Same js e (assign e js xs)
   | [], _ => .refl _ _
   | _::_, [] => .refl _ _
   | j::js, x::xs => (same_bind e j _).trans (same_assign _ js _)
@@ -77,7 +77,7 @@ private theorem carried (e : Kernel.Env) : ∀ js xs, js.Nodup → js.length = x
     · exact ((same_carry _ js xs).word out).trans (bound_word _ _ _)
     · exact carried _ js xs nd (Nat.succ.inj l) p h
 
-private theorem assigned (e : Kernel.Env) : ∀ js xs, js.Nodup → js.length = xs.length →
+theorem assigned (e : Kernel.Env) : ∀ js xs, js.Nodup → js.length = xs.length →
     ∀ p ∈ js.zip xs, (assign e js xs).word p.1 = p.2
   | [], _, _, _, _, h => by cases h
   | _::_, [], _, l, _, _ => by cases l
@@ -97,7 +97,7 @@ private theorem carry_lt : ∀ {e : Kernel.Env} js xs, Bounded e → Bounded (ca
   | _, [], _, he => he
   | _, j::js, xs, he => carry_lt js _ (bind_lt he j (Nat.mod_lt _ (by decide)))
 
-private theorem assign_lt : ∀ {e : Kernel.Env} js xs, Bounded e → (∀ x ∈ xs, x < W) → Bounded (assign e js xs)
+theorem assign_lt : ∀ {e : Kernel.Env} js xs, Bounded e → (∀ x ∈ xs, x < W) → Bounded (assign e js xs)
   | _, [], _, he, _ => he
   | _, _::_, [], he, _ => he
   | _, j::js, _::xs, he, hx => assign_lt js xs (bind_lt he j (hx _ (List.mem_cons_self ..)))

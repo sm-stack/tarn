@@ -198,6 +198,10 @@ end DAG
 def DAG.latest : List Nat := []
 def DAG.whole (_ : Nat) : List Nat := []
 
+-- For a copy of code: the words it gives, and the read of word `i`.
+def DAG.given (_ : List U256) (_ : Nat) : U256 := 0
+def DAG.codeWord (_ : Nat) : Tx Nat := pure 0
+
 namespace Link
 
 abbrev Entry := Tx (List Nat)
@@ -417,13 +421,36 @@ theorem asks (cd : TxCall) (s : Own) (q : DAG.Ask) (i : List Nat) (k : Nat → L
   funext d w s
   exact h d w s
 
-theorem sized (cd : TxCall) (s : Own) (a : Nat) (k : Nat → Entry) {R : Nat → Run}
-    (h : ∀ n, k n cd s = R n) :
-    (Tx.codeSize a >>= k) cd s = .ask (.codeSize (a % 2^160)) s fun n => R (n % W) := by
-  show RunWith.ask _ _ _ = _
-  congr 1
-  funext n
-  exact h _
+/-- The action behind a question about one word. -/
+def look : DAG.Look → Tx Nat
+  | .gas => Tx.gas
+  | .balance a => Tx.balance a
+  | .codeSize a => Tx.codeSize a
+  | .codeHash a => Tx.codeHash a
+
+theorem looked (cd : TxCall) (s : Own) (q : DAG.Look) (k : Nat → Entry) {R : Nat → Run}
+    (h : ∀ n, k n cd s = R n) : (look q >>= k) cd s = q.eval id s R := by
+  cases q <;>
+  · show RunWith.ask _ _ _ = RunWith.ask _ _ _
+    congr 1
+    funext n
+    exact h _
+
+theorem coded (cd : TxCall) (s : Own) (a off n : Nat) (k : (Nat → U256) → Entry) {R : (Nat → U256) → Run}
+    (h : ∀ f, k f cd s = R f) :
+    (Tx.codeWords a off n >>= k) cd s = withCode cd a s fun bs =>
+      R fun i => if i < n then ⟨codeWord bs off i,codeWord_lt _ _ _⟩ else 0 := by
+  show Run.bind (Tx.codeWords a off n cd s) (fun a => k a cd) = _
+  unfold Tx.codeWords withCode
+  split
+  · simp only [Run.bind,h]
+  · exact h _
+
+theorem destroy_eq {α : Type} (a : Nat) (k : α → Entry) : (Tx.destroy a >>= k) = Tx.destroy a := by
+  funext cd s
+  show Run.bind (Tx.destroy a cd s) (fun a => k a cd) = _
+  unfold Tx.destroy
+  split <;> rfl
 
 theorem replied (cd : TxCall) (s : Own) (d : List Nat) (off : Nat) (k : U256 → Entry) {r : Run}
     (h : k ⟨replyAt d off,replyAt_lt _ _⟩ cd s = r) :
@@ -491,15 +518,16 @@ theorem View.gaslimit_eq : (View.gaslimit).toTx = Tx.gaslimit := rfl
 theorem View.chainid_eq : (View.chainid).toTx = Tx.chainid := rfl
 theorem View.selfbalance_eq : (View.selfbalance).toTx = Tx.selfbalance := rfl
 theorem View.basefee_eq : (View.basefee).toTx = Tx.basefee := rfl
+theorem View.blobhash_eq (i : Nat) : (View.blobhash i).toTx = Tx.blobhash i := rfl
 theorem View.blobbasefee_eq : (View.blobbasefee).toTx = Tx.blobbasefee := rfl
 
 /-! ### Queries -/
 
-/-- Every question a query asks is a STATICCALL or an EXTCODESIZE, and it
+/-- Every question a query asks leaves the account as it is, and the query
     ends with the account it began with or reverts. -/
 def Reads {α : Type} (pre : Own) : RunWith α → Prop
   | .pure _ s => s = pre
-  | .ask q s f => s = pre ∧ ((∃ a g i, q = .static a g i) ∨ ∃ a, q = .codeSize a) ∧ ∀ r, Reads pre (f r)
+  | .ask q s f => s = pre ∧ q.reads = true ∧ ∀ r, Reads pre (f r)
   | .reverts _ | .halts => True
   | .raw .. | .destroys .. => False
 
@@ -507,8 +535,7 @@ theorem Query.preserves (x : Query α) (cd : TxCall) (pre : Own) : Reads pre (x.
   unfold Query.toTx
   induction x cd pre with
   | ok | error | halts => simp [Asking.run,Reads]
-  | static a g i f ih => exact ⟨rfl,.inl ⟨a,g,i,rfl⟩,ih⟩
-  | codeSize a f ih => exact ⟨rfl,.inr ⟨a,rfl⟩,ih⟩
+  | ask q h f ih => exact ⟨rfl,h,ih⟩
 
 theorem Query.bind_eq (x : Query α) (k : α → Query β) :
     (x >>= k).toTx = (x.toTx >>= fun a => (k a).toTx) := by
@@ -516,8 +543,16 @@ theorem Query.bind_eq (x : Query α) (k : α → Query β) :
   show ((x cd s).bind fun a => k a cd s).run s = Run.bind ((x cd s).run s) fun a s => (k a cd s).run s
   induction x cd s with
   | ok | error | halts => rfl
-  | static a g i f ih => simp only [Asking.bind,Asking.run,Run.bind,ih]
-  | codeSize a f ih => simp only [Asking.bind,Asking.run,Run.bind,ih]
+  | ask q h f ih => simp only [Asking.bind,Asking.run,Run.bind,ih]
+
+/-- A query's handler is a transaction's. -/
+theorem Query.catch_eq (x : Query α) (k : List Nat → Query α) :
+    (tryCatch x k : Query α).toTx = tryCatch x.toTx fun e => (k e).toTx := by
+  funext cd s
+  show ((x cd s).recover fun e => k e cd s).run s = Run.recover ((x cd s).run s) fun e => (k e cd s).run s
+  induction x cd s with
+  | ok | error | halts => rfl
+  | ask q h f ih => simp only [Asking.recover,Asking.run,Run.recover,ih]
 
 theorem Query.pure_eq (a : α) : (pure a : Query α).toTx = pure a := rfl
 theorem Query.lift_eq (x : Query α) : (liftM x : Tx α) = x.toTx := rfl
@@ -528,6 +563,8 @@ theorem Query.word_eq (off : Nat) : (Core.callWord off : Query Nat).toTx = Core.
   unfold Core.callWord; rfl
 theorem Query.size_eq : (Core.callSize : Query Nat).toTx = Core.callSize := by unfold Core.callSize; rfl
 theorem Query.value_eq : (Core.callValue : Query Nat).toTx = Core.callValue := by unfold Core.callValue; rfl
+theorem Query.hash_eq (ps : List (Nat × Nat × Nat)) :
+    (Core.hashPacked ps : Query Nat).toTx = Core.hashPacked ps := by unfold Core.hashPacked; rfl
 theorem Query.throw_eq (e : List Nat) : (throw e : Query α).toTx = throw e := rfl
 theorem Query.view_eq (x : View α) : (liftM x : Query α).toTx = x.toTx := by
   funext cd s
@@ -535,6 +572,14 @@ theorem Query.view_eq (x : View α) : (liftM x : Query α).toTx = x.toTx := by
   unfold View.toQuery View.toTx
   cases x cd s <;> rfl
 theorem Query.static_eq (a g : Nat) (i : List Nat) : (Query.static a g i).toTx = Tx.static a g i := rfl
+theorem Query.gas_eq : Query.gas.toTx = Tx.gas := rfl
+theorem Query.balance_eq (a : Nat) : (Query.balance a).toTx = Tx.balance a := rfl
+theorem Query.codeHash_eq (a : Nat) : (Query.codeHash a).toTx = Tx.codeHash a := rfl
+theorem Query.codeWords_eq (a off n : Nat) : (Query.codeWords a off n).toTx = Tx.codeWords a off n := by
+  funext cd s
+  unfold Query.toTx Query.codeWords Tx.codeWords withCode
+  dsimp only
+  split <;> rfl
 theorem Query.codeSize_eq (a : Nat) : (Query.codeSize a).toTx = Tx.codeSize a := rfl
 theorem Query.replySize_eq (d : List Nat) : (Query.replySize d).toTx = Tx.replySize d := rfl
 theorem Query.replyWord_eq (d : List Nat) (off : Nat) : (Query.replyWord d off).toTx = Tx.replyWord d off := by

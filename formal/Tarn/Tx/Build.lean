@@ -30,6 +30,7 @@ def effect (op : String) (args : List Nat) (f : Nat → Flow → Flow) : Build N
 def read (q : Read) : Build Nat :=
   let op := match q with
     | .slot _ => "SLoad" | .temp _ => "TLoad" | .blockhash _ => "BlockHash"
+    | .blobhash _ => "BlobHash"
     | .caller => "Caller" | .address => "Address" | .origin => "Origin"
     | .gasprice => "GasPrice" | .coinbase => "Coinbase" | .timestamp => "Timestamp"
     | .number => "Number" | .prevrandao => "PrevRandao" | .gaslimit => "GasLimit"

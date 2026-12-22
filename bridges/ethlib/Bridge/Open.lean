@@ -78,12 +78,12 @@ private theorem popped_operands {kind : CallKind} {e f : Frame} {call : CallOper
   all_goals
     rcases st with _|⟨g,_|⟨x,_|⟨a1,_|⟨a2,_|⟨a3,_|⟨a4,_|⟨a5,st⟩⟩⟩⟩⟩⟩⟩
     all_goals cases h
-  · exact ⟨⟨g,x,a1,a2,a3,a4,a5,st⟩,rfl,(nomatch ·),rfl,rfl,rfl,rfl,rfl,rfl⟩
-  · exact ⟨⟨g,x,a1,a2,a3,a4,a5,st⟩,rfl,(nomatch ·),rfl,rfl,rfl,rfl,rfl,rfl⟩
-  · exact ⟨⟨g,x,0,a1,a2,a3,a4,[]⟩,rfl,fun _ => rfl,rfl,rfl,rfl,rfl,rfl,rfl⟩
-  · exact ⟨⟨g,x,0,a1,a2,a3,a4,_::st⟩,rfl,fun _ => rfl,rfl,rfl,rfl,rfl,rfl,rfl⟩
-  · exact ⟨⟨g,x,0,a1,a2,a3,a4,[]⟩,rfl,fun _ => rfl,rfl,rfl,rfl,rfl,rfl,rfl⟩
-  · exact ⟨⟨g,x,0,a1,a2,a3,a4,_::st⟩,rfl,fun _ => rfl,rfl,rfl,rfl,rfl,rfl,rfl⟩
+  · exact ⟨⟨g,x,a1,a2,a3,a4,a5,st⟩,rfl,(nomatch ·),rfl,rfl,rfl,rfl,rfl,rfl,fun r => ⟨r,rfl⟩⟩
+  · exact ⟨⟨g,x,a1,a2,a3,a4,a5,st⟩,rfl,(nomatch ·),rfl,rfl,rfl,rfl,rfl,rfl,fun r => ⟨r,rfl⟩⟩
+  · exact ⟨⟨g,x,0,a1,a2,a3,a4,[]⟩,rfl,fun _ => rfl,rfl,rfl,rfl,rfl,rfl,rfl,fun r => ⟨r,rfl⟩⟩
+  · exact ⟨⟨g,x,0,a1,a2,a3,a4,_::st⟩,rfl,fun _ => rfl,rfl,rfl,rfl,rfl,rfl,rfl,fun r => ⟨r,rfl⟩⟩
+  · exact ⟨⟨g,x,0,a1,a2,a3,a4,[]⟩,rfl,fun _ => rfl,rfl,rfl,rfl,rfl,rfl,rfl,fun r => ⟨r,rfl⟩⟩
+  · exact ⟨⟨g,x,0,a1,a2,a3,a4,_::st⟩,rfl,fun _ => rfl,rfl,rfl,rfl,rfl,rfl,rfl,fun r => ⟨r,rfl⟩⟩
 
 private def Loaded (t : TransactionState) (a : Address) (c : Callee) : Prop :=
   ∃ code, codeOf t a = .ok code ∧
@@ -130,7 +130,7 @@ theorem passed {c f : Frame} {g r : Nat} (h : skipCall c g r = .ok f) :
       Held c f ∧ f.returnData = .empty := by
   simp only [skipCall,pushWord,Stack.push,bindDif,bindOk,bindErr,Pure.pure,Except.pure] at h
   split at h <;> cases h
-  exact ⟨rfl,⟨rfl,rfl,rfl,rfl⟩,rfl⟩
+  exact ⟨rfl,⟨rfl,rfl,rfl,rfl,fun r => ⟨r,rfl⟩⟩,rfl⟩
 
 private theorem nexted {x : Except EvmError Frame} {r : Result} (h : (StepResult.next <$> x) = .ok r) :
     ∃ f, r = .next f ∧ x = .ok f := by
@@ -178,7 +178,7 @@ theorem call_cases {kind : CallKind} {e : Frame} {r : Result} (h : callStep kind
     refine Decidable.byContradiction fun c => calm ⟨a,?_,c⟩
     rw [hmsg]; exact b
   have waits : Held e3 (callerFrame e3 (extendMemory e1.memory.size
-      [(o.src,o.len),(o.dst,o.cap)]).expandBy) := ⟨rfl,rfl,rfl,rfl⟩
+      [(o.src,o.len),(o.dst,o.cap)]).expandBy) := ⟨rfl,rfl,rfl,rfl,fun r => ⟨r,rfl⟩⟩
   have frame : core (callerFrame e3 (extendMemory e1.memory.size
       [(o.src,o.len),(o.dst,o.cap)]).expandBy) =
       (e.pc,o.rest,grow e.memory [(o.src,o.len),(o.dst,o.cap)],e.running,e.error,
@@ -198,7 +198,7 @@ theorem call_cases {kind : CallKind} {e : Frame} {r : Result} (h : callStep kind
       (why : e.message.depth + 1 > STACK_DEPTH_LIMIT ∨
         (e.state.getAccount e.message.currentTarget).balance < o.value) : Refused kind e f o := by
     obtain ⟨hc,hh,empty⟩ := passed hf
-    refine ⟨stack,?_,held.trans ((show Held w (refillStateGas w n) from ⟨rfl,rfl,rfl,rfl⟩).trans hh),empty,why,valued⟩
+    refine ⟨stack,?_,held.trans ((show Held w (refillStateGas w n) from ⟨rfl,rfl,rfl,rfl,fun r => ⟨r,rfl⟩⟩).trans hh),empty,why,valued⟩
     rw [hc]
     simp only [refillStateGas,hp,hs,hm,hr,hz,hj,hk,hmsg]
   split at h
@@ -246,13 +246,14 @@ theorem resumed {c child f : Frame} {fee : Nat} {d n : U256}
       memoryWrite c.memory d.toNat (copied child.output n.toNat),
       c.running,c.error,c.validJumpDestinations,c.code,c.message) ∧
     f.returnData = child.output ∧ f.state = child.state ∧
-    f.substate.logs = if child.error.isNone then c.substate.logs ++ child.substate.logs
-      else c.substate.logs := by
+    (f.substate.logs = if child.error.isNone then c.substate.logs ++ child.substate.logs
+      else c.substate.logs) ∧
+    f.output = c.output := by
   cases hs : child.error.isNone <;>
     simp only [resumeCall, incorporateChild, hs, Bool.false_eq_true, ↓reduceIte,
       refillStateGas, pushWord, Stack.push, bindDif, bindOk, bindErr, Pure.pure,
       Except.pure] at h <;> split at h <;> cases h <;> simp only [status, hs] <;>
-    exact ⟨rfl,rfl,rfl,rfl⟩
+    exact ⟨rfl,rfl,rfl,rfl,rfl⟩
 
 /-- The machine state after a call, whatever became of the callee. -/
 theorem Went.machine {kind : CallKind} {e f : Frame} {o : Operands} {w : Option Frame}

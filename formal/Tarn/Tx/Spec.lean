@@ -134,7 +134,7 @@ private theorem no_wrap {a b : Nat} (ha : a < W) (hb : b < W) (h : a ≤ (a+b) %
   rw [Nat.mod_eq_sub_mod (Nat.le_of_not_gt fit), Nat.mod_eq_of_lt (by omega)] at h
   omega
 
-def balance (cd : TxCall) (s : Own) (key : Nat) := s.slot (hashPair cd key 0) % W
+def tokens (cd : TxCall) (s : Own) (key : Nat) := s.slot (hashPair cd key 0) % W
 
 -- Only require collision freedom for this pair of keys. Neither execution
 -- nor translation validation assumes anything about the chain's hash.
@@ -143,8 +143,8 @@ theorem transfer_conserves (cd : TxCall) (pre post : Own) (out : List Nat)
     (collisionFree : hashPair cd cd.sender 0 = hashPair cd (cd.toCall 0) 0 →
       cd.sender = cd.toCall 0)
     (ok : transfer cd pre = .pure out post) :
-    balance cd post cd.sender + balance cd post (cd.toCall 0) =
-      balance cd pre cd.sender + balance cd pre (cd.toCall 0) ∧
+    tokens cd post cd.sender + tokens cd post (cd.toCall 0) =
+      tokens cd pre cd.sender + tokens cd pre (cd.toCall 0) ∧
     ∀ i, i ≠ hashPair cd cd.sender 0 → i ≠ hashPair cd (cd.toCall 0) 0 →
       post.slot i = pre.slot i := by
   have sep := mt collisionFree distinct
@@ -167,7 +167,7 @@ theorem transfer_conserves (cd : TxCall) (pre post : Own) (out : List Nat)
   · simp only [Own.slot] at enough
     have lt : ∀ k, pre.store.slot k % W < W := fun _ => Nat.mod_lt _ (by decide)
     have hw := no_wrap (cd.toCall.word_lt 32) (lt _) fits
-    simp only [balance, Own.emit, Own.slot, put, sep, ite_false, ite_true,
+    simp only [tokens, Own.emit, Own.slot, put, sep, ite_false, ite_true,
       hw, Nat.mod_eq_of_lt (Nat.lt_of_le_of_lt (Nat.sub_le _ _) (lt _))]
     omega
   · intro i hi hj

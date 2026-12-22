@@ -205,19 +205,22 @@ and `tarn audit [runtime]`. The default runtime is `out/Witness.hex`.
    `codeArg`, `deploy`, `output`, `wordAt` and `returnedBytes`. The gasless model begins after message setup. For
    calls of unknown code also read `delegate`, `callcode`, `codeSize`,
    `callData`, `received`, `replyBytes`, `replyAt`, `relay`, `succeed` and `Query` in
-   `Actions`, and `output` in `Image`. `route` in `External` says when
+   `Actions`, and `output` in `Image`. For what is read of accounts and for
+   SELFDESTRUCT also read `withCode`, `codeWord`, `codeWords` and `destroy`
+   there. A Spec about replies uses `Allowed`, `Run.wp`, `Locked`,
+   `Preserves` and `Leaves` in `Answers`. `route` in `External` says when
    `receive` and `fallback` run. Without them empty calldata reverts even
    with value.
    The types in `Run` are frozen as v2: a tree has one interaction form,
    `ask`, and `Question.Answer` types the reply. A closed STATICCALL has the
    gas operand `W - 1` and nothing else does. EXTCODECOPY of an account
-   without code is stuck. Opcodes without a rule are listed at the head of
+   without code in `codeAt` asks for it. Opcodes without a rule are listed at the head of
    `Machine.lean`.
 2. **Frontend.** Review `Schema`, `Dispatch`, `Reader` and `Segments` with
    the shared frontend. Action types register through `Surface/Helpers`.
    Rust recomputes selectors and event topic0 from the elaborated signatures.
 3. **Proof production.** `Link`, `ExternalProof`, `Lift`, `Graph`, `Piece`,
-   `Boundary`, `Copy`, `Control`, `Counted`, `Loop`, `Turns`, `Countdown`, `Recover`, `Open`, `Flow`,
+   `Boundary`, `Copy`, `Control`, `Counted`, `Loop`, `Turns`, `Countdown`, `Recover`, `Open`, `Code`, `Flow`,
    `Export`, `Generate`,
    normalization and the Rust optimizer produce or check witnesses. `Inverse`,
    `Cases` and `Patch` serve the Spec and Negative files of projects. The
@@ -226,7 +229,7 @@ and `tarn audit [runtime]`. The default runtime is `out/Witness.hex`.
    Separation and Enabled remain hypotheses, along with funding for the exact
    execution result. `Bridge.Vault` also has `Outer` and `Faithful`.
 
-Tx audit checks **71 pins** (27 stateless plus 44 additional). The
+Tx audit checks **72 pins** (27 stateless plus 45 additional). The
 additional pins include shared proof modules that introduce syntax or
 instances. The transitive `Tarn.Tx.Dispatch` guard has no proof-directory
 exception. Audit scans all project Lean sources under `formal/` outside

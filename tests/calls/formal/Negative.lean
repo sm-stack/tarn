@@ -111,7 +111,7 @@ theorem rejectOwnCodeSize : refused sumArm [0x3b] [0x38] = true := by decide +ke
 
 -- The same bytes, and a source in which the size is another word.
 private def renamed : Flow → Flow
-  | .codeSize a j p => .codeSize a (j+1) p
+  | .look q j p => .look q (j+1) p
   | .require c d p => .require c d (renamed p)
   | p => p
 

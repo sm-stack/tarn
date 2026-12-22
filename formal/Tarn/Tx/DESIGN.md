@@ -148,11 +148,27 @@ has no way to ask.
 
 EXTCODECOPY reads `codeAt`, the code as of the frame's start. Code that is
 there stays for the transaction, but an account without code can get some
-during an open call. The rule is therefore stuck when `codeAt` is empty
-and stock otherwise. [Piece](Piece.lean) refuses the instruction in a span,
+during an open call. The rule is therefore stock where `codeAt` has code and
+asks `code addr` where it is empty. The answer is all of the code, and the
+instruction copies its window of it, padded with zeros. One execution of the
+opcode is one question, so two copies of one account are two answers that
+nothing ties together. [Piece](Piece.lean) refuses the instruction in a span,
 since the stock lower checker would follow the uncut rule. The cut applies
 to the frame's own instructions. Code run by a closed satellite still
 follows stock, and the bridge's `Matching` has to hold there.
+
+BALANCE (0x31) and EXTCODEHASH (0x3f) always ask, for the own address too.
+The answers are taken modulo `W`. That BALANCE of the own address equals
+SELFBALANCE, and that a hash is the one of the code, are theorems of the
+bridge and not rules here. Under EIP-7702 the size, the hash and the bytes of
+an account's code can be a designator, and a CALL then runs the code of
+another account. So none of the three says what a call will run.
+
+SELFDESTRUCT (0xff) halts in a static frame. Otherwise it ends the run with
+`destroys to own`, where `own` is the state before the transfer: writes and
+logs of the frame stay, and so do code and storage until the transaction ends
+(EIP-6780). What is left of the balance depends on whether the transaction
+created the account, which `Store` does not say. The bridge does.
 
 GAS (0x5a) asks `gas` and pushes the answer modulo `W`. The model puts no
 bound on it and does not relate two answers.
@@ -167,7 +183,8 @@ even after a successful child replaces it. It never adds the call value.
 ORIGIN (0x32), GASPRICE (0x3a), COINBASE (0x41), TIMESTAMP (0x42),
 NUMBER (0x43), PREVRANDAO (0x44), GASLIMIT (0x45), CHAINID (0x46),
 BASEFEE (0x48) and BLOBBASEFEE (0x4a) push the corresponding context
-field modulo `W`. BLOCKHASH (0x40) replaces the top word `n` with
+field modulo `W`. BLOBHASH (0x49) replaces the top word `i` with
+`blockCtx.blobhash i % W`, which the bridge fixes as 0 past the last blob. BLOCKHASH (0x40) replaces the top word `n` with
 `blockCtx.blockhash n % W`. The supplied function implements Osaka's
 window. EthLib reads the big-endian hash at index `number - n - 1` in
 the reversed list when `n < number ≤ n + 256`, returning zero outside
@@ -179,8 +196,7 @@ the code of the target runs as this account. CALLCODE sends its value to the
 account itself, so a static frame allows it. EXTCODESIZE (0x3b) asks for a
 number, taken modulo `W`. The bridge ties each answer to the callee's own run.
 
-CREATE, CREATE2, SELFDESTRUCT, BALANCE, EXTCODEHASH, BLOBHASH and SLOTNUM
-(0x4b) are stuck.
+CREATE, CREATE2 and SLOTNUM (0x4b) are stuck.
 
 RETURNDATASIZE pushes the length of the buffer modulo `W`, as EthLib does.
 `Reply` puts no bound on the length, and `DAG.check_ok` needs none. A source
@@ -288,7 +304,7 @@ are checked U256 actions. Both arithmetic failures revert with the full
 6. From the fixture's Lake package, `tarn audit --tx dispatch Witness.hex --raw-entry`
    checks the literal and compiled runtime, kernel type, transitive proof
    dependencies and fresh replay. It reports the 27 stateless pins and
-   44 additional SHA-256 pins for the kernel language, checked
+   45 additional SHA-256 pins for the kernel language, checked
    surface, stateful semantics and simulation proofs. The reviewed
    [pins](../../../src/project/pins.rs) are independent of the project
    being audited. The dispatch closure requires pins even for proof
@@ -528,18 +544,40 @@ balance and logs of this account. The rules fix these points:
   state there names one return buffer. `Link.asked` in a loop is an error.
 
 `received` is the value sent with the call as a `U256`, for a payable method
-that counts with it. `Query` is `View` with `static` and `codeSize`. `Query.preserves` says that
-it asks nothing else and ends with the account it began with. What another
+that counts with it. `Query` is `View` with `static` and the reads of the
+section below. `Query.preserves` says that
+it asks nothing else and ends with the account it began with. A handler in a
+`Query` runs where its body reverts, as in Lean. The reader has no rule for
+one and says so. What another
 account answers is as open as for any call. `replyBytes` cuts a reply to
 what RETURNDATASIZE counts, and `replyBytes_eq` says that this is all of a
 reply that a chain can give.
 
-The fixture with one method for each rule is
+The fixture with one method for each of these rules is
 [tests/calls](../../../tests/calls/README.md), and its Negative file has the
 codes that the rules refuse. [tests/router](../../../tests/router/README.md) has a
 vault that pays under a transient lock and a router that calls it, a proxy for
 the rest. Its Spec proves the source's side of the lock and the bridge that no
 callee gets around it.
+
+### Gas, accounts and the end of an account
+
+`gas`, `balance` (BALANCE), `codeSize` and `codeHash` give a word,
+`blobhash i` reads the context and `codeWords addr off n` gives `n` words
+of an account's code, one to seven, from the byte `off` on. `destroy to`
+ends the run. [Open](Open.lean) checks the first four and the end,
+[Code](Code.lean) the copy and [Boundary](Boundary.lean) BLOBHASH, which is a
+read like TIMESTAMP and asks nothing.
+
+- What follows a question is checked for every word it can answer, or every
+  list of bytes. GAS cannot enter a pure span, so no rewrite moves or merges it.
+- The copy goes to memory from 0. The rule forgets every word the checker knew
+  of memory in the range, and each word is loaded back right after.
+- SELFDESTRUCT stands at the end of an arm, with any stack and memory left.
+
+Each keeps the order of effects as a call does, and none can stand in a loop
+or before the join of a branch. [tests/evm](../../../tests/evm/README.md) has a
+method for each, and its Negative file the codes that the rules refuse.
 
 ### Discipline for external calls
 

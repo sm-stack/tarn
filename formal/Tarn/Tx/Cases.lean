@@ -119,7 +119,7 @@ theorem Reads.keeps {s : Own} {r : Run} (h : Reads s r) (allowed : Allowed) :
   | ask q t k ih =>
     obtain ⟨same,kind,rest⟩ := h
     refine ⟨⟨⟨?_,same⟩,fun a => (ih a (rest a)).1⟩,fun a _ => (ih a (rest a)).2⟩
-    rcases kind with ⟨_,_,_,rfl⟩ | ⟨_,rfl⟩ <;> rfl
+    cases q <;> first | rfl | exact absurd kind (by simp [Question.reads])
   | pure _ _ => exact ⟨trivial,h⟩
   | reverts | halts => exact ⟨trivial,trivial⟩
   | raw | destroys => cases h

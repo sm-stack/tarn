@@ -30,7 +30,7 @@ and proves its empty return decodes correctly. This standalone package needs nei
 
 `make check-bridge` fails if `.upstream/` is missing. Otherwise it runs
 `lake build` in `bridges/ethlib/`, including [regression tests](Bridge/Examples.lean)
-and [168 axiom checks](AxiomsCheck.lean) using `#guard_msgs`. It then runs
+and [189 axiom checks](AxiomsCheck.lean) using `#guard_msgs`. It then runs
 `lake env leanchecker --fresh --verbose AxiomsCheck` over the entire
 stateless and stateful import closure. The offline
 `make check` target runs separately. To repeat just the axiom checks after
@@ -186,15 +186,19 @@ this section are relative to `Osaka.Tx` unless qualified. The stateless API in
 * `ret` compares the entire return buffer, even for a short copy window.
 
 `Execution` packages code equality, the initial environment and world, actual
-`Executes`, `Matching` and `Occupied`: the account has a nonce or code, so no
-CREATE of a callee can take its address. Every opcode with a rule in Tx has
-one here, so no scan of the bytecode is needed.
-RETURNDATASIZE pushes the length modulo 2^256 on both sides, so it needs no
-bound on the buffer. [StoreExample.funded_store](Bridge/StoreExample.lean)
+`Executes`, `Matches` and `Occupied`. `Matches` is `Matching` for the frame's
+own instructions, except that an EXTCODECOPY of an account without code in
+`codeAt` asks nothing of the chain function: it is a question. A chain function
+without any code leaves only closed STATICCALLs to match. `Occupied` means that
+the account has a nonce or code, so no CREATE of a callee can take its address.
+Every opcode with a rule in Tx has one here, so no scan of the bytecode is
+needed. RETURNDATASIZE pushes the length modulo 2^256 on both sides, so it needs
+no bound on the buffer. [StoreExample.funded_store](Bridge/StoreExample.lean)
 exhibits a concrete frame satisfying both `Execution` and `Funded` with
 30,000 gas and a successful write of 1 to slot 0.
 The result `Agree e z r` follows the tree `r` from the frame `e`. At a leaf it
 compares RETURN bytes (word or raw) and the final `World`, or REVERT error and data.
+A SELFDESTRUCT ends as [below](#the-end-of-an-account).
 At a question it gives a frame that EthLib reaches from `e` with the same
 `World`, the answer EthLib produces there and `Agree` from the next frame
 with the continuation at that answer. The path between two questions is
@@ -267,7 +271,7 @@ the operands on the stack, the input bytes in memory and the callee's own
 a success the storage, balance and own logs of the account at `f`. A call
 that starts no callee (depth, balance) is answered `failed []`. EXTCODESIZE is
 answered with the size of the code EthLib loads. The gas a callee gets is
-EthLib's business and not part of the answer. BALANCE, EXTCODEHASH, CREATE and
+EthLib's business and not part of the answer. CREATE and
 CREATE2 have no rule in either model, and `Answered` is false for them. A
 CREATE address depends on the creator's nonce, which `Store` does not hold.
 
@@ -293,6 +297,36 @@ own. The kernel cannot evaluate a whole run in a reasonable amount of memory.
   the reply carries the changed store, and that a reply with the old store,
   with another value, or claiming failure is not `Answered`.
 
+### Reads of an account
+
+[Look](Bridge/Look.lean) answers BALANCE, EXTCODESIZE, EXTCODEHASH and an open
+EXTCODECOPY with what EthLib reads at that step. An earlier call may have
+changed it.
+
+| Theorem | What it proves |
+| --- | --- |
+| `own_balance` | BALANCE of the own address is the balance SELFBALANCE reads |
+| `dead_hash` | EXTCODEHASH is 0 for an account that is absent or empty |
+| `live_hash`, `known_hash` | Otherwise it is the hash the state records, and KECCAK256 of the code if the state records the true one. This covers an account with ether and no code |
+| `blob_inside`, `blob_outside` | `Env` fixes BLOBHASH for every index: the hash of that blob, or 0 past the last one |
+
+That a state records true hashes is a hypothesis of `known_hash`. Under EIP-7702
+all of these see the designator that an account holds as its code. No theorem
+here says that a nonzero size means a call runs that code.
+
+### The end of an account
+
+[Destroy](Bridge/Destroy.lean) says how a frame ends with SELFDESTRUCT
+(`destroy_ends`). It succeeds with no output and keeps its writes and logs. The
+code and the storage are still there, so `Faithful`, `locked_sound` and
+`invariant_sound` go on to hold until the transaction ends. By `Spent`, an account
+created in the same transaction has balance 0 and is on the list to delete. An
+older one has 0, or what it had if it named itself. `Spent.either` is the
+common consequence. The deletion itself, which EthLib does after the last
+message, and what the beneficiary holds are not covered.
+[DestroyExample](Bridge/DestroyExample.lean) is a concrete frame: it reads its
+balance, copies the code of another account and sends that account its 5 wei.
+
 ### Reentrancy
 
 [Reentry](Bridge/Reentry.lean) turns what a source proves about its replies
@@ -314,9 +348,13 @@ DELEGATECALL and CALLCODE, which run foreign code as the account itself.
 
 `Faithful` and `Outer` are hypotheses about the messages that come back to the
 contract. Each runs the proved code (no precompile address, no code changed by
-EIP-7702), and has an `Env`, `Matching` and `Discipline` of its own. The last
-two are empty for a contract without a closed STATICCALL or EXTCODECOPY.
-`Trace.faithful` proves them for `ReentryExample`. The invariant is stated at
+EIP-7702), and has an `Env`, `Matches` and `Discipline` of its own. The last
+two are empty for a contract without a closed STATICCALL, given a chain
+function without code. `Trace.faithful` proves them for a concrete run.
+[LockExample](Bridge/LockExample.lean) fills `Locks` and `Outer` together: a
+contract of 31 bytes takes a transient lock and calls an account that calls it
+back. `LockExample.unchanged` is `locked_run` at that frame, and
+`LockExample.reentered` shows that a message to the contract is inside. The invariant is stated at
 questions and at the end of a run that commits. A run that fails may stop
 between two writes, and EthLib then restores the state it started from.
 

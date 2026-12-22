@@ -23,7 +23,8 @@ def width : Nat → List Nat → Nat
   | 0, _ => 0
   | n+1, bs =>
     match decode bs with
-    | some (.jump, _) | some (.jumpi, _) | some (.codecopy, _) | some (.staticcall, _) => 0
+    | some (.jump, _) | some (.jumpi, _) | some (.codecopy, _) | some (.extcodecopy, _)
+    | some (.staticcall, _) => 0
     | some (.ret, _) | some (.revert, _) => 0
     | some (_, len) => len + width n (drop len bs)
     | none => 0
