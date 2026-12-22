@@ -455,19 +455,28 @@ pub(super) struct Creation {
     pub(super) prologue: Vec<u8>,
 }
 
+/// What a compiled project claims: its code, the immutable words that follow
+/// it in the account and the constructor that puts both there.
+#[derive(Clone, Copy)]
+pub(super) struct Claim<'a> {
+    pub(super) code: &'a [u8],
+    pub(super) immutables: usize,
+    pub(super) creation: Option<&'a Creation>,
+}
+
 // One Lean process checks Main and, when a runtime is supplied, the compiled
 // claim. Main's own checks come first in both the probe and the report.
-fn tx_probe(entry: &str, raw: bool, core: &Path, supplied: Option<(&[u8], Option<&Creation>)>) -> Result<String> {
+fn tx_probe(entry: &str, raw: bool, core: &Path, supplied: Option<Claim>) -> Result<String> {
     let mut modules = vec!["+Main"];
     let mut root = "Main";
     let mut claim = "none".to_owned();
-    if let Some((code, creation)) = supplied {
+    if let Some(c) = supplied {
         root = "Statements";
         modules.push("+Statements");
         let bytes = |code: &[u8]| format!("{}, 0x{}", code.len(), evmrun::to_hex(code));
-        let creation = creation.map_or("none".into(), |c|
+        let creation = c.creation.map_or("none".into(), |c|
             format!("(some (\"{}\".toName, {}))", c.entry, bytes(&c.prologue)));
-        claim = format!("(some ({}, {creation}))", bytes(code));
+        claim = format!("(some ({}, {}, {creation}))", bytes(c.code), c.immutables);
     }
     let report = tx::probe(
         &modules,
@@ -498,7 +507,8 @@ pub(super) fn tx_main(entry: &str, raw: bool) -> Result<()> {
 }
 
 // Check the entry, the generated runtime, the compiled claim and fresh replay.
-pub(super) fn tx(entry: &str, raw: bool, supplied: &[u8], creation: Option<&Creation>, fresh: bool) -> Result<()> {
+pub(super) fn tx(entry: &str, raw: bool, claimed: Claim, fresh: bool) -> Result<()> {
+    let Claim { code: supplied, immutables, creation } = claimed;
     let core = tx_sources(entry)?;
     let witness = fs::read_to_string("Witness.lean")?;
     compare(supplied, &literal(&witness)?)?;
@@ -508,7 +518,7 @@ pub(super) fn tx(entry: &str, raw: bool, supplied: &[u8], creation: Option<&Crea
         }
         compare(&c.prologue, &literal(&fs::read_to_string("Creation.lean")?)?)?;
     }
-    let report = tx_probe(entry, raw, &core, Some((supplied, creation)))?;
+    let report = tx_probe(entry, raw, &core, Some(claimed))?;
     let claim = report.lines().find(|s| s.starts_with("Verified.bytecode Tx kernel type checked "))
         .ok_or("missing Tx kernel type check")?;
     let created = report.lines().find(|s| s.starts_with("Created.bytecode Tx kernel type checked "));
@@ -531,6 +541,9 @@ pub(super) fn tx(entry: &str, raw: bool, supplied: &[u8], creation: Option<&Crea
         let initcode = [&c.prologue, supplied].concat();
         println!("  constructor {} B, initcode {} B · SHA-256 {:x}",
             c.prologue.len(), initcode.len(), Sha256::digest(&initcode));
+    }
+    if immutables > 0 {
+        println!("  {immutables} immutable words follow the code, as the theorem's premise on codeAt says");
     }
     println!("  {} B · SHA-256 {:x} · {} library pins · fresh Tx replay passed",
         supplied.len(), Sha256::digest(supplied), hashes.len());

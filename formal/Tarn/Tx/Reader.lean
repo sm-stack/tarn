@@ -1,7 +1,7 @@
 /- Tx is an opt-in frontend for Tarn.Read. Surface.Pure imports no Tx module. -/
 import Tarn.Surface.Read
 import Tarn.Tx.Link
-import Tarn.Tx.Schema
+import Tarn.Tx.Immutable
 import Tarn.Tx.Export
 
 namespace Tarn.Read
@@ -11,7 +11,7 @@ open Lean Meta Elab Command Tx
 -- only until its projection or the next checked arithmetic action.
 private def taggedWord (x : Nat) : U256 := Word256.ofNat x
 
-private def scalarArg (e : Expr) : Expr :=
+private partial def scalarArg (e : Expr) : Expr :=
   -- A typed slot can feed a mask or comparison inside a mapping/event.
   -- Strip tags there too. The reader equation checks the recovered expression.
   let e := e.consumeMData.replace fun t =>
@@ -20,6 +20,8 @@ private def scalarArg (e : Expr) : Expr :=
     else none
   let e := if e.isAppOf ``Word256.val then e.appArg!.consumeMData else e
   if e.isConstOf ``U256.max then mkRawNatLit U256.max.val
+  else if e.isAppOfArity ``U256.field 3 then
+    mkApp2 (mkConst ``wand) (mkApp2 (mkConst ``wshr) (e.getArg! 0) (scalarArg e.appArg!)) (e.getArg! 1)
   else if e.isAppOf ``taggedWord then e.appArg! else e
 
 private def taggedCont (k : Expr) : Expr :=
@@ -72,6 +74,8 @@ private def txHead (e : Expr) : MetaM (Option ActionHead) := do
   if a.isAppOf ``argument then return step ``E.arg #[a.appArg!] true
   -- Effect is a pinned type. A data count no LOG has names this read.
   if a.isAppOf ``codeArg then
+    return step ``Effect.log #[mkRawNatLit DAG.argCount, a.appArg!] true
+  if a.isAppOfArity ``immutable 2 then
     return step ``Effect.log #[mkRawNatLit DAG.argCount, a.appArg!] true
   if a.isAppOf ``mappingKey then return step ``E.hash2 #[mkRawNatLit 0, scalarArg a.appArg!]
   if a.isAppOf ``mappingSlot then
@@ -218,11 +222,17 @@ private partial def linkAction (cd hash eq s src : Expr) : MetaM Expr := do
 private theorem flag_word (n : Nat) : boolWord (decide (n = 1)) = weq n 1 := by
   by_cases h : n = 1 <;> simp [boolWord, weq, h]
 
+private theorem flag_nat (n : Nat) : (decide (n = 1)).toNat = weq n 1 := by
+  by_cases h : n = 1 <;> simp [weq, h]
+
 private theorem not_flag (n : Nat) :
     (!decide (n = 1)) = decide (weq n 1 = 0) := by
   by_cases h : n = 1 <;> simp [weq, h]
 
 private theorem addr_word (n : Nat) : (Address.ofWord n).val = wand n (2^160-1) := rfl
+private theorem field_word (s m : Nat) (w : U256) : (U256.field s m w).val = wand (wshr s w.val) m := rfl
+private theorem of_word (s m w : Nat) : fieldOf s m w = wand (wshr s w) m := rfl
+private theorem with_word (s k w v : Nat) : withField s k w v = wor (wand w k) (wshl s v) := rfl
 
 /-- Normalize typed actions before reification. External tables supply the
     decoder equations in addition to the common source rules. -/
@@ -230,13 +240,13 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) : CommandElabM Unit
   let .defnInfo info ← getConstInfo name | throwError "expected a definition"
   let (value,proof) ← liftTermElabM do
     let mut rules : SimpTheorems := {}
-    for n in rulesABI ++ #[``not_flag,``flag_word,``addr_word,
+    for n in rulesABI ++ #[``not_flag,``flag_word,``flag_nat,``addr_word,``field_word,``of_word,``with_word,
         ``View.lift_pure,``View.lift_bind,``View.lift_word,``View.lift_size,``View.lift_value,
         ``View.slot_eq,``View.arg_eq,``View.caller_eq,``View.address_eq,``View.map_eq,
         ``View.bind_eq,``View.pure_eq,``View.lift_eq,
         ``View.origin_eq,``View.gasprice_eq,``View.blockhash_eq,``View.coinbase_eq,
         ``View.timestamp_eq,``View.number_eq,``View.prevrandao_eq,``View.gaslimit_eq,
-        ``View.chainid_eq,``View.selfbalance_eq,``View.basefee_eq,``View.blobbasefee_eq,
+        ``View.chainid_eq,``View.selfbalance_eq,``View.basefee_eq,``View.blobbasefee_eq,``View.immutable_eq,
         ``Tx.bind_assoc,``Tx.pure_bind,``eq_self,``ite_true,``ite_false,``Bool.false_eq_true] do
       rules ← rules.addConst n
     for n in (accessors.getState (← getEnv)) ++ decls do rules ← rules.addDeclToUnfold n
@@ -264,16 +274,30 @@ private def linkCreate (name source : Name) : MetaM Unit := do
   let value := mkApp3 (mkConst ``DAG.linkedWith) read lhs proof
   addDecl (.thmDecl {name := name ++ `stdCore, type, value, levelParams := []})
 
+/-- How many immutable words the entry has. Every read names it. -/
+private def dataWords (e : Expr) : MetaM (Option Expr) := do
+  let some t := e.find? (·.isAppOfArity ``immutable 2) | return none
+  let n := t.getArg! 0
+  if (e.find? fun t => t.isAppOfArity ``immutable 2 && t.getArg! 0 != n).isSome then
+    throwError "an entry reads one immutables! block"
+  return some n
+
 private def linkEntry (name source : Name) : MetaM Unit := do
   let lhs := mkConst source
-  let rhs := mkApp (mkConst ``DAG.Entry.run) (mkConst (name ++ `read))
+  let words ← dataWords (← getConstInfo source).value!
+  let read := mkConst (name ++ `read)
+  let rhs := match words with
+    | none => mkApp (mkConst ``DAG.Entry.run) read
+    | some n => mkApp2 (mkConst ``DAG.Entry.runData) read n
   let proof ← withLocalDeclD `cd (mkConst ``TxCall) fun cd => do
     withLocalDeclD `hash (← mkArrow (toTypeExpr (List Nat)) (mkConst ``Nat)) fun hash =>
     withLocalDeclD `eq (mkApp2 (mkConst ``DAG.Represents) cd hash) fun eq =>
     withLocalDeclD `pre (mkConst ``Own) fun pre => do
       let h ← linkAction cd hash eq pre lhs
       mkLambdaFVars #[cd,hash,eq,pre] h
-  let linked := mkApp3 (mkConst ``DAG.linked) (mkConst (name ++ `read)) lhs proof
+  let linked := match words with
+    | none => mkApp3 (mkConst ``DAG.linked) read lhs proof
+    | some n => mkApp4 (mkConst ``DAG.linkedData) read n lhs proof
   let pr ← if name == source then pure linked else mkEqTrans (mkConst (source ++ `same)) linked
   checkEquation (name ++ `stdCore) (mkConst name) rhs pr
 
@@ -307,7 +331,8 @@ private def linkEntry (name source : Name) : MetaM Unit := do
     liftTermElabM <| linkEntry name source
     let eq := mkIdent (`_root_ ++ name ++ `stdCore)
     let runEq := mkIdent (`_root_ ++ name ++ `run_eq)
+    let run ← liftTermElabM <| DAG.runOf (name ++ `stdCore) body
     elabCommand (← `(theorem $runEq (cd : TxCall) (pre : Own) :
-        ($body).run cd pre = $id cd pre := congrFun (congrFun (Eq.symm $eq) cd) pre))
+        $run cd pre = $id cd pre := congrFun (congrFun (Eq.symm $eq) cd) pre))
 
 end Tarn.Read

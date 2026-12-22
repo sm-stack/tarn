@@ -7,9 +7,9 @@ open Tarn.Tx
 #guard_msgs in
 storage! TooWide { field : U264 }
 
-/-- error: packed neighbours require masked writes -/
-#guard_msgs in
+-- Neighbours share a slot, and only their own bits are written.
 storage! Packed { x : Bool, y : U8 }
+example : Packed.x = 0 ∧ Packed.y = 0 ∧ Packed.y.of 0x0703 = 7 := by decide +kernel
 
 /-- error: expected Mapping Address value -/
 #guard_msgs in

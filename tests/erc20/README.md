@@ -85,11 +85,9 @@ With `H(k,p) = keccak256(bytes32(k) ++ bytes32(p))`, balances use
 `H(owner,2)` and allowances use `H(spender,H(owner,3))`. The keys and slot
 numbers are big-endian. A field may be a byte-aligned unsigned integer of
 8 through 256 bits, a Bool, an Address, or an address-keyed mapping with
-another such field as value. The current API generates whole-slot indices
-and mapping helpers. The author supplies canonical words for narrow
-fields. The only narrow field here is the flag written as 1. Adjacent
-scalars that Solidity would pack together are rejected until masked
-updates are supported.
+another such field as value. The only narrow field here is the flag, alone
+in its slot and written as the word 1. Fields that share a slot are masked,
+as in the [vault](../vault/README.md).
 
 `make layout` generates `out/storage.lock.json` and diffs it against the
 [committed lock](storage.lock.json). The lock records field names, types,

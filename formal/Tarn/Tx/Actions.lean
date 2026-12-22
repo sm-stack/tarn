@@ -10,6 +10,19 @@ instance : HSub U256 U256 (Tx U256) := ⟨Checked.sub⟩
 
 def boolWord (b : Bool) : Nat := if b then 1 else 0
 
+/-- A field of a storage word. `mask` is as wide as the field. -/
+def fieldOf (shift mask w : Nat) : Nat := wand (wshr shift w) mask
+
+/-- The word with one field replaced. `keep` is zero where the field lies. -/
+def withField (shift keep w v : Nat) : Nat := wor (wand w keep) (wshl shift v)
+
+def U256.field (shift mask : Nat) (w : U256) : U256 :=
+  ⟨fieldOf shift mask w.val,Nat.lt_of_le_of_lt Nat.and_le_left (by
+    unfold wshr
+    split
+    · exact Nat.lt_of_le_of_lt (Nat.div_le_self ..) w.bound
+    · decide)⟩
+
 def argument (off : Nat) : Tx U256 := fun cd s =>
   .pure ⟨cd.toCall off, cd.toCall.word_lt off⟩ s
 
