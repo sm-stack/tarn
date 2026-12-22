@@ -324,6 +324,8 @@ fn mutants(code: &[u8]) {
         code
     };
     let fee = keep(bits(16), 168);
+    // A PUSH2 of a place counted from the words after the runtime.
+    let at = |place: i32| [&[0x61][..], &((code.len() as i32 + place) as u16).to_be_bytes()].concat();
     let cases: [(&str, Vec<u8>, Vec<u8>); 12] = [
         ("write shift", vec![0x60, 0xa8, 0x1b], vec![0x60, 0xa0, 0x1b]),
         ("nonce clobbered", fee.clone(), keep(bits(24), 168)),
@@ -332,11 +334,11 @@ fn mutants(code: &[u8]) {
         ("old field kept", fee, keep(U256::ZERO, 0)),
         ("read shift", vec![0x60, 0xa8, 0x1c], vec![0x60, 0xb0, 0x1c]),
         ("read mask", vec![0x61, 0xff, 0xff, 0x16], vec![0x61, 0x7f, 0xff, 0x16]),
-        ("word 0 a byte early", vec![0x61, 0x03, 0xbf], vec![0x61, 0x03, 0xbe]),
-        ("word 0 a byte late", vec![0x61, 0x03, 0xbf], vec![0x61, 0x03, 0xc0]),
-        ("word 1 for word 0", vec![0x61, 0x03, 0xbf], vec![0x61, 0x03, 0xdf]),
-        ("past the end", vec![0x61, 0x03, 0xdf], vec![0x61, 0x03, 0xff]),
-        ("from calldata", vec![0x61, 0x03, 0xdf, 0x5f, 0x39], vec![0x61, 0x03, 0xdf, 0x5f, 0x37]),
+        ("word 0 a byte early", at(0), at(-1)),
+        ("word 0 a byte late", at(0), at(1)),
+        ("word 1 for word 0", at(0), at(32)),
+        ("past the end", at(32), at(64)),
+        ("from calldata", [at(32), vec![0x5f, 0x39]].concat(), [at(32), vec![0x5f, 0x37]].concat()),
     ];
     for (name, old, new) in &cases {
         let at = code.windows(old.len()).position(|w| w == old).unwrap_or_else(|| panic!("{name} does not apply"));

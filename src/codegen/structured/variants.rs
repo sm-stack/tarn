@@ -336,18 +336,20 @@ fn emit_unit_as(low: &Lowered, places: &Places, opt: &Options, base: usize, func
         }
         // Use the region planner's binary fork for control only. Keep the
         // original effect nodes in both graphs and in the fact certificates.
+        let mut tree = low.clone();
+        let mut forks = Vec::new();
         if low.ops.iter().any(|op| matches!(op, LOp::Effect(crate::graph::Effect::Select, ..))) {
-            let mut tree = low.clone();
             super::turns::plan(&mut tree);
-            for op in &mut tree.ops {
+            for (id, op) in tree.ops.iter_mut().enumerate() {
                 if let LOp::Effect(crate::graph::Effect::Select, args, _) = *op {
                     let [c, y, n] = args.words()[..] else { return Err("invalid selector".into()) };
                     *op = LOp::Ite(c, y, n);
+                    forks.push(id);
                 }
             }
-            return emit_shaped(&tree, places, opt, base, function, functions, memory, Variant::default());
         }
-        return emit_shaped(low, places, opt, base, function, functions, memory, Variant::default());
+        super::polarity::plan(&mut tree, &forks);
+        return emit_shaped(&tree, places, opt, base, function, functions, memory, Variant::default());
     }
     if opt.pressure {
         let mut tests = HashSet::new();

@@ -1,5 +1,22 @@
 use super::*;
 
+/// REVERT with constant data. It goes to memory from 0, a word at a time:
+/// each word's bytes up to its last that is not zero, pushed as a number and
+/// shifted to the top. Then the length and the offset.
+pub(super) fn revert_with(code: &mut Vec<u8>, data: &[u8]) {
+    for (i, word) in data.chunks(32).enumerate() {
+        let kept = word.iter().rposition(|&byte| byte != 0).map_or(0, |last| last + 1);
+        code.extend(push_bytes(U256::from_be_slice(&word[..kept])));
+        if kept > 0 && kept < 32 {
+            code.extend([0x60, 8 * (32 - kept) as u8, 0x1b]);
+        }
+        code.extend(push_bytes(U256::from(MemoryMap::words(i))));
+        code.push(0x52);
+    }
+    code.extend(push_bytes(U256::from(data.len())));
+    code.extend([0x5f, 0xfd]);
+}
+
 impl<'a> Emitter<'a> {
     /// Reads of each value by `region` and the arms inside it.
     pub(super) fn reads(&self, region: usize, into: &mut Vec<u32>) -> Result<(), LayoutError> {
@@ -124,7 +141,7 @@ impl<'a> Emitter<'a> {
             self.plan.push(PlanLine::Raw("REVERT 3".into()));
         }
         at.cost += 13;
-        self.marks.push((self.code.len(), Mark::Fail(at.cost as i64)));
+        self.marks.push((self.code.len(), Mark::Fail(at.cost as i64, 5)));
         self.code.push(0x57);
         for asked in std::iter::once(asked).chain(pair) {
             self.paths.push(at.cost);
@@ -274,20 +291,8 @@ impl<'a> Emitter<'a> {
             self.code.extend(push_bytes(U256::from(4 + 32 * args.len())));
             self.code.extend([0x60, 28]);
         } else {
-            // The data into memory from 0, a word at a time: each word's bytes
-            // up to its last that is not zero, pushed as a number and shifted to
-            // the top. Then the length and the offset.
-            for (i, word) in data.chunks(32).enumerate() {
-                let kept = word.iter().rposition(|&byte| byte != 0).map_or(0, |last| last + 1);
-                self.code.extend(push_bytes(U256::from_be_slice(&word[..kept])));
-                if kept > 0 && kept < 32 {
-                    self.code.extend([0x60, 8 * (32 - kept) as u8, 0x1b]);
-                }
-                self.code.extend(push_bytes(U256::from(MemoryMap::words(i))));
-                self.code.push(0x52);
-            }
-            self.code.extend(push_bytes(U256::from(data.len())));
-            self.code.push(0x5f);
+            revert_with(&mut self.code, data);
+            self.code.pop();
         }
         self.plan.push(PlanLine::Raw(format!("REVERT {}", instructions(&self.code[before..]))));
         self.code.push(0xfd);

@@ -146,6 +146,10 @@ pub const TX: &[(&str, &str)] = &[
         "227541374a388e2a99faa893814e81ab179cdd443119a8763708ed5929aed1db",
     ),
     (
+        "Tx/Answers",
+        "3347bf42d484ae8fd337f6dcd6a280c64a82077148a704ba2f92ece2ba244428",
+    ),
+    (
         "Tx/Schema",
         "0b395372a7e1f24eda4d7a1e675be15cc4918a92875df30c8dc1ef56c2c82cec",
     ),
@@ -167,7 +171,7 @@ pub const TX: &[(&str, &str)] = &[
     ),
     (
         "Tx/Graph",
-        "d27c0ab197556406a87fc9c2b9080218c57abb94ce0a2ae4877e065dc97455dc",
+        "b66793ac0bc9ec86a3bfb7d6cc308c3528235524fe869f0780bd48e3734d1d44",
     ),
     (
         "Tx/Boundary",
@@ -179,7 +183,7 @@ pub const TX: &[(&str, &str)] = &[
     ),
     (
         "Tx/Control",
-        "bebe490d42763d3442ac8ce673906814f518c50b84291c6037551ba6e2a39b55",
+        "cae3d3651c49349ce97b5f5d2ec0b24ae9a0da764cbb980dbd6904dae07fe023",
     ),
     (
         "Tx/Counted",

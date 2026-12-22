@@ -28,25 +28,28 @@ example : (patch code makeArm.2.pc [0xf5] [0xf5]).any (accepts makeArm) = true :
 
 /-! ### Where the initcode is
 
-It has the 26 bytes from 384 (0x0180) on, and the operator the 32 after them,
-from 410 (0x019a) on. -/
+It has the 26 bytes after the code, and the operator the 32 after them. -/
 
-theorem sizes : code.length = 0x0180 ∧ Child.code.length = 26 := by decide +kernel
+theorem size : Child.code.length = 26 := by decide +kernel
 
-theorem rejectImageOffset : refused makeArm [0x61,0x01,0x80,0x5f,0x39] [0x61,0x01,0x7f,0x5f,0x39] = true := by
+/-- PUSH2 of a place in the initcode, and in the operator. -/
+private def image (n : Nat) := 0x61 :: Tarn.bytesOf 2 (code.length + n)
+private def operator (n : Nat) := image (26 + n)
+
+theorem rejectImageOffset : refused makeArm (image 0 ++ [0x5f,0x39]) (image 1 ++ [0x5f,0x39]) = true := by
   decide +kernel
-theorem rejectOperatorAsImage : refused makeArm [0x61,0x01,0x80,0x5f,0x39] [0x61,0x01,0x9a,0x5f,0x39] = true := by
+theorem rejectOperatorAsImage : refused makeArm (image 0 ++ [0x5f,0x39]) (operator 0 ++ [0x5f,0x39]) = true := by
   decide +kernel
-theorem rejectLongImage : refused makeArm [0x60,0x1a,0x61,0x01,0x80] [0x60,0x3a,0x61,0x01,0x80] = true := by
+theorem rejectLongImage : refused makeArm ([0x60,0x1a] ++ image 0) ([0x60,0x3a] ++ image 0) = true := by
   decide +kernel
 
 /-! ### Where the operator is -/
 
-theorem rejectImageAsOperator : refused operatorArm [0x61,0x01,0x9a] [0x61,0x01,0x80] = true := by decide +kernel
-theorem rejectOperatorOffset : refused operatorArm [0x61,0x01,0x9a] [0x61,0x01,0x99] = true := by decide +kernel
+theorem rejectImageAsOperator : refused operatorArm (operator 0) (image 0) = true := by decide +kernel
+theorem rejectOperatorOffset : refused operatorArm (operator 0) (operator 1) = true := by decide +kernel
 theorem rejectOperatorLength : refused operatorArm [0x60,0x20,0x61] [0x60,0x1f,0x61] = true := by decide +kernel
-theorem rejectOperatorOfMake : refused makeArm [0x61,0x01,0x9a] [0x61,0x01,0x80] = true := by decide +kernel
-theorem rejectOperatorOfOpen : refused setOpenArm [0x61,0x01,0x9a] [0x61,0x01,0x80] = true := by decide +kernel
+theorem rejectOperatorOfMake : refused makeArm (operator 0) (image 0) = true := by decide +kernel
+theorem rejectOperatorOfOpen : refused setOpenArm (operator 0) (image 0) = true := by decide +kernel
 /-- With another length for the initcode the word is somewhere else. -/
 theorem rejectOtherImage : (accepts operatorArm code &&
     !accepts operatorArm code {cuts with image := 0} &&

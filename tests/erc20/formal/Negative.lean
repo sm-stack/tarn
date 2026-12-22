@@ -1,5 +1,6 @@
 import Spec
 import Lean
+import Tarn.Tx.Patch
 
 open Tarn.Tx
 
@@ -55,7 +56,8 @@ theorem rejectMissingTransferFrom :
     checkWith (some (arms.take 6)) dispatch.read.nodes witness cuts code
       dispatch.read.body (cut 0 []) none = false := by decide +kernel
 -- Locate the literal RETURN suffix inside the actual name arm. The
--- second mutation replaces it by PUSH2/JUMP to decimals' one-word exit.
+-- second mutation replaces it by PUSH2/JUMP to decimals, which returns one
+-- word.
 private def suffix := nameArm.2.pc + (code.drop nameArm.2.pc).idxOf 0xf3 - 3
 private def acceptsName (bs : List Nat) :=
   check dispatch.read.nodes witness cuts bs nameArm.1 nameArm.2 none
@@ -64,11 +66,61 @@ theorem rejectShortName :
     (code.drop suffix).take 4 = [0x60,96,0x5f,0xf3] ∧
     acceptsName (code.set (suffix+1) 32) = false := by decide +kernel
 
-private def dst := decimalsArm.2.pc + (code.drop decimalsArm.2.pc).idxOf 0xf3 - 8
+private def dst := decimalsArm.2.pc + (code.drop decimalsArm.2.pc).idxOf 0x5b
 theorem rejectNameToDecimals :
-    (code.drop dst).take 9 = [0x5b,0x60,18,0x5f,0x52,0x60,32,0x5f,0xf3] ∧
+    code[dst]? = some 0x5b ∧
     acceptsName (code.take suffix ++ [0x61,dst/256,dst%256,0x56] ++ code.drop (suffix+4)) = false :=
   by decide +kernel
+
+/-! ### Where a check jumps when it fails
+
+The code ends with the two stubs that all methods share, the empty revert
+and `Panic(0x11)`. -/
+
+private def refused (a : Arm) (old new : List Nat) : Bool :=
+  stands dispatch.read.nodes witness cuts code a old && refuses dispatch.read.nodes witness cuts code a old new
+
+private def panic := code.length - 23
+private def empty := panic - 4
+private def jump (pc : Nat) := 0x61 :: Tarn.bytesOf 2 pc ++ [0x57]
+
+theorem stubs : code.drop empty = [0x5b,0x5f,0x5f,0xfd,
+    0x5b,0x63,0x4e,0x48,0x7b,0x71,0x60,0xe0,0x1b,0x5f,0x52,0x60,0x11,0x60,0xe0,0x1b,0x60,0x20,0x52,
+    0x60,0x24,0x5f,0xfd] := by decide +kernel
+
+/-- `transfer` as if it asked for the overflow and not for its absence. -/
+private def flipped : Flow → Flow
+  | .require i d p => match dispatch.read.nodes[i]? with
+    | some (.op .iszero [x]) => .require x d p
+    | _ => .require i d (flipped p)
+  | .read q j p => .read q j (flipped p)
+  | .write t x y p => .write t x y (flipped p)
+  | p => p
+
+theorem rejectFlippedSource : (flipped transferArm.1 != transferArm.1 &&
+    check dispatch.read.nodes witness cuts code transferArm.1 transferArm.2 none &&
+    !check dispatch.read.nodes witness cuts code (flipped transferArm.1) transferArm.2 none) = true := by
+  decide +kernel
+/-- EQ for OR: without value it reverts where the calldata is long enough,
+    and goes on where it is not. -/
+theorem rejectFlippedCode : refused totalSupplyArm ([0x34,0x17] ++ jump empty) ([0x34,0x14] ++ jump empty) = true := by
+  decide +kernel
+
+/-- One stub with another code is wrong for every method that jumps there. -/
+theorem rejectPanicCode : ([transferArm,infiniteArm,finiteArm].all fun a =>
+    refused a [0x60,0x11,0x60,0xe0,0x1b] [0x60,0x12,0x60,0xe0,0x1b]) = true := by decide +kernel
+theorem rejectPanicSelector : refused transferArm [0x63,0x4e,0x48,0x7b,0x71] [0x63,0x4e,0x48,0x7b,0x72] = true := by
+  decide +kernel
+
+/-- Each check with the stub of the other. -/
+theorem rejectEmptyForPanic : refused transferArm (0x10 :: jump panic) (0x10 :: jump empty) = true := by decide +kernel
+theorem rejectPanicForEmpty : refused transferArm (0x17 :: jump empty) (0x17 :: jump panic) = true := by decide +kernel
+/-- To a method, and into a stub. -/
+theorem rejectMethodForPanic : refused transferArm (0x10 :: jump panic) (0x10 :: jump dst) = true := by decide +kernel
+theorem rejectNoStub : refused transferArm (0x10 :: jump panic) (0x10 :: jump (panic+1)) = true := by decide +kernel
+/-- The failure goes on to the next instruction. -/
+theorem rejectDroppedCheck : refused transferArm (0x10 :: jump panic) [0x10,0x50,0x5b,0x5b,0x5b] = true := by
+  decide +kernel
 end Verified
 
 /-! Constructor. Each mutant changes one operand of a rule in Copy.lean. -/
@@ -78,36 +130,39 @@ open DAG
 private def rejects (bad : List Nat) (l : Layout := cuts) : Bool :=
   !check create.read.nodes witness l bad create.read.body (cut 0 []) none
 
+-- The runtime follows the constructor, and the arguments follow it.
+private def size := Verified.code.length
 -- PUSH1 32, PUSH2 offset, PUSH0, CODECOPY, PUSH0, MLOAD for each argument.
 private def first := code.idxOf 0x39 - 6
 private def second := first + 7 + (code.drop (first+7)).idxOf 0x39 - 6
--- PUSH2 length, PUSH2 offset, PUSH0, CODECOPY, PUSH2 total, PUSH0, RETURN.
-private def last := code.length - 13
+-- PUSH2 length, PUSH2 offset, PUSH0, CODECOPY, PUSH2 total, PUSH0, RETURN
+-- and the stub where the constructor reverts.
+private def last := code.length - 17
 
 theorem shape :
-    (code.drop first).take 9 = [0x60,32,0x61,(code.length+1155)/256,(code.length+1155)%256,0x5f,0x39,0x5f,0x51] ∧
-    (code.drop second).take 9 = [0x60,32,0x61,(code.length+1187)/256,(code.length+1187)%256,0x5f,0x39,0x5f,0x51] ∧
-    code.drop last = [0x61,1155/256,1155%256,0x61,0,code.length,0x5f,0x39,0x61,1155/256,1155%256,0x5f,0xf3] := by
+    (code.drop first).take 9 = [0x60,32,0x61,(code.length+size)/256,(code.length+size)%256,0x5f,0x39,0x5f,0x51] ∧
+    (code.drop second).take 9 = [0x60,32,0x61,(code.length+size+32)/256,(code.length+size+32)%256,0x5f,0x39,0x5f,0x51] ∧
+    code.drop last = [0x61,size/256,size%256,0x61,0,code.length,0x5f,0x39,0x61,size/256,size%256,0x5f,0xf3,0x5b,0x5f,0x5f,0xfd] := by
   decide +kernel
 
 theorem rejectArgument :
     -- The byte before, the next word, the first word twice.
-    (rejects (code.set (first+4) ((code.length+1154)%256)) &&
-     rejects (code.set (first+4) ((code.length+1187)%256)) &&
-     rejects (code.set (second+4) ((code.length+1155)%256))) = true ∧
+    (rejects (code.set (first+4) ((code.length+size-1)%256)) &&
+     rejects (code.set (first+4) ((code.length+size+32)%256)) &&
+     rejects (code.set (second+4) ((code.length+size)%256))) = true ∧
     -- 31 bytes, another place in memory, CALLDATACOPY, no copy.
     (rejects (code.set (first+1) 31) && rejects (code.set (first+5) 0x59) &&
      rejects (code.set (first+6) 0x37) && rejects (code.set (first+6) 0x5b)) = true := by decide +kernel
 
 theorem rejectInstall :
     -- One byte early, one byte short, one byte short to the caller.
-    (rejects (code.set (last+5) (code.length-1)) && rejects (code.set (last+2) (1155%256-1)) &&
-     rejects (code.set (last+10) (1155%256-1))) = true ∧
+    (rejects (code.set (last+5) (code.length-1)) && rejects (code.set (last+2) (size%256-1)) &&
+     rejects (code.set (last+10) (size%256-1))) = true ∧
     -- EXTCODECOPY and CALLDATACOPY for CODECOPY, REVERT for RETURN.
     (rejects (code.set (last+7) 0x3c) && rejects (code.set (last+7) 0x37) &&
      rejects (code.set (last+12) 0xfd)) = true ∧
     -- A layout made for a runtime one byte shorter.
-    rejects code {cuts with image := 1154} = true := by decide +kernel
+    rejects code {cuts with image := size-1} = true := by decide +kernel
 
 /-- A changed runtime byte is returned as it stands, so what is created is
     not the proved runtime. -/

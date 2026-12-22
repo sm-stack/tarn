@@ -165,11 +165,12 @@ fn a_callee_cannot_enter_the_vault_while_it_pays() {
 #[ignore = "requires the generated witnesses, run make -C tests/router check"]
 fn it_is_the_lock_that_refuses_them() {
     let mut w = world();
-    // PUSH0 TLOAD ISZERO becomes PUSH1 1 JUMPDEST: always open, one word up.
+    // PUSH0 TLOAD, before the jump to the revert, becomes PUSH0 JUMPDEST:
+    // always open.
     let mut code = w.code_at(VAULT);
-    let tests: Vec<_> = (0..code.len() - 2).filter(|&i| code[i..i + 3] == [0x5f, 0x5c, 0x15]).collect();
+    let tests: Vec<_> = (0..code.len() - 2).filter(|&i| code[i..i + 3] == [0x5f, 0x5c, 0x61]).collect();
     assert_eq!(tests.len(), 4, "deposit, withdraw, receive and fallback");
-    tests.into_iter().for_each(|i| code[i..i + 3].copy_from_slice(&[0x60, 1, 0x5b]));
+    tests.into_iter().for_each(|i| code[i..i + 3].copy_from_slice(&[0x5f, 0x5b, 0x61]));
     w.deploy(VAULT, &code);
     w.deploy(THEM, &attacker());
     assert_eq!(send(&mut w, VAULT, BOB, 500, &encode(DEPOSIT, &[])), returns(&[n(500)]));

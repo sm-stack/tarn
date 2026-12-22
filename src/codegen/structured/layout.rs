@@ -782,6 +782,8 @@ pub(super) fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: 
         heads: HashMap::new(),
         compact: variant.compact && frame.is_none() && opt.array_base == 0,
         failure: None,
+        stubs: Vec::new(),
+        reverts: Vec::new(),
         position,
         inverse: &places.inverse,
         p: b.p,
@@ -1055,6 +1057,7 @@ pub(super) fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: 
         e.place(label);
         e.code.extend([0x5f, 0x5f, 0xfd]);
     }
+    e.lay_stubs();
     e.gather_apart();
     // The gas at the turns expected: the mean over the counts around that
     // number, the same counts whatever the form, so that a form that takes

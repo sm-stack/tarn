@@ -8,7 +8,7 @@ Deploy `out/Creation.hex` followed by two ABI words, `owner` and `amount`.
 ## What is proved
 
 `Verified.bytecode` in [Statements](formal/Statements.lean) states that the
-750-byte runtime behaves as `dispatch` for every call and storage, whatever
+685-byte runtime behaves as `dispatch` for every call and storage, whatever
 the arrays hold and however long they are. `Created.bytecode` covers the
 creation frame. [Spec](formal/Spec.lean) derives `batch_result`: a batch that
 returned had two arrays of one length, returned the sum of the amounts
@@ -45,12 +45,12 @@ larger than solc's.
 
 | Case | Calls | Tarn | solc | Difference |
 | --- | ---: | ---: | ---: | ---: |
-| 0 items | 210 | 24,497 | 24,516 | −19 |
-| 1 item | 191 | 32,676 | 32,724 | −48 |
-| 4 items | 118 | 48,458 | 48,593 | −135 |
-| 20 items | 1 | 99,441 | 100,040 | −599 |
-| 100 items | 1 | 330,237 | 333,156 | −2,919 |
-| `balanceOf` | 5 | 23,691 | 23,761 | −70 |
-| `totalSupply` | 2 | 23,254 | 23,319 | −65 |
-| Runtime bytes | | 750 | 667 | +83 |
-| Init code bytes | | 885 | 848 | +37 |
+| 0 items | 210 | 24,489 | 24,516 | −27 |
+| 1 item | 191 | 32,656 | 32,724 | −68 |
+| 4 items | 118 | 48,402 | 48,593 | −191 |
+| 20 items | 1 | 99,193 | 100,040 | −847 |
+| 100 items | 1 | 329,029 | 333,156 | −4,127 |
+| `balanceOf` | 5 | 23,687 | 23,761 | −74 |
+| `totalSupply` | 2 | 23,250 | 23,319 | −69 |
+| Runtime bytes | | 685 | 667 | +18 |
+| Init code bytes | | 814 | 848 | −34 |
