@@ -139,7 +139,7 @@ theorem factory_installs {addr : Nat} {salt : Option Nat} {init : List Nat} {st 
     (runs : ∀ cd s, Tarn.Tx.Runs cd s init (out cd s))
     (h : Answered s e f (.create 0 salt init) (.ok addr st added))
     (builds : ∀ c msg k, EthLib.Execution.Evm.step .fusaka e = .ok (.child c msg k) →
-      msg.target = none → Builds c msg) :
+      msg.target = none → bytes msg.code = init → Builds c msg) :
     ∃ (a : Address) (cd' : TxCall) (s₀ : Own) (u : Substate), addr = a.toU256.toNat ∧
       ¬ Occupied a e.state ∧ cd'.self % 2^160 = addr ∧ cd'.value = 0 ∧ cd'.static = false ∧
       cd'.sender % 2^160 = e.message.currentTarget.toU256.toNat ∧
@@ -165,7 +165,7 @@ theorem factory_installs {addr : Nat} {salt : Option Nat} {init : List Nat} {st 
         subst hp; subst hv'
         rcases serves with ⟨_,ex⟩ | ⟨_,_,_,bad⟩
         case inr => exact absurd ordinary bad
-        obtain ⟨cd',env,rest⟩ := builds _ _ _ hs starts.target _ prep
+        obtain ⟨cd',env,rest⟩ := builds _ _ _ hs starts.target ((starts.init aligned).trans hi) _ prep
         obtain ⟨matching,guarded⟩ := rest z ⟨msg.gas,Nat.le_refl _,ex⟩
         have world : World msg.currentTarget ⟨(seen msg.currentTarget p).store,[]⟩ p c.substate.child :=
           World.of_seen rfl

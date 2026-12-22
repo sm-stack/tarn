@@ -32,7 +32,7 @@ and proves its empty return decodes correctly. This standalone package needs nei
 optimizer, generates the witnesses of `tests/erc20`, `tests/router` and
 `tests/factory` where they are, since none is checked in, and runs
 `lake build` in `bridges/ethlib/`, including [regression tests](Bridge/Examples.lean)
-and [221 axiom checks](AxiomsCheck.lean) using `#guard_msgs`. It then runs
+and [225 axiom checks](AxiomsCheck.lean) using `#guard_msgs`. It then runs
 `lake env leanchecker --fresh --verbose AxiomsCheck` over the entire
 stateless and stateful import closure. The offline
 `make check` target runs separately. To repeat just the axiom checks after
@@ -346,8 +346,8 @@ output as data, or none where no child ran.
 `create2At` takes the hash from `cd.chain.hash`, which `Env` ties to EthLib's
 Keccak-256, so a Spec about the source can use it. `factory_installs` is for a
 creation without value. Its premise `Builds` asks `Env`, `Matches` and
-`Discipline` of the initcode's own frame. The last two are empty for an
-initcode without a closed STATICCALL, given a chain function without code. As in
+`Discipline` of the initcode's own frame. `plain_builds` proves it for an
+initcode that passes `plainCode`, its arguments included. As in
 [Creation messages](#creation-messages), the hash of the returned code must
 not be that of empty code.
 
@@ -377,8 +377,11 @@ fail. It gives:
   owner in slot 0 and zero in every other slot.
 
 `WalletRun.bytecode` says what that runtime does. The premises are
-`Execution`, `Discipline`, the shape of the call and `Builds` of each creation
-in the run. `Born` is not a claim about the end of the frame or of the
+`Started`, a chain function without code (`inspect` copies some), the shape of
+the call and `Builds` of each creation of the wallet's initcode in the run.
+`Deploy.builds` proves the last for an owner whose 32 bytes pass `bareCode`.
+For the others it stays a hypothesis: the owner stands behind the initcode,
+nothing jumps there, and the scan cannot tell. `Born` is not a claim about the end of the frame or of the
 transaction. No EthLib run of this code is constructed. The calls in revm are
 the test that such runs exist, and [MakeExample](Bridge/MakeExample.lean) is
 the concrete run for the theorems underneath.
@@ -409,8 +412,15 @@ DELEGATECALL and CALLCODE, which run foreign code as the account itself.
 `Faithful` and `Outer` are hypotheses about the messages that come back to the
 contract. Each runs the proved code (no precompile address, no code changed by
 EIP-7702), and has an `Env`, `Matches` and `Discipline` of its own. The last
-two are empty for a contract without a closed STATICCALL, given a chain
-function without code. `Trace.faithful` proves them for a concrete run.
+two come from the code alone where it has no closed STATICCALL.
+[Scan](Bridge/Scan.lean) has the test `plainCode`, one pass that skips the
+data of each PUSH and takes a STATICCALL only right after a PUSH of a gas
+other than `W - 1`, and `plain_matches`, `plain_discipline`, `plain_faithful`
+and `Started.outer` for a code that passes. A code with an EXTCODECOPY passes
+`plainCode true`, and then the chain function must have no code. A code with
+neither byte passes `bareCode`. `Env` holds of
+every message (`env`). What is left is `Carries`: the message runs this code
+and no precompile. `Trace.faithful` proves it for a concrete run.
 [LockExample](Bridge/LockExample.lean) fills `Locks` and `Outer` together: a
 contract of 31 bytes takes a transient lock and calls an account that calls it
 back. `LockExample.unchanged` is `locked_run` at that frame, and
@@ -427,8 +437,10 @@ CALL that forwards all gas. `Vault.locks` is the source's side of the lock.
 message changes the vault's storage or logs in its name. `Vault.withdrawal`
 says of a `withdraw` frame that did not fail that the caller's balance and the
 total fell by the amount once, the lock is open and one event was added,
-whoever was paid. Its premises are `Outer`, a call of the right shape and that
-the hash does not put the caller's balance in slot 0. No theorem here covers
+whoever was paid. Its premises are `Started`, a call of the right shape, that
+the hash does not put the caller's balance in slot 0, and `Carries` of the
+messages back to the vault. The scan of its code gives `Matches` and
+`Discipline`: its one STATICCALL, in `across`, is open. No theorem here covers
 the vault's ether, and no EthLib run of this code is constructed. The calls in
 revm are the test that such runs exist.
 

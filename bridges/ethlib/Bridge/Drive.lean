@@ -3,8 +3,7 @@
    value or exceptional halt, and no STATICCALL.
    Prove each step by itself. The kernel cannot evaluate a whole run in a
    reasonable amount of memory. -/
-import Bridge.Reentry
-import Bridge.Factory
+import Bridge.Scan
 import Tarn.Surface.Read.Link
 
 namespace Osaka.Tx.Drive
@@ -318,26 +317,6 @@ private theorem sent_in {e z c : Frame} {msg : Msg} (tr : Trace H e z) (h : Sent
     | make _ _ hs' p holds body dep => rw [hs] at hs'; cases hs'; exact ⟨holds,.inr ⟨p,_,_,dep,body⟩⟩
   | next live hs _ ih => exact ih (tr.at (.next live hs .refl))
   | later live hs body back _ ih => exact ih (tr.at (.child live hs body back .refl))
-
-/-- The Tx environment of a message. -/
-def callOf (msg : Msg) : TxCall :=
-  ⟨inputOf msg,msg.caller.toU256.toNat,msg.isStatic,msg.currentTarget.toU256.toNat,context msg⟩
-
-private theorem narrow (a : Address) : a.toU256.toNat % 2^160 = a.toU256.toNat := by
-  have low := Kernel.beNat_lt (a.toList.map UInt8.toNat) 0 0 (by
-    intro b hb
-    obtain ⟨x,_,rfl⟩ := List.mem_map.mp hb
-    exact x.toNat_lt) (by decide)
-  have len : (a.toList.map UInt8.toNat).length = 20 := by simp
-  rw [len,← ofBE_eq] at low
-  have low : ByteOrder.ofBE a.toList < 2^160 := low
-  unfold Address.toU256
-  rw [BitVec.toNat_ofNat,Nat.mod_eq_of_lt (Nat.lt_trans low (by decide))]
-  exact Nat.mod_eq_of_lt low
-
-theorem env (msg : Msg) (t : TransactionState) (u : Substate) (g : Nat) :
-    Env (callOf msg) (start msg t u g) :=
-  ⟨input_ok msg t u g,narrow _,(Nat.mod_mod ..).trans (narrow _),rfl,rfl⟩
 
 /-- Every message back to `b` in this run is faithful, if it has the code. -/
 theorem Trace.faithful {root z : Frame} {code : List Nat} {b : Address}
