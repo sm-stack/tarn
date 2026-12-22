@@ -214,6 +214,8 @@ pub struct Structured {
     pub paths: Vec<u32>,
     /// The arms of an ordered frame's dispatch, from the first test on.
     pub methods: Vec<Method>,
+    /// The frame whole: its arms and what no test of the dispatch takes.
+    pub whole: Method,
     /// Places in `code` holding a two-byte offset into this code itself: a
     /// jump's target, the address a call returns to. They move with the code.
     pub jumps: Vec<usize>,
@@ -319,12 +321,22 @@ fn raise(steps: &mut [Step], by: u32) {
     }
 }
 
-/// An arm of the dispatch of an ordered frame: its bytes, and what each of
-/// its ways through costs up to where it returns.
+/// What a call that reverts may cost more in a layout that is cheaper.
+const REVERT_ALLOWANCE: u32 = 16;
+
+/// An arm of the dispatch of an ordered frame, or all of it: its bytes,
+/// what each of its ways through costs from the start of the frame to where
+/// it returns, reverts or ends its first turn, which of those ways revert,
+/// and what each way through a turn costs from the head of its loop. A
+/// turn's own cost is apart, since what is saved ahead of a loop is saved
+/// once and what a turn takes more is paid by every turn. Every layout of
+/// one frame has them in one order.
 #[derive(Clone, Default, Debug)]
 pub struct Method {
     pub size: usize,
     pub returns: Vec<u32>,
+    pub reverts: Vec<usize>,
+    pub turns: Vec<u32>,
 }
 
 impl Method {
@@ -332,6 +344,22 @@ impl Method {
     /// code of the whole.
     pub fn price(&self, runs: u64, ways: usize) -> u64 {
         self.returns.iter().map(|&g| u64::from(g)).sum::<u64>() * runs + (self.size * 200 * ways) as u64
+    }
+
+    /// The ways and turns of the same frame laid out again, each with what
+    /// it costs in `old` and whether it reverts. None if they are not the
+    /// same ones.
+    fn beside<'a>(&'a self, old: &'a Self) -> Option<impl Iterator<Item = (u32, u32, bool)> + 'a> {
+        (self.returns.len() == old.returns.len() && self.reverts == old.reverts && self.turns.len() == old.turns.len()).then(|| {
+            let ways = self.returns.iter().zip(&old.returns).enumerate().map(|(k, (&new, &old))| (new, old, self.reverts.contains(&k)));
+            ways.chain(self.turns.iter().zip(&old.turns).map(|(&new, &old)| (new, old, false)))
+        })
+    }
+
+    /// No way that returns and no turn costs more than in `old`, and one
+    /// that reverts not more than `no_way_dearer` lets it.
+    pub fn nowhere_dearer(&self, old: &Self) -> bool {
+        self.beside(old).is_some_and(|mut each| each.all(|(new, old, reverts)| new <= old + if reverts { REVERT_ALLOWANCE } else { 0 }))
     }
 }
 
@@ -456,7 +484,7 @@ fn no_way_dearer(new: &Structured, old: &Structured) -> bool {
     bare(&new.trace, &mut tests);
     bare(&old.trace, &mut tests);
     let alone: HashSet<u32> = tests.into_iter().filter(|&(_, bare)| bare).map(|(test, _)| test).collect();
-    let allowance = if new.gas < old.gas || new.code.len() < old.code.len() { 16 } else { 0 };
+    let allowance = if new.gas < old.gas || new.code.len() < old.code.len() { REVERT_ALLOWANCE as i64 } else { 0 };
     none_dearer((new.gas as i64, &new.trace), (old.gas as i64, &old.trace), &alone, allowance)
 }
 
@@ -562,16 +590,17 @@ impl Structured {
             && no_way_dearer(self, old)
     }
 
-    /// No call of an ordered frame takes two of its methods. Take what is
-    /// cheaper for all ways that return together, with the code, though
-    /// one way gets a little dearer.
+    /// The ways of an ordered frame are compared one by one: none that
+    /// returns and no turn of a loop may cost more, and one has to cost
+    /// less. A way that reverts may cost a little more (`nowhere_dearer`).
+    /// The bytes must be worth it over `runs` calls of each way.
     pub fn improves_ways(&self, old: &Self, runs: u64) -> bool {
-        let ways: usize = self.methods.iter().map(|m| m.returns.len()).sum();
-        let price = |s: &Self| s.methods.iter().map(|m| Method { size: 0, ..m.clone() }.price(runs, ways)).sum::<u64>()
-            + (s.linked().len() * 200 * ways) as u64;
-        ways > 0 && self.memory_end <= old.memory_end && self.top <= old.top
+        let ways = self.whole.returns.len();
+        let price = |s: &Self| Method { size: s.linked().len(), ..s.whole.clone() }.price(runs, ways);
+        !self.methods.is_empty() && self.memory_end <= old.memory_end && self.top <= old.top
             && self.methods.len() == old.methods.len()
-            && self.methods.iter().zip(&old.methods).all(|(a, b)| a.returns.len() == b.returns.len())
+            && self.whole.nowhere_dearer(&old.whole)
+            && self.whole.beside(&old.whole).is_some_and(|mut each| each.any(|(new, old, reverts)| !reverts && new < old))
             && price(self) < price(old)
     }
 
@@ -939,8 +968,10 @@ struct Emitter<'a> {
     paths: Vec<u32>,
     /// See `Structured::methods`.
     methods: Vec<Method>,
+    /// See `Structured::whole`.
+    whole: Method,
     /// What `Options::arm_forms` names.
-    forms: &'a [Options; 5],
+    forms: &'a [Options; 6],
     /// The region the dispatch has come to, and how many arms it has left.
     spine: (usize, usize),
     /// The operations whose word must be nonzero, each with the data to revert

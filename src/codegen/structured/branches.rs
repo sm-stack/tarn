@@ -162,6 +162,7 @@ impl<'a> Emitter<'a> {
             self.fork(id, std::mem::take(&mut pending), at, need, &[], &mut join, true)?;
             if self.direct_returns {
                 at = LiveState { cost: *join.costs.iter().max().ok_or("empty return tree")?, ..Default::default() };
+                self.whole.returns = join.costs;
                 need.fill(0);
                 continue;
             }
@@ -311,10 +312,18 @@ impl<'a> Emitter<'a> {
         self.marks.push((self.code.len(), Mark::Side(0, 0)));
         self.code.push(0x57);
 
-        let arm = (self.direct_returns && home == self.spine.0).then(|| {
-            self.spine = (other, self.spine.1 + 1);
-            self.spine.1 - 1
-        });
+        // A contract with a receive tests for calldata first. Its methods
+        // are all where there is some.
+        let dispatch = self.direct_returns && home == self.spine.0;
+        let arm = if dispatch && matches!(self.low.ops[c as usize], LOp::Size) {
+            self.spine.0 = taken;
+            None
+        } else {
+            dispatch.then(|| {
+                self.spine = (other, self.spine.1 + 1);
+                self.spine.1 - 1
+            })
+        };
         // What each side still reads: everything ahead but the other side.
         let (mut in_taken, mut in_other) = (vec![0u32; need.len()], vec![0u32; need.len()]);
         self.reads(taken, &mut in_taken)?;
@@ -486,13 +495,13 @@ impl<'a> Emitter<'a> {
                 let live = |stack: &[u32]| stack.last().is_none_or(|&v| need_taken[v as usize] > 0);
                 start = self.settle(start, &need_taken, live, None)?;
             }
-            let start_at = self.code.len();
+            let (start_at, turned) = (self.code.len(), self.whole.turns.len());
             self.side(taken, start, &mut need_taken, Vec::new(), ends(self, true), join, !apart && falls)?;
             self.opt = opt;
             if self.direct_returns { self.share_revert(to_taken); }
             if let Some(k) = arm {
                 if self.methods.len() <= k { self.methods.resize(k + 1, Method::default()); }
-                self.methods[k] = Method { size: self.code.len() - start_at, returns: join.costs[between..].to_vec() };
+                self.methods[k] = Method { size: self.code.len() - start_at, returns: join.costs[between..].to_vec(), reverts: self.whole.reverts.iter().filter(|&&way| way >= between).map(|way| way - between).collect(), turns: self.whole.turns[turned..].to_vec() };
             }
             let mut steps_taken = self.trace.pop().expect("the side's steps");
             // What each side costs at most, to where the sides meet: a call
@@ -907,6 +916,9 @@ impl<'a> Emitter<'a> {
                 return Ok(());
             }
             let cost = self.return_tail(last).ok_or("expected a terminal return")?;
+            if matches!(self.low.ops[last], LOp::Effect(crate::graph::Effect::Revert | crate::graph::Effect::Bubble, ..)) {
+                self.whole.reverts.push(join.costs.len());
+            }
             join.costs.push(at.cost + cost as u32);
             return Ok(());
         }

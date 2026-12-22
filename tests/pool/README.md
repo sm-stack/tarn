@@ -16,9 +16,8 @@ slots with three fields each, and no rule was written for it.
 
 `token0`, `token1` and `owner` are immutable words after the runtime, and the
 transient word 0 is the lock. `swap` takes either direction with one code: it
-picks the reserves and the tokens by a word that is 0 or 1. Its code has up
-to 22 words on the stack and that of `mint` up to 26, of which 8 are constants
-that all methods share.
+picks the reserves and the tokens by a word that is 0 or 1. The code has up to
+22 words on the stack.
 
 What the pool does not do: it believes a token that answers 1, so a token
 that takes a fee of its own leaves it with less than its reserves say. The

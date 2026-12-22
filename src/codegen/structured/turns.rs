@@ -11,6 +11,8 @@ use crate::graph::Parts;
 pub(super) struct Turn {
     label: usize,
     stack: Vec<u32>,
+    /// What the way to it costs.
+    cost: u32,
 }
 
 /// Name each turn's head, and have the head and the turn read what the loop
@@ -96,7 +98,7 @@ impl Emitter<'_> {
         self.cut("SEG");
         self.place(label);
         at.cost += 1;
-        self.heads.insert(id, Turn { label, stack: at.stack.clone() });
+        self.heads.insert(id, Turn { label, stack: at.stack.clone(), cost: at.cost });
         Ok(at)
     }
 
@@ -116,6 +118,8 @@ impl Emitter<'_> {
         self.code.push(0x56);
         self.steps += 1;
         self.cut("SEG");
+        // The turn begins at its head's JUMPDEST.
+        self.whole.turns.push(at.cost + 12 - turn.cost);
         Ok(at.cost + 11)
     }
 }

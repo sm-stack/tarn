@@ -133,7 +133,7 @@ does. Build the projects first.
 | router/vault | router init, a second time | reverts | 2283 | 2283 |
 | router/vault | router put, new holder | ok | 64109 | 250049 |
 | router/vault | router put, old holder | ok | 29909 | 54209 |
-| router/vault | router take | ok | 37295 | 63895 |
+| router/vault | router take | ok | 37293 | 63893 |
 | router/vault | router take, too much | reverts | 2397 | 2397 |
 | router/vault | router shares | ok | 2379 | 2379 |
 | router/vault | router backing | ok | 7499 | 7999 |
@@ -210,7 +210,7 @@ does. Build the projects first.
 | deployer | unknown selector | reverts | 84 | 84 |
 | deployer | a byte short | reverts | 112 | 112 |
 | deployer | value where none is taken | reverts | 112 | 112 |
-| pool | creation transaction | ok | 799102 | 5488542 |
+| pool | creation transaction | ok | 801262 | 5504002 |
 | pool | swap, no shares yet | reverts | 2588 | 2588 |
 | pool | seed | ok | 75082 | 339942 |
 | pool | seed, a second time | reverts | 2544 | 2544 |
@@ -221,16 +221,16 @@ does. Build the projects first.
 | pool | swap, expired | reverts | 464 | 464 |
 | pool | swap, less than asked | reverts | 9732 | 9732 |
 | pool | swap, nothing out | reverts | 9731 | 9731 |
-| pool | mint, new holder | ok | 45802 | 149022 |
-| pool | mint, old holder | ok | 28702 | 51102 |
-| pool | mint, more than allowed | reverts | 9597 | 9597 |
+| pool | mint, new holder | ok | 45781 | 149001 |
+| pool | mint, old holder | ok | 28681 | 51081 |
+| pool | mint, more than allowed | reverts | 9606 | 9606 |
 | pool | burn | ok | 28683 | 51083 |
 | pool | burn, less than asked | reverts | 14622 | 21822 |
 | pool | burn, too much | reverts | 11568 | 11568 |
 | pool | burn, all of it | ok | 28683 | 51083 |
-| pool | collect | ok | 11229 | 19229 |
-| pool | collect, nothing there | ok | 8429 | 9229 |
-| pool | collect, by another | reverts | 327 | 327 |
+| pool | collect | ok | 11223 | 19223 |
+| pool | collect, nothing there | ok | 8423 | 9223 |
+| pool | collect, by another | reverts | 330 | 330 |
 | pool | setFee | ok | 6248 | 13448 |
 | pool | setFee, too high | reverts | 210 | 210 |
 | pool | setFee, by another | reverts | 199 | 199 |
@@ -248,13 +248,13 @@ does. Build the projects first.
 | permit | 946 | 189200 | 1447380 |
 | erc721 | 713 | 142600 | 1090890 |
 | router/vault | 680 | 136000 | 1040400 |
-| router/router | 616 | 123200 | 942480 |
+| router/router | 615 | 123000 | 940950 |
 | factory/factory | 754 | 150800 | 1153620 |
 | factory/wallet | 196 | 39200 | 299880 |
 | payouts | 697 | 139400 | 1066410 |
 | errors | 734 | 146800 | 1123020 |
 | deployer | 389 | 77800 | 595170 |
-| pool | 3247 | 649400 | 4967910 |
+| pool | 3257 | 651400 | 4983210 |
 
 ## What the stack costs
 
@@ -275,20 +275,20 @@ four projects and two views, under Osaka:
 | pool | swap, in the same second | 23955 | 22300 | 1655 | 169 | 342 | 356 | 54 | 310 | 424 | 10.2% |
 | pool | swap, later | 29555 | 27900 | 1655 | 169 | 342 | 356 | 54 | 310 | 424 | 10.2% |
 | pool | swap, new price sums | 63755 | 62100 | 1655 | 169 | 342 | 356 | 54 | 310 | 424 | 10.2% |
-| pool | mint, old holder | 28702 | 27300 | 1402 | 138 | 252 | 344 | 69 | 278 | 321 | 9.8% |
+| pool | mint, old holder | 28681 | 27300 | 1381 | 135 | 234 | 344 | 69 | 278 | 321 | 9.8% |
 | pool | burn | 28683 | 27400 | 1283 | 107 | 222 | 332 | 60 | 257 | 305 | 8.3% |
 | pool | seed | 75082 | 74100 | 982 | 65 | 129 | 290 | 66 | 227 | 205 | 6.6% |
-| pool | collect | 11229 | 10532 | 697 | 32 | 75 | 242 | 45 | 176 | 127 | 4.6% |
+| pool | collect | 11223 | 10532 | 691 | 20 | 81 | 242 | 45 | 176 | 127 | 2.9% |
 | pool | reserves | 2263 | 2100 | 163 | 17 | 15 | 58 | 18 | 21 | 34 | 10.4% |
 
 The figures decide whether the layout needs a second layer that plans the
 stack across a whole method. It is worth its cost if SWAP and POP take more
 than 15% of the rest, or if no layout reaches a word. Neither holds. The
 largest share of all 110 paths that `--stack` prints is 12.2%, in `fields` of
-tests/vault. A swap in tests/pool has up to 22 words on the stack and a mint
-26. The kept layouts reach each word they use and spill none to memory. One
-kind of candidate, which keeps local words in memory, does fail there for want
-of reach, and another is taken.
+tests/vault. The code of tests/pool has up to 22 words on the stack. The kept
+layouts reach each word they use and spill none to memory. One kind of
+candidate, which keeps local words in memory, does fail there for want of
+reach, and another is taken.
 
 `--against` does not read this table. Print it again after a change to the
 layout.

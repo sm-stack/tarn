@@ -536,21 +536,54 @@ fn a_method_has_a_schedule_of_its_own() {
 }
 
 #[test]
-fn a_mix_of_schedules_is_priced_with_the_code() {
-    // Arrange
-    let with = |returns: &[u32]| {
-        let (_, _, built) = laid("W 0\nW 32\neffect SStore - 1 0\neffect Return 2\neffect Return - 1\neffect Select - 0 3 4\nO 5\n");
-        Structured { methods: vec![Method { size: 0, returns: returns.to_vec() }], ..built }
+fn a_receive_is_no_method_of_the_dispatch() {
+    // Arrange: the dispatch of two methods, alone and where there is calldata.
+    let two = "W 0\nW 32\nwmul 1 1\nwadd 2 0\neffect SStore - 1 3\neffect Return 4 3\n\
+        wadd 1 1\nwmul 6 1\neffect SStore - 0 7\neffect Return 8 7\neffect Return - 1\nU 2\nS 0 11\nU 1\nS 0 13\n\
+        effect Select - 12 9 10\neffect Select - 14 5 15\n";
+    let lay = |source: String| {
+        let (low, words) = lowered_with_stops(&source, true);
+        emit_structured(&low, &words.places, &Options { pressure: true, ..Options::default() }, 0).unwrap()
     };
-    let base = with(&[100, 100]);
 
-    // Assert: a way may get dearer by less than another gains, and no more.
-    assert!(with(&[90, 105]).improves_ways(&base, 200));
-    assert!(!with(&[90, 110]).improves_ways(&base, 200));
-    assert!(!with(&[90]).improves_ways(&base, 200));
-    let mut deeper = with(&[90, 105]);
+    // Act
+    let alone = lay(format!("{two}O 16\n"));
+    let received = lay(format!("{two}size\neffect Return - 0\neffect Select - 17 16 18\nO 19\n"));
+
+    // Assert: the same methods, and one way more.
+    assert_eq!(received.methods.len(), alone.methods.len());
+    assert!(alone.methods.len() >= 2);
+    assert_eq!(received.whole.returns.len(), alone.whole.returns.len() + 1);
+}
+
+#[test]
+fn a_mix_of_schedules_makes_no_way_dearer() {
+    // Arrange
+    let with = |returns: &[u32], turns: &[u32]| {
+        let (_, _, built) = laid("W 0\nW 32\neffect SStore - 1 0\neffect Return 2\neffect Return - 1\neffect Select - 0 3 4\nO 5\n");
+        let whole = Method { size: 0, returns: returns.to_vec(), reverts: vec![1], turns: turns.to_vec() };
+        Structured { methods: vec![whole.clone()], whole, ..built }
+    };
+
+    // Assert: a way that returns is cheaper and none dearer, however much
+    // the others gain. One that reverts may cost a little more.
+    let base = with(&[100, 100, 100], &[50]);
+    assert!(with(&[99, 100, 100], &[50]).improves_ways(&base, 200));
+    assert!(!with(&[10, 100, 101], &[50]).improves_ways(&base, 200));
+    assert!(with(&[80, 116, 100], &[50]).improves_ways(&base, 200));
+    assert!(!with(&[80, 117, 100], &[50]).improves_ways(&base, 200));
+    assert!(!with(&[100, 90, 100], &[50]).improves_ways(&base, 200));
+    assert!(!with(&[100, 100, 100], &[50]).improves_ways(&base, 200));
+    // What is saved ahead of a loop does not pay for its turns.
+    assert!(!with(&[90, 90, 90], &[51]).improves_ways(&base, 200));
+    // Other ways, a deeper stack, and code that is not worth it.
+    assert!(!with(&[90, 90], &[50]).improves_ways(&base, 200));
+    let mut deeper = with(&[90, 90, 90], &[50]);
     deeper.top += 1;
     assert!(!deeper.improves_ways(&base, 200));
+    let mut longer = with(&[99, 100, 100], &[50]);
+    longer.code.push(0);
+    assert!(!longer.improves_ways(&base, 200) && longer.improves_ways(&base, 1000));
 }
 
 #[test]
@@ -561,6 +594,7 @@ fn a_turn_carries_its_words_and_keeps_what_was_there() {
         S 4 0\nwmul 4 2\nwadd 5 8\neffect SStore 6 4 9\nU 1\nwadd 4 11\neffect Carry 10 12\neffect Carry 13 9\n\
         effect Next 14 13 14\nU ff\neffect SStore 6 16 5\neffect Return 17 5\neffect Select 6 7 15 18\nO 19\n");
     let code = built.linked();
+    let mut spent = Vec::new();
 
     for n in [0u64, 1, 2, 7] {
         // Act
@@ -579,7 +613,12 @@ fn a_turn_carries_its_words_and_keeps_what_was_there() {
         assert_eq!(world.storage(evmrun::TARGET), slots);
         // The square is computed once.
         assert_eq!(trace.ops["MUL"].1, n + 1);
+        spent.push(out.gas().total_gas_spent());
     }
+    // A turn's own cost, whatever comes before the loop. The model has a
+    // store as a warm one, and every slot here is new.
+    assert_eq!(built.whole.turns.iter().map(|&g| u64::from(g)).collect::<Vec<_>>(), [(spent[3] - spent[2]) / 5 - 22000]);
+    assert_eq!(built.whole.returns.len(), 2);
 }
 
 #[test]
@@ -1207,7 +1246,7 @@ fn leaving_preserves_both_spill_maps_for_the_continuing_arm() {
         failure: None, stubs: Vec::new(), reverts: Vec::new(), minus: None, delayed: HashMap::new(), position: (0..4).collect(), inverse: &HashMap::new(),
         shifts: HashMap::new(), p: 7, ops: vec![vec![]; 4], tables: vec![], shapes: vec![],
         turns: vec![], data: vec![], refs: vec![], region: vec![0; 4], arms: HashMap::from([(3, (1, 2))]),
-        pins: HashSet::new(), offsets: HashMap::new(), pairs: HashMap::new(), paths: vec![], methods: vec![], forms: &crate::codegen::forms(&opt), spine: (0, 0),
+        pins: HashSet::new(), offsets: HashMap::new(), pairs: HashMap::new(), paths: vec![], methods: vec![], whole: Method::default(), forms: &crate::codegen::forms(&opt), spine: (0, 0),
         required: vec![], asks: HashMap::new(), asked: HashMap::new(), members: HashMap::from([(3, vec![3])]),
         led: HashSet::new(), loose: HashSet::new(), together: false, trace: vec![vec![]], loops: vec![],
         first: HashMap::new(), code: vec![], relocs: vec![], fixups: vec![], labels: vec![usize::MAX],
