@@ -3,9 +3,11 @@
    the proved runtime of the wallet and the owner in slot 0. Whether it still
    does when the transaction ends is not said here: a wallet that its owner
    closes in the same transaction is deleted then. Success is a premise, and
-   so is what `Builds` asks of the constructor's own frame. -/
-import Bridge.Reentry
-import Bridge.Factory
+   so is what `Builds` asks of the constructor's own frame. `builds` proves
+   that for an owner whose bytes, read as code, have neither 0xfa nor 0x3c:
+   they stand behind the initcode, and the scan does not know that nothing
+   jumps there. -/
+import Bridge.Scan
 import Bridge.WalletRun
 import WalletSpec
 import FactorySpec
@@ -33,6 +35,16 @@ private theorem installed_bytes : bytes installed = WalletRun.code := by decide 
 private theorem installed_real : keccak256 installed ≠ EMPTY_CODE_HASH :=
   fun h => absurd (congrArg Vector.toList h) (by decide +kernel)
 
+/-- The factory makes no STATICCALL. It copies code in `inspect`. -/
+theorem plain : plainCode true (FactoryRun.code ++ Wallet.initcode) = true := by decide +kernel
+
+theorem builds {owner : Nat} {c : Frame} {msg : Msg} (same : bytes msg.code = Factory.initOf owner)
+    (ok : bareCode (wordsBytes [owner]) 0 = true) : Builds c msg := by
+  have real : ∀ b ∈ Wallet.initcode, b < 256 := by decide +kernel
+  refine plain_builds (bare_plain ?_)
+  rw [same,Factory.initOf,embed_eq real]
+  exact bare_append (by decide +kernel) (by decide +kernel) ok
+
 /-- Between two frames of the run from `root`, `addr` became a wallet of
     `owner`. It was no contract before. -/
 def Born (root : Frame) (owner addr : Nat) : Prop :=
@@ -44,7 +56,7 @@ theorem born {root e f : Frame} {s : Own} {owner : Tarn.Address} {salt : Option 
     (path : Reach root e)
     (h : Answered s e f (.create 0 salt (Factory.initOf owner.val)) (.ok addr st added))
     (builds : ∀ c msg k, EthLib.Execution.Evm.step .fusaka e = .ok (.child c msg k) → msg.target = none →
-      Builds c msg) : Born root owner.val addr := by
+      bytes msg.code = Factory.initOf owner.val → Builds c msg) : Born root owner.val addr := by
   obtain ⟨a,cd,s₀,u,eq,free,_,value,live,_,zero,_,all⟩ := factory_installs (constructor owner) h builds
   obtain ⟨code,same,has,w⟩ := all _ _ (Wallet.created WalletRun.codeBytes owner cd s₀ (by
       show cd.value % W = 0; rw [value]; rfl) live) fun b eq => by
@@ -62,16 +74,17 @@ theorem born {root e f : Frame} {s : Own} {owner : Tarn.Address} {salt : Option 
 
 /-- A frame of the factory that ran `deploy` and did not fail. -/
 theorem deployed {cd : TxCall} {s : Own} {msg : Msg} {t : TransactionState} {u : Substate} {g : Nat} {z : Frame}
-    (ex : Execution cd s (FactoryRun.code ++ Wallet.initcode) msg t u g z false)
-    (guarded : Discipline (start msg t u g) z) (good : z.error = none) (call : Factory.DeployCall cd)
+    (ex : Started cd s (FactoryRun.code ++ Wallet.initcode) msg t u g z)
+    (blank : ∀ a, cd.chain.codeAt a = []) (good : z.error = none) (call : Factory.DeployCall cd)
     (builds : ∀ e c m k, Reach (start msg t u g) e → EthLib.Execution.Evm.step .fusaka e = .ok (.child c m k) →
-      m.target = none → Builds c m) :
+      m.target = none → bytes m.code = Factory.initOf (cd.toCall 36) → Builds c m) :
     ∃ addr p, SameOutcome (.returns [addr]) z ∧ World z.message.currentTarget p z.state z.substate ∧
       addr = create2At cd.chain.hash (cd.self % 2^160) (cd.toCall 4) (Factory.initOf (cd.toCall 36)) ∧
       p.slot (Factory.ownerKey cd addr) = cd.toCall 36 ∧
       Born (start msg t u g) (cd.toCall 36) addr := by
   have owner : (Tarn.Address.ofWord (cd.toCall 36)).val = cd.toCall 36 := and_mask 160 _ call.owner
-  have agree := no_oog_forgery_under_arbitrary_gas ex (FactoryRun.bytecode cd s) guarded good
+  have agree := no_oog_forgery_under_arbitrary_gas (ex.execution plain fun _ => blank) (FactoryRun.bytecode cd s)
+    (ex.guarded plain) good
   have env (e f : Frame) (q : Question) (ans : q.Answer) (s : Own) (path : Reach (start msg t u g) e)
       (h : Answered s e f q ans) : Factory.Gives (fun value salt init addr =>
         addr = create2At cd.chain.hash (cd.self % 2^160) salt init ∧
@@ -88,7 +101,7 @@ theorem deployed {cd : TxCall} {s : Own} {msg : Msg} {t : TransactionState} {u :
         refine ⟨create2_answer (ex.env.move (path.keeps (b := msg.currentTarget)).1) h,fun zero same => ?_⟩
         subst zero
         subst same
-        exact born path h fun c m k => builds e c m k path
+        exact born path h fun c m k step none code => builds e c m k path step none (owner ▸ code)
   obtain ⟨x,hx,ended⟩ := agree.wp_along (Factory.deploy_entry _ cd s call)
     fun e f q ans s path _ h => env e f q ans s path h
   cases x with

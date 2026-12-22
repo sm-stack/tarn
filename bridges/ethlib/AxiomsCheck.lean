@@ -668,6 +668,22 @@ open Osaka
 #guard_msgs in
 #print axioms Osaka.Tx.CreateExample.installs
 
+/-- info: 'Osaka.Tx.plain_discipline' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.plain_discipline
+
+/-- info: 'Osaka.Tx.plain_matches' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.plain_matches
+
+/-- info: 'Osaka.Tx.Started.outer' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.Started.outer
+
+/-- info: 'Osaka.Tx.Deploy.builds' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.Deploy.builds
+
 /-- info: 'SafeRun.bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms SafeRun.bytecode

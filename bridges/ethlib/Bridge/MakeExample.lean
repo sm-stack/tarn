@@ -173,7 +173,7 @@ theorem lives : ∃ (a : Address) (code : ByteArray), a.toU256.toNat = place ∧
     codeOf e2.state a = .ok code ∧ bytes code = runtime := by
   obtain ⟨st,added,answered⟩ := answered
   obtain ⟨a,cd',s,u,eq,free,_,_,_,_,_,_,all⟩ := factory_installs constructor_ answered
-    fun _ _ _ hs new => (onwards (H := fun _ => True) fun _ => trivial).builds live hs new
+    fun _ _ _ hs new _ => (onwards (H := fun _ => True) fun _ => trivial).builds live hs new
   obtain ⟨code,same,has,_⟩ := all runtime s rfl fun b eq => by
     have : b = ⟨#[0x33,0xff]⟩ := ByteArray.ext (Array.toList_inj.mp
       ((List.map_inj_right fun _ _ h => UInt8.toNat_inj.mp h).mp (eq.trans (by rfl : runtime = bytes ⟨#[0x33,0xff]⟩))))
