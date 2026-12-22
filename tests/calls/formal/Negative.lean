@@ -35,7 +35,7 @@ def payAll : Tx (List Nat) := tarn_do
     succeed r
   return []
 
-/-- error: a loop cannot make a call of unknown code -/
+/-- error: a loop cannot make a call of unknown code or a creation -/
 #guard_msgs (substring := true) in
 tx_dispatch paysEach [] fallback payAll
 

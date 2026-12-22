@@ -49,7 +49,8 @@ inductive Arms where
 /-! `Effect` is a pinned type. A LOG data count that no LOG has stands
 for one of these: a read of the code's own words, ecrecover, a calldata
 word at a computed offset, a hash of parts of words, a call of unknown code
-with its kind and the form of its input, a question about one word with
+with its kind and the form of its input, a creation with its salt or none
+and the form of its initcode, a question about one word with
 its kind, reads of a reply, a blob's hash, and a copy of words of an
 account's code followed by a bind for each word. -/
 def argCount := 8
@@ -63,6 +64,7 @@ def replyWordCount := 15
 def blobCount := 16
 def copyCount := 17
 def codeWordCount := 18
+def createCount := 19
 
 private def codeRead (op : Effect) (xs : List E) : Option Nat :=
   match op,xs with
@@ -120,6 +122,20 @@ private def askOf (kind form : Nat) (xs : List Nat) : Option (String × (Nat →
     | _,_ => none
   return (s!"{name}({form})",.ask q x)
 
+-- One if there is a salt, form of the initcode, then value, salt and words.
+private def createOf (kind form : Nat) (xs : List Nat) : Option (String × (Nat → Flow → Flow)) := do
+  let (name,value,salt,rest) ← match kind,xs with
+    | 0,v::rest => some ("Create",v,none,rest)
+    | 1,v::salt::rest => some ("Create2",v,some salt,rest)
+    | _,_ => none
+  let (form,x) ← match form,rest with
+    | 0,ws => some ("Words",Init.plain (.words ws))
+    | 1,sel::ws => some ("Typed",Init.plain (.typed sel ws))
+    | 2,[n] => some ("Whole",Init.plain (.whole n))
+    | 3,ws => some ("Image",Init.image ws)
+    | _,_ => none
+  return (s!"{name}({form})",.create value salt x)
+
 private abbrev Exit := Trie Nat → List Nat → Emit (Nat × Flow)
 
 private instance : Inhabited Flow := ⟨.pass⟩
@@ -147,7 +163,7 @@ private partial def graph (done : Exit) (ctx : Trie Nat) : Ap → Emit (Nat × F
       return ← graph done (ctx.put (i+1) i j) rest
     let (count, call, xs) ← match op,xs with
       | .log, .num n :: rest =>
-        if n == askCount then match rest with
+        if n == askCount || n == createCount then match rest with
           | .num kind :: .num form :: rest => pure (n,(kind,form),rest)
           | _ => throw "a call names its kind and its input"
         else if n == lookCount then match rest with
@@ -182,6 +198,9 @@ private partial def graph (done : Exit) (ctx : Trie Nat) : Ap → Emit (Nat × F
           pure ("Recover", Flow.recover ds)
         else if count == askCount then
           let some x := askOf call.1 call.2 ds | throw "invalid call operands"
+          pure x
+        else if count == createCount then
+          let some x := createOf call.1 call.2 ds | throw "invalid creation operands"
           pure x
         else if count == lookCount then
           let some x := lookOf call.1 ds | throw "invalid question operands"

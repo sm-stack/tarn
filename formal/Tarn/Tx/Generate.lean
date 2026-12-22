@@ -172,7 +172,8 @@ private def focusId : Flow → Option Nat
   | .log xs .. => xs.head?
   | .ask _ (.words xs) .. => xs.head?
   | .ask _ (.typed _ xs) .. => xs.head?
-  | .reply i .. | .code i .. | .destroys i => some i
+  | .create _ _ (.plain (.words xs)) .. | .create _ _ (.image xs) .. => xs.head?
+  | .reply i .. | .code i .. | .destroys i | .create i .. => some i
   | .look q .. => q.args.head?
   | .loop h .. => h.xs.head?
   | _ => none
@@ -191,6 +192,9 @@ def discover (a : Entry) (w : Witness) (code : List Nat) (image : Nat) :
       | .ask q x .. =>
         let start pc := (x.copied code pc).any fun pc => opcode code pc == some (q.op,pc+1)
         span w code s (← stop "call" start) ((focusId p).map w.atN)
+      | .create _ salt x .. =>
+        let start pc := (x.start code pc).any fun pc => opcode code pc == some (createOp salt,pc+1)
+        span w code s (← stop "creation" start) ((focusId p).map w.atN)
       | .loop h .. => span w code s (← stop "loop head" fun pc => opcode code pc == some (.base .jumpdest,pc+1)) (h.xs.head?.map w.atN)
       | _ => span w code s (if p matches .pass then goal else none) ((focusId p).map w.atN)
               (goal.isNone && p matches .buffer ..)
@@ -240,6 +244,9 @@ def discover (a : Entry) (w : Witness) (code : List Nat) (image : Nat) :
         discover a w code image p u goal turn
       | .ask q x j p => do
         let some u := ask a.nodes w code t q x j | throw s!"call {repr q} at PC {t.pc}, {Gen.state t}"
+        discover a w code image p u goal turn
+      | .create v salt x j p => do
+        let some u := make a.nodes w code image t v salt x j | throw s!"creation at PC {t.pc}, {Gen.state t}"
         discover a w code image p u goal turn
       | .look q j p => do
         let some u := look a.nodes w code t q j | throw s!"question {repr q} at PC {t.pc}, {Gen.state t}"

@@ -235,6 +235,10 @@ def codeArg (args : List Nat) (i : Nat) : Tx U256 := fun _ s =>
 def deploy (image words : List Nat) : Tx (List Nat) := fun _ s =>
   output (image.map (· % 256) ++ wordsBytes words) s
 
+/-- Bytes that follow the code, such as another contract's initcode, and
+    then ABI words. -/
+def embed (image words : List Nat) : List Nat := image.map (· % 256) ++ wordsBytes words
+
 theorem wordsBytes_lt : ∀ (ws : List Nat), ∀ b ∈ wordsBytes ws, b < 256
   | [], _, h => by cases h
   | _ :: ws, b, h => by
@@ -247,6 +251,16 @@ theorem wordsBytes_length : ∀ ws : List Nat, (wordsBytes ws).length = 32 * ws.
   | w :: ws => by
     rw [wordsBytes,List.length_append,bytesOf_length,wordsBytes_length ws,List.length_cons]
     omega
+
+theorem embed_length (image words : List Nat) :
+    (embed image words).length = image.length + 32 * words.length := by
+  rw [embed,List.length_append,List.length_map,wordsBytes_length]
+
+/-- For an image of bytes these are the image and then the words. -/
+theorem embed_eq {image : List Nat} (bytes : ∀ b ∈ image, b < 256) (words : List Nat) :
+    embed image words = image ++ wordsBytes words := by
+  unfold embed
+  rw [(List.map_congr_left fun b h => Nat.mod_eq_of_lt (bytes b h)).trans (List.map_id image)]
 
 /-- ABI words appended to the code are the words the constructor reads. -/
 theorem wordAt_words (t : List Nat) : ∀ (ws : List Nat) (i : Nat) (h : i < ws.length),

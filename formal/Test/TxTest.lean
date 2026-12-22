@@ -53,8 +53,8 @@ example : step cd [0x4a] ⟨⟨0, st, mem⟩, s, ret⟩ =
 
 example : step cd [0x40] ⟨⟨0, [], mem⟩, s, ret⟩ = .stuck := rfl
 
--- CREATE, CREATE2 and SLOTNUM have no rule yet.
-example : [0xf0, 0xf5, 0x4b].all
+-- SLOTNUM is not part of Osaka and has no rule.
+example : [0x4b].all
     (fun b => (decodeAt [b] 0).isNone) = true := by decide +kernel
 
 example : step cd [0x4b] ⟨⟨0, st, mem⟩, s, ret⟩ = .stuck := rfl
@@ -142,6 +142,42 @@ example (addr : Nat) (h : (cd.chain.codeAt (addr % 2^160)).isEmpty = false) :
       .next ⟨⟨1, [], Tarn.copyCode (cd.chain.codeAt (addr % 2^160)) 0 0 32 mem⟩, s, ret⟩ := by
   change baseStep cd [0x3c] ⟨⟨0, [addr, 0, 0, 32], mem⟩, s, ret⟩ 1 .extcodecopy = _
   simp [baseStep, h, execI, liftStep, baseRet]
+
+private theorem step_at {cd : TxCall} {b : Nat} {op : Op} {m : State} (at_ : fetch [b] m.pc = some (op, 1)) :
+    step cd [b] m = execute cd [b] m 1 op := by unfold step; rw [at_]
+
+-- A creation is a question about the bytes in memory. In a static frame it
+-- halts, and so does one of more than 49152 bytes. The flag is read first.
+example (v salt : Nat) (h : cd.static = false) :
+    step cd [0xf0] ⟨⟨0, v :: 0 :: 1 :: st, mem⟩, s, ret⟩ =
+      .exit (.ask (.create v none [mem 0 % 256]) s (created 1 st mem s)) ∧
+    step cd [0xf5] ⟨⟨0, v :: 0 :: 1 :: salt :: st, mem⟩, s, ret⟩ =
+      .exit (.ask (.create v (some salt) [mem 0 % 256]) s (created 1 st mem s)) := by
+  constructor
+  · rw [step_at rfl]; simp [execute, h, initLimit, bytesAt]
+  · rw [step_at rfl]; simp [execute, h, initLimit, bytesAt]
+
+example (v off len salt : Nat) (h : cd.static = true) :
+    step cd [0xf0] ⟨⟨0, v :: off :: len :: st, mem⟩, s, ret⟩ = .exit (.done .halts) ∧
+    step cd [0xf5] ⟨⟨0, v :: off :: len :: salt :: st, mem⟩, s, ret⟩ = .exit (.done .halts) := by
+  constructor
+  · rw [step_at rfl]; simp [execute, h]
+  · rw [step_at rfl]; simp [execute, h]
+
+example (v off salt : Nat) :
+    step cd [0xf0] ⟨⟨0, v :: off :: 49153 :: st, mem⟩, s, ret⟩ = .exit (.done .halts) ∧
+    step cd [0xf5] ⟨⟨0, v :: off :: 49153 :: salt :: st, mem⟩, s, ret⟩ = .exit (.done .halts) := by
+  constructor
+  · rw [step_at rfl]; simp [execute, initLimit]
+  · rw [step_at rfl]; simp [execute, initLimit]
+
+example : step cd [0xf5] ⟨⟨0, [0, 0, 0], mem⟩, s, ret⟩ = .stuck := rfl
+
+-- A success empties the return buffer and pushes 160 bits. A failure pushes
+-- zero, keeps the account and gives what the initcode reverted with.
+example (a : Nat) (new : Store) (l : List Log) : created 1 st mem s (.ok a new l) =
+    ⟨⟨1, a % 2^160 :: st, mem⟩, s.afterCall new l, []⟩ := rfl
+example (d : List Nat) : created 1 st mem s (.failed d) = ⟨⟨1, 0 :: st, mem⟩, s, d⟩ := rfl
 end
 
 -- Remove the acquisition, or discard the balance and amount without

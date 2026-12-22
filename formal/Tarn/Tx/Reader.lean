@@ -97,6 +97,20 @@ private def askHead (q input k : Expr) : MetaM (Option ActionHead) := do
   let k := .lam `status (mkConst ``Nat) (k.beta #[.bvar 0,mkConst ``DAG.latest]) .default
   return marked DAG.askCount (#[mkRawNatLit kind,mkRawNatLit form] ++ q.getAppArgs.map scalarArg ++ xs) k
 
+-- A creation and its form. The image is no operand, as for `deploy`: its
+-- definition goes into the equation and its length into the layout.
+private def madeHead (value salt init k : Expr) : MetaM (Option ActionHead) := do
+  let salted ← match salt.consumeMData with
+    | .app (.const ``Option.none _) _ => pure none
+    | .app (.app (.const ``Option.some _) _) x => pure (some (scalarArg x))
+    | e => throwError "the salt of a creation is none or some word, not {e}"
+  let (form,xs) ← if init.consumeMData.isAppOfArity ``embed 2 then
+      pure (3,← txWords init.consumeMData.appArg!) else askInput init
+  forget k
+  let k := .lam `address (mkConst ``Nat) (k.beta #[.bvar 0,mkConst ``DAG.latest]) .default
+  return marked DAG.createCount (#[mkRawNatLit (if salted.isSome then 1 else 0),mkRawNatLit form,scalarArg value] ++
+    salted.toArray ++ xs) k
+
 -- One bind for the copy and one for each word. What follows may use a word
 -- only by a literal index.
 private def copyHead (a off n k : Expr) : MetaM ActionHead := do
@@ -125,6 +139,8 @@ private def copyHead (a off n k : Expr) : MetaM ActionHead := do
 private def txHead (e : Expr) : MetaM (Option ActionHead) := do
   if e.isAppOf ``Link.loop || e.isAppOf ``Link.leave then return some (.result e)
   if e.isAppOfArity ``Link.asked 3 then return ← askHead (e.getArg! 0) (e.getArg! 1) e.appArg!
+  if e.isAppOfArity ``Link.made 4 then
+    return ← madeHead (e.getArg! 0) (e.getArg! 1) (e.getArg! 2) e.appArg!
   if e.isAppOf ``Tx.relay || e.isAppOf ``Tx.bubble then
     isReply e.appArg!
     return some (.result e)
@@ -259,7 +275,8 @@ private partial def readArms (call : Expr) : ReadM Expr := do
   if t.isAppOf ``Link.loop then
     let #[type,n,init,turn,rest] := t.getAppArgs | throwError "expected a loop"
     -- What holds at a loop's head holds for one return buffer.
-    if (turn.find? (·.isAppOf ``Link.asked)).isSome then throwError "a loop cannot make a call of unknown code"
+    if (turn.find? fun e => e.isAppOf ``Link.asked || e.isAppOf ``Link.made).isSome then
+      throwError "a loop cannot make a call of unknown code or a creation"
     let inits ← stateWords type init
     let xs ← items (← head #[] (← mkListLit (mkConst ``Nat) (inits.push (scalarArg n)).toList))
     let pre ← block xs.toArray
@@ -300,6 +317,7 @@ deriving instance ToExpr for DAG.Read
 deriving instance ToExpr for DAG.Head
 deriving instance ToExpr for DAG.Ask
 deriving instance ToExpr for DAG.Input
+deriving instance ToExpr for DAG.Init
 deriving instance ToExpr for DAG.Look
 deriving instance ToExpr for DAG.Flow
 deriving instance ToExpr for DAG.Entry
@@ -340,6 +358,13 @@ private partial def linkAction (cd hash eq s src : Expr) : MetaM Expr := do
         let h ← linkAction cd hash eq s (k.beta #[w,d])
         return (← mkLambdaFVars #[d,w,s] (← inferType h).appArg!,← mkLambdaFVars #[d,w,s] h)
     return mkAppN (mkConst ``Link.asks) #[cd,s,e.getArg! 0,e.getArg! 1,k,R,h]
+  if e.isAppOfArity ``Link.made 4 then
+    let k := e.appArg!
+    let (R,h) ← withLocalDeclD `d (toTypeExpr (List Nat)) fun d => withLocalDeclD `w (mkConst ``Nat) fun w =>
+      withLocalDeclD `s (mkConst ``Own) fun s => do
+        let h ← linkAction cd hash eq s (k.beta #[w,d])
+        return (← mkLambdaFVars #[d,w,s] (← inferType h).appArg!,← mkLambdaFVars #[d,w,s] h)
+    return mkAppN (mkConst ``Link.makes) #[cd,s,e.getArg! 0,e.getArg! 1,e.getArg! 2,k,R,h]
   if let some b ← actionBody? ``Tx e then return ← linkAction cd hash eq s b
   let continueWith (rule : Expr) : MetaM Expr := do
     let t ← inferType rule
@@ -441,7 +466,7 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) : CommandElabM Unit
         ``Query.size_eq,``Query.value_eq,``Query.view_eq,``Query.static_eq,``Query.codeSize_eq,
         ``Query.hash_eq,``Query.gas_eq,``Query.balance_eq,``Query.codeHash_eq,``Query.codeWords_eq,
         ``Query.replySize_eq,``Query.replyWord_eq,``Query.bubble_eq,``Query.succeed_eq,
-        ``Link.call_eq,``Link.callcode_eq,``Link.delegate_eq,``Link.static_eq,``Link.succeed_eq,``Link.bubble_eq,``Link.destroy_eq,``Link.wide,
+        ``Link.call_eq,``Link.callcode_eq,``Link.delegate_eq,``Link.static_eq,``Link.succeed_eq,``Link.bubble_eq,``Link.destroy_eq,``Link.create_eq,``Link.installed_eq,``Link.wide,
         ``decide_eq_true_eq,``Link.range,``Link.settled,``Link.stopped,``Link.split,
         ``Tx.bind_assoc,``Tx.pure_bind,``eq_self,``ite_true,``ite_false,``Bool.false_eq_true] do
       rules ← rules.addConst n
@@ -479,22 +504,36 @@ private def dataWords (e : Expr) : MetaM (Option Expr) := do
     throwError "an entry reads one immutables! block"
   return some n
 
+/-- The definition of the initcode that follows the code, if a creation
+    runs one. There is one image, so all of them name the same. -/
+private def embedded (e : Expr) : MetaM (Option Name) := do
+  let some t := e.find? (·.isAppOfArity ``embed 2) | return none
+  let .const c _ := t.getArg! 0 | throwError "embedded initcode is a definition of its own, not {t.getArg! 0}"
+  if (e.find? fun t => t.isAppOfArity ``embed 2 && !(t.getArg! 0).isConstOf c).isSome then
+    throwError "an entry embeds one initcode"
+  return some c
+
 private def linkEntry (name source : Name) : MetaM Unit := do
   let lhs := mkConst source
   let words ← dataWords (← getConstInfo source).value!
   let read := mkConst (name ++ `read)
-  let rhs := match words with
-    | none => mkApp (mkConst ``DAG.Entry.run) read
-    | some n => mkApp2 (mkConst ``DAG.Entry.runData) read n
+  let image ← embedded (← getConstInfo source).value!
+  if words.isSome && image.isSome then throwError "an entry with immutable words cannot embed initcode"
+  let nil := toExpr ([] : List Nat)
+  let rhs := match words,image with
+    | _, some c => mkApp3 (mkConst ``DAG.Entry.runWith) read (mkConst c) nil
+    | none, _ => mkApp (mkConst ``DAG.Entry.run) read
+    | some n, _ => mkApp2 (mkConst ``DAG.Entry.runData) read n
   let proof ← withLocalDeclD `cd (mkConst ``TxCall) fun cd => do
     withLocalDeclD `hash (← mkArrow (toTypeExpr (List Nat)) (mkConst ``Nat)) fun hash =>
     withLocalDeclD `eq (mkApp2 (mkConst ``DAG.Represents) cd hash) fun eq =>
     withLocalDeclD `pre (mkConst ``Own) fun pre => do
       let h ← linkAction cd hash eq pre lhs
       mkLambdaFVars #[cd,hash,eq,pre] h
-  let linked := match words with
-    | none => mkApp3 (mkConst ``DAG.linked) read lhs proof
-    | some n => mkApp4 (mkConst ``DAG.linkedData) read n lhs proof
+  let linked := match words,image with
+    | _, some c => mkApp4 (mkConst ``DAG.linkedImage) read (mkConst c) lhs proof
+    | none, _ => mkApp3 (mkConst ``DAG.linked) read lhs proof
+    | some n, _ => mkApp4 (mkConst ``DAG.linkedData) read n lhs proof
   let pr ← if name == source then pure linked else mkEqTrans (mkConst (source ++ `same)) linked
   checkEquation (name ++ `stdCore) (mkConst name) rhs pr
 
@@ -509,7 +548,7 @@ private def linkEntry (name source : Name) : MetaM Unit := do
   let used := info.value.getUsedConstants
   let wrappers := accessors.getState (← getEnv)
   let source ← if used.any wrappers.contains || [``View.toTx,``Query.toTx,``liftM,``ForIn.forIn,
-      ``Tx.call,``Tx.callcode,``Tx.delegate,``Tx.static].any used.contains then do
+      ``Tx.call,``Tx.callcode,``Tx.delegate,``Tx.static,``Tx.create].any used.contains then do
     specializeTx name #[] #[]
     pure (name ++ `specialized)
   else pure name
@@ -524,6 +563,8 @@ private def linkEntry (name source : Name) : MetaM Unit := do
     if create then
       -- Wrappers are normalized before, by tx_constructor.
       unless source == name do throwError "use tx_constructor for typed constructor arguments"
+      if (← liftTermElabM <| embedded (← getConstInfo source).value!).isSome then
+        throwError "a constructor cannot embed initcode, its image is the runtime"
       liftTermElabM <| linkCreate name source
       return
     liftTermElabM <| linkEntry name source
@@ -532,5 +573,12 @@ private def linkEntry (name source : Name) : MetaM Unit := do
     let run ← liftTermElabM <| DAG.runOf (name ++ `stdCore) body
     elabCommand (← `(theorem $runEq (cd : TxCall) (pre : Own) :
         $run cd pre = $id cd pre := congrFun (congrFun (Eq.symm $eq) cd) pre))
+
+/-- The bytes that have to follow the code of an entry, for the exporter. -/
+elab "embedded_image% " f:ident : term => do
+  let name ← realizeGlobalConstNoOverloadWithInfo f
+  return match ← DAG.runImage (name ++ `stdCore) with
+    | some c => mkConst c
+    | none => toExpr ([] : List Nat)
 
 end Tarn.Read

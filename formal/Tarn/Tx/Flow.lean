@@ -5,7 +5,7 @@ import Tarn.Tx.Counted
 import Tarn.Tx.Copy
 import Tarn.Tx.Loop
 import Tarn.Tx.Recover
-import Tarn.Tx.Open
+import Tarn.Tx.Create
 import Tarn.Tx.Code
 
 namespace Tarn.Tx.DAG
@@ -36,6 +36,8 @@ inductive Flow where
   | look (q : Look) (id : Nat) (next : Flow)
   /-- Words of an account's code from the offset in node `off` on. -/
   | code (addr off : Nat) (ids : List Nat) (next : Flow)
+  /-- CREATE, or CREATE2 with a salt. The address becomes word `id`. -/
+  | create (value : Nat) (salt : Option Nat) (init : Init) (id : Nat) (next : Flow)
   /-- SELFDESTRUCT to the account in node `to`. -/
   | destroys (to : Nat)
   /-- The word of the last reply at the offset in node `off`. -/
@@ -81,6 +83,9 @@ def Flow.eval (v : Kernel.Env → Nat → Nat) (cd : TxCall) (ex : Extra) : Flow
   | .look q j p,k => fun e s => q.eval (v e) s fun n => eval v cd ex p k (bindWord e j n) s
   | .code a off js p,k => fun e s => withCode cd (v e a) s fun bs =>
     eval v cd ex p k (assign e js (pick (codeWord bs (v e off)) js.length 0)) s
+  | .create a salt x j p,k => fun e s =>
+    creates cd s (v e a) (salt.map (v e)) (x.bytes ex.image cd.toCall (v e)) fun d a s =>
+      eval v cd {ex with ret := d} p k (bindWord e j a) s
   | .destroys to,_ => fun e s => if cd.static then .halts else .destroys (v e to % 2^160) s
   | .reply off j p,k => fun e s =>
     if v e off + 32 ≤ ex.ret.length then
@@ -91,7 +96,8 @@ def Flow.eval (v : Kernel.Env → Nat → Nat) (cd : TxCall) (ex : Extra) : Flow
 
 /-- The words a flow may bind before it goes on. -/
 def Flow.binds : Flow → List Nat
-  | .read _ j p | .arg _ j p | .recover _ j p | .ask _ _ j p | .look _ j p | .reply _ j p => j :: p.binds
+  | .read _ j p | .arg _ j p | .recover _ j p | .ask _ _ j p | .look _ j p | .reply _ j p
+  | .create _ _ _ j p => j :: p.binds
   | .code _ _ js p => js ++ p.binds
   | .write _ _ _ p | .log _ _ p | .require _ _ p | .method p => p.binds
   | .branch _ a b p => a.binds ++ b.binds ++ p.binds
@@ -229,6 +235,8 @@ def checkWith (arms : Option (List Arm)) (g : Nodes) (w : Witness) (l : Layout) 
     goal.isNone && ((l.next w code s).bind fun t => recover g w code t xs j).any (checkWith arms g w l code p · goal)
   | .ask q x j p, s, goal =>
     goal.isNone && ((l.next w code s).bind fun t => ask g w code t q x j).any (checkWith arms g w l code p · goal)
+  | .create a salt x j p, s, goal =>
+    goal.isNone && ((l.next w code s).bind fun t => make g w code l.image t a salt x j).any (checkWith arms g w l code p · goal)
   | .look q j p, s, goal =>
     ((l.next w code s).bind fun t => look g w code t q j).any (checkWith arms g w l code p · goal)
   | .code a off js p, s, goal =>
@@ -336,6 +344,11 @@ theorem checkWith_ok {arms g w l code} (v : Valid g w) (cd) (ex : Extra) (size :
     simp only [checkWith,Bool.and_eq_true,Option.isNone_iff_eq_none,Option.any_eq_true,Option.bind_eq_some_iff] at h
     obtain ⟨rfl,u,⟨t,hs,ht⟩,hp⟩ := h
     exact next_ok v hs (ask_ok v ht fun d =>
+      checkWith_ok v cd {ex with ret := d} size known p u none _ k hp (by simp))
+  | .create a salt x j p,s,goal,z,k,h,hk => by
+    simp only [checkWith,Bool.and_eq_true,Option.isNone_iff_eq_none,Option.any_eq_true,Option.bind_eq_some_iff] at h
+    obtain ⟨rfl,u,⟨t,hs,ht⟩,hp⟩ := h
+    exact next_ok v hs (make_ok v size ht fun d =>
       checkWith_ok v cd {ex with ret := d} size known p u none _ k hp (by simp))
   | .look q j p,s,goal,z,k,h,hk => by
     simp only [checkWith,Option.any_eq_true,Option.bind_eq_some_iff] at h

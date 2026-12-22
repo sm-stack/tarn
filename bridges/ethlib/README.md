@@ -30,7 +30,7 @@ and proves its empty return decodes correctly. This standalone package needs nei
 
 `make check-bridge` fails if `.upstream/` is missing. Otherwise it runs
 `lake build` in `bridges/ethlib/`, including [regression tests](Bridge/Examples.lean)
-and [189 axiom checks](AxiomsCheck.lean) using `#guard_msgs`. It then runs
+and [212 axiom checks](AxiomsCheck.lean) using `#guard_msgs`. It then runs
 `lake env leanchecker --fresh --verbose AxiomsCheck` over the entire
 stateless and stateful import closure. The offline
 `make check` target runs separately. To repeat just the axiom checks after
@@ -271,9 +271,7 @@ the operands on the stack, the input bytes in memory and the callee's own
 a success the storage, balance and own logs of the account at `f`. A call
 that starts no callee (depth, balance) is answered `failed []`. EXTCODESIZE is
 answered with the size of the code EthLib loads. The gas a callee gets is
-EthLib's business and not part of the answer. CREATE and
-CREATE2 have no rule in either model, and `Answered` is false for them. A
-CREATE address depends on the creator's nonce, which `Store` does not hold.
+EthLib's business and not part of the answer.
 
 A callee can run any code, so three facts are proved of every EthLib run, by
 induction over its messages. [Message](Bridge/Message.lean) and
@@ -326,6 +324,40 @@ common consequence. The deletion itself, which EthLib does after the last
 message, and what the beneficiary holds are not covered.
 [DestroyExample](Bridge/DestroyExample.lean) is a concrete frame: it reads its
 balance, copies the code of another account and sends that account its 5 wei.
+
+### Creations by a contract
+
+[Make](Bridge/Make.lean) splits EthLib's CREATE and CREATE2 step into the
+three things it can do: halt, start no initcode, or send a creation message.
+`Answered` names the operands, the initcode in memory and what became of it.
+The answer is `ok addr` only where the child's last frame, after its code was
+deposited, has no error. Every other creation is `failed`, with the child's
+output as data, or none where no child ran.
+
+| Theorem | What it proves |
+| --- | --- |
+| `Made.meets` | The step is the model's question, with an answer from which both go on |
+| `create2_answer` | A CREATE2 that answers `ok addr` has `addr = create2At hash self salt init`, the low 160 bits of keccak(0xff ++ self ++ salt ++ keccak(init)) |
+| `create_answer` | A CREATE that answers `ok addr` has EthLib's `createAddress` of the contract and its nonce |
+| `factory_installs` | If the initcode has a proved constructor, `addr` had no code and no nonce before, its constructor started from zero storage, and right after the creation the account has the code it returned and the storage it left |
+
+`create2At` takes the hash from `cd.chain.hash`, which `Env` ties to EthLib's
+Keccak-256, so a Spec about the source can use it. `factory_installs` is for a
+creation without value. Its premise `Builds` asks `Env`, `Matches` and
+`Discipline` of the initcode's own frame. The last two are empty for an
+initcode without a closed STATICCALL, given a chain function without code. As in
+[Creation messages](#creation-messages), the hash of the returned code must
+not be that of empty code.
+
+The conclusion is about the state right after the creation. A child that
+runs SELFDESTRUCT later in the same transaction keeps its code until the
+transaction ends and has none afterwards. No theorem here covers what the
+transaction does after its last message.
+[MakeExample](Bridge/MakeExample.lean) is such a run: a contract makes a child
+with CREATE2 and calls it, and the child destroys itself. `answered` and
+`lives` apply the theorems to it, and `born_and_gone` reads from EthLib's
+state that the child has its code to the end and is on the list to delete.
+The address was computed by the kernel from EthLib's `create2Address`.
 
 ### Reentrancy
 
@@ -422,8 +454,9 @@ Keccak-256 of the returned code is not the hash of empty code.
 [CreateExample](Bridge/CreateExample.lean) is a concrete creation for which all
 of these hold together. The kernel evaluates EthLib's Keccak-256 there. Success is a premise. A deposit that
 cannot be paid, more than 24,576 bytes (EIP-170) and a first byte 0xef
-(EIP-3541) make the creation fail. The choice of the address, its collision
-check, the sender's nonce and the rest of the transaction are outside.
+(EIP-3541) make the creation fail. The choice of the address and its collision
+check belong to [who creates](#creations-by-a-contract), and the rest of the
+transaction is outside.
 
 ### Kernel replay and dependencies
 

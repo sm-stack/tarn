@@ -87,7 +87,10 @@ impl TxProject {
                     }
                 }
                 let creation = self.creation(&bytes)?;
-                let claim = audit::Claim { code: &bytes, immutables: self.immutables, creation: creation.as_ref() };
+                // The build puts the initcode of the entry's creations last.
+                let tail = if Path::new("../out/Embedded.hex").exists() { audit::input("../out/Embedded.hex")? } else { vec![] };
+                let code = bytes.strip_suffix(&tail[..]).ok_or("Witness.hex does not end in Embedded.hex")?;
+                let claim = audit::Claim { code, embedded: &tail, immutables: self.immutables, creation: creation.as_ref() };
                 audit::tx(&self.entry, self.raw_entry, claim, cmd == "audit")
             }
             _ => Err(
@@ -113,6 +116,13 @@ impl TxProject {
         fs::write("../out/Witness.trace", &trace)?;
         print!("{}", String::from_utf8(trace)?);
         write_changed("Witness.lean", &fs::read_to_string("../out/Witness.lean")?)?;
+        let tail = fs::read_to_string("../out/Embedded.hex")?;
+        if tail.is_empty() {
+            fs::remove_file("../out/Embedded.hex")?;
+        } else {
+            let code = fs::read_to_string("../out/Witness.hex")?;
+            write_changed("../out/Witness.hex", &format!("{}{tail}", code.trim()))?;
+        }
         write_changed("Witness.hex", &fs::read_to_string("../out/Witness.hex")?)?;
         println!("{} built out/Witness.hex", self.name);
         if let Some(name) = &self.constructor {

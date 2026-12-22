@@ -2,7 +2,7 @@
    callee's own run and the state it left, so none can be chosen freely.
    The gas left for the callee is not part of a question. -/
 import Bridge.Closed
-import Bridge.Isolate
+import Bridge.Make
 import Tarn.Tx.Answers
 import Tarn.Proof.WordBounds
 
@@ -35,8 +35,28 @@ def Replied (s : Own) (f : Frame) : Option Frame → Reply → Prop
   | none, .failed d => d = [] ∧ World f.message.currentTarget s f.state f.substate
   | none, .ok .. => False
 
-/-- What the step from `e` to `f` says to a question. One without a case has
-    no answer, and `Agree` is false of it. -/
+/-- The frame is at CREATE, or at CREATE2 for a salt. -/
+def AtMake (salt : Option Nat) (e : Frame) : Prop :=
+  extension (Tarn.drop e.pc (bytes e.code)) = some (if salt.isSome then .create2 else .create)
+
+/-- The frame `e` makes the creation that a question describes. Its memory
+    is whole words, as in every frame. -/
+def Makes (e f : Frame) (value : Nat) (salt : Option Nat) (init : List Nat)
+    (w : Option (Address × Frame)) : Prop :=
+  AtMake salt e ∧ e.memory.size % 32 = 0 ∧ ∃ o : Making, Made e f o w ∧ o.value.toNat = value ∧ o.salt.map BitVec.toNat = salt ∧
+    bytesAt (mem e.memory) o.start.toNat o.size.toNat = init
+
+/-- An answer is what became of the initcode. Its last frame has no error
+    only once the code it returned is deposited. -/
+def Installed (s : Own) (f : Frame) : Option (Address × Frame) → Created → Prop
+  | some (a,child), .ok addr st added => child.error = none ∧ addr = a.toU256.toNat ∧
+      World f.message.currentTarget (s.afterCall st added) f.state f.substate
+  | some (_,child), .failed d => child.error ≠ none ∧ d = bytes child.output ∧
+      World f.message.currentTarget s f.state f.substate
+  | none, .failed d => d = [] ∧ World f.message.currentTarget s f.state f.substate
+  | none, .ok .. => False
+
+/-- What the step from `e` to `f` says to a question. -/
 def Answers (s : Own) (e f : Frame) : (q : Question) → q.Answer → Prop
   | .gas, g => extension (Tarn.drop e.pc (bytes e.code)) = some .gas ∧
       EthLib.Execution.Evm.step .fusaka e = .ok (.next f) ∧ g = f.gas
@@ -45,6 +65,7 @@ def Answers (s : Own) (e f : Frame) : (q : Question) → q.Answer → Prop
   | .delegate addr gas input, r => ∃ w, Calls .delegatecall e f addr 0 gas input w ∧ Replied s f w r
   | .static addr gas input, r => ∃ w, Calls .staticcall e f addr 0 gas input w ∧ r = told w ∧
       World f.message.currentTarget s f.state f.substate
+  | .create value salt init, r => ∃ w, Makes e f value salt init w ∧ Installed s f w r
   | .balance addr, n => extension (Tarn.drop e.pc (bytes e.code)) = some .balance ∧
       EthLib.Execution.Evm.step .fusaka e = .ok (.next f) ∧
       ∃ x, e.stack.val.head? = some x ∧ x.toNat % 2^160 = addr ∧
@@ -61,7 +82,6 @@ def Answers (s : Own) (e f : Frame) : (q : Question) → q.Answer → Prop
       EthLib.Execution.Evm.step .fusaka e = .ok (.next f) ∧
       ∃ x code, e.stack.val.head? = some x ∧ x.toNat % 2^160 = addr ∧
         codeOf e.state (toAddressMasked x) = .ok code ∧ n = code.size
-  | _, _ => False
 
 /-- The step from `e`, whose account is `s`, to `f` answers the question. -/
 def Answered (s : Own) (e f : Frame) (q : Question) (ans : q.Answer) : Prop :=
@@ -213,6 +233,90 @@ theorem Went.told_static {o : Operands} {w : Option Frame} (h : Rel cd (state e 
 def Meets (cd : TxCall) (s : Own) (e f : Frame) (action : Action) : Prop :=
   ∃ q k ans s', action = .exit (.ask q s k) ∧ Answered s e f q ans ∧ k ans = state f s' ∧
     Rel cd (state f s') f ∧ f.code = e.code ∧ f.message = e.message
+
+theorem World.kept {a : Address} {s : Own} {t p : TransactionState} {u v : Substate}
+    (w : World a s t u) (h : Kept a t p) (logs : v.logs = u.logs) : World a s p v :=
+  ⟨fun k => (w.slot k).trans (by rw [h.slot]),fun k => (w.temp k).trans (by rw [h.temp]),
+    w.balance.trans (by rw [h.balance]),by unfold own; rw [logs]; exact w.logs⟩
+
+theorem Unmade.kept {o : Making} {b : Address} (g : Unmade e f o) (alive : Occupied b e.state) :
+    Kept b e.state f.state := by
+  rcases g.why with ⟨same,_⟩ | ⟨counts,_⟩
+  · exact .of_world same alive
+  · exact counts.kept alive
+
+/-- A creation always has an answer, and the model goes on from it. -/
+theorem Made.replied {o : Making} {w : Option (Address × Frame)} (h : Rel cd (state e s) e)
+    (alive : Occupied e.message.currentTarget e.state) (g : Made e f o w) :
+    ∃ r s', Installed s f w r ∧
+      created (e.pc+1) (o.rest.map BitVec.toNat) (mem e.memory) s r = state f s' ∧
+      Rel cd (state f s') f ∧ f.code = e.code ∧ f.message = e.message := by
+  obtain ⟨rel,ret,code,msg⟩ := g.machine h.base
+  have rel' : StateRel (view f) f := rel.machine ▸ rel
+  have env := h.env.move msg
+  have world := h.world
+  cases g with
+  | refused _ why =>
+    have w : World f.message.currentTarget s f.state f.substate := by
+      rw [msg]; exact world.kept (why.kept alive) why.logs
+    refine ⟨.failed [],s,⟨rfl,w⟩,?_,⟨rel',env,w,rfl⟩,code,msg⟩
+    simp only [created,state,← rel.machine,ret]
+    rfl
+  | @ran c m k child hs starts body back =>
+    obtain ⟨st,_,_,logs,_⟩ := starts.returns back
+    by_cases ok : child.error = none
+    · obtain ⟨added,ha⟩ := decoded e.message.currentTarget (own e.message.currentTarget child.substate)
+        fun x hx => by simpa [own] using (List.mem_filter.mp hx).2
+      have w : World f.message.currentTarget (s.afterCall (seen e.message.currentTarget f.state).store added)
+          f.state f.substate := by
+        rw [msg]
+        refine World.of_seen ?_
+        have old := world.logs
+        rw [List.map_append,ha]
+        unfold own at old ⊢
+        rw [logs,ok]
+        simp only [Option.isNone_none,ite_true,Array.toList_append,List.filter_append,List.map_append,
+          starts.logs]
+        exact congrArg (· ++ _) old
+      refine ⟨.ok m.currentTarget.toU256.toNat _ added,_,⟨ok,rfl,w⟩,?_,⟨rel',env,w,rfl⟩,code,msg⟩
+      have low : m.currentTarget.toU256.toNat % 2^160 = m.currentTarget.toU256.toNat :=
+        Nat.mod_eq_of_lt (address_low _)
+      simp only [created,state,← rel.machine,ret,tells,ok,Option.isNone_none,ite_true,low]
+      rfl
+    · have bad : child.error.isNone = false := by
+        cases h : child.error <;> first | exact absurd h ok | rfl
+      have w : World f.message.currentTarget s f.state f.substate := by
+        rw [msg]
+        refine world.kept ((starts.state.kept alive).then (st ▸ failed_world body ok)) ?_
+        rw [logs,bad]; exact starts.logs
+      refine ⟨.failed (bytes child.output),s,⟨ok,rfl,w⟩,?_,⟨rel',env,w,rfl⟩,code,msg⟩
+      simp only [created,state,← rel.machine,ret,tells,bad,Bool.false_eq_true,ite_false]
+
+/-- CREATE and CREATE2 against the model. -/
+theorem Made.meets {o : Making} {w : Option (Address × Frame)} (h : Rel cd (state e s) e)
+    (alive : Occupied e.message.currentTarget e.state)
+    (dec : decode (Tarn.drop e.pc (bytes e.code)) = none) (at_ : AtMake (o.salt.map BitVec.toNat) e)
+    (g : Made e f o w) : Meets cd s e f (Tarn.Tx.step cd (bytes e.code) (state e s)) := by
+  obtain ⟨r,s',replied,next,rest⟩ := g.replied h alive
+  have pc : (view e).pc = e.pc := rfl
+  have calm : (cd.static || decide (initLimit < o.size.toNat)) = false := by
+    rw [h.env.static,g.dynamic,Bool.false_or,decide_eq_false_iff_not]
+    exact Nat.not_lt.mpr (g.small h.base)
+  refine ⟨.create o.value.toNat (o.salt.map BitVec.toNat) (bytesAt (mem e.memory) o.start.toNat o.size.toNat),
+    _,r,s',?_,⟨h.base.running,w,⟨at_,h.base.aligned,o,g,rfl,rfl,rfl⟩,replied⟩,next,rest⟩
+  have stack := g.stack
+  unfold AtMake at at_
+  cases hs : o.salt with
+  | none =>
+    simp only [hs,Option.map_none,Option.isSome_none,Bool.false_eq_true,ite_false,Making.stack,
+      Option.toList_none,List.nil_append] at at_ stack
+    simp only [Tarn.Tx.step,fetch,decodeAt,pc,dec,at_,Option.map_some,state]
+    simp only [Tarn.Tx.execute,view,stack,List.map_cons,calm,Bool.false_eq_true,ite_false,Option.map_none]
+  | some x =>
+    simp only [hs,Option.map_some,Option.isSome_some,ite_true,Making.stack,Option.toList_some,
+      List.cons_append,List.nil_append] at at_ stack
+    simp only [Tarn.Tx.step,fetch,decodeAt,pc,dec,at_,Option.map_some,state]
+    simp only [Tarn.Tx.execute,view,stack,List.map_cons,calm,Bool.false_eq_true,ite_false]
 
 theorem Went.stack {kind : CallKind} {o : Operands} {w : Option Frame} (g : Went kind e f o w) :
     e.stack.val = o.stack kind := by

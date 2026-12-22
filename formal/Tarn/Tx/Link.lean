@@ -185,8 +185,25 @@ def runWords (eq : Name) : MetaM (Option Nat) := do
   let some (_,_,rhs) := (← getConstInfo eq).type.eq? | throwError "expected an equation {eq}"
   if rhs.isAppOf ``Entry.runData then getNatValue? rhs.appArg! else return none
 
+/-- The entry of an account whose code ends in the image its creations run. -/
+theorem linkedImage (a : Entry) (image : List Nat) (f : Tx (List Nat))
+    (h : ∀ cd hash, Represents cd hash → ∀ s, f cd s = sourceRun a cd hash s ⟨[],image,[]⟩) :
+    f = a.runWith image [] := by
+  funext cd s
+  rw [h cd cd.toCall.hashWords (pair cd)]
+  unfold sourceRun Entry.runWith Flow.run
+  rw [show (fun e => lookup a.nodes cd cd.toCall.hashWords e a.nodes.length) = value a.nodes cd from
+    funext fun e => lookup_eq _ _ e _]
+
+open Lean Meta in
+/-- The image in an equation `f = read.runWith image []`, a definition. -/
+def runImage (eq : Name) : MetaM (Option Name) := do
+  let some (_,_,rhs) := (← getConstInfo eq).type.eq? | throwError "expected an equation {eq}"
+  if rhs.isAppOfArity ``Entry.runWith 3 then return (rhs.getArg! 1).constName? else return none
+
 open Lean Meta in
 def runOf (eq : Name) (read : Ident) : MetaM Term := do
+  if let some image ← runImage eq then return ← `(($read).runWith $(mkIdent (`_root_ ++ image)) [])
   match ← runWords eq with
   | none => `(($read).run)
   | some n => `(($read).runData $(quote n))
@@ -417,6 +434,36 @@ theorem asks (cd : TxCall) (s : Own) (q : DAG.Ask) (i : List Nat) (k : Nat → L
     {R : List Nat → Nat → Own → Run} (h : ∀ d w s, k w d cd s = R d w s) :
     asked q i k cd s = q.eval cd id s i R := by
   unfold asked
+  congr 1
+  funext d w s
+  exact h d w s
+
+/-- A creation, with the address and the return buffer as two arguments of
+    what follows. -/
+def made (value : Nat) (salt : Option Nat) (init : List Nat) (k : Nat → List Nat → Entry) : Entry :=
+  fun cd s => DAG.creates cd s value salt init fun d a s => k a d cd s
+
+theorem create_eq (v : Nat) (salt : Option Nat) (i : List Nat) (k : Nat × List Nat → Entry) :
+    (Tx.create v salt i >>= k) = made v salt i fun a d => k (a,d) := by
+  funext cd s
+  show Run.bind (Tx.create v salt i cd s) (fun a => k a cd) = _
+  unfold Tx.create made DAG.creates initLimit
+  split
+  · rfl
+  · simp only [Run.bind]
+    congr 1
+    funext r
+    cases r <;> rfl
+
+theorem installed_eq (r : Nat × List Nat) (k : Nat → Entry) :
+    (Tx.installed r >>= k) = (if r.1 = 0 then Tx.bubble r.2 else k r.1 : Tx (List Nat)) := by
+  unfold Tx.installed
+  split <;> rfl
+
+theorem makes (cd : TxCall) (s : Own) (v : Nat) (salt : Option Nat) (i : List Nat)
+    (k : Nat → List Nat → Entry) {R : List Nat → Nat → Own → Run} (h : ∀ d w s, k w d cd s = R d w s) :
+    made v salt i k cd s = DAG.creates cd s v salt i R := by
+  unfold made
   congr 1
   funext d w s
   exact h d w s

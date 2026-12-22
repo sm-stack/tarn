@@ -9,7 +9,12 @@ def main (args : List String) : IO Unit := do
   IO.FS.withFile "../out/Witness.graph" .write fun h => do
     let out ← IO.setStdout (.ofHandle h)
     try Tarn.exportGraph _root_.@ENTRY@.ap finally discard <| IO.setStdout out
+  -- Initcode that the entry's creations run follows the code.
+  let image := embedded_image% _root_.@ENTRY@
+  let args := if image.isEmpty then args else args ++ ["--image",toString image.length]
+  let digits (n : Nat) := String.ofList [Nat.digitChar (n / 16 % 16),Nat.digitChar (n % 16)]
+  IO.FS.writeFile "../out/Embedded.hex" (String.join (image.map digits))
   -- The child prints the trace on this process's output.
   let code ← (← IO.Process.spawn { cmd, args := args.toArray }).wait
   unless code == 0 do throw (IO.userError s!"the optimizer exited with {code}")
-  Tarn.Tx.DAG.emitEntry "Witness" "Witness" _root_.@ENTRY@.read
+  Tarn.Tx.DAG.emitEntry "Witness" "Witness" _root_.@ENTRY@.read image.length

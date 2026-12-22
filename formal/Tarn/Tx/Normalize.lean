@@ -32,6 +32,12 @@ and these rules let it rewrite operands and continuation together. -/
     RunWith.ask (.static a g i) s k = .ask (.static a' g' i') s' k' := by
   subst_vars; rw [funext hk]
 
+@[congr] theorem ask_create_congr {v v' : Nat} {t t' : Option Nat} {i i' : List Nat} {s s' : Own}
+    {k k' : Created → RunWith α} (hv : v = v') (ht : t = t') (hi : i = i')
+    (hs : s = s') (hk : ∀ r, k r = k' r) :
+    RunWith.ask (.create v t i) s k = .ask (.create v' t' i') s' k' := by
+  subst_vars; rw [funext hk]
+
 theorem req_apply (b : Bool) (cd : TxCall) (s : Own) :
     (Core.req b [] : Tx Unit) cd s = if b then .pure () s else .reverts [] := by
   cases b <;> unfold Core.req <;> rfl

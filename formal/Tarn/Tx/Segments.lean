@@ -11,6 +11,7 @@ def Flow.methods : Flow → List Flow
   | .choose _ a b => a.methods ++ b.methods
   | .branch _ a b p => a.methods ++ b.methods ++ p.methods
   | .require _ _ p | .read _ _ p | .write _ _ _ p | .log _ _ p | .arg _ _ p | .recover _ _ p | .ask _ _ _ p | .look _ _ p
+  | .create _ _ _ _ p
   | .code _ _ _ p | .reply _ _ p => p.methods
   | .loop _ a p => a.methods ++ p.methods
   | _ => []
@@ -67,6 +68,16 @@ theorem segmentedData {a : Entry} {src w l code arms n} (eq : src = a.runData n)
   unfold Entry.runData
   rwa [ownData_eq words own]
 
+/-- With the image that the entry's creations run after the code. -/
+theorem segmentedImage {a : Entry} {src w l code arms image} (eq : src = a.runWith image [])
+    (u : upper a.nodes w = true) (hs : Checked a.nodes w code l.image arms)
+    (size : image.length = l.image)
+    (h : checkWith (some arms) a.nodes w l code a.body (cut 0 []) none = true)
+    (cd pre) : Runs cd pre (code ++ image) (src cd pre) := by
+  subst src
+  have run := segmentedWith u hs h image [] size cd pre
+  rwa [List.append_nil] at run
+
 elab "tx_segments " source:ident runtime:ident w:ident l:ident states:ident "[" names:ident,* "]" : command => do
   let src ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo source
   let body := mkIdent (`_root_ ++ src ++ `read)
@@ -98,6 +109,14 @@ elab "tx_segments " source:ident runtime:ident w:ident l:ident states:ident "[" 
         (cd : TxCall) (pre : Own) (own : cd.chain.codeAt (cd.self % 2^160) = $runtime ++ data) :
         Runs cd pre ($runtime ++ data) ($source cd pre) :=
       segmentedData (arms := $all) $eq $upperProof $proofs rfl $checked data size cd pre own))
+    return
+  if let some c ← liftTermElabM <| runImage (src ++ `stdCore) then
+    let image := mkIdent (`_root_ ++ c)
+    let size := mkIdent `imageSize
+    elabCommand (← `(theorem $size : ($image).length = ($l).image := by decide +kernel))
+    elabCommand (← `(theorem $bytecode (cd : TxCall) (pre : Own) :
+        Runs cd pre ($runtime ++ $image) ($source cd pre) :=
+      segmentedImage (arms := $all) $eq $upperProof $proofs $size $checked cd pre))
     return
   elabCommand (← `(theorem $bytecode (cd : TxCall) (pre : Own) :
       Runs cd pre $runtime ($source cd pre) :=

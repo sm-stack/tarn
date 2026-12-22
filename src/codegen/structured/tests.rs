@@ -527,6 +527,44 @@ fn reads_of_an_account_keep_their_order_and_the_contract_can_end() {
 }
 
 #[test]
+fn a_creation_runs_its_initcode_and_answers_with_the_address() {
+    // Arrange: initcode that returns itself, so that the new code is what
+    // was sent: in words, after a selector, as the calldata or as the image.
+    let copies = [0x38, 0x5f, 0x5f, 0x39, 0x38, 0x5f, 0xf3];
+    let padded = |bytes: &[u8]| [bytes, &vec![0; 32 - bytes.len()]].concat();
+    let input = [padded(&copies), padded(&copies[4..]), U256::from(3).to_be_bytes_vec()].concat();
+    let run = |op: &str, args: &str| {
+        // Node 3 is a selector, 4 the size of the calldata and 5 a salt.
+        let (low, words) = lowered_with_stops(&format!("W 0\nW 32\nW 64\nU 385f5f39\nsize\nU 7\n\
+            effect {op} - 2 {args}\neffect Return 6 6\nO 7\n"), true);
+        let options = Options { image: copies.len(), ..Options::default() };
+        let built = emit_structured(&low, &words.places, &options, 0).unwrap();
+        let mut world = evmrun::World::new(&[&built.linked()[..], &copies].concat());
+        world.fund(evmrun::TARGET, U256::from(9));
+        let out = world.transact(Default::default(), U256::ZERO, &input).0;
+        let mut at = evmrun::TARGET;
+        at.copy_from_slice(&out.output().unwrap()[12..]);
+        (at, world.code_at(at), world.balance(at))
+    };
+    let salt = U256::from(7).to_be_bytes::<32>();
+
+    // Act and Assert: both opcodes with each form of initcode.
+    for (form, args, sent) in [
+        ("Words", "0 2", [&input[..32], &input[64..]].concat()),
+        ("Typed", "3 1", [&copies[..4], &input[32..64]].concat()),
+        ("Whole", "4", input.clone()),
+        ("Image", "2 1", [&copies[..], &input[64..], &input[32..64]].concat()),
+        ("Image", "", copies.to_vec()),
+    ] {
+        let (at, code, value) = run(&format!("Create({form})"), args);
+        assert_eq!((&code, value), (&sent, U256::from(3)), "CREATE of {form}");
+        let salted = run(&format!("Create2({form})"), &format!("5 {args}"));
+        assert_eq!(salted, (evmrun::create2_address(evmrun::TARGET, &salt, &sent), sent, value), "CREATE2 of {form}");
+        assert_ne!(at, salted.0);
+    }
+}
+
+#[test]
 fn effect_dependencies_survive_dead_results_and_repeated_operands() {
     let (_, _, built) = laid("effect Caller -\neffect Address 0\neffect SLoad 1 0\n\
         effect SLoad 2 0\neffect SStore 3 1 3\neffect SStore 4 1 3\n\

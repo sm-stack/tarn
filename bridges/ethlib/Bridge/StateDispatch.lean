@@ -189,6 +189,8 @@ private def tagOf : Tarn.Tx.Op → Option Opcode
   | .codeSize => some .extcodesize
   | .codeHash => some .extcodehash
   | .selfdestruct => some .selfdestruct
+  | .create => some .create
+  | .create2 => some .create2
   | op => localOp op
 
 set_option maxHeartbeats 5000000 in
@@ -247,7 +249,7 @@ theorem extension_step {e : Frame} {op : Tarn.Tx.Op} {tag : Opcode}
 
 /-- The opcodes that are not a step of the account alone. -/
 def far : List Tarn.Tx.Op :=
-  [.gas,.call,.callcode,.delegate,.balance,.codeSize,.codeHash,.selfdestruct]
+  [.gas,.call,.callcode,.delegate,.balance,.codeSize,.codeHash,.selfdestruct,.create,.create2]
 
 theorem op_cases (op : Tarn.Tx.Op) (ext : ∃ l, extension l = some op) :
     op ∈ far ∨ ∃ tag, localOp op = some tag := by
@@ -287,6 +289,18 @@ theorem callcode_dispatch {e : Frame} (dec : extension (Tarn.drop e.pc (bytes e.
 
 theorem delegate_dispatch {e : Frame} (dec : extension (Tarn.drop e.pc (bytes e.code)) = some .delegate) :
     EthLib.Execution.Evm.step .fusaka e = callStep .delegatecall e := by
+  obtain ⟨hp,ht⟩ := fetched dec rfl
+  simp only [EthLib.Execution.Evm.step,stepWith,dite_eq_left hp,ht,id]
+  rfl
+
+theorem create_dispatch {e : Frame} (dec : extension (Tarn.drop e.pc (bytes e.code)) = some .create) :
+    EthLib.Execution.Evm.step .fusaka e = createStep false e := by
+  obtain ⟨hp,ht⟩ := fetched dec rfl
+  simp only [EthLib.Execution.Evm.step,stepWith,dite_eq_left hp,ht,id]
+  rfl
+
+theorem create2_dispatch {e : Frame} (dec : extension (Tarn.drop e.pc (bytes e.code)) = some .create2) :
+    EthLib.Execution.Evm.step .fusaka e = createStep true e := by
   obtain ⟨hp,ht⟩ := fetched dec rfl
   simp only [EthLib.Execution.Evm.step,stepWith,dite_eq_left hp,ht,id]
   rfl

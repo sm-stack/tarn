@@ -113,6 +113,56 @@ impl<'a> Builder<'a> {
         });
     }
 
+    /// CREATE or CREATE2. The initcode is written from 0, or its words are
+    /// and the image goes below them right before the instruction. The gas
+    /// is without what the initcode itself takes and its deposit.
+    fn creation(&mut self, ops: &mut Vec<Op>, form: crate::graph::Form, salted: bool, mut args: Vec<u32>, r: Option<u32>) {
+        use crate::graph::Form;
+        let input = args.split_off(1 + usize::from(salted));
+        let words: &[u32] = if form == Form::Whole { &[] } else { &input };
+        let base = if form == Form::Image { self.image } else { 0 };
+        for (i, &word) in words.iter().enumerate() {
+            self.emit(ops, &[word], false, false, None, 0x52, 3, Some(U256::from(base + i * 32)));
+        }
+        // From the bottom: the salt, the size, the offset and the value.
+        args.reverse();
+        let above = usize::from(salted);
+        if form == Form::Whole {
+            args.insert(above, input[0]);
+        }
+        let (offset, len) = if form == Form::Typed { (28, 32 * words.len() - 28) } else { (0, base + 32 * words.len()) };
+        let hashed = len.div_ceil(32) as u32 * if salted { 8 } else { 2 };
+        self.emit(ops, &args, false, false, r, 0, 32000 + hashed, None);
+        let op = ops.last_mut().unwrap();
+        let mut imm = |at: usize, value: usize| {
+            op.req.insert(at, IMM | op.imms.len() as u32);
+            op.imms.push(U256::from(value));
+            op.gas += 3 - u32::from(value == 0);
+        };
+        if form == Form::Whole {
+            imm(above + 1, 0);
+        } else {
+            imm(above, offset);
+            imm(above, len);
+        }
+        let mut site = None;
+        op.tail = match form {
+            Form::Whole => vec![0x36, 0x5f, 0x5f, 0x37],
+            Form::Image => {
+                let mut tail = push_bytes(U256::from(self.image));
+                site = Some(tail.len());
+                tail.extend([0x61, 0, 0, 0x5f, 0x39]);
+                op.gas += 11 + 3 * self.image.div_ceil(32) as u32;
+                tail
+            }
+            _ => vec![],
+        };
+        op.tail.push(if salted { 0xf5 } else { 0xf0 });
+        if let Some(at) = site {
+            op.relocate(RelocKind::CodeEnd(0), at, 3);
+        }
+    }
+
     pub(super) fn node(&mut self, id: usize, ops: &mut Vec<Op>) -> Result<(), String> {
         let r = Some(id as u32);
         // A loop, a call or a hash of whole words may write where the
@@ -264,6 +314,7 @@ impl<'a> Builder<'a> {
                         let input = args.split_off(op.operands());
                         self.call_unknown(ops, op, form, args, &input, r);
                     }
+                    Create(form) | Create2(form) => self.creation(ops, form, matches!(op, Create2(_)), args, r),
                     CodeSize | Gas | Balance | CodeHash | BlobHash => {
                         let (opcode, gas) = match op {
                             CodeSize => (0x3b, 100), Gas => (0x5a, 2), Balance => (0x31, 100),

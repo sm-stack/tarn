@@ -123,6 +123,13 @@ elab "tx_encoded_call " source:ident runtime:ident : command => do
         Runs (input m vs cd) pre ($runtime ++ data) (invoked m vs cd (input m vs cd) pre) :=
       $rule $distinct mem ok cd pre pay ($proof data size _ _ own)))
     return
+  if let some c ← liftTermElabM <| DAG.runImage (name ++ `stdCore) then
+    elabCommand (← `(theorem $(mkIdent `encodedCall) {m : Method} {vs : List SolidityABI.AbiValue}
+        (mem : m ∈ $table) (ok : ABI.Canonical m vs) (cd : TxCall) (pre : Own)
+        (pay : m.payable = true ∨ cd.value = 0) :
+        Runs (input m vs cd) pre ($runtime ++ $(mkIdent (`_root_ ++ c))) (invoked m vs cd (input m vs cd) pre) :=
+      $rule $distinct mem ok cd pre pay ($proof _ _)))
+    return
   elabCommand (← `(theorem $(mkIdent `encodedCall) {m : Method} {vs : List SolidityABI.AbiValue}
       (mem : m ∈ $table) (ok : ABI.Canonical m vs) (cd : TxCall) (pre : Own)
       (pay : m.payable = true ∨ cd.value = 0) :

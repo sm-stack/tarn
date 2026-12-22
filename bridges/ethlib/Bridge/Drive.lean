@@ -1,9 +1,10 @@
 /- A concrete run, written as a chain of single steps, and what the bridge
-   assumes of it. Only for examples: a chain has no creation, precompile,
-   call with value or exceptional halt, and no STATICCALL.
+   assumes of it. Only for examples: a chain has no precompile, message with
+   value or exceptional halt, and no STATICCALL.
    Prove each step by itself. The kernel cannot evaluate a whole run in a
    reasonable amount of memory. -/
 import Bridge.Reentry
+import Bridge.Factory
 import Tarn.Surface.Read.Link
 
 namespace Osaka.Tx.Drive
@@ -13,6 +14,22 @@ open Tarn hiding Address U256 Bytes32
 /-- A message that a chain can contain. -/
 def plain (msg : Msg) : Bool :=
   msg.target.isSome && msg.value == 0 && (precompileAddress .fusaka msg).isNone
+
+/-- A creation that a chain can contain. -/
+def born (msg : Msg) : Bool :=
+  msg.target.isNone && msg.value == 0 && (precompileAddress .fusaka msg).isNone
+
+/-- The first frame of the initcode. -/
+def begins (c : Frame) (msg : Msg) : Frame :=
+  match prepareCreation .fusaka c.state msg.currentTarget with
+  | .ok q => start msg q c.substate.child msg.gas
+  | _ => c
+
+/-- What a creation leaves, whose initcode ended as `y`. -/
+def made (c : Frame) (msg : Msg) (y : Frame) : Except EvmError Frame :=
+  match prepareCreation .fusaka c.state msg.currentTarget with
+  | .ok q => depositCode .fusaka c.state (rollbackOnError q y)
+  | .error err => .error err
 
 /-- No STATICCALL. All other code is a question when the chain function is
     empty, and then nothing is left to assume of it. -/
@@ -36,6 +53,10 @@ inductive Trace (H : Msg → Prop) : Frame → Frame → Prop where
       (hs : EthLib.Execution.Evm.step .fusaka e = .ok (.child c msg k)) (p : plain msg = true)
       (holds : H msg) (body : Trace H (initial c msg) y) (back : k (rollbackOnError c.state y) = .ok g)
       (rest : Trace H g z) : Trace H e z
+  | make {e c y child g z : Frame} {msg k} (live : e.running = true) (quiet : calm e = true)
+      (hs : EthLib.Execution.Evm.step .fusaka e = .ok (.child c msg k)) (p : born msg = true)
+      (holds : H msg) (body : Trace H (begins c msg) y) (deposit : made c msg y = .ok child)
+      (back : k child = .ok g) (rest : Trace H g z) : Trace H e z
 
 variable {H : Msg → Prop}
 
@@ -61,6 +82,31 @@ private theorem child_run {c f : Frame} {msg : Msg} (p : plain msg = true)
     cases result with
     | error => cases eq
     | ok g => cases eq; rfl
+
+private theorem born_iff {msg : Msg} (h : born msg = true) :
+    msg.target = none ∧ msg.value = 0 ∧ precompileAddress .fusaka msg = none := by
+  simpa [born,and_assoc] using h
+
+private theorem made_parts {c y child : Frame} {msg : Msg} (h : made c msg y = .ok child) :
+    ∃ q, prepareCreation .fusaka c.state msg.currentTarget = .ok q ∧
+      begins c msg = start msg q c.substate.child msg.gas ∧
+      depositCode .fusaka c.state (rollbackOnError q y) = .ok child := by
+  unfold made at h
+  unfold begins
+  split at h
+  · rename_i q prep; rw [prep]; exact ⟨q,rfl,rfl,h⟩
+  · cases h
+
+private theorem make_run {c y child : Frame} {msg : Msg} (p : born msg = true)
+    (run : ∀ b h, execute b (begins c msg) h = .ok y) (deposit : made c msg y = .ok child)
+    (b : Nat) (h : msg.gas < b) : Subtype.val <$> children b c msg h = .ok child := by
+  obtain ⟨target,value,ordinary⟩ := born_iff p
+  obtain ⟨q,prep,eq,dep⟩ := made_parts deposit
+  rw [eq] at run
+  obtain ⟨held,run⟩ := creation_runs value ordinary prep (run msg.gas (Nat.le_refl _)) dep
+  unfold children
+  simp only [target,run]
+  rfl
 
 theorem Trace.runs {e z : Frame} (tr : Trace H e z) : ∀ b h, execute b e h = .ok z := by
   induction tr with
@@ -99,6 +145,28 @@ theorem Trace.runs {e z : Frame} (tr : Trace H e z) : ∀ b h, execute b e h = .
         split
         · rename_i he; rw [back] at he; cases he
         · rename_i he; rw [back] at he; cases he; exact ih _ _
+  | @make e c y ch g z msg k live _ hs p _ _ dep back _ inner ih =>
+    intro b h
+    unfold execute runFrame
+    rw [runFrameWith.eq_1,dite_eq_left live]
+    split
+    · rename_i he; rw [hs] at he; cases he
+    · rename_i he; rw [hs] at he; cases he
+    · rename_i he
+      rw [hs] at he; cases he
+      have lt := Nat.lt_of_lt_of_le (step_decreases _ live hs).1 h
+      have body := make_run p inner dep b lt
+      cases hc : children b c msg lt with
+      | error => rw [hc] at body; cases body
+      | ok child =>
+        obtain ⟨child,held⟩ := child
+        rw [hc] at body
+        have eq : child = ch := Except.ok.inj body
+        subst eq
+        simp only [hc,bindOk]
+        split
+        · rename_i he; rw [back] at he; cases he
+        · rename_i he; rw [back] at he; cases he; exact ih _ _
 
 theorem Trace.only {e z y : Frame} (tr : Trace H e z) (run : RunsFrame e y) : y = z := by
   obtain ⟨b,h,run⟩ := run
@@ -110,6 +178,12 @@ private theorem child_only {c y child : Frame} {msg : Msg} (p : plain msg = true
   obtain ⟨b,h,run⟩ := run
   exact Except.ok.inj (run.symm.trans (child_run p tr.runs b h))
 
+private theorem make_only {c y child child' : Frame} {msg : Msg} (p : born msg = true)
+    (tr : Trace H (begins c msg) y) (dep : made c msg y = .ok child') (run : ChildRun c msg child) :
+    child = child' := by
+  obtain ⟨b,h,run⟩ := run
+  exact Except.ok.inj (run.symm.trans (make_run p tr.runs dep b h))
+
 private theorem visited {root z e y : Frame} (tr : Trace H root z) (vis : Visit root z e y) :
     Trace H e z := by
   induction vis with
@@ -118,7 +192,7 @@ private theorem visited {root z e y : Frame} (tr : Trace H root z) (vis : Visit 
     cases ih with
     | stop halt => rw [live] at halt; cases halt
     | next _ _ hs' _ rest => rw [hs] at hs'; cases hs'; exact rest
-    | call _ _ hs' => rw [hs] at hs'; cases hs'
+    | call _ _ hs' | make _ _ hs' => rw [hs] at hs'; cases hs'
   | resume _ live hs body back _ ih =>
     cases ih with
     | stop halt => rw [live] at halt; cases halt
@@ -128,16 +202,21 @@ private theorem visited {root z e y : Frame} (tr : Trace H root z) (vis : Visit 
       cases child_only p body' body
       rw [back] at back'; cases back'
       exact rest
+    | make _ _ hs' p _ body' dep back' rest =>
+      rw [hs] at hs'; cases hs'
+      cases make_only p body' dep body
+      rw [back] at back'; cases back'
+      exact rest
   | enter _ live closed _ _ _ _ _ _ ih =>
     cases ih with
     | stop halt => rw [live] at halt; cases halt
-    | next _ quiet | call _ quiet => exact absurd closed.1 (calm_at quiet live)
+    | next _ quiet | call _ quiet | make _ quiet => exact absurd closed.1 (calm_at quiet live)
 
 private theorem visited_calm {root z e y : Frame} (tr : Trace H root z) (vis : Visit root z e y)
     (live : e.running = true) : ¬ AtCall e := by
   cases visited tr vis with
   | stop halt => rw [live] at halt; cases halt
-  | next _ quiet | call _ quiet => exact calm_at quiet live
+  | next _ quiet | call _ quiet | make _ quiet => exact calm_at quiet live
 
 /-- A chain function without code leaves every copy a question. -/
 theorem Trace.matches {root z : Frame} (tr : Trace H root z) {ch : Chain} (none : ∀ a, ch.codeAt a = [])
@@ -158,12 +237,17 @@ theorem Trace.funded {root z : Frame} (tr : Trace H root z) : Funded root z := b
     | stop halt => rw [live] at halt; cases halt
     | next _ _ hs' clean => _
     | call _ _ hs' p _ body back => _
+    | make _ _ hs' p _ body dep back => _
+  · rw [hs'] at bad; cases bad
   · rw [hs'] at bad; cases bad
   · rw [hs'] at bad; cases bad
   · rw [hs'] at hs; cases hs
   · rw [hs'] at hs; cases hs
     rw [child_only p body run,back] at bad; cases bad
+  · rw [hs'] at hs; cases hs
+    rw [make_only p body dep run,back] at bad; cases bad
   · rw [hs'] at hs; cases hs; exact clean
+  · rw [hs'] at hs; cases hs
   · rw [hs'] at hs; cases hs
 
 private theorem enters_only {c s : Frame} {msg : Msg} (p : plain msg = true) (h : Enters c msg s) :
@@ -176,20 +260,39 @@ private theorem enters_only {c s : Frame} {msg : Msg} (p : plain msg = true) (h 
     | kept _ st sub => rw [st,sub]; rfl
   | create none => rw [none] at target; cases target
 
-private theorem sent_in {e z c : Frame} {msg : Msg} (tr : Trace H e z) (h : Sent e c msg) :
-    plain msg = true ∧ H msg ∧ ∃ y, Trace H (initial c msg) y := by
-  induction h with
-  | here live hs =>
-    cases tr with
-    | stop halt => rw [live] at halt; cases halt
-    | next _ _ hs' => rw [hs] at hs'; cases hs'
-    | call _ _ hs' p holds body => rw [hs] at hs'; cases hs'; exact ⟨p,holds,_,body⟩
+private theorem enters_born {c s y child : Frame} {msg : Msg} (p : born msg = true)
+    (dep : made c msg y = .ok child) (h : Enters c msg s) : s = begins c msg := by
+  obtain ⟨target,value,_⟩ := born_iff p
+  obtain ⟨q,prep,eq,_⟩ := made_parts dep
+  cases h with
+  | call some => rw [target] at some; cases some
+  | create _ _ prep' opens =>
+    rw [prep] at prep'; cases prep'
+    cases opens with
+    | moved move => exact absurd value move.2
+    | kept _ st sub => rw [st,sub,eq]
+
+/-- A message inside a chain is one of its two kinds, with a chain of its own. -/
+private def Chained (H : Msg → Prop) (c : Frame) (msg : Msg) : Prop :=
+  H msg ∧ (plain msg = true ∧ (∃ y, Trace H (initial c msg) y) ∨
+    born msg = true ∧ ∃ y child, made c msg y = .ok child ∧ Trace H (begins c msg) y)
+
+private theorem Chained.enters {c s : Frame} {msg : Msg} (h : Chained H c msg) (g : Enters c msg s) :
+    ∃ y, Trace H s y := by
+  rcases h.2 with ⟨p,y,tr⟩ | ⟨p,y,_,dep,tr⟩
+  · rw [enters_only p g]; exact ⟨y,tr⟩
+  · rw [enters_born p dep g]; exact ⟨y,tr⟩
+
+/-- A frame that the run passes has the rest of the chain. -/
+theorem Trace.at {root z a : Frame} (tr : Trace H root z) (path : Reach root a) : Trace H a z := by
+  induction path with
+  | refl => exact tr
   | next live hs _ ih =>
     cases tr with
     | stop halt => rw [live] at halt; cases halt
     | next _ _ hs' _ rest => rw [hs] at hs'; cases hs'; exact ih rest
-    | call _ _ hs' => rw [hs] at hs'; cases hs'
-  | later live hs body back _ ih =>
+    | call _ _ hs' | make _ _ hs' => rw [hs] at hs'; cases hs'
+  | child live hs body back _ ih =>
     cases tr with
     | stop halt => rw [live] at halt; cases halt
     | next _ _ hs' => rw [hs] at hs'; cases hs'
@@ -198,6 +301,23 @@ private theorem sent_in {e z c : Frame} {msg : Msg} (tr : Trace H e z) (h : Sent
       cases child_only p body' body
       rw [back] at back'; cases back'
       exact ih rest
+    | make _ _ hs' p _ body' dep back' rest =>
+      rw [hs] at hs'; cases hs'
+      cases make_only p body' dep body
+      rw [back] at back'; cases back'
+      exact ih rest
+
+private theorem sent_in {e z c : Frame} {msg : Msg} (tr : Trace H e z) (h : Sent e c msg) :
+    Chained H c msg := by
+  induction h with
+  | here live hs =>
+    cases tr with
+    | stop halt => rw [live] at halt; cases halt
+    | next _ _ hs' => rw [hs] at hs'; cases hs'
+    | call _ _ hs' p holds body => rw [hs] at hs'; cases hs'; exact ⟨holds,.inl ⟨p,_,body⟩⟩
+    | make _ _ hs' p holds body dep => rw [hs] at hs'; cases hs'; exact ⟨holds,.inr ⟨p,_,_,dep,body⟩⟩
+  | next live hs _ ih => exact ih (tr.at (.next live hs .refl))
+  | later live hs body back _ ih => exact ih (tr.at (.child live hs body back .refl))
 
 /-- The Tx environment of a message. -/
 def callOf (msg : Msg) : TxCall :=
@@ -224,19 +344,35 @@ theorem Trace.faithful {root z : Frame} {code : List Nat} {b : Address}
     (tr : Trace (fun msg => msg.currentTarget = b → code = bytes msg.code) root z)
     {c c' : Frame} {msg msg' : Msg} (sent : Sent root c msg) (inner : Inner c msg c' msg')
     (aim : Aimed b c' msg') : Faithful code c' msg' := by
-  obtain ⟨p,holds,y,tr⟩ := sent_in tr sent
+  have known := sent_in tr sent
   clear sent
-  induction inner generalizing y with
+  induction inner with
   | self =>
-    refine ⟨(plain_iff p).2.2,holds aim.1,fun s enters => ?_⟩
+    obtain ⟨_,_,_,_,launch,_⟩ := aim.2
+    rcases known.2 with ⟨p,y,tr⟩ | ⟨p,_⟩
+    case inr => cases launch.target.symm.trans (born_iff p).1
+    refine ⟨(plain_iff p).2.2,known.1 aim.1,fun s enters => ?_⟩
     rw [enters_only p enters]
     refine ⟨callOf _,env _ _ _ _,fun z run => ?_⟩
     rw [tr.only run]
     exact ⟨tr.matches (fun _ => rfl) _,tr.discipline⟩
   | deeper enters sent _ ih =>
-    rw [enters_only p enters] at sent
-    obtain ⟨p,holds,y,tr⟩ := sent_in tr sent
-    exact ih aim p holds y tr
+    obtain ⟨_,tr⟩ := known.enters enters
+    exact ih aim (sent_in tr sent)
+
+/-- What `factory_installs` assumes of the initcode's own frame. -/
+theorem Trace.builds {e z c : Frame} {msg : Msg} {k : Resume} (tr : Trace H e z) (live : e.running = true)
+    (hs : EthLib.Execution.Evm.step .fusaka e = .ok (.child c msg k)) (new : msg.target = none) :
+    Builds c msg := by
+  intro q prep
+  rcases (sent_in tr (.here live hs)).2 with ⟨p,_⟩ | ⟨p,y,_,dep,tr⟩
+  · have := (plain_iff p).1; rw [new] at this; cases this
+  obtain ⟨q',prep',eq,_⟩ := made_parts dep
+  rw [prep] at prep'; cases prep'
+  rw [eq] at tr
+  refine ⟨callOf _,env _ _ _ _,fun z run => ?_⟩
+  rw [tr.only run]
+  exact ⟨tr.matches (fun _ => rfl) _,tr.discipline⟩
 
 /-- The hypotheses about the start of a frame, from its chain. -/
 theorem Trace.execution {code : List Nat} {msg : Msg} {t : TransactionState} {u : Substate} {g : Nat}
@@ -320,6 +456,48 @@ theorem Trace.child {e y z : Frame} (h : calls e = true) (r : returns e y = true
   split at r
   · rename_i eq; simp only [eq]
   · cases r
+
+/-- The same for a creation. -/
+def makes (e : Frame) : Bool :=
+  e.running && calm e && born (sends e) &&
+    match EthLib.Execution.Evm.step .fusaka e with | .ok (.child ..) => true | _ => false
+def opened (e : Frame) : Frame := begins (waits e) (sends e)
+def settled (e y : Frame) : Except EvmError Frame := made (waits e) (sends e) y >>= resumes e
+def leaves (e y : Frame) : Frame := match settled e y with | .ok g => g | _ => e
+
+private theorem makes_step {e : Frame} (h : makes e = true) : e.running = true ∧ calm e = true ∧
+    born (sends e) = true ∧
+    EthLib.Execution.Evm.step .fusaka e = .ok (.child (waits e) (sends e) (resumes e)) := by
+  simp only [makes,Bool.and_eq_true] at h
+  obtain ⟨⟨⟨live,quiet⟩,p⟩,child⟩ := h
+  refine ⟨live,quiet,p,?_⟩
+  unfold waits sends resumes
+  split at child
+  · rename_i eq; simp only [eq]
+  · cases child
+
+private theorem settled_parts {e y : Frame} (r : (settled e y).isOk = true) :
+    ∃ child, made (waits e) (sends e) y = .ok child ∧ resumes e child = .ok (leaves e y) := by
+  unfold leaves
+  cases eq : settled e y with
+  | error => rw [eq] at r; cases r
+  | ok g => exact bind_ok_iff.mp eq
+
+theorem Trace.birth {e y z : Frame} (h : makes e = true) (r : (settled e y).isOk = true)
+    (holds : H (sends e)) (body : Trace H (opened e) y) (rest : Trace H (leaves e y) z) :
+    Trace H e z := by
+  obtain ⟨live,quiet,p,hs⟩ := makes_step h
+  obtain ⟨_,dep,back⟩ := settled_parts r
+  exact .make live quiet hs p holds body dep back rest
+
+/-- The creation of such a step, as the bridge states it. -/
+theorem Trace.creates {two : Bool} {e y : Frame} (h : makes e = true) (r : (settled e y).isOk = true)
+    (body : Trace H (opened e) y) (at_ : EthLib.Execution.Evm.step .fusaka e = createStep two e) :
+    ∃ o w, Made e (leaves e y) o (some w) ∧ o.salt.isSome = two := by
+  obtain ⟨_,_,p,hs⟩ := makes_step h
+  obtain ⟨child,dep,back⟩ := settled_parts r
+  rcases make_cases (at_ ▸ hs) with ⟨_,eq,_⟩ | ⟨_,_,eq,_⟩ | ⟨_,_,_,o,eq,starts,salted⟩ <;> cases eq
+  exact ⟨o,_,.ran hs starts ⟨_,Nat.lt_succ_self _,make_run p body.runs dep _ _⟩ back,salted⟩
 
 open Lean in
 /-- `trail n : e [ps]` proves that a chain from the last frame of `ps` is one

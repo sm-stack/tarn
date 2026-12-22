@@ -2,6 +2,7 @@ import Bridge.CreateExample
 import Bridge.StoreExample
 import Bridge.LockExample
 import Bridge.DestroyExample
+import Bridge.MakeExample
 import Bridge.Token
 import Bridge.Vault
 import Bridge.Examples
@@ -765,3 +766,95 @@ open Osaka
 /-- info: 'Osaka.Tx.DestroyExample.refuted' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Osaka.Tx.DestroyExample.refuted
+
+/-- info: 'Osaka.Tx.make_cases' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.make_cases
+
+/-- info: 'Osaka.Tx.remade' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.remade
+
+/-- info: 'Osaka.Tx.Made.machine' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.Made.machine
+
+/-- info: 'Osaka.Tx.Made.small' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.Made.small
+
+/-- info: 'Osaka.Tx.Made.replied' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.Made.replied
+
+/-- info: 'Osaka.Tx.Made.meets' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.Made.meets
+
+/-- info: 'Osaka.Tx.create2_word' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.create2_word
+
+/-- info: 'Osaka.Tx.create2_answer' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.create2_answer
+
+/-- info: 'Osaka.Tx.create_answer' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.create_answer
+
+/-- info: 'Osaka.Tx.prepared_alive' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.prepared_alive
+
+/-- info: 'Osaka.Tx.factory_installs' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.factory_installs
+
+/-- info: 'Osaka.Tx.Drive.Trace.at' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.Drive.Trace.at
+
+/-- info: 'Osaka.Tx.Drive.Trace.builds' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.Drive.Trace.builds
+
+/-- info: 'Osaka.Tx.Drive.Trace.creates' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.Drive.Trace.creates
+
+/-- info: 'Osaka.Tx.MakeExample.trace' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.MakeExample.trace
+
+/-- info: 'Osaka.Tx.MakeExample.born_and_gone' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.MakeExample.born_and_gone
+
+/-- info: 'Osaka.Tx.MakeExample.model' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.MakeExample.model
+
+/-- info: 'Osaka.Tx.MakeExample.constructor_' depends on axioms: [propext] -/
+#guard_msgs in
+#print axioms Osaka.Tx.MakeExample.constructor_
+
+/-- info: 'Osaka.Tx.MakeExample.agrees' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.MakeExample.agrees
+
+/-- info: 'Osaka.Tx.MakeExample.eip1014' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.MakeExample.eip1014
+
+/-- info: 'Osaka.Tx.MakeExample.formula' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.MakeExample.formula
+
+/-- info: 'Osaka.Tx.MakeExample.answered' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.MakeExample.answered
+
+/-- info: 'Osaka.Tx.MakeExample.lives' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.MakeExample.lives

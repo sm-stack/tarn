@@ -174,6 +174,19 @@ def codeWords (addr off n : Nat) : Tx (Nat → U256) := fun cd s =>
 def destroy {α : Type} (to : Nat) : Tx α := fun cd s =>
   if cd.static then .halts else .destroys (to % 2^160) s
 
+/-- CREATE, or CREATE2 where there is a salt. The answer is the address of
+    the new contract, or zero and what the initcode reverted with. It is zero
+    with no data too where the creation never started. In a static call and
+    for initcode of more than 49152 bytes it halts.
+
+    Nothing here says which address a chain gives or that the code there is
+    what the initcode returned. -/
+protected def create (value : Nat) (salt : Option Nat) (init : List Nat) : Tx (Nat × List Nat) := fun cd s =>
+  if (cd.static || decide (49152 < init.length)) = true then .halts else
+  .ask (.create value salt init) s fun
+    | .failed d => .pure (0, d) s
+    | .ok a st added => .pure (a % 2^160, []) (s.afterCall st added)
+
 /-- The input of a typed call: the four bytes of the selector, then the
     argument words. -/
 def callData (sel : Nat) (args : List Nat) : List Nat := bytesOf 4 sel ++ wordsBytes args
@@ -205,6 +218,10 @@ def relay (data : List Nat) : Tx (List Nat) := fun _ s => output (replyBytes dat
 
 /-- Go on after a call that succeeded. A failed one reverts with its data. -/
 def succeed (r : Bool × List Nat) : Tx Unit := if r.1 then pure () else bubble r.2
+
+/-- The address of a new contract. A creation that failed reverts with its
+    data. -/
+def installed (r : Nat × List Nat) : Tx Nat := if r.1 = 0 then bubble r.2 else pure r.1
 
 theorem replyBytes_eq {data : List Nat} (small : data.length < W) (bytes : ∀ b ∈ data, b < 256) :
     replyBytes data = data := by
