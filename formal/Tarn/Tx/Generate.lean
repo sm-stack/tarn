@@ -185,7 +185,7 @@ def discover (a : Entry) (w : Witness) (code : List Nat) (image : Nat) :
       let some pc := seek code p code.length s.pc | throw s!"no {what} after PC {s.pc}"
       return some pc
     let (b,t) ← match p with
-      | .method .. => pure (⟨0,[]⟩,s)
+      | .method .. | .loop .. => pure (⟨0,[]⟩,s)
       | .recover .. =>
         let start pc := (recoverCode (pc+23)).all fun (k,i,n) => opcode code (pc+k) == some (.base i,pc+n)
         span w code s (← stop "call of ecrecover" start)
@@ -195,7 +195,7 @@ def discover (a : Entry) (w : Witness) (code : List Nat) (image : Nat) :
       | .create _ salt x .. =>
         let start pc := (x.start code pc).any fun pc => opcode code pc == some (createOp salt,pc+1)
         span w code s (← stop "creation" start) ((focusId p).map w.atN)
-      | .loop h .. => span w code s (← stop "loop head" fun pc => opcode code pc == some (.base .jumpdest,pc+1)) (h.xs.head?.map w.atN)
+
       | _ => span w code s (if p matches .pass then goal else none) ((focusId p).map w.atN)
               (goal.isNone && p matches .buffer ..)
     let rest ← match p with
@@ -264,21 +264,29 @@ def discover (a : Entry) (w : Witness) (code : List Nat) (image : Nat) :
         unless relays code t ok do throw s!"relay at PC {t.pc}"
         pure {}
       | .loop h body rest => do
-        let tries := (heads a.nodes w t.tags.reverse (h.ids.zip (h.start::h.xs))).map fun tags => cut t.pc tags.reverse
-        let mut failed := s!"no head state at PC {t.pc}, {Gen.state t}"
-        for j in tries do
-          unless headOk a.nodes w h body.binds t j do continue
-          let found : Except String (Discovery × CState) := do
-            let (f,u) ← span w code j none (some (w.atN h.test))
-            let some (x,y) := fork a.nodes w code u h.test | throw s!"loop test at PC {u.pc}, {Gen.state u}"
-            let inner ← discover a w code image body x none (some (turned w h j))
-            pure ({inner with spans := (j.pc,f)::inner.spans, joins := (t.pc,j)::inner.joins},y)
-          match found with
-          | .error e => failed := e
-          | .ok (inner,y) =>
-            let next ← discover a w code image rest y goal turn
-            return {next with spans := (s.pc,b)::inner.spans ++ next.spans, joins := inner.joins ++ next.joins}
+        -- A guard right before the loop ends at a JUMPDEST of its own.
+        let dest pc := opcode code pc == some (.base .jumpdest,pc+1)
+        let first ← stop "loop head" dest
+        let later := if first == some s.pc then seek code dest code.length (s.pc+1) else none
+        let mut failed := ""
+        for head in first.toList ++ later.toList do
+          let (b,t) ← span w code s (some head) (h.xs.head?.map w.atN)
+          failed := s!"no head state at PC {t.pc}, {Gen.state t}"
+          for tags in heads a.nodes w t.tags.reverse (h.ids.zip (h.start::h.xs)) do
+            let j := cut t.pc tags.reverse
+            unless headOk a.nodes w h body.binds t j do continue
+            let found : Except String (Discovery × CState) := do
+              let (f,u) ← span w code j none (some (w.atN h.test))
+              let some (x,y) := fork a.nodes w code u h.test | throw s!"loop test at PC {u.pc}, {Gen.state u}"
+              let inner ← discover a w code image body x none (some (turned w h j))
+              pure ({inner with spans := (j.pc,f)::inner.spans, joins := (t.pc,j)::inner.joins},y)
+            match found with
+            | .error e => failed := e
+            | .ok (inner,y) =>
+              let next ← discover a w code image rest y goal turn
+              return {next with spans := (s.pc,b)::inner.spans ++ next.spans, joins := inner.joins ++ next.joins}
         throw failed
+
       | .next js ys => do
         let some j := turn | throw "a turn ends outside a loop"
         unless ends a.nodes w code t j js ys do throw s!"end of a turn at PC {t.pc}, {Gen.state t}, head {Gen.state j}"

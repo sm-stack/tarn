@@ -1,0 +1,4 @@
+kind = "tx"
+name = "payouts"
+entry = "dispatch"
+optimizer_runs = 2000

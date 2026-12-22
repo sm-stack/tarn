@@ -330,9 +330,10 @@ private partial def readArms (call : Expr) : ReadM Expr := do
     return mkApp (mkConst ``DAG.Arms.next) (← block xs.toArray)
   if t.isAppOf ``Link.loop then
     let #[type,n,init,turn,rest] := t.getAppArgs | throwError "expected a loop"
-    -- What holds at a loop's head holds for one return buffer.
-    if (turn.find? fun e => e.isAppOf ``Link.asked || e.isAppOf ``Link.made).isSome then
-      throwError "a loop cannot make a call of unknown code or a creation"
+    -- A turn that calls leaves another reply for the next one and the rest.
+    let calls := (turn.find? fun e => [``Link.asked,``Link.made,``Tx.recover].any e.isAppOf).isSome
+    if calls && (usesReply turn || usesReply rest) then
+      throwError "a reply from before a loop is read in it or after it, and the loop makes a call"
     let inits ← stateWords type init
     let xs ← items (← head #[] (← mkListLit (mkConst ``Nat) (inits.push (scalarArg n)).toList))
     let pre ← block xs.toArray
@@ -546,10 +547,18 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) : CommandElabM Unit
         ``Tx.bind_assoc,``Tx.pure_bind,``eq_self,``ite_true,``ite_false,``Bool.false_eq_true] do
       rules ← rules.addConst n
     for n in (accessors.getState (← getEnv)) ++ decls ++
-        #[``CallArray.item,``Element.read,``instElementU256,``instElementAddress] do rules ← rules.addDeclToUnfold n
+        #[``Tx.tryCall,``Tx.tryCreate,``CallArray.item,``Element.read,``instElementU256,``instElementAddress] do
+      rules ← rules.addDeclToUnfold n
     let ctx ← Simp.mkContext (simpTheorems := #[rules])
     let (r,_) ← Meta.simp info.value ctx
-    return (r.expr, ← r.getProof)
+    -- simp can leave the source of a method in the instance of a test.
+    let value ← Core.transform r.expr (post := fun e => do
+      unless e.isAppOfArity ``_root_.ite 5 && (e.getArg! 1).isAppOfArity ``Eq 3 &&
+        (e.getArg! 2).isAppOfArity ``instDecidableEqNat 2 do return .done e
+      let p := e.getArg! 1
+      let i := mkApp2 (mkConst ``instDecidableEqNat) (p.getArg! 1) p.appArg!
+      return .done (mkAppN e.getAppFn (e.getAppArgs.set! 2 i)))
+    return (value, ← r.getProof)
   let spec := name ++ `specialized
   liftCoreM <| addDecl (.defnDecl {info with name := spec, value})
   liftTermElabM <| Read.checkEquation (spec ++ `same) (mkConst name) (mkConst spec) proof

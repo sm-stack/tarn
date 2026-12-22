@@ -44,6 +44,10 @@ def write (key val : Nat) (temp := false) : Build Unit :=
 def log (data : Nat) (topics : List Nat) : Build Unit :=
   discard <| effect "Log" (data :: topics) fun _ => .log [data] topics
 
+/-- A CALL with words as input. The result is its status. -/
+def call (to value gas : Nat) (words : List Nat) : Build Nat :=
+  effect "Call(Words)" (to::value::gas::words) (.ask (.call to value gas) (.words words) ·)
+
 -- A control token orders the continuation after either arm. The token
 -- has no user value. Values live across the fork keep their graph IDs.
 def branch (cond : Nat) (yes no : Build Unit) : Build Unit := do

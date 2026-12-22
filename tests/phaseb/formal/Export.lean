@@ -4,6 +4,7 @@ open Tarn.Tx.DAG
 
 def fixtures : List Fixture :=
   [{name := "Totals", program := totals, turn := some increment},
+   {name := "Notify", program := notify},
    {name := "NameWords", program := nameWords, buffer := some false},
    {name := "EchoBytes", program := echoBytes, buffer := some true}] ++
   ([2,4,6,8].map fun k => {name := s!"Diamond{k}", program := diamonds k}) ++

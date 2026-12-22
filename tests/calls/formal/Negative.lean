@@ -28,16 +28,29 @@ def stale : Tx (List Nat) := tarn_do
 #guard_msgs (substring := true) in
 tx_dispatch readsStale [] fallback stale
 
-def payAll : Tx (List Nat) := tarn_do
-  let n ← Core.callSize
-  for i in [0:n] do
+-- A turn that calls replaces the reply for the next one and for the rest.
+def staleAfter : Tx (List Nat) := tarn_do
+  let a ← Tx.call 5 0 9 []
+  for i in [0:3] do
     let r ← Tx.call i 0 9 []
+    succeed r
+  relay a.2
+
+/-- error: a reply from before a loop is read in it or after it, and the loop makes a call -/
+#guard_msgs (substring := true) in
+tx_dispatch readsAfter [] fallback staleAfter
+
+def staleInside : Tx (List Nat) := tarn_do
+  let a ← Tx.call 5 0 9 []
+  for i in [0:3] do
+    let n ← replySize a.2
+    let r ← Tx.call i 0 n []
     succeed r
   return []
 
-/-- error: a loop cannot make a call of unknown code or a creation -/
+/-- error: a reply from before a loop is read in it or after it, and the loop makes a call -/
 #guard_msgs (substring := true) in
-tx_dispatch paysEach [] fallback payAll
+tx_dispatch readsInside [] fallback staleInside
 
 namespace Verified
 

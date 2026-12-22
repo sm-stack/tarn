@@ -107,4 +107,17 @@ def succeed (r : Bool × List Nat) : Tx Unit := if r.1 then pure () else bubble 
     data. -/
 def installed (r : Nat × List Nat) : Tx Nat := if r.1 = 0 then bubble r.2 else pure r.1
 
+/-- Go on with the reply of a call that succeeded or of one that failed. As
+    Solidity's `try`, but nothing is checked or decoded: a call of an account
+    without code succeeds with no data, where Solidity may revert, and a reply
+    too short for what `ok` reads never goes to `fail`. What `ok` itself
+    reverts with is not caught, as in Solidity. -/
+def tryCall {α : Type} (x : Tx (Bool × List Nat)) (ok fail : List Nat → Tx α) : Tx α :=
+  x >>= fun r => if r.1 then ok r.2 else fail r.2
+
+/-- Go on with the address of a new contract, or with what the initcode
+    reverted with. That is no data too where the creation never started. -/
+def tryCreate {α : Type} (x : Tx (Nat × List Nat)) (ok : Nat → Tx α) (fail : List Nat → Tx α) : Tx α :=
+  x >>= fun r => if r.1 = 0 then fail r.2 else ok r.1
+
 end Tarn.Tx

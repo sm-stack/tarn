@@ -495,8 +495,15 @@ Every other word on the stack at the head is the same in every turn. Memory
 is forgotten there. The reader takes a step of one and carried words of type
 `U256` only. No fixture has one loop inside another.
 
+A turn may call, create or use ecrecover, see
+[the return buffer](#the-return-buffer-where-paths-meet).
+
 [Inverse](Inverse.lean) is for functional claims. `looped` turns an invariant
 of the source's turns into a fact about what a returned loop carried.
+`Run.wp_forIn` is for loops that ask: an invariant of the turn, the carried
+words and `Own` that holds after every allowed answer gives a postcondition
+of the loop and what follows it. [Loops](../../Test/Tx/Loops.lean) uses it on
+a loop of calls made under a lock.
 The [batch fixture](../../../tests/batch/README.md) uses it for the sum of
 the amounts. Its [Negative](../../../tests/batch/formal/Negative.lean) sends
 the back edge to four other places, leaves a word of the last turn in place
@@ -562,12 +569,30 @@ balance and logs of this account. The rules fix these points:
   Past the end of the reply it halts, in the source too, so the source
   checks `replySize` first where it wants a revert.
 - The reply belongs to the last call. The reader refuses one that is read
-  after another call or an ecrecover.
+  after another call or an ecrecover, or where a loop that calls has run or
+  may have run.
 - Each call ends a segment. The optimizer works on what lies between two of
   them, and the checker has the source's effects and reads in their order,
   so an SLOAD does not cross a call in either direction.
-- A call cannot stand in a loop or before the join of a branch, since the
-  state there names one return buffer. `Link.asked` in a loop is an error.
+- A call may stand in a loop, on one side of an `if` and before a join.
+  [tests/payouts](../../../tests/payouts/README.md) has one of each.
+
+`tryCall x ok fail` goes on with the reply on either side, and
+`tryCreate x ok fail` with the address or the data of the revert. Both are an
+`if` on the answer. They are close to Solidity's `try`, and differ from it:
+
+- Solidity may first check that the account has code and reverts if not.
+  `tryCall` runs `ok` with an empty reply, as the EVM does. Ask `codeSize`
+  first where that matters.
+- Solidity decodes the reply before the success block, and a reply that does
+  not decode reverts the caller without entering `catch`. Nothing is decoded
+  here. `ok` reads with `replySize` and `replyWord`, and a word past the end
+  halts, so check the size.
+- `fail` gets the bytes. There is no `catch Error(string)` or `Panic`.
+
+What `ok` or `fail` reverts with ends the frame, as in Solidity. There is no
+`try` of the frame's own code: `tryCatch` in `Tx` restores the state, which a
+single EVM frame cannot do, so the reader refuses it.
 
 `received` is the value sent with the call as a `U256`, for a payable method
 that counts with it. [Query](Query.lean) is `View` with `static` and the reads of the
@@ -601,8 +626,7 @@ read like TIMESTAMP and asks nothing.
   of memory in the range, and each word is loaded back right after.
 - SELFDESTRUCT stands at the end of an arm, with any stack and memory left.
 
-Each keeps the order of effects as a call does, and none can stand in a loop
-or before the join of a branch. [tests/evm](../../../tests/evm/README.md) has a
+Each keeps the order of effects as a call does. [tests/evm](../../../tests/evm/README.md) has a
 method for each, and its Negative file the codes that the rules refuse.
 
 ### Creations
@@ -627,7 +651,7 @@ Runs cd pre (code ++ child) (dispatch cd pre)
 - What follows is checked for every answer. No fact about memory survives, so
   a second creation writes its initcode again. No effect or read crosses it.
 - The return buffer after it is the creation's. After a success it is empty.
-- A creation cannot stand in a loop or before the join of a branch.
+- A creation may stand in a loop or before a join, as a call may.
 - An entry embeds one child. A constructor embeds none, since the bytes after
   its code have another meaning. With `immutables` the words follow the child:
   the account has `code ++ image ++ data`, see
@@ -774,6 +798,27 @@ edge. Arms can leave different stores and logs. The builder takes
 `Build Unit` arms and uses a zero control token, so distinct branch-local
 values cannot be merged into a new user register at the cut.
 
+#### The return buffer where paths meet
+
+A call, a creation and ecrecover leave a reply, and `Flow.eval` hands it to
+what follows in the same path. The paths to a join, or the turns before the
+head of a loop, may leave different ones. `Flow.eval` does not carry the
+buffer across such a cut: what follows sees the one from before the branch or
+the loop. So the checker asks for one of two things there.
+
+- The paths to the cut leave the buffer alone (`Flow.still`).
+- Nothing after the cut reads it before the next call (`Flow.deaf`): no
+  `replySize`, `replyWord`, `relay` or `bubble`. For a loop this holds of the
+  turn and of the rest.
+
+`deaf_eval` says that a deaf flow gives the same run for every buffer, and the
+proof of the cut is for any buffer that the paths can leave. The model of the
+machine keeps the real buffer all along, so nothing about it is trusted.
+The reader copies what follows an `if` into both sides, so only loops of a
+source have such a cut. The kernels of [Build](Build.lean) have joins, and
+`Notify` in [tests/phaseb](../../../tests/phaseb/formal/Fixtures.lean) calls
+before one.
+
 See [above](#loops-that-carry-words) for the loops of the reader.
 [Countdown](Countdown.lean) supports one top-level countdown loop of
 [Build](Build.lean). The count is
@@ -789,7 +834,7 @@ The checker validates both edges and the exact code at the final PCs.
 `rebase` resets word bindings at each header and records the counter as
 `.kept 0`. The new store base is the whole frame left by the last turn.
 This supports persistent and transient updates without unrolling.
-Open CALL replies, nested loops and gas sufficiency are outside the rule.
+A turn that calls, nested loops and gas sufficiency are outside the rule.
 
 Fixed returns check every memory word, byte length and RETURN.
 [Counted](Counted.lean) uses the stock counted setup and, for dynamic

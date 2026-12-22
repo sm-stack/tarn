@@ -292,15 +292,17 @@ private theorem zip_map {f : Nat → Nat} {j} : ∀ {l : List Nat}, j ∈ l → 
 private theorem add_one {m : Nat} (h : m+1 < W) : Tarn.Op.add.eval [m,1] = m+1 := Nat.mod_eq_of_lt h
 
 /-- `turn` and `last` are what the checks of the two sides give, `test`
-    what the check from the head to the branch gives. -/
+    what the check from the head to the branch gives. `R` is what is known of
+    the return buffer at the head: a turn may leave another one. -/
 theorem loop_ok {g w code cd} {ex : Extra} {h : Head} {ids s t back a b z} {body : Tail → Tail} {rest : Tail}
-    (v : Valid g w) (ok : headOk g w h ids s t = true) (eq : back = turned w h t)
-    (test : ∀ (z : Kernel.Env → Prop) k,
-      Resume w.low code cd ex a (fun e => z e ∧ value g cd e h.test ≠ 0) k →
-      Resume w.low code cd ex b (fun e => z e ∧ value g cd e h.test = 0) k →
-      Resume w.low code cd ex t z k)
-    (turn : ∀ z k, Resume w.low code cd ex back (Reach ids z) k → Resume w.low code cd ex a z (body k))
-    (last : Resume w.low code cd ex b (Reach h.ids z) rest) :
+    {R : List Nat → Prop} (v : Valid g w) (ok : headOk g w h ids s t = true) (eq : back = turned w h t)
+    (test : ∀ d (z : Kernel.Env → Prop) k,
+      Resume w.low code cd {ex with ret := d} a (fun e => z e ∧ value g cd e h.test ≠ 0) k →
+      Resume w.low code cd {ex with ret := d} b (fun e => z e ∧ value g cd e h.test = 0) k →
+      Resume w.low code cd {ex with ret := d} t z k)
+    (turn : ∀ d, R d → ∀ z k, (∀ d, R d → Resume w.low code cd {ex with ret := d} back (Reach ids z) k) →
+      Resume w.low code cd {ex with ret := d} a z (body k))
+    (last : ∀ d, R d → Resume w.low code cd {ex with ret := d} b (Reach h.ids z) rest) (first : R ex.ret) :
     Resume w.low code cd ex s z (h.eval (value g cd) body rest) := by
   subst eq
   simp only [headOk,Bool.and_eq_true,decide_eq_true_eq] at ok
@@ -329,27 +331,27 @@ theorem loop_ok {g w code cd} {ex : Extra} {h : Head} {ids s t back a b z} {body
   let T : Nat → List Nat → (List Nat → Own → Run) → Own → Run :=
     fun m ys k => body (fun e' => k (h.js.map e'.word)) (h.env e m ys)
   let F : List Nat → Own → Run := fun ys => rest (h.env e N ys)
-  have main : ∀ r, r ≤ N → ∀ ys, Resume w.low code cd ex t (fun e' => e' = h.env e (N - min r N) ys)
-      (fun _ => iterate T F N r ys) := by
+  have main : ∀ r, r ≤ N → ∀ ys d, R d → Resume w.low code cd {ex with ret := d} t
+      (fun e' => e' = h.env e (N - min r N) ys) (fun _ => iterate T F N r ys) := by
     intro r
     induction r with
     | zero =>
-      intro _ ys
-      refine test _ _ ?_ ?_
+      intro _ ys d hd
+      refine test d _ _ ?_ ?_
       · rintro e' s' m' ⟨rfl,ne⟩ he' hm'
         exact absurd (by rw [testAt]; simp) ne
       · rintro e' s' m' ⟨rfl,_⟩ he' hm'
         rw [Nat.zero_min,Nat.sub_zero] at he' hm' ⊢
-        exact last _ _ _ ⟨e,hz,envSame N ys⟩ he' hm'
+        exact last d hd _ _ _ ⟨e,hz,envSame N ys⟩ he' hm'
     | succ r ih =>
-      intro le ys
+      intro le ys d hd
       have cur : N - min (r+1) N = N - (r+1) := by rw [Nat.min_eq_left le]
       have nxt : N - min r N = N - (r+1) + 1 := by rw [Nat.min_eq_left (by omega)]; omega
-      refine test _ _ ?_ ?_
+      refine test d _ _ ?_ ?_
       · rintro e' s' m' ⟨rfl,_⟩ he' hm'
-        refine turn (fun x => x = h.env e (N - min (r+1) N) ys) _ ?_ _ _ _ rfl he' hm'
-        rintro e1 s1 m1 ⟨_,rfl,same⟩ h1 hm1
-        refine ih (by omega) (h.js.map e1.word) _ _ m1 rfl (envLt (by omega) _) ?_
+        refine turn d hd (fun x => x = h.env e (N - min (r+1) N) ys) _ ?_ _ _ _ rfl he' hm'
+        rintro d1 hd1 e1 s1 m1 ⟨_,rfl,same⟩ h1 hm1
+        refine ih (by omega) (h.js.map e1.word) d1 hd1 _ _ m1 rfl (envLt (by omega) _) ?_
         have all : Same (h.ids ++ ids) e1 (h.env e (N - min r N) (h.js.map e1.word)) := by
           refine (same.symm.trans (envSame _ ys).symm (zs := h.ids ++ ids) ?_ ?_).trans (envSame _ _) ?_ ?_
           all_goals intro j hj
@@ -374,7 +376,8 @@ theorem loop_ok {g w code cd} {ex : Extra} {h : Head} {ids s t back a b z} {body
       · rintro e' s' m' ⟨rfl,eq⟩ he' hm'
         rw [testAt,ite_eq_left (by omega)] at eq
         contradiction
-  have start := main N (Nat.le_refl _) (h.xs.map (value g cd e))
+  have start := main N (Nat.le_refl _) (h.xs.map (value g cd e)) ex.ret first
+
   rw [Nat.min_self,Nat.sub_self] at start
   refine start _ _ m rfl (envLt (by decide) _) ⟨?_,?_,?_⟩
   · exact hm.1.trans (by rw [tt]; rfl)
