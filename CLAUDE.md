@@ -221,7 +221,7 @@ and `tarn audit [runtime]`. The default runtime is `out/Witness.hex`.
    `Surface/Types.lean`, `Surface/Checked.lean`, `Surface/PreludeSpec.lean`
    (`errorPayload`, `argWord` and selectors), the ABI definitions
    (`Surface/Dispatch.lean`, `SolidityABI.lean`) and `Tarn.Tx` modules
-   `Run`, `Machine`, `Actions` (including `boolWord`, and
+   `Tree`, `Run`, `Machine`, `Actions` (including `boolWord`, and
    `fieldOf` and `withField` for fields that share a slot, and `Element` and
    `CallArray.item` for arrays) and `External`. For ecrecover also read
    `Tx.recover` in `Recover`: its answer is a parameter of the model. With
@@ -239,7 +239,7 @@ and `tarn audit [runtime]`. The default runtime is `out/Witness.hex`.
    `Preserves` and `Leaves` in `Answers`. `route` in `External` says when
    `receive` and `fallback` run. Without them empty calldata reverts even
    with value.
-   The types in `Run` are frozen as v2: a tree has one interaction form,
+   The types in `Tree` are frozen as v2: a tree has one interaction form,
    `ask`, and `Question.Answer` types the reply. A closed STATICCALL has the
    gas operand `W - 1` and nothing else does. EXTCODECOPY of an account
    without code in `codeAt` asks for it. STOP ends a run with no words, and a run past the last byte
@@ -264,7 +264,7 @@ and `tarn audit [runtime]`. The default runtime is `out/Witness.hex`.
    execution result. `Bridge.Vault` also has `Outer` and `Faithful`,
    and `Bridge.Deploy` has `Builds` for the frame of the child's constructor.
 
-Tx audit checks **76 pins** (27 stateless plus 49 additional). The
+Tx audit checks **77 pins** (27 stateless plus 50 additional). The
 additional pins include shared proof modules that introduce syntax or
 instances. The transitive `Tarn.Tx.Dispatch` guard has no proof-directory
 exception. Audit scans all project Lean sources under `formal/` outside

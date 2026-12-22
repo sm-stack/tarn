@@ -81,7 +81,7 @@ frame's ancestor lookup and `View.selfbalance` includes incoming value.
 | Errors | `error!` with `throw` or `require!`, claimed by `RevertsWhen` and its payload | `error!` with `throw` or `Core.req`, claimed in `post`, which ranges over `Resolved`: `reverts`, `halts`, `raw` and `destroys` |
 | Assumed of the world | Hash, precompiles and `codeAt` in `cd.chain` | The same, the `allowed` answers and any `Pairwise` slots in the statement |
 | Axioms of a user's claim | `Classical.choice` comes in with `Std.WP` | None beyond `[propext, Quot.sound]` without `Triples` |
-| Audit | `tarn audit`, 27 pins | `tarn audit`, 76 pins, and the import closure of Main |
+| Audit | `tarn audit`, 27 pins | `tarn audit`, 77 pins, and the import closure of Main |
 | Reading list | `tarn inspect --claim Main.f`, `Spec.f` or `Statements.Verified.bytecode` | `tarn inspect --claim Spec.f`, `Statements.Verified.bytecode` or `Statements.Created.bytecode` |
 
 ### What a claim says and rests on
@@ -247,7 +247,7 @@ created the account, which `Store` does not say. The bridge does.
 GAS (0x5a) asks `gas` and pushes the answer modulo `W`. The model puts no
 bound on it and does not relate two answers.
 
-The types in [Run](Run.lean) are frozen. `Boundary` in [Machine](Machine.lean)
+The types in [Tree](Tree.lean) are frozen. `Boundary` in [Machine](Machine.lean)
 has two forms, `done` and `ask`. An opcode gets a rule there together with its
 step in the EthLib bridge.
 At frame entry, `pre.store.balance` is the post-transfer balance, already
@@ -414,7 +414,7 @@ are checked U256 actions. Both arithmetic failures revert with the full
 6. From the fixture's Lake package, `tarn audit --tx dispatch Witness.hex --raw-entry`
    checks the literal and compiled runtime, kernel type, transitive proof
    dependencies and fresh replay. It reports the 27 stateless pins and
-   49 additional SHA-256 pins for the kernel language, checked
+   50 additional SHA-256 pins for the kernel language, checked
    surface, stateful semantics and simulation proofs. The reviewed
    [pins](../../../src/project/pins.rs) are independent of the project
    being audited. The dispatch closure requires pins even for proof
