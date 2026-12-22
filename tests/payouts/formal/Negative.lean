@@ -61,4 +61,28 @@ theorem rejectIgnoredCreation : refused makeAllArm [0x80,0x61,0x00,0x91] [0x30,0
 theorem rejectTest : refused makeAllArm [0x81,0x81,0x10,0x61,0x00,0x73] [0x81,0x81,0x11,0x61,0x00,0x73] = true := by
   decide +kernel
 
+/-! ### Which way a test jumps
+
+A loop and a condition jump where their word is not zero. Each code below
+tests the opposite and is changed nowhere else. -/
+
+/-- EQ for LT in the head. Up to the length it holds exactly where LT does
+    not: the loop ends at once, or runs past the last payment. -/
+theorem rejectFlippedLoop : refused payAllArm [0x5b,0x82,0x85,0x10,0x61] [0x5b,0x82,0x85,0x14,0x61] = true := by
+  decide +kernel
+theorem rejectFlippedMakeLoop : refused makeAllArm [0x5b,0x81,0x81,0x10,0x61] [0x5b,0x81,0x81,0x14,0x61] = true := by
+  decide +kernel
+/-- XOR for EQ: told if it did not ask, and not if it did. -/
+theorem rejectFlippedBranch : refused sentArm [0x60,0x01,0x82,0x14] [0x60,0x01,0x82,0x18] = true := by decide +kernel
+
+/-- The condition with its two sides exchanged. -/
+private def flipped : Flow → Flow
+  | .choose i a b => .choose i b a
+  | p => p
+
+/-- The code is right for the source and wrong for the exchanged one. -/
+theorem rejectFlippedSides : (flipped sentArm.1 != sentArm.1 &&
+    check dispatch.read.nodes witness cuts code sentArm.1 sentArm.2 none &&
+    !check dispatch.read.nodes witness cuts code (flipped sentArm.1) sentArm.2 none) = true := by decide +kernel
+
 end Verified
