@@ -201,14 +201,14 @@ and `tarn audit [runtime]`. The default runtime is `out/Witness.hex`.
    `CallArray.item` for arrays) and `External`. For ecrecover also read
    `Tx.recover` in `Recover`: its answer is a parameter of the model. With
    immutables also read `ownData` and `View.immutable` in `Immutable`: the
-   theorem assumes that the account's code is the runtime and then the words. For a constructor also read `Constructor` and, in `Image`,
+   theorem assumes that the account's code is the runtime and then the words. For a constructor also read `Constructor` and, in `ImageDef`,
    `codeArg`, `deploy`, `output`, `wordAt` and `returnedBytes`. The gasless model begins after message setup. For
    calls of unknown code also read `delegate`, `callcode`, `codeSize`,
-   `callData`, `received`, `replyBytes`, `replyAt`, `relay`, `succeed` and `Query` in
-   `Actions`, and `output` in `Image`. For what is read of accounts and for
+   `callData`, `replyBytes`, `replyAt`, `relay` and `succeed` in `Calls`,
+   `received` in `Actions`, `Query` in `Query` and `output` in `ImageDef`. For what is read of accounts and for
    SELFDESTRUCT also read `withCode`, `codeWord`, `codeWords` and `destroy`
-   there. For creations also read `create` and `installed` there, `created`
-   and `initLimit` in `Machine` and `embed` in `Image`: the bytes of an
+   in `Calls`. For creations also read `create` and `installed` there, `created`
+   and `initLimit` in `Machine` and `embed` in `ImageDef`: the bytes of an
    embedded child follow the runtime in the theorem. A Spec about replies uses `Allowed`, `Run.wp`, `Locked`,
    `Preserves` and `Leaves` in `Answers`. `route` in `External` says when
    `receive` and `fallback` run. Without them empty calldata reverts even
@@ -232,7 +232,7 @@ and `tarn audit [runtime]`. The default runtime is `out/Witness.hex`.
    execution result. `Bridge.Vault` also has `Outer` and `Faithful`,
    and `Bridge.Deploy` has `Builds` for the frame of the child's constructor.
 
-Tx audit checks **73 pins** (27 stateless plus 46 additional). The
+Tx audit checks **76 pins** (27 stateless plus 49 additional). The
 additional pins include shared proof modules that introduce syntax or
 instances. The transitive `Tarn.Tx.Dispatch` guard has no proof-directory
 exception. Audit scans all project Lean sources under `formal/` outside

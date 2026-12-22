@@ -1,5 +1,5 @@
 /- Structural link steps. These lemmas are checked against Actions. -/
-import Tarn.Tx.Actions
+import Tarn.Tx.Query
 import Tarn.Tx.Flow
 import Tarn.Tx.Immutable
 

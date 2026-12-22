@@ -1,0 +1,110 @@
+/- Statement definitions for questions about other accounts: calls of unknown
+   code, creations, SELFDESTRUCT and what is read of a reply.
+
+   `Run` has `call` and `static`. A reply is a status and the bytes that came
+   back. The address is cut to 160 bits, as the EVM does. -/
+import Tarn.Tx.Actions
+
+namespace Tarn.Tx
+open Surface
+
+/-- The callee's code runs as this account, with its storage and balance.
+    No theorem about this source says what it does. -/
+def delegate (addr gas : Nat) (input : List Nat) : Tx (Bool × List Nat) := fun _ s =>
+  .ask (.delegate (addr % 2^160) gas input) s fun
+    | .failed d => .pure (false, d) s
+    | .ok d st added => .pure (true, d) (s.afterCall st added)
+
+/-- `delegate` with a value of its own, which stays in the account. -/
+def callcode (addr value gas : Nat) (input : List Nat) : Tx (Bool × List Nat) := fun _ s =>
+  .ask (.callcode (addr % 2^160) value gas input) s fun
+    | .failed d => .pure (false, d) s
+    | .ok d st added => .pure (true, d) (s.afterCall st added)
+
+/-- What an account holds now. `selfbalance` is cheaper for the own one. -/
+def balance (addr : Nat) : Tx Nat := fun _ s =>
+  .ask (.balance (addr % 2^160)) s fun n => .pure (n % W) s
+
+/-- The hash of an account's code now: zero for an account that is empty or
+    not there, and the hash of no bytes for one that has only no code. -/
+def codeHash (addr : Nat) : Tx Nat := fun _ s =>
+  .ask (.codeHash (addr % 2^160)) s fun n => .pure (n % W) s
+
+/-- How long the code of an account is now. Zero says that it has none yet
+    or that it is under construction. More than zero does not say that a
+    call runs this code: under EIP-7702 it can name another account's. -/
+def codeSize (addr : Nat) : Tx Nat := fun _ s =>
+  .ask (.codeSize (addr % 2^160)) s fun n => .pure (n % W) s
+
+/-- What follows once the code of an account is known. `codeAt` has it, or
+    it is a question. -/
+def withCode {α : Type} (cd : TxCall) (addr : Nat) (s : Own) (k : List Nat → RunWith α) : RunWith α :=
+  if (cd.chain.codeAt (addr % 2^160)).isEmpty then .ask (.code (addr % 2^160)) s k
+  else k (cd.chain.codeAt (addr % 2^160))
+
+/-- Word `i` of some bytes from offset `off` on, zeros past their end. -/
+def codeWord (bs : List Nat) (off i : Nat) : Nat := loadWord (fun k => bs.getD k 0) (off + 32*i)
+
+theorem codeWord_lt (bs : List Nat) (off i : Nat) : codeWord bs off i < W := Kernel.loadWord_lt _ _
+
+/-- One EXTCODECOPY of `n` words of an account's code, from byte `off` on.
+    The result gives word `i` of them, and zero past the last. -/
+def codeWords (addr off n : Nat) : Tx (Nat → U256) := fun cd s =>
+  withCode cd addr s fun bs => .pure (fun i => if i < n then ⟨codeWord bs off i,codeWord_lt _ _ _⟩ else 0) s
+
+/-- SELFDESTRUCT. The frame succeeds and keeps what it wrote. The balance
+    goes to `to`, and the code stays until the transaction ends. Whether the
+    account is deleted then is not said here. -/
+def destroy {α : Type} (to : Nat) : Tx α := fun cd s =>
+  if cd.static then .halts else .destroys (to % 2^160) s
+
+/-- CREATE, or CREATE2 where there is a salt. The answer is the address of
+    the new contract, or zero and what the initcode reverted with. It is zero
+    with no data too where the creation never started. In a static call and
+    for initcode of more than 49152 bytes it halts.
+
+    Nothing here says which address a chain gives or that the code there is
+    what the initcode returned. -/
+protected def create (value : Nat) (salt : Option Nat) (init : List Nat) : Tx (Nat × List Nat) := fun cd s =>
+  if (cd.static || decide (49152 < init.length)) = true then .halts else
+  .ask (.create value salt init) s fun
+    | .failed d => .pure (0, d) s
+    | .ok a st added => .pure (a % 2^160, []) (s.afterCall st added)
+
+/-- The input of a typed call: the four bytes of the selector, then the
+    argument words. -/
+def callData (sel : Nat) (args : List Nat) : List Nat := bytesOf 4 sel ++ wordsBytes args
+
+/-- All the calldata, to pass on. -/
+def calldata : Tx (List Nat) := fun cd s => .pure (bytesAt cd.data 0 (cd.size % W)) s
+
+/-- The bytes of a reply that RETURNDATASIZE counts. For a reply that a
+    chain can give these are all of it (`replyBytes_eq` in Open). -/
+def replyBytes (data : List Nat) : List Nat := (data.take (data.length % W)).map (· % 256)
+
+/-- The word at an offset of a reply. -/
+def replyAt (data : List Nat) (off : Nat) : Nat := loadWord (fun i => (data.drop off).getD i 0) 0
+
+theorem replyAt_lt (data : List Nat) (off : Nat) : replyAt data off < W := Kernel.loadWord_lt _ _
+
+def replySize (data : List Nat) : Tx Nat := fun _ s => .pure (data.length % W) s
+
+/-- RETURNDATACOPY of one word. Past the end of the reply it halts, so
+    check `replySize` first to revert instead. -/
+def replyWord (data : List Nat) (off : Nat) : Tx U256 := fun _ s =>
+  if off + 32 ≤ data.length then .pure ⟨replyAt data off, replyAt_lt _ _⟩ s else .halts
+
+/-- Revert with the bytes of a reply. -/
+def bubble {α : Type} (data : List Nat) : Tx α := fun _ _ => .reverts (replyBytes data)
+
+/-- Return the bytes of a reply. -/
+def relay (data : List Nat) : Tx (List Nat) := fun _ s => output (replyBytes data) s
+
+/-- Go on after a call that succeeded. A failed one reverts with its data. -/
+def succeed (r : Bool × List Nat) : Tx Unit := if r.1 then pure () else bubble r.2
+
+/-- The address of a new contract. A creation that failed reverts with its
+    data. -/
+def installed (r : Nat × List Nat) : Tx Nat := if r.1 = 0 then bubble r.2 else pure r.1
+
+end Tarn.Tx

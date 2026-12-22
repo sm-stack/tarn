@@ -4,6 +4,7 @@ import Test.Tx.Statements
 import Test.Tx.AskSlice
 import Tarn.Tx.Spec
 import Tarn.Tx.Lift
+import Tarn.Tx.Query
 
 namespace Tarn.Tx.Test
 

@@ -1,9 +1,10 @@
 /- What a frame's code holds after the checked instructions: the image a
    constructor installs, then ABI words. Both stay symbolic, so a check
    never evaluates them. The lemmas here carry a decision about the closed
-   instructions over to the whole code. The semantics stay in Machine. -/
+   instructions over to the whole code. What a source names is defined in
+   ImageDef, the semantics in Machine. -/
+import Tarn.Tx.ImageDef
 import Tarn.Tx.Machine
-import Tarn.Proof.WordBounds
 import Tarn.Proof.Sound
 
 namespace Tarn.Tx
@@ -19,20 +20,6 @@ def Extra.full (x : Extra) (code : List Nat) := code ++ (x.image ++ x.args)
 
 theorem Extra.full_ret (code ret : List Nat) : Extra.full ⟨ret,[],[]⟩ code = code := by
   simp [Extra.full]
-
-/-- Word `i` of some bytes, zeros past their end. -/
-def wordAt (bs : List Nat) (i : Nat) : Nat := loadWord (fun k => bs.getD k 0) (32*i)
-
-/-- What RETURN of these bytes ends in: words where they are whole words. -/
-def output (bs : List Nat) (s : Own) : Run :=
-  if bs.length % 32 = 0 then .pure (readWords (fun k => bs.getD k 0) 0 (bs.length/32)) s
-  else .raw bs s
-
-/-- The bytes a successful run returns, whichever form it ends in. -/
-def returnedBytes : Run → Option (List Nat × Own)
-  | .pure ws s => some (wordsBytes ws,s)
-  | .raw bs s => some (bs,s)
-  | _ => none
 
 theorem returned_output {bs : List Nat} (h : ∀ b ∈ bs, b < 256) (s : Own) :
     returnedBytes (output bs s) = some (bs,s) := by
@@ -225,19 +212,6 @@ theorem image_bytes (x : Extra) (code : List Nat) (n : Nat) (mem : Nat → Nat) 
   · refine bytesAt_congr _ _ _ fun k hk => ?_
     simp only [copyCode]
     rw [ite_eq_right (by omega),Nat.zero_add]
-
-/-- Word `i` of a frame's own bytes past its code. Past their end it reads
-    zeros, as CODECOPY does. -/
-def codeArg (args : List Nat) (i : Nat) : Tx U256 := fun _ s =>
-  .pure ⟨wordAt args i,loadWord_lt _ _⟩ s
-
-/-- What a constructor returns: the image and then the immutable words. -/
-def deploy (image words : List Nat) : Tx (List Nat) := fun _ s =>
-  output (image.map (· % 256) ++ wordsBytes words) s
-
-/-- Bytes that follow the code, such as another contract's initcode, and
-    then ABI words. -/
-def embed (image words : List Nat) : List Nat := image.map (· % 256) ++ wordsBytes words
 
 theorem wordsBytes_lt : ∀ (ws : List Nat), ∀ b ∈ wordsBytes ws, b < 256
   | [], _, h => by cases h

@@ -8,7 +8,14 @@
    every answer. So the optimizer works between two calls and never moves
    an effect or a read across one. -/
 import Tarn.Tx.Boundary
-import Tarn.Tx.Actions
+import Tarn.Tx.Calls
+
+/-- A reply that a chain can give is all that RETURNDATASIZE counts of it. -/
+theorem Tarn.Tx.replyBytes_eq {data : List Nat} (small : data.length < W) (bytes : ∀ b ∈ data, b < 256) :
+    replyBytes data = data := by
+  unfold replyBytes
+  rw [Nat.mod_eq_of_lt small,List.take_length]
+  exact (List.map_congr_left fun b h => Nat.mod_eq_of_lt (bytes b h)).trans (List.map_id _)
 
 namespace Tarn.Tx.DAG
 open Kernel
