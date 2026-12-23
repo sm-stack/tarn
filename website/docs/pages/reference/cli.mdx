@@ -15,7 +15,7 @@ New stateless contract: tarn init <dir>
 Usage: tarn <command> [options]
   init [--tx] <dir> | doctor | check | inspect [--expanded] | profile | verify
   test [--fuzz N]
-  build [--fast] [--runs N] [--verify-ir] [--strict-trials]
+  build [--fast] [--runs N] [--verify-ir] [--strict-trials] [--keep-failed]
   ship [--fast] [--runs N]
   audit [--checker leanchecker|leap|both] [file|0xHEX [rom-file|0xHEX]]
   export --sol | deploy [--rpc-url URL --broadcast]
@@ -88,12 +88,15 @@ tarn build --runs 1000
 | `--fast` | Small layout search for development. Skips the gas competition. |
 | `--runs N` | Changes the layout search for one build. The default is 200. |
 | `--strict-trials` | Fails on an internal error in any optimization trial |
+| `--keep-failed` | Keeps every failed trial under `.tarn/failed`. Miscompiles and internal errors are kept without it. |
 | `--verify-ir` | Runs the compiler's structural and semantic IR checks at each stage boundary. A development aid for the untrusted optimizer, not part of the proof. |
 
 With tests or benches in the manifest, Tarn runs each eligible candidate in
 revm and ranks by measured, weighted execution gas, breaking ties by
-runtime length. A wrong result, unexpected revert or halt disqualifies a
-candidate. Without a workload, the ranking uses
+runtime length. A candidate that runs out of gas is disqualified. A wrong
+result fails the build, with or without `--strict-trials`: as a workload
+error if `Tarn.toml` contradicts the Lean source, and as a miscompile if the
+candidate does. Without a workload, the ranking uses
 `200 × runtime bytes + optimizer_runs × estimated execution gas`.
 
 A project with `kind = "tx"` has a `fork` key in `Tarn.toml` for the price of a
@@ -202,6 +205,7 @@ Forge. Without flags it is a local simulation.
 | `-j N` | Bounds concurrent Lean jobs |
 | `--opt-jobs N` | Bounds Rust candidate workers |
 | `--strict-trials` | Fails a build on internal errors in optimization trials |
+| `--keep-failed` | Keeps every failed trial of a build |
 | `--no-cache` | Bypasses Tarn caches for build, verify or audit |
 
 ## Environment variables
@@ -212,6 +216,7 @@ Forge. Without flags it is a local simulation.
 | `CARGO_BUILD_JOBS`, `RAYON_NUM_THREADS` | Bound Rust's parallelism |
 | `TARN_BUILD_TRACE=1` | Prints profile counts, the inline plan and each passing candidate |
 | `TARN_STRICT_TRIALS=1` | Same as `--strict-trials` |
+| `TARN_KEEP_FAILED=1` | Same as `--keep-failed` |
 | `TARN_GEN_WORKER=1` or `0` | Requires, or disables, the native proof generator |
 | `TARN_LEAP_KERNEL` | Path to the `leap-kernel` binary used by `tarn audit --checker leap|both` |
 
