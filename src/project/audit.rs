@@ -466,6 +466,8 @@ pub(super) struct Claim<'a> {
     pub(super) creation: Option<&'a Creation>,
     /// The modules that hold the generated code and prologue.
     pub(super) files: &'a [String; 2],
+    /// Whether the report has to say what a Solidity interface declares.
+    pub(super) export: bool,
 }
 
 /// Where a generated module stands, below the project's `formal/`.
@@ -479,6 +481,7 @@ fn tx_probe(entry: &str, raw: bool, core: &Path, supplied: Option<Claim>) -> Res
     let mut modules = vec!["+Main"];
     let mut root = "Main";
     let mut claim = "none".to_owned();
+    let mut export = false;
     if let Some(c) = supplied {
         root = "Statements";
         modules.push("+Statements");
@@ -486,10 +489,11 @@ fn tx_probe(entry: &str, raw: bool, core: &Path, supplied: Option<Claim>) -> Res
         let creation = c.creation.map_or("none".into(), |c|
             format!("(some (\"{}\".toName, {}))", c.entry, bytes(&c.prologue)));
         claim = format!("(some ({}, {}, ({}), {creation}))", bytes(c.code), c.immutables, bytes(c.embedded));
+        export = c.export;
     }
     let report = tx::probe(
         &modules,
-        &format!("TxProbe.main `{root} \"{entry}\".toName {claim}"),
+        &format!("TxProbe.main `{root} \"{entry}\".toName {claim} {export}"),
     )?;
     // A build can run a dependency's code, so scan what is there now.
     let sources = scan_tx()?;
@@ -516,8 +520,9 @@ pub(super) fn tx_main(entry: &str, raw: bool) -> Result<()> {
 }
 
 // Check the entry, the generated runtime, the compiled claim and fresh replay.
-pub(super) fn tx(entry: &str, raw: bool, claimed: Claim, fresh: bool) -> Result<()> {
-    let Claim { code: supplied, embedded, immutables, creation, files } = claimed;
+// The report is what the probe said of them.
+pub(super) fn tx(entry: &str, raw: bool, claimed: Claim, fresh: bool) -> Result<String> {
+    let Claim { code: supplied, embedded, immutables, creation, files, .. } = claimed;
     let core = tx_sources(entry)?;
     let witness = fs::read_to_string(module_path(&files[0]))?;
     compare(supplied, &literal(&witness)?)?;
@@ -537,7 +542,7 @@ pub(super) fn tx(entry: &str, raw: bool, claimed: Claim, fresh: bool) -> Result<
     if !fresh {
         println!("  {claim}");
         created.iter().for_each(|line| println!("  {line}"));
-        return Ok(());
+        return Ok(report);
     }
     lake(&["env", "leanchecker", "--fresh", "Statements"])?;
     let hashes = library_hashes(&core, pins::TX)?;
@@ -560,7 +565,7 @@ pub(super) fn tx(entry: &str, raw: bool, claimed: Claim, fresh: bool) -> Result<
     }
     println!("  {} B · SHA-256 {:x} · {} library pins · fresh Tx replay passed",
         supplied.len() + embedded.len(), Sha256::digest([supplied, embedded].concat()), hashes.len());
-    Ok(())
+    Ok(report)
 }
 
 impl Project {

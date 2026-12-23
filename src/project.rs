@@ -9,6 +9,7 @@ mod doctor;
 mod fuzz;
 mod foundry;
 mod inspect;
+mod interface;
 mod optimize;
 pub(crate) use optimize::refusal;
 mod pins;
@@ -57,13 +58,14 @@ const HELP: &str = "Usage: tarn <command> [options]
            With --tx [module], check selectors and event topics in a Lake package
            With --claim <Module.theorem> [--strict-axioms], list every definition that the
            theorem's statement reaches and fail on any axiom outside the allowed set
-  Tx       Set kind = \"tx\" and entry in Tarn.toml for build, verify, inspect and audit
+  Tx       Set kind = \"tx\" and entry in Tarn.toml for build, verify, export, inspect and audit
   audit    Recheck the proof and compare deployed runtime bytes with Verified.code
   ship     Run check, test, build, inspect, verify and audit in order
   init     Create Tarn.toml and src/Main.lean
   build    Select the cheapest deployable runtime, or compile quickly with --fast
   test     Build with --fast and run [[test]] cases, or check [[bench]] inputs against Lean
   export   Verify and write a standalone Solidity deployment contract with --sol
+           For a Tx project, a JSON ABI, an interface and a deployment library
   profile  Measure the selected runtime across [[test]] cases and show array guards
   verify   Check the current runtime against the Lean entry (build if missing)
 Low-level commands: lean evm fragment frame-plan mutants inject inline yul pack opcodes";
@@ -861,7 +863,7 @@ fn execute(args: &[String]) -> Result<()> {
             _ => return Err("expected audit --tx <entry> <runtime.hex> [--raw-entry]".into()),
         };
         let supplied = audit::input(runtime)?;
-        return audit::tx(entry, raw, audit::Claim { code: &supplied, embedded: &[], immutables: 0, creation: None, files: &["Witness".into(), "Creation".into()] }, true);
+        return audit::tx(entry, raw, audit::Claim { code: &supplied, embedded: &[], immutables: 0, creation: None, files: &["Witness".into(), "Creation".into()], export: false }, true).map(drop);
     }
     if cmd == "init" && rest.len() == 1 {
         return init(Path::new(&rest[0]));

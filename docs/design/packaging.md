@@ -30,6 +30,12 @@ the corresponding Solidity caller.
 | `.tarn/Statements.lean` | The final Lean statement |
 | `bundle.json` | Linked modules, routes, digests and addresses |
 
+A project with `kind = "tx"` writes `out/<Name>.abi.json`, `out/I<Name>.sol`
+and `out/<Name>Deploy.sol` instead. [TxProbe.lean](../../src/project/TxProbe.lean)
+reads what they declare in the process that checks the claim, and the
+library holds the bytes that were checked in memory. See
+[interface.rs](../../src/project/interface.rs).
+
 A new build can invalidate a Solidity export.
 Regenerate downstream files from the verified winner.
 Preserve the manifest and sources needed to reconstruct the proof.

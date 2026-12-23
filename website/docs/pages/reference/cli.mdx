@@ -164,6 +164,10 @@ Verifies the current runtime, then writes a standalone Solidity deployment
 contract. A new build removes the old export, so export again after
 rebuilding.
 
+In a project with `kind = "tx"` it writes `<Name>.abi.json`, `I<Name>.sol` and
+`<Name>Deploy.sol` under `out/`. The library's `deploy` takes the constructor's
+arguments.
+
 ### `tarn deploy`
 
 ```sh

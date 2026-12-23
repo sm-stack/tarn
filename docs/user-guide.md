@@ -955,6 +955,43 @@ send the decoded `sum.creation.hex` as transaction data without a recipient.
 The ten-byte creation prefix uses PUSH0. Select a chain supporting Shanghai
 and every opcode used by the runtime.
 
+### Stateful projects
+
+In a project with `kind = "tx"`, `tarn export --sol` verifies the runtime and
+the constructor, building them first if there are none, and writes three
+files under `out/`. A project named `erc20` gets these:
+
+| File | Contents |
+| --- | --- |
+| `Erc20.abi.json` | The standard JSON ABI: methods, constructor, events, errors, `receive` and `fallback` |
+| `IErc20.sol` | The Solidity interface |
+| `Erc20Deploy.sol` | A library whose `deploy(owner, amount)` creates the contract |
+
+```solidity
+import {IErc20, Erc20Deploy} from "./Erc20Deploy.sol";
+
+IErc20 token = Erc20Deploy.deploy(alice, 1000);
+vm.expectEmit(address(token));
+emit IErc20.Transfer(alice, bob, 400);
+```
+
+- A `View` or `Query` method is `view`, a method with `@[payable]` is
+  `payable` and any other is `nonpayable`. A payable `View` is `payable`,
+  since Solidity sends no value to a view function.
+- Events and errors are those that the entry or the constructor can reach.
+  Their parameters have no names yet.
+- `deploy` takes the arguments of the function given to `tx_constructor`. A
+  constructor written in another way gets `deploy(bytes memory args)`, which
+  appends the bytes as they are, and is not in the JSON ABI.
+- Each selector and event topic is computed again and has to be one that
+  `tarn inspect` lists.
+- A build or a refused export removes the three files. A project with
+  `raw_entry = true` has no ABI to export.
+
+The theorem covers the bytes. That a method's result has the types its
+signature names is the author's claim. [tests/foundry](../tests/foundry/README.md)
+uses all of this under `forge test`.
+
 ## Move constant tables out of the main runtime
 
 Set `external_rom = true` under `[build]` in `Tarn.toml` to move packed literal

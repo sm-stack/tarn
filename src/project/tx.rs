@@ -93,35 +93,79 @@ impl TxProject {
             ("inspect", [module]) => inspect::tx(module),
             ("build", []) => self.build(self.optimizer_runs.unwrap_or(500)),
             ("build", [flag, n]) if flag == "--runs" => self.build(n.parse()?),
-            ("verify", []) | ("audit", [] | [_]) => {
-                let created = self.constructor.is_some() && !Path::new("../out/Creation.hex").exists();
-                if created || !Path::new("../out/Witness.hex").exists() {
-                    audit::tx_main(&self.entry, self.raw_entry)?;
-                    self.build(self.optimizer_runs.unwrap_or(500))?;
-                }
-                let bytes = audit::input("../out/Witness.hex")?;
-                if let Some(actual) = supplied {
-                    // Deployed code carries its immutable words, the build does not.
-                    let deployed = self.immutables > 0 && actual.len() == bytes.len() + 32 * self.immutables;
-                    let (code, words) = actual.split_at(if deployed { bytes.len() } else { actual.len() });
-                    audit::compare(code, &bytes)?;
-                    for (i, word) in words.chunks(32).enumerate() {
-                        println!("  immutable word {i} 0x{}", evmrun::to_hex(word));
-                    }
-                }
-                let creation = self.creation(&bytes)?;
-                // The build puts the initcode of the entry's creations last.
-                let tail = if Path::new("../out/Embedded.hex").exists() { audit::input("../out/Embedded.hex")? } else { vec![] };
-                let code = bytes.strip_suffix(&tail[..]).ok_or("Witness.hex does not end in Embedded.hex")?;
-                let files = [self.module("Witness"), self.module("Creation")];
-                let claim = audit::Claim { code, embedded: &tail, immutables: self.immutables, creation: creation.as_ref(), files: &files };
-                audit::tx(&self.entry, self.raw_entry, claim, cmd == "audit")
-            }
+            ("verify", []) | ("audit", [] | [_]) => self.check(supplied, cmd == "audit", false).map(drop),
+            ("export", [flag]) if flag == "--sol" => self.export(),
             _ => Err(
-                "Tx commands: build [--runs N], verify, inspect [module], audit [file|0xHEX]"
+                "Tx commands: build [--runs N], verify, export --sol, inspect [module], audit [file|0xHEX]"
                     .into(),
             ),
         }
+    }
+
+    /// Check the proof of the bytes under `out/`, building them if there are
+    /// none. Returns the probe's report and the bytes that it speaks of: the
+    /// runtime and, with a constructor, the creation code before arguments.
+    fn check(&self, supplied: Option<Vec<u8>>, fresh: bool, export: bool) -> Result<(String, Vec<u8>, Option<Vec<u8>>)> {
+        let created = self.constructor.is_some() && !Path::new("../out/Creation.hex").exists();
+        if created || !Path::new("../out/Witness.hex").exists() {
+            audit::tx_main(&self.entry, self.raw_entry)?;
+            self.build(self.optimizer_runs.unwrap_or(500))?;
+        }
+        let bytes = audit::input("../out/Witness.hex")?;
+        if let Some(actual) = supplied {
+            // Deployed code carries its immutable words, the build does not.
+            let deployed = self.immutables > 0 && actual.len() == bytes.len() + 32 * self.immutables;
+            let (code, words) = actual.split_at(if deployed { bytes.len() } else { actual.len() });
+            audit::compare(code, &bytes)?;
+            for (i, word) in words.chunks(32).enumerate() {
+                println!("  immutable word {i} 0x{}", evmrun::to_hex(word));
+            }
+        }
+        let creation = self.creation(&bytes)?;
+        // The build puts the initcode of the entry's creations last.
+        let tail = if Path::new("../out/Embedded.hex").exists() { audit::input("../out/Embedded.hex")? } else { vec![] };
+        let code = bytes.strip_suffix(&tail[..]).ok_or("Witness.hex does not end in Embedded.hex")?;
+        let files = [self.module("Witness"), self.module("Creation")];
+        let claim = audit::Claim { code, embedded: &tail, immutables: self.immutables, creation: creation.as_ref(), files: &files, export };
+        let report = audit::tx(&self.entry, self.raw_entry, claim, fresh)?;
+        let init = creation.map(|c| [&c.prologue[..], &bytes].concat());
+        Ok((report, bytes, init))
+    }
+
+    /// Write the ABI, the interface and the deployment library for the bytes
+    /// that were just checked, never for what a file holds afterwards. After
+    /// a refusal there are none, not even those of an earlier export.
+    fn export(&self) -> Result<()> {
+        self.remove_export()?;
+        if self.raw_entry {
+            return Err("export needs a tx_dispatch table. A raw_entry has no ABI to write".into());
+        }
+        if self.immutables > 0 && self.constructor.is_none() {
+            return Err("export needs the constructor that writes the immutable words".into());
+        }
+        let (report, runtime, init) = self.check(None, false, true)?;
+        let (abi, arguments) = interface::abi(&report, init.is_some())?;
+        if runtime.len() + 32 * self.immutables > CODE_LIMIT {
+            return Err(format!("the runtime exceeds the EIP-170 limit of {CODE_LIMIT} B").into());
+        }
+        let init = init.map_or_else(|| deploy::creation(&runtime, &[]), Ok)?;
+        let words = match &arguments { interface::Arguments::Typed(args) => args.len(), interface::Arguments::Raw => 0 };
+        if init.len() + 32 * words > 2 * CODE_LIMIT {
+            return Err(format!("the creation code exceeds the EIP-3860 limit of {} B", 2 * CODE_LIMIT).into());
+        }
+        foundry::tx_emit(&self.name, Path::new("../out"), &abi, &init, &arguments)?;
+        println!("Exported out/{}", foundry::tx_files(&self.name).join(", out/"));
+        Ok(())
+    }
+
+    fn remove_export(&self) -> Result<()> {
+        for file in foundry::tx_files(&self.name) {
+            match fs::remove_file(Path::new("../out").join(file)) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+                _ => {}
+            }
+        }
+        Ok(())
     }
 
     /// The generated module `name` as a Lean name.
@@ -145,6 +189,8 @@ impl TxProject {
 
     fn build(&self, runs: u64) -> Result<()> {
         fs::create_dir_all("../out")?;
+        // An export of the bytes that this build replaces.
+        self.remove_export()?;
         lake(&["build", "+Main", "+Tarn.Tx.Generate"])?;
         let script = include_str!("TxExport.lean")
             .replace("@ENTRY@", &self.entry)

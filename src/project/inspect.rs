@@ -188,11 +188,11 @@ fn inline_dispatch_uses_entry_without_manifest_label() {
 // Tx fixtures are standalone Lake projects, just like audit --tx.
 #[derive(Deserialize)]
 pub(super) struct TxAbi {
-    selectors: Vec<(String, u32)>,
+    pub selectors: Vec<(String, u32)>,
     /// `receive()` and `fallback()`, where the table has them.
-    doors: Vec<String>,
-    events: Vec<(String, String)>,
-    errors: Vec<(String, u32)>,
+    pub doors: Vec<String>,
+    pub events: Vec<(String, String)>,
+    pub errors: Vec<(String, u32)>,
     pub registered: bool,
     pub uses_abi: bool,
 }
@@ -208,14 +208,19 @@ pub(super) fn tx(module: &str) -> Result<()> {
     tx_abi(module, &report).map(|_| ())
 }
 
-// Recompute every selector and topic of the probe's report.
-pub(super) fn tx_abi(module: &str, text: &str) -> Result<TxAbi> {
+/// The probe's report as it stands, before `tx_abi` has checked it.
+pub(super) fn tx_report<T: serde::de::DeserializeOwned>(text: &str, prefix: &str) -> Result<T> {
     let line = text
         .lines()
         .rev()
-        .find_map(|s| s.strip_prefix("Tx ABI "))
-        .ok_or("missing Tx ABI metadata")?;
-    let report: TxAbi = serde_json::from_str(line)?;
+        .find_map(|s| s.strip_prefix(prefix))
+        .ok_or_else(|| format!("missing {prefix}metadata"))?;
+    Ok(serde_json::from_str(line)?)
+}
+
+// Recompute every selector and topic of the probe's report.
+pub(super) fn tx_abi(module: &str, text: &str) -> Result<TxAbi> {
+    let report: TxAbi = tx_report(text, "Tx ABI ")?;
     println!("Selectors in {module}");
     for (sig, id) in &report.selectors {
         println!("  {}", checked_selector(sig, *id)?);
