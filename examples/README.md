@@ -22,9 +22,13 @@ export PATH="$PWD/target/release:$PATH"
 | [High-level contracts](highlevel/src/Main.lean) | Typed calldata, folds and ABI generation |
 | [CLZ](clz/src/Main.lean) | A proof that counting leading zeros agrees with binary search, including at zero |
 | [ROM](rom/src/Main.lean) | Checked indices and modular products with a constant table in a separate runtime |
+| [Vault](vault/README.md) | A stateful contract: storage, events, calls of an ERC-20 token, proofs about reentrancy and share prices, and Foundry tests |
 | [SWAR](swar/README.md) | Scalar and packed arithmetic for BabyBear, Falcon and binary fields |
 
-Run `tarn test` in any directory containing a `Tarn.toml` to compile the
+The vault is the end of the
+[stateful tutorial](../docs/user-guide.md#tutorial-your-first-stateful-contract)
+and has commands of its own. For the others, run `tarn test` in any directory
+containing a `Tarn.toml` to compile the
 fast layout and run the example cases in revm. Run `tarn build` there for
 the optimized runtime in `.tarn/out/`.
 

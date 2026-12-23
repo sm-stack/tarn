@@ -1,0 +1,5 @@
+kind = "tx"
+name = "vault"
+entry = "dispatch"
+constructor = "create"
+immutables = 2
