@@ -988,8 +988,13 @@ emit IErc20.Transfer(alice, bob, 400);
 - A build or a refused export removes the three files. A project with
   `raw_entry = true` has no ABI to export.
 
-The theorem covers the bytes. That a method's result has the types its
-signature names is the author's claim. [tests/foundry](../tests/foundry/README.md)
+An export checks what `tarn verify` checks, for exactly the bytes it writes. It
+does not replay the proofs with `leanchecker --fresh`: run `tarn audit` for that.
+`Verified.bytecode` covers the runtime and `Created.bytecode` the constructor.
+Without a constructor the library creates the contract with an ordinary ten-byte
+wrapper that returns the runtime, and no theorem covers that wrapper. Nor does
+one cover the Solidity files. That a method's result has the types its signature
+names is the author's claim. [tests/foundry](../tests/foundry/README.md)
 uses all of this under `forge test`.
 
 ## Move constant tables out of the main runtime

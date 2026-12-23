@@ -193,6 +193,8 @@ pub(super) struct TxAbi {
     pub doors: Vec<String>,
     pub events: Vec<(String, String)>,
     pub errors: Vec<(String, u32)>,
+    /// How many methods the entry's own table has.
+    pub methods: usize,
     pub registered: bool,
     pub uses_abi: bool,
 }

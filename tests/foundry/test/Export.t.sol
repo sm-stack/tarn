@@ -5,12 +5,21 @@ import {IErc20, Erc20Deploy} from "../out/src/Erc20Deploy.sol";
 import {IErrors, ErrorsDeploy} from "../out/src/ErrorsDeploy.sol";
 import {ICalls, CallsDeploy} from "../out/src/CallsDeploy.sol";
 import {IVault, VaultDeploy} from "../out/src/VaultDeploy.sol";
+import {IDeployer, DeployerDeploy} from "../out/src/DeployerDeploy.sol";
+import {IFactory, FactoryDeploy} from "../out/src/FactoryDeploy.sol";
 
 interface Vm {
     function prank(address sender) external;
     function deal(address who, uint256 value) external;
     function expectEmit(address emitter) external;
+    function expectEmit(bool topic1, bool topic2, bool topic3, bool data, address emitter) external;
     function expectRevert(bytes calldata data) external;
+}
+
+/// The wallet of tests/factory/wallet, which only the factory exports here.
+interface IWallet {
+    function owner() external view returns (address);
+    function pay(address, uint256) external;
 }
 
 contract Answer {
@@ -91,6 +100,42 @@ contract ExportTest {
         require(safe.sum(xs, 9) == 14);
         vm.expectRevert(abi.encodeWithSelector(IErrors.Over.selector, 9, 8));
         safe.sum(xs, 8);
+    }
+
+    // The factory copies the wallet's initcode from the end of its own code.
+    function testEmbeddedInitcode() external {
+        IFactory factory = FactoryDeploy.deploy();
+
+        // The wallet's address and the gas are not known here, the owner is.
+        vm.expectEmit(false, true, false, false, address(factory));
+        emit IFactory.Deployed(address(0), address(this), 0, 0, 0);
+        address wallet = factory.deploy(7, address(this));
+
+        require(IWallet(wallet).owner() == address(this));
+        (uint256 balance, uint256 hash,, address owner) = factory.inspect(wallet);
+        require(balance == 0 && bytes32(hash) == wallet.codehash && owner == address(this));
+        (bool ok,) = wallet.call{value: 2 ether}("");
+        require(ok);
+        IWallet(wallet).pay(BOB, 2 ether);
+        require(BOB.balance == 2 ether && wallet.balance == 0);
+        vm.prank(ALICE);
+        (ok,) = wallet.call(abi.encodeCall(IWallet.pay, (ALICE, 0)));
+        require(!ok, "a stranger paid from the wallet");
+        require(factory.spawn(BOB) != wallet);
+    }
+
+    // Prologue, runtime, embedded initcode, then the constructor's words.
+    function testConstructorWithEmbeddedInitcode() external {
+        IDeployer deployer = DeployerDeploy.deploy(ALICE, 41);
+
+        require(deployer.operator() == ALICE);
+        vm.prank(ALICE);
+        (address child, uint256 count) = deployer.make(1, 99);
+        require(count == 42);
+        (bool ok, bytes memory word) = child.call("");
+        require(ok && abi.decode(word, (uint256)) == 99);
+        (ok,) = address(deployer).call(abi.encodeCall(IDeployer.make, (2, 99)));
+        require(!ok, "a stranger made a child");
     }
 
     function testReceiveFallbackAndQuery() external {

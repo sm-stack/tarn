@@ -83,7 +83,8 @@ pub(super) fn abi(text: &str, constructor: bool) -> Result<(Vec<Value>, Argument
     Ok((distinct, arguments))
 }
 
-/// Hold the ABI as it is written to the report behind `tarn inspect`.
+/// Hold the ABI as it is written to the report behind `tarn inspect`: each
+/// item is listed there, and no method of the entry's table is left out.
 fn check(abi: &[Value], report: &TxAbi) -> Result<()> {
     for item in abi {
         let kind = item["type"].as_str().ok_or("missing ABI type")?;
@@ -117,6 +118,11 @@ fn check(abi: &[Value], report: &TxAbi) -> Result<()> {
             return Err(format!("the ABI's {kind} {sig} is not in the report of tarn inspect").into());
         }
     }
+    // The selectors of a table are distinct, so with each listed a count is enough.
+    let functions = abi.iter().filter(|item| item["type"] == "function").count();
+    if functions != report.methods {
+        return Err(format!("the ABI has {functions} functions and the entry's table {} methods", report.methods).into());
+    }
     Ok(())
 }
 
@@ -143,11 +149,16 @@ mod tests {
     const TOPIC: &str = "ddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
 
     fn report(interface: Value) -> String {
+        let methods = interface["functions"].as_array().map_or(0, Vec::len);
+        report_of(interface, methods)
+    }
+
+    fn report_of(interface: Value, methods: usize) -> String {
         let known = json!({
             "selectors":[["transfer(address,uint256)(bool)", 0xa9059cbbu32]], "doors":["receive()"],
             "events":[["Transfer(address,address,uint256)", TOPIC]],
             "errors":[["ERC20InsufficientBalance(address,uint256,uint256)", 0xe450d38cu32]],
-            "registered":true, "uses_abi":false
+            "methods":methods, "registered":true, "uses_abi":false
         });
         let mut all = json!({"functions":[], "doors":[], "events":[], "errors":[], "arguments":null});
         all.as_object_mut().unwrap().extend(interface.as_object().unwrap().clone());
@@ -203,6 +214,17 @@ mod tests {
         ] {
             let error = abi(&report(interface.clone()), false).unwrap_err().to_string();
             assert!(error.contains(why), "{interface}: {error}");
+        }
+    }
+
+    #[test]
+    fn a_method_that_the_abi_leaves_out_or_adds_is_refused() {
+        let one = json!({"functions":[["transfer(address,uint256)(bool)", [0xa9059cbbu32, "nonpayable"]]]});
+
+        assert!(abi(&report_of(one.clone(), 1), false).is_ok());
+        for methods in [0, 2] {
+            let error = abi(&report_of(one.clone(), methods), false).unwrap_err().to_string();
+            assert!(error.contains(&format!("1 functions and the entry's table {methods} methods")), "{error}");
         }
     }
 

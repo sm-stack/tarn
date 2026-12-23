@@ -60,8 +60,9 @@ def imports (env : Environment) (root : Name) (within : Array ModuleIdx) : CoreM
       modules := modules.push (n.toString, path.toString)
   IO.println s!"Tx imports {root} {(toJson modules).compress}"
 
-/-- The routes, dispatch tables, events and errors of `modules`, and whether `target`
-    is a registered table or reaches an ABI interpreter without one. -/
+/-- The routes, dispatch tables, events and errors of `modules`, how many
+    methods the table of `target` has, and whether `target` is a registered
+    table or reaches an ABI interpreter without one. -/
 def abi (env : Environment) (modules : Array ModuleIdx) (target : Name) : MetaM Unit := do
   let routes := rows Tarn.ABI.routes env modules
   let mut selectors : Array (String × Nat) := #[]
@@ -70,6 +71,7 @@ def abi (env : Environment) (modules : Array ModuleIdx) (target : Name) : MetaM 
     selectors := selectors.push (sig, sel)
   -- Read the selector from each table literal, independently of route inference.
   let mut registered := false
+  let mut methods := 0
   let mut doors : Array String := #[]
   for (entry, handlers) in rows Tarn.Tx.External.tables env modules do
     -- A route names the entries for calldata that no method takes.
@@ -82,6 +84,7 @@ def abi (env : Environment) (modules : Array ModuleIdx) (target : Name) : MetaM 
     if entry == target then
       if handlers.isEmpty && here.isEmpty then throwError "empty tx_dispatch table for {entry}"
       registered := true
+      methods := handlers.size
     let some d := definition? env modules (entry ++ `methods) | throwError "missing table {entry}"
     let mut ms := d.value
     for handler in handlers do
@@ -128,7 +131,7 @@ def abi (env : Environment) (modules : Array ModuleIdx) (target : Name) : MetaM 
     if let some (.defnInfo d) := env.find? n then
       pending := d.value.getUsedConstants.toList ++ pending
   let report := Json.mkObj [("selectors", toJson selectors), ("doors", toJson doors), ("events", toJson topics), ("errors", toJson errors),
-    ("registered", toJson registered), ("uses_abi", toJson usesABI)]
+    ("methods", toJson methods), ("registered", toJson registered), ("uses_abi", toJson usesABI)]
   IO.println s!"Tx ABI {report.compress}"
 
 /-- The definition of the initcode that the equation of `entry` with its
