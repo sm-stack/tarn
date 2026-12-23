@@ -525,10 +525,23 @@ theorem no_oog_forgery_under_arbitrary_gas_glamsterdam
   have : Apart .glamsterdam msg.currentTarget := ⟨fun _ => apart⟩
   no_oog_forgery ex model small guarded success
 
-theorem halt_rejected [Apart fork msg.currentTarget] (ex : Execution cd s code msg t u g z false)
+/-- A run that the model halts does not succeed, at either fork. -/
+theorem halt_rejected_at [Apart fork msg.currentTarget] (ex : Execution cd s code msg t u g z false)
     (model : Tarn.Tx.Runs cd s code .halts) (small : SmallInit (start msg t u g) z)
     (guarded : Discipline (start msg t u g) z) : z.error ≠ none := fun ok =>
   (no_oog_forgery ex model small guarded ok).2 ok
+
+theorem halt_rejected {msg : Msg} {z : Frame} (ex : Execution cd s code msg t u g z false)
+    (model : Tarn.Tx.Runs cd s code .halts) (guarded : Discipline (start msg t u g) z) :
+    z.error ≠ none :=
+  halt_rejected_at ex model .osaka guarded
+
+theorem halt_rejected_glamsterdam {msg : Glamsterdam.Msg} {z : Glamsterdam.Frame}
+    (ex : Execution cd s code msg t u g z false) (model : Tarn.Tx.Runs cd s code .halts)
+    (apart : msg.currentTarget ≠ SYSTEM_ADDRESS) (small : SmallInit (start msg t u g) z)
+    (guarded : Discipline (start msg t u g) z) : z.error ≠ none :=
+  have : Apart .glamsterdam msg.currentTarget := ⟨fun _ => apart⟩
+  halt_rejected_at ex model small guarded
 
 -- The raw failed frame can still contain tentative writes and logs.
 def NoCommit (before : TransactionState) (parent : Evm fork Meter) (failed : Evm fork Meter) : Prop :=
