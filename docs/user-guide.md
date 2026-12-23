@@ -984,7 +984,8 @@ tarn export --sol && forge test
 
 - `tarn check` reads the contract. It is the quick one to run while you edit.
 - `tarn ship` compiles it, proves that the bytecode does what the source says
-  and audits the proofs. The last line says `fresh Tx replay passed`.
+  and audits the proofs. It takes one to two minutes, most of it the audit. The
+  last line says `fresh Tx replay passed`.
 - `tarn export --sol` writes a Solidity interface and a deployment library to
   `out/`, and `forge test` runs `test/Mycounter.t.sol` with them.
 
@@ -1024,6 +1025,15 @@ function increment() external returns (uint256) {
 | `address immutable owner;` | `immutables! Config { owner : Address }` |
 | `external view returns (uint256)` | `@[external "count()(uint256)"]` and the result type `View U256` |
 | `external returns (uint256)` | The same with `Tx U256` |
+| `external` without a result | `@[external "distribute(uint256)()"]`, the result type `Tx (List Nat)` and `return []` at the end |
+| `external payable` | `@[external "deposit()(uint256)", payable]` |
+| `msg.value` | `let value ← received` |
+| `block.timestamp` | `let now ← timestamp`, a word |
+| `token.transfer(to, x)`, reverting if the call fails | `let reply ← Tx.call token.val 0 (W - 1) (callData 0xa9059cbb [to.val, x.val])`, then `succeed reply` |
+
+`Tx.call` takes the address, the ether, the gas (`W - 1` is all of it) and the
+calldata: a selector and its words. It does not look at the `bool` that a token
+returns. `callAsset` in the vault below does.
 
 `←` runs a step that can read, write or revert, and names its result. `:=`
 only names a value. A method is part of the contract once `tx_dispatch` lists
@@ -1131,7 +1141,10 @@ calls none. `W` is 2^256, and `simp` with the sets `tx_wp` and `tx_frame` steps
 through the method for you.
 
 `tarn ship` does not build `Spec.lean`, so run the last command, or
-`(cd formal && lake build +Spec)`, when you change either file.
+`(cd formal && lake build +Spec)`, when you change either file. If the proof
+breaks after you edit `increase`, first ask whether the theorem is still true,
+then name every field and event that the method now uses in the `simp only` list,
+and delete the line `exact ..` to see in the error what is left to prove.
 
 ### 5. Read a vault
 
