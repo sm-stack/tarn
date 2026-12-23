@@ -1,7 +1,9 @@
 /- Layout, log and error declarations elaborate to literal slots, mapping
    paths and signatures. The structural reader checks the resulting terms. -/
 import Tarn.Tx.Query
+import Tarn.Tx.Signed
 import Tarn.Tx.Tables
+import Tarn.Surface.SurfaceAbi
 
 namespace Tarn.Tx
 open Lean Elab Command
@@ -42,6 +44,21 @@ def expose (id : Ident) : CommandElabM Unit := do
 /-- Expose a helper when specializing ordered external handlers. -/
 elab "tx_inline " id:ident : command => expose id
 
+/-- The width of `int24` and of `I24`. -/
+private def signedType? (name : String) : Option Nat :=
+  if name.startsWith "I" then ABI.signedBits? ("int" ++ (name.drop 1).toString) else none
+
+/-- The width of `uint24`. -/
+def unsignedBits? (ty : String) : Option Nat := do
+  let bits ← (← ty.dropPrefix? "uint").toString.toNat?
+  if 0 < bits && bits ≤ 256 && bits % 8 == 0 && ty == s!"uint{bits}" then some bits else none
+
+/-- The type of the ABI that a name of Lean stands for, one word each. -/
+private def wordType? (name : Name) : Option String :=
+  [(`Address,"address"),(`Bool,"bool"),(`U256,"uint256"),(`Bytes32,"bytes32")].lookup name <|>
+    (signedType? name.toString).map (s!"int{·}") <|>
+    ((name.toString.dropPrefix? "U").bind fun w => unsignedBits? ("uint" ++ w.toString)).map (s!"uint{·}")
+
 def fieldWord (ty : String) (x : Term) : CommandElabM Term := do
   if ty == "bool" then `(boolWord $x) else `(($x).val)
 
@@ -51,11 +68,17 @@ def scalarType (ty : String) : CommandElabM Term := do
   | "address" => `(Address)
   | "uint256" => `(U256)
   | "bytes32" => `(Bytes32)
-  | _ => throwError "expected Address, Bool, U256 or Bytes32"
+  | _ =>
+    if let some bits := ABI.signedBits? ty then `(IntN $(quote bits))
+    else throwError "expected Address, Bool, U256, Bytes32 or I8 through I256"
+
+private def leafType (leaf : String) : CommandElabM Term :=
+  if ["bool","address","bytes32"].contains leaf || (ABI.signedBits? leaf).isSome then scalarType leaf else `(U256)
 
 /-- A struct of the ABI whose members are all static: a tuple in a signature.
     A method takes it as a word for each member, checked as an argument of that
-    type is, and an event or an error writes it the same way. -/
+    type is, and an event or an error writes it the same way. A U8 to a U248
+    is a U256 that is tested wherever the struct is read or written. -/
 elab "abi_struct! " id:ident " {" fields:(ident " : " term),* "}" : command => do
   let mut names : Array Ident := #[]
   let mut types := #[]
@@ -63,10 +86,10 @@ elab "abi_struct! " id:ident " {" fields:(ident " : " term),* "}" : command => d
   for pair in fields.getElems do
     let name : Ident := ⟨pair.raw[0]⟩
     let type : Term := ⟨pair.raw[2]⟩
-    let some ty := [(`Address,"address"),(`Bool,"bool"),(`U256,"uint256"),(`Bytes32,"bytes32")].lookup type.raw.getId
-      | throwErrorAt type "a member of abi_struct! is Address, Bool, U256 or Bytes32, not {type}. A tuple with a dynamic member is not supported"
+    let some ty := wordType? type.raw.getId
+      | throwErrorAt type "a member of abi_struct! is Address, Bool, Bytes32, U8 through U256 or I8 through I256, not {type}. A tuple with a dynamic member is not supported"
     names := names.push name
-    types := types.push (← scalarType ty)
+    types := types.push (← leafType ty)
     members := members.push (name.getId.toString,ty)
   if members.isEmpty then throwErrorAt id "a struct has a member"
   elabCommand (← `(structure $id where $[$names:ident : $types]*))
@@ -105,17 +128,23 @@ private def getField (ty : Field) (p : Place) (w : Ident) : CommandElabM Term :=
   -- Spelled out, so that the instance of `decide` names the same word.
   | "bool" => fieldValue "bool" (← if p.shared then `(wand (wshr $sh ($w).val) $mask) else `(($w).val))
   | "address" => fieldValue "address" (← if p.shared then `(wshr $sh ($w).val) else `(($w).val))
-  | _ => `(U256.field $sh $mask $w)
+  | "int256" => `((⟨($w).val,($w).bound⟩ : I256))
+  | leaf =>
+    if let some bits := ABI.signedBits? leaf then `(IntN.field $(quote bits) $sh $w)
+    else `(U256.field $sh $mask $w)
 
--- A narrow integer that does not fit reverts with empty data.
+-- A narrow integer without a sign that does not fit reverts with empty data.
+-- One with a sign has a type of its width, and its low bits are stored.
 private def putField (ty : Field) (p : Place) (key : Term) (x : Ident) : CommandElabM Term := do
   let v ← fieldWord ty.leaf x
   let ones := 2^(8*ty.size)-1
+  let signed := (ABI.signedBits? ty.leaf).isSome
+  let v ← if signed && ty.size < 32 then `(wand $v $(quote ones)) else pure v
   let write ← if p.shared then
       `(Tx.readSlot $key >>= fun old =>
         sstore $key (withField $(quote p.shift) $(quote (W-1-ones*2^p.shift)) old.val $v))
     else `(sstore $key $v)
-  if ["uint256","bool","address","bytes32"].contains ty.leaf then return write
+  if signed || ["uint256","bool","address","bytes32"].contains ty.leaf then return write
   `(Core.req (decide ($v ≤ $(quote ones))) [] >>= fun _ => $write)
 
 private partial def field (t : Term) : CommandElabM Field := do
@@ -126,7 +155,11 @@ private partial def field (t : Term) : CommandElabM Field := do
       | `Mapping, `Address => pure "address"
       | `Mapping, `U256 => pure "uint256"
       | `Mapping, `Bytes32 => pure "bytes32"
-      | _, _ => throwErrorAt t "expected Mapping Address value, Mapping U256 value or Mapping Bytes32 value"
+      | `Mapping, k =>
+        let some bits := signedType? k.toString
+          | throwErrorAt t "a key of Mapping is Address, U256, Bytes32 or I8 through I256, not {key}"
+        pure s!"int{bits}"
+      | _, _ => throwErrorAt t "expected Mapping key value, as in Mapping Address U256"
     let v ← field value
     return ⟨"mapping(" ++ k ++ "=>" ++ v.sol ++ ")", v.leaf, 32, k :: v.keys, v.record⟩
   | `($id:ident) =>
@@ -139,12 +172,13 @@ private partial def field (t : Term) : CommandElabM Field := do
       if name.startsWith "U" then
         if let some w := (name.drop 1).toString.toNat? then
           if 0 < w && w ≤ 256 && w % 8 == 0 then return ⟨s!"uint{w}", s!"uint{w}", w / 8, [], none⟩
+      if let some w := signedType? name then return ⟨s!"int{w}", s!"int{w}", w / 8, [], none⟩
       let env ← getEnv
       if let some n ← liftCoreM <| try some <$> realizeGlobalConstNoOverload id catch _ => pure none then
         if (records.getState env).any (·.1 == n) then return ⟨s!"struct {n}", "", 32, [], some n⟩
         if (structs.getState env).any (·.1 == n) then
           throwErrorAt t "declare {n} with struct! to keep it in storage: abi_struct! is for arguments, events and errors"
-      throwErrorAt t "expected Bool, Address, Bytes32 or a byte-aligned U8 through U256"
+      throwErrorAt t "expected Bool, Address, Bytes32 or a byte-aligned U8 through U256 or I8 through I256"
   | _ => throwErrorAt t "unsupported storage type"
 
 /-- Solidity's low-end packing in the order of the declaration: the slot of
@@ -162,9 +196,6 @@ private def pack (tys : Array Field) : Array (Field × Nat × Nat) := Id.run do
     used := used + ty.size
   return places
 
-private def leafType (leaf : String) : CommandElabM Term :=
-  if ["bool","address","bytes32"].contains leaf then scalarType leaf else `(U256)
-
 /-- What a getter reads at `key`. -/
 private def loadField (ty : Field) (place : Place) (key : Term) : CommandElabM Term := do
   if ty.leaf == "uint256" then `(View.readSlot $key) else
@@ -181,7 +212,7 @@ elab "struct! " id:ident " {" fields:(ident " : " term),* "}" : command => do
   for pair in fields.getElems do
     let ty ← field ⟨pair.raw[2]⟩
     if !ty.keys.isEmpty || ty.record.isSome then
-      throwErrorAt pair.raw[2] "give a field of struct! the type Bool, Address, Bytes32 or U8 through U256, not {ty.sol}"
+      throwErrorAt pair.raw[2] "give a field of struct! the type Bool, Address, Bytes32, U8 through U256 or I8 through I256, not {ty.sol}"
     tys := tys.push ty
   if tys.isEmpty then throwErrorAt id "give the struct a field"
   elabCommand (← `(inductive $id : Type))
@@ -300,22 +331,34 @@ private def paramName (x : Syntax) (before : Array Ident) : CommandElabM Ident :
   if before.any (·.getId == name) then throwErrorAt x "two parameters are called {name}"
   return mkIdentFrom x name
 
+/-- The test that `x`, a U256, fits an unsigned type narrower than that. -/
+private def fits? (sol : String) (x : Term) : CommandElabM (Option Term) := do
+  let some bits := unsignedBits? sol | return none
+  if bits == 256 then return none
+  some <$> `(decide (($x).val ≤ $(quote (2^bits-1))))
+
 /-- What an event or an error writes of parameter `x`: its type in the
-    signature, its type in Lean and its words. A struct is a tuple, and has a
-    word for each member. -/
-private def wordsOf (x : Ident) (type : Ident) : CommandElabM (String × Term × Array Term) := do
+    signature, its type in Lean, its words and the tests that its narrow
+    numbers fit. A struct is a tuple, and has a word for each member. Without
+    `narrow` the caller has no place for a test, and takes no U8 to U248. -/
+private def wordsOf (x : Ident) (type : Ident) (narrow := false) : CommandElabM (String × Term × Array Term × Array Term) := do
   let env ← getEnv
   let named ← liftCoreM <| try some <$> realizeGlobalConstNoOverload type catch _ => pure none
   if let some (name,members) := named.bind fun n => (structs.getState env).find? (·.1 == n) then
-    let words ← members.mapM fun (field,ty) => do fieldWord ty (← `($(mkIdent (`_root_ ++ name ++ .mkSimple field)) $x))
-    return ("(" ++ String.intercalate "," (members.map Prod.snd).toList ++ ")",type,words)
+    let parts ← members.mapM fun (field,ty) => return (ty,← `($(mkIdent (`_root_ ++ name ++ .mkSimple field)) $x))
+    let bounds ← parts.filterMapM fun (ty,x) => fits? ty x
+    if !narrow && !bounds.isEmpty then
+      throwErrorAt type "{name} has a U8 to a U248, which an error cannot test. Give the error its members as U256"
+    return ("(" ++ String.intercalate "," (members.map Prod.snd).toList ++ ")",type,← parts.mapM fun (ty,x) => fieldWord ty x,bounds)
   let f ← field type
   if let some r := f.record then
     throwErrorAt type "declare {r} with abi_struct! to use it here: struct! is for storage"
-  return (f.sol,← scalarType f.sol,#[← fieldWord f.sol x])
+  let type ← if narrow then leafType f.sol else scalarType f.sol
+  return (f.sol,type,#[← fieldWord f.sol x],(← fits? f.sol x).toArray)
 
 -- Solidity static event fields. The signature follows declaration order,
 -- while indexed and non-indexed words form two separate ordered streams.
+-- A U8 to a U248 that does not fit reverts with empty data, as in storage.
 elab "event! " id:ident args:("(" (&"indexed")? (ident <|> &"from" <|> &"to") " : " ident ")")+ : command => do
   let mut types := #[]
   let mut params := #[]
@@ -323,10 +366,12 @@ elab "event! " id:ident args:("(" (&"indexed")? (ident <|> &"from" <|> &"to") " 
   let mut topics := #[]
   let mut data := #[]
   let mut legacy := true
+  let mut bounds := #[]
   for arg in args, i in [:args.size] do
     let indexed := !arg.raw[1].isNone
     let x ← paramName arg.raw[2] names
-    let (sol,type,vs) ← wordsOf x ⟨arg.raw[4]⟩
+    let (sol,type,vs,fit) ← wordsOf x ⟨arg.raw[4]⟩ (narrow := true)
+    bounds := bounds ++ fit
     -- Solidity puts the hash of a struct there.
     if indexed && sol.startsWith "(" then throwErrorAt arg "an indexed parameter is a word and no struct"
     types := types.push sol
@@ -346,7 +391,8 @@ elab "event! " id:ident args:("(" (&"indexed")? (ident <|> &"from" <|> &"to") " 
   -- A parameter can have the name of the event, which would hide the topic.
   let topic := mkIdent (`_root_ ++ topicName)
   let ts := #[(topic : Term)] ++ topics
-  elabCommand (← `(def $send $[($names : $params)]* : Tx Unit := logWords [$ts,*] [$data,*]))
+  let body ← bounds.foldrM (fun b (body : Term) => `(Core.req $b [] >>= fun _ => $body)) (← `(logWords [$ts,*] [$data,*]))
+  elabCommand (← `(def $send $[($names : $params)]* : Tx Unit := $body))
   expose send
   if legacy then
     let raw := names.pop
@@ -364,7 +410,7 @@ elab "error! " id:ident args:("(" (ident <|> &"from" <|> &"to") " : " ident ")")
   let mut data := #[]
   for arg in args do
     let x ← paramName arg.raw[1] names
-    let (sol,type,vs) ← wordsOf x ⟨arg.raw[3]⟩
+    let (sol,type,vs,_) ← wordsOf x ⟨arg.raw[3]⟩
     types := types.push sol
     params := params.push type
     names := names.push x
@@ -390,7 +436,12 @@ private def decoded (ty : String) (w : Ident) : CommandElabM Term := do
   | "bytes32" => `(pure (⟨($w).val,($w).bound⟩ : Bytes32))
   | "bool" => within 1 (← `(decide (($w).val = 1)))
   | "address" => within (2^160-1) (← `(Address.ofWord ($w).val))
-  | _ => within (2^((ty.drop 4).toString.toNat?.getD 256)-1) w
+  | "int256" => `(pure (⟨($w).val,($w).bound⟩ : I256))
+  | _ =>
+    if let some bits := ABI.signedBits? ty then
+      return ← `(Core.req (decide (signExtend $(quote bits) ($w).val = ($w).val)) [] >>= fun _ =>
+        pure (⟨($w).val,($w).bound⟩ : IntN $(quote bits)))
+    within (2^((ty.drop 4).toString.toNat?.getD 256)-1) w
 
 /-- A method of another contract, called as Solidity calls it: all the gas, no
     value, and what the arguments and the answer are checked for. `view` gives
@@ -419,17 +470,11 @@ private def stub (ns : Ident) (sig : TSyntax `str) (view : Bool) (params : Array
       types := types.push "bytes"
       kinds := kinds.push (← `(CallBytes))
     else
-      let width := ((type.getId.toString.dropPrefix? "U").bind (·.toString.toNat?)).getD 256
-      if width < 256 then
-        types := types.push (← field type).sol
-        kinds := kinds.push (← `(U256))
-        words := words.push (← `(($x).val))
-        bounds := bounds.push (← `(decide (($x).val ≤ $(quote (2^width-1)))))
-      else
-        let (sol,kind,ws) ← wordsOf x type
-        types := types.push sol
-        kinds := kinds.push kind
-        words := words ++ ws
+      let (sol,kind,ws,fit) ← wordsOf x type (narrow := true)
+      types := types.push sol
+      kinds := kinds.push kind
+      words := words ++ ws
+      bounds := bounds ++ fit
     names := names.push x
   let named ← liftCoreM <| try some <$> realizeGlobalConstNoOverload ret catch _ => pure none
   let env ← getEnv

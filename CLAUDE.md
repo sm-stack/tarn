@@ -200,7 +200,7 @@ high-level project, divide the reading list into three categories:
 project sources and the nine core, IR and checker files (`Lang`, `Plain`,
 `Tx/Tree`, `Machine`, `Core`, `DynamicReturnDef`, `IR`, `Proof/WordBounds`,
 `Check`) for prohibited tokens. The audit of a stateful project scans
-`Tx/{Actions,External,Calls,Answers,Run,ImageDef,Recover,Query}` as well,
+`Tx/{Actions,External,Calls,Answers,Run,ImageDef,Recover,Query,Signed}` as well,
 where the one `run_cmd` of `Actions` and of `Query` may stand exactly as it
 is. `Tx/Immutable` and `Tx/Constructor` are hash-pinned only, because they
 contain `elab`.
@@ -244,8 +244,9 @@ The default runtime is `out/Witness.hex`.
    `Tree`, `Run`, `Actions` (including `boolWord`, and
    `fieldOf` and `withField` for fields that share a slot, and `Element` and
    `CallArray.item` for arrays) and `External`. A source that compares two `Address`
-   also uses the `DecidableEq` of `Schema`, and one with `*`, `/` or `%` on `U256`
-   the `May` operators of `Surface/Checked`. For ecrecover also read
+   also uses the `DecidableEq` of `Schema`, and one with `+`, `-`, `*`, `/` or `%`
+   the `May` operators of `Surface/Checked`. With signed words also read `Signed`:
+   the casts, `ofInt`, `neg` and the field of a storage word. For ecrecover also read
    `Tx.recover` in `Recover`: its answer is a parameter of the model. With
    immutables also read `ownData` and `View.immutable` in `Immutable`: the
    theorem assumes that the account's code is the runtime and then the words. For a constructor also read `Constructor` and, in `ImageDef`,
@@ -274,7 +275,7 @@ The default runtime is `out/Witness.hex`.
    the slot where a struct starts, typed by the struct.
    Rust recomputes the selectors of methods and of each `error!` and event
    topic0 from the elaborated signatures.
-3. **Proof production.** `Link`, `ExternalProof`, `Lift`, `Graph`, `Piece`,
+3. **Proof production.** `Link`, `SignedLink`, `ExternalProof`, `Lift`, `Graph`, `Piece`,
    `Boundary`, `Copy`, `Control`, `Counted`, `Loop`, `Turns`, `Countdown`, `Recover`, `Open`, `Code`, `Create`, `Narrow`, `Flow`, `Fuse`,
    `Tidy`, `TidyProof`, `Tidying`,
    `Export`, `Generate`,
@@ -292,7 +293,7 @@ The default runtime is `out/Witness.hex`.
 
 Tx audit checks **80 pins** (29 stateless plus 51 additional). The
 additional pins include shared proof modules that introduce syntax or
-instances. Eight files of `Tx/` are also scanned for prohibited tokens, as
+instances. Nine files of `Tx/` are also scanned for prohibited tokens, as
 said [above](#trust-boundary). The transitive `Tarn.Tx.Dispatch` guard has no proof-directory
 exception. Audit scans all project Lean sources under `formal/` outside
 Lake's build directory, enforces reserved module roots, compares the
@@ -377,7 +378,7 @@ handler output. The EthLib layer retains its own assumptions.
   pins it.
 - Report every edit to `Lang.lean`, `Plain.lean`, `Machine.lean`, `Tx/Tree.lean`,
   `Core.lean`, `DynamicReturnDef.lean`, `IR.lean` or
-  `Tx/{Actions,External,Calls,Answers,Run,ImageDef,Recover,Query,Immutable,Constructor}.lean`
+  `Tx/{Actions,External,Calls,Answers,Run,ImageDef,Recover,Query,Signed,Immutable,Constructor}.lean`
   as a change to what is trusted. Fail
   on unmodelled behavior.
 - Never weaken `Check.lean` to make an artifact pass. Fix the optimizer or

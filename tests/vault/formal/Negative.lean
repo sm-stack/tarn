@@ -8,7 +8,7 @@ open Tarn.Tx Tarn.Tx.DAG
 
 set_option maxRecDepth 16000
 
-/-- error: expected Bool, Address, Bytes32 or a byte-aligned U8 through U256 -/
+/-- error: expected Bool, Address, Bytes32 or a byte-aligned U8 through U256 or I8 through I256 -/
 #guard_msgs in
 storage! Ragged { flag : Bool, odd : U12 }
 

@@ -25,7 +25,10 @@ const TX_HINTS: &[(&str, &[&str], &str)] = &[
     ("E019", &["has type\n  Address\nbut is expected to have type\n  Nat", "has type\n  Nat\nbut is expected to have type\n  Address"], "`caller` returns a word (Nat), and a field or parameter of type address is an Address. Turn the word into one: `owner = Address.ofWord sender`. Where a word is asked for, as in a List Nat, write `owner.val`."),
     ("E019", &["calls itself, and an action cannot"], "A `for` carries each `let mut` of type U256 from turn to turn."),
     ("E019", &["HAdd U256 Nat", "HSub U256 Nat", "HMul U256 Nat", "HDiv U256 Nat", "HMod U256 Nat", "HAdd Nat U256", "HSub Nat U256", "HMul Nat U256", "HDiv Nat U256", "HMod Nat U256", "Nat Nat (Tx ", "Nat Nat (View ", "Nat Nat (Query "], "Both sides of a checked `+`, `-`, `*`, `/` or `%` are U256. Give a literal its type, and leave .val out: `let c ← old + (1 : U256)`."),
+    ("E019", &["Neg I", "Neg (IntN"], "`-x` is `← x.neg`, which panics for the least number as Solidity does. A constant below zero is `(.ofInt (-60) : I24)`."),
+    ("E019", &["HAdd I", "HSub I", "HMul I", "HDiv I", "HMod I"], "Both sides have one type. Widen the narrower one with `x.toI256`, and turn a U256 into a signed word with `← x.toI256`."),
     ("E019", &["HAdd ", "HSub ", "HMul ", "HDiv ", "HMod "], TX_UNBOUND),
+    ("E019", &["a cast is to a width", "a cast names a literal width", "a signed word has a literal width"], "Write the width as a number: `x.toI24`, `x.toU160` or `x.toInt 40`."),
     ("E019", &["Tx primitive @throw", "Tx primitive @Core.req", "a revert has no data"], "Write the test as a guard that has to hold: `Core.req (old < 100) []` in place of `if old >= 100 then throw []`. To revert with data, declare the error with error! and write `Core.req test (MyError x)`."),
     ("E019", &["Tx primitive @View.toTx", "Tx primitive @Query.toTx", "MonadTarn View", "to have type\n  View ", "to have type\n  Query "], "A View reads, computes and returns. A read-only method that also tests, with Core.req or if, is a Query, and one that writes, calls or runs a loop is a Tx."),
     ("E019", &["ambiguous identifier"], "The library has this name too. Give yours another, or write `_root_.<name>` here."),
@@ -37,15 +40,14 @@ const TX_HINTS: &[(&str, &[&str], &str)] = &[
     ("E019", &["expected a read, got", "expected a state update, got", "unsupported ordered link", "expected a terminal return"], "Write the body in tarn_do, one action to a line: bind each read with `let x ← ..` and end each path in return or throw."),
     ("E019", &["expected @[external]"], "Put @[external \"name(types)(results)\"] before each function that tx_dispatch lists."),
     ("E019", &["expected Tx, View or Query with"], "Give the function one parameter for each type of its signature, and the result Tx, View or Query."),
-    ("E019", &["unsupported Tx argument"], "The parameter types are uint256, uint8, address, bool, bytes32, uint256[], address[], bytes and a tuple of an abi_struct!."),
-    ("E019", &["expected U256 or ABI words", "expected uint256 result"], "Return U256 for one uint256. For other results return List Nat, one word for each value, and write their types in @[external \"..\"]."),
+    ("E019", &["unsupported Tx argument"], "The parameter types are uint8 to uint256, int8 to int256, address, bool, bytes32, uint256[], address[], bytes and a tuple of an abi_struct!."),
     ("E019", &["a constructor takes U256", "expected Address, Bool or U256"], "Use U256, Address or Bool here."),
     ("E019", &["with struct! to keep it in storage", "with abi_struct! to use it here"], "abi_struct! is for arguments, events and errors, and struct! for the values of a mapping. A struct that is both is declared twice, under two names."),
     ("E019", &["has type\n  Nat\nbut is expected to have type\n  At ", "has type\n  At "], "A handle comes from `at`: `let m ← Vault.market.at id`, then `Market.fee.getAt m`. A slot that is a number is no handle, and the handle of one struct is none of another."),
     ("E019", &["inside a Mapping, as in", "give a field of struct! the type", "give the struct a field"], "Write `market : Mapping Bytes32 Market` in storage!. The fields of the struct are words and parts of a word. A mapping, an array or a struct cannot be one."),
     ("E019", &["the parameters and the answer are those of", "a method answers with one word", "a view method takes no bytes", "an argument of type bytes comes last"], "A method of interface! is `\"transfer(address,uint256)(bool)\" (to : Address) (amount : U256) : Bool`, with `view` after the signature for a STATICCALL and `Unit` for no answer. Send any other call with `call` or `static`."),
-    ("E019", &["unsupported storage type", "a byte-aligned U8", "expected Mapping Address"], "Storage fields are Bool, Address, Bytes32, U8 to U256 in steps of eight bits, and Mapping from Address, U256 or Bytes32 to one of these or to a struct of struct!."),
-    ("E019", &["expected Address, Bool, U256 or Bytes32", "a member of abi_struct!"], "Use one of these types. An event or an error also takes a struct of `abi_struct!`, one level deep."),
+    ("E019", &["unsupported storage type", "a byte-aligned U8", "expected Mapping key value", "a key of Mapping is"], "Storage fields are Bool, Address, Bytes32, U8 to U256 and I8 to I256 in steps of eight bits, and Mapping from Address, U256, Bytes32 or a signed type to one of these or to a struct of struct!."),
+    ("E019", &["expected Address, Bool, U256, Bytes32", "a member of abi_struct!", "which an error cannot test"], "Use one of these types. An event or an error also takes a struct of `abi_struct!`, one level deep. An error takes no U8 to U248: declare a U256 there."),
     ("E019", &["Element Tx.Byte"], "A CallBytes is not read by the byte. Test its `.len`, and send it on with `Tx.forward`."),
     ("E019", &["the input of a call is"], "`Tx.forward` writes `bytes` as the last argument, and nothing goes after it. Words go into its list, before the bytes."),
     ("E019", &["a hash takes at most", "LOG data exceeds", "LOG takes at most"], "A hash takes seven parts, and an event seven data words and three indexed fields. Split it."),
@@ -649,6 +651,9 @@ mod tests {
             ("the reader cannot read _ =\n  _: a `do` function tests two numbers with `<`, `≤`, `>`, `≥`, `=` or `≠`", "compare two U256"),
             ("unsupported Tx primitive @View.toTx", "is a Query"),
             ("Type mismatch\n  xs.item i\nhas type\n  Tx U256\nbut is expected to have type\n  View ?m.3", "runs a loop is a Tx"),
+            ("failed to synthesize instance of type class\n  Neg I24", "`← x.neg`"),
+            ("failed to synthesize instance of type class\n  HAdd I24 I256 ?m.3", "`x.toI256`"),
+            ("a cast is to a width of 8, 16, .. or 256 bits, not 20", "`x.toI24`"),
             ("ambiguous identifier ``times`, possible interpretations: [Tarn.times, times]", "_root_."),
             ("unsupported Tx primitive m.match_1", "if and else"),
             ("no rule for the condition Weird x", "compare two U256"),
@@ -665,7 +670,7 @@ mod tests {
             ("declare the struct Market inside a Mapping, as in Mapping Bytes32 Market", "in storage!"),
             ("has type\n  Nat\nbut is expected to have type\n  At Market", "comes from `at`"),
             ("has type\n  At Position\nbut is expected to have type\n  At Market", "comes from `at`"),
-            ("give a field of struct! the type Bool, Address, Bytes32 or U8 through U256, not mapping(address=>uint256)", "words and parts of a word"),
+            ("give a field of struct! the type Bool, Address, Bytes32, U8 through U256 or I8 through I256, not mapping(address=>uint256)", "words and parts of a word"),
             ("the parameters and the answer are those of f(address)(bool), not of f(address)", "A method of interface!"),
             ("a method answers with one word or with Unit, not with Market", "A method of interface!"),
             ("a view method takes no bytes", "A method of interface!"),
@@ -673,7 +678,7 @@ mod tests {
             ("expected @[external]", "name(types)(results)"),
             ("unsupported Tx argument string", "address[]"),
             ("failed to synthesize instance of type class\n  Element Tx.Byte", "Tx.forward"),
-            ("expected Address, Bool, U256 or Bytes32", "abi_struct!"),
+            ("expected Address, Bool, U256, Bytes32 or I8 through I256", "An error takes no U8"),
             ("the input of a call is wordsBytes, callData, what Tx.forward gives or all of calldata, not input ++ wordsBytes [1]", "the last argument"),
         ] {
             let message = failed(&format!("error: Main.lean:16:0: {error}"));
@@ -746,7 +751,7 @@ mod tests {
         let mut library = String::new();
         read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("formal/Tarn"), &mut library);
         // Names that Lean prints in place of a hole of the text.
-        let printed = ["Tx primitive @", "Element Tx", "HAdd ", "HSub ", "HMul ", "HDiv ", "HMod ", "Nat Nat (", "Stretch.ok", "MonadTarn View", "to have type", "has type\n", "ambiguous identifier", ".match_", "states.length", "DAG.upper"];
+        let printed = ["Tx primitive @", "Neg ", "Element Tx", "HAdd ", "HSub ", "HMul ", "HDiv ", "HMod ", "Nat Nat (", "Stretch.ok", "MonadTarn View", "to have type", "has type\n", "ambiguous identifier", ".match_", "states.length", "DAG.upper"];
         for key in TX_HINTS.iter().flat_map(|(_, keys, _)| *keys) {
             assert!(printed.iter().any(|p| key.starts_with(p)) || library.contains(key), "{key}");
         }

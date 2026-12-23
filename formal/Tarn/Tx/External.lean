@@ -34,6 +34,8 @@ def invoked (m : Method) (vs : List SolidityABI.AbiValue) (cd : TxCall) : Entry 
 -- `bytes` whose padding to whole words is cut off, reverts.
 inductive Scalar where
   | word | addr | flag | digest | byte | words | addrs | bytes
+  | int (bits : Nat)
+  | uint (bits : Nat)
 
 def param : Scalar → ABI.AbiParam
   | .word => .uint256
@@ -45,8 +47,15 @@ def param : Scalar → ABI.AbiParam
   | .words => .tail (some .uint256) false
   | .addrs => .tail (some .address) false
   | .bytes => .tail none false
+  -- A word that is no number of that width, extended by its sign, reverts.
+  | .int bits => .int bits
+  -- A uint8 to a uint248: a word that is too large reverts, as for .byte.
+  | .uint bits => @ABI.AbiParam.field (2^bits) ⟨Nat.ne_of_gt (Nat.two_pow_pos bits)⟩
 
 def small (x : Fp 256) : U256 := ⟨x.val,Nat.lt_trans x.bound (by decide)⟩
+
+/-- A decoded `uint` of `bits` bits. -/
+def narrow {bits : Nat} (fits : 2^bits ≤ 2^256) (x : Fp (2^bits)) : U256 := ⟨x.val,Nat.lt_of_lt_of_le x.bound fits⟩
 
 /-- The decoded view of an array. -/
 def list {α : Type} (x : Nat × Nat) : CallArray α := ⟨x.1,x.2⟩

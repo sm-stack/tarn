@@ -16,6 +16,7 @@ private def scalar : Tarn.Op → List Nat → Nat
   | .sub, [x,y] => wsub x y
   | .shl, [x,y] => wshl x y
   | .or, [x,y] => wor x y
+  | .sar, [x,y] => sarW x y
   | o, xs => o.eval xs
 
 private theorem scalar_eq (o : Tarn.Op) (xs : List Nat) : scalar o xs = o.eval xs := by
@@ -23,6 +24,7 @@ private theorem scalar_eq (o : Tarn.Op) (xs : List Nat) : scalar o xs = o.eval x
   split
   · simp [wsub,Op.eval,W,Nat.add_comm]
   · simp [wshl,Op.eval,W]
+  · rfl
   · rfl
   · rfl
 
@@ -726,7 +728,7 @@ def remainder (a b : U256) : U256 := ⟨wmod a.val b.val,by
   · exact Checked.mod_lt a b⟩
 
 /-- `Panic(code)` as an error of one word. -/
-private theorem panic_eq {α : Type} (code : Nat) : (throw (panicPayload code) : Tx α) = abort 0x4e487b71 [code] := by
+theorem panic_eq {α : Type} (code : Nat) : (throw (panicPayload code) : Tx α) = abort 0x4e487b71 [code] := by
   unfold abort
   congr 1
   simp [panicPayload,errorPayload,callData,wordsBytes,Kernel.wordBytes_eq]

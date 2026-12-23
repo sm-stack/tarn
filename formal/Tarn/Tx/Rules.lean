@@ -308,6 +308,15 @@ attribute [tx_wp] succeed installed tryCall tryCreate
       (b.val = 0 → post (.reverts (panicPayload 0x12))) := by
   rw [Checked.mod_eq,wp_ite_bind,and_comm]; rfl
 
+/-- A signed operator or cast, whatever it is: what it gives and what it
+    reverts with. Nothing here says it as a number. -/
+@[tx_wp] theorem wp_signed {n : Nat} {x : May (IntN n)} {k : IntN n → Tx (List Nat)} :
+    wp allowed (((liftM x : Tx (IntN n)) >>= k) cd s) post ↔
+      (∀ c, x = .ok c → wp allowed (k c cd s) post) ∧ (∀ e, x = .error e → post (.reverts e)) := by
+  cases x with
+  | ok c => exact ⟨fun h => ⟨fun _ e => by cases e; exact h,fun _ e => (nomatch e)⟩,fun h => h.1 c rfl⟩
+  | error e => exact ⟨fun h => ⟨fun _ e => (nomatch e),fun _ e => by cases e; exact h⟩,fun h => h.2 e rfl⟩
+
 attribute [tx_wp] Link.may_viewed Link.may_asked Link.may_bind Link.may_pure Link.may_throw Link.may_split
   Link.add_checked Link.sub_checked Link.mul_checked Link.div_checked Link.mod_checked
 

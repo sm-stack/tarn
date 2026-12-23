@@ -35,7 +35,11 @@ private def scalar (id : Syntax) (ty : String) : CommandElabM Term := match ty w
   | "uint256[]" => `(Scalar.words)
   | "address[]" => `(Scalar.addrs)
   | "bytes" => `(Scalar.bytes)
-  | _ => throwErrorAt id "unsupported Tx argument {ty}"
+  | _ => match ABI.signedBits? ty with
+    | some bits => `(Scalar.int $(quote bits))
+    | none => match unsignedBits? ty with
+      | some bits => `(Scalar.uint $(quote bits))
+      | none => throwErrorAt id "unsupported Tx argument {ty}"
 
 private def buildMethod (id : Ident) : CommandElabM (Name × Term) := do
   let n ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo id
@@ -62,6 +66,7 @@ private def buildMethod (id : Ident) : CommandElabM (Name × Term) := do
       params := params.push (← scalar id ty)
       if ty.endsWith "[]" || ty == "bytes" then x ← `(list $x)
       if ty == "uint8" then x ← `(small $x)
+      else if (unsignedBits? ty).any (· < 256) then x ← `(narrow (by decide) $x)
       taken := taken.push x
       rest ← `(($rest).2)
     app ← match make? with
@@ -177,9 +182,9 @@ elab "tx_dispatch " id:ident " [" fs:ident,* "]" hybrid:(hybridOrder)? recv:(rec
       modifyEnv fun env => searches.addEntry env (name,k,s)
       let lists ← addSearch table k methods s
       pure (lists,#[``dispatch_tree,name ++ `methods ++ `split])
-  Read.specializeTx name (lists ++ #[``list,``small,``misplaced,``misplacedBytes,``unpaid,``quiet,``routeKey])
-    (#[``route_none,``route_some,``tree_nil,``tree_cons] ++ order ++ #[``paid,``word,``addr,``flag,``digest,``byte,``words,``addrs,``bytes,``empty])
-    (methods.zipWith (fun m f => (m.1,f.raw)) fs.getElems ++ handlers)
+  Read.specializeTx name (lists ++ #[``list,``small,``narrow,``cut,``misplaced,``misplacedBytes,``unpaid,``quiet,``routeKey])
+    (#[``route_none,``route_some,``tree_nil,``tree_cons] ++ order ++ #[``paid,``word,``addr,``flag,``digest,``byte,``words,``addrs,``bytes,``External.int,``External.uint,``empty])
+    (methods.zipWith (fun m f => (m.1,f.raw)) fs.getElems ++ handlers) (first := #[``int256])
   let sub (n : Name) := mkIdent (`_root_ ++ name ++ n)
   let distinct := sub `distinct
   elabCommand (← `(theorem $distinct : ABI.Distinct $table :=

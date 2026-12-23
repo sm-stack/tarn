@@ -151,6 +151,13 @@ private theorem scalar_error {cd : Call} {w i p α} {k : (param p).Value → May
   case flag => unfold Prelude.checkedBool; split <;> first | rfl | exact h _
   case digest => exact h _
   case byte => unfold Prelude.checkedWord; split <;> first | rfl | exact h _
+  case uint => unfold Prelude.checkedWord; split <;> first | rfl | exact h _
+  case int bits =>
+    split
+    · unfold Prelude.checkedSigned
+      repeat' split
+      all_goals first | rfl | exact h _
+    · exact h _
   all_goals
     rw [readTail_eq]
     split <;> first | rfl | exact h _
@@ -345,6 +352,81 @@ theorem byte (bad w i ps k) : args bad w i (.byte :: ps) k =
   simp only [e]
   by_cases h : bad = 0 <;> by_cases a : x ≤ 255 <;> simp only [h,a,ite_true,ite_false,
     true_and,false_and,Nat.one_ne_zero] <;> rfl
+
+/-- A narrow number of a call, as the code reads it. -/
+def cut (bits x : Nat) : Fp (2^bits) := ⟨wmod x (2^bits),by
+  have pos := Nat.two_pow_pos bits
+  unfold wmod
+  rw [ite_eq_right (Nat.ne_of_gt pos)]
+  exact Nat.mod_lt _ pos⟩
+
+theorem uint (bits bad w i ps k) : args bad w i (.uint bits :: ps) k =
+    (Core.callWord (wadd 4 (wmul 32 i)) >>= fun x =>
+      args (wor bad (wlt (2^bits-1) x)) w (i+1) ps fun xs => k (cut bits x,xs)) := by
+  funext cd s
+  rw [getArg]
+  let x := Prelude.argWord cd.toCall i
+  have e : x < 2^bits ↔ x ≤ 2^bits-1 := Nat.lt_iff_le_pred (Nat.two_pow_pos bits)
+  change (if bad = 0 then run ((Prelude.checkedWord x (2^bits)).bind (fun y => ABI.readParams cd.toCall w
+    (ps.map param) (i+1) fun xs => .ok (k (cut bits y,xs)))) cd else fun _ => .reverts []) s = _
+  unfold args
+  simp only [bad_zero]
+  have ok : wlt (2^bits-1) x = 0 ↔ x ≤ 2^bits-1 := by simp [wlt]
+  simp only [show Prelude.argWord cd.toCall i = x from rfl,ok]
+  unfold Prelude.checkedWord wlt
+  simp only [e]
+  by_cases h : bad = 0 <;> by_cases a : x ≤ 2^bits-1 <;> simp only [h,a,ite_true,ite_false,
+    true_and,false_and,Nat.one_ne_zero] <;> rfl
+
+private theorem signed_ok (x bits : Nat) :
+    wlt (2^bits-1) (wadd (2^(bits-1)) x) = 0 ↔ (bits < 256 → Prelude.signedFits x bits ≠ 0) := by
+  have pos : 0 < 2^bits := Nat.two_pow_pos bits
+  have key : wlt (2^bits-1) (wadd (2^(bits-1)) x) = 0 ↔ wadd (2^(bits-1)) x < 2^bits := by
+    unfold wlt; split <;> simp <;> omega
+  rw [key]
+  unfold Prelude.signedFits
+  rw [Nat.one_shiftLeft,Nat.one_shiftLeft]
+  by_cases small : bits < 256
+  · simp only [small,forall_const]
+    unfold wlt; split <;> simp [*]
+  · simp only [small,false_implies,iff_true]
+    exact Nat.lt_of_lt_of_le (Nat.mod_lt _ (by decide)) (Nat.pow_le_pow_right (by decide) (Nat.le_of_not_lt small))
+
+theorem int (bits bad w i ps k) : args bad w i (.int bits :: ps) k =
+    (argument (wadd 4 (wmul 32 i)) >>= fun x => args (wor bad (wlt (2^bits-1) (wadd (2^(bits-1)) x.val))) w (i+1) ps
+      fun xs => k (⟨x.val,x.bound⟩,xs)) := by
+  funext cd s
+  change _ = args (wor bad (wlt (2^bits-1) (wadd (2^(bits-1)) (cd.toCall (wadd 4 (wmul 32 i)))))) w (i+1) ps
+    (fun xs => k (⟨cd.toCall (wadd 4 (wmul 32 i)),cd.toCall.word_lt _⟩,xs)) cd s
+  have slot : cd.toCall (wadd 4 (wmul i 32)) = cd.toCall (wadd 4 (wmul 32 i)) := by
+    unfold wmul; rw [Nat.mul_comm]
+  have same : (IntN.read cd.toCall (wadd 4 (wmul i 32)) : IntN bits) = ⟨cd.toCall (wadd 4 (wmul 32 i)),cd.toCall.word_lt _⟩ :=
+    (IntN.eqVal _ _).mpr slot
+  unfold args
+  simp only [bad_zero,signed_ok]
+  by_cases h : bad = 0
+  · simp only [h,true_and,ite_true]
+    change run ((if bits < 256 then _ else _)) cd s = _
+    by_cases small : bits < 256
+    · rw [ite_eq_left small,slot,same]
+      unfold Prelude.checkedSigned
+      rw [ite_eq_right (Nat.ne_of_lt small)]
+      by_cases ok : Prelude.signedFits (cd.toCall (wadd 4 (wmul 32 i))) bits = 0
+      · rw [ite_eq_left ok,ite_eq_right fun e => e small ok]; rfl
+      · rw [ite_eq_right ok,ite_eq_left fun _ => ok]; rfl
+    · rw [ite_eq_right small,same,ite_eq_left fun e => absurd e small]; rfl
+  · simp only [h,false_and,ite_false]
+
+/-- Every word is an `int256`. -/
+theorem int256 (bad w i ps k) : args bad w i (.int 256 :: ps) k =
+    (argument (wadd 4 (wmul 32 i)) >>= fun x => args bad w (i+1) ps fun xs => k (⟨x.val,x.bound⟩,xs)) := by
+  rw [int]
+  congr 1
+  funext x
+  have none : wlt (2^256-1) (wadd (2^(256-1)) x.val) = 0 := (signed_ok ..).mpr fun e => absurd e (Nat.lt_irrefl _)
+  rw [none]
+  congr 1
+  exact Nat.or_zero _
 
 private theorem array (p : Scalar) (el : Option SolidityABI.AbiType) (hp : param p = .tail el false)
     (bad w i ps) (k : ABI.ParamsType ((p::ps).map param) → Entry) : args bad w i (p :: ps) k =

@@ -43,7 +43,7 @@ fn audit_rejects_hidden_tokens_and_shadow_declarations() {
 #[test]
 fn stateful_statement_files_are_scanned() {
     let hole = concat!("sor", "ry");
-    for stem in ["Actions", "External", "Calls", "Answers", "Run", "ImageDef", "Recover", "Query"] {
+    for stem in ["Actions", "External", "Calls", "Answers", "Run", "ImageDef", "Recover", "Query", "Signed"] {
         let name = format!("Tx/{stem}.lean");
         let good = fs::read_to_string(format!("formal/Tarn/{name}")).unwrap();
         source::library(&name, &good).unwrap();
