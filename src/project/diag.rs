@@ -11,17 +11,33 @@ const TX_PRODUCT: &str = "`+` and `-` are the checked operators of a stateful en
       let c : U256 := ⟨p, Nat.mod_lt _ (by decide)⟩
     The user guide has the same for `/`.";
 
+const TX_UNBOUND: &str = "This is an action and not its value yet. A checked `+` or `-` can revert, and a read asks the storage, so bind either with `←`: `let c ← old + x`, not `let c := old + x`, and then use c.";
+
+/// Whether an action stands where its value is expected, as a `Tx U256` for a
+/// `U256` does.
+fn unbound(text: &str) -> bool {
+    let types = || {
+        let (found, expected) = text.split_once("has type\n  ")?.1.split_once("\nbut is expected to have type\n  ")?;
+        let value = ["Tx ", "View ", "Query "].iter().find_map(|action| found.strip_prefix(action))?;
+        let bare = |s: &str| s.lines().next().unwrap_or_default().trim_matches(['(', ')']).to_owned();
+        Some(bare(value) == bare(expected))
+    };
+    types().unwrap_or(false)
+}
+
 /// What a stateful project refuses, by the text of Lean's error, and what to
 /// write instead. A more specific text comes before the one that contains it.
 const TX_HINTS: &[(&str, &[&str], &str)] = &[
     ("E019", &["did not finish an equation"], "Give the kernel more time: write `set_option tarn.kernelSeconds 300` on the line before tx_dispatch. Helpers need no splitting for this."),
-    ("E019", &["Tx primitive @liftM"], TX_PRODUCT),
-    ("E019", &["Tx primitive @throw", "Tx primitive @Core.req", "a revert has no data"], "Revert without data, or with an error that error! declares: Core.req test (MyError x), throw (MyError x) or throw []. Write the function in tarn_do."),
+    ("E019", &["Tx primitive @liftM", "HMul U256 ", "HDiv U256 ", "HMod U256 "], TX_PRODUCT),
+    ("E019", &["HAdd (View ", "HAdd (Tx ", "HAdd (Query ", "HSub (View ", "HSub (Tx ", "HSub (Query "], TX_UNBOUND),
+    ("E019", &["HAdd U256 Nat", "HSub U256 Nat", "HAdd Nat U256", "HSub Nat U256", "HAdd Nat Nat (Tx ", "HSub Nat Nat (Tx "], "Both sides of a checked `+` or `-` are U256. Give a literal its type, and leave .val out: `let c ← old + (1 : U256)`."),
+    ("E019", &["Tx primitive @throw", "Tx primitive @Core.req", "a revert has no data"], "Write the test as a guard that has to hold: `Core.req (old.val < 100) []` in place of `if old.val >= 100 then throw []`. To revert with data, declare the error with error! and write `Core.req test (MyError x)`."),
     ("E019", &["Tx primitive @View.toTx", "Tx primitive @Query.toTx", "MonadTarn View", "to have type\n  View ", "to have type\n  Query "], "A View reads and returns, no more. A read-only method that also tests, with Core.req or if, is a Query, and one with checked `+` or `-` is a Tx. A helper is a Tx with `tx_inline <helper>` after it."),
     ("E019", &["ambiguous identifier"], "The library has this name too. Give yours another, or write `_root_.<name>` here."),
     ("E019", &[".match_"], "Write the match as if and else on words."),
     ("E019", &["unsupported Tx primitive"], "If this is a helper of yours, write `tx_inline <helper>` after its definition. If not, no rule reads it: use the storage, call and event actions of Tarn.Tx."),
-    ("E019", &["a condition compares words", "no rule for the condition", "unsupported pure helper"], "Write the test in place, as comparisons of words (=, ≠, <, ≤, >, ≥) joined by !, && and ||."),
+    ("E019", &["argument has type\n  Word256 ", "argument has type\n  Address\n", "tests two numbers with", "a condition compares words", "no rule for the condition", "unsupported pure helper"], "Write the test in place, and compare words, which are the .val of a U256 or an Address: `old.val < 100`, not `old < 100`. A test is =, ≠, <, ≤, > or ≥, and !, && and || join tests."),
     ("E019", &["try is unsupported", "no rule for a handler"], "Leave out try and catch, since a revert undoes the whole call. To go on after an external call that failed, use Tx.tryCall."),
     ("E019", &["a loop carries U256"], "Declare each `let mut` that a loop updates as U256. For a flag use 0 and 1."),
     ("E019", &["expected a read, got", "expected a state update, got", "unsupported ordered link", "expected a terminal return"], "Write the body in tarn_do, one action to a line: bind each read with `let x ← ..` and end each path in return or throw."),
@@ -337,6 +353,9 @@ impl<'a> Diag<'a> {
                 .then(|| (format!("formal/{file}.lean:{line}:{column}"), text))
         });
         if let Some((location, text)) = first {
+            if unbound(text) {
+                return Some(Self { code: "E019", location, message, hint: TX_UNBOUND });
+            }
             let known = |keys: &[&str]| keys.iter().any(|key| text.contains(key));
             if let Some((code, _, hint)) = TX_HINTS.iter().find(|(_, keys, _)| known(keys)) {
                 return Some(Self { code, location, message, hint });
@@ -597,14 +616,23 @@ mod tests {
             ("unsupported Tx primitive h", "tx_inline"),
             ("unsupported Tx primitive @liftM", "wdiv p a.val = b.val"),
             ("Lean's kernel did not finish an equation in 120 s (`set_option tarn.kernelSeconds`). Try splitting the function into smaller `internal` helpers.", "set_option tarn.kernelSeconds 300"),
-            ("unsupported Tx primitive @throw", "error!"),
+            ("unsupported Tx primitive @throw", "`Core.req (old.val < 100) []` in place of `if"),
+            ("failed to synthesize instance of type class\n  HAdd U256 Nat (Tx U256)", "old + (1 : U256)"),
+            ("failed to synthesize instance of type class\n  HSub U256 Nat (Tx U256)", "old + (1 : U256)"),
+            ("failed to synthesize instance of type class\n  HAdd Nat Nat (Tx U256)", "leave .val out"),
+            ("failed to synthesize instance of type class\n  HMul U256 Nat (Tx U256)", "wdiv p a.val = b.val"),
+            ("failed to synthesize instance of type class\n  HAdd (View U256) U256 (Tx U256)", "bind either with `←`"),
+            ("Type mismatch\n  old + x\nhas type\n  Tx U256\nbut is expected to have type\n  U256", "bind either with `←`"),
+            ("Application type mismatch: The argument\n  c\nhas type\n  Tx (List Nat)\nbut is expected to have type\n  List Nat\nin the application\n  f c", "bind either with `←`"),
+            ("(kernel) application type mismatch\n  LT.lt { val := pre.slot 0 % W, bound := ⋯ }\nargument has type\n  Word256 Domain.uint\nbut function has type\n  Nat → Nat → Prop", "`old.val < 100`, not"),
+            ("the reader cannot read _ =\n  _: a `do` function tests two numbers with `<`, `≤`, `>`, `≥`, `=` or `≠`", "`old.val < 100`, not"),
             ("unsupported Tx primitive @View.toTx", "is a Query"),
             ("Type mismatch\n  a + b\nhas type\n  Tx U256\nbut is expected to have type\n  View ?m.3", "`-` is a Tx"),
             ("ambiguous identifier ``times`, possible interpretations: [Tarn.times, times]", "_root_."),
             ("unsupported Tx primitive m.match_1", "if and else"),
-            ("no rule for the condition Weird x", "comparisons of words"),
-            ("a condition compares words, or joins such tests with `!`, `||` and `&&`, not big x", "comparisons of words"),
-            ("tarn_do: 'big' → 'Tarn.U256' uses unsupported pure helper 'Tarn.Domain.uint'", "comparisons of words"),
+            ("no rule for the condition Weird x", "compare words"),
+            ("a condition compares words, or joins such tests with `!`, `||` and `&&`, not big x", "compare words"),
+            ("tarn_do: 'big' → 'Tarn.U256' uses unsupported pure helper 'Tarn.Domain.uint'", "compare words"),
             ("a loop carries U256 values, not Bool", "For a flag use 0 and 1"),
             ("expected a read, got f x", "one action to a line"),
             ("expected a state update, got f x", "one action to a line"),
@@ -641,6 +669,9 @@ mod tests {
             let d = Diag::classify_tx(&stale).unwrap();
             assert!(d.code == "E016" && d.hint.contains("Run tarn build"), "{d:?}");
         }
+        // One action for another is no value that waits to be bound.
+        let other = "error: Main.lean:9:2: Type mismatch\n  c\nhas type\n  Tx U256\nbut is expected to have type\n  Tx (List Nat)";
+        assert!(Diag::classify_tx(other).is_none());
 
         // A stateless project keeps its codes.
         let reader = "error: src/Main.lean:3:0: the reader cannot read f";
@@ -675,7 +706,7 @@ mod tests {
         let mut library = String::new();
         read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("formal/Tarn"), &mut library);
         // Names that Lean prints in place of a hole of the text.
-        let printed = ["Tx primitive @", "Stretch.ok", "MonadTarn View", "to have type", "ambiguous identifier", ".match_", "states.length", "DAG.upper"];
+        let printed = ["Tx primitive @", "HAdd ", "HSub ", "HMul ", "HDiv ", "HMod ", "argument has type", "Stretch.ok", "MonadTarn View", "to have type", "ambiguous identifier", ".match_", "states.length", "DAG.upper"];
         for key in TX_HINTS.iter().flat_map(|(_, keys, _)| *keys) {
             assert!(printed.iter().any(|p| key.starts_with(p)) || library.contains(key), "{key}");
         }

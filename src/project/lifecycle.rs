@@ -130,6 +130,18 @@ fn mistakes_in_a_first_contract_get_a_hint_that_works() {
     edit("def count : View U256 := Counter.value.get", "def count : Query U256 := tarn_do\n  let x ← Counter.value.get\n  Core.req (x.val ≠ 0) []\n  return x");
     tarn(&project, &["check"], true);
 
+    edit(sum, "  let new ← old + 1\n");
+    refused("`let c ← old + (1 : U256)`");
+    edit(sum, "  let new := old + (1 : U256)\n");
+    refused("`let c ← old + x`, not `let c := old + x`");
+
+    edit(sum, &format!("  if old.val >= 100 then throw []\n{sum}"));
+    refused("`Core.req (old.val < 100) []` in place of `if old.val >= 100 then throw []`");
+    edit(sum, &format!("  Core.req (old < 100) []\n{sum}"));
+    refused("`old.val < 100`, not `old < 100`");
+    edit(sum, &format!("  Core.req (old.val < 100) []\n{sum}"));
+    tarn(&project, &["check"], true);
+
     // Zero seconds are too few for any equation.
     edit("tx_dispatch dispatch", "set_option tarn.kernelSeconds 0\ntx_dispatch dispatch");
     refused("set_option tarn.kernelSeconds 300");

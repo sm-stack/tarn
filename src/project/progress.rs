@@ -38,8 +38,26 @@ fn step(line: &str) -> Option<String> {
         .then(|| format!("  [{count}] {}", rest.split_whitespace().next().unwrap_or_default()))
 }
 
+/// The log without what Lake says of library modules that did not fail. It
+/// repeats their warnings in every build, above the error of the project.
+fn own_lines(log: &str) -> String {
+    let mut library = false;
+    log.split_inclusive('\n').filter(|line| {
+        let module = ["] Built ", "] Building ", "] Replayed "].iter()
+            .find_map(|verb| line.split_once(verb))
+            .filter(|(head, _)| head.contains(" [") && head.ends_with(|c: char| c.is_ascii_digit()));
+        if let Some((head, name)) = module {
+            library = name.starts_with("Tarn.") && !head.starts_with('✖');
+        } else if ["Some required targets", "error: build failed"].iter().any(|end| line.starts_with(end)) {
+            library = false;
+        }
+        !library
+    }).collect()
+}
+
 /// `lake build`, with each module as it is done: in place on a terminal and a
-/// line now and then in a log. The error is that of `run_command`.
+/// line now and then in a log. The error is that of `run_command`, without the
+/// warnings of the library.
 pub(super) fn lake_build(targets: &[&str]) -> Result<()> {
     let mut cmd = Command::new("lake");
     cmd.arg("build").args(targets).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
@@ -77,7 +95,7 @@ pub(super) fn lake_build(targets: &[&str]) -> Result<()> {
     if child.wait()?.success() {
         return Ok(());
     }
-    Err(format!("{cmd:?} failed\n{}{}", String::from_utf8_lossy(&log), String::from_utf8_lossy(&errors)).into())
+    Err(format!("{cmd:?} failed\n{}{}", own_lines(&String::from_utf8_lossy(&log)), String::from_utf8_lossy(&errors)).into())
 }
 
 #[cfg(test)]
@@ -91,6 +109,18 @@ mod tests {
         for line in ["ℹ [5/8] Replayed Tarn.Lang", "✖ [8/8] Building Main (1s)", "error: xs[i] Built", "Build completed successfully (8 jobs)."] {
             assert_eq!(step(line), None, "{line}");
         }
+    }
+
+    #[test]
+    fn a_failure_leaves_out_warnings_of_the_library() {
+        let warned = "⚠ [143/206] Replayed Tarn.Tx.Graph\nwarning: Tarn/Tx/Graph.lean:9:0: deprecated\nHint: Replace it\n";
+        let main = "⚠ [204/206] Replayed Notes\nwarning: Notes.lean:1:0: unused\n✖ [205/206] Building Main (1s)\nerror: Main.lean:3:0: broken\n";
+        let end = "Some required targets logged failures:\n- Main\n";
+        assert_eq!(own_lines(&format!("{warned}{main}{end}")), format!("{main}{end}"));
+        assert_eq!(own_lines(&format!("{warned}{end}")), end);
+        // An error of the library itself stays.
+        let broken = "✖ [9/206] Building Tarn.Lang\nerror: Tarn/Lang.lean:1:0: broken\n";
+        assert_eq!(own_lines(broken), broken);
     }
 
     #[test]
