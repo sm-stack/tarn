@@ -1,6 +1,6 @@
 /- Layout, log and error declarations elaborate to literal slots, mapping
    paths and signatures. The structural reader checks the resulting terms. -/
-import Tarn.Tx.Calls
+import Tarn.Tx.Query
 import Tarn.Tx.Tables
 
 namespace Tarn.Tx
@@ -370,6 +370,119 @@ elab "error! " id:ident args:("(" (ident <|> &"from" <|> &"to") " : " ident ")")
   expose id
   let entry := (sig,← name id,← name sel)
   modifyEnv fun env => errors.addEntry env entry
+
+/-- A value of ABI type `ty` from the word `w` of a reply, as Solidity decodes
+    it: a word that is no such value reverts with empty data. -/
+private def decoded (ty : String) (w : Ident) : CommandElabM Term := do
+  let within (n : Nat) (x : Term) : CommandElabM Term :=
+    `(Core.req (decide (($w).val ≤ $(quote n))) [] >>= fun _ => pure $x)
+  match ty with
+  | "uint256" => `(pure $w)
+  | "bytes32" => `(pure (⟨($w).val,($w).bound⟩ : Bytes32))
+  | "bool" => within 1 (← `(decide (($w).val = 1)))
+  | "address" => within (2^160-1) (← `(Address.ofWord ($w).val))
+  | _ => within (2^((ty.drop 4).toString.toNat?.getD 256)-1) w
+
+/-- A method of another contract, called as Solidity calls it: all the gas, no
+    value, and what the arguments and the answer are checked for. `view` gives
+    a `Query` that sends a STATICCALL.
+
+    `IERC20.transfer token to amount` reverts with the data of a call that
+    failed. `IERC20.transfer.tryCall token to amount ok fail` goes on with
+    `fail data` there, as `try` does, and what `ok` or the decoder reverts
+    with is not caught. An answer that is too short or no value of its type
+    reverts with empty data. A method without an answer asks first whether
+    the account has code. -/
+private def stub (ns : Ident) (sig : TSyntax `str) (view : Bool) (params : Array (Syntax × Ident)) (ret : Ident) :
+    CommandElabM Unit := do
+  let own := #[mkIdent `callee,mkIdent `ok,mkIdent `fail]
+  let mut names : Array Ident := #[]
+  let mut kinds : Array Term := #[]
+  let mut types := #[]
+  let mut words : Array Term := #[]
+  let mut bounds := #[]
+  let mut last : Option Ident := none
+  for (x,type) in params do
+    let x ← paramName x (own ++ names)
+    if last.isSome then throwErrorAt type "an argument of type bytes comes last"
+    if type.getId == `CallBytes then
+      last := some x
+      types := types.push "bytes"
+      kinds := kinds.push (← `(CallBytes))
+    else
+      let width := ((type.getId.toString.dropPrefix? "U").bind (·.toString.toNat?)).getD 256
+      if width < 256 then
+        types := types.push (← field type).sol
+        kinds := kinds.push (← `(U256))
+        words := words.push (← `(($x).val))
+        bounds := bounds.push (← `(decide (($x).val ≤ $(quote (2^width-1)))))
+      else
+        let (sol,kind,ws) ← wordsOf x type
+        types := types.push sol
+        kinds := kinds.push kind
+        words := words ++ ws
+    names := names.push x
+  let named ← liftCoreM <| try some <$> realizeGlobalConstNoOverload ret catch _ => pure none
+  let env ← getEnv
+  if let some r := named.filter fun n => (structs.getState env).any (·.1 == n) || (records.getState env).any (·.1 == n) then
+    throwErrorAt ret "a method answers with one word or with Unit, not with {r}"
+  let out ← if ret.getId == `Unit then pure none else some <$> field ret
+  let text := sig.getString
+  let name := (text.takeWhile (· != '(')).toString
+  let inputs := name ++ "(" ++ String.intercalate "," types.toList ++ ")"
+  let whole := inputs ++ "(" ++ ((out.map (·.sol)).getD "") ++ ")"
+  if name.isEmpty || text != whole then
+    throwErrorAt sig "the parameters and the answer are those of {whole}, not of {text}"
+  let method := mkIdentFrom sig (ns.getId ++ .mkSimple name)
+  let selector := mkIdent (method.getId ++ `selector)
+  let digest := ABI.keccak256 (inputs.toUTF8.data.toList.map UInt8.toNat)
+  elabCommand (← `(abbrev $selector : Nat := $(quote (digest >>> 224))))
+  let sel := mkIdent (`_root_ ++ (← liftCoreM <| realizeGlobalConstNoOverloadWithInfo selector))
+  let kind ← match out with
+    | none => `(Unit)
+    | some f => leafType f.leaf
+  -- The same steps in `Query` and in `Tx`.
+  let step (query : Bool) (q t : Name) : Ident := mkCIdent (if query then q else t)
+  let sent (query : Bool) (go : Term) : CommandElabM Term := do
+    -- The rule for a STATICCALL takes a constant, and this one is all the gas.
+    let mut body ← if view then
+        `($(step query ``Query.static ``static) ($(mkIdent `callee)).val (W - 2) input >>= fun r => $go)
+      else `(gas >>= fun left => call ($(mkIdent `callee)).val 0 left input >>= fun r => $go)
+    if out.isNone then
+      body ← `($(step query ``Query.codeSize ``codeSize) ($(mkIdent `callee)).val >>= fun size =>
+        Core.req (decide (size ≠ 0)) [] >>= fun _ => $body)
+    body ← match last with
+      | some b => `(Tx.forward $sel [$words,*] $b >>= fun input => $body)
+      | none => `((fun input => $body) (callData $sel [$words,*]))
+    bounds.foldrM (fun b (body : Term) => `(Core.req $b [] >>= fun _ => $body)) body
+  let answer (query : Bool) (data : Term) : CommandElabM Term := do
+    let some f := out | `(pure ())
+    let w := mkIdent `w
+    `($(step query ``Query.replySize ``replySize) $data >>= fun size => Core.req (decide (32 ≤ size)) [] >>= fun _ =>
+      $(step query ``Query.replyWord ``replyWord) $data 0 >>= fun $w => $(← decoded f.sol w))
+  if view && last.isSome then throwErrorAt sig "a view method takes no bytes"
+  let callee := mkIdent `callee
+  let direct ← sent view (← `($(step view ``Query.succeed ``succeed) r >>= fun _ => $(← answer view (← `(r.2)))))
+  let result ← if view then `(Query $kind) else `(Tx $kind)
+  elabCommand (← `(def $method ($callee : Address) $[($names : $kinds)]* : $result := $direct))
+  expose method
+  let tried := mkIdent (method.getId ++ `tryCall)
+  let onOk := mkIdent `ok
+  let onFail := mkIdent `fail
+  let given ← answer false (← `(r.2))
+  let body ← sent false (← `(if r.1 then $given >>= $onOk else $onFail r.2))
+  elabCommand (← `(def $tried {α : Type} ($callee : Address) $[($names : $kinds)]*
+    ($onOk : $kind → Tx α) ($onFail : List Nat → Tx α) : Tx α := $body))
+  expose tried
+
+/-- Methods of a contract that is called, each with its signature, its
+    parameters and its answer: `"balanceOf(address)(uint256)" view (who :
+    Address) : U256`. The selector is computed. `CallBytes` comes last and
+    sends bytes of the calldata on, and `Unit` is no answer. -/
+elab "interface! " ns:ident " {" methods:(str (&" view")? ("(" (ident <|> &"from" <|> &"to") " : " ident ")")* " : " ident)* "}" : command => do
+  for m in methods do
+    let params := m.raw[2].getArgs.map fun p => (p[1],(⟨p[3]⟩ : Ident))
+    stub ns ⟨m.raw[0]⟩ (!m.raw[1].isNone) params ⟨m.raw[4]⟩
 
 -- A single dynamic string has a fixed offset, byte length and padded body.
 elab "abiString! " s:str : term => do
