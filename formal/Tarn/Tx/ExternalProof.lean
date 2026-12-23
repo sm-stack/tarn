@@ -2,6 +2,7 @@ import Tarn.Tx.Run
 import Tarn.Machine
 import Tarn.Tx.External
 import Tarn.Proof.AbiDispatch
+import Tarn.Proof.AbiTuple
 
 namespace Tarn.Tx.External
 

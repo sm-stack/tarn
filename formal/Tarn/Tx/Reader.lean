@@ -749,6 +749,7 @@ private theorem zero_fits {β : Type} (n : Nat) (d : List Nat) (k : Unit → Tx 
 
 private theorem addr_word (n : Nat) : (Address.ofWord n).val = wand n (2^160-1) := rfl
 private theorem small_word (x : Nat) : (Fp.ofWord x : Fp 256).val = wmod x 256 := rfl
+private theorem hash_word {d : Domain} (n : Nat) : (Word256.ofNat n : Word256 d).val = wand n (2^256-1) := (Tarn.and_low 256 n).symm
 private theorem field_word (s m : Nat) (w : U256) : (U256.field s m w).val = wand (wshr s w.val) m := rfl
 private theorem of_word (s m w : Nat) : fieldOf s m w = wand (wshr s w) m := rfl
 private theorem with_word (s k w v : Nat) : withField s k w v = wor (wand w k) (wshl s v) := rfl
@@ -890,7 +891,7 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
     let roots := (if handlers.isEmpty then decls else handlers).filter fun n => (env.getModuleIdxFor? n).isNone
     let decls := decls ++ (← helpers roots at_).filter (!handlers.contains ·)
     let mut rules : SimpTheorems := {}
-    for n in rulesABI ++ #[``not_flag,``zero_word,``zero_addr,``zero_fits,``flag_word,``flag_nat,``addr_word,``small_word,``field_word,``of_word,``with_word,
+    for n in rulesABI ++ #[``not_flag,``zero_word,``zero_addr,``zero_fits,``flag_word,``flag_nat,``addr_word,``small_word,``hash_word,``field_word,``of_word,``with_word,
         ``View.lift_pure,``View.lift_bind,``View.lift_word,``View.lift_size,``View.lift_value,
         ``View.slot_eq,``View.arg_eq,``View.caller_eq,``View.address_eq,``View.map_eq,
         ``View.bind_eq,``View.pure_eq,``View.lift_eq,

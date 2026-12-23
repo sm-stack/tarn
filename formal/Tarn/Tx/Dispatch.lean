@@ -13,6 +13,18 @@ initialize payable : TagAttribute ← registerTagAttribute `payable "accept valu
   let r := (← getConstInfo n).type.getForallBody
   unless isAction r do throwError "@[payable] requires a Tx, View or Query method"
 
+/-- The words that an argument of ABI type `ty` has in the head, and what makes
+    a struct of them. A static tuple lies in the head as its members do, so
+    the table has a scalar for each (`encodeCall_flat`). -/
+private def tuple? (id : Ident) (ty : String) (type : Expr) : CommandElabM (Array String × Option Ident) := do
+  unless ty.startsWith "(" && ty.endsWith ")" do return (#[ty],none)
+  let some (name,members) := (structs.getState (← getEnv)).find? (type.isConstOf ·.1)
+    | throwErrorAt id "the argument of ABI type {ty} is a struct of `abi_struct!`, not {type}"
+  let types := members.map Prod.snd
+  let own := "(" ++ String.intercalate "," types.toList ++ ")"
+  unless ty == own do throwErrorAt id "the signature has {ty} where {.ofConstName name} is {own}"
+  return (types,some (mkIdent (`_root_ ++ name ++ `mk)))
+
 private def buildMethod (id : Ident) : CommandElabM (Name × Term) := do
   let n ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo id
   let some (_,sig) := (ABI.routes.getState (← getEnv)).find? (·.1 == n)
@@ -28,22 +40,30 @@ private def buildMethod (id : Ident) : CommandElabM (Name × Term) := do
   let mut params : Array Term := #[]
   let mut rest : Term := xs
   let mut app : Term := id
+  let mut next := t
   for ty in ins do
-    let mut x ← `(($rest).1)
-    let p ← match ty with
-      | "uint256" => `(Scalar.word)
-      | "address" => `(Scalar.addr)
-      | "bool" => `(Scalar.flag)
-      | "bytes32" => `(Scalar.digest)
-      | "uint8" => `(Scalar.byte)
-      | "uint256[]" => `(Scalar.words)
-      | "address[]" => `(Scalar.addrs)
-      | _ => throwErrorAt id "unsupported Tx argument {ty}"
-    params := params.push p
-    if ty.endsWith "[]" then x ← `(list $x)
-    if ty == "uint8" then x ← `(small $x)
-    app ← `($app $x)
-    rest ← `(($rest).2)
+    let (members,make?) ← tuple? id ty next.bindingDomain!
+    next := next.bindingBody!
+    let mut taken := #[]
+    for ty in members do
+      let mut x ← `(($rest).1)
+      let p ← match ty with
+        | "uint256" => `(Scalar.word)
+        | "address" => `(Scalar.addr)
+        | "bool" => `(Scalar.flag)
+        | "bytes32" => `(Scalar.digest)
+        | "uint8" => `(Scalar.byte)
+        | "uint256[]" => `(Scalar.words)
+        | "address[]" => `(Scalar.addrs)
+        | _ => throwErrorAt id "unsupported Tx argument {ty}"
+      params := params.push p
+      if ty.endsWith "[]" then x ← `(list $x)
+      if ty == "uint8" then x ← `(small $x)
+      taken := taken.push x
+      rest ← `(($rest).2)
+    app ← match make? with
+      | some make => `($app ($make $taken*))
+      | none => `($app $taken*)
   if result.isAppOf ``View then app ← `(View.toTx $app)
   if result.isAppOf ``Query then app ← `(Query.toTx $app)
   if ← liftTermElabM <| isDefEq result.appArg! (mkConst ``U256) then
