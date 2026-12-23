@@ -82,7 +82,7 @@ frame's ancestor lookup and `View.selfbalance` includes incoming value.
 | Errors | `error!` with `throw` or `require!`, claimed by `RevertsWhen` and its payload | `error!` with `throw` or `Core.req`, claimed in `post`, which ranges over `Resolved`: `reverts`, `halts`, `raw` and `destroys` |
 | Assumed of the world | Hash, precompiles and `codeAt` in `cd.chain` | The same, the `allowed` answers and any `Pairwise` slots in the statement |
 | Axioms of a user's claim | `Classical.choice` comes in with `Std.WP` | None beyond `[propext, Quot.sound]` without `Triples` |
-| Audit | `tarn audit`, 29 pins | `tarn audit`, 81 pins, and the import closure of Main |
+| Audit | `tarn audit`, 29 pins | `tarn audit`, 82 pins, and the import closure of Main |
 | Reading list | `tarn inspect --claim Main.f`, `Spec.f` or `Statements.Verified.bytecode` | `tarn inspect --claim Spec.f`, `Statements.Verified.bytecode` or `Statements.Created.bytecode` |
 
 ### What a claim says and rests on
@@ -421,7 +421,8 @@ ends in `post`. `Allowed` is a relation between a question, the state it was
 asked in and an answer. It is not a function: GAS asked twice in one state may
 get two answers, and `gas_answers_differ` in [TxTest](../../Test/TxTest.lean)
 refutes a specification that makes them equal. `Allowed` sees no history, so a
-tie between two answers belongs in the theorem that uses them. A question
+tie between two answers belongs in the theorem that uses them, or in a
+tracker (below). A question
 without an allowed answer makes the statement vacuous. `Open allowed` carries
 the same predicate into `Std.WP` triples.
 
@@ -434,6 +435,20 @@ them for EthLib runs from what the contract's own entries keep
 latter: `route_all` splits a claim about every call of a contract into one for
 each handler, and `Tx.Asks` says which questions a source asks. Neither holds
 across DELEGATECALL or CALLCODE, which `Question.sharesStorage` marks.
+
+`Run.wpAlong T g r post` of [Ghost](Ghost.lean) is `Run.wp` with a ghost state
+`g` that each answer moves, so a `Tracked` assumption can compare an answer
+with earlier ones. `Run.wp_iff_wpAlong` says that `Run.wp` is the case without
+one, and `Tracked.both` joins two assumptions. Two trackers speak of GAS. Both
+say that a reading is a word, without which nothing follows for the word that
+the source sees. `GasBound` says that no reading is above the first one.
+`GasFalls` says that none is above the one before it. The bridge proves both
+for a frame of Osaka that starts with less than 2^256 gas (`Agree.wp_bound`,
+`Agree.wp_falls`). On Glamsterdam state gas that spilled into `gasLeft` can
+come back to it, so `GasFalls` is false there, and `GasBound` needs that
+nothing had spilled at the first reading. Prefer `GasBound`: what it gives,
+`GasFalls` gives too (`Run.wpAlong_falls`). The rules of `tx_wp` are for
+`Run.wp` alone.
 
 A claim under `Preserves I` can also be closed in Tx, against the contract
 itself. `Reentered entry` of [Reenter](Reenter.lean) allows a callee any number
@@ -515,12 +530,13 @@ are checked U256 actions. Both arithmetic failures revert with the full
 6. From the fixture's Lake package, `tarn audit --tx dispatch Witness.hex --raw-entry`
    checks the literal and compiled runtime, kernel type, transitive proof
    dependencies and fresh replay. It reports the 29 stateless pins and
-   52 additional SHA-256 pins for the kernel language, checked
+   53 additional SHA-256 pins for the kernel language, checked
    surface, stateful semantics and simulation proofs. The reviewed
    [pins](../../../src/project/pins.rs) are independent of the project
    being audited. The files that a statement reads, `Tx/Actions`,
    `Tx/External`, `Tx/Calls`, `Tx/Answers`, `Tx/Run`, `Tx/ImageDef`,
-   `Tx/Recover`, `Tx/Query` and `Tx/Signed`, are scanned for prohibited tokens too.
+   `Tx/Recover`, `Tx/Query`, `Tx/Signed`, and `Tx/Ghost`, which only a Spec
+   reads, are scanned for prohibited tokens too.
    `Tx/Immutable` and `Tx/Constructor` contain `elab` and are pinned only. The dispatch closure requires pins even for proof
    modules defining instances or local macros. Audit scans every project
    Lean module outside .lake, rejects reserved roots and checks selectors

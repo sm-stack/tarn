@@ -200,9 +200,9 @@ high-level project, divide the reading list into three categories:
 project sources and the nine core, IR and checker files (`Lang`, `Plain`,
 `Tx/Tree`, `Machine`, `Core`, `DynamicReturnDef`, `IR`, `Proof/WordBounds`,
 `Check`) for prohibited tokens. The audit of a stateful project scans
-`Tx/{Actions,External,Calls,Answers,Run,ImageDef,Recover,Query,Signed}` as well,
+`Tx/{Actions,External,Calls,Answers,Run,ImageDef,Recover,Query,Signed,Ghost}` as well,
 where the one `run_cmd` of `Actions` and of `Query` may stand exactly as it
-is. `Tx/Immutable` and `Tx/Constructor` are hash-pinned only, because they
+is. Only a Spec imports `Ghost`. `Tx/Immutable` and `Tx/Constructor` are hash-pinned only, because they
 contain `elab`.
 The remaining files use exact hashes alone because the library defines
 elaborators. They are `Prelude`, `Precompiles`, `SolidityABI` and these modules in
@@ -259,7 +259,8 @@ The default runtime is `out/Witness.hex`.
    in `Calls`. For creations also read `create` and `installed` there, `initLimit`
    in `Machine.lean` and `embed` in `ImageDef`: the bytes of an
    embedded child follow the runtime in the theorem. A Spec about replies uses `Allowed`, `Run.wp`, `Locked`,
-   `Preserves` and `Leaves` in `Answers`. `route` in `External` says when
+   `Preserves` and `Leaves` in `Answers`, and one that ties answers to each
+   other `Tracked`, `Run.wpAlong`, `GasBound` and `GasFalls` in `Ghost`. `route` in `External` says when
    `receive` and `fallback` run. Without them empty calldata reverts even
    with value.
    The types in `Tree` are frozen as v2: a tree has one interaction form,
@@ -291,9 +292,9 @@ The default runtime is `out/Witness.hex`.
    execution result. `Bridge.Vault` also has `Outer` and `Faithful`,
    and `Bridge.Deploy` has `Builds` for the frame of the child's constructor.
 
-Tx audit checks **81 pins** (29 stateless plus 52 additional). The
+Tx audit checks **82 pins** (29 stateless plus 53 additional). The
 additional pins include shared proof modules that introduce syntax or
-instances. Nine files of `Tx/` are also scanned for prohibited tokens, as
+instances. Ten files of `Tx/` are also scanned for prohibited tokens, as
 said [above](#trust-boundary). The transitive `Tarn.Tx.Dispatch` guard has no proof-directory
 exception. Audit scans all project Lean sources under `formal/` outside
 Lake's build directory, enforces reserved module roots, compares the
@@ -378,7 +379,7 @@ handler output. The EthLib layer retains its own assumptions.
   pins it.
 - Report every edit to `Lang.lean`, `Plain.lean`, `Machine.lean`, `Tx/Tree.lean`,
   `Core.lean`, `DynamicReturnDef.lean`, `IR.lean` or
-  `Tx/{Actions,External,Calls,Answers,Run,ImageDef,Recover,Query,Signed,Immutable,Constructor}.lean`
+  `Tx/{Actions,External,Calls,Answers,Run,ImageDef,Recover,Query,Signed,Ghost,Immutable,Constructor}.lean`
   as a change to what is trusted. Fail
   on unmodelled behavior.
 - Never weaken `Check.lean` to make an artifact pass. Fix the optimizer or
