@@ -137,6 +137,26 @@ fn own_lines(log: &str) -> String {
     kept
 }
 
+/// One line on the declarations of the project's own modules that a passing
+/// build left with a `sorry`. Lake says it again of a module it does not
+/// build again, so every run has it.
+pub(super) fn sorry_note(log: &str) -> Option<String> {
+    let mut own = false;
+    let mut places: Vec<&str> = Vec::new();
+    for line in log.lines() {
+        if let Some((_, name)) = heading(line) {
+            own = !name.starts_with("Tarn.");
+        } else if let (true, Some(("warning", place, text))) = (own, parts(line)) {
+            // A command that makes several declarations has a warning of each.
+            if warns_of_sorry(text) && !places.contains(&place) {
+                places.push(place);
+            }
+        }
+    }
+    let uses = if places.len() == 1 { "declaration uses" } else { "declarations use" };
+    (!places.is_empty()).then(|| format!("warning: {uses} `sorry` at {}. `tarn verify` will refuse it.", places.join(", ")))
+}
+
 /// Lake's standard error without two notes on a new package, which would stand
 /// between an error and its hint.
 fn own_notes(errors: &str) -> String {
@@ -146,9 +166,9 @@ fn own_notes(errors: &str) -> String {
 }
 
 /// `lake build`, with each module as it is done: in place on a terminal and a
-/// line now and then in a log. The error is that of `run_command`, with the
-/// lines of the log that `own_lines` keeps.
-pub(super) fn lake_build(targets: &[&str]) -> Result<()> {
+/// line now and then in a log. Returns the log. The error is that of
+/// `run_command`, with the lines of the log that `own_lines` keeps.
+pub(super) fn lake_build(targets: &[&str]) -> Result<String> {
     let mut cmd = Command::new("lake");
     cmd.arg("build").args(targets).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = cmd.spawn().map_err(|e| format!("cannot run {cmd:?}: {e}"))?;
@@ -182,10 +202,11 @@ pub(super) fn lake_build(targets: &[&str]) -> Result<()> {
         eprint!("\r\x1b[2K");
     }
     let errors = errors.join().map_err(|_| "cannot read the errors of lake")??;
+    let log = String::from_utf8_lossy(&log);
     if child.wait()?.success() {
-        return Ok(());
+        return Ok(log.into_owned());
     }
-    let text = own_lines(&String::from_utf8_lossy(&log)) + &own_notes(&String::from_utf8_lossy(&errors));
+    let text = own_lines(&log) + &own_notes(&String::from_utf8_lossy(&errors));
     Err(format!("{cmd:?} failed\n{}", text.trim_end()).into())
 }
 
@@ -262,6 +283,21 @@ mod tests {
         ] {
             assert_eq!(own_lines(&format!("{first}{own}")), format!("{first}{own}"));
         }
+    }
+
+    #[test]
+    fn a_passing_build_names_each_sorry_of_the_project() {
+        let sorry = |place: &str| format!("warning: {place}: declaration uses `sorry`\n");
+        let library = format!("⚠ [143/206] Replayed Tarn.Tx.Graph\n{}", sorry("Tarn/Tx/Graph.lean:9:0"));
+        let unused = "⚠ [204/206] Replayed Notes\nwarning: Notes.lean:1:0: unused variable `x`\n";
+        assert_eq!(sorry_note(&format!("{library}{unused}Build completed successfully (206 jobs).\n")), None);
+
+        let main = format!("⚠ [205/206] Built Main (1s)\n{0}{0}", sorry("Main.lean:12:8"));
+        assert_eq!(sorry_note(&format!("{library}{main}")).unwrap(),
+            "warning: declaration uses `sorry` at Main.lean:12:8. `tarn verify` will refuse it.");
+        let both = format!("⚠ [204/206] Replayed Notes\n{}{main}", sorry("Notes.lean:3:0"));
+        assert_eq!(sorry_note(&both).unwrap(),
+            "warning: declarations use `sorry` at Notes.lean:3:0, Main.lean:12:8. `tarn verify` will refuse it.");
     }
 
     #[test]
