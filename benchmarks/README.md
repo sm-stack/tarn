@@ -45,7 +45,7 @@ sizes exclude creation code.
 
 [ERC-20](erc20/README.md) is a token with storage, events and custom errors that
 answers as OpenZeppelin's does. Gas is before refunds, less that of the same
-transaction to a code that is only STOP, with 200 optimizer runs:
+transaction to a code that is only STOP, with 200 optimizer runs and no solc metadata:
 
 | Osaka | Tarn | OpenZeppelin | Solmate | Solady |
 | --- | ---: | ---: | ---: | ---: |
@@ -54,7 +54,7 @@ transaction to a code that is only STOP, with 200 optimizer runs:
 | approve, again | **7,095** | 7,225 | 7,205 | 7,106 |
 | totalSupply | 2,314 | 2,300 | **2,292** | **2,292** |
 | decimals | 280 | 241 | 239 | **233** |
-| Runtime bytes | **1,292** | 1,845 | 2,800 | 2,086 |
+| Runtime bytes | **1,292** | 1,791 | 2,746 | 2,032 |
 
 Its README has every method, Glamsterdam, 2,000 runs, the proved properties and
 the licences of the three references.

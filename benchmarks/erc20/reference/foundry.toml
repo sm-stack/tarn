@@ -7,6 +7,9 @@ solc = "0.8.34"
 evm_version = "osaka"
 optimizer = true
 via_ir = true
+# No metadata after the code: Tarn writes none either.
+bytecode_hash = "none"
+cbor_metadata = false
 remappings = [
   "@openzeppelin/contracts/=upstream/openzeppelin/",
   "solmate/=upstream/solmate/",

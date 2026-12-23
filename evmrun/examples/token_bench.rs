@@ -1,7 +1,8 @@
 //! `benchmarks/erc20` beside the tokens of OpenZeppelin, Solmate and Solady:
 //! the gas of each path under Osaka and Glamsterdam, then random calls that
 //! have to end as OpenZeppelin's do. `make compare` there builds what this
-//! reads. It proves nothing.
+//! reads. With `--against <page>` the tables of that page have to be these. It
+//! proves nothing.
 use evmrun::{from_hex, keccak, World};
 use revm::{
     context::result::{ExecutionResult, Output},
@@ -83,49 +84,73 @@ fn paths(token: &str, runs: u32, fork: SpecId) -> Vec<(&'static str, bool, u64)>
         let base = idle.transact_to(TxKind::Call(at), from, U256::ZERO, &data).0;
         rows.push((path, ok, result.gas().total_gas_spent() - base.gas().total_gas_spent()));
     };
-    call("`transfer`, new holder", true, OWNER, transfer(BOB, n(100)));
-    call("`transfer`, old holder", true, OWNER, transfer(BOB, n(100)));
-    call("`transfer`, whole balance", true, BOB, transfer(OWNER, n(200)));
-    call("`approve`, new", true, OWNER, approve(BOB, n(500)));
-    call("`approve`, again", true, OWNER, approve(BOB, n(400)));
-    call("`transferFrom`, new holder", true, BOB, spend(OWNER, EVE, n(100)));
-    call("`transferFrom`, old holder", true, BOB, spend(OWNER, EVE, n(100)));
-    call("`transferFrom`, over the allowance", false, BOB, spend(OWNER, EVE, n(201)));
-    call("`approve`, infinite", true, OWNER, approve(BOB, U256::MAX));
-    call("`transferFrom`, infinite", true, BOB, spend(OWNER, EVE, n(100)));
-    call("`transfer`, over the balance", false, EVE, transfer(BOB, n(10_000)));
-    call("`mint`, new holder", true, OWNER, mint(BOB, n(100)));
-    call("`mint`, old holder", true, OWNER, mint(BOB, n(100)));
-    call("`mint`, not the owner", false, BOB, mint(BOB, n(100)));
-    call("`balanceOf`", true, BOB, encode("balanceOf(address)", &[word(OWNER)]));
-    call("`allowance`", true, BOB, encode("allowance(address,address)", &[word(OWNER), word(BOB)]));
-    call("`totalSupply`", true, BOB, encode("totalSupply()", &[]));
-    call("`name`", true, BOB, encode("name()", &[]));
-    call("`symbol`", true, BOB, encode("symbol()", &[]));
-    call("`decimals`", true, BOB, encode("decimals()", &[]));
+    call("transfer, new holder", true, OWNER, transfer(BOB, n(100)));
+    call("transfer, old holder", true, OWNER, transfer(BOB, n(100)));
+    call("transfer, whole balance", true, BOB, transfer(OWNER, n(200)));
+    call("approve, new", true, OWNER, approve(BOB, n(500)));
+    call("approve, again", true, OWNER, approve(BOB, n(400)));
+    call("transferFrom, new holder", true, BOB, spend(OWNER, EVE, n(100)));
+    call("transferFrom, old holder", true, BOB, spend(OWNER, EVE, n(100)));
+    call("transferFrom, over the allowance", false, BOB, spend(OWNER, EVE, n(201)));
+    call("approve, infinite", true, OWNER, approve(BOB, U256::MAX));
+    call("transferFrom, infinite", true, BOB, spend(OWNER, EVE, n(100)));
+    call("transfer, over the balance", false, EVE, transfer(BOB, n(10_000)));
+    call("mint, new holder", true, OWNER, mint(BOB, n(100)));
+    call("mint, old holder", true, OWNER, mint(BOB, n(100)));
+    call("mint, not the owner", false, BOB, mint(BOB, n(100)));
+    call("balanceOf", true, BOB, encode("balanceOf(address)", &[word(OWNER)]));
+    call("allowance", true, BOB, encode("allowance(address,address)", &[word(OWNER), word(BOB)]));
+    call("totalSupply", true, BOB, encode("totalSupply()", &[]));
+    call("name", true, BOB, encode("name()", &[]));
+    call("symbol", true, BOB, encode("symbol()", &[]));
+    call("decimals", true, BOB, encode("decimals()", &[]));
     rows
 }
 
-fn tables() {
+/// A row of a table, with the lowest figures in bold.
+fn row(name: &str, figures: [u64; 4]) -> String {
+    let least = figures.iter().min().unwrap();
+    let cells = figures.map(|x| {
+        let digits = x.to_string();
+        let groups: Vec<_> = digits.as_bytes().rchunks(3).rev().map(|g| std::str::from_utf8(g).unwrap()).collect();
+        let text = groups.join(",");
+        if x == *least { format!("**{text}**") } else { text }
+    });
+    format!("| {name} | {} |", cells.join(" | "))
+}
+
+/// The tables of the README. What costs the same under both forks has a row
+/// under Osaka alone.
+fn tables() -> String {
+    let head = |name: &str| format!("| {name} | {} |\n| --- |{}", TOKENS.join(" | "), " ---: |".repeat(TOKENS.len()));
+    let mut out = Vec::new();
     for runs in RUNS {
-        for (name, fork) in FORKS {
-            let columns = TOKENS.map(|token| paths(token, runs, fork));
-            println!("### {name}, {runs} runs\n\n| Path | Ends | {} |\n| --- | --- |{}", TOKENS.join(" | "), " ---: |".repeat(TOKENS.len()));
-            for (i, &(path, ok, _)) in columns[0].iter().enumerate() {
-                let cells = columns.each_ref().map(|c| c[i].2.to_string()).join(" | ");
-                println!("| {path} | {} | {cells} |", if ok { "ok" } else { "reverts" });
+        out.push(format!("\n### {runs} optimizer runs"));
+        let forks = FORKS.map(|(_, fork)| TOKENS.map(|token| paths(token, runs, fork)));
+        let figures = |fork: usize, i: usize| forks[fork].each_ref().map(|rows| rows[i].2);
+        for (fork, (name, _)) in FORKS.iter().enumerate() {
+            out.push(format!("\n{}", head(name)));
+            for (i, &(path, ok, _)) in forks[fork][0].iter().enumerate() {
+                if fork == 0 || figures(fork, i) != figures(0, i) {
+                    out.push(row(&format!("{path}{}", if ok { "" } else { ", reverts" }), figures(fork, i)));
+                }
             }
-            println!();
         }
     }
-    println!("| Runtime bytes | {} |\n| --- |{}", TOKENS.join(" | "), " ---: |".repeat(TOKENS.len()));
+    out.push(format!("\n### Bytes of the runtime\n\n{}", head("Runs")));
     for runs in RUNS {
         let sizes = TOKENS.map(|token| {
             let (mut world, at, _) = deployed(token, runs, SpecId::OSAKA, n(1));
-            world.code_at(at).len().to_string()
+            world.code_at(at).len() as u64
         });
-        println!("| {runs} runs | {} |", sizes.join(" | "));
+        out.push(row(&runs.to_string(), sizes));
     }
+    out.join("\n").trim_start().to_owned()
+}
+
+/// The lines of a text that are rows of a table with a column for each token.
+fn rows(text: &str) -> Vec<&str> {
+    text.lines().filter(|l| l.starts_with("| ") && l.matches(" | ").count() == 4).collect()
 }
 
 /// xorshift64
@@ -202,8 +227,14 @@ fn agree(runs: u32, fork: SpecId) -> [usize; 2] {
 }
 
 fn main() {
-    tables();
-    println!();
+    let tables = tables();
+    println!("{tables}\n");
+    if let [flag, page] = &std::env::args().skip(1).collect::<Vec<_>>()[..] {
+        assert_eq!(flag, "--against");
+        let page = fs::read_to_string(page).unwrap();
+        assert_eq!(rows(&page), rows(&tables), "the tables of the page are not these");
+        println!("The page has these {} rows and no other.\n", rows(&page).len());
+    }
     for runs in RUNS {
         for (name, fork) in FORKS {
             let [ok, reverts] = agree(runs, fork);

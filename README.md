@@ -54,7 +54,7 @@ runtime sizes exclude creation code.
 Beside these, a stateful [ERC-20](benchmarks/erc20/README.md) with the behaviour
 of OpenZeppelin's takes 12,111 gas for a transfer to a holder, where
 OpenZeppelin takes 12,552, Solmate 12,479 and Solady 12,409, in a runtime of
-1,292 B against 1,845 B, 2,800 B and 2,086 B. Its README has every method, the
+1,292 B against 1,791 B, 2,746 B and 2,032 B. Its README has every method, the
 two that lose among them.
 
 Full methodology, encoding notes, tradeoffs (such as `leanXMSS-160` vs upstream
