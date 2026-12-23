@@ -669,29 +669,52 @@ fn a_mix_of_schedules_makes_no_way_dearer() {
     // Assert: a way that returns is cheaper and none dearer, however much
     // the others gain. One that reverts may cost a little more.
     let base = with(&[100, 100, 100], &[50]);
-    assert!(with(&[99, 100, 100], &[50]).improves_ways(&base, &by(200)));
-    assert!(!with(&[10, 100, 101], &[50]).improves_ways(&base, &by(200)));
-    assert!(with(&[80, 116, 100], &[50]).improves_ways(&base, &by(200)));
-    assert!(!with(&[80, 117, 100], &[50]).improves_ways(&base, &by(200)));
-    assert!(!with(&[100, 90, 100], &[50]).improves_ways(&base, &by(200)));
-    assert!(!with(&[100, 100, 100], &[50]).improves_ways(&base, &by(200)));
+    assert!(with(&[99, 100, 100], &[50]).improves_ways(&base, &base.whole, &by(200)));
+    assert!(!with(&[10, 100, 101], &[50]).improves_ways(&base, &base.whole, &by(200)));
+    assert!(with(&[80, 116, 100], &[50]).improves_ways(&base, &base.whole, &by(200)));
+    assert!(!with(&[80, 117, 100], &[50]).improves_ways(&base, &base.whole, &by(200)));
+    assert!(!with(&[100, 90, 100], &[50]).improves_ways(&base, &base.whole, &by(200)));
+    assert!(!with(&[100, 100, 100], &[50]).improves_ways(&base, &base.whole, &by(200)));
     // The same gas in fewer bytes is a gain. However dear a byte is, none
     // is bought with the gas of a way that returns.
     let mut shorter = with(&[100, 100, 100], &[50]);
     shorter.code.pop();
-    assert!(shorter.improves_ways(&base, &by(200)));
+    assert!(shorter.improves_ways(&base, &base.whole, &by(200)));
     shorter.whole.returns[2] += 1;
-    assert!(!shorter.improves_ways(&base, &Options { byte_gas: 1_000_000, ..by(1) }));
+    assert!(!shorter.improves_ways(&base, &base.whole, &Options { byte_gas: 1_000_000, ..by(1) }));
     // What is saved ahead of a loop does not pay for its turns.
-    assert!(!with(&[90, 90, 90], &[51]).improves_ways(&base, &by(200)));
+    assert!(!with(&[90, 90, 90], &[51]).improves_ways(&base, &base.whole, &by(200)));
     // Other ways, a deeper stack, and code that is not worth it.
-    assert!(!with(&[90, 90], &[50]).improves_ways(&base, &by(200)));
+    assert!(!with(&[90, 90], &[50]).improves_ways(&base, &base.whole, &by(200)));
     let mut deeper = with(&[90, 90, 90], &[50]);
     deeper.top += 1;
-    assert!(!deeper.improves_ways(&base, &by(200)));
+    assert!(!deeper.improves_ways(&base, &base.whole, &by(200)));
     let mut longer = with(&[99, 100, 100], &[50]);
     longer.code.push(0);
-    assert!(!longer.improves_ways(&base, &by(200)) && longer.improves_ways(&base, &by(1000)));
+    assert!(!longer.improves_ways(&base, &base.whole, &by(200)) && longer.improves_ways(&base, &base.whole, &by(1000)));
+}
+
+#[test]
+fn a_search_spends_the_allowance_of_a_revert_once() {
+    // Arrange: each layout is cheaper than the last on the way that returns.
+    let with = |returns: u32, reverts: u32| {
+        let (_, _, built) = laid("W 0\nW 32\neffect SStore - 1 0\neffect Return 2\neffect Return - 1\neffect Select - 0 3 4\nO 5\n");
+        let whole = Method { size: 0, returns: vec![returns, reverts], reverts: vec![1], turns: vec![] };
+        Structured { methods: vec![whole.clone()], whole, ..built }
+    };
+    let opt = Options { runs: 200, ..Options::default() };
+    let (first, kept) = (with(100, 100), with(99, 110));
+    let improves = |new: &Structured| new.improves_ways(&kept, &first.whole, &opt);
+
+    // Act and assert: 16 more than at first is the most, in however many steps.
+    assert!(kept.improves_ways(&first, &first.whole, &opt));
+    assert!(improves(&with(98, 116)));
+    assert!(with(98, 117).improves_ways(&kept, &kept.whole, &opt));
+    assert!(!improves(&with(98, 117)));
+    assert!(!improves(&with(10, 126)));
+    // What an earlier layout saved is not there to be spent later either.
+    let saved = with(99, 80);
+    assert!(!with(98, 97).improves_ways(&saved, &first.whole, &opt));
 }
 
 #[test]

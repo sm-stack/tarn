@@ -1175,12 +1175,13 @@ alone, since a revert that two arms share is counted in the bytes of one. Where 
 `improves_ways` compares the new layout with the one it would replace way by
 way. No way that returns may cost more, and neither may a turn of a loop from
 its own head: what is saved before a loop is saved once. A way that reverts may
-cost up to 16 gas more, as in every other layout. The whole has to be cheaper
-over `--runs` calls of each way, by its gas or by its bytes alone. A contract
-that `txgas --against` does not cover is held to this by the model alone. This
-is in [main.rs](../../../src/main.rs) and `Options.arm_forms`. The checker sees
-one code and knows nothing of it, and a stateless contract does not take this
-path.
+cost up to 16 gas more, as in every other layout, and that is counted from the
+layout these steps begin with too, so that a second step does not add another
+16. The whole has to be cheaper over `--runs` calls of each way, by its gas or
+by its bytes alone. A contract that `txgas --against` does not cover is held to
+this by the model alone. This is in [main.rs](../../../src/main.rs) and
+`Options.arm_forms`. The checker sees one code and knows nothing of it, and a
+stateless contract does not take this path.
 
 This runs up to three times, each time from the layout kept before:
 
