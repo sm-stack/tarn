@@ -1199,8 +1199,15 @@ made payouts 74 bytes smaller and each of its methods 4 to 11 gas dearer. After
 the first two steps it can only choose among layouts no dearer on any way that
 returns, and there 200 gas already prefers fewer bytes at the same gas. So far
 it changes nothing: each project under tests/ has the same code by either
-fork. `push_const` keeps the price of Osaka for the same reason: a shorter
-constant costs an instruction more.
+fork. That is a result of this search and no upper bound: step 3 takes its
+candidates from the layouts that step 2 made at 200 gas a byte (`Laid`), and
+only the mix of them (`lay(mixed)`) is laid out at 1,530. `push_const` keeps
+the price of Osaka for the same reason: a shorter constant costs an instruction
+more.
+
+Steps 2 and 3 and the shorter labels below cost build time. With one warm Lean
+cache tests/pool builds in 57 s, and took 42 s before them. Step 3 is about 1 s
+of that.
 
 ### Blocks and labels
 

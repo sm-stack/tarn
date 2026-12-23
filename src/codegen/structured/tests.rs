@@ -579,6 +579,25 @@ fn blocks_that_many_jumps_lead_to_go_first_and_paths_keep_their_gas() {
 }
 
 #[test]
+fn a_place_at_the_end_of_the_code_stays_at_its_end() {
+    // Arrange: the last block moves ahead, and what is noted of the end of
+    // the code does not go with it.
+    let mut built = blocks(200);
+    let end = built.code.len();
+    built.marks.push((end, Mark::Side(0, 0)));
+    built.refs.push((end, 0));
+    built.loops_at.push((end, 0));
+
+    // Act
+    narrow(&mut built);
+
+    // Assert
+    let end = built.code.len();
+    assert_eq!(built.code[built.marks[0].0], 0x57);
+    assert_eq!((built.marks[1].0, built.refs[0].0, built.loops_at[0].0), (end, end, end));
+}
+
+#[test]
 fn a_jump_past_the_first_256_bytes_keeps_its_two() {
     // Arrange: the first block alone passes them, and it stays where it is.
     let (old, mut new) = (blocks(1), blocks(1));

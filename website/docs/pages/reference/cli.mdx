@@ -96,6 +96,10 @@ runtime length. A wrong result, unexpected revert or halt disqualifies a
 candidate. Without a workload, the ranking uses
 `200 × runtime bytes + optimizer_runs × estimated execution gas`.
 
+A project with `kind = "tx"` has a `fork` key in `Tarn.toml` for the price of a
+deployed byte: `"glamsterdam"` (1,530 gas, the default) or `"osaka"` (200 gas).
+It changes how layouts are compared, not the EVM model of the proof.
+
 Outputs, for a project named `sum`:
 
 | File | Purpose |
@@ -216,6 +220,9 @@ Forge. Without flags it is a local simulation.
 `lean`, `evm`, `fragment`, `frame-plan`, `mutants`, `inject`, `inline`,
 `yul`, `pack` and `opcodes` drive individual compiler stages and the
 checker's attack tests. They are for compiler development.
+
+`tarn lean` takes the price of a deployed byte as `--byte-gas N` (default 200).
+`tarn build` passes it the price of the project's `fork`.
 
 ## Exit codes
 
