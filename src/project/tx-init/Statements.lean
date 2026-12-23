@@ -9,13 +9,8 @@ import Tarn.Tx.Constructor
 
 open Tarn.Tx
 
-set_option Elab.async false
-set_option maxRecDepth 16000
-
 namespace Verified
--- One name of your choice for each arm of the code: each method has one, and
--- one more for each way to go on after a call. `tarn build` prints how many.
-tx_segments dispatch code witness cuts states [count, increment]
+tx_segments dispatch code witness cuts states
 
 tx_encoded_call dispatch code
 

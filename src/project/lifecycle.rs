@@ -56,10 +56,10 @@ fn a_new_tx_project_ships_and_passes_forge_test_as_it_is() {
     assert_eq!(stages(&log), ["check", "build", "inspect", "verify", "audit"], "{log}");
     assert!(log.contains("fresh Tx replay passed"), "{log}");
     assert!(log.contains("Building the contract for the first time."), "{log}");
-    assert!(log.contains("takes 2 names in states [..], as many as formal/Statements.lean has"), "{log}");
+    assert!(!log.contains("states ["), "a build asks for names only where a list is wrong: {log}");
     tarn(&project, &["export", "--sol"], true);
     let log = run(&project, "forge", &["test"]);
-    assert!(log.contains("[PASS] testIncrement()"), "{log}");
+    assert!(log.contains("[PASS] testIncrement()") && log.contains("[PASS] testLimit()"), "{log}");
     run(&project, "forge", &["clean"]);
     assert!(!project.join("forge-out").exists());
     for file in ["Witness.hex", "Creation.hex", "MycounterDeploy.sol"] {
@@ -76,12 +76,12 @@ fn a_new_tx_project_ships_and_passes_forge_test_as_it_is() {
     // The first stage that fails is the last, and names what to write.
     let main = project.join("formal/Main.lean");
     let counter = fs::read_to_string(&main).unwrap();
-    let product = counter.replace("old + (1 : U256)", "old * (2 : U256)");
-    assert_ne!(product, counter);
-    fs::write(&main, product).unwrap();
+    let untyped = counter.replace("old + (1 : U256)", "old * 2");
+    assert_ne!(untyped, counter);
+    fs::write(&main, untyped).unwrap();
     let log = tarn(&project, &["ship"], false);
     assert_eq!(stages(&log), ["check"], "{log}");
-    assert!(log.contains("[E019] formal/Main.lean:") && log.contains("wmul"), "{log}");
+    assert!(log.contains("[E019] formal/Main.lean:") && log.contains("Give a literal its type"), "{log}");
 }
 
 /// Each is a mistake in the Main.lean that `init --tx` wrote, with the code
@@ -107,23 +107,36 @@ fn mistakes_in_a_first_contract_get_a_hint_that_works() {
     let sum = "  let new ← old + (1 : U256)\n";
     let method = "/-- Adds one and returns";
 
-    edit(sum, "  let two : U256 := 2\n  let new ← old * two\n");
-    let log = refused("Core.req (decide (a.val = 0 ∨ wdiv p a.val = b.val)) []");
-    let lines: Vec<_> = log.lines().skip_while(|l| !l.contains("let p := wmul")).take(3).map(|l| l.trim()).collect();
-    let product = lines.join("\n  ").replace("a.val", "old.val").replace("b.val", "two.val").replace("let c ", "let new ");
-    edit(sum, &format!("  let two : U256 := 2\n  {product}\n"));
-    tarn(&project, &["check"], true);
+    // What a first contract writes without being told.
+    for line in ["  let new ← old * (2 : U256)\n", "  let half ← old / (2 : U256)\n  let new ← half % (7 : U256)\n"] {
+        edit(sum, line);
+        tarn(&project, &["check"], true);
+    }
+    edit(sum, "  let new ← old * 2\n");
+    refused("`let c ← old + (1 : U256)`");
 
+    // A helper of the file is opened by itself, and one of another file is not.
     let helper = "def next (old : U256) : Tx U256 := tarn_do\n  let new ← old + (1 : U256)\n  return new\n";
     let called = counter.replace(sum, "  let new ← next old\n");
     fs::write(&main, called.replace(method, &format!("{helper}\n{method}"))).unwrap();
-    refused("tx_inline <helper>");
-    fs::write(&main, called.replace(method, &format!("{helper}tx_inline next\n\n{method}"))).unwrap();
     tarn(&project, &["check"], true);
+    let head = "import Tarn.Tx.Dispatch\n";
+    fs::create_dir(project.join("formal/Main")).unwrap();
+    fs::write(project.join("formal/Main/Helpers.lean"), format!("{head}open Tarn Tarn.Tx\n{helper}")).unwrap();
+    let imported = called.replace(head, &format!("{head}import Main.Helpers\n"));
+    assert_ne!(imported, called);
+    fs::write(&main, &imported).unwrap();
+    let log = refused("write `tx_inline <helper>` before tx_dispatch");
+    assert!(log.contains("next (") && log.contains("tx_dispatch reads `increment` here"), "{log}");
+    fs::write(&main, imported.replace("tx_dispatch dispatch", "tx_inline next\ntx_dispatch dispatch")).unwrap();
+    tarn(&project, &["check"], true);
+    let again = "def again : Nat → U256 → Tx U256\n  | 0, x => pure x\n  | n+1, x => again n x\n";
+    fs::write(&main, counter.replace(sum, "  let new ← again 3 old\n").replace(method, &format!("{again}\n{method}"))).unwrap();
+    refused("calls itself, and an action cannot. Write it as a loop");
 
     edit(sum, &format!("  Core.req (old.val % 2 = 0) []\n{sum}"));
-    refused("wmod x.val 2 in place of x.val % 2");
-    edit(sum, &format!("  Core.req (wmod old.val 2 = 0) []\n{sum}"));
+    refused("`let r ← x % (2 : U256)` in place of x.val % 2");
+    edit(sum, &format!("  let r ← old % (2 : U256)\n  Core.req (r = 0) []\n{sum}"));
     tarn(&project, &["check"], true);
 
     edit("storage! Counter { value : U256 }", "storage! Counter { value : Nat }");
@@ -139,12 +152,12 @@ fn mistakes_in_a_first_contract_get_a_hint_that_works() {
     edit(sum, "  let new := old + (1 : U256)\n");
     refused("`let c ← old + x`, not `let c := old + x`");
 
-    edit(sum, &format!("  if old.val >= 100 then throw []\n{sum}"));
-    refused("`Core.req (old.val < 100) []` in place of `if old.val >= 100 then throw []`");
-    edit(sum, &format!("  Core.req (old < 100) []\n{sum}"));
-    refused("`old.val < 100`, not `old < 100`");
-    edit(sum, &format!("  Core.req (old.val < 100) []\n{sum}"));
+    edit(sum, &format!("  if old >= 50 then throw []\n{sum}"));
+    refused("`Core.req (old < 100) []` in place of `if old >= 100 then throw []`");
+    edit(sum, &format!("  if old >= 50 then throw (LimitReached old)\n  Core.req (old ≠ 7 && sender != 0) []\n  Core.req (old.val < 40) []\n{sum}"));
     tarn(&project, &["check"], true);
+    edit("indexed who : Address) (value", "indexed value : Address) (value");
+    refused("Give each its own");
 
     // An ordinary error of Lean has no hint. What the reader says of the
     // sorry in its place is left out, and a second error is not.
@@ -170,9 +183,7 @@ fn verify_says_when_the_proof_is_of_another_source() {
     let project = tmp.path().join("mycounter");
     tarn(tmp.path(), &["init", "--tx", "mycounter"], true);
     let log = tarn(&project, &["build"], true);
-    // Below the traces of both builds, where it is seen.
-    let arms = log.find("\ntx_segments takes 2 names in states [..], as many as formal/Statements.lean has\n");
-    assert!(arms.is_some() && arms > log.rfind(" built out/Creation.hex"), "{log}");
+    assert!(!log.contains("states"), "{log}");
 
     let main = project.join("formal/Main.lean");
     let counter = fs::read_to_string(&main).unwrap();
@@ -183,7 +194,18 @@ fn verify_says_when_the_proof_is_of_another_source() {
     assert!(log.contains("[E016] formal/Statements.lean:") && log.contains("Run tarn build, then tarn verify."), "{log}");
     assert!(log.contains("DAG.upper tidied.nodes witness = true") && !log.contains("sorryAx"), "{log}");
 
-    tarn(&project, &["build"], true);
+    // A list of names is allowed, and one with another number is refused.
+    let statements = project.join("formal/Statements.lean");
+    let unnamed = fs::read_to_string(&statements).unwrap();
+    let named = |names: &str| fs::write(&statements, unnamed.replace("cuts states\n", &format!("cuts states [{names}]\n"))).unwrap();
+    named("one");
+    let log = tarn(&project, &["build"], true);
+    // Below the traces of both builds, where it is seen.
+    let said = log.find("\nThe code has 2 arms, and formal/Statements.lean names 1 after `states`.");
+    assert!(said.is_some() && said > log.rfind(" built out/Creation.hex"), "{log}");
+    let log = tarn(&project, &["verify"], false);
+    assert!(log.contains("[E019] formal/Statements.lean:") && log.contains("has 2 arms and 1 names"), "{log}");
+    named("one, two");
     tarn(&project, &["verify"], true);
 }
 

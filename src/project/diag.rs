@@ -4,21 +4,14 @@ use std::{fmt, fs, path::Path};
 
 pub(super) const STACK_HINT: &str = "Optimizer v2 spills segment values automatically. Check for deep live loop state or excessive precompile arity (at most 14 input words).";
 
-/// The lines are to be copied. A test builds them.
-const TX_PRODUCT: &str = "`+` and `-` are the checked operators of a stateful entry. In place of `let c ← a * b`, this reverts on overflow:
-      let p := wmul a.val b.val
-      Core.req (decide (a.val = 0 ∨ wdiv p a.val = b.val)) []
-      let c : U256 := ⟨p, Nat.mod_lt _ (by decide)⟩
-    The user guide has the same for `/`.";
-
-const TX_UNBOUND: &str = "This is an action and not its value yet. A checked `+` or `-` can revert, and a read asks the storage, so bind either with `←`: `let c ← old + x`, not `let c := old + x`, and then use c.";
+const TX_UNBOUND: &str = "This is an action and not its value yet. A checked `+`, `-`, `*`, `/` or `%` can revert, and a read asks the storage, so bind each with `←`: `let c ← old + x`, not `let c := old + x`, and then use c.";
 
 /// Whether an action stands where its value is expected, as a `Tx U256` for a
 /// `U256` does.
 fn unbound(text: &str) -> bool {
     let types = || {
         let (found, expected) = text.split_once("has type\n  ")?.1.split_once("\nbut is expected to have type\n  ")?;
-        let value = ["Tx ", "View ", "Query "].iter().find_map(|action| found.strip_prefix(action))?;
+        let value = ["Tx ", "View ", "Query ", "May "].iter().find_map(|action| found.strip_prefix(action))?;
         let bare = |s: &str| s.lines().next().unwrap_or_default().trim_matches(['(', ')']).to_owned();
         Some(bare(value) == bare(expected))
     };
@@ -29,15 +22,15 @@ fn unbound(text: &str) -> bool {
 /// write instead. A more specific text comes before the one that contains it.
 const TX_HINTS: &[(&str, &[&str], &str)] = &[
     ("E019", &["did not finish an equation"], "Give the kernel more time: write `set_option tarn.kernelSeconds 300` on the line before tx_dispatch. Helpers need no splitting for this."),
-    ("E019", &["Tx primitive @liftM", "HMul U256 ", "HDiv U256 ", "HMod U256 "], TX_PRODUCT),
-    ("E019", &["HAdd (View ", "HAdd (Tx ", "HAdd (Query ", "HSub (View ", "HSub (Tx ", "HSub (Query "], TX_UNBOUND),
-    ("E019", &["HAdd U256 Nat", "HSub U256 Nat", "HAdd Nat U256", "HSub Nat U256", "HAdd Nat Nat (Tx ", "HSub Nat Nat (Tx "], "Both sides of a checked `+` or `-` are U256. Give a literal its type, and leave .val out: `let c ← old + (1 : U256)`."),
-    ("E019", &["Tx primitive @throw", "Tx primitive @Core.req", "a revert has no data"], "Write the test as a guard that has to hold: `Core.req (old.val < 100) []` in place of `if old.val >= 100 then throw []`. To revert with data, declare the error with error! and write `Core.req test (MyError x)`."),
-    ("E019", &["Tx primitive @View.toTx", "Tx primitive @Query.toTx", "MonadTarn View", "to have type\n  View ", "to have type\n  Query "], "A View reads and returns, no more. A read-only method that also tests, with Core.req or if, is a Query, and one with checked `+` or `-` is a Tx. A helper is a Tx with `tx_inline <helper>` after it."),
+    ("E019", &["calls itself, and an action cannot"], "A `for` carries each `let mut` of type U256 from turn to turn."),
+    ("E019", &["HAdd U256 Nat", "HSub U256 Nat", "HMul U256 Nat", "HDiv U256 Nat", "HMod U256 Nat", "HAdd Nat U256", "HSub Nat U256", "HMul Nat U256", "HDiv Nat U256", "HMod Nat U256", "Nat Nat (Tx ", "Nat Nat (View ", "Nat Nat (Query "], "Both sides of a checked `+`, `-`, `*`, `/` or `%` are U256. Give a literal its type, and leave .val out: `let c ← old + (1 : U256)`."),
+    ("E019", &["HAdd ", "HSub ", "HMul ", "HDiv ", "HMod "], TX_UNBOUND),
+    ("E019", &["Tx primitive @throw", "Tx primitive @Core.req", "a revert has no data"], "Write the test as a guard that has to hold: `Core.req (old < 100) []` in place of `if old >= 100 then throw []`. To revert with data, declare the error with error! and write `Core.req test (MyError x)`."),
+    ("E019", &["Tx primitive @View.toTx", "Tx primitive @Query.toTx", "MonadTarn View", "to have type\n  View ", "to have type\n  Query "], "A View reads and returns, no more. A read-only method that also tests, with Core.req or if, is a Query, and one with checked `+` or `-` is a Tx. A helper that does either is a Tx."),
     ("E019", &["ambiguous identifier"], "The library has this name too. Give yours another, or write `_root_.<name>` here."),
     ("E019", &[".match_"], "Write the match as if and else on words."),
-    ("E019", &["unsupported Tx primitive"], "If this is a helper of yours, write `tx_inline <helper>` after its definition. If not, no rule reads it: use the storage, call and event actions of Tarn.Tx."),
-    ("E019", &["argument has type\n  Word256 ", "argument has type\n  Address\n", "tests two numbers with", "a condition compares words", "no rule for the condition", "unsupported pure helper"], "Write the test in place, and compare words, which are the .val of a U256 or an Address: `old.val < 100`, not `old < 100`. A test is =, ≠, <, ≤, > or ≥, and !, && and || join tests."),
+    ("E019", &["unsupported Tx primitive"], "If this is a helper of another file, write `tx_inline <helper>` before tx_dispatch. If not, no rule reads it: use the storage, call and event actions of Tarn.Tx."),
+    ("E019", &["tests two numbers with", "a condition compares words", "no rule for the condition", "unsupported pure helper"], "Write the test in place, and compare two U256 or two Address: `old < 100`. A test is =, ≠, <, ≤, > or ≥, and !, && and || join tests."),
     ("E019", &["try is unsupported", "no rule for a handler"], "Leave out try and catch, since a revert undoes the whole call. To go on after an external call that failed, use Tx.tryCall."),
     ("E019", &["a loop carries U256"], "Declare each `let mut` that a loop updates as U256. For a flag use 0 and 1."),
     ("E019", &["expected a read, got", "expected a state update, got", "unsupported ordered link", "expected a terminal return"], "Write the body in tarn_do, one action to a line: bind each read with `let x ← ..` and end each path in return or throw."),
@@ -50,9 +43,12 @@ const TX_HINTS: &[(&str, &[&str], &str)] = &[
     ("E019", &["a hash takes at most", "LOG data exceeds", "LOG takes at most"], "A hash takes seven parts, and an event seven data words and three indexed fields. Split it."),
     ("E019", &["a reply is read after"], "Bind the words of a reply before the next external call."),
     ("E019", &["an entry embeds one initcode"], "Create every child of an entry from one initcode."),
-    ("E019", &["states.length ="], "tx_segments in Statements.lean needs one name after `states` for each arm of the code, and its list has another number. `tarn build` prints the number and a list to paste. The names are yours to choose, only their number counts."),
-    ("E016", &["DAG.upper fused.nodes witness", "DAG.upper tidied.nodes witness", "Stretch.ok fused.nodes witness", "Stretch.ok tidied.nodes witness"], "The generated proof is of another source. Run tarn build, then tarn verify."),
-    ("E019", &["the reader cannot read"], "Compute on words (.val) with wmul, wdiv, wmod, wand, wor, wshl and wshr: wmod x.val 2 in place of x.val % 2. A test is a comparison of words."),
+    ("E019", &["name the arms"], "In Statements.lean the list of names after `states` is one of your choice. Without it each arm of the code is called after its method."),
+    ("E019", &["two parameters are called"], "The ABI and Solidity know a parameter by its name. Give each its own."),
+    // The first is that of a large entry, which is checked in stretches, and
+    // the last a number of arms that the witness does not have.
+    ("E016", &["Stretch.ok tries witness", "DAG.upper fused.nodes witness", "DAG.upper tidied.nodes witness", "states.length ="], "The generated proof is of another source. Run tarn build, then tarn verify."),
+    ("E019", &["the reader cannot read"], "Lean's own arithmetic on .val has no opcode. On U256 write `let r ← x % (2 : U256)` in place of x.val % 2, and on words (.val) use wmul, wdiv, wmod, wand, wor, wshl and wshr. A test is a comparison of words."),
 ];
 
 #[derive(Debug)]
@@ -400,22 +396,32 @@ pub(super) fn render(message: &str) -> String {
 pub(super) fn tx(error: Box<dyn std::error::Error>) -> Box<dyn std::error::Error> {
     let message = error.to_string();
     match Diag::classify_tx(&message) {
-        Some(d) if !d.hint.contains("tx_dispatch") && at_dispatch(Path::new(".."), &d.location) => format!(
-            "{d}\n  The line is that of tx_dispatch, which reads every method. Take methods out of its list to find the one at fault."
-        ).into(),
-        Some(d) => d.to_string().into(),
+        Some(d) => match at_dispatch(Path::new(".."), &d.location).filter(|l| l.starts_with("tx_") || !d.hint.contains("tx_dispatch")) {
+            Some(line) => format!("{d}\n  {line}").into(),
+            None => d.to_string().into(),
+        },
         None => error,
     }
 }
 
-fn at_dispatch(root: &Path, at: &str) -> bool {
-    let line = || {
-        let (file, rest) = at.split_once(".lean:")?;
-        let row = rest.split(':').next()?.parse::<usize>().ok()?;
-        let source = fs::read_to_string(root.join(format!("{file}.lean"))).ok()?;
-        Some(source.lines().nth(row.checked_sub(1)?)?.starts_with("tx_dispatch "))
-    };
-    line().unwrap_or(false)
+/// What the place `at` in a list of `tx_dispatch` says. The library puts an
+/// error at the method that has it, and one of the whole table at column 0.
+fn at_dispatch(root: &Path, at: &str) -> Option<String> {
+    let (file, rest) = at.split_once(".lean:")?;
+    let mut place = rest.split(':').map_while(|s| s.parse::<usize>().ok());
+    let (row, column) = (place.next()?.checked_sub(1)?, place.next()?);
+    let source = fs::read_to_string(root.join(format!("{file}.lean"))).ok()?;
+    let lines: Vec<_> = source.lines().collect();
+    // The list can go on below the line of the command.
+    let command = lines.get(..=row)?.iter().rposition(|l| l.starts_with("tx_dispatch "))?;
+    if lines[command + 1..=row].iter().any(|l| !l.starts_with(' ')) {
+        return None;
+    }
+    if (row, column) == (command, 0) {
+        return Some("The line is that of tx_dispatch, which reads every method. Take methods out of its list to find the one at fault.".into());
+    }
+    let name: String = lines[row].chars().skip(column).take_while(|c| !c.is_whitespace() && !",]".contains(*c)).collect();
+    Some(format!("tx_dispatch reads `{name}` here, with the helpers it uses."))
 }
 
 // Most errors already have a more precise site from the reader or graph.
@@ -614,30 +620,34 @@ mod tests {
     fn tx_errors_name_what_to_write() {
         for (error, hint) in [
             ("unsupported Tx primitive h", "tx_inline"),
-            ("unsupported Tx primitive @liftM", "wdiv p a.val = b.val"),
             ("Lean's kernel did not finish an equation in 120 s (`set_option tarn.kernelSeconds`). Try splitting the function into smaller `internal` helpers.", "set_option tarn.kernelSeconds 300"),
-            ("unsupported Tx primitive @throw", "`Core.req (old.val < 100) []` in place of `if"),
+            ("unsupported Tx primitive @throw", "`Core.req (old < 100) []` in place of `if"),
             ("failed to synthesize instance of type class\n  HAdd U256 Nat (Tx U256)", "old + (1 : U256)"),
             ("failed to synthesize instance of type class\n  HSub U256 Nat (Tx U256)", "old + (1 : U256)"),
             ("failed to synthesize instance of type class\n  HAdd Nat Nat (Tx U256)", "leave .val out"),
-            ("failed to synthesize instance of type class\n  HMul U256 Nat (Tx U256)", "wdiv p a.val = b.val"),
-            ("failed to synthesize instance of type class\n  HAdd (View U256) U256 (Tx U256)", "bind either with `←`"),
-            ("Type mismatch\n  old + x\nhas type\n  Tx U256\nbut is expected to have type\n  U256", "bind either with `←`"),
-            ("Application type mismatch: The argument\n  c\nhas type\n  Tx (List Nat)\nbut is expected to have type\n  List Nat\nin the application\n  f c", "bind either with `←`"),
-            ("(kernel) application type mismatch\n  LT.lt { val := pre.slot 0 % W, bound := ⋯ }\nargument has type\n  Word256 Domain.uint\nbut function has type\n  Nat → Nat → Prop", "`old.val < 100`, not"),
-            ("the reader cannot read _ =\n  _: a `do` function tests two numbers with `<`, `≤`, `>`, `≥`, `=` or `≠`", "`old.val < 100`, not"),
+            ("failed to synthesize instance of type class\n  HMul U256 Nat (Tx U256)", "old + (1 : U256)"),
+            ("failed to synthesize instance of type class\n  HDiv U256 Nat U256", "old + (1 : U256)"),
+            ("failed to synthesize instance of type class\n  HMul (View U256) (View U256) ?m.4", "bind each with `←`"),
+            ("failed to synthesize instance of type class\n  HAdd U256 (May U256) ?m.10", "bind each with `←`"),
+            ("Type mismatch\n  old / 3\nhas type\n  May U256\nbut is expected to have type\n  U256", "bind each with `←`"),
+            ("up (this file:9) calls itself, and an action cannot. Write it as a loop: `for i in [0:n] do`.", "`let mut` of type U256"),
+            ("failed to synthesize instance of type class\n  HAdd (View U256) U256 (Tx U256)", "bind each with `←`"),
+            ("Type mismatch\n  old + x\nhas type\n  Tx U256\nbut is expected to have type\n  U256", "bind each with `←`"),
+            ("Application type mismatch: The argument\n  c\nhas type\n  Tx (List Nat)\nbut is expected to have type\n  List Nat\nin the application\n  f c", "bind each with `←`"),
+            ("the reader cannot read _ =\n  _: a `do` function tests two numbers with `<`, `≤`, `>`, `≥`, `=` or `≠`", "compare two U256"),
             ("unsupported Tx primitive @View.toTx", "is a Query"),
             ("Type mismatch\n  a + b\nhas type\n  Tx U256\nbut is expected to have type\n  View ?m.3", "`-` is a Tx"),
             ("ambiguous identifier ``times`, possible interpretations: [Tarn.times, times]", "_root_."),
             ("unsupported Tx primitive m.match_1", "if and else"),
-            ("no rule for the condition Weird x", "compare words"),
-            ("a condition compares words, or joins such tests with `!`, `||` and `&&`, not big x", "compare words"),
-            ("tarn_do: 'big' → 'Tarn.U256' uses unsupported pure helper 'Tarn.Domain.uint'", "compare words"),
+            ("no rule for the condition Weird x", "compare two U256"),
+            ("a condition compares words, or joins such tests with `!`, `||` and `&&`, not big x", "compare two U256"),
+            ("tarn_do: 'big' → 'Tarn.U256' uses unsupported pure helper 'Tarn.Domain.uint'", "compare two U256"),
             ("a loop carries U256 values, not Bool", "For a flag use 0 and 1"),
             ("expected a read, got f x", "one action to a line"),
             ("expected a state update, got f x", "one action to a line"),
             ("Tarn: try is unsupported, reverts must propagate", "Tx.tryCall"),
-            ("the reader cannot read _: which arm of a match it takes is not known as the function is read", "wmod x.val 2"),
+            ("the reader cannot read _: which arm of a match it takes is not known as the function is read", "let r ← x % (2 : U256)"),
+            ("two parameters are called to", "Give each its own"),
             ("expected @[external]", "name(types)(results)"),
             ("unsupported Tx argument string", "address[]"),
         ] {
@@ -660,11 +670,12 @@ mod tests {
         let d = Diag::classify_tx(&try_).unwrap();
         assert_eq!(d.location, "formal/Main.lean:10:2");
 
-        let arms = "error: Statements.lean:17:0: Tactic `decide` proved that the proposition\n  fused.body.methods.length = 1 ∧ states.length = 1\nis false";
-        assert!(Diag::classify_tx(arms).unwrap().hint.contains("tx_segments"));
+        let arms = "error: Statements.lean:17:48: dispatch has 3 arms and 2 names. Leave the list out, or name the arms: one for each method in the order of the table, and one more for each way to go on after a call";
+        assert!(Diag::classify_tx(arms).unwrap().hint.contains("after its method"));
         // `tx_segments` checks `tidied` where there is one, and a large entry
         // in stretches.
-        for check in ["DAG.upper fused.nodes witness", "DAG.upper tidied.nodes witness", "DAG.Stretch.ok tidied.nodes witness DAG.Stretch.rewrite 0 512"] {
+        for check in ["DAG.upper fused.nodes witness", "DAG.upper tidied.nodes witness", "DAG.Stretch.ok tries witness DAG.Stretch.rewrite 0 512",
+            "fused.body.methods.length = 3 ∧ states.length = 3"] {
             let stale = format!("error: Statements.lean:17:0: Tactic `decide` proved that the proposition\n  {check} = true\nis false");
             let d = Diag::classify_tx(&stale).unwrap();
             assert!(d.code == "E016" && d.hint.contains("Run tarn build"), "{d:?}");
@@ -683,9 +694,13 @@ mod tests {
     fn an_error_at_the_dispatch_says_how_to_go_on() {
         let tmp = tempfile::tempdir().unwrap();
         fs::create_dir(tmp.path().join("formal")).unwrap();
-        fs::write(tmp.path().join("formal/Main.lean"), "def m := 0\ntx_dispatch dispatch [m]\n").unwrap();
-        for (at, expected) in [("formal/Main.lean:2:0", true), ("formal/Main.lean:1:4", false), ("formal/Main.lean:9:0", false), ("Tarn.toml", false)] {
-            assert_eq!(at_dispatch(tmp.path(), at), expected, "{at}");
+        fs::write(tmp.path().join("formal/Main.lean"), "def m := 0\ntx_dispatch dispatch [m,\n  pay]\ndef n := 0\n").unwrap();
+        for (at, expected) in [("2:0", "every method"), ("2:22", "reads `m` here"), ("3:2", "reads `pay` here")] {
+            let said = at_dispatch(tmp.path(), &format!("formal/Main.lean:{at}")).unwrap();
+            assert!(said.contains(expected), "{said}");
+        }
+        for at in ["formal/Main.lean:1:4", "formal/Main.lean:4:0", "formal/Main.lean:9:0", "Tarn.toml"] {
+            assert_eq!(at_dispatch(tmp.path(), at), None, "{at}");
         }
     }
 
@@ -706,7 +721,7 @@ mod tests {
         let mut library = String::new();
         read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("formal/Tarn"), &mut library);
         // Names that Lean prints in place of a hole of the text.
-        let printed = ["Tx primitive @", "HAdd ", "HSub ", "HMul ", "HDiv ", "HMod ", "argument has type", "Stretch.ok", "MonadTarn View", "to have type", "ambiguous identifier", ".match_", "states.length", "DAG.upper"];
+        let printed = ["Tx primitive @", "HAdd ", "HSub ", "HMul ", "HDiv ", "HMod ", "Nat Nat (", "Stretch.ok", "MonadTarn View", "to have type", "ambiguous identifier", ".match_", "states.length", "DAG.upper"];
         for key in TX_HINTS.iter().flat_map(|(_, keys, _)| *keys) {
             assert!(printed.iter().any(|p| key.starts_with(p)) || library.contains(key), "{key}");
         }
