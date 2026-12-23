@@ -270,7 +270,8 @@ The default runtime is `out/Witness.hex`.
 2. **Frontend.** Review `Schema`, `Dispatch`, `Tables`, `Reader` and `Segments`
    with the shared frontend. Action types register through `Surface/Helpers`.
    `struct!` (fields of a mapping's value) and `interface!` (stubs of calls)
-   in `Schema` define nothing but terms over the actions above.
+   in `Schema` define nothing but terms over the actions above. `At S` there is
+   the slot where a struct starts, typed by the struct.
    Rust recomputes the selectors of methods and of each `error!` and event
    topic0 from the elaborated signatures.
 3. **Proof production.** `Link`, `ExternalProof`, `Lift`, `Graph`, `Piece`,
@@ -280,7 +281,7 @@ The default runtime is `out/Witness.hex`.
    normalization and the Rust optimizer produce or check witnesses. `Inverse`,
    `Cases`, `Reenter`, `Questions` and `Patch` serve the Spec and Negative files of projects,
    and so do `Rules`, `Frame`, `Triples` and `RuleSets`: prove a claim about a
-   source with `simp only [f, tx_wp, tx_frame]` and keep a `Pairwise` hypothesis
+   source with `simp only [f, tx_storage, tx_wp, tx_frame]` and keep a `Pairwise` hypothesis
    over mapping slots in its statement. State a final claim as `Run.wp allowed ..`,
    never as a `Triple`. The
    public claim names the source directly. `Bridge.Token`,

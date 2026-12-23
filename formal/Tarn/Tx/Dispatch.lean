@@ -204,9 +204,14 @@ elab "tx_dispatch " id:ident " [" fs:ident,* "]" hybrid:(hybridOrder)? recv:(rec
     the call that `encodedCall` is about. There the struct's members stand one
     after another, as in the table. `at_` is the method's place in it. -/
 private def flattened (table : Ident) (n : Name) (at_ : Nat) : CommandElabM Unit := do
-  let some (_,sig) := (ABI.routes.getState (← getEnv)).find? (·.1 == n) | return
-  let .ok (sel,_,_) := ABI.route sig | return
-  let .ok (ins,_) := ABI.types sig | return
+  let some (_,sig) := (ABI.routes.getState (← getEnv)).find? (·.1 == n)
+    | throwErrorAt table "{n} has no signature: put @[external] before it"
+  let sel ← match ABI.route sig with
+    | .ok (sel,_,_) => pure sel
+    | .error e => throwErrorAt table "the signature {sig} of {n} has no selector: {e}"
+  let ins ← match ABI.types sig with
+    | .ok (ins,_) => pure ins
+    | .error e => throwErrorAt table "the signature {sig} of {n} has no types: {e}"
   unless ins.any (·.startsWith "(") do return
   let typeOf (ty : String) : CommandElabM Term := do
     match ty with

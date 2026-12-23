@@ -26,6 +26,11 @@ structure Member where
   offset : Nat
   size : Nat
 
+/-- Where a struct of `struct!` starts in storage. `S` names the struct, so
+    that a handle of one is no handle of another, and no slot is one. -/
+structure At (S : Type) where
+  base : Nat
+
 /-- Each struct of `struct!`: how many slots it has, and its fields. -/
 initialize records : SimplePersistentEnvExtension (Name × Nat × Array Member) (Array (Name × Nat × Array Member)) ←
   registerSimplePersistentEnvExtension { addEntryFn := Array.push, addImportedFn := Array.flatten }
@@ -138,7 +143,7 @@ private partial def field (t : Term) : CommandElabM Field := do
       if let some n ← liftCoreM <| try some <$> realizeGlobalConstNoOverload id catch _ => pure none then
         if (records.getState env).any (·.1 == n) then return ⟨s!"struct {n}", "", 32, [], some n⟩
         if (structs.getState env).any (·.1 == n) then
-          throwErrorAt t "{n} is a struct of the ABI. One that lies in storage is declared with struct!"
+          throwErrorAt t "declare {n} with struct! to keep it in storage: abi_struct! is for arguments, events and errors"
       throwErrorAt t "expected Bool, Address, Bytes32 or a byte-aligned U8 through U256"
   | _ => throwErrorAt t "unsupported storage type"
 
@@ -167,35 +172,38 @@ private def loadField (ty : Field) (place : Place) (key : Term) : CommandElabM T
     `(View.readSlot $key >>= fun $w => pure $(← getField ty place w))
 
 /-- A struct in storage, for the values of a mapping. For a field `fee`,
-    `Market.fee base` is its slot in the struct that starts at `base`, and
-    `Market.fee.getAt base` and `Market.fee.setAt base x` read and write it.
-    No value of the whole struct exists, so the name is a type without any. -/
+    `Market.fee.getAt m` and `Market.fee.setAt m x` read and write it, where
+    `m : At Market` is what `market.at key` gives, and `Market.fee base` is its
+    slot in the struct that starts at slot `base`, for a Spec. No value of the
+    whole struct exists, so the name is a type without any. -/
 elab "struct! " id:ident " {" fields:(ident " : " term),* "}" : command => do
   let mut tys := #[]
   for pair in fields.getElems do
     let ty ← field ⟨pair.raw[2]⟩
     if !ty.keys.isEmpty || ty.record.isSome then
-      throwErrorAt pair.raw[2] "a field of struct! is Bool, Address, Bytes32 or U8 through U256, not {ty.sol}"
+      throwErrorAt pair.raw[2] "give a field of struct! the type Bool, Address, Bytes32 or U8 through U256, not {ty.sol}"
     tys := tys.push ty
-  if tys.isEmpty then throwErrorAt id "a struct has a field"
+  if tys.isEmpty then throwErrorAt id "give the struct a field"
   elabCommand (← `(inductive $id : Type))
   let places := pack tys
   let base := mkIdent `base
+  let handle := mkIdent `handle
   let x := mkIdent `newValue
   let mut members := #[]
   for pair in fields.getElems, (ty,slot,offset) in places do
     let place : Place := ⟨8*offset,(places.filter (·.2.1 == slot)).size > 1⟩
     let name := mkIdentFrom pair.raw[0] (id.getId ++ pair.raw[0].getId)
-    let key : Term ← if slot == 0 then pure base else `(wadd $base $(quote slot))
+    let key (base : Term) : CommandElabM Term := if slot == 0 then pure base else `(wadd $base $(quote slot))
     let t ← leafType ty.leaf
-    elabCommand (← `(abbrev $name ($base : Nat) : Nat := $key))
+    elabCommand (← `(abbrev $name ($base : Nat) : Nat := $(← key base)))
+    let own ← key (← `(($handle).base))
     if place.shared then
       elabCommand (← `(abbrev $(mkIdent (name.getId ++ `of)) (word : Nat) : Nat :=
         fieldOf $(quote place.shift) $(quote (2^(8*ty.size)-1)) word))
     let getId := mkIdent (name.getId ++ `getAt)
     let setId := mkIdent (name.getId ++ `setAt)
-    elabCommand (← `(def $getId ($base : Nat) : View $t := $(← loadField ty place key)))
-    elabCommand (← `(def $setId ($base : Nat) ($x : $t) : Tx Unit := $(← putField ty place key x)))
+    elabCommand (← `(def $getId ($handle : At $id) : View $t := $(← loadField ty place own)))
+    elabCommand (← `(def $setId ($handle : At $id) ($x : $t) : Tx Unit := $(← putField ty place own x)))
     expose getId
     expose setId
     members := members.push ⟨pair.raw[0].getId.toString,ty.leaf,slot,offset,ty.size⟩
@@ -208,9 +216,10 @@ elab "struct! " id:ident " {" fields:(ident " : " term),* "}" : command => do
 private def recordAccessors (name : Ident) (n : Term) (args : Array Ident) (keys kinds : Array Term)
     (record : Name) (members : Array Member) : CommandElabM Unit := do
   let at_ := mkIdent (name.getId ++ `at)
-  elabCommand (← `(def $at_ $[($args : $kinds)]* : View Nat := View.mappingSlot [$keys,*] $n))
-  expose at_
   let base := mkIdent `slotKey
+  elabCommand (← `(def $at_ $[($args : $kinds)]* : View (At $(mkIdent (`_root_ ++ record))) :=
+    View.mappingSlot [$keys,*] $n >>= fun $base => pure ⟨$base⟩))
+  expose at_
   let x := mkIdent `newValue
   for m in members do
     let own (s : Name) := mkIdent (`_root_ ++ record ++ .mkSimple m.name ++ s)
@@ -218,9 +227,9 @@ private def recordAccessors (name : Ident) (n : Term) (args : Array Ident) (keys
     let setId := mkIdent (name.getId ++ .mkSimple m.name ++ `set)
     let t ← leafType m.leaf
     elabCommand (← `(def $getId $[($args : $kinds)]* : View $t :=
-      View.mappingSlot [$keys,*] $n >>= fun $base => $(own `getAt) $base))
+      View.mappingSlot [$keys,*] $n >>= fun $base => $(own `getAt) ⟨$base⟩))
     elabCommand (← `(def $setId $[($args : $kinds)]* ($x : $t) : Tx Unit :=
-      mappingSlot [$keys,*] $n >>= fun $base => $(own `setAt) $base $x))
+      mappingSlot [$keys,*] $n >>= fun $base => $(own `setAt) ⟨$base⟩ $x))
     expose getId
     expose setId
 
@@ -233,7 +242,7 @@ elab "storage! " ns:ident " {" fields:(ident " : " term),* "}" : command => do
   let all := records.getState (← getEnv)
   for pair in fields.getElems, (ty,slot,offset) in places do
     if let some r := ty.record then
-      if ty.keys.isEmpty then throwErrorAt pair.raw[2] "a struct lies in a mapping: Mapping Bytes32 {r}"
+      if ty.keys.isEmpty then throwErrorAt pair.raw[2] "declare the struct {r} inside a Mapping, as in Mapping Bytes32 {r}"
       unless used.contains r do used := used.push r
     let id := pair.raw[0].getId
     let place : Place := ⟨8*offset,(places.filter (·.2.1 == slot)).size > 1⟩
@@ -302,7 +311,7 @@ private def wordsOf (x : Ident) (type : Ident) : CommandElabM (String × Term ×
     return ("(" ++ String.intercalate "," (members.map Prod.snd).toList ++ ")",type,words)
   let f ← field type
   if let some r := f.record then
-    throwErrorAt type "{r} is a struct in storage. One of the ABI is declared with abi_struct!"
+    throwErrorAt type "declare {r} with abi_struct! to use it here: struct! is for storage"
   return (f.sol,← scalarType f.sol,#[← fieldWord f.sol x])
 
 -- Solidity static event fields. The signature follows declaration order,
