@@ -589,6 +589,22 @@ open Osaka
 #guard_msgs in
 #print axioms Osaka.Tx.Agree.wp
 
+/-- info: 'Osaka.Tx.Reach.gas' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.Reach.gas
+
+/-- info: 'Osaka.Tx.Agree.wp_tracked' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.Agree.wp_tracked
+
+/-- info: 'Osaka.Tx.Agree.wp_falls' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.Agree.wp_falls
+
+/-- info: 'Osaka.Tx.Agree.wp_bound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.Agree.wp_bound
+
 /-- info: 'Osaka.Tx.Agree.cut' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Osaka.Tx.Agree.cut
