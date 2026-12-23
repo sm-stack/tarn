@@ -1,19 +1,32 @@
 use super::*;
+use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Condvar, Mutex};
 
 const TRIAL_PREFIX: &str = "TARN_TRIAL_DIAG:";
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "snake_case")]
-enum TrialFailure {
+pub(super) enum TrialFailure {
     Expected,
     KernelTimeout,
     Internal,
+    /// The manifest contradicts the source: no layout can satisfy it.
+    Workload,
+    /// A runtime ran to its end and answered what the source does not.
+    Miscompile,
 }
 
-#[derive(Debug, Deserialize)]
-struct TrialDiagnostic {
+impl TrialFailure {
+    /// Whether it ends a build, strict or not. Another layout that passes
+    /// would only hide it.
+    fn fatal(self) -> bool {
+        matches!(self, Self::Workload | Self::Miscompile)
+    }
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub(super) struct TrialDiagnostic {
     kind: TrialFailure,
     stage: String,
     rule: String,
@@ -24,6 +37,20 @@ struct TrialDiagnostic {
 }
 
 impl TrialDiagnostic {
+    pub(super) fn new(kind: TrialFailure, stage: &str, rule: &str, detail: String) -> Self {
+        Self { kind, stage: stage.into(), rule: rule.into(), node: None, segment: None, detail }
+    }
+
+    #[cfg(test)]
+    pub(super) fn kind(&self) -> TrialFailure {
+        self.kind
+    }
+
+    /// The one line in which it crosses processes and threads.
+    pub(super) fn wire(&self) -> String {
+        format!("{TRIAL_PREFIX}{}", serde_json::to_string(self).expect("a diagnostic has string keys"))
+    }
+
     fn parse(line: &str) -> Option<std::result::Result<Self, serde_json::Error>> {
         let payload = line.trim_start().strip_prefix(TRIAL_PREFIX).or_else(|| {
             line.split_once("error: ")?.1.strip_prefix(TRIAL_PREFIX)
@@ -52,19 +79,47 @@ impl std::fmt::Display for TrialDiagnostic {
 
 // Use the same wire format for in-process split trials and __candidate.
 pub(crate) fn refusal(stage: &str, rule: &str, detail: impl std::fmt::Display) -> String {
-    let data = serde_json::json!({
-        "kind": "expected", "stage": stage, "rule": rule, "detail": detail.to_string()
-    });
-    format!("{TRIAL_PREFIX}{data}")
+    TrialDiagnostic::new(TrialFailure::Expected, stage, rule, detail.to_string()).wire()
+}
+
+/// The failure in a message that no other trial may hide, if there is one.
+pub(super) fn fatal(message: &str) -> Option<TrialDiagnostic> {
+    message
+        .lines()
+        .filter_map(|line| TrialDiagnostic::parse(line)?.ok())
+        .filter(|d| d.kind.fatal())
+        .max_by_key(|d| d.kind)
+}
+
+/// An error with what was being done when it came, inside the diagnostic
+/// where it is one: text before the line would hide it from `fatal`.
+pub(super) fn within(context: &str, error: &str) -> String {
+    match fatal(error) {
+        Some(mut d) => {
+            d.detail = format!("{context}: {}", d.detail);
+            d.wire()
+        }
+        None => format!("{context}: {error}"),
+    }
+}
+
+/// What the command line says of an error that crossed as a diagnostic.
+pub(super) fn surface(error: Box<dyn std::error::Error>) -> Box<dyn std::error::Error> {
+    match fatal(&error.to_string()) {
+        Some(d) if d.kind == TrialFailure::Miscompile => diag::Failure::new(diag::Class::Miscompile, format!(
+            "{}\n  This is a bug of Tarn and not of your source. Please report it.", d.detail)).into(),
+        Some(d) => diag::Failure::new(diag::Class::Workload, d.detail).into(),
+        None => error,
+    }
 }
 
 // A retry is safe only for a kernel timeout. An independent error takes
 // precedence over all refusals, regardless of subprocess output order.
 fn classify_trial(message: &str) -> TrialDiagnostic {
-    let raw = |kind, rule: &str| TrialDiagnostic {
-        kind, stage: "lean".into(), rule: rule.into(), node: None, segment: None,
-        detail: message.to_owned(),
-    };
+    let raw = |kind, rule: &str| TrialDiagnostic::new(kind, "lean", rule, message.to_owned());
+    if let Some(d) = fatal(message) {
+        return d;
+    }
     let mut best: Option<TrialDiagnostic> = None;
     for line in message.lines() {
         let diag = if let Some(parsed) = TrialDiagnostic::parse(line) {
@@ -132,6 +187,7 @@ impl Trials {
         Ok(())
     }
 
+    /// Count a failed trial. A fatal one is an error in either mode.
     fn skip(&mut self, stage: &str, err: impl std::fmt::Display) -> Result<TrialFailure> {
         let diag = classify_trial(&err.to_string());
         let failure = diag.kind;
@@ -143,6 +199,10 @@ impl Trials {
             TrialFailure::Internal => {
                 *self.refusals.entry(diag.location()).or_default() += 1;
                 self.internal_error(stage, diag)?;
+            }
+            TrialFailure::Workload | TrialFailure::Miscompile => {
+                *self.refusals.entry(diag.location()).or_default() += 1;
+                return Err(within(stage, &diag.wire()).into());
             }
         }
         Ok(failure)
@@ -511,9 +571,8 @@ impl Candidate {
         if !checks.is_empty() {
             let rom = Rom::load(&self.path)?;
             for case in checks {
-                case.measure(&self.code, "", rom.as_ref())
-                    .map_err(|e| format!("optimizer candidate {} test '{}' failed in revm: {e}",
-                        self.path.display(), case.name))?;
+                case.measure(&self.code, "", rom.as_ref()).map_err(|e| within(
+                    &format!("optimizer candidate {} test '{}' failed in revm", self.path.display(), case.name), &e.to_string()))?;
             }
         }
         Ok(())
@@ -524,7 +583,7 @@ impl Candidate {
         for case in cases {
             let out = case
                 .measure(&self.code, "", rom)
-                .map_err(|e| format!("test '{}' failed in revm: {e}", case.name))?;
+                .map_err(|e| within(&format!("test '{}' failed in revm", case.name), &e.to_string()))?;
             total = total.checked_add(case.cost(out.gas)).ok_or("weighted gas overflow")?;
         }
         Ok(total)
@@ -1451,12 +1510,14 @@ impl Project {
                         for (info, count) in counts { eprintln!("opt trial={i} attempts={count} {info}"); }
                     }
                     let mut emitted = false;
+                    let mut refused = "no-output";
                     let mut usable = false;
                     let mut failed = false;
                     for stem in ["code", "code-loop"] {
                         let path = out.join(stem);
                         if let Ok(meta) = path.with_extension("obj").metadata() {
                             emitted = true;
+                            refused = "not-measured-here";
                             oversized = Some(meta.len() as usize);
                             dev_built |= dev;
                             continue;
@@ -1464,6 +1525,7 @@ impl Project {
                         if path.with_extension("hex").exists() {
                             emitted = true;
                             if self.build.external_rom && !path.with_extension("rom.hex").exists() {
+                                refused = "format";
                                 failure =
                                     "external_rom requires a live literal array lookup".into();
                                 continue;
@@ -1471,11 +1533,13 @@ impl Project {
                             let mut candidate = Candidate::read(path, runs, &plan)?;
                             let limit = if mode == 0 { CODE_LIMIT } else { INLINE_LIMIT };
                             if self.build.exceeds(&candidate.path, &candidate.code)? {
+                                refused = "size";
                                 oversized = Some(candidate.code.len());
                                 dev_built |= dev;
                                 continue;
                             }
                             if !(1..=limit).contains(&candidate.code.len()) {
+                                refused = "size";
                                 failed_module = module;
                                 failure = format!(
                                     "invalid runtime size ({} bytes)",
@@ -1484,12 +1548,17 @@ impl Project {
                                 continue;
                             }
                             if let Some(at) = candidate.unknown_copy()? {
+                                refused = "format";
                                 unknown_copy = Some(at);
                                 continue;
                             }
                             candidate.check_unpriced(&checks)?;
                             if measured {
                                 if let Err(e) = candidate.measure_once(&workload, &mut prices) {
+                                    let e = e.to_string();
+                                    if fatal(&e).is_some() {
+                                        stats.skip(&format!("optimizer candidate {module} [{flags}]"), &e)?;
+                                    }
                                     if i == id && !failed {
                                         stats.internal_error(&format!("optimizer candidate {module} [{flags}]"), &e)?;
                                         failed = true;
@@ -1593,7 +1662,9 @@ impl Project {
                         if usable {
                             stats.accepted += 1;
                         } else {
-                            stats.expected_skip(if emitted { "layout/size-or-format" } else { "layout/no-output" });
+                            // An object is linked and measured by the split later.
+                            let stage = if refused == "not-measured-here" { "bundle" } else { "layout" };
+                            stats.expected_skip(&format!("{stage}/{refused}"));
                         }
                     }
                     if !emitted {
@@ -1736,6 +1807,10 @@ impl Project {
                     candidate.check_unpriced(&checks)?;
                     if measured {
                         if let Err(e) = candidate.measure_once(&workload, &mut prices) {
+                            let e = e.to_string();
+                            if fatal(&e).is_some() {
+                                stats.skip(&format!("IR optimizer candidate {sites:?}"), &e)?;
+                            }
                             stats.internal_error("IR optimizer candidate", &e)?;
                             if strict_candidates() {
                                 return Err(e.into());
@@ -1850,7 +1925,10 @@ impl Project {
                     let objects = fs::read(path.with_extension("obj"))?;
                     let bundle =
                         split::partition(&path, &objects, self, "Export", runs, auto_inline, None)
-                            .map_err(|e| classify_trial(&e.to_string()).detail)?;
+                            .map_err(|e| {
+                                let d = classify_trial(&e.to_string());
+                                if d.kind.fatal() { d.wire() } else { d.detail }
+                            })?;
                     return self.choose_partition(stats, bundle, fast, path, tmp.path(), runs, dir);
                 };
                 if let Some(at) = candidate.unknown_copy()? {
@@ -1867,6 +1945,8 @@ impl Project {
         }
         let best = winner(best, cascade, measured).ok_or_else(|| -> Box<dyn std::error::Error> {
             if let Some(e) = rejected {
+                // Short of gas in every layout, or unlike the manifest in all
+                // of them alike where Lean has no answer.
                 return diag::Failure::new(diag::Class::Workload, format!("no candidate passed the configured tests\n{e}")).into();
             }
             if let Some(at) = unknown_copy {
@@ -2155,7 +2235,33 @@ error: build failed"#;
             assert_eq!(trials.record("test", Err::<(), _>("(kernel) bad proof")).is_err(), strict);
             assert!(trials.summary().starts_with(
                 "Trials · 3 attempted · 1 accepted · 1 expected skips · 1 internal errors"));
+            // A wrong answer ends the build in either mode, and so does a
+            // manifest that the source contradicts.
+            for kind in [TrialFailure::Miscompile, TrialFailure::Workload] {
+                let error = TrialDiagnostic::new(kind, "workload", "output", "differs".into()).wire();
+                let error = trials.record("test", Err::<(), _>(error)).unwrap_err().to_string();
+                assert_eq!(fatal(&error).unwrap().kind, kind, "{error}");
+            }
         }
+    }
+
+    #[test]
+    fn a_fatal_failure_outranks_all_others_and_keeps_its_context() {
+        // Arrange
+        let wire = |kind| TrialDiagnostic::new(kind, "workload", "output", "timeout".into()).wire();
+        let miscompile = wire(TrialFailure::Miscompile);
+        let log = format!("error: (kernel) bad proof\npanicked at x\n{}\n{miscompile}", wire(TrialFailure::Workload));
+
+        // Act
+        let error = within("trial 7", &within("test 'x'", &log));
+
+        // Assert
+        let found = classify_trial(&error);
+        assert_eq!((found.kind, found.detail.as_str()), (TrialFailure::Miscompile, "trial 7: test 'x': timeout"));
+        let (shown, class) = diag::report(&*surface(error.into()));
+        assert_eq!(class, Some(diag::Class::Miscompile));
+        assert!(shown.starts_with("miscompile · trial 7: test 'x': timeout\n"), "{shown}");
+        assert_eq!(within("trial", "stack too deep"), "trial: stack too deep");
     }
 
     #[test]
@@ -2331,7 +2437,9 @@ error: build failed"#;
         library.plan = ExportPlan::Refined;
         let spec = measured(&[0], 9999).unwrap();
         assert_eq!(winner(Some(library), Some(spec), true).unwrap().plan, ExportPlan::Spec);
-        assert!(measured(&[0x5f, 0x5f, 0xfd], 0).is_err());
+        // A second answer of the same source is a miscompile, not a skip.
+        let error = measured(&[0x5f, 0x5f, 0xfd], 0).err().unwrap().to_string();
+        assert_eq!(fatal(&error).unwrap().kind, TrialFailure::Miscompile, "{error}");
     }
 
     #[test]

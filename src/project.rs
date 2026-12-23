@@ -494,6 +494,13 @@ fn lake(args: &[&str]) -> Result<()> {
     run_command(Command::new("lake").args(args)).map(drop)
 }
 
+/// The definition behind an entry: the wrapper of its methods where there is one.
+fn lean_entry(entry: &str, module: &str) -> Result<String> {
+    let source = fs::read_to_string(format!("{module}.source"))?;
+    let wrapper = format!("{entry}.entry");
+    Ok(if spans::wrapper(&source) == Some(wrapper.as_str()) { wrapper } else { entry.into() })
+}
+
 impl Project {
     // Pricing may omit reverts, use only benchmarks, or be disabled
     // altogether for --fast. Strict mode still checks the manifest tests
@@ -617,13 +624,7 @@ roots = {roots}
     }
 
     fn lean_entry(&self, module: &str) -> Result<String> {
-        let source = fs::read_to_string(format!("{module}.source"))?;
-        let wrapper = format!("{}.entry", self.entry);
-        Ok(if spans::wrapper(&source) == Some(wrapper.as_str()) {
-            wrapper
-        } else {
-            self.entry.clone()
-        })
+        lean_entry(&self.entry, module)
     }
 
     fn export_source(&self, plan: &ExportPlan, module: &str) -> Result<(String, usize, String)> {
@@ -862,7 +863,7 @@ impl Project {
                 return Err("add a [[test]] case to Tarn.toml".into());
             }
             println!("Checking benchmark inputs against declared results or Lean");
-            tests = self.benchmark_tests(&code)?;
+            tests = self.benchmark_tests()?;
         }
         println!("Running {} tests in revm (execution gas)", tests.len());
         let bundle = split::Bundle::load("test", &code)?;

@@ -1,7 +1,9 @@
-//! The [[test]] and [[bench]] cases of a manifest: their inputs and what
-//! each expects.
+//! The [[test]] and [[bench]] cases of a manifest: their inputs, what each
+//! expects and whose fault it is when a runtime answers something else.
 use super::*;
+use optimize::{TrialDiagnostic, TrialFailure};
 use ruint::aliases::U256;
+use std::sync::{Arc, OnceLock};
 
 #[derive(Clone, Deserialize)]
 #[serde(untagged)]
@@ -32,6 +34,52 @@ impl std::fmt::Display for Answer {
     }
 }
 
+/// How a call differs from what was expected of it.
+#[derive(Debug, PartialEq)]
+pub(super) enum Mismatch {
+    /// It ended as expected, with other bytes.
+    Output { expected: Answer, got: Vec<u8>, gas: u64 },
+    /// It returned in place of a revert, or reverted in place of a return.
+    Status { expected: Answer, got: Vec<u8>, gas: u64 },
+    /// It did neither: out of gas, a bad jump, a stack underflow.
+    Halt { expected: Answer, reason: String, gas: u64 },
+}
+
+impl Mismatch {
+    fn of(expected: Answer, out: &evmrun::Outcome) -> Option<Self> {
+        let (got, gas) = (out.output.clone(), out.gas);
+        match &out.error {
+            Some(reason) if !out.reverted => Some(Self::Halt { expected, reason: reason.clone(), gas }),
+            _ if out.reverted != expected.reverts => Some(Self::Status { expected, got, gas }),
+            _ if got != expected.data => Some(Self::Output { expected, got, gas }),
+            _ => None,
+        }
+    }
+
+    fn rule(&self) -> &'static str {
+        match self {
+            Self::Output { .. } => "output",
+            Self::Status { .. } => "status",
+            Self::Halt { .. } => "halt",
+        }
+    }
+}
+
+impl std::fmt::Display for Mismatch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (expected, how, got, gas) = match self {
+            Self::Output { expected, got, gas } => {
+                (expected, if expected.reverts { "execution reverted" } else { "return" }, got.as_slice(), gas)
+            }
+            Self::Status { expected, got, gas } => {
+                (expected, if expected.reverts { "return" } else { "execution reverted" }, got.as_slice(), gas)
+            }
+            Self::Halt { expected, reason, gas } => (expected, reason.as_str(), &[][..], gas),
+        };
+        write!(f, "expected {expected}, got {how} 0x{} ({gas} gas)", evmrun::to_hex(got))
+    }
+}
+
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Case {
@@ -49,6 +97,16 @@ pub(super) struct Case {
     value: Option<Word>,
     #[serde(skip)]
     oracle: Option<Answer>,
+    /// The entry of the project, for asking Lean. Without one it is not asked.
+    #[serde(skip)]
+    entry: String,
+    /// What the source answers, or why that is not known. Every copy of the
+    /// case shares it, and so does the next.
+    #[serde(skip)]
+    source: Arc<OnceLock<std::result::Result<Answer, String>>>,
+    /// The first answer a runtime gave.
+    #[serde(skip)]
+    first: Arc<OnceLock<Answer>>,
     returns: Option<Vec<Word>>,
     revert: Option<String>,
     state_before: Option<toml::Value>,
@@ -208,24 +266,83 @@ impl Case {
         Ok((world, data))
     }
 
-    pub(super) fn expect(&self, out: &evmrun::Outcome) -> Result<()> {
+    pub(super) fn expect(&self, out: &evmrun::Outcome) -> Result<Option<Mismatch>> {
         let expected = match self.declared()? {
             Some(answer) => answer,
+            // A bench that declares nothing has to return, whatever it says.
             None => self.oracle.clone().unwrap_or_else(|| Answer { reverts: false, data: out.output.clone() }),
         };
-        if out.reverted != expected.reverts
-            || out.output != expected.data
-            || (!out.reverted && out.error.is_some())
-        {
-            return Err(format!(
-                "expected {expected}, got {} 0x{} ({} gas)",
-                out.error.as_deref().unwrap_or("return"),
-                evmrun::to_hex(&out.output),
-                out.gas
-            )
-            .into());
+        Ok(Mismatch::of(expected, out))
+    }
+
+    /// Hold a call of a trial to what is expected, and say whose fault a
+    /// difference is. The manifest is compared with the Lean source first and
+    /// the runtime after that. Without an answer from Lean two runtimes of
+    /// one source that answer differently still show a miscompile.
+    ///
+    /// Lean is asked at the first difference only: its interpreter can take
+    /// minutes over a call that revm runs in a millisecond.
+    pub(super) fn settle(&self, world: &evmrun::World, data: &[u8], out: &evmrun::Outcome, detail: &str) -> Result<()> {
+        let near = world.near_limit(data, out);
+        let answer = Answer { reverts: out.reverted, data: out.output.clone() };
+        let blame = |kind, rule, verdict: String| {
+            let detail = format!("{verdict}{detail}");
+            Err(TrialDiagnostic::new(kind, "workload", rule, detail).wire().into())
+        };
+        let Some(found) = self.expect(out)? else {
+            // Short of gas inside, a source can still go on to an answer.
+            if !near && self.first.get_or_init(|| answer.clone()) != &answer {
+                return blame(TrialFailure::Miscompile, "candidates", format!(
+                    "got {answer} ({} gas), but another runtime of the same source gave {}", out.gas, self.first.get().unwrap()));
+            }
+            return Ok(());
+        };
+        if near && world.profile(data).1.starved {
+            return Err(format!("{found}{detail}").into());
         }
-        Ok(())
+        if matches!(found, Mismatch::Halt { .. }) {
+            return blame(TrialFailure::Miscompile, found.rule(), format!("{found}, as no source ends"));
+        }
+        match (self.source_answer(), self.declared()?) {
+            (Ok(source), Some(declared)) if source != declared => blame(TrialFailure::Workload, found.rule(), format!(
+                "{found}. The Lean source gives {source}, so {} in Tarn.toml is wrong{}",
+                if declared.reverts { "revert" } else { "returns" },
+                if source == answer { "" } else { ", and the runtime differs from both" })),
+            (Ok(source), None) if source == answer => blame(TrialFailure::Workload, found.rule(), format!(
+                "{found}. The Lean source reverts here too: declare revert = \"0x{}\" for this bench or change its input",
+                evmrun::to_hex(&source.data))),
+            (Ok(source), _) => blame(TrialFailure::Miscompile, found.rule(), format!(
+                "{found}. The Lean source gives {source}")),
+            (Err(why), _) => match self.first.get_or_init(|| answer.clone()) {
+                first if first != &answer => blame(TrialFailure::Miscompile, "candidates", format!(
+                    "{found}, but another runtime of the same source gave {first}")),
+                _ => Err(format!("{found}. Lean gives no answer to compare with: {why}{detail}").into()),
+            },
+        }
+    }
+
+    fn source_answer(&self) -> std::result::Result<Answer, String> {
+        self.source.get_or_init(|| {
+            if self.entry.is_empty() {
+                return Err("no project".into());
+            }
+            println!("  Asking Lean what the source gives on '{}'", self.name);
+            let rows = fuzz::oracle(&self.entry, self.line().map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+            match rows.as_slice() {
+                [((status, data), 0)] => Ok(Answer { reverts: *status == "revert", data: data.clone() }),
+                [_] => Err("it asks a precompile, which Lean does not run".into()),
+                _ => Err("unexpected Lean result count".into()),
+            }
+        }).clone()
+    }
+
+    /// The input as `Fuzz.lean` reads it: the value and then the bytes.
+    fn line(&self) -> Result<String> {
+        let mut line = self.value.as_ref().map(Word::value).transpose()?.unwrap_or_default().to_string();
+        for b in self.input(&[], None)?.1 {
+            line += &format!(" {b}");
+        }
+        Ok(line + "\n")
     }
 
     pub(super) fn measure(
@@ -236,8 +353,7 @@ impl Case {
     ) -> Result<evmrun::Outcome> {
         let (world, data) = self.input(code, rom)?;
         let out = world.call(&data);
-        self.expect(&out)
-            .map_err(|e| format!("{e}{}", cause(&out, spans)))?;
+        self.settle(&world, &data, &out, &cause(&out, spans))?;
         Ok(out)
     }
 
@@ -260,7 +376,9 @@ impl Case {
             // starts both executions from the same state.
             detail += &trace.render(&data, &out, &world.profile(&data).1);
         }
-        self.expect(&out).map_err(|e| format!("{e}{detail}"))?;
+        if let Some(wrong) = self.expect(&out)? {
+            return Err(format!("{wrong}{detail}").into());
+        }
         println!("  PASS  {} ({} gas){detail}", self.name, out.gas);
         Ok(())
     }
@@ -273,8 +391,7 @@ impl Case {
     ) -> Result<(evmrun::Outcome, evmrun::Profile)> {
         let (world, data) = self.input(code, rom)?;
         let (out, profile) = world.profile(&data);
-        self.expect(&out)
-            .map_err(|e| format!("{e}{}", cause(&out, spans)))?;
+        self.settle(&world, &data, &out, &cause(&out, spans))?;
         Ok((out, profile))
     }
 }
@@ -338,6 +455,7 @@ impl Project {
         let root = env::current_dir()?.canonicalize()?;
         for case in self.test.iter_mut().chain(&mut self.bench) {
             case.load(&root)?;
+            case.entry.clone_from(&self.entry);
         }
         let mut total = 0u64;
         for case in &mut self.bench {
@@ -351,21 +469,17 @@ impl Project {
 
     /// In a benchmark-only project, check unlabelled inputs against
     /// Lean. The performance scorer alone only checks for a normal halt.
-    pub(super) fn benchmark_tests(&self, code: &[u8]) -> Result<Vec<Case>> {
-        use std::fmt::Write;
+    pub(super) fn benchmark_tests(&self) -> Result<Vec<Case>> {
         let mut cases = self.workload("Export")?;
         let mut batch = String::new();
         let mut missing = Vec::new();
         for case in &mut cases {
             if case.returns.is_some() || case.revert.is_some() { continue; }
-            let (_, data) = case.input(code, None)?;
-            write!(batch, "{}", case.value.as_ref().map(Word::value).transpose()?.unwrap_or_default())?;
-            for b in data { write!(batch, " {b}")?; }
-            batch.push('\n');
+            batch += &case.line()?;
             missing.push(case);
         }
         if !missing.is_empty() {
-            let rows = self.oracle(batch)?;
+            let rows = fuzz::oracle(&self.entry, batch)?;
             if rows.len() != missing.len() { return Err("unexpected Lean result count".into()); }
             for (case, ((status, output), calls)) in missing.into_iter().zip(rows) {
                 if calls != 0 {
@@ -451,6 +565,111 @@ mod tests {
         }
         assert!(read_calldata(&root, &root.join("bad.hex")).is_err());
         assert!(read_calldata(&root, Path::new("..")).is_err());
+    }
+
+    fn case(text: &str) -> Case {
+        toml::from_str(&format!("name = 'x'\n{text}")).unwrap()
+    }
+
+    /// A code that returns the word `n`, or that reverts with it.
+    fn ends(n: u8, how: &str) -> Vec<u8> {
+        evmrun::from_hex(&format!("60{n:02x}5f5260205f{how}"))
+    }
+
+    fn knows(case: &Case, reverts: bool, n: u8) {
+        let mut data = vec![0; 32];
+        data[31] = n;
+        case.source.set(Ok(Answer { reverts, data })).unwrap();
+    }
+
+    fn kind(case: &Case, code: &[u8]) -> Option<TrialFailure> {
+        let error = case.measure(code, "", None).err()?.to_string();
+        Some(optimize::fatal(&error).map_or(TrialFailure::Internal, |d| d.kind()))
+    }
+
+    #[test]
+    fn a_mismatch_says_what_differs() {
+        // Arrange
+        let expects = [case("returns = [2]"), case("revert = ''"), case("returns = [3]")];
+        let codes = [ends(3, "f3"), ends(3, "f3"), vec![0xfe], ends(3, "f3")];
+
+        // Act
+        let found = [(0, 0), (1, 1), (2, 2), (2, 3)].map(|(i, code)| {
+            expects[i].expect(&evmrun::World::new(&codes[code]).call(&[])).unwrap()
+        });
+
+        // Assert
+        assert!(matches!(found[0], Some(Mismatch::Output { .. })));
+        assert!(matches!(found[1], Some(Mismatch::Status { .. })));
+        assert!(matches!(&found[2], Some(Mismatch::Halt { reason, .. }) if reason.contains("InvalidFEOpcode")), "{:?}", found[2]);
+        assert_eq!(found[3], None);
+        let text = found[1].as_ref().unwrap().to_string();
+        assert!(text.starts_with("expected revert 0x, got return 0x00") && text.ends_with(" gas)"), "{text}");
+    }
+
+    #[test]
+    fn the_manifest_is_held_to_the_source_before_the_runtime_is() {
+        use TrialFailure::*;
+        for (manifest, reverts, source, code, expected) in [
+            // The manifest is wrong, whether or not the runtime is.
+            ("returns = [2]", false, 3, ends(3, "f3"), Some(Workload)),
+            ("returns = [2]", false, 3, ends(4, "f3"), Some(Workload)),
+            ("revert = ''", false, 3, ends(3, "f3"), Some(Workload)),
+            // The manifest is right.
+            ("returns = [3]", false, 3, ends(4, "f3"), Some(Miscompile)),
+            ("returns = [3]", false, 3, ends(3, "fd"), Some(Miscompile)),
+            ("returns = [3]", false, 3, ends(3, "f3"), None),
+            // No runtime of a source ends in a bad opcode.
+            ("returns = [2]", false, 3, vec![0xfe], Some(Miscompile)),
+        ] {
+            let test = case(manifest);
+            knows(&test, reverts, source);
+            assert_eq!(kind(&test, &code), expected, "{manifest} {code:02x?}");
+        }
+    }
+
+    #[test]
+    fn a_bench_that_declares_nothing_is_held_to_the_first_answer() {
+        use TrialFailure::*;
+        let bench = || Case { benchmark: true, ..case("") };
+
+        // Two runtimes of one source cannot answer differently.
+        let first = bench();
+        assert_eq!(kind(&first, &ends(3, "f3")), None);
+        assert_eq!(kind(&first.clone(), &ends(3, "f3")), None);
+        assert_eq!(kind(&first.clone(), &ends(4, "f3")), Some(Miscompile));
+
+        // Lean tells an input that reverts from a runtime that should not.
+        for (reverts, expected) in [(true, Workload), (false, Miscompile)] {
+            let known = bench();
+            knows(&known, reverts, 3);
+            assert_eq!(kind(&known, &ends(3, "fd")), Some(expected));
+        }
+    }
+
+    #[test]
+    fn without_lean_the_second_answer_decides() {
+        // Arrange: which of the two is wrong is not known at the first.
+        let test = case("returns = [3]");
+
+        // Act
+        let found = [ends(4, "f3"), ends(4, "f3"), ends(3, "f3")].map(|code| kind(&test, &code));
+
+        // Assert: the right one gives the wrong one away.
+        assert_eq!(found, [Some(TrialFailure::Internal), Some(TrialFailure::Internal), Some(TrialFailure::Miscompile)]);
+    }
+
+    #[test]
+    fn a_call_short_of_gas_is_no_miscompile() {
+        let test = case("returns = [3]");
+        knows(&test, false, 3);
+        // An endless loop, and a caller that reverts where one starves.
+        assert_eq!(kind(&test, &evmrun::from_hex("5b5f56")), Some(TrialFailure::Internal));
+        let mut world = evmrun::World::new(&evmrun::from_hex("5f5f5f5f610bad5afa600f575f5ffd5b00"));
+        let callee = evmrun::from_hex("5b5f56");
+        world.deploy(evmrun::from_hex("0000000000000000000000000000000000000bad")[..].try_into().unwrap(), &callee);
+        let error = test.settle(&world, &[], &world.call(&[]), "").unwrap_err().to_string();
+        assert!(optimize::fatal(&error).is_none(), "{error}");
     }
 
     #[test]

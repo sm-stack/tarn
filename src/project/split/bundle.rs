@@ -140,21 +140,20 @@ impl Bundle {
         let (mut world, data) = case.input(&self.main.code, None)?;
         self.install(&mut world)?;
         let (out, trace) = world.profile(&data);
-        case.expect(&out).map_err(|e| {
-            let detail = entry
-                .filter(|_| out.reverted)
-                .and_then(|name| revert::Trace::load(name).ok())
-                .map(|meta| meta.render(&data, &out, &trace))
-                .unwrap_or_default();
-            format!("{}: {e}{detail}", case.name)
-        })?;
+        let detail = match (case.expect(&out)?, entry) {
+            (Some(_), Some(name)) if out.reverted => {
+                revert::Trace::load(name).map(|meta| meta.render(&data, &out, &trace)).unwrap_or_default()
+            }
+            _ => String::new(),
+        };
+        case.settle(&world, &data, &out, &detail).map_err(|e| within(&case.name, &e.to_string()))?;
         Ok((out, trace))
     }
     pub(super) fn measure(&self, case: &Case) -> Result<u64> {
         let (mut world, data) = case.input(&self.main.code, None)?;
         self.install(&mut world)?;
         let out = world.call(&data);
-        case.expect(&out).map_err(|e| format!("{}: {e}", case.name))?;
+        case.settle(&world, &data, &out, "").map_err(|e| within(&case.name, &e.to_string()))?;
         Ok(out.gas)
     }
 
