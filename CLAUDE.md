@@ -238,7 +238,9 @@ The default runtime is `out/Witness.hex`.
    (`Surface/Dispatch.lean`, `SolidityABI.lean`) and `Tarn.Tx` modules
    `Tree`, `Run`, `Actions` (including `boolWord`, and
    `fieldOf` and `withField` for fields that share a slot, and `Element` and
-   `CallArray.item` for arrays) and `External`. For ecrecover also read
+   `CallArray.item` for arrays) and `External`. A source that compares two `Address`
+   also uses the `DecidableEq` of `Schema`, and one with `*`, `/` or `%` on `U256`
+   the `May` operators of `Surface/Checked`. For ecrecover also read
    `Tx.recover` in `Recover`: its answer is a parameter of the model. With
    immutables also read `ownData` and `View.immutable` in `Immutable`: the
    theorem assumes that the account's code is the runtime and then the words. For a constructor also read `Constructor` and, in `ImageDef`,

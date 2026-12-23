@@ -995,12 +995,16 @@ put the `git`, `rev` and `subDir` of the comment there in its place.
   tests the export.
 - An editor marks `Witness` and `Creation` in `Statements.lean` as missing until
   the first `tarn build`, which writes them.
-- After you add a method, name it in `tx_dispatch`. `tarn build` then prints how
-  many names `tx_segments` takes after `states` in `Statements.lean`, with a
-  list to paste. The names are yours to choose, only their number counts.
+- After you add a method, name it in `tx_dispatch`. `Statements.lean` stays as
+  it is: `tx_segments` calls each arm of the code after its method, and an arm
+  after a call `<method>1`, `<method>2` and so on. Where a file of yours refers
+  to such an arm, give the names yourself with `states [first, second, ..]`,
+  one for each arm. The compiler tells you if their number is wrong.
 - `E019` marks source that the stateful reader does not take, and says what to
-  write in its place. Lean often reports such an error at `tx_dispatch`. Take
-  methods out of its list to find the one at fault.
+  write in its place. An error in a method that stands at `tx_dispatch` is at
+  the method's name in the list.
+- You need no `set_option`: these commands take the room they need, and leave
+  the options of your file alone. A proof of your own can still need more.
 
 `tarn build` compares layouts by their gas over `optimizer_runs` calls and by
 what their bytes cost to deploy. Two keys of `Tarn.toml` set these prices:
@@ -1029,30 +1033,41 @@ The result type of a method says what it may do:
 | `Query` | The same, test with `Core.req` or `if`, and ask other accounts | `view` |
 | `Tx` | Anything, including checked `+` and `-` | `nonpayable` |
 
-Bind a checked result with `←`, since it can revert, and give a literal its
-type: `let c ← old + (1 : U256)`. A test compares words, as in
-`Core.req (old.val < 100) []`.
-
-There is no checked `*`, `/` or `%` yet: `wmul`, `wdiv` and `wmod` work on
-words, wrap, and give zero for a zero divisor. For `U256` values `a` and `b`,
-this product reverts on overflow:
+`+`, `-`, `*`, `/` and `%` on `U256` are checked as in Solidity: an overflow
+reverts with `Panic(0x11)` and a zero divisor with `Panic(0x12)`. Bind the
+result with `←`, since it can revert, one operation to a line, and give a
+literal its type:
 
 ```lean
-  let p := wmul a.val b.val
-  Core.req (decide (a.val = 0 ∨ wdiv p a.val = b.val)) []
-  let c : U256 := ⟨p, Nat.mod_lt _ (by decide)⟩
+def feeOf (amount : U256) : Tx U256 := tarn_do
+  let rate ← Vault.rate.get
+  let all ← amount * rate
+  let fee ← all / (10000 : U256)
+  return fee
 ```
 
-This quotient reverts on a zero divisor:
+`*`, `/` and `%` also work in a `View` and a `Query`. `+` and `-` make the
+method a `Tx`. For arithmetic that wraps, use `wadd`, `wsub` and `wmul` on
+words, which are the `.val` of a `U256`. There `wdiv` and `wmod` give zero for
+a zero divisor.
+
+Compare two `U256` or two `Address` as they are, with `<`, `≤`, `>`, `≥`, `=`
+or `≠`, and join tests with `!`, `&&` and `||`. `Core.req` reverts where its
+test does not hold, with the error you give or with no data for `[]`:
 
 ```lean
-  Core.req (decide (b.val ≠ 0)) []
-  let q : U256 := ⟨wdiv a.val b.val, by
-    unfold wdiv; split; decide; exact Nat.lt_of_le_of_lt (Nat.div_le_self _ _) a.bound⟩
+error! TooMuch (asked : U256) (limit : U256)
+
+  Core.req (amount ≤ limit) (TooMuch amount limit)
+  if owner ≠ Address.ofWord sender then throw (NotOwner owner)
 ```
 
-Both revert with empty data, where Solidity gives `Panic(0x11)` and
-`Panic(0x12)`.
+`if .. then throw []` is not read. Write what has to hold in `Core.req` there.
+
+Definitions of the same file that a method uses need no mark. For a helper from
+another module write `tx_inline <helper>` before `tx_dispatch`. A helper that
+reverts, loops or writes is a `Tx`, and one that calls itself has to become a
+`for`.
 
 #### Export to Foundry
 
@@ -1078,7 +1093,8 @@ emit IErc20.Transfer(alice, bob, 400);
   `payable` and any other is `nonpayable`. A payable `View` is `payable`,
   since Solidity sends no value to a view function.
 - Events and errors are those that the entry or the constructor can reach.
-  Their parameters have no names yet.
+  The JSON ABI has the names of their parameters, and so has the interface,
+  unless one of them is a word that Solidity keeps.
 - `deploy` takes the arguments of the function given to `tx_constructor`. A
   constructor written in another way gets `deploy(bytes memory args)`, which
   appends the bytes as they are, and is not in the JSON ABI.

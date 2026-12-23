@@ -146,16 +146,53 @@ canonical Solidity calls, with arbitrary initial ownership and static flag.
 A Boolean reads true for the word 1 and writes 0 or 1. Raw base slots
 and paths remain available to specifications. `event!` supplies
 `.emit` with typed fields in declaration order. The signature includes
-all fields. Up to three indexed words follow topic0, and the remaining
+all fields, and the export has the names of the parameters. Up to three indexed words follow topic0, and the remaining
 zero to seven words occupy consecutive 32-byte memory slots. From a
 fixture's `formal/` directory, `tarn inspect --tx Api` compares each
 elaborated topic with Rust Keccak of its signature. Omit `Api` for `Main`.
 
-`Core.req` and `if` take comparisons of words with `<`, `≤`, `>`, `≥`, `=`
-and `≠`, joined by `¬`, `∨` and `∧`, or by `!`, `||` and `&&` as flags. The
+`Core.req` and `if` take comparisons with `<`, `≤`, `>`, `≥`, `=`
+and `≠` of two `U256`, two `Address` or two words, joined by `¬`, `∨` and `∧`, or by `!`, `||` and `&&` as flags. The
 graph tests one word for the whole condition, so both sides of an `∨` are
 evaluated. [Link](Link.lean) has one rule for all of them, `Test.words`. Any
 other condition is refused by name.
+
+`old < limit` on two `U256` is `old.val < limit.val` by definition, and
+`old = limit` by `Word256.eqVal`: equations in `Link` that the normalization
+uses, so a source written with `.val` reads as before. An `Address` compares in
+the same way. Its `DecidableEq` is in [Schema](Schema.lean), beside `storage!`.
+
+### Checked arithmetic
+
+`+` and `-` on `U256` are in the action itself, a guard `Flow.require` with
+`Panic(0x11)`. `*`, `/` and `%` have no instance for `Tx`. They elaborate to
+the `May` of ordinary functions and are lifted from there, into a `View` or a
+`Query` as well. `mul_checked`, `div_checked` and `mod_checked` in `Link` say
+that this is `Surface.Checked`, and `mul`, `div` and `mod` give what is read:
+the wrapping word, bound once by `Link.named`, and a test whose other side is
+`Link.abort` with `Panic(0x11)` or `Panic(0x12)`. That is what an `error!` of
+one word is, so no effect, no rule of the checker and no part of `Flow` was
+added for them. A literal operand other than zero leaves out the test for
+zero, and an operation on two literals is its result. A `View` or a `Query`
+has no `+` and `-`: their instance is in [Actions](Actions.lean) and gives a
+`Tx`.
+
+### What a source leaves out
+
+- **Helpers.** `tx_dispatch` and `tx_constructor` open the definitions of the
+  same file that their methods use, directly or not. `helpers` in
+  [Reader](Reader.lean) collects them: no theorem, type, instance or
+  projection, no other method of the table, and no initcode given to `embed`,
+  which the exporter finds by its name. A helper that calls itself and is an
+  action is refused at the method that uses it. One of another module
+  takes `tx_inline`, which is also how a library offers its own.
+- **Limits.** `tx_dispatch`, `tx_constructor`, `tx_segments`, `tx_encoded_call`
+  and `tx_deploys` run in `Read.withRoom`: `maxRecDepth` 16,000 and
+  `maxHeartbeats` 4,000,000 or what the file has, if that is more. The last
+  three also turn `Elab.async` off. The options of the file are as before when
+  the command ends, so a theorem of its own that needs room sets its own.
+- **Places.** `tx_dispatch` puts an error in a method at its name in the list.
+  An error at column 0 of the command is one of the whole table.
 
 The Tx adapter accepts static scalar arguments, `Bytes32` and a `uint8`
 among them, and [arrays](#array-arguments) of `U256` or `Address`. It returns
@@ -1025,7 +1062,24 @@ what it needs of the whole entry is a literal, checked once.
 `tx_segments` without a list of names takes the methods' own, with `receive`
 and `fallback`, and `<method>1`, `<method>2` for the arms after calls.
 `armNames` in [Segments](Segments.lean) is the one place that says so. It asks
-for a list where two names would be the same or the entry has no table.
+for a list where two names would be the same or the entry has no table. A list
+with another number of names than the code has arms is refused before anything
+is proved.
+
+The numbers follow the order of the code. A `Negative` or a Spec that names an
+arm after a call, as in `withdrawDoneArm`, should give the list, `states [..]`,
+so that a call added above does not move the name to another arm.
+
+What the commands define beside the theorems, in the namespace they stand in:
+
+| Command | Names |
+| --- | --- |
+| `tx_segments` | `fused`, `fuses`, `tidied`, `tidies`, `tidy`, `tidyMatch`, `tidyFits`, `tidyCheck<i>`, `upperCheck`, `tries`, `rewriteCheck<i>`, `factsCheck<i>`, `pairsCheck<i>`, `srcGraph`, `midGraph`, `lowGraph`, `idsIndex`, `<arm>Arm`, `<arm>Check`, `armsCheck<i>`, `arms`, `checked`, `imageSize`, `bytecode` |
+| `tx_encoded_call` | `layoutsOK`, `encodedCall` |
+| `tx_dispatch d` | `d`, and below it `methods`, `distinct`, `<method>.same`, `link.<method>`, `specialized`, `ap`, `read`, `stdCore`, `run_eq` |
+
+They are in `Verified` or in the project's namespace, which no other file
+should add to. Only `bytecode` and `encodedCall` are claims to cite.
 [tests/wide](../../../tests/wide/README.md) has a table of 32 methods and
 what each stage takes at 8, 16 and 32.
 
