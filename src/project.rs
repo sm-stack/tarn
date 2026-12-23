@@ -872,7 +872,7 @@ fn execute(args: &[String]) -> Result<()> {
         return doctor::run();
     }
     if let Some(project) = tx::manifest()? {
-        return project.execute(cmd, rest);
+        return project.execute(cmd, rest).map_err(diag::tx);
     }
     let mut jobs = None;
     let mut opt_jobs = None;

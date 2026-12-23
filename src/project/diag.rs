@@ -4,10 +4,36 @@ use std::{fmt, fs, path::Path};
 
 pub(super) const STACK_HINT: &str = "Optimizer v2 spills segment values automatically. Check for deep live loop state or excessive precompile arity (at most 14 input words).";
 
+/// What a stateful project refuses, by the text of Lean's error, and what to
+/// write instead. A more specific text comes before the one that contains it.
+const TX_HINTS: &[(&str, &[&str], &str)] = &[
+    ("E019", &["Tx primitive @liftM"], "The checked operators of a stateful entry are `+` and `-`. The others are wmul, wdiv and wmod on words (.val). They wrap, and give zero for a zero divisor, so test for overflow and zero yourself. A product is a U256 as ⟨wmul a.val b.val, Nat.mod_lt _ (by decide)⟩."),
+    ("E019", &["Tx primitive @throw", "Tx primitive @Core.req", "a revert has no data"], "Revert without data, or with an error that error! declares: Core.req test (MyError x), throw (MyError x) or throw []. Write the function in tarn_do."),
+    ("E019", &["Tx primitive @View.toTx", "MonadTarn View"], "Declare a helper that reads storage as Tx, and write `tx_inline <helper>` after it. View is for the methods that tx_dispatch lists."),
+    ("E019", &[".match_"], "Write the match as if and else on words."),
+    ("E019", &["unsupported Tx primitive"], "If this is a helper of yours, write `tx_inline <helper>` after its definition. If not, no rule reads it: use the storage, call and event actions of Tarn.Tx."),
+    ("E019", &["a condition compares words", "no rule for the condition", "unsupported pure helper"], "Write the test in place, as comparisons of words (=, ≠, <, ≤) joined by !, && and ||."),
+    ("E019", &["try is unsupported", "no rule for a handler"], "Leave out try and catch, since a revert undoes the whole call. To go on after an external call that failed, use Tx.tryCall."),
+    ("E019", &["a loop carries U256"], "Declare each `let mut` that a loop updates as U256. For a flag use 0 and 1."),
+    ("E019", &["expected a read, got", "expected a state update, got", "unsupported ordered link", "expected a terminal return"], "Write the body in tarn_do, one action to a line: bind each read with `let x ← ..` and end each path in return or throw."),
+    ("E019", &["expected @[external]"], "Put @[external \"name(types)(results)\"] before each function that tx_dispatch lists."),
+    ("E019", &["expected Tx, View or Query with"], "Give the function one parameter for each type of its signature, and the result Tx, View or Query."),
+    ("E019", &["unsupported Tx argument"], "The parameter types are uint256, uint8, address, bool, bytes32, uint256[] and address[]."),
+    ("E019", &["expected U256 or ABI words", "expected uint256 result"], "Return U256 for one uint256. For other results return List Nat, one word for each value, and write their types in @[external \"..\"]."),
+    ("E019", &["a constructor takes U256", "expected Address, Bool or U256"], "Use U256, Address or Bool here."),
+    ("E019", &["unsupported storage type", "a byte-aligned U8", "expected Mapping Address"], "Storage fields are Bool, Address, U8 to U256 in steps of eight bits, and Mapping from Address or U256 to one of these."),
+    ("E019", &["a hash takes at most", "LOG data exceeds", "LOG takes at most"], "A hash takes seven parts, and an event seven data words and three indexed fields. Split it."),
+    ("E019", &["a reply is read after"], "Bind the words of a reply before the next external call."),
+    ("E019", &["an entry embeds one initcode"], "Create every child of an entry from one initcode."),
+    ("E019", &["states.length ="], "After `states`, give tx_segments one name for each arm: the methods in the order of tx_dispatch, one more for each way to go on after a call or a creation, and the fallback last."),
+    ("E016", &["DAG.upper fused.nodes witness"], "The generated proof is of another source. Run tarn build, then tarn verify."),
+    ("E019", &["the reader cannot read"], "Compute on words (.val) with wmul, wdiv, wmod, wand, wor, wshl and wshr: wmod x.val 2 in place of x.val % 2. A test is a comparison of words."),
+];
+
 #[derive(Debug)]
 struct Diag<'a> {
     code: &'static str,
-    location: &'a str,
+    location: String,
     message: &'a str,
     hint: &'static str,
 }
@@ -68,7 +94,7 @@ pub(super) fn snippet(root: &Path, at: &str) -> Option<String> {
 
 impl<'a> Diag<'a> {
     fn wants_source(&self) -> bool {
-        matches!(self.code, "E001" | "E007" | "E008" | "E009" | "E017")
+        matches!(self.code, "E001" | "E007" | "E008" | "E009" | "E017" | "E019")
     }
 
     fn classify(message: &'a str) -> Option<Self> {
@@ -278,10 +304,36 @@ impl<'a> Diag<'a> {
         };
         Some(Self {
             code,
-            location: at.unwrap_or(context),
+            location: at.unwrap_or(context).to_owned(),
             message,
             hint,
         })
+    }
+
+    /// The same for a stateful project, whose sources Lean names from formal/.
+    /// The first error decides: those below it often follow from it. Many
+    /// stand at the command that reads the entry, such as `tx_dispatch`.
+    fn classify_tx(message: &'a str) -> Option<Self> {
+        let lines = format!("\n{message}");
+        let first = lines.split("\nerror: ").skip(1).find_map(|error| {
+            let (file, rest) = error.split_once(".lean:")?;
+            let mut parts = rest.splitn(3, ':');
+            let (line, column, text) = (parts.next()?, parts.next()?, parts.next()?);
+            let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+            (digits(line) && digits(column))
+                .then(|| (format!("formal/{file}.lean:{line}:{column}"), text))
+        });
+        if let Some((location, text)) = first {
+            let known = |keys: &[&str]| keys.iter().any(|key| text.contains(key));
+            if let Some((code, _, hint)) = TX_HINTS.iter().find(|(_, keys, _)| known(keys)) {
+                return Some(Self { code, location, message, hint });
+            }
+        }
+        let mut other = Self::classify(message)?;
+        if other.location.starts_with("src") {
+            other.location = other.location.replacen("src", "formal", 1);
+        }
+        Some(other)
     }
 }
 
@@ -293,7 +345,7 @@ impl fmt::Display for Diag<'_> {
         } else {
             self.message
         };
-        if !header.contains(self.location) {
+        if !header.contains(&self.location) {
             write!(f, "{} — ", self.location)?;
         }
         write!(f, "{}", self.message.trim_end())?;
@@ -304,8 +356,34 @@ impl fmt::Display for Diag<'_> {
     }
 }
 
+/// Keeps what `tx` has rendered.
 pub(super) fn render(message: &str) -> String {
+    if message.starts_with("[E") {
+        return message.to_owned();
+    }
     render_at(Path::new(".."), message)
+}
+
+/// An error of a stateful project, with its hint.
+pub(super) fn tx(error: Box<dyn std::error::Error>) -> Box<dyn std::error::Error> {
+    let message = error.to_string();
+    match Diag::classify_tx(&message) {
+        Some(d) if at_dispatch(Path::new(".."), &d.location) => format!(
+            "{d}\n  The line is that of tx_dispatch, which reads every method. Take methods out of its list to find the one at fault."
+        ).into(),
+        Some(d) => d.to_string().into(),
+        None => error,
+    }
+}
+
+fn at_dispatch(root: &Path, at: &str) -> bool {
+    let line = || {
+        let (file, rest) = at.split_once(".lean:")?;
+        let row = rest.split(':').next()?.parse::<usize>().ok()?;
+        let source = fs::read_to_string(root.join(format!("{file}.lean"))).ok()?;
+        Some(source.lines().nth(row.checked_sub(1)?)?.starts_with("tx_dispatch "))
+    };
+    line().unwrap_or(false)
 }
 
 // Most errors already have a more precise site from the reader or graph.
@@ -382,7 +460,7 @@ fn render_at(root: &Path, message: &str) -> String {
     };
     let mut rendered = d.to_string();
     if d.wants_source() {
-        if let Some(code) = snippet(root, d.location) {
+        if let Some(code) = snippet(root, &d.location) {
             if !code.is_empty() && !message.contains(&code) {
                 rendered.push_str(&format!("\n  {} | {code}", d.location));
             }
@@ -490,5 +568,92 @@ mod tests {
         assert_eq!(d.location, "src/Math.lean:12:4");
         assert_eq!(d.to_string(), format!("[E008] {msg}"));
         assert!(Diag::classify("Usage: tarn").is_none());
+    }
+
+    /// What Lake prints around the errors of a Main.lean.
+    fn failed(errors: &str) -> String {
+        format!("\"lake\" \"build\" \"+Main\" failed\n✖ Building Main\n{errors}\nerror: Main.lean:16:0: cannot evaluate code because 'dispatch.specialized.ap' contains errors\nerror: build failed")
+    }
+
+    #[test]
+    fn tx_errors_name_what_to_write() {
+        for (error, hint) in [
+            ("unsupported Tx primitive h", "tx_inline"),
+            ("unsupported Tx primitive @liftM", "wmul"),
+            ("unsupported Tx primitive @throw", "error!"),
+            ("unsupported Tx primitive @View.toTx", "as Tx"),
+            ("unsupported Tx primitive m.match_1", "if and else"),
+            ("no rule for the condition Weird x", "comparisons of words"),
+            ("a condition compares words, or joins such tests with `!`, `||` and `&&`, not big x", "comparisons of words"),
+            ("tarn_do: 'big' → 'Tarn.U256' uses unsupported pure helper 'Tarn.Domain.uint'", "comparisons of words"),
+            ("a loop carries U256 values, not Bool", "For a flag use 0 and 1"),
+            ("expected a read, got f x", "one action to a line"),
+            ("expected a state update, got f x", "one action to a line"),
+            ("Tarn: try is unsupported, reverts must propagate", "Tx.tryCall"),
+            ("the reader cannot read _: which arm of a match it takes is not known as the function is read", "wmod x.val 2"),
+            ("expected @[external]", "name(types)(results)"),
+            ("unsupported Tx argument string", "address[]"),
+        ] {
+            let message = failed(&format!("error: Main.lean:16:0: {error}"));
+            let d = Diag::classify_tx(&message).unwrap();
+            assert_eq!((d.code, d.location.as_str()), ("E019", "formal/Main.lean:16:0"), "{error}");
+            assert!(d.hint.contains(hint), "{error}: {}", d.hint);
+            let shown = d.to_string();
+            assert!(shown.starts_with("[E019] formal/Main.lean:16:0") && shown.contains(error), "{shown}");
+            assert_eq!(render(&shown), shown);
+        }
+    }
+
+    #[test]
+    fn the_first_tx_error_decides() {
+        let helper = concat!("error: Main.lean:16:0: unsupported Tx primitive sor", "ryAx");
+        let own = failed(&format!("error: Main.lean:10:9: Unknown identifier `y`\n{helper}"));
+        assert!(Diag::classify_tx(&own).is_none());
+        let try_ = failed(&format!("error: Main.lean:10:2: Tarn: try is unsupported, reverts must propagate\n{helper}"));
+        let d = Diag::classify_tx(&try_).unwrap();
+        assert_eq!(d.location, "formal/Main.lean:10:2");
+
+        let arms = "error: Statements.lean:17:0: Tactic `decide` proved that the proposition\n  fused.body.methods.length = 1 ∧ states.length = 1\nis false";
+        assert!(Diag::classify_tx(arms).unwrap().hint.contains("tx_segments"));
+        let stale = "error: Statements.lean:17:0: Tactic `decide` proved that the proposition\n  DAG.upper fused.nodes witness = true\nis false";
+        assert_eq!(Diag::classify_tx(stale).unwrap().code, "E016");
+
+        // A stateless project keeps its codes.
+        let reader = "error: src/Main.lean:3:0: the reader cannot read f";
+        assert_eq!(Diag::classify(reader).unwrap().code, "E001");
+        assert!(Diag::classify_tx("exceeds EIP-170").unwrap().to_string().starts_with("[E009] formal/Main.lean"));
+    }
+
+    #[test]
+    fn an_error_at_the_dispatch_says_how_to_go_on() {
+        let tmp = tempfile::tempdir().unwrap();
+        fs::create_dir(tmp.path().join("formal")).unwrap();
+        fs::write(tmp.path().join("formal/Main.lean"), "def m := 0\ntx_dispatch dispatch [m]\n").unwrap();
+        for (at, expected) in [("formal/Main.lean:2:0", true), ("formal/Main.lean:1:4", false), ("formal/Main.lean:9:0", false), ("Tarn.toml", false)] {
+            assert_eq!(at_dispatch(tmp.path(), at), expected, "{at}");
+        }
+    }
+
+    /// The library is not told of the hints, so a reworded error would lose
+    /// its own without a word.
+    #[test]
+    fn tx_hints_match_texts_of_the_library() {
+        fn read(dir: &Path, out: &mut String) {
+            for entry in fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    read(&path, out);
+                } else if path.extension().is_some_and(|e| e == "lean") {
+                    out.push_str(&fs::read_to_string(path).unwrap());
+                }
+            }
+        }
+        let mut library = String::new();
+        read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("formal/Tarn"), &mut library);
+        // Names that Lean prints in place of a hole of the text.
+        let printed = ["Tx primitive @", "MonadTarn View", ".match_", "states.length", "DAG.upper"];
+        for key in TX_HINTS.iter().flat_map(|(_, keys, _)| *keys) {
+            assert!(printed.iter().any(|p| key.starts_with(p)) || library.contains(key), "{key}");
+        }
     }
 }
