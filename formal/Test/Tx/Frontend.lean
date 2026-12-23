@@ -112,7 +112,7 @@ event! Named (indexed topic : Address) (sel : U256) (from : U256)
     it does not import what they name. One that is renamed fails here. -/
 def known : List Lean.Name := [``Tarn.Tx.External.route, ``Tarn.Tx.External.dispatch, ``Tarn.Tx.External.method,
   ``Tarn.Tx.External.unpaid, ``Tarn.ABI.dispatch, ``Tarn.Tx.callData, ``Tarn.Tx.logWords, ``Tarn.Tx.View, ``Tarn.Tx.Query,
-  ``Tarn.Address, ``Tarn.U256, ``Tarn.Bytes32]
+  ``Tarn.Address, ``Tarn.U256, ``Tarn.Bytes32, ``Tarn.IntN, ``Tarn.Core.req]
 
 /-! ### Structs of the ABI -/
 

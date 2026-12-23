@@ -1145,7 +1145,7 @@ fn tx_export_requires_a_proof_of_the_exact_bytes() {
     // Solidity has no parameter called memory. The JSON keeps the name.
     assert!(library.contains("deploy(uint256 arg0, bool arg1)") && abi.contains("\"memory\""), "{library}\n{abi}");
     for line in [
-        "function held() external view returns (uint256);", "function store(uint256) external;",
+        "function held() external view returns (uint256);", "function store(uint256 amount) external;",
         "function fund() external payable returns (uint256);", "fallback() external;", "error NoAmount();",
         "event Mixed(uint256 first, address indexed who, bool last, bool indexed on);",
     ] {

@@ -19,7 +19,7 @@ namespace TxProbe
 /-- What the checks below look for in the terms of a project. -/
 def known : List Name := [`Tarn.Tx.External.route, `Tarn.Tx.External.dispatch, `Tarn.Tx.External.method,
   `Tarn.Tx.External.unpaid, `Tarn.ABI.dispatch, `Tarn.Tx.callData, `Tarn.Tx.logWords, `Tarn.Tx.View, `Tarn.Tx.Query,
-  `Tarn.Address, `Tarn.U256, `Tarn.Bytes32]
+  `Tarn.Address, `Tarn.U256, `Tarn.Bytes32, `Tarn.IntN, `Tarn.Core.req]
 
 def stop {α : Type} (why : String) : IO α := throw (.userError why)
 
@@ -275,10 +275,12 @@ def elements : Expr → List Expr
   | .app (.app (.app (.const ``List.cons _) _) x) rest => x :: elements rest
   | _ => []
 
-/-- The names of the parameters of `f`. -/
+/-- The names of the parameters of `f`, a function or its type. One that is
+    written `_` has none. -/
 def parameters (f : Expr) : List String :=
   match f with
-  | .lam x _ b _ => (match x.eraseMacroScopes with | .str _ s => s | _ => "") :: parameters b
+  | .lam x _ b _ | .forallE x _ b _ =>
+    (match x with | .str _ s => if x.hasMacroScopes then "" else s | _ => "") :: parameters b
   | _ => []
 
 /-- A struct of an argument: its name, and the name and ABI type of each
@@ -290,9 +292,12 @@ def struct? (env : Environment) (type : Expr) : Option Struct := do
   let .const name [] := type | none
   let some (.inductInfo info) := env.find? name | none
   let [make] := info.ctors | none
+  let word (t : Expr) : Option String := do
+    if t.isAppOfArity `Tarn.IntN 1 then return s!"int{← t.appArg!.nat?}"
+    [(`Tarn.Address,"address"),(``Bool,"bool"),(`Tarn.U256,"uint256"),(`Tarn.Bytes32,"bytes32")].lookup (← t.constName?)
   let rec members : Expr → Option (List (String × String))
     | .forallE x t b _ => do
-      let ty ← [(`Tarn.Address,"address"),(``Bool,"bool"),(`Tarn.U256,"uint256"),(`Tarn.Bytes32,"bytes32")].lookup (← t.constName?)
+      let ty ← word t
       return ((match x.eraseMacroScopes with | .str _ s => s | _ => ""),ty) :: (← members b)
     | _ => some []
   let found ← members (← env.find? make).type
@@ -304,12 +309,18 @@ def structs (env : Environment) : Expr → List (Option Struct)
   | .lam _ t b _ | .forallE _ t b _ => struct? env t :: structs env b
   | _ => []
 
+/-- What an `emit` writes, after the tests that a narrow number fits. -/
+partial def logs (e : Expr) : Expr :=
+  if e.isAppOfArity ``Bind.bind 6 && (e.getArg! 4).isAppOf `Tarn.Core.req && e.appArg!.isLambda then
+    logs (e.appArg!.bindingBody!.instantiate1 (mkConst ``Unit.unit))
+  else e
+
 /-- Which parameters of an `emit` are topics: those under the topic list and
     not under the data. Each has to have one word, or one for each member of
     its struct, in the order declared. -/
 def indexed? (emit : Expr) (tuples : List (Option Struct)) : Option (List Bool) := do
   let n := emit.getNumHeadLambdas
-  let body := emit.getLambdaBody
+  let body := logs emit.getLambdaBody
   guard (body.isAppOfArity `Tarn.Tx.logWords 2)
   let position (e : Expr) := match (List.range n).filter fun i => e.hasLooseBVar (n-1-i) with
     | [i] => some i
@@ -372,7 +383,7 @@ def solidity (env : Environment) (modules : Array ModuleIdx) (entry : Name) (cre
     | stop s!"entry {entry} has no tx_dispatch table to export"
   let some d := definition? env modules entry | stop s!"unknown entry {entry}"
   let some table := definition? env modules (entry ++ `methods) | stop s!"missing table {entry}"
-  let mut functions : Array (String × Nat × String × List (Option Struct)) := #[]
+  let mut functions : Array (String × Nat × String × List (String × Option Struct)) := #[]
   for handler in handlers, m in elements table.value do
     let some (_, sig) := (rows Tarn.ABI.routes env modules).find? (·.1 == handler) | stop s!"missing route {handler}"
     let some sel ← pure (literal? ((m.getArg! 0).getArg! 1)) | stop s!"nonliteral selector {handler}"
@@ -384,7 +395,7 @@ def solidity (env : Environment) (modules : Array ModuleIdx) (entry : Name) (cre
       | ``true => pure "payable"
       | ``false => pure (if result.isAppOf `Tarn.Tx.View || result.isAppOf `Tarn.Tx.Query then "view" else "nonpayable")
       | _ => stop s!"invalid method {handler}"
-    functions := functions.push (sig, sel, mutability, structs env h.type)
+    functions := functions.push (sig, sel, mutability, (parameters h.type).zip (structs env h.type))
   let mut doors : Array (String × String) := #[]
   if d.value.isAppOfArity `Tarn.Tx.External.route 3 then
     if (d.value.getArg! 1).isAppOf ``Option.some then doors := doors.push ("receive", "payable")
