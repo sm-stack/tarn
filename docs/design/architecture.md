@@ -139,5 +139,8 @@ test statements. The deterministic deployment proxy bytes in
 and not committed. The wrapper that extends Solmate's token is AGPL-3.0-only:
 `make fetch` writes it there and git ignores it. The notices are in that
 directory's LICENSE.
+`benchmarks/morpho-blue` is a port of Morpho Blue and so is under
+GPL-2.0-or-later, not under the licence of the repository. Its LICENSE has the
+notices. The Solidity is fetched at a pinned commit and not committed.
 Check benchmark-specific licenses and the EthLib pin independently.
 Keep the repository private unless publication is explicitly authorized.
