@@ -164,18 +164,50 @@ the same way. Its `DecidableEq` is in [Schema](Schema.lean), beside `storage!`.
 
 ### Checked arithmetic
 
-`+` and `-` on `U256` are in the action itself, a guard `Flow.require` with
-`Panic(0x11)`. `*`, `/` and `%` have no instance for `Tx`. They elaborate to
-the `May` of ordinary functions and are lifted from there, into a `View` or a
-`Query` as well. `mul_checked`, `div_checked` and `mod_checked` in `Link` say
-that this is `Surface.Checked`, and `mul`, `div` and `mod` give what is read:
+The operators on `U256` have no instance for `Tx`. They elaborate to the `May`
+of ordinary functions and are lifted from there, into a `View`, a `Query` or a
+`Tx`. `add_checked` to `mod_checked` in `Link` say that this is
+`Surface.Checked`. `+` and `-` are read as a guard `Flow.require` with
+`Panic(0x11)`, and `mul`, `div` and `mod` give what is read of the others:
 the wrapping word, bound once by `Link.named`, and a test whose other side is
 `Link.abort` with `Panic(0x11)` or `Panic(0x12)`. That is what an `error!` of
 one word is, so no effect, no rule of the checker and no part of `Flow` was
 added for them. A literal operand other than zero leaves out the test for
-zero, and an operation on two literals is its result. A `View` or a `Query`
-has no `+` and `-`: their instance is in [Actions](Actions.lean) and gives a
-`Tx`.
+zero, and an operation on two literals is its result.
+
+### Signed words
+
+`I8` to `I256` are `IntN` of `Surface/Types`: a word that holds the number in
+two's complement, extended to 256 bits. Its operators and comparisons are those
+of ordinary functions, `signedAdd` to `signedMod` in `Surface/Checked`.
+[Signed](Signed.lean) adds to what a statement reads the names of the types,
+`ofInt` for a constant, `neg`, the casts, which revert with no data where the
+number does not fit, and `IntN.field`, a field of a storage word. That field is
+SHL and then SAR, and `signExtend` is too: SIGNEXTEND has no rule and needs none.
+
+[SignedLink](SignedLink.lean) says what is read of each operator. The result
+is a word bound by `Link.named`, extended from the width of the type, then a
+test, and `Link.abort` with the panic on its other side. A constant leaves out
+what it answers: `x / -60` has no test at all, and `x * -3` none for the least
+number times -1. For `I256` the extension is the word itself. These theorems
+and the bounds beside them are about words. None says what the word is as an
+integer, and that the definitions are Solidity's is compared with solc by
+[tests/foundry](../../../tests/foundry/README.md), not proved.
+
+`Scalar.int` in [External](External.lean) is an argument with a sign. The code
+tests it with one comparison, `x + 2^(bits-1) < 2^bits` modulo 2^256.
+`Scalar.uint` is a `uint16` to `uint248`, by the field decoder that `uint8`
+has: a word of 2^bits or more reverts with no data.
+
+### Values chosen by an `if`
+
+`let x := if p then a else b` between two words, addresses or flags is no fork:
+the graph of a method forks into arms that each end on their own. `Link.mixed`
+writes it as `b ^ c * (a ^ b)`, where `c` is the test as a word of 0 or 1.
+Both sides are computed, and neither can revert, since they are values. The
+reader writes `a ^ b` one way round, so `if p then b else a` takes the same
+word. A comparison that is returned or stored goes the same way, as SLT, LT,
+EQ and ISZERO without a jump.
 
 ### What a source leaves out
 
@@ -488,7 +520,7 @@ are checked U256 actions. Both arithmetic failures revert with the full
    [pins](../../../src/project/pins.rs) are independent of the project
    being audited. The files that a statement reads, `Tx/Actions`,
    `Tx/External`, `Tx/Calls`, `Tx/Answers`, `Tx/Run`, `Tx/ImageDef`,
-   `Tx/Recover` and `Tx/Query`, are scanned for prohibited tokens too.
+   `Tx/Recover`, `Tx/Query` and `Tx/Signed`, are scanned for prohibited tokens too.
    `Tx/Immutable` and `Tx/Constructor` contain `elab` and are pinned only. The dispatch closure requires pins even for proof
    modules defining instances or local macros. Audit scans every project
    Lean module outside .lake, rejects reserved roots and checks selectors
@@ -592,8 +624,9 @@ share one are read as `fieldOf shift mask w` and written as
 `withField shift keep w v`, both in [Actions](Actions.lean). A setter is a
 fresh read, a mask and a write, and the ordered graph keeps each of them, so
 two setters of one slot store twice. A U8 through U248 field is a `U256` in
-the source. Its setter reverts with empty data when the value does not fit. A
-Bool is true for the field value 1 only, where solc takes any nonzero byte.
+the source. Its setter reverts with empty data when the value does not fit. An
+I8 through I248 field has a type of its width, so its setter tests nothing and
+cuts the copies of the sign off, and its getter puts them back. A Bool is true for the field value 1 only, where solc takes any nonzero byte.
 
 The masks and shifts are graph constants that the reader takes from the
 source term, and the certificate ties each instruction to them. What they
@@ -686,8 +719,18 @@ follows the loop.
 
 Every other word on the stack at the head is the same in every turn, and so
 is what the head says of [memory](#memory-from-one-path-to-the-next). The
-reader takes a step of one and carried words of type
-`U256` only. No fixture has one loop inside another.
+reader takes a step of one. No fixture has one loop inside another.
+
+A loop carries words. For an `Address`, `Bool`, `Bytes32` or signed variable the
+reader changes the loop first: a `Lane` in [Turns](Turns.lean) has a word for
+each value and the value back from it, and `recoded` says that the loop which
+passes the words on is the loop as written. No rule of the checker knows of
+it. An address that comes back from its word is cut to 160 bits again, which
+costs an AND where a turn uses it.
+
+What a loop needs at once is on the stack, the words after it included. The
+optimizer has no other place for them here. A dozen or more leave no
+arrangement, or a search of minutes.
 
 A turn may call, create or use ecrecover, see
 [the return buffer](#the-return-buffer-where-paths-meet).
@@ -746,8 +789,8 @@ decoder of `External`. Writing or returning arrays is not supported.
 ### Structs
 
 `abi_struct! MarketParams { loanToken : Address, lltv : U256 }` declares a
-structure whose members are `Address`, `Bool`, `U256` or `Bytes32`, and a
-signature has the tuple `(address,uint256)` for it. The table of
+structure whose members are `Address`, `Bool`, `Bytes32`, `U8` to `U256` or `I8`
+to `I256`, and a signature has the tuple `(address,uint256)` for it. The table of
 `tx_dispatch` has no tuple. It has a scalar for each member, in order, and the
 handler gets the structure made of them, so each member is checked as an
 argument of its type is and the statement definitions know nothing of structs.
@@ -758,7 +801,9 @@ states it as `encodeCall_f` for each method `f` that takes a struct, with every
 struct among its arguments taken apart.
 
 `event!` and `error!` take a struct where a word is not indexed, and write its
-members. A member that is dynamic, a struct or an array is refused by the
+members. A `U8` to `U248` member is a `U256`, so a value that the source made is
+tested where an event or a call of `interface!` writes it. An `error!` is a list
+of words and has no place for a test: it takes no such member. A member that is dynamic, a struct or an array is refused by the
 macro, and so is a signature whose tuple has other members than the struct.
 
 ### Bytes in a callback
