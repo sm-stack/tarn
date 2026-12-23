@@ -736,7 +736,8 @@ private partial def linkAction (cd hash eq s src : Expr) (run : Option Track := 
     return ← continueWith (mkApp4 (mkConst ``Link.write) cd s w.appArg! k)
   let read ← withTransparency .all <| whnf (mkApp2 a cd s)
   unless read.isAppOf ``RunWith.pure do throwError "expected a read, got {read}"
-  linkAction cd hash eq s (k.beta #[read.appFn!.appArg!]) run
+  let h ← linkAction cd hash eq s (k.beta #[read.appFn!.appArg!]) run
+  return mkAppN (mkConst ``Link.passed) #[e.getArg! 2,cd,s,a,read.appFn!.appArg!,k,← mkEqRefl read,(← inferType h).appArg!,h]
 
 private theorem flag_word (n : Nat) : boolWord (decide (n = 1)) = weq n 1 := by
   by_cases h : n = 1 <;> simp [boolWord, weq, h]
