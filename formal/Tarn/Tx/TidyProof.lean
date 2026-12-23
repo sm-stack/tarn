@@ -785,7 +785,7 @@ theorem one_ok {ga : Nodes} {tc : TxCall} {e : Kernel.Env} (ha : CtxOk ga m.a) (
   have le := Nat.ble_eq.mp le
   have here : value ga tc (bindWord e j a) j = a := by
     rw [show value ga tc (bindWord e j a) j = _ from Kernel.den_wvar _ _ _ _ _ (ctx_node ha node)]
-    simp [bindWord,put]
+    simp [bindWord_eq,put]
   have lt := within_word.mp (w.trans (inside_ok small))
   refine ⟨?_,here,lt⟩
   have moved := (h.move (A' := value ga tc (bindWord e j a)) (B' := B)
@@ -814,7 +814,7 @@ theorem both_ok {ga gb : Nodes} {tc : TxCall} {e e' : Kernel.Env} (ha : CtxOk ga
     rw [at_]
     refine moved.settle (by show j < s.top; omega) (by rw [at_]; exact Nat.lt_succ_self t) ?_
     rw [here,at_,show value gb tc (bindWord e' t a) t = _ from Kernel.den_wvar _ _ _ _ _ (ctx_node hb node)]
-    simp [bindWord,put]
+    simp [bindWord_eq,put]
   · cases o
 
 end steps
@@ -1243,7 +1243,7 @@ theorem follow_ok : ∀ (p : Flow) (pl : Plan) (st : Seen) (b : Flow) (js : List
         refine ih _ _ _ _ _ _ _ _ _ _ h (g.addSame (by omega) (by omega) ?_) ends
         rw [value_bind (x := y) hn (by omega),show value ga cd (bindWord e j _) j = _ from
           Kernel.den_wvar _ _ _ _ _ (ctx_node ha node)]
-        simp [bindWord,put]
+        simp [bindWord_eq,put]
       · cases c
     · simp only [Bool.cond_true,Option.any_eq_true] at c
       obtain ⟨s',o,h⟩ := c
@@ -1281,7 +1281,7 @@ theorem follow_ok : ∀ (p : Flow) (pl : Plan) (st : Seen) (b : Flow) (js : List
         rw [hi,hjs]
         refine ⟨g,?_,?_⟩
         · rw [keep _ (by omega),show value ga cd (bindWord e h.i x) h.i = _ from Kernel.den_wvar _ _ _ _ _ (ctx_node ha node)]
-          simp [bindWord,put]
+          simp [bindWord_eq,put]
         · rw [keep _ (by omega),value_bind hn (by omega)]
       have tested (x ys) (le : x ≤ value ga cd e h.count) :
           value ga cd (h.env e x ys) h.test = if x < value ga cd e h.count then 1 else 0 := by

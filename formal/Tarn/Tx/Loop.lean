@@ -66,7 +66,7 @@ theorem Same.word {ids e e'} (h : Same ids e e') {j} (hj : j ∉ ids) : e'.word 
   exact hf j hj
 
 private theorem bound_word (e : Kernel.Env) (j a : Nat) : (bindWord e j a).word j = a := by
-  simp [bindWord,put]
+  simp [bindWord_eq,put]
 
 private theorem carried (e : Kernel.Env) : ∀ js xs, js.Nodup → js.length = xs.length →
     ∀ p ∈ js.zip xs, (carry e js xs).word p.1 = p.2 % W
@@ -91,7 +91,7 @@ theorem assigned (e : Kernel.Env) : ∀ js xs, js.Nodup → js.length = xs.lengt
 private theorem bind_lt {e : Kernel.Env} (he : Bounded e) (j : Nat) {a} (ha : a < W) :
     Bounded (bindWord e j a) := by
   intro i
-  simp only [bindWord,put]
+  simp only [bindWord_eq,put]
   split <;> first | exact ha | exact he i
 
 private theorem carry_lt : ∀ {e : Kernel.Env} js xs, Bounded e → Bounded (carry e js xs)

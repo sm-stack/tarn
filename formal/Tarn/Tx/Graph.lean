@@ -197,7 +197,15 @@ theorem upper_ok {src w} (h : upper src w = true) : Valid src w := by
   exact valid_of (w.tries src) rfl srcOk midOk lowOk rfl rew facts ((whole _).trans paired)
 
 def bindWord (e : Kernel.Env) (j a : Nat) : Kernel.Env :=
-  {e with word := put e.word j a}
+  {e with word := fun q => match Nat.beq q j with | true => a | false => e.word q}
+
+theorem bindWord_eq (e : Kernel.Env) (j a : Nat) : bindWord e j a = {e with word := put e.word j a} := by
+  unfold bindWord put
+  congr
+  funext q
+  by_cases h : q = j
+  · simp [h]
+  · rw [show Nat.beq q j = false from beq_eq_false_iff_ne.mpr h]; simp [h]
 
 /-- `e'` is `e` with words of `ids` bound again. -/
 def Same (ids : List Nat) (e e' : Kernel.Env) : Prop :=
@@ -220,7 +228,7 @@ theorem Same.trans {xs ys zs e e' e''} (a : Same xs e e') (b : Same ys e' e'')
   exact ⟨f',rfl,fun j hj => (hf' j fun h => hj (hy j h)).trans (hf j fun h => hj (hx j h))⟩
 
 theorem same_bind (e j a) : Same [j] e (bindWord e j a) :=
-  ⟨_,rfl,fun i hi => by simp only [List.mem_singleton] at hi; simp [put,hi]⟩
+  ⟨_,bindWord_eq e j a,fun i hi => by simp only [List.mem_singleton] at hi; simp [put,hi]⟩
 
 theorem reach_bind {z : Kernel.Env → Prop} {e} (h : z e) (j a) : Reach [j] z (bindWord e j a) :=
   ⟨e,h,same_bind e j a⟩
@@ -250,7 +258,7 @@ private theorem sameNode {nd j} (h : freeOf j nd = true)
       Kernel.evalNode P cd Kernel.noLoops e v av nd := by
   cases nd <;> try rfl
   all_goals simp only [freeOf,bne_iff_ne] at h
-  all_goals simp [Kernel.evalNode,bindWord,put,h]
+  all_goals simp [Kernel.evalNode,bindWord_eq,put,h]
 
 private theorem before (cd : Call) (e : Kernel.Env) (j a i : Nat) :
     ∀ (g : Nodes) (n : Nat) v av, (g.take n).all (freeOf j) = true → i < v.length + n →

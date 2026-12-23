@@ -143,10 +143,10 @@ theorem recover_ok {z g w code cd} {ex : Extra} {s xs j t} {k : List Nat → Tai
       case refine_7 =>
         refine next bs _ _ ⟨s.pc+27,firstWord bs::st,ν⟩ (reach_bind hz j _) ?_ ⟨rfl,⟨⟨?_,low bs⟩,rebind fr (firstWord bs) (st := st) hm.2.1⟩,memOk_nil' _⟩
         · intro i
-          simp only [bindWord,put]
+          simp only [bindWord_eq,put]
           split <;> first | exact low bs | exact he i
         · rw [Kernel.den_wvar _ _ _ _ _ (ctx_node v.low node)]
-          simp [bindWord,put]
+          simp [bindWord_eq,put]
       · exact (step_precompile p15 (by decide) rfl).trans (by rw [call])
       · exact step_next p16 rfl
       · exact step_next p19 (by simp only [execI,d,dest]; rfl)

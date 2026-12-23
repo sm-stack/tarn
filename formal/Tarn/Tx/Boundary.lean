@@ -112,10 +112,10 @@ theorem load_ok {z g w code cd ex s q j t k} (v : Valid g w)
   have near : q.narrow = true → bindWord e j a j < 2^160 := by
     intro h
     have : a < 2^160 := by cases q <;> first | exact Nat.mod_lt _ (by decide) | exact nomatch h
-    simpa [bindWord,put] using this
+    simpa [bindWord_eq,put] using this
   have bound : Bounded (bindWord e j a) := by
     intro k
-    simp only [bindWord,put]
+    simp only [bindWord_eq,put]
     split <;> first | exact ha | exact he k
   refine onward (m' := frame ⟨s.pc+1,a::rest,m.mem⟩ own ex.ret) ?_
     (next _ _ _ ⟨reach_bind hz j a,near⟩ bound ⟨rfl,⟨⟨?_,ha⟩,rebind fr a hs⟩,rebind_mem fr a hm.2.2⟩)
@@ -125,7 +125,7 @@ theorem load_ok {z g w code cd ex s q j t k} (v : Valid g w)
     subst st
     cases q <;> first | rfl | exact congrArg (fun a => EVM.Action.next ⟨_,a :: rest,mem,own,ex.ret⟩) (Nat.mod_mod _ _).symm
   · rw [Kernel.den_wvar _ _ _ _ _ (ctx_node v.low node)]
-    simp [a,bindWord,put]
+    simp [a,bindWord_eq,put]
 
 def storeOp (temp : Bool) : EVM.Instr := if temp then .tstore else .sstore
 
