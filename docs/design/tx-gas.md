@@ -223,6 +223,34 @@ does. Build the projects first.
 | deployer | unknown selector | reverts | 82 | 82 |
 | deployer | a byte short | reverts | 108 | 108 |
 | deployer | value where none is taken | reverts | 108 | 108 |
+| checked | average, nothing sold | reverts | 2409 | 2409 |
+| checked | mul | ok | 139 | 139 |
+| checked | mul, by zero | ok | 139 | 139 |
+| checked | mul, a product past 256 bits | reverts | 154 | 154 |
+| checked | div | ok | 132 | 132 |
+| checked | div, by zero | reverts | 136 | 136 |
+| checked | mod | ok | 154 | 154 |
+| checked | mod, by zero | reverts | 158 | 158 |
+| checked | mix | ok | 322 | 322 |
+| checked | mix, by zero | reverts | 276 | 276 |
+| checked | literals | ok | 304 | 304 |
+| checked | product, 3 | ok | 733 | 733 |
+| checked | product, the second is over | reverts | 585 | 585 |
+| checked | rank, less | ok | 335 | 335 |
+| checked | rank, equal | ok | 340 | 340 |
+| checked | rank, greater | ok | 338 | 338 |
+| checked | within | ok | 2438 | 2438 |
+| checked | within, the owner | ok | 2438 | 2438 |
+| checked | sell, first | ok | 28370 | 116390 |
+| checked | sell, later | ok | 11270 | 18470 |
+| checked | sell, too many | reverts | 2438 | 2438 |
+| checked | sell, by another | reverts | 2396 | 2396 |
+| checked | average | ok | 2405 | 2405 |
+| checked | discount | ok | 2488 | 2488 |
+| checked | discount, over a hundred | reverts | 349 | 349 |
+| checked | unknown selector | reverts | 267 | 267 |
+| checked | a byte short | reverts | 68 | 68 |
+| checked | value where none is taken | reverts | 68 | 68 |
 | pool | creation transaction | ok | 795812 | 5465296 |
 | pool | swap, no shares yet | reverts | 2588 | 2588 |
 | pool | seed | ok | 75076 | 339936 |
@@ -268,6 +296,7 @@ does. Build the projects first.
 | payouts | 672 | 134400 | 1028160 |
 | errors | 727 | 145400 | 1112310 |
 | deployer | 367 | 73400 | 561510 |
+| checked | 2020 | 404000 | 3090600 |
 | pool | 3232 | 646400 | 4944960 |
 
 ## What the stack costs

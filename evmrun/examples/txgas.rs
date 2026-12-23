@@ -472,6 +472,45 @@ fn deployer() -> Run {
     r
 }
 
+/// Checked `*`, `/` and `%`, and the comparisons.
+fn checked() -> Run {
+    let mut r = Run::new("checked");
+    let two = |name: &str, a, b| encode(&format!("{name}(uint256,uint256)"), &[n(a), n(b)]);
+    let mix = |a, b, c| encode("mix(uint256,uint256,uint256)", &[n(a), n(b), n(c)]);
+    let product = |xs: &[U256]| encode("product(uint256[])", &[&[n(32), n(xs.len() as u64)], xs].concat());
+    let within = |x, who| encode("within(uint256,address)", &[n(x), word(who)]);
+    let sell = |count| encode("sell(uint256)", &[n(count)]);
+    r.set(n(0), word(ANN));
+    r.set(n(1), n(30));
+    r.fails("average, nothing sold", BOB, 0, &encode("average(uint256)", &[n(900)]));
+    r.ok("mul", BOB, 0, &two("mul", 6, 7));
+    r.ok("mul, by zero", BOB, 0, &two("mul", 0, 7));
+    r.fails("mul, a product past 256 bits", BOB, 0, &encode("mul(uint256,uint256)", &[U256::MAX, n(2)]));
+    r.ok("div", BOB, 0, &two("div", 42, 5));
+    r.fails("div, by zero", BOB, 0, &two("div", 42, 0));
+    r.ok("mod", BOB, 0, &two("mod", 42, 5));
+    r.fails("mod, by zero", BOB, 0, &two("mod", 42, 0));
+    r.ok("mix", BOB, 0, &mix(5, 6, 7));
+    r.fails("mix, by zero", BOB, 0, &mix(5, 0, 7));
+    r.ok("literals", BOB, 0, &encode("literals(uint256)", &[n(1000)]));
+    r.ok("product, 3", BOB, 0, &product(&[n(2), n(3), n(4)]));
+    r.fails("product, the second is over", BOB, 0, &product(&[U256::MAX, n(3), n(4)]));
+    r.ok("rank, less", BOB, 0, &two("rank", 1, 2));
+    r.ok("rank, equal", BOB, 0, &two("rank", 2, 2));
+    r.ok("rank, greater", BOB, 0, &two("rank", 2, 1));
+    r.ok("within", BOB, 0, &within(11, BOB));
+    r.ok("within, the owner", BOB, 0, &within(11, ANN));
+    r.ok("sell, first", ANN, 0, &sell(5));
+    r.ok("sell, later", ANN, 0, &sell(5));
+    r.fails("sell, too many", ANN, 0, &sell(1001));
+    r.fails("sell, by another", BOB, 0, &sell(5));
+    r.ok("average", BOB, 0, &encode("average(uint256)", &[n(900)]));
+    r.ok("discount", BOB, 0, &encode("discount(uint256)", &[n(15)]));
+    r.fails("discount, over a hundred", BOB, 0, &encode("discount(uint256)", &[n(101)]));
+    r.misses(&two("mul", 1, 1));
+    r
+}
+
 fn pool() -> Run {
     let (one, two) = (OTHER, ROUTER);
     let mut r = Run::created("pool", &[word(one), word(two), word(ANN), n(30)]);
@@ -562,7 +601,7 @@ fn compare(old: &str, runs: &[Run]) -> bool {
 
 fn main() {
     let args: Vec<_> = std::env::args().skip(1).collect();
-    let runs = [erc20(), vault(), permit(), erc721(), router(), factory(), batch(), payouts(), errors(), deployer(), pool()];
+    let runs = [erc20(), vault(), permit(), erc721(), router(), factory(), batch(), payouts(), errors(), deployer(), checked(), pool()];
     match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         [] => {
             println!("{HEAD}");
