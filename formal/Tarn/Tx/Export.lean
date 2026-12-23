@@ -47,6 +47,11 @@ inductive Arms where
   | loop (pre : Ap) (slot : Nat) (body rest : Arms)
   /-- The words the next turn starts from. -/
   | next (body : Ap)
+  /-- `pre` ends in the test. Both sides can lead to `rest`, with `count`
+      words in the variables from `slot` on. -/
+  | join (pre : Ap) (slot count : Nat) (yes no rest : Arms)
+  /-- The words that the join of this arm starts from. -/
+  | pass (body : Ap)
 
 /-! `Effect` is a pinned type. A LOG data count that no LOG has stands
 for one of these: a read of the code's own words, ecrecover, a calldata
@@ -269,9 +274,30 @@ private def compared (nodes : Array Kernel.Node) : Flow → Option Nat
     | _ => none
   | _ => none
 
+/-- An arm in which the ends at a join, `.next []`, name the words `js` that
+    the join binds. -/
+private def Flow.landing (js : List Nat) : Flow → Flow
+  | .next [] ys => (ys.zip js).foldr (fun (y,j) p => .alias y j p) .pass
+  | .read q j p => .read q j (p.landing js)
+  | .write t x y p => .write t x y (p.landing js)
+  | .log d ts p => .log d ts (p.landing js)
+  | .branch i a b p => .branch i a b (p.landing js)
+  | .require i d p => .require i d (p.landing js)
+  | .choose i a b => .choose i (a.landing js) (b.landing js)
+  | .arg i j p => .arg i j (p.landing js)
+  | .recover xs j p => .recover xs j (p.landing js)
+  | .ask q x j p => .ask q x j (p.landing js)
+  | .look q j p => .look q j (p.landing js)
+  | .code a o ids p => .code a o ids (p.landing js)
+  | .create a s x j p => .create a s x j (p.landing js)
+  | .reply o j p => .reply o j (p.landing js)
+  | .loop h body rest => .loop h body (rest.landing js)
+  | p => p
+
 -- `turn` holds, inside a loop, its carried words and the next index. A
--- turn's arms end at the back edge, so none of them is a method.
-private def lowerArms (turn : Option (List Nat × Nat)) (env : Trie Nat) : Arms → Emit (Nat × Flow)
+-- turn's arms end at the back edge, so none of them is a method. Nor is one
+-- that ends at a join, `inner`.
+private def lowerArms (turn : Option (List Nat × Nat)) (inner : Bool) (env : Trie Nat) : Arms → Emit (Nat × Flow)
   | .leaf body => graph (fun _ xs => do
       let id ← effect "Return" xs
       return (id,.finish xs)) env body
@@ -309,22 +335,37 @@ private def lowerArms (turn : Option (List Nat × Nat)) (env : Trie Nat) : Arms 
       let head ← effect "Head" (i::js)
       let test ← node (.op .lt [i,n])
       let ctx := ((i::js).foldl (fun (t : Trie Nat × Nat) j => (t.1.put (t.2+1) t.2 j,t.2+1)) (ctx,slot)).1
-      let (a,y) ← lowerArms (some (js,up)) ctx body
+      let (a,y) ← lowerArms (some (js,up)) inner ctx body
       modify fun g => {g with last := some head}
-      let (b,k) ← lowerArms turn ctx rest
+      let (b,k) ← lowerArms turn inner ctx rest
       modify fun g => {g with last := some head}
       let id ← effect "Select" [test,a,b]
       return (id,.loop ⟨i,start,test,up,n,js,inits⟩ y k)) env pre
+  | .pass body => graph (fun _ ys => do
+      let id ← effect "Pass" ys
+      return (id,.next [] ys)) env body
+  | .join pre slot count yes no rest => graph (fun ctx xs => do
+      let [x] := xs | throw "expected the test of an `if`"
+      let prev := (← get).last
+      let (a,y) ← lowerArms none true ctx yes
+      modify fun g => {g with last := prev}
+      let (b,n) ← lowerArms none true ctx no
+      modify fun g => {g with last := prev}
+      discard <| effect "Join" [x,a,b]
+      let js ← (List.range count).mapM fun _ => effect "Joined" []
+      let ctx := (js.foldl (fun (t : Trie Nat × Nat) j => (t.1.put (t.2+1) t.2 j,t.2+1)) (ctx,slot)).1
+      let (r,p) ← lowerArms turn inner ctx rest
+      return (r,.branch x (y.landing js) (n.landing js) p)) env pre
   | .sel preludeAp yes no => graph (fun ctx xs => do
       let [x] := xs | throw "expected a selector predicate"
       let prev := (← get).last
-      let (a,y) ← lowerArms turn ctx yes
+      let (a,y) ← lowerArms turn inner ctx yes
       modify fun g => {g with last := prev}
-      let (b,n) ← lowerArms turn ctx no
+      let (b,n) ← lowerArms turn inner ctx no
       modify fun g => {g with last := prev}
       let id ← effect "Select" [x,a,b]
       -- An error is a way out of the arm it is in, and no arm of its own.
-      if turn.isSome || yes.fails || no.fails then return (id,.choose x y n)
+      if turn.isSome || inner || yes.fails || no.fails then return (id,.choose x y n)
       -- A table that splits its selectors goes on with the same word on both
       -- sides. Each is more of the table and no method.
       let nodes := (← get).nodes
@@ -333,7 +374,7 @@ private def lowerArms (turn : Option (List Nat × Nat)) (env : Trie Nat) : Arms 
       return (id,.choose x (.method y) (if no.chooses then n else .method n))) env preludeAp
 
 def lowerMany (body : Arms) : Except String (Entry × Tarn.Graph) := do
-  let ((out,p),g) ← (lowerArms none .nil body).run {}
+  let ((out,p),g) ← (lowerArms none false .nil body).run {}
   return (⟨g.nodes.toList,p⟩,⟨P, [], g.lines.toList, [out], []⟩)
 
 /-- The aliases in a forwarded flow, and for each write in the order of
@@ -400,7 +441,9 @@ def redraw (a : Entry) (g : Tarn.Graph) : Except String Tarn.Graph := do
           before := before.push (toString i,prev)
           line := zero
         at_ := at_+1
-      if let some (_,y) := aliases.find? (·.1 == i) then line := s!"effect Carry {prev} {y}"
+      -- The words of a join have a value in each arm.
+      if op != "Joined" then
+        if let some (_,y) := aliases.find? (·.1 == i) then line := s!"effect Carry {prev} {y}"
     out := out.push line
   unless at_ == writes.size do throw "the graph has other writes than the flow"
   return {g with nodes := out.toList}

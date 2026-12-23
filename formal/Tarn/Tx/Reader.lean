@@ -3,10 +3,30 @@ import Tarn.Surface.Read
 import Tarn.Tx.SignedLink
 import Tarn.Tx.Immutable
 import Tarn.Tx.Turns
+import Tarn.Tx.Joining
 import Tarn.Tx.Export
 
 namespace Tarn.Read
 open Lean Meta Elab Command Tx
+
+register_option tarn.joins : Nat := {
+  defValue := 256
+  descr := "a method in which paths meet is compiled with one copy of what follows if two would repeat more steps than this"
+}
+
+/-- The key `join_after` of the project's `Tarn.toml`, in the directory above
+    the one of this file. The option goes before it. -/
+private def joinAfter : CommandElabM Nat := do
+  let o ← getOptions
+  if o.contains `tarn.joins then return tarn.joins.get o
+  try
+    let dir := (← IO.FS.realPath (← getFileName)).parent.getD "."
+    let lines ← IO.FS.lines (dir / ".." / "Tarn.toml")
+    let given := lines.findSome? fun l => match l.splitOn "=" with
+      | [k,v] => if k.trimAscii.toString == "join_after" then ((v.splitOn "#").headD "").trimAscii.toString.toNat? else none
+      | _ => none
+    return given.getD (tarn.joins.get o)
+  catch _ => return tarn.joins.get o
 
 /-- Run `x` with room to read and check a large entry, and with more where the
     file asks for more. A limit of 0 is none. The options of the file are as
@@ -86,6 +106,11 @@ private partial def stateWords (type a : Expr) : MetaM (Array Expr) := do
   let part (i : Nat) := if a.isAppOfArity ``Prod.mk 4 then a.getArg! (2+i) else .proj ``Prod i a
   return (← stateWords (type.getArg! 0) (part 0)) ++ (← stateWords (type.getArg! 1) (part 1))
 
+private partial def stateSize (type : Expr) : MetaM Nat := do
+  let type ← whnfR type
+  if type.isAppOfArity ``Prod 2 then return (← stateSize (type.getArg! 0)) + (← stateSize type.appArg!)
+  return if type.isAppOf ``PUnit then 0 else 1
+
 private partial def stateOf (type : Expr) (xs : List Expr) : MetaM Expr := do
   let type ← whnfR type
   if type.isAppOf ``PUnit then return mkConst ``PUnit.unit type.getAppFn.constLevels!
@@ -93,6 +118,15 @@ private partial def stateOf (type : Expr) (xs : List Expr) : MetaM Expr := do
     return mkAppN (mkConst ``Prod.mk type.getAppFn.constLevels!)
       #[type.getArg! 0,type.getArg! 1,← stateOf (type.getArg! 0) (xs.take 1),← stateOf (type.getArg! 1) (xs.drop 1)]
   return mkApp (mkConst ``taggedWord) xs.head!
+
+/-- A state of U256 words. -/
+private partial def stateFrom (type : Expr) (xs : List Expr) : MetaM Expr := do
+  let type ← whnfR type
+  if type.isAppOf ``PUnit then return mkConst ``PUnit.unit type.getAppFn.constLevels!
+  let x::rest := xs | throwError "a state has too few words"
+  if rest.isEmpty then return x
+  return mkAppN (mkConst ``Prod.mk type.getAppFn.constLevels!)
+    #[type.getArg! 0,type.getArg! 1,x,← stateFrom (type.getArg! 1) rest]
 
 /-- `f` of a state that is written out, with its parts taken. -/
 private def onState (f : Expr) (args : Array Expr) : Expr :=
@@ -274,8 +308,11 @@ private def sum? (a : Expr) : Option (Bool × Bool × Expr × Expr) := do
     pick x true ``HAdd.hAdd ``HSub.hSub
   else pick a false ``Surface.Checked.add ``Surface.Checked.sub
 
+/-- Stands for the end of an arm that goes on to its join, while it is read. -/
+private def landed {σ : Type} (_ : σ) : Link.Entry := fun _ _ => .halts
+
 private def txHead (e : Expr) : MetaM (Option ActionHead) := do
-  if e.isAppOf ``Link.loop || e.isAppOf ``Link.leave then return some (.result e)
+  if [``Link.loop,``Link.leave,``Link.joined,``landed].any e.isAppOf then return some (.result e)
   if e.isAppOfArity ``Link.asked 3 then return ← askHead (e.getArg! 0) (e.getArg! 1) e.appArg!
   if e.isAppOfArity ``Link.made 4 then
     return ← madeHead (e.getArg! 0) (e.getArg! 1) (e.getArg! 2) e.appArg!
@@ -440,6 +477,32 @@ private partial def readArms (fault : IO.Ref (Array Nat)) (call : Expr) : ReadM 
   if t.isAppOf ``Link.leave then
     let xs ← items (← head #[] (← mkListLit (mkConst ``Nat) (← stateWords (t.getArg! 0) t.appArg!).toList))
     return mkApp (mkConst ``DAG.Arms.next) (← block xs.toArray)
+  if t.isAppOfArity ``landed 2 then
+    let xs ← items (← head #[] (← mkListLit (mkConst ``Nat) (← stateWords (t.getArg! 0) t.appArg!).toList))
+    return mkApp (mkConst ``DAG.Arms.pass) (← block xs.toArray)
+  if t.isAppOfArity ``Link.joined 4 then
+    let #[type,_,rest,arms] := t.getAppArgs | throwError "expected two paths that meet"
+    -- After an arm that calls the return buffer holds another reply.
+    if Joining.replies arms && usesReply rest then
+      throwError "a reply from before an `if` is read after it, and one side makes a call. Read the word before the `if`."
+    let .lam _ to body _ := arms.consumeMData | throwError "a join names what follows"
+    let body ← withLocalDeclD `next to fun j => return (body.instantiate1 j).replace fun
+      | .app f x => if f == j then some (mkApp2 (mkConst ``landed) type x) else none
+      | _ => none
+    let body := body.consumeMData
+    unless body.isAppOfArity ``_root_.ite 5 do throwError "paths meet that no `if` parts"
+    let c ← test (← condition (body.getArg! 1))
+    let pre ← block #[mkApp (mkConst ``Cnd.word) c]
+    let parent ← get
+    let yes ← readArms fault (body.getArg! 3)
+    set parent
+    let no ← readArms fault body.appArg!
+    let slot := parent.depth
+    let count ← stateSize type
+    set {parent with depth := slot + count}
+    let vars ← (List.range count).mapM fun j => newAtom (mkApp (mkConst ``E.var) (mkRawNatLit (slot+j))) false
+    let rest ← readArms fault (onState rest #[← stateOf type vars])
+    return mkAppN (mkConst ``DAG.Arms.join) #[pre,mkRawNatLit slot,mkRawNatLit count,yes,no,rest]
   if t.isAppOf ``Link.loop then
     let #[type,n,init,turn,rest] := t.getAppArgs | throwError "expected a loop"
     -- A turn that calls leaves another reply for the next one and the rest.
@@ -603,10 +666,30 @@ private structure Track where
   count : Nat := 0
   part : Name
   doors : Array Door := #[]
+  /-- The joins around here: what stands for the rest of each, and why. -/
+  joins : List (Expr × Expr) := []
+  /-- Whether the source has a join. The run is then followed everywhere. -/
+  whole : Bool := false
 
 private def Track.door? (t : Track) (p : Expr) : Option Door := do
   let n ← numberOf? p
   t.doors.find? (·.selector == n)
+
+/-- The step that the graph's run is at, if it is followed everywhere. -/
+private def Track.here (t : Option Track) (c : Name) : MetaM (Option (Track × Array Expr)) := do
+  let some t := t | return none
+  unless t.whole do return none
+  let some (d,all,_) ← stepRun t.run | throwError "the graph ends before the source, which goes on with {c}"
+  unless d == c do throwError "the graph has {d} where the source has {c}"
+  return some (t,all)
+
+/-- The run `all` goes on with `p`, after a step that wrote `d` to the return
+    buffer or none. -/
+private def goOn (all : Array Expr) (p e s : Expr) (d : Option Expr := none) : Expr :=
+  let ex := match d with
+    | none => all[2]!
+    | some d => mkApp3 (mkConst ``Extra.mk) d (mkApp (mkConst ``Extra.image) all[2]!) (mkApp (mkConst ``Extra.args) all[2]!)
+  mkAppN (mkConst ``DAG.Flow.eval) #[all[0]!,all[1]!,ex,p,all[3]!,e,s]
 
 /-- `v` of `⟨v,_⟩.val`. -/
 private partial def value? : Expr → Option Expr
@@ -637,6 +720,7 @@ private partial def linkAction (cd hash eq s src : Expr) (run : Option Track := 
       | none => unused (t.part ++ `part)
     hoist name (← mkEq (mkApp2 src cd s) t.run) h
   if let .letE _ _ v body _ := e then return ← linkAction cd hash eq s (body.instantiate1 v) run
+  if let some (_,h) := run.bind fun t => t.joins.find? (·.1 == e.getAppFn) then return mkApp2 h e.appArg! s
   if [``deploy,``Link.leave,``Tx.relay,``Tx.bubble,``Tx.destroy,``Link.abort].any e.isAppOf then return ← mkEqRefl (mkApp2 e cd s)
   if e.isAppOf ``Link.loop then
     let #[type,n,init,turn,rest] := e.getAppArgs | throwError "expected a loop"
@@ -644,17 +728,51 @@ private partial def linkAction (cd hash eq s src : Expr) (run : Option Track := 
     let list := toTypeExpr (List Nat)
     let make (ys : Expr) := mkApp3 (mkConst ``Carried.make) type inst ys
     let own := mkConst ``Own
+    let nat := mkConst ``Nat
+    let looped ← Track.here run ``DAG.Flow.loop
     let run ← mkArrow list (← mkArrow own (mkConst ``Run))
     let (B,hb) ← withLocalDeclD `i (mkConst ``Nat) fun i => withLocalDeclD `ys list fun ys =>
       withLocalDeclD `k run fun k => withLocalDeclD `s own fun s => do
         let next ← withLocalDeclD `b type fun b =>
           mkLambdaFVars #[b] (mkApp k (mkApp3 (mkConst ``Carried.words) type inst b))
-        let h ← linkAction cd hash eq s (turn.beta #[i,make ys,next])
+        let on := looped.map fun (t,all) =>
+          let words := mkApp4 (mkConst ``List.map [0,0]) nat nat (mkApp (mkConst ``Kernel.Env.word) (.bvar 0)) (mkApp (mkConst ``DAG.Head.js) all[6]!)
+          let next := .lam `e (mkConst ``Kernel.Env) (.app k words) .default
+          {t with run := goOn (all.set! 3 next) all[7]! (mkApp4 (mkConst ``DAG.Head.env) all[6]! all[4]! i ys) s}
+        let h ← linkAction cd hash eq s (turn.beta #[i,make ys,next]) on
         return (← mkLambdaFVars #[i,ys,k,s] (← inferType h).appArg!,← mkLambdaFVars #[i,ys,k,s] h)
     let (R,hr) ← withLocalDeclD `ys list fun ys => withLocalDeclD `s own fun s => do
-      let h ← linkAction cd hash eq s (rest.beta #[make ys])
+      let on := looped.map fun (t,all) =>
+        let count := (mkApp2 all[0]! all[4]! (mkApp (mkConst ``DAG.Head.count) all[6]!)).headBeta
+        {t with run := goOn all all[8]! (mkApp4 (mkConst ``DAG.Head.env) all[6]! all[4]! count ys) s}
+      let h ← linkAction cd hash eq s (rest.beta #[make ys]) on
       return (← mkLambdaFVars #[ys,s] (← inferType h).appArg!,← mkLambdaFVars #[ys,s] h)
     return mkAppN (mkConst ``Link.turned) #[type,inst,cd,s,n,init,turn,rest,B,R,hb,hr]
+  if e.isAppOfArity ``Link.joined 4 then
+    let #[type,_,after,arms] := e.getAppArgs | throwError "expected two paths that meet"
+    let some (t,all) ← Track.here run ``DAG.Flow.branch | throwError "no rule for paths that meet here"
+    let #[v,_,ex,k,env,_,i,a,b,p] := all | throwError "expected a branch"
+    let inst ← synthInstance (← mkAppM ``Carried #[type])
+    let count ← stateSize type
+    -- The words of the join are the last ones that its arms bind.
+    let bound := (← #[a,b].mapM fun p => return (← unsafe evalExpr DAG.Flow (mkConst ``DAG.Flow) p).binds).toList.flatten
+    let hi := bound.foldl (fun m j => max m (j+1)) 0
+    let mid := hi - count
+    let lo := bound.foldl min mid
+    let same ← mkEqRefl (mkConst ``Bool.true)
+    let rule := mkAppN (mkConst ``Link.met)
+      (#[type,inst,cd,s,after,arms,v,ex,i,a,b,p,k,env] ++ #[lo,mid,count].map mkRawNatLit ++ #[same,same])
+    let .forallE _ hb (.forallE _ hr _ _) _ ← inferType rule | throwError "expected a rule"
+    let proved (goal : Expr) (n : Nat) (go : Array Expr → Expr → MetaM Expr) : MetaM Expr := do
+      let h ← forallBoundedTelescope goal n fun xs goal => do
+        mkLambdaFVars xs (← mkExpectedTypeHint (← go xs goal) goal)
+      hoist (← unused (t.part ++ `part)) goal h
+    let hb ← proved hb 3 fun xs goal =>
+      linkAction cd hash eq s (arms.beta #[xs[0]!]) (some {t with run := goal.appArg!, count := 1, joins := (xs[0]!,xs[2]!)::t.joins})
+    let hr ← proved hr 2 fun xs goal => do
+      let words := (List.range' mid count).map fun j => mkApp (mkConst ``wordOf) (.app xs[0]! (mkRawNatLit j))
+      linkAction cd hash eq xs[1]! (onState after #[← stateFrom type words]) (some {t with run := goal.appArg!, count := 1})
+    return mkApp2 rule hb hr
   if e.isAppOfArity ``Link.asked 3 then
     let k := e.appArg!
     let (R,h) ← withLocalDeclD `d (toTypeExpr (List Nat)) fun d => withLocalDeclD `w (mkConst ``Nat) fun w =>
@@ -668,9 +786,12 @@ private partial def linkAction (cd hash eq s src : Expr) (run : Option Track := 
     return mkAppN (mkConst ``Link.asks) #[cd,s,e.getArg! 0,e.getArg! 1,k,R,h]
   if e.isAppOfArity ``Link.made 4 then
     let k := e.appArg!
+    let here ← Track.here run ``DAG.Flow.create
     let (R,h) ← withLocalDeclD `d (toTypeExpr (List Nat)) fun d => withLocalDeclD `w (mkConst ``Nat) fun w =>
       withLocalDeclD `s (mkConst ``Own) fun s => do
-        let h ← linkAction cd hash eq s (k.beta #[w,d])
+        let on := here.map fun (t,all) =>
+          {t with run := goOn all all[10]! (mkApp3 (mkConst ``DAG.bindWord) all[4]! all[9]! w) s d}
+        let h ← linkAction cd hash eq s (k.beta #[w,d]) on
         return (← mkLambdaFVars #[d,w,s] (← inferType h).appArg!,← mkLambdaFVars #[d,w,s] h)
     return mkAppN (mkConst ``Link.makes) #[cd,s,e.getArg! 0,e.getArg! 1,e.getArg! 2,k,R,h]
   if let some b ← actionBody? ``Tx e then return ← linkAction cd hash eq s b run
@@ -749,20 +870,31 @@ private partial def linkAction (cd hash eq s src : Expr) (run : Option Track := 
     let args := if rule == ``Link.mapping then #[cd,hash,eq] else #[cd]
     return ← continueWith (mkAppN (mkConst rule) (args ++ #[s,a.appFn!.appArg!,a.appArg!,k]))
   if a.isAppOfArity ``Tx.recover 4 then
+    let here ← Track.here run ``DAG.Flow.recover
     let (R,hk) ← withLocalDeclD `d (toTypeExpr (List Nat)) fun d => withLocalDeclD `a (mkConst ``Nat) fun x => do
-      let h ← linkAction cd hash eq s (k.beta #[x])
+      let on := here.map fun (t,all) =>
+        {t with run := goOn all all[8]! (mkApp3 (mkConst ``DAG.bindWord) all[4]! all[7]! x) s d}
+      let h ← linkAction cd hash eq s (k.beta #[x]) on
       return (← mkLambdaFVars #[d,x] (← inferType h).appArg!,← mkLambdaFVars #[d,x] h)
     return mkAppN (mkConst ``Link.recovered) (#[cd,s] ++ a.getAppArgs ++ #[k,R,hk])
-  let under (x : Name) (type : Expr) : MetaM (Expr × Expr) := withLocalDeclD x type fun x => do
-    let h ← linkAction cd hash eq s (k.beta #[x])
+  let under (x : Name) (type : Expr) (on : Expr → Option Track) : MetaM (Expr × Expr) := withLocalDeclD x type fun x => do
+    let h ← linkAction cd hash eq s (k.beta #[x]) (on x)
     return (← mkLambdaFVars #[x] (← inferType h).appArg!,← mkLambdaFVars #[x] h)
   for (name,look) in [(``Tx.gas,``DAG.Look.gas),(``Tx.balance,``DAG.Look.balance),
       (``Tx.codeSize,``DAG.Look.codeSize),(``Tx.codeHash,``DAG.Look.codeHash)] do
     if a.getAppFn.isConstOf name then
-      let (R,hk) ← under `n (mkConst ``Nat)
+      let here ← Track.here run ``DAG.Flow.look
+      let (R,hk) ← under `n (mkConst ``Nat) fun n => here.map fun (t,all) =>
+        {t with run := goOn all all[8]! (mkApp3 (mkConst ``DAG.bindWord) all[4]! all[7]! n) s}
       return mkAppN (mkConst ``Link.looked) #[cd,s,mkAppN (mkConst look) a.getAppArgs,k,R,hk]
   if a.isAppOfArity ``Tx.codeWords 3 then
-    let (R,hk) ← under `f (← mkArrow (mkConst ``Nat) (mkConst ``U256))
+    let here ← Track.here run ``DAG.Flow.code
+    let n := (← getNatValue? (a.getArg! 2)).getD 0
+    let (R,hk) ← under `f (← mkArrow (mkConst ``Nat) (mkConst ``U256)) fun f => here.map fun (t,all) =>
+      let word (i : Nat) := mkApp2 (mkConst ``Word256.val) (mkConst ``Domain.uint) (.app f (mkRawNatLit i))
+      let words := (List.range n).foldr (fun i ws => mkApp3 (mkConst ``List.cons [0]) (mkConst ``Nat) (word i) ws)
+        (.app (mkConst ``List.nil [0]) (mkConst ``Nat))
+      {t with run := goOn all all[9]! (mkApp3 (mkConst ``DAG.assign) all[4]! all[8]! words) s}
     return mkAppN (mkConst ``Link.coded) (#[cd,s] ++ a.getAppArgs ++ #[k,R,hk])
   if a.isAppOfArity ``Tx.replyWord 2 then
     return ← continueWith (mkApp5 (mkConst ``Link.replied) cd s (a.getArg! 0) a.appArg! k)
@@ -1106,6 +1238,7 @@ private def casts : Array Name :=
 def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (Name × Syntax) := #[])
     (first : Array Name := #[]) : CommandElabM Unit := do
   let .defnInfo info ← getConstInfo name | throwError "expected a definition"
+  let most ← joinAfter
   let (value,proof) ← liftTermElabM do
     let handlers := methods.map (·.1)
     let at_ (h : Name) := (methods.find? (·.1 == h)).map (·.2)
@@ -1156,14 +1289,53 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
       if let some r ← recoded e then return .visit r
       if let some t ← retested e then return .visit {expr := t}
       base.post e
+    -- The same with joins, and whether there was one to make.
+    let met ← IO.mkRef false
+    let early ← IO.mkRef false
+    let named (e : Expr) : Simp.SimpM Simp.Step := do
+      let some e ← Joining.named e | return .continue
+      met.set true
+      return .visit {expr := e}
+    let joining (e : Expr) : Simp.SimpM Simp.Step := do
+      -- `Link.range` where a loop starts from an argument as the table has
+      -- it, whose type is a word only once unfolded. The table's own pass
+      -- comes to it too late.
+      if e.isAppOfArity ``Bind.bind 6 && (e.getArg! 4).isAppOfArity ``ForIn.forIn 8 then
+        let range := (e.getArg! 4).getArg! 5
+        let other := (← inferType ((e.getArg! 4).getArg! 6)) != (e.getArg! 4).getArg! 4
+        if other && range.isAppOfArity ``Std.Legacy.Range.mk 4 && (range.getArg! 0).nat? == some 0 && (range.getArg! 2).nat? == some 1 then
+          let h := mkAppN (mkConst ``Link.range) #[(e.getArg! 4).getArg! 4,range.getArg! 1,range.appArg!,
+            (e.getArg! 4).getArg! 6,(e.getArg! 4).appArg!,e.appArg!]
+          let some (_,_,to) := (← inferType h).eq? | throwError "expected an equation"
+          early.set true
+          return .visit {expr := to.headBeta,proof? := some h}
+      if e.isAppOfArity ``Bind.bind 6 && Joining.forks (e.getArg! 4) then
+        if let some t ← retested e then return .visit {expr := t}
+        met.set true
+        if let some (e,h) ← Joining.spreads e then return .visit {expr := e,proof? := some h}
+        unless ← Joining.isEntry (← inferType e) do return .continue
+      if let some (e,h) ← Joining.settles lane? e then return .visit {expr := e,proof? := h}
+      post e
+    -- As one path after another where that repeats little.
+    let run (e : Expr) (ctx : Simp.Context) : MetaM Simp.Result := do
+      met.set false
+      early.set false
+      let pre (e : Expr) : Simp.SimpM Simp.Step := do
+        match ← named e with
+        | .continue none => base.pre e
+        | step => return step
+      let (r,_) ← Simp.main e ctx (methods := {base with pre, post := joining})
+      let (some_,early) := (← met.get,← early.get)
+      if some_ && Joining.copied r.expr > most || !some_ && !early then return r
+      return (← Simp.main e ctx (methods := {base with post})).1
     if handlers.isEmpty then
-      let (r,_) ← Simp.main info.value closed (methods := {base with post})
+      let r ← run info.value closed
       return (← plainTests r.expr,← r.getProof)
     for n in handlers do rules ← rules.addDeclToUnfold n
     let opened ← Simp.mkContext config (simpTheorems := #[rules])
     let arm (e : Expr) : Simp.SimpM Simp.Step := do
       let some h := handlerOf handlers e | return .continue
-      let (r,_) ← try Simp.main e opened (methods := {base with post}) catch e =>
+      let r ← try run e opened catch e =>
         match at_ h with
         | some s => throwErrorAt s e.toMessageData
         | none => throw e
@@ -1200,21 +1372,28 @@ private def addGraph (read : Name) : MetaM (Expr × Expr) := do
   if let some e ← addWithin (.thmDecl {name := valid, levelParams := [], type, value}) then throw e
   return (mkConst name,mkConst valid)
 
+private def joins (source : Name) : MetaM Bool :=
+  return ((← getConstInfo source).value!.find? (·.isConstOf ``Link.joined)).isSome
+
 private def linkCreate (name source : Name) : MetaM Unit := do
   let list := toTypeExpr (List Nat)
   let lhs := mkConst source
   let read := mkConst (name ++ `read)
+  let (graph,ok) ← addGraph (name ++ `read)
+  let whole ← joins source
   let proof ← withLocalDeclD `image list fun image => withLocalDeclD `args list fun args =>
     withLocalDeclD `cd (mkConst ``TxCall) fun cd => do
     withLocalDeclD `hash (← mkArrow list (mkConst ``Nat)) fun hash =>
     withLocalDeclD `eq (mkApp2 (mkConst ``DAG.Represents) cd hash) fun eq =>
     withLocalDeclD `pre (mkConst ``Own) fun pre => do
+      let data := mkApp3 (mkConst ``Extra.mk) (toExpr ([] : List Nat)) image args
+      let run := (← delta? (mkAppN (mkConst ``DAG.sourceRun) #[read,graph,cd,hash,pre,data])).map (·.headBeta)
       let h ← linkAction cd hash eq pre (mkApp2 lhs image args)
+        (if whole then run.map ({run := ·, part := name ++ `link, whole}) else none)
       mkLambdaFVars #[image,args,cd,hash,eq,pre] h
   let type ← withLocalDeclD `image list fun image => withLocalDeclD `args list fun args => do
     mkForallFVars #[image,args] (← mkEq (mkApp2 (mkConst name) image args)
       (mkApp3 (mkConst ``DAG.Entry.runWith) read image args))
-  let (graph,ok) ← addGraph (name ++ `read)
   let value := mkApp5 (mkConst ``DAG.linkedWith) read graph ok lhs proof
   if let some e ← addWithin (.thmDecl {name := name ++ `stdCore, type, value, levelParams := []}) then throw e
 
@@ -1240,6 +1419,7 @@ private def linkEntry (name source : Name) (link : Name) (doors : Array Door) : 
   let words ← dataWords (← getConstInfo source).value!
   let read := mkConst (name ++ `read)
   let image ← embedded (← getConstInfo source).value!
+  let whole ← joins source
   let nil := toExpr ([] : List Nat)
   let rhs := match words,image with
     | none, none => mkApp (mkConst ``DAG.Entry.run) read
@@ -1254,7 +1434,7 @@ private def linkEntry (name source : Name) (link : Name) (doors : Array Door) : 
       let data := mkApp3 (mkConst ``Extra.mk) nil ((image.map mkConst).getD nil)
         ((words.map fun n => mkApp2 (mkConst ``ownData) n cd).getD nil)
       let run := (← delta? (mkAppN (mkConst ``DAG.sourceRun) #[read,graph,cd,hash,pre,data])).map (·.headBeta)
-      let h ← linkAction cd hash eq pre lhs (run.map ({run := ·, part := link, doors}))
+      let h ← linkAction cd hash eq pre lhs (run.map ({run := ·, part := link, doors, whole}))
       mkLambdaFVars #[cd,hash,eq,pre] h
   let linked := match words,image with
     | none, none => mkAppN (mkConst ``DAG.linked) #[read,graph,ok,lhs,proof]
