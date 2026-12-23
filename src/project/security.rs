@@ -1096,7 +1096,7 @@ fn tx_export_requires_a_proof_of_the_exact_bytes() {
     for line in [
         "function held() external view returns (uint256);", "function store(uint256) external;",
         "function fund() external payable returns (uint256);", "fallback() external;", "error NoAmount();",
-        "event Mixed(uint256, address indexed, bool, bool indexed);",
+        "event Mixed(uint256 first, address indexed who, bool last, bool indexed on);",
     ] {
         assert!(interface.contains(&format!("    {line}\n")), "{line} in\n{interface}");
     }

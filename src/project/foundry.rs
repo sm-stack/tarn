@@ -58,18 +58,12 @@ impl Interface {
         let mut methods = String::new();
         for error in abi.iter().filter(|f| f["type"] == "error") {
             let name = error["name"].as_str().ok_or("missing error name")?;
-            let args = error["inputs"].as_array().ok_or("missing error arguments")?
-                .iter().map(|p| format!("{} {}", p["type"].as_str().unwrap_or_default(),
-                    p["name"].as_str().unwrap_or_default()).trim_end().to_string()).collect::<Vec<_>>().join(", ");
+            let args = declared(error["inputs"].as_array().ok_or("missing error arguments")?);
             methods += &format!("    error {name}({args});\n");
         }
         for event in abi.iter().filter(|f| f["type"] == "event") {
             let name = event["name"].as_str().ok_or("missing event name")?;
-            let args = event["inputs"].as_array().ok_or("missing event parameters")?
-                .iter().map(|p| {
-                    let indexed = if p["indexed"] == true { " indexed" } else { "" };
-                    format!("{}{indexed}", p["type"].as_str().unwrap_or_default())
-                }).collect::<Vec<_>>().join(", ");
+            let args = declared(event["inputs"].as_array().ok_or("missing event parameters")?);
             methods += &format!("    event {name}({args});\n");
         }
         for f in abi.iter().filter(|f| f["type"] == "function") {
@@ -191,16 +185,30 @@ const RESERVED: &str = "abi abstract address after alias anonymous apply as asse
     throw true try tx type typedef typeof ufixed uint unchecked unicode using var view virtual weeks \
     while years";
 
+/// The parameters of an event or an error, without names where one of Lean's
+/// is none in Solidity. The JSON keeps them all.
+fn declared(params: &[Value]) -> String {
+    let names: Vec<_> = params.iter().map(|p| p["name"].as_str().unwrap_or_default()).collect();
+    let named = names.iter().all(|name| usable(name));
+    params.iter().zip(names).map(|(p, name)| {
+        let indexed = if p["indexed"] == true { " indexed" } else { "" };
+        let name = if named { format!(" {name}") } else { String::new() };
+        format!("{}{indexed}{name}", p["type"].as_str().unwrap_or_default())
+    }).collect::<Vec<_>>().join(", ")
+}
+
+/// Whether Solidity takes `name` for a parameter.
+fn usable(name: &str) -> bool {
+    let stem = name.trim_end_matches(|c: char| c.is_ascii_digit() || c == 'x');
+    let sized = stem.len() < name.len() && ["bytes", "fixed", "int", "ufixed", "uint"].contains(&stem);
+    !name.is_empty() && !name.as_bytes()[0].is_ascii_digit()
+        && name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+        && !name.starts_with("tarn") && !sized && !RESERVED.split_whitespace().any(|word| word == name)
+}
+
 /// The names of a constructor's parameters, or `arg0, arg1, ..` where Lean's
 /// are none in Solidity.
 fn parameters(names: &[&str]) -> Vec<String> {
-    let usable = |name: &str| {
-        let stem = name.trim_end_matches(|c: char| c.is_ascii_digit() || c == 'x');
-        let sized = stem.len() < name.len() && ["bytes", "fixed", "int", "ufixed", "uint"].contains(&stem);
-        !name.is_empty() && !name.as_bytes()[0].is_ascii_digit()
-            && name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
-            && !name.starts_with("tarn") && !sized && !RESERVED.split_whitespace().any(|word| word == name)
-    };
     let named = names.iter().all(|name| usable(name));
     names.iter().enumerate().map(|(i, name)| if named { name.to_string() } else { format!("arg{i}") }).collect()
 }
@@ -298,6 +306,10 @@ mod tests {
             serde_json::json!({"type":"event", "name":"Paid", "inputs":[
                 {"type":"address", "name":"", "indexed":true}, {"type":"uint256", "name":"", "indexed":false}]}),
             serde_json::json!({"type":"error", "name":"Short", "inputs":[word(""), word("")]}),
+            serde_json::json!({"type":"event", "name":"Sent", "inputs":[
+                {"type":"address", "name":"from", "indexed":true}, {"type":"uint256", "name":"amount", "indexed":false}]}),
+            serde_json::json!({"type":"event", "name":"Late", "inputs":[
+                {"type":"address", "name":"who", "indexed":true}, {"type":"uint256", "name":"days", "indexed":false}]}),
             serde_json::json!({"type":"error", "name":"Named", "inputs":[word("a"), word("b")]}),
             serde_json::json!({"type":"receive", "stateMutability":"payable"}),
             serde_json::json!({"type":"fallback", "stateMutability":"nonpayable"}),
@@ -308,6 +320,7 @@ mod tests {
         for line in [
             "function set(uint256) external;", "function pay(uint256) external payable;",
             "function get(uint256) external view;", "event Paid(address indexed, uint256);",
+            "event Sent(address indexed from, uint256 amount);", "event Late(address indexed, uint256);",
             "error Short(uint256, uint256);", "error Named(uint256 a, uint256 b);",
             "    receive() external payable;", "    fallback() external;",
         ] {

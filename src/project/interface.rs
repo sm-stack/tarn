@@ -14,9 +14,10 @@ struct Report {
     functions: Vec<(String, (u32, String))>,
     /// `receive` and `fallback` with their mutability.
     doors: Vec<(String, String)>,
-    /// Signature and which parameters are indexed.
-    events: Vec<(String, Vec<bool>)>,
-    errors: Vec<String>,
+    /// Signature, and each parameter's name and whether it is indexed.
+    events: Vec<(String, Vec<(String, bool)>)>,
+    /// Signature and the names of the parameters.
+    errors: Vec<(String, Vec<String>)>,
     /// Types and names, or nothing for a constructor of any other shape.
     arguments: Option<Vec<(String, String)>>,
 }
@@ -56,19 +57,22 @@ pub(super) fn abi(text: &str, constructor: bool) -> Result<(Vec<Value>, Argument
     for (kind, mutability) in &report.doors {
         abi.push(json!({"type":kind, "stateMutability":mutability}));
     }
-    // The names are not kept by `event!` and `error!`. Decoding goes by position.
-    for (sig, indexed) in &report.events {
+    for (sig, params) in &report.events {
         let sig = Signature::parse(sig)?;
-        if sig.inputs.len() != indexed.len() {
+        if sig.inputs.len() != params.len() {
             return Err(format!("event {} has other parameters than its emit", sig.name).into());
         }
-        let inputs: Vec<_> = sig.inputs.iter().zip(indexed)
-            .map(|(p, i)| json!({"name":"", "type":p.ty.text(), "indexed":i})).collect();
+        let inputs: Vec<_> = sig.inputs.iter().zip(params)
+            .map(|(p, (name, indexed))| json!({"name":name, "type":p.ty.text(), "indexed":indexed})).collect();
         abi.push(json!({"type":"event", "name":sig.name, "inputs":inputs, "anonymous":false}));
     }
-    for sig in &report.errors {
+    for (sig, names) in &report.errors {
         let sig = Signature::parse(sig)?;
-        let inputs: Vec<_> = sig.inputs.iter().map(|p| json!({"name":"", "type":p.ty.text()})).collect();
+        if sig.inputs.len() != names.len() {
+            return Err(format!("error {} has other parameters than its definition", sig.name).into());
+        }
+        let inputs: Vec<_> = sig.inputs.iter().zip(names)
+            .map(|(p, name)| json!({"name":name, "type":p.ty.text()})).collect();
         abi.push(json!({"type":"error", "name":sig.name, "inputs":inputs}));
     }
     // Two namespaces may each declare the same event.
@@ -170,8 +174,9 @@ mod tests {
         let text = report(json!({
             "functions":[["transfer(address,uint256)(bool)", [0xa9059cbbu32, "nonpayable"]]],
             "doors":[["receive", "payable"]],
-            "events":[["Transfer(address,address,uint256)", [true, true, false]], ["Transfer(address,address,uint256)", [true, true, false]]],
-            "errors":["ERC20InsufficientBalance(address,uint256,uint256)"],
+            "events":[["Transfer(address,address,uint256)", [["from", true], ["to", true], ["value", false]]],
+                ["Transfer(address,address,uint256)", [["from", true], ["to", true], ["value", false]]]],
+            "errors":[["ERC20InsufficientBalance(address,uint256,uint256)", ["sender", "balance", "needed"]]],
             "arguments":[["address", "owner"], ["uint256", "amount"]]
         }));
 
@@ -186,10 +191,10 @@ mod tests {
              "outputs":[{"name":"r0", "type":"bool"}]},
             {"type":"receive", "stateMutability":"payable"},
             {"type":"event", "name":"Transfer", "anonymous":false, "inputs":[
-                {"name":"", "type":"address", "indexed":true}, {"name":"", "type":"address", "indexed":true},
-                {"name":"", "type":"uint256", "indexed":false}]},
+                {"name":"from", "type":"address", "indexed":true}, {"name":"to", "type":"address", "indexed":true},
+                {"name":"value", "type":"uint256", "indexed":false}]},
             {"type":"error", "name":"ERC20InsufficientBalance", "inputs":[
-                {"name":"", "type":"address"}, {"name":"", "type":"uint256"}, {"name":"", "type":"uint256"}]}
+                {"name":"sender", "type":"address"}, {"name":"balance", "type":"uint256"}, {"name":"needed", "type":"uint256"}]}
         ]));
     }
 
@@ -206,9 +211,10 @@ mod tests {
         for (interface, why) in [
             (json!({"functions":[["transfer(address,uint256)(bool)", [1, "view"]]]}), "is not that of transfer"),
             (json!({"functions":[["mint(uint256)()", [0xa0712d68u32, "view"]]]}), "function mint(uint256) is not in"),
-            (json!({"events":[["Transfer(address,uint256)", [true, false]]]}), "event Transfer(address,uint256) is not in"),
-            (json!({"events":[["Transfer(address,address,uint256)", [true]]]}), "other parameters"),
-            (json!({"errors":["Short(uint256)"]}), "error Short(uint256) is not in"),
+            (json!({"events":[["Transfer(address,uint256)", [["to", true], ["value", false]]]]}), "event Transfer(address,uint256) is not in"),
+            (json!({"events":[["Transfer(address,address,uint256)", [["to", true]]]]}), "other parameters"),
+            (json!({"errors":[["Short(uint256)", []]]}), "other parameters"),
+            (json!({"errors":[["Short(uint256)", ["held"]]]}), "error Short(uint256) is not in"),
             (json!({"doors":[["fallback", "payable"]]}), "fallback is not in"),
             (json!({"arguments":[]}), "does not name"),
         ] {

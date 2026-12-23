@@ -231,6 +231,12 @@ def elements : Expr → List Expr
   | .app (.app (.app (.const ``List.cons _) _) x) rest => x :: elements rest
   | _ => []
 
+/-- The names of the parameters of `f`. -/
+def parameters (f : Expr) : List String :=
+  match f with
+  | .lam x _ b _ => (match x.eraseMacroScopes with | .str _ s => s | _ => "") :: parameters b
+  | _ => []
+
 /-- Which parameters of an `emit` are topics: those under the topic list and
     not under the data. Each has to have one word, in the order declared. -/
 def indexed? (emit : Expr) : Option (List Bool) := do
@@ -308,14 +314,16 @@ def solidity (env : Environment) (modules : Array ModuleIdx) (entry : Name) (cre
     unless miss.isAppOf ``throw do
       doors := doors.push ("fallback", if miss.isAppOf ``Tarn.Tx.External.unpaid then "nonpayable" else "payable")
   let used := reached env (entry :: create.toList)
-  let mut events : Array (String × List Bool) := #[]
+  let mut events : Array (String × List (String × Bool)) := #[]
   for (sig, topic) in rows Tarn.Tx.events env modules do
     unless used.contains topic do continue
     let some emit := definition? env modules (topic.getPrefix ++ `emit) | throwError "missing emit of {topic}"
     let some flags := indexed? emit.value | throwError "cannot tell the indexed parameters of {topic.getPrefix}"
-    events := events.push (sig, flags)
-  let errors := (rows Tarn.Tx.errors env modules).filterMap fun (sig, name, _) =>
-    if used.contains name then some sig else none
+    events := events.push (sig, (parameters emit.value).zip flags)
+  let errors ← (rows Tarn.Tx.errors env modules).filterMapM fun (sig, name, _) => do
+    unless used.contains name do return none
+    let some d := definition? env modules name | throwError "unknown error {name}"
+    return some (sig, parameters d.value)
   let constructor := do arguments? env (← definition? env modules (← create))
   let report := Json.mkObj [("functions", toJson functions), ("doors", toJson doors), ("events", toJson events),
     ("errors", toJson errors), ("arguments", toJson constructor)]

@@ -58,6 +58,26 @@ fn the_abi_is_the_one_solc_gives_for_the_interface() {
     }
 }
 
+/// Tools show a decoded log or error by these names.
+#[test]
+#[ignore = "requires the exports, run make -C tests/foundry check"]
+fn events_and_errors_have_the_names_of_their_source() {
+    let names = |contract: &str, kind: &str, item: &str| {
+        let abi = read(&format!("src/{contract}.abi.json"));
+        let found = abi.as_array().unwrap().iter().find(|i| i["type"] == kind && i["name"] == item).unwrap().clone();
+        found["inputs"].as_array().unwrap().iter().map(|p| p["name"].as_str().unwrap().to_owned()).collect::<Vec<_>>()
+    };
+
+    assert_eq!(names("Erc20", "event", "Transfer"), ["from", "to", "value"]);
+    assert_eq!(names("Errors", "error", "Refused"), ["to", "amount"]);
+    for contract in ["Erc20", "Errors", "Calls", "Vault", "Deployer", "Factory"] {
+        let abi = read(&format!("src/{contract}.abi.json"));
+        for item in abi.as_array().unwrap().iter().filter(|i| i["type"] == "event" || i["type"] == "error") {
+            assert!(item["inputs"].as_array().unwrap().iter().all(|p| p["name"] != ""), "{contract}: {item}");
+        }
+    }
+}
+
 #[test]
 #[ignore = "requires the exports, run make -C tests/foundry check"]
 fn a_constructor_has_the_names_of_its_source() {

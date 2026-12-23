@@ -6,6 +6,10 @@ import Tarn.Surface.PreludeABI
 namespace Tarn.Tx
 open Lean Elab Command
 
+/-- For `who = owner` as a test. Words have this from `Types`. -/
+instance : DecidableEq Address := fun a b =>
+  decidable_of_iff (a.val = b.val) (by cases a; cases b; simp)
+
 initialize events : SimplePersistentEnvExtension (String × Name) (Array (String × Name)) ←
   registerSimplePersistentEnvExtension { addEntryFn := Array.push, addImportedFn := Array.flatten }
 
@@ -154,6 +158,14 @@ elab "storage! " ns:ident " {" fields:(ident " : " term),* "}" : command => do
   let json := Json.mkObj [("version", toJson 1), ("fields", Json.arr slots)]
   elabCommand (← `(def $lock : String := $(quote (json.pretty ++ "\n"))))
 
+/-- The name of a parameter as the source has it, for named arguments and for
+    the ABI. `from` and `to` are tokens of Lean and no identifiers. Solidity
+    takes no name twice, and here the second would hide the first. -/
+private def paramName (x : Syntax) (before : Array Ident) : CommandElabM Ident := do
+  let name := if x.isIdent then x.getId.eraseMacroScopes else .mkSimple x[0].getAtomVal
+  if before.any (·.getId == name) then throwErrorAt x "two parameters are called {name}"
+  return mkIdentFrom x name
+
 -- Solidity static event fields. The signature follows declaration order,
 -- while indexed and non-indexed words form two separate ordered streams.
 elab "event! " id:ident args:("(" (&"indexed")? (ident <|> &"from" <|> &"to") " : " ident ")")+ : command => do
@@ -166,7 +178,7 @@ elab "event! " id:ident args:("(" (&"indexed")? (ident <|> &"from" <|> &"to") " 
   for arg in args, i in [:args.size] do
     let indexed := !arg.raw[1].isNone
     let f ← field ⟨arg.raw[4]⟩
-    let x := mkIdent (.mkSimple s!"field{i}")
+    let x ← paramName arg.raw[2] names
     types := types.push f.sol
     params := params.push (← scalarType f.sol)
     names := names.push x
@@ -182,6 +194,8 @@ elab "event! " id:ident args:("(" (&"indexed")? (ident <|> &"from" <|> &"to") " 
   let topicName ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo topic
   modifyEnv fun env => events.addEntry env (sig, topicName)
   let send := mkIdent (id.getId ++ `emit)
+  -- A parameter can have the name of the event, which would hide the topic.
+  let topic := mkIdent (`_root_ ++ topicName)
   let ts := #[(topic : Term)] ++ topics
   elabCommand (← `(def $send $[($names : $params)]* : Tx Unit := logWords [$ts,*] [$data,*]))
   expose send
@@ -199,9 +213,9 @@ elab "error! " id:ident args:("(" (ident <|> &"from" <|> &"to") " : " ident ")")
   let mut params := #[]
   let mut names := #[]
   let mut data := #[]
-  for arg in args, i in [:args.size] do
+  for arg in args do
     let f ← field ⟨arg.raw[3]⟩
-    let x := mkIdent (.mkSimple s!"field{i}")
+    let x ← paramName arg.raw[1] names
     types := types.push f.sol
     params := params.push (← scalarType f.sol)
     names := names.push x
@@ -210,9 +224,10 @@ elab "error! " id:ident args:("(" (ident <|> &"from" <|> &"to") " : " ident ")")
   let digest := ABI.keccak256 (sig.toUTF8.data.toList.map UInt8.toNat)
   let sel := mkIdent (id.getId ++ `selector)
   elabCommand (← `(abbrev $sel : Nat := $(quote (digest >>> 224))))
+  let name (x : Ident) := liftCoreM <| realizeGlobalConstNoOverloadWithInfo x
+  let sel := mkIdent (`_root_ ++ (← name sel))
   elabCommand (← `(def $id $[($names : $params)]* : List Nat := callData $sel [$data,*]))
   expose id
-  let name (x : Ident) := liftCoreM <| realizeGlobalConstNoOverloadWithInfo x
   let entry := (sig,← name id,← name sel)
   modifyEnv fun env => errors.addEntry env entry
 
