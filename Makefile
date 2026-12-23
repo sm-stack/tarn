@@ -27,7 +27,7 @@ EXAMPLES := $(patsubst %/Makefile,%,$(wildcard examples/*/Makefile))
 # Require the ordered pipeline even if its Makefile is accidentally removed.
 TX_TESTS := tests/tx tests/erc20 tests/phaseb tests/vault tests/batch tests/erc721 tests/permit \
   tests/calls tests/router tests/evm tests/create tests/factory tests/deployer tests/payouts \
-  tests/errors tests/pool tests/foundry
+  tests/errors tests/checked tests/pool tests/foundry
 # What a large table costs to check. It takes no rule that the others do not,
 # so `check` alone runs it.
 WIDE     := tests/wide
@@ -37,11 +37,11 @@ ALL      := $(TESTS) $(WIDE) $(EXAMPLES)
 GOALS    := check-abi
 # The longest first, so that none is left to run alone at the end. The
 # order decides only the time: what is not listed runs last.
-LONGEST  := test tests/pool tests/wide examples/highlevel tests/array examples/clz tests/control \
+LONGEST  := test tests/pool examples/highlevel tests/array examples/clz tests/wide tests/control \
   examples/rom tests/tx check-abi tests/do tests/phaseb tests/erc20 \
   tests/hash tests/batch tests/permit tests/erc721 tests/straight \
   tests/vault tests/router tests/factory tests/calls tests/evm tests/create \
-  tests/payouts tests/errors tests/deployer tests/meaning
+  tests/payouts tests/errors tests/checked tests/deployer tests/meaning
 QUEUE    := $(filter $(ALL) $(GOALS),$(LONGEST)) $(filter-out $(LONGEST),$(GOALS) $(ALL))
 
 CHECK_JOBS ?= 2
@@ -130,6 +130,12 @@ $(foreach d,$(ALL),$(eval check@$(d): $(addprefix check@,$(filter $(ALL),$(call 
 
 # This one exports what the checks of six others built.
 check@tests/foundry: $(addprefix check@tests/,erc20 errors calls vault deployer factory)
+
+# The two that take the most memory, never side by side. Where both are
+# queued the second waits, and alone it does not ask for the first.
+ifneq ($(filter check@tests/pool,$(MAKECMDGOALS)),)
+check@tests/wide: check@tests/pool
+endif
 
 rerun: build
 	@$(MAKE) -j$(RERUN_JOBS) $(addprefix rerun@,$(or $(DIRS),$(ALL)))
