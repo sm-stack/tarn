@@ -3,6 +3,7 @@
 import Tarn.Tx.Dispatch
 import Tarn.Tx.Constructor
 
+-- The library has a `dispatch` of its own, and here the name is the entry's.
 open Tarn hiding dispatch
 open Tarn.Tx
 
@@ -18,11 +19,14 @@ def count : View U256 := Counter.value.get
 def increment : Tx U256 := tarn_do
   let sender ← caller
   let old ← Counter.value.get
+  -- `←`, not `:=`: a checked `+` can revert, so it is a step like a read.
   let new ← old + (1 : U256)
   Counter.value.set new
+  -- `caller` is a word. `Address.ofWord` takes its low 160 bits.
   Incremented.emit (Address.ofWord sender) new
   return new
 
+-- Room for Lean to read the entry. Raise them if it reports either limit.
 set_option maxRecDepth 16000
 set_option maxHeartbeats 4000000
 

@@ -1483,8 +1483,12 @@ fn main() {
         Some("yul") => compile_yul(&args[2], &args[3]),
         Some("opcodes") => print!("{}", pack::opcodes()),
         Some("pack") => pack_code(&args[2], &args[3], &args[4], &args[5], &args[6], &args[7], &args[8..]),
-        _ => {
-            eprintln!("usage: tarn doctor|audit|init|check|inspect|ship|build|export|test|profile|verify|lean|evm|fragment|mutants|inject|inline|yul|pack|opcodes ...; see the top of src/main.rs");
+        other => {
+            match other {
+                Some(name) => eprintln!("tarn: unknown command {name:?}"),
+                None => eprintln!("tarn: no command"),
+            }
+            eprintln!("Run 'tarn --help' for usage.");
             std::process::exit(2);
         }
     }

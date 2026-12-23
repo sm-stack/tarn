@@ -88,10 +88,21 @@ path = {}
     }
 }
 
-/// Create a counter that `tarn ship` takes as it is.
+/// Where Lake has the library of the package in `formal`, or will put it.
+pub(super) fn library(formal: &Path) -> Option<PathBuf> {
+    let lakefile = fs::read_to_string(formal.join("lakefile.toml")).ok()?.parse::<toml::Table>().ok()?;
+    let require = lakefile.get("require")?.as_array()?.iter().find(|r| r.get("name").and_then(|n| n.as_str()) == Some("tarn"))?;
+    let key = |name: &str| require.get(name).and_then(|value| value.as_str());
+    match key("path") {
+        Some(path) => Some(formal.join(path)),
+        None => key("git").map(|_| formal.join(".lake/packages/tarn").join(key("subDir").unwrap_or_default())),
+    }
+}
+
+/// Create a counter that `tarn ship` and then `forge test` take as it is.
 pub(super) fn init(dir: &Path, library: &InitLibrary) -> Result<()> {
-    let files = ["Tarn.toml", "formal/lakefile.toml", "formal/lean-toolchain", "formal/Main.lean", "formal/Statements.lean"];
-    if let Some(file) = files.iter().find(|f| dir.join(f).exists()) {
+    let own = ["Tarn.toml", "formal/lakefile.toml", "formal/lean-toolchain", "formal/Main.lean", "formal/Statements.lean", "foundry.toml"];
+    if let Some(file) = own.iter().find(|f| dir.join(f).exists()) {
         return Err(format!("{file} already exists").into());
     }
     // Strict claims compare the toolchain with the library's.
@@ -99,8 +110,13 @@ pub(super) fn init(dir: &Path, library: &InitLibrary) -> Result<()> {
         InitLibrary::Path(root) => fs::read_to_string(Path::new(root).join("formal/lean-toolchain"))?,
         InitLibrary::Git { .. } => include_str!("../../formal/lean-toolchain").to_owned(),
     };
-    fs::create_dir_all(dir.join("formal"))?;
+    fs::create_dir_all(dir)?;
     let name = init_name(dir)?;
+    let contract = foundry::contract_name(&name);
+    let test = format!("test/{contract}.t.sol");
+    if dir.join(&test).exists() {
+        return Err(format!("{test} already exists").into());
+    }
     // Lake refuses a package that requires one of its own name.
     let package = if name == "tarn" { "contract" } else { &name };
     let manifest = format!(
@@ -111,20 +127,57 @@ pub(super) fn init(dir: &Path, library: &InitLibrary) -> Result<()> {
 [[lean_lib]]\nname = \"Statements\"\nroots = [\"Main\", \"Statements\", \"Witness\", \"Creation\"]\n",
         requirement(library)
     );
-    let texts = [&manifest, &lakefile, &toolchain, include_str!("tx-init/Main.lean"), include_str!("tx-init/Statements.lean")];
-    for (file, text) in files.iter().zip(texts) {
+    let solidity = include_str!("tx-init/Test.sol").replace("@NAME@", &contract);
+    fs::create_dir_all(dir.join("formal"))?;
+    fs::create_dir_all(dir.join("test"))?;
+    let texts = [
+        &manifest, &lakefile, &toolchain, include_str!("tx-init/Main.lean"), include_str!("tx-init/Statements.lean"),
+        include_str!("tx-init/foundry.toml"),
+    ];
+    for (file, text) in own.iter().zip(texts).chain([(&test.as_str(), solidity.as_str())]) {
         fs::write(dir.join(file), text)?;
     }
-    println!("Created {name} in {}\n  cd {} && tarn ship", dir.display(), dir.display());
+    let ignored = include_str!("tx-init/gitignore");
+    println!("Created {name} in {}", dir.display());
+    // A repository often has one already, and its lines are not ours to change.
+    if dir.join(".gitignore").exists() {
+        let lines: Vec<_> = ignored.lines().filter(|l| !l.is_empty() && !l.starts_with('#')).collect();
+        println!("Your .gitignore is as it was. Add to it: {}", lines.join(" "));
+    } else {
+        fs::write(dir.join(".gitignore"), ignored)?;
+    }
+    println!("\nNext:\n  cd {}\n  tarn check\n  tarn ship\n  tarn export --sol && forge test\n", shell_quote(dir));
+    println!("The first of these also compiles the Tarn library, which may take a few minutes.");
     Ok(())
+}
+
+/// How many names `tx_segments` takes after `states` and, where Statements has
+/// another number of them, a list to put there. A name is only a label.
+fn arm_names(statements: &str, entry: &str, arms: usize) -> String {
+    let count = format!("tx_segments takes {arms} name{} in states [..]", if arms == 1 { "" } else { "s" });
+    let command = format!("\ntx_segments {entry} ");
+    let list = statements.split_once(&command)
+        .and_then(|(_, rest)| rest.split_once("states [")?.1.split_once(']'))
+        .map(|(names, _)| names.split(',').map(str::trim).filter(|n| !n.is_empty()).collect::<Vec<_>>());
+    let Some(mut names) = list.map(|l| l.into_iter().map(str::to_owned).collect::<Vec<_>>()) else {
+        return format!("  {count}");
+    };
+    let had = names.len();
+    if had == arms {
+        return format!("  {count}, as many as formal/Statements.lean has");
+    }
+    names.truncate(arms);
+    for i in had..arms {
+        let fresh = (i + 1..).map(|n| format!("arm{n}")).find(|n| !names.contains(n));
+        names.extend(fresh);
+    }
+    format!("  {count}, and formal/Statements.lean has {had}. The names are yours to choose. Put there:\n    states [{}]", names.join(", "))
 }
 
 /// Build `modules` and run one step of TxProbe.lean on them, in one Lean
 /// process that imports nothing of the project itself.
 pub(super) fn probe(modules: &[&str], step: &str) -> Result<String> {
-    let mut args = vec!["build", "+Tarn.Tx.Dispatch"];
-    args.extend(modules);
-    run_command(Command::new("lake").args(args))?;
+    progress::lake_build(&[&["+Tarn.Tx.Dispatch"], modules].concat())?;
     let lib = include_str!("TxProbe.lean");
     write_changed(
         ".lake/TxProbe.lean",
@@ -142,7 +195,11 @@ impl TxProject {
             None
         };
         env::set_current_dir("formal")?;
+        if matches!(cmd, "check" | "build" | "ship" | "verify" | "export" | "inspect" | "audit") {
+            progress::announce(Path::new("."));
+        }
         match (cmd, args) {
+            ("test", _) => Err("Stateful (kind = \"tx\") projects are tested with Foundry: run 'tarn export --sol && forge test'".into()),
             ("inspect", []) => inspect::tx("Main"),
             ("inspect", [module]) => inspect::tx(module),
             ("build", []) => self.build(self.optimizer_runs.unwrap_or(500)),
@@ -162,7 +219,7 @@ impl TxProject {
     /// Elaborate Main, where `tx_dispatch` and `tx_constructor` read the
     /// source. No code and no proof of any.
     fn check(&self) -> Result<()> {
-        lake(&["build", "+Main"])?;
+        progress::lake_build(&["+Main"])?;
         println!("Checked {}", self.name);
         Ok(())
     }
@@ -265,7 +322,7 @@ impl TxProject {
         fs::create_dir_all("../out")?;
         // An export of the bytes that this build replaces.
         self.remove_export()?;
-        lake(&["build", "+Main", "+Tarn.Tx.Generate"])?;
+        progress::lake_build(&["+Main", "+Tarn.Tx.Generate", "+Tarn.Tx.Segments"])?;
         let script = include_str!("TxExport.lean")
             .replace("@ENTRY@", &self.entry)
             .replace("@NAMESPACE@", &self.inside("Witness", "Verified"));
@@ -280,7 +337,14 @@ impl TxProject {
                 .args(["--byte-gas", &self.fork.byte_gas().to_string()]),
         )?;
         fs::write("../out/Witness.trace", &trace)?;
-        print!("{}", String::from_utf8(trace)?);
+        let trace = String::from_utf8(trace)?;
+        let (trace, arms) = trace.trim_end().rsplit_once("\narms ").ok_or("the export gave no number of arms")?;
+        println!("{trace}");
+        let statements = fs::read_to_string("Statements.lean").unwrap_or_default();
+        // An entry without methods is proved in one piece.
+        if arms != "0" {
+            println!("{}", arm_names(&statements, &self.entry, arms.parse()?));
+        }
         self.install("Witness", "../out/Witness.lean")?;
         let tail = fs::read_to_string("../out/Embedded.hex")?;
         if tail.is_empty() {
@@ -346,8 +410,9 @@ mod tests {
         assert_eq!(price("fork = \"prague\""), None);
     }
 
-    const FILES: [&str; 5] = [
+    const FILES: [&str; 7] = [
         "Tarn.toml", "formal/lakefile.toml", "formal/lean-toolchain", "formal/Main.lean", "formal/Statements.lean",
+        "foundry.toml", "test/Contract.t.sol",
     ];
 
     #[test]
@@ -386,16 +451,72 @@ mod tests {
     fn a_new_project_overwrites_nothing() {
         for file in FILES {
             let tmp = tempfile::tempdir().unwrap();
-            fs::create_dir(tmp.path().join("formal")).unwrap();
-            fs::write(tmp.path().join(file), "mine").unwrap();
+            let dir = tmp.path().join("contract");
+            fs::create_dir_all(dir.join(file).parent().unwrap()).unwrap();
+            fs::write(dir.join(file), "mine").unwrap();
 
-            let error = init(tmp.path(), &InitLibrary::find()).unwrap_err().to_string();
+            let error = init(&dir, &InitLibrary::find()).unwrap_err().to_string();
 
             assert_eq!(error, format!("{file} already exists"));
-            assert_eq!(fs::read_to_string(tmp.path().join(file)).unwrap(), "mine");
-            let written = FILES.iter().filter(|f| tmp.path().join(f).exists()).count();
+            assert_eq!(fs::read_to_string(dir.join(file)).unwrap(), "mine");
+            let written = FILES.iter().filter(|f| dir.join(f).exists()).count();
             assert_eq!(written, 1, "{file}");
         }
+    }
+
+    #[test]
+    fn foundry_has_directories_of_its_own() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("my-counter");
+        fs::create_dir(&dir).unwrap();
+        init(&dir, &InitLibrary::find()).unwrap();
+
+        let config: toml::Table = fs::read_to_string(dir.join("foundry.toml")).unwrap().parse().unwrap();
+        let profile = &config["profile"]["default"];
+        for (key, value) in [("src", "out"), ("test", "test"), ("out", "forge-out"), ("cache_path", "forge-cache")] {
+            assert_eq!(profile[key].as_str(), Some(value));
+        }
+        let ignored = fs::read_to_string(dir.join(".gitignore")).unwrap();
+        for line in ["formal/.lake/", "formal/Witness.lean", "formal/Witness.hex", "formal/Creation.lean", "out/", "forge-out/", "forge-cache/"] {
+            assert!(ignored.lines().any(|l| l == line), "{line}");
+        }
+        // The names are those that an export gives its files.
+        let test = fs::read_to_string(dir.join("test/My_counter.t.sol")).unwrap();
+        assert!(test.contains("import {IMy_counter, My_counterDeploy} from \"../out/My_counterDeploy.sol\";"), "{test}");
+        assert_eq!(foundry::tx_files("my-counter")[2], "My_counterDeploy.sol");
+        assert!(!test.contains('@'), "{test}");
+    }
+
+    #[test]
+    fn a_gitignore_is_kept() {
+        let tmp = tempfile::tempdir().unwrap();
+        fs::write(tmp.path().join(".gitignore"), "mine\n").unwrap();
+        init(tmp.path(), &InitLibrary::find()).unwrap();
+        assert_eq!(fs::read_to_string(tmp.path().join(".gitignore")).unwrap(), "mine\n");
+    }
+
+    #[test]
+    fn a_directory_without_a_usable_name_is_called_contract() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("my counter");
+        init(&dir, &InitLibrary::find()).unwrap();
+        assert!(fs::read_to_string(dir.join("Tarn.toml")).unwrap().contains("name = \"contract\""));
+        assert!(dir.join("test/Contract.t.sol").is_file());
+    }
+
+    #[test]
+    fn a_build_says_how_many_names_the_arms_take() {
+        let statements = "/- tx_segments -/\ntx_segments dispatch code witness cuts states [got, pay,\n  payDone]\n";
+        for (arms, expected) in [
+            (3, "takes 3 names in states [..], as many as formal/Statements.lean has"),
+            (5, "has 3. The names are yours to choose. Put there:\n    states [got, pay, payDone, arm4, arm5]"),
+            (1, "takes 1 name in states [..], and formal/Statements.lean has 3. The names are yours to choose. Put there:\n    states [got]"),
+        ] {
+            let said = arm_names(statements, "dispatch", arms);
+            assert!(said.ends_with(expected), "{said}");
+        }
+        assert_eq!(arm_names("", "dispatch", 2), "  tx_segments takes 2 names in states [..]");
+        assert!(arm_names("\ntx_segments d a b c states [arm3]", "d", 3).ends_with("states [arm3, arm2, arm4]"));
     }
 
     #[test]

@@ -222,12 +222,13 @@ Set `kind = "tx"`, `name`, `entry` and optionally `constructor`,
 `Creation.lean` for generation. With `namespace = "Safe"` they are
 `Safe/Witness.lean` and `Safe/Creation.lean`, so that one module can import
 the witnesses of several projects.
-`tarn init --tx <dir>` writes such a project. From the manifest directory run
+`tarn init --tx <dir>` writes such a project with a Foundry test, whose output
+goes to `forge-out/` and not to Tarn's `out/`. From the manifest directory run
 `tarn check` (Main alone, no code), `tarn build`, `tarn verify`, `tarn inspect`,
 `tarn export --sol`, `tarn audit [runtime]` and `tarn ship`, which is all of
 them but the export. `diag.rs` adds a hint to the errors of the stateful reader
-(`E019`). The export verifies first and
-writes the ABI, an interface and a deployment library for exactly those bytes.
+(`E019`). The export verifies first and writes the ABI, an interface and a
+deployment library for exactly those bytes.
 The default runtime is `out/Witness.hex`.
 
 1. **Statement definitions.** Read the entry and its dependencies, the

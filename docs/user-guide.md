@@ -966,7 +966,12 @@ tarn init --tx mycounter
 cd mycounter
 tarn check
 tarn ship
+tarn export --sol && forge test
 ```
+
+The first command that builds also compiles the Tarn library, if that was not
+done yet. This may take a few minutes, and `tarn` shows each module as it is
+done.
 
 | File | Contents |
 | --- | --- |
@@ -974,25 +979,57 @@ tarn ship
 | `formal/lakefile.toml` | A Lake package. Its `[[require]]` is the one place that names the library |
 | `formal/Main.lean` | Your contract |
 | `formal/Statements.lean` | The theorems about the generated code |
+| `test/Mycounter.t.sol` | A Foundry test of the exported contract |
+| `foundry.toml` | Puts Foundry's output in `forge-out/`, so that `forge clean` leaves Tarn's `out/` alone |
+| `.gitignore` | The generated files. Take out its last lines to commit the proved bytecode |
 
-`tarn init --tx` replaces none of these files. A `tarn` built from a checkout
+`tarn init --tx` replaces none of these files. It keeps a `.gitignore` that is
+there and prints the lines to add. A `tarn` built from a checkout
 writes the checkout's path into `lakefile.toml`. Before you share the project,
 put the `git`, `rev` and `subDir` of the comment there in its place.
 
 - `tarn check` elaborates `Main.lean`, which includes the reader behind
   `tx_dispatch`. It generates no code and proves nothing.
 - `tarn ship` runs `check`, `build`, `inspect`, `verify` and `audit`, and stops
-  at the first failure. A stateful project has no `[[test]]` cases: export it
-  and test it with Foundry.
-- After you add a method, name it in `tx_dispatch` and in the `states` list of
-  `tx_segments` in `Statements.lean`.
+  at the first failure. A stateful project has no `[[test]]` cases: Foundry
+  tests the export.
+- An editor marks `Witness` and `Creation` in `Statements.lean` as missing until
+  the first `tarn build`, which writes them.
+- After you add a method, name it in `tx_dispatch`. `tarn build` then prints how
+  many names `tx_segments` takes after `states` in `Statements.lean`, with a
+  list to paste. The names are yours to choose, only their number counts.
 - `E019` marks source that the stateful reader does not take, and says what to
   write in its place. Lean often reports such an error at `tx_dispatch`. Take
   methods out of its list to find the one at fault.
 
-`+` and `-` on `U256` are checked. There is no checked `*`, `/` or `%` yet:
-`wmul`, `wdiv` and `wmod` work on words, wrap, and give zero for a zero
-divisor. Test for overflow and for zero yourself.
+The result type of a method says what it may do:
+
+| Type | May | In Solidity |
+| --- | --- | --- |
+| `View` | Read storage and the environment | `view` |
+| `Query` | The same, test with `Core.req` or `if`, and ask other accounts | `view` |
+| `Tx` | Anything, including checked `+` and `-` | `nonpayable` |
+
+There is no checked `*`, `/` or `%` yet: `wmul`, `wdiv` and `wmod` work on
+words, wrap, and give zero for a zero divisor. For `U256` values `a` and `b`,
+this product reverts on overflow:
+
+```lean
+  let p := wmul a.val b.val
+  Core.req (decide (a.val = 0 ∨ wdiv p a.val = b.val)) []
+  let c : U256 := ⟨p, Nat.mod_lt _ (by decide)⟩
+```
+
+This quotient reverts on a zero divisor:
+
+```lean
+  Core.req (decide (b.val ≠ 0)) []
+  let q : U256 := ⟨wdiv a.val b.val, by
+    unfold wdiv; split; decide; exact Nat.lt_of_le_of_lt (Nat.div_le_self _ _) a.bound⟩
+```
+
+Both revert with empty data, where Solidity gives `Panic(0x11)` and
+`Panic(0x12)`.
 
 #### Export to Foundry
 

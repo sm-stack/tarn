@@ -14,6 +14,7 @@ mod optimize;
 pub(crate) use optimize::refusal;
 mod pins;
 mod profile;
+mod progress;
 mod revert;
 mod rom;
 mod source;
@@ -38,7 +39,12 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 const DEFAULT_MAX_HEARTBEATS: u64 = 64_000_000;
 
-const HELP: &str = "Usage: tarn <command> [options]
+const INIT_USAGE: &str = "Usage: tarn init [--tx] <dir>";
+
+const HELP: &str = "New stateful contract: tarn init --tx <dir>
+New stateless contract: tarn init <dir>
+
+Usage: tarn <command> [options]
   init [--tx] <dir> | doctor | check | inspect [--expanded] | profile | verify
   test [--fuzz N]
   build [--fast] [--runs N] [--verify-ir] [--strict-trials]
@@ -62,7 +68,7 @@ const HELP: &str = "Usage: tarn <command> [options]
   audit    Recheck the proof and compare deployed runtime bytes with Verified.code
   ship     Run check, test, build, inspect, verify and audit in order (a Tx project has no test)
   init     Create Tarn.toml and src/Main.lean
-           With --tx, Tarn.toml and a Lake package in formal/ for a stateful contract
+           With --tx, Tarn.toml, a Lake package in formal/ and a Foundry test for a stateful contract
   build    Select the cheapest deployable runtime, or compile quickly with --fast
   test     Build with --fast and run [[test]] cases, or check [[bench]] inputs against Lean
   export   Verify and write a standalone Solidity deployment contract with --sol
@@ -274,8 +280,24 @@ impl InitLibrary {
 /// The directory's own name, where Lake and Solidity can use it.
 fn init_name(dir: &Path) -> Result<String> {
     let path = dir.canonicalize()?;
-    let name = path.file_name().and_then(|n| n.to_str()).filter(|s| valid_name(s));
-    Ok(name.unwrap_or("contract").to_owned())
+    let own = path.file_name().unwrap_or_default().to_string_lossy();
+    if valid_name(&own) {
+        return Ok(own.into_owned());
+    }
+    println!("{own:?} cannot name a package and a contract, so this project is called contract.");
+    Ok("contract".into())
+}
+
+/// A path as a shell takes it.
+fn shell_quote(path: &Path) -> String {
+    let text = path.display().to_string();
+    if !text.is_empty() && text.chars().all(|c| c.is_alphanumeric() || "/._-+,:@".contains(c)) {
+        text
+    } else if text.contains(['"', '$', '`', '\\', '!']) {
+        format!("'{}'", text.replace('\'', r"'\''"))
+    } else {
+        format!("\"{text}\"")
+    }
 }
 
 fn init(dir: &Path) -> Result<()> {
@@ -308,7 +330,7 @@ revert = ""
     println!(
         "Created {name} in {}\n  cd {} && tarn test",
         dir.display(),
-        dir.display()
+        shell_quote(dir)
     );
     Ok(())
 }
@@ -888,7 +910,7 @@ fn execute(args: &[String]) -> Result<()> {
         return match rest {
             [flag, dir] if flag == "--tx" && !dir.starts_with('-') => tx::init(Path::new(dir), &InitLibrary::find()),
             [dir] if !dir.starts_with('-') => init(Path::new(dir)),
-            _ => Err(HELP.into()),
+            _ => Err(INIT_USAGE.into()),
         };
     }
     if cmd == "doctor" && rest.is_empty() {
@@ -1087,6 +1109,19 @@ fn ship_usage_and_invalid_options() {
             .collect::<Vec<_>>();
         let err = execute(&args).unwrap_err().to_string();
         assert!(err == HELP || err.contains("--runs expects"), "{err}");
+    }
+}
+
+#[test]
+fn paths_are_quoted_for_a_shell() {
+    for (path, quoted) in [
+        ("mycounter", "mycounter"),
+        ("/tmp/a-b_c.d", "/tmp/a-b_c.d"),
+        ("my counter", "\"my counter\""),
+        ("a$b c", "'a$b c'"),
+        ("it's \"x\"", r#"'it'\''s "x"'"#),
+    ] {
+        assert_eq!(shell_quote(Path::new(path)), quoted);
     }
 }
 
