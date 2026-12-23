@@ -1,7 +1,7 @@
 /- What a check still knows of memory where a path forks, where a word is
    bound and where a loop starts and ends, and what it may not know. A test
-   here is of the checker's parts and of two codes written by hand. What a
-   call or a creation leaves is in the Negative files of the projects. -/
+   here is of the checker's parts and of codes written by hand. What a creation
+   leaves is in the Negative files of the projects. -/
 import Tarn.Tx.Flow
 
 namespace Test.Tx.Memory
@@ -96,6 +96,32 @@ example : looped store 4 [0x80,0x60,0x20,0x52] 3 known = true := by decide +kern
    That is right in the first turn only. -/
 example : looped (store ++ [0x5f,0x60,0x20,0x52]) 7 [] 0 (.word 32 (.is 4) :: known) (logs := 4) = false := by
   decide +kernel
+
+/-! ### A loop whose turns call
+
+`for i in [0:n]` calls account 1 with no input, and `x` is returned. The code
+stores `x` before the loop. The status of the call is word 7. -/
+
+private def asked : Nodes := nodes ++ [.wvar 7]
+
+/-- `m` instructions stand between the call and the end of a turn. -/
+private def called (turn : List Nat) (m : Nat) (mem : List Seg) (calls := true) : Bool :=
+  let call := [0x5f,0x5f,0x5f,0x5f,0x5f,0x60,0x01,0x5f] ++ [cond calls 0xf1 0x5b]
+  check asked (plain asked)
+    (layout [(0,⟨7,[]⟩),(8,⟨5,[5]⟩),(15,⟨2,[]⟩),(19,⟨8,[]⟩),(29,⟨4+m,[6]⟩)] [(8,⟨8,[.is 4,.word 0],mem⟩)])
+    (store ++ [0x5f,0x35,0x5f] ++ [0x5b,0x81,0x81,0x10,0x60,0x13,0x57] ++ [0x60,0x20,0x5f,0xf3] ++
+      [0x5b] ++ call ++ [0x50] ++ turn ++ [0x60,0x01,0x01,0x60,0x08,0x56])
+    (.loop head (.ask (.call 1 0 0) (.words []) 7 (.next [] [])) (.finish [3])) (cut 0 []) none
+
+-- Stored again after the call, `x` is there at the end of every turn.
+example : called store 4 known = true := by decide +kernel
+/- The head says that `x` is still there. The way in has it, and no turn may
+   say so after a call. -/
+example : called [] 0 known = false := by decide +kernel
+-- To say nothing leaves the way out without it.
+example : called [] 0 [] = false := by decide +kernel
+-- The first is accepted for its call.
+example : called store 4 known (calls := false) = false := by decide +kernel
 
 /-! ### A check of a turn made before the loop
 

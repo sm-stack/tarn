@@ -51,6 +51,9 @@ pub(super) fn plan(low: &mut Lowered) {
         }).filter(|&v| match low.ops[v as usize] {
             // A wide constant may live on the stack (`Builder::pinned`).
             LOp::Num(c) | LOp::Const(c) => c.byte_len() >= 8,
+            // A word of the call is loaded where it is first read, whatever
+            // its place: in a turn it would be loaded again and again.
+            LOp::Input(_) | LOp::Word(_) => !first.words().contains(&v),
             _ => (v as usize) < head && !varies[v as usize],
         }).collect();
         live.sort_unstable();

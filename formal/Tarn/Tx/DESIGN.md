@@ -1245,13 +1245,16 @@ source has it, so before the loop it would run for a call without a turn, and
 the check refuses that code.
 
 The optimizer keeps such words on the stack from turn to turn
-(`turns::plan`), wide constants among them, where it has tried both and the
-turn is cheaper. The rule for a new layout is the one
-[above](#a-schedule-for-each-method): no way that returns may cost more, and a
-call without a turn is one of them. Some of the schedules are tried for the
-sake of that call: those that pin no wide constant for the whole contract
-(`bare`), and those for contracts with a loop alone.
-`Method::typical` weighs four turns beside one way through.
+(`turns::plan`), wide constants and words of the calldata among them. A call
+may take any number of turns, so of two copies of a source the one with a
+dearer turn is not taken for a cheaper way to the loop. One with a cheaper
+turn is taken for that alone if no way that returns gets dearer. The rule for
+a new layout of one copy is the one [above](#a-schedule-for-each-method): no
+way that returns may cost more, and a call without a turn is one of them. Some
+of the schedules are tried for the sake of that call: those that pin no wide
+constant for the whole contract (`bare`), and those for contracts with a loop
+alone. `Method::typical` weighs four turns beside one way through, where no
+turn is dearer.
 
 What is refused, in [Test/Tx/Memory](../../Test/Tx/Memory.lean) unless named:
 
@@ -1262,7 +1265,8 @@ What is refused, in [Test/Tx/Memory](../../Test/Tx/Memory.lean) unless named:
 | Memory at the head | not stored on the way in, written over in a turn, a word that a turn binds; `rejectMemory`, `rejectStaleMemory`, `rejectBaseSlot` in batch |
 | A word on the stack at the head | the index as one that stays; `rejectHoistedAddress` in batch |
 | A test before the loop | `aheadOk each`: it reverts a call without a turn |
-| The XOR for an EQ | the XOR of other words, SUB, an EQ for the XOR, in [Test/Tx/Fork](../../Test/Tx/Fork.lean) |
+| Memory after a call in a turn | a head that still says what was stored before the loop, `called` |
+| The XOR for an EQ | the XOR of other words or of the same two in the other order, SUB, an EQ for the XOR, in [Test/Tx/Fork](../../Test/Tx/Fork.lean) |
 
 A loop in a loop, words that go from one arm to the other, and the memory of a
 loop whose turns call are not covered.
