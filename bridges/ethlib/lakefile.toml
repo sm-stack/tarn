@@ -1,5 +1,5 @@
 name = "osakaBridge"
-defaultTargets = ["AxiomsCheck"]
+defaultTargets = ["AxiomsCheck", "AxiomsCheckGlamsterdam"]
 # Evaluating EthLib in the kernel can take all memory. Fail at 4 GB instead.
 weakLeanArgs = ["-M4096"]
 
@@ -21,6 +21,9 @@ leanOptions = { linter.unusedSectionVars = false, linter.unusedSimpArgs = false 
 
 [[lean_lib]]
 name = "AxiomsCheck"
+
+[[lean_lib]]
+name = "AxiomsCheckGlamsterdam"
 
 [[lean_lib]]
 name = "SolidityABI"
