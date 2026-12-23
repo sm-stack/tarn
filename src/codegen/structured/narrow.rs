@@ -83,6 +83,14 @@ impl Blocks {
         self.jumps[from..].iter().zip(&wide[from..]).take_while(|(jump, _)| jump.0 < pc).filter(|(_, wide)| !**wide).count()
     }
 
+    /// Where the byte at `pc` goes. The end of the code is in no block, and
+    /// it stays the end.
+    fn moved(&self, placed: &Placed, pc: usize) -> usize {
+        if self.at.last() == Some(&pc) { return placed.size; }
+        let b = self.at.partition_point(|&start| start <= pc) - 1;
+        placed.starts[b] + pc - self.at[b] - self.before(&placed.wide, b, pc)
+    }
+
     /// The order found by taking, while it helps, the block that saves the
     /// most by standing further ahead. The first stays the first.
     fn order(&self) -> Vec<usize> {
@@ -113,16 +121,13 @@ impl Blocks {
 pub(super) fn narrow(built: &mut Structured) {
     let Some(blocks) = Blocks::of(built) else { return };
     let order = blocks.order();
-    let Placed { starts, wide, size } = blocks.place(&order);
-    let moved = |pc: usize| {
-        let b = blocks.at.partition_point(|&start| start <= pc) - 1;
-        starts[b] + pc - blocks.at[b] - blocks.before(&wide, b, pc)
-    };
-    let mut code = Vec::with_capacity(size);
+    let placed = blocks.place(&order);
+    let moved = |pc: usize| blocks.moved(&placed, pc);
+    let mut code = Vec::with_capacity(placed.size);
     let mut jumps = Vec::new();
     for &b in &order {
         let mut from = blocks.at[b];
-        for (&(site, _, to, within), &wide) in blocks.jumps.iter().zip(&wide).filter(|(jump, _)| jump.1 == b) {
+        for (&(site, _, to, within), &wide) in blocks.jumps.iter().zip(&placed.wide).filter(|(jump, _)| jump.1 == b) {
             let target = moved(blocks.at[to] + within);
             code.extend(&built.code[from..site - 1]);
             if wide {

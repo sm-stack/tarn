@@ -170,6 +170,37 @@ fn verify_says_when_the_proof_is_of_another_source() {
     tarn(&project, &["verify"], true);
 }
 
+/// The last search of a build has the price of the project's fork, and so far
+/// it finds nothing that Osaka's price did not.
+#[test]
+fn the_price_of_a_byte_under_either_fork_gives_one_code() {
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let tmp = tempfile::tempdir().unwrap();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let (from, project) = (root.join("tests/erc20"), tmp.path().join("erc20"));
+    fs::create_dir_all(project.join("formal")).unwrap();
+    for file in ["formal/lean-toolchain", "formal/Main.lean"] {
+        fs::copy(from.join(file), project.join(file)).unwrap();
+    }
+    let lakefile = fs::read_to_string(from.join("formal/lakefile.toml")).unwrap();
+    let library = format!("path = \"{}\"", root.join("formal").display());
+    assert!(lakefile.contains("path = \"../../../formal\""), "{lakefile}");
+    fs::write(project.join("formal/lakefile.toml"), lakefile.replace("path = \"../../../formal\"", &library)).unwrap();
+    let manifest = fs::read_to_string(from.join("Tarn.toml")).unwrap();
+
+    let [osaka, glamsterdam] = ["osaka", "glamsterdam"].map(|fork| {
+        fs::write(project.join("Tarn.toml"), format!("fork = \"{fork}\"\n{manifest}")).unwrap();
+        tarn(&project, &["build"], true);
+        let read = |file: &str| fs::read_to_string(project.join("out").join(file)).unwrap();
+        (read("Witness.hex"), read("Creation.hex"), read("Witness.trace").matches("each method by its own schedule").count())
+    });
+
+    // The price reached the optimizer, which searched once more for it.
+    assert!(glamsterdam.2 > osaka.2 && osaka.2 > 0, "{} {}", glamsterdam.2, osaka.2);
+    assert!(!osaka.0.is_empty());
+    assert_eq!((osaka.0, osaka.1), (glamsterdam.0, glamsterdam.1));
+}
+
 /// Lake clones a git dependency below the project. The source path has to
 /// lead `tarn` there, and the pins are compared with the files of the clone.
 #[test]

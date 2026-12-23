@@ -1002,6 +1002,25 @@ put the `git`, `rev` and `subDir` of the comment there in its place.
   write in its place. Lean often reports such an error at `tx_dispatch`. Take
   methods out of its list to find the one at fault.
 
+`tarn build` compares layouts by their gas over `optimizer_runs` calls and by
+what their bytes cost to deploy. Two keys of `Tarn.toml` set these prices:
+
+```toml
+optimizer_runs = 200
+fork = "glamsterdam"
+```
+
+| `fork` | A deployed byte costs |
+| --- | --- |
+| `"glamsterdam"`, the default | 1,530 gas |
+| `"osaka"` | 200 gas |
+
+`fork` changes that price alone. It selects no opcodes, and the theorem is about
+the same EVM model with either. The build never saves bytes at the cost of a
+call that succeeds, so both forks often give the same bytecode. It passes the
+price to the optimizer as `--byte-gas`, an option of the low-level `tarn lean`
+that `tarn build` itself does not take.
+
 The result type of a method says what it may do:
 
 | Type | May | In Solidity |
