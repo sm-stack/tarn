@@ -138,15 +138,19 @@ Audit passed · CurveStableSwap · 2272 B identical to Verified.code
 
 For a stateful project `tarn audit --ethlib` also proves the result about
 frames of [EthLib](https://github.com/ethereum/EthLib), Ethereum's executable
-specification in Lean, at the Osaka fork:
+specification in Lean, at the Osaka fork or, with `--fork glamsterdam`, at
+Glamsterdam:
 
 ```sh
 tarn ethlib fetch     # once, the only step that uses the network
 tarn audit --ethlib deployed.hex
+tarn audit --ethlib --fork glamsterdam deployed.hex
 ```
 
 The run ends with what the theorems assume and do not cover, such as the
-transaction around the frame. They also depend on `Classical.choice`, which
+transaction around the frame. At Glamsterdam that includes two more premises:
+the account is not the system address, and no initcode that the frame creates
+from is longer than 49,152 bytes. The theorems also depend on `Classical.choice`, which
 EthLib brings. See the
 [user guide](https://github.com/sm-stack/tarn/blob/main/docs/user-guide.md#carry-the-theorem-to-ethereums-ethlib).
 

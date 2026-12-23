@@ -127,7 +127,7 @@ and on-chain `tarn audit deployed.hex`.
   `Precompiles.tryWord` explicitly opts into local fallback). See
   [TCB & Axiom Policy](https://sm-stack.github.io/tarn/verification/tcb-and-axioms),
   the [shared ABI codec](bridges/abi/README.md), and the
-  [EthLib Osaka bridge](bridges/ethlib/README.md).
+  [EthLib bridge](bridges/ethlib/README.md).
 
 ## AI Agent Skills (Claude Code & Codex)
 

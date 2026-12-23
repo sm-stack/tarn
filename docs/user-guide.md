@@ -1739,12 +1739,14 @@ auditing again. The supplied bytes never replace the local runtime.
 `Verified.bytecode` speaks of Tarn's model of the EVM. For a stateful project
 `tarn audit --ethlib` also states it on frames of
 [EthLib](https://github.com/ethereum/EthLib), Ethereum's executable
-specification in Lean, at Osaka. Without the flag no command needs EthLib.
+specification in Lean, at Osaka or at Glamsterdam. Without the flag no command
+needs EthLib.
 
 ```sh
 tarn ethlib fetch        # once for each Tarn checkout, the only step that uses the network
 tarn audit --ethlib
 tarn audit --ethlib deployed.hex
+tarn audit --ethlib --fork glamsterdam deployed.hex
 ```
 
 After the usual audit it writes a Lake package to `out/ethlib/`, builds it and
@@ -1769,12 +1771,27 @@ copies the code of accounts passes with the premise `blank`: the model's chain
 function has none, so that EthLib answers each copy. Together with immutable
 words that premise would contradict the theorem's own, and needs `=assume` too.
 
+`--fork` takes `osaka`, which is the default and also goes by EthLib's name
+`fusaka`, or `glamsterdam`. It has nothing to do with `fork` in `Tarn.toml`,
+which only says what a deployed byte costs. For Glamsterdam the package is
+`out/ethlib-glamsterdam/`, the gas is EthLib's `StateGasMeter` with the state
+gas of EIP-8037, and the theorems have two more premises:
+
+- `apart`: `msg.currentTarget ≠ SYSTEM_ADDRESS`. EIP-7708 logs transfers in the
+  name of that address.
+- `small`: `init.len ≤ 49152` at each CREATE and CREATE2 of the frame. The model
+  halts above that, and Glamsterdam only above 131072 bytes. A contract that
+  creates none meets it.
+
+There the scan also refuses a code that can reach DUPN, SWAPN or EXCHANGE
+(0xe6 to 0xe8, EIP-8024). The model has no rule for them and Tarn emits none.
+
 The audit writes the names of the entry and of the initcode that it embeds into
 these theorems, so each part of them has to be ASCII letters, digits and `_`.
 
 The summary lists what is assumed and what is not covered: the transaction
 around the frame, how much gas is enough, ether sent by others, the
-constructor, the code of created children and Glamsterdam. The theorems depend on
+constructor, the code of created children and the other fork. The theorems depend on
 `Classical.choice`, which comes with EthLib. `Verified.bytecode` does not.
 [The bridge](../bridges/ethlib/README.md#what-the-premises-mean) defines each
 premise.

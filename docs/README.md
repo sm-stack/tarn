@@ -13,7 +13,7 @@
 - [Load complete calldata](user-guide.md#load-complete-calldata) for tests and benchmarks.
 - Review the expanded entry with `tarn inspect` and read the
   [precompile failure policy](user-guide.md#call-an-osaka-precompile).
-- Check [the EthLib bridge](../bridges/ethlib/README.md) for Osaka frame refinement.
+- Check [the EthLib bridge](../bridges/ethlib/README.md) for frame refinement at Osaka and Glamsterdam.
 
 ## Compiler design
 

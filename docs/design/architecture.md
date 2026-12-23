@@ -93,7 +93,9 @@ revm checks model agreement on selected inputs.
 
 The [bridge guide](../../bridges/ethlib/README.md) specifies the upstream
 pin, build and theorem signatures. Its Lake package builds separately
-without Mathlib. It relates Tarn to EthLib at `Fork.fusaka`.
+without Mathlib. It relates Tarn to EthLib at `Fork.fusaka` and
+`Fork.glamsterdam`, with one proof for both. The latter takes two more
+premises for a stateful frame.
 
 - With matching inputs and `Paid`, forward refinement covers the halt,
   error and output bytes, including a revert.

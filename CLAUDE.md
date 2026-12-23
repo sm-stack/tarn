@@ -43,6 +43,7 @@ make check-smoke                       # Prebuild Lean, run isolated project tes
 make check                             # Rules, examples and ABI proofs in one queue, separate from check-smoke
 make check-tx                          # The stateful projects alone and their gas against docs/design/tx-gas.md, for a change to formal/Tarn/Tx
 make check-ethlib                      # tarn audit --ethlib on four projects and what it refuses, serial, after check-bridge
+make check-ethlib-glamsterdam          # The same with --fork glamsterdam, on five projects
 make -C tests/do check                 # Lean proofs, tamper rejection, EVM comparison and packaging
 make -C tests/do regen                 # Rebuild the proved artifact
 make -C tests/do proofs                # Rewrite only its Lean proof
@@ -87,7 +88,8 @@ the Rust check (`lift.rs`) runs first.
 - `tests/` contains straight, control, hash, do, array and meaning rule
   suites plus project fixtures. `tests/foundry` uses the Solidity export of
   stateful projects under `forge test`.
-- `bridges/ethlib/` is a separate Osaka refinement package without Mathlib.
+- `bridges/ethlib/` is a separate refinement package for frames of Osaka and
+  Glamsterdam, without Mathlib.
   See its README for `Paid`, `Discipline` and the additional inherited
   `Classical.choice` dependency. Applications to contracts of `tests/` are the
   package in `examples/`, so that a project can require the bridge itself.
@@ -293,7 +295,8 @@ The default runtime is `out/Witness.hex`.
    Separation and Enabled remain hypotheses, along with funding for the exact
    execution result. `Vault` also has `Outer` and `Faithful`,
    and `Deploy` has `Builds` for the frame of the child's constructor.
-   `tarn audit --ethlib` writes such a refinement for any Tx project.
+   `tarn audit --ethlib` writes such a refinement for any Tx project, at
+   Osaka or with `--fork glamsterdam`.
 
 Tx audit checks **82 pins** (29 stateless plus 53 additional). The
 additional pins include shared proof modules that introduce syntax or
