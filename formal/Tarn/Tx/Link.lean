@@ -663,31 +663,54 @@ theorem replied (cd : TxCall) (s : Own) (d : List Nat) (off : Nat) (k : U256 →
   · exact h
   · rfl
 
-/-! ### Checked `*`, `/` and `%`
+/-! ### Checked arithmetic
 
-They come through the arithmetic of ordinary functions, `May`, in a `Tx`, a
-`View` or a `Query`. The reader takes each as a test, the wrapping word where it
-holds and Solidity's panic where it does not. The panic is an error of one
-word like those of `error!`, so nothing below the reader knows of it. -/
+It comes through `May`, the arithmetic of ordinary functions, in a `Tx`, a
+`View` or a `Query`. The three lift it alike, and so they do with an ordinary
+function in `May` that does several steps.
+
+A sum and a difference have a rule of their own. The reader takes `*`, `/` and
+`%` as a test, the wrapping word where it holds and Solidity's panic where it
+does not. The panic is an error of one word like those of `error!`, so nothing
+below the reader knows of it. -/
+
+theorem may_viewed {α : Type} (x : May α) : (liftM x : View α).toTx = (liftM x : Tx α) := rfl
+theorem may_asked {α : Type} (x : May α) : (liftM x : Query α).toTx = (liftM x : Tx α) := by
+  cases x <;> rfl
+theorem may_bind {α β : Type} (x : May α) (k : α → May β) :
+    (liftM (x >>= k) : Tx β) = liftM x >>= fun a => liftM (k a) := by
+  cases x <;> rfl
+theorem may_pure {α : Type} (a : α) : (liftM (pure a : May α) : Tx α) = pure a := rfl
+theorem may_throw {α : Type} (e : List Nat) : (liftM (throw e : May α) : Tx α) = throw e := rfl
+theorem may_split {α : Type} (p : Prop) [Decidable p] (a b : May α) :
+    (liftM (if p then a else b) : Tx α) = if p then liftM a else liftM b := by split <;> rfl
 
 /-- A word that the reader binds, so that what follows names it once. A chain
     of products would else be written out in full at each use. -/
 def named (x : U256) : Tx U256 := pure x
+
+theorem add_checked (a b : U256) : (liftM (a + b : May U256) : Tx U256) = Checked.add a b := by
+  rw [show (a + b : May U256) = _ from Checked.add_eq a b,Checked.add_eq]; split <;> rfl
+theorem sub_checked (a b : U256) : (liftM (a - b : May U256) : Tx U256) = Checked.sub a b := by
+  rw [show (a - b : May U256) = _ from Checked.sub_eq a b,Checked.sub_eq]; split <;> rfl
+
+/-- The same of an entry that is read as it is written, where the operator is
+    still that of ordinary functions. -/
+theorem sub_lifted (cd : TxCall) (s : Own) (a b : U256) (k : U256 → Entry) {r : Run} (h : k (debit a b) cd s = r) :
+    ((liftM (a - b : May U256) : Tx U256) >>= k) cd s =
+      if invert (test (a.val < b.val)) = 0 then .reverts (panicPayload 0x11) else r := by
+  rw [sub_checked]; exact sub cd s a b k h
+
+theorem add_lifted (cd : TxCall) (s : Own) (a b : U256) (k : U256 → Entry) {r : Run} (h : k (credit a b) cd s = r) :
+    ((liftM (a + b : May U256) : Tx U256) >>= k) cd s =
+      if invert (test (wadd a.val b.val < a.val)) = 0 then .reverts (panicPayload 0x11) else r := by
+  rw [add_checked]; exact add cd s a b k h
 
 theorem mul_checked (a b : U256) : (liftM (a * b : May U256) : Tx U256) = Checked.mul a b := by
   rw [show (a * b : May U256) = _ from Checked.mul_eq a b,Checked.mul_eq]; split <;> rfl
 theorem div_checked (a b : U256) : (liftM (a / b : May U256) : Tx U256) = Checked.div a b := by
   rw [show (a / b : May U256) = _ from Checked.div_eq a b,Checked.div_eq]; split <;> rfl
 theorem mod_checked (a b : U256) : (liftM (a % b : May U256) : Tx U256) = Checked.mod a b := by
-  rw [show (a % b : May U256) = _ from Checked.mod_eq a b,Checked.mod_eq]; split <;> rfl
-theorem mul_viewed (a b : U256) : (liftM (a * b : May U256) : View U256).toTx = Checked.mul a b := mul_checked a b
-theorem div_viewed (a b : U256) : (liftM (a / b : May U256) : View U256).toTx = Checked.div a b := div_checked a b
-theorem mod_viewed (a b : U256) : (liftM (a % b : May U256) : View U256).toTx = Checked.mod a b := mod_checked a b
-theorem mul_asked (a b : U256) : (liftM (a * b : May U256) : Query U256).toTx = Checked.mul a b := by
-  rw [show (a * b : May U256) = _ from Checked.mul_eq a b,Checked.mul_eq]; split <;> rfl
-theorem div_asked (a b : U256) : (liftM (a / b : May U256) : Query U256).toTx = Checked.div a b := by
-  rw [show (a / b : May U256) = _ from Checked.div_eq a b,Checked.div_eq]; split <;> rfl
-theorem mod_asked (a b : U256) : (liftM (a % b : May U256) : Query U256).toTx = Checked.mod a b := by
   rw [show (a % b : May U256) = _ from Checked.mod_eq a b,Checked.mod_eq]; split <;> rfl
 
 def product (a b : U256) : U256 := ⟨wmul a.val b.val,Nat.mod_lt _ (by decide)⟩
@@ -777,12 +800,10 @@ theorem mod (a b : U256) : (Checked.mod a b : Tx U256) =
 /-! Two literals are the literal that comes out. The optimizer folds no word
 that a guard has tested, and a method can return this one. -/
 
-theorem add_lits (a b c : U256) (h : a.val + b.val = c.val) : (a + b : Tx U256) = pure c := by
-  show (Checked.add a b : Tx U256) = _
+theorem add_lits (a b c : U256) (h : a.val + b.val = c.val) : (Checked.add a b : Tx U256) = pure c := by
   rw [Checked.add_eq,dite_eq_left (h ▸ c.bound)]
   exact congrArg pure ((Word256.eqVal _ _).mpr h)
-theorem sub_lits (a b c : U256) (h : b.val ≤ a.val ∧ a.val - b.val = c.val) : (a - b : Tx U256) = pure c := by
-  show (Checked.sub a b : Tx U256) = _
+theorem sub_lits (a b c : U256) (h : b.val ≤ a.val ∧ a.val - b.val = c.val) : (Checked.sub a b : Tx U256) = pure c := by
   rw [Checked.sub_eq,ite_eq_left h.1]
   exact congrArg pure ((Word256.eqVal _ _).mpr h.2)
 theorem mul_lits (a b c : U256) (h : a.val * b.val = c.val) : (Checked.mul a b : Tx U256) = pure c := by

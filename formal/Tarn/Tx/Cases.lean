@@ -271,14 +271,8 @@ theorem view (x : View α) : Asks P x.toTx := none (by
   intro cd s; unfold View.toTx; split <;> exact nofun)
 theorem branch {p : Prop} [Decidable p] {x y : Tx α} (hx : Asks P x) (hy : Asks P y) :
     Asks P (if p then x else y) := by split <;> assumption
-theorem add (a b : U256) : Asks P (a + b : Tx U256) := none (by
-  intro cd s q t k
-  change ((if wadd a.val b.val < a.val then throw _ else Pure.pure _) : Tx U256) cd s ≠ _ 
-  split <;> exact nofun)
-theorem sub (a b : U256) : Asks P (a - b : Tx U256) := none (by
-  intro cd s q t k
-  change ((if a.val < b.val then throw _ else Pure.pure _) : Tx U256) cd s ≠ _
-  split <;> exact nofun)
+/-- Checked arithmetic, and any other function in `May`. -/
+theorem may (x : May α) : Asks P (liftM x : Tx α) := view _
 theorem succeed (r : Bool × List Nat) : Asks P (Tx.succeed r) := branch (pure _) (none (by intros; exact nofun))
 
 theorem call {a v g : Nat} {i : List Nat} (h : P (.call (a % 2^160) v g i)) : Asks P (Tx.call a v g i) := by

@@ -245,6 +245,22 @@ private def copyHead (a off n k : Expr) : MetaM ActionHead := do
     | unreachable!
   return h
 
+/-- A checked sum or difference of two U256, whether it is a sum and its
+    operands: as `specializeTx` leaves it, or lifted from ordinary functions in
+    an entry that is read as it is written. -/
+private def sum? (a : Expr) : Option (Bool × Bool × Expr × Expr) := do
+  let pick (x : Expr) (lifted : Bool) (add sub : Name) := do
+    let sum := x.isAppOf add
+    unless sum || x.isAppOf sub do none
+    unless x.getAppNumArgs ≥ 2 do none
+    some (lifted,sum,x.appFn!.appArg!,x.appArg!)
+  if [``liftM,``monadLift,``MonadLiftT.monadLift].any a.isAppOf then
+    let x := a.appArg!.consumeMData
+    unless x.isAppOfArity ``HAdd.hAdd 6 || x.isAppOfArity ``HSub.hSub 6 do none
+    unless (x.getArg! 0).isConstOf ``U256 do none
+    pick x true ``HAdd.hAdd ``HSub.hSub
+  else pick a false ``Surface.Checked.add ``Surface.Checked.sub
+
 private def txHead (e : Expr) : MetaM (Option ActionHead) := do
   if e.isAppOf ``Link.loop || e.isAppOf ``Link.leave then return some (.result e)
   if e.isAppOfArity ``Link.asked 3 then return ← askHead (e.getArg! 0) (e.getArg! 1) e.appArg!
@@ -356,8 +372,8 @@ private def txHead (e : Expr) : MetaM (Option ActionHead) := do
     let pair := #[scalarArg a.appFn!.appArg!, scalarArg a.appArg!]
     if a.isAppOf ``sstore then return step ``Effect.sstore pair
     if a.isAppOf ``tstore then return step ``Effect.tstore pair
-    if a.isAppOf ``HAdd.hAdd then return step ``Tarn.Op.add pair true
-    if a.isAppOf ``HSub.hSub then return step ``Tarn.Op.sub pair true
+  if let some (_,sum,x,y) := sum? a then
+    return step (if sum then ``Tarn.Op.add else ``Tarn.Op.sub) #[scalarArg x,scalarArg y] true
   if (a.find? fun e => e.isConstOf ``tryCatch || e.isConstOf ``tryCatchThe || e.isConstOf ``MonadExceptOf.tryCatch).isSome then
     throwError "no rule for a handler, a revert must propagate"
   let place ← match a.getAppFn.constName? with
@@ -701,9 +717,13 @@ private partial def linkAction (cd hash eq s src : Expr) (run : Option Track := 
       return ← continueWith (mkApp4 (mkConst ``Link.zero) cd s x k)
     let r := if p.isAppOf ``LE.le then ``Link.le else if p.isAppOf ``LT.lt then ``Link.lt else ``Link.eq
     return ← continueWith (mkApp5 (mkConst r) cd s x y k)
-  if a.isAppOf ``HAdd.hAdd || a.isAppOf ``HSub.hSub then
-    let r := if a.isAppOf ``HAdd.hAdd then ``Link.add else ``Link.sub
-    return ← continueWith (mkApp5 (mkConst r) cd s a.appFn!.appArg! a.appArg! k)
+  if let some (lifted,sum,x,y) := sum? a then
+    let r := match lifted,sum with
+      | false,true => ``Link.add
+      | false,false => ``Link.sub
+      | true,true => ``Link.add_lifted
+      | true,false => ``Link.sub_lifted
+    return ← continueWith (mkApp5 (mkConst r) cd s x y k)
   if a.isAppOf ``logWords then
     return ← continueWith (mkApp5 (mkConst ``Link.loggedWords) cd s a.appFn!.appArg! a.appArg! k)
   if a.isAppOf ``mappingSlot || a.isAppOf ``logWord then
@@ -807,17 +827,17 @@ private def nonzero? (e : Expr) : MetaM (Option Expr) := do
 /-- A checked operation on two literals as the literal that comes out, unless
     it reverts. -/
 private def folded (e : Expr) : MetaM (Option Simp.Result) := do
-  let rules := [(``HAdd.hAdd,6,``Link.add_lits),(``HSub.hSub,6,``Link.sub_lits),(``Surface.Checked.mul,7,``Link.mul_lits),
-    (``Surface.Checked.div,7,``Link.div_lits),(``Surface.Checked.mod,7,``Link.mod_lits)]
-  let some (op,arity,rule) := rules.find? fun (op,n,_) => e.isAppOfArity op n | return none
-  unless arity == 6 && (e.getArg! 2).isAppOf ``Tx || arity == 7 && (e.getArg! 0).isConstOf ``Tx do return none
-  let (x,y) := (e.getArg! (arity-2),e.getArg! (arity-1))
+  let rules := [(``Surface.Checked.add,``Link.add_lits),(``Surface.Checked.sub,``Link.sub_lits),(``Surface.Checked.mul,``Link.mul_lits),
+    (``Surface.Checked.div,``Link.div_lits),(``Surface.Checked.mod,``Link.mod_lits)]
+  let some (op,rule) := rules.find? fun (op,_) => e.isAppOfArity op 7 | return none
+  unless (e.getArg! 0).isConstOf ``Tx do return none
+  let (x,y) := (e.getArg! 5,e.getArg! 6)
   let some a := literal? x | return none
   let some b := literal? y | return none
   unless ← isDefEq (← inferType x) (mkConst ``U256) do return none
   let c? : Option Nat := match op with
-    | ``HAdd.hAdd => some (a+b)
-    | ``HSub.hSub => if b ≤ a then some (a-b) else none
+    | ``Surface.Checked.add => some (a+b)
+    | ``Surface.Checked.sub => if b ≤ a then some (a-b) else none
     | ``Surface.Checked.mul => some (a*b)
     | ``Surface.Checked.div => if b == 0 then none else some (a/b)
     | _ => if b == 0 then none else some (a%b)
@@ -913,8 +933,8 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
         ``Query.hash_eq,``Query.gas_eq,``Query.balance_eq,``Query.codeHash_eq,``Query.codeWords_eq,
         ``Query.replySize_eq,``Query.replyWord_eq,``Query.bubble_eq,``Query.succeed_eq,
         ``Link.call_eq,``Link.callcode_eq,``Link.delegate_eq,``Link.static_eq,``Link.succeed_eq,``Link.bubble_eq,``Link.abort_eq,``Link.abort_bind,``Link.abort_req,``Link.destroy_eq,``Link.create_eq,``Link.installed_eq,``Link.wide,
-        ``Link.mul_checked,``Link.div_checked,``Link.mod_checked,``Link.mul_viewed,``Link.div_viewed,``Link.mod_viewed,
-        ``Link.mul_asked,``Link.div_asked,``Link.mod_asked,
+        ``Link.may_viewed,``Link.may_asked,``Link.may_bind,``Link.may_pure,``Link.may_throw,``Link.may_split,
+        ``Link.add_checked,``Link.sub_checked,``Link.mul_checked,``Link.div_checked,``Link.mod_checked,
         ``Link.word_lt,``Link.word_le,``Link.word_eq,``Link.word_ne,``Link.word_beq,``Link.word_bne,
         ``Link.addr_lt,``Link.addr_le,``Link.addr_eq,``Link.addr_ne,``Link.addr_beq,``Link.addr_bne,``Link.nat_beq,``Link.nat_bne,
         ``decide_eq_true_eq,``Link.range,``Link.settled,``Link.stopped,``Link.split,``Link.view_split,``Link.query_split,

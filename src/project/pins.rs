@@ -227,7 +227,7 @@ pub const TX: &[(&str, &str)] = &[
     ),
     (
         "Tx/Actions",
-        "2ad40eebd07be383d01884767af622353ccbb6e5212cce2d53f3c419b2cef2b0",
+        "f0a9add7bcad8aef93a7f8f235a3c02d2376c1bda19007b8a27eaafde40bf7b2",
     ),
     (
         "Tx/Calls",
@@ -259,7 +259,7 @@ pub const TX: &[(&str, &str)] = &[
     ),
     (
         "Tx/Reader",
-        "3a0321fa845d87cf0bc9a588ce553a5a29a34fd47602f75dd7fdfb16f1184a60",
+        "0938074f92d3973cdbab3229b155fd119ce1ba9f4e8bc0766ed97971f95240c7",
     ),
     (
         "Tx/Segments",
