@@ -126,21 +126,21 @@ def masked : Sym → Sym
   | .lit n => .lit (n % W)
   | x => .mask x
 
-def forward (q k v other : Sym) : Sym :=
+def through (q k v other : Sym) : Sym :=
   if q = k then masked v else .select q k (masked v) other
 
 def SymStore.load (t : Bool) (q : Sym) : SymStore → Sym
   | .root gen => if t then .temp gen q else .slot gen q
-  | .slot p k v => if t then p.load t q else forward q k v (p.load t q)
-  | .temp p k v => if t then forward q k v (p.load t q) else p.load t q
+  | .slot p k v => if t then p.load t q else through q k v (p.load t q)
+  | .temp p k v => if t then through q k v (p.load t q) else p.load t q
   | .log p .. => p.load t q
 
 theorem masked_den (e : Env) (x : Sym) : (masked x).den e = x.den e % W := by
   cases x <;> rfl
 
 theorem forward_den (e : Env) (q k v x : Sym) :
-    (forward q k v x).den e = if q.den e = k.den e then v.den e % W else x.den e := by
-  unfold forward
+    (through q k v x).den e = if q.den e = k.den e then v.den e % W else x.den e := by
+  unfold through
   split
   · subst q
     simp only [masked_den, ite_true]

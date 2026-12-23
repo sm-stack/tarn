@@ -126,6 +126,7 @@ private def askOf (kind form : Nat) (xs : List Nat) : Option (String × (Nat →
     | 0,ws => some ("Words",Input.words ws)
     | 1,sel::ws => some ("Typed",Input.typed sel ws)
     | 2,[n] => some ("Whole",Input.whole n)
+    | 4,sel::off::len::stop::size::ws => some ("Tail",Input.tail sel ws off len stop size)
     | _,_ => none
   return (s!"{name}({form})",.ask q x)
 

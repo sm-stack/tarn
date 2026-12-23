@@ -242,9 +242,11 @@ def runOf (eq : Name) (read : Ident) : MetaM Term := do
 end DAG
 
 -- What the reader puts for the reply of the last call, and for all the
--- calldata of a size. The equation it proves names neither.
+-- calldata of a size. The equation it proves names none of these.
 def DAG.latest : List Nat := []
 def DAG.whole (_ : Nat) : List Nat := []
+-- And for a selector and words with bytes of the calldata after them.
+def DAG.packed (_ : Nat) (_ : List Nat) (_ _ : Nat) : List Nat := []
 
 -- For a copy of code: the words it gives, and the read of word `i`.
 def DAG.given (_ : List U256) (_ : Nat) : U256 := 0

@@ -18,10 +18,13 @@ pub enum CallInput {
 
 /// What a call of unknown code sends: whole words, the last four bytes of a
 /// word and then words, or all of the calldata. A creation can also run the
-/// image that follows the code, with words after it.
+/// image that follows the code, with words after it, and a call can send
+/// bytes of the calldata after typed words. The operands of `Tail` are the
+/// selector, where the bytes are and how many, where they end in memory, how
+/// long all of it is, and the words.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Form {
-    Words, Typed, Whole, Image,
+    Words, Typed, Whole, Image, Tail,
 }
 
 /// Ordered operations. Check and Panic consume a success predicate.
@@ -109,6 +112,7 @@ impl Effect {
                 "Typed" => (Form::Typed, 1),
                 "Whole" => (Form::Whole, 1),
                 "Image" => (Form::Image, 0),
+                "Tail" => (Form::Tail, 5),
                 _ => panic!("invalid call input {form}"),
             };
             let op = match call {
@@ -121,6 +125,7 @@ impl Effect {
                 _ => panic!("invalid effect {s}"),
             };
             assert!(form != Form::Image || matches!(op, Create(_) | Create2(_)), "a call cannot send the image");
+            assert!(form != Form::Tail || !matches!(op, Create(_) | Create2(_)), "a creation sends no bytes of the calldata");
             assert!(arity >= op.operands() + least && (form != Form::Whole || arity == op.operands() + 1));
             return op;
         }

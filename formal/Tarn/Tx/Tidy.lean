@@ -281,11 +281,13 @@ def Input.args : Input → List Nat
   | .words xs => xs
   | .typed s xs => s::xs
   | .whole n => [n]
+  | .tail s xs off len stop size => [s,off,len,stop,size] ++ xs
 
 def Input.map (f : Nat → Nat) : Input → Input
   | .words xs => .words (xs.map f)
   | .typed s xs => .typed (f s) (xs.map f)
   | .whole n => .whole (f n)
+  | .tail s xs off len stop size => .tail (f s) (xs.map f) (f off) (f len) (f stop) (f size)
 
 def Init.args : Init → List Nat
   | .plain x => x.args

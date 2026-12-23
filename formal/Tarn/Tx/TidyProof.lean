@@ -845,6 +845,10 @@ private theorem input_map {cd : Call} {x : Input} (h : ∀ y ∈ x.args, A y = B
     simp only [Input.map,Input.bytes]
     rw [map_same fun y hy => h y (List.mem_cons_of_mem _ hy),h s List.mem_cons_self]
   | whole n => simp only [Input.map,Input.bytes]; rw [h n (List.mem_singleton.mpr rfl)]
+  | tail s xs off len stop size =>
+    simp only [Input.map,Input.bytes]
+    rw [h s (by simp [Input.args]),h off (by simp [Input.args]),h len (by simp [Input.args]),
+      map_same (xs := xs) fun y m => h y (List.mem_append_right _ m)]
 
 private theorem init_map {cd : Call} {image} {x : Init} (h : ∀ y ∈ x.args, A y = B (f y)) :
     (x.map f).bytes image cd B = x.bytes image cd A := by

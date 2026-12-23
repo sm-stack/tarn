@@ -139,6 +139,15 @@ theorem wp_immutable {code ws : List Nat} (own : cd.chain.codeAt (cd.self % 2^16
     (pure (Address.ofWord x) : Tx Address)) >>= k) cd s) post) ∧ _ ↔ _
   rw [wp_bind,Core.callWord,wp_readCall,wp_bind,wp_req,decide_eq_true_eq,decide_eq_false_iff_not,Nat.not_le]; rfl
 
+/-- The input with `bytes` at its end. -/
+@[tx_wp] theorem wp_forward {sel : Nat} {args : List Nat} {b : CallBytes} {k : List Nat → Tx (List Nat)} :
+    wp allowed ((Tx.forward sel args b >>= k) cd s) post ↔
+      (b.len < 2^64 → wp allowed (k (callData sel (args ++ [32 * (args.length + 1), b.len]) ++
+        bytesAt cd.data b.off b.len ++ Tx.padding b.len) cd s) post) ∧
+      (2^64 ≤ b.len → post (.reverts [])) := by
+  unfold Tx.forward
+  rw [wp_bind,wp_req,decide_eq_true_eq,decide_eq_false_iff_not,Nat.not_lt]; rfl
+
 /-! Writes. A static frame halts at the first one. -/
 
 private theorem wp_write {f : Own → Own} {k : Unit → Tx (List Nat)} :

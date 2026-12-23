@@ -1,8 +1,9 @@
 /- Words known to be below 2^160. The machine is stuck at a call of a wider
-   address, so a code that does not cut its address needs a reason. The
-   reasons here: a test on the way to the call, CALLER or ADDRESS, and the
-   address of a creation. A fact ends where a loop or a method starts, and
-   where a word is bound that the node may read. -/
+   address, so a code that does not cut its address needs a reason, and so
+   does the length of bytes that a call sends on. The reasons here: a test on
+   the way to the call, CALLER or ADDRESS, and the address of a creation. A
+   fact ends where a loop or a method starts, and where a word is bound that
+   the node may read. -/
 import Tarn.Tx.Loop
 
 namespace Tarn.Tx.DAG

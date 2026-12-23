@@ -188,7 +188,14 @@ private def askInput (e : Expr) : MetaM (Nat × Array Expr) := do
   if e.isAppOfArity ``wordsBytes 1 then return (0,← txWords e.appArg!)
   if e.isAppOfArity ``callData 2 then
     return (1,#[scalarArg (e.getArg! 0)] ++ (← txWords e.appArg!))
-  throwError "the input of a call is wordsBytes, callData or all of calldata, not {e}"
+  if e.isAppOfArity ``DAG.packed 4 then
+    let #[sel,words,off,len] := e.getAppArgs | unreachable!
+    let xs ← txWords words
+    let sum (a b : Expr) := mkApp2 (mkConst ``wadd) a b
+    let len := scalarArg len
+    let whole := mkApp2 (mkConst ``wand) (sum len (mkRawNatLit 31)) (mkRawNatLit (W-32))
+    return (4,#[scalarArg sel,scalarArg off,len,sum (mkRawNatLit (32*(xs.size+1))) len,sum (mkRawNatLit (4+32*xs.size)) whole] ++ xs)
+  throwError "the input of a call is wordsBytes, callData, what Tx.forward gives or all of calldata, not {e}"
 
 private def askHead (q input k : Expr) : MetaM (Option ActionHead) := do
   let kinds := #[``DAG.Ask.call,``DAG.Ask.callcode,``DAG.Ask.delegate,``DAG.Ask.static]
@@ -207,6 +214,7 @@ private def madeHead (value salt init k : Expr) : MetaM (Option ActionHead) := d
     | e => throwError "the salt of a creation is none or some word, not {e}"
   let (form,xs) ← if init.consumeMData.isAppOfArity ``embed 2 then
       pure (3,← txWords init.consumeMData.appArg!) else askInput init
+  if form == 4 then throwError "what Tx.forward gives is the input of a call and no initcode"
   forget k
   let k := .lam `address (mkConst ``Nat) (k.beta #[.bvar 0,mkConst ``DAG.latest]) .default
   return marked DAG.createCount (#[mkRawNatLit (if salted.isSome then 1 else 0),mkRawNatLit form,scalarArg value] ++
@@ -291,6 +299,7 @@ private def txHead (e : Expr) : MetaM (Option ActionHead) := do
     return step ``E.size #[] |>.map fun
       | .bind op args k => .bind op args (.lam `size (mkConst ``Nat) (k.beta #[mkApp (mkConst ``DAG.whole) (.bvar 0)]) .default)
       | h => h
+  if a.isAppOfArity ``Tx.packed 4 then return some (.unfold (k.beta #[mkAppN (mkConst ``DAG.packed) a.getAppArgs]))
   if a.isAppOfArity ``Link.named 1 then return marked DAG.namedCount #[scalarArg a.appArg!] (taggedCont k)
   if a.isConstOf ``Tx.gas then return marked DAG.lookCount #[mkRawNatLit 0] k
   for (name,kind) in [(``Tx.balance,1),(``Tx.codeSize,2),(``Tx.codeHash,3)] do
@@ -908,10 +917,11 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
         ``Link.word_lt,``Link.word_le,``Link.word_eq,``Link.word_ne,``Link.word_beq,``Link.word_bne,
         ``Link.addr_lt,``Link.addr_le,``Link.addr_eq,``Link.addr_ne,``Link.addr_beq,``Link.addr_bne,``Link.nat_beq,``Link.nat_bne,
         ``decide_eq_true_eq,``Link.range,``Link.settled,``Link.stopped,``Link.split,``Link.view_split,``Link.query_split,
+        ``List.cons_append,``List.nil_append,``List.length_cons,``List.length_nil,
         ``Tx.bind_assoc,``Tx.pure_bind,``eq_self,``ite_true,``ite_false,``Bool.false_eq_true] do
       rules ← rules.addConst n
     for n in (accessors.getState (← getEnv)) ++ decls ++
-        #[``Tx.tryCall,``Tx.tryCreate,``Link.product,``Link.quotient,``Link.remainder,``CallArray.item,``Element.read,``instElementU256,``instElementAddress] do
+        #[``Tx.tryCall,``Tx.tryCreate,``Tx.forward,``Link.product,``Link.quotient,``Link.remainder,``CallArray.item,``Element.read,``instElementU256,``instElementAddress] do
       rules ← rules.addDeclToUnfold n
     let config : Simp.Config := {maxSteps := 1000000}
     let closed ← Simp.mkContext config (simpTheorems := #[rules])

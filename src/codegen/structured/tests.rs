@@ -985,6 +985,37 @@ fn a_call_of_unknown_code_sends_its_input_and_relays_the_reply() {
 }
 
 #[test]
+fn a_call_sends_bytes_of_the_calldata_and_zeros_after_its_words() {
+    // Arrange: the callee's address in word 0, a length in word 32 and the
+    // bytes from 64 on, with others after them. The callee returns what it
+    // is sent. Node 9 is where the bytes end, node 11 how long all is.
+    let run = |call: &str, value: &str, len: usize| {
+        let text = format!("W 0\nW 32\nU 40\nU 1f\nU {}e0\nU 12345678\nwadd 1 3\nD 6 4\nU 60\nwadd 8 1\nU 44\nwadd 10 7\n\
+            U ffffffffffffffffffffffffffffffffffffffff\nD 0 12\nU ffff\nU 3\n\
+            effect {call}(Tail) - 13 {value}14 5 2 1 9 11 2 1\neffect Relay 16\neffect Bubble 16\n\
+            effect Select - 16 17 18\nO 19\n", "f".repeat(62));
+        let mut world = evmrun::World::new(&laid(&text).2.linked());
+        world.deploy(evmrun::PROXY, &[0x36, 0x5f, 0x5f, 0x37, 0x36, 0x5f, 0xf3]);
+        world.fund(evmrun::TARGET, U256::from(9));
+        let word = |x: usize| U256::from(x).to_be_bytes::<32>();
+        let bytes: Vec<u8> = (1..=100).collect();
+        let (out, trace) = world.profile(&[&[0; 12][..], evmrun::PROXY.as_slice(), &word(len), &bytes].concat());
+        let op = trace.steps.iter().map(|s| s.1).find(|op| matches!(op, 0xf1 | 0xf2 | 0xf4 | 0xfa));
+        let mut sent = [&[0x12, 0x34, 0x56, 0x78][..], &word(64), &word(len), &bytes[..len]].concat();
+        sent.resize(68 + len.div_ceil(32) * 32, 0);
+        (op, out.reverted, out.output, sent)
+    };
+
+    // Act and Assert: each opcode, with lengths around a word.
+    for (call, op, value) in [("Call", 0xf1, "15 "), ("CallCode", 0xf2, "15 "), ("Delegate", 0xf4, ""), ("Static", 0xfa, "")] {
+        for len in [0, 1, 31, 32, 33, 64, 95] {
+            let (ran, reverted, output, sent) = run(call, value, len);
+            assert_eq!((ran, reverted, output), (Some(op), false, sent), "{call} of {len} bytes");
+        }
+    }
+}
+
+#[test]
 fn reads_of_an_account_keep_their_order_and_the_contract_can_end() {
     // Arrange: word 0 names an account with 7 wei and code. The balance is
     // read twice, around a store of the gas left.

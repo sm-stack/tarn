@@ -26,7 +26,7 @@ def called : Tx (List Nat) := tarn_do
   let r ← Tx.call 5 0 0 (embed Child.code [])
   return [if r.1 then 1 else 0]
 
-/-- error: the input of a call is wordsBytes, callData or all of calldata, not embed Child.code [] -/
+/-- error: the input of a call is wordsBytes, callData, what Tx.forward gives or all of calldata, not embed Child.code [] -/
 #guard_msgs (substring := true) in
 tx_dispatch embedsCall [] fallback called
 
