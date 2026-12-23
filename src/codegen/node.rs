@@ -882,6 +882,12 @@ impl<'a> Builder<'a> {
                 instruction.traits = Some(op.traits());
             }
         }
+        // The last instruction of such an effect is the one that writes.
+        if matches!(op, LOp::Effect(effect, ..) if effect.writes_memory()) {
+            if let Some(traits) = ops[before..].last_mut().and_then(|last| last.traits.as_mut()) {
+                traits.writes = traits.writes | MemDomain::UNKNOWN;
+            }
+        }
         // The checker takes a node for each of these: an addition or a product,
         // and the reduction of a raw calldata word.
         let asks = match self.low.ops[id] {

@@ -70,28 +70,30 @@ impl State {
 /// can of the slots a SWAP reaches that `op` does not read, until it is
 /// not: a copy nothing reads is dropped, and else the value whose next
 /// read (`next`) is furthest ahead is stored at the lowest place free.
-/// So what the operations soon read stays within a DUP's reach.
+/// So what the operations soon read stays within a DUP's reach. A value
+/// that is `kept` past an instruction that forgets memory stays.
 fn evict(
     mut state: State,
     op: &Op,
     need: &[u32],
     next: &dyn Fn(u32) -> usize,
+    kept: &dyn Fn(u32) -> bool,
     opt: &Options,
 ) -> Result<State, LayoutError> {
     let (mut cost, mut bytes) = (0, Vec::new());
     while state.stack.len() > opt.places {
         let len = state.stack.len();
         let free = |at: usize| state.stack[at] & IMM == 0 && !op.req.contains(&state.stack[at]);
-        let kept = |v: u32| state.mem.iter().any(|&(k, _)| k == v);
+        let stored = |v: u32| state.mem.iter().any(|&(k, _)| k == v);
         let dead = |at: usize| {
             let v = state.stack[at];
-            need[v as usize] == 0 || state.stack[..at].contains(&v) || kept(v)
+            need[v as usize] == 0 || state.stack[..at].contains(&v) || stored(v)
         };
         let reach = (0..len.min(17))
             .map(|depth| len - 1 - depth)
             .filter(|&at| free(at));
         let gone = reach.clone().find(|&at| dead(at));
-        let Some(at) = gone.or_else(|| reach.max_by_key(|&at| (next(state.stack[at]), at))) else {
+        let Some(at) = gone.or_else(|| reach.filter(|&at| !kept(state.stack[at])).max_by_key(|&at| (next(state.stack[at]), at))) else {
             break;
         };
         if at < len - 1 {
@@ -210,6 +212,10 @@ pub(super) fn run_with(
                 .for_each(|v| reads.entry(v).or_default().push(i));
         }
     }
+    // The instructions a spilled word does not outlive.
+    let losses: Vec<usize> = (0..ops.len())
+        .filter(|&i| opt.places > 0 && ops[i].forgets())
+        .collect();
     for (i, op) in ops.iter().enumerate() {
         if WORK.with(|work| work.get()) > opt.limit {
             return Err(LayoutError::BudgetExceeded(
@@ -229,6 +235,15 @@ pub(super) fn run_with(
         {
             dup_ok[p as usize] = true;
         }
+        // Whether `v` is read again after the next of them. `need` counts
+        // the reads from here on, those past this segment too.
+        let loss = losses.iter().copied().find(|&at| at >= i);
+        let kept = |v: u32| {
+            loss.is_some_and(|loss| {
+                let here = |at: &&usize| (i..=loss).contains(*at);
+                need[v as usize] as usize > reads.get(&v).map_or(0, |at| at.iter().filter(here).count())
+            })
+        };
         let soon: Vec<u32> = ops
             .get(i + 1)
             .map(|o| o.values().collect())
@@ -257,7 +272,7 @@ pub(super) fn run_with(
             };
             beam = beam
                 .into_iter()
-                .map(|state| evict(state, op, need, &next, opt))
+                .map(|state| evict(state, op, need, &next, &kept, opt))
                 .collect::<Result<_, _>>()?;
         }
         let mut best: HashMap<(Vec<u32>, Vec<(u32, u16)>), State> = HashMap::new();
@@ -366,7 +381,7 @@ pub(super) fn run_with(
                     .unwrap_or(usize::MAX)
             };
             for from in &beam {
-                let state = evict(from.clone(), op, need, &next, &room)?;
+                let state = evict(from.clone(), op, need, &next, &kept, &room)?;
                 if let Some((mut stack, gas, mut bytes)) =
                     swapped_up(&state.stack, op, need, opt, &state.mem)
                 {
@@ -519,7 +534,13 @@ pub(super) fn run_with(
                 .values()
                 .filter(|v| !stack.contains(v) && !beam[0].mem.iter().any(|x| x.0 == *v))
                 .collect();
-            return Err(LayoutError::StackDepth(format!("operation {i}: no stack arrangement within reach: {reads} (arity {}, tidy {tidy}, slots {}, missing {missing:?})", op.req.len(), opt.places)));
+            let held = (0..stack.len())
+                .filter(|&at| stack[at] & IMM == 0 && !stack[..at].contains(&stack[at]) && kept(stack[at]))
+                .count();
+            let past = if held == 0 { String::new() } else {
+                format!("; {held} of them are read again after a call or a copy, which no word kept in memory outlives")
+            };
+            return Err(LayoutError::StackDepth(format!("operation {i}: no stack arrangement within reach: {reads}{past} (arity {}, tidy {tidy}, slots {}, missing {missing:?})", op.req.len(), opt.places)));
         }
         for v in op.values() {
             need[v as usize] -= 1;

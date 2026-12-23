@@ -113,6 +113,12 @@ impl Op {
         self.req.len() >= 6 && matches!(self.tail.last(), Some(0xf1 | 0xf2 | 0xf4 | 0xfa))
     }
 
+    /// Whether a word spilled before it is lost: nothing is known of memory
+    /// after it.
+    pub(super) fn forgets(&self) -> bool {
+        self.traits.is_some_and(|t| t.writes.intersects(crate::lower::MemDomain::UNKNOWN))
+    }
+
     pub(super) fn relocate(&mut self, kind: RelocKind, start: usize, len: usize) {
         self.call = Some(TailSite::Reloc {
             kind,

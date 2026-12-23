@@ -1079,6 +1079,47 @@ fn a_creation_runs_its_initcode_and_answers_with_the_address() {
     }
 }
 
+/// `live` words of storage, a call with a selector and 11 words of the
+/// calldata, and then a return of those of storage.
+fn across_a_call(live: usize) -> Structured {
+    let mut text = (0..12).map(|i| format!("W {}\n", 32 * i)).collect::<String>();
+    text += "U 0a0b0c0d\nU 0\n";
+    for i in 0..live {
+        text += &format!("effect SLoad {} {}\n", if i == 0 { "-".into() } else { (13 + i).to_string() }, i % 12);
+    }
+    let words = |from: usize, n: usize| (from..from + n).map(|i| format!(" {i}")).collect::<String>();
+    text += &format!("effect Call(Typed) {} 0 13 0 12{}\neffect Check {} {}\n", 13 + live, words(1, 11), 14 + live, 14 + live);
+    text += &format!("effect Return {}{}\nO {}\n", 15 + live, words(14, live), 16 + live);
+    let (low, words) = lowered_with_stops(&text, true);
+    emit_structured(&low, &words.places, &Options::default(), 0).unwrap()
+}
+
+#[test]
+fn no_spilled_word_is_read_after_a_call_or_lies_in_its_input() {
+    // Arrange: a callee that stores the hash of what it was sent. The
+    // address is the first word, and word i is the slot that holds i + 100.
+    let callee = [0x36, 0x5f, 0x5f, 0x37, 0x36, 0x5f, 0x20, 0x5f, 0x55, 0x00];
+    let mut at = evmrun::TARGET;
+    at.copy_from_slice(&[7; 20]);
+    let args: Vec<U256> = std::iter::once(U256::from_be_slice(&at[..])).chain((1..12).map(|i| U256::from(i * i))).collect();
+    let input: Vec<u8> = args.iter().flat_map(|w| w.to_be_bytes::<32>()).collect();
+    for live in [4, 12, 20] {
+        let code = across_a_call(live).linked();
+        let mut world = evmrun::World::new(&code);
+        world.deploy(at, &callee);
+        for (i, &slot) in args.iter().enumerate() { world.set_storage(evmrun::TARGET, slot, U256::from(100 + i)); }
+
+        // Act
+        let (out, _) = world.transact(Default::default(), U256::ZERO, &input);
+
+        // Assert
+        let kept: Vec<u8> = (0..live).flat_map(|i| U256::from(100 + i % 12).to_be_bytes::<32>()).collect();
+        assert_eq!(out.output().unwrap().as_ref(), kept, "{live} words");
+        let sent = [&[0x0a, 0x0b, 0x0c, 0x0d][..], &input[32..]].concat();
+        assert_eq!(world.storage(at)[&U256::ZERO], U256::from_be_bytes(evmrun::keccak(&sent)));
+    }
+}
+
 #[test]
 fn effect_dependencies_survive_dead_results_and_repeated_operands() {
     let (_, _, built) = laid("effect Caller -\neffect Address 0\neffect SLoad 1 0\n\

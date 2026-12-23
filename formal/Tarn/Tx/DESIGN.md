@@ -1584,10 +1584,12 @@ a call, a creation, ecrecover, or a copy of code, calldata or a reply. A
 write over a known word ends what was known of that word, one byte as well.
 
 The optimizer holds the same facts in `Builder::held` and leaves out a store
-of what is there. `Builder::enter_turns` stores a word before the head where
-the turns and the code after the last turn both store it at one place. A word
-that only the turns store is left in them, since a call without a turn would
-pay for it.
+of what is there. It spills no word that is read after one of these, and none
+into the words that an effect stores
+([layout](../../../docs/design/layout.md#spills-and-scratch)).
+`Builder::enter_turns` stores a word before the head where the turns
+and the code after the last turn both store it at one place. A word that only
+the turns store is left in them, since a call without a turn would pay for it.
 
 ### What no turn changes
 
