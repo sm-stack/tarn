@@ -6,6 +6,10 @@ use sha2::{Digest, Sha256};
 use std::io::Write;
 use std::process::Stdio;
 
+/// Files with a pin in `pins::TX` whose definitions a stateful statement or
+/// a Spec over one says something with. They are scanned as `pins::CORE` is.
+pub const TX_STATEMENT: &[&str] = &["Tx/Actions", "Tx/External", "Tx/Calls", "Tx/Answers"];
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum Checker {
     #[default]
@@ -365,8 +369,8 @@ fn library_hashes(core: &Path, extra: &'static [(&str, &str)]) -> Result<Vec<(St
             )
             .into());
         }
-        if pins::CORE.iter().any(|&(n, _)| n == stem) {
-            scan(Path::new(&name), std::str::from_utf8(&source)?)?;
+        if pins::CORE.iter().any(|&(n, _)| n == stem) || TX_STATEMENT.contains(&stem) {
+            source::library(&name, std::str::from_utf8(&source)?)?;
         }
         hashes.push((name, actual));
     }
@@ -707,6 +711,30 @@ mod tests {
         assert!(bytecode_axioms(&ok.replace("Verified.bytecode", "Other")).is_err());
         assert!(bytecode_axioms(&ok.replace("]", ", extra]")).is_err());
         assert!(bytecode_axioms(&format!("{ok}\n{ok}")).is_err());
+    }
+
+    /// The pin is of the edited file, as after an edit that updates both.
+    #[test]
+    fn a_token_in_a_stateful_statement_file_is_refused_under_its_own_pin() {
+        let tmp = tempfile::tempdir().unwrap();
+        for &(stem, _) in pins::all() {
+            let to = tmp.path().join(format!("{stem}.lean"));
+            fs::create_dir_all(to.parent().unwrap()).unwrap();
+            fs::copy(format!("formal/Tarn/{stem}.lean"), to).unwrap();
+        }
+        let audited = |stem: &'static str, text: &str| {
+            fs::write(tmp.path().join(format!("{stem}.lean")), text).unwrap();
+            let digest = format!("{:x}", Sha256::digest(text)).leak();
+            library_hashes(tmp.path(), vec![(stem, &*digest)].leak()).map(drop).map_err(|e| e.to_string())
+        };
+        for &stem in TX_STATEMENT {
+            assert!(pins::TX.iter().any(|&(name, _)| name == stem), "{stem} has no pin");
+            let text = fs::read_to_string(format!("formal/Tarn/{stem}.lean")).unwrap();
+            audited(stem, &text).unwrap();
+            let hole = format!("{text}\ntheorem hole : False := by {}\n", concat!("sor", "ry"));
+            let error = audited(stem, &hole).unwrap_err();
+            assert!(error.contains(&format!("{stem}.lean:")) && error.contains("prohibited Lean token"), "{error}");
+        }
     }
 
     #[test]

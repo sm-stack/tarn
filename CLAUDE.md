@@ -199,7 +199,9 @@ high-level project, divide the reading list into three categories:
 `tarn audit` checks 29 SHA-256 pins under `formal/Tarn/`. It also scans
 project sources and the nine core, IR and checker files (`Lang`, `Plain`,
 `Tx/Tree`, `Machine`, `Core`, `DynamicReturnDef`, `IR`, `Proof/WordBounds`,
-`Check`) for prohibited tokens.
+`Check`) for prohibited tokens. The audit of a stateful project scans
+`Tx/{Actions,External,Calls,Answers}` as well, where the one `run_cmd` of
+`Actions` may stand exactly as it is.
 The remaining files use exact hashes alone because the library defines
 elaborators. They are `Prelude`, `Precompiles`, `SolidityABI` and these modules in
 `Surface/` – `Pure`, `Types`, `Checked`, `Do`, `For`, `PreludeSpec`, `PreludeABI`,
@@ -285,7 +287,8 @@ The default runtime is `out/Witness.hex`.
 
 Tx audit checks **79 pins** (29 stateless plus 50 additional). The
 additional pins include shared proof modules that introduce syntax or
-instances. The transitive `Tarn.Tx.Dispatch` guard has no proof-directory
+instances. `Tx/{Actions,External,Calls,Answers}` are also scanned for
+prohibited tokens. The transitive `Tarn.Tx.Dispatch` guard has no proof-directory
 exception. Audit scans all project Lean sources under `formal/` outside
 Lake's build directory, enforces reserved module roots, compares the
 runtime to the kernel theorem and runs fresh replay of Statements.
@@ -368,7 +371,8 @@ handler output. The EthLib layer retains its own assumptions.
   `Plain.lean`, and the `rfl` line in the example's `Statements.lean` that
   pins it.
 - Report every edit to `Lang.lean`, `Plain.lean`, `Machine.lean`, `Tx/Tree.lean`,
-  `Core.lean`, `DynamicReturnDef.lean`, or `IR.lean` as a change to what is trusted. Fail
+  `Core.lean`, `DynamicReturnDef.lean`, `IR.lean` or
+  `Tx/{Actions,External,Calls,Answers}.lean` as a change to what is trusted. Fail
   on unmodelled behavior.
 - Never weaken `Check.lean` to make an artifact pass. Fix the optimizer or
   the witness.

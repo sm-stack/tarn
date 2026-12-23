@@ -38,6 +38,39 @@ fn audit_rejects_hidden_tokens_and_shadow_declarations() {
     }
 }
 
+/// What the scan of the files that a stateful statement reads lets through:
+/// each as it is, and in Actions the one command it runs.
+#[test]
+fn stateful_statement_files_are_scanned() {
+    let hole = concat!("sor", "ry");
+    for name in ["Tx/Actions", "Tx/External", "Tx/Calls", "Tx/Answers"].map(|stem| format!("{stem}.lean")) {
+        let good = fs::read_to_string(format!("formal/Tarn/{name}")).unwrap();
+        source::library(&name, &good).unwrap();
+        for (added, token) in [
+            (format!("example : False := by {hole}"), hole),
+            ("axiom free : False".into(), "axiom"),
+            ("macro \"x\" : term => `(0)".into(), "macro"),
+            ("run_cmd pure ()".into(), "run_cmd"),
+        ] {
+            let line = good.lines().count() + 1;
+            let error = source::library(&name, &format!("{good}{added}\n")).unwrap_err();
+            assert_eq!(error, format!("{name}:{line}: prohibited Lean token {token}"));
+        }
+    }
+
+    let actions = fs::read_to_string("formal/Tarn/Tx/Actions.lean").unwrap();
+    let start = actions.find("open Lean in\nrun_cmd").unwrap();
+    let command: String = actions[start..].split_inclusive('\n').take(3).collect();
+    // Twice, with another type, and in another file.
+    for (name, text) in [
+        ("Tx/Actions.lean", format!("{actions}{command}")),
+        ("Tx/Actions.lean", actions.replace("``View\n", "``Own\n")),
+        ("Tx/Calls.lean", command),
+    ] {
+        assert!(source::library(name, &text).unwrap_err().ends_with("prohibited Lean token run_cmd"));
+    }
+}
+
 #[test]
 fn prelude_frontend_extensions_are_pinned() {
     let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());

@@ -11,6 +11,25 @@ pub fn scan(file: &Path, source: &str) -> Result<(), String> {
     check(file, source, false)
 }
 
+// How the library registers the types of an action, the one command that
+// runs in a file a stateful statement reads.
+const REGISTERS_ACTIONS: &str = concat!(
+    "open Lean in\nrun_",
+    "cmd modifyEnv fun env =>\n  \
+     Forward.actionTypes.addEntry (Forward.actionTypes.addEntry env ``Tx) ``View\n"
+);
+
+/// Scan a pinned file of the library that a statement reads. In Tx/Actions
+/// exactly the registration above may stand, once.
+pub fn library(name: &str, source: &str) -> Result<(), String> {
+    let mut source = std::borrow::Cow::from(source);
+    if name == "Tx/Actions.lean" {
+        // The lines stay, so that a report names the right one.
+        source = source.replacen(REGISTERS_ACTIONS, "\n\n\n", 1).into();
+    }
+    scan(Path::new(name), &source)
+}
+
 /// Unpinned Tarn imports must also be free of frontend extensions.
 /// Share the lexer and token policy between the CLI and the closure test.
 pub fn unpinned(file: &Path, source: &str) -> Result<(), String> {
