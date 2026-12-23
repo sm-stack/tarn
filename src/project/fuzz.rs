@@ -216,6 +216,39 @@ fn precompile_calls(profile: &evmrun::Profile) -> u64 {
     all.saturating_sub(entered)
 }
 
+/// Evaluate a batch against the original entry, retaining precompile
+/// requests so callers never use an unavailable result as an oracle.
+pub(super) fn oracle(entry: &str, batch: String) -> Result<Vec<((&'static str, Vec<u8>), usize)>> {
+    // One at a time: the files have fixed names, and trials run in parallel.
+    static LEAN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = LEAN.lock().unwrap_or_else(|e| e.into_inner());
+    write_changed("Fuzz.lean", &include_str!("Fuzz.lean").replace("@ENTRY@", &lean_entry(entry, "Export")?))?;
+    fs::write("fuzz.inputs", batch)?;
+    let mut lean = Command::new("lake");
+    let lean = lean.args(["env", "lean", "Fuzz.lean"]);
+    let out = lean.output().map_err(|e| format!("cannot run {lean:?}: {e}"))?;
+    let log = String::from_utf8(out.stdout)?;
+    if !out.status.success() {
+        return Err(format!("{lean:?} failed\n{log}{}", String::from_utf8_lossy(&out.stderr)).into());
+    }
+    let (mut results, mut need) = (vec![], 0);
+    for line in log.lines() {
+        if line == "tarn-pre" {
+            need += 1;
+        } else if let Some(row) = line.strip_prefix("oracle ") {
+            let mut row = row.split_whitespace();
+            let status = match row.next() {
+                Some("return") => "return",
+                Some("revert") => "revert",
+                _ => return Err("invalid Lean status".into()),
+            };
+            let data = row.map(str::parse::<u8>).collect::<std::result::Result<Vec<_>, _>>()?;
+            results.push(((status, data), std::mem::take(&mut need)));
+        }
+    }
+    Ok(results)
+}
+
 impl Project {
     fn runtime(&self, label: &'static str, dir: &str, code: &[u8], spans: &str) -> Result<Runtime> {
         let rom = self.rom(dir)?;
@@ -251,39 +284,6 @@ impl Project {
             return Ok(None);
         }
         Ok(Some(self.runtime("out", "out", &code, &spans)?))
-    }
-
-    /// Evaluate a batch against the original entry, retaining precompile
-    /// requests so callers never use an unavailable result as an oracle.
-    pub(super) fn oracle(&self, batch: String) -> Result<Vec<((&'static str, Vec<u8>), usize)>> {
-        write_changed(
-            "Fuzz.lean",
-            &include_str!("Fuzz.lean").replace("@ENTRY@", &self.lean_entry("Export")?),
-        )?;
-        fs::write("fuzz.inputs", batch)?;
-        let mut lean = Command::new("lake");
-        let lean = lean.args(["env", "lean", "Fuzz.lean"]);
-        let out = lean.output().map_err(|e| format!("cannot run {lean:?}: {e}"))?;
-        let log = String::from_utf8(out.stdout)?;
-        if !out.status.success() {
-            return Err(format!("{lean:?} failed\n{log}{}", String::from_utf8_lossy(&out.stderr)).into());
-        }
-        let (mut results, mut need) = (vec![], 0);
-        for line in log.lines() {
-            if line == "tarn-pre" {
-                need += 1;
-            } else if let Some(row) = line.strip_prefix("oracle ") {
-                let mut row = row.split_whitespace();
-                let status = match row.next() {
-                    Some("return") => "return",
-                    Some("revert") => "revert",
-                    _ => return Err("invalid Lean status".into()),
-                };
-                let data = row.map(str::parse::<u8>).collect::<std::result::Result<Vec<_>, _>>()?;
-                results.push(((status, data), std::mem::take(&mut need)));
-            }
-        }
-        Ok(results)
     }
 
     pub(super) fn fuzz(&self, code: &[u8], n: usize, spans: &str) -> Result<()> {
@@ -350,7 +350,7 @@ impl Project {
                 }
             }
             start += calls.len();
-            let mut rows = self.oracle(batch)?.into_iter();
+            let mut rows = oracle(&self.entry, batch)?.into_iter();
             for (i, data, sent) in calls {
                 let (row, need) = rows.next().ok_or("Lean oracle returned too few results")?;
                 let (status, expected) = row;

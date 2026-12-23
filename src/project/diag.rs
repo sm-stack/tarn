@@ -76,6 +76,8 @@ pub(super) enum Class {
     /// A test or bench that the source does not satisfy, or that needs more
     /// gas than a transaction has.
     Workload,
+    /// The runtime of a trial answers what the source does not.
+    Miscompile,
     /// A trial or a proof failed where it should not.
     Internal,
 }
@@ -87,6 +89,7 @@ impl fmt::Display for Class {
             Self::Config => "config error",
             Self::Source => "source error",
             Self::Workload => "workload error",
+            Self::Miscompile => "miscompile",
             Self::Internal => "internal error",
         })
     }
@@ -529,6 +532,7 @@ pub(super) fn locate(
     cmd: &str,
     error: Box<dyn std::error::Error>,
 ) -> Box<dyn std::error::Error> {
+    let error = super::optimize::surface(error);
     if error.is::<Failure>() {
         return error;
     }
@@ -715,13 +719,14 @@ mod tests {
     fn every_error_with_a_code_or_a_class_says_whose_it_is() {
         // Arrange: what a user's test is called must not pick a code.
         let typed = |class, text: &str| -> Box<dyn std::error::Error> { Failure::new(class, text).into() };
-        let cases: [(Box<dyn std::error::Error>, &str, Option<Class>); 8] = [
+        let cases: [(Box<dyn std::error::Error>, &str, Option<Class>); 9] = [
             (typed(Class::Usage, super::super::HELP), "New stateful contract", Some(Class::Usage)),
             (typed(Class::Config, "unknown ABI function f"), "config error · [E002]", Some(Class::Config)),
             ("a: returns in Tarn.toml: bad digit".into(), "config error · [E012]", Some(Class::Config)),
             ("build.frames: unknown definition f".into(), "config error · [E012]", Some(Class::Config)),
             ("exceeds EIP-170".into(), "source error · [E009]", Some(Class::Source)),
             (typed(Class::Workload, "test 'EIP-170' differs"), "workload error · test", Some(Class::Workload)),
+            (typed(Class::Miscompile, "test 'EIP-170' differs"), "miscompile · test", Some(Class::Miscompile)),
             (typed(Class::Internal, "timeout"), "internal error · timeout", Some(Class::Internal)),
             ("3 failed".into(), "3 failed", None),
         ];

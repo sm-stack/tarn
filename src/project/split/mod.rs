@@ -19,6 +19,7 @@ mod tests;
 
 use tarn::pack::init_code;
 use evmrun::{create2_address, keccak, to_hex, PROXY};
+use optimize::{fatal, within};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -412,7 +413,7 @@ impl Graph {
         let mut gas = vec![0u64; self.nodes.len()];
         for case in cases {
             let trace = bundle.run(case).inspect_err(|e| {
-                if strict_candidates() { panic!("split profile failed in revm: {e}"); }
+                if strict_candidates() && fatal(&e.to_string()).is_none() { panic!("split profile failed in revm: {e}"); }
             })?.1;
             for (i, m) in std::iter::once(&bundle.main)
                 .chain(&bundle.satellites)
@@ -475,11 +476,53 @@ pub(super) fn pilot_hot(path: &Path, code: &[u8], p: &Project, runs: u64) -> Res
     g.contracts = 12;
     for (_, plan) in g.search()?.best {
         let bundle = g.link(code, &plan)?;
-        if let Ok(gas) = g.profile(&bundle, &cases) {
-            return Ok(g.hot_frames(&g.ranked(&gas)));
+        match g.profile(&bundle, &cases) {
+            Ok(gas) => return Ok(g.hot_frames(&g.ranked(&gas))),
+            Err(e) if fatal(&e.to_string()).is_some() => return Err(e),
+            Err(_) => {}
         }
     }
     Ok(vec![])
+}
+
+/// The first cut that passes every case. One that runs out of gas is passed
+/// over, and `failure` has the first such, while a wrong answer ends the
+/// search: the cuts share their code, and the next may only not show it.
+fn pilot<'a>(
+    cuts: impl Iterator<Item = Bundle>,
+    cases: impl Iterator<Item = &'a Case> + Clone,
+    entry: &str,
+    failure: &mut Option<String>,
+) -> Result<Option<Bundle>> {
+    'cuts: for bundle in cuts {
+        for case in cases.clone() {
+            let entry = failure.is_none().then_some(entry);
+            if let Err(e) = bundle.run_with_entry(case, entry) {
+                if fatal(&e.to_string()).is_some() {
+                    return Err(e);
+                }
+                if strict_candidates() { panic!("split pilot failed in revm: {e}"); }
+                failure.get_or_insert_with(|| format!("no pilot passed the workload: {e}"));
+                continue 'cuts;
+            }
+        }
+        return Ok(Some(bundle));
+    }
+    Ok(None)
+}
+
+/// The weighted gas of a cut, or why it is passed over. A wrong answer is an
+/// error of the whole search, as in `pilot`.
+fn cut_gas(bundle: &Bundle, workload: &[Case]) -> Result<std::result::Result<u128, String>> {
+    let mut gas = 0u128;
+    for case in workload {
+        match bundle.measure(case) {
+            Ok(used) => gas = gas.checked_add(case.cost(used)).ok_or("weighted gas overflow")?,
+            Err(e) if fatal(&e.to_string()).is_some() => return Err(e),
+            Err(e) => return Ok(Err(e.to_string())),
+        }
+    }
+    Ok(Ok(gas))
 }
 
 pub(super) fn partition(
@@ -523,25 +566,14 @@ pub(super) fn partition(
         // A failing test may reject every layout before the test loop can
         // run. Keep the first case failure and its trace for that path.
         let mut failure = None;
-        let mut pilot = |g: &Graph, search: &Search| {
-            search.best.iter().find_map(|(_, cut)| {
-                let b = g.link(code, cut).ok()?;
-                for case in workload.iter().chain(&checks) {
-                    let entry = failure.is_none().then_some(p.entry.as_str());
-                    if let Err(e) = b.run_with_entry(case, entry) {
-                        if strict_candidates() { panic!("split pilot {cut:?} failed in revm: {e}"); }
-                        failure
-                            .get_or_insert_with(|| format!("no pilot passed the workload — {e}"));
-                        return None;
-                    }
-                }
-                Some(b)
-            })
+        let mut first = |g: &Graph, search: &Search| {
+            let cuts = search.best.iter().filter_map(|(_, cut)| g.link(code, cut).ok());
+            pilot(cuts, workload.iter().chain(&checks), &p.entry, &mut failure)
         };
-        let mut picked = pilot(&g, &search);
+        let mut picked = first(&g, &search)?;
         if picked.is_none() && g.replicate_leaves() {
             search = g.search()?;
-            picked = pilot(&g, &search);
+            picked = first(&g, &search)?;
         }
         let pilot = picked
             .ok_or_else(|| failure.unwrap_or_else(|| "no pilot passed the workload".into()))?;
@@ -631,7 +663,7 @@ pub(super) fn partition(
                     search.grow(g, plan, count);
                 }
             }
-            'cuts: for ((estimate, _), plan) in cuts {
+            for ((estimate, _), plan) in cuts {
                 if plan.iter().all(|&bin| bin == 0) {
                     continue;
                 }
@@ -640,8 +672,8 @@ pub(super) fn partition(
                     refused = Some(at);
                     continue;
                 }
-                for case in &checks {
-                    bundle.measure(case).unwrap_or_else(|e| panic!("split candidate {plan:?} failed in revm: {e}"));
+                if let Err(e) = cut_gas(&bundle, &checks)? {
+                    panic!("split candidate {plan:?} failed in revm: {e}");
                 }
                 // With no samples, price the remaining frame transitions as well
                 // as the cut. Otherwise every legal expansion would tie at zero.
@@ -657,14 +689,12 @@ pub(super) fn partition(
                 } else {
                     0
                 };
-                for case in &workload {
-                    match bundle.measure(case) {
-                        Ok(used) => gas = gas.checked_add(case.cost(used)).ok_or("weighted gas overflow")?,
-                        Err(e) => {
-                            if strict_candidates() { panic!("split candidate {plan:?} failed in revm: {e}"); }
-                            eprintln!("  Cut estimate {estimate} rejected · {e}");
-                            continue 'cuts;
-                        }
+                match cut_gas(&bundle, &workload)? {
+                    Ok(used) => gas += used,
+                    Err(e) => {
+                        if strict_candidates() { panic!("split candidate {plan:?} failed in revm: {e}"); }
+                        eprintln!("  Cut estimate {estimate} rejected · {e}");
+                        continue;
                     }
                 }
                 if !workload.is_empty() {

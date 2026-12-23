@@ -740,3 +740,50 @@ fn invalid_stub_offsets_and_widths_are_rejected() {
         assert!(stub(&mut vec![], &frame, addr).is_err());
     }
 }
+
+/// A Main that asks one satellite for its word and returns it.
+fn relay(word: u8) -> Bundle {
+    let code = evmrun::from_hex(&format!("60{word:02x}5f5260205ff3"));
+    let at = create2_address(PROXY, &[0; 32], &init_code(&code).unwrap());
+    let main = evmrun::from_hex(&format!("60205f5f5f73{}5afa5060205ff3", to_hex(at.as_slice())));
+    Bundle {
+        monolithic_bytes: 0,
+        main: Module { code: main, ..Default::default() },
+        satellites: vec![Module { code, ..Default::default() }],
+        warnings: vec![],
+    }
+}
+
+fn starved() -> Bundle {
+    Bundle { main: Module { code: evmrun::from_hex("5b5f56"), ..Default::default() }, ..relay(0) }
+}
+
+#[test]
+fn one_wrong_cut_fails_a_split_pilot() {
+    // Arrange: only the first cut is wrong, and the next would hide it.
+    let cases = || [toml::from_str::<Case>("name = 'word'\nreturns = [7]").unwrap()];
+    let search = |cuts: Vec<Bundle>, cases: &[Case]| {
+        let mut failure = None;
+        let found = pilot(cuts.into_iter(), cases.iter(), "entry", &mut failure);
+        (found.map(|b| b.is_some()).map_err(|e| e.to_string()), failure)
+    };
+
+    // Act: the cases know the right answer from another runtime.
+    let known = cases();
+    assert_eq!(search(vec![relay(7)], &known).0, Ok(true));
+    let (wrong, _) = search(vec![relay(8), relay(7)], &known);
+    let priced = cut_gas(&relay(8), &known).err().map(|e| e.to_string());
+    let (dry, why) = search(vec![starved(), relay(7)], &cases());
+
+    // Assert
+    for error in [wrong.unwrap_err(), priced.unwrap()] {
+        let found = fatal(&error).expect("a miscompile");
+        assert_eq!(found.kind(), optimize::TrialFailure::Miscompile, "{error}");
+        assert!(found.to_string().contains("word: "), "{error}");
+    }
+    // Want of gas is no wrong answer: the next cut is tried.
+    assert_eq!(dry, Ok(true));
+    assert!(why.unwrap().contains("OutOfGas"));
+    assert!(cut_gas(&starved(), &cases()).unwrap().is_err());
+    assert!(cut_gas(&relay(7), &cases()).unwrap().is_ok());
+}

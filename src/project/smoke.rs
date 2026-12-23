@@ -4265,6 +4265,50 @@ returns = [3]
 
 #[test]
 #[ignore = "requires Lake"]
+fn a_manifest_that_the_source_contradicts_fails_every_build() {
+    // Arrange: the source gives 2.
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    fs::create_dir(dir.join("src")).unwrap();
+    fs::write(dir.join("src/Main.lean"), r#"import Tarn.Prelude
+open Tarn Tarn.Prelude
+def check (cd : Call) : May (List Word) := kernel_do
+  require! cd 0 < 10
+  return [cd 0 + 1]
+"#).unwrap();
+    let manifest = |cases: &str| fs::write(dir.join("Tarn.toml"), format!(
+        "name = \"wrong\"\nentry = \"check\"\ntarn_path = \"{}\"\n{cases}", env!("CARGO_MANIFEST_DIR"))).unwrap();
+
+    // Act and assert: no strict flag is needed, and Lean says who is wrong.
+    manifest("[[test]]\nname = \"declared\"\nargs = [1]\nreturns = [3]\n");
+    let log = tarn(dir, &["build", "--opt-jobs", "1"], false);
+    assert!(log.contains("tarn: workload error · ") && log.contains("test 'declared' failed in revm")
+        && log.contains("so returns in Tarn.toml is wrong"), "{log}");
+    assert!(!log.contains("Skipping trial") && !dir.join(".tarn/out/wrong.hex").exists(), "{log}");
+
+    // A bench that declares nothing and reverts.
+    manifest("[[bench]]\nname = \"silent\"\nargs = [10]\n");
+    let log = tarn(dir, &["build", "--opt-jobs", "1"], false);
+    assert!(log.contains("workload error") && log.contains("The Lean source reverts here too"), "{log}");
+
+    // An unknown frame and an unknown method, before the first trial.
+    for (cases, why) in [
+        ("[build]\nframes = [\"absent\"]\n", "build.frames: unknown definition"),
+        ("[[test]]\nname = \"f\"\nfn = \"absent\"\nreturns = []\n", "unknown ABI function absent"),
+    ] {
+        manifest(cases);
+        let log = tarn(dir, &["build", "--fast", "--opt-jobs", "1"], false);
+        assert!(log.contains("tarn: config error · ") && log.contains(why), "{log}");
+        assert!(log.contains("Trials · 0 attempted"), "{log}");
+    }
+
+    // The same source with an honest manifest.
+    manifest("[[test]]\nname = \"right\"\nargs = [1]\nreturns = [2]\n[[test]]\nname = \"over\"\nargs = [10]\nrevert = \"\"\n");
+    tarn(dir, &["build", "--opt-jobs", "1"], true);
+}
+
+#[test]
+#[ignore = "requires Lake"]
 fn h1a_split_pgo_with_hash_feeding_helper() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let fixture = root.join("tests/fixtures/control-arrays/bundle");
