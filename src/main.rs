@@ -456,7 +456,6 @@ impl Kernel {
         let ordered = self.copies.iter().any(|copy| copy.shared.graph.nodes.iter().any(|node| matches!(node, tarn::graph::FNode::Effect(..))));
         let opt = &codegen::Options { byte_gas: if ordered { opt.byte_gas.min(codegen::OSAKA_BYTE) } else { opt.byte_gas }, ..*opt };
         let price = |built: &codegen::Structured| layout_price(built, opt);
-        let mut laid = Laid::default();
         let mut lowered = Vec::new();
         let mut best: Option<(codegen::Structured, usize)> = None;
         let nowhere_dearer = |new: &codegen::Structured, kept: &_| {
@@ -610,6 +609,7 @@ impl Kernel {
         }
         let (mut built, at) = best?;
         let (low, words, _) = lowered[at].take()?;
+        let mut laid = Laid { whole: built.whole.clone(), methods: built.methods.clone(), ..Laid::default() };
         // Hot objects already compete under pressure per frame. Repeating
         // the whole search for each global pressure setting also rebuilds
         // all cold frames and can discard the selected hot schedules.
@@ -637,7 +637,7 @@ impl Kernel {
                 } else {
                     size <= old_size && ((size <= tarn::pack::CODE_LIMIT && old_size > tarn::pack::CODE_LIMIT)
                         || new.improves(&built)
-                        || new.improves_ways(&built, opt)
+                        || new.improves_ways(&built, &laid.whole, opt)
                         || fixed.is_some_and(|n| new.improves_fixed(&built, n)))
                 };
                 println!("  [{label}, {how}] {} B, modelled gas {}{}", new.linked().len(), new.gas, if take { ", kept" } else { "" });
@@ -659,6 +659,10 @@ impl Kernel {
 /// whether operands may come in either order.
 #[derive(Default)]
 struct Laid {
+    /// The frame and its arms before any of these: what a way that reverts
+    /// may cost more is counted from there.
+    whole: codegen::Method,
+    methods: Vec<codegen::Method>,
     all: Vec<((bool, bool, bool), Vec<(u8, codegen::Structured)>)>,
     /// The dispatch of the mix that was kept last. Later ones have it too.
     kept: Option<(bool, bool)>,
@@ -679,7 +683,7 @@ fn each_method(low: &lower::Lowered, words: &tarn::words::Words, built: &mut cod
         for form in (0..codegen::LOOPING).chain((0..codegen::LOOPING).map(|form| form + codegen::EITHER).filter(|_| either)) {
             let trial = codegen::Options { shapes: false, trim: either, ..codegen::form(opt, form) };
             let Ok(new) = codegen::worked(|| codegen::emit_structured(low, &words.places, &trial, base)).0 else { continue };
-            if new.improves_ways(built, opt) || built.whole.returns.is_empty() && new.improves(built) { *built = new; }
+            if new.improves_ways(built, &laid.whole, opt) || built.whole.returns.is_empty() && new.improves(built) { *built = new; }
         }
         return;
     }
@@ -706,8 +710,8 @@ fn each_method(low: &lower::Lowered, words: &tarn::words::Words, built: &mut cod
         for thrift in [true, false] {
             let mut mixed = [0u8; 32];
             for (k, form) in mixed.iter_mut().enumerate() {
-                let Some(kept) = built.methods.get(k) else { break };
-                let fair = all.iter().filter_map(|(form, new)| new.methods.get(k).filter(|m| m.nowhere_dearer(kept)).map(|m| {
+                let (Some(kept), Some(first)) = (built.methods.get(k), laid.methods.get(k)) else { break };
+                let fair = all.iter().filter_map(|(form, new)| new.methods.get(k).filter(|m| m.nowhere_dearer(kept) && m.nowhere_dearer(first)).map(|m| {
                     let price = m.price(opt, ways);
                     (if thrift { price } else { m.succeeding().map(u64::from).sum() }, price, *form)
                 }));
@@ -716,7 +720,7 @@ fn each_method(low: &lower::Lowered, words: &tarn::words::Words, built: &mut cod
             if tried.contains(&mixed) { continue; }
             tried.push(mixed);
             let Some(new) = lay(mixed) else { continue };
-            let take = new.improves_ways(built, opt);
+            let take = new.improves_ways(built, &laid.whole, opt);
             let said: String = mixed.iter().take(new.methods.len()).map(|form| format!(" {form}")).collect();
             println!("  [{label}, each method by its own schedule after a {dispatch} dispatch:{said}] {} B, modelled gas {}{}", new.linked().len(), new.gas, if take { ", kept" } else { "" });
             if take { (*built, laid.kept) = (new, Some((pressure, bare))); }

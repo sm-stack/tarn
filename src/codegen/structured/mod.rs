@@ -620,13 +620,17 @@ impl Structured {
     /// returns and no turn of a loop may cost more, whatever the bytes are
     /// worth. A way that reverts may cost a little more (`nowhere_dearer`).
     /// The whole must be cheaper over the calls expected of each way that
-    /// returns, by its gas or by its bytes alone.
-    pub fn improves_ways(&self, old: &Self, opt: &Options) -> bool {
+    /// returns, by its gas or by its bytes alone. A search keeps one layout
+    /// after another: `first` is the frame as the search found it, and the
+    /// allowance of a way that reverts is spent once from there, not again
+    /// by each layout that is kept.
+    pub fn improves_ways(&self, old: &Self, first: &Method, opt: &Options) -> bool {
         let ways = self.whole.succeeding().count();
         let price = |s: &Self| Method { size: s.linked().len(), ..s.whole.clone() }.price(opt, ways);
         !self.whole.returns.is_empty() && self.memory_end <= old.memory_end && self.top <= old.top
             && self.methods.len() == old.methods.len()
             && self.whole.nowhere_dearer(&old.whole)
+            && self.whole.nowhere_dearer(first)
             && price(self) < price(old)
     }
 
