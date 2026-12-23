@@ -212,6 +212,8 @@ def claim (compiled : Environment) (main : Array ModuleIdx) (entry : Name)
       let tail := mkApp2 (mkConst `Tarn.bytesOf) (mkRawNatLit embedded.1) (mkRawNatLit embedded.2)
       unless equal e tail do stop "different embedded initcode"
       pure (append code e)
+  let some tail := (image.map (·.constName?)).getD (some .anonymous)
+    | stop "the embedded initcode is not a definition"
   let equation (type x y : Expr) := mkApp3 (mkConst `Eq [1]) type x y
   let runs (cd pre codes run : Expr) := mkApp4 (mkConst `Tarn.Tx.Runs) cd pre codes run
   let call := mkConst `Tarn.Tx.TxCall
@@ -235,6 +237,8 @@ def claim (compiled : Environment) (main : Array ModuleIdx) (entry : Name)
   unless deps.all (fun n => n == `propext || n == `Quot.sound) do
     stop s!"unexpected Tx proof dependencies {deps}"
   IO.println s!"Verified.bytecode Tx kernel type checked {deps.toList}"
+  let tail := if tail.isAnonymous then none else some (tail.toString (escape := false))
+  IO.println s!"Tx statement {(Json.mkObj [("image", toJson tail), ("immutables", toJson immutables)]).compress}"
   let some (create,size,prologue) := creation | return
   -- The runtime's own bytes stand between the prologue and any arguments.
   let some fn := definition? compiled main create

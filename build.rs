@@ -3,6 +3,8 @@ use std::fs;
 
 #[path = "src/project/pins.rs"]
 mod pins;
+#[path = "src/project/bridge_digest.rs"]
+mod bridge_digest;
 
 fn main() {
     for &(name, expected) in pins::all().chain(pins::TX) {
@@ -15,4 +17,10 @@ fn main() {
             "core hash mismatch for {name}.lean"
         );
     }
+    let root = std::path::Path::new(".");
+    for path in bridge_digest::files(root).expect("list the bridge to EthLib") {
+        println!("cargo:rerun-if-changed={}", path.display());
+    }
+    println!("cargo:rerun-if-changed=bridges/ethlib/Bridge");
+    println!("cargo:rustc-env=TARN_BRIDGE_SHA256={}", bridge_digest::of(root).expect("read the bridge to EthLib"));
 }
