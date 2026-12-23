@@ -6,9 +6,6 @@ import Tarn.Surface.Forward
 namespace Tarn.Tx
 open Surface
 
-instance : HAdd U256 U256 (Tx U256) := ⟨Checked.add⟩
-instance : HSub U256 U256 (Tx U256) := ⟨Checked.sub⟩
-
 def boolWord (b : Bool) : Nat := if b then 1 else 0
 
 /-- A field of a storage word. `mask` is as wide as the field. -/

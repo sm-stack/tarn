@@ -136,19 +136,25 @@ end
 section
 variable (a b : U256) (R : U256 → TxCall → Own → Prop)
 
-@[spec] theorem add_triple :
-    Triple (a + b : Tx U256) (fun cd s => (a.val + b.val < W → ∀ c : U256, c.val = a.val + b.val → R c cd s) ∧
-      (W ≤ a.val + b.val → E (.reverts (panicPayload 0x11)))) R E :=
-  shell fun _ _ _ _ p fails goes => Run.wp_checkedAdd.mpr
-    ⟨fun h => goes _ _ (p.1 h _ rfl),fun h => fails _ trivial (p.2 h)⟩
-
-@[spec] theorem sub_triple :
-    Triple (a - b : Tx U256) (fun cd s => (b.val ≤ a.val → ∀ c : U256, c.val = a.val - b.val → R c cd s) ∧
-      (a.val < b.val → E (.reverts (panicPayload 0x11)))) R E :=
-  shell fun _ _ _ _ p fails goes => Run.wp_checkedSub.mpr
-    ⟨fun h => goes _ _ (p.1 h _ rfl),fun h => fails _ trivial (p.2 h)⟩
-
 -- `high` puts these before `view_triple`, whose form they have.
+@[spec high] theorem add_triple :
+    Triple (MonadLift.monadLift (monadLift (a + b : May U256) : View U256) : Tx U256)
+      (fun cd s => (a.val + b.val < W → ∀ c : U256, c.val = a.val + b.val → R c cd s) ∧
+        (W ≤ a.val + b.val → E (.reverts (panicPayload 0x11)))) R E :=
+  shell fun cd s k post p fails goes => by
+    change Run.wp _ (((liftM (a + b : May U256) : Tx U256) >>= k) cd s) post
+    rw [Link.add_checked]
+    exact Run.wp_checkedAdd.mpr ⟨fun h => goes _ _ (p.1 h _ rfl),fun h => fails _ trivial (p.2 h)⟩
+
+@[spec high] theorem sub_triple :
+    Triple (MonadLift.monadLift (monadLift (a - b : May U256) : View U256) : Tx U256)
+      (fun cd s => (b.val ≤ a.val → ∀ c : U256, c.val = a.val - b.val → R c cd s) ∧
+        (a.val < b.val → E (.reverts (panicPayload 0x11)))) R E :=
+  shell fun cd s k post p fails goes => by
+    change Run.wp _ (((liftM (a - b : May U256) : Tx U256) >>= k) cd s) post
+    rw [Link.sub_checked]
+    exact Run.wp_checkedSub.mpr ⟨fun h => goes _ _ (p.1 h _ rfl),fun h => fails _ trivial (p.2 h)⟩
+
 @[spec high] theorem mul_triple :
     Triple (MonadLift.monadLift (monadLift (a * b : May U256) : View U256) : Tx U256)
       (fun cd s => (a.val * b.val < W → ∀ c : U256, c.val = a.val * b.val → R c cd s) ∧

@@ -27,6 +27,7 @@ theorem required {b : Bool} {u : Unit} (h : (Core.req b [] : Tx Unit) cd s = .pu
 
 theorem added {x y z : U256} (h : (x + y : Tx U256) cd s = .pure z t) :
     z.val = x.val + y.val ∧ s = t := by
+  rw [Link.add_checked] at h
   change ((if (x.val + y.val) % W < x.val then throw (Surface.panicPayload 17) else
     pure (Surface.Checked.Operand.pack (wadd x.val y.val))) : Tx U256) cd s = _ at h
   rw [Link.packAdd] at h
@@ -45,6 +46,7 @@ theorem added {x y z : U256} (h : (x + y : Tx U256) cd s = .pure z t) :
 
 theorem subtracted {x y z : U256} (h : (x - y : Tx U256) cd s = .pure z t) :
     y.val ≤ x.val ∧ z.val = x.val - y.val ∧ s = t := by
+  rw [Link.sub_checked] at h
   change ((if x.val < y.val then throw (Surface.panicPayload 17) else
     pure (Surface.Checked.Operand.pack (wsub x.val y.val))) : Tx U256) cd s = _ at h
   rw [Link.packSub] at h

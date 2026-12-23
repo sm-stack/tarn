@@ -34,6 +34,7 @@ structure Deploys (cd : TxCall) (P : Nat → Nat → List Nat → Nat → Prop) 
 private theorem add_apply (a b : U256) (cd : TxCall) (s : Own) :
     (a + b : Tx U256) cd s = if a.val ≤ wadd a.val b.val then .pure (Link.credit a b) s
       else .reverts (Surface.panicPayload 17) := by
+  rw [Link.add_checked]
   change ((if wadd a.val b.val < a.val then throw (Surface.panicPayload 17) else
     pure (Surface.Checked.Operand.pack (wadd a.val b.val))) : Tx U256) cd s = _
   rw [Link.packAdd]

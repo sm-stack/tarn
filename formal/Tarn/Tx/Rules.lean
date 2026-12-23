@@ -308,10 +308,8 @@ attribute [tx_wp] succeed installed tryCall tryCreate
       (b.val = 0 → post (.reverts (panicPayload 0x12))) := by
   rw [Checked.mod_eq,wp_ite_bind,and_comm]; rfl
 
-@[tx_wp] theorem add_checked {a b : U256} : (a + b : Tx U256) = Checked.add a b := rfl
-@[tx_wp] theorem sub_checked {a b : U256} : (a - b : Tx U256) = Checked.sub a b := rfl
-
-attribute [tx_wp] Link.mul_checked Link.div_checked Link.mod_checked
+attribute [tx_wp] Link.may_viewed Link.may_asked Link.may_bind Link.may_pure Link.may_throw Link.may_split
+  Link.add_checked Link.sub_checked Link.mul_checked Link.div_checked Link.mod_checked
 
 end Run
 
@@ -407,8 +405,6 @@ instance {q v : Nat} : (tstore q v).Silent := ⟨.write _⟩
 instance {l : Log} : (emit l).Silent := ⟨.write _⟩
 instance {ts ds : List Nat} : (logWords ts ds).Silent := ⟨.write _⟩
 instance {ts : List Nat} {d : U256} : (logWord ts d).Silent := ⟨.write _⟩
-instance {a b : U256} : (a + b : Tx U256).Silent := ⟨.add a b⟩
-instance {a b : U256} : (a - b : Tx U256).Silent := ⟨.sub a b⟩
 instance {x : May α} : (liftM x : Tx α).Silent := ⟨.view _⟩
 end Tx.Silent
 
