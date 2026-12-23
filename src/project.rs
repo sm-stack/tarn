@@ -10,6 +10,7 @@ mod fuzz;
 mod foundry;
 mod inspect;
 mod interface;
+mod liveness;
 mod optimize;
 pub(crate) use optimize::refusal;
 mod pins;

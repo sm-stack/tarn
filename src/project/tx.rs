@@ -195,7 +195,7 @@ impl TxProject {
         if matches!(cmd, "check" | "build" | "ship" | "verify" | "export" | "inspect" | "audit") {
             progress::announce(Path::new("."));
         }
-        match (cmd, args) {
+        let done = match (cmd, args) {
             ("test", _) => Err("Stateful (kind = \"tx\") projects are tested with Foundry: run 'tarn export --sol && forge test'".into()),
             ("inspect", []) => inspect::tx("Main"),
             ("inspect", [module]) => inspect::tx(module),
@@ -210,7 +210,11 @@ impl TxProject {
                 "Tx commands: check, build [--runs N], verify, ship [--runs N], export --sol, inspect [module], audit [file|0xHEX]"
                     .into(),
             ),
+        };
+        if done.is_ok() && matches!(cmd, "inspect" | "audit" | "ship") {
+            liveness::warn();
         }
+        done
     }
 
     /// Elaborate Main, where `tx_dispatch` and `tx_constructor` read the
