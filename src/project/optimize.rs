@@ -306,7 +306,7 @@ impl<'a> LayoutInputs<'a> {
     }
 
     fn key(&mut self, args: &[String]) -> LayoutKey {
-        let mut options = crate::options(args);
+        let mut options = crate::options(args).expect("the options of a trial");
         let mut copies = crate::sharing(args);
         let mut rewrite = Arc::default();
         if !self.eligible || !copies.simplify {
@@ -2163,7 +2163,7 @@ error: build failed"#;
             flags.push_str(&format!(" --hot-frame {i}"));
         }
         let args: Vec<_> = flags.split_whitespace().map(str::to_owned).collect();
-        let opt = crate::options(&args);
+        let opt = crate::options(&args).unwrap();
         assert_eq!((opt.beam, opt.max_moves, opt.places), (6, 4, 32));
         assert!(opt.objects && opt.bounded_joins && opt.deep_hot && !opt.land);
         assert_eq!(opt.hot_frames, std::array::from_fn(Some));
