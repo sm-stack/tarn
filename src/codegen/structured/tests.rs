@@ -739,6 +739,8 @@ fn a_dearer_turn_is_told_apart_from_a_dearer_way() {
     assert!(with(10, &[51, 60]).turns_dearer(&kept));
     assert!(with(10, &[40, 61]).turns_dearer(&kept));
     assert!(!with(200, &[50, 59]).turns_dearer(&kept));
+    // Layouts with other turns are not compared by those they share.
+    assert!(with(10, &[50]).turns_dearer(&kept) && kept.turns_dearer(&with(10, &[50])));
 }
 
 #[test]

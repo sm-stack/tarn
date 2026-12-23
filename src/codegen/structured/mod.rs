@@ -607,9 +607,11 @@ impl Structured {
         mean(&self.whole.succeeding().collect::<Vec<_>>()) + TURNS * mean(&self.whole.turns)
     }
 
-    /// Whether a turn of an ordered frame costs more than in `old`.
+    /// Whether a turn of an ordered frame costs more than in `old`, or may:
+    /// layouts with other turns are not the same frame's.
     pub fn turns_dearer(&self, old: &Self) -> bool {
-        self.whole.turns.iter().zip(&old.whole.turns).any(|(new, old)| new > old)
+        self.whole.turns.len() != old.whole.turns.len()
+            || self.whole.turns.iter().zip(&old.whole.turns).any(|(new, old)| new > old)
     }
 
     /// The ways of an ordered frame are compared one by one: none that
