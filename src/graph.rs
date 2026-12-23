@@ -70,6 +70,15 @@ impl Effect {
         }
     }
 
+    /// Whether memory holds something else after it than before, but for the
+    /// words of a log, which `Builder::store_words` counts. A call names no
+    /// output, and yet nothing is taken to be there after one.
+    pub fn writes_memory(self) -> bool {
+        use Effect::*;
+        matches!(self, Finish | Return | Recover | Call(_) | CallCode(_) | Delegate(_) | Static(_) | Create(_) | Create2(_)
+            | ReplyWord | Relay | Bubble | Revert | CodeCopy(_) | CodeWord(_) | SelfDestruct | CodeArg(_) | Deploy)
+    }
+
     /// Whether an arm ends here with what it returns or reverts with.
     pub fn exits(self) -> bool {
         matches!(self, Effect::Return | Effect::Deploy | Effect::Relay | Effect::Bubble | Effect::Revert | Effect::SelfDestruct)

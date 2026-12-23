@@ -169,8 +169,11 @@ impl<'a> Builder<'a> {
         // hashes of parts keep theirs. A branch keeps what neither of its
         // sides changed (`build_ops`).
         let op = self.low.ops[id];
-        // HashOf and HashPair update the byte-level cache themselves.
-        if op
+        // HashOf and HashPair update the byte-level cache themselves, and in
+        // an ordered frame so do Hash and the effects.
+        let threaded = self.ordered && matches!(op, LOp::Hash(..) | LOp::Effect(..));
+        if !threaded
+            && op
             .traits()
             .writes
             .intersects(MemDomain::HASH_SCRATCH | MemDomain::ARRAYS | MemDomain::PRECOMPILE_SCRATCH)
@@ -288,9 +291,7 @@ impl<'a> Builder<'a> {
                     }
                     Log | LogWords(_) => {
                         let count = if let LogWords(n) = op { n as usize } else { 1 };
-                        for (i, word) in args[..count].iter().enumerate() {
-                            self.emit(ops, &[*word], false, false, None, 0x52, 3, Some(U256::from(i * 32)));
-                        }
+                        self.store_words(id, &args[..count], 0, ops);
                         let topics = &mut args[count..];
                         topics.reverse();
                         let gas = 380 + 256 * count as u32 + 375 * topics.len() as u32;
@@ -345,7 +346,8 @@ impl<'a> Builder<'a> {
                     // `return_tail` writes the exit.
                     Relay | Bubble => {}
                     // The emitter settles the stack there (`structured/turns.rs`).
-                    Head | Next(_) => {}
+                    Next(_) => {}
+                    Head => self.enter_turns(id, ops),
                     Recover => {
                         for (i, &word) in args.iter().enumerate() {
                             self.emit(ops, &[word], false, false, None, 0x52, 3, Some(U256::from(i * 32)));
@@ -359,6 +361,9 @@ impl<'a> Builder<'a> {
                         self.emit(ops, &args, false, false, matches!(op, Finish | Carry).then_some(id as u32), 0, 0, None);
                         ops.last_mut().unwrap().tail.clear();
                     }
+                }
+                if op.writes_memory() {
+                    self.held.remove(&self.regions.get(id).copied().unwrap_or(0));
                 }
             }
             LOp::Read(a) => self.emit(ops, &[a], false, false, r, 0x35, 3, None),
@@ -376,7 +381,9 @@ impl<'a> Builder<'a> {
                     let at = MemoryMap::slot(from, i);
                     // Only whole literal seeds are valid for ordinary hashes.
                     // A seed of HashOf may cover just part of a word.
-                    if from == 0
+                    if self.ordered {
+                        self.store_words(id, &words[i..=i], at, ops);
+                    } else if from == 0
                         || !matches!(self.low.ops[words[i] as usize], LOp::Num(_))
                         || !self.seeded.contains(&(words[i], at))
                     {

@@ -1150,6 +1150,17 @@ fn lower_graph(
                 let copy = |x: u32| exact_copy(x, &renumber, &renumber_reduced);
                 LOp::HashAt([five + 1, copy(x), copy(o0), copy(o1), to[0], to[1]])
             }
+            (LOp::Effect(crate::graph::Effect::Check | crate::graph::Effect::Panic, ..), _) => {
+                // A test of two words for equality may jump on their XOR
+                // where it fails (`polarity.rs`). It is no node of the source.
+                if let LOp::Eq(a, b) = dense[to[0] as usize] {
+                    dense.push(LOp::Xor(a, b));
+                    dense_bound.push(U256::MAX);
+                    dense_word.push(true);
+                    origin.push(u32::MAX);
+                }
+                ops[id].reading(&to)
+            }
             _ => ops[id].reading(&to),
         };
         cost += model_cost(&op);

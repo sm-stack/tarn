@@ -462,7 +462,8 @@ impl<'a> Emitter<'a> {
             base = at.parked.values().fold(self.park_from, |p, &q| p.max(MemoryMap::slot(q, 1)));
         }
         let beam = self.segment(ops, &mut at, need, tidy, base)?;
-        let best = beam.iter().min_by_key(|s| s.cost).ok_or_else(|| LayoutError::StackDepth("empty segment schedule".into()))?;
+        let owed = |s: &State| if self.settles { crate::codegen::beam::debt(&s.stack, need, &[]) } else { 0 };
+        let best = beam.iter().min_by_key(|s| s.cost + owed(s)).ok_or_else(|| LayoutError::StackDepth("empty segment schedule".into()))?;
         if base < self.opt.kept_from {
             for &(v, slot) in &best.mem {
                 let addr = MemoryMap::slot(base, slot as usize);

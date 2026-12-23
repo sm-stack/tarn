@@ -10,7 +10,7 @@ one ABI word, the minter, which becomes the immutable word of the runtime.
 ## What is proved
 
 `Verified.bytecode` in [Statements](formal/Statements.lean) states that the
-713-byte runtime followed by the minter's word behaves as `dispatch`, **if
+680-byte runtime followed by the minter's word behaves as `dispatch`, **if
 the account's code is exactly that**. `Created.bytecode` covers the creation
 frame. [Spec](formal/Spec.lean) derives `transfer_result`: a transfer that
 returned was of a token its `src` owned, was sent by that owner or the
@@ -36,11 +36,11 @@ Mean receipt gas of the successful calls, both at 2,000 runs.
 
 | Method | Calls | Tarn | solc | Difference |
 | --- | ---: | ---: | ---: | ---: |
-| `approve` | 368 | 40,286 | 40,438 | −152 |
+| `approve` | 368 | 40,278 | 40,438 | −160 |
 | `balanceOf` | 15 | 23,718 | 23,956 | −238 |
-| `getApproved` | 300 | 25,694 | 25,767 | −73 |
-| `mint` | 7 | 58,406 | 58,659 | −253 |
+| `getApproved` | 300 | 25,686 | 25,767 | −81 |
+| `mint` | 7 | 58,398 | 58,659 | −261 |
 | `ownerOf` | 6 | 23,630 | 23,814 | −184 |
-| `transferFrom` | 380 | 40,383 | 40,701 | −318 |
-| Runtime bytes | | 713 | 1,085 | −372 |
-| Init code bytes | | 775 | 1,211 | −436 |
+| `transferFrom` | 380 | 40,363 | 40,701 | −338 |
+| Runtime bytes | | 680 | 1,085 | −405 |
+| Init code bytes | | 742 | 1,211 | −469 |

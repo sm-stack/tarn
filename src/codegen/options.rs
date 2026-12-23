@@ -131,6 +131,9 @@ pub struct Options {
     /// How each arm of an ordered frame's dispatch is scheduled, by its
     /// depth (`forms`): 0 as the dispatch is.
     pub arm_forms: [u8; 32],
+    /// Keep no wide constant on the stack of an ordered frame: every call pays
+    /// for one, whichever method reads it.
+    pub bare: bool,
     /// Split cheap live ranges in the pressure layout.
     pub remat: bool,
 }
@@ -190,6 +193,7 @@ impl Default for Options {
             reduce: false,
             pressure: false,
             arm_forms: [0; 32],
+            bare: false,
             remat: false,
         }
     }
@@ -292,11 +296,15 @@ pub fn stricter(opt: &Options, spent: u64) -> Result<Options, Option<&'static st
 
 /// The schedules an arm of an ordered frame's dispatch may have: as given,
 /// without `pressure`, that with no copy of a last read or with swaps to any
-/// depth, and with `pressure`, cheap words made again or not. An arm that
-/// has a loop may first drop what is dead on top, which `DROPS` more says.
+/// depth, and with `pressure`, cheap words made again or not. From `LOOPING`
+/// on they are for a frame with a loop: as given with swaps to any depth and
+/// few moves before an operation, or one more in a wider search. An arm there
+/// may also first drop what is dead on top, which `DROPS` more says.
 pub const DROPS: u8 = 8;
+pub const FORMS: usize = DROPS as usize;
+pub const LOOPING: u8 = 6;
 
-pub(crate) fn forms(opt: &Options) -> [Options; 6] {
+pub(crate) fn forms(opt: &Options) -> [Options; FORMS] {
     let plain = Options { pressure: false, remat: false, ..*opt };
     [
         *opt,
@@ -305,6 +313,8 @@ pub(crate) fn forms(opt: &Options) -> [Options; 6] {
         Options { max_swap: WIDE_SWAP, ..plain },
         Options { pressure: true, remat: true, ..*opt },
         Options { pressure: true, remat: false, ..*opt },
+        Options { max_moves: 3, max_swap: WIDE_SWAP, ..*opt },
+        Options { max_moves: 4, max_swap: WIDE_SWAP, slack: opt.slack + 1, beam: 2 * opt.beam, ..*opt },
     ]
 }
 

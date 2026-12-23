@@ -130,7 +130,7 @@ fn evict(
 }
 
 /// Estimated future cost of what is on the stack: copies nothing will read.
-fn debt(stack: &[u32], need: &[u32], soon: &[u32]) -> u32 {
+pub(super) fn debt(stack: &[u32], need: &[u32], soon: &[u32]) -> u32 {
     let mut left: HashMap<u32, u32> = HashMap::new();
     let mut debt = 0;
     for (depth, &slot) in stack.iter().rev().enumerate() {

@@ -1,10 +1,12 @@
 //! Loops of ordered effects. Every arm ends the frame or a turn, so a turn
 //! is an arm of the fork after `Head` that ends in `Next`. The words live
 //! at the head keep their slots around a turn, and only the index and the
-//! carried words take new values. Nothing stays in memory across a turn.
+//! carried words take new values. Memory keeps what no turn writes over
+//! (`Builder::enter_turns`), and no local word stays there across a turn.
 use super::*;
 use crate::graph::Effect::{Head, Next, Select};
 use crate::graph::Parts;
+use crate::codegen::builder::Turns;
 
 /// Where a turn starts, and the stack there.
 #[derive(Clone)]
@@ -46,7 +48,11 @@ pub(super) fn plan(low: &mut Lowered) {
         let mut live: Vec<u32> = (head + 1..fork).filter(|&id| used[id]).flat_map(|id| match low.ops[id] {
             LOp::Effect(_, xs, _) => xs.words(),
             ref op => words(op),
-        }).filter(|&v| (v as usize) < head && !varies[v as usize] && !matches!(low.ops[v as usize], LOp::Num(_) | LOp::Const(_))).collect();
+        }).filter(|&v| match low.ops[v as usize] {
+            // A wide constant may live on the stack (`Builder::pinned`).
+            LOp::Num(c) | LOp::Const(c) => c.byte_len() >= 8,
+            _ => (v as usize) < head && !varies[v as usize],
+        }).collect();
         live.sort_unstable();
         live.dedup();
         let with = |xs: Parts| {
@@ -73,13 +79,59 @@ pub(super) fn plan(low: &mut Lowered) {
     }
 }
 
+/// What each loop does between its head and its ends, after `plan`: the arms
+/// of the first branch after the head are its turn and what follows it.
+pub(super) fn memory(low: &Lowered, region: &[usize], arms: &HashMap<usize, (usize, usize)>) -> HashMap<usize, Turns> {
+    let n = low.ops.len();
+    let owner: HashMap<usize, usize> = arms.iter().flat_map(|(&id, &(a, b))| [(a, id), (b, id)]).collect();
+    let within = |id: usize, arm: usize| {
+        let mut at = region[id];
+        while at != arm {
+            let Some(&branch) = owner.get(&at) else { return false };
+            at = region[branch];
+        }
+        true
+    };
+    let mut found = HashMap::new();
+    for head in 0..n {
+        let LOp::Effect(Head, first, _) = low.ops[head] else { continue };
+        let Some(fork) = (head + 1..n).find(|&id| region[id] == region[head] && arms.contains_key(&id)) else { continue };
+        let (taken, other) = arms[&fork];
+        let (turn, rest) = match (0..n).any(|id| within(id, taken) && matches!(low.ops[id], LOp::Effect(Next(h), ..) if h as usize == head)) {
+            true => (taken, other),
+            false => (other, taken),
+        };
+        // The index and what is carried are effects before the head.
+        let carried = first.words().into_iter().filter(|&v| matches!(low.ops[v as usize], LOp::Effect(crate::graph::Effect::Carry, ..))).min();
+        let mut ops: Vec<usize> = (0..n).filter(|&id| within(id, turn)).collect();
+        // The test runs once more than the turns do.
+        ops.extend((head + 1..fork).filter(|&id| region[id] == region[head]));
+        let after = (0..n).filter(|&id| region[id] == rest).collect();
+        found.insert(head, Turns { ops, after, steady: carried.unwrap_or(0) });
+    }
+    found
+}
+
 impl Emitter<'_> {
     /// What `Head` and `Next` keep, for the count of the reads ahead.
     pub(super) fn kept(&self, id: usize) -> Vec<u32> {
         match self.low.ops[id] {
-            LOp::Effect(Head | Next(_), xs, _) => xs.words().into_iter().filter(|&v| !self.number(v)).collect(),
+            LOp::Effect(Head | Next(_), xs, _) => xs.words().into_iter().filter(|v| !self.number(*v) || self.pins.contains(v)).collect(),
             _ => Vec::new(),
         }
+    }
+
+    /// The words no turn needs go before the loop's first words come on top
+    /// of them. Those that are constants are left in `pending`.
+    pub(super) fn before_head(&mut self, id: usize, pending: &mut Vec<Op>, at: LiveState, need: &mut Vec<u32>) -> Result<LiveState, LayoutError> {
+        let kept = self.kept(id);
+        let first = pending.iter().rposition(|op| !(op.req.iter().all(|&v| v & IMM != 0) && op.result.is_some_and(|v| kept.contains(&v)))).map_or(0, |i| i + 1);
+        let last = pending.split_off(first);
+        let at = self.run_with(&std::mem::replace(pending, last), at, need, false, false)?;
+        let left = need.to_vec();
+        let mut seen = HashSet::new();
+        if !at.stack.iter().any(|&v| left[v as usize] == 0 || !seen.insert(v)) { return Ok(at); }
+        self.settle(at, &left, |stack| stack.iter().all(|&v| left[v as usize] > 0 && stack.iter().filter(|&&s| s == v).count() == 1), None)
     }
 
     /// Where every turn starts: one copy of each word live there.

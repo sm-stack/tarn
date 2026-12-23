@@ -597,8 +597,9 @@ nothing bounds `n`, and `Own` is whatever the last turn left. A REVERT in a
 turn ends the frame and has no state. A `break` continues with a copy of what
 follows the loop.
 
-Every other word on the stack at the head is the same in every turn. Memory
-is forgotten there. The reader takes a step of one and carried words of type
+Every other word on the stack at the head is the same in every turn, and so
+is what the head says of [memory](#memory-from-one-path-to-the-next). The
+reader takes a step of one and carried words of type
 `U256` only. No fixture has one loop inside another.
 
 A turn may call, create or use ecrecover, see
@@ -657,13 +658,13 @@ decoder of `External`. Writing or returning arrays is not supported.
 
 ### Osaka costs
 
-The 241-byte dispatcher consumes 12,103 execution gas on a transfer
+The 232-byte dispatcher consumes 12,095 execution gas on a transfer
 between two nonzero balances that remain nonzero. Of this, 4,200 goes
 to the cold reads, 5,800 to warm writes, 84 to the hashes and 1,756 to
 LOG3. An empty recipient slot costs another 17,100. The calldata for
 `transfer(0x1111111111111111111111111111111111111111, 10^18)` costs
-21,632 including transaction base gas. Receipts use 33,735 and 50,835
-respectively. A self-transfer executes in 7,303 gas before the 2,800
+21,632 including transaction base gas. Receipts use 33,727 and 50,827
+respectively. A self-transfer executes in 7,295 gas before the 2,800
 refund for restoring a slot. Receipt totals also depend on calldata
 and the transaction gas floor. The optimizer's model omits dynamic
 storage charges. These are execution measurements on seeded balances.
@@ -673,7 +674,7 @@ For scale, an OpenZeppelin
 subclass with only a constructor calling `ERC20("Token", "TKN")`, built
 with solc 0.8.34 `--via-ir --optimize --optimize-runs 500 --evm-version osaka`,
 used 34,140 and 51,240 receipt gas in the same two cases. Seed balances
-at slot 0 and total supply at slot 2. The 405 gas difference includes
+at slot 0 and total supply at slot 2. The 413 gas difference includes
 other selectors and token policy. It does not establish a general
 compiler saving.
 
@@ -981,8 +982,8 @@ imports it. The simplification regression uses `tarn_do` directly.
    The span excludes control transfers, code copies, calls and exits.
 5. [Boundary](Boundary.lean) checks the next instruction and its operands
    against the source IDs. Reads bind a fresh `wvar` after checking
-   independence of retained tags. They forget scratch memory. Reads
-   include persistent and transient storage, caller, address, block
+   independence of retained tags. What memory holds stays known
+   where it does not name that word. Reads include persistent and transient storage, caller, address, block
    context, self balance and return data size. Writes and word logs
    (LOG0 through LOG4) thread the current `Own` into the continuation.
    In static frames both halt. The symbolic state is the continuation's
@@ -1162,8 +1163,12 @@ The optimizer builds the whole contract with several schedules and keeps one.
 With effects in order one method can gain from what costs another, so it then
 builds each arm of the dispatch by its own: as the dispatch is, with or without
 rearrangement, with exact order, with wide swaps, and with values computed
-again under pressure. In an arm with a loop each of these is tried also with
-the words popped that the arm does not use. Where the contract has a
+again under pressure. The last method has no branch of its own, so its arm is
+what follows the last branch. In a contract with a loop there are two more
+schedules, one with few moves before an operation and one with a wider search,
+and each is tried also with the words popped that the arm does not use. The
+cheapest for each arm are put together twice, by gas and bytes and then by gas
+alone, since a revert that two arms share is counted in the bytes of one. Where the contract has a
 `receive`, the arms are those behind the test for calldata.
 
 `improves_ways` compares the new layout with the one it would replace way by
@@ -1183,7 +1188,9 @@ no lock. [polarity.rs](../../../src/codegen/structured/polarity.rs) has the
 code test `x`, unless something else reads the ISZERO, and jump where the
 source test fails. The way on pays no ISZERO and no JUMPDEST, 4 gas less for
 each test.
-A call that fails there costs 2 gas less.
+A call that fails there costs 2 gas less. A `require` of two equal words has
+no ISZERO to leave out: `lower.rs` puts an XOR beside its EQ, and the code
+tests that one unless something else reads the EQ.
 
 Checks with the same revert data jump to one stub after the rest of the code.
 Arms that end in the same bytes of PUSH, DUP, SWAP, POP, MSTORE and REVERT
@@ -1194,15 +1201,77 @@ its REVERT inline.
 
 `fork` in [Control](Control.lean) returns the two ways of a JUMPI, first where
 the source word is not zero. It reads the polarity from the tag on the stack:
-the word itself, or what the graph says it is the ISZERO of. Then the ways
-change places. Nothing in the witness says which, and nothing says that a
+the word itself, or what the graph says it is the ISZERO of. For an EQ it can
+be the XOR of the same two words (`zeroOf`), whose node the tag right under
+the jump target names. In both cases the ways change places. Nothing in the witness says which, and nothing says that a
 revert is shared: every test checks the bytes where it leads.
+
+### Memory from one path to the next
+
+A mapping's key is hashed from two words of memory. The second access of the
+same mapping needs the base slot there again, and storing it costs 9 gas or
+less. The checker follows what memory holds as a list of tagged writes, and
+keeps that list where nothing is written:
+
+- **A fork.** A JUMPI writes no memory, so both ways know what was known
+  before it (`jumps`). An arm that writes is on its own from there.
+- **A word that is bound**, by a read of the state or an alias. `remember`
+  keeps the writes that do not name the word. A write that does name it stays
+  in its place as one of unknown content: were it left out, an older write to
+  that place would be found.
+- **The head of a loop.** The state there may say what memory holds. `keeps`
+  asks for it of the way in and of the end of every turn, and only of words
+  that no turn binds. A word that is stored before the loop is then not stored
+  in a turn, and a call without a turn has it after the loop as well.
+
+Where the arms of a `branch` meet, nothing is known of memory. Nor is it after
+a call, a creation, ecrecover, or a copy of code, calldata or a reply. A
+write over a known word ends what was known of that word, one byte as well.
+
+The optimizer holds the same facts in `Builder::held` and leaves out a store
+of what is there. `Builder::enter_turns` stores a word before the head where
+the turns and the code after the last turn both store it at one place. A word
+that only the turns store is left in them, since a call without a turn would
+pay for it.
+
+### What no turn changes
+
+A node has no effect and cannot fail, so the code may compute it anywhere its
+operands are known. The checker needs no rule for a computation that is done
+before a loop: `headOk` takes any node on the stack that comes before the
+first word a turn binds. That leaves out whatever a turn binds or computes
+from it. A test that reverts is no node. It stands in the entry where the
+source has it, so before the loop it would run for a call without a turn, and
+the check refuses that code.
+
+The optimizer keeps such words on the stack from turn to turn
+(`turns::plan`), wide constants among them, where it has tried both and the
+turn is cheaper. The rule for a new layout is the one
+[above](#a-schedule-for-each-method): no way that returns may cost more, and a
+call without a turn is one of them. Some of the schedules are tried for the
+sake of that call: those that pin no wide constant for the whole contract
+(`bare`), and those for contracts with a loop alone.
+`Method::typical` weighs four turns beside one way through.
+
+What is refused, in [Test/Tx/Memory](../../Test/Tx/Memory.lean) unless named:
+
+| Claim | Refused |
+| --- | --- |
+| Memory after a fork | an arm that writes one byte or word over it |
+| Memory after a word is bound | the write that names it, and an older one below it |
+| Memory at the head | not stored on the way in, written over in a turn, a word that a turn binds; `rejectMemory`, `rejectStaleMemory`, `rejectBaseSlot` in batch |
+| A word on the stack at the head | the index as one that stays; `rejectHoistedAddress` in batch |
+| A test before the loop | `aheadOk each`: it reverts a call without a turn |
+| The XOR for an EQ | the XOR of other words, SUB, an EQ for the XOR, in [Test/Tx/Fork](../../Test/Tx/Fork.lean) |
+
+A loop in a loop, words that go from one arm to the other, and the memory of a
+loop whose turns call are not covered.
 
 ### Joins, loops and results
 
 [Control](Control.lean) checks JUMPI, jump destinations, and either a
 JUMP or fallthrough into the same cut. Both arms must establish the
-same live stack tags. Scratch memory facts are forgotten. `Flow.branch`
+same live stack tags. Facts about memory are forgotten there. `Flow.branch`
 contains the continuation once. The proof checks it once for every
 admissible environment and store, then applies it to each incoming
 edge. Arms can leave different stores and logs. The builder takes

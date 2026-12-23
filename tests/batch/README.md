@@ -8,7 +8,7 @@ Deploy `out/Creation.hex` followed by two ABI words, `owner` and `amount`.
 ## What is proved
 
 `Verified.bytecode` in [Statements](formal/Statements.lean) states that the
-461-byte runtime behaves as `dispatch` for every call and storage, whatever
+433-byte runtime behaves as `dispatch` for every call and storage, whatever
 the arrays hold and however long they are. `Created.bytecode` covers the
 creation frame. [Spec](formal/Spec.lean) derives `batch_result`: a batch that
 returned had two arrays of one length, returned the sum of the amounts
@@ -44,12 +44,12 @@ Mean receipt gas of the successful calls, both at 2,000 runs.
 
 | Case | Calls | Tarn | solc | Difference |
 | --- | ---: | ---: | ---: | ---: |
-| 0 items | 210 | 24,374 | 24,516 | −142 |
-| 1 item | 191 | 32,392 | 32,724 | −332 |
-| 4 items | 118 | 47,691 | 48,593 | −902 |
-| 20 items | 1 | 96,098 | 100,040 | −3,942 |
-| 100 items | 1 | 314,014 | 333,156 | −19,142 |
+| 0 items | 210 | 24,362 | 24,516 | −154 |
+| 1 item | 191 | 32,356 | 32,724 | −368 |
+| 4 items | 118 | 47,583 | 48,593 | −1,010 |
+| 20 items | 1 | 95,606 | 100,040 | −4,434 |
+| 100 items | 1 | 311,602 | 333,156 | −21,554 |
 | `balanceOf` | 5 | 23,667 | 23,761 | −94 |
 | `totalSupply` | 2 | 23,247 | 23,319 | −72 |
-| Runtime bytes | | 461 | 667 | −206 |
-| Init code bytes | | 585 | 848 | −263 |
+| Runtime bytes | | 433 | 667 | −234 |
+| Init code bytes | | 557 | 848 | −291 |

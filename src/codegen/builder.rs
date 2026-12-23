@@ -37,13 +37,16 @@ pub(super) struct Builder<'a> {
     pub(super) ahead: HashMap<u32, u32>,
     /// What the bytes of memory that hashes of parts use are known to
     /// hold, by region: for each offset the value and which of its bytes.
-    /// What a region knows it forgets at a branch or a loop.
+    /// The arms of a branch begin with none of it, but in an ordered frame
+    /// they know what was known before it, and a head what no turn changes.
     pub(super) held: HashMap<usize, Vec<Option<(u32, u8)>>>,
     /// The region of each operation, where the kernel branches.
     pub(crate) regions: Vec<usize>,
     /// Nothing is taken to be in memory already: where an operation may run
     /// more than once.
     pub(super) forgetful: bool,
+    /// The loops of an ordered frame, by their heads.
+    pub(crate) turns: HashMap<usize, Turns>,
     /// The modelled gas of each function, by its loop of `Lowered::loops`:
     /// what a call of it costs beyond getting there and back.
     pub(crate) fn_gas: HashMap<u32, u32>,
@@ -74,6 +77,17 @@ pub(super) struct Builder<'a> {
     pub(super) array_base: usize,
     pub(super) rom_scratch: usize,
     pub(super) external_rom: bool,
+}
+
+/// A loop of an ordered frame, for what memory holds at its head.
+#[derive(Clone)]
+pub(crate) struct Turns {
+    /// The operations of its turns, and in their order those that run on
+    /// every way from the last turn on.
+    pub ops: Vec<usize>,
+    pub after: Vec<usize>,
+    /// No operation before this one reads what a turn binds.
+    pub steady: u32,
 }
 
 impl<'a> Builder<'a> {
@@ -111,6 +125,7 @@ impl<'a> Builder<'a> {
             ptr_next: n as u32 + 2,
             loaded: vec![false; n],
             pin: !opt.remat
+                && !(opt.bare && low.ops.iter().any(|op| matches!(op, LOp::Effect(..))))
                 && !(opt.cascade && low.ops.iter().any(|op| matches!(op, LOp::Ite(..)))),
             columns: HashMap::new(),
             fetched: HashSet::new(),
@@ -122,6 +137,7 @@ impl<'a> Builder<'a> {
             held: HashMap::new(),
             regions: Vec::new(),
             forgetful: false,
+            turns: HashMap::new(),
             fn_gas: HashMap::new(),
             seeded: Vec::new(),
             seed_used: Vec::new(),
@@ -639,6 +655,75 @@ impl<'a> Builder<'a> {
             vec![pair.map_or(id as u32, |(_, place)| place[4])],
         );
         Ok(())
+    }
+
+    /// Two values that are one word wherever both are known.
+    fn same_word(&self, a: u32, b: u32) -> bool {
+        a == b || matches!((self.low.ops[a as usize], self.low.ops[b as usize]), (LOp::Num(x), LOp::Num(y)) if x == y)
+    }
+
+    /// Whole words into memory from `from` on, in an ordered frame. One that
+    /// is there already is not stored again.
+    pub(super) fn store_words(&mut self, id: usize, words: &[u32], from: usize, ops: &mut Vec<Op>) {
+        let region = self.regions.get(id).copied().unwrap_or(0);
+        let mut held = self.held.remove(&region).unwrap_or_default();
+        for (i, &word) in words.iter().enumerate() {
+            let at = from + 32 * i;
+            held.resize(held.len().max(at + 32), None);
+            if (0..32).all(|j| held[at + j].is_some_and(|(v, byte)| byte as usize == j && self.same_word(v, word))) {
+                continue;
+            }
+            self.emit(ops, &[word], false, false, None, 0x52, 3, Some(U256::from(at)));
+            (0..32).for_each(|j| held[at + j] = Some((word, j as u8)));
+        }
+        self.held.insert(region, held);
+    }
+
+    /// The words that operation `id` stores from where on, if it writes no
+    /// other memory.
+    fn stored_words(&self, id: usize) -> Option<(usize, Vec<u32>)> {
+        use crate::graph::Effect::{Log, LogWords};
+        match self.low.ops[id] {
+            LOp::Hash(count, words) => Some((MemoryMap::hash_start(self.array_base), words[..count as usize].to_vec())),
+            LOp::Effect(Log, xs, _) => Some((0, xs.words()[..1].to_vec())),
+            LOp::Effect(LogWords(n), xs, _) => Some((0, xs.words()[..n as usize].to_vec())),
+            LOp::Effect(op, ..) if op.writes_memory() => None,
+            LOp::Effect(..) => Some((0, Vec::new())),
+            _ if self.low.ops[id].traits().writes == crate::lower::MemDomain::NONE => Some((0, Vec::new())),
+            _ => None,
+        }
+    }
+
+    /// Memory at the head of a loop: what was there and no turn stores
+    /// anything else over. A word that the turns and the code after the last
+    /// one store at one place is stored here instead, once: a call without a
+    /// turn pays no more for it.
+    pub(super) fn enter_turns(&mut self, head: usize, ops: &mut Vec<Op>) {
+        let region = self.regions.get(head).copied().unwrap_or(0);
+        let mut held = self.held.remove(&region).unwrap_or_default();
+        let Some(turn) = self.turns.get(&head).cloned() else { return };
+        let Some(writes) = turn.ops.iter().map(|&id| self.stored_words(id)).collect::<Option<Vec<_>>>() else { return };
+        let writes: Vec<(usize, u32)> = writes.iter().flat_map(|(from, words)| words.iter().enumerate().map(move |(i, &w)| (from + 32 * i, w))).collect();
+        let steady = |v: u32| v < turn.steady || matches!(self.low.ops[v as usize], LOp::Num(_));
+        // One word, and nothing else, at a place where the turns store.
+        let alone = |at: usize, w: u32| steady(w) && writes.iter().all(|&(to, v)| to + 32 <= at || at + 32 <= to || to == at && self.same_word(v, w));
+        for (k, byte) in held.iter_mut().enumerate() {
+            *byte = byte.filter(|&(v, j)| k >= j as usize && alone(k - j as usize, v));
+        }
+        // The first that the code after the loop stores at each place.
+        let (mut seen, mut ahead) = (Vec::new(), Vec::new());
+        for &id in &turn.after {
+            let Some((from, words)) = self.stored_words(id) else { break };
+            for (i, &w) in words.iter().enumerate() {
+                let at = from + 32 * i;
+                if !seen.contains(&at) && writes.iter().any(|&(to, _)| to == at) && alone(at, w) {
+                    ahead.push((at, w));
+                }
+                seen.push(at);
+            }
+        }
+        self.held.insert(region, held);
+        for (at, w) in ahead { self.store_words(head, &[w], at, ops); }
     }
 
     /// Whether the operations of node `id` write memory that a hash takes

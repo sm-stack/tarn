@@ -400,6 +400,25 @@ fn payouts() -> Run {
     r
 }
 
+fn batch() -> Run {
+    let mut r = Run::created("batch", &[word(ANN), n(1 << 30)]);
+    let send = |to: &[Address], v: u64| {
+        let (to, v): (Vec<_>, Vec<_>) = to.iter().map(|&a| (word(a), n(v))).unzip();
+        pairs("batchTransfer(address[],uint256[])", &to, &v)
+    };
+    r.ok("batchTransfer, none", ANN, 0, &send(&[], 0));
+    r.ok("batchTransfer, 1, new holder", ANN, 0, &send(&[BOB], 5));
+    r.ok("batchTransfer, 1, old holder", ANN, 0, &send(&[BOB], 5));
+    r.ok("batchTransfer, 4, old holder", ANN, 0, &send(&[BOB; 4], 5));
+    r.ok("batchTransfer, 20, old holder", ANN, 0, &send(&[BOB; 20], 5));
+    r.fails("batchTransfer, over the balance", EVE, 0, &send(&[BOB], 5));
+    r.fails("batchTransfer, two lengths", ANN, 0, &pairs("batchTransfer(address[],uint256[])", &[word(BOB)], &[]));
+    r.ok("balanceOf", ANN, 0, &encode("balanceOf(address)", &[word(BOB)]));
+    r.ok("totalSupply", ANN, 0, &encode("totalSupply()", &[]));
+    r.fails("unknown selector", ANN, 0, &[1, 2, 3, 4]);
+    r
+}
+
 fn errors() -> Run {
     let mut r = Run::new("errors");
     r.set(n(0), word(ANN));
@@ -541,7 +560,7 @@ fn compare(old: &str, runs: &[Run]) -> bool {
 
 fn main() {
     let args: Vec<_> = std::env::args().skip(1).collect();
-    let runs = [erc20(), vault(), permit(), erc721(), router(), factory(), payouts(), errors(), deployer(), pool()];
+    let runs = [erc20(), vault(), permit(), erc721(), router(), factory(), batch(), payouts(), errors(), deployer(), pool()];
     match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         [] => {
             println!("{HEAD}");

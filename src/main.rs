@@ -282,7 +282,7 @@ fn layout_price(built: &codegen::Structured, opt: &codegen::Options) -> u128 {
     if opt.objects {
         u128::from(built.gas)
     } else {
-        cost(built.gas, built.linked().len(), opt.runs)
+        cost(built.typical(), built.linked().len(), opt.runs)
     }
 }
 
@@ -638,25 +638,35 @@ impl Kernel {
             // ways and turns gets dearer. The dispatch is laid out with
             // `pressure` and without: what it leaves on the stack is where
             // each method begins.
-            let ways: usize = built.methods.iter().map(|m| m.returns.len()).sum();
+            let ways: usize = built.methods.iter().map(|m| m.succeeding().count()).sum();
+            let several = built.methods.iter().map(|m| m.returns.len()).sum::<usize>() > 1;
             let loops = low.ops.iter().any(|op| matches!(op, LOp::Effect(tarn::graph::Effect::Head, ..)));
-            for (pressure, dispatch) in [(true, "pressure"), (false, "plain")].into_iter().filter(|_| ways > 1) {
+            for (pressure, bare, dispatch) in [(true, false, "pressure"), (false, false, "plain"), (true, true, "bare pressure"), (false, true, "bare plain")].into_iter().filter(|_| several) {
                 let lay = |arm_forms: [u8; 32]| {
-                    let trial = codegen::Options { pressure, shapes: false, arm_forms, ..*opt };
+                    let trial = codegen::Options { pressure, bare, shapes: false, arm_forms, ..*opt };
                     codegen::worked(|| codegen::emit_structured(&low, &words.places, &trial, base)).0.ok()
                 };
                 // The form that is the dispatch's own is form 0.
                 let own = if pressure { 5 } else { 1 };
-                let forms = (0..6u8).filter(|&form| form != own);
+                let forms = (0..if loops { codegen::FORMS as u8 } else { codegen::LOOPING }).filter(|&form| form != own);
                 let forms = forms.clone().chain(forms.filter(|_| loops).map(|form| form + codegen::DROPS));
                 let all: Vec<(u8, codegen::Structured)> = forms.filter_map(|form| Some((form, lay([form; 32])?))).collect();
-                let mut mixed = [0u8; 32];
-                for (k, form) in mixed.iter_mut().enumerate() {
-                    let Some(kept) = built.methods.get(k) else { break };
-                    let fair = all.iter().filter_map(|(form, new)| new.methods.get(k).filter(|m| m.nowhere_dearer(kept)).map(|m| (m.price(opt.runs, ways), *form)));
-                    *form = fair.min().map_or(0, |(_, form)| form);
-                }
-                if let Some(new) = lay(mixed) {
+                // By price, and then by gas alone: the size of a method does
+                // not say which of its reverts another has as well.
+                let mut tried = Vec::new();
+                for thrift in [true, false] {
+                    let mut mixed = [0u8; 32];
+                    for (k, form) in mixed.iter_mut().enumerate() {
+                        let Some(kept) = built.methods.get(k) else { break };
+                        let fair = all.iter().filter_map(|(form, new)| new.methods.get(k).filter(|m| m.nowhere_dearer(kept)).map(|m| {
+                            let price = m.price(opt.runs, ways);
+                            (if thrift { price } else { m.succeeding().map(u64::from).sum() }, price, *form)
+                        }));
+                        *form = fair.min().map_or(0, |(_, _, form)| form);
+                    }
+                    if tried.contains(&mixed) { continue; }
+                    tried.push(mixed);
+                    let Some(new) = lay(mixed) else { continue };
                     let take = new.improves_ways(&built, opt.runs);
                     let said: String = mixed.iter().take(new.methods.len()).map(|form| format!(" {form}")).collect();
                     println!("  [{label}, each method by its own schedule after a {dispatch} dispatch:{said}] {} B, modelled gas {}{}", new.linked().len(), new.gas, if take { ", kept" } else { "" });

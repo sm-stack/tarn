@@ -196,7 +196,7 @@ run count on both compilers. Foundry uses solc 0.8.34 via IR for Osaka.
 | 2,000 | 959 | 2,184 | −276 |
 
 These sizes and the receipts below are from before the entry was simplified by
-what is known on the way. The 2,000-run runtime is 920 bytes now, and what its
+what is known on the way. The 2,000-run runtime is 900 bytes now, and what its
 methods cost is in [Gas of the Tx projects](../../docs/design/tx-gas.md).
 
 The default 2,000-run runtime is the EthLib witness. At Osaka's 200 gas/B,

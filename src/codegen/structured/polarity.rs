@@ -3,25 +3,32 @@
 //! share: the way on pays neither the ISZERO nor a JUMPDEST. A stub is
 //! laid out once, and no path that succeeds enters one.
 //!
-//! Only a word that is the ISZERO of another can be tested the other way.
+//! Only a word that is the ISZERO of another can be tested the other way,
+//! and an EQ that a test must find true by the XOR of the same two words.
 //! The checker reads either from the code (`fork`, in `Tx/Control.lean`).
 use super::*;
 use super::guards::revert_with;
 use crate::graph::{Effect, Parts};
 
 /// Have the tests of `c = ISZERO(x)` test `x` where nothing else reads `c`,
-/// and leave `c` out. `forks` are the terminal branches.
+/// and leave `c` out. `forks` are the terminal branches. An EQ goes the same
+/// way where the lowering put the XOR beside it, unless a branch tests it: a
+/// branch saves nothing by it.
 pub(super) fn plan(low: &mut Lowered, forks: &[usize]) {
-    let zeros: Vec<(u32, u32)> = low.ops.iter().enumerate()
-        .filter_map(|(c, op)| if let LOp::IsZero(x) = *op { Some((c as u32, x)) } else { None }).collect();
-    for (c, x) in zeros {
+    let zeros: Vec<(u32, u32, bool)> = low.ops.iter().enumerate()
+        .filter_map(|(c, op)| match *op {
+            LOp::IsZero(x) => Some((c as u32, x, false)),
+            LOp::Eq(a, b) => low.ops.iter().position(|op| *op == LOp::Xor(a, b)).map(|x| (c as u32, x as u32, true)),
+            _ => None,
+        }).collect();
+    for (c, x, pair) in zeros {
         let only = |words: &[u32]| words.iter().filter(|&&v| v == c).count() == 1;
         let mut tests = Vec::new();
         let read = low.ops.iter().enumerate().any(|(id, op)| {
             let (test, rest) = match op {
                 LOp::Effect(Effect::Check | Effect::Panic, xs, _) => (only(&xs.words()), false),
                 LOp::Effect(_, xs, _) => (false, xs.words().contains(&c)),
-                &LOp::Ite(t, y, n) if forks.contains(&id) => (t == c && only(&[t, y, n]), [y, n].contains(&c)),
+                &LOp::Ite(t, y, n) if forks.contains(&id) => (t == c && !pair && only(&[t, y, n]), [y, n].contains(&c) || pair && t == c),
                 op => (false, op.reads(false).iter().any(|r| r.0 == c)),
             };
             if test { tests.push(id); }
@@ -36,6 +43,13 @@ pub(super) fn plan(low: &mut Lowered, forks: &[usize]) {
             };
         }
         low.ops[c as usize] = LOp::Num(U256::ZERO);
+    }
+    let read: HashSet<u32> = low.ops.iter().flat_map(|op| match op {
+        LOp::Effect(_, xs, _) => xs.words(),
+        op => op.reads(false).iter().map(|r| r.0).collect(),
+    }).chain(low.outputs.iter().copied()).collect();
+    for x in 0..low.ops.len() {
+        if matches!(low.ops[x], LOp::Xor(..)) && low.origin[x] == u32::MAX && !read.contains(&(x as u32)) { low.ops[x] = LOp::Num(U256::ZERO); }
     }
 }
 
