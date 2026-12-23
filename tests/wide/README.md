@@ -28,8 +28,11 @@ before the checks were cut ([design](../../formal/Tarn/Tx/DESIGN.md#the-size-of-
 | its peak | 2,062 MB, 2,060 MB | 2,599 MB, 2,529 MB | 3,862 MB, 3,174 MB |
 | `tarn build` | 13 s, 14 s | 118 s, 112 s | 102 s, 100 s |
 
-`tarn build` is the layout search of the optimizer, which nothing here
-changed. It tries more layouts from 16 methods on.
+`tarn build` is the layout search of the optimizer, which those checks did not
+change. It has since kept what its searches found
+([design](../../formal/Tarn/Tx/DESIGN.md)), and takes 6 s, 32 s and 53 s for the
+same bytes. 16 methods take more than half the time of 32: how long it takes
+follows what the methods are and not how many.
 
 The two commands on the finished project, `/usr/bin/time -l` of each. The
 first number of a pair is from before the probe of `tarn` left the frontend

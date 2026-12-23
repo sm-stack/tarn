@@ -31,6 +31,47 @@ fn hot_priority_keeps_the_modulus_and_prices_a_needed_copy() {
 }
 
 #[test]
+fn a_search_asked_again_under_other_names_gives_the_same_for_the_same_work() {
+    // Arrange: the values of each case by number, the reads left of each, and
+    // whether two operands may change places.
+    let word = U256::from(0x1234);
+    let ask = |rename: fn(u32) -> u32, need: [u32; 5], commutes, mem: &[(u32, u16)], opt: &Options| {
+        let mut op = reads(vec![rename(1), IMM, rename(3)], vec![word]);
+        op.commutes = commutes;
+        let (mut reads, mut copy) = (vec![7; 40], vec![true; 40]);
+        for (v, left) in need.into_iter().enumerate() { reads[rename(v as u32) as usize] = left; }
+        copy[rename(1) as usize] = need[1] > 1;
+        let start = [0, 1, 2, 3, 0].map(rename);
+        let mem: Vec<_> = mem.iter().map(|&(v, place)| (rename(v), place)).collect();
+        worked(|| arrangements_new(&start, &op, &reads, &copy, opt, false, &mem))
+    };
+    let back = |(found, work): (Vec<(Vec<u32>, u32, Vec<u8>)>, u64)| {
+        let named = |v: u32| if v & IMM == 0 { v - 30 } else { v };
+        (found.into_iter().map(|(stack, cost, bytes)| (stack.into_iter().map(named).collect(), cost, bytes)).collect::<Vec<_>>(), work)
+    };
+    let opt = Options { max_moves: 4, max_swap: 16, slack: 2, places: 14, ..Options::default() };
+    let mut seen = Vec::new();
+    for need in [[1, 1, 1, 1, 0], [2, 2, 0, 1, 0], [0, 1, 1, 3, 0]] {
+        for commutes in [false, true] {
+            for mem in [&[][..], &[(1, 0)], &[(3, 2)]] {
+                // Act
+                let first = ask(|v| v, need, commutes, mem, &opt);
+                let again = back(ask(|v| v + 30, need, commutes, mem, &opt));
+
+                // Assert
+                assert!(first.1 > 1);
+                assert_eq!(first, again);
+                seen.push(first);
+            }
+        }
+    }
+    // What differs in one thing alone is not taken for the same.
+    let narrow = Options { max_moves: 3, ..opt };
+    assert_ne!(ask(|v| v, [1, 1, 1, 1, 0], false, &[], &narrow).1, seen[0].1);
+    assert!((1..seen.len()).any(|k| seen[k].0 != seen[0].0));
+}
+
+#[test]
 fn deep_swap_exposes_a_last_use_below_the_default_window() {
     let mut op = reads(vec![10, 0], vec![]);
     op.commutes = true;

@@ -1,3 +1,4 @@
+use super::repeats::{Arranged, Repeat};
 use super::{push_bytes, push_const, search, structured, MemoryMap, Op, Options, IMM, WORK};
 use ruint::aliases::U256;
 use std::cell::RefCell;
@@ -193,9 +194,22 @@ pub(super) fn arrangements_new(
     if op.req.len() > 16 {
         return vec![];
     }
-    SEARCH.with_borrow_mut(|nodes| search_moves(nodes, start, op, need, dup_ok, opt, deep, mem))
+    // Only the wider searches are worth the asking.
+    let asked = (!deep && opt.max_moves > 2).then(|| Repeat::new(start, op, need, dup_ok, opt, mem)).flatten();
+    if let Some((found, work)) = asked.as_ref().and_then(Repeat::known) {
+        WORK.with(|done| done.set(done.get() + work));
+        return found;
+    }
+    let before = WORK.with(|work| work.get());
+    let (found, whole) = SEARCH.with_borrow_mut(|nodes| search_moves(nodes, start, op, need, dup_ok, opt, deep, mem));
+    if let Some(asked) = asked.filter(|_| whole) {
+        asked.keep(&found, WORK.with(|work| work.get()) - before);
+    }
+    found
 }
 
+/// What the search found, and whether by moves alone.
+#[allow(clippy::too_many_arguments)]
 fn search_moves(
     nodes: &mut search::Search,
     start: &[u32],
@@ -205,7 +219,7 @@ fn search_moves(
     opt: &Options,
     deep: bool,
     mem: &[(u32, u16)],
-) -> Vec<(Vec<u32>, u32, Vec<u8>)> {
+) -> (Vec<Arranged>, bool) {
     nodes.reset(start);
     let mut stack = Vec::new();
     let mut frontier = 0..1;
@@ -315,12 +329,9 @@ fn search_moves(
     if (deep || nodes.len() >= MOVE_LAYOUTS || opt.array_base > 0 && opt.max_moves < 4)
         && goals.is_empty()
     {
-        return swapped_up(start, op, need, opt, mem).into_iter().collect();
+        return (swapped_up(start, op, need, opt, mem).into_iter().collect(), false);
     }
-    goals
-        .into_iter()
-        .map(|at| nodes.result(at, &loads))
-        .collect()
+    (goals.into_iter().map(|at| nodes.result(at, &loads)).collect(), true)
 }
 
 /// Arrange last uses before pushing the trailing constants and copies.
