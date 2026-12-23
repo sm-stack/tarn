@@ -329,8 +329,10 @@ handler output. The EthLib layer retains its own assumptions.
 - Each code of a bundle has a `copiesKnown` theorem in `Statements.lean`: an
   EXTCODECOPY in reach names a pinned account, since on any other the machine
   asks. A table that lies in the code can fail it, where a byte 0x5b of the
-  data leads to a 0x3c through opcodes that all have a stock rule. Put such a
-  table in a ROM. `seal Tarn.EVM.Runs in` goes before a theorem that states
+  data leads to a 0x3c through opcodes that all have a stock rule.
+  `src/copies.rs` is the same scan: the build drops such a layout with `E018`.
+  Put such a table in a ROM, which starts with STOP, never runs and so needs
+  no scan (`src/project/RomProof.lean`). `seal Tarn.EVM.Runs in` goes before a theorem that states
   `Runs` of a large entry: the elaborator else runs the entry.
 
 - The hash is a parameter: `Chain` in `Lang.lean`. Which bytes a hash of

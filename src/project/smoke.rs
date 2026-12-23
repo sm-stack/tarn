@@ -3261,6 +3261,36 @@ fn lean(dir: &Path, file: &str) {
 
 #[test]
 #[ignore = "requires Lake and the pinned Lean toolchain"]
+fn a_table_that_reads_as_a_copy_needs_a_rom() {
+    let _guard = lake_guard();
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let mut inline = String::new();
+    fixture(dir, "examples/rom", |config| {
+        inline = toml::to_string(config).unwrap();
+        config.remove("build");
+        config.remove("test");
+    });
+    // The first entry is JUMPDEST and EXTCODECOPY.
+    let main = dir.join("src/Main.lean");
+    let source = fs::read_to_string(&main).unwrap();
+    let entry = "(11^24 % 12289)^i % 12289";
+    assert!(source.contains(entry));
+    fs::write(&main, source.replace(entry, "if i = 0 then 0x5b3c else i")).unwrap();
+
+    let refused = tarn(dir, &["build", "--strict-trials"], false);
+    let mut config = inline.parse::<toml::Table>().unwrap();
+    config.remove("test");
+    fs::write(dir.join("Tarn.toml"), toml::to_string(&config).unwrap()).unwrap();
+    tarn(dir, &["build", "--strict-trials"], true);
+    let verified = tarn(dir, &["verify"], true);
+
+    assert!(refused.contains("[E018] Tarn.toml") && refused.contains("external_rom = true"), "{refused}");
+    assert!(verified.contains("[propext, Quot.sound]"), "{verified}");
+}
+
+#[test]
+#[ignore = "requires Lake and the pinned Lean toolchain"]
 fn canonical_abi_words() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();

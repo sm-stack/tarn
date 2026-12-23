@@ -23,7 +23,11 @@ impl Rom {
     }
 
     pub fn address(&self) -> String {
-        to_hex(create2_address(PROXY, &[0; 32], &self.init).as_slice())
+        to_hex(&self.account())
+    }
+
+    pub fn account(&self) -> [u8; 20] {
+        create2_address(PROXY, &[0; 32], &self.init).into_array()
     }
 
     pub fn install(&self, world: &mut evmrun::World) {

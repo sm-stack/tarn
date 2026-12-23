@@ -606,6 +606,7 @@ pub(super) fn partition(
         );
     }
     let mut winner = None;
+    let mut refused = None;
     let weight = workload.iter().map(|case| u128::from(case.weight())).sum();
     // Try sharing and replication at the same budget before deciding
     // whether the next contract recovered its deployment cost.
@@ -635,6 +636,10 @@ pub(super) fn partition(
                     continue;
                 }
                 let mut bundle = g.link(code, &plan)?;
+                if let Some(at) = bundle.unknown_copy()? {
+                    refused = Some(at);
+                    continue;
+                }
                 for case in &checks {
                     bundle.measure(case).unwrap_or_else(|e| panic!("split candidate {plan:?} failed in revm: {e}"));
                 }
@@ -691,7 +696,10 @@ pub(super) fn partition(
             }
         }
     }
-    let ((_, price, _), (bundle, deploy, kind)) = winner.ok_or("no candidate partition")?;
+    let ((_, price, _), (bundle, deploy, kind)) = winner.ok_or_else(|| match refused {
+        Some(at) => refusal("partition", "copies", tarn::copies::refusal(at)),
+        None => "no candidate partition".into(),
+    })?;
     let (g, _) = variants.swap_remove(kind);
     let gas = g.profile(&bundle, &workload)?;
     let ranked = g.ranked(&gas);

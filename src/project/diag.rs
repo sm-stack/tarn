@@ -76,7 +76,14 @@ impl<'a> Diag<'a> {
         let has = |keys: &[&str]| keys.iter().any(|key| message.contains(key));
         // Inspect refusal text before generic reader/Lake errors. Usage and
         // unrelated failures retain the CLI's original message.
-        let (code, context, hint) = if has(&[
+        // The scan has one name in Lean's failed `decide` and in the build.
+        let (code, context, hint) = if has(&["copiesKnown"]) && has(&["`decide` proved", "copiesKnown refuses"]) {
+            (
+                "E018",
+                "Tarn.toml",
+                "Move the literal tables to a ROM: set external_rom = true under [build] and rebuild. A contract with satellites cannot have one, so change or reorder the table there.",
+            )
+        } else if has(&[
             "core hash mismatch",
             "runtime mismatch at byte",
             "wrong kernel type",
@@ -466,6 +473,7 @@ mod tests {
             "core hash mismatch for Check.lean",
             "missing or inconsistent proof files",
             "failed to synthesize instance of type class\n  CallCtx",
+            "error: Statements.lean:33:75: Tactic `decide` proved that the proposition\n  Tarn.EVM.copiesKnown pinned.has code = true\nis false",
         ]
         .iter()
         .enumerate()
@@ -474,6 +482,8 @@ mod tests {
             assert_eq!(d.code, format!("E{:03}", i + 1));
             assert!(d.to_string().contains(message) && d.to_string().contains("Hint: "));
         }
+        let table = render(&tarn::copies::refusal(7));
+        assert!(table.starts_with("[E018] Tarn.toml") && table.contains("external_rom = true"), "{table}");
         let msg =
             "src/Math.lean:12:4 in f: stack arrangement\n  How to fix: shorten the expression";
         let d = Diag::classify(msg).unwrap();
