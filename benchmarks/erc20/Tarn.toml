@@ -1,0 +1,6 @@
+kind = "tx"
+name = "token"
+entry = "dispatch"
+constructor = "create"
+immutables = 1
+optimizer_runs = 200

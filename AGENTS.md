@@ -14,7 +14,7 @@ and proving specs with `Tarn.Spec`, use the skill in
 - `formal/Tarn/` — Lean 4 checker, EVM/Core semantics, surface DSL (`tarn_do`), and `Tarn.Spec` (pinned to Lean 4.36.0 in `formal/lean-toolchain`).
 - `src/` — Untrusted Rust optimizer, CLI (`tarn`), and proof witness emitter.
 - `evmrun/` — Local revm execution & profiling runner.
-- `benchmarks/` — 11 verified production benchmarks (Post-Quantum, ZK, DeFi, Storage Proof, ECDSA).
+- `benchmarks/`: 11 verified stateless benchmarks (Post-Quantum, ZK, DeFi, Storage Proof, ECDSA) and a stateful ERC-20.
 - `website/` — Public Vocs documentation site (isolated from Rust/Lean builds).
 - `skills/tarn/` — Reusable agent skill for Claude Code, OpenAI Codex, and open agents.
 

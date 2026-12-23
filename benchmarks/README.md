@@ -41,6 +41,24 @@ sizes exclude creation code.
 
 </details>
 
+## A stateful contract
+
+[ERC-20](erc20/README.md) is a token with storage, events and custom errors that
+answers as OpenZeppelin's does. Gas is before refunds, less that of the same
+transaction to a code that is only STOP, with 200 optimizer runs:
+
+| Osaka | Tarn | OpenZeppelin | Solmate | Solady |
+| --- | ---: | ---: | ---: | ---: |
+| transfer, old holder | **12,111** | 12,552 | 12,479 | 12,409 |
+| transferFrom, old holder | **17,375** | 17,923 | 17,784 | 17,489 |
+| approve, again | **7,095** | 7,225 | 7,205 | 7,106 |
+| totalSupply | 2,314 | 2,300 | **2,292** | **2,292** |
+| decimals | 280 | 241 | 239 | **233** |
+| Runtime bytes | **1,292** | 1,845 | 2,800 | 2,086 |
+
+Its README has every method, Glamsterdam, 2,000 runs, the proved properties and
+the licences of the three references.
+
 ## How to read the results
 
 Each project uses its own call format and meter. The optimizer can use the

@@ -1,0 +1,14 @@
+# The reference tokens alone. `make reference` fetches upstream/ and picks the
+# number of optimizer runs.
+[profile.default]
+src = "src"
+libs = []
+solc = "0.8.34"
+evm_version = "osaka"
+optimizer = true
+via_ir = true
+remappings = [
+  "@openzeppelin/contracts/=upstream/openzeppelin/",
+  "solmate/=upstream/solmate/",
+  "solady/=upstream/solady/",
+]

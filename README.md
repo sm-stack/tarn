@@ -51,6 +51,12 @@ runtime sizes exclude creation code.
 | [Broadcaster](benchmarks/broadcaster/README.md) | Storage Proof | **191,844** | Open Intents Solidity (796,502, mainnet slot 2) | **-75.9% (4.15×)** | 3,629 B |
 | [Nitro P-384](benchmarks/nitro-p384/README.md) | ECDSA | **13,866,000** | Base Solidity hinted (24,749,459, 5 sigs) · hintless Jacobian: 27,172,430 (-98.15% calldata) | **-43.97%** | 4,017 B / 4,894 B |
 
+Beside these, a stateful [ERC-20](benchmarks/erc20/README.md) with the behaviour
+of OpenZeppelin's takes 12,111 gas for a transfer to a holder, where
+OpenZeppelin takes 12,552, Solmate 12,479 and Solady 12,409, in a runtime of
+1,292 B against 1,845 B, 2,800 B and 2,086 B. Its README has every method, the
+two that lose among them.
+
 Full methodology, encoding notes, tradeoffs (such as `leanXMSS-160` vs upstream
 Geas, `Airbender` wrapped vs raw, and `Falcon-512` on-chain decompression),
 SHA-256 digests, and reproduction commands live in
@@ -140,7 +146,7 @@ Or install directly inside Claude Code as a plugin:
 | [src/](src/) | Rust CLI (`tarn`), project driver, untrusted optimizer, and codegen |
 | [formal/](formal/) | Lean 4 semantics, `tarn_do` frontend, checker, soundness proofs, and `Tarn.Spec` |
 | [evmrun/](evmrun/) | Local revm execution and gas profiler |
-| [benchmarks/](benchmarks/README.md) | 11 verified benchmarks with fixtures and reproduction scripts |
+| [benchmarks/](benchmarks/README.md) | 11 verified stateless benchmarks and a stateful ERC-20, with fixtures and reproduction scripts |
 | [bridges/](bridges/ethlib/README.md) | Optional external EthLib EVM bridge (`bridges/ethlib`) and shared 148-line ABI codec (`bridges/abi`) |
 | [examples/](examples/README.md) | Worked contracts and low-level kernels |
 | [tests/](tests/) | Kernel suites and compiler regression fixtures |
