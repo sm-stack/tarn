@@ -87,10 +87,11 @@ private theorem bit_not (p : Prop) [Decidable p] :
     wiszero (if p then 1 else 0) = if ¬p then 1 else 0 := by
   by_cases p <;> simp [*,wiszero]
 
-/-- What the decoder of an array in slot `i` asks. -/
-private abbrev Lies (n rel len w i : Nat) : Prop :=
+/-- What the decoder of an array in slot `i` asks. `cap` is how many
+    elements that many whole words hold. -/
+private abbrev Lies (cap : Nat → Nat) (n rel len w i : Nat) : Prop :=
   i < w ∧ ¬ n < 4 ∧ wmod rel 32 = 0 ∧ ¬ wdiv rel 32 < w ∧ ¬ wsub n 4 < rel ∧
-  ¬ wsub n (wadd 4 rel) < 32 ∧ ¬ wdiv (wsub n (wadd (wadd 4 rel) 32)) 32 < len
+  ¬ wsub n (wadd 4 rel) < 32 ∧ ¬ cap (wdiv (wsub n (wadd (wadd 4 rel) 32)) 32) < len
 
 /-- Zero where the array lies as the decoder asks. -/
 def misplaced (n rel len w i : Nat) : Nat :=
@@ -98,17 +99,28 @@ def misplaced (n rel len w i : Nat) : Nat :=
     (wor (wlt (wsub n 4) rel) (wor (wlt (wsub n (wadd 4 rel)) 32)
       (wlt (wdiv (wsub n (wadd (wadd 4 rel) 32)) 32) len))))))
 
-private theorem misplaced_zero (n rel len w i) : misplaced n rel len w i = 0 ↔ Lies n rel len w i := by
+/-- The same for `bytes`, whose length counts bytes. -/
+def misplacedBytes (n rel len w i : Nat) : Nat :=
+  wor (wiszero (wlt i w)) (wor (wlt n 4) (wor (wmod rel 32) (wor (wlt (wdiv rel 32) w)
+    (wor (wlt (wsub n 4) rel) (wor (wlt (wsub n (wadd 4 rel)) 32)
+      (wlt (wmul (wdiv (wsub n (wadd (wadd 4 rel) 32)) 32) 32) len))))))
+
+private def lost (bytes : Bool) : Nat → Nat → Nat → Nat → Nat → Nat :=
+  if bytes then misplacedBytes else misplaced
+
+private def room (bytes : Bool) : Nat → Nat := if bytes then fun n => wmul n 32 else id
+
+private theorem lost_zero (b n rel len w i) : lost b n rel len w i = 0 ↔ Lies (room b) n rel len w i := by
   have lt (a b : Nat) : wlt a b = 0 ↔ ¬ a < b := by unfold wlt; split <;> simp [*]
   have iz (a b : Nat) : wiszero (wlt a b) = 0 ↔ a < b := by
     unfold wiszero wlt; by_cases h : a < b <;> simp [h]
-  simp only [misplaced,Lies,bad_zero,lt,iz]
+  cases b <;> simp only [lost,room,misplaced,misplacedBytes,Lies,bad_zero,lt,iz,Bool.false_eq_true,ite_true,ite_false,id]
 
-private theorem readTail_eq (cd : Call) (w i : Nat) :
+private theorem readTail_eq (cd : Call) (w i : Nat) (z : Bool) :
     let rel := Prelude.argWord cd i
     let len := cd (wadd 4 rel)
-    ABI.readTail cd w i false false =
-      if misplaced (dataSize cd) rel len w i = 0 then .ok (wadd (wadd 4 rel) 32,len) else .error [] := by
+    ABI.readTail cd w i z false =
+      if lost z (dataSize cd) rel len w i = 0 then .ok (wadd (wadd 4 rel) 32,len) else .error [] := by
   intro rel len
   have slot : cd (wadd 4 (wmul i 32)) = rel := by
     show _ = cd (wadd 4 (wmul 32 i))
@@ -116,7 +128,8 @@ private theorem readTail_eq (cd : Call) (w i : Nat) :
   have small : wmul len 1 = len := by
     unfold wmul; rw [Nat.mul_one]; exact Nat.mod_eq_of_lt (cd.word_lt _)
   simp only [ABI.readTail,Bool.false_eq_true,ite_false,Prelude.abiTailAt,Prelude.withAbiPointer,slot]
-  rw [ite_congr (propext (misplaced_zero ..)) (fun _ => rfl) (fun _ => rfl)]
+  rw [ite_congr (propext (lost_zero ..)) (fun _ => rfl) (fun _ => rfl)]
+  rw [show (if z = true then fun n => wmul n 32 else id) = room z from rfl]
   have iz (x : Nat) : wiszero x = if x = 0 then 1 else 0 := rfl
   simp only [wlt,bit_not,iz (wmod rel 32),bit_and]
   by_cases a : i < w <;> by_cases b : dataSize cd < 4 <;> by_cases c : wmod rel 32 = 0 <;>
@@ -124,8 +137,8 @@ private theorem readTail_eq (cd : Call) (w i : Nat) :
     simp only [Lies,a,b,c,d,e,not_true_eq_false,not_false_eq_true,and_self,and_true,true_and,and_false,false_and,
       ite_true,ite_false,Nat.one_ne_zero,choose]
   by_cases f : wsub (dataSize cd) (wadd 4 rel) < 32 <;>
-    by_cases g : wdiv (wsub (dataSize cd) (wadd (wadd 4 rel) 32)) 32 < cd (wadd 4 rel) <;>
-    simp only [f,g,id_eq,not_true_eq_false,not_false_eq_true,and_self,and_true,true_and,and_false,false_and,
+    by_cases g : room z (wdiv (wsub (dataSize cd) (wadd (wadd 4 rel) 32)) 32) < cd (wadd 4 rel) <;>
+    simp only [f,g,not_true_eq_false,not_false_eq_true,and_self,and_true,true_and,and_false,false_and,
       ite_true,ite_false,Nat.one_ne_zero]
   · exact (ite_eq_right (not_not_intro g)).symm
   · exact (congrArg (fun x => Except.ok (wadd (wadd 4 rel) 32,x)) small).trans (ite_eq_left g).symm
@@ -139,7 +152,7 @@ private theorem scalar_error {cd : Call} {w i p α} {k : (param p).Value → May
   case digest => exact h _
   case byte => unfold Prelude.checkedWord; split <;> first | rfl | exact h _
   all_goals
-    rw [show (some _).isNone = false from rfl,readTail_eq]
+    rw [readTail_eq]
     split <;> first | rfl | exact h _
 
 /-- An array whose offset points into the head: its decoder refuses it. -/
@@ -156,14 +169,14 @@ private theorem overlap_error (cd : Call) (w : Nat) {α} : ∀ (ps : List Scalar
     · rename_i d
       rcases List.mem_cons.mp h with rfl | h
       · have small : Prelude.argWord cd i < 32*w := Decidable.byContradiction fun no => ne (by simp [wlt,no])
-        have no : misplaced (dataSize cd) (Prelude.argWord cd i) (cd (wadd 4 (Prelude.argWord cd i))) w i ≠ 0 := by
-          rw [Ne,misplaced_zero]
+        have no (b) : lost b (dataSize cd) (Prelude.argWord cd i) (cd (wadd 4 (Prelude.argWord cd i))) w i ≠ 0 := by
+          rw [Ne,lost_zero]
           rintro ⟨_,_,_,far,_⟩
           exact far (by unfold wdiv; simp; omega)
         cases p <;> simp only [param,ABI.AbiParam.dynamic,Bool.false_and,Bool.false_eq_true] at d
         all_goals
-          show (ABI.readTail cd w i false false).bind _ = _
-          rw [readTail_eq,ite_eq_right no]
+          show (ABI.readTail cd w i _ false).bind _ = _
+          rw [readTail_eq,ite_eq_right (no _)]
           rfl
       · exact rest h
     · exact rest h
@@ -333,11 +346,11 @@ theorem byte (bad w i ps k) : args bad w i (.byte :: ps) k =
   by_cases h : bad = 0 <;> by_cases a : x ≤ 255 <;> simp only [h,a,ite_true,ite_false,
     true_and,false_and,Nat.one_ne_zero] <;> rfl
 
-private theorem array (p : Scalar) (el : SolidityABI.AbiType) (hp : param p = .tail (some el) false)
+private theorem array (p : Scalar) (el : Option SolidityABI.AbiType) (hp : param p = .tail el false)
     (bad w i ps) (k : ABI.ParamsType ((p::ps).map param) → Entry) : args bad w i (p :: ps) k =
     (Core.callSize >>= fun n => Core.callWord (wadd 4 (wmul 32 i)) >>= fun rel =>
       Core.callWord (wadd 4 rel) >>= fun len =>
-      args (wor bad (misplaced n rel len w i)) w (i+1) ps fun xs =>
+      args (wor bad (lost el.isNone n rel len w i)) w (i+1) ps fun xs =>
         k (cast (congrArg ABI.AbiParam.Value hp.symm) (wadd (wadd 4 rel) 32,len),xs)) := by
   funext cd s
   rw [getSize,getArg,getWord]
@@ -345,7 +358,7 @@ private theorem array (p : Scalar) (el : SolidityABI.AbiType) (hp : param p = .t
   simp only [bad_zero]
   by_cases h : bad = 0 <;> simp only [h,ite_true,ite_false,true_and,false_and]
   have step : ABI.readParams cd.toCall w ((p::ps).map param) i (fun xs => .ok (k xs)) =
-      (ABI.readTail cd.toCall w i false false).bind fun x => ABI.readParams cd.toCall w (ps.map param) (i+1)
+      (ABI.readTail cd.toCall w i el.isNone false).bind fun x => ABI.readParams cd.toCall w (ps.map param) (i+1)
         fun xs => .ok (k (cast (congrArg ABI.AbiParam.Value hp.symm) x,xs)) := by
     clear h
     revert k
@@ -361,13 +374,19 @@ theorem words (bad w i ps k) : args bad w i (.words :: ps) k =
     (Core.callSize >>= fun n => Core.callWord (wadd 4 (wmul 32 i)) >>= fun rel =>
       Core.callWord (wadd 4 rel) >>= fun len =>
       args (wor bad (misplaced n rel len w i)) w (i+1) ps fun xs => k ((wadd (wadd 4 rel) 32,len),xs)) :=
-  array .words .uint256 rfl ..
+  array .words (some .uint256) rfl ..
 
 theorem addrs (bad w i ps k) : args bad w i (.addrs :: ps) k =
     (Core.callSize >>= fun n => Core.callWord (wadd 4 (wmul 32 i)) >>= fun rel =>
       Core.callWord (wadd 4 rel) >>= fun len =>
       args (wor bad (misplaced n rel len w i)) w (i+1) ps fun xs => k ((wadd (wadd 4 rel) 32,len),xs)) :=
-  array .addrs .address rfl ..
+  array .addrs (some .address) rfl ..
+
+theorem bytes (bad w i ps k) : args bad w i (.bytes :: ps) k =
+    (Core.callSize >>= fun n => Core.callWord (wadd 4 (wmul 32 i)) >>= fun rel =>
+      Core.callWord (wadd 4 rel) >>= fun len =>
+      args (wor bad (misplacedBytes n rel len w i)) w (i+1) ps fun xs => k ((wadd (wadd 4 rel) 32,len),xs)) :=
+  array .bytes none rfl ..
 
 /-! ### `receive` and `fallback` -/
 
