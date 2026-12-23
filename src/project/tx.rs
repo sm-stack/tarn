@@ -216,8 +216,11 @@ impl TxProject {
     /// Elaborate Main, where `tx_dispatch` and `tx_constructor` read the
     /// source. No code and no proof of any.
     fn check(&self) -> Result<()> {
-        progress::lake_build(&["+Main"])?;
+        let log = progress::lake_build(&["+Main"])?;
         println!("Checked {}", self.name);
+        if let Some(note) = progress::sorry_note(&log) {
+            eprintln!("{note}");
+        }
         Ok(())
     }
 

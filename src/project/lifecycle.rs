@@ -178,6 +178,16 @@ fn mistakes_in_a_first_contract_get_a_hint_that_works() {
     let log = tarn(&project, &["check"], false);
     assert!(log.contains("Unknown identifier `oldd`") && log.matches("declaration uses `sorry`").count() == 1, "{log}");
 
+    // One in a proof that nothing here uses does not stop a check.
+    edit(method, &format!("theorem todo : 1 = 1 := sorry\n\n{method}"));
+    for _ in 0..2 {
+        let log = tarn(&project, &["check"], true);
+        assert_eq!(log.matches("warning: declaration uses `sorry` at Main.lean:").count(), 1, "{log}");
+    }
+    fs::write(&main, &counter).unwrap();
+    let log = tarn(&project, &["check"], true);
+    assert!(!log.contains("sorry"), "{log}");
+
     // Zero seconds are too few for any equation.
     edit("tx_dispatch dispatch", "set_option tarn.kernelSeconds 0\ntx_dispatch dispatch");
     refused("set_option tarn.kernelSeconds 300");
