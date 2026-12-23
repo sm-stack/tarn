@@ -4,15 +4,24 @@ use std::{fmt, fs, path::Path};
 
 pub(super) const STACK_HINT: &str = "Optimizer v2 spills segment values automatically. Check for deep live loop state or excessive precompile arity (at most 14 input words).";
 
+/// The lines are to be copied. A test builds them.
+const TX_PRODUCT: &str = "`+` and `-` are the checked operators of a stateful entry. In place of `let c ← a * b`, this reverts on overflow:
+      let p := wmul a.val b.val
+      Core.req (decide (a.val = 0 ∨ wdiv p a.val = b.val)) []
+      let c : U256 := ⟨p, Nat.mod_lt _ (by decide)⟩
+    The user guide has the same for `/`.";
+
 /// What a stateful project refuses, by the text of Lean's error, and what to
 /// write instead. A more specific text comes before the one that contains it.
 const TX_HINTS: &[(&str, &[&str], &str)] = &[
-    ("E019", &["Tx primitive @liftM"], "The checked operators of a stateful entry are `+` and `-`. The others are wmul, wdiv and wmod on words (.val). They wrap, and give zero for a zero divisor, so test for overflow and zero yourself. A product is a U256 as ⟨wmul a.val b.val, Nat.mod_lt _ (by decide)⟩."),
+    ("E019", &["did not finish an equation"], "Give the kernel more time: write `set_option tarn.kernelSeconds 300` on the line before tx_dispatch. Helpers need no splitting for this."),
+    ("E019", &["Tx primitive @liftM"], TX_PRODUCT),
     ("E019", &["Tx primitive @throw", "Tx primitive @Core.req", "a revert has no data"], "Revert without data, or with an error that error! declares: Core.req test (MyError x), throw (MyError x) or throw []. Write the function in tarn_do."),
-    ("E019", &["Tx primitive @View.toTx", "MonadTarn View"], "Declare a helper that reads storage as Tx, and write `tx_inline <helper>` after it. View is for the methods that tx_dispatch lists."),
+    ("E019", &["Tx primitive @View.toTx", "Tx primitive @Query.toTx", "MonadTarn View", "to have type\n  View ", "to have type\n  Query "], "A View reads and returns, no more. A read-only method that also tests, with Core.req or if, is a Query, and one with checked `+` or `-` is a Tx. A helper is a Tx with `tx_inline <helper>` after it."),
+    ("E019", &["ambiguous identifier"], "The library has this name too. Give yours another, or write `_root_.<name>` here."),
     ("E019", &[".match_"], "Write the match as if and else on words."),
     ("E019", &["unsupported Tx primitive"], "If this is a helper of yours, write `tx_inline <helper>` after its definition. If not, no rule reads it: use the storage, call and event actions of Tarn.Tx."),
-    ("E019", &["a condition compares words", "no rule for the condition", "unsupported pure helper"], "Write the test in place, as comparisons of words (=, ≠, <, ≤) joined by !, && and ||."),
+    ("E019", &["a condition compares words", "no rule for the condition", "unsupported pure helper"], "Write the test in place, as comparisons of words (=, ≠, <, ≤, >, ≥) joined by !, && and ||."),
     ("E019", &["try is unsupported", "no rule for a handler"], "Leave out try and catch, since a revert undoes the whole call. To go on after an external call that failed, use Tx.tryCall."),
     ("E019", &["a loop carries U256"], "Declare each `let mut` that a loop updates as U256. For a flag use 0 and 1."),
     ("E019", &["expected a read, got", "expected a state update, got", "unsupported ordered link", "expected a terminal return"], "Write the body in tarn_do, one action to a line: bind each read with `let x ← ..` and end each path in return or throw."),
@@ -25,7 +34,7 @@ const TX_HINTS: &[(&str, &[&str], &str)] = &[
     ("E019", &["a hash takes at most", "LOG data exceeds", "LOG takes at most"], "A hash takes seven parts, and an event seven data words and three indexed fields. Split it."),
     ("E019", &["a reply is read after"], "Bind the words of a reply before the next external call."),
     ("E019", &["an entry embeds one initcode"], "Create every child of an entry from one initcode."),
-    ("E019", &["states.length ="], "After `states`, give tx_segments one name for each arm: the methods in the order of tx_dispatch, one more for each way to go on after a call or a creation, and the fallback last."),
+    ("E019", &["states.length ="], "tx_segments in Statements.lean needs one name after `states` for each arm of the code, and its list has another number. `tarn build` prints the number and a list to paste. The names are yours to choose, only their number counts."),
     ("E016", &["DAG.upper fused.nodes witness"], "The generated proof is of another source. Run tarn build, then tarn verify."),
     ("E019", &["the reader cannot read"], "Compute on words (.val) with wmul, wdiv, wmod, wand, wor, wshl and wshr: wmod x.val 2 in place of x.val % 2. A test is a comparison of words."),
 ];
@@ -98,6 +107,10 @@ impl<'a> Diag<'a> {
     }
 
     fn classify(message: &'a str) -> Option<Self> {
+        // The usage names every command, and so words of other errors.
+        if message.starts_with("Usage: ") || message == super::HELP {
+            return None;
+        }
         let at = source_location(message);
         let has = |keys: &[&str]| keys.iter().any(|key| message.contains(key));
         // Inspect refusal text before generic reader/Lake errors. Usage and
@@ -368,7 +381,7 @@ pub(super) fn render(message: &str) -> String {
 pub(super) fn tx(error: Box<dyn std::error::Error>) -> Box<dyn std::error::Error> {
     let message = error.to_string();
     match Diag::classify_tx(&message) {
-        Some(d) if at_dispatch(Path::new(".."), &d.location) => format!(
+        Some(d) if !d.hint.contains("tx_dispatch") && at_dispatch(Path::new(".."), &d.location) => format!(
             "{d}\n  The line is that of tx_dispatch, which reads every method. Take methods out of its list to find the one at fault."
         ).into(),
         Some(d) => d.to_string().into(),
@@ -568,6 +581,9 @@ mod tests {
         assert_eq!(d.location, "src/Math.lean:12:4");
         assert_eq!(d.to_string(), format!("[E008] {msg}"));
         assert!(Diag::classify("Usage: tarn").is_none());
+        for usage in [super::super::HELP, super::super::INIT_USAGE] {
+            assert_eq!(render(usage), usage);
+        }
     }
 
     /// What Lake prints around the errors of a Main.lean.
@@ -579,9 +595,12 @@ mod tests {
     fn tx_errors_name_what_to_write() {
         for (error, hint) in [
             ("unsupported Tx primitive h", "tx_inline"),
-            ("unsupported Tx primitive @liftM", "wmul"),
+            ("unsupported Tx primitive @liftM", "wdiv p a.val = b.val"),
+            ("Lean's kernel did not finish an equation in 120 s (`set_option tarn.kernelSeconds`). Try splitting the function into smaller `internal` helpers.", "set_option tarn.kernelSeconds 300"),
             ("unsupported Tx primitive @throw", "error!"),
-            ("unsupported Tx primitive @View.toTx", "as Tx"),
+            ("unsupported Tx primitive @View.toTx", "is a Query"),
+            ("Type mismatch\n  a + b\nhas type\n  Tx U256\nbut is expected to have type\n  View ?m.3", "`-` is a Tx"),
+            ("ambiguous identifier ``times`, possible interpretations: [Tarn.times, times]", "_root_."),
             ("unsupported Tx primitive m.match_1", "if and else"),
             ("no rule for the condition Weird x", "comparisons of words"),
             ("a condition compares words, or joins such tests with `!`, `||` and `&&`, not big x", "comparisons of words"),
@@ -651,7 +670,7 @@ mod tests {
         let mut library = String::new();
         read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("formal/Tarn"), &mut library);
         // Names that Lean prints in place of a hole of the text.
-        let printed = ["Tx primitive @", "MonadTarn View", ".match_", "states.length", "DAG.upper"];
+        let printed = ["Tx primitive @", "MonadTarn View", "to have type", "ambiguous identifier", ".match_", "states.length", "DAG.upper"];
         for key in TX_HINTS.iter().flat_map(|(_, keys, _)| *keys) {
             assert!(printed.iter().any(|p| key.starts_with(p)) || library.contains(key), "{key}");
         }
