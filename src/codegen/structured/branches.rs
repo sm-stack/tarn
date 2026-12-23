@@ -265,6 +265,12 @@ impl<'a> Emitter<'a> {
             .unwrap_or(false)
     }
 
+    /// Whether `c` tests that a word is below a constant, as a table does
+    /// that splits its selectors. Then neither side is one method's.
+    fn splits(&self, c: u32) -> bool {
+        matches!(self.low.ops[c as usize], LOp::Lt(_, k) if matches!(self.low.ops[k as usize], LOp::Num(_)))
+    }
+
     /// The schedule that arm `k` of the dispatch has of its own
     /// (`Options::arm_forms`), and where the arm starts by it.
     fn own_form(&mut self, k: usize, start: LiveState, need: &[u32]) -> Result<LiveState, LayoutError> {
@@ -346,20 +352,23 @@ impl<'a> Emitter<'a> {
 
         // A contract with a receive tests for calldata first. Its methods
         // are all where there is some.
-        let dispatch = self.direct_returns && home == self.spine.0;
-        let arm = if dispatch && matches!(self.low.ops[c as usize], LOp::Size) {
-            self.spine.0 = taken;
-            None
-        } else {
-            dispatch.then(|| {
-                self.spine = (other, self.spine.1 + 1);
-                self.spine.1 - 1
-            })
-        };
-        // The last method has no test that branches: whoever asks for none
-        // of them reverts there. What follows the last branch is its arm.
-        let last = arm.filter(|_| !self.dispatches(other)).map(|k| k + 1);
-        if last.is_some() { self.spine.0 = usize::MAX; }
+        let dispatch = self.direct_returns && self.spine.0.contains(&home);
+        let (mut arm, mut last) = (None, None);
+        if dispatch {
+            let sized = matches!(self.low.ops[c as usize], LOp::Size);
+            // Where the table splits, it goes on on both sides.
+            let split = self.splits(c) && self.dispatches(taken);
+            let on = !sized && self.dispatches(other);
+            let (regions, arms) = &mut self.spine;
+            regions.retain(|&region| region != home);
+            let mut next = || { *arms += 1; Some(*arms - 1) };
+            if !sized && !split { arm = next(); }
+            // The last method has no test that branches: whoever asks for none
+            // of them reverts there. What follows the last branch is its arm.
+            if !sized && !on { last = next(); }
+            if sized || split { regions.push(taken); }
+            if on { regions.push(other); }
+        }
         // What each side still reads: everything ahead but the other side.
         let (mut in_taken, mut in_other) = (vec![0u32; need.len()], vec![0u32; need.len()]);
         self.reads(taken, &mut in_taken)?;

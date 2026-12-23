@@ -250,6 +250,24 @@ private def Arms.chooses : Arms → Bool
   | .sel _ yes no => !(yes.fails || no.fails)
   | _ => false
 
+/-- Whether two nodes are written the same, `depth` operations down. A key is
+    computed again for each test. -/
+private def alike (nodes : Array Kernel.Node) : (depth : Nat) → Nat → Nat → Bool
+  | 0,i,j => i == j
+  | d+1,i,j => i == j || match nodes[i]?,nodes[j]? with
+    | some (.num a),some (.num b) => a == b
+    | some (.op f xs),some (.op g ys) => f == g && xs.length == ys.length && (xs.zip ys).all fun (x,y) => alike nodes d x y
+    | _,_ => false
+
+/-- The word that `p` begins by comparing with a number. -/
+private def compared (nodes : Array Kernel.Node) : Flow → Option Nat
+  | .choose x .. => match nodes[x]? with
+    | some (.op .eq [k,c]) | some (.op .lt [k,c]) => match nodes[c]? with
+      | some (.num _) => some k
+      | _ => none
+    | _ => none
+  | _ => none
+
 -- `turn` holds, inside a loop, its carried words and the next index. A
 -- turn's arms end at the back edge, so none of them is a method.
 private def lowerArms (turn : Option (List Nat × Nat)) (env : Trie Nat) : Arms → Emit (Nat × Flow)
@@ -306,6 +324,11 @@ private def lowerArms (turn : Option (List Nat × Nat)) (env : Trie Nat) : Arms 
       let id ← effect "Select" [x,a,b]
       -- An error is a way out of the arm it is in, and no arm of its own.
       if turn.isSome || yes.fails || no.fails then return (id,.choose x y n)
+      -- A table that splits its selectors goes on with the same word on both
+      -- sides. Each is more of the table and no method.
+      let nodes := (← get).nodes
+      let on (p : Flow) := (compared nodes p).any fun k => (compared nodes (.choose x y n)).any (alike nodes 8 k)
+      if on y && on n then return (id,.choose x y n)
       return (id,.choose x (.method y) (if no.chooses then n else .method n))) env preludeAp
 
 def lowerMany (body : Arms) : Except String (Entry × Tarn.Graph) := do

@@ -1209,6 +1209,12 @@ put the `git`, `rev` and `subDir` of the comment there in its place.
   after a call `<method>1`, `<method>2` and so on. Where a file of yours refers
   to such an arm, give the names yourself with `states [first, second, ..]`,
   one for each arm. The compiler tells you if their number is wrong.
+- A call pays for each method that `tx_dispatch` lists before its own, so put
+  those called most first. From about 16 methods on, `hybrid 4` after the list
+  keeps the first four in order and finds the others by halves of their
+  selectors: `tx_dispatch dispatch [..] hybrid 4`, with `receive` after it if
+  there is one. It cannot stand with `fallback`. The theorem is the same. The
+  methods just after the first four can cost a little more, so compare the gas.
 - `E019` marks source that the stateful reader does not take, and says what to
   write in its place. An error in a method that stands at `tx_dispatch` is at
   the method's name in the list.

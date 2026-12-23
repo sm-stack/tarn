@@ -1006,8 +1006,8 @@ struct Emitter<'a> {
     whole: Method,
     /// What `Options::arm_forms` names: each form, and each with `EITHER`.
     forms: &'a [Options; 2 * crate::codegen::FORMS],
-    /// The region the dispatch has come to, and how many arms it has left.
-    spine: (usize, usize),
+    /// The regions the dispatch has come to, and how many arms it has left.
+    spine: (Vec<usize>, usize),
     /// The operations whose word must be nonzero, each with the data to revert
     /// with, in the order they are to be tested.
     required: Vec<(usize, Vec<u8>)>,
