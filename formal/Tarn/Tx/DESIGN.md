@@ -1202,6 +1202,17 @@ it changes nothing: each project under tests/ has the same code by either
 fork. `push_const` keeps the price of Osaka for the same reason: a shorter
 constant costs an instruction more.
 
+### Blocks and labels
+
+No code falls into a block after a RETURN, REVERT, STOP or JUMP, so the order
+of such blocks is free, and a jump to a place below 256 needs PUSH1 and not
+PUSH2. Both cost 3 gas. [narrow.rs](../../../src/codegen/structured/narrow.rs)
+moves the blocks that most jumps lead to, the shared reverts first of all,
+next to the dispatcher and shortens the labels. It is the last step of a
+layout, so sizes are compared after it. It gains nothing where the dispatcher
+and the last method pass 256 bytes by themselves, as in permit, pool and
+vault. The checker follows the code from the jumps and needs no change.
+
 ### The dispatcher stays in source order
 
 A test that does not match costs 22 gas (PUSH4, DUP, EQ, PUSH, JUMPI). The
@@ -1231,7 +1242,7 @@ A call that fails there costs 2 gas less. A `require` of two equal words has
 no ISZERO to leave out: `lower.rs` puts an XOR beside its EQ, and the code
 tests that one unless something else reads the EQ.
 
-Checks with the same revert data jump to one stub after the rest of the code.
+Checks with the same revert data jump to one stub.
 Arms that end in the same bytes of PUSH, DUP, SWAP, POP, MSTORE and REVERT
 are one as well, such as those of a custom error with its words at the same
 depth. A step that computes keeps an arm apart, since its witness names nodes.
@@ -1404,7 +1415,7 @@ paths, then the common tail loads the last slot, stores it and emits LOG1.
 | Diamond 8 | 12,071,719 | 1,170.977 |
 
 The held-out accumulation kernel stores and returns
-`(sload(7) + calldata[0]) XOR 0`. The simplify trace selected 17 bytes
-and 233 modelled gas, down from 19 bytes and 238. The output IR has
+`(sload(7) + calldata[0]) XOR 0`. The build keeps 16 bytes
+and 230 modelled gas, down from 19 bytes and 238. The output IR has
 one addition and no XOR. The numbers are optimizer estimates for this
 layout. The Osaka tests independently check the output and storage.
