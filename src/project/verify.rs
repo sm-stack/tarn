@@ -207,6 +207,14 @@ impl Project {
         };
         let bundle = split::Bundle::load("out", &code)?;
         let rom = self.rom("out")?;
+        // A build of an older Tarn may lack this check. Say so before Lean runs.
+        let refused = match &bundle {
+            Some(bundle) => bundle.unknown_copy()?,
+            None => tarn::copies::unknown_copy(&code, rom.as_ref().map(Rom::account).as_slice()),
+        };
+        if let Some(at) = refused {
+            return Err(tarn::copies::refusal(at).into());
+        }
         if rom.is_some() && (bundle.is_some() || !has("low")) {
             return Err("external ROM requires a single structured array program".into());
         }
@@ -401,9 +409,19 @@ impl Project {
         };
         let copied = each(&|i| format!("copies{i}"));
         let given = each(&|i| names[i].clone());
+        // A ROM cannot run, so there the scan of its own bytes is not needed.
+        let (rom_proof, passes) = match rom {
+            Some(_) => (include_str!("RomProof.lean"), String::new()),
+            None => ("", passes),
+        };
         let held = (0..accounts.len())
             .map(|i| format!(" (held _ {}(.head _){})", "(.tail _ ".repeat(i), ")".repeat(i)))
             .collect::<String>();
+        let lift = if rom.is_some() {
+            format!("Rom.runs (F := fun cd => {outcome}) (by decide +kernel) copies stock cd pinRom own")
+        } else {
+            format!("_root_.Tarn.EVM.runs_of_pins (F := fun cd => {outcome}) pinned copies {copied}\n    (fun cd held => stock cd{held}) cd {given} own")
+        };
         let accounts = accounts.join(", ");
         let kernel = format!("(_root_.{entry}.kernel.{meaning} cd)");
         let kernel = if paired {
@@ -479,15 +497,14 @@ theorem stock (cd : _root_.Tarn.Call){pins} : _root_.Tarn.{claim} cd code {value
 /-- The accounts whose code the theorem assumes. -/
 noncomputable def pinned : _root_.Tarn.EVM.Pins := [{accounts}]
 
--- Each code copies no other account. Data of a table can look like such a
+{rom_proof}-- Each code copies no other account. Data of a table can look like such a
 -- copy, and then this fails: put the table in a ROM of its own.
 theorem copies : _root_.Tarn.EVM.copiesKnown pinned.has code = true := by decide +kernel
 {passes}
 -- Without the seal the elaborator runs the source to see what `Runs` says.
 seal _root_.Tarn.EVM.Runs in
 theorem bytecode (cd : _root_.Tarn.Tx.TxCall) (own : _root_.Tarn.Tx.Own){pins} : _root_.Tarn.EVM.Runs cd own code (_root_.Tarn.EVM.ended own {framed}) := by
-  exact _root_.Tarn.EVM.runs_of_pins (F := fun cd => {outcome}) pinned copies {copied}
-    (fun cd held => stock cd{held}) cd {given} own
+  exact {lift}
 
 /-- info: 'Verified.bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in

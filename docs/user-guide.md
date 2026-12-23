@@ -893,7 +893,8 @@ starter it proves `∀ cd own, Tarn.EVM.Runs cd own Verified.code
 including dispatch and decoding. `Verified.stock` before it is what the
 checker proves on its own machine, a step of the proof.
 `Verified.copies` checks that the code copies no code but that of its pinned
-accounts. If it fails, bytes of an inline table look like such a copy: move
+accounts. `tarn build` looks for this first and reports `E018` when bytes of
+an inline table look like such a copy: move
 the table to a ROM. Lean checks the exact axiom list
 `[propext, Quot.sound]` and rejects two altered runtimes against the
 instruction table. The printed SHA-256 hashes the decoded runtime bytes.
@@ -965,6 +966,10 @@ The bytecode theorem assumes the exact ROM bytes at the address printed
 by `tarn build`. To audit a deployment, fetch both runtimes at the same
 block and run `tarn audit deployed.hex deployed.rom.hex`. See the
 [ROM example](../examples/rom/src/Main.lean) for a table lookup.
+
+Diagnostic `E018` asks for this setting. The bytes of an inline table can
+look like a copy of another account's code, a 0x5b that leads to a 0x3c,
+and then `Verified.copies` cannot hold. `tarn build` drops such a layout.
 
 ## Build and deploy a bundle
 

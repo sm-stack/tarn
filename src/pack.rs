@@ -311,7 +311,7 @@ const FORKS: [&str; 6] = ["Frontier", "Byzantium", "Constantinople", "Shanghai",
 /// it, and the fork it came with as an index of `FORKS`. Nothing for any
 /// other byte. When the model learns an instruction, so must this:
 /// `opcodes` below is held to the model's list.
-fn instruction(op: u8) -> Option<(String, usize, usize)> {
+pub(crate) fn instruction(op: u8) -> Option<(String, usize, usize)> {
     let plain = |name: &str, fork: usize| Some((name.to_string(), 0, fork));
     match op {
         0x01 => plain("ADD", 0),

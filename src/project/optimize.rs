@@ -501,6 +501,12 @@ impl Candidate {
         Ok(())
     }
 
+    /// Bytes of a table that `Verified.copies` would refuse.
+    fn unknown_copy(&self) -> Result<Option<usize>> {
+        let rom = Rom::load(&self.path)?;
+        Ok(tarn::copies::unknown_copy(&self.code, rom.as_ref().map(Rom::account).as_slice()))
+    }
+
     fn check_unpriced(&self, checks: &[Case]) -> Result<()> {
         if !checks.is_empty() {
             let rom = Rom::load(&self.path)?;
@@ -1180,6 +1186,7 @@ impl Project {
         let mut rejected = None;
         let mut oversized = None;
         let mut failure = String::new();
+        let mut unknown_copy = None;
         let mut failed_module = "Export";
         // Run the original forms first, retaining them on exact ties.
         let compete = measured
@@ -1474,6 +1481,10 @@ impl Project {
                                 );
                                 continue;
                             }
+                            if let Some(at) = candidate.unknown_copy()? {
+                                unknown_copy = Some(at);
+                                continue;
+                            }
                             candidate.check_unpriced(&checks)?;
                             if measured {
                                 if let Err(e) = candidate.measure_once(&workload, &mut prices) {
@@ -1714,6 +1725,11 @@ impl Project {
                         miss("size-limit");
                         continue;
                     }
+                    if candidate.unknown_copy()?.is_some() {
+                        stats.expected_skip("IR/copies");
+                        miss("copies");
+                        continue;
+                    }
                     linked = true;
                     candidate.check_unpriced(&checks)?;
                     if measured {
@@ -1831,9 +1847,13 @@ impl Project {
                     let path = emit(true)?;
                     let objects = fs::read(path.with_extension("obj"))?;
                     let bundle =
-                        split::partition(&path, &objects, self, "Export", runs, auto_inline, None)?;
+                        split::partition(&path, &objects, self, "Export", runs, auto_inline, None)
+                            .map_err(|e| classify_trial(&e.to_string()).detail)?;
                     return self.choose_partition(stats, bundle, fast, path, tmp.path(), runs, dir);
                 };
+                if let Some(at) = candidate.unknown_copy()? {
+                    return Err(tarn::copies::refusal(at).into());
+                }
                 // Disabling inlining can itself bring the frame layout under budget.
                 candidate.check_unpriced(&checks)?;
                 if measured {
@@ -1846,6 +1866,9 @@ impl Project {
         let best = winner(best, cascade, measured).ok_or_else(|| {
             if let Some(e) = rejected {
                 return format!("no candidate passed the configured tests\n{e}");
+            }
+            if let Some(at) = unknown_copy {
+                return tarn::copies::refusal(at);
             }
             let reason = spans::diagnostic(failed_module, &self.entry, &failure);
             format!("no deployable layout (EIP-170 limit {CODE_LIMIT} B)\n{reason}")

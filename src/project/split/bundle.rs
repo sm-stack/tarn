@@ -324,6 +324,15 @@ impl Bundle {
         self.satellites.iter().map(|m| (m.address.clone(), m.code.as_slice()))
     }
 
+    /// What `copiesKnown` refuses in Main or a satellite, before a proof.
+    pub fn unknown_copy(&self) -> Result<Option<usize>> {
+        let known = self.satellites.iter()
+            .map(|m| <[u8; 20]>::try_from(bytes(&m.address)?).map_err(|_| "invalid satellite address".into()))
+            .collect::<Result<Vec<_>>>()?;
+        Ok(std::iter::once(&self.main).chain(&self.satellites)
+            .find_map(|m| tarn::copies::unknown_copy(&m.code, &known)))
+    }
+
     pub fn pins(&self) -> (String, String) {
         let mut binders = String::new();
         let mut fields = vec![];

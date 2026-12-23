@@ -92,6 +92,11 @@ same transaction.
 one STOP-prefixed runtime. The main runtime reads through EXTCODECOPY.
 Use this option for a single main runtime without satellites.
 
+[copies.rs](../../src/copies.rs) runs the kernel's `copiesKnown` over each
+candidate runtime, with the ROM or the satellites as the known accounts, and
+drops those it refuses. Its opcodes are tested against the mask `passes` in
+[Proof/Machine](../../formal/Tarn/Proof/Machine.lean).
+
 [rom.rs](../../src/project/rom.rs) derives the address from the proxy,
 zero salt and creation bytes. The ROM has its own code identity.
 Fetch both contracts at the same block and supply both runtime files.
