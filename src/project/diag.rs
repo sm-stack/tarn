@@ -4,7 +4,7 @@ use std::{fmt, fs, path::Path};
 
 pub(super) const STACK_HINT: &str = "Optimizer v2 spills segment values automatically. Check for deep live loop state or excessive precompile arity (at most 14 input words).";
 
-const TX_UNBOUND: &str = "This is an action and not its value yet. A checked `+`, `-`, `*`, `/` or `%` can revert, and a read asks the storage, so bind each with `←`: `let c ← old + x`, not `let c := old + x`, and then use c.";
+const TX_UNBOUND: &str = "This is an action and not its value yet. A checked `+`, `-`, `*`, `/` or `%` can revert, and a read asks the storage, so bind each with `←`: `let c ← old + x`, not `let c := old + x`, and then use c. Or bind it in place: `let d ← (← a * b) + c`.";
 
 /// Whether an action stands where its value is expected, as a `Tx U256` for a
 /// `U256` does.
@@ -22,6 +22,7 @@ fn unbound(text: &str) -> bool {
 /// write instead. A more specific text comes before the one that contains it.
 const TX_HINTS: &[(&str, &[&str], &str)] = &[
     ("E019", &["did not finish an equation"], "Give the kernel more time: write `set_option tarn.kernelSeconds 300` on the line before tx_dispatch. Helpers need no splitting for this."),
+    ("E019", &["has type\n  Address\nbut is expected to have type\n  Nat", "has type\n  Nat\nbut is expected to have type\n  Address"], "`caller` returns a word (Nat), and a field or parameter of type address is an Address. Turn the word into one: `owner = Address.ofWord sender`. Where a word is asked for, as in a List Nat, write `owner.val`."),
     ("E019", &["calls itself, and an action cannot"], "A `for` carries each `let mut` of type U256 from turn to turn."),
     ("E019", &["HAdd U256 Nat", "HSub U256 Nat", "HMul U256 Nat", "HDiv U256 Nat", "HMod U256 Nat", "HAdd Nat U256", "HSub Nat U256", "HMul Nat U256", "HDiv Nat U256", "HMod Nat U256", "Nat Nat (Tx ", "Nat Nat (View ", "Nat Nat (Query "], "Both sides of a checked `+`, `-`, `*`, `/` or `%` are U256. Give a literal its type, and leave .val out: `let c ← old + (1 : U256)`."),
     ("E019", &["HAdd ", "HSub ", "HMul ", "HDiv ", "HMod "], TX_UNBOUND),
@@ -630,6 +631,10 @@ mod tests {
             ("failed to synthesize instance of type class\n  HMul (View U256) (View U256) ?m.4", "bind each with `←`"),
             ("failed to synthesize instance of type class\n  HAdd U256 (May U256) ?m.10", "bind each with `←`"),
             ("Type mismatch\n  old / 3\nhas type\n  May U256\nbut is expected to have type\n  U256", "bind each with `←`"),
+            ("Type mismatch\n  owner\nhas type\n  Address\nbut is expected to have type\n  Nat", "`owner = Address.ofWord sender`"),
+            ("Type mismatch\n  sender\nhas type\n  Nat\nbut is expected to have type\n  Address", "`owner = Address.ofWord sender`"),
+            ("Application type mismatch: The argument\n  sender\nhas type\n  Nat\nbut is expected to have type\n  Address\nin the application\n  Seen.emit sender", "`owner = Address.ofWord sender`"),
+            ("failed to synthesize instance of type class\n  HAdd (May U256) U256 ?m.8", "`let d ← (← a * b) + c`"),
             ("up (this file:9) calls itself, and an action cannot. Write it as a loop: `for i in [0:n] do`.", "`let mut` of type U256"),
             ("failed to synthesize instance of type class\n  HAdd (View U256) U256 (Tx U256)", "bind each with `←`"),
             ("Type mismatch\n  old + x\nhas type\n  Tx U256\nbut is expected to have type\n  U256", "bind each with `←`"),
@@ -721,7 +726,7 @@ mod tests {
         let mut library = String::new();
         read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("formal/Tarn"), &mut library);
         // Names that Lean prints in place of a hole of the text.
-        let printed = ["Tx primitive @", "HAdd ", "HSub ", "HMul ", "HDiv ", "HMod ", "Nat Nat (", "Stretch.ok", "MonadTarn View", "to have type", "ambiguous identifier", ".match_", "states.length", "DAG.upper"];
+        let printed = ["Tx primitive @", "HAdd ", "HSub ", "HMul ", "HDiv ", "HMod ", "Nat Nat (", "Stretch.ok", "MonadTarn View", "to have type", "has type\n", "ambiguous identifier", ".match_", "states.length", "DAG.upper"];
         for key in TX_HINTS.iter().flat_map(|(_, keys, _)| *keys) {
             assert!(printed.iter().any(|p| key.starts_with(p)) || library.contains(key), "{key}");
         }
