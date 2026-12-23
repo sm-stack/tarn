@@ -134,7 +134,8 @@ test statements. The deterministic deployment proxy bytes in
 `evmrun` come from Arachnid's deterministic-deployment-proxy (Unlicense).
 `benchmarks/erc20` compares with OpenZeppelin Contracts (MIT), Solmate
 (AGPL-3.0-only) and Solady (MIT). Their sources are fetched at pinned commits
-and not committed. The wrapper that extends Solmate's token is AGPL-3.0-only,
-and the notices are in that directory's LICENSE.
+and not committed. The wrapper that extends Solmate's token is AGPL-3.0-only:
+`make fetch` writes it there and git ignores it. The notices are in that
+directory's LICENSE.
 Check benchmark-specific licenses and the EthLib pin independently.
 Keep the repository private unless publication is explicitly authorized.

@@ -1,12 +1,15 @@
 Licences of benchmarks/erc20
 
-The files of this directory are under the licence of the repository, MIT or
-Apache-2.0 at your option (LICENSE-MIT and LICENSE-APACHE at its root), except
-reference/src/Solmate.sol. That file extends a contract of Solmate and is
-under AGPL-3.0-only: https://www.gnu.org/licenses/agpl-3.0.txt
+All files of this directory that the repository tracks are under its licence,
+MIT or Apache-2.0 at your option (LICENSE-MIT and LICENSE-APACHE at its root).
 
-The reference implementations themselves are not part of this repository.
-`make fetch` downloads them for the comparison of gas. Their notices follow.
+The reference implementations are not part of this repository. For the
+comparison of gas `make fetch` downloads them and writes
+reference/src/Solmate.sol, a local file that git ignores. It extends a
+contract of Solmate and is under AGPL-3.0-only:
+https://www.gnu.org/licenses/agpl-3.0.txt
+
+The notices of the reference implementations follow.
 
 ------------------------------------------------------------------------------
 OpenZeppelin Contracts v5.7.0
