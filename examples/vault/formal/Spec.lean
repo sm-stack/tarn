@@ -440,6 +440,65 @@ theorem redeem_open (cd : TxCall) (s : Own) (shares : U256) (receiver asset owne
     Redeem.emit, wp_replyWord, free, live, to, a0, a1, a2, a4, all, holds, tx_wp, tx_frame]
   exact ⟨fun _ _ _ _ => ⟨fun _ _ _ _ _ no => no rfl,fun no => no a3⟩,fun no => no holds⟩
 
+/-- A cap has 120 bits. -/
+theorem cap_lt (s : Own) : cap s < 2^120 := field_lt (by decide)
+
+/-- Nor is a deposit refused without a reason: one that is worth a share, by
+    anyone, goes in while deposits are open and it stays under the cap. -/
+theorem deposit_open (cd : TxCall) (s : Own) (assets : U256) (receiver asset owner : Address)
+    (own : Deployed cd asset owner) (apart : Apart cd) (sound : Sound cd s)
+    (free : Open s) (running : ¬ isPaused s) (live : cd.static = false) (to : receiver ≠ 0)
+    (capped : managed s + assets.val ≤ cap s)
+    (worth : managed s + 1 ≤ assets.val * (supply s + 1000)) :
+    Run.wp Pays ((deposit assets receiver >>= fun x => pure [x.val]) cd s) fun
+      | .returns .. => True
+      | _ => False := by
+  have small := cap_lt s
+  have price := sound.priced
+  have held := held_le sound receiver.bound
+  have big : 1000 * 2^120 * 2^120 + 1001 * 2^120 < W := by decide
+  have a0 : managed s + 1 < W := by omega
+  have a1 : supply s + 1000 < W := by omega
+  have a2 : assets.val * (supply s + 1000) ≤ 1000 * 2^120 * 2^120 := by
+    rw [Nat.mul_comm]
+    exact Nat.mul_le_mul (by omega) (by omega)
+  have a3 : 0 < assets.val * (supply s + 1000) / (managed s + 1) := Nat.div_pos worth (by omega)
+  have a4 := Nat.div_le_self (assets.val * (supply s + 1000)) (managed s + 1)
+  have a5 : assets.val * (supply s + 1000) < W := Nat.lt_of_le_of_lt a2 (by decide)
+  have a6 : managed s + assets.val < W := by omega
+  have a7 : supply s + assets.val * (supply s + 1000) / (managed s + 1) < W := by omega
+  have a8 : sharesAt cd s receiver.val + assets.val * (supply s + 1000) / (managed s + 1) < W := by omega
+  have low := apart.fields _ receiver.bound
+  have k0 : key cd receiver.val ≠ 0 := by omega
+  have k1 : key cd receiver.val ≠ 1 := by omega
+  unfold Open at free
+  unfold isPaused at running
+  simp only [managed, supply, sharesAt, key, cap] at a0 a1 a3 a5 a6 a7 a8 k0 k1 capped
+  simp +contextual only [deposit, whenOpen, OFFSET, callAsset, Config.asset, Run.wp_immutable own, Pays,
+    Vault.managed.get, Vault.managed.set, Vault.supply.get, Vault.supply.set, Vault.shares.get, Vault.shares.set,
+    Vault.cap.get, Vault.paused.get, Deposit.emit, wp_replyWord, free, running, live, to, k0, k1, a0, a1, a5, a6, a7,
+    a8, tx_wp, tx_frame]
+  exact fun _ _ _ => ⟨fun _ _ => ⟨fun _ _ _ _ _ no => no rfl,fun no => no capped⟩,fun no => no a3⟩
+
+/-- The same of a reward by the owner, once somebody holds shares. -/
+theorem distribute_open (cd : TxCall) (s : Own) (assets : U256) (asset owner : Address)
+    (own : Deployed cd asset owner) (free : Open s) (live : cd.static = false) (byOwner : cd.sender = owner.val)
+    (held : 0 < supply s) (capped : managed s + assets.val ≤ cap s) :
+    Run.wp Pays (distribute assets cd s) fun
+      | .returns .. => True
+      | _ => False := by
+  have small := cap_lt s
+  have fits : managed s + assets.val < W := by have : 2^120 < W := by decide
+                                               omega
+  unfold Open at free
+  have same : Address.ofWord cd.sender = owner := by
+    rw [byOwner]; exact address_same owner
+  simp only [managed, supply, cap] at held capped fits
+  simp +contextual only [distribute, whenOpen, onlyOwner, Config.owner, callAsset, Config.asset, Run.wp_immutable own,
+    Pays, Vault.managed.get, Vault.managed.set, Vault.supply.get, Vault.cap.get, Distributed.emit, wp_replyWord,
+    free, live, same, fits, tx_wp, tx_frame]
+  exact ⟨fun _ _ => ⟨fun _ _ _ _ _ no => no rfl,fun no => no capped⟩,fun no => no held⟩
+
 /-! ### The owner -/
 
 /-- Nobody else sets the cap, pauses deposits or adds a reward. -/
@@ -587,6 +646,12 @@ theorem runtime_create (cd : TxCall) (s : Own) (asset owner : Address) (limit : 
 
 /-- info: 'VaultSpec.redeem_open' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms redeem_open
+
+/-- info: 'VaultSpec.deposit_open' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms deposit_open
+
+/-- info: 'VaultSpec.distribute_open' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms distribute_open
 
 /-- info: 'VaultSpec.owner_only' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms owner_only
