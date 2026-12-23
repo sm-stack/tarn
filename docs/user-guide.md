@@ -1769,6 +1769,9 @@ words that premise would contradict the theorem's own, and needs `=assume` too.
 
 The summary lists what is assumed and what is not covered: the transaction
 around the frame, how much gas is enough, ether sent by others, the
+The audit writes the names of the entry and of the initcode that it embeds into
+these theorems, so each part of them has to be ASCII letters, digits and `_`.
+
 constructor, the code of created children and Glamsterdam. The theorems depend on
 `Classical.choice`, which comes with EthLib. `Verified.bytecode` does not.
 [The bridge](../bridges/ethlib/README.md#what-the-premises-mean) defines each

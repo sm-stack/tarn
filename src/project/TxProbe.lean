@@ -179,6 +179,12 @@ def abi (env : Environment) (modules : Array ModuleIdx) (target : Name) : IO Uni
     ("methods", toJson methods), ("registered", toJson registered), ("uses_abi", toJson usesABI)]
   IO.println s!"Tx ABI {report.compress}"
 
+/-- `name` as a source writes it, if that takes no «». Lean never escapes some
+    names, such as one with a dagger, so the letters are checked too. -/
+def plain? (name : Name) : Option String :=
+  let text := name.toString (escape := false)
+  if name.toString == text && text.all (fun c => isIdRest c || c == '.') then some text else none
+
 /-- The definition of the initcode that the equation of `entry` with its
     graph puts after the code. -/
 def imageOf (env : Environment) (entry : Name) : Option Expr := do
@@ -212,8 +218,11 @@ def claim (compiled : Environment) (main : Array ModuleIdx) (entry : Name)
       let tail := mkApp2 (mkConst `Tarn.bytesOf) (mkRawNatLit embedded.1) (mkRawNatLit embedded.2)
       unless equal e tail do stop "different embedded initcode"
       pure (append code e)
-  let some tail := (image.map (·.constName?)).getD (some .anonymous)
-    | stop "the embedded initcode is not a definition"
+  let tail ← image.mapM fun e => do
+    let some name := e.constName? | stop "the embedded initcode is not a definition"
+    let some text := plain? name
+      | stop s!"the embedded initcode {name} needs a name that Lean reads without «»"
+    pure text
   let equation (type x y : Expr) := mkApp3 (mkConst `Eq [1]) type x y
   let runs (cd pre codes run : Expr) := mkApp4 (mkConst `Tarn.Tx.Runs) cd pre codes run
   let call := mkConst `Tarn.Tx.TxCall
@@ -237,7 +246,6 @@ def claim (compiled : Environment) (main : Array ModuleIdx) (entry : Name)
   unless deps.all (fun n => n == `propext || n == `Quot.sound) do
     stop s!"unexpected Tx proof dependencies {deps}"
   IO.println s!"Verified.bytecode Tx kernel type checked {deps.toList}"
-  let tail := if tail.isAnonymous then none else some (tail.toString (escape := false))
   IO.println s!"Tx statement {(Json.mkObj [("image", toJson tail), ("immutables", toJson immutables)]).compress}"
   let some (create,size,prologue) := creation | return
   -- The runtime's own bytes stand between the prologue and any arguments.
