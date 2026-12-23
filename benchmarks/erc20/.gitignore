@@ -6,6 +6,7 @@ formal/Witness.lean
 formal/Witness.hex
 formal/Creation.lean
 
-# Fetched and built by `make reference`
+# Fetched, written and built by `make reference`
 reference/upstream/
+reference/src/Solmate.sol
 reference/build-*/

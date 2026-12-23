@@ -192,8 +192,8 @@ in `out/`. The figures come from revm in
 
 ## License and attribution
 
-The files of this directory have the repository's licence, MIT or Apache-2.0,
-but for the one named below. The reference implementations are used only for
+All tracked files of this directory have the repository's licence, MIT or
+Apache-2.0. The reference implementations are used only for
 the comparison. No byte of them is in the Tarn token, and their sources are not
 in this repository: `make fetch` downloads them at the commits below and
 compares each file with [upstream.sha256](reference/upstream.sha256).
@@ -205,7 +205,8 @@ compares each file with [upstream.sha256](reference/upstream.sha256).
 | [Solady](https://github.com/Vectorized/solady/tree/ca783f241435e5c4662b0175a1fae58f8cf7e3c5) | v0.1.27, `ca783f24` | MIT, Copyright (c) 2022-2026 Solady |
 
 The wrappers under [reference/src](reference/src) give all three the same
-constructor and `mint`. `Solmate.sol` extends Solmate's contract and so is
-AGPL-3.0-only itself. The order of checks, the errors and the storage layout of
+constructor and `mint`. The one for Solmate, `reference/src/Solmate.sol`, extends
+its contract and so is AGPL-3.0-only. It is not tracked: `make fetch` writes it
+beside the downloads, for the comparison of gas alone. The order of checks, the errors and the storage layout of
 the Tarn token follow OpenZeppelin's `ERC20.sol`. [LICENSE](LICENSE) has the
 notices.
