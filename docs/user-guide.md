@@ -1389,11 +1389,11 @@ exported interface has the struct with your names. `Bytes32` is also a storage
 field and a mapping key.
 
 A member of type `U8` to `U248` is a `U256` in Lean and a `uint8` to `uint248`
-in the signature. An argument whose word is too large reverts with no data, and
-so does a call that would send one. An `event!` takes these types too, also as
-parameters of its own. Its `emit` tests that each fits first, so it can revert
-where an `emit` of Solidity cannot. An `error!` cannot test its parameters, so
-it takes none of them.
+in the signature, which you then have to write. An argument whose word is too
+large reverts with no data, and so does a call that would send one. An `event!`
+takes these types too, also as parameters of its own. Its `emit` tests that
+each fits first, so it can revert where an `emit` of Solidity cannot. An
+`error!` cannot test its parameters, so it takes none of them.
 
 A single `U256` is returned as `uint256`. For a narrower answer return a
 `List Nat` and write its type in the signature, as in
