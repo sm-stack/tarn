@@ -221,7 +221,10 @@ def discover (a : Entry) (w : Witness) (code : List Nat) (image : Nat) :
         let start pc := (recoverCode (pc+23)).all fun (k,i,n) => opcode code (pc+k) == some (EVM.ofStock i,pc+n)
         span w code s (← stop "call of ecrecover" start)
       | .ask q x .. =>
-        let start pc := (x.copied code pc).any fun pc => opcode code pc == some (q.op,pc+1)
+        let start pc := match x with
+          | .tail .. => opcode code pc == some (EVM.ofStock .mstore,pc+1) &&
+            opcode code (pc+1) == some (EVM.ofStock .cdcopy,pc+2) && opcode code (pc+2) == some (q.op,pc+3)
+          | _ => (x.copied code pc).any fun pc => opcode code pc == some (q.op,pc+1)
         -- The last of its operands: two calls may take turned sums.
         span w code s (← stop "call" start) ((q.args ++ x.args).map w.atN).max?
       | .create _ salt x .. =>
@@ -276,7 +279,7 @@ def discover (a : Entry) (w : Witness) (code : List Nat) (image : Nat) :
         let some u := recover a.nodes w code t xs j | throw s!"ecrecover at PC {t.pc}, {Gen.state t}"
         discover a w code image p u goal turn (kept a.nodes [j] fs)
       | .ask q x j p => do
-        let some u := ask a.nodes w code t q x j (elem q.addr fs) | throw s!"call {repr q} at PC {t.pc}, {Gen.state t}"
+        let some u := ask a.nodes w code t q x j (elem · fs) | throw s!"call {repr q} at PC {t.pc}, {Gen.state t}"
         discover a w code image p u goal turn (kept a.nodes [j] fs)
       | .create v salt x j p => do
         let some u := make a.nodes w code image t v salt x j | throw s!"creation at PC {t.pc}, {Gen.state t}"

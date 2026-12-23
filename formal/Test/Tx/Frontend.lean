@@ -163,4 +163,57 @@ def plain (x : Plain) : View U256 := pure x.amount
 #guard_msgs in
 tx_dispatch unknown [plain]
 
+/-! ### Bytes -/
+
+-- Two of them, a word between, and each sent on with other words before it.
+@[external "both(bytes,address,bytes)(uint256)"]
+def both (x : CallBytes) (who : Address) (y : CallBytes) : Tx (List Nat) := do
+  let first ← Tx.forward 1 [] x
+  succeed (← Tx.call who.val 0 (← gas) first)
+  let second ← Tx.forward 2 [x.len, who.val] y
+  succeed (← Tx.static who.val (← gas) second)
+  return [wadd x.len y.len]
+
+tx_dispatch bytesTable [both]
+
+/-- info: 'Frontend.bytesTable.stdCore' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms bytesTable.stdCore
+
+example (cd : TxCall) (s : Own) (b : CallBytes) (short : b.len < 2^64) :
+    Tx.forward 1 [7] b cd s =
+      .pure (callData 1 [7,64,b.len] ++ bytesAt cd.data b.off b.len ++ Tx.padding b.len) s := by
+  simp [Tx.forward,Tx.packed,Core.req,short]
+
+/--
+error: failed to synthesize instance of type class
+  Element Tx.Byte
+
+Hint: Type class instance resolution failures can be inspected with the `set_option trace.Meta.synthInstance true` command.
+-/
+#guard_msgs in
+def noItem (x : CallBytes) : Tx Unit := do
+  let _ ← x.item 0
+
+/-- error: Application type mismatch -/
+#guard_msgs (substring := true) in
+def notLast (x : CallBytes) (n : U256) : Tx (List Nat) := Tx.forward 1 [x] n
+
+-- Nothing comes after the bytes.
+@[external "more(address,bytes)()"]
+def more (who : Address) (x : CallBytes) : Tx (List Nat) := do
+  let input ← Tx.forward 1 [] x
+  succeed (← Tx.call who.val 0 (← gas) (input ++ wordsBytes [1]))
+  return []
+
+/-- error: the input of a call is wordsBytes -/
+#guard_msgs (substring := true) in tx_dispatch after [more]
+
+@[external "born(bytes)(uint256)"]
+def born (x : CallBytes) : Tx (List Nat) := do
+  let input ← Tx.forward 1 [] x
+  return [(← Tx.create 0 none input).1]
+
+/-- error: what Tx.forward gives is the input of a call and no initcode -/
+#guard_msgs in tx_dispatch births [born]
+
 end Frontend

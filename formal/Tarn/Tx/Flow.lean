@@ -323,7 +323,8 @@ def methodOk (arms : Option (List Arm)) (p : Flow) (s : CState) (goal : Option C
   | none => body ()
   | some as => goal.isNone && decide ((p,s) ∈ as)
 
-/-- `fs` are nodes below 2^160 on the way here. Only a call looks at them. -/
+/-- `fs` are nodes below 2^160 on the way here. Only a call looks at them,
+    for its address and for the length of bytes it sends on. -/
 def checkFrom (arms : Option (List Arm)) (g : Nodes) (w : Witness) (l : Layout) (code : List Nat) :
     Flow → List Nat → CState → Option CState → Bool
   | .require i data p, fs, s, goal => (l.next w code s).any fun t =>
@@ -354,7 +355,7 @@ def checkFrom (arms : Option (List Arm)) (g : Nodes) (w : Witness) (l : Layout) 
   | .recover xs j p, fs, s, goal =>
     ((l.next w code s).bind fun t => recover g w code t xs j).any (checkFrom arms g w l code p (kept g [j] fs) · goal)
   | .ask q x j p, fs, s, goal =>
-    ((l.next w code s).bind fun t => ask g w code t q x j (elem q.addr fs)).any (checkFrom arms g w l code p (kept g [j] fs) · goal)
+    ((l.next w code s).bind fun t => ask g w code t q x j (elem · fs)).any (checkFrom arms g w l code p (kept g [j] fs) · goal)
   | .create a salt x j p, fs, s, goal =>
     ((l.next w code s).bind fun t => make g w code l.image t a salt x j).any (checkFrom arms g w l code p (address (bare g) j (kept g [j] fs)) · goal)
   | .look q j p, fs, s, goal =>
@@ -510,7 +511,7 @@ theorem checkFrom_ok {arms g w l code} (v : Valid g w) (cd) (ex : Extra) (size :
   | .ask q x j p,fs,s,goal,z,k,h,lo,hk => by
     simp only [checkFrom,Option.any_eq_true,Option.bind_eq_some_iff] at h
     obtain ⟨u,⟨t,hs,ht⟩,hp⟩ := h
-    exact next_ok v hs (ask_ok v ht (fun m e hz => lo e hz _ (elem_mem m)) fun d =>
+    exact next_ok v hs (ask_ok v ht (fun e hz _ m => lo e hz _ (elem_mem m)) fun d =>
       checkFrom_ok v cd {ex with ret := d} size known p _ u goal _ k hp (lows lo) fun d t ht _ => (hk d t ht nofun).mono reach_step)
   | .create a salt x j p,fs,s,goal,z,k,h,lo,hk => by
     simp only [checkFrom,Option.any_eq_true,Option.bind_eq_some_iff] at h

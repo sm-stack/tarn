@@ -75,7 +75,11 @@ impl<'a> Builder<'a> {
     fn call_unknown(&mut self, ops: &mut Vec<Op>, call: crate::graph::Effect, form: crate::graph::Form,
         mut args: Vec<u32>, input: &[u32], r: Option<u32>) {
         use crate::graph::{Effect, Form};
-        let words = if form == Form::Whole { &[] } else { input };
+        let words = match form {
+            Form::Whole => vec![],
+            Form::Tail => [&input[..1], &input[5..]].concat(),
+            _ => input.to_vec(),
+        };
         for (i, &word) in words.iter().enumerate() {
             self.emit(ops, &[word], false, false, None, 0x52, 3, Some(U256::from(i * 32)));
         }
@@ -85,6 +89,11 @@ impl<'a> Builder<'a> {
         }
         if form == Form::Whole {
             args.insert(0, input[0]);
+        }
+        // From the bottom: the size below all, and what the copy takes on top.
+        if form == Form::Tail {
+            args.insert(0, input[4]);
+            args.extend([input[2], input[1], input[3]]);
         }
         self.emit(ops, &args, false, false, r, 0, 100, None);
         let op = ops.last_mut().unwrap();
@@ -98,6 +107,15 @@ impl<'a> Builder<'a> {
             imm(op, 1, 0);
             op.tail = vec![0x36, 0x5f, 0x5f, 0x37];
             op.gas += 9;
+        } else if form == Form::Tail {
+            // A zero where the bytes end, and then the bytes: MSTORE takes
+            // the last operand and 0, CALLDATACOPY the end of the words.
+            let top = args.len() - 1;
+            imm(op, top, 0);
+            imm(op, top, 32 * words.len());
+            imm(op, 1, 28);
+            op.tail = vec![0x52, 0x37];
+            op.gas += 6;
         } else {
             imm(op, 0, offset);
             imm(op, 0, len);

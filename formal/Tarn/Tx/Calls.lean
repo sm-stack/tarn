@@ -75,6 +75,29 @@ protected def create (value : Nat) (salt : Option Nat) (init : List Nat) : Tx (N
     argument words. -/
 def callData (sel : Nat) (args : List Nat) : List Nat := bytesOf 4 sel ++ wordsBytes args
 
+/-- A byte of an argument of type `bytes`. It is no `Element`, so `item`
+    does not read one. -/
+protected def Byte := Fp 256
+
+/-- An argument of type `bytes`: where its bytes start in the calldata, and
+    how many there are. -/
+abbrev CallBytes := CallArray Tx.Byte
+
+/-- The zeros that fill `n` bytes up to whole words. -/
+protected def padding (n : Nat) : List Nat := List.replicate ((32 - n % 32) % 32) 0
+
+/-- A selector and words, then `len` bytes of the calldata and zeros up to
+    whole words. -/
+protected def packed (sel : Nat) (words : List Nat) (off len : Nat) : Tx (List Nat) := fun cd s =>
+  .pure (callData sel words ++ bytesAt cd.data off len ++ Tx.padding len) s
+
+/-- The input of a typed call whose last argument is `bytes`: `args` are the
+    argument words before it. Zeros fill the bytes up, whatever does in the
+    calldata. A length of 2^64 or more reverts, as in Solidity. -/
+protected def forward (sel : Nat) (args : List Nat) (b : CallBytes) : Tx (List Nat) := do
+  Core.req (decide (b.len < 2^64)) []
+  Tx.packed sel (args ++ [32 * (args.length + 1), b.len]) b.off b.len
+
 /-- All the calldata, to pass on. -/
 def calldata : Tx (List Nat) := fun cd s => .pure (bytesAt cd.data 0 (cd.size % W)) s
 
