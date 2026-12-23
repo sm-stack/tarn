@@ -10,10 +10,13 @@
 #         costs more than docs/design/tx-gas.md says, under Osaka or
 #         Glamsterdam, fails: by any gas if it succeeds, by over 16 if not.
 # check-bridge  the bridge to EthLib and its examples, built and replayed
-#         with `leanchecker --fresh`. Not part of check.
+#         with `leanchecker --fresh`, one fork after the other so that no
+#         replay holds both. Not part of check.
 # check-ethlib  `tarn audit --ethlib` on four stateful projects, their
 #         theorems against types written by hand, and what it refuses.
 #         Run check-bridge first. Not part of check.
+# check-ethlib-glamsterdam  the same with `--fork glamsterdam`, and on
+#         tests/pool as well.
 # rerun   every graph laid out again by the optimizer as it is, each by
 #         the lines of its directory's `regen` that run `tarn lean`, and
 #         any artifact that differs said. Needs the graphs a `regen` left
@@ -58,7 +61,7 @@ RERUN_JOBS ?= 4
 # the threads of each are held to this.
 export LEAN_NUM_THREADS ?= 2
 
-.PHONY: build test check-tx check-smoke check-abi check-tutorial check-bridge check-ethlib lean opcodes prepare rules check rerun $(addprefix check@,$(ALL) $(GOALS)) $(addprefix rerun@,$(ALL))
+.PHONY: build test check-tx check-smoke check-abi check-tutorial check-bridge check-ethlib check-ethlib-glamsterdam lean opcodes prepare rules check rerun $(addprefix check@,$(ALL) $(GOALS)) $(addprefix rerun@,$(ALL))
 
 build:
 	cargo build --release --workspace
@@ -88,6 +91,7 @@ check-bridge:
 	cd bridges/ethlib && lake build
 	cd bridges/ethlib/examples && lake build
 	cd bridges/ethlib/examples && lake env leanchecker --fresh --verbose ExamplesCheck
+	cd bridges/ethlib/examples && lake env leanchecker --fresh --verbose ExamplesCheckGlamsterdam
 
 # `tarn audit --ethlib` on four projects, each beside the types that
 # bridges/ethlib/audit writes by hand, and what it has to refuse. The other
@@ -102,6 +106,18 @@ check-ethlib: build
 	grep -q 'closed STATICCALL' tests/permit/out/ethlib.log
 	cd tests/permit && ../../target/release/tarn audit --ethlib=assume
 	cd tests/erc20 && ! ../../target/release/tarn audit --ethlib 0x00 > out/ethlib.log 2>&1
+	grep -q 'runtime mismatch at byte 0' tests/erc20/out/ethlib.log
+
+# Both forks have a package of their own, so neither audit undoes the other.
+check-ethlib-glamsterdam: build
+	for p in deployer permit pool; do $(MAKE) -C tests/$$p regen || exit 1; done
+	set -e; for p in $(ETHLIB_AUDITS) pool:Pool; do d=tests/$${p%%:*}; \
+	  (cd $$d && $(CURDIR)/target/release/tarn audit --ethlib --fork glamsterdam); \
+	  (cd $$d/out/ethlib-glamsterdam && lake env lean -M4096 $(CURDIR)/bridges/ethlib/audit/glamsterdam/$${p##*:}.lean); done
+	cd tests/permit && ! ../../target/release/tarn audit --ethlib --fork glamsterdam > out/ethlib.log 2>&1
+	grep -q 'closed STATICCALL' tests/permit/out/ethlib.log
+	cd tests/permit && ../../target/release/tarn audit --ethlib=assume --fork glamsterdam
+	cd tests/erc20 && ! ../../target/release/tarn audit --ethlib --fork glamsterdam 0x00 > out/ethlib.log 2>&1
 	grep -q 'runtime mismatch at byte 0' tests/erc20/out/ethlib.log
 
 lean:
