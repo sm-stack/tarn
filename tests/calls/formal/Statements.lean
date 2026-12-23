@@ -12,7 +12,8 @@ theorem layoutLocked : Calls.layout = include_str "../storage.lock.json" := by d
 namespace Verified
 
 tx_segments dispatch code witness cuts states [got, pay, payDone, payFailed, send,
-  borrow, borrowDone, borrowFailed, sum, sumDone, sumFailed, setTarget, forwardDone, forwardFailed]
+  borrow, borrowDone, borrowFailed, sum, sumDone, sumFailed,
+  around, aroundDone, aroundFailed, setTarget, forwardDone, forwardFailed]
 
 tx_encoded_call dispatch code
 

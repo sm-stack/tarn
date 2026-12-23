@@ -747,7 +747,8 @@ balance and logs of this account. The rules fix these points:
   may have run.
 - Each call ends a segment. The optimizer works on what lies between two of
   them, and the checker has the source's effects and reads in their order,
-  so an SLOAD does not cross a call in either direction.
+  so an SLOAD does not cross a call in either direction. Only `fuse` drops
+  one, where the word is known from before a STATICCALL.
 - A call may stand in a loop, on one side of an `if` and before a join.
   [tests/payouts](../../../tests/payouts/README.md) has one of each.
 
@@ -1101,14 +1102,16 @@ the bridge see nothing of it.
   read of that key becomes `.alias`, and the word it had is used again. A
   write forgets the other keys of its store, unless both keys are constants
   that differ. Reads of anything else, logs, guards and arguments change no
-  storage and forget nothing. Calls, creations, ecrecover, questions, and
-  copies of code and of replies forget everything. Both arms of a fork know
-  what was known before it. Where they meet, a key is known if both arms
-  leave the same word there. An arm that ends has no say.
+  storage and forget nothing. Neither do a STATICCALL, a precompile, a
+  question about an account, and copies of code and of replies: whoever
+  answers cannot write (`ask_same`). A CALL, CALLCODE or DELEGATECALL may come
+  back and write, and forgets everything, as a creation does. Both arms of
+  a fork know what was known before it. Where they meet, a key is known if
+  both arms leave the same word there. An arm that ends has no say.
 - **A loop.** What was known before it is known in every turn and after the
-  last, if no turn calls, creates, or asks, and every write of the body goes
-  to the other store or to a constant key that differs. What the turn itself
-  reads is known until its end only.
+  last, if no turn calls, creates, or asks, statically or not, and every
+  write of the body goes to the other store or to a constant key that
+  differs. What the turn itself reads is known until its end only.
 - **A write that the next one covers.** It goes if the next write of the same
   key follows with nothing between but aliases, arguments, other writes, and
   reads of the environment or of the other store. A guard or a log may stand
@@ -1116,7 +1119,8 @@ the bridge see nothing of it.
   static then. Without one the first write is what makes a static frame halt,
   and a guard that fails after it would make a revert of it (`static_sees` in
   [the tests](../../Test/Tx/Fuse.lean)). A read of the same store, a question,
-  a call, an exit, a join or a loop keeps the write. The first pass makes
+  a call, an exit, a join or a loop keeps the write. So does a STATICCALL:
+  its callee can call back and read what is there. The first pass makes
   aliases of the reads that would keep it.
 
 Two keys are the same where `twin` finds nodes of one form, so a mapping's key

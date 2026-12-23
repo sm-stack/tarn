@@ -83,7 +83,7 @@ theorem rejectCallInput : refused sendArm [0x60,0x44,0x35,0x60,0x20,0x52] [0x60,
 theorem rejectWideAddress : refused sendArm [0x80,0x94,0x10,0x17] [0x5f,0x94,0x10,0x17] = true := by
   decide +kernel
 -- Status zero goes on.
-theorem rejectIgnoredFailure : refused sendArm [0xf1,0x61,0x01,0x7a,0x57,0x5f,0x5f,0xfd] [0xf1,0x61,0x01,0x7a,0x57,0x5b,0x5b,0x5b] = true := by
+theorem rejectIgnoredFailure : refused sendArm [0xf1,0x61,0x01,0xf4,0x57,0x5f,0x5f,0xfd] [0xf1,0x61,0x01,0xf4,0x57,0x5b,0x5b,0x5b] = true := by
   decide +kernel
 
 /-! ### CALLCODE and DELEGATECALL -/
@@ -117,7 +117,7 @@ theorem rejectClosedGas : refused rest ((0x7f :: Tarn.bytesOf 32 (Tarn.W-2)) ++ 
     ((0x7f :: Tarn.bytesOf 32 (Tarn.W-1)) ++ [0x5f,0x19]) = true := by decide +kernel
 -- The other of the two gas operands on the stack is `W - 1`.
 theorem rejectStaticGas : refused sumArm [0x86,0x86,0xfa] [0x86,0x85,0xfa] = true := by decide +kernel
-theorem rejectStaticAsDelegate : refused sumArm [0xfa] [0xf4] = true := by decide +kernel
+theorem rejectStaticAsDelegate : refused sumArm [0x86,0xfa] [0x86,0xf4] = true := by decide +kernel
 theorem rejectStaticAddress : refused sumArm [0x86,0x86,0xfa] [0x85,0x86,0xfa] = true := by decide +kernel
 theorem rejectCodeHash : refused sumArm [0x3b] [0x3f] = true := by decide +kernel
 theorem rejectOtherCodeSize : refused sumArm [0x82,0x3b] [0x30,0x3b] = true := by decide +kernel
@@ -173,6 +173,18 @@ theorem rejectEarlyRead : early payArm.1 ≠ payArm.1 ∧ accepts (early payArm.
   decide +kernel
 theorem rejectLateWrite : late payArm.1 ≠ payArm.1 ∧ accepts (late payArm.1,payArm.2) code = false := by
   decide +kernel
+
+/-- The reads of storage in what `fuse` leaves. -/
+private def loads : Flow → Nat
+  | .read (.slot _) _ p => loads p + 1
+  | .read _ _ p | .alias _ _ p | .arg _ _ p | .write _ _ _ p | .require _ _ p | .ask _ _ _ p | .reply _ _ p
+  | .method p => loads p
+  | .choose _ a b => loads a + loads b
+  | _ => 0
+
+/-- `around` reads its slot again after a STATICCALL, which `fuse` answers
+    with the word it has, and `pay` after a CALL, which may have changed it. -/
+theorem onlyStaticKeeps : loads aroundArm.1 = 1 ∧ loads payArm.1 = 2 := by decide +kernel
 
 end Verified
 

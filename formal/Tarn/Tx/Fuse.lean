@@ -5,14 +5,17 @@
    entry that comes out.
 
    A read becomes an alias where the same key was read or written before
-   and nothing between could change it. What is known ends at a call and a
-   creation. A join keeps what both arms leave known, and a loop what no
-   turn can change, where a turn calls nobody. A write goes away only where
-   the next write of its key follows with nothing between but aliases,
-   arguments, logs, other writes and reads of something else, and checks
-   where the frame is known to be no static one: a static frame halts at
-   the write and would revert at the check. Two keys are one where their
-   nodes have the same form; they differ only where both are constants. -/
+   and nothing between could change it. What is known ends at a creation and
+   at a call that may write, and goes on after a STATICCALL, a precompile
+   and what is read of accounts and replies. A join keeps what both arms
+   leave known, and a loop what no turn can change, where a turn calls
+   nobody. A write goes away only where the next write of its key follows
+   with nothing between but aliases, arguments, logs, other writes and reads
+   of something else, and checks where the frame is known to be no static
+   one: a static frame halts at the write and would revert at the check. No
+   question may stand between, a STATICCALL neither: whoever answers sees
+   what is written by then. Two keys are one where their nodes have the same
+   form; they differ only where both are constants. -/
 import Tarn.Tx.Flow
 
 namespace Tarn.Tx.DAG
@@ -57,6 +60,16 @@ def named : Nat → Nodes → Bool
 abbrev Known := List (Bool × Nat × Nat)
 
 def Known.keep (j : Nat) (ks : Known) : Known := ks.filter fun k => Nat.blt k.2.1 j && Nat.blt k.2.2 j
+
+/-- What is left where several words are bound. -/
+def Known.keeps (js : List Nat) (ks : Known) : Known := js.foldl (fun ks j => ks.keep j) ks
+
+/-- What a call leaves known, whose status becomes word `j`. Only a static
+    one cannot come back and write. -/
+def Known.ask (q : Ask) (j : Nat) (ks : Known) : Known :=
+  match q with
+  | .static .. => ks.keep j
+  | .call .. | .callcode .. | .delegate .. => []
 
 def Known.find (c : Ctx) (n : Nat) (t : Bool) (x : Nat) : Known → Option Nat
   | [] => none
@@ -107,13 +120,14 @@ def Known.turns (c : Ctx) (h : Head) (body : Flow) (ks : Known) : Known :=
 def after (c : Ctx) (n : Nat) : Known → Flow → Option Known
   | ks,.read q j p => after c n (ks.read c q j) p
   | ks,.write t x y p => after c n (ks.set c t x y) p
-  | ks,.alias _ j p | ks,.arg _ j p => after c n (ks.keep j) p
+  | ks,.alias _ j p | ks,.arg _ j p | ks,.recover _ j p | ks,.look _ j p | ks,.reply _ j p => after c n (ks.keep j) p
+  | ks,.code _ _ js p => after c n (ks.keeps js) p
+  | ks,.ask q _ j p => after c n (ks.ask q j) p
   | ks,.log _ _ p | ks,.require _ _ p | ks,.method p => after c n ks p
   | ks,.choose _ a b => Known.meet c n (after c n ks a) (after c n ks b)
   | ks,.branch _ a b p => (Known.meet c n (after c n ks a) (after c n ks b)).bind (after c n · p)
   | ks,.loop h a p => after c n (ks.turns c h a) p
-  | _,.recover _ _ p | _,.ask _ _ _ p | _,.look _ _ p | _,.code _ _ _ p | _,.create _ _ _ _ p
-  | _,.reply _ _ p => after c n [] p
+  | _,.create _ _ _ _ p => after c n [] p
   | ks,.pass => some ks
   | _,.next _ _ => some []
   | _,_ => none
@@ -132,12 +146,12 @@ def forward (c : Ctx) (n : Nat) : Known → Flow → Flow
   | ks,.branch i a b p => .branch i (forward c n ks a) (forward c n ks b)
       (forward c n ((Known.meet c n (after c n ks a) (after c n ks b)).getD []) p)
   | ks,.loop h a p => .loop h (forward c n (ks.turns c h a) a) (forward c n (ks.turns c h a) p)
-  | _,.recover xs j p => .recover xs j (forward c n [] p)
-  | _,.ask q x j p => .ask q x j (forward c n [] p)
-  | _,.look q j p => .look q j (forward c n [] p)
-  | _,.code a off js p => .code a off js (forward c n [] p)
+  | ks,.recover xs j p => .recover xs j (forward c n (ks.keep j) p)
+  | ks,.ask q x j p => .ask q x j (forward c n (ks.ask q j) p)
+  | ks,.look q j p => .look q j (forward c n (ks.keep j) p)
+  | ks,.code a off js p => .code a off js (forward c n (ks.keeps js) p)
   | _,.create a salt x j p => .create a salt x j (forward c n [] p)
-  | _,.reply off j p => .reply off j (forward c n [] p)
+  | ks,.reply off j p => .reply off j (forward c n (ks.keep j) p)
   | _,p => p
 
 /-- A read of something other than store `t`. -/
@@ -281,6 +295,32 @@ theorem Holds.keep (hn : named 0 g = true) {e s ks} (h : Holds g cd e s ks) (j a
   obtain ⟨l,r⟩ := Bool.and_eq_true_iff.mp lt
   rw [value_bind hn (Nat.blt_eq.mp l),value_bind hn (Nat.blt_eq.mp r)]
   exact h k mem
+
+private theorem Holds.keeps (hn : named 0 g = true) {s} : ∀ (js xs : List Nat) {e ks}, Holds g cd e s ks →
+    Holds g cd (assign e js xs) s (ks.keeps js)
+  | [],_,_,_,h => h
+  | j::js,[],e,ks,h => by
+    have sub : ∀ (js : List Nat) (ks : Known), ∀ k ∈ ks.keeps js, k ∈ ks := by
+      intro js
+      induction js with
+      | nil => exact fun _ _ h => h
+      | cons j js ih => exact fun ks k h => (List.mem_filter.mp (ih _ k h)).1
+    exact fun k mem => h k (sub _ _ k mem)
+  | j::js,x::xs,_,_,h => Holds.keeps hn js xs (h.keep hn j x)
+
+/-- Whatever is answered, what is known of the account after a call holds of
+    what the call leaves. Going on the same after each answer is enough. -/
+private theorem ask_same (hn : named 0 g = true) {e s} {ks : Known} (h : Holds g cd e s ks) (q : Ask) (j : Nat)
+    (x : List Nat) (k k' : List Nat → Nat → Own → Run)
+    (same : ∀ d a s', Holds g cd (bindWord e j a) s' (ks.ask q j) → k d a s' = k' d a s') :
+    q.eval cd (value g cd e) s x k = q.eval cd (value g cd e) s x k' := by
+  cases q with
+  | static a gas =>
+    simp only [Ask.eval]
+    exact congrArg _ (funext fun r => same _ _ _ (h.keep hn j _))
+  | _ =>
+    have eq : k = k' := funext fun d => funext fun a => funext fun s' => same d a s' (by intro _ m; cases m)
+    rw [eq]
 
 theorem held_update (t t' : Bool) (s : Own) (x y k : Nat) :
     held t (update t' s x y) k = if t = t' ∧ k = x then y else held t s k := by
@@ -566,7 +606,29 @@ private theorem after_eval (hc : CtxOk g c) (hn : named 0 g = true) (n) : ∀ (p
   | loop h a p iha ihp =>
     intro ex ks k k' same e s hs
     exact loop_eval hc hn ex (fun _ _ _ _ => rfl) (ihp ex _ k k' same) hs
-  | recover xs j p ih | ask q x j p ih | look q j p ih | code a off js p ih | create a salt x j p ih | reply off j p ih =>
+  | recover xs j p ih =>
+    intro ex ks k k' same e s hs
+    simp only [Flow.eval]
+    exact congrArg (recovered cd _) (funext fun d => funext fun a => ih _ _ k k' same _ _ (hs.keep hn _ _))
+  | ask q x j p ih =>
+    intro ex ks k k' same e s hs
+    simp only [Flow.eval]
+    exact ask_same hn hs q j _ _ _ fun d a s' h => ih _ _ k k' same _ _ h
+  | look q j p ih =>
+    intro ex ks k k' same e s hs
+    simp only [Flow.eval]
+    exact congrArg (q.eval _ s) (funext fun n => ih _ _ k k' same _ _ (hs.keep hn _ _))
+  | code a off js p ih =>
+    intro ex ks k k' same e s hs
+    simp only [Flow.eval]
+    exact congrArg (withCode cd _ s) (funext fun bs => ih _ _ k k' same _ _ (hs.keeps hn _ _))
+  | reply off j p ih =>
+    intro ex ks k k' same e s hs
+    simp only [Flow.eval]
+    split
+    · exact ih _ _ k k' same _ _ (hs.keep hn _ _)
+    · rfl
+  | create a salt x j p ih =>
     intro ex ks k k' same e s _
     simp only [Flow.eval,none ih _ k k' same]
   | pass => intro ex ks k k' same e s hs; exact same e s ⟨ks,rfl,hs⟩
@@ -637,7 +699,29 @@ theorem forward_eval (hc : CtxOk g c) (hn : named 0 g = true) (n) :
   | loop h a p iha ihp =>
     intro ex ks k e s hs
     exact loop_eval hc hn ex (fun k => iha ex _ k) (ihp ex _ k) hs
-  | recover xs j p ih | ask q x j p ih | look q j p ih | code a off js p ih | create a salt x j p ih | reply off j p ih =>
+  | recover xs j p ih =>
+    intro ex ks k e s h
+    simp only [forward,Flow.eval]
+    exact congrArg (recovered cd _) (funext fun d => funext fun a => ih _ _ _ _ _ (h.keep hn _ _))
+  | ask q x j p ih =>
+    intro ex ks k e s h
+    simp only [forward,Flow.eval]
+    exact ask_same hn h q j _ _ _ fun d a s' h => ih _ _ _ _ _ h
+  | look q j p ih =>
+    intro ex ks k e s h
+    simp only [forward,Flow.eval]
+    exact congrArg (q.eval _ s) (funext fun n => ih _ _ _ _ _ (h.keep hn _ _))
+  | code a off js p ih =>
+    intro ex ks k e s h
+    simp only [forward,Flow.eval]
+    exact congrArg (withCode cd _ s) (funext fun bs => ih _ _ _ _ _ (h.keeps hn _ _))
+  | reply off j p ih =>
+    intro ex ks k e s h
+    simp only [forward,Flow.eval]
+    split
+    · exact ih _ _ _ _ _ (h.keep hn _ _)
+    · rfl
+  | create a salt x j p ih =>
     intro ex ks k e s _
     simp only [forward,Flow.eval,none ih]
   | _ => intros; rfl
