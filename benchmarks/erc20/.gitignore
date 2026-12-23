@@ -1,0 +1,11 @@
+formal/.lake/
+forge-out/
+forge-cache/
+out/
+formal/Witness.lean
+formal/Witness.hex
+formal/Creation.lean
+
+# Fetched and built by `make reference`
+reference/upstream/
+reference/build-*/

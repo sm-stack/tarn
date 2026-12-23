@@ -113,7 +113,8 @@ tables, generators, reference implementation and callers beside that
 contract. Add a minimal rule witness under `tests/` when a change would
 otherwise depend on a single example. See [testing](testing.md).
 
-The project examples exercise CLZ, ROM and high-level entry generation.
+The project examples exercise CLZ, ROM and high-level entry generation, and
+`examples/vault` is the stateful one.
 The dedicated Lake examples cover calldata, math, Merkle and exp64.
 The [packed input example](../../examples/highlevel/baby) uses the
 [SWAR library](swar-library.md). Paired measurements live under
@@ -131,5 +132,9 @@ and license files when updating the Solady and OpenZeppelin Merkle
 baselines, yieldspace-tv fixed-point code, leanVM vectors and leanSPHINCS
 test statements. The deterministic deployment proxy bytes in
 `evmrun` come from Arachnid's deterministic-deployment-proxy (Unlicense).
+`benchmarks/erc20` compares with OpenZeppelin Contracts (MIT), Solmate
+(AGPL-3.0-only) and Solady (MIT). Their sources are fetched at pinned commits
+and not committed. The wrapper that extends Solmate's token is AGPL-3.0-only,
+and the notices are in that directory's LICENSE.
 Check benchmark-specific licenses and the EthLib pin independently.
 Keep the repository private unless publication is explicitly authorized.
