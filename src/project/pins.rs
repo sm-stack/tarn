@@ -150,6 +150,10 @@ pub const TX: &[(&str, &str)] = &[
         "3347bf42d484ae8fd337f6dcd6a280c64a82077148a704ba2f92ece2ba244428",
     ),
     (
+        "Tx/Ghost",
+        "987a2f7b4ef2ab78f7fceb590a42a7b29f031153d7b608e345e92c866a1517b3",
+    ),
+    (
         "Tx/Tables",
         "5240b642b28bbc7f3943303fb73eb47ada6d03c5e8227e0abfcd8ce88d105e09",
     ),

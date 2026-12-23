@@ -1721,7 +1721,8 @@ The extra source scan checks Lean files under `src/` and the nine core
 files for prohibited tokens such as `sorry`, `axiom`, `#eval` and `term_elab`.
 For a stateful project it checks those under `formal/` and also the library's
 `Tx/Actions`, `Tx/External`, `Tx/Calls`, `Tx/Answers`, `Tx/Run`, `Tx/ImageDef`,
-`Tx/Recover`, `Tx/Query` and `Tx/Signed`. `Tx/Immutable` and `Tx/Constructor` define
+`Tx/Recover`, `Tx/Query`, `Tx/Signed`, and `Tx/Ghost`, which only a Spec reads.
+`Tx/Immutable` and `Tx/Constructor` define
 elaborators and have only their pins.
 This lexical check is separate from the transitive axiom check. The audit
 queries `#print axioms _root_.Verified.bytecode` in `AuditReplay.lean` and

@@ -11,7 +11,7 @@ use std::process::Stdio;
 /// Tx/Immutable and Tx/Constructor define elaborators, so a pin is all they have.
 pub const TX_STATEMENT: &[&str] = &[
     "Tx/Actions", "Tx/External", "Tx/Calls", "Tx/Answers", "Tx/Run", "Tx/ImageDef", "Tx/Recover", "Tx/Query",
-    "Tx/Signed",
+    "Tx/Signed", "Tx/Ghost",
 ];
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
