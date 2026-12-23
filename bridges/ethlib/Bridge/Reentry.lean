@@ -8,7 +8,7 @@
    covered, since anyone can raise it. -/
 import Bridge.StateRun
 import Bridge.Inner
-import Tarn.Tx.Answers
+import Tarn.Tx.Ghost
 
 namespace Osaka.Tx
 open EthLib.Base EthLib.Execution.Evm EthLib.Execution.State Tarn.Tx
@@ -112,6 +112,74 @@ theorem Agree.wp {e z : Frame} {r : Run} {allowed : Allowed} {post : Resolved �
     (ag : Agree e z r) (h : r.wp allowed post)
     (env : ∀ a f q ans s, Answered s a f q ans → allowed q s ans) : Holds post z :=
   ag.wp_along h fun a f q ans s _ _ answered => env a f q ans s answered
+
+/-- Gas never rises along a frame of Osaka, calls that return some included. -/
+theorem Reach.gas {e f : Frame} (h : Reach e f) : f.gas ≤ e.gas := by
+  induction h with
+  | refl => exact Nat.le_refl _
+  | next live hs _ ih => exact Nat.le_trans ih (next_gas live hs)
+  | child live hs body back _ ih => exact Nat.le_trans ih (back_gas live hs body back)
+
+/-- `Agree.wp_along` with a ghost state. `I` ties it to the frame, along the
+    steps between two questions as well. -/
+theorem Agree.wp_tracked {σ : Type} {T : Tracked σ} {g : σ} (I : σ → Frame → Prop) {e z : Frame} {r : Run}
+    {post : Resolved → Prop} (ag : Agree e z r) (h : Run.wpAlong T g r post) (start : I g e)
+    (along : ∀ {g a b}, I g a → Reach a b → I g b)
+    (env : ∀ g a f q ans s, Reach e a → World e.message.currentTarget s a.state a.substate →
+      I g a → Answered s a f q ans → T.allowed g q s ans ∧ I (T.next g q ans) f) : Holds post z := by
+  induction r generalizing e g with
+  | ask q s k ih =>
+    obtain ⟨a,f,ans,path,w,answered,msg,rest⟩ := ag
+    have ok := env g a f q ans s path.reach w (along start path.reach) answered
+    refine ih ans rest (h ans ok.1) ok.2 ?_
+    intro g' a' f' q' ans' s' reach w'
+    exact env g' a' f' q' ans' s' (path.reach.trans (answered.reach.trans reach)) (msg ▸ w')
+  | pure ws s => exact ⟨_,h,ag.2.1,ag.2.2.2 ▸ ag.2.2.1⟩
+  | raw bs s => exact ⟨_,h,ag.2.1,ag.2.2.2 ▸ ag.2.2.1⟩
+  | reverts bs => exact ⟨_,h,ag.2⟩
+  | halts => exact ⟨_,h,ag.2⟩
+  | destroys to s => exact ⟨_,h,ag.2.2 ▸ ag.2.1⟩
+
+/-- The frame has no more gas than the reading that the ghost state keeps. -/
+private def Under (g : Unit × Option Nat) (e : Frame) : Prop :=
+  e.gas < W ∧ ∀ last, g.2 = some last → e.gas ≤ last
+
+private theorem Under.along {g : Unit × Option Nat} {a b : Frame} (h : Under g a) (r : Reach a b) : Under g b :=
+  ⟨Nat.lt_of_le_of_lt r.gas h.1,fun last e => Nat.le_trans r.gas (h.2 last e)⟩
+
+variable {allowed : Allowed} {post : Resolved → Prop}
+
+/-- An Osaka frame that starts with a word of gas answers as `GasFalls` says,
+    beside what else its answers are known to keep. -/
+theorem Agree.wp_falls {e z : Frame} {r : Run} (ag : Agree e z r) (small : e.gas < W)
+    (h : Run.wpAlong ((Tracked.of allowed).both GasFalls) ((),none) r post)
+    (env : ∀ a f q ans s, Reach e a → World e.message.currentTarget s a.state a.substate →
+      Answered s a f q ans → allowed q s ans) : Holds post z := by
+  refine ag.wp_tracked Under h ⟨small,fun _ e => nomatch e⟩ Under.along ?_
+  intro g a f q ans s reach w under answered
+  have after := under.along answered.reach
+  have ok := env a f q ans s reach w answered
+  cases q
+  case gas => cases answered.2.2.2; exact ⟨⟨ok,after⟩,after.1,fun _ e => Nat.le_of_eq (Option.some.inj e)⟩
+  all_goals exact ⟨⟨ok,trivial⟩,after⟩
+
+/-- The same for `GasBound`. -/
+theorem Agree.wp_bound {e z : Frame} {r : Run} (ag : Agree e z r) (small : e.gas < W)
+    (h : Run.wpAlong ((Tracked.of allowed).both GasBound) ((),none) r post)
+    (env : ∀ a f q ans s, Reach e a → World e.message.currentTarget s a.state a.substate →
+      Answered s a f q ans → allowed q s ans) : Holds post z := by
+  refine ag.wp_tracked Under h ⟨small,fun _ e => nomatch e⟩ Under.along ?_
+  intro g a f q ans s reach w under answered
+  have after := under.along answered.reach
+  have ok := env a f q ans s reach w answered
+  cases q
+  case gas =>
+    cases answered.2.2.2
+    refine ⟨⟨ok,after⟩,after.1,fun first e => ?_⟩
+    cases known : g.2 with
+    | none => simp only [Tracked.both,GasBound,known,Option.getD_none,Option.some.injEq] at e; exact Nat.le_of_eq e
+    | some b => simp only [Tracked.both,GasBound,known,Option.getD_some,Option.some.injEq] at e; exact e ▸ after.2 b known
+  all_goals exact ⟨⟨ok,trivial⟩,after⟩
 
 theorem Unmoved.same {a : Address} {t p : TransactionState} (h : Unmoved a t p) :
     Own.Same (seen a t) (seen a p) := by

@@ -271,7 +271,14 @@ continues at it. [GasExample](Bridge/StoreExample.lean) is a concrete frame:
 `GAS PUSH0 SSTORE PUSH0 PUSH0 RETURN` with 30,000 gas stores 29,998 in slot 0.
 `GasExample.agrees` applies the refinement to it, and `GasExample.refuted`
 shows that `Agree` fails for a source that stores 1 instead. The relation
-says what one execution answered. It proves no bound on gas.
+says what one execution answered.
+
+`Reach.gas` proves that gas never rises along a frame, calls that return some
+included. `Agree.wp_bound` and `Agree.wp_falls` use it to move a claim proved
+in Lean under `GasBound` or `GasFalls` ([Tx/Ghost](../../formal/Tarn/Tx/Ghost.lean))
+to a frame that starts with less than 2^256 gas, beside any other assumption
+that `Agree.wp_along` can discharge. `Agree.wp_tracked` is the form for a
+tracker of your own. How much gas an instruction leaves is still not said.
 
 ### Open calls
 
@@ -408,6 +415,7 @@ from the projects' own `Wallet.Witness`, `Wallet.Creation` and
 | Theorem | What it proves |
 | --- | --- |
 | `Agree.wp` | A postcondition proved over all allowed answers holds of the EthLib frame, if EthLib's answers are allowed |
+| `Agree.wp_tracked` | The same where an assumption may look at earlier answers |
 | `locked_sound` | While a transient word is 1, no message changes the contract's storage or logs in its name, at any depth of calling back |
 | `locked_run` | What a source proves under `Locked` holds of the frame, with no assumption about any callee |
 | `invariant_sound` | A storage invariant that each entry keeps across its questions survives every message |

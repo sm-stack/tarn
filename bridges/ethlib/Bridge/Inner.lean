@@ -31,7 +31,7 @@ inductive Inner : Frame → Msg → Frame → Msg → Prop where
   | deeper {c msg s c' msg' w m} (enters : Enters c msg s) (sent : Sent s c' msg')
       (inner : Inner c' msg' w m) : Inner c msg w m
 
-private theorem next_gas {e f : Frame} (live : e.running = true)
+theorem next_gas {e f : Frame} (live : e.running = true)
     (hs : EthLib.Execution.Evm.step .fusaka e = .ok (.next f)) : f.gas ≤ e.gas := by
   have : measure f < measure e := step_decreases _ live hs
   change 2 * f.gas + f.running.toNat < 2 * e.gas + e.running.toNat at this
@@ -39,7 +39,7 @@ private theorem next_gas {e f : Frame} (live : e.running = true)
   simp only [Bool.toNat_true] at this
   omega
 
-private theorem back_gas {e c child f : Frame} {msg : Msg} {k : Resume} (live : e.running = true)
+theorem back_gas {e c child f : Frame} {msg : Msg} {k : Resume} (live : e.running = true)
     (hs : EthLib.Execution.Evm.step .fusaka e = .ok (.child c msg k)) (body : ChildRun c msg child)
     (back : k child = .ok f) : f.gas ≤ e.gas := by
   have : measure f < measure e := (step_decreases _ live hs).2 child f body.gas back
