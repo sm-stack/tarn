@@ -37,7 +37,7 @@ optimizer, generates the witnesses of `tests/erc20`, `tests/router` and
 `lake build` in `bridges/ethlib/` and in `bridges/ethlib/examples/`. These
 include [regression tests](examples/BridgeExamples/Examples.lean) and 247 axiom
 checks using `#guard_msgs`: 170 of [the bridge](AxiomsCheck.lean) and 77 of
-[the examples](examples/ExamplesCheck.lean) at Osaka, and 28 and 6 at
+[the examples](examples/ExamplesCheck.lean) at Osaka, and 29 and 6 at
 Glamsterdam ([bridge](AxiomsCheckGlamsterdam.lean),
 [examples](examples/ExamplesCheckGlamsterdam.lean)). It then runs
 `lake env leanchecker --fresh --verbose` over the entire stateless and
@@ -297,7 +297,7 @@ not identify error codes for every exceptional halt.
 | `runs_refines_ethlib_fusaka` | Exact mode with a Tx run and `Funded` |
 | `no_oog_forgery_under_arbitrary_gas` | Any successful execution under `Discipline` agrees with the supplied run, including its storage, transient storage and logs |
 | `runs_refines_ethlib_glamsterdam`, `no_oog_forgery_under_arbitrary_gas_glamsterdam` | The two at Glamsterdam, with [two more premises](#glamsterdam) |
-| `halt_rejected` | A modeled halt cannot succeed under the same discipline |
+| `halt_rejected` | A modeled halt cannot succeed under the same discipline. `halt_rejected_glamsterdam` has the two more premises, and `halt_rejected_at` is for both forks |
 | `static_halt`, `static_no_commit` | With valid operands Tx halts on a protected static operation. EthLib exceptionally halts at a static SSTORE, TSTORE or LOG0–4 even without a gas bound |
 | `closed_agrees` | What the model computes for the callee of a closed STATICCALL is what EthLib's callee returns, with the world unchanged |
 | `rollback`, `zero_status_no_commit`, `child_oog_no_commit` | After failure, EthLib's `rollbackOnError` followed by `incorporateChild` restores the snapshot's persistent writes, clears, account writes and transient map and retains the parent's logs |

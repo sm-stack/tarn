@@ -278,6 +278,11 @@ open Osaka
 #guard_msgs in
 #print axioms Osaka.Tx.halt_rejected
 
+-- A caller at Osaka passes nothing that only another fork needs.
+example {cd s code t u g} {msg : Msg} {z : Frame} (ex : Tx.Execution cd s code msg t u g z false)
+    (model : Tarn.Tx.Runs cd s code .halts) (guarded : Discipline (start msg t u g) z) : z.error ≠ none :=
+  Tx.halt_rejected ex model guarded
+
 /-- info: 'Osaka.Tx.rollback' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Osaka.Tx.rollback

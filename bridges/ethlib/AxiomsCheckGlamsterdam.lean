@@ -91,9 +91,9 @@ example {e z : Evm .glamsterdam Nat} {r : Tarn.Tx.Run} (ag : Agree e z r) := ag.
 #guard_msgs in
 #print axioms Osaka.Tx.no_oog_forgery_under_arbitrary_gas_glamsterdam
 
-/-- info: 'Osaka.Tx.halt_rejected' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Osaka.Tx.halt_rejected_at' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
-#print axioms Osaka.Tx.halt_rejected
+#print axioms Osaka.Tx.halt_rejected_at
 
 /-- info: 'Osaka.Tx.static_no_commit' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
@@ -170,3 +170,7 @@ example {e z : Evm .glamsterdam Nat} {r : Tarn.Tx.Run} (ag : Agree e z r) := ag.
 /-- info: 'Osaka.Metered.glamsterdam' does not depend on any axioms -/
 #guard_msgs in
 #print axioms Osaka.Metered.glamsterdam
+
+/-- info: 'Osaka.Tx.halt_rejected_glamsterdam' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.halt_rejected_glamsterdam
