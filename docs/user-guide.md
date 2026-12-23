@@ -1472,6 +1472,8 @@ Record the runtime hash too, since the theorem names the code by reference.
 
 The extra source scan checks Lean files under `src/` and the nine core
 files for prohibited tokens such as `sorry`, `axiom`, `#eval` and `term_elab`.
+For a stateful project it checks those under `formal/` and also the library's
+`Tx/Actions`, `Tx/External`, `Tx/Calls` and `Tx/Answers`.
 This lexical check is separate from the transitive axiom check. The audit
 queries `#print axioms _root_.Verified.bytecode` in `AuditReplay.lean` and
 requires exactly `[propext, Quot.sound]`.

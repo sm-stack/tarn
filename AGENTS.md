@@ -37,4 +37,5 @@ export LEAN_NUM_THREADS=2 CHECK_JOBS=2 CARGO_BUILD_JOBS=2 RAYON_NUM_THREADS=2
 
 - Never add `sorry`, `axiom`, `native_decide`, or `Classical.choice` to `formal/Tarn/` compilation proofs (`Verified.bytecode` must stay on `[propext, Quot.sound]`).
 - Treat `formal/Tarn/{Lang,Plain,Tx/Tree,Machine,Core,Check}.lean` as the pinned TCB/checker boundary: `build.rs` and `tarn audit` pin their SHA-256 digests.
+- Stateful statements also read `formal/Tarn/Tx/{Actions,External,Calls,Answers}.lean`. They are pinned and scanned for prohibited tokens. Report every edit to them, as to the files above, as a change to what is trusted.
 - Keep `website/` completely isolated from `make check` (no Node/Bun dependency in compiler builds).

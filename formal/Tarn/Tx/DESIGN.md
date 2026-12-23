@@ -471,7 +471,9 @@ are checked U256 actions. Both arithmetic failures revert with the full
    50 additional SHA-256 pins for the kernel language, checked
    surface, stateful semantics and simulation proofs. The reviewed
    [pins](../../../src/project/pins.rs) are independent of the project
-   being audited. The dispatch closure requires pins even for proof
+   being audited. The files that a statement reads, `Tx/Actions`,
+   `Tx/External`, `Tx/Calls` and `Tx/Answers`, are scanned for prohibited
+   tokens too. The dispatch closure requires pins even for proof
    modules defining instances or local macros. Audit scans every project
    Lean module outside .lake, rejects reserved roots and checks selectors
    and event topic0 independently with Rust Keccak.
