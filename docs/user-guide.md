@@ -1390,8 +1390,15 @@ field and a mapping key.
 
 A member of type `U8` to `U248` is a `U256` in Lean and a `uint8` to `uint248`
 in the signature. An argument whose word is too large reverts with no data, and
-so does an event or a call that would send one. An `error!` cannot test its
-parameters, so it takes no struct with such a member.
+so does a call that would send one. An `event!` takes these types too, also as
+parameters of its own. Its `emit` tests that each fits first, so it can revert
+where an `emit` of Solidity cannot. An `error!` cannot test its parameters, so
+it takes none of them.
+
+A single `U256` is returned as `uint256`. For a narrower answer return a
+`List Nat` and write its type in the signature, as in
+`@[external "decimals()(uint8)"] def decimals : View (List Nat) := return [18]`.
+Nothing tests that the word fits.
 
 A `bytes` argument is a `CallBytes`, and needs a signature. A method can test
 its length and send it on as the last argument of a call:

@@ -291,7 +291,7 @@ The default runtime is `out/Witness.hex`.
    execution result. `Bridge.Vault` also has `Outer` and `Faithful`,
    and `Bridge.Deploy` has `Builds` for the frame of the child's constructor.
 
-Tx audit checks **80 pins** (29 stateless plus 51 additional). The
+Tx audit checks **81 pins** (29 stateless plus 52 additional). The
 additional pins include shared proof modules that introduce syntax or
 instances. Nine files of `Tx/` are also scanned for prohibited tokens, as
 said [above](#trust-boundary). The transitive `Tarn.Tx.Dispatch` guard has no proof-directory
