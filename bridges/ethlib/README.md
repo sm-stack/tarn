@@ -1,8 +1,11 @@
-# Tarn and Osaka frame refinement
+# Tarn and EthLib frame refinement
 
 This Lean 4.36.0 package relates the unmodified Tarn bytecode interpreter to
 [ethereum/EthLib at 8af1eef8b3de9fdff4fffbb64de9d969cf6f5b9e](https://github.com/ethereum/EthLib/tree/8af1eef8b3de9fdff4fffbb64de9d969cf6f5b9e)
-at `Fork.fusaka`. Import `Bridge` and use the `Osaka` namespace.
+at `Fork.fusaka` (Osaka) and at `Fork.glamsterdam`. Import `Bridge` and use
+the `Osaka` namespace, which holds the theorems of both forks. Each proof is
+written once, for a fork from Osaka on and for its gas meter. The text below
+speaks of Osaka, and [Glamsterdam](#glamsterdam) says what differs there.
 
 **The unrestricted reverse implication is false.** With six gas, Osaka executes
 `58 5f 5f f3` (PC, PUSH0, PUSH0, RETURN) and returns zero bytes without a call.
@@ -34,9 +37,13 @@ optimizer, generates the witnesses of `tests/erc20`, `tests/router` and
 `lake build` in `bridges/ethlib/` and in `bridges/ethlib/examples/`. These
 include [regression tests](examples/BridgeExamples/Examples.lean) and 247 axiom
 checks using `#guard_msgs`: 170 of [the bridge](AxiomsCheck.lean) and 77 of
-[the examples](examples/ExamplesCheck.lean). It then runs
-`lake env leanchecker --fresh --verbose ExamplesCheck` over the entire
-stateless and stateful import closure. The offline
+[the examples](examples/ExamplesCheck.lean) at Osaka, and 27 and 6 at
+Glamsterdam ([bridge](AxiomsCheckGlamsterdam.lean),
+[examples](examples/ExamplesCheckGlamsterdam.lean)). It then runs
+`lake env leanchecker --fresh --verbose` over the entire stateless and
+stateful import closure of `ExamplesCheck`, and then over that of
+`ExamplesCheckGlamsterdam`. The two are targets of their own to keep each
+replay under 4 GB. The offline
 `make check` target runs separately. To repeat just the axiom checks after
 building, run `lake env lean AxiomsCheck.lean` from `bridges/ethlib/` and
 `lake env lean ExamplesCheck.lean` from `examples/`.
@@ -58,7 +65,9 @@ package that it writes to the project's `out/ethlib/`
 It refuses a bridge whose sources are not those that `tarn` was built with, and
 EthLib sources that are not the pinned commit. `make check-ethlib` runs it on four
 projects and compares the generated theorems with types written by hand in
-[audit](audit/Erc20.lean).
+[audit](audit/Erc20.lean). With `--fork glamsterdam` the package is
+`out/ethlib-glamsterdam/`, and `make check-ethlib-glamsterdam` does the same
+on five projects with [these types](audit/glamsterdam/Erc20.lean).
 
 ## Choosing a theorem
 
@@ -72,6 +81,11 @@ All statements below take the actual initial frame gas `g : Nat`. See
 | `successful_run_reflects` | Successful Osaka result, `Discipline` and `Covered` | Constructs a Tarn run with the same output, including raw bytes |
 | `no_oog_forgery_under_arbitrary_gas` | As above, plus output length divisible by 32 | `Runs cd code (.returns (words z.output))` |
 | `verified_bytecode` | `∀ cd, Runs cd code (Outcome.of (entry cd))`, successful Osaka result and `Discipline` | Some `ws` satisfies `entry cd = .ok ws`, `Runs cd code (.returns ws)` and `bytes z.output = wordsBytes ws` |
+
+The first and the fourth have a form for Glamsterdam,
+`runs_refines_ethlib_glamsterdam` and
+`no_oog_forgery_under_arbitrary_gas_glamsterdam`, with the same premises. The
+others hold for both forks as they are.
 
 ## What the premises mean
 
@@ -180,6 +194,48 @@ unfolds EthLib's own interpreter. Forward simulation inducts on Tarn fuel.
 Reverse simulation inducts on EthLib's decreasing measure and combines the
 child and continuation fuel witnesses.
 
+## Glamsterdam
+
+A frame there is `Glamsterdam.Frame`, `Evm .glamsterdam StateGasMeter`. Its
+meter holds execution gas and, in a reservoir, the state gas of EIP-8037. State
+gas that the reservoir cannot pay is spilt: it comes from the execution gas.
+`Paid` and `Funded` speak of both, since a charge that neither covers is a step
+error like any other.
+
+The theorems of a stateful frame have two premises that Osaka has not.
+
+| Premise | Why |
+| --- | --- |
+| `apart : msg.currentTarget ≠ SYSTEM_ADDRESS` | EIP-7708 logs each transfer of ether in the name of the system address, `0xff..fe`. In a frame of that account the logs would be among its own, and the source emits none |
+| `small : SmallInit (start msg t u g) z` | At each CREATE and CREATE2 of the frame `init.len ≤ 49152`. The model halts above that, as Osaka does. Glamsterdam takes up to 131072 bytes, so there the chain would go on. A code without either opcode meets it |
+
+The rest is the same proof. These points are worth knowing.
+
+* The machine has no rule for DUPN, SWAPN and EXCHANGE of EIP-8024 (0xe6 to
+  0xe8) and Tarn emits none. `tightCode`, `plainCode` and `Scanned` take the
+  fork as a last argument, Osaka if it is left out. At Glamsterdam they refuse
+  a code in which one of the three can run.
+* A SELFDESTRUCT to the own address keeps the balance even where the same
+  transaction made the account (EIP-8246). `Spent` says which of the two holds
+  at each fork, and `Spent.either` holds at both.
+* The gas left can rise, where spilt state gas comes back. So `Agree.wp_falls`
+  and `Agree.wp_bound` ask there that the run spills none (`unspilt`).
+  `Agree.wp_gas` needs no such premise: no reading of GAS is above what the
+  frame started with. That this is less than 2^256 stays a premise at both
+  forks, since EthLib keeps the gas of a message as a natural number.
+* `Faithful`, `Builds` and `Outer` contain `SmallInit` for the frames that
+  they speak of. For [Template](Bridge/Template.lean) the class `Modest` says it
+  of every run of a code, `Apart` is `apart`, and `Elsewhere` says that a new
+  contract is not at the system address. At Osaka all of them are instances,
+  so nothing is asked.
+
+[GlamsterdamExample](examples/BridgeExamples/GlamsterdamExample.lean) runs three
+codes of the examples in frames of Glamsterdam, where all premises hold
+together: an SSTORE that spills 97,920 of state gas, a SELFDESTRUCT whose
+transfer is logged, and a CREATE2 paid from the reservoir. The applications to
+[a factory](#a-factory-and-its-wallets), [a vault](#a-vault-under-a-lock) and
+[ERC-20](#erc-20) below are stated at Osaka only.
+
 ## Phase C stateful frames
 
 Import [Bridge.StateRun](Bridge/StateRun.lean) for the machine of Tx, [Machine](../../formal/Tarn/Machine.lean),
@@ -192,7 +248,8 @@ memory of `m : Tarn.EVM.State`.
 
 * `Env` extends `Inputs` with the low 160 bits of caller and self, the static
   flag and all fields of `context e.message`. The last one, `slotnum`, is
-  zero, since EthLib has a slot number only from Glamsterdam. Storage uses
+  zero. EthLib has a slot number only from Glamsterdam, and the machine has no
+  rule for SLOTNUM. Storage uses
   `currentTarget`, including when the code address differs.
 * `World` compares all 256-bit keys in the current account, using big-endian
   keys and word-masked values. It reads EthLib's layered `getStorage` and
@@ -236,6 +293,7 @@ not identify error codes for every exceptional halt.
 | `segment_agrees`, `lift_segment` | Simulation from a related suffix and from a fresh bytecode frame |
 | `runs_refines_ethlib_fusaka` | Exact mode with a Tx run and `Funded` |
 | `no_oog_forgery_under_arbitrary_gas` | Any successful execution under `Discipline` agrees with the supplied run, including its storage, transient storage and logs |
+| `runs_refines_ethlib_glamsterdam`, `no_oog_forgery_under_arbitrary_gas_glamsterdam` | The two at Glamsterdam, with [two more premises](#glamsterdam) |
 | `halt_rejected` | A modeled halt cannot succeed under the same discipline |
 | `static_halt`, `static_no_commit` | With valid operands Tx halts on a protected static operation. EthLib exceptionally halts at a static SSTORE, TSTORE or LOG0–4 even without a gas bound |
 | `closed_agrees` | What the model computes for the callee of a closed STATICCALL is what EthLib's callee returns, with the world unchanged |
@@ -354,8 +412,9 @@ here says that a nonzero size means a call runs that code.
 (`destroy_ends`). It succeeds with no output and keeps its writes and logs. The
 code and the storage are still there, so `Faithful`, `locked_sound` and
 `invariant_sound` go on to hold until the transaction ends. By `Spent`, an account
-created in the same transaction has balance 0 and is on the list to delete. An
-older one has 0, or what it had if it named itself. `Spent.either` is the
+created in the same transaction is on the list to delete, and at Osaka its
+balance is 0. An older one has 0, or what it had if it named itself, and so has
+a new one at Glamsterdam. `Spent.either` is the
 common consequence. The deletion itself, which EthLib does after the last
 message, and what the beneficiary holds are not covered.
 [DestroyExample](examples/BridgeExamples/DestroyExample.lean) is a concrete frame: it reads its
@@ -584,8 +643,9 @@ transaction is outside.
 
 ### Kernel replay and dependencies
 
-`ExamplesCheck` imports `AxiomsCheck` and every example. Lean 4.36
-replays each constant in this root and its dependencies in a fresh
+`ExamplesCheck` imports `AxiomsCheck` and every example at Osaka, and
+`ExamplesCheckGlamsterdam` those of Glamsterdam. Lean 4.36
+replays each constant in these roots and their dependencies in a fresh
 environment. The guarded checks for `Verified.bytecode` and
 `TokenSpec.runtime_conservation` require `[propext, Quot.sound]`.
 The EthLib frame theorems also depend on `Classical.choice`.
