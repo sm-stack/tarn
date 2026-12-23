@@ -25,6 +25,18 @@ private def tuple? (id : Ident) (ty : String) (type : Expr) : CommandElabM (Arra
   unless ty == own do throwErrorAt id "the signature has {ty} where {.ofConstName name} is {own}"
   return (types,some (mkIdent (`_root_ ++ name ++ `mk)))
 
+/-- The parameter of the table for a word, a flag, an array or bytes. -/
+private def scalar (id : Syntax) (ty : String) : CommandElabM Term := match ty with
+  | "uint256" => `(Scalar.word)
+  | "address" => `(Scalar.addr)
+  | "bool" => `(Scalar.flag)
+  | "bytes32" => `(Scalar.digest)
+  | "uint8" => `(Scalar.byte)
+  | "uint256[]" => `(Scalar.words)
+  | "address[]" => `(Scalar.addrs)
+  | "bytes" => `(Scalar.bytes)
+  | _ => throwErrorAt id "unsupported Tx argument {ty}"
+
 private def buildMethod (id : Ident) : CommandElabM (Name × Term) := do
   let n ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo id
   let some (_,sig) := (ABI.routes.getState (← getEnv)).find? (·.1 == n)
@@ -47,17 +59,7 @@ private def buildMethod (id : Ident) : CommandElabM (Name × Term) := do
     let mut taken := #[]
     for ty in members do
       let mut x ← `(($rest).1)
-      let p ← match ty with
-        | "uint256" => `(Scalar.word)
-        | "address" => `(Scalar.addr)
-        | "bool" => `(Scalar.flag)
-        | "bytes32" => `(Scalar.digest)
-        | "uint8" => `(Scalar.byte)
-        | "uint256[]" => `(Scalar.words)
-        | "address[]" => `(Scalar.addrs)
-        | "bytes" => `(Scalar.bytes)
-        | _ => throwErrorAt id "unsupported Tx argument {ty}"
-      params := params.push p
+      params := params.push (← scalar id ty)
       if ty.endsWith "[]" || ty == "bytes" then x ← `(list $x)
       if ty == "uint8" then x ← `(small $x)
       taken := taken.push x
@@ -198,11 +200,80 @@ elab "tx_dispatch " id:ident " [" fs:ident,* "]" hybrid:(hybridOrder)? recv:(rec
       $run cd pre = $id cd pre :=
         congrFun (congrFun (Eq.symm $(sub `stdCore)) cd) pre))
 
+/-- For a method `f` with a struct among its arguments: what Solidity sends is
+    the call that `encodedCall` is about. There the struct's members stand one
+    after another, as in the table. `at_` is the method's place in it. -/
+private def flattened (table : Ident) (n : Name) (at_ : Nat) : CommandElabM Unit := do
+  let some (_,sig) := (ABI.routes.getState (← getEnv)).find? (·.1 == n) | return
+  let .ok (sel,_,_) := ABI.route sig | return
+  let .ok (ins,_) := ABI.types sig | return
+  unless ins.any (·.startsWith "(") do return
+  let typeOf (ty : String) : CommandElabM Term := do
+    match ty with
+    | "uint256" => `(SolidityABI.AbiType.uint256)
+    | "address" => `(SolidityABI.AbiType.address)
+    | "bool" => `(SolidityABI.AbiType.bool)
+    | "bytes32" => `(SolidityABI.AbiType.bytes32)
+    | "bytes" => `(SolidityABI.AbiType.bytes)
+    | _ => `(ABI.AbiParam.toAbiType (param $(← scalar table ty)))
+  let value := mkCIdent ``SolidityABI.AbiValue
+  -- For each argument its name, its types and whether they are a struct's.
+  let mut args : Array (Ident × Array Term × Bool) := #[]
+  let mut next := (← getConstInfo n).type
+  for ty in ins do
+    let base := next.bindingName!.eraseMacroScopes.toString
+    let name := if args.any (·.1.getId.toString == base) then s!"{base}{args.size}" else base
+    let struct := ty.startsWith "("
+    let types := if struct then (((ty.drop 1).dropEnd 1).toString.splitOn ",").toArray else #[ty]
+    args := args.push (mkIdent (.mkSimple name),← types.mapM typeOf,struct)
+    next := next.bindingBody!
+  let size (x : Ident) := mkIdent (x.getId.appendAfter "_length")
+  let binders ← args.mapM fun (x,_,struct) => if struct then
+      `(bracketedBinder| ($x : List $value)) else `(bracketedBinder| ($x : $value))
+  let sizes ← args.filterMapM fun (x,types,struct) => do
+    if struct then some <$> `(bracketedBinder| ($(size x) : ($x).length = $(quote types.size))) else pure none
+  -- The types and the values, with the structs before argument `k` taken apart.
+  let typesFrom (k i j : Nat) : CommandElabM Term := do
+    let parts ← (args.zipIdx.extract i j).mapM fun ((_,types,struct),l) =>
+      if struct && l ≥ k then return #[← `(SolidityABI.AbiType.tuple [$types,*])] else pure types
+    let parts := parts.flatten
+    `([$parts,*])
+  let valuesFrom (k i j : Nat) : CommandElabM Term := do
+    let none_ ← `(([] : List $value))
+    let mut out := none_
+    for ((x,_,struct),l) in (args.zipIdx.extract i j).reverse do
+      out ← if struct && l < k then if out == none_ then pure (x : Term) else `($x ++ $out)
+        else if struct then `(SolidityABI.AbiValue.seq $x :: $out) else `($x :: $out)
+    return out
+  let n' := args.size
+  let mut steps : Array Term := #[]
+  for ((x,types,struct),l) in args.zipIdx do
+    unless struct do continue
+    let sized := args[:l].toArray.filterMap fun (x,_,struct) => if struct then some (size x) else none
+    let step ← `(SolidityABI.encodeCall_flat (sel := $(quote sel)) (ps := $(← typesFrom l 0 l)) (ts := [$types,*])
+      (rest := $(← typesFrom l (l+1) n')) (us := $(← valuesFrom l 0 l)) (vs := $x) (ws := $(← valuesFrom l (l+1) n'))
+      (by simp) (by decide) (by simp [$[$sized:ident],*]) $(size x))
+    steps := steps.push step
+  let plain (step : Term) : CommandElabM Term :=
+    `(by have step := $step; simp only [List.nil_append,List.cons_append,List.append_nil,List.append_assoc] at step; exact step)
+  let mut proof ← plain steps[0]!
+  for step in steps[1:] do proof ← `(Eq.trans $proof $(← plain step))
+  let name := mkIdent (.mkSimple s!"encodeCall_{n.getString!}")
+  let entry ← `((($table)[$(quote at_)]'(by decide)))
+  elabCommand (← `(theorem $name $binders* $sizes* :
+      SolidityABI.encodeCall $(quote sel) $(← typesFrom 0 0 n') $(← valuesFrom 0 0 n') =
+        SolidityABI.encodeCall ($entry).selector (($entry).params.map (·.toAbiType)) $(← valuesFrom n' 0 n') := $proof))
+
+/-- What the runtime does with a call that Solidity encodes: `encodedCall` for
+    every method of the table, and `encodeCall_f` for each `f` that takes a
+    struct. -/
 elab "tx_encoded_call " source:ident runtime:ident : command => Read.withRoom (serial := true) do
   let name ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo source
   let table := mkIdent (`_root_ ++ name ++ `methods)
   let distinct := mkIdent (`_root_ ++ name ++ `distinct)
   elabCommand (← `(theorem $(mkIdent `layoutsOK) : ABI.layoutsOK $table = true := by decide +kernel))
+  if let some (_,methods) := (tables.getState (← getEnv)).find? (·.1 == name) then
+    for m in methods, i in [0:methods.size] do flattened table m i
   let proof := mkIdent `bytecode
   let routed := (← getConstInfo name).value?.any fun v => v.isAppOf ``route
   let rule := mkIdent (if routed then ``runs_route else ``runs_encodeCall)
