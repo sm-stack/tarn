@@ -1293,6 +1293,8 @@ fn ethlib_audit_refuses_projects_it_does_not_cover() {
     };
 
     refused(&["audit", "--ethlib=glamsterdam"], "audit expects --ethlib or --ethlib=assume");
+    refused(&["audit", "--ethlib", "--fork", "prague"], "--fork expects osaka (or fusaka) or glamsterdam");
+    refused(&["audit", "--fork", "glamsterdam"], "--fork is for audit --ethlib");
     refused(&["ethlib", "build"], "expected ethlib fetch");
     fs::write(root.join("formal/Bridge.lean"), "def x := 1\n").unwrap();
     refused(&["audit", "--ethlib"], "a module of the bridge to EthLib is named Bridge too");

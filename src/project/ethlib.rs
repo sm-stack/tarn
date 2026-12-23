@@ -1,11 +1,13 @@
 //! `tarn audit --ethlib`: carry the bytecode theorem of a stateful project to
-//! frames of EthLib at Osaka, in a Lake package written to `out/ethlib`. An
+//! frames of EthLib, in a Lake package written to `out/ethlib`. `--fork`
+//! picks Osaka or Glamsterdam, whose package is `out/ethlib-glamsterdam`. An
 //! audit without the flag needs no EthLib. `tarn ethlib fetch` gets the pinned
 //! sources, and nothing else here uses the network.
 //!
 //! Not trusted: the generated module is checked by Lean and replayed. The
 //! scan of the bytes only picks which test the kernel then decides.
 use super::*;
+use super::tx::Fork;
 use sha2::{Digest, Sha256};
 use std::fmt::Write;
 
@@ -13,7 +15,7 @@ use std::fmt::Write;
 const PIN: &str = include_str!("../../bridges/ethlib/ethlib.pin");
 
 /// Modules of the bridge, and the one written here.
-const RESERVED: [&str; 5] = ["Bridge", "EthLib", "SolidityABI", "AxiomsCheck", "EthlibAudit"];
+const RESERVED: [&str; 6] = ["Bridge", "EthLib", "SolidityABI", "AxiomsCheck", "AxiomsCheckGlamsterdam", "EthlibAudit"];
 
 const AXIOMS: &str = "[propext, Classical.choice, Quot.sound]";
 
@@ -25,18 +27,83 @@ pub(super) enum Mode {
     Assumed,
 }
 
-impl Mode {
-    /// Take the flag out of the arguments of `audit`.
+/// What `--ethlib` and `--fork` ask for. The fork of `Tarn.toml` is another
+/// matter: it says what a deployed byte costs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Target {
+    mode: Mode,
+    fork: Fork,
+}
+
+impl Target {
+    /// Take the two flags out of the arguments of `audit`.
     pub(super) fn take(args: &[String]) -> Result<(Option<Self>, Vec<String>)> {
-        let (flags, rest): (Vec<_>, Vec<_>) = args.iter().cloned().partition(|a| a.starts_with("--ethlib"));
-        let mode = match &flags[..] {
-            [] => None,
-            [flag] if flag == "--ethlib" => Some(Self::Scanned),
-            [flag] if flag == "--ethlib=assume" => Some(Self::Assumed),
-            [_] => return Err("audit expects --ethlib or --ethlib=assume".into()),
-            _ => return Err("duplicate --ethlib".into()),
-        };
-        Ok((mode, rest))
+        let (mut mode, mut fork, mut rest) = (None, None, vec![]);
+        let mut args = args.iter();
+        while let Some(arg) = args.next() {
+            if arg.starts_with("--ethlib") {
+                let found = match arg.as_str() {
+                    "--ethlib" => Mode::Scanned,
+                    "--ethlib=assume" => Mode::Assumed,
+                    _ => return Err("audit expects --ethlib or --ethlib=assume, and the fork as --fork osaka or --fork glamsterdam".into()),
+                };
+                if mode.replace(found).is_some() {
+                    return Err("duplicate --ethlib".into());
+                }
+            } else if arg == "--fork" || arg.starts_with("--fork=") {
+                let name = arg.strip_prefix("--fork=").or_else(|| args.next().map(String::as_str));
+                let found = match name {
+                    Some("osaka" | "fusaka") => Fork::Osaka,
+                    Some("glamsterdam") => Fork::Glamsterdam,
+                    _ => return Err("--fork expects osaka (or fusaka) or glamsterdam".into()),
+                };
+                if fork.replace(found).is_some() {
+                    return Err("duplicate --fork".into());
+                }
+            } else {
+                rest.push(arg.clone());
+            }
+        }
+        match (mode, fork) {
+            (None, Some(_)) => Err("--fork is for audit --ethlib".into()),
+            (mode, fork) => Ok((mode.map(|mode| Self { mode, fork: fork.unwrap_or(Fork::Osaka) }), rest)),
+        }
+    }
+}
+
+/// How the bridge names what differs between its forks.
+struct Names {
+    /// Where `Msg` and `Frame` are.
+    space: &'static str,
+    /// The fork after a test of the scan, whose default is Osaka.
+    argument: &'static str,
+    refines: &'static str,
+    succeeds: &'static str,
+    /// The directory of the package under `out/`.
+    dir: &'static str,
+    title: &'static str,
+}
+
+impl Fork {
+    fn names(self) -> Names {
+        match self {
+            Fork::Osaka => Names {
+                space: "_root_.Osaka",
+                argument: "",
+                refines: "_root_.Osaka.Tx.runs_refines_ethlib_fusaka",
+                succeeds: "_root_.Osaka.Tx.no_oog_forgery_under_arbitrary_gas",
+                dir: "ethlib",
+                title: "Osaka",
+            },
+            Fork::Glamsterdam => Names {
+                space: "_root_.Osaka.Glamsterdam",
+                argument: " _root_.EthLib.Base.Fork.glamsterdam",
+                refines: "_root_.Osaka.Tx.runs_refines_ethlib_glamsterdam",
+                succeeds: "_root_.Osaka.Tx.no_oog_forgery_under_arbitrary_gas_glamsterdam",
+                dir: "ethlib-glamsterdam",
+                title: "Glamsterdam",
+            },
+        }
     }
 }
 
@@ -48,6 +115,8 @@ struct Reach {
     copies: Vec<usize>,
     /// Each jump to no known place inside.
     loose: Vec<usize>,
+    /// Each byte that Glamsterdam makes DUPN, SWAPN or EXCHANGE (EIP-8024).
+    deep: Vec<usize>,
     /// The last instruction falls through, or its data is cut.
     falls: bool,
 }
@@ -67,6 +136,7 @@ impl Reach {
                         found.closed.push((at, top.is_some()));
                     }
                     0x3c => found.copies.push(at),
+                    0xe6..=0xe8 => found.deep.push(at),
                     0x56 | 0x57 if !top.is_some_and(|word| below(word, code.len())) => found.loose.push(at),
                     _ => {}
                 }
@@ -96,8 +166,13 @@ pub(super) struct Test {
 
 impl Test {
     /// `tail` says that bytes follow `code` in the account.
-    fn choose(code: &[u8], tail: bool, immutables: usize) -> Result<Self> {
-        let Reach { closed, copies, loose, falls } = Reach::of(code);
+    fn choose(fork: Fork, code: &[u8], tail: bool, immutables: usize) -> Result<Self> {
+        let Reach { closed, copies, loose, deep, falls } = Reach::of(code);
+        if fork == Fork::Glamsterdam && !deep.is_empty() {
+            return Err(format!(
+                "the code can reach DUPN, SWAPN or EXCHANGE of EIP-8024 at {}. Glamsterdam runs them, the model has no rule for them and Tarn emits none",
+                places(&deep)).into());
+        }
         if !closed.is_empty() {
             let places = closed.iter().map(|&(pc, known)| format!("pc {pc} ({})",
                 if known { "gas 2^256 - 1" } else { "its gas is not pushed right before it" }));
@@ -124,10 +199,10 @@ impl Test {
 }
 
 /// The test for a code, or why there is none. With `Assumed` none is needed.
-pub(super) fn scan(mode: Mode, code: &[u8], embedded: &[u8], immutables: usize) -> Result<Option<Test>> {
+pub(super) fn scan(target: Target, code: &[u8], embedded: &[u8], immutables: usize) -> Result<Option<Test>> {
     let tail = !embedded.is_empty() || immutables > 0;
-    match mode {
-        Mode::Scanned => Test::choose(code, tail, immutables).map(Some),
+    match target.mode {
+        Mode::Scanned => Test::choose(target.fork, code, tail, immutables).map(Some),
         Mode::Assumed => Ok(None),
     }
 }
@@ -269,7 +344,8 @@ fn writable(name: &str) -> bool {
 
 /// The module that carries `Verified.bytecode` to EthLib. Its names are
 /// absolute, so nothing that the project opens or declares can stand in.
-fn module(entry: &str, statement: &Statement, test: Option<&Test>) -> Result<String> {
+fn module(fork: Fork, entry: &str, statement: &Statement, test: Option<&Test>) -> Result<String> {
+    let Names { space, argument, refines, succeeds, title, .. } = fork.names();
     for (what, name) in [("entry", Some(entry)), ("embedded initcode", statement.image.as_deref())] {
         if let Some(name) = name.filter(|name| !writable(name)) {
             return Err(format!("the {what} is named {name:?}. For --ethlib each part of its name has to be ASCII letters, digits and _, and it cannot be private").into());
@@ -290,31 +366,38 @@ fn module(entry: &str, statement: &Statement, test: Option<&Test>) -> Result<Str
     }
     let runtime = if front { format!("({runtime})") } else { runtime };
     let root = "(_root_.Osaka.start msg t u g)";
+    // What Glamsterdam adds: the premises, and where the proofs take them.
+    let (apart, more) = match fork {
+        Fork::Osaka => (String::new(), ""),
+        Fork::Glamsterdam => (format!("
+    (apart : msg.currentTarget ≠ _root_.EthLib.Execution.Evm.SYSTEM_ADDRESS)
+    (small : _root_.Osaka.Tx.SmallInit {root} z)"), " apart small"),
+    };
     let agree = format!("_root_.Osaka.Tx.Agree {root} z (_root_.{entry} cd s)");
     let mut text = format!("/- Generated by tarn audit --ethlib. Do not edit.
-   `Verified.bytecode` of this project for frames of EthLib at Osaka.
+   `Verified.bytecode` of this project for frames of EthLib at {title}.
    What each premise means: bridges/ethlib/README.md of the Tarn library. -/
 import Statements
 import Bridge.Scan
 
 namespace EthlibAudit
 
-variable {{msg : _root_.Osaka.Msg}} {{t : _root_.EthLib.Execution.State.TransactionState}}
-  {{u : _root_.EthLib.Execution.Evm.Substate}} {{g : _root_.Nat}} {{z : _root_.Osaka.Frame}}
+variable {{msg : {space}.Msg}} {{t : _root_.EthLib.Execution.State.TransactionState}}
+  {{u : _root_.EthLib.Execution.Evm.Substate}} {{g : _root_.Nat}} {{z : {space}.Frame}}
 
 /-- A frame with enough gas ends as the source does, reverts included. -/
 theorem refines {binders}
-    (ex : _root_.Osaka.Tx.Execution cd s {runtime} msg t u g z true)
+    (ex : _root_.Osaka.Tx.Execution cd s {runtime} msg t u g z true){apart}
     (paid : _root_.Osaka.Tx.Funded {root} z) :
     {agree} :=
-  _root_.Osaka.Tx.runs_refines_ethlib_fusaka ex {proof} paid
+  {refines} ex {proof}{more} paid
 
 /-- With any gas, a frame that succeeds does what the source does. -/
 theorem succeeds {binders}
-    (ex : _root_.Osaka.Tx.Execution cd s {runtime} msg t u g z false)
+    (ex : _root_.Osaka.Tx.Execution cd s {runtime} msg t u g z false){apart}
     (guarded : _root_.Osaka.Discipline {root} z) (success : z.error = _root_.Option.none) :
     {agree} :=
-  _root_.Osaka.Tx.no_oog_forgery_under_arbitrary_gas ex {proof} guarded success
+  {succeeds} ex {proof}{more} guarded success
 ");
     let mut names = vec!["refines", "succeeds"];
     if let Some(test) = test {
@@ -331,18 +414,18 @@ theorem succeeds {binders}
         };
         write!(text, "
 /-- No run of the code reaches a closed STATICCALL{}. -/
-theorem scanned : _root_.Osaka.Tx.{} {copies} _root_.Verified.code = true := by decide +kernel
+theorem scanned : _root_.Osaka.Tx.{} {copies} _root_.Verified.code{argument} = true := by decide +kernel
 
 /-- So a frame that starts with this code needs neither `Matches` nor
     `Discipline`. -/
 theorem started {binders}{blank}
-    (h : _root_.Osaka.Tx.Started cd s {runtime} msg t u g z) :
+    (h : _root_.Osaka.Tx.Started cd s {runtime} msg t u g z){apart} :
     (_root_.Osaka.Tx.Funded {root} z → {agree}) ∧
     (z.error = _root_.Option.none → {agree}) :=
-  have ok : _root_.Osaka.Tx.Scanned {copies} {runtime} := {scan}
-  ⟨fun paid => _root_.Osaka.Tx.runs_refines_ethlib_fusaka (h.execution ok {given}) {proof} paid,
-    fun good => _root_.Osaka.Tx.no_oog_forgery_under_arbitrary_gas (h.execution ok {given})
-      {proof} (h.guarded ok) good⟩
+  have ok : _root_.Osaka.Tx.Scanned {copies} {runtime}{argument} := {scan}
+  ⟨fun paid => {refines} (h.execution ok {given}) {proof}{more} paid,
+    fun good => {succeeds} (h.execution ok {given})
+      {proof}{more} (h.guarded ok) good⟩
 ", if copies { ". It copies code of accounts" } else { " or an EXTCODECOPY" }, test.name).unwrap();
         names.push("started");
     }
@@ -357,11 +440,11 @@ theorem started {binders}{blank}
 
 /// Write the package, build it and replay it. Called in `formal/` after the
 /// audit of the project, whose probe wrote `report`.
-pub(super) fn audit(sources: &Sources, mode: Mode, name: &str, entry: &str, claim: &audit::Claim, report: &str) -> Result<()> {
+pub(super) fn audit(sources: &Sources, target: Target, name: &str, entry: &str, claim: &audit::Claim, report: &str) -> Result<()> {
     let statement: Statement = inspect::tx_report(report, "Tx statement ")?;
-    let test = scan(mode, claim.code, claim.embedded, statement.immutables)?;
-    let text = module(entry, &statement, test.as_ref())?;
-    let dir = Path::new("../out/ethlib");
+    let test = scan(target, claim.code, claim.embedded, statement.immutables)?;
+    let text = module(target.fork, entry, &statement, test.as_ref())?;
+    let dir = &Path::new("../out").join(target.fork.names().dir);
     fs::create_dir_all(dir)?;
     let write = |file: &str, text: &str| write_changed(&dir.join(file).to_string_lossy(), text);
     write("lean-toolchain", &fs::read_to_string(sources.library.join("lean-toolchain"))?)?;
@@ -375,14 +458,20 @@ pub(super) fn audit(sources: &Sources, mode: Mode, name: &str, entry: &str, clai
     eprintln!("Replaying every proof of the bridge in a fresh kernel.");
     run_command(offline("lake").current_dir(dir).args(["env", "leanchecker", "--fresh", "EthlibAudit"]))?;
     checked(&sources.library)?;
-    print!("{}", summary(name, &statement, test.as_ref(), claim));
+    print!("{}", summary(target.fork, name, &statement, test.as_ref(), claim));
     Ok(())
 }
 
-fn summary(name: &str, statement: &Statement, test: Option<&Test>, claim: &audit::Claim) -> String {
-    let mut said = format!("\n  EthLib refinement of {name}, out/ethlib/EthlibAudit.lean\n");
+fn summary(fork: Fork, name: &str, statement: &Statement, test: Option<&Test>, claim: &audit::Claim) -> String {
+    let mut said = format!("\n  EthLib refinement of {name}, out/{}/EthlibAudit.lean\n", fork.names().dir);
     let mut line = |head: &str, text: &str| writeln!(said, "  {head:<12}{text}").unwrap();
-    line("EthLib", &format!("commit {}, fork fusaka (Osaka)", PIN.trim()));
+    line("EthLib", &format!("commit {}, fork {}", PIN.trim(), match fork {
+        Fork::Osaka => "fusaka (Osaka)",
+        Fork::Glamsterdam => "glamsterdam",
+    }));
+    if fork == Fork::Glamsterdam {
+        line("Gas", "StateGasMeter: execution gas, and the state gas of EIP-8037 in a reservoir");
+    }
     line("Runtime", &format!("SHA-256 {:x}", Sha256::digest([claim.code, claim.embedded].concat())));
     match test {
         Some(test) => {
@@ -391,6 +480,9 @@ fn summary(name: &str, statement: &Statement, test: Option<&Test>, claim: &audit
                 line("", "no run reaches an EXTCODECOPY");
             } else {
                 line("", &format!("EXTCODECOPY at {}, whose answer is EthLib's", places(&test.copies)));
+            }
+            if fork == Fork::Glamsterdam {
+                line("", "no run reaches DUPN, SWAPN or EXCHANGE (0xe6 to 0xe8, EIP-8024)");
             }
         }
         None => line("Scan", "not asked for (--ethlib=assume)"),
@@ -402,6 +494,12 @@ fn summary(name: &str, statement: &Statement, test: Option<&Test>, claim: &audit
     }
     line("Assumed", "the frame starts with this runtime, and the call, the account's storage,");
     line("", "balance and logs, the block and the hash function are those of the model");
+    if fork == Fork::Glamsterdam {
+        line("", "apart: msg.currentTarget ≠ SYSTEM_ADDRESS, whose transfer logs (EIP-7708)");
+        line("", "would count as the account's own");
+        line("", "small: init.len ≤ 49152 at each CREATE and CREATE2 of the frame. The model");
+        line("", "halts above that, and Glamsterdam only above 131072");
+    }
     if statement.immutables > 0 {
         line("", &format!("{} immutable words follow the code, and codeAt has both", statement.immutables));
     }
@@ -413,7 +511,10 @@ fn summary(name: &str, statement: &Statement, test: Option<&Test>, claim: &audit
             line("", "Discipline (succeeds): a closed STATICCALL that fails ends in a failure");
         }
     }
-    line("Not covered", "the transaction around the frame, how much gas is enough, and Glamsterdam");
+    line("Not covered", &format!("the transaction around the frame, how much gas is enough, and {}", match fork {
+        Fork::Osaka => "Glamsterdam",
+        Fork::Glamsterdam => "Osaka",
+    }));
     line("", "ether that others send to the account");
     if claim.creation.is_some() {
         line("", "the constructor: these theorems are of the runtime only");
@@ -436,7 +537,7 @@ mod tests {
     }
 
     fn refusal(code: &[u8], tail: bool, immutables: usize) -> String {
-        Test::choose(code, tail, immutables).unwrap_err().to_string()
+        Test::choose(Fork::Osaka, code, tail, immutables).unwrap_err().to_string()
     }
 
     /// The examples that the kernel decides in Bridge/Scan.lean, but for those
@@ -448,20 +549,22 @@ mod tests {
         for line in source.lines().filter(|line| !line.contains("bytesOf")) {
             let Some(rest) = line.strip_prefix("example : ") else { continue };
             let (test, rest) = rest.split_once(" [").unwrap();
-            let (list, rest) = rest.split_once("] = ").unwrap();
+            let (list, rest) = rest.split_once(']').unwrap();
+            let (fork, rest) = rest.split_once(" = ").unwrap();
             let code: Vec<u8> = list.split(',').map(|n| match n.strip_prefix("0x") {
                 Some(hex) => u8::from_str_radix(hex, 16).unwrap(),
                 None => n.parse().unwrap(),
             }).collect();
 
-            let Reach { closed, copies, loose, falls } = Reach::of(&code);
+            let Reach { closed, copies, loose, deep, falls } = Reach::of(&code);
 
-            let plain = closed.is_empty() && (copies.is_empty() || test.ends_with("true"));
+            let known = deep.is_empty() || fork != " .glamsterdam";
+            let plain = known && closed.is_empty() && (copies.is_empty() || test.ends_with("true"));
             let holds = if test.starts_with("tight") { plain && loose.is_empty() && !falls } else { plain };
             assert_eq!(holds, rest.starts_with("true"), "{line}");
             seen += 1;
         }
-        assert!(seen >= 17, "{seen}");
+        assert!(seen >= 25, "{seen}");
         let call = |low: u8| [&[0x7f][..], &[0xff; 31], &[low, 0xfa]].concat();
         assert_eq!(Reach::of(&call(0xff)).closed, [(33, true)]);
         assert!(Reach::of(&call(0xfe)).closed.is_empty());
@@ -472,23 +575,28 @@ mod tests {
         let jump = [0x60, 3, 0x56, 0x5b, 0];
         let deep = [0x60, 5, 0x80, 0x56, 0, 0x5b, 0];
 
-        assert_eq!(Test::choose(&jump, true, 3).unwrap(), Test { name: "tightCode", copies: vec![] });
-        assert_eq!(Test::choose(&deep, false, 0).unwrap(), Test { name: "plainCode", copies: vec![] });
+        assert_eq!(Test::choose(Fork::Osaka, &jump, true, 3).unwrap(), Test { name: "tightCode", copies: vec![] });
+        assert_eq!(Test::choose(Fork::Osaka, &deep, false, 0).unwrap(), Test { name: "plainCode", copies: vec![] });
         assert!(refusal(&deep, true, 0).contains("the jump at pc 3 has no pushed destination"));
         assert!(refusal(&[0x5f], true, 1).contains("falls through"));
-        assert_eq!(Test::choose(&[0x5f, 0x3c, 0], false, 0).unwrap(), Test { name: "tightCode", copies: vec![1] });
+        assert_eq!(Test::choose(Fork::Osaka, &[0x5f, 0x3c, 0], false, 0).unwrap(), Test { name: "tightCode", copies: vec![1] });
         assert!(refusal(&[0x5f, 0x3c, 0], true, 1).contains("copies another account's code at pc 1"));
         assert!(refusal(&[0x5a, 0xfa, 0], false, 0).contains("pc 1 (its gas is not pushed right before it)"));
+        for op in [0xe6, 0xe7, 0xe8] {
+            let choose = |fork| Test::choose(fork, &[0x5f, op, 0, 0], false, 0);
+            assert_eq!(choose(Fork::Osaka).unwrap().name, "tightCode");
+            assert!(choose(Fork::Glamsterdam).unwrap_err().to_string().contains("EIP-8024 at pc 1"));
+        }
     }
 
     #[test]
     fn the_module_states_the_theorem_that_the_probe_saw() {
         let test = |copies| Test { name: "tightCode", copies };
 
-        let plain = module("dispatch", &statement(None, 0), Some(&test(vec![]))).unwrap();
-        let both = module("Pool.dispatch", &statement(Some("Pool.child"), 3), Some(&test(vec![]))).unwrap();
-        let copies = module("dispatch", &statement(Some("Wallet.initcode"), 0), Some(&test(vec![7]))).unwrap();
-        let assumed = module("dispatch", &statement(None, 0), None).unwrap();
+        let plain = module(Fork::Osaka, "dispatch", &statement(None, 0), Some(&test(vec![]))).unwrap();
+        let both = module(Fork::Osaka, "Pool.dispatch", &statement(Some("Pool.child"), 3), Some(&test(vec![]))).unwrap();
+        let copies = module(Fork::Osaka, "dispatch", &statement(Some("Wallet.initcode"), 0), Some(&test(vec![7]))).unwrap();
+        let assumed = module(Fork::Osaka, "dispatch", &statement(None, 0), None).unwrap();
 
         assert!(plain.contains("(ex : _root_.Osaka.Tx.Execution cd s _root_.Verified.code msg t u g z true)"));
         assert!(plain.contains("tightCode false _root_.Verified.code = true := by decide +kernel"));
@@ -503,27 +611,61 @@ mod tests {
         }
     }
 
+    /// The two forks differ in what the theorems ask, and in nothing else
+    /// that a reader has to compare.
+    #[test]
+    fn the_module_of_glamsterdam_adds_its_two_premises() {
+        let test = Test { name: "tightCode", copies: vec![] };
+        let of = |fork, test| module(fork, "dispatch", &statement(Some("Child.code"), 1), test).unwrap();
+
+        let osaka = of(Fork::Osaka, Some(&test));
+        let text = of(Fork::Glamsterdam, Some(&test));
+        let assumed = of(Fork::Glamsterdam, None);
+
+        let apart = "\n    (apart : msg.currentTarget ≠ _root_.EthLib.Execution.Evm.SYSTEM_ADDRESS)";
+        let small = "\n    (small : _root_.Osaka.Tx.SmallInit (_root_.Osaka.start msg t u g) z)";
+        assert_eq!((text.matches(apart).count(), text.matches(small).count()), (3, 3));
+        assert_eq!((assumed.matches(apart).count(), assumed.matches(small).count()), (2, 2));
+        assert!(!osaka.contains("apart") && !osaka.contains("small") && !osaka.contains("lamsterdam"));
+        assert!(!text.contains("fusaka") && !text.contains("under_arbitrary_gas ex"));
+        assert!(text.contains("tightCode false _root_.Verified.code _root_.EthLib.Base.Fork.glamsterdam = true"));
+        let same = text.replace(apart, "").replace(small, "").replace(" apart small", "")
+            .replace(" _root_.EthLib.Base.Fork.glamsterdam", "").replace("Osaka.Glamsterdam.", "Osaka.")
+            .replace("ethlib_glamsterdam", "ethlib_fusaka").replace("gas_glamsterdam", "gas")
+            .replace("at Glamsterdam.", "at Osaka.");
+        assert_eq!(same, osaka);
+    }
+
     #[test]
     fn no_name_of_the_project_adds_a_premise() {
         let forged = "x) msg t u g z true) (no : False) (ex : _root_.Osaka.Tx.Execution cd s (_root_.Verified.code ++ _root_.x";
-        let refused = |entry: &str, image: Option<&str>| module(entry, &statement(image, 0), None).unwrap_err().to_string();
+        let refused = |entry: &str, image: Option<&str>| module(Fork::Osaka, entry, &statement(image, 0), None).unwrap_err().to_string();
 
         for name in [forged, "a b", "«a»", "a\nb", "a--", "a-b", "a..b", "", "1a", "_private.Main.0.a", "a✝", "é"] {
             assert!(refused("dispatch", Some(name)).contains("the embedded initcode is named"), "{name}");
             assert!(refused(name, None).contains("the entry is named"), "{name}");
         }
         for name in ["Child.code", "_a1.b_2"] {
-            assert!(module(name, &statement(Some(name), 1), None).is_ok(), "{name}");
+            assert!(module(Fork::Osaka, name, &statement(Some(name), 1), None).is_ok(), "{name}");
         }
     }
 
     #[test]
-    fn the_flag_stands_anywhere_and_once() {
-        let take = |args: &[&str]| Mode::take(&args.iter().map(|a| a.to_string()).collect::<Vec<_>>());
+    fn the_flags_stand_anywhere_and_once() {
+        let take = |args: &[&str]| Target::take(&args.iter().map(|a| a.to_string()).collect::<Vec<_>>());
+        let target = |mode, fork| Some(Target { mode, fork });
 
         assert_eq!(take(&["0x00"]).unwrap(), (None, vec!["0x00".into()]));
-        assert_eq!(take(&["--ethlib", "0x00"]).unwrap(), (Some(Mode::Scanned), vec!["0x00".into()]));
-        assert_eq!(take(&["0x00", "--ethlib=assume"]).unwrap(), (Some(Mode::Assumed), vec!["0x00".into()]));
-        assert!(take(&["--ethlib=all"]).is_err() && take(&["--ethlib", "--ethlib"]).is_err());
+        assert_eq!(take(&["--ethlib", "0x00"]).unwrap(), (target(Mode::Scanned, Fork::Osaka), vec!["0x00".into()]));
+        assert_eq!(take(&["0x00", "--ethlib=assume"]).unwrap(), (target(Mode::Assumed, Fork::Osaka), vec!["0x00".into()]));
+        assert_eq!(take(&["--fork", "glamsterdam", "0x00", "--ethlib"]).unwrap(), (target(Mode::Scanned, Fork::Glamsterdam), vec!["0x00".into()]));
+        assert_eq!(take(&["--ethlib", "--fork=glamsterdam"]).unwrap(), (target(Mode::Scanned, Fork::Glamsterdam), vec![]));
+        for name in ["osaka", "fusaka"] {
+            assert_eq!(take(&["--ethlib", "--fork", name]).unwrap(), (target(Mode::Scanned, Fork::Osaka), vec![]));
+        }
+        for bad in [&["--ethlib=all"][..], &["--ethlib", "--ethlib"], &["--fork", "osaka"], &["--ethlib", "--fork"],
+            &["--ethlib", "--fork", "prague"], &["--ethlib", "--fork", "osaka", "--fork", "osaka"]] {
+            assert!(take(bad).is_err(), "{bad:?}");
+        }
     }
 }

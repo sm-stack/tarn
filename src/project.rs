@@ -53,7 +53,7 @@ Usage: tarn <command> [options]
   build [--fast] [--runs N] [--verify-ir] [--strict-trials]
   ship [--fast] [--runs N]
   audit [--checker leanchecker|leap|both] [file|0xHEX [rom-file|0xHEX]]
-  audit --ethlib[=assume] [file|0xHEX] | ethlib fetch
+  audit --ethlib[=assume] [--fork osaka|glamsterdam] [file|0xHEX] | ethlib fetch
   export --sol | deploy [--rpc-url URL --broadcast]
 
   -j N     Bound concurrent Lean jobs (default CHECK_JOBS or min(CPUs, max(2, RAM GiB / 3)), fallback up to four)
@@ -70,7 +70,8 @@ Usage: tarn <command> [options]
            theorem's statement reaches and fail on any axiom outside the allowed set
   Tx       Set kind = \"tx\" and entry in Tarn.toml for check, build, verify, ship, export, inspect and audit
   audit    Recheck the proof and compare deployed runtime bytes with Verified.code
-           With --ethlib (Tx only), also carry the theorem to frames of Ethereum's EthLib at Osaka
+           With --ethlib (Tx only), also carry the theorem to frames of Ethereum's EthLib,
+           at Osaka or with --fork glamsterdam
            With --ethlib=assume, leave closed STATICCALLs and code copies as premises there
   ethlib fetch  Download the pinned EthLib sources, once for each Tarn checkout
   ship     Run check, test, build, inspect, verify and audit in order (a Tx project has no test)
