@@ -1761,17 +1761,19 @@ EthLib. The module has these theorems about your entry:
 A closed STATICCALL has the gas operand 2^256 - 1, as `Tx.recover` and calls
 of pinned code have. What it answers is an assumption about the chain, so the
 audit refuses such a code with the place of the call, and one whose gas operand is
-not pushed right before the call. `tarn audit --ethlib=assume` then writes
+not pushed right before the call. In a call by `Tx.static` or `Query.static`,
+pass `W - 2`, which forwards all gas too and makes the answer EthLib's. For the
+others `tarn audit --ethlib=assume` writes
 `refines` and `succeeds` alone, with the assumption as a premise. A code that
 copies the code of accounts passes with the premise `blank`: the model's chain
 function has none, so that EthLib answers each copy. Together with immutable
 words that premise would contradict the theorem's own, and needs `=assume` too.
 
-The summary lists what is assumed and what is not covered: the transaction
-around the frame, how much gas is enough, ether sent by others, the
 The audit writes the names of the entry and of the initcode that it embeds into
 these theorems, so each part of them has to be ASCII letters, digits and `_`.
 
+The summary lists what is assumed and what is not covered: the transaction
+around the frame, how much gas is enough, ether sent by others, the
 constructor, the code of created children and Glamsterdam. The theorems depend on
 `Classical.choice`, which comes with EthLib. `Verified.bytecode` does not.
 [The bridge](../bridges/ethlib/README.md#what-the-premises-mean) defines each
