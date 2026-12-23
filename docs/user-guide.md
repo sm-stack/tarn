@@ -1773,7 +1773,8 @@ words that premise would contradict the theorem's own, and needs `=assume` too.
 
 `--fork` takes `osaka`, which is the default and also goes by EthLib's name
 `fusaka`, or `glamsterdam`. It has nothing to do with `fork` in `Tarn.toml`,
-which only says what a deployed byte costs. For Glamsterdam the package is `out/ethlib-glamsterdam/`
+which only says what a deployed byte costs. Where the two differ, the audit
+says so in one line. For Glamsterdam the package is `out/ethlib-glamsterdam/`
 and the gas is EthLib's `StateGasMeter`: the state gas of EIP-8037 is paid from
 the reservoir first, and from execution gas once that is empty. The theorems
 have up to two more premises:

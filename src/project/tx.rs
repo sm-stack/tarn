@@ -258,6 +258,9 @@ impl TxProject {
     fn refine(&self, supplied: Option<Vec<u8>>, target: ethlib::Target) -> Result<()> {
         // What needs no proof is refused before one, which takes longer.
         let sources = ethlib::Sources::find()?;
+        if let Some(note) = target.note(self.fork) {
+            eprintln!("{note}");
+        }
         if Path::new("../out/Witness.hex").exists() {
             let bytes = audit::input("../out/Witness.hex")?;
             let (code, tail) = self.parts(&bytes)?;

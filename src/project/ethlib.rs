@@ -72,6 +72,14 @@ impl Target {
             (mode, fork) => Ok((mode.map(|mode| Self { mode, fork: fork.unwrap_or(Fork::Osaka) }), rest)),
         }
     }
+
+    /// One line for a project that is priced for the other fork.
+    pub(super) fn note(self, project: Fork) -> Option<String> {
+        let (title, other) = (self.fork.names().title, project.names().title);
+        (self.fork != project).then(|| format!(
+            "note: --ethlib audits at {title}, and the project is built for {other} (fork in Tarn.toml, which only prices a deployed byte). To audit at {other}, add --fork {}",
+            other.to_lowercase()))
+    }
 }
 
 /// How the bridge names what differs between its forks.
@@ -714,6 +722,21 @@ mod tests {
             assert!(text.contains(SYSTEM_ADDRESS) && text.contains("audit/glamsterdam/Erc20.lean"));
         }
         assert!(!proves(&osaka) && !assumes(&osaka) && !osaka.contains("SYSTEM_ADDRESS"));
+    }
+
+    #[test]
+    fn one_line_tells_the_two_forks_apart() {
+        let note = |project, fork| Target { mode: Mode::Scanned, fork }.note(project);
+
+        let osaka = note(Fork::Glamsterdam, Fork::Osaka).unwrap();
+        let glamsterdam = note(Fork::Osaka, Fork::Glamsterdam).unwrap();
+
+        assert!(osaka.contains("audits at Osaka") && osaka.ends_with("add --fork glamsterdam"), "{osaka}");
+        assert!(glamsterdam.contains("audits at Glamsterdam") && glamsterdam.ends_with("add --fork osaka"), "{glamsterdam}");
+        assert_eq!(osaka.lines().count(), 1);
+        for fork in [Fork::Osaka, Fork::Glamsterdam] {
+            assert_eq!(note(fork, fork), None);
+        }
     }
 
     #[test]
