@@ -37,34 +37,47 @@ private def cutsOf : List Part → Option (List Nat × List (Nat × Nat))
 -- For the reader equation reduce just the referenced nodes. Reducing
 -- evalFrom at each bind would materialize every unrelated method too.
 -- The kernel unfolds a taller word operation before it decides an `if`,
--- so the test on the operands is a match.
-private def lookup (g : Nodes) (cd : TxCall) (hash : List Nat → Nat) (e : Kernel.Env) : Nat → Nat → Nat
+-- so the test on the operands is a match. A node comes from the trie `x`:
+-- a walk of the list would make each method pay for all before it.
+private def node? (x : Graph) (i : Nat) : Option Kernel.Node :=
+  match Nat.blt i x.size with
+  | true => x.nodes.get i
+  | false => none
+
+private theorem node?_at {g : Nodes} {x : Graph} (ok : x.Valid g) {i nd} (h : node? x i = some nd) :
+    Kernel.nodeAt g i = some nd := by
+  unfold node? at h
+  split at h
+  · exact Kernel.graph_node ok (Nat.blt_eq.mp ‹_›) h
+  · contradiction
+
+private def lookup (x : Graph) (g : Nodes) (cd : TxCall) (hash : List Nat → Nat) (e : Kernel.Env) : Nat → Nat → Nat
   | 0, i => value g cd e i
   | n+1, i =>
-    match Kernel.nodeAt g i with
-    | some (.num x) => x
-    | some (.word x) => cd.toCall x
+    match node? x i with
+    | some (.num v) => v
+    | some (.word v) => cd.toCall v
     | some .size => cd.size % W
-    | some (.read x) =>
-      match Nat.blt x i with
-      | true => cd.toCall (lookup g cd hash e n x)
+    | some (.read j) =>
+      match Nat.blt j i with
+      | true => cd.toCall (lookup x g cd hash e n j)
       | false => value g cd e i
     | some (.hashOf ps) =>
       match cutsOf ps with
       | some (xs,cuts) =>
         match allBelowB i xs with
-        | true => cd.toCall.hashParts (xs.map (lookup g cd hash e n)) cuts
+        | true => cd.toCall.hashParts (xs.map (lookup x g cd hash e n)) cuts
         | false => value g cd e i
       | none => value g cd e i
     | some .value => cd.value % W
     | some (.wvar j) => e.word j
     | some (.keccak xs) =>
       match allBelowB i xs with
-      | true => hash (xs.map (lookup g cd hash e n))
+      | true => hash (xs.map (lookup x g cd hash e n))
       | false => value g cd e i
     | some (.op op xs) =>
       match allBelowB i xs with
-      | true => scalar op (xs.map (lookup g cd hash e n))
+      | true => scalar op (xs.map (lookup x g cd hash e n))
       | false => value g cd e i
     | _ => value g cd e i
 
@@ -98,15 +111,15 @@ private theorem den_parts {g : Nodes} {cd : TxCall} {e i ps xs cuts} (h : Kernel
   rw [bytes]
   rfl
 
-private theorem lookup_eq (g : Nodes) (cd : TxCall) (e : Kernel.Env) (n : Nat) :
-    lookup g cd cd.toCall.hashWords e n = value g cd e := by
+private theorem lookup_eq {x : Graph} {g : Nodes} (ok : x.Valid g) (cd : TxCall) (e : Kernel.Env) (n : Nat) :
+    lookup x g cd cd.toCall.hashWords e n = value g cd e := by
   induction n with
   | zero => rfl
   | succ n ih =>
     funext i
     rw [lookup]
     split <;> try rfl
-    all_goals rename_i hn
+    all_goals rename_i hn; replace hn := node?_at ok hn
     · exact (Kernel.den_num _ _ _ _ _ hn).symm
     · exact (Kernel.den_word _ _ _ _ _ hn).symm
     · exact (Kernel.den_size _ _ _ _ _ hn).symm
@@ -143,54 +156,55 @@ private theorem pair (cd : TxCall) (x y : Nat) :
     hashPair cd x y = cd.toCall.hashWords [x,y] := by
   simp [hashPair, Call.hashWords, Kernel.wordBytes_eq, bytes_mod]
 
-def sourceRun (a : Entry) (cd : TxCall) (hash : List Nat → Nat) (s : Own) (ex : Extra := {}) :=
-  a.body.eval (fun e => lookup a.nodes cd hash e a.nodes.length) cd ex (fun _ _ => .halts) Kernel.noEnv s
+/-- The run of `a` as the reader's equation has it: node by node, from `x`. -/
+def sourceRun (a : Entry) (x : Graph) (cd : TxCall) (hash : List Nat → Nat) (s : Own) (ex : Extra := {}) :=
+  a.body.eval (fun e => lookup x a.nodes cd hash e x.size) cd ex (fun _ _ => .halts) Kernel.noEnv s
 
 def Represents (cd : TxCall) (hash : List Nat → Nat) :=
   ∀ x y, hashPair cd x y = hash [x,y]
 
-theorem linkedWith (a : Entry) (f : List Nat → List Nat → Tx (List Nat))
+theorem linkedWith (a : Entry) {x : Graph} (ok : x.Valid a.nodes) (f : List Nat → List Nat → Tx (List Nat))
     (h : ∀ image args cd hash, Represents cd hash → ∀ s,
-      f image args cd s = sourceRun a cd hash s ⟨[],image,args⟩) (image args : List Nat) :
+      f image args cd s = sourceRun a x cd hash s ⟨[],image,args⟩) (image args : List Nat) :
     f image args = a.runWith image args := by
   funext cd s
   rw [h image args cd cd.toCall.hashWords (pair cd)]
   unfold sourceRun Entry.runWith Flow.run
-  rw [show (fun e => lookup a.nodes cd cd.toCall.hashWords e a.nodes.length) = value a.nodes cd from
-    funext fun e => lookup_eq _ _ e _]
+  rw [show (fun e => lookup x a.nodes cd cd.toCall.hashWords e x.size) = value a.nodes cd from
+    funext fun e => lookup_eq ok _ e _]
 
-theorem linked (a : Entry) (f : Tx (List Nat))
-    (h : ∀ cd hash, Represents cd hash → ∀ s, f cd s = sourceRun a cd hash s) : f = a.run := by
+theorem linked (a : Entry) {x : Graph} (ok : x.Valid a.nodes) (f : Tx (List Nat))
+    (h : ∀ cd hash, Represents cd hash → ∀ s, f cd s = sourceRun a x cd hash s) : f = a.run := by
   funext cd s
   rw [h cd cd.toCall.hashWords (pair cd)]
   unfold sourceRun Entry.run Entry.runWith Flow.run
-  rw [show (fun e => lookup a.nodes cd cd.toCall.hashWords e a.nodes.length) = value a.nodes cd from
-    funext fun e => lookup_eq _ _ e _]
+  rw [show (fun e => lookup x a.nodes cd cd.toCall.hashWords e x.size) = value a.nodes cd from
+    funext fun e => lookup_eq ok _ e _]
 
 /-- The entry of an account whose code ends in `n` immutable words. -/
 def Entry.runData (a : Entry) (n : Nat) : Tx (List Nat) := fun cd => a.runWith [] (ownData n cd) cd
 
-theorem linkedData (a : Entry) (n : Nat) (f : Tx (List Nat))
-    (h : ∀ cd hash, Represents cd hash → ∀ s, f cd s = sourceRun a cd hash s ⟨[],[],ownData n cd⟩) :
+theorem linkedData (a : Entry) {x : Graph} (ok : x.Valid a.nodes) (n : Nat) (f : Tx (List Nat))
+    (h : ∀ cd hash, Represents cd hash → ∀ s, f cd s = sourceRun a x cd hash s ⟨[],[],ownData n cd⟩) :
     f = a.runData n := by
   funext cd s
   rw [h cd cd.toCall.hashWords (pair cd)]
   unfold sourceRun Entry.runData Entry.runWith Flow.run
-  rw [show (fun e => lookup a.nodes cd cd.toCall.hashWords e a.nodes.length) = value a.nodes cd from
-    funext fun e => lookup_eq _ _ e _]
+  rw [show (fun e => lookup x a.nodes cd cd.toCall.hashWords e x.size) = value a.nodes cd from
+    funext fun e => lookup_eq ok _ e _]
 
 /-- Both: the image after the code, then the immutable words. -/
 def Entry.runBoth (a : Entry) (image : List Nat) (n : Nat) : Tx (List Nat) := fun cd =>
   a.runWith image (ownData n cd) cd
 
-theorem linkedBoth (a : Entry) (image : List Nat) (n : Nat) (f : Tx (List Nat))
-    (h : ∀ cd hash, Represents cd hash → ∀ s, f cd s = sourceRun a cd hash s ⟨[],image,ownData n cd⟩) :
+theorem linkedBoth (a : Entry) {x : Graph} (ok : x.Valid a.nodes) (image : List Nat) (n : Nat) (f : Tx (List Nat))
+    (h : ∀ cd hash, Represents cd hash → ∀ s, f cd s = sourceRun a x cd hash s ⟨[],image,ownData n cd⟩) :
     f = a.runBoth image n := by
   funext cd s
   rw [h cd cd.toCall.hashWords (pair cd)]
   unfold sourceRun Entry.runBoth Entry.runWith Flow.run
-  rw [show (fun e => lookup a.nodes cd cd.toCall.hashWords e a.nodes.length) = value a.nodes cd from
-    funext fun e => lookup_eq _ _ e _]
+  rw [show (fun e => lookup x a.nodes cd cd.toCall.hashWords e x.size) = value a.nodes cd from
+    funext fun e => lookup_eq ok _ e _]
 
 open Lean Meta in
 /-- The number of immutable words in the equation `eq` of an entry. -/
@@ -199,14 +213,14 @@ def runWords (eq : Name) : MetaM (Option Nat) := do
   if rhs.isAppOf ``Entry.runData || rhs.isAppOf ``Entry.runBoth then getNatValue? rhs.appArg! else return none
 
 /-- The entry of an account whose code ends in the image its creations run. -/
-theorem linkedImage (a : Entry) (image : List Nat) (f : Tx (List Nat))
-    (h : ∀ cd hash, Represents cd hash → ∀ s, f cd s = sourceRun a cd hash s ⟨[],image,[]⟩) :
+theorem linkedImage (a : Entry) {x : Graph} (ok : x.Valid a.nodes) (image : List Nat) (f : Tx (List Nat))
+    (h : ∀ cd hash, Represents cd hash → ∀ s, f cd s = sourceRun a x cd hash s ⟨[],image,[]⟩) :
     f = a.runWith image [] := by
   funext cd s
   rw [h cd cd.toCall.hashWords (pair cd)]
   unfold sourceRun Entry.runWith Flow.run
-  rw [show (fun e => lookup a.nodes cd cd.toCall.hashWords e a.nodes.length) = value a.nodes cd from
-    funext fun e => lookup_eq _ _ e _]
+  rw [show (fun e => lookup x a.nodes cd cd.toCall.hashWords e x.size) = value a.nodes cd from
+    funext fun e => lookup_eq ok _ e _]
 
 open Lean Meta in
 /-- The image in the equation `eq` of an entry, a definition. -/
