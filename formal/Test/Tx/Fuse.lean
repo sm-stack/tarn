@@ -33,9 +33,30 @@ example : fused (.read (.slot 0) 4 (.choose 4 (.read (.slot 0) 5 (.finish [5])) 
 private def loop (body rest : Flow) : Flow := .loop ⟨9,0,3,8,1,[10],[4]⟩ body rest
 
 -- What stands between two reads of slot 5 and may change it, or ends what is known.
-example : ([(.write false 3 1),(.ask (.call 1 1 1) (.words []) 6),(.create 1 none (.plain (.words [])) 6),
-    (.recover [0,0,0,0] 6),(.branch 4 (.write false 0 1 .pass) .pass),(loop (.write false 3 1 (.next [10] [4]))),
+example : ([(.write false 3 1),(.create 1 none (.plain (.words [])) 6),
+    (.branch 4 (.write false 0 1 .pass) .pass),(loop (.write false 3 1 (.next [10] [4]))),
     (loop (.look .gas 6 (.next [10] [4])))] : List (Flow → Flow)).all
+      (fun f => kept (.read (.slot 0) 4 (f (.read (.slot 0) 5 (.finish [5]))))) = true := by decide +kernel
+-- A call that may come back and write, for either store and after a write too.
+example : ([(.ask (.call 1 1 1) (.words []) 6),(.ask (.callcode 1 1 1) (.words []) 6),
+    (.ask (.delegate 1 1) (.words []) 6)] : List (Flow → Flow)).all (fun f =>
+      kept (.read (.slot 0) 4 (f (.read (.slot 0) 5 (.finish [5])))) &&
+      kept (.read (.temp 0) 4 (f (.read (.temp 0) 5 (.finish [5])))) &&
+      kept (.write false 0 3 (f (.read (.slot 0) 5 (.finish [5])))) &&
+      kept (.read (.slot 0) 4 (.branch 3 (f .pass) .pass (.read (.slot 0) 5 (.finish [5]))))) = true := by
+  decide +kernel
+-- A STATICCALL, a precompile and what is read of accounts and replies write nothing.
+example : ([(.ask (.static 1 1) (.words []) 6),(.recover [0,0,0,0] 6),(.look .gas 6),(.look (.balance 1) 6),
+    (.code 1 1 [6,7]),(.reply 0 6)] : List (Flow → Flow)).all (fun f =>
+      fused (.read (.slot 0) 4 (f (.read (.slot 0) 5 (.finish [5])))) ==
+        .read (.slot 0) 4 (f (.alias 4 5 (.finish [5]))) &&
+      fused (.write true 0 3 (f (.read (.temp 0) 5 (.finish [5])))) ==
+        .write true 0 3 (f (.alias 3 5 (.finish [5]))) &&
+      fused (.read (.slot 0) 4 (.branch 3 (f .pass) .pass (.read (.slot 0) 5 (.finish [5])))) ==
+        .read (.slot 0) 4 (.branch 3 (f .pass) .pass (.alias 4 5 (.finish [5])))) = true := by decide +kernel
+-- Each binds a word anew: what was known of the old one ends.
+example : ([(.ask (.static 1 1) (.words []) 4),(.recover [0,0,0,0] 4),(.look .gas 4),(.code 1 1 [4]),
+    (.code 1 1 [6,4]),(.reply 0 4)] : List (Flow → Flow)).all
       (fun f => kept (.read (.slot 0) 4 (f (.read (.slot 0) 5 (.finish [5]))))) = true := by decide +kernel
 -- Another key and the other store.
 example : kept (.read (.slot 0) 4 (.read (.slot 1) 5 (.read (.slot 3) 6 (.read (.temp 0) 7 (.finish [5])))))

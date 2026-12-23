@@ -52,6 +52,21 @@ def sum (other : Address) (off : U256) : Query U256 := tarn_do
   let word ← Query.replyWord r.2 off.val
   return word
 
+/-- The slot is read on both sides of a STATICCALL, under which nobody can
+    write it. The second read costs nothing, unlike the one in `pay`. -/
+@[external "around(address)(uint256)"]
+def around (other : Address) : Tx U256 := tarn_do
+  let before ← Calls.last.get
+  let r ← Tx.static other.val (W - 2) (callData value_ [])
+  succeed r
+  let n ← replySize r.2
+  Core.req (32 ≤ n) []
+  let word ← replyWord r.2 0
+  let now ← Calls.last.get
+  let part ← word + before
+  let all ← part + now
+  return all
+
 @[external "setTarget(address)()"]
 def setTarget (to : Address) : Tx (List Nat) := tarn_do
   Calls.target.set to
@@ -73,4 +88,4 @@ def forward : Tx (List Nat) := tarn_do
 set_option maxRecDepth 16000
 set_option maxHeartbeats 4000000
 
-tx_dispatch dispatch [pay, send, borrow, sum, setTarget] receive got fallback forward
+tx_dispatch dispatch [pay, send, borrow, sum, around, setTarget] receive got fallback forward

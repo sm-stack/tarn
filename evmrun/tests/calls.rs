@@ -80,6 +80,7 @@ const PAY: &str = "pay(address,uint256)";
 const SEND: &str = "send(address,uint256,uint256)";
 const BORROW: &str = "borrow(address,uint256,uint256)";
 const SUM: &str = "sum(address,uint256)";
+const AROUND: &str = "around(address)";
 
 #[test]
 #[ignore = "requires the generated witness, run make -C tests/calls check"]
@@ -142,6 +143,26 @@ fn a_query_reads_another_account_and_halts_past_its_reply() {
     // Under STATICCALL the callee cannot write.
     assert_eq!(send(&mut world(&from_hex(MARK)), 0, &at(0)), reverts(&[]));
     assert_eq!(send(&mut world(&from_hex(ABC)), 0, &at(0)), reverts(b"abc"));
+}
+
+#[test]
+#[ignore = "requires the generated witness, run make -C tests/calls check"]
+fn a_slot_is_read_again_after_a_call_and_not_after_a_static_one() {
+    // Neither callee reads a slot, so each SLOAD is the contract's.
+    let loads = |w: &mut World, data: &[u8]| {
+        let (result, profile) = w.transact(SENDER, n(0), data);
+        assert!(result.is_success());
+        profile.ops["SLOAD"].1
+    };
+    let around = encode(AROUND, &[word(THEM)]);
+    let mut pair = world(&from_hex(PAIR));
+    pair.set_storage(TARGET, n(1), n(100));
+    assert_eq!(send(&mut pair, 0, &around), returns(&[n(207)]));
+    assert_eq!(loads(&mut pair, &around), 1);
+    assert_eq!(loads(&mut pair, &encode(PAY, &[word(THEM), n(0)])), 2);
+    assert_eq!(send(&mut world(&from_hex(SHORT)), 0, &around), reverts(&[]));
+    assert_eq!(send(&mut world(&from_hex(ABC)), 0, &around), reverts(b"abc"));
+    assert_eq!(send(&mut world(&from_hex(MARK)), 0, &around), reverts(&[]));
 }
 
 #[test]
