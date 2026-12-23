@@ -28,13 +28,16 @@ EXAMPLES := $(patsubst %/Makefile,%,$(wildcard examples/*/Makefile))
 TX_TESTS := tests/tx tests/erc20 tests/phaseb tests/vault tests/batch tests/erc721 tests/permit \
   tests/calls tests/router tests/evm tests/create tests/factory tests/deployer tests/payouts \
   tests/errors tests/pool tests/foundry
-TESTS    := $(filter-out tests/fixtures $(TX_TESTS),$(patsubst %/Makefile,%,$(wildcard tests/*/Makefile))) $(TX_TESTS)
-ALL      := $(TESTS) $(EXAMPLES)
+# What a large table costs to check. It takes no rule that the others do not,
+# so `check` alone runs it.
+WIDE     := tests/wide
+TESTS    := $(filter-out tests/fixtures $(WIDE) $(TX_TESTS),$(patsubst %/Makefile,%,$(wildcard tests/*/Makefile))) $(TX_TESTS)
+ALL      := $(TESTS) $(WIDE) $(EXAMPLES)
 # Goals of this file that `check` queues beside the directories.
 GOALS    := check-abi
 # The longest first, so that none is left to run alone at the end. The
 # order decides only the time: what is not listed runs last.
-LONGEST  := test tests/pool examples/highlevel tests/array examples/clz tests/control \
+LONGEST  := test tests/pool tests/wide examples/highlevel tests/array examples/clz tests/control \
   examples/rom tests/tx check-abi tests/do tests/phaseb tests/erc20 \
   tests/hash tests/batch tests/permit tests/erc721 tests/straight \
   tests/vault tests/router tests/factory tests/calls tests/evm tests/create \
