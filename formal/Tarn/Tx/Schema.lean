@@ -17,6 +17,19 @@ initialize accessors : SimplePersistentEnvExtension Name (Array Name) ←
 initialize structs : SimplePersistentEnvExtension (Name × Array (String × String)) (Array (Name × Array (String × String))) ←
   registerSimplePersistentEnvExtension { addEntryFn := Array.push, addImportedFn := Array.flatten }
 
+/-- A field of a `struct!`: its name, its type in Lean and in Solidity, and
+    where it lies from the first slot on. `size` and `offset` are bytes. -/
+structure Member where
+  name : String
+  leaf : String
+  slot : Nat
+  offset : Nat
+  size : Nat
+
+/-- Each struct of `struct!`: how many slots it has, and its fields. -/
+initialize records : SimplePersistentEnvExtension (Name × Nat × Array Member) (Array (Name × Nat × Array Member)) ←
+  registerSimplePersistentEnvExtension { addEntryFn := Array.push, addImportedFn := Array.flatten }
+
 def expose (id : Ident) : CommandElabM Unit := do
   let n ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo id
   modifyEnv fun env => accessors.addEntry env n
@@ -61,6 +74,8 @@ private structure Field where
   size : Nat
   /-- The key types of a mapping, the outermost first. -/
   keys : List String := []
+  /-- The `struct!` that a mapping leads to. -/
+  record : Option Name := none
 
 -- How a getter and a setter see one field: a word of its own, or bits
 -- `shift` up to `shift + 8*size` of a word it shares.
@@ -108,35 +123,118 @@ private partial def field (t : Term) : CommandElabM Field := do
       | `Mapping, `Bytes32 => pure "bytes32"
       | _, _ => throwErrorAt t "expected Mapping Address value, Mapping U256 value or Mapping Bytes32 value"
     let v ← field value
-    return ⟨"mapping(" ++ k ++ "=>" ++ v.sol ++ ")", v.leaf, 32, k :: v.keys⟩
+    return ⟨"mapping(" ++ k ++ "=>" ++ v.sol ++ ")", v.leaf, 32, k :: v.keys, v.record⟩
   | `($id:ident) =>
     match id.getId with
-    | `Bool => return ⟨"bool", "bool", 1, []⟩
-    | `Address => return ⟨"address", "address", 20, []⟩
-    | `Bytes32 => return ⟨"bytes32", "bytes32", 32, []⟩
+    | `Bool => return ⟨"bool", "bool", 1, [], none⟩
+    | `Address => return ⟨"address", "address", 20, [], none⟩
+    | `Bytes32 => return ⟨"bytes32", "bytes32", 32, [], none⟩
     | _ =>
       let name := id.getId.toString
       if name.startsWith "U" then
         if let some w := (name.drop 1).toString.toNat? then
-          if 0 < w && w ≤ 256 && w % 8 == 0 then return ⟨s!"uint{w}", s!"uint{w}", w / 8, []⟩
+          if 0 < w && w ≤ 256 && w % 8 == 0 then return ⟨s!"uint{w}", s!"uint{w}", w / 8, [], none⟩
+      let env ← getEnv
+      if let some n ← liftCoreM <| try some <$> realizeGlobalConstNoOverload id catch _ => pure none then
+        if (records.getState env).any (·.1 == n) then return ⟨s!"struct {n}", "", 32, [], some n⟩
+        if (structs.getState env).any (·.1 == n) then
+          throwErrorAt t "{n} is a struct of the ABI. One that lies in storage is declared with struct!"
       throwErrorAt t "expected Bool, Address, Bytes32 or a byte-aligned U8 through U256"
   | _ => throwErrorAt t "unsupported storage type"
 
--- Solidity's low-end packing. A field alone in its slot is written as a
--- whole word. Fields that share one are read and written under a mask.
-elab "storage! " ns:ident " {" fields:(ident " : " term),* "}" : command => do
-  let mut slots := #[]
+/-- Solidity's low-end packing in the order of the declaration: the slot of
+    each field and its first byte there. A field alone in its slot is written
+    as a whole word. Fields that share one are read and written under a mask. -/
+private def pack (tys : Array Field) : Array (Field × Nat × Nat) := Id.run do
   let mut places := #[]
   let mut next := 0
   let mut used := 0
-  for pair in fields.getElems do
-    let ty ← field ⟨pair.raw[2]⟩
+  for ty in tys do
     if used + ty.size > 32 then
       next := next + 1
       used := 0
     places := places.push (ty,next,used)
     used := used + ty.size
+  return places
+
+private def leafType (leaf : String) : CommandElabM Term :=
+  if ["bool","address","bytes32"].contains leaf then scalarType leaf else `(U256)
+
+/-- What a getter reads at `key`. -/
+private def loadField (ty : Field) (place : Place) (key : Term) : CommandElabM Term := do
+  if ty.leaf == "uint256" then `(View.readSlot $key) else
+    let w := mkIdent `w
+    `(View.readSlot $key >>= fun $w => pure $(← getField ty place w))
+
+/-- A struct in storage, for the values of a mapping. For a field `fee`,
+    `Market.fee base` is its slot in the struct that starts at `base`, and
+    `Market.fee.getAt base` and `Market.fee.setAt base x` read and write it.
+    No value of the whole struct exists, so the name is a type without any. -/
+elab "struct! " id:ident " {" fields:(ident " : " term),* "}" : command => do
+  let mut tys := #[]
+  for pair in fields.getElems do
+    let ty ← field ⟨pair.raw[2]⟩
+    if !ty.keys.isEmpty || ty.record.isSome then
+      throwErrorAt pair.raw[2] "a field of struct! is Bool, Address, Bytes32 or U8 through U256, not {ty.sol}"
+    tys := tys.push ty
+  if tys.isEmpty then throwErrorAt id "a struct has a field"
+  elabCommand (← `(inductive $id : Type))
+  let places := pack tys
+  let base := mkIdent `base
+  let x := mkIdent `newValue
+  let mut members := #[]
   for pair in fields.getElems, (ty,slot,offset) in places do
+    let place : Place := ⟨8*offset,(places.filter (·.2.1 == slot)).size > 1⟩
+    let name := mkIdentFrom pair.raw[0] (id.getId ++ pair.raw[0].getId)
+    let key : Term ← if slot == 0 then pure base else `(wadd $base $(quote slot))
+    let t ← leafType ty.leaf
+    elabCommand (← `(abbrev $name ($base : Nat) : Nat := $key))
+    if place.shared then
+      elabCommand (← `(abbrev $(mkIdent (name.getId ++ `of)) (word : Nat) : Nat :=
+        fieldOf $(quote place.shift) $(quote (2^(8*ty.size)-1)) word))
+    let getId := mkIdent (name.getId ++ `getAt)
+    let setId := mkIdent (name.getId ++ `setAt)
+    elabCommand (← `(def $getId ($base : Nat) : View $t := $(← loadField ty place key)))
+    elabCommand (← `(def $setId ($base : Nat) ($x : $t) : Tx Unit := $(← putField ty place key x)))
+    expose getId
+    expose setId
+    members := members.push ⟨pair.raw[0].getId.toString,ty.leaf,slot,offset,ty.size⟩
+  let name ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo id
+  modifyEnv fun env => records.addEntry env (name,(places.back?.map (·.2.1 + 1)).getD 0,members)
+
+/-- For each field of a struct in a mapping: `m.fee.get key` and
+    `m.fee.set key x`. `m.at key` is where the struct of a key starts, for
+    `getAt` and `setAt`, so that several fields take one hash. -/
+private def recordAccessors (name : Ident) (n : Term) (args : Array Ident) (keys kinds : Array Term)
+    (record : Name) (members : Array Member) : CommandElabM Unit := do
+  let at_ := mkIdent (name.getId ++ `at)
+  elabCommand (← `(def $at_ $[($args : $kinds)]* : View Nat := View.mappingSlot [$keys,*] $n))
+  expose at_
+  let base := mkIdent `slotKey
+  let x := mkIdent `newValue
+  for m in members do
+    let own (s : Name) := mkIdent (`_root_ ++ record ++ .mkSimple m.name ++ s)
+    let getId := mkIdent (name.getId ++ .mkSimple m.name ++ `get)
+    let setId := mkIdent (name.getId ++ .mkSimple m.name ++ `set)
+    let t ← leafType m.leaf
+    elabCommand (← `(def $getId $[($args : $kinds)]* : View $t :=
+      View.mappingSlot [$keys,*] $n >>= fun $base => $(own `getAt) $base))
+    elabCommand (← `(def $setId $[($args : $kinds)]* ($x : $t) : Tx Unit :=
+      mappingSlot [$keys,*] $n >>= fun $base => $(own `setAt) $base $x))
+    expose getId
+    expose setId
+
+/-- The storage of an account: a slot or a path for each field, with what
+    reads and writes it, and `layout`, the text of `storage.lock.json`. -/
+elab "storage! " ns:ident " {" fields:(ident " : " term),* "}" : command => do
+  let mut slots := #[]
+  let mut used : Array Name := #[]
+  let places := pack (← fields.getElems.mapM fun pair => field ⟨pair.raw[2]⟩)
+  let all := records.getState (← getEnv)
+  for pair in fields.getElems, (ty,slot,offset) in places do
+    if let some r := ty.record then
+      if ty.keys.isEmpty then throwErrorAt pair.raw[2] "a struct lies in a mapping: Mapping Bytes32 {r}"
+      unless used.contains r do used := used.push r
     let id := pair.raw[0].getId
     let place : Place := ⟨8*offset,(places.filter (·.2.1 == slot)).size > 1⟩
     let name := mkIdent (ns.getId ++ id)
@@ -151,20 +249,18 @@ elab "storage! " ns:ident " {" fields:(ident " : " term),* "}" : command => do
       let of_ := mkIdent (name.getId ++ `of)
       elabCommand (← `(abbrev $of_ (word : Nat) : Nat :=
         fieldOf $(quote place.shift) $(quote (2^(8*ty.size)-1)) word))
-    do
+    let keys ← args.mapM (fieldWord "address")
+    let kinds ← ty.keys.toArray.mapM scalarType
+    if let some (r,_,members) := ty.record.bind fun r => all.find? (·.1 == r) then
+      recordAccessors name n args keys kinds r members
+    else
       let getId := mkIdent (name.getId ++ `get)
       let setId := mkIdent (name.getId ++ `set)
-      let keys ← args.mapM (fieldWord "address")
-      let kinds ← ty.keys.toArray.mapM scalarType
-      let t ← if ["bool","address","bytes32"].contains ty.leaf then scalarType ty.leaf else `(U256)
+      let t ← leafType ty.leaf
       let x := mkIdent `newValue
-      let load (key : Term) : CommandElabM Term := do
-        if ty.leaf == "uint256" then `(View.readSlot $key) else
-          let w := mkIdent `w
-          `(View.readSlot $key >>= fun $w => pure $(← getField ty place w))
       let key := mkIdent `slotKey
-      let read ← if args.isEmpty then load n else
-        `(View.mappingSlot [$keys,*] $n >>= fun $key => $(← load key))
+      let read ← if args.isEmpty then loadField ty place n else
+        `(View.mappingSlot [$keys,*] $n >>= fun $key => $(← loadField ty place key))
       let write ← if args.isEmpty then putField ty place n x else
         `(mappingSlot [$keys,*] $n >>= fun $key => $(← putField ty place key x))
       elabCommand (← `(def $getId $[($args : $kinds)]* : View $t := $read))
@@ -176,7 +272,15 @@ elab "storage! " ns:ident " {" fields:(ident " : " term),* "}" : command => do
       ("offset", toJson offset), ("bytes", toJson ty.size),
       ("mappingBase", if !ty.keys.isEmpty then toJson slot else Json.null)]
   let lock := mkIdent (ns.getId ++ `layout)
-  let json := Json.mkObj [("version", toJson 1), ("fields", Json.arr slots)]
+  -- Version 2 adds the structs. A slot of a member counts from where its
+  -- struct starts, and its lowest bit from the low end of that slot.
+  let shapes := used.filterMap fun r => (all.find? (·.1 == r)).map fun (_,size,members) => Json.mkObj [
+    ("name", toJson r.toString), ("slots", toJson size),
+    ("members", Json.arr <| members.map fun m => Json.mkObj [
+      ("name", toJson m.name), ("type", toJson m.leaf), ("slot", toJson m.slot),
+      ("bit", toJson (8*m.offset)), ("bits", toJson (8*m.size))])]
+  let json := if shapes.isEmpty then Json.mkObj [("version", toJson 1), ("fields", Json.arr slots)]
+    else Json.mkObj [("version", toJson 2), ("fields", Json.arr slots), ("structs", Json.arr shapes)]
   elabCommand (← `(def $lock : String := $(quote (json.pretty ++ "\n"))))
 
 /-- The name of a parameter as the source has it, for named arguments and for
@@ -197,6 +301,8 @@ private def wordsOf (x : Ident) (type : Ident) : CommandElabM (String × Term ×
     let words ← members.mapM fun (field,ty) => do fieldWord ty (← `($(mkIdent (`_root_ ++ name ++ .mkSimple field)) $x))
     return ("(" ++ String.intercalate "," (members.map Prod.snd).toList ++ ")",type,words)
   let f ← field type
+  if let some r := f.record then
+    throwErrorAt type "{r} is a struct in storage. One of the ABI is declared with abi_struct!"
   return (f.sol,← scalarType f.sol,#[← fieldWord f.sol x])
 
 -- Solidity static event fields. The signature follows declaration order,

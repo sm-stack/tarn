@@ -54,6 +54,20 @@ attribute [tx_frame_proc] Nat.reduceAdd Nat.reduceSub Nat.reduceMul Nat.reduceDi
 attribute [tx_apart] List.Pairwise.nil List.forall_mem_cons List.not_mem_nil false_implies implies_true and_true ne_eq
 attribute [tx_frame] List.mem_cons List.not_mem_nil not_or or_false
 
+/-! The slots of one struct in a mapping are its first slot and what follows.
+They differ whatever the hash is. Those of two structs are for the hypothesis. -/
+
+theorem offset_same (b i j : Nat) : wadd b i = wadd b j ↔ i % W = j % W := by
+  unfold wadd W
+  exact ⟨fun h => by omega,fun h => by omega⟩
+@[tx_frame] theorem offset_first (cd : TxCall) (k b i : Nat) : (wadd (hashPair cd k b) i = hashPair cd k b) ↔ i % W = 0 := by
+  have : hashPair cd k b < W := Nat.mod_lt _ (by decide)
+  unfold wadd W at *
+  exact ⟨fun h => by omega,fun h => by omega⟩
+@[tx_frame] theorem first_offset (cd : TxCall) (k b i : Nat) : (hashPair cd k b = wadd (hashPair cd k b) i) ↔ i % W = 0 :=
+  eq_comm.trans (offset_first cd k b i)
+attribute [tx_frame] offset_same
+
 /-! ### Words -/
 
 @[tx_frame] theorem word_mod {d : Domain} (a : Word256 d) : a.val % W = a.val := Nat.mod_eq_of_lt a.bound
@@ -130,6 +144,12 @@ private theorem below {s n k : Nat} (h : 2^n * 2^s ≤ 2^k) : s + n ≤ k := by
 @[tx_frame] theorem field_spelled (shift mask w : Nat) : wand (wshr shift w) mask = fieldOf shift mask w := (rfl)
 @[tx_frame] theorem field_word (shift mask : Nat) (w : U256) :
     (U256.field shift mask w).val = fieldOf shift mask w.val := (rfl)
+@[tx_frame] theorem field_zero (shift mask : Nat) (w : U256) :
+    U256.field shift mask w = 0 ↔ fieldOf shift mask w.val = 0 :=
+  ⟨fun h => congrArg Word256.val h,fun h => by
+    show U256.field shift mask w = ⟨0,_⟩
+    unfold U256.field
+    congr⟩
 @[tx_frame] theorem field_address (shift w : Nat) :
     (Address.ofWord (wshr shift w)).val = fieldOf shift (2^160-1) w := (rfl)
 
