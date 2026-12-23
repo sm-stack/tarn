@@ -7,6 +7,8 @@ namespace Osaka.Tx
 open EthLib.Base EthLib.Execution.Evm EthLib.Execution.State
 open Tarn hiding Address U256 Bytes32
 
+variable {fork : Fork} {Meter : Type} [GasMeter Meter] [LawfulGasMeter Meter] [Exact Meter] [Late fork]
+
 /-- What a call pops. Two of the four calls have no value. -/
 structure Operands where
   gas : U256
@@ -28,14 +30,15 @@ def codeOf (t : TransactionState) (a : Address) : Except StateError ByteArray :=
 
 /-- The code that a call of `a` runs: its own, or that of the account it
     names under EIP-7702. A delegate at a precompile's address runs empty. -/
-def Loads (t : TransactionState) (a : Address) (msg : Msg) : Prop :=
+def Loads (t : TransactionState) (a : Address) (msg : Message fork) : Prop :=
   ∃ code, codeOf t a = .ok code ∧
     ((msg.codeAddress = some a ∧ msg.code = code ∧ msg.disablePrecompiles = false) ∨
       ∃ d, delegatedAddress code = some d ∧ msg.codeAddress = some d ∧
         codeOf t d = .ok msg.code ∧ msg.disablePrecompiles = true)
 
 /-- The message of a call of kind `kind` by the frame `e`, which waits as `c`. -/
-structure Launch (kind : CallKind) (e c : Frame) (msg : Msg) (resume : Resume) (o : Operands) : Prop where
+structure Launch (kind : CallKind) (e c : Evm fork Meter) (msg : Message fork) (resume : Resume fork Meter)
+    (o : Operands) : Prop where
   stack : e.stack.val = o.stack kind
   caller : core c = (e.pc, o.rest, grow e.memory [(o.src,o.len),(o.dst,o.cap)],
     e.running, e.error, e.validJumpDestinations, e.code, e.message)
@@ -52,14 +55,14 @@ structure Launch (kind : CallKind) (e c : Frame) (msg : Msg) (resume : Resume) (
   static : msg.isStatic = (kind == .staticcall || e.message.isStatic)
   dynamic : kind = .call → e.message.isStatic = true → o.value = 0
   loads : Loads c.state (toAddressMasked o.addr) msg
-  back : ∃ fee, resume = resumeCall .fusaka c fee o.dst o.cap
+  back : ∃ fee, resume = resumeCall fork c fee o.dst o.cap
   valued : kind.sendsValue = false → o.value = 0
   /-- The callee sees the block and the transaction of its caller. -/
   around : msg.blockEnv = e.message.blockEnv ∧ msg.txEnv = e.message.txEnv
 
 /-- A call that starts no callee: the caller is too deep, or lacks the
     value. It pushes zero and empties the return buffer. -/
-structure Refused (kind : CallKind) (e f : Frame) (o : Operands) : Prop where
+structure Refused (kind : CallKind) (e f : Evm fork Meter) (o : Operands) : Prop where
   stack : e.stack.val = o.stack kind
   after : core f = (e.pc+1, 0 :: o.rest, grow e.memory [(o.src,o.len),(o.dst,o.cap)],
     e.running, e.error, e.validJumpDestinations, e.code, e.message)
@@ -69,7 +72,7 @@ structure Refused (kind : CallKind) (e f : Frame) (o : Operands) : Prop where
     (e.state.getAccount e.message.currentTarget).balance < o.value
   valued : kind.sendsValue = false → o.value = 0
 
-private theorem popped_operands {kind : CallKind} {e f : Frame} {call : CallOperands}
+private theorem popped_operands {kind : CallKind} {e f : Evm fork Meter} {call : CallOperands}
     (h : popCallOperands kind e = .ok (call,f)) :
     ∃ o : Operands, e.stack.val = o.stack kind ∧ (kind.sendsValue = false → o.value = 0) ∧
       call = ⟨o.gas,toAddressMasked o.addr,o.value,o.src,o.len,o.dst,o.cap⟩ ∧
@@ -100,13 +103,17 @@ theorem same_code {t p : TransactionState} (h : world p = world t) (a : Address)
   simp only [world,Prod.mk.injEq] at h
   simp only [TransactionState.getCode,h.1,h.2.2.2.1]
 
-private theorem access {e f : Frame} {a : Address} {known : Nat} {callee : Callee}
+private theorem seen {e : Evm fork Meter} {a b : Address} :
+    core (recordAccountRead (accessAddress e a).2 b) = core e := by
+  unfold accessAddress; split <;> rfl
+
+private theorem access {e f : Evm fork Meter} {a : Address} {known : Nat} {callee : Callee}
     (h : accessDelegation e a known = .ok (callee,f)) :
     core f = core e ∧ Held e f ∧ Loaded f.state a callee := by
   obtain ⟨code,hc,h⟩ := bind_ok_iff.mp h
   have hc : codeOf e.state a = .ok code := mapped hc
   dsimp only at h
-  simp only [show Fork.fusaka ≥ .pectra by decide,ite_true] at h
+  simp only [Late.pectra,ite_true] at h
   split at h
   · rename_i d hd
     obtain ⟨_,-,h⟩ := bind_ok_iff.mp h
@@ -114,32 +121,36 @@ private theorem access {e f : Frame} {a : Address} {known : Nat} {callee : Calle
     have hdc := mapped hdc
     cases h
     have held := (accessed (e := e) (x := d)).trans (touched (x := d))
-    exact ⟨rfl,held,code,(same_code held.state a).trans hc,
+    exact ⟨seen,held,code,(same_code held.state a).trans hc,
       .inr ⟨d,hd,rfl,hdc,rfl⟩⟩
   · cases h
     exact ⟨rfl,.refl,code,hc,.inl ⟨rfl,rfl,rfl⟩⟩
 
-private theorem pay {kind : CallKind} {e f : Frame} {args : CallOperands} {mc ec nc sub : Nat}
+private theorem pay {kind : CallKind} {e f : Evm fork Meter} {args : CallOperands} {mc ec nc sub : Nat}
     (h : payCall kind args mc ec nc e = .ok (sub,f)) : core f = core e ∧ Held e f := by
-  rcases payCall_steps h with ⟨⟨bad,_⟩,_⟩ | ⟨_,h,_⟩
-  · exact absurd bad (by decide)
-  · refine ⟨?_,charged h⟩
+  have same {e f : Evm fork Meter} {n : Nat} (h : chargeGas e n = .ok f) : core f = core e := by
     obtain ⟨_,_,h⟩ := bind_ok_iff.mp h
     cases h; rfl
+  rcases payCall_steps h with ⟨_,_,_,h1,h2,h3,_⟩ | ⟨_,h,_⟩
+  · refine ⟨(same h3).trans (.trans ?_ (same h1)),((charged h1).trans (state_charged h2)).trans (charged h3)⟩
+    obtain ⟨_,_,h2⟩ := bind_ok_iff.mp h2
+    cases h2; rfl
+  · exact ⟨same h,charged h⟩
 
-theorem passed {c f : Frame} {g r : Nat} (h : skipCall c g r = .ok f) :
+theorem passed {c f : Evm fork Meter} {g r : Nat} (h : skipCall c g r = .ok f) :
     core f = (c.pc+1,0 :: c.stack.val,c.memory,c.running,c.error,c.validJumpDestinations,c.code,c.message) ∧
       Held c f ∧ f.returnData = .empty := by
   simp only [skipCall,pushWord,Stack.push,bindDif,bindOk,bindErr,Pure.pure,Except.pure] at h
   split at h <;> cases h
   exact ⟨rfl,⟨rfl,rfl,rfl,rfl,fun r => ⟨r,rfl⟩⟩,rfl⟩
 
-private theorem nexted {x : Except EvmError Frame} {r : Result} (h : (StepResult.next <$> x) = .ok r) :
+private theorem nexted {x : Except EvmError (Evm fork Meter)} {r : StepResult fork Meter}
+    (h : (StepResult.next <$> x) = .ok r) :
     ∃ f, r = .next f ∧ x = .ok f := by
   cases x <;> cases h; exact ⟨_,rfl,rfl⟩
 
 /-- A call step either halts the frame, starts no callee, or launches one. -/
-theorem call_cases {kind : CallKind} {e : Frame} {r : Result} (h : callStep kind e = .ok r) :
+theorem call_cases {kind : CallKind} {e : Evm fork Meter} {r : StepResult fork Meter} (h : callStep kind e = .ok r) :
     (∃ f, r = .next f ∧ Held e f ∧ f.running = false ∧ f.error ≠ none) ∨
     (∃ f o, r = .next f ∧ Refused kind e f o ∧ (kind = .call → e.message.isStatic = true → o.value = 0)) ∨
     (∃ c msg resume o, r = .child c msg resume ∧ Launch kind e c msg resume o) := by
@@ -158,7 +169,7 @@ theorem call_cases {kind : CallKind} {e : Frame} {r : Result} (h : callStep kind
   case inr => exact .inl ⟨_,rfl,(((held.trans accessed).trans touched).trans h2).trans halted,rfl,by simp [exceptionalHalt]⟩
   obtain ⟨⟨sub,e3⟩,paid,h⟩ := bind_ok_iff.mp h
   obtain ⟨c3,h3⟩ := pay paid
-  have cc : core e3 = _ := (c3.trans c2).trans start
+  have cc : core e3 = _ := ((c3.trans c2).trans seen).trans start
   have held : Held e e3 := (((held.trans accessed).trans touched).trans h2).trans h3
   have loaded : Loaded e3.state (toAddressMasked o.addr) callee := by
     obtain ⟨code,hc,rest⟩ := loaded
@@ -196,7 +207,7 @@ theorem call_cases {kind : CallKind} {e : Frame} {r : Result} (h : callStep kind
     · exact .inr ⟨d,hd,ha,(same_code waits.state _).trans hdc,rest⟩
   simp only [core,Prod.mk.injEq] at frame
   obtain ⟨hp,hs,hm,hr,hz,hj,hk,hmsg⟩ := frame
-  have stay {f : Frame} {g r n : Nat} (hf : skipCall (refillStateGas w n) g r = .ok f)
+  have stay {f : Evm fork Meter} {g r n : Nat} (hf : skipCall (refillStateGas w n) g r = .ok f)
       (why : e.message.depth + 1 > STACK_DEPTH_LIMIT ∨
         (e.state.getAccount e.message.currentTarget).balance < o.value) : Refused kind e f o := by
     obtain ⟨hc,hh,empty⟩ := passed hf
@@ -229,22 +240,22 @@ theorem call_cases {kind : CallKind} {e : Frame} {r : Result} (h : callStep kind
   · simp only [callMessage,hmsg,and_self]
 
 /-- What the caller learns: the status and the return buffer. -/
-def told : Option Frame → Bool × List Nat
+def told : Option (Evm fork Meter) → Bool × List Nat
   | some child => (child.error.isNone,bytes child.output)
   | none => (false,[])
 
 /-- A call from `e` to its next frame `f`, with the callee's last frame if
     one ran. The callee is EthLib's own run of the message. -/
-inductive Went (kind : CallKind) (e f : Frame) (o : Operands) : Option Frame → Prop where
-  | refused (hs : EthLib.Execution.Evm.step .fusaka e = .ok (.next f)) (why : Refused kind e f o) :
+inductive Went (kind : CallKind) (e f : Evm fork Meter) (o : Operands) : Option (Evm fork Meter) → Prop where
+  | refused (hs : EthLib.Execution.Evm.step fork e = .ok (.next f)) (why : Refused kind e f o) :
       Went kind e f o none
-  | ran {c msg k child} (hs : EthLib.Execution.Evm.step .fusaka e = .ok (.child c msg k))
+  | ran {c msg k child} (hs : EthLib.Execution.Evm.step fork e = .ok (.child c msg k))
       (launch : Launch kind e c msg k o) (body : ChildRun c msg child) (back : k child = .ok f) :
       Went kind e f o (some child)
 
 /-- The caller after its callee. -/
-theorem resumed {c child f : Frame} {fee : Nat} {d n : U256}
-    (h : resumeCall .fusaka c fee d n child = .ok f) :
+theorem resumed {c child f : Evm fork Meter} {fee : Nat} {d n : U256}
+    (h : resumeCall fork c fee d n child = .ok f) :
     core f = (c.pc+1,status child :: c.stack.val,
       memoryWrite c.memory d.toNat (copied child.output n.toNat),
       c.running,c.error,c.validJumpDestinations,c.code,c.message) ∧
@@ -259,7 +270,7 @@ theorem resumed {c child f : Frame} {fee : Nat} {d n : U256}
     exact ⟨rfl,rfl,rfl,rfl,rfl⟩
 
 /-- The machine state after a call, whatever became of the callee. -/
-theorem Went.machine {kind : CallKind} {e f : Frame} {o : Operands} {w : Option Frame}
+theorem Went.machine {kind : CallKind} {e f : Evm fork Meter} {o : Operands} {w : Option (Evm fork Meter)}
     (h : StateRel (view e) e) (g : Went kind e f o w) :
     StateRel ⟨e.pc+1,(if (told w).1 then 1 else 0) :: o.rest.map BitVec.toNat,
       copyBytes (told w).2 o.dst.toNat o.cap.toNat (mem e.memory)⟩ f ∧

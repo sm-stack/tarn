@@ -8,6 +8,8 @@ namespace Osaka.Tx
 open EthLib.Base EthLib.Execution.Evm EthLib.Execution.State
 open Tarn hiding Address U256 Bytes32
 
+variable {fork : Fork} {Meter : Type} [GasMeter Meter] [LawfulGasMeter Meter] [Exact Meter] [Late fork]
+
 /-- An address is a word below 2^160. -/
 theorem address_low (a : Address) : a.toU256.toNat < 2^160 := by
   have bytes_ : ∀ b ∈ a.toList.map UInt8.toNat, b < 256 := by
@@ -31,8 +33,8 @@ structure Making where
 def Making.stack (o : Making) : List U256 := o.value :: o.start :: o.size :: (o.salt.toList ++ o.rest)
 
 /-- `p` is `t` with the nonce of `a` one higher. -/
-def Counts (a : Address) (t p : TransactionState) : Prop :=
-  ∃ q, world q = world t ∧ q.incrementNonce .fusaka a = .ok p
+def Counts (fork : Fork) (a : Address) (t p : TransactionState) : Prop :=
+  ∃ q, world q = world t ∧ q.incrementNonce fork a = .ok p
 
 /-- `b` reads the same but for its nonce. -/
 structure Kept (b : Address) (t p : TransactionState) : Prop extends Unmoved b t p where
@@ -46,7 +48,7 @@ theorem Kept.then {b : Address} {t p q : TransactionState} (h : Kept b t p) (sam
     Kept b t q :=
   ⟨h.toUnmoved.trans (.of_world same),h.occupied.of_world same,by rw [same_account same]; exact h.balance⟩
 
-theorem Counts.kept {a b : Address} {t p : TransactionState} (h : Counts a t p) (o : Occupied b t) :
+theorem Counts.kept {a b : Address} {t p : TransactionState} (h : Counts fork a t p) (o : Occupied b t) :
     Kept b t p := by
   obtain ⟨q,same,h⟩ := h
   have first : Unmoved b t q := .of_world same
@@ -59,16 +61,16 @@ theorem Counts.kept {a b : Address} {t p : TransactionState} (h : Counts a t p) 
   · rw [(modified_other ne h).2.1,same_account same]
 
 /-- The message of a creation by the frame `e`, which waits as `c`. -/
-structure Starts (e c : Frame) (msg : Msg) (resume : Resume) (o : Making) : Prop where
+structure Starts (e c : Evm fork Meter) (msg : Message fork) (resume : Resume fork Meter) (o : Making) : Prop where
   stack : e.stack.val = o.stack
   caller : core c = (e.pc,o.rest,grow e.memory [(o.start,o.size)],e.running,e.error,
     e.validJumpDestinations,e.code,e.message)
   mute : Mute e c
   logs : c.substate.logs = e.substate.logs
-  state : Counts e.message.currentTarget e.state c.state
+  state : Counts fork e.message.currentTarget e.state c.state
   dynamic : e.message.isStatic = false
   code : msg.code = memoryReadBytes c.memory o.start.toNat o.size.toNat
-  small : msg.code.size ≤ 49152
+  small : msg.code.size ≤ maxInitCodeSize fork
   data : msg.data = .empty
   plain : msg.codeAddress = none
   value : msg.value = o.value
@@ -81,11 +83,11 @@ structure Starts (e c : Frame) (msg : Msg) (resume : Resume) (o : Making) : Prop
       and the initcode. -/
   place : creationAddress e.message.currentTarget (e.state.getAccount e.message.currentTarget).nonce
     o.salt msg.code = .ok msg.currentTarget
-  back : ∃ fee, resume = resumeCreate .fusaka c fee msg.currentTarget
+  back : ∃ fee, resume = resumeCreate fork c fee msg.currentTarget
 
 /-- A creation that starts no initcode. It pushes zero and empties the
     return buffer. At an address in use the nonce has still grown. -/
-structure Unmade (e f : Frame) (o : Making) : Prop where
+structure Unmade (e f : Evm fork Meter) (o : Making) : Prop where
   stack : e.stack.val = o.stack
   after : core f = (e.pc+1,0 :: o.rest,grow e.memory [(o.start,o.size)],e.running,e.error,
     e.validJumpDestinations,e.code,e.message)
@@ -93,25 +95,25 @@ structure Unmade (e f : Frame) (o : Making) : Prop where
   logs : f.substate.logs = e.substate.logs
   empty : f.returnData = .empty
   dynamic : e.message.isStatic = false
-  small : (memoryReadBytes f.memory o.start.toNat o.size.toNat).size ≤ 49152
+  small : (memoryReadBytes f.memory o.start.toNat o.size.toNat).size ≤ maxInitCodeSize fork
   why : world f.state = world e.state ∧
       ((e.state.getAccount e.message.currentTarget).balance < o.value ∨
         (e.state.getAccount e.message.currentTarget).nonce = MAX_NONCE ∨
         e.message.depth + 1 > STACK_DEPTH_LIMIT) ∨
-    Counts e.message.currentTarget e.state f.state ∧ ∃ a, Occupied a e.state ∧
+    Counts fork e.message.currentTarget e.state f.state ∧ ∃ a, Occupied a e.state ∧
       creationAddress e.message.currentTarget (e.state.getAccount e.message.currentTarget).nonce o.salt
         (memoryReadBytes f.memory o.start.toNat o.size.toNat) = .ok a
 
-private def outline (e : Frame) :=
+private def outline (e : Evm fork Meter) :=
   (e.pc,e.memory,e.running,e.error,e.validJumpDestinations,e.code,e.message)
 
-private theorem pop_outline {e f : Frame} {x : U256} (h : popWord e = .ok (x,f)) :
+private theorem pop_outline {e f : Evm fork Meter} {x : U256} (h : popWord e = .ok (x,f)) :
     e.stack.val = x :: f.stack.val ∧ outline f = outline e := by
   rcases e with ⟨p,⟨st,hs⟩,m,k,j,g,r,msg,o,t,a,u,z⟩
   rcases st with _|⟨y,st⟩ <;> cases h
   exact ⟨rfl,rfl⟩
 
-private theorem salt_outline {two : Bool} {e f : Frame} {x : Option U256}
+private theorem salt_outline {two : Bool} {e f : Evm fork Meter} {x : Option U256}
     (h : popSalt two e = .ok (x,f)) :
     e.stack.val = x.toList ++ f.stack.val ∧ x.isSome = two ∧ outline f = outline e ∧ Held e f := by
   unfold popSalt at h
@@ -125,24 +127,24 @@ private theorem salt_outline {two : Bool} {e f : Frame} {x : Option U256}
     cases h
     exact ⟨rfl,by simpa using eq,rfl,.refl⟩
 
-private theorem grown_core {e f : Frame} {n : Nat} {rs} (h : chargeGasAndMemory e n rs = .ok f) :
+private theorem grown_core {e f : Evm fork Meter} {n : Nat} {rs} (h : chargeGasAndMemory e n rs = .ok f) :
     core f = (e.pc,e.stack.val,grow e.memory rs,e.running,e.error,e.validJumpDestinations,e.code,
       e.message) := by
   obtain ⟨_,h1,h⟩ := bind_ok_iff.mp h
   obtain ⟨_,_,h1⟩ := bind_ok_iff.mp h1
   cases h1; cases h; rfl
 
-private theorem charged_core {e f : Frame} {n : Nat} (h : chargeGas e n = .ok f) :
+private theorem charged_core {e f : Evm fork Meter} {n : Nat} (h : chargeGas e n = .ok f) :
     core f = core e ∧ f.returnData = e.returnData := by
   obtain ⟨_,_,h⟩ := bind_ok_iff.mp h; cases h; exact ⟨rfl,rfl⟩
-private theorem state_charged_core {e f : Frame} {n : Nat} (h : chargeStateGas e n = .ok f) :
+private theorem state_charged_core {e f : Evm fork Meter} {n : Nat} (h : chargeStateGas e n = .ok f) :
     core f = core e ∧ f.returnData = e.returnData := by
   obtain ⟨_,_,h⟩ := bind_ok_iff.mp h; cases h; exact ⟨rfl,rfl⟩
-private theorem accessed_core {e : Frame} {x : Address} :
+private theorem accessed_core {e : Evm fork Meter} {x : Address} :
     core (recordAccountRead (accessAddress e x).2 x) = core e ∧
       (recordAccountRead (accessAddress e x).2 x).returnData = e.returnData := by
   unfold accessAddress; split <;> exact ⟨rfl,rfl⟩
-private theorem pushed_core {e f : Frame} {x : U256} (h : pushWord e x = .ok f) :
+private theorem pushed_core {e f : Evm fork Meter} {x : U256} (h : pushWord e x = .ok f) :
     core f = (e.pc,x :: e.stack.val,e.memory,e.running,e.error,e.validJumpDestinations,e.code,
       e.message) ∧ f.returnData = e.returnData ∧ f.state = e.state := by
   simp only [pushWord,Stack.push,bindDif,bindOk,bindErr,Pure.pure,Except.pure] at h
@@ -151,7 +153,7 @@ private theorem pushed_core {e f : Frame} {x : U256} (h : pushWord e x = .ok f) 
 
 /-- A creation step either halts the frame, starts no initcode, or sends a
     message. -/
-theorem make_cases {two : Bool} {e : Frame} {r : Result} (h : createStep two e = .ok r) :
+theorem make_cases {two : Bool} {e : Evm fork Meter} {r : StepResult fork Meter} (h : createStep two e = .ok r) :
     (∃ f, r = .next f ∧ f.running = false ∧ f.error ≠ none) ∨
     (∃ f o, r = .next f ∧ Unmade e f o ∧ o.salt.isSome = two) ∨
     (∃ c msg k o, r = .child c msg k ∧ Starts e c msg k o ∧ o.salt.isSome = two) := by
@@ -169,7 +171,7 @@ theorem make_cases {two : Bool} {e : Frame} {r : Result} (h : createStep two e =
   have stack : e.stack.val = (⟨value,off,size,salt,e4.stack.val⟩ : Making).stack := by
     rw [s1,s2,s3,s4]; rfl
   obtain ⟨small,live,h⟩ := genericCreateUsing_eq_ok h
-  have small : (memoryReadBytes w.memory off.toNat size.toNat).size ≤ 49152 := small (by decide)
+  have small : (memoryReadBytes w.memory off.toNat size.toNat).size ≤ maxInitCodeSize fork := small Late.shapella
   clear h1 h2 h3 h4 h5 s1 s2 s3 s4 o1 o2 o3 o4 held4 hp hm hr hz hj hk hg
   rw [start.msg] at live
   unfold launchCreateUsing at h
@@ -218,7 +220,7 @@ theorem make_cases {two : Bool} {e : Frame} {r : Result} (h : createStep two e =
   obtain ⟨c6,r6⟩ := state_charged_core h6
   have cy := (((c7.trans c6).trans cx.1).trans cv)
   have ry := (((r7.trans r6).trans cx.2).trans rv)
-  have counts : Counts e.message.currentTarget e.state t := ⟨_,start.state,mapped h8⟩
+  have counts : Counts fork e.message.currentTarget e.state t := ⟨_,start.state,mapped h8⟩
   clear h6 h7 h8 c6 c7 r6 r7 cx
   simp only [core,Prod.mk.injEq] at cy
   obtain ⟨hp,hs',hm,hr,hz,hj,hk,hg⟩ := cy
@@ -256,8 +258,8 @@ theorem make_cases {two : Bool} {e : Frame} {r : Result} (h : createStep two e =
     · simp only [advance,fm]; exact place
 
 /-- The frame after a creation whose initcode ended as `child`. -/
-theorem remade {c child f : Frame} {fee : Nat} {a : Address}
-    (h : resumeCreate .fusaka c fee a child = .ok f) :
+theorem remade {c child f : Evm fork Meter} {fee : Nat} {a : Address}
+    (h : resumeCreate fork c fee a child = .ok f) :
     core f = (c.pc+1,(if child.error.isNone then a.toU256 else 0) :: c.stack.val,c.memory,
       c.running,c.error,c.validJumpDestinations,c.code,c.message) ∧
     f.returnData = (if child.error.isNone then .empty else child.output) ∧ f.state = child.state ∧
@@ -270,30 +272,30 @@ theorem remade {c child f : Frame} {fee : Nat} {a : Address}
 
 /-- A creation from `e` to its next frame `f`, with the last frame of the
     initcode and the new address if one ran. -/
-inductive Made (e f : Frame) (o : Making) : Option (Address × Frame) → Prop where
-  | refused (hs : EthLib.Execution.Evm.step .fusaka e = .ok (.next f)) (why : Unmade e f o) :
+inductive Made (e f : Evm fork Meter) (o : Making) : Option (Address × Evm fork Meter) → Prop where
+  | refused (hs : EthLib.Execution.Evm.step fork e = .ok (.next f)) (why : Unmade e f o) :
       Made e f o none
-  | ran {c msg k child} (hs : EthLib.Execution.Evm.step .fusaka e = .ok (.child c msg k))
+  | ran {c msg k child} (hs : EthLib.Execution.Evm.step fork e = .ok (.child c msg k))
       (starts : Starts e c msg k o) (body : ChildRun c msg child) (back : k child = .ok f) :
       Made e f o (some (msg.currentTarget,child))
 
 /-- The word a creation pushes, and the return buffer. -/
-def tells : Option (Address × Frame) → Nat × List Nat
+def tells : Option (Address × Evm fork Meter) → Nat × List Nat
   | some (a,child) => if child.error.isNone then (a.toU256.toNat,[]) else (0,bytes child.output)
   | none => (0,[])
 
-theorem Made.stack {e f : Frame} {o : Making} {w} (g : Made e f o w) : e.stack.val = o.stack := by
+theorem Made.stack {e f : Evm fork Meter} {o : Making} {w} (g : Made e f o w) : e.stack.val = o.stack := by
   cases g with
   | refused _ why => exact why.stack
   | ran _ starts => exact starts.stack
-theorem Made.dynamic {e f : Frame} {o : Making} {w} (g : Made e f o w) : e.message.isStatic = false := by
+theorem Made.dynamic {e f : Evm fork Meter} {o : Making} {w} (g : Made e f o w) : e.message.isStatic = false := by
   cases g with
   | refused _ why => exact why.dynamic
   | ran _ starts => exact starts.dynamic
 
-/-- The initcode is what memory has, and within the limit. -/
-theorem Made.small {e f : Frame} {o : Making} {w} (h : StateRel (view e) e) (g : Made e f o w) :
-    o.size.toNat ≤ 49152 := by
+/-- The initcode is what memory has, and within the limit of the fork. -/
+theorem Made.small {e f : Evm fork Meter} {o : Making} {w} (h : StateRel (view e) e) (g : Made e f o w) :
+    o.size.toNat ≤ maxInitCodeSize fork := by
   have grew := (growth e.memory [(o.start,o.size)] h.aligned).2 (o.start,o.size) (by simp)
   have len := congrArg List.length (slice grew)
   rw [length_bytes,len_at] at len
@@ -308,12 +310,14 @@ theorem Made.small {e f : Frame} {o : Making} {w} (h : StateRel (view e) e) (g :
     exact len ▸ low
 
 /-- What runs is the bytes of the caller's memory. -/
-theorem Starts.init {e c : Frame} {msg : Msg} {k : Resume} {o : Making} (aligned : e.memory.size % 32 = 0)
+theorem Starts.init {e c : Evm fork Meter} {msg : Message fork} {k : Resume fork Meter} {o : Making}
+    (aligned : e.memory.size % 32 = 0)
     (g : Starts e c msg k o) : bytes msg.code = bytesAt (mem e.memory) o.start.toNat o.size.toNat := by
   have grew := (growth e.memory [(o.start,o.size)] aligned).2 (o.start,o.size) (by simp)
   rw [g.code,show c.memory = _ from congrArg (·.2.2.1) g.caller,slice grew,mem_grow]
 
-theorem Starts.returns {e c : Frame} {msg : Msg} {k : Resume} {o : Making} (g : Starts e c msg k o) :
+theorem Starts.returns {e c : Evm fork Meter} {msg : Message fork} {k : Resume fork Meter} {o : Making}
+    (g : Starts e c msg k o) :
     Returns c k := by
   intro child f h
   obtain ⟨_,rfl⟩ := g.back
@@ -322,7 +326,7 @@ theorem Starts.returns {e c : Frame} {msg : Msg} {k : Resume} {o : Making} (g : 
   exact ⟨hs,hc.2.2.2.2.2.2.2,hc.2.2.2.2.2.2.1,hl,fun r => ⟨hc.2.2.2.1 ▸ r,ho⟩⟩
 
 /-- The machine state after a creation, whatever became of the initcode. -/
-theorem Made.machine {e f : Frame} {o : Making} {w} (h : StateRel (view e) e) (g : Made e f o w) :
+theorem Made.machine {e f : Evm fork Meter} {o : Making} {w} (h : StateRel (view e) e) (g : Made e f o w) :
     StateRel ⟨e.pc+1,(tells w).1 :: o.rest.map BitVec.toNat,mem e.memory⟩ f ∧
     bytes f.returnData = (tells w).2 ∧ f.code = e.code ∧ f.message = e.message := by
   have grew := growth e.memory [(o.start,o.size)] h.aligned

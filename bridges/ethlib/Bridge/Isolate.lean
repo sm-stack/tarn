@@ -7,6 +7,8 @@ namespace Osaka.Tx
 open EthLib.Base EthLib.Execution.Evm EthLib.Execution.State
 open Tarn hiding Address U256 Bytes32
 
+variable {fork : Fork} {Meter : Type} [GasMeter Meter] [LawfulGasMeter Meter] [Exact Meter] [Late fork]
+
 /-- What every run keeps: the state before the transaction, and that an
     account has a nonce or code. -/
 structure Steady (t p : TransactionState) : Prop where
@@ -19,54 +21,56 @@ theorem Shift.steady {a : Address} {t p : TransactionState} (h : Shift a t p) : 
   ⟨h.parent,h.occupied⟩
 
 /-- What a message keeps of an account that it does not create. -/
-def Spares (b : Address) (msg : Msg) (t : TransactionState) : Prop :=
+def Spares (b : Address) (msg : Message fork) (t : TransactionState) : Prop :=
   Occupied b t ∧ (msg.target = none → msg.currentTarget ≠ b)
 
-theorem Sends.spares {e c : Frame} {msg : Msg} {k : Resume} {b : Address} (h : Sends e c msg k)
+theorem Sends.spares {e c : Evm fork Meter} {msg : Message fork} {k : Resume fork Meter} {b : Address}
+    (h : Sends e c msg k)
     (o : Occupied b e.state) : Spares b msg c.state :=
   ⟨h.moves.state.occupied o,fun none eq => (h.fresh none).2 (eq ▸ o)⟩
 
-theorem Opens.all {msg : Msg} {t p : TransactionState} {u v : Substate} (h : Opens msg t u p v) :
+theorem Opens.all {msg : Message fork} {t p : TransactionState} {u v : Substate} (h : Opens msg t u p v) :
     p.parent = t.parent ∧ ∀ {c}, Occupied c t → Occupied c p ∧ Unmoved c t p := by
   cases h with
   | moved _ h => exact moved_shift h
   | kept _ eq => rw [eq]; exact ⟨rfl,fun o => ⟨o,.refl⟩⟩
 
 private theorem modified_parent {t p : TransactionState} {a : Address} {f : Account → Except StateError Account}
-    (h : t.modifyState .fusaka a f = .ok p) : p.parent = t.parent := by
+    (h : t.modifyState fork a f = .ok p) : p.parent = t.parent := by
   obtain ⟨y,_,h⟩ := bind_ok_iff.mp h
   dsimp only at h
   split at h <;> cases h <;> rfl
 
 private theorem prepared_parent {t p : TransactionState} {a : Address}
-    (h : prepareCreation .fusaka t a = .ok p) : p.parent = t.parent := by
+    (h : prepareCreation fork t a = .ok p) : p.parent = t.parent := by
   unfold prepareCreation at h
-  simp only [show Fork.fusaka ≥ .spuriousDragon by decide,ite_true] at h
+  simp only [show fork ≥ .spuriousDragon from Late.spuriousDragon,ite_true] at h
   have h := mapped h
   exact modified_parent (t := (t.destroyStorage a).markAccountCreated a) h
 
 private theorem code_parent {t p : TransactionState} {a : Address} {code : ByteArray}
-    (h : t.setCode .fusaka a code = .ok p) : p.parent = t.parent := by
+    (h : t.setCode fork a code = .ok p) : p.parent = t.parent := by
   unfold TransactionState.setCode at h
   dsimp only at h
   split at h <;> have eq := modified_parent h <;> exact eq
 
 /-- How a message ends. A failure keeps nothing. -/
-inductive Ends (c : Frame) (msg : Msg) (child : Frame) : Prop where
+inductive Ends (c : Evm fork Meter) (msg : Message fork) (child : Evm fork Meter) : Prop where
   | failed (bad : child.error ≠ none) (state : world child.state = world c.state)
-  | call {p v z} (target : msg.target.isSome = true) (opens : Opens msg c.state c.substate.child p v)
+  | call {p v} {z : Evm fork Meter} (target : msg.target.isSome = true)
+      (opens : Opens msg c.state c.substate.child p v)
       (serves : Serves msg p v z) (good : z.error = none) (eq : child = z)
-  | create {q p v z code} (target : msg.target = none)
-      (prepared : prepareCreation .fusaka c.state msg.currentTarget = .ok q)
+  | create {q p v code} {z : Evm fork Meter} (target : msg.target = none)
+      (prepared : prepareCreation fork c.state msg.currentTarget = .ok q)
       (opens : Opens msg q c.substate.child p v) (serves : Serves msg p v z) (good : z.error = none)
-      (state : z.state.setCode .fusaka msg.currentTarget code = .ok child.state)
+      (state : z.state.setCode fork msg.currentTarget code = .ok child.state)
       (logs : child.substate.logs = z.substate.logs) (fine : child.error = none)
 
-private theorem deposited {t : TransactionState} {z child : Frame}
-    (h : depositCode .fusaka t z = .ok child) :
+private theorem deposited {t : TransactionState} {z child : Evm fork Meter}
+    (h : depositCode fork t z = .ok child) :
     (child.error ≠ none ∧ child.state = z.state.restoreTxState t) ∨
     (z.error = none ∧ child.error = none ∧ child.substate.logs = z.substate.logs ∧
-      ∃ code, z.state.setCode .fusaka z.message.currentTarget code = .ok child.state) := by
+      ∃ code, z.state.setCode fork z.message.currentTarget code = .ok child.state) := by
   unfold depositCode at h
   dsimp only at h
   split at h
@@ -80,7 +84,7 @@ private theorem deposited {t : TransactionState} {z child : Frame}
   split at h
   · cases h; exact .inl ⟨by simp,rfl⟩
   split at h
-  · simp only [show Fork.fusaka ≥ .homestead by decide,ite_true] at h
+  · simp only [show fork ≥ .homestead from Late.homestead,ite_true] at h
     cases h; exact .inl ⟨by simp,rfl⟩
   split at h
   · cases h; exact .inl ⟨by simp,rfl⟩
@@ -88,7 +92,7 @@ private theorem deposited {t : TransactionState} {z child : Frame}
   cases h
   exact .inr ⟨good,good,rfl,_,mapped hp⟩
 
-private theorem rolled {t : TransactionState} {z : Frame} :
+private theorem rolled {t : TransactionState} {z : Evm fork Meter} :
     (z.error = none ∧ rollbackOnError t z = z) ∨
     (z.error ≠ none ∧ (rollbackOnError t z).error = z.error ∧
       (rollbackOnError t z).state = z.state.restoreTxState t) := by
@@ -96,17 +100,17 @@ private theorem rolled {t : TransactionState} {z : Frame} :
   | none => exact .inl ⟨rfl,by simp [rollbackOnError,h]⟩
   | some => exact .inr ⟨by simp,by simp [rollbackOnError,h],by simp [rollbackOnError,h]⟩
 
-private theorem Parts.ends {c child : Frame} {msg : Msg} (h : Parts c msg child)
-    (par : ∀ {p v z}, Executes msg p v msg.gas z →
+private theorem Parts.ends {c child : Evm fork Meter} {msg : Message fork} (h : Parts c msg child)
+    (par : ∀ {p v} {z : Evm fork Meter}, Executes msg p v msg.gas z →
       z.state.parent = p.parent ∧ z.message = msg) : Ends c msg child := by
-  have served {p v z} (h : Serves msg p v z) : z.state.parent = p.parent ∧ z.message = msg := by
+  have served {p v} {z : Evm fork Meter} (h : Serves msg p v z) : z.state.parent = p.parent ∧ z.message = msg := by
     rcases h with ⟨_,ex⟩ | ⟨m,eq,_⟩
     · exact par ex
     · exact ⟨congrArg _ eq,m⟩
   cases h with
-  | call target opens serves ends =>
+  | @call p v z target opens serves ends =>
     subst ends
-    rcases rolled (t := c.state) (z := _) with ⟨good,eq⟩ | ⟨bad,err,state⟩
+    rcases rolled (t := c.state) (z := z) with ⟨good,eq⟩ | ⟨bad,err,state⟩
     · exact .call target opens serves good eq
     · refine .failed (err ▸ bad) ?_
       rw [state]
@@ -128,16 +132,16 @@ private theorem Parts.ends {c child : Frame} {msg : Msg} (h : Parts c msg child)
         exact prepared_parent prepared
       · rw [err] at good; exact absurd good bad
 
-private def Whole (e z : Frame) : Prop := z.message = e.message ∧ Steady e.state z.state
-private def Part (c : Frame) (msg : Msg) (child : Frame) : Prop :=
+private def Whole (e z : Evm fork Meter) : Prop := z.message = e.message ∧ Steady e.state z.state
+private def Part (c : Evm fork Meter) (msg : Message fork) (child : Evm fork Meter) : Prop :=
   child.state.parent = c.state.parent ∧ Ends c msg child ∧
     ∀ {b}, Spares b msg c.state → Occupied b child.state
 
-private theorem spent {c child : Frame} {msg : Msg} (run : ChildRun c msg child)
-    (all : ∀ {p v z}, Executes msg p v msg.gas z → Whole (start msg p v msg.gas) z) :
+private theorem spent {c child : Evm fork Meter} {msg : Message fork} (run : ChildRun c msg child)
+    (all : ∀ {p v} {z : Evm fork Meter}, Executes msg p v msg.gas z → Whole (start msg p v msg.gas) z) :
     Part c msg child := by
   have ends := (ChildRun.parts run).ends fun ex => ⟨(all ex).2.parent,(all ex).1⟩
-  have served {p v z} (h : Serves msg p v z) : Steady p z.state := by
+  have served {p v} {z : Evm fork Meter} (h : Serves msg p v z) : Steady p z.state := by
     rcases h with ⟨_,ex⟩ | ⟨_,eq,_⟩
     · exact (all ex).2
     · rw [eq]; exact ⟨rfl,id⟩
@@ -145,12 +149,12 @@ private theorem spent {c child : Frame} {msg : Msg} (run : ChildRun c msg child)
   · cases ends with
     | failed _ state => exact congrArg Prod.fst state
     | call _ opens serves _ eq => rw [eq]; exact (served serves).parent.trans opens.all.1
-    | @create q p v z code target prepared opens serves good state logs fine =>
+    | @create q p v code z target prepared opens serves good state logs fine =>
       exact (code_parent state).trans ((served serves).parent.trans (opens.all.1.trans (prepared_parent prepared)))
   · cases ends with
     | failed _ state => exact .of_world state keep.1
     | call _ opens serves _ eq => rw [eq]; exact (served serves).occupied (opens.all.2 keep.1).1
-    | @create q p v z code target prepared opens serves good state logs fine =>
+    | @create q p v code z target prepared opens serves good state logs fine =>
       have ne := Ne.symm (keep.2 target)
       have first := (prepared_other ne prepared).2.1
       have o : Occupied b q := by unfold Occupied; rw [first]; exact keep.1
@@ -159,7 +163,7 @@ private theorem spent {c child : Frame} {msg : Msg} (run : ChildRun c msg child)
       rw [(code_other ne state).2.1]
       exact o
 
-private theorem both {e z : Frame} (run : RunsFrame e z) : Whole e z :=
+private theorem both {e z : Evm fork Meter} (run : RunsFrame e z) : Whole e z :=
   run_induct (P := Whole) (Q := Part) ⟨rfl,⟨rfl,id⟩⟩ ⟨rfl,⟨rfl,id⟩⟩
     (fun hs tail => by
       rcases step_cases hs with ⟨_,_,eq,m,_⟩ | ⟨_,_,_,eq,_⟩ <;> cases eq
@@ -174,19 +178,21 @@ private theorem both {e z : Frame} (run : RunsFrame e z) : Whole e z :=
     spent run
 
 /-- A run keeps its message. -/
-theorem run_message {e z : Frame} (run : RunsFrame e z) : z.message = e.message := (both run).1
-theorem run_steady {e z : Frame} (run : RunsFrame e z) : Steady e.state z.state := (both run).2
+theorem run_message {e z : Evm fork Meter} (run : RunsFrame e z) : z.message = e.message := (both run).1
+theorem run_steady {e z : Evm fork Meter} (run : RunsFrame e z) : Steady e.state z.state := (both run).2
 
-private theorem part {c child : Frame} {msg : Msg} (run : ChildRun c msg child) : Part c msg child :=
-  spent run fun ex => both ⟨msg.gas,Nat.le_refl _,ex⟩
+private theorem part {c child : Evm fork Meter} {msg : Message fork}
+    (run : ChildRun c msg child) : Part c msg child :=
+  spent run fun ex => both ⟨msg.gas,start_held ..,ex⟩
 
-theorem child_ends {c child : Frame} {msg : Msg} (run : ChildRun c msg child) : Ends c msg child :=
+theorem child_ends {c child : Evm fork Meter} {msg : Message fork} (run : ChildRun c msg child) : Ends c msg child :=
   (part run).2.1
-theorem child_occupied {b : Address} {c child : Frame} {msg : Msg} (run : ChildRun c msg child)
+theorem child_occupied {b : Address} {c child : Evm fork Meter} {msg : Message fork} (run : ChildRun c msg child)
     (keep : Spares b msg c.state) : Occupied b child.state := (part run).2.2 keep
 
 /-- No value reaches another account. -/
-def Idle (msg : Msg) : Prop := (msg.shouldTransferValue = true ∧ msg.value ≠ 0) → msg.caller = msg.currentTarget
+def Idle (msg : Message fork) : Prop :=
+  (msg.shouldTransferValue = true ∧ msg.value ≠ 0) → msg.caller = msg.currentTarget
 
 /-- `b` reads the same, its balance included. -/
 structure Still (b : Address) (t p : TransactionState) : Prop extends Unmoved b t p where
@@ -202,14 +208,14 @@ theorem Still.occupied {b : Address} {t p : TransactionState} (h : Still b t p) 
 theorem changed {t p : TransactionState} {a : Address} {y : Account}
     {f : Account → Except StateError Account} (hy : f (t.getAccount a) = .ok y)
     (alive : y.nonce ≠ 0 ∨ y.codeHash ≠ EMPTY_CODE_HASH)
-    (h : t.modifyState .fusaka a f = .ok p) : p.getAccount a = y := by
+    (h : t.modifyState fork a f = .ok p) : p.getAccount a = y := by
   obtain ⟨x,hx,h⟩ := bind_ok_iff.mp h
   change f (t.getAccount a) = .ok x at hx
   rw [hy] at hx; cases hx
   dsimp only at h
   split at h <;> cases h
   · rename_i empty
-    simp only [show Fork.fusaka ≥ .paris by decide,decide_true,Bool.true_and,
+    simp only [show fork ≥ .paris from Late.paris,decide_true,Bool.true_and,
       TransactionState.accountExistsAndIsEmpty,TransactionState.getAccountOptional,
       TransactionState.setAccount,Std.ExtTreeMap.getElem?_insert_self,Bool.and_eq_true,
       decide_eq_true_eq] at empty
@@ -220,7 +226,7 @@ theorem changed {t p : TransactionState} {a : Address} {y : Account}
 
 /-- A transfer from an account to itself. -/
 theorem returned {t p : TransactionState} {a b : Address} {n : U256} (o : Occupied b t)
-    (h : t.moveEther .fusaka a a n = .ok p) : Still b t p := by
+    (h : t.moveEther fork a a n = .ok p) : Still b t p := by
   refine ⟨((moved_shift h).2 o).2,?_⟩
   obtain ⟨m,h1,h2⟩ := bind_ok_iff.mp h
   by_cases ne : b = a
@@ -244,13 +250,14 @@ theorem returned {t p : TransactionState} {a b : Address} {n : U256} (o : Occupi
     omega
   exact (ite_eq_left fit).trans (by rw [back])
 
-private def Fixed (e z : Frame) : Prop := e.message.isStatic = true →
+private def Fixed (e z : Evm fork Meter) : Prop := e.message.isStatic = true →
   z.substate.logs = e.substate.logs ∧ ∀ {b}, Occupied b e.state → Still b e.state z.state
-private def Quieted (c : Frame) (msg : Msg) (child : Frame) : Prop :=
+private def Quieted (c : Evm fork Meter) (msg : Message fork) (child : Evm fork Meter) : Prop :=
   msg.isStatic = true → msg.target.isSome = true → Idle msg →
     (child.error = none → child.substate.logs = #[]) ∧ ∀ {b}, Occupied b c.state → Still b c.state child.state
 
-private theorem Launch.idle {kind : CallKind} {e c : Frame} {msg : Msg} {k : Resume} {o : Operands}
+private theorem Launch.idle {kind : CallKind} {e c : Evm fork Meter} {msg : Message fork}
+    {k : Resume fork Meter} {o : Operands}
     (l : Launch kind e c msg k o) (s : kind = .staticcall ∨ e.message.isStatic = true) :
     msg.isStatic = true ∧ Idle msg := by
   refine ⟨?_,fun move => ?_⟩
@@ -269,14 +276,20 @@ private theorem Launch.idle {kind : CallKind} {e c : Frame} {msg : Msg} {k : Res
     | delegatecall => rw [t] at move; cases move.1
     | staticcall => exact absurd v move.2
 
-theorem Opens.still {msg : Msg} {t p : TransactionState} {u v : Substate} {b : Address}
+theorem Opens.still {msg : Message fork} {t p : TransactionState} {u v : Substate} {b : Address}
     (h : Opens msg t u p v) (idle : Idle msg) (o : Occupied b t) : Still b t p := by
   cases h with
   | moved move h => rw [idle move] at h; exact returned o h
   | kept _ eq => rw [eq]; exact .of_world rfl
 
-private theorem quieted {c child : Frame} {msg : Msg} (run : ChildRun c msg child)
-    (all : ∀ {p v z}, Executes msg p v msg.gas z → Fixed (start msg p v msg.gas) z) :
+private theorem Opens.mute {msg : Message fork} {t p : TransactionState} {u v : Substate}
+    (h : Opens msg t u p v) (idle : Idle msg) : v.logs = u.logs := by
+  cases h with
+  | moved move _ eq => rw [eq]; simp [pushTransferLog,idle move]
+  | kept _ _ eq => rw [eq]
+
+private theorem quieted {c child : Evm fork Meter} {msg : Message fork} (run : ChildRun c msg child)
+    (all : ∀ {p v} {z : Evm fork Meter}, Executes msg p v msg.gas z → Fixed (start msg p v msg.gas) z) :
     Quieted c msg child := by
   intro s target idle
   cases child_ends run with
@@ -286,12 +299,12 @@ private theorem quieted {c child : Frame} {msg : Msg} (run : ChildRun c msg chil
     subst eq
     rcases serves with ⟨_,ex⟩ | ⟨_,st,logs,_⟩
     · obtain ⟨logs,still⟩ := all ex s
-      refine ⟨fun _ => logs.trans opens.logs,fun o => ?_⟩
+      refine ⟨fun _ => logs.trans (opens.mute idle),fun o => ?_⟩
       have first := opens.still idle o
       exact first.trans (still (first.occupied o))
-    · exact ⟨fun _ => logs.trans opens.logs,fun o => st ▸ opens.still idle o⟩
+    · exact ⟨fun _ => logs.trans (opens.mute idle),fun o => st ▸ opens.still idle o⟩
 
-private theorem steady_static {e z : Frame} (run : RunsFrame e z) : Fixed e z :=
+private theorem steady_static {e z : Evm fork Meter} (run : RunsFrame e z) : Fixed e z :=
   run_induct (P := Fixed) (Q := Quieted) (fun _ => ⟨rfl,fun _ => .of_world rfl⟩)
     (fun _ => ⟨rfl,fun _ => .of_world rfl⟩)
     (fun hs tail s => by
@@ -324,18 +337,19 @@ private theorem steady_static {e z : Frame} (run : RunsFrame e z) : Fixed e z :=
 
 /-- A static frame changes nothing for an occupied account, whatever it
     calls, and it logs nothing. -/
-theorem run_static {e z : Frame} {b : Address} (run : RunsFrame e z)
+theorem run_static {e z : Evm fork Meter} {b : Address} (run : RunsFrame e z)
     (s : e.message.isStatic = true) (o : Occupied b e.state) :
     Still b e.state z.state ∧ z.substate.logs = e.substate.logs :=
   ⟨(steady_static run s).2 o,(steady_static run s).1⟩
 
 /-- The same for a call from a static frame, and for a STATICCALL. -/
-theorem call_static {kind : CallKind} {e c child : Frame} {msg : Msg} {k : Resume} {o : Operands}
+theorem call_static {kind : CallKind} {e c child : Evm fork Meter} {msg : Message fork} {k : Resume fork Meter}
+    {o : Operands}
     {b : Address} (l : Launch kind e c msg k o) (run : ChildRun c msg child)
     (s : kind = .staticcall ∨ e.message.isStatic = true) (alive : Occupied b e.state) :
     Still b e.state child.state ∧ (child.error = none → child.substate.logs = #[]) := by
   obtain ⟨si,idle⟩ := l.idle s
-  obtain ⟨logs,still⟩ := quieted run (fun ex => steady_static ⟨msg.gas,Nat.le_refl _,ex⟩) si
+  obtain ⟨logs,still⟩ := quieted run (fun ex => steady_static ⟨msg.gas,start_held ..,ex⟩) si
     (by rw [l.target]; rfl) idle
   have first : Still b e.state c.state := .of_world l.held.state
   exact ⟨first.trans (still (first.occupied alive)),logs⟩

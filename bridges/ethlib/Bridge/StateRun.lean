@@ -10,21 +10,23 @@ open EthLib.Base EthLib.Execution.Evm Tarn.Tx
 open Tarn hiding Address U256 Bytes32
 open EVM (segment From Boundary)
 
-variable {cd : TxCall} {s : Own} {e f z root result : Frame} {mode : Bool}
+variable {fork : Fork} {Meter : Type} [GasMeter Meter] [LawfulGasMeter Meter] [Exact Meter] [Late fork]
+
+variable {cd : TxCall} {s : Own} {e f z root result : Evm fork Meter} {mode : Bool}
 
 /-- Steps of one frame in which no open call is made. A closed STATICCALL
     appears as one step. An open call is a question, and `Agree` meets it
     as one. -/
-inductive Quiet : Frame → Frame → Prop where
-  | refl {e : Frame} : Quiet e e
-  | next {e f z : Frame} (live : e.running = true)
-      (hs : EthLib.Execution.Evm.step .fusaka e = .ok (.next f)) (tail : Quiet f z) : Quiet e z
-  | child {e c child f z : Frame} {msg k} (live : e.running = true)
-      (hs : EthLib.Execution.Evm.step .fusaka e = .ok (.child c msg k)) (ro : msg.isStatic = true)
+inductive Quiet : Evm fork Meter → Evm fork Meter → Prop where
+  | refl {e : Evm fork Meter} : Quiet e e
+  | next {e f z : Evm fork Meter} (live : e.running = true)
+      (hs : EthLib.Execution.Evm.step fork e = .ok (.next f)) (tail : Quiet f z) : Quiet e z
+  | child {e c child f z : Evm fork Meter} {msg k} (live : e.running = true)
+      (hs : EthLib.Execution.Evm.step fork e = .ok (.child c msg k)) (ro : msg.isStatic = true)
       (closed : Sealed e) (body : ChildRun c msg child) (back : k child = .ok f)
       (tail : Quiet f z) : Quiet e z
 
-theorem Quiet.trans {a b c : Frame} (h : Quiet a b) (g : Quiet b c) : Quiet a c := by
+theorem Quiet.trans {a b c : Evm fork Meter} (h : Quiet a b) (g : Quiet b c) : Quiet a c := by
   induction h with
   | refl => exact g
   | next live hs _ ih => exact .next live hs (ih g)
@@ -33,7 +35,7 @@ theorem Quiet.trans {a b c : Frame} (h : Quiet a b) (g : Quiet b c) : Quiet a c 
 /-- The run from `e` to its last frame `z` follows the tree. At a question
     it passes a frame whose account is `s`, takes EthLib's answer there and
     follows that branch of the tree from the next frame on. -/
-def Agree (e z : Frame) : Run → Prop
+def Agree (e z : Evm fork Meter) : Run → Prop
   | .pure ws t => Quiet e z ∧ SameOutcome (.returns ws) z ∧ World e.message.currentTarget t z.state z.substate ∧
       z.message = e.message
   | .raw bs t => Quiet e z ∧ SameOutcome (.raw bs) z ∧ World e.message.currentTarget t z.state z.substate ∧
@@ -51,24 +53,44 @@ theorem Agree.before {out : Run} (path : Quiet e f) (msg : f.message = e.message
   exact ⟨a,g,ans,path.trans tail,rest⟩
 
 -- keepReads can deliver an exceptional halt as a successful step.
-def Funded (root result : Frame) :=
+def Funded (root result : Evm fork Meter) :=
   Paid root result ∧ ∀ ⦃e f⦄, Visit root result e result → e.running = true →
     (decode (Tarn.drop e.pc (bytes e.code)) = none ∨ AtCall e) →
-    EthLib.Execution.Evm.step .fusaka e = .ok (.next f) → f.error = none
+    EthLib.Execution.Evm.step fork e = .ok (.next f) → f.error = none
 
 /-- What a run assumes of the chain function, for the frames of `root` itself.
     A copied account has the code that `ch` gives, or none there and then the
     copy is a question. A closed STATICCALL meets `Matching`. -/
-def Matches (ch : Chain) (root result : Frame) (mode : Bool) : Prop :=
+def Matches (ch : Chain) (root result : Evm fork Meter) (mode : Bool) : Prop :=
   ∀ ⦃e⦄, Visit root result e result → e.running = true → (mode = true ∨ result.error = none) →
     (∀ cd : Call, cd.chain = ch → ∀ n,
       decode (Tarn.drop e.pc (bytes e.code)) = some (.extcodecopy,n) → Blank ch e ∨ Accounts cd e) ∧
     (Sealed e → ∀ ⦃c msg k child a⦄, callStep .staticcall e = .ok (.child c msg k) →
       Prepared e c msg k a → ChildRun c msg child → (mode = true ∨ child.error = none) →
-      Target ch a c msg ∧ ∀ f, precompileAddress .fusaka msg = none → RunsFrame (initial c msg) f →
+      Target ch a c msg ∧ ∀ f, precompileAddress fork msg = none → RunsFrame (initial c msg) f →
         child.error = f.error → child.output = f.output → Matching ch (initial c msg) f mode)
 
-theorem _root_.Osaka.Visit.trans {root result r r' e z : Frame} (h : Visit root result r r') (g : Visit r r' e z) :
+/-- Each creation that a frame of the run makes has an initcode of at most
+    49152 bytes, the limit of the model. Up to BPO5 that is also the limit of
+    the chain, and this asks nothing. From Glamsterdam on the chain takes
+    131072 bytes: it goes on where the model halts. -/
+def SmallInit (root result : Evm fork Meter) : Prop := .glamsterdam ≤ fork →
+  ∀ ⦃e⦄, Visit root result e result → e.running = true → Fetches e .create ∨ Fetches e .create2 →
+    ∀ len, e.stack.val[2]? = some len → len.toNat ≤ 49152
+
+theorem SmallInit.osaka {root result : Frame} : SmallInit root result :=
+  fun late => absurd late (by decide)
+
+private theorem sized {root result e f : Evm fork Meter} {o : Making} {two : Bool}
+    {w : Option (EthLib.Base.Address × Evm fork Meter)} (small : SmallInit root result)
+    (live : e.running = true) (vis : Visit root result e result)
+    (ext : Fetches e (if two then .create2 else .create)) (g : Made e f o w)
+    (late : .glamsterdam ≤ fork) : o.size.toNat ≤ 49152 := by
+  refine small late vis live ?_ o.size (by rw [g.stack]; rfl)
+  cases two <;> first | exact .inl ext | exact .inr ext
+
+theorem _root_.Osaka.Visit.trans {root result r r' e z : Evm fork Meter} (h : Visit root result r r')
+    (g : Visit r r' e z) :
     Visit root result e z := by
   induction g with
   | start => exact h
@@ -77,11 +99,13 @@ theorem _root_.Osaka.Visit.trans {root result r r' e z : Frame} (h : Visit root 
   | enter _ live closed hs body ordinary loop err out ih =>
     exact .enter ih live closed hs body ordinary loop err out
 
-private theorem at_call {e c : Frame} {msg : Msg} {k : Resume} (at_ : AtCall e)
+private theorem at_call {e c : Evm fork Meter} {msg : Message fork} {k : Resume fork Meter} (at_ : AtCall e)
     (hc : callStep .staticcall e = .ok (.child c msg k)) :
-    EthLib.Execution.Evm.step .fusaka e = .ok (.child c msg k) := by
+    EthLib.Execution.Evm.step fork e = .ok (.child c msg k) := by
   obtain ⟨op,tr,eq⟩ := decode_eq e at_
   cases op <;> cases tr
+  simp only [dispatch,instruction,messageInstruction,returnOpStep,callInstruction,callInstructionFor,
+    Late.byzantium,ite_true] at eq
   exact eq.trans hc
 
 theorem _root_.Osaka.Matching.matches {ch : Chain} (h : Matching ch root result mode) : Matches ch root result mode := by
@@ -93,7 +117,7 @@ theorem _root_.Osaka.Matching.matches {ch : Chain} (h : Matching ch root result 
 
 /-- What a segment from `e` leaves: the end of the run, or a question with
     its answer and the frame from which the model goes on. -/
-def Stops (cd : TxCall) (root e z : Frame) : Boundary → Prop
+def Stops (cd : TxCall) (root e z : Evm fork Meter) : Boundary → Prop
   | .done out => Agree e z out
   | .ask q s k => ∃ a f ans s', Quiet e a ∧ World e.message.currentTarget s a.state a.substate ∧
       Answered s a f q ans ∧ k ans = state f s' ∧ Rel cd (state f s') f ∧ f.code = e.code ∧
@@ -108,13 +132,13 @@ theorem Stops.before {b : Boundary} (path : Quiet e f) (code : f.code = e.code)
     obtain ⟨a,g,ans,s',tail,w,answered,eq,rel,hc,hm,rest⟩ := h
     exact ⟨a,g,ans,s',path.trans tail,msg ▸ w,answered,eq,rel,hc.trans code,hm.trans msg,rest⟩
 
-private theorem next_alive {b : Address} (hs : EthLib.Execution.Evm.step .fusaka e = .ok (.next f))
+private theorem next_alive {b : Address} (hs : EthLib.Execution.Evm.step fork e = .ok (.next f))
     (o : Occupied b e.state) : Occupied b f.state := by
   rcases step_cases hs with ⟨_,_,eq,m,_⟩ | ⟨_,_,_,eq,_⟩ <;> cases eq
   exact m.state.occupied o
 
-private theorem back_alive {b : Address} {c child : Frame} {msg : Msg} {k : Resume}
-    (hs : EthLib.Execution.Evm.step .fusaka e = .ok (.child c msg k)) (body : ChildRun c msg child)
+private theorem back_alive {b : Address} {c child : Evm fork Meter} {msg : Message fork} {k : Resume fork Meter}
+    (hs : EthLib.Execution.Evm.step fork e = .ok (.child c msg k)) (body : ChildRun c msg child)
     (back : k child = .ok f) (o : Occupied b e.state) : Occupied b f.state := by
   rcases step_cases hs with ⟨_,_,eq,_⟩ | ⟨_,_,_,eq,m⟩ <;> cases eq
   rw [(m.returns back).1]
@@ -130,8 +154,8 @@ private theorem at_make {o : Making} {two : Bool} (salted : o.salt.isSome = two)
 theorem segment_agrees (matchingEnv : Matches cd.chain root result mode)
     (paid : mode = true → Funded root result)
     (guarded : mode = false → Discipline root result)
-    (goal : mode = true ∨ result.error = none)
-    (fuel : Nat) {b : Boundary} (h : Rel cd (state e s) e)
+    (goal : mode = true ∨ result.error = none) (small : SmallInit root result)
+    (fuel : Nat) {b : Boundary} (apart : Apart fork e.message.currentTarget) (h : Rel cd (state e s) e)
     (alive : Occupied e.message.currentTarget e.state) (silent : e.output = .empty)
     (vis : Visit root result e result) (loop : RunsFrame e result)
     (model : segment cd (bytes e.code) fuel (state e s) = some b) :
@@ -143,7 +167,7 @@ theorem segment_agrees (matchingEnv : Matches cd.chain root result mode)
     have rel : StateRel (view e) e := h.base
     have env := h.env.toInputs
     obtain ⟨acc,targets⟩ := matchingEnv vis live goal
-    have meets {f : Frame} (vis : Visit root result f result) (tail : RunsFrame f result)
+    have meets {f : Evm fork Meter} (vis : Visit root result f result) (tail : RunsFrame f result)
         (o : Occupied e.message.currentTarget f.state) (quiet : f.running = true → f.output = .empty)
         (h : EVM.step cd (bytes e.code) (state e s) = .stuck ∨
           Meets cd s e f (EVM.step cd (bytes e.code) (state e s))) : Stops cd root e result b := by
@@ -169,7 +193,8 @@ theorem segment_agrees (matchingEnv : Matches cd.chain root result mode)
           (run : segment cd (bytes e.code) fuel (state f s') = some b) :
           Stops cd root e result b := by
         rw [← code] at run
-        exact .before (.next live hs .refl) code msg (ih next (by rw [msg]; exact next_alive hs alive)
+        exact .before (.next live hs .refl) code msg (ih (by rw [msg]; exact apart) next
+          (by rw [msg]; exact next_alive hs alive)
           (next_silent hs next.base.running silent) (.next vis live hs tail) tail run)
       have here : Visit root result f result := .next vis live hs tail
       have lives := next_alive hs alive
@@ -205,7 +230,8 @@ theorem segment_agrees (matchingEnv : Matches cd.chain root result mode)
             rcases away with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
             · obtain ⟨_,k,eq,ask,ans,next,code,msg⟩ := gas_next h ext hs
               cases eq
-              exact meets here tail lives mute (.inr ⟨_,k,f.gas,s,ask,⟨live,ext,hs,rfl⟩,ans,next,code,msg⟩)
+              exact meets here tail lives mute (.inr ⟨_,k,GasMeter.gasLeft f.gas,s,ask,
+                ⟨live,ext,hs,rfl⟩,ans,next,code,msg⟩)
             · obtain ⟨o,went,dynamic⟩ := refused (.inl dec) (call_dispatch ext ▸ hs)
               exact meets here tail lives mute (went.meets h (show At .call e from ext) (by decide) dynamic)
             · obtain ⟨o,went,dynamic⟩ := refused (.inl dec) (callcode_dispatch ext ▸ hs)
@@ -222,16 +248,18 @@ theorem segment_agrees (matchingEnv : Matches cd.chain root result mode)
               rw [stopped tail (destroy_stops ext hs)]
               exact ⟨.next live hs .refl,ends,msg⟩
             · obtain ⟨o,made,salted⟩ := unmade dec (create_dispatch ext ▸ hs)
-              exact meets here tail lives mute (.inr (made.meets h alive (at_make salted ext)))
+              exact meets here tail lives mute (.inr (made.meets h alive (at_make salted ext)
+                (sized (two := false) small rel.running vis ext made)))
             · obtain ⟨o,made,salted⟩ := unmade dec (create2_dispatch ext ▸ hs)
-              exact meets here tail lives mute (.inr (made.meets h alive (at_make salted ext)))
+              exact meets here tail lives mute (.inr (made.meets h alive (at_make salted ext)
+                (sized (two := true) small rel.running vis ext made)))
             · obtain ⟨eq,out,w,msg⟩ := stop_ends h silent ext hs
               rw [segment,eq] at model
               cases model
               rw [stopped tail out.halted]
               exact ⟨.next live hs .refl,out,w,msg⟩
           rw [segment] at model
-          have clean : op = .sstore → ∀ b, (.next f : Result) = .next b → ¬ Exceptional b := by
+          have clean : op = .sstore → ∀ b, (.next f : StepResult fork Meter) = .next b → ¬ Exceptional b := by
             rintro _ b eq bad
             cases eq
             obtain ⟨_,_,he⟩ := id bad
@@ -331,11 +359,13 @@ theorem segment_agrees (matchingEnv : Matches cd.chain root result mode)
             · rw [hash_dispatch ext] at hs
               cases hr : extcodehashStep e <;> rw [hr] at hs <;> cases hs
             · rw [destroy_dispatch ext] at hs
-              cases hr : selfdestructStep .fusaka e <;> rw [hr] at hs <;> cases hs
+              cases hr : selfdestructStep fork e <;> rw [hr] at hs <;> cases hs
             · obtain ⟨o,made,salted⟩ := made (create_dispatch ext ▸ hs)
-              exact meets here tail lives mute (.inr (made.meets h alive (at_make salted ext)))
+              exact meets here tail lives mute (.inr (made.meets h alive (at_make salted ext)
+                (sized (two := false) small rel.running vis ext made)))
             · obtain ⟨o,made,salted⟩ := made (create2_dispatch ext ▸ hs)
-              exact meets here tail lives mute (.inr (made.meets h alive (at_make salted ext)))
+              exact meets here tail lives mute (.inr (made.meets h alive (at_make salted ext)
+                (sized (two := true) small rel.running vis ext made)))
             · rw [stop_dispatch ext] at hs
               cases hs
           obtain ⟨run,_,eq⟩ := extension_step ext ht
@@ -372,7 +402,9 @@ theorem segment_agrees (matchingEnv : Matches cd.chain root result mode)
             rw [← message] at w
             rw [nextRel.machine,← code,← ret] at run
             refine .before (.child live hs p.static closed body back .refl) code message ?_
-            exact ih (s := s) ⟨(show StateRel (view f) f from nextRel.machine ▸ nextRel),h.env.move message,w,rfl⟩ (by rw [message]; exact lives)
+            exact ih (s := s) (by rw [message]; exact apart)
+              ⟨(show StateRel (view f) f from nextRel.machine ▸ nextRel),h.env.move message,w,rfl⟩
+              (by rw [message]; exact lives)
               (mute (nextRel.machine ▸ nextRel).running) (.resume vis live hs body back tail) tail run
           dsimp only at cont
           rw [segment] at model
@@ -395,15 +427,18 @@ open EthLib.Base EthLib.Execution.Evm EthLib.Execution.State Tarn.Tx
 open Tarn hiding Address U256 Bytes32
 open EVM (segment From Boundary)
 
-variable {cd : TxCall} {s : Own} {msg : Msg} {t : TransactionState} {u : Substate}
-  {g : Nat} {z : Frame} {code : List Nat} {out : Run}
+variable {fork : Fork} {Meter : Type} [GasMeter Meter] [LawfulGasMeter Meter] [Exact Meter] [Late fork]
 
-variable {root result e : Frame}
+variable {cd : TxCall} {s : Own} {msg : Message fork} {t : TransactionState} {u : Substate}
+  {g : Nat} {z : Evm fork Meter} {code : List Nat} {out : Run}
+
+variable {root result e : Evm fork Meter}
 
 theorem from_agrees {mode : Bool} (matchingEnv : Matches cd.chain root result mode)
     (paid : mode = true → Funded root result)
     (guarded : mode = false → Discipline root result)
-    (goal : mode = true ∨ result.error = none)
+    (goal : mode = true ∨ result.error = none) (small : SmallInit root result)
+    (apart : Apart fork e.message.currentTarget)
     (h : Rel cd (state e s) e) (alive : Occupied e.message.currentTarget e.state)
     (silent : e.output = .empty) (vis : Visit root result e result) (loop : RunsFrame e result)
     (model : From cd (bytes e.code) (state e s) out) : Agree e result out := by
@@ -412,17 +447,18 @@ theorem from_agrees {mode : Bool} (matchingEnv : Matches cd.chain root result mo
     rw [From] at model
     obtain ⟨fuel,k,run,rest⟩ := model
     obtain ⟨a,f,ans,s',path,w,answered,eq,rel,code,msg,alive,silent,vis,tail⟩ :=
-      segment_agrees matchingEnv paid guarded goal fuel h alive silent vis loop run
-    exact ⟨a,f,ans,path,w,answered,msg,ih ans rel alive silent vis tail (code ▸ eq ▸ rest ans)⟩
+      segment_agrees matchingEnv paid guarded goal small fuel apart h alive silent vis loop run
+    exact ⟨a,f,ans,path,w,answered,msg,ih ans (by rw [msg]; exact apart) rel alive silent vis tail
+      (code ▸ eq ▸ rest ans)⟩
   | _ =>
     rw [From] at model
     obtain ⟨fuel,run⟩ := model
-    exact segment_agrees matchingEnv paid guarded goal fuel h alive silent vis loop run
+    exact segment_agrees matchingEnv paid guarded goal small fuel apart h alive silent vis loop run
 
-structure Execution (cd : TxCall) (s : Own) (code : List Nat) (msg : Msg)
-    (t : TransactionState) (u : Substate) (g : Nat) (z : Frame) (mode : Bool) : Prop where
+structure Execution (cd : TxCall) (s : Own) (code : List Nat) (msg : Message fork)
+    (t : TransactionState) (u : Substate) (g : Nat) (z : Evm fork Meter) (mode : Bool) : Prop where
   bytesEq : code = bytes msg.code
-  env : Env cd (start msg t u g)
+  env : Env cd (start (Meter := Meter) msg t u g)
   world : World msg.currentTarget s t u
   eth : Executes msg t u g z
   matchingEnv : Matches cd.chain (start msg t u g) z mode
@@ -431,82 +467,118 @@ structure Execution (cd : TxCall) (s : Own) (code : List Nat) (msg : Msg)
 
 theorem lift_segment {mode : Bool} (ex : Execution cd s code msg t u g z mode)
     (model : Tarn.Tx.Runs cd s code out)
-    (paid : mode = true → Funded (start msg t u g) z)
-    (guarded : mode = false → Discipline (start msg t u g) z)
-    (goal : mode = true ∨ z.error = none) :
+    (paid : mode = true → Funded (start (Meter := Meter) msg t u g) z)
+    (guarded : mode = false → Discipline (start (Meter := Meter) msg t u g) z)
+    (goal : mode = true ∨ z.error = none) (small : SmallInit (start (Meter := Meter) msg t u g) z)
+    [apart : Apart fork msg.currentTarget] :
     Agree (start msg t u g) z out := by
-  have init : StateRel fresh (start msg t u g) := start_rel ..
-  have rel : Rel cd (state (start msg t u g) s) (start msg t u g) :=
+  have init : StateRel fresh (start (Meter := Meter) msg t u g) := start_rel ..
+  have rel : Rel cd (state (start (Meter := Meter) msg t u g) s) (start (Meter := Meter) msg t u g) :=
     ⟨(show StateRel (view _) _ from init.machine ▸ init),ex.env,ex.world,rfl⟩
   change From cd code (EVM.frame fresh s []) out at model
   rw [ex.bytesEq,init.machine] at model
-  exact from_agrees ex.matchingEnv paid guarded goal rel ex.alive rfl .start
-    ⟨g,Nat.le_refl g,ex.eth⟩ model
+  exact from_agrees ex.matchingEnv paid guarded goal small apart rel ex.alive rfl .start
+    ⟨g,start_held ..,ex.eth⟩ model
 
-theorem runs_refines_ethlib_fusaka (ex : Execution cd s code msg t u g z true)
-    (model : Tarn.Tx.Runs cd s code out)
+/-- A run whose frames are all paid ends as the model says, whatever the end. -/
+theorem runs_refines_ethlib [Apart fork msg.currentTarget] (ex : Execution cd s code msg t u g z true)
+    (model : Tarn.Tx.Runs cd s code out) (small : SmallInit (start msg t u g) z)
     (paid : Funded (start msg t u g) z) : Agree (start msg t u g) z out :=
-  lift_segment ex model (fun _ => paid) (by intro h; cases h) (.inl rfl)
+  lift_segment ex model (fun _ => paid) (by intro h; cases h) (.inl rfl) small
 
-theorem no_oog_forgery_under_arbitrary_gas (ex : Execution cd s code msg t u g z false)
-    (model : Tarn.Tx.Runs cd s code out)
+/-- A run that succeeds does as the model says, with any amount of gas. -/
+theorem no_oog_forgery [Apart fork msg.currentTarget] (ex : Execution cd s code msg t u g z false)
+    (model : Tarn.Tx.Runs cd s code out) (small : SmallInit (start msg t u g) z)
     (guarded : Discipline (start msg t u g) z) (success : z.error = none) :
     Agree (start msg t u g) z out :=
-  lift_segment ex model (by intro h; cases h) (fun _ => guarded) (.inr success)
+  lift_segment ex model (by intro h; cases h) (fun _ => guarded) (.inr success) small
 
-theorem halt_rejected (ex : Execution cd s code msg t u g z false)
-    (model : Tarn.Tx.Runs cd s code .halts) (guarded : Discipline (start msg t u g) z) :
-    z.error ≠ none := fun ok =>
-  (no_oog_forgery_under_arbitrary_gas ex model guarded ok).2 ok
+theorem runs_refines_ethlib_fusaka {msg : Msg} {z : Frame}
+    (ex : Execution cd s code msg t u g z true) (model : Tarn.Tx.Runs cd s code out)
+    (paid : Funded (start msg t u g) z) : Agree (start msg t u g) z out :=
+  runs_refines_ethlib ex model .osaka paid
+
+theorem no_oog_forgery_under_arbitrary_gas {msg : Msg} {z : Frame}
+    (ex : Execution cd s code msg t u g z false) (model : Tarn.Tx.Runs cd s code out)
+    (guarded : Discipline (start msg t u g) z) (success : z.error = none) :
+    Agree (start msg t u g) z out :=
+  no_oog_forgery ex model .osaka guarded success
+
+/-- The same under Glamsterdam, with the state gas of EIP-8037 in a reservoir
+    of its own. The system address logs each move of ether, so the logs of the
+    account are its own only where it is another. -/
+theorem runs_refines_ethlib_glamsterdam {msg : Glamsterdam.Msg} {z : Glamsterdam.Frame}
+    (ex : Execution cd s code msg t u g z true) (model : Tarn.Tx.Runs cd s code out)
+    (apart : msg.currentTarget ≠ SYSTEM_ADDRESS) (small : SmallInit (start msg t u g) z)
+    (paid : Funded (start msg t u g) z) : Agree (start msg t u g) z out :=
+  have : Apart .glamsterdam msg.currentTarget := ⟨fun _ => apart⟩
+  runs_refines_ethlib ex model small paid
+
+theorem no_oog_forgery_under_arbitrary_gas_glamsterdam
+    {msg : Glamsterdam.Msg} {z : Glamsterdam.Frame}
+    (ex : Execution cd s code msg t u g z false) (model : Tarn.Tx.Runs cd s code out)
+    (apart : msg.currentTarget ≠ SYSTEM_ADDRESS) (small : SmallInit (start msg t u g) z)
+    (guarded : Discipline (start msg t u g) z) (success : z.error = none) :
+    Agree (start msg t u g) z out :=
+  have : Apart .glamsterdam msg.currentTarget := ⟨fun _ => apart⟩
+  no_oog_forgery ex model small guarded success
+
+theorem halt_rejected [Apart fork msg.currentTarget] (ex : Execution cd s code msg t u g z false)
+    (model : Tarn.Tx.Runs cd s code .halts) (small : SmallInit (start msg t u g) z)
+    (guarded : Discipline (start msg t u g) z) : z.error ≠ none := fun ok =>
+  (no_oog_forgery ex model small guarded ok).2 ok
 
 -- The raw failed frame can still contain tentative writes and logs.
-def NoCommit (before : TransactionState) (parent : Frame) (failed : Frame) : Prop :=
-  let after := incorporateChild .fusaka parent (rollbackOnError before failed)
+def NoCommit (before : TransactionState) (parent : Evm fork Meter) (failed : Evm fork Meter) : Prop :=
+  let after := incorporateChild fork parent (rollbackOnError before failed)
   after.state.storageWrites = before.storageWrites ∧
   after.state.storageClears = before.storageClears ∧
   after.state.accountWrites = before.accountWrites ∧
   after.state.transientStorage = before.transientStorage ∧
   after.substate.logs = parent.substate.logs
 
-theorem rollback (parent : Frame) (before : TransactionState) (bad : z.error ≠ none) :
+theorem rollback (parent : Evm fork Meter) (before : TransactionState) (bad : z.error ≠ none) :
     NoCommit before parent z := by
   cases he : z.error with
   | none => contradiction
   | some err => simp [NoCommit,rollbackOnError,he,incorporateChild,TransactionState.restoreTxState]
 
-theorem zero_status_no_commit {root result e f : Frame}
+theorem zero_status_no_commit {root result e f : Evm fork Meter}
     (guarded : Discipline root result) (vis : Visit root result e z)
     (live : e.running = true) (dec : Sealed e) (after : AfterCall e f)
     (tail : RunsFrame f z) (zero : f.stack.val.head? = some 0)
-    (parent : Frame) (before : TransactionState) :
+    (parent : Evm fork Meter) (before : TransactionState) :
     NoCommit before parent z :=
   rollback parent before (guarded vis live dec after tail zero)
 
 end Osaka.Tx
 
 namespace Osaka.Tx
+open EthLib.Base (Fork)
 open EthLib.Execution.Evm EthLib.Execution.State Tarn.Tx
 
-theorem child_oog_no_commit {root result e z c child f : Frame} {msg : Msg}
-    {a : Args} {k : Resume} (guarded : Discipline root result)
+variable {fork : Fork} {Meter : Type} [GasMeter Meter] [LawfulGasMeter Meter] [Exact Meter] [Late fork]
+
+theorem child_oog_no_commit {root result e z c child f : Evm fork Meter} {msg : Message fork}
+    {a : Args} {k : Resume fork Meter} (guarded : Discipline root result)
     (vis : Visit root result e z) (live : e.running = true) (dec : Sealed e)
     (hc : callStep .staticcall e = .ok (.child c msg k)) (p : Prepared e c msg k a)
     (body : ChildRun c msg child) (oog : child.error = some .outOfGas)
     (back : k child = .ok f) (tail : RunsFrame f z)
-    (parent : Frame) (before : TransactionState) :
+    (parent : Evm fork Meter) (before : TransactionState) :
     NoCommit before parent z :=
   zero_status_no_commit guarded vis live dec (.resumed hc body back) tail
     (failed_resume p back (by rw [oog]; simp)) parent before
 
-theorem static_no_commit {e z : Frame} {cd : TxCall} {s : Own}
+theorem static_no_commit {e z : Evm fork Meter} {cd : TxCall} {s : Own}
     {op : Tarn.EVM.Instr} {tag : Opcode} (h : Rel cd (state e s) e)
     (static : cd.static = true) (write : Protected op)
     (dec : Fetches e op) (supported : localOp op = some tag)
-    (loop : RunsFrame e z) (parent : Frame) (before : TransactionState) :
+    (loop : RunsFrame e z) (parent : Evm fork Meter) (before : TransactionState) :
     Exceptional z ∧ NoCommit before parent z := by
   suffices bad : Exceptional z from ⟨bad,rollback parent before bad.failed⟩
   obtain ⟨run,sim,eq⟩ := extension_step dec supported
-  have reject (f : Frame) (hr : run e = .ok f) (tail : RunsFrame f z) : Exceptional z := by
+  have reject (f : Evm fork Meter) (hr : run e = .ok f) (tail : RunsFrame f z) : Exceptional z := by
     by_cases bad : Exceptional f
     · obtain ⟨_,_,rfl⟩ := bad
       rw [stopped tail rfl]; exact ⟨_,_,rfl⟩

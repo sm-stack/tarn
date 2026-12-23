@@ -3,16 +3,18 @@ import Bridge.Decode
 namespace Osaka
 open EthLib.Base EthLib.Execution.Evm Tarn
 
-def view (e : Frame) : Machine := ⟨e.pc, e.stack.val.map BitVec.toNat, mem e.memory⟩
+variable {fork : Fork} {Meter : Type} [GasMeter Meter] [LawfulGasMeter Meter] [Exact Meter] [Late fork]
 
-structure StateRel (m : Machine) (e : Frame) : Prop where
+def view (e : Evm fork Meter) : Machine := ⟨e.pc, e.stack.val.map BitVec.toNat, mem e.memory⟩
+
+structure StateRel (m : Machine) (e : Evm fork Meter) : Prop where
   machine : m = view e
   running : e.running = true
   clean : e.error = none
   aligned : e.memory.size % 32 = 0
   flags : e.validJumpDestinations = validJumpDestinations e.code
 
-structure Inputs (cd : Call) (e : Frame) : Prop where
+structure Inputs (cd : Call) (e : Evm fork Meter) : Prop where
   data : cd.data = mem e.message.data
   size : cd.size = e.message.data.size
   value : cd.value = e.message.value.toNat
@@ -51,19 +53,19 @@ theorem words_eq {b : ByteArray} {m : Nat → Nat} {o n : Nat}
   rw [size]
   exact aux 0 (n/32) (by omega)
 
-structure SameOutcome (out : Outcome) (e : Frame) : Prop where
+structure SameOutcome (out : Outcome) (e : Evm fork Meter) : Prop where
   halted : e.running = false
   error : e.error = failure out
   output : bytes e.output = payload out
   aligned : e.error = none → e.output.size % 32 = 0 → out = .returns (words e.output)
 
-inductive Ordinary (e : Frame) : Step → Frame → Prop where
+inductive Ordinary (e : Evm fork Meter) : Step → Evm fork Meter → Prop where
   | next {m f} (rel : StateRel m f) (code : f.code = e.code) (msg : f.message = e.message) :
     Ordinary e (.next m) f
   | done {out f} (eq : SameOutcome out f) : Ordinary e (.done out) f
 
-def Sim (cd : Call) (e : Frame) (i : Instr) (n : Nat)
-    (run : Frame → Except EvmError Frame) :=
+def Sim (cd : Call) (e : Evm fork Meter) (i : Instr) (n : Nat)
+    (run : Evm fork Meter → Except EvmError (Evm fork Meter)) :=
   ∀ f, run e = .ok f → Ordinary e (execI cd (bytes e.code) i (e.pc+n) (view e)) f
 
 section
@@ -77,7 +79,7 @@ theorem bindOk (x : α) : Except.ok x >>= f = f x := rfl
 theorem bindErr (x : EvmError) : (Except.error x : Except EvmError α) >>= f = .error x := rfl
 end
 
-variable {cd : Call} {e : Frame}
+variable {cd : Call} {e : Evm fork Meter}
 
 theorem unary (h : StateRel (view e) e) (i : Instr) (c : Nat) (fn : U256 → U256)
     (eval : ∀ (x : U256) s p m, execI cd (bytes e.code) i (p+1) ⟨p,x.toNat :: s,m⟩ =
@@ -86,8 +88,10 @@ theorem unary (h : StateRel (view e) e) (i : Instr) (c : Nat) (fn : U256 → U25
   intro f hr
   rcases e with ⟨p, ⟨_|⟨x,s⟩, hs⟩,m,k,j,g,r,msg,o,t,a,u,z⟩
   · cases hr
-  simp only [unaryOp, popWord, Stack.pop, chargeGas, GasMeter.charge, pushWord, Stack.push,
+  simp only [unaryOp, popWord, Stack.pop, chargeGas, pushWord, Stack.push,
     bindIf, bindDif, bindOk, bindErr, Pure.pure, Except.pure] at hr
+  generalize GasMeter.charge (Meter := Meter) _ _ = q at hr
+  cases q <;> try simp only [bindIf,bindDif,bindOk,bindErr] at hr
   repeat' first | (split at hr) | (cases hr; done)
   all_goals
     cases hr
@@ -102,8 +106,10 @@ theorem binary (h : StateRel (view e) e) (i : Instr) (c : Nat) (fn : U256 → U2
   rcases e with ⟨p, ⟨_|⟨x,_|⟨y,s⟩⟩, hs⟩,m,k,j,g,r,msg,o,t,a,u,z⟩
   · cases hr
   · cases hr
-  simp only [binaryOp, popWord, Stack.pop, chargeGas, GasMeter.charge, pushWord, Stack.push,
+  simp only [binaryOp, popWord, Stack.pop, chargeGas, pushWord, Stack.push,
     bindIf, bindDif, bindOk, bindErr, Pure.pure, Except.pure] at hr
+  generalize GasMeter.charge (Meter := Meter) _ _ = q at hr
+  cases q <;> try simp only [bindIf,bindDif,bindOk,bindErr] at hr
   repeat' first | (split at hr) | (cases hr; done)
   all_goals
     cases hr
@@ -119,8 +125,10 @@ theorem ternary (h : StateRel (view e) e) (i : Instr) (c : Nat) (fn : U256 → U
   · cases hr
   · cases hr
   · cases hr
-  simp only [ternaryOp, popWord, Stack.pop, chargeGas, GasMeter.charge, pushWord, Stack.push,
+  simp only [ternaryOp, popWord, Stack.pop, chargeGas, pushWord, Stack.push,
     bindIf, bindDif, bindOk, bindErr, Pure.pure, Except.pure] at hr
+  generalize GasMeter.charge (Meter := Meter) _ _ = q at hr
+  cases q <;> try simp only [bindIf,bindDif,bindOk,bindErr] at hr
   repeat' first | (split at hr) | (cases hr; done)
   all_goals
     cases hr
@@ -129,13 +137,15 @@ theorem ternary (h : StateRel (view e) e) (i : Instr) (c : Nat) (fn : U256 → U
 
 
 theorem exp_sim (h : StateRel (view e) e) :
-    Sim cd e .exp 1 (expStep .fusaka) := by
+    Sim cd e .exp 1 (expStep (Meter := Meter) fork) := by
   intro f hr
   rcases e with ⟨p, ⟨_|⟨x,_|⟨y,s⟩⟩, hs⟩,m,k,j,g,r,msg,o,t,a,u,z⟩
   · cases hr
   · cases hr
-  simp only [expStep, popWord, Stack.pop, chargeGas, GasMeter.charge, pushWord, Stack.push,
+  simp only [expStep, popWord, Stack.pop, chargeGas, pushWord, Stack.push,
     bindIf, bindDif, bindOk, bindErr, Pure.pure, Except.pure] at hr
+  generalize GasMeter.charge (Meter := Meter) _ _ = q at hr
+  cases q <;> try simp only [bindIf,bindDif,bindOk,bindErr] at hr
   repeat' first | (split at hr) | (cases hr; done)
   cases hr
   refine .next ⟨?_,h.running,h.clean,h.aligned,h.flags⟩ rfl rfl
@@ -154,12 +164,16 @@ theorem dup_sim (h : StateRel (view e) e) (i : Fin 16) :
   intro f hr
   cases hi : e.stack.val[i.val]? with
   | none =>
-    simp only [EthLib.Execution.Evm.dupN, chargeGas, GasMeter.charge, bindIf,
+    simp only [EthLib.Execution.Evm.dupN, chargeGas, bindIf,
       bindOk, bindErr, Pure.pure, Except.pure, hi] at hr
-    split at hr <;> cases hr
+    generalize GasMeter.charge (Meter := Meter) _ _ = q at hr
+    cases q <;> try simp only [bindIf,bindDif,bindOk,bindErr,hi] at hr
+    all_goals cases hr
   | some x =>
-    simp only [EthLib.Execution.Evm.dupN, chargeGas, GasMeter.charge, pushWord, Stack.push,
+    simp only [EthLib.Execution.Evm.dupN, chargeGas, pushWord, Stack.push,
       bindIf, bindDif, bindOk, bindErr, Pure.pure, Except.pure, hi] at hr
+    generalize GasMeter.charge (Meter := Meter) _ _ = q at hr
+    cases q <;> try simp only [bindIf,bindDif,bindOk,bindErr,hi] at hr
     repeat' first | (split at hr) | (cases hr; done)
     cases hr
     simp only [view, execI, Tarn.dupN, Nat.add_sub_cancel, nth_map, hi, Option.map_some]
@@ -169,12 +183,15 @@ theorem swap_sim (h : StateRel (view e) e) (i : Fin 16) :
     Sim cd e (.swap (i.val+1)) 1 (EthLib.Execution.Evm.swapN i) := by
   intro f hr
   rcases e with ⟨p, ⟨_|⟨x,s⟩, hs⟩,m,k,j,g,r,msg,o,t,a,u,z⟩
-  · simp only [EthLib.Execution.Evm.swapN, chargeGas, GasMeter.charge, bindIf, bindOk,
+  · simp only [EthLib.Execution.Evm.swapN, chargeGas, bindIf, bindOk,
       bindErr, Pure.pure, Except.pure] at hr
-    split at hr <;> cases hr
-  simp only [EthLib.Execution.Evm.swapN, chargeGas, GasMeter.charge, bindIf, bindOk,
+    generalize GasMeter.charge (Meter := Meter) _ _ = q at hr
+    cases q <;> try simp only [bindIf,bindDif,bindOk,bindErr] at hr
+    all_goals cases hr
+  simp only [EthLib.Execution.Evm.swapN, chargeGas, bindIf, bindOk,
     bindErr, Pure.pure, Except.pure] at hr
-  split at hr
+  generalize GasMeter.charge (Meter := Meter) _ _ = q at hr
+  cases q <;> try simp only [bindIf,bindDif,bindOk,bindErr] at hr
   · cases hr
   cases hi : s[i.val]? <;> rw [hi] at hr <;> cases hr
   simp only [view, execI, List.map_cons, Tarn.swapN, Nat.add_sub_cancel, nth_map, hi,
@@ -184,8 +201,10 @@ theorem swap_sim (h : StateRel (view e) e) (i : Fin 16) :
 theorem push_sim (h : StateRel (view e) e) (i : Fin 33) :
     Sim cd e (.push (pushData e.code e.pc i.val).toNat) (1+i.val) (pushN i) := by
   intro f hr
-  simp only [pushN, chargeGas, GasMeter.charge, pushWord, Stack.push,
+  simp only [pushN, chargeGas, pushWord, Stack.push,
     bindIf, bindDif, bindOk, bindErr, Pure.pure, Except.pure] at hr
+  generalize GasMeter.charge (Meter := Meter) _ _ = q at hr
+  cases q <;> try simp only [bindIf,bindDif,bindOk,bindErr] at hr
   repeat' first | (split at hr) | (cases hr; done)
   all_goals cases hr
   all_goals exact .next ⟨rfl,h.running,h.clean,h.aligned,h.flags⟩ rfl rfl

@@ -5,20 +5,22 @@ import Bridge.Dispatch
 namespace Osaka
 open EthLib.Base EthLib.Execution.Evm Tarn
 
+variable {fork : Fork} {Meter : Type} [GasMeter Meter] [LawfulGasMeter Meter] [Exact Meter] [Late fork]
+
 -- Keep the observable world across ordinary instructions, allowing access
 -- accounting and changes to gas, memory and the stack.
-def effects (e : Frame) :=
+def effects (e : Evm fork Meter) :=
   (e.state.parent, e.state.storageWrites, e.state.storageClears,
    e.state.transientStorage, e.state.accountWrites, e.substate.logs)
 
-def snapshot (e : Frame) := (effects e, e.returnData, e.message)
+def snapshot (e : Evm fork Meter) := (effects e, e.returnData, e.message)
 
-private theorem next_ok {a : Except EvmError Frame} {f : Frame} :
+private theorem next_ok {a : Except EvmError (Evm fork Meter)} {f : Evm fork Meter} :
     (StepResult.next <$> a) = .ok (.next f) ↔ a = .ok f := by
   cases a <;> constructor <;> intro eq <;> cases eq <;> rfl
 
 set_option maxHeartbeats 4000000 in
-theorem dispatch_snapshot {e f : Frame} {op : Opcode} {i : Instr} {n : Nat}
+theorem dispatch_snapshot {e f : Evm fork Meter} {op : Opcode} {i : Instr} {n : Nat}
     (tr : translate e op = some (i,n)) (ordinary : i ≠ .staticcall)
     (hr : dispatch op e = .ok (.next f)) : snapshot f = snapshot e := by
   have firstSome {α : Type} (x : α) (y : Option α) : (some x <|> y) = some x := rfl
@@ -28,11 +30,11 @@ theorem dispatch_snapshot {e f : Frame} {op : Opcode} {i : Instr} {n : Nat}
   all_goals
     simp only [dispatch,instruction,stackOnlyStep,controlFlowStep,memoryDataStep,
       returnOpStep,environmentStep,accountStep,firstSome,skipNone,next_ok,
-      show Fork.fusaka ≥ .byzantium by decide,↓reduceIte] at hr
+      Late.byzantium,↓reduceIte] at hr
     simp only [binaryOp,unaryOp,ternaryOp,expStep,keccak256Step,popStep,pushN,
       EthLib.Execution.Evm.dupN,EthLib.Execution.Evm.swapN,jumpStep,jumpiStep,jumpdestStep,
       readFrame,calldataloadStep,mloadStep,mstoreStep,mstore8Step,mcopyStep,copyToMemory,
-      extcodecopyStep,returnStep,revertStep,haltWithOutput,chargeGasAndMemory,chargeGas,
+      extcodecopyStep,accessAddress,Late.berlin,ite_true,returnStep,revertStep,haltWithOutput,chargeGasAndMemory,chargeGas,
       popWord,pushWord,bind_assoc,pure_bind] at hr
     -- After reassociating binds we only need the results of stack
     -- operations, gas charges and account lookups, never their values.
@@ -41,10 +43,10 @@ theorem dispatch_snapshot {e f : Frame} {op : Opcode} {i : Instr} {n : Nat}
       | split at hr
       | (cases hr <;> rfl)
 
-theorem next_effects {cd : Call} {e f : Frame} {i : Instr} {n : Nat}
+theorem next_effects {cd : Call} {e f : Evm fork Meter} {i : Instr} {n : Nat}
     (h : StateRel (view e) e) (env : Inputs cd e) (acc : i = .extcodecopy → Accounts cd e)
     (dec : decode (Tarn.drop e.pc (bytes e.code)) = some (i,n))
-    (hs : EthLib.Execution.Evm.step .fusaka e = .ok (.next f)) :
+    (hs : EthLib.Execution.Evm.step fork e = .ok (.next f)) :
     (i = .staticcall ∧ n = 1 ∧ callStep .staticcall e = .ok (.next f)) ∨
     (i ≠ .staticcall ∧ Ordinary e (execI cd (bytes e.code) i (e.pc+n) (view e)) f ∧
       snapshot f = snapshot e) := by
@@ -53,6 +55,8 @@ theorem next_effects {cd : Call} {e f : Frame} {i : Instr} {n : Nat}
   by_cases hi : i = .staticcall
   · subst i
     cases op <;> cases tr
+    simp only [dispatch,instruction,messageInstruction,returnOpStep,callInstruction,callInstructionFor,
+      Late.byzantium,ite_true] at hs
     exact .inl ⟨rfl,rfl,hs⟩
   obtain ⟨_,he,effect⟩ := dispatch_sim h env acc tr hs hi
   cases he

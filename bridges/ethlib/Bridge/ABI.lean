@@ -4,17 +4,20 @@ import SolidityABI.Proofs
 
 namespace Osaka
 open Tarn SolidityABI
-open EthLib.Execution.Evm (keccak Substate)
+open EthLib.Base (Fork)
+open EthLib.Execution.Evm (keccak Substate Message Evm GasMeter LawfulGasMeter)
 open EthLib.Execution.State (TransactionState)
+
+variable {fork : Fork} {Meter : Type} [GasMeter Meter] [LawfulGasMeter Meter] [Exact Meter] [Late fork]
 
 def ethChain : Tarn.Chain :=
   {hash := fun ns => (keccak ⟨(ns.map Nat.toUInt8).toArray⟩).toNat}
 
-def inputOf (msg : Osaka.Msg) : Tarn.Call :=
+def inputOf (msg : Message fork) : Tarn.Call :=
   ⟨Osaka.mem msg.data, msg.data.size, msg.value.toNat, ethChain⟩
 
-theorem input_ok (msg : Osaka.Msg) (s : TransactionState) (u : Substate) (g : Nat) :
-    Osaka.Inputs (inputOf msg) (Osaka.start msg s u g) := by
+theorem input_ok (msg : Message fork) (s : TransactionState) (u : Substate) (g : Nat) :
+    Osaka.Inputs (inputOf msg) (Osaka.start (Meter := Meter) msg s u g) := by
   refine ⟨rfl,rfl,rfl,?_⟩
   intro b
   have rt : (Osaka.bytes b).map Nat.toUInt8 = b.data.toList := by
@@ -22,7 +25,7 @@ theorem input_ok (msg : Osaka.Msg) (s : TransactionState) (u : Substate) (g : Na
   simp only [inputOf,ethChain,rt]
   exact Nat.mod_eq_of_lt (keccak b).isLt
 
-variable {msg : Msg} {s : TransactionState} {u : Substate} {g : Nat} {z : Frame}
+variable {msg : Message fork} {s : TransactionState} {u : Substate} {g : Nat} {z : Evm fork Meter}
   {code : List Nat} {result : May (List Nat)} {ts : List AbiType} {vs : List AbiValue}
 
 private theorem aligned_words (ws : List Nat) : (wordsBytes ws).length = 32 * ws.length := by

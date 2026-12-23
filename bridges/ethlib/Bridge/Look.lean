@@ -8,10 +8,12 @@ namespace Osaka.Tx
 open EthLib.Base EthLib.Execution.Evm EthLib.Execution.State Tarn.Tx
 open Tarn hiding Address U256 Bytes32
 
-variable {cd : TxCall} {s : Own} {e f : Frame}
+variable {fork : Fork} {Meter : Type} [GasMeter Meter] [LawfulGasMeter Meter] [Exact Meter] [Late fork]
+
+variable {cd : TxCall} {s : Own} {e f : Evm fork Meter}
 
 /-- An instruction that turns an address into a word about its account. -/
-private theorem pushes {x v : U256} {n : Nat} {e1 e2 e3 : Frame} (h : Rel cd (state e s) e)
+private theorem pushes {x v : U256} {n : Nat} {e1 e2 e3 : Evm fork Meter} (h : Rel cd (state e s) e)
     (h1 : popWord e = .ok (x,e1)) (h2 : chargeGas (accessAddress e1 (toAddressMasked x)).2 n = .ok e2)
     (h3 : pushWord (recordAccountRead e2 (toAddressMasked x)) v = .ok e3) :
     world e2.state = world e.state ∧ e.stack.val.head? = some x ∧
@@ -27,6 +29,7 @@ private theorem pushes {x v : U256} {n : Nat} {e1 e2 e3 : Frame} (h : Rel cd (st
   refine ⟨paid.state,?_⟩
   clear paid last
   rcases e with ⟨p,⟨_|⟨y,st⟩,hy⟩,m,cd',j,g,r,msg,o,t,a,u,z⟩ <;> cases h1
+  simp only [accessAddress,show fork ≥ .berlin from Late.berlin,↓reduceIte] at h2
   obtain ⟨_,-,h2⟩ := bind_ok_iff.mp h2
   cases h2
   obtain ⟨q,hq,h3⟩ := bind_ok_iff.mp h3
@@ -36,18 +39,17 @@ private theorem pushes {x v : U256} {n : Nat} {e1 e2 e3 : Frame} (h : Rel cd (st
   refine ⟨rfl,?_,⟨⟨rfl,base.running,base.clean,base.aligned,base.flags⟩,env.move rfl,w,rfl⟩,rfl,rfl⟩
   simp only [state,EVM.frame,view,advance,recordAccountRead,List.map_cons,List.tail_cons,
     Nat.mod_eq_of_lt (show v.toNat < W from v.isLt)]
-  rfl
 
-theorem ran {run : Frame → Except EvmError Frame}
-    (eq : EthLib.Execution.Evm.step .fusaka e = (.next <$> run e))
-    (hs : EthLib.Execution.Evm.step .fusaka e = .ok (.next f)) : run e = .ok f := by
+theorem ran {run : Evm fork Meter → Except EvmError (Evm fork Meter)}
+    (eq : EthLib.Execution.Evm.step fork e = (.next <$> run e))
+    (hs : EthLib.Execution.Evm.step fork e = .ok (.next f)) : run e = .ok f := by
   rw [eq] at hs
   cases hr : run e <;> rw [hr] at hs <;> cases hs
   rfl
 
 theorem size_meets (h : Rel cd (state e s) e)
     (ext : Fetches e .extcodesize)
-    (hs : EthLib.Execution.Evm.step .fusaka e = .ok (.next f)) :
+    (hs : EthLib.Execution.Evm.step fork e = .ok (.next f)) :
     Meets cd s e f (EVM.step cd (bytes e.code) (state e s)) := by
   have hr := ran (size_dispatch ext) hs
   obtain ⟨⟨x,e1⟩,h1,hr⟩ := bind_ok_iff.mp hr
@@ -70,7 +72,7 @@ theorem size_meets (h : Rel cd (state e s) e)
 
 theorem balance_meets (h : Rel cd (state e s) e)
     (ext : Fetches e .balance)
-    (hs : EthLib.Execution.Evm.step .fusaka e = .ok (.next f)) :
+    (hs : EthLib.Execution.Evm.step fork e = .ok (.next f)) :
     Meets cd s e f (EVM.step cd (bytes e.code) (state e s)) := by
   have hr := ran (balance_dispatch ext) hs
   obtain ⟨⟨x,e1⟩,h1,hr⟩ := bind_ok_iff.mp hr
@@ -89,7 +91,7 @@ theorem balance_meets (h : Rel cd (state e s) e)
 
 theorem hash_meets (h : Rel cd (state e s) e)
     (ext : Fetches e .extcodehash)
-    (hs : EthLib.Execution.Evm.step .fusaka e = .ok (.next f)) :
+    (hs : EthLib.Execution.Evm.step fork e = .ok (.next f)) :
     Meets cd s e f (EVM.step cd (bytes e.code) (state e s)) := by
   have hr := ran (hash_dispatch ext) hs
   obtain ⟨⟨x,e1⟩,h1,hr⟩ := bind_ok_iff.mp hr
@@ -107,7 +109,7 @@ theorem hash_meets (h : Rel cd (state e s) e)
   rfl
 
 /-- The frame copies code of an account that `ch` has none for. -/
-def Blank (ch : Chain) (e : Frame) : Prop :=
+def Blank (ch : Chain) (e : Evm fork Meter) : Prop :=
   ∃ x, e.stack.val.head? = some x ∧ ch.codeAt (x.toNat % 2^160) = []
 
 private theorem copies (h : Rel cd (state e s) e) (hr : extcodecopyStep e = .ok f) :
@@ -120,11 +122,13 @@ private theorem copies (h : Rel cd (state e s) e) (hr : extcodecopyStep e = .ok 
   · cases hr
   · cases hr
   · cases hr
-  simp only [extcodecopyStep, popWord, Stack.pop, accessAddress, show Fork.fusaka ≥ .berlin by decide,
-    ↓reduceIte, chargeGasAndMemory, chargeGas, GasMeter.charge, bindIf, bindOk, bindErr, Pure.pure,
+  simp only [extcodecopyStep, popWord, Stack.pop, accessAddress, show fork ≥ .berlin from Late.berlin,
+    ↓reduceIte, chargeGasAndMemory, chargeGas, bindIf, bindOk, bindErr, Pure.pure,
     Except.pure] at hr
-  split at hr
+  generalize GasMeter.charge (Meter := Meter) _ _ = q at hr
+  cases q
   · cases hr
+  simp only [bindOk] at hr
   obtain ⟨b,hb,hr⟩ := bind_ok_iff.mp hr
   cases hr
   have hb := mapped hb
@@ -140,7 +144,7 @@ private theorem copies (h : Rel cd (state e s) e) (hr : extcodecopyStep e = .ok 
     at this step. The model pads them as EthLib does. -/
 theorem code_meets {n : Nat} (h : Rel cd (state e s) e)
     (dec : decode (Tarn.drop e.pc (bytes e.code)) = some (.extcodecopy,n)) (none : Blank cd.chain e)
-    (hs : EthLib.Execution.Evm.step .fusaka e = .ok (.next f)) :
+    (hs : EthLib.Execution.Evm.step fork e = .ok (.next f)) :
     Meets cd s e f (EVM.step cd (bytes e.code) (state e s)) := by
   obtain ⟨op,tr,eq⟩ := decode_eq e dec
   obtain ⟨rfl,hr⟩ : n = 1 ∧ extcodecopyStep e = .ok f := by

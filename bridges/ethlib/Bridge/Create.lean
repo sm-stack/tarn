@@ -10,10 +10,12 @@ namespace Osaka.Tx
 open EthLib.Base EthLib.Execution.Evm EthLib.Execution.State Tarn.Tx
 open Tarn hiding Address U256 Bytes32
 
-variable {cd : TxCall} {s s' : Own} {msg : Msg} {t p : TransactionState} {u : Substate}
-  {z final : Frame} {out : Run} {a : Address} {bs : List Nat}
+variable {fork : Fork} {Meter : Type} [GasMeter Meter] [LawfulGasMeter Meter] [Exact Meter] [Late fork]
 
-theorem Agree.returned {e : Frame} (h : Agree e z out) (ret : returnedBytes out = some (bs,s')) :
+variable {cd : TxCall} {s s' : Own} {msg : Message fork} {t p : TransactionState} {u : Substate}
+  {z final : Evm fork Meter} {out : Run} {a : Address} {bs : List Nat}
+
+theorem Agree.returned {e : Evm fork Meter} (h : Agree e z out) (ret : returnedBytes out = some (bs,s')) :
     z.error = none ∧ bytes z.output = bs ∧ World e.message.currentTarget s' z.state z.substate ∧
       z.message = e.message := by
   cases out <;> simp only [returnedBytes,Option.some.injEq,Prod.mk.injEq,reduceCtorEq] at ret
@@ -23,12 +25,12 @@ theorem Agree.returned {e : Frame} (h : Agree e z out) (ret : returnedBytes out 
 
 /-- An account with code stays where its other fields change. -/
 private theorem modified {f : Account → Except StateError Account} {b : Account}
-    (h : t.modifyState .fusaka a f = .ok p) (eq : f (t.getAccount a) = .ok b)
+    (h : t.modifyState fork a f = .ok p) (eq : f (t.getAccount a) = .ok b)
     (full : b.nonce ≠ 0 ∨ b.codeHash ≠ EMPTY_CODE_HASH) :
     p = (t.recordAccountRead a).setAccount a (some b) := by
   have same : (t.recordAccountRead a).getAccount a = t.getAccount a := rfl
   simp only [TransactionState.modifyState,same,eq] at h
-  change (if (decide (Fork.fusaka ≥ Fork.paris) && ((t.recordAccountRead a).setAccount a (some b)).accountExistsAndIsEmpty a) = true
+  change (if (decide (fork ≥ Fork.paris) && ((t.recordAccountRead a).setAccount a (some b)).accountExistsAndIsEmpty a) = true
     then Except.ok _ else Except.ok _) = _ at h
   have alive : ((t.recordAccountRead a).setAccount a (some b)).accountExistsAndIsEmpty a = false := by
     simp only [TransactionState.accountExistsAndIsEmpty,TransactionState.getAccountOptional,
@@ -39,11 +41,11 @@ private theorem modified {f : Account → Except StateError Account} {b : Accoun
   exact h.symm
 
 /-- Preparation wipes the storage of the new account, whatever was there. -/
-theorem prepared_storage (h : prepareCreation .fusaka t a = .ok p) (k : Bytes32) :
+theorem prepared_storage (h : prepareCreation fork t a = .ok p) (k : Bytes32) :
     p.getStorage a k = 0 := by
   unfold prepareCreation at h
-  simp only [show Fork.fusaka ≥ .spuriousDragon by decide,ite_true] at h
-  cases hn : ((t.destroyStorage a).markAccountCreated a).incrementNonce .fusaka a with
+  simp only [show fork ≥ .spuriousDragon from Late.spuriousDragon,ite_true] at h
+  cases hn : ((t.destroyStorage a).markAccountCreated a).incrementNonce fork a with
   | error e => rw [hn] at h; cases h
   | ok q =>
     rw [hn] at h
@@ -64,7 +66,7 @@ private theorem written {b : Account} {code : ByteArray} (real : b.codeHash ≠ 
 /-- Installing code changes neither storage nor balance nor logs. -/
 theorem installed {code : ByteArray} (w : World a s t u)
     (real : EthLib.Cryptography.Hash.Keccak.keccak256 code ≠ EMPTY_CODE_HASH)
-    (h : t.setCode .fusaka a code = .ok p) : codeOf p a = .ok code ∧ World a s p u := by
+    (h : t.setCode fork a code = .ok p) : codeOf p a = .ok code ∧ World a s p u := by
   unfold TransactionState.setCode at h
   dsimp only at h
   split at h
@@ -78,21 +80,21 @@ theorem installed {code : ByteArray} (w : World a s t u)
 /-- The parts of a creation message that brings no value: preparation, the
     frame of the init code, and the deposit of what it returned. -/
 theorem creation_parts {held} (value : msg.value = 0)
-    (ordinary : precompileAddress .fusaka msg = none)
-    (run : processCreateMessage .fusaka msg t u = .ok ⟨final,held⟩) :
-    ∃ p z, prepareCreation .fusaka t msg.currentTarget = .ok p ∧ Executes msg p u msg.gas z ∧
-      depositCode .fusaka t (rollbackOnError p z) = .ok final := by
+    (ordinary : precompileAddress fork msg = none)
+    (run : processCreateMessage fork msg t u = .ok ⟨final,held⟩) :
+    ∃ p z, prepareCreation fork t msg.currentTarget = .ok p ∧ Executes msg p u msg.gas z ∧
+      depositCode fork t (rollbackOnError p z) = .ok final := by
   unfold processCreateMessage at run
   rw [processCreateMessageWith.eq_1] at run
-  cases hp : prepareCreation .fusaka t msg.currentTarget with
+  cases hp : prepareCreation fork t msg.currentTarget with
   | error e => rw [hp] at run; cases run
   | ok p =>
     rw [hp] at run
     simp only [liftExcept,Pure.pure,Except.pure,bindOk] at run
     rw [processMessageWith.eq_1] at run
     simp only [value, ne_eq, not_true_eq_false, and_false, ↓reduceIte, Pure.pure, Except.pure,
-      bindOk, ordinary, startState, show ¬ Fork.fusaka < .paris by decide] at run
-    generalize hr : runFrameWith (M := Except EvmError) (fork := .fusaka) (Meter := Nat) _ _ _ _ _ _ _ = result at run
+      bindOk, ordinary, startState, Late.merged] at run
+    generalize hr : runFrameWith (M := Except EvmError) (fork := fork) (Meter := Meter) _ _ _ _ _ _ _ = result at run
     cases result with
     | error => cases run
     | ok f =>
@@ -103,17 +105,17 @@ theorem creation_parts {held} (value : msg.value = 0)
       · rename_i eq; cases run; exact eq
 
 /-- The converse of `creation_parts`: its three parts make up the message. -/
-theorem creation_runs (value : msg.value = 0) (ordinary : precompileAddress .fusaka msg = none)
-    (prep : prepareCreation .fusaka t msg.currentTarget = .ok p) (eth : Executes msg p u msg.gas z)
-    (deposit : depositCode .fusaka t (rollbackOnError p z) = .ok final) :
-    ∃ held, processCreateMessage .fusaka msg t u = .ok ⟨final,held⟩ := by
+theorem creation_runs (value : msg.value = 0) (ordinary : precompileAddress fork msg = none)
+    (prep : prepareCreation fork t msg.currentTarget = .ok p) (eth : Executes msg p u msg.gas z)
+    (deposit : depositCode fork t (rollbackOnError p z) = .ok final) :
+    ∃ held, processCreateMessage fork msg t u = .ok ⟨final,held⟩ := by
   unfold processCreateMessage
   rw [processCreateMessageWith.eq_1,prep]
   simp only [liftExcept,Pure.pure,Except.pure,bindOk]
   rw [processMessageWith.eq_1]
   simp only [value, ne_eq, not_true_eq_false, and_false, ↓reduceIte, Pure.pure, Except.pure,
-    bindOk, ordinary, startState, show ¬ Fork.fusaka < .paris by decide]
-  generalize hr : runFrameWith (M := Except EvmError) (fork := .fusaka) (Meter := Nat) _ _ _ _ _ _ _ = result
+    bindOk, ordinary, startState, Late.merged]
+  generalize hr : runFrameWith (M := Except EvmError) (fork := fork) (Meter := Meter) _ _ _ _ _ _ _ = result
   have eq : Subtype.val <$> result = .ok z := by rw [← hr]; exact eth
   cases result with
   | error => cases eq
@@ -131,9 +133,9 @@ theorem creation_runs (value : msg.value = 0) (ordinary : precompileAddress .fus
         · exact Nat.le_refl _) f.property),rfl⟩
 
 /-- The deposit reports the failure of the init code. -/
-theorem creation_ran {held} (value : msg.value = 0) (ordinary : precompileAddress .fusaka msg = none)
-    (run : processCreateMessage .fusaka msg t u = .ok ⟨final,held⟩) (ok : final.error = none)
-    (prep : prepareCreation .fusaka t msg.currentTarget = .ok p)
+theorem creation_ran {held} (value : msg.value = 0) (ordinary : precompileAddress fork msg = none)
+    (run : processCreateMessage fork msg t u = .ok ⟨final,held⟩) (ok : final.error = none)
+    (prep : prepareCreation fork t msg.currentTarget = .ok p)
     (eth : Executes msg p u msg.gas z) : z.error = none := by
   obtain ⟨p',z',prep',eth',deposit⟩ := creation_parts value ordinary run
   cases prep.symm.trans prep'
@@ -150,9 +152,9 @@ theorem creation_ran {held} (value : msg.value = 0) (ordinary : precompileAddres
     the storage and the logs the source ends in. The deposit's gas, EIP-170
     and EIP-3541 can make it fail, which `ok` excludes. -/
 theorem creation_installs {held} {code : List Nat}
-    (value : msg.value = 0) (ordinary : precompileAddress .fusaka msg = none)
-    (run : processCreateMessage .fusaka msg t u = .ok ⟨final,held⟩) (ok : final.error = none)
-    (prep : prepareCreation .fusaka t msg.currentTarget = .ok p)
+    (value : msg.value = 0) (ordinary : precompileAddress fork msg = none)
+    (run : processCreateMessage fork msg t u = .ok ⟨final,held⟩) (ok : final.error = none)
+    (prep : prepareCreation fork t msg.currentTarget = .ok p)
     (eth : Executes msg p u msg.gas z)
     (agree : Agree (start msg p u msg.gas) z out)
     (ret : returnedBytes out = some (code,s'))
@@ -173,11 +175,11 @@ theorem creation_installs {held} {code : List Nat}
   split at deposit
   · cases deposit; cases ok
   split at deposit
-  · simp only [show Fork.fusaka ≥ .homestead by decide,ite_true] at deposit
+  · simp only [show fork ≥ .homestead from Late.homestead,ite_true] at deposit
     cases deposit; cases ok
   split at deposit
   · cases deposit; cases ok
-  cases hs : z.state.setCode .fusaka z.message.currentTarget z.output with
+  cases hs : z.state.setCode fork z.message.currentTarget z.output with
   | error e => rw [hs] at deposit; cases deposit
   | ok q =>
     rw [hs] at deposit

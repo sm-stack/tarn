@@ -13,13 +13,20 @@
    is appended to it, immutable words, an owner or the image of a child, may
    have any bytes (`tightCode`). A jump whose place comes from deeper in the
    stack is not followed. A code with one has only `plainCode`, for which a
-   JUMPDEST in the appended bytes counts as reached. -/
+   JUMPDEST in the appended bytes counts as reached.
+
+   From Glamsterdam on 0xe6 to 0xe8 are DUPN, SWAPN and EXCHANGE of EIP-8024,
+   which have a byte of data that the search for JUMPDEST does not skip. The
+   model has no rule for them and Tarn emits none, so for that fork the scan
+   takes none that can run. -/
 import Bridge.Reentry
 import Bridge.Factory
 
 namespace Osaka.Tx
 open EthLib.Base EthLib.Execution.Evm EthLib.Execution.State Tarn.Tx
 open Tarn hiding Address U256 Bytes32
+
+variable {fork : Fork} {Meter : Type} [GasMeter Meter] [LawfulGasMeter Meter] [Exact Meter] [Late fork]
 
 /-- What the scan knows at a byte: no run gets there, or one may, and `top`
     is the word that a PUSH right before it left on the stack. -/
@@ -36,29 +43,35 @@ def putWord (l : List Nat) : Option Nat :=
 /-- STOP, JUMP, RETURN, REVERT, INVALID and SELFDESTRUCT do not fall through. -/
 def stops (b : Nat) : Bool := b == 0 || b == 0x56 || b == 0xf3 || b == 0xfd || b == 0xfe || b == 0xff
 
+/-- DUPN, SWAPN and EXCHANGE, once the fork has them. -/
+def deep (fork : Fork) (b : Nat) : Bool := Nat.ble 0xe6 b && Nat.ble b 0xe8 && decide (.glamsterdam ≤ fork)
+
 /-- No closed STATICCALL, no EXTCODECOPY unless `copies`, and with a `size`
     no jump except to a known place below it. -/
-def allowed (copies : Bool) (size : Option Nat) (b : Nat) (top : Option Nat) : Bool :=
-  (!(b == 0xfa) || top.any fun v => !(v == W - 1)) && (!(b == 0x3c) || copies) &&
-    (!(b == 0x56 || b == 0x57) || size.all fun n => top.any fun v => Nat.blt v n)
+def allowed (fork : Fork) (copies : Bool) (size : Option Nat) (b : Nat) (top : Option Nat) : Bool :=
+  !deep fork b &&
+  ((!(b == 0xfa) || top.any fun v => !(v == W - 1)) && (!(b == 0x3c) || copies) &&
+    (!(b == 0x56 || b == 0x57) || size.all fun n => top.any fun v => Nat.blt v n))
 
 /-- The scan. `n` bytes of PUSH data are still to skip. With a `size` the
     code must end where nothing falls through. -/
-def scan (copies : Bool) (size : Option Nat) : List Nat → (n : Nat) → Spot → Bool
+def scan (fork : Fork) (copies : Bool) (size : Option Nat) : List Nat → (n : Nat) → Spot → Bool
   | [], _, .live _ => size.isNone
   | [], n, .dead => size.isNone || n == 0
-  | _ :: t, n+1, s => scan copies size t n s
-  | b :: t, 0, .live top => allowed copies size b top &&
-      scan copies size t (width b) (bif stops b then .dead else .live (putWord (b :: t)))
-  | b :: t, 0, .dead => bif b == 0x5b then scan copies size t 0 (.live none)
-      else scan copies size t (width b) .dead
+  | _ :: t, n+1, s => scan fork copies size t n s
+  | b :: t, 0, .live top => allowed fork copies size b top &&
+      scan fork copies size t (width b) (bif stops b then .dead else .live (putWord (b :: t)))
+  | b :: t, 0, .dead => bif b == 0x5b then scan fork copies size t 0 (.live none)
+      else scan fork copies size t (width b) .dead
 
 /-- No instruction that can run is a closed STATICCALL, nor an EXTCODECOPY
     unless `copies`. This is a test of the account's whole code. -/
-def plainCode (copies : Bool) (l : List Nat) : Bool := scan copies none l 0 (.live none)
+def plainCode (copies : Bool) (l : List Nat) (fork : Fork := .fusaka) : Bool :=
+  scan fork copies none l 0 (.live none)
 
 /-- The same, and no run leaves `l`. This is a test of the front of a code. -/
-def tightCode (copies : Bool) (l : List Nat) : Bool := scan copies (some l.length) l 0 (.live none)
+def tightCode (copies : Bool) (l : List Nat) (fork : Fork := .fusaka) : Bool :=
+  scan fork copies (some l.length) l 0 (.live none)
 
 example : plainCode true [0xfa] = false := by decide +kernel
 example : plainCode false [0x60,1,0x3c] = false := by decide +kernel
@@ -84,33 +97,43 @@ example : tightCode false [0x60,3,0x56,0x5b] = false := by decide +kernel
 example : tightCode false [0x00,0x61,0] = false := by decide +kernel
 example : tightCode false [0x60,3,0x56,0x5b,0xfa,0x00] = false := by decide +kernel
 
+-- Glamsterdam gives three bytes a meaning. Before, one that runs is a halt.
+example : tightCode false [0x60,1,0xe6,0x5b,0x00] .glamsterdam = false := by decide +kernel
+example : tightCode false [0x60,1,0xe7,0,0x00] .glamsterdam = false := by decide +kernel
+example : tightCode false [0x60,1,0xe8,0,0x00] .glamsterdam = false := by decide +kernel
+example : tightCode false [0x60,1,0xe6,0,0x00] = true := by decide +kernel
+example : tightCode false [0x61,0xe6,0xe7,0xe8,0x00] .glamsterdam = false := by decide +kernel
+example : tightCode false [0x61,0xe6,0xe7,0x00] .glamsterdam = true := by decide +kernel
+example : plainCode false [0x00,0xe8] .glamsterdam = true := by decide +kernel
+example : plainCode false [0xe9,0x00] .glamsterdam = true := by decide +kernel
+
 /-- What the theorems below ask of the code of an account: all of it passes
     `plainCode`, or a front of it passes `tightCode`. -/
-def Scanned (copies : Bool) (code : List Nat) : Prop :=
-  plainCode copies code = true ∨ ∃ front tail, code = front ++ tail ∧ tightCode copies front = true
+def Scanned (copies : Bool) (code : List Nat) (fork : Fork := .fusaka) : Prop :=
+  plainCode copies code fork = true ∨ ∃ front tail, code = front ++ tail ∧ tightCode copies front fork = true
 
-theorem Scanned.whole {copies : Bool} {code : List Nat} (ok : plainCode copies code = true) :
-    Scanned copies code := .inl ok
+theorem Scanned.whole {copies : Bool} {code : List Nat} (ok : plainCode copies code fork = true) :
+    Scanned copies code fork := .inl ok
 
 /-- The bytes behind a tight code are free. -/
-theorem Scanned.front {copies : Bool} {code : List Nat} (ok : tightCode copies code = true)
-    (tail : List Nat) : Scanned copies (code ++ tail) := .inr ⟨_,_,rfl,ok⟩
+theorem Scanned.front {copies : Bool} {code : List Nat} (ok : tightCode copies code fork = true)
+    (tail : List Nat) : Scanned copies (code ++ tail) fork := .inr ⟨_,_,rfl,ok⟩
 
 /-- `Scanned` as one scan of a front `l`. Without a `size` it is everything. -/
-private structure Read (copies : Bool) (size : Option Nat) (l tail : List Nat) : Prop where
-  full : scan copies size l 0 (.live none) = true
+private structure Read (fork : Fork) (copies : Bool) (size : Option Nat) (l tail : List Nat) : Prop where
+  full : scan fork copies size l 0 (.live none) = true
   bound : size = some l.length ∨ (size = none ∧ tail = [])
 
-private theorem Scanned.read {copies : Bool} {code : List Nat} (h : Scanned copies code) :
-    ∃ size l tail, code = l ++ tail ∧ Read copies size l tail := by
+private theorem Scanned.read {copies : Bool} {code : List Nat} (h : Scanned copies code fork) :
+    ∃ size l tail, code = l ++ tail ∧ Read fork copies size l tail := by
   rcases h with ok | ⟨l,tail,eq,ok⟩
   · exact ⟨none,code,[],(List.append_nil _).symm,ok,.inr ⟨rfl,rfl⟩⟩
   · exact ⟨_,l,tail,eq,ok,.inl rfl⟩
 
 variable {copies : Bool} {size : Option Nat}
 
-private theorem skipped (l : List Nat) (n : Nat) (s : Spot) (ok : scan copies size l n s = true) :
-    scan copies size (l.drop n) 0 s = true := by
+private theorem skipped (l : List Nat) (n : Nat) (s : Spot) (ok : scan fork copies size l n s = true) :
+    scan fork copies size (l.drop n) 0 s = true := by
   induction n generalizing l with
   | zero => exact ok
   | succ n ih =>
@@ -118,8 +141,8 @@ private theorem skipped (l : List Nat) (n : Nat) (s : Spot) (ok : scan copies si
     | nil => cases s <;> cases size <;> first | rfl | cases ok
     | cons b t => exact ih t ok
 
-private theorem lands {t : List Nat} {s : Spot} (ok : scan copies size (0x5b :: t) 0 s = true) :
-    scan copies size (0x5b :: t) 0 (.live none) = true := by
+private theorem lands {t : List Nat} {s : Spot} (ok : scan fork copies size (0x5b :: t) 0 s = true) :
+    scan fork copies size (0x5b :: t) 0 (.live none) = true := by
   cases s with
   | dead => exact ok
   | live top => exact ok
@@ -159,23 +182,23 @@ private theorem dest_lt {d : Nat} {l : List Nat} (hit : isDest l d = true) : d <
       · have := ih _ _ hit; omega
 
 private theorem jump_scan (l tail : List Nat) (p k d : Nat) (s : Spot)
-    (ok : scan copies size l k s = true) (hit : elem d (jumpdests (l ++ tail) p k) = true)
+    (ok : scan fork copies size l k s = true) (hit : elem d (jumpdests (l ++ tail) p k) = true)
     (inside : d < p + l.length) :
-    ∃ n, d = p+n ∧ scan copies size (l.drop n) 0 (.live none) = true := by
+    ∃ n, d = p+n ∧ scan fork copies size (l.drop n) 0 (.live none) = true := by
   induction l generalizing p k s with
   | nil => exact absurd (dest_ge hit) (Nat.not_le.mpr inside)
   | cons b t ih =>
     have inside : d < p + 1 + t.length := by rw [List.length_cons] at inside; omega
-    have next (w : Nat) (s : Spot) (h : scan copies size t w s = true)
+    have next (w : Nat) (s : Spot) (h : scan fork copies size t w s = true)
         (hd : elem d (jumpdests (t ++ tail) (p+1) w) = true) :
-        ∃ n, d = p+n ∧ scan copies size ((b :: t).drop n) 0 (.live none) = true := by
+        ∃ n, d = p+n ∧ scan fork copies size ((b :: t).drop n) 0 (.live none) = true := by
       obtain ⟨n,eq,hs⟩ := ih _ _ _ h hd inside
       exact ⟨n+1, by omega, hs⟩
     cases k with
     | succ k => exact next k _ ok hit
     | zero =>
       rw [List.cons_append,jumpdests] at hit
-      have tail_ : ∃ s, scan copies size t (width b) s = true := by
+      have tail_ : ∃ s, scan fork copies size t (width b) s = true := by
         cases s with
         | live top => exact ⟨_,(Bool.and_eq_true_iff.mp ok).2⟩
         | dead =>
@@ -234,16 +257,17 @@ private theorem word_append {l t : List Nat} {v : Nat} (h : putWord l = some v) 
       exact ⟨n,dec⟩
 
 /-- A frame that goes on at the same place. -/
-private structure Stays (e f : Frame) : Prop where
+private structure Stays (e f : Evm fork Meter) : Prop where
   pc : f.pc = e.pc
   code : f.code = e.code
   flags : f.validJumpDestinations = e.validJumpDestinations
 
-private theorem Stays.trans {e f g : Frame} (h : Stays e f) (k : Stays f g) : Stays e g :=
+private theorem Stays.trans {e f g : Evm fork Meter} (h : Stays e f) (k : Stays f g) : Stays e g :=
   ⟨k.pc.trans h.pc,k.code.trans h.code,k.flags.trans h.flags⟩
 
 private def data : Opcode → Nat
   | .push i => i.val
+  | .dupn | .swapn | .exchange => 1
   | _ => 0
 
 private def ends : Opcode → Bool
@@ -256,28 +280,30 @@ private def leaps : Opcode → Bool
 
 /-- Where a step goes on: after its instruction and the data, or at the
     JUMPDEST that the top of the stack names. -/
-private structure Goes (e f : Frame) (n : Nat) (stop leap : Bool) : Prop where
+private structure Goes (e f : Evm fork Meter) (n : Nat) (stop leap : Bool) : Prop where
   code : f.code = e.code
   flags : f.validJumpDestinations = e.validJumpDestinations
   pc : f.running = true → (stop = false ∧ f.pc = e.pc + 1 + n) ∨
     (leap = true ∧ isValidJumpDest e.validJumpDestinations f.pc = true ∧
       e.stack.val.head?.map BitVec.toNat = some f.pc)
 
-private theorem Stays.then {e f g : Frame} {n : Nat} {stop : Bool} (h : Stays e f) (k : Goes f g n stop false) :
+private theorem Stays.then {e f g : Evm fork Meter} {n : Nat} {stop : Bool} (h : Stays e f)
+    (k : Goes f g n stop false) :
     Goes e g n stop false :=
   ⟨k.code.trans h.code,k.flags.trans h.flags,fun live =>
     .inl ((k.pc live).elim (fun ⟨a,b⟩ => ⟨a,h.pc ▸ b⟩) fun ⟨bad,_⟩ => by cases bad)⟩
 
-private theorem popped' {e f : Frame} {x : U256} (h : popWord e = .ok (x,f)) : Stays e f := by
+private theorem popped' {e f : Evm fork Meter} {x : U256} (h : popWord e = .ok (x,f)) : Stays e f := by
   obtain ⟨_,-,h⟩ := bind_ok_iff.mp h; cases h; exact ⟨rfl,rfl,rfl⟩
-private theorem charged' {e f : Frame} {n : Nat} (h : chargeGas e n = .ok f) : Stays e f := by
+private theorem charged' {e f : Evm fork Meter} {n : Nat} (h : chargeGas e n = .ok f) : Stays e f := by
   obtain ⟨_,-,h⟩ := bind_ok_iff.mp h; cases h; exact ⟨rfl,rfl,rfl⟩
-private theorem state_charged' {e f : Frame} {n : Nat} (h : chargeStateGas e n = .ok f) : Stays e f := by
+private theorem state_charged' {e f : Evm fork Meter} {n : Nat} (h : chargeStateGas e n = .ok f) : Stays e f := by
   obtain ⟨_,-,h⟩ := bind_ok_iff.mp h; cases h; exact ⟨rfl,rfl,rfl⟩
-private theorem grown' {e f : Frame} {n : Nat} {rs} (h : chargeGasAndMemory e n rs = .ok f) : Stays e f := by
+private theorem refilled' {e : Evm fork Meter} {n : Nat} : Stays e (refillStateGas e n) := ⟨rfl,rfl,rfl⟩
+private theorem grown' {e f : Evm fork Meter} {n : Nat} {rs} (h : chargeGasAndMemory e n rs = .ok f) : Stays e f := by
   obtain ⟨_,h1,h⟩ := bind_ok_iff.mp h; cases h
   exact ⟨(charged' h1).pc,(charged' h1).code,(charged' h1).flags⟩
-private theorem topped' {e f : Frame} {ts : List Hash32} {n : Nat}
+private theorem topped' {e f : Evm fork Meter} {ts : List Hash32} {n : Nat}
     (h : popTopics e n = .ok (ts,f)) : Stays e f := by
   induction n generalizing e ts with
   | zero => cases h; exact ⟨rfl,rfl,rfl⟩
@@ -286,13 +312,15 @@ private theorem topped' {e f : Frame} {ts : List Hash32} {n : Nat}
     obtain ⟨⟨_,_⟩,ht,h⟩ := bind_ok_iff.mp h
     cases h
     exact (popped' hx).trans (ih ht)
-private theorem top_of {e f : Frame} {x : U256} (h : popWord e = .ok (x,f)) : e.stack.val.head? = some x := by
+private theorem top_of {e f : Evm fork Meter} {x : U256}
+    (h : popWord e = .ok (x,f)) : e.stack.val.head? = some x := by
   rcases e with ⟨p,⟨st,hs⟩,m,k,j,g,r,msg,o,t,a,u,z⟩
   rcases st with _|⟨y,st⟩ <;> cases h
   rfl
 
-private theorem leapt {op : Opcode} {run : Frame → Except EvmError Frame} {e f : Frame} (jump : leaps op = true)
-    (at_ : instruction .fusaka op = some run) (h : run e = .ok f) : Goes e f 0 (ends op) true := by
+private theorem leapt {op : Opcode} {run : Evm fork Meter → Except EvmError (Evm fork Meter)}
+    {e f : Evm fork Meter} (jump : leaps op = true)
+    (at_ : instruction fork op = some run) (h : run e = .ok f) : Goes e f 0 (ends op) true := by
   cases op <;> cases jump <;> cases at_
   · obtain ⟨⟨x,e1⟩,h1,h⟩ := bind_ok_iff.mp h
     obtain ⟨e2,h2,h⟩ := bind_ok_iff.mp h
@@ -310,8 +338,8 @@ private theorem leapt {op : Opcode} {run : Frame → Except EvmError Frame} {e f
     exact ⟨all.code,all.flags,fun _ => .inr ⟨rfl,all.flags ▸ ‹_›,by rw [top_of h1]; rfl⟩⟩
 
 set_option maxHeartbeats 8000000 in
-private theorem goes {op : Opcode} {run : Frame → Except EvmError Frame} {e f : Frame}
-    (at_ : instruction .fusaka op = some run) (h : run e = .ok f) :
+private theorem goes {op : Opcode} {run : Evm fork Meter → Except EvmError (Evm fork Meter)} {e f : Evm fork Meter}
+    (at_ : instruction fork op = some run) (h : run e = .ok f) :
     Goes e f (data op) (ends op) (leaps op) := by
   cases jump : leaps op with
   | true =>
@@ -329,14 +357,14 @@ private theorem goes {op : Opcode} {run : Frame → Except EvmError Frame} {e f 
           firstSome,skipNone] at at_
         repeat' split at at_
         all_goals cases at_
-      all_goals try exact absurd ‹Fork.glamsterdam ≤ Fork.fusaka› (by decide)
       all_goals
         try simp only [binaryOp,unaryOp,ternaryOp,expStep,keccak256Step,popStep,pushN,
           EthLib.Execution.Evm.dupN,EthLib.Execution.Evm.swapN,jumpdestStep,
           readFrame,readNumber,calldataloadStep,mloadStep,mstoreStep,mstore8Step,mcopyStep,copyToMemory,
           extcodecopyStep,returnStep,revertStep,haltWithOutput,chargeGasAndMemory,chargeGas,
           popWord,pushWord,returndatacopyStep,balanceStep,extcodesizeStep,extcodehashStep,sloadStep,
-          tloadStep,blockhashStep,blobhashStep,stopStep,bind_assoc,pure_bind] at h
+          tloadStep,blockhashStep,blobhashStep,stopStep,dupnStep,swapnStep,exchangeStep,accessAddress,
+          accessStorageKey,show fork ≥ .berlin from Late.berlin,↓reduceIte,bind_assoc,pure_bind] at h
         repeat' first
           | (obtain ⟨_, -, h⟩ := bind_ok_iff.mp h; try dsimp only at h)
           | split at h
@@ -354,12 +382,13 @@ private theorem goes {op : Opcode} {run : Frame → Except EvmError Frame} {e f 
             e2.message.currentTarget k) := by
           unfold accessStorageKey; split <;> exact ⟨rfl,rfl,rfl⟩
         rcases rest with ⟨e4,e5,t',gas,cost,live,write,rfl⟩ | ⟨err,_,rfl⟩
-        · have all := ((start.trans (read _)).trans ((show Stays _ _ from ⟨rfl,rfl,rfl⟩).trans (charged' gas))).trans
+        · have all := ((start.trans (read _)).trans (refilled'.trans (charged' gas))).trans
             (state_charged' cost)
           exact all.then ⟨rfl,rfl,fun _ => .inl ⟨rfl,rfl⟩⟩
         · exact (start.trans (read (U256.toBeBytes x))).then ⟨rfl,rfl,nofun⟩
       case tstore =>
-        cases at_
+        cases at_.symm.trans (show instruction fork .tstore =
+          some (tstoreStep (fork := fork) (Meter := Meter)) by look_up)
         obtain ⟨⟨_,_⟩,h1,h⟩ := bind_ok_iff.mp h
         obtain ⟨⟨_,_⟩,h2,h⟩ := bind_ok_iff.mp h
         obtain ⟨_,h3,h⟩ := bind_ok_iff.mp h
@@ -378,7 +407,9 @@ private theorem goes {op : Opcode} {run : Frame → Except EvmError Frame} {e f 
       case selfdestruct =>
         cases at_
         unfold selfdestructStep at h
-        simp only [show ¬ Fork.fusaka ≥ .glamsterdam by decide,false_and,ite_false] at h
+        by_cases early : fork ≥ .glamsterdam ∧ e.message.isStatic = true
+        · simp only [early,and_self,↓reduceIte] at h; cases h
+        simp only [early,↓reduceIte] at h
         obtain ⟨⟨w,e1⟩,h1,h⟩ := bind_ok_iff.mp h
         obtain ⟨_,-,h⟩ := bind_ok_iff.mp h
         have start : Stays e (recordAccountRead (accessAddress e1 (toAddressMasked w)).2 (toAddressMasked w)) :=
@@ -396,38 +427,49 @@ private theorem goes {op : Opcode} {run : Frame → Except EvmError Frame} {e f 
         · exact start.then ⟨rfl,rfl,nofun⟩
 
 @[irreducible] private def tame (b : UInt8) : Bool :=
-  (EthLib.Execution.Evm.Op.ofByte .fusaka b).all fun op => data op == width b.toNat &&
-    (!stops b.toNat || ends op) && leaps op == (b.toNat == 0x56 || b.toNat == 0x57)
+  (EthLib.Execution.Evm.Op.decode b).all fun op =>
+    (op.since == .glamsterdam && Nat.ble 0xe6 b.toNat && Nat.ble b.toNat 0xe8) ||
+    (data op == width b.toNat && (!stops b.toNat || ends op) &&
+      leaps op == (b.toNat == 0x56 || b.toNat == 0x57))
 
 private theorem all_tame : ∀ i : Fin 256, tame (UInt8.ofNat i.val) = true := by decide +kernel
 
-private theorem byte_eq {b : UInt8} {op : Opcode} (h : EthLib.Execution.Evm.Op.ofByte .fusaka b = some op) :
+private theorem byte_eq {b : UInt8} {op : Opcode} (h : EthLib.Execution.Evm.Op.ofByte fork b = some op)
+    (plain : deep fork b.toNat = false) :
     data op = width b.toNat ∧ (stops b.toNat = true → ends op = true) ∧
       leaps op = (b.toNat == 0x56 || b.toNat == 0x57) := by
+  obtain ⟨at_,since⟩ := Option.filter_eq_some_iff.mp h
   have all := all_tame ⟨b.toNat,b.toNat_lt⟩
   rw [UInt8.ofNat_toNat] at all
   unfold tame at all
-  rw [h] at all
+  rw [at_] at all
   simp only [Option.all_some,Bool.and_eq_true,beq_iff_eq,Bool.or_eq_true,Bool.not_eq_true'] at all
-  exact ⟨all.1.1,fun s => all.1.2.resolve_left (by rw [s]; exact nofun),by simpa using all.2⟩
+  rcases all with ⟨⟨new,low⟩,high⟩ | all
+  · have since := of_decide_eq_true since
+    rw [new] at since
+    simp [deep,low,high,since] at plain
+  · exact ⟨all.1.1,fun s => all.1.2.resolve_left (by rw [s]; exact nofun),by simpa using all.2⟩
 
 /-- `Goes` for the byte at the frame's place. -/
-private def Walks (e f : Frame) : Prop := ∃ h : e.pc < e.code.size,
+private def Walks (e f : Evm fork Meter) : Prop := ∃ h : e.pc < e.code.size,
   Goes e f (width e.code[e.pc].toNat) (stops e.code[e.pc].toNat)
     (e.code[e.pc].toNat == 0x56 || e.code[e.pc].toNat == 0x57)
 
-private theorem core_goes {e f : Frame} {st m} {leap : Bool}
+private theorem core_goes {e f : Evm fork Meter} {st m} {leap : Bool}
     (h : core f = (e.pc+1,st,m,e.running,e.error,e.validJumpDestinations,e.code,e.message)) :
     Goes e f 0 false leap := by
   simp only [core,Prod.mk.injEq] at h
   exact ⟨h.2.2.2.2.2.2.1,h.2.2.2.2.2.1,fun _ => .inl ⟨rfl,h.1⟩⟩
 
-private theorem no_child {f c : Frame} {msg : Msg} {k} {p : Prop} (h : (.next f : Result) = .child c msg k) : p := by
+private theorem no_child {f c : Evm fork Meter} {msg : Message fork} {k} {p : Prop}
+    (h : (.next f : StepResult fork Meter) = .child c msg k) : p := by
   cases h
 
 set_option maxHeartbeats 1000000 in
 /-- Where any step of any code goes on, the way back of a message included. -/
-private theorem step_goes {e : Frame} {r : Result} (h : EthLib.Execution.Evm.step .fusaka e = .ok r) :
+private theorem step_goes {e : Evm fork Meter} {r : StepResult fork Meter}
+    (h : EthLib.Execution.Evm.step fork e = .ok r)
+    (plain : ∀ h : e.pc < e.code.size, deep fork e.code[e.pc].toNat = false) :
     (∀ f, r = .next f → f.running = true → Walks e f) ∧
     ∀ c msg k child f, r = .child c msg k → k child = .ok f → Walks e f := by
   simp only [EthLib.Execution.Evm.step,stepWith] at h
@@ -440,8 +482,8 @@ private theorem step_goes {e : Frame} {r : Result} (h : EthLib.Execution.Evm.ste
   split at h
   · cases h
   rename_i op at_op
-  obtain ⟨size,stop,leap⟩ := byte_eq at_op
-  have moves {f : Frame} (g : Goes e f (data op) (ends op) (leaps op)) : Walks e f := by
+  obtain ⟨size,stop,leap⟩ := byte_eq at_op (plain inside)
+  have moves {f : Evm fork Meter} (g : Goes e f (data op) (ends op) (leaps op)) : Walks e f := by
     refine ⟨inside,g.code,g.flags,fun live => ?_⟩
     rw [← size,← leap]
     refine (g.pc live).imp_left fun ⟨falls,pc⟩ => ⟨?_,pc⟩
@@ -488,15 +530,15 @@ private theorem step_goes {e : Frame} {r : Result} (h : EthLib.Execution.Evm.ste
   · cases h
 
 /-- After a PUSH the frame goes on with the word on top. -/
-private theorem push_top {e : Frame} {r : Result} {v n : Nat}
+private theorem push_top {e : Evm fork Meter} {r : StepResult fork Meter} {v n : Nat}
     (dec : decode (Tarn.drop e.pc (bytes e.code)) = some (.push v,n))
-    (h : EthLib.Execution.Evm.step .fusaka e = .ok r) :
+    (h : EthLib.Execution.Evm.step fork e = .ok r) :
     ∃ f, r = .next f ∧ f.stack.val.head?.map BitVec.toNat = some v := by
   obtain ⟨op,tr,eq⟩ := decode_eq e dec
   rw [eq] at h
   cases op <;> cases tr
   rename_i i
-  have h : (.next <$> pushN i e : Except EvmError Result) = .ok r := h
+  have h : (.next <$> pushN i e : Except EvmError (StepResult fork Meter)) = .ok r := h
   cases hr : pushN i e with
   | error => rw [hr] at h; cases h
   | ok f =>
@@ -513,16 +555,16 @@ private theorem push_top {e : Frame} {r : Result} {v n : Nat}
 
 /-- A running frame of scanned code stands at a live instruction of the
     front. The scan knows `top` of its stack. -/
-private structure Along (copies : Bool) (size : Option Nat) (l tail : List Nat) (e : Frame) : Prop where
+private structure Along (copies : Bool) (size : Option Nat) (l tail : List Nat) (e : Evm fork Meter) : Prop where
   flags : e.validJumpDestinations = validJumpDestinations e.code
   code : bytes e.code = l ++ tail
-  here : ∃ top, scan copies size (l.drop e.pc) 0 (.live top) = true ∧
+  here : ∃ top, scan fork copies size (l.drop e.pc) 0 (.live top) = true ∧
     ∀ v, top = some v → e.stack.val.head?.map BitVec.toNat = some v
 
 variable {l tail : List Nat}
 
 /-- The instruction there, in the front and in the code. -/
-private theorem Along.at_ {e : Frame} (h : Along copies size l tail e) (read : Read copies size l tail)
+private theorem Along.at_ {e : Evm fork Meter} (h : Along copies size l tail e) (read : Read fork copies size l tail)
     (hp : e.pc < e.code.size) : e.pc < l.length ∧ l.drop e.pc = e.code[e.pc].toNat :: l.drop (e.pc+1) := by
   have total : l.length + tail.length = e.code.size := by
     rw [← List.length_append,← h.code,length_bytes]
@@ -539,9 +581,17 @@ private theorem Along.at_ {e : Frame} (h : Along copies size l tail e) (read : R
     List.drop_eq_getElem_cons low,List.cons_append] at get
   rw [List.drop_eq_getElem_cons low,(List.cons.inj get).1]
 
-private theorem Along.next {e f : Frame} {r : Result} (h : Along copies size l tail e)
-    (read : Read copies size l tail)
-    (hs : EthLib.Execution.Evm.step .fusaka e = .ok r) (from_ : r = .next f ∨ ∀ g, r ≠ .next g)
+/-- The scan takes no instruction of EIP-8024. -/
+private theorem Along.plain {e : Evm fork Meter} (h : Along copies size l tail e)
+    (read : Read fork copies size l tail)
+    (hp : e.pc < e.code.size) : deep fork e.code[e.pc].toNat = false := by
+  obtain ⟨_,ok,_⟩ := h.here
+  rw [(h.at_ read hp).2,scan,Bool.and_eq_true_iff] at ok
+  simpa using (Bool.and_eq_true_iff.mp ok.1).1
+
+private theorem Along.next {e f : Evm fork Meter} {r : StepResult fork Meter} (h : Along copies size l tail e)
+    (read : Read fork copies size l tail)
+    (hs : EthLib.Execution.Evm.step fork e = .ok r) (from_ : r = .next f ∨ ∀ g, r ≠ .next g)
     (g : Walks e f) (live : f.running = true) : Along copies size l tail f := by
   obtain ⟨hp,g⟩ := g
   obtain ⟨low,byte⟩ := h.at_ read hp
@@ -565,7 +615,7 @@ private theorem Along.next {e f : Frame} {r : Result} (h : Along copies size l t
     have inside : f.pc < 0 + l.length := by
       rw [Nat.zero_add]
       rcases read.bound with eq | ⟨_,eq⟩
-      · have jump := (Bool.and_eq_true_iff.mp ok.1).2
+      · have jump := (Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp ok.1).2).2
         rw [leap,eq] at jump
         cases top with
         | none => cases jump
@@ -595,7 +645,8 @@ private theorem byte_of {b n : Nat} {t : List Nat} {i : Instr} (lt : b < 256)
     rename_i ho
     exact ⟨fun eq => table.1 (eq ▸ ho),fun eq => table.2 (eq ▸ ho)⟩
 
-private theorem Along.no_call {e : Frame} (h : Along copies size l tail e) (read : Read copies size l tail) :
+private theorem Along.no_call {e : Evm fork Meter} (h : Along copies size l tail e)
+    (read : Read fork copies size l tail) :
     ¬ Sealed e := by
   intro ⟨dec,head⟩
   unfold AtCall at dec
@@ -605,7 +656,8 @@ private theorem Along.no_call {e : Frame} (h : Along copies size l tail e) (read
     rw [front _ hp] at dec
     have call := (byte_of e.code[e.pc].toNat_lt dec).1 rfl
     rw [(h.at_ read hp).2,call] at ok
-    have gas := (Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp ok).1).1).1
+    have gas := (Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp
+      (Bool.and_eq_true_iff.mp ok).1).2).1).1
     cases top with
     | none => cases gas
     | some v =>
@@ -615,7 +667,8 @@ private theorem Along.no_call {e : Frame} (h : Along copies size l tail e) (read
   · rw [List.drop_eq_nil_of_le (by rw [length_bytes]; omega)] at dec
     cases dec
 
-private theorem Along.no_copy {e : Frame} (h : Along copies size l tail e) (read : Read copies size l tail)
+private theorem Along.no_copy {e : Evm fork Meter} (h : Along copies size l tail e)
+    (read : Read fork copies size l tail)
     {n : Nat} (dec : decode (Tarn.drop e.pc (bytes e.code)) = some (.extcodecopy,n)) : copies = true := by
   rw [drop_eq] at dec
   by_cases hp : e.pc < e.code.size
@@ -623,29 +676,33 @@ private theorem Along.no_copy {e : Frame} (h : Along copies size l tail e) (read
     rw [front _ hp] at dec
     have copy := (byte_of e.code[e.pc].toNat_lt dec).2 rfl
     rw [(h.at_ read hp).2,copy] at ok
-    exact (Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp ok).1).1).2
+    exact (Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp
+      (Bool.and_eq_true_iff.mp ok).1).2).1).2
   · rw [List.drop_eq_nil_of_le (by rw [length_bytes]; omega)] at dec
     cases dec
 
-variable {msg : Msg} {t : TransactionState} {u : Substate} {g : Nat} {z : Frame}
+variable {msg : Message fork} {t : TransactionState} {u : Substate} {g : Nat} {z : Evm fork Meter}
 
-private theorem along {e y : Frame} (same : bytes msg.code = l ++ tail) (read : Read copies size l tail)
+private theorem along {e y : Evm fork Meter} (same : bytes msg.code = l ++ tail) (read : Read fork copies size l tail)
     (vis : Visit (start msg t u g) z e y) (live : e.running = true) : Along copies size l tail e := by
   induction vis with
   | start => exact ⟨rfl,same,none,read.full,nofun⟩
-  | next _ running hs _ ih => exact (ih running).next read hs (.inl rfl) ((step_goes hs).1 _ rfl live) live
+  | next _ running hs _ ih =>
+    exact (ih running).next read hs (.inl rfl)
+      ((step_goes hs ((ih running).plain read)).1 _ rfl live) live
   | resume _ running hs _ back _ ih =>
-    exact (ih running).next read hs (.inr fun _ eq => no_child eq.symm) ((step_goes hs).2 _ _ _ _ _ rfl back) live
+    exact (ih running).next read hs (.inr fun _ eq => no_child eq.symm)
+      ((step_goes hs ((ih running).plain read)).2 _ _ _ _ _ rfl back) live
   | enter _ running closed _ _ _ _ _ _ ih => exact absurd closed ((ih running).no_call read)
 
 /-- Scanned code makes no closed call, so none can fail unnoticed. -/
-theorem plain_discipline (ok : Scanned copies (bytes msg.code)) : Discipline (start msg t u g) z := by
+theorem plain_discipline (ok : Scanned copies (bytes msg.code) fork) : Discipline (start msg t u g) z := by
   obtain ⟨_,_,_,same,read⟩ := ok.read
   exact fun _ _ _ vis live closed => absurd closed ((along same read vis live).no_call read)
 
 /-- Scanned code asks nothing of the chain function, except that it has no
     code for an account that is copied. -/
-theorem plain_matches {ch : Chain} {mode : Bool} (ok : Scanned copies (bytes msg.code))
+theorem plain_matches {ch : Chain} {mode : Bool} (ok : Scanned copies (bytes msg.code) fork)
     (blank : copies = true → ∀ a, ch.codeAt a = []) : Matches ch (start msg t u g) z mode := by
   obtain ⟨_,_,_,same,read⟩ := ok.read
   exact fun e vis live _ =>
@@ -660,7 +717,7 @@ theorem plain_matches {ch : Chain} {mode : Bool} (ok : Scanned copies (bytes msg
     filled in for scanned code. -/
 
 /-- The Tx environment of a message. -/
-def callOf (msg : Msg) : TxCall :=
+def callOf (msg : Message fork) : TxCall :=
   ⟨inputOf msg,msg.caller.toU256.toNat,msg.isStatic,msg.currentTarget.toU256.toNat,context msg⟩
 
 private theorem narrow (a : Address) : a.toU256.toNat % 2^160 = a.toU256.toNat := by
@@ -675,73 +732,87 @@ private theorem narrow (a : Address) : a.toU256.toNat % 2^160 = a.toU256.toNat :
   rw [BitVec.toNat_ofNat,Nat.mod_eq_of_lt (Nat.lt_trans low (by decide))]
   exact Nat.mod_eq_of_lt low
 
-theorem env (msg : Msg) (t : TransactionState) (u : Substate) (g : Nat) :
-    Env (callOf msg) (start msg t u g) :=
+/-- Every run of this code makes only creations within the limit of the model
+    (`SmallInit`). It asks nothing before Glamsterdam. Afterwards it is an
+    assumption about each frame of the code, not only about the first. -/
+class Modest (fork : Fork) (Meter : Type) [GasMeter Meter] [LawfulGasMeter Meter] (code : List Nat) : Prop where
+  small : ∀ {msg : Message fork} {t u g} {z : Evm fork Meter}, code = bytes msg.code →
+    RunsFrame (start msg t u g) z → SmallInit (start msg t u g) z
+
+instance {code : List Nat} : Modest .fusaka Nat code := ⟨fun _ _ => .osaka⟩
+
+theorem env (msg : Message fork) (t : TransactionState) (u : Substate) (g : Nat) :
+    Env (callOf msg) (start (Meter := Meter) msg t u g) :=
   ⟨input_ok msg t u g,narrow _,(Nat.mod_mod ..).trans (narrow _),rfl,rfl⟩
 
 /-- The same, where the chain function has the code of the account itself. A
     contract with immutables reads that. -/
-def heldOf (msg : Msg) : TxCall :=
+def heldOf (msg : Message fork) : TxCall :=
   let cd := callOf msg
   {cd with chain := {cd.chain with codeAt := fun a => if a = cd.self then bytes msg.code else []}}
 
-theorem held_env (msg : Msg) (t : TransactionState) (u : Substate) (g : Nat) :
-    Env (heldOf msg) (start msg t u g) :=
+theorem held_env (msg : Message fork) (t : TransactionState) (u : Substate) (g : Nat) :
+    Env (heldOf msg) (start (Meter := Meter) msg t u g) :=
   have h := env msg t u g
   ⟨⟨h.data,h.size,h.value,h.hash⟩,h.self,h.sender,h.static,h.block⟩
 
 /-- A message runs `code` itself, and no precompile. -/
-def Carries (code : List Nat) (msg : Msg) : Prop :=
-  precompileAddress .fusaka msg = none ∧ code = bytes msg.code
+def Carries (code : List Nat) (msg : Message fork) : Prop :=
+  precompileAddress fork msg = none ∧ code = bytes msg.code
 
 /-- A bytecode theorem may ask that `codeAt` has the code of the account,
     unless the code copies an account's. -/
-theorem plain_faithful {code : List Nat} {c : Frame} {fits : TxCall → Prop} (ok : Scanned copies code)
+theorem plain_faithful {code : List Nat} {c : Evm fork Meter} {fits : TxCall → Prop} [Modest fork Meter code]
+    (ok : Scanned copies code fork)
     (fit : ∀ cd : TxCall, (copies = false → cd.chain.codeAt (cd.self % 2^160) = code) → fits cd)
     (h : Carries code msg) : Faithful fits code c msg := by
   refine ⟨h.1,h.2,fun _ enters => ?_⟩
   have ok := h.2 ▸ ok
   cases copies with
   | true => cases enters <;> exact ⟨callOf msg,env ..,fit _ nofun,
-      fun _ _ => ⟨plain_matches ok fun _ _ => rfl,plain_discipline ok⟩⟩
+      fun _ run => ⟨plain_matches ok fun _ _ => rfl,plain_discipline ok,Modest.small h.2 run⟩⟩
   | false =>
     have own : (heldOf msg).chain.codeAt ((heldOf msg).self % 2^160) = code := by
       rw [h.2]; exact ite_eq_left (narrow msg.currentTarget)
     cases enters <;> exact ⟨heldOf msg,held_env ..,fit _ fun _ => own,
-      fun _ _ => ⟨plain_matches ok nofun,plain_discipline ok⟩⟩
+      fun _ run => ⟨plain_matches ok nofun,plain_discipline ok,Modest.small h.2 run⟩⟩
 
-theorem plain_builds {c : Frame} (ok : Scanned copies (bytes msg.code)) : Builds c msg :=
-  fun _ _ => ⟨callOf msg,env ..,fun _ _ => ⟨plain_matches ok fun _ _ => rfl,plain_discipline ok⟩⟩
+theorem plain_builds {c : Evm fork Meter} [Modest fork Meter (bytes msg.code)]
+    (ok : Scanned copies (bytes msg.code) fork) : Builds c msg :=
+  fun _ _ => ⟨callOf msg,env ..,fun _ run =>
+    ⟨plain_matches ok fun _ _ => rfl,plain_discipline ok,Modest.small rfl run⟩⟩
 
 /-- `Execution` without what it asks of the chain function. -/
-structure Started (cd : TxCall) (s : Own) (code : List Nat) (msg : Msg)
-    (t : TransactionState) (u : Substate) (g : Nat) (z : Frame) : Prop where
+structure Started (cd : TxCall) (s : Own) (code : List Nat) (msg : Message fork)
+    (t : TransactionState) (u : Substate) (g : Nat) (z : Evm fork Meter) : Prop where
   bytesEq : code = bytes msg.code
-  env : Env cd (start msg t u g)
+  env : Env cd (start (Meter := Meter) msg t u g)
   world : World msg.currentTarget s t u
   eth : Executes msg t u g z
   alive : Occupied msg.currentTarget t
 
-theorem Started.execution {code : List Nat} {cd : TxCall} {s : Own} {mode : Bool} (ok : Scanned copies code)
+theorem Started.execution {code : List Nat} {cd : TxCall} {s : Own} {mode : Bool} (ok : Scanned copies code fork)
     (blank : copies = true → ∀ a, cd.chain.codeAt a = [])
     (h : Started cd s code msg t u g z) : Execution cd s code msg t u g z mode :=
   ⟨h.bytesEq,h.env,h.world,h.eth,plain_matches (h.bytesEq ▸ ok) blank,h.alive⟩
 
-theorem Started.guarded {code : List Nat} {cd : TxCall} {s : Own} (ok : Scanned copies code)
+theorem Started.guarded {code : List Nat} {cd : TxCall} {s : Own} (ok : Scanned copies code fork)
     (h : Started cd s code msg t u g z) : Discipline (start msg t u g) z :=
   plain_discipline (h.bytesEq ▸ ok)
 
 /-- For scanned code `Outer` asks only that the messages back to the contract
     run its code. -/
-theorem Started.outer {code : List Nat} {cd : TxCall} {s : Own} {fits : TxCall → Prop} (ok : Scanned copies code)
+theorem Started.outer {code : List Nat} {cd : TxCall} {s : Own} {fits : TxCall → Prop} [Modest fork Meter code]
+    (ok : Scanned copies code fork)
     (blank : copies = true → ∀ a, cd.chain.codeAt a = [])
     (fit : ∀ cd : TxCall, (copies = false → cd.chain.codeAt (cd.self % 2^160) = code) → fits cd)
     (h : Started cd s code msg t u g z) (covered : fits cd)
-    (back : ∀ {c m c' m'}, Sent (start msg t u g) c m → Inner c m c' m' →
+    (back : ∀ {c m c' m'}, Sent (start (Meter := Meter) msg t u g) c m → Inner c m c' m' →
       Aimed msg.currentTarget c' m' → Carries code m') : Outer fits code cd s msg t u g z where
   toExecution := h.execution ok blank
   guarded := h.guarded ok
   covered := covered
   faithful sent inner aim := plain_faithful ok fit (back sent inner aim)
+  small := Modest.small h.bytesEq ⟨g,start_held ..,h.eth⟩
 
 end Osaka.Tx
