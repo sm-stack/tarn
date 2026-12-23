@@ -85,8 +85,11 @@ fn a_new_tx_project_ships_and_passes_forge_test_as_it_is() {
 }
 
 /// The tutorial of the guide as its reader follows it: each command as it
-/// stands there, and each piece of code put where the text says.
+/// stands there, and each piece of code put where the text says. Of the vault
+/// at its end only the first command runs here. `make -C examples/vault check`
+/// runs all of them.
 #[test]
+#[ignore = "takes minutes. `make check-tutorial` runs it"]
 fn the_tutorial_works_to_the_letter() {
     let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -133,17 +136,18 @@ fn the_tutorial_works_to_the_letter() {
     assert!(log.contains("Classical.choice is not used"), "{log}");
 
     // 5. Read a vault. The copy names the library as `init --tx` does.
+    let (enter, rest) = vault.split_once("\ntarn check\n").unwrap();
+    let makefile = fs::read_to_string(root.join("examples/vault/Makefile")).unwrap();
+    let recipe = format!("commands:\n\ttarn check\n\t{}\n", rest.replace('\n', "\n\t"));
+    assert!(makefile.contains(&recipe), "{recipe}\n{makefile}");
     let copy = tmp.path().join("examples/vault");
-    for dir in ["formal", "test"] {
-        fs::create_dir_all(copy.join(dir)).unwrap();
-    }
-    for file in ["Tarn.toml", "foundry.toml", "formal/lean-toolchain", "formal/lakefile.toml", "formal/Main.lean",
-        "formal/Statements.lean", "formal/Spec.lean", "test/Vault.t.sol", "test/Tokens.sol"] {
+    fs::create_dir_all(copy.join("formal")).unwrap();
+    for file in ["Tarn.toml", "formal/lean-toolchain", "formal/lakefile.toml", "formal/Main.lean"] {
         fs::copy(root.join("examples/vault").join(file), copy.join(file)).unwrap();
     }
     edit(&copy.join("formal/lakefile.toml"), &line("path", format!("path = \"{}\"", root.join("formal").display())));
-    let log = shell(tmp.path(), vault);
-    assert!(shipped(&log) && log.contains("10 tests passed, 0 failed"), "{log}");
+    let log = shell(tmp.path(), &format!("{enter}\ntarn check"));
+    assert!(log.contains("Checked vault"), "{log}");
 }
 
 /// Each is a mistake in the Main.lean that `init --tx` wrote, with the code

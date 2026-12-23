@@ -421,10 +421,10 @@ is committed: it pins revm, and the gas figures depend on it.
 ## Testing
 
 - `make check-smoke` depends on `lean`. Keep generated files local to
-  each worker. The full `highlevel_frontend`, `osaka_clz` and `osaka_rom`
-  tests run by exact name under `make check` and are skipped in smoke.
-  Smoke audits reuse the prebuilt library. Normal audits replay the
-  import closure with `leanchecker --fresh`.
+  each worker. The full `highlevel_frontend`, `osaka_clz`, `osaka_rom` and
+  `the_tutorial_works_to_the_letter` tests run by exact name under
+  `make check` and are skipped in smoke. Smoke audits reuse the prebuilt
+  library. Normal audits replay the import closure with `leanchecker --fresh`.
 - Project builds default to 200 optimizer runs. Weighted `[[bench]]` cases
   drive selection when present. The dedicated examples below have their
   own comparison settings.

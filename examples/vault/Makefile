@@ -1,18 +1,16 @@
-# check   the build and its theorems, Spec.lean, and the Foundry tests of the
-#         export. The root Makefile runs it.
-# audit   check, then `tarn audit` of the runtime.
-TARN := ../../target/release/tarn
+# check   the commands of the tutorial in docs/user-guide.md, as they stand
+#         there: the build, its theorems and their audit, the Foundry tests of
+#         the export and Spec.lean. The root Makefile runs it.
 
-.PHONY: check audit
+.PHONY: check commands
 
+# The make of macOS looks for a command on the path that it was started with.
 check:
-	$(TARN) build
-	$(TARN) verify
-	cd formal && lake build +Spec
-	$(TARN) inspect --claim Spec.VaultSpec.redeem_open --strict-axioms
-	$(TARN) export --sol
-	forge test
+	@PATH="$(abspath ../../target/release):$$PATH" $(MAKE) commands
 
-audit: check
-	$(TARN) inspect
-	$(TARN) audit
+commands:
+	tarn check
+	tarn ship
+	tarn export --sol && forge test
+	(cd formal && lake build +Spec)
+	tarn inspect --claim Spec.VaultSpec.redeem_open --strict-axioms
