@@ -53,6 +53,12 @@ fn pairs(signature: &str, xs: &[U256], ys: &[U256]) -> Vec<u8> {
     encode(signature, &[&[n(64), n(96) + (a << 5), a][..], xs, &[b], ys].concat())
 }
 
+/// Words and then a last argument of type `bytes`, `len` of them.
+fn tail(signature: &str, args: &[U256], len: usize) -> Vec<u8> {
+    let head = [args, &[n(32 * (args.len() as u64 + 1)), n(len as u64)]].concat();
+    [encode(signature, &head), vec![0xab; len], vec![0; len.next_multiple_of(32) - len]].concat()
+}
+
 /// Kinds of opcodes that only the code decides on, and how to know one.
 /// What is left is storage, logs, calls, creations and what a precompile
 /// costs: no arrangement of the stack changes it.
@@ -563,6 +569,77 @@ fn pool() -> Run {
     r
 }
 
+/// A lending market with the structs of Morpho Blue. A supplier is an account
+/// that sends the call and has code, by EIP-7702, for the callback.
+fn market() -> Run {
+    let (stops, refuses) = (OTHER, ROUTER);
+    let mut r = Run::new("market");
+    let delegated = |to: Address| [&from_hex("ef0100")[..], to.as_slice()].concat();
+    for w in &mut r.worlds {
+        w.deploy(stops, &delegated(SINK));
+        w.deploy(refuses, &delegated(DEAF));
+    }
+    let market = |by: u64| [word(ANN), word(BOB), word(EVE), n(4), n(by)];
+    let id = |by| U256::from_be_bytes(keccak(&bytes(&market(by))));
+    let create = |by| encode("createMarket((address,address,address,address,uint256))", &market(by));
+    let supply = |v, len| tail("supply((address,address,address,address,uint256),uint256,address,bytes)",
+        &[&market(1)[..], &[n(v), word(BOB)]].concat(), len);
+    let put = |by, v| encode("supplyCollateral((address,address,address,address,uint256),uint256,address)",
+        &[&market(by)[..], &[n(v), word(BOB)]].concat());
+    r.fails("supply, no market", stops, 0, &supply(70, 0));
+    r.ok("createMarket, first", ANN, 0, &create(1));
+    r.ok("createMarket, later", ANN, 0, &create(2));
+    r.fails("createMarket, a second time", ANN, 0, &create(1));
+    r.ok("supply, first", stops, 0, &supply(70, 0));
+    r.ok("supply, later", stops, 0, &supply(70, 0));
+    r.ok("supply, 32 bytes sent on", stops, 0, &supply(70, 32));
+    r.ok("supply, 1000 bytes sent on", stops, 0, &supply(70, 1000));
+    r.fails("supply, the supplier refuses", refuses, 0, &supply(70, 32));
+    r.fails("supply, the supplier has no code", ANN, 0, &supply(70, 32));
+    r.fails("supply, past 128 bits", stops, 0, &tail("supply((address,address,address,address,uint256),uint256,address,bytes)",
+        &[&market(1)[..], &[U256::from(1) << 128, word(BOB)]].concat(), 0));
+    r.ok("supplyCollateral, first", ANN, 0, &put(1, 5));
+    r.ok("supplyCollateral, later", ANN, 0, &put(1, 5));
+    r.fails("supplyCollateral, no market", ANN, 0, &put(3, 5));
+    r.ok("market", ANN, 0, &encode("market(bytes32)", &[id(1)]));
+    r.ok("position", ANN, 0, &encode("position(bytes32,address)", &[id(1), word(BOB)]));
+    r.ok("latest", ANN, 0, &encode("latest()", &[]));
+    // An oracle that answers with 1, and a rate model that does or reverts.
+    let model = address!("000000000000000000000000000000000000030c");
+    let one = from_hex("60015f5260205ff3");
+    r.worlds.iter_mut().for_each(|w| [EVE, model].iter().for_each(|a| w.deploy(*a, &one)));
+    let of = |name: &str, irm: u64| encode(&format!("{name}((address,address,address,address,uint256))"),
+        &[&market(1)[..3], &[n(irm), n(1)]].concat());
+    r.ok("collateralPrice", ANN, 0, &of("collateralPrice", 0x30c));
+    r.ok("borrowRate", ANN, 0, &of("borrowRate", 0x30c));
+    r.ok("borrowRate, the model refuses", ANN, 0, &of("borrowRate", 0x30b));
+    r.misses(&supply(70, 32));
+    r
+}
+
+/// A flash lender. The token answers with 1 and the borrower with `MAGIC`.
+fn flash() -> Run {
+    let (token, borrower, other) = (OTHER, ROUTER, SINK);
+    let mut r = Run::new("flash");
+    let answering = |x: [u8; 32]| [&[0x7f][..], &x, &from_hex("5f5260205ff3")].concat();
+    for w in &mut r.worlds {
+        w.deploy(token, &answering(n(1).to_be_bytes()));
+        w.deploy(borrower, &answering(keccak(b"ERC3156FlashBorrower.onFlashLoan")));
+        w.deploy(other, &answering([7; 32]));
+    }
+    let loan = |to, of, len| tail("flashLoan(address,address,uint256,bytes)", &[word(to), word(of), n(20_000)], len);
+    r.ok("flashFee", ANN, 0, &encode("flashFee(address,uint256)", &[word(token), n(20_000)]));
+    r.ok("flashLoan, no bytes", ANN, 0, &loan(borrower, token, 0));
+    r.ok("flashLoan, 32 bytes", ANN, 0, &loan(borrower, token, 32));
+    r.ok("flashLoan, 1000 bytes", ANN, 0, &loan(borrower, token, 1000));
+    r.fails("flashLoan, not accepted", ANN, 0, &loan(other, token, 32));
+    r.fails("flashLoan, the borrower refuses", ANN, 0, &loan(DEAF, token, 32));
+    r.fails("flashLoan, the token refuses", ANN, 0, &loan(borrower, DEAF, 32));
+    r.fails("flashLoan, a token without code", ANN, 0, &loan(borrower, EVE, 32));
+    r.misses(&loan(borrower, token, 32));
+    r
+}
+
 const HEAD: &str = "| Project | Path | Ends | Osaka | Glamsterdam |\n| --- | --- | --- | --- | --- |";
 const SIZES: &str = "| Project | Runtime bytes | Deposit, Osaka | Deposit, Glamsterdam |\n| --- | --- | --- | --- |";
 
@@ -618,7 +695,8 @@ fn compare(old: &str, runs: &[Run]) -> Vec<String> {
 
 fn main() {
     let args: Vec<_> = std::env::args().skip(1).collect();
-    let runs = [erc20(), vault(), permit(), erc721(), router(), factory(), batch(), payouts(), errors(), deployer(), checked(), pool()];
+    let runs = [erc20(), vault(), permit(), erc721(), router(), factory(), batch(), payouts(), errors(), deployer(),
+        checked(), pool(), market(), flash()];
     match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         [] => {
             println!("{HEAD}");

@@ -14,6 +14,10 @@ transaction's gas less that of the same transaction to a code that is only
 STOP. The rows of a creation are whole transactions. The deposit is what the
 bytes of the runtime cost once.
 
+In `market` and `flash` a row that sends `bytes` on includes what the callee
+spends: a supplier that is an EIP-7702 account with a STOP for its code, or a
+token and a borrower that only answer.
+
 ```bash
 cargo run --release -p evmrun --example txgas                  # print the tables
 cargo run --release -p evmrun --example txgas -- --against docs/design/tx-gas.md
@@ -283,6 +287,40 @@ Build the projects first.
 | pool | unknown selector | reverts | 221 | 221 |
 | pool | a byte short | reverts | 195 | 195 |
 | pool | value where none is taken | reverts | 195 | 195 |
+| market | supply, no market | reverts | 2696 | 2696 |
+| market | createMarket, first | ok | 47053 | 222993 |
+| market | createMarket, later | ok | 29953 | 125073 |
+| market | createMarket, a second time | reverts | 2536 | 2536 |
+| market | supply, first | ok | 49726 | 225766 |
+| market | supply, later | ok | 15526 | 29926 |
+| market | supply, 32 bytes sent on | ok | 18509 | 33409 |
+| market | supply, 1000 bytes sent on | ok | 18697 | 33597 |
+| market | supply, the supplier refuses | reverts | 18528 | 33428 |
+| market | supply, the supplier has no code | reverts | 15657 | 30157 |
+| market | supply, past 128 bits | reverts | 10108 | 17308 |
+| market | supplyCollateral, first | ok | 24842 | 112862 |
+| market | supplyCollateral, later | ok | 7742 | 14942 |
+| market | supplyCollateral, no market | reverts | 2547 | 2547 |
+| market | market | ok | 6643 | 6643 |
+| market | position | ok | 4568 | 4568 |
+| market | latest | ok | 2332 | 2332 |
+| market | collateralPrice | ok | 2951 | 3351 |
+| market | borrowRate | ok | 5351 | 5751 |
+| market | borrowRate, the model refuses | ok | 5313 | 5713 |
+| market | unknown selector | reverts | 195 | 195 |
+| market | a byte short | reverts | 353 | 353 |
+| market | value where none is taken | reverts | 353 | 353 |
+| flash | flashFee | ok | 150 | 150 |
+| flash | flashLoan, no bytes | ok | 6293 | 7093 |
+| flash | flashLoan, 32 bytes | ok | 6299 | 7099 |
+| flash | flashLoan, 1000 bytes | ok | 6488 | 7288 |
+| flash | flashLoan, not accepted | reverts | 5997 | 6797 |
+| flash | flashLoan, the borrower refuses | reverts | 5941 | 6741 |
+| flash | flashLoan, the token refuses | reverts | 3025 | 3425 |
+| flash | flashLoan, a token without code | reverts | 3019 | 3419 |
+| flash | unknown selector | reverts | 81 | 81 |
+| flash | a byte short | reverts | 285 | 285 |
+| flash | value where none is taken | reverts | 285 | 285 |
 
 | Project | Runtime bytes | Deposit, Osaka | Deposit, Glamsterdam |
 | --- | --- | --- | --- |
@@ -300,6 +338,8 @@ Build the projects first.
 | deployer | 367 | 73400 | 561510 |
 | checked | 2020 | 404000 | 3090600 |
 | pool | 3232 | 646400 | 4944960 |
+| market | 1446 | 289200 | 2212380 |
+| flash | 612 | 122400 | 936360 |
 
 ## What the stack costs
 
