@@ -8,7 +8,10 @@ use std::process::Stdio;
 
 /// Files with a pin in `pins::TX` whose definitions a stateful statement or
 /// a Spec over one says something with. They are scanned as `pins::CORE` is.
-pub const TX_STATEMENT: &[&str] = &["Tx/Actions", "Tx/External", "Tx/Calls", "Tx/Answers"];
+/// Tx/Immutable and Tx/Constructor define elaborators, so a pin is all they have.
+pub const TX_STATEMENT: &[&str] = &[
+    "Tx/Actions", "Tx/External", "Tx/Calls", "Tx/Answers", "Tx/Run", "Tx/ImageDef", "Tx/Recover", "Tx/Query",
+];
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum Checker {

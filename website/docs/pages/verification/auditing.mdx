@@ -35,7 +35,7 @@ Pass `tarn inspect --expanded` if you also want to review the macro-expanded ent
 
 `tarn audit` verifies **29 SHA-256 pins** under `formal/Tarn/`:
 
-- **9 Core, IR, and checker files** (`Lang`, `Plain`, `Tx/Tree`, `Machine`, `Core`, `DynamicReturnDef`, `IR`, `Proof/WordBounds`, `Check`): exact SHA-256 plus prohibited-token scanning. The audit of a stateful project scans `Tx/{Actions, External, Calls, Answers}` in the same way.
+- **9 Core, IR, and checker files** (`Lang`, `Plain`, `Tx/Tree`, `Machine`, `Core`, `DynamicReturnDef`, `IR`, `Proof/WordBounds`, `Check`): exact SHA-256 plus prohibited-token scanning. The audit of a stateful project scans `Tx/{Actions, External, Calls, Answers, Run, ImageDef, Recover, Query}` in the same way; `Tx/{Immutable, Constructor}` define elaborators and are pinned only.
 - **20 Surface and ABI library files** (`Prelude`, `Precompiles`, `SolidityABI`, and `Surface/{Pure, Types, Checked, Do, For, PreludeSpec, PreludeABI, SurfaceAbi, Cursor, StdDo, Dispatch, Forward, Packed, Buffer, Table, Helpers, ByteSwap}`): exact SHA-256 (these modules legitimately define library macros and elaborators).
 
 The security test suite walks the transitive import closure of `Tarn.Prelude` and
