@@ -102,7 +102,7 @@ impl Test {
             let places = closed.iter().map(|&(pc, known)| format!("pc {pc} ({})",
                 if known { "gas 2^256 - 1" } else { "its gas is not pushed right before it" }));
             return Err(format!(
-                "the code can reach a closed STATICCALL, or one that the scan cannot tell from it, at {}. What it answers is an assumption about the chain. Run 'tarn audit --ethlib=assume' to keep that as a premise",
+                "the code can reach a closed STATICCALL, or one that the scan cannot tell from it, at {}. What it answers is an assumption about the chain. If the source makes the call with Tx.static or Query.static, pass W - 2 as the gas: that forwards all of it too, and the answer is then EthLib's. Otherwise run 'tarn audit --ethlib=assume' to keep the assumption as a premise",
                 places.collect::<Vec<_>>().join(", ")).into());
         }
         if !copies.is_empty() && immutables > 0 {
