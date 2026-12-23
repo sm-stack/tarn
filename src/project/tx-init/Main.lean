@@ -22,7 +22,7 @@ def count : View U256 := Counter.value.get
 def increment : Tx U256 := tarn_do
   let sender ← caller
   let old ← Counter.value.get
-  -- What has to hold, and the error where it does not. `[]` is no data.
+  -- What has to hold, and the error where it does not.
   Core.req (old < 100) (LimitReached old)
   -- `←`, not `:=`: a checked `+`, `-`, `*`, `/` or `%` can revert, so it is
   -- a step like a read.

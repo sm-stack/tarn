@@ -108,12 +108,19 @@ fn mistakes_in_a_first_contract_get_a_hint_that_works() {
     let method = "/-- Adds one and returns";
 
     // What a first contract writes without being told.
-    for line in ["  let new ← old * (2 : U256)\n", "  let half ← old / (2 : U256)\n  let new ← half % (7 : U256)\n"] {
+    for line in ["  let new ← old * (2 : U256)\n", "  let half ← old / (2 : U256)\n  let new ← half % (7 : U256)\n",
+        "  let new ← (← old * (2 : U256)) + (1 : U256)\n"] {
         edit(sum, line);
         tarn(&project, &["check"], true);
     }
     edit(sum, "  let new ← old * 2\n");
     refused("`let c ← old + (1 : U256)`");
+
+    let owned = |test: &str| edit(sum, &format!("  let owner : Address := 5\n  Core.req ({test}) []\n{sum}"));
+    owned("sender = owner");
+    refused("`owner = Address.ofWord sender`");
+    owned("owner = Address.ofWord sender");
+    tarn(&project, &["check"], true);
 
     // A helper of the file is opened by itself, and one of another file is not.
     let helper = "def next (old : U256) : Tx U256 := tarn_do\n  let new ← old + (1 : U256)\n  return new\n";

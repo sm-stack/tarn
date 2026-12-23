@@ -1034,9 +1034,8 @@ The result type of a method says what it may do:
 | `Tx` | Anything, including checked `+` and `-` | `nonpayable` |
 
 `+`, `-`, `*`, `/` and `%` on `U256` are checked as in Solidity: an overflow
-reverts with `Panic(0x11)` and a zero divisor with `Panic(0x12)`. Bind the
-result with `←`, since it can revert, one operation to a line, and give a
-literal its type:
+reverts with `Panic(0x11)` and a zero divisor with `Panic(0x12)`. Bind each
+result with `←`, since it can revert, and give a literal its type:
 
 ```lean
 def feeOf (amount : U256) : Tx U256 := tarn_do
@@ -1045,6 +1044,9 @@ def feeOf (amount : U256) : Tx U256 := tarn_do
   let fee ← all / (10000 : U256)
   return fee
 ```
+
+A step can also be bound in place, as in `let x ← (← a * b) + c`. Without the
+inner `←` the product is an action and no `U256` yet.
 
 `*`, `/` and `%` also work in a `View` and a `Query`. `+` and `-` make the
 method a `Tx`. For arithmetic that wraps, use `wadd`, `wsub` and `wmul` on
