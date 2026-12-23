@@ -171,7 +171,7 @@ pub const TX: &[(&str, &str)] = &[
     ),
     (
         "Tx/Graph",
-        "9ebaa88c9b49dfa5ec21ab643290992f0be0a6e08e48e02930d5a5bcc95283dd",
+        "b34ed75ae72d301ed22f8e90ed3936cdc5497e4090ea526121ce34fca1e23298",
     ),
     (
         "Tx/Boundary",
@@ -259,7 +259,7 @@ pub const TX: &[(&str, &str)] = &[
     ),
     (
         "Tx/Segments",
-        "06a334f2d950a73153e396ed49a6c3073084d271216a915d2260b9d9a6709cd4",
+        "4f3676dada1694a09f7a18d96aa7cd85dfe43c8295546278fcbf88e0b41ac451",
     ),
     (
         "KernelProps",

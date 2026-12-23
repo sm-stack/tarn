@@ -70,53 +70,82 @@ structure Valid (src : Nodes) (w : Witness) : Prop where
 
 private local instance : Modulus P := ⟨by decide, by decide⟩
 
-theorem upper_ok {src w} (h : upper src w = true) : Valid src w := by
-  simp only [upper,Bool.and_eq_true] at h
-  obtain ⟨⟨⟨⟨⟨srcOk,midOk⟩,lowOk⟩,rew⟩,facts⟩,paired⟩ := h
-  have hm : CtxOk w.mid (bare w.mid) := ⟨midOk,rfl⟩
-  have hl : CtxOk w.low (bare w.low) := ⟨lowOk,rfl⟩
-  refine ⟨⟨srcOk,rfl⟩,hl,?_⟩
-  intro cd e i he lt
-  have all := Simplify.passed rew
-  have covered := covered_of facts
-  rw [Nat.zero_add] at all covered
-  have same := (Simplify.agree (μ := P) (cd := cd.toCall) (env := e) (g := src) (ir := w.mid)
-    (L := Kernel.noLoops) (L' := Kernel.noLoops)
-    ⟨fun _ _ _ _ => rfl,fun _ _ _ => rfl⟩ ⟨srcOk,rfl⟩ hm
-    (by intro j eq; contradiction) all).word lt
-  have pair : outsOk P (bare w.mid) (index w.facts) w.facts.length
-      [mw (index w.rewrite) i] [w.atN i] [mw (index w.links) i] = true := by
-    generalize src.length = n at paired lt
-    induction n with
-    | zero => omega
-    | succ n ih =>
-      rw [pairs,Bool.and_eq_true] at paired
-      by_cases eq : i = n
-      · exact eq.symm ▸ paired.1
-      · exact ih paired.2 (by omega)
-  have lower := refine_outs (cd := cd.toCall) (L := Kernel.noLoops) (Li := Kernel.noLoops)
-    (F := w.frame) hm hl (wordsBound he _) ⟨by intros; contradiction,by intros; contradiction⟩
-    covered _ _ _ pair
-  exact (List.cons.inj lower).1.trans same
+/-! ### Tries written out
 
-/-! What `upper` checks, a stretch at a time. The kernel keeps what it
-    computes until a declaration ends, so a large graph gets several. -/
+The kernel builds `index xs` anew in each declaration that looks into it. A
+`Tries` has them as literals: three are checked once to be of their graphs,
+`ids` once to be the index, and the others are proposals like the lists. -/
 
-def pairsFrom (w : Witness) (lo : Nat) : Nat → Bool
+theorem index_get {α} (xs : List α) (i : Nat) (h : i < xs.length) : (index xs).get i = xs[i]? := by
+  have go : ∀ (ys : List α) (t : Trie α) (n i : Nat), i < n + ys.length →
+      (ys.foldl (fun (t : Trie α × Nat) a => (t.1.put (t.2+1) t.2 a, t.2+1)) (t,n)).1.get i =
+        if i < n then t.get i else ys[i-n]? := by
+    intro ys
+    induction ys with
+    | nil => intro t n i h; rw [ite_eq_left (by simpa using h)]; rfl
+    | cons a ys ih =>
+      intro t n i h
+      rw [List.foldl_cons,ih _ _ _ (by rw [List.length_cons] at h; omega)]
+      by_cases lt : i < n
+      · rw [ite_eq_left (by omega),ite_eq_left lt,Trie.get_put_other _ _ _ _ _ (by omega)]
+      · rw [ite_eq_right lt]
+        by_cases eq : i = n
+        · subst eq
+          rw [ite_eq_left (by omega),Trie.get_put_same _ _ _ _ (by omega),Nat.sub_self]; rfl
+        · rw [ite_eq_right (by omega),show i-n = i-(n+1)+1 by omega,List.getElem?_cons_succ]
+  rw [index,go xs .nil 0 i (by omega),ite_eq_right (by omega)]; rfl
+
+theorem index_ok (g : Nodes) : Kernel.graphOk g (index g) g.length = true := by
+  have go : ∀ (xs : Nodes) (t : Trie Kernel.Node) (n : Nat), (∀ i, i < xs.length → t.get (n+i) = xs[i]?) →
+      t.holds xs n = true := by
+    intro xs
+    induction xs with
+    | nil => intros; rfl
+    | cons a xs ih =>
+      intro t n h
+      rw [Trie.holds,ih t (n+1) fun i lt => ?_]
+      · have := h 0 (Nat.zero_lt_succ _)
+        rw [Nat.add_zero] at this
+        rw [this]; simp
+      · rw [Nat.add_assoc,Nat.add_comm 1 i,h (i+1) (Nat.succ_lt_succ lt),List.getElem?_cons_succ]
+  rw [Kernel.graphOk,go g _ 0 fun i lt => by rw [Nat.zero_add]; exact index_get g i lt]
+  simp
+
+theorem bare_ok (g : Nodes) : CtxOk g (bare g) := ⟨index_ok g,rfl⟩
+
+def Graph.bare (x : Graph) : Ctx := ⟨x.nodes,x.size,.nil,0,[],[]⟩
+
+structure Tries where
+  src : Graph
+  mid : Graph
+  low : Graph
+  rewrite : Trie Nat
+  facts : Trie Kernel.Entry
+  ids : Trie Nat
+  links : Trie Nat
+
+def Witness.tries (w : Witness) (src : Nodes) : Tries :=
+  ⟨⟨index src,src.length⟩,⟨index w.mid,w.mid.length⟩,⟨index w.low,w.low.length⟩,
+   index w.rewrite,index w.facts,index w.ids,index w.links⟩
+
+-- Pair every operand of a boundary through the two stock certificates.
+def pairsFrom (t : Tries) (facts lo : Nat) : Nat → Bool
   | 0 => true
-  | n+1 => outsOk P (bare w.mid) (index w.facts) w.facts.length
-      [mw (index w.rewrite) (lo+n)] [w.atN (lo+n)] [mw (index w.links) (lo+n)] && pairsFrom w lo n
+  | n+1 => outsOk P t.mid.bare t.facts facts
+      [mw t.rewrite (lo+n)] [mw t.ids (lo+n)] [mw t.links (lo+n)] && pairsFrom t facts lo n
 
-/-- Three checks that go from an index over a count. -/
-inductive Stretch where | rewrite | facts | pairs
+/-- Three checks that go from an index over a count. Each can be checked a
+    stretch at a time: the kernel keeps what it computes until a declaration
+    ends, so a large graph gets several. -/
+inductive Stretch where | rewrite | facts | pairs (count : Nat)
 
-def Stretch.ok (src : Nodes) (w : Witness) : Stretch → Nat → Nat → Bool
-  | .rewrite => Simplify.checks (w.cert src) [] none
-  | .facts => factsOk P w.frame (bare w.mid) (bare w.low) (index w.facts)
-  | .pairs => pairsFrom w
+def Stretch.ok (t : Tries) (w : Witness) : Stretch → Nat → Nat → Bool
+  | .rewrite => Simplify.checks ⟨t.src.bare,t.mid.bare,t.rewrite⟩ [] none
+  | .facts => factsOk P w.frame t.mid.bare t.low.bare t.facts
+  | .pairs count => pairsFrom t count
 
-theorem Stretch.join {src w} (a : Stretch) {lo m : Nat} (h : a.ok src w lo m = true) :
-    ∀ {n}, a.ok src w (lo+m) n = true → a.ok src w lo (m+n) = true
+theorem Stretch.join {t w} (a : Stretch) {lo m : Nat} (h : a.ok t w lo m = true) :
+    ∀ {n}, a.ok t w (lo+m) n = true → a.ok t w lo (m+n) = true
   | 0, _ => h
   | n+1, g => by
     have next := fun g => join a h (n := n) g
@@ -124,19 +153,48 @@ theorem Stretch.join {src w} (a : Stretch) {lo m : Nat} (h : a.ok src w lo m = t
     cases a <;> simp only [Stretch.ok,Simplify.checks,factsOk,pairsFrom,Bool.and_eq_true] at * <;>
       exact ⟨Nat.add_assoc .. ▸ g.1,next g.2⟩
 
-theorem upper_of {src w} (graphs : (Kernel.graphOk src (index src) src.length &&
-      Kernel.graphOk w.mid (index w.mid) w.mid.length && Kernel.graphOk w.low (index w.low) w.low.length) = true)
-    {n m : Nat} (size : n = src.length) (count : m = w.facts.length)
-    (rewrite : Stretch.rewrite.ok src w 0 n = true) (facts : Stretch.facts.ok src w 0 m = true)
-    (paired : Stretch.pairs.ok src w 0 n = true) : upper src w = true := by
-  subst size count
-  have whole : ∀ n, pairsFrom w 0 n = pairs w n := by
+theorem valid_of {src w} (t : Tries) {n m : Nat} (size : n = src.length)
+    (given : t.src.Valid src) (middle : t.mid.Valid w.mid) (lower : t.low.Valid w.low) (names : index w.ids = t.ids)
+    (rewrite : Stretch.rewrite.ok t w 0 n = true) (facts : Stretch.facts.ok t w 0 m = true)
+    (paired : (Stretch.pairs m).ok t w 0 n = true) : Valid src w := by
+  subst size
+  have hs : CtxOk src t.src.bare := ⟨given,rfl⟩
+  have hm : CtxOk w.mid t.mid.bare := ⟨middle,rfl⟩
+  have hl : CtxOk w.low t.low.bare := ⟨lower,rfl⟩
+  refine ⟨bare_ok src,bare_ok w.low,?_⟩
+  intro cd e i he lt
+  have all := Simplify.passed rewrite
+  have covered := covered_of facts
+  rw [Nat.zero_add] at all covered
+  have same := (Simplify.agree (μ := P) (cd := cd.toCall) (env := e) (g := src) (ir := w.mid)
+    (L := Kernel.noLoops) (L' := Kernel.noLoops)
+    ⟨fun _ _ _ _ => rfl,fun _ _ _ => rfl⟩ hs hm
+    (by intro j eq; contradiction) all).word lt
+  have pair : outsOk P t.mid.bare t.facts m [mw t.rewrite i] [w.atN i] [mw t.links i] = true := by
+    rw [Witness.atN,names]
+    simp only [Stretch.ok] at paired
+    generalize src.length = n at paired lt
+    induction n with
+    | zero => omega
+    | succ n ih =>
+      rw [pairsFrom,Nat.zero_add,Bool.and_eq_true] at paired
+      by_cases eq : i = n
+      · exact eq.symm ▸ paired.1
+      · exact ih paired.2 (by omega)
+  have out := refine_outs (cd := cd.toCall) (L := Kernel.noLoops) (Li := Kernel.noLoops)
+    (F := w.frame) hm hl (wordsBound he _) ⟨by intros; contradiction,by intros; contradiction⟩
+    covered _ _ _ pair
+  exact (List.cons.inj out).1.trans same
+
+theorem upper_ok {src w} (h : upper src w = true) : Valid src w := by
+  simp only [upper,Bool.and_eq_true] at h
+  obtain ⟨⟨⟨⟨⟨srcOk,midOk⟩,lowOk⟩,rew⟩,facts⟩,paired⟩ := h
+  have whole : ∀ n, pairsFrom (w.tries src) w.facts.length 0 n = pairs w n := by
     intro n
     induction n with
     | zero => rfl
-    | succ n ih => rw [pairsFrom,pairs,ih,Nat.zero_add]
-  simp only [Stretch.ok,whole] at rewrite facts paired
-  simp only [upper,rewrite,facts,paired,graphs,Bool.and_true]
+    | succ n ih => rw [pairsFrom,pairs,ih,Nat.zero_add]; rfl
+  exact valid_of (w.tries src) rfl srcOk midOk lowOk rfl rew facts ((whole _).trans paired)
 
 def bindWord (e : Kernel.Env) (j a : Nat) : Kernel.Env :=
   {e with word := put e.word j a}
