@@ -295,6 +295,8 @@ def collect (dst : Address) : Tx (List Nat) := tarn_do
 
 set_option maxRecDepth 16000
 set_option maxHeartbeats 4000000
+-- The kernel took 160 s for one equation of the table on a runner of CI.
+set_option tarn.kernelSeconds 300
 
 tx_dispatch dispatch [reserves, sharesOf, setFee, swap, seed, mint, burn, collect]
 
