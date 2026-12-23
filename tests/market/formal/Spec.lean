@@ -52,11 +52,8 @@ theorem supplyCollateral_ends (allowed : Allowed) (cd : TxCall) (s : Own) (p : M
       | .halts => cd.static = true
       | _ => False := by
   simp only [Apart, marketAt, positionAt, tx_apart] at apart
-  simp +contextual only [supplyCollateral, MarketParams.id, Morpho.market.lastUpdate.get, Market.lastUpdate.getAt,
-    Morpho.position.collateral.get, Morpho.position.collateral.set, Position.collateral.getAt, Position.collateral.setAt,
-    collateral, borrowShares, lastUpdate, Market.lastUpdate.of, Position.collateral.of, Position.borrowShares.of,
-    Position.collateral, Position.borrowShares, Position.supplyShares, Market.totalSupplyAssets, Market.totalBorrowAssets,
-    Market.lastUpdate, marketAt, positionAt, named, word, apart, tx_wp, tx_frame]
+  simp +contextual only [supplyCollateral, MarketParams.id, collateral, borrowShares, lastUpdate, marketAt, positionAt,
+    named, word, apart, tx_storage, tx_wp, tx_frame]
   exact ⟨fun _ _ more => .inr more,fun zero => .inl (Decidable.not_not.mp zero)⟩
 
 /-- info: 'MarketSpec.supplyCollateral_ends' depends on axioms: [propext, Quot.sound] -/

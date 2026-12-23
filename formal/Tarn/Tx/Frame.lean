@@ -3,14 +3,36 @@
    field reads the word its setter took, and its neighbours what they did.
    Mapping slots are hashes, so a claim about several of them carries a
    hypothesis `[k₁, k₂, …].Pairwise (· ≠ ·)` over the slots that the call
-   touches, and `simp only [tx_apart] at h` reads the inequalities off it. For
+   touches, and `simp only [tx_apart] at h` reads the inequalities off it.
+   `tx_storage` in a simp list opens what `storage!` and `struct!` define. For
    proofs about a source. -/
 import Tarn.Tx.RuleSets
+import Tarn.Tx.Schema
 import Tarn.Tx.PackedProof
 import Tarn.Tx.Normalize
 
 namespace Tarn.Tx
 open Kernel
+
+open Lean Meta in
+/-- Whether `storage!` or `struct!` defines `c`: a getter or a setter, the
+    handle of a struct, or the slot or the word of a field that has these. -/
+def generated (env : Environment) (c : Name) : Bool :=
+  let known := accessors.getState env
+  let field (n : Name) := known.contains (n ++ `get) || known.contains (n ++ `getAt)
+  match c with
+  | .str p "of" => field p
+  | .str _ s => [`get,`set,`getAt,`setAt,`at].contains (.mkSimple s) && known.contains c || field c
+  | _ => false
+
+open Lean Meta in
+/-- Opens every name that `storage!` and `struct!` define, so that a proof
+    does not list them: `simp only [deposit, tx_storage, tx_wp, tx_frame]`. -/
+dsimproc_decl tx_storage (_) := fun e => do
+  let some c := e.getAppFn.constName? | return .continue
+  unless generated (← getEnv) c do return .continue
+  let some e ← withDefault (unfoldDefinition? e) | return .continue
+  return .visit e
 
 variable {s : Own} {k q v : Nat} {l : Log}
 
