@@ -82,6 +82,12 @@ mod tests {
 
         assert_eq!(unknown_copy(&copy(0x73, &[]), &[account]), None);
         assert_eq!(unknown_copy(&copy(0x75, &[1, 2]), &[account]), None);
+        // An address with a zero in front may take a shorter or a longer PUSH.
+        let short = [&[0][..], &[0x11; 19]].concat().try_into().unwrap();
+        let push = |op: u8, zeros: usize| [&[op][..], &vec![0; zeros], &[0x11; 19], &[0x3c]].concat();
+        for (op, zeros) in [(0x72, 0), (0x73, 1), (0x7f, 13)] {
+            assert_eq!(unknown_copy(&push(op, zeros), &[short]), None, "opcode {op:#04x}");
+        }
         assert_eq!(unknown_copy(&copy(0x73, &[]), &[[0x12; 20]]), Some(21));
         assert_eq!(unknown_copy(&[&copy(0x73, &[])[..21], &[0x80, 0x3c]].concat(), &[account]), Some(22));
     }

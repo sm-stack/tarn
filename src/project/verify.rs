@@ -207,14 +207,6 @@ impl Project {
         };
         let bundle = split::Bundle::load("out", &code)?;
         let rom = self.rom("out")?;
-        // A build of an older Tarn may lack this check. Say so before Lean runs.
-        let refused = match &bundle {
-            Some(bundle) => bundle.unknown_copy()?,
-            None => tarn::copies::unknown_copy(&code, rom.as_ref().map(Rom::account).as_slice()),
-        };
-        if let Some(at) = refused {
-            return Err(tarn::copies::refusal(at).into());
-        }
         if rom.is_some() && (bundle.is_some() || !has("low")) {
             return Err("external ROM requires a single structured array program".into());
         }
