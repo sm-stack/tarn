@@ -1,0 +1,5 @@
+kind = "tx"
+name = "join"
+entry = "dispatch"
+optimizer_runs = 200
+join_after = 0
