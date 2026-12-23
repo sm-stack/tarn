@@ -118,7 +118,7 @@ def known : List Lean.Name := [``Tarn.Tx.External.route, ``Tarn.Tx.External.disp
 
 abi_struct! Order { maker : Address, amount : U256, id : Bytes32, open_ : Bool }
 
-/-- error: a member of abi_struct! is Address, Bool, U256 or Bytes32, not CallArray U256. A tuple with a dynamic member is not supported -/
+/-- error: a member of abi_struct! is Address, Bool, Bytes32, U8 through U256 or I8 through I256, not CallArray U256. A tuple with a dynamic member is not supported -/
 #guard_msgs (whitespace := lax) in abi_struct! Batch { maker : Address, amounts : CallArray U256 }
 
 /-- error: a struct has a member -/
@@ -245,10 +245,10 @@ tx_dispatch desk [lend, rate]
 example (base : Nat) : (Loan.assets base, Loan.shares base, Loan.rate base, Loan.open_ base, Loan.borrower base) =
     (base, base, wadd base 1, wadd base 2, wadd base 2) := rfl
 
-/-- error: give a field of struct! the type Bool, Address, Bytes32 or U8 through U256, not mapping(address=>uint256) -/
+/-- error: give a field of struct! the type Bool, Address, Bytes32, U8 through U256 or I8 through I256, not mapping(address=>uint256) -/
 #guard_msgs in struct! Nested { inner : Mapping Address U256 }
 
-/-- error: give a field of struct! the type Bool, Address, Bytes32 or U8 through U256, not struct Frontend.Loan -/
+/-- error: give a field of struct! the type Bool, Address, Bytes32, U8 through U256 or I8 through I256, not struct Frontend.Loan -/
 #guard_msgs in struct! Outer { inner : Loan }
 
 /-- error: give the struct a field -/

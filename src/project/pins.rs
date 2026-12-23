@@ -155,7 +155,7 @@ pub const TX: &[(&str, &str)] = &[
     ),
     (
         "Tx/Schema",
-        "c01466b5fd3b1235732e671ed414bfa5996bce2eaabc030d61c4304f508d05ac",
+        "2d9cd953c43900f20ca71a4f780bbffadc8041604660ad4c7bf4857161e1b7d5",
     ),
     (
         "Tx/ImageDef",
@@ -230,6 +230,10 @@ pub const TX: &[(&str, &str)] = &[
         "f0a9add7bcad8aef93a7f8f235a3c02d2376c1bda19007b8a27eaafde40bf7b2",
     ),
     (
+        "Tx/Signed",
+        "7e4c99ffe92099aa373135a4bc675cef113176fa531835ba9548d93c60697eb5",
+    ),
+    (
         "Tx/Calls",
         "ac25144a17898207dc13e11e22de09022d8b7ceaa1354e0a0545556364f69532",
     ),
@@ -247,7 +251,7 @@ pub const TX: &[(&str, &str)] = &[
     ),
     (
         "Tx/External",
-        "412e149bf1ed9e9a47489406576c1653ad9a7a5b06ae365f0904e60c765a6354",
+        "c1a308637fa7a989d9efdfe792d90f6d58f834e492bb36963dbfe9f104862f35",
     ),
     (
         "Tx/Constructor",
@@ -255,11 +259,11 @@ pub const TX: &[(&str, &str)] = &[
     ),
     (
         "Tx/Dispatch",
-        "a54e2c4c840661ee5740e31cadfe44a225dec4af2bf6bf8ae96e93bb6aea2295",
+        "f24f19019eb1852359259fd7662792c5c0f0b464da9be5a45aa6d7e45bc3cfa8",
     ),
     (
         "Tx/Reader",
-        "0938074f92d3973cdbab3229b155fd119ce1ba9f4e8bc0766ed97971f95240c7",
+        "1db9435dd985d365d312f480705c9174b0806ed2d6b5844b3c433723f78529dd",
     ),
     (
         "Tx/Segments",
