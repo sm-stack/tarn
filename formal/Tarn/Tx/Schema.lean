@@ -13,6 +13,10 @@ instance : DecidableEq Address := fun a b =>
 initialize accessors : SimplePersistentEnvExtension Name (Array Name) ←
   registerSimplePersistentEnvExtension { addEntryFn := Array.push, addImportedFn := Array.flatten }
 
+/-- Each struct of `abi_struct!`, with the name and the ABI type of its fields. -/
+initialize structs : SimplePersistentEnvExtension (Name × Array (String × String)) (Array (Name × Array (String × String))) ←
+  registerSimplePersistentEnvExtension { addEntryFn := Array.push, addImportedFn := Array.flatten }
+
 def expose (id : Ident) : CommandElabM Unit := do
   let n ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo id
   modifyEnv fun env => accessors.addEntry env n
@@ -20,7 +24,7 @@ def expose (id : Ident) : CommandElabM Unit := do
 /-- Expose a helper when specializing ordered external handlers. -/
 elab "tx_inline " id:ident : command => expose id
 
-def fieldWord (ty : String) (x : Ident) : CommandElabM Term := do
+def fieldWord (ty : String) (x : Term) : CommandElabM Term := do
   if ty == "bool" then `(boolWord $x) else `(($x).val)
 
 def scalarType (ty : String) : CommandElabM Term := do
@@ -28,7 +32,28 @@ def scalarType (ty : String) : CommandElabM Term := do
   | "bool" => `(Bool)
   | "address" => `(Address)
   | "uint256" => `(U256)
-  | _ => throwError "expected Address, Bool or U256"
+  | "bytes32" => `(Bytes32)
+  | _ => throwError "expected Address, Bool, U256 or Bytes32"
+
+/-- A struct of the ABI whose members are all static: a tuple in a signature.
+    A method takes it as a word for each member, checked as an argument of that
+    type is, and an event or an error writes it the same way. -/
+elab "abi_struct! " id:ident " {" fields:(ident " : " term),* "}" : command => do
+  let mut names : Array Ident := #[]
+  let mut types := #[]
+  let mut members := #[]
+  for pair in fields.getElems do
+    let name : Ident := ⟨pair.raw[0]⟩
+    let type : Term := ⟨pair.raw[2]⟩
+    let some ty := [(`Address,"address"),(`Bool,"bool"),(`U256,"uint256"),(`Bytes32,"bytes32")].lookup type.raw.getId
+      | throwErrorAt type "a member of abi_struct! is Address, Bool, U256 or Bytes32, not {type}. A tuple with a dynamic member is not supported"
+    names := names.push name
+    types := types.push (← scalarType ty)
+    members := members.push (name.getId.toString,ty)
+  if members.isEmpty then throwErrorAt id "a struct has a member"
+  elabCommand (← `(structure $id where $[$names:ident : $types]*))
+  let name ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo id
+  modifyEnv fun env => structs.addEntry env (name,members)
 
 private structure Field where
   sol : String
@@ -56,6 +81,7 @@ private def getField (ty : Field) (p : Place) (w : Ident) : CommandElabM Term :=
   let sh := quote p.shift
   match ty.leaf with
   | "uint256" => `($w)
+  | "bytes32" => `((⟨($w).val,($w).bound⟩ : Bytes32))
   -- Spelled out, so that the instance of `decide` names the same word.
   | "bool" => fieldValue "bool" (← if p.shared then `(wand (wshr $sh ($w).val) $mask) else `(($w).val))
   | "address" => fieldValue "address" (← if p.shared then `(wshr $sh ($w).val) else `(($w).val))
@@ -69,7 +95,7 @@ private def putField (ty : Field) (p : Place) (key : Term) (x : Ident) : Command
       `(Tx.readSlot $key >>= fun old =>
         sstore $key (withField $(quote p.shift) $(quote (W-1-ones*2^p.shift)) old.val $v))
     else `(sstore $key $v)
-  if ["uint256","bool","address"].contains ty.leaf then return write
+  if ["uint256","bool","address","bytes32"].contains ty.leaf then return write
   `(Core.req (decide ($v ≤ $(quote ones))) [] >>= fun _ => $write)
 
 private partial def field (t : Term) : CommandElabM Field := do
@@ -79,19 +105,21 @@ private partial def field (t : Term) : CommandElabM Field := do
     let k ← match m.getId, key.getId with
       | `Mapping, `Address => pure "address"
       | `Mapping, `U256 => pure "uint256"
-      | _, _ => throwErrorAt t "expected Mapping Address value or Mapping U256 value"
+      | `Mapping, `Bytes32 => pure "bytes32"
+      | _, _ => throwErrorAt t "expected Mapping Address value, Mapping U256 value or Mapping Bytes32 value"
     let v ← field value
     return ⟨"mapping(" ++ k ++ "=>" ++ v.sol ++ ")", v.leaf, 32, k :: v.keys⟩
   | `($id:ident) =>
     match id.getId with
     | `Bool => return ⟨"bool", "bool", 1, []⟩
     | `Address => return ⟨"address", "address", 20, []⟩
+    | `Bytes32 => return ⟨"bytes32", "bytes32", 32, []⟩
     | _ =>
       let name := id.getId.toString
       if name.startsWith "U" then
         if let some w := (name.drop 1).toString.toNat? then
           if 0 < w && w ≤ 256 && w % 8 == 0 then return ⟨s!"uint{w}", s!"uint{w}", w / 8, []⟩
-      throwErrorAt t "expected Bool, Address or a byte-aligned U8 through U256"
+      throwErrorAt t "expected Bool, Address, Bytes32 or a byte-aligned U8 through U256"
   | _ => throwErrorAt t "unsupported storage type"
 
 -- Solidity's low-end packing. A field alone in its slot is written as a
@@ -128,7 +156,7 @@ elab "storage! " ns:ident " {" fields:(ident " : " term),* "}" : command => do
       let setId := mkIdent (name.getId ++ `set)
       let keys ← args.mapM (fieldWord "address")
       let kinds ← ty.keys.toArray.mapM scalarType
-      let t ← if ["bool","address"].contains ty.leaf then scalarType ty.leaf else `(U256)
+      let t ← if ["bool","address","bytes32"].contains ty.leaf then scalarType ty.leaf else `(U256)
       let x := mkIdent `newValue
       let load (key : Term) : CommandElabM Term := do
         if ty.leaf == "uint256" then `(View.readSlot $key) else
@@ -159,6 +187,18 @@ private def paramName (x : Syntax) (before : Array Ident) : CommandElabM Ident :
   if before.any (·.getId == name) then throwErrorAt x "two parameters are called {name}"
   return mkIdentFrom x name
 
+/-- What an event or an error writes of parameter `x`: its type in the
+    signature, its type in Lean and its words. A struct is a tuple, and has a
+    word for each member. -/
+private def wordsOf (x : Ident) (type : Ident) : CommandElabM (String × Term × Array Term) := do
+  let env ← getEnv
+  let named ← liftCoreM <| try some <$> realizeGlobalConstNoOverload type catch _ => pure none
+  if let some (name,members) := named.bind fun n => (structs.getState env).find? (·.1 == n) then
+    let words ← members.mapM fun (field,ty) => do fieldWord ty (← `($(mkIdent (`_root_ ++ name ++ .mkSimple field)) $x))
+    return ("(" ++ String.intercalate "," (members.map Prod.snd).toList ++ ")",type,words)
+  let f ← field type
+  return (f.sol,← scalarType f.sol,#[← fieldWord f.sol x])
+
 -- Solidity static event fields. The signature follows declaration order,
 -- while indexed and non-indexed words form two separate ordered streams.
 elab "event! " id:ident args:("(" (&"indexed")? (ident <|> &"from" <|> &"to") " : " ident ")")+ : command => do
@@ -170,15 +210,16 @@ elab "event! " id:ident args:("(" (&"indexed")? (ident <|> &"from" <|> &"to") " 
   let mut legacy := true
   for arg in args, i in [:args.size] do
     let indexed := !arg.raw[1].isNone
-    let f ← field ⟨arg.raw[4]⟩
     let x ← paramName arg.raw[2] names
-    types := types.push f.sol
-    params := params.push (← scalarType f.sol)
+    let (sol,type,vs) ← wordsOf x ⟨arg.raw[4]⟩
+    -- Solidity puts the hash of a struct there.
+    if indexed && sol.startsWith "(" then throwErrorAt arg "an indexed parameter is a word and no struct"
+    types := types.push sol
+    params := params.push type
     names := names.push x
-    let v ← fieldWord f.sol x
-    if indexed then topics := topics.push v else data := data.push v
-    legacy := legacy && (if i+1 == args.size then !indexed && f.sol == "uint256"
-                         else indexed && f.sol == "address")
+    if indexed then topics := topics ++ vs else data := data ++ vs
+    legacy := legacy && (if i+1 == args.size then !indexed && sol == "uint256"
+                         else indexed && sol == "address")
   unless topics.size ≤ 3 && data.size ≤ 7 do throwErrorAt id "expected ≤3 indexed and ≤7 data words"
   let sig := id.getId.getString! ++ "(" ++ String.intercalate "," types.toList ++ ")"
   let digest := ABI.keccak256 (sig.toUTF8.data.toList.map UInt8.toNat)
@@ -207,12 +248,12 @@ elab "error! " id:ident args:("(" (ident <|> &"from" <|> &"to") " : " ident ")")
   let mut names := #[]
   let mut data := #[]
   for arg in args do
-    let f ← field ⟨arg.raw[3]⟩
     let x ← paramName arg.raw[1] names
-    types := types.push f.sol
-    params := params.push (← scalarType f.sol)
+    let (sol,type,vs) ← wordsOf x ⟨arg.raw[3]⟩
+    types := types.push sol
+    params := params.push type
     names := names.push x
-    data := data.push (← fieldWord f.sol x)
+    data := data ++ vs
   let sig := short ++ "(" ++ String.intercalate "," types.toList ++ ")"
   let digest := ABI.keccak256 (sig.toUTF8.data.toList.map UInt8.toNat)
   let sel := mkIdent (id.getId ++ `selector)

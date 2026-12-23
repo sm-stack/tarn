@@ -113,4 +113,53 @@ event! Named (indexed topic : Address) (sel : U256) (from : U256)
 def known : List Lean.Name := [``Tarn.Tx.External.route, ``Tarn.Tx.External.dispatch, ``Tarn.Tx.External.method,
   ``Tarn.Tx.External.unpaid, ``Tarn.ABI.dispatch, ``Tarn.Tx.callData, ``Tarn.Tx.logWords, ``Tarn.Tx.View, ``Tarn.Tx.Query]
 
+/-! ### Structs of the ABI -/
+
+abi_struct! Order { maker : Address, amount : U256, id : Bytes32, open_ : Bool }
+
+/-- error: a member of abi_struct! is Address, Bool, U256 or Bytes32, not CallArray U256. A tuple with a dynamic member is not supported -/
+#guard_msgs (whitespace := lax) in abi_struct! Batch { maker : Address, amounts : CallArray U256 }
+
+/-- error: a struct has a member -/
+#guard_msgs in abi_struct! Nothing {}
+
+/-- error: an indexed parameter is a word and no struct -/
+#guard_msgs in event! Placed (indexed order : Order)
+
+-- The signature is inferred, and a member is used as any argument is.
+@[external]
+def fill (order : Order) (amount : U256) : Tx U256 := do
+  Core.req order.open_ []
+  Core.req (order.maker == Address.ofWord (← caller)) []
+  order.amount - amount
+
+@[external "price((address,uint256,bytes32,bool))(uint256)"]
+def quote_ (order : Order) : View U256 := pure order.amount
+
+tx_dispatch orders [fill, quote_]
+
+/-- info: 'Frontend.orders.stdCore' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms orders.stdCore
+
+-- A signature with other members names another method.
+@[external "swapped((uint256,address,bytes32,bool))(uint256)"]
+def swapped (order : Order) : View U256 := pure order.amount
+
+/--
+@ +1:19...26
+error: the signature has (uint256,address,bytes32,bool) where Order is (address,uint256,bytes32,bool)
+-/
+#guard_msgs (positions := true) in
+tx_dispatch wrong [swapped]
+
+structure Plain where
+  amount : U256
+
+@[external "plain((uint256))(uint256)"]
+def plain (x : Plain) : View U256 := pure x.amount
+
+/-- error: the argument of ABI type (uint256) is a struct of `abi_struct!`, not Plain -/
+#guard_msgs in
+tx_dispatch unknown [plain]
+
 end Frontend

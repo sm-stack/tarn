@@ -4,7 +4,7 @@ import Tarn.Tx.Patch
 
 open Tarn.Tx
 
-/-- error: expected Bool, Address or a byte-aligned U8 through U256 -/
+/-- error: expected Bool, Address, Bytes32 or a byte-aligned U8 through U256 -/
 #guard_msgs in
 storage! TooWide { field : U264 }
 
@@ -12,7 +12,7 @@ storage! TooWide { field : U264 }
 storage! Packed { x : Bool, y : U8 }
 example : Packed.x = 0 ∧ Packed.y = 0 ∧ Packed.y.of 0x0703 = 7 := by decide +kernel
 
-/-- error: expected Mapping Address value or Mapping U256 value -/
+/-- error: expected Mapping Address value, Mapping U256 value or Mapping Bytes32 value -/
 #guard_msgs in
 storage! WrongKey { bad : Mapping Bool U256 }
 
@@ -26,7 +26,7 @@ event! Numbered (indexed who : U256) (amount : U256)
 #guard_msgs in
 event! Bad (indexed a : U256) (indexed b : Bool) (indexed c : Address) (indexed d : U256)
 
-/-- error: expected Address, Bool or U256 -/
+/-- error: expected Address, Bool, U256 or Bytes32 -/
 #guard_msgs in
 event! Unsupported (indexed who : U8) (amount : U256)
 
