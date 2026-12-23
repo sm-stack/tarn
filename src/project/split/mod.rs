@@ -478,7 +478,7 @@ pub(super) fn pilot_hot(path: &Path, code: &[u8], p: &Project, runs: u64) -> Res
         let bundle = g.link(code, &plan)?;
         match g.profile(&bundle, &cases) {
             Ok(gas) => return Ok(g.hot_frames(&g.ranked(&gas))),
-            Err(e) if fatal(&e.to_string()).is_some() => return Err(e),
+            Err(e) if fatal(&e.to_string()).is_some() => return Err(bundle.failed(path, e)),
             Err(_) => {}
         }
     }
@@ -489,6 +489,7 @@ pub(super) fn pilot_hot(path: &Path, code: &[u8], p: &Project, runs: u64) -> Res
 /// over, and `failure` has the first such, while a wrong answer ends the
 /// search: the cuts share their code, and the next may only not show it.
 fn pilot<'a>(
+    path: &Path,
     cuts: impl Iterator<Item = Bundle>,
     cases: impl Iterator<Item = &'a Case> + Clone,
     entry: &str,
@@ -499,7 +500,7 @@ fn pilot<'a>(
             let entry = failure.is_none().then_some(entry);
             if let Err(e) = bundle.run_with_entry(case, entry) {
                 if fatal(&e.to_string()).is_some() {
-                    return Err(e);
+                    return Err(bundle.failed(path, e));
                 }
                 if strict_candidates() { panic!("split pilot failed in revm: {e}"); }
                 failure.get_or_insert_with(|| format!("no pilot passed the workload: {e}"));
@@ -513,12 +514,12 @@ fn pilot<'a>(
 
 /// The weighted gas of a cut, or why it is passed over. A wrong answer is an
 /// error of the whole search, as in `pilot`.
-fn cut_gas(bundle: &Bundle, workload: &[Case]) -> Result<std::result::Result<u128, String>> {
+fn cut_gas(path: &Path, bundle: &Bundle, workload: &[Case]) -> Result<std::result::Result<u128, String>> {
     let mut gas = 0u128;
     for case in workload {
         match bundle.measure(case) {
             Ok(used) => gas = gas.checked_add(case.cost(used)).ok_or("weighted gas overflow")?,
-            Err(e) if fatal(&e.to_string()).is_some() => return Err(e),
+            Err(e) if fatal(&e.to_string()).is_some() => return Err(bundle.failed(path, e)),
             Err(e) => return Ok(Err(e.to_string())),
         }
     }
@@ -568,7 +569,7 @@ pub(super) fn partition(
         let mut failure = None;
         let mut first = |g: &Graph, search: &Search| {
             let cuts = search.best.iter().filter_map(|(_, cut)| g.link(code, cut).ok());
-            pilot(cuts, workload.iter().chain(&checks), &p.entry, &mut failure)
+            pilot(path, cuts, workload.iter().chain(&checks), &p.entry, &mut failure)
         };
         let mut picked = first(&g, &search)?;
         if picked.is_none() && g.replicate_leaves() {
@@ -672,7 +673,7 @@ pub(super) fn partition(
                     refused = Some(at);
                     continue;
                 }
-                if let Err(e) = cut_gas(&bundle, &checks)? {
+                if let Err(e) = cut_gas(path, &bundle, &checks)? {
                     panic!("split candidate {plan:?} failed in revm: {e}");
                 }
                 // With no samples, price the remaining frame transitions as well
@@ -689,7 +690,7 @@ pub(super) fn partition(
                 } else {
                     0
                 };
-                match cut_gas(&bundle, &workload)? {
+                match cut_gas(path, &bundle, &workload)? {
                     Ok(used) => gas += used,
                     Err(e) => {
                         if strict_candidates() { panic!("split candidate {plan:?} failed in revm: {e}"); }

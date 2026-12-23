@@ -91,7 +91,7 @@ impl Key {
     }
 }
 
-fn files(dir: &Path) -> Result<Vec<PathBuf>> {
+pub(super) fn files(dir: &Path) -> Result<Vec<PathBuf>> {
     let mut paths = vec![];
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
@@ -106,8 +106,11 @@ fn files(dir: &Path) -> Result<Vec<PathBuf>> {
 // Pin layout witnesses to the same checker and generator as trial exports.
 // Project edits preserving the graph can still reuse the layout.
 pub(super) fn layout(cmd: &mut Command, library: Option<&Key>) -> Result<Vec<u8>> {
+    keep::started(cmd);
+    let out = PathBuf::from(cmd.get_args().nth(2).unwrap());
+    let run = |cmd: &mut Command| run_command(cmd).inspect_err(|e| keep::failed(&out, &e.to_string()));
     let Some(library) = library else {
-        let result = run_command(cmd);
+        let result = run(cmd);
         // A verifier failure is a compiler bug even when another candidate
         // can be laid out. Never silently treat it as a search refusal.
         if tarn::verify_ir::enabled() {
@@ -121,7 +124,7 @@ pub(super) fn layout(cmd: &mut Command, library: Option<&Key>) -> Result<Vec<u8>
     let command = args.next().unwrap();
     debug_assert_eq!(command, "__candidate");
     let graph = args.next().unwrap();
-    let out = PathBuf::from(args.next().unwrap());
+    args.next();
     let mut key = Key::compiler()?;
     key.add(library.digest());
     key.add(fs::read(graph)?);
@@ -147,7 +150,7 @@ pub(super) fn layout(cmd: &mut Command, library: Option<&Key>) -> Result<Vec<u8>
         }
         return Ok(vec![]);
     }
-    let log = run_command(cmd)?;
+    let log = run(cmd)?;
     if !["code.hex", "code-loop.hex", "code.obj", "code-loop.obj"]
         .iter()
         .any(|name| out.join(name).is_file())

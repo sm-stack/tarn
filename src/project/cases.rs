@@ -287,7 +287,7 @@ impl Case {
         let answer = Answer { reverts: out.reverted, data: out.output.clone() };
         let blame = |kind, rule, verdict: String| {
             let detail = format!("{verdict}{detail}");
-            Err(TrialDiagnostic::new(kind, "workload", rule, detail).wire().into())
+            Err(TrialDiagnostic::new(kind, "workload", rule, detail).calling(data).wire().into())
         };
         let Some(found) = self.expect(out)? else {
             // Short of gas inside, a source can still go on to an answer.
