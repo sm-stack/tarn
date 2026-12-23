@@ -1,6 +1,6 @@
 # The Solidity export of stateful projects
 
-`make check` runs `tarn export --sol` in seven projects, copies what it wrote to
+`make check` runs `tarn export --sol` in eight projects, copies what it wrote to
 `out/src` and uses it as any Foundry project would.
 
 | Project | What the test covers |
@@ -10,7 +10,8 @@
 | [errors](../errors/README.md) | No constructor, `payable`, three custom errors |
 | [factory](../factory/README.md) | No constructor, embedded initcode after the runtime, the wallet that it creates |
 | [deployer](../deployer/README.md) | A constructor, embedded initcode and an immutable word after the runtime |
-| [market](../market/README.md) | A struct as an argument, in an event, in an error and hashed as `abi.encode` has it |
+| [market](../market/README.md) | A struct as an argument, in an event, in an error and hashed as `abi.encode` has it, and `bytes` in a callback |
+| [flash](../flash/README.md) | `bytes` sent on to a borrower written in Solidity |
 | [calls](../calls/README.md) | `receive`, `fallback`, a `Query` as `view` |
 
 [evmrun/tests/foundry.rs](../../evmrun/tests/foundry.rs) then holds each JSON
