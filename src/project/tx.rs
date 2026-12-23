@@ -65,6 +65,60 @@ pub(super) fn manifest() -> Result<Option<TxProject>> {
     Ok(Some(p))
 }
 
+/// The `[[require]]` of a new Lake package. It is the one place that names
+/// the library: a Tx manifest has no key for it.
+fn requirement(library: &InitLibrary) -> String {
+    let quoted = |s: &str| toml::Value::String(s.into());
+    match library {
+        InitLibrary::Path(root) => format!(
+            "# A path of this machine. Before you share the project, put these in its place:
+#   git = \"<URL of the Tarn repository>\"
+#   rev = \"<full commit SHA>\"
+#   subDir = \"formal\"
+[[require]]
+name = \"tarn\"
+path = {}
+",
+            quoted(&format!("{root}/formal"))
+        ),
+        InitLibrary::Git { git, rev } => format!(
+            "[[require]]\nname = \"tarn\"\ngit = {}\nrev = {}\nsubDir = \"formal\"\n",
+            quoted(git), quoted(rev)
+        ),
+    }
+}
+
+/// Create a counter that `tarn ship` takes as it is.
+pub(super) fn init(dir: &Path, library: &InitLibrary) -> Result<()> {
+    let files = ["Tarn.toml", "formal/lakefile.toml", "formal/lean-toolchain", "formal/Main.lean", "formal/Statements.lean"];
+    if let Some(file) = files.iter().find(|f| dir.join(f).exists()) {
+        return Err(format!("{file} already exists").into());
+    }
+    // Strict claims compare the toolchain with the library's.
+    let toolchain = match library {
+        InitLibrary::Path(root) => fs::read_to_string(Path::new(root).join("formal/lean-toolchain"))?,
+        InitLibrary::Git { .. } => include_str!("../../formal/lean-toolchain").to_owned(),
+    };
+    fs::create_dir_all(dir.join("formal"))?;
+    let name = init_name(dir)?;
+    // Lake refuses a package that requires one of its own name.
+    let package = if name == "tarn" { "contract" } else { &name };
+    let manifest = format!(
+        "kind = \"tx\"\nname = \"{name}\"\nentry = \"dispatch\"\nconstructor = \"create\"\noptimizer_runs = 200\n"
+    );
+    let lakefile = format!(
+        "name = \"{package}\"\ndefaultTargets = [\"Statements\"]\n\n{}
+[[lean_lib]]\nname = \"Statements\"\nroots = [\"Main\", \"Statements\", \"Witness\", \"Creation\"]\n",
+        requirement(library)
+    );
+    let texts = [&manifest, &lakefile, &toolchain, include_str!("tx-init/Main.lean"), include_str!("tx-init/Statements.lean")];
+    for (file, text) in files.iter().zip(texts) {
+        fs::write(dir.join(file), text)?;
+    }
+    println!("Created {name} in {}\n  cd {} && tarn ship", dir.display(), dir.display());
+    Ok(())
+}
+
 /// Build `modules` and run one step of TxProbe.lean on them, in one Lean
 /// process that imports nothing of the project itself.
 pub(super) fn probe(modules: &[&str], step: &str) -> Result<String> {
@@ -93,19 +147,45 @@ impl TxProject {
             ("inspect", [module]) => inspect::tx(module),
             ("build", []) => self.build(self.optimizer_runs.unwrap_or(500)),
             ("build", [flag, n]) if flag == "--runs" => self.build(n.parse()?),
-            ("verify", []) | ("audit", [] | [_]) => self.check(supplied, cmd == "audit", false).map(drop),
+            ("check", []) => self.check(),
+            ("ship", []) => self.ship(self.optimizer_runs.unwrap_or(500)),
+            ("ship", [flag, n]) if flag == "--runs" => self.ship(n.parse()?),
+            ("verify", []) | ("audit", [] | [_]) => self.prove(supplied, cmd == "audit", false).map(drop),
             ("export", [flag]) if flag == "--sol" => self.export(),
             _ => Err(
-                "Tx commands: build [--runs N], verify, export --sol, inspect [module], audit [file|0xHEX]"
+                "Tx commands: check, build [--runs N], verify, ship [--runs N], export --sol, inspect [module], audit [file|0xHEX]"
                     .into(),
             ),
         }
     }
 
+    /// Elaborate Main, where `tx_dispatch` and `tx_constructor` read the
+    /// source. No code and no proof of any.
+    fn check(&self) -> Result<()> {
+        lake(&["build", "+Main"])?;
+        println!("Checked {}", self.name);
+        Ok(())
+    }
+
+    /// Every step up to a fresh replay of the proofs. The first that fails
+    /// is the last one.
+    fn ship(&self, runs: u64) -> Result<()> {
+        println!("==> check");
+        self.check()?;
+        println!("==> build");
+        self.build(runs)?;
+        println!("==> inspect");
+        inspect::tx("Main")?;
+        println!("==> verify");
+        self.prove(None, false, false)?;
+        println!("==> audit");
+        self.prove(None, true, false).map(drop)
+    }
+
     /// Check the proof of the bytes under `out/`, building them if there are
     /// none. Returns the probe's report and the bytes that it speaks of: the
     /// runtime and, with a constructor, the creation code before arguments.
-    fn check(&self, supplied: Option<Vec<u8>>, fresh: bool, export: bool) -> Result<(String, Vec<u8>, Option<Vec<u8>>)> {
+    fn prove(&self, supplied: Option<Vec<u8>>, fresh: bool, export: bool) -> Result<(String, Vec<u8>, Option<Vec<u8>>)> {
         let created = self.constructor.is_some() && !Path::new("../out/Creation.hex").exists();
         if created || !Path::new("../out/Witness.hex").exists() {
             audit::tx_main(&self.entry, self.raw_entry)?;
@@ -143,7 +223,7 @@ impl TxProject {
         if self.immutables > 0 && self.constructor.is_none() {
             return Err("export needs the constructor that writes the immutable words".into());
         }
-        let (report, runtime, init) = self.check(None, false, true)?;
+        let (report, runtime, init) = self.prove(None, false, true)?;
         let (abi, arguments) = interface::abi(&report, init.is_some())?;
         if runtime.len() + 32 * self.immutables > CODE_LIMIT {
             return Err(format!("the runtime exceeds the EIP-170 limit of {CODE_LIMIT} B").into());
@@ -264,5 +344,66 @@ mod tests {
         assert_eq!(price("fork = \"glamsterdam\""), Some(1530));
         assert_eq!(price("fork = \"osaka\""), Some(200));
         assert_eq!(price("fork = \"prague\""), None);
+    }
+
+    const FILES: [&str; 5] = [
+        "Tarn.toml", "formal/lakefile.toml", "formal/lean-toolchain", "formal/Main.lean", "formal/Statements.lean",
+    ];
+
+    #[test]
+    fn a_new_project_names_the_library_once() {
+        let checkout = InitLibrary::Path(env!("CARGO_MANIFEST_DIR").into());
+        let release = InitLibrary::Git { git: "https://example.org/tarn.git".into(), rev: "deadbeef".into() };
+        for library in [checkout, release] {
+            let tmp = tempfile::tempdir().unwrap();
+            let dir = tmp.path().join("mycounter");
+            init(&dir, &library).unwrap();
+
+            let read = |file: &str| fs::read_to_string(dir.join(file)).unwrap();
+            let project: TxProject = toml::from_str(&read("Tarn.toml")).unwrap();
+            assert_eq!((project.kind.as_str(), project.name.as_str()), ("tx", "mycounter"));
+            assert_eq!((project.entry.as_str(), project.constructor.as_deref()), ("dispatch", Some("create")));
+            assert_eq!(read("formal/lean-toolchain"), include_str!("../../formal/lean-toolchain"));
+
+            let lakefile = read("formal/lakefile.toml");
+            let package: toml::Table = lakefile.parse().unwrap();
+            let [require] = package["require"].as_array().unwrap().as_slice() else { panic!("{lakefile}") };
+            assert_eq!(require["name"].as_str(), Some("tarn"));
+            match &library {
+                InitLibrary::Path(root) => {
+                    assert_eq!(require["path"].as_str(), Some(format!("{root}/formal").as_str()));
+                    assert!(lakefile.contains("# A path of this machine."), "{lakefile}");
+                }
+                InitLibrary::Git { git, rev } => {
+                    let expected = [("git", git.as_str()), ("rev", rev.as_str()), ("subDir", "formal")];
+                    assert!(expected.iter().all(|(key, value)| require[*key].as_str() == Some(value)), "{lakefile}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_new_project_overwrites_nothing() {
+        for file in FILES {
+            let tmp = tempfile::tempdir().unwrap();
+            fs::create_dir(tmp.path().join("formal")).unwrap();
+            fs::write(tmp.path().join(file), "mine").unwrap();
+
+            let error = init(tmp.path(), &InitLibrary::find()).unwrap_err().to_string();
+
+            assert_eq!(error, format!("{file} already exists"));
+            assert_eq!(fs::read_to_string(tmp.path().join(file)).unwrap(), "mine");
+            let written = FILES.iter().filter(|f| tmp.path().join(f).exists()).count();
+            assert_eq!(written, 1, "{file}");
+        }
+    }
+
+    #[test]
+    fn a_package_is_not_named_as_the_library() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("tarn");
+        init(&dir, &InitLibrary::find()).unwrap();
+        let lakefile = fs::read_to_string(dir.join("formal/lakefile.toml")).unwrap();
+        assert!(lakefile.starts_with("name = \"contract\""), "{lakefile}");
     }
 }
