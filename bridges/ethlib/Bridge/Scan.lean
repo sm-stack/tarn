@@ -26,7 +26,8 @@ namespace Osaka.Tx
 open EthLib.Base EthLib.Execution.Evm EthLib.Execution.State Tarn.Tx
 open Tarn hiding Address U256 Bytes32
 
-variable {fork : Fork} {Meter : Type} [GasMeter Meter] [LawfulGasMeter Meter] [Exact Meter] [Late fork]
+variable {fork : Fork} {Meter : Type} [GasMeter Meter] [LawfulGasMeter Meter] [Exact Meter]
+  [Late fork] [Metered fork Meter]
 
 /-- What the scan knows at a byte: no run gets there, or one may, and `top`
     is the word that a PUSH right before it left on the stack. -/
@@ -735,7 +736,8 @@ private theorem narrow (a : Address) : a.toU256.toNat % 2^160 = a.toU256.toNat :
 /-- Every run of this code makes only creations within the limit of the model
     (`SmallInit`). It asks nothing before Glamsterdam. Afterwards it is an
     assumption about each frame of the code, not only about the first. -/
-class Modest (fork : Fork) (Meter : Type) [GasMeter Meter] [LawfulGasMeter Meter] (code : List Nat) : Prop where
+class Modest (fork : Fork) (Meter : Type) [GasMeter Meter] [LawfulGasMeter Meter] [Exact Meter]
+    [Late fork] [Metered fork Meter] (code : List Nat) : Prop where
   small : ∀ {msg : Message fork} {t u g} {z : Evm fork Meter}, code = bytes msg.code →
     RunsFrame (start msg t u g) z → SmallInit (start msg t u g) z
 

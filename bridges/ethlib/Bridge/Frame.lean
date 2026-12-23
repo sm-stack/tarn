@@ -4,14 +4,16 @@ namespace Osaka
 open EthLib.Base EthLib.Execution.Evm Tarn
 open EthLib.Execution.State (TransactionState)
 
-variable {fork : Fork} {Meter : Type} [GasMeter Meter] [LawfulGasMeter Meter] [Exact Meter] [Late fork]
+variable {fork : Fork} {Meter : Type} [GasMeter Meter] [LawfulGasMeter Meter] [Exact Meter]
+  [Late fork] [Metered fork Meter]
 
 variable {msg : Message fork} {s : TransactionState} {u : Substate} {z : Evm fork Meter} {cd : Call}
   {code : List Nat} {out : Outcome}
 
 /-- An ordinary bytecode frame, after the message environment is set up.
-    The gas parameter is the frame's actual starting balance. -/
-def start (msg : Message fork) (s : TransactionState) (u : Substate) (g : Nat) : Evm fork Meter :=
+    The gas parameter is the frame's actual starting balance. The fork says
+    which meter counts it (`Metered`). -/
+def start [Metered fork Meter] (msg : Message fork) (s : TransactionState) (u : Substate) (g : Nat) : Evm fork Meter :=
   startFrame { msg with gas := g } s u (GasMeter.start g msg.reservoir)
 
 def Executes (msg : Message fork) (s : TransactionState) (u : Substate) (g : Nat) (z : Evm fork Meter) :=

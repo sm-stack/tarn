@@ -9,7 +9,8 @@ namespace Osaka.Tx
 open EthLib.Base EthLib.Execution.Evm EthLib.Execution.State
 open Tarn hiding Address U256 Bytes32
 
-variable {fork : Fork} {Meter : Type} [GasMeter Meter] [LawfulGasMeter Meter] [Exact Meter] [Late fork]
+variable {fork : Fork} {Meter : Type} [GasMeter Meter] [LawfulGasMeter Meter] [Exact Meter]
+  [Late fork] [Metered fork Meter]
 
 /-- The frame `c` goes on after a message with the state the message left. -/
 def Returns (c : Evm fork Meter) (k : Resume fork Meter) : Prop := ∀ ⦃child f⦄, k child = .ok f →

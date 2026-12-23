@@ -152,14 +152,25 @@ abbrev Frame := Evm .fusaka Nat
 abbrev Result := StepResult .fusaka Nat
 abbrev Msg := Message .fusaka
 
-/- Where nothing says which meter a frame has, it is the one of Osaka. -/
-attribute [default_instance] instGasMeterNat instLawfulGasMeterNat instExactNat
-
 /-! The same under Glamsterdam, with the state gas of EIP-8037. -/
 abbrev Glamsterdam.Frame := Evm .glamsterdam StateGasMeter
 abbrev Glamsterdam.Msg := Message .glamsterdam
 
-variable {fork : Fork} {Meter : Type} [GasMeter Meter] [LawfulGasMeter Meter] [Exact Meter] [Late fork]
+/-- The meter that a fork has. EthLib types a frame with any meter, but one of
+    Glamsterdam that counts no state gas is no frame of the chain. The meter
+    follows from the fork, so `start msg t u g` needs no annotation. -/
+class Metered (fork : Fork) (Meter : outParam Type) : Prop where
+  pair : (fork < .glamsterdam ∧ Meter = Nat) ∨ (.glamsterdam ≤ fork ∧ Meter = StateGasMeter)
+
+instance : Metered .fusaka Nat := ⟨.inl ⟨by decide,rfl⟩⟩
+instance : Metered .glamsterdam StateGasMeter := ⟨.inr ⟨by decide,rfl⟩⟩
+
+/-- No other instance can give Glamsterdam another meter. -/
+theorem Metered.glamsterdam {Meter : Type} [h : Metered .glamsterdam Meter] : Meter = StateGasMeter :=
+  h.pair.elim (fun early => absurd early.1 (by decide)) (·.2)
+
+variable {fork : Fork} {Meter : Type} [GasMeter Meter] [LawfulGasMeter Meter] [Exact Meter]
+  [Late fork] [Metered fork Meter]
 
 /-- Look up the step of an opcode, past the checks of the fork. -/
 macro "look_up" : tactic => `(tactic| (

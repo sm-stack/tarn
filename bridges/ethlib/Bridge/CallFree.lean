@@ -4,7 +4,8 @@ namespace Osaka
 open EthLib.Base EthLib.Execution.Evm Tarn
 open EthLib.Execution.State (TransactionState)
 
-variable {fork : Fork} {Meter : Type} [GasMeter Meter] [LawfulGasMeter Meter] [Exact Meter] [Late fork]
+variable {fork : Fork} {Meter : Type} [GasMeter Meter] [LawfulGasMeter Meter] [Exact Meter]
+  [Late fork] [Metered fork Meter]
 
 /-- Scan instruction boundaries, skipping PUSH data exactly as JUMPDEST does.
     With localOnly set, exclude external code reads as well as calls. -/

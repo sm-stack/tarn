@@ -37,7 +37,7 @@ optimizer, generates the witnesses of `tests/erc20`, `tests/router` and
 `lake build` in `bridges/ethlib/` and in `bridges/ethlib/examples/`. These
 include [regression tests](examples/BridgeExamples/Examples.lean) and 247 axiom
 checks using `#guard_msgs`: 170 of [the bridge](AxiomsCheck.lean) and 77 of
-[the examples](examples/ExamplesCheck.lean) at Osaka, and 27 and 6 at
+[the examples](examples/ExamplesCheck.lean) at Osaka, and 28 and 6 at
 Glamsterdam ([bridge](AxiomsCheckGlamsterdam.lean),
 [examples](examples/ExamplesCheckGlamsterdam.lean)). It then runs
 `lake env leanchecker --fresh --verbose` over the entire stateless and
@@ -200,7 +200,10 @@ A frame there is `Glamsterdam.Frame`, `Evm .glamsterdam StateGasMeter`. Its
 meter holds execution gas and, in a reservoir, the state gas of EIP-8037. State
 gas that the reservoir cannot pay is spilt: it comes from the execution gas.
 `Paid` and `Funded` speak of both, since a charge that neither covers is a step
-error like any other.
+error like any other. The meter follows from the fork through the class
+`Metered`, which has two instances: `Nat` at Osaka and `StateGasMeter` here.
+`start`, `Execution`, `Started` and the theorems about frames ask for it, so
+none of them takes an `Evm .glamsterdam Nat`.
 
 The theorems of a stateful frame have two premises that Osaka has not.
 
