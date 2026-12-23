@@ -1337,6 +1337,57 @@ theorem fused_same {a b : Entry} (h : b = a.fuse) : b.Same a := by subst h; exac
 theorem tidy_same {a b d : Entry} {t : Tidy} (h : b.Same a) (ok : tidyOk b d t = true) : d.Same a :=
   fun image args => (tidy_eval ok image args).trans (h image args)
 
+/-! ### An arm at a time -/
+
+/-- What `follow` finds of each arm of the choices that `a` starts with, and
+    of what is left after the last. -/
+def alongside (m : Match) (js : List Nat × List Nat) : Flow → Plan → Seen → Flow → List Bool
+  | .choose i p q,pl,st,b =>
+    let st := m.visits pl.size pl.lo st
+    match b with
+    | .choose i' p' q' => (m.like st i i' && follow m js p pl.next (m.know 16 true i st) p') ::
+        alongside m js q pl.other (m.know 16 false i st) q'
+    | _ => [false]
+  | p,pl,st,b => [follow m js p pl st b]
+
+theorem alongside_all (m js) : ∀ (p : Flow) pl st b, (alongside m js p pl st b).all id = follow m js p pl st b := by
+  intro p
+  induction p with
+  | choose i p q _ ih =>
+    intro pl st b
+    cases b with
+    | choose i' p' q' =>
+      show (_ && (alongside m js q _ _ q').all id) = _
+      rw [ih]
+      rfl
+    | _ => rfl
+  | _ => intros; simp [alongside]
+
+theorem all_drop {l : List Bool} {lo : Nat} (n : Nat) (h : ((l.drop lo).take n).all id = true)
+    (rest : (l.drop (lo+n)).all id = true) : (l.drop lo).all id = true := by
+  rw [← List.take_append_drop n (l.drop lo),List.all_append,h,List.drop_drop,rest]; rfl
+
+/-- What `m` has of the two graphs is right. A `Match` written out is
+    checked for it once, and its arms do not build the tries again. -/
+def Match.fits (m : Match) (a b : Entry) : Bool :=
+  Kernel.graphOk a.nodes m.a.graph m.a.nodes && Kernel.graphOk b.nodes m.b.graph m.b.nodes &&
+  tableOk m.a.table m.a.stop m.a.code 0 0 && tableOk m.b.table m.b.stop m.b.code 0 0 &&
+  DAG.named 0 a.nodes && DAG.named 0 b.nodes
+
+def Match.arms (m : Match) (t : Tidy) (a b : Entry) : List Bool := alongside m ([],[]) a.body t.plan {} b.body
+
+theorem same_of {a b : Entry} (m : Match) (t : Tidy) (fits : m.fits a b = true)
+    (arms : ((m.arms t a b).drop 0).all id = true) : b.Same a := by
+  intro image args
+  rw [List.drop_zero,Match.arms,alongside_all] at arms
+  simp only [Match.fits,Bool.and_eq_true] at fits
+  obtain ⟨⟨⟨⟨⟨ga,gb⟩,ta⟩,tb⟩,na⟩,nb⟩ := fits
+  funext cd s
+  exact (follow_ok (m := m) ⟨ga,ta⟩ ⟨gb,tb⟩ na nb _ _ _ _ _ _ _ _ _ _ _ arms Fits.start fun _ _ _ _ => rfl).symm
+
+/-- info: 'Tarn.Tx.DAG.same_of' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms same_of
+
 /-- info: 'Tarn.Tx.DAG.tidy_eval' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms tidy_eval
 

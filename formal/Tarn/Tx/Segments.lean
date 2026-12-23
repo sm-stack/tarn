@@ -38,59 +38,59 @@ theorem addArm {g w l code a} {as : List Arm}
     arguments after them. The check is of `b`, a simpler entry
     that runs as `a` does. -/
 theorem segmentedWith {a b : Entry} {w l code arms} (same : b.Same a)
-    (u : upper b.nodes w = true) (hs : Checked b.nodes w code l.image arms)
+    (v : Valid b.nodes w) (hs : Checked b.nodes w code l.image arms)
     (h : checkWith (some arms) b.nodes w l code b.body (cut 0 []) none = true)
     (image args : List Nat) (size : image.length = l.image) (cd pre) :
     Runs cd pre (code ++ (image ++ args)) (a.runWith image args cd pre) := by
   rw [← same]
-  exact checkWith_ok (upper_ok u) cd ⟨[],image,args⟩ size
-    (by rintro _ ⟨⟩ a ha d; exact hs (upper_ok u) cd ⟨d,image,args⟩ size a ha)
+  exact checkWith_ok v cd ⟨[],image,args⟩ size
+    (by rintro _ ⟨⟩ a ha d; exact hs v cd ⟨d,image,args⟩ size a ha)
     _ _ none (fun _ => True) (fun _ _ => .halts) h (by simp) Tarn.Kernel.noEnv pre
     ⟨0,[],fun _ => 0⟩ trivial (fun _ => Nat.zero_lt_succ _) ⟨rfl,trivial,Tarn.Kernel.memOk_nil' _⟩
 
 theorem segmented {a b : Entry} {src w l code arms} (eq : src = a.run)
-    (same : b.Same a) (u : upper b.nodes w = true) (hs : Checked b.nodes w code l.image arms)
+    (same : b.Same a) (v : Valid b.nodes w) (hs : Checked b.nodes w code l.image arms)
     (size : l.image = 0)
     (h : checkWith (some arms) b.nodes w l code b.body (cut 0 []) none = true)
     (cd pre) : Runs cd pre code (src cd pre) := by
   subst src
-  have run := segmentedWith same u hs h [] [] size.symm cd pre
+  have run := segmentedWith same v hs h [] [] size.symm cd pre
   rwa [List.append_nil,List.append_nil] at run
 
 /-- With immutable words after the code. The account's own code is what
     the source reads them from. -/
 theorem segmentedData {a b : Entry} {src w l code arms n} (eq : src = a.runData n)
-    (same : b.Same a) (u : upper b.nodes w = true) (hs : Checked b.nodes w code l.image arms)
+    (same : b.Same a) (v : Valid b.nodes w) (hs : Checked b.nodes w code l.image arms)
     (size : l.image = 0)
     (h : checkWith (some arms) b.nodes w l code b.body (cut 0 []) none = true)
     (data : List Nat) (words : data.length = 32*n) (cd pre)
     (own : cd.chain.codeAt (cd.self % 2^160) = code ++ data) :
     Runs cd pre (code ++ data) (src cd pre) := by
   subst src
-  have run := segmentedWith same u hs h [] data size.symm cd pre
+  have run := segmentedWith same v hs h [] data size.symm cd pre
   unfold Entry.runData
   rwa [ownData_eq words own]
 
 /-- With the image that the entry's creations run after the code. -/
 theorem segmentedImage {a b : Entry} {src w l code arms image} (eq : src = a.runWith image [])
-    (same : b.Same a) (u : upper b.nodes w = true) (hs : Checked b.nodes w code l.image arms)
+    (same : b.Same a) (v : Valid b.nodes w) (hs : Checked b.nodes w code l.image arms)
     (size : image.length = l.image)
     (h : checkWith (some arms) b.nodes w l code b.body (cut 0 []) none = true)
     (cd pre) : Runs cd pre (code ++ image) (src cd pre) := by
   subst src
-  have run := segmentedWith same u hs h image [] size cd pre
+  have run := segmentedWith same v hs h image [] size cd pre
   rwa [List.append_nil] at run
 
 /-- With both: the image and then the immutable words. -/
 theorem segmentedBoth {a b : Entry} {src w l code arms image n} (eq : src = a.runBoth image n)
-    (same : b.Same a) (u : upper b.nodes w = true) (hs : Checked b.nodes w code l.image arms)
+    (same : b.Same a) (v : Valid b.nodes w) (hs : Checked b.nodes w code l.image arms)
     (size : image.length = l.image)
     (h : checkWith (some arms) b.nodes w l code b.body (cut 0 []) none = true)
     (data : List Nat) (words : data.length = 32*n) (cd pre)
     (own : cd.chain.codeAt (cd.self % 2^160) = code ++ image ++ data) :
     Runs cd pre (code ++ image ++ data) (src cd pre) := by
   subst src
-  have run := segmentedWith same u hs h image data size cd pre
+  have run := segmentedWith same v hs h image data size cd pre
   unfold Entry.runBoth
   rwa [ownData_eq words own,List.append_assoc]
 
@@ -101,6 +101,51 @@ elab "fused_body% " f:ident : term => do
 
 deriving instance ToExpr for Plan
 deriving instance ToExpr for Tidy
+deriving instance ToExpr for Instr
+deriving instance ToExpr for Kernel.Ctx
+deriving instance ToExpr for Match
+deriving instance ToExpr for Kernel.Tag
+deriving instance ToExpr for Kernel.Form
+deriving instance ToExpr for Kernel.Eqn
+deriving instance ToExpr for Kernel.Lin
+deriving instance ToExpr for Kernel.Fact
+deriving instance ToExpr for Kernel.Entry
+deriving instance ToExpr for Graph
+deriving instance ToExpr for Tries
+
+/-- Define `id : type` as `x`, written out. `run` compiles it too. -/
+private def addLiteral (id : Ident) (type : Name) (x : Expr) (run := false) : CommandElabM Unit := do
+  let name := (← getCurrNamespace) ++ id.getId
+  let (type,value) := (mkConst type,ShareCommon.shareCommon x)
+  let decl := .defnDecl {name, levelParams := [], type, value, hints := .regular 0, safety := .safe}
+  liftTermElabM <| if run then addAndCompile decl else addDecl decl
+
+/-- How many steps a flow has. -/
+private def Flow.steps : Flow → Nat
+  | .method p => p.steps
+  | .choose _ a b | .loop _ a b => a.steps + b.steps + 1
+  | .branch _ a b p => a.steps + b.steps + p.steps + 1
+  | .require _ _ p | .read _ _ p | .write _ _ _ p | .log _ _ p | .arg _ _ p | .recover _ _ p | .ask _ _ _ p | .look _ _ p
+  | .create _ _ _ _ p | .code _ _ _ p | .reply _ _ p | .alias _ _ p => p.steps + 1
+  | _ => 1
+
+/-- The flows that `alongside` splits `p` into. -/
+private def Flow.split : Flow → List Flow
+  | .choose _ p q => p :: q.split
+  | p => [p]
+
+/-- How many steps the arms of one declaration have, unless one arm has more.
+    What a check builds of the whole entry (the tries, the code up to
+    a span) is built again for each declaration, and the kernel keeps
+    what it computes until one ends. -/
+private def portion := 80
+
+/-- Cut `sizes` into runs of about a `portion`: the length of each. -/
+private def portions (sizes : List Nat) : List Nat :=
+  let rec go : List Nat → Nat → Nat → List Nat
+    | [],n,_ => cond (n == 0) [] [n]
+    | x::xs,n,sum => if n != 0 && sum + x > portion then n :: go xs 1 x else go xs (n+1) (sum+x)
+  go sizes 0 0
 
 /-- The entry that is checked in place of `read`, and that it runs as `read`
     does. `fused` is what `fuse` leaves. `tidied` is the simpler one that is
@@ -113,15 +158,31 @@ def addFused (read : Ident) : CommandElabM (Ident × Ident) := do
   let a ← liftTermElabM do unsafe Term.evalTerm Entry (mkConst ``Entry) read
   let .ok r := Tidying.find a | return (fused,fuses)
   let (tidied,tidies,tidy) := (mkIdent `tidied,mkIdent `tidies,mkIdent `tidy)
-  liftTermElabM do
-    let add (id : Ident) (type : Name) (x : Expr) : TermElabM Unit := do
-      let name := (← getCurrNamespace) ++ id.getId
-      addAndCompile (.defnDecl {name, levelParams := [], type := mkConst type, value := ShareCommon.shareCommon x,
-                                hints := .regular 0, safety := .safe})
-    add tidied ``Entry (toExpr r.entry)
-    add tidy ``Tidy (toExpr r.tidy)
-  elabCommand (← `(theorem $tidies : ($tidied).Same $read :=
-    tidy_same $fuses (t := $tidy) (by decide +kernel)))
+  addLiteral tidied ``Entry (toExpr r.entry) (run := true)
+  addLiteral tidy ``Tidy (toExpr r.tidy) (run := true)
+  let groups := portions (r.entry.body.split.map Flow.steps)
+  if groups.length ≤ 1 then
+    elabCommand (← `(theorem $tidies : ($tidied).Same $read :=
+      tidy_same $fuses (t := $tidy) (by decide +kernel)))
+    return (tidied,tidies)
+  -- An arm of the table at a time, from the last on.
+  let both := mkIdent `tidyMatch
+  addLiteral both ``Match (toExpr (r.tidy.paired a r.entry))
+  let mut lo := groups.sum
+  let mut proof : Option Term := none
+  for n in groups.reverse, i in [0:groups.length] do
+    lo := lo - n
+    let name := mkIdent (.mkSimple s!"tidyCheck{groups.length - 1 - i}")
+    match proof with
+    | none => elabCommand (← `(theorem $name : ((($both).arms $tidy $fused $tidied).drop $(quote lo)).all id = true := by decide +kernel))
+              proof := some name
+    | some p => elabCommand (← `(theorem $name : (((($both).arms $tidy $fused $tidied).drop $(quote lo)).take $(quote n)).all id = true := by
+                  decide +kernel))
+                proof := some (← `(all_drop (lo := $(quote lo)) $(quote n) $name $p))
+  let fits := mkIdent `tidyFits
+  elabCommand (← `(theorem $fits : ($both).fits $fused $tidied = true := by decide +kernel))
+  elabCommand (← `(theorem $tidies : ($tidied).Same $read := fun image args =>
+    (same_of $both $tidy $fits $(proof.get!) image args).trans ($fuses image args)))
   return (tidied,tidies)
 
 /-- The simpler entry alone: `tidied`, or `fused`, with why it runs the same. -/
@@ -133,51 +194,76 @@ private def stretch := 512
 /-- `upperCheck`, whole or from stretches. -/
 private def addUpper (body w : Ident) : CommandElabM Unit := do
   let upperProof := mkIdent `upperCheck
-  let count (t : Term) : CommandElabM Nat := liftTermElabM do
-    unsafe Term.evalTerm Nat (mkConst ``Nat) (← `(term| $t))
-  let nodes ← count (← `(($body).nodes.length))
-  let facts ← count (← `(($w).facts.length))
+  let t ← liftTermElabM do unsafe Term.evalTerm Tries (mkConst ``Tries) (← `(($w).tries ($body).nodes))
+  let facts ← liftTermElabM do unsafe Term.evalTerm Nat (mkConst ``Nat) (← `(($w).facts.length))
+  let nodes := t.src.size
   if max nodes facts ≤ stretch then
-    return ← elabCommand (← `(theorem $upperProof : upper ($body).nodes $w = true := by decide +kernel))
-  let whole (kind : Name) (size : Nat) : CommandElabM Term := do
+    return ← elabCommand (← `(theorem $upperProof : Valid ($body).nodes $w := upper_ok (by decide +kernel)))
+  let tries := mkIdent `tries
+  addLiteral tries ``Tries (toExpr t)
+  let whole (kind : Name) (what : Term) (size : Nat) : CommandElabM Term := do
     let mut proof : Option Term := none
     for i in [0:(size + stretch - 1) / stretch] do
       let name := mkIdent (.mkSimple s!"{kind}Check{i}")
       let lo := i*stretch
       let n := min stretch (size-lo)
-      elabCommand (← `(theorem $name : Stretch.ok ($body).nodes $w $(mkIdent (``Stretch ++ kind))
-          $(quote lo) $(quote n) = true := by decide +kernel))
+      elabCommand (← `(theorem $name : ($what).ok $tries $w $(quote lo) $(quote n) = true := by decide +kernel))
       proof := some (← match proof with
         | none => `($name)
         | some p => `(Stretch.join (lo := 0) (m := $(quote lo)) (n := $(quote n)) _ $p $name))
     return proof.getD (← `(rfl))
-  let rewrite ← whole `rewrite nodes
-  let ofFacts ← whole `facts facts
-  let paired ← whole `pairs nodes
-  elabCommand (← `(theorem $upperProof : upper ($body).nodes $w = true :=
-    upper_of (n := $(quote nodes)) (m := $(quote facts)) (by decide +kernel) (by decide +kernel) (by decide +kernel)
+  let rewrite ← whole `rewrite (← `(Stretch.rewrite)) nodes
+  let ofFacts ← whole `facts (← `(Stretch.facts)) facts
+  let paired ← whole `pairs (← `(Stretch.pairs $(quote facts))) nodes
+  let part (name : Name) (type : Term) : CommandElabM Term := do
+    let id := mkIdent name
+    elabCommand (← `(theorem $id : $type = true := by decide +kernel))
+    return id
+  let given ← part `srcGraph (← `(Kernel.graphOk ($body).nodes ($tries).src.nodes ($tries).src.size))
+  let middle ← part `midGraph (← `(Kernel.graphOk ($w).mid ($tries).mid.nodes ($tries).mid.size))
+  let lower ← part `lowGraph (← `(Kernel.graphOk ($w).low ($tries).low.nodes ($tries).low.size))
+  let ids := mkIdent `idsIndex
+  elabCommand (← `(kernel_rfl $ids : index ($w).ids = ($tries).ids))
+  elabCommand (← `(theorem $upperProof : Valid ($body).nodes $w :=
+    valid_of $tries (n := $(quote nodes)) (m := $(quote facts)) (by decide +kernel) $given $middle $lower $ids
       $rewrite $ofFacts $paired))
 
 elab "tx_segments " source:ident runtime:ident w:ident l:ident states:ident "[" names:ident,* "]" : command => do
   let src ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo source
   let (body,fuses) ← addFused (mkIdent (`_root_ ++ src ++ `read))
+  let flow := (← liftTermElabM do unsafe Term.evalTerm Entry (mkConst ``Entry) body).body
+  let labels := names.getElems
   let eq := mkIdent (`_root_ ++ src ++ `stdCore)
   let upperProof := mkIdent `upperCheck
   addUpper body w
-  let labels := names.getElems
   elabCommand (← `(example : ($body).body.methods.length = $(quote labels.size) ∧
       ($states).length = $(quote labels.size) := by decide +kernel))
   let mut ids := #[]
   let mut proofs ← `(term| (show Checked ($body).nodes $w $runtime ($l).image [] by simp [Checked]))
-  for label in labels.reverse do
-    let i := quote (labels.size - ids.size - 1)
-    let id := mkIdent (label.getId.appendAfter "Arm")
-    let proof := mkIdent (label.getId.appendAfter "Check")
-    elabCommand (← `(def $id : Arm := armAt $body $states $i))
-    elabCommand (← `(theorem $proof : checkWith (some [$ids,*]) ($body).nodes $w $l $runtime
-        ($id).1 ($id).2 none = true := by decide +kernel))
-    ids := #[id] ++ ids
-    proofs ← `(term| addArm (a := $id) $proof $proofs)
+  let groups := portions ((flow.methods.map Flow.steps).reverse)
+  for n in groups, g in [0:groups.length] do
+    -- One declaration checks `n` arms, and each has its part of it.
+    let mut checks : Array (Ident × Term) := #[]
+    for label in (labels.reverse.extract ids.size (ids.size + n)) do
+      let i := quote (labels.size - ids.size - 1)
+      let id := mkIdent (label.getId.appendAfter "Arm")
+      let proof := mkIdent (label.getId.appendAfter "Check")
+      elabCommand (← `(def $id : Arm := armAt $body $states $i))
+      checks := checks.push (proof,← `(checkWith (some [$ids,*]) ($body).nodes $w $l $runtime ($id).1 ($id).2 none))
+      ids := #[id] ++ ids
+      proofs ← `(term| addArm (a := $id) $proof $proofs)
+    if checks.isEmpty then continue
+    if let #[(proof,check)] := checks then
+      elabCommand (← `(theorem $proof : $check = true := by decide +kernel))
+    else
+      let whole := mkIdent (.mkSimple s!"armsCheck{g}")
+      let all ← checks.pop.foldrM (fun (_,c) acc => `($c && $acc)) checks.back!.2
+      elabCommand (← `(theorem $whole : $all = true := by decide +kernel))
+      let mut rest : Term := whole
+      for (proof,check) in checks, j in [0:checks.size] do
+        let part ← if j+1 == checks.size then pure rest else `((Bool.and_eq_true_iff.mp $rest).1)
+        elabCommand (← `(theorem $proof : $check = true := $part))
+        rest ← `((Bool.and_eq_true_iff.mp $rest).2)
   let all := mkIdent `arms
   let checked := mkIdent `checked
   let bytecode := mkIdent `bytecode
