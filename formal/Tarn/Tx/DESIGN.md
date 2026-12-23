@@ -602,6 +602,33 @@ mean is proved apart from any artifact. [PackedProof](PackedProof.lean) has
 sharing no bit with it reads what it did. Their layout hypotheses are closed
 and decided for each pair of fields.
 
+#### Structs in a mapping
+
+`struct! Market { .. }` declares the value of a mapping, and
+`market : Mapping Bytes32 Market` in `storage!` uses it. Its fields are packed by
+the function that packs those of `storage!`, from a slot of their own on. For a
+field `fee` in slot `i` of the struct, `Market.fee base` is `wadd base i`, and
+`Market.fee.getAt base` and `setAt base x` are the read and the write above
+at that slot. `Morpho.market.at id` is the `mappingSlot` where the struct starts,
+and `Morpho.market.fee.get id` is that and then `getAt`. No definition of the
+machine or of the actions is new, and no value of a whole struct exists: its
+name is a type without members. A mapping, an array or a struct as a field, and
+a struct outside of a mapping, are refused by the macro.
+
+Solidity adds the slot to the hash modulo 2^256, and `wadd` does. Two slots
+of one struct differ without a hypothesis: `offset_same`, `offset_first` and
+`first_offset` in [Frame](Frame.lean). Slots of two structs, or of a struct
+and a field, are images of the hash with a constant added, and a claim that needs
+them apart has that as a hypothesis.
+[tests/market](../../../tests/market/formal/Spec.lean) has such a claim.
+
+`storage!` writes version 2 of the lock where it uses a struct. It adds
+`structs`, with the number of slots of each and for each field its type, its
+slot in the struct, its first bit and its width in bits. A storage without
+structs has the text of version 1, byte for byte. The lock of a mapping
+to a struct would not change in version 1 when a field moves
+([Negative](../../../tests/market/formal/Negative.lean)).
+
 The [vault fixture](../../../tests/vault/README.md) uses both features.
 [Spec](../../../tests/vault/formal/Spec.lean) proves for each setter that the
 neighbours and all other slots stay, and for the constructor and one admin

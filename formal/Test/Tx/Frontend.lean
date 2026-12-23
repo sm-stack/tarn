@@ -216,4 +216,51 @@ def born (x : CallBytes) : Tx (List Nat) := do
 /-- error: what Tx.forward gives is the input of a call and no initcode -/
 #guard_msgs in tx_dispatch births [born]
 
+/-! ### Structs in storage -/
+
+struct! Loan { assets : U128, shares : U128, rate : U256, open_ : Bool, borrower : Address }
+storage! Desk { owner : Address, loan : Mapping Bytes32 Loan, held : Mapping Bytes32 (Mapping Address Loan) }
+
+-- Each field by its path, with a literal of seven digits on the right of a
+-- checked sum. The proof of the read must not go through its units.
+@[external "lend(bytes32,uint256)(uint256)"]
+def lend (id : Bytes32) (x : U256) : Tx U256 := do
+  let loan ← Desk.loan.at id
+  let shares ← Loan.shares.getAt loan
+  let more ← (← x * (← shares + (1000000 : U256))) / (← (← Loan.assets.getAt loan) + (1 : U256))
+  Loan.shares.setAt loan (← shares + more)
+  Desk.loan.open_.set id true
+  Desk.held.borrower.set id (Address.ofWord (← caller)) (← Loan.borrower.getAt loan)
+  return more
+
+@[external "rate(bytes32,address)(uint256)"]
+def rate (id : Bytes32) (who : Address) : View U256 := Desk.held.rate.get id who
+
+tx_dispatch desk [lend, rate]
+
+/-- info: 'Frontend.desk.stdCore' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms desk.stdCore
+
+-- The slots are those of the declaration, from the hash on.
+example (base : Nat) : (Loan.assets base, Loan.shares base, Loan.rate base, Loan.open_ base, Loan.borrower base) =
+    (base, base, wadd base 1, wadd base 2, wadd base 2) := rfl
+
+/-- error: a field of struct! is Bool, Address, Bytes32 or U8 through U256, not mapping(address=>uint256) -/
+#guard_msgs in struct! Nested { inner : Mapping Address U256 }
+
+/-- error: a field of struct! is Bool, Address, Bytes32 or U8 through U256, not struct Frontend.Loan -/
+#guard_msgs in struct! Outer { inner : Loan }
+
+/-- error: a struct has a field -/
+#guard_msgs in struct! Empty_ {}
+
+/-- error: a struct lies in a mapping: Mapping Bytes32 Frontend.Loan -/
+#guard_msgs in storage! Direct { loan : Loan }
+
+/-- error: Frontend.Order is a struct of the ABI. One that lies in storage is declared with struct! -/
+#guard_msgs in storage! Orders { order : Mapping Bytes32 Order }
+
+/-- error: Frontend.Loan is a struct in storage. One of the ABI is declared with abi_struct! -/
+#guard_msgs in event! Lent (loan : Loan)
+
 end Frontend

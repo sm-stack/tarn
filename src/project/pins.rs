@@ -155,7 +155,7 @@ pub const TX: &[(&str, &str)] = &[
     ),
     (
         "Tx/Schema",
-        "5272696984cc3b2b292b44b994201d56e5aed041a7ac5b272d013c8121859799",
+        "8bd1fdf782e0d82c07700cf427349dab918ce1f261688de39f2ad50172eeb026",
     ),
     (
         "Tx/ImageDef",

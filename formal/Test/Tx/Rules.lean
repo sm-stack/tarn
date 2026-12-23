@@ -72,6 +72,47 @@ example (a b : Address) (v : U256)
   simp only [tx_apart] at apart
   simp +contextual only [Pot.held.get, Pot.held.set, apart, tx_wp, tx_frame]
 
+/-! A struct in a mapping: fields that share a slot, and slots of one struct. -/
+
+struct! Loan { assets : U128, shares : U128, since : U64, open_ : Bool, borrower : Address, limit : U256 }
+storage! Desk { count : U256, loan : Mapping Bytes32 Loan }
+
+/-- A write of one field reads back, and leaves the one beside it, the slots
+    after it and the rest of the storage. No hypothesis about the hash: they
+    are slots of one struct. -/
+example (id : Bytes32) (v : U256) :
+    let base := hashPair cd id.val 1
+    Run.wp allowed ((do
+        let m ← Desk.loan.at id
+        Loan.shares.setAt m v
+        let r ← Loan.shares.getAt m; let o ← Loan.assets.getAt m; pure [r.val, o.val] : Tx (List Nat)) cd s)
+      (fun
+        | .returns out t => out = [v.val, Loan.assets.of (s.slot base % W)] ∧
+            t.slot (Loan.since base) = s.slot (Loan.since base) ∧ t.slot (Loan.limit base) = s.slot (Loan.limit base)
+        | .reverts e => e = [] ∧ 2^128 ≤ v.val
+        | .halts => cd.static = true
+        | _ => False) := by
+  simp +contextual only [Desk.loan.at, Loan.shares.setAt, Loan.shares.getAt, Loan.assets.getAt, Loan.assets.of,
+    Loan.since, Loan.limit, tx_wp, tx_frame]
+  omega
+
+/-- Three fields of one slot by their paths, and another loan. That the two
+    loans lie apart is a hypothesis, as for any two entries. -/
+example (a b : Bytes32) (who : Address)
+    (apart : [hashPair cd a.val 1, wadd (hashPair cd a.val 1) 1, wadd (hashPair cd b.val 1) 1].Pairwise (· ≠ ·)) :
+    let slot (id : Bytes32) := Loan.since (hashPair cd id.val 1)
+    Run.wp allowed ((do
+        Desk.loan.borrower.set a who; Desk.loan.open_.set a true
+        let r ← Desk.loan.borrower.get a; let o ← Desk.loan.borrower.get b; pure [r.val, o.val] : Tx (List Nat)) cd s)
+      (fun
+        | .returns out t => out = [who.val, Loan.borrower.of (s.slot (slot b) % W)] ∧
+            Loan.open_.of (t.slot (slot a)) = 1 ∧ Loan.since.of (t.slot (slot a)) = Loan.since.of (s.slot (slot a) % W)
+        | .halts => cd.static = true
+        | _ => False) := by
+  simp only [tx_apart] at apart
+  simp +contextual only [Desk.loan.borrower.set, Desk.loan.open_.set, Desk.loan.borrower.get, Loan.borrower.setAt,
+    Loan.open_.setAt, Loan.borrower.getAt, Loan.borrower.of, Loan.open_.of, Loan.since.of, Loan.since, apart, tx_wp, tx_frame]
+
 /-! A transient word and a write after it. -/
 
 example (v : Nat) :
