@@ -5,14 +5,21 @@ use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use std::{fs, io};
 
-/// The sources of the core package, below the root of the repository.
+/// Directories whose Lean files all count.
+pub const DIRS: [&str; 2] = ["bridges/ethlib/Bridge", "bridges/abi/SolidityABI"];
+
+/// The sources of the core package, below the root of the repository. The ABI
+/// codec is a library of it, which `Bridge.ABI` imports.
 pub fn files(root: &Path) -> io::Result<Vec<PathBuf>> {
     let mut names: Vec<PathBuf> = ["lakefile.toml", "lean-toolchain", "ethlib.pin", "Bridge.lean"]
         .iter().map(|name| Path::new("bridges/ethlib").join(name)).collect();
-    for item in fs::read_dir(root.join("bridges/ethlib/Bridge"))? {
-        let name = item?.file_name();
-        if Path::new(&name).extension().is_some_and(|ext| ext == "lean") {
-            names.push(Path::new("bridges/ethlib/Bridge").join(name));
+    names.push("bridges/abi/SolidityABI.lean".into());
+    for dir in DIRS {
+        for item in fs::read_dir(root.join(dir))? {
+            let name = item?.file_name();
+            if Path::new(&name).extension().is_some_and(|ext| ext == "lean") {
+                names.push(Path::new(dir).join(name));
+            }
         }
     }
     names.sort();

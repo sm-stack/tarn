@@ -1230,7 +1230,7 @@ fn bridged_project() -> tempfile::TempDir {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
     let bridge = root.join("library/bridges/ethlib");
-    for dir in ["library/formal", "library/bridges/ethlib/Bridge", "formal"] {
+    for dir in ["library/formal", "library/bridges/ethlib/Bridge", "library/bridges/abi/SolidityABI", "formal"] {
         fs::create_dir_all(root.join(dir)).unwrap();
     }
     fs::copy("formal/lean-toolchain", root.join("library/formal/lean-toolchain")).unwrap();
@@ -1241,6 +1241,9 @@ fn bridged_project() -> tempfile::TempDir {
     for file in fs::read_dir("bridges/ethlib/Bridge").unwrap() {
         let file = file.unwrap();
         fs::copy(file.path(), bridge.join("Bridge").join(file.file_name())).unwrap();
+    }
+    for name in ["SolidityABI.lean", "SolidityABI/Proofs.lean"] {
+        fs::copy(format!("bridges/abi/{name}"), root.join("library/bridges/abi").join(name)).unwrap();
     }
     fs::write(root.join("Tarn.toml"), "kind='tx'\nname='client'\nentry='dispatch'\n").unwrap();
     fs::write(root.join("formal/lakefile.toml"), "name='client'\n[[require]]\nname='tarn'\npath='../library/formal'\n").unwrap();
@@ -1266,11 +1269,13 @@ fn ethlib_audit_refuses_other_sources() {
     }
     refused("not at the pinned 8af1eef8b3de9fdff4fffbb64de9d969cf6f5b9e. Run 'tarn ethlib fetch'");
 
-    let file = bridge.join("Bridge/World.lean");
-    let text = fs::read_to_string(&file).unwrap();
-    fs::write(&file, format!("{text}\n")).unwrap();
-    refused("is not the one this tarn was built with");
-    fs::write(&file, text).unwrap();
+    for name in ["Bridge/World.lean", "../abi/SolidityABI.lean"] {
+        let file = bridge.join(name);
+        let text = fs::read_to_string(&file).unwrap();
+        fs::write(&file, format!("{text}\n")).unwrap();
+        refused("is not the one this tarn was built with");
+        fs::write(&file, text).unwrap();
+    }
 
     let pin = bridge.join("ethlib.pin");
     let text = fs::read_to_string(&pin).unwrap();
