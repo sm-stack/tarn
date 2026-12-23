@@ -1,11 +1,13 @@
 //! The two-file project interface. All relative build paths below are inside .tarn.
 mod audit;
+mod bridge_digest;
 mod cache;
 mod cases;
 mod closure;
 mod deploy;
 mod diag;
 mod doctor;
+mod ethlib;
 mod fuzz;
 mod foundry;
 mod inspect;
@@ -51,6 +53,7 @@ Usage: tarn <command> [options]
   build [--fast] [--runs N] [--verify-ir] [--strict-trials]
   ship [--fast] [--runs N]
   audit [--checker leanchecker|leap|both] [file|0xHEX [rom-file|0xHEX]]
+  audit --ethlib[=assume] [file|0xHEX] | ethlib fetch
   export --sol | deploy [--rpc-url URL --broadcast]
 
   -j N     Bound concurrent Lean jobs (default CHECK_JOBS or min(CPUs, max(2, RAM GiB / 3)), fallback up to four)
@@ -67,6 +70,9 @@ Usage: tarn <command> [options]
            theorem's statement reaches and fail on any axiom outside the allowed set
   Tx       Set kind = \"tx\" and entry in Tarn.toml for check, build, verify, ship, export, inspect and audit
   audit    Recheck the proof and compare deployed runtime bytes with Verified.code
+           With --ethlib (Tx only), also carry the theorem to frames of Ethereum's EthLib at Osaka
+           With --ethlib=assume, leave closed STATICCALLs and code copies as premises there
+  ethlib fetch  Download the pinned EthLib sources, once for each Tarn checkout
   ship     Run check, test, build, inspect, verify and audit in order (a Tx project has no test)
   init     Create Tarn.toml and src/Main.lean
            With --tx, Tarn.toml, a Lake package in formal/ and a Foundry test for a stateful contract
@@ -917,8 +923,17 @@ fn execute(args: &[String]) -> Result<()> {
     if cmd == "doctor" && rest.is_empty() {
         return doctor::run();
     }
+    if cmd == "ethlib" {
+        return match rest {
+            [what] if what == "fetch" => ethlib::fetch(),
+            _ => Err("expected ethlib fetch".into()),
+        };
+    }
     if let Some(project) = tx::manifest()? {
         return project.execute(cmd, rest).map_err(diag::tx);
+    }
+    if cmd == "audit" && rest.iter().any(|arg| arg.starts_with("--ethlib")) {
+        return Err("audit --ethlib is for stateful projects (kind = \"tx\" in Tarn.toml)".into());
     }
     let mut jobs = None;
     let mut opt_jobs = None;

@@ -1223,3 +1223,76 @@ fn tx_export_requires_a_proof_of_the_exact_bytes() {
     tarn(root, &["build"], true);
     assert!(files.iter().all(|f| !f.exists()));
 }
+
+/// A stateful project over a copy of the bridge's sources without EthLib. No
+/// Lean runs before these refusals.
+fn bridged_project() -> tempfile::TempDir {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let bridge = root.join("library/bridges/ethlib");
+    for dir in ["library/formal", "library/bridges/ethlib/Bridge", "formal"] {
+        fs::create_dir_all(root.join(dir)).unwrap();
+    }
+    fs::copy("formal/lean-toolchain", root.join("library/formal/lean-toolchain")).unwrap();
+    fs::copy("formal/lean-toolchain", root.join("formal/lean-toolchain")).unwrap();
+    for name in ["lakefile.toml", "lean-toolchain", "ethlib.pin", "Bridge.lean"] {
+        fs::copy(format!("bridges/ethlib/{name}"), bridge.join(name)).unwrap();
+    }
+    for file in fs::read_dir("bridges/ethlib/Bridge").unwrap() {
+        let file = file.unwrap();
+        fs::copy(file.path(), bridge.join("Bridge").join(file.file_name())).unwrap();
+    }
+    fs::write(root.join("Tarn.toml"), "kind='tx'\nname='client'\nentry='dispatch'\n").unwrap();
+    fs::write(root.join("formal/lakefile.toml"), "name='client'\n[[require]]\nname='tarn'\npath='../library/formal'\n").unwrap();
+    tmp
+}
+
+#[test]
+fn ethlib_audit_refuses_other_sources() {
+    let tmp = bridged_project();
+    let root = tmp.path();
+    let bridge = root.join("library/bridges/ethlib");
+    let refused = |expected: &str| {
+        let log = tarn(root, &["audit", "--ethlib"], false);
+        assert!(log.contains(expected), "{log}");
+    };
+
+    refused("missing the EthLib sources. Run 'tarn ethlib fetch'");
+
+    let upstream = bridge.join(".upstream");
+    fs::create_dir(&upstream).unwrap();
+    for args in [&["init", "-q"][..], &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x"]] {
+        assert!(std::process::Command::new("git").arg("-C").arg(&upstream).args(args).status().unwrap().success());
+    }
+    refused("not at the pinned 8af1eef8b3de9fdff4fffbb64de9d969cf6f5b9e. Run 'tarn ethlib fetch'");
+
+    let file = bridge.join("Bridge/World.lean");
+    let text = fs::read_to_string(&file).unwrap();
+    fs::write(&file, format!("{text}\n")).unwrap();
+    refused("is not the one this tarn was built with");
+    fs::write(&file, text).unwrap();
+
+    let pin = bridge.join("ethlib.pin");
+    let text = fs::read_to_string(&pin).unwrap();
+    fs::write(&pin, text.replacen('8', "9", 1)).unwrap();
+    refused("the library pins EthLib 9af1eef8");
+}
+
+#[test]
+fn ethlib_audit_refuses_projects_it_does_not_cover() {
+    let tmp = bridged_project();
+    let root = tmp.path();
+    let refused = |args: &[&str], expected: &str| {
+        let log = tarn(root, args, false);
+        assert!(log.contains(expected), "{log}");
+    };
+
+    refused(&["audit", "--ethlib=glamsterdam"], "audit expects --ethlib or --ethlib=assume");
+    refused(&["ethlib", "build"], "expected ethlib fetch");
+    fs::write(root.join("formal/Bridge.lean"), "def x := 1\n").unwrap();
+    refused(&["audit", "--ethlib"], "a module of the bridge to EthLib is named Bridge too");
+    fs::write(root.join("formal/lean-toolchain"), "leanprover/lean4:v4.35.0\n").unwrap();
+    refused(&["audit", "--ethlib"], "formal/lean-toolchain is leanprover/lean4:v4.35.0");
+    fs::write(root.join("Tarn.toml"), "name='client'\n").unwrap();
+    refused(&["audit", "--ethlib"], "audit --ethlib is for stateful projects");
+}

@@ -1467,7 +1467,7 @@ fn main() {
     }
     let count = |i: usize| args[i].parse::<usize>().expect("count");
     match args.get(1).map(String::as_str) {
-        Some("deploy" | "doctor" | "inspect" | "audit" | "init" | "ship" | "check" | "build" | "test" | "profile" | "verify" | "export" | "--help" | "-h") => project::run(&args[1..]),
+        Some("deploy" | "doctor" | "ethlib" | "inspect" | "audit" | "init" | "ship" | "check" | "build" | "test" | "profile" | "verify" | "export" | "--help" | "-h") => project::run(&args[1..]),
         Some("__candidate") if args.len() >= 4 => lean(&args[2], &args[3], "code", &codegen::Options { project: true, ..options(&args[4..]) }, Copies { save_cost: true, ..sharing(&args[4..]) }, None, "called", &[], None),
         Some("cascade-plan") => {
             let plan = std::fs::read_to_string(&args[2]).expect("read plan");

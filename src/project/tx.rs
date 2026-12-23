@@ -195,6 +195,7 @@ pub(super) fn probe(modules: &[&str], step: &str) -> Result<String> {
 
 impl TxProject {
     pub(super) fn execute(self, cmd: &str, args: &[String]) -> Result<()> {
+        let (mode, args) = if cmd == "audit" { ethlib::Mode::take(args)? } else { (None, args.to_vec()) };
         let supplied = if cmd == "audit" {
             args.first().map(|path| audit::input(path)).transpose()?
         } else {
@@ -204,7 +205,7 @@ impl TxProject {
         if matches!(cmd, "check" | "build" | "ship" | "verify" | "export" | "inspect" | "audit") {
             progress::announce(Path::new("."));
         }
-        let done = match (cmd, args) {
+        let done = match (cmd, &args[..]) {
             ("test", _) => Err("Stateful (kind = \"tx\") projects are tested with Foundry: run 'tarn export --sol && forge test'".into()),
             ("inspect", []) => inspect::tx("Main"),
             ("inspect", [module]) => inspect::tx(module),
@@ -213,10 +214,11 @@ impl TxProject {
             ("check", []) => self.check(),
             ("ship", []) => self.ship(self.optimizer_runs.unwrap_or(500)),
             ("ship", [flag, n]) if flag == "--runs" => self.ship(n.parse()?),
+            ("audit", [] | [_]) if mode.is_some() => self.refine(supplied, mode.unwrap()),
             ("verify", []) | ("audit", [] | [_]) => self.prove(supplied, cmd == "audit", false).map(drop),
             ("export", [flag]) if flag == "--sol" => self.export(),
             _ => Err(
-                "Tx commands: check, build [--runs N], verify, ship [--runs N], export --sol, inspect [module], audit [file|0xHEX]"
+                "Tx commands: check, build [--runs N], verify, ship [--runs N], export --sol, inspect [module], audit [--ethlib[=assume]] [file|0xHEX]"
                     .into(),
             ),
         };
@@ -252,6 +254,31 @@ impl TxProject {
         self.prove(None, true, false).map(drop)
     }
 
+    /// The audit, then its theorem on frames of EthLib.
+    fn refine(&self, supplied: Option<Vec<u8>>, mode: ethlib::Mode) -> Result<()> {
+        // What needs no proof is refused before one, which takes longer.
+        let sources = ethlib::Sources::find()?;
+        if Path::new("../out/Witness.hex").exists() {
+            let bytes = audit::input("../out/Witness.hex")?;
+            let (code, tail) = self.parts(&bytes)?;
+            ethlib::scan(mode, code, &tail, self.immutables)?;
+        }
+        let (report, bytes, _) = self.prove(supplied, true, false)?;
+        let creation = self.creation(&bytes)?;
+        let (code, tail) = self.parts(&bytes)?;
+        let files = [self.module("Witness"), self.module("Creation")];
+        let claim = audit::Claim { code, embedded: &tail, immutables: self.immutables, creation: creation.as_ref(), files: &files, export: false };
+        ethlib::audit(&sources, mode, &self.name, &self.entry, &claim, &report)
+    }
+
+    /// The checked code and the initcode of its creations, which the build
+    /// puts last.
+    fn parts<'a>(&self, bytes: &'a [u8]) -> Result<(&'a [u8], Vec<u8>)> {
+        let tail = if Path::new("../out/Embedded.hex").exists() { audit::input("../out/Embedded.hex")? } else { vec![] };
+        let code = bytes.strip_suffix(&tail[..]).ok_or("Witness.hex does not end in Embedded.hex")?;
+        Ok((code, tail))
+    }
+
     /// Check the proof of the bytes under `out/`, building them if there are
     /// none. Returns the probe's report and the bytes that it speaks of: the
     /// runtime and, with a constructor, the creation code before arguments.
@@ -272,9 +299,7 @@ impl TxProject {
             }
         }
         let creation = self.creation(&bytes)?;
-        // The build puts the initcode of the entry's creations last.
-        let tail = if Path::new("../out/Embedded.hex").exists() { audit::input("../out/Embedded.hex")? } else { vec![] };
-        let code = bytes.strip_suffix(&tail[..]).ok_or("Witness.hex does not end in Embedded.hex")?;
+        let (code, tail) = self.parts(&bytes)?;
         let files = [self.module("Witness"), self.module("Creation")];
         let claim = audit::Claim { code, embedded: &tail, immutables: self.immutables, creation: creation.as_ref(), files: &files, export };
         let report = audit::tx(&self.entry, self.raw_entry, claim, fresh)?;
