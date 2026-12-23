@@ -1,0 +1,4 @@
+kind = "tx"
+name = "ticks"
+entry = "dispatch"
+optimizer_runs = 200
