@@ -640,6 +640,81 @@ fn flash() -> Run {
     r
 }
 
+/// A number with a sign, in two's complement.
+fn i(x: i64) -> U256 {
+    if x < 0 { U256::ZERO.wrapping_sub(n(x.unsigned_abs())) } else { n(x as u64) }
+}
+
+/// Every operator on two widths, the casts, and what reads or writes a slot.
+fn signed() -> Run {
+    let mut r = Run::new("signed");
+    let least = U256::from(1) << 255;
+    for (name, code) in [("add", 0), ("sub", 0), ("mul", 0), ("div", 1), ("mod", 1)] {
+        let (small, word) = (format!("{name}24(int24,int24)"), format!("{name}256(int256,int256)"));
+        r.ok(&format!("{name}, int24"), ANN, 0, &encode(&small, &[i(-70), i(7)]));
+        r.ok(&format!("{name}, int256"), ANN, 0, &encode(&word, &[i(-70), i(7)]));
+        if code == 0 {
+            r.fails(&format!("{name}, int24, too large"), ANN, 0, &encode(&small, &[i(-(1 << 23)), i(if name == "add" { -1 } else { 2 })]));
+            r.fails(&format!("{name}, int256, too large"), ANN, 0, &encode(&word, &[least, i(if name == "add" { -1 } else { 2 })]));
+        } else {
+            r.fails(&format!("{name}, int256, by zero"), ANN, 0, &encode(&word, &[least, n(0)]));
+        }
+    }
+    r.fails("div, int256, the least by -1", ANN, 0, &encode("div256(int256,int256)", &[least, i(-1)]));
+    r.fails("add, no int24", ANN, 0, &encode("add24(int24,int24)", &[n(0xffffff), n(7)]));
+    r.ok("toI24", ANN, 0, &encode("toI24(int256)", &[i(-70)]));
+    r.fails("toI24, too large", ANN, 0, &encode("toI24(int256)", &[n(1 << 23)]));
+    r.ok("toU160", ANN, 0, &encode("toU160(int256)", &[n(70)]));
+    let set = |net| encode("setTick(int24,int128,int56,int24,int8)", &[i(-60), i(net), i(-5), i(60), i(-1)]);
+    r.ok("setTick, first", ANN, 0, &set(-70));
+    r.ok("setTick, later", ANN, 0, &set(7));
+    r.ok("ticks", ANN, 0, &encode("ticks(int24)", &[i(-60)]));
+    let owe = encode("owe(address,int256)", &[word(ANN), i(-70)]);
+    r.ok("owe, first", ANN, 0, &owe);
+    r.ok("owe, later", ANN, 0, &owe);
+    r.ok("move", ANN, 0, &encode("move((int24,int24,uint24),int128)", &[i(-60), i(60), n(3000), i(-7)]));
+    r.fails("move, no range", ANN, 0, &encode("move((int24,int24,uint24),int128)", &[i(60), i(60), n(3000), i(-7)]));
+    let store = encode("store(bytes32,(uint128,uint128,uint128,uint128,uint128,uint128))", &[n(1), n(1), n(2), n(3), n(4), n(5), n(6)]);
+    r.ok("store, first", ANN, 0, &store);
+    let one = from_hex("60015f5260205ff3");
+    r.worlds.iter_mut().for_each(|w| w.deploy(OTHER, &one));
+    r.ok("rate", ANN, 0, &encode("rate(address,bytes32)", &[word(OTHER), n(1)]));
+    r.ok("spacing", ANN, 0, &encode("spacing(address,int24)", &[word(OTHER), i(-60)]));
+    r.misses(&owe);
+    r
+}
+
+/// A pool whose swap crosses ticks in a loop. The sender of `settle` has the
+/// code of an account that only stops, by EIP-7702.
+fn ticks() -> Run {
+    let mut r = Run::new("ticks");
+    let stops = OTHER;
+    for w in &mut r.worlds {
+        w.deploy(stops, &[&from_hex("ef0100")[..], SINK.as_slice()].concat());
+    }
+    let mint = |low, high, amount| encode("mint(int24,int24,int128)", &[i(low), i(high), i(amount)]);
+    let swap = |down: bool, amount| encode("swap(bool,int256)", &[n(down.into()), i(amount)]);
+    r.fails("swap, locked", stops, 0, &swap(true, 500));
+    r.ok("initialize", ANN, 0, &encode("initialize(int24)", &[i(-60)]));
+    r.ok("mint, new ticks", ANN, 0, &mint(-180, 120, 1000));
+    r.ok("mint, old ticks", ANN, 0, &mint(-180, 120, 1000));
+    r.fails("mint, no multiple of the spacing", ANN, 0, &mint(-180, 121, 1000));
+    r.ok("swap, no tick", stops, 0, &swap(true, 500));
+    r.ok("swap, one tick, a new account", stops, 0, &swap(true, 2000));
+    r.ok("swap, back", stops, 0, &swap(false, 2000));
+    r.ok("swap, four ticks, one initialized", stops, 0, &swap(false, 7000));
+    r.fails("swap, nothing", stops, 0, &swap(true, 0));
+    r.ok("settle, no bytes", stops, 0, &tail("settle(int256,bytes)", &[i(7)], 0));
+    r.ok("settle, 32 bytes sent on", stops, 0, &tail("settle(int256,bytes)", &[i(7)], 32));
+    r.fails("settle, more than is owed", stops, 0, &tail("settle(int256,bytes)", &[i(1 << 40)], 32));
+    for len in [1, 10] {
+        let who: Vec<_> = (0..len).map(|k| if k == 0 { word(stops) } else { n(k) }).collect();
+        r.ok(&format!("richest of {len}"), ANN, 0, &encode("richest(address[])", &[&[n(32), n(len)][..], &who].concat()));
+    }
+    r.misses(&mint(-180, 120, 1000));
+    r
+}
+
 const HEAD: &str = "| Project | Path | Ends | Osaka | Glamsterdam |\n| --- | --- | --- | --- | --- |";
 const SIZES: &str = "| Project | Runtime bytes | Deposit, Osaka | Deposit, Glamsterdam |\n| --- | --- | --- | --- |";
 
@@ -696,7 +771,7 @@ fn compare(old: &str, runs: &[Run]) -> Vec<String> {
 fn main() {
     let args: Vec<_> = std::env::args().skip(1).collect();
     let runs = [erc20(), vault(), permit(), erc721(), router(), factory(), batch(), payouts(), errors(), deployer(),
-        checked(), pool(), market(), flash()];
+        checked(), pool(), market(), flash(), signed(), ticks()];
     match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         [] => {
             println!("{HEAD}");

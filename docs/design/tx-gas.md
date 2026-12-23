@@ -14,7 +14,7 @@ transaction's gas less that of the same transaction to a code that is only
 STOP. The rows of a creation are whole transactions. The deposit is what the
 bytes of the runtime cost once.
 
-In `market` and `flash` a row that sends `bytes` on includes what the callee
+In `market`, `flash` and `ticks` a row that sends `bytes` on includes what the callee
 spends: a supplier that is an EIP-7702 account with a STOP for its code, or a
 token and a borrower that only answer.
 
@@ -321,6 +321,60 @@ Build the projects first.
 | flash | unknown selector | reverts | 81 | 81 |
 | flash | a byte short | reverts | 285 | 285 |
 | flash | value where none is taken | reverts | 285 | 285 |
+| signed | add, int24 | ok | 241 | 241 |
+| signed | add, int256 | ok | 294 | 294 |
+| signed | add, int24, too large | reverts | 256 | 256 |
+| signed | add, int256, too large | reverts | 309 | 309 |
+| signed | sub, int24 | ok | 263 | 263 |
+| signed | sub, int256 | ok | 316 | 316 |
+| signed | sub, int24, too large | reverts | 278 | 278 |
+| signed | sub, int256, too large | reverts | 331 | 331 |
+| signed | mul, int24 | ok | 330 | 330 |
+| signed | mul, int256 | ok | 392 | 392 |
+| signed | mul, int24, too large | reverts | 345 | 345 |
+| signed | mul, int256, too large | reverts | 406 | 406 |
+| signed | div, int24 | ok | 326 | 326 |
+| signed | div, int256 | ok | 383 | 383 |
+| signed | div, int256, by zero | reverts | 343 | 343 |
+| signed | mod, int24 | ok | 295 | 295 |
+| signed | mod, int256 | ok | 361 | 361 |
+| signed | mod, int256, by zero | reverts | 365 | 365 |
+| signed | div, int256, the least by -1 | reverts | 390 | 390 |
+| signed | add, no int24 | reverts | 178 | 178 |
+| signed | toI24 | ok | 455 | 455 |
+| signed | toI24, too large | reverts | 447 | 447 |
+| signed | toU160 | ok | 465 | 465 |
+| signed | setTick, first | ok | 67240 | 331300 |
+| signed | setTick, later | ok | 10340 | 17540 |
+| signed | ticks | ok | 7098 | 7098 |
+| signed | owe, first | ok | 22782 | 110802 |
+| signed | owe, later | ok | 5682 | 12882 |
+| signed | move | ok | 2894 | 2894 |
+| signed | move, no range | reverts | 750 | 750 |
+| signed | store, first | ok | 67366 | 331226 |
+| signed | rate | ok | 9876 | 10276 |
+| signed | spacing | ok | 3501 | 3901 |
+| signed | unknown selector | reverts | 641 | 641 |
+| signed | a byte short | reverts | 563 | 563 |
+| signed | value where none is taken | reverts | 563 | 563 |
+| ticks | swap, locked | reverts | 2353 | 2353 |
+| ticks | initialize | ok | 22317 | 110337 |
+| ticks | mint, new ticks | ok | 113478 | 553578 |
+| ticks | mint, old ticks | ok | 22378 | 43978 |
+| ticks | mint, no multiple of the spacing | reverts | 340 | 340 |
+| ticks | swap, no tick | ok | 9577 | 9577 |
+| ticks | swap, one tick, a new account | ok | 34689 | 129909 |
+| ticks | swap, back | ok | 17589 | 31989 |
+| ticks | swap, four ticks, one initialized | ok | 58712 | 80312 |
+| ticks | swap, nothing | reverts | 227 | 227 |
+| ticks | settle, no bytes | ok | 8509 | 16209 |
+| ticks | settle, 32 bytes sent on | ok | 8515 | 16215 |
+| ticks | settle, more than is owed | reverts | 2565 | 2565 |
+| ticks | richest of 1 | ok | 2742 | 2742 |
+| ticks | richest of 10 | ok | 23406 | 23406 |
+| ticks | unknown selector | reverts | 173 | 173 |
+| ticks | a byte short | reverts | 215 | 215 |
+| ticks | value where none is taken | reverts | 215 | 215 |
 
 | Project | Runtime bytes | Deposit, Osaka | Deposit, Glamsterdam |
 | --- | --- | --- | --- |
@@ -340,6 +394,8 @@ Build the projects first.
 | pool | 3232 | 646400 | 4944960 |
 | market | 1446 | 289200 | 2212380 |
 | flash | 612 | 122400 | 936360 |
+| signed | 2905 | 581000 | 4444650 |
+| ticks | 1943 | 388600 | 2972790 |
 
 ## What the stack costs
 
