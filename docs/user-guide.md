@@ -1314,6 +1314,19 @@ emit IErc20.Transfer(alice, bob, 400);
 - A build or a refused export removes the three files. A project with
   `raw_entry = true` has no ABI to export.
 
+#### Say that a call succeeds
+
+A theorem such as `transfer .. = .pure out t → ..`, an `OnSuccess` or a
+`Run.wp` whose `.reverts _` arm is `True` says what a call that succeeds has
+done. A contract that always reverts satisfies it. `tarn inspect`, `tarn audit`
+and `tarn ship` warn when `formal/Spec.lean` has only such claims. For each
+method, add a theorem that a call under stated conditions returns:
+`Succeeds P x Q`, `∃ t, transfer .. = .pure [1] t`, or a `Run.wp` whose
+`.reverts` arm says when it may revert. The warning reads the text of that one
+file, changes no exit code and does not check that every method has such a theorem.
+
+#### What an export checks
+
 An export checks what `tarn verify` checks, for exactly the bytes it writes. It
 does not replay the proofs with `leanchecker --fresh`: run `tarn audit` for that.
 `Verified.bytecode` covers the runtime and `Created.bytecode` the constructor.
