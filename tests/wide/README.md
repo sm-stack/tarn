@@ -42,15 +42,17 @@ out:
 | --- | --- | --- | --- |
 | `tarn verify`, with `Statements` built | 3 s, 2 s | 3 s, 2 s | 3 s, 2 s |
 | its peak | 3,758 MB, 1,803 MB | 3,751 MB, 1,806 MB | 3,746 MB, 1,810 MB |
-| `tarn audit`, before | 81 s | 92 s | 120 s |
-| its peak, before | 3,742 MB | 3,743 MB | 3,756 MB |
+| `tarn audit` | 81 s, 88 s | 92 s, 102 s | 120 s, 134 s |
+| its peak | 3,742 MB, 2,172 MB | 3,743 MB, 2,611 MB | 3,756 MB, 3,129 MB |
 
 The peak of `tarn verify` does not grow with the table: it is that of loading
-the import closure. Where `Statements` has to be built first, its peak above
-is that of the whole. A MB here is 2^20 bytes. The peaks of the first table
-are samples, one a second. For `Statements` at 32 methods `time -l` gives
-3,347,922,944 bytes, which is 3,193 MB or 3.35 GB, where the samples had
-3,174 MB.
+the import closure. That of `tarn audit` is now the fresh replay of the proofs,
+which does grow. Its times are one run each, the second with other work on the
+machine, and say nothing of the change. Where `Statements` has to be built
+first, its peak above is that of the whole. A MB here is 2^20 bytes. The peaks
+of the first table are samples, one a second. For `Statements` at 32 methods
+`time -l` gives 3,347,922,944 bytes, which is 3,193 MB or 3.35 GB, where the
+samples had 3,174 MB.
 
 ## A hybrid table
 
