@@ -2,6 +2,7 @@
 import Tarn.Tx.Query
 import Tarn.Tx.Flow
 import Tarn.Tx.Immutable
+import Tarn.Proof.CheckedNat
 
 namespace Tarn.Tx
 open Surface
@@ -643,6 +644,167 @@ theorem replied (cd : TxCall) (s : Own) (d : List Nat) (off : Nat) (k : U256 →
   split
   · exact h
   · rfl
+
+/-! ### Checked `*`, `/` and `%`
+
+They come through the arithmetic of ordinary functions, `May`, in a `Tx`, a
+`View` or a `Query`. The reader takes each as a test, the wrapping word where it
+holds and Solidity's panic where it does not. The panic is an error of one
+word like those of `error!`, so nothing below the reader knows of it. -/
+
+/-- A word that the reader binds, so that what follows names it once. A chain
+    of products would else be written out in full at each use. -/
+def named (x : U256) : Tx U256 := pure x
+
+theorem mul_checked (a b : U256) : (liftM (a * b : May U256) : Tx U256) = Checked.mul a b := by
+  rw [show (a * b : May U256) = _ from Checked.mul_eq a b,Checked.mul_eq]; split <;> rfl
+theorem div_checked (a b : U256) : (liftM (a / b : May U256) : Tx U256) = Checked.div a b := by
+  rw [show (a / b : May U256) = _ from Checked.div_eq a b,Checked.div_eq]; split <;> rfl
+theorem mod_checked (a b : U256) : (liftM (a % b : May U256) : Tx U256) = Checked.mod a b := by
+  rw [show (a % b : May U256) = _ from Checked.mod_eq a b,Checked.mod_eq]; split <;> rfl
+theorem mul_viewed (a b : U256) : (liftM (a * b : May U256) : View U256).toTx = Checked.mul a b := mul_checked a b
+theorem div_viewed (a b : U256) : (liftM (a / b : May U256) : View U256).toTx = Checked.div a b := div_checked a b
+theorem mod_viewed (a b : U256) : (liftM (a % b : May U256) : View U256).toTx = Checked.mod a b := mod_checked a b
+theorem mul_asked (a b : U256) : (liftM (a * b : May U256) : Query U256).toTx = Checked.mul a b := by
+  rw [show (a * b : May U256) = _ from Checked.mul_eq a b,Checked.mul_eq]; split <;> rfl
+theorem div_asked (a b : U256) : (liftM (a / b : May U256) : Query U256).toTx = Checked.div a b := by
+  rw [show (a / b : May U256) = _ from Checked.div_eq a b,Checked.div_eq]; split <;> rfl
+theorem mod_asked (a b : U256) : (liftM (a % b : May U256) : Query U256).toTx = Checked.mod a b := by
+  rw [show (a % b : May U256) = _ from Checked.mod_eq a b,Checked.mod_eq]; split <;> rfl
+
+def product (a b : U256) : U256 := ⟨wmul a.val b.val,Nat.mod_lt _ (by decide)⟩
+def quotient (a b : U256) : U256 := ⟨wdiv a.val b.val,by
+  unfold wdiv
+  split
+  · decide
+  · exact Checked.div_lt a b⟩
+def remainder (a b : U256) : U256 := ⟨wmod a.val b.val,by
+  unfold wmod
+  split
+  · decide
+  · exact Checked.mod_lt a b⟩
+
+/-- `Panic(code)` as an error of one word. -/
+private theorem panic_eq {α : Type} (code : Nat) : (throw (panicPayload code) : Tx α) = abort 0x4e487b71 [code] := by
+  unfold abort
+  congr 1
+  simp [panicPayload,errorPayload,callData,wordsBytes,Kernel.wordBytes_eq]
+  rfl
+
+private theorem fits {x y : Nat} (nz : x ≠ 0) : wdiv (wmul x y) x = y ↔ x * y < 2^256 := by
+  unfold wdiv wmul
+  rw [ite_eq_right nz]
+  constructor
+  · intro eq
+    have le := Nat.div_mul_le_self (x * y % 2^256) x
+    rw [eq,Nat.mul_comm y] at le
+    exact Nat.lt_of_le_of_lt le (Nat.mod_lt _ (by decide))
+  · intro h
+    rw [Nat.mod_eq_of_lt h,Nat.mul_div_cancel_left _ (Nat.pos_of_ne_zero nz)]
+
+private theorem mul_if (a b : U256) {p : Prop} [Decidable p] (h : p ↔ a.val * b.val < 2^256) :
+    (Checked.mul a b : Tx U256) = named (product a b) >>= fun c => if p then pure c else abort 0x4e487b71 [0x11] := by
+  show _ = if p then pure (product a b) else _
+  rw [Checked.mul_eq]
+  by_cases ok : a.val * b.val < 2^256
+  · rw [dite_eq_left ok,ite_eq_left (h.mpr ok)]
+    congr 2
+    exact (Nat.mod_eq_of_lt ok).symm
+  · rw [dite_eq_right ok,ite_eq_right (mt h.mp ok),panic_eq]
+
+theorem mul (a b : U256) : (Checked.mul a b : Tx U256) = named (product a b) >>= fun c =>
+    if a.val = 0 ∨ wdiv c.val a.val = b.val then pure c else abort 0x4e487b71 [0x11] := by
+  show _ = if a.val = 0 ∨ wdiv (wmul a.val b.val) a.val = b.val then pure (product a b) else _
+  apply mul_if
+  by_cases z : a.val = 0
+  · simp [z]
+  · simp [z,fits z]
+
+/-- One operand is known not to be zero, so it is the one to divide by. -/
+theorem mul_left (a b : U256) (nz : a.val ≠ 0) : (Checked.mul a b : Tx U256) = named (product a b) >>= fun c =>
+    if wdiv c.val a.val = b.val then pure c else abort 0x4e487b71 [0x11] :=
+  mul_if a b (fits nz)
+
+theorem mul_right (a b : U256) (nz : b.val ≠ 0) : (Checked.mul a b : Tx U256) = named (product a b) >>= fun c =>
+    if wdiv c.val b.val = a.val then pure c else abort 0x4e487b71 [0x11] := by
+  show _ = if wdiv (wmul a.val b.val) b.val = a.val then pure (product a b) else _
+  apply mul_if
+  rw [show wmul a.val b.val = wmul b.val a.val by unfold wmul; rw [Nat.mul_comm],fits nz,Nat.mul_comm]
+
+/-- A division by a word that is known not to be zero has no test. -/
+theorem div_known (a b : U256) (nz : b.val ≠ 0) : (Checked.div a b : Tx U256) = named (quotient a b) := by
+  unfold named
+  rw [Checked.div_eq,ite_eq_right nz]
+  congr 2
+  exact (ite_eq_right nz).symm
+
+theorem div (a b : U256) : (Checked.div a b : Tx U256) =
+    if b.val ≠ 0 then named (quotient a b) else abort 0x4e487b71 [0x12] := by
+  by_cases z : b.val = 0
+  · rw [ite_eq_right (not_not_intro z),Checked.div_eq,ite_eq_left z,panic_eq]
+  · rw [ite_eq_left z,div_known a b z]
+
+theorem mod_known (a b : U256) (nz : b.val ≠ 0) : (Checked.mod a b : Tx U256) = named (remainder a b) := by
+  unfold named
+  rw [Checked.mod_eq,ite_eq_right nz]
+  congr 2
+  exact (ite_eq_right nz).symm
+
+theorem mod (a b : U256) : (Checked.mod a b : Tx U256) =
+    if b.val ≠ 0 then named (remainder a b) else abort 0x4e487b71 [0x12] := by
+  by_cases z : b.val = 0
+  · rw [ite_eq_right (not_not_intro z),Checked.mod_eq,ite_eq_left z,panic_eq]
+  · rw [ite_eq_left z,mod_known a b z]
+
+/-! Two literals are the literal that comes out. The optimizer folds no word
+that a guard has tested, and a method can return this one. -/
+
+theorem add_lits (a b c : U256) (h : a.val + b.val = c.val) : (a + b : Tx U256) = pure c := by
+  show (Checked.add a b : Tx U256) = _
+  rw [Checked.add_eq,dite_eq_left (h ▸ c.bound)]
+  exact congrArg pure ((Word256.eqVal _ _).mpr h)
+theorem sub_lits (a b c : U256) (h : b.val ≤ a.val ∧ a.val - b.val = c.val) : (a - b : Tx U256) = pure c := by
+  show (Checked.sub a b : Tx U256) = _
+  rw [Checked.sub_eq,ite_eq_left h.1]
+  exact congrArg pure ((Word256.eqVal _ _).mpr h.2)
+theorem mul_lits (a b c : U256) (h : a.val * b.val = c.val) : (Checked.mul a b : Tx U256) = pure c := by
+  rw [Checked.mul_eq,dite_eq_left (h ▸ c.bound)]
+  exact congrArg pure ((Word256.eqVal _ _).mpr h)
+theorem div_lits (a b c : U256) (h : b.val ≠ 0 ∧ a.val / b.val = c.val) : (Checked.div a b : Tx U256) = pure c := by
+  rw [Checked.div_eq,ite_eq_right h.1]
+  exact congrArg pure ((Word256.eqVal _ _).mpr h.2)
+theorem mod_lits (a b c : U256) (h : b.val ≠ 0 ∧ a.val % b.val = c.val) : (Checked.mod a b : Tx U256) = pure c := by
+  rw [Checked.mod_eq,ite_eq_right h.1]
+  exact congrArg pure ((Word256.eqVal _ _).mpr h.2)
+
+/-! ### An `if` in a View or a Query -/
+
+theorem view_split {α : Type} (p : Prop) [Decidable p] (a b : View α) :
+    (if p then a else b).toTx = if p then a.toTx else b.toTx := by split <;> rfl
+theorem query_split {α : Type} (p : Prop) [Decidable p] (a b : Query α) :
+    (if p then a else b).toTx = if p then a.toTx else b.toTx := by split <;> rfl
+
+/-! ### Words compared as they are
+
+`old < limit` is `old.val < limit.val`, which the reader takes. -/
+
+variable {d : Domain}
+theorem word_lt (a b : Word256 d) : (a < b) = (a.val < b.val) := rfl
+theorem word_le (a b : Word256 d) : (a ≤ b) = (a.val ≤ b.val) := rfl
+theorem word_eq (a b : Word256 d) : (a = b) = (a.val = b.val) := propext (Word256.eqVal a b)
+theorem word_ne (a b : Word256 d) : (a ≠ b) = (a.val ≠ b.val) := congrArg Not (word_eq a b)
+theorem word_beq (a b : Word256 d) : (a == b) = decide (a.val = b.val) := rfl
+theorem word_bne (a b : Word256 d) : (a != b) = !decide (a.val = b.val) := rfl
+private theorem addressEq (a b : Address) : (a = b) ↔ (a.val = b.val) := by cases a; cases b; simp
+theorem addr_lt (a b : Address) : (a < b) = (a.val < b.val) := rfl
+theorem addr_le (a b : Address) : (a ≤ b) = (a.val ≤ b.val) := rfl
+theorem addr_eq (a b : Address) : (a = b) = (a.val = b.val) := propext (addressEq a b)
+theorem addr_ne (a b : Address) : (a ≠ b) = (a.val ≠ b.val) := congrArg Not (addr_eq a b)
+theorem addr_beq (a b : Address) : (a == b) = decide (a.val = b.val) := rfl
+theorem addr_bne (a b : Address) : (a != b) = !decide (a.val = b.val) := rfl
+/-- For `sender == owner.val`. -/
+theorem nat_beq (a b : Nat) : (a == b) = decide (a = b) := rfl
+theorem nat_bne (a b : Nat) : (a != b) = !decide (a = b) := rfl
 
 end Link
 

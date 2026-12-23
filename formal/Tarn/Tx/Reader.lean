@@ -8,6 +8,32 @@ import Tarn.Tx.Export
 namespace Tarn.Read
 open Lean Meta Elab Command Tx
 
+/-- Run `x` with room to read and check a large entry, and with more where the
+    file asks for more. A limit of 0 is none. The options of the file are as
+    they were afterwards. `serial` checks one declaration after another:
+    several of a large entry at once take several times the memory. -/
+def withRoom {α : Type} (x : CommandElabM α) (serial := false) : CommandElabM α := do
+  let atLeast (given least : Nat) := if given == 0 then 0 else max given least
+  let room (o : Options) :=
+    let o := maxRecDepth.set o (atLeast (maxRecDepth.get o) 16000)
+    let o := maxHeartbeats.set o (atLeast (maxHeartbeats.get o) 4000000)
+    if serial then Elab.async.set o false else o
+  let depth := (← get).maxRecDepth
+  modify fun s => {s with maxRecDepth := atLeast depth 16000}
+  try withScope (fun s => {s with opts := room s.opts}) x
+  finally modify fun s => {s with maxRecDepth := depth}
+
+/-- Where `c` is declared, for an error. -/
+private def declared (c : Name) : MetaM MessageData := do
+  let line ← match ← findDeclarationRanges? c with
+    | some r => pure m!":{r.range.pos.line}"
+    | none => pure m!""
+  let env ← getEnv
+  let some i := env.getModuleIdxFor? c | return m!" (this file{line})"
+  let file := env.header.moduleNames[i.toNat]!
+  if [`Tarn,`Init,`Std,`Lean].contains file.getRoot then return m!""
+  return m!" ({file}{line})"
+
 -- An atom carries the underlying Nat in Reading. Keep the U256 constructor
 -- only until its projection or the next checked arithmetic action.
 private def taggedWord (x : Nat) : U256 := Word256.ofNat x
@@ -19,13 +45,21 @@ private partial def scalarArg (e : Expr) : Expr :=
     if t.isAppOfArity ``Word256.val 2 && t.appArg!.consumeMData.isAppOfArity ``taggedWord 1 then
       some t.appArg!.consumeMData.appArg!
     else none
+  let whole := e
   let e := if e.isAppOf ``Word256.val then e.appArg!.consumeMData else e
   -- A word that pure arithmetic made, with its bound.
   if e.isAppOfArity ``Word256.mk 3 then scalarArg (e.getArg! 1) else
   if e.isConstOf ``U256.max then mkRawNatLit U256.max.val
   else if e.isAppOfArity ``U256.field 3 then
     mkApp2 (mkConst ``wand) (mkApp2 (mkConst ``wshr) (e.getArg! 0) (scalarArg e.appArg!)) (e.getArg! 1)
-  else if e.isAppOf ``taggedWord then e.appArg! else e
+  else if e.isAppOf ``taggedWord then e.appArg!
+  -- A literal is its number, and a named word stays the number it names.
+  else if e.isAppOfArity ``OfNat.ofNat 3 && whole.isAppOf ``Word256.val then
+    match (e.getArg! 1).rawNatLit? with
+    | some n => mkRawNatLit (n % 2^256)
+    | none => whole
+  else if e.isConst then whole
+  else e
 
 private def taggedCont (k : Expr) : Expr :=
   .lam `x (mkConst ``Nat) (k.beta #[mkApp (mkConst ``taggedWord) (.bvar 0)]) .default
@@ -96,13 +130,19 @@ private partial def condition (p : Expr) : MetaM Expr := do
     return mkApp2 p.appFn!.appFn! (scalarArg p.appFn!.appArg!) (scalarArg p.appArg!)
   return p
 
+/-- Whether `e` is a zero as it stands. A word that depends on the call is not
+    unfolded to find out: that takes time in the size of its tree. -/
+private def isZero (e : Expr) : MetaM Bool := do
+  if e.hasFVar || e.hasLooseBVars then return false
+  isDefEq e (mkRawNatLit 0)
+
 /-- The same condition as a `Link.Test`, which holds where it does by
     unfolding. -/
 private partial def testOf (p : Expr) : MetaM Expr := do
   let p := p.consumeMData
   let join (c : Name) (a b : Expr) := mkApp2 (mkConst c) a b
   let same : MetaM Expr := do
-    if ← isDefEq p.appArg! (mkRawNatLit 0) then return mkApp (mkConst ``Link.Test.zero) p.appFn!.appArg!
+    if ← isZero p.appArg! then return mkApp (mkConst ``Link.Test.zero) p.appFn!.appArg!
     return join ``Link.Test.eq p.appFn!.appArg! p.appArg!
   if p.isAppOfArity ``Not 1 then return mkApp (mkConst ``Link.Test.not) (← testOf p.appArg!)
   if p.isAppOfArity ``Or 2 then return join ``Link.Test.or (← testOf (p.getArg! 0)) (← testOf p.appArg!)
@@ -251,6 +291,7 @@ private def txHead (e : Expr) : MetaM (Option ActionHead) := do
     return step ``E.size #[] |>.map fun
       | .bind op args k => .bind op args (.lam `size (mkConst ``Nat) (k.beta #[mkApp (mkConst ``DAG.whole) (.bvar 0)]) .default)
       | h => h
+  if a.isAppOfArity ``Link.named 1 then return marked DAG.namedCount #[scalarArg a.appArg!] (taggedCont k)
   if a.isConstOf ``Tx.gas then return marked DAG.lookCount #[mkRawNatLit 0] k
   for (name,kind) in [(``Tx.balance,1),(``Tx.codeSize,2),(``Tx.codeHash,3)] do
     if a.isAppOfArity name 1 then return marked DAG.lookCount #[mkRawNatLit kind,scalarArg a.appArg!] k
@@ -310,11 +351,31 @@ private def txHead (e : Expr) : MetaM (Option ActionHead) := do
     if a.isAppOf ``HSub.hSub then return step ``Tarn.Op.sub pair true
   if (a.find? fun e => e.isConstOf ``tryCatch || e.isConstOf ``tryCatchThe || e.isConstOf ``MonadExceptOf.tryCatch).isSome then
     throwError "no rule for a handler, a revert must propagate"
-  throwError "unsupported Tx primitive {a.getAppFn}"
+  let place ← match a.getAppFn.constName? with
+    | some c => declared c
+    | none => pure m!""
+  throwError "unsupported Tx primitive {a.getAppFn}{place}"
+
+/-- The literal `n` of a test `x = n`. -/
+private def numberOf? (p : Expr) : Option Nat := do
+  let x := p.appArg!
+  let x := if x.isAppOf ``BitVec.toNat then x.appArg! else x
+  if x.isAppOfArity ``OfNat.ofNat 3 then (x.getArg! 1).rawNatLit? else x.rawNatLit?
+
+/-- The test that `e` ends with, where nothing else follows but a revert. -/
+private partial def guarded? (e : Expr) : Option Expr :=
+  let e := e.consumeMData
+  if e.isAppOfArity ``Bind.bind 6 then guarded? e.appArg!
+  else if e.isLambda then guarded? e.bindingBody!
+  else if e.isAppOfArity ``_root_.ite 5 &&
+    [``throw,``MonadExceptOf.throw].any e.appArg!.consumeMData.isAppOf then some (e.getArg! 1)
+  else none
 
 -- Read each alternative in its parent's lexical environment. The exporter
 -- assigns global IDs, while siblings may reuse their local slot numbers.
-private partial def readArms (call : Expr) : ReadM Expr := do
+-- `fault` is given the numbers that chose the arm where an error arose, the
+-- outermost last: one of them is a selector.
+private partial def readArms (fault : IO.Ref (Array Nat)) (call : Expr) : ReadM Expr := do
   let start := (← get).depth
   modify fun s => {s with items := #[]}
   let v ← head #[] call
@@ -327,9 +388,17 @@ private partial def readArms (call : Expr) : ReadM Expr := do
     let c ← test (← condition (t.getArg! 1))
     let pre ← block #[mkApp (mkConst ``Cnd.word) c]
     let parent ← get
-    let yes ← readArms (t.getArg! 3)
+    let within (p : Expr) (x : ReadM Expr) : ReadM Expr := try x catch e =>
+      if let some n := numberOf? p then fault.modify (·.push n)
+      throw e
+    let yes ← within (t.getArg! 1) (readArms fault (t.getArg! 3))
     set parent
-    return mkApp3 (mkConst ``DAG.Arms.sel) pre yes (← readArms t.appArg!)
+    let no := readArms fault t.appArg!
+    -- The last method of a table is read as a guard.
+    let no ← match guarded? t.appArg! with
+      | some p => within p no
+      | none => no
+    return mkApp3 (mkConst ``DAG.Arms.sel) pre yes no
   if t.isAppOf ``Link.leave then
     let xs ← items (← head #[] (← mkListLit (mkConst ``Nat) (← stateWords (t.getArg! 0) t.appArg!).toList))
     return mkApp (mkConst ``DAG.Arms.next) (← block xs.toArray)
@@ -349,9 +418,9 @@ private partial def readArms (call : Expr) : ReadM Expr := do
     let a ← stateOf type vars.tail
     let parent ← get
     let body ← withLocalDeclD `next (← mkArrow type (← mkArrow (mkConst ``Own) (mkConst ``Run))) fun next =>
-      readArms (turn.beta #[vars.head!,a,next])
+      readArms fault (turn.beta #[vars.head!,a,next])
     set parent
-    return mkApp4 (mkConst ``DAG.Arms.loop) pre (mkRawNatLit slot) body (← readArms (rest.beta #[a]))
+    return mkApp4 (mkConst ``DAG.Arms.loop) pre (mkRawNatLit slot) body (← readArms fault (rest.beta #[a]))
   if t.isAppOf ``Tx.relay || t.isAppOf ``Tx.bubble then
     return mkApp2 (mkConst ``DAG.Arms.relay) (toExpr (t.isAppOf ``Tx.relay)) (← block #[])
   if t.isAppOf ``Link.abort then
@@ -364,13 +433,21 @@ private partial def readArms (call : Expr) : ReadM Expr := do
   let xs ← items (← head #[] (if t.isAppOf ``deploy then t.appArg! else t))
   return mkApp (mkConst last) (← block xs.toArray)
 
-elab "ordered_ap% " f:ident : term => do
+/-- The arms of `f`. An error in the arm of a selector stands at its method. -/
+elab "ordered_ap% " f:ident " [" doors:(num ident),* "]" : term => do
   let name ← realizeGlobalConstNoOverloadWithInfo f
+  let fault ← IO.mkRef #[]
   -- A constructor also takes its image and its arguments. Neither may
   -- reach the graph except as the operand of a read of the code.
   forallTelescope (← getConstInfo name).type fun xs _ => do
-    let (tree, _) ← (readArms (mkAppN (mkConst name) xs)).run
+    let whole := (readArms fault (mkAppN (mkConst name) xs)).run
       {imperative := true, action? := some txHead, path := #[name]}
+    let (tree, _) ← try whole catch e =>
+        let doors := doors.getElems.map (·.raw)
+        let door? (n : Nat) := doors.find? (·[0].isNatLit? == some n)
+        let met ← fault.get
+        let some at_ := if doors.size == 1 then doors[0]? else met.reverse.findSome? door? | throw e
+        throwErrorAt at_[1] e.toMessageData
     if tree.hasAnyFVar (fun x => xs.contains (.fvar x)) then
       throwError "the constructor uses its bytes other than through codeArg and deploy"
     return tree
@@ -473,6 +550,13 @@ private def unused (base : Name) : MetaM Name := do
 private def free (base : Name) : MetaM Name := do
   if (← getEnv).contains base then unused base else return base
 
+/-- A method of a table: its selector, the theorem of its link, and where the
+    table names it. -/
+structure Door where
+  selector : Nat
+  link : Name
+  at_ : Syntax
+
 /-- Where the graph's run is while the source is linked: `run`, the tests and
     calls since the last theorem, the theorem that is being proved, and the
     selectors not yet met, each with its method. -/
@@ -480,13 +564,11 @@ private structure Track where
   run : Expr
   count : Nat := 0
   part : Name
-  doors : Array (Nat × Name) := #[]
+  doors : Array Door := #[]
 
-private def Track.door? (t : Track) (p : Expr) : Option Name := do
-  let x := p.appArg!
-  let x := if x.isAppOf ``BitVec.toNat then x.appArg! else x
-  let n ← if x.isAppOfArity ``OfNat.ofNat 3 then (x.getArg! 1).rawNatLit? else x.rawNatLit?
-  (t.doors.find? (·.1 == n)).map (·.2)
+private def Track.door? (t : Track) (p : Expr) : Option Door := do
+  let n ← numberOf? p
+  t.doors.find? (·.selector == n)
 
 /-- Link one bind at a time. The rule's premise supplies the exact next
     expression and state. Pure reads reduce at the head only. -/
@@ -496,15 +578,19 @@ private partial def linkAction (cd hash eq s src : Expr) (run : Option Track := 
   -- the rest after every 16 tests and calls are theorems of their own.
   let at? (t : Option Expr) (n : Nat) : Option Track := do some {← run with run := ← t, count := n}
   let next := (run.map (·.count + 1)).getD 0
-  let rest (s src : Expr) (run : Option Track) (door : Option Name := none) : MetaM Expr := do
+  let rest (s src : Expr) (run : Option Track) (door : Option Door := none) : MetaM Expr := do
     let some t := run | linkAction cd hash eq s src
     let t := match door with
-      | some m => {t with part := m, doors := #[]}
+      | some m => {t with part := m.link, doors := #[]}
       | none => t
+    let located (x : MetaM Expr) : MetaM Expr := match door with
+      | some m => do try x catch e => throwErrorAt m.at_ e.toMessageData
+      | none => x
+    located do
     let h ← linkAction cd hash eq s src (some t)
     unless t.count % 16 == 0 do return h
     let name ← match door with
-      | some m => free m
+      | some m => free m.link
       | none => unused (t.part ++ `part)
     hoist name (← mkEq (mkApp2 src cd s) t.run) h
   if let .letE _ _ v body _ := e then return ← linkAction cd hash eq s (body.instantiate1 v) run
@@ -548,7 +634,7 @@ private partial def linkAction (cd hash eq s src : Expr) (run : Option Track := 
   let tested : MetaM (Option (Expr × Expr)) := match run with
     | some t => nextTest t.run
     | none => return none
-  let continueWith (rule : Expr) (door : Option Name := none) : MetaM Expr := do
+  let continueWith (rule : Expr) (door : Option Door := none) : MetaM Expr := do
     let .forallE _ _ (.forallE _ premise concl _) _ ← inferType rule | throwError "expected a rule"
     let lhs := premise.appFn!.appArg!
     let test := concl.appArg!
@@ -602,7 +688,7 @@ private partial def linkAction (cd hash eq s src : Expr) (run : Option Track := 
         #[cd,s,t,p,i,b,same,← testProof p t (mkApp (mkConst ``Iff.refl) p),k])
     let x := p.appFn!.appArg!
     let y := p.appArg!
-    if p.isAppOf ``Eq && (← isDefEq y (mkRawNatLit 0)) then
+    if p.isAppOf ``Eq && (← isZero y) then
       return ← continueWith (mkApp4 (mkConst ``Link.zero) cd s x k)
     let r := if p.isAppOf ``LE.le then ``Link.le else if p.isAppOf ``LT.lt then ``Link.lt else ``Link.eq
     return ← continueWith (mkApp5 (mkConst r) cd s x y k)
@@ -654,6 +740,7 @@ private theorem not_flag (n : Nat) :
   by_cases h : n = 1 <;> simp [weq, h]
 
 private theorem zero_word : (0 : U256).val = 0 := rfl
+private theorem zero_addr : (0 : Address).val = 0 := rfl
 /-- What a constant field of zero leaves of the test that it fits. -/
 private theorem zero_fits {β : Type} (n : Nat) (d : List Nat) (k : Unit → Tx β) :
     (Core.req (decide (0 ≤ n)) d >>= k) = k () := by
@@ -674,21 +761,136 @@ private def plainTests (e : Expr) : MetaM Expr := Core.transform e (post := fun 
   let i := mkApp2 (mkConst ``instDecidableEqNat) (p.getArg! 1) p.appArg!
   return .done (mkAppN e.getAppFn (e.getAppArgs.set! 2 i)))
 
+/-- An `if` before the rest of its method, or that is all of a View or Query,
+    with the instance of its test as it now reads: simp rewrites a test and
+    keeps the instance of the old one, and then no rule for the `if` applies. -/
+private def retested (e : Expr) : MetaM (Option Expr) := do
+  let at_ ← if e.isAppOfArity ``Bind.bind 6 then pure 4
+    else if e.isAppOfArity ``View.toTx 2 || e.isAppOfArity ``Query.toTx 2 then pure 1 else return none
+  let a := (e.getArg! at_).consumeMData
+  unless a.isAppOfArity ``_root_.ite 5 do return none
+  let want := mkApp (mkConst ``Decidable) (a.getArg! 1)
+  if (← instantiateMVars (← inferType (a.getArg! 2))) == want then return none
+  let some i ← synthInstance? want | return none
+  if i == a.getArg! 2 then return none
+  return some (mkAppN e.getAppFn (e.getAppArgs.set! at_ (mkAppN a.getAppFn (a.getAppArgs.set! 2 i))))
+
 /-- The handler that the action `e` runs first, if it is one of `handlers`. -/
 private def handlerOf (handlers : Array Name) (e : Expr) : Option Name := do
   let a := if e.isAppOfArity ``Bind.bind 6 then (e.getArg! 4).consumeMData else e
-  let a := if a.isAppOf ``View.toTx || a.isAppOf ``Query.toTx then a.appArg!.consumeMData else a
+  let a := if a.isAppOfArity ``View.toTx 2 || a.isAppOfArity ``Query.toTx 2 then a.appArg!.consumeMData else a
   a.getAppFn.constName?.filter handlers.contains
+
+/-- The number of a word that is a literal. -/
+private def literal? (e : Expr) : Option Nat := do
+  let e := e.consumeMData
+  if e.isAppOfArity ``OfNat.ofNat 3 then return (← (e.getArg! 1).rawNatLit?) % 2^256 else none
+
+/-- That the word `e` is a literal other than zero. -/
+private def nonzero? (e : Expr) : MetaM (Option Expr) := do
+  let some n := literal? e | return none
+  if n == 0 then return none
+  let p ← mkAppM ``Ne #[← mkAppM ``Word256.val #[e],mkNatLit 0]
+  return some (← mkDecideProof p)
+
+/-- A checked operation on two literals as the literal that comes out, unless
+    it reverts. -/
+private def folded (e : Expr) : MetaM (Option Simp.Result) := do
+  let rules := [(``HAdd.hAdd,6,``Link.add_lits),(``HSub.hSub,6,``Link.sub_lits),(``Surface.Checked.mul,7,``Link.mul_lits),
+    (``Surface.Checked.div,7,``Link.div_lits),(``Surface.Checked.mod,7,``Link.mod_lits)]
+  let some (op,arity,rule) := rules.find? fun (op,n,_) => e.isAppOfArity op n | return none
+  unless arity == 6 && (e.getArg! 2).isAppOf ``Tx || arity == 7 && (e.getArg! 0).isConstOf ``Tx do return none
+  let (x,y) := (e.getArg! (arity-2),e.getArg! (arity-1))
+  let some a := literal? x | return none
+  let some b := literal? y | return none
+  unless ← isDefEq (← inferType x) (mkConst ``U256) do return none
+  let c? : Option Nat := match op with
+    | ``HAdd.hAdd => some (a+b)
+    | ``HSub.hSub => if b ≤ a then some (a-b) else none
+    | ``Surface.Checked.mul => some (a*b)
+    | ``Surface.Checked.div => if b == 0 then none else some (a/b)
+    | _ => if b == 0 then none else some (a%b)
+  let some c := c? | return none
+  if 2^256 ≤ c then return none
+  let word ← mkNumeral (mkConst ``U256) c
+  let rule := mkApp3 (mkConst rule) x y word
+  let .forallE _ holds _ _ ← inferType rule | return none
+  let proof := mkApp rule (← mkDecideProof holds)
+  let some (_,_,rhs) := (← inferType proof).eq? | return none
+  return some {expr := rhs,proof? := some proof}
+
+/-- A checked product, quotient or remainder as a test and a word. A literal
+    other than zero is the operand to divide by, and needs no test. -/
+private def arithmetic (e : Expr) : MetaM (Option Simp.Result) := do
+  unless e.isAppOfArity ``Surface.Checked.mul 7 || e.isAppOfArity ``Surface.Checked.div 7 || e.isAppOfArity ``Surface.Checked.mod 7 do return none
+  unless (e.getArg! 0).isConstOf ``Tx && (← isDefEq (e.getArg! 3) (mkConst ``U256)) do return none
+  let (a,b) := (e.getArg! 5,e.getArg! 6)
+  let proof ← if e.isAppOf ``Surface.Checked.mul then
+      match ← nonzero? a,← nonzero? b with
+      | some h,_ => pure (mkApp3 (mkConst ``Link.mul_left) a b h)
+      | _,some h => pure (mkApp3 (mkConst ``Link.mul_right) a b h)
+      | _,_ => pure (mkApp2 (mkConst ``Link.mul) a b)
+    else
+      let (known,tested) := if e.isAppOf ``Surface.Checked.div then (``Link.div_known,``Link.div) else (``Link.mod_known,``Link.mod)
+      match ← nonzero? b with
+      | some h => pure (mkApp3 (mkConst known) a b h)
+      | none => pure (mkApp2 (mkConst tested) a b)
+  let some (_,_,rhs) := (← instantiateMVars (← inferType proof)).eq? | throwError "expected an equation"
+  return some {expr := rhs,proof? := some proof}
+
+/-- The helpers that `roots` use, directly or not: the definitions of this
+    file, which are opened without `tx_inline`. What else a file defines is
+    no helper: types, instances, projections and what Lean adds to a
+    definition. One that calls itself and is an action would be opened
+    without end. A function of words may: the reader opens it a call at a
+    time where the arguments are known. Initcode that follows the code stays a
+    name, by which the exporter finds it. -/
+private def helpers (roots : Array Name) (at_ : Name → Option Syntax) : MetaM (Array Name) := do
+  let mut found := #[]
+  let images ← IO.mkRef ({} : NameSet)
+  let mut seen : NameSet := roots.foldl (·.insert ·) {}
+  for root in roots do
+    let mut pending := [root]
+    while !pending.isEmpty do
+      let c := pending.head!
+      pending := pending.tail!
+      let env ← getEnv
+      let .defnInfo info ← getConstInfo c | continue
+      info.value.forEach fun e => do
+        if e.isAppOfArity ``embed 2 then (e.getArg! 0).constName?.forM fun c => images.modify (·.insert c)
+      for d in info.value.getUsedConstants do
+        if seen.contains d || (env.getModuleIdxFor? d).isSome then continue
+        seen := seen.insert d
+        let some (.defnInfo info) := env.find? d | continue
+        if d.isInternalDetail || (← isInstance d) || (← isProjectionFn d) || (← isMatcher d) ||
+          isAuxRecursor env d || isNoConfusion env d || info.type.getForallBody.isSort then continue
+        if ← isRecursiveDefinition d then
+          let r := info.type.getForallBody
+          unless [``Tx,``View,``Query].any r.isAppOf do continue
+          let text := m!"{.ofConstName d}{← declared d} calls itself, and an action cannot. Write it as a loop: `for i in [0:n] do`."
+          match at_ root with
+          | some s => throwErrorAt s text
+          | none => throwError text
+        found := found.push d
+        pending := d :: pending
+  let images ← images.get
+  return found.filter (!images.contains ·)
 
 /-- Normalize typed actions before reification. External tables supply the
     decoder equations in addition to the common source rules. The table is
     normalized with its `handlers` closed. Each is opened on its own where
     the table runs it, and `<name>.<handler>.same` is the proof. -/
-def specializeTx (name : Name) (decls rulesABI : Array Name) (handlers : Array Name := #[]) : CommandElabM Unit := do
+def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (Name × Syntax) := #[]) : CommandElabM Unit := do
   let .defnInfo info ← getConstInfo name | throwError "expected a definition"
   let (value,proof) ← liftTermElabM do
+    let handlers := methods.map (·.1)
+    let at_ (h : Name) := (methods.find? (·.1 == h)).map (·.2)
+    -- The table names every handler, and is no root of its own.
+    let env ← getEnv
+    let roots := (if handlers.isEmpty then decls else handlers).filter fun n => (env.getModuleIdxFor? n).isNone
+    let decls := decls ++ (← helpers roots at_).filter (!handlers.contains ·)
     let mut rules : SimpTheorems := {}
-    for n in rulesABI ++ #[``not_flag,``zero_word,``zero_fits,``flag_word,``flag_nat,``addr_word,``small_word,``field_word,``of_word,``with_word,
+    for n in rulesABI ++ #[``not_flag,``zero_word,``zero_addr,``zero_fits,``flag_word,``flag_nat,``addr_word,``small_word,``field_word,``of_word,``with_word,
         ``View.lift_pure,``View.lift_bind,``View.lift_word,``View.lift_size,``View.lift_value,
         ``View.slot_eq,``View.arg_eq,``View.caller_eq,``View.address_eq,``View.map_eq,
         ``View.bind_eq,``View.pure_eq,``View.lift_eq,
@@ -700,22 +902,35 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (handlers : Array N
         ``Query.hash_eq,``Query.gas_eq,``Query.balance_eq,``Query.codeHash_eq,``Query.codeWords_eq,
         ``Query.replySize_eq,``Query.replyWord_eq,``Query.bubble_eq,``Query.succeed_eq,
         ``Link.call_eq,``Link.callcode_eq,``Link.delegate_eq,``Link.static_eq,``Link.succeed_eq,``Link.bubble_eq,``Link.abort_eq,``Link.abort_bind,``Link.abort_req,``Link.destroy_eq,``Link.create_eq,``Link.installed_eq,``Link.wide,
-        ``decide_eq_true_eq,``Link.range,``Link.settled,``Link.stopped,``Link.split,
+        ``Link.mul_checked,``Link.div_checked,``Link.mod_checked,``Link.mul_viewed,``Link.div_viewed,``Link.mod_viewed,
+        ``Link.mul_asked,``Link.div_asked,``Link.mod_asked,
+        ``Link.word_lt,``Link.word_le,``Link.word_eq,``Link.word_ne,``Link.word_beq,``Link.word_bne,
+        ``Link.addr_lt,``Link.addr_le,``Link.addr_eq,``Link.addr_ne,``Link.addr_beq,``Link.addr_bne,``Link.nat_beq,``Link.nat_bne,
+        ``decide_eq_true_eq,``Link.range,``Link.settled,``Link.stopped,``Link.split,``Link.view_split,``Link.query_split,
         ``Tx.bind_assoc,``Tx.pure_bind,``eq_self,``ite_true,``ite_false,``Bool.false_eq_true] do
       rules ← rules.addConst n
     for n in (accessors.getState (← getEnv)) ++ decls ++
-        #[``Tx.tryCall,``Tx.tryCreate,``CallArray.item,``Element.read,``instElementU256,``instElementAddress] do
+        #[``Tx.tryCall,``Tx.tryCreate,``Link.product,``Link.quotient,``Link.remainder,``CallArray.item,``Element.read,``instElementU256,``instElementAddress] do
       rules ← rules.addDeclToUnfold n
     let config : Simp.Config := {maxSteps := 1000000}
     let closed ← Simp.mkContext config (simpTheorems := #[rules])
+    let base := Simp.mkDefaultMethodsCore #[]
+    let post (e : Expr) : Simp.SimpM Simp.Step := do
+      if let some r ← folded e then return .visit r
+      if let some r ← arithmetic e then return .visit r
+      if let some t ← retested e then return .visit {expr := t}
+      base.post e
     if handlers.isEmpty then
-      let (r,_) ← Meta.simp info.value closed
+      let (r,_) ← Simp.main info.value closed (methods := {base with post})
       return (← plainTests r.expr,← r.getProof)
     for n in handlers do rules ← rules.addDeclToUnfold n
     let opened ← Simp.mkContext config (simpTheorems := #[rules])
     let arm (e : Expr) : Simp.SimpM Simp.Step := do
       let some h := handlerOf handlers e | return .continue
-      let (r,_) ← Meta.simp e opened
+      let (r,_) ← try Simp.main e opened (methods := {base with post}) catch e =>
+        match at_ h with
+        | some s => throwErrorAt s e.toMessageData
+        | none => throw e
       let value ← plainTests r.expr
       let base := name ++ Name.mkSimple h.getString! ++ `same
       -- `specialized.same` is the whole table's.
@@ -723,12 +938,11 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (handlers : Array N
       return .done {expr := value,proof? := some (← hoist own (← mkEq e value) (← r.getProof))}
     -- An arm is taken as the table's rules leave it, before its arguments
     -- are rewritten: what is read is then what one pass over all gives.
-    let methods := Simp.mkDefaultMethodsCore #[]
     let pre (e : Expr) : Simp.SimpM Simp.Step := do
       match ← arm e with
-      | .continue none => methods.pre e
+      | .continue none => base.pre e
       | step => return step
-    let (r,_) ← Simp.main info.value closed (methods := {methods with pre})
+    let (r,_) ← Simp.main info.value closed (methods := {base with pre, post})
     return (← plainTests r.expr,← r.getProof)
   let spec := name ++ `specialized
   liftCoreM <| addDecl (.defnDecl {info with name := spec, value})
@@ -785,7 +999,7 @@ private def embedded (e : Expr) : MetaM (Option Name) := do
     throwError "an entry embeds one initcode"
   return some c
 
-private def linkEntry (name source : Name) (link : Name) (doors : Array (Nat × Name)) : MetaM Unit := do
+private def linkEntry (name source : Name) (link : Name) (doors : Array Door) : MetaM Unit := do
   let lhs := mkConst source
   let words ← dataWords (← getConstInfo source).value!
   let read := mkConst (name ++ `read)
@@ -815,8 +1029,8 @@ private def linkEntry (name source : Name) (link : Name) (doors : Array (Nat × 
   checkEquation (name ++ `stdCore) (mkConst name) rhs pr
 
 /-- Read the entry `f` and prove its equation. The link of each method in
-    `doors`, by selector, is the theorem `link` followed by its name. -/
-def readEntry (f : Syntax) (link : Option Name := none) (doors : Array (Nat × Name) := #[]) : CommandElabM Unit := do
+    `doors` is a theorem of its own. -/
+def readEntry (f : Syntax) (link : Option Name := none) (doors : Array Door := #[]) : CommandElabM Unit := do
   let name ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo f
   let .defnInfo info ← getConstInfo name | throwUnsupportedSyntax
   let create := info.type.isArrow && info.type.getNumHeadForalls == 2 &&
@@ -835,7 +1049,10 @@ def readEntry (f : Syntax) (link : Option Name := none) (doors : Array (Nat × N
   let normalized := mkIdent (`_root_ ++ source)
   let body := mkIdent (`_root_ ++ name ++ `read)
   let ap := mkIdent (`_root_ ++ name ++ `ap)
-  elabCommand (← `(def $ap : DAG.Arms := ordered_ap% $normalized))
+  let numbers := doors.map fun d => (quote d.selector : TSyntax `num)
+  let methods := doors.map fun d => (⟨d.at_⟩ : Ident)
+  elabCommand (← `(def $ap : DAG.Arms := ordered_ap% $normalized [$[$numbers $methods],*]))
+  if (← get).messages.hasErrors then return
   elabCommand (← `(def $body : DAG.Entry := ordered_entry% $ap))
   unless (← get).messages.hasErrors do
     if create then

@@ -47,19 +47,34 @@ def pick (x y : U256) : Tx (List Nat) := tarn_do
 set_option maxRecDepth 16000
 set_option maxHeartbeats 4000000
 
-tx_dispatch dispatch [differ, refuse, join, pick]
+/-- Words and addresses, compared as they are. -/
+@[external "typed(uint256,uint256)(uint256)"]
+def typed (x y : U256) : Tx U256 := tarn_do
+  let sender ← caller
+  let owner ← Book.owner.get
+  Core.req (owner = Address.ofWord sender ∨ owner = 0) []
+  Core.req (x ≠ y && !(x == 7) && y != 0) []
+  if x > 100 then throw (callData 1 [])
+  if owner > 5 then
+    Book.a.set y
+  if x ≤ y then return x
+  else if 3 < y ∧ y ≥ 4 then return y
+  else return 0
+
+tx_dispatch dispatch [differ, refuse, join, pick, typed]
 
 /-- info: 'Conditions.dispatch.stdCore' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms dispatch.stdCore
 
 @[external "same(uint256,uint256)(uint256)"]
 def same (x y : U256) : Tx (List Nat) := tarn_do
-  Core.req (x.val == y.val) []
+  let p ← Book.paused.get
+  Core.req (p == decide (x.val = y.val)) []
   return [x.val]
 
 /-- error: a condition compares words, or joins such tests with `!`, `||` and `&&`, not -/
 #guard_msgs (substring := true) in
-tx_dispatch beq [same]
+tx_dispatch flags [same]
 
 @[external "implies(uint256,uint256)(uint256)"]
 def implies (x y : U256) : Tx (List Nat) := tarn_do
@@ -69,5 +84,10 @@ def implies (x y : U256) : Tx (List Nat) := tarn_do
 /-- error: the reader cannot read -/
 #guard_msgs (substring := true) in
 tx_dispatch arrow [implies]
+
+/-- For `Test.Tx.Frontend`: a helper of another file. -/
+def next (x : U256) : Tx U256 := tarn_do
+  let y ← x + (1 : U256)
+  return y
 
 end Conditions

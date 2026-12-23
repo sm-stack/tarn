@@ -1,0 +1,111 @@
+/- What a first contract writes without being told: checked `*`, `/` and `%`
+   in each kind of method, helpers of the same file without `tx_inline`, and
+   no `set_option`. Below that what the frontend refuses, by its message and
+   its place. The code of such sources is run in tests/checked. -/
+import Test.Tx.Conditions
+
+namespace Frontend
+open Tarn hiding dispatch
+open Tarn.Tx
+
+storage! Shop { price : U256, owner : Address }
+
+def LIMIT : U256 := 1000
+
+def total (count : U256) : Tx U256 := tarn_do
+  let price ← Shop.price.get
+  let all ← price * count
+  return all
+
+/-- A helper of a helper. -/
+def capped (count : U256) : Tx U256 := tarn_do
+  let all ← total count
+  Core.req (all ≤ LIMIT) []
+  return all
+
+@[external "buy(uint256)(uint256)"]
+def buy (count : U256) : Tx U256 := tarn_do
+  let all ← capped count
+  let fee ← all / (100 : U256)
+  let rest ← all % count
+  let sum ← fee + rest
+  return sum
+
+@[external "each(uint256)(uint256)"]
+def each (count : U256) : View U256 := tarn_do
+  let price ← Shop.price.get
+  let one ← price / count
+  return one
+
+@[external "left(uint256)(uint256)"]
+def left (count : U256) : Query U256 := tarn_do
+  let price ← Shop.price.get
+  let rest ← price % count
+  Core.req (rest < LIMIT) []
+  let twice ← (2 : U256) * rest
+  return twice
+
+tx_dispatch dispatch [buy, each, left]
+
+/-- info: 'Frontend.dispatch.stdCore' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms dispatch.stdCore
+
+/-! ### Options -/
+
+open Lean Elab Command in
+/-- The two limits. -/
+private def limits : CommandElabM (Nat × Nat) :=
+  return (maxRecDepth.get (← getOptions),Lean.maxHeartbeats.get (← getOptions))
+
+-- `tx_dispatch` above left the file as it was.
+#eval show Lean.Elab.Command.CommandElabM Unit from do
+  unless (← limits) == (512,200000) do throwError "the limits of the file are {← limits}"
+
+-- Inside a command they are raised, and never below what the file has.
+/-- info: (16000, 4000000) -/
+#guard_msgs in #eval Read.withRoom limits
+set_option maxRecDepth 20000 in
+set_option maxHeartbeats 0 in
+/-- info: (20000, 0) -/
+#guard_msgs in #eval Read.withRoom limits
+
+/-! ### What is refused -/
+
+def again : Nat → U256 → Tx U256
+  | 0, x => pure x
+  | n+1, x => again n x
+
+@[external "loop()(uint256)"]
+def loop : Tx U256 := again 3 5
+
+-- The error stands at the method in the table.
+/--
+@ +1:27...31
+error: again (this file:74) calls itself, and an action cannot. Write it as a loop: `for i in [0:n] do`.
+-/
+#guard_msgs (positions := true) in
+tx_dispatch looping [each, loop]
+
+@[external "bump(uint256)(uint256)"]
+def bump (x : U256) : Tx U256 := Conditions.next x
+
+/--
+@ +1:26...30
+error: unsupported Tx primitive Conditions.next (Test.Tx.Conditions
+-/
+#guard_msgs (substring := true, positions := true) in
+tx_dispatch closed [each, bump]
+
+tx_inline Conditions.next
+tx_dispatch opened [each, bump]
+
+/-- error: two parameters are called who -/
+#guard_msgs in event! Paid (indexed who : Address) (who : U256)
+
+/-- error: two parameters are called who -/
+#guard_msgs in error! Unpaid (who : Address) (who : U256)
+
+-- A parameter may have the name of something the macro uses.
+event! Named (indexed topic : Address) (sel : U256) (from : U256)
+
+end Frontend

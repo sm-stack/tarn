@@ -155,7 +155,7 @@ variable (a b : U256) (R : U256 → TxCall → Own → Prop)
         (W ≤ a.val * b.val → E (.reverts (panicPayload 0x11)))) R E :=
   shell fun cd s k post p fails goes => by
     change Run.wp _ (((liftM (a * b : May U256) : Tx U256) >>= k) cd s) post
-    rw [Run.mul_checked]
+    rw [Link.mul_checked]
     exact Run.wp_checkedMul.mpr ⟨fun h => goes _ _ (p.1 h _ rfl),fun h => fails _ trivial (p.2 h)⟩
 
 @[spec high] theorem div_triple :
@@ -164,7 +164,7 @@ variable (a b : U256) (R : U256 → TxCall → Own → Prop)
         (b.val = 0 → E (.reverts (panicPayload 0x12)))) R E :=
   shell fun cd s k post p fails goes => by
     change Run.wp _ (((liftM (a / b : May U256) : Tx U256) >>= k) cd s) post
-    rw [Run.div_checked]
+    rw [Link.div_checked]
     exact Run.wp_checkedDiv.mpr ⟨fun h => goes _ _ (p.1 h _ rfl),fun h => fails _ trivial (p.2 h)⟩
 
 @[spec high] theorem mod_triple :
@@ -173,7 +173,7 @@ variable (a b : U256) (R : U256 → TxCall → Own → Prop)
         (b.val = 0 → E (.reverts (panicPayload 0x12)))) R E :=
   shell fun cd s k post p fails goes => by
     change Run.wp _ (((liftM (a % b : May U256) : Tx U256) >>= k) cd s) post
-    rw [Run.mod_checked]
+    rw [Link.mod_checked]
     exact Run.wp_checkedMod.mpr ⟨fun h => goes _ _ (p.1 h _ rfl),fun h => fails _ trivial (p.2 h)⟩
 end
 
