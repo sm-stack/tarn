@@ -277,13 +277,20 @@ syntax armList := " [" ident,* "]"
 
 /-- `tx_segments entry code witness cuts states [names]` proves `bytecode`, an arm
     of the table at a time. Without the list the names are `armNames`. -/
-elab "tx_segments " source:ident runtime:ident w:ident l:ident states:ident names:(armList)? : command => do
+elab "tx_segments " source:ident runtime:ident w:ident l:ident states:ident names:(armList)? : command => Read.withRoom (serial := true) do
   let src ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo source
   let (body,fuses) ← addFused (mkIdent (`_root_ ++ src ++ `read))
   let flow := (← liftTermElabM do unsafe Term.evalTerm Entry (mkConst ``Entry) body).body
-  let labels ← match names with
+  let arms := flow.methods.length
+  let labels : Array Ident ← match names with
     | some xs => pure (xs.raw[1].getSepArgs.map (⟨·⟩))
     | none => armNames source src flow
+  -- Before any proof, which would only say that two numbers differ.
+  if labels.size != arms then
+    let at_ : Syntax := (names.map (·.raw)).getD source
+    throwErrorAt at_ "{src} has {arms} arms and {labels.size} names. Leave the list out, or name the arms: one for each method in the order of the table, and one more for each way to go on after a call"
+  if let some x := labels.find? fun x => 1 < labels.toList.countP (·.getId == x.getId) then
+    throwErrorAt x "two arms are named {x.getId}"
   let eq := mkIdent (`_root_ ++ src ++ `stdCore)
   let upperProof := mkIdent `upperCheck
   addUpper body w

@@ -161,27 +161,14 @@ fn library_note(formal: &Path) -> &'static str {
     }
 }
 
-/// How many names `tx_segments` takes after `states` and, where Statements has
-/// another number of them, a list to put there. A name is only a label.
-fn arm_names(statements: &str, entry: &str, arms: usize) -> String {
-    let count = format!("tx_segments takes {arms} name{} in states [..]", if arms == 1 { "" } else { "s" });
-    let command = format!("\ntx_segments {entry} ");
-    let list = statements.split_once(&command)
-        .and_then(|(_, rest)| rest.split_once("states [")?.1.split_once(']'))
-        .map(|(names, _)| names.split(',').map(str::trim).filter(|n| !n.is_empty()).collect::<Vec<_>>());
-    let Some(mut names) = list.map(|l| l.into_iter().map(str::to_owned).collect::<Vec<_>>()) else {
-        return count;
-    };
-    let had = names.len();
-    if had == arms {
-        return format!("{count}, as many as formal/Statements.lean has");
-    }
-    names.truncate(arms);
-    for i in had..arms {
-        let fresh = (i + 1..).map(|n| format!("arm{n}")).find(|n| !names.contains(n));
-        names.extend(fresh);
-    }
-    format!("{count}, and formal/Statements.lean has {had}. The names are yours to choose. Put there:\n  states [{}]", names.join(", "))
+/// What to say where Statements names the arms of the code and has another
+/// number of names. The library names them after the methods without a list.
+fn arm_names(statements: &str, entry: &str, arms: usize) -> Option<String> {
+    let (_, rest) = statements.split_once(&format!("\ntx_segments {entry} "))?;
+    // The list ends the command, and is not one of a command below.
+    let (list, _) = rest.split("\ntx_").next()?.split_once("states [")?.1.split_once(']')?;
+    let had = list.split(',').filter(|n| !n.trim().is_empty()).count();
+    (had != arms).then(|| format!("The code has {arms} arms, and formal/Statements.lean names {had} after `states`. Leave the list out, and each is called after its method, or give one name for each."))
 }
 
 /// Build `modules` and run one step of TxProbe.lean on them, in one Lean
@@ -363,11 +350,10 @@ impl TxProject {
         if let Some(name) = &self.constructor {
             self.create(name)?;
         }
-        // Last, below the traces, since it may ask for an edit. An entry
-        // without methods is proved in one piece and has no names.
+        // Last, below the traces, since it asks for an edit.
         let statements = fs::read_to_string("Statements.lean").unwrap_or_default();
-        if arms != "0" {
-            println!("{}", arm_names(&statements, &self.entry, arms.parse()?));
+        if let Some(said) = arm_names(&statements, &self.entry, arms.parse()?) {
+            println!("{said}");
         }
         Ok(())
     }
@@ -534,18 +520,16 @@ mod tests {
     }
 
     #[test]
-    fn a_build_says_how_many_names_the_arms_take() {
-        let statements = "/- tx_segments -/\ntx_segments dispatch code witness cuts states [got, pay,\n  payDone]\n";
-        for (arms, expected) in [
-            (3, "takes 3 names in states [..], as many as formal/Statements.lean has"),
-            (5, "has 3. The names are yours to choose. Put there:\n  states [got, pay, payDone, arm4, arm5]"),
-            (1, "takes 1 name in states [..], and formal/Statements.lean has 3. The names are yours to choose. Put there:\n  states [got]"),
-        ] {
-            let said = arm_names(statements, "dispatch", arms);
-            assert!(said.ends_with(expected), "{said}");
+    fn a_build_asks_for_names_only_where_a_list_has_another_number() {
+        let named = "/- tx_segments -/\ntx_segments dispatch code witness cuts states [got, pay,\n  payDone]\n";
+        let without = "\ntx_segments dispatch code witness cuts states\n\ntx_segments other code witness cuts states [a]\n";
+
+        let said = arm_names(named, "dispatch", 4).unwrap();
+
+        assert!(said.contains("has 4 arms") && said.contains("names 3") && said.contains("Leave the list out"), "{said}");
+        for (statements, arms) in [(named, 3), (without, 4), ("", 2)] {
+            assert_eq!(arm_names(statements, "dispatch", arms), None);
         }
-        assert_eq!(arm_names("", "dispatch", 2), "tx_segments takes 2 names in states [..]");
-        assert!(arm_names("\ntx_segments d a b c states [arm3]", "d", 3).ends_with("states [arm3, arm2, arm4]"));
     }
 
     #[test]
