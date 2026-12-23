@@ -72,6 +72,26 @@ fn a_search_asked_again_under_other_names_gives_the_same_for_the_same_work() {
 }
 
 #[test]
+fn a_search_of_an_array_kernel_is_not_taken_for_one_without() {
+    // Arrange: operands further down than three moves reach, where a kernel
+    // with an array alone brings them up another way.
+    let op = reads(vec![0, 1, 2, 3], vec![]);
+    let ask = |array_base| {
+        let opt = Options { max_moves: 3, max_swap: 16, array_base, ..Options::default() };
+        worked(|| arrangements_new(&[0, 1, 2, 3, 4, 5, 6, 7], &op, &[1; 8], &[false; 8], &opt, false, &[]))
+    };
+
+    // Act
+    let plain = ask(0);
+    let array = ask(32);
+
+    // Assert: each its own, in whichever order they are asked.
+    assert!(plain.0.is_empty());
+    assert_eq!(array.0.len(), 1);
+    assert_eq!((ask(0), ask(32)), (plain, array));
+}
+
+#[test]
 fn deep_swap_exposes_a_last_use_below_the_default_window() {
     let mut op = reads(vec![10, 0], vec![]);
     op.commutes = true;

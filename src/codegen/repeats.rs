@@ -48,11 +48,13 @@ impl Repeat {
         let mut names: Vec<u32> = Vec::with_capacity(start.len());
         let mut key = Vec::with_capacity(64 + 2 * (start.len() + op.req.len()) + 40 * op.imms.len());
         let runs = if opt.objects { u64::MAX } else { opt.runs };
-        for number in [opt.max_moves, opt.slack, opt.max_swap, opt.reach, opt.kept_from, start.len(), op.req.len()] {
+        for number in [opt.max_moves, opt.slack, opt.max_swap, opt.reach, opt.kept_from, start.len(), op.req.len(), op.imms.len()] {
             key.extend(u32::try_from(number).ok()?.to_le_bytes());
         }
         key.extend(runs.to_le_bytes());
-        key.push(u8::from(opt.places > 0) | u8::from(op.commutes) << 1 | u8::from(op.is_call()) << 2);
+        // With an array a short search that finds nothing goes on another way.
+        let array = opt.array_base > 0;
+        key.push(u8::from(opt.places > 0) | u8::from(op.commutes) << 1 | u8::from(op.is_call()) << 2 | u8::from(array) << 3);
         for &slot in start.iter().chain(&op.req) {
             if slot & IMM == 0 && !names.contains(&slot) { names.push(slot); }
             key.push(name(&names, slot)?);
