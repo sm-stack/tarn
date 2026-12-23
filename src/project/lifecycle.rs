@@ -1,6 +1,6 @@
 //! The life of a stateful project outside this repository: `init --tx`,
 //! `check`, `ship`, `export --sol` and `forge test`, with the library as a path
-//! and as a git dependency.
+//! and as a git dependency, and the hints for a first contract's mistakes.
 use super::{tarn_command as tarn, LAKE};
 use std::{fs, path::Path, process::Command};
 
@@ -79,6 +79,60 @@ fn a_new_tx_project_ships_and_passes_forge_test_as_it_is() {
     let log = tarn(&project, &["ship"], false);
     assert_eq!(stages(&log), ["check"], "{log}");
     assert!(log.contains("[E019] formal/Main.lean:") && log.contains("wmul"), "{log}");
+}
+
+/// Each is a mistake in the Main.lean that `init --tx` wrote, with the code
+/// that the hint asks for in its place where that is short.
+#[test]
+fn mistakes_in_a_first_contract_get_a_hint_that_works() {
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let tmp = tempfile::tempdir().unwrap();
+    let project = tmp.path().join("mycounter");
+    tarn(tmp.path(), &["init", "--tx", "mycounter"], true);
+    let main = project.join("formal/Main.lean");
+    let counter = fs::read_to_string(&main).unwrap();
+    let edit = |from: &str, to: &str| {
+        assert_eq!(counter.matches(from).count(), 1, "{from}");
+        fs::write(&main, counter.replace(from, to)).unwrap();
+    };
+    let refused = |hint: &str| {
+        let log = tarn(&project, &["check"], false);
+        assert!(log.contains("[E019] formal/Main.lean:") && log.contains(hint), "{hint}\n{log}");
+        log
+    };
+    let sum = "  let new ← old + (1 : U256)\n";
+    let method = "/-- Adds one and returns";
+
+    edit(sum, "  let two : U256 := 2\n  let new ← old * two\n");
+    let log = refused("Core.req (decide (a.val = 0 ∨ wdiv p a.val = b.val)) []");
+    let lines: Vec<_> = log.lines().skip_while(|l| !l.contains("let p := wmul")).take(3).map(|l| l.trim()).collect();
+    let product = lines.join("\n  ").replace("a.val", "old.val").replace("b.val", "two.val").replace("let c ", "let new ");
+    edit(sum, &format!("  let two : U256 := 2\n  {product}\n"));
+    tarn(&project, &["check"], true);
+
+    let helper = "def next (old : U256) : Tx U256 := tarn_do\n  let new ← old + (1 : U256)\n  return new\n";
+    let called = counter.replace(sum, "  let new ← next old\n");
+    fs::write(&main, called.replace(method, &format!("{helper}\n{method}"))).unwrap();
+    refused("tx_inline <helper>");
+    fs::write(&main, called.replace(method, &format!("{helper}tx_inline next\n\n{method}"))).unwrap();
+    tarn(&project, &["check"], true);
+
+    edit(sum, &format!("  Core.req (old.val % 2 = 0) []\n{sum}"));
+    refused("wmod x.val 2 in place of x.val % 2");
+    edit(sum, &format!("  Core.req (wmod old.val 2 = 0) []\n{sum}"));
+    tarn(&project, &["check"], true);
+
+    edit("storage! Counter { value : U256 }", "storage! Counter { value : Nat }");
+    refused("Storage fields are Bool, Address, U8 to U256");
+
+    edit("def count : View U256 := Counter.value.get", "def count : View U256 := tarn_do\n  let x ← Counter.value.get\n  Core.req (x.val ≠ 0) []\n  return x");
+    refused("is a Query");
+    edit("def count : View U256 := Counter.value.get", "def count : Query U256 := tarn_do\n  let x ← Counter.value.get\n  Core.req (x.val ≠ 0) []\n  return x");
+    tarn(&project, &["check"], true);
+
+    // Zero seconds are too few for any equation.
+    edit("tx_dispatch dispatch", "set_option tarn.kernelSeconds 0\ntx_dispatch dispatch");
+    refused("set_option tarn.kernelSeconds 300");
 }
 
 /// Lake clones a git dependency below the project. The source path has to
