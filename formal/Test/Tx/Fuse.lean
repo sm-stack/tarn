@@ -145,6 +145,30 @@ example : ([.finish [],.revert (.words []),.destroys 1,.relay true,.pass,.deploy
 example : kept (.write false 8 1 (.read .caller 4 (.write false 8 3 (.finish [])))) = true := by decide +kernel
 example : kept (.read (.slot 8) 5 (.read .caller 4 (.read (.slot 8) 6 (.finish [6])))) = true := by decide +kernel
 
+/-! ### Slots of one struct -/
+
+-- 1, 3 and 4 are the first slot and the two after it, 5 is the second one
+-- again with the constant first, and 6 is a slot that is known no further.
+private def slots : Nodes :=
+  [.num 1,.word 4,.num 2,.op .add [1,0],.op .add [1,2],.op .add [0,1],.word 36,.op .add [6,0],.wvar 8,.wvar 9,
+    .num (2^256+1),.op .add [1,10],.num 0,.op .add [1,12]]
+private def fusedAt (p : Flow) : Flow := (Entry.mk slots p).fuse.body
+private def keptAt (p : Flow) : Bool := fusedAt p == p
+
+example : (Entry.mk slots .pass).plain = true := by decide +kernel
+-- A write of one leaves what is known of another, and no read of another
+-- keeps an older write of the first.
+example : ([(1,3),(3,1),(3,4),(4,5)] : List (Nat × Nat)).all (fun (x,y) =>
+    fusedAt (.read (.slot x) 8 (.write false y 6 (.read (.slot x) 9 (.finish [9])))) ==
+      .read (.slot x) 8 (.write false y 6 (.alias 8 9 (.finish [9]))) &&
+    fusedAt (.write false x 1 (.read (.slot y) 8 (.write false x 6 (.finish [8])))) ==
+      .read (.slot y) 8 (.write false x 6 (.finish [8]))) = true := by decide +kernel
+-- One slot in two forms, a slot of another struct, and two constants that are
+-- one word modulo 2^256.
+example : ([(3,5),(3,7),(1,6),(4,7),(3,11),(1,13)] : List (Nat × Nat)).all (fun (x,y) =>
+    keptAt (.read (.slot x) 8 (.write false y 6 (.read (.slot x) 9 (.finish [9])))) &&
+    keptAt (.write false x 1 (.read (.slot y) 8 (.write false x 6 (.finish [8]))))) = true := by decide +kernel
+
 -- Nothing is done where words have other numbers than their nodes.
 example : (Entry.mk [.num 5,.wvar 2,.wvar 1] (.write false 0 1 (.write false 0 2 .pass))).fuse.body =
     .write false 0 1 (.write false 0 2 .pass) := by decide +kernel

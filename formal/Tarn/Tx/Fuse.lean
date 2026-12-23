@@ -15,7 +15,8 @@
    one: a static frame halts at the write and would revert at the check. No
    question may stand between, a STATICCALL neither: whoever answers sees
    what is written by then. Two keys are one where their nodes have the same
-   form; they differ only where both are constants. -/
+   form. They differ only where both are constants, or one word and two
+   constants added to it, as fields of one struct are. -/
 import Tarn.Tx.Flow
 
 namespace Tarn.Tx.DAG
@@ -41,11 +42,23 @@ def twin (c : Ctx) : Nat → Nat → Nat → Bool
     | some (.hash xs cs),some (.hash ys ds) => decide (cs = ds) && alike (twin c n) x y xs ys
     | _,_ => false
 
-/-- Two constants that differ. -/
+/-- A node as another one and a constant that is added to it. -/
+def offset (c : Ctx) (x : Nat) : Nat × Nat :=
+  match c.node x with
+  | some (.op .add [a,b]) => match c.node b,c.node a with
+    | some (.num k),_ => cond (allBelowB x [a,b]) (a,k) (x,0)
+    | _,some (.num k) => cond (allBelowB x [a,b]) (b,k) (x,0)
+    | _,_ => (x,0)
+  | _ => (x,0)
+
+/-- One word with two constants added that differ. -/
+def shifted (c : Ctx) (p q : Nat × Nat) : Bool := !Nat.beq (p.2 % W) (q.2 % W) && twin c 8 p.1 q.1
+
+/-- Two constants that differ, or one word with two of them added. -/
 def apart (c : Ctx) (x y : Nat) : Bool :=
   match c.node x,c.node y with
   | some (.num a),some (.num b) => !Nat.beq a b
-  | _,_ => false
+  | _,_ => shifted c (offset c x) (offset c y)
 
 /-- Every bound word is read by the node of its own number, so a node does
     not depend on the words after it. -/
@@ -154,18 +167,18 @@ def forward (c : Ctx) (n : Nat) : Known → Flow → Flow
   | ks,.reply off j p => .reply off j (forward c n (ks.keep j) p)
   | _,p => p
 
-/-- A read of something other than store `t`. -/
-def Read.other (t : Bool) (q : Read) : Bool :=
+/-- A read of something other than the key at node `x` of store `t`. -/
+def Read.other (c : Ctx) (t : Bool) (x : Nat) (q : Read) : Bool :=
   match q.store with
-  | some (t',_) => t' != t
+  | some (t',y) => t' != t || apart c x y
   | none => true
 
-/-- The key at node `x` of store `t` is written again before a read of
-    that store or a way out. Only a frame that is `live`, so no static one,
+/-- The key at node `x` of store `t` is written again before a read that may
+    be of it or a way out. Only a frame that is `live`, so no static one,
     may meet a check on the way. After a write or a log it is. -/
 def covered (c : Ctx) (n : Nat) (t : Bool) (x : Nat) : Bool → Flow → Bool
   | l,.alias _ j p | l,.arg _ j p => Nat.blt x j && covered c n t x l p
-  | l,.read q j p => q.other t && Nat.blt x j && covered c n t x l p
+  | l,.read q j p => q.other c t x && Nat.blt x j && covered c n t x l p
   | _,.write t' x' _ p => (t' == t && twin c n x x') || covered c n t x true p
   | _,.log _ _ p => covered c n t x true p
   | l,.require _ _ p => l && covered c n t x l p
@@ -256,15 +269,44 @@ theorem twin_ok (hc : CtxOk g c) (e : Kernel.Env) : ∀ n x y, twin c n x y = tr
       rw [Kernel.den_hash _ _ _ _ _ (ctx_node hc ha) la,Kernel.den_hash _ _ _ _ _ (ctx_node hc hb) lb,of_decide_eq_true cuts,eq]
     · cases h
 
+theorem offset_ok (hc : CtxOk g c) (e : Kernel.Env) (x : Nat) :
+    value g cd e x % W = (value g cd e (offset c x).1 + (offset c x).2) % W := by
+  unfold offset
+  split
+  · rename_i a b hx
+    have sum (h : allBelowB x [a,b] = true) : value g cd e x = (value g cd e a + value g cd e b) % W :=
+      Kernel.den_op _ _ _ _ _ (ctx_node hc hx) (allBelowB_sound _ h)
+    have num {y k} (h : c.node y = some (.num k)) : value g cd e y = k :=
+      Kernel.den_num _ _ _ _ _ (ctx_node hc h)
+    split
+    · rename_i k hb
+      cases h : allBelowB x [a,b]
+      · rfl
+      · simp only [Bool.cond_true,sum h,num hb,Nat.mod_mod]
+    · rename_i k ha _
+      cases h : allBelowB x [a,b]
+      · rfl
+      · simp only [Bool.cond_true,sum h,num ha,Nat.mod_mod,Nat.add_comm]
+    · rfl
+  · rfl
+
 theorem apart_ok (hc : CtxOk g c) (e : Kernel.Env) {x y} (h : apart c x y = true) : value g cd e x ≠ value g cd e y := by
   unfold apart at h
-  split at h <;> try contradiction
-  rename_i a b ha hb
-  unfold value
-  rw [Kernel.den_num _ _ _ _ _ (ctx_node hc ha),Kernel.den_num _ _ _ _ _ (ctx_node hc hb)]
-  intro eq
-  subst eq
-  simp at h
+  split at h
+  · rename_i a b ha hb
+    unfold value
+    rw [Kernel.den_num _ _ _ _ _ (ctx_node hc ha),Kernel.den_num _ _ _ _ _ (ctx_node hc hb)]
+    intro eq
+    subst eq
+    simp at h
+  · obtain ⟨ne,same⟩ := Bool.and_eq_true_iff.mp h
+    intro eq
+    have l := offset_ok (cd := cd) hc e x
+    have r := offset_ok (cd := cd) hc e y
+    rw [eq,r,twin_ok (cd := cd) hc e _ _ _ same] at l
+    refine absurd ?_ (Nat.ne_of_beq_eq_false (Bool.not_eq_true' _ ▸ ne))
+    unfold W at l ⊢
+    omega
 
 private theorem named_avoids : ∀ (g : Nodes) i n j, named i g = true → i + n ≤ j → (g.take n).all (avoids [j]) = true
   | [],_,_,_,_,_ => by simp
@@ -740,9 +782,18 @@ private theorem update_swap (t t' : Bool) (s : Own) (k a k' b : Nat) (h : ¬ (t 
 private theorem update_emit (t : Bool) (s : Own) (k a : Nat) (l : Log) :
     (update t s k a).emit l = update t (s.emit l) k a := by cases t <;> rfl
 
-private theorem other_get {q : Read} {t} (h : q.other t = true) (s : Own) (k a : Nat) (v : Nat → Nat) :
-    q.get cd (update t s k a) ex v = q.get cd s ex v := by
-  cases q <;> cases t <;> first | rfl | cases h
+private theorem other_get (hc : CtxOk g c) (e : Kernel.Env) {q : Read} {t x} (h : q.other c t x = true) (s : Own) (a : Nat) :
+    q.get cd (update t s (value g cd e x) a) ex (value g cd e) = q.get cd s ex (value g cd e) := by
+  unfold Read.other at h
+  split at h
+  · rename_i t' y eq
+    rw [store_get eq,store_get eq,held_update,ite_eq_right]
+    rintro ⟨same,key⟩
+    rcases Bool.or_eq_true_iff.mp h with ne | ne
+    · simp [same] at ne
+    · exact apart_ok hc e ne key.symm
+  · rename_i none
+    cases q <;> cases t <;> first | rfl | cases none
 
 /-- A covered write leaves no trace. -/
 theorem covered_eval (hc : CtxOk g c) (hn : named 0 g = true) (n t x) (ex : Extra) (k : Tail) :
@@ -760,7 +811,7 @@ theorem covered_eval (hc : CtxOk g c) (hn : named 0 g = true) (n t x) (ex : Extr
   | read q j p ih =>
     intro l e s a h
     simp only [covered,Bool.and_eq_true] at h
-    simp only [Flow.eval,other_get h.1.1]
+    simp only [Flow.eval,other_get hc e h.1.1]
     have := ih l (bindWord e j (q.get cd s ex (value g cd e))) s a h.2
     rwa [value_bind hn (Nat.blt_eq.mp h.1.2)] at this
   | write t' x' y p ih =>
