@@ -41,6 +41,17 @@ private def scalar (id : Syntax) (ty : String) : CommandElabM Term := match ty w
       | some bits => `(Scalar.uint $(quote bits))
       | none => throwErrorAt id "unsupported Tx argument {ty}"
 
+/-- The type of the ABI of a result that is one word, and that word. -/
+private def resultWord? (type : Expr) (x : Ident) : CommandElabM (Option (String × Term)) := do
+  let same (t : Expr) := liftTermElabM <| isDefEq type t
+  if ← same (mkConst ``U256) then return some ("uint256",← `(($x).val))
+  if ← same (mkConst ``Address) then return some ("address",← `(($x).val))
+  if ← same (mkConst ``Bytes32) then return some ("bytes32",← `(($x).val))
+  if ← same (mkConst ``Bool) then return some ("bool",← `(boolWord $x))
+  let type ← liftTermElabM <| whnfR type
+  unless type.isAppOf ``IntN do return none
+  return some (s!"int{← liftTermElabM <| ABI.intWidth type}",← `(($x).val))
+
 private def buildMethod (id : Ident) : CommandElabM (Name × Term) := do
   let n ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo id
   let some (_,sig) := (ABI.routes.getState (← getEnv)).find? (·.1 == n)
@@ -74,11 +85,17 @@ private def buildMethod (id : Ident) : CommandElabM (Name × Term) := do
       | none => `($app $taken*)
   if result.isAppOf ``View then app ← `(View.toTx $app)
   if result.isAppOf ``Query then app ← `(Query.toTx $app)
-  if ← liftTermElabM <| isDefEq result.appArg! (mkConst ``U256) then
-    unless outs == #["uint256"] do throwErrorAt id "expected uint256 result"
-    app ← `($app >>= fun x : U256 => pure [x.val])
-  else unless ← liftTermElabM <| isDefEq result.appArg! (toTypeExpr (List Nat)) do
-    throwErrorAt id "expected U256 or ABI words"
+  let value := result.appArg!
+  let given := "(" ++ String.intercalate "," outs.toList ++ ")"
+  let x := mkIdent `x
+  if let some (ty,word) ← resultWord? value x then
+    unless outs == #[ty] do throwErrorAt id "a method that returns {value} has the results ({ty}), not {given}"
+    app ← `($app >>= fun $x => pure [$word])
+  else if ← liftTermElabM <| isDefEq value (mkConst ``Unit) then
+    unless outs.isEmpty do throwErrorAt id "a method that returns Unit has the results (), not {given}"
+    app ← `(quiet $app)
+  else unless ← liftTermElabM <| isDefEq value (toTypeExpr (List Nat)) do
+    throwErrorAt id "a method returns Unit, one word of the ABI or a List Nat with a word for each result, not {value}"
   return (n, ← `(method $(quote sel) $(quote pay) [$params,*] (fun $xs => $app)))
 
 -- A receive or fallback handler. Only a fallback may lack `payable`.
