@@ -410,7 +410,7 @@ def look (g : Nodes) (w : Witness) (code : List Nat) (s : CState) (q : Look) (j 
   let ts := drop q.args.length s.tags
   if opcode code s.pc = some (q.op,s.pc+1) ∧ operands g w s.tags q.args = true ∧
       (bare w.low).node r = some (.wvar j) ∧ fresh w.low j r ts = true then
-    some ⟨s.pc+1,.is r :: ts,[]⟩
+    some ⟨s.pc+1,.is r :: ts,remember (live r) s.mem⟩
   else none
 
 theorem look_ok {z g w code cd} {ex : Extra} {s q j t k} (v : Valid g w)
@@ -431,7 +431,7 @@ theorem look_ok {z g w code cd} {ex : Extra} {s q j t k} (v : Valid g w)
   subst eq
   have go (n : Nat) : From cd (ex.full code) (frame ⟨s.pc+1,n % W :: rest,mem⟩ own ex.ret) (k (bindWord e j (n % W)) own) :=
     have lt : n % W < W := Nat.mod_lt _ (by decide)
-    next _ _ _ (reach_bind hz j _) (bounded he lt) ⟨rfl,bound v lt node fr hs,memOk_nil' _⟩
+    next _ _ _ (reach_bind hz j _) (bounded he lt) ⟨rfl,bound v lt node fr hs,rebind_mem fr _ hm.2.2⟩
   cases q <;> simp only [Look.eval] <;> rw [From] <;>
     exact ⟨1,_,by simp only [segment,EVM.step,frame,dec,Look.op,Look.args,EVM.execute,List.map_cons,List.map_nil,
       List.cons_append,List.nil_append],go⟩

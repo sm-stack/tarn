@@ -76,7 +76,7 @@ def load (g : Nodes) (w : Witness) (code : List Nat) (s : CState) (q : Read) (j 
   let ts := drop q.args.length s.tags
   if opcode code s.pc = some (q.op,s.pc+1) ∧ operands g w s.tags q.args = true ∧
       (bare w.low).node r = some (.wvar j) ∧ fresh w.low j r ts = true then
-    some ⟨s.pc+1,.is r :: ts,[]⟩
+    some ⟨s.pc+1,.is r :: ts,remember (live r) s.mem⟩
   else none
 
 abbrev Tail := Kernel.Env → Own → Run
@@ -118,7 +118,7 @@ theorem load_ok {z g w code cd ex s q j t k} (v : Valid g w)
     simp only [bindWord,put]
     split <;> first | exact ha | exact he k
   refine onward (m' := frame ⟨s.pc+1,a::rest,m.mem⟩ own ex.ret) ?_
-    (next _ _ _ ⟨reach_bind hz j a,near⟩ bound ⟨rfl,⟨⟨?_,ha⟩,rebind fr a hs⟩,memOk_nil' _⟩)
+    (next _ _ _ ⟨reach_bind hz j a,near⟩ bound ⟨rfl,⟨⟨?_,ha⟩,rebind fr a hs⟩,rebind_mem fr a hm.2.2⟩)
   · rw [EVM.step,show (frame m own ex.ret).pc = s.pc from hm.1,dec]
     obtain ⟨pc,st,mem⟩ := m
     simp only at eq

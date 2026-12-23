@@ -239,4 +239,91 @@ theorem rebind {g j r ts cd e st} (h : fresh g j r ts = true) (a : Nat)
     · exact hx
     · exact hx
 
+/-! ### Memory where words are bound again -/
+
+/-- The writes remembered. One whose tag `p` refuses is no longer known, but
+    stays in its place: without it an older write there would be found. -/
+def remember (p : Tag → Bool) : List Seg → List Seg
+  | [] => []
+  | w::ws =>
+    match w.place with
+    | .lit off => cond (p w.tag) w {w with place := .gone off} :: remember p ws
+    | .gone _ => w :: remember p ws
+    | _ => []
+
+private theorem remember_word {p asm} : ∀ {ws o t}, wordTag asm (remember p ws) o = some t →
+    wordTag none ws o = some t ∧ p t = true
+  | [],_,_,h => by cases h
+  | w::ws,o,t,h => by
+    obtain ⟨place,len,tag,start⟩ := w
+    cases place <;> simp only [remember] at h <;> try cases h
+    · cases ok : p tag <;> simp only [ok,cond_true,cond_false,wordTag,Place.reach] at h ⊢
+      · split at h <;> try contradiction
+        rename_i off out
+        have ne : ¬(off = o ∧ len = 32 ∧ start = 0) := by omega
+        rw [ite_eq_right ne,ite_eq_left out]
+        exact remember_word h
+      · split at h
+        · rename_i at_
+          cases h
+          exact ⟨by rw [ite_eq_left at_],ok⟩
+        · rename_i ne
+          rw [ite_eq_right ne]
+          split at h <;> try contradiction
+          rename_i out
+          rw [ite_eq_left out]
+          exact remember_word h
+    · simp only [wordTag,Place.reach] at h ⊢
+      split at h <;> try contradiction
+      rename_i out
+      rw [ite_eq_left out]
+      exact remember_word h
+
+private theorem remember_byte {p asm} : ∀ {ws k t i}, byteTag asm (remember p ws) k = some (t,i) →
+    byteTag none ws k = some (t,i) ∧ p t = true
+  | [],_,_,_,h => by cases h
+  | w::ws,k,t,i,h => by
+    obtain ⟨place,len,tag,start⟩ := w
+    cases place <;> simp only [remember] at h <;> try cases h
+    · cases ok : p tag <;> simp only [ok,cond_true,cond_false,byteTag,Place.reach] at h ⊢ <;> split at h <;>
+        try contradiction
+      · rename_i ne
+        rw [ite_eq_right ne]
+        exact remember_byte h
+      · rename_i in_
+        cases h
+        exact ⟨by rw [ite_eq_left in_],ok⟩
+      · rename_i ne
+        rw [ite_eq_right ne]
+        exact remember_byte h
+    · simp only [byteTag,Place.reach] at h ⊢
+      split at h <;> try contradiction
+      rename_i ne
+      rw [ite_eq_right ne]
+      exact remember_byte h
+
+abbrev Holding (g : Nodes) (cd : TxCall) (e : Kernel.Env) :=
+  MemOk P cd.toCall Kernel.noLoops e g
+
+/-- `p` accepts only tags that say the same in both environments. -/
+theorem remember_ok {g cd e e' p ws mem}
+    (same : ∀ t x, p t = true → TagOk P cd.toCall Kernel.noLoops e g t x → TagOk P cd.toCall Kernel.noLoops e' g t x)
+    (h : Holding g cd e ws mem) : Holding g cd e' (remember p ws) mem := by
+  obtain ⟨word,byte⟩ := h none trivial
+  refine fun asm _ => ⟨fun o t ht => ?_,fun k t i ht => ?_⟩
+  · obtain ⟨found,ok⟩ := remember_word ht
+    exact same t _ ok (word o t found)
+  · obtain ⟨found,ok⟩ := remember_byte ht
+    obtain ⟨x,hx,eq⟩ := byte k t i found
+    exact ⟨x,same t x ok hx,eq⟩
+
+/-- What a machine still holds after word `j` is bound: nothing was written. -/
+theorem rebind_mem {g j r ts cd e ws mem} (h : fresh g j r ts = true) (a : Nat) (hm : Holding g cd e ws mem) :
+    Holding g cd (bindWord e j a) (remember (live r) ws) mem := by
+  refine remember_ok (fun t x ok hx => ?_) hm
+  have one : fresh g j r [t] = true := by
+    simp only [fresh,Bool.and_eq_true] at h
+    simp only [fresh,h.1,List.all_cons,List.all_nil,ok,Bool.and_self]
+  exact (rebind (ts := [t]) (st := [x]) one a ⟨hx,trivial⟩).1
+
 end Tarn.Tx.DAG

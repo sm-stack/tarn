@@ -266,7 +266,7 @@ def retag (c : Ctx) (y r : Nat) : List Tag → List (List Tag)
 def rename (g : Nodes) (w : Witness) (s : CState) (y j : Nat) : List CState :=
   let r := w.atN j
   cond (Nat.blt y g.length && decide ((bare w.low).node r = some (.wvar j)) && fresh w.low j r [])
-    ((retag (bare w.low) (w.atN y) r s.tags).map fun ts => ⟨s.pc,ts,[]⟩) []
+    ((retag (bare w.low) (w.atN y) r s.tags).map fun ts => ⟨s.pc,ts,remember (live r) s.mem⟩) []
 
 private theorem retag_ok {g : Nodes} {cd e y j r} (hc : CtxOk g (bare g)) (node : (bare g).node r = some (.wvar j))
     (fr : fresh g j r [] = true) :
@@ -313,7 +313,7 @@ theorem rename_ok {z g w code cd ex s y j t k} (v : Valid g w) (h : t ∈ rename
     intro k
     simp only [bindWord,put]
     split <;> first | exact lt | exact he k
-  exact next _ _ m (reach_bind hz j _) bound ⟨hm.1,hs,memOk_nil' _⟩
+  exact next _ _ m (reach_bind hz j _) bound ⟨hm.1,hs,rebind_mem fr _ hm.2.2⟩
 
 abbrev Arm := Flow × CState
 

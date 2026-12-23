@@ -1,5 +1,6 @@
 /- Which way a JUMPI goes, from the code alone. A test of ISZERO(x) may be
-   made on it or on `x`, and what is said of its two ways changes with that. -/
+   made on it or on `x`, and one of an EQ on the XOR of the two words. What
+   is said of its two ways changes with that. -/
 import Tarn.Tx.Control
 
 namespace Test.Tx.Fork
@@ -25,5 +26,15 @@ example : ways 0 1 = some (on,off) := by decide +kernel
 example : ways 1 0 = none ∧ ways 2 1 = none ∧ ways 0 3 = none ∧ ways 3 1 = none := by decide +kernel
 -- Another instruction, and a jump to no JUMPDEST.
 example : ways 0 1 [0x50,0x00,0x00,0x5b] = none ∧ ways 0 1 [0x57,0x00,0x00,0x00] = none := by decide +kernel
+
+-- 2 is the EQ of the words 0 and 1, 3 their XOR, 4 that of 1 and 1.
+private def pair : Nodes := [.wvar 0,.wvar 1,.op .eq [0,1],.op .xor [0,1],.op .xor [1,1],.op .sub [0,1]]
+private def test (top i : Nat) : Option (CState × CState) :=
+  fork pair ⟨pair,[0,1,2,3,4,5],pair,[0,1,2,3,4,5],[],[]⟩ [0x57,0x00,0x00,0x5b] ⟨0,[.lit 3,.is top,.lit 7],[]⟩ i
+
+-- The XOR is not zero just where the EQ is, so its ways change places.
+example : test 2 2 = some (off,on) ∧ test 3 2 = some (on,off) := by decide +kernel
+-- Not the XOR of other words, no other operation, and not an EQ for the XOR.
+example : test 4 2 = none ∧ test 5 2 = none ∧ test 2 3 = none := by decide +kernel
 
 end Test.Tx.Fork

@@ -247,18 +247,62 @@ private theorem slots_ok {g w n js ys ids cd e e'} (v : Valid g w) (he : Bounded
       rw [val,← named p mem]
       exact he' _
 
+/-! ### Memory -/
+
+/-- `t` is a word that no turn changes: it is made of nodes below `n`. -/
+def lasting (n : Nat) : Tag → Bool
+  | .lit _ | .word _ => true
+  | .is r => Nat.blt r n
+  | _ => false
+
+/-- What a head knows of memory, `new`: each way there has it, as `old`, and
+    says it of words that no turn binds. -/
+def keeps (n : Nat) (new old : List Seg) : Bool := memSub new old && new.all fun s => lasting n s.tag
+
+private theorem keeps_again {g : Nodes} {n new old ids cd e e' mem} (h : keeps n new old = true)
+    (free : (g.take n).all (avoids ids) = true) (s : Same ids e e') (hm : Holding g cd e new mem) :
+    Holding g cd e' new mem := by
+  obtain ⟨sub,all⟩ := Bool.and_eq_true_iff.mp h
+  have whole : ∀ {ws : List Seg}, ws.all (fun s => lasting n s.tag) = true → (∀ s ∈ ws, ∃ off, s.place = .lit off) → remember (lasting n) ws = ws := by
+    intro ws all at_
+    induction ws with
+    | nil => rfl
+    | cons s ws ih =>
+      obtain ⟨one,all⟩ := Bool.and_eq_true_iff.mp all
+      obtain ⟨off,place⟩ := at_ s (List.mem_cons_self ..)
+      simp only [remember,place,one,cond_true]
+      rw [ih all fun s h => at_ s (List.mem_cons_of_mem _ h)]
+  have at_ : ∀ s ∈ new, ∃ off, s.place = .lit off := fun s hs => by
+    have := allSub_mem new sub s hs
+    unfold segSub at this
+    split at this
+    · rename_i off hp
+      exact ⟨off,hp⟩
+    · cases this
+  rw [← whole all at_]
+  refine remember_ok (fun t x ok hx => ?_) hm
+  cases t <;> simp only [lasting] at ok <;> try contradiction
+  · exact hx
+  · exact ⟨hx.1.trans (steady free (Nat.blt_eq.mp ok) s).symm,hx.2⟩
+  · exact hx
+
+private theorem keeps_ok {g : Nodes} {n new old ids cd e e' mem} (h : keeps n new old = true)
+    (free : (g.take n).all (avoids ids) = true) (s : Same ids e e') (hm : Holding g cd e old mem) :
+    Holding g cd e' new mem :=
+  keeps_again h free s (memOk_sub (Bool.and_eq_true_iff.mp h).1 hm)
+
 /-! ### The rule -/
 
 /-- The head with the next index in place of the index: how a turn ends. -/
 def turned (w : Witness) (h : Head) (s : CState) : CState :=
-  cut s.pc (s.tags.map fun t => if t = .is (w.atN h.i) then .is (w.atN h.up) else t)
+  {s with tags := s.tags.map fun t => if t = .is (w.atN h.i) then .is (w.atN h.up) else t}
 
 /-- What a loop asks beside its spans. `body` is what a turn binds. -/
 def headOk (g : Nodes) (w : Witness) (h : Head) (body : List Nat) (s t : CState) : Bool :=
   let ids := h.ids ++ body
   let n := (w.low.takeWhile (avoids ids)).length
   let one := ((Kernel.nodeAt g h.up).bind fun | .op .add [_,u] => some u | _ => none).getD 0
-  decide (t = cut s.pc t.tags ∧ h.ids.Nodup ∧ h.js.length = h.xs.length) &&
+  decide (t.pc = s.pc ∧ h.ids.Nodup ∧ h.js.length = h.xs.length) && keeps n t.mem s.mem &&
   h.ids.all (fun j => decide (Kernel.nodeAt g j = some (.wvar j))) &&
   !elem h.i body &&
   decide (Kernel.nodeAt g h.start = some (.num 0) ∧ Kernel.nodeAt g one = some (.num 1) ∧
@@ -307,7 +351,7 @@ theorem loop_ok {g w code cd} {ex : Extra} {h : Head} {ids s t back a b z} {body
     Resume w.low code cd ex s z (h.eval (value g cd) body rest) := by
   subst eq
   simp only [headOk,Bool.and_eq_true,decide_eq_true_eq] at ok
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨tt,nd,len⟩,vars⟩,out⟩,nstart,none',nup,ntest⟩,bup⟩,btest⟩,_⟩,sm⟩,free⟩,enter⟩,again⟩ := ok
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨tt,nd,len⟩,known⟩,vars⟩,out⟩,nstart,none',nup,ntest⟩,bup⟩,btest⟩,_⟩,sm⟩,free⟩,enter⟩,again⟩ := ok
   intro e own m hz he hm
   obtain ⟨ni,njs⟩ := List.nodup_cons.mp nd
   have low := taken (avoids (h.ids ++ ids)) w.low
@@ -359,7 +403,7 @@ theorem loop_ok {g w code cd} {ex : Extra} {h : Head} {ids s t back a b z} {body
           all_goals simp only [List.mem_append] at *
           all_goals simp only [hj,true_or,or_true]
         refine ⟨?_,?_,?_⟩
-        · exact hm1.1.trans (by rw [tt]; rfl)
+        · exact hm1.1
         · refine slots_ok v h1 (envLt (by omega) _) low all ?_ again hm1.2.1
           intro p hp
           rcases List.mem_cons.mp hp with rfl | hp
@@ -373,7 +417,7 @@ theorem loop_ok {g w code cd} {ex : Extra} {h : Head} {ids s t back a b z} {body
               (p.1,e1.word p.1) (zip_map mem)
             rw [← eq,node (List.mem_cons_of_mem _ mem)]
             exact this.trans (Nat.mod_eq_of_lt (h1 _))
-        · rw [tt]; exact memOk_nil' _
+        · exact keeps_again known low all hm1.2.2
       · rintro e' s' m' ⟨rfl,eq⟩ he' hm'
         rw [testAt,ite_eq_left (by omega)] at eq
         contradiction
@@ -381,7 +425,7 @@ theorem loop_ok {g w code cd} {ex : Extra} {h : Head} {ids s t back a b z} {body
 
   rw [Nat.min_self,Nat.sub_self] at start
   refine start _ _ m rfl (envLt (by decide) _) ⟨?_,?_,?_⟩
-  · exact hm.1.trans (by rw [tt]; rfl)
+  · exact hm.1.trans tt.symm
   · refine slots_ok v he (envLt (by decide) _) low
       ((envSame 0 _).trans (.refl [] _) (fun j hj => List.mem_append_left _ hj) (by simp)) ?_ enter hm.2.1
     intro p hp
@@ -391,14 +435,14 @@ theorem loop_ok {g w code cd} {ex : Extra} {h : Head} {ids s t back a b z} {body
         rw [List.zip_map_right]
         exact List.mem_map.mpr ⟨p,hp,rfl⟩
       refine (carried _ h.js _ njs (by simpa using len) _ mem).trans (Nat.mod_eq_of_lt (value_lt sm he cd _))
-  · rw [tt]; exact memOk_nil' _
+  · exact keeps_ok known low ((envSame 0 _).trans (.refl [] _) (fun j hj => List.mem_append_left _ hj) (by simp)) hm.2.2
 
 /-- The jump back. Each carried slot of the head takes its next value. -/
 def ends (g : Nodes) (w : Witness) (code : List Nat) (s t : CState) (js ys : List Nat) : Bool :=
   match s.tags with
   | .lit d :: ts =>
-    decide (opcode code s.pc = some (ofStock .jump,s.pc+1) ∧ isDest code d = true ∧ t = cut d t.tags ∧
-      js.Nodup ∧ js.length = ys.length) && g.all wordy &&
+    decide (opcode code s.pc = some (ofStock .jump,s.pc+1) ∧ isDest code d = true ∧ t.pc = d ∧
+      js.Nodup ∧ js.length = ys.length) && g.all wordy && keeps (w.low.takeWhile (avoids js)).length t.mem s.mem &&
     slots g w (w.low.takeWhile (avoids js)).length js ys ts t.tags
   | _ => false
 
@@ -410,7 +454,7 @@ theorem ends_ok {g w code cd} {ex : Extra} {s t js ys z k} (v : Valid g w)
   split at h <;> try contradiction
   rename_i d ts tags
   simp only [Bool.and_eq_true,decide_eq_true_eq] at h
-  obtain ⟨⟨⟨dec,dest,tt,nd,len⟩,words⟩,ok⟩ := h
+  obtain ⟨⟨⟨⟨dec,dest,tt,nd,len⟩,words⟩,known⟩,ok⟩ := h
   replace dec := ex.fetch dec
   replace dest := ex.dest dest
   have stack := hm.2.1
@@ -422,7 +466,7 @@ theorem ends_ok {g w code cd} {ex : Extra} {s t js ys z k} (v : Valid g w)
   have lt : Bounded (assign e js (ys.map (value g cd e))) := assign_lt _ _ he fun x hx => by
     obtain ⟨y,_,rfl⟩ := List.mem_map.mp hx
     exact value_lt words he cd y
-  refine onward ?_ (next _ own ⟨d,r,m.mem⟩ ⟨e,hz,same⟩ lt ⟨by rw [tt]; rfl,?_,by rw [tt]; exact memOk_nil' _⟩)
+  refine onward ?_ (next _ own ⟨d,r,m.mem⟩ ⟨e,hz,same⟩ lt ⟨tt.symm,?_,keeps_ok known (taken _ _) same hm.2.2⟩)
   · exact step_next (hm.1.symm ▸ dec) (by simp [execI,eq,dest])
   · refine slots_ok v he lt (taken _ _) same (fun p hp => ?_) ok hs
     refine assigned e js _ nd (by simpa using len) (p.1,value g cd e p.2) ?_
