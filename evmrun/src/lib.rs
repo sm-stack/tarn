@@ -10,7 +10,7 @@ use revm::database::{CacheDB, EmptyDB};
 use revm::inspector::inspectors::GasInspector;
 use revm::interpreter::interpreter::EthInterpreter;
 use revm::interpreter::interpreter_types::{Jumps, MemoryTr};
-use revm::interpreter::Interpreter;
+use revm::interpreter::{CallInputs, CallOutcome, InstructionResult, Interpreter};
 use revm::primitives::hardfork::SpecId;
 use revm::primitives::{address, Address, Bytes, TxKind, B256, U256};
 use revm::state::AccountInfo;
@@ -74,6 +74,9 @@ pub struct Profile {
     pub jumps: BTreeMap<(Address, usize), JumpProfile>,
     /// Net gas and completed calls per STATICCALL site, excluding child steps.
     pub static_calls: BTreeMap<(Address, usize), (u64, u64)>,
+    /// Whether a frame, a precompile's among them, ended for want of gas.
+    /// Its caller can go on and revert, which says nothing of the code.
+    pub starved: bool,
 }
 
 #[derive(Default)]
@@ -140,6 +143,14 @@ impl<CTX> Inspector<CTX, EthInterpreter> for Tracer {
         entry.1 += 1;
         self.profile.steps.push((self.pc, self.opcode, gas.last_gas_cost()));
         self.profile.memory.push(interp.memory.size());
+    }
+
+    fn call_end(&mut self, _: &mut CTX, _: &CallInputs, outcome: &mut CallOutcome) {
+        use InstructionResult::*;
+        self.profile.starved |= matches!(
+            outcome.result.result,
+            OutOfGas | MemoryOOG | MemoryLimitOOG | PrecompileOOG | InvalidOperandOOG | ReentrancySentryOOG
+        );
     }
 }
 
@@ -312,6 +323,20 @@ impl World {
         outcome(result, calldata)
     }
 
+    /// Whether a transaction can pay for this data before its first opcode,
+    /// with the floor of EIP-7623. One that cannot is not valid.
+    pub fn affords(&self, calldata: &[u8]) -> bool {
+        let tokens = calldata.iter().map(|&b| if b == 0 { 1 } else { 4 }).sum::<u64>();
+        intrinsic_gas(calldata).max(21_000 + 10 * tokens) <= self.limit
+    }
+
+    /// Whether a call used so much that a frame of it can have starved. An
+    /// inner call takes all but a 64th of the gas and burns what it takes.
+    pub fn near_limit(&self, calldata: &[u8], out: &Outcome) -> bool {
+        let given = self.limit.saturating_sub(intrinsic_gas(calldata));
+        out.gas >= given - given / 32
+    }
+
     /// The same call, with the gas of every executed opcode.
     pub fn profile(&self, calldata: &[u8]) -> (Outcome, Profile) {
         let context = Context::mainnet().with_db(self.db.clone()).modify_cfg_chained(|cfg| cfg.set_spec_and_mainnet_gas_params(self.spec));
@@ -396,6 +421,27 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_starved_inner_frame_is_told_from_a_revert() {
+        // Arrange: a caller that reverts where its callee fails.
+        let callee = address!("0x0000000000000000000000000000000000000bad");
+        let caller = from_hex("5f5f5f5f610bad5afa600f575f5ffd5b00");
+        let run = |code: &str| {
+            let mut world = World::new(&caller);
+            world.deploy(callee, &from_hex(code));
+            let (out, trace) = world.profile(&[]);
+            (out.reverted, trace.starved, world.near_limit(&[], &out))
+        };
+
+        // Act: an endless loop, a REVERT, an INVALID and a STOP.
+        let ended = ["5b5f56", "5f5ffd", "fe", "00"].map(run);
+
+        // Assert: INVALID burns the gas too, but was not short of it.
+        assert_eq!(ended, [(true, true, true), (true, false, false), (true, false, true), (false, false, false)]);
+        let (out, trace) = World::new(&from_hex("5b5f56")).profile(&[]);
+        assert!(trace.starved && out.error.unwrap().starts_with("OutOfGas"));
     }
 
     #[test]
