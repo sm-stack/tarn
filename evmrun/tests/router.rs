@@ -168,9 +168,9 @@ fn it_is_the_lock_that_refuses_them() {
     // PUSH0 TLOAD, before the jump to the revert, becomes PUSH0 JUMPDEST:
     // always open.
     let mut code = w.code_at(VAULT);
-    let tests: Vec<_> = (0..code.len() - 2).filter(|&i| code[i..i + 3] == [0x5f, 0x5c, 0x61]).collect();
+    let tests: Vec<_> = (0..code.len() - 2).filter(|&i| code[i..i + 2] == [0x5f, 0x5c] && matches!(code[i + 2], 0x60 | 0x61)).collect();
     assert_eq!(tests.len(), 4, "deposit, withdraw, receive and fallback");
-    tests.into_iter().for_each(|i| code[i..i + 3].copy_from_slice(&[0x5f, 0x5b, 0x61]));
+    tests.into_iter().for_each(|i| code[i + 1] = 0x5b);
     w.deploy(VAULT, &code);
     w.deploy(THEM, &attacker());
     assert_eq!(send(&mut w, VAULT, BOB, 500, &encode(DEPOSIT, &[])), returns(&[n(500)]));

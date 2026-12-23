@@ -74,19 +74,19 @@ theorem rejectNameToDecimals :
 
 /-! ### Where a check jumps when it fails
 
-The code ends with the two stubs that all methods share, the empty revert
-and `Panic(0x11)`. -/
+All methods share two stubs, `Panic(0x11)` and right after it the empty
+revert. They stand among the first 256 bytes, so PUSH1 names them. -/
 
 private def refused (a : Arm) (old new : List Nat) : Bool :=
   stands tidied.nodes witness cuts code a old && refuses tidied.nodes witness cuts code a old new
 
-private def panic := code.length - 23
-private def empty := panic - 4
-private def jump (pc : Nat) := 0x61 :: Tarn.bytesOf 2 pc ++ [0x57]
+private def panic := (find [0x5b,0x63,0x4e,0x48,0x7b,0x71] code 0 0).getD 0
+private def empty := panic + 23
+private def jump (pc : Nat) := [0x60,pc,0x57]
 
-theorem stubs : code.drop empty = [0x5b,0x5f,0x5f,0xfd,
-    0x5b,0x63,0x4e,0x48,0x7b,0x71,0x60,0xe0,0x1b,0x5f,0x52,0x60,0x11,0x60,0xe0,0x1b,0x60,0x20,0x52,
-    0x60,0x24,0x5f,0xfd] := by decide +kernel
+theorem stubs : empty < 256 ∧ (code.drop panic).take 27 =
+    [0x5b,0x63,0x4e,0x48,0x7b,0x71,0x60,0xe0,0x1b,0x5f,0x52,0x60,0x11,0x60,0xe0,0x1b,0x60,0x20,0x52,
+    0x60,0x24,0x5f,0xfd,0x5b,0x5f,0x5f,0xfd] := by decide +kernel
 
 /-- `transfer` as if it asked for the overflow and not for its absence. -/
 private def flipped : Flow → Flow
@@ -106,10 +106,14 @@ theorem rejectFlippedSource : (flipped transferArm.1 != transferArm.1 &&
 theorem rejectFlippedCode : refused totalSupplyArm ([0x34,0x17] ++ jump empty) ([0x34,0x14] ++ jump empty) = true := by
   decide +kernel
 
+/-- The stub is changed, which the code of the arm does not hold. -/
+private def refusedStub (a : Arm) (old new : List Nat) : Bool :=
+  check tidied.nodes witness cuts code a.1 a.2 none &&
+    (patch code panic old new).any fun bs => !check tidied.nodes witness cuts bs a.1 a.2 none
 /-- One stub with another code is wrong for every method that jumps there. -/
 theorem rejectPanicCode : ([transferArm,infiniteArm,finiteArm].all fun a =>
-    refused a [0x60,0x11,0x60,0xe0,0x1b] [0x60,0x12,0x60,0xe0,0x1b]) = true := by decide +kernel
-theorem rejectPanicSelector : refused transferArm [0x63,0x4e,0x48,0x7b,0x71] [0x63,0x4e,0x48,0x7b,0x72] = true := by
+    refusedStub a [0x60,0x11,0x60,0xe0,0x1b] [0x60,0x12,0x60,0xe0,0x1b]) = true := by decide +kernel
+theorem rejectPanicSelector : refusedStub transferArm [0x63,0x4e,0x48,0x7b,0x71] [0x63,0x4e,0x48,0x7b,0x72] = true := by
   decide +kernel
 
 /-- Each check with the stub of the other. -/
@@ -119,7 +123,7 @@ theorem rejectPanicForEmpty : refused transferArm (0x17 :: jump empty) (0x17 :: 
 theorem rejectMethodForPanic : refused transferArm (0x10 :: jump panic) (0x10 :: jump dst) = true := by decide +kernel
 theorem rejectNoStub : refused transferArm (0x10 :: jump panic) (0x10 :: jump (panic+1)) = true := by decide +kernel
 /-- The failure goes on to the next instruction. -/
-theorem rejectDroppedCheck : refused transferArm (0x10 :: jump panic) [0x10,0x50,0x5b,0x5b,0x5b] = true := by
+theorem rejectDroppedCheck : refused transferArm (0x10 :: jump panic) [0x10,0x50,0x5b,0x5b] = true := by
   decide +kernel
 end Verified
 

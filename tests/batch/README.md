@@ -51,5 +51,5 @@ Mean receipt gas of the successful calls, both at 2,000 runs.
 | 100 items | 1 | 311,602 | 333,156 | −21,554 |
 | `balanceOf` | 5 | 23,667 | 23,761 | −94 |
 | `totalSupply` | 2 | 23,247 | 23,319 | −72 |
-| Runtime bytes | | 433 | 667 | −234 |
-| Init code bytes | | 557 | 848 | −291 |
+| Runtime bytes | | 421 | 667 | −246 |
+| Init code bytes | | 543 | 848 | −305 |

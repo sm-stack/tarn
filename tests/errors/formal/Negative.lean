@@ -14,12 +14,18 @@ namespace Verified
 private def refused (a : Arm) (old new : List Nat) : Bool :=
   stands tidied.nodes witness cuts code a old && refuses tidied.nodes witness cuts code a old new
 
+/-- The same for the code of `Paused()`, which stands ahead of the methods
+    that jump there. -/
+private def refusedAhead (a : Arm) (old new : List Nat) : Bool :=
+  check tidied.nodes witness cuts code a.1 a.2 none &&
+    (patch code 0 old new).any fun bs => !check tidied.nodes witness cuts bs a.1 a.2 none
+
 /-! ### The code -/
 
 theorem rejectSelector : refused withdrawArm [0x63,0x99,0x4f,0xec,0xf5] [0x63,0x99,0x4f,0xec,0xf4] = true := by
   decide +kernel
 /-- The other error of the same method. -/
-theorem rejectOtherError : refused withdrawArm [0x63,0x1c,0xdd,0xe6,0x7b] [0x63,0x99,0x4f,0xec,0xf5] = true := by
+theorem rejectOtherError : refusedAhead withdrawArm [0x63,0x1c,0xdd,0xe6,0x7b] [0x63,0x99,0x4f,0xec,0xf5] = true := by
   decide +kernel
 theorem rejectSwappedWords : refused withdrawArm [0x60,0x20,0x52,0x91,0x60,0x40,0x52] [0x60,0x40,0x52,0x91,0x60,0x20,0x52] = true := by
   decide +kernel
@@ -29,7 +35,7 @@ theorem rejectMissingWord : refused withdrawArm [0x91,0x60,0x40,0x52,0x60,0x44] 
 theorem rejectOffset : refused withdrawArm [0x60,0x44,0x60,0x1c,0xfd] [0x60,0x44,0x5f,0x5b,0xfd] = true := by decide +kernel
 theorem rejectShortData : refused withdrawArm [0x60,0x44,0x60,0x1c,0xfd] [0x60,0x24,0x60,0x1c,0xfd] = true := by
   decide +kernel
-theorem rejectLongData : refused withdrawArm [0x60,0x04,0x60,0x1c,0xfd] [0x60,0x24,0x60,0x1c,0xfd] = true := by
+theorem rejectLongData : refusedAhead withdrawArm [0x60,0x04,0x60,0x1c,0xfd] [0x60,0x24,0x60,0x1c,0xfd] = true := by
   decide +kernel
 theorem rejectReturn : refused withdrawArm [0x60,0x44,0x60,0x1c,0xfd] [0x60,0x44,0x60,0x1c,0xf3] = true := by decide +kernel
 theorem rejectNoData : refused withdrawArm [0x60,0x44,0x60,0x1c,0xfd] [0x5f,0x5f,0x5b,0x5b,0xfd] = true := by decide +kernel
@@ -40,10 +46,10 @@ theorem rejectAddedError : refused withdrawPlainArm [0x5f,0x5f,0xfd] [0x36,0x5f,
 
 /-! Checks that fail with the same bytes share the code that reverts. -/
 
-/-- PUSH2 of the arm that reverts with this error, from byte `n` on, JUMPI. -/
+/-- PUSH1 of the arm that reverts with this error, from byte `n` on, JUMPI. -/
 private def jump (n : Nat) (selector : List Nat) : List Nat :=
   match find (0x5b :: 0x63 :: selector) code 0 n with
-  | some pc => 0x61 :: Tarn.bytesOf 2 pc ++ [0x57]
+  | some pc => [0x60,pc,0x57]
   | none => []
 
 private def paused := [0x1c,0xdd,0xe6,0x7b]
@@ -52,7 +58,7 @@ private def short := [0x99,0x4f,0xec,0xf5]
 /-- `Paused()` is there once, and two methods jump to it. -/
 theorem shared : (find paused code 0 0).any (fun i => find paused code 0 (i+1) == none) ∧
     (find (jump 0 paused) code 0 0).any (fun i => (find (jump 0 paused) code 0 (i+1)).isSome) := by decide +kernel
--- It stands between the two methods.
+-- It stands ahead of the two methods.
 theorem rejectSharedSelector : (match patch code 0 (0x63 :: paused) (0x63 :: short) with
     | some bs => [withdrawArm,depositArm].all fun a =>
         check tidied.nodes witness cuts code a.1 a.2 none && !check tidied.nodes witness cuts bs a.1 a.2 none

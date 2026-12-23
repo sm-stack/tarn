@@ -16,34 +16,34 @@ private def refused := refuses nodes witness cuts code batchTransferArm
 
 /-! ### The back edge -/
 
--- The words of a turn are in the places of the last. LOG3, PUSH2 head, JUMP.
-private def back_ := [0xa3,0x61,0x00,0xaf,0x56]
-private def head := [0x5b,0x83,0x81,0x10,0x61,0x00,0xd3,0x57]
+-- The words of a turn are in the places of the last. LOG3, PUSH1 head, JUMP.
+private def back_ := [0xa3,0x60,0xab,0x56]
+private def head := [0x5b,0x83,0x81,0x10,0x60,0xfa,0x57]
 
 theorem original : (stands nodes witness cuts code batchTransferArm back_ &&
     stands nodes witness cuts code batchTransferArm head) = true := by decide +kernel
 
 /-- To another method, after one turn. -/
-theorem rejectOneTurn : refused back_ [0xa3,0x61,0x01,0x4a,0x56] = true := by decide +kernel
+theorem rejectOneTurn : refused back_ [0xa3,0x60,0xcd,0x56] = true := by decide +kernel
 /-- To the code that reverts, after one turn. -/
-theorem rejectRevert : refused back_ [0xa3,0x61,0x01,0x96,0x56] = true := by decide +kernel
+theorem rejectRevert : refused back_ [0xa3,0x60,0xf6,0x56] = true := by decide +kernel
 /-- Past the test. -/
-theorem rejectUntested : refused back_ [0xa3,0x61,0x00,0xd3,0x56] = true := by decide +kernel
+theorem rejectUntested : refused back_ [0xa3,0x60,0xfa,0x56] = true := by decide +kernel
 /-- Into the bytes of an instruction. -/
-theorem rejectNoDest : refused back_ [0xa3,0x61,0x00,0xb0,0x56] = true := by decide +kernel
+theorem rejectNoDest : refused back_ [0xa3,0x60,0xac,0x56] = true := by decide +kernel
 /-- No jump at all. -/
-theorem rejectFallThrough : refused back_ [0xa3,0x61,0x00,0xaf,0x50] = true := by decide +kernel
+theorem rejectFallThrough : refused back_ [0xa3,0x60,0xab,0x50] = true := by decide +kernel
 /-- A word of the last turn stays, at the same height of the stack. -/
-theorem rejectStaleWord : refused [0x96,0x87,0x10,0x61] [0x87,0x90,0x10,0x61] = true := by decide +kernel
+theorem rejectStaleWord : refused [0x96,0x87,0x10,0x60] [0x87,0x90,0x10,0x60] = true := by decide +kernel
 /-- The event lacks a topic, which stays on the stack. -/
-theorem rejectHeight : refused back_ [0xa2,0x61,0x00,0xaf,0x56] = true := by decide +kernel
+theorem rejectHeight : refused back_ [0xa2,0x60,0xab,0x56] = true := by decide +kernel
 
 /-! ### The head -/
 
 /-- The loop runs while the index is past the end. -/
-theorem rejectTest : refused head [0x5b,0x83,0x81,0x11,0x61,0x00,0xd3,0x57] = true := by decide +kernel
+theorem rejectTest : refused head [0x5b,0x83,0x81,0x11,0x60,0xfa,0x57] = true := by decide +kernel
 /-- The index is compared with itself. -/
-theorem rejectBound : refused head [0x5b,0x80,0x81,0x10,0x61,0x00,0xd3,0x57] = true := by decide +kernel
+theorem rejectBound : refused head [0x5b,0x80,0x81,0x10,0x60,0xfa,0x57] = true := by decide +kernel
 /-- The index grows by two, or not at all. -/
 theorem rejectStep :
     (refused [0x5b,0x60,0x01,0x81,0x01] [0x5b,0x60,0x02,0x81,0x01] &&
@@ -55,11 +55,11 @@ theorem rejectStart :
 
 /-! ### What the witness says of the head -/
 
-private def memory : List Seg := ((cuts.joins.get 175).map CState.mem).getD []
+private def memory : List Seg := ((cuts.joins.get 171).map CState.mem).getD []
 
 /-- The code as it is, with another state at the head. -/
 private def refusedAt (tags : List Tag) (mem := memory) : Bool :=
-  !check nodes witness {cuts with joins := cuts.joins.put 176 175 ⟨175,tags,mem⟩} code
+  !check nodes witness {cuts with joins := cuts.joins.put 172 171 ⟨171,tags,mem⟩} code
     batchTransferArm.1 batchTransferArm.2 none
 
 /-- Swap entries `i` and `j`. -/
@@ -70,7 +70,7 @@ private def swap (ts : List Tag) (i j : Nat) : List Tag :=
 
 private def nodeIs (r : Nat) (p : Node → Bool) : Bool := (nodeAt witness.low r).any p
 
-private def tags : List Tag := ((cuts.joins.get 175).map CState.tags).getD []
+private def tags : List Tag := ((cuts.joins.get 171).map CState.tags).getD []
 
 theorem originalHead : tags.length = 6 ∧ refusedAt tags = false := by decide +kernel
 
@@ -112,7 +112,7 @@ theorem rejectBaseSlot :
 theorem rejectElement : refused [0x57,0x90,0x87,0x01,0x35] [0x57,0x90,0x84,0x01,0x35] = true := by
   decide +kernel
 /-- The two lengths may differ. -/
-theorem rejectLengths : refused [0x57,0x82,0x18,0x61,0x01,0x96] [0x57,0x80,0x18,0x61,0x01,0x96] = true := by
+theorem rejectLengths : refused [0x57,0x82,0x18,0x60,0xf6] [0x57,0x80,0x18,0x60,0xf6] = true := by
   decide +kernel
 /-- One of the conditions on an array is dropped. -/
 theorem rejectDecoder : refused [0x10,0x34,0x17,0x17] [0x10,0x34,0x17,0x50] = true := by decide +kernel
