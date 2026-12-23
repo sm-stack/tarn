@@ -185,6 +185,16 @@ structure Discovery where
   joins : Joins := []
   exit : Option CState := none
   methods : List CState := []
+  /-- What the head of the loop says of memory and some turn does not leave. -/
+  lost : List Seg := []
+
+/-- The words a head may say that memory holds: no turn may bind what they
+    are of. Whether every turn leaves them is found out after. -/
+private def steadyWords (n : Nat) (mem : List Seg) : List Seg :=
+  mem.foldl (init := []) fun known s =>
+    match s.place with
+    | .lit off => if lasting n s.tag && memSub [s] mem && !known.any (·.place == .lit off) then known ++ [s] else known
+    | _ => known
 
 private def focusId : Flow → Option Nat
   | .require i .. | .choose i .. | .read _ i _ | .arg _ i _ | .alias i .. => some i
@@ -237,7 +247,7 @@ def discover (a : Entry) (w : Witness) (code : List Nat) (image : Nat) :
         let some (u,v) := fork a.nodes w code t i | throw s!"condition {i} at PC {t.pc}, {Gen.state t}"
         let yes ← discover a w code image y u goal turn (learn c 16 true i fs)
         let no ← discover a w code image n v goal turn (learn c 16 false i fs)
-        pure {spans := yes.spans ++ no.spans, joins := yes.joins ++ no.joins,
+        pure {spans := yes.spans ++ no.spans, joins := yes.joins ++ no.joins, lost := yes.lost ++ no.lost,
               methods := yes.methods ++ no.methods}
       | .read q j p => do
         let some u := load a.nodes w code t q j | throw s!"read {repr q} at PC {t.pc}"
@@ -255,7 +265,8 @@ def discover (a : Entry) (w : Witness) (code : List Nat) (image : Nat) :
         let right ← discover a w code image y u (some j.pc) turn (learn c 16 true i fs)
         let tail ← discover a w code image p j goal turn (kept a.nodes (y.binds ++ n.binds) fs)
         pure {tail with spans := left.spans ++ right.spans ++ tail.spans,
-                        joins := (t.pc,j)::(left.joins ++ right.joins ++ tail.joins)}
+                        joins := (t.pc,j)::(left.joins ++ right.joins ++ tail.joins),
+                        lost := left.lost ++ right.lost ++ tail.lost}
       | .pass => do
         if goal == some t.pc || goal == some 0 then pure {exit := some (cut t.pc t.tags)}
         else
@@ -294,8 +305,14 @@ def discover (a : Entry) (w : Witness) (code : List Nat) (image : Nat) :
         for head in first.toList ++ later.toList do
           let (b,t) ← span w code s (some head) (h.xs.head?.map w.atN)
           failed := s!"no head state at PC {t.pc}, {Gen.state t}"
-          for tags in heads a.nodes w t.tags.reverse (h.ids.zip (h.start::h.xs)) do
-            let j := cut t.pc tags.reverse
+          let known := steadyWords (w.low.takeWhile (avoids (h.ids ++ body.binds))).length t.mem
+          let states := (heads a.nodes w t.tags.reverse (h.ids.zip (h.start::h.xs))).map fun tags => (tags.reverse,known)
+          let mut queue := states
+          -- Each turn that leaves less in memory has the head tried again.
+          for _ in [:states.length*(known.length+1)] do
+            let (tags,mem)::more := queue | break
+            queue := more
+            let j : CState := ⟨t.pc,tags,mem⟩
             unless headOk a.nodes w h body.binds t j do continue
             let found : Except String (Discovery × CState) := do
               let (f,u) ← span w code j none (some (w.atN h.test))
@@ -305,6 +322,10 @@ def discover (a : Entry) (w : Witness) (code : List Nat) (image : Nat) :
             match found with
             | .error e => failed := e
             | .ok (inner,y) =>
+              unless inner.lost.isEmpty do
+                queue := (tags,mem.filter (!inner.lost.contains ·)) :: queue
+                continue
+              let inner := {inner with lost := []}
               let next ← discover a w code image rest y goal turn (kept a.nodes h.ids fs)
               return {next with spans := (s.pc,b)::inner.spans ++ next.spans, joins := inner.joins ++ next.joins}
         throw failed
@@ -329,8 +350,10 @@ def discover (a : Entry) (w : Witness) (code : List Nat) (image : Nat) :
         throw failed
       | .next js ys => do
         let some j := turn | throw "a turn ends outside a loop"
-        unless ends a.nodes w code t j js ys do throw s!"end of a turn at PC {t.pc}, {Gen.state t}, head {Gen.state j}"
-        pure {}
+        let (held,lost) := j.mem.partition fun s => memSub [s] t.mem
+        unless ends a.nodes w code t {j with mem := held} js ys do
+          throw s!"end of a turn at PC {t.pc}, {Gen.state t}, head {Gen.state j}"
+        pure {lost}
       | .buffer dyn xs => do
         unless counted a.nodes w code t dyn xs do throw s!"buffer at PC {t.pc}"
         pure {}
@@ -352,7 +375,8 @@ def discover (a : Entry) (w : Witness) (code : List Nat) (image : Nat) :
 
 def render (name : String) (code : List Nat) (hex : String) (w : Witness)
     (d : Discovery) (back := 0) (image := 0) : String :=
-  let joins := Gen.list (d.joins.map fun (pc,j) => s!"({pc},cut {j.pc} {Gen.list (j.tags.map Gen.tag)})")
+  let joins := Gen.list (d.joins.map fun (pc,j) =>
+    if j.mem.isEmpty then s!"({pc},cut {j.pc} {Gen.list (j.tags.map Gen.tag)})" else s!"({pc},{Gen.state j})")
   -- Tests that fail alike lead to one stub, whose span is one.
   let spans := Gen.list (d.spans.map fun (pc,b) => s!"({pc},⟨{b.steps},{b.witness}⟩)").eraseDups
   let runtime := if hex.isEmpty then "" else s!"@[irreducible] def code : List Nat := Tarn.bytesOf {code.length} 0x{hex}\n"
