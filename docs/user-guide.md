@@ -1757,7 +1757,7 @@ EthLib. The module has these theorems about your entry:
 | --- | --- |
 | `refines` | With enough gas (`Funded`) it ends as the source does, reverts included |
 | `succeeds` | With any gas, if it succeeds it did what the source does |
-| `scanned` | No run of the code reaches a closed STATICCALL, which the kernel decides from the bytes |
+| `scanned`, `whole` | No run of the code reaches a closed STATICCALL, which the kernel decides from the bytes. `whole` says it of the account's code, with what stands behind the checked bytes |
 | `started` | Both of the first two, for a frame that starts with this code, without the premises `Matches` and `Discipline` |
 
 A closed STATICCALL has the gas operand 2^256 - 1, as `Tx.recover` and calls
@@ -1773,15 +1773,25 @@ words that premise would contradict the theorem's own, and needs `=assume` too.
 
 `--fork` takes `osaka`, which is the default and also goes by EthLib's name
 `fusaka`, or `glamsterdam`. It has nothing to do with `fork` in `Tarn.toml`,
-which only says what a deployed byte costs. For Glamsterdam the package is
-`out/ethlib-glamsterdam/`, the gas is EthLib's `StateGasMeter` with the state
-gas of EIP-8037, and the theorems have two more premises:
+which only says what a deployed byte costs. For Glamsterdam the package is `out/ethlib-glamsterdam/`
+and the gas is EthLib's `StateGasMeter`: the state gas of EIP-8037 is paid from
+the reservoir first, and from execution gas once that is empty. The theorems
+have up to two more premises:
 
-- `apart`: `msg.currentTarget ≠ SYSTEM_ADDRESS`. EIP-7708 logs transfers in the
-  name of that address.
-- `small`: `init.len ≤ 49152` at each CREATE and CREATE2 of the frame. The model
-  halts above that, and Glamsterdam only above 131072 bytes. A contract that
-  creates none meets it.
+- `apart`: `msg.currentTarget ≠ SYSTEM_ADDRESS`, which is
+  `0xfffffffffffffffffffffffffffffffffffffffe`. EIP-7708 logs transfers in the
+  name of that address. The premise is true of every ordinary deployment.
+- `small`: `init.len ≤ 49152` at each CREATE and CREATE2 of the frame. This is
+  the model's `initLimit` at both forks. Glamsterdam itself halts only above
+  131072 bytes. Where no run reaches either opcode the scan proves `small`, and
+  the theorems do not ask for it. A factory keeps it as a premise, and so does
+  `--ethlib=assume`.
+
+A Spec that bounds gas with `Agree.wp_falls` or `Agree.wp_bound` also needs
+`unspilt` there. It fails where an ordinary transaction, whose reservoir is 0,
+fills a new storage slot, since that SSTORE spills into execution gas.
+[These types](../bridges/ethlib/audit/glamsterdam/Erc20.lean) are what the
+audit proves of an ERC-20.
 
 There the scan also refuses a code that can reach DUPN, SWAPN or EXCHANGE
 (0xe6 to 0xe8, EIP-8024). The model has no rule for them and Tarn emits none.

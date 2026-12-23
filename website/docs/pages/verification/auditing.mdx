@@ -149,9 +149,10 @@ tarn audit --ethlib --fork glamsterdam deployed.hex
 
 The run ends with what the theorems assume and do not cover, such as the
 transaction around the frame. At Glamsterdam that includes two more premises:
-the account is not the system address, and no initcode that the frame creates
-from is longer than 49,152 bytes. The theorems also depend on `Classical.choice`, which
-EthLib brings. See the
+the account is not the system address, which is true of every ordinary
+deployment, and no initcode that the frame creates from is longer than 49,152
+bytes. The audit proves the second itself for a contract that creates none. The
+theorems also depend on `Classical.choice`, which EthLib brings. See the
 [user guide](https://github.com/sm-stack/tarn/blob/main/docs/user-guide.md#carry-the-theorem-to-ethereums-ethlib).
 
 ## Outside an audit

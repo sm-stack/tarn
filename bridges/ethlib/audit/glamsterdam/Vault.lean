@@ -8,10 +8,10 @@ open EthLib.Execution.State (TransactionState)
 variable {cd : TxCall} {s : Own} {msg : EthLib.Execution.Evm.Message .glamsterdam}
   {t : TransactionState} {u : Substate} {g : Nat} {z : EthLib.Execution.Evm.Evm .glamsterdam StateGasMeter}
 
-example : tightCode false Verified.code .glamsterdam = true := EthlibAudit.scanned
+example : tightCode false Verified.code .glamsterdam (makes := false) = true := EthlibAudit.scanned
 
 example (h : Started cd s Verified.code msg t u g z)
-    (apart : msg.currentTarget ≠ SYSTEM_ADDRESS) (small : SmallInit (start msg t u g) z) :
+    (apart : msg.currentTarget ≠ SYSTEM_ADDRESS) :
     (Funded (start msg t u g) z → Agree (start msg t u g) z (Safe.dispatch cd s)) ∧
     (z.error = none → Agree (start msg t u g) z (Safe.dispatch cd s)) :=
-  EthlibAudit.started h apart small
+  EthlibAudit.started h apart

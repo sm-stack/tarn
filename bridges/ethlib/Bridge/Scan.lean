@@ -18,7 +18,9 @@
    From Glamsterdam on 0xe6 to 0xe8 are DUPN, SWAPN and EXCHANGE of EIP-8024,
    which have a byte of data that the search for JUMPDEST does not skip. The
    model has no rule for them and Tarn emits none, so for that fork the scan
-   takes none that can run. -/
+   takes none that can run. The scan can also exclude CREATE and CREATE2
+   (`makes := false`). `SmallInit` then holds of every run (`plain_small`),
+   and `Scanned.any` gives the other theorems the scan that they ask for. -/
 import Bridge.Reentry
 import Bridge.Factory
 
@@ -47,32 +49,33 @@ def stops (b : Nat) : Bool := b == 0 || b == 0x56 || b == 0xf3 || b == 0xfd || b
 /-- DUPN, SWAPN and EXCHANGE, once the fork has them. -/
 def deep (fork : Fork) (b : Nat) : Bool := Nat.ble 0xe6 b && Nat.ble b 0xe8 && decide (.glamsterdam ≤ fork)
 
-/-- No closed STATICCALL, no EXTCODECOPY unless `copies`, and with a `size`
-    no jump except to a known place below it. -/
-def allowed (fork : Fork) (copies : Bool) (size : Option Nat) (b : Nat) (top : Option Nat) : Bool :=
-  !deep fork b &&
+/-- No closed STATICCALL, no EXTCODECOPY unless `copies`, no CREATE or CREATE2
+    unless `makes`, and with a `size` no jump except to a known place below it. -/
+def allowed (fork : Fork) (copies makes : Bool) (size : Option Nat) (b : Nat) (top : Option Nat) : Bool :=
+  (!deep fork b && (!(b == 0xf0 || b == 0xf5) || makes)) &&
   ((!(b == 0xfa) || top.any fun v => !(v == W - 1)) && (!(b == 0x3c) || copies) &&
     (!(b == 0x56 || b == 0x57) || size.all fun n => top.any fun v => Nat.blt v n))
 
 /-- The scan. `n` bytes of PUSH data are still to skip. With a `size` the
     code must end where nothing falls through. -/
-def scan (fork : Fork) (copies : Bool) (size : Option Nat) : List Nat → (n : Nat) → Spot → Bool
+def scan (fork : Fork) (copies makes : Bool) (size : Option Nat) : List Nat → (n : Nat) → Spot → Bool
   | [], _, .live _ => size.isNone
   | [], n, .dead => size.isNone || n == 0
-  | _ :: t, n+1, s => scan fork copies size t n s
-  | b :: t, 0, .live top => allowed fork copies size b top &&
-      scan fork copies size t (width b) (bif stops b then .dead else .live (putWord (b :: t)))
-  | b :: t, 0, .dead => bif b == 0x5b then scan fork copies size t 0 (.live none)
-      else scan fork copies size t (width b) .dead
+  | _ :: t, n+1, s => scan fork copies makes size t n s
+  | b :: t, 0, .live top => allowed fork copies makes size b top &&
+      scan fork copies makes size t (width b) (bif stops b then .dead else .live (putWord (b :: t)))
+  | b :: t, 0, .dead => bif b == 0x5b then scan fork copies makes size t 0 (.live none)
+      else scan fork copies makes size t (width b) .dead
 
 /-- No instruction that can run is a closed STATICCALL, nor an EXTCODECOPY
-    unless `copies`. This is a test of the account's whole code. -/
-def plainCode (copies : Bool) (l : List Nat) (fork : Fork := .fusaka) : Bool :=
-  scan fork copies none l 0 (.live none)
+    unless `copies`, nor a CREATE or CREATE2 unless `makes`. This is a test of
+    the account's whole code. -/
+def plainCode (copies : Bool) (l : List Nat) (fork : Fork := .fusaka) (makes : Bool := true) : Bool :=
+  scan fork copies makes none l 0 (.live none)
 
 /-- The same, and no run leaves `l`. This is a test of the front of a code. -/
-def tightCode (copies : Bool) (l : List Nat) (fork : Fork := .fusaka) : Bool :=
-  scan fork copies (some l.length) l 0 (.live none)
+def tightCode (copies : Bool) (l : List Nat) (fork : Fork := .fusaka) (makes : Bool := true) : Bool :=
+  scan fork copies makes (some l.length) l 0 (.live none)
 
 example : plainCode true [0xfa] = false := by decide +kernel
 example : plainCode false [0x60,1,0x3c] = false := by decide +kernel
@@ -108,33 +111,70 @@ example : tightCode false [0x61,0xe6,0xe7,0x00] .glamsterdam = true := by decide
 example : plainCode false [0x00,0xe8] .glamsterdam = true := by decide +kernel
 example : plainCode false [0xe9,0x00] .glamsterdam = true := by decide +kernel
 
+-- A creation, where the scan is to exclude it. Its byte may stand in data,
+-- and behind an instruction that does not fall through.
+example : tightCode false [0x5f,0x5f,0x5f,0xf0,0x00] .glamsterdam = true := by decide +kernel
+example : tightCode false [0x5f,0x5f,0x5f,0xf0,0x00] .glamsterdam (makes := false) = false := by decide +kernel
+example : tightCode false [0x5f,0x5f,0x5f,0x5f,0xf5,0x00] .glamsterdam (makes := false) = false := by decide +kernel
+example : tightCode false [0x61,0xf0,0xf5,0x00,0xf0] .glamsterdam (makes := false) = true := by decide +kernel
+example : plainCode false [0x00,0x5b,0xf5] .fusaka (makes := false) = false := by decide +kernel
+
 /-- What the theorems below ask of the code of an account: all of it passes
     `plainCode`, or a front of it passes `tightCode`. -/
-def Scanned (copies : Bool) (code : List Nat) (fork : Fork := .fusaka) : Prop :=
-  plainCode copies code fork = true ∨ ∃ front tail, code = front ++ tail ∧ tightCode copies front fork = true
+def Scanned (copies : Bool) (code : List Nat) (fork : Fork := .fusaka) (makes : Bool := true) : Prop :=
+  plainCode copies code fork makes = true ∨
+    ∃ front tail, code = front ++ tail ∧ tightCode copies front fork makes = true
 
-theorem Scanned.whole {copies : Bool} {code : List Nat} (ok : plainCode copies code fork = true) :
-    Scanned copies code fork := .inl ok
+theorem Scanned.whole {copies makes : Bool} {code : List Nat} (ok : plainCode copies code fork makes = true) :
+    Scanned copies code fork makes := .inl ok
 
 /-- The bytes behind a tight code are free. -/
-theorem Scanned.front {copies : Bool} {code : List Nat} (ok : tightCode copies code fork = true)
-    (tail : List Nat) : Scanned copies (code ++ tail) fork := .inr ⟨_,_,rfl,ok⟩
+theorem Scanned.front {copies makes : Bool} {code : List Nat} (ok : tightCode copies code fork makes = true)
+    (tail : List Nat) : Scanned copies (code ++ tail) fork makes := .inr ⟨_,_,rfl,ok⟩
+
+private theorem allowed_any {copies makes : Bool} {size : Option Nat} {b : Nat} {top : Option Nat}
+    (ok : allowed fork copies makes size b top = true) : allowed fork copies true size b top = true := by
+  cases makes
+  · simp only [allowed,Bool.or_true,Bool.and_true,Bool.and_eq_true] at ok ⊢
+    exact ⟨ok.1.1,ok.2⟩
+  · exact ok
+
+private theorem scan_any {copies makes : Bool} {size : Option Nat} (l : List Nat) (n : Nat) (s : Spot)
+    (ok : scan fork copies makes size l n s = true) : scan fork copies true size l n s = true := by
+  induction l generalizing n s with
+  | nil => cases s <;> exact ok
+  | cons b t ih =>
+    cases n with
+    | succ n => exact ih _ _ ok
+    | zero =>
+      cases s with
+      | live top =>
+        have ok := Bool.and_eq_true_iff.mp ok
+        exact Bool.and_eq_true_iff.mpr ⟨allowed_any ok.1,ih _ _ ok.2⟩
+      | dead =>
+        rw [scan] at ok ⊢
+        cases eq : b == 0x5b <;> rw [eq] at ok <;> exact ih _ _ ok
+
+/-- What the other theorems ask, which take code with creations too. -/
+theorem Scanned.any {copies makes : Bool} {code : List Nat} (ok : Scanned copies code fork makes) :
+    Scanned copies code fork :=
+  ok.imp (scan_any _ _ _) fun ⟨front,tail,eq,ok⟩ => ⟨front,tail,eq,scan_any _ _ _ ok⟩
 
 /-- `Scanned` as one scan of a front `l`. Without a `size` it is everything. -/
-private structure Read (fork : Fork) (copies : Bool) (size : Option Nat) (l tail : List Nat) : Prop where
-  full : scan fork copies size l 0 (.live none) = true
+private structure Read (fork : Fork) (copies makes : Bool) (size : Option Nat) (l tail : List Nat) : Prop where
+  full : scan fork copies makes size l 0 (.live none) = true
   bound : size = some l.length ∨ (size = none ∧ tail = [])
 
-private theorem Scanned.read {copies : Bool} {code : List Nat} (h : Scanned copies code fork) :
-    ∃ size l tail, code = l ++ tail ∧ Read fork copies size l tail := by
+private theorem Scanned.read {copies makes : Bool} {code : List Nat} (h : Scanned copies code fork makes) :
+    ∃ size l tail, code = l ++ tail ∧ Read fork copies makes size l tail := by
   rcases h with ok | ⟨l,tail,eq,ok⟩
   · exact ⟨none,code,[],(List.append_nil _).symm,ok,.inr ⟨rfl,rfl⟩⟩
   · exact ⟨_,l,tail,eq,ok,.inl rfl⟩
 
-variable {copies : Bool} {size : Option Nat}
+variable {copies makes : Bool} {size : Option Nat}
 
-private theorem skipped (l : List Nat) (n : Nat) (s : Spot) (ok : scan fork copies size l n s = true) :
-    scan fork copies size (l.drop n) 0 s = true := by
+private theorem skipped (l : List Nat) (n : Nat) (s : Spot) (ok : scan fork copies makes size l n s = true) :
+    scan fork copies makes size (l.drop n) 0 s = true := by
   induction n generalizing l with
   | zero => exact ok
   | succ n ih =>
@@ -142,8 +182,8 @@ private theorem skipped (l : List Nat) (n : Nat) (s : Spot) (ok : scan fork copi
     | nil => cases s <;> cases size <;> first | rfl | cases ok
     | cons b t => exact ih t ok
 
-private theorem lands {t : List Nat} {s : Spot} (ok : scan fork copies size (0x5b :: t) 0 s = true) :
-    scan fork copies size (0x5b :: t) 0 (.live none) = true := by
+private theorem lands {t : List Nat} {s : Spot} (ok : scan fork copies makes size (0x5b :: t) 0 s = true) :
+    scan fork copies makes size (0x5b :: t) 0 (.live none) = true := by
   cases s with
   | dead => exact ok
   | live top => exact ok
@@ -183,23 +223,23 @@ private theorem dest_lt {d : Nat} {l : List Nat} (hit : isDest l d = true) : d <
       · have := ih _ _ hit; omega
 
 private theorem jump_scan (l tail : List Nat) (p k d : Nat) (s : Spot)
-    (ok : scan fork copies size l k s = true) (hit : elem d (jumpdests (l ++ tail) p k) = true)
+    (ok : scan fork copies makes size l k s = true) (hit : elem d (jumpdests (l ++ tail) p k) = true)
     (inside : d < p + l.length) :
-    ∃ n, d = p+n ∧ scan fork copies size (l.drop n) 0 (.live none) = true := by
+    ∃ n, d = p+n ∧ scan fork copies makes size (l.drop n) 0 (.live none) = true := by
   induction l generalizing p k s with
   | nil => exact absurd (dest_ge hit) (Nat.not_le.mpr inside)
   | cons b t ih =>
     have inside : d < p + 1 + t.length := by rw [List.length_cons] at inside; omega
-    have next (w : Nat) (s : Spot) (h : scan fork copies size t w s = true)
+    have next (w : Nat) (s : Spot) (h : scan fork copies makes size t w s = true)
         (hd : elem d (jumpdests (t ++ tail) (p+1) w) = true) :
-        ∃ n, d = p+n ∧ scan fork copies size ((b :: t).drop n) 0 (.live none) = true := by
+        ∃ n, d = p+n ∧ scan fork copies makes size ((b :: t).drop n) 0 (.live none) = true := by
       obtain ⟨n,eq,hs⟩ := ih _ _ _ h hd inside
       exact ⟨n+1, by omega, hs⟩
     cases k with
     | succ k => exact next k _ ok hit
     | zero =>
       rw [List.cons_append,jumpdests] at hit
-      have tail_ : ∃ s, scan fork copies size t (width b) s = true := by
+      have tail_ : ∃ s, scan fork copies makes size t (width b) s = true := by
         cases s with
         | live top => exact ⟨_,(Bool.and_eq_true_iff.mp ok).2⟩
         | dead =>
@@ -556,16 +596,17 @@ private theorem push_top {e : Evm fork Meter} {r : StepResult fork Meter} {v n :
 
 /-- A running frame of scanned code stands at a live instruction of the
     front. The scan knows `top` of its stack. -/
-private structure Along (copies : Bool) (size : Option Nat) (l tail : List Nat) (e : Evm fork Meter) : Prop where
+private structure Along (copies makes : Bool) (size : Option Nat) (l tail : List Nat) (e : Evm fork Meter) : Prop where
   flags : e.validJumpDestinations = validJumpDestinations e.code
   code : bytes e.code = l ++ tail
-  here : ∃ top, scan fork copies size (l.drop e.pc) 0 (.live top) = true ∧
+  here : ∃ top, scan fork copies makes size (l.drop e.pc) 0 (.live top) = true ∧
     ∀ v, top = some v → e.stack.val.head?.map BitVec.toNat = some v
 
 variable {l tail : List Nat}
 
 /-- The instruction there, in the front and in the code. -/
-private theorem Along.at_ {e : Evm fork Meter} (h : Along copies size l tail e) (read : Read fork copies size l tail)
+private theorem Along.at_ {e : Evm fork Meter} (h : Along copies makes size l tail e)
+    (read : Read fork copies makes size l tail)
     (hp : e.pc < e.code.size) : e.pc < l.length ∧ l.drop e.pc = e.code[e.pc].toNat :: l.drop (e.pc+1) := by
   have total : l.length + tail.length = e.code.size := by
     rw [← List.length_append,← h.code,length_bytes]
@@ -583,17 +624,17 @@ private theorem Along.at_ {e : Evm fork Meter} (h : Along copies size l tail e) 
   rw [List.drop_eq_getElem_cons low,(List.cons.inj get).1]
 
 /-- The scan takes no instruction of EIP-8024. -/
-private theorem Along.plain {e : Evm fork Meter} (h : Along copies size l tail e)
-    (read : Read fork copies size l tail)
+private theorem Along.plain {e : Evm fork Meter} (h : Along copies makes size l tail e)
+    (read : Read fork copies makes size l tail)
     (hp : e.pc < e.code.size) : deep fork e.code[e.pc].toNat = false := by
   obtain ⟨_,ok,_⟩ := h.here
   rw [(h.at_ read hp).2,scan,Bool.and_eq_true_iff] at ok
-  simpa using (Bool.and_eq_true_iff.mp ok.1).1
+  simpa using (Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp ok.1).1).1
 
-private theorem Along.next {e f : Evm fork Meter} {r : StepResult fork Meter} (h : Along copies size l tail e)
-    (read : Read fork copies size l tail)
+private theorem Along.next {e f : Evm fork Meter} {r : StepResult fork Meter} (h : Along copies makes size l tail e)
+    (read : Read fork copies makes size l tail)
     (hs : EthLib.Execution.Evm.step fork e = .ok r) (from_ : r = .next f ∨ ∀ g, r ≠ .next g)
-    (g : Walks e f) (live : f.running = true) : Along copies size l tail f := by
+    (g : Walks e f) (live : f.running = true) : Along copies makes size l tail f := by
   obtain ⟨hp,g⟩ := g
   obtain ⟨low,byte⟩ := h.at_ read hp
   obtain ⟨top,ok,known⟩ := h.here
@@ -646,8 +687,8 @@ private theorem byte_of {b n : Nat} {t : List Nat} {i : Instr} (lt : b < 256)
     rename_i ho
     exact ⟨fun eq => table.1 (eq ▸ ho),fun eq => table.2 (eq ▸ ho)⟩
 
-private theorem Along.no_call {e : Evm fork Meter} (h : Along copies size l tail e)
-    (read : Read fork copies size l tail) :
+private theorem Along.no_call {e : Evm fork Meter} (h : Along copies makes size l tail e)
+    (read : Read fork copies makes size l tail) :
     ¬ Sealed e := by
   intro ⟨dec,head⟩
   unfold AtCall at dec
@@ -668,8 +709,8 @@ private theorem Along.no_call {e : Evm fork Meter} (h : Along copies size l tail
   · rw [List.drop_eq_nil_of_le (by rw [length_bytes]; omega)] at dec
     cases dec
 
-private theorem Along.no_copy {e : Evm fork Meter} (h : Along copies size l tail e)
-    (read : Read fork copies size l tail)
+private theorem Along.no_copy {e : Evm fork Meter} (h : Along copies makes size l tail e)
+    (read : Read fork copies makes size l tail)
     {n : Nat} (dec : decode (Tarn.drop e.pc (bytes e.code)) = some (.extcodecopy,n)) : copies = true := by
   rw [drop_eq] at dec
   by_cases hp : e.pc < e.code.size
@@ -682,10 +723,34 @@ private theorem Along.no_copy {e : Evm fork Meter} (h : Along copies size l tail
   · rw [List.drop_eq_nil_of_le (by rw [length_bytes]; omega)] at dec
     cases dec
 
+private theorem makes_at : ∀ i : Fin 256, EVM.opcode i.val = some .create ∨ EVM.opcode i.val = some .create2 →
+    (i.val == 0xf0 || i.val == 0xf5) = true := by decide +kernel
+
+private theorem Along.no_make {e : Evm fork Meter} (h : Along copies makes size l tail e)
+    (read : Read fork copies makes size l tail) (at_ : Fetches e .create ∨ Fetches e .create2) : makes = true := by
+  by_cases hp : e.pc < e.code.size
+  · obtain ⟨top,ok,_⟩ := h.here
+    have code : EVM.opcode e.code[e.pc].toNat = some .create ∨ EVM.opcode e.code[e.pc].toNat = some .create2 := by
+      unfold Fetches EVM.fetch at at_
+      rw [front _ hp,EVM.decode] at at_
+      split at at_
+      · dsimp only at at_
+        split at at_ <;> rcases at_ with bad | bad <;> cases bad
+      · cases eq : EVM.opcode e.code[e.pc].toNat <;> rw [eq] at at_ <;> rcases at_ with one | one <;> cases one <;>
+          first | exact .inl rfl | exact .inr rfl
+    have make := makes_at ⟨_,e.code[e.pc].toNat_lt⟩ code
+    dsimp only at make
+    rw [(h.at_ read hp).2,scan,Bool.and_eq_true_iff,allowed,make] at ok
+    exact (Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp ok.1).1).2
+  · unfold Fetches EVM.fetch at at_
+    rw [List.drop_eq_nil_of_le (by rw [length_bytes]; omega)] at at_
+    rcases at_ with bad | bad <;> cases bad
+
 variable {msg : Message fork} {t : TransactionState} {u : Substate} {g : Nat} {z : Evm fork Meter}
 
-private theorem along {e y : Evm fork Meter} (same : bytes msg.code = l ++ tail) (read : Read fork copies size l tail)
-    (vis : Visit (start msg t u g) z e y) (live : e.running = true) : Along copies size l tail e := by
+private theorem along {e y : Evm fork Meter} (same : bytes msg.code = l ++ tail)
+    (read : Read fork copies makes size l tail)
+    (vis : Visit (start msg t u g) z e y) (live : e.running = true) : Along copies makes size l tail e := by
   induction vis with
   | start => exact ⟨rfl,same,none,read.full,nofun⟩
   | next _ running hs _ ih =>
@@ -700,6 +765,12 @@ private theorem along {e y : Evm fork Meter} (same : bytes msg.code = l ++ tail)
 theorem plain_discipline (ok : Scanned copies (bytes msg.code) fork) : Discipline (start msg t u g) z := by
   obtain ⟨_,_,_,same,read⟩ := ok.read
   exact fun _ _ _ vis live closed => absurd closed ((along same read vis live).no_call read)
+
+/-- Scanned code without CREATE and CREATE2 makes no creation, so none is
+    above the limit of the model. -/
+theorem plain_small (ok : Scanned copies (bytes msg.code) fork (makes := false)) : SmallInit (start msg t u g) z := by
+  obtain ⟨_,_,_,same,read⟩ := ok.read
+  exact fun _ _ vis live at_ => nomatch (along same read vis live).no_make read at_
 
 /-- Scanned code asks nothing of the chain function, except that it has no
     code for an account that is copied. -/
@@ -742,6 +813,10 @@ class Modest (fork : Fork) (Meter : Type) [GasMeter Meter] [LawfulGasMeter Meter
     RunsFrame (start msg t u g) z → SmallInit (start msg t u g) z
 
 instance {code : List Nat} : Modest .fusaka Nat code := ⟨fun _ _ => .osaka⟩
+
+/-- At any fork it holds of scanned code that has no CREATE or CREATE2. -/
+theorem Scanned.modest {code : List Nat} (ok : Scanned copies code fork (makes := false)) : Modest fork Meter code :=
+  ⟨fun same _ => plain_small (same ▸ ok)⟩
 
 theorem env (msg : Message fork) (t : TransactionState) (u : Substate) (g : Nat) :
     Env (callOf msg) (start (Meter := Meter) msg t u g) :=
@@ -801,6 +876,15 @@ theorem Started.execution {code : List Nat} {cd : TxCall} {s : Own} {mode : Bool
 theorem Started.guarded {code : List Nat} {cd : TxCall} {s : Own} (ok : Scanned copies code fork)
     (h : Started cd s code msg t u g z) : Discipline (start msg t u g) z :=
   plain_discipline (h.bytesEq ▸ ok)
+
+theorem Execution.small {code : List Nat} {cd : TxCall} {s : Own} {mode : Bool}
+    (ok : Scanned copies code fork (makes := false))
+    (ex : Execution cd s code msg t u g z mode) : SmallInit (start msg t u g) z :=
+  plain_small (ex.bytesEq ▸ ok)
+
+theorem Started.small {code : List Nat} {cd : TxCall} {s : Own} (ok : Scanned copies code fork (makes := false))
+    (h : Started cd s code msg t u g z) : SmallInit (start msg t u g) z :=
+  plain_small (h.bytesEq ▸ ok)
 
 /-- For scanned code `Outer` asks only that the messages back to the contract
     run its code. -/
