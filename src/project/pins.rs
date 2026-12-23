@@ -171,7 +171,7 @@ pub const TX: &[(&str, &str)] = &[
     ),
     (
         "Tx/Graph",
-        "b34ed75ae72d301ed22f8e90ed3936cdc5497e4090ea526121ce34fca1e23298",
+        "1d71cf4f342cac288ecd2540f02f24272b40138fb2eb64e0543f081c88102415",
     ),
     (
         "Tx/Boundary",
@@ -195,7 +195,7 @@ pub const TX: &[(&str, &str)] = &[
     ),
     (
         "Tx/Loop",
-        "c77335beb96a4eb5eb815eaeeb5f2fed889db202c9a75d21cb09e9210cd6f97c",
+        "35147b89f822077e211eb890607ceaa114063a6b69ae7a2756ed64f03d689a5d",
     ),
     (
         "Tx/Countdown",

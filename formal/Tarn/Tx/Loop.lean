@@ -270,7 +270,7 @@ private theorem keeps_again {g : Nodes} {n new old ids cd e e' mem} (h : keeps n
     | cons s ws ih =>
       obtain ⟨one,all⟩ := Bool.and_eq_true_iff.mp all
       obtain ⟨off,place⟩ := at_ s (List.mem_cons_self ..)
-      simp only [remember,place,one,cond_true]
+      simp only [remember,place,one,Bool.cond_true]
       rw [ih all fun s h => at_ s (List.mem_cons_of_mem _ h)]
   have at_ : ∀ s ∈ new, ∃ off, s.place = .lit off := fun s hs => by
     have := allSub_mem new sub s hs
