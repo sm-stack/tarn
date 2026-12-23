@@ -1,0 +1,70 @@
+//! Each JSON ABI that `tarn export --sol` writes for a stateful project,
+//! against the one that solc gives for the interface beside it. Run by
+//! `make -C tests/foundry check`, which writes both.
+use serde_json::{json, Value};
+use std::fs;
+
+fn read(path: &str) -> Value {
+    let text = fs::read_to_string(format!("../tests/foundry/out/{path}")).unwrap();
+    serde_json::from_str(&text).unwrap()
+}
+
+/// The items in one order. An interface has no names of parameters and no
+/// constructor, and solc adds the types that the source gives.
+fn normal(abi: &Value) -> Vec<String> {
+    let params = |list: &Value| -> Vec<Value> {
+        let one = |p: &Value| {
+            let mut p = p.as_object().unwrap().clone();
+            p.remove("name");
+            p.remove("internalType");
+            Value::Object(p)
+        };
+        list.as_array().unwrap().iter().map(one).collect()
+    };
+    let mut items: Vec<_> = abi.as_array().unwrap().iter()
+        .filter(|item| item["type"] != "constructor")
+        .map(|item| {
+            let mut item = item.clone();
+            for key in ["inputs", "outputs"] {
+                if item.get(key).is_some() {
+                    item[key] = json!(params(&item[key]));
+                }
+            }
+            item.to_string()
+        })
+        .collect();
+    items.sort();
+    items
+}
+
+#[test]
+#[ignore = "requires the exports, run make -C tests/foundry check"]
+fn the_abi_is_the_one_solc_gives_for_the_interface() {
+    for (name, kinds) in [
+        ("Erc20", &["function", "event"][..]),
+        ("Errors", &["function", "error"]),
+        ("Calls", &["function", "receive", "fallback"]),
+        ("Vault", &["function", "event"]),
+    ] {
+        let ours = read(&format!("src/{name}.abi.json"));
+        let solc = read(&format!("forge/I{name}.sol/I{name}.json"));
+
+        assert_eq!(normal(&ours), normal(&solc["abi"]), "{name}");
+        for kind in kinds {
+            assert!(ours.as_array().unwrap().iter().any(|item| item["type"] == *kind), "{name} has no {kind}");
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires the exports, run make -C tests/foundry check"]
+fn a_constructor_has_the_names_of_its_source() {
+    let inputs = |name: &str| read(&format!("src/{name}.abi.json")).as_array().unwrap().iter()
+        .find(|item| item["type"] == "constructor").map(|item| item["inputs"].clone());
+    let arg = |name: &str, ty: &str| json!({"name":name, "type":ty});
+
+    assert_eq!(inputs("Erc20"), Some(json!([arg("owner", "address"), arg("amount", "uint256")])));
+    assert_eq!(inputs("Vault"), Some(json!([
+        arg("admin", "address"), arg("owner", "address"), arg("cap", "uint256"), arg("paused", "bool")])));
+    assert_eq!(inputs("Errors"), None);
+}

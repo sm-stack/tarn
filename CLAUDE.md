@@ -83,7 +83,8 @@ the Rust check (`lift.rs`) runs first.
   curve-stableswap, falcon512, lean-sphincs-144, lean-sphincs-160,
   lean-xmss-160, mldsa, nitro-p384, ziren and zklighter.
 - `tests/` contains straight, control, hash, do, array and meaning rule
-  suites plus project fixtures.
+  suites plus project fixtures. `tests/foundry` uses the Solidity export of
+  stateful projects under `forge test`.
 - `bridges/ethlib/` is a separate Osaka refinement package without Mathlib.
   See its README for `Paid`, `Discipline` and the additional inherited
   `Classical.choice` dependency.
@@ -221,8 +222,10 @@ Set `kind = "tx"`, `name`, `entry` and optionally `constructor`,
 `Creation.lean` for generation. With `namespace = "Safe"` they are
 `Safe/Witness.lean` and `Safe/Creation.lean`, so that one module can import
 the witnesses of several projects.
-From the manifest directory run `tarn build`, `tarn verify`, `tarn inspect`
-and `tarn audit [runtime]`. The default runtime is `out/Witness.hex`.
+From the manifest directory run `tarn build`, `tarn verify`, `tarn inspect`,
+`tarn export --sol` and `tarn audit [runtime]`. The export verifies first and
+writes the ABI, an interface and a deployment library for exactly those bytes.
+The default runtime is `out/Witness.hex`.
 
 1. **Statement definitions.** Read the entry and its dependencies, the
    shared definitions in `Lang.lean`, `Plain.lean`, `Core.lean`,

@@ -6,7 +6,7 @@ mod source;
 
 use super::{tarn_command as tarn, LAKE};
 use evmrun::{create2_address, from_hex, keccak, to_hex, World, PROXY};
-use std::{fs, path::Path};
+use std::{fs, path::Path, process::Command};
 
 #[test]
 fn audit_rejects_hidden_tokens_and_shadow_declarations() {
@@ -992,4 +992,167 @@ fn claims_of_a_stateless_project() {
 
     let log = tarn(&dir, &["inspect", "--claim", "Main.capped", "--strict-axioms"], true);
     assert!(unpinned(&log, "limit").is_some_and(|l| l.contains(&format!("src/Main.lean:{line} "))), "{log}");
+}
+
+/// A Tx project with items of every kind that an ABI has, some of them out of
+/// the entry's reach. Its `Statements` proves nothing yet.
+fn export_project() -> tempfile::TempDir {
+    let tmp = tx_project(
+        r#"import Tarn.Tx.Constructor
+open Tarn hiding dispatch
+open Tarn.Tx
+storage! Box { held : U256 }
+event! Mixed (first : U256) (indexed who : Address) (last : Bool) (indexed on : Bool)
+event! Unused (amount : U256)
+error! NoAmount
+error! Unraised (amount : U256)
+@[external "held()(uint256)"]
+def held : View U256 := Box.held.get
+@[external "store(uint256)()"]
+def store (amount : U256) : Tx (List Nat) := tarn_do
+  Core.req (decide (amount.val ≠ 0)) NoAmount
+  Box.held.set amount
+  Mixed.emit amount 0 true false
+  return []
+@[external "fund()(uint256)", payable]
+def fund : View U256 := Box.held.get
+@[external "elsewhere()(uint256)"]
+def elsewhere : View U256 := pure 1
+def other : Tx (List Nat) := tarn_do
+  Box.held.set 7
+  return []
+set_option maxRecDepth 16000
+tx_dispatch dispatch [held, store, fund] fallback other
+tx_dispatch unrelated [elsewhere]
+def construct (memory : U256) (on : Bool) : Tx Unit := tarn_do
+  Core.req on []
+  Box.held.set memory
+tx_constructor create := construct
+-- None of these is what `tx_constructor` writes for `construct`.
+def skipped (image args : List Nat) : Tx (List Nat) := Constructor.unpaid
+  (Constructor.word args 1 fun x => Constructor.flag args 2 fun on => construct x on >>= fun _ => deploy image [])
+def swapped (image args : List Nat) : Tx (List Nat) := Constructor.unpaid
+  (Constructor.flag args 0 fun on => Constructor.word args 1 fun x => construct x on >>= fun _ => deploy image [])
+def paid (image args : List Nat) : Tx (List Nat) :=
+  Constructor.word args 0 fun x => Constructor.flag args 1 fun on => construct x on >>= fun _ => deploy image []
+def bare (image _args : List Nat) : Tx (List Nat) := deploy image []
+"#,
+        "def harmless := 1",
+        false,
+    );
+    let root = tmp.path();
+    let manifest = fs::read_to_string(root.join("Tarn.toml")).unwrap();
+    fs::write(root.join("Tarn.toml"), manifest.replace("raw_entry=false", "constructor='create'")).unwrap();
+    let lake = root.join("formal/lakefile.toml");
+    let config = fs::read_to_string(&lake).unwrap();
+    fs::write(lake, config.replace("'Witness'", "'Witness','Creation'")).unwrap();
+    fs::write(root.join("formal/Statements.lean"), "import Main\n").unwrap();
+    tmp
+}
+
+const PROVED: &str = "import Main
+import Witness
+import Creation
+import Tarn.Tx.Segments
+import Tarn.Tx.Constructor
+open Tarn.Tx
+set_option Elab.async false
+set_option maxRecDepth 16000
+namespace Verified
+tx_segments dispatch code witness cuts states [held, store, fund, other]
+end Verified
+namespace Created
+tx_deploys create Verified.code code witness cuts
+end Created
+";
+
+/// Only what `verify` has just proved is exported, and a refusal leaves no
+/// file of an earlier export behind.
+#[test]
+fn tx_export_requires_a_proof_of_the_exact_bytes() {
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let tmp = export_project();
+    let root = tmp.path();
+    let files = ["Fault.abi.json", "IFault.sol", "FaultDeploy.sol"].map(|f| root.join("out").join(f));
+    let refused = |why: &str| {
+        let log = tarn(root, &["export", "--sol"], false);
+        assert!(log.contains(why), "{log}");
+        assert!(files.iter().all(|f| !f.exists()), "{why}");
+    };
+
+    // A build without a theorem.
+    refused("missing compiled Verified.bytecode");
+    fs::write(root.join("formal/Statements.lean"), PROVED).unwrap();
+    tarn(root, &["export", "--sol"], true);
+    let [abi, interface, library] = files.each_ref().map(|f| fs::read_to_string(f).unwrap());
+    let creation = fs::read_to_string(root.join("out/Creation.hex")).unwrap();
+    assert!(library.contains(&format!("hex\"{}\"", creation.trim())), "{library}");
+    // Solidity has no parameter called memory. The JSON keeps the name.
+    assert!(library.contains("deploy(uint256 arg0, bool arg1)") && abi.contains("\"memory\""), "{library}\n{abi}");
+    for line in [
+        "function held() external view returns (uint256);", "function store(uint256) external;",
+        "function fund() external payable returns (uint256);", "fallback() external;", "error NoAmount();",
+        "event Mixed(uint256, address indexed, bool, bool indexed);",
+    ] {
+        assert!(interface.contains(&format!("    {line}\n")), "{line} in\n{interface}");
+    }
+    // Neither another table's method nor what the entry cannot reach.
+    for name in ["elsewhere", "Unused", "Unraised", "receive"] {
+        assert!(!interface.contains(name) && !abi.contains(name), "{name}");
+    }
+
+    // Only the shape that `tx_constructor` writes has typed arguments.
+    let probe = format!("{}\n{}", include_str!("TxProbe.lean"), r#"
+run_cmd liftTermElabM do
+  let env ← TxProbe.load `Main
+  for n in [`create, `skipped, `swapped, `paid, `bare] do
+    let .defnInfo d := (env.find? n).get! | throwError "{n}"
+    IO.println s!"{n} {toJson (TxProbe.arguments? env d)}"
+"#);
+    fs::write(root.join("formal/.lake/Shapes.lean"), probe).unwrap();
+    let out = Command::new("lake").args(["env", "lean", ".lake/Shapes.lean"]).current_dir(root.join("formal")).output().unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout).lines().map(|l| l.replace(' ', "")).collect::<Vec<_>>(),
+        ["create[[\"uint256\",\"memory\"],[\"bool\",\"on\"]]", "skippednull", "swappednull", "paidnull", "barenull"]
+    );
+
+    // One byte of either file, at the start, inside and at the end.
+    let flip = |hex: &str, at: usize| {
+        let mut code = evmrun::from_hex(hex.trim());
+        let at = at.min(code.len() - 1);
+        code[at] ^= 1;
+        evmrun::to_hex(&code)
+    };
+    for (name, at, why) in [
+        ("Witness", 0, "does not end in the runtime"),
+        ("Creation", 0, "runtime mismatch at byte 0"),
+        ("Creation", usize::MAX, "does not end in the runtime"),
+    ] {
+        let path = root.join(format!("out/{name}.hex"));
+        let good = fs::read_to_string(&path).unwrap();
+        fs::write(&path, flip(&good, at)).unwrap();
+        refused(why);
+        fs::write(&path, good).unwrap();
+    }
+    // The same byte in both files, then in the generated module as well.
+    let paths = ["out/Witness.hex", "out/Creation.hex", "formal/Witness.lean"].map(|p| root.join(p));
+    let good = paths.each_ref().map(|p| fs::read_to_string(p).unwrap());
+    let (runtime, last) = (good[0].trim(), usize::MAX);
+    let bad = flip(runtime, last);
+    fs::write(&paths[0], &bad).unwrap();
+    fs::write(&paths[1], flip(&good[1], last)).unwrap();
+    refused("runtime mismatch at byte");
+    let literal = runtime.trim_start_matches('0');
+    assert!(good[2].contains(literal));
+    fs::write(&paths[2], good[2].replace(literal, bad.trim_start_matches('0'))).unwrap();
+    refused("`decide`");
+    for (path, text) in paths.iter().zip(&good) {
+        fs::write(path, text).unwrap();
+    }
+
+    tarn(root, &["export", "--sol"], true);
+    assert_eq!(fs::read_to_string(&files[2]).unwrap(), library);
+    // What a build replaces is no longer exported.
+    tarn(root, &["build"], true);
+    assert!(files.iter().all(|f| !f.exists()));
 }

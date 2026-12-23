@@ -1,6 +1,7 @@
 //! Standalone Forge imports generated from the same ABI as the JSON artifact.
 use super::*;
 use super::deploy::creation;
+use super::interface::Arguments;
 use evmrun::{keccak, to_hex};
 use serde_json::Value;
 
@@ -59,23 +60,38 @@ impl Interface {
             let name = error["name"].as_str().ok_or("missing error name")?;
             let args = error["inputs"].as_array().ok_or("missing error arguments")?
                 .iter().map(|p| format!("{} {}", p["type"].as_str().unwrap_or_default(),
-                    p["name"].as_str().unwrap_or_default())).collect::<Vec<_>>().join(", ");
+                    p["name"].as_str().unwrap_or_default()).trim_end().to_string()).collect::<Vec<_>>().join(", ");
             methods += &format!("    error {name}({args});\n");
+        }
+        for event in abi.iter().filter(|f| f["type"] == "event") {
+            let name = event["name"].as_str().ok_or("missing event name")?;
+            let args = event["inputs"].as_array().ok_or("missing event parameters")?
+                .iter().map(|p| {
+                    let indexed = if p["indexed"] == true { " indexed" } else { "" };
+                    format!("{}{indexed}", p["type"].as_str().unwrap_or_default())
+                }).collect::<Vec<_>>().join(", ");
+            methods += &format!("    event {name}({args});\n");
         }
         for f in abi.iter().filter(|f| f["type"] == "function") {
             let method = f["name"].as_str().ok_or("missing ABI name")?;
             let inputs = self.params(&f["inputs"], " calldata")?;
             let outputs = self.params(&f["outputs"], " memory")?;
             let mode = match f["stateMutability"].as_str() {
-                Some("pure") => "pure",
-                Some("view") => "view",
-                _ => return Err("expected view or pure ABI".into()),
+                Some("pure") => " pure",
+                Some("view") => " view",
+                Some("payable") => " payable",
+                Some("nonpayable") => "",
+                _ => return Err("missing or unknown stateMutability in the ABI".into()),
             };
-            methods += &format!("    function {method}({inputs}) external {mode}");
+            methods += &format!("    function {method}({inputs}) external{mode}");
             if !outputs.is_empty() {
                 methods += &format!(" returns ({outputs})");
             }
             methods += ";\n";
+        }
+        for door in abi.iter().filter(|f| f["type"] == "receive" || f["type"] == "fallback") {
+            let mode = if door["stateMutability"] == "payable" { " payable" } else { "" };
+            methods += &format!("    {}() external{mode};\n", door["type"].as_str().unwrap_or_default());
         }
         Ok(format!(
             "{HEADER}interface I{name} {{\n{}{methods}}}\n",
@@ -164,9 +180,153 @@ pub(super) fn emit(
     Ok(())
 }
 
+/// What a parameter cannot be called in Solidity, or in the library below.
+const RESERVED: &str = "abi abstract address after alias anonymous apply as assembly auto block bool \
+    break byte bytes calldata case catch constant constructor continue contract copyof days default \
+    define delete deploy do else emit enum ether event external fallback false final finney fixed for \
+    function gwei hex hours if immutable implements import in indexed inline int interface internal \
+    is let library macro mapping match memory minutes modifier msg mutable new now null of override \
+    partial payable pragma private promise public pure receive reference relocatable require return \
+    returns run sealed seconds sizeof static storage string struct super supports switch szabo this \
+    throw true try tx type typedef typeof ufixed uint unchecked unicode using var view virtual weeks \
+    while years";
+
+/// The names of a constructor's parameters, or `arg0, arg1, ..` where Lean's
+/// are none in Solidity.
+fn parameters(names: &[&str]) -> Vec<String> {
+    let usable = |name: &str| {
+        let stem = name.trim_end_matches(|c: char| c.is_ascii_digit() || c == 'x');
+        let sized = stem.len() < name.len() && ["bytes", "fixed", "int", "ufixed", "uint"].contains(&stem);
+        !name.is_empty() && !name.as_bytes()[0].is_ascii_digit()
+            && name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+            && !name.starts_with("tarn") && !sized && !RESERVED.split_whitespace().any(|word| word == name)
+    };
+    let named = names.iter().all(|name| usable(name));
+    names.iter().enumerate().map(|(i, name)| if named { name.to_string() } else { format!("arg{i}") }).collect()
+}
+
+/// A library that creates the contract from `init`, the creation code before
+/// any arguments.
+fn tx_library(name: &str, init: &[u8], arguments: &Arguments) -> String {
+    let (declared, passed) = match arguments {
+        Arguments::Raw => ("bytes memory args".into(), "args".into()),
+        Arguments::Typed(args) if args.is_empty() => (String::new(), "\"\"".into()),
+        Arguments::Typed(args) => {
+            let names = parameters(&args.iter().map(|(_, name)| name.as_str()).collect::<Vec<_>>());
+            let declared: Vec<_> = args.iter().zip(&names).map(|((ty, _), name)| format!("{ty} {name}")).collect();
+            (declared.join(", "), format!("abi.encode({})", names.join(", ")))
+        }
+    };
+    let note = if *arguments == Arguments::Raw {
+        "    /// The constructor reads `args` itself. They follow the creation code as they are.\n"
+    } else {
+        ""
+    };
+    // An address has to be payable to become a contract with a payable
+    // receive or fallback.
+    format!(
+        r#"{HEADER}import {{I{name}}} from "./I{name}.sol";
+
+library {name}Deploy {{
+{note}    function deploy({declared}) internal returns (I{name}) {{
+        return tarnCreate({passed});
+    }}
+
+    function tarnCreate(bytes memory args) private returns (I{name}) {{
+        bytes memory init = abi.encodePacked(hex"{init}", args);
+        address deployed;
+        assembly {{
+            deployed := create(0, add(init, 32), mload(init))
+        }}
+        require(deployed != address(0), "Tarn CREATE failed");
+        return I{name}(payable(deployed));
+    }}
+}}
+"#,
+        init = to_hex(init)
+    )
+}
+
+/// The files that `tarn export --sol` writes for a Tx project.
+pub(super) fn tx_files(project: &str) -> [String; 3] {
+    let name = contract_name(project);
+    [format!("{name}.abi.json"), format!("I{name}.sol"), format!("{name}Deploy.sol")]
+}
+
+pub(super) fn tx_emit(project: &str, dir: &Path, abi: &[Value], init: &[u8], arguments: &Arguments) -> Result<()> {
+    let name = contract_name(project);
+    // Render all before the first is written.
+    let texts = [
+        serde_json::to_string_pretty(abi)? + "\n",
+        Interface::default().render(&name, abi)?,
+        tx_library(&name, init, arguments),
+    ];
+    for (file, text) in tx_files(project).iter().zip(texts) {
+        fs::write(dir.join(file), text)?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stateful_items() {
+        let word = |name: &str| serde_json::json!({"type":"uint256", "name":name});
+        let f = |name: &str, mode: &str| serde_json::json!({"type":"function", "name":name, "stateMutability":mode,
+            "inputs":[word("a0")], "outputs":[]});
+        let abi = [
+            f("set", "nonpayable"), f("pay", "payable"), f("get", "view"),
+            serde_json::json!({"type":"event", "name":"Paid", "inputs":[
+                {"type":"address", "name":"", "indexed":true}, {"type":"uint256", "name":"", "indexed":false}]}),
+            serde_json::json!({"type":"error", "name":"Short", "inputs":[word(""), word("")]}),
+            serde_json::json!({"type":"error", "name":"Named", "inputs":[word("a"), word("b")]}),
+            serde_json::json!({"type":"receive", "stateMutability":"payable"}),
+            serde_json::json!({"type":"fallback", "stateMutability":"nonpayable"}),
+        ];
+
+        let s = Interface::default().render("Example", &abi).unwrap();
+
+        for line in [
+            "function set(uint256) external;", "function pay(uint256) external payable;",
+            "function get(uint256) external view;", "event Paid(address indexed, uint256);",
+            "error Short(uint256, uint256);", "error Named(uint256 a, uint256 b);",
+            "    receive() external payable;", "    fallback() external;",
+        ] {
+            assert!(s.contains(&format!("{line}\n")), "{line} in\n{s}");
+        }
+    }
+
+    #[test]
+    fn a_mutability_that_is_missing_or_unknown_is_refused() {
+        for mode in [Value::Null, "constant".into()] {
+            let f = serde_json::json!({"type":"function", "name":"f", "stateMutability":mode, "inputs":[], "outputs":[]});
+            assert!(Interface::default().render("Example", &[f]).is_err());
+        }
+    }
+
+    #[test]
+    fn constructor_arguments() {
+        let typed = |names: &[&str]| Arguments::Typed(names.iter().map(|n| ("uint256".into(), n.to_string())).collect());
+
+        for (arguments, signature, passed) in [
+            (typed(&["cap", "amount"]), "deploy(uint256 cap, uint256 amount)", "(abi.encode(cap, amount))"),
+            // One name that Solidity refuses, and all are numbered.
+            (typed(&["cap", "memory"]), "deploy(uint256 arg0, uint256 arg1)", "(abi.encode(arg0, arg1))"),
+            (typed(&["uint8"]), "deploy(uint256 arg0)", "(abi.encode(arg0))"),
+            (typed(&["x'"]), "deploy(uint256 arg0)", "(abi.encode(arg0))"),
+            (typed(&["tarnCreate"]), "deploy(uint256 arg0)", "(abi.encode(arg0))"),
+            (typed(&["abi"]), "deploy(uint256 arg0)", "(abi.encode(arg0))"),
+            (typed(&[]), "deploy()", "(\"\")"),
+            (Arguments::Raw, "deploy(bytes memory args)", "(args)"),
+        ] {
+            let s = tx_library("Example", &[0x5f, 0xf3], &arguments);
+            assert!(s.contains(&format!("function {signature} internal")), "{s}");
+            assert!(s.contains(&format!("return tarnCreate{passed};")) && s.contains("hex\"5ff3\""), "{s}");
+        }
+    }
+
     #[test]
     fn nested_dynamic_tuple() {
         let abi = serde_json::json!({"type":"function","name":"read","stateMutability":"pure",

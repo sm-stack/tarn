@@ -208,8 +208,120 @@ def claim (compiled : Environment) (main : Array ModuleIdx) (entry : Name)
     throwError "unexpected constructor proof dependencies {deps}"
   IO.println s!"Created.bytecode Tx kernel type checked {deps.toList}"
 
-/-- Report on `target` as Main gives it, reading Main from `root`. -/
-def main (root target : Name) (claimed : Option (Nat × Nat × Nat × (Nat × Nat) × Option (Name × Nat × Nat))) : MetaM Unit := do
+/-- The constants that the definitions of `roots` use, directly or not. A
+    definition of Lean or of Tarn uses none of a project. -/
+def reached (env : Environment) (roots : List Name) : NameSet := Id.run do
+  let mut pending := roots
+  let mut seen : NameSet := {}
+  while !pending.isEmpty do
+    let n := pending.head!
+    pending := pending.tail!
+    if seen.contains n then continue
+    seen := seen.insert n
+    let some i := env.getModuleIdxFor? n | continue
+    if [`Init, `Std, `Lean, `Tarn].contains env.header.moduleNames[i.toNat]!.getRoot then continue
+    if let some (.defnInfo d) := env.find? n then
+      pending := d.value.getUsedConstants.toList ++ pending
+  return seen
+
+def elements : Expr → List Expr
+  | .app (.app (.app (.const ``List.cons _) _) x) rest => x :: elements rest
+  | _ => []
+
+/-- Which parameters of an `emit` are topics: those under the topic list and
+    not under the data. Each has to have one word, in the order declared. -/
+def indexed? (emit : Expr) : Option (List Bool) := do
+  let n := emit.getNumHeadLambdas
+  let body := emit.getLambdaBody
+  guard (body.isAppOfArity ``Tarn.Tx.logWords 2)
+  let position (e : Expr) := match (List.range n).filter fun i => e.hasLooseBVar (n-1-i) with
+    | [i] => some i
+    | _ => none
+  let topics ← (elements (body.getArg! 0)).tail.mapM position
+  let data ← (elements body.appArg!).mapM position
+  let flags := (List.range n).map topics.contains
+  guard (topics == (List.range n).filter topics.contains)
+  guard (data == (List.range n).filter fun i => !topics.contains i)
+  return flags
+
+/-- The types and the names of a constructor's arguments, where `create` is
+    what `tx_constructor` writes: it refuses value, takes the words in order,
+    passes them to one function and deploys the image. Nothing for any other. -/
+def arguments? (env : Environment) (create : DefinitionVal) : Option (Array (String × String)) := do
+  let .lam _ _ (.lam _ _ body _) _ := create.value | none
+  guard (body.isAppOfArity `Tarn.Tx.Constructor.unpaid 1)
+  let mut e := body.appArg!
+  let mut types := #[]
+  repeat
+    let some type := [(`Tarn.Tx.Constructor.word, "uint256"), (`Tarn.Tx.Constructor.addr, "address"),
+      (`Tarn.Tx.Constructor.flag, "bool")].lookup e.getAppFn.constName | break
+    guard (e.getAppNumArgs == 3 && e.getArg! 0 == .bvar types.size && (e.getArg! 1).nat? == some types.size)
+    let .lam _ _ rest _ := e.appArg! | none
+    types := types.push type
+    e := rest
+  let n := types.size
+  guard (e.isAppOfArity ``Bind.bind 6)
+  let call := e.getArg! 4
+  let .const construct _ := call.getAppFn | none
+  guard (call.getAppArgs == (Array.range n).map fun i => .bvar (n-1-i))
+  -- The continuation is `deploy image`, or `fun _ => deploy image []`.
+  let image (e : Expr) (i : Nat) := e.getAppFn.isConstOf `Tarn.Tx.deploy && e.getArg! 0 == .bvar i
+  match e.appArg! with
+  | .lam _ _ b _ => guard (b.getAppNumArgs == 2 && image b (n+2) && b.appArg!.isAppOf ``List.nil)
+  | f => guard (f.getAppNumArgs == 1 && image f (n+1))
+  let mut type := (← env.find? construct).type
+  let mut names := #[]
+  while type.isForall do
+    names := names.push (match type.bindingName!.eraseMacroScopes with | .str _ s => s | _ => "")
+    type := type.bindingBody!
+  guard (names.size == n)
+  return types.zip names
+
+/-- What a Solidity interface of `entry` declares beyond the report of `abi`:
+    the methods of its own table with their mutability, the events and errors
+    that it or `create` can reach, and the arguments of `create`. -/
+def solidity (env : Environment) (modules : Array ModuleIdx) (entry : Name) (create : Option Name) : MetaM Unit := do
+  let some (_, handlers) := (rows Tarn.Tx.External.tables env modules).find? (·.1 == entry)
+    | throwError "entry {entry} has no tx_dispatch table to export"
+  let some d := definition? env modules entry | throwError "unknown entry {entry}"
+  let some table := definition? env modules (entry ++ `methods) | throwError "missing table {entry}"
+  let mut functions : Array (String × Nat × String) := #[]
+  for handler in handlers, m in elements table.value do
+    let some (_, sig) := (rows Tarn.ABI.routes env modules).find? (·.1 == handler) | throwError "missing route {handler}"
+    let some sel ← getNatValue? ((m.getArg! 0).getArg! 1) | throwError "nonliteral selector {handler}"
+    let some h := env.find? handler | throwError "unknown handler {handler}"
+    let result := h.type.getForallBody
+    -- The table says what the code does with value. A payable View has to
+    -- be payable: Solidity sends no value to a view function.
+    let mutability ← match (m.getArg! 1).constName with
+      | ``true => pure "payable"
+      | ``false => pure (if result.isAppOf ``Tarn.Tx.View || result.isAppOf ``Tarn.Tx.Query then "view" else "nonpayable")
+      | _ => throwError "invalid method {handler}"
+    functions := functions.push (sig, sel, mutability)
+  let mut doors : Array (String × String) := #[]
+  if d.value.isAppOfArity ``Tarn.Tx.External.route 3 then
+    if (d.value.getArg! 1).isAppOf ``Option.some then doors := doors.push ("receive", "payable")
+    let miss := d.value.appArg!
+    unless miss.isAppOf ``throw do
+      doors := doors.push ("fallback", if miss.isAppOf ``Tarn.Tx.External.unpaid then "nonpayable" else "payable")
+  let used := reached env (entry :: create.toList)
+  let mut events : Array (String × List Bool) := #[]
+  for (sig, topic) in rows Tarn.Tx.events env modules do
+    unless used.contains topic do continue
+    let some emit := definition? env modules (topic.getPrefix ++ `emit) | throwError "missing emit of {topic}"
+    let some flags := indexed? emit.value | throwError "cannot tell the indexed parameters of {topic.getPrefix}"
+    events := events.push (sig, flags)
+  let errors := (rows Tarn.Tx.errors env modules).filterMap fun (sig, name, _) =>
+    if used.contains name then some sig else none
+  let constructor := do arguments? env (← definition? env modules (← create))
+  let report := Json.mkObj [("functions", toJson functions), ("doors", toJson doors), ("events", toJson events),
+    ("errors", toJson errors), ("arguments", toJson constructor)]
+  IO.println s!"Tx interface {report.compress}"
+
+/-- Report on `target` as Main gives it, reading Main from `root`. An export
+    also needs what `solidity` says. -/
+def main (root target : Name) (claimed : Option (Nat × Nat × Nat × (Nat × Nat) × Option (Name × Nat × Nat)))
+    (exported := false) : MetaM Unit := do
   let own ← getEnv
   imports own `Tarn.Tx.Dispatch (← closure own `Tarn.Tx.Dispatch)
   let env ← load root
@@ -224,6 +336,7 @@ def main (root target : Name) (claimed : Option (Nat × Nat × Nat × (Nat × Na
   if let some (length,bytes,immutables,embedded,creation) := claimed then
     imports env root (← closure env root)
     claim env modules target length bytes immutables embedded creation
+    if exported then solidity env modules target (creation.map (·.1))
 
 /-- Report on the tables of any one module. -/
 def inspect (root : Name) : MetaM Unit := do
