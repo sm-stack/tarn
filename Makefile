@@ -7,8 +7,8 @@
 # check-tx  the stateful projects alone, for a change to `formal/Tarn/Tx`
 #         or to one of them. It runs no Rust unit test, no other suite and no
 #         example, so `check` still has to pass. At the end a call that
-#         succeeds and costs more than docs/design/tx-gas.md says, under
-#         Osaka or Glamsterdam, fails.
+#         costs more than docs/design/tx-gas.md says, under Osaka or
+#         Glamsterdam, fails: by any gas if it succeeds, by over 16 if not.
 # rerun   every graph laid out again by the optimizer as it is, each by
 #         the lines of its directory's `regen` that run `tarn lean`, and
 #         any artifact that differs said. Needs the graphs a `regen` left

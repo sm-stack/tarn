@@ -1,11 +1,12 @@
 //! The gas of every method of the Tx projects under tests/, on each path
 //! that ends in another way, under Osaka and under Glamsterdam. Prints the
 //! table of docs/design/tx-gas.md. `--against <table>` compares with an
-//! older one and fails where a call that succeeds costs more. `--stack`
-//! says instead what the code itself spends on each path that succeeds, by
-//! kind of opcode. Every project has to be built. revm has the prices of
-//! both forks: EIP-8037 charges Glamsterdam's new slots, accounts and code
-//! as state gas, counted here.
+//! older one and fails where a call that succeeds costs more, or one that
+//! reverts costs more by over `REVERT_ALLOWANCE`. `--stack` says instead what
+//! the code itself spends on each path that succeeds, by kind of opcode.
+//! Every project has to be built. revm has the prices of both forks: EIP-8037
+//! charges Glamsterdam's new slots, accounts and code as state gas, counted
+//! here.
 use evmrun::{create2_address, from_hex, keccak, load_code, Profile, World, TARGET};
 use revm::bytecode::opcode::OpCode;
 use revm::context::result::{ExecutionResult, Output};
@@ -16,6 +17,9 @@ use std::{collections::BTreeMap, fs, process::exit};
 const FORKS: [SpecId; 2] = [SpecId::OSAKA, SpecId::AMSTERDAM];
 /// What a byte of deployed code costs under each.
 const BYTE: [u64; 2] = [200, 1530];
+/// What a call that reverts may cost more under either: as much as the
+/// optimizer lets a layout that is better otherwise add to one.
+const REVERT_ALLOWANCE: u64 = 16;
 
 const ANN: Address = address!("f39fd6e51aad88f6f4ce6ab8827279cfffb92266");
 const BOB: Address = address!("70997970c51812dc3a010c7d01b50e0d17dc79c8");
@@ -576,9 +580,17 @@ fn parse(text: &str) -> BTreeMap<(String, String), Vec<u64>> {
     }).collect()
 }
 
-fn compare(old: &str, runs: &[Run]) -> bool {
+/// Whether a row costs more than it may, under either fork.
+fn too_dear(ok: bool, was: &[u64], is: &[u64]) -> bool {
+    let allowed = if ok { 0 } else { REVERT_ALLOWANCE };
+    was.iter().zip(is).any(|(was, is)| *is > was + allowed)
+}
+
+/// Prints each row beside the table `old`, and gives those that fail.
+fn compare(old: &str, runs: &[Run]) -> Vec<String> {
     let old = parse(old);
-    let mut worse = false;
+    let mut worse = vec![];
+    let mut reverts = vec![];
     println!("| Project | Path | Ends | Osaka | Glamsterdam |\n| --- | --- | --- | --- | --- |");
     let change = |was: u64, is: u64| if was == is { format!("{is}") } else { format!("{was} → {is} ({:+})", is as i64 - was as i64) };
     for row in runs.iter().flat_map(|r| &r.rows) {
@@ -586,9 +598,14 @@ fn compare(old: &str, runs: &[Run]) -> bool {
             println!("| {} | {} | new | {} | {} |", row.project, row.path, row.gas[0], row.gas[1]);
             continue;
         };
-        worse |= row.ok && (0..2).any(|i| row.gas[i] > was[i]);
         let ends = if row.ok { "ok" } else { "reverts" };
-        println!("| {} | {} | {ends} | {} | {} |", row.project, row.path, change(was[0], row.gas[0]), change(was[1], row.gas[1]));
+        let line = format!("| {} | {} | {ends} | {} | {} |", row.project, row.path, change(was[0], row.gas[0]), change(was[1], row.gas[1]));
+        println!("{line}");
+        if !row.ok && was.iter().zip(&row.gas).any(|(was, is)| is > was) { reverts.push(line.clone()); }
+        if too_dear(row.ok, was, &row.gas) { worse.push(line); }
+    }
+    if !reverts.is_empty() {
+        println!("\nReverts that cost more, allowed up to +{REVERT_ALLOWANCE}:\n{}", reverts.join("\n"));
     }
     println!("\n{SIZES}");
     for &(name, size) in runs.iter().flat_map(|r| &r.code) {
@@ -615,8 +632,9 @@ fn main() {
             }
         }
         ["--against", file] => {
-            if compare(&fs::read_to_string(file).expect("a table"), &runs) {
-                eprintln!("a call that succeeds costs more than in {file}");
+            let worse = compare(&fs::read_to_string(file).expect("a table"), &runs);
+            if !worse.is_empty() {
+                eprintln!("dearer than in {file}, where a call that succeeds may cost no more and one that reverts {REVERT_ALLOWANCE} more:\n{}", worse.join("\n"));
                 exit(1);
             }
         }
@@ -632,5 +650,40 @@ fn main() {
             }
         }
         _ => panic!("expected nothing, --stack or --against <table>"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_revert_may_cost_a_little_more_and_a_success_nothing() {
+        for (ok, is, refused) in [
+            (true, [100, 900], false),
+            (true, [101, 900], true),
+            (true, [100, 901], true),
+            (false, [116, 916], false),
+            (false, [117, 900], true),
+            (false, [100, 917], true),
+            (false, [90, 890], false),
+        ] {
+            assert_eq!(too_dear(ok, &[100, 900], &is), refused, "{ok} {is:?}");
+        }
+    }
+
+    #[test]
+    fn rows_beside_an_older_table() {
+        // Arrange
+        let row = |path: &str, ok, gas| Row { project: "p".into(), path: path.into(), ok, gas, spent: Default::default() };
+        let old = format!("{HEAD}\n| p | pay | ok | 100 | 900 |\n| p | low | reverts | 100 | 900 |\n| p | high | reverts | 100 | 900 |");
+        let rows = vec![row("pay", true, [100, 899]), row("low", false, [116, 900]), row("high", false, [100, 917]), row("new", true, [1, 1])];
+        let run = Run { project: "p", worlds: FORKS.map(|fork| World::new(&[]).under(fork)), at: TARGET, rows, code: vec![] };
+
+        // Act
+        let worse = compare(&old, &[run]);
+
+        // Assert
+        assert_eq!(worse, ["| p | high | reverts | 100 | 900 → 917 (+17) |"]);
     }
 }

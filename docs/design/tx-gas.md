@@ -20,9 +20,11 @@ cargo run --release -p evmrun --example txgas -- --against docs/design/tx-gas.md
 cargo run --release -p evmrun --example txgas -- --stack       # what the code itself spends, by kind of opcode
 ```
 
-The second compares with this page and fails where a call that succeeds costs
-more. `make check-tx` ends with it, and an optimization goes in only if none
-does. Build the projects first.
+The second compares with this page. It fails where a call that succeeds costs
+more, or one that reverts costs over 16 more, under either fork. Each revert
+that costs more is listed below the table, also one within the 16.
+`make check-tx` ends with it, and an optimization goes in only if it passes.
+Build the projects first.
 
 | Project | Path | Ends | Osaka | Glamsterdam |
 | --- | --- | --- | --- | --- |
