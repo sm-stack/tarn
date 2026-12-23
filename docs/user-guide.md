@@ -1286,6 +1286,57 @@ another module write `tx_inline <helper>` before `tx_dispatch`. A helper that
 reverts, loops or writes is a `Tx`, and one that calls itself has to become a
 `for`.
 
+### Structs and bytes
+
+`abi_struct!` declares a Solidity struct. Its members are `Address`, `Bool`,
+`U256` and `Bytes32`:
+
+```lean
+abi_struct! MarketParams {
+  loanToken : Address,
+  collateralToken : Address,
+  oracle : Address,
+  irm : Address,
+  lltv : U256
+}
+
+event! CreateMarket (indexed id : Bytes32) (marketParams : MarketParams)
+
+/-- `keccak256(abi.encode(marketParams))`. -/
+def MarketParams.id (p : MarketParams) : Tx Bytes32 := do
+  let digest ← Core.hashPacked [(p.loanToken.val,0,32), (p.collateralToken.val,0,32),
+    (p.oracle.val,0,32), (p.irm.val,0,32), (p.lltv.val,0,32)]
+  return Word256.ofNat digest
+```
+
+A method takes it as an argument, and `event!` and `error!` as a parameter that
+is not indexed. A signature that you write has the tuple of its members. The
+exported interface has the struct with your names. `Bytes32` is also a storage
+field and a mapping key.
+
+A `bytes` argument is a `CallBytes`, and needs a signature. A method can test
+its length and send it on as the last argument of a call:
+
+```lean
+/-- `onMorphoSupply(uint256,bytes)` of the caller. -/
+def onSupply (assets : U256) (data : CallBytes) : Tx Unit := do
+  let input ← Tx.forward 0x2075be03 [assets.val] data
+  succeed (← call (← caller) 0 (← gas) input)
+
+@[external "supply((address,address,address,address,uint256),uint256,address,bytes)(uint256)"]
+def supply (marketParams : MarketParams) (assets : U256) (onBehalf : Address) (data : CallBytes) : Tx U256 := do
+  ..
+  if data.len ≠ 0 then onSupply assets data
+  return assets
+```
+
+`Tx.forward` takes the selector, the words before the bytes and the bytes, and
+writes the offset and the length itself. Calldata that abi.encode did not
+write may revert here and not in Solidity: an offset has to be a multiple of 32,
+and the padding after the last byte has to be there. The code has what follows
+an `if` once for each side, so keep little after one.
+[tests/market](../tests/market/README.md) is the whole contract.
+
 ### Export to Foundry
 
 `tarn export --sol` verifies the runtime and the constructor, building them
