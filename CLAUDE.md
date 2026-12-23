@@ -269,6 +269,8 @@ The default runtime is `out/Witness.hex`.
    CODESIZE, PC, MSIZE, INVALID and SLOTNUM, for the reasons in the Tx design.
 2. **Frontend.** Review `Schema`, `Dispatch`, `Tables`, `Reader` and `Segments`
    with the shared frontend. Action types register through `Surface/Helpers`.
+   `struct!` (fields of a mapping's value) and `interface!` (stubs of calls)
+   in `Schema` define nothing but terms over the actions above.
    Rust recomputes the selectors of methods and of each `error!` and event
    topic0 from the elaborated signatures.
 3. **Proof production.** `Link`, `ExternalProof`, `Lift`, `Graph`, `Piece`,

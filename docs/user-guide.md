@@ -1318,24 +1318,109 @@ A `bytes` argument is a `CallBytes`, and needs a signature. A method can test
 its length and send it on as the last argument of a call:
 
 ```lean
-/-- `onMorphoSupply(uint256,bytes)` of the caller. -/
-def onSupply (assets : U256) (data : CallBytes) : Tx Unit := do
-  let input ← Tx.forward 0x2075be03 [assets.val] data
-  succeed (← call (← caller) 0 (← gas) input)
+interface! IMorphoSupplyCallback {
+  "onMorphoSupply(uint256,bytes)()" (assets : U256) (data : CallBytes) : Unit
+}
 
 @[external "supply((address,address,address,address,uint256),uint256,address,bytes)(uint256)"]
 def supply (marketParams : MarketParams) (assets : U256) (onBehalf : Address) (data : CallBytes) : Tx U256 := do
   ..
-  if data.len ≠ 0 then onSupply assets data
-  return assets
+  if data.len ≠ 0 then IMorphoSupplyCallback.onMorphoSupply sender assets data
+  return shares
 ```
 
-`Tx.forward` takes the selector, the words before the bytes and the bytes, and
-writes the offset and the length itself. Calldata that abi.encode did not
+[`interface!`](#calls-of-other-contracts) writes the offset and the length of
+the bytes itself. Calldata that abi.encode did not
 write may revert here and not in Solidity: an offset has to be a multiple of 32,
 and the padding after the last byte has to be there. The code has what follows
 an `if` once for each side, so keep little after one.
 [tests/market](../tests/market/README.md) is the whole contract.
+
+### Structs in storage
+
+`struct!` declares a struct that lies in storage, as the value of a mapping.
+Its fields are `Bool`, `Address`, `Bytes32` and `U8` to `U256`, packed as
+Solidity packs them:
+
+```lean
+struct! Market {
+  totalSupplyAssets : U128,
+  totalSupplyShares : U128,
+  lastUpdate : U128,
+  fee : U128
+}
+
+struct! Position { supplyShares : U256, borrowShares : U128, collateral : U128 }
+
+storage! Morpho {
+  owner : Address,
+  position : Mapping Bytes32 (Mapping Address Position),
+  market : Mapping Bytes32 Market
+}
+```
+
+Each field has its own getter and setter, and there is none for the struct as a
+whole:
+
+| Write | For |
+| --- | --- |
+| `Morpho.market.fee.get id`, `Morpho.market.fee.set id x` | One field |
+| `Morpho.position.collateral.get id user` | One field, two keys |
+| `let m ← Morpho.market.at id`, then `Market.fee.getAt m` and `Market.fee.setAt m x` | Several fields of one struct: the hash is taken once |
+
+Two fields in one slot, read or written one after the other, take one SLOAD and
+one SSTORE. A write stays where the frame may still revert before the next
+one, so compute the new values first and set the fields after that. Setting a
+field narrower than 256 bits reverts with no data if the value is too large.
+
+`Morpho.layout` is the text of `storage.lock.json`. Commit that file, and state
+`Morpho.layout = include_str "../storage.lock.json"` in `Statements.lean`: a
+declaration that moves a field then fails to build. With a struct the file has
+version 2 and lists for each field its slot in the struct, its first bit and its
+width. Without one it is version 1, as before.
+[tests/market](../tests/market/README.md) has the structs of Morpho Blue and a test
+that solc puts each field in the same place.
+
+### Calls of other contracts
+
+`interface!` declares the methods of a contract that you call. Each has its
+signature, its parameters and its answer:
+
+```lean
+interface! IERC20 {
+  "balanceOf(address)(uint256)" view (who : Address) : U256
+  "transfer(address,uint256)(bool)" (to : Address) (amount : U256) : Bool
+}
+
+  let held ← IERC20.balanceOf token self
+  let sent ← IERC20.transfer token receiver amount
+  Core.req sent (Refused token)
+```
+
+The first argument is the address that is called. The selector is computed from
+the signature, and the signature has to fit the parameters and the answer. The
+call sends no value and all the gas, and is checked as Solidity checks it:
+
+- A call that fails reverts with the bytes that came back.
+- An answer that is shorter than a word, or no value of its type, reverts
+  with no data. So does the call of a token whose `transfer` returns nothing.
+- `Unit` stands for no answer, and one that comes is not looked at. The
+  account must have code.
+- A `view` method is a STATICCALL and works in a `Query` too.
+
+An argument may be a struct of `abi_struct!`, and the last one may be a
+`CallBytes`. To go on after a call that failed, give two functions:
+
+```lean
+  IERC20.transfer.tryCall token receiver amount
+    (fun sent => do ..)
+    (fun data => do ..)
+```
+
+`data` is what the call reverted with. As with `try` in Solidity, an answer that
+does not decode reverts and does not reach the second function. For a call with
+value or less gas, or one that answers with several words, use `call` or
+`static` with `callData`, and read the answer with `replyWord`.
 
 ### Export to Foundry
 
