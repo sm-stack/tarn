@@ -19,5 +19,6 @@ def main (args : List String) : IO Unit := do
   let code ← (← IO.Process.spawn { cmd, args := args.toArray }).wait
   unless code == 0 do throw (IO.userError s!"the optimizer exited with {code}")
   Tarn.Tx.DAG.emitEntry "Witness" "Witness" _root_.@ENTRY@.read image.length "@NAMESPACE@"
-  -- What `tx_segments` counts. tarn compares it with the names in Statements.
-  IO.println s!"arms {_root_.@ENTRY@.read.fuse.body.methods.length}"
+  -- The entry that `tx_segments` checks: `Tidying.find`'s, or what `fuse`
+  -- leaves. tarn compares the number with the names in Statements.
+  IO.println s!"arms {_root_.@ENTRY@.read.tidied.1.body.methods.length}"

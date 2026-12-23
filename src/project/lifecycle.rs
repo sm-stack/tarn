@@ -135,6 +135,29 @@ fn mistakes_in_a_first_contract_get_a_hint_that_works() {
     refused("set_option tarn.kernelSeconds 300");
 }
 
+#[test]
+fn verify_says_when_the_proof_is_of_another_source() {
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let tmp = tempfile::tempdir().unwrap();
+    let project = tmp.path().join("mycounter");
+    tarn(tmp.path(), &["init", "--tx", "mycounter"], true);
+    let log = tarn(&project, &["build"], true);
+    // Below the traces of both builds, where it is seen.
+    let arms = log.find("\ntx_segments takes 2 names in states [..], as many as formal/Statements.lean has\n");
+    assert!(arms.is_some() && arms > log.rfind(" built out/Creation.hex"), "{log}");
+
+    let main = project.join("formal/Main.lean");
+    let counter = fs::read_to_string(&main).unwrap();
+    let edited = counter.replace("(1 : U256)", "(2 : U256)");
+    assert_ne!(edited, counter);
+    fs::write(&main, edited).unwrap();
+    let log = tarn(&project, &["verify"], false);
+    assert!(log.contains("[E016] formal/Statements.lean:") && log.contains("Run tarn build, then tarn verify."), "{log}");
+
+    tarn(&project, &["build"], true);
+    tarn(&project, &["verify"], true);
+}
+
 /// Lake clones a git dependency below the project. The source path has to
 /// lead `tarn` there, and the pins are compared with the files of the clone.
 #[test]

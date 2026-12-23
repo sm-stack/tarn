@@ -35,7 +35,7 @@ const TX_HINTS: &[(&str, &[&str], &str)] = &[
     ("E019", &["a reply is read after"], "Bind the words of a reply before the next external call."),
     ("E019", &["an entry embeds one initcode"], "Create every child of an entry from one initcode."),
     ("E019", &["states.length ="], "tx_segments in Statements.lean needs one name after `states` for each arm of the code, and its list has another number. `tarn build` prints the number and a list to paste. The names are yours to choose, only their number counts."),
-    ("E016", &["DAG.upper fused.nodes witness"], "The generated proof is of another source. Run tarn build, then tarn verify."),
+    ("E016", &["DAG.upper fused.nodes witness", "DAG.upper tidied.nodes witness", "Stretch.ok fused.nodes witness", "Stretch.ok tidied.nodes witness"], "The generated proof is of another source. Run tarn build, then tarn verify."),
     ("E019", &["the reader cannot read"], "Compute on words (.val) with wmul, wdiv, wmod, wand, wor, wshl and wshr: wmod x.val 2 in place of x.val % 2. A test is a comparison of words."),
 ];
 
@@ -634,8 +634,13 @@ mod tests {
 
         let arms = "error: Statements.lean:17:0: Tactic `decide` proved that the proposition\n  fused.body.methods.length = 1 ∧ states.length = 1\nis false";
         assert!(Diag::classify_tx(arms).unwrap().hint.contains("tx_segments"));
-        let stale = "error: Statements.lean:17:0: Tactic `decide` proved that the proposition\n  DAG.upper fused.nodes witness = true\nis false";
-        assert_eq!(Diag::classify_tx(stale).unwrap().code, "E016");
+        // `tx_segments` checks `tidied` where there is one, and a large entry
+        // in stretches.
+        for check in ["DAG.upper fused.nodes witness", "DAG.upper tidied.nodes witness", "DAG.Stretch.ok tidied.nodes witness DAG.Stretch.rewrite 0 512"] {
+            let stale = format!("error: Statements.lean:17:0: Tactic `decide` proved that the proposition\n  {check} = true\nis false");
+            let d = Diag::classify_tx(&stale).unwrap();
+            assert!(d.code == "E016" && d.hint.contains("Run tarn build"), "{d:?}");
+        }
 
         // A stateless project keeps its codes.
         let reader = "error: src/Main.lean:3:0: the reader cannot read f";
@@ -670,7 +675,7 @@ mod tests {
         let mut library = String::new();
         read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("formal/Tarn"), &mut library);
         // Names that Lean prints in place of a hole of the text.
-        let printed = ["Tx primitive @", "MonadTarn View", "to have type", "ambiguous identifier", ".match_", "states.length", "DAG.upper"];
+        let printed = ["Tx primitive @", "Stretch.ok", "MonadTarn View", "to have type", "ambiguous identifier", ".match_", "states.length", "DAG.upper"];
         for key in TX_HINTS.iter().flat_map(|(_, keys, _)| *keys) {
             assert!(printed.iter().any(|p| key.starts_with(p)) || library.contains(key), "{key}");
         }
