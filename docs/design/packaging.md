@@ -153,4 +153,5 @@ and imported user modules separately.
 The proof does not establish the correctness of solc, the deployment
 proxy, the client's ABI choices or gas sufficiency.
 The [EthLib bridge](../../bridges/ethlib/README.md) supplies additional
-frame-level results with explicit premises.
+frame-level results with explicit premises. `tarn audit --ethlib` writes and
+replays them for one stateful project.

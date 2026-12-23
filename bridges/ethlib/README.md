@@ -50,6 +50,16 @@ frames that it is applied to are a package of their own in
 [examples](examples/lakefile.toml), because their projects have modules named
 `Main` and `Statements`. So a project can require the bridge beside its own.
 
+## For your own contract
+
+`tarn audit --ethlib` instantiates the bridge for a stateful project, in a
+package that it writes to the project's `out/ethlib/`
+([user guide](../../docs/user-guide.md#carry-the-theorem-to-ethereums-ethlib)).
+It refuses a bridge whose sources are not those that `tarn` was built with, and
+EthLib sources that are not the pinned commit. `make check-ethlib` runs it on four
+projects and compares the generated theorems with types written by hand in
+[audit](audit/Erc20.lean).
+
 ## Choosing a theorem
 
 All statements below take the actual initial frame gas `g : Nat`. See
