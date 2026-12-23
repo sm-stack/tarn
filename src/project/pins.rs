@@ -75,7 +75,7 @@ pub const SURFACE: &[(&str, &str)] = &[
     ),
     (
         "Surface/PreludeABI",
-        "f3171d3891b74aa76c6c01a1bb3173e4065fb02978abe15f54ae7a378c2ef7dd",
+        "8d74e1186caa5335db360f3132d9d1ece47b8ddb5e5a7e8247dc055f35ac1ede",
     ),
     (
         "Surface/SurfaceAbi",
@@ -150,8 +150,12 @@ pub const TX: &[(&str, &str)] = &[
         "3347bf42d484ae8fd337f6dcd6a280c64a82077148a704ba2f92ece2ba244428",
     ),
     (
+        "Tx/Tables",
+        "f5fffd11f0f6212642b294a874a6e308b4b5d2ea244c972ca81e0091100dfb42",
+    ),
+    (
         "Tx/Schema",
-        "9795c0b34ab0a369f175996391d8a8255c4bf28b6e5e58ae7ca2816c193d4785",
+        "26da1edcabb7b7e825967c8a5e40813614044e7f9949e006d340fd6b9639d5ff",
     ),
     (
         "Tx/ImageDef",
@@ -259,7 +263,7 @@ pub const TX: &[(&str, &str)] = &[
     ),
     (
         "Tx/Segments",
-        "6329d3f0c1cbd25c19d45d3f392fc6392a7342ca4d00c96b8fa2fd7e662d73e1",
+        "05a577ba976a36da20f7f6aa508d277578d3ea97ce76d44ecc4eb77210b67b2e",
     ),
     (
         "KernelProps",

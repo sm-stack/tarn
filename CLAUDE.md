@@ -267,8 +267,8 @@ The default runtime is `out/Witness.hex`.
    without code in `codeAt` asks for it. STOP ends a run with no words, and a run past the last byte
    is stuck. Opcodes without a rule are listed at the head of `Machine.lean`:
    CODESIZE, PC, MSIZE, INVALID and SLOTNUM, for the reasons in the Tx design.
-2. **Frontend.** Review `Schema`, `Dispatch`, `Reader` and `Segments` with
-   the shared frontend. Action types register through `Surface/Helpers`.
+2. **Frontend.** Review `Schema`, `Dispatch`, `Tables`, `Reader` and `Segments`
+   with the shared frontend. Action types register through `Surface/Helpers`.
    Rust recomputes the selectors of methods and of each `error!` and event
    topic0 from the elaborated signatures.
 3. **Proof production.** `Link`, `ExternalProof`, `Lift`, `Graph`, `Piece`,
@@ -287,7 +287,7 @@ The default runtime is `out/Witness.hex`.
    execution result. `Bridge.Vault` also has `Outer` and `Faithful`,
    and `Bridge.Deploy` has `Builds` for the frame of the child's constructor.
 
-Tx audit checks **79 pins** (29 stateless plus 50 additional). The
+Tx audit checks **80 pins** (29 stateless plus 51 additional). The
 additional pins include shared proof modules that introduce syntax or
 instances. Eight files of `Tx/` are also scanned for prohibited tokens, as
 said [above](#trust-boundary). The transitive `Tarn.Tx.Dispatch` guard has no proof-directory

@@ -183,7 +183,7 @@ From the root run `make build lean` once, then here:
 ```sh
 make check      # Build, theorems, Spec.lean and the Foundry tests of the export
 make compare    # The tables, compared with this page. Fetches the references once
-make audit      # And `tarn audit`: 79 pins and a fresh replay of the proofs
+make audit      # And `tarn audit`: 80 pins and a fresh replay of the proofs
 ```
 
 `make compare` builds the 2,000 runs first and leaves the runtime of 200 runs

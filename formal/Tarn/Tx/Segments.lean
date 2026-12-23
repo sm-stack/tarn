@@ -4,19 +4,6 @@ import Tarn.Tx.Reader
 import Tarn.Tx.TidyProof
 import Lean
 
-namespace Tarn.Tx.External
-open Lean
-
--- Keep the source order for inspecting the actual generated method literals.
-initialize tables : SimplePersistentEnvExtension (Name × Array Name) (Array (Name × Array Name)) ←
-  registerSimplePersistentEnvExtension { addEntryFn := Array.push, addImportedFn := Array.flatten }
-
-/-- Whether an entry has a `receive` and a `fallback`. -/
-initialize doors : SimplePersistentEnvExtension (Name × Bool × Bool) (Array (Name × Bool × Bool)) ←
-  registerSimplePersistentEnvExtension { addEntryFn := Array.push, addImportedFn := Array.flatten }
-
-end Tarn.Tx.External
-
 namespace Tarn.Tx.DAG
 open Lean Elab Command
 
