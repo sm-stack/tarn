@@ -12,8 +12,9 @@ class Carried (σ : Type) where
   words : σ → List Nat
   make : List Nat → σ
   law : ∀ a, make (words a) = a
+  small : ∀ a, (words a).map (· % W) = words a
 
-instance : Carried PUnit := ⟨fun _ => [],fun _ => ⟨⟩,fun _ => rfl⟩
+instance : Carried PUnit := ⟨fun _ => [],fun _ => ⟨⟩,fun _ => rfl,fun _ => rfl⟩
 
 def wordOf (x : Nat) : U256 := ⟨x % W,Nat.mod_lt _ (by decide)⟩
 
@@ -24,11 +25,15 @@ private theorem word_of (a : U256) : wordOf a.val = a := by
     congr
     exact Nat.mod_eq_of_lt h
 
-instance : Carried U256 := ⟨fun a => [a.val],fun xs => wordOf (xs.headD 0),word_of⟩
+private theorem word_small (a : U256) : a.val % W = a.val := Nat.mod_eq_of_lt a.bound
+
+instance : Carried U256 := ⟨fun a => [a.val],fun xs => wordOf (xs.headD 0),word_of,fun a => by
+  simp only [List.map_cons,List.map_nil,word_small]⟩
 
 instance {τ : Type} [Carried τ] : Carried (Prod U256 τ) :=
   ⟨fun a => a.1.val :: Carried.words a.2,fun xs => ⟨wordOf (xs.headD 0),Carried.make xs.tail⟩,fun a => by
-    simp only [List.headD_cons,List.tail_cons,word_of,Carried.law]⟩
+    simp only [List.headD_cons,List.tail_cons,word_of,Carried.law],fun a => by
+    simp only [List.map_cons,word_small,Carried.small]⟩
 
 namespace Link
 

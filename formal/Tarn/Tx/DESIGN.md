@@ -764,6 +764,43 @@ and gives the checker five wrong states at the head.
 The older countdown loop of the generated fixtures is in
 [Countdown](Countdown.lean).
 
+### Paths that meet
+
+`do` names what follows an `if`, and the reader opens that name in both sides.
+So each `if` that is not the last step of a method doubles what follows it,
+and a method with many of them grows by their product.
+[Joining](Joining.lean) finds the places where two sides go on and rewrites
+the source to `Link.joined k arms`, which is `arms k` by definition: the sides
+hand the words that differ to one `k`. Each step has a proof, and the kernel
+checks the whole. The reader makes one `Flow.branch` of it. A side ends by
+naming its words after those of the join (`alias`), then `pass`.
+`branched` in [Join](Join.lean) links the source to that flow, so nothing in
+the checker, in the machine or in a statement is new.
+
+- **When.** A join costs a JUMP, a JUMPDEST and the moves that bring both
+  sides to one stack, and what only one side knew of storage is read again.
+  It is kept where a method would otherwise repeat more
+  than `join_after` steps, 256 unless [Tarn.toml](../../../docs/user-guide.md)
+  has the key. `Joining.copied` counts them: the size of the source with its
+  joins written out, less its own. The largest of the older projects repeats
+  176. Below the limit the method is read as before, to the same terms.
+  `set_option tarn.joins n in` before `tx_dispatch` goes before the key.
+- **What meets.** The words that a loop can carry too, by the same `Lane`: a
+  `U256`, `Address`, `Bool`, `Bytes32`, signed word or tuple of them. Where
+  the sides leave anything else, what follows is repeated.
+- **Which sides.** Both have to go on. A side whose every way reverts or
+  returns is an arm with a way out, and the other is no join.
+- **Replies.** After a side with a call no earlier reply is there. The reader
+  repeats what follows if that reads one, or says that the source does.
+- **Memory.** [Nothing](#memory-from-one-path-to-the-next) is known of it at
+  the join.
+
+In the graph the sides come first, each with `Pass` at its ends, then `Join`
+and a `Joined` for each word.
+[meets.rs](../../../src/codegen/structured/meets.rs) lays the first side out,
+takes the stack that it leaves for the join's, and brings the other side to
+it. [tests/join](../../../tests/join/README.md) has the forms.
+
 ### Custom errors
 
 `error! Short (held : U256) (asked : U256)` defines `Short a b`, the bytes
@@ -1360,11 +1397,15 @@ down to the parts that it keeps. A part that no later field keeps is not
 computed, and a slot that is written over whole is not read. A `require` that
 goes was never going to fail, so no revert changes.
 
-An entry with a `branch`, whose arms meet again, is left as `fuse` leaves it.
-The reader makes none of a source, so only a program written with
-[Build](Build.lean) has one. The trace of the build then has
-`tidy skipped: entry contains branch`, and any other reason why the search
-gave up is named the same way.
+Where [arms meet](#paths-that-meet) what was known before the test is known
+again, and each word that the arms name is a whole word. What an arm found out
+ends there. At its `pass` the walk checks that it knows no less than what the
+rest starts from (`Seen.under`), so the rest is walked once.
+
+A `branch` written with [Build](Build.lean) has no line for the join in its
+graph, and such an entry is left as `fuse` leaves it. The trace of the build
+then has `tidy skipped: a join has no line`, and any other reason why the
+search gave up is named the same way.
 Facts are about words and never about storage, and a bound of one word by
 another that is no constant is used only for its bits.
 
@@ -1655,8 +1696,8 @@ the loop. So the checker asks for one of two things there.
 `deaf_eval` says that a deaf flow gives the same run for every buffer, and the
 proof of the cut is for any buffer that the paths can leave. The model of the
 machine keeps the real buffer all along, so nothing about it is trusted.
-The reader copies what follows an `if` into both sides, so only loops of a
-source have such a cut. The kernels of [Build](Build.lean) have joins, and
+Loops of a source have such a cut, and [joins](#paths-that-meet) where a method
+is large enough. The kernels of [Build](Build.lean) have joins too, and
 `Notify` in [tests/phaseb](../../../tests/phaseb/formal/Fixtures.lean) calls
 before one.
 

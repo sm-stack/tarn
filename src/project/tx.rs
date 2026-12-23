@@ -33,6 +33,9 @@ pub(super) struct TxProject {
     /// The fork whose price of a deployed byte layouts are compared by.
     #[serde(default)]
     fork: Fork,
+    /// Where paths meet, how many steps may be written twice in a method
+    /// before what follows is compiled once. `tx_dispatch` reads the key.
+    join_after: Option<u32>,
     #[serde(default)]
     raw_entry: bool,
     /// Generate `<namespace>/Witness.lean` and `<namespace>/Creation.lean`, so
@@ -206,6 +209,7 @@ impl TxProject {
             None
         };
         env::set_current_dir("formal")?;
+        self.renew()?;
         if matches!(cmd, "check" | "build" | "ship" | "verify" | "export" | "inspect" | "audit") {
             progress::announce(Path::new("."));
         }
@@ -229,6 +233,24 @@ impl TxProject {
             liveness::warn();
         }
         done
+    }
+
+    /// Lake does not know that Main reads `join_after`: after a change of the
+    /// key Main is built again.
+    fn renew(&self) -> Result<()> {
+        let stamp = Path::new(".lake/join_after");
+        let key = self.join_after.map(|n| n.to_string()).unwrap_or_default();
+        if fs::read_to_string(stamp).unwrap_or_default() == key {
+            return Ok(());
+        }
+        for file in ["Main.olean", "Main.trace"] {
+            let path = Path::new(".lake/build/lib/lean").join(file);
+            if path.exists() {
+                fs::remove_file(path)?;
+            }
+        }
+        fs::create_dir_all(".lake")?;
+        Ok(fs::write(stamp, key)?)
     }
 
     /// Elaborate Main, where `tx_dispatch` and `tx_constructor` read the

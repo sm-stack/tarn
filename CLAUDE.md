@@ -226,7 +226,9 @@ third-party builds in isolation because Lake and Lean can execute project code.
 
 Set `kind = "tx"`, `name`, `entry` and optionally `constructor`,
 `immutables` (words after the deployed runtime), `optimizer_runs` and `fork`
-(`"glamsterdam"` by default or `"osaka"`: what a deployed byte costs) in `Tarn.toml`. The Lake package in `formal/` supplies
+(`"glamsterdam"` by default or `"osaka"`: what a deployed byte costs) and
+`join_after` (how many steps a method may repeat after its `if`s before what
+follows is compiled once, 256 by default) in `Tarn.toml`. The Lake package in `formal/` supplies
 `Main.lean` and `Statements.lean`. Reserve `Witness.lean`, `Witness.hex` and
 `Creation.lean` for generation. With `namespace = "Safe"` they are
 `Safe/Witness.lean` and `Safe/Creation.lean`, so that one module can import
@@ -281,7 +283,7 @@ The default runtime is `out/Witness.hex`.
    Rust recomputes the selectors of methods and of each `error!` and event
    topic0 from the elaborated signatures.
 3. **Proof production.** `Link`, `SignedLink`, `ExternalProof`, `Lift`, `Graph`, `Piece`,
-   `Boundary`, `Copy`, `Control`, `Counted`, `Loop`, `Turns`, `Countdown`, `Recover`, `Open`, `Code`, `Create`, `Narrow`, `Flow`, `Fuse`,
+   `Boundary`, `Copy`, `Control`, `Counted`, `Loop`, `Turns`, `Join`, `Joining`, `Countdown`, `Recover`, `Open`, `Code`, `Create`, `Narrow`, `Flow`, `Fuse`,
    `Tidy`, `TidyProof`, `Tidying`,
    `Export`, `Generate`,
    normalization and the Rust optimizer produce or check witnesses. `Inverse`,

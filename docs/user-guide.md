@@ -1281,6 +1281,21 @@ call that succeeds, so both forks often give the same bytecode. It passes the
 price to the optimizer as `--byte-gas`, an option of the low-level `tarn lean`
 that `tarn build` itself does not take.
 
+What follows an `if` runs after either side. By default the code has it twice,
+which saves the jumps. A method where that would repeat more than 256 steps
+gets one copy, and both sides jump there. `join_after` is that number for all
+methods of the project:
+
+```toml
+join_after = 0
+```
+
+With 0 every such `if` has one copy. That is less code for a few gas more at
+each `if` on the way: [tests/join](../tests/join/README.md#what-a-join-costs)
+has the figures. A larger number keeps more copies. The theorem is the
+same with any. `tarn` builds `Main` again when the key changes, and a plain
+`lake build` does not notice it.
+
 The result type of a method says what it may do:
 
 | Type | May | In Solidity |
