@@ -66,7 +66,7 @@ private def handler (id : Ident) (open_ : Bool) : CommandElabM Term := do
 syntax receiveDoor := &" receive " ident
 syntax fallbackDoor := &" fallback " ident
 
-elab "tx_dispatch " id:ident " [" fs:ident,* "]" recv:(receiveDoor)? fall:(fallbackDoor)? : command => do
+elab "tx_dispatch " id:ident " [" fs:ident,* "]" recv:(receiveDoor)? fall:(fallbackDoor)? : command => Read.withRoom do
   let methods ← fs.getElems.mapM buildMethod
   let doors : List Ident := (recv.map (⟨·.raw[1]⟩)).toList ++ (fall.map (⟨·.raw[1]⟩)).toList
   if methods.isEmpty && doors.isEmpty then throwErrorAt id "an entry has a method, receive or fallback"
@@ -85,10 +85,10 @@ elab "tx_dispatch " id:ident " [" fs:ident,* "]" recv:(receiveDoor)? fall:(fallb
   let name ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo id
   modifyEnv fun env => tables.addEntry env (name, methods.map Prod.fst)
   modifyEnv fun env => External.doors.addEntry env (name, recv.isSome, fall.isSome)
-  let handlers ← doors.toArray.mapM fun x => liftCoreM <| realizeGlobalConstNoOverloadWithInfo x
+  let handlers ← doors.toArray.mapM fun (x : Ident) => return (← liftCoreM <| realizeGlobalConstNoOverloadWithInfo x,x.raw)
   Read.specializeTx name #[name ++ `methods,``list,``small,``misplaced,``unpaid,``quiet,``routeKey]
     #[``route_none,``route_some,``tree_nil,``tree_cons,``cons,``nil,``paid,``word,``addr,``flag,``digest,``byte,``words,``addrs,``empty]
-    (methods.map Prod.fst ++ handlers)
+    (methods.zipWith (fun m f => (m.1,f.raw)) fs.getElems ++ handlers)
   let sub (n : Name) := mkIdent (`_root_ ++ name ++ n)
   let distinct := sub `distinct
   elabCommand (← `(theorem $distinct : ABI.Distinct $table :=
@@ -98,8 +98,10 @@ elab "tx_dispatch " id:ident " [" fs:ident,* "]" recv:(receiveDoor)? fall:(fallb
     return sel
   let link := name ++ `link
   let last (n : Name) := link ++ Name.mkSimple n.getString!
-  Read.readEntry (sub `specialized) link
-    (selectors.zipWith (fun s m => (s,last m.1)) methods ++ if recv.isSome then #[(0,link ++ `receive)] else #[])
+  let mut parts := #[]
+  for s in selectors, m in methods, f in fs.getElems do parts := parts.push ⟨s,last m.1,f⟩
+  if let some x := recv then parts := parts.push ⟨0,link ++ `receive,x.raw[1]⟩
+  Read.readEntry (sub `specialized) link parts
   unless (← get).messages.hasErrors do
     elabCommand (← `(abbrev $(sub `ap) := $(sub `specialized.ap)))
     elabCommand (← `(abbrev $(sub `read) := $(sub `specialized.read)))
@@ -110,7 +112,7 @@ elab "tx_dispatch " id:ident " [" fs:ident,* "]" recv:(receiveDoor)? fall:(fallb
       $run cd pre = $id cd pre :=
         congrFun (congrFun (Eq.symm $(sub `stdCore)) cd) pre))
 
-elab "tx_encoded_call " source:ident runtime:ident : command => do
+elab "tx_encoded_call " source:ident runtime:ident : command => Read.withRoom (serial := true) do
   let name ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo source
   let table := mkIdent (`_root_ ++ name ++ `methods)
   let distinct := mkIdent (`_root_ ++ name ++ `distinct)

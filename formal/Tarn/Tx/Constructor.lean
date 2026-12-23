@@ -28,7 +28,7 @@ def flag (args : List Nat) (i : Nat) (k : Bool → Entry) : Entry :=
 
 /-- `tx_constructor create := construct`. The body returns `Unit`, or the
     immutable words that follow the image. -/
-elab "tx_constructor " id:ident " := " body:ident : command => do
+elab "tx_constructor " id:ident " := " body:ident : command => Read.withRoom do
   let src ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo body
   let (kinds,unit) ← liftTermElabM <| forallTelescope (← getConstInfo src).type fun xs r => do
     let kinds ← xs.mapM fun x => do
@@ -77,7 +77,7 @@ theorem deploys {a b : DAG.Entry} {src : List Nat → List Nat → Entry} {w l c
 
 /-- `tx_deploys create runtime code witness cuts` states the theorem for one
     runtime: whatever ABI words follow it. -/
-elab "tx_deploys " source:ident runtime:ident code:ident w:ident l:ident : command => do
+elab "tx_deploys " source:ident runtime:ident code:ident w:ident l:ident : command => Read.withRoom (serial := true) do
   let src ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo source
   let (read,fuses) ← DAG.addFused (mkIdent (`_root_ ++ src ++ `read))
   let eq := mkIdent (`_root_ ++ src ++ `stdCore)

@@ -53,8 +53,9 @@ for one of these: a read of the code's own words, ecrecover, a calldata
 word at a computed offset, a hash of parts of words, a call of unknown code
 with its kind and the form of its input, a creation with its salt or none
 and the form of its initcode, a question about one word with
-its kind, reads of a reply, a blob's hash, and a copy of words of an
-account's code followed by a bind for each word. -/
+its kind, reads of a reply, a blob's hash, a copy of words of an account's
+code followed by a bind for each word, and a word of arithmetic that what
+follows names. -/
 def argCount := 8
 def recoverCount := 9
 def readCount := 10
@@ -67,6 +68,7 @@ def blobCount := 16
 def copyCount := 17
 def codeWordCount := 18
 def createCount := 19
+def namedCount := 20
 
 private def codeRead (op : Effect) (xs : List E) : Option Nat :=
   match op,xs with
@@ -104,6 +106,9 @@ private def pureRead (op : Effect) (xs : List E) : Option E :=
   | .log, .num n :: xs =>
     if n == readCount then match xs with
       | [x] => some (.read x)
+      | _ => none
+    else if n == namedCount then match xs with
+      | [x] => some x
       | _ => none
     else if n == hashCount then (hashOf xs).map fun (words,cuts) => .hashOf words cuts
     else none

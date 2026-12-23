@@ -11,6 +11,7 @@ import Tarn.Tx.Cases
 import Tarn.Tx.Calls
 import Tarn.Tx.Recover
 import Tarn.Tx.Immutable
+import Tarn.Tx.Link
 
 namespace Tarn.Tx
 open Surface
@@ -301,13 +302,7 @@ attribute [tx_wp] succeed installed tryCall tryCreate
 @[tx_wp] theorem add_checked {a b : U256} : (a + b : Tx U256) = Checked.add a b := rfl
 @[tx_wp] theorem sub_checked {a b : U256} : (a - b : Tx U256) = Checked.sub a b := rfl
 
--- `*`, `/` and `%` reach `Tx` through the arithmetic of ordinary functions.
-@[tx_wp] theorem mul_checked {a b : U256} : (liftM (a * b : May U256) : Tx U256) = Checked.mul a b := by
-  rw [show (a * b : May U256) = _ from Checked.mul_eq a b,Checked.mul_eq]; split <;> rfl
-@[tx_wp] theorem div_checked {a b : U256} : (liftM (a / b : May U256) : Tx U256) = Checked.div a b := by
-  rw [show (a / b : May U256) = _ from Checked.div_eq a b,Checked.div_eq]; split <;> rfl
-@[tx_wp] theorem mod_checked {a b : U256} : (liftM (a % b : May U256) : Tx U256) = Checked.mod a b := by
-  rw [show (a % b : May U256) = _ from Checked.mod_eq a b,Checked.mod_eq]; split <;> rfl
+attribute [tx_wp] Link.mul_checked Link.div_checked Link.mod_checked
 
 end Run
 
