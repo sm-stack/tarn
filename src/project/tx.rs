@@ -147,8 +147,18 @@ pub(super) fn init(dir: &Path, library: &InitLibrary) -> Result<()> {
         fs::write(dir.join(".gitignore"), ignored)?;
     }
     println!("\nNext:\n  cd {}\n  tarn check\n  tarn ship\n  tarn export --sol && forge test\n", shell_quote(dir));
-    println!("The first of these also compiles the Tarn library, which may take a few minutes.");
+    println!("{}", library_note(&dir.join("formal")));
     Ok(())
+}
+
+/// What the first commands of a new project wait for. `ship` generates a proof,
+/// for which `check` alone has not built the library.
+fn library_note(formal: &Path) -> &'static str {
+    if progress::library_built(formal, &["Constructor", "Generate"]) {
+        "The Tarn library is built already, so these are ready to run."
+    } else {
+        "The first run also compiles the Tarn library, which may take a few minutes."
+    }
 }
 
 /// How many names `tx_segments` takes after `states` and, where Statements has
@@ -446,6 +456,24 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_new_project_says_whether_the_library_is_built() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("library");
+        fs::create_dir_all(root.join("formal")).unwrap();
+        fs::write(root.join("formal/lean-toolchain"), "leanprover/lean4:v4.36.0\n").unwrap();
+        let (dir, formal) = (tmp.path().join("mycounter"), tmp.path().join("mycounter/formal"));
+        init(&dir, &InitLibrary::Path(root.display().to_string())).unwrap();
+        assert!(library_note(&formal).contains("may take a few minutes"));
+
+        let built = root.join("formal/.lake/build/lib/lean/Tarn/Tx");
+        fs::create_dir_all(&built).unwrap();
+        fs::write(built.join("Constructor.olean"), "").unwrap();
+        assert!(library_note(&formal).contains("may take a few minutes"));
+        fs::write(built.join("Generate.olean"), "").unwrap();
+        assert!(library_note(&formal).contains("ready to run"));
     }
 
     #[test]

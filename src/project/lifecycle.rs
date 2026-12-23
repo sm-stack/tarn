@@ -69,6 +69,9 @@ fn a_new_tx_project_ships_and_passes_forge_test_as_it_is() {
     assert!(log.contains("run 'tarn export --sol && forge test'"), "{log}");
     let log = tarn(tmp.path(), &["init", "--tx", "mycounter"], false);
     assert!(log.contains("Tarn.toml already exists"), "{log}");
+    // The stages above have built all of the library that a project needs.
+    let log = tarn(tmp.path(), &["init", "--tx", "second"], true);
+    assert!(log.contains("The Tarn library is built already") && !log.contains("minutes"), "{log}");
 
     // The first stage that fails is the last, and names what to write.
     let main = project.join("formal/Main.lean");
@@ -98,6 +101,7 @@ fn mistakes_in_a_first_contract_get_a_hint_that_works() {
     let refused = |hint: &str| {
         let log = tarn(&project, &["check"], false);
         assert!(log.contains("[E019] formal/Main.lean:") && log.contains(hint), "{hint}\n{log}");
+        assert!(!log.contains("LEAN_PATH=") && !log.contains("cannot evaluate code"), "{hint}\n{log}");
         log
     };
     let sum = "  let new ← old + (1 : U256)\n";
@@ -142,6 +146,18 @@ fn mistakes_in_a_first_contract_get_a_hint_that_works() {
     edit(sum, &format!("  Core.req (old.val < 100) []\n{sum}"));
     tarn(&project, &["check"], true);
 
+    // An ordinary error of Lean has no hint. What the reader says of the
+    // sorry in its place is left out, and a second error is not.
+    edit(sum, "  let new ← oldd + (1 : U256)\n  let two := newer\n");
+    let log = tarn(&project, &["check"], false);
+    assert!(log.contains("Unknown identifier `oldd`") && log.contains("Unknown identifier `newer`"), "{log}");
+    assert!(!log.contains("sorry"), "{log}");
+    // One that the author wrote is not left out with them.
+    let own = format!("theorem todo : 1 = 1 := sorry\n\n{method}");
+    fs::write(&main, counter.replace(sum, "  let new ← oldd + (1 : U256)\n").replace(method, &own)).unwrap();
+    let log = tarn(&project, &["check"], false);
+    assert!(log.contains("Unknown identifier `oldd`") && log.matches("declaration uses `sorry`").count() == 1, "{log}");
+
     // Zero seconds are too few for any equation.
     edit("tx_dispatch dispatch", "set_option tarn.kernelSeconds 0\ntx_dispatch dispatch");
     refused("set_option tarn.kernelSeconds 300");
@@ -165,6 +181,7 @@ fn verify_says_when_the_proof_is_of_another_source() {
     fs::write(&main, edited).unwrap();
     let log = tarn(&project, &["verify"], false);
     assert!(log.contains("[E016] formal/Statements.lean:") && log.contains("Run tarn build, then tarn verify."), "{log}");
+    assert!(log.contains("DAG.upper tidied.nodes witness = true") && !log.contains("sorryAx"), "{log}");
 
     tarn(&project, &["build"], true);
     tarn(&project, &["verify"], true);
