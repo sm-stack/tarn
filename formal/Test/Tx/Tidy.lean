@@ -33,6 +33,7 @@ private def requires : Flow → Nat
   | .read _ _ p | .write _ _ _ p | .alias _ _ p => requires p
   | .choose _ p q => requires p + requires q
   | .loop _ p q => requires p + requires q
+  | .branch _ p q r => requires p + requires q + requires r
   | _ => 0
 
 /-- The checks that are left cannot go either, though a plan says that they
@@ -269,11 +270,63 @@ private def packed : Flow := .read (.slot 0) 1 (.write false 0 14 (.finish []))
 #guard only ⟨halves low,packed⟩ [⟨halves (low+2^128),packed⟩,⟨halves (low-1),packed⟩,
   ⟨(halves low).set 6 (.num (high+1)),packed⟩,⟨(halves low).set 5 (.num 127),packed⟩]
 
+/-! ### Arms that meet -/
+
+-- `x < c`, a word of each arm for the join, and what is asked after it. The
+-- lines are the end of each arm, the join and its word.
+private def meets : Nodes :=
+  [.word 4,.word 36,.num m64,.op .and [1,2],.op .lt [0,1],.wvar 5,.wvar 6,.wvar 7,.wvar 8,
+   .op .and [8,2],.op .lt [8,0],.op .lt [8,1],.wvar 12,.wvar 13]
+private def meet (y n : Nat) (p : Flow) : Flow := .branch 4 (.alias y 8 .pass) (.alias n 8 .pass) p
+-- What was known before the test is known after the join.
+private def before : DAG.Entry :=
+  ⟨[.word 4,.word 36,.op .lt [0,1],.wvar 3,.op .lt [1,0],.wvar 5,.wvar 6,.wvar 7,.wvar 8,.wvar 9,.wvar 10],
+   .require 2 [] (.branch 4 (.alias 0 8 .pass) (.alias 1 8 .pass) (.require 2 [] (.finish [8])))⟩
+#guard (tidied before).any fun (b,_) => requires b.body == 1
+-- What an arm knew is not, and neither is that the test failed or held.
+#guard checks meets (meet 0 1 (.require 4 [] (.finish [8]))) = some 1
+#guard needed meets (meet 0 1 (.require 4 [] (.finish [8])))
+-- The word has whatever bits an arm gives it, though both give 64.
+#guard (tidied ⟨meets,meet 3 3 (.finish [9])⟩).any fun (b,t) => match b.body with
+  | .branch i p q (.finish [k]) => t.to.getD 8 none != some k &&
+      !tidyOk ⟨meets,meet 3 3 (.finish [9])⟩ ⟨b.nodes,.branch i p q (.finish [(t.to.getD 8 none).getD 0])⟩
+        {t with to := t.to.set 9 (t.to.getD 8 none)}
+  | _ => false
+/-- `f` makes another second entry of the proposal, and that is refused. -/
+private def spoilt (a : DAG.Entry) (f : DAG.Entry → DAG.Tidy → Option (DAG.Entry × DAG.Tidy)) : Bool :=
+  (tidied a).any fun (b,t) => (f b t).any fun (b,t) => !tidyOk a b t
+private def met : DAG.Entry := ⟨meets,meet 0 1 (.finish [8])⟩
+-- An arm gives the word of the other arm, or none.
+#guard spoilt met fun b t => match b.body with
+  | .branch i (.alias _ j .pass) (.alias y k .pass) r => some (⟨b.nodes,.branch i (.alias y j .pass) (.alias y k .pass) r⟩,t)
+  | _ => none
+#guard spoilt met fun b t => match b.body with
+  | .branch i p (.alias ..) r => some (⟨b.nodes,.branch i p .pass r⟩,t)
+  | _ => none
+-- The arms change places.
+#guard spoilt met fun b t => match b.body with
+  | .branch i p q r => some (⟨b.nodes,.branch i q p r⟩,t)
+  | _ => none
+-- The plan leaves out the join's word, or says that the arms bind it later.
+#guard spoilt met fun b t => match t.plan with
+  | .step lo hi s p (.step l h s' q o) => some (b,{t with plan := .step lo hi s p (.step h h s' q o)})
+  | _ => none
+#guard spoilt met fun b t => match t.plan with
+  | .step lo hi s p (.step l h s' q o) => some (b,{t with plan := .step lo hi s p (.step l (h-1) s' q o)})
+  | _ => none
+-- A write of an arm stays.
+#guard spoilt ⟨[.word 4,.word 36,.op .lt [0,1],.wvar 3,.wvar 4,.wvar 5,.wvar 6,.wvar 7,.wvar 8],
+    .branch 2 (.write false 0 1 (.alias 0 7 .pass)) (.alias 1 7 .pass) (.finish [7])⟩ fun b t => match b.body with
+  | .branch i (.write _ _ _ p) q r => some (⟨b.nodes,.branch i p q r⟩,t)
+  | _ => none
+
 /-! ### Entries that are left as they are -/
 
--- Arms that meet again: the trace says why, and the entry is that of `fuse`.
-private def meets : DAG.Entry := ⟨count m64,.branch 7 .pass .pass bump⟩
-#guard meets.tidied.1.body == meets.fuse.body && meets.tidied.2 == some "tidy skipped: entry contains branch"
+-- Arms that meet again without a line for the join: the trace says why, and
+-- the entry is that of `fuse`.
+private def silent : DAG.Entry :=
+  ⟨[.word 4,.wvar 1,.wvar 2,.op .iszero [0],.wvar 4],.branch 0 .pass .pass (.finish [0])⟩
+#guard silent.tidied.1.body == silent.fuse.body && silent.tidied.2 == some "tidy skipped: a join has no line"
 #guard (DAG.Entry.mk (count m64) bump).tidied.2 == none
 
 /-! ### Proposals that are wrong on their own -/

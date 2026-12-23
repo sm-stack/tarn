@@ -8,8 +8,9 @@
    second has its value. `tidy_eval` proves that no run changes. What it
    goes by: how many bits each node can have, which tests came out how on
    this way, and which words are equal since. A fact ends with its arm. In a
-   loop stays what was known before it, with the test of the turn. An entry
-   with a `branch`, whose arms meet again, is left as it is. -/
+   loop stays what was known before it, with the test of the turn. Where the
+   arms of a `branch` meet, what was known before its test stays, and the
+   words that every arm names there are whole words. -/
 import Tarn.Tx.Fuse
 
 namespace Tarn.Tx.DAG
@@ -251,6 +252,22 @@ end Match
 
 def Seen.has (st : Seen) (xs : List Nat) : Bool := xs.all (bit st.done)
 
+/-- `n` nodes from `i` on. -/
+def marks : Nat → Nat → Nat → Nat
+  | 0,_,s => s
+  | n+1,i,s => marks n (i+1) (mark s i)
+
+/-- What is known where the arms of a `branch` meet: what `st` says from
+    before the test, and `n` words from `lo` on that every arm names. -/
+def Match.meet (m : Match) (st : Seen) (n lo : Nat) : Seen :=
+  {st with seen := marks n lo st.seen, done := marks n lo st.done, top := lo+n, tip := m.at_ (lo+n-1)+1}
+
+/-- All of `r` is known where `st` is. -/
+def Seen.under (r st : Seen) : Bool :=
+  inside r.seen st.seen && inside r.done st.done && Nat.ble st.top r.top && Nat.ble st.tip r.tip &&
+  decide (st.yes.drop (st.yes.length-r.yes.length) = r.yes ∧ st.no.drop (st.no.length-r.no.length) = r.no ∧
+    st.caps.drop (st.caps.length-r.caps.length) = r.caps ∧ st.same.drop (st.same.length-r.same.length) = r.same)
+
 /-! ### The operands of an effect -/
 
 def Read.map (f : Nat → Nat) : Read → Read
@@ -300,7 +317,8 @@ def Init.map (f : Nat → Nat) : Init → Init
 /-! ### Side by side -/
 
 /-- For each step of the first entry: the nodes before it, from `lo` on and
-    below `hi`, and whether the second leaves the step out. -/
+    below `hi`, and whether the second leaves the step out. The `other` of a
+    `branch` has the words its arms name, then the other arm and the rest. -/
 inductive Plan where
   | done
   | step (lo hi : Nat) (skip : Bool) (next other : Plan)
@@ -315,9 +333,14 @@ def other : Plan → Plan | .step _ _ _ _ p => p | _ => .done
 
 end Plan
 
-/-- `b` does what `a` does. `js` are the words that a turn of the loop
-    around it goes on with, in both. -/
-def follow (m : Match) (js : List Nat × List Nat) : Flow → Plan → Seen → Flow → Bool
+/-- Where a flow may end but goes on: at the end of a turn, with these words
+    of both entries, or where arms meet, with this much known. -/
+inductive Goal where
+  | turn (js js' : List Nat)
+  | join (st : Seen)
+
+/-- `b` does what `a` does up to `js`. -/
+def follow (m : Match) (js : Goal) : Flow → Plan → Seen → Flow → Bool
   | .read q j p,pl,st,b =>
     let st := m.visits pl.size pl.lo st
     cond pl.skip ((m.one st q.width j).any fun st => follow m js p pl.next st b) <| match b with
@@ -427,17 +450,27 @@ def follow (m : Match) (js : List Nat × List Nat) : Flow → Plan → Seen → 
       st.has (h.count::h.xs) && bit st.seen h.count && Nat.blt h.i h.test && Nat.blt h.count h.test &&
       (m.both st (ones (m.reach st h.count)) h.i).any fun st => (m.boths h.js st).any fun st =>
         let st := m.visits (h.test+1-h.i) h.i st
-        follow m (h.js,h'.js) p pl.next (m.know 4 true h.test st) p' &&
+        follow m (.turn h.js h'.js) p pl.next (m.know 4 true h.test st) p' &&
         follow m js q pl.other (let st := m.know 4 false h.test st
           cond (bit st.seen h.i && bit st.seen h.count) {st with same := (h.i,h.count)::st.same} st) q'
     | _ => false
   | .next js' ys,pl,st,b =>
     let st := m.visits pl.size pl.lo st
-    match b with
-    | .next js'' ys' => decide (js' = js.1 ∧ js'' = js.2 ∧ ys' = ys.map m.at_ ∧ ys.length = js'.length ∧
+    match js,b with
+    | .turn is is',.next js'' ys' => decide (js' = is ∧ js'' = is' ∧ ys' = ys.map m.at_ ∧ ys.length = js'.length ∧
         js'.length = js''.length ∧ js'.Nodup ∧ js''.Nodup) && st.has ys
+    | _,_ => false
+  | .branch i p q r,pl,st,b =>
+    let st := m.visits pl.size pl.lo st
+    match b with
+    | .branch i' p' q' r' =>
+      let on := m.meet st pl.other.size pl.other.lo
+      m.like st i i' && follow m (.join on) p pl.next (m.know 16 true i st) p' &&
+        follow m (.join on) q pl.other.next (m.know 16 false i st) q' && follow m js r pl.other.other on r'
     | _ => false
-  | .pass,_,_,_ | .branch _ _ _ _,_,_,_ => false
+  | .pass,_,st,b => match js,b with
+    | .join on,.pass => on.under st
+    | _,_ => false
 
 /-- What shows that one entry does what another does. -/
 structure Tidy where
@@ -453,7 +486,7 @@ def Tidy.paired (t : Tidy) (a b : Entry) : Match :=
   ⟨bare a.nodes,bare b.nodes,sparse t.to,t.bits.foldl (fun t p => t.put (p.1+1) p.1 p.2) .nil⟩
 
 def tidyOk (a b : Entry) (t : Tidy) : Bool :=
-  a.plain && b.plain && follow (t.paired a b) ([],[]) a.body t.plan {} b.body
+  a.plain && b.plain && follow (t.paired a b) (.turn [] []) a.body t.plan {} b.body
 
 /-- `b` runs as `a` does, whatever follows the code. -/
 def Entry.Same (b a : Entry) : Prop := ∀ image args, b.runWith image args = a.runWith image args

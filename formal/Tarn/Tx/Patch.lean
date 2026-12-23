@@ -53,6 +53,10 @@ def without (x : Nat) : Plan → Flow → Flow × Plan
       | false => on (.require i d) r
     | .choose i a c => let (a,p) := without x p a; let (c,q) := without x q c; (.choose i a c,.step lo hi s p q)
     | .loop h a c => let (a,p) := without x p a; let (c,q) := without x q c; (.loop h a c,.step lo hi s p q)
+    | .branch i a c r => match q with
+      | .step l t s' q o => let (a,p) := without x p a; let (c,q) := without x q c; let (r,o) := without x o r
+        (.branch i a c r,.step lo hi s p (.step l t s' q o))
+      | .done => (.branch i a c r,.step lo hi s p q)
     | .read k j r => on (.read k j) r
     | .write t k v r => on (.write t k v) r
     | .log d ts r => on (.log d ts) r
