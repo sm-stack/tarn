@@ -55,4 +55,4 @@ Mean receipt gas of the successful calls, both at 2,000 runs.
 | `nonces` | 2 | 23,764 | 23,922 | −158 |
 | `totalSupply` | 1 | 23,251 | 23,311 | −60 |
 | Runtime bytes | | 928 | 1,450 | −522 |
-| Init code bytes | | 1,052 | 1,631 | −579 |
+| Init code bytes | | 1,050 | 1,631 | −581 |

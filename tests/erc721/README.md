@@ -42,5 +42,5 @@ Mean receipt gas of the successful calls, both at 2,000 runs.
 | `mint` | 7 | 58,398 | 58,659 | −261 |
 | `ownerOf` | 6 | 23,630 | 23,814 | −184 |
 | `transferFrom` | 380 | 40,363 | 40,701 | −338 |
-| Runtime bytes | | 680 | 1,085 | −405 |
-| Init code bytes | | 742 | 1,211 | −469 |
+| Runtime bytes | | 664 | 1,085 | −421 |
+| Init code bytes | | 724 | 1,211 | −487 |
