@@ -21,6 +21,8 @@ fn main() {
     for path in bridge_digest::files(root).expect("list the bridge to EthLib") {
         println!("cargo:rerun-if-changed={}", path.display());
     }
-    println!("cargo:rerun-if-changed=bridges/ethlib/Bridge");
+    for dir in bridge_digest::DIRS {
+        println!("cargo:rerun-if-changed={dir}");
+    }
     println!("cargo:rustc-env=TARN_BRIDGE_SHA256={}", bridge_digest::of(root).expect("read the bridge to EthLib"));
 }
