@@ -89,14 +89,20 @@ elab "tx_dispatch " id:ident " [" fs:ident,* "]" recv:(receiveDoor)? fall:(fallb
   let name ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo id
   modifyEnv fun env => tables.addEntry env (name, methods.map Prod.fst)
   let handlers ← doors.toArray.mapM fun x => liftCoreM <| realizeGlobalConstNoOverloadWithInfo x
-  Read.specializeTx name ((methods.map Prod.fst).push (name ++ `methods) ++ handlers ++
-      #[``list,``small,``misplaced,``unpaid,``quiet,``routeKey])
+  Read.specializeTx name #[name ++ `methods,``list,``small,``misplaced,``unpaid,``quiet,``routeKey]
     #[``route_none,``route_some,``tree_nil,``tree_cons,``cons,``nil,``paid,``word,``addr,``flag,``digest,``byte,``words,``addrs,``empty]
+    (methods.map Prod.fst ++ handlers)
   let sub (n : Name) := mkIdent (`_root_ ++ name ++ n)
   let distinct := sub `distinct
   elabCommand (← `(theorem $distinct : ABI.Distinct $table :=
     List.pairwise_map.mp (show (($table).map ABI.MethodOf.selector).Nodup by decide +kernel)))
-  elabCommand (← `(plain_kernel $(sub `specialized)))
+  let selectors ← liftTermElabM <| methods.mapM fun (_,m) => do
+    let sel ← unsafe Term.evalTerm Nat (mkConst ``Nat) (← `((ABI.MethodOf.selector ($m : Method)).toNat))
+    return sel
+  let link := name ++ `link
+  let last (n : Name) := link ++ Name.mkSimple n.getString!
+  Read.readEntry (sub `specialized) link
+    (selectors.zipWith (fun s m => (s,last m.1)) methods ++ if recv.isSome then #[(0,link ++ `receive)] else #[])
   unless (← get).messages.hasErrors do
     elabCommand (← `(abbrev $(sub `ap) := $(sub `specialized.ap)))
     elabCommand (← `(abbrev $(sub `read) := $(sub `specialized.read)))

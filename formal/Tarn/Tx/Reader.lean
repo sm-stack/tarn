@@ -386,6 +386,7 @@ deriving instance ToExpr for DAG.Init
 deriving instance ToExpr for DAG.Look
 deriving instance ToExpr for DAG.Flow
 deriving instance ToExpr for DAG.Entry
+deriving instance ToExpr for Trie
 
 elab "ordered_entry% " f:ident : term => do
   let ap ← unsafe Term.evalTerm DAG.Arms (mkConst ``DAG.Arms) f
@@ -450,25 +451,62 @@ private def afterCall (t d a s : Expr) : MetaM (Option Expr) := do
   let ex := mkApp3 (mkConst ``Extra.mk) d (mkApp (mkConst ``Extra.image) ex) (mkApp (mkConst ``Extra.args) ex)
   return some (mkAppN (mkConst ``DAG.Flow.eval) #[v,cd,ex,p,k,mkApp3 (mkConst ``DAG.bindWord) e j a,s])
 
-/-- The link of a method as a theorem of its own, stated with the method's
-    part of the graph. The kernel keeps what it computes until a declaration
-    ends, so a table checked at once would hold every method. -/
-private def ownLemma (src cd s run h : Expr) : MetaM Expr := do
-  let type ← instantiateMVars (← mkEq (mkApp2 src cd s) run)
-  mkAuxTheorem type h
+/-- `h : type` as the theorem `name` over what they have free. The kernel
+    checks it here, within `tarn.kernelSeconds`, and lets go of what it
+    computed: one theorem for a whole table would hold every method. -/
+private def hoist (name : Name) (type h : Expr) : MetaM Expr := do
+  let c ← Closure.mkValueTypeClosure (← instantiateMVars type) (← instantiateMVars h) (zetaDelta := false)
+  let decl := {name, levelParams := c.levelParams.toList, type := ShareCommon.shareCommon c.type,
+               value := ShareCommon.shareCommon c.value}
+  if let some e ← addWithin (.thmDecl decl) then throw e
+  return mkAppN (mkConst name c.levelArgs.toList) c.exprArgs
+
+/-- The first name after `base` that nothing has. -/
+private def unused (base : Name) : MetaM Name := do
+  let env ← getEnv
+  let mut i := 1
+  while env.contains (base.appendIndexAfter i) do i := i + 1
+  return base.appendIndexAfter i
+
+/-- `base`, or the first name after it that nothing has: two methods of a
+    table can have the same name in two namespaces. -/
+private def free (base : Name) : MetaM Name := do
+  if (← getEnv).contains base then unused base else return base
+
+/-- Where the graph's run is while the source is linked: `run`, the tests and
+    calls since the last theorem, the theorem that is being proved, and the
+    selectors not yet met, each with its method. -/
+private structure Track where
+  run : Expr
+  count : Nat := 0
+  part : Name
+  doors : Array (Nat × Name) := #[]
+
+private def Track.door? (t : Track) (p : Expr) : Option Name := do
+  let x := p.appArg!
+  let x := if x.isAppOf ``BitVec.toNat then x.appArg! else x
+  let n ← if x.isAppOfArity ``OfNat.ofNat 3 then (x.getArg! 1).rawNatLit? else x.rawNatLit?
+  (t.doors.find? (·.1 == n)).map (·.2)
 
 /-- Link one bind at a time. The rule's premise supplies the exact next
     expression and state. Pure reads reduce at the head only. -/
-private partial def linkAction (cd hash eq s src : Expr) (run : Option (Expr × Nat) := none) : MetaM Expr := do
+private partial def linkAction (cd hash eq s src : Expr) (run : Option Track := none) : MetaM Expr := do
   let e := src.headBeta.consumeMData
   -- The graph's run is followed to where the source is. Each method and
   -- the rest after every 16 tests and calls are theorems of their own.
-  let count := (run.map (·.2)).getD 0
-  let rest (s src : Expr) (run : Option Expr) (n : Nat) : MetaM Expr := do
-    let h ← linkAction cd hash eq s src (run.map (·,n))
-    match run with
-    | some run => if n % 16 == 0 then ownLemma src cd s run h else return h
-    | none => return h
+  let at? (t : Option Expr) (n : Nat) : Option Track := do some {← run with run := ← t, count := n}
+  let next := (run.map (·.count + 1)).getD 0
+  let rest (s src : Expr) (run : Option Track) (door : Option Name := none) : MetaM Expr := do
+    let some t := run | linkAction cd hash eq s src
+    let t := match door with
+      | some m => {t with part := m, doors := #[]}
+      | none => t
+    let h ← linkAction cd hash eq s src (some t)
+    unless t.count % 16 == 0 do return h
+    let name ← match door with
+      | some m => free m
+      | none => unused (t.part ++ `part)
+    hoist name (← mkEq (mkApp2 src cd s) t.run) h
   if let .letE _ _ v body _ := e then return ← linkAction cd hash eq s (body.instantiate1 v) run
   if [``deploy,``Link.leave,``Tx.relay,``Tx.bubble,``Tx.destroy,``Link.abort].any e.isAppOf then return ← mkEqRefl (mkApp2 e cd s)
   if e.isAppOf ``Link.loop then
@@ -492,11 +530,11 @@ private partial def linkAction (cd hash eq s src : Expr) (run : Option (Expr × 
     let k := e.appArg!
     let (R,h) ← withLocalDeclD `d (toTypeExpr (List Nat)) fun d => withLocalDeclD `w (mkConst ``Nat) fun w =>
       withLocalDeclD `s (mkConst ``Own) fun s => do
-        let next ← match run with
-          | some (t,_) => afterCall t d w s
+        let after ← match run with
+          | some t => afterCall t.run d w s
           | none => pure none
         let src := k.beta #[w,d]
-        let h ← rest s src next (count + 1)
+        let h ← rest s src (at? after next)
         return (← mkLambdaFVars #[d,w,s] (← inferType h).appArg!,← mkLambdaFVars #[d,w,s] h)
     return mkAppN (mkConst ``Link.asks) #[cd,s,e.getArg! 0,e.getArg! 1,k,R,h]
   if e.isAppOfArity ``Link.made 4 then
@@ -508,9 +546,9 @@ private partial def linkAction (cd hash eq s src : Expr) (run : Option (Expr × 
     return mkAppN (mkConst ``Link.makes) #[cd,s,e.getArg! 0,e.getArg! 1,e.getArg! 2,k,R,h]
   if let some b ← actionBody? ``Tx e then return ← linkAction cd hash eq s b run
   let tested : MetaM (Option (Expr × Expr)) := match run with
-    | some (t,_) => nextTest t
+    | some t => nextTest t.run
     | none => return none
-  let continueWith (rule : Expr) : MetaM Expr := do
+  let continueWith (rule : Expr) (door : Option Name := none) : MetaM Expr := do
     let .forallE _ _ (.forallE _ premise concl _) _ ← inferType rule | throwError "expected a rule"
     let lhs := premise.appFn!.appArg!
     let test := concl.appArg!
@@ -518,7 +556,8 @@ private partial def linkAction (cd hash eq s src : Expr) (run : Option (Expr × 
     let s := lhs.appArg!.headBeta
     let pr ← if test.isAppOfArity ``_root_.ite 5 then
         let runs ← tested
-        rest s src (runs.map fun (no,yes) => if test.appArg!.isBVar then yes else no) (count + 1)
+        rest s src (at? (runs.map fun (no,yes) => if test.appArg!.isBVar then yes else no)
+          (if door.isSome then 0 else next)) door
       else linkAction cd hash eq s src run
     return mkApp2 rule (← inferType pr).appArg! pr
   if e.isAppOfArity ``_root_.ite 5 then
@@ -535,15 +574,16 @@ private partial def linkAction (cd hash eq s src : Expr) (run : Option (Expr × 
           let t ← testOf p
           pure (t,← testProof p t (mkApp (mkConst ``Iff.refl) p))
       let runs ← tested
-      let yes ← rest s (e.getArg! 3) (runs.map (·.2)) (count + 1)
-      let no ← if reverts then mkEqRefl (mkApp2 b cd s) else rest s b (runs.map (·.1)) (count + 1)
+      let yes ← rest s (e.getArg! 3) (at? (runs.map (·.2)) next)
+      let no ← if reverts then mkEqRefl (mkApp2 b cd s) else rest s b (at? (runs.map (·.1)) next)
       return mkAppN (mkConst ``Link.split_on) #[cd,s,t,p,e.getArg! 2,is,e.getArg! 3,b,
         (← inferType yes).appArg!,(← inferType no).appArg!,yes,no]
     let args := #[cd, s, p.appFn!.appArg!, p.appArg!, e.getArg! 3]
-    if reverts then return ← continueWith (mkAppN (mkConst ``Link.elseFail) args)
+    let door := run.bind (·.door? p)
+    if reverts then return ← continueWith (mkAppN (mkConst ``Link.elseFail) args) door
     let runs ← tested
-    let yes ← rest s (e.getArg! 3) (runs.map (·.2)) 0
-    let no ← linkAction cd hash eq s b (runs.map (·.1,0))
+    let yes ← rest s (e.getArg! 3) (at? (runs.map (·.2)) 0) door
+    let no ← linkAction cd hash eq s b (at? (runs.map (·.1)) 0)
     return mkAppN (mkConst ``Link.branch)
       (args ++ #[b, (← inferType yes).appArg!, (← inferType no).appArg!, yes, no])
   if e.isAppOf ``Pure.pure then return ← mkEqRefl (mkApp2 e cd s)
@@ -626,9 +666,25 @@ private theorem field_word (s m : Nat) (w : U256) : (U256.field s m w).val = wan
 private theorem of_word (s m w : Nat) : fieldOf s m w = wand (wshr s w) m := rfl
 private theorem with_word (s k w v : Nat) : withField s k w v = wor (wand w k) (wshl s v) := rfl
 
+/-- simp can leave the source of a method in the instance of a test. -/
+private def plainTests (e : Expr) : MetaM Expr := Core.transform e (post := fun e => do
+  unless e.isAppOfArity ``_root_.ite 5 && (e.getArg! 1).isAppOfArity ``Eq 3 &&
+    (e.getArg! 2).isAppOfArity ``instDecidableEqNat 2 do return .done e
+  let p := e.getArg! 1
+  let i := mkApp2 (mkConst ``instDecidableEqNat) (p.getArg! 1) p.appArg!
+  return .done (mkAppN e.getAppFn (e.getAppArgs.set! 2 i)))
+
+/-- The handler that the action `e` runs first, if it is one of `handlers`. -/
+private def handlerOf (handlers : Array Name) (e : Expr) : Option Name := do
+  let a := if e.isAppOfArity ``Bind.bind 6 then (e.getArg! 4).consumeMData else e
+  let a := if a.isAppOf ``View.toTx || a.isAppOf ``Query.toTx then a.appArg!.consumeMData else a
+  a.getAppFn.constName?.filter handlers.contains
+
 /-- Normalize typed actions before reification. External tables supply the
-    decoder equations in addition to the common source rules. -/
-def specializeTx (name : Name) (decls rulesABI : Array Name) : CommandElabM Unit := do
+    decoder equations in addition to the common source rules. The table is
+    normalized with its `handlers` closed. Each is opened on its own where
+    the table runs it, and `<name>.<handler>.same` is the proof. -/
+def specializeTx (name : Name) (decls rulesABI : Array Name) (handlers : Array Name := #[]) : CommandElabM Unit := do
   let .defnInfo info ← getConstInfo name | throwError "expected a definition"
   let (value,proof) ← liftTermElabM do
     let mut rules : SimpTheorems := {}
@@ -650,19 +706,49 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) : CommandElabM Unit
     for n in (accessors.getState (← getEnv)) ++ decls ++
         #[``Tx.tryCall,``Tx.tryCreate,``CallArray.item,``Element.read,``instElementU256,``instElementAddress] do
       rules ← rules.addDeclToUnfold n
-    let ctx ← Simp.mkContext {maxSteps := 1000000} (simpTheorems := #[rules])
-    let (r,_) ← Meta.simp info.value ctx
-    -- simp can leave the source of a method in the instance of a test.
-    let value ← Core.transform r.expr (post := fun e => do
-      unless e.isAppOfArity ``_root_.ite 5 && (e.getArg! 1).isAppOfArity ``Eq 3 &&
-        (e.getArg! 2).isAppOfArity ``instDecidableEqNat 2 do return .done e
-      let p := e.getArg! 1
-      let i := mkApp2 (mkConst ``instDecidableEqNat) (p.getArg! 1) p.appArg!
-      return .done (mkAppN e.getAppFn (e.getAppArgs.set! 2 i)))
-    return (value, ← r.getProof)
+    let config : Simp.Config := {maxSteps := 1000000}
+    let closed ← Simp.mkContext config (simpTheorems := #[rules])
+    if handlers.isEmpty then
+      let (r,_) ← Meta.simp info.value closed
+      return (← plainTests r.expr,← r.getProof)
+    for n in handlers do rules ← rules.addDeclToUnfold n
+    let opened ← Simp.mkContext config (simpTheorems := #[rules])
+    let arm (e : Expr) : Simp.SimpM Simp.Step := do
+      let some h := handlerOf handlers e | return .continue
+      let (r,_) ← Meta.simp e opened
+      let value ← plainTests r.expr
+      let base := name ++ Name.mkSimple h.getString! ++ `same
+      -- `specialized.same` is the whole table's.
+      let own ← if base == name ++ `specialized ++ `same then unused base else free base
+      return .done {expr := value,proof? := some (← hoist own (← mkEq e value) (← r.getProof))}
+    -- An arm is taken as the table's rules leave it, before its arguments
+    -- are rewritten: what is read is then what one pass over all gives.
+    let methods := Simp.mkDefaultMethodsCore #[]
+    let pre (e : Expr) : Simp.SimpM Simp.Step := do
+      match ← arm e with
+      | .continue none => methods.pre e
+      | step => return step
+    let (r,_) ← Simp.main info.value closed (methods := {methods with pre})
+    return (← plainTests r.expr,← r.getProof)
   let spec := name ++ `specialized
   liftCoreM <| addDecl (.defnDecl {info with name := spec, value})
   liftTermElabM <| Read.checkEquation (spec ++ `same) (mkConst name) (mkConst spec) proof
+
+/-- The nodes of `read` as a trie, and that it holds them. -/
+private def addGraph (read : Name) : MetaM (Expr × Expr) := do
+  let entry ← unsafe evalExpr DAG.Entry (mkConst ``DAG.Entry) (mkConst read)
+  let name := read ++ `graph
+  let value := mkApp2 (mkConst ``DAG.Graph.mk) (toExpr (DAG.index entry.nodes)) (mkRawNatLit entry.nodes.length)
+  addDecl (.defnDecl {name, levelParams := [], type := mkConst ``DAG.Graph, value := ShareCommon.shareCommon value,
+                      hints := .regular 0, safety := .safe})
+  let nodes := mkApp (mkConst ``DAG.Entry.nodes) (mkConst read)
+  let ok := mkApp3 (mkConst ``Kernel.graphOk) nodes (mkApp (mkConst ``DAG.Graph.nodes) (mkConst name))
+    (mkApp (mkConst ``DAG.Graph.size) (mkConst name))
+  let valid := read ++ `valid
+  let type := mkApp2 (mkConst ``DAG.Graph.Valid) nodes (mkConst name)
+  let value ← mkExpectedTypeHint (← mkEqRefl (mkConst ``Bool.true)) (← mkEq ok (mkConst ``Bool.true))
+  if let some e ← addWithin (.thmDecl {name := valid, levelParams := [], type, value}) then throw e
+  return (mkConst name,mkConst valid)
 
 private def linkCreate (name source : Name) : MetaM Unit := do
   let list := toTypeExpr (List Nat)
@@ -678,8 +764,9 @@ private def linkCreate (name source : Name) : MetaM Unit := do
   let type ← withLocalDeclD `image list fun image => withLocalDeclD `args list fun args => do
     mkForallFVars #[image,args] (← mkEq (mkApp2 (mkConst name) image args)
       (mkApp3 (mkConst ``DAG.Entry.runWith) read image args))
-  let value := mkApp3 (mkConst ``DAG.linkedWith) read lhs proof
-  addDecl (.thmDecl {name := name ++ `stdCore, type, value, levelParams := []})
+  let (graph,ok) ← addGraph (name ++ `read)
+  let value := mkApp5 (mkConst ``DAG.linkedWith) read graph ok lhs proof
+  if let some e ← addWithin (.thmDecl {name := name ++ `stdCore, type, value, levelParams := []}) then throw e
 
 /-- How many immutable words the entry has. Every read names it. -/
 private def dataWords (e : Expr) : MetaM (Option Expr) := do
@@ -698,7 +785,7 @@ private def embedded (e : Expr) : MetaM (Option Name) := do
     throwError "an entry embeds one initcode"
   return some c
 
-private def linkEntry (name source : Name) : MetaM Unit := do
+private def linkEntry (name source : Name) (link : Name) (doors : Array (Nat × Name)) : MetaM Unit := do
   let lhs := mkConst source
   let words ← dataWords (← getConstInfo source).value!
   let read := mkConst (name ++ `read)
@@ -709,24 +796,27 @@ private def linkEntry (name source : Name) : MetaM Unit := do
     | some n, none => mkApp2 (mkConst ``DAG.Entry.runData) read n
     | none, some c => mkApp3 (mkConst ``DAG.Entry.runWith) read (mkConst c) nil
     | some n, some c => mkApp3 (mkConst ``DAG.Entry.runBoth) read (mkConst c) n
+  let (graph,ok) ← addGraph (name ++ `read)
   let proof ← withLocalDeclD `cd (mkConst ``TxCall) fun cd => do
     withLocalDeclD `hash (← mkArrow (toTypeExpr (List Nat)) (mkConst ``Nat)) fun hash =>
     withLocalDeclD `eq (mkApp2 (mkConst ``DAG.Represents) cd hash) fun eq =>
     withLocalDeclD `pre (mkConst ``Own) fun pre => do
       let data := mkApp3 (mkConst ``Extra.mk) nil ((image.map mkConst).getD nil)
         ((words.map fun n => mkApp2 (mkConst ``ownData) n cd).getD nil)
-      let h ← linkAction cd hash eq pre lhs ((← delta? (mkAppN (mkConst ``DAG.sourceRun) #[read,cd,hash,pre,data])).map (·.headBeta,0))
+      let run := (← delta? (mkAppN (mkConst ``DAG.sourceRun) #[read,graph,cd,hash,pre,data])).map (·.headBeta)
+      let h ← linkAction cd hash eq pre lhs (run.map ({run := ·, part := link, doors}))
       mkLambdaFVars #[cd,hash,eq,pre] h
   let linked := match words,image with
-    | none, none => mkApp3 (mkConst ``DAG.linked) read lhs proof
-    | some n, none => mkApp4 (mkConst ``DAG.linkedData) read n lhs proof
-    | none, some c => mkApp4 (mkConst ``DAG.linkedImage) read (mkConst c) lhs proof
-    | some n, some c => mkApp5 (mkConst ``DAG.linkedBoth) read (mkConst c) n lhs proof
+    | none, none => mkAppN (mkConst ``DAG.linked) #[read,graph,ok,lhs,proof]
+    | some n, none => mkAppN (mkConst ``DAG.linkedData) #[read,graph,ok,n,lhs,proof]
+    | none, some c => mkAppN (mkConst ``DAG.linkedImage) #[read,graph,ok,mkConst c,lhs,proof]
+    | some n, some c => mkAppN (mkConst ``DAG.linkedBoth) #[read,graph,ok,mkConst c,n,lhs,proof]
   let pr ← if name == source then pure linked else mkEqTrans (mkConst (source ++ `same)) linked
   checkEquation (name ++ `stdCore) (mkConst name) rhs pr
 
-@[command_elab plainKernel] def txKernel : CommandElab := fun stx => do
-  let f := stx[1]
+/-- Read the entry `f` and prove its equation. The link of each method in
+    `doors`, by selector, is the theorem `link` followed by its name. -/
+def readEntry (f : Syntax) (link : Option Name := none) (doors : Array (Nat × Name) := #[]) : CommandElabM Unit := do
   let name ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo f
   let .defnInfo info ← getConstInfo name | throwUnsupportedSyntax
   let create := info.type.isArrow && info.type.getNumHeadForalls == 2 &&
@@ -755,12 +845,14 @@ private def linkEntry (name source : Name) : MetaM Unit := do
         throwError "a constructor cannot embed initcode, its image is the runtime"
       liftTermElabM <| linkCreate name source
       return
-    liftTermElabM <| linkEntry name source
+    liftTermElabM <| linkEntry name source (link.getD (name ++ `link)) doors
     let eq := mkIdent (`_root_ ++ name ++ `stdCore)
     let runEq := mkIdent (`_root_ ++ name ++ `run_eq)
     let run ← liftTermElabM <| DAG.runOf (name ++ `stdCore) body
     elabCommand (← `(theorem $runEq (cd : TxCall) (pre : Own) :
         $run cd pre = $id cd pre := congrFun (congrFun (Eq.symm $eq) cd) pre))
+
+@[command_elab plainKernel] def txKernel : CommandElab := fun stx => readEntry stx[1]
 
 /-- The bytes that have to follow the code of an entry, for the exporter. -/
 elab "embedded_image% " f:ident : term => do
