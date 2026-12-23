@@ -1,6 +1,7 @@
 /- The source form of a counted loop and its link to `Flow.loop`. A `for`
    over `[0:n]` in `Tx` becomes a loop in continuation form, where a break
-   goes to what follows the loop. The words a loop carries are U256. -/
+   goes to what follows the loop. The words a loop carries are U256, and a
+   state of other types is first written as one of those. -/
 import Tarn.Tx.Link
 
 namespace Tarn.Tx
@@ -101,6 +102,71 @@ theorem turned [Carried σ] (cd : TxCall) (s : Own) (n : Nat) (init : σ)
     intro a s
     rw [loopFrom,DAG.iterate,← hb,Carried.law]
     exact congrArg (fun k => turn _ a k cd s) (funext fun b => funext (ih b))
+
+/-! ### Other types than U256
+
+A loop that carries an address, a flag, a digest or a signed word is one that
+carries the word of each. -/
+
+/-- A value as another that says the same. -/
+structure Lane (σ τ : Type) where
+  put : σ → τ
+  get : τ → σ
+  law : ∀ a, get (put a) = a
+
+def Lane.same (σ : Type) : Lane σ σ := ⟨id,id,fun _ => rfl⟩
+def Lane.word (d : Domain) : Lane (Word256 d) U256 := ⟨fun a => ⟨a.val,a.bound⟩,fun w => ⟨w.val,w.bound⟩,fun _ => rfl⟩
+def Lane.int (n : Nat) : Lane (IntN n) U256 := ⟨fun a => ⟨a.val,a.bound⟩,fun w => ⟨w.val,w.bound⟩,fun _ => rfl⟩
+
+def Lane.addr : Lane Address U256 :=
+  ⟨fun a => ⟨a.val,Nat.lt_trans a.bound (by decide)⟩,fun w => Address.ofWord w.val,fun a => by
+    cases a with
+    | mk v h =>
+      have same : wand v (2^160-1) = v := (and_low 160 v).trans (Nat.mod_eq_of_lt h)
+      unfold Address.ofWord
+      congr⟩
+
+def Lane.flag : Lane Bool U256 :=
+  ⟨fun b => ⟨boolWord b,by cases b <;> decide⟩,fun w => decide (w.val ≠ 0),fun b => by cases b <;> rfl⟩
+
+def Lane.pair {σ τ α β : Type} (a : Lane σ τ) (b : Lane α β) : Lane (σ × α) (τ × β) :=
+  ⟨fun x => (a.put x.1,b.put x.2),fun x => (a.get x.1,b.get x.2),fun x => by rw [a.law,b.law]⟩
+
+section
+variable {τ : Type}
+theorem same_put (a : σ) : (Lane.same σ).put a = a := rfl
+theorem same_get (a : σ) : (Lane.same σ).get a = a := rfl
+theorem word_put (a : Word256 d) : (Lane.word d).put a = ⟨a.val,a.bound⟩ := rfl
+theorem word_get (w : U256) : (Lane.word d).get w = ⟨w.val,w.bound⟩ := rfl
+theorem int_put (a : IntN n) : (Lane.int n).put a = ⟨a.val,a.bound⟩ := rfl
+theorem int_get (w : U256) : (Lane.int n).get w = ⟨w.val,w.bound⟩ := rfl
+theorem addr_put (a : Address) : Lane.addr.put a = ⟨a.val,Nat.lt_trans a.bound (by decide)⟩ := rfl
+theorem addr_get (w : U256) : Lane.addr.get w = Address.ofWord w.val := rfl
+theorem flag_put (b : Bool) : Lane.flag.put b = ⟨boolWord b,by cases b <;> decide⟩ := rfl
+theorem flag_get (w : U256) : Lane.flag.get w = decide (w.val ≠ 0) := rfl
+theorem pair_put {α β : Type} (a : Lane σ τ) (b : Lane α β) (x : σ × α) : (a.pair b).put x = (a.put x.1,b.put x.2) := rfl
+theorem pair_get {α β : Type} (a : Lane σ τ) (b : Lane α β) (x : τ × β) : (a.pair b).get x = (a.get x.1,b.get x.2) := rfl
+
+/-- What follows a turn, for a state that is passed on as another. -/
+def via (put : σ → τ) (next : τ → Own → Run) (a : σ) : Own → Run := next (put a)
+
+theorem leave_via (put : σ → τ) (next : τ → Own → Run) (a : σ) : leave (via put next) a = leave next (put a) := rfl
+
+theorem recoded (l : Lane σ τ) (n : Nat) (init : σ) (turn : Nat → σ → (σ → Own → Run) → Entry) (rest : σ → Entry) :
+    loop n init turn rest =
+      loop n (l.put init) (fun i a next => turn i (l.get a) (via l.put next)) (fun a => rest (l.get a)) := by
+  funext cd
+  unfold loop
+  suffices ∀ r a, loopFrom n turn rest cd r a =
+      loopFrom n (fun i a next => turn i (l.get a) (via l.put next)) (fun a => rest (l.get a)) cd r (l.put a) from this n init
+  intro r
+  induction r with
+  | zero => intro a; rw [loopFrom,loopFrom,l.law]
+  | succ r ih =>
+    intro a
+    rw [loopFrom,loopFrom,l.law]
+    exact congrArg (fun k => turn _ a k cd) (funext ih)
+end
 
 theorem recovered (cd : TxCall) (s : Own) (h v r t : Nat) (k : Nat → Entry) {R : List Nat → Nat → Run}
     (hk : ∀ d a, k a cd s = R d a) :
