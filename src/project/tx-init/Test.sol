@@ -13,4 +13,14 @@ contract @NAME@Test {
 
         require(counter.count() == 42, "increment stores it");
     }
+
+    function testLimit() external {
+        I@NAME@ counter = @NAME@Deploy.deploy(100);
+
+        (bool ok, bytes memory data) = address(counter).call(abi.encodeCall(counter.increment, ()));
+
+        require(!ok, "no increment at the limit");
+        bytes memory expected = abi.encodeWithSelector(I@NAME@.LimitReached.selector, 100);
+        require(keccak256(data) == keccak256(expected), "the error says where the count is");
+    }
 }
