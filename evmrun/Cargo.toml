@@ -6,3 +6,8 @@ edition = "2021"
 [dependencies]
 revm = { version = "43", default-features = false, features = ["std"] }
 serde_json = "1"
+
+# With its tests: what of an older table it refuses.
+[[example]]
+name = "txgas"
+test = true

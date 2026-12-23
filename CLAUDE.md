@@ -48,7 +48,7 @@ make -C tests/do proofs                # Rewrite only its Lean proof
 ./target/release/evmrun prof <code> <nwords>   # Gas by opcode
 ./target/release/evmrun split <code> <nwords> <count> [...]   # Where the gas goes: computing, copies needed, SWAP and POP, jumps, calls
 ./target/release/evmrun stretches <code> <calldata> <opcode> <n> ...   # One call's gas cut after the n-th run of an opcode, for each n
-cargo run --release -p evmrun --example txgas -- --against docs/design/tx-gas.md   # Tx projects under Osaka and Glamsterdam: a success path that costs more fails
+cargo run --release -p evmrun --example txgas -- --against docs/design/tx-gas.md   # Tx projects under Osaka and Glamsterdam: a success path that costs more fails, and a revert that costs over 16 more
 ./target/release/evmrun cost <code> <gas file> <nwords> <count> [...]   # The optimizer's cost model beside the runs: any difference fails
 ```
 
