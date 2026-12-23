@@ -3241,7 +3241,22 @@ fn highlevel_frontend() {
         let audit = tarn(&dir, &["audit"], true);
         assert!(audit.contains("Axioms [propext, Quot.sound]"), "{audit}");
         assert!(audit.contains("kernel replay passed"), "{audit}");
+        if subdir.is_empty() {
+            lean(&dir, "tests/fixtures/EncodedCall.lean");
+        }
     }
+}
+
+/// Check a proof of this repository against a project's `Statements`.
+fn lean(dir: &Path, file: &str) {
+    let out = Command::new("lake")
+        .args(["env", "lean"])
+        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join(file))
+        .current_dir(dir.join(".tarn"))
+        .output()
+        .unwrap();
+    let log = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success() && !log.contains("warning"), "{log}{}", String::from_utf8_lossy(&out.stderr));
 }
 
 #[test]
