@@ -24,23 +24,31 @@ the remote, verifies HEAD against `ethlib.pin` and compares toolchains. Lake bui
 import closure of the executable spec from that checkout. It imports Tarn through the local `../../formal` package and uses the
 [shared codec](../abi/README.md) for ABI proofs. `Osaka.callFree_dispatch_agrees`
 connects canonical inputs and the checked handler result to the output of
-a successful call-free EthLib frame. [The dispatch example](Bridge/Examples.lean)
+a successful call-free EthLib frame. [The dispatch example](examples/BridgeExamples/Examples.lean)
 constructs a successful four-gas frame for a method accepting the word 7
 and proves its empty return decodes correctly. This standalone package needs neither Mathlib nor VCVio.
 
 `make check-bridge` fails if `.upstream/` is missing. Otherwise it builds the
 optimizer, generates the witnesses of `tests/erc20`, `tests/router` and
 `tests/factory` where they are, since none is checked in, and runs
-`lake build` in `bridges/ethlib/`, including [regression tests](Bridge/Examples.lean)
-and [243 axiom checks](AxiomsCheck.lean) using `#guard_msgs`. It then runs
-`lake env leanchecker --fresh --verbose AxiomsCheck` over the entire
+`lake build` in `bridges/ethlib/` and in `bridges/ethlib/examples/`. These
+include [regression tests](examples/BridgeExamples/Examples.lean) and 247 axiom
+checks using `#guard_msgs`: 170 of [the bridge](AxiomsCheck.lean) and 77 of
+[the examples](examples/ExamplesCheck.lean). It then runs
+`lake env leanchecker --fresh --verbose ExamplesCheck` over the entire
 stateless and stateful import closure. The offline
 `make check` target runs separately. To repeat just the axiom checks after
-building, run `lake env lean AxiomsCheck.lean` from `bridges/ethlib/`.
+building, run `lake env lean AxiomsCheck.lean` from `bridges/ethlib/` and
+`lake env lean ExamplesCheck.lean` from `examples/`.
 The main theorems depend on
 `[propext, Classical.choice, Quot.sound]`. EthLib's `TransactionState`, `Evm`,
 `step`, `runFrame` and `processMessage` already have these dependencies.
 The bridge introduces no additional trusted declarations.
+
+The package in this directory has the bridge alone. The contracts and concrete
+frames that it is applied to are a package of their own in
+[examples](examples/lakefile.toml), because their projects have modules named
+`Main` and `Statements`. So a project can require the bridge beside its own.
 
 ## Choosing a theorem
 
@@ -165,7 +173,7 @@ child and continuation fuel witnesses.
 ## Phase C stateful frames
 
 Import [Bridge.StateRun](Bridge/StateRun.lean) for the machine of Tx, [Machine](../../formal/Tarn/Machine.lean),
-and [Bridge.Token](Bridge/Token.lean) for the ERC-20 application. Names in
+and [Token](examples/BridgeExamples/Token.lean) for the ERC-20 application. Names in
 this section are relative to `Osaka.Tx` unless qualified. The stateless API in
 `Bridge` still uses `Osaka`.
 
@@ -199,7 +207,7 @@ of the bytecode is needed. `op_cases` in [StateDispatch](Bridge/StateDispatch.le
 holds that: it checks over all 256 bytes that what the stock decoder does not
 have is in `localOp` or in `far`, and a rule in neither fails the build.
 SIGNEXTEND is `signextend_step` in [StateStep](Bridge/StateStep.lean). RETURNDATASIZE pushes the length modulo 2^256 on both sides, so it needs
-no bound on the buffer. [StoreExample.funded_store](Bridge/StoreExample.lean)
+no bound on the buffer. [StoreExample.funded_store](examples/BridgeExamples/StoreExample.lean)
 exhibits a concrete frame satisfying both `Execution` and `Funded` with
 30,000 gas and a successful write of 1 to slot 0.
 The result `Agree e z r` follows the tree `r` from the frame `e`. At a leaf it
@@ -267,7 +275,7 @@ against EthLib dispatch independently of the stateless `Ordinary` relation.
 `gas_step` proves that a successful EthLib GAS step from a related frame is
 the machine's `.ask .gas` boundary, answered with the gas EthLib has left after
 paying for the instruction. `from_agrees` takes the answer from the actual run and
-continues at it. [GasExample](Bridge/StoreExample.lean) is a concrete frame:
+continues at it. [GasExample](examples/BridgeExamples/StoreExample.lean) is a concrete frame:
 `GAS PUSH0 SSTORE PUSH0 PUSH0 RETURN` with 30,000 gas stores 29,998 in slot 0.
 `GasExample.agrees` applies the refinement to it, and `GasExample.refuted`
 shows that `Agree` fails for a source that stores 1 instead. The relation
@@ -299,7 +307,7 @@ account leaves its storage alone, that a failed one puts everything back,
 and that a static one changes nothing. A callee may run the code of an
 EIP-7702 delegate, which `Loads` names.
 
-The [examples](Bridge/StoreExample.lean) are concrete runs that
+The [examples](examples/BridgeExamples/StoreExample.lean) are concrete runs that
 [Drive](Bridge/Drive.lean) chains from single EVM steps, each a theorem of its
 own. The kernel cannot evaluate a whole run in a reasonable amount of memory.
 
@@ -340,7 +348,7 @@ created in the same transaction has balance 0 and is on the list to delete. An
 older one has 0, or what it had if it named itself. `Spent.either` is the
 common consequence. The deletion itself, which EthLib does after the last
 message, and what the beneficiary holds are not covered.
-[DestroyExample](Bridge/DestroyExample.lean) is a concrete frame: it reads its
+[DestroyExample](examples/BridgeExamples/DestroyExample.lean) is a concrete frame: it reads its
 balance, copies the code of another account and sends that account its 5 wei.
 
 ### Creations by a contract
@@ -372,7 +380,7 @@ The conclusion is about the state right after the creation. A child that
 runs SELFDESTRUCT later in the same transaction keeps its code until the
 transaction ends and has none afterwards. No theorem here covers what the
 transaction does after its last message.
-[MakeExample](Bridge/MakeExample.lean) is such a run: a contract makes a child
+[MakeExample](examples/BridgeExamples/MakeExample.lean) is such a run: a contract makes a child
 with CREATE2 and calls it, and the child destroys itself. `answered` and
 `lives` apply the theorems to it, and `born_and_gone` reads from EthLib's
 state that the child has its code to the end and is on the list to delete.
@@ -380,7 +388,7 @@ The address was computed by the kernel from EthLib's `create2Address`.
 
 ### A factory and its wallets
 
-[Bridge.Deploy](Bridge/Deploy.lean) applies this to the factory of
+[Deploy](examples/BridgeExamples/Deploy.lean) applies this to the factory of
 [tests/factory](../../tests/factory/README.md). `Deploy.deployed` takes a frame
 of the factory's proved runtime that ran `deploy(salt, owner)` and did not
 fail. It gives:
@@ -400,10 +408,10 @@ holds for every owner, although the owner's 32 bytes stand behind the initcode
 and may be any instruction. `Born` is not a claim about the end of the frame or
 of the transaction. No EthLib run of this code is constructed. The calls in
 revm are the test that such runs exist, and
-[MakeExample](Bridge/MakeExample.lean) is the concrete run for the theorems
+[MakeExample](examples/BridgeExamples/MakeExample.lean) is the concrete run for the theorems
 underneath.
 
-[WalletRun](Bridge/WalletRun.lean) proves the three bytecode theorems again
+[WalletRun](examples/BridgeExamples/WalletRun.lean) proves the three bytecode theorems again
 from the projects' own `Wallet.Witness`, `Wallet.Creation` and
 `Factory.Witness`.
 
@@ -441,7 +449,7 @@ that it holds wherever the contract asks, and `invariant_run` then gives that
 of the frame too. A run that fails may stop between two writes, and EthLib then
 restores the state it started from.
 
-[LockExample](Bridge/LockExample.lean) fills `Locks` and `Outer` together: a
+[LockExample](examples/BridgeExamples/LockExample.lean) fills `Locks` and `Outer` together: a
 contract of 31 bytes takes a transient lock and calls an account that calls it
 back. `LockExample.unchanged` is `locked_run` at that frame, and
 `LockExample.reentered` shows that a message to the contract is inside.
@@ -499,7 +507,7 @@ value, one by CREATE and what happens to the child afterwards are not covered.
 
 ### A vault under a lock
 
-[Bridge.Vault](Bridge/Vault.lean) applies this to the ether vault of
+[Vault](examples/BridgeExamples/Vault.lean) applies this to the ether vault of
 [tests/router](../../tests/router/README.md), whose `withdraw` pays with a
 CALL that forwards all gas. `Vault.locks` is the source's side of the lock.
 `Vault.untouched` is `Template.locked_sound` for its runtime: while the lock is
@@ -515,7 +523,7 @@ messages back to the vault. The scan of its code gives `Matches` and
 the vault's ether, and no EthLib run of this code is constructed. The calls in
 revm are the test that such runs exist.
 
-[VaultRun](Bridge/VaultRun.lean) proves the bytecode theorem again from the
+[VaultRun](examples/BridgeExamples/VaultRun.lean) proves the bytecode theorem again from the
 project's `Safe.Witness`. A module cannot import the `Statements` of two
 projects, since both state `Verified.bytecode`.
 
@@ -557,7 +565,7 @@ runtime, the whole supply belongs to the owner, and the other slots are zero.
 The theorems assume a message without value whose target is no precompile,
 `Execution` and `Discipline` for the frame as for any other run, and that
 Keccak-256 of the returned code is not the hash of empty code.
-[CreateExample](Bridge/CreateExample.lean) is a concrete creation for which all
+[CreateExample](examples/BridgeExamples/CreateExample.lean) is a concrete creation for which all
 of these hold together. The kernel evaluates EthLib's Keccak-256 there. Success is a premise. A deposit that
 cannot be paid, more than 24,576 bytes (EIP-170) and a first byte 0xef
 (EIP-3541) make the creation fail. The choice of the address and its collision
@@ -566,7 +574,7 @@ transaction is outside.
 
 ### Kernel replay and dependencies
 
-`AxiomsCheck` imports `Bridge.Examples` and `Bridge.Token`. Lean 4.36
+`ExamplesCheck` imports `AxiomsCheck` and every example. Lean 4.36
 replays each constant in this root and its dependencies in a fresh
 environment. The guarded checks for `Verified.bytecode` and
 `TokenSpec.runtime_conservation` require `[propext, Quot.sound]`.

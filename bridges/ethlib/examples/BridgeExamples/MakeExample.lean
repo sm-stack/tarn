@@ -1,7 +1,7 @@
 /- One concrete factory. It runs CREATE2 on ten bytes of initcode, calls the
    new contract, and that one destroys itself in the transaction that made
    it. Each EVM step is a theorem of its own. -/
-import Bridge.StoreExample
+import BridgeExamples.StoreExample
 
 namespace Osaka.Tx.MakeExample
 open EthLib.Base EthLib.Execution.Evm EthLib.Execution.State Tarn.Tx StoreExample Drive

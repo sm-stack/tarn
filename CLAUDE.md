@@ -88,7 +88,8 @@ the Rust check (`lift.rs`) runs first.
   stateful projects under `forge test`.
 - `bridges/ethlib/` is a separate Osaka refinement package without Mathlib.
   See its README for `Paid`, `Discipline` and the additional inherited
-  `Classical.choice` dependency.
+  `Classical.choice` dependency. Applications to contracts of `tests/` are the
+  package in `examples/`, so that a project can require the bridge itself.
 
 ### Compiler and examples
 
@@ -286,11 +287,11 @@ The default runtime is `out/Witness.hex`.
    source with `simp only [f, tx_storage, tx_wp, tx_frame]` and keep a `Pairwise` hypothesis
    over mapping slots in its statement. State a final claim as `Run.wp allowed ..`,
    never as a `Triple`. The
-   public claim names the source directly. `Bridge.Token`,
-   `Bridge.Vault` and `Bridge.Deploy` are separate Osaka refinements. Matching,
+   public claim names the source directly. `Token`, `Vault` and `Deploy` of
+   `bridges/ethlib/examples` are separate Osaka refinements. Matching,
    Separation and Enabled remain hypotheses, along with funding for the exact
-   execution result. `Bridge.Vault` also has `Outer` and `Faithful`,
-   and `Bridge.Deploy` has `Builds` for the frame of the child's constructor.
+   execution result. `Vault` also has `Outer` and `Faithful`,
+   and `Deploy` has `Builds` for the frame of the child's constructor.
 
 Tx audit checks **82 pins** (29 stateless plus 53 additional). The
 additional pins include shared proof modules that introduce syntax or

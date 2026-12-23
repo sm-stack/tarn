@@ -33,7 +33,7 @@ stuck.
 | `Wallet.owner_only`, `Wallet.closed` | Nobody else pays or ends it. The owner's `close` ends it and names the heir |
 | [`Factory.deploy_entry`](factory/formal/FactorySpec.lean) | A `deploy` that returns gives the created address, writes the owner under it and logs once at the end. What is known of the chain's answer is known of that address |
 | `Factory.collect_own` | `collect` makes only the factory's own wallet at a salt hashed with the caller, and sends no value |
-| [`Osaka.Tx.Deploy.deployed`](../../bridges/ethlib/Bridge/Deploy.lean) | In EthLib that address is keccak(0xff ++ factory ++ salt ++ keccak(initcode)), and right after CREATE2 it has the wallet's proved runtime and its owner |
+| [`Osaka.Tx.Deploy.deployed`](../../bridges/ethlib/examples/BridgeExamples/Deploy.lean) | In EthLib that address is keccak(0xff ++ factory ++ salt ++ keccak(initcode)), and right after CREATE2 it has the wallet's proved runtime and its owner |
 
 The last one takes a `deploy` that did not fail, with any owner. A scan of
 both codes shows what the bridge otherwise assumes of the frame and of the

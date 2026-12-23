@@ -9,6 +9,8 @@
 #         example, so `check` still has to pass. At the end a call that
 #         costs more than docs/design/tx-gas.md says, under Osaka or
 #         Glamsterdam, fails: by any gas if it succeeds, by over 16 if not.
+# check-bridge  the bridge to EthLib and its examples, built and replayed
+#         with `leanchecker --fresh`. Not part of check.
 # rerun   every graph laid out again by the optimizer as it is, each by
 #         the lines of its directory's `regen` that run `tarn lean`, and
 #         any artifact that differs said. Needs the graphs a `regen` left
@@ -81,7 +83,8 @@ check-bridge:
 	$(MAKE) build
 	for p in erc20 router factory; do $(MAKE) -C tests/$$p regen || exit 1; done
 	cd bridges/ethlib && lake build
-	cd bridges/ethlib && lake env leanchecker --fresh --verbose AxiomsCheck
+	cd bridges/ethlib/examples && lake build
+	cd bridges/ethlib/examples && lake env leanchecker --fresh --verbose ExamplesCheck
 
 lean:
 	cd formal && lake build Tarn Test tarn-gen-worker +Tarn.Tx.Generate +Tarn.Tx.Constructor

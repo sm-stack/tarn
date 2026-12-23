@@ -47,9 +47,9 @@ the same frontend token scan as the dispatch closure test. Keep timers and
 test builders in separate modules outside Main's imports. This check assumes
 a trusted toolchain and build environment. Run untrusted projects in isolation.
 
-The gasless proof starts after message setup. In Bridge.Token, Matching,
-Separation and Enabled remain hypotheses. Exact agreement also requires
-funding. Empty calldata with value reverts unless the entry names `receive`.
+The gasless proof starts after message setup. In the EthLib refinement of the
+token, Matching, Separation and Enabled remain hypotheses. Exact agreement
+also requires funding. Empty calldata with value reverts unless the entry names `receive`.
 
 ## Source tiers
 

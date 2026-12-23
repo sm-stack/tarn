@@ -1,7 +1,7 @@
 /- One concrete frame that reads its balance, copies the code of another
    account and destroys itself. The account is older than the transaction,
    so it keeps code and storage and sends what it holds. -/
-import Bridge.StoreExample
+import BridgeExamples.StoreExample
 
 namespace Osaka.Tx.DestroyExample
 open EthLib.Base EthLib.Execution.Evm EthLib.Execution.State Tarn.Tx StoreExample Drive
