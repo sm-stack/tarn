@@ -1,11 +1,14 @@
 use ruint::aliases::U256;
 
-/// Gas to deploy one byte of code.
-pub(super) const DEPOSIT: u64 = 200;
+/// Gas to deploy one byte of code under Osaka, and under Glamsterdam
+/// (EIP-8037).
+pub const OSAKA_BYTE: u64 = 200;
+pub const GLAMSTERDAM_BYTE: u64 = 1530;
 
 /// The instructions that leave `value` on the stack, and their gas: a PUSH of
 /// it, the NOT of a PUSH, or a PUSH shifted left, whichever costs least once
-/// each byte is charged its deposit over `runs` calls. A value of many ones
+/// each byte is charged Osaka's deposit over `runs` calls: at a higher price
+/// bytes would be bought with the gas of every call. A value of many ones
 /// or many trailing zeros takes few bytes the second or the third way.
 pub(super) fn push_const(value: U256, runs: Option<u64>) -> (Vec<u8>, u32) {
     let plain = |v: U256| (push_bytes(v), if v.is_zero() { 2 } else { 3 });
@@ -26,7 +29,7 @@ pub(super) fn push_const(value: U256, runs: Option<u64>) -> (Vec<u8>, u32) {
     }
     // The first of the cheapest: the plain PUSH where nothing beats it.
     let cost = |form: &(Vec<u8>, u32)| {
-        form.1 as u128 * runs.max(1) as u128 + (DEPOSIT * form.0.len() as u64) as u128
+        form.1 as u128 * runs.max(1) as u128 + (OSAKA_BYTE * form.0.len() as u64) as u128
     };
     let best = forms.iter().map(cost).min().expect("a form");
     forms

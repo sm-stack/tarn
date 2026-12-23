@@ -269,8 +269,9 @@ impl<'a> Emitter<'a> {
     /// (`Options::arm_forms`), and where the arm starts by it.
     fn own_form(&mut self, k: usize, start: LiveState, need: &[u32]) -> Result<LiveState, LayoutError> {
         let form = self.opt.arm_forms.get(k).copied().unwrap_or(0);
-        if form != 0 { self.opt = &self.forms[(form % crate::codegen::DROPS) as usize]; }
-        if form < crate::codegen::DROPS { return Ok(start); }
+        let either = if form & crate::codegen::EITHER != 0 { crate::codegen::FORMS } else { 0 };
+        if form != 0 { self.opt = &self.forms[usize::from(form % crate::codegen::DROPS) + either]; }
+        if form & crate::codegen::DROPS == 0 { return Ok(start); }
         // A loop's head has no dead word. On top one costs a POP.
         self.settle(start, need, |stack: &[u32]| stack.last().is_none_or(|&v| need[v as usize] > 0), None)
     }

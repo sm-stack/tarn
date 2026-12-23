@@ -519,9 +519,10 @@ impl<'a> Builder<'a> {
                 });
             }
             LOp::Shr(k, a) => self.emit(ops, &[a], false, false, r, 0x1c, 3, Some(U256::from(k))),
-            // Preserve operand orientation in ordered traces.
-            LOp::Eq(a, b) if self.ordered => self.emit(ops, &[b, a], false, false, r, 0x14, 3, None),
-            LOp::WAdd(a, b) if self.ordered => self.emit(ops, &[b, a], false, false, r, 0x01, 3, None),
+            // In an ordered frame the source's order, which `Options::either`
+            // lets go.
+            LOp::Eq(a, b) if self.ordered => self.emit(ops, &[b, a], false, true, r, 0x14, 3, None),
+            LOp::WAdd(a, b) if self.ordered => self.emit(ops, &[b, a], false, true, r, 0x01, 3, None),
             LOp::Eq(a, b) => self.emit(ops, &[a, b], false, true, r, 0x14, 3, None),
             // LT asks whether the top is below the one under it.
             LOp::Lt(a, b) => self.emit(ops, &[b, a], false, false, r, 0x10, 3, None),

@@ -1,5 +1,4 @@
 use super::beam::{count_reads, run};
-use super::ops::DEPOSIT;
 use super::{
     memory_gas, push2, push_bytes, settle, structured, work_done, worked, Builder, Chunk,
     MemoryMap, Op, Options, State, IMM, UNTRIED, WORK,
@@ -189,7 +188,7 @@ pub fn emit(low: &Lowered, looped: Option<&Period>, opt: &Options) -> Result<Emi
         // costs twice a copy from the stack at each read. Then the cheapest
         // of a few numbers kept on the stack, by gas and by size.
         return flat(None, false).or_else(|why| {
-            let worth = |e: &Emitted| e.gas * opt.runs + DEPOSIT * e.code.len() as u64;
+            let worth = |e: &Emitted| e.gas * opt.runs + opt.byte_gas * e.code.len() as u64;
             (0..=12)
                 .step_by(2)
                 .filter_map(|keep| flat(Some(keep), false).ok())

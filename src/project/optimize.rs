@@ -473,7 +473,7 @@ impl Candidate {
         let price = if path.with_extension("plan").exists() {
             fs::read_to_string(path.with_extension("cost"))?.parse()?
         } else {
-            crate::cost(gas, code.len(), runs)
+            crate::cost(gas, code.len(), &tarn::codegen::Options { runs, ..Default::default() })
         };
         Ok(Self {
             path,
@@ -2337,7 +2337,7 @@ error: build failed"#;
         let make = |size, gas, runs| Candidate {
             code: vec![0; size],
             gas,
-            price: crate::cost(gas, size, runs),
+            price: crate::cost(gas, size, &tarn::codegen::Options { runs, ..Default::default() }),
             path: PathBuf::new(),
             plan: ExportPlan::Spec,
         };

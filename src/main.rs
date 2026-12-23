@@ -227,14 +227,14 @@ struct Build {
     model: String,
 }
 
-/// What a build costs over `runs` calls: its gas each time, and 200 gas a
-/// byte once.
 /// The work the search may do for a form of a kernel other than the first
 /// (`codegen::worked`): about five minutes.
 const FORM_WORK: u64 = 400_000_000;
 
-fn cost(gas: u64, bytes: usize, runs: u64) -> u128 {
-    gas as u128 * runs as u128 + 200 * bytes as u128
+/// What a build costs over the calls expected: its gas each time, and what
+/// its bytes cost to deploy once.
+fn cost(gas: u64, bytes: usize, opt: &codegen::Options) -> u128 {
+    gas as u128 * opt.runs as u128 + opt.byte_gas as u128 * bytes as u128
 }
 
 /// `<name>.low` beside a build of a kernel that keeps arrays: the copy
@@ -282,7 +282,7 @@ fn layout_price(built: &codegen::Structured, opt: &codegen::Options) -> u128 {
     if opt.objects {
         u128::from(built.gas)
     } else {
-        cost(built.typical(), built.linked().len(), opt.runs)
+        cost(built.typical(), built.linked().len(), opt)
     }
 }
 
@@ -449,7 +449,14 @@ impl Kernel {
 
     /// The same, or nothing where no copy can be laid out.
     fn laid_out(&self, opt: &codegen::Options, base: usize, label: &str) -> Option<(codegen::Structured, tarn::words::Words)> {
+        // What a byte costs does not buy gas. An ordered frame is laid out
+        // at Osaka's price first, and at a higher one it is laid out in
+        // another way only where no way that returns gets dearer.
+        let asked = opt;
+        let ordered = self.copies.iter().any(|copy| copy.shared.graph.nodes.iter().any(|node| matches!(node, tarn::graph::FNode::Effect(..))));
+        let opt = &codegen::Options { byte_gas: if ordered { opt.byte_gas.min(codegen::OSAKA_BYTE) } else { opt.byte_gas }, ..*opt };
         let price = |built: &codegen::Structured| layout_price(built, opt);
+        let mut laid = Laid::default();
         let mut lowered = Vec::new();
         let mut best: Option<(codegen::Structured, usize)> = None;
         let nowhere_dearer = |new: &codegen::Structured, kept: &_| {
@@ -602,7 +609,7 @@ impl Kernel {
             }
         }
         let (mut built, at) = best?;
-        let (low, words, _) = lowered.swap_remove(at)?;
+        let (low, words, _) = lowered[at].take()?;
         // Hot objects already compete under pressure per frame. Repeating
         // the whole search for each global pressure setting also rebuilds
         // all cold frames and can discard the selected hot schedules.
@@ -630,54 +637,90 @@ impl Kernel {
                 } else {
                     size <= old_size && ((size <= tarn::pack::CODE_LIMIT && old_size > tarn::pack::CODE_LIMIT)
                         || new.improves(&built)
-                        || new.improves_ways(&built, opt.runs)
+                        || new.improves_ways(&built, opt)
                         || fixed.is_some_and(|n| new.improves_fixed(&built, n)))
                 };
                 println!("  [{label}, {how}] {} B, modelled gas {}{}", new.linked().len(), new.gas, if take { ", kept" } else { "" });
                 if take { built = new; }
             }
-            // No call takes two methods of an ordered frame: each has the
-            // schedule that is cheapest for it of those by which none of its
-            // ways and turns gets dearer. The dispatch is laid out with
-            // `pressure` and without: what it leaves on the stack is where
-            // each method begins.
-            let ways: usize = built.methods.iter().map(|m| m.succeeding().count()).sum();
-            let several = built.methods.iter().map(|m| m.returns.len()).sum::<usize>() > 1;
-            let loops = low.ops.iter().any(|op| matches!(op, LOp::Effect(tarn::graph::Effect::Head, ..)));
-            for (pressure, bare, dispatch) in [(true, false, "pressure"), (false, false, "plain"), (true, true, "bare pressure"), (false, true, "bare plain")].into_iter().filter(|_| several) {
-                let lay = |arm_forms: [u8; 32]| {
-                    let trial = codegen::Options { pressure, bare, shapes: false, arm_forms, ..*opt };
-                    codegen::worked(|| codegen::emit_structured(&low, &words.places, &trial, base)).0.ok()
-                };
-                // The form that is the dispatch's own is form 0.
-                let own = if pressure { 5 } else { 1 };
-                let forms = (0..if loops { codegen::FORMS as u8 } else { codegen::LOOPING }).filter(|&form| form != own);
-                let forms = forms.clone().chain(forms.filter(|_| loops).map(|form| form + codegen::DROPS));
-                let all: Vec<(u8, codegen::Structured)> = forms.filter_map(|form| Some((form, lay([form; 32])?))).collect();
-                // By price, and then by gas alone: the size of a method does
-                // not say which of its reverts another has as well.
-                let mut tried = Vec::new();
-                for thrift in [true, false] {
-                    let mut mixed = [0u8; 32];
-                    for (k, form) in mixed.iter_mut().enumerate() {
-                        let Some(kept) = built.methods.get(k) else { break };
-                        let fair = all.iter().filter_map(|(form, new)| new.methods.get(k).filter(|m| m.nowhere_dearer(kept)).map(|m| {
-                            let price = m.price(opt.runs, ways);
-                            (if thrift { price } else { m.succeeding().map(u64::from).sum() }, price, *form)
-                        }));
-                        *form = fair.min().map_or(0, |(_, _, form)| form);
-                    }
-                    if tried.contains(&mixed) { continue; }
-                    tried.push(mixed);
-                    let Some(new) = lay(mixed) else { continue };
-                    let take = new.improves_ways(&built, opt.runs);
-                    let said: String = mixed.iter().take(new.methods.len()).map(|form| format!(" {form}")).collect();
-                    println!("  [{label}, each method by its own schedule after a {dispatch} dispatch:{said}] {} B, modelled gas {}{}", new.linked().len(), new.gas, if take { ", kept" } else { "" });
-                    if take { built = new; }
-                }
-            }
+            if ordered { each_method(&low, &words, &mut built, opt, base, label, false, &mut laid); }
+        }
+        // Then with the operands of a sum or an equality in either order.
+        if ordered { each_method(&low, &words, &mut built, opt, base, label, true, &mut laid); }
+        if asked.byte_gas > opt.byte_gas {
+            each_method(&low, &words, &mut built, asked, base, label, true, &mut laid);
         }
         Some((built, words))
+    }
+}
+
+/// The layouts of an ordered frame whose arms all have one schedule, each
+/// with its form, by the kind of dispatch they were laid out after and
+/// whether operands may come in either order.
+#[derive(Default)]
+struct Laid {
+    all: Vec<((bool, bool, bool), Vec<(u8, codegen::Structured)>)>,
+    /// The dispatch of the mix that was kept last. Later ones have it too.
+    kept: Option<(bool, bool)>,
+}
+
+/// No call takes two methods of an ordered frame: each has the schedule that
+/// is cheapest for it of those by which none of its ways and turns gets
+/// dearer. The dispatch is laid out with `pressure` and without: what it
+/// leaves on the stack is where each method begins. A mix takes the place of
+/// `built` where it improves on it.
+#[allow(clippy::too_many_arguments)]
+fn each_method(low: &lower::Lowered, words: &tarn::words::Words, built: &mut codegen::Structured, opt: &codegen::Options, base: usize, label: &str, either: bool, laid: &mut Laid) {
+    let ways: usize = built.methods.iter().map(|m| m.succeeding().count()).sum();
+    let several = built.methods.iter().map(|m| m.returns.len()).sum::<usize>() > 1;
+    let loops = low.ops.iter().any(|op| matches!(op, LOp::Effect(tarn::graph::Effect::Head, ..)));
+    if !several {
+        // One way in: the frame has one schedule as an arm would.
+        for form in (0..codegen::LOOPING).chain((0..codegen::LOOPING).map(|form| form + codegen::EITHER).filter(|_| either)) {
+            let trial = codegen::Options { shapes: false, trim: either, ..codegen::form(opt, form) };
+            let Ok(new) = codegen::worked(|| codegen::emit_structured(low, &words.places, &trial, base)).0 else { continue };
+            if new.improves_ways(built, opt) || built.whole.returns.is_empty() && new.improves(built) { *built = new; }
+        }
+        return;
+    }
+    for (pressure, bare, dispatch) in [(true, false, "pressure"), (false, false, "plain"), (true, true, "bare pressure"), (false, true, "bare plain")] {
+        if either && laid.kept.is_some_and(|kept| kept != (pressure, bare)) { continue; }
+        let lay = |arm_forms: [u8; 32]| {
+            let trial = codegen::Options { pressure, bare, shapes: false, trim: either, arm_forms, ..*opt };
+            codegen::worked(|| codegen::emit_structured(low, &words.places, &trial, base)).0.ok()
+        };
+        // The form that is the dispatch's own is form 0.
+        let own = if pressure { 5 } else { 1 };
+        let forms: Vec<u8> = (0..if loops { codegen::FORMS as u8 } else { codegen::LOOPING }).filter(|&form| form != own)
+            .flat_map(|form| [Some(form), loops.then_some(form + codegen::DROPS)]).flatten().collect();
+        let kind = (pressure, bare, either);
+        let known = laid.all.iter().position(|(known, _)| *known == kind).unwrap_or_else(|| {
+            let more = forms.iter().map(|form| form + codegen::EITHER).filter(|_| either);
+            laid.all.push((kind, forms.iter().copied().chain(more).filter_map(|form| Some((form, lay([form; 32])?))).collect()));
+            laid.all.len() - 1
+        });
+        let all = &laid.all[known].1;
+        // By price, and then by gas alone: the size of a method does
+        // not say which of its reverts another has as well.
+        let mut tried = Vec::new();
+        for thrift in [true, false] {
+            let mut mixed = [0u8; 32];
+            for (k, form) in mixed.iter_mut().enumerate() {
+                let Some(kept) = built.methods.get(k) else { break };
+                let fair = all.iter().filter_map(|(form, new)| new.methods.get(k).filter(|m| m.nowhere_dearer(kept)).map(|m| {
+                    let price = m.price(opt, ways);
+                    (if thrift { price } else { m.succeeding().map(u64::from).sum() }, price, *form)
+                }));
+                *form = fair.min().map_or(0, |(_, _, form)| form);
+            }
+            if tried.contains(&mixed) { continue; }
+            tried.push(mixed);
+            let Some(new) = lay(mixed) else { continue };
+            let take = new.improves_ways(built, opt);
+            let said: String = mixed.iter().take(new.methods.len()).map(|form| format!(" {form}")).collect();
+            println!("  [{label}, each method by its own schedule after a {dispatch} dispatch:{said}] {} B, modelled gas {}{}", new.linked().len(), new.gas, if take { ", kept" } else { "" });
+            if take { (*built, laid.kept) = (new, Some((pressure, bare))); }
+        }
     }
 }
 
@@ -757,7 +800,7 @@ fn straight(kernel: &Kernel, how: &str, shared: &Shared, name: &str, opt: &codeg
             continue;
         }
         let tell = |what: &str| println!("  [{tag}, {how}] {what}");
-        let price = |emitted: &codegen::Emitted| cost(emitted.gas, emitted.code.len(), opt.runs);
+        let price = |emitted: &codegen::Emitted| cost(emitted.gas, emitted.code.len(), opt);
         let better = |new: &codegen::Emitted, old: &codegen::Emitted| price(new) < price(old) && new.gas <= old.gas;
         let emitted = match codegen::wider(opt, |opt| codegen::emit(&low, period.as_ref(), opt), better, tell) {
             Ok(emitted) => codegen::compete(emitted, &low, period.as_ref(), opt),
@@ -812,7 +855,7 @@ fn hinted(kernel: &Kernel, path: &str, name: &str, opt: &codegen::Options, share
                 Ok((facts, tally)) => {
                     println!("  [{how}] certificate: {tally}, {:.1} s", begun.elapsed().as_secs_f64());
                     build.facts = facts;
-                    if best.as_ref().is_none_or(|kept| cost(build.gas, build.code.len(), opt.runs) < cost(kept.gas, kept.code.len(), opt.runs)) {
+                    if best.as_ref().is_none_or(|kept| cost(build.gas, build.code.len(), opt) < cost(kept.gas, kept.code.len(), opt)) {
                         best = Some(build);
                     }
                 }
@@ -866,7 +909,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
                     println!("  [forms] {label}: {} B, past the {} a contract may hold", built.linked().len(), tarn::pack::CODE_LIMIT);
                 }
                 Some((built, lowered)) => {
-                    let price = cost(built.gas_at, built.linked().len(), opt.runs);
+                    let price = cost(built.gas_at, built.linked().len(), opt);
                     println!("  [forms] {label}: {} B, modelled gas {} with one turn of each loop and {} with {} expected, cost {price}", built.linked().len(), built.gas, built.gas_at, opt.turns);
                     if best.as_ref().is_none_or(|kept| price < kept.0) {
                         best = Some((price, label, built, lowered));
@@ -889,7 +932,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
         return;
     }
     if let Some(placed) = placed {
-        let price = |built: &Option<(codegen::Structured, tarn::words::Words)>| built.as_ref().map(|(built, _)| cost(built.gas, built.linked().len(), opt.runs));
+        let price = |built: &Option<(codegen::Structured, tarn::words::Words)>| built.as_ref().map(|(built, _)| cost(built.gas, built.linked().len(), opt));
         println!("{name}: with its functions called");
         codegen::order_untried();
         let mut called = Kernel::of(read_graph(path), share).laid_out(opt, 0, "called");
@@ -901,7 +944,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
             flat = Kernel::of(read_graph(placed), share).laid_out(&by_need(opt), 0, "in place");
         }
         let tell = |built: &Option<(codegen::Structured, tarn::words::Words)>| match built {
-            Some((built, _)) => format!("{} B, modelled gas {}, cost {}", built.linked().len(), built.gas, cost(built.gas, built.linked().len(), opt.runs)),
+            Some((built, _)) => format!("{} B, modelled gas {}, cost {}", built.linked().len(), built.gas, cost(built.gas, built.linked().len(), opt)),
             None => "not laid out".to_string(),
         };
         println!("  [forms] called: {}", tell(&called));
@@ -1042,9 +1085,9 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
                     let spend = !opt.objects && opt.cascade && opt.hot && built.loops_at.len() == 1
                         && new.loops_at.is_empty() && new.trace.is_empty() && built.trace.is_empty()
                         && new.linked().len() <= pack::CODE_LIMIT
-                        && cost(new.gas, new.linked().len(), opt.runs)
+                        && cost(new.gas, new.linked().len(), opt)
                             < cost(built.gas + u64::from(n - 1) * u64::from(built.loops_at[0].1),
-                                built.linked().len(), opt.runs);
+                                built.linked().len(), opt);
                     if spend || removes_copy || new.improves_fixed(&built, n) {
                         (built, lowered) = (new, words);
                         std::fs::write(&sidecar, proof).expect("write");
@@ -1099,7 +1142,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
         for Copy { how, shared, .. } in &kernel.copies {
             for build in straight(&kernel, how, shared, name, opt, true) {
                 match builds.iter_mut().find(|kept| kept.file == build.file) {
-                    Some(kept) if cost(build.gas, build.code.len(), opt.runs) < cost(kept.gas, kept.code.len(), opt.runs) => *kept = build,
+                    Some(kept) if cost(build.gas, build.code.len(), opt) < cost(kept.gas, kept.code.len(), opt) => *kept = build,
                     Some(_) => {}
                     None => builds.push(build),
                 }
@@ -1107,7 +1150,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
         }
         // The same function computed another way, if a graph of it is given.
         if let Some(build) = hint.and_then(|path| hinted(&kernel, path, name, opt, share)) {
-            let price = |build: &Build| cost(build.gas, build.code.len(), opt.runs);
+            let price = |build: &Build| cost(build.gas, build.code.len(), opt);
             let kept = builds.iter_mut().find(|kept| kept.file == build.file);
             let told = |kept: &Build| format!("{} B and gas {} as the hint computes, cost {}, for {} B and gas {}, cost {}", build.code.len(), build.gas, price(&build), kept.code.len(), kept.gas, price(kept));
             match kept {
@@ -1361,6 +1404,7 @@ fn options(args: &[String]) -> codegen::Options {
             "--lookahead" => opt.lookahead = value,
             "--slack" => opt.slack = value,
             "--runs" => opt.runs = value as u64,
+            "--byte-gas" => opt.byte_gas = value as u64,
             "--hot" => opt.hot = value != 0,
             "--fuse-count" => opt.fuse_count = value != 0,
             "--table-only" => opt.table_only = value != 0,

@@ -763,7 +763,7 @@ pub(super) fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: 
             }
         }
     }
-    let forms = crate::codegen::forms(opt);
+    let forms = crate::codegen::options::arm_options(opt);
     let mut e = Emitter {
         forms: &forms,
         spine: (0, 0),

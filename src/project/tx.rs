@@ -2,6 +2,23 @@
 //! entry, Witness is generated and Statements composes the checked segments.
 use super::*;
 
+#[derive(Clone, Copy, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Fork {
+    Osaka,
+    #[default]
+    Glamsterdam,
+}
+
+impl Fork {
+    fn byte_gas(self) -> u64 {
+        match self {
+            Fork::Osaka => tarn::codegen::OSAKA_BYTE,
+            Fork::Glamsterdam => tarn::codegen::GLAMSTERDAM_BYTE,
+        }
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct TxProject {
@@ -13,6 +30,9 @@ pub(super) struct TxProject {
     #[serde(default)]
     immutables: usize,
     optimizer_runs: Option<u64>,
+    /// The fork whose price of a deployed byte layouts are compared by.
+    #[serde(default)]
+    fork: Fork,
     #[serde(default)]
     raw_entry: bool,
     /// Generate `<namespace>/Witness.lean` and `<namespace>/Creation.lean`, so
@@ -136,7 +156,8 @@ impl TxProject {
                 .args(["env", "lean", "--run", ".lake/TxExport.lean"])
                 .arg(own_exe()?)
                 .args(["lean", "../out/Witness.graph", "../out", "Witness"])
-                .args(["--verify-ir", "--runs", &runs.to_string()]),
+                .args(["--verify-ir", "--runs", &runs.to_string()])
+                .args(["--byte-gas", &self.fork.byte_gas().to_string()]),
         )?;
         fs::write("../out/Witness.trace", &trace)?;
         print!("{}", String::from_utf8(trace)?);
@@ -186,5 +207,22 @@ impl TxProject {
         let initcode = audit::input("../out/Creation.hex")?;
         let prologue = initcode.strip_suffix(runtime).ok_or("Creation.hex does not end in the runtime")?;
         Ok(Some(audit::Creation { entry: name.clone(), prologue: prologue.to_vec() }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_byte_costs_what_it_does_under_glamsterdam_unless_the_manifest_names_osaka() {
+        let price = |line: &str| {
+            let manifest = format!("kind = \"tx\"\nname = \"a\"\nentry = \"main\"\n{line}");
+            toml::from_str::<TxProject>(&manifest).map(|p| p.fork.byte_gas()).ok()
+        };
+        assert_eq!(price(""), Some(1530));
+        assert_eq!(price("fork = \"glamsterdam\""), Some(1530));
+        assert_eq!(price("fork = \"osaka\""), Some(200));
+        assert_eq!(price("fork = \"prague\""), None);
     }
 }
