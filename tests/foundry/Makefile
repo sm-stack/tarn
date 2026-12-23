@@ -1,11 +1,11 @@
-# check   the Solidity export of eight stateful projects: `tarn export --sol`
-#         in each, the calls of test/Export.t.sol through what it wrote, and
-#         each JSON ABI against the one that solc gives for the interface.
+# check   the Solidity export of ten stateful projects: `tarn export --sol`
+#         in each, the calls of test/ through what it wrote, and each JSON
+#         ABI against the one that solc gives for the interface.
 #
 # The root Makefile checks the projects first. Alone, an export builds
 # what is missing.
 TARN := ../../target/release/tarn
-PROJECTS := erc20 errors calls vault deployer factory/factory market flash
+PROJECTS := erc20 errors calls vault deployer factory/factory market flash signed ticks
 
 .PHONY: check
 
