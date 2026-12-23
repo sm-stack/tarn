@@ -1010,6 +1010,10 @@ The result type of a method says what it may do:
 | `Query` | The same, test with `Core.req` or `if`, and ask other accounts | `view` |
 | `Tx` | Anything, including checked `+` and `-` | `nonpayable` |
 
+Bind a checked result with `←`, since it can revert, and give a literal its
+type: `let c ← old + (1 : U256)`. A test compares words, as in
+`Core.req (old.val < 100) []`.
+
 There is no checked `*`, `/` or `%` yet: `wmul`, `wdiv` and `wmod` work on
 words, wrap, and give zero for a zero divisor. For `U256` values `a` and `b`,
 this product reverts on overflow:
