@@ -81,7 +81,8 @@ private partial def stateWords (type a : Expr) : MetaM (Array Expr) := do
   let type ← whnfR type
   if type.isAppOf ``PUnit then return #[]
   if ← isDefEq type (mkConst ``U256) then return #[scalarArg (mkApp2 (mkConst ``Word256.val) (type.getArg! 0) a)]
-  unless type.isAppOfArity ``Prod 2 do throwError "a loop carries U256 values, not {type}"
+  unless type.isAppOfArity ``Prod 2 do
+    throwError "a loop carries U256, Address, Bool, Bytes32 and signed values, not {type}"
   let part (i : Nat) := if a.isAppOfArity ``Prod.mk 4 then a.getArg! (2+i) else .proj ``Prod i a
   return (← stateWords (type.getArg! 0) (part 0)) ++ (← stateWords (type.getArg! 1) (part 1))
 
@@ -92,6 +93,18 @@ private partial def stateOf (type : Expr) (xs : List Expr) : MetaM Expr := do
     return mkAppN (mkConst ``Prod.mk type.getAppFn.constLevels!)
       #[type.getArg! 0,type.getArg! 1,← stateOf (type.getArg! 0) (xs.take 1),← stateOf (type.getArg! 1) (xs.drop 1)]
   return mkApp (mkConst ``taggedWord) xs.head!
+
+/-- `f` of a state that is written out, with its parts taken. -/
+private def onState (f : Expr) (args : Array Expr) : Expr :=
+  (f.beta args).replace part
+where
+  part : Expr → Option Expr
+    | .app (.app (.app (.const p _) _) _) a =>
+      if p != ``Prod.fst && p != ``Prod.snd then none else
+      match (part a).getD a with
+      | .app (.app (.app (.app (.const ``Prod.mk _) _) _) x) y => some (if p == ``Prod.fst then x else y)
+      | _ => none
+    | _ => none
 
 /-! ### Conditions
 
@@ -443,9 +456,9 @@ private partial def readArms (fault : IO.Ref (Array Nat)) (call : Expr) : ReadM 
     let a ← stateOf type vars.tail
     let parent ← get
     let body ← withLocalDeclD `next (← mkArrow type (← mkArrow (mkConst ``Own) (mkConst ``Run))) fun next =>
-      readArms fault (turn.beta #[vars.head!,a,next])
+      readArms fault (onState turn #[vars.head!,a,next])
     set parent
-    return mkApp4 (mkConst ``DAG.Arms.loop) pre (mkRawNatLit slot) body (← readArms fault (rest.beta #[a]))
+    return mkApp4 (mkConst ``DAG.Arms.loop) pre (mkRawNatLit slot) body (← readArms fault (onState rest #[a]))
   if t.isAppOf ``Tx.relay || t.isAppOf ``Tx.bubble then
     return mkApp2 (mkConst ``DAG.Arms.relay) (toExpr (t.isAppOf ``Tx.relay)) (← block #[])
   if t.isAppOf ``Link.abort then
@@ -1002,6 +1015,30 @@ private def signed (e : Expr) : MetaM (Option Simp.Result) := do
   unless ← isDefEq lhs e do return none
   return some {expr := rhs,proof? := some proof}
 
+/-- How a loop's state is one of U256 values, or nothing if it is one or can be
+    none. -/
+private partial def lane? (type : Expr) : MetaM (Option Expr) := do
+  let type ← whnfR type
+  if type.isAppOfArity ``Prod 2 then
+    let (a,b) := (type.getArg! 0,type.appArg!)
+    let (l,r) := (← lane? a,← lane? b)
+    if l.isNone && r.isNone then return none
+    let same (t : Expr) := mkApp (mkConst ``Link.Lane.same) t
+    return some (← mkAppM ``Link.Lane.pair #[l.getD (same a),r.getD (same b)])
+  if type.isConstOf ``Address then return mkConst ``Link.Lane.addr
+  if type.isConstOf ``Bool then return mkConst ``Link.Lane.flag
+  if type.isAppOfArity ``IntN 1 then return mkApp (mkConst ``Link.Lane.int) type.appArg!
+  if type.isAppOfArity ``Word256 1 && !type.appArg!.isConstOf ``Domain.uint then
+    return mkApp (mkConst ``Link.Lane.word) type.appArg!
+  return none
+
+private def recoded (e : Expr) : MetaM (Option Simp.Result) := do
+  unless e.isAppOfArity ``Link.loop 5 do return none
+  let some l ← lane? (e.getArg! 0) | return none
+  let proof ← mkAppM ``Link.recoded (#[l] ++ e.getAppArgs.extract 1 5)
+  let some (_,_,rhs) := (← inferType proof).eq? | throwError "expected an equation"
+  return some {expr := rhs,proof? := some proof}
+
 /-- The helpers that `roots` use, directly or not: the definitions of this
     file, which are opened without `tx_inline`. What else a file defines is
     no helper: types, instances, projections and what Lean adds to a
@@ -1083,7 +1120,10 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
         ``Link.flag_neg,``Link.flag_both,``Link.flag_either,``Link.word_ite,``Link.int_ite,``Link.addr_ite,``Link.flag_ite,``Link.flag_if,
         ``Link.int_lt,``Link.int_le,``Link.int_eq,``Link.int_ne,``Link.int_beq,``Link.int_bne,``Link.int_ofWord,``Link.int_sar,``Link.int_field,
         ``Link.addr_lt,``Link.addr_le,``Link.addr_eq,``Link.addr_ne,``Link.addr_beq,``Link.addr_bne,``Link.nat_beq,``Link.nat_bne,
-        ``decide_eq_true_eq,``Link.range,``Link.settled,``Link.stopped,``Link.split,``Link.view_split,``Link.query_split,
+        ``decide_eq_true_eq,``Link.range,``Link.settled,``Link.stopped,
+        ``Link.leave_via,``Link.same_put,``Link.same_get,``Link.word_put,``Link.word_get,``Link.int_put,``Link.int_get,
+        ``Link.addr_put,``Link.addr_get,``Link.flag_put,``Link.flag_get,``Link.pair_put,``Link.pair_get,
+        ``Link.split,``Link.view_split,``Link.query_split,
         ``List.cons_append,``List.nil_append,``List.length_cons,``List.length_nil,
         ``Tx.bind_assoc,``Tx.pure_bind,``eq_self,``ite_true,``ite_false,``Bool.false_eq_true] do
       rules ← rules.addConst n
@@ -1098,6 +1138,7 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
       if let some r ← arithmetic e then return .visit r
       if let some r ← signed e then return .visit r
       if let some r ← picked e then return .visit r
+      if let some r ← recoded e then return .visit r
       if let some t ← retested e then return .visit {expr := t}
       base.post e
     if handlers.isEmpty then

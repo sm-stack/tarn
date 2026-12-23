@@ -223,7 +223,7 @@ pub const TX: &[(&str, &str)] = &[
     ),
     (
         "Tx/Turns",
-        "b6a0cd14d797987ec66d6de87c8ca470c6564b5bcab4416f2ccf1feba35b85e0",
+        "5b282a7cd9cafab11dd985907bad2db816894c42575ceb66d9a0cedf0cc39d47",
     ),
     (
         "Tx/Actions",
@@ -263,7 +263,7 @@ pub const TX: &[(&str, &str)] = &[
     ),
     (
         "Tx/Reader",
-        "1db9435dd985d365d312f480705c9174b0806ed2d6b5844b3c433723f78529dd",
+        "4ba512ed0f069eff948c0040fecafe3f99c035970b6fa51ec5dc81a46a4a76f7",
     ),
     (
         "Tx/Segments",
