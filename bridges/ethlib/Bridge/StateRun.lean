@@ -10,7 +10,8 @@ open EthLib.Base EthLib.Execution.Evm Tarn.Tx
 open Tarn hiding Address U256 Bytes32
 open EVM (segment From Boundary)
 
-variable {fork : Fork} {Meter : Type} [GasMeter Meter] [LawfulGasMeter Meter] [Exact Meter] [Late fork]
+variable {fork : Fork} {Meter : Type} [GasMeter Meter] [LawfulGasMeter Meter] [Exact Meter]
+  [Late fork] [Metered fork Meter]
 
 variable {cd : TxCall} {s : Own} {e f z root result : Evm fork Meter} {mode : Bool}
 
@@ -427,7 +428,8 @@ open EthLib.Base EthLib.Execution.Evm EthLib.Execution.State Tarn.Tx
 open Tarn hiding Address U256 Bytes32
 open EVM (segment From Boundary)
 
-variable {fork : Fork} {Meter : Type} [GasMeter Meter] [LawfulGasMeter Meter] [Exact Meter] [Late fork]
+variable {fork : Fork} {Meter : Type} [GasMeter Meter] [LawfulGasMeter Meter] [Exact Meter]
+  [Late fork] [Metered fork Meter]
 
 variable {cd : TxCall} {s : Own} {msg : Message fork} {t : TransactionState} {u : Substate}
   {g : Nat} {z : Evm fork Meter} {code : List Nat} {out : Run}
@@ -557,7 +559,8 @@ namespace Osaka.Tx
 open EthLib.Base (Fork)
 open EthLib.Execution.Evm EthLib.Execution.State Tarn.Tx
 
-variable {fork : Fork} {Meter : Type} [GasMeter Meter] [LawfulGasMeter Meter] [Exact Meter] [Late fork]
+variable {fork : Fork} {Meter : Type} [GasMeter Meter] [LawfulGasMeter Meter] [Exact Meter]
+  [Late fork] [Metered fork Meter]
 
 theorem child_oog_no_commit {root result e z c child f : Evm fork Meter} {msg : Message fork}
     {a : Args} {k : Resume fork Meter} (guarded : Discipline root result)

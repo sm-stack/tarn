@@ -6,7 +6,8 @@ namespace Osaka.Tx
 open EthLib.Base EthLib.Execution.Evm Tarn.Tx GasCosts
 open Tarn hiding Address U256 Bytes32
 
-variable {fork : Fork} {Meter : Type} [GasMeter Meter] [LawfulGasMeter Meter] [Exact Meter] [Late fork]
+variable {fork : Fork} {Meter : Type} [GasMeter Meter] [LawfulGasMeter Meter] [Exact Meter]
+  [Late fork] [Metered fork Meter]
 
 abbrev state (e : Evm fork Meter) (s : Own) : EVM.State := EVM.frame (view e) s (bytes e.returnData)
 

@@ -3,7 +3,8 @@ import Bridge.Effects
 namespace Osaka
 open EthLib.Base EthLib.Execution.Evm Tarn GasCosts
 
-variable {fork : Fork} {Meter : Type} [GasMeter Meter] [LawfulGasMeter Meter] [Exact Meter] [Late fork]
+variable {fork : Fork} {Meter : Type} [GasMeter Meter] [LawfulGasMeter Meter] [Exact Meter]
+  [Late fork] [Metered fork Meter]
 variable {cd : Call} {e : Evm fork Meter} {i : Instr} {n : Nat} {r : StepResult fork Meter}
 
 theorem liftSim {run : Evm fork Meter → Except EvmError (Evm fork Meter)}

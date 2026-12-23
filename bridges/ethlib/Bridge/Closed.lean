@@ -8,7 +8,8 @@ namespace Osaka.Tx
 open EthLib.Base EthLib.Execution.Evm Tarn.Tx
 open Tarn hiding Address U256 Bytes32
 
-variable {fork : Fork} {Meter : Type} [GasMeter Meter] [LawfulGasMeter Meter] [Exact Meter] [Late fork]
+variable {fork : Fork} {Meter : Type} [GasMeter Meter] [LawfulGasMeter Meter] [Exact Meter]
+  [Late fork] [Metered fork Meter]
 
 open EVM (closed blank)
 

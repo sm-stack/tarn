@@ -8,7 +8,8 @@ open EthLib.Base (Fork)
 open EthLib.Execution.Evm (keccak Substate Message Evm GasMeter LawfulGasMeter)
 open EthLib.Execution.State (TransactionState)
 
-variable {fork : Fork} {Meter : Type} [GasMeter Meter] [LawfulGasMeter Meter] [Exact Meter] [Late fork]
+variable {fork : Fork} {Meter : Type} [GasMeter Meter] [LawfulGasMeter Meter] [Exact Meter]
+  [Late fork] [Metered fork Meter]
 
 def ethChain : Tarn.Chain :=
   {hash := fun ns => (keccak ⟨(ns.map Nat.toUInt8).toArray⟩).toNat}

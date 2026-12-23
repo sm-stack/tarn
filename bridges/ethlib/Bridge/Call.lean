@@ -3,7 +3,8 @@ import Bridge.Loop
 namespace Osaka
 open EthLib.Base EthLib.Execution.Evm Tarn
 
-variable {fork : Fork} {Meter : Type} [GasMeter Meter] [LawfulGasMeter Meter] [Exact Meter] [Late fork]
+variable {fork : Fork} {Meter : Type} [GasMeter Meter] [LawfulGasMeter Meter] [Exact Meter]
+  [Late fork] [Metered fork Meter]
 
 theorem grant_eq (tang : fork ≥ .tangerineWhistle) (requested left memory extra : Nat)
     (paid : extra + memory ≤ left) :

@@ -40,7 +40,8 @@ open EthLib.Base EthLib.Execution.Evm EthLib.Execution.State Tarn.Tx
 open EthLib.Cryptography.Hash.Keccak (keccak256)
 open Tarn hiding Address U256 Bytes32
 
-variable {fork : Fork} {Meter : Type} [GasMeter Meter] [LawfulGasMeter Meter] [Exact Meter] [Late fork]
+variable {fork : Fork} {Meter : Type} [GasMeter Meter] [LawfulGasMeter Meter] [Exact Meter]
+  [Late fork] [Metered fork Meter]
 
 variable {ms : List External.Method} {receive : Option External.Entry} {miss : External.Entry}
   {lock : Nat} {I : Own → Prop} {copies : Bool} {fits : TxCall → Prop} {code : List Nat}

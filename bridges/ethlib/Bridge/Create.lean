@@ -10,7 +10,8 @@ namespace Osaka.Tx
 open EthLib.Base EthLib.Execution.Evm EthLib.Execution.State Tarn.Tx
 open Tarn hiding Address U256 Bytes32
 
-variable {fork : Fork} {Meter : Type} [GasMeter Meter] [LawfulGasMeter Meter] [Exact Meter] [Late fork]
+variable {fork : Fork} {Meter : Type} [GasMeter Meter] [LawfulGasMeter Meter] [Exact Meter]
+  [Late fork] [Metered fork Meter]
 
 variable {cd : TxCall} {s s' : Own} {msg : Message fork} {t p : TransactionState} {u : Substate}
   {z final : Evm fork Meter} {out : Run} {a : Address} {bs : List Nat}

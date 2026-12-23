@@ -13,6 +13,52 @@ example : Late .glamsterdam := inferInstance
 example : LawfulGasMeter StateGasMeter := inferInstance
 example : Exact StateGasMeter := inferInstance
 
+/- The meter follows from the fork. A frame of Glamsterdam that counts gas as
+   Osaka does would make `unspilt` hold by `rfl`, so no theorem takes one. -/
+example (msg : Glamsterdam.Msg) (t : EthLib.Execution.State.TransactionState) (u : Substate) (g : Nat) :
+    Glamsterdam.Frame := start msg t u g
+example {Meter : Type} [Metered .glamsterdam Meter] : Meter = StateGasMeter := Metered.glamsterdam
+
+/--
+error: failed to synthesize instance of type class
+  Metered EthLib.Base.Fork.glamsterdam Nat
+
+Hint: Type class instance resolution failures can be inspected with the `set_option trace.Meta.synthInstance true` command.
+-/
+#guard_msgs in
+example : Metered .glamsterdam Nat := inferInstance
+
+/--
+error: failed to synthesize instance of type class
+  Metered EthLib.Base.Fork.glamsterdam Nat
+
+Hint: Type class instance resolution failures can be inspected with the `set_option trace.Meta.synthInstance true` command.
+-/
+#guard_msgs in
+example (cd : Tarn.Tx.TxCall) (s : Tarn.Tx.Own) (code : List Nat) (msg : Glamsterdam.Msg)
+    (t : EthLib.Execution.State.TransactionState) (u : Substate) (g : Nat) (z : Evm .glamsterdam Nat) :
+    Prop := Execution cd s code msg t u g z true
+
+/--
+error: failed to synthesize instance of type class
+  Metered EthLib.Base.Fork.glamsterdam Nat
+
+Hint: Type class instance resolution failures can be inspected with the `set_option trace.Meta.synthInstance true` command.
+-/
+#guard_msgs in
+example (cd : Tarn.Tx.TxCall) (s : Tarn.Tx.Own) (code : List Nat) (msg : Glamsterdam.Msg)
+    (t : EthLib.Execution.State.TransactionState) (u : Substate) (g : Nat) (z : Evm .glamsterdam Nat) :
+    Prop := Started cd s code msg t u g z
+
+/--
+error: failed to synthesize instance of type class
+  Metered EthLib.Base.Fork.glamsterdam Nat
+
+Hint: Type class instance resolution failures can be inspected with the `set_option trace.Meta.synthInstance true` command.
+-/
+#guard_msgs in
+example {e z : Evm .glamsterdam Nat} {r : Tarn.Tx.Run} (ag : Agree e z r) := ag.wp_falls
+
 /-- info: 'Osaka.runs_refines_ethlib' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Osaka.runs_refines_ethlib
@@ -120,3 +166,7 @@ example : Exact StateGasMeter := inferInstance
 /-- info: 'Osaka.Tx.Drive.Trace.small' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Osaka.Tx.Drive.Trace.small
+
+/-- info: 'Osaka.Metered.glamsterdam' does not depend on any axioms -/
+#guard_msgs in
+#print axioms Osaka.Metered.glamsterdam

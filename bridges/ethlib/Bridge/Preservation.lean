@@ -5,7 +5,8 @@ import Bridge.Dispatch
 namespace Osaka
 open EthLib.Base EthLib.Execution.Evm Tarn
 
-variable {fork : Fork} {Meter : Type} [GasMeter Meter] [LawfulGasMeter Meter] [Exact Meter] [Late fork]
+variable {fork : Fork} {Meter : Type} [GasMeter Meter] [LawfulGasMeter Meter] [Exact Meter]
+  [Late fork] [Metered fork Meter]
 
 -- Keep the observable world across ordinary instructions, allowing access
 -- accounting and changes to gas, memory and the stack.
