@@ -403,11 +403,12 @@ are checked U256 actions. Both arithmetic failures revert with the full
    `f.run_eq`. Each read binds a graph word variable. Writes and logs
    update the current frame before the next read. To avoid evaluating
    unrelated nodes while linking, [Link](Link.lean) proves that
-   demand-driven lookup agrees with the stock graph denotation.
+   demand-driven lookup agrees with the stock graph denotation. It looks
+   in a trie, `f.read.graph`, that `f.read.valid` checks against the nodes.
    The kernel checks the equation independently of serialization.
    Each method, and what is left of one after every 16 tests and calls, is
-   linked by a theorem of its own, stated with its part of `f.read`:
-   the kernel keeps what it computes until a declaration ends.
+   linked by a theorem of its own, stated with its part of `f.read`
+   ([below](#the-size-of-a-table)).
 4. Scalar operands use `ecomp` and `exportKernelNode`. In the Rust
    [graph](../../../src/graph.rs), each ordered node carries a predecessor.
    The two sides of a branch inherit the same predecessor. Terminal return edges
@@ -416,7 +417,7 @@ are checked U256 actions. Both arithmetic failures revert with the full
    load nor drops a store: `fuse` does, in the graph it is given
    ([below](#storage-that-is-read-or-written-twice)).
 5. [Segments](Segments.lean) generates a separate `decide +kernel` for
-   the upper certificate, each method or nested arm and the dispatcher.
+   the upper certificate, the methods and nested arms and the dispatcher.
    A `method` marker has no runtime effect. The dispatcher must match
    its exact body, PC, stack and memory to a certified arm. Each proof
    quantifies over every admissible environment and current frame.
@@ -990,6 +991,43 @@ imports it. The simplification regression uses `tarn_do` directly.
    In static frames both halt. The symbolic state is the continuation's
    variable `own` plus ordered updates on graph IDs. Each load executes
    on that current state, including when two keys alias.
+
+### The size of a table
+
+The kernel keeps what it computes until a declaration ends, and computes it
+again for the next one. One theorem for a table of `n` methods holds all of
+them at once, and a theorem per method that rebuilds an index of the whole
+entry takes time in `n` squared. So a check is cut where methods meet, and
+what it needs of the whole entry is a literal, checked once.
+
+- **The source.** `tx_dispatch` normalizes the table with its handlers closed.
+  Where the table runs a handler, that call is normalized on its own:
+  `dispatch.<method>.same`. The value is what one pass over everything gives,
+  since the handler is taken before its arguments are rewritten.
+- **The link.** `dispatch.link.<method>` says that the source of a method runs
+  as its part of `dispatch.read`. `dispatch.link.<method>.part_i` are the rests
+  after 16 tests and calls, and `dispatch.link.part_i` what is outside every
+  method. `dispatch.stdCore` puts them together. Every theorem goes through
+  `addWithin`, so `tarn.kernelSeconds` bounds each and not their sum: with
+  `Elab.async` the sum was waited for by the last one.
+- **The upper certificate.** Past 512 nodes or facts it is checked in stretches
+  against `tries`, the indexes of the witness written out. Three theorems check
+  the graphs in it, `idsIndex` the names of the nodes. The rest are proposals,
+  as the lists of the witness are. `upperCheck` is `Valid`, what `upper` proves.
+- **`tidied`.** `alongside` lists what `follow` finds of each arm, and
+  `alongside_all` proves that all of them together are what it finds. Past 80
+  steps the arms go to several theorems, which share `tidyMatch`.
+- **The arms.** Arms of 80 steps together are one theorem, `armsCheck<i>`, and
+  each `<arm>Check` is its part of it. The code up to an arm and the tries of
+  the witness are built once for each declaration, which for a view is most
+  of what its check costs.
+
+`tx_segments` without a list of names takes the methods' own, with `receive`
+and `fallback`, and `<method>1`, `<method>2` for the arms after calls.
+`armNames` in [Segments](Segments.lean) is the one place that says so. It asks
+for a list where two names would be the same or the entry has no table.
+[tests/wide](../../../tests/wide/README.md) has a table of 32 methods and
+what each stage takes at 8, 16 and 32.
 
 ### Storage that is read or written twice
 
