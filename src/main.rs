@@ -530,7 +530,10 @@ impl Kernel {
                     let another = *at_once || *hinted || jumps;
                     let better = |kept: &codegen::Structured| match another || opt.hot || built.hoisted() {
                         true => nowhere_dearer(&built, kept),
-                        false => (price(&built), ways(&built)) < (price(kept), ways(kept)),
+                        // A call may take any number of turns: nothing
+                        // before the loop pays for a dearer one.
+                        false => !built.turns_dearer(kept) && (kept.turns_dearer(&built) && built.whole.nowhere_dearer(&kept.whole)
+                            || (price(&built), ways(&built)) < (price(kept), ways(kept))),
                     };
                     // A cheaper copy that is not taken: say where it is dearer.
                     let dearer = |what: &str, new: &[u32], old: &[u32]| -> Vec<String> {

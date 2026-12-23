@@ -629,7 +629,14 @@ fn traced(built: &Structured, words: &[u64]) -> (evmrun::Outcome, HashMap<&'stat
     let (out, trace) = world.profile(&input);
     let mut ran = HashMap::new();
     for step in &trace.steps {
-        for (name, op) in [("MSTORE", 0x52), ("XOR", 0x18), ("EQ", 0x14), ("PUSH32", 0x7f), ("LOG", 0xa0)] {
+        for (name, op) in [
+            ("MSTORE", 0x52),
+            ("XOR", 0x18),
+            ("EQ", 0x14),
+            ("PUSH32", 0x7f),
+            ("LOG", 0xa0),
+            ("CALLDATALOAD", 0x35),
+        ] {
             *ran.entry(name).or_default() += usize::from(step.1 == op);
         }
     }
@@ -701,6 +708,37 @@ fn a_wide_constant_stays_on_the_stack_from_turn_to_turn() {
         assert_eq!((out.error, ran["LOG"]), (None, n as usize));
         assert_eq!(ran["PUSH32"], 1);
     }
+}
+
+#[test]
+fn a_word_of_the_call_that_only_a_turn_reads_is_loaded_once() {
+    // Arrange: the second word stands after the head in the graph.
+    let (_, _, built) = laid("W 0\nU 0\neffect Carry - 1\neffect Head 2 2 2\nS 2 0\nU 1\nwadd 2 5\nW 32\n\
+        effect Log 3 7\neffect Carry 8 6\neffect Next 9 9 9\neffect Return 3 5\neffect Select 3 4 10 11\nO 12\n");
+
+    for n in [0u64, 1, 5] {
+        // Act
+        let (out, ran) = traced(&built, &[n, 9]);
+
+        // Assert
+        assert_eq!((out.error, ran["LOG"]), (None, n as usize));
+        assert_eq!(ran["CALLDATALOAD"], 2);
+    }
+}
+
+#[test]
+fn a_dearer_turn_is_told_apart_from_a_dearer_way() {
+    // Arrange
+    let with = |ret: u32, turns: &[u32]| {
+        let (_, _, built) = laid("W 0\nW 32\neffect SStore - 1 0\neffect Return 2\nO 3\n");
+        Structured { whole: Method { size: 0, returns: vec![ret], reverts: vec![], turns: turns.to_vec() }, ..built }
+    };
+    let kept = with(100, &[50, 60]);
+
+    // Assert: what a call saves before its loops does not count.
+    assert!(with(10, &[51, 60]).turns_dearer(&kept));
+    assert!(with(10, &[40, 61]).turns_dearer(&kept));
+    assert!(!with(200, &[50, 59]).turns_dearer(&kept));
 }
 
 #[test]

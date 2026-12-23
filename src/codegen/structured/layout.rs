@@ -313,7 +313,12 @@ pub(super) fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: 
     build_ops(if opt.cascade && opt.array_base == 0 && low.loops.iter().all(|lp| lp.count.is_none()) { &switches } else { &empty }, &mut b, low, &order, &region, &arms, 0, &mut ops)?;
     for load in local_loads {
         let id = load.result.expect("input load") as usize;
-        ops[id].push(load);
+        // A head keeps a word that its turns alone read, and comes before it.
+        let head = (0..id).find(|&head| matches!(low.ops[head], LOp::Effect(crate::graph::Effect::Head, xs, _) if xs.words().contains(&(id as u32))));
+        match head {
+            Some(head) => ops[head].insert(0, load),
+            None => ops[id].push(load),
+        }
     }
     if opt.reduce || turn.is_some() && opt.immediate_offsets { reduce_offsets(low, places, &order, &region, &mut ops); }
     let mut offsets = if opt.immediate_offsets || opt.static_entries { immediate_offsets(low, places, opt, turn.is_some(), &mut ops) } else { HashMap::new() };

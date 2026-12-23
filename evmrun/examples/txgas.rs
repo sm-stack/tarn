@@ -395,6 +395,8 @@ fn payouts() -> Run {
     r.ok("makeAll, none", ANN, 0, &make(0, 1));
     r.ok("makeAll, 1", ANN, 0, &make(1, 1));
     r.ok("makeAll, 3", ANN, 0, &make(3, 5));
+    r.ok("makeAll, 8", ANN, 0, &make(8, 100));
+    r.ok("makeAll, 20", ANN, 0, &make(20, 200));
     r.fails("makeAll, the second is taken", ANN, 0, &make(2, 4));
     r.fails("unknown selector", ANN, 0, &[1, 2, 3, 4]);
     r

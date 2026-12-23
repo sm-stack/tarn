@@ -182,9 +182,11 @@ does. Build the projects first.
 | payouts | payOne, told in vain, first | ok | 36849 | 134769 |
 | payouts | payOne, told in vain, later | ok | 19749 | 36849 |
 | payouts | payOne, refused | reverts | 9485 | 12185 |
-| payouts | makeAll, none | ok | 2256 | 2256 |
-| payouts | makeAll, 1 | ok | 78252 | 428338 |
-| payouts | makeAll, 3 | ok | 173138 | 966736 |
+| payouts | makeAll, none | ok | 2265 | 2265 |
+| payouts | makeAll, 1 | ok | 78255 | 428341 |
+| payouts | makeAll, 3 | ok | 173129 | 966727 |
+| payouts | makeAll, 8 | ok | 453064 | 2557492 |
+| payouts | makeAll, 20 | ok | 1124908 | 6375328 |
 | payouts | makeAll, the second is taken | reverts | 16495408 | 16211449 |
 | payouts | unknown selector | reverts | 79 | 79 |
 | errors | deposit, new holder | ok | 24434 | 112454 |
@@ -263,7 +265,7 @@ does. Build the projects first.
 | factory/factory | 734 | 146800 | 1123020 |
 | factory/wallet | 181 | 36200 | 276930 |
 | batch | 433 | 86600 | 662490 |
-| payouts | 690 | 138000 | 1055700 |
+| payouts | 692 | 138400 | 1058760 |
 | errors | 753 | 150600 | 1152090 |
 | deployer | 379 | 75800 | 579870 |
 | pool | 3251 | 650200 | 4974030 |
@@ -283,7 +285,7 @@ four projects and two views, under Osaka:
 | vault | fields | 6586 | 6300 | 286 | 35 | 21 | 92 | 42 | 41 | 55 | 12.2% |
 | payouts | payAll, 4 | 43894 | 42724 | 1170 | 81 | 252 | 275 | 18 | 256 | 288 | 6.9% |
 | payouts | payOne, told | 14678 | 14400 | 278 | 11 | 33 | 98 | 15 | 74 | 47 | 4.0% |
-| payouts | makeAll, 3 | 173138 | 172562 | 576 | 24 | 63 | 188 | 18 | 174 | 109 | 4.2% |
+| payouts | makeAll, 3 | 173129 | 172562 | 567 | 24 | 84 | 173 | 18 | 174 | 94 | 4.2% |
 | pool | swap, in the same second | 23955 | 22300 | 1655 | 169 | 342 | 356 | 54 | 310 | 424 | 10.2% |
 | pool | swap, later | 29555 | 27900 | 1655 | 169 | 342 | 356 | 54 | 310 | 424 | 10.2% |
 | pool | swap, new price sums | 63755 | 62100 | 1655 | 169 | 342 | 356 | 54 | 310 | 424 | 10.2% |
@@ -296,7 +298,7 @@ four projects and two views, under Osaka:
 The figures decide whether the layout needs a second layer that plans the
 stack across a whole method. It is worth its cost if SWAP and POP take more
 than 15% of the rest, or if no layout reaches a word. Neither holds. The
-largest share of all 117 paths that `--stack` prints is 12.2%, in `fields` of
+largest share of all 119 paths that `--stack` prints is 12.2%, in `fields` of
 tests/vault. The code of tests/pool has up to 22 words on the stack. The kept
 layouts reach each word they use and spill none to memory. One kind of
 candidate, which keeps local words in memory, does fail there for want of

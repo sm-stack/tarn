@@ -27,14 +27,18 @@ example : ways 1 0 = none ∧ ways 2 1 = none ∧ ways 0 3 = none ∧ ways 3 1 =
 -- Another instruction, and a jump to no JUMPDEST.
 example : ways 0 1 [0x50,0x00,0x00,0x5b] = none ∧ ways 0 1 [0x57,0x00,0x00,0x00] = none := by decide +kernel
 
--- 2 is the EQ of the words 0 and 1, 3 their XOR, 4 that of 1 and 1.
-private def pair : Nodes := [.wvar 0,.wvar 1,.op .eq [0,1],.op .xor [0,1],.op .xor [1,1],.op .sub [0,1]]
+-- 2 is the EQ of the words 0 and 1, 3 their XOR, 4 that of 1 and 1, and 6
+-- that of 1 and 0.
+private def pair : Nodes := [.wvar 0,.wvar 1,.op .eq [0,1],.op .xor [0,1],.op .xor [1,1],.op .sub [0,1],.op .xor [1,0]]
 private def test (top i : Nat) : Option (CState × CState) :=
-  fork pair ⟨pair,[0,1,2,3,4,5],pair,[0,1,2,3,4,5],[],[]⟩ [0x57,0x00,0x00,0x5b] ⟨0,[.lit 3,.is top,.lit 7],[]⟩ i
+  fork pair ⟨pair,[0,1,2,3,4,5,6],pair,[0,1,2,3,4,5,6],[],[]⟩ [0x57,0x00,0x00,0x5b] ⟨0,[.lit 3,.is top,.lit 7],[]⟩ i
 
 -- The XOR is not zero just where the EQ is, so its ways change places.
 example : test 2 2 = some (off,on) ∧ test 3 2 = some (on,off) := by decide +kernel
 -- Not the XOR of other words, no other operation, and not an EQ for the XOR.
 example : test 4 2 = none ∧ test 5 2 = none ∧ test 2 3 = none := by decide +kernel
+/- Nor the XOR with its operands in the other order. It is the same word, but
+   the rule compares them in place and has nothing to say of it. -/
+example : test 6 2 = none := by decide +kernel
 
 end Test.Tx.Fork
