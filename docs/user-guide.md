@@ -820,6 +820,44 @@ lose on price. Time limits and layout budgets can cause expected skips.
 Use `tarn build --strict-trials` or set `TARN_STRICT_TRIALS=1` to fail
 on internal errors such as a rejected proof, even if another plan works.
 
+A wrong answer always fails the build, strict or not. When a runtime
+differs from a `[[test]]` or `[[bench]]`, Tarn asks Lean what the source
+gives on that input. If `Tarn.toml` contradicts the source, the build ends
+in a workload error that names the field. If the runtime contradicts the
+source, it ends in a miscompile, even if another layout passes. Two layouts
+that answer differently are a miscompile too. This covers a bench that
+declares no result and an input on which the source calls a precompile,
+where Lean gives no answer. A call that runs out of gas says nothing of the
+source and only rules out its layout.
+
+Lean is asked at the first difference and not before. A runtime that gives
+what `Tarn.toml` declares, or a bench without a declared result whose
+layouts all agree, is not compared with Lean here. `tarn verify` proves the
+selected runtime against the source.
+
+After a miscompile or an internal error the trial stays in
+`.tarn/failed/<digest>/`: `graph`, `flags` and `error`, the `calldata.hex`
+it failed on, and each file the layout wrote (`code.ir`, `code.facts`,
+`code.plan` and `code.hex`, and `cut.*.hex` for a split). `--keep-failed` or
+`TARN_KEEP_FAILED=1` keeps every other refused trial as well. Delete the
+directory when you no longer need it, since no command does.
+
+### Error classes
+
+An error that Tarn can classify starts with its class:
+
+| Class | Meaning | Codes |
+| --- | --- | --- |
+| usage | The command line. The only class with exit code 2, and it prints no label | |
+| config | `Tarn.toml`, the toolchain or the library | `E012`, `E013`, `E015`, `E018` |
+| source | The Lean source, or a limit it exceeds | `E001` to `E011`, `E014`, `E017`, `E019` |
+| workload | A test or bench that contradicts the source or needs too much gas | |
+| miscompile | A runtime that contradicts the source | |
+| internal | A trial or proof that failed where it should not | `E016` |
+
+`Tarn.toml` is checked before the first trial: the values of each test and
+bench, their files, the methods they name and `build.frames`.
+
 `make lean` also builds `formal/.lake/build/bin/tarn-gen-worker`. Tarn
 uses the executable when present. Set `TARN_GEN_WORKER=1` to require it
 and build it on demand, or `TARN_GEN_WORKER=0` to run the generator with
