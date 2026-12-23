@@ -1,0 +1,7 @@
+formal/.lake/
+forge-out/
+forge-cache/
+out/
+formal/Witness.lean
+formal/Witness.hex
+formal/Creation.lean

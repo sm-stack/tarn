@@ -39,7 +39,7 @@ GOALS    := check-abi
 # order decides only the time: what is not listed runs last.
 LONGEST  := test tests/pool examples/highlevel tests/array examples/clz tests/wide tests/control \
   examples/rom tests/tx check-abi tests/do tests/phaseb tests/erc20 \
-  tests/hash tests/batch tests/permit tests/erc721 tests/straight \
+  tests/hash examples/vault tests/batch tests/permit tests/erc721 tests/straight \
   tests/vault tests/router tests/factory tests/calls tests/evm tests/create \
   tests/payouts tests/errors tests/checked tests/deployer tests/meaning
 QUEUE    := $(filter $(ALL) $(GOALS),$(LONGEST)) $(filter-out $(LONGEST),$(GOALS) $(ALL))
