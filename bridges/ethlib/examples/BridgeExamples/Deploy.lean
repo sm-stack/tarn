@@ -6,7 +6,7 @@
    owner's bytes stand behind the initcode, and any owner is covered: no jump
    of the constructor leaves its own code (`tight`). -/
 import Bridge.Template
-import Bridge.WalletRun
+import BridgeExamples.WalletRun
 import WalletSpec
 import FactorySpec
 

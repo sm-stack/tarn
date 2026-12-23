@@ -3,7 +3,7 @@
    `locked_run`, so that theorem is not vacuous. The steps are proved one at
    a time. The contract is no example of how to use a lock: it ignores the
    status of its call, and a second entry returns instead of reverting. -/
-import Bridge.StoreExample
+import BridgeExamples.StoreExample
 import Bridge.Template
 
 namespace Osaka.Tx.LockExample

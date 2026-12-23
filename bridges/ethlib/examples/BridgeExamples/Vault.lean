@@ -5,7 +5,7 @@
    vault's ether is not covered. -/
 import Bridge.Template
 import SafeSpec
-import Bridge.VaultRun
+import BridgeExamples.VaultRun
 
 namespace Osaka.Tx.Vault
 open Tarn hiding dispatch Address U256

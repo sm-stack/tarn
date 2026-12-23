@@ -1,7 +1,7 @@
 /- A concrete creation message, proved one step at a time. It shows that the
    assumptions of `creation_installs` can hold together. -/
 import Bridge.Create
-import Bridge.StoreExample
+import BridgeExamples.StoreExample
 
 namespace Osaka.Tx.CreateExample
 open EthLib.Base EthLib.Execution.Evm EthLib.Execution.State Tarn.Tx StoreExample Drive

@@ -23,24 +23,3 @@ name = "AxiomsCheck"
 [[lean_lib]]
 name = "SolidityABI"
 srcDir = "../abi"
-
-[[lean_lib]]
-name = "Token"
-srcDir = "../../tests/erc20/formal"
-roots = ["Main", "Statements", "Spec", "Witness", "Creation"]
-
-# The projects below name their witnesses, so one module can import several.
-[[lean_lib]]
-name = "Safe"
-srcDir = "../../tests/router/vault/formal"
-roots = ["Safe", "SafeSpec"]
-
-[[lean_lib]]
-name = "Wallet"
-srcDir = "../../tests/factory/wallet/formal"
-roots = ["Wallet", "WalletSpec"]
-
-[[lean_lib]]
-name = "Factory"
-srcDir = "../../tests/factory/factory/formal"
-roots = ["Factory", "WalletCode", "FactorySpec"]
