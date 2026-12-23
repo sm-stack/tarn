@@ -30,3 +30,18 @@ before the checks were cut ([design](../../formal/Tarn/Tx/DESIGN.md#the-size-of-
 
 `tarn build` is the layout search of the optimizer, which nothing here
 changed. It tries more layouts from 16 methods on.
+
+The two commands on the finished project, `/usr/bin/time -l` of each, measured
+after the reader took helpers without `tx_inline`:
+
+| Command | 8 methods | 16 methods | 32 methods |
+| --- | --- | --- | --- |
+| `tarn verify`, with `Statements` built | 3 s | 3 s | 3 s |
+| its peak | 3,758 MB | 3,751 MB | 3,746 MB |
+| `tarn audit` | 81 s | 92 s | 120 s |
+| its peak | 3,742 MB | 3,743 MB | 3,756 MB |
+
+Neither peak grows with the table: it is that of loading the import closure.
+A MB here is 2^20 bytes. The peaks of the first table are samples, one a
+second. For `Statements` at 32 methods `time -l` gives 3,347,922,944 bytes,
+which is 3,193 MB or 3.35 GB, where the samples had 3,174 MB.
