@@ -39,11 +39,12 @@ fn audit_rejects_hidden_tokens_and_shadow_declarations() {
 }
 
 /// What the scan of the files that a stateful statement reads lets through:
-/// each as it is, and in Actions the one command it runs.
+/// each as it is, and in Actions and Query the one command it runs.
 #[test]
 fn stateful_statement_files_are_scanned() {
     let hole = concat!("sor", "ry");
-    for name in ["Tx/Actions", "Tx/External", "Tx/Calls", "Tx/Answers"].map(|stem| format!("{stem}.lean")) {
+    for stem in ["Actions", "External", "Calls", "Answers", "Run", "ImageDef", "Recover", "Query"] {
+        let name = format!("Tx/{stem}.lean");
         let good = fs::read_to_string(format!("formal/Tarn/{name}")).unwrap();
         source::library(&name, &good).unwrap();
         for (added, token) in [
@@ -57,17 +58,34 @@ fn stateful_statement_files_are_scanned() {
             assert_eq!(error, format!("{name}:{line}: prohibited Lean token {token}"));
         }
     }
+}
 
-    let actions = fs::read_to_string("formal/Tarn/Tx/Actions.lean").unwrap();
-    let start = actions.find("open Lean in\nrun_cmd").unwrap();
-    let command: String = actions[start..].split_inclusive('\n').take(3).collect();
-    // Twice, with another type, and in another file.
-    for (name, text) in [
-        ("Tx/Actions.lean", format!("{actions}{command}")),
-        ("Tx/Actions.lean", actions.replace("``View\n", "``Own\n")),
-        ("Tx/Calls.lean", command),
+#[test]
+fn a_registration_may_stand_whole_and_once_in_its_own_file() {
+    for (name, start, lines, registered, other) in [
+        ("Tx/Actions.lean", "open Lean in\nrun_cmd", 3, "``View\n", "Tx/Query.lean"),
+        ("Tx/Query.lean", "run_cmd", 1, "``Query\n", "Tx/Actions.lean"),
     ] {
-        assert!(source::library(name, &text).unwrap_err().ends_with("prohibited Lean token run_cmd"));
+        let good = fs::read_to_string(format!("formal/Tarn/{name}")).unwrap();
+        let at = good.find(start).unwrap();
+        let command: String = good[at..].split_inclusive('\n').take(lines).collect();
+        let rest = good.replacen(&command, "", 1);
+        source::library(name, &command).unwrap();
+        for (file, text) in [
+            // Twice, with another type, with more on the last line.
+            (name, format!("{good}{command}")),
+            (name, good.replace(registered, "``Own\n")),
+            (name, good.replace(registered, &registered.replace('\n', " |> id\n"))),
+            // After something else on its first line.
+            (name, format!("{rest}set_option autoImplicit true in {command}")),
+            (name, format!("{rest} {command}")),
+            // In a file that registers another action, or none.
+            (other, command.clone()),
+            ("Tx/Calls.lean", command.clone()),
+        ] {
+            let error = source::library(file, &text).unwrap_err();
+            assert!(error.ends_with("prohibited Lean token run_cmd"), "{error}");
+        }
     }
 }
 

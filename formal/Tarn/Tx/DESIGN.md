@@ -472,8 +472,9 @@ are checked U256 actions. Both arithmetic failures revert with the full
    surface, stateful semantics and simulation proofs. The reviewed
    [pins](../../../src/project/pins.rs) are independent of the project
    being audited. The files that a statement reads, `Tx/Actions`,
-   `Tx/External`, `Tx/Calls` and `Tx/Answers`, are scanned for prohibited
-   tokens too. The dispatch closure requires pins even for proof
+   `Tx/External`, `Tx/Calls`, `Tx/Answers`, `Tx/Run`, `Tx/ImageDef`,
+   `Tx/Recover` and `Tx/Query`, are scanned for prohibited tokens too.
+   `Tx/Immutable` and `Tx/Constructor` contain `elab` and are pinned only. The dispatch closure requires pins even for proof
    modules defining instances or local macros. Audit scans every project
    Lean module outside .lake, rejects reserved roots and checks selectors
    and event topic0 independently with Rust Keccak.
