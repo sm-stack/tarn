@@ -132,7 +132,9 @@ private def span (w : Witness) (code : List Nat) (start : CState) (endPc : Optio
     (counts : Bool := false) :
     Except String (Span × CState) := do
   let bs := drop start.pc code
-  let len := min (width bs.length bs) (endPc.getD code.length - start.pc)
+  -- An end that lies behind the start is reached by a JUMP. An end at 0 is
+  -- wherever the source ends: `generateLoop` looks for it.
+  let len := min (width bs.length bs) ((endPc.filter fun pc => pc == 0 || start.pc ≤ pc).getD code.length - start.pc)
   let c := context w.graph bs len
   -- Repeated calldata checks and mapping accesses can have identical
   -- operands. Try the nodes nearest this source boundary first.
