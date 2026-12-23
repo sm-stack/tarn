@@ -10,8 +10,8 @@
 | [errors](../errors/README.md) | No constructor, `payable`, three custom errors |
 | [factory](../factory/README.md) | No constructor, embedded initcode after the runtime, the wallet that it creates |
 | [deployer](../deployer/README.md) | A constructor, embedded initcode and an immutable word after the runtime |
-| [market](../market/README.md) | A struct as an argument, in an event, in an error and hashed as `abi.encode` has it, and `bytes` in a callback |
-| [flash](../flash/README.md) | `bytes` sent on to a borrower written in Solidity |
+| [market](../market/README.md) | A struct as an argument, in an event, in an error and hashed as `abi.encode` has it, structs in storage where solc puts them, `bytes` in a callback, and calls of a `view`, with a struct and with `tryCall` |
+| [flash](../flash/README.md) | `transfer`, `transferFrom` and a callback with `bytes`, each to a contract written in Solidity |
 | [calls](../calls/README.md) | `receive`, `fallback`, a `Query` as `view` |
 
 [evmrun/tests/foundry.rs](../../evmrun/tests/foundry.rs) then holds each JSON

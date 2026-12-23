@@ -12,11 +12,15 @@ abbrev MAGIC : Nat := 0x439148f0bbc682ca079e46d6e2c2f0c1e3b820f1a291b069d8882abf
 error! Refused (token : Address)
 error! NotAccepted
 
-/-- A token has to answer with the word 1. -/
-def told (token : Address) (r : Bool × List Nat) : Tx Unit := do
-  succeed r
-  Core.req (32 ≤ (← replySize r.2)) (Refused token)
-  Core.req ((← replyWord r.2 0).val = 1) (Refused token)
+interface! IERC20 {
+  "transfer(address,uint256)(bool)" (to : Address) (amount : U256) : Bool
+  "transferFrom(address,address,uint256)(bool)" (from : Address) (to : Address) (amount : U256) : Bool
+}
+
+interface! IERC3156FlashBorrower {
+  "onFlashLoan(address,address,uint256,uint256,bytes)(bytes32)"
+    (initiator : Address) (token : Address) (amount : U256) (fee : U256) (data : CallBytes) : Bytes32
+}
 
 /-- Nine basis points, rounded down. -/
 def feeOf (amount : U256) : Tx U256 := do return (← (← amount * (9 : U256)) / (10000 : U256))
@@ -27,15 +31,13 @@ def flashFee (_token : Address) (amount : U256) : Tx U256 := feeOf amount
 @[external "flashLoan(address,address,uint256,bytes)(bool)"]
 def flashLoan (receiver token : Address) (amount : U256) (data : CallBytes) : Tx (List Nat) := do
   let fee ← feeOf amount
-  let self ← address
-  told token (← call token.val 0 (← gas) (callData 0xa9059cbb [receiver.val, amount.val]))
-  let input ← Tx.forward 0x23e30c8b [← caller, token.val, amount.val, fee.val] data
-  let r ← call receiver.val 0 (← gas) input
-  succeed r
-  Core.req (32 ≤ (← replySize r.2)) NotAccepted
-  Core.req ((← replyWord r.2 0).val = MAGIC) NotAccepted
-  let owed ← amount + fee
-  told token (← call token.val 0 (← gas) (callData 0x23b872dd [receiver.val, self, owed.val]))
+  let self := Address.ofWord (← address)
+  let sent ← IERC20.transfer token receiver amount
+  Core.req sent (Refused token)
+  let answer ← IERC3156FlashBorrower.onFlashLoan receiver (Address.ofWord (← caller)) token amount fee data
+  Core.req (answer.val = MAGIC) NotAccepted
+  let repaid ← IERC20.transferFrom token receiver self (← amount + fee)
+  Core.req repaid (Refused token)
   return [1]
 
 tx_dispatch dispatch [flashFee, flashLoan]

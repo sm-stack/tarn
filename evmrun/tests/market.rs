@@ -1,7 +1,9 @@
 //! The runtime of tests/market: a struct in the calldata, in a hash, in an
-//! event and in an error, byte for byte as Solidity has it, and what the
-//! decoder refuses of it. Run by `make -C tests/market check`.
-use evmrun::{keccak, load_code, World, PROXY, TARGET};
+//! event and in an error, byte for byte as Solidity has it, what the decoder
+//! refuses of it, and the slots of the structs that lie in storage. Run by
+//! `make -C tests/market check`.
+use evmrun::{from_hex, keccak, load_code, World, PROXY, TARGET};
+use revm::bytecode::opcode;
 use revm::context::result::ExecutionResult;
 use revm::primitives::{address, Address, TxKind, U256};
 
@@ -48,6 +50,24 @@ fn id(params: &[U256]) -> U256 {
     U256::from_be_bytes(keccak(&words))
 }
 
+/// The slot of `m[key]` where the mapping `m` lies at `slot`.
+fn entry(key: U256, slot: U256) -> U256 {
+    U256::from_be_bytes(keccak(&[key.to_be_bytes::<32>(), slot.to_be_bytes::<32>()].concat()))
+}
+
+/// Two members of 16 bytes in one slot, the first of them low.
+fn packed(low: u128, high: u128) -> U256 {
+    U256::from(low) | U256::from(high) << 128
+}
+
+fn bytes(words: &[U256]) -> Vec<u8> {
+    words.iter().flat_map(|w| w.to_be_bytes::<32>()).collect()
+}
+
+fn words(bytes: &[u8]) -> Vec<U256> {
+    bytes.chunks(32).map(U256::from_be_slice).collect()
+}
+
 fn market() -> World {
     World::new(&load_code("../tests/market/formal/Witness.hex"))
 }
@@ -85,12 +105,119 @@ fn a_struct_is_hashed_logged_and_reverted_with_as_in_solidity() {
     let again = Err(encode("AlreadyCreated((address,address,address,address,uint256))", &params));
     assert_eq!(send(&mut world, &encode(CREATE, &params)), again);
     for _ in 0..2 {
-        send(&mut world, &with_bytes(SUPPLY, &supply, &[])).unwrap();
+        // A million shares for each asset, as long as nothing accrues.
+        let (output, logs) = send(&mut world, &with_bytes(SUPPLY, &supply, &[])).unwrap();
+        assert_eq!(words(&output), [n(70_000_000)]);
+        let topics: Vec<U256> = logs[0].topics().iter().map(|t| U256::from_be_bytes(t.0)).collect();
+        let named = U256::from_be_bytes(keccak(b"Supply(bytes32,address,address,uint256,uint256)"));
+        assert_eq!(topics, [named, id, U256::from_be_slice(USER.as_slice()), n(9)]);
+        assert_eq!(words(&logs[0].data.data), [n(70), n(70_000_000)]);
     }
-    let held = send(&mut world, &encode("supplied(bytes32,address)", &[id, n(9)])).unwrap().0;
-    assert_eq!(U256::from_be_slice(&held), n(140));
+    let held = send(&mut world, &encode("position(bytes32,address)", &[id, n(9)])).unwrap().0;
+    assert_eq!(words(&held), [n(140_000_000), n(0), n(0)]);
     let latest = send(&mut world, &encode("latest()", &[])).unwrap().0;
     assert_eq!(U256::from_be_slice(&latest), id);
+}
+
+#[test]
+#[ignore = "requires the generated witness, run make -C tests/market check"]
+fn structs_in_storage_lie_as_solidity_packs_them() {
+    // Arrange: every member of both structs has a value of its own.
+    let mut world = market();
+    let params = params();
+    let id = id(&params);
+    let (market, position) = (entry(id, n(3)), entry(n(9), entry(id, n(2))));
+    let before = [
+        (market, packed(500, 600)),
+        (market + n(1), packed(7, 8)),
+        (market + n(2), packed(9, 10)),
+        (position, n(11)),
+        (position + n(1), packed(12, 13)),
+    ];
+    before.iter().for_each(|&(slot, value)| world.set_storage(TARGET, slot, value));
+
+    // Act and Assert: the getters read each member where Solidity has it.
+    let all = send(&mut world, &encode("market(bytes32)", &[id])).unwrap().0;
+    assert_eq!(words(&all), [500, 600, 7, 8, 9, 10].map(n));
+    let held = send(&mut world, &encode("position(bytes32,address)", &[id, n(9)])).unwrap().0;
+    assert_eq!(words(&held), [11, 12, 13].map(n));
+
+    // Act: 70 * (600 + 10^6) / (500 + 1) shares, then 5 of collateral.
+    let supply = [&params[..], &[n(70), n(9)]].concat();
+    let shares = 70 * 1_000_600 / 501;
+    let output = send(&mut world, &with_bytes(SUPPLY, &supply, &[])).unwrap().0;
+    let collateral = "supplyCollateral((address,address,address,address,uint256),uint256,address)";
+    send(&mut world, &encode(collateral, &[&params[..], &[n(5), n(9)]].concat())).unwrap();
+
+    // Assert: what lies beside a member that is written stays.
+    assert_eq!(words(&output), [n(shares)]);
+    let after = [
+        (market, packed(570, 600 + shares as u128)),
+        before[1],
+        before[2],
+        (position, n(11 + shares)),
+        (position + n(1), packed(12, 18)),
+    ];
+    assert_eq!(world.storage(TARGET), after.into_iter().collect());
+}
+
+#[test]
+#[ignore = "requires the generated witness, run make -C tests/market check"]
+fn fields_of_one_struct_share_a_hash_and_a_slot_its_reads_and_writes() {
+    let mut world = market();
+    let supply = with_bytes(SUPPLY, &[&params()[..], &[n(70), n(9)]].concat(), &[]);
+    send(&mut world, &encode(CREATE, &params())).unwrap();
+
+    let (result, profile) = world.transact(USER, U256::ZERO, &supply);
+
+    assert!(result.is_success());
+    let count = |op: u8| profile.steps.iter().filter(|step| step.1 == op).count();
+    // The id, the market, and the two keys of the position.
+    assert_eq!(count(opcode::KECCAK256), 4);
+    // The totals, `lastUpdate` and the shares. The first and the last change.
+    assert_eq!((count(opcode::SLOAD), count(opcode::SSTORE)), (3, 2));
+}
+
+#[test]
+#[ignore = "requires the generated witness, run make -C tests/market check"]
+fn a_stub_sends_a_struct_and_checks_the_answer() {
+    // Arrange: the oracle and the rate model are the third and fourth address.
+    let params = params();
+    let at = |word: U256| Address::from_word(word.into());
+    let (oracle, irm) = (at(params[2]), at(params[3]));
+    let price = encode("collateralPrice((address,address,address,address,uint256))", &params);
+    let rate = encode("borrowRate((address,address,address,address,uint256))", &params);
+    let mut world = market();
+    world.set_storage(TARGET, entry(id(&params), n(3)) + n(1), packed(321, 0));
+    // Return, or revert with, all of the calldata after `skip` bytes.
+    let echo = |skip: u8, end: u8| vec![0x60, skip, 0x36, 0x03, 0x60, skip, 0x5f, 0x37, 0x60, skip, 0x36, 0x03, 0x5f, end];
+    // One byte short of a word, a word, and what a static frame may not do.
+    let (short, seven, writes) = (from_hex("601f5ff3"), from_hex("60075f5260205ff3"), from_hex("5f5f5560205ff3"));
+
+    // Act and Assert: the answer's first word is what counts.
+    world.deploy(oracle, &seven);
+    assert_eq!(send(&mut world, &price).unwrap().0, bytes(&[n(7)]));
+    for code in [vec![], short.clone(), writes] {
+        world.deploy(oracle, &code);
+        let halts = world.transact(USER, U256::ZERO, &price).0;
+        assert!(matches!(&halts, ExecutionResult::Revert { output, .. } if output.is_empty()), "{halts:?}");
+    }
+    world.deploy(oracle, &echo(0, 0xfd));
+    assert_eq!(send(&mut world, &price), Err(encode("price()", &[])));
+
+    // The five members and then the word: skip up to each in turn.
+    let sent = encode("borrowRate((address,address,address,address,uint256),uint256)", &[&params[..], &[n(321)]].concat());
+    for word in 0..6 {
+        let skip = 4 + 32 * word;
+        world.deploy(irm, &echo(skip as u8, 0xf3));
+        let first = U256::from_be_slice(&sent[skip..][..32]);
+        assert_eq!(send(&mut world, &rate).unwrap().0, bytes(&[n(1), first]), "word {word}");
+    }
+    world.deploy(irm, &echo(0, 0xfd));
+    assert_eq!(send(&mut world, &rate).unwrap().0, bytes(&[n(0), n(0)]));
+    // As with `try` in Solidity, an answer that does not decode is no failure.
+    world.deploy(irm, &short);
+    assert_eq!(send(&mut world, &rate), Err(vec![]));
 }
 
 #[test]
@@ -148,7 +275,7 @@ fn a_supplier_that_sends_bytes_is_called_back_with_them() {
         let failed = send_to(&mut fails, PROXY, &call);
 
         // Assert: without bytes there is no callback.
-        assert_eq!(output, n(70).to_be_bytes::<32>());
+        assert_eq!(words(&output), [n(70_000_000)]);
         let sent: Vec<_> = logs.iter().filter(|log| log.address == PROXY).map(|log| log.data.data.to_vec()).collect();
         assert_eq!(sent, if len == 0 { vec![] } else { vec![back.clone()] }, "{len} bytes");
         assert_eq!(failed.err(), (len > 0).then_some(back), "{len} bytes");
