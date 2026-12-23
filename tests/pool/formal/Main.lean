@@ -95,8 +95,8 @@ def pick (flag : Nat) (x y : U256) : U256 :=
 def side (flag : Nat) (x y : Address) : Address :=
   Address.ofWord (wxor y.val (wmul (wxor x.val y.val) flag))
 
-/-- A product that fits. The reader has rules for checked sums and
-    differences only, so this one has an error of its own. -/
+/-- A product that fits. `a * b` reverts with a panic where it does not, and
+    this one with an error of the pool. -/
 def product (a b : U256) : Tx U256 := tarn_do
   let c := wmul a.val b.val
   Core.req (a.val = 0 ∨ wdiv c a.val = b.val) Overflow
@@ -112,20 +112,6 @@ def accrue (r0 r1 : U256) : Tx Unit := tarn_do
   let p1 ← Pool.price1.get
   Pool.price1.set (grown p1 r0 r1 elapsed)
   Pool.stamp.set (clock now)
-
-tx_inline grown
-tx_inline clock
-tx_inline since
-tx_inline portion
-tx_inline pick
-tx_inline side
-tx_inline product
-tx_inline enter
-tx_inline onlyOwner
-tx_inline told
-tx_inline pull
-tx_inline push
-tx_inline accrue
 
 @[external "reserves()(uint256,uint256,uint256)"]
 def reserves : View (List Nat) := tarn_do
@@ -206,8 +192,6 @@ def join (sender : Nat) (dst : Address) (r0 r1 supply amount0 amount1 minted : U
   pull token1 sender amount1
   Mint.emit (Address.ofWord sender) dst amount0 amount1 minted
   tstore LOCK 0
-
-tx_inline join
 
 /-- The first shares. The amounts set the price. -/
 @[external "seed(uint256,uint256,address)(uint256)"]
@@ -292,9 +276,6 @@ def collect (dst : Address) : Tx (List Nat) := tarn_do
   push token1 dst owed1
   tstore LOCK 0
   return [owed0.val, owed1.val]
-
-set_option maxRecDepth 16000
-set_option maxHeartbeats 4000000
 
 tx_dispatch dispatch [reserves, sharesOf, setFee, swap, seed, mint, burn, collect]
 
