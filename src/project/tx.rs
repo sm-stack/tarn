@@ -160,18 +160,18 @@ fn arm_names(statements: &str, entry: &str, arms: usize) -> String {
         .and_then(|(_, rest)| rest.split_once("states [")?.1.split_once(']'))
         .map(|(names, _)| names.split(',').map(str::trim).filter(|n| !n.is_empty()).collect::<Vec<_>>());
     let Some(mut names) = list.map(|l| l.into_iter().map(str::to_owned).collect::<Vec<_>>()) else {
-        return format!("  {count}");
+        return count;
     };
     let had = names.len();
     if had == arms {
-        return format!("  {count}, as many as formal/Statements.lean has");
+        return format!("{count}, as many as formal/Statements.lean has");
     }
     names.truncate(arms);
     for i in had..arms {
         let fresh = (i + 1..).map(|n| format!("arm{n}")).find(|n| !names.contains(n));
         names.extend(fresh);
     }
-    format!("  {count}, and formal/Statements.lean has {had}. The names are yours to choose. Put there:\n    states [{}]", names.join(", "))
+    format!("{count}, and formal/Statements.lean has {had}. The names are yours to choose. Put there:\n  states [{}]", names.join(", "))
 }
 
 /// Build `modules` and run one step of TxProbe.lean on them, in one Lean
@@ -340,11 +340,6 @@ impl TxProject {
         let trace = String::from_utf8(trace)?;
         let (trace, arms) = trace.trim_end().rsplit_once("\narms ").ok_or("the export gave no number of arms")?;
         println!("{trace}");
-        let statements = fs::read_to_string("Statements.lean").unwrap_or_default();
-        // An entry without methods is proved in one piece.
-        if arms != "0" {
-            println!("{}", arm_names(&statements, &self.entry, arms.parse()?));
-        }
         self.install("Witness", "../out/Witness.lean")?;
         let tail = fs::read_to_string("../out/Embedded.hex")?;
         if tail.is_empty() {
@@ -357,6 +352,12 @@ impl TxProject {
         println!("{} built out/Witness.hex", self.name);
         if let Some(name) = &self.constructor {
             self.create(name)?;
+        }
+        // Last, below the traces, since it may ask for an edit. An entry
+        // without methods is proved in one piece and has no names.
+        let statements = fs::read_to_string("Statements.lean").unwrap_or_default();
+        if arms != "0" {
+            println!("{}", arm_names(&statements, &self.entry, arms.parse()?));
         }
         Ok(())
     }
@@ -509,13 +510,13 @@ mod tests {
         let statements = "/- tx_segments -/\ntx_segments dispatch code witness cuts states [got, pay,\n  payDone]\n";
         for (arms, expected) in [
             (3, "takes 3 names in states [..], as many as formal/Statements.lean has"),
-            (5, "has 3. The names are yours to choose. Put there:\n    states [got, pay, payDone, arm4, arm5]"),
-            (1, "takes 1 name in states [..], and formal/Statements.lean has 3. The names are yours to choose. Put there:\n    states [got]"),
+            (5, "has 3. The names are yours to choose. Put there:\n  states [got, pay, payDone, arm4, arm5]"),
+            (1, "takes 1 name in states [..], and formal/Statements.lean has 3. The names are yours to choose. Put there:\n  states [got]"),
         ] {
             let said = arm_names(statements, "dispatch", arms);
             assert!(said.ends_with(expected), "{said}");
         }
-        assert_eq!(arm_names("", "dispatch", 2), "  tx_segments takes 2 names in states [..]");
+        assert_eq!(arm_names("", "dispatch", 2), "tx_segments takes 2 names in states [..]");
         assert!(arm_names("\ntx_segments d a b c states [arm3]", "d", 3).ends_with("states [arm3, arm2, arm4]"));
     }
 
