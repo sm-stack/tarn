@@ -1,0 +1,122 @@
+/- The bridge at Glamsterdam, apart from `AxiomsCheck` so that neither replay
+   holds both forks. The proofs are the same: each theorem of the bridge is
+   stated once for a fork and its meter, and these are what it gives there. -/
+import Bridge
+import Bridge.Create
+import Bridge.Drive
+import Bridge.Template
+
+open Osaka Osaka.Tx EthLib.Execution.Evm
+
+/- What a general theorem asks of a fork and of its meter. -/
+example : Late .glamsterdam := inferInstance
+example : LawfulGasMeter StateGasMeter := inferInstance
+example : Exact StateGasMeter := inferInstance
+
+/-- info: 'Osaka.runs_refines_ethlib' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.runs_refines_ethlib
+
+/-- info: 'Osaka.no_oog_forgery' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.no_oog_forgery
+
+/-- info: 'Osaka.runs_refines_ethlib_glamsterdam' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.runs_refines_ethlib_glamsterdam
+
+/-- info: 'Osaka.no_oog_forgery_under_arbitrary_gas_glamsterdam' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.no_oog_forgery_under_arbitrary_gas_glamsterdam
+
+/-- info: 'Osaka.Tx.runs_refines_ethlib' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.runs_refines_ethlib
+
+/-- info: 'Osaka.Tx.no_oog_forgery' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.no_oog_forgery
+
+/-- info: 'Osaka.Tx.runs_refines_ethlib_glamsterdam' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.runs_refines_ethlib_glamsterdam
+
+/-- info: 'Osaka.Tx.no_oog_forgery_under_arbitrary_gas_glamsterdam' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.no_oog_forgery_under_arbitrary_gas_glamsterdam
+
+/-- info: 'Osaka.Tx.halt_rejected' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.halt_rejected
+
+/-- info: 'Osaka.Tx.static_no_commit' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.static_no_commit
+
+/-- info: 'Osaka.Tx.child_oog_no_commit' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.child_oog_no_commit
+
+/-- info: 'Osaka.Tx.creation_installs' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.creation_installs
+
+/-- info: 'Osaka.Tx.destroy_ends' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.destroy_ends
+
+/-- info: 'Osaka.Tx.locked_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.locked_sound
+
+/-- info: 'Osaka.Tx.invariant_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.invariant_sound
+
+/-- info: 'Osaka.Tx.locked_run' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.locked_run
+
+/-- info: 'Osaka.Tx.invariant_run' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.invariant_run
+
+/-- info: 'Osaka.Tx.Agree.wp_gas' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.Agree.wp_gas
+
+/-- info: 'Osaka.Tx.plain_matches' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.plain_matches
+
+/-- info: 'Osaka.Tx.plain_discipline' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.plain_discipline
+
+/-- info: 'Osaka.Tx.Started.execution' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.Started.execution
+
+/-- info: 'Osaka.Tx.Started.guarded' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.Started.guarded
+
+/-- info: 'Osaka.Tx.factory_installs' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.factory_installs
+
+/-- info: 'Osaka.Tx.Template.locked_run' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.Template.locked_run
+
+/-- info: 'Osaka.Tx.Template.invariant_run' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.Template.invariant_run
+
+/-- info: 'Osaka.Tx.Template.factory_run' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.Template.factory_run
+
+/-- info: 'Osaka.Tx.Drive.Trace.small' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.Drive.Trace.small

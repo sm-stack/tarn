@@ -1,5 +1,5 @@
 name = "osakaBridgeExamples"
-defaultTargets = ["ExamplesCheck"]
+defaultTargets = ["ExamplesCheck", "ExamplesCheckGlamsterdam"]
 weakLeanArgs = ["-M4096"]
 
 [[require]]
@@ -17,6 +17,9 @@ allowNonModules = true
 
 [[lean_lib]]
 name = "ExamplesCheck"
+
+[[lean_lib]]
+name = "ExamplesCheckGlamsterdam"
 
 [[lean_lib]]
 name = "Token"
