@@ -315,7 +315,7 @@ private theorem remember_word {p asm} : ∀ {ws o t}, wordTag asm (remember p ws
   | w::ws,o,t,h => by
     obtain ⟨place,len,tag,start⟩ := w
     cases place <;> simp only [remember] at h <;> try cases h
-    · cases ok : p tag <;> simp only [ok,cond_true,cond_false,wordTag,Place.reach] at h ⊢
+    · cases ok : p tag <;> simp only [ok,Bool.cond_true,Bool.cond_false,wordTag,Place.reach] at h ⊢
       · split at h <;> try contradiction
         rename_i off out
         have ne : ¬(off = o ∧ len = 32 ∧ start = 0) := by omega
@@ -343,7 +343,7 @@ private theorem remember_byte {p asm} : ∀ {ws k t i}, byteTag asm (remember p 
   | w::ws,k,t,i,h => by
     obtain ⟨place,len,tag,start⟩ := w
     cases place <;> simp only [remember] at h <;> try cases h
-    · cases ok : p tag <;> simp only [ok,cond_true,cond_false,byteTag,Place.reach] at h ⊢ <;> split at h <;>
+    · cases ok : p tag <;> simp only [ok,Bool.cond_true,Bool.cond_false,byteTag,Place.reach] at h ⊢ <;> split at h <;>
         try contradiction
       · rename_i ne
         rw [ite_eq_right ne]
