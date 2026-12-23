@@ -8,6 +8,9 @@ import Tarn.Surface.SurfaceAbi
 namespace Tarn.Tx
 open Lean Elab Command
 
+-- `Error(string)` of a written text, for `throw` and `Core.req`.
+export Surface (stringPayload)
+
 /-- For `who = owner` as a test. Words have this from `Types`. -/
 instance : DecidableEq Address := fun a b =>
   decidable_of_iff (a.val = b.val) (by cases a; cases b; simp)

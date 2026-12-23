@@ -155,7 +155,7 @@ pub const TX: &[(&str, &str)] = &[
     ),
     (
         "Tx/Schema",
-        "2d9cd953c43900f20ca71a4f780bbffadc8041604660ad4c7bf4857161e1b7d5",
+        "5ba522468f03bb8d25cc4c2eab4ec383801f8b143f3b10f03b832cab31645ec4",
     ),
     (
         "Tx/ImageDef",
@@ -263,7 +263,7 @@ pub const TX: &[(&str, &str)] = &[
     ),
     (
         "Tx/Reader",
-        "4ba512ed0f069eff948c0040fecafe3f99c035970b6fa51ec5dc81a46a4a76f7",
+        "f693b35d710e5d97c5f50bbdc0d048c81e6adcb385435c7aae0148b38873770d",
     ),
     (
         "Tx/Segments",

@@ -798,6 +798,20 @@ private theorem zero_fits {β : Type} (n : Nat) (d : List Nat) (k : Unit → Tx 
 
 private theorem addr_word (n : Nat) : (Address.ofWord n).val = wand n (2^160-1) := rfl
 private theorem small_word (x : Nat) : (Fp.ofWord x : Fp 256).val = wmod x 256 := rfl
+
+/-- The bytes of an `Error(string)` with a written text are a selector and
+    words, as those of an `error!` are. -/
+private def message (e : Expr) : MetaM (Option Simp.Result) := do
+  unless e.isAppOfArity ``Surface.stringPayload 1 do return none
+  let .lit (.strVal text) := e.appArg!.consumeMData | throwError "the text of Error(string) is a literal, not {e.appArg!}"
+  let bytes := text.toUTF8.toList.map UInt8.toNat
+  let rec words (n : Nat) (bs : List Nat) : List Nat := match n with
+    | 0 => []
+    | n+1 => ((bs.take 32) ++ List.replicate (32 - bs.length) 0).foldl (256 * · + ·) 0 :: words n (bs.drop 32)
+  let ws := [32,bytes.length] ++ words ((bytes.length + 31) / 32) bytes
+  let to := mkApp2 (mkConst ``callData) (mkNatLit 0x08c379a0) (← mkListLit (mkConst ``Nat) (ws.map mkNatLit))
+  -- For the kernel alone, which adds up the bytes of both.
+  return some {expr := to, proof? := some (mkExpectedPropHint (← mkEqRefl to) (← mkEq e to))}
 private theorem hash_word {d : Domain} (n : Nat) : (Word256.ofNat n : Word256 d).val = wand n (2^256-1) := (Tarn.and_low 256 n).symm
 private theorem field_word (s m : Nat) (w : U256) : (U256.field s m w).val = wand (wshr s w.val) m := rfl
 private theorem of_word (s m w : Nat) : fieldOf s m w = wand (wshr s w) m := rfl
@@ -1137,6 +1151,7 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
       if let some r ← folded e then return .visit r
       if let some r ← arithmetic e then return .visit r
       if let some r ← signed e then return .visit r
+      if let some r ← message e then return .visit r
       if let some r ← picked e then return .visit r
       if let some r ← recoded e then return .visit r
       if let some t ← retested e then return .visit {expr := t}
