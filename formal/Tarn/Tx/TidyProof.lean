@@ -929,9 +929,10 @@ end maps
 section run
 variable {ga gb : Nodes} {m : Match} {cd : TxCall}
 
-/-- Tails that do the same where the words of a turn's end are the same. -/
-private def Ends (js : List Nat × List Nat) (k k' : Tail) : Prop :=
-  ∀ e e' s, js.1.map e.word = js.2.map e'.word → k e s = k' e' s
+/-- Tails that do the same wherever a flow goes on. -/
+private def Ends (ga gb : Nodes) (m : Match) (cd : TxCall) (k k' : Tail) : Goal → Prop
+  | .turn js js' => ∀ e e' s, js.map e.word = js'.map e'.word → k e s = k' e' s
+  | .join st => ∀ e e' s, Fits m st (value ga cd e) (value gb cd e') → k e s = k' e' s
 
 private theorem both_top {st : Seen} {v j st'} (o : m.both st v j = some st') : st.top ≤ j ∧ st'.top = j+1 ∧
     m.a.node j = some (.wvar j) := by
@@ -998,9 +999,30 @@ omit hn hn' hb ha in
 private theorem Fits.has {st : Seen} {A B : Nat → Nat} (h : Fits m st A B) {xs} (e : st.has xs = true) :
     ∀ x ∈ xs, A x = B (m.at_ x) := fun x hx => (h.done x (List.all_eq_true.mp e x hx)).2.2
 
-theorem follow_ok : ∀ (p : Flow) (pl : Plan) (st : Seen) (b : Flow) (js : List Nat × List Nat) (ex : Extra)
+omit hn hn' hb ha in
+private theorem inside_bit {a m x : Nat} (h : inside a m = true) (b : bit a x = true) : bit m x = true := by
+  rw [bit_eq] at b ⊢
+  have h : a &&& m = a := beq_iff.mp h
+  rw [← h,Nat.testBit_and,Bool.and_eq_true] at b
+  exact b.2
+
+omit hn hn' hb ha in
+private theorem Fits.under {st r : Seen} {A B : Nat → Nat} (h : Fits m st A B) (u : r.under st = true) : Fits m r A B := by
+  simp only [Seen.under,Bool.and_eq_true,decide_eq_true_eq] at u
+  obtain ⟨⟨⟨⟨seen,done⟩,top⟩,tip⟩,yes,no,caps,same⟩ := u
+  have top := Nat.ble_eq.mp top
+  have tip := Nat.ble_eq.mp tip
+  constructor
+  · intro x hx; have := h.seen x (inside_bit seen hx); exact ⟨by omega,this.2⟩
+  · intro x hx; have := h.done x (inside_bit done hx); exact ⟨by omega,by omega,this.2.2⟩
+  · intro x hx; have := h.yes x (List.mem_of_mem_drop (yes ▸ hx)); exact ⟨by omega,this.2⟩
+  · intro x hx; have := h.no x (List.mem_of_mem_drop (no ▸ hx)); exact ⟨by omega,this.2⟩
+  · intro x hx; have := h.caps x (List.mem_of_mem_drop (caps ▸ hx)); exact ⟨by omega,this.2⟩
+  · intro x hx; have := h.same x (List.mem_of_mem_drop (same ▸ hx)); exact ⟨by omega,by omega,this.2.2⟩
+
+theorem follow_ok : ∀ (p : Flow) (pl : Plan) (st : Seen) (b : Flow) (js : Goal) (ex : Extra)
     (k k' : Tail) (e e' : Kernel.Env) (s : Own), follow m js p pl st b = true →
-    Fits m st (value ga cd e) (value gb cd e') → Ends js k k' →
+    Fits m st (value ga cd e) (value gb cd e') → Ends ga gb m cd k k' js →
     p.run ga cd ex k e s = b.run gb cd ex k' e' s := by
   have look {st : Seen} {e e'} (n i) (h : Fits m st (value ga cd e) (value gb cd e')) :=
     h.visits (graphs ha hb cd e e') n i
@@ -1323,7 +1345,31 @@ theorem follow_ok : ∀ (p : Flow) (pl : Plan) (st : Seen) (b : Flow) (js : List
       refine ends _ _ s ?_
       rw [map_same (f.has has),map_assign nd (by simpa using len.symm),map_assign nd' (by simp; omega)]
     · cases h
-  | pass | branch i a b p => intro pl st b js ex k k' e e' s h; cases h
+  | pass =>
+    intro pl st b js ex k k' e e' s h f ends
+    unfold follow at h
+    split at h
+    · exact ends _ _ s (f.under h)
+    · cases h
+  | branch i p q r ihp ihq ihr =>
+    intro pl st b js ex k k' e e' s h f ends
+    have f := look pl.size pl.lo f
+    unfold follow at h
+    dsimp only at h
+    split at h
+    · simp only [Bool.and_eq_true] at h
+      obtain ⟨⟨⟨l,hp⟩,hq⟩,hr⟩ := h
+      have on : Ends ga gb m cd (r.eval (value ga cd) cd ex k) (Flow.eval (value gb cd) cd ex _ k')
+          (.join (m.meet (m.visits pl.size pl.lo st) pl.other.size pl.other.lo)) :=
+        fun _ _ s f => ihr _ _ _ _ _ _ _ _ _ s hr f ends
+      simp only [Flow.eval]
+      rw [← f.like l]
+      split
+      · rename_i z
+        exact ihq _ _ _ _ _ _ _ _ _ s hq (f.know (graphs ha hb cd _ _) 16 false i z) on
+      · rename_i z
+        exact ihp _ _ _ _ _ _ _ _ _ s hp (f.know (graphs ha hb cd _ _) 16 true i z) on
+    · cases h
 
 end run
 
@@ -1345,7 +1391,7 @@ theorem tidy_same {a b d : Entry} {t : Tidy} (h : b.Same a) (ok : tidyOk b d t =
 
 /-- What `follow` finds of each arm of the choices that `a` starts with, and
     of what is left after the last. -/
-def alongside (m : Match) (js : List Nat × List Nat) : Flow → Plan → Seen → Flow → List Bool
+def alongside (m : Match) (js : Goal) : Flow → Plan → Seen → Flow → List Bool
   | .choose i p q,pl,st,b =>
     let st := m.visits pl.size pl.lo st
     match b with
@@ -1378,7 +1424,7 @@ def Match.fits (m : Match) (a b : Entry) : Bool :=
   tableOk m.a.table m.a.stop m.a.code 0 0 && tableOk m.b.table m.b.stop m.b.code 0 0 &&
   DAG.named 0 a.nodes && DAG.named 0 b.nodes
 
-def Match.arms (m : Match) (t : Tidy) (a b : Entry) : List Bool := alongside m ([],[]) a.body t.plan {} b.body
+def Match.arms (m : Match) (t : Tidy) (a b : Entry) : List Bool := alongside m (.turn [] []) a.body t.plan {} b.body
 
 theorem same_of {a b : Entry} (m : Match) (t : Tidy) (fits : m.fits a b = true)
     (arms : ((m.arms t a b).drop 0).all id = true) : b.Same a := by

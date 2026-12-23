@@ -2,8 +2,8 @@
    shows that it does the same. Nothing here is trusted. It walks the
    entry with the checker's own functions, gives each node the simplest one
    that they accept, and then drops what nothing reads any more. An entry
-   that has a `branch` stays as `fuse` leaves it, and so does one for which
-   the check fails. The trace of the build names the reason. -/
+   for which the check fails stays as `fuse` leaves it, and the trace of the
+   build names the reason. -/
 import Tarn.Tx.Tidy
 
 namespace Tarn.Tx.DAG
@@ -147,11 +147,16 @@ private def upTo (hi : Nat) (plain : List Nat) (p : Path) : Walk Path := do
   modify fun w => {w with pos := max w.pos hi}
   return p
 
-/-- The next effect of the text, and the nodes before it. -/
-private def effect (p : Path) : Walk (Nat × Path) := do
+/-- The next effect of the text. -/
+private def ahead : Walk Nat := do
   let w ← get
   let some j := (List.range (w.src.size - w.pos)).findSome? fun k =>
     if w.src[w.pos+k]? matches some (.wvar _) then some (w.pos+k) else none | throw "an effect is missing"
+  return j
+
+/-- It, and the nodes before it. -/
+private def effect (p : Path) : Walk (Nat × Path) := do
+  let j ← ahead
   let p ← upTo j [] p
   modify fun w => {w with pos := j+1, run := j}
   return (j,p)
@@ -167,6 +172,43 @@ private def bind (v j : Nat) (p : Path) : Walk (Nat × Path) := do
   let t ← line j
   let some st := (← get).m.both p.st v j | throw s!"word {j} is bound out of order"
   return (t,{p with st})
+
+/-- Nodes and words with other numbers. -/
+private def Flow.map (f : Nat → Nat) : Flow → Flow
+  | .read q j p => .read (q.map f) (f j) (Flow.map f p)
+  | .write t x y p => .write t (f x) (f y) (Flow.map f p)
+  | .log d ts p => .log (d.map f) (ts.map f) (Flow.map f p)
+  | .branch i a b p => .branch (f i) (Flow.map f a) (Flow.map f b) (Flow.map f p)
+  | .require i d p => .require (f i) d (Flow.map f p)
+  | .revert x => .revert (x.map f)
+  | .choose i a b => .choose (f i) (Flow.map f a) (Flow.map f b)
+  | .method p => .method (Flow.map f p)
+  | .pass => .pass
+  | .buffer dyn xs => .buffer dyn (xs.map f)
+  | .finish xs => .finish (xs.map f)
+  | .arg i j p => .arg i (f j) (Flow.map f p)
+  | .deploy xs => .deploy (xs.map f)
+  | .recover xs j p => .recover (xs.map f) (f j) (Flow.map f p)
+  | .ask q x j p => .ask (q.map f) (x.map f) (f j) (Flow.map f p)
+  | .look q j p => .look (q.map f) (f j) (Flow.map f p)
+  | .code a off js p => .code (f a) (f off) (js.map f) (Flow.map f p)
+  | .create a salt x j p => .create (f a) (salt.map f) (x.map f) (f j) (Flow.map f p)
+  | .destroys x => .destroys (f x)
+  | .reply off j p => .reply (f off) (f j) (Flow.map f p)
+  | .relay ok => .relay ok
+  | .loop h a b => .loop ⟨f h.i,f h.start,f h.test,f h.up,f h.count,h.js.map f,h.xs.map f⟩ (Flow.map f a) (Flow.map f b)
+  | .next js ys => .next (js.map f) (ys.map f)
+  | .alias y j p => .alias (f y) (f j) (Flow.map f p)
+
+/-- What the end of an arm calls word `j` of the join, whose line comes only
+    after both arms. -/
+private def later (j : Nat) : Nat := W+j
+
+/-- The names that `f` gives to words of the join before it passes. -/
+private def names (at_ : Nat → Nat) : Flow → Option (Flow × Plan)
+  | .alias y j p => (names at_ p).map fun (b,pl) => (.alias (at_ y) (later j) b,.step 0 0 false pl .done)
+  | .pass => some (.pass,.done)
+  | _ => none
 
 private partial def walk (c : Ctx) (n : Nat) : Flow → Path → Walk (Flow × Plan)
   | f,p => do
@@ -210,7 +252,13 @@ private partial def walk (c : Ctx) (n : Nat) : Flow → Path → Walk (Flow × P
           return (p,id,true)
         discard <| line j
         return ({p with st := m.know 16 true i p.st},.require (m.at_ i) d,false)
-    | .alias y _ r => one (rest := r) fun j p => do
+    | .alias y k r => do
+      if (← ahead) != k then
+        let (j,_) ← effect p
+        discard <| line j
+        let some (b,pl) := names (← get).m.at_ f | throw s!"word {k} has no line"
+        return (b,.step lo j false pl.next .done)
+      one (rest := r) fun j p => do
         let m := (← get).m
         let v := m.reach p.st y
         bound j v
@@ -292,34 +340,24 @@ private partial def walk (c : Ctx) (n : Nat) : Flow → Path → Walk (Flow × P
     | .destroys x => last fun f => .destroys (f x)
     | .relay ok => last fun _ => .relay ok
     | .revert x => last fun f => .revert (x.map f)
-    | .pass | .branch .. => throw "entry contains branch"
-
-/-- Nodes and words with other numbers. -/
-private def Flow.map (f : Nat → Nat) : Flow → Flow
-  | .read q j p => .read (q.map f) (f j) (Flow.map f p)
-  | .write t x y p => .write t (f x) (f y) (Flow.map f p)
-  | .log d ts p => .log (d.map f) (ts.map f) (Flow.map f p)
-  | .branch i a b p => .branch (f i) (Flow.map f a) (Flow.map f b) (Flow.map f p)
-  | .require i d p => .require (f i) d (Flow.map f p)
-  | .revert x => .revert (x.map f)
-  | .choose i a b => .choose (f i) (Flow.map f a) (Flow.map f b)
-  | .method p => .method (Flow.map f p)
-  | .pass => .pass
-  | .buffer dyn xs => .buffer dyn (xs.map f)
-  | .finish xs => .finish (xs.map f)
-  | .arg i j p => .arg i (f j) (Flow.map f p)
-  | .deploy xs => .deploy (xs.map f)
-  | .recover xs j p => .recover (xs.map f) (f j) (Flow.map f p)
-  | .ask q x j p => .ask (q.map f) (x.map f) (f j) (Flow.map f p)
-  | .look q j p => .look (q.map f) (f j) (Flow.map f p)
-  | .code a off js p => .code (f a) (f off) (js.map f) (Flow.map f p)
-  | .create a salt x j p => .create (f a) (salt.map f) (x.map f) (f j) (Flow.map f p)
-  | .destroys x => .destroys (f x)
-  | .reply off j p => .reply (f off) (f j) (Flow.map f p)
-  | .relay ok => .relay ok
-  | .loop h a b => .loop ⟨f h.i,f h.start,f h.test,f h.up,f h.count,h.js.map f,h.xs.map f⟩ (Flow.map f a) (Flow.map f b)
-  | .next js ys => .next (js.map f) (ys.map f)
-  | .alias y j p => .alias (f y) (f j) (Flow.map f p)
+    | .pass => last fun _ => .pass
+    | .branch i a b r => do
+      let p ← upTo (i+1) [] p
+      let m := (← get).m
+      let hi := (← get).pos
+      let (a,pa) ← walk c n a {p with st := m.know 16 true i p.st}
+      let (b,pb) ← walk c n b {p with st := (← get).m.know 16 false i p.st}
+      let j ← ahead
+      unless j == (← get).pos do throw "a join has no line"
+      discard <| line j
+      let words := (a.binds ++ b.binds).foldl (fun k x => max k (x-W-j)) 0
+      for k in [0:words] do discard <| line (j+1+k)
+      modify fun w => {w with pos := j+1+words}
+      let m := (← get).m
+      let real (x : Nat) := if x < W then x else m.at_ (x-W)
+      let (r,pr) ← walk c n r {p with st := m.meet p.st words (j+1)}
+      return (.branch (m.at_ i) (Flow.map real a) (Flow.map real b) r,
+        .step lo hi false pa (.step (j+1) (j+1+words) false pb pr))
 
 /-- Leaves out the reads whose word nothing uses. -/
 private partial def drop (dead : Nat → Bool) : Flow → Plan → Flow × Plan
@@ -331,6 +369,9 @@ private partial def drop (dead : Nat → Bool) : Flow → Plan → Flow × Plan
     let (a,p) := drop dead a p; let (b,q) := drop dead b q; (.choose i a b,.step lo hi s p q)
   | .loop h a b,.step lo hi s p q =>
     let (a,p) := drop dead a p; let (b,q) := drop dead b q; (.loop h a b,.step lo hi s p q)
+  | .branch i a b r,.step lo hi s p (.step from_ to t q o) =>
+    let (a,p) := drop dead a p; let (b,q) := drop dead b q; let (r,o) := drop dead r o
+    (.branch i a b r,.step lo hi s p (.step from_ to t q o))
   | b,.step lo hi s p q =>
     let on (r : Flow) (g : Flow → Flow) := let (r,p) := drop dead r p; (g r,Plan.step lo hi s p q)
     match b with
@@ -389,13 +430,19 @@ private def counted (g : Array Kernel.Node) (p : Flow) : Array Nat := Id.run do
     | .read _ _ p | .write _ _ _ p | .log _ _ p | .require _ _ p | .method p | .arg _ _ p | .recover _ _ p
     | .ask _ _ _ p | .look _ _ p | .code _ _ _ p | .create _ _ _ _ p | .reply _ _ p => aliases p
     | _ => []
+  -- What more than one arm names is a word of its own.
+  let all := aliases p
+  let mut arms := Array.replicate g.size 0
+  for (j,_) in all do arms := arms.modify j (· + 1)
+  let (once,joined) := all.partition fun (j,_) => arms.getD j 0 == 1
   let mut root := Array.range g.size
-  for (j,y) in aliases p do root := root.setIfInBounds j (root.getD y y)
+  for (j,y) in once do root := root.setIfInBounds j (root.getD y y)
   let mut n := Array.replicate g.size 0
   let names := (named p).1
   for x in names do n := n.modify (root.getD x x) (· + 1)
-  for (_,y) in aliases p do
+  for (_,y) in once do
     n := n.modify (root.getD y y) (· - 2)
+  for (j,_) in joined do n := n.modify j (· - 1)
   for nd in g do for x in args nd do n := n.modify (root.getD x x) (· + 1)
   return n
 
