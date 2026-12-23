@@ -336,4 +336,35 @@ example (desk : Address) (id : Bytes32) : IDesk.price desk id = (do
 /-- error: a method answers with one word or with Unit, not with Frontend.Order -/
 #guard_msgs in interface! IStruct { "f()((address,uint256,bytes32,bool))" : Order }
 
+/-! ### A struct in a call that Solidity encodes -/
+
+@[external "both((address,uint256,bytes32,bool),bool,(address,uint256,bytes32,bool))(uint256)"]
+def twice (first : Order) (sell : Bool) (second : Order) : Tx U256 := do
+  Core.req sell []
+  first.amount - second.amount
+
+tx_dispatch pairs [quote_, twice]
+-- There is no code here, so its theorem stands on what is never given.
+class Never : Prop where
+  no : False
+section
+set_option linter.unusedSectionVars false
+variable [Never]
+def code : List Nat := []
+theorem bytecode (cd : TxCall) (pre : Own) : Runs cd pre code (pairs cd pre) := Never.no.elim
+tx_encoded_call pairs code
+
+open SolidityABI in
+/-- One lemma for the method with structs, whatever stands around them. -/
+example (a b : List AbiValue) (sell : AbiValue) (h : a.length = 4) (h' : b.length = 4) :
+    let m := pairs.methods[1]'(by decide)
+    encodeCall m.selector [.tuple [.address,.uint256,.bytes32,.bool],.bool,.tuple [.address,.uint256,.bytes32,.bool]]
+        [.seq a,sell,.seq b] =
+      encodeCall m.selector (m.params.map (·.toAbiType)) (a ++ sell :: b) :=
+  encodeCall_twice a sell b h h'
+end
+
+/-- info: 'Frontend.encodeCall_twice' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms encodeCall_twice
+
 end Frontend

@@ -750,8 +750,9 @@ handler gets the structure made of them, so each member is checked as an
 argument of its type is and the statement definitions know nothing of structs.
 `encodeCall_flat` in [AbiTuple](../Proof/AbiTuple.lean) proves that Solidity's
 encoding of a call with a static tuple is that of the call with its members,
-which puts a caller's struct under `Verified.encodedCall`. A project states it
-for its own method, as [tests/market](../../../tests/market/README.md) does.
+which puts a caller's struct under `Verified.encodedCall`. `tx_encoded_call`
+states it as `encodeCall_f` for each method `f` that takes a struct, with every
+struct among its arguments taken apart.
 
 `event!` and `error!` take a struct where a word is not indexed, and write its
 members. A member that is dynamic, a struct or an array is refused by the
