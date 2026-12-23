@@ -192,7 +192,7 @@ theorem make_ok {z g w code cd} {ex : Extra} {image s value salt x j t} {k : Lis
   rw [same]
   exact creates_ok dec fun d a own near =>
     have lt := Nat.lt_trans near (by decide : 2^160 < W)
-    next d _ _ _ ⟨reach_bind hz j _,by simpa [bindWord,Tx.put] using near⟩ (bounded he lt)
+    next d _ _ _ ⟨reach_bind hz j _,by simpa [bindWord_eq,Tx.put] using near⟩ (bounded he lt)
       ⟨rfl,bound v lt node fr h3,memOk_nil' _⟩
 
 end Tarn.Tx.DAG

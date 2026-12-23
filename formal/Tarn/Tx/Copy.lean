@@ -49,7 +49,7 @@ theorem arg_ok {z g w code cd} {ex : Extra} {s len i j t k} (v : Valid g w) (siz
   have lt : wordAt ex.args i < W := loadWord_lt _ _
   have bound : Bounded (bindWord e j (wordAt ex.args i)) := by
     intro q
-    simp only [bindWord,put]
+    simp only [bindWord_eq,put]
     split <;> first | exact lt | exact he q
   refine onward (m' := frame ⟨s.pc+1,r,copyCode (ex.full code) (code.length + ex.image.length + 32*i) 0 32 m.mem⟩ own ex.ret)
     (step_next (hm.1.symm ▸ d0) (by simp only [execI,eq,hm.1])) ?_
@@ -59,7 +59,7 @@ theorem arg_ok {z g w code cd} {ex : Extra} {s len i j t k} (v : Valid g w) (siz
     (step_next d2 (by simp only [execI,arg_word])) ?_
   refine next _ _ _ (reach_bind hz j _) bound ⟨rfl,⟨⟨?_,lt⟩,rebind fr _ h3⟩,memOk_nil' _⟩
   rw [Kernel.den_wvar _ _ _ _ _ (ctx_node v.low node)]
-  simp [bindWord,put]
+  simp [bindWord_eq,put]
 
 /-- The end of a constructor. Words `xs` lie past the first `len` bytes of
     memory. CODECOPY puts the image below them and RETURN takes both. -/

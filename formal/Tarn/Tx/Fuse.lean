@@ -413,7 +413,7 @@ theorem Holds.read (hc : CtxOk g c) (hn : named 0 g = true) {e s ks} (h : Holds 
       · rw [value_bind hn (Nat.blt_eq.mp lt),store_get eq]
         rw [show value g cd (bindWord e j _) j = _ from
           Kernel.den_wvar _ _ _ _ _ (ctx_node hc (of_decide_eq_true node))]
-        simp [bindWord,put]
+        simp [bindWord_eq,put]
       · exact h.keep hn _ _ r mem
     · exact h.keep hn _ _
   · exact h.keep hn _ _

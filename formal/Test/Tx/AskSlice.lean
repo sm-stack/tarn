@@ -28,11 +28,11 @@ theorem bound {g w cd e j a ts st} (v : Valid g w) (ha : a < W)
     Stack w.low cd (bindWord e j a) (.is (w.atN j) :: ts) (a :: st) := by
   refine ⟨⟨?_,ha⟩,rebind fr a hs⟩
   rw [Kernel.den_wvar _ _ _ _ _ (ctx_node v.low node)]
-  simp [bindWord,put]
+  simp [bindWord_eq,put]
 
 theorem bounded {e j a} (he : Bounded e) (ha : a < W) : Bounded (bindWord e j a) := by
   intro k
-  simp only [bindWord,put]
+  simp only [bindWord_eq,put]
   split <;> first | exact ha | exact he k
 
 theorem gas_ok {z g w code cd} {ex : Extra} {s j t k} (v : Valid g w)
@@ -370,7 +370,7 @@ private theorem relay_reply (cd : TxCall) (own : Own) (d : List Nat) (e : Kernel
   have v9 (e) : DAG.value relayNodes cd e 9 = if 31 < e.word 7 then 1 else 0 := rfl
   have v10 (e) : DAG.value relayNodes cd e 10 = e.word 10 := rfl
   rw [tree]
-  simp only [v1,v2,v5,v6,v9,v10,bindWord,put]
+  simp only [v1,v2,v5,v6,v9,v10,bindWord_eq,put]
   cases cd.static <;> rfl
 
 theorem relay_runs (cd : TxCall) (pre : Own) : Runs cd pre relayCode (relay cd pre) := by

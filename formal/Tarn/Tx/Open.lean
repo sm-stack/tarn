@@ -181,11 +181,11 @@ theorem bound {g w cd e j a ts st} (v : Valid g w) (ha : a < W)
     Stack w.low cd (bindWord e j a) (.is (w.atN j) :: ts) (a :: st) := by
   refine ⟨⟨?_,ha⟩,rebind fr a hs⟩
   rw [Kernel.den_wvar _ _ _ _ _ (ctx_node v.low node)]
-  simp [bindWord,put]
+  simp [bindWord_eq,put]
 
 theorem bounded {e j a} (he : Bounded e) (ha : a < W) : Bounded (bindWord e j a) := by
   intro k
-  simp only [bindWord,put]
+  simp only [bindWord_eq,put]
   split <;> first | exact ha | exact he k
 
 theorem narrow_ok {g w i cd e} (v : Valid g w) (h : narrow (bare w.low) i = true) :

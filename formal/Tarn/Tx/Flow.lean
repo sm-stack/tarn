@@ -286,7 +286,7 @@ private theorem retag_ok {g : Nodes} {cd e y j r} (hc : CtxOk g (bare g)) (node 
       obtain ⟨eq,lt⟩ := exactIs_sound hc hx is
       refine ⟨Nat.lt_of_le_of_lt (Nat.le_of_eq eq.symm) lt,⟨?_,lt⟩,rebind (more all) _ ht⟩
       rw [Kernel.den_wvar _ _ _ _ _ (ctx_node hc node),eq]
-      simp [bindWord,put]
+      simp [bindWord_eq,put]
     · cases ok : live r t <;> rw [ok] at h
       · cases h
       obtain ⟨vs,mem,rfl⟩ := List.mem_map.mp h
@@ -311,7 +311,7 @@ theorem rename_ok {z g w code cd ex s y j t k} (v : Valid g w) (h : t ∈ rename
   rw [Nat.mod_eq_of_lt lt]
   have bound : Bounded (bindWord e j (value g cd e y)) := by
     intro k
-    simp only [bindWord,put]
+    simp only [bindWord_eq,put]
     split <;> first | exact lt | exact he k
   exact next _ _ m (reach_bind hz j _) bound ⟨hm.1,hs,rebind_mem fr _ hm.2.2⟩
 
