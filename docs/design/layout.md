@@ -104,6 +104,14 @@ At a terminator, operands may already occupy the top of the stack.
 Restoring a deep spill can require parking those operands above the
 live memory slots. Check the slot limit and final reload order.
 
+In an ordered frame a spilled word does not outlive an effect after which
+the checker holds nothing of memory (`Op::forgets`): a call, a creation,
+ecrecover, or a copy of code or of a reply. [beam.rs](../../src/codegen/beam.rs)
+leaves on the stack what is read after the next of these. A layout that
+fails for it says how many words those are. Spills lie above
+`Lowered::windows`, the words that effects store or read from offset 0, so
+that no input or error is overwritten between its words.
+
 Array payloads must begin above the scratch used by the chosen code.
 [variants.rs](../../src/codegen/structured/variants.rs) probes demand,
 emits with the proposed base and checks the result. Increasing the

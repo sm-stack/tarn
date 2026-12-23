@@ -149,7 +149,8 @@ pub enum LOp {
 pub enum CostClass { O1, Dynamic, Call }
 
 /// Logical memory windows, not absolute byte offsets. ZERO is the
-/// out-of-bounds sentinel. NONE is the empty set.
+/// out-of-bounds sentinel. NONE is the empty set. UNKNOWN is all of memory,
+/// spills included: the checker holds no word of it after such a write.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MemDomain(u8);
 
@@ -162,6 +163,7 @@ impl MemDomain {
     pub const PRECOMPILE_SCRATCH: Self = Self(16);
     pub const CALLDATA: Self = Self(32);
     pub const TABLES: Self = Self(64);
+    pub const UNKNOWN: Self = Self(128);
 
     pub fn intersects(self, other: Self) -> bool { self.0 & other.0 != 0 }
 }
@@ -1558,6 +1560,34 @@ impl Lowered {
             _ => None,
         });
         own.chain(self.loops.iter().map(|l| l.body.scratch())).max().unwrap_or(0)
+    }
+
+    /// The bytes of memory from offset 0 that the effects write their words
+    /// to or read them from: inputs, logs, answers, what a frame ends with.
+    /// A word spilled below them could be gone before it is read, or be
+    /// where one of theirs was. What an effect copies over its words is not
+    /// counted, since no spilled word is read after the copy.
+    pub fn windows(&self, image: usize) -> usize {
+        use crate::graph::{Effect::*, Form};
+        self.ops.iter().map(|op| match *op {
+            LOp::Effect(effect, xs, _) => {
+                let input = xs.words().len().saturating_sub(effect.operands());
+                match effect {
+                    // One operand is the size of the bytes.
+                    Call(Form::Whole) | CallCode(Form::Whole) | Delegate(Form::Whole) | Static(Form::Whole)
+                    | Create(Form::Whole) | Create2(Form::Whole) => 0,
+                    // Four operands are no words, and a zero word ends them.
+                    Call(Form::Tail) | CallCode(Form::Tail) | Delegate(Form::Tail) | Static(Form::Tail) => 32 * (input - 4),
+                    Create(Form::Image) | Create2(Form::Image) | Deploy => image + 32 * input,
+                    Call(_) | CallCode(_) | Delegate(_) | Static(_) | Create(_) | Create2(_)
+                    | Return | Revert | Recover => 32 * input,
+                    LogWords(n) | CodeCopy(n) => 32 * n as usize,
+                    Log | CodeArg(_) | ReplyWord => 32,
+                    _ => 0,
+                }
+            }
+            _ => 0,
+        }).max().unwrap_or(0)
     }
 
     /// The bytes of memory from offset 0 that hashing touches, here and in

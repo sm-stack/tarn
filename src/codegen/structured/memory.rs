@@ -7,6 +7,8 @@ pub(in crate::codegen) struct MemoryMap {
     outputs: usize,
     hash: Range<usize>,
     rom: Range<usize>,
+    /// What effects store or read from offset 0 (`Lowered::windows`).
+    windows: usize,
     spills: Range<usize>,
     feeds: Range<usize>,
     pool: Range<usize>,
@@ -54,11 +56,13 @@ impl MemoryMap {
         let start = Self::hash_start(opt.array_base);
         let hash = start..Self::slot(start, low.scratch_without(fed));
         let rom = opt.rom_scratch..Self::slot(opt.rom_scratch, usize::from(opt.rom_scratch != 0));
-        let base = outputs.max(hash.end).max(rom.end);
+        let windows = Self::aligned(low.windows(opt.image));
+        let base = outputs.max(hash.end).max(rom.end).max(windows);
         Self {
             outputs,
             hash,
             rom,
+            windows,
             spills: base..base,
             feeds: base..base,
             pool: base..base,
@@ -197,7 +201,7 @@ impl MemoryMap {
                 self.parking.end..Self::slot(self.parking.end, top),
             ),
         ];
-        crate::verify_ir::memory_map(self.outputs, &regions)
+        crate::verify_ir::memory_map(self.outputs.max(self.windows), &regions)
     }
 
     // Preserve the exact gas model: reserved but untouched bytes cost nothing.
@@ -276,6 +280,7 @@ mod tests {
             outputs: 64,
             hash: 32..96,
             rom: 96..128,
+            windows: 128,
             spills: 128..160,
             feeds: 160..224,
             pool: 224..256,
@@ -289,5 +294,7 @@ mod tests {
         assert!(map.verify(3, 224).unwrap_err().contains("hash"));
         map.rom = 96..128;
         assert!(map.verify(3, 256).unwrap_err().contains("pool"));
+        map.windows = 160;
+        assert!(map.verify(3, 224).unwrap_err().contains("spills"));
     }
 }

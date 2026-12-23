@@ -397,3 +397,28 @@ fn flat_spills_live_dag_beyond_dup16() {
         assert_eq!(U256::from_be_slice(word), U256::from(i * i + i));
     }
 }
+
+#[test]
+fn a_word_read_after_memory_is_forgotten_is_not_spilled_before() {
+    // Arrange: a read of the lowest of 18 words, and then an instruction
+    // that forgets memory or none. The other 17 are read after both.
+    let run = |forgets: bool| {
+        let mut last = reads(vec![], vec![]);
+        if forgets {
+            let mut traits = crate::lower::LOp::Size.traits();
+            traits.writes = MemDomain::UNKNOWN;
+            last.traits = Some(traits);
+        }
+        let start = State { stack: (0..18).collect(), cost: 0, code: None, mem: Vec::new(), top: 0 };
+        let opt = Options { places: 16, ..Options::default() };
+        run_with(&[reads(vec![0], vec![]), last], vec![start], &mut vec![1; 18], u32::MAX, &opt, false)
+    };
+
+    // Act
+    let (kept, lost) = (run(false), run(true));
+
+    // Assert
+    assert!(kept.is_ok_and(|states| states.iter().all(|state| !state.mem.is_empty())));
+    let why = String::from(lost.err().expect("no layout"));
+    assert!(why.contains("17 of them are read again after a call or a copy"), "{why}");
+}
