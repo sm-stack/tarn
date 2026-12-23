@@ -247,7 +247,7 @@ pub const TX: &[(&str, &str)] = &[
     ),
     (
         "Tx/External",
-        "9d654c4375f01d79b71ad43dbe5fc117e5640e76133cf218880675ea5baebdaf",
+        "412e149bf1ed9e9a47489406576c1653ad9a7a5b06ae365f0904e60c765a6354",
     ),
     (
         "Tx/Constructor",
@@ -255,7 +255,7 @@ pub const TX: &[(&str, &str)] = &[
     ),
     (
         "Tx/Dispatch",
-        "c4fd53873f2941f8ae4e7d5133584023d9d8d8817bb8cfb003fe5a8412ec6e89",
+        "4870976c3698e43d224af7d74a5ceae5e8efe4750a1ea214c103f64e3e35d65e",
     ),
     (
         "Tx/Reader",

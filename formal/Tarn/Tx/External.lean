@@ -28,10 +28,12 @@ def invoked (m : Method) (vs : List SolidityABI.AbiValue) (cd : TxCall) : Entry 
   run (m.handler (input m vs cd).toCall (ABI.decodeArgs m.params vs))
 
 -- What the ordered reader accepts: static scalar heads, and arrays of
--- words or addresses as views of the calldata. The decoder checks where an
--- array lies and its length. `CallArray.item` checks its elements.
+-- words or addresses and `bytes` as views of the calldata. The decoder
+-- checks where one lies and its length. `CallArray.item` checks elements.
+-- It is stricter than Solidity: an offset that is no multiple of 32, or
+-- `bytes` whose padding to whole words is cut off, reverts.
 inductive Scalar where
-  | word | addr | flag | digest | byte | words | addrs
+  | word | addr | flag | digest | byte | words | addrs | bytes
 
 def param : Scalar → ABI.AbiParam
   | .word => .uint256
@@ -42,6 +44,7 @@ def param : Scalar → ABI.AbiParam
   | .byte => .field 256
   | .words => .tail (some .uint256) false
   | .addrs => .tail (some .address) false
+  | .bytes => .tail none false
 
 def small (x : Fp 256) : U256 := ⟨x.val,Nat.lt_trans x.bound (by decide)⟩
 

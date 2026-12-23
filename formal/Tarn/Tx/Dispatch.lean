@@ -55,9 +55,10 @@ private def buildMethod (id : Ident) : CommandElabM (Name × Term) := do
         | "uint8" => `(Scalar.byte)
         | "uint256[]" => `(Scalar.words)
         | "address[]" => `(Scalar.addrs)
+        | "bytes" => `(Scalar.bytes)
         | _ => throwErrorAt id "unsupported Tx argument {ty}"
       params := params.push p
-      if ty.endsWith "[]" then x ← `(list $x)
+      if ty.endsWith "[]" || ty == "bytes" then x ← `(list $x)
       if ty == "uint8" then x ← `(small $x)
       taken := taken.push x
       rest ← `(($rest).2)
@@ -174,8 +175,8 @@ elab "tx_dispatch " id:ident " [" fs:ident,* "]" hybrid:(hybridOrder)? recv:(rec
       modifyEnv fun env => searches.addEntry env (name,k,s)
       let lists ← addSearch table k methods s
       pure (lists,#[``dispatch_tree,name ++ `methods ++ `split])
-  Read.specializeTx name (lists ++ #[``list,``small,``misplaced,``unpaid,``quiet,``routeKey])
-    (#[``route_none,``route_some,``tree_nil,``tree_cons] ++ order ++ #[``paid,``word,``addr,``flag,``digest,``byte,``words,``addrs,``empty])
+  Read.specializeTx name (lists ++ #[``list,``small,``misplaced,``misplacedBytes,``unpaid,``quiet,``routeKey])
+    (#[``route_none,``route_some,``tree_nil,``tree_cons] ++ order ++ #[``paid,``word,``addr,``flag,``digest,``byte,``words,``addrs,``bytes,``empty])
     (methods.zipWith (fun m f => (m.1,f.raw)) fs.getElems ++ handlers)
   let sub (n : Name) := mkIdent (`_root_ ++ name ++ n)
   let distinct := sub `distinct
