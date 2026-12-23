@@ -1244,9 +1244,15 @@ The result type of a method says what it may do:
 
 | Type | May | In Solidity |
 | --- | --- | --- |
-| `View` | Read storage and the environment | `view` |
+| `View` | Read storage and the environment, and compute | `view` |
 | `Query` | The same, test with `Core.req` or `if`, and ask other accounts | `view` |
-| `Tx` | Anything, including checked `+` and `-` | `nonpayable` |
+| `Tx` | Anything | `nonpayable` |
+
+It also says what the method returns. `Tx Unit` returns nothing, and a `U256`,
+`Address`, `Bool`, `Bytes32` or signed word is one result. The signature of a
+method that returns nothing can end after its parameters, as in
+`@[external "setFee(uint256)"]`. For several results return a `List Nat` with a
+word for each, and write their types in the signature.
 
 `+`, `-`, `*`, `/` and `%` on `U256` are checked as in Solidity: an overflow
 reverts with `Panic(0x11)` and a zero divisor with `Panic(0x12)`. Bind each
@@ -1263,10 +1269,9 @@ def feeOf (amount : U256) : Tx U256 := tarn_do
 A step can also be bound in place, as in `let x ← (← a * b) + c`. Without the
 inner `←` the product is an action and no `U256` yet.
 
-`*`, `/` and `%` also work in a `View` and a `Query`. `+` and `-` make the
-method a `Tx`. For arithmetic that wraps, use `wadd`, `wsub` and `wmul` on
-words, which are the `.val` of a `U256`. There `wdiv` and `wmod` give zero for
-a zero divisor.
+They work in a `View`, a `Query` and a `Tx` alike. For arithmetic that wraps,
+use `wadd`, `wsub` and `wmul` on words, which are the `.val` of a `U256`. There
+`wdiv` and `wmod` give zero for a zero divisor.
 
 Compare two `U256` or two `Address` as they are, with `<`, `≤`, `>`, `≥`, `=`
 or `≠`, and join tests with `!`, `&&` and `||`. `Core.req` reverts where its
@@ -1280,16 +1285,85 @@ error! TooMuch (asked : U256) (limit : U256)
 ```
 
 `if .. then throw []` is not read. Write what has to hold in `Core.req` there.
+`stringPayload "not the owner"` is Solidity's `Error(string)`, for a text that is
+written out: `Core.req (owner = sender) (stringPayload "not the owner")`.
+
+An `if` between two values computes both and takes one without a jump:
+
+```lean
+  let amount0 := if zeroForOne then given else taken
+```
+
+An `if` between two actions is a branch. The code has what follows it once for
+each side, so put it late in a method, or choose a value.
+
+A `for` carries each `let mut` from turn to turn, and `break` leaves it:
+
+```lean
+  let mut best : Address := 0
+  let mut most : I256 := 0
+  for i in [0:who.len] do
+    let next ← who.item i
+    let owed ← Pool.owed.get next
+    if owed > most then
+      best := next
+      most := owed
+```
+
+Such a variable is a `U256`, `Address`, `Bool`, `Bytes32` or signed word. All
+that a loop needs at once lies on the stack: with about a dozen of these
+variables, arguments and values read before the loop, `tarn build` finds no
+layout (`no stack arrangement within reach`) or takes minutes.
 
 Definitions of the same file that a method uses need no mark. For a helper from
 another module write `tx_inline <helper>` before `tx_dispatch`. A helper that
 reverts, loops or writes is a `Tx`, and one that calls itself has to become a
 `for`.
 
+### Signed words
+
+`I8` to `I256`, in steps of eight bits, are Solidity's `int8` to `int256`. They
+are arguments, results, storage fields, keys of a `Mapping` and members of
+structs, events and errors:
+
+```lean
+struct! TickInfo { liquidityGross : U128, liquidityNet : I128, tickCumulativeOutside : I56 }
+storage! Pool { tick : I24, ticks : Mapping I24 TickInfo }
+
+def MIN_TICK : I24 := .ofInt (-887272)
+
+@[external]
+def cross (tick : I24) : View I128 := do
+  Pool.ticks.liquidityNet.get tick
+
+@[external]
+def moved (tick : I24) (delta : I24) : Query I24 := do
+  let next ← tick + delta
+  Core.req (next ≥ MIN_TICK) []
+  return next
+```
+
+| Write | Solidity |
+| --- | --- |
+| `← a + b`, and `-`, `*`, `/`, `%` | The same. A result that does not fit, and so `MIN / -1`, is `Panic(0x11)`, and a zero divisor `Panic(0x12)` |
+| `a < b`, `≤`, `>`, `≥`, `=`, `≠` | The same, with the sign |
+| `← a.neg` | `-a` |
+| `(.ofInt (-60) : I24)` | `int24(-60)` |
+| `a.toI256` | `int256(a)`, which always fits |
+| `← x.toI24`, `← x.toU160`, `← x.toInt 40` | SafeCast: the same number, or a revert with no data |
+
+Both sides of an operator have one type. An argument that is no number of its
+width reverts with no data, as in Solidity. `/` rounds to zero and `%` has the
+sign of the dividend, also as there. No theorem of the library says what a
+signed operator does as an equation of `Int`: the statement has the words, as
+`sdivW` and `sltW`. [tests/signed](../tests/signed/README.md) runs each operator
+and cast beside solc's, and [tests/ticks](../tests/ticks/README.md) crosses the
+ticks of a pool in a loop.
+
 ### Structs and bytes
 
 `abi_struct!` declares a Solidity struct. Its members are `Address`, `Bool`,
-`U256` and `Bytes32`:
+`Bytes32`, `U8` to `U256` and `I8` to `I256`:
 
 ```lean
 abi_struct! MarketParams {
@@ -1314,6 +1388,11 @@ is not indexed. A signature that you write has the tuple of its members. The
 exported interface has the struct with your names. `Bytes32` is also a storage
 field and a mapping key.
 
+A member of type `U8` to `U248` is a `U256` in Lean and a `uint8` to `uint248`
+in the signature. An argument whose word is too large reverts with no data, and
+so does an event or a call that would send one. An `error!` cannot test its
+parameters, so it takes no struct with such a member.
+
 A `bytes` argument is a `CallBytes`, and needs a signature. A method can test
 its length and send it on as the last argument of a call:
 
@@ -1332,15 +1411,14 @@ def supply (marketParams : MarketParams) (assets : U256) (onBehalf : Address) (d
 [`interface!`](#calls-of-other-contracts) writes the offset and the length of
 the bytes itself. Calldata that abi.encode did not
 write may revert here and not in Solidity: an offset has to be a multiple of 32,
-and the padding after the last byte has to be there. The code has what follows
-an `if` once for each side, so keep little after one.
+and the padding after the last byte has to be there.
 [tests/market](../tests/market/README.md) is the whole contract.
 
 ### Structs in storage
 
 `struct!` declares a struct that lies in storage, as the value of a mapping.
-Its fields are `Bool`, `Address`, `Bytes32` and `U8` to `U256`, packed as
-Solidity packs them:
+Its fields are `Bool`, `Address`, `Bytes32`, `U8` to `U256` and `I8` to `I256`,
+packed as Solidity packs them:
 
 ```lean
 struct! Market {
@@ -1452,8 +1530,9 @@ emit IErc20.Transfer(alice, bob, 400);
   `payable` and any other is `nonpayable`. A payable `View` is `payable`,
   since Solidity sends no value to a view function.
 - Events and errors are those that the entry or the constructor can reach.
-  The JSON ABI has the names of their parameters, and so has the interface,
-  unless one of them is a word that Solidity keeps.
+- A parameter has the name it has in Lean. The interface leaves out the names
+  of a method, an event or an error where one of them is a word that Solidity
+  keeps, or stands for `_`. The JSON ABI writes `a0`, `a1` for a `_`.
 - `deploy` takes the arguments of the function given to `tx_constructor`. A
   constructor written in another way gets `deploy(bytes memory args)`, which
   appends the bytes as they are, and is not in the JSON ABI.
@@ -1635,7 +1714,7 @@ The extra source scan checks Lean files under `src/` and the nine core
 files for prohibited tokens such as `sorry`, `axiom`, `#eval` and `term_elab`.
 For a stateful project it checks those under `formal/` and also the library's
 `Tx/Actions`, `Tx/External`, `Tx/Calls`, `Tx/Answers`, `Tx/Run`, `Tx/ImageDef`,
-`Tx/Recover` and `Tx/Query`. `Tx/Immutable` and `Tx/Constructor` define
+`Tx/Recover`, `Tx/Query` and `Tx/Signed`. `Tx/Immutable` and `Tx/Constructor` define
 elaborators and have only their pins.
 This lexical check is separate from the transitive axiom check. The audit
 queries `#print axioms _root_.Verified.bytecode` in `AuditReplay.lean` and
