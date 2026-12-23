@@ -352,7 +352,8 @@ hash a range of fixed-width array elements. If a calculation embeds
 call-dependent helpers such as `CallArray.getUnchecked`, `Pure.withCall` supplies
 their `[CallCtx]` inside the `Pure` block. This also supplies `[ChainCtx]`.
 The intended progression is `Pure` → `View` → `Tx`.
-`View` (storage reads) and `Tx` (state changes) are future stateful stages. Today contracts are stateless `Pure`.
+`View` (storage reads) and `Tx` (state changes) belong to
+[stateful projects](#stateful-projects). The rest of this guide is about stateless `Pure`.
 
 ### Choose a numeric type
 
@@ -957,9 +958,47 @@ and every opcode used by the runtime.
 
 ### Stateful projects
 
-In a project with `kind = "tx"`, `tarn export --sol` verifies the runtime and
-the constructor, building them first if there are none, and writes three
-files under `out/`. A project named `erc20` gets these:
+A contract with storage, events or external calls is a project with
+`kind = "tx"`. Start with a counter that is complete:
+
+```sh
+tarn init --tx mycounter
+cd mycounter
+tarn check
+tarn ship
+```
+
+| File | Contents |
+| --- | --- |
+| `Tarn.toml` | The name, the entry and the constructor |
+| `formal/lakefile.toml` | A Lake package. Its `[[require]]` is the one place that names the library |
+| `formal/Main.lean` | Your contract |
+| `formal/Statements.lean` | The theorems about the generated code |
+
+`tarn init --tx` replaces none of these files. A `tarn` built from a checkout
+writes the checkout's path into `lakefile.toml`. Before you share the project,
+put the `git`, `rev` and `subDir` of the comment there in its place.
+
+- `tarn check` elaborates `Main.lean`, which includes the reader behind
+  `tx_dispatch`. It generates no code and proves nothing.
+- `tarn ship` runs `check`, `build`, `inspect`, `verify` and `audit`, and stops
+  at the first failure. A stateful project has no `[[test]]` cases: export it
+  and test it with Foundry.
+- After you add a method, name it in `tx_dispatch` and in the `states` list of
+  `tx_segments` in `Statements.lean`.
+- `E019` marks source that the stateful reader does not take, and says what to
+  write in its place. Lean often reports such an error at `tx_dispatch`. Take
+  methods out of its list to find the one at fault.
+
+`+` and `-` on `U256` are checked. There is no checked `*`, `/` or `%` yet:
+`wmul`, `wdiv` and `wmod` work on words, wrap, and give zero for a zero
+divisor. Test for overflow and for zero yourself.
+
+#### Export to Foundry
+
+`tarn export --sol` verifies the runtime and the constructor, building them
+first if there are none, and writes three files under `out/`. A project named
+`erc20` gets these:
 
 | File | Contents |
 | --- | --- |

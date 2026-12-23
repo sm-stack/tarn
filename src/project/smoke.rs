@@ -6,6 +6,7 @@ use std::{fs, path::Path, process::Command};
 
 #[path = "../regression/budget.rs"]
 mod budget;
+mod lifecycle;
 mod security;
 
 // The fast-build ratchet in make test intentionally skips PGO.

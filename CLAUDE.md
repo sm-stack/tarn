@@ -222,8 +222,11 @@ Set `kind = "tx"`, `name`, `entry` and optionally `constructor`,
 `Creation.lean` for generation. With `namespace = "Safe"` they are
 `Safe/Witness.lean` and `Safe/Creation.lean`, so that one module can import
 the witnesses of several projects.
-From the manifest directory run `tarn build`, `tarn verify`, `tarn inspect`,
-`tarn export --sol` and `tarn audit [runtime]`. The export verifies first and
+`tarn init --tx <dir>` writes such a project. From the manifest directory run
+`tarn check` (Main alone, no code), `tarn build`, `tarn verify`, `tarn inspect`,
+`tarn export --sol`, `tarn audit [runtime]` and `tarn ship`, which is all of
+them but the export. `diag.rs` adds a hint to the errors of the stateful reader
+(`E019`). The export verifies first and
 writes the ABI, an interface and a deployment library for exactly those bytes.
 The default runtime is `out/Witness.hex`.
 

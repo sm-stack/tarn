@@ -39,7 +39,7 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const DEFAULT_MAX_HEARTBEATS: u64 = 64_000_000;
 
 const HELP: &str = "Usage: tarn <command> [options]
-  init <dir> | doctor | check | inspect [--expanded] | profile | verify
+  init [--tx] <dir> | doctor | check | inspect [--expanded] | profile | verify
   test [--fuzz N]
   build [--fast] [--runs N] [--verify-ir] [--strict-trials]
   ship [--fast] [--runs N]
@@ -58,10 +58,11 @@ const HELP: &str = "Usage: tarn <command> [options]
            With --tx [module], check selectors and event topics in a Lake package
            With --claim <Module.theorem> [--strict-axioms], list every definition that the
            theorem's statement reaches and fail on any axiom outside the allowed set
-  Tx       Set kind = \"tx\" and entry in Tarn.toml for build, verify, export, inspect and audit
+  Tx       Set kind = \"tx\" and entry in Tarn.toml for check, build, verify, ship, export, inspect and audit
   audit    Recheck the proof and compare deployed runtime bytes with Verified.code
-  ship     Run check, test, build, inspect, verify and audit in order
+  ship     Run check, test, build, inspect, verify and audit in order (a Tx project has no test)
   init     Create Tarn.toml and src/Main.lean
+           With --tx, Tarn.toml and a Lake package in formal/ for a stateful contract
   build    Select the cheapest deployable runtime, or compile quickly with --fast
   test     Build with --fast and run [[test]] cases, or check [[bench]] inputs against Lean
   export   Verify and write a standalone Solidity deployment contract with --sol
@@ -227,24 +228,54 @@ fn valid_name(name: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
 }
 
-fn init_library_config(
-    manifest_dir: &str,
-    has_local_formal: bool,
-    release_git: Option<&str>,
-    release_rev: Option<&str>,
-) -> String {
-    if !has_local_formal {
-        if let (Some(git), Some(rev)) = (release_git, release_rev) {
-            if !git.is_empty() && !rev.is_empty() {
-                return format!(
-                    "tarn_git = {}\ntarn_rev = {}",
-                    toml::Value::String(git.into()),
-                    toml::Value::String(rev.into())
-                );
+/// Where a new project finds the library: the checkout this binary was built
+/// in or, for a release binary without one, the commit of the release.
+#[derive(Debug, PartialEq)]
+enum InitLibrary {
+    Path(String),
+    Git { git: String, rev: String },
+}
+
+impl InitLibrary {
+    fn find() -> Self {
+        let root = env!("CARGO_MANIFEST_DIR");
+        Self::choose(
+            root,
+            Path::new(root).join("formal/lakefile.toml").is_file(),
+            option_env!("TARN_RELEASE_GIT"),
+            option_env!("TARN_RELEASE_REV"),
+        )
+    }
+
+    fn choose(
+        manifest_dir: &str,
+        has_local_formal: bool,
+        release_git: Option<&str>,
+        release_rev: Option<&str>,
+    ) -> Self {
+        match (release_git, release_rev) {
+            (Some(git), Some(rev)) if !has_local_formal && !git.is_empty() && !rev.is_empty() => {
+                Self::Git { git: git.into(), rev: rev.into() }
             }
+            _ => Self::Path(manifest_dir.into()),
         }
     }
-    format!("tarn_path = {}", toml::Value::String(manifest_dir.into()))
+
+    /// The keys of a stateless Tarn.toml.
+    fn manifest(&self) -> String {
+        let quoted = |s: &String| toml::Value::String(s.clone());
+        match self {
+            Self::Path(root) => format!("tarn_path = {}", quoted(root)),
+            Self::Git { git, rev } => format!("tarn_git = {}\ntarn_rev = {}", quoted(git), quoted(rev)),
+        }
+    }
+}
+
+/// The directory's own name, where Lake and Solidity can use it.
+fn init_name(dir: &Path) -> Result<String> {
+    let path = dir.canonicalize()?;
+    let name = path.file_name().and_then(|n| n.to_str()).filter(|s| valid_name(s));
+    Ok(name.unwrap_or("contract").to_owned())
 }
 
 fn init(dir: &Path) -> Result<()> {
@@ -252,20 +283,8 @@ fn init(dir: &Path) -> Result<()> {
         return Err("Tarn.toml or src/Main.lean already exists".into());
     }
     fs::create_dir_all(dir.join("src"))?;
-    let path = dir.canonicalize()?;
-    let name = path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .filter(|s| valid_name(s))
-        .unwrap_or("contract");
-    let root = env!("CARGO_MANIFEST_DIR");
-    let has_local = Path::new(root).join("formal/lakefile.toml").is_file();
-    let library = init_library_config(
-        root,
-        has_local,
-        option_env!("TARN_RELEASE_GIT"),
-        option_env!("TARN_RELEASE_REV"),
-    );
+    let name = init_name(dir)?;
+    let library = InitLibrary::find().manifest();
     let config = format!(
         r#"name = "{name}"
 entry = "add"
@@ -865,8 +884,12 @@ fn execute(args: &[String]) -> Result<()> {
         let supplied = audit::input(runtime)?;
         return audit::tx(entry, raw, audit::Claim { code: &supplied, embedded: &[], immutables: 0, creation: None, files: &["Witness".into(), "Creation".into()], export: false }, true).map(drop);
     }
-    if cmd == "init" && rest.len() == 1 {
-        return init(Path::new(&rest[0]));
+    if cmd == "init" {
+        return match rest {
+            [flag, dir] if flag == "--tx" && !dir.starts_with('-') => tx::init(Path::new(dir), &InitLibrary::find()),
+            [dir] if !dir.starts_with('-') => init(Path::new(dir)),
+            _ => Err(HELP.into()),
+        };
     }
     if cmd == "doctor" && rest.is_empty() {
         return doctor::run();
@@ -1069,22 +1092,22 @@ fn ship_usage_and_invalid_options() {
 
 #[test]
 fn init_library_config_uses_release_pin_when_local_formal_missing() {
-    let local = init_library_config(
+    let local = InitLibrary::choose(
         "/repo",
         true,
         Some("https://github.com/sm-stack/tarn.git"),
         Some("deadbeef"),
     );
-    assert_eq!(local, "tarn_path = \"/repo\"");
+    assert_eq!(local.manifest(), "tarn_path = \"/repo\"");
 
-    let release = init_library_config(
+    let release = InitLibrary::choose(
         "/runner/work/tarn",
         false,
         Some("https://github.com/sm-stack/tarn.git"),
         Some("deadbeef"),
     );
     assert_eq!(
-        release,
+        release.manifest(),
         "tarn_git = \"https://github.com/sm-stack/tarn.git\"\ntarn_rev = \"deadbeef\""
     );
 }
