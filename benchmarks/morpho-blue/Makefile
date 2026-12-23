@@ -1,0 +1,60 @@
+# check      the build and its theorems, the storage lock, then the Foundry
+#            tests of the export. Needs no network. The root Makefile runs it.
+# fetch      Morpho Blue at the revisions below, compared with
+#            reference/upstream.sha256. Needs the network once. Fails where
+#            the code of the pinned main is not the code of v1.0.0.
+# reference  the original from both compilers that README.md names.
+# compare    the same calls to the proved code and to the original: answers,
+#            events and storage.
+# audit      check, then `tarn audit` of the runtime.
+TARN := ../../target/release/tarn
+RAW  := https://raw.githubusercontent.com/morpho-org/morpho-blue
+MAIN := 019087435a57416792e0d6f074f65ca01c394a90
+V1   := 55d2d99304fb3fb930c688462ae2ccabb1d533ad
+UP   := reference/upstream
+
+# Solidity without comments, pragma and white space: what is left is code.
+CODE := perl -0pe 's{/\*.*?\*/|//[^\n]*}{}gs; s/pragma solidity[^;]*;//g; s/\s+//g'
+
+.PHONY: check fetch reference compare audit
+
+check:
+	$(TARN) build
+	$(TARN) verify
+	mkdir -p out
+	cd formal && lake env lean --run Export.lean > ../out/storage.lock.json
+	diff -u storage.lock.json out/storage.lock.json
+
+fetch:
+	@mkdir -p $(UP) && cd $(UP) && shasum -a 256 -c --status ../upstream.sha256 2>/dev/null || { \
+	  while read -r _ file; do \
+	    case $$file in \
+	      main/*) from=$(MAIN)/$${file#main/} ;; \
+	      v1.0.0/*) from=$(V1)/$${file#v1.0.0/} ;; \
+	    esac; \
+	    mkdir -p "$$(dirname $$file)"; \
+	    curl -fsSL -o "$$file" "$(RAW)/$$from" || exit 1; \
+	  done < ../upstream.sha256; \
+	  shasum -a 256 -c --quiet ../upstream.sha256; }
+	@cd $(UP)/v1.0.0 && for file in src/Morpho.sol src/libraries/*.sol; do \
+	  test "$$($(CODE) $$file)" = "$$($(CODE) ../main/$$file)" || \
+	    { echo "$$file: the pinned main is not v1.0.0"; exit 1; }; done
+
+# The original pins solc 0.8.19, so the second build has a copy with another
+# pragma. Neither has metadata, as Tarn writes none.
+FLAGS := --via-ir --optimize --metadata-hash none --no-cbor-metadata --bin --bin-runtime --storage-layout --overwrite
+SVM   ?= $(HOME)/Library/Application Support/svm
+
+reference: fetch
+	mkdir -p $(UP)/b1 && cp -R $(UP)/main/src $(UP)/b1/
+	perl -pi -e 's/pragma solidity 0\.8\.19;/pragma solidity 0.8.34;/' $(UP)/b1/src/Morpho.sol
+	"$(SVM)/0.8.19/solc-0.8.19" --base-path $(UP)/main $(FLAGS) --optimize-runs 999999 --evm-version paris -o $(UP)/out/b0 $(UP)/main/src/Morpho.sol
+	for runs in 200 999999; do "$(SVM)/0.8.34/solc-0.8.34" --base-path $(UP)/b1 $(FLAGS) --optimize-runs $$runs -o $(UP)/out/b1-$$runs $(UP)/b1/src/Morpho.sol || exit 1; done
+
+compare: reference check
+	$(TARN) export --sol
+	forge test --match-path "test/upstream/*"
+
+audit: check
+	$(TARN) inspect
+	$(TARN) audit
