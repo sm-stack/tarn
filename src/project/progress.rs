@@ -61,16 +61,33 @@ fn parts(message: &str) -> Option<(&str, &str, &str)> {
     Some((kind, place, text.trim_end()))
 }
 
+/// What the reader says of a method that an error above it left as a `sorry`.
+const READS_SORRY: &str = "unsupported Tx primitive sorryAx";
+
+/// Whether a text is Lean's warning of a `sorry`.
+fn warns_of_sorry(text: &str) -> bool {
+    text.replace('`', "'") == "declaration uses 'sorry'"
+}
+
+/// The place of the `tx_dispatch` that `error` is of. The error itself stands
+/// at a method in the list, and the warnings of the command at its start. The
+/// one right `before` the error is of the same command.
+fn reads_sorry<'a>(before: &'a str, error: &str) -> Option<&'a str> {
+    let ((kind, place, text), (failed, _, why)) = (parts(before)?, parts(error)?);
+    (kind == "warning" && warns_of_sorry(text) && failed == "error" && why == READS_SORRY).then_some(place)
+}
+
 /// Whether a message only says once more that an error above it left a `sorry`
-/// behind. `failed` has the places of every error of the module. A sorry that
+/// behind. `failed` has the places of every error of the module, and those of
+/// the commands that `reads_sorry` finds. A sorry that
 /// the author wrote has a place of its own, and its warning stays.
 fn follows(message: &str, failed: &[&str]) -> bool {
     let Some((kind, place, text)) = parts(message) else { return false };
     let line = !text.contains('\n');
     match kind {
-        "warning" => line && text.replace('`', "'") == "declaration uses 'sorry'" && failed.contains(&place),
+        "warning" => line && warns_of_sorry(text) && failed.contains(&place),
         "info" => line && text.contains(" depends on axioms: [") && text.contains("sorryAx"),
-        "error" if line => text == "unsupported Tx primitive sorryAx"
+        "error" if line => text == READS_SORRY
             || text.starts_with("cannot evaluate code because ") && text.ends_with(" uses 'sorry' and/or contains errors"),
         // A pin of axioms that is off by sorryAx and by nothing else.
         "error" => text.contains("Docstring on `#guard_msgs` does not match")
@@ -106,7 +123,8 @@ fn own_lines(log: &str) -> String {
             }
         }
         let is_error = |message: &&String| message.starts_with("error: ");
-        let failed: Vec<&str> = module.iter().filter(is_error).filter_map(|m| Some(parts(m)?.1)).collect();
+        let mut failed: Vec<&str> = module.iter().filter(is_error).filter_map(|m| Some(parts(m)?.1)).collect();
+        failed.extend(module.windows(2).filter_map(|pair| reads_sorry(&pair[0], &pair[1])));
         let mut after_error = false;
         for message in module {
             if message.starts_with("trace: .> ") || after_error && follows(message, &failed) {
@@ -207,6 +225,15 @@ mod tests {
         let evaluated = "error: Main.lean:33:0: cannot evaluate code because 'dispatch.specialized.ap' uses 'sorry' and/or contains errors\n";
         let log = format!("{first}trace: .> LEAN_PATH=/a:/b /bin/lean /a/Main.lean --json\n{typo}{sorry}{reader}{evaluated}{sorry}{sorry}");
         assert_eq!(own_lines(&log), format!("{first}{typo}"));
+
+        // The same where the reader's error stands at the method, on the line
+        // of the command or below it. A sorry of the author's stays.
+        let own = "warning: Main.lean:31:0: declaration uses `sorry`\n";
+        for place in ["33:29", "34:2"] {
+            let reader = reader.replace("33:0", place);
+            let log = format!("{first}{typo}{own}{sorry}{sorry}{reader}{evaluated}{sorry}");
+            assert_eq!(own_lines(&log), format!("{first}{typo}{own}"));
+        }
 
         // Without an error above them they are what there is to say.
         let written = format!("{first}{sorry}{reader}");
