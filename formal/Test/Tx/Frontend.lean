@@ -263,4 +263,77 @@ example (base : Nat) : (Loan.assets base, Loan.shares base, Loan.rate base, Loan
 /-- error: Frontend.Loan is a struct in storage. One of the ABI is declared with abi_struct! -/
 #guard_msgs in event! Lent (loan : Loan)
 
+/-! ### Methods of other contracts -/
+
+interface! IDesk {
+  "move(address,uint256)(bool)" (to : Address) (amount : U256) : Bool
+  "take((address,uint256,bytes32,bool),uint128,bytes)(address)" (order : Order) (size : U128) (data : CallBytes) : Address
+  "poke()()" : Unit
+  "price(bytes32)(uint64)" view (id : Bytes32) : U64
+  "keeper()(address)" view : Address
+}
+
+-- `from` is a token of Lean, and a name here as in Solidity.
+interface! IToken {
+  "transfer(address,uint256)(bool)" (to : Address) (amount : U256) : Bool
+  "transferFrom(address,address,uint256)(bool)" (from : Address) (to : Address) (amount : U256) : Bool
+}
+#guard IToken.transfer.selector == 0xa9059cbb && IToken.transferFrom.selector == 0x23b872dd
+
+@[external "drive(address,(address,uint256,bytes32,bool),bytes)(uint256)"]
+def drive (desk : Address) (order : Order) (data : CallBytes) : Tx U256 := do
+  let price ← IDesk.price desk order.id
+  Core.req (← IDesk.move desk order.maker price) []
+  let who ← IDesk.take desk order price data
+  IDesk.poke who
+  IDesk.move.tryCall desk who price (fun ok => do Core.req ok []; return price) (fun _ => return 0)
+
+@[external "ask(address)(uint256)"]
+def ask (desk : Address) : Query U256 := do
+  let keeper ← IDesk.keeper desk
+  IDesk.price keeper ⟨7,by decide⟩
+
+tx_dispatch driver [drive, ask]
+
+/-- info: 'Frontend.driver.stdCore' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms driver.stdCore
+
+/-- A stub is the call as one writes it by hand, with the selector computed. -/
+example (desk to : Address) (amount : U256) : IDesk.move desk to amount = (do
+    let left ← gas
+    let r ← Tx.call desk.val 0 left (callData IDesk.move.selector [to.val,amount.val])
+    succeed r
+    Core.req (decide (32 ≤ (← replySize r.2))) []
+    let w ← replyWord r.2 0
+    Core.req (decide (w.val ≤ 1)) []
+    return decide (w.val = 1)) := rfl
+
+/-- One with `view` sends the constant for all the gas that the rule for a
+    STATICCALL asks for: with `gas` there it would have no code. -/
+example (desk : Address) (id : Bytes32) : IDesk.price desk id = (do
+    let r ← Query.static desk.val (W - 2) (callData IDesk.price.selector [id.val])
+    Query.succeed r
+    Core.req (decide (32 ≤ (← Query.replySize r.2))) []
+    let w ← Query.replyWord r.2 0
+    Core.req (decide (w.val ≤ 2^64-1)) []
+    return w) := rfl
+
+/-- error: the parameters and the answer are those of move(address,uint256)(bool), not of move(address,uint128)(bool) -/
+#guard_msgs in interface! IWrong { "move(address,uint128)(bool)" (to : Address) (amount : U256) : Bool }
+
+/-- error: the parameters and the answer are those of move(address)(), not of move(address)(bool) -/
+#guard_msgs in interface! INone { "move(address)(bool)" (to : Address) : Unit }
+
+/-- error: an argument of type bytes comes last -/
+#guard_msgs in interface! IFirst { "f(bytes,uint256)()" (data : CallBytes) (amount : U256) : Unit }
+
+/-- error: a view method takes no bytes -/
+#guard_msgs in interface! IView { "f(bytes)(uint256)" view (data : CallBytes) : U256 }
+
+/-- error: two parameters are called callee -/
+#guard_msgs in interface! ICallee { "f(address)()" (callee : Address) : Unit }
+
+/-- error: a method answers with one word or with Unit, not with Frontend.Order -/
+#guard_msgs in interface! IStruct { "f()((address,uint256,bytes32,bool))" : Order }
+
 end Frontend

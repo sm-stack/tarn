@@ -1037,6 +1037,28 @@ continuation for **every** answer. Use the frame relation at joins and
 an invariant with a decreasing bound at loop back edges. A restriction on
 answers belongs in a specification proof only.
 
+### Stubs of other contracts
+
+`interface!` in [Schema](Schema.lean) makes a definition for each method, and
+each is made of the actions of [Calls](Calls.lean) and [Query](Query.lean): the
+gas, `callData` or `Tx.forward`, `call` or `static`, `succeed`, `replySize`,
+`replyWord` and `Core.req`. A theorem about a method that uses one reads as if
+the source had them written out, and an example in
+[the tests](../../Test/Tx/Frontend.lean) states one of these equations by `rfl`.
+The selector is a literal that `ABI.keccak256` gives while the macro runs. The
+signature is written out, and the macro refuses one that has other types than
+the parameters and the answer.
+
+A stub does what solc does around a call: it sends all the gas (`W - 2` for a
+STATICCALL, whose rule takes a constant) and no value,
+asks EXTCODESIZE first where there is no answer to decode, reverts with the
+bytes of a call that failed, and reverts without data where the reply is
+shorter than a word or its word is no value of the type. An argument narrower
+than 256 bits is a `U256` in the source and is checked before the call. In
+`f.tryCall` the function for failure gets the bytes of a call that failed and
+nothing else. An answer of several words, a value, a dynamic argument that is
+not the last and a dynamic answer have no form here.
+
 ## ERC-20 runtime milestone
 
 [Main](../../../tests/erc20/formal/Main.lean) implements a ten-selector
