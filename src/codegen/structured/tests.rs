@@ -535,6 +535,69 @@ fn a_method_has_a_schedule_of_its_own() {
     }
 }
 
+/// The blocks of a frame: a jump to each of two, the first of which ends in
+/// `first` bytes of JUMPDEST, and a third that both jump to.
+fn blocks(first: usize) -> Structured {
+    let (_, _, built) = laid("W 0\nW 32\neffect SStore - 1 0\neffect Return 2\nO 3\n");
+    let mut code = vec![0x5f, 0x35, 0x61, 0, 0, 0x57, 0x60, 1, 0x61, 0, 0, 0x56];
+    let mut jumps = vec![(3, 0), (9, 0)];
+    let taken = code.len();
+    code.extend(std::iter::repeat_n(0x5b, first));
+    code.extend([0x60, 2, 0x61, 0, 0, 0x56]);
+    jumps.push((code.len() - 3, 0));
+    let shared = code.len();
+    code.extend([0x5b, 0x5f, 0x52, 0x60, 32, 0x5f, 0xf3]);
+    for (jump, to) in jumps.iter_mut().zip([taken, shared, shared]) { jump.1 = to; }
+    for &(at, to) in &jumps { code[at..at + 2].copy_from_slice(&(to as u16).to_be_bytes()); }
+    let marks = vec![(5, Mark::Side(0, 0))];
+    Structured { code, marks, jumps: jumps.iter().map(|jump| jump.0).collect(), relocs: vec![], loops_at: vec![], refs: vec![], ..built }
+}
+
+#[test]
+fn blocks_that_many_jumps_lead_to_go_first_and_paths_keep_their_gas() {
+    for first in [1, 200, 246, 247, 248, 300] {
+        // Arrange
+        let old = blocks(first);
+        let mut new = blocks(first);
+
+        // Act
+        narrow(&mut new);
+
+        // Assert: the shared block now stands right after the first jumps.
+        // Three jumps had two bytes and have one.
+        assert_eq!(new.code.len(), old.code.len() - 3, "{first}");
+        assert!(new.jumps.is_empty());
+        assert_eq!(new.code[new.marks[0].0], 0x57);
+        for flag in [0u64, 1] {
+            let ran = |built: &Structured| {
+                let (out, trace) = evmrun::World::new(&built.linked()).profile(&U256::from(flag).to_be_bytes::<32>());
+                (out.gas, out.output, trace.steps.len())
+            };
+            assert_eq!(ran(&new), ran(&old), "{first} {flag}");
+        }
+    }
+}
+
+#[test]
+fn a_jump_past_the_first_256_bytes_keeps_its_two() {
+    // Arrange: the first block alone passes them, and it stays where it is.
+    let (old, mut new) = (blocks(1), blocks(1));
+    let ahead = 256;
+    new.code.splice(0..0, std::iter::repeat_n(0x5b, ahead));
+    for at in &mut new.jumps {
+        *at += ahead;
+        let to = u16::from_be_bytes([new.code[*at], new.code[*at + 1]]) + ahead as u16;
+        new.code[*at..*at + 2].copy_from_slice(&to.to_be_bytes());
+    }
+    new.marks[0].0 += ahead;
+
+    // Act
+    narrow(&mut new);
+
+    // Assert
+    assert_eq!((new.code.len(), new.jumps.len()), (old.code.len() + ahead, 3));
+}
+
 #[test]
 fn a_sum_takes_its_operands_in_either_order_only_where_asked() {
     // Arrange: a word of the store and one of the call, read in this order.
