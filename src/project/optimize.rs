@@ -126,7 +126,7 @@ impl Trials {
         self.internal += 1;
         let error = format!("internal compiler error in {stage} · {err}");
         if self.strict {
-            return Err(error.into());
+            return Err(diag::Failure::new(diag::Class::Internal, error).into());
         }
         eprintln!("Skipping trial · {error}");
         Ok(())
@@ -1113,6 +1113,8 @@ impl Project {
     fn compete(&self, fast: bool, runs: u64, dir: &str, stats: &mut Trials) -> Result<Vec<u8>> {
         let start = std::time::Instant::now();
         self.export(&ExportPlan::Spec)?;
+        // The last of the manifest that a trial would trip over.
+        self.resolve_cases("Export").map_err(|e| diag::Failure::new(diag::Class::Config, e.to_string()))?;
         let library = (!self.no_cache).then(|| cache::Key::library(self)).transpose()?;
         let layout_cache = library.as_ref();
         let mut forms = vec![ExportPlan::Spec];
@@ -1863,15 +1865,15 @@ impl Project {
                 best = Some(candidate);
             }
         }
-        let best = winner(best, cascade, measured).ok_or_else(|| {
+        let best = winner(best, cascade, measured).ok_or_else(|| -> Box<dyn std::error::Error> {
             if let Some(e) = rejected {
-                return format!("no candidate passed the configured tests\n{e}");
+                return diag::Failure::new(diag::Class::Workload, format!("no candidate passed the configured tests\n{e}")).into();
             }
             if let Some(at) = unknown_copy {
-                return tarn::copies::refusal(at);
+                return tarn::copies::refusal(at).into();
             }
             let reason = spans::diagnostic(failed_module, &self.entry, &failure);
-            format!("no deployable layout (EIP-170 limit {CODE_LIMIT} B)\n{reason}")
+            format!("no deployable layout (EIP-170 limit {CODE_LIMIT} B)\n{reason}").into()
         })?;
         if cascade_path.as_ref() == Some(&best.path) {
             println!("  Selected cascade (--cascade 1)");

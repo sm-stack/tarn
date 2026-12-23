@@ -193,9 +193,13 @@ pub(super) fn probe(modules: &[&str], step: &str) -> Result<String> {
     Ok(String::from_utf8(out)?)
 }
 
+fn runs(n: &str) -> Result<u64> {
+    n.parse().map_err(|_| usage("--runs expects a nonnegative integer"))
+}
+
 impl TxProject {
     pub(super) fn execute(self, cmd: &str, args: &[String]) -> Result<()> {
-        let (target, args) = if cmd == "audit" { ethlib::Target::take(args)? } else { (None, args.to_vec()) };
+        let (target, args) = if cmd == "audit" { ethlib::Target::take(args).map_err(|e| usage(e.to_string()))? } else { (None, args.to_vec()) };
         let supplied = if cmd == "audit" {
             args.first().map(|path| audit::input(path)).transpose()?
         } else {
@@ -206,21 +210,20 @@ impl TxProject {
             progress::announce(Path::new("."));
         }
         let done = match (cmd, &args[..]) {
-            ("test", _) => Err("Stateful (kind = \"tx\") projects are tested with Foundry: run 'tarn export --sol && forge test'".into()),
+            ("test", _) => Err(usage("Stateful (kind = \"tx\") projects are tested with Foundry: run 'tarn export --sol && forge test'")),
             ("inspect", []) => inspect::tx("Main"),
             ("inspect", [module]) => inspect::tx(module),
             ("build", []) => self.build(self.optimizer_runs.unwrap_or(500)),
-            ("build", [flag, n]) if flag == "--runs" => self.build(n.parse()?),
+            ("build", [flag, n]) if flag == "--runs" => self.build(runs(n)?),
             ("check", []) => self.check(),
             ("ship", []) => self.ship(self.optimizer_runs.unwrap_or(500)),
-            ("ship", [flag, n]) if flag == "--runs" => self.ship(n.parse()?),
+            ("ship", [flag, n]) if flag == "--runs" => self.ship(runs(n)?),
             ("audit", [] | [_]) if target.is_some() => self.refine(supplied, target.unwrap()),
             ("verify", []) | ("audit", [] | [_]) => self.prove(supplied, cmd == "audit", false).map(drop),
             ("export", [flag]) if flag == "--sol" => self.export(),
-            _ => Err(
-                "Tx commands: check, build [--runs N], verify, ship [--runs N], export --sol, inspect [module], audit [--ethlib[=assume] [--fork osaka|glamsterdam]] [file|0xHEX]"
-                    .into(),
-            ),
+            _ => Err(usage(
+                "Tx commands: check, build [--runs N], verify, ship [--runs N], export --sol, inspect [module], audit [--ethlib[=assume] [--fork osaka|glamsterdam]] [file|0xHEX]",
+            )),
         };
         if done.is_ok() && matches!(cmd, "inspect" | "audit" | "ship") {
             liveness::warn();

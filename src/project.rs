@@ -887,6 +887,10 @@ impl Project {
     }
 }
 
+fn usage(message: impl Into<String>) -> Box<dyn std::error::Error> {
+    diag::Failure::new(diag::Class::Usage, message).into()
+}
+
 fn execute(args: &[String]) -> Result<()> {
     let (cmd, mut rest) = (&args[0], &args[1..]);
     if matches!(cmd.as_str(), "-h" | "--help") || rest == ["--help"] {
@@ -894,7 +898,7 @@ fn execute(args: &[String]) -> Result<()> {
         return Ok(());
     }
     if cmd == "inspect" {
-        if let Some(claim) = closure::request(rest)? {
+        if let Some(claim) = closure::request(rest).map_err(|e| usage(e.to_string()))? {
             return claim.execute();
         }
     }
@@ -902,14 +906,14 @@ fn execute(args: &[String]) -> Result<()> {
         return match rest {
             [_] => inspect::tx("Main"),
             [_, module] => inspect::tx(module),
-            _ => Err("expected inspect --tx [module]".into()),
+            _ => Err(usage("expected inspect --tx [module]")),
         };
     }
     if cmd == "audit" && rest.first().is_some_and(|s| s == "--tx") {
         let (entry, runtime, raw) = match rest {
             [_, entry, runtime] => (entry, runtime, false),
             [_, entry, runtime, flag] if flag == "--raw-entry" => (entry, runtime, true),
-            _ => return Err("expected audit --tx <entry> <runtime.hex> [--raw-entry]".into()),
+            _ => return Err(usage("expected audit --tx <entry> <runtime.hex> [--raw-entry]")),
         };
         let supplied = audit::input(runtime)?;
         return audit::tx(entry, raw, audit::Claim { code: &supplied, embedded: &[], immutables: 0, creation: None, files: &["Witness".into(), "Creation".into()], export: false }, true).map(drop);
@@ -918,7 +922,7 @@ fn execute(args: &[String]) -> Result<()> {
         return match rest {
             [flag, dir] if flag == "--tx" && !dir.starts_with('-') => tx::init(Path::new(dir), &InitLibrary::find()),
             [dir] if !dir.starts_with('-') => init(Path::new(dir)),
-            _ => Err(INIT_USAGE.into()),
+            _ => Err(usage(INIT_USAGE)),
         };
     }
     if cmd == "doctor" && rest.is_empty() {
@@ -927,14 +931,14 @@ fn execute(args: &[String]) -> Result<()> {
     if cmd == "ethlib" {
         return match rest {
             [what] if what == "fetch" => ethlib::fetch(),
-            _ => Err("expected ethlib fetch".into()),
+            _ => Err(usage("expected ethlib fetch")),
         };
     }
     if let Some(project) = tx::manifest()? {
         return project.execute(cmd, rest).map_err(diag::tx);
     }
     if cmd == "audit" && rest.iter().any(|arg| arg.starts_with("--ethlib")) {
-        return Err("audit --ethlib is for stateful projects (kind = \"tx\" in Tarn.toml)".into());
+        return Err(usage("audit --ethlib is for stateful projects (kind = \"tx\" in Tarn.toml)"));
     }
     let mut jobs = None;
     let mut opt_jobs = None;
@@ -950,9 +954,9 @@ fn execute(args: &[String]) -> Result<()> {
                 "-j" | "--opt-jobs" => {
                     let slot = if arg == "-j" { &mut jobs } else { &mut opt_jobs };
                     if slot.is_some() {
-                        return Err(format!("duplicate {arg}").into());
+                        return Err(usage(format!("duplicate {arg}")));
                     }
-                    let error = || format!("{arg} expects a positive integer");
+                    let error = || usage(format!("{arg} expects a positive integer"));
                     let (n, more) = rest.split_first().ok_or_else(error)?;
                     *slot = Some(n.parse::<usize>().ok().filter(|&n| n > 0).ok_or_else(error)?);
                     rest = more;
@@ -961,12 +965,12 @@ fn execute(args: &[String]) -> Result<()> {
                 "--no-cache" if !no_cache => no_cache = true,
                 "--checker" if cmd == "audit" => {
                     if checker.is_some() {
-                        return Err("duplicate --checker".into());
+                        return Err(usage("duplicate --checker"));
                     }
                     let (value, more) = rest
                         .split_first()
-                        .ok_or("--checker expects leanchecker, leap or both")?;
-                    checker = Some(audit::Checker::parse(value)?);
+                        .ok_or_else(|| usage("--checker expects leanchecker, leap or both"))?;
+                    checker = Some(audit::Checker::parse(value).map_err(|e| usage(e.to_string()))?);
                     rest = more;
                 }
                 // Internal regression harness only. No ambient configuration
@@ -1019,11 +1023,11 @@ fn execute(args: &[String]) -> Result<()> {
                 runs = Some(
                     value
                         .parse::<u64>()
-                        .map_err(|_| "--runs expects a nonnegative integer")?,
+                        .map_err(|_| usage("--runs expects a nonnegative integer"))?,
                 );
                 rest = more;
             }
-            _ => return Err(HELP.into()),
+            _ => return Err(usage(HELP)),
         }
     }
     let mut fuzz = None;
@@ -1033,22 +1037,22 @@ fn execute(args: &[String]) -> Result<()> {
                 .parse::<usize>()
                 .ok()
                 .filter(|&n| n > 0)
-                .ok_or("--fuzz expects a positive integer")?,
+                .ok_or_else(|| usage("--fuzz expects a positive integer"))?,
         );
         rest = &[];
     }
     if cmd == "export" {
         if rest != ["--sol"] {
-            return Err(HELP.into());
+            return Err(usage(HELP));
         }
         rest = &[];
     }
     if cmd == "deploy" && !rest.is_empty() {
         let [flag, url, broadcast] = rest else {
-            return Err(HELP.into());
+            return Err(usage(HELP));
         };
         if flag != "--rpc-url" || broadcast != "--broadcast" {
-            return Err(HELP.into());
+            return Err(usage(HELP));
         }
         let p = open()?;
         return p.deploy(p.optimizer_runs.unwrap_or(200), Some(url));
@@ -1058,7 +1062,7 @@ fn execute(args: &[String]) -> Result<()> {
         rest = &[];
     }
     if cmd == "init" || !rest.is_empty() {
-        return Err(HELP.into());
+        return Err(usage(HELP));
     }
     let mut p = open()?;
     let runs = runs.or(p.optimizer_runs).unwrap_or(200);
@@ -1072,15 +1076,16 @@ fn execute(args: &[String]) -> Result<()> {
         "deploy" => p.deploy(runs, None),
         "verify" => p.verify(runs).map(drop),
         "export" => p.solidity(runs),
-        _ => return Err(HELP.into()),
+        _ => return Err(usage(HELP)),
     }
     .map_err(|e| diag::locate(&p, cmd, e))
 }
 
 pub fn run(args: &[String]) {
     if let Err(e) = execute(args) {
-        eprintln!("tarn: {}", diag::render(&e.to_string()));
-        std::process::exit(1);
+        let (text, class) = diag::report(&*e);
+        eprintln!("tarn: {text}");
+        std::process::exit(if class == Some(diag::Class::Usage) { 2 } else { 1 });
     }
 }
 

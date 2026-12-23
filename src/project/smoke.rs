@@ -141,6 +141,39 @@ fn low_level_outputs_make_their_directory() {
 }
 
 #[test]
+fn usage_errors_exit_with_two_and_manifest_errors_with_one() {
+    // Arrange
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    fs::create_dir(dir.join("src")).unwrap();
+    fs::write(dir.join("src/Main.lean"), "").unwrap();
+    let manifest = |test: &str| fs::write(dir.join("Tarn.toml"),
+        format!("name = 'p'\ntarn_path = {:?}\n[[test]]\nname = 'case'\n{test}\n", env!("CARGO_MANIFEST_DIR"))).unwrap();
+    manifest("returns = []");
+
+    // Act and assert: the command line.
+    for args in [&["build", "--runs", "x"][..], &["build", "--runs"], &["build", "--strict-trials", "--strict-trials"],
+        &["test", "--fuzz", "0"], &["init"], &["inspect", "--claim"]] {
+        let (code, log) = refused(dir, args);
+        assert_eq!(code, Some(2), "{args:?}\n{log}");
+        assert!(!log.contains("error ·"), "{args:?}\n{log}");
+    }
+    // The manifest, before Lake or a trial runs.
+    for (test, why) in [
+        ("returns = ['nine']", "case: returns in Tarn.toml"),
+        ("revert = '0x1'", "case: revert in Tarn.toml"),
+        ("returns = []\ncalldata_file = 'none.bin'", "calldata_file none.bin"),
+        ("", "set exactly one of returns or revert"),
+        ("returns = []\n[build]\nframes = ['no name']", "build.frames must contain Lean names"),
+    ] {
+        manifest(test);
+        let (code, log) = refused(dir, &["build"]);
+        assert_eq!(code, Some(1), "{test}\n{log}");
+        assert!(log.starts_with("tarn: config error · [E012]") && log.contains(why), "{test}\n{log}");
+    }
+}
+
+#[test]
 fn optimizer_jobs_must_be_positive_and_unique() {
     let temp = tempfile::tempdir().unwrap();
     for command in ["build", "verify", "audit"] {

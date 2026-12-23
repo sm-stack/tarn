@@ -63,6 +63,85 @@ const TX_HINTS: &[(&str, &[&str], &str)] = &[
     ("E019", &["the reader cannot read"], "Lean's own arithmetic on .val has no opcode. On U256 write `let r ← x % (2 : U256)` in place of x.val % 2, and on words (.val) use wmul, wdiv, wmod, wand, wor, wshl and wshr. A test is a comparison of words."),
 ];
 
+/// Whose error it is. Every code has one, and an error without a code can
+/// say its own.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Class {
+    /// The command line. The exit code is 2, and 1 for all others.
+    Usage,
+    /// Tarn.toml, the toolchain or the library it names.
+    Config,
+    /// The Lean source, or a limit of the EVM or of Tarn that it exceeds.
+    Source,
+    /// A test or bench that the source does not satisfy, or that needs more
+    /// gas than a transaction has.
+    Workload,
+    /// A trial or a proof failed where it should not.
+    Internal,
+}
+
+impl fmt::Display for Class {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Usage => "usage error",
+            Self::Config => "config error",
+            Self::Source => "source error",
+            Self::Workload => "workload error",
+            Self::Internal => "internal error",
+        })
+    }
+}
+
+/// An error that knows its class, whatever words are in it.
+#[derive(Debug)]
+pub(super) struct Failure {
+    class: Class,
+    message: String,
+}
+
+impl Failure {
+    pub(super) fn new(class: Class, message: impl Into<String>) -> Self {
+        Self { class, message: message.into() }
+    }
+}
+
+impl fmt::Display for Failure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for Failure {}
+
+/// The class of a code, by its three digits.
+fn class_of(code: &str) -> Class {
+    match code {
+        "012" | "013" | "015" | "018" => Class::Config,
+        "016" => Class::Internal,
+        _ => Class::Source,
+    }
+}
+
+/// What the command line prints of an error, and its class where one is known.
+pub(super) fn report(error: &(dyn std::error::Error + 'static)) -> (String, Option<Class>) {
+    let message = error.to_string();
+    let (text, class) = match error.downcast_ref::<Failure>() {
+        Some(f) if f.class == Class::Config => (render(&message), Some(f.class)),
+        // Words of a user's test must not pick a code for these.
+        Some(f) => (message, Some(f.class)),
+        None => {
+            let text = render(&message);
+            let class = text.strip_prefix("[E").and_then(|t| t.get(..3)).map(class_of);
+            (text, class)
+        }
+    };
+    match class {
+        // The help is a page and not a line.
+        None | Some(Class::Usage) => (text, class),
+        Some(c) => (format!("{c} · {text}"), class),
+    }
+}
+
 #[derive(Debug)]
 struct Diag<'a> {
     code: &'static str,
@@ -308,6 +387,9 @@ impl<'a> Diag<'a> {
             "expected a four-byte selector",
             "value exceeds the revm test sender",
             "exactly one of returns",
+            " in Tarn.toml: ",
+            "build.frames",
+            "max_module_bytes must be",
             "add a [[test]]",
             "missing src/Main.lean",
         ]) {
@@ -406,6 +488,9 @@ pub(super) fn render(message: &str) -> String {
 
 /// An error of a stateful project, with its hint.
 pub(super) fn tx(error: Box<dyn std::error::Error>) -> Box<dyn std::error::Error> {
+    if error.is::<Failure>() {
+        return error;
+    }
     let message = error.to_string();
     match Diag::classify_tx(&message) {
         Some(d) => match at_dispatch(Path::new(".."), &d.location).filter(|l| l.starts_with("tx_") || !d.hint.contains("tx_dispatch")) {
@@ -444,6 +529,9 @@ pub(super) fn locate(
     cmd: &str,
     error: Box<dyn std::error::Error>,
 ) -> Box<dyn std::error::Error> {
+    if error.is::<Failure>() {
+        return error;
+    }
     let message = error.to_string();
     if !Diag::classify(&message).is_some_and(|d| d.wants_source() && !d.location.contains(':')) {
         return error;
@@ -620,6 +708,31 @@ mod tests {
         assert!(Diag::classify("Usage: tarn").is_none());
         for usage in [super::super::HELP, super::super::INIT_USAGE] {
             assert_eq!(render(usage), usage);
+        }
+    }
+
+    #[test]
+    fn every_error_with_a_code_or_a_class_says_whose_it_is() {
+        // Arrange: what a user's test is called must not pick a code.
+        let typed = |class, text: &str| -> Box<dyn std::error::Error> { Failure::new(class, text).into() };
+        let cases: [(Box<dyn std::error::Error>, &str, Option<Class>); 8] = [
+            (typed(Class::Usage, super::super::HELP), "New stateful contract", Some(Class::Usage)),
+            (typed(Class::Config, "unknown ABI function f"), "config error · [E002]", Some(Class::Config)),
+            ("a: returns in Tarn.toml: bad digit".into(), "config error · [E012]", Some(Class::Config)),
+            ("build.frames: unknown definition f".into(), "config error · [E012]", Some(Class::Config)),
+            ("exceeds EIP-170".into(), "source error · [E009]", Some(Class::Source)),
+            (typed(Class::Workload, "test 'EIP-170' differs"), "workload error · test", Some(Class::Workload)),
+            (typed(Class::Internal, "timeout"), "internal error · timeout", Some(Class::Internal)),
+            ("3 failed".into(), "3 failed", None),
+        ];
+
+        for (error, text, class) in cases {
+            // Act
+            let (shown, found) = report(&*error);
+
+            // Assert
+            assert!(shown.starts_with(text), "{shown}");
+            assert_eq!(found, class, "{shown}");
         }
     }
 

@@ -1,3 +1,5 @@
+//! The [[test]] and [[bench]] cases of a manifest: their inputs and what
+//! each expects.
 use super::*;
 use ruint::aliases::U256;
 
@@ -17,6 +19,19 @@ impl Word {
     }
 }
 
+/// How a completed call ended.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Answer {
+    reverts: bool,
+    data: Vec<u8>,
+}
+
+impl std::fmt::Display for Answer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} 0x{}", if self.reverts { "revert" } else { "return" }, evmrun::to_hex(&self.data))
+    }
+}
+
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Case {
@@ -33,7 +48,7 @@ pub(super) struct Case {
     pub(super) calldata: Option<std::sync::Arc<[u8]>>,
     value: Option<Word>,
     #[serde(skip)]
-    oracle: Option<(bool, Vec<u8>)>,
+    oracle: Option<Answer>,
     returns: Option<Vec<Word>>,
     revert: Option<String>,
     state_before: Option<toml::Value>,
@@ -121,6 +136,37 @@ impl Case {
         Ok(())
     }
 
+    /// What can be told of a case without the ABI, before any trial.
+    fn validate(&self) -> Result<()> {
+        let named = |e: Box<dyn std::error::Error>| format!("{}: {e}", self.name);
+        if self.selector.is_some() && self.function.is_some() {
+            return Err(format!("{}: choose either fn or selector", self.name).into());
+        }
+        if (self.returns.is_some() && self.revert.is_some())
+            || (!self.benchmark && self.returns.is_none() && self.revert.is_none())
+        {
+            return Err(named("set exactly one of returns or revert".into()).into());
+        }
+        let field = |name: &str, e: Box<dyn std::error::Error>| format!("{}: {name} in Tarn.toml: {e}", self.name);
+        self.declared().map_err(|e| field(if self.revert.is_some() { "revert" } else { "returns" }, e))?;
+        words(self.args.as_deref().unwrap_or_default()).map_err(|e| field("args", e))?;
+        let (_, data) = self.input(&[], None).map_err(named)?;
+        if !evmrun::World::new(&[]).affords(&data) {
+            return Err(field("the input", format!("{} bytes cost more than a transaction can pay", data.len()).into()).into());
+        }
+        Ok(())
+    }
+
+    /// What the manifest says of the answer.
+    fn declared(&self) -> Result<Option<Answer>> {
+        Ok(match (&self.returns, &self.revert) {
+            (Some(xs), None) => Some(Answer { reverts: false, data: words(xs)? }),
+            (None, Some(s)) => Some(Answer { reverts: true, data: bytes(s)? }),
+            (None, None) if self.benchmark => None,
+            _ => return Err("set exactly one of returns or revert".into()),
+        })
+    }
+
     pub(super) fn weight(&self) -> u64 {
         self.weight.unwrap_or(1)
     }
@@ -163,21 +209,16 @@ impl Case {
     }
 
     pub(super) fn expect(&self, out: &evmrun::Outcome) -> Result<()> {
-        let (revert, expected) = match (&self.returns, &self.revert) {
-            (Some(xs), None) => (false, words(xs)?),
-            (None, Some(s)) => (true, bytes(s)?),
-            (None, None) if self.oracle.is_some() => self.oracle.clone().unwrap(),
-            (None, None) if self.benchmark => (false, out.output.clone()),
-            _ => return Err("set exactly one of returns or revert".into()),
+        let expected = match self.declared()? {
+            Some(answer) => answer,
+            None => self.oracle.clone().unwrap_or_else(|| Answer { reverts: false, data: out.output.clone() }),
         };
-        if out.reverted != revert
-            || out.output != expected
+        if out.reverted != expected.reverts
+            || out.output != expected.data
             || (!out.reverted && out.error.is_some())
         {
             return Err(format!(
-                "expected {} 0x{}, got {} 0x{} ({} gas)",
-                if revert { "revert" } else { "return" },
-                evmrun::to_hex(&expected),
+                "expected {expected}, got {} 0x{} ({} gas)",
                 out.error.as_deref().unwrap_or("return"),
                 evmrun::to_hex(&out.output),
                 out.gas
@@ -305,7 +346,7 @@ impl Project {
                 .checked_add(case.weight())
                 .ok_or("total benchmark weight overflow")?;
         }
-        Ok(())
+        self.test.iter().chain(&self.bench).try_for_each(Case::validate)
     }
 
     /// In a benchmark-only project, check unlabelled inputs against
@@ -330,7 +371,7 @@ impl Project {
                 if calls != 0 {
                     return Err(format!("{} uses a precompile. Set returns or revert for this benchmark", case.name).into());
                 }
-                case.oracle = Some((status == "revert", output));
+                case.oracle = Some(Answer { reverts: status == "revert", data: output });
             }
         }
         Ok(cases)
@@ -346,6 +387,15 @@ impl Project {
             .filter(|c| all_revert || c.revert.is_none())
             .cloned()
             .collect()
+    }
+
+    /// Every function a case names is in the ABI, one that no trial prices too.
+    pub(super) fn resolve_cases(&self, module: &str) -> Result<()> {
+        let mut cases = [self.test.clone(), self.bench.clone()].concat();
+        if cases.iter().any(|c| c.function.is_some()) {
+            resolve(&mut cases, &deploy::abi_json(&self.abi(module)?))?;
+        }
+        Ok(())
     }
 
     pub(super) fn workload(&self, module: &str) -> Result<Vec<Case>> {
@@ -401,6 +451,33 @@ mod tests {
         }
         assert!(read_calldata(&root, &root.join("bad.hex")).is_err());
         assert!(read_calldata(&root, Path::new("..")).is_err());
+    }
+
+    #[test]
+    fn a_manifest_is_refused_before_any_trial() {
+        for (table, fields, why) in [
+            ("test", "", "set exactly one of returns or revert"),
+            ("test", "returns = []\nrevert = ''", "set exactly one of returns or revert"),
+            ("bench", "returns = []\nrevert = ''", "set exactly one of returns or revert"),
+            ("test", "returns = ['2x']", "case: returns in Tarn.toml: "),
+            ("test", "revert = '0x123'", "case: revert in Tarn.toml: "),
+            ("bench", "args = ['-1']", "case: args in Tarn.toml: "),
+            ("bench", "selector = '0x1234'", "expected a four-byte selector"),
+            ("bench", "selector = '0x12345678'\nfn = 'f'", "choose either fn or selector"),
+            ("bench", "value = '0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff'", "sender's balance"),
+        ] {
+            // Arrange
+            let mut p: Project = toml::from_str(&format!("name='p'\n[[{table}]]\nname='case'\n{fields}")).unwrap();
+
+            // Act
+            let error = p.validate_cases().unwrap_err();
+
+            // Assert
+            assert!(error.to_string().contains(why), "{fields}: {error}");
+            assert_eq!(diag::report(&*error).1, Some(diag::Class::Config), "{fields}: {error}");
+        }
+        let mut bench: Project = toml::from_str("name='p'\n[[bench]]\nname='case'").unwrap();
+        bench.validate_cases().unwrap();
     }
 
     #[test]
