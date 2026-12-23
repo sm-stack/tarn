@@ -1,0 +1,65 @@
+---
+title: Stateful Contracts
+description: Create, prove and test an EVM contract with storage, events and custom errors, from tarn init --tx to forge test.
+showAskAi: false
+---
+
+# Stateful Contracts [Storage, events and calls, from `tarn init --tx` to `forge test`]
+
+A stateful project compiles a contract with storage, events, custom errors,
+`msg.sender`, immutables, a constructor and calls of other contracts. The
+theorem is the same as for a stateless one: the runtime computes the Lean
+source, for every call and every state of the account.
+
+:::note
+Stateful projects came after `v0.1.0-beta.1`. Build `tarn` from a checkout, as
+in [Installation](/getting-started/installation).
+:::
+
+## Create, prove and test
+
+With [Foundry](https://getfoundry.sh/) installed:
+
+```sh
+tarn init --tx mycounter
+cd mycounter
+tarn check
+tarn ship
+tarn export --sol && forge test
+```
+
+The contract is `formal/Main.lean`. This is a method of it:
+
+```lean
+storage! Counter { value : U256 }
+
+event! Incremented (indexed who : Address) (value : U256)
+
+error! LimitReached (value : U256)
+
+@[external "increment()(uint256)"]
+def increment : Tx U256 := tarn_do
+  let sender ← caller
+  let old ← Counter.value.get
+  Core.req (old < 100) (LimitReached old)
+  let new ← old + (1 : U256)
+  Counter.value.set new
+  Incremented.emit (Address.ofWord sender) new
+  return new
+```
+
+`+`, `-`, `*`, `/` and `%` are checked as in Solidity. `tarn export --sol` writes
+an interface with the events and errors, and a library that deploys the proved
+bytes.
+
+## Go on
+
+- The [tutorial](https://github.com/sm-stack/tarn/blob/main/docs/user-guide.md#tutorial-your-first-stateful-contract)
+  is for Solidity developers. It sets the Lean beside the Solidity, adds a
+  method with its Foundry test and proves a property of it.
+- [examples/vault](https://github.com/sm-stack/tarn/tree/main/examples/vault)
+  holds an ERC-20 token for many depositors. Its proofs cover reentrancy, share
+  prices and that the owner cannot keep a holder from leaving.
+- [benchmarks/erc20](https://github.com/sm-stack/tarn/tree/main/benchmarks/erc20)
+  compares a proved ERC-20 with OpenZeppelin, Solmate and Solady.
+- [Current limits](/reference/limits) says what the theorems leave out.

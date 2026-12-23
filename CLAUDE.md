@@ -77,11 +77,12 @@ the Rust check (`lift.rs`) runs first.
   checkers and their soundness, the reader of ordinary functions, `Gen`.
 - `src/`: the optimizer, a library plus the `tarn` binary.
 - `evmrun/`: a workspace crate over revm (Osaka), library and binary.
-- `examples/` contains clz, highlevel, rom and swar. Find the SWAR example
-  in `examples/highlevel/baby` and measurements in `examples/swar`.
-- `benchmarks/` has 11 benchmarks covering airbender, broadcaster,
-  curve-stableswap, falcon512, lean-sphincs-144, lean-sphincs-160,
-  lean-xmss-160, mldsa, nitro-p384, ziren and zklighter.
+- `examples/` contains clz, highlevel, rom, swar and the stateful vault. Find
+  the SWAR example in `examples/highlevel/baby` and measurements in
+  `examples/swar`.
+- `benchmarks/` has the stateful erc20 and 11 stateless benchmarks covering
+  airbender, broadcaster, curve-stableswap, falcon512, lean-sphincs-144,
+  lean-sphincs-160, lean-xmss-160, mldsa, nitro-p384, ziren and zklighter.
 - `tests/` contains straight, control, hash, do, array and meaning rule
   suites plus project fixtures. `tests/foundry` uses the Solidity export of
   stateful projects under `forge test`.

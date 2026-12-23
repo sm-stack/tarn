@@ -1,11 +1,15 @@
 # From a Lean contract to audited EVM bytecode
 
-Tarn is a language for verified stateless components. Use it to write a
-verifier or math kernel and prove that its EVM runtime implements the Lean
-function. Tarn currently targets stateless/view contracts. It does not
-yet support contract storage (`SLOAD`/`SSTORE`), transient storage, events
-(`LOG*`), `msg.sender` or state-modifying external `CALL`. Keep state changes
-and access control in the caller.
+Tarn is a language for verified contracts. Write one in Lean and get EVM
+bytecode with a proof that it does what the source says. There are two kinds of
+project:
+
+- A stateless one is a verifier or a math kernel: a function of its calldata,
+  as `pure` in Solidity. The quickstart below creates one, and most of this
+  guide is about them.
+- A stateful one has storage, events, `msg.sender` and calls of other
+  contracts. Start with
+  [the stateful tutorial](#tutorial-your-first-stateful-contract).
 
 ## Five-minute quickstart
 
@@ -956,10 +960,19 @@ send the decoded `sum.creation.hex` as transaction data without a recipient.
 The ten-byte creation prefix uses PUSH0. Select a chain supporting Shanghai
 and every opcode used by the runtime.
 
-### Stateful projects
+## Tutorial: your first stateful contract
 
-A contract with storage, events or external calls is a project with
-`kind = "tx"`. Start with a counter that is complete:
+This is for a Solidity developer who has not used Lean. You start with a
+counter, add a method, test it with Foundry and prove one property of it. Then
+you read a vault that holds an ERC-20 token.
+
+You need [Foundry](https://getfoundry.sh/) and `tarn` on your path, built from
+the checkout as in the [quickstart](#five-minute-quickstart): the release
+`v0.1.0-beta.1` has no stateful projects yet. `tarn doctor` says what is missing.
+
+### 1. Create and build it
+
+In any directory:
 
 ```sh
 tarn init --tx mycounter
@@ -969,9 +982,192 @@ tarn ship
 tarn export --sol && forge test
 ```
 
+- `tarn check` reads the contract. It is the quick one to run while you edit.
+- `tarn ship` compiles it, proves that the bytecode does what the source says
+  and audits the proofs. The last line says `fresh Tx replay passed`.
+- `tarn export --sol` writes a Solidity interface and a deployment library to
+  `out/`, and `forge test` runs `test/Mycounter.t.sol` with them.
+
 The first command that builds also compiles the Tarn library, if that was not
 done yet. This may take a few minutes, and `tarn` shows each module as it is
 done. `tarn init --tx` says whether the library is built already.
+
+### 2. Read the contract
+
+Open `formal/Main.lean`. In Solidity its middle would be this:
+
+```solidity
+uint256 value;
+event Incremented(address indexed who, uint256 value);
+error LimitReached(uint256 value);
+
+function increment() external returns (uint256) {
+    if (value >= 100) revert LimitReached(value);
+    value += 1;
+    emit Incremented(msg.sender, value);
+    return value;
+}
+```
+
+| Solidity | Here |
+| --- | --- |
+| `uint256 value;` | `storage! Counter { value : U256 }` |
+| `mapping(address => uint256) shares;` | `shares : Mapping Address U256` among the fields |
+| `uint256 old = value;` | `let old ← Counter.value.get` |
+| `value = x;` | `Counter.value.set x` |
+| `shares[who]`, `shares[who] = x` | `Vault.shares.get who`, `Vault.shares.set who x` |
+| `a + b`, checked | `let c ← a + b` |
+| `if (!ok) revert LimitReached(old);` | `Core.req ok (LimitReached old)` |
+| `msg.sender` | `let sender ← caller`, then `Address.ofWord sender` |
+| `address(this)` | `let self ← address`, a word |
+| `emit Incremented(who, x);` | `Incremented.emit who x` |
+| `address immutable owner;` | `immutables! Config { owner : Address }` |
+| `external view returns (uint256)` | `@[external "count()(uint256)"]` and the result type `View U256` |
+| `external returns (uint256)` | The same with `Tx U256` |
+
+`←` runs a step that can read, write or revert, and names its result. `:=`
+only names a value. A method is part of the contract once `tx_dispatch` lists
+it.
+
+### 3. Add a method
+
+In `formal/Main.lean`, replace the line that starts with `tx_dispatch` by this:
+
+```lean
+/-- Adds `amount` and returns the new count. Past 100 it reverts. -/
+@[external "increase(uint256)(uint256)"]
+def increase (amount : U256) : Tx U256 := tarn_do
+  let sender ← caller
+  let old ← Counter.value.get
+  let new ← old + amount
+  Core.req (new ≤ 100) (LimitReached old)
+  Counter.value.set new
+  Incremented.emit (Address.ofWord sender) new
+  return new
+
+tx_dispatch dispatch [count, increment, increase]
+```
+
+In `test/Mycounter.t.sol`, put a test of it before the last `}`:
+
+```solidity
+    function testIncrease() external {
+        IMycounter counter = MycounterDeploy.deploy(41);
+
+        require(counter.increase(9) == 50, "increase returns the new count");
+
+        (bool ok,) = address(counter).call(abi.encodeCall(counter.increase, (51)));
+        require(!ok && counter.count() == 50, "past 100 nothing changes");
+    }
+```
+
+Build and test again. A build removes the old export, so export each time:
+
+```sh
+tarn check
+tarn ship
+tarn export --sol && forge test
+```
+
+For a quicker round while you edit, `tarn build && tarn export --sol && forge test`
+leaves out the audit. The export still proves the bytes that it writes.
+
+Where the source has a mistake, `tarn check` names the line and says what to
+write. The commonest is `let new ← old + 1`: give the literal its type, as in
+`old + (1 : U256)`.
+
+### 4. Prove something about it
+
+`tarn ship` has proved that the bytecode does what `Main.lean` says. Whether
+`Main.lean` says what you meant is for you to state. Create `formal/Spec.lean`:
+
+```lean
+/- What the counter promises, proved of Main.lean. -/
+import Statements
+import Tarn.Tx.Rules
+import Tarn.Tx.Frame
+
+open Tarn hiding dispatch
+open Tarn.Tx
+
+/-- An `increase` that returns added exactly `amount`, and the count is still
+    at most 100. -/
+theorem increase_result (cd : TxCall) (s : Own) (amount : U256) :
+    let old := s.slot Counter.value % W
+    Run.wp (fun _ _ _ => True) ((increase amount >>= fun new => pure [new.val]) cd s) fun
+      | .returns out t =>
+        out = [old + amount.val] ∧ t.slot Counter.value % W = old + amount.val ∧ old + amount.val ≤ 100
+      | .reverts _ | .halts => True
+      | _ => False := by
+  simp +contextual only [increase, Counter.value.get, Counter.value.set, Incremented.emit, tx_wp, tx_frame]
+  exact fun _ most _ => most
+
+/-- info: 'increase_result' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms increase_result
+```
+
+In `formal/lakefile.toml`, add the file to the last line:
+
+```toml
+roots = ["Main", "Statements", "Witness", "Creation", "Spec"]
+```
+
+```sh
+tarn inspect --claim Spec.increase_result
+```
+
+This checks the proof and lists what the theorem says and rests on. Read the
+theorem from its middle. `cd` is any call and `s` any state before it.
+`Run.wp` says what holds of each way that `increase` can end:
+
+- `.returns out t`: it returned the words `out` and left the state `t`. The
+  three claims after it are the new count, that it is stored, and the limit.
+- `.reverts` or `.halts`: nothing is claimed. A counter that always reverts
+  would pass too, so the Foundry test is still worth having.
+- Anything else, such as a SELFDESTRUCT, never happens.
+
+`fun _ _ _ => True` lets other contracts answer whatever they like. The counter
+calls none. `W` is 2^256, and `simp` with the sets `tx_wp` and `tx_frame` steps
+through the method for you.
+
+`tarn ship` does not build `Spec.lean`, so run the last command, or
+`(cd formal && lake build +Spec)`, when you change either file.
+
+### 5. Read a vault
+
+[examples/vault](../examples/vault) is a contract of the size you may want to
+write: deposits of an ERC-20 token, shares, an owner, a cap, a pause and a lock
+against reentrancy. The same commands build it. From the root of the Tarn
+checkout:
+
+```sh
+cd examples/vault
+tarn check
+tarn ship
+tarn export --sol && forge test
+(cd formal && lake build +Spec)
+```
+
+Read these in order:
+
+1. [formal/Main.lean](../examples/vault/formal/Main.lean), the contract. Start at
+   `deposit`: the checks, then every write, then the call of the token.
+2. [test/Vault.t.sol](../examples/vault/test/Vault.t.sol), which deploys it with
+   `VaultDeploy.deploy(asset, owner, cap)` and calls it with tokens that return
+   nothing, refuse or call back.
+3. [formal/Spec.lean](../examples/vault/formal/Spec.lean), for whatever the token
+   answers or calls. `redeem_open` says that neither the pause nor the cap
+   keeps a holder from leaving. The [README](../examples/vault/README.md) lists
+   every theorem and what none of them covers.
+
+The next section is the reference for all of this. For an ERC-20 beside
+OpenZeppelin, Solmate and Solady see
+[benchmarks/erc20](../benchmarks/erc20/README.md).
+
+## Stateful projects
+
+A contract with storage, events or external calls is a project with
+`kind = "tx"`. `tarn init --tx mycounter` writes one that is complete:
 
 | File | Contents |
 | --- | --- |
@@ -1071,7 +1267,7 @@ another module write `tx_inline <helper>` before `tx_dispatch`. A helper that
 reverts, loops or writes is a `Tx`, and one that calls itself has to become a
 `for`.
 
-#### Export to Foundry
+### Export to Foundry
 
 `tarn export --sol` verifies the runtime and the constructor, building them
 first if there are none, and writes three files under `out/`. A project named
