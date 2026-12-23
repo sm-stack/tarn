@@ -20,5 +20,6 @@ def main (args : List String) : IO Unit := do
   unless code == 0 do throw (IO.userError s!"the optimizer exited with {code}")
   Tarn.Tx.DAG.emitEntry "Witness" "Witness" _root_.@ENTRY@.read image.length "@NAMESPACE@"
   -- The entry that `tx_segments` checks: `Tidying.find`'s, or what `fuse`
-  -- leaves. tarn compares the number with the names in Statements.
-  IO.println s!"arms {_root_.@ENTRY@.read.tidied.1.body.methods.length}"
+  -- leaves. tarn compares the number with the names in Statements. After it
+  -- stands how many methods are asked for one after another.
+  IO.println s!"arms {_root_.@ENTRY@.read.tidied.1.body.methods.length} {linear_methods% _root_.@ENTRY@}"

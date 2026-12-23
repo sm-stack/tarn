@@ -215,6 +215,21 @@ The reader tests one key for each method, the selector with bit 32 set for
 short calldata, so `fallback` stands once in the code. `encodedCall` holds
 with either part, `route_empty` and `route_miss` say when they run.
 
+`tx_dispatch entry [f, g, ..] hybrid k` asks for the first `k` methods in the
+order given, as a table does by default, and finds the others by halves of
+their selectors, down to leaves of three. `receive` can follow, `fallback`
+cannot: each leaf would end in the whole of it. The statement does not know of
+it. `entry` is `dispatch` or `route` over `entry.methods` as always, and
+`entry.methods.split` proves that the search runs as the table, by
+[`tree_split`](ExternalProof.lean): a comparison with any number leaves the
+methods on its side. It rests on no order of the selectors and on no claim
+that they differ. The reader then takes `<` as it takes any test, so no rule
+of the checker is new. On the 32 methods of
+[tests/wide](../../../tests/wide/README.md#a-hybrid-table) the last ones cost
+up to 483 gas less, and the first few that are no longer asked for in turn up
+to 67 more. So the order of the list still matters: the methods called most
+go first, and `k` is how many of them there are.
+
 `External.encodedCall_wp` and `encodedRoute_wp` in [Cases](Cases.lean) join
 `encodedCall` with a claim about the method: the runtime, called with the
 encoding of the arguments, runs a tree whose every allowed path ends in the
@@ -1065,7 +1080,10 @@ what it needs of the whole entry is a literal, checked once.
 
 `tx_segments` without a list of names takes the methods' own, with `receive`
 and `fallback`, and `<method>1`, `<method>2` for the arms after calls.
-`armNames` in [Segments](Segments.lean) is the one place that says so. It asks
+`armNames` in [Segments](Segments.lean) is the one place that says so. In a
+hybrid table the methods come in the order of the search and not in that of
+the list. A side of its comparisons is no arm: `lowerArms` goes on in the one
+it is in. It asks
 for a list where two names would be the same or the entry has no table. A list
 with another number of names than the code has arms is refused before anything
 is proved.
@@ -1080,7 +1098,7 @@ What the commands define beside the theorems, in the namespace they stand in:
 | --- | --- |
 | `tx_segments` | `fused`, `fuses`, `tidied`, `tidies`, `tidy`, `tidyMatch`, `tidyFits`, `tidyCheck<i>`, `upperCheck`, `tries`, `rewriteCheck<i>`, `factsCheck<i>`, `pairsCheck<i>`, `srcGraph`, `midGraph`, `lowGraph`, `idsIndex`, `<arm>Arm`, `<arm>Check`, `armsCheck<i>`, `arms`, `checked`, `imageSize`, `bytecode` |
 | `tx_encoded_call` | `layoutsOK`, `encodedCall` |
-| `tx_dispatch d` | `d`, and below it `methods`, `distinct`, `<method>.same`, `link.<method>`, `specialized`, `ap`, `read`, `stdCore`, `run_eq` |
+| `tx_dispatch d` | `d`, and below it `methods`, of a hybrid table `methods.first`, `methods.others`, `methods.leaf<i>` and `methods.split`, `distinct`, `<method>.same`, `link.<method>`, `specialized`, `ap`, `read`, `stdCore`, `run_eq` |
 
 They are in `Verified` or in the project's namespace, which no other file
 should add to. Only `bytecode` and `encodedCall` are claims to cite.
@@ -1269,8 +1287,10 @@ schedules, one with few moves before an operation and one with a wider search,
 and each is tried also with the words popped that the arm does not use. The
 cheapest for each arm are put together twice, by gas and bytes and then by gas
 alone, since a revert that two arms share is counted in the bytes of one. Where the contract has a
-`receive`, the arms are those behind the test for calldata. The first 128
-arms can have a schedule of their own (`ARMS`), and a build of more says so.
+`receive`, the arms are those behind the test for calldata. Where a table is
+split by a comparison the dispatch goes on on both sides, and the arms are
+numbered as they are laid out. The first 128 arms can have a schedule of their
+own (`ARMS`), and a build of more says so.
 
 The two wider schedules take most of the time of a build, and arms without a
 loop keep them too, so neither the kind of an arm nor a limit on the work can

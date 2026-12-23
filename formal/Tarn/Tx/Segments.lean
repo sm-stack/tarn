@@ -232,15 +232,35 @@ private def addUpper (body w : Ident) : CommandElabM Unit := do
 private def innerNames (m : String) (p : Flow) : List String :=
   (List.range p.methods.length).map fun i => s!"{m}{i+1}"
 
-/-- The names of the arms of `p`, whose choices lead to `doors` in turn. -/
-private def doorNames (p : Flow) (doors : List String) : Option (List String) :=
+/-- What the choices of a table lead to: a method and what is asked for after
+    it, or two halves. -/
+private inductive Doors where
+  | last (method : String)
+  | next (method : String) (rest : Doors)
+  | halves (low high : Doors)
+
+private def Doors.each : List String → Option Doors
+  | [] => none
+  | [m] => some (.last m)
+  | m::ms => (.next m ·) <$> each ms
+
+private def Doors.after (first : List String) (rest : Doors) : Doors := first.foldr .next rest
+
+private def Doors.of : External.Search → Option Doors
+  | .leaf ms => Doors.each (ms.toList.map (·.getString!))
+  | .fork _ a b => return .halves (← of a) (← of b)
+
+/-- The names of the arms of `p`, whose choices lead to `doors`: those of
+    `Flow.methods`, in its order, which need not be the order of the table. -/
+private def doorNames (p : Flow) (doors : Doors) : Option (List String) :=
   match p,doors with
-  | .choose _ (.method a) b,m::d::ds => (m :: innerNames m a ++ ·) <$> doorNames b (d::ds)
-  | .choose _ a b,m::d::ds => (innerNames m a ++ ·) <$> doorNames b (d::ds)
-  | .method a,[m] => some (m :: innerNames m a)
-  | .choose .., [m] => some (innerNames m p)
+  | .choose _ (.method a) b,.next m ds => (m :: innerNames m a ++ ·) <$> doorNames b ds
+  | .choose _ a b,.next m ds => (innerNames m a ++ ·) <$> doorNames b ds
+  | .choose _ a b,.halves low high => return (← doorNames a low) ++ (← doorNames b high)
+  | .method a,.last m => some (m :: innerNames m a)
+  | .choose .., .last m => some (innerNames m p)
   | .require _ _ q,ds | .read _ _ q,ds | .arg _ _ q,ds => doorNames q ds
-  | _,[m] => some (innerNames m p)
+  | _,.last m => some (innerNames m p)
   | _,_ => none
 
 /-- The names of the arms where `tx_segments` gives none: an arm of the table
@@ -253,12 +273,25 @@ private def armNames (at_ : Syntax) (src : Name) (body : Flow) : CommandElabM (A
   let some (_,ms) := (External.tables.getState env).find? (·.1 == src)
     | throwErrorAt at_ "{src} has no table of methods to name its arms by, {ask}"
   let (receive,fallback) := (((External.doors.getState env).find? (·.1 == src)).map (·.2)).getD (false,false)
-  let doors := cond receive ["receive"] [] ++ ms.toList.map (·.getString!) ++ cond fallback ["fallback"] []
-  let some names := doorNames body doors
-    | throwErrorAt at_ "the arms of {src} are not one for each of {doors}, {ask}"
+  let table := cond receive ["receive"] [] ++ ms.toList.map (·.getString!) ++ cond fallback ["fallback"] []
+  let doors := match (External.searches.getState env).find? (·.1 == src) with
+    | none => Doors.each table
+    | some (_,k,s) => Doors.after (table.take (k + cond receive 1 0)) <$> Doors.of s
+  let some names := doors.bind (doorNames body)
+    | throwErrorAt at_ "the arms of {src} are not one for each of {table}, {ask}"
   if let some x := names.find? fun x => 1 < names.count x then
     throwErrorAt at_ "two arms of {src} would be {x}, {ask}"
   return names.toArray.map fun x => mkIdent (.mkSimple x)
+
+/-- How many methods the table of an entry asks for one after another, where
+    `hybrid` could find them by halves: 0 without a table, with a `fallback`
+    and where it is hybrid. -/
+elab "linear_methods% " f:ident : term => do
+  let src ← realizeGlobalConstNoOverloadWithInfo f
+  let env ← getEnv
+  let mine {α : Type} (xs : Array (Name × α)) := (xs.find? (·.1 == src)).map (·.2)
+  if (mine (External.searches.getState env)).isSome || (mine (External.doors.getState env)).any (·.2) then return toExpr 0
+  return toExpr (((mine (External.tables.getState env)).map (·.size)).getD 0)
 
 syntax armList := " [" ident,* "]"
 
@@ -275,7 +308,8 @@ elab "tx_segments " source:ident runtime:ident w:ident l:ident states:ident name
   -- Before any proof, which would only say that two numbers differ.
   if labels.size != arms then
     let at_ : Syntax := (names.map (·.raw)).getD source
-    throwErrorAt at_ "{src} has {arms} arms and {labels.size} names. Leave the list out, or name the arms: one for each method in the order of the table, and one more for each way to go on after a call"
+    let order := if (External.searches.getState (← getEnv)).any (·.1 == src) then "search, the low half first" else "table"
+    throwErrorAt at_ "{src} has {arms} arms and {labels.size} names. Leave the list out, or name the arms: one for each method in the order of the {order}, and one more for each way to go on after a call"
   if let some x := labels.find? fun x => 1 < labels.toList.countP (·.getId == x.getId) then
     throwErrorAt x "two arms are named {x.getId}"
   let eq := mkIdent (`_root_ ++ src ++ `stdCore)

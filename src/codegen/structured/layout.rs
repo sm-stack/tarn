@@ -766,7 +766,7 @@ pub(super) fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: 
     let forms = crate::codegen::options::arm_options(opt);
     let mut e = Emitter {
         forms: &forms,
-        spine: (0, 0),
+        spine: (vec![0], 0),
         methods: Vec::new(),
         whole: Method::default(),
         shifts,
