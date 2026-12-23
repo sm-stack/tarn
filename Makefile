@@ -27,7 +27,7 @@ EXAMPLES := $(patsubst %/Makefile,%,$(wildcard examples/*/Makefile))
 # Require the ordered pipeline even if its Makefile is accidentally removed.
 TX_TESTS := tests/tx tests/erc20 tests/phaseb tests/vault tests/batch tests/erc721 tests/permit \
   tests/calls tests/router tests/evm tests/create tests/factory tests/deployer tests/payouts \
-  tests/errors tests/checked tests/hybrid tests/market tests/pool tests/foundry
+  tests/errors tests/checked tests/hybrid tests/market tests/flash tests/pool tests/foundry
 # What a large table costs to check. It takes no rule that the others do not,
 # so `check` alone runs it.
 WIDE     := tests/wide
@@ -44,7 +44,7 @@ LONGEST  := test tests/pool examples/highlevel check-tutorial tests/array exampl
   examples/rom tests/tx check-abi tests/do tests/phaseb tests/erc20 \
   tests/hash benchmarks/erc20 tests/batch tests/permit tests/erc721 tests/straight \
   tests/vault tests/router tests/factory tests/calls tests/evm tests/create \
-  tests/payouts tests/errors tests/hybrid tests/checked tests/market tests/deployer tests/meaning
+  tests/payouts tests/errors tests/hybrid tests/checked tests/market tests/flash tests/deployer tests/meaning
 QUEUE    := $(filter $(ALL) $(GOALS),$(LONGEST)) $(filter-out $(LONGEST),$(GOALS) $(ALL))
 
 CHECK_JOBS ?= 2
@@ -137,7 +137,7 @@ requires = $(patsubst $(CURDIR)/%/formal,%,$(abspath $(addprefix $(1)/formal/,$(
 $(foreach d,$(ALL),$(eval check@$(d): $(addprefix check@,$(filter $(ALL),$(call requires,$(d))))))
 
 # This one exports what the checks of seven others built.
-check@tests/foundry: $(addprefix check@tests/,erc20 errors calls vault deployer factory market)
+check@tests/foundry: $(addprefix check@tests/,erc20 errors calls vault deployer factory market flash)
 
 # The two that take the most memory, never side by side. Where both are
 # queued the second waits, and alone it does not ask for the first.

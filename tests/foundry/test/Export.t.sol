@@ -7,6 +7,7 @@ import {ICalls, CallsDeploy} from "../out/src/CallsDeploy.sol";
 import {IVault, VaultDeploy} from "../out/src/VaultDeploy.sol";
 import {IDeployer, DeployerDeploy} from "../out/src/DeployerDeploy.sol";
 import {IFactory, FactoryDeploy} from "../out/src/FactoryDeploy.sol";
+import {IFlash, FlashDeploy} from "../out/src/FlashDeploy.sol";
 import {IMarket, MarketDeploy} from "../out/src/MarketDeploy.sol";
 
 interface Vm {
@@ -26,6 +27,43 @@ interface IWallet {
 contract Answer {
     function value() external pure returns (uint256) {
         return 7;
+    }
+}
+
+/// Supplies to a market with bytes, and keeps the calldata of the callback.
+contract Supplier {
+    bytes public received;
+
+    function supply(IMarket market, bytes calldata data) external returns (bool, bytes memory) {
+        return address(market).call(data);
+    }
+
+    function onMorphoSupply(uint256 assets, bytes calldata data) external {
+        require(assets == 5, "assets");
+        require(data.length != 3, string(data));
+        received = msg.data;
+    }
+}
+
+/// Borrows from the lender, and is the token too.
+contract Borrower {
+    bytes32 public seen;
+
+    function transfer(address, uint256) external pure returns (bool) {
+        return true;
+    }
+
+    function transferFrom(address from, address, uint256 amount) external view returns (bool) {
+        return from == address(this) && amount == 10009;
+    }
+
+    function onFlashLoan(address initiator, address token, uint256 amount, uint256 fee, bytes calldata data)
+        external
+        returns (bytes32)
+    {
+        require(token == address(this) && amount == 10000 && fee == 9);
+        seen = keccak256(abi.encode(initiator, data));
+        return keccak256("ERC3156FlashBorrower.onFlashLoan");
     }
 }
 
@@ -146,7 +184,7 @@ contract ExportTest {
         bytes32 id = keccak256(abi.encode(params));
 
         vm.expectRevert(abi.encodeWithSelector(IMarket.NotCreated.selector, id));
-        market.supply(params, 5, BOB);
+        market.supply(params, 5, BOB, "");
         vm.expectEmit(address(market));
         emit IMarket.CreateMarket(id, params);
         market.createMarket(params);
@@ -156,10 +194,41 @@ contract ExportTest {
 
         vm.expectEmit(address(market));
         emit IMarket.Supply(id, address(this), BOB, 5);
-        require(market.supply(params, 5, BOB) == 5 && market.supplied(id, BOB) == 5);
+        require(market.supply(params, 5, BOB, "") == 5 && market.supplied(id, BOB) == 5);
         params.lltv += 1;
         vm.expectRevert(abi.encodeWithSelector(IMarket.NotCreated.selector, keccak256(abi.encode(params))));
-        market.supply(params, 5, BOB);
+        market.supply(params, 5, BOB, "");
+    }
+
+    // A struct, words and bytes, as Morpho Blue's `supply` takes them.
+    function testBytesGoOnInACallback() external {
+        IMarket market = MarketDeploy.deploy();
+        IMarket.MarketParams memory params = IMarket.MarketParams(ALICE, BOB, address(3), address(4), 0.86 ether);
+        market.createMarket(params);
+        Supplier supplier = new Supplier();
+        bytes memory data = "forty bytes, more than a word can hold..";
+        bytes memory call = abi.encodeCall(IMarket.supply, (params, 5, BOB, data));
+        // The last byte of the padding is not zero.
+        call[call.length - 1] = 0xff;
+
+        (bool ok, bytes memory reply) = supplier.supply(market, call);
+
+        require(ok && abi.decode(reply, (uint256)) == 5);
+        require(keccak256(supplier.received()) == keccak256(abi.encodeCall(Supplier.onMorphoSupply, (5, data))));
+
+        // The callback's own revert comes back through the market.
+        (ok, reply) = supplier.supply(market, abi.encodeCall(IMarket.supply, (params, 5, BOB, "bad")));
+        require(!ok && keccak256(reply) == keccak256(abi.encodeWithSignature("Error(string)", "bad")));
+        require(market.supplied(keccak256(abi.encode(params)), BOB) == 5);
+    }
+
+    function testFlashLoan() external {
+        IFlash lender = FlashDeploy.deploy();
+        Borrower borrower = new Borrower();
+
+        require(lender.flashLoan(address(borrower), address(borrower), 10000, "swap"));
+
+        require(borrower.seen() == keccak256(abi.encode(address(this), "swap")));
     }
 
     function testReceiveFallbackAndQuery() external {

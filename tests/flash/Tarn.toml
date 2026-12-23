@@ -1,0 +1,4 @@
+kind = "tx"
+name = "flash"
+entry = "dispatch"
+optimizer_runs = 200
