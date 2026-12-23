@@ -110,6 +110,8 @@ use tarn::pack;
 use tarn::period;
 use tarn::words::{words, AtOnce, Shared};
 use tarn::yul;
+use std::fmt::Display;
+use std::path::Path;
 use std::time::Instant;
 
 // Keep standalone CLI messages readable. Only the optimizer's child
@@ -138,22 +140,69 @@ fn to_hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn from_hex(text: &str) -> Vec<u8> {
-    let text = text.trim().trim_start_matches("0x");
-    (0..text.len() / 2).map(|i| u8::from_str_radix(&text[2 * i..2 * i + 2], 16).expect("hex")).collect()
+/// End with what is wrong with the command line, or with a file it names.
+fn refuse(why: impl Display) -> ! {
+    eprintln!("tarn: {why}\nRun 'tarn --help' for usage.");
+    std::process::exit(2)
 }
 
+fn or_refuse<T, E: Display>(result: Result<T, E>) -> T {
+    result.unwrap_or_else(|why| refuse(why))
+}
+
+fn try_read(path: &str) -> Result<String, String> {
+    std::fs::read_to_string(path).map_err(|why| format!("cannot read {path}: {why}"))
+}
+
+fn read(path: &str) -> String {
+    or_refuse(try_read(path))
+}
+
+fn make_dir(path: &str) {
+    or_refuse(std::fs::create_dir_all(path).map_err(|why| format!("cannot create {path}: {why}")))
+}
+
+/// Write an output, in a directory that may not exist yet.
+fn write(path: impl AsRef<Path>, data: impl AsRef<[u8]>) {
+    let path = path.as_ref();
+    let made = path.parent().map_or(Ok(()), std::fs::create_dir_all);
+    or_refuse(made.and_then(|()| std::fs::write(path, data)).map_err(|why| format!("cannot write {}: {why}", path.display())))
+}
+
+fn read_hex(path: &str) -> Vec<u8> {
+    let text = read(path);
+    let digits = text.trim().trim_start_matches("0x");
+    if digits.len() % 2 != 0 || !digits.bytes().all(|c| c.is_ascii_hexdigit()) {
+        refuse(format!("{path} does not hold an even number of hexadecimal digits"));
+    }
+    evmrun::from_hex(digits)
+}
+
+fn try_graph(path: &str) -> Result<Parsed, String> {
+    let text = try_read(path)?;
+    if text.starts_with("X ") {
+        return Err(format!("{path} is a contract of several functions, which only `tarn lean` compiles"));
+    }
+    Ok(parse(&text))
+}
+
+/// A graph that Tarn wrote itself.
 fn read_graph(path: &str) -> Parsed {
-    let text = std::fs::read_to_string(path).expect("read graph");
-    assert!(!text.starts_with("X "), "this is a contract of several functions, which only `tarn lean` compiles");
-    parse(&text)
+    try_graph(path).unwrap_or_else(|why| panic!("{why}"))
+}
+
+/// A graph named on the command line.
+fn given_graph(path: &str) -> Parsed {
+    or_refuse(try_graph(path))
 }
 
 /// A graph for a build that cannot revert: dropping a requirement would be
 /// compiling another function.
 fn read_total(path: &str) -> Parsed {
-    let parsed = read_graph(path);
-    assert!(parsed.requires.is_empty(), "this kernel has requirements, which only `tarn lean` compiles");
+    let parsed = given_graph(path);
+    if !parsed.requires.is_empty() {
+        refuse(format!("{path} has requirements, which only `tarn lean` compiles"));
+    }
     parsed
 }
 
@@ -173,7 +222,7 @@ fn op_counts(ops: &[LOp]) -> String {
 /// Straight-line build, then one with the largest repetition emitted as a loop.
 fn evm(path: &str, outdir: &str, name: &str, opt: &codegen::Options) {
     let Parsed { graph: g, outputs, .. } = read_total(path);
-    std::fs::create_dir_all(outdir).expect("create outdir");
+    make_dir(outdir);
     let greedy = lower::lower_greedy(&g, &outputs);
     println!("{name}: {} nodes", g.nodes.len());
     println!("  overflow-only reductions: {} (model {})", op_counts(&greedy.ops), greedy.cost);
@@ -206,7 +255,7 @@ fn evm(path: &str, outdir: &str, name: &str, opt: &codegen::Options) {
         let lifted = lift::lift(&emitted.code, g.modulus).expect("lift");
         lift::check(&lifted, &g, &outputs).expect("check");
         println!("  [{tag}] check PASS ({} steps, {} lifted nodes)", lifted.steps, lifted.nodes.len());
-        std::fs::write(file, to_hex(&emitted.code)).expect("write");
+        write(file, to_hex(&emitted.code));
     }
 }
 
@@ -241,7 +290,7 @@ fn cost(gas: u64, bytes: usize, opt: &codegen::Options) -> u128 {
 /// the lower check runs against.
 fn write_low(outdir: &str, name: &str, low: &str) {
     if !low.is_empty() {
-        std::fs::write(format!("{outdir}/{name}.low"), low).expect("write");
+        write(format!("{outdir}/{name}.low"), low);
     }
 }
 
@@ -362,7 +411,7 @@ impl Kernel {
     /// the copy is kept as one of sums at once is, where it is cheaper and
     /// no way through the code is dearer.
     fn hint(&mut self, path: &str) {
-        let other = read_graph(path);
+        let other = given_graph(path);
         let source = &self.source;
         if !other.graph.plain() || !other.requires.is_empty() || other.graph.modulus != source.graph.modulus {
             println!("  [hint] not used: it is not field arithmetic in a straight line over the kernel's modulus");
@@ -776,10 +825,10 @@ fn lean_contract(functions: Vec<(u32, Parsed)>, outdir: &str, name: &str, opt: &
     let parts: Vec<(usize, &codegen::Structured)> = parts.iter().map(|(start, built)| (*start, built)).collect();
     let code = codegen::link(code, &parts);
     println!("  bytecode {} B", code.len());
-    std::fs::write(format!("{outdir}/{name}.hex"), to_hex(&code)).expect("write");
-    std::fs::write(format!("{outdir}/{name}.plan"), plan.join("\n") + "\n").expect("write");
-    std::fs::write(format!("{outdir}/{name}.ir"), graphs).expect("write");
-    std::fs::write(format!("{outdir}/{name}.facts"), facts).expect("write");
+    write(format!("{outdir}/{name}.hex"), to_hex(&code));
+    write(format!("{outdir}/{name}.plan"), plan.join("\n") + "\n");
+    write(format!("{outdir}/{name}.ir"), graphs);
+    write(format!("{outdir}/{name}.facts"), facts);
 }
 
 /// The builds of field arithmetic in a straight line from one copy: flat,
@@ -848,7 +897,7 @@ fn straight(kernel: &Kernel, how: &str, shared: &Shared, name: &str, opt: &codeg
 /// Lean checks, is about the kernel as read. Why there is none is reported.
 fn hinted(kernel: &Kernel, path: &str, name: &str, opt: &codegen::Options, share: Copies) -> Option<Build> {
     let source = &kernel.source;
-    let other = Kernel::of(read_graph(path), share);
+    let other = Kernel::of(given_graph(path), share);
     if !other.source.graph.plain() || !other.source.requires.is_empty() || other.source.graph.modulus != source.graph.modulus {
         println!("  [hint] not used: it is not field arithmetic in a straight line over the kernel's modulus");
         return None;
@@ -879,7 +928,7 @@ fn hinted(kernel: &Kernel, path: &str, name: &str, opt: &codegen::Options, share
 /// arithmetic instruction, in execution order, the node of that kernel it
 /// makes.
 fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Copies, placed: Option<&str>, first: &str, forms: &[(String, String)], hint: Option<&str>) {
-    let text = std::fs::read_to_string(path).expect("read graph");
+    let text = read(path);
     let functions = parse_contract(&text);
     let pair_return = text.lines().any(|l| l == "PAIR_RETURN");
     let opt = &codegen::Options {
@@ -887,7 +936,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
         pair_return,
         ..*opt
     };
-    std::fs::create_dir_all(outdir).expect("create outdir");
+    make_dir(outdir);
     let sidecar = format!("{outdir}/{name}.rewrite");
     // A later build with no rewrite must not pick up an old certificate.
     if std::path::Path::new(&sidecar).exists() {
@@ -909,7 +958,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
             // A form other than the kernel as written has a limit on the
             // work of its search: past it, it is no candidate.
             let limited = codegen::Options { limit: if label == first { opt.limit } else { opt.limit.min(FORM_WORK) }, ..*opt };
-            match Kernel::of(read_graph(&graph), share).laid_out(&limited, 0, &label) {
+            match Kernel::of(given_graph(&graph), share).laid_out(&limited, 0, &label) {
                 // Nor is one whose code no contract may hold (EIP-170),
                 // where it is not the kernel as written.
                 Some((built, _)) if label != first && built.linked().len() > tarn::pack::CODE_LIMIT => {
@@ -929,26 +978,26 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
             refuse_layout("schedule", format!("{name}: no form of the kernel could be laid out"))
         };
         println!("  [forms] kept: {label}, over {} calls of {} turns", opt.runs, opt.turns);
-        std::fs::write(format!("{outdir}/{name}.form"), format!("{label}\n")).expect("write");
-        std::fs::write(format!("{outdir}/{name}.gas"), built.model()).expect("write");
-        std::fs::write(format!("{outdir}/{name}.hex"), to_hex(&built.linked())).expect("write");
+        write(format!("{outdir}/{name}.form"), format!("{label}\n"));
+        write(format!("{outdir}/{name}.gas"), built.model());
+        write(format!("{outdir}/{name}.hex"), to_hex(&built.linked()));
         write_low(outdir, name, &lowered.low);
-        std::fs::write(format!("{outdir}/{name}.ir"), lowered.graph).expect("write");
-        std::fs::write(format!("{outdir}/{name}.facts"), lowered.facts).expect("write");
-        std::fs::write(format!("{outdir}/{name}.plan"), built.plan.join("\n") + "\n").expect("write");
+        write(format!("{outdir}/{name}.ir"), lowered.graph);
+        write(format!("{outdir}/{name}.facts"), lowered.facts);
+        write(format!("{outdir}/{name}.plan"), built.plan.join("\n") + "\n");
         return;
     }
     if let Some(placed) = placed {
         let price = |built: &Option<(codegen::Structured, tarn::words::Words)>| built.as_ref().map(|(built, _)| cost(built.gas, built.linked().len(), opt));
         println!("{name}: with its functions called");
         codegen::order_untried();
-        let mut called = Kernel::of(read_graph(path), share).laid_out(opt, 0, "called");
+        let mut called = Kernel::of(given_graph(path), share).laid_out(opt, 0, "called");
         println!("{name}: with its functions in place");
-        let mut flat = Kernel::of(read_graph(placed), share).laid_out(opt, 0, "in place");
+        let mut flat = Kernel::of(given_graph(placed), share).laid_out(opt, 0, "in place");
         if called.is_none() && flat.is_none() && codegen::order_untried() {
             println!("{name}: neither form laid out: again, with each operation where it is first needed");
-            called = Kernel::of(read_graph(path), share).laid_out(&by_need(opt), 0, "called");
-            flat = Kernel::of(read_graph(placed), share).laid_out(&by_need(opt), 0, "in place");
+            called = Kernel::of(given_graph(path), share).laid_out(&by_need(opt), 0, "called");
+            flat = Kernel::of(given_graph(placed), share).laid_out(&by_need(opt), 0, "in place");
         }
         let tell = |built: &Option<(codegen::Structured, tarn::words::Words)>| match built {
             Some((built, _)) => format!("{} B, modelled gas {}, cost {}", built.linked().len(), built.gas, cost(built.gas, built.linked().len(), opt)),
@@ -965,22 +1014,22 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
             }
         };
         println!("  [forms] kept: {}, over {} calls", if keep_called { "called" } else { "in place" }, opt.runs);
-        std::fs::write(format!("{outdir}/{name}.form"), if keep_called { "called\n" } else { "placed\n" }).expect("write");
+        write(format!("{outdir}/{name}.form"), if keep_called { "called\n" } else { "placed\n" });
         let Some((built, lowered)) = (if keep_called { called } else { return lean(placed, outdir, name, opt, share, None, first, &[], None) }) else { unreachable!() };
-        std::fs::write(format!("{outdir}/{name}.gas"), built.model()).expect("write");
-        std::fs::write(format!("{outdir}/{name}.hex"), to_hex(&built.linked())).expect("write");
+        write(format!("{outdir}/{name}.gas"), built.model());
+        write(format!("{outdir}/{name}.hex"), to_hex(&built.linked()));
         write_low(outdir, name, &lowered.low);
-        std::fs::write(format!("{outdir}/{name}.ir"), lowered.graph).expect("write");
-        std::fs::write(format!("{outdir}/{name}.facts"), lowered.facts).expect("write");
-        std::fs::write(format!("{outdir}/{name}.plan"), built.plan.join("\n") + "\n").expect("write");
+        write(format!("{outdir}/{name}.ir"), lowered.graph);
+        write(format!("{outdir}/{name}.facts"), lowered.facts);
+        write(format!("{outdir}/{name}.plan"), built.plan.join("\n") + "\n");
         return;
     }
-    let mut source = read_graph(path);
+    let mut source = given_graph(path);
     let ordered = source.graph.nodes.iter().any(|n| matches!(n, tarn::graph::FNode::Effect(..)));
     let mut scalar = None;
     let mut unrolled = None;
     if share.simplify && source.graph.loops.len() == 1 && source.graph.has_arrays() {
-        let mut flat = read_graph(path);
+        let mut flat = given_graph(path);
         if let Some((n, proof)) = tarn::simplify::unroll_fixed(&mut flat, opt.cascade && opt.hot) {
             unrolled = Some((flat, n, proof));
         }
@@ -988,13 +1037,13 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
     let mut alternative = None;
     if share.products > 0 && share.simplify && tarn::simplify::eligible(&source) {
         let proof = tarn::simplify::products(&mut source, share.products == 2);
-        if !proof.is_empty() { std::fs::write(&sidecar, proof).expect("write"); }
+        if !proof.is_empty() { write(&sidecar, proof); }
     } else if share.simplify && share.factor {
         let proof = tarn::simplify::factor(&mut source);
-        if !proof.is_empty() { std::fs::write(&sidecar, proof).expect("write"); }
+        if !proof.is_empty() { write(&sidecar, proof); }
     } else if share.simplify && tarn::simplify::eligible(&source) {
         let arrays = tarn::graph::has_payloads(&source.requires, &source.bodies) || source.graph.needs_regions(&source.bodies);
-        let mut candidate = read_graph(path);
+        let mut candidate = given_graph(path);
         let expand = if opt.objects { tarn::simplify::expand_selected } else { tarn::simplify::expand };
         let mut witness = expand(&mut candidate, share.expand, &opt.hot_bodies, share.budget).unwrap_or_default();
         if !witness.is_empty() { unrolled = None; }
@@ -1004,14 +1053,14 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
         });
         if arrays && !opt.objects && !expanded && std::iter::once(&source.graph).chain(source.bodies.iter().map(|b| &b.graph))
             .any(|g| g.nodes.iter().any(|n| matches!(n, tarn::graph::FNode::ANew(..)))) {
-            let mut other = read_graph(path);
+            let mut other = given_graph(path);
             let proof = tarn::simplify::rewrite_inner(&mut other, true, false, share.algebra);
             if proof != witness { scalar = Some((other, proof)); }
         }
         if !witness.is_empty() {
             if arrays || expanded {
                 source = candidate;
-                std::fs::write(&sidecar, witness).expect("write");
+                write(&sidecar, witness);
             } else {
                 alternative = Some((candidate, witness));
             }
@@ -1025,7 +1074,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
         Err(why) => {
             let retry = || {
                 if !share.simplify { return None; }
-                let mut copy = read_graph(path);
+                let mut copy = given_graph(path);
                 if !copy.graph.has_arrays() || copy.graph.loops.is_empty() || !tarn::simplify::eligible(&copy) {
                     return None;
                 }
@@ -1033,12 +1082,12 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
                 Kernel::try_of(copy, share).inspect_err(|e| eprintln!("detached layout: {e}")).ok().map(|k| (k, proof))
             };
             if let Some((k, proof)) = retry() {
-                std::fs::write(&sidecar, proof).expect("write");
+                write(&sidecar, proof);
                 scalar = None;
                 k
             } else if let Some((flat, _, proof)) = unrolled.take() {
                 let other = Kernel::of(flat, share);
-                std::fs::write(&sidecar, proof).expect("write");
+                write(&sidecar, proof);
                 scalar = None;
                 other
             } else {
@@ -1069,7 +1118,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
                 if let Some((new, words)) = other.try_structured(&trial, 0, "forwarded") {
                     if new.prefer(&built, opt) {
                         (built, lowered) = (new, words);
-                        std::fs::write(&sidecar, proof).expect("write");
+                        write(&sidecar, proof);
                     }
                 }
             }
@@ -1097,7 +1146,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
                                 built.linked().len(), opt);
                     if spend || removes_copy || new.improves_fixed(&built, n) {
                         (built, lowered) = (new, words);
-                        std::fs::write(&sidecar, proof).expect("write");
+                        write(&sidecar, proof);
                     }
                 }
             }
@@ -1110,25 +1159,25 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
                 let take = if opt.hot { new.prefer(&built, opt) } else { nowhere_dearer(&new, &built, opt) };
                 if take {
                     (built, lowered) = (new, words);
-                    std::fs::write(&sidecar, witness).expect("write");
+                    write(&sidecar, witness);
                 }
             }
         }
         if !built.external_rom.is_empty() {
-            std::fs::write(format!("{outdir}/{name}.rom.hex"), to_hex(&built.external_rom)).expect("write");
+            write(format!("{outdir}/{name}.rom.hex"), to_hex(&built.external_rom));
         }
         let code = built.linked();
         if share.save_cost && (!built.calls.is_empty() || built.code.len() < code.len()) {
             let reloc = serde_json::to_vec(&(built.code.len(), &built.jumps, &built.calls, &built.refs)).unwrap();
-            std::fs::write(format!("{outdir}/{name}.reloc"), reloc).expect("write");
+            write(format!("{outdir}/{name}.reloc"), reloc);
         }
         if built.objects {
             // Object archives have no executable .hex, even temporarily.
-            std::fs::write(format!("{outdir}/{name}.obj"), code).expect("write");
+            write(format!("{outdir}/{name}.obj"), code);
             write_low(outdir, name, &lowered.low);
             for (ext, text) in [("ir", lowered.graph), ("facts", lowered.facts),
                     ("plan", built.plan.join("\n") + "\n"), ("gas", built.model())] {
-                std::fs::write(format!("{outdir}/{name}.{ext}"), text).expect("write");
+                write(format!("{outdir}/{name}.{ext}"), text);
             }
             return;
         }
@@ -1136,13 +1185,13 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
             refuse_layout("EIP-170", format!("hot layout exceeds EIP-170 ({} bytes)", code.len()))
         }
         if share.save_cost {
-            std::fs::write(format!("{outdir}/{name}.cost"), built.hot_cost(opt).1.to_string()).expect("write");
+            write(format!("{outdir}/{name}.cost"), built.hot_cost(opt).1.to_string());
         }
         if ordered {
             let witness = format!("import Tarn.Tx.Flow\nnamespace Verified\n\
                 @[irreducible] def code : _root_.List _root_.Nat := _root_.Tarn.bytesOf {} 0x{}\n\
                 end Verified\n", code.len(), to_hex(&code));
-            std::fs::write(format!("{outdir}/{name}.lean"), witness).expect("write certificate");
+            write(format!("{outdir}/{name}.lean"), witness);
         }
         builds.push(Build { tag: "structured", file: name.to_string(), code, gas: built.gas, words: lowered.graph, facts: lowered.facts, low: lowered.low, guide: ("plan", built.plan.join("\n") + "\n"), model: built.model() });
     } else {
@@ -1172,12 +1221,12 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
     }
     for build in builds {
         println!("  [{}] kept: {} B, modelled gas {}", build.tag, build.code.len(), build.gas);
-        std::fs::write(format!("{outdir}/{}.hex", build.file), to_hex(&build.code)).expect("write");
+        write(format!("{outdir}/{}.hex", build.file), to_hex(&build.code));
         write_low(outdir, &build.file, &build.low);
-        std::fs::write(format!("{outdir}/{}.ir", build.file), build.words).expect("write");
-        std::fs::write(format!("{outdir}/{}.facts", build.file), build.facts).expect("write");
-        std::fs::write(format!("{outdir}/{}.{}", build.file, build.guide.0), build.guide.1).expect("write");
-        std::fs::write(format!("{outdir}/{}.gas", build.file), build.model).expect("write");
+        write(format!("{outdir}/{}.ir", build.file), build.words);
+        write(format!("{outdir}/{}.facts", build.file), build.facts);
+        write(format!("{outdir}/{}.{}", build.file, build.guide.0), build.guide.1);
+        write(format!("{outdir}/{}.gas", build.file), build.model);
     }
 }
 
@@ -1195,15 +1244,18 @@ fn fragment(path: &str, outdir: &str, name: &str, opt: &codegen::Options) {
     let lifted = lift::lift_fragment(&emitted.code, &inputs, g.modulus).expect("lift");
     lift::check(&lifted, &g, &outputs).expect("check");
     println!("{name}: fragment {} B, modelled gas {}, check PASS ({} steps)", emitted.code.len(), emitted.gas, lifted.steps);
-    std::fs::create_dir_all(outdir).expect("create outdir");
-    std::fs::write(format!("{outdir}/{name}.frag.hex"), to_hex(&emitted.code)).expect("write");
-    std::fs::write(format!("{outdir}/{name}.yul"), yul::wrapper(name, &inputs, outputs.len(), &to_hex(&emitted.code))).expect("write");
+    make_dir(outdir);
+    write(format!("{outdir}/{name}.frag.hex"), to_hex(&emitted.code));
+    write(format!("{outdir}/{name}.yul"), yul::wrapper(name, &inputs, outputs.len(), &to_hex(&emitted.code)));
 }
 
 fn mutants(path: &str, hexfile: &str, count: usize, outdir: &str) {
     let Parsed { graph: g, outputs, .. } = read_total(path);
-    let code = from_hex(&std::fs::read_to_string(hexfile).expect("read hex"));
-    std::fs::create_dir_all(outdir).expect("create outdir");
+    let code = read_hex(hexfile);
+    if code.is_empty() {
+        refuse(format!("{hexfile} holds no code"));
+    }
+    make_dir(outdir);
     let mut rng = Rng(0x2545f4914f6cdd1d);
     let (mut unliftable, mut rejected, mut accepted) = (0, 0, 0);
     for i in 0..count {
@@ -1226,7 +1278,7 @@ fn mutants(path: &str, hexfile: &str, count: usize, outdir: &str) {
                 Err(_) => rejected += 1,
                 Ok(()) => {
                     accepted += 1;
-                    std::fs::write(format!("{outdir}/mutant-{i}.hex"), to_hex(&mutant)).expect("write");
+                    write(format!("{outdir}/mutant-{i}.hex"), to_hex(&mutant));
                 }
             },
         }
@@ -1238,7 +1290,7 @@ fn mutants(path: &str, hexfile: &str, count: usize, outdir: &str) {
 /// ADDMOD weakened to ADD (possible overflow), or a product with the wrong operand.
 fn inject(path: &str, count: usize, outdir: &str) {
     let Parsed { graph: g, outputs, .. } = read_total(path);
-    std::fs::create_dir_all(outdir).expect("create outdir");
+    make_dir(outdir);
     let opt = codegen::Options { beam: 8, ..Default::default() };
     let mut rng = Rng(0x3c6ef372fe94f82b);
     let (mut rejected, mut accepted) = (0, 0);
@@ -1252,6 +1304,9 @@ fn inject(path: &str, count: usize, outdir: &str) {
                 _ => false,
             })
             .collect();
+        if sites.is_empty() {
+            refuse(format!("{path} has no {} to break", if wrong_operand { "product of two values" } else { "modular addition" }));
+        }
         let at = sites[rng.next() as usize % sites.len()];
         low.ops[at] = match low.ops[at] {
             LOp::AddMod(a, b) => LOp::Add(a, b),
@@ -1264,27 +1319,23 @@ fn inject(path: &str, count: usize, outdir: &str) {
             Err(_) => rejected += 1,
             Ok(()) => {
                 accepted += 1;
-                std::fs::write(format!("{outdir}/injected-{i}.hex"), to_hex(&emitted.code)).expect("write");
+                write(format!("{outdir}/injected-{i}.hex"), to_hex(&emitted.code));
             }
         }
     }
     println!("{count} injected bugs, {rejected} rejected, {accepted} accepted (written to {outdir})");
 }
 
-fn read(path: &str) -> String {
-    std::fs::read_to_string(path).unwrap_or_else(|why| panic!("read {path}: {why}"))
-}
-
 fn inline(ir: &str, prefix: &str, fragment: &str, out: &str) {
-    let inlined = yul::inline(&read(ir), prefix, read(fragment).trim()).unwrap_or_else(|why| panic!("{why}"));
-    std::fs::write(out, &inlined.source).expect("write");
+    let inlined = or_refuse(yul::inline(&read(ir), prefix, read(fragment).trim()));
+    write(out, &inlined.source);
     println!("{}: {} in, {} out, body replaced", inlined.function, inlined.inputs, inlined.outputs);
 }
 
 fn compile_yul(input: &str, out: &str) {
-    let solc = std::env::var("SOLC").expect("set SOLC to the solc binary");
-    let code = yul::compile(&solc, &read(input)).unwrap_or_else(|why| panic!("{why}"));
-    std::fs::write(out, &code).expect("write");
+    let solc = or_refuse(std::env::var("SOLC").map_err(|_| "set SOLC to the solc binary"));
+    let code = or_refuse(yul::compile(&solc, &read(input)));
+    write(out, &code);
     println!("{out}: {} B", code.len() / 2);
 }
 
@@ -1320,7 +1371,7 @@ fn pack_code(hexfile: &str, signatures: &str, name: &str, outdir: &str, hash: &s
         eprintln!("{name} is not packed: {why}");
         std::process::exit(1)
     };
-    let code = from_hex(&read(hexfile));
+    let code = read_hex(hexfile);
     let kernel = std::path::Path::new(hexfile).with_extension("ir");
     let kernel = std::fs::read_to_string(&kernel).unwrap_or_else(|_| refuse(format!("no kernel of words beside the code, {}", kernel.display())));
     let init = pack::init_code(&code).unwrap_or_else(|why| refuse(why));
@@ -1340,8 +1391,7 @@ fn pack_code(hexfile: &str, signatures: &str, name: &str, outdir: &str, hash: &s
     println!("{name}: {} bytes, an init code of {}, needs {fork}{answers}", code.len(), init.len());
     for (file, text) in files {
         let path = std::path::Path::new(outdir).join(file);
-        std::fs::create_dir_all(path.parent().expect("a directory")).expect("create outdir");
-        std::fs::write(&path, text).expect("write");
+        write(&path, text);
         println!("  {}", path.display());
     }
 }
@@ -1350,7 +1400,7 @@ fn pack_code(hexfile: &str, signatures: &str, name: &str, outdir: &str, hash: &s
 /// sharing equal nodes and folding constants gains. `--fold 0` leaves out
 /// the copy with numbers added to a word at once.
 fn sharing(args: &[String]) -> Copies {
-    let off = |name: &str| args.chunks(2).any(|pair| pair[0] == name && pair[1] == "0");
+    let off = |name: &str| args.chunks_exact(2).any(|pair| pair[0] == name && pair[1] == "0");
     let on = |name: &str| flag(args, name).is_some_and(|x| x != "0");
     // A bundle trial must keep the scratch argument of remote word
     // frames even when the selected loop has been expanded away.
@@ -1367,7 +1417,7 @@ fn sharing(args: &[String]) -> Copies {
         algebra: tarn::simplify::Algebra { objects: on("--objects"), lanes: on("--lanes"), lazy_mod: on("--lazy-mod"), reduce: on("--reduce-words") },
         word_bounds: on("--word-bounds"),
         stride_bounds: on("--stride-bounds"),
-        hot: !expanding_bundle && (on("--hot") || args.chunks(2).any(|pair| pair[0]=="--hot-frame")),
+        hot: !expanding_bundle && (on("--hot") || args.chunks_exact(2).any(|pair| pair[0]=="--hot-frame")),
         simplify: !off("--simplify"),
         stops: !off("--stop-only"),
         share: !off("--share"),
@@ -1377,29 +1427,41 @@ fn sharing(args: &[String]) -> Copies {
 
 /// The graph of the same kernel with its functions written in place.
 fn placed(args: &[String]) -> Option<&str> {
-    args.chunks(2).find(|pair| pair[0] == "--placed").map(|pair| pair[1].as_str())
+    args.chunks_exact(2).find(|pair| pair[0] == "--placed").map(|pair| pair[1].as_str())
 }
 
 /// The other forms of the kernel: each a label and a graph.
-fn forms(args: &[String]) -> Vec<(String, String)> {
-    let given = args.chunks(2).filter(|pair| pair[0] == "--form");
-    given.map(|pair| pair[1].split_once('=').map(|(label, graph)| (label.to_string(), graph.to_string())).expect("--form <label>=<graph>")).collect()
+fn forms(args: &[String]) -> Result<Vec<(String, String)>, String> {
+    let given = args.chunks_exact(2).filter(|pair| pair[0] == "--form");
+    given.map(|pair| {
+        let (label, graph) = pair[1].split_once('=').ok_or_else(|| format!("--form expects <label>=<graph>, not {:?}", pair[1]))?;
+        Ok((label.to_string(), graph.to_string()))
+    }).collect()
 }
 
 /// A second graph of the kernel's function, computed another way.
 fn hint_graph(args: &[String]) -> Option<&str> {
-    args.chunks(2).find(|pair| pair[0] == "--hint").map(|pair| pair[1].as_str())
+    args.chunks_exact(2).find(|pair| pair[0] == "--hint").map(|pair| pair[1].as_str())
 }
 
 /// The label of the graph given first, among the forms.
 fn first_form(args: &[String]) -> &str {
-    args.chunks(2).find(|pair| pair[0] == "--as").map_or("called", |pair| pair[1].as_str())
+    args.chunks_exact(2).find(|pair| pair[0] == "--as").map_or("called", |pair| pair[1].as_str())
 }
 
-fn options(args: &[String]) -> codegen::Options {
+/// The options of a layout, each a name and a value.
+fn options(args: &[String]) -> Result<codegen::Options, String> {
     let mut opt = codegen::Options::default();
-    for pair in args.chunks(2).filter(|pair| !["--placed", "--form", "--as", "--hint"].contains(&pair[0].as_str())) {
-        let value: usize = pair[1].parse().expect("option value");
+    let pairs = args.chunks_exact(2);
+    if let [last] = pairs.remainder() {
+        return Err(format!("{last} is without a value: options come as --name value"));
+    }
+    for pair in pairs.filter(|pair| !["--placed", "--form", "--as", "--hint"].contains(&pair[0].as_str())) {
+        let value = pair[1].parse::<usize>();
+        if !pair[0].starts_with("--") {
+            return Err(format!("expected an option, got {:?}", pair[0]));
+        }
+        let value = value.map_err(|_| format!("{} expects a nonnegative integer, not {:?}", pair[0], pair[1]))?;
         match pair[0].as_str() {
             "--products" | "--factor" | "--share" | "--fold" | "--stop-only" | "--simplify" | "--stride-bounds" | "--word-bounds" | "--lanes" | "--lazy-mod" | "--reduce-words" | "--forward" | "--expand" | "--budget" => {}
             "--beam" => opt.beam = value,
@@ -1451,11 +1513,26 @@ fn options(args: &[String]) -> codegen::Options {
             "--fall-cheap" => opt.fall_cheap = value != 0,
             "--turns" => opt.turns = value as u64,
             "--period" => opt.period = value.max(1),
-            other => panic!("unknown option {other}"),
+            other => return Err(format!("unknown option {other}")),
         }
     }
     if opt.hot && flag(args, "--turns").is_none() { opt.turns = 8; }
-    opt
+    Ok(opt)
+}
+
+/// The arguments that every low-level command needs, by the name of each.
+fn needs(command: &str) -> &'static [&'static str] {
+    match command {
+        "cascade-plan" => &["plan", "hex file", "budget"],
+        "frame-plan" => &["graph", "frame names", "budget"],
+        "lean" | "evm" | "fragment" => &["graph", "output directory", "name"],
+        "mutants" => &["graph", "hex file", "count", "output directory"],
+        "inject" => &["graph", "count", "output directory"],
+        "inline" => &["ir", "prefix", "fragment", "output file"],
+        "yul" => &["input file", "output file"],
+        "pack" => &["hex file", "signatures", "name", "output directory", "hash", "address"],
+        _ => &[],
+    }
 }
 
 fn main() {
@@ -1465,23 +1542,32 @@ fn main() {
         // Inherited by every layout candidate, before any workers start.
         std::env::set_var("TARN_VERIFY_IR", "1");
     }
-    let count = |i: usize| args[i].parse::<usize>().expect("count");
+    let command = args.get(1).map_or("", String::as_str);
+    let expected = needs(command);
+    if args.len() < 2 + expected.len() && !expected.is_empty() {
+        let list: String = expected.iter().map(|name| format!(" <{name}>")).collect();
+        refuse(format!("expected tarn {command}{list}"));
+    }
+    let count = |i: usize| or_refuse(args[i].parse::<usize>().map_err(|_| format!("expected a number, got {:?}", args[i])));
+    let options = |args: &[String]| or_refuse(options(args));
     match args.get(1).map(String::as_str) {
         Some("deploy" | "doctor" | "ethlib" | "inspect" | "audit" | "init" | "ship" | "check" | "build" | "test" | "profile" | "verify" | "export" | "--help" | "-h") => project::run(&args[1..]),
         Some("__candidate") if args.len() >= 4 => lean(&args[2], &args[3], "code", &codegen::Options { project: true, ..options(&args[4..]) }, Copies { save_cost: true, ..sharing(&args[4..]) }, None, "called", &[], None),
         Some("cascade-plan") => {
-            let plan = std::fs::read_to_string(&args[2]).expect("read plan");
-            let size = from_hex(&std::fs::read_to_string(&args[3]).expect("read hex")).len();
-            let chosen = frame_plan::cascade(&plan, size, count(4).min(pack::CODE_LIMIT)).expect("frame plan");
+            let plan = read(&args[2]);
+            let size = read_hex(&args[3]).len();
+            let chosen = or_refuse(frame_plan::cascade(&plan, size, count(4).min(pack::CODE_LIMIT)));
             println!("{}", chosen.iter().map(usize::to_string).collect::<Vec<_>>().join(" "));
         }
         Some("frame-plan") => {
             let opt = options(&args[5..]);
-            assert!(opt.hot, "frame planning requires --hot 1");
-            let frames = std::fs::read_to_string(&args[3]).expect("read frame names");
-            println!("{}", frame_plan::plan(&read_graph(&args[2]), &frames.split_whitespace().collect::<Vec<_>>(), count(4).min(pack::CODE_LIMIT), opt.turns));
+            if !opt.hot {
+                refuse("frame-plan requires --hot 1");
+            }
+            let frames = read(&args[3]);
+            println!("{}", frame_plan::plan(&given_graph(&args[2]), &frames.split_whitespace().collect::<Vec<_>>(), count(4).min(pack::CODE_LIMIT), opt.turns));
         }
-        Some("lean") => lean(&args[2], &args[3], &args[4], &options(&args[5..]), sharing(&args[5..]), placed(&args[5..]), first_form(&args[5..]), &forms(&args[5..]), hint_graph(&args[5..])),
+        Some("lean") => lean(&args[2], &args[3], &args[4], &options(&args[5..]), sharing(&args[5..]), placed(&args[5..]), first_form(&args[5..]), &or_refuse(forms(&args[5..])), hint_graph(&args[5..])),
         Some("evm") => evm(&args[2], &args[3], &args[4], &options(&args[5..])),
         Some("fragment") => fragment(&args[2], &args[3], &args[4], &options(&args[5..])),
         Some("mutants") => mutants(&args[2], &args[3], count(4), &args[5]),

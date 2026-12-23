@@ -68,6 +68,78 @@ fn unknown_subcommand_is_a_usage_error() {
     );
 }
 
+/// The code and the output of a command that must not panic.
+fn refused(dir: &Path, args: &[&str]) -> (Option<i32>, String) {
+    let out = Command::new(env!("CARGO_BIN_EXE_tarn")).current_dir(dir).env_remove("SOLC").args(args).output().unwrap();
+    let log = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(!log.contains("panicked at"), "{args:?}\n{log}");
+    (out.status.code(), log)
+}
+
+#[test]
+fn low_level_commands_refuse_bad_arguments_without_a_panic() {
+    // Arrange
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    fs::write(dir.join("g"), "W 4\nU 1\nwadd 0 1\nO 2\n").unwrap();
+    fs::write(dir.join("many"), "X 1\n").unwrap();
+    fs::write(dir.join("odd.hex"), "0x123").unwrap();
+    fs::write(dir.join("empty.hex"), "").unwrap();
+    fs::write(dir.join("file"), "").unwrap();
+
+    for (args, why) in [
+        // An option without its value, in each of the parsers.
+        ("lean g out k --hot", "--hot is without a value"),
+        ("lean g out k --hot 1 --placed", "--placed is without a value"),
+        ("lean g out k --form", "--form is without a value"),
+        ("evm g out k --beam", "--beam is without a value"),
+        ("frame-plan g file 100 --hot", "--hot is without a value"),
+        // A value or a name of the wrong kind.
+        ("lean g out k --beam x", "--beam expects a nonnegative integer"),
+        ("lean g out k --beam -1", "--beam expects a nonnegative integer"),
+        ("lean g out k --nope 1", "unknown option --nope"),
+        ("lean g out k stray 1", "expected an option, got \"stray\""),
+        ("lean g out k --form label", "--form expects <label>=<graph>"),
+        ("frame-plan g file 100 --beam 1", "frame-plan requires --hot 1"),
+        ("frame-plan g file many --hot 1", "expected a number, got \"many\""),
+        ("inject g x out", "expected a number, got \"x\""),
+        // Too few arguments.
+        ("lean g out", "expected tarn lean <graph> <output directory> <name>"),
+        ("evm", "expected tarn evm <graph>"),
+        ("mutants g", "expected tarn mutants"),
+        ("pack g", "expected tarn pack"),
+        // Files.
+        ("lean none out k", "cannot read none"),
+        ("evm none out k", "cannot read none"),
+        ("evm many out k", "only `tarn lean` compiles"),
+        ("lean g out k --placed none", "cannot read none"),
+        ("cascade-plan none g 1", "cannot read none"),
+        ("mutants g none 1 out", "cannot read none"),
+        ("mutants g odd.hex 1 out", "even number of hexadecimal digits"),
+        ("mutants g empty.hex 1 out", "holds no code"),
+        ("inline none p g out", "cannot read none"),
+        ("yul none out", "set SOLC"),
+        ("lean g file/out k", "cannot create file/out"),
+    ] {
+        // Act
+        let (code, log) = refused(dir, &args.split(' ').collect::<Vec<_>>());
+
+        // Assert
+        assert_eq!(code, Some(2), "{args}\n{log}");
+        assert!(log.contains(why), "{args}\n{log}");
+    }
+}
+
+#[test]
+fn low_level_outputs_make_their_directory() {
+    let temp = tempfile::tempdir().unwrap();
+    fs::write(temp.path().join("g"), "W 4\nU 1\nwadd 0 1\nO 2\n").unwrap();
+    let args = "lean g new/deep k --hot 1";
+    let (code, log) = refused(temp.path(), &args.split(' ').collect::<Vec<_>>());
+    assert_eq!(code, Some(0), "{log}");
+    assert!(temp.path().join("new/deep/k.hex").exists() || temp.path().join("new/deep/k-loop.hex").exists());
+}
+
 #[test]
 fn optimizer_jobs_must_be_positive_and_unique() {
     let temp = tempfile::tempdir().unwrap();
