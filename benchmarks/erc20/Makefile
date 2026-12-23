@@ -1,10 +1,10 @@
-# check     the build and its theorems, then Spec.lean.
-# test      check, then the Foundry tests of the export.
+# check     the build and its theorems, Spec.lean, then the Foundry tests of
+#           the export. The root Makefile runs it.
 # fetch     the reference implementations at the revisions that README.md
 #           names, compared with reference/upstream.sha256. Needs the network once.
 # compare   the calls of README.md under Osaka and Glamsterdam beside the
 #           references from solc 0.8.34 via IR, and random calls against
-#           OpenZeppelin. Needs forge.
+#           OpenZeppelin. Fails where README.md has another figure.
 # audit     check, then `tarn audit` of the runtime.
 TARN := ../../target/release/tarn
 RAW  := https://raw.githubusercontent.com
@@ -13,14 +13,12 @@ MATE := transmissions11/solmate/89365b880c4f3c786bdd453d4b8e8fe410344a69/src
 LADY := Vectorized/solady/ca783f241435e5c4662b0175a1fae58f8cf7e3c5/src
 RUNS := 200 2000
 
-.PHONY: check test fetch reference compare audit
+.PHONY: check fetch reference compare audit
 
 check:
 	$(TARN) build
 	$(TARN) verify
 	cd formal && lake build +Spec
-
-test: check
 	$(TARN) export --sol
 	forge test
 
@@ -50,7 +48,7 @@ compare: reference
 	$(TARN) build --runs 200
 	$(TARN) verify
 	cp out/Witness.hex out/Creation.hex out/tarn-200/
-	cd ../.. && cargo run --release -p evmrun --example token_bench
+	cd ../.. && cargo run --release -p evmrun --example token_bench -- --against benchmarks/erc20/README.md
 
 audit: check
 	$(TARN) inspect

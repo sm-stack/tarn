@@ -11,26 +11,35 @@ allowances and the supply.
 
 Gas of one call, before refunds, less that of the same transaction to a code
 that is only STOP. A creation is the whole transaction. All four tokens have
-the same constructor, owner and `mint`. The references come from solc 0.8.34
-via IR. **Bold** is the lowest of a row.
+the same constructor, owner and `mint`. **Bold** is the lowest of a row. Under
+Glamsterdam the reverts and the views cost what they do under Osaka, and its
+tables leave them out.
+
+The references come from solc 0.8.34 via IR, with the same number of optimizer
+runs and without metadata: `cbor_metadata = false` and `bytecode_hash = "none"`
+in [reference/foundry.toml](reference/foundry.toml). By default solc puts 54
+bytes of it after the code, which Tarn has nothing like, so the sizes and the
+creations here compare code with code.
 
 ### 200 optimizer runs
 
 | Osaka | Tarn | OpenZeppelin | Solmate | Solady |
 | --- | ---: | ---: | ---: | ---: |
-| creation transaction | **381,519** | 559,335 | 770,582 | 553,674 |
+| creation transaction | **381,519** | 547,678 | 758,925 | 542,017 |
 | transfer, new holder | **29,211** | 29,652 | 29,579 | 29,509 |
 | transfer, old holder | **12,111** | 12,552 | 12,479 | 12,409 |
+| transfer, whole balance | **12,111** | 12,552 | 12,479 | 12,409 |
 | approve, new | **24,195** | 24,325 | 24,305 | 24,206 |
 | approve, again | **7,095** | 7,225 | 7,205 | 7,106 |
 | transferFrom, new holder | **34,475** | 35,023 | 34,884 | 34,589 |
 | transferFrom, old holder | **17,375** | 17,923 | 17,784 | 17,489 |
-| transferFrom, infinite allowance | **14,410** | 14,792 | 14,675 | 14,537 |
+| transferFrom, over the allowance, reverts | **2,461** | 2,716 | 2,722 | 2,589 |
+| approve, infinite | **7,095** | 7,225 | 7,205 | 7,106 |
+| transferFrom, infinite | **14,410** | 14,792 | 14,675 | 14,537 |
+| transfer, over the balance, reverts | **2,365** | 2,736 | 2,693 | 2,644 |
 | mint, new holder | **29,245** | 29,410 | 29,405 | 29,365 |
 | mint, old holder | **12,145** | 12,310 | 12,305 | 12,265 |
-| transfer over the balance, reverts | **2,365** | 2,736 | 2,693 | 2,644 |
-| transferFrom over the allowance, reverts | **2,461** | 2,716 | 2,722 | 2,589 |
-| mint by another, reverts | **225** | 389 | 403 | 403 |
+| mint, not the owner, reverts | **225** | 389 | 403 | 403 |
 | balanceOf | **2,351** | 2,537 | 2,552 | 2,529 |
 | allowance | **2,453** | 2,790 | 2,848 | 2,743 |
 | totalSupply | 2,314 | 2,300 | **2,292** | **2,292** |
@@ -40,36 +49,38 @@ via IR. **Bold** is the lowest of a row.
 
 | Glamsterdam | Tarn | OpenZeppelin | Solmate | Solady |
 | --- | ---: | ---: | ---: | ---: |
-| creation transaction | **2,430,765** | 3,520,213 | 5,001,790 | 3,659,090 |
+| creation transaction | **2,430,765** | 3,436,724 | 4,918,301 | 3,575,601 |
 | transfer, new holder | **124,431** | 124,872 | 124,799 | 124,729 |
 | transfer, old holder | **26,511** | 26,952 | 26,879 | 26,809 |
+| transfer, whole balance | **26,511** | 26,952 | 26,879 | 26,809 |
 | approve, new | **112,115** | 112,245 | 112,225 | 112,126 |
 | approve, again | **14,195** | 14,325 | 14,305 | 14,206 |
 | transferFrom, new holder | **136,895** | 137,443 | 137,304 | 137,009 |
 | transferFrom, old holder | **38,975** | 39,523 | 39,384 | 39,089 |
-| transferFrom, infinite allowance | **28,810** | 29,192 | 29,075 | 28,937 |
+| approve, infinite | **14,195** | 14,325 | 14,305 | 14,206 |
+| transferFrom, infinite | **28,810** | 29,192 | 29,075 | 28,937 |
 | mint, new holder | **124,465** | 124,630 | 124,625 | 124,585 |
 | mint, old holder | **26,545** | 26,710 | 26,705 | 26,665 |
 
-Under Glamsterdam the reverts and the views cost what they do under Osaka.
-
-### 2,000 optimizer runs
+### 2000 optimizer runs
 
 | Osaka | Tarn | OpenZeppelin | Solmate | Solady |
 | --- | ---: | ---: | ---: | ---: |
-| creation transaction | **389,207** | 608,443 | 793,654 | 602,860 |
+| creation transaction | **389,207** | 596,786 | 781,999 | 591,203 |
 | transfer, new holder | **29,211** | 29,652 | 29,579 | 29,497 |
 | transfer, old holder | **12,111** | 12,552 | 12,479 | 12,397 |
+| transfer, whole balance | **12,111** | 12,552 | 12,479 | 12,397 |
 | approve, new | 24,195 | 24,325 | 24,286 | **24,194** |
 | approve, again | 7,095 | 7,225 | 7,186 | **7,094** |
 | transferFrom, new holder | **34,475** | 35,020 | 34,852 | 34,553 |
 | transferFrom, old holder | **17,375** | 17,920 | 17,752 | 17,453 |
-| transferFrom, infinite allowance | **14,410** | 14,789 | 14,643 | 14,501 |
+| transferFrom, over the allowance, reverts | **2,461** | 2,707 | 2,712 | 2,565 |
+| approve, infinite | 7,095 | 7,225 | 7,186 | **7,094** |
+| transferFrom, infinite | **14,410** | 14,789 | 14,643 | 14,501 |
+| transfer, over the balance, reverts | **2,365** | 2,730 | 2,708 | 2,632 |
 | mint, new holder | **29,245** | 29,410 | 29,402 | 29,341 |
 | mint, old holder | **12,145** | 12,310 | 12,302 | 12,241 |
-| transfer over the balance, reverts | **2,365** | 2,730 | 2,708 | 2,632 |
-| transferFrom over the allowance, reverts | **2,461** | 2,707 | 2,712 | 2,565 |
-| mint by another, reverts | **225** | 383 | 397 | 373 |
+| mint, not the owner, reverts | **225** | 383 | 397 | 373 |
 | balanceOf | **2,351** | 2,537 | 2,552 | 2,517 |
 | allowance | **2,453** | 2,778 | 2,836 | 2,719 |
 | totalSupply | 2,314 | 2,300 | **2,292** | **2,292** |
@@ -79,23 +90,25 @@ Under Glamsterdam the reverts and the views cost what they do under Osaka.
 
 | Glamsterdam | Tarn | OpenZeppelin | Solmate | Solady |
 | --- | ---: | ---: | ---: | ---: |
-| creation transaction | **2,488,999** | 3,885,909 | 5,176,506 | 4,022,198 |
+| creation transaction | **2,488,999** | 3,802,420 | 5,093,019 | 3,938,709 |
 | transfer, new holder | **124,431** | 124,872 | 124,799 | 124,717 |
 | transfer, old holder | **26,511** | 26,952 | 26,879 | 26,797 |
+| transfer, whole balance | **26,511** | 26,952 | 26,879 | 26,797 |
 | approve, new | 112,115 | 112,245 | 112,206 | **112,114** |
 | approve, again | 14,195 | 14,325 | 14,286 | **14,194** |
 | transferFrom, new holder | **136,895** | 137,440 | 137,272 | 136,973 |
 | transferFrom, old holder | **38,975** | 39,520 | 39,352 | 39,053 |
-| transferFrom, infinite allowance | **28,810** | 29,189 | 29,043 | 28,901 |
+| approve, infinite | 14,195 | 14,325 | 14,286 | **14,194** |
+| transferFrom, infinite | **28,810** | 29,189 | 29,043 | 28,901 |
 | mint, new holder | **124,465** | 124,630 | 124,622 | 124,561 |
 | mint, old holder | **26,545** | 26,710 | 26,702 | 26,641 |
 
 ### Bytes of the runtime
 
 | Runs | Tarn | OpenZeppelin | Solmate | Solady |
-| ---: | ---: | ---: | ---: | ---: |
-| 200 | **1,292** | 1,845 | 2,800 | 2,086 |
-| 2,000 | **1,330** | 2,083 | 2,914 | 2,322 |
+| --- | ---: | ---: | ---: | ---: |
+| 200 | **1,292** | 1,791 | 2,746 | 2,032 |
+| 2000 | **1,330** | 2,029 | 2,860 | 2,268 |
 
 Tarn's figure has the 32 bytes of the owner, which the constructor puts after
 the code. `Tarn.toml` builds with 200 runs, and that is the runtime whose
@@ -125,8 +138,9 @@ SHA-256 digest is
   each fork and number of runs. Status, returned bytes, logs and storage agree
   after every call. The slots where OpenZeppelin has its name and symbol are
   left out.
-- `make test` runs the [Foundry tests](test/Token.t.sol) of the exported
-  Solidity interface and deployment library, two of them fuzzed.
+- `make check` runs the [Foundry tests](test/Token.t.sol) of the exported
+  Solidity interface and deployment library, two of them fuzzed. The
+  repository's `make check` includes it.
 
 ## What is proved
 
@@ -144,12 +158,14 @@ axioms:
 | Theorem | Says |
 | --- | --- |
 | `transfer_result`, `transferFrom_result`, `approve_result`, `mint_result` | The exact balances, allowance, supply and event after a call that returns, that every other slot is as it was, and which error each revert carries and when |
-| `moved_backed`, `spent_backed`, `approved_backed`, `minted_backed` | The supply stays the sum of the balances of all 2^160 accounts |
+| `moved_backed`, `spent_backed`, `approved_backed`, `minted_backed` | One for each method that writes: if the supply is the sum of the balances of all 2^160 accounts before a call of it that returns, it is so after |
 | `no_overflow` | Where that holds, no credit of a transfer can overflow |
 | `runtime_transfer`, `runtime_transferFrom`, `runtime_approve`, `runtime_create` | The same of the deployed bytes |
 
 What this does not cover:
 
+- Conservation of the supply is proved method by method, as above. No single
+  theorem says it of every call of `dispatch`, or of a sequence of calls.
 - That slots of the mappings are distinct is a hypothesis, `Apart`. The
   hash is a parameter of the model and no theorem speaks of Keccak-256 itself.
 - Gas, the memory limit and the depth of the stack are outside the model.
@@ -165,9 +181,8 @@ where OpenZeppelin argues that none can overflow.
 From the root run `make build lean` once, then here:
 
 ```sh
-make check      # Build, theorems and Spec.lean
-make test       # And the Foundry tests of the export
-make compare    # The tables. Fetches the references once and needs solc 0.8.34
+make check      # Build, theorems, Spec.lean and the Foundry tests of the export
+make compare    # The tables, compared with this page. Fetches the references once
 make audit      # And `tarn audit`: 79 pins and a fresh replay of the proofs
 ```
 
