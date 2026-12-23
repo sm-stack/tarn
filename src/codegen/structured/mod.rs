@@ -96,6 +96,8 @@ mod guards;
 mod loops;
 mod branches;
 mod turns;
+mod meets;
+pub(super) use meets::{joined, joins};
 mod polarity;
 mod direct;
 mod exits;
@@ -962,6 +964,11 @@ struct Emitter<'a> {
     direct_returns: bool,
     /// The heads of ordered loops laid out so far (`turns.rs`).
     heads: HashMap<usize, turns::Turn>,
+    /// The branches whose sides meet, those being laid out, and the ways out
+    /// of their sides, each with whether it reverts (`meets.rs`).
+    joins: HashSet<usize>,
+    met: Vec<meets::Open>,
+    strays: Vec<(u32, bool)>,
     /// The regions of an ordered frame that lead to a head or the end of a
     /// turn, where nothing dead may lie, and whether this is one.
     settling: HashSet<usize>,

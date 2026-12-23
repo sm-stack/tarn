@@ -40,6 +40,7 @@ pub(super) fn emit_laid(low: &Lowered, places: &Places, opt: &Options, base: usi
     if variant.settled {
         return lay(variant.shared);
     }
+    if !meets::joins(low).is_empty() { return lay(false); }
     let Ok(shared) = lay(true) else { return lay(false) };
     let price = |laid: &Laid| match laid {
         Laid::Whole(built) => (built.gas, built.code.len()),
@@ -791,6 +792,9 @@ pub(super) fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: 
         ordered: b.ordered,
         direct_returns,
         heads: HashMap::new(),
+        joins: b.joins.clone(),
+        met: Vec::new(),
+        strays: Vec::new(),
         settling: b.turns.iter().flat_map(|(&head, turn)| turn.ops.iter().copied().chain([head])).map(|id| region[id]).collect(),
         settles: false,
         compact: variant.compact && frame.is_none() && opt.array_base == 0,
@@ -988,7 +992,13 @@ pub(super) fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: 
             let at = e.run(&prologue, LiveState { stack: vec![], cost: init, ..initial }, &mut need)?;
             let at = e.region(0, at, &mut need, tail, None)?;
             let end = if direct_returns {
-                e.return_tail(low.outputs[0] as usize).unwrap_or(0)
+                let end = e.return_tail(low.outputs[0] as usize).unwrap_or(0);
+                if !e.strays.is_empty() {
+                    let mut ways = vec![at.cost + end as u32];
+                    e.stray(&mut ways);
+                    e.whole.returns = ways;
+                }
+                end
             } else if opt.dynamic_return {
                 // Tarn.Kernel.DynamicReturn.check verifies the entire suffix.
                 // END_DYNAMIC counts only the preceding ordinary instructions.

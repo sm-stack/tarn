@@ -1,4 +1,5 @@
 use super::{push_bytes, push_const, Fed, MemoryMap, Op, Options, IMM};
+use super::structured::joins;
 use crate::graph::Parts;
 use crate::lower::{window, LOp, Lowered, MemDomain};
 use ruint::aliases::U256;
@@ -45,6 +46,8 @@ pub(super) struct Builder<'a> {
     /// Nothing is taken to be in memory already: where an operation may run
     /// more than once.
     pub(super) forgetful: bool,
+    /// The branches whose sides meet (`joins`).
+    pub(super) joins: HashSet<usize>,
     /// The loops of an ordered frame, by their heads.
     pub(crate) turns: HashMap<usize, Turns>,
     /// The modelled gas of each function, by its loop of `Lowered::loops`:
@@ -117,6 +120,7 @@ impl<'a> Builder<'a> {
             }
         }
         Builder {
+            joins: joins(low),
             ordered: low.ops.iter().any(|op| matches!(op, LOp::Effect(..))),
             low,
             uses,
@@ -689,6 +693,7 @@ impl<'a> Builder<'a> {
             LOp::Effect(LogWords(n), xs, _) => Some((0, xs.words()[..n as usize].to_vec())),
             LOp::Effect(op, ..) if op.writes_memory() => None,
             LOp::Effect(..) => Some((0, Vec::new())),
+            LOp::Ite(..) if self.joins.contains(&id) => None,
             _ if self.low.ops[id].traits().writes == crate::lower::MemDomain::NONE => Some((0, Vec::new())),
             _ => None,
         }

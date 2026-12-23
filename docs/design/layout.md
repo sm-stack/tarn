@@ -141,6 +141,13 @@ No source-level arithmetic is needed to make the word available.
 requirements and their error payloads. A value used only in an error
 argument is live until the failing branch can reconstruct it.
 
+In an ordered frame an `if` ends its region, unless its sides meet again
+([meets.rs](../../src/codegen/structured/meets.rs)). Each `Pass` renames the
+words of its side to those of the join, and the first side that is laid out
+sets the stack there. A side that falls into the join ends in a piece of code
+of its own, a JUMPDEST where its last instruction is no POP or SWAP, since the
+checker names the words between two pieces. No word is in memory at the join.
+
 ## Computed jumps
 
 [regions.rs](../../src/codegen/structured/regions.rs) recognizes chains

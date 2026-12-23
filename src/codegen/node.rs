@@ -1,4 +1,5 @@
 use super::ops::pack_low;
+use super::structured::joined;
 use super::{
     push2, push_bytes, rom_width, Builder, MemoryMap, Op, RelocKind, TailSite, ARRAY_SELECT, RECOVER,
     CALL_COPY, CLAMP_BYTES, COPY_WORDS, IMM,
@@ -322,7 +323,15 @@ impl<'a> Builder<'a> {
                         op.tail = vec![0x60, 32, 0x61, 0, 0, 0x5f, 0x39, 0x5f, 0x51];
                         op.relocate(RelocKind::CodeEnd(self.image + 32 * usize::from(i)), 2, 3);
                     }
-                    Select => return Err("unplanned terminal branch".into()),
+                    Select | Join => return Err("unplanned branch".into()),
+                    // The words of a join take their names in each arm.
+                    Joined => {}
+                    Pass(join) => {
+                        for (&word, to) in args.iter().zip(joined(self.low, join)) {
+                            self.emit(ops, &[word], false, false, Some(to), 0, 0, None);
+                            ops.last_mut().unwrap().tail.clear();
+                        }
+                    }
                     Return | Deploy | Revert => {
                         let base = if op == Deploy { self.image } else { 0 };
                         for (i, &word) in args.iter().enumerate() {

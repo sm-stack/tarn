@@ -159,11 +159,16 @@ impl<'a> Emitter<'a> {
                 at = self.due(region, Some(place), &mut pending, at, need)?;
                 continue;
             }
+            if self.joins.contains(&id) {
+                at = self.lay_join(id, std::mem::take(&mut pending), at, need)?;
+                continue;
+            }
             // A branch whose sides meet here.
             let mut join = Join { label: self.label(), meet: None, after: Vec::new(), costs: Vec::new(), into: None };
             self.fork(id, std::mem::take(&mut pending), at, need, &[], &mut join, true)?;
             if self.direct_returns {
                 at = LiveState { cost: *join.costs.iter().max().ok_or("empty return tree")?, ..Default::default() };
+                self.stray(&mut join.costs);
                 self.whole.returns = join.costs;
                 need.fill(0);
                 continue;
@@ -261,7 +266,7 @@ impl<'a> Emitter<'a> {
     /// before it does anything.
     fn dispatches(&self, at: usize) -> bool {
         (0..self.low.ops.len()).filter(|&id| self.region[id] == at)
-            .find_map(|id| if self.arms.contains_key(&id) { Some(true) } else { matches!(self.low.ops[id], LOp::Effect(..)).then_some(false) })
+            .find_map(|id| if self.arms.contains_key(&id) { Some(!self.joins.contains(&id)) } else { matches!(self.low.ops[id], LOp::Effect(..)).then_some(false) })
             .unwrap_or(false)
     }
 
@@ -352,7 +357,7 @@ impl<'a> Emitter<'a> {
 
         // A contract with a receive tests for calldata first. Its methods
         // are all where there is some.
-        let dispatch = self.direct_returns && self.spine.0.contains(&home);
+        let dispatch = self.direct_returns && self.spine.0.contains(&home) && !self.joins.contains(&id);
         let (mut arm, mut last) = (None, None);
         if dispatch {
             let sized = matches!(self.low.ops[c as usize], LOp::Size);
@@ -383,6 +388,11 @@ impl<'a> Emitter<'a> {
         }
         let mut need_other: Vec<u32> = need.iter().zip(&in_taken).map(|(n, t)| n - t).collect();
         let mut need_taken: Vec<u32> = need.iter().zip(&in_other).map(|(n, o)| n - o).collect();
+        // A side that comes to no join reads nothing of what follows one.
+        if !self.met.is_empty() {
+            if self.ends(other) { need_other = in_other; }
+            if self.ends(taken) { need_taken = in_taken.clone(); }
+        }
         // The side not taken of the first test leads to the block too,
         // through the second: what the block reads is read ahead of it,
         // until the second test, whose other side reads none of it.
@@ -940,6 +950,7 @@ impl<'a> Emitter<'a> {
             }),
         }};
         let (at, mut pending) = self.steps_of(region, at, need, inner, first)?;
+        self.stray(&mut join.costs);
         if let Some(id) = inner {
             return self.fork(id, pending, at, need, &tail, join, falls);
         }
@@ -955,6 +966,9 @@ impl<'a> Emitter<'a> {
                 join.costs.push(cost);
                 return Ok(());
             }
+            if let LOp::Effect(crate::graph::Effect::Pass(to), ..) = self.low.ops[last] {
+                return self.pass(to, at, need, join, falls);
+            }
             let cost = self.return_tail(last).ok_or("expected a terminal return")?;
             if matches!(self.low.ops[last], LOp::Effect(crate::graph::Effect::Revert | crate::graph::Effect::Bubble, ..)) {
                 self.whole.reverts.push(join.costs.len());
@@ -962,9 +976,14 @@ impl<'a> Emitter<'a> {
             join.costs.push(at.cost + cost as u32);
             return Ok(());
         }
+        self.meet(at, need, join, falls)
+    }
+
+    /// From the end of a side to the layout the sides meet in, and there.
+    pub(super) fn meet(&mut self, at: LiveState, need: &mut [u32], join: &mut Join, falls: bool) -> Result<(), LayoutError> {
         let at = match &mut join.meet {
             None => {
-                let after = need.clone();
+                let after = need.to_vec();
                 let clean = |stack: &[u32]| stack.iter().all(|&v| after[v as usize] > 0 && stack.iter().filter(|&&s| s == v).count() == 1);
                 let at = self.settle(at, &after, clean, None)?;
                 (join.meet, join.after) = (Some(at.clone()), after);
