@@ -166,7 +166,7 @@ impl<'a> Emitter<'a> {
                 size = wit.map(|id| (id, 1));
             }
             let Some(TailSite::Call(site)) = call else {
-                if !self.in_body || self.orient_turns || self.opt.array_base != 0 { saved += Op::orient(&mut bytes, false); }
+                if !self.in_body || self.orient_turns || self.opt.array_base != 0 { saved += Op::orient(&mut bytes, self.opt.trim); }
                 self.wit.extend(wit);
                 self.code.extend(bytes);
                 continue;
@@ -452,6 +452,11 @@ impl<'a> Emitter<'a> {
         if ops.is_empty() {
             return Ok(at);
         }
+        let as_written: Vec<Op>;
+        let ops = if self.ordered && !self.opt.either {
+            as_written = ops.iter().cloned().map(|op| if matches!(op.tail[..], [0x01 | 0x14]) { Op { commutes: false, ..op } } else { op }).collect();
+            &as_written
+        } else { ops };
         // Allocate directly in the free suffix. A nested frame and any
         // transient restack start above the whole reserved window. The
         // region generator identifies this window relative to the pool.

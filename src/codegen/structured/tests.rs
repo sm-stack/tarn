@@ -536,6 +536,24 @@ fn a_method_has_a_schedule_of_its_own() {
 }
 
 #[test]
+fn a_sum_takes_its_operands_in_either_order_only_where_asked() {
+    // Arrange: a word of the store and one of the call, read in this order.
+    let (low, words) = lowered_with_stops("U 7\neffect SLoad - 0\nW 0\nwadd 1 2\nU 0\nwsub 3 4\neffect SStore 1 0 5\neffect Return 6 5\nO 7\n", true);
+    let lay = |either, trim| emit_structured(&low, &words.places, &Options { either, trim, ..Options::default() }, 0).unwrap();
+    let given = lay(false, false);
+    assert!(given.code.windows(2).any(|pair| pair == [0x90, 0x01]));
+
+    for built in [lay(true, false), lay(false, true)] {
+        // Act
+        let run = |built: &Structured| evmrun::World::new(&built.linked()).profile(&U256::from(9).to_be_bytes::<32>()).0;
+
+        // Assert: the same word without the SWAP1.
+        assert_eq!((run(&built).output, run(&built).gas + 3), (run(&given).output, run(&given).gas));
+        assert_eq!((built.gas + 3, built.code.len() + 1), (given.gas, given.code.len()));
+    }
+}
+
+#[test]
 fn a_receive_is_no_method_of_the_dispatch() {
     // Arrange: the dispatch of two methods, alone and where there is calldata.
     let two = "W 0\nW 32\nwmul 1 1\nwadd 2 0\neffect SStore - 1 3\neffect Return 4 3\n\
@@ -559,6 +577,7 @@ fn a_receive_is_no_method_of_the_dispatch() {
 #[test]
 fn a_mix_of_schedules_makes_no_way_dearer() {
     // Arrange
+    let by = |runs| Options { runs, ..Options::default() };
     let with = |returns: &[u32], turns: &[u32]| {
         let (_, _, built) = laid("W 0\nW 32\neffect SStore - 1 0\neffect Return 2\neffect Return - 1\neffect Select - 0 3 4\nO 5\n");
         let whole = Method { size: 0, returns: returns.to_vec(), reverts: vec![1], turns: turns.to_vec() };
@@ -568,22 +587,29 @@ fn a_mix_of_schedules_makes_no_way_dearer() {
     // Assert: a way that returns is cheaper and none dearer, however much
     // the others gain. One that reverts may cost a little more.
     let base = with(&[100, 100, 100], &[50]);
-    assert!(with(&[99, 100, 100], &[50]).improves_ways(&base, 200));
-    assert!(!with(&[10, 100, 101], &[50]).improves_ways(&base, 200));
-    assert!(with(&[80, 116, 100], &[50]).improves_ways(&base, 200));
-    assert!(!with(&[80, 117, 100], &[50]).improves_ways(&base, 200));
-    assert!(!with(&[100, 90, 100], &[50]).improves_ways(&base, 200));
-    assert!(!with(&[100, 100, 100], &[50]).improves_ways(&base, 200));
+    assert!(with(&[99, 100, 100], &[50]).improves_ways(&base, &by(200)));
+    assert!(!with(&[10, 100, 101], &[50]).improves_ways(&base, &by(200)));
+    assert!(with(&[80, 116, 100], &[50]).improves_ways(&base, &by(200)));
+    assert!(!with(&[80, 117, 100], &[50]).improves_ways(&base, &by(200)));
+    assert!(!with(&[100, 90, 100], &[50]).improves_ways(&base, &by(200)));
+    assert!(!with(&[100, 100, 100], &[50]).improves_ways(&base, &by(200)));
+    // The same gas in fewer bytes is a gain. However dear a byte is, none
+    // is bought with the gas of a way that returns.
+    let mut shorter = with(&[100, 100, 100], &[50]);
+    shorter.code.pop();
+    assert!(shorter.improves_ways(&base, &by(200)));
+    shorter.whole.returns[2] += 1;
+    assert!(!shorter.improves_ways(&base, &Options { byte_gas: 1_000_000, ..by(1) }));
     // What is saved ahead of a loop does not pay for its turns.
-    assert!(!with(&[90, 90, 90], &[51]).improves_ways(&base, 200));
+    assert!(!with(&[90, 90, 90], &[51]).improves_ways(&base, &by(200)));
     // Other ways, a deeper stack, and code that is not worth it.
-    assert!(!with(&[90, 90], &[50]).improves_ways(&base, 200));
+    assert!(!with(&[90, 90], &[50]).improves_ways(&base, &by(200)));
     let mut deeper = with(&[90, 90, 90], &[50]);
     deeper.top += 1;
-    assert!(!deeper.improves_ways(&base, 200));
+    assert!(!deeper.improves_ways(&base, &by(200)));
     let mut longer = with(&[99, 100, 100], &[50]);
     longer.code.push(0);
-    assert!(!longer.improves_ways(&base, 200) && longer.improves_ways(&base, 1000));
+    assert!(!longer.improves_ways(&base, &by(200)) && longer.improves_ways(&base, &by(1000)));
 }
 
 #[test]
@@ -1384,7 +1410,7 @@ fn leaving_preserves_both_spill_maps_for_the_continuing_arm() {
         failure: None, stubs: Vec::new(), reverts: Vec::new(), minus: None, delayed: HashMap::new(), position: (0..4).collect(), inverse: &HashMap::new(),
         shifts: HashMap::new(), p: 7, ops: vec![vec![]; 4], tables: vec![], shapes: vec![],
         turns: vec![], data: vec![], refs: vec![], region: vec![0; 4], arms: HashMap::from([(3, (1, 2))]),
-        pins: HashSet::new(), offsets: HashMap::new(), pairs: HashMap::new(), paths: vec![], methods: vec![], settling: HashSet::new(), settles: false, whole: Method::default(), forms: &crate::codegen::forms(&opt), spine: (0, 0),
+        pins: HashSet::new(), offsets: HashMap::new(), pairs: HashMap::new(), paths: vec![], methods: vec![], settling: HashSet::new(), settles: false, whole: Method::default(), forms: &crate::codegen::options::arm_options(&opt), spine: (0, 0),
         required: vec![], asks: HashMap::new(), asked: HashMap::new(), members: HashMap::from([(3, vec![3])]),
         led: HashSet::new(), loose: HashSet::new(), together: false, trace: vec![vec![]], loops: vec![],
         first: HashMap::new(), code: vec![], relocs: vec![], fixups: vec![], labels: vec![usize::MAX],

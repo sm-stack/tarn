@@ -13,7 +13,8 @@ reader, Rust stack optimizer, certificate checker and manifest-based
 ## Project interface
 
 A [manifest](../../../tests/erc20/Tarn.toml) selects `kind = "tx"`, the project
-name, the Lean entry and optionally optimizer runs (default 500). Put the
+name, the Lean entry and optionally optimizer runs (default 500) and `fork`
+([what a byte costs](#a-schedule-for-each-method)). Put the
 Lake package in `formal/`. Define the entry in Main and supply the composition
 of the kernel checks in Statements. Run `tarn build [--runs N]` to generate
 `out/Witness.hex` and the Lake inputs `formal/Witness.{lean,hex}`.
@@ -1173,13 +1174,51 @@ alone, since a revert that two arms share is counted in the bytes of one. Where 
 
 `improves_ways` compares the new layout with the one it would replace way by
 way. No way that returns may cost more, and neither may a turn of a loop from
-its own head: what is saved before a loop is saved once. A way that reverts
-may cost up to 16 gas more, as in every other layout. One way that returns
-has to be cheaper, and the bytes have to be worth it over `--runs` calls of
-each way. A contract that `txgas --against` does not cover is held to this by
-the model alone. This is in [main.rs](../../../src/main.rs) and
-`Options.arm_forms`. The checker sees one code and knows nothing of it, and a
-stateless contract does not take this path.
+its own head: what is saved before a loop is saved once. A way that reverts may
+cost up to 16 gas more, as in every other layout. The whole has to be cheaper
+over `--runs` calls of each way, by its gas or by its bytes alone. A contract
+that `txgas --against` does not cover is held to this by the model alone. This
+is in [main.rs](../../../src/main.rs) and `Options.arm_forms`. The checker sees
+one code and knows nothing of it, and a stateless contract does not take this
+path.
+
+This runs up to three times, each time from the layout kept before:
+
+1. A byte costs 200 gas, as under Osaka, and the operands of an EQ or ADD
+   come as the source has them.
+2. They may come in either order, which leaves out a SWAP1. The checker reads
+   both (`Op.comm` in Check.lean). An arm may also take the schedule it had
+   and only drop the SWAP1.
+3. A byte costs what it does on the fork of the project: `fork =
+   "glamsterdam"` in Tarn.toml, the default, stands for 1,530 gas and
+   `fork = "osaka"` for 200, which leaves this step out.
+
+The price of a byte comes last because it buys no gas. At 1,530 gas and 2,000
+runs a byte is worth 0.77 gas of every call. Used from the start, that price
+made payouts 74 bytes smaller and each of its methods 4 to 11 gas dearer. After
+the first two steps it can only choose among layouts no dearer on any way that
+returns, and there 200 gas already prefers fewer bytes at the same gas. So far
+it changes nothing: each project under tests/ has the same code by either
+fork. `push_const` keeps the price of Osaka for the same reason: a shorter
+constant costs an instruction more.
+
+### The dispatcher stays in source order
+
+A test that does not match costs 22 gas (PUSH4, DUP, EQ, PUSH, JUMPI). The
+first method pays one test, the second two. No other order or shape keeps
+every method at what it pays now:
+
+- Any other order moves some method behind one more test, 22 gas.
+- A binary search tests a range before a selector. The first method would pay
+  for it on top of its own test. After the first test the second method would,
+  and so on down the list.
+- A jump by a table costs the first method more than its one test, and the
+  checker takes literal jump targets alone.
+
+A tail shared by two ways that return costs one of them a PUSH, a JUMP and a
+JUMPDEST, 12 gas, or 1 gas where the other falls into it. The rule of no
+dearer way rules both out, so the bytes of such tails stay: the two ways of
+`transferFrom` in erc20 and the ends of `payOne` in payouts.
 
 ### Tests that jump where they fail
 

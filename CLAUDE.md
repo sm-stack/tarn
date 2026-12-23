@@ -215,7 +215,8 @@ third-party builds in isolation because Lake and Lean can execute project code.
 #### Stateful projects
 
 Set `kind = "tx"`, `name`, `entry` and optionally `constructor`,
-`immutables` (words after the deployed runtime) and `optimizer_runs` in `Tarn.toml`. The Lake package in `formal/` supplies
+`immutables` (words after the deployed runtime), `optimizer_runs` and `fork`
+(`"glamsterdam"` by default or `"osaka"`: what a deployed byte costs) in `Tarn.toml`. The Lake package in `formal/` supplies
 `Main.lean` and `Statements.lean`. Reserve `Witness.lean`, `Witness.hex` and
 `Creation.lean` for generation. With `namespace = "Safe"` they are
 `Safe/Witness.lean` and `Safe/Creation.lean`, so that one module can import

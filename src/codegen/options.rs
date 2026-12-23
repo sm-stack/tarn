@@ -1,3 +1,4 @@
+use super::ops::OSAKA_BYTE;
 use std::cell::Cell;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -60,6 +61,9 @@ pub struct Options {
     /// How many calls the contract is expected to get, as solc's
     /// `optimizer_runs`: what a byte of code is worth against a unit of gas.
     pub runs: u64,
+    /// Gas to deploy one byte of code, by which layouts are compared. How a
+    /// constant is pushed is not up to it (`push_const`).
+    pub byte_gas: u64,
     /// Computed values a straight-line kernel keeps in memory: 0 for as few
     /// as make a build, none where it builds without.
     pub spill: usize,
@@ -131,6 +135,12 @@ pub struct Options {
     /// How each arm of an ordered frame's dispatch is scheduled, by its
     /// depth (`forms`): 0 as the dispatch is.
     pub arm_forms: [u8; 32],
+    /// Whether the operands of an EQ or ADD of an ordered frame may come in
+    /// either order. As first given they come as the source has them.
+    pub either: bool,
+    /// Leave out a SWAP1 before an instruction that gives the same word
+    /// without it, of the schedule as it was found.
+    pub trim: bool,
     /// Keep no wide constant on the stack of an ordered frame: every call pays
     /// for one, whichever method reads it.
     pub bare: bool,
@@ -171,6 +181,7 @@ impl Default for Options {
             lookahead: 3,
             slack: 1,
             runs: 500,
+            byte_gas: OSAKA_BYTE,
             spill: 0,
             wide: true,
             again: 20_000_000,
@@ -193,6 +204,8 @@ impl Default for Options {
             reduce: false,
             pressure: false,
             arm_forms: [0; 32],
+            either: false,
+            trim: false,
             bare: false,
             remat: false,
         }
@@ -299,12 +312,25 @@ pub fn stricter(opt: &Options, spent: u64) -> Result<Options, Option<&'static st
 /// depth, and with `pressure`, cheap words made again or not. From `LOOPING`
 /// on they are for a frame with a loop: as given with swaps to any depth and
 /// few moves before an operation, or one more in a wider search. An arm there
-/// may also first drop what is dead on top, which `DROPS` more says.
+/// may also first drop what is dead on top, which `DROPS` more says, and
+/// `EITHER` more is `Options::either`.
 pub const DROPS: u8 = 8;
+pub const EITHER: u8 = 16;
 pub const FORMS: usize = DROPS as usize;
 pub const LOOPING: u8 = 6;
 
-pub(crate) fn forms(opt: &Options) -> [Options; FORMS] {
+/// The options of a form, less `DROPS`.
+pub fn form(opt: &Options, form: u8) -> Options {
+    let either = opt.either || form & EITHER != 0;
+    Options { either, ..forms(opt)[usize::from(form % DROPS)] }
+}
+
+/// Each form of an arm, and after them each with `EITHER`.
+pub(super) fn arm_options(opt: &Options) -> [Options; 2 * FORMS] {
+    std::array::from_fn(|k| form(opt, (k % FORMS) as u8 + if k < FORMS { 0 } else { EITHER }))
+}
+
+fn forms(opt: &Options) -> [Options; FORMS] {
     let plain = Options { pressure: false, remat: false, ..*opt };
     [
         *opt,

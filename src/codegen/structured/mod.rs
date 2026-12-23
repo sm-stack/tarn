@@ -346,10 +346,10 @@ impl Method {
         self.returns.iter().enumerate().filter(|(k, _)| !self.reverts.contains(k)).map(|(_, &g)| g)
     }
 
-    /// Its part of what `runs` calls of each of `ways` ways cost with the
-    /// code of the whole.
-    pub fn price(&self, runs: u64, ways: usize) -> u64 {
-        self.succeeding().map(u64::from).sum::<u64>() * runs + (self.size * 200 * ways) as u64
+    /// Its part of what the calls expected of each of `ways` ways cost with
+    /// the code of the whole.
+    pub fn price(&self, opt: &Options, ways: usize) -> u64 {
+        self.succeeding().map(u64::from).sum::<u64>() * opt.runs + opt.byte_gas * (self.size * ways) as u64
     }
 
     /// The ways and turns of the same frame laid out again, each with what
@@ -569,7 +569,7 @@ impl Structured {
                 }
             }
         }
-        let total = if opt.objects { gas } else { gas.saturating_mul(u128::from(opt.runs)).saturating_add(200 * bytes as u128) };
+        let total = if opt.objects { gas } else { gas.saturating_mul(u128::from(opt.runs)).saturating_add(u128::from(opt.byte_gas) * bytes as u128) };
         (bytes > crate::pack::CODE_LIMIT, total, bytes)
     }
 
@@ -615,16 +615,16 @@ impl Structured {
     }
 
     /// The ways of an ordered frame are compared one by one: none that
-    /// returns and no turn of a loop may cost more, and one has to cost
-    /// less. A way that reverts may cost a little more (`nowhere_dearer`).
-    /// The bytes must be worth it over `runs` calls of each way that returns.
-    pub fn improves_ways(&self, old: &Self, runs: u64) -> bool {
+    /// returns and no turn of a loop may cost more, whatever the bytes are
+    /// worth. A way that reverts may cost a little more (`nowhere_dearer`).
+    /// The whole must be cheaper over the calls expected of each way that
+    /// returns, by its gas or by its bytes alone.
+    pub fn improves_ways(&self, old: &Self, opt: &Options) -> bool {
         let ways = self.whole.succeeding().count();
-        let price = |s: &Self| Method { size: s.linked().len(), ..s.whole.clone() }.price(runs, ways);
-        !self.methods.is_empty() && self.memory_end <= old.memory_end && self.top <= old.top
+        let price = |s: &Self| Method { size: s.linked().len(), ..s.whole.clone() }.price(opt, ways);
+        !self.whole.returns.is_empty() && self.memory_end <= old.memory_end && self.top <= old.top
             && self.methods.len() == old.methods.len()
             && self.whole.nowhere_dearer(&old.whole)
-            && self.whole.beside(&old.whole).is_some_and(|mut each| each.any(|(new, old, reverts)| !reverts && new < old))
             && price(self) < price(old)
     }
 
@@ -998,8 +998,8 @@ struct Emitter<'a> {
     methods: Vec<Method>,
     /// See `Structured::whole`.
     whole: Method,
-    /// What `Options::arm_forms` names.
-    forms: &'a [Options; crate::codegen::FORMS],
+    /// What `Options::arm_forms` names: each form, and each with `EITHER`.
+    forms: &'a [Options; 2 * crate::codegen::FORMS],
     /// The region the dispatch has come to, and how many arms it has left.
     spine: (usize, usize),
     /// The operations whose word must be nonzero, each with the data to revert
