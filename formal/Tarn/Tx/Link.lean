@@ -70,6 +70,10 @@ private def lookup (x : Graph) (g : Nodes) (cd : TxCall) (hash : List Nat → Na
         | true => cd.toCall.hashParts (xs.map (lookup x g cd hash e n)) cuts
         | false => value g cd e i
       | none => value g cd e i
+    | some (.hash xs cuts) =>
+      match allBelowB i xs with
+      | true => cd.toCall.hashParts (xs.map (lookup x g cd hash e n)) cuts
+      | false => value g cd e i
     | some .value => cd.value % W
     | some (.wvar j) => e.word j
     | some (.keccak xs) =>
@@ -136,6 +140,9 @@ private theorem lookup_eq {x : Graph} {g : Nodes} (ok : x.Valid g) (cd : TxCall)
           rw [ih]
           exact (den_parts hn cut (allBelowB_sound _ below)).symm
         · rfl
+      · rfl
+    · rw [ih]; split
+      · exact (Kernel.den_hash _ _ _ _ _ hn (allBelowB_sound _ ‹_›)).symm
       · rfl
     · exact (Kernel.den_value _ _ _ _ _ hn).symm
     · exact (Kernel.den_wvar _ _ _ _ _ hn).symm
@@ -621,6 +628,15 @@ theorem looked (cd : TxCall) (s : Own) (q : DAG.Look) (k : Nat → Entry) {R : N
     congr 1
     funext n
     exact h _
+
+/-- A read that gives `a`. Without a rule of its own the kernel would compare
+    it with the step after it, and evaluate that one: the test of a checked
+    sum with a literal takes a turn for each unit of the literal. -/
+theorem passed {α : Type} (cd : TxCall) (s : Own) (x : Tx α) (a : α) (k : α → Entry) (is : x cd s = .pure a s)
+    {r : Run} (h : k a cd s = r) : (x >>= k) cd s = r := by
+  show Run.bind (x cd s) (fun a => k a cd) = r
+  rw [is]
+  exact h
 
 theorem coded (cd : TxCall) (s : Own) (a off n : Nat) (k : (Nat → U256) → Entry) {R : (Nat → U256) → Run}
     (h : ∀ f, k f cd s = R f) :
