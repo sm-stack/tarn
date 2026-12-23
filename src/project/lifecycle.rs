@@ -1,5 +1,6 @@
 //! The life of a stateful project outside this repository: `init --tx`,
-//! `check` and `ship`, with the library as a path and as a git dependency.
+//! `check`, `ship`, `export --sol` and `forge test`, with the library as a path
+//! and as a git dependency.
 use super::{tarn_command as tarn, LAKE};
 use std::{fs, path::Path, process::Command};
 
@@ -42,17 +43,30 @@ fn library_repository(dir: &Path) -> String {
 }
 
 #[test]
-fn a_new_tx_project_ships_as_it_is() {
+fn a_new_tx_project_ships_and_passes_forge_test_as_it_is() {
     let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
     let tmp = tempfile::tempdir().unwrap();
     let project = tmp.path().join("mycounter");
 
     tarn(tmp.path(), &["init", "--tx", "mycounter"], true);
+    let log = tarn(&project, &["doctor"], true);
+    assert!(log.contains("OK  Tarn library ") && !log.contains("FAIL"), "{log}");
     let log = tarn(&project, &["ship"], true);
 
     assert_eq!(stages(&log), ["check", "build", "inspect", "verify", "audit"], "{log}");
     assert!(log.contains("fresh Tx replay passed"), "{log}");
-    assert!(project.join("out/Witness.hex").is_file() && project.join("out/Creation.hex").is_file());
+    assert!(log.contains("Building the contract for the first time."), "{log}");
+    assert!(log.contains("takes 2 names in states [..], as many as formal/Statements.lean has"), "{log}");
+    tarn(&project, &["export", "--sol"], true);
+    let log = run(&project, "forge", &["test"]);
+    assert!(log.contains("[PASS] testIncrement()"), "{log}");
+    run(&project, "forge", &["clean"]);
+    assert!(!project.join("forge-out").exists());
+    for file in ["Witness.hex", "Creation.hex", "MycounterDeploy.sol"] {
+        assert!(project.join("out").join(file).is_file(), "forge clean removed {file}");
+    }
+    let log = tarn(&project, &["test"], false);
+    assert!(log.contains("run 'tarn export --sol && forge test'"), "{log}");
     let log = tarn(tmp.path(), &["init", "--tx", "mycounter"], false);
     assert!(log.contains("Tarn.toml already exists"), "{log}");
 

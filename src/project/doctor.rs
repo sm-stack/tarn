@@ -120,7 +120,14 @@ fn library(dir: &Path) -> Result<String> {
 }
 
 fn locate() -> Result<PathBuf> {
-    if Path::new("Tarn.toml").exists() {
+    if tx::manifest()?.is_some() {
+        let formal = Path::new("formal");
+        let dir = tx::library(formal).ok_or("formal/lakefile.toml has no [[require]] of tarn")?;
+        if !dir.exists() && dir.starts_with(formal.join(".lake")) {
+            return Err("Git dependency unresolved. Run tarn check to fetch it".into());
+        }
+        Ok(dir.canonicalize().map_err(|e| format!("check the path of tarn in formal/lakefile.toml ({e})"))?)
+    } else if Path::new("Tarn.toml").exists() {
         let project: Project = toml::from_str(&fs::read_to_string("Tarn.toml")?)?;
         if project.tarn_git.is_some() && !project.resolved(Path::new("."))? {
             return Err("Git dependency unresolved. Run tarn build to fetch tarn_rev".into());

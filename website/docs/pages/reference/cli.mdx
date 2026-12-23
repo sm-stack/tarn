@@ -9,6 +9,9 @@ showAskAi: false
 Run `tarn` beside a project's `Tarn.toml`. Generated files go under `.tarn/`.
 
 ```text
+New stateful contract: tarn init --tx <dir>
+New stateless contract: tarn init <dir>
+
 Usage: tarn <command> [options]
   init [--tx] <dir> | doctor | check | inspect [--expanded] | profile | verify
   test [--fuzz N]
@@ -23,7 +26,7 @@ Usage: tarn <command> [options]
 | Command | What it does |
 | --- | --- |
 | `tarn init <dir>` | Creates `Tarn.toml` and `src/Main.lean` |
-| `tarn init --tx <dir>` | Creates `Tarn.toml` and a Lake package in `formal/` for a stateful contract |
+| `tarn init --tx <dir>` | Creates `Tarn.toml`, a Lake package in `formal/` and a Foundry test for a stateful contract |
 | `tarn doctor` | Checks tools, the pinned Lean version and the Tarn library |
 | `tarn check` | Elaborates the entry and checks the supported subset, without generating bytecode or proofs |
 | `tarn test` | Builds with `--fast` and runs `[[test]]` cases in revm |
@@ -42,8 +45,10 @@ tarn init --tx mycounter
 
 Writes a starter contract and a manifest with two tests.
 
-With `--tx` it writes a stateful counter, with its constructor and theorems, that
-`tarn ship` takes as it is. It replaces no file.
+With `--tx` it writes a stateful counter with its constructor, theorems and
+Foundry test. `tarn ship` and then `tarn export --sol && forge test` take it as
+it is. It replaces no file. Foundry's output goes to `forge-out/`, so
+`forge clean` leaves Tarn's `out/` alone.
 
 ### `tarn doctor`
 
@@ -159,8 +164,8 @@ tarn ship --fast
 Runs `check`, `test`, `build`, `inspect`, `verify` and `audit` in order,
 stopping at the first failure. Deployment is a separate step.
 
-A project with `kind = "tx"` has no `test` stage, and `ship` takes `--runs` there
-but not `--fast`.
+A project with `kind = "tx"` has no `test` stage, since Foundry tests its export.
+`ship` takes `--runs` there but not `--fast`.
 
 ### `tarn export`
 

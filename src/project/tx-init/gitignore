@@ -1,0 +1,10 @@
+# Lean and Foundry
+formal/.lake/
+forge-out/
+forge-cache/
+
+# Written by tarn. Leave these lines out to commit the proved bytecode.
+out/
+formal/Witness.lean
+formal/Witness.hex
+formal/Creation.lean

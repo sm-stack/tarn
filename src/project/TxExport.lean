@@ -2,6 +2,7 @@
    and emit the certificate, all from one import of Main. -/
 import Main
 import Tarn.Tx.Generate
+import Tarn.Tx.Segments
 open scoped Tarn.Tx.DAG
 
 def main (args : List String) : IO Unit := do
@@ -18,3 +19,5 @@ def main (args : List String) : IO Unit := do
   let code ← (← IO.Process.spawn { cmd, args := args.toArray }).wait
   unless code == 0 do throw (IO.userError s!"the optimizer exited with {code}")
   Tarn.Tx.DAG.emitEntry "Witness" "Witness" _root_.@ENTRY@.read image.length "@NAMESPACE@"
+  -- What `tx_segments` counts. tarn compares it with the names in Statements.
+  IO.println s!"arms {_root_.@ENTRY@.read.fuse.body.methods.length}"

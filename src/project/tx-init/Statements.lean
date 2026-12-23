@@ -1,6 +1,7 @@
 /- What is proved of the generated code. `tarn build` writes Witness.lean and
    Creation.lean, and the kernel checks them here against Main.lean. -/
 import Main
+-- An editor marks the next two as missing until the first `tarn build`.
 import Witness
 import Creation
 import Tarn.Tx.Segments
@@ -12,8 +13,8 @@ set_option Elab.async false
 set_option maxRecDepth 16000
 
 namespace Verified
--- One name for each method of `tx_dispatch`, in its order. A method that
--- calls or creates takes one more for each way to go on after it.
+-- One name of your choice for each arm of the code: each method has one, and
+-- one more for each way to go on after a call. `tarn build` prints how many.
 tx_segments dispatch code witness cuts states [count, increment]
 
 tx_encoded_call dispatch code
