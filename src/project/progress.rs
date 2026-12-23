@@ -10,10 +10,17 @@ use std::{
 /// How often a log that is no terminal gets a line.
 const PAUSE: Duration = Duration::from_secs(10);
 
+/// Whether the library of the package in `formal` has these modules of
+/// `Tarn.Tx`, and so all that they import, as Lake left them.
+pub(super) fn library_built(formal: &Path, modules: &[&str]) -> bool {
+    tx::library(formal).is_some_and(|library| {
+        modules.iter().all(|module| library.join(format!(".lake/build/lib/lean/Tarn/Tx/{module}.olean")).is_file())
+    })
+}
+
 /// What the next Lake command of the package in `formal` has to build first.
 fn first_run(formal: &Path) -> Option<&'static str> {
-    let built = |library: PathBuf| library.join(".lake/build/lib/lean/Tarn/Tx/Dispatch.olean").is_file();
-    if !tx::library(formal).is_some_and(built) {
+    if !library_built(formal, &["Dispatch"]) {
         Some("Building the Lean library and the contract. The first run compiles Tarn and may take a few minutes.")
     } else if !formal.join(".lake/build").is_dir() {
         Some("Building the contract for the first time.")
@@ -38,26 +45,91 @@ fn step(line: &str) -> Option<String> {
         .then(|| format!("  [{count}] {}", rest.split_whitespace().next().unwrap_or_default()))
 }
 
-/// The log without what Lake says of library modules that did not fail. It
-/// repeats their warnings in every build, above the error of the project.
+/// What stands before the module in the line that Lake begins its part of the
+/// log with, and the module, such as `✖ [8/8` and `Main (1s)`.
+fn heading(line: &str) -> Option<(&str, &str)> {
+    ["] Built ", "] Building ", "] Replayed "].iter()
+        .find_map(|verb| line.split_once(verb))
+        .filter(|(head, _)| head.contains(" [") && head.ends_with(|c: char| c.is_ascii_digit()))
+}
+
+/// The kind, the place and the text of a message of Lean, as in
+/// `error: Main.lean:3:0: broken`.
+fn parts(message: &str) -> Option<(&str, &str, &str)> {
+    let (kind, rest) = message.split_once(": ")?;
+    let (place, text) = rest.split_once(": ")?;
+    Some((kind, place, text.trim_end()))
+}
+
+/// Whether a message only says once more that an error above it left a `sorry`
+/// behind. `failed` has the places of every error of the module. A sorry that
+/// the author wrote has a place of its own, and its warning stays.
+fn follows(message: &str, failed: &[&str]) -> bool {
+    let Some((kind, place, text)) = parts(message) else { return false };
+    let line = !text.contains('\n');
+    match kind {
+        "warning" => line && text.replace('`', "'") == "declaration uses 'sorry'" && failed.contains(&place),
+        "info" => line && text.contains(" depends on axioms: [") && text.contains("sorryAx"),
+        "error" if line => text == "unsupported Tx primitive sorryAx"
+            || text.starts_with("cannot evaluate code because ") && text.ends_with(" uses 'sorry' and/or contains errors"),
+        // A pin of axioms that is off by sorryAx and by nothing else.
+        "error" => text.contains("Docstring on `#guard_msgs` does not match")
+            && text.split_once("\n- ").and_then(|(_, pins)| pins.split_once("\n+ "))
+                .is_some_and(|(pin, found)| found.contains("sorryAx, ") && found.replacen("sorryAx, ", "", 1) == pin),
+        _ => false,
+    }
+}
+
+/// The log of a build that failed, without what hides its errors: what Lake
+/// says of library modules that did not fail, which it repeats in every build,
+/// the modules that were built, the command line of each that was not, and what
+/// only follows from an error above it. The first error of a module stays,
+/// whatever it says, and so does every error that is none of these.
 fn own_lines(log: &str) -> String {
-    let mut library = false;
-    log.split_inclusive('\n').filter(|line| {
-        let module = ["] Built ", "] Building ", "] Replayed "].iter()
-            .find_map(|verb| line.split_once(verb))
-            .filter(|(head, _)| head.contains(" [") && head.ends_with(|c: char| c.is_ascii_digit()));
-        if let Some((head, name)) = module {
-            library = name.starts_with("Tarn.") && !head.starts_with('✖');
-        } else if ["Some required targets", "error: build failed"].iter().any(|end| line.starts_with(end)) {
-            library = false;
+    let footer = |line: &str| ["Some required targets", "error: build failed"].iter().any(|end| line.starts_with(end));
+    let starts = |line: &str| {
+        heading(line).is_some() || footer(line) || ["error: ", "warning: ", "info: ", "trace: "].iter().any(|kind| line.starts_with(kind))
+    };
+    let mut messages: Vec<String> = Vec::new();
+    for line in log.split_inclusive('\n') {
+        match messages.last_mut() {
+            Some(message) if !starts(line) => message.push_str(line),
+            _ => messages.push(line.into()),
         }
-        !library
-    }).collect()
+    }
+
+    let mut kept = String::new();
+    for module in messages.chunk_by(|_, next| heading(next).is_none() && !footer(next)) {
+        if let Some((head, name)) = heading(&module[0]) {
+            if head.starts_with('✔') || name.starts_with("Tarn.") && !head.starts_with('✖') {
+                continue;
+            }
+        }
+        let is_error = |message: &&String| message.starts_with("error: ");
+        let failed: Vec<&str> = module.iter().filter(is_error).filter_map(|m| Some(parts(m)?.1)).collect();
+        let mut after_error = false;
+        for message in module {
+            if message.starts_with("trace: .> ") || after_error && follows(message, &failed) {
+                continue;
+            }
+            after_error |= is_error(&message);
+            kept.push_str(message);
+        }
+    }
+    kept
+}
+
+/// Lake's standard error without two notes on a new package, which would stand
+/// between an error and its hint.
+fn own_notes(errors: &str) -> String {
+    let note = |line: &str| line.starts_with("info: ")
+        && (line.ends_with(": no previous manifest, creating one from scratch") || line == "info: toolchain not updated; already up-to-date");
+    errors.split_inclusive('\n').filter(|line| !note(line.trim_end())).collect()
 }
 
 /// `lake build`, with each module as it is done: in place on a terminal and a
-/// line now and then in a log. The error is that of `run_command`, without the
-/// warnings of the library.
+/// line now and then in a log. The error is that of `run_command`, with the
+/// lines of the log that `own_lines` keeps.
 pub(super) fn lake_build(targets: &[&str]) -> Result<()> {
     let mut cmd = Command::new("lake");
     cmd.arg("build").args(targets).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
@@ -95,7 +167,8 @@ pub(super) fn lake_build(targets: &[&str]) -> Result<()> {
     if child.wait()?.success() {
         return Ok(());
     }
-    Err(format!("{cmd:?} failed\n{}{}", own_lines(&String::from_utf8_lossy(&log)), String::from_utf8_lossy(&errors)).into())
+    let text = own_lines(&String::from_utf8_lossy(&log)) + &own_notes(&String::from_utf8_lossy(&errors));
+    Err(format!("{cmd:?} failed\n{}", text.trim_end()).into())
 }
 
 #[cfg(test)]
@@ -121,6 +194,54 @@ mod tests {
         // An error of the library itself stays.
         let broken = "✖ [9/206] Building Tarn.Lang\nerror: Tarn/Lang.lean:1:0: broken\n";
         assert_eq!(own_lines(broken), broken);
+        assert_eq!(own_lines(&format!("✔ [8/206] Built Witness (1s)\n{broken}trace: .> LEAN_PATH=/a lean /a/Tarn/Lang.lean\n{end}")), format!("{broken}{end}"));
+    }
+
+    #[test]
+    fn a_failure_leaves_out_what_follows_from_its_first_error() {
+        // What Lake 4.36 says of a misspelled name in a method.
+        let sorry = "warning: Main.lean:33:0: declaration uses `sorry`\n";
+        let first = "✖ [205/206] Building Main (708ms)\n";
+        let typo = "error: Main.lean:23:12: Unknown identifier `oldd`\n";
+        let reader = "error: Main.lean:33:0: unsupported Tx primitive sorryAx\n";
+        let evaluated = "error: Main.lean:33:0: cannot evaluate code because 'dispatch.specialized.ap' uses 'sorry' and/or contains errors\n";
+        let log = format!("{first}trace: .> LEAN_PATH=/a:/b /bin/lean /a/Main.lean --json\n{typo}{sorry}{reader}{evaluated}{sorry}{sorry}");
+        assert_eq!(own_lines(&log), format!("{first}{typo}"));
+
+        // Without an error above them they are what there is to say.
+        let written = format!("{first}{sorry}{reader}");
+        assert_eq!(own_lines(&format!("{written}{evaluated}")), written);
+        assert_eq!(own_lines(&format!("{first}{evaluated}")), format!("{first}{evaluated}"));
+        // An error of one module explains nothing in the next.
+        let next = first.replace("Main", "Other");
+        assert_eq!(own_lines(&format!("{first}{typo}{next}{evaluated}")), format!("{first}{typo}{next}{evaluated}"));
+    }
+
+    #[test]
+    fn a_failure_keeps_every_error_of_its_own() {
+        let first = "✖ [8/9] Building Statements (1s)\nerror: Statements.lean:18:0: Tactic `decide` proved that the proposition\n  DAG.upper tidied.nodes witness = true\nis false\n";
+        let pin = |found: &str| format!("error: Statements.lean:23:0: ❌️ Docstring on `#guard_msgs` does not match generated message:\n\n- info: 'f' depends on axioms: [propext, Quot.sound]\n+ info: 'f' depends on axioms: [{found}]\n");
+        let info = "info: Statements.lean:23:15: 'f' depends on axioms: [propext, sorryAx, Quot.sound]\n";
+        assert_eq!(own_lines(&format!("{first}{info}{}", pin("propext, sorryAx, Quot.sound"))), first);
+        for own in [
+            // Another axiom beside sorryAx, or in its place.
+            pin("propext, sorryAx, Lean.ofReduceBool, Quot.sound"),
+            pin("propext, Classical.choice, Quot.sound"),
+            // A sorry that is written somewhere else.
+            "warning: Statements.lean:40:8: declaration uses `sorry`\n".into(),
+            "error: Statements.lean:41:0: unsupported Tx primitive sorryAx of mine\n".into(),
+            "error: Statements.lean:42:0: Type mismatch\n  sorryAx\nhas type\n  Nat\n".into(),
+            "warning: Statements.lean:43:0: unused variable `x`\n".into(),
+        ] {
+            assert_eq!(own_lines(&format!("{first}{own}")), format!("{first}{own}"));
+        }
+    }
+
+    #[test]
+    fn notes_on_a_new_package_are_no_errors() {
+        let notes = "info: mycounter: no previous manifest, creating one from scratch\ninfo: toolchain not updated; already up-to-date\n";
+        let errors = "info: tarn: cloning https://example.org/tarn.git\nerror: external command 'git' exited with code 128\n";
+        assert_eq!(own_notes(&format!("{notes}{errors}")), errors);
     }
 
     #[test]
@@ -135,6 +256,7 @@ mod tests {
         fs::create_dir_all(&built).unwrap();
         fs::write(built.join("Dispatch.olean"), "").unwrap();
         assert_eq!(first_run(&formal), Some("Building the contract for the first time."));
+        assert!(library_built(&formal, &["Dispatch"]) && !library_built(&formal, &["Dispatch", "Generate"]));
 
         fs::create_dir_all(formal.join(".lake/build")).unwrap();
         assert_eq!(first_run(&formal), None);

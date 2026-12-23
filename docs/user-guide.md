@@ -971,7 +971,7 @@ tarn export --sol && forge test
 
 The first command that builds also compiles the Tarn library, if that was not
 done yet. This may take a few minutes, and `tarn` shows each module as it is
-done.
+done. `tarn init --tx` says whether the library is built already.
 
 | File | Contents |
 | --- | --- |
