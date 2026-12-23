@@ -40,17 +40,19 @@ zero `sorry`, zero `native_decide`, and zero `solc` in the trust chain.
 
 ## Current scope
 
-Tarn compiles **stateless `Pure` contracts** today: post-quantum signature
-verifiers, ZK verifiers, DeFi math kernels, storage-proof verifiers, and ECDSA
-verifiers. Storage (`SLOAD`/`SSTORE`), events, `msg.sender`, and external
-`CALL` stay in the calling contract.
+- **Stateless `Pure` contracts**: post-quantum signature verifiers, ZK
+  verifiers, DeFi math kernels, storage-proof verifiers, and ECDSA verifiers.
+- **[Stateful contracts](/getting-started/stateful)**: storage, events,
+  `msg.sender` and external calls, such as an ERC-20 or a vault. They came after
+  `v0.1.0-beta.1`, so build `tarn` from source.
 
-Stateful `Tx` contracts, **Glamsterdam**, and **Hegota Frame transactions
-(EIP-8141)** are on the [roadmap](/reference/limits#roadmap).
+**Hegota Frame transactions (EIP-8141)** are on the
+[roadmap](/reference/limits#roadmap).
 
 ## Next steps
 
 - [Benchmarks](/benchmarks/overview): all 11 runtimes vs Solidity, generated Yul, and hand-written assembly
 - [Installation](/getting-started/installation): build `tarn` and install the Claude/Codex skill
 - [Quickstart](/getting-started/quickstart): from `tarn init` to `tarn ship` and Foundry tests
+- [Stateful Contracts](/getting-started/stateful): `tarn init --tx`, storage, events and Foundry tests
 - [Proving Contract Specs](/verification/tarn-spec): compose `Verified.bytecode` with `leanSPHINCS-160` and `Tarn.Spec`

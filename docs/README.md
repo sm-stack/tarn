@@ -5,6 +5,7 @@
 ## Start here
 
 - [Build your first contract](user-guide.md#five-minute-quickstart) and [test boundary cases](user-guide.md#test-a-boundary).
+- [Build a contract with storage, events and Foundry tests](user-guide.md#tutorial-your-first-stateful-contract), then read [the vault](../examples/vault/README.md).
 - [Infer a Solidity interface](user-guide.md#infer-a-solidity-interface), [deploy with Foundry](user-guide.md#deploy-from-foundry) and [audit deployed bytes](user-guide.md#audit-a-deployment).
 - [Read a typed entry](../tests/fixtures/nested-calldata/src/Main.lean) alongside its [Solidity callers](../tests/fixtures/nested-calldata/test/Proof.t.sol).
 - [Add a worked example](user-guide.md#starting-an-example) to the compiler test suite.

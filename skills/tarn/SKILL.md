@@ -104,7 +104,7 @@ Place all top-level keys (`name`, `entry`, `optimizer_runs`, `tarn_path` or
 
 ## Current Scope & Trust Boundary
 
-- **Stateless `Pure` today**: storage (`SLOAD`/`SSTORE`), storage-reading `View` methods, transient storage, events (`LOG*`), `msg.sender`, and state-modifying external `CALL` stay in the calling contract. (Stateful `View`/`Tx`, Glamsterdam, and Hegota EIP-8141 Frame transactions are on the roadmap.)
+- **Two kinds of project**: this skill covers stateless `Pure` ones. For storage, events, `msg.sender` or external calls create a stateful one with `tarn init --tx <dir>` (after `v0.1.0-beta.1`, so build `tarn` from source) and follow the [stateful tutorial](https://github.com/sm-stack/tarn/blob/main/docs/user-guide.md#tutorial-your-first-stateful-contract). Hegota EIP-8141 Frame transactions are on the roadmap.
 - **Gasless model**: `Machine.lean` omits gas accounting, physical memory limits, and the 1,024-word stack limit; hashes and precompiles are abstract `Chain` parameters verified against revm/Forge.
 
 ## Deeper References

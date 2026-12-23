@@ -84,6 +84,68 @@ fn a_new_tx_project_ships_and_passes_forge_test_as_it_is() {
     assert!(log.contains("[E019] formal/Main.lean:") && log.contains("Give a literal its type"), "{log}");
 }
 
+/// The tutorial of the guide as its reader follows it: each command as it
+/// stands there, and each piece of code put where the text says.
+#[test]
+fn the_tutorial_works_to_the_letter() {
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let tmp = tempfile::tempdir().unwrap();
+    let guide = fs::read_to_string(root.join("docs/user-guide.md")).unwrap();
+    let tutorial = guide.split_once("\n## Tutorial: your first stateful contract\n").unwrap().1;
+    let tutorial = tutorial.split_once("\n## ").unwrap().0;
+    let blocks: Vec<_> = tutorial.split("\n```").skip(1).step_by(2).map(|b| b.split_once('\n').unwrap()).collect();
+    let [("sh", create), ("solidity", _), ("lean", method), ("solidity", test), ("sh", again), ("lean", spec),
+        ("toml", roots), ("sh", claim), ("sh", vault)] = blocks[..] else { panic!("{blocks:#?}") };
+    let bin = Path::new(env!("CARGO_BIN_EXE_tarn")).parent().unwrap();
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+    let shell = |dir: &Path, commands: &str| {
+        let started = std::time::Instant::now();
+        let log = run(dir, "env", &[&format!("PATH={path}"), "sh", "-euc", commands]);
+        eprintln!("{:.0?} for\n{commands}\n", started.elapsed());
+        log
+    };
+    let edit = |file: &Path, change: &dyn Fn(&str) -> Option<String>| {
+        let text = fs::read_to_string(file).unwrap();
+        fs::write(file, change(&text).unwrap_or_else(|| panic!("{}\n{text}", file.display()))).unwrap();
+    };
+    let line = |start: &'static str, new: String| move |text: &str| {
+        let old = text.lines().find(|l| l.starts_with(start))?;
+        Some(text.replace(old, &new))
+    };
+    let shipped = |log: &str| log.contains("fresh Tx replay passed") && !log.contains("[FAIL");
+
+    // 1. Create and build it.
+    let log = shell(tmp.path(), create);
+    assert!(shipped(&log) && log.contains("2 tests passed, 0 failed"), "{log}");
+
+    // 3. Add a method.
+    let project = tmp.path().join("mycounter");
+    edit(&project.join("formal/Main.lean"), &line("tx_dispatch", method.to_owned()));
+    edit(&project.join("test/Mycounter.t.sol"), &|text| Some(format!("{}\n{test}\n}}\n", text.trim_end().strip_suffix('}')?)));
+    let log = shell(&project, again);
+    assert!(shipped(&log) && log.contains("[PASS] testIncrease()"), "{log}");
+
+    // 4. Prove something about it.
+    fs::write(project.join("formal/Spec.lean"), format!("{spec}\n")).unwrap();
+    edit(&project.join("formal/lakefile.toml"), &line("roots", roots.to_owned()));
+    let log = shell(&project, claim);
+    assert!(log.contains("Classical.choice is not used"), "{log}");
+
+    // 5. Read a vault. The copy names the library as `init --tx` does.
+    let copy = tmp.path().join("examples/vault");
+    for dir in ["formal", "test"] {
+        fs::create_dir_all(copy.join(dir)).unwrap();
+    }
+    for file in ["Tarn.toml", "foundry.toml", "formal/lean-toolchain", "formal/lakefile.toml", "formal/Main.lean",
+        "formal/Statements.lean", "formal/Spec.lean", "test/Vault.t.sol", "test/Tokens.sol"] {
+        fs::copy(root.join("examples/vault").join(file), copy.join(file)).unwrap();
+    }
+    edit(&copy.join("formal/lakefile.toml"), &line("path", format!("path = \"{}\"", root.join("formal").display())));
+    let log = shell(tmp.path(), vault);
+    assert!(shipped(&log) && log.contains("10 tests passed, 0 failed"), "{log}");
+}
+
 /// Each is a mistake in the Main.lean that `init --tx` wrote, with the code
 /// that the hint asks for in its place where that is short.
 #[test]

@@ -86,6 +86,10 @@ tarn export --sol  # emits .tarn/out/ISum.sol and .tarn/out/SumDeploy.sol
 forge test -vv
 ```
 
+For a contract with storage and events, start with `tarn init --tx mycounter` and
+the [stateful tutorial](docs/user-guide.md#tutorial-your-first-stateful-contract).
+It came after `v0.1.0-beta.1`, so build `tarn` from source.
+
 See the [Quickstart](https://sm-stack.github.io/tarn/getting-started/quickstart)
 and [User Guide](docs/user-guide.md) for `Tarn.Spec` proofs, `[[bench]]` PGO,
 and on-chain `tarn audit deployed.hex`.
@@ -110,11 +114,11 @@ and on-chain `tarn audit deployed.hex`.
   `ethereum/lean-xmss` `Spec.verify` (zero `Tarn.*`, `Verified.*`, or
   per-contract ABI definitions in the theorem statement, enforced by a
   build-time closure guard).
-- **Current scope**: stateless `Pure` contracts today (verifiers, math kernels,
-  precompiles, multi-contract satellite splits). Contract storage (`SLOAD`/
-  `SSTORE`), storage-reading `View` methods, events (`LOG*`), `msg.sender`, and
-  state-modifying `CALL` are not yet supported; stateful `View`/`Tx`,
-  Glamsterdam, and Hegota EIP-8141 Frame transactions are on the
+- **Current scope**: stateless `Pure` contracts (verifiers, math kernels,
+  precompiles, multi-contract satellite splits) and
+  [stateful ones](docs/user-guide.md#tutorial-your-first-stateful-contract)
+  (storage, events, `msg.sender`, external calls, constructors). Hegota EIP-8141
+  Frame transactions are on the
   [roadmap](https://sm-stack.github.io/tarn/reference/limits#roadmap).
 - **Model boundaries**: `Verified.bytecode` proves gasless functional
   equivalence under `Machine.lean`. Gas sufficiency, physical memory limits, the

@@ -87,6 +87,7 @@ export default defineConfig({
         { text: 'Overview', link: '/getting-started/overview' },
         { text: 'Installation', link: '/getting-started/installation' },
         { text: 'Quickstart', link: '/getting-started/quickstart' },
+        { text: 'Stateful Contracts', link: '/getting-started/stateful' },
       ],
     },
     {
