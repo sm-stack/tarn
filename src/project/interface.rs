@@ -11,8 +11,8 @@ use tarn::pack::{Signature, Type};
 #[derive(Deserialize)]
 struct Report {
     /// Signature, selector and mutability of each method of the entry, and
-    /// the struct of each parameter that has one.
-    functions: Vec<(String, (u32, (String, Vec<Option<Struct>>)))>,
+    /// each parameter's name and its struct.
+    functions: Vec<(String, (u32, (String, Vec<(String, Option<Struct>)>)))>,
     /// `receive` and `fallback` with their mutability.
     doors: Vec<(String, String)>,
     /// Signature, and each parameter's name, whether it is indexed and its
@@ -28,7 +28,8 @@ struct Report {
 type Struct = (String, Vec<(String, String)>);
 
 /// A parameter in the JSON ABI. A tuple of a signature has the members that
-/// the struct in Lean has, in its order.
+/// the struct in Lean has, in its order. A `uint8` to a `uint248` is a U256 in
+/// Lean, so its width comes from the signature, as that of an argument does.
 fn parameter(ty: &Type, name: &str, of: &Option<Struct>) -> Result<Value> {
     let Some((tuple, members)) = of else {
         if matches!(ty, Type::Tuple(_)) {
@@ -36,11 +37,15 @@ fn parameter(ty: &Type, name: &str, of: &Option<Struct>) -> Result<Value> {
         }
         return Ok(json!({"name":name, "type":ty.text()}));
     };
-    let types: Vec<_> = members.iter().map(|(_, ty)| ty.as_str()).collect();
-    if format!("({})", types.join(",")) != ty.text() {
+    let types = match ty {
+        Type::Tuple(types) => types.iter().map(|p| p.ty.text()).collect(),
+        _ => vec![],
+    };
+    let same = |lean: &str, sol: &str| lean == sol || lean == "uint256" && sol.starts_with("uint") && !sol.ends_with(']');
+    if types.len() != members.len() || !members.iter().zip(&types).all(|((_, lean), sol)| same(lean, sol)) {
         return Err(format!("struct {tuple} is not the {} of its signature", ty.text()).into());
     }
-    let members: Vec<_> = members.iter().map(|(name, ty)| json!({"name":name, "type":ty})).collect();
+    let members: Vec<_> = members.iter().zip(&types).map(|((name, _), ty)| json!({"name":name, "type":ty})).collect();
     Ok(json!({"name":name, "type":"tuple", "internalType":format!("struct {tuple}"), "components":members}))
 }
 
@@ -76,16 +81,18 @@ pub(super) fn abi(text: &str, constructor: bool) -> Result<(Vec<Value>, Argument
         let inputs: Vec<_> = args.iter().map(|(ty, name)| json!({"name":name, "type":ty})).collect();
         abi.push(json!({"type":"constructor", "inputs":inputs, "stateMutability":"nonpayable"}));
     }
-    for (sig, (id, (mutability, structs))) in &report.functions {
+    for (sig, (id, (mutability, params))) in &report.functions {
         let sig = Signature::parse(sig)?;
         if deploy::selector(&sig) != id.to_be_bytes() {
             return Err(format!("the table's selector 0x{id:08x} is not that of {}", sig.name).into());
         }
-        if sig.inputs.len() != structs.len() {
+        if sig.inputs.len() != params.len() {
             return Err(format!("method {} has other parameters than its handler", sig.name).into());
         }
-        let inputs = sig.inputs.iter().zip(structs)
-            .map(|(p, of)| parameter(&p.ty, &p.name, of)).collect::<Result<Vec<_>>>()?;
+        // Lean has no name for one that is written `_`.
+        let inputs = sig.inputs.iter().zip(params)
+            .map(|(p, (name, of))| parameter(&p.ty, if name.is_empty() { &p.name } else { name }, of))
+            .collect::<Result<Vec<_>>>()?;
         let mut f = deploy::abi_json(&[sig]).remove(0);
         f["inputs"] = json!(inputs);
         f["stateMutability"] = json!(mutability);
@@ -225,7 +232,7 @@ mod tests {
     #[test]
     fn every_kind_of_item_is_standard_json() {
         let text = report(json!({
-            "functions":[["transfer(address,uint256)(bool)", [0xa9059cbbu32, ["nonpayable", [null, null]]]]],
+            "functions":[["transfer(address,uint256)(bool)", [0xa9059cbbu32, ["nonpayable", [["to", null], ["amount", null]]]]]],
             "doors":[["receive", "payable"]],
             "events":[["Transfer(address,address,uint256)", [["from", [true, null]], ["to", [true, null]], ["value", [false, null]]]],
                 ["Transfer(address,address,uint256)", [["from", [true, null]], ["to", [true, null]], ["value", [false, null]]]]],
@@ -240,7 +247,7 @@ mod tests {
             {"type":"constructor", "stateMutability":"nonpayable",
              "inputs":[{"name":"owner", "type":"address"}, {"name":"amount", "type":"uint256"}]},
             {"type":"function", "name":"transfer", "stateMutability":"nonpayable",
-             "inputs":[{"name":"a0", "type":"address"}, {"name":"a1", "type":"uint256"}],
+             "inputs":[{"name":"to", "type":"address"}, {"name":"amount", "type":"uint256"}],
              "outputs":[{"name":"r0", "type":"bool"}]},
             {"type":"receive", "stateMutability":"payable"},
             {"type":"event", "name":"Transfer", "anonymous":false, "inputs":[
@@ -255,7 +262,7 @@ mod tests {
     fn a_struct_is_a_tuple_with_its_members() {
         let pair = |a: &str, b: &str| json!(["Pair", [[a, "address"], [b, "uint256"]]]);
         let known = |interface: Value| report(interface).replace("transfer(address,uint256)(bool)\",2835717307", "put((address,uint256))()\",741200616");
-        let put = |of: Value| json!({"functions":[["put((address,uint256))()", [741200616u32, ["nonpayable", [of]]]]]});
+        let put = |of: Value| json!({"functions":[["put((address,uint256))()", [741200616u32, ["nonpayable", [["", of]]]]]]});
 
         let (abi, _) = abi(&known(put(pair("who", "amount"))), false).unwrap();
 
@@ -264,6 +271,17 @@ mod tests {
         let error = |of: Value| super::abi(&known(put(of)), false).unwrap_err().to_string();
         assert!(error(Value::Null).contains("has no struct"));
         assert!(error(json!(["Pair", [["amount", "uint256"], ["who", "address"]]])).contains("struct Pair is not the (address,uint256)"));
+    }
+
+    #[test]
+    fn a_narrow_member_has_the_width_of_the_signature() {
+        let sig = Signature::parse("sign((uint8,uint256))()").unwrap();
+        let of = |second: &str| Some(("Signature".to_string(), vec![("v".to_string(), "uint256".to_string()), ("r".to_string(), second.to_string())]));
+
+        let param = parameter(&sig.inputs[0].ty, "s", &of("uint256")).unwrap();
+
+        assert_eq!(param["components"][0], json!({"name":"v", "type":"uint8"}));
+        assert!(parameter(&sig.inputs[0].ty, "s", &of("bytes32")).is_err());
     }
 
     #[test]
@@ -288,9 +306,9 @@ mod tests {
     #[test]
     fn an_item_that_inspect_does_not_list_is_refused() {
         for (interface, why) in [
-            (json!({"functions":[["transfer(address,uint256)(bool)", [1, ["view", [null, null]]]]]}), "is not that of transfer"),
-            (json!({"functions":[["mint(uint256)()", [0xa0712d68u32, ["view", [null]]]]]}), "function mint(uint256) is not in"),
-            (json!({"functions":[["transfer(address,uint256)(bool)", [0xa9059cbbu32, ["view", [null]]]]]}), "other parameters"),
+            (json!({"functions":[["transfer(address,uint256)(bool)", [1, ["view", [["to", null], ["amount", null]]]]]]}), "is not that of transfer"),
+            (json!({"functions":[["mint(uint256)()", [0xa0712d68u32, ["view", [["to", null]]]]]]}), "function mint(uint256) is not in"),
+            (json!({"functions":[["transfer(address,uint256)(bool)", [0xa9059cbbu32, ["view", [["to", null]]]]]]}), "other parameters"),
             (json!({"events":[["Transfer(address,uint256)", [["to", [true, null]], ["value", [false, null]]]]]}), "event Transfer(address,uint256) is not in"),
             (json!({"events":[["Transfer(address,address,uint256)", [["to", [true, null]]]]]}), "other parameters"),
             (json!({"errors":[["Short(uint256)", []]]}), "other parameters"),
@@ -305,7 +323,7 @@ mod tests {
 
     #[test]
     fn a_method_that_the_abi_leaves_out_or_adds_is_refused() {
-        let one = json!({"functions":[["transfer(address,uint256)(bool)", [0xa9059cbbu32, ["nonpayable", [null, null]]]]]});
+        let one = json!({"functions":[["transfer(address,uint256)(bool)", [0xa9059cbbu32, ["nonpayable", [["to", null], ["amount", null]]]]]]});
 
         assert!(abi(&report_of(one.clone(), 1), false).is_ok());
         for methods in [0, 2] {

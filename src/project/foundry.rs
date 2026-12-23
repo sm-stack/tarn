@@ -23,8 +23,10 @@ struct Interface {
 }
 
 impl Interface {
+    /// Those of a method, with the names that `own` says are not made up.
     fn params(&mut self, params: &Value, location: &str) -> Result<String> {
         let mut fields = Vec::new();
+        let names = own(params);
         for (i, param) in params
             .as_array()
             .ok_or("invalid ABI parameters")?
@@ -52,6 +54,9 @@ impl Interface {
             {
                 text += location;
             }
+            if let (false, Some(name)) = (location.is_empty(), names.get(i)) {
+                text += &format!(" {name}");
+            }
             fields.push(text);
         }
         Ok(fields.join(if location.is_empty() { "; " } else { ", " }))
@@ -61,7 +66,7 @@ impl Interface {
     /// Lean's is none in Solidity. The JSON keeps them all.
     fn declared(&mut self, params: &[Value]) -> Result<String> {
         let names: Vec<_> = params.iter().map(|p| p["name"].as_str().unwrap_or_default()).collect();
-        let named = names.iter().all(|name| usable(name));
+        let named = nameable(&names);
         let mut all = vec![];
         for (p, name) in params.iter().zip(names) {
             let ty = match structure(p) {
@@ -243,10 +248,23 @@ fn usable(name: &str) -> bool {
         && !name.starts_with("tarn") && !sized && !RESERVED.split_whitespace().any(|word| word == name)
 }
 
+/// Whether these can be the names of one list of parameters.
+fn nameable(names: &[&str]) -> bool {
+    names.iter().enumerate().all(|(i, name)| usable(name) && !names[..i].contains(name))
+}
+
+/// The names of a method's parameters or results, or none where Solidity
+/// refuses one or they are the `a0, a1, ..` and `r0, r1, ..` of a signature.
+fn own(params: &Value) -> Vec<&str> {
+    let names: Vec<_> = params.as_array().into_iter().flatten().map(|p| p["name"].as_str().unwrap_or_default()).collect();
+    let made = |letter| names.iter().enumerate().all(|(i, name)| *name == format!("{letter}{i}"));
+    if nameable(&names) && !made('a') && !made('r') { names } else { vec![] }
+}
+
 /// The names of a constructor's parameters, or `arg0, arg1, ..` where Lean's
 /// are none in Solidity.
 fn parameters(names: &[&str]) -> Vec<String> {
-    let named = names.iter().all(|name| usable(name));
+    let named = nameable(names);
     names.iter().enumerate().map(|(i, name)| if named { name.to_string() } else { format!("arg{i}") }).collect()
 }
 
@@ -338,8 +356,12 @@ mod tests {
         let word = |name: &str| serde_json::json!({"type":"uint256", "name":name});
         let f = |name: &str, mode: &str| serde_json::json!({"type":"function", "name":name, "stateMutability":mode,
             "inputs":[word("a0")], "outputs":[]});
+        let method = |name: &str, names: &[&str]| serde_json::json!({"type":"function", "name":name,
+            "stateMutability":"nonpayable", "outputs":[],
+            "inputs":names.iter().map(|name| serde_json::json!({"type":"bytes", "name":name})).collect::<Vec<_>>()});
         let abi = [
             f("set", "nonpayable"), f("pay", "payable"), f("get", "view"),
+            method("move", &["from", "to"]), method("twice", &["x", "x"]), method("wait", &["who", "days"]),
             serde_json::json!({"type":"event", "name":"Paid", "inputs":[
                 {"type":"address", "name":"", "indexed":true}, {"type":"uint256", "name":"", "indexed":false}]}),
             serde_json::json!({"type":"error", "name":"Short", "inputs":[word(""), word("")]}),
@@ -357,6 +379,9 @@ mod tests {
         for line in [
             "function set(uint256) external;", "function pay(uint256) external payable;",
             "function get(uint256) external view;", "event Paid(address indexed, uint256);",
+            "function move(bytes calldata from, bytes calldata to) external;",
+            "function twice(bytes calldata, bytes calldata) external;",
+            "function wait(bytes calldata, bytes calldata) external;",
             "event Sent(address indexed from, uint256 amount);", "event Late(address indexed, uint256);",
             "error Short(uint256, uint256);", "error Named(uint256 a, uint256 b);",
             "    receive() external payable;", "    fallback() external;",
@@ -377,7 +402,7 @@ mod tests {
 
         let s = Interface::default().render("Example", &items("amount")).unwrap();
 
-        for line in ["struct Pair { address who; uint256 amount; }", "function put(Pair calldata) external;",
+        for line in ["struct Pair { address who; uint256 amount; }", "function put(Pair calldata pair) external;",
             "event Put(Pair pair);", "error Bad(Pair pair);"] {
             assert_eq!(s.matches(line).count(), 1, "{line} in\n{s}");
         }
