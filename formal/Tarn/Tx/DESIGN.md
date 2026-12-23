@@ -1272,6 +1272,14 @@ alone, since a revert that two arms share is counted in the bytes of one. Where 
 `receive`, the arms are those behind the test for calldata. The first 128
 arms can have a schedule of their own (`ARMS`), and a build of more says so.
 
+The two wider schedules take most of the time of a build, and arms without a
+loop keep them too, so neither the kind of an arm nor a limit on the work can
+leave them out without changing the code. What they ask is mostly the same
+each time: [repeats.rs](../../../src/codegen/repeats.rs) keeps what a search
+found, under names for the values that do not depend on the arm, and counts
+the work again as if it were done. So every limit is met where it was, and the
+code is the same byte for byte.
+
 `improves_ways` compares the new layout with the one it would replace way by
 way. No way that returns may cost more, and neither may a turn of a loop from
 its own head: what is saved before a loop is saved once. A way that reverts may

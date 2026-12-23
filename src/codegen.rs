@@ -14,6 +14,7 @@ mod hashes;
 mod node;
 mod ops;
 mod options;
+mod repeats;
 mod schedule;
 mod search;
 mod stack;
