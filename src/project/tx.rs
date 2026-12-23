@@ -159,13 +159,7 @@ impl TxProject {
     }
 
     fn remove_export(&self) -> Result<()> {
-        for file in foundry::tx_files(&self.name) {
-            match fs::remove_file(Path::new("../out").join(file)) {
-                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
-                _ => {}
-            }
-        }
-        Ok(())
+        foundry::tx_remove(&self.name, Path::new("../out"))
     }
 
     /// The generated module `name` as a Lean name.

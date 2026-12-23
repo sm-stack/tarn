@@ -125,8 +125,8 @@ endif
 requires = $(patsubst $(CURDIR)/%/formal,%,$(abspath $(addprefix $(1)/formal/,$(if $(wildcard $(1)/formal/lakefile.toml),$(shell sed -n 's/^path *= *"\(.*\)"/\1/p' $(1)/formal/lakefile.toml)))))
 $(foreach d,$(ALL),$(eval check@$(d): $(addprefix check@,$(filter $(ALL),$(call requires,$(d))))))
 
-# This one exports what the checks of four others built.
-check@tests/foundry: $(addprefix check@tests/,erc20 errors calls vault)
+# This one exports what the checks of six others built.
+check@tests/foundry: $(addprefix check@tests/,erc20 errors calls vault deployer factory)
 
 rerun: build
 	@$(MAKE) -j$(RERUN_JOBS) $(addprefix rerun@,$(or $(DIRS),$(ALL)))

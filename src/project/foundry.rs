@@ -253,6 +253,19 @@ pub(super) fn tx_files(project: &str) -> [String; 3] {
     [format!("{name}.abi.json"), format!("I{name}.sol"), format!("{name}Deploy.sol")]
 }
 
+/// Remove the files of an export, as many as can be.
+pub(super) fn tx_remove(project: &str, dir: &Path) -> Result<()> {
+    let mut failed = Ok(());
+    for file in tx_files(project) {
+        match fs::remove_file(dir.join(file)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => failed = Err(e.into()),
+            _ => {}
+        }
+    }
+    failed
+}
+
+/// Write all the files or, after an error, none.
 pub(super) fn tx_emit(project: &str, dir: &Path, abi: &[Value], init: &[u8], arguments: &Arguments) -> Result<()> {
     let name = contract_name(project);
     // Render all before the first is written.
@@ -262,7 +275,11 @@ pub(super) fn tx_emit(project: &str, dir: &Path, abi: &[Value], init: &[u8], arg
         tx_library(&name, init, arguments),
     ];
     for (file, text) in tx_files(project).iter().zip(texts) {
-        fs::write(dir.join(file), text)?;
+        if let Err(e) = fs::write(dir.join(file), text) {
+            // The first error is the one to report.
+            let _ = tx_remove(project, dir);
+            return Err(format!("cannot write {file}: {e}").into());
+        }
     }
     Ok(())
 }
@@ -304,6 +321,24 @@ mod tests {
             let f = serde_json::json!({"type":"function", "name":"f", "stateMutability":mode, "inputs":[], "outputs":[]});
             assert!(Interface::default().render("Example", &[f]).is_err());
         }
+    }
+
+    #[test]
+    fn a_failed_write_leaves_no_file() {
+        let raw = Arguments::Raw;
+        for blocked in tx_files("example") {
+            let dir = tempfile::tempdir().unwrap();
+            // Nothing can be written over a directory.
+            fs::create_dir(dir.path().join(&blocked)).unwrap();
+
+            let error = tx_emit("example", dir.path(), &[], &[0xf3], &raw).unwrap_err().to_string();
+
+            assert!(error.contains(&blocked), "{error}");
+            assert!(tx_files("example").iter().all(|f| !dir.path().join(f).is_file()), "{blocked}");
+        }
+        let dir = tempfile::tempdir().unwrap();
+        tx_emit("example", dir.path(), &[], &[0xf3], &raw).unwrap();
+        assert!(tx_files("example").iter().all(|f| dir.path().join(f).is_file()));
     }
 
     #[test]

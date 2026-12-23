@@ -1018,9 +1018,12 @@ def store (amount : U256) : Tx (List Nat) := tarn_do
 def fund : View U256 := Box.held.get
 @[external "elsewhere()(uint256)"]
 def elsewhere : View U256 := pure 1
+-- Initcode that deploys nothing.
+def childCode : List Nat := [0x5f, 0x5f, 0xf3]
 def other : Tx (List Nat) := tarn_do
-  Box.held.set 7
-  return []
+  let r ← Tx.create 0 none (embed childCode [])
+  let a ← installed r
+  return [a]
 set_option maxRecDepth 16000
 tx_dispatch dispatch [held, store, fund] fallback other
 tx_dispatch unrelated [elsewhere]
@@ -1059,10 +1062,11 @@ open Tarn.Tx
 set_option Elab.async false
 set_option maxRecDepth 16000
 namespace Verified
-tx_segments dispatch code witness cuts states [held, store, fund, other]
+tx_segments dispatch code witness cuts states [held, store, fund, otherFailed, otherMade]
+def runtime : List Nat := code ++ childCode
 end Verified
 namespace Created
-tx_deploys create Verified.code code witness cuts
+tx_deploys create Verified.runtime code witness cuts
 end Created
 ";
 
@@ -1116,39 +1120,51 @@ run_cmd liftTermElabM do
         ["create[[\"uint256\",\"memory\"],[\"bool\",\"on\"]]", "skippednull", "swappednull", "paidnull", "barenull"]
     );
 
-    // One byte of either file, at the start, inside and at the end.
-    let flip = |hex: &str, at: usize| {
-        let mut code = evmrun::from_hex(hex.trim());
-        let at = at.min(code.len() - 1);
-        code[at] ^= 1;
-        evmrun::to_hex(&code)
-    };
-    for (name, at, why) in [
-        ("Witness", 0, "does not end in the runtime"),
-        ("Creation", 0, "runtime mismatch at byte 0"),
-        ("Creation", usize::MAX, "does not end in the runtime"),
-    ] {
-        let path = root.join(format!("out/{name}.hex"));
-        let good = fs::read_to_string(&path).unwrap();
-        fs::write(&path, flip(&good, at)).unwrap();
+    // One byte in each of `places`, and in the literal of the generated module
+    // `forged`, if any. The runtime is the checked code, then the embedded one.
+    let hex = |name: &str| evmrun::from_hex(fs::read_to_string(root.join(format!("out/{name}.hex"))).unwrap().trim());
+    let (runtime, embedded, prologue) = (hex("Witness"), hex("Embedded"), hex("Prologue"));
+    assert_eq!(hex("Creation"), [&prologue[..], &runtime].concat());
+    assert!(runtime.ends_with(&embedded) && !embedded.is_empty());
+    let last = runtime.len() - 1;
+    let tamper = |places: &[(&str, usize)], forged: Option<(&str, &[u8])>, why: &str| {
+        let mut saved = vec![];
+        let mut change = |path: std::path::PathBuf, edit: &dyn Fn(&str) -> String| {
+            let good = fs::read_to_string(&path).unwrap();
+            let bad = edit(&good);
+            assert_ne!(good, bad);
+            fs::write(&path, bad).unwrap();
+            saved.push((path, good));
+        };
+        let flip = |code: &[u8], at: usize| {
+            let mut code = code.to_vec();
+            code[at] ^= 1;
+            evmrun::to_hex(&code)
+        };
+        for &(name, at) in places {
+            change(root.join(format!("out/{name}.hex")), &|good| flip(&evmrun::from_hex(good.trim()), at));
+        }
+        if let Some((name, code)) = forged {
+            change(root.join(format!("formal/{name}.lean")), &|good| good.replace(&evmrun::to_hex(code), &flip(code, 0)));
+        }
         refused(why);
-        fs::write(&path, good).unwrap();
-    }
-    // The same byte in both files, then in the generated module as well.
-    let paths = ["out/Witness.hex", "out/Creation.hex", "formal/Witness.lean"].map(|p| root.join(p));
-    let good = paths.each_ref().map(|p| fs::read_to_string(p).unwrap());
-    let (runtime, last) = (good[0].trim(), usize::MAX);
-    let bad = flip(runtime, last);
-    fs::write(&paths[0], &bad).unwrap();
-    fs::write(&paths[1], flip(&good[1], last)).unwrap();
-    refused("runtime mismatch at byte");
-    let literal = runtime.trim_start_matches('0');
-    assert!(good[2].contains(literal));
-    fs::write(&paths[2], good[2].replace(literal, bad.trim_start_matches('0'))).unwrap();
-    refused("`decide`");
-    for (path, text) in paths.iter().zip(&good) {
-        fs::write(path, text).unwrap();
-    }
+        for (path, good) in saved {
+            fs::write(path, good).unwrap();
+        }
+    };
+    let (start, end) = (prologue.len(), prologue.len() + last);
+    let code = &runtime[..runtime.len() - embedded.len()];
+    // One file alone.
+    tamper(&[("Witness", 0)], None, "Creation.hex does not end in the runtime");
+    tamper(&[("Creation", 0)], None, "runtime mismatch at byte 0");
+    tamper(&[("Creation", end)], None, "Creation.hex does not end in the runtime");
+    tamper(&[("Embedded", 0)], None, "Witness.hex does not end in Embedded.hex");
+    // Files that agree with each other, but not with what was proved.
+    tamper(&[("Witness", 0), ("Creation", start)], None, "runtime mismatch at byte 0");
+    tamper(&[("Embedded", embedded.len() - 1), ("Witness", last), ("Creation", end)], None, "different embedded initcode");
+    // The generated module agrees with them too. Then the kernel refuses it.
+    tamper(&[("Witness", 0), ("Creation", start)], Some(("Witness", code)), "`decide`");
+    tamper(&[("Creation", 0)], Some(("Creation", &prologue)), "`decide`");
 
     tarn(root, &["export", "--sol"], true);
     assert_eq!(fs::read_to_string(&files[2]).unwrap(), library);
