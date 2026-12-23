@@ -7,6 +7,7 @@ import {ICalls, CallsDeploy} from "../out/src/CallsDeploy.sol";
 import {IVault, VaultDeploy} from "../out/src/VaultDeploy.sol";
 import {IDeployer, DeployerDeploy} from "../out/src/DeployerDeploy.sol";
 import {IFactory, FactoryDeploy} from "../out/src/FactoryDeploy.sol";
+import {IMarket, MarketDeploy} from "../out/src/MarketDeploy.sol";
 
 interface Vm {
     function prank(address sender) external;
@@ -136,6 +137,29 @@ contract ExportTest {
         require(ok && abi.decode(word, (uint256)) == 99);
         (ok,) = address(deployer).call(abi.encodeCall(IDeployer.make, (2, 99)));
         require(!ok, "a stranger made a child");
+    }
+
+    // The market is named by the hash that Solidity gives for the struct.
+    function testStructs() external {
+        IMarket market = MarketDeploy.deploy();
+        IMarket.MarketParams memory params = IMarket.MarketParams(ALICE, BOB, address(3), address(4), 0.86 ether);
+        bytes32 id = keccak256(abi.encode(params));
+
+        vm.expectRevert(abi.encodeWithSelector(IMarket.NotCreated.selector, id));
+        market.supply(params, 5, BOB);
+        vm.expectEmit(address(market));
+        emit IMarket.CreateMarket(id, params);
+        market.createMarket(params);
+        require(market.latest() == id);
+        vm.expectRevert(abi.encodeWithSelector(IMarket.AlreadyCreated.selector, params));
+        market.createMarket(params);
+
+        vm.expectEmit(address(market));
+        emit IMarket.Supply(id, address(this), BOB, 5);
+        require(market.supply(params, 5, BOB) == 5 && market.supplied(id, BOB) == 5);
+        params.lltv += 1;
+        vm.expectRevert(abi.encodeWithSelector(IMarket.NotCreated.selector, keccak256(abi.encode(params))));
+        market.supply(params, 5, BOB);
     }
 
     function testReceiveFallbackAndQuery() external {

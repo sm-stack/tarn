@@ -10,13 +10,22 @@ fn read(path: &str) -> Value {
 }
 
 /// The items in one order. An interface has no names of parameters and no
-/// constructor, and solc adds the types that the source gives.
+/// constructor, and solc adds the types that the source gives. The members
+/// of a struct have names in both.
 fn normal(abi: &Value) -> Vec<String> {
     let params = |list: &Value| -> Vec<Value> {
         let one = |p: &Value| {
             let mut p = p.as_object().unwrap().clone();
             p.remove("name");
-            p.remove("internalType");
+            // Only a struct has this in ours.
+            let source = p.remove("internalType");
+            if let Some(members) = p.get_mut("components") {
+                let name = source.unwrap().as_str().unwrap().rsplit([' ', '.']).next().unwrap().to_owned();
+                for member in members.as_array_mut().unwrap() {
+                    member.as_object_mut().unwrap().remove("internalType");
+                }
+                p.insert("struct".into(), json!(name));
+            }
             Value::Object(p)
         };
         list.as_array().unwrap().iter().map(one).collect()
@@ -47,6 +56,7 @@ fn the_abi_is_the_one_solc_gives_for_the_interface() {
         ("Vault", &["function", "event"]),
         ("Deployer", &["function"]),
         ("Factory", &["function", "event"]),
+        ("Market", &["function", "event", "error"]),
     ] {
         let ours = read(&format!("src/{name}.abi.json"));
         let solc = read(&format!("forge/I{name}.sol/I{name}.json"));
@@ -70,7 +80,7 @@ fn events_and_errors_have_the_names_of_their_source() {
 
     assert_eq!(names("Erc20", "event", "Transfer"), ["from", "to", "value"]);
     assert_eq!(names("Errors", "error", "Refused"), ["to", "amount"]);
-    for contract in ["Erc20", "Errors", "Calls", "Vault", "Deployer", "Factory"] {
+    for contract in ["Erc20", "Errors", "Calls", "Vault", "Deployer", "Factory", "Market"] {
         let abi = read(&format!("src/{contract}.abi.json"));
         for item in abi.as_array().unwrap().iter().filter(|i| i["type"] == "event" || i["type"] == "error") {
             assert!(item["inputs"].as_array().unwrap().iter().all(|p| p["name"] != ""), "{contract}: {item}");
