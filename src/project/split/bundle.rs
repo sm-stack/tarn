@@ -157,6 +157,20 @@ impl Bundle {
         Ok(out.gas)
     }
 
+    /// Keep the trial at `path` with the runtimes of this cut, which answered
+    /// wrongly: the trial itself has only the object they were cut from.
+    pub(super) fn failed(&self, path: &Path, error: Box<dyn std::error::Error>) -> Box<dyn std::error::Error> {
+        let Some(out) = path.parent() else { return error };
+        for (name, m) in [("cut.main".into(), &self.main)].into_iter()
+            .chain(self.satellites.iter().enumerate().map(|(i, m)| (format!("cut.sat_{i}"), m)))
+        {
+            // The error itself matters more than a file that is missing.
+            let _ = fs::write(out.join(format!("{name}.hex")), to_hex(&m.code));
+        }
+        keep::failed(out, &error.to_string());
+        error
+    }
+
     pub fn profile_deployment(&self) -> Result<()> {
         self.table();
         for warning in &self.warnings {

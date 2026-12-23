@@ -761,10 +761,12 @@ fn starved() -> Bundle {
 #[test]
 fn one_wrong_cut_fails_a_split_pilot() {
     // Arrange: only the first cut is wrong, and the next would hide it.
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("code");
     let cases = || [toml::from_str::<Case>("name = 'word'\nreturns = [7]").unwrap()];
     let search = |cuts: Vec<Bundle>, cases: &[Case]| {
         let mut failure = None;
-        let found = pilot(cuts.into_iter(), cases.iter(), "entry", &mut failure);
+        let found = pilot(&path, cuts.into_iter(), cases.iter(), "entry", &mut failure);
         (found.map(|b| b.is_some()).map_err(|e| e.to_string()), failure)
     };
 
@@ -772,7 +774,7 @@ fn one_wrong_cut_fails_a_split_pilot() {
     let known = cases();
     assert_eq!(search(vec![relay(7)], &known).0, Ok(true));
     let (wrong, _) = search(vec![relay(8), relay(7)], &known);
-    let priced = cut_gas(&relay(8), &known).err().map(|e| e.to_string());
+    let priced = cut_gas(&path, &relay(8), &known).err().map(|e| e.to_string());
     let (dry, why) = search(vec![starved(), relay(7)], &cases());
 
     // Assert
@@ -781,9 +783,10 @@ fn one_wrong_cut_fails_a_split_pilot() {
         assert_eq!(found.kind(), optimize::TrialFailure::Miscompile, "{error}");
         assert!(found.to_string().contains("word: "), "{error}");
     }
+    assert_eq!(fs::read_to_string(temp.path().join("cut.sat_0.hex")).unwrap(), "60085f5260205ff3");
     // Want of gas is no wrong answer: the next cut is tried.
     assert_eq!(dry, Ok(true));
     assert!(why.unwrap().contains("OutOfGas"));
-    assert!(cut_gas(&starved(), &cases()).unwrap().is_err());
-    assert!(cut_gas(&relay(7), &cases()).unwrap().is_ok());
+    assert!(cut_gas(&path, &starved(), &cases()).unwrap().is_err());
+    assert!(cut_gas(&path, &relay(7), &cases()).unwrap().is_ok());
 }

@@ -34,16 +34,24 @@ pub(super) struct TrialDiagnostic {
     // Start PC of the segment in the current module.
     segment: Option<u64>,
     detail: String,
+    /// The calldata it failed on, in hex.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    input: Option<String>,
 }
 
 impl TrialDiagnostic {
     pub(super) fn new(kind: TrialFailure, stage: &str, rule: &str, detail: String) -> Self {
-        Self { kind, stage: stage.into(), rule: rule.into(), node: None, segment: None, detail }
+        Self { kind, stage: stage.into(), rule: rule.into(), node: None, segment: None, detail, input: None }
     }
 
     #[cfg(test)]
     pub(super) fn kind(&self) -> TrialFailure {
         self.kind
+    }
+
+    pub(super) fn calling(mut self, data: &[u8]) -> Self {
+        self.input = Some(evmrun::to_hex(data));
+        self
     }
 
     /// The one line in which it crosses processes and threads.
@@ -103,11 +111,20 @@ pub(super) fn within(context: &str, error: &str) -> String {
     }
 }
 
+/// Whether a trial failed through a bug of the compiler.
+pub(super) fn is_bug(error: &str) -> bool {
+    matches!(classify_trial(error).kind, TrialFailure::Internal | TrialFailure::Miscompile)
+}
+
+pub(super) fn failing_input(error: &str) -> Option<String> {
+    fatal(error)?.input
+}
+
 /// What the command line says of an error that crossed as a diagnostic.
 pub(super) fn surface(error: Box<dyn std::error::Error>) -> Box<dyn std::error::Error> {
     match fatal(&error.to_string()) {
         Some(d) if d.kind == TrialFailure::Miscompile => diag::Failure::new(diag::Class::Miscompile, format!(
-            "{}\n  This is a bug of Tarn and not of your source. Please report it.", d.detail)).into(),
+            "{}\n  This is a bug of Tarn and not of your source. Please report it, with the trial if one was kept.", d.detail)).into(),
         Some(d) => diag::Failure::new(diag::Class::Workload, d.detail).into(),
         None => error,
     }
@@ -571,8 +588,8 @@ impl Candidate {
         if !checks.is_empty() {
             let rom = Rom::load(&self.path)?;
             for case in checks {
-                case.measure(&self.code, "", rom.as_ref()).map_err(|e| within(
-                    &format!("optimizer candidate {} test '{}' failed in revm", self.path.display(), case.name), &e.to_string()))?;
+                case.measure(&self.code, "", rom.as_ref()).map_err(|e| self.failed(
+                    &format!("optimizer candidate {} test '{}' failed in revm", self.path.display(), case.name), &e))?;
             }
         }
         Ok(())
@@ -583,10 +600,18 @@ impl Candidate {
         for case in cases {
             let out = case
                 .measure(&self.code, "", rom)
-                .map_err(|e| within(&format!("test '{}' failed in revm", case.name), &e.to_string()))?;
+                .map_err(|e| self.failed(&format!("test '{}' failed in revm", case.name), &e))?;
             total = total.checked_add(case.cost(out.gas)).ok_or("weighted gas overflow")?;
         }
         Ok(total)
+    }
+
+    fn failed(&self, context: &str, error: &dyn std::fmt::Display) -> String {
+        let error = within(context, &error.to_string());
+        if let Some(out) = self.path.parent() {
+            keep::failed(out, &error);
+        }
+        error
     }
 
     // On an exact tie retain an ordinary export, including across cascades.
@@ -1101,6 +1126,9 @@ impl Project {
             let index = split_winner(&trials, runs, weight);
             let chosen = trials.remove(index);
             let proof = self.generate_partition(&chosen, tmp);
+            if let (Err(e), Some(out)) = (&proof, chosen.path.parent()) {
+                keep::failed(out, &e.to_string());
+            }
             if index == 0 {
                 proof?;
             } else if stats.record("bundle proof", proof)?.is_none() {
@@ -1138,7 +1166,7 @@ impl Project {
         }
         let mut key = cache::Key::project(self)?;
         // A non-strict winner may have skipped a failing candidate.
-        key.add([fast as u8, strict_candidates() as u8, self.strict_trials as u8]);
+        key.add([fast as u8, strict_candidates() as u8, self.strict_trials as u8, self.keep_failed as u8]);
         key.add(runs.to_le_bytes());
         let stamp = Path::new("cache/build").join(key.digest());
         let base = Path::new(dir).join(&self.name);
@@ -1665,6 +1693,7 @@ impl Project {
                             // An object is linked and measured by the split later.
                             let stage = if refused == "not-measured-here" { "bundle" } else { "layout" };
                             stats.expected_skip(&format!("{stage}/{refused}"));
+                            keep::failed(out, &refusal(stage, refused, &failure));
                         }
                     }
                     if !emitted {
@@ -2248,7 +2277,7 @@ error: build failed"#;
     #[test]
     fn a_fatal_failure_outranks_all_others_and_keeps_its_context() {
         // Arrange
-        let wire = |kind| TrialDiagnostic::new(kind, "workload", "output", "timeout".into()).wire();
+        let wire = |kind| TrialDiagnostic::new(kind, "workload", "output", "timeout".into()).calling(&[1, 2]).wire();
         let miscompile = wire(TrialFailure::Miscompile);
         let log = format!("error: (kernel) bad proof\npanicked at x\n{}\n{miscompile}", wire(TrialFailure::Workload));
 
@@ -2258,6 +2287,8 @@ error: build failed"#;
         // Assert
         let found = classify_trial(&error);
         assert_eq!((found.kind, found.detail.as_str()), (TrialFailure::Miscompile, "trial 7: test 'x': timeout"));
+        assert_eq!(failing_input(&error).as_deref(), Some("0102"));
+        assert!(is_bug(&error) && !is_bug(&wire(TrialFailure::Workload)) && !is_bug(&refusal("a", "b", "c")));
         let (shown, class) = diag::report(&*surface(error.into()));
         assert_eq!(class, Some(diag::Class::Miscompile));
         assert!(shown.starts_with("miscompile · trial 7: test 'x': timeout\n"), "{shown}");

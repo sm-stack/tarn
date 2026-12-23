@@ -152,8 +152,8 @@ fn usage_errors_exit_with_two_and_manifest_errors_with_one() {
     manifest("returns = []");
 
     // Act and assert: the command line.
-    for args in [&["build", "--runs", "x"][..], &["build", "--runs"], &["build", "--strict-trials", "--strict-trials"],
-        &["test", "--fuzz", "0"], &["init"], &["inspect", "--claim"]] {
+    for args in [&["build", "--runs", "x"][..], &["build", "--runs"], &["build", "--keep-failed", "--keep-failed"],
+        &["test", "--fuzz", "0"], &["verify", "--keep-failed"], &["init"], &["inspect", "--claim"]] {
         let (code, log) = refused(dir, args);
         assert_eq!(code, Some(2), "{args:?}\n{log}");
         assert!(!log.contains("error ·"), "{args:?}\n{log}");
@@ -4278,6 +4278,7 @@ def check (cd : Call) : May (List Word) := kernel_do
 "#).unwrap();
     let manifest = |cases: &str| fs::write(dir.join("Tarn.toml"), format!(
         "name = \"wrong\"\nentry = \"check\"\ntarn_path = \"{}\"\n{cases}", env!("CARGO_MANIFEST_DIR"))).unwrap();
+    let kept = || -> Vec<std::path::PathBuf> { fs::read_dir(dir.join(".tarn/failed")).map_or(vec![], |d| d.map(|e| e.unwrap().path()).collect()) };
 
     // Act and assert: no strict flag is needed, and Lean says who is wrong.
     manifest("[[test]]\nname = \"declared\"\nargs = [1]\nreturns = [3]\n");
@@ -4285,6 +4286,16 @@ def check (cd : Call) : May (List Word) := kernel_do
     assert!(log.contains("tarn: workload error · ") && log.contains("test 'declared' failed in revm")
         && log.contains("so returns in Tarn.toml is wrong"), "{log}");
     assert!(!log.contains("Skipping trial") && !dir.join(".tarn/out/wrong.hex").exists(), "{log}");
+    assert!(kept().is_empty());
+
+    // The flag keeps what is not a bug of the compiler.
+    let log = tarn(dir, &["build", "--opt-jobs", "1", "--keep-failed"], false);
+    let [trial] = &kept()[..] else { panic!("{log}") };
+    assert!(log.contains("Kept the failed trial in .tarn/failed/"), "{log}");
+    for file in ["graph", "flags", "error", "code.ir", "code.facts", "code.hex"] {
+        assert!(trial.join(file).exists(), "{file}\n{log}");
+    }
+    assert_eq!(fs::read_to_string(trial.join("calldata.hex")).unwrap(), format!("{:064x}", 1));
 
     // A bench that declares nothing and reverts.
     manifest("[[bench]]\nname = \"silent\"\nargs = [10]\n");

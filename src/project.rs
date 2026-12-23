@@ -12,6 +12,7 @@ mod fuzz;
 mod foundry;
 mod inspect;
 mod interface;
+mod keep;
 mod liveness;
 mod optimize;
 pub(crate) use optimize::refusal;
@@ -50,7 +51,7 @@ New stateless contract: tarn init <dir>
 Usage: tarn <command> [options]
   init [--tx] <dir> | doctor | check | inspect [--expanded] | profile | verify
   test [--fuzz N]
-  build [--fast] [--runs N] [--verify-ir] [--strict-trials]
+  build [--fast] [--runs N] [--verify-ir] [--strict-trials] [--keep-failed]
   ship [--fast] [--runs N]
   audit [--checker leanchecker|leap|both] [file|0xHEX [rom-file|0xHEX]]
   audit --ethlib[=assume] [--fork osaka|glamsterdam] [file|0xHEX] | ethlib fetch
@@ -59,6 +60,7 @@ Usage: tarn <command> [options]
   -j N     Bound concurrent Lean jobs (default CHECK_JOBS or min(CPUs, max(2, RAM GiB / 3)), fallback up to four)
   --opt-jobs N  Bound Rust candidate workers (default available CPUs, up to eight)
   --strict-trials  Fail build on internal errors in optimization trials
+  --keep-failed  Keep every failed trial of a build under .tarn/failed, not only compiler bugs
   --no-cache  Bypass Tarn caches for build, verify or audit
   --checker   Kernel checker for audit: leanchecker (default), leap, or both
   deploy   Verify and run the CREATE2 deployment script in Forge (local simulation)
@@ -98,6 +100,8 @@ struct Project {
     no_cache: bool,
     #[serde(skip)]
     strict_trials: bool,
+    #[serde(skip)]
+    keep_failed: bool,
     #[serde(skip)]
     reuse_lib: bool,
     #[serde(skip)]
@@ -386,6 +390,9 @@ fn run_command(cmd: &mut Command) -> Result<Vec<u8>> {
         if cmd.get_args().next() == Some("__candidate".as_ref()) {
             let stderr = String::from_utf8_lossy(&out.stderr);
             if fatal_candidate(out.status.code(), &stderr, strict_candidates(), tarn::verify_ir::enabled()) {
+                if let Some(out) = cmd.get_args().nth(2) {
+                    keep::failed(Path::new(out), &stderr);
+                }
                 panic!("optimizer candidate failed ({}) {cmd:?}\n{stderr}", out.status);
             }
         }
@@ -945,6 +952,7 @@ fn execute(args: &[String]) -> Result<()> {
     let mut opt_jobs = None;
     let mut no_cache = false;
     let mut strict_trials = false;
+    let mut keep_failed = false;
     let mut reuse_lib = false;
     let mut checker = None;
     let mut positional = vec![];
@@ -963,6 +971,7 @@ fn execute(args: &[String]) -> Result<()> {
                     rest = more;
                 }
                 "--strict-trials" if cmd == "build" && !strict_trials => strict_trials = true,
+                "--keep-failed" if cmd == "build" && !keep_failed => keep_failed = true,
                 "--no-cache" if !no_cache => no_cache = true,
                 "--checker" if cmd == "audit" => {
                     if checker.is_some() {
@@ -1004,6 +1013,8 @@ fn execute(args: &[String]) -> Result<()> {
         p.reuse_lib = reuse_lib;
         p.checker = checker.unwrap_or_default();
         p.no_cache = no_cache;
+        p.keep_failed = keep_failed || env::var("TARN_KEEP_FAILED").as_deref() == Ok("1");
+        keep::all(p.keep_failed);
         p.strict_trials = strict_trials || env::var("TARN_STRICT_TRIALS").as_deref() == Ok("1");
         Ok(p)
     };
