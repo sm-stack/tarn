@@ -79,7 +79,7 @@ pub const SURFACE: &[(&str, &str)] = &[
     ),
     (
         "Surface/SurfaceAbi",
-        "6523e44a9e7dd6216d04d37a501705305d918de60e24b385a81855448f07e300",
+        "1e911f7c2949824beb9f79dea871503c0aa4605db3aad0d19abea19e13eb9da2",
     ),
     (
         "Surface/Cursor",
@@ -259,7 +259,7 @@ pub const TX: &[(&str, &str)] = &[
     ),
     (
         "Tx/Dispatch",
-        "f24f19019eb1852359259fd7662792c5c0f0b464da9be5a45aa6d7e45bc3cfa8",
+        "fb8471da75ba2d73044229ad78f16f3e1b96d91c0516d087a74ff226e1ef3d6e",
     ),
     (
         "Tx/Reader",

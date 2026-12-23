@@ -163,6 +163,10 @@ initialize registerBuiltinAttribute {
     unless kind == .global do throwErrorAt stx "external must be global"
     let sig ← if let some sig := stx[1][0].isStrLit? then do
       if let .error e := route sig then throwErrorAt stx e
+      -- An action without a value has no results, and they can be left out.
+      let result := (← getConstInfo decl).type.getForallBody
+      let unit := result.isApp && (result.appArg!.isConstOf ``Unit || result.appArg!.isConstOf ``PUnit)
+      let sig := if unit && !(types sig).toBool then sig ++ "()" else sig
       let .ok (inputs, _) := types sig | throwErrorAt stx "invalid ABI signature {sig}"
       MetaM.run' <| forallTelescope (← getConstInfo decl).type fun xs _ => do
         let mut i := 0
