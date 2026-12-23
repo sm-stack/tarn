@@ -107,8 +107,8 @@ fn transfer_osaka() {
         let execution: u64 = trace.steps.iter().map(|s| s.2).sum();
         let used = result.tx_gas_used();
         match name {
-            "unit" => assert_eq!(used, 33_735),
-            "unit-new" => assert_eq!(used, 50_835),
+            "unit" => assert_eq!(used, 33_727),
+            "unit-new" => assert_eq!(used, 50_827),
             "self" => assert_eq!(result.gas().final_refunded(), 2_800),
             _ => {}
         }

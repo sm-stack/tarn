@@ -506,7 +506,8 @@ fn an_arm_without_words_ends_in_stop() {
 
 #[test]
 fn a_method_has_a_schedule_of_its_own() {
-    // Arrange: a dispatch on the first word to two methods and a third arm.
+    // Arrange: a dispatch on the first word to two methods and what is left,
+    // which has no test of its own.
     // Each stores something else and returns it.
     let (low, words) = lowered_with_stops("W 0\nW 32\nwmul 1 1\nwadd 2 0\neffect SStore - 1 3\neffect Return 4 3\n\
         wadd 1 1\nwmul 6 1\neffect SStore - 0 7\neffect Return 8 7\neffect Return - 1\nU 2\nS 0 11\nU 1\nS 0 13\n\
@@ -523,8 +524,7 @@ fn a_method_has_a_schedule_of_its_own() {
     let mixed = lay(second);
 
     // Assert: the other arm is as it was.
-    assert!(given.methods.len() >= 2);
-    assert_eq!(given.methods.len(), mixed.methods.len());
+    assert_eq!((given.methods.len(), mixed.methods.len()), (3, 3));
     assert_eq!((given.methods[0].size, &given.methods[0].returns), (mixed.methods[0].size, &mixed.methods[0].returns));
     for built in [&given, &mixed] {
         for (kind, x, value) in [(0u64, 5u64, 25u64), (1, 5, 50), (3, 5, 5)] {
@@ -619,6 +619,104 @@ fn a_turn_carries_its_words_and_keeps_what_was_there() {
     // store as a warm one, and every slot here is new.
     assert_eq!(built.whole.turns.iter().map(|&g| u64::from(g)).collect::<Vec<_>>(), [(spent[3] - spent[2]) / 5 - 22000]);
     assert_eq!(built.whole.returns.len(), 2);
+}
+
+/// The words in, what comes back, and how often each opcode ran.
+fn traced(built: &Structured, words: &[u64]) -> (evmrun::Outcome, HashMap<&'static str, usize>) {
+    let input = words.iter().flat_map(|&w| U256::from(w).to_be_bytes::<32>()).collect::<Vec<_>>();
+    let mut world = evmrun::World::new(&built.linked());
+    world.deploy(evmrun::PROXY, &[0x00]);
+    let (out, trace) = world.profile(&input);
+    let mut ran = HashMap::new();
+    for step in &trace.steps {
+        for (name, op) in [("MSTORE", 0x52), ("XOR", 0x18), ("EQ", 0x14), ("PUSH32", 0x7f), ("LOG", 0xa0)] {
+            *ran.entry(name).or_default() += usize::from(step.1 == op);
+        }
+    }
+    (out, ran)
+}
+
+#[test]
+fn a_word_in_memory_outlives_a_fork_and_a_store_but_no_call() {
+    // Arrange: log the first word, do something, and log it in either arm.
+    let log = |between: &str, prev: u32, n: u32| {
+        let (a, b, end) = (n, n + 1, n + 2);
+        laid(&format!("W 0\nW 32\nU 0\nU {}\neffect Log - 0\n{between}\
+            effect Log {prev} 0\neffect Return {a} 1\neffect Log {prev} 0\neffect Return {end} 0\n\
+            effect Select {prev} 1 {b} {}\nO {}\n", evmrun::PROXY.to_string().trim_start_matches("0x").to_lowercase(), n + 3, n + 4)).2
+    };
+    let fork = log("", 4, 5);
+    let store = log("effect SStore 4 2 1\n", 5, 6);
+    let call = log("effect Call(Words) 4 3 2 2\n", 5, 6);
+
+    for x in [0u64, 1] {
+        // Act
+        let stores = |built| { let (out, ran) = traced(built, &[7, x]); assert_eq!((out.error, ran["LOG"]), (None, 2)); ran["MSTORE"] };
+        let (fork, store, call) = (stores(&fork), stores(&store), stores(&call));
+
+        // Assert: the exit stores what it returns whatever is there.
+        assert_eq!((fork, store, call), (2, 2, 3));
+    }
+}
+
+/// Log a word in every one of `n` turns, and what `after` says at the end.
+fn logging(word: u32, body: &str, after: &str) -> Structured {
+    laid(&format!("W 0\nW 32\nU 0\neffect Carry - 2\neffect Head 3 3 3\nS 3 0\nU 1\nwadd 3 6\n{body}\
+        effect Log 4 {word}\neffect Carry 9 7\neffect Next 10 10 10\n{after}")).2
+}
+
+#[test]
+fn a_word_that_every_turn_and_the_end_store_is_stored_once() {
+    // Arrange: the second word, the index, and no log after the loop.
+    let after = "effect Log 4 1\neffect Return 12 6\neffect Select 4 5 11 13\nO 14\n";
+    let once = logging(1, "wadd 1 1\n", after);
+    let index = logging(3, "wadd 1 1\n", after);
+    let none = logging(1, "wadd 1 1\n", "effect Return 4 6\neffect Select 4 5 11 12\nO 13\n");
+
+    for n in [0usize, 1, 4] {
+        // Act
+        let stores = |built| { let (out, ran) = traced(built, &[n as u64, 9]); assert_eq!(out.error, None); ran["MSTORE"] };
+
+        // Assert: one more is the word returned. No call without a turn pays
+        // for a word that only the turns store.
+        assert_eq!(stores(&once), 2);
+        assert_eq!(stores(&index), n + 2);
+        assert_eq!(stores(&none), n + 1);
+    }
+}
+
+#[test]
+fn a_wide_constant_stays_on_the_stack_from_turn_to_turn() {
+    // Arrange: each turn logs the word under a mask that two operations read.
+    let mask = "737c69225d647e5994eab1a6c301bf6d9232beb2759ae1e27a8966b4732bc489";
+    let (_, _, built) = laid(&format!("W 0\nW 32\nU 0\neffect Carry - 2\neffect Head 3 3 3\nS 3 0\nU 1\nwadd 3 6\nU {mask}\n\
+        D 3 8\nxor 9 8\neffect Log 4 10\neffect Carry 11 7\neffect Next 12 12 12\neffect Return 4 1\n\
+        effect Select 4 5 13 14\nO 15\n"));
+
+    for n in [0u64, 1, 5] {
+        // Act
+        let (out, ran) = traced(&built, &[n, 9]);
+
+        // Assert
+        assert_eq!((out.error, ran["LOG"]), (None, n as usize));
+        assert_eq!(ran["PUSH32"], 1);
+    }
+}
+
+#[test]
+fn a_test_that_two_words_are_equal_jumps_on_their_xor_where_it_fails() {
+    // Arrange: a check alone, and one whose word is returned as well.
+    let alone = laid("W 0\nW 32\nE 0 1\neffect Check - 2\neffect Return 3 0\nO 4\n").2;
+    let read = laid("W 0\nW 32\nE 0 1\neffect Check - 2\neffect Return 3 2\nO 4\n").2;
+
+    for (x, y) in [(4, 4), (4, 5), (0, 1)] {
+        // Act
+        let ((one, a), (two, b)) = (traced(&alone, &[x, y]), traced(&read, &[x, y]));
+
+        // Assert
+        assert_eq!((one.reverted, two.reverted), (x != y, x != y));
+        assert_eq!((a["XOR"], a["EQ"], b["XOR"], b["EQ"]), (1, 0, 0, 1));
+    }
 }
 
 #[test]
@@ -1246,7 +1344,7 @@ fn leaving_preserves_both_spill_maps_for_the_continuing_arm() {
         failure: None, stubs: Vec::new(), reverts: Vec::new(), minus: None, delayed: HashMap::new(), position: (0..4).collect(), inverse: &HashMap::new(),
         shifts: HashMap::new(), p: 7, ops: vec![vec![]; 4], tables: vec![], shapes: vec![],
         turns: vec![], data: vec![], refs: vec![], region: vec![0; 4], arms: HashMap::from([(3, (1, 2))]),
-        pins: HashSet::new(), offsets: HashMap::new(), pairs: HashMap::new(), paths: vec![], methods: vec![], whole: Method::default(), forms: &crate::codegen::forms(&opt), spine: (0, 0),
+        pins: HashSet::new(), offsets: HashMap::new(), pairs: HashMap::new(), paths: vec![], methods: vec![], settling: HashSet::new(), settles: false, whole: Method::default(), forms: &crate::codegen::forms(&opt), spine: (0, 0),
         required: vec![], asks: HashMap::new(), asked: HashMap::new(), members: HashMap::from([(3, vec![3])]),
         led: HashSet::new(), loose: HashSet::new(), together: false, trace: vec![vec![]], loops: vec![],
         first: HashMap::new(), code: vec![], relocs: vec![], fixups: vec![], labels: vec![usize::MAX],

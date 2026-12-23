@@ -85,6 +85,7 @@ impl<'a> Emitter<'a> {
     pub(super) fn steps_of(&mut self, region: usize, mut at: LiveState, need: &mut Vec<u32>, last: Option<usize>, mut pending: Vec<Op>) -> Result<(LiveState, Vec<Op>), LayoutError> {
         at = self.due(region, None, &mut pending, at, need)?;
         for (place, id) in self.order.clone().into_iter().enumerate() {
+            self.settles = self.settling.contains(&region);
             // A choice another leads is made where that one is; and one
             // nothing reads is the body's stop alone, a word the branches
             // that leave stand for (`leaving`): it is never made.
@@ -110,6 +111,7 @@ impl<'a> Emitter<'a> {
                 pending.extend(self.ops[id].iter().cloned());
                 use crate::graph::Effect::{Check, Head, Panic, Refuse};
                 if let LOp::Effect(Head, ..) = self.low.ops[id] {
+                    at = self.before_head(id, &mut pending, at, need)?;
                     at = self.run_with(&std::mem::take(&mut pending), at, need, false, false)?;
                     at = self.head(id, at, need)?;
                     continue;
@@ -255,6 +257,35 @@ impl<'a> Emitter<'a> {
         (i.max(j) + 1 == stack.len() && i.abs_diff(j) <= 16).then_some((i, j))
     }
 
+    /// Whether region `at` of the dispatch goes on with it: it branches
+    /// before it does anything.
+    fn dispatches(&self, at: usize) -> bool {
+        (0..self.low.ops.len()).filter(|&id| self.region[id] == at)
+            .find_map(|id| if self.arms.contains_key(&id) { Some(true) } else { matches!(self.low.ops[id], LOp::Effect(..)).then_some(false) })
+            .unwrap_or(false)
+    }
+
+    /// The schedule that arm `k` of the dispatch has of its own
+    /// (`Options::arm_forms`), and where the arm starts by it.
+    fn own_form(&mut self, k: usize, start: LiveState, need: &[u32]) -> Result<LiveState, LayoutError> {
+        let form = self.opt.arm_forms.get(k).copied().unwrap_or(0);
+        if form != 0 { self.opt = &self.forms[(form % crate::codegen::DROPS) as usize]; }
+        if form < crate::codegen::DROPS { return Ok(start); }
+        // A loop's head has no dead word. On top one costs a POP.
+        self.settle(start, need, |stack: &[u32]| stack.last().is_none_or(|&v| need[v as usize] > 0), None)
+    }
+
+    /// What arm `k` of the dispatch came to: its code from `start` on, its
+    /// turns from `turned` on and the ways from `from` on.
+    fn method(&mut self, k: usize, start: usize, turned: usize, from: usize, costs: &[u32]) {
+        if self.methods.len() <= k { self.methods.resize(k + 1, Method::default()); }
+        self.methods[k] = Method {
+            size: self.code.len() - start, returns: costs[from..].to_vec(),
+            reverts: self.whole.reverts.iter().filter(|&&way| way >= from).map(|way| way - from).collect(),
+            turns: self.whole.turns[turned..].to_vec(),
+        };
+    }
+
     /// The branch `id`, after the operations `pending`: the side not taken
     /// falls through, and each side ends where `join` says, with `tail`
     /// run after its own value has the branch's name. One side of the two
@@ -324,6 +355,10 @@ impl<'a> Emitter<'a> {
                 self.spine.1 - 1
             })
         };
+        // The last method has no test that branches: whoever asks for none
+        // of them reverts there. What follows the last branch is its arm.
+        let last = arm.filter(|_| !self.dispatches(other)).map(|k| k + 1);
+        if last.is_some() { self.spine.0 = usize::MAX; }
         // What each side still reads: everything ahead but the other side.
         let (mut in_taken, mut in_other) = (vec![0u32; need.len()], vec![0u32; need.len()]);
         self.reads(taken, &mut in_taken)?;
@@ -397,7 +432,11 @@ impl<'a> Emitter<'a> {
         at.debug_assert_invariants();
         let mut start = LiveState { cost: at.cost + 13 + flip as u32, ..at.clone() };
         start.path.push((c, false));
+        let (start_at, turned, opt) = (self.code.len(), self.whole.turns.len(), self.opt);
+        if let Some(k) = last { start = self.own_form(k, start, &need_other)?; }
         self.side(other, start, &mut need_other, Vec::new(), ends(self, false), join, apart && falls)?;
+        self.opt = opt;
+        if let Some(k) = last { self.method(k, start_at, turned, from, &join.costs); }
         if flip { self.rejoin(); }
         let mut steps_other = self.trace.pop().expect("the side's steps");
         let between = join.costs.len();
@@ -488,21 +527,12 @@ impl<'a> Emitter<'a> {
             }
             // An arm of the dispatch may have a schedule of its own.
             let opt = self.opt;
-            let form = arm.and_then(|k| opt.arm_forms.get(k)).copied().unwrap_or(0);
-            if form != 0 { self.opt = &self.forms[(form % crate::codegen::DROPS) as usize]; }
-            if form >= crate::codegen::DROPS {
-                // A loop's head has no dead word. On top one costs a POP.
-                let live = |stack: &[u32]| stack.last().is_none_or(|&v| need_taken[v as usize] > 0);
-                start = self.settle(start, &need_taken, live, None)?;
-            }
+            if let Some(k) = arm { start = self.own_form(k, start, &need_taken)?; }
             let (start_at, turned) = (self.code.len(), self.whole.turns.len());
             self.side(taken, start, &mut need_taken, Vec::new(), ends(self, true), join, !apart && falls)?;
             self.opt = opt;
             if self.direct_returns { self.share_revert(to_taken); }
-            if let Some(k) = arm {
-                if self.methods.len() <= k { self.methods.resize(k + 1, Method::default()); }
-                self.methods[k] = Method { size: self.code.len() - start_at, returns: join.costs[between..].to_vec(), reverts: self.whole.reverts.iter().filter(|&&way| way >= between).map(|way| way - between).collect(), turns: self.whole.turns[turned..].to_vec() };
-            }
+            if let Some(k) = arm { self.method(k, start_at, turned, between, &join.costs); }
             let mut steps_taken = self.trace.pop().expect("the side's steps");
             // What each side costs at most, to where the sides meet: a call
             // that goes the cheaper way costs that much less than the model's.

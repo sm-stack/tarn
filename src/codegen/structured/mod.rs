@@ -340,10 +340,16 @@ pub struct Method {
 }
 
 impl Method {
+    /// The costs of the ways that return. A price is of these alone: calls
+    /// are made to succeed, and `nowhere_dearer` bounds the others.
+    pub fn succeeding(&self) -> impl Iterator<Item = u32> + '_ {
+        self.returns.iter().enumerate().filter(|(k, _)| !self.reverts.contains(k)).map(|(_, &g)| g)
+    }
+
     /// Its part of what `runs` calls of each of `ways` ways cost with the
     /// code of the whole.
     pub fn price(&self, runs: u64, ways: usize) -> u64 {
-        self.returns.iter().map(|&g| u64::from(g)).sum::<u64>() * runs + (self.size * 200 * ways) as u64
+        self.succeeding().map(u64::from).sum::<u64>() * runs + (self.size * 200 * ways) as u64
     }
 
     /// The ways and turns of the same frame laid out again, each with what
@@ -590,12 +596,23 @@ impl Structured {
             && no_way_dearer(self, old)
     }
 
+    /// The gas by which two layouts are compared. The costliest way says
+    /// little of an ordered frame with a loop, whose turns are most of what
+    /// a call costs: there it is a way that returns and four turns, each the
+    /// mean of its kind.
+    pub fn typical(&self) -> u64 {
+        const TURNS: u64 = 4;
+        let mean = |costs: &[u32]| costs.iter().map(|&g| u64::from(g)).sum::<u64>() / costs.len().max(1) as u64;
+        if self.whole.turns.is_empty() { return self.gas; }
+        mean(&self.whole.succeeding().collect::<Vec<_>>()) + TURNS * mean(&self.whole.turns)
+    }
+
     /// The ways of an ordered frame are compared one by one: none that
     /// returns and no turn of a loop may cost more, and one has to cost
     /// less. A way that reverts may cost a little more (`nowhere_dearer`).
-    /// The bytes must be worth it over `runs` calls of each way.
+    /// The bytes must be worth it over `runs` calls of each way that returns.
     pub fn improves_ways(&self, old: &Self, runs: u64) -> bool {
-        let ways = self.whole.returns.len();
+        let ways = self.whole.succeeding().count();
         let price = |s: &Self| Method { size: s.linked().len(), ..s.whole.clone() }.price(runs, ways);
         !self.methods.is_empty() && self.memory_end <= old.memory_end && self.top <= old.top
             && self.methods.len() == old.methods.len()
@@ -932,6 +949,10 @@ struct Emitter<'a> {
     direct_returns: bool,
     /// The heads of ordered loops laid out so far (`turns.rs`).
     heads: HashMap<usize, turns::Turn>,
+    /// The regions of an ordered frame that lead to a head or the end of a
+    /// turn, where nothing dead may lie, and whether this is one.
+    settling: HashSet<usize>,
+    settles: bool,
     failure: Option<usize>,
     /// Of an ordered frame (`polarity.rs`): each stub to lay out and each
     /// arm that reverts, with its label.
@@ -971,7 +992,7 @@ struct Emitter<'a> {
     /// See `Structured::whole`.
     whole: Method,
     /// What `Options::arm_forms` names.
-    forms: &'a [Options; 6],
+    forms: &'a [Options; crate::codegen::FORMS],
     /// The region the dispatch has come to, and how many arms it has left.
     spine: (usize, usize),
     /// The operations whose word must be nonzero, each with the data to revert

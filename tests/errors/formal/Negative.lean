@@ -49,10 +49,9 @@ private def jump (n : Nat) (selector : List Nat) : List Nat :=
 private def paused := [0x1c,0xdd,0xe6,0x7b]
 private def short := [0x99,0x4f,0xec,0xf5]
 
-/-- `Paused()` is there once, for two methods, and `range` has one error for
-    two checks. -/
+/-- `Paused()` is there once, and two methods jump to it. -/
 theorem shared : (find paused code 0 0).any (fun i => find paused code 0 (i+1) == none) ∧
-    (find (jump 0 short) code 0 0).any (fun i => (find (jump 0 short) code 0 (i+1)).isSome) := by decide +kernel
+    (find (jump 0 paused) code 0 0).any (fun i => (find (jump 0 paused) code 0 (i+1)).isSome) := by decide +kernel
 -- It stands between the two methods.
 theorem rejectSharedSelector : (match patch code 0 (0x63 :: paused) (0x63 :: short) with
     | some bs => [withdrawArm,depositArm].all fun a =>
