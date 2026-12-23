@@ -130,7 +130,6 @@ jobs:
             benchmarks/airbender \
             benchmarks/broadcaster \
             benchmarks/curve-stableswap \
-            benchmarks/erc20 \
             benchmarks/falcon512 \
             benchmarks/lean-sphincs-144 \
             benchmarks/lean-sphincs-160 \

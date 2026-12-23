@@ -16,9 +16,10 @@ Run these from the repository root with Lean v4.36.0.
 | `make lean` | Build the formal library and imported proof tests |
 | `make test` | Release workspace tests under Cargo's ordinary selection |
 | `make rules` | Build, test, compare opcode tables and check rule suites |
-| `make check` | Rules and the example Makefiles |
+| `make check` | Rules, the example Makefiles, `benchmarks/erc20` and the tutorial |
+| `make check-tutorial` | Each command of the stateful tutorial in the user guide |
 | `make check-tx` | The stateful projects alone, without Rust unit tests or examples |
-| `make check-smoke` | Parallel ignored project tests excluding the three full example suites |
+| `make check-smoke` | Parallel ignored project tests excluding the three full example suites and the tutorial |
 | `make rerun` | Re-run layouts against previously exported graphs |
 
 The root Makefile discovers example and test Makefiles.
@@ -55,8 +56,9 @@ The following test names are also interfaces used by example Makefiles.
 | `highlevel_frontend` | [High-level examples](../../examples/highlevel) | Five projects and refinement checks |
 | `osaka_clz` | [CLZ](../../examples/clz) | Full differential and Solidity comparisons |
 | `osaka_rom` | [ROM](../../examples/rom) | Full deployment and table comparisons |
+| `lifecycle::the_tutorial_works_to_the_letter` | `make check-tutorial` | The tutorial's commands and code as they stand in the guide. Of the vault at its end it runs `tarn check` and compares the rest with `examples/vault/Makefile` |
 
-Smoke excludes those three by name. `osaka_features` checks fast CLZ
+Smoke excludes those four by name. `osaka_features` checks fast CLZ
 and EXTCODECOPY execution, ROM length and rejection of mismatched bytes.
 The typed, mixed-return and region fixtures still exercise CLI behavior.
 

@@ -18,7 +18,7 @@
 #
 # The directories of `rules` and of `check` are checked `CHECK_JOBS` at a
 # time (2) and those of `rerun` laid out `RERUN_JOBS` at a time (4). The
-# queue of `check` holds the Rust tests and the ABI proofs as well. Each
+# queue of `check` holds the ABI proofs and the tutorial as well. Each
 # goes into a log of its own, `target/check/<directory>.log` and
 # `target/rerun/<directory>.out`. One that fails ends the run, after
 # those already started, with the errors and the end of its log.
@@ -32,14 +32,17 @@ TX_TESTS := tests/tx tests/erc20 tests/phaseb tests/vault tests/batch tests/erc7
 # so `check` alone runs it.
 WIDE     := tests/wide
 TESTS    := $(filter-out tests/fixtures $(WIDE) $(TX_TESTS),$(patsubst %/Makefile,%,$(wildcard tests/*/Makefile))) $(TX_TESTS)
-ALL      := $(TESTS) $(WIDE) $(EXAMPLES)
+# The one benchmark that `check` builds and proves.
+BENCHES  := benchmarks/erc20
+ALL      := $(TESTS) $(WIDE) $(EXAMPLES) $(BENCHES)
 # Goals of this file that `check` queues beside the directories.
-GOALS    := check-abi
+GOALS    := check-abi check-tutorial
 # The longest first, so that none is left to run alone at the end. The
 # order decides only the time: what is not listed runs last.
-LONGEST  := test tests/pool examples/highlevel tests/array examples/clz tests/wide tests/control \
+LONGEST  := test tests/pool examples/highlevel check-tutorial tests/array examples/clz examples/vault \
+  tests/wide tests/control \
   examples/rom tests/tx check-abi tests/do tests/phaseb tests/erc20 \
-  tests/hash examples/vault tests/batch tests/permit tests/erc721 tests/straight \
+  tests/hash benchmarks/erc20 tests/batch tests/permit tests/erc721 tests/straight \
   tests/vault tests/router tests/factory tests/calls tests/evm tests/create \
   tests/payouts tests/errors tests/checked tests/deployer tests/meaning
 QUEUE    := $(filter $(ALL) $(GOALS),$(LONGEST)) $(filter-out $(LONGEST),$(GOALS) $(ALL))
@@ -50,7 +53,7 @@ RERUN_JOBS ?= 4
 # the threads of each are held to this.
 export LEAN_NUM_THREADS ?= 2
 
-.PHONY: build test check-tx check-smoke check-abi check-bridge lean opcodes prepare rules check rerun $(addprefix check@,$(ALL) $(GOALS)) $(addprefix rerun@,$(ALL))
+.PHONY: build test check-tx check-smoke check-abi check-tutorial check-bridge lean opcodes prepare rules check rerun $(addprefix check@,$(ALL) $(GOALS)) $(addprefix rerun@,$(ALL))
 
 build:
 	cargo build --release --workspace
@@ -58,12 +61,17 @@ build:
 test:
 	cargo test --release --workspace
 
-# Prebuild shared imports. The example Makefiles run the three full suites by name.
+# Prebuild shared imports. The example Makefiles run the three full suites by
+# name, and check-tutorial the fourth.
 check-smoke: lean
-	TARN_STRICT_TRIALS=1 LEAN_NUM_THREADS=2 CHECK_JOBS=2 CARGO_BUILD_JOBS=2 RAYON_NUM_THREADS=2 cargo test --release --test project -- --ignored --test-threads=4 --skip highlevel_frontend --skip osaka_clz --skip osaka_rom
+	TARN_STRICT_TRIALS=1 LEAN_NUM_THREADS=2 CHECK_JOBS=2 CARGO_BUILD_JOBS=2 RAYON_NUM_THREADS=2 cargo test --release --test project -- --ignored --test-threads=4 --skip highlevel_frontend --skip osaka_clz --skip osaka_rom --skip the_tutorial_works_to_the_letter
 
 check-abi:
 	cd bridges/abi && lake build && lake env leanchecker --fresh SolidityABI.Proofs
+
+# The tutorial of docs/user-guide.md, command by command.
+check-tutorial:
+	cargo test --release --workspace --test project -- --ignored --exact --nocapture lifecycle::the_tutorial_works_to_the_letter
 
 check-bridge:
 	@if [ ! -d bridges/ethlib/.upstream ]; then \
@@ -76,7 +84,7 @@ check-bridge:
 	cd bridges/ethlib && lake env leanchecker --fresh --verbose AxiomsCheck
 
 lean:
-	cd formal && lake build Tarn Test tarn-gen-worker
+	cd formal && lake build Tarn Test tarn-gen-worker +Tarn.Tx.Generate +Tarn.Tx.Constructor
 
 # The opcodes `tarn pack` reads a code by are the model's.
 opcodes: build lean
