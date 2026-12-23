@@ -134,6 +134,22 @@ Audit passed · CurveStableSwap · 2272 B identical to Verified.code
 - **External ROM**: run `tarn audit deployed.hex deployed.rom.hex`.
 - **EIP-7702**: verify that pinned addresses do not delegate to unexpected code.
 
+## Carry a stateful project to EthLib
+
+For a stateful project `tarn audit --ethlib` also proves the result about
+frames of [EthLib](https://github.com/ethereum/EthLib), Ethereum's executable
+specification in Lean, at the Osaka fork:
+
+```sh
+tarn ethlib fetch     # once, the only step that uses the network
+tarn audit --ethlib deployed.hex
+```
+
+The run ends with what the theorems assume and do not cover, such as the
+transaction around the frame. They also depend on `Classical.choice`, which
+EthLib brings. See the
+[user guide](https://github.com/sm-stack/tarn/blob/main/docs/user-guide.md#carry-the-theorem-to-ethereums-ethlib).
+
 ## Outside an audit
 
 - Fetching bytes from the right chain, address, and block is your responsibility.

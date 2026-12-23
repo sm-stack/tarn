@@ -1734,6 +1734,48 @@ settings and source revision. If you've intentionally rebuilt the project,
 inspect any changed statement and run `tarn verify` to refresh it before
 auditing again. The supplied bytes never replace the local runtime.
 
+### Carry the theorem to Ethereum's EthLib
+
+`Verified.bytecode` speaks of Tarn's model of the EVM. For a stateful project
+`tarn audit --ethlib` also states it on frames of
+[EthLib](https://github.com/ethereum/EthLib), Ethereum's executable
+specification in Lean, at Osaka. Without the flag no command needs EthLib.
+
+```sh
+tarn ethlib fetch        # once for each Tarn checkout, the only step that uses the network
+tarn audit --ethlib
+tarn audit --ethlib deployed.hex
+```
+
+After the usual audit it writes a Lake package to `out/ethlib/`, builds it and
+replays `EthlibAudit` with `leanchecker --fresh`. The first run also compiles
+EthLib. The module has these theorems about your entry:
+
+| Theorem | What it says of a frame of EthLib |
+| --- | --- |
+| `refines` | With enough gas (`Funded`) it ends as the source does, reverts included |
+| `succeeds` | With any gas, if it succeeds it did what the source does |
+| `scanned` | No run of the code reaches a closed STATICCALL, which the kernel decides from the bytes |
+| `started` | Both of the first two, for a frame that starts with this code, without the premises `Matches` and `Discipline` |
+
+A closed STATICCALL has the gas operand 2^256 - 1, as `Tx.recover` and calls
+of pinned code have. What it answers is an assumption about the chain, so the
+audit refuses such a code with the place of the call, and one whose gas operand is
+not pushed right before the call. `tarn audit --ethlib=assume` then writes
+`refines` and `succeeds` alone, with the assumption as a premise. A code that
+copies the code of accounts passes with the premise `blank`: the model's chain
+function has none, so that EthLib answers each copy. Together with immutable
+words that premise would contradict the theorem's own, and needs `=assume` too.
+
+The summary lists what is assumed and what is not covered: the transaction
+around the frame, how much gas is enough, ether sent by others, the
+constructor, the code of created children and Glamsterdam. The theorems depend on
+`Classical.choice`, which comes with EthLib. `Verified.bytecode` does not.
+[The bridge](../bridges/ethlib/README.md#what-the-premises-mean) defines each
+premise.
+
+### How the replay works
+
 A normal audit checks the compiled theorem type and uses
 `leanchecker --fresh AuditReplay` for the import closure. Run
 `make check-smoke` for the parallel project suite and `make check` for

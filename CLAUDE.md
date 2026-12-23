@@ -42,6 +42,7 @@ make rules                             # Tests, the library, then the check of e
 make check-smoke                       # Prebuild Lean, run isolated project tests on four workers
 make check                             # Rules, examples and ABI proofs in one queue, separate from check-smoke
 make check-tx                          # The stateful projects alone and their gas against docs/design/tx-gas.md, for a change to formal/Tarn/Tx
+make check-ethlib                      # tarn audit --ethlib on four projects and what it refuses, serial, after check-bridge
 make -C tests/do check                 # Lean proofs, tamper rejection, EVM comparison and packaging
 make -C tests/do regen                 # Rebuild the proved artifact
 make -C tests/do proofs                # Rewrite only its Lean proof
@@ -292,6 +293,7 @@ The default runtime is `out/Witness.hex`.
    Separation and Enabled remain hypotheses, along with funding for the exact
    execution result. `Vault` also has `Outer` and `Faithful`,
    and `Deploy` has `Builds` for the frame of the child's constructor.
+   `tarn audit --ethlib` writes such a refinement for any Tx project.
 
 Tx audit checks **82 pins** (29 stateless plus 53 additional). The
 additional pins include shared proof modules that introduce syntax or
