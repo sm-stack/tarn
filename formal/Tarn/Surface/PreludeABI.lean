@@ -1,6 +1,6 @@
 /- Executable Keccak for selector expansion and the project fuzz oracle.
    It is never lowered into a contract. Proofs remain parametric in Chain. -/
-import Lean
+import Lean.EnvExtension
 
 namespace Tarn.ABI
 

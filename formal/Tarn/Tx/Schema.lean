@@ -1,7 +1,7 @@
 /- Layout, log and error declarations elaborate to literal slots, mapping
    paths and signatures. The structural reader checks the resulting terms. -/
 import Tarn.Tx.Calls
-import Tarn.Surface.PreludeABI
+import Tarn.Tx.Tables
 
 namespace Tarn.Tx
 open Lean Elab Command
@@ -9,13 +9,6 @@ open Lean Elab Command
 /-- For `who = owner` as a test. Words have this from `Types`. -/
 instance : DecidableEq Address := fun a b =>
   decidable_of_iff (a.val = b.val) (by cases a; cases b; simp)
-
-initialize events : SimplePersistentEnvExtension (String × Name) (Array (String × Name)) ←
-  registerSimplePersistentEnvExtension { addEntryFn := Array.push, addImportedFn := Array.flatten }
-
-/-- The signature of each `error!`, the definition and its selector. -/
-initialize errors : SimplePersistentEnvExtension (String × Name × Name) (Array (String × Name × Name)) ←
-  registerSimplePersistentEnvExtension { addEntryFn := Array.push, addImportedFn := Array.flatten }
 
 initialize accessors : SimplePersistentEnvExtension Name (Array Name) ←
   registerSimplePersistentEnvExtension { addEntryFn := Array.push, addImportedFn := Array.flatten }

@@ -1158,10 +1158,10 @@ fn tx_export_requires_a_proof_of_the_exact_bytes() {
 
     // Only the shape that `tx_constructor` writes has typed arguments.
     let probe = format!("{}\n{}", include_str!("TxProbe.lean"), r#"
-run_cmd liftTermElabM do
+#eval show IO Unit from do
   let env ← TxProbe.load `Main
   for n in [`create, `skipped, `swapped, `paid, `bare] do
-    let .defnInfo d := (env.find? n).get! | throwError "{n}"
+    let .defnInfo d := (env.find? n).get! | TxProbe.stop s!"{n}"
     IO.println s!"{n} {toJson (TxProbe.arguments? env d)}"
 "#);
     fs::write(root.join("formal/.lake/Shapes.lean"), probe).unwrap();

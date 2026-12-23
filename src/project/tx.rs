@@ -178,7 +178,7 @@ pub(super) fn probe(modules: &[&str], step: &str) -> Result<String> {
     let lib = include_str!("TxProbe.lean");
     write_changed(
         ".lake/TxProbe.lean",
-        &format!("{lib}\nrun_cmd liftTermElabM ({step})\n"),
+        &format!("{lib}\n#eval ({step} : IO Unit)\n"),
     )?;
     let out = run_command(Command::new("lake").args(["env", "lean", ".lake/TxProbe.lean"]))?;
     Ok(String::from_utf8(out)?)

@@ -32,7 +32,9 @@ the corresponding Solidity caller.
 
 A project with `kind = "tx"` writes `out/<Name>.abi.json`, `out/I<Name>.sol`
 and `out/<Name>Deploy.sol` instead. [TxProbe.lean](../../src/project/TxProbe.lean)
-reads what they declare in the process that checks the claim, and the
+reads what they declare in the process that checks the claim. It loads the
+project as data and imports only [Tables.lean](../../formal/Tarn/Tx/Tables.lean)
+of the frontend, since Lean copies into memory what a process maps twice. The
 library holds the bytes that were checked in memory. See
 [interface.rs](../../src/project/interface.rs).
 
