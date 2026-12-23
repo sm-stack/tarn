@@ -1109,7 +1109,7 @@ theorem increase_result (cd : TxCall) (s : Own) (amount : U256) :
         out = [old + amount.val] ∧ t.slot Counter.value % W = old + amount.val ∧ old + amount.val ≤ 100
       | .reverts _ | .halts => True
       | _ => False := by
-  simp +contextual only [increase, Counter.value.get, Counter.value.set, Incremented.emit, tx_wp, tx_frame]
+  simp +contextual only [increase, Incremented.emit, tx_storage, tx_wp, tx_frame]
   exact fun _ most _ => most
 
 /-- info: 'increase_result' depends on axioms: [propext, Quot.sound] -/
@@ -1137,13 +1137,13 @@ theorem from its middle. `cd` is any call and `s` any state before it.
 - Anything else, such as a SELFDESTRUCT, never happens.
 
 `fun _ _ _ => True` lets other contracts answer whatever they like. The counter
-calls none. `W` is 2^256, and `simp` with the sets `tx_wp` and `tx_frame` steps
-through the method for you.
+calls none. `W` is 2^256. In the `simp` list `tx_storage` opens the getters and
+setters, and `tx_wp` and `tx_frame` step through the method for you.
 
 `tarn ship` does not build `Spec.lean`, so run the last command, or
 `(cd formal && lake build +Spec)`, when you change either file. If the proof
 breaks after you edit `increase`, first ask whether the theorem is still true,
-then name every field and event that the method now uses in the `simp only` list,
+then name every helper and event that the method now uses in the `simp only` list,
 and delete the line `exact ..` to see in the error what is left to prove.
 
 ### 5. Read a vault
@@ -1367,6 +1367,12 @@ whole:
 | `Morpho.market.fee.get id`, `Morpho.market.fee.set id x` | One field |
 | `Morpho.position.collateral.get id user` | One field, two keys |
 | `let m ← Morpho.market.at id`, then `Market.fee.getAt m` and `Market.fee.setAt m x` | Several fields of one struct: the hash is taken once |
+
+`m` has the type `At Market`. The slot as a number, or the handle of another
+struct, does not take its place. For a Spec, `Market.fee base` is the slot of the
+field in a struct that starts at slot `base`, and `tx_storage` in a `simp` list
+opens all these names, so that none of them has to be listed:
+`simp only [supply, tx_storage, tx_wp, tx_frame]`.
 
 Two fields in one slot, read or written one after the other, take one SLOAD and
 one SSTORE. A write stays where the frame may still revert before the next

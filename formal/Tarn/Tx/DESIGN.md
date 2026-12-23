@@ -608,9 +608,12 @@ and decided for each pair of fields.
 `market : Mapping Bytes32 Market` in `storage!` uses it. Its fields are packed by
 the function that packs those of `storage!`, from a slot of their own on. For a
 field `fee` in slot `i` of the struct, `Market.fee base` is `wadd base i`, and
-`Market.fee.getAt base` and `setAt base x` are the read and the write above
-at that slot. `Morpho.market.at id` is the `mappingSlot` where the struct starts,
-and `Morpho.market.fee.get id` is that and then `getAt`. No definition of the
+`Market.fee.getAt m` and `setAt m x` are the read and the write above at that
+slot from `m.base` on. `m : At Market` holds the `mappingSlot` where the struct
+starts, and `Morpho.market.at id` gives it. The parameter of `At` names the
+struct and stands for no value: it keeps a number, and the handle of another
+struct, from taking its place. `Morpho.market.fee.get id` is `at id` and then
+`getAt`. No definition of the
 machine or of the actions is new, and no value of a whole struct exists: its
 name is a type without members. A mapping, an array or a struct as a field, and
 a struct outside of a mapping, are refused by the macro.
@@ -966,6 +969,7 @@ arithmetic has to be named.
 | [Rules](Rules.lean), `tx_wp` | `Run.wp` of each action followed by any continuation, for every `allowed` and every postcondition over `Resolved` |
 | [Frame](Frame.lean), `tx_frame` | What a slot, a transient word, the logs or a packed field reads after writes and answers |
 | [Frame](Frame.lean), `tx_apart` | Inequalities out of `[k₁, k₂, …].Pairwise (· ≠ ·)` |
+| [Frame](Frame.lean), `tx_storage` | Opens the getters, setters, handles and slots that `storage!` and `struct!` define |
 | [Inverse](Inverse.lean), `Run.wp_forIn` | A loop by an invariant `I` and an exit predicate `Q` |
 | [Triples](Triples.lean), `@[spec]` | The rules of `Rules` as `Std.WP` triples for `vcgen`, an experiment |
 

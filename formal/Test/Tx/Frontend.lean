@@ -245,23 +245,49 @@ tx_dispatch desk [lend, rate]
 example (base : Nat) : (Loan.assets base, Loan.shares base, Loan.rate base, Loan.open_ base, Loan.borrower base) =
     (base, base, wadd base 1, wadd base 2, wadd base 2) := rfl
 
-/-- error: a field of struct! is Bool, Address, Bytes32 or U8 through U256, not mapping(address=>uint256) -/
+/-- error: give a field of struct! the type Bool, Address, Bytes32 or U8 through U256, not mapping(address=>uint256) -/
 #guard_msgs in struct! Nested { inner : Mapping Address U256 }
 
-/-- error: a field of struct! is Bool, Address, Bytes32 or U8 through U256, not struct Frontend.Loan -/
+/-- error: give a field of struct! the type Bool, Address, Bytes32 or U8 through U256, not struct Frontend.Loan -/
 #guard_msgs in struct! Outer { inner : Loan }
 
-/-- error: a struct has a field -/
+/-- error: give the struct a field -/
 #guard_msgs in struct! Empty_ {}
 
-/-- error: a struct lies in a mapping: Mapping Bytes32 Frontend.Loan -/
+/-- error: declare the struct Frontend.Loan inside a Mapping, as in Mapping Bytes32 Frontend.Loan -/
 #guard_msgs in storage! Direct { loan : Loan }
 
-/-- error: Frontend.Order is a struct of the ABI. One that lies in storage is declared with struct! -/
+/-- error: declare Frontend.Order with struct! to keep it in storage: abi_struct! is for arguments, events and errors -/
 #guard_msgs in storage! Orders { order : Mapping Bytes32 Order }
 
-/-- error: Frontend.Loan is a struct in storage. One of the ABI is declared with abi_struct! -/
+/-- error: declare Frontend.Loan with abi_struct! to use it here: struct! is for storage -/
 #guard_msgs in event! Lent (loan : Loan)
+
+-- A handle names its struct: a slot is none, and neither is another struct's.
+/--
+error: Application type mismatch: The argument
+  slot
+has type
+  Nat
+but is expected to have type
+  At Loan
+in the application
+  Loan.rate.getAt slot
+-/
+#guard_msgs in def raw (slot : Nat) : View U256 := Loan.rate.getAt slot
+
+struct! Offer { rate : U256 }
+/--
+error: Application type mismatch: The argument
+  offer
+has type
+  At Offer
+but is expected to have type
+  At Loan
+in the application
+  Loan.rate.getAt offer
+-/
+#guard_msgs in def other (offer : At Offer) : View U256 := Loan.rate.getAt offer
 
 /-! ### Methods of other contracts -/
 
