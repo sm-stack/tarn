@@ -1167,8 +1167,8 @@ the bridge see nothing of it.
 
 - **A read that repeats.** What was last read or written at a key is known, a
   read of that key becomes `.alias`, and the word it had is used again. A
-  write forgets the other keys of its store, unless both keys are constants
-  that differ. Reads of anything else, logs, guards and arguments change no
+  write forgets the other keys of its store, unless the two are known to
+  differ. Reads of anything else, logs, guards and arguments change no
   storage and forget nothing. Neither do a STATICCALL, a precompile, a
   question about an account, and copies of code and of replies: whoever
   answers cannot write (`ask_same`). A CALL, CALLCODE or DELEGATECALL may come
@@ -1177,21 +1177,26 @@ the bridge see nothing of it.
   both arms leave the same word there. An arm that ends has no say.
 - **A loop.** What was known before it is known in every turn and after the
   last, if no turn calls, creates, or asks, statically or not, and every
-  write of the body goes to the other store or to a constant key that
-  differs. What the turn itself reads is known until its end only.
+  write of the body goes to the other store or to a key known to differ.
+  What the turn itself reads is known until its end only.
 - **A write that the next one covers.** It goes if the next write of the same
   key follows with nothing between but aliases, arguments, other writes, and
-  reads of the environment or of the other store. A guard or a log may stand
+  reads of the environment, of the other store or of a key that differs. A
+  guard or a log may stand
   between too, if a write or a log that stays was before: the frame is not
   static then. Without one the first write is what makes a static frame halt,
   and a guard that fails after it would make a revert of it (`static_sees` in
-  [the tests](../../Test/Tx/Fuse.lean)). A read of the same store, a question,
-  a call, an exit, a join or a loop keeps the write. So does a STATICCALL:
-  its callee can call back and read what is there. The first pass makes
-  aliases of the reads that would keep it.
+  [the tests](../../Test/Tx/Fuse.lean)). A read that may be of the same key, a
+  question, a call, an exit, a join or a loop keeps the write. So does a
+  STATICCALL: its callee can call back and read what is there. The first pass
+  makes aliases of the reads that would keep it. A setter of a field narrower
+  than 256 bits has such a guard, so the first write of a method often stays
+  where the source sets two of them in a row before anything else.
 
 Two keys are the same where `twin` finds nodes of one form, so a mapping's key
-that is hashed twice is one key. Any other two may be equal at run time. A
+that is hashed twice is one key. Two keys differ where both are constants, or
+one word with two constants added that differ modulo 2^256 (`apart`), as the
+slots of one struct are. Any other two may be equal at run time. A
 node must not depend on a word that is bound in between: words have the
 numbers of their nodes (`named`), so it is enough that the node comes first
 (`avoids`, `steady`). An entry whose words have other numbers is left as it
