@@ -713,6 +713,54 @@ empty data where Solidity gives `Panic(0x32)`.
 [ExternalProof](ExternalProof.lean) proves the combined test equal to the
 decoder of `External`. Writing or returning arrays is not supported.
 
+### Structs
+
+`abi_struct! MarketParams { loanToken : Address, lltv : U256 }` declares a
+structure whose members are `Address`, `Bool`, `U256` or `Bytes32`, and a
+signature has the tuple `(address,uint256)` for it. The table of
+`tx_dispatch` has no tuple. It has a scalar for each member, in order, and the
+handler gets the structure made of them, so each member is checked as an
+argument of its type is and the statement definitions know nothing of structs.
+`encodeCall_flat` in [AbiTuple](../Proof/AbiTuple.lean) proves that Solidity's
+encoding of a call with a static tuple is that of the call with its members,
+which puts a caller's struct under `Verified.encodedCall`. A project states it
+for its own method, as [tests/market](../../../tests/market/README.md) does.
+
+`event!` and `error!` take a struct where a word is not indexed, and write its
+members. A member that is dynamic, a struct or an array is refused by the
+macro, and so is a signature whose tuple has other members than the struct.
+
+### Bytes in a callback
+
+An argument `bytes` is a `CallBytes`, an offset and a length as for an array.
+Its type is written in the signature, since inference does not know it.
+`CallArray.item` has no instance for its bytes, so what a source does with it is
+`data.len` and `Tx.forward sel args data`, the input of a call whose last
+argument it is.
+
+The decoder is that of the stateless side and stricter than solc's: the offset
+is a multiple of 32 past the head, and the calldata has the padding up to whole
+words. solc takes other offsets, and calldata that ends with the last byte.
+
+`forward` reverts for a length of 2^64 or more, as solc's decoder does. Without
+that bound the sums of the length would have to be taken modulo 2^256. No call
+on a chain is that long, but the theorem speaks of every `cd`. The bound is a
+test on the way to the call, so the checker knows the length as
+[Narrow](Narrow.lean) knows an address.
+
+`feed` in [Open](Open.lean) fixes two instructions before the call: MSTORE of a
+zero where the bytes will end, then CALLDATACOPY of them to right after the
+words. So the padding is zero whatever memory held there, and the caller's own
+is never copied. The two writes do not overlap, and one order is enough for the
+rule. The code computes the end and the size, and `tailEnds` compares both
+sums in the source's graph. After the call nothing is known of memory.
+
+That the result is Solidity's encoding is tested and not proved:
+[tests/flash](../../../tests/flash/README.md) and tests/market compare the
+callback's calldata byte for byte, in revm and with a receiver in Solidity.
+`bytes` that is not the last argument, in storage, hashed, in an event or
+returned has no rule.
+
 ### Osaka costs
 
 The 232-byte dispatcher consumes 12,095 execution gas on a transfer
@@ -741,7 +789,7 @@ compiler saving.
 `callcode` and what is read of a reply. Each call
 gives the status and the bytes of the reply. The reader takes `wordsBytes`
 of words, `callData` of a selector and words, or `calldata`, all of the
-frame's own. Of a reply it takes `replySize`, `replyWord` at any offset,
+frame's own, or what [`Tx.forward`](#bytes-in-a-callback) gives. Of a reply it takes `replySize`, `replyWord` at any offset,
 `relay` and `bubble`, which return or revert with all of its bytes, and
 `succeed`, which reverts with them where the call failed. `codeSize` is
 EXTCODESIZE. The address is cut to 160 bits in the source as on the machine.
@@ -1205,7 +1253,8 @@ at a CALL of an address above 2^160, so the code had to mask it in sight of
 the call. [Narrow](Narrow.lean) carries the nodes that are known to be below:
 by a test against a constant, by CALLER or ADDRESS, or as the address of a
 creation. `checkFrom` in [Flow](Flow.lean) passes them on, and `ask` takes the
-address of a node on the list as it is. The list is empty where a method or
+address of a node on the list as it is, and the length of
+[bytes](#bytes-in-a-callback) only of one. The list is empty where a method or
 the body of a loop begins, and a node leaves it when a word is bound that it
 may read.
 
