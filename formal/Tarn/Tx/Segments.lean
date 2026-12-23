@@ -4,6 +4,19 @@ import Tarn.Tx.Reader
 import Tarn.Tx.TidyProof
 import Lean
 
+namespace Tarn.Tx.External
+open Lean
+
+-- Keep the source order for inspecting the actual generated method literals.
+initialize tables : SimplePersistentEnvExtension (Name × Array Name) (Array (Name × Array Name)) ←
+  registerSimplePersistentEnvExtension { addEntryFn := Array.push, addImportedFn := Array.flatten }
+
+/-- Whether an entry has a `receive` and a `fallback`. -/
+initialize doors : SimplePersistentEnvExtension (Name × Bool × Bool) (Array (Name × Bool × Bool)) ←
+  registerSimplePersistentEnvExtension { addEntryFn := Array.push, addImportedFn := Array.flatten }
+
+end Tarn.Tx.External
+
 namespace Tarn.Tx.DAG
 open Lean Elab Command
 
@@ -228,11 +241,49 @@ private def addUpper (body w : Ident) : CommandElabM Unit := do
     valid_of $tries (n := $(quote nodes)) (m := $(quote facts)) (by decide +kernel) $given $middle $lower $ids
       $rewrite $ofFacts $paired))
 
-elab "tx_segments " source:ident runtime:ident w:ident l:ident states:ident "[" names:ident,* "]" : command => do
+/-- The arms inside the method `m`, in the order of `Flow.methods`. -/
+private def innerNames (m : String) (p : Flow) : List String :=
+  (List.range p.methods.length).map fun i => s!"{m}{i+1}"
+
+/-- The names of the arms of `p`, whose choices lead to `doors` in turn. -/
+private def doorNames (p : Flow) (doors : List String) : Option (List String) :=
+  match p,doors with
+  | .choose _ (.method a) b,m::d::ds => (m :: innerNames m a ++ ·) <$> doorNames b (d::ds)
+  | .choose _ a b,m::d::ds => (innerNames m a ++ ·) <$> doorNames b (d::ds)
+  | .method a,[m] => some (m :: innerNames m a)
+  | .choose .., [m] => some (innerNames m p)
+  | .require _ _ q,ds | .read _ _ q,ds | .arg _ _ q,ds => doorNames q ds
+  | _,[m] => some (innerNames m p)
+  | _,_ => none
+
+/-- The names of the arms where `tx_segments` gives none: an arm of the table
+    has its method's name, `receive` or `fallback`, and the arms inside
+    one, after calls, are `<method>1`, `<method>2` and so on. -/
+private def armNames (at_ : Syntax) (src : Name) (body : Flow) : CommandElabM (Array Ident) := do
+  if body.methods.isEmpty then return #[]
+  let env ← getEnv
+  let ask := "name the arms: `states [..]`"
+  let some (_,ms) := (External.tables.getState env).find? (·.1 == src)
+    | throwErrorAt at_ "{src} has no table of methods to name its arms by, {ask}"
+  let (receive,fallback) := (((External.doors.getState env).find? (·.1 == src)).map (·.2)).getD (false,false)
+  let doors := cond receive ["receive"] [] ++ ms.toList.map (·.getString!) ++ cond fallback ["fallback"] []
+  let some names := doorNames body doors
+    | throwErrorAt at_ "the arms of {src} are not one for each of {doors}, {ask}"
+  if let some x := names.find? fun x => 1 < names.count x then
+    throwErrorAt at_ "two arms of {src} would be {x}, {ask}"
+  return names.toArray.map fun x => mkIdent (.mkSimple x)
+
+syntax armList := " [" ident,* "]"
+
+/-- `tx_segments entry code witness cuts states [names]` proves `bytecode`, an arm
+    of the table at a time. Without the list the names are `armNames`. -/
+elab "tx_segments " source:ident runtime:ident w:ident l:ident states:ident names:(armList)? : command => do
   let src ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo source
   let (body,fuses) ← addFused (mkIdent (`_root_ ++ src ++ `read))
   let flow := (← liftTermElabM do unsafe Term.evalTerm Entry (mkConst ``Entry) body).body
-  let labels := names.getElems
+  let labels ← match names with
+    | some xs => pure (xs.raw[1].getSepArgs.map (⟨·⟩))
+    | none => armNames source src flow
   let eq := mkIdent (`_root_ ++ src ++ `stdCore)
   let upperProof := mkIdent `upperCheck
   addUpper body w

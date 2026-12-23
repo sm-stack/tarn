@@ -7,10 +7,6 @@ import Tarn.Tx.Segments
 namespace Tarn.Tx.External
 open Lean Meta Elab Command
 
--- Keep the source order for inspecting the actual generated method literals.
-initialize tables : SimplePersistentEnvExtension (Name × Array Name) (Array (Name × Array Name)) ←
-  registerSimplePersistentEnvExtension { addEntryFn := Array.push, addImportedFn := Array.flatten }
-
 private def isAction (r : Expr) : Bool := r.isAppOf ``Tx || r.isAppOf ``View || r.isAppOf ``Query
 
 initialize payable : TagAttribute ← registerTagAttribute `payable "accept value on a Tx method" fun n => do
@@ -88,6 +84,7 @@ elab "tx_dispatch " id:ident " [" fs:ident,* "]" recv:(receiveDoor)? fall:(fallb
     elabCommand (← `(def $id : Tx (List Nat) := route $table $receive $miss))
   let name ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo id
   modifyEnv fun env => tables.addEntry env (name, methods.map Prod.fst)
+  modifyEnv fun env => External.doors.addEntry env (name, recv.isSome, fall.isSome)
   let handlers ← doors.toArray.mapM fun x => liftCoreM <| realizeGlobalConstNoOverloadWithInfo x
   Read.specializeTx name #[name ++ `methods,``list,``small,``misplaced,``unpaid,``quiet,``routeKey]
     #[``route_none,``route_some,``tree_nil,``tree_cons,``cons,``nil,``paid,``word,``addr,``flag,``digest,``byte,``words,``addrs,``empty]
