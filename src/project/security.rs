@@ -1296,3 +1296,39 @@ fn ethlib_audit_refuses_projects_it_does_not_cover() {
     fs::write(root.join("Tarn.toml"), "name='client'\n").unwrap();
     refused(&["audit", "--ethlib"], "audit --ethlib is for stateful projects");
 }
+
+/// `tarn audit --ethlib` writes the name of the embedded initcode into a
+/// theorem. Between «» it could close the premise there and add `no : False`,
+/// which neither the kernel nor `#print axioms` would object to. The audit
+/// stops in the probe, before anything of the bridge is written.
+#[test]
+fn an_embedded_name_cannot_add_a_premise() {
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let tmp = export_project();
+    let root = tmp.path();
+    let forged = "«c) msg t u g z true) (no : False) (ex : _root_.Osaka.Tx.Execution cd s (_root_.Verified.code ++ _root_.c»";
+    let main = root.join("formal/Main.lean");
+    let text = fs::read_to_string(&main).unwrap();
+    // The first name is what the second one closes the premise with.
+    let text = text.replacen("def childCode", "def c : List Nat := [0x5f, 0x5f, 0xf3]\ndef childCode", 1);
+    fs::write(&main, text.replace("childCode", forged)).unwrap();
+    tarn(root, &["build"], true);
+    fs::write(root.join("formal/Statements.lean"), PROVED.replace("childCode", forged)).unwrap();
+
+    let log = tarn(root, &["audit"], false);
+
+    assert!(log.contains("needs a name that Lean reads without «»"), "{log}");
+    assert!(!root.join("out/ethlib").exists());
+    // Lean escapes neither a name with a dagger nor one that starts with #.
+    let probe = format!("{}\n{}", include_str!("TxProbe.lean"), r##"
+#eval show IO Unit from do
+  for n in [`Child.code, `é, `«a b», `«a.b», `«a-b», `«a) (b✝», `«#a) (b», `«?a) (b», .str .anonymous "a» («b"] do
+    IO.println (toJson (TxProbe.plain? n)).compress
+"##);
+    fs::write(root.join("formal/.lake/Names.lean"), probe).unwrap();
+    let out = Command::new("lake").args(["env", "lean", ".lake/Names.lean"]).current_dir(root.join("formal")).output().unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout).lines().collect::<Vec<_>>(),
+        ["\"Child.code\"", "\"é\"", "null", "null", "null", "null", "null", "null", "null"]
+    );
+}

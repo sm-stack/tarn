@@ -258,9 +258,23 @@ weakLeanArgs = [\"-M4096\"]
     text + "\n[[lean_lib]]\nname = \"EthlibAudit\"\n"
 }
 
+/// Whether the generated module may write a name of the project. Lean takes
+/// any text between «», so such a name could close a premise and add another.
+/// A hyphen is no letter of a name in Lean, and two begin a comment.
+fn writable(name: &str) -> bool {
+    name.split('.').all(|part| {
+        valid_name(part) && !part.contains('-') && !part.starts_with(|c: char| c.is_ascii_digit())
+    })
+}
+
 /// The module that carries `Verified.bytecode` to EthLib. Its names are
 /// absolute, so nothing that the project opens or declares can stand in.
-fn module(entry: &str, statement: &Statement, test: Option<&Test>) -> String {
+fn module(entry: &str, statement: &Statement, test: Option<&Test>) -> Result<String> {
+    for (what, name) in [("entry", Some(entry)), ("embedded initcode", statement.image.as_deref())] {
+        if let Some(name) = name.filter(|name| !writable(name)) {
+            return Err(format!("the {what} is named {name:?}. For --ethlib each part of its name has to be ASCII letters, digits and _, and it cannot be private").into());
+        }
+    }
     let mut runtime = "_root_.Verified.code".to_owned();
     if let Some(image) = &statement.image {
         write!(runtime, " ++ _root_.{image}").unwrap();
@@ -338,7 +352,7 @@ theorem started {binders}{blank}
 #guard_msgs in #print axioms _root_.EthlibAudit.{name}
 ").unwrap();
     }
-    text + "\nend EthlibAudit\n"
+    Ok(text + "\nend EthlibAudit\n")
 }
 
 /// Write the package, build it and replay it. Called in `formal/` after the
@@ -346,6 +360,7 @@ theorem started {binders}{blank}
 pub(super) fn audit(sources: &Sources, mode: Mode, name: &str, entry: &str, claim: &audit::Claim, report: &str) -> Result<()> {
     let statement: Statement = inspect::tx_report(report, "Tx statement ")?;
     let test = scan(mode, claim.code, claim.embedded, statement.immutables)?;
+    let text = module(entry, &statement, test.as_ref())?;
     let dir = Path::new("../out/ethlib");
     fs::create_dir_all(dir)?;
     let write = |file: &str, text: &str| write_changed(&dir.join(file).to_string_lossy(), text);
@@ -354,7 +369,7 @@ pub(super) fn audit(sources: &Sources, mode: Mode, name: &str, entry: &str, clai
         // It names the packages of another lakefile.
         fs::remove_file(dir.join("lake-manifest.json"))?;
     }
-    write("EthlibAudit.lean", &module(entry, &statement, test.as_ref()))?;
+    write("EthlibAudit.lean", &text)?;
     eprintln!("Building the bridge to EthLib. The first run also compiles EthLib, which takes minutes.");
     run_command(offline("lake").current_dir(dir).args(["build", "EthlibAudit"]))?;
     eprintln!("Replaying every proof of the bridge in a fresh kernel.");
@@ -470,10 +485,10 @@ mod tests {
     fn the_module_states_the_theorem_that_the_probe_saw() {
         let test = |copies| Test { name: "tightCode", copies };
 
-        let plain = module("dispatch", &statement(None, 0), Some(&test(vec![])));
-        let both = module("Pool.dispatch", &statement(Some("Pool.child"), 3), Some(&test(vec![])));
-        let copies = module("dispatch", &statement(Some("Wallet.initcode"), 0), Some(&test(vec![7])));
-        let assumed = module("dispatch", &statement(None, 0), None);
+        let plain = module("dispatch", &statement(None, 0), Some(&test(vec![]))).unwrap();
+        let both = module("Pool.dispatch", &statement(Some("Pool.child"), 3), Some(&test(vec![]))).unwrap();
+        let copies = module("dispatch", &statement(Some("Wallet.initcode"), 0), Some(&test(vec![7]))).unwrap();
+        let assumed = module("dispatch", &statement(None, 0), None).unwrap();
 
         assert!(plain.contains("(ex : _root_.Osaka.Tx.Execution cd s _root_.Verified.code msg t u g z true)"));
         assert!(plain.contains("tightCode false _root_.Verified.code = true := by decide +kernel"));
@@ -485,6 +500,20 @@ mod tests {
         assert!(!assumed.contains("scanned") && !assumed.contains("started"));
         for text in [&plain, &both, &copies, &assumed] {
             assert_eq!(text.matches("decide").count(), usize::from(text.contains("scanned")));
+        }
+    }
+
+    #[test]
+    fn no_name_of_the_project_adds_a_premise() {
+        let forged = "x) msg t u g z true) (no : False) (ex : _root_.Osaka.Tx.Execution cd s (_root_.Verified.code ++ _root_.x";
+        let refused = |entry: &str, image: Option<&str>| module(entry, &statement(image, 0), None).unwrap_err().to_string();
+
+        for name in [forged, "a b", "«a»", "a\nb", "a--", "a-b", "a..b", "", "1a", "_private.Main.0.a", "a✝", "é"] {
+            assert!(refused("dispatch", Some(name)).contains("the embedded initcode is named"), "{name}");
+            assert!(refused(name, None).contains("the entry is named"), "{name}");
+        }
+        for name in ["Child.code", "_a1.b_2"] {
+            assert!(module(name, &statement(Some(name), 1), None).is_ok(), "{name}");
         }
     }
 
