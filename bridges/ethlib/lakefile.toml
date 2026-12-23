@@ -16,6 +16,8 @@ roots = ["EthLib"]
 [[lean_lib]]
 name = "Bridge"
 allowNonModules = true
+# Each file declares the fork and its meter once, for all of its theorems.
+leanOptions = { linter.unusedSectionVars = false, linter.unusedSimpArgs = false }
 
 [[lean_lib]]
 name = "AxiomsCheck"

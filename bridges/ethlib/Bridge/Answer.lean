@@ -11,8 +11,10 @@ open EthLib.Base EthLib.Execution.Evm EthLib.Execution.State Tarn.Tx
 open Tarn hiding Address U256 Bytes32
 open EVM (Action)
 
+variable {fork : Fork} {Meter : Type} [GasMeter Meter] [LawfulGasMeter Meter] [Exact Meter] [Late fork]
+
 /-- The frame is at the opcode of this kind. -/
-def At (kind : CallKind) (e : Frame) : Prop :=
+def At (kind : CallKind) (e : Evm fork Meter) : Prop :=
   match kind with
   | .call => Fetches e .call
   | .callcode => Fetches e .callcode
@@ -21,14 +23,14 @@ def At (kind : CallKind) (e : Frame) : Prop :=
 
 /-- The frame `e` makes the call that a question describes, and `f` is where
     it goes on. The callee ended as `w`, or none started. -/
-def Calls (kind : CallKind) (e f : Frame) (addr value gas : Nat) (input : List Nat)
-    (w : Option Frame) : Prop :=
+def Calls (kind : CallKind) (e f : Evm fork Meter) (addr value gas : Nat) (input : List Nat)
+    (w : Option (Evm fork Meter)) : Prop :=
   At kind e ∧ ∃ o : Operands, Went kind e f o w ∧ o.addr.toNat = addr ∧ o.value.toNat = value ∧
     o.gas.toNat = gas ∧ bytesAt (mem e.memory) o.src.toNat o.len.toNat = input
 
 /-- A reply is what became of the callee `w`. A failed one left the account
     as it was. A call that started no callee returned no data. -/
-def Replied (s : Own) (f : Frame) : Option Frame → Reply → Prop
+def Replied (s : Own) (f : Evm fork Meter) : Option (Evm fork Meter) → Reply → Prop
   | some child, .ok d st added => child.error = none ∧ d = bytes child.output ∧
       World f.message.currentTarget (s.afterCall st added) f.state f.substate
   | some child, .failed d => child.error ≠ none ∧ d = bytes child.output ∧
@@ -37,19 +39,19 @@ def Replied (s : Own) (f : Frame) : Option Frame → Reply → Prop
   | none, .ok .. => False
 
 /-- The frame is at CREATE, or at CREATE2 for a salt. -/
-def AtMake (salt : Option Nat) (e : Frame) : Prop :=
+def AtMake (salt : Option Nat) (e : Evm fork Meter) : Prop :=
   Fetches e (if salt.isSome then .create2 else .create)
 
 /-- The frame `e` makes the creation that a question describes. Its memory
     is whole words, as in every frame. -/
-def Makes (e f : Frame) (value : Nat) (salt : Option Nat) (init : List Nat)
-    (w : Option (Address × Frame)) : Prop :=
+def Makes (e f : Evm fork Meter) (value : Nat) (salt : Option Nat) (init : List Nat)
+    (w : Option (Address × Evm fork Meter)) : Prop :=
   AtMake salt e ∧ e.memory.size % 32 = 0 ∧ ∃ o : Making, Made e f o w ∧ o.value.toNat = value ∧ o.salt.map BitVec.toNat = salt ∧
     bytesAt (mem e.memory) o.start.toNat o.size.toNat = init
 
 /-- An answer is what became of the initcode. Its last frame has no error
     only once the code it returned is deposited. -/
-def Installed (s : Own) (f : Frame) : Option (Address × Frame) → Created → Prop
+def Installed (s : Own) (f : Evm fork Meter) : Option (Address × Evm fork Meter) → Created → Prop
   | some (a,child), .ok addr st added => child.error = none ∧ addr = a.toU256.toNat ∧
       World f.message.currentTarget (s.afterCall st added) f.state f.substate
   | some (_,child), .failed d => child.error ≠ none ∧ d = bytes child.output ∧
@@ -58,9 +60,9 @@ def Installed (s : Own) (f : Frame) : Option (Address × Frame) → Created → 
   | none, .ok .. => False
 
 /-- What the step from `e` to `f` says to a question. -/
-def Answers (s : Own) (e f : Frame) : (q : Question) → q.Answer → Prop
+def Answers (s : Own) (e f : Evm fork Meter) : (q : Question) → q.Answer → Prop
   | .gas, g => Fetches e .gas ∧
-      EthLib.Execution.Evm.step .fusaka e = .ok (.next f) ∧ g = f.gas
+      EthLib.Execution.Evm.step fork e = .ok (.next f) ∧ g = GasMeter.gasLeft f.gas
   | .call addr value gas input, r => ∃ w, Calls .call e f addr value gas input w ∧ Replied s f w r
   | .callcode addr value gas input, r => ∃ w, Calls .callcode e f addr value gas input w ∧ Replied s f w r
   | .delegate addr gas input, r => ∃ w, Calls .delegatecall e f addr 0 gas input w ∧ Replied s f w r
@@ -68,28 +70,28 @@ def Answers (s : Own) (e f : Frame) : (q : Question) → q.Answer → Prop
       World f.message.currentTarget s f.state f.substate
   | .create value salt init, r => ∃ w, Makes e f value salt init w ∧ Installed s f w r
   | .balance addr, n => Fetches e .balance ∧
-      EthLib.Execution.Evm.step .fusaka e = .ok (.next f) ∧
+      EthLib.Execution.Evm.step fork e = .ok (.next f) ∧
       ∃ x, e.stack.val.head? = some x ∧ x.toNat % 2^160 = addr ∧
         n = (e.state.getAccount (toAddressMasked x)).balance.toNat
   | .codeHash addr, n => Fetches e .extcodehash ∧
-      EthLib.Execution.Evm.step .fusaka e = .ok (.next f) ∧
+      EthLib.Execution.Evm.step fork e = .ok (.next f) ∧
       ∃ x, e.stack.val.head? = some x ∧ x.toNat % 2^160 = addr ∧
         n = (codeHashWord (e.state.getAccount (toAddressMasked x))).toNat
   | .code addr, bs => Fetches e .extcodecopy ∧
-      EthLib.Execution.Evm.step .fusaka e = .ok (.next f) ∧
+      EthLib.Execution.Evm.step fork e = .ok (.next f) ∧
       ∃ x code, e.stack.val.head? = some x ∧ x.toNat % 2^160 = addr ∧
         codeOf e.state (toAddressMasked x) = .ok code ∧ bs = bytes code
   | .codeSize addr, n => Fetches e .extcodesize ∧
-      EthLib.Execution.Evm.step .fusaka e = .ok (.next f) ∧
+      EthLib.Execution.Evm.step fork e = .ok (.next f) ∧
       ∃ x code, e.stack.val.head? = some x ∧ x.toNat % 2^160 = addr ∧
         codeOf e.state (toAddressMasked x) = .ok code ∧ n = code.size
 
 /-- The step from `e`, whose account is `s`, to `f` answers the question. -/
-def Answered (s : Own) (e f : Frame) (q : Question) (ans : q.Answer) : Prop :=
+def Answered (s : Own) (e f : Evm fork Meter) (q : Question) (ans : q.Answer) : Prop :=
   e.running = true ∧ Answers s e f q ans
 
 /-- The account where a call's reply is taken. -/
-theorem Answered.world {s : Own} {e f : Frame} {addr value gas : Nat} {input : List Nat} {r : Reply}
+theorem Answered.world {s : Own} {e f : Evm fork Meter} {addr value gas : Nat} {input : List Nat} {r : Reply}
     (h : Answered s e f (.call addr value gas input) r) :
     World f.message.currentTarget (s.after (.call addr value gas input) r) f.state f.substate := by
   obtain ⟨_,w,_,h⟩ := h
@@ -151,14 +153,14 @@ theorem World.still {a : Address} {s : Own} {t p : TransactionState} {u v : Subs
     w.balance.trans (by rw [h.account]),by unfold own; rw [logs]; exact w.logs⟩
 
 /-- A failed callee leaves the state its caller had. -/
-theorem failed_world {c child : Frame} {msg : Msg} (run : ChildRun c msg child)
+theorem failed_world {c child : Evm fork Meter} {msg : Message fork} (run : ChildRun c msg child)
     (bad : child.error ≠ none) : world child.state = world c.state := by
   cases child_ends run with
   | failed _ state => exact state
   | call _ _ _ good eq => exact absurd (eq ▸ good) bad
   | create _ _ _ _ _ _ _ fine => exact absurd fine bad
 
-variable {cd : TxCall} {s : Own} {e f : Frame}
+variable {cd : TxCall} {s : Own} {e f : Evm fork Meter}
 
 /-- The frame once a call has answered: the status, and the data in memory
     and in the buffer. These name what `execute` does after an answer. -/
@@ -174,7 +176,7 @@ def created (pc : Nat) (st : List Nat) (m : Nat → Nat) (s : Own) : Created →
   | .ok a store added => ⟨pc,a % 2^160 :: st,m,s.afterCall store added,[]⟩
 
 /-- A call always has a reply, and the model goes on from it as EthLib does. -/
-theorem Went.replied {kind : CallKind} {o : Operands} {w : Option Frame}
+theorem Went.replied {kind : CallKind} {o : Operands} {w : Option (Evm fork Meter)}
     (h : Rel cd (state e s) e) (g : Went kind e f o w) :
     ∃ r s', Replied s f w r ∧
       replied (e.pc+1) (o.rest.map BitVec.toNat) (mem e.memory) o.dst.toNat o.cap.toNat s r =
@@ -221,7 +223,7 @@ theorem Went.replied {kind : CallKind} {o : Operands} {w : Option Frame}
       rfl
 
 /-- A STATICCALL tells a status and bytes. The account is untouched. -/
-theorem Went.told_static {o : Operands} {w : Option Frame} (h : Rel cd (state e s) e)
+theorem Went.told_static {o : Operands} {w : Option (Evm fork Meter)} (h : Rel cd (state e s) e)
     (alive : Occupied e.message.currentTarget e.state) (g : Went .staticcall e f o w) :
     World f.message.currentTarget s f.state f.substate ∧
       resume (e.pc+1) (o.rest.map BitVec.toNat) (mem e.memory) o.dst.toNat o.cap.toNat s
@@ -247,7 +249,7 @@ theorem Went.told_static {o : Operands} {w : Option Frame} (h : Rel cd (state e 
 
 /-- The model asks at `e`, EthLib answers with its step to `f`, and both go
     on together. -/
-def Meets (cd : TxCall) (s : Own) (e f : Frame) (action : Action) : Prop :=
+def Meets (cd : TxCall) (s : Own) (e f : Evm fork Meter) (action : Action) : Prop :=
   ∃ q k ans s', action = .exit (.ask q s k) ∧ Answered s e f q ans ∧ k ans = state f s' ∧
     Rel cd (state f s') f ∧ f.code = e.code ∧ f.message = e.message
 
@@ -263,7 +265,7 @@ theorem Unmade.kept {o : Making} {b : Address} (g : Unmade e f o) (alive : Occup
   · exact counts.kept alive
 
 /-- A creation always has an answer, and the model goes on from it. -/
-theorem Made.replied {o : Making} {w : Option (Address × Frame)} (h : Rel cd (state e s) e)
+theorem Made.replied {o : Making} {w : Option (Address × Evm fork Meter)} (h : Rel cd (state e s) e)
     (alive : Occupied e.message.currentTarget e.state) (g : Made e f o w) :
     ∃ r s', Installed s f w r ∧
       created (e.pc+1) (o.rest.map BitVec.toNat) (mem e.memory) s r = state f s' ∧
@@ -309,15 +311,26 @@ theorem Made.replied {o : Making} {w : Option (Address × Frame)} (h : Rel cd (s
       refine ⟨.failed (bytes child.output),s,⟨ok,rfl,w⟩,?_,⟨rel',env,w,rfl⟩,code,msg⟩
       simp only [created,state,EVM.frame,← rel.machine,ret,tells,bad,Bool.false_eq_true,ite_false]
 
+/-- The limit of the model, which up to BPO5 is that of the chain. -/
+private theorem Made.within {o : Making} {w : Option (Address × Evm fork Meter)} (g : Made e f o w)
+    (h : StateRel (view e) e) (small : .glamsterdam ≤ fork → o.size.toNat ≤ 49152) : o.size.toNat ≤ 49152 := by
+  by_cases late : .glamsterdam ≤ fork
+  · exact small late
+  · have le := g.small h
+    simp only [maxInitCodeSize,gasSchedule] at le
+    rwa [ite_eq_right late] at le
+
 /-- CREATE and CREATE2 against the model. -/
-theorem Made.meets {o : Making} {w : Option (Address × Frame)} (h : Rel cd (state e s) e)
+theorem Made.meets {o : Making} {w : Option (Address × Evm fork Meter)} (h : Rel cd (state e s) e)
     (alive : Occupied e.message.currentTarget e.state)
     (at_ : AtMake (o.salt.map BitVec.toNat) e)
-    (g : Made e f o w) : Meets cd s e f (EVM.step cd (bytes e.code) (state e s)) := by
+    (g : Made e f o w)
+    (small : .glamsterdam ≤ fork → o.size.toNat ≤ 49152 := by exact fun late => absurd late (by decide)) :
+    Meets cd s e f (EVM.step cd (bytes e.code) (state e s)) := by
   obtain ⟨r,s',replied,next,rest⟩ := g.replied h alive
   have calm : ¬ (cd.static ∨ EVM.initLimit < o.size.toNat) := by
     rw [h.env.static,g.dynamic]
-    exact fun bad => bad.elim nofun (Nat.not_lt.mpr (g.small h.base))
+    exact fun bad => bad.elim nofun (Nat.not_lt.mpr (g.within h.base small))
   refine ⟨.create o.value.toNat (o.salt.map BitVec.toNat) (bytesAt (mem e.memory) o.start.toNat o.size.toNat),
     _,r,s',?_,⟨h.base.running,w,⟨at_,h.base.aligned,o,g,rfl,rfl,rfl⟩,replied⟩,next,rest⟩
   have stack := g.stack
@@ -336,20 +349,20 @@ theorem Made.meets {o : Making} {w : Option (Address × Frame)} (h : Rel cd (sta
     simp only [EVM.execute,state,EVM.frame,view,stack,List.map_cons,ite_eq_right calm]
     rfl
 
-theorem Went.stack {kind : CallKind} {o : Operands} {w : Option Frame} (g : Went kind e f o w) :
+theorem Went.stack {kind : CallKind} {o : Operands} {w : Option (Evm fork Meter)} (g : Went kind e f o w) :
     e.stack.val = o.stack kind := by
   cases g with
   | refused _ why => exact why.stack
   | ran _ launch => exact launch.stack
 
-theorem Went.free {kind : CallKind} {o : Operands} {w : Option Frame} (g : Went kind e f o w)
+theorem Went.free {kind : CallKind} {o : Operands} {w : Option (Evm fork Meter)} (g : Went kind e f o w)
     (none : kind.sendsValue = false) : o.value.toNat = 0 := by
   cases g with
   | refused _ why => rw [why.valued none]; rfl
   | ran _ launch => rw [launch.valued none]; rfl
 
 /-- The three calls that can change the caller's account. -/
-theorem Went.meets {kind : CallKind} {o : Operands} {w : Option Frame} (h : Rel cd (state e s) e)
+theorem Went.meets {kind : CallKind} {o : Operands} {w : Option (Evm fork Meter)} (h : Rel cd (state e s) e)
     (at_ : At kind e) (ne : kind ≠ .staticcall)
     (g : Went kind e f o w) (dynamic : kind = .call → e.message.isStatic = true → o.value = 0) :
     EVM.step cd (bytes e.code) (state e s) = .stuck ∨
@@ -393,7 +406,7 @@ theorem Went.meets {kind : CallKind} {o : Operands} {w : Option Frame} (h : Rel 
     rfl
 
 /-- A STATICCALL that is not closed. -/
-theorem Went.meets_static {o : Operands} {w : Option Frame} (h : Rel cd (state e s) e)
+theorem Went.meets_static {o : Operands} {w : Option (Evm fork Meter)} (h : Rel cd (state e s) e)
     (alive : Occupied e.message.currentTarget e.state) (at_ : AtCall e) (opened : ¬ Sealed e)
     (g : Went .staticcall e f o w) :
     EVM.step cd (bytes e.code) (state e s) = .stuck ∨

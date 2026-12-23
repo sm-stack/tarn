@@ -10,7 +10,9 @@ open EthLib.Base EthLib.Execution.Evm Tarn.Tx
 open Tarn hiding Address U256 Bytes32
 open EVM (Action closed blank)
 
-variable {cd : TxCall} {s : Own} {e f z root result : Frame} {ch : Chain} {mode : Bool}
+variable {fork : Fork} {Meter : Type} [GasMeter Meter] [LawfulGasMeter Meter] [Exact Meter] [Late fork]
+
+variable {cd : TxCall} {s : Own} {e f z root result : Evm fork Meter} {ch : Chain} {mode : Bool}
 
 theorem World.move {a : Address} (h : World a s e.state e.substate)
     (eq : effects f = effects e) : World a s f.state f.substate := by
@@ -23,25 +25,25 @@ theorem World.move {a : Address} (h : World a s e.state e.substate)
     · simpa only [TransactionState.getAccount,TransactionState.getAccountOptional,hp,ha] using h.balance
     · unfold own; rw [hl]; exact h.logs
 
-theorem next_silent (hs : EthLib.Execution.Evm.step .fusaka e = .ok (.next f)) (live : f.running = true)
+theorem next_silent (hs : EthLib.Execution.Evm.step fork e = .ok (.next f)) (live : f.running = true)
     (o : e.output = .empty) : f.output = .empty := by
   rcases step_cases hs with ⟨_,_,eq,m,_⟩ | ⟨_,_,_,eq,_⟩ <;> cases eq
   exact (m.mute live).2.trans o
 
-theorem back_silent {c child : Frame} {msg : Msg} {k : Resume}
-    (hs : EthLib.Execution.Evm.step .fusaka e = .ok (.child c msg k)) (back : k child = .ok f)
+theorem back_silent {c child : Evm fork Meter} {msg : Message fork} {k : Resume fork Meter}
+    (hs : EthLib.Execution.Evm.step fork e = .ok (.child c msg k)) (back : k child = .ok f)
     (live : f.running = true) (o : e.output = .empty) : f.output = .empty := by
   rcases step_cases hs with ⟨_,_,eq,_⟩ | ⟨_,_,_,eq,m⟩ <;> cases eq
   obtain ⟨_,_,_,_,mute⟩ := m.returns back
   exact ((m.moves.mute.trans mute) live).2.trans o
 
-theorem copy_goes_on {c : Frame} {msg : Msg} {k : Resume} {n : Nat}
+theorem copy_goes_on {c : Evm fork Meter} {msg : Message fork} {k : Resume fork Meter} {n : Nat}
     (dec : decode (Tarn.drop e.pc (bytes e.code)) = some (.extcodecopy,n)) :
-    EthLib.Execution.Evm.step .fusaka e ≠ .ok (.child c msg k) := by
+    EthLib.Execution.Evm.step fork e ≠ .ok (.child c msg k) := by
   intro hs
   obtain ⟨op,tr,eq⟩ := decode_eq e dec
   cases op <;> cases tr
-  have eq : EthLib.Execution.Evm.step .fusaka e = (.next <$> extcodecopyStep e) := eq
+  have eq : EthLib.Execution.Evm.step fork e = (.next <$> extcodecopyStep e) := eq
   rw [eq] at hs
   cases hr : extcodecopyStep e <;> rw [hr] at hs <;> cases hs
 
@@ -147,7 +149,8 @@ theorem Held.effects (h : Held e f) : effects f = effects e := by
   simp only [Osaka.effects,st,h.logs]
 
 /-- The callee of a STATICCALL starts as the model starts it. -/
-theorem callee_rel {c : Frame} {msg : Msg} {k : Resume} {a : Args} (h : Rel cd (state e s) e)
+theorem callee_rel {c : Evm fork Meter} {msg : Message fork} {k : Resume fork Meter} {a : Args}
+    (h : Rel cd (state e s) e)
     (hc : callStep .staticcall e = .ok (.child c msg k)) (p : Prepared e c msg k a) :
     Rel (EVM.callee cd a.addr.toNat (mem e.memory) a.src.toNat a.len.toNat)
       (state (initial c msg) (seen msg.currentTarget c.state)) (initial c msg) := by
@@ -173,10 +176,10 @@ theorem callee_rel {c : Frame} {msg : Msg} {k : Resume} {a : Args} (h : Rel cd (
   · exact World.of_seen (l := []) (by unfold own; rfl)
 
 /-- What is known of the callee's run is known of the callee. -/
-theorem callee_answers {c child : Frame} {msg : Msg} {k : Resume} {a : Args} {fuel : Nat}
+theorem callee_answers {c child : Evm fork Meter} {msg : Message fork} {k : Resume fork Meter} {a : Args} {fuel : Nat}
     (h : Rel cd (state e s) e) (hc : callStep .staticcall e = .ok (.child c msg k))
     (p : Prepared e c msg k a) (body : ChildRun c msg child) (target : Target cd.chain a c msg)
-    (run : precompileAddress .fusaka msg = none → ∀ sub, RunsFrame (initial c msg) sub →
+    (run : precompileAddress fork msg = none → ∀ sub, RunsFrame (initial c msg) sub →
       child.error = sub.error → child.output = sub.output → ∀ own ans,
       Rel (EVM.callee cd a.addr.toNat (mem e.memory) a.src.toNat a.len.toNat) (state (initial c msg) own) (initial c msg) →
       closed (EVM.callee cd a.addr.toNat (mem e.memory) a.src.toNat a.len.toNat) (bytes (initial c msg).code) fuel
@@ -206,7 +209,7 @@ theorem said_told {out : Outcome} (h : SameOutcome out z) : EVM.said out = told 
 /-- The answer that the model computes for a callee is EthLib's. -/
 theorem closed_agrees (matchingEnv : Matching ch root result mode)
     (paid : mode = true → Paid root result) (guarded : mode = false → Discipline root result)
-    (fuel : Nat) {cd : TxCall} {s : Own} {e z : Frame} {ans : Bool × List Nat}
+    (fuel : Nat) {cd : TxCall} {s : Own} {e z : Evm fork Meter} {ans : Bool × List Nat}
     (chain : cd.chain = ch) (static : cd.static = true) (h : Rel cd (state e s) e)
     (silent : e.output = .empty) (vis : Visit root result e z) (loop : RunsFrame e z)
     (goal : mode = true ∨ z.error = none)

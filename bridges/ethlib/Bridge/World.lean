@@ -8,38 +8,40 @@ namespace Osaka.Tx
 open EthLib.Base EthLib.Execution.Evm EthLib.Execution.State Tarn.Tx
 open Tarn hiding Address U256 Bytes32
 
+variable {fork : Fork} {Meter : Type} [GasMeter Meter] [LawfulGasMeter Meter] [Exact Meter] [Late fork]
+
 -- SLOTNUM starts at Glamsterdam. Fusaka has no value for it.
-def context (m : Msg) : BlockCtx :=
+def context (m : Message fork) : BlockCtx :=
   let b := m.blockEnv
   ⟨b.timestamp.toNat, b.number, b.chainId.toNat, b.coinbase.toU256.toNat,
-   b.baseFeePerGas (by decide), (U256.fromBeBytes (b.prevRandao (by decide))).toNat,
-   m.txEnv.gasPrice, m.txEnv.origin.toU256.toNat, b.gasLimit, b.blobBaseFee (by decide),
+   b.baseFeePerGas Late.london, (U256.fromBeBytes (b.prevRandao Late.paris)).toNat,
+   m.txEnv.gasPrice, m.txEnv.origin.toU256.toNat, b.gasLimit, b.blobBaseFee Late.dencun,
    fun n => (blockHash b.blockHashes b.number n).toNat,
-   fun n => (blobHash (m.txEnv.blobVersionedHashes (by decide)) (BitVec.ofNat 256 n)).toNat, 0⟩
+   fun n => (blobHash (m.txEnv.blobVersionedHashes Late.dencun) (BitVec.ofNat 256 n)).toNat, 0⟩
 
 /-- BLOBHASH at the index of a blob of the transaction. -/
-theorem blob_inside {m : Msg} {i : Nat} (small : i < W)
-    (lt : i < (m.txEnv.blobVersionedHashes (by decide)).length) :
-    (context m).blobhash i = (U256.fromBeBytes ((m.txEnv.blobVersionedHashes (by decide))[i]).bytes).toNat := by
+theorem blob_inside {m : Message fork} {i : Nat} (small : i < W)
+    (lt : i < (m.txEnv.blobVersionedHashes Late.dencun).length) :
+    (context m).blobhash i = (U256.fromBeBytes ((m.txEnv.blobVersionedHashes Late.dencun)[i]).bytes).toNat := by
   unfold context blobHash
   dsimp only
   rw [BitVec.toNat_ofNat,Nat.mod_eq_of_lt (show i < 2^256 from small),List.getElem?_eq_getElem lt]
 
 /-- At any other word it is 0. -/
-theorem blob_outside {m : Msg} {i : Nat} (small : i < W)
-    (past : (m.txEnv.blobVersionedHashes (by decide)).length ≤ i) : (context m).blobhash i = 0 := by
+theorem blob_outside {m : Message fork} {i : Nat} (small : i < W)
+    (past : (m.txEnv.blobVersionedHashes Late.dencun).length ≤ i) : (context m).blobhash i = 0 := by
   unfold context blobHash
   dsimp only
   rw [BitVec.toNat_ofNat,Nat.mod_eq_of_lt (show i < 2^256 from small),List.getElem?_eq_none past]
   rfl
 
-structure Env (cd : TxCall) (e : Frame) : Prop extends Inputs cd.toCall e where
+structure Env (cd : TxCall) (e : Evm fork Meter) : Prop extends Inputs cd.toCall e where
   self : cd.self % 2^160 = e.message.currentTarget.toU256.toNat
   sender : cd.sender % 2^160 = e.message.caller.toU256.toNat
   static : cd.static = e.message.isStatic
   block : cd.blockCtx = context e.message
 
-theorem Env.move {cd : TxCall} {e f : Frame} (h : Env cd e) (eq : f.message = e.message) :
+theorem Env.move {cd : TxCall} {e f : Evm fork Meter} (h : Env cd e) (eq : f.message = e.message) :
     Env cd f := ⟨h.toInputs.move eq, by rw [eq,h.self], by rw [eq,h.sender],
       by rw [eq,h.static], by rw [eq,h.block]⟩
 
@@ -56,7 +58,7 @@ structure World (a : Address) (s : Own) (t : TransactionState) (u : Substate) : 
   balance : s.store.balance = (t.getAccount a).balance.toNat
   logs : s.logs.map (emitted a) = (own a u).map observed
 
-structure Rel (cd : TxCall) (m : EVM.State) (e : Frame) : Prop where
+structure Rel (cd : TxCall) (m : EVM.State) (e : Evm fork Meter) : Prop where
   base : StateRel ⟨m.pc,m.stack,m.mem⟩ e
   env : Env cd e
   world : World e.message.currentTarget m.own e.state e.substate
@@ -122,14 +124,14 @@ theorem World.tstore (w : World a s t u) (k v : U256) :
 
 /-- After a callee that succeeds, the frame holds its own logs followed by
     those the callee tree emitted from the same address. -/
-theorem World.returned {caller child : Frame} (ok : child.error = none) {l : List Tarn.Tx.Log}
+theorem World.returned {caller child : Evm fork Meter} (ok : child.error = none) {l : List Tarn.Tx.Log}
     (w : World a s child.state caller.substate)
     (emits : l.map (emitted a) = (own a child.substate).map observed) :
-    World a {s with logs := s.logs ++ l} (incorporateChild .fusaka caller child).state
-      (incorporateChild .fusaka caller child).substate := by
-  have st : (incorporateChild .fusaka caller child).state = child.state := by
+    World a {s with logs := s.logs ++ l} (incorporateChild fork caller child).state
+      (incorporateChild fork caller child).substate := by
+  have st : (incorporateChild fork caller child).state = child.state := by
     unfold incorporateChild; split <;> rfl
-  have lg : (incorporateChild .fusaka caller child).substate.logs =
+  have lg : (incorporateChild fork caller child).substate.logs =
       caller.substate.logs ++ child.substate.logs := by
     unfold incorporateChild; rw [ok]; rfl
   rw [st]
@@ -140,10 +142,10 @@ theorem World.returned {caller child : Frame} (ok : child.error = none) {l : Lis
 
 /-- Logs of other addresses change nothing, whether the callee succeeds,
     reverts or halts. -/
-theorem World.foreign {caller child : Frame} (w : World a s child.state caller.substate)
+theorem World.foreign {caller child : Evm fork Meter} (w : World a s child.state caller.substate)
     (other : ∀ l ∈ child.substate.logs.toList, l.address ≠ a) :
-    World a s (incorporateChild .fusaka caller child).state
-      (incorporateChild .fusaka caller child).substate := by
+    World a s (incorporateChild fork caller child).state
+      (incorporateChild fork caller child).substate := by
   by_cases ok : child.error = none
   · have none : own a child.substate = [] :=
       List.filter_eq_nil_iff.mpr fun l hl => by simpa using other l hl

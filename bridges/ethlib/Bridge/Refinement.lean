@@ -4,19 +4,21 @@ namespace Osaka
 open EthLib.Base EthLib.Execution.Evm Tarn
 open EthLib.Execution.State (TransactionState)
 
+variable {fork : Fork} {Meter : Type} [GasMeter Meter] [LawfulGasMeter Meter] [Exact Meter] [Late fork]
+
 def fresh : Machine := ⟨0, [], fun _ => 0⟩
 
-theorem start_rel (msg : Msg) (s : TransactionState) (u : Substate) (g : Nat) :
+theorem start_rel (msg : Message fork) (s : TransactionState) (u : Substate) (g : Meter) :
     StateRel fresh (startFrame msg s u g) := by
   refine ⟨?_,rfl,rfl,rfl,rfl⟩
   unfold fresh view
   congr 1
 
-theorem Inputs.move {cd : Call} {e f : Frame} (h : Inputs cd e)
+theorem Inputs.move {cd : Call} {e f : Evm fork Meter} (h : Inputs cd e)
     (eq : f.message = e.message) : Inputs cd f :=
   ⟨by rw [eq,h.data], by rw [eq,h.size], by rw [eq,h.value], h.hash⟩
 
-inductive Simulation (cd : Call) (e : Frame) (i : Instr) (n : Nat) (r : Result) : Prop where
+inductive Simulation (cd : Call) (e : Evm fork Meter) (i : Instr) (n : Nat) (r : StepResult fork Meter) : Prop where
   | localStep {f} (eq : r = .next f)
       (effect : Ordinary e (execI cd (bytes e.code) i (e.pc+n) (view e)) f)
   | call (tag : i = .staticcall) (width : n = 1) (step : callStep .staticcall e = .ok r)
@@ -24,27 +26,29 @@ inductive Simulation (cd : Call) (e : Frame) (i : Instr) (n : Nat) (r : Result) 
       (direct : ∀ ⦃f⦄, r = .next f →
         (f.running = false ∧ f.error ≠ none) ∨ f.stack.val.head? = some 0)
 
-theorem single_step {cd : Call} {e : Frame} {r : Result} {i : Instr} {n : Nat}
+theorem single_step {cd : Call} {e : Evm fork Meter} {r : StepResult fork Meter} {i : Instr} {n : Nat}
     (h : StateRel (view e) e) (env : Inputs cd e) (acc : i = .extcodecopy → Accounts cd e)
     (dec : decode (Tarn.drop e.pc (bytes e.code)) = some (i,n))
-    (metered : EthLib.Execution.Evm.step .fusaka e = .ok r) :
+    (metered : EthLib.Execution.Evm.step fork e = .ok r) :
     Simulation cd e i n r := by
   obtain ⟨op,tr,eq⟩ := decode_eq e dec
   rw [eq] at metered
   by_cases hi : i = .staticcall
   · subst i
     cases op <;> cases tr
+    simp only [dispatch,instruction,messageInstruction,returnOpStep,callInstruction,callInstructionFor,
+      Late.byzantium,ite_true] at metered
     exact .call rfl rfl metered (fun _ _ _ eq => prepare (metered.trans (congrArg _ eq)))
       (fun _ eq => direct_call (metered.trans (congrArg _ eq)))
   obtain ⟨_,hr,hs⟩ := dispatch_sim h env acc tr metered hi
   exact .localStep hr hs
 
-variable {root result : Frame} {ch : Chain} {mode : Bool}
+variable {root result : Evm fork Meter} {ch : Chain} {mode : Bool}
 
 theorem simulate_effects (matchingEnv : Matching ch root result mode)
     (paid : mode = true → Paid root result)
     (guarded : mode = false → Discipline root result)
-    (fuel : Nat) {cd : Call} {e z : Frame} {out : Outcome}
+    (fuel : Nat) {cd : Call} {e z : Evm fork Meter} {out : Outcome}
     (chain : cd.chain = ch) (env : Inputs cd e)
     (rel : StateRel (view e) e) (vis : Visit root result e z)
     (loop : RunsFrame e z) (goal : mode = true ∨ z.error = none)
@@ -126,7 +130,7 @@ theorem simulate_effects (matchingEnv : Matching ch root result mode)
 theorem simulate (matchingEnv : Matching ch root result mode)
     (paid : mode = true → Paid root result)
     (guarded : mode = false → Discipline root result)
-    (fuel : Nat) {cd : Call} {e z : Frame} {out : Outcome}
+    (fuel : Nat) {cd : Call} {e z : Evm fork Meter} {out : Outcome}
     (chain : cd.chain = ch) (env : Inputs cd e)
     (rel : StateRel (view e) e) (vis : Visit root result e z)
     (loop : RunsFrame e z) (goal : mode = true ∨ z.error = none)

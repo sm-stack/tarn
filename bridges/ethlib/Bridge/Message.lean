@@ -1,5 +1,5 @@
 /- What any code can do to an account. The other files follow one contract.
-   This one covers every Fusaka opcode, since the callee of an open call may
+   This one covers every opcode of the fork, since the callee of an open call may
    be anything. The balance of an account is not followed: anyone can raise
    it. Nothing is said about gas, termination or what a frame returns. -/
 import Bridge.World
@@ -8,26 +8,28 @@ namespace Osaka.Tx
 open EthLib.Base EthLib.Execution.Evm EthLib.Execution.State
 open Tarn hiding Address U256 Bytes32
 
+variable {fork : Fork} {Meter : Type} [GasMeter Meter] [LawfulGasMeter Meter] [Exact Meter] [Late fork]
+
 /-- A transaction state without its records of reads and creations. -/
 def world (t : TransactionState) :=
   (t.parent,t.accountWrites,t.storageWrites,t.codeWrites,t.storageClears,t.transientStorage)
 
 /-- A frame that goes on has set no output. -/
-def Mute (e f : Frame) : Prop := f.running = true → e.running = true ∧ f.output = e.output
+def Mute (e f : Evm fork Meter) : Prop := f.running = true → e.running = true ∧ f.output = e.output
 
-theorem Mute.trans {e f g : Frame} (h : Mute e f) (k : Mute f g) : Mute e g := fun r =>
+theorem Mute.trans {e f g : Evm fork Meter} (h : Mute e f) (k : Mute f g) : Mute e g := fun r =>
   ⟨(h (k r).1).1,(k r).2.trans (h (k r).1).2⟩
 
 /-- A step that changes no account, no code and no log. -/
-structure Held (e f : Frame) : Prop where
+structure Held (e f : Evm fork Meter) : Prop where
   state : world f.state = world e.state
   logs : f.substate.logs = e.substate.logs
   msg : f.message = e.message
   code : f.code = e.code
   mute : Mute e f
 
-theorem Held.refl {e : Frame} : Held e e := ⟨rfl,rfl,rfl,rfl,fun r => ⟨r,rfl⟩⟩
-theorem Held.trans {e f g : Frame} (h : Held e f) (k : Held f g) : Held e g :=
+theorem Held.refl {e : Evm fork Meter} : Held e e := ⟨rfl,rfl,rfl,rfl,fun r => ⟨r,rfl⟩⟩
+theorem Held.trans {e f g : Evm fork Meter} (h : Held e f) (k : Held f g) : Held e g :=
   ⟨k.state.trans h.state,k.logs.trans h.logs,k.msg.trans h.msg,k.code.trans h.code,h.mute.trans k.mute⟩
 
 private theorem either {α : Type} {a b : Option α} {x : α} (h : (a <|> b) = some x) :
@@ -42,8 +44,8 @@ def writes : Opcode → Bool
   | _ => false
 
 set_option maxHeartbeats 8000000 in
-theorem held {op : Opcode} {run : Frame → Except EvmError Frame} {e f : Frame}
-    (at_ : instruction .fusaka op = some run) (pure_ : writes op = false)
+theorem held {op : Opcode} {run : Evm fork Meter → Except EvmError (Evm fork Meter)} {e f : Evm fork Meter}
+    (at_ : instruction fork op = some run) (pure_ : writes op = false)
     (h : run e = .ok f) : Held e f := by
   have firstSome {α : Type} (x : α) (y : Option α) : (some x <|> y) = some x := rfl
   have skipNone {α : Type} (y : Option α) : (none <|> y) = y := rfl
@@ -54,10 +56,10 @@ theorem held {op : Opcode} {run : Frame → Except EvmError Frame} {e f : Frame}
       firstSome,skipNone] at at_
     repeat' split at at_
     all_goals cases at_
-  all_goals try exact absurd ‹Fork.glamsterdam ≤ Fork.fusaka› (by decide)
   all_goals
     try simp only [binaryOp,unaryOp,ternaryOp,expStep,keccak256Step,popStep,pushN,
-      EthLib.Execution.Evm.dupN,EthLib.Execution.Evm.swapN,jumpStep,jumpiStep,jumpdestStep,
+      EthLib.Execution.Evm.dupN,EthLib.Execution.Evm.swapN,dupnStep,swapnStep,exchangeStep,
+      accessAddress,accessStorageKey,Late.berlin,↓reduceIte,jumpStep,jumpiStep,jumpdestStep,
       readFrame,readNumber,calldataloadStep,mloadStep,mstoreStep,mstore8Step,mcopyStep,copyToMemory,
       extcodecopyStep,returnStep,revertStep,haltWithOutput,chargeGasAndMemory,chargeGas,
       popWord,pushWord,returndatacopyStep,balanceStep,extcodesizeStep,extcodehashStep,sloadStep,
@@ -135,7 +137,7 @@ theorem mapped {α : Type} {x : Except StateError α} {y : α}
 
 /-- A change of another account keeps `b`, occupied or not. -/
 theorem modified_other {f : Account → Except StateError Account} (ne : b ≠ a)
-    (h : t.modifyState .fusaka a f = .ok p) :
+    (h : t.modifyState fork a f = .ok p) :
     p.parent = t.parent ∧ p.getAccount b = t.getAccount b ∧ Unmoved b t p := by
   obtain ⟨y,hy,h⟩ := bind_ok_iff.mp h
   dsimp only at h
@@ -154,7 +156,7 @@ theorem modified_other {f : Account → Except StateError Account} (ne : b ≠ a
           Std.compare_eq_iff_eq,Ne.symm ne,false_or]
   · exact ⟨rfl,set_other ne,fun _ => rfl,fun _ => rfl⟩
 
-theorem code_other {code : ByteArray} (ne : b ≠ a) (h : t.setCode .fusaka a code = .ok p) :
+theorem code_other {code : ByteArray} (ne : b ≠ a) (h : t.setCode fork a code = .ok p) :
     p.parent = t.parent ∧ p.getAccount b = t.getAccount b ∧ Unmoved b t p := by
   unfold TransactionState.setCode at h
   dsimp only at h
@@ -163,10 +165,10 @@ theorem code_other {code : ByteArray} (ne : b ≠ a) (h : t.setCode .fusaka a co
   · have keep := modified_other (t := {t with codeWrites := t.codeWrites.insert _ code}) ne h
     exact ⟨keep.1,keep.2.1,keep.2.2.slot,keep.2.2.temp⟩
 
-theorem prepared_other (ne : b ≠ a) (h : prepareCreation .fusaka t a = .ok p) :
+theorem prepared_other (ne : b ≠ a) (h : prepareCreation fork t a = .ok p) :
     p.parent = t.parent ∧ p.getAccount b = t.getAccount b ∧ Unmoved b t p := by
   unfold prepareCreation at h
-  simp only [show Fork.fusaka ≥ .spuriousDragon by decide,ite_true] at h
+  simp only [Late.spuriousDragon,ite_true] at h
   obtain ⟨hp,ha,hm⟩ := modified_other ne (mapped h)
   refine ⟨hp,ha,fun k => (hm.slot k).trans (reads rfl ?_ ?_),hm.temp⟩
   · simp only [TransactionState.markAccountCreated,TransactionState.destroyStorage,StorageMap.slot,
@@ -178,7 +180,7 @@ theorem prepared_other (ne : b ≠ a) (h : prepareCreation .fusaka t a = .ok p) 
 theorem modified_shift {f : Account → Except StateError Account}
     (keeps : ∀ y, f (t.getAccount a) = .ok y → Occupied a t →
       (y.nonce ≠ 0 ∨ y.codeHash ≠ EMPTY_CODE_HASH))
-    (h : t.modifyState .fusaka a f = .ok p) :
+    (h : t.modifyState fork a f = .ok p) :
     p.parent = t.parent ∧ ∀ {b}, Occupied b t → Occupied b p ∧ Unmoved b t p := by
   have parent : p.parent = t.parent := by
     obtain ⟨y,_,h⟩ := bind_ok_iff.mp h
@@ -196,7 +198,7 @@ theorem modified_shift {f : Account → Except StateError Account}
   dsimp only at h
   split at h <;> cases h
   · rename_i empty
-    simp only [show Fork.fusaka ≥ .paris by decide,decide_true,Bool.true_and,
+    simp only [Late.paris,decide_true,Bool.true_and,
       TransactionState.accountExistsAndIsEmpty,TransactionState.getAccountOptional,
       TransactionState.setAccount,Std.ExtTreeMap.getElem?_insert_self,Bool.and_eq_true,
       decide_eq_true_eq] at empty
@@ -213,7 +215,7 @@ private theorem credit_keeps {n : U256} {x y : Account} (h : Account.credit a n 
     y.nonce = x.nonce ∧ y.codeHash = x.codeHash := by
   unfold Account.credit at h; split at h <;> cases h; exact ⟨rfl,rfl⟩
 
-theorem moved_shift {n : U256} (h : t.moveEther .fusaka a b n = .ok p) :
+theorem moved_shift {n : U256} (h : t.moveEther fork a b n = .ok p) :
     p.parent = t.parent ∧ ∀ {c}, Occupied c t → Occupied c p ∧ Unmoved c t p := by
   obtain ⟨m,h1,h2⟩ := bind_ok_iff.mp h
   have s1 := modified_shift (fun _ e o => by rw [(debit_keeps e).1,(debit_keeps e).2]; exact o) h1
@@ -223,51 +225,79 @@ theorem moved_shift {n : U256} (h : t.moveEther .fusaka a b n = .ok p) :
   have o2 := s2.2 o1.1
   exact ⟨o2.1,o1.2.trans o2.2⟩
 
-theorem nonce_shift (h : t.incrementNonce .fusaka a = .ok p) :
+theorem nonce_shift (h : t.incrementNonce fork a = .ok p) :
     p.parent = t.parent ∧ ∀ {c}, Occupied c t → Occupied c p ∧ Unmoved c t p :=
   modified_shift (fun _ e _ => by cases e; exact .inl (by simp)) h
 
-theorem balance_shift {n : U256} (h : t.setAccountBalance .fusaka a n = .ok p) :
+theorem balance_shift {n : U256} (h : t.setAccountBalance fork a n = .ok p) :
     p.parent = t.parent ∧ ∀ {c}, Occupied c t → Occupied c p ∧ Unmoved c t p :=
   modified_shift (fun _ e o => by cases e; exact o) h
 
 
+/-- Who emits a log that a frame of `a` adds: the account, or the system address
+    for a move of ether, which EIP-7708 logs from Glamsterdam on. -/
+def Emitted (fork : Fork) (a : Address) (l : EthLib.Execution.Blocks.Log) : Prop :=
+  l.address = a ∨ .glamsterdam ≤ fork ∧ l.address = SYSTEM_ADDRESS
+
+/-- The logs of `b` are its own: no move of ether adds one. -/
+class Apart (fork : Fork) (b : Address) : Prop where
+  apart : .glamsterdam ≤ fork → b ≠ SYSTEM_ADDRESS
+
+instance {b : Address} : Apart .fusaka b := ⟨fun late => absurd late (by decide)⟩
+
+theorem Emitted.other {l : EthLib.Execution.Blocks.Log} (h : Emitted fork a l) [Apart fork b]
+    (ne : b ≠ a) : l.address ≠ b := by
+  rcases h with h | ⟨late,h⟩ <;> rw [h]
+  · exact Ne.symm ne
+  · exact (Apart.apart late).symm
+
+theorem transfer_logs (logs : Array EthLib.Execution.Blocks.Log) (n : EthLib.Base.U256) :
+    ∃ l, (pushTransferLog fork logs a b n).toList = logs.toList ++ l ∧
+      ∀ x ∈ l, .glamsterdam ≤ fork ∧ x.address = SYSTEM_ADDRESS := by
+  unfold pushTransferLog
+  split
+  · rename_i h
+    exact ⟨_,Array.toList_push ..,by simpa [transferLog] using h.1⟩
+  · exact ⟨[],by simp,by simp⟩
+
 /-- One step of a frame, or one call and its way back. `added` holds what
     the frame itself logged. -/
-structure Moves (e f : Frame) (added : List EthLib.Execution.Blocks.Log) : Prop where
+structure Moves (e f : Evm fork Meter) (added : List EthLib.Execution.Blocks.Log) : Prop where
   state : Shift e.message.currentTarget e.state f.state
   logs : f.substate.logs.toList = e.substate.logs.toList ++ added
   msg : f.message = e.message
-  own : ∀ l ∈ added, l.address = e.message.currentTarget
+  own : ∀ l ∈ added, Emitted fork e.message.currentTarget l
   code : f.code = e.code
   mute : Mute e f
 
-theorem Held.moves {e f : Frame} (h : Held e f) : Moves e f [] :=
+theorem Held.moves {e f : Evm fork Meter} (h : Held e f) : Moves e f [] :=
   ⟨.of_world h.state,by simp [h.logs],h.msg,by simp,h.code,h.mute⟩
 
-theorem Held.then {e f g : Frame} {l} (h : Held e f) (k : Moves f g l) : Moves e g l :=
+theorem Held.then {e f g : Evm fork Meter} {l} (h : Held e f) (k : Moves f g l) : Moves e g l :=
   ⟨Shift.trans (.of_world h.state) (h.msg ▸ k.state),by rw [k.logs,h.logs],k.msg.trans h.msg,
     by rw [← h.msg]; exact k.own,k.code.trans h.code,h.mute.trans k.mute⟩
 
 theorem Shift.of_all (h : p.parent = t.parent ∧ ∀ {c}, Occupied c t → Occupied c p ∧ Unmoved c t p) :
     Shift a t p := ⟨h.1,fun o => (h.2 o).1,fun o _ => (h.2 o).2⟩
 
-theorem popped {e f : Frame} {x : U256} (h : popWord e = .ok (x,f)) : Held e f := by
+theorem popped {e f : Evm fork Meter} {x : U256} (h : popWord e = .ok (x,f)) : Held e f := by
   obtain ⟨_,-,h⟩ := bind_ok_iff.mp h; cases h; exact ⟨rfl,rfl,rfl,rfl,fun r => ⟨r,rfl⟩⟩
-theorem charged {e f : Frame} {n : Nat} (h : chargeGas e n = .ok f) : Held e f := by
+theorem charged {e f : Evm fork Meter} {n : Nat} (h : chargeGas e n = .ok f) : Held e f := by
   obtain ⟨_,-,h⟩ := bind_ok_iff.mp h; cases h; exact ⟨rfl,rfl,rfl,rfl,fun r => ⟨r,rfl⟩⟩
-theorem state_charged {e f : Frame} {n : Nat} (h : chargeStateGas e n = .ok f) : Held e f := by
+theorem state_charged {e f : Evm fork Meter} {n : Nat} (h : chargeStateGas e n = .ok f) : Held e f := by
   obtain ⟨_,-,h⟩ := bind_ok_iff.mp h; cases h; exact ⟨rfl,rfl,rfl,rfl,fun r => ⟨r,rfl⟩⟩
-theorem grown {e f : Frame} {n : Nat} {rs} (h : chargeGasAndMemory e n rs = .ok f) : Held e f := by
+theorem refilled {e : Evm fork Meter} {n : Nat} : Held e (refillStateGas e n) := ⟨rfl,rfl,rfl,rfl,fun r => ⟨r,rfl⟩⟩
+theorem grown {e f : Evm fork Meter} {n : Nat} {rs} (h : chargeGasAndMemory e n rs = .ok f) : Held e f := by
   obtain ⟨_,h1,h⟩ := bind_ok_iff.mp h; cases h
   have := charged h1
   exact ⟨this.state,this.logs,this.msg,this.code,this.mute⟩
-theorem accessed {e : Frame} {x : Address} : Held e (accessAddress e x).2 := by
+theorem accessed {e : Evm fork Meter} {x : Address} : Held e (accessAddress e x).2 := by
   unfold accessAddress; split <;> exact ⟨rfl,rfl,rfl,rfl,fun r => ⟨r,rfl⟩⟩
-theorem touched {e : Frame} {x : Address} : Held e (recordAccountRead e x) := ⟨rfl,rfl,rfl,rfl,fun r => ⟨r,rfl⟩⟩
-theorem halted {e : Frame} {err} : Held e (exceptionalHalt e err) := ⟨rfl,rfl,rfl,rfl,nofun⟩
+theorem touched {e : Evm fork Meter}
+    {x : Address} : Held e (recordAccountRead e x) := ⟨rfl,rfl,rfl,rfl,fun r => ⟨r,rfl⟩⟩
+theorem halted {e : Evm fork Meter} {err} : Held e (exceptionalHalt e err) := ⟨rfl,rfl,rfl,rfl,nofun⟩
 
-private theorem topped {e f : Frame} {ts : List Hash32} {n : Nat}
+private theorem topped {e f : Evm fork Meter} {ts : List Hash32} {n : Nat}
     (h : popTopics e n = .ok (ts,f)) : Held e f := by
   induction n generalizing e ts with
   | zero => cases h; exact ⟨rfl,rfl,rfl,rfl,fun r => ⟨r,rfl⟩⟩
@@ -295,8 +325,8 @@ private theorem tstored {k : Bytes32} {v : U256} : Shift a t (t.setTransientStor
   simp only [TransactionState.getTransientStorage,StorageMap.slot,TransactionState.setTransientStorage,
     Std.ExtTreeMap.getElem?_insert,Std.compare_eq_iff_eq,Ne.symm ne,ite_false]
 
-theorem moves {op : Opcode} {run : Frame → Except EvmError Frame} {e f : Frame}
-    (at_ : instruction .fusaka op = some run) (h : run e = .ok f) :
+theorem moves {op : Opcode} {run : Evm fork Meter → Except EvmError (Evm fork Meter)} {e f : Evm fork Meter}
+    (at_ : instruction fork op = some run) (h : run e = .ok f) :
     ∃ l, Moves e f l ∧ (e.message.isStatic = true → Held e f) := by
   cases w : writes op with
   | false => exact ⟨[],(held at_ w h).moves,fun _ => held at_ w h⟩
@@ -310,7 +340,7 @@ theorem moves {op : Opcode} {run : Frame → Except EvmError Frame} {e f : Frame
           e2.message.currentTarget k) := by
         unfold accessStorageKey; split <;> exact ⟨rfl,rfl,rfl,rfl,fun r => ⟨r,rfl⟩⟩
       rcases rest with ⟨e4,e5,t',gas,cost,live,write,rfl⟩ | ⟨err,_,rfl⟩
-      · have all := ((start.trans (read _)).trans ((show Held _ _ from ⟨rfl,rfl,rfl,rfl,fun r => ⟨r,rfl⟩⟩).trans (charged gas))).trans
+      · have all := ((start.trans (read _)).trans (refilled.trans (charged gas))).trans
           (state_charged cost)
         have s := sstored (mapped write)
         refine ⟨[],Held.then all ⟨?_,by simp [advance],rfl,by simp,rfl,fun r => ⟨r,rfl⟩⟩,fun s => ?_⟩
@@ -320,7 +350,8 @@ theorem moves {op : Opcode} {run : Frame → Except EvmError Frame} {e f : Frame
       · have all := (start.trans (read (U256.toBeBytes x))).trans (halted (err := err))
         exact ⟨[],all.moves,fun _ => all⟩
     case tstore =>
-      cases at_
+      cases at_.symm.trans (show instruction fork .tstore =
+        some (tstoreStep (fork := fork) (Meter := Meter)) by look_up)
       obtain ⟨⟨_,_⟩,h1,h⟩ := bind_ok_iff.mp h
       obtain ⟨⟨_,_⟩,h2,h⟩ := bind_ok_iff.mp h
       obtain ⟨_,h3,h⟩ := bind_ok_iff.mp h
@@ -336,12 +367,13 @@ theorem moves {op : Opcode} {run : Frame → Except EvmError Frame} {e f : Frame
       obtain ⟨_,h4,h⟩ := bind_ok_iff.mp h
       have all := (((popped h1).trans (popped h2)).trans (topped h3)).trans (grown h4)
       split at h <;> cases h
-      exact ⟨_,Held.then all ⟨.refl,Array.toList_push ..,rfl,by simp,rfl,fun r => ⟨r,rfl⟩⟩,
+      exact ⟨_,Held.then all ⟨.refl,Array.toList_push ..,rfl,by simp [Emitted],rfl,fun r => ⟨r,rfl⟩⟩,
         fun s => by rw [← all.msg] at s; contradiction⟩
     case selfdestruct =>
       cases at_
       unfold selfdestructStep at h
-      simp only [show ¬ Fork.fusaka ≥ .glamsterdam by decide,false_and,ite_false] at h
+      split at h
+      · cases h
       obtain ⟨⟨w,e1⟩,h1,h⟩ := bind_ok_iff.mp h
       obtain ⟨_,-,h⟩ := bind_ok_iff.mp h
       have start := ((popped h1).trans (accessed (x := toAddressMasked w))).trans (touched (x := toAddressMasked w))
@@ -355,17 +387,17 @@ theorem moves {op : Opcode} {run : Frame → Except EvmError Frame} {e f : Frame
         obtain ⟨s,hs,h⟩ := bind_ok_iff.mp h
         cases h
         have hs := mapped hs
-        refine ⟨[],Held.then all ⟨?_,?_,rfl,by simp,rfl,nofun⟩,
+        obtain ⟨l,logs,sys⟩ := transfer_logs (fork := fork) _ _
+        refine ⟨l,Held.then all ⟨?_,logs,rfl,fun x hx => .inr (sys x hx),rfl,nofun⟩,
           fun s => by rw [← all.msg] at s; contradiction⟩
         · unfold selfdestructTransfer at hs
-          simp only [show Fork.fusaka ≥ .dencun by decide,ite_true] at hs
+          simp only [Late.dencun,ite_true] at hs
           obtain ⟨m,hm,hs⟩ := bind_ok_iff.mp hs
           have one := moved_shift hm
           split at hs
           · have two := balance_shift hs
             exact (Shift.of_all one).trans (.of_all two)
           · cases hs; exact .of_all one
-        · simp [pushTransferLog,show ¬ Fork.fusaka ≥ .glamsterdam by decide]
       · exact ⟨[],(start.trans halted).moves,fun _ => start.trans halted⟩
 
 end Osaka.Tx

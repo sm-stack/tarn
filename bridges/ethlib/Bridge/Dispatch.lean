@@ -2,9 +2,11 @@ import Bridge.Effects
 
 namespace Osaka
 open EthLib.Base EthLib.Execution.Evm Tarn GasCosts
-variable {cd : Call} {e : Frame} {i : Instr} {n : Nat} {r : Result}
 
-theorem liftSim {run : Frame → Except EvmError Frame}
+variable {fork : Fork} {Meter : Type} [GasMeter Meter] [LawfulGasMeter Meter] [Exact Meter] [Late fork]
+variable {cd : Call} {e : Evm fork Meter} {i : Instr} {n : Nat} {r : StepResult fork Meter}
+
+theorem liftSim {run : Evm fork Meter → Except EvmError (Evm fork Meter)}
     (hs : Sim cd e i n run) (hr : (StepResult.next <$> run e) = .ok r) :
     ∃ f, r = .next f ∧ Ordinary e (execI cd (bytes e.code) i (e.pc+n) (view e)) f := by
   cases he : run e with
@@ -194,7 +196,8 @@ theorem dispatch_sim (h : StateRel (view e) e) (env : Inputs cd e) (acc : i = .e
   | calldatacopy => cases hi; exact liftSim (cdcopy_sim h env) hr
   | keccak256 => cases hi; exact liftSim (keccak_sim h env) hr
   | «return» => cases hi; exact liftSim (ret_sim h) hr
-  | revert => cases hi; exact liftSim (revert_sim h) hr
+  | revert => cases hi; exact liftSim (revert_sim h) (by
+      simp only [dispatch,instruction,returnOpStep,Late.byzantium,ite_true] at hr; exact hr)
   | exp => cases hi; exact liftSim (exp_sim h) hr
   | extcodecopy => cases hi; exact liftSim (extcodecopy_sim h (acc rfl)) hr
   | push v => cases hi; exact liftSim (push_sim h v) hr

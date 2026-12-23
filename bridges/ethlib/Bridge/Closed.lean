@@ -8,11 +8,14 @@ namespace Osaka.Tx
 open EthLib.Base EthLib.Execution.Evm Tarn.Tx
 open Tarn hiding Address U256 Bytes32
 
+variable {fork : Fork} {Meter : Type} [GasMeter Meter] [LawfulGasMeter Meter] [Exact Meter] [Late fork]
+
 open EVM (closed blank)
 
 /-- The step at a closed STATICCALL, whose callee ended as `child`. Where the
     model goes on, it does as EthLib does, and the callee left no effects. -/
-theorem closed_child {cd : TxCall} {s : Own} {e c child : Frame} {msg : Msg} {a : Args} {k : Resume}
+theorem closed_child {cd : TxCall} {s : Own} {e c child : Evm fork Meter} {msg : Message fork} {a : Args}
+    {k : Resume fork Meter}
     (h : StateRel (view e) e) (p : Prepared e c msg k a) (body : ChildRun c msg child)
     (target : Target cd.chain a c msg) (shut : Sealed e)
     {fuel : Nat} (satellite : Precompile.ofAddr a.addr.toNat = none → ∀ ans,

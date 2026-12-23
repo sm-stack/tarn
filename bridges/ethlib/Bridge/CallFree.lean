@@ -4,6 +4,8 @@ namespace Osaka
 open EthLib.Base EthLib.Execution.Evm Tarn
 open EthLib.Execution.State (TransactionState)
 
+variable {fork : Fork} {Meter : Type} [GasMeter Meter] [LawfulGasMeter Meter] [Exact Meter] [Late fork]
+
 /-- Scan instruction boundaries, skipping PUSH data exactly as JUMPDEST does.
     With localOnly set, exclude external code reads as well as calls. -/
 def callFree (localOnly : Bool) : List Nat → Nat → Bool
@@ -14,7 +16,7 @@ def callFree (localOnly : Bool) : List Nat → Nat → Bool
      | some (i, _) => decide (i ≠ .staticcall) && (!localOnly || decide (i ≠ .extcodecopy))
      | none => b == 0 || b == 254) && callFree localOnly t (width b)
 
-variable {localOnly : Bool} {e f : Frame}
+variable {localOnly : Bool} {e f : Evm fork Meter}
 
 private theorem skipped (l : List Nat) (n : Nat) :
     callFree localOnly l n = callFree localOnly (l.drop n) 0 := by
@@ -74,7 +76,7 @@ private theorem pc_next {cd : Call} {l : List Nat} {i : Instr} {n : Nat} {m a : 
   all_goals cases h <;> first | exact Or.inl rfl | exact Or.inr (by assumption)
 
 -- Only the current stack head can be read by EXTCODECOPY in this step.
-private theorem frame_inputs (e : Frame) : ∃ cd : Call, Inputs cd e ∧ Accounts cd e := by
+private theorem frame_inputs (e : Evm fork Meter) : ∃ cd : Call, Inputs cd e ∧ Accounts cd e := by
   let addr := toAddressMasked (e.stack.val.headD 0)
   let ext := accountCode (recordAccountRead e addr) addr
   refine ⟨⟨mem e.message.data,e.message.data.size,e.message.value.toNat,
@@ -90,18 +92,18 @@ private theorem frame_inputs (e : Frame) : ∃ cd : Call, Inputs cd e ∧ Accoun
     have eq : e.stack.val.headD 0 = v := by simp [List.headD_eq_head?_getD,top]
     simp only [ext,addr,eq,read]
 
-private structure Safe (localOnly : Bool) (e : Frame) : Prop where
+private structure Safe (localOnly : Bool) (e : Evm fork Meter) : Prop where
   rel : StateRel (view e) e
   full : callFree localOnly (bytes e.code) 0 = true
   here : callFree localOnly ((bytes e.code).drop e.pc) 0 = true
 
-private theorem Safe.advance {r : Result} (h : Safe localOnly e)
-    (hs : EthLib.Execution.Evm.step .fusaka e = .ok r) :
+private theorem Safe.advance {r : StepResult fork Meter} (h : Safe localOnly e)
+    (hs : EthLib.Execution.Evm.step fork e = .ok r) :
     ∃ f, r = .next f ∧ (f.running = true → Safe localOnly f) := by
   have ok := h.here
   cases dec : decode ((bytes e.code).drop e.pc) with
   | none =>
-    suffices stop : EthLib.Execution.Evm.step .fusaka e = (.next <$> stopStep e) by
+    suffices stop : EthLib.Execution.Evm.step fork e = (.next <$> stopStep e) by
       rw [stop] at hs
       cases hs
       exact ⟨_,rfl,by intro bad; cases bad⟩
@@ -143,13 +145,13 @@ private theorem Safe.advance {r : Result} (h : Safe localOnly e)
         · obtain ⟨k,hk,safe⟩ := jump_scan _ 0 0 _ h.full dest
           rwa [hk,Nat.zero_add]
 
-private theorem safe_visit {msg : Msg} {s : TransactionState} {u : Substate} {g : Nat}
-    {result z : Frame} (ok : callFree localOnly (bytes msg.code) 0 = true)
-    (vis : Visit (start msg s u g) result e z) (live : e.running = true) :
+private theorem safe_visit {msg : Message fork} {s : TransactionState} {u : Substate} {g : Nat}
+    {result z : Evm fork Meter} (ok : callFree localOnly (bytes msg.code) 0 = true)
+    (vis : Visit (start (Meter := Meter) msg s u g) result e z) (live : e.running = true) :
     Safe localOnly e := by
   induction vis with
   | start =>
-    have rel : StateRel fresh (start msg s u g) := start_rel ..
+    have rel : StateRel fresh (start (Meter := Meter) msg s u g) := start_rel ..
     exact ⟨rel.machine ▸ rel,ok,ok⟩
   | next _ running hs _ ih =>
     obtain ⟨_,eq,next⟩ := (ih running).advance hs
@@ -159,17 +161,17 @@ private theorem safe_visit {msg : Msg} {s : TransactionState} {u : Substate} {g 
     obtain ⟨_,eq,_⟩ := (ih running).advance hs
     cases eq
 
-variable {msg : Msg} {s : TransactionState} {u : Substate} {g : Nat} {z : Frame}
+variable {msg : Message fork} {s : TransactionState} {u : Substate} {g : Nat} {z : Evm fork Meter}
 
 theorem discipline_of_callFree (ok : callFree localOnly (bytes msg.code) 0 = true) :
-    Discipline (start msg s u g) z := by
+    Discipline (start (Meter := Meter) msg s u g) z := by
   intro e f _ vis live ⟨dec,_⟩
   rw [AtCall,drop_eq] at dec
   exact absurd rfl (fall_scan (safe_visit ok vis live).here dec).1
 
 theorem matching_of_callFree {ch : Chain} {mode : Bool}
     (ok : callFree true (bytes msg.code) 0 = true) :
-    Matching ch (start msg s u g) z mode := by
+    Matching ch (start (Meter := Meter) msg s u g) z mode := by
   intro e f vis live _
   have here := (safe_visit ok vis live).here
   constructor

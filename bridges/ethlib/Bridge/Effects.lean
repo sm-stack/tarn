@@ -2,7 +2,9 @@ import Bridge.Step
 
 namespace Osaka
 open EthLib.Base EthLib.Execution.Evm Tarn GasCosts
-variable {cd : Call} {e : Frame}
+
+variable {fork : Fork} {Meter : Type} [GasMeter Meter] [LawfulGasMeter Meter] [Exact Meter] [Late fork]
+variable {cd : Call} {e : Evm fork Meter}
 
 theorem asGrow (m : ByteArray) (rs) :
     memoryExtend m (extendMemory m.size rs).expandBy = grow m rs := rfl
@@ -16,8 +18,10 @@ theorem pop_sim (h : StateRel (view e) e) :
   intro f hr
   rcases e with ⟨p, ⟨_|⟨x,s⟩, hs⟩,m,k,j,g,r,msg,o,t,a,u,z⟩
   · cases hr
-  simp only [popStep, popWord, Stack.pop, chargeGas, GasMeter.charge,
+  simp only [popStep, popWord, Stack.pop, chargeGas,
     bindIf, bindOk, bindErr, Pure.pure, Except.pure] at hr
+  generalize GasMeter.charge (Meter := Meter) _ _ = q at hr
+  cases q <;> try simp only [bindIf,bindDif,bindOk,bindErr] at hr
   repeat' first | (split at hr) | (cases hr; done)
   all_goals cases hr
   exact .next ⟨rfl,h.running,h.clean,h.aligned,h.flags⟩ rfl rfl
@@ -26,8 +30,10 @@ theorem jumpdest_sim (h : StateRel (view e) e) :
     Sim cd e .jumpdest 1 (jumpdestStep) := by
   intro f hr
   rcases e with ⟨p, ⟨s, hs⟩,m,k,j,g,r,msg,o,t,a,u,z⟩
-  simp only [jumpdestStep, chargeGas, GasMeter.charge,
+  simp only [jumpdestStep, chargeGas,
     bindIf, bindOk, bindErr, Pure.pure, Except.pure] at hr
+  generalize GasMeter.charge (Meter := Meter) _ _ = q at hr
+  cases q <;> try simp only [bindIf,bindDif,bindOk,bindErr] at hr
   repeat' first | (split at hr) | (cases hr; done)
   all_goals cases hr
   exact .next ⟨rfl,h.running,h.clean,h.aligned,h.flags⟩ rfl rfl
@@ -36,8 +42,10 @@ theorem callvalue_sim (h : StateRel (view e) e) (env : Inputs cd e) :
     Sim cd e .callvalue 1 (readFrame OPCODE_CALLVALUE fun e => e.message.value) := by
   intro f hr
   rcases e with ⟨p, ⟨s, hs⟩,m,k,j,g,r,msg,o,t,a,u,z⟩
-  simp only [readFrame, pushWord, Stack.push, bindDif, chargeGas, GasMeter.charge,
+  simp only [readFrame, pushWord, Stack.push, bindDif, chargeGas,
     bindIf, bindOk, bindErr, Pure.pure, Except.pure] at hr
+  generalize GasMeter.charge (Meter := Meter) _ _ = q at hr
+  cases q <;> try simp only [bindIf,bindDif,bindOk,bindErr] at hr
   repeat' first | (split at hr) | (cases hr; done)
   all_goals cases hr
   refine .next ⟨?_,h.running,h.clean,h.aligned,h.flags⟩ rfl rfl
@@ -47,8 +55,10 @@ theorem cdsize_sim (h : StateRel (view e) e) (env : Inputs cd e) :
     Sim cd e .cdsize 1 (readFrame OPCODE_CALLDATASIZE fun e => BitVec.ofNat 256 e.message.data.size) := by
   intro f hr
   rcases e with ⟨p, ⟨s, hs⟩,m,k,j,g,r,msg,o,t,a,u,z⟩
-  simp only [readFrame, pushWord, Stack.push, bindDif, chargeGas, GasMeter.charge,
+  simp only [readFrame, pushWord, Stack.push, bindDif, chargeGas,
     bindIf, bindOk, bindErr, Pure.pure, Except.pure] at hr
+  generalize GasMeter.charge (Meter := Meter) _ _ = q at hr
+  cases q <;> try simp only [bindIf,bindDif,bindOk,bindErr] at hr
   repeat' first | (split at hr) | (cases hr; done)
   all_goals cases hr
   refine .next ⟨?_,h.running,h.clean,h.aligned,h.flags⟩ rfl rfl
@@ -59,8 +69,10 @@ theorem cdload_sim (h : StateRel (view e) e) (env : Inputs cd e) :
   intro f hr
   rcases e with ⟨p, ⟨_|⟨x,s⟩, hs⟩,m,k,j,g,r,msg,o,t,a,u,z⟩
   · cases hr
-  simp only [calldataloadStep, pushWord, Stack.push, bindDif, popWord, Stack.pop, chargeGas, GasMeter.charge,
+  simp only [calldataloadStep, pushWord, Stack.push, bindDif, popWord, Stack.pop, chargeGas,
     bindIf, bindOk, bindErr, Pure.pure, Except.pure] at hr
+  generalize GasMeter.charge (Meter := Meter) _ _ = q at hr
+  cases q <;> try simp only [bindIf,bindDif,bindOk,bindErr] at hr
   repeat' first | (split at hr) | (cases hr; done)
   all_goals cases hr
   refine .next ⟨?_,h.running,h.clean,h.aligned,h.flags⟩ rfl rfl
@@ -71,8 +83,10 @@ theorem jump_sim (h : StateRel (view e) e) :
   intro f hr
   rcases e with ⟨p, ⟨_|⟨x,s⟩, hs⟩,m,k,j,g,r,msg,o,t,a,u,z⟩
   · cases hr
-  simp only [jumpStep, popWord, Stack.pop, chargeGas, GasMeter.charge,
+  simp only [jumpStep, popWord, Stack.pop, chargeGas,
     bindIf, bindOk, bindErr, Pure.pure, Except.pure] at hr
+  generalize GasMeter.charge (Meter := Meter) _ _ = q at hr
+  cases q <;> try simp only [bindIf,bindDif,bindOk,bindErr] at hr
   repeat' first | (split at hr) | (cases hr; done)
   all_goals cases hr
   all_goals
@@ -88,8 +102,10 @@ theorem jumpi_sim (h : StateRel (view e) e) :
   rcases e with ⟨p, ⟨_|⟨x,_|⟨y,s⟩⟩, hs⟩,m,k,j,g,r,msg,o,t,a,u,z⟩
   · cases hr
   · cases hr
-  simp only [jumpiStep, popWord, Stack.pop, chargeGas, GasMeter.charge,
+  simp only [jumpiStep, popWord, Stack.pop, chargeGas,
     bindIf, bindOk, bindErr, Pure.pure, Except.pure] at hr
+  generalize GasMeter.charge (Meter := Meter) _ _ = q at hr
+  cases q <;> try simp only [bindIf,bindDif,bindOk,bindErr] at hr
   repeat' first | (split at hr) | (cases hr; done)
   all_goals cases hr
   all_goals
@@ -104,8 +120,10 @@ theorem mload_sim (h : StateRel (view e) e) :
   intro f hr
   rcases e with ⟨p, ⟨_|⟨x,s⟩, hs⟩,m,k,j,g,r,msg,o,t,a,u,z⟩
   · cases hr
-  simp only [mloadStep, chargeGasAndMemory, pushWord, Stack.push, bindDif, popWord, Stack.pop, chargeGas, GasMeter.charge,
+  simp only [mloadStep, chargeGasAndMemory, pushWord, Stack.push, bindDif, popWord, Stack.pop, chargeGas,
     bindIf, bindOk, bindErr, Pure.pure, Except.pure] at hr
+  generalize GasMeter.charge (Meter := Meter) _ _ = q at hr
+  cases q <;> try simp only [bindIf,bindDif,bindOk,bindErr] at hr
   repeat' first | (split at hr) | (cases hr; done)
   all_goals cases hr
   have hg := growth m [(x,32)] h.aligned
@@ -119,8 +137,10 @@ theorem mstore_sim (h : StateRel (view e) e) :
   rcases e with ⟨p, ⟨_|⟨x,_|⟨y,s⟩⟩, hs⟩,m,k,j,g,r,msg,o,t,a,u,z⟩
   · cases hr
   · cases hr
-  simp only [mstoreStep, chargeGasAndMemory, popWord, Stack.pop, chargeGas, GasMeter.charge,
+  simp only [mstoreStep, chargeGasAndMemory, popWord, Stack.pop, chargeGas,
     bindIf, bindOk, bindErr, Pure.pure, Except.pure] at hr
+  generalize GasMeter.charge (Meter := Meter) _ _ = q at hr
+  cases q <;> try simp only [bindIf,bindDif,bindOk,bindErr] at hr
   repeat' first | (split at hr) | (cases hr; done)
   all_goals cases hr
   have hg := growth m [(x,32)] h.aligned
@@ -135,8 +155,10 @@ theorem mstore8_sim (h : StateRel (view e) e) :
   rcases e with ⟨p, ⟨_|⟨x,_|⟨y,s⟩⟩, hs⟩,m,k,j,g,r,msg,o,t,a,u,z⟩
   · cases hr
   · cases hr
-  simp only [mstore8Step, chargeGasAndMemory, popWord, Stack.pop, chargeGas, GasMeter.charge,
+  simp only [mstore8Step, chargeGasAndMemory, popWord, Stack.pop, chargeGas,
     bindIf, bindOk, bindErr, Pure.pure, Except.pure] at hr
+  generalize GasMeter.charge (Meter := Meter) _ _ = q at hr
+  cases q <;> try simp only [bindIf,bindDif,bindOk,bindErr] at hr
   repeat' first | (split at hr) | (cases hr; done)
   all_goals cases hr
   have hg := growth m [(x,1)] h.aligned
@@ -152,8 +174,10 @@ theorem mcopy_sim (h : StateRel (view e) e) :
   · cases hr
   · cases hr
   · cases hr
-  simp only [mcopyStep, chargeGasAndMemory, popWord, Stack.pop, chargeGas, GasMeter.charge,
+  simp only [mcopyStep, chargeGasAndMemory, popWord, Stack.pop, chargeGas,
     bindIf, bindOk, bindErr, Pure.pure, Except.pure] at hr
+  generalize GasMeter.charge (Meter := Meter) _ _ = q at hr
+  cases q <;> try simp only [bindIf,bindDif,bindOk,bindErr] at hr
   repeat' first | (split at hr) | (cases hr; done)
   all_goals cases hr
   have hg := growth m [(y,w),(x,w)] h.aligned
@@ -169,8 +193,10 @@ theorem codecopy_sim (h : StateRel (view e) e) :
   · cases hr
   · cases hr
   · cases hr
-  simp only [copyToMemory, chargeGasAndMemory, popWord, Stack.pop, chargeGas, GasMeter.charge,
+  simp only [copyToMemory, chargeGasAndMemory, popWord, Stack.pop, chargeGas,
     bindIf, bindOk, bindErr, Pure.pure, Except.pure] at hr
+  generalize GasMeter.charge (Meter := Meter) _ _ = q at hr
+  cases q <;> try simp only [bindIf,bindDif,bindOk,bindErr] at hr
   repeat' first | (split at hr) | (cases hr; done)
   all_goals cases hr
   have hg := growth m [(x,w)] h.aligned
@@ -188,8 +214,10 @@ theorem cdcopy_sim (h : StateRel (view e) e) (env : Inputs cd e) :
   · cases hr
   · cases hr
   · cases hr
-  simp only [copyToMemory, chargeGasAndMemory, popWord, Stack.pop, chargeGas, GasMeter.charge,
+  simp only [copyToMemory, chargeGasAndMemory, popWord, Stack.pop, chargeGas,
     bindIf, bindOk, bindErr, Pure.pure, Except.pure] at hr
+  generalize GasMeter.charge (Meter := Meter) _ _ = q at hr
+  cases q <;> try simp only [bindIf,bindDif,bindOk,bindErr] at hr
   repeat' first | (split at hr) | (cases hr; done)
   all_goals cases hr
   have hg := growth m [(x,w)] h.aligned
@@ -206,8 +234,10 @@ theorem keccak_sim (h : StateRel (view e) e) (env : Inputs cd e) :
   rcases e with ⟨p, ⟨_|⟨x,_|⟨y,s⟩⟩, hs⟩,m,k,j,g,r,msg,o,t,a,u,z⟩
   · cases hr
   · cases hr
-  simp only [keccak256Step, chargeGasAndMemory, pushWord, Stack.push, bindDif, popWord, Stack.pop, chargeGas, GasMeter.charge,
+  simp only [keccak256Step, chargeGasAndMemory, pushWord, Stack.push, bindDif, popWord, Stack.pop, chargeGas,
     bindIf, bindOk, bindErr, Pure.pure, Except.pure] at hr
+  generalize GasMeter.charge (Meter := Meter) _ _ = q at hr
+  cases q <;> try simp only [bindIf,bindDif,bindOk,bindErr] at hr
   repeat' first | (split at hr) | (cases hr; done)
   all_goals cases hr
   have hg := growth m [(x, y)] h.aligned
@@ -223,8 +253,10 @@ theorem ret_sim (h : StateRel (view e) e) :
   rcases e with ⟨p, ⟨_|⟨x,_|⟨y,s⟩⟩, hs⟩,m,k,j,g,r,msg,o,t,a,u,z⟩
   · cases hr
   · cases hr
-  simp only [returnStep, haltWithOutput, chargeGasAndMemory, popWord, Stack.pop, chargeGas, GasMeter.charge,
+  simp only [returnStep, haltWithOutput, chargeGasAndMemory, popWord, Stack.pop, chargeGas,
     bindIf, bindOk, bindErr, Pure.pure, Except.pure] at hr
+  generalize GasMeter.charge (Meter := Meter) _ _ = q at hr
+  cases q <;> try simp only [bindIf,bindDif,bindOk,bindErr] at hr
   repeat' first | (split at hr) | (cases hr; done)
   all_goals cases hr
   have hg := growth m [(x, y)] h.aligned
@@ -251,8 +283,10 @@ theorem revert_sim (h : StateRel (view e) e) :
   rcases e with ⟨p, ⟨_|⟨x,_|⟨y,s⟩⟩, hs⟩,m,k,j,g,r,msg,o,t,a,u,z⟩
   · cases hr
   · cases hr
-  simp only [revertStep, haltWithOutput, chargeGasAndMemory, popWord, Stack.pop, chargeGas, GasMeter.charge,
+  simp only [revertStep, haltWithOutput, chargeGasAndMemory, popWord, Stack.pop, chargeGas,
     bindIf, bindOk, bindErr, Pure.pure, Except.pure] at hr
+  generalize GasMeter.charge (Meter := Meter) _ _ = q at hr
+  cases q <;> try simp only [bindIf,bindDif,bindOk,bindErr] at hr
   repeat' first | (split at hr) | (cases hr; done)
   all_goals cases hr
   have hg := growth m [(x, y)] h.aligned
@@ -263,7 +297,7 @@ theorem revert_sim (h : StateRel (view e) e) :
   exact .done ⟨rfl,rfl,eq,fun h => by cases h⟩
 
 
-def Accounts (cd : Call) (e : Frame) : Prop :=
+def Accounts (cd : Call) (e : Evm fork Meter) : Prop :=
   ∀ (v : U256) (b : ByteArray), e.stack.val.head? = some v →
     accountCode (recordAccountRead e (toAddressMasked v)) (toAddressMasked v) = .ok b →
     cd.chain.codeAt (v.toNat % 2^160) = bytes b
@@ -276,11 +310,11 @@ theorem extcodecopy_sim (h : StateRel (view e) e) (accounts : Accounts cd e) :
   · cases hr
   · cases hr
   · cases hr
-  have berlin : Fork.fusaka ≥ .berlin := by decide
-  simp only [extcodecopyStep, popWord, Stack.pop, accessAddress, berlin, ↓reduceIte,
-    chargeGasAndMemory, chargeGas, GasMeter.charge, bindIf, bindOk, bindErr, Pure.pure,
+  simp only [extcodecopyStep, popWord, Stack.pop, accessAddress, Late.berlin, ↓reduceIte,
+    chargeGasAndMemory, chargeGas, bindIf, bindOk, bindErr, Pure.pure,
     Except.pure] at hr
-  split at hr
+  generalize GasMeter.charge (Meter := Meter) _ _ = q at hr
+  cases q <;> try simp only [bindIf,bindDif,bindOk,bindErr] at hr
   · cases hr
   obtain ⟨b,hb,hr⟩ := bind_ok_iff.mp hr
   cases hr

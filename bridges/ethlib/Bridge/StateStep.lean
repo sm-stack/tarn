@@ -6,33 +6,35 @@ namespace Osaka.Tx
 open EthLib.Base EthLib.Execution.Evm Tarn.Tx GasCosts
 open Tarn hiding Address U256 Bytes32
 
-abbrev state (e : Frame) (s : Own) : EVM.State := EVM.frame (view e) s (bytes e.returnData)
+variable {fork : Fork} {Meter : Type} [GasMeter Meter] [LawfulGasMeter Meter] [Exact Meter] [Late fork]
+
+abbrev state (e : Evm fork Meter) (s : Own) : EVM.State := EVM.frame (view e) s (bytes e.returnData)
 
 /-- For a concrete frame, which nothing then has to unfold. -/
-theorem Rel.here {cd : TxCall} {e : Frame} {s : Own} (base : StateRel (view e) e) (env : Env cd e)
+theorem Rel.here {cd : TxCall} {e : Evm fork Meter} {s : Own} (base : StateRel (view e) e) (env : Env cd e)
     (world : World e.message.currentTarget s e.state e.substate) : Rel cd (state e s) e :=
   ⟨base,env,world,rfl⟩
 
 /-- The instruction where the frame stands. A PUSH takes more than one byte
     and is not one of these. -/
-abbrev Fetches (e : Frame) (op : EVM.Instr) : Prop :=
+abbrev Fetches (e : Evm fork Meter) (op : EVM.Instr) : Prop :=
   EVM.fetch (bytes e.code) e.pc = some (op,e.pc+1)
 
-theorem steps {cd : TxCall} {e : Frame} {s : Own} {op : EVM.Instr} (h : Fetches e op) :
+theorem steps {cd : TxCall} {e : Evm fork Meter} {s : Own} {op : EVM.Instr} (h : Fetches e op) :
     EVM.step cd (bytes e.code) (state e s) = EVM.execute cd (bytes e.code) (state e s) (e.pc+1) op := by
   rw [EVM.step,show EVM.fetch (bytes e.code) (state e s).pc = _ from h]
 
-def Advances (cd : TxCall) (e f : Frame) (action : EVM.Action) : Prop :=
+def Advances (cd : TxCall) (e f : Evm fork Meter) (action : EVM.Action) : Prop :=
   ∃ s, action = .next (state f s) ∧ Rel cd (state f s) f ∧ f.code = e.code ∧ f.message = e.message
 
-def Exceptional (f : Frame) := ∃ prior : Frame, ∃ err, f = exceptionalHalt prior err
+def Exceptional (f : Evm fork Meter) := ∃ prior : Evm fork Meter, ∃ err, f = exceptionalHalt prior err
 
-theorem Exceptional.failed {f : Frame} (h : Exceptional f) : f.error ≠ none := by
+theorem Exceptional.failed {f : Evm fork Meter} (h : Exceptional f) : f.error ≠ none := by
   obtain ⟨_,_,rfl⟩ := h
   intro eq; cases eq
 
-def Local (op : EVM.Instr) (run : Frame → Except EvmError Frame) :=
-  ∀ {cd : TxCall} {e f : Frame} {s : Own}, Rel cd (state e s) e → run e = .ok f →
+def Local (op : EVM.Instr) (run : Evm fork Meter → Except EvmError (Evm fork Meter)) :=
+  ∀ {cd : TxCall} {e f : Evm fork Meter} {s : Own}, Rel cd (state e s) e → run e = .ok f →
     (op = .sstore → ¬ Exceptional f) →
       Advances cd e f (EVM.execute cd (bytes e.code) (state e s) (e.pc+1) op)
 
@@ -59,24 +61,30 @@ theorem signextend_eq (b x : U256) : (signextend b x).toNat = EVM.signextendW b.
     exact Nat.mod_eq_of_lt (by omega)
 
 /-- SIGNEXTEND, which the stock decoder does not have. -/
-theorem signextend_step : Local .signextend (binaryOp OPCODE_SIGNEXTEND signextend) := by
+theorem signextend_step : Local (fork := fork)
+    (Meter := Meter) .signextend (binaryOp OPCODE_SIGNEXTEND signextend) := by
   intro cd e f s h hr _
   rcases e with ⟨p, ⟨_|⟨x,_|⟨y,st⟩⟩, hs⟩,m,k,j,g,r,msg,o,t,a,u,z⟩
   · cases hr
   · cases hr
-  simp only [binaryOp, popWord, Stack.pop, chargeGas, GasMeter.charge, pushWord, Stack.push,
+  simp only [binaryOp, popWord, Stack.pop, chargeGas, pushWord, Stack.push,
     bindIf, bindDif, bindOk, bindErr, Pure.pure, Except.pure] at hr
+  generalize GasMeter.charge (Meter := Meter) _ _ = q at hr
+  cases q <;> try simp only [bindIf,bindDif,bindOk,bindErr] at hr
   repeat' first | (split at hr) | (cases hr; done)
   all_goals cases hr
   refine ⟨s, ?_, ⟨⟨rfl,h.base.running,h.base.clean,h.base.aligned,h.base.flags⟩,
     h.env.move rfl,h.world,rfl⟩,rfl,rfl⟩
   simp only [state, EVM.frame, view, EVM.execute, advance, List.map_cons, signextend_eq]
 
-theorem caller_step : Local .caller (readFrame OPCODE_CALLER fun e => e.message.caller.toU256) := by
+theorem caller_step : Local (fork := fork)
+    (Meter := Meter) .caller (readFrame OPCODE_CALLER fun e => e.message.caller.toU256) := by
   intro cd e f s h hr _
   rcases e with ⟨p, ⟨st, hs⟩,m,k,j,g,r,msg,o,t,a,u,z⟩
-  simp only [readFrame, chargeGas, GasMeter.charge, bindIf, bindOk, bindErr,
+  simp only [readFrame, chargeGas, bindIf, bindOk, bindErr,
     Pure.pure, Except.pure, pushWord, Stack.push, bindDif] at hr
+  generalize GasMeter.charge (Meter := Meter) _ _ = q at hr
+  cases q <;> try simp only [bindIf,bindDif,bindOk,bindErr] at hr
   repeat' first | (split at hr) | (cases hr; done)
   all_goals cases hr
   refine ⟨s, ?_, ⟨⟨rfl,h.base.running,h.base.clean,h.base.aligned,h.base.flags⟩,
@@ -86,11 +94,14 @@ theorem caller_step : Local .caller (readFrame OPCODE_CALLER fun e => e.message.
   simp only [state, EVM.frame, view, EVM.execute, advance, eq]
   <;> rfl
 
-theorem address_step : Local .address (readFrame OPCODE_ADDRESS fun e => e.message.currentTarget.toU256) := by
+theorem address_step : Local (fork := fork)
+    (Meter := Meter) .address (readFrame OPCODE_ADDRESS fun e => e.message.currentTarget.toU256) := by
   intro cd e f s h hr _
   rcases e with ⟨p, ⟨st, hs⟩,m,k,j,g,r,msg,o,t,a,u,z⟩
-  simp only [readFrame, chargeGas, GasMeter.charge, bindIf, bindOk, bindErr,
+  simp only [readFrame, chargeGas, bindIf, bindOk, bindErr,
     Pure.pure, Except.pure, pushWord, Stack.push, bindDif] at hr
+  generalize GasMeter.charge (Meter := Meter) _ _ = q at hr
+  cases q <;> try simp only [bindIf,bindDif,bindOk,bindErr] at hr
   repeat' first | (split at hr) | (cases hr; done)
   all_goals cases hr
   refine ⟨s, ?_, ⟨⟨rfl,h.base.running,h.base.clean,h.base.aligned,h.base.flags⟩,
@@ -100,13 +111,15 @@ theorem address_step : Local .address (readFrame OPCODE_ADDRESS fun e => e.messa
   simp only [state, EVM.frame, view, EVM.execute, advance, eq]
   <;> rfl
 
-theorem sload_step : Local .sload sloadStep := by
+theorem sload_step : Local (fork := fork) (Meter := Meter) .sload sloadStep := by
   intro cd e f s h hr _
   rcases e with ⟨p, ⟨_|⟨x,st⟩, hs⟩,m,k,j,g,r,msg,o,t,a,u,z⟩
   · cases hr
-  simp only [sloadStep, chargeGas, GasMeter.charge, bindIf, bindOk, bindErr,
+  simp only [sloadStep, chargeGas, bindIf, bindOk, bindErr,
     Pure.pure, Except.pure, popWord, Stack.pop, pushWord, Stack.push, bindDif,
-    accessStorageKey, show Fork.fusaka ≥ .berlin by decide, ↓reduceIte] at hr
+    accessStorageKey, Late.berlin, ↓reduceIte] at hr
+  generalize GasMeter.charge (Meter := Meter) _ _ = q at hr
+  cases q <;> try simp only [bindIf,bindDif,bindOk,bindErr] at hr
   repeat' first | (split at hr) | (cases hr; done)
   all_goals cases hr
   refine ⟨s, ?_, ⟨⟨rfl,h.base.running,h.base.clean,h.base.aligned,h.base.flags⟩,
@@ -116,12 +129,14 @@ theorem sload_step : Local .sload sloadStep := by
   simp only [state, EVM.frame, view, EVM.execute, advance, List.map_cons, eq]
   <;> rfl
 
-theorem tload_step : Local .tload tloadStep := by
+theorem tload_step : Local (fork := fork) (Meter := Meter) .tload tloadStep := by
   intro cd e f s h hr _
   rcases e with ⟨p, ⟨_|⟨x,st⟩, hs⟩,m,k,j,g,r,msg,o,t,a,u,z⟩
   · cases hr
-  simp only [tloadStep, chargeGas, GasMeter.charge, bindIf, bindOk, bindErr,
+  simp only [tloadStep, chargeGas, bindIf, bindOk, bindErr,
     Pure.pure, Except.pure, popWord, Stack.pop, pushWord, Stack.push, bindDif] at hr
+  generalize GasMeter.charge (Meter := Meter) _ _ = q at hr
+  cases q <;> try simp only [bindIf,bindDif,bindOk,bindErr] at hr
   repeat' first | (split at hr) | (cases hr; done)
   all_goals cases hr
   refine ⟨s, ?_, ⟨⟨rfl,h.base.running,h.base.clean,h.base.aligned,h.base.flags⟩,
@@ -131,13 +146,15 @@ theorem tload_step : Local .tload tloadStep := by
   simp only [state, EVM.frame, view, EVM.execute, advance, List.map_cons, eq]
   <;> rfl
 
-theorem tstore_step : Local .tstore tstoreStep := by
+theorem tstore_step : Local (fork := fork) (Meter := Meter) .tstore tstoreStep := by
   intro cd e f s h hr _
   rcases e with ⟨p, ⟨_|⟨x,_|⟨y,st⟩⟩, hs⟩,m,k,j,g,r,msg,o,t,a,u,z⟩
   · cases hr
   · cases hr
-  simp only [tstoreStep, chargeGas, GasMeter.charge, bindIf, bindOk, bindErr,
+  simp only [tstoreStep, chargeGas, bindIf, bindOk, bindErr,
     Pure.pure, Except.pure, popWord, Stack.pop] at hr
+  generalize GasMeter.charge (Meter := Meter) _ _ = q at hr
+  cases q <;> try simp only [bindIf,bindDif,bindOk,bindErr] at hr
   repeat' first | (split at hr) | (cases hr; done)
   all_goals cases hr
   refine ⟨s.tstore x.toNat y.toNat, ?_, ⟨⟨rfl,h.base.running,h.base.clean,h.base.aligned,h.base.flags⟩,
@@ -146,7 +163,7 @@ theorem tstore_step : Local .tstore tstoreStep := by
   simp only [state, EVM.frame, view, List.map_cons, h.env.static]
   split <;> first | contradiction | rfl
 
-theorem sstore_step : Local .sstore sstoreStep := by
+theorem sstore_step : Local (fork := fork) (Meter := Meter) .sstore sstoreStep := by
   intro cd e f s h hr clean
   obtain ⟨_,x,e₁,y,e₂,hx,hy,_,rest⟩ := sstoreStep_eq_ok hr
   rcases rest with ⟨e₄,e₅,t',gas,cost,live,write,rfl⟩ | ⟨err,_,rfl⟩
@@ -156,10 +173,11 @@ theorem sstore_step : Local .sstore sstoreStep := by
     · cases hx
     · cases hx; cases hy
     cases hx; cases hy; cases hg; cases hc
+    simp only [accessStorageKey,Late.berlin,ite_true] at live
     change msg.isStatic = false at live
     have stat := h.env.static.trans live
     simp only [advance, refillStateGas, recordStorageRead, accessStorageKey,
-      show Fork.fusaka ≥ .berlin by decide, ↓reduceIte] at write ⊢
+      Late.berlin, ↓reduceIte] at write ⊢
     cases hw : (a.recordStorageRead msg.currentTarget (U256.toBeBytes x)).setStorage
         msg.currentTarget (U256.toBeBytes x) y with
     | error => rw [hw] at write; cases write
@@ -174,7 +192,7 @@ theorem sstore_step : Local .sstore sstoreStep := by
         exact ⟨wp.slot,wp.temp,wp.balance,wp.logs⟩
   · exact False.elim (clean rfl ⟨_,err,rfl⟩)
 
-private theorem topics {e f : Frame} {ts : List Hash32} {n : Nat}
+private theorem topics {e f : Evm fork Meter} {ts : List Hash32} {n : Nat}
     (h : popTopics e n = .ok (ts,f)) :
     ∃ l : List U256, splitN n (e.stack.val.map BitVec.toNat) =
       some (l.map BitVec.toNat, f.stack.val.map BitVec.toNat) ∧
@@ -193,7 +211,7 @@ private theorem topics {e f : Frame} {ts : List Hash32} {n : Nat}
     dsimp only at sp
     exact ⟨x::l,by simp only [List.map_cons, splitN, sp],rfl,eq⟩
 
-theorem log_step (n : Nat) : Local (.log n) (logStep n) := by
+theorem log_step (n : Nat) : Local (fork := fork) (Meter := Meter) (.log n) (logStep n) := by
   intro cd e f s h hr _
   rcases e with ⟨p, ⟨_|⟨x,_|⟨y,st⟩⟩, hs⟩,m,k,j,g,r,msg,o,t,a,u,z⟩
   · cases hr
@@ -208,8 +226,10 @@ theorem log_step (n : Nat) : Local (.log n) (logStep n) := by
   rename_i le
   obtain ⟨took,left⟩ := Prod.mk.inj (Option.some.inj sp)
   rw [eq] at hr
-  simp only [chargeGasAndMemory,chargeGas,GasMeter.charge,bindIf,bindOk,bindErr,
+  simp only [chargeGasAndMemory,chargeGas,bindIf,bindOk,bindErr,
     Pure.pure,Except.pure,asGrow] at hr
+  generalize GasMeter.charge (Meter := Meter) _ _ = q at hr
+  cases q <;> try simp only [bindIf,bindDif,bindOk,bindErr,asGrow] at hr
   repeat' first | (split at hr) | (cases hr; done)
   all_goals cases hr
   have hg := growth m [(x,y)] h.base.aligned

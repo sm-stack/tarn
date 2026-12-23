@@ -12,6 +12,8 @@ open EthLib.Base EthLib.Execution.Evm EthLib.Execution.State Tarn.Tx
 open EthLib.Cryptography.Hash.Keccak (keccak256)
 open Tarn hiding Address U256 Bytes32
 
+variable {fork : Fork} {Meter : Type} [GasMeter Meter] [LawfulGasMeter Meter] [Exact Meter] [Late fork]
+
 /-- The address of EIP-1014 for a chain that hashes by `hash`. -/
 def create2At (hash : List Nat → Nat) (self salt : Nat) (init : List Nat) : Nat :=
   hash (255 :: (bytesOf 20 self ++ bytesOf 32 salt ++ bytesOf 32 (hash init % W))) % 2^160
@@ -67,7 +69,7 @@ theorem create2_word {hash : List Nat → Nat} (same : ∀ b, hash (bytes b) % W
   rw [create2At,← pre]
   exact (congrArg (· % 2^160) eq.symm).trans (Nat.mod_mod_of_dvd _ (by decide))
 
-variable {cd : TxCall} {s : Own} {e f : Frame}
+variable {cd : TxCall} {s : Own} {e f : Evm fork Meter}
 
 /-- A contract that CREATE2 made is where EIP-1014 says: the address follows
     from the maker, the salt and the initcode, and from no nonce. -/
@@ -114,31 +116,40 @@ theorem create_answer {value addr : Nat} {init : List Nat} {st : Store} {added :
       | ok a => exact fun h => congrArg _ (Except.ok.inj h)
 
 /-- Preparation gives the new account a nonce. -/
-theorem prepared_alive {t p : TransactionState} {a : Address} (h : prepareCreation .fusaka t a = .ok p) :
+theorem prepared_alive {t p : TransactionState} {a : Address} (h : prepareCreation fork t a = .ok p) :
     Occupied a p := by
   unfold prepareCreation at h
-  simp only [show Fork.fusaka ≥ .spuriousDragon by decide,ite_true] at h
+  simp only [show fork ≥ .spuriousDragon from Late.spuriousDragon,ite_true] at h
   have h := mapped h
   left
   rw [changed (f := fun x => .ok {x with nonce := x.nonce + 1}) rfl (.inl (Nat.succ_ne_zero _)) h]
   exact Nat.succ_ne_zero _
 
 /-- The initcode's first frame: its account is wiped, and has a nonce. -/
-def Builds (c : Frame) (msg : Msg) : Prop := ∀ q,
-  prepareCreation .fusaka c.state msg.currentTarget = .ok q →
-    ∃ cd : TxCall, Env cd (start msg q c.substate.child msg.gas) ∧
-      ∀ z, RunsFrame (start msg q c.substate.child msg.gas) z →
-        Matches cd.chain (start msg q c.substate.child msg.gas) z false ∧
-          Discipline (start msg q c.substate.child msg.gas) z
+def Builds (c : Evm fork Meter) (msg : Message fork) : Prop := ∀ q,
+  prepareCreation fork c.state msg.currentTarget = .ok q →
+    ∃ cd : TxCall, Env cd (start (Meter := Meter) msg q c.substate.child msg.gas) ∧
+      ∀ z, RunsFrame (start (Meter := Meter) msg q c.substate.child msg.gas) z →
+        Matches cd.chain (start (Meter := Meter) msg q c.substate.child msg.gas) z false ∧
+          Discipline (start (Meter := Meter) msg q c.substate.child msg.gas) z ∧
+          SmallInit (start (Meter := Meter) msg q c.substate.child msg.gas) z
+
+/-- From Glamsterdam the address is not that of the system. -/
+class Elsewhere (fork : Fork) (addr : Nat) : Prop where
+  apart : .glamsterdam ≤ fork → addr ≠ SYSTEM_ADDRESS.toU256.toNat
+
+theorem Elsewhere.of_eq {a b : Nat} (h : a = b) [Elsewhere fork b] : Elsewhere fork a := h ▸ ‹_›
+
+instance {addr : Nat} : Elsewhere .fusaka addr := ⟨fun late => absurd late (by decide)⟩
 
 /-- A factory whose child has a proved constructor. Where the creation
     answers an address, the constructor ran there from empty storage, the
     account has the code it returned and the storage it left. -/
 theorem factory_installs {addr : Nat} {salt : Option Nat} {init : List Nat} {st : Store}
-    {added : List Tarn.Tx.Log} {out : TxCall → Own → Run}
+    {added : List Tarn.Tx.Log} {out : TxCall → Own → Run} [away : Elsewhere fork addr]
     (runs : ∀ cd s, Tarn.Tx.Runs cd s init (out cd s))
     (h : Answered s e f (.create 0 salt init) (.ok addr st added))
-    (builds : ∀ c msg k, EthLib.Execution.Evm.step .fusaka e = .ok (.child c msg k) →
+    (builds : ∀ c msg k, EthLib.Execution.Evm.step fork e = .ok (.child c msg k) →
       msg.target = none → bytes msg.code = init → Builds c msg) :
     ∃ (a : Address) (cd' : TxCall) (s₀ : Own) (u : Substate), addr = a.toU256.toNat ∧
       ¬ Occupied a e.state ∧ cd'.self % 2^160 = addr ∧ cd'.value = 0 ∧ cd'.static = false ∧
@@ -152,8 +163,9 @@ theorem factory_installs {addr : Nat} {salt : Option Nat} {init : List Nat} {st 
   | refused => cases r
   | @ran c msg k child hs starts body back =>
     obtain ⟨good,rfl,_⟩ := r
+    have : Apart fork msg.currentTarget := ⟨fun late eq => away.apart late (by rw [eq])⟩
     have value : msg.value = 0 := by rw [starts.value]; exact BitVec.eq_of_toNat_eq hv
-    have ordinary : precompileAddress .fusaka msg = none := by
+    have ordinary : precompileAddress fork msg = none := by
       unfold precompileAddress; rw [starts.plain]; rfl
     obtain ⟨state,_⟩ := starts.returns back
     cases ChildRun.parts body with
@@ -166,16 +178,16 @@ theorem factory_installs {addr : Nat} {salt : Option Nat} {init : List Nat} {st 
         rcases serves with ⟨_,ex⟩ | ⟨_,_,_,bad⟩
         case inr => exact absurd ordinary bad
         obtain ⟨cd',env,rest⟩ := builds _ _ _ hs starts.target ((starts.init aligned).trans hi) _ prep
-        obtain ⟨matching,guarded⟩ := rest z ⟨msg.gas,Nat.le_refl _,ex⟩
+        obtain ⟨matching,guarded,small⟩ := rest z ⟨msg.gas,start_held ..,ex⟩
         have world : World msg.currentTarget ⟨(seen msg.currentTarget p).store,[]⟩ p c.substate.child :=
           World.of_seen rfl
         have started : Occupied msg.currentTarget p := prepared_alive prep
         have held := creation_runs value ordinary prep ex ends
         obtain ⟨_,run⟩ := held
         have ran := creation_ran value ordinary run good prep ex
-        have agree := no_oog_forgery_under_arbitrary_gas
+        have agree := no_oog_forgery
           (⟨hi.symm.trans (starts.init aligned).symm,env,world,ex,matching,started⟩ :
-            Execution cd' _ init msg p c.substate.child msg.gas z false) (runs cd' _) guarded ran
+            Execution cd' _ init msg p c.substate.child msg.gas z false) (runs cd' _) small guarded ran
         refine ⟨msg.currentTarget,cd',⟨(seen msg.currentTarget p).store,[]⟩,child.substate,rfl,starts.free,env.self,?_,env.static.trans starts.calm,?_,?_,rfl,?_⟩
         · rw [env.value]; exact (congrArg BitVec.toNat value)
         · rw [env.sender]; exact congrArg (·.toU256.toNat) starts.sender

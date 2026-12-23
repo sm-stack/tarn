@@ -3,9 +3,11 @@ import Bridge.Refinement
 namespace Osaka
 open EthLib.Base EthLib.Execution.Evm Tarn
 
+variable {fork : Fork} {Meter : Type} [GasMeter Meter] [LawfulGasMeter Meter] [Exact Meter] [Late fork]
+
 -- These are the syntactic restrictions imposed by Tarn.decode and
 -- Tarn.execI on the successful paths. No Tarn execution is assumed.
-def Covered (ch : Chain) (root result : Frame) : Prop :=
+def Covered (ch : Chain) (root result : Evm fork Meter) : Prop :=
   ∀ ⦃e z⦄, Visit root result e z → e.running = true → z.error = none →
     (∃ i n, decode (Tarn.drop e.pc (bytes e.code)) = some (i,n)) ∧
     (AtCall e → ∀ a : Args, e.stack.val = a.stack →
@@ -33,14 +35,14 @@ theorem exec_more (cd : Call) (code : List Nat) : ∀ (fuel k : Nat) (m : Machin
       | done o => rw [hs] at h; simpa [hs] using h
       | fail => rw [hs] at h; simp at h
 
-theorem ChildRun.gas {c child : Frame} {msg : Msg} (h : ChildRun c msg child) :
-    child.gas ≤ msg.gas := by
+theorem ChildRun.gas {c child : Evm fork Meter} {msg : Message fork} (h : ChildRun c msg child) :
+    GasMeter.gasHeld child.gas ≤ msg.gas := by
   obtain ⟨b,hb,h⟩ := h
   cases he : children b c msg hb with
   | error => rw [he] at h; cases h
   | ok v => rw [he] at h; cases h; exact v.property
 
-theorem call_reaches {cd : Call} {e c child : Frame} {msg : Msg} {k : Resume} {a : Args}
+theorem call_reaches {cd : Call} {e c child : Evm fork Meter} {msg : Message fork} {k : Resume fork Meter} {a : Args}
     (h : StateRel (view e) e) (dec : AtCall e) (p : Prepared e c msg k a)
     (body : ChildRun c msg child) (target : Target cd.chain a c msg)
     (good : child.error = none)
@@ -85,10 +87,10 @@ theorem call_reaches {cd : Call} {e c child : Frame} {msg : Msg} {k : Resume} {a
       ↓reduceIte, ite_eq_right (Nat.not_le.mpr low), hp, nonempty hp, Bool.false_eq_true, hs]
     cases y <;> exact ht
 
-theorem reflect_run {ch : Chain} {root result : Frame}
+theorem reflect_run {ch : Chain} {root result : Evm fork Meter}
     (matchingEnv : Matching ch root result false)
     (guarded : Discipline root result) (covered : Covered ch root result)
-    {e z : Frame} {cd : Call} (chain : cd.chain = ch) (env : Inputs cd e)
+    {e z : Evm fork Meter} {cd : Call} (chain : cd.chain = ch) (env : Inputs cd e)
     (rel : StateRel (view e) e) (vis : Visit root result e z)
     (loop : RunsFrame e z) (success : z.error = none) :
     ∃ out, Reaches cd (bytes e.code) (view e) out ∧ SameOutcome out z := by
@@ -126,8 +128,10 @@ theorem reflect_run {ch : Chain} {root result : Frame}
   | @child c msg k child f hs body back tail =>
     have lower := step_decreases _ live hs
     have sublt : measure (initial c msg) < measure e := by
-      have lt : msg.gas < e.gas := lower.1
-      change 2 * msg.gas + 1 < 2 * e.gas + e.running.toNat
+      have lt : msg.gas < GasMeter.gasHeld e.gas := lower.1
+      change 2 * GasMeter.gasHeld (GasMeter.start (Meter := Meter) msg.gas msg.reservoir) + 1 <
+        2 * GasMeter.gasHeld e.gas + e.running.toNat
+      rw [LawfulGasMeter.gasHeld_start]
       omega
     have lt : measure f < measure e := lower.2 child f body.gas back
     cases single_step rel env (fun eq => acc cd chain n (eq ▸ dec)) dec hs with

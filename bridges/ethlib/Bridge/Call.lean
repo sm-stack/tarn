@@ -3,16 +3,19 @@ import Bridge.Loop
 namespace Osaka
 open EthLib.Base EthLib.Execution.Evm Tarn
 
-theorem grant_eq (requested left memory extra : Nat) (paid : extra + memory ≤ left) :
-    (messageCallGas .fusaka 0 requested left memory extra).subCall =
+variable {fork : Fork} {Meter : Type} [GasMeter Meter] [LawfulGasMeter Meter] [Exact Meter] [Late fork]
+
+theorem grant_eq (tang : fork ≥ .tangerineWhistle) (requested left memory extra : Nat)
+    (paid : extra + memory ≤ left) :
+    (messageCallGas fork 0 requested left memory extra).subCall =
       min requested ((left-memory-extra) - (left-memory-extra)/64) := by
   simp [messageCallGas, messageCallGasUsing, maxMessageCallGas, paid,
-    show Fork.fusaka ≥ .tangerineWhistle by decide]
+    tang]
 
 theorem quadratic (n : Nat) :
     memoryGasCost n = wordCount n * 3 + wordCount n ^ 2 / 512 := rfl
 
-abbrev Resume := Frame → Except EvmError Frame
+abbrev Resume (fork : Fork) (Meter : Type) := Evm fork Meter → Except EvmError (Evm fork Meter)
 
 structure Args where
   gas : U256
@@ -25,54 +28,63 @@ structure Args where
 
 def Args.stack (a : Args) := a.gas :: a.addr :: a.src :: a.len :: a.dst :: a.cap :: a.rest
 
-def core (e : Frame) :=
+def core (e : Evm fork Meter) :=
   (e.pc, e.stack.val, e.memory, e.running, e.error, e.validJumpDestinations, e.code, e.message)
 
-private theorem access_core_effects {e f : Frame} {addr : Address} {known : Nat} {callee : Callee}
+private theorem accessed (e : Evm fork Meter) (a : Address) :
+    core (accessAddress e a).2 = core e ∧ (accessAddress e a).2.gas = e.gas ∧
+      effects (accessAddress e a).2 = effects e := by
+  unfold accessAddress; split <;> exact ⟨rfl,rfl,rfl⟩
+
+private theorem extra_eq {s : EthLib.Execution.State.TransactionState} {o : CallOperands} {cold : Bool}
+    {callee : Callee} (z : o.value = 0) :
+    callExtraGas fork .staticcall s o cold callee = callBaseCost fork cold + callee.accessCost := by
+  simp [callExtraGas, callNewAccountExecutionGas, callValueCost, z]
+
+private theorem access_core_effects {e f : Evm fork Meter} {addr : Address} {known : Nat} {callee : Callee}
     (h : accessDelegation e addr known = .ok (callee,f)) : core f = core e ∧ f.gas = e.gas ∧ effects f = effects e := by
   obtain ⟨code, -, h⟩ := bind_ok_iff.mp h
   dsimp only at h
   split at h
   · obtain ⟨_, -, h⟩ := bind_ok_iff.mp h
     obtain ⟨_, -, h⟩ := bind_ok_iff.mp h
-    cases h; exact ⟨rfl,rfl,rfl⟩
+    cases h; exact accessed ..
   · cases h; exact ⟨rfl,rfl,rfl⟩
 
-private theorem access_core {e f : Frame} {addr : Address} {known : Nat} {callee : Callee}
+private theorem access_core {e f : Evm fork Meter} {addr : Address} {known : Nat} {callee : Callee}
     (h : accessDelegation e addr known = .ok (callee,f)) : core f = core e ∧ f.gas = e.gas := by
   obtain ⟨hc,hg,_⟩ := access_core_effects h
   exact ⟨hc,hg⟩
 
-private theorem pay_core_effects {e f : Frame} {args : CallOperands} {mc ec nc sub : Nat}
+private theorem pay_core_effects {e f : Evm fork Meter} {args : CallOperands} {mc ec nc sub : Nat}
     (h : payCall .staticcall args mc ec nc e = .ok (sub,f)) : core f = core e ∧ effects f = effects e := by
   rcases payCall_steps h with ⟨⟨_,hk⟩,_⟩ | ⟨_,h,_⟩
   · cases hk
   · obtain ⟨_,_,h⟩ := bind_ok_iff.mp h
     cases h; exact ⟨rfl,rfl⟩
 
-private theorem pay_core {e f : Frame} {args : CallOperands} {mc ec nc sub : Nat}
+private theorem pay_core {e f : Evm fork Meter} {args : CallOperands} {mc ec nc sub : Nat}
     (h : payCall .staticcall args mc ec nc e = .ok (sub,f)) : core f = core e := by
   exact (pay_core_effects h).1
 
-theorem paid_grant {e f : Frame} {args : CallOperands} {mc ec nc sub left : Nat}
+theorem paid_grant {e f : Evm fork Meter} {args : CallOperands} {mc ec nc sub left : Nat}
     (h : payCall .staticcall args mc ec nc e = .ok (sub,f)) (zero : args.value = 0)
-    (eq : e.gas = left) :
+    (eq : GasMeter.gasLeft e.gas = left) :
     ec + mc ≤ left ∧ sub = min args.gas.toNat ((left-mc-ec) - (left-mc-ec)/64) := by
   subst left
   rcases payCall_steps h with ⟨⟨_,hk⟩,_⟩ | ⟨_,paid,grant⟩
   · cases hk
-  have bound : ec + mc ≤ e.gas := by
+  have bound : ec + mc ≤ GasMeter.gasLeft e.gas := by
     obtain ⟨_,charged,_⟩ := bind_ok_iff.mp paid
-    simp only [GasMeter.charge, GasMeter.gasLeft, messageCallGas, messageCallGasUsing] at charged
-    by_cases hp : ec + mc ≤ e.gas
+    have le := Exact.left charged
+    by_cases hp : ec + mc ≤ GasMeter.gasLeft e.gas
     · exact hp
-    simp only [hp, and_false, ↓reduceIte, ite_eq_left
-      (show e.gas < args.gas.toNat + ec + mc by omega)] at charged
-    cases charged
+    simp only [messageCallGas, messageCallGasUsing, hp, and_false, ↓reduceIte] at le
+    omega
   rw [zero] at grant
-  exact ⟨bound,grant.trans (grant_eq _ _ _ _ bound)⟩
+  exact ⟨bound,grant.trans (grant_eq Late.tangerineWhistle _ _ _ _ bound)⟩
 
-structure Prepared (e c : Frame) (msg : Msg) (resume : Resume) (a : Args) : Prop where
+structure Prepared (e c : Evm fork Meter) (msg : Message fork) (resume : Resume fork Meter) (a : Args) : Prop where
   stack : e.stack.val = a.stack
   caller : core c = (e.pc, a.rest, grow e.memory [(a.src,a.len),(a.dst,a.cap)],
     e.running, e.error, e.validJumpDestinations, e.code, e.message)
@@ -82,18 +94,18 @@ structure Prepared (e c : Frame) (msg : Msg) (resume : Resume) (a : Args) : Prop
   static : msg.isStatic = true
   grant : ∃ delegateCost,
     let cold := (accessAddress e (toAddressMasked a.addr)).1
-    let extra := callBaseCost .fusaka cold + delegateCost
+    let extra := callBaseCost fork cold + delegateCost
     let memory := (extendMemory e.memory.size [(a.src,a.len),(a.dst,a.cap)]).cost
-    let left := e.gas - memory - extra
-    extra + memory ≤ e.gas ∧ msg.gas = min a.gas.toNat (left - left/64)
-  back : ∃ fee, resume = resumeCall .fusaka c fee a.dst a.cap
+    let left := GasMeter.gasLeft e.gas - memory - extra
+    extra + memory ≤ GasMeter.gasLeft e.gas ∧ msg.gas = min a.gas.toNat (left - left/64)
+  back : ∃ fee, resume = resumeCall fork c fee a.dst a.cap
 
-private theorem noSkip {c : Frame} {msg : Msg} {resume : Resume}
-    {s : Except EvmError Frame} (h : (StepResult.next <$> s) = .ok (.child c msg resume)) :
+private theorem noSkip {c : Evm fork Meter} {msg : Message fork} {resume : Resume fork Meter}
+    {s : Except EvmError (Evm fork Meter)} (h : (StepResult.next <$> s) = .ok (.child c msg resume)) :
     False := by cases s <;> cases h
 
 set_option maxHeartbeats 1500000 in
-theorem prepare_effects {e c : Frame} {msg : Msg} {resume : Resume}
+theorem prepare_effects {e c : Evm fork Meter} {msg : Message fork} {resume : Resume fork Meter}
     (h : callStep .staticcall e = .ok (.child c msg resume)) :
     (∃ a, Prepared e c msg resume a) ∧ effects c = effects e := by
   rw [callStep_eq] at h
@@ -109,9 +121,10 @@ theorem prepare_effects {e c : Frame} {msg : Msg} {resume : Resume}
   case inr => cases bad
   obtain ⟨⟨grant,e3⟩, pay, h⟩ := bind_ok_iff.mp h
   have hac := access_core access
-  have hc : core e3 = core e1 := (pay_core pay).trans hac.1
-  have keep : effects e3 = effects e1 := (pay_core_effects pay).2.trans (access_core_effects access).2.2
-  have gasEq : e2.gas = e1.gas := hac.2
+  have hc : core e3 = core e1 := (pay_core pay).trans (hac.1.trans (accessed ..).1)
+  have keep : effects e3 = effects e1 := (pay_core_effects pay).2.trans
+    ((access_core_effects access).2.2.trans (accessed ..).2.2)
+  have gasEq : e2.gas = e1.gas := hac.2.trans (accessed ..).2.1
   clear access hac
   unfold finishCall finishCallUsing at h
   dsimp only at h
@@ -127,12 +140,14 @@ theorem prepare_effects {e c : Frame} {msg : Msg} {resume : Resume}
   all_goals cases pop
   refine ⟨⟨⟨g,addr,x,y,d,n,s⟩, rfl, ?_, rfl, rfl, rfl, rfl, ?_, _, rfl⟩,keep⟩
   case refine_2 =>
-    exact ⟨callee.accessCost,paid_grant pay rfl gasEq⟩
+    rw [extra_eq rfl] at pay
+    simp only [accessAddress,Late.berlin,ite_true] at pay ⊢
+    exact ⟨callee.accessCost,paid_grant pay rfl (congrArg GasMeter.gasLeft gasEq)⟩
   simp only [core, Prod.mk.injEq] at hc
   obtain ⟨hp,hs,hm,hr,hz,hj,hk,hmsg⟩ := hc
   simp only [core, callerFrame, recordAccountRead, grow, hp,hs,hm,hr,hz,hj,hk,hmsg]
 
-theorem prepare {e c : Frame} {msg : Msg} {resume : Resume}
+theorem prepare {e c : Evm fork Meter} {msg : Message fork} {resume : Resume fork Meter}
     (h : callStep .staticcall e = .ok (.child c msg resume)) :
     ∃ a, Prepared e c msg resume a := by
   exact (prepare_effects h).1
@@ -157,10 +172,10 @@ theorem copy_back {m : ByteArray} {d n : Nat} (fit : Fits m d n) (b : ByteArray)
       List.getElem?_take, ite_eq_left (by omega), List.getD_eq_getElem?_getD]
   · rfl
 
-def status (child : Frame) : U256 := if child.error.isNone then 1 else 0
+def status (child : Evm fork Meter) : U256 := if child.error.isNone then 1 else 0
 
-private theorem resume_core {c child f : Frame} {fee : Nat} {d n : U256}
-    (h : resumeCall .fusaka c fee d n child = .ok f) :
+private theorem resume_core {c child f : Evm fork Meter} {fee : Nat} {d n : U256}
+    (h : resumeCall fork c fee d n child = .ok f) :
     core f = (c.pc+1, status child :: c.stack.val,
       memoryWrite c.memory d.toNat (copied child.output n.toNat),
       c.running, c.error, c.validJumpDestinations, c.code, c.message) := by
@@ -169,15 +184,15 @@ private theorem resume_core {c child f : Frame} {fee : Nat} {d n : U256}
       refillStateGas, pushWord, Stack.push, bindDif, bindOk, bindErr, Pure.pure,
       Except.pure] at h <;> split at h <;> cases h <;> simp only [status, hs] <;> rfl
 
-def Args.input (a : Args) (e : Frame) (ch : Chain) : Call :=
+def Args.input (a : Args) (e : Evm fork Meter) (ch : Chain) : Call :=
   ⟨fun i => if i < a.len.toNat then mem e.memory (a.src.toNat+i) % 256 else 0,
     a.len.toNat, 0, ch⟩
 
-def Args.after (a : Args) (e child : Frame) : Machine :=
+def Args.after (a : Args) (e child : Evm fork Meter) : Machine :=
   ⟨e.pc+1, (status child).toNat :: a.rest.map BitVec.toNat,
    copyBytes (bytes child.output) a.dst.toNat a.cap.toNat (mem e.memory)⟩
 
-variable {a : Args} {e c child f : Frame} {msg : Msg} {resume : Resume}
+variable {a : Args} {e c child f : Evm fork Meter} {msg : Message fork} {resume : Resume fork Meter}
 
 theorem input_eq (h : StateRel (view e) e) (p : Prepared e c msg resume a) :
     bytes msg.data = bytesAt (mem e.memory) a.src.toNat a.len.toNat := by
@@ -238,7 +253,7 @@ theorem resume_effects (hc : callStep .staticcall e = .ok (.child c msg resume))
   simp only [effects,advance,hp,hs,hc,ht,ha,hl,Array.append_empty]
   exact ⟨rfl,trivial⟩
 
-theorem called_stack {r : EthLib.Execution.Evm.StepResult .fusaka Nat} (h : callStep .staticcall e = .ok r) :
+theorem called_stack {r : EthLib.Execution.Evm.StepResult fork Meter} (h : callStep .staticcall e = .ok r) :
     ∃ a : Args, e.stack.val = a.stack := by
   rw [callStep_eq] at h
   obtain ⟨_,pop,-⟩ := bind_ok_iff.mp h

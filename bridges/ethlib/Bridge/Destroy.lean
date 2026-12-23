@@ -8,6 +8,8 @@ namespace Osaka.Tx
 open EthLib.Base EthLib.Execution.Evm EthLib.Execution.State Tarn.Tx
 open Tarn hiding Address U256 Bytes32
 
+variable {fork : Fork} {Meter : Type} [GasMeter Meter] [LawfulGasMeter Meter] [Exact Meter] [Late fork]
+
 theorem World.same {a : Address} {s : Own} {t : TransactionState} {u : Substate}
     (w : World a s t u) : Own.Same s (seen a t) := by
   constructor <;> intro k lt
@@ -18,48 +20,58 @@ theorem World.same {a : Address} {s : Own} {t : TransactionState} {u : Substate}
     rw [BitVec.toNat_ofNat,Nat.mod_eq_of_lt (show k < 2^256 from lt)] at this
     rw [this]; exact Nat.mod_eq_of_lt (BitVec.isLt _)
 
-/-- What becomes of the balance. An account of the same transaction burns
-    what it would send to itself, and is to be deleted. -/
-def Spent (a : Address) (to old : Nat) (z : Frame) (left : Nat) : Prop :=
-  if a ∈ z.state.createdAccounts then left = 0 ∧ a ∈ z.substate.accountsToDelete
-  else left = if to = a.toU256.toNat then old else 0
+/-- What becomes of the balance. An account that names itself keeps it. One
+    of the same transaction is to be deleted, and burns what it would send to
+    itself, until EIP-8246 drops that in Glamsterdam. -/
+def Spent (a : Address) (to old : Nat) (z : Evm fork Meter) (left : Nat) : Prop :=
+  let kept := if to = a.toU256.toNat then old else 0
+  if a ∈ z.state.createdAccounts then
+    left = (if fork < .glamsterdam then 0 else kept) ∧ a ∈ z.substate.accountsToDelete
+  else left = kept
 
 /-- The frame `z` of `a` ended by SELFDESTRUCT to `to`, with `s` before it. -/
-def Destroyed (a : Address) (to : Nat) (s : Own) (z : Frame) : Prop :=
+def Destroyed (a : Address) (to : Nat) (s : Own) (z : Evm fork Meter) : Prop :=
   SameOutcome (.returns []) z ∧ ∃ left,
     World a {s with store := {s.store with balance := left}} z.state z.substate ∧
       Spent a to s.store.balance z left
 
 /-- Nothing is left, or the account named itself and keeps what it had. -/
-theorem Spent.either {a : Address} {to old left : Nat} {z : Frame} (h : Spent a to old z left) :
+theorem Spent.either {a : Address} {to old left : Nat} {z : Evm fork Meter} (h : Spent a to old z left) :
     left = 0 ∨ (to = a.toU256.toNat ∧ left = old) := by
+  have own (h : left = if to = a.toU256.toNat then old else 0) :
+      left = 0 ∨ (to = a.toU256.toNat ∧ left = old) := by
+    split at h
+    · rename_i eq; exact .inr ⟨eq,h⟩
+    · exact .inl h
   unfold Spent at h
+  dsimp only at h
   split at h
-  · exact .inl h.1
-  split at h
-  · rename_i eq; exact .inr ⟨eq,h⟩
-  · exact .inl h
+  · obtain ⟨h,_⟩ := h
+    split at h
+    · exact .inl h
+    · exact own h
+  · exact own h
 
-theorem Destroyed.same {a : Address} {to : Nat} {s : Own} {z : Frame} (h : Destroyed a to s z) :
+theorem Destroyed.same {a : Address} {to : Nat} {s : Own} {z : Evm fork Meter} (h : Destroyed a to s z) :
     Own.Same s (seen a z.state) := by
   obtain ⟨_,_,w,_⟩ := h
   have same := w.same
   exact ⟨same.slot,same.temp⟩
 
-theorem Destroyed.logs {a : Address} {to : Nat} {s : Own} {z : Frame} (h : Destroyed a to s z) :
+theorem Destroyed.logs {a : Address} {to : Nat} {s : Own} {z : Evm fork Meter} (h : Destroyed a to s z) :
     s.logs.map (emitted a) = (own a z.substate).map observed := by
   obtain ⟨_,_,w,_⟩ := h
   exact w.logs
 
 private theorem same_created {t p : TransactionState} {a : Address} {f : Account → Except StateError Account}
-    (h : t.modifyState .fusaka a f = .ok p) : p.createdAccounts = t.createdAccounts := by
+    (h : t.modifyState fork a f = .ok p) : p.createdAccounts = t.createdAccounts := by
   obtain ⟨y,_,h⟩ := bind_ok_iff.mp h
   dsimp only at h
   split at h <;> cases h <;> rfl
 
 /-- The whole balance of `a` moves to `b`. -/
 private theorem sent_all {t p : TransactionState} {a b : Address} (o : Occupied a t)
-    (h : t.moveEther .fusaka a b (t.getAccount a).balance = .ok p) :
+    (h : t.moveEther fork a b (t.getAccount a).balance = .ok p) :
     (p.getAccount a).balance = if b = a then (t.getAccount a).balance else 0 := by
   split
   · rename_i eq; subst eq
@@ -71,13 +83,15 @@ private theorem sent_all {t p : TransactionState} {a b : Address} (o : Occupied 
   rw [(modified_other (Ne.symm ne) h2).2.1,mid]
   exact BitVec.sub_self _
 
-variable {cd : TxCall} {s : Own} {e f : Frame}
+variable {cd : TxCall} {s : Own} {e f : Evm fork Meter}
 
 theorem destroy_stops (ext : Fetches e .selfdestruct)
-    (hs : EthLib.Execution.Evm.step .fusaka e = .ok (.next f)) : f.running = false := by
+    (hs : EthLib.Execution.Evm.step fork e = .ok (.next f)) : f.running = false := by
   have hr := ran (destroy_dispatch ext) hs
   unfold selfdestructStep at hr
-  simp only [show ¬ Fork.fusaka ≥ .glamsterdam by decide,false_and,ite_false] at hr
+  by_cases early : fork ≥ .glamsterdam ∧ e.message.isStatic = true
+  · simp only [early,and_self,↓reduceIte] at hr; cases hr
+  simp only [early,↓reduceIte] at hr
   obtain ⟨⟨_,_⟩,-,hr⟩ := bind_ok_iff.mp hr
   obtain ⟨_,-,hr⟩ := bind_ok_iff.mp hr
   rcases keepReads_eq_ok hr with hr | ⟨_,rfl⟩
@@ -91,15 +105,18 @@ theorem destroy_stops (ext : Fetches e .selfdestruct)
   cases hr
   rfl
 
-theorem destroy_ends (h : Rel cd (state e s) e) (alive : Occupied e.message.currentTarget e.state)
+theorem destroy_ends [Apart fork e.message.currentTarget] (h : Rel cd (state e s) e)
+    (alive : Occupied e.message.currentTarget e.state)
     (fresh : e.output = .empty)
     (ext : Fetches e .selfdestruct)
-    (hs : EthLib.Execution.Evm.step .fusaka e = .ok (.next f)) (good : f.error = none) :
+    (hs : EthLib.Execution.Evm.step fork e = .ok (.next f)) (good : f.error = none) :
     ∃ to, EVM.step cd (bytes e.code) (state e s) = .exit (.done (.destroys to s)) ∧
       Destroyed e.message.currentTarget to s f ∧ f.message = e.message := by
   have hr := ran (destroy_dispatch ext) hs
   unfold selfdestructStep at hr
-  simp only [show ¬ Fork.fusaka ≥ .glamsterdam by decide,false_and,ite_false] at hr
+  by_cases early : fork ≥ .glamsterdam ∧ e.message.isStatic = true
+  · simp only [early,and_self,↓reduceIte] at hr; cases hr
+  simp only [early,↓reduceIte] at hr
   obtain ⟨⟨x,e1⟩,h1,hr⟩ := bind_ok_iff.mp hr
   obtain ⟨_,-,hr⟩ := bind_ok_iff.mp hr
   have start := ((popped h1).trans (accessed (x := toAddressMasked x))).trans (touched (x := toAddressMasked x))
@@ -141,14 +158,20 @@ theorem destroy_ends (h : Rel cd (state e s) e) (alive : Occupied e.message.curr
     simp only [EVM.execute,state,EVM.frame,view,List.map_cons,quiet,Bool.false_eq_true,ite_false]
   · rw [show words _ = words e4.output from rfl,out]; rfl
   unfold selfdestructTransfer at hp
-  simp only [show Fork.fusaka ≥ .dencun by decide,ite_true] at hp
+  simp only [show fork ≥ .dencun from Late.dencun,ite_true] at hp
   obtain ⟨m,hm,hp⟩ := bind_ok_iff.mp hp
   have one := sent_all o hm
   have kept := (moved_shift hm).2 o
   have none : (own e4.message.currentTarget {e4.substate with
-      logs := pushTransferLog .fusaka e4.substate.logs e4.message.currentTarget (toAddressMasked x)
+      logs := pushTransferLog fork e4.substate.logs e4.message.currentTarget (toAddressMasked x)
         (e4.state.getAccount e4.message.currentTarget).balance}) = own e4.message.currentTarget e4.substate := by
-    unfold own; simp [pushTransferLog,show ¬ Fork.fusaka ≥ .glamsterdam by decide]
+    obtain ⟨l,logs,sys⟩ := transfer_logs (fork := fork) (a := e4.message.currentTarget)
+      (b := toAddressMasked x) e4.substate.logs (e4.state.getAccount e4.message.currentTarget).balance
+    unfold own
+    rw [logs,List.filter_append]
+    refine (congrArg _ (List.filter_eq_nil_iff.mpr fun y hy => ?_)).trans (List.append_nil _)
+    have ne : e4.message.currentTarget ≠ SYSTEM_ADDRESS := msg ▸ Apart.apart (sys y hy).1
+    simpa [(sys y hy).2] using ne.symm
   split at hp
   · rename_i made
     have two := (balance_shift hp).2 kept.1
@@ -159,19 +182,27 @@ theorem destroy_ends (h : Rel cd (state e s) e) (alive : Occupied e.message.curr
       fun k => (w.temp k).trans (by rw [two.2.temp,kept.2.temp]),by rw [zero]; rfl,?_⟩,?_⟩
     · exact w.logs.trans (congrArg (List.map observed) none.symm)
     · unfold Spent
-      rw [ite_eq_left made']
+      dsimp only
+      rw [ite_eq_left made',ite_eq_left made.1]
       refine ⟨rfl,?_⟩
       simp [made']
   · rename_i old
     cases hp
-    have old' : ¬ e4.message.currentTarget ∈ p.createdAccounts := fun h => old ⟨by decide,h⟩
     refine ⟨(p.getAccount e4.message.currentTarget).balance.toNat,⟨fun k => (w.slot k).trans (by rw [kept.2.slot]),
       fun k => (w.temp k).trans (by rw [kept.2.temp]),rfl,?_⟩,?_⟩
     · exact w.logs.trans (congrArg (List.map observed) none.symm)
-    · unfold Spent
-      rw [ite_eq_right old',one]
-      by_cases eq : toAddressMasked x = e4.message.currentTarget
-      · rw [ite_eq_left eq,ite_eq_left (by rw [← masked_word,eq]),show s.store.balance = _ from w.balance]
-      · rw [ite_eq_right eq,ite_eq_right (fun h => eq (masked_self h))]; rfl
+    · have kept : (p.getAccount e4.message.currentTarget).balance.toNat =
+          if x.toNat % 2^160 = e4.message.currentTarget.toU256.toNat then s.store.balance else 0 := by
+        rw [one]
+        by_cases eq : toAddressMasked x = e4.message.currentTarget
+        · rw [ite_eq_left eq,ite_eq_left (by rw [← masked_word,eq]),show s.store.balance = _ from w.balance]
+        · rw [ite_eq_right eq,ite_eq_right (fun h => eq (masked_self h))]; rfl
+      unfold Spent
+      dsimp only
+      split
+      · rename_i made
+        rw [ite_eq_right (fun early => old ⟨early,made⟩)]
+        exact ⟨kept,by simp [made]⟩
+      · exact kept
 
 end Osaka.Tx

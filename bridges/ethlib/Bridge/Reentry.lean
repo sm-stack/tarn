@@ -14,45 +14,48 @@ namespace Osaka.Tx
 open EthLib.Base EthLib.Execution.Evm EthLib.Execution.State Tarn.Tx
 open Tarn hiding Address U256 Bytes32
 
+variable {fork : Fork} {Meter : Type} [GasMeter Meter] [LawfulGasMeter Meter] [Exact Meter] [Late fork]
+
 /-- The frame `z` of the account `a` ended as this path of the tree does. -/
-def Ended (a : Address) (z : Frame) : Resolved → Prop
+def Ended (a : Address) (z : Evm fork Meter) : Resolved → Prop
   | .returns ws s => SameOutcome (.returns ws) z ∧ World a s z.state z.substate
   | .raw bs s => SameOutcome (.raw bs) z ∧ World a s z.state z.substate
   | .reverts bs => SameOutcome (.reverts bs) z
   | .halts => z.error ≠ none
   | .destroys to s => Destroyed a to s z
 
-def Holds (post : Resolved → Prop) (z : Frame) : Prop :=
+def Holds (post : Resolved → Prop) (z : Evm fork Meter) : Prop :=
   ∃ x, post x ∧ Ended z.message.currentTarget z x
 
 /-- The steps of a frame, whatever it calls. -/
-inductive Reach : Frame → Frame → Prop where
-  | refl {e : Frame} : Reach e e
-  | next {e f z : Frame} (live : e.running = true)
-      (hs : EthLib.Execution.Evm.step .fusaka e = .ok (.next f)) (tail : Reach f z) : Reach e z
-  | child {e c child f z : Frame} {msg k} (live : e.running = true)
-      (hs : EthLib.Execution.Evm.step .fusaka e = .ok (.child c msg k)) (body : ChildRun c msg child)
+inductive Reach : Evm fork Meter → Evm fork Meter → Prop where
+  | refl {e : Evm fork Meter} : Reach e e
+  | next {e f z : Evm fork Meter} (live : e.running = true)
+      (hs : EthLib.Execution.Evm.step fork e = .ok (.next f)) (tail : Reach f z) : Reach e z
+  | child {e c child f z : Evm fork Meter} {msg k} (live : e.running = true)
+      (hs : EthLib.Execution.Evm.step fork e = .ok (.child c msg k)) (body : ChildRun c msg child)
       (back : k child = .ok f) (tail : Reach f z) : Reach e z
 
-theorem Reach.trans {e f z : Frame} (h : Reach e f) (g : Reach f z) : Reach e z := by
+theorem Reach.trans {e f z : Evm fork Meter} (h : Reach e f) (g : Reach f z) : Reach e z := by
   induction h with
   | refl => exact g
   | next live hs _ ih => exact .next live hs (ih g)
   | child live hs body back _ ih => exact .child live hs body back (ih g)
 
-theorem Quiet.reach {e f : Frame} (h : Quiet e f) : Reach e f := by
+theorem Quiet.reach {e f : Evm fork Meter} (h : Quiet e f) : Reach e f := by
   induction h with
   | refl => exact .refl
   | next live hs _ ih => exact .next live hs ih
   | child live hs _ _ body back _ ih => exact .child live hs body back ih
 
-theorem Reach.sent {e f c : Frame} {msg : Msg} (h : Reach e f) (s : Sent f c msg) : Sent e c msg := by
+theorem Reach.sent {e f c : Evm fork Meter} {msg : Message fork} (h : Reach e f)
+    (s : Sent f c msg) : Sent e c msg := by
   induction h with
   | refl => exact s
   | next live hs _ ih => exact .next live hs (ih s)
   | child live hs body back _ ih => exact .later live hs body back (ih s)
 
-theorem Reach.keeps {e f : Frame} {b : Address} (h : Reach e f) :
+theorem Reach.keeps {e f : Evm fork Meter} {b : Address} (h : Reach e f) :
     f.message = e.message ∧ (Occupied b e.state → Occupied b f.state) := by
   induction h with
   | refl => exact ⟨rfl,id⟩
@@ -64,19 +67,19 @@ theorem Reach.keeps {e f : Frame} {b : Address} (h : Reach e f) :
     obtain ⟨st,hm,_⟩ := m.returns back
     exact ⟨ih.1.trans (hm.trans m.moves.msg),fun o => ih.2 (st ▸ child_occupied body (m.spares o))⟩
 
-private theorem Went.reach {kind : CallKind} {e f : Frame} {o : Operands} {w : Option Frame}
+private theorem Went.reach {kind : CallKind} {e f : Evm fork Meter} {o : Operands} {w : Option (Evm fork Meter)}
     (live : e.running = true) (g : Went kind e f o w) : Reach e f := by
   cases g with
   | refused hs => exact .next live hs .refl
   | ran hs _ body back => exact .child live hs body back .refl
 
-private theorem Made.reach {e f : Frame} {o : Making} {w} (live : e.running = true)
+private theorem Made.reach {e f : Evm fork Meter} {o : Making} {w} (live : e.running = true)
     (g : Made e f o w) : Reach e f := by
   cases g with
   | refused hs => exact .next live hs .refl
   | ran hs _ body back => exact .child live hs body back .refl
 
-theorem Answered.reach {s : Own} {e f : Frame} {q : Question} {ans : q.Answer}
+theorem Answered.reach {s : Own} {e f : Evm fork Meter} {q : Question} {ans : q.Answer}
     (h : Answered s e f q ans) : Reach e f := by
   obtain ⟨live,h⟩ := h
   cases q <;> try contradiction
@@ -92,7 +95,7 @@ theorem Answered.reach {s : Own} {e f : Frame} {q : Question} {ans : q.Answer}
 
 /-- The postcondition holds where the frame ends, if every answer it got is
     allowed. An answer comes with a frame that the run passes. -/
-theorem Agree.wp_along {e z : Frame} {r : Run} {allowed : Allowed} {post : Resolved → Prop}
+theorem Agree.wp_along {e z : Evm fork Meter} {r : Run} {allowed : Allowed} {post : Resolved → Prop}
     (ag : Agree e z r) (h : r.wp allowed post)
     (env : ∀ a f q ans s, Reach e a → World e.message.currentTarget s a.state a.substate →
       Answered s a f q ans → allowed q s ans) : Holds post z := by
@@ -108,13 +111,16 @@ theorem Agree.wp_along {e z : Frame} {r : Run} {allowed : Allowed} {post : Resol
   | halts => exact ⟨_,h,ag.2⟩
   | destroys to s => exact ⟨_,h,ag.2.2 ▸ ag.2.1⟩
 
-theorem Agree.wp {e z : Frame} {r : Run} {allowed : Allowed} {post : Resolved → Prop}
+theorem Agree.wp {e z : Evm fork Meter} {r : Run} {allowed : Allowed} {post : Resolved → Prop}
     (ag : Agree e z r) (h : r.wp allowed post)
-    (env : ∀ a f q ans s, Answered s a f q ans → allowed q s ans) : Holds post z :=
+    (env : ∀ (a f : Evm fork Meter) q ans s, Answered s a f q ans → allowed q s ans) : Holds post z :=
   ag.wp_along h fun a f q ans s _ _ answered => env a f q ans s answered
 
-/-- Gas never rises along a frame of Osaka, calls that return some included. -/
-theorem Reach.gas {e f : Frame} (h : Reach e f) : f.gas ≤ e.gas := by
+/-- The gas that a frame holds never rises along it, calls that return some
+    included. From Glamsterdam it is the gas left with the state gas paid from
+    it, so the gas left can rise where such a payment comes back. -/
+theorem Reach.gas {e f : Evm fork Meter} (h : Reach e f) :
+    GasMeter.gasHeld f.gas ≤ GasMeter.gasHeld e.gas := by
   induction h with
   | refl => exact Nat.le_refl _
   | next live hs _ ih => exact Nat.le_trans ih (next_gas live hs)
@@ -122,7 +128,8 @@ theorem Reach.gas {e f : Frame} (h : Reach e f) : f.gas ≤ e.gas := by
 
 /-- `Agree.wp_along` with a ghost state. `I` ties it to the frame, along the
     steps between two questions as well. -/
-theorem Agree.wp_tracked {σ : Type} {T : Tracked σ} {g : σ} (I : σ → Frame → Prop) {e z : Frame} {r : Run}
+theorem Agree.wp_tracked {σ : Type} {T : Tracked σ} {g : σ} (I : σ → Evm fork Meter → Prop)
+    {e z : Evm fork Meter} {r : Run}
     {post : Resolved → Prop} (ag : Agree e z r) (h : Run.wpAlong T g r post) (start : I g e)
     (along : ∀ {g a b}, I g a → Reach a b → I g b)
     (env : ∀ g a f q ans s, Reach e a → World e.message.currentTarget s a.state a.substate →
@@ -141,44 +148,78 @@ theorem Agree.wp_tracked {σ : Type} {T : Tracked σ} {g : σ} (I : σ → Frame
   | destroys to s => exact ⟨_,h,ag.2.2 ▸ ag.2.1⟩
 
 /-- The frame has no more gas than the reading that the ghost state keeps. -/
-private def Under (g : Unit × Option Nat) (e : Frame) : Prop :=
-  e.gas < W ∧ ∀ last, g.2 = some last → e.gas ≤ last
+private def Under (g : Unit × Option Nat) (e : Evm fork Meter) : Prop :=
+  GasMeter.gasHeld e.gas < W ∧ ∀ last, g.2 = some last → GasMeter.gasHeld e.gas ≤ last
 
-private theorem Under.along {g : Unit × Option Nat} {a b : Frame} (h : Under g a) (r : Reach a b) : Under g b :=
+private theorem Under.along {g : Unit × Option Nat} {a b : Evm fork Meter} (h : Under g a)
+    (r : Reach a b) : Under g b :=
   ⟨Nat.lt_of_le_of_lt r.gas h.1,fun last e => Nat.le_trans r.gas (h.2 last e)⟩
 
 variable {allowed : Allowed} {post : Resolved → Prop}
 
-/-- An Osaka frame that starts with a word of gas answers as `GasFalls` says,
-    beside what else its answers are known to keep. -/
-theorem Agree.wp_falls {e z : Frame} {r : Run} (ag : Agree e z r) (small : e.gas < W)
+/-- A reading of GAS is a word, and at most `n`. -/
+def Reads (n : Nat) : Allowed
+  | .gas, _, a => a < W ∧ a ≤ n
+  | _, _, _ => True
+
+/-- No reading of GAS is above the gas that the frame started with. -/
+theorem Agree.wp_gas {e z : Evm fork Meter} {r : Run} {n : Nat} (ag : Agree e z r)
+    (small : GasMeter.gasHeld e.gas < W) (most : GasMeter.gasHeld e.gas ≤ n)
+    (h : r.wp (fun q s a => allowed q s a ∧ Reads n q s a) post)
+    (env : ∀ a f q ans s, Reach e a → World e.message.currentTarget s a.state a.substate →
+      Answered s a f q ans → allowed q s ans) : Holds post z := by
+  refine ag.wp_along h fun a f q ans s reach w answered => ⟨env a f q ans s reach w answered,?_⟩
+  cases q <;> try trivial
+  have low := (reach.trans answered.reach).gas
+  cases answered.2.2.2
+  have left := LawfulGasMeter.gasLeft_le_gasHeld f.gas
+  exact ⟨Nat.lt_of_le_of_lt (Nat.le_trans left low) small,Nat.le_trans (Nat.le_trans left low) most⟩
+
+/-- A frame that starts with a word of gas answers as `GasFalls` says, beside
+    what else its answers are known to keep. From Glamsterdam that needs a run
+    that pays no state gas from its execution gas (`unspilt`). -/
+theorem Agree.wp_falls {e z : Evm fork Meter} {r : Run} (ag : Agree e z r)
+    (small : GasMeter.gasHeld e.gas < W)
     (h : Run.wpAlong ((Tracked.of allowed).both GasFalls) ((),none) r post)
     (env : ∀ a f q ans s, Reach e a → World e.message.currentTarget s a.state a.substate →
-      Answered s a f q ans → allowed q s ans) : Holds post z := by
-  refine ag.wp_tracked Under h ⟨small,fun _ e => nomatch e⟩ Under.along ?_
-  intro g a f q ans s reach w under answered
-  have after := under.along answered.reach
-  have ok := env a f q ans s reach w answered
-  cases q
-  case gas => cases answered.2.2.2; exact ⟨⟨ok,after⟩,after.1,fun _ e => Nat.le_of_eq (Option.some.inj e)⟩
-  all_goals exact ⟨⟨ok,trivial⟩,after⟩
-
-/-- The same for `GasBound`. -/
-theorem Agree.wp_bound {e z : Frame} {r : Run} (ag : Agree e z r) (small : e.gas < W)
-    (h : Run.wpAlong ((Tracked.of allowed).both GasBound) ((),none) r post)
-    (env : ∀ a f q ans s, Reach e a → World e.message.currentTarget s a.state a.substate →
-      Answered s a f q ans → allowed q s ans) : Holds post z := by
+      Answered s a f q ans → allowed q s ans)
+    (unspilt : ∀ a, Reach e a → GasMeter.gasHeld a.gas = GasMeter.gasLeft a.gas := by
+      exact fun _ _ => rfl) : Holds post z := by
   refine ag.wp_tracked Under h ⟨small,fun _ e => nomatch e⟩ Under.along ?_
   intro g a f q ans s reach w under answered
   have after := under.along answered.reach
   have ok := env a f q ans s reach w answered
   cases q
   case gas =>
+    have same := unspilt f (reach.trans answered.reach)
     cases answered.2.2.2
-    refine ⟨⟨ok,after⟩,after.1,fun first e => ?_⟩
+    exact ⟨⟨ok,same ▸ after⟩,after.1,fun _ e => Nat.le_of_eq (same.trans (Option.some.inj e))⟩
+  all_goals exact ⟨⟨ok,trivial⟩,after⟩
+
+/-- The same for `GasBound`. -/
+theorem Agree.wp_bound {e z : Evm fork Meter} {r : Run} (ag : Agree e z r)
+    (small : GasMeter.gasHeld e.gas < W)
+    (h : Run.wpAlong ((Tracked.of allowed).both GasBound) ((),none) r post)
+    (env : ∀ a f q ans s, Reach e a → World e.message.currentTarget s a.state a.substate →
+      Answered s a f q ans → allowed q s ans)
+    (unspilt : ∀ a, Reach e a → GasMeter.gasHeld a.gas = GasMeter.gasLeft a.gas := by
+      exact fun _ _ => rfl) : Holds post z := by
+  refine ag.wp_tracked Under h ⟨small,fun _ e => nomatch e⟩ Under.along ?_
+  intro g a f q ans s reach w under answered
+  have after := under.along answered.reach
+  have ok := env a f q ans s reach w answered
+  cases q
+  case gas =>
+    have same := unspilt f (reach.trans answered.reach)
+    cases answered.2.2.2
+    refine ⟨⟨ok,same ▸ after⟩,after.1,fun first e => ?_⟩
     cases known : g.2 with
-    | none => simp only [Tracked.both,GasBound,known,Option.getD_none,Option.some.injEq] at e; exact Nat.le_of_eq e
-    | some b => simp only [Tracked.both,GasBound,known,Option.getD_some,Option.some.injEq] at e; exact e ▸ after.2 b known
+    | none =>
+      simp only [Tracked.both,GasBound,known,Option.getD_none,Option.some.injEq] at e
+      exact Nat.le_of_eq (same.trans e)
+    | some b =>
+      simp only [Tracked.both,GasBound,known,Option.getD_some,Option.some.injEq] at e
+      exact e ▸ after.2 b known
   all_goals exact ⟨⟨ok,trivial⟩,after⟩
 
 theorem Unmoved.same {a : Address} {t p : TransactionState} (h : Unmoved a t p) :
@@ -188,12 +229,12 @@ theorem Unmoved.same {a : Address} {t p : TransactionState} (h : Unmoved a t p) 
   · change (p.getTransientStorage a _).toNat % W = (t.getTransientStorage a _).toNat % W; rw [h.temp]
 
 /-- A run cut at its questions, with `P` at each. No other open call is in it. -/
-inductive Cut (P : Frame → Prop) : Frame → Frame → Prop where
-  | last {e z : Frame} (path : Quiet e z) : Cut P e z
-  | ask {e a f z : Frame} {s q ans} (path : Quiet e a) (here : P a) (answered : Answered s a f q ans)
+inductive Cut (P : Evm fork Meter → Prop) : Evm fork Meter → Evm fork Meter → Prop where
+  | last {e z : Evm fork Meter} (path : Quiet e z) : Cut P e z
+  | ask {e a f z : Evm fork Meter} {s q ans} (path : Quiet e a) (here : P a) (answered : Answered s a f q ans)
       (tail : Cut P f z) : Cut P e z
 
-theorem Agree.cut {I : Own → Prop} (same : ∀ {s t}, Own.Same s t → I s → I t) {e z : Frame} {r : Run}
+theorem Agree.cut {I : Own → Prop} (same : ∀ {s t}, Own.Same s t → I s → I t) {e z : Evm fork Meter} {r : Run}
     (ag : Agree e z r) (asks : r.allAsks fun _ s => I s) :
     Cut (fun a => I (seen e.message.currentTarget a.state)) e z := by
   induction r generalizing e with
@@ -232,11 +273,12 @@ def Honours {ι : Type} (J : ι → Own → Prop) (L : List Tarn.Tx.Log → Prop
 
 /-- A message runs `code`, in an environment that the model can state, that
     the bytecode theorem covers (`fits`) and that has the assumptions of
-    `no_oog_forgery_under_arbitrary_gas`. A contract with immutables reads
+    `no_oog_forgery`. A contract with immutables reads
     its own code, and its theorem holds where `codeAt` has that code. -/
-def Faithful (fits : TxCall → Prop) (code : List Nat) (c : Frame) (msg : Msg) : Prop :=
-  precompileAddress .fusaka msg = none ∧ code = bytes msg.code ∧ ∀ s, Enters c msg s →
-    ∃ cd : TxCall, Env cd s ∧ fits cd ∧ ∀ z, RunsFrame s z → Matches cd.chain s z false ∧ Discipline s z
+def Faithful (fits : TxCall → Prop) (code : List Nat) (c : Evm fork Meter) (msg : Message fork) : Prop :=
+  precompileAddress fork msg = none ∧ code = bytes msg.code ∧ ∀ s, Enters c msg s →
+    ∃ cd : TxCall, Env cd s ∧ fits cd ∧ ∀ z, RunsFrame s z →
+      Matches cd.chain s z false ∧ Discipline s z ∧ SmallInit s z
 
 variable {ι : Type} {b : Address} {J : ι → Own → Prop} {L : List Tarn.Tx.Log → Prop}
   {code : List Nat} {entry : TxCall → Own → Run} {fits : TxCall → Prop}
@@ -251,7 +293,7 @@ private theorem Lasting.rule (h : Lasting J L) : Rule b (Held' b J) (Adds b L) w
   both := fun ⟨a,ha,la⟩ ⟨c,hc,lc⟩ => ⟨a ++ c,by rw [List.map_append,List.map_append,ha,hc],h.both la lc⟩
 
 /-- If each message below keeps `J`, so does the answer to a question. -/
-private theorem honoured (lasting : Lasting J L) {s : Own} {a f : Frame} {q : Question} {ans : q.Answer}
+private theorem honoured (lasting : Lasting J L) {s : Own} {a f : Evm fork Meter} {q : Question} {ans : q.Answer}
     (self : a.message.currentTarget = b) (alive : Occupied b a.state)
     (w : World b s a.state a.substate) (answered : Answered s a f q ans)
     (below : ∀ {c msg child}, Sent a c msg → ChildRun c msg child →
@@ -327,11 +369,11 @@ private theorem honoured (lasting : Lasting J L) {s : Own} {a f : Frame} {q : Qu
         exact hm.trans (List.append_cancel_left all).symm
 
 /-- A message to the contract itself, given the messages below it. -/
-private theorem self_fixes (lasting : Lasting J L)
+private theorem self_fixes [Apart fork b] (lasting : Lasting J L)
     (runs : ∀ cd s, fits cd → Tarn.Tx.Runs cd s code (entry cd s))
     (obeys : ∀ cd s i, J i s → s.logs = [] →
       (entry cd s).wp (Honours J L) (Leaves fun t => J i t ∧ L t.logs))
-    {c child : Frame} {msg : Msg} (run : ChildRun c msg child) (aim : Aimed b c msg)
+    {c child : Evm fork Meter} {msg : Message fork} (run : ChildRun c msg child) (aim : Aimed b c msg)
     (faithful : Faithful fits code c msg)
     (below : ∀ {s c' msg' child'}, Enters c msg s → Sent s c' msg' → ChildRun c' msg' child' →
       (Aimed b c' msg' ∨ msg'.currentTarget ≠ b) → Fixes b (Held' b J) (Adds b L) c' msg' child') :
@@ -347,16 +389,17 @@ private theorem self_fixes (lasting : Lasting J L)
     rcases serves with ⟨_,ex⟩ | ⟨_,_,_,bad⟩
     case inr => exact absurd ordinary bad
     have enters : Enters c msg (start msg p v msg.gas) := .call target ordinary opens
-    have loop : RunsFrame (start msg p v msg.gas) child := ⟨msg.gas,Nat.le_refl _,ex⟩
+    have loop : RunsFrame (start msg p v msg.gas) child := ⟨msg.gas,start_held ..,ex⟩
     obtain ⟨cd,env,fit,rest⟩ := env _ enters
-    obtain ⟨matching,guarded⟩ := rest _ loop
+    obtain ⟨matching,guarded,small⟩ := rest _ loop
+    have : Apart fork msg.currentTarget := self ▸ inferInstance
     obtain ⟨alive,un⟩ := opens.all.2 spares.1
-    have quiet : own msg.currentTarget v = [] := by unfold own; rw [opens.logs]; rfl
+    have quiet : own msg.currentTarget v = [] := fresh_logs opens
     have world : World msg.currentTarget (seen b p) p v := by
       rw [← self]; exact World.of_seen (l := []) (by rw [quiet]; rfl)
-    have agree := no_oog_forgery_under_arbitrary_gas
+    have agree := no_oog_forgery
       (⟨same,env,world,ex,matching,self ▸ alive⟩ : Execution cd (seen b p) code msg p v msg.gas child false)
-      (runs cd (seen b p) fit) guarded good
+      (runs cd (seen b p) fit) small guarded good
     obtain ⟨x,hx,ended⟩ := agree.wp_along (obeys cd _ i (lasting.rule.same un hi) rfl) (by
       intro a f q ans s reach w answered
       have keep := reach.keeps (b := b)
@@ -374,10 +417,10 @@ private theorem self_fixes (lasting : Lasting J L)
 
 /-- Whoever sends the message, and however deep it calls back, `J` lasts.
     Every message to the contract inside of it runs the proved code. -/
-theorem lasts (lasting : Lasting J L) (runs : ∀ cd s, fits cd → Tarn.Tx.Runs cd s code (entry cd s))
+theorem lasts [Apart fork b] (lasting : Lasting J L) (runs : ∀ cd s, fits cd → Tarn.Tx.Runs cd s code (entry cd s))
     (obeys : ∀ cd s i, J i s → s.logs = [] →
       (entry cd s).wp (Honours J L) (Leaves fun t => J i t ∧ L t.logs))
-    {c child : Frame} {msg : Msg} (run : ChildRun c msg child)
+    {c child : Evm fork Meter} {msg : Message fork} (run : ChildRun c msg child)
     (faithful : ∀ {c' msg'}, Inner c msg c' msg' → Aimed b c' msg' → Faithful fits code c' msg')
     (aim : Aimed b c msg ∨ msg.currentTarget ≠ b) (spares : Spares b msg c.state) :
     ∀ i, J i (seen b c.state) → J i (seen b child.state) ∧ (child.error = none →
@@ -423,9 +466,9 @@ private theorem Locks.obeys {lock : Nat} (h : Locks lock entry) (small : lock < 
 /-- While the lock is taken, no message changes the storage of the contract
     or logs in its name: not a call of the contract, and not a call of
     anyone who calls it back, at any depth. -/
-theorem locked_sound {lock : Nat} (small : lock < W)
+theorem locked_sound [Apart fork b] {lock : Nat} (small : lock < W)
     (runs : ∀ cd s, fits cd → Tarn.Tx.Runs cd s code (entry cd s)) (locks : Locks lock entry)
-    {c child : Frame} {msg : Msg} (run : ChildRun c msg child)
+    {c child : Evm fork Meter} {msg : Message fork} (run : ChildRun c msg child)
     (faithful : ∀ {c' msg'}, Inner c msg c' msg' → Aimed b c' msg' → Faithful fits code c' msg')
     (aim : Aimed b c msg ∨ msg.currentTarget ≠ b) (spares : Spares b msg c.state)
     (taken : (seen b c.state).temp lock % W = 1) :
@@ -439,21 +482,24 @@ theorem locked_sound {lock : Nat} (small : lock < W)
 
 /-- The frame of the contract itself, after EthLib set up its message. Its
     messages run the proved code when they come back to it. -/
-structure Outer (fits : TxCall → Prop) (code : List Nat) (cd : TxCall) (s : Own) (msg : Msg) (t : TransactionState)
-    (u : Substate) (g : Nat) (z : Frame) : Prop extends Execution cd s code msg t u g z false where
-  guarded : Discipline (start msg t u g) z
+structure Outer (fits : TxCall → Prop) (code : List Nat) (cd : TxCall) (s : Own) (msg : Message fork)
+    (t : TransactionState)
+    (u : Substate) (g : Nat) (z : Evm fork Meter) : Prop extends Execution cd s code msg t u g z false where
+  guarded : Discipline (start (Meter := Meter) msg t u g) z
   covered : fits cd
-  faithful : ∀ {c m c' m'}, Sent (start msg t u g) c m → Inner c m c' m' →
+  faithful : ∀ {c m c' m'}, Sent (start (Meter := Meter) msg t u g) c m → Inner c m c' m' →
     Aimed msg.currentTarget c' m' → Faithful fits code c' m'
+  small : SmallInit (start (Meter := Meter) msg t u g) z := by exact SmallInit.osaka
 
 private theorem outer_holds (lasting : Lasting J L)
     (runs : ∀ cd s, fits cd → Tarn.Tx.Runs cd s code (entry cd s))
     (obeys : ∀ cd s i, J i s → s.logs = [] →
       (entry cd s).wp (Honours J L) (Leaves fun t => J i t ∧ L t.logs))
-    {cd : TxCall} {s : Own} {msg : Msg} {t : TransactionState} {u : Substate} {g : Nat} {z : Frame}
+    {cd : TxCall} {s : Own} {msg : Message fork} {t : TransactionState} {u : Substate} {g : Nat} {z : Evm fork Meter}
+    [Apart fork msg.currentTarget]
     (ex : Outer fits code cd s msg t u g z) (good : z.error = none) {post : Resolved → Prop}
     (h : (entry cd s).wp (Honours J L) post) : Holds post z := by
-  refine (no_oog_forgery_under_arbitrary_gas ex.toExecution (runs cd s ex.covered) ex.guarded good).wp_along h ?_
+  refine (no_oog_forgery ex.toExecution (runs cd s ex.covered) ex.small ex.guarded good).wp_along h ?_
   intro a f q ans s' reach w answered
   have keep := reach.keeps (b := msg.currentTarget)
   exact honoured lasting (congrArg (·.currentTarget) keep.1) (keep.2 ex.alive) w answered
@@ -464,7 +510,8 @@ private theorem outer_holds (lasting : Lasting J L)
     that ran it, whoever it called. No assumption about a callee is left. -/
 theorem locked_run {lock : Nat} (small : lock < W)
     (runs : ∀ cd s, fits cd → Tarn.Tx.Runs cd s code (entry cd s)) (locks : Locks lock entry)
-    {cd : TxCall} {s : Own} {msg : Msg} {t : TransactionState} {u : Substate} {g : Nat} {z : Frame}
+    {cd : TxCall} {s : Own} {msg : Message fork} {t : TransactionState} {u : Substate} {g : Nat} {z : Evm fork Meter}
+    [Apart fork msg.currentTarget]
     (ex : Outer fits code cd s msg t u g z) (good : z.error = none) {post : Resolved → Prop}
     (h : (entry cd s).wp (Locked lock) post) : Holds post z :=
   outer_holds (locked_lasting lock) runs (fun cd s i => locks.obeys small cd s i) ex good
@@ -512,8 +559,8 @@ private theorem Keeps.obeys {I : Own → Prop} (h : Keeps I entry) (cd : TxCall)
 
 /-- Every message keeps the invariant, whoever sends it and at any depth. A
     message that fails puts back the state it started from. -/
-theorem invariant_sound {I : Own → Prop} (runs : ∀ cd s, fits cd → Tarn.Tx.Runs cd s code (entry cd s))
-    (inv : Keeps I entry) {c child : Frame} {msg : Msg} (run : ChildRun c msg child)
+theorem invariant_sound [Apart fork b] {I : Own → Prop} (runs : ∀ cd s, fits cd → Tarn.Tx.Runs cd s code (entry cd s))
+    (inv : Keeps I entry) {c child : Evm fork Meter} {msg : Message fork} (run : ChildRun c msg child)
     (faithful : ∀ {c' msg'}, Inner c msg c' msg' → Aimed b c' msg' → Faithful fits code c' msg')
     (aim : Aimed b c msg ∨ msg.currentTarget ≠ b) (spares : Spares b msg c.state)
     (hi : I (seen b c.state)) : I (seen b child.state) :=
@@ -521,8 +568,9 @@ theorem invariant_sound {I : Own → Prop} (runs : ∀ cd s, fits cd → Tarn.Tx
 
 /-- The invariant may be assumed of every answer in the contract's own frame. -/
 theorem keeps_run {I : Own → Prop} (runs : ∀ cd s, fits cd → Tarn.Tx.Runs cd s code (entry cd s))
-    (inv : Keeps I entry) {cd : TxCall} {s : Own} {msg : Msg} {t : TransactionState}
-    {u : Substate} {g : Nat} {z : Frame} (ex : Outer fits code cd s msg t u g z) (good : z.error = none)
+    (inv : Keeps I entry) {cd : TxCall} {s : Own} {msg : Message fork} {t : TransactionState}
+    {u : Substate} {g : Nat} {z : Evm fork Meter} [Apart fork msg.currentTarget]
+    (ex : Outer fits code cd s msg t u g z) (good : z.error = none)
     {post : Resolved → Prop} (h : (entry cd s).wp (Preserves I) post) : Holds post z :=
   outer_holds (keeps_lasting inv) runs (fun cd s i => inv.obeys cd s i) ex good (inv.weaken h)
 
@@ -530,23 +578,24 @@ theorem keeps_run {I : Own → Prop} (runs : ∀ cd s, fits cd → Tarn.Tx.Runs 
     so a callee that enters the contract finds it. Only a run that commits is
     covered: one that fails may do so between two writes. -/
 theorem invariant_run {I : Own → Prop} (runs : ∀ cd s, fits cd → Tarn.Tx.Runs cd s code (entry cd s))
-    (inv : Invariant I entry) {cd : TxCall} {s : Own} {msg : Msg} {t : TransactionState}
-    {u : Substate} {g : Nat} {z : Frame} (ex : Outer fits code cd s msg t u g z) (good : z.error = none)
+    (inv : Invariant I entry) {cd : TxCall} {s : Own} {msg : Message fork} {t : TransactionState}
+    {u : Substate} {g : Nat} {z : Evm fork Meter} [Apart fork msg.currentTarget]
+    (ex : Outer fits code cd s msg t u g z) (good : z.error = none)
     (hi : I s) {post : Resolved → Prop} (h : (entry cd s).wp (Preserves I) post) :
     Holds post z ∧ Cut (fun a => I (seen msg.currentTarget a.state)) (start msg t u g) z :=
   ⟨keeps_run runs inv.toKeeps ex good h,
-    (no_oog_forgery_under_arbitrary_gas ex.toExecution (runs cd s ex.covered) ex.guarded good).cut inv.same
+    (no_oog_forgery ex.toExecution (runs cd s ex.covered) ex.small ex.guarded good).cut inv.same
       (inv.asks cd s hi)⟩
 
 /-- In a static frame an open call brings nothing: the account reads the same
     where the frame goes on, its balance included, and the call logged
     nothing. -/
-theorem static_answer {s : Own} {a f : Frame} {q : Question} {ans : q.Answer}
+theorem static_answer {s : Own} {a f : Evm fork Meter} {q : Question} {ans : q.Answer}
     (static : a.message.isStatic = true) (alive : Occupied a.message.currentTarget a.state)
     (w : World a.message.currentTarget s a.state a.substate) (answered : Answered s a f q ans) :
     World a.message.currentTarget s f.state f.substate := by
   obtain ⟨live,answered⟩ := answered
-  have local_ {f} (hs : EthLib.Execution.Evm.step .fusaka a = .ok (.next f)) :
+  have local_ {f} (hs : EthLib.Execution.Evm.step fork a = .ok (.next f)) :
       World a.message.currentTarget s f.state f.substate := by
     rcases step_cases hs with ⟨_,_,eq,_,held⟩ | ⟨_,_,_,eq,_⟩ <;> cases eq
     exact w.still (.of_world (held static).state) (held static).logs
