@@ -35,6 +35,9 @@ pub enum Form {
 /// the index and the carried words where a turn starts, and Next, the end
 /// of a turn's arm, the words that take their places. The number of the
 /// head in Next is the layout's (`structured/turns.rs`).
+/// Join is a Select whose arms can both lead to what follows it: an arm that
+/// does ends in Pass, with a word for each Joined right after the Join. The
+/// number in Pass is the layout's too (`structured/meets.rs`).
 /// Recover calls ecrecover and reverts where the call fails.
 /// Call, CallCode, Delegate and Static take the address, the value where
 /// there is one, the gas and the input, and answer with the status. Relay
@@ -48,7 +51,7 @@ pub enum Form {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Effect {
     Caller, Address, SLoad, SStore, TLoad, TStore, Log, LogWords(u8), Check, Panic, Finish, Select, Return,
-    Carry, Head, Next(u32), Recover,
+    Carry, Head, Next(u32), Join, Joined, Pass(u32), Recover,
     Call(Form), CallCode(Form), Delegate(Form), Static(Form), Create(Form), Create2(Form), CodeSize, ReplyWord, Relay, Bubble, Revert,
     Gas, Balance, CodeHash, BlobHash, CodeCopy(u8), CodeWord(u8), SelfDestruct,
     /// Word `i` of what follows the code and its image, and a return of
@@ -154,6 +157,7 @@ impl Effect {
             ("Select", 3) => Select, ("Return", _) => Return, ("Deploy", _) => Deploy,
             ("Panic", 1) => Panic, ("Finish", 1) => Finish,
             ("Carry", 1) => Carry, ("Head", 1..) => Head, ("Next", 1..) => Next(0),
+            ("Join", 3) => Join, ("Joined", 0) => Joined, ("Pass", _) => Pass(0),
             ("Recover", 4) => Recover,
             _ => panic!("invalid effect {s} with {arity} operands"),
         }
@@ -758,8 +762,11 @@ impl FGraph {
         let mut resume = HashMap::new();
         if share {
             for node in &self.nodes {
-                if let FNode::Effect(Effect::Select, args, prev) = node {
-                    resume.insert(args.words()[1], *prev);
+                match node {
+                    FNode::Effect(Effect::Select, args, prev) => { resume.insert(args.words()[1], *prev); }
+                    // Nor is what the other arm has there where they meet.
+                    FNode::Effect(Effect::Join, args, prev) => resume.extend(args.words()[1..].iter().map(|&end| (end, *prev))),
+                    _ => {}
                 }
             }
         }

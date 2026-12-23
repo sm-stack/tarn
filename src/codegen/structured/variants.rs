@@ -339,10 +339,11 @@ fn emit_unit_as(low: &Lowered, places: &Places, opt: &Options, base: usize, func
         // original effect nodes in both graphs and in the fact certificates.
         let mut tree = low.clone();
         let mut forks = Vec::new();
-        if low.ops.iter().any(|op| matches!(op, LOp::Effect(crate::graph::Effect::Select, ..))) {
+        if low.ops.iter().any(|op| matches!(op, LOp::Effect(crate::graph::Effect::Select | crate::graph::Effect::Join, ..))) {
             super::turns::plan(&mut tree);
+            super::meets::plan(&mut tree);
             for (id, op) in tree.ops.iter_mut().enumerate() {
-                if let LOp::Effect(crate::graph::Effect::Select, args, _) = *op {
+                if let LOp::Effect(crate::graph::Effect::Select | crate::graph::Effect::Join, args, _) = *op {
                     let [c, y, n] = args.words()[..] else { return Err("invalid selector".into()) };
                     *op = LOp::Ite(c, y, n);
                     forks.push(id);

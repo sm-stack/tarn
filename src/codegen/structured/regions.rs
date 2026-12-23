@@ -526,6 +526,8 @@ pub(super) fn build_ops(switches: &HashMap<usize, Switch>, b: &mut Builder, low:
                 let kept: Vec<Option<(u32, u8)>> = (0..before.len()).map(|k| before[k].filter(|_| same(other, k) && same(taken, k))).collect();
                 b.held.insert(which, kept);
             }
+            // The checker knows nothing of memory where the sides meet.
+            if b.joins.contains(&id) { b.held.remove(&which); }
         }
         if let Some(sw) = switch {
             // find_switches lists speculatable, constant-cost operations

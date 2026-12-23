@@ -506,6 +506,32 @@ fn an_arm_without_words_ends_in_stop() {
 }
 
 #[test]
+fn sides_that_meet_share_what_follows() {
+    // Arrange: one side stores y and leaves (y, z), the other leaves (z, y).
+    // Then both words are stored and returned.
+    let (_, _, built) = laid("W 0\nW 32\nW 64\nU 1\neffect SStore - 3 1\neffect Pass 4 1 2\neffect Pass - 2 1\n\
+        effect Join - 0 5 6\neffect Joined 7\neffect Joined 8\nU 0\neffect SStore 9 10 8\nU 2\neffect SStore 11 12 9\n\
+        effect Return 13 8 9\nO 14\n");
+    let code = built.linked();
+    let mut last = Vec::new();
+
+    for (flag, stored) in [(1u64, vec![(0u64, 8u64), (1, 8), (2, 9)]), (0, vec![(0, 9), (2, 8)])] {
+        // Act
+        let input = [flag, 8, 9].map(|w| U256::from(w).to_be_bytes::<32>()).concat();
+        let (_, trace) = evmrun::World::new(&code).profile(&input);
+        let mut world = evmrun::World::new(&code);
+        let (out, _) = world.transact(Default::default(), U256::ZERO, &input);
+
+        // Assert
+        let answer = [stored[0].1, stored[stored.len() - 1].1].map(|w| U256::from(w).to_be_bytes::<32>()).concat();
+        assert_eq!(out.output().unwrap().as_ref(), answer);
+        assert_eq!(world.storage(evmrun::TARGET), stored.iter().map(|&(k, v)| (U256::from(k), U256::from(v))).collect());
+        last.push(trace.steps.iter().rfind(|s| s.1 == 0x55).unwrap().0);
+    }
+    assert_eq!(last[0], last[1], "the rest is there once");
+}
+
+#[test]
 fn a_method_has_a_schedule_of_its_own() {
     // Arrange: a dispatch on the first word to two methods and what is left,
     // which has no test of its own.
@@ -1618,7 +1644,7 @@ fn leaving_preserves_both_spill_maps_for_the_continuing_arm() {
     low.ops = vec![LOp::Var(0), LOp::Var(1), LOp::Var(2), LOp::Ite(0, 1, 2)];
     let opt = Options { keep_spills: true, kept_from: 96, places: 15, ..Options::default() };
     let mut e = Emitter {
-        heads: Default::default(),
+        heads: Default::default(), joins: Default::default(), met: vec![], strays: vec![],
         low: &low, opt: &opt, body_opt: opt, functions: &BTreeMap::new(), inner: &[], numbers: &[],
         memory: 0, nested: vec![], keeps_p: false, sites: vec![], rets: vec![], calls: vec![],
         orient_turns: false, in_body: false, turn: true, focused: false, arrays: false, compact: false, ordered: false, direct_returns: false,
