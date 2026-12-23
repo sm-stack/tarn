@@ -687,9 +687,12 @@ fn each_method(low: &lower::Lowered, words: &tarn::words::Words, built: &mut cod
         }
         return;
     }
+    if built.methods.len() > codegen::ARMS {
+        println!("  [{label}] {} arms, of which only the first {} have a schedule of their own", built.methods.len(), codegen::ARMS);
+    }
     for (pressure, bare, dispatch) in [(true, false, "pressure"), (false, false, "plain"), (true, true, "bare pressure"), (false, true, "bare plain")] {
         if either && laid.kept.is_some_and(|kept| kept != (pressure, bare)) { continue; }
-        let lay = |arm_forms: [u8; 32]| {
+        let lay = |arm_forms: [u8; codegen::ARMS]| {
             let trial = codegen::Options { pressure, bare, shapes: false, trim: either, arm_forms, ..*opt };
             codegen::worked(|| codegen::emit_structured(low, &words.places, &trial, base)).0.ok()
         };
@@ -700,7 +703,7 @@ fn each_method(low: &lower::Lowered, words: &tarn::words::Words, built: &mut cod
         let kind = (pressure, bare, either);
         let known = laid.all.iter().position(|(known, _)| *known == kind).unwrap_or_else(|| {
             let more = forms.iter().map(|form| form + codegen::EITHER).filter(|_| either);
-            laid.all.push((kind, forms.iter().copied().chain(more).filter_map(|form| Some((form, lay([form; 32])?))).collect()));
+            laid.all.push((kind, forms.iter().copied().chain(more).filter_map(|form| Some((form, lay([form; codegen::ARMS])?))).collect()));
             laid.all.len() - 1
         });
         let all = &laid.all[known].1;
@@ -708,7 +711,7 @@ fn each_method(low: &lower::Lowered, words: &tarn::words::Words, built: &mut cod
         // not say which of its reverts another has as well.
         let mut tried = Vec::new();
         for thrift in [true, false] {
-            let mut mixed = [0u8; 32];
+            let mut mixed = [0u8; codegen::ARMS];
             for (k, form) in mixed.iter_mut().enumerate() {
                 let (Some(kept), Some(first)) = (built.methods.get(k), laid.methods.get(k)) else { break };
                 let fair = all.iter().filter_map(|(form, new)| new.methods.get(k).filter(|m| m.nowhere_dearer(kept) && m.nowhere_dearer(first)).map(|m| {
