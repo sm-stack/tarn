@@ -37,10 +37,13 @@ const TX_HINTS: &[(&str, &[&str], &str)] = &[
     ("E019", &["expected a read, got", "expected a state update, got", "unsupported ordered link", "expected a terminal return"], "Write the body in tarn_do, one action to a line: bind each read with `let x ← ..` and end each path in return or throw."),
     ("E019", &["expected @[external]"], "Put @[external \"name(types)(results)\"] before each function that tx_dispatch lists."),
     ("E019", &["expected Tx, View or Query with"], "Give the function one parameter for each type of its signature, and the result Tx, View or Query."),
-    ("E019", &["unsupported Tx argument"], "The parameter types are uint256, uint8, address, bool, bytes32, uint256[] and address[]."),
+    ("E019", &["unsupported Tx argument"], "The parameter types are uint256, uint8, address, bool, bytes32, uint256[], address[], bytes and a tuple of an abi_struct!."),
     ("E019", &["expected U256 or ABI words", "expected uint256 result"], "Return U256 for one uint256. For other results return List Nat, one word for each value, and write their types in @[external \"..\"]."),
     ("E019", &["a constructor takes U256", "expected Address, Bool or U256"], "Use U256, Address or Bool here."),
-    ("E019", &["unsupported storage type", "a byte-aligned U8", "expected Mapping Address"], "Storage fields are Bool, Address, U8 to U256 in steps of eight bits, and Mapping from Address or U256 to one of these."),
+    ("E019", &["unsupported storage type", "a byte-aligned U8", "expected Mapping Address"], "Storage fields are Bool, Address, Bytes32, U8 to U256 in steps of eight bits, and Mapping from Address, U256 or Bytes32 to one of these."),
+    ("E019", &["expected Address, Bool, U256 or Bytes32", "a member of abi_struct!"], "Use one of these types. An event or an error also takes a struct of `abi_struct!`, one level deep."),
+    ("E019", &["Element Tx.Byte"], "A CallBytes is not read by the byte. Test its `.len`, and send it on with `Tx.forward`."),
+    ("E019", &["the input of a call is"], "`Tx.forward` writes `bytes` as the last argument, and nothing goes after it. Words go into its list, before the bytes."),
     ("E019", &["a hash takes at most", "LOG data exceeds", "LOG takes at most"], "A hash takes seven parts, and an event seven data words and three indexed fields. Split it."),
     ("E019", &["a reply is read after"], "Bind the words of a reply before the next external call."),
     ("E019", &["an entry embeds one initcode"], "Create every child of an entry from one initcode."),
@@ -655,6 +658,9 @@ mod tests {
             ("two parameters are called to", "Give each its own"),
             ("expected @[external]", "name(types)(results)"),
             ("unsupported Tx argument string", "address[]"),
+            ("failed to synthesize instance of type class\n  Element Tx.Byte", "Tx.forward"),
+            ("expected Address, Bool, U256 or Bytes32", "abi_struct!"),
+            ("the input of a call is wordsBytes, callData, what Tx.forward gives or all of calldata, not input ++ wordsBytes [1]", "the last argument"),
         ] {
             let message = failed(&format!("error: Main.lean:16:0: {error}"));
             let d = Diag::classify_tx(&message).unwrap();
@@ -726,7 +732,7 @@ mod tests {
         let mut library = String::new();
         read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("formal/Tarn"), &mut library);
         // Names that Lean prints in place of a hole of the text.
-        let printed = ["Tx primitive @", "HAdd ", "HSub ", "HMul ", "HDiv ", "HMod ", "Nat Nat (", "Stretch.ok", "MonadTarn View", "to have type", "has type\n", "ambiguous identifier", ".match_", "states.length", "DAG.upper"];
+        let printed = ["Tx primitive @", "Element Tx", "HAdd ", "HSub ", "HMul ", "HDiv ", "HMod ", "Nat Nat (", "Stretch.ok", "MonadTarn View", "to have type", "has type\n", "ambiguous identifier", ".match_", "states.length", "DAG.upper"];
         for key in TX_HINTS.iter().flat_map(|(_, keys, _)| *keys) {
             assert!(printed.iter().any(|p| key.starts_with(p)) || library.contains(key), "{key}");
         }
