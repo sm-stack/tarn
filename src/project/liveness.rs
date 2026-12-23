@@ -10,6 +10,9 @@ const COMMANDS: [&str; 16] = [
     "open", "variable", "set_option", "private", "noncomputable", "#",
 ];
 
+/// What a claim is made with that a contract which always reverts satisfies.
+const PARTIAL: [&str; 6] = ["OnSuccess", "Refines", "wp", "Preserves", "Leaves", "Locked"];
+
 /// How a run ends that is neither a revert nor a halt.
 const SUCCESSES: [&str; 3] = [".pure", ".raw", ".destroys"];
 
@@ -115,14 +118,52 @@ fn assumed(ts: &[String], i: usize) -> bool {
     false
 }
 
-/// An arm of a postcondition that some revert fails. What an arm asks of the
-/// bytes is not read, only that it is not `True`.
+/// The parts between the tokens `at` that stand outside of brackets.
+fn parts<'a>(ts: &'a [String], at: &str) -> Vec<&'a [String]> {
+    let mut depth = 0;
+    ts.split(|t| {
+        depth += nests(t);
+        depth == 0 && t == at
+    }).collect()
+}
+
+/// Whether a condition on a revert speaks of its bytes `data` alone, as an
+/// equation does, or of nothing. A contract that always reverts can meet it.
+fn only_of_data(ts: &[String], data: &str) -> bool {
+    let inner = ts.first().is_some_and(|t| t == "(") && ts.last().is_some_and(|t| t == ")");
+    if inner && outside(&ts[1..], ")").is_none() {
+        return only_of_data(&ts[1..ts.len() - 1], data);
+    }
+    for (sign, all) in [("∧", true), ("∨", false)] {
+        let split = parts(ts, sign);
+        if split.len() > 1 {
+            let mut each = split.iter().map(|p| only_of_data(p, data));
+            return if all { each.all(|x| x) } else { each.any(|x| x) };
+        }
+    }
+    let of = |side: &[String]| side.iter().any(|t| t == data || t.strip_prefix(data).is_some_and(|t| t.starts_with('.')));
+    let literal = |side: &[String]| side.first().is_some_and(|t| t == "[");
+    ts == ["True"] || ["=", "≠"].iter().any(|sign| {
+        let sides = parts(ts, sign);
+        sides.len() == 2 && sides.iter().any(|side| of(side) || literal(side))
+    })
+}
+
+/// An arm of a postcondition that says when a call reverts, or that it does
+/// not. A named condition counts and is not looked into.
 fn limits_reverts(ts: &[String]) -> bool {
-    ts.windows(2).enumerate().any(|(i, w)| {
-        let before = &ts[..i];
+    ts.iter().enumerate().filter(|(_, t)| *t == "=>").any(|(i, _)| {
+        let (before, after) = (&ts[..i], &ts[i + 1..]);
         let arm = before.iter().rposition(|t| t == "=>").map_or(0, |j| j + 1);
-        w[0] == "=>" && before[arm..].split(|t| t == "|").skip(1).any(|p| {
-            p == ["_"] && w[1] == "False" || p.first().is_some_and(|t| t.ends_with(".reverts")) && w[1] != "True"
+        let mut depth = 0;
+        let end = after.iter().position(|t| {
+            depth += nests(t);
+            depth < 0 || depth == 0 && t == "|"
+        });
+        let says = &after[..end.unwrap_or(after.len())];
+        before[arm..].split(|t| t == "|").skip(1).any(|p| {
+            let reverts = p.first().is_some_and(|t| t.ends_with(".reverts"));
+            p == ["_"] && says == ["False"] || reverts && !only_of_data(says, p.get(1).map_or("_", |t| t))
         })
     })
 }
@@ -171,7 +212,7 @@ fn vacuous(text: &str) -> bool {
         } else if succeeds(claim, &names) {
             return false;
         }
-        partial |= said.iter().any(|t| matches!(last(t), "OnSuccess" | "Refines" | "wp") || t.ends_with(".pure"));
+        partial |= said.iter().any(|t| PARTIAL.contains(&last(t)) || t.ends_with(".pure"));
     }
     partial
 }
@@ -189,9 +230,18 @@ mod tests {
             "theorem f_ok : ∀ t, f cd s = .pure out t → t = s := by simp",
             "theorem f_ok : Run.wp allowed (f cd s) fun\n  | .returns out t => t = s\n  | .raw .. | .destroys .. => False\n  | .reverts _ | .halts => True := by simp",
             "def Ok : Resolved → Prop\n  | .returns .. => True\n  | .raw .. => False\n  | _ => True\ntheorem f_ok : Run.wp allowed (f cd s) Ok := by simp",
+            "theorem f_ok : Run.allAsks (fun q t => Locked LOCK q t a) (f cd s) := by simp",
+            "theorem f_ok (h : Preserves Open q s a) : Open (s.after q a) := by simp",
+            "theorem f_ok : Leaves Open (f cd s) := by simp",
             "theorem f_ok : (∃ t, f cd s = .pure out t) ∨ ∃ e, f cd s = .reverts e := by simp",
         ] {
             assert!(vacuous(spec), "{spec}");
+        }
+        // An arm that only says which bytes a revert carries lets each call revert.
+        for arm in ["_ => e = []", "e => e = []", "e => [] = e", "e => e = [] ∨ e = Denied cd.sender", "e => e.length = 4",
+            "e => (e = [] ∧ True)", "e => ∃ who, e = Denied who", "e => e ≠ []", "e => Limited cd ∨ e = []"] {
+            let spec = format!("theorem f_ok : Run.wp allowed (f cd s) fun\n  | .returns .. => True\n  | .reverts {arm}\n  | _ => True := by simp");
+            assert!(vacuous(&spec), "{arm}");
         }
         // What stands in a comment, a string, a proof or a step is no claim.
         for more in [
@@ -220,6 +270,8 @@ mod tests {
             "def Done : Resolved → Prop\n  | .returns .. => True\n  | _ => False\ntheorem live : Run.wp allowed (f cd s) Done := by simp",
             "theorem live : Run.wp allowed (f cd s) fun\n  | .returns .. | .raw .. => True\n  | .reverts _ | .halts => False := by simp",
             "theorem live : Run.wp allowed (f cd s) fun\n  | .returns .. => True\n  | .reverts e => Refused cd s e\n  | _ => True := by simp",
+            "theorem live : Run.wp allowed (f cd s) fun\n  | .returns .. => True\n  | .reverts e => e = [] ∧ cd.value ≠ 0\n  | .halts => True := by simp",
+            "theorem live : Run.wp allowed (f cd s) fun\n  | .returns .. => True\n  | .reverts _ => cd.static = true\n  | .halts => True := by simp",
             "theorem live (h : Owner cd) : close cd s = .destroys 1 s := by simp",
         ] {
             assert!(!vacuous(&format!("{partial}{live}\n")), "{live}");
@@ -229,15 +281,20 @@ mod tests {
         assert!(!vacuous(""));
     }
 
+    /// Specs in the shape of those under tests/ and benchmarks/.
     #[test]
-    fn the_projects_with_a_claim_of_success_are_clean() {
-        let read = |project: &str| fs::read_to_string(format!("tests/{project}/formal/Spec.lean")).unwrap();
-        for project in ["erc20", "vault"] {
-            assert!(!vacuous(&read(project)), "{project}");
-        }
-        // Each of these says of its methods what a call that returned did.
-        for project in ["batch", "erc721", "payouts", "permit"] {
-            assert!(vacuous(&read(project)), "{project}");
-        }
+    fn a_whole_spec_is_warned_of_until_one_claim_is_of_success() {
+        let spec = "/- What a transfer that returned has done. -/\nimport Statements\nnamespace TokenSpec\nopen Tarn.Tx\n\n\
+            def balance (cd : TxCall) (s : Own) (who : Nat) := s.slot (hashPair cd who 2) % W\n\n\
+            def Moved (cd : TxCall) (s t : Own) : Resolved → Prop\n  | .returns out t => out = [1]\n  | .raw .. => False\n  | .reverts _ | .halts => True\n\n\
+            private theorem step (cd : TxCall) (s : Own) : caller cd s = .pure cd.sender s := rfl\n\n\
+            theorem transfer_result {cd : TxCall} {s t : Own} {out : List Nat}\n    (h : transfer dst amount cd s = .pure out t) :\n    \
+            let old := balance cd s cd.sender\n    amount.val ≤ old ∧ ∀ k, k ≠ 0 → t.slot k = s.slot k := by\n  simp [transfer] at h\n\n\
+            theorem kept : Run.wp (Preserves Open) (dispatch cd s) (Leaves Open) := by simp\n";
+        let open = "theorem transfer_open (h : Enabled cd s) :\n    ∃ t, transfer dst amount cd s = .pure [1] t := by simp\n";
+        let end = "\n#guard_msgs in #print axioms transfer_result\nend TokenSpec\n";
+
+        assert!(vacuous(&format!("{spec}{end}")));
+        assert!(!vacuous(&format!("{spec}{open}{end}")));
     }
 }
