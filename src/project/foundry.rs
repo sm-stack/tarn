@@ -32,7 +32,10 @@ impl Interface {
             .enumerate()
         {
             let ty = param["type"].as_str().ok_or("missing ABI type")?;
-            let mut text = if let Some(suffix) = ty.strip_prefix("tuple") {
+            let mut text = if let Some(name) = structure(param) {
+                self.declare(name, param)?;
+                name.into()
+            } else if let Some(suffix) = ty.strip_prefix("tuple") {
                 let fields = self.params(&param["components"], "")?;
                 self.tuples += 1;
                 let name = format!("Tuple{}", self.tuples);
@@ -54,16 +57,57 @@ impl Interface {
         Ok(fields.join(if location.is_empty() { "; " } else { ", " }))
     }
 
+    /// The parameters of an event or an error, without names where one of
+    /// Lean's is none in Solidity. The JSON keeps them all.
+    fn declared(&mut self, params: &[Value]) -> Result<String> {
+        let names: Vec<_> = params.iter().map(|p| p["name"].as_str().unwrap_or_default()).collect();
+        let named = names.iter().all(|name| usable(name));
+        let mut all = vec![];
+        for (p, name) in params.iter().zip(names) {
+            let ty = match structure(p) {
+                Some(name) => {
+                    self.declare(name, p)?;
+                    name
+                }
+                None => p["type"].as_str().unwrap_or_default(),
+            };
+            let indexed = if p["indexed"] == true { " indexed" } else { "" };
+            let name = if named { format!(" {name}") } else { String::new() };
+            all.push(format!("{ty}{indexed}{name}"));
+        }
+        Ok(all.join(", "))
+    }
+
+    /// Declare the struct of `param`, once. The caller has compared structs
+    /// that have one name.
+    fn declare(&mut self, name: &str, param: &Value) -> Result<()> {
+        let head = format!("    struct {name} {{ ");
+        if self.structs.contains(&head) {
+            return Ok(());
+        }
+        let members = param["components"].as_array().ok_or("missing tuple components")?;
+        let names: Vec<_> = members.iter().map(|m| m["name"].as_str().unwrap_or_default()).collect();
+        let named = names.iter().all(|name| usable(name));
+        self.structs += &head;
+        for (i, member) in members.iter().enumerate() {
+            let ty = member["type"].as_str().ok_or("missing ABI type")?;
+            let name = if named { names[i].to_string() } else { format!("field{i}") };
+            self.structs += &format!("{ty} {name}; ");
+        }
+        self.structs += "}\n";
+        Ok(())
+    }
+
     fn render(mut self, name: &str, abi: &[Value]) -> Result<String> {
         let mut methods = String::new();
         for error in abi.iter().filter(|f| f["type"] == "error") {
             let name = error["name"].as_str().ok_or("missing error name")?;
-            let args = declared(error["inputs"].as_array().ok_or("missing error arguments")?);
+            let args = self.declared(error["inputs"].as_array().ok_or("missing error arguments")?)?;
             methods += &format!("    error {name}({args});\n");
         }
         for event in abi.iter().filter(|f| f["type"] == "event") {
             let name = event["name"].as_str().ok_or("missing event name")?;
-            let args = declared(event["inputs"].as_array().ok_or("missing event parameters")?);
+            let args = self.declared(event["inputs"].as_array().ok_or("missing event parameters")?)?;
             methods += &format!("    event {name}({args});\n");
         }
         for f in abi.iter().filter(|f| f["type"] == "function") {
@@ -185,16 +229,9 @@ const RESERVED: &str = "abi abstract address after alias anonymous apply as asse
     throw true try tx type typedef typeof ufixed uint unchecked unicode using var view virtual weeks \
     while years";
 
-/// The parameters of an event or an error, without names where one of Lean's
-/// is none in Solidity. The JSON keeps them all.
-fn declared(params: &[Value]) -> String {
-    let names: Vec<_> = params.iter().map(|p| p["name"].as_str().unwrap_or_default()).collect();
-    let named = names.iter().all(|name| usable(name));
-    params.iter().zip(names).map(|(p, name)| {
-        let indexed = if p["indexed"] == true { " indexed" } else { "" };
-        let name = if named { format!(" {name}") } else { String::new() };
-        format!("{}{indexed}{name}", p["type"].as_str().unwrap_or_default())
-    }).collect::<Vec<_>>().join(", ")
+/// The struct of a parameter, where the ABI names one.
+fn structure(param: &Value) -> Option<&str> {
+    param["internalType"].as_str()?.strip_prefix("struct ")
 }
 
 /// Whether Solidity takes `name` for a parameter.
@@ -326,6 +363,27 @@ mod tests {
         ] {
             assert!(s.contains(&format!("{line}\n")), "{line} in\n{s}");
         }
+    }
+
+    #[test]
+    fn a_struct_is_declared_once_by_its_name() {
+        let of = |member: &str| serde_json::json!({"type":"tuple", "name":"pair", "internalType":"struct Pair",
+            "components":[{"type":"address", "name":"who"}, {"type":"uint256", "name":member}]});
+        let items = |member: &str| [
+            serde_json::json!({"type":"function", "name":"put", "stateMutability":"nonpayable", "inputs":[of(member)], "outputs":[]}),
+            serde_json::json!({"type":"event", "name":"Put", "inputs":[of(member)]}),
+            serde_json::json!({"type":"error", "name":"Bad", "inputs":[of(member)]}),
+        ];
+
+        let s = Interface::default().render("Example", &items("amount")).unwrap();
+
+        for line in ["struct Pair { address who; uint256 amount; }", "function put(Pair calldata) external;",
+            "event Put(Pair pair);", "error Bad(Pair pair);"] {
+            assert_eq!(s.matches(line).count(), 1, "{line} in\n{s}");
+        }
+        // A name that Solidity refuses, and all members are numbered.
+        let s = Interface::default().render("Example", &items("days")).unwrap();
+        assert!(s.contains("struct Pair { address field0; uint256 field1; }"), "{s}");
     }
 
     #[test]

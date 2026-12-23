@@ -5,21 +5,52 @@
 use super::inspect::{tx_report, TxAbi};
 use super::*;
 use serde_json::{json, Value};
-use tarn::pack::Signature;
+use tarn::pack::{Signature, Type};
 
 /// What `TxProbe.solidity` prints.
 #[derive(Deserialize)]
 struct Report {
-    /// Signature, selector and mutability of each method of the entry.
-    functions: Vec<(String, (u32, String))>,
+    /// Signature, selector and mutability of each method of the entry, and
+    /// the struct of each parameter that has one.
+    functions: Vec<(String, (u32, (String, Vec<Option<Struct>>)))>,
     /// `receive` and `fallback` with their mutability.
     doors: Vec<(String, String)>,
-    /// Signature, and each parameter's name and whether it is indexed.
-    events: Vec<(String, Vec<(String, bool)>)>,
-    /// Signature and the names of the parameters.
-    errors: Vec<(String, Vec<String>)>,
+    /// Signature, and each parameter's name, whether it is indexed and its
+    /// struct.
+    events: Vec<(String, Vec<(String, (bool, Option<Struct>))>)>,
+    /// Signature, and each parameter's name and its struct.
+    errors: Vec<(String, Vec<(String, Option<Struct>)>)>,
     /// Types and names, or nothing for a constructor of any other shape.
     arguments: Option<Vec<(String, String)>>,
+}
+
+/// The name of a struct, and the name and type of each member.
+type Struct = (String, Vec<(String, String)>);
+
+/// A parameter in the JSON ABI. A tuple of a signature has the members that
+/// the struct in Lean has, in its order.
+fn parameter(ty: &Type, name: &str, of: &Option<Struct>) -> Result<Value> {
+    let Some((tuple, members)) = of else {
+        if matches!(ty, Type::Tuple(_)) {
+            return Err(format!("the tuple {} has no struct", ty.text()).into());
+        }
+        return Ok(json!({"name":name, "type":ty.text()}));
+    };
+    let types: Vec<_> = members.iter().map(|(_, ty)| ty.as_str()).collect();
+    if format!("({})", types.join(",")) != ty.text() {
+        return Err(format!("struct {tuple} is not the {} of its signature", ty.text()).into());
+    }
+    let members: Vec<_> = members.iter().map(|(name, ty)| json!({"name":name, "type":ty})).collect();
+    Ok(json!({"name":name, "type":"tuple", "internalType":format!("struct {tuple}"), "components":members}))
+}
+
+/// The type of a JSON parameter as a signature has it.
+fn canonical(param: &Value) -> Result<String> {
+    let ty = param["type"].as_str().ok_or("missing ABI type")?;
+    let Some(suffix) = ty.strip_prefix("tuple") else { return Ok(ty.into()) };
+    let members = param["components"].as_array().ok_or("missing tuple components")?
+        .iter().map(canonical).collect::<Result<Vec<_>>>()?;
+    Ok(format!("({}){suffix}", members.join(",")))
 }
 
 /// How a deployment passes the constructor its arguments.
@@ -45,12 +76,18 @@ pub(super) fn abi(text: &str, constructor: bool) -> Result<(Vec<Value>, Argument
         let inputs: Vec<_> = args.iter().map(|(ty, name)| json!({"name":name, "type":ty})).collect();
         abi.push(json!({"type":"constructor", "inputs":inputs, "stateMutability":"nonpayable"}));
     }
-    for (sig, (id, mutability)) in &report.functions {
+    for (sig, (id, (mutability, structs))) in &report.functions {
         let sig = Signature::parse(sig)?;
         if deploy::selector(&sig) != id.to_be_bytes() {
             return Err(format!("the table's selector 0x{id:08x} is not that of {}", sig.name).into());
         }
+        if sig.inputs.len() != structs.len() {
+            return Err(format!("method {} has other parameters than its handler", sig.name).into());
+        }
+        let inputs = sig.inputs.iter().zip(structs)
+            .map(|(p, of)| parameter(&p.ty, &p.name, of)).collect::<Result<Vec<_>>>()?;
         let mut f = deploy::abi_json(&[sig]).remove(0);
+        f["inputs"] = json!(inputs);
         f["stateMutability"] = json!(mutability);
         abi.push(f);
     }
@@ -62,8 +99,11 @@ pub(super) fn abi(text: &str, constructor: bool) -> Result<(Vec<Value>, Argument
         if sig.inputs.len() != params.len() {
             return Err(format!("event {} has other parameters than its emit", sig.name).into());
         }
-        let inputs: Vec<_> = sig.inputs.iter().zip(params)
-            .map(|(p, (name, indexed))| json!({"name":name, "type":p.ty.text(), "indexed":indexed})).collect();
+        let inputs = sig.inputs.iter().zip(params).map(|(p, (name, (indexed, of)))| {
+            let mut input = parameter(&p.ty, name, of)?;
+            input["indexed"] = json!(indexed);
+            Ok(input)
+        }).collect::<Result<Vec<_>>>()?;
         abi.push(json!({"type":"event", "name":sig.name, "inputs":inputs, "anonymous":false}));
     }
     for (sig, names) in &report.errors {
@@ -71,8 +111,8 @@ pub(super) fn abi(text: &str, constructor: bool) -> Result<(Vec<Value>, Argument
         if sig.inputs.len() != names.len() {
             return Err(format!("error {} has other parameters than its definition", sig.name).into());
         }
-        let inputs: Vec<_> = sig.inputs.iter().zip(names)
-            .map(|(p, name)| json!({"name":name, "type":p.ty.text()})).collect();
+        let inputs = sig.inputs.iter().zip(names)
+            .map(|(p, (name, of))| parameter(&p.ty, name, of)).collect::<Result<Vec<_>>>()?;
         abi.push(json!({"type":"error", "name":sig.name, "inputs":inputs}));
     }
     // Two namespaces may each declare the same event.
@@ -102,8 +142,7 @@ fn check(abi: &[Value], report: &TxAbi) -> Result<()> {
             continue;
         }
         let types = item["inputs"].as_array().ok_or("missing ABI inputs")?.iter()
-            .map(|p| p["type"].as_str().ok_or("missing ABI type"))
-            .collect::<std::result::Result<Vec<_>, _>>()?;
+            .map(canonical).collect::<Result<Vec<_>>>()?;
         let sig = format!("{}({})", item["name"].as_str().ok_or("missing ABI name")?, types.join(","));
         let hash = evmrun::keccak(sig.as_bytes());
         let id = u32::from_be_bytes(hash[..4].try_into()?);
@@ -133,7 +172,21 @@ fn check(abi: &[Value], report: &TxAbi) -> Result<()> {
 /// Lean's namespaces allow what one Solidity interface cannot declare.
 fn declarable(abi: &[Value]) -> Result<()> {
     let types = |item: &Value| item["inputs"].as_array().into_iter().flatten()
-        .map(|p| p["type"].clone()).collect::<Vec<_>>();
+        .map(|p| canonical(p).unwrap_or_default()).collect::<Vec<_>>();
+    let mut structs: Vec<&Value> = vec![];
+    for param in abi.iter().flat_map(|item| item["inputs"].as_array().into_iter().flatten()) {
+        let Some(name) = param["internalType"].as_str().and_then(|ty| ty.strip_prefix("struct ")) else { continue };
+        if abi.iter().any(|item| item["name"] == name) {
+            return Err(format!("a Solidity interface cannot declare {name} as a struct and as {}",
+                abi.iter().find(|item| item["name"] == name).map_or("", |item| item["type"].as_str().unwrap_or_default())).into());
+        }
+        match structs.iter().find(|p| p["internalType"] == param["internalType"]) {
+            Some(p) if p["components"] != param["components"] =>
+                return Err(format!("a Solidity interface cannot declare two structs {name}").into()),
+            Some(_) => {}
+            None => structs.push(param),
+        }
+    }
     for (i, a) in abi.iter().enumerate() {
         for b in &abi[..i] {
             let overload = a["type"] == b["type"] && a["type"] != "error" && types(a) != types(b);
@@ -172,11 +225,11 @@ mod tests {
     #[test]
     fn every_kind_of_item_is_standard_json() {
         let text = report(json!({
-            "functions":[["transfer(address,uint256)(bool)", [0xa9059cbbu32, "nonpayable"]]],
+            "functions":[["transfer(address,uint256)(bool)", [0xa9059cbbu32, ["nonpayable", [null, null]]]]],
             "doors":[["receive", "payable"]],
-            "events":[["Transfer(address,address,uint256)", [["from", true], ["to", true], ["value", false]]],
-                ["Transfer(address,address,uint256)", [["from", true], ["to", true], ["value", false]]]],
-            "errors":[["ERC20InsufficientBalance(address,uint256,uint256)", ["sender", "balance", "needed"]]],
+            "events":[["Transfer(address,address,uint256)", [["from", [true, null]], ["to", [true, null]], ["value", [false, null]]]],
+                ["Transfer(address,address,uint256)", [["from", [true, null]], ["to", [true, null]], ["value", [false, null]]]]],
+            "errors":[["ERC20InsufficientBalance(address,uint256,uint256)", [["sender", null], ["balance", null], ["needed", null]]]],
             "arguments":[["address", "owner"], ["uint256", "amount"]]
         }));
 
@@ -199,7 +252,33 @@ mod tests {
     }
 
     #[test]
+    fn a_struct_is_a_tuple_with_its_members() {
+        let pair = |a: &str, b: &str| json!(["Pair", [[a, "address"], [b, "uint256"]]]);
+        let known = |interface: Value| report(interface).replace("transfer(address,uint256)(bool)\",2835717307", "put((address,uint256))()\",741200616");
+        let put = |of: Value| json!({"functions":[["put((address,uint256))()", [741200616u32, ["nonpayable", [of]]]]]});
+
+        let (abi, _) = abi(&known(put(pair("who", "amount"))), false).unwrap();
+
+        assert_eq!(abi[0]["inputs"], json!([{"name":"a0", "type":"tuple", "internalType":"struct Pair",
+            "components":[{"name":"who", "type":"address"}, {"name":"amount", "type":"uint256"}]}]));
+        let error = |of: Value| super::abi(&known(put(of)), false).unwrap_err().to_string();
+        assert!(error(Value::Null).contains("has no struct"));
+        assert!(error(json!(["Pair", [["amount", "uint256"], ["who", "address"]]])).contains("struct Pair is not the (address,uint256)"));
+    }
+
+    #[test]
+    fn one_name_for_two_structs_is_refused() {
+        let item = |name: &str, member: &str| json!({"type":"function", "name":name, "inputs":[
+            {"type":"tuple", "internalType":"struct Pair", "components":[{"type":"address", "name":member}]}]});
+
+        assert!(declarable(&[item("put", "who"), item("take", "who")]).is_ok());
+        assert!(declarable(&[item("put", "who"), item("take", "to")]).is_err());
+        assert!(declarable(&[item("Pair", "who")]).is_err());
+    }
+
+    #[test]
     fn a_raw_constructor_is_not_described() {
+
         let (abi, arguments) = abi(&report(json!({})), true).unwrap();
 
         assert!(abi.is_empty());
@@ -209,12 +288,13 @@ mod tests {
     #[test]
     fn an_item_that_inspect_does_not_list_is_refused() {
         for (interface, why) in [
-            (json!({"functions":[["transfer(address,uint256)(bool)", [1, "view"]]]}), "is not that of transfer"),
-            (json!({"functions":[["mint(uint256)()", [0xa0712d68u32, "view"]]]}), "function mint(uint256) is not in"),
-            (json!({"events":[["Transfer(address,uint256)", [["to", true], ["value", false]]]]}), "event Transfer(address,uint256) is not in"),
-            (json!({"events":[["Transfer(address,address,uint256)", [["to", true]]]]}), "other parameters"),
+            (json!({"functions":[["transfer(address,uint256)(bool)", [1, ["view", [null, null]]]]]}), "is not that of transfer"),
+            (json!({"functions":[["mint(uint256)()", [0xa0712d68u32, ["view", [null]]]]]}), "function mint(uint256) is not in"),
+            (json!({"functions":[["transfer(address,uint256)(bool)", [0xa9059cbbu32, ["view", [null]]]]]}), "other parameters"),
+            (json!({"events":[["Transfer(address,uint256)", [["to", [true, null]], ["value", [false, null]]]]]}), "event Transfer(address,uint256) is not in"),
+            (json!({"events":[["Transfer(address,address,uint256)", [["to", [true, null]]]]]}), "other parameters"),
             (json!({"errors":[["Short(uint256)", []]]}), "other parameters"),
-            (json!({"errors":[["Short(uint256)", ["held"]]]}), "error Short(uint256) is not in"),
+            (json!({"errors":[["Short(uint256)", [["held", null]]]]}), "error Short(uint256) is not in"),
             (json!({"doors":[["fallback", "payable"]]}), "fallback is not in"),
             (json!({"arguments":[]}), "does not name"),
         ] {
@@ -225,7 +305,7 @@ mod tests {
 
     #[test]
     fn a_method_that_the_abi_leaves_out_or_adds_is_refused() {
-        let one = json!({"functions":[["transfer(address,uint256)(bool)", [0xa9059cbbu32, "nonpayable"]]]});
+        let one = json!({"functions":[["transfer(address,uint256)(bool)", [0xa9059cbbu32, ["nonpayable", [null, null]]]]]});
 
         assert!(abi(&report_of(one.clone(), 1), false).is_ok());
         for methods in [0, 2] {

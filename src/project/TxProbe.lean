@@ -18,7 +18,8 @@ namespace TxProbe
 
 /-- What the checks below look for in the terms of a project. -/
 def known : List Name := [`Tarn.Tx.External.route, `Tarn.Tx.External.dispatch, `Tarn.Tx.External.method,
-  `Tarn.Tx.External.unpaid, `Tarn.ABI.dispatch, `Tarn.Tx.callData, `Tarn.Tx.logWords, `Tarn.Tx.View, `Tarn.Tx.Query]
+  `Tarn.Tx.External.unpaid, `Tarn.ABI.dispatch, `Tarn.Tx.callData, `Tarn.Tx.logWords, `Tarn.Tx.View, `Tarn.Tx.Query,
+  `Tarn.Address, `Tarn.U256, `Tarn.Bytes32]
 
 def stop {α : Type} (why : String) : IO α := throw (.userError why)
 
@@ -280,9 +281,33 @@ def parameters (f : Expr) : List String :=
   | .lam x _ b _ => (match x.eraseMacroScopes with | .str _ s => s | _ => "") :: parameters b
   | _ => []
 
+/-- A struct of an argument: its name, and the name and ABI type of each
+    member. They come from its constructor and from no table of the frontend. -/
+abbrev Struct := String × List (String × String)
+
+/-- The struct that `type` is, if all its members are words of the ABI. -/
+def struct? (env : Environment) (type : Expr) : Option Struct := do
+  let .const name [] := type | none
+  let some (.inductInfo info) := env.find? name | none
+  let [make] := info.ctors | none
+  let rec members : Expr → Option (List (String × String))
+    | .forallE x t b _ => do
+      let ty ← [(`Tarn.Address,"address"),(``Bool,"bool"),(`Tarn.U256,"uint256"),(`Tarn.Bytes32,"bytes32")].lookup (← t.constName?)
+      return ((match x.eraseMacroScopes with | .str _ s => s | _ => ""),ty) :: (← members b)
+    | _ => some []
+  let found ← members (← env.find? make).type
+  guard !found.isEmpty
+  return (match name with | .str _ s => s | _ => "",found)
+
+/-- The struct of each parameter of `f` that has one. -/
+def structs (env : Environment) : Expr → List (Option Struct)
+  | .lam _ t b _ | .forallE _ t b _ => struct? env t :: structs env b
+  | _ => []
+
 /-- Which parameters of an `emit` are topics: those under the topic list and
-    not under the data. Each has to have one word, in the order declared. -/
-def indexed? (emit : Expr) : Option (List Bool) := do
+    not under the data. Each has to have one word, or one for each member of
+    its struct, in the order declared. -/
+def indexed? (emit : Expr) (tuples : List (Option Struct)) : Option (List Bool) := do
   let n := emit.getNumHeadLambdas
   let body := emit.getLambdaBody
   guard (body.isAppOfArity `Tarn.Tx.logWords 2)
@@ -290,10 +315,20 @@ def indexed? (emit : Expr) : Option (List Bool) := do
     | [i] => some i
     | _ => none
   let topics ← (elements (body.getArg! 0)).tail.mapM position
-  let data ← (elements body.appArg!).mapM position
+  -- The member is the one projection of the parameter itself.
+  let member (e : Expr) : Option String := do
+    let some (.str _ field) := (← e.find? fun t => t.getAppNumArgs == 1 && t.appArg!.isBVar).getAppFn.constName? | none
+    return field
+  let data ← (elements body.appArg!).mapM fun e => do
+    let i ← position e
+    let field ← if (tuples[i]?.bind id).isSome then some <$> member e else some none
+    return (i,field)
   let flags := (List.range n).map topics.contains
   guard (topics == (List.range n).filter topics.contains)
-  guard (data == (List.range n).filter fun i => !topics.contains i)
+  guard (topics.all fun i => (tuples[i]?.bind id).isNone)
+  guard (data == ((List.range n).filter fun i => !topics.contains i).flatMap fun i => match tuples[i]?.bind id with
+    | some (_,members) => members.map fun m => (i,some m.1)
+    | none => [(i,none)])
   return flags
 
 /-- The types and the names of a constructor's arguments, where `create` is
@@ -337,7 +372,7 @@ def solidity (env : Environment) (modules : Array ModuleIdx) (entry : Name) (cre
     | stop s!"entry {entry} has no tx_dispatch table to export"
   let some d := definition? env modules entry | stop s!"unknown entry {entry}"
   let some table := definition? env modules (entry ++ `methods) | stop s!"missing table {entry}"
-  let mut functions : Array (String × Nat × String) := #[]
+  let mut functions : Array (String × Nat × String × List (Option Struct)) := #[]
   for handler in handlers, m in elements table.value do
     let some (_, sig) := (rows Tarn.ABI.routes env modules).find? (·.1 == handler) | stop s!"missing route {handler}"
     let some sel ← pure (literal? ((m.getArg! 0).getArg! 1)) | stop s!"nonliteral selector {handler}"
@@ -349,7 +384,7 @@ def solidity (env : Environment) (modules : Array ModuleIdx) (entry : Name) (cre
       | ``true => pure "payable"
       | ``false => pure (if result.isAppOf `Tarn.Tx.View || result.isAppOf `Tarn.Tx.Query then "view" else "nonpayable")
       | _ => stop s!"invalid method {handler}"
-    functions := functions.push (sig, sel, mutability)
+    functions := functions.push (sig, sel, mutability, structs env h.type)
   let mut doors : Array (String × String) := #[]
   if d.value.isAppOfArity `Tarn.Tx.External.route 3 then
     if (d.value.getArg! 1).isAppOf ``Option.some then doors := doors.push ("receive", "payable")
@@ -357,16 +392,17 @@ def solidity (env : Environment) (modules : Array ModuleIdx) (entry : Name) (cre
     unless miss.isAppOf ``throw do
       doors := doors.push ("fallback", if miss.isAppOf `Tarn.Tx.External.unpaid then "nonpayable" else "payable")
   let used := reached env (entry :: create.toList)
-  let mut events : Array (String × List (String × Bool)) := #[]
+  let mut events : Array (String × List (String × Bool × Option Struct)) := #[]
   for (sig, topic) in rows Tarn.Tx.events env modules do
     unless used.contains topic do continue
     let some emit := definition? env modules (topic.getPrefix ++ `emit) | stop s!"missing emit of {topic}"
-    let some flags := indexed? emit.value | stop s!"cannot tell the indexed parameters of {topic.getPrefix}"
-    events := events.push (sig, (parameters emit.value).zip flags)
+    let tuples := structs env emit.value
+    let some flags := indexed? emit.value tuples | stop s!"cannot tell the indexed parameters of {topic.getPrefix}"
+    events := events.push (sig, (parameters emit.value).zip (flags.zip tuples))
   let errors ← (rows Tarn.Tx.errors env modules).filterMapM fun (sig, name, _) => do
     unless used.contains name do return none
     let some d := definition? env modules name | stop s!"unknown error {name}"
-    return some (sig, parameters d.value)
+    return some (sig, (parameters d.value).zip (structs env d.value))
   let constructor := do arguments? env (← definition? env modules (← create))
   let report := Json.mkObj [("functions", toJson functions), ("doors", toJson doors), ("events", toJson events),
     ("errors", toJson errors), ("arguments", toJson constructor)]
