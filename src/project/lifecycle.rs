@@ -213,7 +213,7 @@ fn mistakes_in_a_first_contract_get_a_hint_that_works() {
     tarn(&project, &["check"], true);
 
     edit("storage! Counter { value : U256 }", "storage! Counter { value : Nat }");
-    refused("Storage fields are Bool, Address, U8 to U256");
+    refused("Storage fields are Bool, Address, Bytes32, U8 to U256");
 
     edit("def count : View U256 := Counter.value.get", "def count : View U256 := tarn_do\n  let x ← Counter.value.get\n  Core.req (x.val ≠ 0) []\n  return x");
     refused("is a Query");
