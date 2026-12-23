@@ -37,7 +37,7 @@ optimizer, generates the witnesses of `tests/erc20`, `tests/router` and
 `lake build` in `bridges/ethlib/` and in `bridges/ethlib/examples/`. These
 include [regression tests](examples/BridgeExamples/Examples.lean) and 247 axiom
 checks using `#guard_msgs`: 170 of [the bridge](AxiomsCheck.lean) and 77 of
-[the examples](examples/ExamplesCheck.lean) at Osaka, and 29 and 6 at
+[the examples](examples/ExamplesCheck.lean) at Osaka, and 34 and 6 at
 Glamsterdam ([bridge](AxiomsCheckGlamsterdam.lean),
 [examples](examples/ExamplesCheckGlamsterdam.lean)). It then runs
 `lake env leanchecker --fresh --verbose` over the entire stateless and
@@ -210,19 +210,25 @@ The theorems of a stateful frame have two premises that Osaka has not.
 | Premise | Why |
 | --- | --- |
 | `apart : msg.currentTarget ≠ SYSTEM_ADDRESS` | EIP-7708 logs each transfer of ether in the name of the system address, `0xff..fe`. In a frame of that account the logs would be among its own, and the source emits none |
-| `small : SmallInit (start msg t u g) z` | At each CREATE and CREATE2 of the frame `init.len ≤ 49152`. The model halts above that, as Osaka does. Glamsterdam takes up to 131072 bytes, so there the chain would go on. A code without either opcode meets it |
+| `small : SmallInit (start msg t u g) z` | At each CREATE and CREATE2 of the frame `init.len ≤ 49152`. The `initLimit` of the model is 49152 at both forks, as on Osaka. Glamsterdam takes up to 131072 bytes, so between the two the model halts and the chain goes on. The scan proves the premise of a code that can reach neither opcode |
 
 The rest is the same proof. These points are worth knowing.
 
 * The machine has no rule for DUPN, SWAPN and EXCHANGE of EIP-8024 (0xe6 to
   0xe8) and Tarn emits none. `tightCode`, `plainCode` and `Scanned` take the
-  fork as a last argument, Osaka if it is left out. At Glamsterdam they refuse
+  fork after the code, Osaka if it is left out. At Glamsterdam they refuse
   a code in which one of the three can run.
+* With `(makes := false)` the three also refuse a code in which CREATE or
+  CREATE2 can run. `plain_small`, `Execution.small` and `Started.small` then
+  give `small`, and `Scanned.modest` gives `Modest`. `Scanned.any` turns such a
+  scan into the one that the other theorems take.
 * A SELFDESTRUCT to the own address keeps the balance even where the same
   transaction made the account (EIP-8246). `Spent` says which of the two holds
   at each fork, and `Spent.either` holds at both.
 * The gas left can rise, where spilt state gas comes back. So `Agree.wp_falls`
   and `Agree.wp_bound` ask there that the run spills none (`unspilt`).
+  An ordinary transaction, whose reservoir is 0, spills at each SSTORE that
+  fills a new slot, so `unspilt` covers no such run.
   `Agree.wp_gas` needs no such premise: no reading of GAS is above what the
   frame started with. That this is less than 2^256 stays a premise at both
   forks, since EthLib keeps the gas of a message as a natural number.

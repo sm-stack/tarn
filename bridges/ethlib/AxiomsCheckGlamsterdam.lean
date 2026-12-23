@@ -167,10 +167,30 @@ example {e z : Evm .glamsterdam Nat} {r : Tarn.Tx.Run} (ag : Agree e z r) := ag.
 #guard_msgs in
 #print axioms Osaka.Tx.Drive.Trace.small
 
-/-- info: 'Osaka.Metered.glamsterdam' does not depend on any axioms -/
-#guard_msgs in
-#print axioms Osaka.Metered.glamsterdam
-
 /-- info: 'Osaka.Tx.halt_rejected_glamsterdam' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Osaka.Tx.halt_rejected_glamsterdam
+
+/-- info: 'Osaka.Tx.plain_small' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.plain_small
+
+/-- info: 'Osaka.Tx.Scanned.any' depends on axioms: [propext] -/
+#guard_msgs in
+#print axioms Osaka.Tx.Scanned.any
+
+/-- info: 'Osaka.Tx.Scanned.modest' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.Scanned.modest
+
+/-- info: 'Osaka.Tx.Execution.small' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.Execution.small
+
+/-- info: 'Osaka.Tx.Started.small' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.Started.small
+
+/-- info: 'Osaka.Metered.glamsterdam' does not depend on any axioms -/
+#guard_msgs in
+#print axioms Osaka.Metered.glamsterdam
