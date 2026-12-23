@@ -1,5 +1,6 @@
 use super::*;
 use super::{variants::focus_loops, peephole::pad_step};
+use crate::codegen::{ARMS, DROPS};
 
 #[test]
 fn direct_turns_require_boolean_counts() {
@@ -516,8 +517,8 @@ fn a_method_has_a_schedule_of_its_own() {
         let options = Options { pressure: true, arm_forms, ..Options::default() };
         emit_structured(&low, &words.places, &options, 0).unwrap()
     };
-    let given = lay([0; 32]);
-    let mut second = [0; 32];
+    let given = lay([0; ARMS]);
+    let mut second = [0; ARMS];
     second[1] = 1;
 
     // Act
@@ -532,6 +533,43 @@ fn a_method_has_a_schedule_of_its_own() {
             let (out, _) = evmrun::World::new(&built.linked()).transact(Default::default(), U256::ZERO, &input);
             assert_eq!(out.output().unwrap().as_ref(), U256::from(value).to_be_bytes::<32>());
         }
+    }
+}
+
+#[test]
+fn a_method_past_the_thirty_second_has_a_schedule_of_its_own() {
+    // Arrange: 40 methods that each store and return a word of their own,
+    // asked for one after another, and a return after the last. None reads
+    // the number it was asked by, which a form with `DROPS` pops first.
+    let mut text = vec!["W 0".to_string(), "W 32".into(), "wadd 0 0".into(), "effect Return - 1".into()];
+    let mut line = |new: String| { text.push(new); text.len() - 1 };
+    let mut rest = 3;
+    for k in (1..=40).rev() {
+        let number = line(format!("U {k}"));
+        let value = line(format!("wadd 1 {number}"));
+        let store = line(format!("effect SStore - {number} {value}"));
+        let end = line(format!("effect Return {store} {value}"));
+        let asked = line(format!("S 2 {number}"));
+        rest = line(format!("effect Select - {asked} {end} {rest}"));
+    }
+    line(format!("O {rest}"));
+    let (low, words) = lowered_with_stops(&(text.join("\n") + "\n"), true);
+    let lay = |arm_forms| {
+        let options = Options { pressure: true, arm_forms, ..Options::default() };
+        emit_structured(&low, &words.places, &options, 0).unwrap()
+    };
+    let given = lay([0; ARMS]);
+
+    assert_eq!(given.methods.len(), 41);
+    for k in [0, 31, 32, 38] {
+        // Act
+        let mut forms = [0; ARMS];
+        forms[k] = DROPS;
+        let mixed = lay(forms);
+
+        // Assert: that arm alone is another.
+        let differ = given.methods.iter().zip(&mixed.methods).enumerate().filter(|(_, (a, b))| a.returns != b.returns || a.size != b.size);
+        assert_eq!(differ.map(|(k, _)| k).collect::<Vec<_>>(), [k]);
     }
 }
 

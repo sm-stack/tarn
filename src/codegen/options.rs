@@ -133,8 +133,8 @@ pub struct Options {
     /// Competing layout using demand-driven DAG scheduling.
     pub pressure: bool,
     /// How each arm of an ordered frame's dispatch is scheduled, by its
-    /// depth (`forms`): 0 as the dispatch is.
-    pub arm_forms: [u8; 32],
+    /// depth (`forms`): 0 as the dispatch is, and any arm past `ARMS`.
+    pub arm_forms: [u8; ARMS],
     /// Whether the operands of an EQ or ADD of an ordered frame may come in
     /// either order. As first given they come as the source has them.
     pub either: bool,
@@ -203,7 +203,7 @@ impl Default for Options {
             external_rom: false,
             reduce: false,
             pressure: false,
-            arm_forms: [0; 32],
+            arm_forms: [0; ARMS],
             either: false,
             trim: false,
             bare: false,
@@ -318,6 +318,9 @@ pub const DROPS: u8 = 8;
 pub const EITHER: u8 = 16;
 pub const FORMS: usize = DROPS as usize;
 pub const LOOPING: u8 = 6;
+/// How many arms can have a form of their own. A build says so where a frame
+/// has more.
+pub const ARMS: usize = 128;
 
 /// The options of a form, less `DROPS`.
 pub fn form(opt: &Options, form: u8) -> Options {

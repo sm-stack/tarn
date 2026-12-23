@@ -1269,7 +1269,8 @@ schedules, one with few moves before an operation and one with a wider search,
 and each is tried also with the words popped that the arm does not use. The
 cheapest for each arm are put together twice, by gas and bytes and then by gas
 alone, since a revert that two arms share is counted in the bytes of one. Where the contract has a
-`receive`, the arms are those behind the test for calldata.
+`receive`, the arms are those behind the test for calldata. The first 128
+arms can have a schedule of their own (`ARMS`), and a build of more says so.
 
 `improves_ways` compares the new layout with the one it would replace way by
 way. No way that returns may cost more, and neither may a turn of a loop from
