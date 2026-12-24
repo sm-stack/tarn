@@ -105,10 +105,13 @@ Restoring a deep spill can require parking those operands above the
 live memory slots. Check the slot limit and final reload order.
 
 In an ordered frame a spilled word does not outlive an effect after which
-the checker holds nothing of memory (`Op::forgets`): a call, a creation,
-ecrecover, or a copy of code or of a reply. [beam.rs](../../src/codegen/beam.rs)
-leaves on the stack what is read after the next of these. A layout that
-fails for it says how many words those are. Spills lie above
+the checker holds nothing of memory (`Op::forgets`): a call or a creation that
+sends bytes of the calldata or an image, or a copy of the code of an account.
+It outlives a call that sends words, and still what is read after one goes to
+memory only where the stack has no arrangement for it: a load each costs more
+than the moves. [beam.rs](../../src/codegen/beam.rs)
+leaves on the stack what is read after the next effect that forgets. A layout
+that fails for it says how many words those are. Spills lie above
 `Lowered::windows`, the words that effects store or read from offset 0, so
 that no input or error is overwritten between its words.
 

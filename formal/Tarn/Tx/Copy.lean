@@ -11,7 +11,7 @@ open EVM (ofStock From frame segment)
 private local instance : Modulus P := ⟨by decide, by decide⟩
 
 /-- CODECOPY of word `i` after an image of `len` bytes, then PUSH0 MLOAD.
-    The word becomes word `j`. -/
+    The word becomes word `j`, at 0 over what was known there. -/
 def arg (w : Witness) (code : List Nat) (s : CState) (len i j : Nat) : Option CState :=
   match s.tags with
   | .lit dst :: .lit off :: .lit n :: ts =>
@@ -21,7 +21,7 @@ def arg (w : Witness) (code : List Nat) (s : CState) (len i j : Nat) : Option CS
         opcode code (s.pc+2) = some (ofStock .mload,s.pc+3)) ∧
         (dst = 0 ∧ off = code.length + len + 32*i ∧ n = 32) ∧
         (bare w.low).node r = some (.wvar j) ∧ fresh w.low j r ts = true then
-      some ⟨s.pc+3,.is r :: ts,[]⟩
+      some ⟨s.pc+3,.is r :: ts,Seg.word 0 (.is r) :: remember (live r) s.mem⟩
     else none
   | _ => none
 
@@ -57,9 +57,18 @@ theorem arg_ok {z g w code cd} {ex : Extra} {s len i j t k} (v : Valid g w) (siz
     (step_next d1 rfl) ?_
   refine onward (m' := frame ⟨s.pc+3,wordAt ex.args i::r,copyCode (ex.full code) (code.length + ex.image.length + 32*i) 0 32 m.mem⟩ own ex.ret)
     (step_next d2 (by simp only [execI,arg_word])) ?_
-  refine next _ _ _ (reach_bind hz j _) bound ⟨rfl,⟨⟨?_,lt⟩,rebind fr _ h3⟩,memOk_nil' _⟩
-  rw [Kernel.den_wvar _ _ _ _ _ (ctx_node v.low node)]
-  simp [bindWord_eq,put]
+  have top : TagOk P cd.toCall Kernel.noLoops (bindWord e j (wordAt ex.args i)) w.low (.is (w.atN j)) (wordAt ex.args i) := by
+    refine ⟨?_,lt⟩
+    rw [Kernel.den_wvar _ _ _ _ _ (ctx_node v.low node)]
+    simp [bindWord_eq,put]
+  refine next _ _ _ (reach_bind hz j _) bound ⟨rfl,⟨top,rebind fr _ h3⟩,fun asm given =>
+    holds_here (w := Seg.word 0 _) (a := 0) rfl top (fun k _ h2 => ?_) (fun k hk => ?_) (fun _ _ => lt)
+      (rebind_mem fr _ hm.2.2 asm given)⟩
+  · have h2' : k < 32 := by simpa using h2
+    rw [← arg_word ex code i m.mem,Nat.zero_add,Nat.sub_zero,getD_loadWord _ 0 h2',Nat.zero_add]
+  · have hk' : k < 0 ∨ 0 + 32 ≤ k := hk
+    simp only [copyCode]
+    rw [ite_eq_right (by omega)]
 
 /-- The end of a constructor. Words `xs` lie past the first `len` bytes of
     memory. CODECOPY puts the image below them and RETURN takes both. -/

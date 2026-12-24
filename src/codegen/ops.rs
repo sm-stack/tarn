@@ -113,6 +113,11 @@ impl Op {
         self.req.len() >= 6 && matches!(self.tail.last(), Some(0xf1 | 0xf2 | 0xf4 | 0xfa))
     }
 
+    /// A call or a creation of any kind.
+    pub(super) fn calls_out(&self) -> bool {
+        matches!(self.tail.last(), Some(0xf0 | 0xf1 | 0xf2 | 0xf4 | 0xf5 | 0xfa))
+    }
+
     /// Whether a word spilled before it is lost: nothing is known of memory
     /// after it.
     pub(super) fn forgets(&self) -> bool {

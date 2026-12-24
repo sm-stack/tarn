@@ -257,26 +257,26 @@ Build the projects first.
 | checked | unknown selector | reverts | 267 | 267 |
 | checked | a byte short | reverts | 68 | 68 |
 | checked | value where none is taken | reverts | 68 | 68 |
-| pool | creation transaction | ok | 795812 | 5465296 |
+| pool | creation transaction | ok | 791298 | 5432852 |
 | pool | swap, no shares yet | reverts | 2588 | 2588 |
-| pool | seed | ok | 75076 | 339936 |
+| pool | seed | ok | 75067 | 339927 |
 | pool | seed, a second time | reverts | 2544 | 2544 |
-| pool | swap, new price sums | ok | 63740 | 254980 |
-| pool | swap, later | ok | 29540 | 59140 |
-| pool | swap, in the same second | ok | 23940 | 39140 |
-| pool | swap, the other way | ok | 23940 | 39140 |
+| pool | swap, new price sums | ok | 63729 | 254969 |
+| pool | swap, later | ok | 29529 | 59129 |
+| pool | swap, in the same second | ok | 23929 | 39129 |
+| pool | swap, the other way | ok | 23929 | 39129 |
 | pool | swap, expired | reverts | 464 | 464 |
 | pool | swap, less than asked | reverts | 9723 | 9723 |
 | pool | swap, nothing out | reverts | 9722 | 9722 |
-| pool | mint, new holder | ok | 45763 | 148983 |
-| pool | mint, old holder | ok | 28663 | 51063 |
+| pool | mint, new holder | ok | 45754 | 148974 |
+| pool | mint, old holder | ok | 28654 | 51054 |
 | pool | mint, more than allowed | reverts | 9594 | 9594 |
-| pool | burn | ok | 28671 | 51071 |
+| pool | burn | ok | 28662 | 51062 |
 | pool | burn, less than asked | reverts | 14616 | 21816 |
 | pool | burn, too much | reverts | 11568 | 11568 |
-| pool | burn, all of it | ok | 28671 | 51071 |
-| pool | collect | ok | 11211 | 19211 |
-| pool | collect, nothing there | ok | 8411 | 9211 |
+| pool | burn, all of it | ok | 28662 | 51062 |
+| pool | collect | ok | 11203 | 19203 |
+| pool | collect, nothing there | ok | 8403 | 9203 |
 | pool | collect, by another | reverts | 326 | 326 |
 | pool | setFee | ok | 6248 | 13448 |
 | pool | setFee, too high | reverts | 210 | 210 |
@@ -391,7 +391,7 @@ Build the projects first.
 | errors | 727 | 145400 | 1112310 |
 | deployer | 367 | 73400 | 561510 |
 | checked | 2020 | 404000 | 3090600 |
-| pool | 3232 | 646400 | 4944960 |
+| pool | 3211 | 642200 | 4912830 |
 | market | 1446 | 289200 | 2212380 |
 | flash | 612 | 122400 | 936360 |
 | signed | 2905 | 581000 | 4444650 |
@@ -413,13 +413,13 @@ four projects and two views, under Osaka:
 | payouts | payAll, 4 | 43886 | 42724 | 1162 | 85 | 240 | 275 | 18 | 256 | 288 | 7.3% |
 | payouts | payOne, told | 14678 | 14400 | 278 | 11 | 33 | 98 | 15 | 74 | 47 | 4.0% |
 | payouts | makeAll, 3 | 173123 | 172562 | 561 | 27 | 75 | 173 | 18 | 174 | 94 | 4.8% |
-| pool | swap, in the same second | 23940 | 22300 | 1640 | 154 | 342 | 356 | 54 | 310 | 424 | 9.4% |
-| pool | swap, later | 29540 | 27900 | 1640 | 154 | 342 | 356 | 54 | 310 | 424 | 9.4% |
-| pool | swap, new price sums | 63740 | 62100 | 1640 | 154 | 342 | 356 | 54 | 310 | 424 | 9.4% |
-| pool | mint, old holder | 28663 | 27300 | 1363 | 117 | 234 | 344 | 69 | 278 | 321 | 8.6% |
-| pool | burn | 28671 | 27400 | 1271 | 95 | 222 | 332 | 60 | 257 | 305 | 7.5% |
-| pool | seed | 75076 | 74100 | 976 | 59 | 129 | 290 | 66 | 227 | 205 | 6.0% |
-| pool | collect | 11211 | 10532 | 679 | 15 | 75 | 242 | 45 | 175 | 127 | 2.2% |
+| pool | swap, in the same second | 23929 | 22300 | 1629 | 152 | 339 | 353 | 51 | 310 | 424 | 9.3% |
+| pool | swap, later | 29529 | 27900 | 1629 | 152 | 339 | 353 | 51 | 310 | 424 | 9.3% |
+| pool | swap, new price sums | 63729 | 62100 | 1629 | 152 | 339 | 353 | 51 | 310 | 424 | 9.3% |
+| pool | mint, old holder | 28654 | 27300 | 1354 | 117 | 231 | 341 | 66 | 278 | 321 | 8.6% |
+| pool | burn | 28662 | 27400 | 1262 | 95 | 219 | 329 | 57 | 257 | 305 | 7.5% |
+| pool | seed | 75067 | 74100 | 967 | 59 | 126 | 287 | 63 | 227 | 205 | 6.1% |
+| pool | collect | 11203 | 10532 | 671 | 19 | 69 | 239 | 42 | 175 | 127 | 2.8% |
 | pool | reserves | 2263 | 2100 | 163 | 17 | 15 | 58 | 18 | 21 | 34 | 10.4% |
 
 The figures decide whether the layout needs a second layer that plans the

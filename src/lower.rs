@@ -1580,7 +1580,9 @@ impl Lowered {
                     Call(Form::Tail) | CallCode(Form::Tail) | Delegate(Form::Tail) | Static(Form::Tail) => 32 * (input - 4),
                     Create(Form::Image) | Create2(Form::Image) | Deploy => image + 32 * input,
                     Call(_) | CallCode(_) | Delegate(_) | Static(_) | Create(_) | Create2(_)
-                    | Return | Revert | Recover => 32 * input,
+                    | Return | Revert => 32 * input,
+                    // The answer lies after the input.
+                    Recover => 32 * (input + 1),
                     LogWords(n) | CodeCopy(n) => 32 * n as usize,
                     Log | CodeArg(_) | ReplyWord => 32,
                     _ => 0,

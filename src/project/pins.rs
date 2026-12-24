@@ -187,7 +187,7 @@ pub const TX: &[(&str, &str)] = &[
     ),
     (
         "Tx/Copy",
-        "b6e6eee408dc97537612db79edf3929b2bff8e53b452869655f461923cb3ecc6",
+        "d3e37be180c8086895b61f505de3a9ece00c99bd7c98a92708ffc03e5e8bc656",
     ),
     (
         "Tx/Control",
@@ -211,15 +211,15 @@ pub const TX: &[(&str, &str)] = &[
     ),
     (
         "Tx/Recover",
-        "d1db97117c5ac7020228015f1ff4a598699825b498347804e145300ac07b55a8",
+        "e25ed43d81e1caace7116bfb55c47c35dca57f62a8ede31122a68769e1d890b4",
     ),
     (
         "Tx/Create",
-        "b8008a217fbbda748f28899949360fcc9fa64b4d892c88601341fe7f659bcbe3",
+        "5a66ebee7278ed22232959a3d90325df56f10ceef4242157f92d373b38da3700",
     ),
     (
         "Tx/Open",
-        "86398daf458a9effadb63b5cabbf1abce94fe13d4526b68208bb95e44bb6c1c0",
+        "59a6cc6157fc0ea62b2dc9c91c6dbe20dfd3df73d04692399ede6c75d6ea91ed",
     ),
     (
         "Tx/Code",

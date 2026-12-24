@@ -1,7 +1,6 @@
 /- What a check still knows of memory where a path forks, where a word is
-   bound and where a loop starts and ends, and what it may not know. A test
-   here is of the checker's parts and of codes written by hand. What a creation
-   leaves is in the Negative files of the projects. -/
+   bound, where a loop starts and ends and after a call, and what it may not
+   know. A test here is of the checker's parts and of codes written by hand. -/
 import Tarn.Tx.Flow
 
 namespace Test.Tx.Memory
@@ -99,29 +98,88 @@ example : looped (store ++ [0x5f,0x60,0x20,0x52]) 7 [] 0 (.word 32 (.is 4) :: kn
 
 /-! ### A loop whose turns call
 
-`for i in [0:n]` calls account 1 with no input, and `x` is returned. The code
-stores `x` before the loop. The status of the call is word 7. -/
+`for i in [0:n]` calls account 1, and `x` is returned. The code stores `x`
+before the loop. The status of the call is word 7. -/
 
 private def asked : Nodes := nodes ++ [.wvar 7]
 
-/-- `m` instructions stand between the call and the end of a turn. -/
-private def called (turn : List Nat) (m : Nat) (mem : List Seg) (calls := true) : Bool :=
-  let call := [0x5f,0x5f,0x5f,0x5f,0x5f,0x60,0x01,0x5f] ++ [cond calls 0xf1 0x5b]
+/-- The call has no input, or the word 1 at `sends`. `m` instructions stand
+    between it and the end of a turn. -/
+private def called (turn : List Nat) (m : Nat) (mem : List Seg) (sends : Option Nat := none) (calls := true) : Bool :=
+  let input := match sends with
+    | none => [0x5f,0x5f,0x5f,0x5f]
+    | some o => [0x60,0x01,0x60,o,0x52,0x5f,0x5f,0x60,0x20,0x60,o]
+  let call := input ++ [0x5f,0x60,0x01,0x5f] ++ [cond calls 0xf1 0x5b]
   check asked (plain asked)
-    (layout [(0,⟨7,[]⟩),(8,⟨5,[5]⟩),(15,⟨2,[]⟩),(19,⟨8,[]⟩),(29,⟨4+m,[6]⟩)] [(8,⟨8,[.is 4,.word 0],mem⟩)])
+    (layout [(0,⟨7,[]⟩),(8,⟨5,[5]⟩),(15,⟨2,[]⟩),(19,⟨cond sends.isSome 11 8,[]⟩),(20+call.length,⟨4+m,[6]⟩)]
+      [(8,⟨8,[.is 4,.word 0],mem⟩)])
     (store ++ [0x5f,0x35,0x5f] ++ [0x5b,0x81,0x81,0x10,0x60,0x13,0x57] ++ [0x60,0x20,0x5f,0xf3] ++
       [0x5b] ++ call ++ [0x50] ++ turn ++ [0x60,0x01,0x01,0x60,0x08,0x56])
-    (.loop head (.ask (.call 1 0 0) (.words []) 7 (.next [] [])) (.finish [3])) (cut 0 []) none
+    (.loop head (.ask (.call 1 0 0) (.words (cond sends.isSome [1] [])) 7 (.next [] [])) (.finish [3])) (cut 0 []) none
 
--- Stored again after the call, `x` is there at the end of every turn.
-example : called store 4 known = true := by decide +kernel
-/- The head says that `x` is still there. The way in has it, and no turn may
-   say so after a call. -/
-example : called [] 0 known = false := by decide +kernel
+-- A call writes nothing, so `x` is there at the end of every turn.
+example : called [] 0 known = true := by decide +kernel
 -- To say nothing leaves the way out without it.
 example : called [] 0 [] = false := by decide +kernel
--- The first is accepted for its call.
-example : called store 4 known (calls := false) = false := by decide +kernel
+/- The input goes over `x`, whole or by one byte. The turn that stores `x`
+   again after the call is right, and so is one that sends a word from beside
+   it. -/
+example : called [] 0 known (sends := some 0) = false := by decide +kernel
+example : called [] 0 known (sends := some 31) = false := by decide +kernel
+example : called store 4 known (sends := some 0) = true := by decide +kernel
+example : called [] 0 known (sends := some 32) = true := by decide +kernel
+-- It is accepted for its call.
+example : called [] 0 known (calls := false) = false := by decide +kernel
+
+/-! ### What one rule leaves
+
+Word 13 is the answer. Before the rule memory has a word of the calldata at
+128 and one at 4096, and node 13 of an earlier turn at 8192. -/
+
+private def sent : Nodes := [.num 0,.num 1,.word 0,.word 32,.num 32,.op .add [4,3],.num 31,.op .add [3,6],.num (Tarn.W-32),
+  .op .and [7,8],.num 4,.op .add [10,9],.num 0xa9059cbb,.wvar 13,.size]
+
+private def before_ (tags : List Tag) : CState :=
+  ⟨0,tags,[.word 0 (.is 12),.word 128 (.word 0),.word 4096 (.word 32),.word 8192 (.is 13)]⟩
+
+/-- What is known at 0, 128, 4096 and 8192. -/
+private def left (t : Option CState) : Option (List (Option Tag)) :=
+  t.map fun t => [0,128,4096,8192].map (wordTag none t.mem)
+
+private def callTags (offset len : Tag) : List Tag := [.lit 0,.lit 1,.lit 0,offset,len,.lit 0,.lit 0]
+
+-- Words and a selector: all but the word that is bound again.
+example : left (ask sent (plain sent) [0xf1] (before_ (callTags (.lit 0) (.lit 32))) (.call 1 0 0) (.words [12]) 13) =
+    some [some (.is 12),some (.word 0),some (.word 32),none] := by decide +kernel
+example : left (ask sent (plain sent) [0xf1] (before_ (callTags (.lit 28) (.lit 4))) (.call 1 0 0) (.typed 12 []) 13) =
+    some [some (.is 12),some (.word 0),some (.word 32),none] := by decide +kernel
+-- The calldata may be as long as the caller says: nothing is left after a
+-- `whole` or a `tail`.
+example : left (ask sent (plain sent) [0x36,0x5f,0x5f,0x37,0xf1] (before_ (callTags (.lit 0) (.is 14)))
+      (.call 1 0 0) (.whole 14) 13) = some [none,none,none,none] := by decide +kernel
+example : left (ask sent (plain sent) [0x52,0x37,0xf1]
+      (before_ ([.is 5,.lit 0,.lit 32,.word 0,.word 32] ++ callTags (.lit 28) (.is 11)))
+      (.call 1 0 0) (.tail 12 [] 2 3 5 11) 13 fun _ => true) =
+    some [none,none,none,none] := by decide +kernel
+-- A word of the reply is known where it was copied to, and over what it hit.
+example : left (copy sent (plain sent) [0x3e] (before_ [.lit 0,.lit 0,.lit 32]) 0 13) =
+    some [some (.is 13),some (.word 0),some (.word 32),none] := by decide +kernel
+example : left (copy sent (plain sent) [0x3e] (before_ [.lit 100,.lit 0,.lit 32]) 0 13) =
+    some [some (.is 12),none,some (.word 32),none] := by decide +kernel
+-- The answer of ecrecover lies at 128.
+private def signed : CState := ⟨0,[],[.word 0 (.is 0),.word 32 (.is 0),.word 64 (.is 0),.word 96 (.is 0)] ++ (before_ []).mem⟩
+example : left (recover sent (plain sent)
+      [0x5f,0x60,0x80,0x52,0x60,0x20,0x60,0x80,0x60,0x80,0x5f,0x60,0x01,0x5f,0x19,0xfa,
+       0x61,0x00,0x17,0x57,0x5f,0x5f,0xfd,0x5b,0x60,0x80,0x51] signed [0,0,0,0] 13) =
+    some [some (.is 0),some (.is 13),some (.word 32),none] := by decide +kernel
+-- A creation from words, and one from an image that is copied from 0 on.
+example : left (make sent (plain sent) [0xf0] 0 (before_ [.lit 0,.lit 0,.lit 32]) 0 none (.plain (.words [12])) 13) =
+    some [some (.is 12),some (.word 0),some (.word 32),none] := by decide +kernel
+example : left (make sent (plain sent) [0x39,0xf0] 64 (before_ [.lit 0,.lit 2,.lit 64,.lit 0,.lit 0,.lit 64])
+      0 none (.image []) 13) = some [none,none,none,none] := by decide +kernel
+-- A word that follows the code.
+example : left (arg (plain sent) [0x39,0x5f,0x51] (before_ [.lit 0,.lit 3,.lit 32]) 0 0 13) =
+    some [some (.is 13),some (.word 0),some (.word 32),none] := by decide +kernel
 
 /-! ### A check of a turn made before the loop
 

@@ -686,12 +686,17 @@ impl<'a> Builder<'a> {
     /// The words that operation `id` stores from where on, if it writes no
     /// other memory.
     fn stored_words(&self, id: usize) -> Option<(usize, Vec<u32>)> {
-        use crate::graph::Effect::{Log, LogWords};
+        use crate::graph::Effect::*;
         match self.low.ops[id] {
             LOp::Hash(count, words) => Some((MemoryMap::hash_start(self.array_base), words[..count as usize].to_vec())),
             LOp::Effect(Log, xs, _) => Some((0, xs.words()[..1].to_vec())),
             LOp::Effect(LogWords(n), xs, _) => Some((0, xs.words()[..n as usize].to_vec())),
-            LOp::Effect(op, ..) if op.writes_memory() => None,
+            LOp::Effect(op, ..) if op.forgets() => None,
+            LOp::Effect(op @ (Call(_) | CallCode(_) | Delegate(_) | Static(_) | Create(_) | Create2(_)), xs, _) =>
+                Some((0, xs.words()[op.operands()..].to_vec())),
+            // The answer lies right after the input.
+            LOp::Effect(Recover, xs, _) => Some((0, [xs.words(), vec![id as u32]].concat())),
+            LOp::Effect(ReplyWord | CodeArg(_), ..) => Some((0, vec![id as u32])),
             LOp::Effect(..) => Some((0, Vec::new())),
             LOp::Ite(..) if self.joins.contains(&id) => None,
             _ if self.low.ops[id].traits().writes == crate::lower::MemDomain::NONE => Some((0, Vec::new())),

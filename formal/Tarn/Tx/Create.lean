@@ -5,9 +5,10 @@
    says anything of its bytes.
 
    The rule ends at one point of the code and what follows is proved for
-   every answer. No tag of memory survives it, and no effect or read moves
-   across it. Which address the chain gives and what it installs there is
-   not said here: see bridges/ethlib. -/
+   every answer. Memory is known after it as before, but for an initcode that
+   is copied over it, and no effect or read moves across it. Which address
+   the chain gives and what it installs there is not said here: see
+   bridges/ethlib. -/
 import Tarn.Tx.Open
 
 namespace Tarn.Tx.DAG
@@ -60,6 +61,11 @@ def Init.lies (g : Nodes) (w : Witness) (image : Nat) (s : CState) (off : Nat) (
   | .image xs => decide (off = 0 ∧ len = .lit (image + 32 * xs.length)) && allBelowB g.length xs &&
       checkOuts P (bare w.low) s.mem image (xs.map w.atN)
 
+/-- What is still known of memory at the instruction, as for a call. -/
+def Init.keeps (s : CState) : Init → List Seg
+  | .plain x => x.keeps s
+  | .image _ => []
+
 /-- The creation at `s`. The address becomes word `j`. -/
 def make (g : Nodes) (w : Witness) (code : List Nat) (image : Nat) (s : CState)
     (value : Nat) (salt : Option Nat) (x : Init) (j : Nat) : Option CState :=
@@ -71,7 +77,7 @@ def make (g : Nodes) (w : Witness) (code : List Nat) (image : Nat) (s : CState)
       if (opcode code pc = some (createOp salt,pc+1) ∧ operands g w tags [value] = true ∧
           operands g w rest salt.toList = true) ∧ x.lies g w image s off len = true ∧
           (bare w.low).node r = some (.wvar j) ∧ fresh w.low j r ts = true then
-        some ⟨pc+1,.is r :: ts,[]⟩
+        some ⟨pc+1,.is r :: ts,remember (live r) (x.keeps s)⟩
       else none
     | _ => none
 
@@ -117,7 +123,7 @@ theorem init_ok {g w code cd} {ex : Extra} {s x pc tags e m own} (v : Valid g w)
     (stack : x.stack code ex.image.length s.tags = some tags) :
     ∃ st, Stack w.low cd e tags st ∧ ∀ off len n, TagOk P cd.toCall Kernel.noLoops e w.low len n →
       x.lies g w ex.image.length s off len = true →
-      ∃ mem, bytesAt mem off n = x.bytes ex.image cd.toCall (value g cd e) ∧ ∀ r,
+      ∃ mem, bytesAt mem off n = x.bytes ex.image cd.toCall (value g cd e) ∧ Holding w.low cd e (x.keeps s) mem ∧ ∀ r,
         From cd (ex.full code) (frame ⟨pc,st,mem⟩ own ex.ret) r → From cd (ex.full code) (frame m own ex.ret) r := by
   cases x with
   | plain x =>
@@ -149,7 +155,7 @@ theorem init_ok {g w code cd} {ex : Extra} {s x pc tags e m own} (v : Valid g w)
     subst n
     have read := checkOuts_sound v.low hm.2.2 _ _ outs
     rw [List.length_map,refs v cd e he xs lt] at read
-    refine ⟨copyCode (ex.full code) code.length 0 ex.image.length m.mem,?_,fun q run => ?_⟩
+    refine ⟨copyCode (ex.full code) code.length 0 ex.image.length m.mem,?_,memOk_nil' _,fun q run => ?_⟩
     · rw [image_bytes ex code xs.length m.mem,read]
       rfl
     · exact onward (step_next (hm.1.symm ▸ dec) (by simp only [execI,eq,hm.1])) run
@@ -182,7 +188,7 @@ theorem make_ok {z g w code cd} {ex : Extra} {image s value salt x j t} {k : Lis
   change o = off at ho
   subst o
   obtain ⟨r,rfl,h3⟩ := pop v salted he h2
-  obtain ⟨mem,bytes,go⟩ := put off len n hn lies
+  obtain ⟨mem,bytes,held,go⟩ := put off len n hn lies
   refine go _ ?_
   dsimp only
   rw [← bytes]
@@ -193,6 +199,6 @@ theorem make_ok {z g w code cd} {ex : Extra} {image s value salt x j t} {k : Lis
   exact creates_ok dec fun d a own near =>
     have lt := Nat.lt_trans near (by decide : 2^160 < W)
     next d _ _ _ ⟨reach_bind hz j _,by simpa [bindWord_eq,Tx.put] using near⟩ (bounded he lt)
-      ⟨rfl,bound v lt node fr h3,memOk_nil' _⟩
+      ⟨rfl,bound v lt node fr h3,rebind_mem fr a held⟩
 
 end Tarn.Tx.DAG
