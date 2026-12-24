@@ -2001,7 +2001,9 @@ emit IErc20.Transfer(alice, bob, 400);
   over the library in `Erc20Deploy.sol` and runs it in Forge as a simulation.
   `--rpc-url URL --broadcast` sends it, with the signer among Forge's own
   options after `--`: `tarn deploy 41 --rpc-url "$RPC_URL" --broadcast --
-  --account deployer`. It uses CREATE and not CREATE2, so the address depends
+  --account deployer`. To simulate against the state of a chain and send
+  nothing, give the URL to Forge: `tarn deploy 41 -- --rpc-url "$RPC_URL"`. It
+  uses CREATE and not CREATE2, so the address depends
   on the sender. It refuses if the source changed since the last build.
 
 #### Say that a call succeeds

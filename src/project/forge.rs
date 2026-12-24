@@ -495,7 +495,7 @@ impl Deployment {
             }
         }
         if rpc.is_some() != broadcast {
-            return Err(wrong("--rpc-url and --broadcast go together"));
+            return Err(wrong("--rpc-url and --broadcast go together. To simulate against a chain and send nothing: tarn deploy <arguments> -- --rpc-url URL"));
         }
         Ok(Self { words, rpc })
     }
