@@ -70,6 +70,8 @@ Usage: tarn <command> [options]
   check    Elaborate the entry and check the supported subset without generating bytecode or proofs
   inspect  Print the expanded Lean entry, its dependencies, axioms, ABI and safety notes
            With --tx [module], check selectors and event topics in a Lake package
+           With --expanded [name] in a Tx project, print each definition that the entry, or
+           the one named, is made of, as the macros left it
            With --claim <Module.theorem> [--strict-axioms], list every definition that the
            theorem's statement reaches and fail on any axiom outside the allowed set
   Tx       Set kind = \"tx\" and entry in Tarn.toml for check, build, verify, ship, export, inspect and audit
