@@ -85,6 +85,49 @@ def wide : Tx I24 := return 1
 /-- error: a method that returns I24 has the results (int24), not (int256) -/
 #guard_msgs in tx_dispatch wides [wide]
 
+/-- A U256 for a type of the ABI that is narrower: the word if it fits, and a
+    revert with no data if not. -/
+def answer (bits : Nat) (x : U256) : Tx (List Nat) := if x.val < 2^bits then pure [x.val] else throw []
+
+@[external "low(uint256)(uint128)"]
+def low (x : U256) : Tx U256 := x + (1 : U256)
+@[external "tier()(uint8)"]
+def tier : View U256 := return 7
+@[external "full()(uint256)"]
+def full : View U256 := return 7
+tx_dispatch narrows [low, tier, full]
+
+theorem answer_eq (bits most : Nat) (h : most + 1 = 2^bits) : answer bits = fun x =>
+    Core.req (decide (x.val ≤ most)) [] >>= fun _ => pure [x.val] := by
+  funext x
+  unfold answer Core.req
+  by_cases lt : x.val < 2^bits
+  · simp only [lt, show x.val ≤ most by omega]; rfl
+  · simp only [lt, show ¬x.val ≤ most by omega]; rfl
+
+/-- What the signatures say, without the macro. -/
+theorem narrows_methods : narrows.methods = [
+    External.method 0x10c888cd false [.word] fun xs => low xs.1 >>= answer 128,
+    External.method 0x16f4d022 false [] fun _ => tier.toTx >>= answer 8,
+    External.method 0xb86f58fe false [] fun _ => full.toTx >>= fun x => pure [x.val]] := by
+  rw [answer_eq 128 (2^128-1) (by decide), answer_eq 8 (2^8-1) (by decide)]
+  rfl
+
+@[external "minus()(int128)"]
+def minus_ : View U256 := return 7
+/-- error: a method that returns U256 has the results (uint256), not (int128) -/
+#guard_msgs in tx_dispatch minuses [minus_]
+
+@[external "who()(uint160)"]
+def who : View Address := return Address.ofWord 7
+/-- error: a method that returns Address has the results (address), not (uint160) -/
+#guard_msgs in tx_dispatch whos [who]
+
+@[external "two()(uint128,uint128)"]
+def two : View U256 := return 7
+/-- error: a method that returns U256 has the results (uint256), not (uint128,uint128) -/
+#guard_msgs in tx_dispatch twos [two]
+
 @[external "silent()(uint256)"]
 def silent : Tx Unit := return
 /-- error: a method that returns Unit has the results (), not (uint256) -/

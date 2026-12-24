@@ -199,6 +199,12 @@ tests it with one comparison, `x + 2^(bits-1) < 2^bits` modulo 2^256.
 `Scalar.uint` is a `uint16` to `uint248`, by the field decoder that `uint8`
 has: a word of 2^bits or more reverts with no data.
 
+A method that returns one `U256` can say `(uint8)` to `(uint248)` in its
+signature. `tx_dispatch` then puts `Core.req (x ≤ 2^bits-1) []` between the
+method and its word, which is the test that `event!` has. It is in the table,
+so in the statement, and `narrows_methods` in
+[Signed](../../Test/Tx/Signed.lean) says what it means without the macro.
+
 ### Values chosen by an `if`
 
 `let x := if p then a else b` between two words, addresses or flags is no fork:
