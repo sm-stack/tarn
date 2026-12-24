@@ -43,7 +43,7 @@ def moduleLinks (down : List ModulePlan) (caller : Option Nat) (fns : List FnPla
     let later := downstream down m.index
     for (f,_,main,sites) in m.routes do
       let some pc := (match caller with | none => main | some i => sites.lookup i) | continue
-      let some fn := fns.find? (·.number == f) | throw "missing remote frame"
+      let some fn := fns.find? (·.number == f) | throw (atSite "missing remote frame" (unit := some (f + 1)))
       -- Supply the downstream class explicitly, transporting only along
       -- the equality established by the call rule for satelliteInput.
       let fields := String.intercalate ", " (later.map fun n => s!"Pins.pin{n.index} (chain := cd.chain)")
@@ -72,7 +72,7 @@ def dispatch (m : ModulePlan) (links : Links) (fns : List FnPlan) (base : String
   let mut proof := ""
   let mut cases := ""
   for ((f,target,_,_),i) in m.routes.zip (List.range m.routes.length) do
-    let some fn := fns.find? (·.number == f) | throw "missing satellite frame"
+    let some fn := fns.find? (·.number == f) | throw (atSite "missing satellite frame" (unit := some (f + 1)))
     let (res,hit) ← endpoint fn target
     let pc := i*10
     value := value ++ s!"if {f} = cd 0 then .returns ({res} cd) else\n  "
@@ -120,9 +120,9 @@ def satText (k : Src) (kernel ir facts code plan : String) (m : ModulePlan) (lin
     let f := fn.number
     let res := s!"Dense.result μ lowBodies {f} lowBody{f} lowNext{f} {fn.args}"
     let some j := Rom.trace l.low (Dense.enter fn.args (target+8+4*fn.args) fn.entry) target
-      | throw s!"bad dense wrapper for frame {f}"
+      | throw (atSite "bad dense wrapper of the frame" (unit := some (f + 1)))
     let r := j+1
-    let some t := Rom.trace l.low (Dense.leave fn.results) r | throw "bad return wrapper"
+    let some t := Rom.trace l.low (Dense.leave fn.results) r | throw (atSite "bad return wrapper" (unit := some (f + 1)))
     let hit := s!"Dense.frame (pc := {target}) (r := {r}) (j := {j}) (t := {t}) (d := 1) (u := 1) ctx_ok (fncode{f} cd)" ++ String.join (List.replicate 7 " (by decide +kernel)")
     return (res,hit)
 
@@ -145,10 +145,10 @@ def arraySat (compiled : Kernel.Compiled) (kernel facts low code plan : String) 
   let job : GenM String := do
     let mut out := ""
     for (f,target,_,_) in m.routes do
-      let some fn := j.fns.find? (·.number == f) | throw "missing satellite body"
+      let some fn := j.fns.find? (·.number == f) | throw (atSite "missing satellite body" (unit := some (f + 1)))
       let (v,B) ← GenArr.lift (j.inside f)
       if let [y] := B.anext then
-        let some a := B.nodes.findIdx? (· == .avar 0) | throw "missing input array"
+        let some a := B.nodes.findIdx? (· == .avar 0) | throw (atSite "missing input array" (unit := some (f + 1)))
         let r := target+37
         let first : CState := ⟨fn.entry,[.lit r,.addr 0,.len a,.addr 1],Dense.arrayView lo a⟩
         let name ← addState first
@@ -166,7 +166,7 @@ def arraySat (compiled : Kernel.Compiled) (kernel facts low code plan : String) 
         continue
       let k := fn.args-1
       let ts ← (List.range k).mapM fun i => do
-        let some x := B.nodes.findIdx? (· == .wvar i) | throw s!"unused argument {i} in satellite {f}"
+        let some x := B.nodes.findIdx? (· == .wvar i) | throw (atSite s!"unused argument {i} in the satellite" (unit := some (f + 1)))
         pure (Tag.is x)
       let r := target+11+4*k
       let first : CState := ⟨fn.entry,.lit r :: (ts ++ [.lit lo]),[Slice.reserve]⟩
