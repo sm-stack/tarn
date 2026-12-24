@@ -11,38 +11,38 @@ set_option maxRecDepth 16000
 
 namespace Verified
 
-private def refused (a : Arm) (old new : List Nat) : Bool :=
-  stands tidied.nodes witness cuts code a old && refuses tidied.nodes witness cuts code a old new
+private def refused (b : Block) (i : Info) (old new : List Nat) : Bool :=
+  stands tidied.nodes witness cuts code infos b i old && refuses tidied.nodes witness cuts code infos b i old new
 
 /-- The same for the code of `Paused()`, which stands ahead of the methods
     that jump there. -/
-private def refusedAhead (a : Arm) (old new : List Nat) : Bool :=
-  check tidied.nodes witness cuts code a.1 a.2 none &&
-    (patch code 0 old new).any fun bs => !check tidied.nodes witness cuts bs a.1 a.2 none
+private def refusedAhead (b : Block) (i : Info) (old new : List Nat) : Bool :=
+  blockHolds tidied.nodes witness cuts code infos b i &&
+    (patch code 0 old new).any fun bs => !blockHolds tidied.nodes witness cuts bs infos b i
 
 /-! ### The code -/
 
-theorem rejectSelector : refused withdrawArm [0x63,0x99,0x4f,0xec,0xf5] [0x63,0x99,0x4f,0xec,0xf4] = true := by
+theorem rejectSelector : refused withdrawBlock withdrawInfo [0x63,0x99,0x4f,0xec,0xf5] [0x63,0x99,0x4f,0xec,0xf4] = true := by
   decide +kernel
 /-- The other error of the same method. -/
-theorem rejectOtherError : refusedAhead withdrawArm [0x63,0x1c,0xdd,0xe6,0x7b] [0x63,0x99,0x4f,0xec,0xf5] = true := by
+theorem rejectOtherError : refusedAhead withdrawBlock withdrawInfo [0x63,0x1c,0xdd,0xe6,0x7b] [0x63,0x99,0x4f,0xec,0xf5] = true := by
   decide +kernel
-theorem rejectSwappedWords : refused withdrawArm [0x60,0x20,0x52,0x91,0x60,0x40,0x52] [0x60,0x40,0x52,0x91,0x60,0x20,0x52] = true := by
+theorem rejectSwappedWords : refused withdrawBlock withdrawInfo [0x60,0x20,0x52,0x91,0x60,0x40,0x52] [0x60,0x40,0x52,0x91,0x60,0x20,0x52] = true := by
   decide +kernel
-theorem rejectMissingWord : refused withdrawArm [0x91,0x60,0x40,0x52,0x60,0x44] [0x91,0x60,0x60,0x52,0x60,0x44] = true := by
+theorem rejectMissingWord : refused withdrawBlock withdrawInfo [0x91,0x60,0x40,0x52,0x60,0x44] [0x91,0x60,0x60,0x52,0x60,0x44] = true := by
   decide +kernel
 /-- The selector is not at the start of its word. -/
-theorem rejectOffset : refused withdrawArm [0x60,0x44,0x60,0x1c,0xfd] [0x60,0x44,0x5f,0x5b,0xfd] = true := by decide +kernel
-theorem rejectShortData : refused withdrawArm [0x60,0x44,0x60,0x1c,0xfd] [0x60,0x24,0x60,0x1c,0xfd] = true := by
+theorem rejectOffset : refused withdrawBlock withdrawInfo [0x60,0x44,0x60,0x1c,0xfd] [0x60,0x44,0x5f,0x5b,0xfd] = true := by decide +kernel
+theorem rejectShortData : refused withdrawBlock withdrawInfo [0x60,0x44,0x60,0x1c,0xfd] [0x60,0x24,0x60,0x1c,0xfd] = true := by
   decide +kernel
-theorem rejectLongData : refusedAhead withdrawArm [0x60,0x04,0x60,0x1c,0xfd] [0x60,0x24,0x60,0x1c,0xfd] = true := by
+theorem rejectLongData : refusedAhead withdrawBlock withdrawInfo [0x60,0x04,0x60,0x1c,0xfd] [0x60,0x24,0x60,0x1c,0xfd] = true := by
   decide +kernel
-theorem rejectReturn : refused withdrawArm [0x60,0x44,0x60,0x1c,0xfd] [0x60,0x44,0x60,0x1c,0xf3] = true := by decide +kernel
-theorem rejectNoData : refused withdrawArm [0x60,0x44,0x60,0x1c,0xfd] [0x5f,0x5f,0x5b,0x5b,0xfd] = true := by decide +kernel
+theorem rejectReturn : refused withdrawBlock withdrawInfo [0x60,0x44,0x60,0x1c,0xfd] [0x60,0x44,0x60,0x1c,0xf3] = true := by decide +kernel
+theorem rejectNoData : refused withdrawBlock withdrawInfo [0x60,0x44,0x60,0x1c,0xfd] [0x5f,0x5f,0x5b,0x5b,0xfd] = true := by decide +kernel
 /-- The limit where the element should be, from inside a turn. -/
-theorem rejectTurn : refused sumArm [0x60,0x44,0x60,0x1c,0xfd] [0x60,0x44,0x60,0x3c,0xfd] = true := by decide +kernel
+theorem rejectTurn : refused sumBlock sumInfo [0x60,0x44,0x60,0x1c,0xfd] [0x60,0x44,0x60,0x3c,0xfd] = true := by decide +kernel
 /-- An error where the source has none. -/
-theorem rejectAddedError : refused withdrawPlainArm [0x5f,0x5f,0xfd] [0x36,0x5f,0xfd] = true := by decide +kernel
+theorem rejectAddedError : refused withdrawPlainBlock withdrawPlainInfo [0x5f,0x5f,0xfd] [0x36,0x5f,0xfd] = true := by decide +kernel
 
 /-! Checks that fail with the same bytes share the code that reverts. -/
 
@@ -60,13 +60,13 @@ theorem shared : (find paused code 0 0).any (fun i => find paused code 0 (i+1) =
     (find (jump 0 paused) code 0 0).any (fun i => (find (jump 0 paused) code 0 (i+1)).isSome) := by decide +kernel
 -- It stands ahead of the two methods.
 theorem rejectSharedSelector : (match patch code 0 (0x63 :: paused) (0x63 :: short) with
-    | some bs => [withdrawArm,depositArm].all fun a =>
-        check tidied.nodes witness cuts code a.1 a.2 none && !check tidied.nodes witness cuts bs a.1 a.2 none
+    | some bs => [(withdrawBlock,withdrawInfo),(depositBlock,depositInfo)].all fun (b,i) =>
+        blockHolds tidied.nodes witness cuts code infos b i && !blockHolds tidied.nodes witness cuts bs infos b i
     | none => false) = true := by decide +kernel
-theorem rejectSharedWords : refused rangeArm [0x60,0x20,0x52,0x60,0x40,0x52] [0x60,0x40,0x52,0x60,0x20,0x52] = true := by
+theorem rejectSharedWords : refused rangeBlock rangeInfo [0x60,0x20,0x52,0x60,0x40,0x52] [0x60,0x40,0x52,0x60,0x20,0x52] = true := by
   decide +kernel
 /-- `withdraw` jumps to the error of `range`, whose stack is another. -/
-theorem rejectOtherArm : refused withdrawArm (jump 0 paused) (jump 0 short) = true := by decide +kernel
+theorem rejectOtherArm : refused withdrawBlock withdrawInfo (jump 0 paused) (jump 0 short) = true := by decide +kernel
 
 /-! ### The source -/
 
@@ -79,7 +79,7 @@ private def retell (f : Input → Input) : Flow → Flow
   | p => p
 
 private def tells (f : Input → Input) : Bool :=
-  check tidied.nodes witness cuts code (retell f rangeArm.1) rangeArm.2 none
+  blockHolds tidied.nodes witness cuts code infos {rangeBlock with body := retell f rangeBlock.body} rangeInfo
 
 theorem sameError : tells id = true := by decide +kernel
 theorem rejectSwapped : tells (fun | .typed s xs => .typed s xs.reverse | x => x) = false := by decide +kernel

@@ -12,20 +12,21 @@ set_option maxRecDepth 16000
 namespace Verified
 
 /-- The methods that call the body of `accrue`. -/
-private def users : List Arm := [syncArm,setRateArm,saveArm,takeArm]
+private def users : List (Block × Info) := [(syncBlock,syncInfo),(setRateBlock,setRateInfo),(saveBlock,saveInfo),(takeBlock,takeInfo)]
 
-private def accepts (l : Layout) (bs : List Nat) (a : Arm) : Bool := check tidied.nodes witness l bs a.1 a.2 none
+private def accepts (l : Layout) (bs : List Nat) (a : Block × Info) : Bool :=
+  blockHolds tidied.nodes witness l bs infos a.1 a.2
 
 /-- The first `old` in the whole code replaced: a body can lie before the
     methods that use it. -/
-private def refused (a : Arm) (old new : List Nat) : Bool :=
+private def refused (a : Block × Info) (old new : List Nat) : Bool :=
   match patch code 0 old new with
   | some bs => !accepts cuts bs a
   | none => false
 
-theorem original : (users.all (accepts cuts code) && accepts cuts code splitArm) = true := by decide +kernel
+theorem original : (users.all (accepts cuts code) && accepts cuts code (splitBlock,splitInfo)) = true := by decide +kernel
 -- Bytes that are not in the code are no case.
-example : refused syncArm [0xfe,0xfe,0xfe] [0xfe,0xfe,0xff] = false := by decide +kernel
+example : refused (syncBlock,syncInfo) [0xfe,0xfe,0xfe] [0xfe,0xfe,0xff] = false := by decide +kernel
 
 /-! ### Where the body goes back to -/
 
@@ -33,11 +34,11 @@ example : refused syncArm [0xfe,0xfe,0xfe] [0xfe,0xfe,0xff] = false := by decide
 private def call (hi lo : Nat) := [0x61,hi,lo,0x60,0xfd,0x56]
 
 /-- To where another method goes on, and past the JUMPDEST. -/
-theorem rejectReturn : (refused syncArm (call 0x02 0xd7) (call 0x02 0xaf) && refused syncArm (call 0x02 0xd7) (call 0x02 0xd8)) = true := by
+theorem rejectReturn : (refused (syncBlock,syncInfo) (call 0x02 0xd7) (call 0x02 0xaf) && refused (syncBlock,syncInfo) (call 0x02 0xd7) (call 0x02 0xd8)) = true := by
   decide +kernel
 /-- Another method, whose bytes are as they were, still holds. -/
 theorem others : (match patch code 0 (call 0x02 0xd7) (call 0x02 0xaf) with
-    | some bs => accepts cuts bs setRateArm && accepts cuts bs takeArm
+    | some bs => accepts cuts bs (setRateBlock,setRateInfo) && accepts cuts bs (takeBlock,takeInfo)
     | none => false) = true := by decide +kernel
 
 /-! ### JUMPDEST -/
@@ -45,9 +46,9 @@ theorem others : (match patch code 0 (call 0x02 0xd7) (call 0x02 0xaf) with
 /-- The body starts with a byte that is none, and so does what follows the call. -/
 theorem rejectEntry : (users.all fun a => refused a [0x5b,0x42,0x60,0x01,0x54] [0x58,0x42,0x60,0x01,0x54]) = true := by
   decide +kernel
-theorem rejectBack : refused syncArm (call 0x02 0xd7 ++ [0x5b]) (call 0x02 0xd7 ++ [0x58]) = true := by decide +kernel
+theorem rejectBack : refused (syncBlock,syncInfo) (call 0x02 0xd7 ++ [0x5b]) (call 0x02 0xd7 ++ [0x58]) = true := by decide +kernel
 /-- The call jumps to another body. -/
-theorem rejectBody : refused syncArm (call 0x02 0xd7) [0x61,0x02,0xd7,0x60,0x89,0x56] = true := by decide +kernel
+theorem rejectBody : refused (syncBlock,syncInfo) (call 0x02 0xd7) [0x61,0x02,0xd7,0x60,0x89,0x56] = true := by decide +kernel
 
 /-! ### The words that the body leaves -/
 
@@ -72,7 +73,7 @@ theorem rejectSite : (users.all fun a => (cuts.sites.get 0xfd == some 0) && acce
     !accepts (put 0xfd 1) code a) = true := by decide +kernel
 /-- The words of one use are not those of another: `sync` with the spans that
     are there for `setRate`. -/
-theorem rejectOtherUse : (refused setRateArm (call 0x02 0xaf) (call 0x02 0xd7) && refused syncArm (call 0x02 0xd7) (call 0x02 0x5e)) = true := by
+theorem rejectOtherUse : (refused (setRateBlock,setRateInfo) (call 0x02 0xaf) (call 0x02 0xd7) && refused (syncBlock,syncInfo) (call 0x02 0xd7) (call 0x02 0x5e)) = true := by
   decide +kernel
 
 end Verified

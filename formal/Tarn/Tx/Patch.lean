@@ -1,7 +1,7 @@
 /- Changed codes and changed proposals for the negative tests of a project. A
    change of a code names the bytes it expects, so a test cannot pass because
    nothing was changed. -/
-import Tarn.Tx.Flow
+import Tarn.Tx.Cfg
 import Tarn.Tx.Tidy
 
 namespace Tarn.Tx.DAG
@@ -20,17 +20,24 @@ def patch (code : List Nat) (n : Nat) (old new : List Nat) : Option (List Nat) :
   | some i, true => some (code.take i ++ new ++ code.drop (i+old.length))
   | _, _ => none
 
-/-- The patch applies to the arm, and the check of the arm refuses it. -/
-def refuses (g : Nodes) (w : Witness) (l : Layout) (code : List Nat) (a : Arm)
+/-- `blockOk` for the block `b` with `i` proposed for it, where `info` is what
+    the witness proposes for the others. It stands right before the blocks
+    that it leads to. -/
+def blockHolds (g : Nodes) (w : Witness) (l : Layout) (code : List Nat) (info : Trie Info) (b : Block) (i : Info) : Bool :=
+  let n := b.exit.targets.foldl (fun n t => max n (t+1)) 0
+  blockOk g w l code (info.put (n+1) n i) n b
+
+/-- The patch applies to the block, and the check of the block refuses it. -/
+def refuses (g : Nodes) (w : Witness) (l : Layout) (code : List Nat) (info : Trie Info) (b : Block) (i : Info)
     (old new : List Nat) : Bool :=
-  match patch code a.2.pc old new with
-  | some bs => !check g w l bs a.1 a.2 none
+  match patch code i.entry.pc old new with
+  | some bs => !blockHolds g w l bs info b i
   | none => false
 
 /-- The same patch point with nothing changed is accepted. -/
-def stands (g : Nodes) (w : Witness) (l : Layout) (code : List Nat) (a : Arm)
+def stands (g : Nodes) (w : Witness) (l : Layout) (code : List Nat) (info : Trie Info) (b : Block) (i : Info)
     (old : List Nat) : Bool :=
-  (find old code 0 a.2.pc).isSome && check g w l code a.1 a.2 none
+  (find old code 0 i.entry.pc).isSome && blockHolds g w l code info b i
 
 /-- The conditions of the checks. -/
 def conditions : Flow → List Nat

@@ -29,8 +29,8 @@ run_cmd
   let using_ (lemma_ : Name) := mine.any fun (_,c) => c.value? (allowOpaque := true) |>.any (·.getUsedConstants.contains lemma_)
   for part in [``DAG.walked_ok,``DAG.forked_ok,``DAG.meets_ok,``DAG.follow_fork,``DAG.fused_with,``DAG.fits_of,``DAG.at_code] do
     unless using_ part do throwError "no check in parts uses {part}"
-  let arms := mine.filter fun (n,_) => n.isStr && n.getString!.endsWith "Arm"
-  unless arms.length > 9 && arms.all fun (n,_) => isNoncomputable env n do throwError "an arm has code"
+  let blocks := mine.filter fun (n,_) => n.isStr && n.getString!.endsWith "Block"
+  unless blocks.length > 9 && blocks.all fun (n,_) => isNoncomputable env n do throwError "a block has code"
   -- The same witness holds of its own code alone.
   let refused (code : Name) : CommandElabM Bool := do
     let kept := (← get).messages

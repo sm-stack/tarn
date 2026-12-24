@@ -12,7 +12,7 @@ set_option maxRecDepth 16000
 namespace Verified
 
 private def nodes := tidied.nodes
-private def refused := refuses nodes witness cuts code batchTransferArm
+private def refused := refuses nodes witness cuts code infos batchTransferBlock batchTransferInfo
 
 /-! ### The back edge -/
 
@@ -20,8 +20,8 @@ private def refused := refuses nodes witness cuts code batchTransferArm
 private def back_ := [0xa3,0x60,0xab,0x56]
 private def head := [0x5b,0x83,0x81,0x10,0x60,0xfa,0x57]
 
-theorem original : (stands nodes witness cuts code batchTransferArm back_ &&
-    stands nodes witness cuts code batchTransferArm head) = true := by decide +kernel
+theorem original : (stands nodes witness cuts code infos batchTransferBlock batchTransferInfo back_ &&
+    stands nodes witness cuts code infos batchTransferBlock batchTransferInfo head) = true := by decide +kernel
 
 /-- To another method, after one turn. -/
 theorem rejectOneTurn : refused back_ [0xa3,0x60,0xcd,0x56] = true := by decide +kernel
@@ -59,8 +59,7 @@ private def memory : List Seg := ((cuts.joins.get 171).map CState.mem).getD []
 
 /-- The code as it is, with another state at the head. -/
 private def refusedAt (tags : List Tag) (mem := memory) : Bool :=
-  !check nodes witness {cuts with joins := cuts.joins.put 172 171 ⟨171,tags,mem⟩} code
-    batchTransferArm.1 batchTransferArm.2 none
+  !blockHolds nodes witness {cuts with joins := cuts.joins.put 172 171 ⟨171,tags,mem⟩} code infos batchTransferBlock batchTransferInfo
 
 /-- Swap entries `i` and `j`. -/
 private def swap (ts : List Tag) (i j : Nat) : List Tag :=
@@ -88,7 +87,7 @@ theorem rejectHoistedAddress :
 theorem rejectLength : (refusedAt tags.tail && refusedAt (.lit 0 :: tags)) = true := by decide +kernel
 /-- There is no state at the head. -/
 theorem rejectNoHead :
-    check nodes witness {cuts with joins := .nil} code batchTransferArm.1 batchTransferArm.2 none = false := by
+    blockHolds nodes witness {cuts with joins := .nil} code infos batchTransferBlock batchTransferInfo = false := by
   decide +kernel
 
 /-! ### Memory at the head

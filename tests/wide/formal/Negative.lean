@@ -1,5 +1,5 @@
-/- What the checks that `tx_segments` splits refuse, and the tables whose arms
-   it cannot name. The original passes each check that refuses the change. -/
+/- What the checks that `tx_segments` splits refuse, and the tables whose
+   blocks it cannot name. The original passes each check that refuses the change. -/
 import Statements
 import Tarn.Tx.Patch
 
@@ -48,7 +48,7 @@ end Verified
 
 /-! ### Names
 
-A method with a call has two arms inside it, `pay1` and `pay2`. A method that
+A method with a call has two blocks inside it, `pay1` and `pay2`. A method that
 is called `pay1` too leaves them without a name, and so does an entry with no
 table. Each is refused before anything is proved of the code. -/
 
@@ -78,7 +78,7 @@ example : both = both.read.run := both.stdCore
 example := both.link.pay1_1
 example := both.pay1.same_1
 
-/-- error: two arms of Twice.table would be pay1, name the arms: `states [..]` -/
+/-- error: two blocks of Twice.table would be pay1, name the blocks: `states [..]` -/
 #guard_msgs in tx_segments table Verified.code Verified.witness Verified.cuts Verified.states
 
 end Twice
@@ -92,7 +92,7 @@ def entry : Tx (List Nat) := tarn_do
 
 plain_kernel entry
 
-/-- error: Alone.entry has no table of methods to name its arms by, name the arms: `states [..]` -/
+/-- error: Alone.entry has no table of methods to name its arms by, name the blocks: `states [..]` -/
 #guard_msgs in tx_segments entry Verified.code Verified.witness Verified.cuts Verified.states
 
 end Alone

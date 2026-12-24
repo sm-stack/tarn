@@ -54,58 +54,59 @@ tx_dispatch readsInside [] fallback staleInside
 
 namespace Verified
 
-private def accepts (a : Arm) (bs : List Nat) :=
-  check tidied.nodes witness cuts bs a.1 a.2 none
+private def accepts (b : Block) (i : Info) (bs : List Nat) :=
+  blockHolds tidied.nodes witness cuts bs infos b i
 
 /-- The patch applies, the arm passes before it and is refused after it. -/
-private def refused (a : Arm) (old new : List Nat) : Bool :=
-  match patch code a.2.pc old new with
-  | some bs => accepts a code && !accepts a bs
+private def refused (b : Block) (i : Info) (old new : List Nat) : Bool :=
+  match patch code i.entry.pc old new with
+  | some bs => accepts b i code && !accepts b i bs
   | none => false
 
-example : (patch code payArm.2.pc [0xf1] [0xf1]).any (accepts payArm) = true := by decide +kernel
+example : (patch code payInfo.entry.pc [0xf1] [0xf1]).any (accepts payBlock payInfo) = true := by decide +kernel
 
 /-! ### CALL -/
 
-theorem rejectCallAsCallcode : refused payArm [0xf1] [0xf2] = true := by decide +kernel
-theorem rejectCallAsBalance : refused payArm [0xf1] [0x31] = true := by decide +kernel
-theorem rejectCallGas : refused payArm [0x61,0xc3,0x50,0xf1] [0x61,0xc3,0x51,0xf1] = true := by decide +kernel
+theorem rejectCallAsCallcode : refused payBlock payInfo [0xf1] [0xf2] = true := by decide +kernel
+theorem rejectCallAsBalance : refused payBlock payInfo [0xf1] [0x31] = true := by decide +kernel
+theorem rejectCallGas : refused payBlock payInfo [0x61,0xc3,0x50,0xf1] [0x61,0xc3,0x51,0xf1] = true := by decide +kernel
 -- The value and the address change places.
-theorem rejectCallOperands : refused payArm [0x84,0x88,0x61,0xc3,0x50] [0x88,0x84,0x61,0xc3,0x50] = true := by
+theorem rejectCallOperands : refused payBlock payInfo [0x84,0x88,0x61,0xc3,0x50] [0x88,0x84,0x61,0xc3,0x50] = true := by
   decide +kernel
 -- An output window, input nobody asked for, and an address of all 32 bytes.
-theorem rejectCallOutput : refused sendArm [0x5f,0x5f,0x60,0x40,0x5f] [0x30,0x5f,0x60,0x40,0x5f] = true := by
+theorem rejectCallOutput : refused sendBlock sendInfo [0x5f,0x5f,0x60,0x40,0x5f] [0x30,0x5f,0x60,0x40,0x5f] = true := by
   decide +kernel
-theorem rejectCallLength : refused sendArm [0x5f,0x5f,0x60,0x40,0x5f] [0x5f,0x5f,0x60,0x20,0x5f] = true := by
+theorem rejectCallLength : refused sendBlock sendInfo [0x5f,0x5f,0x60,0x40,0x5f] [0x5f,0x5f,0x60,0x20,0x5f] = true := by
   decide +kernel
-theorem rejectCallInput : refused sendArm [0x60,0x44,0x35,0x60,0x20,0x52] [0x60,0x24,0x35,0x60,0x20,0x52] = true := by
+theorem rejectCallInput : refused sendBlock sendInfo [0x60,0x44,0x35,0x60,0x20,0x52] [0x60,0x24,0x35,0x60,0x20,0x52] = true := by
   decide +kernel
-theorem rejectWideAddress : refused sendArm [0x80,0x94,0x10,0x17] [0x5f,0x94,0x10,0x17] = true := by
+theorem rejectWideAddress : refused sendBlock sendInfo [0x80,0x94,0x10,0x17] [0x5f,0x94,0x10,0x17] = true := by
   decide +kernel
 -- Status zero goes on.
-theorem rejectIgnoredFailure : refused sendArm [0xf1,0x61,0x01,0xf4,0x57,0x5f,0x5f,0xfd] [0xf1,0x61,0x01,0xf4,0x57,0x5b,0x5b,0x5b] = true := by
+theorem rejectIgnoredFailure : refused sendBlock sendInfo [0xf1,0x61,0x01,0xf4,0x57,0x5f,0x5f,0xfd] [0xf1,0x61,0x01,0xf4,0x57,0x5b,0x5b,0x5b] = true := by
   decide +kernel
 
 /-! ### CALLCODE and DELEGATECALL -/
 
-theorem rejectCallcodeAsCall : refused borrowArm [0xf2] [0xf1] = true := by decide +kernel
-theorem rejectCallcodeOperands : refused borrowArm [0x84,0x88,0x87,0xf2] [0x88,0x84,0x87,0xf2] = true := by
+theorem rejectCallcodeAsCall : refused borrowBlock borrowInfo [0xf2] [0xf1] = true := by decide +kernel
+theorem rejectCallcodeOperands : refused borrowBlock borrowInfo [0x84,0x88,0x87,0xf2] [0x88,0x84,0x87,0xf2] = true := by
   decide +kernel
-theorem rejectSelector : refused borrowArm [0x77,0x16,0x02,0xf7] [0x77,0x16,0x02,0xf8] = true := by decide +kernel
-theorem rejectSelectorOffset : refused borrowArm [0x60,0x44,0x60,0x1c] [0x60,0x44,0x60,0x1b] = true := by
+theorem rejectSelector : refused borrowBlock borrowInfo [0x77,0x16,0x02,0xf7] [0x77,0x16,0x02,0xf8] = true := by decide +kernel
+theorem rejectSelectorOffset : refused borrowBlock borrowInfo [0x60,0x44,0x60,0x1c] [0x60,0x44,0x60,0x1b] = true := by
   decide +kernel
-theorem rejectTypedLength : refused borrowArm [0x60,0x44,0x60,0x1c] [0x60,0x43,0x60,0x1c] = true := by
+theorem rejectTypedLength : refused borrowBlock borrowInfo [0x60,0x44,0x60,0x1c] [0x60,0x43,0x60,0x1c] = true := by
   decide +kernel
 
 /-- `forward` is the end of the routing tree, outside every method. -/
-private def rest : Arm := (tidied.body,Tarn.Tx.DAG.cut 0 [])
+private def restBlock : Block := ⟨tidied.body,.stop⟩
+private def restInfo : Info := {entry := Tarn.Tx.DAG.cut 0 []}
 
-theorem rejectDelegateAsCallcode : refused rest [0xf4] [0xf2] = true := by decide +kernel
-theorem rejectDelegateOperands : refused rest [0x84,0x86,0x36,0x5f,0x5f,0x37] [0x86,0x84,0x36,0x5f,0x5f,0x37] = true := by
+theorem rejectDelegateAsCallcode : refused restBlock restInfo [0xf4] [0xf2] = true := by decide +kernel
+theorem rejectDelegateOperands : refused restBlock restInfo [0x84,0x86,0x36,0x5f,0x5f,0x37] [0x86,0x84,0x36,0x5f,0x5f,0x37] = true := by
   decide +kernel
-theorem rejectShortForward : refused rest [0x36,0x5f,0x5f,0x37,0xf4] [0x34,0x5f,0x5f,0x37,0xf4] = true := by
+theorem rejectShortForward : refused restBlock restInfo [0x36,0x5f,0x5f,0x37,0xf4] [0x34,0x5f,0x5f,0x37,0xf4] = true := by
   decide +kernel
-theorem rejectShiftedForward : refused rest [0x36,0x5f,0x5f,0x37,0xf4] [0x36,0x59,0x5f,0x37,0xf4] = true := by
+theorem rejectShiftedForward : refused restBlock restInfo [0x36,0x5f,0x5f,0x37,0xf4] [0x36,0x59,0x5f,0x37,0xf4] = true := by
   decide +kernel
 
 /-! ### STATICCALL and EXTCODESIZE
@@ -113,15 +114,15 @@ theorem rejectShiftedForward : refused rest [0x36,0x5f,0x5f,0x37,0xf4] [0x36,0x5
 `W - 1` is the gas of a closed call alone. The words at the top of the code
 hold `W - 2`, and `sum` takes it from the stack. -/
 
-theorem rejectClosedGas : refused rest ((0x7f :: Tarn.bytesOf 32 (Tarn.W-2)) ++ [0x5f,0x19])
+theorem rejectClosedGas : refused restBlock restInfo ((0x7f :: Tarn.bytesOf 32 (Tarn.W-2)) ++ [0x5f,0x19])
     ((0x7f :: Tarn.bytesOf 32 (Tarn.W-1)) ++ [0x5f,0x19]) = true := by decide +kernel
 -- The other of the two gas operands on the stack is `W - 1`.
-theorem rejectStaticGas : refused sumArm [0x86,0x86,0xfa] [0x86,0x85,0xfa] = true := by decide +kernel
-theorem rejectStaticAsDelegate : refused sumArm [0x86,0xfa] [0x86,0xf4] = true := by decide +kernel
-theorem rejectStaticAddress : refused sumArm [0x86,0x86,0xfa] [0x85,0x86,0xfa] = true := by decide +kernel
-theorem rejectCodeHash : refused sumArm [0x3b] [0x3f] = true := by decide +kernel
-theorem rejectOtherCodeSize : refused sumArm [0x82,0x3b] [0x30,0x3b] = true := by decide +kernel
-theorem rejectOwnCodeSize : refused sumArm [0x3b] [0x38] = true := by decide +kernel
+theorem rejectStaticGas : refused sumBlock sumInfo [0x86,0x86,0xfa] [0x86,0x85,0xfa] = true := by decide +kernel
+theorem rejectStaticAsDelegate : refused sumBlock sumInfo [0x86,0xfa] [0x86,0xf4] = true := by decide +kernel
+theorem rejectStaticAddress : refused sumBlock sumInfo [0x86,0x86,0xfa] [0x85,0x86,0xfa] = true := by decide +kernel
+theorem rejectCodeHash : refused sumBlock sumInfo [0x3b] [0x3f] = true := by decide +kernel
+theorem rejectOtherCodeSize : refused sumBlock sumInfo [0x82,0x3b] [0x30,0x3b] = true := by decide +kernel
+theorem rejectOwnCodeSize : refused sumBlock sumInfo [0x3b] [0x38] = true := by decide +kernel
 
 -- The same bytes, and a source in which the size is another word.
 private def renamed : Flow → Flow
@@ -129,26 +130,27 @@ private def renamed : Flow → Flow
   | .require c d p => .require c d (renamed p)
   | p => p
 
-theorem rejectSizeBinding : renamed sumArm.1 ≠ sumArm.1 ∧
-    accepts (renamed sumArm.1,sumArm.2) code = false := by decide +kernel
+theorem rejectSizeBinding : renamed sumBlock.body ≠ sumBlock.body ∧
+    accepts {sumBlock with body := renamed sumBlock.body} sumInfo code = false := by decide +kernel
 
 /-! ### What is read of a reply -/
 
-theorem rejectSkippedCopy : refused sumDoneArm [0x5f,0x3e,0x5f,0x51] [0x50,0x50,0x5f,0x51] = true := by decide +kernel
-theorem rejectCopyOffset : refused sendArm [0x60,0x20,0x5f,0x5f,0x3e] [0x60,0x20,0x59,0x5f,0x3e] = true := by
+theorem rejectSkippedCopy : refused sumDoneBlock sumDoneInfo [0x90,0x5f,0x3e,0x5f,0x51] [0x90,0x50,0x50,0x5f,0x51] = true := by decide +kernel
+theorem rejectCopyOffset : refused sendBlock sendInfo [0x60,0x20,0x5f,0x5f,0x3e] [0x60,0x20,0x59,0x5f,0x3e] = true := by
   decide +kernel
-theorem rejectCopyLength : refused sendArm [0x60,0x20,0x5f,0x5f,0x3e] [0x60,0x1f,0x5f,0x5f,0x3e] = true := by
+theorem rejectCopyLength : refused sendBlock sendInfo [0x60,0x20,0x5f,0x5f,0x3e] [0x60,0x1f,0x5f,0x5f,0x3e] = true := by
   decide +kernel
-theorem rejectCopyTarget : refused sumDoneArm [0x60,0x24,0x35,0x60,0x20,0x90,0x5f,0x3e]
+theorem rejectCopyTarget : refused sumDoneBlock sumDoneInfo [0x60,0x24,0x35,0x60,0x20,0x90,0x5f,0x3e]
     [0x60,0x24,0x35,0x60,0x20,0x90,0x59,0x3e] = true := by decide +kernel
-theorem rejectCalldataCopy : refused sumDoneArm [0x3e] [0x37] = true := by decide +kernel
-theorem rejectReplySize : refused sumDoneArm [0x3d] [0x36] = true := by decide +kernel
+theorem rejectCalldataCopy : refused sumDoneBlock sumDoneInfo [0x90,0x5f,0x3e] [0x90,0x5f,0x37] = true := by decide +kernel
+theorem rejectReplySize : refused sumDoneBlock sumDoneInfo [0x3d,0x60,0x20,0x11,0x60,0x75,0x57,0x60,0x24]
+    [0x36,0x60,0x20,0x11,0x60,0x75,0x57,0x60,0x24] = true := by decide +kernel
 
-theorem rejectRelayedRevert : refused borrowDoneArm [0xf3] [0xfd] = true := by decide +kernel
-theorem rejectReturnedFailure : refused payFailedArm [0xfd] [0xf3] = true := by decide +kernel
-theorem rejectRelayLength : refused borrowDoneArm [0x3e,0x3d,0x5f,0xf3] [0x3e,0x36,0x5f,0xf3] = true := by
+theorem rejectRelayedRevert : refused borrowDoneBlock borrowDoneInfo [0xf3] [0xfd] = true := by decide +kernel
+theorem rejectReturnedFailure : refused payFailedBlock payFailedInfo [0xfd] [0xf3] = true := by decide +kernel
+theorem rejectRelayLength : refused borrowDoneBlock borrowDoneInfo [0x3e,0x3d,0x5f,0xf3] [0x3e,0x36,0x5f,0xf3] = true := by
   decide +kernel
-theorem rejectRelayOffset : refused borrowDoneArm [0x3d,0x5f,0x5f,0x3e] [0x3d,0x59,0x5f,0x3e] = true := by
+theorem rejectRelayOffset : refused borrowDoneBlock borrowDoneInfo [0x5b,0x3d,0x5f,0x5f,0x3e] [0x5b,0x3d,0x59,0x5f,0x3e] = true := by
   decide +kernel
 
 /-! ### Nothing crosses a call
@@ -169,9 +171,9 @@ private def late : Flow → Flow
   | .read q j p => .read q j (late p)
   | p => p
 
-theorem rejectEarlyRead : early payArm.1 ≠ payArm.1 ∧ accepts (early payArm.1,payArm.2) code = false := by
+theorem rejectEarlyRead : early payBlock.body ≠ payBlock.body ∧ accepts {payBlock with body := early payBlock.body} payInfo code = false := by
   decide +kernel
-theorem rejectLateWrite : late payArm.1 ≠ payArm.1 ∧ accepts (late payArm.1,payArm.2) code = false := by
+theorem rejectLateWrite : late payBlock.body ≠ payBlock.body ∧ accepts {payBlock with body := late payBlock.body} payInfo code = false := by
   decide +kernel
 
 /-- The reads of storage in what `fuse` leaves. -/
@@ -184,7 +186,7 @@ private def loads : Flow → Nat
 
 /-- `around` reads its slot again after a STATICCALL, which `fuse` answers
     with the word it has, and `pay` after a CALL, which may have changed it. -/
-theorem onlyStaticKeeps : loads aroundArm.1 = 1 ∧ loads payArm.1 = 2 := by decide +kernel
+theorem onlyStaticKeeps : loads aroundBlock.body = 1 ∧ loads payBlock.body = 2 := by decide +kernel
 
 end Verified
 

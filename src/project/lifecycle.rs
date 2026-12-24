@@ -402,10 +402,10 @@ fn a_proof_of_another_source_is_refused() {
     named("one");
     let log = tarn(&project, &["build", "--no-verify"], true);
     // Below the traces of both builds, where it is seen.
-    let said = log.find("\nThe code has 2 arms, and formal/Statements.lean names 1 after `states`.");
+    let said = log.find("\nThe code has 2 blocks to name, and formal/Statements.lean names 1 after `states`.");
     assert!(said.is_some() && said > log.rfind(" built out/Creation.hex"), "{log}");
     let log = tarn(&project, &["build", "--proof-only"], false);
-    assert!(log.contains("[E019] formal/Statements.lean:") && log.contains("has 2 arms and 1 names"), "{log}");
+    assert!(log.contains("[E019] formal/Statements.lean:") && log.contains("has 2 blocks to name and 1 names"), "{log}");
     named("one, two");
     tarn(&project, &["build", "--proof-only"], true);
 }

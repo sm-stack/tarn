@@ -1493,10 +1493,10 @@ its place.
 - An editor marks `Witness` and `Creation` in `Statements.lean` as missing until
   the first `tarn build`, which writes them.
 - After you add a method, name it in `tx_dispatch`. `Statements.lean` stays as
-  it is: `tx_segments` calls each arm of the code after its method, and an arm
+  it is: `tx_segments` calls each block of the code after its method, and a block
   after a call `<method>1`, `<method>2` and so on. Where a file of yours refers
-  to such an arm, give the names yourself with `states [first, second, ..]`,
-  one for each arm. The compiler tells you if their number is wrong.
+  to such a block, give the names yourself with `states [first, second, ..]`,
+  one for each block. The compiler tells you if their number is wrong.
 - A call pays for each method that `tx_dispatch` lists before its own, so put
   those called most first. From about 16 methods on, `hybrid 4` after the list
   keeps the first four in order and finds the others by halves of their

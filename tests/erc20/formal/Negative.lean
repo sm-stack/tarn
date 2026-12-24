@@ -44,29 +44,37 @@ open DAG
 
 -- Run the infinite body at the finite cut, skipping the allowance debit.
 theorem rejectUnlimitedPlan :
-    check tidied.nodes witness cuts code infiniteArm.1 finiteArm.2 none = false :=
+    blockHolds tidied.nodes witness cuts code infos infiniteBlock finiteInfo = false :=
   by decide +kernel
+
+/-- The exit with one of its ways in the place of both, or of the other. -/
+private def rerouted (f : Nat → Nat → Nat × Nat) (b : Block) : Block := match b.exit with
+  | .branch c x y => {b with exit := .branch c (f x y).1 (f x y).2}
+  | _ => b
 
 -- The nested branch must use both certified continuations.
 theorem rejectMissingFinite :
-    checkWith (some [infiniteArm]) tidied.nodes witness cuts code
-      transferFromArm.1 transferFromArm.2 none = false := by decide +kernel
+    (blockHolds tidied.nodes witness cuts code infos transferFromBlock transferFromInfo &&
+      !blockHolds tidied.nodes witness cuts code infos (rerouted (fun x _ => (x,x)) transferFromBlock) transferFromInfo &&
+      !blockHolds tidied.nodes witness cuts code infos (rerouted (fun x y => (y,x)) transferFromBlock) transferFromInfo) =
+      true := by decide +kernel
 
-theorem rejectMissingTransferFrom :
-    checkWith (some (arms.take 6)) tidied.nodes witness cuts code
-      tidied.body (cut 0 []) none = false := by decide +kernel
+-- No block can be left out: the others are not the entry.
+theorem rejectMissingBlock :
+    (follows program tidied && (List.range program.length).all fun k => !follows (program.eraseIdx k) tidied) = true := by
+  decide +kernel
 -- Locate the literal RETURN suffix inside the actual name arm. The
 -- second mutation replaces it by PUSH2/JUMP to decimals, which returns one
 -- word.
-private def suffix := nameArm.2.pc + (code.drop nameArm.2.pc).idxOf 0xf3 - 3
+private def suffix := nameInfo.entry.pc + (code.drop nameInfo.entry.pc).idxOf 0xf3 - 3
 private def acceptsName (bs : List Nat) :=
-  check tidied.nodes witness cuts bs nameArm.1 nameArm.2 none
+  blockHolds tidied.nodes witness cuts bs infos nameBlock nameInfo
 
 theorem rejectShortName :
     (code.drop suffix).take 4 = [0x60,96,0x5f,0xf3] ∧
     acceptsName (code.set (suffix+1) 32) = false := by decide +kernel
 
-private def dst := decimalsArm.2.pc + (code.drop decimalsArm.2.pc).idxOf 0x5b
+private def dst := decimalsInfo.entry.pc + (code.drop decimalsInfo.entry.pc).idxOf 0x5b
 theorem rejectNameToDecimals :
     code[dst]? = some 0x5b ∧
     acceptsName (code.take suffix ++ [0x61,dst/256,dst%256,0x56] ++ code.drop (suffix+4)) = false :=
@@ -77,8 +85,8 @@ theorem rejectNameToDecimals :
 All methods share two stubs, `Panic(0x11)` and right after it the empty
 revert. They stand among the first 256 bytes, so PUSH1 names them. -/
 
-private def refused (a : Arm) (old new : List Nat) : Bool :=
-  stands tidied.nodes witness cuts code a old && refuses tidied.nodes witness cuts code a old new
+private def refused (b : Block) (i : Info) (old new : List Nat) : Bool :=
+  stands tidied.nodes witness cuts code infos b i old && refuses tidied.nodes witness cuts code infos b i old new
 
 private def panic := (find [0x5b,0x63,0x4e,0x48,0x7b,0x71] code 0 0).getD 0
 private def empty := panic + 23
@@ -97,33 +105,33 @@ private def flipped : Flow → Flow
   | .write t x y p => .write t x y (flipped p)
   | p => p
 
-theorem rejectFlippedSource : (flipped transferArm.1 != transferArm.1 &&
-    check tidied.nodes witness cuts code transferArm.1 transferArm.2 none &&
-    !check tidied.nodes witness cuts code (flipped transferArm.1) transferArm.2 none) = true := by
+theorem rejectFlippedSource : (flipped transferBlock.body != transferBlock.body &&
+    blockHolds tidied.nodes witness cuts code infos transferBlock transferInfo &&
+    !blockHolds tidied.nodes witness cuts code infos {transferBlock with body := flipped transferBlock.body} transferInfo) = true := by
   decide +kernel
 /-- EQ for OR: without value it reverts where the calldata is long enough,
     and goes on where it is not. -/
-theorem rejectFlippedCode : refused totalSupplyArm ([0x34,0x17] ++ jump empty) ([0x34,0x14] ++ jump empty) = true := by
+theorem rejectFlippedCode : refused totalSupplyBlock totalSupplyInfo ([0x34,0x17] ++ jump empty) ([0x34,0x14] ++ jump empty) = true := by
   decide +kernel
 
 /-- The stub is changed, which the code of the arm does not hold. -/
-private def refusedStub (a : Arm) (old new : List Nat) : Bool :=
-  check tidied.nodes witness cuts code a.1 a.2 none &&
-    (patch code panic old new).any fun bs => !check tidied.nodes witness cuts bs a.1 a.2 none
+private def refusedStub (b : Block) (i : Info) (old new : List Nat) : Bool :=
+  blockHolds tidied.nodes witness cuts code infos b i &&
+    (patch code panic old new).any fun bs => !blockHolds tidied.nodes witness cuts bs infos b i
 /-- One stub with another code is wrong for every method that jumps there. -/
-theorem rejectPanicCode : ([transferArm,infiniteArm,finiteArm].all fun a =>
-    refusedStub a [0x60,0x11,0x60,0xe0,0x1b] [0x60,0x12,0x60,0xe0,0x1b]) = true := by decide +kernel
-theorem rejectPanicSelector : refusedStub transferArm [0x63,0x4e,0x48,0x7b,0x71] [0x63,0x4e,0x48,0x7b,0x72] = true := by
+theorem rejectPanicCode : ([(transferBlock,transferInfo),(infiniteBlock,infiniteInfo),(finiteBlock,finiteInfo)].all fun (b,i) =>
+    refusedStub b i [0x60,0x11,0x60,0xe0,0x1b] [0x60,0x12,0x60,0xe0,0x1b]) = true := by decide +kernel
+theorem rejectPanicSelector : refusedStub transferBlock transferInfo [0x63,0x4e,0x48,0x7b,0x71] [0x63,0x4e,0x48,0x7b,0x72] = true := by
   decide +kernel
 
 /-- Each check with the stub of the other. -/
-theorem rejectEmptyForPanic : refused transferArm (0x10 :: jump panic) (0x10 :: jump empty) = true := by decide +kernel
-theorem rejectPanicForEmpty : refused transferArm (0x17 :: jump empty) (0x17 :: jump panic) = true := by decide +kernel
+theorem rejectEmptyForPanic : refused transferBlock transferInfo (0x10 :: jump panic) (0x10 :: jump empty) = true := by decide +kernel
+theorem rejectPanicForEmpty : refused transferBlock transferInfo (0x17 :: jump empty) (0x17 :: jump panic) = true := by decide +kernel
 /-- To a method, and into a stub. -/
-theorem rejectMethodForPanic : refused transferArm (0x10 :: jump panic) (0x10 :: jump dst) = true := by decide +kernel
-theorem rejectNoStub : refused transferArm (0x10 :: jump panic) (0x10 :: jump (panic+1)) = true := by decide +kernel
+theorem rejectMethodForPanic : refused transferBlock transferInfo (0x10 :: jump panic) (0x10 :: jump dst) = true := by decide +kernel
+theorem rejectNoStub : refused transferBlock transferInfo (0x10 :: jump panic) (0x10 :: jump (panic+1)) = true := by decide +kernel
 /-- The failure goes on to the next instruction. -/
-theorem rejectDroppedCheck : refused transferArm (0x10 :: jump panic) [0x10,0x50,0x5b,0x5b] = true := by
+theorem rejectDroppedCheck : refused transferBlock transferInfo (0x10 :: jump panic) [0x10,0x50,0x5b,0x5b] = true := by
   decide +kernel
 end Verified
 

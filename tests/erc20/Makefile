@@ -24,28 +24,24 @@ tamper: regen
 	grep -q "runtime mismatch at byte 0" out/tamper.log
 	grep -q "does not end in the runtime" out/tamper.log
 
-# The same bytes proved from the blocks of the witness. Then the ways of the
-# first branch change places, and the second block starts a byte further on.
-# However this ends, the witness that `regen` wrote is put back.
+# A witness whose first branch has its ways in each other's place, and one
+# whose second block starts a byte further on. However this ends, the witness
+# that `regen` wrote is put back.
 WITNESS := formal/Witness.lean
 blocks: regen
-	cp $(WITNESS) out/Witness.arms
-	cp out/Witness.hex out/Witness.arms.hex
+	cp $(WITNESS) out/Witness.kept
 	@set -eu; \
-	trap 'cp out/Witness.arms $(WITNESS)' EXIT; trap 'exit 1' HUP INT TERM; \
+	trap 'cp out/Witness.kept $(WITNESS)' EXIT; trap 'exit 1' HUP INT TERM; \
 	refused() { \
-	  if cmp -s $(WITNESS) out/Witness.blocks; then echo "$$1: nothing was changed"; exit 1; fi; \
+	  if cmp -s $(WITNESS) out/Witness.kept; then echo "$$1: nothing was changed"; exit 1; fi; \
 	  if $(TARN) build --proof-only > out/$$1.log 2>&1; then echo "$$1: accepted"; exit 1; fi; \
 	  grep -q "Statements.lean.*Tactic .decide" out/$$1.log || { cat out/$$1.log; exit 1; }; \
 	  echo "$$1: refused"; \
 	}; \
-	TARN_CFG_BLOCKS=1 $(TARN) build --runs $(RUNS); \
-	cmp out/Witness.hex out/Witness.arms.hex; \
-	cp $(WITNESS) out/Witness.blocks; \
-	sed -E "/^def blocks/s/\(\.branch ([0-9]+) ([0-9]+) ([0-9]+),/(.branch \1 \3 \2,/" out/Witness.blocks > $(WITNESS); \
+	sed -E "/^def blocks/s/\(\.branch ([0-9]+) ([0-9]+) ([0-9]+),/(.branch \1 \3 \2,/" out/Witness.kept > $(WITNESS); \
 	refused target; \
-	at=$$(sed -n "/^def blocks/p" out/Witness.blocks | grep -o "{entry := ⟨[0-9]*," | sed -n 2p | tr -dc 0-9); \
-	sed "/^def blocks/s/{entry := ⟨$$at,/{entry := ⟨$$((at + 1)),/" out/Witness.blocks > $(WITNESS); \
+	at=$$(sed -n "/^def blocks/p" out/Witness.kept | grep -o "{entry := ⟨[0-9]*," | sed -n 2p | tr -dc 0-9); \
+	sed "/^def blocks/s/{entry := ⟨$$at,/{entry := ⟨$$((at + 1)),/" out/Witness.kept > $(WITNESS); \
 	refused entry
 
 layout:

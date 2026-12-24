@@ -40,16 +40,16 @@ tx_dispatch embedsLiteral [] fallback literal
 
 namespace Verified
 
-private def accepts (a : Arm) (bs : List Nat) :=
-  check tidied.nodes witness cuts bs a.1 a.2 none
+private def accepts (b : Block) (i : Info) (bs : List Nat) :=
+  blockHolds tidied.nodes witness cuts bs infos b i
 
 /-- The patch applies, the arm passes before it and is refused after it. -/
-private def refused (a : Arm) (old new : List Nat) : Bool :=
-  match patch code a.2.pc old new with
-  | some bs => accepts a code && !accepts a bs
+private def refused (b : Block) (i : Info) (old new : List Nat) : Bool :=
+  match patch code i.entry.pc old new with
+  | some bs => accepts b i code && !accepts b i bs
   | none => false
 
-example : (patch code childArm.2.pc [0xf5] [0xf5]).any (accepts childArm) = true := by decide +kernel
+example : (patch code childInfo.entry.pc [0xf5] [0xf5]).any (accepts childBlock childInfo) = true := by decide +kernel
 
 /-! ### The instruction -/
 
@@ -57,29 +57,29 @@ example : (patch code childArm.2.pc [0xf5] [0xf5]).any (accepts childArm) = true
 theorem spansStop : ([0xf0,0xf5].all fun op =>
     width 9 [0x5f,op,0x5f] == 1 && !piece witness.graph [op] 1) = true := by decide +kernel
 
-theorem rejectCreate2AsCreate : refused childArm [0x5f,0x39,0xf5] [0x5f,0x39,0xf0] = true := by decide +kernel
-theorem rejectCreateAsCreate2 : refused plainArm [0x91,0xf0] [0x91,0xf5] = true := by decide +kernel
-theorem rejectCreateAsLog : refused plainArm [0x91,0xf0] [0x91,0xa1] = true := by decide +kernel
-theorem rejectSalt : refused childArm [0x60,0x04,0x35,0x60,0x3a] [0x60,0x24,0x35,0x60,0x3a] = true := by decide +kernel
-theorem rejectValue : refused childArm [0x5f,0x5f,0x60,0x1a] [0x5f,0x47,0x60,0x1a] = true := by decide +kernel
-theorem rejectLostValue : refused plainArm [0x34,0x60,0x04] [0x5f,0x60,0x04] = true := by decide +kernel
+theorem rejectCreate2AsCreate : refused childBlock childInfo [0x5f,0x39,0xf5] [0x5f,0x39,0xf0] = true := by decide +kernel
+theorem rejectCreateAsCreate2 : refused plainBlock plainInfo [0x91,0xf0] [0x91,0xf5] = true := by decide +kernel
+theorem rejectCreateAsLog : refused plainBlock plainInfo [0x91,0xf0] [0x91,0xa1] = true := by decide +kernel
+theorem rejectSalt : refused childBlock childInfo [0x60,0x04,0x35,0x60,0x3a] [0x60,0x24,0x35,0x60,0x3a] = true := by decide +kernel
+theorem rejectValue : refused childBlock childInfo [0x5f,0x5f,0x60,0x1a] [0x5f,0x47,0x60,0x1a] = true := by decide +kernel
+theorem rejectLostValue : refused plainBlock plainInfo [0x34,0x60,0x04] [0x5f,0x60,0x04] = true := by decide +kernel
 
 /-! ### The initcode -/
 
-theorem rejectOffset : refused childArm [0x5f,0x5f,0x60,0x1a] [0x59,0x5f,0x60,0x1a] = true := by decide +kernel
-theorem rejectLength : refused childArm [0x60,0x3a,0x5f] [0x60,0x39,0x5f] = true := by decide +kernel
-theorem rejectImageOffset : refused childArm [0x61,0x01,0x46] [0x61,0x01,0x45] = true := by decide +kernel
-theorem rejectImageLength : refused childArm [0x60,0x1a,0x61] [0x60,0x19,0x61] = true := by decide +kernel
-theorem rejectImageTarget : refused childArm [0x61,0x01,0x46,0x5f] [0x61,0x01,0x46,0x59] = true := by
+theorem rejectOffset : refused childBlock childInfo [0x5f,0x5f,0x60,0x1a] [0x59,0x5f,0x60,0x1a] = true := by decide +kernel
+theorem rejectLength : refused childBlock childInfo [0x60,0x3a,0x5f] [0x60,0x39,0x5f] = true := by decide +kernel
+theorem rejectImageOffset : refused childBlock childInfo [0x61,0x01,0x46] [0x61,0x01,0x45] = true := by decide +kernel
+theorem rejectImageLength : refused childBlock childInfo [0x60,0x1a,0x61] [0x60,0x19,0x61] = true := by decide +kernel
+theorem rejectImageTarget : refused childBlock childInfo [0x61,0x01,0x46,0x5f] [0x61,0x01,0x46,0x59] = true := by
   decide +kernel
-theorem rejectImageOfCalldata : refused childArm [0x5f,0x39,0xf5] [0x5f,0x37,0xf5] = true := by decide +kernel
-theorem rejectNoImage : refused childArm [0x5f,0x39,0xf5] [0x50,0x50,0xf5] = true := by decide +kernel
-theorem rejectArgument : refused childArm [0x60,0x24,0x35,0x60,0x1a] [0x60,0x04,0x35,0x60,0x1a] = true := by decide +kernel
-theorem rejectArgumentPlace : refused childArm [0x60,0x1a,0x52] [0x60,0x1b,0x52] = true := by decide +kernel
-theorem rejectWords : refused plainArm [0x60,0x20,0x52,0x5f] [0x60,0x21,0x52,0x5f] = true := by decide +kernel
-theorem rejectWordsLength : refused plainArm [0x60,0x40,0x91] [0x60,0x20,0x91] = true := by decide +kernel
-theorem rejectOtherImage : (accepts childArm code &&
-    !check tidied.nodes witness {cuts with image := cuts.image - 1} code childArm.1 childArm.2 none) = true := by
+theorem rejectImageOfCalldata : refused childBlock childInfo [0x5f,0x39,0xf5] [0x5f,0x37,0xf5] = true := by decide +kernel
+theorem rejectNoImage : refused childBlock childInfo [0x5f,0x39,0xf5] [0x50,0x50,0xf5] = true := by decide +kernel
+theorem rejectArgument : refused childBlock childInfo [0x60,0x24,0x35,0x60,0x1a] [0x60,0x04,0x35,0x60,0x1a] = true := by decide +kernel
+theorem rejectArgumentPlace : refused childBlock childInfo [0x60,0x1a,0x52] [0x60,0x1b,0x52] = true := by decide +kernel
+theorem rejectWords : refused plainBlock plainInfo [0x60,0x20,0x52,0x5f] [0x60,0x21,0x52,0x5f] = true := by decide +kernel
+theorem rejectWordsLength : refused plainBlock plainInfo [0x60,0x40,0x91] [0x60,0x20,0x91] = true := by decide +kernel
+theorem rejectOtherImage : (accepts childBlock childInfo code &&
+    !blockHolds tidied.nodes witness {cuts with image := cuts.image - 1} code infos childBlock childInfo) = true := by
   decide +kernel
 
 -- The runtime theorem names the bytes behind the code. Others are refuted
@@ -90,12 +90,12 @@ theorem imageBytes : Child.code.length = cuts.image ∧ ∀ b ∈ Child.code, b 
 
 -- The argument is written again for the second creation. That it was in
 -- memory before the first one does not count.
-theorem rejectKeptMemory : refused twinsArm [0x90,0x60,0x1a,0x52] [0x90,0x80,0x50,0x50] = true := by decide +kernel
-theorem rejectReplySize : refused twinsArm [0xf5,0x3d] [0xf5,0x36] = true := by decide +kernel
-theorem rejectOneCreation : refused twinsArm [0x5f,0x39,0xf5] [0x5f,0x39,0x50] = true := by decide +kernel
+theorem rejectKeptMemory : refused twinsBlock twinsInfo [0x90,0x60,0x1a,0x52] [0x90,0x80,0x50,0x50] = true := by decide +kernel
+theorem rejectReplySize : refused twinsBlock twinsInfo [0xf5,0x3d] [0xf5,0x36] = true := by decide +kernel
+theorem rejectOneCreation : refused twinsBlock twinsInfo [0x5f,0x39,0xf5] [0x5f,0x39,0x50] = true := by decide +kernel
 -- The count from before the creation is still on no stack, and slot 1 is
 -- another word.
-theorem rejectOtherSlot : refused saltedMadeArm [0x5f,0x54,0x90] [0x59,0x54,0x90] = true := by decide +kernel
+theorem rejectOtherSlot : refused saltedMadeBlock saltedMadeInfo [0x5f,0x54,0x90] [0x59,0x54,0x90] = true := by decide +kernel
 
 /-! ### Nothing crosses a creation
 
@@ -117,13 +117,13 @@ private def renamed : Flow → Flow
   | .require c d p => .require c d (renamed p)
   | p => p
 
-private def changed (f : Flow → Flow) (a : Arm) : Bool :=
-  f a.1 != a.1 && accepts a code && !accepts (f a.1,a.2) code
+private def changed (f : Flow → Flow) (b : Block) (i : Info) : Bool :=
+  f b.body != b.body && accepts b i code && !accepts {b with body := f b.body} i code
 
-theorem rejectLateWrite : changed moved saltedArm = true := by decide +kernel
-theorem rejectEarlySize : changed moved twinsArm = true := by decide +kernel
-theorem rejectSwapped : changed swapped twinsArm = true := by decide +kernel
-theorem rejectBinding : changed renamed childArm = true := by decide +kernel
+theorem rejectLateWrite : changed moved saltedBlock saltedInfo = true := by decide +kernel
+theorem rejectEarlySize : changed moved twinsBlock twinsInfo = true := by decide +kernel
+theorem rejectSwapped : changed swapped twinsBlock twinsInfo = true := by decide +kernel
+theorem rejectBinding : changed renamed childBlock childInfo = true := by decide +kernel
 
 /-- After a join that one path reaches with a creation, no reply is read
     before the next call, whatever the code is. -/

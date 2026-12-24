@@ -110,10 +110,10 @@ const TX_HINTS: &[(&str, &[&str], &str)] = &[
     ("E019", &["a hash takes at most", "LOG data exceeds", "LOG takes at most"], "A hash takes seven parts, and an event seven data words and three indexed fields. Split it."),
     ("E019", &["a reply is read after", "a reply from before"], "Bind the words of a reply before the next external call."),
     ("E019", &["an entry embeds one initcode"], "Create every child of an entry from one initcode."),
-    ("E019", &["name the arms"], "In Statements.lean the list of names after `states` is one of your choice. Without it each arm of the code is called after its method."),
+    ("E019", &["name the blocks"], "In Statements.lean the list of names after `states` is one of your choice. Without it each block of the code is called after its method."),
     ("E019", &["two parameters are called"], "The ABI and Solidity know a parameter by its name. Give each its own."),
     // The first is that of a large entry, which is checked in stretches, and
-    // the last a number of arms that the witness does not have.
+    // the last a number of blocks that the witness does not have.
     ("E016", &["Stretch.ok tries witness", "DAG.upper fused.nodes witness", "DAG.upper tidied.nodes witness", "states.length ="], "The generated proof is of another source. Run tarn build."),
     ("E019", &["the reader cannot read"], "Lean's own arithmetic on .val has no opcode. On U256 write `let r ← x % (2 : U256)` in place of x.val % 2, and on words (.val) use wmul, wdiv, wmod, wand, wor, wshl and wshr. A test is a comparison of words."),
 ];
@@ -1013,8 +1013,8 @@ mod tests {
         let d = Diag::classify_tx(&try_).unwrap();
         assert_eq!(d.location, "formal/Main.lean:10:2");
 
-        let arms = "error: Statements.lean:17:48: dispatch has 3 arms and 2 names. Leave the list out, or name the arms: one for each method in the order of the table, and one more for each way to go on after a call";
-        assert!(Diag::classify_tx(arms).unwrap().hint.contains("after its method"));
+        let blocks = "error: Statements.lean:17:48: dispatch has 3 blocks to name and 2 names. Leave the list out, or name the blocks: one for each method in the order of the table, and one more for each way to go on after a call";
+        assert!(Diag::classify_tx(blocks).unwrap().hint.contains("after its method"));
         // `tx_segments` checks `tidied` where there is one, and a large entry
         // in stretches.
         for check in ["DAG.upper fused.nodes witness", "DAG.upper tidied.nodes witness", "DAG.Stretch.ok tries witness DAG.Stretch.rewrite 0 512",

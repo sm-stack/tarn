@@ -522,12 +522,13 @@ are checked U256 actions. Both arithmetic failures revert with the full
    load nor drops a store: `fuse` does, in the graph it is given
    ([below](#storage-that-is-read-or-written-twice)).
 5. [Segments](Segments.lean) generates a separate `decide +kernel` for
-   the upper certificate, the methods and nested arms and the dispatcher.
-   A `method` marker has no runtime effect. The dispatcher must match
-   its exact body, PC, stack and memory to a certified arm. Each proof
-   quantifies over every admissible environment and current frame.
-   Reverse source order makes nested arms available to their parent
-   and prevents circular proofs. Labels identify the decisions and
+   the upper certificate and for each block of the witness, or for several
+   small ones ([below](#programs-of-blocks)). `follows` decides that the blocks
+   together are the entry. A `method` marker has no runtime effect. The exit
+   of a block must match the PC and the stack that is proposed for the block
+   it leads to, and each proof quantifies over every admissible environment
+   and current frame. An exit names only later blocks, which
+   prevents circular proofs. Labels identify the decisions and
    carry no semantic authority. The lower check consumes original bytes
    throughout, including any jump to a shared return. A failed guard
    uses stock `crevert` to check the actual memory slice byte for byte.
@@ -574,7 +575,7 @@ The [offline Osaka tests](../../../evmrun/tests/tx.rs) run with
 transactions in revm and compare return data, storage, logs, reverts,
 gas and refunds without a node or RPC.
 [Dependencies](../../../tests/tx/Dependencies.lean) walks the dependencies
-of the compiled proof to guard use of the reader equation, actual arm
+of the compiled proof to guard use of the reader equation, actual block
 certificates, upper refinement, stock lower steps and revert rule.
 
 ### Constructors
@@ -1237,8 +1238,8 @@ The finite and infinite allowance branches both end in `moveTokens`.
 Only the finite branch debits allowance. Each later load reads the
 updated frame, including when keys alias.
 [Statements](../../../tests/erc20/formal/Statements.lean) checks ten
-methods, two nested allowance arms, routing and upper refinement. The
-transferFrom method checks its own prefix through the allowance test.
+methods, the two ways of the allowance test, routing and upper refinement.
+The block of transferFrom checks its own prefix through the allowance test.
 
 [Spec](../../../tests/erc20/formal/Spec.lean) characterizes transfer
 success and the exact returned state and event. It derives local balance
@@ -1332,27 +1333,27 @@ what it needs of the whole entry is a literal, checked once.
 - **`tidied`.** `alongside` lists what `follow` finds of each arm, and
   `alongside_all` proves that all of them together are what it finds. Past 80
   steps the arms go to several theorems, which share `tidyMatch`.
-- **The arms.** Arms of 80 steps together are one theorem, `armsCheck<i>`, and
-  each `<arm>Check` is its part of it. The code up to an arm and the tries of
-  the witness are built once for each declaration, which for a view is most
-  of what its check costs.
+- **The blocks.** Blocks of 80 steps together are one theorem,
+  `blocksCheck<k>`, and each `<block>Check` is its part of it. The code up to a
+  block and the tries of the witness are built once for each declaration, which
+  for a view is most of what its check costs.
 
 ### A large entry
 
-A table of small arms can be cut between them. One method of a large entry can
+A table of small blocks can be cut between them. One method of a large entry can
 be too much for a declaration by itself, and what a check reads of the whole
 entry grows with it. So an entry of more than 512 nodes is checked in parts
 that [Parts](Parts.lean) puts together. No rule is added, `checkFrom`,
 `follow` and `Graph.Valid` are what is proved, and a smaller entry has the
 theorems it had.
 
-- **An arm.** A part runs about 180 instructions (`most`). `walked` goes along
+- **A block.** A part runs about 180 instructions (`most`). `walked` goes along
   the flow to a place, a state with the nodes known to be narrow, and
   `walked_ok` says that the check may go on from there in another theorem.
   `forked` and `meets` give the two ways of a `choose`, and the arms and the
   join of a `branch`, a theorem each. `Found.of` looks for the places. Nothing
   trusts them: the kernel compares each with where the steps lead. Where it
-  finds none, the arm is checked whole and fails there. The body of a loop is
+  finds none, the block is checked whole and fails there. The body of a loop is
   one part however long it is, and so is a single step.
 - **The graph.** The reader has checked the trie of `dispatch.read` as
   `read.valid`. `fuses` and `tidyFits` use that theorem, and `tidiedValid` for
@@ -1367,7 +1368,7 @@ theorems it had.
 
 `fused`, `tidied` and `tidy` are compiled for the files that evaluate them, and
 no proof needs that. One too deep for the compiler stays without code, and
-`trace.Tarn.segments` says why. The arms are `noncomputable` then.
+`trace.Tarn.segments` says why.
 
 `set_option tarn.parts n` checks an entry of any size this way, in parts of `n`
 instructions and without code. [tests/join](../../../tests/join/Parts.lean)
@@ -1377,24 +1378,28 @@ Morpho Blue at 15,889 bytes takes 2.5 GB in `leanchecker --fresh`, and its
 largest declaration 0.9 GB. Before, single arms took 3.2 GB.
 
 `tx_segments` without a list of names takes the methods' own, with `receive`
-and `fallback`, and `<method>1`, `<method>2` for the arms after calls.
-`armNames` in [Segments](Segments.lean) is the one place that says so. In a
+and `fallback`, and `<method>1`, `<method>2` for the blocks after calls.
+`blockNames` in [Segments](Segments.lean) is the one place that says so. In a
 hybrid table the methods come in the order of the search and not in that of
-the list. A side of its comparisons is no arm: `lowerArms` goes on in the one
-it is in. It asks
-for a list where two names would be the same or the entry has no table. A list
-with another number of names than the code has arms is refused before anything
-is proved.
+the list. A block of the table has no such name and goes by its place, as
+`program.at<k>`, and so do those that a method is cut into at its checks. A name
+after a call whose code lies in another block, since it reads the reply or what
+memory had, is a second name of that block. `tx_segments` asks for a list where
+two names would be the same or the entry has no table. A list with another
+number of names than there are blocks to name is refused before anything is
+proved.
 
-The numbers follow the order of the code. A `Negative` or a Spec that names an
-arm after a call, as in `withdrawDoneArm`, should give the list, `states [..]`,
-so that a call added above does not move the name to another arm.
+The numbers follow the order of the code. A `Negative` or a Spec that names a
+block after a call, as in `withdrawDoneBlock`, should give the list,
+`states [..]`, so that a call added above does not move the name to another
+block. A Negative tests a block with `blockHolds`, `stands` and `refuses` of
+[Patch](Patch.lean), which take its `Block` and its `Info`.
 
 What the commands define beside the theorems, in the namespace they stand in:
 
 | Command | Names |
 | --- | --- |
-| `tx_segments` | `fused`, `fuses`, `tidied`, `tidies`, `tidy`, `tidyMatch`, `tidyFits`, `tidyCheck<i>`, `upperCheck`, `tries`, `rewriteCheck<i>`, `factsCheck<i>`, `pairsCheck<i>`, `srcGraph`, `midGraph`, `lowGraph`, `idsIndex`, `<arm>Arm`, `<arm>Check`, `armsCheck<i>`, `arms`, `checked`, `imageSize`, `bytecode`, and for a [large entry](#a-large-entry) `fusedNamed`, `tidiedGraph`, `tidiedValid`, `codeList`, `codeListed`, `<arm>Part<i>`, `<arm>At<i>` and what is below `checked`. For a witness with [blocks](#programs-of-blocks) `block<k>`, `program`, `infos`, `blocksFollow`, `blocksCheck<k>`, `blocksChecked`, `blocksStart` and, for a block in parts, `block<k>Info`, `block<k>At`, `block<k>Check` and `block<k>Part<i>` stand in the place of the names of arms |
+| `tx_segments` | `fused`, `fuses`, `tidied`, `tidies`, `tidy`, `tidyMatch`, `tidyFits`, `tidyCheck<i>`, `upperCheck`, `tries`, `rewriteCheck<i>`, `factsCheck<i>`, `pairsCheck<i>`, `srcGraph`, `midGraph`, `lowGraph`, `idsIndex`, `<block>Block`, `<block>Info`, `<block>Check`, `program`, `program.at<k>Block` and so on, `infos`, `blocksFollow`, `blocksCheck<k>`, `blocksStart`, `checked`, `imageSize`, `bytecode`, and for a [large entry](#a-large-entry) `fusedNamed`, `tidiedGraph`, `tidiedValid`, `codeList`, `codeListed`, `<block>At`, `<block>Part<i>` and `<block>At<i>` |
 | `tx_encoded_call` | `layoutsOK`, `encodedCall` |
 | `tx_dispatch d` | `d`, and below it `methods`, of a hybrid table `methods.first`, `methods.others`, `methods.leaf<i>` and `methods.split`, `distinct`, `<method>.same`, `link.<method>`, `specialized`, `ap`, `read`, `stdCore`, `run_eq` |
 
@@ -1933,14 +1938,14 @@ run the same, for every image and argument. A `call` is refused.
 A boundary is at one of the two ways of a JUMPI, at the JUMPDEST of a literal
 JUMP, or at the end of a span where memory is empty.
 
-With `TARN_CFG_BLOCKS=1` in the environment of `tarn build` the witness of an
-entry with methods has `blocks`, the exit and the `Info` of each block. A block
-ends at a `choose` between methods. Where its ways need what memory had before,
-the block goes on to the end. `tx_segments` finds `blocks` beside the witness,
-takes the bodies from the entry and checks `follows` and each block, a large
-body in [parts](#a-large-entry). There are no arms then. `bytecode` is the same
-statement by the same code. Without the variable nothing changes, and no
-project sets it yet. These limits hold:
+The witness of an entry with methods has `blocks`, the exit and the `Info` of
+each block. A block ends at a `choose` between methods. Where its ways need what
+memory had before, the block goes on to the end. The generator runs `follows` on
+what it proposes, and makes the entry one block where that fails, so the kernel
+does not find it later. `tx_segments` takes the bodies from the entry and
+checks `follows` and each block, a large body in [parts](#a-large-entry). An
+entry with no methods, or a witness without `blocks`, is one block
+(`Entry.program`). These limits hold:
 
 - An `Info` has one entry state, and the return address and the stack below
   the operands are part of it. A region that is called from two places needs a
@@ -1954,8 +1959,9 @@ project sets it yet. These limits hold:
 
 [Test/Tx/Cfg](../../Test/Tx/Cfg.lean) has a code for each exit, and refuses each
 with a byte of the code or a proposed state changed. It has the programs that
-`follows` takes and refuses as well. `make -C tests/erc20 blocks` proves a
-project from its blocks.
+`follows` takes and refuses as well. `make -C tests/erc20 blocks` has a branch
+and a state of a project's witness changed, and `tarn build --proof-only`
+refuses both.
 
 See [above](#loops-that-carry-words) for the loops of the reader.
 [Countdown](Countdown.lean) supports one top-level countdown loop of

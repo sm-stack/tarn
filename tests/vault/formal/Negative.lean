@@ -23,42 +23,42 @@ example : Mixed.d.of (2^256-1) = 2^120-1 ∧ Mixed.d.of (2^136) = 1 := by decide
 
 namespace Verified
 
-private def accepts (a : Arm) (bs : List Nat) :=
-  check tidied.nodes witness cuts bs a.1 a.2 none
+private def accepts (b : Block) (i : Info) (bs : List Nat) :=
+  blockHolds tidied.nodes witness cuts bs infos b i
 
 /-- The patch applies, and the check of the arm it lies in refuses it. -/
-private def refused (a : Arm) (old new : List Nat) : Bool :=
-  match patch code a.2.pc old new with
-  | some bs => !accepts a bs
+private def refused (b : Block) (i : Info) (old new : List Nat) : Bool :=
+  match patch code i.entry.pc old new with
+  | some bs => !accepts b i bs
   | none => false
 
 -- Replacing bytes by themselves leaves the arm accepted.
-example : refused setFeeArm [0x60,0xa8,0x1b] [0x60,0xa8,0x1b] = false ∧
-    (patch code setFeeArm.2.pc [0x60,0xa8,0x1b] [0x60,0xa8,0x1b]).isSome = true := by decide +kernel
+example : refused setFeeBlock setFeeInfo [0x60,0xa8,0x1b] [0x60,0xa8,0x1b] = false ∧
+    (patch code setFeeInfo.entry.pc [0x60,0xa8,0x1b] [0x60,0xa8,0x1b]).isSome = true := by decide +kernel
 
 private def keepFee := 0x7f :: Tarn.bytesOf 32 (2^256-1-(2^16-1)*2^168)
 
-theorem rejectWriteShift : refused setFeeArm [0x60,0xa8,0x1b] [0x60,0xa0,0x1b] = true := by decide +kernel
+theorem rejectWriteShift : refused setFeeBlock setFeeInfo [0x60,0xa8,0x1b] [0x60,0xa0,0x1b] = true := by decide +kernel
 
 -- One more byte is cleared, the low one of the nonce, or the flag's.
-theorem rejectClobberNonce : refused setFeeArm keepFee
+theorem rejectClobberNonce : refused setFeeBlock setFeeInfo keepFee
     (0x7f :: Tarn.bytesOf 32 (2^256-1-(2^24-1)*2^168)) = true := by decide +kernel
-theorem rejectClobberPaused : refused setFeeArm keepFee
+theorem rejectClobberPaused : refused setFeeBlock setFeeInfo keepFee
     (0x7f :: Tarn.bytesOf 32 (2^256-1-(2^24-1)*2^160)) = true := by decide +kernel
 -- Nothing of the old word is kept.
-theorem rejectClobberAll : refused setFeeArm keepFee (0x7f :: Tarn.bytesOf 32 0) = true := by decide +kernel
+theorem rejectClobberAll : refused setFeeBlock setFeeInfo keepFee (0x7f :: Tarn.bytesOf 32 0) = true := by decide +kernel
 -- The old fee is not cleared first.
-theorem rejectDirtyField : refused setFeeArm keepFee
+theorem rejectDirtyField : refused setFeeBlock setFeeInfo keepFee
     (0x7f :: Tarn.bytesOf 32 (2^256-1)) = true := by decide +kernel
-theorem rejectSkippedMerge : refused setFeeArm [0x60,0xa8,0x1b,0x17] [0x60,0xa8,0x1b,0x03] = true := by
+theorem rejectSkippedMerge : refused setFeeBlock setFeeInfo [0x60,0xa8,0x1b,0x17] [0x60,0xa8,0x1b,0x03] = true := by
   decide +kernel
 -- A fee of 17 bits would reach the nonce.
-theorem rejectWideFee : refused setFeeArm [0x80,0x61,0xff,0xff,0x10] [0x80,0x62,0x01,0xff,0xff] = true := by
+theorem rejectWideFee : refused setFeeBlock setFeeInfo [0x80,0x61,0xff,0xff,0x10] [0x80,0x62,0x01,0xff,0xff] = true := by
   decide +kernel
 
-theorem rejectReadShift : refused fieldsArm [0x60,0xa8,0x1c] [0x60,0xb0,0x1c] = true := by decide +kernel
-theorem rejectReadMask : refused fieldsArm [0x61,0xff,0xff,0x16] [0x61,0x7f,0xff,0x16] = true := by decide +kernel
-theorem rejectReadUnmasked : refused fieldsArm [0x61,0xff,0xff,0x16] [0x61,0xff,0xff,0x17] = true := by
+theorem rejectReadShift : refused fieldsBlock fieldsInfo [0x60,0xa8,0x1c] [0x60,0xb0,0x1c] = true := by decide +kernel
+theorem rejectReadMask : refused fieldsBlock fieldsInfo [0x61,0xff,0xff,0x16] [0x61,0x7f,0xff,0x16] = true := by decide +kernel
+theorem rejectReadUnmasked : refused fieldsBlock fieldsInfo [0x61,0xff,0xff,0x16] [0x61,0xff,0xff,0x17] = true := by
   decide +kernel
 
 /-! ### What the simpler entry leaves out
@@ -68,7 +68,7 @@ and reads a word once. Each case is the source with one thing changed, and
 the proposal that was made for the source has to fail for it. -/
 
 -- The nonce is taken from the slot below.
-theorem rejectOtherSlot : refused depositArm [0x80,0x60,0xb8,0x1c] [0x81,0x60,0xb8,0x1c] = true := by
+theorem rejectOtherSlot : refused depositBlock depositInfo [0x80,0x60,0xb8,0x1c] [0x81,0x60,0xb8,0x1c] = true := by
   decide +kernel
 
 /-- None of the checks that are left can go, whatever the plan says of it. -/
@@ -133,15 +133,15 @@ def past (n : Nat) := 0x61 :: Tarn.bytesOf 2 (code.length + n)
 
 private def loads (n : Nat) := past n ++ [0x5f,0x39]
 
-theorem rejectOffsetBefore : refused setFeeArm (loads 0) (0x61 :: Tarn.bytesOf 2 (code.length-1) ++ [0x5f,0x39]) = true := by
+theorem rejectOffsetBefore : refused setFeeBlock setFeeInfo (loads 0) (0x61 :: Tarn.bytesOf 2 (code.length-1) ++ [0x5f,0x39]) = true := by
   decide +kernel
-theorem rejectOffsetAfter : refused setFeeArm (loads 0) (loads 1) = true := by decide +kernel
-theorem rejectOtherWord : refused setFeeArm (loads 0) (loads 32) = true := by decide +kernel
-theorem rejectPastEnd : refused capOfArm (loads 32) (loads 64) = true := by decide +kernel
-theorem rejectShortCopy : refused capOfArm ([0x60,0x20] ++ past 32) ([0x60,0x1f] ++ past 32) = true := by
+theorem rejectOffsetAfter : refused setFeeBlock setFeeInfo (loads 0) (loads 1) = true := by decide +kernel
+theorem rejectOtherWord : refused setFeeBlock setFeeInfo (loads 0) (loads 32) = true := by decide +kernel
+theorem rejectPastEnd : refused capOfBlock capOfInfo (loads 32) (loads 64) = true := by decide +kernel
+theorem rejectShortCopy : refused capOfBlock capOfInfo ([0x60,0x20] ++ past 32) ([0x60,0x1f] ++ past 32) = true := by
   decide +kernel
 -- The caller must not choose the word.
-theorem rejectCalldata : refused capOfArm (loads 32) (past 32 ++ [0x5f,0x37]) = true := by decide +kernel
+theorem rejectCalldata : refused capOfBlock capOfInfo (loads 32) (past 32 ++ [0x5f,0x37]) = true := by decide +kernel
 
 end Verified
 

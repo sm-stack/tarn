@@ -78,16 +78,16 @@ theorem standaloneRevert :
     check tidied.nodes witness cuts code (.revert (.words [0])) (cut stubs []) none = false :=
   by decide +kernel
 
-private def route (as : List Arm) :=
-  checkWith (some as) tidied.nodes witness cuts code tidied.body (cut 0 []) none
+/-- The block of the table, where `f` changes what is said of `transfer`. -/
+private def route (f : Info → Info) : Bool :=
+  match program.at0Block.exit with
+  | .branch _ yes _ => blockOk tidied.nodes witness cuts code (infos.put (yes+1) yes (f transferInfo)) 2 program.at0Block
+  | _ => false
 
-theorem rejectMissingArm : route [balanceOfArm] = false := by decide +kernel
-theorem rejectWrongTarget :
-    route [(transferArm.1, {transferArm.2 with pc := transferArm.2.pc+1}), balanceOfArm] = false :=
-  by decide +kernel
-theorem rejectWrongStack :
-    route [(transferArm.1, {transferArm.2 with tags := [.lit 1]}), balanceOfArm] = false :=
-  by decide +kernel
+theorem originalRoute : route id = true := by decide +kernel
+theorem rejectMissingBlock : ((List.range 3).all fun k => !follows (program.eraseIdx k) tidied) = true := by decide +kernel
+theorem rejectWrongTarget : route (fun i => {i with entry := {i.entry with pc := i.entry.pc+1}}) = false := by decide +kernel
+theorem rejectWrongStack : route (fun i => {i with entry := {i.entry with tags := [.lit 1]}}) = false := by decide +kernel
 
 -- The last RETURN of a word stands before the stubs.
 private def short : Layout := {cuts with

@@ -12,16 +12,17 @@ set_option maxRecDepth 16000
 namespace Verified
 
 /-- The methods that run through the body of `authorized` and of `trusted`. -/
-private def authorized : List Arm := [keepArm,moreArm,lessArm,moveArm,timesArm,partsArm]
-private def trusted : List Arm := [scaleArm,splitArm]
+private def authorized : List (Block × Info) := [(keepBlock,keepInfo),(moreBlock,moreInfo),(lessBlock,lessInfo),(moveBlock,moveInfo),(timesBlock,timesInfo),(partsBlock,partsInfo)]
+private def trusted : List (Block × Info) := [(scaleBlock,scaleInfo),(splitBlock,splitInfo)]
 /-- These two have the helper in place, in another order. -/
-private def neither : List Arm := [restArm,gainArm]
+private def neither : List (Block × Info) := [(restBlock,restInfo),(gainBlock,gainInfo)]
 
-private def accepts (l : Layout) (bs : List Nat) (a : Arm) : Bool := check tidied.nodes witness l bs a.1 a.2 none
+private def accepts (l : Layout) (bs : List Nat) (a : Block × Info) : Bool :=
+  blockHolds tidied.nodes witness l bs infos a.1 a.2
 
 /-- The first `old` in the code replaced: all of `users` refuse it, and all the
     rest, whose bytes are as they were, still hold. -/
-private def rejected (users others : List Arm) (old new : List Nat) : Bool :=
+private def rejected (users others : List (Block × Info)) (old new : List Nat) : Bool :=
   match patch code 0 old new with
   | some bs => users.all (fun a => !accepts cuts bs a) && (others ++ neither).all (accepts cuts bs)
   | none => false
@@ -31,7 +32,7 @@ theorem original : ((authorized ++ trusted ++ neither).all (accepts cuts code)) 
 /-! ### The JUMP to the join -/
 
 private def put (pc n : Nat) : Layout := {cuts with sites := cuts.sites.put (pc+1) pc n}
-private def hop (pc n : Nat) (users others : List Arm) : Bool :=
+private def hop (pc n : Nat) (users others : List (Block × Info)) : Bool :=
   cuts.sites.get pc == some n && users.all (accepts (put pc n) code) &&
     users.all (fun a => !accepts (put pc 0) code a) && (others ++ neither).all (accepts (put pc 0) code)
 

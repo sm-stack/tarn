@@ -11,59 +11,59 @@ set_option maxRecDepth 16000
 
 namespace Verified
 
-private def refused (a : Arm) (old new : List Nat) : Bool :=
-  stands tidied.nodes witness cuts code a old && refuses tidied.nodes witness cuts code a old new
+private def refused (b : Block) (i : Info) (old new : List Nat) : Bool :=
+  stands tidied.nodes witness cuts code infos b i old && refuses tidied.nodes witness cuts code infos b i old new
 
 /-! ### `payAll`: a CALL in every turn -/
 
-theorem rejectOnePayee : refused payAllArm [0x84,0x86,0x61,0xc3,0x50,0xf1] [0x84,0x33,0x61,0xc3,0x50,0xf1] = true := by
+theorem rejectOnePayee : refused payAllBlock payAllInfo [0x84,0x86,0x61,0xc3,0x50,0xf1] [0x84,0x33,0x61,0xc3,0x50,0xf1] = true := by
   decide +kernel
-theorem rejectOneAmount : refused payAllArm [0x84,0x86,0x61,0xc3,0x50,0xf1] [0x34,0x86,0x61,0xc3,0x50,0xf1] = true := by
+theorem rejectOneAmount : refused payAllBlock payAllInfo [0x84,0x86,0x61,0xc3,0x50,0xf1] [0x34,0x86,0x61,0xc3,0x50,0xf1] = true := by
   decide +kernel
-theorem rejectIgnoredFailure : refused payAllArm [0xf1,0x61,0x02,0x55,0x57,0x3d,0x5f,0x5f,0x3e,0x3d,0x5f,0xfd] [0xf1,0x61,0x02,0x55,0x57,0x5b,0x5b,0x5b,0x5b,0x5b,0x5b,0x5b] = true := by
+theorem rejectIgnoredFailure : refused payAllBlock payAllInfo [0xf1,0x61,0x02,0x55,0x57,0x3d,0x5f,0x5f,0x3e,0x3d,0x5f,0xfd] [0xf1,0x61,0x02,0x55,0x57,0x5b,0x5b,0x5b,0x5b,0x5b,0x5b,0x5b] = true := by
   decide +kernel
 /-- Into the next turn with no test. -/
-theorem rejectUntested : refused payAllArm [0xa2,0x61,0x01,0xf5,0x56] [0xa2,0x61,0x02,0x10,0x56] = true := by
+theorem rejectUntested : refused payAllBlock payAllInfo [0xa2,0x61,0x01,0xf5,0x56] [0xa2,0x61,0x02,0x10,0x56] = true := by
   decide +kernel
 /-- The event's word is not stored. A callee cannot have put it in memory. -/
-theorem rejectKeptMemory : refused payAllArm [0x92,0x5f,0x52,0x7f] [0x92,0x50,0x5b,0x7f] = true := by
+theorem rejectKeptMemory : refused payAllBlock payAllInfo [0x92,0x5f,0x52,0x7f] [0x92,0x50,0x5b,0x7f] = true := by
   decide +kernel
 /-- The size of a reply is where the index is. It is zero before the first
     turn only. -/
-theorem rejectReplyAsIndex : refused payAllArm [0x91,0x50,0x5f,0x5f,0x5b] [0x91,0x50,0x3d,0x5f,0x5b] = true := by
+theorem rejectReplyAsIndex : refused payAllBlock payAllInfo [0x91,0x50,0x5f,0x5f,0x5b] [0x91,0x50,0x3d,0x5f,0x5b] = true := by
   decide +kernel
 /-- What is stored and what is returned change places. -/
-theorem rejectReturnedTotal : refused payAllArm [0x5f,0x55,0x5f,0x52] [0x5f,0x52,0x5f,0x55] = true := by
+theorem rejectReturnedTotal : refused payAllBlock payAllInfo [0x5f,0x55,0x5f,0x52] [0x5f,0x52,0x5f,0x55] = true := by
   decide +kernel
 
 /-! ### `payOne`: a CALL on one side -/
 
-theorem rejectToldAlways : refused sentArm [0x61,0x01,0x05,0x57,0x5f,0x54] [0x50,0x61,0x01,0x05,0x56,0x5b] = true := by
+theorem rejectToldAlways : refused sentBlock sentInfo [0x61,0x01,0x05,0x57,0x5f,0x54] [0x50,0x61,0x01,0x05,0x56,0x5b] = true := by
   decide +kernel
-theorem rejectToldNever : refused sentArm [0x5b,0x61,0x01,0x05,0x57] [0x5b,0x50,0x5b,0x5b,0x5b] = true := by
+theorem rejectToldNever : refused sentBlock sentInfo [0x5b,0x61,0x01,0x05,0x57] [0x5b,0x50,0x5b,0x5b,0x5b] = true := by
   decide +kernel
-theorem rejectToldValue : refused toldArm [0x60,0x24,0x60,0x1c,0x5f] [0x60,0x24,0x60,0x1c,0x34] = true := by decide +kernel
-theorem rejectOtherWord : refused toldArm [0x81,0x60,0x20,0x52] [0x82,0x60,0x20,0x52] = true := by
+theorem rejectToldValue : refused toldBlock toldInfo [0x60,0x24,0x60,0x1c,0x5f] [0x60,0x24,0x60,0x1c,0x34] = true := by decide +kernel
+theorem rejectOtherWord : refused toldBlock toldInfo [0x81,0x60,0x20,0x52] [0x82,0x60,0x20,0x52] = true := by
   decide +kernel
 /-- Who listened is counted as one who did not. -/
-theorem rejectMissedAlways : refused toldArm [0xf1,0x61,0x01,0x5d,0x57] [0xf1,0x50,0x5b,0x5b,0x5b] = true := by
+theorem rejectMissedAlways : refused toldBlock toldInfo [0xf1,0x61,0x01,0x5d,0x57] [0xf1,0x50,0x5b,0x5b,0x5b] = true := by
   decide +kernel
 /-- The sum that was read before the call is not read after it. -/
-theorem rejectNoRead : refused heardArm [0x5b,0x5f,0x54,0x91] [0x5b,0x5f,0x3d,0x91] = true := by decide +kernel
+theorem rejectNoRead : refused heardBlock heardInfo [0x5b,0x5f,0x54,0x91] [0x5b,0x5f,0x3d,0x91] = true := by decide +kernel
 
 /-! ### `makeAll`: a CREATE2 in every turn -/
 
-theorem rejectOneSalt : refused makeAllArm [0x60,0x01,0x01,0x93] [0x60,0x00,0x01,0x93] = true := by
+theorem rejectOneSalt : refused makeAllBlock makeAllInfo [0x60,0x01,0x01,0x93] [0x60,0x00,0x01,0x93] = true := by
   decide +kernel
-theorem rejectSaltOfIndex : refused makeAllArm [0x82,0x60,0x3a] [0x83,0x60,0x3a] = true := by decide +kernel
+theorem rejectSaltOfIndex : refused makeAllBlock makeAllInfo [0x82,0x60,0x3a] [0x83,0x60,0x3a] = true := by decide +kernel
 /-- The argument or the initcode is taken to be in memory since the last
     turn. Both are zero there in the first one. -/
-theorem rejectKeptArgument : refused makeAllArm [0x81,0x60,0x1a,0x52] [0x81,0x50,0x5b,0x5b] = true := by
+theorem rejectKeptArgument : refused makeAllBlock makeAllInfo [0x81,0x60,0x1a,0x52] [0x81,0x50,0x5b,0x5b] = true := by
   decide +kernel
-theorem rejectKeptInitcode : refused makeAllArm [0x5f,0x39,0xf5] [0x50,0x50,0xf5] = true := by decide +kernel
-theorem rejectIgnoredCreation : refused makeAllArm [0x80,0x60,0x94] [0x30,0x60,0x94] = true := by
+theorem rejectKeptInitcode : refused makeAllBlock makeAllInfo [0x5f,0x39,0xf5] [0x50,0x50,0xf5] = true := by decide +kernel
+theorem rejectIgnoredCreation : refused makeAllBlock makeAllInfo [0x80,0x60,0x94] [0x30,0x60,0x94] = true := by
   decide +kernel
-theorem rejectTest : refused makeAllArm [0x80,0x84,0x10,0x60,0x77] [0x80,0x84,0x11,0x60,0x77] = true := by
+theorem rejectTest : refused makeAllBlock makeAllInfo [0x80,0x84,0x10,0x60,0x77] [0x80,0x84,0x11,0x60,0x77] = true := by
   decide +kernel
 
 /-! ### What the simpler entry leaves out
@@ -97,11 +97,11 @@ private def unbounded : Flow → Flow
 
 /-- Neither the source nor the code compares the address, and the code does
     not cut it. There is nothing by which the CALL is one. -/
-theorem rejectUnboundedAddress : unbounded payAllArm.1 ≠ payAllArm.1 ∧
-    (patch code payAllArm.2.pc bound (List.replicate 26 0x5b)).any (fun bs =>
-      check tidied.nodes witness cuts bs (unbounded payAllArm.1) payAllArm.2 none) = false := by decide +kernel
-example : (patch code payAllArm.2.pc bound bound).any (fun bs =>
-    check tidied.nodes witness cuts bs payAllArm.1 payAllArm.2 none) = true := by decide +kernel
+theorem rejectUnboundedAddress : unbounded payAllBlock.body ≠ payAllBlock.body ∧
+    (patch code payAllInfo.entry.pc bound (List.replicate 26 0x5b)).any (fun bs =>
+      blockHolds tidied.nodes witness cuts bs infos {payAllBlock with body := unbounded payAllBlock.body} payAllInfo) = false := by decide +kernel
+example : (patch code payAllInfo.entry.pc bound bound).any (fun bs =>
+    blockHolds tidied.nodes witness cuts bs infos payAllBlock payAllInfo) = true := by decide +kernel
 
 /-! ### Which way a test jumps
 
@@ -110,22 +110,27 @@ tests the opposite and is changed nowhere else. -/
 
 /-- EQ for LT in the head. Up to the length it holds exactly where LT does
     not: the loop ends at once, or runs past the last payment. -/
-theorem rejectFlippedLoop : refused payAllArm [0x5b,0x82,0x82,0x10,0x61] [0x5b,0x82,0x82,0x14,0x61] = true := by
+theorem rejectFlippedLoop : refused payAllBlock payAllInfo [0x5b,0x82,0x82,0x10,0x61] [0x5b,0x82,0x82,0x14,0x61] = true := by
   decide +kernel
-theorem rejectFlippedMakeLoop : refused makeAllArm [0x80,0x84,0x10,0x60,0x77] [0x80,0x84,0x14,0x60,0x77] = true := by
+theorem rejectFlippedMakeLoop : refused makeAllBlock makeAllInfo [0x80,0x84,0x10,0x60,0x77] [0x80,0x84,0x14,0x60,0x77] = true := by
   decide +kernel
 /-- EQ for XOR: lists of one length are refused, and others are paid. -/
-theorem rejectFlippedCheck : refused payAllArm [0x57,0x82,0x18,0x60] [0x57,0x82,0x14,0x60] = true := by
+theorem rejectFlippedCheck : refused payAllBlock payAllInfo [0x57,0x82,0x18,0x60] [0x57,0x82,0x14,0x60] = true := by
   decide +kernel
 
-/-- The condition with its two sides exchanged. -/
+/-- The condition right after the test of the first CALL with its two sides
+    exchanged. -/
 private def flipped : Flow → Flow
-  | .choose i a b => .choose i b a
+  | .choose i (.choose j a b) c => .choose i (.choose j b a) c
+  | .require i d p => .require i d (flipped p)
+  | .read q j p => .read q j (flipped p)
+  | .arg i j p => .arg i j (flipped p)
+  | .ask q x j p => .ask q x j (flipped p)
   | p => p
 
 /-- The code is right for the source and wrong for the exchanged one. -/
-theorem rejectFlippedSides : (flipped sentArm.1 != sentArm.1 &&
-    check tidied.nodes witness cuts code sentArm.1 sentArm.2 none &&
-    !check tidied.nodes witness cuts code (flipped sentArm.1) sentArm.2 none) = true := by decide +kernel
+theorem rejectFlippedSides : (flipped sentBlock.body != sentBlock.body &&
+    blockHolds tidied.nodes witness cuts code infos sentBlock sentInfo &&
+    !blockHolds tidied.nodes witness cuts code infos {sentBlock with body := flipped sentBlock.body} sentInfo) = true := by decide +kernel
 
 end Verified

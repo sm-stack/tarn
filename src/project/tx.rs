@@ -189,14 +189,14 @@ fn library_note(formal: &Path) -> &'static str {
     }
 }
 
-/// What to say where Statements names the arms of the code and has another
+/// What to say where Statements names the blocks of the code and has another
 /// number of names. The library names them after the methods without a list.
-fn arm_names(statements: &str, entry: &str, arms: usize) -> Option<String> {
+fn block_names(statements: &str, entry: &str, blocks: usize) -> Option<String> {
     let (_, rest) = statements.split_once(&format!("\ntx_segments {entry} "))?;
     // The list ends the command, and is not one of a command below.
     let (list, _) = rest.split("\ntx_").next()?.split_once("states [")?.1.split_once(']')?;
     let had = list.split(',').filter(|n| !n.trim().is_empty()).count();
-    (had != arms).then(|| format!("The code has {arms} arms, and formal/Statements.lean names {had} after `states`. Leave the list out, and each is called after its method, or give one name for each."))
+    (had != blocks).then(|| format!("The code has {blocks} blocks to name, and formal/Statements.lean names {had} after `states`. Leave the list out, and each is called after its method, or give one name for each."))
 }
 
 /// From how many methods on a build says that a table can be `hybrid`. With
@@ -592,8 +592,8 @@ impl TxProject {
         )?;
         write_new("../out/Witness.trace", &trace)?;
         let trace = String::from_utf8(trace)?;
-        let (trace, arms) = trace.trim_end().rsplit_once("\narms ").ok_or("the export gave no number of arms")?;
-        let (arms, linear) = arms.split_once(' ').ok_or("the export gave no number of methods")?;
+        let (trace, counts) = trace.trim_end().rsplit_once("\nblocks ").ok_or("the export gave no number of blocks")?;
+        let (blocks, linear) = counts.split_once(' ').ok_or("the export gave no number of methods")?;
         println!("{trace}");
         let tail = fs::read_to_string("../out/Embedded.hex")?;
         let size = audit::input("../out/Witness.hex")?.len() + tail.trim().len() / 2;
@@ -617,7 +617,7 @@ impl TxProject {
         }
         // Last, below the traces, since it asks for an edit.
         let statements = fs::read_to_string("Statements.lean").unwrap_or_default();
-        if let Some(said) = arm_names(&statements, &self.entry, arms.parse()?) {
+        if let Some(said) = block_names(&statements, &self.entry, blocks.parse()?) {
             println!("{said}");
         }
         if let Some(said) = order_hint(linear.parse()?) {
@@ -877,11 +877,11 @@ mod tests {
         let named = "/- tx_segments -/\ntx_segments dispatch code witness cuts states [got, pay,\n  payDone]\n";
         let without = "\ntx_segments dispatch code witness cuts states\n\ntx_segments other code witness cuts states [a]\n";
 
-        let said = arm_names(named, "dispatch", 4).unwrap();
+        let said = block_names(named, "dispatch", 4).unwrap();
 
-        assert!(said.contains("has 4 arms") && said.contains("names 3") && said.contains("Leave the list out"), "{said}");
-        for (statements, arms) in [(named, 3), (without, 4), ("", 2)] {
-            assert_eq!(arm_names(statements, "dispatch", arms), None);
+        assert!(said.contains("has 4 blocks") && said.contains("names 3") && said.contains("Leave the list out"), "{said}");
+        for (statements, blocks) in [(named, 3), (without, 4), ("", 2)] {
+            assert_eq!(block_names(statements, "dispatch", blocks), None);
         }
     }
 
