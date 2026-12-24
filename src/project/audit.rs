@@ -763,8 +763,7 @@ mod tests {
     #[test]
     fn the_standard_modules_are_ordinary_definitions() {
         let commands = [
-            "import", "open", "namespace", "end", "variable", "def", "abbrev", "structure", "theorem", "private",
-            "tx_inline",
+            "import", "open", "namespace", "end", "variable", "def", "abbrev", "structure", "tx_inline",
         ];
         for &stem in TX_PLAIN {
             let text = fs::read_to_string(format!("formal/Tarn/{stem}.lean")).unwrap();
@@ -780,12 +779,16 @@ mod tests {
                 assert!(!line.contains(" extends "), "{stem}.lean:{}: {line}", at + 1);
             }
         }
-        // Every module below `Std` is in the list, and `Std` imports it.
-        let all = fs::read_to_string("formal/Tarn/Tx/Std.lean").unwrap();
+        // Every module below `Std` is in the list, or has the proofs of one.
+        let read = |stem: &str| fs::read_to_string(format!("formal/Tarn/Tx/{stem}.lean")).unwrap();
         for file in fs::read_dir("formal/Tarn/Tx/Std").unwrap() {
             let name = file.unwrap().path().file_stem().unwrap().to_str().unwrap().to_owned();
-            assert!(TX_PLAIN.contains(&&*format!("Tx/Std/{name}")), "{name}");
-            assert!(all.contains(&format!("import Tarn.Tx.Std.{name}\n")), "{name}");
+            let stem = format!("Tx/Std/{name}");
+            let proofs = name.ends_with("Proof");
+            assert_eq!(TX_PLAIN.contains(&&*stem), !proofs, "{name}");
+            assert_eq!(pins::TX.iter().any(|&(pin, _)| pin == stem), !proofs, "{name}");
+            source::unpinned(Path::new(&name), &read(&format!("Std/{name}"))).unwrap();
+            assert!(read(if proofs { "StdProof" } else { "Std" }).contains(&format!("import Tarn.Tx.Std.{name}\n")), "{name}");
         }
     }
 

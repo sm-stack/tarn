@@ -96,10 +96,5 @@ def add (f : Field U256) (n : U256) : Tx Unit := f.update fun x => Checked.add x
 /-- Subtracts `n`, and reverts with Panic(0x11) where the field has less. -/
 def sub (f : Field U256) (n : U256) : Tx Unit := f.update fun x => Checked.sub x n
 
-/-- What the reader opens to see the accesses. -/
-def names : Array Lean.Name :=
-  #[``get,``set,``update,``add,``sub,``Cell.write,``Cell.flag,``Cell.address,``Codec.uint256,``Codec.bytes32,
-    ``Codec.int256,``Codec.bool,``Codec.address,``Codec.uint,``Codec.int]
-
 end Field
 end Tarn.Tx

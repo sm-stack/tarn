@@ -1,6 +1,6 @@
 /- `Field` and the standard modules: what their lemmas rest on, and what the
    definitions refuse. A project that uses them together is `tests/std`. -/
-import Tarn.Tx.Std
+import Tarn.Tx.StdProof
 import Tarn.Tx.Rules
 import Tarn.Tx.Frame
 

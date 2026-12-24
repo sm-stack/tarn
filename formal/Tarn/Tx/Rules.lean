@@ -32,7 +32,7 @@ dsimproc_decl tx_field (_) := fun e => withDefault do
     return .visit (mkAppN (whole.getArg! (info.numParams + info.i)) (e.getAppArgs.extract (info.numParams + 1) e.getAppNumArgs)).headBeta
   -- A codec is only opened under what it is asked for, and the rest with its
   -- cell, so that `simp` never goes through a cell and its proof.
-  unless [``Field,``Cell].contains c.getPrefix && (c == ``Field.value || Field.names.contains c) do return .continue
+  unless [``Field,``Cell].contains c.getPrefix && (c == ``Field.value || fieldNames.contains c) do return .continue
   unless e.getAppNumArgs > 1 do return .continue
   let some e ← unfoldDefinition? e | return .continue
   return .visit e.headBeta

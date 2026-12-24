@@ -174,6 +174,10 @@ private def pack (tys : Array Ty) : Array (Ty × Nat × Nat × Bool) := Id.run d
     used := used + ty.size
   return places.map fun (ty,slot,offset) => (ty,slot,offset,(places.filter (·.2.1 == slot)).size > 1)
 
+/-- What the reader opens of `Field` to see the accesses. -/
+def fieldNames : Array Name := #[``Field.get,``Field.set,``Field.update,``Field.add,``Field.sub,``Cell.write,``Cell.flag,``Cell.address,
+  ``Codec.uint256,``Codec.bytes32,``Codec.int256,``Codec.bool,``Codec.address,``Codec.uint,``Codec.int]
+
 /-- Defines `name.field`, a field of type `ty` in the slot `key`, for the
     parameters `args`, and gives it with those applied. -/
 private def define (name : Ident) (ty : Ty) (args : Array (Ident × Term)) (key : Term) (offset : Nat) (shared : Bool) :
@@ -187,7 +191,7 @@ private def define (name : Ident) (ty : Ty) (args : Array (Ident × Term)) (key 
     ⟨⟨$key,$(quote offset),$(quote ty.size),$(quote shared),$(quote shift),$(quote mask),$(quote (W-1-mask*2^shift)),
       by decide +kernel⟩,$(← codec ty.leaf)⟩))
   expose id
-  for n in Field.names do unless (accessors.getState (← getEnv)).contains n do
+  for n in fieldNames do unless (accessors.getState (← getEnv)).contains n do
     modifyEnv fun env => accessors.addEntry env n
   `($id $xs*)
 
