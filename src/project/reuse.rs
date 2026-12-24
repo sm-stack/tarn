@@ -343,11 +343,15 @@ mod tests {
     #[test]
     fn rows_lose_their_place_and_nothing_else() {
         let rows = "f abi src/Main.lean:8 26532750 1 sum(uint256[])(uint256)\n\
-                    f loop src/Main.lean:14:2 f@404\nf@404 loop src/A.lean:15 f@404@426\n";
-        let moved = rows.replace(":14:2", ":17:4").replace(":15 ", ":18 ").replace("404", "498").replace("426", "530");
+                    f loop src/Main.lean:14:2 f@404\nf@404 loop src/A.lean:15 f@404@426\n\
+                    f says src/Main.lean:16:2 4e487b71\nf says src/Main.lean:19:2 -\n";
+        let moved = rows.replace(":14:2", ":17:4").replace(":16:2", ":20:4").replace(":19:2", ":23:2").replace(":15 ", ":18 ").replace("404", "498").replace("426", "530");
         assert_eq!(placeless(rows), placeless(&moved));
         assert_ne!(placeless(rows), placeless(&rows.replace("f@404@426", "f@404@404")));
         assert_ne!(placeless(rows), placeless(&rows.replace("26532750", "26532751")));
         assert_ne!(placeless(rows), placeless(&rows.replace("sum(", "sun(")));
+        // The bytes that a requirement reverts with stay.
+        assert_ne!(placeless(rows), placeless(&rows.replace("4e487b71", "4e487b72")));
+        assert_ne!(placeless(rows), placeless(&rows.replace(":19:2 -", ":19:2 00")));
     }
 }
