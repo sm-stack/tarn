@@ -209,7 +209,7 @@ impl Test {
         }
         if shared && !loose.is_empty() {
             return Err(format!(
-                "out/Witness.hex has shared parts, as a build with opt = \"size\" makes them, and one for gas with max_regress or over the EIP-170 limit. They return by the jumps at {}, whose destination the scan does not follow, and bytes follow the code in the account ({}). 'tarn build' and 'tarn audit' without --ethlib hold for this build too. For EthLib set opt = \"gas\" in Tarn.toml, or run 'tarn build --opt gas', and audit again. 'tarn audit --ethlib=assume' keeps the premise instead",
+                "out/Witness.hex has shared parts, as a build with opt = \"size\" makes them, and one for gas with max_regress or over the EIP-170 limit. They return by the jumps at {}, whose destination the scan does not follow, and bytes follow the code in the account ({}). 'tarn build' and 'tarn audit' without --ethlib hold for this build too. For EthLib build without shared parts: 'tarn build --opt gas' with no max_regress in Tarn.toml, if the code is within the limit. Then audit again. 'tarn audit --ethlib=assume' keeps the premise instead",
                 few(&loose), if immutables > 0 { "immutable words" } else { "an embedded contract" }).into());
         }
         let why = if loose.is_empty() { "its last instruction falls through".into() }
@@ -225,8 +225,8 @@ impl Test {
     }
 }
 
-/// What a build for size writes beside code with shared parts, and any other
-/// build removes.
+/// What a build writes beside code with shared parts, and one without them
+/// removes.
 pub(super) const SITES: &str = "../out/Witness.sites";
 
 /// The test for a code, or why there is none. With `Assumed` none is needed.
