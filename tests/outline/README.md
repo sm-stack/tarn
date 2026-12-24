@@ -13,6 +13,7 @@ both on the same calls and compares results, logs and storage. A method may
 cost 33 gas more for each call of shared code, and 35 once for its layout.
 [Negative.lean](formal/Negative.lean) changes the address a body goes back to,
 a JUMPDEST, what the layout says of a body and the words that it leaves.
+[meet](meet/README.md) has shared code in which two ways meet.
 
 ## What it costs
 
