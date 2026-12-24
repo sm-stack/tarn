@@ -9,8 +9,8 @@ checker follows it.
 
 `make check` builds the project twice, with `--opt gas` and as Tarn.toml says,
 and proves the second. [The test in revm](../../evmrun/tests/outline.rs) runs
-both on the same calls and compares results, logs and storage. Each call of
-shared code may cost 35 gas over the code in place.
+both on the same calls and compares results, logs and storage. A method may
+cost 33 gas more for each call of shared code, and 35 once for its layout.
 [Negative.lean](formal/Negative.lean) changes the address a body goes back to,
 a JUMPDEST, what the layout says of a body and the words that it leaves.
 

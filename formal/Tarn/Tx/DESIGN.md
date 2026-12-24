@@ -1607,8 +1607,9 @@ With `opt = "size"` in Tarn.toml fewer bytes come before less gas. Three things
 change in the optimizer, and none by default:
 
 - Of the layouts that were tried, the one that is smallest in the end is kept.
-  No way that returns costs over 35 gas more than in the layout that gas alone
-  would have (`Structured::shrinks`).
+  Before anything is shared, no way that returns and no turn of a loop costs
+  over 35 gas more than in the layout that gas alone would have
+  (`Structured::shrinks`). A way that reverts has no such limit.
 - An exit leaves dead words on the stack.
 - [outline.rs](../../../src/codegen/structured/outline.rs) goes over the
   finished code. Stretches of the same instructions, with the arms that they
@@ -1618,7 +1619,13 @@ change in the optimizer, and none by default:
   loop.
 
 A call costs 24 gas, and 3 for each SWAP that moves the address, 33 at most. A
-stretch that ends the call has no way back and costs 12 or 15.
+stretch that ends the call has no way back and costs 12 or 15. How many calls a
+method makes has no limit, and a turn of a loop or a way that reverts can make
+them too.
+
+The stack is measured again in the finished code, along each use of a body
+(`depth::shared`). If that or the search for the witness fails, the build says
+so and gives the one for gas.
 
 The checker follows the literal address through the body as any other word of
 the stack. So nothing joins two uses of a body: each runs through it by itself,
@@ -1641,8 +1648,45 @@ every use is checked.
 The search looks at instructions and not at helpers, so it also finds what no
 helper names, such as a common end. It misses a helper whose copies were laid
 out in different ways. For Morpho Blue the runtime goes from 15,889 to
-10,473 B. Its `accrueInterest`, inlined four times, still takes 2,432 B there,
-where one copy is about 1,116 B.
+10,473 B, and its dearest method pays 454 gas more. Its `accrueInterest`,
+inlined four times, still takes 2,432 B there, where one copy is about 1,116 B.
+
+Both builds of two projects on the same calls, in revm under Osaka: execution
+gas, and how often the run enters shared code. The methods of Morpho Blue are
+those ported so far, and [tests/pool](../../../tests/pool) goes from 3,211 to
+2,897 B. Of the ways measured in a method, the one that gains the least or
+loses the most is shown. A method that shares nothing gains from its exits.
+
+| Project | Method | `"gas"` | `"size"` | More | Entries |
+| --- | --- | --- | --- | --- | --- |
+| Morpho Blue | `supply`, with a fee | 42,030 | 42,484 | 454 | 15 |
+| Morpho Blue | `withdraw`, with a fee | 42,087 | 42,538 | 451 | 15 |
+| Morpho Blue | `setFee`, with a fee | 32,869 | 33,158 | 289 | 9 |
+| Morpho Blue | `supplyCollateral`, with a callback | 17,401 | 17,644 | 243 | 8 |
+| Morpho Blue | `accrueInterest`, with a fee | 29,333 | 29,480 | 147 | 6 |
+| Morpho Blue | `createMarket`, without a rate model | 120,373 | 120,511 | 138 | 4 |
+| Morpho Blue | `flashLoan` | 10,727 | 10,808 | 81 | 3 |
+| Morpho Blue | `isAuthorized` | 2,639 | 2,678 | 39 | 3 |
+| Morpho Blue | `isIrmEnabled` | 2,590 | 2,589 | -1 | 2 |
+| Morpho Blue | `position` | 4,762 | 4,756 | -6 | 1 |
+| Morpho Blue | `setAuthorization` | 24,810 | 24,792 | -18 | 1 |
+| Morpho Blue | `nonce` | 2,567 | 2,549 | -18 | 1 |
+| Morpho Blue | `isLltvEnabled` | 2,554 | 2,524 | -30 | 1 |
+| Morpho Blue | `owner` | 2,486 | 2,455 | -31 | 1 |
+| Morpho Blue | `feeRecipient` | 2,472 | 2,440 | -32 | 1 |
+| Morpho Blue | `market` | 6,901 | 6,866 | -35 | 0 |
+| Morpho Blue | `idToMarketParams` | 11,066 | 11,030 | -36 | 0 |
+| Morpho Blue | `setOwner` | 6,584 | 6,543 | -41 | 0 |
+| Morpho Blue | `enableIrm` | 25,834 | 25,788 | -46 | 0 |
+| Morpho Blue | `enableLltv` | 25,742 | 25,694 | -48 | 0 |
+| Morpho Blue | `DOMAIN_SEPARATOR` | 398 | 350 | -48 | 0 |
+| Morpho Blue | `setFeeRecipient` | 8,688 | 8,635 | -53 | 0 |
+| tests/pool | `swap` | 31,685 | 31,900 | 215 | 7 |
+| tests/pool | `mint` | 36,672 | 36,865 | 193 | 6 |
+| tests/pool | `burn` | 36,156 | 36,327 | 171 | 5 |
+| tests/pool | `seed` | 60,385 | 60,499 | 114 | 4 |
+| tests/pool | `collect` | 13,097 | 13,187 | 90 | 3 |
+| tests/pool | `setFee` | 6,248 | 6,278 | 30 | 1 |
 
 `tightCode` of the [EthLib bridge](../../../bridges/ethlib/README.md) takes no
 JUMP to an address from the stack, so the audit refuses shared code before
