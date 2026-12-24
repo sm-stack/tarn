@@ -759,6 +759,28 @@ mod tests {
         }
     }
 
+    /// The signature and the selector beside it in the text of each standard
+    /// module, with no Lean between.
+    #[test]
+    fn the_standard_modules_have_the_selectors_of_their_signatures() {
+        let mut found = vec![];
+        for &stem in TX_PLAIN {
+            let text = fs::read_to_string(format!("formal/Tarn/{stem}.lean")).unwrap();
+            let value = |name: &str, kind: &str| {
+                let line = format!("abbrev {name} : {kind} := ");
+                text.lines().find_map(|l| l.strip_prefix(&line)).unwrap_or_else(|| panic!("no {name} in {stem}")).to_owned()
+            };
+            for line in text.lines().filter(|l| l.contains(".selector : ")) {
+                let name = line.strip_prefix("abbrev ").unwrap().split_once(".selector : ").unwrap().0;
+                let signature = value(&format!("{name}.signature"), "String");
+                let hash = evmrun::keccak(signature.trim_matches('"').as_bytes());
+                assert_eq!(value(&format!("{name}.selector"), "Nat"), format!("0x{}", evmrun::to_hex(&hash[..4])), "{signature}");
+                found.push(name.to_owned());
+            }
+        }
+        assert_eq!(found, ["unauthorized", "invalid", "reentered", "failed", "transfer", "transferFrom", "approve"]);
+    }
+
     /// `Field` and the standard modules are made of nothing but these commands.
     #[test]
     fn the_standard_modules_are_ordinary_definitions() {
