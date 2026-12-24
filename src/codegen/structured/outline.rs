@@ -167,6 +167,8 @@ impl Structured {
             }
         }
         sites.sort_unstable();
+        // `depth::frame` saw the code before a call had words of its own.
+        depth::shared(&self.code, &sites)?;
         done.sites = sites.iter().map(|(pc, above)| format!("{pc} {above}\n")).collect();
         Ok(Some(done))
     }
@@ -796,6 +798,9 @@ mod tests {
         while program.round(&mut done) {}
         let after = program.bytecode().unwrap().code;
         assert!(after.len() <= before.len());
+        // A call has two words of its own at most, and a body one.
+        let (low, high) = (depth::shared(&before, &[]).unwrap(), depth::shared(&after, &program.bytecode().unwrap().sites).unwrap());
+        assert!((low..=low + 2).contains(&high), "{high} words for {low}");
         let (old, new) = (evmrun::World::new(&before), evmrun::World::new(&after));
         for input in inputs {
             let (a, b) = (old.call(input), new.call(input));
@@ -824,6 +829,39 @@ mod tests {
         // One entry for each jump in and for each instruction of the body.
         let body = program.steps.iter().filter(|step| step.above.is_some()).count();
         assert_eq!(program.bytecode().unwrap().sites.len(), 3 + body);
+    }
+
+    #[test]
+    fn a_call_that_goes_past_the_stack_limit_is_refused() {
+        let deep = |n: usize| {
+            let mut program = program(&format!("{} {HELPER} {HELPER} {HELPER} {RETURN}", "5f ".repeat(n)));
+            let before = depth::shared(&program.bytecode().unwrap().code, &[]);
+            while program.round(&mut Outlined::default()) {}
+            let bytes = program.bytecode().unwrap();
+            (before, depth::shared(&bytes.code, &bytes.sites))
+        };
+
+        let (before, after) = deep(1000);
+        assert!(after.unwrap() > before.unwrap());
+        // As many words as leave the code itself at the limit.
+        let most = 1000 + 1024 - deep(1000).0.unwrap();
+        let (before, after) = deep(most);
+        assert_eq!(before, Ok(1024));
+        assert!(after.unwrap_err().contains("exceeds 1024"));
+    }
+
+    #[test]
+    fn a_wrong_return_or_label_is_refused() {
+        // PUSH1 5, PUSH1 8, JUMP, JUMPDEST(5) STOP STOP, and at 8 a body.
+        let code = [0x60, 5, 0x60, 8, 0x56, 0x5b, 0x00, 0x00, 0x5b, 0x56];
+        let sites = [(4, 0), (8, 0), (9, 0)];
+
+        assert_eq!(depth::shared(&code, &sites), Ok(2));
+        for (at, byte, said) in [(1, 6, "no JUMPDEST for the jump at pc 9"), (3, 7, "no JUMPDEST for the jump at pc 4"), (8, 0x50, "no JUMPDEST"), (0, 0x5b, "stack underflow")] {
+            let mut code = code;
+            code[at] = byte;
+            assert!(depth::shared(&code, &sites).unwrap_err().contains(said), "{at}");
+        }
     }
 
     #[test]
