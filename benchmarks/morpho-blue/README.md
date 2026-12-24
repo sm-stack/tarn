@@ -200,14 +200,44 @@ that one. The second row of a path is the cheapest build of the original.
 - `make compare` sends 20,013 random calls to Tarn and to each of the three
   builds of the original, under both forks: 120,078 comparisons of the status,
   the returned bytes, the logs and the storage of Morpho and of all that it
-  calls. In each run 7,345 calls return and 12,668 revert, and none differs. The callees
-  are the mocks, among them tokens that refuse, answer nothing or have no code.
+  calls, and none differs. The callees are the mocks, among them tokens that
+  refuse, answer nothing or have no code. Each run has the same calls, and the
+  table below says how they end.
 - `make suite` runs the original's own Foundry tests on the proved bytes: 138
   pass and none fails. One is left out, `testExtSloads`. The tests read storage
   through `extSloads`, and here a cheat code does that for them. The same 138
   pass on the bytes of solc.
 - `make check` compares the storage layout with
   [storage.lock.json](storage.lock.json).
+
+| Random calls | Return | Revert |
+| --- | ---: | ---: |
+| supply | 1,258 | 2,091 |
+| withdraw | 545 | 786 |
+| borrow | 1,121 | 1,510 |
+| repay | 305 | 1,009 |
+| supplyCollateral | 1,201 | 1,454 |
+| withdrawCollateral | 184 | 464 |
+| liquidate | 113 | 2,576 |
+| of these, with bad debt | 35 | |
+| flashLoan | 230 | 426 |
+| setAuthorizationWithSig | 640 | 737 |
+| setAuthorization | 210 | 436 |
+| accrueInterest | 568 | 69 |
+| createMarket | 8 | 717 |
+| setFee | 161 | 151 |
+| setFeeRecipient | 63 | 36 |
+| setOwner | 50 | 35 |
+| enableIrm | 7 | 75 |
+| enableLltv | 73 | 10 |
+| the ten views | 608 | 4 |
+| no such method | 0 | 82 |
+| all | 7,345 | 12,668 |
+
+The first 13 calls set the markets up: the eight of `createMarket`, two of
+`enableIrm` and three of `enableLltv`. So no random `createMarket` returned,
+and beyond those eight only the tables above and the original's tests run one
+that does.
 
 ## What is proved
 
