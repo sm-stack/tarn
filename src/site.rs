@@ -85,13 +85,18 @@ pub fn first(text: &str) -> Option<Site> {
     next(text).map(|(_, _, site)| site)
 }
 
-/// `text` with each marker replaced by what `name` says of its place.
+/// `text` with each marker replaced by what `name` says of its place. Where
+/// that is nothing, the colon after the marker goes too.
 pub fn replace(text: &str, mut name: impl FnMut(Site) -> String) -> String {
     let (mut out, mut rest) = (String::new(), text);
     while let Some((at, end, site)) = next(rest) {
         out.push_str(&rest[..at]);
-        out.push_str(&name(site));
+        let name = name(site);
         rest = &rest[end..];
+        if name.is_empty() {
+            rest = rest.strip_prefix(": ").unwrap_or(rest);
+        }
+        out.push_str(&name);
     }
     out + rest
 }
@@ -158,6 +163,20 @@ mod tests {
         assert_eq!(outer, inner);
         assert_eq!(first(&format!("Refused with: {outer}")), Some(Site::node(3, 12)));
         assert_eq!(first(&Site::pc(7).mark("x")), Some(Site::pc(7)));
+    }
+
+    #[test]
+    fn a_place_of_which_nothing_is_known_leaves_only_the_reason() {
+        // Arrange
+        let text = format!("run · {}", Site::default().mark("no room: 3 words"));
+
+        // Act
+        let shown = plain(&text);
+
+        // Assert
+        assert_eq!(text, "run · TARN_SITE unit=? node=? pc=?: no room: 3 words");
+        assert_eq!(shown, "run · no room: 3 words");
+        assert_eq!(plain(&Site::default().to_string()), "");
     }
 
     #[test]
