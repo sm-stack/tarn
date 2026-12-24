@@ -1046,9 +1046,6 @@ pub(crate) fn flatten_with(
         bounds: found.lines,
         guards,
     };
-    // Only a bug of this pass fails here, so no other layout may hide it.
-    if let Err(why) = crate::verify_ir::heap::replay(graph, bodies, &flat) {
-        panic!("invalid memory layout: {why}");
-    }
+    crate::verify_ir::hold("memory", crate::verify_ir::heap::replay(graph, bodies, &flat));
     Ok(flat)
 }

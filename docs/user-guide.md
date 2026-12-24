@@ -820,7 +820,8 @@ lose on price. Time limits and layout budgets can cause expected skips.
 Use `tarn build --strict-trials` or set `TARN_STRICT_TRIALS=1` to fail
 on internal errors such as a rejected proof, even if another plan works.
 
-A wrong answer always fails the build, strict or not. When a runtime
+A wrong answer always fails the build, strict or not, and so does a layout
+that breaks a rule Tarn checks after each layout. When a runtime
 differs from a `[[test]]` or `[[bench]]`, Tarn asks Lean what the source
 gives on that input. If `Tarn.toml` contradicts the source, the build ends
 in a workload error that names the field. If the runtime contradicts the

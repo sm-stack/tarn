@@ -190,6 +190,11 @@ The Lean generator can change code, facts or call evidence.
 See [the worked example guide](../user-guide.md#starting-an-example)
 for the Makefile targets and generator inputs.
 
+No input is known that fails a check of `verify_ir::hold`, the ones that
+only a bug of a pass fails. `TARN_FAULT="<rule> <flag>"` fails one in the
+layouts that are given the flag. `src/regression.rs` shows with it that a
+default build ends there although other layouts pass. It can only refuse.
+
 ## Cost model and measurements
 
 Dedicated examples run `evmrun diff` on generated calls and explicit

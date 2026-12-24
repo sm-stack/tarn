@@ -131,8 +131,9 @@ impl<'a> Heap<'a> {
         Ok(heap)
     }
 
-    /// The write that array `a` does not outlive until node `until`.
-    fn hit(&self, a: u32, until: u32) -> Option<u32> {
+    /// The write that array `a` does not outlive until node `until`, but
+    /// for those in `own`.
+    fn hit(&self, a: u32, until: u32, own: &[u32]) -> Option<u32> {
         let p = self.to[a as usize];
         let mine = self.regions.get(p as usize)?;
         let since = match self.flat.nodes[p as usize] {
@@ -140,7 +141,29 @@ impl<'a> Heap<'a> {
             Loop(f, _) | WLoop(f, _) => self.runs.iter().flatten().find(|r| r.flat == f)?.at,
             _ => p,
         };
-        self.writes.iter().find(|(w, r)| (since + 1..until).contains(w) && !r.is_disjoint(mine)).map(|w| w.0)
+        self.writes.iter().find(|(w, r)| (since + 1..until).contains(w) && !own.contains(w) && !r.is_disjoint(mine)).map(|w| w.0)
+    }
+
+    /// The writes that a choice at `at` between `x` and `y`, one of which
+    /// may be the other's update, makes for the updated side.
+    fn updates(&self, at: u32, x: u32, y: u32) -> Vec<u32> {
+        let mut own = Vec::new();
+        let mut todo = vec![at];
+        while let Some(p) = todo.pop() {
+            match self.flat.nodes[p as usize] {
+                Ite(_, a, b) => todo.extend([a, b]),
+                After(a, _) => todo.push(a),
+                _ => own.push(p),
+            }
+        }
+        for side in [x, y] {
+            match self.source.nodes[side as usize] {
+                ASet(..) => own.push(self.to[side as usize]),
+                ALoop(l, _) => own.extend(self.runs[l as usize].as_ref().map(|r| r.at)),
+                _ => {}
+            }
+        }
+        own
     }
 
     /// Checks every read of the source, and `ends`, what is read last. Gives
@@ -154,9 +177,14 @@ impl<'a> Heap<'a> {
         for (id, node) in self.source.nodes.iter().enumerate() {
             let at = self.to[id];
             let Some(&made) = self.flat.nodes.get(at as usize) else { continue };
+            // A table is read from the code and has no memory.
+            if super::is_array(*node) && !matches!(node, ALit(_)) && self.regions[at as usize].is_empty() {
+                return Err(format!("array {id} has no memory at node {at}"));
+            }
             let used: Vec<u32> = match *node {
                 AGet(a, _) if matches!(made, MLoad(_)) => vec![a],
                 HashArr(a, ..) => vec![a],
+                // Its output is taken to lie past every array, in scratch.
                 Pre(_, _, CallInput::Memory | CallInput::BytePrefix, xs, _) => vec![xs.words()[0]],
                 ASet(a, ..) | ACopy(a, _) if self.to[a as usize] != at => vec![a],
                 // The choice that takes it makes the store.
@@ -168,7 +196,10 @@ impl<'a> Heap<'a> {
                     JoinCopy(..) => vec![x, y],
                     MemCopy(..) => vec![x],
                     _ => {
-                        lost[id] = lost[x as usize].or(lost[y as usize]);
+                        // Nothing is read yet, on the side kept as it was
+                        // either: a later read of the result is refused.
+                        let own = self.updates(at, x, y);
+                        lost[id] = [x, y].iter().find_map(|&a| lost[a as usize].or_else(|| self.hit(a, at, &own)));
                         Vec::new()
                     }
                 },
@@ -181,7 +212,7 @@ impl<'a> Heap<'a> {
                     if let ALoop(_, j) = *node {
                         lost[id] = run.from.get(j as usize).into_iter().flatten().find_map(|&k| {
                             let a = spec.ainit[k];
-                            lost[a as usize].or_else(|| self.hit(a, run.at)).or_else(|| shared(k).map(|_| run.at))
+                            lost[a as usize].or_else(|| self.hit(a, run.at, &[])).or_else(|| shared(k).map(|_| run.at))
                         });
                     }
                     if !std::mem::replace(&mut ran[l as usize], true) {
@@ -213,7 +244,7 @@ impl<'a> Heap<'a> {
     }
 
     fn outlives(&self, a: u32, until: u32, lost: &[Option<u32>]) -> Check {
-        match lost[a as usize].or_else(|| self.hit(a, until)) {
+        match lost[a as usize].or_else(|| self.hit(a, until, &[])) {
             Some(w) => Err(format!("array {a} is read at node {until} after node {w} wrote its memory")),
             None => Ok(()),
         }
@@ -309,5 +340,36 @@ mod tests {
         let text = "B\nAV 0\nAV 1\nAN 1 0\nN\nW 0\nU 0\nU 4\nanew 2 1\naset 3 1 0\nanew 2 1\nU 3\nD 0 6\nXL 0 7 a 0 | 4 5\naget 4 1\naset 8 0 0\naget 10 0\nO 9 11\n";
         assert!(read_last(text, 4).unwrap_err().contains("array 4 is read"));
         read_last(text, 10).unwrap();
+    }
+
+    /// A choice between an array and its update, with a word sum before it.
+    fn choice() -> (crate::graph::Parsed, Flat) {
+        let p = parse("W 0\nW 1\nU 0\nU 4\nanew 3 2\naset 4 2 0\nwadd 0 1\naite 6 5 4\naget 7 2\nO 8\n");
+        let flat = flatten(&p.graph, &p.bodies, &p.requires).unwrap();
+        replay(&p.graph, &p.bodies, &flat).unwrap();
+        (p, flat)
+    }
+
+    #[test]
+    fn a_choice_does_not_hide_a_write_to_the_side_it_keeps() {
+        // Arrange: the sum becomes a write to the array.
+        let (p, mut flat) = choice();
+        let sum = flat.to[6] as usize;
+        let base = flat.to[4];
+        assert!((base as usize) < sum && sum < flat.to[7] as usize);
+        flat.graph.nodes[sum] = MStore(base, base, base);
+
+        // Act
+        let found = replay(&p.graph, &p.bodies, &flat);
+
+        // Assert
+        assert!(found.unwrap_err().contains(&format!("after node {sum} wrote")));
+    }
+
+    #[test]
+    fn an_array_with_no_memory_is_refused() {
+        let (p, mut flat) = choice();
+        flat.to[4] = flat.to[0];
+        assert!(replay(&p.graph, &p.bodies, &flat).unwrap_err().contains("array 4 has no memory"));
     }
 }

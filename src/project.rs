@@ -15,7 +15,7 @@ mod interface;
 mod keep;
 mod liveness;
 mod optimize;
-pub(crate) use optimize::refusal;
+pub(crate) use optimize::{broken, refusal};
 mod pins;
 mod profile;
 mod progress;

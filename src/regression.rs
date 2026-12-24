@@ -31,6 +31,22 @@ fn run(dir: &Path, args: &[&str]) -> String {
     log
 }
 
+/// What a command says that has to fail, in the default mode of trials.
+fn fail(dir: &Path, args: &[&str], envs: &[(&str, &str)]) -> String {
+    let result = Command::new(env!("CARGO_BIN_EXE_tarn"))
+        .current_dir(dir)
+        .args(args)
+        .env_remove("TARN_STRICT_TRIALS")
+        .env_remove("TARN_STRICT_CANDIDATES")
+        .env_remove("TARN_VERIFY_IR")
+        .envs(envs.iter().copied())
+        .output()
+        .unwrap();
+    let log = format!("{}{}", String::from_utf8_lossy(&result.stdout), String::from_utf8_lossy(&result.stderr));
+    assert!(!result.status.success(), "{dir:?} {args:?}\n{log}");
+    log
+}
+
 fn fixture(dir: &Path, name: &str) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let example = root.join(name);
@@ -278,12 +294,37 @@ fn arrays_that_may_share_memory_and_an_unread_word() {
         assert!(!tests.contains("failed"), "{tests}");
         let runtime = fs::read_to_string(dir.join(format!(".tarn/out/{name}.hex"))).unwrap();
         assert!(!runtime.contains("30644e72e131a029"), "{runtime}");
-        // `GenArr` does not prove the loop that `chosen` is read as, so
-        // it is held to its source by revm alone.
         if proved {
             let proof = run(dir, &["verify", "-j", "1"]);
             assert!(proof.contains("2 tamper checks passed"), "{proof}");
+        } else {
+            // `GenArr` does not prove the loop that `chosen` is read as, so
+            // revm alone holds it to its source. Once this verifies, move it
+            // to the proved ones.
+            let refusal = fail(dir, &["verify", "-j", "1"], &[]);
+            assert!(refusal.contains("GenArr") && refusal.contains("the checker refuses the instruction at code offset"), "{refusal}");
         }
+    }
+}
+
+/// One trial of many finds a bug of the compiler. The others would build.
+#[test]
+fn a_broken_layout_ends_a_default_build() {
+    for (name, rule) in [("aliased", "memory"), ("unread", "residue")] {
+        // Arrange
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        fixture(dir, &format!("tests/fixtures/control-arrays/{name}"));
+
+        // Act
+        let fault = format!("{rule} --pin");
+        let log = fail(dir, &["build", "-j", "1"], &[("TARN_FAULT", &fault)]);
+
+        // Assert
+        assert!(log.contains(&format!("invalid layout, a bug of the compiler: {rule}: TARN_FAULT")), "{log}");
+        assert!(log.contains("internal error") && log.contains(".tarn/failed"), "{log}");
+        assert!(!log.contains("Skipping trial") && !log.contains("Built "), "{log}");
+        assert!(!dir.join(format!(".tarn/out/{name}.hex")).exists());
     }
 }
 

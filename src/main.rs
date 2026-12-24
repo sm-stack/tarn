@@ -125,6 +125,18 @@ fn refuse_layout(rule: &str, detail: String) -> ! {
     std::process::exit(1)
 }
 
+/// Have a trial say on its own line which panic no other trial may hide.
+fn report_broken() {
+    let shown = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        shown(info);
+        let why = info.payload().downcast_ref::<String>();
+        if let Some(why) = why.filter(|why| why.starts_with(tarn::verify_ir::BROKEN)) {
+            eprintln!("{}", project::broken(why));
+        }
+    }));
+}
+
 struct Rng(u64);
 
 impl Rng {
@@ -1552,7 +1564,10 @@ fn main() {
     let options = |args: &[String]| or_refuse(options(args));
     match args.get(1).map(String::as_str) {
         Some("deploy" | "doctor" | "ethlib" | "inspect" | "audit" | "init" | "ship" | "check" | "build" | "test" | "profile" | "verify" | "export" | "--help" | "-h") => project::run(&args[1..]),
-        Some("__candidate") if args.len() >= 4 => lean(&args[2], &args[3], "code", &codegen::Options { project: true, ..options(&args[4..]) }, Copies { save_cost: true, ..sharing(&args[4..]) }, None, "called", &[], None),
+        Some("__candidate") if args.len() >= 4 => {
+            report_broken();
+            lean(&args[2], &args[3], "code", &codegen::Options { project: true, ..options(&args[4..]) }, Copies { save_cost: true, ..sharing(&args[4..]) }, None, "called", &[], None)
+        }
         Some("cascade-plan") => {
             let plan = read(&args[2]);
             let size = read_hex(&args[3]).len();
