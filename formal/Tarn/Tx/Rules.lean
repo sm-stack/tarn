@@ -12,11 +12,32 @@ import Tarn.Tx.Calls
 import Tarn.Tx.Recover
 import Tarn.Tx.Immutable
 import Tarn.Tx.Link
+import Tarn.Tx.Schema
 
 namespace Tarn.Tx
 open Surface
 
 variable {α β : Type} {allowed : Allowed} {post : Resolved → Prop} {cd : TxCall} {s : Own}
+
+open Lean Meta in
+/-- Opens what `Field` says of an access to a declared field, so that a getter
+    or a setter that a proof opens is seen as reads and writes of slots. A
+    declared field is only opened under a name that takes a part of it. -/
+dsimproc_decl tx_field (_) := fun e => withDefault do
+  let some c := e.getAppFn.constName? | return .continue
+  if let some info ← getProjectionFnInfo? c then
+    unless [``Field,``Cell,``Codec].contains c.getPrefix && e.getAppNumArgs > info.numParams do return .continue
+    let whole ← whnf (e.getArg! info.numParams)
+    unless whole.isAppOf info.ctorName do return .continue
+    return .visit (mkAppN (whole.getArg! (info.numParams + info.i)) (e.getAppArgs.extract (info.numParams + 1) e.getAppNumArgs)).headBeta
+  -- A codec is only opened under what it is asked for, and the rest with its
+  -- cell, so that `simp` never goes through a cell and its proof.
+  unless [``Field,``Cell].contains c.getPrefix && (c == ``Field.value || Field.names.contains c) do return .continue
+  unless e.getAppNumArgs > 1 do return .continue
+  let some e ← unfoldDefinition? e | return .continue
+  return .visit e.headBeta
+
+attribute [tx_wp_proc] tx_field
 
 namespace Run
 
@@ -415,6 +436,20 @@ instance {l : Log} : (emit l).Silent := ⟨.write _⟩
 instance {ts ds : List Nat} : (logWords ts ds).Silent := ⟨.write _⟩
 instance {ts : List Nat} {d : U256} : (logWord ts d).Silent := ⟨.write _⟩
 instance {x : May α} : (liftM x : Tx α).Silent := ⟨.view _⟩
+theorem write {v : Nat} : ∀ {c : Cell}, (c.write v).Silent
+  | ⟨_,_,_,true,_,_,_,_⟩ => .bind inferInstance fun _ => inferInstance
+  | ⟨_,_,_,false,_,_,_,_⟩ => inferInstanceAs (sstore _ _).Silent
+
+/-! Storing a declared field: which of them fits is found by opening the
+field. -/
+variable {c : Cell}
+theorem uint256 {x : U256} : (Field.set ⟨c,.uint256⟩ x).Silent := write
+theorem address' {x : Address} : (Field.set ⟨c,.address⟩ x).Silent := write
+theorem bool {x : Bool} : (Field.set ⟨c,.bool⟩ x).Silent := write
+theorem uint {x : U256} : (Field.set ⟨c,.uint⟩ x).Silent := .bind inferInstance fun _ => write
+theorem bytes32 {x : Bytes32} : (Field.set ⟨c,.bytes32⟩ x).Silent := write
+theorem int256 {x : I256} : (Field.set ⟨c,.int256⟩ x).Silent := write
+theorem int {bits : Nat} {x : IntN bits} : (Field.set ⟨c,.int bits⟩ x).Silent := write
 end Tx.Silent
 
 -- One step at a time: the instance of a long source passes Lean's size limit.
@@ -422,7 +457,10 @@ macro "tx_silent " "[" fs:ident,* "]" : tactic => do
   let fs := fs.getElems
   `(tactic| (
     unfold $fs*
-    repeat' first | intro _ | infer_instance | refine Tx.Silent.bind ?_ ?_ | refine Tx.Silent.branch ?_ ?_))
+    repeat' first
+      | intro _ | infer_instance | refine Tx.Silent.bind ?_ ?_ | refine Tx.Silent.branch ?_ ?_
+      | exact Tx.Silent.uint256 | exact Tx.Silent.address' | exact Tx.Silent.bool | exact Tx.Silent.uint
+      | exact Tx.Silent.bytes32 | exact Tx.Silent.int256 | exact Tx.Silent.int))
 
 @[tx_wp] theorem returns_same {o out : List Nat} {t : Own} :
     Resolved.returns o s = .returns out t ↔ out = o ∧ t = s := by

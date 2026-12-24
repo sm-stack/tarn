@@ -14,6 +14,10 @@ pub const TX_STATEMENT: &[&str] = &[
     "Tx/Signed", "Tx/Ghost",
 ];
 
+/// Statement files that are ordinary definitions and nothing else. They are
+/// scanned as an import without a pin is: no instance and no attribute.
+pub const TX_PLAIN: &[&str] = &["Tx/Field"];
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum Checker {
     #[default]
@@ -376,6 +380,9 @@ fn library_hashes(core: &Path, extra: &'static [(&str, &str)]) -> Result<Vec<(St
         if pins::CORE.iter().any(|&(n, _)| n == stem) || TX_STATEMENT.contains(&stem) {
             source::library(&name, std::str::from_utf8(&source)?)?;
         }
+        if TX_PLAIN.contains(&stem) {
+            source::unpinned(Path::new(&name), std::str::from_utf8(&source)?)?;
+        }
         hashes.push((name, actual));
     }
     Ok(hashes)
@@ -727,17 +734,26 @@ mod tests {
             fs::copy(format!("formal/Tarn/{stem}.lean"), to).unwrap();
         }
         let audited = |stem: &'static str, text: &str| {
-            fs::write(tmp.path().join(format!("{stem}.lean")), text).unwrap();
+            let to = tmp.path().join(format!("{stem}.lean"));
+            fs::create_dir_all(to.parent().unwrap()).unwrap();
+            fs::write(to, text).unwrap();
             let digest = format!("{:x}", Sha256::digest(text)).leak();
             library_hashes(tmp.path(), vec![(stem, &*digest)].leak()).map(drop).map_err(|e| e.to_string())
         };
-        for &stem in TX_STATEMENT {
+        for &stem in TX_STATEMENT.iter().chain(TX_PLAIN) {
             assert!(pins::TX.iter().any(|&(name, _)| name == stem), "{stem} has no pin");
             let text = fs::read_to_string(format!("formal/Tarn/{stem}.lean")).unwrap();
             audited(stem, &text).unwrap();
             let hole = format!("{text}\ntheorem hole : False := by {}\n", concat!("sor", "ry"));
             let error = audited(stem, &hole).unwrap_err();
             assert!(error.contains(&format!("{stem}.lean:")) && error.contains("prohibited Lean token"), "{error}");
+        }
+        for &stem in TX_PLAIN {
+            let text = fs::read_to_string(format!("formal/Tarn/{stem}.lean")).unwrap();
+            for token in ["instance", "attribute"] {
+                let error = audited(stem, &format!("{text}\n{token} x\n")).unwrap_err();
+                assert!(error.contains(&format!("prohibited Lean token {token}")), "{error}");
+            }
         }
     }
 

@@ -3,6 +3,7 @@
    installed there is for the bridge. -/
 import Wallet
 import Tarn.Tx.Cases
+import Tarn.Tx.Rules
 
 set_option maxRecDepth 16000
 
@@ -25,7 +26,7 @@ theorem created {image : List Nat} (bytes : ∀ b ∈ image, b < 256) (owner : A
       (Nat.mod_eq_of_lt (Nat.lt_trans owner.bound (by decide)))
   have le : owner.val ≤ 2^160-1 := Nat.le_of_lt_succ owner.bound
   have eq : create image (wordsBytes [owner.val]) cd s = deploy image [] cd (s.sstore 0 owner.val) := by
-    simp only [create,Constructor.unpaid,value,free,Constructor.addr,codeArg,a0,le,construct,Book.owner.set,
+    simp only [create,Constructor.unpaid,value,free,Constructor.addr,codeArg,a0,le,construct,Book.owner.set,tx_field,
       Tx.bind_apply,req_apply,Run.bind,decide_true,ite_true,sstore,write,live,Bool.false_eq_true,ite_false,
       addr_val owner.bound]
   rw [eq,returned_deploy bytes,wordsBytes,List.append_nil]

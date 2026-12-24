@@ -591,7 +591,7 @@ theorem runtime_create (cd : TxCall) (s : Own) (asset owner : Address) (limit : 
         deploy Verified.code [asset.val, owner.val] cd t := by
       simp only [create, Constructor.unpaid, value, free, decide_true, Tx.bind_apply, req_apply, ite_true, Run.bind,
         Constructor.addr, Constructor.word, codeArg, a0, a1, a2, la, lo, ll, address_same, construct, Vault.cap.set,
-        readSlot, sstore, write, live, Config.words, set]
+        tx_field, readSlot, sstore, write, live, Config.words, set]
       rfl
     rw [eq]
     exact returned_deploy codeBytes _ _ _

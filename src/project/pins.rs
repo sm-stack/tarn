@@ -159,7 +159,7 @@ pub const TX: &[(&str, &str)] = &[
     ),
     (
         "Tx/Schema",
-        "5ba522468f03bb8d25cc4c2eab4ec383801f8b143f3b10f03b832cab31645ec4",
+        "32507b9223593da8930f6905e81af1e934b1e6a957de11150244f4fe15a51070",
     ),
     (
         "Tx/ImageDef",
@@ -260,6 +260,10 @@ pub const TX: &[(&str, &str)] = &[
     (
         "Tx/Constructor",
         "53c25af7db3cb3e2d375ed6f544b2e14c220926288bfcca7655c11397012205d",
+    ),
+    (
+        "Tx/Field",
+        "d1d5318e8a16b2e5e62c5f1a35fdf628dbddf5ddcda2d27c54e4092dde11a640",
     ),
     (
         "Tx/Dispatch",

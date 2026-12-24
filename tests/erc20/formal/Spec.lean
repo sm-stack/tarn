@@ -282,7 +282,7 @@ private theorem init_result (cd : TxCall) (s : Own) (h : InitCall cd) :
       else if cd.static then .halts else .pure [1] (initialized cd s) := by
   rw [twoArgs cd s initToken 0xcd6dc687 (show dispatch.methods[0] ∈ dispatch.methods from List.getElem_mem _) h.selector,
     ite_eq_left h.free,ite_eq_left ⟨Nat.le_of_eq h.size.symm,h.canonical⟩]
-  simp only [initToken, Ledger.initialized.get, Ledger.initialized.set, Ledger.balances.set,
+  simp only [initToken, tx_field, Ledger.initialized.get, Ledger.initialized.set, Ledger.balances.set,
     Ledger.totalSupply.set, View.lift_eq,View.bind_eq,View.slot_eq,View.pure_eq,Tx.bind_apply,
     readSlot,Run.bind,Tx.pure_apply,req_apply,Bool.not_eq_true',decide_eq_false_iff_not]
   by_cases used : s.slot Ledger.initialized % W = 1 <;> cases hs : cd.static
@@ -442,7 +442,7 @@ theorem create_result (image args : List Nat) (cd : TxCall) (s : Own) :
   case neg => simp only [free, decide_false, Tx.bind_apply, req_apply, Bool.false_eq_true, ite_false, false_and, Run.bind]
   by_cases ok : wordAt args 0 < 2^160
   · have le : wordAt args 0 ≤ 2^160-1 := by omega
-    simp only [free, ok, le, Constructor.addr, Constructor.word, codeArg, construct, Ledger.initialized.set,
+    simp only [free, ok, le, Constructor.addr, Constructor.word, codeArg, construct, tx_field, Ledger.initialized.set,
       Ledger.totalSupply.set, Ledger.balances.set, Transfer.emit, Tx.bind_apply, req_apply, Run.bind,
       decide_true, ite_true, true_and, sstore, write, addr_val ok]
     cases hs : cd.static <;> simp only [hs, Run.bind, Bool.false_eq_true, ite_false, ite_true, Tx.bind_apply,
