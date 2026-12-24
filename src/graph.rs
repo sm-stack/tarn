@@ -4,7 +4,7 @@
 use crate::field::{Scalar, P};
 use ruint::aliases::U256;
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::ops::{Add, Mul};
 
 /// Precompile input in the graph and in the lowered instruction.
@@ -489,12 +489,17 @@ pub struct Body {
     /// The node that ends the loop where it is not zero: the state the loop
     /// ends in is then what this turn leaves, and no turn follows.
     pub stop: Option<u32>,
+    /// The parameters it takes as residues, as the source has them. Every
+    /// other is a word, also one whose node a pass left out: nothing reads
+    /// that one, and a word is never reduced for a call.
+    pub residues: BTreeSet<u32>,
 }
 
 impl Body {
     /// A body with no requirement and no stop.
     pub fn plain(graph: FGraph, next: Vec<u32>) -> Body {
-        Body { graph, next, anext: Vec::new(), requires: Vec::new(), ran: Vec::new(), stop: None }
+        let residues = graph.residues();
+        Body { graph, next, anext: Vec::new(), requires: Vec::new(), ran: Vec::new(), stop: None, residues }
     }
 
     /// Whether a turn may end the loop or the call by itself.
@@ -502,8 +507,7 @@ impl Body {
         self.stop.is_some() || !self.requires.is_empty() || !self.ran.is_empty()
     }
 
-    /// Which components of the state the body takes as words: those its
-    /// parameter is a `WVar` for.
+    /// Which components of the state the body takes as words.
     pub fn words(&self) -> Vec<bool> {
         self.params(self.next.len())
     }
@@ -511,7 +515,7 @@ impl Body {
     /// Which of its first `k` parameters the body takes as words: a
     /// function has as many parameters as it has arguments.
     pub fn params(&self, k: usize) -> Vec<bool> {
-        (0..k as u32).map(|j| self.graph.nodes.contains(&FNode::WVar(j))).collect()
+        (0..k as u32).map(|j| !self.residues.contains(&j)).collect()
     }
 }
 
@@ -969,6 +973,11 @@ impl FGraph {
         (out, to)
     }
 
+    /// The parameters read as residues.
+    fn residues(&self) -> BTreeSet<u32> {
+        self.nodes.iter().filter_map(|node| if let FNode::Var(j) = node { Some(*j) } else { None }).collect()
+    }
+
     /// Some node branches or loops on an input, so the code is not one straight run.
     pub fn structured(&self) -> bool {
         self.nodes.iter().any(|node| matches!(node, FNode::Ite(..) | FNode::Loop(..) | FNode::WLoop(..) | FNode::ALoop(..)))
@@ -1160,7 +1169,7 @@ pub fn parse(text: &str) -> Parsed {
             "N" => {
                 let next = (0..args.len()).map(at).collect();
                 let (kernel, positions) = outer.take().expect("N without B");
-                bodies.push(Body { graph: std::mem::replace(&mut graph, kernel), next, anext: std::mem::take(&mut anext), requires: std::mem::take(&mut asked), ran: std::mem::take(&mut body_ran), stop: stop.take() });
+                bodies.push(Body { residues: graph.residues(), graph: std::mem::replace(&mut graph, kernel), next, anext: std::mem::take(&mut anext), requires: std::mem::take(&mut asked), ran: std::mem::take(&mut body_ran), stop: stop.take() });
                 here = positions;
                 continue;
             }

@@ -1387,6 +1387,7 @@ pub fn lower_structured_with(
     if crate::verify_ir::enabled() {
         crate::verify_ir::lowered(&best).expect("invalid IR after structured lowering");
     }
+    crate::verify_ir::unreduced(g, bodies, &best).expect("invalid IR after structured lowering");
     best
 }
 

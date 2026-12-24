@@ -170,7 +170,7 @@ impl Shared {
                 Some(FNode::Loop(..) | FNode::WLoop(..) | FNode::ALoop(..)))) {
                 return Err("a nested failure must name a loop projection".into());
             }
-            let copied = Body { next, anext: went.take(body.anext.len()).collect(), requires, ran, stop, graph };
+            let copied = Body { next, anext: went.take(body.anext.len()).collect(), requires, ran, stop, graph, residues: body.residues.clone() };
             below.push(if arrays { arrays::carried(&copied, &below) } else { Vec::new() });
             copies.push(copied);
             body_to.push(to);
@@ -1034,6 +1034,22 @@ fn inner(low: &Lowered, numbers: &Numbers, bodies: &[Body], shared: &Shared, wri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_word_that_a_function_does_not_read_stays_a_word() {
+        // Arrange: a function takes a word for nothing.
+        let body = "B\nWV 0\nWV 1\nAV 0\nU 0\nS 1 3\nZ 4\naset 2 3 1\naite 5 2 6\nAN 7\nN\n";
+        let text = format!("{body}W 0\nW 32\nU 0\nU 4\nanew 3 2\nxcall 0 a 0 0 1 | 4\naget 5 2\nO 6\n");
+        let source = crate::graph::parse(&text);
+
+        // Act
+        let shared = Shared::of(&source.graph, &source.outputs, &source.bodies, &source.requires, true, AtOnce::Nowhere).unwrap();
+
+        // Assert: its node is gone and the call does not reduce it.
+        assert!(!shared.bodies[0].graph.nodes.contains(&FNode::WVar(0)));
+        assert_eq!(shared.bodies[0].params(2), [true, true]);
+        crate::lower::lower_structured(&shared.graph, &shared.outputs, &shared.bodies, &shared.requires);
+    }
 
     #[test]
     fn a_turn_that_keeps_an_array_does_not_move_its_test_ahead_of_a_read() {
