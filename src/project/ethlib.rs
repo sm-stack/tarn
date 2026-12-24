@@ -209,11 +209,11 @@ impl Test {
         }
         if shared && !loose.is_empty() {
             return Err(format!(
-                "the code was built with opt = \"size\": the parts that it shares return by the jumps at {}, whose destination the scan does not follow, and bytes follow the code in the account ({}). Set opt = \"gas\" in Tarn.toml, or run 'tarn build --opt gas', and audit again. 'tarn audit --ethlib=assume' keeps the premise instead",
-                places(&loose), if immutables > 0 { "immutable words" } else { "an embedded contract" }).into());
+                "out/Witness.hex has shared parts, as a build with opt = \"size\" makes them. They return by the jumps at {}, whose destination the scan does not follow, and bytes follow the code in the account ({}). 'tarn verify' and 'tarn audit' without --ethlib hold for this build too. For EthLib set opt = \"gas\" in Tarn.toml, or run 'tarn build --opt gas', and audit again. 'tarn audit --ethlib=assume' keeps the premise instead",
+                few(&loose), if immutables > 0 { "immutable words" } else { "an embedded contract" }).into());
         }
         let why = if loose.is_empty() { "its last instruction falls through".into() }
-            else { format!("the jump at {} has no pushed destination inside", places(&loose)) };
+            else { format!("the jump at {} has no pushed destination inside", few(&loose)) };
         Err(format!(
             "bytes follow the checked code in the account, and the scan cannot rule out that a run reaches them: {why}. Run 'tarn audit --ethlib=assume'").into())
     }
@@ -235,6 +235,14 @@ pub(super) fn scan(target: Target, code: &[u8], embedded: &[u8], immutables: usi
     match target.mode {
         Mode::Scanned => Test::choose(target.fork, code, tail, immutables, Path::new(SITES).exists()).map(Some),
         Mode::Assumed => Ok(None),
+    }
+}
+
+/// The first of many places, and how many there are.
+fn few(pcs: &[usize]) -> String {
+    match pcs.get(..8) {
+        Some(first) if pcs.len() > 8 => format!("{}, ... ({} total)", places(first), pcs.len()),
+        _ => places(pcs),
     }
 }
 
@@ -671,10 +679,18 @@ mod tests {
 
         assert_eq!(alone.name, "plainCode");
         for (said, what) in [(words, "(immutable words)"), (child, "(an embedded contract)")] {
-            for part in ["opt = \"size\"", "at pc 10", what, "tarn build --opt gas"] {
+            for part in ["opt = \"size\"", "at pc 10,", what, "'tarn verify' and 'tarn audit' without --ethlib hold", "tarn build --opt gas"] {
                 assert!(said.contains(part), "{part}: {said}");
             }
         }
+    }
+
+    #[test]
+    fn a_long_list_of_places_is_cut() {
+        let pcs: Vec<usize> = (1..=30).collect();
+
+        assert_eq!(few(&pcs[..8]), "pc 1, 2, 3, 4, 5, 6, 7, 8");
+        assert_eq!(few(&pcs), "pc 1, 2, 3, 4, 5, 6, 7, 8, ... (30 total)");
     }
 
     #[test]
