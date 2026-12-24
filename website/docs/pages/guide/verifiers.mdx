@@ -115,6 +115,8 @@ split = "auto"
   satellite bytes at each listed address.
 - `tarn build` writes `sat_0.hex` and later satellites, creation code,
   `bundle.json` and `Deploy.s.sol`. Keep these files together.
+- `.tarn/out/<Name>Codes.sol` has `verify(main)`, which checks `EXTCODEHASH` of
+  Main and every satellite and reverts with `CodeMismatch` where one differs.
 - `tarn deploy` verifies the output and simulates deployment in Forge.
   Add `--rpc-url "$RPC_URL" --broadcast` for a real deployment.
 

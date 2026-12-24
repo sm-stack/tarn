@@ -205,11 +205,66 @@ library {name}Deploy {{
     Ok(src)
 }
 
+/// The file with a check of every code that the theorem about a bundle
+/// assumes: Main, and each dependency at the address that Main calls.
+pub(super) fn codes_file(project: &str) -> String {
+    format!("{}Codes.sol", contract_name(project))
+}
+
+/// `names` are of the dependencies, which have a fixed address each. Main
+/// can be at any, since nothing in the bundle names its own.
+fn codes(project: &str, main: &[u8], dependencies: &[&[u8]], names: &[String]) -> Result<String> {
+    let name = contract_name(project);
+    let n = dependencies.len();
+    let (mut pins, mut checks) = (String::new(), String::new());
+    for (i, (code, file)) in dependencies.iter().zip(names).enumerate() {
+        let at = to_hex(evmrun::create2_address(evmrun::PROXY, &[0; 32], &creation(code, &[])?).as_slice());
+        pins += &format!("        at[{i}] = address(bytes20(hex\"{at}\"));\n");
+        checks += &format!("        expect(\"{file}\", given[{i}], at[{i}], hex\"{}\");\n", to_hex(&keccak(code)));
+    }
+    let hash = to_hex(&keccak(main));
+    Ok(format!(
+        r#"{HEADER}/// The theorem about {name} assumes the code of each contract that Main calls,
+/// at the address that Main calls it at. `verify` reads EXTCODEHASH of Main and
+/// of each of them, and reverts unless every one is the code that was built.
+library {name}Codes {{
+    /// `account` was to be the contract `name` with code hash `expected`, which
+    /// Main calls at `pinned`. An account without code has the hash 0.
+    error CodeMismatch(string name, address account, address pinned, bytes32 expected, bytes32 actual);
+
+    /// The contracts that Main calls.
+    function satellites() internal pure returns (address[{n}] memory at) {{
+{pins}    }}
+
+    /// Main at `main`, and the others where it calls them.
+    function verify(address main) internal view {{
+        verify(main, satellites());
+    }}
+
+    /// The same for the addresses that a deployment recorded. One that Main
+    /// does not call is a mismatch, whatever code it has.
+    function verify(address main, address[{n}] memory given) internal view {{
+        address[{n}] memory at = satellites();
+        expect("{project}", main, main, hex"{hash}");
+{checks}    }}
+
+    function expect(string memory name, address account, address pinned, bytes32 expected) private view {{
+        bytes32 actual = account.codehash;
+        if (account != pinned || actual != expected) {{
+            revert CodeMismatch(name, account, pinned, expected, actual);
+        }}
+    }}
+}}
+"#
+    ))
+}
+
 pub(super) fn emit(
     project: &str,
     abi: &[Value],
     main: &[u8],
     dependencies: &[&[u8]],
+    names: &[String],
 ) -> Result<()> {
     let name = contract_name(project);
     write_changed(
@@ -220,6 +275,12 @@ pub(super) fn emit(
         &format!("out/{name}Deploy.sol"),
         &library(&name, main, dependencies)?,
     )?;
+    let checked = format!("out/{}", codes_file(project));
+    if !dependencies.is_empty() {
+        write_changed(&checked, &codes(project, main, dependencies, names)?)?;
+    } else if Path::new(&checked).exists() {
+        fs::remove_file(checked)?;
+    }
     Ok(())
 }
 
@@ -350,6 +411,24 @@ pub(super) fn tx_emit(project: &str, dir: &Path, abi: &[Value], init: &[u8], arg
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bundle_checks_main_and_each_satellite_where_main_calls_it() {
+        let (main, last, first): (&[u8], &[u8], &[u8]) = (&[0x00], &[0x01, 0x00], &[0x02, 0x00]);
+        let names = ["sat_1".to_owned(), "sat_0".to_owned()];
+
+        let s = codes("my-sums", main, &[last, first], &names).unwrap();
+
+        assert!(s.contains("library My_sumsCodes {") && s.contains("returns (address[2] memory at)"), "{s}");
+        let hash = |code: &[u8]| to_hex(&keccak(code));
+        assert!(s.contains(&format!("expect(\"my-sums\", main, main, hex\"{}\");", hash(main))), "{s}");
+        for (i, (code, name)) in [(last, "sat_1"), (first, "sat_0")].into_iter().enumerate() {
+            let at = evmrun::create2_address(evmrun::PROXY, &[0; 32], &creation(code, &[]).unwrap());
+            let pin = format!("at[{i}] = address(bytes20(hex\"{}\"));", to_hex(at.as_slice()));
+            let check = format!("expect(\"{name}\", given[{i}], at[{i}], hex\"{}\");", hash(code));
+            assert!(s.contains(&pin) && s.contains(&check), "{pin}\n{check}\nin\n{s}");
+        }
+    }
 
     #[test]
     fn stateful_items() {

@@ -1794,13 +1794,24 @@ Run `tarn profile` to see module sizes, calls and gas. An **unexecuted cut** war
 Add a case that reaches it to measure its cost.
 
 `tarn build` writes Main to `.tarn/out/<name>.hex`. A bundle also has
-`sat_0.hex` and subsequent satellite files, creation code, `bundle.json`
-and `Deploy.s.sol`. Keep these files together. Run `tarn verify` and
+`sat_0.hex` and subsequent satellite files, creation code, `bundle.json`,
+`<Name>Codes.sol` and `Deploy.s.sol`. Keep these files together. Run `tarn verify` and
 `tarn audit` as usual. Each satellite gets its own proof. The theorem for
 Main assumes the exact satellite bytes at each listed address. An audit
 checks the local satellites even when you supply Main's runtime as an
 argument. To check a live deployment, also compare `cast code` at every
-satellite address in the manifest with its local runtime.
+satellite address in the manifest with its local runtime, or call the
+library in `.tarn/out/<Name>Codes.sol` from a contract or a Forge script:
+
+```solidity
+TableSumsCodes.verify(main);
+```
+
+It compares `EXTCODEHASH` of Main and of each satellite, at the address that
+Main calls, with the build, and reverts with `CodeMismatch(name, account,
+pinned, expected, actual)` at the first that differs.
+`verify(main, satellites)` also refuses a recorded satellite address that
+Main does not call. The check speaks of the block it runs in.
 
 `tarn deploy` verifies the selected output and simulates deployment in
 Forge. For a bundle use this script in place of `export --sol`. For a real

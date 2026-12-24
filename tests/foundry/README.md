@@ -16,6 +16,14 @@
 | [ticks](../ticks/README.md) | A swap that crosses ticks in a loop beside the same contract in Solidity, and its callback |
 | [calls](../calls/README.md) | `receive`, `fallback`, a `Query` as `view` |
 
+It also builds one stateless bundle,
+[satellite-loop](../fixtures/satellite-loop), and deploys it from its export.
+`test/Codes.t.sol` changes a byte of Main or of the satellite, removes the
+satellite's code or moves it to another address, and `TableSumsCodes.verify`
+refuses each with the exact data of `CodeMismatch`. To run this part
+alone, `make bundle` and then
+`forge test --match-path test/Codes.t.sol --skip Export.t.sol --skip Signed.t.sol`.
+
 [evmrun/tests/foundry.rs](../../evmrun/tests/foundry.rs) then holds each JSON
 ABI to the one that solc gives for the interface. That an export needs a proof
 of the exact bytes is tested in `src/project/security.rs`.

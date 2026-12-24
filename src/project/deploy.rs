@@ -140,7 +140,14 @@ impl Project {
         for sig in revert::errors(&fs::read_to_string(format!("{module}.source"))?)? {
             abi.push(json!({"type":"error", "name":sig.name, "inputs":params(&sig.inputs)}));
         }
-        foundry::emit(&self.name, &abi, code, dependencies)?;
+        // The names of the files in `out/`. A bundle's satellites are deployed
+        // from the last to the first, and a ROM is a dependency on its own.
+        let names: Vec<_> = if self.build.external_rom {
+            vec!["rom".to_owned()]
+        } else {
+            (0..dependencies.len()).rev().map(|i| format!("sat_{i}")).collect()
+        };
+        foundry::emit(&self.name, &abi, code, dependencies, &names)?;
         fs::write(
             base.with_extension("abi.json"),
             serde_json::to_string_pretty(&abi)?,
