@@ -2192,6 +2192,10 @@ structure FnPlan where
   plan : Plan
   order : Nat := 0
 
+/-- Whether it takes the scratch address after its own words, bases and
+    lengths, `columns` of them. -/
+def FnPlan.hasCursor (f : FnPlan) (columns : Nat) : Bool := f.args == columns + 1
+
 def FnPlan.permute (order n : Nat) : List Nat :=
   let xs := List.range n
   match order % 4 with

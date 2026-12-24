@@ -1146,6 +1146,13 @@ def isSlice : Node → Bool
 def Job.hasSlices (j : Job) : Bool :=
   !j.remotes.isEmpty || j.k.nodes.any isSlice || j.k.bodies.any (fun b => b.nodes.any isSlice)
 
+/-- Whether some call passes the scratch address, as the plan has it. -/
+def Job.passesCursor (j : Job) : Bool :=
+  (j.k.nodes :: j.k.bodies.map (·.nodes)).any fun nodes => nodes.any fun
+    | .call f args aargs _ => j.fns.any fun fn =>
+        fn.number == f && fn.hasCursor (args.length + 2 * aargs.length)
+    | _ => false
+
 def Job.hasCalls (j : Job) : Bool :=
   let call := fun n : Node => n matches .pre ..
   j.k.nodes.any call || j.k.bodies.any (fun b => b.nodes.any call)
@@ -2944,7 +2951,7 @@ def news (j : Job) (v : View) (facts : Facts) (before : Option (CState × String
       | (.anew n _, r) => some (r, n)
       | _ => none
     let some (r, n) := (if j.heap then none else anews[made]?) | do
-      if (!j.heap && !j.hasSlices) || s.mem.contains Slice.reserve then return (s,name,h,pre)
+      if !(j.heap || j.hasSlices || j.passesCursor) || s.mem.contains Slice.reserve then return (s,name,h,pre)
       let u := { s with mem := s.mem ++ [Slice.reserve] }
       unless Slice.sealOk s u do throw "cannot reserve scratch in the current memory view"
       let nu ← addState u
@@ -3687,7 +3694,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
     -- The cursor and frame floor are physical columns. Neither can
     -- stand in for a graph argument or the loop counter.
     let extra := if j.heap && size == columns + 2 then 2
-                 else if j.hasSlices && size == columns + 1 then 1 else 0
+                 else if size == columns + 1 then 1 else 0
     let fsize := columns + extra
     if size != fsize then throw s!"the plan's loop on body {b} has a state of {size} words, the kernel's of {fsize}"
     let (guardTest, turn) ← match turn with
@@ -4435,7 +4442,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
     let firstOf (args aargs : List Nat) : Except String CState := do
       let wn := args.length
       let an := aargs.length
-      if fn.args != wn + 2 * an && !((j.hasSlices || j.heap) && fn.args == wn + 2 * an + 1) then throw s!"function {f} takes {fn.args} words in the plan"
+      if fn.args != wn + 2 * an && !fn.hasCursor (wn + 2 * an) then throw s!"function {f} takes {fn.args} words in the plan"
       let params ← (indexed ((before.tags.drop 1).take fn.args)).mapM fun (t, q) =>
         paramTag B wn an before.mem (q + 1) q t
       let under := (indexed (before.tags.drop (fn.args + 1))).map fun (t, q) => underTag (q + fn.args + 1) t
@@ -4468,6 +4475,12 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
     mutateNats "aenterOk" "a function said to be given another array" aargs
       (fun l => aenterOk j.μ v.c inner.c args l before first) fun l =>
       s!"aenterOk μ {v.name} {inner.name} {nums args} {l} {nameB} {nameF}"
+    if fn.hasCursor (args.length + 2 * aargs.length) then
+      if let some (.lit x) := first.tags[fn.args]? then
+        let t := { first with tags := first.tags.set fn.args (.lit (x + 32)) }
+        addMutant "cursorPassed" "a scratch address a word further on" (fun _ =>
+          s!"aenterOk μ {v.name} {inner.name} {nums args} {nums aargs} {nameB} {stateText t}")
+          (fun _ => aenterOk j.μ v.c inner.c args aargs before t)
     -- The bounds the function starts with, owed where it is called.
     let key := s!"{v.id} {f} {keyNums args} {keyNums aargs}"
     let bnds : Option (List Bound × List Qty) ← match invOf with
@@ -5439,7 +5452,7 @@ private def structuredOf (k : Kernel.Compiled) (t : Target) (codeHex factsText p
   let term := term.replace "tarn_turn% " "tarn_step% "
   let proofImports := if term.contains "Simplify.forward_to" || term.contains "tarn_step%" || term.contains "sharedJoin " then ["Tarn.Proof.StepProof"] else []
   let proofImports := if term.contains "GenArr.failedAt" || term.contains "GenArr.backExtended" || term.contains "GenArr.moveChosen" then "Tarn.Gen.GenArr" :: proofImports else proofImports
-  let mut out := header t (["Tarn.Proof.ArrLoop", "Tarn.Proof.RefineArr"] ++ proofImports ++ (if written.checks.contains "ArrayJoin." then ["Tarn.Surface.ArrayJoin"] else []) ++ (if written.checks.contains "WordCopy.startsSmall" then ["Tarn.Proof.Carried"] else []) ++ (if written.checks.contains "PrefixHash.check" then ["Tarn.Proof.PrefixHash"] else []) ++ (if written.checks.contains "WindowHash." then ["Tarn.Proof.WindowHash"] else []) ++ (if written.checks.contains "Select.run" then ["Tarn.Proof.Select"] else []) ++ (if j.heap || term.contains "WordCopy.layoutOf " || !remotes.isEmpty || written.checks.contains "WordCopy.entryOk" then ["Tarn.Proof.HeapRegion"] else []) ++ (if written.checks.contains "Snapshot.bulkRun" then ["Tarn.Proof.Snapshot"] else []) ++ (if j.hasCalls then ["Tarn.Proof.WideProof"] else if j.hasSlices then ["Tarn.Proof.Slice"] else if written.images.isEmpty then [] else ["Tarn.Proof.Rom"])) ++ (rw?.map (·.defs)).getD "" ++ modulusDefs j.μ t.kernel ++ (← defs j codeHex splitProof (term.contains "litEntry_ok"))
+  let mut out := header t (["Tarn.Proof.ArrLoop", "Tarn.Proof.RefineArr"] ++ proofImports ++ (if written.checks.contains "ArrayJoin." then ["Tarn.Surface.ArrayJoin"] else []) ++ (if written.checks.contains "WordCopy.startsSmall" then ["Tarn.Proof.Carried"] else []) ++ (if written.checks.contains "PrefixHash.check" then ["Tarn.Proof.PrefixHash"] else []) ++ (if written.checks.contains "WindowHash." then ["Tarn.Proof.WindowHash"] else []) ++ (if written.checks.contains "Select.run" then ["Tarn.Proof.Select"] else []) ++ (if j.heap || term.contains "WordCopy.layoutOf " || !remotes.isEmpty || written.checks.contains "WordCopy.entryOk" then ["Tarn.Proof.HeapRegion"] else []) ++ (if written.checks.contains "Snapshot.bulkRun" then ["Tarn.Proof.Snapshot"] else []) ++ (if j.hasCalls then ["Tarn.Proof.WideProof"] else if j.hasSlices || j.passesCursor then ["Tarn.Proof.Slice"] else if written.images.isEmpty then [] else ["Tarn.Proof.Rom"])) ++ (rw?.map (·.defs)).getD "" ++ modulusDefs j.μ t.kernel ++ (← defs j codeHex splitProof (term.contains "litEntry_ok"))
   out := out ++ pins
   if let some (addr,bs) := rom then
     unless remotes.isEmpty && !written.images.isEmpty do throw "expected a standalone external table lookup"
