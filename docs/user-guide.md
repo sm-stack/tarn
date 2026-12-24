@@ -1381,11 +1381,22 @@ opt = "size"
 
 `tarn build --opt size` does the same once, and `"gas"` is the default. What the
 code holds more than once, such as a helper that several methods inline, is then
-there once, and each place that had a copy jumps to it and back. One such call
-costs at most 33 gas. A helper can end up in several parts, each with a call of
-its own, where its copies were not laid out alike.
-[tests/outline](../tests/outline/README.md) has the bytes and the gas of both
-builds. The theorem is the same. `tarn audit --ethlib` takes such code unless
+there once, and each place that had a copy jumps to it and back. What a call of
+a method can cost over the build for gas:
+
+- Up to 33 gas each time that it enters shared code. Nothing limits how many
+  times one method does. A helper can end up in several parts, each entered by
+  itself, where its copies were not laid out alike.
+- Up to 35 gas once on a way that returns, and in each turn of a loop. That is
+  for the layout, which is chosen by its bytes before anything is shared.
+- A way that reverts has no limit of the second kind.
+
+A turn of a loop can enter shared code too, and then pays for it every time.
+Measure the methods that matter: [tests/outline](../tests/outline/README.md)
+has the bytes and the gas of both builds, and
+[the design](../formal/Tarn/Tx/DESIGN.md#code-that-is-shared) those of two
+larger projects. If the checker cannot follow the shared code, the build says so
+and gives the one for gas. The theorem is the same. `tarn audit --ethlib` takes such code unless
 immutable words or an embedded contract follow it in the account: then build
 with `opt = "gas"`.
 

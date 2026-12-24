@@ -9,8 +9,12 @@ use std::collections::HashSet;
 const USER: Address = address!("f39fd6e51aad88f6f4ce6ab8827279cfffb92266");
 const THEM: Address = address!("00000000000000000000000000000000000000aa");
 
-/// What a call of shared code may cost over the code in place.
-const CALL_GAS: i64 = 35;
+/// What a call of shared code may cost over the code in place, as in
+/// `src/codegen/structured/outline.rs`.
+const CALL_GAS: i64 = 33;
+/// What the layout may cost a way that returns before anything is shared
+/// (`SIZE_GAS`).
+const SIZE_GAS: i64 = 35;
 
 /// A method, its words and the ether sent.
 type Call = (&'static str, Vec<U256>, u64);
@@ -76,7 +80,7 @@ fn calls() -> Vec<Call> {
 
 #[test]
 #[ignore = "requires both builds, run make -C tests/outline check"]
-fn shared_code_does_the_same_for_at_most_35_gas_a_call() {
+fn shared_code_does_the_same_within_the_gas_it_may_cost() {
     let (codes, sites) = (codes(), sites());
     for call in calls() {
         for (stamp, refuses) in [(0, false), (1, true), (u64::MAX, false)] {
@@ -92,7 +96,7 @@ fn shared_code_does_the_same_for_at_most_35_gas_a_call() {
                 let more = small.tx_gas_used() as i64 - plain.tx_gas_used() as i64;
                 let entries = entries(&profile, &sites);
                 println!("{} at {stamp}: {} gas, {more} of it for {entries} calls of shared code", call.0, small.tx_gas_used());
-                assert!(entries > 0 && more <= CALL_GAS * entries, "{call:?}: {more} gas for {entries}");
+                assert!(entries > 0 && more <= SIZE_GAS + CALL_GAS * entries, "{call:?}: {more} gas for {entries}");
             }
         }
     }
