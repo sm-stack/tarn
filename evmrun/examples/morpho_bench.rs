@@ -20,6 +20,17 @@ const BUILDS: [(&str, &str); 4] = [
     ("solc 0.8.34, 999999", "reference/upstream/out/b1-999999/Morpho.bin"),
 ];
 const CALLS: usize = 20_000;
+/// What the random calls are counted by.
+const METHODS: [&str; 17] = [
+    SUPPLY, WITHDRAW, BORROW, REPAY, SUPPLY_COLLATERAL, WITHDRAW_COLLATERAL, LIQUIDATE, FLASH_LOAN, WITH_SIG,
+    "setAuthorization(address,bool)", "accrueInterest(P)", "createMarket(P)", "setFee(P,uint256)",
+    "setFeeRecipient(address)", "setOwner(address)", "enableIrm(address)", "enableLltv(uint256)",
+];
+const VIEWS: [&str; 10] = [
+    "owner()", "feeRecipient()", "DOMAIN_SEPARATOR()", "position(bytes32,address)", "market(bytes32)",
+    "idToMarketParams(bytes32)", "isIrmEnabled(address)", "isLltvEnabled(uint256)", "isAuthorized(address,address)",
+    "nonce(address)",
+];
 
 const OWNER: Address = address!("00000000000000000000000000000000000a11ce");
 /// The account of the private key 1, for which a signature takes one sum.
@@ -660,9 +671,13 @@ impl Pair {
     }
 }
 
+/// How often each selector returned and reverted, and how many calls of
+/// `liquidate` left a bad debt.
+type Ends = (BTreeMap<String, [usize; 2]>, usize);
+
 /// Every random call ends in both builds with the same status, data and logs
 /// and leaves the same storage in Morpho and in all that it calls.
-fn agree(ours: usize, theirs: usize, fork: SpecId) -> BTreeMap<String, [usize; 2]> {
+fn agree(ours: usize, theirs: usize, fork: SpecId) -> Ends {
     let [(ours, at, _), (theirs, there, _)] = [ours, theirs].map(|b| deployed(b, fork));
     assert_eq!(at, there);
     let most = WAD / 1000 * 945;
@@ -677,6 +692,8 @@ fn agree(ours: usize, theirs: usize, fork: SpecId) -> BTreeMap<String, [usize; 2
     first.extend([0, WAD / 10 * 8, most].map(|x| call("enableLltv(uint256)", &[U256::from(x)], None)));
     first.extend(pair.markets.iter().map(|m| call("createMarket(P)", m, None)));
     let mut ends = BTreeMap::new();
+    let liquidated = hash(b"Liquidate(bytes32,address,address,uint256,uint256,uint256,uint256,uint256)");
+    let mut bad = 0;
     for i in 0..first.len() + CALLS {
         let (mut from, mut data) = (OWNER, first.get(i).cloned().unwrap_or_default());
         if i >= first.len() {
@@ -707,31 +724,64 @@ fn agree(ours: usize, theirs: usize, fork: SpecId) -> BTreeMap<String, [usize; 2
         for account in [at, LOAN, COLL, VOID, FALSE, REFUSES, RATE] {
             assert_eq!(pair.ours.storage(account), pair.theirs.storage(account), "{account} after {case}");
         }
+        // The event comes before the callback, so the first is of this call.
+        // Its fourth word is the debt that nobody will repay.
+        let event = a.logs().iter().find(|l| l.address == at && U256::from_be_bytes(l.topics()[0].0) == liquidated);
+        let lost = event.is_some_and(|l| l.data.data[96..128].iter().any(|b| *b != 0));
+        bad += usize::from(lost && name == selector(LIQUIDATE));
         ends.entry(name).or_insert([0; 2])[usize::from(!a.is_success())] += 1;
     }
-    ends
+    (ends, bad)
+}
+
+fn selector(signature: &str) -> String {
+    evmrun::to_hex(&call(signature, &[], None))
+}
+
+/// How the random calls end, by method. The ten views have one row, and so has
+/// what names no method.
+fn ended((ends, bad): &Ends) -> String {
+    let of = |signature: &str| ends.get(&selector(signature)).copied().unwrap_or_default();
+    let add = |a: [usize; 2], b: [usize; 2]| [a[0] + b[0], a[1] + b[1]];
+    let row = |name: &str, [ok, not]: [usize; 2]| format!("| {name} | {} | {} |", grouped(ok as u64), grouped(not as u64));
+    let mut out = vec!["| Random calls | Return | Revert |\n| --- | ---: | ---: |".to_owned()];
+    let mut named = [0; 2];
+    for method in METHODS {
+        named = add(named, of(method));
+        out.push(row(method.split('(').next().unwrap(), of(method)));
+        if method == LIQUIDATE {
+            out.push(format!("| of these, with bad debt | {} | |", grouped(*bad as u64)));
+        }
+    }
+    let views = VIEWS.iter().map(|v| of(v)).fold([0; 2], add);
+    let all = ends.values().copied().fold([0; 2], add);
+    out.push(row("the ten views", views));
+    out.push(row("no such method", [0, 1].map(|k| all[k] - named[k] - views[k])));
+    out.push(row("all", all));
+    out.join("\n")
 }
 
 fn main() {
     let tables = tables();
     println!("{tables}\n");
     println!("{}\n", split());
-    if let [flag, page] = &std::env::args().skip(1).collect::<Vec<_>>()[..] {
-        assert_eq!(flag, "--against");
-        let page = fs::read_to_string(page).unwrap();
-        assert_eq!(rows(&page), rows(&tables), "the tables of the page are not these");
-        println!("The page has these {} rows and no other.\n", rows(&page).len());
+    let page = std::env::args().nth(2).map(|page| fs::read_to_string(page).unwrap());
+    if let Some(page) = &page {
+        assert_eq!(std::env::args().nth(1).unwrap(), "--against");
+        assert_eq!(rows(page), rows(&tables), "the tables of the page are not these");
+        println!("The page has these {} rows and no other.\n", rows(page).len());
     }
-    let methods = [SUPPLY, WITHDRAW, BORROW, REPAY, SUPPLY_COLLATERAL, WITHDRAW_COLLATERAL, LIQUIDATE, FLASH_LOAN, WITH_SIG];
+    let mut runs = Vec::new();
     for (name, fork) in FORKS {
         for theirs in 1..BUILDS.len() {
-            let ends = agree(0, theirs, fork);
-            let sum = |k: usize| ends.values().map(|e| e[k]).sum::<usize>();
-            println!("{name}: {} calls of {} agree with {}, {} that return and {} that revert", sum(0) + sum(1), BUILDS[0].0, BUILDS[theirs].0, sum(0), sum(1));
-            for method in methods {
-                let [ok, not] = ends[&evmrun::to_hex(&call(method, &[], None))];
-                println!("  {}: {ok} and {not}", method.split('(').next().unwrap());
-            }
+            runs.push(agree(0, theirs, fork));
+            println!("{name}: every call of {} agrees with {}", BUILDS[0].0, BUILDS[theirs].0);
         }
+    }
+    assert!(runs.iter().all(|r| *r == runs[0]), "the same calls end in the same way in every run");
+    let ended = ended(&runs[0]);
+    println!("\n{ended}");
+    if let Some(page) = page {
+        assert!(page.contains(&ended), "the page has other counts of the random calls");
     }
 }
