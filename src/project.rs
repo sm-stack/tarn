@@ -45,6 +45,9 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 const DEFAULT_MAX_HEARTBEATS: u64 = 64_000_000;
 
+/// `optimizer_runs` of a manifest without the key.
+const DEFAULT_RUNS: u64 = 200;
+
 const INIT_USAGE: &str = "Usage: tarn init [--tx] <dir>";
 
 const HELP: &str = "New stateful contract: tarn init --tx <dir>
@@ -1119,7 +1122,7 @@ fn execute(args: &[String]) -> Result<()> {
             return Err(usage(HELP));
         }
         let p = open()?;
-        return p.deploy(p.optimizer_runs.unwrap_or(200), Some(url));
+        return p.deploy(p.optimizer_runs.unwrap_or(DEFAULT_RUNS), Some(url));
     }
     let expanded = cmd == "inspect" && rest == ["--expanded"];
     if expanded {
@@ -1137,7 +1140,7 @@ fn execute(args: &[String]) -> Result<()> {
         return Err(usage(HELP));
     }
     let mut p = open()?;
-    let runs = runs.or(p.optimizer_runs).unwrap_or(200);
+    let runs = runs.or(p.optimizer_runs).unwrap_or(DEFAULT_RUNS);
     match cmd.as_str() {
         "inspect" => p.inspect(expanded),
         "check" => p.check(),

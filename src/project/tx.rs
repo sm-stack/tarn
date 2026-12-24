@@ -321,7 +321,7 @@ impl TxProject {
     }
 
     fn asked(&self) -> Asked {
-        Asked { runs: self.optimizer_runs.unwrap_or(500), goal: self.opt }
+        Asked { runs: self.optimizer_runs.unwrap_or(DEFAULT_RUNS), goal: self.opt }
     }
 
     /// The key as a stamp has it. Without the key it is empty.
@@ -570,9 +570,9 @@ mod tests {
             toml::from_str::<TxProject>(&manifest).ok()?.asked().take(&flags).ok().map(|asked| (asked.runs, asked.goal))
         };
 
-        assert_eq!(asked("", &[]), Some((500, Goal::Gas)));
-        assert_eq!(asked("opt = \"size\"\noptimizer_runs = 200", &[]), Some((200, Goal::Size)));
-        assert_eq!(asked("opt = \"size\"", &["--opt", "gas"]), Some((500, Goal::Gas)));
+        assert_eq!(asked("", &[]), Some((200, Goal::Gas)));
+        assert_eq!(asked("opt = \"size\"\noptimizer_runs = 500", &[]), Some((500, Goal::Size)));
+        assert_eq!(asked("opt = \"size\"", &["--opt", "gas"]), Some((200, Goal::Gas)));
         assert_eq!(asked("", &["--opt", "size", "--runs", "7"]), Some((7, Goal::Size)));
         for flags in [&["--opt", "fast"][..], &["--opt"], &["--runs", "x"], &["--size", "1"], &["--opt", "gas", "--opt", "size"]] {
             assert_eq!(asked("", flags), None, "{flags:?}");
