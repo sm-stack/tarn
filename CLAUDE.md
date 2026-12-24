@@ -44,6 +44,7 @@ make check                             # Rules, examples and ABI proofs in one q
 make check-tx                          # The stateful projects alone and their gas against docs/design/tx-gas.md, for a change to formal/Tarn/Tx
 make check-ethlib                      # tarn audit --ethlib on four projects and what it refuses, serial, after check-bridge
 make check-ethlib-glamsterdam          # The same with --fork glamsterdam, on five projects
+make check-morpho                      # Build and proofs of benchmarks/morpho-blue alone, not part of check
 make -C tests/do check                 # Lean proofs, tamper rejection, EVM comparison and packaging
 make -C tests/do regen                 # Rebuild the proved artifact
 make -C tests/do proofs                # Rewrite only its Lean proof
@@ -82,7 +83,7 @@ the Rust check (`lift.rs`) runs first.
 - `examples/` contains clz, highlevel, rom, swar and the stateful vault. Find
   the SWAR example in `examples/highlevel/baby` and measurements in
   `examples/swar`.
-- `benchmarks/` has the stateful erc20 and 11 stateless benchmarks covering
+- `benchmarks/` has the stateful erc20 and morpho-blue and 11 stateless benchmarks covering
   airbender, broadcaster, curve-stableswap, falcon512, lean-sphincs-144,
   lean-sphincs-160, lean-xmss-160, mldsa, nitro-p384, ziren and zklighter.
 - `tests/` contains straight, control, hash, do, array and meaning rule

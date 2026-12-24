@@ -1,5 +1,5 @@
 # check      the build and its theorems, Spec.lean, then the storage lock.
-#            Needs no network. The root Makefile runs it.
+#            Needs no network. `make check-morpho` at the root runs it.
 # fetch      Morpho Blue at the revisions below, compared with
 #            reference/upstream.sha256. Needs the network once. Fails where
 #            the code of the pinned main is not the code of v1.0.0.

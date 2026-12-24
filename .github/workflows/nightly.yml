@@ -90,7 +90,9 @@ jobs:
   benchmarks:
     name: Audit benchmark (${{ matrix.bench }})
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    # morpho-blue proves its table once and replays it, and then runs the
+    # original's tests and 120,078 random calls.
+    timeout-minutes: ${{ matrix.bench == 'morpho-blue' && 180 || 90 }}
     strategy:
       fail-fast: false
       matrix:
@@ -98,6 +100,7 @@ jobs:
           - curve-stableswap
           - broadcaster
           - falcon512
+          - morpho-blue
     env:
       LEAN_NUM_THREADS: 2
       CHECK_JOBS: 2
@@ -137,6 +140,7 @@ jobs:
           make lean
 
       - name: Build, verify, audit, and Forge-test ${{ matrix.bench }}
+        if: matrix.bench != 'morpho-blue'
         working-directory: benchmarks/${{ matrix.bench }}
         run: |
           export PATH="$GITHUB_WORKSPACE/target/release:$PATH"
@@ -144,3 +148,26 @@ jobs:
           tarn build --strict-trials -j 2 --opt-jobs 2
           tarn audit --no-cache -j 2
           forge test -vv
+
+      - name: Fetch both versions of solc
+        if: matrix.bench == 'morpho-blue'
+        run: |
+          while read -r version commit sha; do
+            dir="$RUNNER_TEMP/svm/$version"
+            mkdir -p "$dir"
+            curl -fsSL -o "$dir/solc-$version" \
+              "https://binaries.soliditylang.org/linux-amd64/solc-linux-amd64-v$version+commit.$commit"
+            echo "$sha  $dir/solc-$version" | sha256sum -c -
+            chmod +x "$dir/solc-$version"
+          done <<'EOF'
+          0.8.19 7dd6d404 7a5c1d3dc9a8eba62bb2ec37192c9178ae5fe8a54a56e5573fd3c9c17cd9eb48
+          0.8.34 80d5c536 d40adc6f9fdbb22a97d32a02fa05688bf2ee7886affc48c9851b0afd4a726b39
+          EOF
+
+      - name: Audit Morpho Blue, run the original's tests and compare
+        if: matrix.bench == 'morpho-blue'
+        working-directory: benchmarks/morpho-blue
+        run: |
+          make audit
+          make suite SVM="$RUNNER_TEMP/svm"
+          make compare SVM="$RUNNER_TEMP/svm"
