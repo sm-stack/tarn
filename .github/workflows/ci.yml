@@ -13,81 +13,121 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# One set for every job: the key of the Rust cache has the CARGO_* ones in it.
+env:
+  LEAN_NUM_THREADS: 2
+  CHECK_JOBS: 4
+  CARGO_BUILD_JOBS: 4
+  RAYON_NUM_THREADS: 4
+
+# What `make check` runs, in six jobs after one that builds what they share.
+# The Makefile says which directory is in which (`make list-shards`). A pull
+# request runs the jobs that its files can change. A push to main and a run by
+# hand skip nothing, and `ci-ok` fails if they did.
 jobs:
   changes:
     name: Detect changed areas
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
-      compiler: ${{ steps.filter.outputs.compiler }}
-      website: ${{ steps.filter.outputs.website }}
+      shared: ${{ steps.filter.outputs.shared }}
+      rust_a: ${{ steps.filter.outputs.rust_a }}
+      rust_b: ${{ steps.filter.outputs.rust_b }}
+      tx_a: ${{ steps.filter.outputs.tx_a }}
+      tx_b: ${{ steps.filter.outputs.tx_b }}
+      stateless: ${{ steps.filter.outputs.stateless }}
+      fixtures: ${{ steps.filter.outputs.fixtures }}
       morpho: ${{ steps.filter.outputs.morpho }}
+      website: ${{ steps.filter.outputs.website }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
+      - name: Check that the shards are the whole queue
+        run: make check-shards
       - id: filter
+        shell: bash
         env:
           EVENT_NAME: ${{ github.event_name }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
+          shards="rust_a rust_b tx_a tx_b stateless fixtures"
+          want=" "
           if [ "$EVENT_NAME" != "pull_request" ]; then
-            echo "compiler=true" >> "$GITHUB_OUTPUT"
-            echo "website=true" >> "$GITHUB_OUTPUT"
-            echo "morpho=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          CHANGED=$(git diff --name-only "$BASE_SHA"...HEAD)
-          if echo "$CHANGED" | grep -qvE '^(website/|skills/|\.claude-plugin/|README\.md$|AGENTS\.md$|docs/|\.github/workflows/docs\.yml$)'; then
-            echo "compiler=true" >> "$GITHUB_OUTPUT"
+            want=" $shards morpho website "
           else
-            echo "compiler=false" >> "$GITHUB_OUTPUT"
+            lists=$(make -s list-shards)
+            # Without --no-renames a file that moved shows only its new name.
+            changed=$(git diff --name-only --no-renames "$BASE_SHA"...HEAD)
+            while IFS= read -r file; do
+              # A file that no line knows runs all six.
+              jobs=$shards
+              dir=$(cut -d/ -f1,2 <<< "$file")
+              listed=$(awk -v dir="$dir" '$2 == dir { print $1 }' <<< "$lists")
+              case "$file" in
+                website/*|skills/*|.claude-plugin/*|README.md|AGENTS.md|.github/workflows/docs.yml) jobs= ;;
+                # check-tutorial follows the guide, check-tx-gas reads the table.
+                docs/user-guide.md) jobs="fixtures" ;;
+                docs/design/tx-gas.md) jobs="tx_a tx_b" ;;
+                docs/*) jobs= ;;
+                # A unit test reads the caps of the macro files in it.
+                CLAUDE.md) jobs="rust_a rust_b" ;;
+                # Packages of the Rust workspace.
+                tests/*/rust/*) ;;
+                # Projects that a Rust test or the tutorial builds as well.
+                tests/erc20/*|examples/rom/*) jobs="${listed:-$shards} rust_b" ;;
+                examples/vault/*) jobs="${listed:-$shards} fixtures" ;;
+                tests/*|examples/*|benchmarks/erc20/*) jobs=${listed:-$shards} ;;
+                # Has a job of its own.
+                benchmarks/morpho-blue/*) jobs= ;;
+                # `tarn check` of each, and the Rust tests that read some.
+                benchmarks/*) jobs="stateless rust_a rust_b" ;;
+              esac
+              want="$want$jobs "
+            done <<< "$changed"
+            if grep -qE '^(website/|skills/|\.claude-plugin/|\.github/workflows/ci\.yml$)' <<< "$changed"; then
+              want="${want}website "
+            fi
+            # What makes and proves a large table. The nightly run has the rest.
+            if grep -qE '^(formal/Tarn/Tx/|src/codegen|src/project/tx|benchmarks/morpho-blue/|\.github/workflows/ci\.yml$)' <<< "$changed"; then
+              want="${want}morpho "
+            fi
           fi
-          if echo "$CHANGED" | grep -qE '^(website/|skills/|\.claude-plugin/|\.github/workflows/ci\.yml$)'; then
-            echo "website=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "website=false" >> "$GITHUB_OUTPUT"
-          fi
-          # What makes and proves a large table. The nightly run has the rest.
-          if echo "$CHANGED" | grep -qE '^(formal/Tarn/Tx/|src/codegen|src/project/tx|benchmarks/morpho-blue/)'; then
-            echo "morpho=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "morpho=false" >> "$GITHUB_OUTPUT"
-          fi
+          shared=false
+          for job in $shards morpho website; do
+            case "$want" in
+              *" $job "*) run=true ;;
+              *) run=false ;;
+            esac
+            if [ "$run" = true ] && [ "$job" != website ]; then shared=true; fi
+            echo "$job=$run" | tee -a "$GITHUB_OUTPUT"
+          done
+          echo "shared=$shared" | tee -a "$GITHUB_OUTPUT"
 
-  rust-unit:
-    name: Rust unit tests
+  # Writes the two caches that the jobs below only read.
+  build-lean:
+    name: Build the optimizer & the Lean library
     needs: changes
-    if: needs.changes.outputs.compiler == 'true'
+    if: needs.changes.outputs.shared == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 45
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - &checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Guard Lean sources against forbidden constructs
+        run: |
+          if git grep -nE '\b(sorry|native_decide)\b|^[[:space:]]*(private[[:space:]]+)?axiom\b' -- \
+            'formal/Tarn/*.lean' 'formal/Tarn/**/*.lean' 'formal/Test/**/*.lean' 'tests/**/*.lean' 'examples/**/*.lean' 'benchmarks/**/*.lean'; then
+            echo "Forbidden proof construct found in Lean sources" >&2
+            exit 1
+          fi
+      - &rust
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-      - name: Run pure Rust library and binary unit tests
-        run: cargo test --release --workspace --lib --bins
-
-  lean-check:
-    name: Full compiler, Lean kernel & Foundry check
-    needs: changes
-    if: needs.changes.outputs.compiler == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
-    env:
-      LEAN_NUM_THREADS: 2
-      CHECK_JOBS: 4
-      CARGO_BUILD_JOBS: 4
-      RAYON_NUM_THREADS: 4
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-      - uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1
         with:
-          version: v1.7.1
-
-      - name: Restore elan and Lean build artifacts
+          shared-key: ci
+      - &lean-cache
+        name: Restore elan and Lean build artifacts
         id: lean-cache
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
@@ -98,8 +138,8 @@ jobs:
           restore-keys: |
             lean-${{ runner.os }}-${{ hashFiles('formal/lean-toolchain', 'formal/lakefile.toml') }}-
             lean-${{ runner.os }}-
-
-      - name: Install elan (pinned) and Lean toolchain
+      - &elan
+        name: Install elan (pinned) and Lean toolchain
         run: |
           if ! command -v elan >/dev/null 2>&1; then
             curl -sSf https://raw.githubusercontent.com/leanprover/elan/58e8d545e33641f66dbcbd22c4283109e71757be/elan-init.sh \
@@ -107,19 +147,9 @@ jobs:
           fi
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
           "$HOME/.elan/bin/elan" toolchain install "$(cat formal/lean-toolchain)"
-
-      - name: Guard Lean sources against forbidden constructs
-        run: |
-          if git grep -nE '\b(sorry|native_decide)\b|^[[:space:]]*(private[[:space:]]+)?axiom\b' -- \
-            'formal/Tarn/*.lean' 'formal/Tarn/**/*.lean' 'formal/Test/**/*.lean' 'tests/**/*.lean' 'examples/**/*.lean' 'benchmarks/**/*.lean'; then
-            echo "Forbidden proof construct found in Lean sources" >&2
-            exit 1
-          fi
-
-      - name: Build Lean library, Test suite, and tarn-gen-worker
-        run: make lean
-
-      - name: Save Lean build cache immediately
+      - name: Build the optimizer, the Lean library, its tests and tarn-gen-worker
+        run: make build lean opcodes
+      - name: Save Lean build cache
         if: steps.lean-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
@@ -128,9 +158,138 @@ jobs:
             formal/.lake/build
           key: ${{ steps.lean-cache.outputs.cache-primary-key }}
 
-      - name: Run full make check (with wall-clock and peak RSS telemetry)
-        run: /usr/bin/time -v make check
+  rust-a:
+    name: "Rust: unit, differential & regression tests"
+    needs: [changes, build-lean]
+    if: needs.changes.outputs.rust_a == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - *checkout
+      - *rust
+      - &rust-cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: ci
+          save-if: false
+      - &foundry
+        uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1
+        with:
+          version: v1.7.1
+      - *lean-cache
+      - *elan
+      - name: Run every Rust test but the project suite
+        run: |
+          make lean
+          /usr/bin/time -v make test-units
 
+  rust-b:
+    name: "Rust: project tests"
+    needs: [changes, build-lean]
+    if: needs.changes.outputs.rust_b == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - *checkout
+      - *rust
+      - *rust-cache
+      - *foundry
+      - *lean-cache
+      - *elan
+      - name: Run the project suite
+        run: |
+          make lean
+          /usr/bin/time -v make test-project
+
+  tx-a:
+    name: "Check: stateful projects & their Solidity export"
+    needs: [changes, build-lean]
+    if: needs.changes.outputs.tx_a == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - *checkout
+      - *rust
+      - *rust-cache
+      - *foundry
+      - *lean-cache
+      - *elan
+      - name: Run the shard (with wall-clock and peak RSS telemetry)
+        run: /usr/bin/time -v make check-shard-tx-a
+      # For `tx-gas`, which reads projects of both shards.
+      - name: Pack the bytes that this shard proved
+        run: |
+          find tests -path '*/out/*' \( -name Witness.hex -o -name Creation.hex \) -print0 \
+            | tar --null --files-from=- -cf "$RUNNER_TEMP/tx-a.tar"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: tx-a-bytes
+          path: ${{ runner.temp }}/tx-a.tar
+          retention-days: 1
+          if-no-files-found: error
+
+  tx-b:
+    name: "Check: the other stateful projects"
+    needs: [changes, build-lean]
+    if: needs.changes.outputs.tx_b == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - *checkout
+      - *rust
+      - *rust-cache
+      - *foundry
+      - *lean-cache
+      - *elan
+      - name: Run the shard (with wall-clock and peak RSS telemetry)
+        run: /usr/bin/time -v make check-shard-tx-b
+      # For `tx-gas`, which reads projects of both shards.
+      - name: Pack the bytes that this shard proved
+        run: |
+          find tests -path '*/out/*' \( -name Witness.hex -o -name Creation.hex \) -print0 \
+            | tar --null --files-from=- -cf "$RUNNER_TEMP/tx-b.tar"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: tx-b-bytes
+          path: ${{ runner.temp }}/tx-b.tar
+          retention-days: 1
+          if-no-files-found: error
+
+  tx-gas:
+    name: Gas of the stateful projects
+    needs: [changes, tx-a, tx-b]
+    if: needs.changes.outputs.tx_a == 'true' && needs.changes.outputs.tx_b == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - *checkout
+      - *rust
+      - *rust-cache
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: tx-*-bytes
+          path: ${{ runner.temp }}/bytes
+          merge-multiple: true
+      - name: Compare with docs/design/tx-gas.md
+        run: |
+          for part in tx-a tx-b; do tar -xf "$RUNNER_TEMP/bytes/$part.tar"; done
+          make check-tx-gas
+
+  stateless:
+    name: "Check: stateless suites, examples & benchmark frontends"
+    needs: [changes, build-lean]
+    if: needs.changes.outputs.stateless == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - *checkout
+      - *rust
+      - *rust-cache
+      - *foundry
+      - *lean-cache
+      - *elan
+      - name: Run the shard (with wall-clock and peak RSS telemetry)
+        run: /usr/bin/time -v make check-shard-stateless
       - name: Check all benchmark frontends (tarn check)
         run: |
           make -C benchmarks/lean-xmss-160 fetch
@@ -152,43 +311,75 @@ jobs:
             (cd "$dir" && "$GITHUB_WORKSPACE/target/release/tarn" check)
           done
 
+  fixtures:
+    name: "Check: high-level fixtures & tutorial"
+    needs: [changes, build-lean]
+    if: needs.changes.outputs.fixtures == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - *checkout
+      - *rust
+      - *rust-cache
+      - *foundry
+      - *lean-cache
+      - *elan
+      - name: Run the shard (with wall-clock and peak RSS telemetry)
+        run: /usr/bin/time -v make check-shard-fixtures
+
   morpho-check:
     name: Morpho Blue build & proofs
-    needs: changes
+    needs: [changes, build-lean]
     if: needs.changes.outputs.morpho == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 90
-    env:
-      LEAN_NUM_THREADS: 2
-      CARGO_BUILD_JOBS: 4
-      RAYON_NUM_THREADS: 4
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-      # lean-check writes this cache.
-      - name: Restore elan and Lean build artifacts
+      - *checkout
+      - *rust
+      - *rust-cache
+      - *lean-cache
+      - *elan
+      - name: Compile Morpho Blue and check its storage layout
+        run: /usr/bin/time -v make check-morpho-code
+
+      # Every file that Statements and Spec are checked from. Spec imports
+      # Statements, so one key covers both.
+      - name: Hash what the proofs read
+        id: inputs
+        shell: bash
+        run: |
+          project=benchmarks/morpho-blue
+          hash=$({
+            git ls-files formal/Tarn formal/Tarn.lean formal/lakefile.toml formal/lake-manifest.json formal/lean-toolchain
+            git ls-files "$project/formal" "$project/Tarn.toml" "$project/storage.lock.json"
+            printf "$project/formal/%s\n" Witness.lean Witness.hex Creation.lean
+          } | LC_ALL=C sort -u | xargs sha256sum | sha256sum | cut -d' ' -f1)
+          echo "key=morpho-proved-$hash" | tee -a "$GITHUB_OUTPUT"
+
+      # Only a pull request may skip. It sees what main saved and what its own
+      # earlier runs did, never another pull request's.
+      - name: Look for a run that proved the same
+        id: proved
+        if: github.event_name == 'pull_request'
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
-          path: |
-            ~/.elan
-            formal/.lake/build
-          key: lean-${{ runner.os }}-${{ hashFiles('formal/lean-toolchain', 'formal/lakefile.toml', 'formal/Tarn/**/*.lean', 'formal/Test/**/*.lean', 'formal/Test.lean') }}
-          restore-keys: |
-            lean-${{ runner.os }}-${{ hashFiles('formal/lean-toolchain', 'formal/lakefile.toml') }}-
-            lean-${{ runner.os }}-
+          path: target/morpho-proved
+          key: ${{ steps.inputs.outputs.key }}
+      - name: Skip the proofs
+        if: steps.proved.outputs.cache-hit == 'true'
+        run: echo "Morpho proof inputs unchanged from green $(cat target/morpho-proved); skipping Statements replay"
 
-      - name: Install elan (pinned) and Lean toolchain
+      - name: Check the proofs and export
+        if: steps.proved.outputs.cache-hit != 'true'
         run: |
-          if ! command -v elan >/dev/null 2>&1; then
-            curl -sSf https://raw.githubusercontent.com/leanprover/elan/58e8d545e33641f66dbcbd22c4283109e71757be/elan-init.sh \
-              | sh -s -- -y --no-modify-path --default-toolchain none
-          fi
-          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
-          "$HOME/.elan/bin/elan" toolchain install "$(cat formal/lean-toolchain)"
-
-      - name: Build Morpho Blue and check its proofs
-        run: /usr/bin/time -v make check-morpho
+          /usr/bin/time -v make check-morpho-proof
+          echo "$GITHUB_REF_NAME" > target/morpho-proved
+      - name: Remember what was proved
+        if: steps.proved.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: target/morpho-proved
+          key: ${{ steps.inputs.outputs.key }}
 
   website-and-skills:
     name: Website build & skill validation
@@ -227,3 +418,20 @@ jobs:
           bun install --frozen-lockfile
           bunx tsc --noEmit
           bun run build
+
+  # The one check for a branch rule to require.
+  ci-ok:
+    name: CI OK
+    if: always()
+    needs: [changes, build-lean, rust-a, rust-b, tx-a, tx-b, tx-gas, stateless, fixtures, morpho-check, website-and-skills]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require that no job failed, and outside a pull request that none was skipped
+        shell: bash
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          PASSES: ${{ github.event_name == 'pull_request' && '["success","skipped"]' || '["success"]' }}
+        run: |
+          jq -r 'to_entries[] | "\(.value.result)\t\(.key)"' <<< "$NEEDS"
+          jq -e --argjson passes "$PASSES" 'all(.[]; .result as $r | $passes | index($r) != null)' <<< "$NEEDS" > /dev/null
