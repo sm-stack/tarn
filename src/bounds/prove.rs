@@ -116,7 +116,17 @@ impl<'a> Ctx<'a> {
         self.prove(l, r)
     }
 
-    /// A candidate length from an allocation or a previous loop's exit.
+    /// Literals that array `a` may be at least as long as, the largest
+    /// first. Only guesses: each is still owed as any other bound.
+    pub(super) fn length_floors(&self, a: u32) -> Vec<u128> {
+        let mut out = if self.wide { self.wide_floors(a, 4) } else { self.length_floor(a).into_iter().collect() };
+        out.sort_unstable_by(|x, y| y.cmp(x));
+        out.dedup();
+        out.truncate(8);
+        out
+    }
+
+    /// The length from an allocation or a previous loop's exit.
     pub(super) fn length_floor(&self, a: u32) -> Option<u128> {
         let a = root(self.g, a);
         if let FNode::ANew(n, _) = self.g.nodes[a as usize] {
@@ -137,12 +147,68 @@ impl<'a> Ctx<'a> {
             .max()
     }
 
+    /// What `a` and each array known to be no longer is made with, is known
+    /// to have, or has by a test of its length. A choice has the least of
+    /// what its sides have, which is owed in vain today: the checker has no
+    /// rule for the length of a choice of two unrelated arrays.
+    pub(super) fn wide_floors(&self, a: u32, depth: usize) -> Vec<u128> {
+        let mut class = vec![root(self.g, a)];
+        let mut out = Vec::new();
+        let mut next = 0;
+        while let Some(&a) = class.get(next) {
+            next += 1;
+            match self.g.nodes[a as usize] {
+                FNode::ANew(n, _) => {
+                    out.extend(fixed_value(self.g, n, 4));
+                    out.extend(self.word_floors(|x| x == n));
+                }
+                FNode::AIte(_, x, y) if depth > 0 => {
+                    let most = |side| self.wide_floors(side, depth - 1).into_iter().max();
+                    out.extend(most(x).zip(most(y)).map(|(x, y)| x.min(y)));
+                }
+                _ => {}
+            }
+            out.extend(self.word_floors(|x| matches!(self.g.nodes[x as usize], FNode::ALen(b) if root(self.g, b) == a)));
+            for b in &self.known {
+                let Bound::Le(l, r) = b else { continue };
+                if !matches!(r.ts.as_slice(), &[(Qty::Len(b), 1)] if r.k == 0 && root(self.g, b) == a) {
+                    continue;
+                }
+                match l.ts.as_slice() {
+                    [] => out.push(l.k),
+                    &[(Qty::Len(b), 1)] if !class.contains(&root(self.g, b)) => class.push(root(self.g, b)),
+                    _ => {}
+                }
+            }
+        }
+        out
+    }
+
+    /// The literals known to be at most a node that `of` accepts.
+    fn word_floors<'b>(&'b self, of: impl Fn(u32) -> bool + 'b) -> impl Iterator<Item = u128> + 'b {
+        self.known.iter().filter_map(move |b| {
+            let Bound::Le(l, r) = b else { return None };
+            if !matches!(r.ts.as_slice(), &[(Qty::Node(x), 1)] if r.k == 0 && of(x)) {
+                return None;
+            }
+            match l.ts.as_slice() {
+                [] => Some(l.k),
+                &[(Qty::Node(n), 1)] => match self.g.nodes[n as usize] {
+                    FNode::Num(k) => small(k)?.checked_add(l.k),
+                    _ => None,
+                },
+                _ => None,
+            }
+        })
+    }
+
     /// Prove x + 1 ≤ length using a literal length invariant. Walk the
     /// index backwards, scaling a fact once rather than searching k levels
     /// for k copies of it. Every substitution names a fact already known.
     pub(super) fn fixed_index(&self, x: u32, a: u32) -> Option<Uses> {
-        let limit = self.length_floor(a)?;
-        let mut uses = self.prove_shape(&Side::num(limit), &Side::one(Qty::Len(a)), true)?;
+        let (limit, mut uses) = self.length_floors(a).into_iter().find_map(|k| {
+            Some((k, self.prove_shape(&Side::num(k), &Side::one(Qty::Len(a)), true)?))
+        })?;
         let (end, proof) = self.exclusive(x)?;
         uses.extend(proof);
         (end <= limit).then_some(uses)

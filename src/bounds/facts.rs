@@ -23,6 +23,7 @@ impl<'a> Ctx<'a> {
             index: HashMap::new(),
             tried: HashSet::new(),
             more: false,
+            wide: false,
         };
         hyps.iter().for_each(|b| ctx.hyp(b.clone()));
         ctx

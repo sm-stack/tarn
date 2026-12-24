@@ -40,6 +40,7 @@ impl<'a> Finder<'a> {
         let g = self.unit_graph(unit);
         let mut ctx = Ctx::new(g, ctr, hyps);
         ctx.more = self.more;
+        ctx.wide = self.wide;
         ctx.hot = self.hot;
         ctx.word_bounds = self.word_bounds;
         ctx.stride_bounds = self.stride_bounds;
@@ -104,8 +105,13 @@ impl<'a> Finder<'a> {
                         let cert = ctx.cert(&[uses]);
                         self.free[unit].insert(id);
                         self.lines[unit].push(format!("BG {unit} {x} {a} ; {}", cert_text(&cert)));
-                    } else if unit == 0 {
-                        at.insert(id, ctx.clone());
+                    } else {
+                        if self.fixed && !self.wide && ctx.wide_floors(a, 4).into_iter().max() > ctx.length_floor(a) {
+                            self.told.insert(unit);
+                        }
+                        if unit == 0 {
+                            at.insert(id, ctx.clone());
+                        }
                     }
                 }
                 FNode::Loop(l, _) | FNode::WLoop(l, _) | FNode::ALoop(l, _) if seen.insert(l) => {
@@ -168,6 +174,43 @@ impl<'a> Finder<'a> {
                 .filter(|c| owed(ctx, c).is_some())
                 .collect(),
         };
+        // A remote transform must accept every payload length. Internal
+        // counted loops and local allocations retain their own bounds.
+        let remote = self.satellites
+            && spec.count.is_none()
+            && arrays == 1
+            && spec.init.is_empty()
+            && body.next.is_empty()
+            && body.anext.len() == 1;
+        let mut lengths = Vec::new();
+        if self.fixed && !remote {
+            for (j, (&array, &arg)) in p.arrays.iter().zip(&spec.ainit).enumerate() {
+                let Some(a) = array else { continue };
+                if !self.wide {
+                    let most = ctx.wide_floors(arg, 4).into_iter().max();
+                    let known = self.floors.entry((b, j)).or_default();
+                    known.insert((unit, l), most.unwrap_or(0));
+                    // Or a caller has less than another, which one guess
+                    // for the first of them does not say.
+                    if most.is_some() && (most > ctx.length_floor(arg) || known.values().any(|&k| Some(k) != most)) {
+                        self.told.insert(b + 1);
+                    }
+                    if fixed {
+                        continue;
+                    }
+                }
+                let floor = |k| Bound::Le(Side::num(k), Side::one(Qty::Len(a)));
+                let shown = ctx.length_floors(arg).into_iter().find(|&k| owed(ctx, &floor(k)).is_some());
+                let Some(mut k) = shown else { continue };
+                if self.wide && shared {
+                    // The least of what each place that names it gives.
+                    let known = self.floors.entry((b, j)).or_default();
+                    known.insert((unit, l), k);
+                    k = known.values().copied().min().unwrap_or(k);
+                }
+                lengths.push(floor(k));
+            }
+        }
         // Guess tight bounds on literal arguments and array lengths.
         // Entry and every turn must prove them just like any other shape.
         if self.fixed && !fixed {
@@ -254,19 +297,7 @@ impl<'a> Finder<'a> {
                     }
                 }
             }
-            // A remote transform must accept every payload length. Internal
-            // counted loops and local allocations retain their own bounds.
-            let remote = self.satellites
-                && spec.count.is_none()
-                && arrays == 1
-                && spec.init.is_empty()
-                && body.next.is_empty()
-                && body.anext.len() == 1;
-            for (&array, &arg) in p.arrays.iter().zip(&spec.ainit).filter(|_| !remote) {
-                if let (Some(a), Some(k)) = (array, ctx.length_floor(arg)) {
-                    guess(Bound::Le(Side::num(k), Side::one(Qty::Len(a))));
-                }
-            }
+            lengths.into_iter().for_each(&mut guess);
         }
         // What a turn leaves of a quantity, and the bounds a turn keeps.
         let turned = |q: Qty| -> Option<Qty> {
@@ -571,10 +602,10 @@ pub(super) fn find_with(
     graph: &FGraph,
     bodies: &[Body],
     requires: &[Requirement],
-    more: bool,
+    (more, wide): (bool, bool),
     sites: Vec<usize>,
     options: crate::arrays::Options,
-) -> Found {
+) -> (Found, HashSet<usize>) {
     let units = bodies.len() + 1;
     let mut maxima = HashMap::new();
     for g in std::iter::once(graph).chain(bodies.iter().map(|b| &b.graph)) {
@@ -594,6 +625,9 @@ pub(super) fn find_with(
         }
     }
     let mut finder = Finder {
+        wide,
+        floors: HashMap::new(),
+        told: HashSet::new(),
         satellites: options.satellites,
         maxima,
         stops: options.stops,
@@ -616,6 +650,13 @@ pub(super) fn find_with(
         cuts: vec![HashMap::new(); units],
         lines: vec![Vec::new(); units],
     };
+    // The first place that names a shared body guesses for all of them, so
+    // go through them once to see what each has.
+    if wide {
+        finder.unit(0, &[], None);
+        finder.inv.fill(None);
+        finder.guards.clear();
+    }
     // Rebuild entry, exit and access certificates after any weakening.
     // Each replay removes at least one shared hypothesis, so this ends.
     loop {
@@ -625,12 +666,13 @@ pub(super) fn find_with(
             break;
         }
     }
-    Found {
+    let found = Found {
         guards: finder.guards,
         free: finder.free,
         held: finder.held,
         stores: finder.stores,
         cuts: finder.cuts,
         lines: finder.lines.into_iter().flatten().collect(),
-    }
+    };
+    (found, finder.told)
 }
