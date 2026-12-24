@@ -63,4 +63,75 @@ tx_dispatch apart [Joined.turn, Joined.walk]
 set_option tarn.joins 0 in
 tx_dispatch met [Joined.turn, Joined.walk]
 
+/-! ### Which methods have a join -/
+
+/-- One word more after the `if`. -/
+@[external "little(uint256)"]
+def little (x : U256) : Tx Unit := do
+  if x < 9 then sstore 0 1 else sstore 1 1
+  sstore 2 x.val
+  sstore 3 x.val
+
+@[external "much(uint256)"]
+def much (x : U256) : Tx Unit := do
+  if x < 9 then sstore 0 1 else sstore 1 1
+  sstore 2 x.val
+  sstore 3 x.val
+  sstore 4 x.val
+  sstore 5 x.val
+  sstore 6 x.val
+  sstore 7 x.val
+
+/-- How many joins a table has. -/
+private def joins : DAG.Flow → Nat
+  | .branch _ a b p => 1 + joins a + joins b + joins p
+  | .choose _ a b => joins a + joins b
+  | .method p | .require _ _ p | .read _ _ p | .arg _ _ p | .write _ _ _ p | .ask _ _ _ p | .reply _ _ p | .alias _ _ p => joins p
+  | _ => 0
+
+/-! The limit is of a method and not of the table: `much` alone repeats more
+    than four steps. -/
+
+tx_dispatch neither [little, much]
+set_option tarn.joins 4 in
+tx_dispatch one [little, much]
+set_option tarn.joins 4 in
+tx_dispatch alone [little]
+set_option tarn.joins 0 in
+tx_dispatch both [little, much]
+#guard joins neither.specialized.read.body == 0
+#guard joins one.specialized.read.body == 1 && joins alone.specialized.read.body == 0
+#guard joins both.specialized.read.body == 2
+
+/-! ### A reply from before a side that calls -/
+
+/-- Only the side without a call reads it, so what follows is repeated. -/
+@[external "first(address,uint256)(uint256)"]
+def first (to : Address) (x : U256) : Tx (List Nat) := do
+  let r ← Tx.call to.val 0 (W - 1) []
+  succeed r
+  let mut called : Bool := false
+  if x < 9 then
+    succeed (← Tx.call to.val 0 (W - 1) [])
+    called := true
+  sstore 0 x.val
+  if called then return [0]
+  return [(← replyWord r.2 0).val]
+set_option tarn.joins 0 in
+tx_dispatch reads [first]
+#guard joins reads.specialized.read.body == 0
+
+@[external "late(address,uint256)(uint256)"]
+def late (to : Address) (x : U256) : Tx (List Nat) := do
+  let r ← Tx.call to.val 0 (W - 1) []
+  succeed r
+  if x < 9 then succeed (← Tx.call to.val 0 (W - 1) [])
+  sstore 0 x.val
+  return [(← replyWord r.2 0).val]
+/-- error: a reply is read after another call replaced it -/
+#guard_msgs in tx_dispatch lates [late]
+set_option tarn.joins 0 in
+/-- error: a reply is read after another call replaced it -/
+#guard_msgs in tx_dispatch later [late]
+
 end Test.Tx.Joined

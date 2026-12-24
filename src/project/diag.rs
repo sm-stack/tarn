@@ -53,7 +53,7 @@ const TX_HINTS: &[(&str, &[&str], &str)] = &[
     ("E019", &["Element Tx.Byte"], "A CallBytes is not read by the byte. Test its `.len`, and send it on with `Tx.forward`."),
     ("E019", &["the input of a call is"], "`Tx.forward` writes `bytes` as the last argument, and nothing goes after it. Words go into its list, before the bytes."),
     ("E019", &["a hash takes at most", "LOG data exceeds", "LOG takes at most"], "A hash takes seven parts, and an event seven data words and three indexed fields. Split it."),
-    ("E019", &["a reply is read after"], "Bind the words of a reply before the next external call."),
+    ("E019", &["a reply is read after", "a reply from before"], "Bind the words of a reply before the next external call."),
     ("E019", &["an entry embeds one initcode"], "Create every child of an entry from one initcode."),
     ("E019", &["name the arms"], "In Statements.lean the list of names after `states` is one of your choice. Without it each arm of the code is called after its method."),
     ("E019", &["two parameters are called"], "The ABI and Solidity know a parameter by its name. Give each its own."),

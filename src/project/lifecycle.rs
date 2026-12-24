@@ -84,6 +84,33 @@ fn a_new_tx_project_ships_and_passes_forge_test_as_it_is() {
     assert!(log.contains("[E019] formal/Main.lean:") && log.contains("Give a literal its type"), "{log}");
 }
 
+/// A method with an `if` before its end is laid out in one way with
+/// `join_after = 0` and in another without the key.
+#[test]
+fn a_change_of_join_after_asks_for_a_build() {
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let tmp = tempfile::tempdir().unwrap();
+    let project = tmp.path().join("joined");
+    tarn(tmp.path(), &["init", "--tx", "joined"], true);
+    let main = project.join("formal/Main.lean");
+    let counter = fs::read_to_string(&main).unwrap();
+    let step = counter.replace("← caller\n", "← caller\n  if sender < 9 then sstore 7 1 else sstore 8 1\n");
+    assert_ne!(step, counter);
+    fs::write(&main, step).unwrap();
+    tarn(&project, &["build"], true);
+    tarn(&project, &["verify"], true);
+    let twice = fs::read_to_string(project.join("out/Witness.hex")).unwrap();
+    let manifest = fs::read_to_string(project.join("Tarn.toml")).unwrap();
+
+    fs::write(project.join("Tarn.toml"), format!("{manifest}join_after = 0\n")).unwrap();
+    let refused = tarn(&project, &["verify"], false);
+    tarn(&project, &["build"], true);
+    tarn(&project, &["verify"], true);
+
+    assert!(refused.contains("another `join_after` than at the last build. Run `tarn build` again"), "{refused}");
+    assert_ne!(fs::read_to_string(project.join("out/Witness.hex")).unwrap(), twice);
+}
+
 /// The tutorial of the guide as its reader follows it: each command as it
 /// stands there, and each piece of code put where the text says. Of the vault
 /// at its end only the first command runs here. `make -C examples/vault check`

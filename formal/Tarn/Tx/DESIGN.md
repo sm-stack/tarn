@@ -790,8 +790,10 @@ the checker, in the machine or in a statement is new.
   the sides leave anything else, what follows is repeated.
 - **Which sides.** Both have to go on. A side whose every way reverts or
   returns is an arm with a way out, and the other is no join.
-- **Replies.** After a side with a call no earlier reply is there. The reader
-  repeats what follows if that reads one, or says that the source does.
+- **Replies.** After a side with a call no earlier reply is there. If what
+  follows reads one it is repeated for each side, whatever `join_after` is.
+  A path that calls and then reads the older reply is refused, with a join and
+  without: read the word before the `if`.
 - **Memory.** [Nothing](#memory-from-one-path-to-the-next) is known of it at
   the join.
 
