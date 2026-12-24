@@ -16,7 +16,7 @@ private def witness : Witness :=
 
 /-- Whether the search finds spans and joins that the checker takes. -/
 private def found (code : List Nat) : Bool :=
-  match discover entry witness code 0 entry.body (cut 0 []) none with
+  match discover entry witness code (layout []) entry.body (cut 0 []) none with
   | .ok d => accepts entry witness (layout d.spans d.joins) code
   | .error _ => false
 

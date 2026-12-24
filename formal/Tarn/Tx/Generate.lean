@@ -225,9 +225,28 @@ private def lastBefore (code : List Nat) (stop : Nat) : Nat → Nat → Nat
     | some (_,q) => if q < stop then lastBefore code stop n q else pc
     | none => pc
 
+/-- The spans from `s` on through the JUMPs of shared code. -/
+private partial def reach (w : Witness) (code : List Nat) (l : Layout) (s : CState) (focus : Option Nat := none) :
+    Except String (Spans × CState) := do
+  let (b,t) ← span w code s none focus
+  let some u := (l.sites.get t.pc).bind fun _ => hop code t | return ([(l.key s,b)],t)
+  let (xs,t) ← reach w code l u focus
+  return ((l.key s,b)::xs,t)
+
+/-- The span up to a JUMP of shared code and the state after it, where the
+    code from `s` on comes to one before anything else, and before `goal`. -/
+private def cross (w : Witness) (code : List Nat) (l : Layout) (s : CState) (goal : Option CState) : Option (Spans × CState) := do
+  let bs := drop s.pc code
+  let last := s.pc + width bs.length bs
+  let _ ← l.sites.get last
+  if (opcode code last).map (·.1) != some (EVM.ofStock .jump) then none
+  if goal.any fun j => s.pc < j.pc && j.pc ≤ last then none
+  let (b,t) ← (span w code s none).toOption
+  return ([(l.key s,b)],← hop code t)
+
 /-- The end of an arm at a join, with the words named as late as can be:
     at the JUMP, or one instruction before the code falls into the join. -/
-private def land (g : Nodes) (w : Witness) (code : List Nat) (s : CState) (goal : Option CState)
+private def land (g : Nodes) (w : Witness) (code : List Nat) (l : Layout) (s : CState) (goal : Option CState)
     (names : List (Nat × Nat)) : Except String Discovery := do
   let named (t : CState) := names.foldl (fun ts (y,j) => ts.flatMap (rename g w · y j)) [t]
   let focus := names.head?.map fun p => w.atN p.1
@@ -239,19 +258,30 @@ private def land (g : Nodes) (w : Witness) (code : List Nat) (s : CState) (goal 
       for u in named t do
         if let .ok (f,r) := span w code u (some j.pc) then
           if cut r.pc r.tags == j then
-            return {spans := if q == s.pc then [(q,f)] else [(s.pc,b),(q,f)], exit := goal}
+            return {spans := if q == s.pc then [(l.key u,f)] else [(l.key s,b),(l.key u,f)], exit := goal}
       throw s!"no words at the join at PC {j.pc}"
   let ends ← (named t).filterMapM fun u => do
     let some j := jump u | throw s!"jump at PC {u.pc}"
     return if goal.all (· == j) then some j else none
   let j::others := ends | throw s!"no words for the join at PC {t.pc}, {Gen.state t}"
-  return {spans := [(s.pc,b),(t.pc,⟨0,[]⟩)], exit := some j, others}
+  return {spans := [(l.key s,b),(l.key t,⟨0,[]⟩)], exit := some j, others}
 
-def discover (a : Entry) (w : Witness) (code : List Nat) (image : Nat) :
-    Flow → CState → Option CState → (turn : Option CState := none) → (fs : List Nat := []) → Except String Discovery
-  | p,s,goal,turn,fs => do
+partial def discover (a : Entry) (w : Witness) (code : List Nat) (l : Layout) :
+    Flow → CState → Option CState → (turn : Option CState := none) → (fs : List Nat := []) → (entered : Bool := false) →
+      Except String Discovery
+  | p,s,goal,turn,fs,entered => do
+    let onward (xs : Spans) (u : CState) := do
+      let next ← discover a w code l p u goal turn fs true
+      return {next with spans := xs ++ next.spans}
+    let shared := cross w code l s goal
+    if let some (xs,u) := shared then
+      unless p matches .method .. do
+        match p,onward xs u with
+        -- A word can have its name before the JUMP as well.
+        | .alias ..,.error _ => pure ()
+        | _,r => return ← r
     if let some names := landing p then
-      return ← land a.nodes w code s goal names
+      return ← land a.nodes w code l s goal names
     let c := bare a.nodes
     let stop (what : String) (p : Nat → Bool) : Except String (Option Nat) := do
       let some pc := seek code p code.length s.pc | throw s!"no {what} after PC {s.pc}"
@@ -276,40 +306,40 @@ def discover (a : Entry) (w : Witness) (code : List Nat) (image : Nat) :
               (goal.isNone && p matches .buffer ..)
     let rest ← match p with
       | .method p => do
-        let inner ← discover a w code image p s goal turn
+        let inner ← discover a w code l p s goal turn
         return {inner with methods := s :: inner.methods}
       | .require i data p => do
         let some (u,v) := fork a.nodes w code t i | throw s!"guard {i} at PC {t.pc}, {Gen.state t}"
-        let (f,r) ← span w code v none
+        let (f,r) ← reach w code l v
         unless reverts w code r data do throw s!"revert payload at PC {r.pc}"
-        let next ← discover a w code image p u goal turn (learn c 16 true i fs)
-        pure {next with spans := (v.pc,f)::next.spans}
+        let next ← discover a w code l p u goal turn (learn c 16 true i fs)
+        pure {next with spans := f ++ next.spans}
       | .revert x => do
         unless raises a.nodes w code t x do throw s!"revert at PC {t.pc}, {Gen.state t}"
         pure {}
       | .choose i y n => do
         let some (u,v) := fork a.nodes w code t i | throw s!"condition {i} at PC {t.pc}, {Gen.state t}"
-        let yes ← discover a w code image y u goal turn (learn c 16 true i fs)
-        let no ← discover a w code image n v (goal <|> yes.exit) turn (learn c 16 false i fs)
+        let yes ← discover a w code l y u goal turn (learn c 16 true i fs)
+        let no ← discover a w code l n v (goal <|> yes.exit) turn (learn c 16 false i fs)
         pure {spans := yes.spans ++ no.spans, joins := yes.joins ++ no.joins, lost := yes.lost ++ no.lost,
               exit := yes.exit <|> no.exit,
               methods := yes.methods ++ no.methods}
       | .read q j p => do
         let some u := load a.nodes w code t q j | throw s!"read {repr q} at PC {t.pc}"
-        discover a w code image p u goal turn (cond q.narrow (address c j (kept a.nodes [j] fs)) (kept a.nodes [j] fs))
+        discover a w code l p u goal turn (cond q.narrow (address c j (kept a.nodes [j] fs)) (kept a.nodes [j] fs))
       | .write temp x y p => do
         let some u := store a.nodes w code t temp x y | throw s!"write at PC {t.pc}"
-        discover a w code image p u goal turn fs
+        discover a w code l p u goal turn fs
       | .log d ts p => do
         let some u := record a.nodes w code t d ts | throw s!"log at PC {t.pc}"
-        discover a w code image p u goal turn fs
+        discover a w code l p u goal turn fs
       | .branch i y n p => do
         let some (u,v) := fork a.nodes w code t i | throw s!"fork at PC {t.pc}"
         -- The arm after the JUMPI jumps to the join, and the other one can
         -- fall into it.
         let arm (yes : Bool) (goal : Option CState) :=
-          if yes then discover a w code image y u goal turn (learn c 16 true i fs)
-          else discover a w code image n v goal turn (learn c 16 false i fs)
+          if yes then discover a w code l y u goal turn (learn c 16 true i fs)
+          else discover a w code l n v goal turn (learn c 16 false i fs)
         let first := u.pc == t.pc+1
         let left ← arm first none
         let some j := left.exit | throw "missing join"
@@ -317,12 +347,12 @@ def discover (a : Entry) (w : Witness) (code : List Nat) (image : Nat) :
         for j in j::left.others do
           let found : Except String Discovery := do
             let right ← arm (!first) (some j)
-            let tail ← discover a w code image p j goal turn (kept a.nodes (y.binds ++ n.binds) fs)
+            let tail ← discover a w code l p j goal turn (kept a.nodes (y.binds ++ n.binds) fs)
             pure {tail with spans := left.spans ++ right.spans ++ tail.spans,
-                            joins := (t.pc,j)::(left.joins ++ right.joins ++ tail.joins),
+                            joins := (l.key t,j)::(left.joins ++ right.joins ++ tail.joins),
                             lost := left.lost ++ right.lost ++ tail.lost}
           match found with
-          | .ok d => return {d with spans := (s.pc,b)::d.spans}
+          | .ok d => return {d with spans := (l.key s,b)::d.spans}
           | .error e => failed := if failed.isEmpty then e else failed
         throw failed
       | .pass => do
@@ -334,25 +364,25 @@ def discover (a : Entry) (w : Witness) (code : List Nat) (image : Nat) :
         pure {exit := some j}
       | .recover xs j p => do
         let some u := recover a.nodes w code t xs j | throw s!"ecrecover at PC {t.pc}, {Gen.state t}"
-        discover a w code image p u goal turn (kept a.nodes [j] fs)
+        discover a w code l p u goal turn (kept a.nodes [j] fs)
       | .ask q x j p => do
         let some u := ask a.nodes w code t q x j (elem · fs) | throw s!"call {repr q} at PC {t.pc}, {Gen.state t}"
-        discover a w code image p u goal turn (kept a.nodes [j] fs)
+        discover a w code l p u goal turn (kept a.nodes [j] fs)
       | .create v salt x j p => do
-        let some u := make a.nodes w code image t v salt x j | throw s!"creation at PC {t.pc}, {Gen.state t}"
-        discover a w code image p u goal turn (address c j (kept a.nodes [j] fs))
+        let some u := make a.nodes w code l.image t v salt x j | throw s!"creation at PC {t.pc}, {Gen.state t}"
+        discover a w code l p u goal turn (address c j (kept a.nodes [j] fs))
       | .look q j p => do
         let some u := look a.nodes w code t q j | throw s!"question {repr q} at PC {t.pc}, {Gen.state t}"
-        discover a w code image p u goal turn (kept a.nodes [j] fs)
+        discover a w code l p u goal turn (kept a.nodes [j] fs)
       | .code i off js p => do
         let some u := codeCopy a.nodes w code t i off js | throw s!"copy of code at PC {t.pc}, {Gen.state t}"
-        discover a w code image p u goal turn (kept a.nodes js fs)
+        discover a w code l p u goal turn (kept a.nodes js fs)
       | .destroys i => do
         unless destroys a.nodes w code t i do throw s!"SELFDESTRUCT at PC {t.pc}, {Gen.state t}"
         pure {}
       | .reply i j p => do
         let some u := copy a.nodes w code t i j | throw s!"copy of a reply at PC {t.pc}, {Gen.state t}"
-        discover a w code image p u goal turn (kept a.nodes [j] fs)
+        discover a w code l p u goal turn (kept a.nodes [j] fs)
       | .relay ok => do
         unless relays code t ok do throw s!"relay at PC {t.pc}"
         pure {}
@@ -375,10 +405,10 @@ def discover (a : Entry) (w : Witness) (code : List Nat) (image : Nat) :
             let j : CState := ⟨t.pc,tags,mem⟩
             unless headOk a.nodes w h body.binds t j do continue
             let found : Except String (Discovery × CState) := do
-              let (f,u) ← span w code j none (some (w.atN h.test))
+              let (f,u) ← reach w code l j (some (w.atN h.test))
               let some (x,y) := fork a.nodes w code u h.test | throw s!"loop test at PC {u.pc}, {Gen.state u}"
-              let inner ← discover a w code image body x none (some (turned w h j))
-              pure ({inner with spans := (j.pc,f)::inner.spans, joins := (t.pc,j)::inner.joins},y)
+              let inner ← discover a w code l body x none (some (turned w h j))
+              pure ({inner with spans := f ++ inner.spans, joins := (l.key t,j)::inner.joins},y)
             match found with
             | .error e => failed := e
             | .ok (inner,y) =>
@@ -386,8 +416,8 @@ def discover (a : Entry) (w : Witness) (code : List Nat) (image : Nat) :
                 queue := (tags,mem.filter (!inner.lost.contains ·)) :: queue
                 continue
               let inner := {inner with lost := []}
-              let next ← discover a w code image rest y goal turn (kept a.nodes h.ids fs)
-              return {next with spans := (s.pc,b)::inner.spans ++ next.spans, joins := inner.joins ++ next.joins}
+              let next ← discover a w code l rest y goal turn (kept a.nodes h.ids fs)
+              return {next with spans := (l.key s,b)::inner.spans ++ next.spans, joins := inner.joins ++ next.joins}
         throw failed
 
       | .alias y j p => do
@@ -399,11 +429,14 @@ def discover (a : Entry) (w : Witness) (code : List Nat) (image : Nat) :
         let mut pc := s.pc
         for _ in [:code.length] do
           if pc > stopAt then break
+          if pc == s.pc && entered then
+            pc := pc+1
+            continue
           let here := if pc == s.pc then .ok (⟨0,[]⟩,s) else span w code s (some pc) (some (w.atN y))
           if let .ok (b,t) := here then
             for u in rename a.nodes w t y j do
-              match discover a w code image p u goal turn (kept a.nodes [j] fs) with
-              | .ok next => return if pc == s.pc then next else {next with spans := (s.pc,b)::next.spans}
+              match discover a w code l p u goal turn (kept a.nodes [j] fs) with
+              | .ok next => return if pc == s.pc then next else {next with spans := (l.key s,b)::next.spans}
               | .error e => failed := e
           let some (_,q) := opcode code pc | break
           pc := q
@@ -418,23 +451,23 @@ def discover (a : Entry) (w : Witness) (code : List Nat) (image : Nat) :
         unless counted a.nodes w code t dyn xs do throw s!"buffer at PC {t.pc}"
         pure {}
       | .arg i j p => do
-        let some u := arg w code t image i j | throw s!"argument {i} at PC {t.pc}, {Gen.state t}"
-        discover a w code image p u goal turn (kept a.nodes [j] fs)
+        let some u := arg w code t l.image i j | throw s!"argument {i} at PC {t.pc}, {Gen.state t}"
+        discover a w code l p u goal turn (kept a.nodes [j] fs)
       | .deploy xs => do
-        unless installs a.nodes w code t image xs do throw s!"deploy at PC {t.pc}, {Gen.state t}"
+        unless installs a.nodes w code t l.image xs do throw s!"deploy at PC {t.pc}, {Gen.state t}"
         pure {}
       | .finish xs => do
         if finish a.nodes w code t xs then pure {}
         else
           let some j := jump t | throw s!"return at PC {t.pc}, {Gen.state t}"
           unless pass code t j do throw s!"return jump at PC {t.pc}"
-          let (f,r) ← span w code j none
+          let (f,r) ← reach w code l j
           unless finish a.nodes w code r xs do throw s!"joined return at PC {r.pc}"
-          pure {spans := [(j.pc,f)]}
-    return {rest with spans := (s.pc,b)::rest.spans}
+          pure {spans := f}
+    return {rest with spans := (l.key s,b)::rest.spans}
 
 def render (name : String) (code : List Nat) (hex : String) (w : Witness)
-    (d : Discovery) (back := 0) (image := 0) : String :=
+    (d : Discovery) (back := 0) (image := 0) (sites : List (Nat × Nat) := []) : String :=
   let joins := Gen.list (d.joins.map fun (pc,j) =>
     if j.mem.isEmpty then s!"({pc},cut {j.pc} {Gen.list (j.tags.map Gen.tag)})" else s!"({pc},{Gen.state j})")
   -- Tests that fail alike lead to one stub, whose span is one.
@@ -442,7 +475,16 @@ def render (name : String) (code : List Nat) (hex : String) (w : Witness)
   let runtime := if hex.isEmpty then "" else s!"@[irreducible] def code : List Nat := Tarn.bytesOf {code.length} 0x{hex}\n"
   s!"namespace {name}\nset_option maxRecDepth 65536\n{runtime}def states : List Tarn.Kernel.CState := {Gen.list (d.methods.map Gen.state)}\n" ++
     s!"def witness : Witness := ⟨{Gen.list (w.low.map Gen.node)},{w.ids},\n  {Gen.list (w.mid.map Gen.node)},{w.rewrite},\n  {Gen.list (w.facts.map Gen.entry)},{w.links}⟩\n" ++
-    s!"def back : Nat := {back}\ndef cuts : Layout := layout {spans} {joins}{if image == 0 then "" else s!" {image}"}\nend {name}\n"
+    s!"def back : Nat := {back}\ndef cuts : Layout := layout {spans} {joins}{if image == 0 && sites.isEmpty then "" else s!" {image}"}{if sites.isEmpty then "" else s!" {sites}"}\nend {name}\n"
+
+/-- The lines `<pc> <words above the return address>` that the optimizer wrote
+    for the code it shares, if it did. -/
+private def sitesOf (file : String) : IO (Except String (List (Nat × Nat))) := do
+  unless ← System.FilePath.pathExists file do return .ok []
+  return ((← IO.FS.readFile file).splitOn "\n").filter (!·.isEmpty) |>.mapM fun line =>
+    match (Gen.words line).mapM String.toNat? with
+    | some [pc,n] => .ok (pc,n)
+    | _ => .error s!"invalid site {line}"
 
 -- Generate only data. Statements imports the compiler's actual runtime
 -- independently and certifies every arm against that same constant. The
@@ -461,9 +503,12 @@ def emitEntry (graphName file : String) (a : Entry) (image := 0) (ns := "Verifie
     if n matches .wvar _ && !line.startsWith "effect " then some i else none
   let code := Gen.fromHex (← IO.FS.readFile (path ++ ".hex")).trimAscii.toString
   let w ← IO.ofExcept (propose a.nodes graph ir facts gone)
-  let d ← IO.ofExcept (discover a w code image a.body (cut 0 []) none)
-  unless check a.nodes w (layout d.spans d.joins image) code a.body (cut 0 []) none do throw (IO.userError s!"invalid certificate for {file}")
+  let sites ← IO.ofExcept (← sitesOf (path ++ ".sites"))
+  let d ← IO.ofExcept (discover a w code (layout [] [] image sites) a.body (cut 0 []) none)
+  let named := (d.spans.map (·.1) ++ d.joins.map (·.1)).map (· % 65536)
+  let sites := sites.filter fun (pc,_) => named.contains pc || (opcode code pc).any (·.1 == EVM.ofStock .jump)
+  unless check a.nodes w (layout d.spans d.joins image sites) code a.body (cut 0 []) none do throw (IO.userError s!"invalid certificate for {file}")
   let runtime := (← IO.FS.readFile (path ++ ".lean")).replace "Verified" ns
-  IO.FS.writeFile (path ++ ".lean") (runtime ++ "open Tarn.Tx.DAG\n" ++ render ns code "" w d (image := image))
+  IO.FS.writeFile (path ++ ".lean") (runtime ++ "open Tarn.Tx.DAG\n" ++ render ns code "" w d (image := image) (sites := sites))
 
 end Tarn.Tx.DAG
