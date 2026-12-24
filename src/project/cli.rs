@@ -8,9 +8,9 @@ pub(super) const HELP: &str = "Usage: tarn <command> [options]
   init     Create a project (--tx for a stateful one)
   check    Elaborate the source and check that Tarn supports it. No code
   build    Compile, check the proof in Lean's kernel, write the ABI and Solidity files
-  test     Run the [[test]] cases in revm, or measure them with --profile
+  test     Run the [[test]] cases in revm, or the Forge tests of a stateful project
   audit    Replay the proof afresh and compare deployed bytes with it
-  deploy   Check the proof and run the CREATE2 deployment script in Forge
+  deploy   Check the proof and run the deployment script in Forge
 
   doctor   Check the tools, the pinned Lean version and the Tarn library
 
@@ -51,11 +51,16 @@ Stateless projects only:
 
 const TEST: &str = "Usage: tarn test [--fuzz N] [--trace] [--allow-oversize]
        tarn test --profile [--disasm [frame]] [--allow-oversize]
+       tarn test [--fuzz N] [--trace] [--allow-oversize] [-- <options of forge test>]
 
 Builds with --fast and runs the [[test]] cases in revm, or checks [[bench]] inputs against
 Lean. A case that fails is run once more: where it reverted in the Lean source, through
-which functions and in which turn of a loop. A stateful project is tested with Foundry:
-tarn build && forge test.
+which functions and in which turn of a loop.
+
+For a stateful project it runs forge test, after a build if the source changed since the
+last one, and says where the contract reverted in the tests that failed. There --trace is
+-vvvv of Forge, --fuzz N its --fuzz-runs N, and what follows -- goes to Forge as it is:
+tarn test -- --match-test testIncrement
 
   --trace            Say so of every case that reverts, and give the frames of each case with
                      their gas
@@ -94,10 +99,14 @@ In a bare Lake package, with no Tarn.toml:
 'tarn ethlib fetch' downloads the pinned EthLib sources, once for each Tarn checkout.";
 
 const DEPLOY: &str = "Usage: tarn deploy [--rpc-url URL --broadcast]
+       tarn deploy [arguments] [--rpc-url URL --broadcast] [-- <options of forge script>]
 
 Checks the proof of the last build and runs the CREATE2 deployment script in Forge, as a
-local simulation without the two options. Refuses code over 24,576 B (EIP-170). A stateful
-project is deployed through the library in out/<Name>Deploy.sol.";
+local simulation without the two options. Refuses code over 24,576 B (EIP-170).
+
+The second form is of a stateful project. It takes the constructor's arguments, writes
+out/Deploy.s.sol over the library in out/<Name>Deploy.sol and runs it with CREATE. The
+key is one of Forge's options: tarn deploy 41 --rpc-url URL --broadcast -- --account NAME";
 
 const DOCTOR: &str = "Usage: tarn doctor
 

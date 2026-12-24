@@ -17,6 +17,7 @@ packages for equivalence proofs.
 | [inlining](inlining/) | Function inlining and split calls |
 | [satellite-loop](satellite-loop/) | A satellite's counted loop over a word leaf |
 | [precompiles](precompiles/) | Osaka precompiles |
+| [forge-lines](forge-lines/) | The Lean line of each kind of revert in a failed Forge test |
 | [legacy](legacy/) | Reference kernels, input generators and expected outputs |
 
 The [do-notation tests](../do/) compare against the calldata, Merkle and exp64

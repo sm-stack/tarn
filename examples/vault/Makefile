@@ -10,7 +10,8 @@ check:
 
 commands:
 	tarn check
-	tarn build && forge test
+	tarn build
+	tarn test
 	tarn audit
 	(cd formal && lake build +Spec)
 	tarn audit --claim Spec.VaultSpec.redeem_open --strict-axioms

@@ -17,13 +17,17 @@ private partial def payload? (s : Syntax) : Option (List Nat) := do
   | .str _ "wordBytes" => return wordBytes (← s[1][0].isNatLit?)
   | _ => none
 
-partial def writeSpans (entry : Name) (offset : Nat) (file : String) : CommandElabM Unit := do
+/-- The rows of what `entry` reaches, to `file`. The sources are in `dir` of the
+    project, and `errors` has the signatures of the errors declared there. -/
+partial def writeSpans (entry : Name) (offset : Nat) (file : String) (dir := "src")
+    (errors : Array (Name × String) := #[]) : CommandElabM Unit := do
   let env ← getEnv
   let all ← liftCoreM <| Read.reached entry
   let rows ← IO.mkRef #[]
   for (target, _) in Library.implementations.getState env do
     if all.contains target then rows.modify (·.push s!"{entry} impl {target}\n")
   let routes := ABI.routes.getState env
+  let errors := ABI.errors.getState env ++ errors
   if !routes.isEmpty then
     rows.modify (·.push s!"{entry} wrapper\n")
     for (f,sig) in routes do
@@ -31,10 +35,10 @@ partial def writeSpans (entry : Name) (offset : Nat) (file : String) : CommandEl
       let r ← findDeclarationRanges? f
       let line := (r.map (·.range.pos.line)).getD 1
       let at_ := match env.getModuleIdxFor? f with
-        | none => s!"src/Main.lean:{line - offset}"
-        | some i => "src/" ++ (env.header.moduleNames[i.toNat]!.toString.replace "." "/") ++ s!".lean:{line}"
+        | none => s!"{dir}/Main.lean:{line - offset}"
+        | some i => dir ++ "/" ++ (env.header.moduleNames[i.toNat]!.toString.replace "." "/") ++ s!".lean:{line}"
       rows.modify (·.push s!"{entry} abi {at_} {id} {arity} {sig}\n{entry} apply {at_} {f}\n")
-  for (f,sig) in ABI.errors.getState env do
+  for (f,sig) in errors do
     let .ok (id, _, _) := ABI.route sig | continue
     rows.modify (·.push s!"{f} abiError {id} {sig}\n")
   let mut maps : Std.HashMap String FileMap := {}
@@ -42,9 +46,9 @@ partial def writeSpans (entry : Name) (offset : Nat) (file : String) : CommandEl
     if f == entry && !routes.isEmpty then continue
     let some (.defnInfo info) := env.find? f | continue
     let some r ← findDeclarationRanges? f | continue
-    let mut (path, map, skip) := ("src/Main.lean", ← getFileMap, offset)
+    let mut (path, map, skip) := (dir ++ "/Main.lean", ← getFileMap, offset)
     if let some i := env.getModuleIdxFor? f then
-      path := "src/" ++ (env.header.moduleNames[i.toNat]!.toString.replace "." "/") ++ ".lean"
+      path := dir ++ "/" ++ (env.header.moduleNames[i.toNat]!.toString.replace "." "/") ++ ".lean"
       skip := 0
       if let some cached := maps[path]? then map := cached
       else
@@ -93,6 +97,12 @@ partial def writeSpans (entry : Name) (offset : Nat) (file : String) : CommandEl
         record scope "loop" line nested
         for a in s.getArgs do visit nested a
         return
+      -- `x.neg` and `x.toI24` of a stateful project test what they give.
+      if s.isIdent || s.isOfKind ``Parser.Term.proj then
+        let last := match if s.isIdent then s.getId else s[2].getId with | .str _ last => last | _ => ""
+        if used.any (fun c => (`Tarn).isPrefixOf c && c.getString! == last) then
+          if last == "neg" then site "wsub"
+          else if last.startsWith "toI" || last.startsWith "toU" then site "cast"
       for a in s.getArgs do visit scope a
       if s.isOfKind `«term__[_]_!» || s.isOfKind ``Prelude.arrayRead then
         site "aget"
@@ -126,11 +136,11 @@ partial def writeSpans (entry : Name) (offset : Nat) (file : String) : CommandEl
           if let some c := resolve name then
             site "apply"
             record scope "apply" line c.toString
-            if let some (_,sig) := (ABI.errors.getState env).find? (·.1 == c) then
+            if let some (_,sig) := errors.find? (·.1 == c) then
               if let .ok (id,_,_) := ABI.route sig then
                 site "error"
                 record scope "error" line (toString id)
-        if name == `throw then raise scope s s[1][0]
+        if name == `throw || name == `Core.req then raise scope s s[1].getArgs.back!
         if name == `Array.replicate then
           site "anew"
           record scope "anew" line
@@ -140,6 +150,9 @@ partial def writeSpans (entry : Name) (offset : Nat) (file : String) : CommandEl
           if used.contains ``Surface.Checked.get || used.contains ``CallArray.get then site "aget"
         if let .str _ "set" := name then
           if used.contains ``Surface.Checked.set then site "aset"
+        -- An element of an array in the calldata of a stateful project.
+        if let .str _ "item" := name then
+          if used.contains `Tarn.CallArray.item then site "item"
       if s.getNumArgs > 0 && s[0].getAtomVal == "Array.fill" then
         site "anew"
         record scope "anew" line

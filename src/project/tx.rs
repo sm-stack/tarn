@@ -126,7 +126,7 @@ pub(super) fn library(formal: &Path) -> Option<PathBuf> {
     }
 }
 
-/// Create a counter that `tarn build` and then `forge test` take as it is.
+/// Create a counter that `tarn build` and `tarn test` take as it is.
 pub(super) fn init(dir: &Path, library: &InitLibrary) -> Result<()> {
     let own = ["Tarn.toml", "formal/lakefile.toml", "formal/lean-toolchain", "formal/Main.lean", "formal/Statements.lean", "foundry.toml"];
     if let Some(file) = own.iter().find(|f| dir.join(f).exists()) {
@@ -173,7 +173,7 @@ pub(super) fn init(dir: &Path, library: &InitLibrary) -> Result<()> {
     } else {
         write_new(dir.join(".gitignore"), ignored)?;
     }
-    println!("\nNext:\n  cd {}\n  tarn check\n  tarn build && forge test\n  tarn audit\n", shell_quote(dir));
+    println!("\nNext:\n  cd {}\n  tarn check\n  tarn build\n  tarn test\n  tarn audit\n", shell_quote(dir));
     println!("{}", library_note(&dir.join("formal")));
     Ok(())
 }
@@ -234,6 +234,8 @@ fn shared(e: Box<dyn std::error::Error>, sites: bool) -> Box<dyn std::error::Err
 /// that of the last build.
 const READ: &str = "join_after";
 const BUILT: &str = "join_after.built";
+/// There too: the digest of the source and the files of the last export.
+const EXPORTED: &str = ".lake/exported";
 
 /// Lake does not know that Main reads `join_after`: after a change of the
 /// key Main is built again.
@@ -261,13 +263,17 @@ fn moved(lake: &Path, key: &str) -> Option<String> {
 impl TxProject {
     pub(super) fn execute(mut self, cmd: &str, args: &[String], look: Option<cli::Look>) -> Result<()> {
         let (target, args) = if cmd == "audit" { ethlib::Target::take(args).map_err(|e| usage(e.to_string()))? } else { (None, args.to_vec()) };
+        // What follows `--` is for Forge.
+        let split = args.iter().position(|a| a == "--").filter(|_| matches!(cmd, "test" | "deploy"));
+        let (args, own) = split.map_or((&args[..], &[][..]), |at| (&args[..at], &args[at + 1..]));
         let o = match cmd {
-            "test" => return Err(usage("Stateful (kind = \"tx\") projects are tested with Foundry: run 'tarn build && forge test'")),
-            "deploy" => return Err(usage(format!(
-                "A stateful (kind = \"tx\") project is deployed from Solidity: call the library in out/{} from a Forge script", foundry::tx_files(&self.name)[2]))),
-            "build" | "audit" if look.is_none() => cli::Options::parse(cmd, &args)?,
+            "build" | "audit" | "test" if look.is_none() => cli::Options::parse(cmd, args)?,
             _ => Default::default(),
         };
+        if o.profile {
+            return Err(cli::misuse(cmd, "--profile is for stateless projects. For the gas of a stateful one run tarn test -- --gas-report"));
+        }
+        let deployment = if cmd == "deploy" { Some(forge::Deployment::parse(args)?) } else { None };
         if o.jobs.is_some() || o.opt_jobs.is_some() || o.no_cache || o.strict_trials || o.keep_failed || o.checker.is_some() || o.reuse_lib {
             return Err(cli::misuse(cmd, "a stateful (kind = \"tx\") project has no -j, --opt-jobs, --no-cache, --strict-trials, --keep-failed or --checker. LEAN_NUM_THREADS bounds its proofs"));
         }
@@ -282,6 +288,8 @@ impl TxProject {
         let done = match (cmd, look, target) {
             ("check", ..) => self.check(),
             ("build", ..) => self.make(&o),
+            ("test", ..) => self.test(&o, own),
+            ("deploy", ..) => self.deploy(&deployment.expect("parsed above"), own),
             ("audit", Some(cli::Look::Summary(module)), _) => inspect::tx(module.as_deref().unwrap_or("Main")),
             ("audit", Some(cli::Look::Expanded(name)), _) => inspect::tx_expanded(name.as_ref().unwrap_or(&self.entry)),
             ("audit", _, Some(target)) => self.refine(supplied, target),
@@ -324,6 +332,8 @@ impl TxProject {
     fn make(&self, o: &cli::Options) -> Result<()> {
         // Of the bytes before. After a refusal there is none.
         self.remove_export()?;
+        // The source may be edited while Lean reads it.
+        let source = self.source()?;
         if !o.proof_only {
             self.build(self.asked(o))?;
         }
@@ -331,7 +341,76 @@ impl TxProject {
             println!("{UNPROVED}");
             return Ok(());
         }
-        self.export()
+        self.export()?;
+        self.exported(source)?.save(Path::new(EXPORTED))
+    }
+
+    /// The manifest and the Lean files of the project, without those that a
+    /// build writes.
+    fn source(&self) -> Result<cache::Key> {
+        let mut key = cache::Key::compiler()?;
+        key.file(cache::manifest())?;
+        for file in ["lakefile.toml", "lean-toolchain"] {
+            key.file(file)?;
+        }
+        let made = ["Witness", "Creation"].map(|name| Path::new(".").join(audit::module_path(&self.module(name))));
+        for path in lean_sources(Path::new("."))? {
+            if !made.contains(&path) {
+                key.file(path)?;
+            }
+        }
+        Ok(key)
+    }
+
+    /// `source` with the library and the files of the export.
+    fn exported(&self, mut source: cache::Key) -> Result<cache::Key> {
+        if let Some(library) = library(Path::new(".")) {
+            for path in lean_sources(&library.join("Tarn"))? {
+                source.file(path)?;
+            }
+        }
+        let out = Path::new("../out");
+        for file in ["Witness.hex", "Creation.hex"].map(String::from).iter().chain(&foundry::tx_files(&self.name)) {
+            let path = out.join(file);
+            source.add(file);
+            source.add(if path.exists() { fs::read(path)? } else { vec![] });
+        }
+        Ok(source)
+    }
+
+    /// Whether the export is of a build that passed on the present source.
+    fn current(&self) -> Result<bool> {
+        Ok(self.exported(self.source()?)?.matches(EXPORTED))
+    }
+
+    /// Build unless the export is of this source, then run Forge's tests.
+    fn test(&self, o: &cli::Options, own: &[String]) -> Result<()> {
+        forge::ready()?;
+        if !self.current()? {
+            println!("Building {} first: out/ is not what this tarn built from the present source.", self.name);
+            self.make(&Default::default())?;
+        }
+        self.sized(&audit::input("../out/Witness.hex")?)?;
+        let mut args = vec![];
+        if o.trace {
+            args.push("-vvvv".into());
+        }
+        if let Some(runs) = o.fuzz {
+            args.extend(["--fuzz-runs".into(), runs.to_string()]);
+        }
+        args.extend_from_slice(own);
+        forge::test(&self.name, &self.entry, &args)
+    }
+
+    /// Check the proof of the last build again, then deploy it. Bytes that
+    /// nobody has seen yet are not built here.
+    fn deploy(&self, deployment: &forge::Deployment, own: &[String]) -> Result<()> {
+        if !self.current()? {
+            return Err("out/ is not what this tarn built from the present source. Run 'tarn build', and deploy what it made".into());
+        }
+        self.sized(&audit::input("../out/Witness.hex")?)?;
+        self.export()?;
+        forge::deploy(&foundry::contract_name(&self.name), deployment, own)
     }
 
     /// The audit, then its theorem on frames of EthLib.

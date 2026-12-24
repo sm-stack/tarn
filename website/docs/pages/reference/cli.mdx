@@ -47,7 +47,7 @@ tarn init --tx mycounter
 Writes a starter contract and a manifest with two tests.
 
 With `--tx` it writes a stateful counter with its constructor, theorems and
-Foundry test. `tarn build && forge test` and `tarn audit` take it as it is. It replaces no file. Foundry's output goes to `forge-out/`, so
+Foundry test. `tarn test` and `tarn audit` take it as it is. It replaces no file. Foundry's output goes to `forge-out/`, so
 `forge clean` leaves Tarn's `out/` alone.
 
 ### `tarn doctor`
@@ -142,8 +142,7 @@ tarn test --profile
 ```
 
 Runs each `[[test]]` case in revm under Osaka rules, using a fast build
-under `.tarn/test/`. Your selected build in `.tarn/out/` stays intact. A project
-with `kind = "tx"` is tested with Foundry: `tarn build && forge test`.
+under `.tarn/test/`. Your selected build in `.tarn/out/` stays intact.
 
 A case that fails is run once more, to say where it reverted: the decoded error,
 then each function from the innermost with its `file:line:col`, and the turn of
@@ -161,6 +160,15 @@ expensive opcodes, each loop with its source line, and code size by frame.
 For each frame of Main and of every satellite it prints exclusive gas,
 inclusive gas and the number of bounds, overflow and other guards.
 `--disasm [frame]` adds the instructions with the runs and gas of each.
+
+In a project with `kind = "tx"`, `tarn test` runs `forge test`, after a build if
+the source changed since the last one. For each test that fails it names the Lean
+line where the contract reverted. `--trace` is Forge's `-vvvv`, `--fuzz N` its
+`--fuzz-runs N`, and what follows `--` goes to Forge as it is:
+
+```sh
+tarn test -- --match-test testTransfer
+```
 
 ### `tarn audit`
 
@@ -212,8 +220,16 @@ tarn deploy --rpc-url "$RPC_URL" --broadcast
 ```
 
 Checks the proof of the last build and runs the CREATE2 deployment script in
-Forge. Without flags it is a local simulation. A project with `kind = "tx"` is
-deployed through the library in `out/<Name>Deploy.sol`.
+Forge. Without flags it is a local simulation.
+
+A project with `kind = "tx"` takes the arguments of its constructor and is created
+with CREATE, by a script over the library in `out/<Name>Deploy.sol`. Options after
+`--` are Forge's, such as the signer:
+
+```sh
+tarn deploy 41
+tarn deploy 41 --rpc-url "$RPC_URL" --broadcast -- --account deployer
+```
 
 ## Environment variables
 

@@ -172,8 +172,37 @@ running the exported source, before any optimization, and Tarn names one only
 if that reverts with the same bytes as the runtime. Where the export folded a
 check away, a line can read `one of` with the lines that it can be.
 `tarn test --trace` does this for each case that reverts, the expected ones
-too, and adds the frames of every case with their gas. A stateful project is
-tested with Foundry, which has traces of its own.
+too, and adds the frames of every case with their gas.
+
+### Test a stateful project
+
+With `kind = "tx"`, `tarn test` runs `forge test`. It builds and proves the
+contract first if the source changed since the last build, so the tests are
+always of proved bytes. What follows `--` goes to Forge, `--trace` is its
+`-vvvv` and `--fuzz N` its `--fuzz-runs N`:
+
+```sh
+tarn test
+tarn test -- --match-test testTransfer
+```
+
+Forge runs the tests that failed once more, for a trace. From it Tarn names
+where the contract reverted in the last call that failed:
+
+```text
+  testBad() of test/A.t.sol:ATest
+    transfer(address,uint256) → revert with ERC20InsufficientBalance(sender=0x7fa9385be102ac3eac297483dd6233d62b3e1496, balance=95, needed=500)
+    at move (formal/Main.lean:74:31)
+       | Core.req (amount ≤ balance) (ERC20InsufficientBalance src balance amount)
+    at transfer (formal/Main.lean:85:2)
+       | move (Address.ofWord sender) dst amount
+```
+
+It knows the contract by its creation in the test, so one whose code was put in
+place with `vm.etch` is not found. Where several tests of one kind cannot be told
+apart, as after an early return, the line reads `one of`, and `likely` where
+the test can also be the library's. Code with shared parts (`opt = "size"`)
+has no map of its jumps, and there the bytes of the revert alone decide.
 
 The optional case fields `state_before` and `state_after` are reserved for
 stateful execution. Omit them or use `{}` or `[]`. Populated fields fail
@@ -1194,14 +1223,17 @@ In any directory:
 tarn init --tx mycounter
 cd mycounter
 tarn check
-tarn build && forge test
+tarn build
+tarn test
 tarn audit
 ```
 
 - `tarn check` reads the contract. It is the quick one to run while you edit.
 - `tarn build` compiles it, proves that the bytecode does what the source says
   and writes a Solidity interface and a deployment library to `out/`.
-  `forge test` runs `test/Mycounter.t.sol` with them.
+- `tarn test` runs `test/Mycounter.t.sol` with them in Forge. After an edit it
+  builds first, and where a test fails it names the line of `formal/Main.lean`
+  that reverted.
 - `tarn audit` replays every proof afresh, which takes a minute or more. The last
   line says `fresh Tx replay passed`. Run it before you deploy or share the bytes.
 
@@ -1291,7 +1323,8 @@ Build and test again:
 
 ```sh
 tarn check
-tarn build && forge test
+tarn build
+tarn test
 ```
 
 This leaves out the audit, for a quicker round while you edit. The build still
@@ -1371,7 +1404,8 @@ checkout:
 ```sh
 cd examples/vault
 tarn check
-tarn build && forge test
+tarn build
+tarn test
 tarn audit
 (cd formal && lake build +Spec)
 ```
@@ -1933,8 +1967,12 @@ emit IErc20.Transfer(alice, bob, 400);
   `tarn audit --summary` lists.
 - A build removes the three files first, and writes none after a refused proof or
   with `--no-verify`. A project with `raw_entry = true` has no ABI to export.
-- The library in `Erc20Deploy.sol` is how a stateful project is deployed.
-  `tarn deploy` is for stateless ones.
+- `tarn deploy <arguments>` checks the proof again, writes `out/Deploy.s.sol`
+  over the library in `Erc20Deploy.sol` and runs it in Forge as a simulation.
+  `--rpc-url URL --broadcast` sends it, with the signer among Forge's own
+  options after `--`: `tarn deploy 41 --rpc-url "$RPC_URL" --broadcast --
+  --account deployer`. It uses CREATE and not CREATE2, so the address depends
+  on the sender. It refuses if the source changed since the last build.
 
 #### Say that a call succeeds
 

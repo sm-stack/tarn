@@ -22,7 +22,8 @@ Then here:
 
 ```sh
 tarn check
-tarn build && forge test
+tarn build
+tarn test
 tarn audit
 (cd formal && lake build +Spec)
 ```
