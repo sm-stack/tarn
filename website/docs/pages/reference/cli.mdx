@@ -80,6 +80,7 @@ runtimes to be refused. A refused proof leaves no Solidity export.
 | `--no-verify` | The whole search, and no proof |
 | `--proof-only` | Checks and exports the bytes of the last build. Compiles only if there are none. |
 | `--runs N` | Expected calls over the contract's life, for this build. The default is 200. |
+| `--allow-oversize` | [Development only](#code-over-the-size-limit): lets the runtime pass 24,576 B |
 | `--opt gas\|size` | The least gas or the fewest bytes, for this build. Only with `kind = "tx"`, where the `opt` key of `Tarn.toml` sets the default. |
 | `-j N` | Concurrent Lean jobs |
 | `--opt-jobs N` | Concurrent layout searches |
@@ -88,7 +89,7 @@ runtimes to be refused. A refused proof leaves no Solidity export.
 | `--keep-failed` | Keeps refused trials under `.tarn/failed` too, up to eight a build. Miscompiles and internal errors are kept without it. |
 | `--verify-ir` | Runs the compiler's structural and semantic IR checks at each stage boundary. A development aid for the untrusted optimizer, not part of the proof. |
 
-A project with `kind = "tx"` takes the first five.
+A project with `kind = "tx"` takes the first six.
 
 With tests or benches in the manifest, Tarn runs each eligible candidate in
 revm and ranks by measured, weighted execution gas, breaking ties by
@@ -122,6 +123,14 @@ For a standard `@[external]` table, the build also generates
 [`Verified.encodedCall`](/verification/tarn-spec#canonical-calls-at-level-1)
 in `.tarn/Statements.lean`. It connects a canonical call to the selected
 handler and its return encoding.
+
+#### Code over the size limit
+
+`tarn build --allow-oversize` and `tarn test --allow-oversize` take a runtime
+over the EIP-170 limit of 24,576 B, to run its tests and measure its gas before
+it is optimized. No chain deploys such code, so the build writes no creation
+code and no deployment library. `tarn audit` and `tarn deploy` have no such flag
+and refuse the bytes.
 
 ### `tarn test`
 
@@ -157,7 +166,8 @@ tarn audit --checker both deployed.hex
 
 Checks 29 library pins, rechecks the compiled theorem and compares runtime
 bytes with `Verified.code`. Use `--checker leanchecker` (default), `--checker leap`,
-or `--checker both` for dual-kernel replay with `leap-kernel`. See [Auditing Deployed Bytecode](/verification/auditing).
+or `--checker both` for dual-kernel replay with `leap-kernel`. Code over 24,576 B
+is refused. See [Auditing Deployed Bytecode](/verification/auditing).
 
 In a project with `kind = "tx"`, `--ethlib` also carries the theorem to frames of
 Ethereum's EthLib, with `--fork osaka` (default) or `--fork glamsterdam`.

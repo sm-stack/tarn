@@ -147,9 +147,18 @@ impl Project {
         } else {
             (0..dependencies.len()).rev().map(|i| format!("sat_{i}")).collect()
         };
-        foundry::emit(&self.name, &abi, code, dependencies, &names)?;
         write_new(base.with_extension("abi.json"), serde_json::to_string_pretty(&abi)?)?;
-        write_new(base.with_extension("creation.hex"), evmrun::to_hex(&creation(code, dependencies)?))
+        let init = base.with_extension("creation.hex");
+        if code.len() > CODE_LIMIT {
+            // Built with --allow-oversize. Nothing written here deploys it.
+            foundry::interface_only(&self.name, &abi)?;
+            if init.exists() {
+                fs::remove_file(init)?;
+            }
+            return Ok(());
+        }
+        foundry::emit(&self.name, &abi, code, dependencies, &names)?;
+        write_new(init, evmrun::to_hex(&creation(code, dependencies)?))
     }
 
     /// Check the proof of the bytes under `out/` and write a contract that
@@ -164,6 +173,10 @@ impl Project {
         let module = ExportPlan::load(&base)?.module();
         let signatures = self.abi(module)?;
         self.artifacts(module, &code, &signatures, &[])?;
+        if code.len() > CODE_LIMIT {
+            println!("  {}", foundry::OVERSIZE);
+            return Ok(());
+        }
         if signatures.is_empty() {
             println!("  No Solidity contract: set signatures in Tarn.toml or annotate the routes of dispatch! for its interface");
             return Ok(());

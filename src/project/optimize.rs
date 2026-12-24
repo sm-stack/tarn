@@ -1244,12 +1244,15 @@ impl Project {
         let start = std::time::Instant::now();
         if self.no_cache || dir != "out" {
             self.export(&ExportPlan::Spec)?;
-            return self.compete(fast, runs, dir, stats, start);
+            return self.lay_out(fast, runs, dir, stats, start);
         }
         let mut key = cache::Key::project(self)?;
         // A non-strict winner may have skipped a failing candidate.
         let mut options = vec![fast as u8, strict_candidates() as u8, self.strict_trials as u8, self.keep_failed as u8];
         options.extend(runs.to_le_bytes());
+        if self.allow_oversize {
+            options.push(1);
+        }
         key.add(&options);
         let stamp = Path::new("cache/build").join(key.digest());
         let base = Path::new(dir).join(&self.name);
@@ -1280,12 +1283,70 @@ impl Project {
             code
         } else {
             self.plans.lock().unwrap().clear();
-            let code = self.compete(fast, runs, dir, stats, start)?;
+            let code = self.lay_out(fast, runs, dir, stats, start)?;
             search.save(self, std::mem::take(&mut self.plans.lock().unwrap()))?;
             code
         };
         products()?.save(&stamp)?;
         Ok(code)
+    }
+
+    /// The layout to deploy or, where there is none and `--allow-oversize`
+    /// says so, one over the EIP-170 limit to look at.
+    fn lay_out(&self, fast: bool, runs: u64, dir: &str, stats: &mut Trials, start: std::time::Instant) -> Result<Vec<u8>> {
+        match self.compete(fast, runs, dir, stats, start) {
+            // A bug, a failed test or a mistake in the manifest stays one.
+            Err(e) if self.allow_oversize && !e.is::<diag::Failure>() && fatal(&e.to_string()).is_none() => {
+                self.oversize(fast, runs, dir, stats, start, e)
+            }
+            done => done,
+        }
+    }
+
+    /// One runtime with every frame in it, by the ordinary flags of the search.
+    /// It is never split, and `why` stands where it would fit the limit after
+    /// all: then something else is wrong.
+    fn oversize(&self, fast: bool, runs: u64, dir: &str, stats: &mut Trials, start: std::time::Instant, why: Box<dyn std::error::Error>) -> Result<Vec<u8>> {
+        let library = (!self.no_cache).then(|| cache::Key::library(self)).transpose()?;
+        let tmp = tempfile::tempdir_in(".")?;
+        let workload = if fast { vec![] } else { self.workload("Export")? };
+        let flags: Vec<_> = DEV.iter().chain(SEARCH.iter().filter(|_| !fast)).chain([&CASCADE].into_iter().filter(|_| !fast)).collect();
+        let layout = |(i, flags): (usize, &&str)| {
+            let out = tmp.path().join(format!("oversize-{i}"));
+            let mut cmd = Command::new(own_exe()?);
+            cmd.env("TARN_VERIFY_IR", "1").args(["__candidate", "Export.graph"]).arg(&out)
+                .args(["--runs", &runs.to_string(), "--turns", &MODEL_TURNS.to_string(), "--allow-oversize", "1"])
+                .args(flags.split_whitespace());
+            if self.build.external_rom {
+                cmd.args(["--external-rom", "1"]);
+            }
+            if i >= DEV.len() || self.bounded_layout {
+                cmd.args(["--bounded-joins", "1", "--places", "32", "--deep-operands", "1", "--shapes", "0"]);
+            }
+            cache::layout(&mut cmd, library.as_ref())?;
+            Candidate::read(out.join("code"), runs, &ExportPlan::Spec)
+        };
+        let (mut best, mut last): (Option<Candidate>, _) = (None, String::new());
+        let made = parallel(self.opt_jobs, flags.iter().copied().enumerate().collect(), |job| layout(job).map_err(|e| e.to_string()));
+        for candidate in made {
+            let Some(mut candidate) = stats.record("oversize layout", candidate.inspect_err(|e| last = plain(e)))? else { continue };
+            if candidate.code.len() <= CODE_LIMIT || candidate.unknown_copy()?.is_some() {
+                continue;
+            }
+            if !workload.is_empty() {
+                if let Err(e) = candidate.measure(&workload) {
+                    stats.unmeasured("oversize layout", &e.to_string())?;
+                    continue;
+                }
+            }
+            if best.as_ref().is_none_or(|b| candidate.rank() < b.rank()) {
+                best = Some(candidate);
+            }
+        }
+        let Some(best) = best else {
+            return Err(if last.is_empty() { why } else { format!("{why}\nWith --allow-oversize: {last}").into() });
+        };
+        self.publish(best, fast, runs, dir, workload.len(), stats.accepted, start)
     }
 
     // The plain export is made. It is part of the time since `start`.
@@ -2094,6 +2155,13 @@ impl Project {
                 }
             }
         }
+        self.publish(best, fast, runs, dir, workload.len(), measured_count, start)
+    }
+
+    /// Put the selected layout in `dir` and say what it is. `cases` of the
+    /// workload priced it against `passed` layouts.
+    #[allow(clippy::too_many_arguments)]
+    fn publish(&self, best: Candidate, fast: bool, runs: u64, dir: &str, cases: usize, passed: usize, start: std::time::Instant) -> Result<Vec<u8>> {
         let module = best.plan.module();
         let signatures = self.abi(module)?;
         best.publish(dir, &self.name)?;
@@ -2108,12 +2176,16 @@ impl Project {
             self.artifacts(module, &best.code, &signatures, &dependencies)?;
             if let Some(rom) = rom {
                 println!("  ROM {} B at 0x{}", rom.code.len(), rom.address());
-                self.main_script(&best.code, Some(&rom))?;
+                if best.code.len() <= CODE_LIMIT {
+                    self.main_script(&best.code, Some(&rom))?;
+                }
             }
-            println!(
-                "  .tarn/out/{}.abi.json · .tarn/out/{}.creation.hex",
-                self.name, self.name
-            );
+            if best.code.len() <= CODE_LIMIT {
+                println!(
+                    "  .tarn/out/{}.abi.json · .tarn/out/{}.creation.hex",
+                    self.name, self.name
+                );
+            }
         }
         spans::save(
             &Path::new(dir).join(&self.name),
@@ -2132,9 +2204,8 @@ impl Project {
             start.elapsed()
         );
         println!(
-            "  Runtime {} B · EIP-170 headroom {} B · modelled gas {} (one turn per loop{})",
-            best.code.len(),
-            CODE_LIMIT - best.code.len(),
+            "  Runtime {} · modelled gas {} (one turn per loop{})",
+            headroom(best.code.len()),
             best.gas,
             if self.build.external_rom {
                 ", warm ROM"
@@ -2142,13 +2213,9 @@ impl Project {
                 ""
             }
         );
-        if measured {
+        if cases > 0 {
             let kind = if self.bench.is_empty() { "tests" } else { "weighted benchmarks" };
-            println!(
-                "  Measured revm gas {} total · {} {kind} · {measured_count} passing candidates",
-                best.price,
-                workload.len()
-            );
+            println!("  Measured revm gas {} total · {cases} {kind} · {passed} passing candidates", best.price);
         }
         println!("  .tarn/{dir}/{}.hex", self.name);
         Ok(best.code)

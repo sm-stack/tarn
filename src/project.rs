@@ -64,6 +64,10 @@ struct Project {
     strict_trials: bool,
     #[serde(skip)]
     keep_failed: bool,
+    /// Whether a runtime over the EIP-170 limit is built, proved and run.
+    /// Only `build` and `test` set it.
+    #[serde(skip)]
+    allow_oversize: bool,
     #[serde(skip)]
     reuse_lib: bool,
     #[serde(skip)]
@@ -329,6 +333,30 @@ fn write_new(path: impl AsRef<Path>, data: impl AsRef<[u8]>) -> Result<()> {
         fs::create_dir_all(dir).map_err(failed)?;
     }
     Ok(fs::write(path, data).map_err(failed)?)
+}
+
+/// EIP-170: no chain deploys a longer code.
+fn deployable(len: usize) -> Result<()> {
+    if len > CODE_LIMIT {
+        return Err(format!("the runtime has {len} B and exceeds EIP-170 ({CODE_LIMIT} B)").into());
+    }
+    Ok(())
+}
+
+/// What a report says of a code's size.
+fn headroom(len: usize) -> String {
+    match CODE_LIMIT.checked_sub(len) {
+        Some(left) => format!("{len} B · EIP-170 headroom {left} B"),
+        None => format!("{len} B · {} B over EIP-170, not deployable", len - CODE_LIMIT),
+    }
+}
+
+#[test]
+fn a_report_says_how_far_a_code_is_from_the_limit() {
+    assert_eq!(headroom(CODE_LIMIT), "24576 B · EIP-170 headroom 0 B");
+    assert_eq!(headroom(CODE_LIMIT + 2), "24578 B · 2 B over EIP-170, not deployable");
+    assert!(deployable(CODE_LIMIT).is_ok());
+    assert!(deployable(CODE_LIMIT + 1).unwrap_err().to_string().contains("exceeds EIP-170"));
 }
 
 // Exit 1 is an ordinary layout refusal. Panic exits 101, and an
@@ -932,6 +960,7 @@ fn execute(args: &[String]) -> Result<()> {
         println!("{}", cli::help(cmd).unwrap_or(cli::HELP));
         return Ok(());
     }
+    cli::oversize_refused(cmd, rest)?;
     let look = if cmd == "audit" { cli::Look::parse(rest)? } else { None };
     match &look {
         Some(cli::Look::Claim(claim)) => return claim.execute(),
@@ -991,6 +1020,7 @@ fn execute(args: &[String]) -> Result<()> {
     p.reuse_lib = o.reuse_lib;
     p.checker = o.checker.unwrap_or_default();
     p.no_cache = o.no_cache;
+    p.allow_oversize = o.allow_oversize;
     p.keep_failed = o.keep_failed || env::var("TARN_KEEP_FAILED").as_deref() == Ok("1");
     keep::all(p.keep_failed);
     p.strict_trials = o.strict_trials || env::var("TARN_STRICT_TRIALS").as_deref() == Ok("1");

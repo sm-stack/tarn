@@ -350,7 +350,7 @@ impl<'a> Diag<'a> {
             (
                 "E009",
                 "src/Main.lean",
-                "Try tarn build --runs 0 or split the contract.",
+                "Try tarn build --runs 0, or opt = \"size\" in Tarn.toml of a stateful project, or split the contract. To measure the code as it is, build with --allow-oversize.",
             )
         } else if has(&["cannot read a loop", "inside a loop's body", "nested loop"]) {
             (
@@ -839,7 +839,9 @@ mod tests {
         // A stateless project keeps its codes.
         let reader = "error: src/Main.lean:3:0: the reader cannot read f";
         assert_eq!(Diag::classify(reader).unwrap().code, "E001");
-        assert!(Diag::classify_tx("exceeds EIP-170").unwrap().to_string().starts_with("[E009] formal/Main.lean"));
+        let oversize = Diag::classify_tx("the runtime has 24577 B and exceeds EIP-170 (24576 B)").unwrap().to_string();
+        assert!(oversize.starts_with("[E009] formal/Main.lean"), "{oversize}");
+        assert!(oversize.contains("opt = \"size\"") && oversize.contains("--allow-oversize"), "{oversize}");
     }
 
     #[test]

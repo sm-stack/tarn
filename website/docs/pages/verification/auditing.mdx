@@ -29,6 +29,8 @@ tarn audit deployed.hex
 
 Without an argument, `tarn audit` checks `.tarn/out/<name>.hex`. Always fetch the
 **runtime** code at the target address (for proxies, fetch the implementation).
+Code over the EIP-170 limit of 24,576 B is refused: a build with
+[`--allow-oversize`](/reference/cli#code-over-the-size-limit) is for measuring only.
 Run `tarn audit --expanded` if you also want to review the macro-expanded entry body. In a stateful project
 it prints every definition that the entry is made of with all implicit arguments, and
 `tarn audit --expanded <name>` starts from one of them.

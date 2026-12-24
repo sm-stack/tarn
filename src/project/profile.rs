@@ -296,8 +296,11 @@ impl Project {
             self.build(false, runs, "out")?;
         }
         let code = bytes(fs::read_to_string(hex)?.trim())?;
-        if !(1..=CODE_LIMIT).contains(&code.len()) {
-            return Err("invalid runtime size".into());
+        if code.is_empty() {
+            return Err("invalid runtime size 0 B".into());
+        }
+        if !self.allow_oversize {
+            deployable(code.len())?;
         }
         let spans = fs::read_to_string(base.with_extension("spans")).unwrap_or_default();
         if let Some(key) = spans.lines().next() {
@@ -307,9 +310,8 @@ impl Project {
         }
         println!("Profile {} · .tarn/out/{}.hex", self.name, self.name);
         println!(
-            "  Runtime {} B · EIP-170 headroom {} B",
-            code.len(),
-            CODE_LIMIT - code.len()
+            "  Runtime {}",
+            headroom(code.len())
         );
         let bundle = split::Bundle::load("out", &code)?;
         let rom = self.rom("out")?;

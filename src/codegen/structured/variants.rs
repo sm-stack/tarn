@@ -208,7 +208,8 @@ pub(super) fn emit_whole(low: &Lowered, places: &Places, opt: &Options, base: us
     // the last frame of a large project has only local PUSH2 operands.
     let size = main.code.len() + functions.values().map(|f| f.built.code.len()).sum::<usize>();
     let data = main.data.len() + functions.values().map(|f| f.built.data.len()).sum::<usize>();
-    main.objects = opt.project && (opt.objects || size > crate::pack::CODE_LIMIT || size + data > 65536);
+    main.objects = opt.project && (opt.objects
+        || !opt.allow_oversize && (size > crate::pack::CODE_LIMIT || size + data > 65536));
     if !main.objects && base.saturating_add(size).saturating_add(data) > 65536 { return Err("layout beyond PUSH2".into()); }
     let mut entries: HashMap<usize, usize> = HashMap::new();
     for (&number, function) in &functions {

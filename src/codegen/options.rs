@@ -6,6 +6,9 @@ pub struct Options {
     /// Project candidates keep oversized frame sets relocatable.
     pub project: bool,
     pub objects: bool,
+    /// Link a project's candidate over the EIP-170 limit as one runtime. For
+    /// `tarn build --allow-oversize`: nothing that is deployed is laid out so.
+    pub allow_oversize: bool,
     /// Compare loop-weighted execution and deployment cost in structured code.
     pub hot: bool,
     /// Wider operand search in the additional profiled layout.
@@ -158,6 +161,7 @@ impl Default for Options {
             hot_frames: [None; 16],
             project: false,
             objects: false,
+            allow_oversize: false,
             static_entries: false,
             read_schedule: false,
             entry_cost: false,

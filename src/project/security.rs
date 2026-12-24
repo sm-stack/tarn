@@ -1544,6 +1544,51 @@ fn tx_export_requires_a_proof_of_the_exact_bytes() {
     assert!(files.iter().all(|f| !f.exists()));
 }
 
+/// Bytes that pass the EIP-170 limit once the immutable words follow them. The
+/// code itself is short. Only a build with the flag takes them, and neither an
+/// audit nor a deployment does, with the flag or without.
+#[test]
+fn tx_code_over_the_size_limit_is_for_measuring_only() {
+    // Arrange
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let tmp = export_project();
+    let root = tmp.path();
+    let manifest = fs::read_to_string(root.join("Tarn.toml")).unwrap();
+    let words = |n: usize| fs::write(root.join("Tarn.toml"), manifest.replace("constructor='create'", &format!("immutables={n}"))).unwrap();
+    let hex = root.join("out/Witness.hex");
+    let build = ["build", "--no-verify"];
+
+    // Act and assert: the build
+    words(800);
+    let log = tarn(root, &build, false);
+    assert!(log.contains("exceeds EIP-170 (24576 B)") && log.contains("--allow-oversize"), "{log}");
+    assert!(!hex.exists(), "a refused build left its bytes");
+    tarn(root, &[&build[..], &["--allow-oversize"]].concat(), true);
+    let code = fs::read_to_string(&hex).unwrap();
+
+    // What takes the bytes for a contract, in and out of the project.
+    let refused = |dir: &Path, args: &[&str], why: &str| {
+        let log = tarn(dir, args, false);
+        assert!(log.contains(why), "{args:?}\n{log}");
+    };
+    let bare = format!("0x{}", "00".repeat(24577));
+    refused(root, &["build", "--proof-only"], "exceeds EIP-170");
+    refused(root, &["audit"], "exceeds EIP-170");
+    refused(root, &["audit", "--ethlib"], "exceeds EIP-170");
+    refused(&root.join("formal"), &["audit", "--tx", "dispatch", &bare], "exceeds EIP-170");
+    for args in [&["audit"][..], &["audit", "--ethlib"], &["audit", "--tx", "dispatch", &bare], &["deploy"]] {
+        refused(root, &[args, &["--allow-oversize"]].concat(), "--allow-oversize is for 'tarn build' and 'tarn test' only");
+    }
+    assert!(!root.join("out/FaultDeploy.sol").exists());
+
+    // The limit itself passes, and one word more does not.
+    let most = (24576 - code.trim().len() / 2) / 32;
+    words(most);
+    tarn(root, &build, true);
+    words(most + 1);
+    refused(root, &build, "exceeds EIP-170");
+}
+
 /// A stateful project over a copy of the bridge's sources without EthLib. No
 /// Lean runs before these refusals.
 fn bridged_project() -> tempfile::TempDir {

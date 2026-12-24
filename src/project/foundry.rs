@@ -272,6 +272,20 @@ library {name}Codes {{
     ))
 }
 
+/// What a build says of code that nothing it writes deploys.
+pub(super) const OVERSIZE: &str = "Over the EIP-170 limit: no deployment code was written, and tarn audit and tarn deploy refuse these bytes";
+
+/// The interface alone, for code that no chain deploys.
+pub(super) fn interface_only(project: &str, abi: &[Value]) -> Result<()> {
+    let name = contract_name(project);
+    write_changed(&format!("out/I{name}.sol"), &Interface::default().render(&name, abi)?)?;
+    let library = format!("out/{name}Deploy.sol");
+    if Path::new(&library).exists() {
+        fs::remove_file(library)?;
+    }
+    Ok(())
+}
+
 pub(super) fn emit(
     project: &str,
     abi: &[Value],
@@ -402,23 +416,22 @@ pub(super) fn tx_remove(project: &str, dir: &Path) -> Result<()> {
     failed
 }
 
-/// Write all the files or, after an error, none.
-pub(super) fn tx_emit(project: &str, dir: &Path, abi: &[Value], init: &[u8], arguments: &Arguments) -> Result<()> {
+/// Write all the files or, after an error, none. Without creation code there
+/// is no library to deploy it.
+pub(super) fn tx_emit(project: &str, dir: &Path, abi: &[Value], init: Option<&[u8]>, arguments: &Arguments) -> Result<Vec<String>> {
     let name = contract_name(project);
     // Render all before the first is written.
-    let texts = [
-        serde_json::to_string_pretty(abi)? + "\n",
-        Interface::default().render(&name, abi)?,
-        tx_library(&name, init, arguments),
-    ];
-    for (file, text) in tx_files(project).iter().zip(texts) {
+    let mut texts = vec![serde_json::to_string_pretty(abi)? + "\n", Interface::default().render(&name, abi)?];
+    texts.extend(init.map(|init| tx_library(&name, init, arguments)));
+    let files: Vec<_> = tx_files(project).into_iter().take(texts.len()).collect();
+    for (file, text) in files.iter().zip(texts) {
         if let Err(e) = write_new(dir.join(file), text) {
             // The first error is the one to report.
             let _ = tx_remove(project, dir);
             return Err(e);
         }
     }
-    Ok(())
+    Ok(files)
 }
 
 #[cfg(test)]
@@ -545,14 +558,24 @@ mod tests {
             // Nothing can be written over a directory.
             fs::create_dir(dir.path().join(&blocked)).unwrap();
 
-            let error = tx_emit("example", dir.path(), &[], &[0xf3], &raw).unwrap_err().to_string();
+            let error = tx_emit("example", dir.path(), &[], Some(&[0xf3]), &raw).unwrap_err().to_string();
 
             assert!(error.contains(&blocked), "{error}");
             assert!(tx_files("example").iter().all(|f| !dir.path().join(f).is_file()), "{blocked}");
         }
         let dir = tempfile::tempdir().unwrap();
-        tx_emit("example", dir.path(), &[], &[0xf3], &raw).unwrap();
+        tx_emit("example", dir.path(), &[], Some(&[0xf3]), &raw).unwrap();
         assert!(tx_files("example").iter().all(|f| dir.path().join(f).is_file()));
+    }
+
+    #[test]
+    fn a_stateful_export_without_creation_code_deploys_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+
+        let files = tx_emit("example", dir.path(), &[], None, &Arguments::Raw).unwrap();
+
+        assert_eq!(files, ["Example.abi.json", "IExample.sol"]);
+        assert!(!dir.path().join("ExampleDeploy.sol").exists());
     }
 
     #[test]
