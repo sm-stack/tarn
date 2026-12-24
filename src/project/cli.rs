@@ -106,7 +106,8 @@ local simulation without the two options. Refuses code over 24,576 B (EIP-170).
 
 The second form is of a stateful project. It takes the constructor's arguments, writes
 out/Deploy.s.sol over the library in out/<Name>Deploy.sol and runs it with CREATE. The
-key is one of Forge's options: tarn deploy 41 --rpc-url URL --broadcast -- --account NAME";
+key is one of Forge's options: tarn deploy 41 --rpc-url URL --broadcast -- --account NAME
+To simulate against a chain and send nothing: tarn deploy 41 -- --rpc-url URL";
 
 const DOCTOR: &str = "Usage: tarn doctor
 
