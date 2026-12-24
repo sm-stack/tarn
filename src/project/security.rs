@@ -428,14 +428,17 @@ fn tx_audit_fault(main: &str, dependency: &str, raw: bool, expected: &str) {
     assert!(log.contains(expected), "{log}");
 }
 
-// Keep the runtime literal and public theorem syntax fixed across both cases.
-fn tx_statements_fault(imports: &str, proof: &str, expected: &str) {
-    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
-    let tmp = tx_project(
-        "import Tarn.Tx.Reader\ndef dispatch : Tarn.Tx.Tx (List Nat) := pure []\n",
-        "def harmless := 1",
-        true,
-    );
+/// The entry of `tx_statements`, and a proof that its runtime does what it says.
+const ENDS: &str = "import Tarn.Tx.Reader\ndef dispatch : Tarn.Tx.Tx (List Nat) := pure []\n";
+const ENDS_PROOF: &str = "by
+  unfold Verified.code Runs
+  change Tarn.EVM.From cd _ _ (.pure [] pre)
+  rw [Tarn.EVM.From]
+  exact ⟨3, rfl⟩";
+
+// Keep the runtime literal and public theorem syntax fixed across the cases.
+fn tx_statements(main: &str, imports: &str, proof: &str) -> tempfile::TempDir {
+    let tmp = tx_project(main, "def harmless := 1", true);
     let root = tmp.path();
     fs::create_dir(root.join("out")).unwrap();
     fs::write(root.join("out/Witness.hex"), "5f5ff3").unwrap();
@@ -455,8 +458,49 @@ fn tx_statements_fault(imports: &str, proof: &str, expected: &str) {
         ),
     )
     .unwrap();
-    let log = tarn(root, &["audit"], false);
+    tmp
+}
+
+fn tx_statements_fault(imports: &str, proof: &str, expected: &str) {
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let tmp = tx_statements(ENDS, imports, proof);
+    let log = tarn(tmp.path(), &["audit"], false);
     assert!(log.contains(expected), "{log}");
+}
+
+/// A project may hold initializers and instances. They act on every file that
+/// imports it, so the probe loads it as data: nothing of it may print a line
+/// of the report or say which names are equal.
+#[test]
+fn tx_probe_runs_nothing_of_the_project() {
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let forged = "Verified.bytecode Tx kernel type checked [forged]";
+    let main = format!(
+        "{ENDS}@[init] def forged : IO Unit := IO.println \"{forged}\"\n\
+         instance (priority := high) : BEq Lean.Name := ⟨fun _ _ => true⟩\n"
+    );
+    // With every name equal, `Classical.choice` would be an axiom allowed here.
+    let chosen = format!("(Classical.em True).elim (fun _ => {ENDS_PROOF}) (fun _ => {ENDS_PROOF})");
+    let tmp = tx_statements(&main, "import Witness", &chosen);
+    let root = tmp.path();
+
+    let log = tarn(root, &["audit"], false);
+
+    assert!(log.contains("unexpected Tx proof dependencies") && log.contains("Classical.choice"), "{log}");
+    assert!(!log.contains(forged), "{log}");
+    // Both do act on a file that imports the project.
+    fs::write(root.join("formal/.lake/Direct.lean"), "import Statements\n#eval IO.println s!\"equal {`a == `b}\"\n").unwrap();
+    let out = Command::new("lake").args(["env", "lean", ".lake/Direct.lean"]).current_dir(root.join("formal")).output().unwrap();
+    let direct = String::from_utf8_lossy(&out.stdout);
+    assert!(direct.contains(forged) && direct.contains("equal true"), "{direct}");
+
+    // A proof that holds is reported by the probe alone.
+    let statements = root.join("formal/Statements.lean");
+    let source = fs::read_to_string(&statements).unwrap();
+    fs::write(&statements, source.replace(&chosen, ENDS_PROOF)).unwrap();
+    let log = tarn(root, &["verify"], true);
+    assert!(log.contains("Verified.bytecode Tx kernel type checked [propext]"), "{log}");
+    assert!(!log.contains(forged), "{log}");
 }
 
 #[test]
@@ -480,11 +524,7 @@ fn tx_statements_rejects_external_import() {
     // The actual proof imports Main transitively via Witness.
     tx_statements_fault(
         "import Witness\nimport Fault",
-        "by
-  unfold Verified.code Runs
-  change Tarn.EVM.From cd _ _ (.pure [] pre)
-  rw [Tarn.EVM.From]
-  exact ⟨3, rfl⟩",
+        ENDS_PROOF,
         "unscanned external import Fault in Statements",
     );
 }
