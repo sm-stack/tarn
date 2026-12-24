@@ -13,15 +13,17 @@ set_option maxRecDepth 16000
 namespace Verified
 
 /-- The check of the table: every comparison, with each method taken to hold. -/
-private def searches (e : Entry) (bs : List Nat) : Bool :=
-  checkWith (some arms) e.nodes witness cuts bs e.body (cut 0 []) none
+private def searches (ps : List Block) (bs : List Nat) : Bool :=
+  (List.range ps.length).all fun k => match ps[k]? with
+    | some b => !(b.exit matches .branch ..) || blockOk tidied.nodes witness cuts bs infos (ps.length-1-k) b
+    | none => false
 
 private def refused (old new : List Nat) : Bool :=
   match patch code 0 old old,patch code 0 old new with
-  | some same,some bs => same == code && !searches tidied bs
+  | some same,some bs => same == code && !searches program bs
   | _,_ => false
 
-example : searches tidied code = true := by decide +kernel
+example : searches program code = true := by decide +kernel
 
 /-! ### The pivot
 
@@ -60,14 +62,11 @@ theorem rejectNoJump : refused [0x81,0x10,0x61,0x02,0xd3,0x57] [0x81,0x10,0x61,0
 /-! ### The search of another table -/
 
 /-- The halves of the first comparison in each other's place. -/
-private def turned : Flow → Flow
-  | .choose i (.choose j a b) q => .choose i q (.choose j a b)
-  | .choose i p q => .choose i p (turned q)
-  | .read k j p => .read k j (turned p)
-  | .alias y j p => .alias y j (turned p)
-  | p => p
+private def turned : List Block → List Block
+  | ⟨p,.branch i a b⟩::bs => ⟨p,.branch i b a⟩::bs
+  | bs => bs
 
-theorem rejectTurned : (turned tidied.body != tidied.body && !searches {tidied with body := turned tidied.body} code) = true := by
+theorem rejectTurned : (follows program tidied && !follows (turned program) tidied && !searches (turned program) code) = true := by
   decide +kernel
 
 end Verified

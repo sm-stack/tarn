@@ -26,7 +26,7 @@ run_cmd
   let env ← getEnv
   let walked := env.constants.map₂.toList.filter fun (n,c) => n.getRoot == `Parted &&
     (c.value? (allowOpaque := true) |>.any (·.getUsedConstants.contains ``Tarn.Tx.DAG.walked_ok))
-  unless walked.length ≥ 5 do throwError "an arm is not checked in parts"
+  unless walked.length ≥ 5 do throwError "a block is not checked in parts"
   let kept := (← get).messages
   modify ({· with messages := {}})
   withNamespace `Again do

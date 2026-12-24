@@ -9,12 +9,12 @@ set_option maxRecDepth 16000
 
 namespace Verified
 
-private def refused := refuses tidied.nodes witness cuts code permitArm
+private def refused := refuses tidied.nodes witness cuts code infos permitBlock permitInfo
 
 -- PUSH0, NOT, STATICCALL, the branch on the status, REVERT and the JUMPDEST.
 private def call := [0x5f,0x19,0xfa,0x61,0x02,0x63,0x57,0x5f,0x5f,0xfd,0x5b]
 
-theorem original : stands tidied.nodes witness cuts code permitArm call = true := by decide +kernel
+theorem original : stands tidied.nodes witness cuts code infos permitBlock permitInfo call = true := by decide +kernel
 
 /-! ### The status of ecrecover -/
 

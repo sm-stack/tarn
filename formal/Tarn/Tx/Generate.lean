@@ -500,6 +500,14 @@ private partial def carve (a : Entry) (w : Witness) (code : List Nat) (l : Layou
     _root_.guard (holds (p.splice .pass) none)
     return [(.stop,{entry := s, deaf})]
 
+/-- The blocks of an entry with methods. Were those that `carve` finds not the
+    entry, the kernel would say so only in Statements. The entry is one block
+    then. -/
+private def blocksOf (a : Entry) (w : Witness) (code : List Nat) (l : Layout) : Option (List (Exit × Info)) :=
+  a.firstBlocks (carve a w code l a.body (cut 0 []) 0 false).toList <|> do
+    _root_.guard (checkFrom none a.nodes w l code (a.body.splice .pass) [] (cut 0 []) none)
+    a.firstBlocks [[(.stop,{entry := cut 0 []})]]
+
 private def renderBlock : Exit × Info → String
   | (x,i) =>
     let exit := match x with
@@ -539,9 +547,9 @@ private def sitesOf (file : String) : IO (Except String (List (Nat × Nat))) := 
     | _ => .error s!"invalid site {line}"
 
 -- Generate only data. Statements imports the compiler's actual runtime
--- independently and certifies every arm against that same constant. The
--- certificate is of the entry that `tidied` gives, as the graph is. With
--- TARN_CFG_BLOCKS=1 it has the blocks of an entry with methods as well.
+-- independently and certifies every block against that same constant. The
+-- certificate is of the entry that `tidied` gives, as the graph is. One with
+-- methods has its blocks as well, and another is a block.
 def emitEntry (graphName file : String) (a : Entry) (image := 0) (ns := "Verified") : IO Unit := do
   let path := "../out/" ++ file
   let rew := path ++ ".rewrite"
@@ -562,10 +570,10 @@ def emitEntry (graphName file : String) (a : Entry) (image := 0) (ns := "Verifie
   let sites := sites.filter fun (pc,_) => named.contains pc || (opcode code pc).any (·.1 == EVM.ofStock .jump)
   let l := layout d.spans d.joins image sites
   let invalid := IO.userError s!"invalid certificate for {file}"
-  let blocks ← if (← IO.getEnv "TARN_CFG_BLOCKS") == some "1" && !a.body.methods.isEmpty then
-      -- This checks all of the entry, a block at a time.
-      IO.ofExcept ((carve a w code l a.body (cut 0 []) 0 false).elim (.error invalid) .ok)
-    else if check a.nodes w l code a.body (cut 0 []) none then pure [] else throw invalid
+  let blocks ← if a.body.methods.isEmpty then
+      if check a.nodes w l code a.body (cut 0 []) none then pure [] else throw invalid
+    -- This checks all of the entry, a block at a time.
+    else IO.ofExcept ((blocksOf a w code l).elim (.error invalid) .ok)
   let runtime := (← IO.FS.readFile (path ++ ".lean")).replace "Verified" ns
   let runtime := if blocks.isEmpty then runtime else runtime.replace "import Tarn.Tx.Flow\n" "import Tarn.Tx.Cfg\n"
   IO.FS.writeFile (path ++ ".lean") (runtime ++ "open Tarn.Tx.DAG\n" ++ render ns code "" w d (image := image) (sites := sites) (blocks := blocks))

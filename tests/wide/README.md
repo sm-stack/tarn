@@ -6,10 +6,10 @@ arithmetic, two methods with a mapping and an event, a call of unknown code
 and a loop, so the first row or two are the same mix with 8 or 16 methods.
 
 [Statements.lean](formal/Statements.lean) gives `tx_segments` no names: the
-arms are called after the methods, and those after a call `deposit1`,
+blocks are called after the methods, and those after a call `deposit1`,
 `deposit2` and so on. [Negative.lean](formal/Negative.lean) has a changed
 index, a changed arm and a changed certificate that each check refuses, and
-two entries whose arms have no names.
+two entries whose blocks have no names.
 
 `make check` is part of the repository's `make check` and of nothing smaller.
 `make scale` measures the stages. No call of this contract is compared with

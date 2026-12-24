@@ -20,6 +20,6 @@ run_cmd do
       if n matches .str _ "_f" then pending := d.value.getUsedConstants.toList ++ pending
   for n in [`Verified.transferCheck, `Verified.balanceOfCheck, `Verified.checked,
       `Verified.upperCheck, `dispatch.stdCore, `Tarn.Tx.DAG.segmented,
-      `Tarn.Tx.DAG.checkWith_ok, `Tarn.Tx.DAG.lift_segment,
+      `Tarn.Tx.DAG.checkFrom_ok, `Tarn.Tx.DAG.lift_segment,
       `Tarn.Kernel.cstep_next, `Tarn.Tx.DAG.upper_ok, `Tarn.Tx.DAG.reverts_ok] do
     unless seen.contains n do throwError "missing {n} in the proof graph"

@@ -12,19 +12,20 @@ set_option maxRecDepth 16000
 namespace Verified
 open Deployer.Witness (witness cuts)
 
-private def accepts (a : Arm) (bs : List Nat) (l : Layout := cuts) :=
-  check tidied.nodes witness l bs a.1 a.2 none
+private def accepts (b : Block) (i : Info) (bs : List Nat) (l : Layout := cuts) :=
+  blockHolds tidied.nodes witness l bs infos b i
 
 /-- The patch applies, the arm passes before it and is refused after it. -/
-private def refused (a : Arm) (old new : List Nat) : Bool :=
-  match patch code a.2.pc old new with
-  | some bs => accepts a code && !accepts a bs
+private def refused (b : Block) (i : Info) (old new : List Nat) : Bool :=
+  match patch code i.entry.pc old new with
+  | some bs => accepts b i code && !accepts b i bs
   | none => false
 
 /-- `make` is the end of the routing tree, outside every method. -/
-private def makeArm : Arm := (tidied.body,cut 0 [])
+private def makeBlock : Block := ⟨tidied.body,.stop⟩
+private def makeInfo : Info := {entry := cut 0 []}
 
-example : (patch code makeArm.2.pc [0xf5] [0xf5]).any (accepts makeArm) = true := by decide +kernel
+example : (patch code makeInfo.entry.pc [0xf5] [0xf5]).any (accepts makeBlock makeInfo) = true := by decide +kernel
 
 /-! ### Where the initcode is
 
@@ -36,31 +37,31 @@ theorem size : Child.code.length = 26 := by decide +kernel
 private def image (n : Nat) := 0x61 :: Tarn.bytesOf 2 (code.length + n)
 private def operator (n : Nat) := image (26 + n)
 
-theorem rejectImageOffset : refused makeArm (image 0 ++ [0x5f,0x39]) (image 1 ++ [0x5f,0x39]) = true := by
+theorem rejectImageOffset : refused makeBlock makeInfo (image 0 ++ [0x5f,0x39]) (image 1 ++ [0x5f,0x39]) = true := by
   decide +kernel
-theorem rejectOperatorAsImage : refused makeArm (image 0 ++ [0x5f,0x39]) (operator 0 ++ [0x5f,0x39]) = true := by
+theorem rejectOperatorAsImage : refused makeBlock makeInfo (image 0 ++ [0x5f,0x39]) (operator 0 ++ [0x5f,0x39]) = true := by
   decide +kernel
-theorem rejectLongImage : refused makeArm ([0x60,0x1a] ++ image 0) ([0x60,0x3a] ++ image 0) = true := by
+theorem rejectLongImage : refused makeBlock makeInfo ([0x60,0x1a] ++ image 0) ([0x60,0x3a] ++ image 0) = true := by
   decide +kernel
 
 /-! ### Where the operator is -/
 
-theorem rejectImageAsOperator : refused operatorArm (operator 0) (image 0) = true := by decide +kernel
-theorem rejectOperatorOffset : refused operatorArm (operator 0) (operator 1) = true := by decide +kernel
-theorem rejectOperatorLength : refused operatorArm [0x60,0x20,0x61] [0x60,0x1f,0x61] = true := by decide +kernel
-theorem rejectOperatorOfMake : refused makeArm (operator 0) (image 0) = true := by decide +kernel
-theorem rejectOperatorOfOpen : refused setOpenArm (operator 0) (image 0) = true := by decide +kernel
+theorem rejectImageAsOperator : refused operatorBlock operatorInfo (operator 0) (image 0) = true := by decide +kernel
+theorem rejectOperatorOffset : refused operatorBlock operatorInfo (operator 0) (operator 1) = true := by decide +kernel
+theorem rejectOperatorLength : refused operatorBlock operatorInfo [0x60,0x20,0x61] [0x60,0x1f,0x61] = true := by decide +kernel
+theorem rejectOperatorOfMake : refused makeBlock makeInfo (operator 0) (image 0) = true := by decide +kernel
+theorem rejectOperatorOfOpen : refused setOpenBlock setOpenInfo (operator 0) (image 0) = true := by decide +kernel
 /-- With another length for the initcode the word is somewhere else. -/
-theorem rejectOtherImage : (accepts operatorArm code &&
-    !accepts operatorArm code {cuts with image := 0} &&
-    !accepts operatorArm code {cuts with image := cuts.image + 1}) = true := by decide +kernel
+theorem rejectOtherImage : (accepts operatorBlock operatorInfo code &&
+    !accepts operatorBlock operatorInfo code {cuts with image := 0} &&
+    !accepts operatorBlock operatorInfo code {cuts with image := cuts.image + 1}) = true := by decide +kernel
 
 /-! ### Who may make a child -/
 
-theorem rejectAnyone : refused makeArm [0x84,0x16] [0x84,0x17] = true := by decide +kernel
-theorem rejectOpened : refused makeArm [0x60,0xa0,0x1c] [0x60,0xa1,0x1c] = true := by decide +kernel
-theorem rejectBoth : refused makeArm [0x16,0x14,0x17] [0x16,0x14,0x16] = true := by decide +kernel
-theorem rejectZero : refused makeArm [0x24,0x35,0x80,0x60] [0x24,0x35,0x59,0x60] = true := by decide +kernel
-theorem rejectOpenByAnyone : refused setOpenArm [0x84,0x16,0x18,0x60] [0x80,0x16,0x18,0x60] = true := by decide +kernel
+theorem rejectAnyone : refused makeBlock makeInfo [0x84,0x16] [0x84,0x17] = true := by decide +kernel
+theorem rejectOpened : refused makeBlock makeInfo [0x60,0xa0,0x1c] [0x60,0xa1,0x1c] = true := by decide +kernel
+theorem rejectBoth : refused makeBlock makeInfo [0x16,0x14,0x17] [0x16,0x14,0x16] = true := by decide +kernel
+theorem rejectZero : refused makeBlock makeInfo [0x24,0x35,0x80,0x60] [0x24,0x35,0x59,0x60] = true := by decide +kernel
+theorem rejectOpenByAnyone : refused setOpenBlock setOpenInfo [0x84,0x16,0x18,0x60] [0x80,0x16,0x18,0x60] = true := by decide +kernel
 
 end Verified

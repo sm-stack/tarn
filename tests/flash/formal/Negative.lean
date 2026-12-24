@@ -10,12 +10,12 @@ set_option maxRecDepth 16000
 
 namespace Verified
 
-private def refused (old new : List Nat) : Bool := refuses tidied.nodes witness cuts code flashLoanArm old new
+private def refused (old new : List Nat) : Bool := refuses tidied.nodes witness cuts code infos flashLoanBlock flashLoanInfo old new
 
 -- PUSH1 0xe0, PUSH0, DUP15, MSTORE, CALLDATACOPY and CALL.
 private def last : List Nat := [0x60,0xe0,0x5f,0x8e,0x52,0x37,0xf1]
 
-example : stands tidied.nodes witness cuts code flashLoanArm last = true := by decide +kernel
+example : stands tidied.nodes witness cuts code infos flashLoanBlock flashLoanInfo last = true := by decide +kernel
 
 /-! ### The zeros after the bytes -/
 

@@ -108,13 +108,12 @@ receipt, including mint, self-transfers and zero transfers.
 The checked `tarn_do` reader derives `dispatch.stdCore`. The executable
 exporter sends the ordered graph to the ordinary Rust optimizer. The
 [certificate](formal/Statements.lean) checks the emitted bytes against
-that source for every TxCall and Own. The upper refinement, dispatcher,
-ten methods and both transferFrom arms have separate kernel decisions.
-A method cut must supply the precise Flow body and machine tags at that
-PC for every frame. The finite transferFrom arm has an allowance write
-before both balance updates. Substituting the infinite body or omitting
-either the method or the finite arm fails in
-[Negative.lean](formal/Negative.lean).
+that source for every TxCall and Own. The upper refinement has a kernel
+decision of its own. The table, each method and both ways of transferFrom are
+blocks, and `follows` decides that together they are the entry. A block starts
+from the same machine tags at its PC for every frame. The finite transferFrom
+arm has an allowance write before both balance updates. Substituting the infinite
+body or omitting any block fails in [Negative.lean](formal/Negative.lean).
 
 [Spec.lean](formal/Spec.lean) proves `transfer_result` with the exact
 poststate, event and return value. For the transfer selector,

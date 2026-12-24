@@ -10,12 +10,15 @@ run_cmd do
       throwError "fixture import in the ERC-20 proof: {n}"
   let some (.thmInfo proof) := env.find? `Verified.bytecode | throwError "missing runtime proof"
   let used := proof.value.getUsedConstants
-  for n in [`dispatch.stdCore, `Tarn.Tx.DAG.segmented, `Verified.upperCheck, `Verified.checked,
-      `Verified.initTokenCheck, `Verified.totalSupplyCheck, `Verified.balanceOfCheck,
+  for n in [`dispatch.stdCore, `Tarn.Tx.DAG.segmented, `Verified.upperCheck, `Verified.checked, `Verified.blocksFollow]
+    do unless used.contains n do throwError "runtime proof skipped {n}"
+  let some (.thmInfo proof) := env.find? `Verified.checked | throwError "missing the check of the blocks"
+  let used := proof.value.getUsedConstants
+  for n in [`Verified.program.at0Check, `Verified.initTokenCheck, `Verified.totalSupplyCheck, `Verified.balanceOfCheck,
       `Verified.allowanceCheck, `Verified.transferCheck, `Verified.approveCheck,
       `Verified.transferFromCheck, `Verified.infiniteCheck, `Verified.finiteCheck,
       `Verified.nameCheck, `Verified.symbolCheck, `Verified.decimalsCheck] do
-    unless used.contains n do throwError "runtime proof skipped {n}"
+    unless used.contains n do throwError "the check of the blocks skipped {n}"
   let some (.thmInfo proof) := env.find? `Created.bytecode | throwError "missing creation proof"
   let used := proof.value.getUsedConstants
   for n in [`create.stdCore, `Tarn.Tx.Constructor.deploys, `Created.upperCheck, `Created.checked] do

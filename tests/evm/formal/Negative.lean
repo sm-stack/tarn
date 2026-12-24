@@ -50,16 +50,16 @@ tx_dispatch readsPast [] fallback pastEnd
 
 namespace Verified
 
-private def accepts (a : Arm) (bs : List Nat) :=
-  check tidied.nodes witness cuts bs a.1 a.2 none
+private def accepts (b : Block) (i : Info) (bs : List Nat) :=
+  blockHolds tidied.nodes witness cuts bs infos b i
 
 /-- The patch applies, the arm passes before it and is refused after it. -/
-private def refused (a : Arm) (old new : List Nat) : Bool :=
-  match patch code a.2.pc old new with
-  | some bs => accepts a code && !accepts a bs
+private def refused (b : Block) (i : Info) (old new : List Nat) : Bool :=
+  match patch code i.entry.pc old new with
+  | some bs => accepts b i code && !accepts b i bs
   | none => false
 
-example : (patch code meterArm.2.pc [0x5a] [0x5a]).any (accepts meterArm) = true := by decide +kernel
+example : (patch code meterInfo.entry.pc [0x5a] [0x5a]).any (accepts meterBlock meterInfo) = true := by decide +kernel
 
 /-! ### GAS -/
 
@@ -68,53 +68,53 @@ example : (patch code meterArm.2.pc [0x5a] [0x5a]).any (accepts meterArm) = true
 theorem spansStop : ([0x31,0x3b,0x3c,0x3f,0x49,0x5a,0xff].all fun op =>
     width 9 [0x5f,op,0x5f] == 1 && !piece witness.graph [op] 1) = true := by decide +kernel
 
-theorem rejectGasAsZero : refused meterArm [0x5a,0x60,0x04] [0x5f,0x60,0x04] = true := by decide +kernel
-theorem rejectGasAsNumber : refused meterArm [0x5a,0x60,0x04] [0x43,0x60,0x04] = true := by decide +kernel
+theorem rejectGasAsZero : refused meterBlock meterInfo [0x5a,0x60,0x04] [0x5f,0x60,0x04] = true := by decide +kernel
+theorem rejectGasAsNumber : refused meterBlock meterInfo [0x5a,0x60,0x04] [0x43,0x60,0x04] = true := by decide +kernel
 -- The first answer again in place of a second question.
-theorem rejectOneGas : refused meterArm [0x5a,0x90,0x5f,0x52] [0x80,0x90,0x5f,0x52] = true := by decide +kernel
+theorem rejectOneGas : refused meterBlock meterInfo [0x5a,0x90,0x5f,0x52] [0x80,0x90,0x5f,0x52] = true := by decide +kernel
 
 /-! ### BALANCE, EXTCODESIZE and EXTCODEHASH -/
 
-theorem rejectBalanceAsHash : refused accountArm [0x31] [0x3f] = true := by decide +kernel
-theorem rejectBalanceAsWord : refused accountArm [0x31] [0x35] = true := by decide +kernel
-theorem rejectOwnBalance : refused accountArm [0x81,0x31] [0x30,0x31] = true := by decide +kernel
-theorem rejectBalanceOfWord : refused accountArm [0x80,0x93,0x10,0x17] [0x5f,0x93,0x10,0x17] = true := by
+theorem rejectBalanceAsHash : refused accountBlock accountInfo [0x31] [0x3f] = true := by decide +kernel
+theorem rejectBalanceAsWord : refused accountBlock accountInfo [0x31] [0x35] = true := by decide +kernel
+theorem rejectOwnBalance : refused accountBlock accountInfo [0x81,0x31] [0x30,0x31] = true := by decide +kernel
+theorem rejectBalanceOfWord : refused accountBlock accountInfo [0x80,0x93,0x10,0x17] [0x5f,0x93,0x10,0x17] = true := by
   decide +kernel
-theorem rejectHashAsSize : refused accountArm [0x3f] [0x3b] = true := by decide +kernel
-theorem rejectHashAsBalance : refused accountArm [0x3f] [0x31] = true := by decide +kernel
-theorem rejectOwnHash : refused accountArm [0x83,0x3f] [0x30,0x3f] = true := by decide +kernel
+theorem rejectHashAsSize : refused accountBlock accountInfo [0x3f] [0x3b] = true := by decide +kernel
+theorem rejectHashAsBalance : refused accountBlock accountInfo [0x3f] [0x31] = true := by decide +kernel
+theorem rejectOwnHash : refused accountBlock accountInfo [0x83,0x3f] [0x30,0x3f] = true := by decide +kernel
 
 /-! ### EXTCODECOPY -/
 
-theorem rejectOwnCode : refused codeArm [0x3c] [0x39] = true := by decide +kernel
-theorem rejectCalldata : refused codeArm [0x3c] [0x37] = true := by decide +kernel
-theorem rejectShortCopy : refused codeArm [0x5f,0x60,0x60,0x92,0x93,0x3c] [0x5f,0x60,0x40,0x92,0x93,0x3c] = true := by
+theorem rejectOwnCode : refused codeBlock codeInfo [0x3c] [0x39] = true := by decide +kernel
+theorem rejectCalldata : refused codeBlock codeInfo [0x3c] [0x37] = true := by decide +kernel
+theorem rejectShortCopy : refused codeBlock codeInfo [0x5f,0x60,0x60,0x92,0x93,0x3c] [0x5f,0x60,0x40,0x92,0x93,0x3c] = true := by
   decide +kernel
-theorem rejectCopyTarget : refused codeArm [0x5f,0x60,0x60,0x92,0x93,0x3c] [0x36,0x60,0x60,0x92,0x93,0x3c] = true := by
+theorem rejectCopyTarget : refused codeBlock codeInfo [0x5f,0x60,0x60,0x92,0x93,0x3c] [0x36,0x60,0x60,0x92,0x93,0x3c] = true := by
   decide +kernel
-theorem rejectCopyOffset : refused codeArm [0x60,0x24,0x35,0x5f] [0x60,0x04,0x35,0x5f] = true := by decide +kernel
-theorem rejectOtherWord : refused codeArm [0x60,0x20,0x51] [0x60,0x40,0x51] = true := by decide +kernel
-theorem rejectUnalignedWord : refused codeArm [0x60,0x20,0x51] [0x60,0x21,0x51] = true := by decide +kernel
+theorem rejectCopyOffset : refused codeBlock codeInfo [0x60,0x24,0x35,0x5f] [0x60,0x04,0x35,0x5f] = true := by decide +kernel
+theorem rejectOtherWord : refused codeBlock codeInfo [0x60,0x20,0x51] [0x60,0x40,0x51] = true := by decide +kernel
+theorem rejectUnalignedWord : refused codeBlock codeInfo [0x60,0x20,0x51] [0x60,0x21,0x51] = true := by decide +kernel
 -- The account under the copy is the caller.
-theorem rejectCopyAccount : refused twiceArm [0x84,0x3c] [0x33,0x3c] = true := by decide +kernel
+theorem rejectCopyAccount : refused twiceBlock twiceInfo [0x84,0x3c] [0x33,0x3c] = true := by decide +kernel
 -- The second question is left out, and the first copy is still in memory.
-theorem rejectOneCopy : refused twiceArm [0x85,0x3c,0x5f,0x51,0x90] [0x50,0x50,0x5f,0x51,0x90] = true := by
+theorem rejectOneCopy : refused twiceBlock twiceInfo [0x85,0x3c,0x5f,0x51,0x90] [0x50,0x50,0x5f,0x51,0x90] = true := by
   decide +kernel
 
 /-! ### BLOBHASH -/
 
-theorem rejectBlobAsBlock : refused blobArm [0x49] [0x40] = true := by decide +kernel
-theorem rejectBlobIndex : refused blobArm [0x60,0x04,0x35,0x49] [0x60,0x05,0x35,0x49] = true := by decide +kernel
-theorem rejectBlobFee : refused blobArm [0x35,0x49] [0x50,0x4a] = true := by decide +kernel
+theorem rejectBlobAsBlock : refused blobBlock blobInfo [0x49] [0x40] = true := by decide +kernel
+theorem rejectBlobIndex : refused blobBlock blobInfo [0x60,0x04,0x35,0x49] [0x60,0x05,0x35,0x49] = true := by decide +kernel
+theorem rejectBlobFee : refused blobBlock blobInfo [0x35,0x49] [0x50,0x4a] = true := by decide +kernel
 
 /-! ### SELFDESTRUCT -/
 
-theorem rejectReturn : refused closeArm [0x55,0xff] [0x55,0xf3] = true := by decide +kernel
-theorem rejectRevert : refused closeArm [0x55,0xff] [0x55,0xfd] = true := by decide +kernel
-theorem rejectStop : refused closeArm [0x55,0xff] [0x55,0x00] = true := by decide +kernel
+theorem rejectReturn : refused closeBlock closeInfo [0x55,0xff] [0x55,0xf3] = true := by decide +kernel
+theorem rejectRevert : refused closeBlock closeInfo [0x55,0xff] [0x55,0xfd] = true := by decide +kernel
+theorem rejectStop : refused closeBlock closeInfo [0x55,0xff] [0x55,0x00] = true := by decide +kernel
 -- ADDRESS stands before the end, over the JUMPDEST of the next method.
-theorem rejectHeir : refused closeArm [0x55,0xff,0x5b] [0x55,0x30,0xff] = true := by decide +kernel
-theorem rejectLostWrite : refused closeArm [0x5f,0x55,0xff] [0x50,0x5b,0xff] = true := by decide +kernel
+theorem rejectHeir : refused closeBlock closeInfo [0x55,0xff,0x5b] [0x55,0x30,0xff] = true := by decide +kernel
+theorem rejectLostWrite : refused closeBlock closeInfo [0x5f,0x55,0xff] [0x50,0x5b,0xff] = true := by decide +kernel
 
 /-! ### Nothing crosses a question
 
@@ -128,11 +128,11 @@ private def late : Flow → Flow
   | .read q j p => .read q j (late p)
   | p => p
 
-private def reordered (a : Arm) : Bool := late a.1 != a.1 && accepts a code && !accepts (late a.1,a.2) code
+private def reordered (b : Block) (i : Info) : Bool := late b.body != b.body && accepts b i code && !accepts {b with body := late b.body} i code
 
-theorem rejectLateGas : reordered meterArm = true := by decide +kernel
-theorem rejectLateCopy : reordered twiceArm = true := by decide +kernel
-theorem rejectForgottenWrite : reordered closeArm = true := by decide +kernel
+theorem rejectLateGas : reordered meterBlock meterInfo = true := by decide +kernel
+theorem rejectLateCopy : reordered twiceBlock twiceInfo = true := by decide +kernel
+theorem rejectForgottenWrite : reordered closeBlock closeInfo = true := by decide +kernel
 
 private def renamed : Flow → Flow
   | .look q j p => .look q (j+1) p
@@ -140,8 +140,8 @@ private def renamed : Flow → Flow
   | .require c d p => .require c d (renamed p)
   | p => p
 
-theorem rejectBinding : accepts (renamed accountArm.1,accountArm.2) code = false := by decide +kernel
-theorem rejectWordOrder : accepts (renamed codeArm.1,codeArm.2) code = false := by decide +kernel
+theorem rejectBinding : accepts {accountBlock with body := renamed accountBlock.body} accountInfo code = false := by decide +kernel
+theorem rejectWordOrder : accepts {codeBlock with body := renamed codeBlock.body} codeInfo code = false := by decide +kernel
 
 end Verified
 
