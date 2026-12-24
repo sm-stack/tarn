@@ -149,8 +149,8 @@ impl<'a> Ctx<'a> {
 
     /// What `a` and each array known to be no longer is made with, is known
     /// to have, or has by a test of its length. A choice has the least of
-    /// what its sides have, which is owed in vain today: the checker has no
-    /// rule for the length of a choice of two unrelated arrays.
+    /// what its sides have. The checker has no rule for that yet, so it is no
+    /// reason to ask for the wide pass.
     pub(super) fn wide_floors(&self, a: u32, depth: usize) -> Vec<u128> {
         let mut class = vec![root(self.g, a)];
         let mut out = Vec::new();
@@ -162,7 +162,7 @@ impl<'a> Ctx<'a> {
                     out.extend(fixed_value(self.g, n, 4));
                     out.extend(self.word_floors(|x| x == n));
                 }
-                FNode::AIte(_, x, y) if depth > 0 => {
+                FNode::AIte(_, x, y) if self.wide && depth > 0 => {
                     let most = |side| self.wide_floors(side, depth - 1).into_iter().max();
                     out.extend(most(x).zip(most(y)).map(|(x, y)| x.min(y)));
                 }

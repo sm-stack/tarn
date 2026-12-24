@@ -837,3 +837,17 @@ fn a_shared_helper_has_the_least_length_of_its_callers() {
     assert_ne!(short, text);
     assert_eq!(untested(&short, 0), 0);
 }
+
+#[test]
+fn a_choice_of_two_arrays_does_not_ask_for_the_wide_pass() {
+    // No reason of the checker says the length of the choice, so what its
+    // sides have is a guess of the wide pass and no cause to run it.
+    let p = parse("W 4\nU 0\nU 28\nanew 2 1\nU 30\nanew 4 1\naite 0 3 5\n");
+    let mut ctx = Ctx::new(&p.graph, None, &[]);
+
+    let before = ctx.wide_floors(6, 4);
+    ctx.wide = true;
+    let wide = ctx.wide_floors(6, 4);
+
+    assert_eq!((before, wide), (vec![], vec![40]));
+}
