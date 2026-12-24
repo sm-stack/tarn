@@ -19,12 +19,14 @@ pub(super) const HELP: &str = "Usage: tarn <command> [options]
 const INIT: &str = "Usage: tarn init [--tx] <dir> [--rev REV | --local [path]]
 
 Creates Tarn.toml and src/Main.lean, a stateless contract with two tests. The project takes
-the Tarn library from GitHub, at the release tag of this tarn's version.
+the Tarn library from GitHub: at the commit of the release if this is a release binary, and
+at the tag of its version if this tarn was built from source.
 
   --tx            A stateful contract: Tarn.toml, a Lake package in formal/ and a Foundry test
   --rev REV       Another tag or commit of the library. Use the tarn of that revision
-  --local [path]  The library of a Tarn checkout on this machine, for work on Tarn itself: the
-                  one at path, or the one this tarn was built in";
+  --local [path]  The library of a Tarn checkout on this machine, for work on Tarn itself
+                    tarn init --local <project>         the checkout this tarn was built in
+                    tarn init --local <path> <project>  the checkout at <path>";
 
 const CHECK: &str = "Usage: tarn check
 
@@ -151,7 +153,8 @@ pub(super) fn misuse(cmd: &str, what: impl std::fmt::Display) -> Box<dyn std::er
 /// Where `init` was told to find the library.
 #[derive(Debug, PartialEq)]
 pub(super) enum Source {
-    Release,
+    /// The revision of the binary itself.
+    Own,
     Rev(String),
     /// A checkout, or the one that the binary was built in.
     Local(Option<String>),
@@ -202,16 +205,16 @@ impl Init {
             (Some(_), Some(_)) => return Err(wrong("--rev and --local exclude each other")),
             (Some(rev), None) => Source::Rev(rev),
             (None, Some(_)) => Source::Local(path),
-            (None, None) => Source::Release,
+            (None, None) => Source::Own,
         };
         Ok(Self { dir: dir.into(), tx, source })
     }
 
     pub(super) fn library(&self) -> Result<InitLibrary> {
         match &self.source {
-            Source::Release => Ok(InitLibrary::git(None)),
-            Source::Rev(rev) => Ok(InitLibrary::git(Some(rev))),
-            Source::Local(path) => InitLibrary::local(path.as_deref()),
+            Source::Own => Ok(InitLibrary::git(None, release())),
+            Source::Rev(rev) => Ok(InitLibrary::git(Some(rev), release())),
+            Source::Local(path) => InitLibrary::local(path.as_deref(), env!("CARGO_MANIFEST_DIR"), release()),
         }
     }
 }
@@ -442,8 +445,8 @@ mod tests {
         let init = |line: &str| Init::parse(&words(line));
         let local = |path: Option<&str>| Source::Local(path.map(str::to_owned));
         for (line, dir, tx, source) in [
-            ("sum", "sum", false, Source::Release),
-            ("--tx sum", "sum", true, Source::Release),
+            ("sum", "sum", false, Source::Own),
+            ("--tx sum", "sum", true, Source::Own),
             ("sum --tx --rev v1.2.3", "sum", true, Source::Rev("v1.2.3".into())),
             ("--rev deadbeef sum", "sum", false, Source::Rev("deadbeef".into())),
             ("sum --local", "sum", false, local(None)),

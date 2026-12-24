@@ -148,10 +148,7 @@ fn locate() -> Result<PathBuf> {
 pub(super) fn run() -> Result<()> {
     let mut failed = false;
     let in_project = Path::new("Tarn.toml").exists();
-    let release_pin = (!in_project)
-        .then(|| option_env!("TARN_RELEASE_GIT").zip(option_env!("TARN_RELEASE_REV")))
-        .flatten()
-        .filter(|(g, r)| !g.is_empty() && !r.is_empty());
+    let release_pin = release().filter(|_| !in_project);
     let (cwd, pin) = match locate().and_then(|dir| Ok((dir.clone(), library(&dir)?))) {
         Ok((dir, pin)) => {
             println!("  OK  Tarn library {}", dir.display());

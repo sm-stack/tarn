@@ -163,6 +163,7 @@ fn init_says_which_library_the_project_takes() {
             assert_eq!(text.contains(root.to_str().unwrap()), name == "local", "{text}");
             // Only where nobody chose is there something to say of the checkout.
             assert_eq!(log.contains("This tarn was built in the checkout"), name == "release", "{log}");
+            assert_eq!(log.contains("unreleased dev version"), name == "release" && tag == "v0.0.0", "{log}");
         }
     }
 }
