@@ -285,12 +285,12 @@ namespace Found
 
 /-- What a check costs beside others in one declaration. One in parts
     stays alone. -/
-def alone (a : Found) : Nat := match a.parts with
+def alone (a : Found) (most := most) : Nat := match a.parts with
   | .whole => a.cost
   | _ => most+1
 
 /-- One step before, of cost `n`, that leads to `x`. -/
-def before (a : Found) (yes : Bool) (n : Nat) (x : Spot) : Found :=
+def before (a : Found) (yes : Bool) (n : Nat) (x : Spot) (most := most) : Found :=
   let far : Found := ⟨n,a.total+n,.walk [yes] x a.parts⟩
   if a.cost + n > most then far else match a.parts with
   | .whole => ⟨a.cost+n,a.total+n,.whole⟩
@@ -308,34 +308,34 @@ def Flow.steps : Flow → Nat
   | .create _ _ _ _ p | .code _ _ _ p | .reply _ _ p | .alias _ _ p => p.steps + 1
   | _ => 1
 
-/-- Find the parts of a check that holds. -/
-partial def Found.of (arms : List Arm) (g : Nodes) (w : Witness) (l : Layout) (code : List Nat) (goal : Option CState)
+/-- Find the parts of a check that holds, each of `most` instructions. -/
+partial def Found.of (most : Nat) (arms : List Arm) (g : Nodes) (w : Witness) (l : Layout) (code : List Nat) (goal : Option CState)
     (p : Flow) (fs : List Nat) (s : CState) : Option Found := do
   let span (s : CState) := ((l.spans.get s.pc).map Span.steps).getD 0
   let own := 2 + span s
   let on (beside : Nat) := (strides arms g w l code goal true p fs s).firstM fun x =>
-    (Found.of arms g w l code goal (p.onto true) x.1 x.2).map (·.before true (own+beside) x)
+    (Found.of most arms g w l code goal (p.onto true) x.1 x.2).map (·.before true (own+beside) x most)
   match p with
   | .choose i a b =>
     let (u,v) ← (l.next w code s).bind (DAG.fork g w code · i)
     let (x,y) := ((learn (bare g) 16 true i fs,u),(learn (bare g) 16 false i fs,v))
-    let c ← Found.of arms g w l code goal a x.1 x.2
-    let d ← Found.of arms g w l code goal b y.1 y.2
+    let c ← Found.of most arms g w l code goal a x.1 x.2
+    let d ← Found.of most arms g w l code goal b y.1 y.2
     let beside (c : Found) := match c.parts with
       | .whole => own + c.cost ≤ most
       | _ => false
-    if beside d && (c.cost ≥ d.cost || !beside c) then return c.before true (own+d.cost) x
-    if beside c then return d.before false (own+c.cost) y
+    if beside d && (c.cost ≥ d.cost || !beside c) then return c.before true (own+d.cost) x most
+    if beside c then return d.before false (own+c.cost) y most
     return ⟨own,own+c.total+d.total,.fork x y c.parts d.parts⟩
   | .branch i a b _ =>
     let t ← l.next w code s
     let (u,v) ← DAG.fork g w code t i
     let j ← l.joins.get t.pc
-    let c ← Found.of arms g w l code (some j) a (learn (bare g) 16 true i fs) u
-    let d ← Found.of arms g w l code (some j) b (learn (bare g) 16 false i fs) v
+    let c ← Found.of most arms g w l code (some j) a (learn (bare g) 16 true i fs) u
+    let d ← Found.of most arms g w l code (some j) b (learn (bare g) 16 false i fs) v
     if own + c.total + d.total ≤ most then return ← on (c.total+d.total)
     let rest := (kept g (a.binds ++ b.binds) fs,j)
-    let e ← Found.of arms g w l code goal (p.onto true) rest.1 j
+    let e ← Found.of most arms g w l code goal (p.onto true) rest.1 j
     return ⟨own,own+c.total+d.total+e.total,.meet (learn (bare g) 16 true i fs,u) (learn (bare g) 16 false i fs,v) rest
       c.parts d.parts e.parts⟩
   | .loop h body _ =>
@@ -343,7 +343,7 @@ partial def Found.of (arms : List Arm) (g : Nodes) (w : Witness) (l : Layout) (c
     let j ← l.joins.get t.pc
     let u ← l.next w code j
     let (a,_) ← DAG.fork g w code u h.test
-    on (span j + (← Found.of arms g w l code (some (turned w h j)) body [] a).total)
+    on (span j + (← Found.of most arms g w l code (some (turned w h j)) body [] a).total)
   | .require .. | .read .. | .write .. | .log .. | .arg .. | .recover .. | .ask .. | .look .. | .create .. | .code ..
   | .reply .. | .alias .. => on 0
   | .method q => if checkFrom arms g w l code p fs s goal then some ⟨4+q.steps/4,4+q.steps/4,.whole⟩ else none
