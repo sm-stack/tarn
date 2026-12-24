@@ -1,0 +1,11 @@
+name = "unread"
+tarn_path = "../../../.."
+
+[build]
+inline = "never"
+
+[[test]]
+name = "a word above the modulus"
+fn = "unread"
+args = [4, "0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"]
+returns = [13, "0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"]

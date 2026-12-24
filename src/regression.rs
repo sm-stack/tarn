@@ -258,6 +258,35 @@ fn computed_returns_and_shared_records() {
     }
 }
 
+/// `aliased` and `chosen` once read an array from memory that a write to
+/// another had reached, and `unread` once reduced a word no function reads.
+#[test]
+fn arrays_that_may_share_memory_and_an_unread_word() {
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    for (name, proved) in [("aliased", true), ("chosen", false), ("unread", true)] {
+        // Arrange
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        fixture(dir, &format!("tests/fixtures/control-arrays/{name}"));
+
+        // Act
+        let log = run(dir, &["build", "--verify-ir", "-j", "1"]);
+        let tests = run(dir, &["test", "--fuzz", "200"]);
+
+        // Assert
+        assert!(log.contains("0 internal errors"), "{log}");
+        assert!(!tests.contains("failed"), "{tests}");
+        let runtime = fs::read_to_string(dir.join(format!(".tarn/out/{name}.hex"))).unwrap();
+        assert!(!runtime.contains("30644e72e131a029"), "{runtime}");
+        // `GenArr` does not prove the loop that `chosen` is read as, so
+        // it is held to its source by revm alone.
+        if proved {
+            let proof = run(dir, &["verify", "-j", "1"]);
+            assert!(proof.contains("2 tamper checks passed"), "{proof}");
+        }
+    }
+}
+
 #[test]
 fn entry_edit_reuses_satellite_proofs() {
     let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());

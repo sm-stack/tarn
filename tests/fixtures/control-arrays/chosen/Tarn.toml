@@ -1,0 +1,20 @@
+name = "chosen"
+tarn_path = "../../../.."
+
+[[test]]
+name = "the array itself"
+fn = "chosen"
+args = [40, 9]
+returns = [9, 7]
+
+[[test]]
+name = "a new array"
+fn = "chosen"
+args = [3, 9]
+returns = [9, 7]
+
+[[test]]
+name = "an empty array"
+fn = "chosen"
+args = [0, 9]
+returns = [9, 0]
