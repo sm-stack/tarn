@@ -222,7 +222,7 @@ mod tests {
             "selectors":[["transfer(address,uint256)(bool)", 0xa9059cbbu32]], "doors":["receive()"],
             "events":[["Transfer(address,address,uint256)", TOPIC]],
             "errors":[["ERC20InsufficientBalance(address,uint256,uint256)", 0xe450d38cu32]],
-            "methods":methods, "registered":true, "uses_abi":false
+            "calls":[], "methods":methods, "registered":true, "uses_abi":false
         });
         let mut all = json!({"functions":[], "doors":[], "events":[], "errors":[], "arguments":null});
         all.as_object_mut().unwrap().extend(interface.as_object().unwrap().clone());
