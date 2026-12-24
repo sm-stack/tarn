@@ -26,7 +26,7 @@ before the checks were cut ([design](../../formal/Tarn/Tx/DESIGN.md#the-size-of-
 | its peak | 1,571 MB, 1,428 MB | 2,326 MB, 1,640 MB | 2,906 MB, 1,856 MB |
 | `Statements` | 8 s, 7 s | 31 s, 17 s | 99 s, 44 s |
 | its peak | 2,062 MB, 2,060 MB | 2,599 MB, 2,529 MB | 3,862 MB, 3,174 MB |
-| `tarn build` | 13 s, 14 s | 118 s, 112 s | 102 s, 100 s |
+| `tarn build --no-verify` | 13 s, 14 s | 118 s, 112 s | 102 s, 100 s |
 
 `tarn build` is the layout search of the optimizer, which those checks did not
 change. It has since kept what its searches found
@@ -40,12 +40,12 @@ out:
 
 | Command | 8 methods | 16 methods | 32 methods |
 | --- | --- | --- | --- |
-| `tarn verify`, with `Statements` built | 3 s, 2 s | 3 s, 2 s | 3 s, 2 s |
+| `tarn build --proof-only`, with `Statements` built | 3 s, 2 s | 3 s, 2 s | 3 s, 2 s |
 | its peak | 3,758 MB, 1,803 MB | 3,751 MB, 1,806 MB | 3,746 MB, 1,810 MB |
 | `tarn audit` | 81 s, 88 s | 92 s, 102 s | 120 s, 134 s |
 | its peak | 3,742 MB, 2,172 MB | 3,743 MB, 2,611 MB | 3,756 MB, 3,129 MB |
 
-The peak of `tarn verify` does not grow with the table: it is that of loading
+The peak of `tarn build --proof-only` does not grow with the table: it is that of loading
 the import closure. That of `tarn audit` is now the fresh replay of the proofs,
 which does grow. Its times are one run each, the second with other work on the
 machine, and say nothing of the change. Where `Statements` has to be built

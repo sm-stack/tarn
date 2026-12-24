@@ -33,8 +33,8 @@ copy and `RefineArr`. The Yul fragment path has only a Rust check.
 ## Commands
 
 ```bash
-tarn inspect                          # ABI routing table, head slots, entry, axioms and helpers
-tarn inspect --claim Spec.TokenSpec.conservation  # What a theorem says and rests on, exit 1 on any other axiom
+tarn audit --summary                  # ABI routing table, head slots, entry, axioms and helpers
+tarn audit --claim Spec.TokenSpec.conservation  # What a theorem says and rests on, exit 1 on any other axiom
 make build                             # Optimizer, EVM runner, example crates
 make test                              # Rust unit tests
 make lean                              # Checker and its soundness proof
@@ -137,7 +137,7 @@ inside the project. Omit selectors, argument lists and function names.
 ### Trust Boundary
 
 Read the proposition in `Statements.lean` and follow the definitions it
-uses. `tarn inspect --claim <Module.theorem>` prints that list for one theorem,
+uses. `tarn audit --claim <Module.theorem>` prints that list for one theorem,
 stateless or stateful, from the project's directory or from a Lake package:
 
 - `closure` starts from the theorem's type and enters every definition,
@@ -194,7 +194,7 @@ high-level project, divide the reading list into three categories:
      checked arithmetic and indexing in `StdDo`, `tarn_do` and `kernel_do` in
      `Forward`, helper registration in `Helpers`, and `Packed`, `Buffer` and
      `Table` macros once per pinned version.
-     Use `tarn inspect --expanded` to follow a particular project.
+     Use `tarn audit --expanded` to follow a particular project.
      Of a stateful one it prints what each macro defined, with
      `pp.explicit`, and `--expanded <name>` starts from that definition.
 3. **Proofs and syntax-only linters (outside the semantic TCB)**:
@@ -249,10 +249,11 @@ follows is compiled once, 256 by default) in `Tarn.toml`. The Lake package in `f
 the witnesses of several projects.
 `tarn init --tx <dir>` writes such a project with a Foundry test, whose output
 goes to `forge-out/` and not to Tarn's `out/`. From the manifest directory run
-`tarn check` (Main alone, no code), `tarn build`, `tarn verify`, `tarn inspect`,
-`tarn export --sol`, `tarn audit [runtime]` and `tarn ship`, which is all of
-them but the export. `diag.rs` adds a hint to the errors of the stateful reader
-(`E019`). The export verifies first and writes the ABI, an interface and a
+`tarn check` (Main alone, no code), `tarn build` (compile, prove and export),
+`tarn audit [runtime]` and `tarn audit --summary`. `tarn build --no-verify`
+leaves the proof and the export out, and `--proof-only` makes them for the
+bytes already built. `diag.rs` adds a hint to the errors of the stateful reader
+(`E019`). The export proves first and writes the ABI, an interface and a
 deployment library for exactly those bytes.
 The default runtime is `out/Witness.hex`.
 
@@ -341,7 +342,7 @@ encoding for the table. The reader uses a
 first-order specialization only after the kernel checks its equality to
 the entry. Custom packed parsers keep their own wire format.
 
-`tarn verify` also generates `Verified.encodedCall` for these tables. It
+`tarn build` also generates `Verified.encodedCall` for these tables. It
 specializes `Tarn.ABI.dispatch_encodeCall` to `Verified.code` and proves selector
 uniqueness. A separate `decide +kernel` check of `layoutsOK` runs for every
 table before the theorem. Each parameter must have a codec with matching
@@ -432,7 +433,7 @@ two close. They hold for every change to what a contract can be written with:
    names, and an ordinary definition beside it says what they mean, as
    `struct!` gives a `Field` and `Field.lean` the operations.
 2. **A macro change shows its expansion.** Its PR has the diff of
-   `tarn inspect --expanded` for a project that uses it, and an `rfl` or a
+   `tarn audit --expanded` for a project that uses it, and an `rfl` or a
    theorem that says what the expansion means without the macro.
 3. **The macro files do not grow.** A test holds each to its line here. Raise
    one only in the PR that needs it, with the reason.

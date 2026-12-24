@@ -12,7 +12,7 @@ and replays the entire import closure from scratch with `leanchecker --fresh`.
 ## Three steps to audit a deployed contract
 
 1. **Verify the on-chain bytes and proof replay (`tarn audit`)**: confirms exact byte equality with `Verified.code`, checks all 29 pinned Tarn library hashes, enforces exact axioms `[propext, Quot.sound]`, and replays the compiled proof in a fresh kernel.
-2. **Check the external ABI surface (`tarn inspect`)**: compares every Solidity signature, 4-byte selector, Lean handler, and calldata head/slot offset against the intended interface.
+2. **Check the external ABI surface (`tarn audit --summary`)**: compares every Solidity signature, 4-byte selector, Lean handler, and calldata head/slot offset against the intended interface.
 3. **Read the specification (not the bytecode)**:
    - At **Level 1**: read your Lean handlers in `Main.lean` (for canonical `@[external]` calls, `Verified.encodedCall` already connects `SolidityABI.encodeCall` to each handler).
    - At **Level 2 / Level 3**: read the mathematical `Spec` theorem listed in `Tarn.toml` or the EthLib `Composition.lean` theorem; your `Main.lean` implementation drops out of the statement.
@@ -21,17 +21,17 @@ and replays the entire import closure from scratch with `leanchecker --fresh`.
 
 ```sh
 tarn doctor
-tarn ship
-tarn inspect
+tarn build
+tarn audit --summary
 cast code "$ADDRESS" --rpc-url "$RPC_URL" > deployed.hex
 tarn audit deployed.hex
 ```
 
 Without an argument, `tarn audit` checks `.tarn/out/<name>.hex`. Always fetch the
 **runtime** code at the target address (for proxies, fetch the implementation).
-Pass `tarn inspect --expanded` if you also want to review the macro-expanded entry body. In a stateful project
+Run `tarn audit --expanded` if you also want to review the macro-expanded entry body. In a stateful project
 it prints every definition that the entry is made of with all implicit arguments, and
-`tarn inspect --expanded <name>` starts from one of them.
+`tarn audit --expanded <name>` starts from one of them.
 
 ## Library pins
 
@@ -46,11 +46,11 @@ requires a pin on every file declaring `syntax`, `macro`, `elab`, `term_elab`,
 `Proof/`, and `Gen/` are exempt).
 
 The pinned Surface library macros are audited once per pinned Tarn version. Review your own
-project source, imports, and `tarn inspect` ABI table on every contract change.
+project source, imports, and `tarn audit --summary` ABI table on every contract change.
 
 **Migration from v0.1.0-beta.1:** The unreadable explicit statement dump (`.statement.txt`)
 and `--statement-sha256` flag have been removed in favor of the 29 library pins, the
-`tarn inspect` ABI routing table, and the proved `Verified.encodedCall` theorem. Remove
+`tarn audit --summary` ABI routing table, and the proved `Verified.encodedCall` theorem. Remove
 `statement_sha256` from `Tarn.toml` and `--statement-sha256` from audit scripts.
 
 ## Dual-kernel audit (`leap-kernel`)

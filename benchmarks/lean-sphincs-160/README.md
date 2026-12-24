@@ -101,7 +101,7 @@ Both fast-layout revm cases and all 12 Forge tests passed. The 37 calls
 matched the pinned upstream fixtures, and all 552,000 single-bit mutations
 were rejected by both verifiers.
 
-`tarn verify -j 2` checked 190 proof modules and both tamper tests.
+`tarn build --proof-only -j 2` checked 190 proof modules and both tamper tests.
 `tarn audit -j 2` matched all 24,558 bytes to `Verified.code` and ran
 `leanchecker --fresh AuditReplay` with only `[propext, Quot.sound]`.
 
@@ -120,8 +120,7 @@ From this directory, use Lean 4.36.0 and Foundry with the repository's
 export LEAN_NUM_THREADS=2 CHECK_JOBS=2 CARGO_BUILD_JOBS=2
 tarn test
 tarn build -j 2 --opt-jobs 2
-tarn inspect
-tarn verify -j 2
+tarn audit --summary
 tarn audit -j 2
 RAYON_NUM_THREADS=2 forge test -vv
 evmrun prof .tarn/out/sphincs160.hex "cd:$(head -c 6980 test/vectors.bin | xxd -p | tr -d '\n')"
@@ -155,7 +154,7 @@ comparison run
 
 ## Optional Lean bridge
 
-Run these commands after `tarn verify` with the same environment as above.
+Run these commands after `tarn build` with the same environment as above.
 The build imports upstream's `Statements.Correctness` and `Statements.Security`.
 On a cold checkout, first run `lake exe cache get` inside `bridge`.
 

@@ -10,7 +10,7 @@ and **70,629 gas** on `kat`. On `key0_0` that is 13.7% below the official
 Solidity verifier (81,822 gas) and 39 gas below ZeroDev (70,681 gas).
 All 36 endpoint switches use 16-byte strides.
 
-`tarn inspect` expands the manifest entry `verify` and its helpers.
+`tarn audit --summary` expands the manifest entry `verify` and its helpers.
 The bytecode theorem relates the runtime to `verify.asWords cd`.
 Verification passed for **219 proof modules** with axioms
 `[propext, Quot.sound]`. The audit matched every runtime byte to
@@ -32,8 +32,7 @@ cargo build --release --workspace
 export PATH="$PWD/target/release:$PATH"
 cd benchmarks/lean-sphincs-144
 TARN_OPT_DIAG=1 tarn build -j 2
-tarn inspect
-tarn verify -j 2
+tarn audit --summary
 tarn audit -j 2
 forge test -vv
 ```

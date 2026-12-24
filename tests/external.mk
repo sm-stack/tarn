@@ -4,7 +4,7 @@ check: external
 external:
 	mkdir -p out
 	cd formal && lake build +Api +Tarn.Tx.Generate +Pipeline
-	$(TARN) inspect Api
+	$(TARN) audit --summary Api
 	cd formal && lake env lean --run ../../ApiExport.lean sh -ec 'cd ..; for entry in Api Context Metadata; do \
 	  $(TARN) lean out/$$entry.graph out $$entry --verify-ir > out/$$entry.trace; done'
 	cd formal && lake build +ApiProof

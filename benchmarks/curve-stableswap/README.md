@@ -28,7 +28,7 @@ The pool loops use checked `U256` arithmetic for sums, products, differences
 and quotients. The compiler tests the high 128 bits of the square operand
 for overflow and combines adjacent checks with identical panic data.
 This can do extra arithmetic on a failing path. The first failure still
-determines the exact revert bytes. Run `tarn inspect --expanded` to see
+determines the exact revert bytes. Run `tarn audit --expanded` to see
 the Core operations.
 
 ## Input and failure rules
@@ -128,8 +128,7 @@ cd benchmarks/curve-stableswap
 tarn check
 tarn test
 tarn build --strict-trials -j 2 --opt-jobs 2
-tarn inspect --expanded
-tarn verify -j 2
+tarn audit --expanded
 tarn audit --no-cache -j 2
 forge test -vv
 ```

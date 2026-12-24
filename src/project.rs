@@ -3,6 +3,7 @@ mod audit;
 mod bridge_digest;
 mod cache;
 mod cases;
+mod cli;
 mod closure;
 mod deploy;
 mod diag;
@@ -47,54 +48,6 @@ const DEFAULT_MAX_HEARTBEATS: u64 = 64_000_000;
 
 /// `optimizer_runs` of a manifest without the key.
 const DEFAULT_RUNS: u64 = 200;
-
-const INIT_USAGE: &str = "Usage: tarn init [--tx] <dir>";
-
-const HELP: &str = "New stateful contract: tarn init --tx <dir>
-New stateless contract: tarn init <dir>
-
-Usage: tarn <command> [options]
-  init [--tx] <dir> | doctor | check | inspect [--expanded] | profile [--disasm [frame]] | verify
-  test [--fuzz N]
-  build [--fast] [--runs N] [--verify-ir] [--strict-trials] [--keep-failed]
-  ship [--fast] [--runs N]
-  audit [--checker leanchecker|leap|both] [file|0xHEX [rom-file|0xHEX]]
-  audit --ethlib[=assume] [--fork osaka|glamsterdam] [file|0xHEX] | ethlib fetch
-  export --sol | deploy [--rpc-url URL --broadcast]
-
-  -j N     Bound concurrent Lean jobs (default CHECK_JOBS or one for every 8 GiB of RAM, up to eight)
-  --opt-jobs N  Bound Rust candidate workers (default available CPUs, up to eight)
-  --strict-trials  Fail build on internal errors in optimization trials
-  --keep-failed  Keep refused trials of a build under .tarn/failed too, not only compiler bugs (up to eight)
-  --no-cache  Bypass Tarn caches for build, verify or audit
-  --checker   Kernel checker for audit: leanchecker (default), leap, or both
-  deploy   Verify and run the CREATE2 deployment script in Forge (local simulation)
-  doctor   Check tools, pinned Lean version and Tarn library
-  check    Elaborate the entry and check the supported subset without generating bytecode or proofs
-  inspect  Print the expanded Lean entry, its dependencies, axioms, ABI and safety notes
-           With --tx [module], check selectors and event topics in a Lake package
-           With --expanded [name] in a Tx project, print each definition that the entry, or
-           the one named, is made of, as the macros left it
-           With --claim <Module.theorem> [--strict-axioms], list every definition that the
-           theorem's statement reaches and fail on any axiom outside the allowed set
-  Tx       Set kind = \"tx\" and entry in Tarn.toml for check, build, verify, ship, export, inspect and audit
-           opt = \"size\" there, or --opt size with build or ship, asks for the fewest bytes instead of the least gas
-  audit    Recheck the proof and compare deployed runtime bytes with Verified.code
-           With --ethlib (Tx only), also carry the theorem to frames of Ethereum's EthLib,
-           at Osaka or with --fork glamsterdam
-           With --ethlib=assume, leave closed STATICCALLs and code copies as premises there
-  ethlib fetch  Download the pinned EthLib sources, once for each Tarn checkout
-  ship     Run check, test, build, inspect, verify and audit in order (a Tx project has no test)
-  init     Create Tarn.toml and src/Main.lean
-           With --tx, Tarn.toml, a Lake package in formal/ and a Foundry test for a stateful contract
-  build    Select the cheapest deployable runtime, or compile quickly with --fast
-  test     Build with --fast and run [[test]] cases, or check [[bench]] inputs against Lean
-  export   Verify and write a standalone Solidity deployment contract with --sol
-           For a Tx project, a JSON ABI, an interface and a deployment library
-  profile  Measure the selected runtime across [[test]] cases: gas, calls and guards of each
-           frame, in Main and in every satellite. With --disasm, also each instruction
-  verify   Check the current runtime against the Lean entry (build if missing)
-Low-level commands: lean evm fragment frame-plan mutants inject inline yul pack opcodes";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -904,19 +857,22 @@ impl Project {
         Ok(())
     }
 
-    fn ship(&mut self, fast: bool, runs: u64) -> Result<()> {
-        println!("==> check");
-        self.check()?;
-        println!("==> test");
-        self.run_tests(runs, None)?;
-        println!("==> build");
-        self.build(fast, runs, "out")?;
-        println!("==> inspect");
-        self.inspect(false)?;
-        println!("==> verify");
-        self.verify(runs)?;
-        println!("==> audit");
-        self.audit(None, None)
+    /// Compile, then check the proof of the bytes and export them. The first
+    /// step alone is `unproved`, and `proof_only` the others.
+    fn make(&self, o: &cli::Options, runs: u64) -> Result<()> {
+        // The export of the bytes before. It is no part of the build's cache.
+        let export = Path::new("out").join(&self.name).with_extension("sol");
+        if export.exists() {
+            fs::remove_file(export)?;
+        }
+        if !o.proof_only {
+            self.build(o.fast, runs, "out")?;
+        }
+        if o.unproved() {
+            println!("  {UNPROVED}");
+            return Ok(());
+        }
+        self.solidity(runs)
     }
 
     fn run_tests(&self, runs: u64, fuzz: Option<usize>) -> Result<()> {
@@ -955,29 +911,34 @@ impl Project {
     }
 }
 
+/// The last line of a build that stops before the proof.
+const UNPROVED: &str = "Not proved. 'tarn build --proof-only' checks these bytes";
+
 fn usage(message: impl Into<String>) -> Box<dyn std::error::Error> {
     diag::Failure::new(diag::Class::Usage, message).into()
 }
 
 fn execute(args: &[String]) -> Result<()> {
-    let (cmd, mut rest) = (&args[0], &args[1..]);
-    if matches!(cmd.as_str(), "-h" | "--help") || rest == ["--help"] {
-        println!("{HELP}");
+    let (cmd, rest) = (args[0].as_str(), &args[1..]);
+    let asks = |s: &String| matches!(s.as_str(), "-h" | "--help");
+    if asks(&args[0]) {
+        println!("{}", cli::HELP);
         return Ok(());
     }
-    if cmd == "inspect" {
-        if let Some(claim) = closure::request(rest).map_err(|e| usage(e.to_string()))? {
-            return claim.execute();
-        }
+    if let Some(now) = cli::removed(cmd) {
+        return Err(usage(format!("'tarn {cmd}' was removed. {now}.")));
     }
-    if cmd == "inspect" && rest.first().is_some_and(|s| s == "--tx") {
-        return match rest {
-            [_] => inspect::tx("Main"),
-            [_, module] => inspect::tx(module),
-            _ => Err(usage("expected inspect --tx [module]")),
-        };
+    if rest.iter().any(asks) {
+        println!("{}", cli::help(cmd).unwrap_or(cli::HELP));
+        return Ok(());
     }
-    if cmd == "audit" && rest.first().is_some_and(|s| s == "--tx") {
+    let look = if cmd == "audit" { cli::Look::parse(rest)? } else { None };
+    match &look {
+        Some(cli::Look::Claim(claim)) => return claim.execute(),
+        Some(cli::Look::Package(module)) => return inspect::tx(module),
+        _ => {}
+    }
+    if cmd == "audit" && look.is_none() && rest.first().is_some_and(|s| s == "--tx") {
         let (entry, runtime, raw) = match rest {
             [_, entry, runtime] => (entry, runtime, false),
             [_, entry, runtime, flag] if flag == "--raw-entry" => (entry, runtime, true),
@@ -986,172 +947,65 @@ fn execute(args: &[String]) -> Result<()> {
         let supplied = audit::input(runtime)?;
         return audit::tx(entry, raw, audit::Claim { code: &supplied, embedded: &[], immutables: 0, creation: None, files: &["Witness".into(), "Creation".into()], export: false }, true).map(drop);
     }
-    if cmd == "init" {
-        return match rest {
-            [flag, dir] if flag == "--tx" && !dir.starts_with('-') => tx::init(Path::new(dir), &InitLibrary::find()),
-            [dir] if !dir.starts_with('-') => init(Path::new(dir)),
-            _ => Err(usage(INIT_USAGE)),
-        };
-    }
-    if cmd == "doctor" && rest.is_empty() {
-        return doctor::run();
-    }
-    if cmd == "ethlib" {
-        return match rest {
-            [what] if what == "fetch" => ethlib::fetch(),
-            _ => Err(usage("expected ethlib fetch")),
-        };
+    match (cmd, rest) {
+        ("init", [flag, dir]) if flag == "--tx" && !dir.starts_with('-') => return tx::init(Path::new(dir), &InitLibrary::find()),
+        ("init", [dir]) if !dir.starts_with('-') => return init(Path::new(dir)),
+        ("init", _) => return Err(cli::misuse(cmd, "expected a directory")),
+        ("doctor", []) => return doctor::run(),
+        ("ethlib", [what]) if what == "fetch" => return ethlib::fetch(),
+        ("ethlib", _) => return Err(usage("expected ethlib fetch")),
+        ("check" | "doctor", [word, ..]) => return Err(cli::misuse(cmd, format!("tarn {cmd} does not take {word:?}"))),
+        _ => {}
     }
     if let Some(project) = tx::manifest()? {
-        return project.execute(cmd, rest).map_err(diag::tx);
+        return project.execute(cmd, rest, look).map_err(diag::tx);
     }
     if cmd == "audit" && rest.iter().any(|arg| arg.starts_with("--ethlib")) {
         return Err(usage("audit --ethlib is for stateful projects (kind = \"tx\" in Tarn.toml)"));
     }
-    let mut jobs = None;
-    let mut opt_jobs = None;
-    let mut no_cache = false;
-    let mut strict_trials = false;
-    let mut keep_failed = false;
-    let mut reuse_lib = false;
-    let mut checker = None;
-    let mut positional = vec![];
-    if matches!(cmd.as_str(), "build" | "verify" | "audit") {
-        while let Some((arg, more)) = rest.split_first() {
-            rest = more;
-            match arg.as_str() {
-                "-j" | "--opt-jobs" => {
-                    let slot = if arg == "-j" { &mut jobs } else { &mut opt_jobs };
-                    if slot.is_some() {
-                        return Err(usage(format!("duplicate {arg}")));
-                    }
-                    let error = || usage(format!("{arg} expects a positive integer"));
-                    let (n, more) = rest.split_first().ok_or_else(error)?;
-                    *slot = Some(n.parse::<usize>().ok().filter(|&n| n > 0).ok_or_else(error)?);
-                    rest = more;
-                }
-                "--strict-trials" if cmd == "build" && !strict_trials => strict_trials = true,
-                "--keep-failed" if cmd == "build" && !keep_failed => keep_failed = true,
-                "--no-cache" if !no_cache => no_cache = true,
-                "--checker" if cmd == "audit" => {
-                    if checker.is_some() {
-                        return Err(usage("duplicate --checker"));
-                    }
-                    let (value, more) = rest
-                        .split_first()
-                        .ok_or_else(|| usage("--checker expects leanchecker, leap or both"))?;
-                    checker = Some(audit::Checker::parse(value).map_err(|e| usage(e.to_string()))?);
-                    rest = more;
-                }
-                // Internal regression harness only. No ambient configuration
-                // (environment, manifest or cache) can select this mode.
-                "--test-reuse-lib" if cmd == "audit" && !reuse_lib => reuse_lib = true,
-                _ => positional.push(arg.clone()),
-            }
-        }
-        rest = &positional;
-    }
-    let open = || -> Result<Project> {
-        let mut p = Project::open()?;
-        // Standalone audit checks the pinned sources before building the library.
-        if cmd != "audit" {
-            p.ensure_formal()?;
-        }
-        p.jobs = jobs
-            .or_else(|| env::var("CHECK_JOBS").ok()?.parse().ok())
-            .unwrap_or_else(|| auto_jobs(cpus(), host_ram_bytes()))
-            .max(1);
-        p.opt_jobs = opt_jobs.unwrap_or_else(|| cpus().min(8));
-        if matches!(cmd.as_str(), "build" | "verify" | "ship" | "test") {
-            p.workers = worker::Pool::discover(&p)?;
-        }
-        p.reuse_lib = reuse_lib;
-        p.checker = checker.unwrap_or_default();
-        p.no_cache = no_cache;
-        p.keep_failed = keep_failed || env::var("TARN_KEEP_FAILED").as_deref() == Ok("1");
-        keep::all(p.keep_failed);
-        p.strict_trials = strict_trials || env::var("TARN_STRICT_TRIALS").as_deref() == Ok("1");
-        Ok(p)
-    };
-    if cmd == "audit" && rest.len() <= 2 {
-        let supplied = rest.first().map(|arg| audit::input(arg)).transpose()?;
-        let rom = rest.get(1).map(|arg| audit::input(arg)).transpose()?;
-        let mut p = open()?;
-        return p.audit(supplied, rom).map_err(|e| diag::locate(&p, cmd, e));
-    }
-    let (mut fast, mut runs) = (false, None);
-    while matches!(cmd.as_str(), "build" | "ship") && !rest.is_empty() {
-        match rest {
-            [a, more @ ..] if a == "--fast" && !fast => {
-                fast = true;
-                rest = more;
-            }
-            [a, value, more @ ..] if a == "--runs" && runs.is_none() => {
-                runs = Some(
-                    value
-                        .parse::<u64>()
-                        .map_err(|_| usage("--runs expects a nonnegative integer"))?,
-                );
-                rest = more;
-            }
-            _ => return Err(usage(HELP)),
-        }
-    }
-    let mut fuzz = None;
-    if cmd == "test" && rest.len() == 2 && rest[0] == "--fuzz" {
-        fuzz = Some(
-            rest[1]
-                .parse::<usize>()
-                .ok()
-                .filter(|&n| n > 0)
-                .ok_or_else(|| usage("--fuzz expects a positive integer"))?,
-        );
-        rest = &[];
-    }
-    if cmd == "export" {
-        if rest != ["--sol"] {
-            return Err(usage(HELP));
-        }
-        rest = &[];
-    }
-    if cmd == "deploy" && !rest.is_empty() {
-        let [flag, url, broadcast] = rest else {
-            return Err(usage(HELP));
-        };
-        if flag != "--rpc-url" || broadcast != "--broadcast" {
-            return Err(usage(HELP));
-        }
-        let p = open()?;
-        return p.deploy(p.optimizer_runs.unwrap_or(DEFAULT_RUNS), Some(url));
-    }
-    let expanded = cmd == "inspect" && rest == ["--expanded"];
-    if expanded {
-        rest = &[];
-    }
-    let disasm = match rest {
-        [flag] if cmd == "profile" && flag == "--disasm" => Some(None),
-        [flag, frame] if cmd == "profile" && flag == "--disasm" => Some(Some(frame.as_str())),
+    let rpc = match rest {
+        [] => None,
+        [flag, url, broadcast] if cmd == "deploy" && flag == "--rpc-url" && broadcast == "--broadcast" => Some(url.as_str()),
+        _ if cmd == "deploy" => return Err(cli::misuse(cmd, "expected no option, or --rpc-url URL --broadcast")),
         _ => None,
     };
-    if disasm.is_some() {
-        rest = &[];
+    let o = if look.is_none() && matches!(cmd, "build" | "test" | "audit") { cli::Options::parse(cmd, rest)? } else { Default::default() };
+    if o.opt.is_some() {
+        return Err(cli::misuse(cmd, "--opt is for stateful projects (kind = \"tx\" in Tarn.toml)"));
     }
-    if cmd == "init" || !rest.is_empty() {
-        return Err(usage(HELP));
+    // Read before the project is opened, which may build the library.
+    let mut supplied = o.words.iter().map(|arg| audit::input(arg)).collect::<Result<Vec<_>>>()?.into_iter();
+    let mut p = Project::open()?;
+    // An audit checks the pinned sources before it builds the library.
+    if cmd != "audit" || look.is_some() {
+        p.ensure_formal()?;
     }
-    let mut p = open()?;
-    let runs = runs.or(p.optimizer_runs).unwrap_or(DEFAULT_RUNS);
-    match cmd.as_str() {
-        "inspect" => p.inspect(expanded),
-        "check" => p.check(),
-        "build" => p.build(fast, runs, "out").map(drop),
-        "test" => p.run_tests(runs, fuzz),
-        "ship" => p.ship(fast, runs),
-        "profile" => p.profile(runs, disasm),
-        "deploy" => p.deploy(runs, None),
-        "verify" => p.verify(runs).map(drop),
-        "export" => p.solidity(runs),
-        _ => return Err(usage(HELP)),
+    p.jobs = o.jobs
+        .or_else(|| env::var("CHECK_JOBS").ok()?.parse().ok())
+        .unwrap_or_else(|| auto_jobs(cpus(), host_ram_bytes()))
+        .max(1);
+    p.opt_jobs = o.opt_jobs.unwrap_or_else(|| cpus().min(8));
+    if matches!(cmd, "build" | "test") {
+        p.workers = worker::Pool::discover(&p)?;
+    }
+    p.reuse_lib = o.reuse_lib;
+    p.checker = o.checker.unwrap_or_default();
+    p.no_cache = o.no_cache;
+    p.keep_failed = o.keep_failed || env::var("TARN_KEEP_FAILED").as_deref() == Ok("1");
+    keep::all(p.keep_failed);
+    p.strict_trials = o.strict_trials || env::var("TARN_STRICT_TRIALS").as_deref() == Ok("1");
+    let runs = o.runs.or(p.optimizer_runs).unwrap_or(DEFAULT_RUNS);
+    match (cmd, &look) {
+        ("check", _) => p.check(),
+        ("build", _) => p.make(&o, runs),
+        ("test", _) if o.profile => p.profile(runs, o.disasm.as_ref().map(Option::as_deref)),
+        ("test", _) => p.run_tests(runs, o.fuzz),
+        ("deploy", _) => p.deploy(runs, rpc),
+        ("audit", None) => p.audit(supplied.next(), supplied.next()),
+        ("audit", Some(cli::Look::Summary(None))) => p.inspect(false),
+        ("audit", Some(cli::Look::Expanded(None))) => p.inspect(true),
+        ("audit", _) => Err(cli::misuse(cmd, "a stateless project has one entry, so --summary and --expanded take no name")),
+        _ => Err(usage(cli::HELP)),
     }
     .map_err(|e| diag::locate(&p, cmd, e))
 }
@@ -1195,25 +1049,6 @@ fn init_surface_named_routes() {
 }
 
 #[test]
-fn ship_usage_and_invalid_options() {
-    assert!(HELP.contains("ship [--fast] [--runs N]"));
-    for options in [
-        "--fast --fast",
-        "--runs",
-        "--runs -1",
-        "--runs 0 --runs 1",
-        "--fuzz 5",
-    ] {
-        let args = format!("ship {options}")
-            .split_whitespace()
-            .map(str::to_owned)
-            .collect::<Vec<_>>();
-        let err = execute(&args).unwrap_err().to_string();
-        assert!(err == HELP || err.contains("--runs expects"), "{err}");
-    }
-}
-
-#[test]
 fn paths_are_quoted_for_a_shell() {
     for (path, quoted) in [
         ("mycounter", "mycounter"),
@@ -1246,26 +1081,6 @@ fn init_library_config_uses_release_pin_when_local_formal_missing() {
         release.manifest(),
         "tarn_git = \"https://github.com/sm-stack/tarn.git\"\ntarn_rev = \"deadbeef\""
     );
-}
-
-#[test]
-fn audit_checker_invalid_options() {
-    assert!(HELP.contains("audit [--checker leanchecker|leap|both]"));
-    for options in [
-        "--checker",
-        "--checker bogus",
-        "--checker leap --checker both",
-    ] {
-        let args = format!("audit {options}")
-            .split_whitespace()
-            .map(str::to_owned)
-            .collect::<Vec<_>>();
-        let err = execute(&args).unwrap_err().to_string();
-        assert!(
-            err.contains("--checker") || err.contains("duplicate --checker"),
-            "{err}"
-        );
-    }
 }
 
 #[test]

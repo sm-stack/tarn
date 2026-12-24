@@ -144,7 +144,7 @@ SHA-256 digest is
 
 ## What is proved
 
-`tarn verify` checks these with axioms `[propext, Quot.sound]` alone:
+`tarn build` checks these with axioms `[propext, Quot.sound]` alone:
 
 - `Verified.bytecode`: the runtime computes `dispatch` of Main.lean, for every
   call and every state of the account.

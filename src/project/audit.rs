@@ -630,7 +630,7 @@ impl Project {
             )
             .map_err(|e| {
                 format!(
-                    "{e}\nIf you rebuilt the project, run tarn verify to refresh Statements.lean."
+                    "{e}\nIf you rebuilt the project, run tarn build --proof-only to refresh Statements.lean."
                 )
             })?;
         }

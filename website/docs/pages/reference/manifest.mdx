@@ -48,13 +48,13 @@ above the first `[build]`, `[[bench]]`, or `[[test]]` section.
 
 The 29 [library pins](/verification/auditing#library-pins) are built into
 Tarn. Projects migrating from v0.1.0-beta.1 should remove the old expanded
-statement digest from their manifest. Use `tarn inspect` to check the ABI
+statement digest from their manifest. Use `tarn audit --summary` to check the ABI
 routing table against your intended interface.
 
 ## `[[bench]]` (profile-guided optimization)
 
 `[[bench]]` entries supply the workload that `tarn build` uses to rank layouts
-in revm and that `tarn profile` breaks down by opcode and loop.
+in revm and that `tarn test --profile` breaks down by opcode and loop.
 
 ```toml
 [[bench]]
@@ -71,7 +71,7 @@ weight = 4
 | `returns` / `revert` | Optional expected result words or revert hex (defaults to requiring success) |
 
 For full contract test suites, fuzzing, and differential checks against
-Solidity baselines, use **Foundry (`forge test`)** against `tarn export --sol`.
+Solidity baselines, use **Foundry (`forge test`)** against the files that `tarn build` writes.
 `Tarn.toml` also supports optional `[[test]]` smoke entries (`calldata_file`,
 or `fn`/`selector` + `args` + `returns`/`revert`) for lightweight built-in
 `tarn test` revm checks.

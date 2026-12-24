@@ -10,8 +10,7 @@ check: regen
 
 regen:
 	$(TARN) build --runs $(RUNS)
-	$(TARN) verify
 
 audit: check
-	$(TARN) inspect
+	$(TARN) audit --summary
 	$(TARN) audit

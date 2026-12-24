@@ -24,13 +24,11 @@ fetch: $(addprefix .upstream/,$(SOURCES))
 
 layout:
 	cd test/layout && $(TARN) build -j 1 --opt-jobs 1
-	cd test/layout && $(TARN) verify -j 1
 
 hinted jacobian:
 	cd $@ && $(TARN) test
 	cd $@ && $(TARN) build -j 1 --opt-jobs 1
-	cd $@ && $(TARN) inspect
-	cd $@ && $(TARN) verify -j 1
+	cd $@ && $(TARN) audit --summary
 	cd $@ && $(TARN) audit -j 1
 
 bench: fetch

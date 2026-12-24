@@ -87,7 +87,7 @@ fn gas_ratchet_and_foundry() {
         let dir = tmp.path();
         fixture(dir, &name);
         run(dir, &["build", "--fast", "--verify-ir", "-j", "1"]);
-        let profile = run(dir, &["profile"]);
+        let profile = run(dir, &["test", "--profile"]);
         budget::check(&name, &profile, expected);
         if name == "tests/fixtures/mixed-returns" {
             fs::create_dir(dir.join("test")).unwrap();
@@ -149,7 +149,7 @@ fn pgo_selection() {
         .replace("selector = \"9280bddf\"", "fn = \"pair\"");
     text += "\n[[test]]\nname='bad selector'\nselector='ffffffff'\nrevert=''\n";
     fs::write(&path, &text).unwrap();
-    let build = || run(dir, &["build", "-j", "1"]);
+    let build = || run(dir, &["build", "--no-verify", "-j", "1"]);
     let gas = |log: &str, label: &str| {
         log.split_once(label)
             .unwrap()
@@ -161,7 +161,7 @@ fn pgo_selection() {
             .unwrap()
     };
     let log = build();
-    let report = run(dir, &["profile"]);
+    let report = run(dir, &["test", "--profile"]);
     assert_eq!(
         gas(&log, "Measured revm gas "),
         gas(&report, "two words · ") + gas(&report, "record · ")
@@ -169,7 +169,7 @@ fn pgo_selection() {
     text+="\n[[bench]]\nname='hot'\nfn='pair'\nargs=[3,7]\nweight=9\n\n[[bench]]\nname='cold'\ncall='totals'\nargs=[7,3]\nreturns=[10,21]\n";
     fs::write(&path, text).unwrap();
     let log = build();
-    let report = run(dir, &["profile"]);
+    let report = run(dir, &["test", "--profile"]);
     assert_eq!(
         gas(&log, "Measured revm gas "),
         9 * gas(&report, "hot · ") + gas(&report, "cold · ")
@@ -200,18 +200,18 @@ fn computed_returns_and_shared_records() {
         let dir = tmp.path();
         fixture(dir, name);
         if name.ends_with("/affine") {
-            run(dir, &["build", "--verify-ir", "-j", "1"]);
+            run(dir, &["build", "--no-verify", "--verify-ir", "-j", "1"]);
             let facts = fs::read_to_string(dir.join(".tarn/out/affine.facts")).unwrap();
             assert!(facts.contains("shlBound:"), "{facts}");
         } else if name.ends_with("/bundle") {
-            let log = run(dir, &["build", "--verify-ir", "-j", "1"]);
+            let log = run(dir, &["build", "--no-verify", "--verify-ir", "-j", "1"]);
             assert!(log.contains("Improved bundle") && log.contains("Main + 1 satellites"), "{log}");
             let edits = fs::read_to_string(dir.join(".tarn/out/check.rewrite")).unwrap();
             assert!(edits.lines().any(|l| l.starts_with("SITE ")));
         } else {
             run(dir, &["build", "--fast", "--verify-ir", "-j", "1"]);
         }
-        let report = run(dir, &["profile"]);
+        let report = run(dir, &["test", "--profile"]);
         if name.ends_with("/multi") || name.ends_with("/consumer") {
             assert!(report.contains("1 STATICCALLs") && report.contains("combine.payload"), "{report}");
         } else if name.ends_with("/bundle") {
@@ -260,7 +260,7 @@ fn computed_returns_and_shared_records() {
             }
             forge(dir);
         }
-        let proof = run(dir, &["verify", "-j", "1"]);
+        let proof = run(dir, &["build", "--proof-only", "-j", "1"]);
         assert!(proof.contains("2 tamper checks passed"), "{proof}");
         let audit = run(dir, &["audit", "--test-reuse-lib", "-j", "1"]);
         assert!(
@@ -286,7 +286,7 @@ fn arrays_that_may_share_memory_and_an_unread_word() {
         fixture(dir, &format!("tests/fixtures/control-arrays/{name}"));
 
         // Act
-        let log = run(dir, &["build", "--verify-ir", "-j", "1"]);
+        let log = run(dir, &["build", "--no-verify", "--verify-ir", "-j", "1"]);
         let tests = run(dir, &["test", "--fuzz", "200"]);
 
         // Assert
@@ -295,13 +295,13 @@ fn arrays_that_may_share_memory_and_an_unread_word() {
         let runtime = fs::read_to_string(dir.join(format!(".tarn/out/{name}.hex"))).unwrap();
         assert!(!runtime.contains("30644e72e131a029"), "{runtime}");
         if proved {
-            let proof = run(dir, &["verify", "-j", "1"]);
+            let proof = run(dir, &["build", "--proof-only", "-j", "1"]);
             assert!(proof.contains("2 tamper checks passed"), "{proof}");
         } else {
             // `GenArr` does not prove the loop that `chosen` is read as, so
             // revm alone holds it to its source. Once this verifies, move it
             // to the proved ones.
-            let refusal = fail(dir, &["verify", "-j", "1"], &[]);
+            let refusal = fail(dir, &["build", "--proof-only", "-j", "1"], &[]);
             let place = "src/Main.lean:7:4 in contract.entry (loop that the reader made in `def chosen";
             assert!(refusal.contains("GenArr") && refusal.contains(place), "{refusal}");
             assert!(refusal.contains("the checker refuses the instruction SUB"), "{refusal}");
@@ -320,7 +320,7 @@ fn a_broken_layout_ends_a_default_build() {
 
         // Act
         let fault = format!("{rule} --pin");
-        let log = fail(dir, &["build", "-j", "1"], &[("TARN_FAULT", &fault)]);
+        let log = fail(dir, &["build", "--no-verify", "-j", "1"], &[("TARN_FAULT", &fault)]);
 
         // Assert
         assert!(log.contains(&format!("invalid layout, a bug of the compiler: {rule}: TARN_FAULT")), "{log}");
@@ -353,7 +353,7 @@ fn entry_edit_reuses_satellite_proofs() {
     let verify = |body: &str| {
         fs::write(&main, body).unwrap();
         run(dir, &["build", "--fast", "-j", "1"]);
-        let log = run(dir, &["verify", "-j", "1"]);
+        let log = run(dir, &["build", "--proof-only", "-j", "1"]);
         assert!(log.contains("2 tamper checks passed"), "{log}");
         let object = |name: &str| {
             let file = dir.join(format!(".tarn/.lake/build/lib/lean/{name}.olean"));
@@ -391,7 +391,7 @@ fn shared_word_selections_keep_masks_local() {
     fixture(dir, "tests/fixtures/shared-selection");
     let log = run(dir, &["build", "--strict-trials", "--fast", "-j", "1"]);
     assert!(log.contains("0 internal errors"), "{log}");
-    run(dir, &["verify", "-j", "1"]);
+    run(dir, &["build", "--proof-only", "-j", "1"]);
     // A branch-only layout would miss the original failure entirely.
     let selections: usize = fs::read_dir(dir.join(".tarn"))
         .unwrap()

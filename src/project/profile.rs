@@ -302,7 +302,7 @@ impl Project {
         let spans = fs::read_to_string(base.with_extension("spans")).unwrap_or_default();
         if let Some(key) = spans.lines().next() {
             if key != spans::fingerprint(&self.entry, &code)? {
-                return Err("source or runtime changed. Run tarn build before profiling".into());
+                return Err("source or runtime changed. Run tarn build before tarn test --profile".into());
             }
         }
         println!("Profile {} · .tarn/out/{}.hex", self.name, self.name);

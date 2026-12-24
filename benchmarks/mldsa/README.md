@@ -53,8 +53,7 @@ export PATH="$PWD/target/release:$PATH"
 cd benchmarks/mldsa
 tarn test
 TARN_OPT_DIAG=1 TARN_BUILD_TRACE=1 tarn build -j 2 --opt-jobs 2
-tarn inspect
-tarn verify -j 2
+tarn audit --summary
 tarn audit -j 2
 forge test -vv
 ```

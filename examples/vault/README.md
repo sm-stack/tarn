@@ -22,14 +22,14 @@ Then here:
 
 ```sh
 tarn check
-tarn ship
-tarn export --sol && forge test
+tarn build && forge test
+tarn audit
 (cd formal && lake build +Spec)
 ```
 
-`tarn ship` proves that the bytecode computes `Main.lean` and audits the
-proofs. The last line checks `Spec.lean`, which `tarn ship` reads but does not
-build. `make check` runs all four.
+`tarn build` proves that the bytecode computes `Main.lean`, and `tarn audit`
+replays the proofs. The last line checks `Spec.lean`, which `tarn audit` reads
+but does not build. `make check` runs all four.
 
 ## What to look for
 

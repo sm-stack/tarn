@@ -180,7 +180,7 @@ with `module`. One states a claim with a module that has no pin, and one holds
 the compiler's own claims about tests/batch, tests/erc721 and tests/permit to
 having no such module and no edited pin.
 
-Keep CLI coverage for `tarn inspect`, `calldata_file` in tests and
+Keep CLI coverage for `tarn audit --summary`, `calldata_file` in tests and
 benchmarks, a returned allocation and a prefix product without explicit
 frames or a profile. The `h1a_` cases include resource wraparound,
 precompile and hash ordering, wrong answers and split helper placement.

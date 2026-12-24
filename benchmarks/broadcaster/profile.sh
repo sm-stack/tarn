@@ -9,4 +9,4 @@ cp .tarn/shallow.bin .tarn/embedded.bin "$dir/fixtures/"
 cp -R .tarn/out "$dir/.tarn/"
 sed "s|^tarn_path = .*|tarn_path = \"$root\"|" Tarn.toml .tarn/profile.toml > "$dir/Tarn.toml"
 cd "$dir"
-"$root/target/release/tarn" profile
+"$root/target/release/tarn" test --profile

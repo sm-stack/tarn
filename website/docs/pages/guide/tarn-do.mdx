@@ -103,7 +103,7 @@ arithmetic. Calls bound with `←` still run and propagate reverts. For
 checked negation use `let z ← Checked.Arithmetic.sub 0 a`.
 
 :::warning
-Every `unchecked do` shows up in the **Safety notes** of `tarn inspect`.
+Every `unchecked do` shows up in the **Safety notes** of `tarn audit --summary`.
 The proof preserves the behavior of the program you wrote, including a
 wrapping operation you did not mean.
 :::
@@ -131,7 +131,7 @@ equation against your original function, so the theorem is about the
 function as written. No compiler option is needed.
 
 ```sh
-tarn inspect --expanded
+tarn audit --expanded
 ```
 
 This prints the elaborated Lean definitions, with implicit arguments

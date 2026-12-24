@@ -166,11 +166,11 @@ The only axioms are `[propext, Quot.sound]`. All 54 Forge tests passed.
 | Original benchmark run | Wall time (s) |
 |---|---:|
 | `tarn test` | 46.70 |
-| `tarn build --strict-trials -j 2 --opt-jobs 2` | 569.83 |
-| `tarn inspect` | 10.70 |
-| `tarn verify -j 2` | 333.37 |
+| `tarn build --no-verify --strict-trials -j 2 --opt-jobs 2` | 569.83 |
+| `tarn audit --summary` | 10.70 |
+| `tarn build --proof-only -j 2` | 333.37 |
 | `tarn audit -j 2` | 304.02 |
-| `tarn profile` | 0.04 |
+| `tarn test --profile` | 0.04 |
 | `forge test -j 2 -vv` | 1.38 |
 | Anvil measurement | 1.07 |
 
@@ -202,12 +202,11 @@ export PATH="$PWD/target/release:$PATH"
 cd benchmarks/airbender
 tarn test
 tarn build --strict-trials -j 2 --opt-jobs 2
-tarn inspect
-tarn verify -j 2
+tarn audit --summary
 tarn audit -j 2
 cargo run --release -p bench -- airbender-pins
 git diff --exit-code -- adapter/Pins.sol
-tarn profile
+tarn test --profile
 forge test -j 2 -vv
 cargo run --release -p bench -- airbender-measure
 ```

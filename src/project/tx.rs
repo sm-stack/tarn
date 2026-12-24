@@ -22,7 +22,7 @@ impl Fork {
 /// What a build prefers where bytes and the gas of a call disagree.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
-enum Goal {
+pub(super) enum Goal {
     #[default]
     Gas,
     /// The fewest bytes: a layout may cost a way a few gas more, and what
@@ -30,7 +30,7 @@ enum Goal {
     Size,
 }
 
-/// What `build` and `ship` take: the runs a byte is spread over and the goal.
+/// What a build takes: the runs a byte is spread over and the goal.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Asked {
     runs: u64,
@@ -122,7 +122,7 @@ pub(super) fn library(formal: &Path) -> Option<PathBuf> {
     }
 }
 
-/// Create a counter that `tarn ship` and then `forge test` take as it is.
+/// Create a counter that `tarn build` and then `forge test` take as it is.
 pub(super) fn init(dir: &Path, library: &InitLibrary) -> Result<()> {
     let own = ["Tarn.toml", "formal/lakefile.toml", "formal/lean-toolchain", "formal/Main.lean", "formal/Statements.lean", "foundry.toml"];
     if let Some(file) = own.iter().find(|f| dir.join(f).exists()) {
@@ -169,12 +169,12 @@ pub(super) fn init(dir: &Path, library: &InitLibrary) -> Result<()> {
     } else {
         write_new(dir.join(".gitignore"), ignored)?;
     }
-    println!("\nNext:\n  cd {}\n  tarn check\n  tarn ship\n  tarn export --sol && forge test\n", shell_quote(dir));
+    println!("\nNext:\n  cd {}\n  tarn check\n  tarn build && forge test\n  tarn audit\n", shell_quote(dir));
     println!("{}", library_note(&dir.join("formal")));
     Ok(())
 }
 
-/// What the first commands of a new project wait for. `ship` generates a proof,
+/// What the first commands of a new project wait for. `build` generates a proof,
 /// for which `check` alone has not built the library.
 fn library_note(formal: &Path) -> &'static str {
     if progress::library_built(formal, &["Constructor", "Generate"]) {
@@ -226,34 +226,6 @@ fn shared(e: Box<dyn std::error::Error>, sites: bool) -> Box<dyn std::error::Err
     format!("{said}\nThe code has shared parts (opt = \"size\"). If its own proof fails and not yours, 'tarn build --opt gas' makes a code without them.").into()
 }
 
-impl Asked {
-    /// The flags of a command over what the manifest says.
-    fn take(mut self, args: &[String]) -> Result<Self> {
-        let (mut runs, mut goal) = (None, None);
-        for pair in args.chunks(2) {
-            let twice = match pair {
-                [flag, n] if flag == "--runs" => {
-                    runs.replace(n.parse().map_err(|_| usage("--runs expects a nonnegative integer"))?).is_some()
-                }
-                [flag, name] if flag == "--opt" => goal.replace(match name.as_str() {
-                    "gas" => Goal::Gas,
-                    "size" => Goal::Size,
-                    _ => return Err(usage("--opt expects gas or size")),
-                }).is_some(),
-                _ => return Err(usage(COMMANDS)),
-            };
-            if twice {
-                return Err(usage(format!("duplicate {}", pair[0])));
-            }
-        }
-        self.runs = runs.unwrap_or(self.runs);
-        self.goal = goal.unwrap_or(self.goal);
-        Ok(self)
-    }
-}
-
-const COMMANDS: &str = "Tx commands: check, build [--runs N] [--opt gas|size], verify, ship [--runs N] [--opt gas|size], export --sol, inspect [module | --expanded [name]], audit [--ethlib[=assume] [--fork osaka|glamsterdam]] [file|0xHEX]";
-
 /// Under `.lake`: the `join_after` that Main was last elaborated with, and
 /// that of the last build.
 const READ: &str = "join_after";
@@ -279,49 +251,51 @@ fn renew(lake: &Path, key: &str) -> Result<()> {
 /// another `join_after`. One that still holds needs no build.
 fn moved(lake: &Path, key: &str) -> Option<String> {
     let built = fs::read_to_string(lake.join(BUILT)).ok()?;
-    (built != key).then(|| "Tarn.toml has another `join_after` than at the last build. Run `tarn build` again, then `tarn verify`.".into())
+    (built != key).then(|| "Tarn.toml has another `join_after` than at the last build. Run `tarn build` again.".into())
 }
 
 impl TxProject {
-    pub(super) fn execute(self, cmd: &str, args: &[String]) -> Result<()> {
+    pub(super) fn execute(self, cmd: &str, args: &[String], look: Option<cli::Look>) -> Result<()> {
         let (target, args) = if cmd == "audit" { ethlib::Target::take(args).map_err(|e| usage(e.to_string()))? } else { (None, args.to_vec()) };
-        let supplied = if cmd == "audit" {
-            args.first().map(|path| audit::input(path)).transpose()?
-        } else {
-            None
+        let o = match cmd {
+            "test" => return Err(usage("Stateful (kind = \"tx\") projects are tested with Foundry: run 'tarn build && forge test'")),
+            "deploy" => return Err(usage(format!(
+                "A stateful (kind = \"tx\") project is deployed from Solidity: call the library in out/{} from a Forge script", foundry::tx_files(&self.name)[2]))),
+            "build" | "audit" if look.is_none() => cli::Options::parse(cmd, &args)?,
+            _ => Default::default(),
         };
+        if o.jobs.is_some() || o.opt_jobs.is_some() || o.no_cache || o.strict_trials || o.keep_failed || o.checker.is_some() || o.reuse_lib {
+            return Err(cli::misuse(cmd, "a stateful (kind = \"tx\") project has no -j, --opt-jobs, --no-cache, --strict-trials, --keep-failed or --checker. LEAN_NUM_THREADS bounds its proofs"));
+        }
+        if o.words.len() > 1 {
+            return Err(cli::misuse(cmd, "a stateful project has one runtime and no ROM"));
+        }
+        let supplied = o.words.first().map(|path| audit::input(path)).transpose()?;
         env::set_current_dir("formal").map_err(|e| format!("cannot enter formal/, the Lake package of the project: {e}"))?;
         renew(Path::new(".lake"), &self.join_key())?;
-        if matches!(cmd, "check" | "build" | "ship" | "verify" | "export" | "inspect" | "audit") {
-            progress::announce(Path::new("."));
-        }
-        let done = match (cmd, &args[..]) {
-            ("test", _) => Err(usage("Stateful (kind = \"tx\") projects are tested with Foundry: run 'tarn export --sol && forge test'")),
-            ("inspect", []) => inspect::tx("Main"),
-            ("inspect", [flag, name @ ..]) if flag == "--expanded" && name.len() < 2 => {
-                inspect::tx_expanded(name.first().unwrap_or(&self.entry))
-            }
-            ("inspect", [module]) => inspect::tx(module),
-            ("build", flags) => self.asked().take(flags).and_then(|asked| self.build(asked)),
-            ("check", []) => self.check(),
-            ("ship", flags) => self.asked().take(flags).and_then(|asked| self.ship(asked)),
-            ("audit", [] | [_]) if target.is_some() => self.refine(supplied, target.unwrap()),
-            ("verify", []) | ("audit", [] | [_]) => self.prove(supplied, cmd == "audit", false).map(drop),
-            ("export", [flag]) if flag == "--sol" => self.export(),
-            _ => Err(usage(COMMANDS)),
+        progress::announce(Path::new("."));
+        let done = match (cmd, look, target) {
+            ("check", ..) => self.check(),
+            ("build", ..) => self.make(&o),
+            ("audit", Some(cli::Look::Summary(module)), _) => inspect::tx(module.as_deref().unwrap_or("Main")),
+            ("audit", Some(cli::Look::Expanded(name)), _) => inspect::tx_expanded(name.as_ref().unwrap_or(&self.entry)),
+            ("audit", _, Some(target)) => self.refine(supplied, target),
+            ("audit", ..) => self.prove(supplied, true, false).map(drop),
+            _ => Err(usage(cli::HELP)),
         };
-        if done.is_ok() && matches!(cmd, "inspect" | "audit" | "ship") {
+        if done.is_ok() && cmd == "audit" {
             liveness::warn();
         }
-        let done = done.map_err(|e| if matches!(cmd, "verify" | "audit" | "export" | "ship") { shared(e, Path::new(ethlib::SITES).exists()) } else { e });
+        let done = done.map_err(|e| if matches!(cmd, "build" | "audit") { shared(e, Path::new(ethlib::SITES).exists()) } else { e });
         match (done, moved(Path::new(".lake"), &self.join_key())) {
-            (Err(e), Some(said)) if matches!(cmd, "verify" | "audit" | "export") && !e.is::<diag::Failure>() => Err(format!("{e}\n{said}").into()),
+            (Err(e), Some(said)) if matches!(cmd, "build" | "audit") && !e.is::<diag::Failure>() => Err(format!("{e}\n{said}").into()),
             (done, _) => done,
         }
     }
 
-    fn asked(&self) -> Asked {
-        Asked { runs: self.optimizer_runs.unwrap_or(DEFAULT_RUNS), goal: self.opt }
+    /// The flags of a build over what the manifest says.
+    fn asked(&self, o: &cli::Options) -> Asked {
+        Asked { runs: o.runs.or(self.optimizer_runs).unwrap_or(DEFAULT_RUNS), goal: o.opt.unwrap_or(self.opt) }
     }
 
     /// The key as a stamp has it. Without the key it is empty.
@@ -340,19 +314,19 @@ impl TxProject {
         Ok(())
     }
 
-    /// Every step up to a fresh replay of the proofs. The first that fails
-    /// is the last one.
-    fn ship(&self, asked: Asked) -> Result<()> {
-        println!("==> check");
-        self.check()?;
-        println!("==> build");
-        self.build(asked)?;
-        println!("==> inspect");
-        inspect::tx("Main")?;
-        println!("==> verify");
-        self.prove(None, false, false)?;
-        println!("==> audit");
-        self.prove(None, true, false).map(drop)
+    /// Compile, then check the proof of the bytes and export them. The first
+    /// step alone is `unproved`, and `proof_only` the others.
+    fn make(&self, o: &cli::Options) -> Result<()> {
+        // Of the bytes before. After a refusal there is none.
+        self.remove_export()?;
+        if !o.proof_only {
+            self.build(self.asked(o))?;
+        }
+        if o.unproved() {
+            println!("{UNPROVED}");
+            return Ok(());
+        }
+        self.export()
     }
 
     /// The audit, then its theorem on frames of EthLib.
@@ -401,7 +375,7 @@ impl TxProject {
         let created = self.constructor.is_some() && !Path::new("../out/Creation.hex").exists();
         if created || !Path::new("../out/Witness.hex").exists() {
             audit::tx_main(&self.entry, self.raw_entry)?;
-            self.build(self.asked())?;
+            self.build(self.asked(&Default::default()))?;
         }
         let bytes = audit::input("../out/Witness.hex")?;
         if let Some(actual) = supplied {
@@ -418,18 +392,23 @@ impl TxProject {
         Ok((report, bytes, init))
     }
 
-    /// Write the ABI, the interface and the deployment library for the bytes
-    /// that were just checked, never for what a file holds afterwards. After
-    /// a refusal there are none, not even those of an earlier export.
+    /// Check the proof, then write the ABI, the interface and the deployment
+    /// library for the bytes that were just checked, never for what a file
+    /// holds afterwards.
     fn export(&self) -> Result<()> {
-        self.remove_export()?;
-        if self.raw_entry {
-            return Err("export needs a tx_dispatch table. A raw_entry has no ABI to write".into());
+        let without = if self.raw_entry {
+            Some("a raw_entry has no ABI")
+        } else if self.immutables > 0 && self.constructor.is_none() {
+            Some("no constructor in Tarn.toml writes the immutable words")
+        } else {
+            None
+        };
+        let (report, runtime, init) = self.prove(None, false, without.is_none())?;
+        println!("Verified {}", self.name);
+        if let Some(why) = without {
+            println!("No Solidity export: {why}");
+            return Ok(());
         }
-        if self.immutables > 0 && self.constructor.is_none() {
-            return Err("export needs the constructor that writes the immutable words".into());
-        }
-        let (report, runtime, init) = self.prove(None, false, true)?;
         let (abi, arguments) = interface::abi(&report, init.is_some())?;
         if runtime.len() + 32 * self.immutables > CODE_LIMIT {
             return Err(format!("the runtime exceeds the EIP-170 limit of {CODE_LIMIT} B").into());
@@ -488,8 +467,8 @@ impl TxProject {
         let (trace, arms) = trace.trim_end().rsplit_once("\narms ").ok_or("the export gave no number of arms")?;
         let (arms, linear) = arms.split_once(' ').ok_or("the export gave no number of methods")?;
         println!("{trace}");
-        self.install("Witness", "../out/Witness.lean")?;
         let tail = fs::read_to_string("../out/Embedded.hex")?;
+        self.install("Witness", "../out/Witness.lean")?;
         if tail.is_empty() {
             fs::remove_file("../out/Embedded.hex")?;
         } else {
@@ -567,7 +546,8 @@ mod tests {
         let asked = |line: &str, flags: &[&str]| {
             let manifest = format!("kind = \"tx\"\nname = \"a\"\nentry = \"main\"\n{line}");
             let flags: Vec<_> = flags.iter().map(|flag| flag.to_string()).collect();
-            toml::from_str::<TxProject>(&manifest).ok()?.asked().take(&flags).ok().map(|asked| (asked.runs, asked.goal))
+            let asked = toml::from_str::<TxProject>(&manifest).ok()?.asked(&cli::Options::parse("build", &flags).ok()?);
+            Some((asked.runs, asked.goal))
         };
 
         assert_eq!(asked("", &[]), Some((200, Goal::Gas)));

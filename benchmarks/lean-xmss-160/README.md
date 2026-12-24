@@ -36,7 +36,7 @@ Each two-bit digit now gives the remaining chain length directly.
 Inlining `endpoint` specializes all 80 shifts and address suffixes.
 Passing the start offsets to `leaf` and `climb` keeps calldata reads
 near their uses and avoids spilling the authentication path to memory.
-`tarn profile` reports 80 stride-16 switches and 15,923 bytes of EIP-170
+`tarn test --profile` reports 80 stride-16 switches and 15,923 bytes of EIP-170
 headroom. The larger runtime raises deployment cost.
 
 Both deployments use the same 10-byte init program. The harness checks
@@ -265,8 +265,7 @@ make fetch
 tarn check
 tarn test
 tarn build -j 2 --opt-jobs 2
-tarn profile
-tarn verify -j 2
+tarn test --profile
 tarn audit -j 2
 tarn audit --checker both -j 2  # requires leap-kernel
 forge test -j 2 -vv

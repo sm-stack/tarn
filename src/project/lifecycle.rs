@@ -1,5 +1,5 @@
 //! The life of a stateful project outside this repository: `init --tx`,
-//! `check`, `ship`, `export --sol` and `forge test`, with the library as a path
+//! `check`, `build`, `audit` and `forge test`, with the library as a path
 //! and as a git dependency, and the hints for a first contract's mistakes.
 use super::{tarn_command as tarn, LAKE};
 use std::{fs, path::Path, process::Command};
@@ -9,10 +9,6 @@ fn run(dir: &Path, program: &str, args: &[&str]) -> String {
     let log = format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
     assert!(output.status.success(), "{program} {args:?}\n{log}");
     log
-}
-
-fn stages(log: &str) -> Vec<&str> {
-    log.lines().filter_map(|line| line.strip_prefix("==> ")).collect()
 }
 
 fn copy_tree(from: &Path, to: &Path) {
@@ -43,7 +39,7 @@ fn library_repository(dir: &Path) -> String {
 }
 
 #[test]
-fn a_new_tx_project_ships_and_passes_forge_test_as_it_is() {
+fn a_new_tx_project_passes_every_command_and_forge_test_as_it_is() {
     let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
     let tmp = tempfile::tempdir().unwrap();
     let project = tmp.path().join("mycounter");
@@ -51,13 +47,16 @@ fn a_new_tx_project_ships_and_passes_forge_test_as_it_is() {
     tarn(tmp.path(), &["init", "--tx", "mycounter"], true);
     let log = tarn(&project, &["doctor"], true);
     assert!(log.contains("OK  Tarn library ") && !log.contains("FAIL"), "{log}");
-    let log = tarn(&project, &["ship"], true);
-
-    assert_eq!(stages(&log), ["check", "build", "inspect", "verify", "audit"], "{log}");
-    assert!(log.contains("fresh Tx replay passed"), "{log}");
+    let log = tarn(&project, &["check"], true);
     assert!(log.contains("Building the contract for the first time."), "{log}");
+    let exported = || project.join("out/MycounterDeploy.sol").is_file();
+    let log = tarn(&project, &["build", "--no-verify"], true);
+    assert!(log.contains("Not proved.") && !log.contains("Verified mycounter") && !exported(), "{log}");
+    let log = tarn(&project, &["build"], true);
+    assert!(log.contains("Verified mycounter") && log.contains("out/MycounterDeploy.sol") && exported(), "{log}");
     assert!(!log.contains("states ["), "a build asks for names only where a list is wrong: {log}");
-    tarn(&project, &["export", "--sol"], true);
+    let log = tarn(&project, &["audit"], true);
+    assert!(log.contains("fresh Tx replay passed"), "{log}");
     let log = run(&project, "forge", &["test"]);
     assert!(log.contains("[PASS] testIncrement()") && log.contains("[PASS] testLimit()"), "{log}");
     run(&project, "forge", &["clean"]);
@@ -66,21 +65,23 @@ fn a_new_tx_project_ships_and_passes_forge_test_as_it_is() {
         assert!(project.join("out").join(file).is_file(), "forge clean removed {file}");
     }
     let log = tarn(&project, &["test"], false);
-    assert!(log.contains("run 'tarn export --sol && forge test'"), "{log}");
+    assert!(log.contains("run 'tarn build && forge test'"), "{log}");
+    let log = tarn(&project, &["deploy"], false);
+    assert!(log.contains("out/MycounterDeploy.sol"), "{log}");
     let log = tarn(tmp.path(), &["init", "--tx", "mycounter"], false);
     assert!(log.contains("Tarn.toml already exists"), "{log}");
-    // The stages above have built all of the library that a project needs.
+    // The commands above have built all of the library that a project needs.
     let log = tarn(tmp.path(), &["init", "--tx", "second"], true);
     assert!(log.contains("The Tarn library is built already") && !log.contains("minutes"), "{log}");
 
-    // The first stage that fails is the last, and names what to write.
+    // What Lean refuses is not compiled, and the error says what to write.
     let main = project.join("formal/Main.lean");
     let counter = fs::read_to_string(&main).unwrap();
     let untyped = counter.replace("old + (1 : U256)", "old * 2");
     assert_ne!(untyped, counter);
     fs::write(&main, untyped).unwrap();
-    let log = tarn(&project, &["ship"], false);
-    assert_eq!(stages(&log), ["check"], "{log}");
+    let log = tarn(&project, &["build"], false);
+    assert!(!log.contains("built out/Witness.hex") && !exported(), "{log}");
     assert!(log.contains("[E019] formal/Main.lean:") && log.contains("Give a literal its type"), "{log}");
 }
 
@@ -97,17 +98,17 @@ fn a_change_of_join_after_asks_for_a_build() {
     let step = counter.replace("← caller\n", "← caller\n  if sender < 9 then sstore 7 1 else sstore 8 1\n");
     assert_ne!(step, counter);
     fs::write(&main, step).unwrap();
-    tarn(&project, &["build"], true);
-    tarn(&project, &["verify"], true);
+    tarn(&project, &["build", "--no-verify"], true);
+    tarn(&project, &["build", "--proof-only"], true);
     let twice = fs::read_to_string(project.join("out/Witness.hex")).unwrap();
     let manifest = fs::read_to_string(project.join("Tarn.toml")).unwrap();
 
     fs::write(project.join("Tarn.toml"), format!("{manifest}join_after = 0\n")).unwrap();
-    let refused = tarn(&project, &["verify"], false);
-    tarn(&project, &["build"], true);
-    tarn(&project, &["verify"], true);
+    let refused = tarn(&project, &["build", "--proof-only"], false);
+    tarn(&project, &["build", "--no-verify"], true);
+    tarn(&project, &["build", "--proof-only"], true);
 
-    assert!(refused.contains("another `join_after` than at the last build. Run `tarn build` again"), "{refused}");
+    assert!(refused.contains("another `join_after` than at the last build. Run `tarn build` again."), "{refused}");
     assert_ne!(fs::read_to_string(project.join("out/Witness.hex")).unwrap(), twice);
 }
 
@@ -143,18 +144,18 @@ fn the_tutorial_works_to_the_letter() {
         let old = text.lines().find(|l| l.starts_with(start))?;
         Some(text.replace(old, &new))
     };
-    let shipped = |log: &str| log.contains("fresh Tx replay passed") && !log.contains("[FAIL");
+    let audited = |log: &str| log.contains("fresh Tx replay passed") && !log.contains("[FAIL");
 
     // 1. Create and build it.
     let log = shell(tmp.path(), create);
-    assert!(shipped(&log) && log.contains("2 tests passed, 0 failed"), "{log}");
+    assert!(audited(&log) && log.contains("2 tests passed, 0 failed"), "{log}");
 
     // 3. Add a method.
     let project = tmp.path().join("mycounter");
     edit(&project.join("formal/Main.lean"), &line("tx_dispatch", method.to_owned()));
     edit(&project.join("test/Mycounter.t.sol"), &|text| Some(format!("{}\n{test}\n}}\n", text.trim_end().strip_suffix('}')?)));
     let log = shell(&project, again);
-    assert!(shipped(&log) && log.contains("[PASS] testIncrease()"), "{log}");
+    assert!(log.contains("Verified mycounter") && log.contains("[PASS] testIncrease()") && !log.contains("[FAIL"), "{log}");
 
     // 4. Prove something about it.
     fs::write(project.join("formal/Spec.lean"), format!("{spec}\n")).unwrap();
@@ -287,12 +288,12 @@ fn mistakes_in_a_first_contract_get_a_hint_that_works() {
 }
 
 #[test]
-fn verify_says_when_the_proof_is_of_another_source() {
+fn a_proof_of_another_source_is_refused() {
     let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
     let tmp = tempfile::tempdir().unwrap();
     let project = tmp.path().join("mycounter");
     tarn(tmp.path(), &["init", "--tx", "mycounter"], true);
-    let log = tarn(&project, &["build"], true);
+    let log = tarn(&project, &["build", "--no-verify"], true);
     assert!(!log.contains("states"), "{log}");
 
     let main = project.join("formal/Main.lean");
@@ -300,8 +301,8 @@ fn verify_says_when_the_proof_is_of_another_source() {
     let edited = counter.replace("(1 : U256)", "(2 : U256)");
     assert_ne!(edited, counter);
     fs::write(&main, edited).unwrap();
-    let log = tarn(&project, &["verify"], false);
-    assert!(log.contains("[E016] formal/Statements.lean:") && log.contains("Run tarn build, then tarn verify."), "{log}");
+    let log = tarn(&project, &["build", "--proof-only"], false);
+    assert!(log.contains("[E016] formal/Statements.lean:") && log.contains("Run tarn build."), "{log}");
     assert!(log.contains("DAG.upper tidied.nodes witness = true") && !log.contains("sorryAx"), "{log}");
 
     // A list of names is allowed, and one with another number is refused.
@@ -309,14 +310,14 @@ fn verify_says_when_the_proof_is_of_another_source() {
     let unnamed = fs::read_to_string(&statements).unwrap();
     let named = |names: &str| fs::write(&statements, unnamed.replace("cuts states\n", &format!("cuts states [{names}]\n"))).unwrap();
     named("one");
-    let log = tarn(&project, &["build"], true);
+    let log = tarn(&project, &["build", "--no-verify"], true);
     // Below the traces of both builds, where it is seen.
     let said = log.find("\nThe code has 2 arms, and formal/Statements.lean names 1 after `states`.");
     assert!(said.is_some() && said > log.rfind(" built out/Creation.hex"), "{log}");
-    let log = tarn(&project, &["verify"], false);
+    let log = tarn(&project, &["build", "--proof-only"], false);
     assert!(log.contains("[E019] formal/Statements.lean:") && log.contains("has 2 arms and 1 names"), "{log}");
     named("one, two");
-    tarn(&project, &["verify"], true);
+    tarn(&project, &["build", "--proof-only"], true);
 }
 
 /// The last search of a build has the price of the project's fork, and so far
@@ -339,7 +340,7 @@ fn the_price_of_a_byte_under_either_fork_gives_one_code() {
 
     let [osaka, glamsterdam] = ["osaka", "glamsterdam"].map(|fork| {
         fs::write(project.join("Tarn.toml"), format!("fork = \"{fork}\"\n{manifest}")).unwrap();
-        tarn(&project, &["build"], true);
+        tarn(&project, &["build", "--no-verify"], true);
         let read = |file: &str| fs::read_to_string(project.join("out").join(file)).unwrap();
         (read("Witness.hex"), read("Creation.hex"), read("Witness.trace").matches("each method by its own schedule").count())
     });
@@ -376,11 +377,11 @@ fn tx_sources_finds_a_git_dependency() {
         copy_tree(&built.join(dir), &clone.join(".lake/build").join(dir));
     }
     run(&formal, "lake", &["build", "--no-build", "+Tarn.Tx.Segments", "+Tarn.Tx.Constructor", "+Tarn.Tx.Generate"]);
-    tarn(&project, &["verify"], true);
+    tarn(&project, &["build", "--proof-only"], true);
 
     let pinned = clone.join("Tarn/Tx/Run.lean");
     let text = fs::read_to_string(&pinned).unwrap();
     fs::write(&pinned, text + "\n-- edited\n").unwrap();
-    let log = tarn(&project, &["verify"], false);
+    let log = tarn(&project, &["build", "--proof-only"], false);
     assert!(log.contains("core hash mismatch for") && log.contains("Run"), "{log}");
 }

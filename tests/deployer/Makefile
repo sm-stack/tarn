@@ -20,9 +20,8 @@ layout:
 
 regen: layout
 	$(TARN) build --runs $(RUNS)
-	$(TARN) verify
 
 audit: check
-	$(TARN) inspect
+	$(TARN) audit --summary
 	$(TARN) audit
 	! $(TARN) audit 0x$$(sed "s/f3$$/00/" out/Witness.hex)

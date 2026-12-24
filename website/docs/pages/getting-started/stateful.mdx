@@ -24,8 +24,8 @@ With [Foundry](https://getfoundry.sh/) installed:
 tarn init --tx mycounter
 cd mycounter
 tarn check
-tarn ship
-tarn export --sol && forge test
+tarn build && forge test
+tarn audit
 ```
 
 The contract is `formal/Main.lean`. This is a method of it:
@@ -48,9 +48,9 @@ def increment : Tx U256 := tarn_do
   return new
 ```
 
-`+`, `-`, `*`, `/` and `%` are checked as in Solidity. `tarn export --sol` writes
-an interface with the events and errors, and a library that deploys the proved
-bytes.
+`+`, `-`, `*`, `/` and `%` are checked as in Solidity. Once the proof is
+checked, `tarn build` writes an interface with the events and errors, and a
+library that deploys the proved bytes.
 
 ## Go on
 

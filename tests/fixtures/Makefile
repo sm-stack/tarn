@@ -9,7 +9,7 @@ check:
 	cd ../.. && cargo test --release --workspace --test project -- --ignored --exact --nocapture --test-threads=1 $(PROJECTS)
 	cd nested-calldata && ../../../target/release/tarn test
 	cd nested-calldata && ../../../target/release/tarn build --fast
-	cd nested-calldata && ../../../target/release/tarn verify -j 2
+	cd nested-calldata && ../../../target/release/tarn build --proof-only -j 2
 	cd nested-calldata && ../../../target/release/tarn audit -j 2
 	cd nested-calldata && forge test
 

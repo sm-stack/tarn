@@ -25,7 +25,7 @@ Depending on how far you verify, you peel away the remaining layers in three cle
 
 ## Level 1: Default build
 
-Every `tarn verify` emits `Verified.bytecode` on `[propext, Quot.sound]`, and for standard
+Every `tarn build` emits `Verified.bytecode` on `[propext, Quot.sound]`, and for standard
 `@[external]` contracts it also emits `Verified.encodedCall`:
 
 ```lean
@@ -42,7 +42,7 @@ theorem Verified.encodedCall (m : Method) (mem : m ∈ entry.methods)
 **What you trust at Level 1:**
 - Lean's kernel (`[propext, Quot.sound]`), optionally dual-checked with safe-Rust `leap-kernel`.
 - The 1,160-line core semantics (`Machine.lean`, `Tx/Tree.lean`, `Lang.lean`, `Plain.lean`, `Core.lean`) plus optional 49-line `DynamicReturnDef.lean`.
-- `SolidityABI.lean` (148 lines, zero imports) for canonical ABI encoding, plus `tarn inspect` to review your selectors and slots.
+- `SolidityABI.lean` (148 lines, zero imports) for canonical ABI encoding, plus `tarn audit --summary` to review your selectors and slots.
 - Your `Main.lean` handler and the pinned `tarn_do` stdlib definitions it calls (`U256`, checked arithmetic, `Cursor`), because Level 1 has no separate math spec yet.
 
 ## Level 2: Attach a spec (`Tarn.Spec`)

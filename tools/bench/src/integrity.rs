@@ -58,7 +58,7 @@ pub fn check(project: &str) -> Result {
     let manifest = out.join("bundle.json");
     let original = read(&manifest)?;
     let bundle: Value = serde_json::from_str(&original)?;
-    let profile = |msg| expect(dir, &["profile"], msg);
+    let profile = |msg| expect(dir, &["test", "--profile"], msg);
     profile(None)?;
     let count = array(&bundle["satellites"]).len();
     assert!(count > 0);

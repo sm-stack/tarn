@@ -237,7 +237,7 @@ fn codes(project: &str, main: &[u8], dependencies: &[&[u8]], names: &[String]) -
 /// at the address in Main's code. `verify` reads EXTCODEHASH of Main and of
 /// {each}, and reverts unless every one is the code that was built.
 /// The hashes match the built bytecode. That this bytecode computes the source
-/// is what `tarn verify` and `tarn audit` certify, not this library.
+/// is what `tarn build` and `tarn audit` certify, not this library.
 library {name}Codes {{
     /// `account` was to be the contract `name` with code hash `expected`, which
     /// Main {reads} at `pinned`. An account that is empty has the hash 0, and
@@ -384,7 +384,7 @@ library {name}Deploy {{
     )
 }
 
-/// The files that `tarn export --sol` writes for a Tx project.
+/// The files that `tarn build` writes for a Tx project once it is proved.
 pub(super) fn tx_files(project: &str) -> [String; 3] {
     let name = contract_name(project);
     [format!("{name}.abi.json"), format!("I{name}.sol"), format!("{name}Deploy.sol")]

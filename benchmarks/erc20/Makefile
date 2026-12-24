@@ -50,9 +50,7 @@ export SOLMATE
 
 check:
 	$(TARN) build
-	$(TARN) verify
 	cd formal && lake build +Spec
-	$(TARN) export --sol
 	forge test
 
 fetch:
@@ -77,13 +75,11 @@ reference: fetch
 compare: reference
 	mkdir -p out/tarn-200 out/tarn-2000
 	$(TARN) build --runs 2000
-	$(TARN) verify
 	cp out/Witness.hex out/Creation.hex out/tarn-2000/
 	$(TARN) build --runs 200
-	$(TARN) verify
 	cp out/Witness.hex out/Creation.hex out/tarn-200/
 	cd ../.. && cargo run --release -p evmrun --example token_bench -- --against benchmarks/erc20/README.md
 
 audit: check
-	$(TARN) inspect
+	$(TARN) audit --summary
 	$(TARN) audit

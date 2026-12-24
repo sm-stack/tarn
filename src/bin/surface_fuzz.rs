@@ -3,7 +3,7 @@
 //! that breaks, requires and throws over a mutable array, `@[internal]`
 //! frames, a table, and precompiles under a condition beside the rest. Each
 //! contract goes through `tarn check`, both builds, `tarn test --fuzz`
-//! and, where asked, `tarn verify`. revm then runs the fast and the
+//! and, where asked, `tarn build --proof-only`. revm then runs the fast and the
 //! optimized runtime on edge inputs: they must agree, call a precompile
 //! only where the source asks for one, and the optimized one must not cost
 //! a quarter more. A failure names its stage, its seed and the shape of
@@ -508,7 +508,7 @@ struct Options {
     verify: u64,
     fuzz: u64,
     keep: Option<std::path::PathBuf>,
-    /// Seconds a stage may take, and `tarn verify`.
+    /// Seconds a stage may take, and a proof.
     stage: u64,
     proof: u64,
 }
@@ -552,7 +552,7 @@ fn run(bin: &Path, root: &Path, seed: u64, options: &Options, verified: &mut u64
     let runtime = || fs::read_to_string(dir.join(".tarn/out/sample.hex")).map(|s| evmrun::from_hex(s.trim()));
     // Without both runtimes there is nothing to compare: the seed ends.
     let mut codes = vec![];
-    for (stage, args) in [("check", vec!["check"]), ("build --fast", vec!["build", "--fast"]), ("build", vec!["build", "--opt-jobs", "2"])] {
+    for (stage, args) in [("check", vec!["check"]), ("build --fast", vec!["build", "--fast"]), ("build", vec!["build", "--no-verify", "--opt-jobs", "2"])] {
         if let Err(log) = execute(bin, dir, &args, options.stage) {
             failures.push(failed(stage, &log));
             break;
@@ -569,7 +569,7 @@ fn run(bin: &Path, root: &Path, seed: u64, options: &Options, verified: &mut u64
         }
         if *verified < options.verify {
             *verified += 1;
-            match execute(bin, dir, &["verify"], options.proof) {
+            match execute(bin, dir, &["build", "--proof-only"], options.proof) {
                 Ok(_) => println!("seed {seed} verified"),
                 Err(log) => failures.push(failed("verify", &log)),
             }
@@ -705,7 +705,7 @@ fn main() -> Result<()> {
             kinds.entry((stage, kind(&what))).or_default().push(seed);
         }
     }
-    println!("{seeds} seeds, {failed} failed, {verified} taken to tarn verify");
+    println!("{seeds} seeds, {failed} failed, {verified} taken to a proof");
     for ((stage, kind), seeds) in &kinds {
         println!("  {stage} · seeds {seeds:?} · {kind}");
     }

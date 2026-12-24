@@ -32,11 +32,11 @@ reference: .tarn/reference/mainnet.json
 vectors: build
 	forge test -vv --gas-report
 build: reference
-	$(TARN) build -j 2 --opt-jobs 2
-	cd .tarn/mainnet && $(TARN) build -j 2 --opt-jobs 2
+	$(TARN) build --no-verify -j 2 --opt-jobs 2
+	cd .tarn/mainnet && $(TARN) build --no-verify -j 2 --opt-jobs 2
 verify: build
-	$(TARN) verify -j 2
-	cd .tarn/mainnet && $(TARN) verify -j 2
+	$(TARN) build --proof-only -j 2
+	cd .tarn/mainnet && $(TARN) build --proof-only -j 2
 audit: verify
 	$(TARN) audit -j 2
 	cd .tarn/mainnet && $(TARN) audit -j 2

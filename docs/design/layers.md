@@ -174,5 +174,5 @@ stack order. Each step establishes a different relationship.
 - A correct computation can implement an unintended ABI wrapper.
 
 Use [kernel checking](kernel-check.md) to locate a failed declaration.
-Use `tarn inspect` to review the original entry and [testing](testing.md)
+Use `tarn audit --expanded` to review the original entry and [testing](testing.md)
 to choose a targeted counterexample.

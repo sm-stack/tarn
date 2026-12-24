@@ -8,10 +8,10 @@ dependencies and previously compiled modules.
 | --- | ---: |
 | `tarn check` | 5.020 |
 | `tarn test` | 38.734 |
-| `tarn build --strict-trials -j 2 --opt-jobs 2` | 737.857 |
-| `tarn verify -j 2` | 381.842 |
+| `tarn build --no-verify --strict-trials -j 2 --opt-jobs 2` | 737.857 |
+| `tarn build --proof-only -j 2` | 381.842 |
 | `tarn audit -j 2` | 327.601 |
-| `tarn profile` | 0.048 |
+| `tarn test --profile` | 0.048 |
 | `forge test -j 2 -vv` | 1.293 |
 | `lake build` | 12.823 |
 | `lake env leanchecker Bridge` | 27.375 |

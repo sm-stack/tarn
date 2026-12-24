@@ -22,10 +22,10 @@ reference:
 	cd "$(UP)" && forge build Reference.sol --evm-version osaka --out out-osaka --cache-path cache-osaka
 
 build:
-	$(TARN) build -j 2
+	$(TARN) build --no-verify -j 2
 
 verify:
-	$(TARN) verify -j 2
+	$(TARN) build --proof-only -j 2
 
 audit:
 	$(TARN) audit -j 2

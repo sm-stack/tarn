@@ -112,7 +112,7 @@ There are two useful places to look for a selector comparison.
   where the state has no stack or memory requirements.
 - A high-level project can use a generated Lean wrapper. Its selector,
   value and head checks are part of the function being compiled.
-  `tarn inspect` shows that function and the methods it reaches.
+  `tarn audit --summary` shows that function and the methods it reaches.
 
 For a wrapper, follow the route through argument checks and decoding
 before reviewing its body. Follow its result through the encoder.

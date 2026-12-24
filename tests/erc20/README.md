@@ -75,7 +75,7 @@ proved runtime, and the storage and the log with the model, then runs the
 directed calls above on the created account. Zero and maximal amounts, the
 zero owner, trailing and missing argument bytes are covered. A payment and a
 wide owner revert and leave neither code nor storage. `make tamper` changes a
-byte of the prologue and of the runtime and requires `tarn verify` to fail.
+byte of the prologue and of the runtime and requires `tarn build --proof-only` to fail.
 
 ## Storage and events
 

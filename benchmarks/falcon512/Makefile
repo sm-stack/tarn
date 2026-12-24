@@ -32,9 +32,9 @@ fetch:
 
 verify:
 	$(TARN) check
-	$(TARN) build $(BUILD_FLAGS)
-	$(TARN) profile
-	$(TARN) verify
+	$(TARN) build --no-verify $(BUILD_FLAGS)
+	$(TARN) test --profile
+	$(TARN) build --proof-only
 	cd .tarn && lake env lean -R .. -o .lake/build/lib/lean/Parameters.olean ../Parameters.lean
 	cd .tarn && lake env leanchecker Parameters
 
@@ -66,4 +66,4 @@ rom:
 	cp src/Main.lean src/Tables.lean "$(ROM)/src/"
 	sed "s|^tarn_path = .*|tarn_path = \"$(abspath $(ROOT))\"|" Tarn.toml > "$(ROM)/Tarn.toml"
 	printf '\n[build]\nexternal_rom = true\n' >> "$(ROM)/Tarn.toml"
-	cd "$(ROM)" && "$(abspath $(TARN))" build --fast && "$(abspath $(TARN))" profile
+	cd "$(ROM)" && "$(abspath $(TARN))" build --fast && "$(abspath $(TARN))" test --profile

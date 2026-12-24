@@ -78,11 +78,10 @@ jobs:
           tarn check
           tarn test
           tarn build
-          tarn verify
           tarn audit
           # The second project takes the library that the first one built.
           cd "$WORK/gitproj2"
-          tarn build > build.log 2>&1 || { cat build.log; exit 1; }
+          tarn build --no-verify > build.log 2>&1 || { cat build.log; exit 1; }
           cat build.log
           if grep -E 'Fetching|Building Tarn library' build.log; then exit 1; fi
           test ! -e .tarn/.lake/packages
@@ -143,7 +142,5 @@ jobs:
           export PATH="$GITHUB_WORKSPACE/target/release:$PATH"
           tarn check
           tarn build --strict-trials -j 2 --opt-jobs 2
-          tarn verify -j 2
           tarn audit --no-cache -j 2
-          tarn export --sol
           forge test -vv

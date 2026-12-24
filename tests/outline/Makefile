@@ -14,21 +14,19 @@ check: regen meet
 
 # The build for gas comes first: the other leaves its witness.
 regen:
-	$(TARN) build --runs $(RUNS) --opt gas
+	$(TARN) build --runs $(RUNS) --opt gas --no-verify
 	cp out/Witness.hex out/Gas.hex
 	$(TARN) build --runs $(RUNS)
-	$(TARN) verify
 
 # A build that the checker refuses leaves the one for gas, and no sites.
 meet:
-	cd meet && ../$(TARN) build --runs $(RUNS) --opt gas
+	cd meet && ../$(TARN) build --runs $(RUNS) --opt gas --no-verify
 	cp meet/out/Witness.hex meet/out/Gas.hex
 	cd meet && ../$(TARN) build --runs $(RUNS)
 	test -f meet/out/Witness.sites
-	cd meet && ../$(TARN) verify
 	cd meet/formal && lake build +Negative
 
 audit: check
-	$(TARN) inspect
+	$(TARN) audit --summary
 	$(TARN) audit
 	cd meet && ../$(TARN) audit

@@ -58,7 +58,7 @@ call has a known CREATE2 destination. It rechecks the final runtime sizes.
    Map `(contract address, jump PC)` back to the original call site.
    Re-score with `max(measured calls, floor)` and the largest observed
    array length. Re-run the search and consider the original candidates
-   under the new costs. `tarn profile` warns about selected cuts that no
+   under the new costs. `tarn test --profile` warns about selected cuts that no
    manifest case exercised.
 5. Run finalists against the workload. The bundle objective includes
    deployment gas plus `optimizer_runs` times weighted mean execution gas.

@@ -73,12 +73,12 @@ theorem bytecode (cd : Tarn.Tx.TxCall) (own : Tarn.Tx.Own) :
 `cd` is the call and `own` the state of the account that runs. `ended` says that
 the run returns or reverts as the Lean entry does and leaves that state as it was.
 
-`tarn verify` confirms that `Verified.bytecode` uses exactly
+`tarn build` confirms that `Verified.bytecode` uses exactly
 `[propext, Quot.sound]` and rejects two tampered runtimes.
 
 ## Scope limits
 
-- **Specification review**: check the generated ABI wrapper with `tarn inspect`
+- **Specification review**: check the generated ABI wrapper with `tarn audit --summary`
   and prove source properties with [`Tarn.Spec`](/verification/tarn-spec).
 - **Gasless model**: `Machine.lean` omits gas accounting, physical memory limits,
   and the 1,024-word EVM stack cap.

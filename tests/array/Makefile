@@ -116,9 +116,9 @@ check: lean tamper diff cost rom nested slices workspace scoped precompiles vers
 # generation of the region proof for the winning nested-loop schedule.
 .PHONY: optimization
 optimization: tools variants
-	cd optimization && ../$(TARN) build
+	cd optimization && ../$(TARN) build --no-verify
 	grep -q 'pairStep' optimization/.tarn/out/mix.frames
-	cd optimization && ../$(TARN) verify
+	cd optimization && ../$(TARN) build --proof-only
 
 # Force each rewrite even when another candidate would win on gas.
 # Rebuild the proof against the original kernel and execute the result.

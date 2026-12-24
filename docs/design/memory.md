@@ -213,7 +213,7 @@ shares no code with the layout. It does not cover scratch space, the copies that
 loop's frame, or a choice between an array and its own update.
 
 `GenArr` proves few loops whose turn leaves a new array, such as
-`compact` of `tests/array`. `tarn verify` refuses the others, also with
+`compact` of `tests/array`. `tarn build` refuses the others, also with
 nothing shared. An array `if` whose side is made in place is read as such
 a loop ([chosen](../../tests/fixtures/control-arrays/chosen/src/Main.lean)).
 

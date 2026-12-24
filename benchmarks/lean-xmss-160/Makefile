@@ -22,8 +22,7 @@ fast: fetch
 gate: fetch
 	$(TARN) test
 	$(TARN) build -j 2 --opt-jobs 2
-	$(TARN) inspect
-	$(TARN) verify -j 2
+	$(TARN) audit --summary
 	$(TARN) audit -j 2
 	forge test -j 2 -vv
 

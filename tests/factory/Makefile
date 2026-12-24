@@ -26,7 +26,6 @@ layout:
 
 wallet: layout
 	cd wallet && $(TARN) build --runs $(RUNS)
-	cd wallet && $(TARN) verify
 
 code: wallet
 	sh code.sh > factory/formal/WalletCode.lean
@@ -34,10 +33,9 @@ code: wallet
 regen: wallet
 	sh code.sh | cmp - factory/formal/WalletCode.lean
 	cd factory && $(TARN) build --runs $(RUNS)
-	cd factory && $(TARN) verify
 
 audit: check
-	cd wallet && $(TARN) inspect
+	cd wallet && $(TARN) audit --summary
 	cd wallet && $(TARN) audit
-	cd factory && $(TARN) inspect
+	cd factory && $(TARN) audit --summary
 	cd factory && $(TARN) audit

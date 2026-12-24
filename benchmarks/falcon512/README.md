@@ -50,8 +50,7 @@ export PATH="$PWD/target/release:$PATH"
 cd benchmarks/falcon512
 tarn test
 tarn build --strict-trials -j 2
-tarn inspect
-tarn verify -j 2
+tarn audit --summary
 tarn audit -j 2
 forge test -vv
 make CHECK_JOBS=2 fetch

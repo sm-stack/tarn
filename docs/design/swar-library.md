@@ -159,6 +159,6 @@ the first example.
 See [examples/swar](../../examples/swar) for paired workloads.
 Check the lane count, operation and input bounds before comparing gas.
 The [BabyBear example](../../examples/highlevel/baby/src/Main.lean)
-shows the wire format. Run `tarn inspect` in the project to review which
+shows the wire format. Run `tarn audit --summary` in the project to review which
 range checks are actually in the entry. A proof about reduced lanes
 requires evidence for those bounds on every accepted input.
