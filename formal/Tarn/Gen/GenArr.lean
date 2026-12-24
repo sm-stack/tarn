@@ -47,6 +47,7 @@ import Tarn.Surface.ArrayJoin
 import Tarn.Proof.Carried
 import Tarn.Proof.Select
 import Tarn.Proof.PrefixHash
+import Tarn.Proof.WindowHash
 import Tarn.Surface.Export
 import Tarn.Proof.ArrLoop
 import Tarn.Proof.RefineArr
@@ -454,6 +455,8 @@ structure BoundLines where
   zero : List (Nat × Nat × Cert) := []
   progress : List (Nat × Option (Nat × Bool) × Cert) := []
   given : List (Nat × Nat × Nat × Cert) := []
+  /-- BH: the unit, start, count and array of a hash inside the array. -/
+  windows : List (Nat × (Nat × Nat × Nat) × Cert) := []
   entry : List (String × List Qty × Cert) := []
   /-- A turn's bounds: the body, the way it ends, and where they are
       shown a side of a test at a time, the node tested and how. -/
@@ -493,6 +496,9 @@ def parseBounds (text : String) : Except String BoundLines := do
     | [["BG", u, x, a], h, w, us] =>
       let (some u, some x, some a) := (u.toNat?, x.toNat?, a.toNat?) | throw s!"no access: {line}"
       out := { out with given := out.given ++ [(u, x, a, ← cert h w us)] }
+    | [["BH", u, s, n, a], h, w, us] =>
+      let (some u, some s, some n, some a) := (u.toNat?, s.toNat?, n.toNat?, a.toNat?) | throw s!"no window: {line}"
+      out := { out with windows := out.windows ++ [(u, (s, n, a), ← cert h w us)] }
     | [["BE", u, b, init, ainit], ghosts, h, w, us] =>
       let some ghosts := ghosts.mapM parseQty | throw s!"no quantities: {line}"
       out := { out with entry := out.entry ++ [(s!"{u} {b} {init} {ainit}", ghosts, ← cert h w us)] }
@@ -2233,6 +2239,68 @@ def heapSmall (j : Job) (v : View) (facts : Facts) (s : CState) (name h : String
       if k < 2^32 then return s!"(Nat.lt_of_le_of_lt {← pr} (by decide +kernel))"
   throw (trialError "GenArr" "heapSmall" s!"missing heap size proof for node {n} unit {v.id} at {s.pc} with {v.prior.length} previous frames" n s.pc)
 
+structure WindowSite where
+  r : Nat
+  a : Nat
+  start : Nat
+  count : Nat
+  clamp : Bool
+  finish : Nat
+
+/-- Hashes of whole words from another entry than the first. -/
+def View.hasWindows (v : View) : Bool := v.nodes.any fun
+  | .hashOf [.arr _ start _ 32] => !(v.c.node start matches some (.num 0))
+  | _ => false
+
+def windowSite? (c : Ctx) (pc : Nat) (w : List Nat) : Option WindowSite := do
+  let r :: _ := w | none
+  let some (.hashOf [.arr a start count 32]) := c.node r | none
+  if let some finish := Rom.trace c WindowHash.program pc then return ⟨r,a,start,count,true,finish⟩
+  return ⟨r,a,start,count,false,← Rom.trace c WindowHash.direct pc⟩
+
+/-- The hash of a window, clamped or shown to end inside its array. -/
+def windowStep (j : Job) (v : View) (facts : Facts) (s : CState) (name h : String) (z : WindowSite) :
+    GenM (CState × String × String × String) := do
+  let below := if z.clamp then 1 else 0
+  let some base := s.tags[below+1]? | throw "missing window operands"
+  let some idx := baseOf s.mem base | throw "unknown window address"
+  let some (lo,_) := regionAt idx s.mem 0 | throw "unknown window region"
+  let t := { s with pc := z.finish, tags := .is z.r :: s.tags.drop (below+3) }
+  let rule := if z.clamp then WindowHash.check else WindowHash.directCheck
+  let what := if z.clamp then "check" else "directCheck"
+  let test := fun start count idx => rule j.μ v.c z.r z.a start count idx lo s t
+  unless test z.start z.count idx do throw s!"invalid window hash at {s.pc}: {state s}"
+  let i ← fresh
+  let nn ← addState t
+  let claim := fun start count idx =>
+    s!"WindowHash.{what} μ {v.name} {z.r} {z.a} {start} {count} {idx} {lo} {name} {nn}"
+  addCheck s!"window{i}" (claim z.start z.count idx)
+  addMutant "windowStart" "a window from another entry" (fun _ => claim (z.start+1) z.count idx)
+    (fun _ => test (z.start+1) z.count idx)
+  addMutant "windowCount" "a window of another length" (fun _ => claim z.start (z.count+1) idx)
+    (fun _ => test z.start (z.count+1) idx)
+  addMutant "windowBase" "a window of another buffer" (fun _ => claim z.start z.count (idx+1))
+    (fun _ => test z.start z.count (idx+1))
+  if z.clamp then
+    return (t,nn,s!"h{i}",s!"WindowHash.run_to {v.ok} {qT} window{i} {h} fun _ h{i} =>\n  ")
+  let key := (z.start,z.count,z.a)
+  let (l,r) := WindowHash.inside z.start z.count z.a
+  let shown := j.bnd.windows.findSome? fun (u,k,c) => do
+    guard (u == v.id && k == key)
+    let (whys,uses) ← (c.over (v.nodes.length + 1) v.bounds 0).toOption
+    let use := uses.headD []
+    guard (owesLe v.c facts.pairs v.ctr v.bounds whys use l r)
+    return (whys,use)
+  let some (whys,use) := shown | throw s!"no bound for the window hash of node {z.r} at {s.pc}"
+  let owed := fun use =>
+    s!"owesLe {v.name} {facts.text} {optText v.ctr} {v.bname} {whysText whys} {usesText use} (WindowHash.inside {z.start} {z.count} {z.a}).1 (WindowHash.inside {z.start} {z.count} {z.a}).2"
+  addCheck s!"inside{i}" (owed use)
+  addMutant "windowInside" "a window with no bound on where it ends" (fun _ => owed [])
+    (fun _ => owesLe v.c facts.pairs v.ctr v.bounds whys [] l r)
+  let (layout,hb) := v.atLayout h
+  let le := s!"(owesLe_sound{layout} {v.ok} inside{i} {v.knownAt facts h} {v.ctrH} {hb})"
+  return (t,nn,s!"h{i}",s!"WindowHash.direct_to {v.ok} {qT} window{i} {le} {h} fun _ h{i} =>\n  ")
+
 /-- `n` steps from a state, in pieces of at most 400: the state reached,
     its name, the term that it holds, the witness left, and the rules so
     far. -/
@@ -2312,6 +2380,13 @@ def walk (j : Job) (v : View) (facts : Facts) : Nat → Nat → List Nat → Lis
           (fun _ => test count (idx+1))
         return ← walk j v facts fuel (n-steps) w.tail l.tail t nn s!"h{i}"
           (pre ++ s!"PrefixHash.run_to {v.ok} {qT} prefixHash{i} {h} fun _ h{i} =>\n  ")
+      let windowSite := if v.hasWindows then
+        pluginCut windowSite? j.μ v.c ((j.givens v facts.pairs).map (·.1)) (min n 400) 0 s w else none
+      if let some (0,z) := windowSite then
+        let steps := (if z.clamp then WindowHash.program else WindowHash.direct).length
+        if steps > n then throw "window hash crosses a plan boundary"
+        let (t,nn,hn,term) ← windowStep j v facts s name h z
+        return ← walk j v facts fuel (n-steps) w.tail l.tail t nn hn (pre ++ term)
       -- A branchless choice has only one graph witness, for the final
       -- ADD. Keep its transient words local to the straight-line proof.
       let sel := if v.nodes.any (· matches .ite ..) then
@@ -2489,6 +2564,7 @@ def walk (j : Job) (v : View) (facts : Facts) : Nat → Nat → List Nat → Lis
       let limit := min limit ((clone.map (·.1)).getD limit)
       let limit := min limit ((joinSite.map (·.1)).getD limit)
       let limit := min limit ((prefixSite.map (·.1)).getD limit)
+      let limit := min limit ((windowSite.map (·.1)).getD limit)
       let limit := min limit ((forwarded.map (·.1)).getD limit)
       let limit := min limit ((sel.map (·.1)).getD limit)
       let limit := min limit ((opening.map (·.1)).getD limit)
@@ -3205,6 +3281,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
     let ahead := if steps ≤ 400 && alastOk j.μ v.c (steps + 1) s w then 0
       else if v.hasTables || v.nodes.any isSlice || v.nodes.any (· matches .alen _) ||
           labels.contains "the node a read of an entry is" || labels.contains "the index an offset is 32 times" || labels.contains "the array a size in bytes is of" then steps - 2
+      else if v.hasWindows then steps - 2
       else if steps > 400 then steps - 200 else 0
     let (s', name', h', w', pre) ← walk j v facts (2*ahead + 1) ahead w labels s name h ""
     let left := steps - ahead
@@ -5338,7 +5415,7 @@ def arrayRewrite (k : Kernel.Compiled) (term text : String) : Except String (Opt
 /-- Emit either the complete bytecode theorem or the independent
     graph refinement. The latter checks the full ordered failure
     semantics without asserting anything about execution of the code. -/
-def structured (k : Kernel.Compiled) (t : Target) (codeHex factsText planText lowText : String)
+private def structuredOf (k : Kernel.Compiled) (t : Target) (codeHex factsText planText lowText : String)
     (witness : String := "") (splitProof : Bool := false) (graphOnly : Bool := false)
     (blocks : List ForkBlock := []) (remotes : List Remote := []) (pins : String := "")
     (rom : Option (Nat × List Nat) := none) : Except String String := do
@@ -5362,7 +5439,7 @@ def structured (k : Kernel.Compiled) (t : Target) (codeHex factsText planText lo
   let term := term.replace "tarn_turn% " "tarn_step% "
   let proofImports := if term.contains "Simplify.forward_to" || term.contains "tarn_step%" || term.contains "sharedJoin " then ["Tarn.Proof.StepProof"] else []
   let proofImports := if term.contains "GenArr.failedAt" || term.contains "GenArr.backExtended" || term.contains "GenArr.moveChosen" then "Tarn.Gen.GenArr" :: proofImports else proofImports
-  let mut out := header t (["Tarn.Proof.ArrLoop", "Tarn.Proof.RefineArr"] ++ proofImports ++ (if written.checks.contains "ArrayJoin." then ["Tarn.Surface.ArrayJoin"] else []) ++ (if written.checks.contains "WordCopy.startsSmall" then ["Tarn.Proof.Carried"] else []) ++ (if written.checks.contains "PrefixHash.check" then ["Tarn.Proof.PrefixHash"] else []) ++ (if written.checks.contains "Select.run" then ["Tarn.Proof.Select"] else []) ++ (if j.heap || term.contains "WordCopy.layoutOf " || !remotes.isEmpty || written.checks.contains "WordCopy.entryOk" then ["Tarn.Proof.HeapRegion"] else []) ++ (if written.checks.contains "Snapshot.bulkRun" then ["Tarn.Proof.Snapshot"] else []) ++ (if j.hasCalls then ["Tarn.Proof.WideProof"] else if j.hasSlices then ["Tarn.Proof.Slice"] else if written.images.isEmpty then [] else ["Tarn.Proof.Rom"])) ++ (rw?.map (·.defs)).getD "" ++ modulusDefs j.μ t.kernel ++ (← defs j codeHex splitProof (term.contains "litEntry_ok"))
+  let mut out := header t (["Tarn.Proof.ArrLoop", "Tarn.Proof.RefineArr"] ++ proofImports ++ (if written.checks.contains "ArrayJoin." then ["Tarn.Surface.ArrayJoin"] else []) ++ (if written.checks.contains "WordCopy.startsSmall" then ["Tarn.Proof.Carried"] else []) ++ (if written.checks.contains "PrefixHash.check" then ["Tarn.Proof.PrefixHash"] else []) ++ (if written.checks.contains "WindowHash." then ["Tarn.Proof.WindowHash"] else []) ++ (if written.checks.contains "Select.run" then ["Tarn.Proof.Select"] else []) ++ (if j.heap || term.contains "WordCopy.layoutOf " || !remotes.isEmpty || written.checks.contains "WordCopy.entryOk" then ["Tarn.Proof.HeapRegion"] else []) ++ (if written.checks.contains "Snapshot.bulkRun" then ["Tarn.Proof.Snapshot"] else []) ++ (if j.hasCalls then ["Tarn.Proof.WideProof"] else if j.hasSlices then ["Tarn.Proof.Slice"] else if written.images.isEmpty then [] else ["Tarn.Proof.Rom"])) ++ (rw?.map (·.defs)).getD "" ++ modulusDefs j.μ t.kernel ++ (← defs j codeHex splitProof (term.contains "litEntry_ok"))
   out := out ++ pins
   if let some (addr,bs) := rom then
     unless remotes.isEmpty && !written.images.isEmpty do throw "expected a standalone external table lookup"
@@ -5423,6 +5500,23 @@ def structured (k : Kernel.Compiled) (t : Target) (codeHex factsText planText lo
   out := out ++ "  rw [← (loops_same cd).1, ← e]\n"
   out := out ++ finish ++ "\n"
   return out ++ s!"end\n\nend {t.namespace_}\n"
+
+/-- The first hash of entries that are not whole words. The optimizer lays
+    one out (`PackLow`), but a proof of it needs a block written by hand. -/
+private def narrowHash (k : Kernel.Compiled) : Option Nat :=
+  (k.nodes :: k.bodies.map (·.nodes)).flatten.findSome? fun
+    | .hashOf [.arr _ _ _ w] => if w == 32 then none else some w
+    | _ => none
+
+@[inherit_doc structuredOf]
+def structured (k : Kernel.Compiled) (t : Target) (codeHex factsText planText lowText : String)
+    (witness : String := "") (splitProof : Bool := false) (graphOnly : Bool := false)
+    (blocks : List ForkBlock := []) (remotes : List Remote := []) (pins : String := "")
+    (rom : Option (Nat × List Nat) := none) : Except String String :=
+  match structuredOf k t codeHex factsText planText lowText witness splitProof graphOnly blocks remotes pins rom, narrowHash k with
+  | .error _, some w => .error (trialError "GenArr" "WindowHash" (s!"no rule proves the hash of array entries of {w} bytes each. " ++
+      "Hash whole words (a width of 32), from any entry on, or pack the entries into words first"))
+  | out, _ => out
 
 /-- The tamper file of a kernel that keeps arrays: every mutant kept as
     the plan was followed, each stated refused. `rules` are those a

@@ -305,6 +305,9 @@ pub enum FNode {
     /// address (first).
     HashMem(u32, u32),
     HashPrefix(u32, u32, u32),
+    /// The hash of a window of an array in place: its base, the first entry,
+    /// how many, and the length where the window may pass the end.
+    HashWindow(u32, u32, u32, Option<u32>),
     /// Scratch base, calldata offset, byte count and optional prefix.
     Slice(u32, u32, u32, Option<u32>),
     /// As many bytes (second) of the call's data from an offset (first)
@@ -420,6 +423,7 @@ impl FNode {
             MStore(a, v, base) => MStore(to(a), to(v), to(base)),
             Base(Some(end)) => Base(Some(to(end))),
             HashPrefix(a, l, n) => HashPrefix(to(a), to(l), to(n)),
+            HashWindow(a, s, n, l) => HashWindow(to(a), to(s), to(n), l.map(to)),
             HashMem(a, len) => HashMem(to(a), to(len)),
             WVar(_) | WLoop(..) | Size | Value => *self,
             Effect(op, xs, prev) => Effect(op, xs.of(&xs.words().into_iter().map(&mut to).collect::<Vec<_>>()), prev.map(to)),
@@ -822,7 +826,7 @@ impl FGraph {
                     out.nodes.len() as u32 - 1
                 }
                 array @ (FNode::ALit(_) | FNode::ANew(..) | FNode::ASet(..) | FNode::AIte(..) | FNode::AGet(..) | FNode::ALen(_) | FNode::Pre(..) | FNode::HashData(..) | FNode::HashArr(..) | FNode::ACopy(..)) => out.node(array.reading(t)),
-                memory @ (FNode::Slice(..) | FNode::Rom(..) | FNode::MLoad(_) | FNode::MStore(..) | FNode::Base(Some(_)) | FNode::HashPrefix(..) | FNode::HashMem(..) | FNode::PackLow(..) | FNode::Reserve(..) | FNode::Fill(..) | FNode::Forward(..) | FNode::After(..) | FNode::JoinLen(..) | FNode::JoinCopy(..) | FNode::MemCopy(..) | FNode::CdCopy(..)) => out.node(memory.reading(t)),
+                memory @ (FNode::Slice(..) | FNode::Rom(..) | FNode::MLoad(_) | FNode::MStore(..) | FNode::Base(Some(_)) | FNode::HashPrefix(..) | FNode::HashWindow(..) | FNode::HashMem(..) | FNode::PackLow(..) | FNode::Reserve(..) | FNode::Fill(..) | FNode::Forward(..) | FNode::After(..) | FNode::JoinLen(..) | FNode::JoinCopy(..) | FNode::MemCopy(..) | FNode::CdCopy(..)) => out.node(memory.reading(t)),
                 FNode::Read(a) => out.node(FNode::Read(t(a))),
                 hash @ (FNode::Effect(..) | FNode::Hash(..) | FNode::HashOf(..)) => out.node(hash.reading(t)),
                 FNode::Byte(a, b) => out.node(FNode::Byte(t(a), t(b))),
@@ -1034,7 +1038,7 @@ impl FGraph {
                 FNode::Read(a) => u32::try_from(v[a as usize]).map_or(U256::ZERO, &word),
                 FNode::Size => U256::from(calldata.len()),
                 FNode::Value => U256::ZERO,
-                FNode::Effect(..) | FNode::Hash(..) | FNode::HashOf(..) | FNode::Pre(..) | FNode::HashData(..) | FNode::Slice(..) | FNode::HashArr(..) | FNode::HashPrefix(..) | FNode::HashMem(..) => panic!("a hash is not evaluated here"),
+                FNode::Effect(..) | FNode::Hash(..) | FNode::HashOf(..) | FNode::Pre(..) | FNode::HashData(..) | FNode::Slice(..) | FNode::HashArr(..) | FNode::HashPrefix(..) | FNode::HashWindow(..) | FNode::HashMem(..) => panic!("a hash is not evaluated here"),
                 FNode::ALit(_) | FNode::Rom(..) | FNode::ANew(..) | FNode::ASet(..) | FNode::AIte(..) | FNode::AVar(_) | FNode::AGet(..) | FNode::ALen(_) | FNode::ALoop(..) | FNode::ACopy(..) => panic!("arrays are not evaluated here"),
                 FNode::MLoad(_) | FNode::MStore(..) | FNode::Base(_) | FNode::PackLow(..) | FNode::Reserve(..) | FNode::Fill(..) | FNode::Forward(..) | FNode::After(..) | FNode::JoinLen(..) | FNode::JoinCopy(..) | FNode::MemCopy(..) | FNode::CdCopy(..) => panic!("memory is not evaluated here"),
                 FNode::Byte(i, a) => match u32::try_from(v[i as usize]) {
@@ -1466,6 +1470,7 @@ impl FGraph {
                 FNode::Base(None) => "base\n".to_string(),
                 FNode::Base(Some(end)) => format!("base {end}\n"),
                 FNode::HashPrefix(a, l, n) => format!("hashprefix {a} {l} {n}\n"),
+                FNode::HashWindow(a, s, n, l) => format!("hashwindow {a} {s} {n}{}\n", l.map_or(String::new(), |x| format!(" {x}"))),
                 FNode::HashMem(a, len) => format!("hashmem {a} {len}\n"),
                 FNode::Loop(l, j) | FNode::WLoop(l, j) => {
                     let spec = &self.loops[l as usize];

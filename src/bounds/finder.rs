@@ -26,6 +26,22 @@ fn comparison_ceiling(ctx: &Ctx, arg: u32) -> Option<u128> {
         .min()
 }
 
+/// A word under a literal mask is at most the mask.
+fn learn_mask(ctx: &mut Ctx, x: u32) {
+    let FNode::And(p, q) = ctx.g.nodes[x as usize] else { return };
+    for mask in [p, q] {
+        if let FNode::Num(m) = ctx.g.nodes[mask as usize] {
+            if let Some(k) = small(m) {
+                ctx.add(
+                    Bound::Le(Side::one(Qty::Node(x)), Side::num(k)),
+                    Why::Mask(x, mask),
+                    vec![],
+                );
+            }
+        }
+    }
+}
+
 impl<'a> Finder<'a> {
     pub(super) fn unit_graph(&self, unit: usize) -> &'a FGraph {
         match unit {
@@ -60,6 +76,7 @@ impl<'a> Finder<'a> {
         self.held[unit].clear();
         self.stores[unit].clear();
         self.cuts[unit].clear();
+        self.windows[unit].clear();
         self.lines[unit].clear();
         let mut seen: HashSet<u32> = HashSet::new();
         // In a helper, as at entry, a requirement holds only past its test.
@@ -78,19 +95,7 @@ impl<'a> Finder<'a> {
                 FNode::AGet(a, x) | FNode::ASet(a, x, _) => {
                     // Learn masks at the access. Arithmetic far from
                     // an index need not enter the linear search.
-                    if let FNode::And(p, q) = g.nodes[x as usize] {
-                        for mask in [p, q] {
-                            if let FNode::Num(m) = g.nodes[mask as usize] {
-                                if let Some(k) = small(m) {
-                                    ctx.add(
-                                        Bound::Le(Side::one(Qty::Node(x)), Side::num(k)),
-                                        Why::Mask(x, mask),
-                                        vec![],
-                                    );
-                                }
-                            }
-                        }
-                    }
+                    learn_mask(&mut ctx, x);
                     ctx.refresh();
                     let proof =
                         || ctx.prove(&Side::of(&[(Qty::Node(x), 1)], 1), &Side::one(Qty::Len(a)));
@@ -112,6 +117,19 @@ impl<'a> Finder<'a> {
                         if unit == 0 {
                             at.insert(id, ctx.clone());
                         }
+                    }
+                }
+                FNode::HashArr(a, start, count, 32)
+                    if g.nodes[start as usize] != FNode::Num(ruint::aliases::U256::ZERO) =>
+                {
+                    learn_mask(&mut ctx, start);
+                    learn_mask(&mut ctx, count);
+                    ctx.refresh();
+                    let end = Side::of(&[(Qty::Node(start), 1), (Qty::Node(count), 1)], 0);
+                    if let Some(uses) = ctx.prove(&end, &Side::one(Qty::Len(a))) {
+                        let cert = cert_text(&ctx.cert(&[uses]));
+                        self.windows[unit].insert(id);
+                        self.lines[unit].push(format!("BH {unit} {start} {count} {a} ; {cert}"));
                     }
                 }
                 FNode::Loop(l, _) | FNode::WLoop(l, _) | FNode::ALoop(l, _) if seen.insert(l) => {
@@ -648,6 +666,7 @@ pub(super) fn find_with(
         held: vec![HashMap::new(); units],
         stores: vec![HashMap::new(); units],
         cuts: vec![HashMap::new(); units],
+        windows: vec![HashSet::new(); units],
         lines: vec![Vec::new(); units],
     };
     // The first place that names a shared body guesses for all of them, so
@@ -672,6 +691,7 @@ pub(super) fn find_with(
         held: finder.held,
         stores: finder.stores,
         cuts: finder.cuts,
+        windows: finder.windows,
         lines: finder.lines.into_iter().flatten().collect(),
     };
     (found, finder.told)

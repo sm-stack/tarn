@@ -125,6 +125,8 @@ pub enum LOp {
     /// address (first): of an array's entries.
     HashMem(u32, u32),
     HashPrefix(u32, u32, u32),
+    /// Array, first entry, count, and the length where a clamp is needed.
+    HashWindow(u32, u32, u32, Option<u32>),
     /// A single scratch lifetime, from the first write through KECCAK256.
     Slice(u32, u32, u32, Option<u32>),
     Pre(u32, u8, crate::graph::CallInput, Parts, (u32, bool)),
@@ -242,7 +244,7 @@ impl LOp {
             Effect(..) => memory(hash, hash, Dynamic),
             Hash(..) | HashOf(_) | HashAt(_) => memory(hash, hash, O1),
             HashPair(..) => memory(hash | M::CALLDATA, hash, O1),
-            HashMem(..) | HashPrefix(..) => memory(arrays, M::NONE, Dynamic),
+            HashMem(..) | HashPrefix(..) | HashWindow(..) => memory(arrays, M::NONE, Dynamic),
             Slice(..) => memory(arrays | M::CALLDATA, arrays, Dynamic),
             CdCopy(..) => memory(M::CALLDATA, arrays, Dynamic),
             Reserve(..) => memory(M::NONE, arrays, Dynamic),
@@ -312,6 +314,7 @@ impl LOp {
             LOp::Pre(_, _, _, xs, (b, _)) => xs.words().into_iter().chain([b]).map(|x| (x, true)).collect(),
             LOp::Slice(b, o, n, p) => [b, o, n].into_iter().chain(p).map(|x| (x, true)).collect(),
             LOp::HashPrefix(a, l, n) => vec![(a, true), (l, true), (n, true)],
+            LOp::HashWindow(a, s, n, l) => [a, s, n].into_iter().chain(l).map(|x| (x, true)).collect(),
             LOp::HashMem(a, len) => vec![(a, true), (len, true)],
             LOp::Reserve(a, b) | LOp::After(a, b) => vec![(a, true), (b, true)],
             LOp::Fill(off, len, base) | LOp::PackLow(off, len, base, _) | LOp::MemCopy(off, len, base) => vec![(off, true), (len, true), (base, true)],
@@ -385,6 +388,7 @@ impl LOp {
             LOp::Pre(a, ok, data, xs, (_, clear)) => LOp::Pre(a, ok, data, xs.of(&to[..to.len()-1]), (to[to.len()-1], clear)),
             LOp::Slice(_, _, _, p) => LOp::Slice(to[0], to[1], to[2], p.map(|_| to[3])),
             LOp::HashPrefix(..) => LOp::HashPrefix(to[0], to[1], to[2]),
+            LOp::HashWindow(_, _, _, l) => LOp::HashWindow(to[0], to[1], to[2], l.map(|_| to[3])),
             LOp::HashMem(..) => LOp::HashMem(to[0], to[1]),
             LOp::PackLow(_, _, _, w) => LOp::PackLow(to[0], to[1], to[2], w),
             LOp::Reserve(..) => LOp::Reserve(to[0], to[1]),
@@ -473,6 +477,11 @@ pub(crate) fn slice_cost(prefix: Option<u32>) -> u32 {
     if prefix.is_some() { 66 } else { 42 }
 }
 
+/// WindowHash.program, or WindowHash.direct without a length.
+pub(crate) fn window_cost(len: Option<u32>) -> u32 {
+    if len.is_some() { 109 } else { 51 }
+}
+
 /// Warm STATICCALL and its surrounding instructions. Variable callee
 /// work is charged by revm, outside the layout model.
 pub(crate) fn pre_cost(data: crate::graph::CallInput, count: u32, clear: bool) -> u32 {
@@ -537,6 +546,7 @@ fn model_cost(op: &LOp) -> u64 {
         // The model adds 3 per copied word and 6 per hashed word at run time.
         LOp::Slice(_, _, _, p) => u64::from(slice_cost(*p)),
         LOp::HashPrefix(..) => 70,
+        LOp::HashWindow(_, _, _, l) => u64::from(window_cost(*l)),
         LOp::HashMem(..) => 30,
     }
 }
@@ -824,6 +834,7 @@ fn lower_graph(
             FNode::Pre(a, ok, data, xs, b) => (LOp::Pre(a, ok, data, xs, b.expect("precompile scratch")), U256::MAX, true),
             FNode::Slice(b, o, n, p) => (LOp::Slice(b, o, n, p), U256::MAX, true),
             FNode::HashPrefix(a, l, n) => (LOp::HashPrefix(a, l, n), U256::MAX, true),
+            FNode::HashWindow(a, s, n, l) => (LOp::HashWindow(a, s, n, l), U256::MAX, true),
             FNode::HashMem(a, len) => (LOp::HashMem(a, len), U256::MAX, true),
             FNode::PackLow(a,b,c,w) => (LOp::PackLow(a,b,c,w), U256::MAX, true),
             FNode::Reserve(a, b) => (LOp::Reserve(a, b), U256::MAX, true),

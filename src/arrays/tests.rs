@@ -995,3 +995,24 @@ fn a_graph_that_names_each_array_as_its_loop_left_it_is_left_alone() {
     assert_eq!(below, vec![vec![false]]);
     assert!(tidied.is_none());
 }
+
+#[test]
+fn a_window_is_clamped_unless_its_end_is_known_to_be_inside() {
+    // Start and count under a mask of 3, of eight entries: 3 + 3 <= 8.
+    let text = |len, mask| {
+        format!("U {len}\nU 0\nanew 0 1\nW 4\nW 24\nU {mask}\nD 3 5\nD 4 5\nharr 2 6 7 32\nO 8\n")
+    };
+    let hash = |text: &str| {
+        let flat = flat(text).unwrap();
+        let clamps = flat.graph.nodes.iter().find_map(|n| match *n {
+            FNode::HashWindow(.., len) => Some(len.is_some()),
+            _ => None,
+        });
+        (clamps, flat.bounds.iter().filter(|line| line.starts_with("BH 0 6 7 2 ")).count())
+    };
+
+    assert_eq!(hash(&text(8, 3)), (Some(false), 1));
+    assert_eq!(hash(&text(6, 3)), (Some(false), 1));
+    assert_eq!(hash(&text(5, 3)), (Some(true), 0));
+    assert_eq!(hash(&text(8, 7)), (Some(true), 0));
+}

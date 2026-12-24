@@ -72,6 +72,22 @@ For a copy from calldata, check both the source offset and byte count.
 For an overlapping memory copy, account for the original source bytes.
 A word-level equality cannot justify reading a different partial range.
 
+A hash of an array's whole words reads them in place, by one of four
+instruction sequences that are each checked as a block:
+
+- the whole array: its base and its size in bytes;
+- the first `count` entries, clamped to the length (`Proof/PrefixHash.lean`);
+- at most `count` entries from entry `start` on, both clamped
+  (`WindowHash.program`), for any two words;
+- the same with no clamp (`WindowHash.direct`), where a certificate shows
+  `start + count` to be at most the length (`BH` in the facts, checked by
+  `owesLe`).
+
+A window past the end is empty. Its address may then wrap, which is sound
+because a hash of no bytes reads none. Entries narrower than 32 bytes are
+packed into scratch first. No rule reads that by itself, for a window or a
+whole array, and the generator says so.
+
 ## Write footprints
 
 The checker follows memory as the writes made, the latest first, and an
