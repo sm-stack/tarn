@@ -13,7 +13,7 @@ reader, Rust stack optimizer, certificate checker and manifest-based
 ## Project interface
 
 A [manifest](../../../tests/erc20/Tarn.toml) selects `kind = "tx"`, the project
-name, the Lean entry and optionally optimizer runs (default 500) and `fork`
+name, the Lean entry and optionally optimizer runs (default 200) and `fork`
 ([what a byte costs](#a-schedule-for-each-method)). Put the
 Lake package in `formal/`. Define the entry in Main and supply the composition
 of the kernel checks in Statements. Run `tarn build [--runs N]` to generate
@@ -26,7 +26,7 @@ With `namespace = "Safe"` the two modules are `formal/Safe/Witness.lean` and
 `formal/Safe/Creation.lean`, and so are their namespaces. One module can then
 import the witnesses of several projects, as the bridge does. `Statements`
 still has to define `Verified.code` and prove `Verified.bytecode`.
-`tarn verify` checks the compiled claim and `tarn inspect [module]` prints
+`tarn build --proof-only` checks the claim and `tarn audit --summary [module]` prints
 selectors and event topics. `tarn audit [file|0xHEX]` additionally runs
 fresh replay. The standalone `--tx` audit and inspection forms still work
 inside the Lake package.
@@ -83,11 +83,11 @@ frame's ancestor lookup and `View.selfbalance` includes incoming value.
 | Assumed of the world | Hash, precompiles and `codeAt` in `cd.chain` | The same, the `allowed` answers and any `Pairwise` slots in the statement |
 | Axioms of a user's claim | `Classical.choice` comes in with `Std.WP` | None beyond `[propext, Quot.sound]` without `Triples` |
 | Audit | `tarn audit`, 29 pins | `tarn audit`, 87 pins, and the import closure of Main |
-| Reading list | `tarn inspect --claim Main.f`, `Spec.f` or `Statements.Verified.bytecode` | `tarn inspect --claim Spec.f`, `Statements.Verified.bytecode` or `Statements.Created.bytecode` |
+| Reading list | `tarn audit --claim Main.f`, `Spec.f` or `Statements.Verified.bytecode` | `tarn audit --claim Spec.f`, `Statements.Verified.bytecode` or `Statements.Created.bytecode` |
 
 ### What a claim says and rests on
 
-`tarn inspect --claim <Module.theorem>` is one command for both. The name is
+`tarn audit --claim <Module.theorem>` is one command for both. The name is
 the module and then the theorem, private or not, with its namespace. The
 module's name need not be repeated if the namespace begins with it.
 
@@ -148,7 +148,7 @@ and paths remain available to specifications. `event!` supplies
 `.emit` with typed fields in declaration order. The signature includes
 all fields, and the export has the names of the parameters. Up to three indexed words follow topic0, and the remaining
 zero to seven words occupy consecutive 32-byte memory slots. From a
-fixture's `formal/` directory, `tarn inspect --tx Api` compares each
+fixture's `formal/` directory, `tarn audit --summary --tx Api` compares each
 elaborated topic with Rust Keccak of its signature. Omit `Api` for `Main`.
 
 `Core.req` and `if` take comparisons with `<`, `≤`, `>`, `≥`, `=`
@@ -631,7 +631,7 @@ with immutables is not covered: the runtime reads its words from its own
 code, but `codeAt self` is the code of the proxy. `immutable_word` turns the hypothesis
 into the word the constructor returned.
 
-`tarn verify` requires this form exactly when the manifest has `immutables`.
+`tarn build` requires this form exactly when the manifest has `immutables`.
 `tarn audit` takes the runtime alone, or a deployed code whose last `32*n`
 bytes it prints as words. It cannot tell whether they are the intended ones.
 
@@ -865,7 +865,7 @@ Core.req (decide (amount.val ≤ old.val)) (Short old amount)
 
 The theorem names the bytes through `callData` in `Calls` and the literal
 `Short.selector`. Lean computes the selector while it elaborates, and
-`tarn inspect` and `tarn audit` compute it again in Rust from the signature.
+`tarn audit` and its `--summary` compute it again in Rust from the signature.
 Other data than an `error!` or none is refused by the reader.
 
 The reader turns both into an `if` whose other side is `Link.abort`, and the
