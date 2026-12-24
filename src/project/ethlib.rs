@@ -180,8 +180,9 @@ pub(super) struct Test {
 }
 
 impl Test {
-    /// `tail` says that bytes follow `code` in the account.
-    fn choose(fork: Fork, code: &[u8], tail: bool, immutables: usize) -> Result<Self> {
+    /// `tail` says that bytes follow `code` in the account, and `shared` that
+    /// the code was built for size and returns from what it shares.
+    fn choose(fork: Fork, code: &[u8], tail: bool, immutables: usize, shared: bool) -> Result<Self> {
         let Reach { closed, copies, makes, loose, deep, falls } = Reach::of(code);
         if fork == Fork::Glamsterdam && !deep.is_empty() {
             return Err(format!(
@@ -206,6 +207,11 @@ impl Test {
         if !tail {
             return Ok(Self { name: "plainCode", copies, makes });
         }
+        if shared && !loose.is_empty() {
+            return Err(format!(
+                "the code was built with opt = \"size\": the parts that it shares return by the jumps at {}, whose destination the scan does not follow, and bytes follow the code in the account ({}). Set opt = \"gas\" in Tarn.toml, or run 'tarn build --opt gas', and audit again. 'tarn audit --ethlib=assume' keeps the premise instead",
+                places(&loose), if immutables > 0 { "immutable words" } else { "an embedded contract" }).into());
+        }
         let why = if loose.is_empty() { "its last instruction falls through".into() }
             else { format!("the jump at {} has no pushed destination inside", places(&loose)) };
         Err(format!(
@@ -219,11 +225,15 @@ impl Test {
     }
 }
 
+/// What a build for size writes beside code with shared parts, and any other
+/// build removes.
+const SITES: &str = "../out/Witness.sites";
+
 /// The test for a code, or why there is none. With `Assumed` none is needed.
 pub(super) fn scan(target: Target, code: &[u8], embedded: &[u8], immutables: usize) -> Result<Option<Test>> {
     let tail = !embedded.is_empty() || immutables > 0;
     match target.mode {
-        Mode::Scanned => Test::choose(target.fork, code, tail, immutables).map(Some),
+        Mode::Scanned => Test::choose(target.fork, code, tail, immutables, Path::new(SITES).exists()).map(Some),
         Mode::Assumed => Ok(None),
     }
 }
@@ -587,7 +597,7 @@ mod tests {
     }
 
     fn refusal(code: &[u8], tail: bool, immutables: usize) -> String {
-        Test::choose(Fork::Osaka, code, tail, immutables).unwrap_err().to_string()
+        Test::choose(Fork::Osaka, code, tail, immutables, false).unwrap_err().to_string()
     }
 
     /// The examples that the kernel decides in Bridge/Scan.lean, but for those
@@ -629,22 +639,41 @@ mod tests {
         let jump = [0x60, 3, 0x56, 0x5b, 0];
         let deep = [0x60, 5, 0x80, 0x56, 0, 0x5b, 0];
 
-        assert_eq!(Test::choose(Fork::Osaka, &jump, true, 3).unwrap(), Test { name: "tightCode", copies: vec![], makes: vec![] });
-        assert_eq!(Test::choose(Fork::Osaka, &deep, false, 0).unwrap(), Test { name: "plainCode", copies: vec![], makes: vec![] });
+        assert_eq!(Test::choose(Fork::Osaka, &jump, true, 3, false).unwrap(), Test { name: "tightCode", copies: vec![], makes: vec![] });
+        assert_eq!(Test::choose(Fork::Osaka, &deep, false, 0, false).unwrap(), Test { name: "plainCode", copies: vec![], makes: vec![] });
         assert!(refusal(&deep, true, 0).contains("the jump at pc 3 has no pushed destination"));
         assert!(refusal(&[0x5f], true, 1).contains("falls through"));
-        assert_eq!(Test::choose(Fork::Osaka, &[0x5f, 0x3c, 0], false, 0).unwrap(), Test { name: "tightCode", copies: vec![1], makes: vec![] });
+        assert_eq!(Test::choose(Fork::Osaka, &[0x5f, 0x3c, 0], false, 0, false).unwrap(), Test { name: "tightCode", copies: vec![1], makes: vec![] });
         assert!(refusal(&[0x5f, 0x3c, 0], true, 1).contains("copies another account's code at pc 1"));
         assert!(refusal(&[0x5a, 0xfa, 0], false, 0).contains("pc 1 (its gas is not pushed right before it)"));
         for op in [0xf0, 0xf5] {
-            let made = Test::choose(Fork::Glamsterdam, &[0x5f, op, 0, op], false, 0).unwrap();
+            let made = Test::choose(Fork::Glamsterdam, &[0x5f, op, 0, op], false, 0, false).unwrap();
             assert_eq!(made.makes, [1]);
             assert!(!made.small(Fork::Glamsterdam));
         }
         for op in [0xe6, 0xe7, 0xe8] {
-            let choose = |fork| Test::choose(fork, &[0x5f, op, 0, 0], false, 0);
+            let choose = |fork| Test::choose(fork, &[0x5f, op, 0, 0], false, 0, false);
             assert_eq!(choose(Fork::Osaka).unwrap().name, "tightCode");
             assert!(choose(Fork::Glamsterdam).unwrap_err().to_string().contains("EIP-8024 at pc 1"));
+        }
+    }
+
+    #[test]
+    fn shared_code_is_refused_only_with_bytes_behind_it() {
+        // PUSH1 5, PUSH1 7, JUMP, JUMPDEST(5) STOP, and at 7 a body that
+        // returns by what lies below its word.
+        let code = [0x60, 5, 0x60, 7, 0x56, 0x5b, 0x00, 0x5b, 0x5f, 0x50, 0x56];
+        let choose = |tail, immutables| Test::choose(Fork::Glamsterdam, &code, tail, immutables, true);
+
+        let alone = choose(false, 0).unwrap();
+        let words = choose(true, 2).unwrap_err().to_string();
+        let child = choose(true, 0).unwrap_err().to_string();
+
+        assert_eq!(alone.name, "plainCode");
+        for (said, what) in [(words, "(immutable words)"), (child, "(an embedded contract)")] {
+            for part in ["opt = \"size\"", "at pc 10", what, "tarn build --opt gas"] {
+                assert!(said.contains(part), "{part}: {said}");
+            }
         }
     }
 
