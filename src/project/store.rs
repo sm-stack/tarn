@@ -34,19 +34,21 @@ pub(super) struct Entry {
 }
 
 fn root() -> Result<Option<PathBuf>> {
-    let named = |name: &str| env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
-    let root = match named(VARIABLE) {
-        Some(path) if path.as_os_str() == "0" => return Ok(None),
-        Some(path) => path,
-        None => match named("XDG_CACHE_HOME").or_else(|| Some(named("HOME")?.join(".cache"))) {
-            Some(cache) => cache.join("tarn/lib"),
-            None => return Ok(None),
-        },
-    };
-    if !root.is_absolute() {
-        return Err(format!("{VARIABLE} must be an absolute path, or 0 for a library in each project").into());
+    root_from(|name| env::var_os(name))
+}
+
+fn root_from(var: impl Fn(&str) -> Option<std::ffi::OsString>) -> Result<Option<PathBuf>> {
+    for (name, below) in [(VARIABLE, ""), ("XDG_CACHE_HOME", "tarn/lib"), ("HOME", ".cache/tarn/lib")] {
+        let Some(path) = var(name).filter(|v| !v.is_empty()).map(PathBuf::from) else { continue };
+        if name == VARIABLE && path.as_os_str() == "0" {
+            return Ok(None);
+        }
+        if !path.is_absolute() {
+            return Err(format!("{name} must be an absolute path. {VARIABLE}=0 builds the library in each project").into());
+        }
+        return Ok(Some(if below.is_empty() { path } else { path.join(below) }));
     }
-    Ok(Some(root))
+    Ok(None)
 }
 
 /// Every file below `dir` but those in `skip`, by relative name.
@@ -188,7 +190,7 @@ fn fetch(root: &Path, url: &str, rev: &str) -> Result<String> {
     }
     fs::create_dir_all(root.join("commits"))?;
     let tmp = tempfile::tempdir_in(root)?;
-    println!("Fetching Tarn library {rev} from {url}");
+    eprintln!("Fetching Tarn library {rev} from {url}");
     let commit = checkout(tmp.path(), url, rev)?;
     let formal = tmp.path().join("formal");
     let digest = digest(&formal)?;
@@ -258,7 +260,7 @@ impl Entry {
             if let fs::TryLockError::Error(e) = e {
                 return Err(e.into());
             }
-            println!("Waiting for another process to build the Tarn library");
+            eprintln!("Waiting for another process to build the Tarn library");
             if alone { file.lock()? } else { file.lock_shared()? }
         }
         Ok(file)
@@ -289,13 +291,8 @@ impl Entry {
     /// Build what is missing, once for all who ask at the same time.
     pub fn build(&self, worker: bool) -> Result<()> {
         self.build_with(worker, |formal| {
-            println!("Building Tarn library in {}", formal.display());
-            // All modules, since nothing can be built here on demand later.
-            let mut targets = vec!["Tarn".to_owned()];
-            for file in lean_sources(&formal.join("Tarn"))? {
-                let name = file.strip_prefix(formal)?.with_extension("");
-                targets.push(format!("+{}", name.to_str().ok_or("a library path must be UTF-8")?.replace('/', ".")));
-            }
+            eprintln!("Building Tarn library in {}", formal.display());
+            let mut targets = targets(formal)?;
             if worker {
                 targets.push("tarn-gen-worker".into());
             }
@@ -325,6 +322,20 @@ impl Entry {
         file.persist(self.seal())?;
         Ok(())
     }
+}
+
+/// All modules, since nothing can be built in an entry on demand later. Those
+/// of stateful projects, which do not use the store, are built only where
+/// another module imports them.
+fn targets(formal: &Path) -> Result<Vec<String>> {
+    let mut targets = vec!["Tarn".to_owned()];
+    for file in lean_sources(&formal.join("Tarn"))? {
+        let name = file.strip_prefix(formal)?.with_extension("");
+        if !name.starts_with("Tarn/Tx") {
+            targets.push(format!("+{}", name.to_str().ok_or("a library path must be UTF-8")?.replace('/', ".")));
+        }
+    }
+    Ok(targets)
 }
 
 fn noted(note: &Path, url: &str, rev: &str) -> Option<String> {
@@ -375,6 +386,35 @@ mod tests {
         let (url, commit) = repository(&repo);
         f(&root, &url, &commit, &a.join(NOTE), &b.join(NOTE));
         writable(&root, true).unwrap();
+    }
+
+    #[test]
+    fn the_variable_at_fault_is_named() {
+        let root = |vars: &[(&str, &str)]| {
+            root_from(|name| vars.iter().find(|(n, _)| *n == name).map(|(_, v)| v.into())).map_err(|e| e.to_string())
+        };
+        let home = ("HOME", "/home/a");
+        for (vars, expected) in [
+            (vec![home], Some("/home/a/.cache/tarn/lib")),
+            (vec![home, ("XDG_CACHE_HOME", "/c")], Some("/c/tarn/lib")),
+            (vec![home, ("XDG_CACHE_HOME", "c"), (VARIABLE, "/s")], Some("/s")),
+            (vec![home, (VARIABLE, "0")], None),
+            (vec![], None),
+        ] {
+            assert_eq!(root(&vars).unwrap(), expected.map(PathBuf::from));
+        }
+        assert!(root(&[home, ("XDG_CACHE_HOME", "c")]).unwrap_err().starts_with("XDG_CACHE_HOME must"));
+        assert!(root(&[home, (VARIABLE, "s")]).unwrap_err().starts_with("TARN_STORE must"));
+    }
+
+    #[test]
+    fn a_stored_library_leaves_out_the_stateful_modules() {
+        let formal = Path::new(env!("CARGO_MANIFEST_DIR")).join("formal");
+        let targets = targets(&formal).unwrap();
+        for name in ["Tarn", "+Tarn.Machine", "+Tarn.Gen.GenBundle", "+Tarn.Proof.PrefixMul", "+Tarn.Surface.Library"] {
+            assert!(targets.iter().any(|t| t == name), "{name}");
+        }
+        assert!(targets.iter().all(|t| !t.starts_with("+Tarn.Tx")));
     }
 
     #[test]
