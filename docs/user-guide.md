@@ -1553,7 +1553,10 @@ an answer, and unwrap with `.raw` where one goes out. An `Assets` where a
 what it means. You can give your own type an instance. An instance over the
 library's types alone, such as another `HAdd U256 U256`, is refused by
 `tarn audit`, and in a stateful project by `tarn verify` too: it would change
-what `a + b` means in a source that looks the same.
+what `a + b` means in a source that looks the same. An instance that the library
+already has can still be turned on without a new definition, by `open` of a
+namespace that has it `scoped` or by `let _ : C := <library instance>`. The check
+does not refuse that, so look for both when you review a source.
 
 ### Fields and the standard modules
 
