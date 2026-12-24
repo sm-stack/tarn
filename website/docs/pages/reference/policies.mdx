@@ -1,0 +1,126 @@
+---
+title: Guarantees & Versions
+description: What Tarn proves about noncanonical ABI input, out-of-gas and call depth, and which versions of Lean and Tarn reproduce the same bytecode.
+showAskAi: false
+---
+
+# Guarantees & Versions [ABI input, gas and call depth, reproducible builds]
+
+Three policies for contract authors and auditors. The
+[full text](https://github.com/sm-stack/tarn/blob/main/docs/policies.md) is in
+the repository.
+
+## ABI input
+
+A standard `@[external]` table gets two theorems:
+
+| Theorem | Calldata | What it says |
+| --- | --- | --- |
+| `Verified.bytecode` | Any | The runtime does what the Lean entry does, decoder and reverts included |
+| `Verified.encodedCall` | Canonical | The runtime gives your handler the arguments that were encoded |
+
+Calldata is canonical if it is byte for byte what `SolidityABI.encodeCall` gives
+for the arguments. For other calldata only the first theorem speaks, and the
+runtime does this:
+
+| Calldata | The runtime |
+| --- | --- |
+| Extra bytes after the encoding | Ignores them, unless your source reads them or the size |
+| A dynamic offset to another place past the head | Reads the argument there |
+| `bytes` with nonzero padding | Ignores the padding |
+| A dynamic offset that is unaligned or points into the head | Reverts with no data |
+| `bytes` whose last word is cut short | Reverts with no data |
+| A word outside its type, such as an `address` of more than 160 bits | Reverts with no data |
+
+:::warning[Different calldata can mean one call]
+Do not use a hash of the raw calldata as an identifier or against replay. Hash
+the decoded arguments. The dispatcher does not check that calldata is canonical.
+In a spec, `SolidityABI.decodeCall` is the strict decoder.
+:::
+
+For arbitrary successful calls of a stateless project, `Tarn.ABI.dispatch_sound`
+gives the method and the values that the decoder read. An entry with a wire
+format of its own gets no `encodedCall`. No theorem compares the decoder with
+that of `solc`, which accepts unaligned offsets and unpadded `bytes`.
+
+## Gas and call depth
+
+The model has no gas and no limit on nested calls. No theorem says that an
+amount of gas is enough. If your own frame runs out, the EVM discards what it
+did. For a callee that runs out while your contract goes on, the kind of call
+decides:
+
+| | Closed call | Open call |
+| --- | --- | --- |
+| What it is | `STATICCALL` with 2^256 - 1 as its gas operand | `CALL`, `CALLCODE`, `DELEGATECALL`, and `STATICCALL` with any other gas operand |
+| Written as | A precompile helper, a pinned satellite, `Tx.recover` | `call`, `static`, `interface!` and the like in a stateful project |
+| The answer in the theorem | Computed by the model | Anything the callee could answer, failure included |
+| Callee out of gas | **Outside the model** | Covered, as a failed call |
+| 1,024 nested calls reached | **Outside the model** | Covered, as a failed call |
+
+A caller can starve a closed call, since a callee gets at most 63/64 of the gas
+that is left. By default this can only cause a revert: Tarn refuses a precompile
+helper that does anything else on failure.
+
+:::danger[The exception is `Precompiles.tryWord`]
+It lets a stateless contract go on after a failed precompile. A caller can force
+that path on valid input, and `Verified.bytecode` does not cover the run. Use it
+only where the fallback is right for valid input too.
+:::
+
+For a stateful project, [`tarn audit --ethlib`](/verification/auditing#carry-a-stateful-project-to-ethlib)
+also proves that a frame which succeeds, with any gas, did what the source does.
+It refuses code that can reach a closed call unless you accept the assumption
+about its answer.
+
+## Versions
+
+- **Lean is 4.36.0.** No other version is supported, newer ones included.
+  `tarn doctor` fails on another.
+- **The `tarn` program and its Lean library are of one revision.** The program
+  holds the SHA-256 of 29 library files, and of 58 more for a stateful project.
+  `tarn audit` refuses a library that differs from them in one byte.
+- **Before 1.0 no version promises to keep another's output.** A release may
+  change the source language, the statements, the pins and the bytecode.
+
+Pin the library by its full commit and use the `tarn` of that commit.
+
+### What can change the bytes
+
+| Input | Can change the runtime |
+| --- | --- |
+| The Lean source | Yes, except for comments and lemmas |
+| The revision of Tarn | Yes, also where no pin changes |
+| `optimizer_runs`, `bounded_layout`, `[build]`, `[[test]]`, `[[bench]]` | Yes, in a stateless project |
+| `optimizer_runs`, `fork`, `opt`, `join_after` | Yes, in a stateful project |
+| `--runs`, `--opt`, `--fast` | Yes, for that build |
+| `kernel_seconds`, `max_heartbeats` | Yes, in a stateless project: a layout whose check passes the limit is dropped |
+| `-j`, `--opt-jobs` | Not meant to |
+
+`kernel_seconds` is wall time, so a slow or crowded machine can end with other
+bytes, which are proved too. Tarn does not promise the same bytes across
+platforms.
+
+### Reproduce a deployment
+
+With each release keep the source, `Tarn.toml`, the full Tarn commit, any build
+flags and the SHA-256 of the runtime. Keep the generated files as well and
+nobody has to repeat the search: `out/` and the `Witness` and `Creation` files
+under `formal/` in a stateful project, `.tarn/out` in a stateless one.
+
+```sh
+tarn doctor
+tarn build               # with the generated files in place: tarn build --proof-only
+cast code "$ADDRESS" --rpc-url "$RPC_URL" > deployed.hex
+tarn audit deployed.hex
+```
+
+A pass does not rest on how the bytes were found. If the bytes differ, compare
+the inputs above first. A difference says that this build is not the deployed
+one. It does not say that the deployed code is wrong, and nothing is proved of
+that code until an audit passes.
+
+A deployed contract needs no upgrade: its theorem stays checkable with the
+commit it was built with. When you build with a newer Tarn, change the program
+and the library together, compare size, digest and gas, review the changed pinned
+files, and audit again.

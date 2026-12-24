@@ -28,8 +28,13 @@ in tail position outside loops.
 `Verified.bytecode` proves gasless functional equivalence under Tarn's EVM
 model:
 
-- **Gas & physical limits.** Gas sufficiency, physical memory limits, and the
-  1,024-word EVM stack cap sit outside `Machine.lean`.
+- **Gas & physical limits.** Gas sufficiency, physical memory limits, the
+  1,024-call depth limit, and the 1,024-word EVM stack cap sit outside
+  `Machine.lean`. [Open and closed calls](/reference/policies#gas-and-call-depth)
+  differ in what that means for a callee that runs out.
+- **Canonical calldata.** `Verified.encodedCall` covers calldata exactly as the
+  ABI encodes it. [Other calldata](/reference/policies#abi-input) has only
+  `Verified.bytecode`.
 - **Abstract chain oracles.** Hashes and precompiles are chain parameters;
   agreement with real chains is tested in revm and Forge.
 - **Tables in the code.** The theorem needs a proof that the code copies only
@@ -53,7 +58,7 @@ input by forwarding too little gas.
 | --- | --- |
 | Contract size | 24,576 B (EIP-170); larger contracts split into pinned satellites (up to 8, or 12 at >=1,000 runs) |
 | Creation code | Uses `PUSH0` (Shanghai+) |
-| Lean toolchain | Pinned to Lean 4.36.0 |
+| Lean toolchain | Pinned to Lean 4.36.0 ([version policy](/reference/policies#versions)) |
 
 ## Roadmap
 
