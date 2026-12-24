@@ -2,6 +2,7 @@
 //! dependency order, so a backward-edge check also proves acyclicity.
 use crate::graph::{Requirement, Body, FGraph, FNode, Parsed, Parts};
 use crate::lower::{LOp, Lowered, Numbering, Numbers};
+use crate::site::Site;
 use crate::words::Places;
 use std::collections::HashMap;
 
@@ -112,11 +113,12 @@ pub fn graph(
 ) -> Check {
     use FNode::*;
     let units = || bodies.iter().map(|b| &b.graph).chain([root]).enumerate();
+    let place = |unit: usize, node| Site { node, ..Site::unit(if unit == bodies.len() { 0 } else { unit + 1 }) };
     // A function may ignore arguments. Infer arity from its call sites.
     let mut arities = vec![None; bodies.len()];
     for (unit, g) in units() {
         if g.modulus.is_zero() || g.modulus != root.modulus {
-            return Err(format!("unit {unit}: invalid modulus"));
+            return Err(place(unit, None).mark("invalid modulus"));
         }
         for spec in &g.loops {
             index(spec.body, unit, "body target (forward call or recursion)")?;
@@ -127,7 +129,7 @@ pub fn graph(
                     .replace(sig)
                     .is_some_and(|other| other != sig)
             {
-                return Err(format!("body {}: inconsistent loop/frame arity", spec.body));
+                return Err(place(spec.body as usize, None).mark("inconsistent loop/frame arity"));
             }
             for &x in spec.init.iter().chain(&spec.count) {
                 operand(g, x, g.nodes.len(), false)?;
@@ -199,7 +201,7 @@ pub fn graph(
                 }
                 Ok(())
             };
-            check().map_err(|e| format!("unit {unit} node {i}: {e}"))?;
+            check().map_err(|e| place(unit, Some(i)).mark(e))?;
         }
         let (out, asks) = if let Some(b) = bodies.get(unit) {
             for &x in &b.anext {

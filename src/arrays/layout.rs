@@ -183,7 +183,7 @@ impl Unit<'_> {
     /// An array the source may still read.
     pub(super) fn live(&self, a: u32, by: &str) -> Result<(), String> {
         match self.gone(a) {
-            true => Err(format!("{by} reads array node {a} after an entry of it was set or a loop or a function wrote it: an array is written in place")),
+            true => Err(format!("{by} reads an array after an entry of it was set or a loop or a function wrote it: an array is written in place")),
             false => Ok(()),
         }
     }

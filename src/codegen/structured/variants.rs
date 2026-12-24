@@ -106,7 +106,7 @@ pub(super) fn emit_whole(low: &Lowered, places: &Places, opt: &Options, base: us
             && body.loops.is_empty() && lens.is_empty() && !apart_hashes(body, &[], true).is_empty();
         let start = if local_feed { 0 } else { memory };
         let layout = |search: &Options| emit_unit(body, inside, search, 0, Some((args, &lens)), &functions, start);
-        let mut built = layout(&helper).map_err(|why| why.context(format!("function {number}")))?;
+        let mut built = layout(&helper).map_err(|why| why.inside(source as usize))?;
         if (hot_leaf || opt.hot) && body.loops.is_empty() && body.ops.len() <= 96 {
             for pressure in [true, false] {
                 for strict in [false, true] {
@@ -195,7 +195,7 @@ pub(super) fn emit_whole(low: &Lowered, places: &Places, opt: &Options, base: us
     for (&number, f) in &functions {
         let inputs = f.args + 1 + usize::from(!f.into.is_empty());
         let mut summary = depth::frame(&f.built, 0, inputs, f.results, &peaks)
-            .map_err(|why| LayoutError::StackDepth(format!("function {number}: {why}")))?;
+            .map_err(|why| LayoutError::StackDepth(why).inside(found[&number].3 as usize))?;
         if opt.project && f.into.is_empty() {
             summary.include_stub(opt.array_base != 0);
         }

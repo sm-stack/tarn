@@ -31,6 +31,7 @@ use crate::arrays;
 use crate::graph::{Requirement, hashed, Body, FGraph, FNode};
 use crate::hint;
 use crate::lower::{LOp, Lowered, Numbering, Numbers};
+use crate::site::{self, Site};
 use ruint::aliases::U256;
 use std::collections::HashMap;
 
@@ -111,11 +112,11 @@ impl Shared {
         crate::verify_ir::graph(source, outputs, bodies, requires)?;
         let arrays = crate::graph::has_payloads(requires, bodies) || source.needs_regions(bodies);
         // Reject writes before tidy can eliminate an unused version.
-        for g in std::iter::once(source).chain(bodies.iter().map(|b| &b.graph)) {
-            for node in &g.nodes {
+        for (unit, g) in std::iter::once(source).chain(bodies.iter().map(|b| &b.graph)).enumerate() {
+            for (id, node) in g.nodes.iter().enumerate() {
                 if let FNode::ASet(a, ..) | FNode::ACopy(a, _) = *node {
                     if matches!(g.nodes[a as usize], FNode::ALit(_)) {
-                        return Err("a literal array is read-only".into());
+                        return Err(Site::node(unit, id).mark("a literal array is read-only"));
                     }
                 }
             }
@@ -188,12 +189,24 @@ impl Shared {
         }
         let requires: Vec<Requirement> = requires.iter().zip(&went).map(|((_, data, args), &r)| (r, data.clone(), args.iter().map(|&i| to[i as usize]).collect())).collect();
         let copy = Shared { outputs: went[requires.len()..requires.len()+outputs.len()].to_vec(), requires, graph, to, hinted: vec![false; copies.len()], bodies: copies, body_to, why: Vec::new(), bounds: Vec::new(), guards: HashMap::new(), low: None };
+        // A place in the copy, as one of the source: the first node of the
+        // same kind that became it, or else the first of any.
+        let graphs: Vec<&FGraph> = std::iter::once(source).chain(bodies.iter().map(|b| &b.graph)).collect();
+        let places: Vec<Vec<u32>> = std::iter::once(&copy.to).chain(&copy.body_to).cloned().collect();
+        let kinds: Vec<Vec<_>> = std::iter::once(&copy.graph).chain(copy.bodies.iter().map(|b| &b.graph))
+            .map(|g| g.nodes.iter().map(std::mem::discriminant).collect()).collect();
+        let in_source = |why: String| site::renumber(&why, |unit, node| {
+            let mut from = places.get(unit)?.iter().enumerate().filter(|&(_, &to)| to as usize == node).map(|(s, _)| s);
+            let kind = kinds[unit].get(node)?;
+            from.clone().find(|&s| std::mem::discriminant(&graphs[unit].nodes[s]) == *kind).or_else(|| from.next())
+        });
         if crate::verify_ir::enabled() {
-            crate::verify_ir::graph(&copy.graph, &copy.outputs, &copy.bodies, &copy.requires)?;
+            crate::verify_ir::graph(&copy.graph, &copy.outputs, &copy.bodies, &copy.requires).map_err(in_source)?;
         }
-        let flat = copy.flat(options)?;
+        let flat = copy.flat(options).map_err(in_source)?;
         if crate::verify_ir::enabled() && flat.low.is_some() {
-            crate::verify_ir::graph(&flat.graph, &flat.outputs, &flat.bodies, &flat.requires)?;
+            crate::verify_ir::graph(&flat.graph, &flat.outputs, &flat.bodies, &flat.requires)
+                .map_err(|why| site::renumber(&why, |_, _| None))?;
         }
         Ok(flat)
     }
@@ -905,7 +918,7 @@ pub fn words(source: &FGraph, outputs: &[u32], bodies: &[Body], requires: &[Requ
                 let op = lowered(s as u32)? as usize;
                 let LOp::LoopOut(_, j) = low.ops[op] else { return None };
                 node[op].checked_sub(j)
-            }).ok_or_else(|| format!("failure at {of} of body {} has no live projection (nothing reads its result)", source.loops[l as usize].body))?;
+            }).ok_or_else(|| Site::unit(source.loops[l as usize].body as usize + 1).mark("a failure has no live projection (nothing reads its result)"))?;
             let (line, fact) = match under {
                 None => (format!("ran:{first}"), "ran".to_string()),
                 Some(c) => {

@@ -129,6 +129,33 @@ pub(super) fn plain(error: &str) -> String {
     diagnosed(error).map_or_else(|| error.to_owned(), |d| d.detail)
 }
 
+/// `text` with `by` applied to what it says: to the detail of each
+/// diagnostic line, and to any other line as it is. A diagnostic leaves its
+/// numbers behind, since the detail then names their place.
+pub(super) fn reword(text: &str, by: impl Fn(&str) -> String) -> String {
+    let lines = text.lines().map(|line| match TrialDiagnostic::parse(line) {
+        Some(Ok(mut d)) => {
+            if tarn::site::marked(&d.detail) {
+                d.detail = by(&d.detail);
+                (d.node, d.segment) = (None, None);
+            }
+            d.wire()
+        }
+        _ => by(line),
+    });
+    lines.collect::<Vec<_>>().join("\n")
+}
+
+/// The same error for a person: each diagnostic line as its stage, its rule
+/// and what it says.
+fn readable(message: &str) -> String {
+    let lines = message.lines().map(|line| match TrialDiagnostic::parse(line) {
+        Some(Ok(d)) => tarn::site::plain(&d.to_string()),
+        _ => tarn::site::plain(line),
+    });
+    lines.collect::<Vec<_>>().join("\n")
+}
+
 /// Whether a trial failed through a bug of the compiler.
 pub(super) fn is_bug(error: &str) -> bool {
     matches!(classify_trial(error).kind, TrialFailure::Internal | TrialFailure::Broken | TrialFailure::Miscompile)
@@ -151,6 +178,11 @@ pub(super) fn surface(error: Box<dyn std::error::Error>) -> Box<dyn std::error::
         Some(d) if d.kind == TrialFailure::Miscompile => bug(diag::Class::Miscompile, d),
         Some(d) if d.kind == TrialFailure::Broken => bug(diag::Class::Internal, d),
         Some(d) if d.stage == "workload" => diag::Failure::new(diag::Class::Workload, d.detail).into(),
+        // Every refusal is resolved where it is made. What has a marker left
+        // was made without sources.
+        _ if error.to_string().contains(TRIAL_PREFIX) || tarn::site::marked(&error.to_string()) => {
+            readable(&error.to_string()).into()
+        }
         _ => error,
     }
 }
@@ -997,6 +1029,12 @@ impl Project {
     // Run the complete generator only for a potential winner. Its output
     // names are fixed, so change directory inside the child process after
     // imports. Never overwrite the user's proof modules during search.
+    /// The refusal of a copy at byte `at` of the code at `path`.
+    fn unknown_copy(&self, module: &str, path: &Path, at: usize) -> String {
+        let why = tarn::site::Site::pc(at).mark(tarn::copies::refusal(at));
+        spans::resolve(module, &self.entry, Some(path), &why)
+    }
+
     fn generate_partition(&self, trial: &SplitCandidate, tmp: &Path) -> Result<()> {
         let plan = ExportPlan::from_frames(trial.placement.clone());
         let module = plan.module();
@@ -1571,7 +1609,7 @@ impl Project {
                         Ok(log) => log,
                         Err(e) => {
                             if i == id {
-                                stats.skip("layout", e)?;
+                                stats.skip("layout", spans::resolve(module, &self.entry, None, e))?;
                             }
                             failed_module = module;
                             // Keep source diagnosis and stack hints free of JSON escaping.
@@ -1631,7 +1669,7 @@ impl Project {
                             }
                             if let Some(at) = candidate.unknown_copy()? {
                                 refused = "format";
-                                unknown_copy = Some(at);
+                                unknown_copy = Some(self.unknown_copy(module, &candidate.path, at));
                                 continue;
                             }
                             candidate.check_unpriced(&checks)?;
@@ -2009,7 +2047,7 @@ impl Project {
                     return self.choose_partition(stats, bundle, fast, path, tmp.path(), runs, dir);
                 };
                 if let Some(at) = candidate.unknown_copy()? {
-                    return Err(tarn::copies::refusal(at).into());
+                    return Err(self.unknown_copy("Export", &candidate.path, at).into());
                 }
                 // Disabling inlining can itself bring the frame layout under budget.
                 candidate.check_unpriced(&checks)?;
@@ -2024,8 +2062,8 @@ impl Project {
             if let Some(e) = rejected {
                 return diag::Failure::new(diag::Class::Workload, none_passed(&e)).into();
             }
-            if let Some(at) = unknown_copy {
-                return tarn::copies::refusal(at).into();
+            if let Some(why) = unknown_copy {
+                return why.into();
             }
             let reason = spans::diagnostic(failed_module, &self.entry, &failure);
             format!("no deployable layout (EIP-170 limit {CODE_LIMIT} B)\n{reason}").into()

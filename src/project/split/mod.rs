@@ -669,8 +669,8 @@ pub(super) fn partition(
                     continue;
                 }
                 let mut bundle = g.link(code, &plan)?;
-                if let Some(at) = bundle.unknown_copy()? {
-                    refused = Some(at);
+                if let Some(why) = bundle.unknown_copy()? {
+                    refused = Some(why);
                     continue;
                 }
                 if let Err(e) = cut_gas(path, &bundle, &checks)? {
@@ -728,7 +728,7 @@ pub(super) fn partition(
         }
     }
     let ((_, price, _), (bundle, deploy, kind)) = winner.ok_or_else(|| match refused {
-        Some(at) => refusal("partition", "copies", tarn::copies::refusal(at)),
+        Some(why) => refusal("partition", "copies", why),
         None => "no candidate partition".into(),
     })?;
     let (g, _) = variants.swap_remove(kind);

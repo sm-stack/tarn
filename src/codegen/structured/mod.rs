@@ -146,8 +146,9 @@ impl std::fmt::Display for LayoutError {
 }
 
 impl LayoutError {
-    fn context(self, name: String) -> Self {
-        let message = format!("{name}: {self}");
+    /// The body that was being laid out, by its number in the source.
+    fn inside(self, body: usize) -> Self {
+        let message = crate::site::Site::unit(body + 1).mark(&self);
         match self {
             Self::ScratchOverlap { .. } => self,
             Self::StackDepth(_) => Self::StackDepth(message),

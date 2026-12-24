@@ -3,6 +3,7 @@
 //! loop. Match by operation within that scope, before sharing or rewriting.
 use super::*;
 use tarn::graph::{FGraph, FNode, Parsed};
+use tarn::site;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::fmt::Write;
@@ -45,7 +46,10 @@ struct Source {
     entry: String,
     result: String,
     bodies: Vec<String>,
+    /// The function each unit belongs to, and whether it is a loop of it.
+    frames: Vec<(String, bool)>,
     metadata: String,
+    graph: Parsed,
 }
 
 pub(super) fn wrapper(text: &str) -> Option<&str> {
@@ -197,17 +201,20 @@ fn locations(module: &str, entry: &str, columns: bool) -> Result<Source> {
     // Follow applications that the reader wrote into this scope. A kept
     // frame gets its own unit below. Limit recursion to acyclic call paths.
     let rows = |scope, kind| trace_rows(&raw, &frames, scope, kind, false);
+    let public = entry;
     let entry = wrapper(&text).unwrap_or(entry);
     let start = rows(entry, "def").first().map_or("src/Main.lean", |r| r.0);
     let result = rows(entry, "return").last().map_or(start, |r| r.0);
-    let mut work = vec![(0, entry, start)];
+    let mut work = vec![(0, entry, start, (public.to_owned(), false))];
     let mut sites = Vec::new();
     let mut bodies = vec![String::new(); p.bodies.len() + 1];
-    while let Some((unit, scope, base)) = work.pop() {
+    let mut owners = vec![(public.to_owned(), false); p.bodies.len() + 1];
+    while let Some((unit, scope, base, owner)) = work.pop() {
         if !bodies[unit].is_empty() {
             continue;
         }
         bodies[unit] = base.into();
+        owners[unit] = owner;
         let g = graph(&p, unit);
         let mut loops = rows(scope, "loop").into_iter();
         let mut headers = Vec::new();
@@ -223,7 +230,12 @@ fn locations(module: &str, entry: &str, columns: bool) -> Result<Source> {
                 writeln!(metadata, "turn {body} {line}")?;
             }
             headers.push((line, lp.count.is_some()));
-            work.push((body + 1, child, line));
+            let owner = if lp.count.is_some() {
+                (owners[unit].0.clone(), true)
+            } else {
+                (child.to_owned(), false)
+            };
+            work.push((body + 1, child, line, owner));
         }
         let mut counts = HashMap::new();
         for n in &g.nodes {
@@ -269,51 +281,171 @@ fn locations(module: &str, entry: &str, columns: bool) -> Result<Source> {
         result: result.into(),
         metadata,
         bodies,
+        frames: owners,
+        graph: p,
     })
+}
+
+/// What a site of `kind` is to a reader.
+fn label(kind: &str) -> &str {
+    match kind {
+        "aget" => "array read",
+        "aset" => "array write",
+        "anew" => "array allocation",
+        "wadd" => "addition",
+        "wmul" => "multiplication",
+        "wsub" => "subtraction",
+        "wdiv" => "division",
+        "wmod" => "remainder",
+        "lt" | "eq" => "comparison",
+        "loop" => "loop",
+        "call" => "call",
+        other => other,
+    }
+}
+
+/// Resolves every `TARN_SITE` of an error (`tarn::site`): the unit to its
+/// frame, the node to its line and column.
+struct Places {
+    source: Source,
+    /// How a generator in Lean numbers units and nodes, which read the
+    /// witness beside the code. Without it they are the graph's own.
+    witness: Option<Witness>,
+}
+
+struct Witness {
+    /// The body of each linked number, for a kernel without arrays.
+    linked: Option<Vec<usize>>,
+    /// Where each node of the source went: rewritten, then shared.
+    moved: HashMap<Id, usize>,
+    /// The first byte of each frame, and its body.
+    starts: Vec<(usize, usize)>,
+}
+
+impl Witness {
+    fn load(base: &Path, source: &Source) -> Self {
+        let read = |ext| fs::read_to_string(base.with_extension(ext)).unwrap_or_default();
+        let facts = read("facts");
+        let linked = (!base.with_extension("low").exists()).then(|| {
+            facts.lines().filter_map(|s| s.strip_prefix("B ")?.trim().parse().ok()).collect::<Vec<usize>>()
+        });
+        let (rewrite, shared) = (site::moves(&read("rewrite"), "MAP"), site::moves(&facts, "M"));
+        let units = 0..=source.graph.bodies.len();
+        let moved = units.flat_map(|u| (0..graph(&source.graph, u).nodes.len()).map(move |n| (u, n)))
+            .filter_map(|(u, n)| {
+                let copied = rewrite.get(&(u, n)).copied().unwrap_or(n);
+                Some(((u, n), *shared.get(&(u, copied))?))
+            })
+            .collect();
+        let mut starts: Vec<_> = read("plan").lines()
+            .filter_map(|s| {
+                let mut row = s.strip_prefix("FN ")?.split_whitespace();
+                let id: usize = row.next()?.parse().ok()?;
+                let body = linked.as_ref().map_or(Some(id), |all| all.get(id).copied())?;
+                Some((row.next()?.parse().ok()?, body))
+            })
+            .collect();
+        starts.sort_unstable();
+        Self { linked, moved, starts }
+    }
+
+    /// The same place, with the numbers of the exported graph.
+    fn source(&self, at: site::Site) -> site::Site {
+        let unit = match at.unit {
+            None => at.pc.map(|pc| {
+                self.starts.iter().rev().find(|(start, _)| *start <= pc).map_or(0, |(_, body)| body + 1)
+            }),
+            Some(0) => Some(0),
+            Some(u) => match &self.linked {
+                Some(all) => all.get(u - 1).map(|body| body + 1),
+                None => Some(u),
+            },
+        };
+        let node = unit.zip(at.node).and_then(|(unit, node)| site::origin(&self.moved, unit, node));
+        site::Site { unit, node, pc: at.pc }
+    }
+}
+
+impl Places {
+    fn load(module: &str, entry: &str, base: Option<&Path>) -> Result<Self> {
+        let source = locations(module, entry, true)?;
+        let witness = base.map(|base| Witness::load(base, &source));
+        Ok(Self { source, witness })
+    }
+
+    /// The line, the frame, and what stands there.
+    fn find(&self, at: site::Site) -> Option<(&str, &str, String)> {
+        let at = self.witness.as_ref().map_or(at, |w| w.source(at));
+        let unit = at.unit?;
+        let src = &self.source;
+        let base = src.bodies.get(unit).filter(|line| !line.is_empty())?;
+        let (frame, counted) = src.frames.get(unit)?;
+        let site = |node| src.sites.iter().find(|s| (s.unit, s.node) == (unit, node));
+        let mut found = at.node.and_then(site).map(|s| (s.line.as_str(), label(s.kind).to_owned()));
+        // A value without a site of its own is named by what reads it first.
+        if let (None, Some(node)) = (&found, at.node) {
+            let nodes = &graph(&src.graph, unit).nodes;
+            let mut from = std::collections::HashSet::from([node as u32]);
+            for (id, op) in nodes.iter().enumerate().skip(node + 1) {
+                if op.reads().iter().any(|x| from.contains(x)) {
+                    from.insert(id as u32);
+                    if let Some(s) = site(id) {
+                        found = Some((&s.line, format!("operand of the {}", label(s.kind))));
+                        break;
+                    }
+                }
+            }
+        }
+        // The reader makes a loop of some choices, and it has no line.
+        let whole = src.frames.iter().position(|f| !f.1 && f.0 == *frame);
+        let body = match (counted, whole.is_some_and(|unit| src.bodies[unit] == *base)) {
+            (false, _) => "",
+            (true, false) => "loop",
+            (true, true) => "loop that the reader made",
+        };
+        let (line, what) = found.unwrap_or((base, body.into()));
+        let what = match (what.is_empty(), diag::snippet(Path::new(".."), line).filter(|code| !code.is_empty())) {
+            (true, _) => what,
+            (_, Some(code)) => format!(" ({what} in `{code}`)"),
+            (_, None) => format!(" ({what})"),
+        };
+        Some((line, frame, what))
+    }
+
+    fn name(&self, at: site::Site) -> String {
+        match self.find(at) {
+            Some((line, frame, what)) => format!("{line} in {frame}{what}"),
+            None => site::plain(&at.to_string()),
+        }
+    }
+
+    fn resolve(&self, text: &str) -> String {
+        site::replace(text, |at| self.name(at))
+    }
+}
+
+/// `text` with its places resolved in the sources of `module`. `base` is the
+/// path of the witness that a generator read, for what comes from one.
+pub(super) fn resolve(module: &str, entry: &str, base: Option<&Path>, text: &str) -> String {
+    if !site::marked(text) {
+        return text.to_owned();
+    }
+    if env::var_os("TARN_BUILD_TRACE").is_some() {
+        eprintln!("{text}");
+    }
+    match Places::load(module, entry, base) {
+        Ok(places) => optimize::reword(text, |why| site::brief(&places.resolve(why))),
+        Err(_) => optimize::reword(text, |why| site::brief(&site::plain(why))),
+    }
 }
 
 pub(super) fn diagnostic(module: &str, entry: &str, error: &str) -> String {
     if diag::source_location(error).is_some() {
-        return error.to_owned();
+        return site::plain(error);
     }
-    let Ok(src) = locations(module, entry, true) else {
-        return error.into();
+    let Ok(places) = Places::load(module, entry, None) else {
+        return site::plain(error);
     };
-    let mut line = src.entry.as_str();
-    let body_line = |unit| {
-        src.bodies
-            .get(unit)
-            .map(String::as_str)
-            .filter(|line| !line.is_empty())
-    };
-    if let Some((_, rest)) = error.split_once("unit ") {
-        let mut words = rest.split_whitespace();
-        let unit = words.next().and_then(|x| x.parse().ok()).unwrap_or(0);
-        line = body_line(unit).unwrap_or(line);
-        let op = words.next().unwrap_or("");
-        let nth = words
-            .next()
-            .and_then(|x| x.trim_end_matches(':').parse().ok())
-            .unwrap_or(0);
-        if op == "node" && words.next() == Some("body") {
-            line = words
-                .next()
-                .and_then(|s| s.parse::<usize>().ok())
-                .and_then(|body| body_line(body + 1))
-                .unwrap_or(line);
-        } else if op == "node" {
-            if let Some(s) = src.sites.iter().find(|s| s.unit == unit && s.node == nth) {
-                line = &s.line;
-            }
-        } else if let Some(s) = src
-            .sites
-            .iter()
-            .filter(|s| s.unit == unit && s.kind == op)
-            .nth(nth)
-        {
-            line = &s.line;
-        }
-    }
     let detail = error
         .lines()
         .find_map(|s| {
@@ -322,6 +454,14 @@ pub(super) fn diagnostic(module: &str, entry: &str, error: &str) -> String {
                 .map(|(_, reason)| reason)
         })
         .unwrap_or(error.trim());
+    let src = &places.source;
+    let found = site::first(detail).and_then(|at| places.find(at));
+    let (mut line, frame, what) = found.clone().unwrap_or((&src.entry, entry, String::new()));
+    let detail = &match site::first(detail) {
+        // The heading says where the first of them is.
+        Some(at) if found.is_some() => places.resolve(&detail.replacen(&format!("{at}: "), "", 1)),
+        _ => places.resolve(detail),
+    };
     let (why, hint) = if error.contains("exceeds EIP-170") {
         (
             "The runtime exceeds the EIP-170 size limit.",
@@ -353,20 +493,9 @@ pub(super) fn diagnostic(module: &str, entry: &str, error: &str) -> String {
     {
         // A stack search position is a scheduled instruction, not an IR
         // node. Point at the result being laid out, not a guessed node.
-        line = ["loop body ", "straight turn ", "function "]
-            .iter()
-            .find_map(|prefix| {
-                let (_, rest) = error.rsplit_once(prefix)?;
-                let (number, _) = rest.split_once(':')?;
-                body_line(number.parse::<usize>().ok()?.checked_add(1)?)
-            })
-            .unwrap_or_else(|| {
-                if error.contains("unit ") {
-                    line
-                } else {
-                    &src.result
-                }
-            });
+        if found.is_none() {
+            line = &src.result;
+        }
         (
             "Cannot arrange the live values on the EVM stack for this result.",
             diag::STACK_HINT,
@@ -379,40 +508,26 @@ pub(super) fn diagnostic(module: &str, entry: &str, error: &str) -> String {
     } else {
         return format!("{line}: cannot lay out {entry}\n{detail}");
     };
-    format!("{line} in {entry}: {why}\n  {detail}\n  How to fix: {hint}")
+    format!("{line} in {frame}{what}: {why}\n  {detail}\n  How to fix: {hint}")
 }
 
-// Later stages may have only the published spans. A backend operation
-// number is a schedule position, never a source node ID.
+// Later stages may have only the published spans, whose nodes are those of
+// the exported graph.
 fn saved_site<'a>(text: &'a str, error: &str) -> Option<&'a str> {
-    if let Some((_, rest)) = error.split_once("unit ") {
-        let mut words = rest.split_whitespace();
-        let unit = words.next()?;
-        let kind = words.next()?;
-        let index = words.next()?.trim_end_matches(':').parse::<usize>().ok()?;
-        let mut rows = text.lines().filter_map(|line| {
-            let mut fields = line.split_whitespace();
-            if fields.next()? != unit {
-                return None;
-            }
-            let node = fields.next()?;
-            let op = fields.next()?;
-            let at = fields.next()?;
-            if kind == "node" {
-                (node.parse::<usize>().ok()? == index).then_some(at)
-            } else {
-                (op == kind).then_some(at)
-            }
-        });
-        if let Some(at) = rows.nth(if kind == "node" { 0 } else { index }) {
-            return Some(at);
+    let rows = || text.lines().map(|line| line.split_whitespace().collect::<Vec<_>>());
+    let at = site::first(error);
+    let unit = at.and_then(|at| at.unit);
+    if let Some((unit, node)) = unit.zip(at.and_then(|at| at.node)) {
+        let (unit, node) = (unit.to_string(), node.to_string());
+        if let Some(row) = rows().find(|r| r.len() > 3 && r[0] == unit && r[1] == node) {
+            return Some(row[3]);
         }
     }
-    if let Some((_, rest)) = error.rsplit_once("loop body ") {
-        let body = rest.split_once(':')?.0;
-        let prefix = format!("turn {body} ");
-        if let Some(at) = text.lines().find_map(|s| s.strip_prefix(&prefix)) {
-            return Some(at);
+    if let Some(body) = unit.and_then(|u| u.checked_sub(1)).map(|b| b.to_string()) {
+        let row = |tag: &str, key: &str| rows().find(|r| r.len() > 2 && r[0] == tag && r[1] == key).map(|r| r[2]);
+        let helper = || row("frame", &body).and_then(|name| row("helper", name));
+        if let Some(line) = row("turn", &body).or_else(helper) {
+            return Some(line);
         }
     }
     text.lines().find_map(|s| s.strip_prefix("entry "))
@@ -431,25 +546,6 @@ pub(super) fn saved(p: &Project, dir: &str, error: &str) -> Option<String> {
 // Carry source positions through the proof's MAP (rewrite), M (sharing)
 // and A (memory lowering) witnesses. Never infer guards from syntax.
 type Id = (usize, usize);
-
-fn remap(text: &str, tag: &str) -> HashMap<Id, usize> {
-    let mut map = HashMap::new();
-    for line in text.lines() {
-        let mut it = line.split_whitespace();
-        if it.next() != Some(tag) {
-            continue;
-        }
-        let Some(unit) = it.next().and_then(|x| x.parse().ok()) else {
-            continue;
-        };
-        for (i, x) in it.enumerate() {
-            if let Ok(to) = x.parse() {
-                map.insert((unit, i), to);
-            }
-        }
-    }
-    map
-}
 
 // The lowerer guards an MLOAD by multiplying its address by a flag.
 // Follow the actual address, since sharing can reuse the comparison for
@@ -557,11 +653,11 @@ pub(super) fn fingerprint(entry: &str, code: &[u8]) -> Result<String> {
 pub(super) fn save(dst: &Path, module: &str, entry: &str, code: &[u8]) -> Result<()> {
     let src = locations(module, entry, false)?;
     let facts = fs::read_to_string(dst.with_extension("facts"))?;
-    let rewrite = remap(
+    let rewrite = site::moves(
         &fs::read_to_string(dst.with_extension("rewrite")).unwrap_or_default(),
         "MAP",
     );
-    let shared = remap(&facts, "M");
+    let shared = site::moves(&facts, "M");
     let arrays = dst.with_extension("low").exists();
     let ir_nodes = if arrays {
         let low = crate::read_graph(dst.with_extension("low").to_str().unwrap());
@@ -605,16 +701,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn saved_sites_resolve_ordinals_and_skip_schedule_positions() {
+    fn saved_sites_resolve_markers_and_skip_schedule_positions() {
         let text = "key\nentry src/Main.lean:3\nturn 0 src/Helper.lean:7\n1 5 aget src/Helper.lean:8 1 guard\n1 9 aget src/Helper.lean:9:2 4 -\n";
         for msg in [
-            "unit 1 aget 1: no test of its index",
-            "unit 1 node 9: stack layout",
+            "TARN_SITE unit=1 node=9 pc=?: no test of its index",
+            "not emitted: TARN_SITE unit=1 node=9 pc=40: stack layout",
         ] {
             assert_eq!(saved_site(text, msg), Some("src/Helper.lean:9:2"));
         }
         assert_eq!(
-            saved_site(text, "loop body 0: operation 9"),
+            saved_site(text, "TARN_SITE unit=1 node=? pc=?: operation 9"),
             Some("src/Helper.lean:7")
         );
         assert_eq!(saved_site(text, "EIP-170"), Some("src/Main.lean:3"));
@@ -704,13 +800,13 @@ mod tests {
         )
         .unwrap();
         let explain = |why| diagnostic(module.to_str().unwrap(), "f", why);
-        let alias = explain("unit 1 aget 0: a read reads array node 0 after an entry of it was set: an array is written in place");
+        let alias = explain("not laid out: TARN_SITE unit=1 node=2 pc=?: a read reads an array after an entry of it was set: an array is written in place");
         assert!(
             alias.contains("src/Main.lean:9") && alias.contains("before set!"),
             "{alias}"
         );
         let stack =
-            explain("not emitted: loop body 0: operation 25: no stack arrangement within reach");
+            explain("not emitted: TARN_SITE unit=1 node=? pc=?: operation 25: no stack arrangement within reach");
         assert!(
             stack.contains("src/Main.lean:8")
                 && stack.contains("spills segment values automatically")
