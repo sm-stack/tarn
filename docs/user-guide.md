@@ -1818,8 +1818,20 @@ each fits first, so it can revert where an `emit` of Solidity cannot. An
 A single `U256` is returned as `uint256`, or as the narrower type that the
 signature gives, as in
 `@[external "decimals()(uint8)"] def decimals : View U256 := return 18`. The
-entry tests that the word fits, as an `emit` does, and reverts with no data if
-it does not. Of the words of a `List Nat` nothing is tested.
+entry tests that the word fits, as an `emit` does. Of the words of a `List Nat`
+nothing is tested. This is not what a cast does in Solidity:
+
+- `uint128(x)` cuts the high bits off. Here a word that is too large reverts,
+  with no data. To cut it, take the remainder by 2^128 before the return:
+  `let low ← x % (0x100000000000000000000000000000000 : U256)`.
+- The test comes after the whole body. The method has made its calls and its
+  writes by then, and the revert undoes them.
+- The test is in the table of `tx_dispatch` and not in the function. A claim of a
+  Spec about the function says nothing of it, since that returns the wide word.
+  One about the entry includes it, and so does the theorem about the bytecode.
+
+Where a Forge test fails on it, `tarn test` says so: `the answer of low does not
+fit uint128 (signature at formal/Main.lean:9:11)`.
 
 A `bytes` argument is a `CallBytes`, and needs a signature. A method can test
 its length and send it on as the last argument of a call:
