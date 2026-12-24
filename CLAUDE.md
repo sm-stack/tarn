@@ -457,6 +457,9 @@ two close. They hold for every change to what a contract can be written with:
 5. **No syntax with a hidden meaning.** What may revert, call, write or take a
    lock is visible where it is written. No modifier runs code around a
    method and no declaration adds a check that the method does not show.
+   A type of the ABI narrower than its Lean type is the one exception: at a
+   parameter, a field, an event and a single result a U256 that does not fit
+   reverts with no data, and the table of tx_dispatch shows the test.
 
 ### Checking in the Kernel
 
