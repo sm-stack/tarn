@@ -73,12 +73,13 @@ partial def writeSpans (entry : Name) (offset : Nat) (file : String) (dir := "sr
           if let some v := (env.find? c).bind (·.value?) then
             if let some n := v.nat? then found n
     -- A revert whose bytes can be read off the source goes with them.
-    let raise (scope : String) (at_ data : Syntax) : IO Unit := do
-      let place := map.toPosition (at_.getPos?.getD 0)
+    let raise (scope : String) (s data : Syntax) : IO Unit := do
+      let place := map.toPosition (s.getPos?.getD 0)
+      let at_ := s!"{path}:{place.line - skip}:{place.column}"
       if let some bytes := payload? data then
         let hex := String.join (bytes.map fun b => String.ofList (Nat.toDigits 16 (256 + b)).tail)
-        rows.modify (·.push s!"{scope} says {place.line - skip} {if hex.isEmpty then "-" else hex}\n")
-      rows.modify (·.push s!"{scope} site.raise {path}:{place.line - skip}:{place.column} {f}\n")
+        rows.modify (·.push s!"{scope} says {at_} {if hex.isEmpty then "-" else hex}\n")
+      rows.modify (·.push s!"{scope} site.raise {at_} {f}\n")
     let rec visit (scope : String) (s : Syntax) : IO Unit := do
       let some p := s.getPos? | return
       let line := (map.toPosition p).line

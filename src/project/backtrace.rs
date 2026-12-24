@@ -806,7 +806,7 @@ mod tests {
     }
 
     fn data(hex: &str) -> String {
-        format!("f says 2 {hex}\nf site.raise src/Main.lean:2:2 f\nf site.raise src/Main.lean:3:2 f\n")
+        format!("f says src/Main.lean:2:2 {hex}\nf site.raise src/Main.lean:2:2 f\nf site.raise src/Main.lean:3:2 f\n")
     }
 
     #[test]
