@@ -427,7 +427,9 @@ impl<'a> Emitter<'a> {
             let branch = ops.last().is_some_and(|op| op.result.is_none() && op.tail.is_empty() && (op.req.len() == 1 || (!tidy && !op.req.is_empty())));
             let depth = if branch { ops.last().unwrap().req.len() } else { 0 };
             for state in &mut beam {
-                let (mut stack, cost, mut bytes) = if branch {
+                // Nothing reads the words that an exit leaves behind.
+                let over = self.opt.small && !self.in_body && !tidy && state.stack.iter().all(|&v| v & IMM != 0 || need[v as usize] == 0);
+                let (mut stack, cost, mut bytes) = if branch || over {
                     (state.stack.clone(), 0, Vec::new())
                 } else { cleared(&state.stack, need) };
                 state.cost += cost;

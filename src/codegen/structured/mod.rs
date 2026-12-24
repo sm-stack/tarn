@@ -98,6 +98,7 @@ mod branches;
 mod turns;
 mod meets;
 pub(super) use meets::{joined, joins};
+mod outline;
 mod polarity;
 mod direct;
 mod exits;
@@ -106,7 +107,7 @@ use frames::{gather, strip_frames};
 mod rom;
 use rom::{place_rom, link_rom};
 mod narrow;
-use narrow::narrow;
+use narrow::{narrow, narrowed};
 mod variants;
 use variants::{emit_arrays, emit_whole};
 mod regions;
@@ -224,6 +225,8 @@ pub struct Structured {
     /// Places in `code` holding a two-byte offset into this code itself: a
     /// jump's target, the address a call returns to. They move with the code.
     pub jumps: Vec<usize>,
+    /// The same of one byte, which `narrow` leaves.
+    thin: Vec<usize>,
     /// Places holding the entry of a function, and the function's number:
     /// filled in where the function's code is placed.
     pub calls: Vec<(usize, usize)>,
@@ -328,6 +331,10 @@ fn raise(steps: &mut [Step], by: u32) {
 
 /// What a call that reverts may cost more in a layout that is cheaper.
 const REVERT_ALLOWANCE: u32 = 16;
+
+/// What a call that returns may cost more for `opt = "size"`, before anything
+/// is shared.
+const SIZE_GAS: u32 = 35;
 
 /// An arm of the dispatch of an ordered frame, or all of it: its bytes,
 /// what each of its ways through costs from the start of the frame to where
@@ -635,6 +642,16 @@ impl Structured {
             && self.whole.nowhere_dearer(&old.whole)
             && self.whole.nowhere_dearer(first)
             && price(self) < price(old)
+    }
+
+    /// `improves_ways` for `opt = "size"`: fewer bytes, or as many for less
+    /// gas. No way that returns and no turn may cost more than `SIZE_GAS`
+    /// over what it does in `first`, the layout that gas alone would have.
+    pub fn shrinks(&self, old: &Self, first: &Method) -> bool {
+        let gas = |s: &Self| s.whole.succeeding().map(u64::from).sum::<u64>();
+        let fair = self.whole.beside(first).is_some_and(|mut each| each.all(|(new, first, reverts)| reverts || new <= first + SIZE_GAS));
+        fair && self.memory_end <= old.memory_end && self.top <= old.top
+            && (self.outlined(), gas(self)) < (old.outlined(), gas(old))
     }
 
     /// With one unconditional, fixed-count loop compare the actual

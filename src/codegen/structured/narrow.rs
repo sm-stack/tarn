@@ -25,13 +25,12 @@ struct Placed {
 }
 
 impl Blocks {
-    fn of(built: &Structured) -> Option<Self> {
-        let code = &built.code;
+    fn of(code: &[u8], sites: &[usize], relocs: &[RelocSite]) -> Option<Self> {
         let mut at = vec![0];
         let mut pc = 0;
         while pc < code.len() {
             // The bytes of a routine stay together.
-            if let Some(whole) = built.relocs.iter().find(|r| r.at == pc) {
+            if let Some(whole) = relocs.iter().find(|r| r.at == pc) {
                 pc += whole.len.max(1);
                 continue;
             }
@@ -43,7 +42,7 @@ impl Blocks {
         at.push(pc);
         let block = |pc: usize| at.partition_point(|&start| start <= pc) - 1;
         let mut jumps = Vec::new();
-        for &site in &built.jumps {
+        for &site in sites {
             let target = usize::from(u16::from_be_bytes([code[site], code[site + 1]]));
             if code[site - 1] != 0x61 || code.get(target) != Some(&0x5b) { return None; }
             jumps.push((site, block(site), block(target), target - at[block(target)]));
@@ -116,15 +115,21 @@ impl Blocks {
     }
 }
 
+/// How many bytes `narrow` leaves of `code`.
+pub(super) fn narrowed(code: &[u8], jumps: &[usize], relocs: &[RelocSite]) -> usize {
+    Blocks::of(code, jumps, relocs).map_or(code.len(), |blocks| blocks.place(&blocks.order()).size)
+}
+
 /// Reorder the blocks of `built`, an ordered frame that starts at offset 0,
-/// and push each jump's target in as few bytes as it takes.
-pub(super) fn narrow(built: &mut Structured) {
-    let Some(blocks) = Blocks::of(built) else { return };
+/// and push each jump's target in as few bytes as it takes. `sites` are
+/// other places in the code, and move with it.
+pub(super) fn narrow(built: &mut Structured, sites: &mut [(usize, usize)]) {
+    let Some(blocks) = Blocks::of(&built.code, &built.jumps, &built.relocs) else { return };
     let order = blocks.order();
     let placed = blocks.place(&order);
     let moved = |pc: usize| blocks.moved(&placed, pc);
     let mut code = Vec::with_capacity(placed.size);
-    let mut jumps = Vec::new();
+    let (mut jumps, mut thin) = (Vec::new(), Vec::new());
     for &b in &order {
         let mut from = blocks.at[b];
         for (&(site, _, to, within), &wide) in blocks.jumps.iter().zip(&placed.wide).filter(|(jump, _)| jump.1 == b) {
@@ -135,6 +140,7 @@ pub(super) fn narrow(built: &mut Structured) {
                 jumps.push(code.len());
                 code.extend((target as u16).to_be_bytes());
             } else {
+                thin.push(code.len() + 1);
                 code.extend([0x60, target as u8]);
             }
             from = site + 2;
@@ -142,9 +148,11 @@ pub(super) fn narrow(built: &mut Structured) {
         code.extend(&built.code[from..blocks.at[b + 1]]);
     }
     built.refs.iter_mut().for_each(|r| r.0 = moved(r.0));
+    built.rom.iter_mut().flat_map(|(_, at)| at).for_each(|at| *at = moved(*at));
+    sites.iter_mut().for_each(|s| s.0 = moved(s.0));
     built.relocs.iter_mut().for_each(|r| r.at = moved(r.at));
     built.loops_at.iter_mut().for_each(|l| l.0 = moved(l.0));
     built.loops_at.sort_unstable();
     built.marks.iter_mut().for_each(|m| m.0 = moved(m.0));
-    (built.code, built.jumps) = (code, jumps);
+    (built.code, built.jumps, built.thin) = (code, jumps, thin);
 }

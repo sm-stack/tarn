@@ -625,7 +625,7 @@ fn blocks_that_many_jumps_lead_to_go_first_and_paths_keep_their_gas() {
         let mut new = blocks(first);
 
         // Act
-        narrow(&mut new);
+        narrow(&mut new, &mut []);
 
         // Assert: the shared block now stands right after the first jumps.
         // Three jumps had two bytes and have one.
@@ -653,7 +653,7 @@ fn a_place_at_the_end_of_the_code_stays_at_its_end() {
     built.loops_at.push((end, 0));
 
     // Act
-    narrow(&mut built);
+    narrow(&mut built, &mut []);
 
     // Assert
     let end = built.code.len();
@@ -675,7 +675,7 @@ fn a_jump_past_the_first_256_bytes_keeps_its_two() {
     new.marks[0].0 += ahead;
 
     // Act
-    narrow(&mut new);
+    narrow(&mut new, &mut []);
 
     // Assert
     assert_eq!((new.code.len(), new.jumps.len()), (old.code.len() + ahead, 3));
@@ -756,6 +756,48 @@ fn a_mix_of_schedules_makes_no_way_dearer() {
     let mut longer = with(&[99, 100, 100], &[50]);
     longer.code.push(0);
     assert!(!longer.improves_ways(&base, &base.whole, &by(200)) && longer.improves_ways(&base, &base.whole, &by(1000)));
+}
+
+#[test]
+fn for_size_a_few_gas_buy_bytes_once() {
+    // Arrange
+    let with = |returns: &[u32], turns: &[u32], bytes: usize| {
+        let (_, _, mut built) = laid("W 0\nW 32\neffect SStore - 1 0\neffect Return 2\neffect Return - 1\neffect Select - 0 3 4\nO 5\n");
+        built.code.extend(std::iter::repeat_n(0, bytes));
+        let whole = Method { size: 0, returns: returns.to_vec(), reverts: vec![1], turns: turns.to_vec() };
+        Structured { methods: vec![whole.clone()], whole, ..built }
+    };
+    let first = with(&[100, 100, 100], &[50], 9);
+    let old = with(&[120, 100, 100], &[50], 5);
+    let shrinks = |new: Structured| new.shrinks(&old, &first.whole);
+
+    // Assert: fewer bytes for 35 gas over the first layout, not over the last.
+    assert!(shrinks(with(&[135, 500, 135], &[85], 4)));
+    assert!(!shrinks(with(&[136, 100, 100], &[50], 4)));
+    assert!(!shrinks(with(&[100, 100, 100], &[86], 4)));
+    // As many bytes for less gas, and never more bytes.
+    assert!(shrinks(with(&[119, 100, 100], &[50], 5)));
+    assert!(!shrinks(with(&[120, 100, 100], &[50], 5)));
+    assert!(!shrinks(with(&[10, 10, 10], &[10], 6)));
+}
+
+#[test]
+fn an_exit_leaves_dead_words_only_for_size() {
+    // Arrange: one of the ways out reads none of the words that are there.
+    let (low, words) = lowered_with_stops("W 0\nW 32\nwadd 0 1\nwmul 2 0\neffect SStore - 1 3\neffect Return 4 3\nU 7\neffect Return - 6\neffect Select - 2 5 7\nO 8\n", true);
+    let lay = |small| emit_structured(&low, &words.places, &Options { small, places: 16, ..Options::default() }, 0).unwrap();
+
+    // Act
+    let (gas, size) = (lay(false), lay(true));
+
+    // Assert
+    let pops = |built: &Structured| built.code.iter().filter(|&&b| b == 0x50).count();
+    assert!(size.code.len() < gas.code.len() && pops(&size) < pops(&gas), "{:02x?} {:02x?}", gas.code, size.code);
+    for (x, y) in [(0u64, 0u64), (3, 4), (0, 9)] {
+        let input = [U256::from(x).to_be_bytes::<32>(), U256::from(y).to_be_bytes::<32>()].concat();
+        let ran = |built: &Structured| evmrun::World::new(&built.linked()).call(&input).output;
+        assert_eq!(ran(&size), ran(&gas), "{x} {y}");
+    }
 }
 
 #[test]
