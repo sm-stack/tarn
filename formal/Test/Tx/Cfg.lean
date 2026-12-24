@@ -1,8 +1,9 @@
 /- Programs of blocks over codes written by hand: what the checker takes for
    each exit, what it refuses beside it, and what `Program.verified` then says
-   of the code. No source becomes such a program yet, so no artifact is one. -/
+   of the code. `Follows` then ties programs to entries, and refuses those that
+   an entry does not say. -/
 import Tarn.Tx.Generate
-import Tarn.Tx.Cfg
+import Tarn.Tx.Follows
 
 namespace Test.Tx.Cfg
 open Tarn Tarn.Tx Tarn.Tx.DAG Tarn.Kernel
@@ -92,8 +93,9 @@ private def meet := case meeting tags meetingInfo meetingCode
 #guard !{meet with p.blocks := meeting.blocks.tail, is := meetingInfo.tail}.ok
 -- The entry may assume nothing: no region, no fact.
 #guard !(meet.info 3 ({· with goal := some (cut 14 [])})).ok && !(meet.info 3 ({· with low := [0]})).ok
--- Code that goes on into an image has a theorem of its own.
+-- Code that goes on into an image has a check of its own.
 #guard !{meet with l.image := 1}.ok
+#guard meeting.acceptsWith meet.w {meet.l with image := 1} (table meetingInfo) meetingCode
 
 /-! ### `call` and `back` -/
 
@@ -272,6 +274,50 @@ private theorem upperHalf : checks (meeting.blocks.take 2) 4 = true := by decide
 private theorem lowerHalf : checks (meeting.blocks.drop 2) 2 = true := by decide +kernel
 example : checks meeting.blocks 4 = true := stretch_join 2 upperHalf lowerHalf
 #guard !checks (meeting.blocks.take 2) 3 && !checks (meeting.blocks.drop 2) 3 && !checks meeting.blocks 3
+
+/-! ### The entry of a source
+
+The bodies of a program are put together again, and have to be the entry. -/
+
+/-- `meeting` with the last block in both ways, and a mark on one. -/
+private def entry : DAG.Entry := ⟨nodes,.choose 0 (.method (.alias 1 3 (.finish [3]))) (.alias 2 3 (.finish [3]))⟩
+
+#guard follows meeting.blocks entry
+#guard follows entry.program.blocks entry && follows [⟨.pass,.goto 0⟩,⟨entry.body,.stop⟩] entry
+-- The ways change places, another word is tested, a way or a word is another.
+#guard [Exit.branch 0 1 2,.branch 1 2 1,.branch 0 2 2,.branch 0 2 0,.goto 2,.stop,.back].all fun x =>
+  !follows (meet.exit 3 x).p.blocks entry
+#guard !follows (meet.block 2 ({· with body := .alias 1 4 .pass})).p.blocks entry
+#guard !follows (meet.block 0 ({· with body := .finish [1]})).p.blocks entry
+-- A block is left out, or none is there.
+#guard !follows meeting.blocks.tail entry && !follows [] entry
+-- An exit to a block before it, to itself, or to none.
+#guard [1,2,3,9].all fun t => !follows (meet.exit 1 (.goto t)).p.blocks entry
+-- A region is no part of a `Flow`, whatever it does.
+#guard !follows [⟨.pass,.call 1 0⟩,⟨.pass,.back⟩,⟨entry.body,.stop⟩] entry
+
+/-- After a call the next block has the buffer from before it, and an entry has
+    the reply. So a cut there needs that nothing reads it. -/
+private def dialled (q : Flow) : Bool :=
+  let ask : Flow → Flow := .ask (.call 2 4 1) (.words []) 3
+  follows [⟨ask .pass,.goto 0⟩,⟨q,.stop⟩] ⟨calls,ask q⟩
+#guard dialled (.finish [3]) && !dialled size
+-- Before the call it may read it, and in one block both may stand.
+#guard follows [⟨.read .retSize 5 .pass,.goto 0⟩,⟨.finish [5],.stop⟩] ⟨calls,size⟩
+#guard follows [⟨.ask (.call 2 4 1) (.words []) 3 size,.stop⟩] ⟨calls,.ask (.call 2 4 1) (.words []) 3 size⟩
+-- The turn of a loop ends in it, and nothing can stand after that.
+#guard !follows [⟨.next [] [],.stop⟩] ⟨nodes,.next [] []⟩
+
+private theorem follow : follows meeting.blocks entry = true := by decide +kernel
+
+/-- The code does what the entry says, with a byte of image and any words after it. -/
+theorem does : Does meetingCode 1 entry :=
+  Program.does (l := {spans with image := 1}) (info := table meetingInfo) (fun _ _ => rfl)
+    (upper_ok (src := nodes) (w := witness nodes tags) (by decide +kernel)) follow (by decide +kernel) rfl
+    (by decide +kernel)
+
+/-- info: 'Test.Tx.Cfg.does' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms does
 
 /-- info: 'Tarn.Tx.DAG.Program.verified' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Tarn.Tx.DAG.Program.verified

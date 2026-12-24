@@ -1394,7 +1394,7 @@ What the commands define beside the theorems, in the namespace they stand in:
 
 | Command | Names |
 | --- | --- |
-| `tx_segments` | `fused`, `fuses`, `tidied`, `tidies`, `tidy`, `tidyMatch`, `tidyFits`, `tidyCheck<i>`, `upperCheck`, `tries`, `rewriteCheck<i>`, `factsCheck<i>`, `pairsCheck<i>`, `srcGraph`, `midGraph`, `lowGraph`, `idsIndex`, `<arm>Arm`, `<arm>Check`, `armsCheck<i>`, `arms`, `checked`, `imageSize`, `bytecode`, and for a [large entry](#a-large-entry) `fusedNamed`, `tidiedGraph`, `tidiedValid`, `codeList`, `codeListed`, `<arm>Part<i>`, `<arm>At<i>` and what is below `checked` |
+| `tx_segments` | `fused`, `fuses`, `tidied`, `tidies`, `tidy`, `tidyMatch`, `tidyFits`, `tidyCheck<i>`, `upperCheck`, `tries`, `rewriteCheck<i>`, `factsCheck<i>`, `pairsCheck<i>`, `srcGraph`, `midGraph`, `lowGraph`, `idsIndex`, `<arm>Arm`, `<arm>Check`, `armsCheck<i>`, `arms`, `checked`, `imageSize`, `bytecode`, and for a [large entry](#a-large-entry) `fusedNamed`, `tidiedGraph`, `tidiedValid`, `codeList`, `codeListed`, `<arm>Part<i>`, `<arm>At<i>` and what is below `checked`. For a witness with [blocks](#programs-of-blocks) `block<k>`, `program`, `infos`, `blocksFollow`, `blocksCheck<k>`, `blocksChecked`, `blocksStart` and, for a block in parts, `block<k>Info`, `block<k>At`, `block<k>Check` and `block<k>Part<i>` stand in the place of the names of arms |
 | `tx_encoded_call` | `layoutsOK`, `encodedCall` |
 | `tx_dispatch d` | `d`, and below it `methods`, of a hybrid table `methods.first`, `methods.others`, `methods.leaf<i>` and `methods.split`, `distinct`, `<method>.same`, `link.<method>`, `specialized`, `ap`, `read`, `stdCore`, `run_eq` |
 
@@ -1914,8 +1914,25 @@ exit names only later blocks, so the meaning is a recursion on the list.
 `Program.accepts` checks each block by itself with `checkFrom` and an `Info`
 that is proposed for its label, and `Program.verified` gives `Runs`. A stretch
 of blocks is one `decide +kernel`, and `stretch_join` joins two.
+`Program.verifiedWith` is for a code with an image or immutable words after it.
 
-The reader, the search and the projects do not use it yet. These limits hold:
+[Follows](Follows.lean) ties a program to the entry of a source. `follows` puts
+the bodies together again, each exit in the place of the `pass` it stands for,
+and decides that this is the entry without its `method` marks. After a call
+what a body goes on to has to be deaf. `Program.same_entry` then says that both
+run the same, for every image and argument. A `call` is refused.
+
+A boundary is at one of the two ways of a JUMPI, at the JUMPDEST of a literal
+JUMP, or at the end of a span where memory is empty.
+
+With `TARN_CFG_BLOCKS=1` in the environment of `tarn build` the witness of an
+entry with methods has `blocks`, the exit and the `Info` of each block. A block
+ends at a `choose` between methods. Where its ways need what memory had before,
+the block goes on to the end. `tx_segments` finds `blocks` beside the witness,
+takes the bodies from the entry and checks `follows` and each block, a large
+body in [parts](#a-large-entry). There are no arms then. `bytecode` is the same
+statement by the same code. Without the variable nothing changes, and no
+project sets it yet. These limits hold:
 
 - An `Info` has one entry state, and the return address and the stack below
   the operands are part of it. A region that is called from two places needs a
@@ -1928,7 +1945,9 @@ The reader, the search and the projects do not use it yet. These limits hold:
   only the test of a `branch` tells later blocks of one.
 
 [Test/Tx/Cfg](../../Test/Tx/Cfg.lean) has a code for each exit, and refuses each
-with a byte of the code or a proposed state changed.
+with a byte of the code or a proposed state changed. It has the programs that
+`follows` takes and refuses as well. `make -C tests/erc20 blocks` proves a
+project from its blocks.
 
 See [above](#loops-that-carry-words) for the loops of the reader.
 [Countdown](Countdown.lean) supports one top-level countdown loop of

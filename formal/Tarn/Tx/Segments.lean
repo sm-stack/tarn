@@ -3,20 +3,11 @@
 import Tarn.Tx.Reader
 import Tarn.Tx.TidyProof
 import Tarn.Tx.Parts
+import Tarn.Tx.Follows
 import Lean
 
 namespace Tarn.Tx.DAG
 open Lean Elab Command
-
-def Flow.methods : Flow → List Flow
-  | .method p => p :: p.methods
-  | .choose _ a b => a.methods ++ b.methods
-  | .branch _ a b p => a.methods ++ b.methods ++ p.methods
-  | .require _ _ p | .read _ _ p | .write _ _ _ p | .log _ _ p | .arg _ _ p | .recover _ _ p | .ask _ _ _ p | .look _ _ p
-  | .create _ _ _ _ p
-  | .code _ _ _ p | .reply _ _ p | .alias _ _ p => p.methods
-  | .loop _ a p => a.methods ++ p.methods
-  | _ => []
 
 def armAt (a : Entry) (states : List Tarn.Kernel.CState) (i : Nat) : Arm :=
   (a.body.methods.getD i .pass, states.getD i (cut 0 []))
@@ -35,63 +26,48 @@ theorem addArm {g w l code a} {as : List Arm}
       _ _ none z k h (by simp)
   · exact hs v cd ex size b mem
 
-/-- The checked instructions run with any image of the given length and any
-    arguments after them. The check is of `b`, a simpler entry
-    that runs as `a` does. -/
+/-- The check is of `b`, a simpler entry that runs as `a` does. -/
 theorem segmentedWith {a b : Entry} {w l code arms} (same : b.Same a)
     (v : Valid b.nodes w) (hs : Checked b.nodes w code l.image arms)
-    (h : checkWith (some arms) b.nodes w l code b.body (cut 0 []) none = true)
-    (image args : List Nat) (size : image.length = l.image) (cd pre) :
-    Runs cd pre (code ++ (image ++ args)) (a.runWith image args cd pre) := by
+    (h : checkWith (some arms) b.nodes w l code b.body (cut 0 []) none = true) : Does code l.image a := by
+  refine ⟨fun image args size cd pre => ?_⟩
   rw [← same]
   exact checkWith_ok v cd ⟨[],image,args⟩ size
     (by rintro _ ⟨⟩ a ha d; exact hs v cd ⟨d,image,args⟩ size a ha)
     _ _ none (fun _ => True) (fun _ _ => .halts) h (by simp) Tarn.Kernel.noEnv pre
     ⟨0,[],fun _ => 0⟩ trivial (fun _ => Nat.zero_lt_succ _) ⟨rfl,trivial,Tarn.Kernel.memOk_nil' _⟩
 
-theorem segmented {a b : Entry} {src w l code arms} (eq : src = a.run)
-    (same : b.Same a) (v : Valid b.nodes w) (hs : Checked b.nodes w code l.image arms)
-    (size : l.image = 0)
-    (h : checkWith (some arms) b.nodes w l code b.body (cut 0 []) none = true)
+theorem segmented {a : Entry} {src code m} (eq : src = a.run) (does : Does code m a) (size : m = 0)
     (cd pre) : Runs cd pre code (src cd pre) := by
   subst src
-  have run := segmentedWith same v hs h [] [] size.symm cd pre
+  have run := does.runs [] [] size.symm cd pre
   rwa [List.append_nil,List.append_nil] at run
 
 /-- With immutable words after the code. The account's own code is what
     the source reads them from. -/
-theorem segmentedData {a b : Entry} {src w l code arms n} (eq : src = a.runData n)
-    (same : b.Same a) (v : Valid b.nodes w) (hs : Checked b.nodes w code l.image arms)
-    (size : l.image = 0)
-    (h : checkWith (some arms) b.nodes w l code b.body (cut 0 []) none = true)
+theorem segmentedData {a : Entry} {src code m n} (eq : src = a.runData n) (does : Does code m a) (size : m = 0)
     (data : List Nat) (words : data.length = 32*n) (cd pre)
     (own : cd.chain.codeAt (cd.self % 2^160) = code ++ data) :
     Runs cd pre (code ++ data) (src cd pre) := by
   subst src
-  have run := segmentedWith same v hs h [] data size.symm cd pre
+  have run := does.runs [] data size.symm cd pre
   unfold Entry.runData
   rwa [ownData_eq words own]
 
 /-- With the image that the entry's creations run after the code. -/
-theorem segmentedImage {a b : Entry} {src w l code arms image} (eq : src = a.runWith image [])
-    (same : b.Same a) (v : Valid b.nodes w) (hs : Checked b.nodes w code l.image arms)
-    (size : image.length = l.image)
-    (h : checkWith (some arms) b.nodes w l code b.body (cut 0 []) none = true)
-    (cd pre) : Runs cd pre (code ++ image) (src cd pre) := by
+theorem segmentedImage {a : Entry} {src code m image} (eq : src = a.runWith image []) (does : Does code m a)
+    (size : image.length = m) (cd pre) : Runs cd pre (code ++ image) (src cd pre) := by
   subst src
-  have run := segmentedWith same v hs h image [] size cd pre
+  have run := does.runs image [] size cd pre
   rwa [List.append_nil] at run
 
 /-- With both: the image and then the immutable words. -/
-theorem segmentedBoth {a b : Entry} {src w l code arms image n} (eq : src = a.runBoth image n)
-    (same : b.Same a) (v : Valid b.nodes w) (hs : Checked b.nodes w code l.image arms)
-    (size : image.length = l.image)
-    (h : checkWith (some arms) b.nodes w l code b.body (cut 0 []) none = true)
-    (data : List Nat) (words : data.length = 32*n) (cd pre)
+theorem segmentedBoth {a : Entry} {src code m image n} (eq : src = a.runBoth image n) (does : Does code m a)
+    (size : image.length = m) (data : List Nat) (words : data.length = 32*n) (cd pre)
     (own : cd.chain.codeAt (cd.self % 2^160) = code ++ image ++ data) :
     Runs cd pre (code ++ image ++ data) (src cd pre) := by
   subst src
-  have run := segmentedWith same v hs h image data size cd pre
+  have run := does.runs image data size cd pre
   unfold Entry.runBoth
   rwa [ownData_eq words own,List.append_assoc]
 
@@ -111,6 +87,9 @@ deriving instance ToExpr for Tries
 deriving instance ToExpr for Kernel.Place
 deriving instance ToExpr for Kernel.Seg
 deriving instance ToExpr for Kernel.CState
+deriving instance ToExpr for Exit
+deriving instance ToExpr for Block
+deriving instance ToExpr for Info
 
 initialize registerTraceClass `Tarn.segments
 
@@ -365,7 +344,7 @@ private structure Shared where
 
 /-- The check of `p` from `s` as a term, with a declaration `<name>Part<i>`
     for each of the parts found, or whole where there are none. -/
-private def addParts (name : Name) (a : Shared) (p s : Term) (found : Option Part) : CommandElabM Term := do
+private def addParts (name : Name) (a : Shared) (p fs s goal : Term) (found : Option Part) : CommandElabM Term := do
   let count ← IO.mkRef 0
   let fresh (kind : String) : CommandElabM Ident := do
     return mkIdent (name.appendAfter s!"{kind}{← count.modifyGet fun i => (i,i+1)}")
@@ -399,7 +378,7 @@ private def addParts (name : Name) (a : Shared) (p s : Term) (found : Option Par
         $(← go (← `(($p).onto true)) (← `(($j).1)) (← `(($j).2)) goal rest))
   match found with
   | none | some .whole => `(by decide +kernel)
-  | some x => go p (← `([])) s (← `(none)) x
+  | some x => go p fs s goal x
 
 /-- The arms inside the method `m`, in the order of `Flow.methods`. -/
 private def innerNames (m : String) (p : Flow) : List String :=
@@ -466,10 +445,109 @@ elab "linear_methods% " f:ident : term => do
   if (mine (External.searches.getState env)).isSome || (mine (External.doors.getState env)).any (·.2) then return toExpr 0
   return toExpr (((mine (External.tables.getState env)).map (·.size)).getD 0)
 
+/-- That `code` does what the entry says, from the blocks `xs` that the witness
+    proposes. Their bodies come from the entry, and `blocksFollow` is that they
+    are all of it. Several small blocks share a declaration, and the body of a
+    large one is checked in parts. -/
+private def addBlocks (entry : CheckedEntry) (w l code : Ident) (witness : Witness) (bytes : List Nat)
+    (xs : List (Exit × Info)) : CommandElabM Term := do
+  let large ← entry.value.large
+  let most := (← forced).getD most
+  let (bodies,_) := entry.value.body.bodies (xs.map (·.1))
+  let blocks := (bodies.zip xs).map fun (p,x,i) => (Block.mk p x,i)
+  let n := blocks.length
+  let (names,infos) := (mkIdent `program,mkIdent `infos)
+  let block (k : Nat) := mkIdent (.mkSimple s!"block{k}")
+  let here ← getCurrNamespace
+  for (b,_) in blocks, k in [0:n] do discard <| addLiteral (block k) (mkConst ``Block) (toExpr b)
+  let type := mkApp (mkConst ``List [0]) (mkConst ``Block)
+  discard <| addLiteral names type <| (List.range n).foldr
+    (fun k t => mkApp3 (mkConst ``List.cons [0]) (mkConst ``Block) (mkConst (here ++ (block k).getId)) t)
+    (mkApp (mkConst ``List.nil [0]) (mkConst ``Block))
+  discard <| addLiteral infos (mkApp (mkConst ``Trie) (mkConst ``Info)) (toExpr (index (blocks.reverse.map (·.2))))
+  let follow := mkIdent `blocksFollow
+  elabCommand (← `(theorem $follow : follows $names $(entry.name) = true := by decide +kernel))
+  let g ← `(($(entry.name)).nodes)
+  let layout ← liftTermElabM do unsafe Term.evalTerm Layout (mkConst ``Layout) l
+  let found := blocks.map fun (b,i) =>
+    if large then Found.of most [] entry.value.nodes witness layout bytes i.out b.body i.low i.entry else none
+  let costs := if large then found.map (·.elim (most+1) (Found.alone · most)) else blocks.map (·.1.body.steps)
+  let mut proofs : Array Term := #[]
+  for size in portions costs (if large then most else portion) do
+    let from_ := proofs.size
+    let check (k : Nat) : CommandElabM Term := `(blockOk $g $w $l $code $infos $(quote (n-1-k)) $(block k))
+    if let (1,some (some x)) := (size,found[from_]?) then
+      if let (_,i)::_ := blocks.drop from_ then
+        unless x.parts matches .whole do
+          let name (s : String) := mkIdent (.mkSimple s!"block{from_}{s}")
+          let (b,info) := (block from_,name "Info")
+          discard <| addLiteral info (mkConst ``Info) (toExpr i)
+          elabCommand (← `(kernel_rfl $(name "At") : ($infos).get $(quote (n-1-from_)) = some $info))
+          let body ← addParts (name "").getId ⟨← `(none),entry.name,w,l,code⟩
+            (← `(($b).body)) (← `(($info).low)) (← `(($info).entry)) (← `(($info).out)) (some x.parts)
+          elabCommand (← `(theorem $(name "Check") : $(← check from_) = true :=
+            block_of $(name "At") $body (by decide +kernel) (by decide +kernel)))
+          proofs := proofs.push (name "Check")
+          continue
+    let ids := (List.range size).map (from_ + ·)
+    let whole := mkIdent (.mkSimple s!"blocksCheck{from_}")
+    let all ← ids.dropLast.foldrM (fun k acc => do `($(← check k) && $acc)) (← check (from_+size-1))
+    elabCommand (← `(theorem $whole : $all = true := by decide +kernel))
+    let mut rest : Term := whole
+    for j in [0:size] do
+      if j+1 == size then proofs := proofs.push rest else
+        proofs := proofs.push (← `((Bool.and_eq_true_iff.mp $rest).1))
+        rest ← `((Bool.and_eq_true_iff.mp $rest).2)
+  let checked := mkIdent `blocksChecked
+  let proof ← proofs.foldrM (fun x t => `(stretch_cons $x $t)) (← `(rfl))
+  elabCommand (← `(theorem $checked : stretchOk $g $w $l $code $infos $names $(quote n) = true := $proof))
+  let start := mkIdent `blocksStart
+  elabCommand (← `(theorem $start : (Program.mk $g $names).starts $infos = true := by decide +kernel))
+  `(Program.does (n := $(quote n)) $(entry.same) $(mkIdent `upperCheck) $follow $start (by decide +kernel) $checked)
+
+/-- `bytecode`, from a proof that `code`, the bytes of `account`, does what
+    the entry of `src` says. -/
+private def addClaims (src : Name) (source account l : Ident) (large : Bool) (does : Term) : CommandElabM Unit := do
+  let bytecode := mkIdent `bytecode
+  let eq := mkIdent (`_root_ ++ src ++ `stdCore)
+  -- What is stated names the code itself.
+  let claim (of proof : Term) : CommandElabM Term :=
+    if large then `(at_code (P := $of) $(mkIdent `codeListed) $proof) else return proof
+  let runtime := account
+  let words ← liftTermElabM <| runWords (src ++ `stdCore)
+  let some c ← liftTermElabM <| runImage (src ++ `stdCore) | do
+    if let some n := words then
+      elabCommand (← `(theorem $bytecode (data : List Nat) (size : data.length = 32*$(quote n))
+          (cd : TxCall) (pre : Own) (own : cd.chain.codeAt (cd.self % 2^160) = $runtime ++ data) :
+          Runs cd pre ($runtime ++ data) ($source cd pre) :=
+        $(← claim (← `(fun c => cd.chain.codeAt (cd.self % 2^160) = c ++ data → Runs cd pre (c ++ data) ($source cd pre)))
+          (← `(fun own => segmentedData $eq $does rfl data size cd pre own))) own))
+    else
+      elabCommand (← `(theorem $bytecode (cd : TxCall) (pre : Own) :
+          Runs cd pre $runtime ($source cd pre) :=
+        $(← claim (← `(fun c => Runs cd pre c ($source cd pre)))
+          (← `(segmented $eq $does rfl cd pre)))))
+  let image := mkIdent (`_root_ ++ c)
+  let size := mkIdent `imageSize
+  elabCommand (← `(theorem $size : ($image).length = ($l).image := by decide +kernel))
+  if let some n := words then
+    elabCommand (← `(theorem $bytecode (data : List Nat) (size : data.length = 32*$(quote n))
+        (cd : TxCall) (pre : Own) (own : cd.chain.codeAt (cd.self % 2^160) = $runtime ++ $image ++ data) :
+        Runs cd pre ($runtime ++ $image ++ data) ($source cd pre) :=
+      $(← claim (← `(fun c => cd.chain.codeAt (cd.self % 2^160) = c ++ $image ++ data →
+          Runs cd pre (c ++ $image ++ data) ($source cd pre)))
+        (← `(fun own => segmentedBoth $eq $does $size data size cd pre own))) own))
+  else
+    elabCommand (← `(theorem $bytecode (cd : TxCall) (pre : Own) :
+        Runs cd pre ($runtime ++ $image) ($source cd pre) :=
+      $(← claim (← `(fun c => Runs cd pre (c ++ $image) ($source cd pre)))
+        (← `(segmentedImage $eq $does $size cd pre)))))
+
 syntax armList := " [" ident,* "]"
 
 /-- `tx_segments entry code witness cuts states [names]` proves `bytecode`, an arm
-    of the table at a time. Without the list the names are `armNames`. -/
+    of the table at a time. Without the list the names are `armNames`. Where
+    `blocks` stands beside the witness, `addBlocks` proves the same. -/
 elab "tx_segments " source:ident runtime:ident w:ident l:ident states:ident names:(armList)? : command => Read.withRoom (serial := true) do
   let src ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo source
   let entry ← addEntry (mkIdent (`_root_ ++ src ++ `read))
@@ -485,7 +563,6 @@ elab "tx_segments " source:ident runtime:ident w:ident l:ident states:ident name
     throwErrorAt at_ "{src} has {arms} arms and {labels.size} names. Leave the list out, or name the arms: one for each method in the order of the {order}, and one more for each way to go on after a call"
   if let some x := labels.find? fun x => 1 < labels.toList.countP (·.getId == x.getId) then
     throwErrorAt x "two arms are named {x.getId}"
-  let eq := mkIdent (`_root_ ++ src ++ `stdCore)
   let upperProof := mkIdent `upperCheck
   let witness ← liftTermElabM do unsafe Term.evalTerm Witness (mkConst ``Witness) w
   addUpper entry w witness
@@ -497,6 +574,13 @@ elab "tx_segments " source:ident runtime:ident w:ident l:ident states:ident name
   let most := (← forced).getD most
   let account := runtime
   let runtime ← if large then addBytes runtime else pure runtime
+  -- Where the witness has blocks they are checked, and not the arms.
+  let blocks := (← liftCoreM <| realizeGlobalConstNoOverloadWithInfo w).getPrefix ++ `blocks
+  if (← getEnv).contains blocks then
+    let xs ← liftTermElabM do
+      let type := mkApp2 (mkConst ``Prod [0,0]) (mkConst ``Exit) (mkConst ``Info)
+      unsafe Term.evalTerm (List (Exit × Info)) (mkApp (mkConst ``List [0]) type) (mkCIdent blocks)
+    return ← addClaims src source account l large (← addBlocks entry w l runtime witness (← evalBytes account) xs)
   let parts : List Arm → Flow → Kernel.CState → Option Found ← if !large then pure fun _ _ _ => none else do
     let l ← liftTermElabM do unsafe Term.evalTerm Layout (mkConst ``Layout) l
     let code ← evalBytes account
@@ -528,7 +612,7 @@ elab "tx_segments " source:ident runtime:ident w:ident l:ident states:ident name
       let (id,later) := (ids[0]!,ids.extract 1 ids.size)
       elabCommand (← `(theorem $proof : $check = true :=
         $(← addParts (labels[labels.size - ids.size]!).getId ⟨← `(some [$later,*]),body,w,l,runtime⟩
-          (← `(($id).1)) (← `(($id).2)) (found[labels.size - ids.size]?.join.map Found.parts))))
+          (← `(($id).1)) (← `([])) (← `(($id).2)) (← `(none)) (found[labels.size - ids.size]?.join.map Found.parts))))
     else
       let whole := mkIdent (.mkSimple s!"armsCheck{g}")
       let all ← checks.pop.foldrM (fun (_,c) acc => `($c && $acc)) checks.back!.2
@@ -540,44 +624,12 @@ elab "tx_segments " source:ident runtime:ident w:ident l:ident states:ident name
         rest ← `((Bool.and_eq_true_iff.mp $rest).2)
   let all := mkIdent `arms
   let checked := mkIdent `checked
-  let bytecode := mkIdent `bytecode
   elabCommand (← if entry.runs then `(def $all : List Arm := [$ids,*]) else `(noncomputable def $all : List Arm := [$ids,*]))
   -- No arm can have a name in here.
-  let proof ← addParts (`checked ++ `table) ⟨← `(some $all),body,w,l,runtime⟩ (← `(($body).body)) (← `(cut 0 []))
+  let proof ← addParts (`checked ++ `table) ⟨← `(some $all),body,w,l,runtime⟩ (← `(($body).body)) (← `([])) (← `(cut 0 [])) (← `(none))
     ((parts known flow (cut 0 [])).map Found.parts)
   elabCommand (← `(theorem $checked : checkWith (some $all) ($body).nodes $w $l $runtime
       ($body).body (cut 0 []) none = true := $proof))
-  -- What is stated names the code itself.
-  let claim (of proof : Term) : CommandElabM Term :=
-    if large then `(at_code (P := $of) $(mkIdent `codeListed) $proof) else return proof
-  let runtime := account
-  let words ← liftTermElabM <| runWords (src ++ `stdCore)
-  let some c ← liftTermElabM <| runImage (src ++ `stdCore) | do
-    if let some n := words then
-      elabCommand (← `(theorem $bytecode (data : List Nat) (size : data.length = 32*$(quote n))
-          (cd : TxCall) (pre : Own) (own : cd.chain.codeAt (cd.self % 2^160) = $runtime ++ data) :
-          Runs cd pre ($runtime ++ data) ($source cd pre) :=
-        $(← claim (← `(fun c => cd.chain.codeAt (cd.self % 2^160) = c ++ data → Runs cd pre (c ++ data) ($source cd pre)))
-          (← `(fun own => segmentedData (arms := $all) $eq $fuses $upperProof $proofs rfl $checked data size cd pre own))) own))
-    else
-      elabCommand (← `(theorem $bytecode (cd : TxCall) (pre : Own) :
-          Runs cd pre $runtime ($source cd pre) :=
-        $(← claim (← `(fun c => Runs cd pre c ($source cd pre)))
-          (← `(segmented (arms := $all) $eq $fuses $upperProof $proofs rfl $checked cd pre)))))
-  let image := mkIdent (`_root_ ++ c)
-  let size := mkIdent `imageSize
-  elabCommand (← `(theorem $size : ($image).length = ($l).image := by decide +kernel))
-  if let some n := words then
-    elabCommand (← `(theorem $bytecode (data : List Nat) (size : data.length = 32*$(quote n))
-        (cd : TxCall) (pre : Own) (own : cd.chain.codeAt (cd.self % 2^160) = $runtime ++ $image ++ data) :
-        Runs cd pre ($runtime ++ $image ++ data) ($source cd pre) :=
-      $(← claim (← `(fun c => cd.chain.codeAt (cd.self % 2^160) = c ++ $image ++ data →
-          Runs cd pre (c ++ $image ++ data) ($source cd pre)))
-        (← `(fun own => segmentedBoth (arms := $all) $eq $fuses $upperProof $proofs $size $checked data size cd pre own))) own))
-  else
-    elabCommand (← `(theorem $bytecode (cd : TxCall) (pre : Own) :
-        Runs cd pre ($runtime ++ $image) ($source cd pre) :=
-      $(← claim (← `(fun c => Runs cd pre (c ++ $image) ($source cd pre)))
-        (← `(segmentedImage (arms := $all) $eq $fuses $upperProof $proofs $size $checked cd pre)))))
+  addClaims src source account l large (← `(segmentedWith (arms := $all) $fuses $upperProof $proofs $checked))
 
 end Tarn.Tx.DAG
