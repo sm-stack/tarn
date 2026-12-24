@@ -73,6 +73,7 @@ Usage: tarn <command> [options]
            With --claim <Module.theorem> [--strict-axioms], list every definition that the
            theorem's statement reaches and fail on any axiom outside the allowed set
   Tx       Set kind = \"tx\" and entry in Tarn.toml for check, build, verify, ship, export, inspect and audit
+           opt = \"size\" there, or --opt size with build or ship, asks for the fewest bytes instead of the least gas
   audit    Recheck the proof and compare deployed runtime bytes with Verified.code
            With --ethlib (Tx only), also carry the theorem to frames of Ethereum's EthLib,
            at Osaka or with --fork glamsterdam
