@@ -675,6 +675,43 @@ fn audit_rejects_an_instance_over_library_types() {
     assert!(log.contains("add in Export gives an instance of HAdd for types"), "{log}");
 }
 
+/// The printed terms are those of the macros, and what this contract does.
+#[test]
+fn tx_inspect_expanded_prints_what_the_macros_defined() {
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let main = "import Tarn.Tx.Dispatch\nopen Tarn hiding dispatch\nopen Tarn.Tx\n\
+        struct! Lot { amount : U128, since : U64 }\n\
+        storage! Store { owner : Address, open_ : Bool, lots : Mapping Address Lot }\n\
+        interface! Token { \"burn(uint256)()\" (amount : U256) : Unit }\n\
+        def unused : Nat := 7\n\
+        @[external \"take(address)()\"]\ndef take (who : Address) : Tx (List Nat) := do\n  \
+        Core.req (← Store.open_.get) []\n  Token.burn (← Store.owner.get) (← Store.lots.amount.get who)\n  return []\n\
+        tx_dispatch dispatch [take]\n";
+    let tmp = tx_project(main, "", false);
+
+    let all = tarn(tmp.path(), &["inspect", "--expanded"], true);
+    let one = tarn(tmp.path(), &["inspect", "--expanded", "Store.open_.get"], true);
+
+    for part in [
+        "def dispatch : Tarn.Tx.Tx (List Nat) :=\n  Tarn.Tx.External.dispatch dispatch.methods\n",
+        "def Store.open_.get : Tarn.Tx.View Bool :=\n  @Tarn.Tx.Field.get Bool Store.open_.field\n",
+        "def Token.burn.selector : Nat :=\n  @OfNat.ofNat Nat (nat_lit 1117154408) (instOfNatNat (nat_lit 1117154408))\n",
+        "@Tarn.Tx.Field.get Tarn.U256 (Lot.amount.field",
+        "  Tarn.Tx.callData\n",
+    ] {
+        assert!(all.contains(part), "missing {part}\n{all}");
+    }
+    assert!(!all.contains("unused") && !all.contains("def Tarn."), "{all}");
+    // The byte, the shift and both masks of the flag beside the owner.
+    let flag = one.split("def Store.open_.field").nth(1).unwrap();
+    for number in ["20", "160", "255", "115792089237316195423570984636004990333889740523700931696805413995650331181055"] {
+        assert!(flag.contains(&format!("(nat_lit {number})")), "{number}\n{one}");
+    }
+    assert!(!one.contains("dispatch"), "{one}");
+    let log = tarn(tmp.path(), &["inspect", "--expanded", "Store.nothing"], false);
+    assert!(log.contains("no definition Store.nothing in this project"), "{log}");
+}
+
 #[test]
 fn tx_audit_rejects_external_import() {
     tx_audit_fault(

@@ -206,13 +206,16 @@ fn order_hint(methods: usize) -> Option<String> {
 /// Build `modules` and run one step of TxProbe.lean on them, in one Lean
 /// process that imports nothing of the project itself.
 pub(super) fn probe(modules: &[&str], step: &str) -> Result<String> {
-    progress::lake_build(&[&["+Tarn.Tx.Dispatch"], modules].concat())?;
     let lib = include_str!("TxProbe.lean").replace("-- @INSTANCES@\n", include_str!("Instances.lean"));
-    write_changed(
-        ".lake/TxProbe.lean",
-        &format!("{lib}\n#eval ({step} : IO Unit)\n"),
-    )?;
-    let out = run_command(Command::new("lake").args(["env", "lean", ".lake/TxProbe.lean"]))?;
+    script("TxProbe.lean", &lib, &[&["+Tarn.Tx.Dispatch"], modules].concat(), step)
+}
+
+/// Builds `modules`, then runs `step` after the Lean source `lib`.
+pub(super) fn script(name: &str, lib: &str, modules: &[&str], step: &str) -> Result<String> {
+    progress::lake_build(modules)?;
+    let path = format!(".lake/{name}");
+    write_changed(&path, &format!("{lib}\n#eval ({step} : IO Unit)\n"))?;
+    let out = run_command(Command::new("lake").args(["env", "lean", &path]))?;
     Ok(String::from_utf8(out)?)
 }
 
@@ -249,7 +252,7 @@ impl Asked {
     }
 }
 
-const COMMANDS: &str = "Tx commands: check, build [--runs N] [--opt gas|size], verify, ship [--runs N] [--opt gas|size], export --sol, inspect [module], audit [--ethlib[=assume] [--fork osaka|glamsterdam]] [file|0xHEX]";
+const COMMANDS: &str = "Tx commands: check, build [--runs N] [--opt gas|size], verify, ship [--runs N] [--opt gas|size], export --sol, inspect [module | --expanded [name]], audit [--ethlib[=assume] [--fork osaka|glamsterdam]] [file|0xHEX]";
 
 /// Under `.lake`: the `join_after` that Main was last elaborated with, and
 /// that of the last build.
@@ -296,6 +299,9 @@ impl TxProject {
         let done = match (cmd, &args[..]) {
             ("test", _) => Err(usage("Stateful (kind = \"tx\") projects are tested with Foundry: run 'tarn export --sol && forge test'")),
             ("inspect", []) => inspect::tx("Main"),
+            ("inspect", [flag, name @ ..]) if flag == "--expanded" && name.len() < 2 => {
+                inspect::tx_expanded(name.first().unwrap_or(&self.entry))
+            }
             ("inspect", [module]) => inspect::tx(module),
             ("build", flags) => self.asked().take(flags).and_then(|asked| self.build(asked)),
             ("check", []) => self.check(),

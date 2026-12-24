@@ -213,6 +213,16 @@ pub(super) fn tx(module: &str) -> Result<()> {
     tx_abi(module, &report).map(|_| ())
 }
 
+/// The definitions that the macros left of `name` and of what it uses.
+pub(super) fn tx_expanded(name: &str) -> Result<()> {
+    if !name.split('.').all(valid_name) {
+        return Err(format!("invalid Lean name {name}").into());
+    }
+    let step = format!("TxExpanded.main \"{name}\"");
+    print!("{}", tx::script("TxExpanded.lean", include_str!("TxExpanded.lean"), &["+Main"], &step)?);
+    Ok(())
+}
+
 /// The probe's report as it stands, before `tx_abi` has checked it.
 pub(super) fn tx_report<T: serde::de::DeserializeOwned>(text: &str, prefix: &str) -> Result<T> {
     let line = text
