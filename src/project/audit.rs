@@ -16,7 +16,8 @@ pub const TX_STATEMENT: &[&str] = &[
 
 /// Statement files that are ordinary definitions and nothing else. They are
 /// scanned as an import without a pin is: no instance and no attribute.
-pub const TX_PLAIN: &[&str] = &["Tx/Field"];
+pub const TX_PLAIN: &[&str] =
+    &["Tx/Field", "Tx/Std", "Tx/Std/Ownable", "Tx/Std/ReentrancyGuard", "Tx/Std/SafeERC20"];
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum Checker {
@@ -754,6 +755,36 @@ mod tests {
                 let error = audited(stem, &format!("{text}\n{token} x\n")).unwrap_err();
                 assert!(error.contains(&format!("prohibited Lean token {token}")), "{error}");
             }
+        }
+    }
+
+    /// `Field` and the standard modules are made of nothing but these commands.
+    #[test]
+    fn the_standard_modules_are_ordinary_definitions() {
+        let commands = [
+            "import", "open", "namespace", "end", "variable", "def", "abbrev", "structure", "theorem", "private",
+            "tx_inline",
+        ];
+        for &stem in TX_PLAIN {
+            let text = fs::read_to_string(format!("formal/Tarn/{stem}.lean")).unwrap();
+            let mut comment = false;
+            for (at, line) in text.lines().enumerate() {
+                let inside = comment || line.starts_with("/-");
+                comment = inside && !line.contains("-/");
+                let word = line.split_whitespace().next().unwrap_or_default();
+                if inside || line.starts_with(' ') || word.is_empty() || word.starts_with("--") {
+                    continue;
+                }
+                assert!(commands.contains(&word), "{stem}.lean:{}: {line}", at + 1);
+                assert!(!line.contains(" extends "), "{stem}.lean:{}: {line}", at + 1);
+            }
+        }
+        // Every module below `Std` is in the list, and `Std` imports it.
+        let all = fs::read_to_string("formal/Tarn/Tx/Std.lean").unwrap();
+        for file in fs::read_dir("formal/Tarn/Tx/Std").unwrap() {
+            let name = file.unwrap().path().file_stem().unwrap().to_str().unwrap().to_owned();
+            assert!(TX_PLAIN.contains(&&*format!("Tx/Std/{name}")), "{name}");
+            assert!(all.contains(&format!("import Tarn.Tx.Std.{name}\n")), "{name}");
         }
     }
 

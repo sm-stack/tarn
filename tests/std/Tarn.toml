@@ -1,0 +1,5 @@
+kind = "tx"
+name = "std"
+entry = "dispatch"
+constructor = "create"
+optimizer_runs = 200
