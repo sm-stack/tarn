@@ -1659,7 +1659,7 @@ vault. The checker follows the code from the jumps and needs no change.
 
 ### Code that is shared
 
-With `opt = "size"` in Tarn.toml fewer bytes come before less gas. Three things
+With `opt = "size"` in Tarn.toml fewer bytes come before less gas. Four things
 change in the optimizer, and none by default:
 
 - Of the layouts that were tried, the one that is smallest in the end is kept.
@@ -1667,6 +1667,11 @@ change in the optimizer, and none by default:
   over 35 gas more than in the layout that gas alone would have
   (`Structured::shrinks`). A way that reverts has no such limit.
 - An exit leaves dead words on the stack.
+- A mask of more than 40 bits, 2^n - 1, is computed in 6 bytes and 14 gas:
+  PUSH0, NOT, PUSH1 n, SHL, NOT. A PUSH takes 21 bytes for the mask of an
+  address. Each use costs 11 gas more, in a turn of a loop too, and nothing
+  limits how many a way has. SHR would save a NOT, but the checker has no rule
+  for SHR of a literal.
 - [outline.rs](../../../src/codegen/structured/outline.rs) goes over the
   finished code. Stretches of the same instructions, with the arms that they
   jump to, become one body. Each place where one stood pushes the address
@@ -1714,8 +1719,11 @@ inlined four times, still takes 2,432 B there, where one copy is about 1,116 B.
 Both builds of two projects on the same calls, in revm under Osaka: execution
 gas, and how often the run enters shared code. The methods of Morpho Blue are
 those ported so far, and [tests/pool](../../../tests/pool) goes from 3,211 to
-2,897 B. Of the ways measured in a method, the one that gains the least or
+2,791 B. Of the ways measured in a method, the one that gains the least or
 loses the most is shown. A method that shares nothing gains from its exits.
+The rows of Morpho Blue are of a build that pushed its masks, and
+[its README](../../../benchmarks/morpho-blue/README.md) has the whole port. In
+tests/pool each call computes three masks, 33 gas of what it pays more.
 
 | Project | Method | `"gas"` | `"size"` | More | Entries |
 | --- | --- | --- | --- | --- | --- |
@@ -1741,12 +1749,12 @@ loses the most is shown. A method that shares nothing gains from its exits.
 | Morpho Blue | `enableLltv` | 25,742 | 25,694 | -48 | 0 |
 | Morpho Blue | `DOMAIN_SEPARATOR` | 398 | 350 | -48 | 0 |
 | Morpho Blue | `setFeeRecipient` | 8,688 | 8,635 | -53 | 0 |
-| tests/pool | `swap` | 31,685 | 31,900 | 215 | 7 |
-| tests/pool | `mint` | 36,672 | 36,865 | 193 | 6 |
-| tests/pool | `burn` | 36,156 | 36,327 | 171 | 5 |
-| tests/pool | `seed` | 60,385 | 60,499 | 114 | 4 |
-| tests/pool | `collect` | 13,097 | 13,187 | 90 | 3 |
-| tests/pool | `setFee` | 6,248 | 6,278 | 30 | 1 |
+| tests/pool | `swap` | 31,685 | 31,933 | 248 | 7 |
+| tests/pool | `mint` | 36,672 | 36,898 | 226 | 6 |
+| tests/pool | `burn` | 36,156 | 36,360 | 204 | 5 |
+| tests/pool | `seed` | 60,385 | 60,532 | 147 | 4 |
+| tests/pool | `collect` | 13,097 | 13,220 | 123 | 3 |
+| tests/pool | `setFee` | 6,248 | 6,311 | 63 | 1 |
 
 `tightCode` of the [EthLib bridge](../../../bridges/ethlib/README.md) takes no
 JUMP to an address from the stack, so the audit refuses shared code before
