@@ -179,6 +179,7 @@ impl RelocSite {
     fn moved(self, by: usize) -> Self { Self { at: self.at + by, ..self } }
 }
 
+#[derive(Clone)]
 pub struct Structured {
     relocs: Vec<RelocSite>,
     /// Replay the winning layout without repeating the shape search.

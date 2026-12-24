@@ -16,9 +16,18 @@ def main (args : List String) : IO Unit := do
   let digits (n : Nat) := String.ofList [Nat.digitChar (n / 16 % 16),Nat.digitChar (n % 16)]
   IO.FS.writeFile "../out/Embedded.hex" (String.join (image.map digits))
   -- The child prints the trace on this process's output.
-  let code ← (← IO.Process.spawn { cmd, args := args.toArray }).wait
-  unless code == 0 do throw (IO.userError s!"the optimizer exited with {code}")
-  Tarn.Tx.DAG.emitEntry "Witness" "Witness" _root_.@ENTRY@.read image.length "@NAMESPACE@"
+  let optimize (args : List String) := do
+    let code ← (← IO.Process.spawn { cmd, args := args.toArray }).wait
+    unless code == 0 do throw (IO.userError s!"the optimizer exited with {code}")
+  let emit := Tarn.Tx.DAG.emitEntry "Witness" "Witness" _root_.@ENTRY@.read image.length "@NAMESPACE@"
+  optimize args
+  try emit catch why =>
+    -- The optimizer writes the sites where it shared code, for opt = "size".
+    unless ← System.FilePath.pathExists "../out/Witness.sites" do throw why
+    IO.println s!"  [outline] not used, this is the build for gas. The checker did not follow the shared code: {why}"
+    (← IO.getStdout).flush
+    optimize (args ++ ["--small","0"])
+    emit
   -- The entry that `tx_segments` checks: `Tidying.find`'s, or what `fuse`
   -- leaves. tarn compares the number with the names in Statements. After it
   -- stands how many methods are asked for one after another.
