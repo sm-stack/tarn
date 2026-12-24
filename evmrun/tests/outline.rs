@@ -1,0 +1,108 @@
+//! The runtime of tests/outline, built for size, beside the build for gas:
+//! the same results, storage and logs in fewer bytes, and what each way that
+//! returns pays for it. Run by `make -C tests/outline check`.
+use evmrun::{keccak, load_code, Profile, World, TARGET};
+use revm::context::result::ExecutionResult;
+use revm::primitives::{address, hardfork::SpecId, Address, U256};
+use std::collections::HashSet;
+
+const USER: Address = address!("f39fd6e51aad88f6f4ce6ab8827279cfffb92266");
+const THEM: Address = address!("00000000000000000000000000000000000000aa");
+
+/// What a call of shared code may cost over the code in place.
+const CALL_GAS: i64 = 35;
+
+/// A method, its words and the ether sent.
+type Call = (&'static str, Vec<U256>, u64);
+
+fn n(x: u64) -> U256 {
+    U256::from(x)
+}
+
+fn codes() -> [Vec<u8>; 2] {
+    ["out/Gas.hex", "formal/Witness.hex"].map(|file| load_code(&format!("../tests/outline/{file}")))
+}
+
+/// Ether for two, a total, a rate and what the user holds. THEM takes no ether
+/// where `refuses` says so.
+fn world(code: &[u8], stamp: u64, refuses: bool) -> World {
+    let mut world = World::new(code).under(SpecId::OSAKA);
+    world.fund(USER, n(1) << 100);
+    world.fund(TARGET, n(1) << 90);
+    if refuses {
+        world.deploy(THEM, &[0x5f, 0x5f, 0xfd]);
+    }
+    let key = [&[0; 12][..], USER.as_slice(), &n(4).to_be_bytes::<32>()].concat();
+    for (slot, value) in [(n(0), n(1_000_000)), (n(1), n(stamp)), (n(2), n(10).pow(n(15))), (U256::from_be_bytes(keccak(&key)), n(900))] {
+        world.set_storage(TARGET, slot, value);
+    }
+    world
+}
+
+fn send(world: &mut World, (name, args, value): &Call) -> (ExecutionResult, Profile) {
+    let words = args.iter().flat_map(|w| w.to_be_bytes::<32>());
+    let data: Vec<u8> = keccak(name.as_bytes())[..4].iter().copied().chain(words).collect();
+    world.transact(USER, n(*value), &data)
+}
+
+/// The instructions of shared code and the jumps into it, which the build
+/// wrote for the witness.
+fn sites() -> HashSet<usize> {
+    let text = std::fs::read_to_string("../tests/outline/out/Witness.sites").expect("the sites of a build for size");
+    text.lines().map(|line| line.split(' ').next().expect("a place").parse().expect("a number")).collect()
+}
+
+/// How often a run enters shared code: a JUMP that is one of the sites, with
+/// its target pushed outside of it.
+fn entries(profile: &Profile, sites: &HashSet<usize>) -> i64 {
+    profile.steps.windows(2).filter(|pair| pair[1].1 == 0x56 && sites.contains(&pair[1].0) && !sites.contains(&pair[0].0)).count() as i64
+}
+
+fn calls() -> Vec<Call> {
+    let to = U256::from_be_slice(THEM.as_slice());
+    vec![
+        ("sync()", vec![], 0),
+        ("setRate(uint256)", vec![n(7)], 0),
+        ("save()", vec![], 50),
+        ("take(uint256)", vec![n(100)], 0),
+        ("take(uint256)", vec![n(901)], 0),
+        ("split(address,uint256,uint256)", vec![to, n(30), n(40)], 0),
+        ("split(address,uint256,uint256)", vec![to, n(30), U256::MAX], 0),
+        ("split(address,uint256,uint256)", vec![n(1) << 200, n(1), n(1)], 0),
+        ("sync()", vec![], 1),
+        ("none()", vec![], 0),
+    ]
+}
+
+#[test]
+#[ignore = "requires both builds, run make -C tests/outline check"]
+fn shared_code_does_the_same_for_at_most_35_gas_a_call() {
+    let (codes, sites) = (codes(), sites());
+    for call in calls() {
+        for (stamp, refuses) in [(0, false), (1, true), (u64::MAX, false)] {
+            let [(plain, _, old), (small, profile, new)] = codes.each_ref().map(|code| {
+                let mut world = world(code, stamp, refuses);
+                let (result, profile) = send(&mut world, &call);
+                (result, profile, world.storage(TARGET))
+            });
+
+            assert_eq!((small.output(), small.logs(), new), (plain.output(), plain.logs(), old), "{call:?}");
+            assert_eq!(small.is_success(), plain.is_success(), "{call:?}");
+            if small.is_success() {
+                let more = small.tx_gas_used() as i64 - plain.tx_gas_used() as i64;
+                let entries = entries(&profile, &sites);
+                println!("{} at {stamp}: {} gas, {more} of it for {entries} calls of shared code", call.0, small.tx_gas_used());
+                assert!(entries > 0 && more <= CALL_GAS * entries, "{call:?}: {more} gas for {entries}");
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires both builds, run make -C tests/outline check"]
+fn a_build_for_size_is_a_quarter_smaller() {
+    let [plain, small] = codes().map(|code| code.len());
+
+    println!("{small} B for {plain} B");
+    assert!(4 * small < 3 * plain, "{small} B for {plain} B");
+}
