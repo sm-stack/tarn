@@ -7,7 +7,9 @@ same source means, so none is taken. The compiled constants are asked, not the
 source, so `local`, `scoped`, an alias of the type and a value that a term
 builds for itself count too.
 
-An instance that is a proof, or decides a proposition, cannot lie and may stand. -/
+An instance that is a proof, or decides a proposition, cannot lie and may stand.
+So may a `CallCtx` or `ChainCtx` that holds the call of the audited entry. The
+dispatcher makes one for each method that asks for it: see `Doors`. -/
 namespace Instances
 open Lean
 
@@ -131,15 +133,104 @@ def Project.built? (p : Project) (value : Expr) : Option Name := do
     | _ => false
   return (← class? (← e.getAppFn.constName?)).1
 
-def check (env : Environment) : IO Unit := do
+/-- Where the call of the claim is known by name. The theorem applies `entry`
+    to the call, and `Tarn.ABI.dispatch` in it hands that call to each handler
+    of `table`. No other definition is here: one that takes a call as an
+    argument could be given another. -/
+structure Doors where
+  entry : Name := .anonymous
+  table : Name := .anonymous
+  /-- What the entry is made of, itself too. -/
+  reached : NameSet := {}
+
+/-- What `n` is made of, among the definitions of the project. -/
+partial def Project.reached (p : Project) (n : Name) (seen : NameSet := {}) : NameSet :=
+  if seen.contains n || (p.env.getModuleIdxFor? n).all (!p.modules.contains ·) then seen else
+  match p.env.find? n with
+  | some (.defnInfo d) => (d.value.getUsedConstants ++ d.type.getUsedConstants).foldl (fun seen n => p.reached n seen) (seen.insert n)
+  | some (.opaqueInfo d) => (d.value.getUsedConstants ++ d.type.getUsedConstants).foldl (fun seen n => p.reached n seen) (seen.insert n)
+  | _ => seen
+
+/-- The table counts only in `fun cd => dispatch table cd policy`, and where
+    nothing else that the entry is made of could take a handler out of it. -/
+def Project.doors (p : Project) (entry : Name) : Doors := Id.run do
+  let some (.defnInfo d) := p.env.find? entry | return {}
+  let reached := p.reached entry
+  let .lam _ _ e _ := d.value | return { entry, reached }
+  let #[_,.const table _,.bvar 0,policy] := e.getAppArgs | return { entry, reached }
+  let uses (e : Expr) := e.getUsedConstants.contains table
+  let elsewhere := reached.toList.any fun n => n != entry && ((p.env.find? n).bind (·.value?)).any uses
+  if !e.isAppOf `Tarn.ABI.dispatch || uses policy || elsewhere then return { entry, reached }
+  return { entry, table, reached }
+
+/-- `f` for `fun cd => f`, without the contexts that hold this very `cd`. One
+    of any other call stays, that of a `let` or of an inner function too. -/
+def ofCall (f : Expr) : Expr :=
+  match f with
+  | .lam _ (.const `Tarn.Call _) body _ =>
+    let cd := mkFVar ⟨`Instances.call⟩
+    (body.instantiate1 cd).replace fun e =>
+      if e == mkApp (mkConst `Tarn.CallCtx.mk) cd || e == mkApp (mkConst `Tarn.ChainCtx.mk) (mkApp (mkConst `Tarn.Call.chain) cd)
+      then some (mkFVar field) else none
+  | _ => f
+
+/-- The same for the handler of each method that a table lists. -/
+partial def ofTable (e : Expr) : Expr :=
+  match e.getAppFnArgs with
+  | (`List.cons,#[type,method,rest]) =>
+    let method := match method.getAppFnArgs with
+      | (`Tarn.ABI.MethodOf.mk,#[a,selector,params,handler,payable]) =>
+        mkAppN method.getAppFn #[a,selector,params,ofCall handler,payable]
+      | _ => method
+    mkAppN e.getAppFn #[type,method,ofTable rest]
+  | _ => e
+
+/-- What `n.same` proves `n` equal to: `n = m`, `m = n` or, for a helper `m`
+    with a context, `∀ cd, m ⟨cd⟩ = n cd`. -/
+def Project.same? (p : Project) (n : Name) : Option Name := do
+  let .thmInfo t ← p.env.find? (n ++ `same) | none
+  let sides (e : Expr) : Option (Expr × Expr) := match e.getAppFnArgs with
+    | (`Eq,#[_,a,b]) => some (a,b)
+    | _ => none
+  let m ← match t.type with
+    | .forallE _ (.const `Tarn.Call _) e _ => do
+      let (a,b) ← sides e
+      guard (b == mkApp (mkConst n) (.bvar 0))
+      let .app m c := a | none
+      guard (c == mkApp (mkConst `Tarn.CallCtx.mk) (.bvar 0) ||
+        c == mkApp (mkConst `Tarn.ChainCtx.mk) (mkApp (mkConst `Tarn.Call.chain) (.bvar 0)))
+      some m
+    | e => do
+      let (a,b) ← sides e
+      if a == mkConst n then some b else if b == mkConst n then some a else none
+  m.constName?
+
+/-- The class of which `n` builds an instance that may not stand. The reader
+    leaves copies of the entry and of helpers, and one more of the entry under
+    the name of its own. One may stand if it is proved equal, in some steps, to
+    a definition without any and the entry is not made of it: the call of a
+    copy of a helper is an argument, for which the entry could give any. -/
+partial def Project.builds? (p : Project) (doors : Doors) (n : Name) (value : Expr) (seen : List Name := []) : Option Name := do
+  let own := if n.isAnonymous then value else if n == doors.table then ofTable value else if n == doors.entry then ofCall value else value
+  let found ← p.built? own
+  let plain (m : Name) : Bool := !(n :: seen).contains m && match p.env.find? m with
+    | some (.defnInfo d) => (p.builds? doors m d.value (n :: seen)).isNone
+    | _ => false
+  let twin := n.getPrefix ++ `abiReads ++ `lowered
+  let copy := !doors.entry.isAnonymous && !doors.reached.contains n && ((p.same? n).any plain || (p.env.find? twin).any (·.value? == some value) && plain twin)
+  if copy then none else some found
+
+/-- `entry` is the one of the claim, where it takes a call. -/
+def check (env : Environment) (entry : Name := .anonymous) : IO Unit := do
   let p := Project.of env
+  let doors := p.doors entry
   for i in p.modules do
     for c in env.header.moduleData[i]!.constants do
       let value ← match c with
         | .defnInfo d => pure d.value
         | .opaqueInfo d => pure d.value
         | _ => continue
-      if let some why := p.instance? c.type <|> (p.built? value).map gives then
+      if let some why := p.instance? c.type <|> (p.builds? doors c.name value).map gives then
         throw <| .userError s!"{c.name} in {env.header.moduleNames[i]!} {why}"
 
 end Instances

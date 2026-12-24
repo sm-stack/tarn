@@ -17,7 +17,7 @@ run_meta do
   let (call, n, kind) ← Tarn.Read.signature f
   let dynamic := (Tarn.Prelude.returnSlots src).isSome
   let compiled ← Lean.importModules #[{ module := `Statements }] {}
-  Instances.check compiled
+  Instances.check compiled f
   let some (.thmInfo thm) := compiled.find? `Verified.bytecode
     | throwError "missing compiled Verified.bytecode theorem"
   let equal := Lean.Kernel.isDefEqGuarded compiled {}

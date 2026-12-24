@@ -692,6 +692,134 @@ fn audit_rejects_an_instance_over_library_types() {
     assert!(log.contains("add in Export gives an instance of HAdd for types"), "{log}");
 }
 
+/// A `Bool` argument has the reader make three copies of an entry that holds
+/// contexts, one of them without a theorem of its own.
+#[test]
+fn audit_takes_what_the_dispatcher_and_the_reader_make() {
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let tmp = tempfile::tempdir().unwrap();
+    tarn(tmp.path(), &["init", "held"], true);
+    let dir = tmp.path().join("held");
+    let main = "import Tarn.Prelude\nopen Tarn.Surface\n\n\
+        def level [CallCtx] (proof : CallArray Bytes32) (leaf : Bytes32) : Bytes32 :=\n  \
+        proof.foldl leaf fun acc sibling => hashTwo acc sibling\n\n\
+        @[external]\ndef pick [CallCtx] (proof : CallArray Bytes32) (leaf : Bytes32) (b : Bool) : Bool :=\n  \
+        if b then level proof leaf == leaf else false\n";
+    fs::write(dir.join("src/Main.lean"), main).unwrap();
+    let manifest = fs::read_to_string(dir.join("Tarn.toml")).unwrap();
+    let (head, _) = manifest.split_once("[[test]]").unwrap();
+    let head: String = head.lines().filter(|l| !l.starts_with("entry")).map(|l| format!("{l}\n")).collect();
+    fs::write(dir.join("Tarn.toml"), head).unwrap();
+
+    tarn(&dir, &["build", "--fast"], true);
+    let log = tarn(&dir, &["audit"], true);
+
+    assert!(log.contains("kernel replay passed"), "{log}");
+}
+
+/// The dispatcher makes a `CallCtx` of its own call for a method that asks for
+/// one, and audit takes it. It takes none of another call, wherever the source
+/// makes it, not even where a table of methods or a copy of the reader stands.
+#[test]
+fn audit_takes_a_context_of_its_own_call_alone() {
+    // Arrange
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    fs::copy("formal/lean-toolchain", dir.join("lean-toolchain")).unwrap();
+    let library = Path::new(env!("CARGO_MANIFEST_DIR")).join("formal/.lake/build/lib/lean");
+    let lean = |args: &[&str]| {
+        let out = Command::new("lean").args(args).current_dir(dir)
+            .env("LEAN_PATH", format!("{}:{}", library.display(), dir.display())).output().unwrap();
+        (out.status.success(), String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr))
+    };
+    let table = |handler: &str| format!(
+        "def contract.methods : List Tarn.ABI.Method := [⟨1, [], fun cd _ => {handler}, false⟩]\n\
+         def contract (cd : Call) : May (List Nat) := Tarn.ABI.dispatch contract.methods cd\n");
+    let run = |cd: &str| format!("(do let x ← @first ⟨{cd}⟩ cd; pure [x.val])");
+
+    // A helper, and what the reader makes of it.
+    const HELD: &str = "def held [c : CallCtx] : May U256 := first c.cd\ndef help (cd : Call) : May U256 := @first ⟨cd⟩ cd\n\
+        theorem help.same : ∀ cd : Call, @held ⟨cd⟩ = help cd := fun _ => rfl\n";
+
+    let kept = [
+        table(&run("cd")),
+        table("pure [@one ⟨cd.chain⟩]"),
+        format!("def contract (cd : Call) : May (List Nat) := {}", run("cd")),
+        // What is proved to be the entry, or a helper at its own call.
+        format!("def contract (cd : Call) : May (List Nat) := {0}\ndef copy (cd : Call) : May (List Nat) := {0}\n\
+            theorem copy.same : copy = contract := rfl", run("cd")),
+        format!("{HELD}{}", table("(do let x ← @held ⟨cd⟩; pure [x.val])")),
+    ];
+    // Any other call, or a definition that could be given another.
+    let refused = [
+        (table(&run("fake")), "contract.methods"),
+        (table(&run("{ cd with value := 1 }")), "contract.methods"),
+        (table(&format!("let cd := fake; {}", run("cd"))), "contract.methods"),
+        (table(&format!("(fun cd => {}) fake", run("cd"))), "contract.methods"),
+        (table("(let _ : CallCtx := ⟨fake⟩; do let x ← first cd; pure [x.val])"), "contract.methods"),
+        (format!("def contract (cd : Call) : May (List Nat) := {}", run("fake")), "contract"),
+        // An argument of a helper is whatever its caller says.
+        (format!("def help (cd : Call) : May (List Nat) := {}\n{}", run("cd"), table("help fake")), "help"),
+        // So is that of a helper's copy, and of what is equal to the copy.
+        (format!("{HELD}{}", table("(do let x ← help fake; pure [x.val])")), "help"),
+        (format!("{HELD}def other (cd : Call) : May U256 := @first ⟨cd⟩ cd\ntheorem other.same : other = help := rfl\n{}",
+            table("(do let x ← other fake; pure [x.val])")), "other"),
+        // Proved, but of nothing better. Either of the two may be named.
+        (format!("def help (cd : Call) : May (List Nat) := {0}\ndef twin (cd : Call) : May (List Nat) := {0}\n\
+            theorem help.same : help = twin := rfl\ntheorem twin.same : twin = help := rfl\n{1}", run("cd"), table("help fake")), ""),
+        (format!("def help (cd : Call) : May (List Nat) := {0}\ntheorem help.same : help = help := rfl\n{1}", run("cd"), table("help fake")), "help"),
+        (format!("def help.lowered (cd : Call) : May (List Nat) := {}\n{}", run("cd"), table("help.lowered fake")), "help.lowered"),
+        // A handler that something else than the dispatcher calls.
+        (format!("def contract.methods : List Tarn.ABI.Method := [⟨1, [], fun cd _ => {}, false⟩]\n\
+            def contract (cd : Call) : May (List Nat) := Tarn.ABI.dispatch contract.methods cd\n  \
+            (.perMethod ((contract.methods.headD (handle fun _ => .ok [])).invoke fake))", run("cd")), "contract.methods"),
+        (format!("def contract.methods : List Tarn.ABI.Method := [⟨1, [], fun cd _ => {}, false⟩]\n\
+            def contract (cd : Call) : May (List Nat) := Tarn.ABI.dispatch contract.methods {{ cd with value := 0 }}", run("cd")), "contract.methods"),
+        // The chain of another call, too.
+        (table("pure [@one ⟨fake.chain⟩]"), "contract.methods"),
+        // Nothing is known of the call where the entry is another.
+        (table(&run("cd")).replace("contract", "other"), "other.methods"),
+    ];
+
+    // Act: Lean takes each source, and `check` is asked about it.
+    let sources: Vec<_> = kept.iter().map(|s| (s, None)).chain(refused.iter().map(|(s, name)| (s, Some(name)))).collect();
+    for (i, (source, _)) in sources.iter().enumerate() {
+        let head = "import Tarn.Surface.Dispatch\nimport Tarn.Surface.PreludeSpec\nopen Tarn Tarn.Surface\n\
+            def first [CallCtx] : Pure U256 := fun _ => .ok (wordAt 4)\n\
+            def one [ChainCtx] : Nat := oracleCall.chain.hash [1]\n\
+            def fake : Call := ⟨fun _ => 0, 0, 0, ⟨fun _ => 0, fun _ _ => none, fun _ => []⟩⟩\n\
+            abbrev handle (f : Call → May (List Nat)) : Tarn.ABI.Method := ⟨1, [], fun cd _ => f cd, false⟩\n";
+        fs::write(dir.join(format!("Case{i}.lean")), format!("{head}{source}\n")).unwrap();
+        let (built, log) = lean(&["-o", &format!("Case{i}.olean"), &format!("Case{i}.lean")]);
+        assert!(built, "{source}\n{log}");
+    }
+    let checks = include_str!("Instances.lean");
+    // Each environment stays in memory, some 350 MB, until its process ends.
+    let mut said = vec![];
+    for from in (0..sources.len()).step_by(5) {
+        fs::write(dir.join("Ask.lean"), format!("import Lean\n{checks}\n#eval show IO Unit from do\n  \
+            for i in [{from}:{}] do\n    let env ← Lean.importModules #[{{ module := .mkSimple s!\"Case{{i}}\" }}] {{}}\n    \
+            try Instances.check env `contract; IO.println s!\"{{i}} taken\"\n    \
+            catch e => IO.println s!\"{{i}} {{e}}\"\n", sources.len().min(from + 5))).unwrap();
+        let (asked, log) = lean(&["Ask.lean"]);
+        assert!(asked, "{log}");
+        said.extend(log.lines().map(str::to_owned));
+    }
+
+    // Assert
+    assert_eq!(said.len(), sources.len(), "{said:?}");
+    for (i, (source, name)) in sources.iter().enumerate() {
+        let class = if source.contains("fake.chain") { "ChainCtx" } else { "CallCtx" };
+        match name {
+            None => assert_eq!(said[i], format!("{i} taken"), "{source}"),
+            Some(name) => assert!(
+                said[i].contains(&format!("{name} in Case{i} gives an instance of Tarn.{class} for types that the project does not declare")),
+                "{source}\n{}", said[i]),
+        }
+    }
+}
+
 /// The printed terms are those of the macros, and what this contract does.
 #[test]
 fn tx_inspect_expanded_prints_what_the_macros_defined() {

@@ -205,10 +205,13 @@ high-level project, divide the reading list into three categories:
 `tarn audit` checks 29 SHA-256 pins under `formal/Tarn/`. No definition of a
 project may be or build an instance of a data class over types of the library
 alone, so that `a + b` of two `U256` means what the library says
-(`src/project/Instances.lean`). A definition whose type does not reduce far
-enough to tell is refused too. Turning on an instance that the library has, by
-`open` of a namespace with `scoped` ones or by `let _ : C := <library instance>`,
-defines nothing new: it is visible in the source and outside this check. The
+(`src/project/Instances.lean`). The one exception is a `CallCtx` or `ChainCtx`
+of the very call that the theorem gives the entry: in the entry, in its table
+of methods or in a copy of the reader that the entry is not made of. A definition
+whose type does not reduce far enough to tell is refused too. Turning on an
+instance that the library has, by `open` of a namespace with `scoped` ones or
+by `let _ : C := <library instance>`, defines nothing new: it is visible in the
+source and outside this check. The
 audit also scans project sources and the nine core, IR and checker files (`Lang`, `Plain`,
 `Tx/Tree`, `Machine`, `Core`, `DynamicReturnDef`, `IR`, `Proof/WordBounds`,
 `Check`) for prohibited tokens. The audit of a stateful project scans
