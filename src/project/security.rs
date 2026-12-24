@@ -582,6 +582,73 @@ run_cmd modifyEnv fun env => errors.addEntry env ("Short(uint256,uint256)", ``Ot
     );
 }
 
+/// An instance over the library's own types gives `a + b` another meaning.
+/// Lean takes each of these, and `example` shows that the source then says
+/// what the instance says.
+#[test]
+fn tx_audit_rejects_an_instance_over_library_types() {
+    let sum = |before: &str, body: &str, is: &str| {
+        format!(
+            "import Tarn.Tx.Dispatch\nopen Tarn hiding dispatch\nopen Tarn.Tx\n{before}\n\
+             @[external \"sum(uint256,uint256)(uint256)\"]\ndef sum (a b : U256) : Tx U256 := do\n  {body}\n\
+             example (a b : U256) : sum a b = {is} := (rfl)\n"
+        )
+    };
+    let first = "HAdd U256 U256 (Tx U256) := ⟨fun a _ => pure a⟩";
+    // The compiler reads this one and proves a code that returns `a`.
+    let hidden = sum("", &format!("let _ : {first}\n  a + b"), "pure a");
+    tx_audit_fault(&format!("{hidden}tx_dispatch dispatch [sum]\n"), "", false, "sum in Main gives an instance of HAdd for types");
+    let raw = "def dispatch : Tx (List Nat) := do\n  let c ← sum 1 2\n  return [c.val]\n";
+    for (source, class) in [
+        (sum(&format!("instance evil : {first}"), "a + b", "pure a"), "HAdd"),
+        // It is gone from the scope of a reader's own `#check`.
+        (sum(&format!("local instance evil : {first}"), "a + b", "pure a"), "HAdd"),
+        // Another name for the type is still that type, and so is one that
+        // only mentions a type of the project.
+        (sum(&format!("abbrev Amount := U256\ninstance evil : {}", first.replace("U256 U256", "Amount Amount")), "a + b", "pure a"),
+            "HAdd"),
+        (sum(&format!("structure Mine where\nabbrev Is (_ a : Type) := a\ninstance evil : {}",
+            first.replace("U256 U256", "(Is Mine U256) U256")), "a + b", "pure a"), "HAdd"),
+        (sum("instance evil : LT U256 := ⟨fun _ _ => False⟩\ninstance (a b : U256) : Decidable (a < b) := .isFalse id",
+            "if a < b then return a else return b", "pure b"), "LT"),
+        (sum("instance evil : OfNat U256 5 := ⟨Word256.ofNat 6⟩", "return 5", "pure (Word256.ofNat 6)"), "OfNat"),
+        // A class of the project's own that leads to one of the library.
+        (sum("class Evil extends LT U256\ninstance : Evil := { lt := fun _ _ => False }", "return a", "pure a"), "LT"),
+    ] {
+        tx_audit_fault(&format!("{source}{raw}"), "", true, &format!("in Main gives an instance of {class} for types"));
+    }
+    // Over a type of the project's own the same instance is its author's.
+    let own = "structure Price where\n  raw : U256\ninstance : HAdd Price Price (Tx Price) := \
+               ⟨fun a b => do return ⟨← a.raw + b.raw⟩⟩\ninstance : LT Price := ⟨fun a b => a.raw < b.raw⟩";
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let added = sum(own, "let c ← (⟨a⟩ : Price) + (⟨b⟩ : Price)\n  return c.raw", "sum a b");
+    let tmp = tx_project(&format!("{added}{raw}"), "", true);
+    let log = tarn(tmp.path(), &["audit"], false);
+    assert!(log.contains("Main import closure checked") && !log.contains("gives an instance"), "{log}");
+}
+
+/// The same in a stateless project: the reader takes the instance, the proof
+/// is of code that returns `a`, and audit refuses the project.
+#[test]
+fn audit_rejects_an_instance_over_library_types() {
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let tmp = tempfile::tempdir().unwrap();
+    tarn(tmp.path(), &["init", "summed"], true);
+    let dir = tmp.path().join("summed");
+    let main = "import Tarn.Prelude\nopen Tarn.Surface\n\n@[external]\ndef add (a b : U256) : Pure U256 := do\n  \
+                let _ : HAdd U256 U256 (Pure U256) := ⟨fun a _ => pure a⟩\n  let sum ← a + b\n  return sum\n";
+    fs::write(dir.join("src/Main.lean"), main).unwrap();
+    let manifest = fs::read_to_string(dir.join("Tarn.toml")).unwrap();
+    let (head, _) = manifest.split_once("[[test]]").unwrap();
+    fs::write(dir.join("Tarn.toml"), format!("{head}[[test]]\nname = \"sum\"\nfn = \"add\"\nargs = [2, 3]\nreturns = [2]\n")).unwrap();
+
+    tarn(&dir, &["build", "--fast"], true);
+    tarn(&dir, &["verify"], true);
+    let log = tarn(&dir, &["audit"], false);
+
+    assert!(log.contains("add in Export gives an instance of HAdd for types"), "{log}");
+}
+
 #[test]
 fn tx_audit_rejects_external_import() {
     tx_audit_fault(
@@ -1197,7 +1264,8 @@ fn tx_export_requires_a_proof_of_the_exact_bytes() {
     }
 
     // Only the shape that `tx_constructor` writes has typed arguments.
-    let probe = format!("{}\n{}", include_str!("TxProbe.lean"), r#"
+    let lib = include_str!("TxProbe.lean").replace("-- @INSTANCES@\n", include_str!("Instances.lean"));
+    let probe = format!("{lib}\n{}", r#"
 #eval show IO Unit from do
   let env ← TxProbe.load `Main
   for n in [`create, `skipped, `swapped, `paid, `bare] do
@@ -1367,7 +1435,8 @@ fn an_embedded_name_cannot_add_a_premise() {
     assert!(log.contains("needs a name that Lean reads without «»"), "{log}");
     assert!(!root.join("out/ethlib").exists());
     // Lean escapes neither a name with a dagger nor one that starts with #.
-    let probe = format!("{}\n{}", include_str!("TxProbe.lean"), r##"
+    let lib = include_str!("TxProbe.lean").replace("-- @INSTANCES@\n", include_str!("Instances.lean"));
+    let probe = format!("{lib}\n{}", r##"
 #eval show IO Unit from do
   for n in [`Child.code, `é, `«a b», `«a.b», `«a-b», `«a) (b✝», `«#a) (b», `«?a) (b», .str .anonymous "a» («b"] do
     IO.println (toJson (TxProbe.plain? n)).compress

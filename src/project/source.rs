@@ -47,6 +47,8 @@ pub fn unpinned(file: &Path, source: &str) -> Result<(), String> {
 fn check(file: &Path, source: &str, library: bool) -> Result<(), String> {
     let mut depth = 0;
     let mut after_hash = false;
+    // Between `attribute` and the bracket that closes its list.
+    let mut attribute = false;
     for (line, text) in source.lines().enumerate() {
         let mut quoted = false;
         let mut chars = text.chars().peekable();
@@ -84,7 +86,12 @@ fn check(file: &Path, source: &str, library: bool) -> Result<(), String> {
                     token.insert(0, '#');
                 }
                 after_hash = false;
-                if matches!(
+                attribute |= token == "attribute";
+                // An operator of the project's own could stand for `+`, and
+                // so could an instance of the library that is not in force.
+                let operator = matches!(token.as_str(), "infix" | "infixl" | "infixr" | "prefix" | "postfix");
+                let enabled = attribute && matches!(token.as_str(), "instance" | "default_instance");
+                if operator || enabled || matches!(
                     token.as_str(),
                     "sorry" | "sorryAx" | "admit" | "axiom" | "native_decide" | "unsafe"
                 ) || matches!(
@@ -122,17 +129,10 @@ fn check(file: &Path, source: &str, library: bool) -> Result<(), String> {
                         | "combinator_formatter"
                         | "combinator_parenthesizer"
                 ) || library
-                    && (token.starts_with("infix")
-                        || matches!(
-                            token.as_str(),
-                            "instance"
-                                | "attribute"
-                                | "prefix"
-                                | "postfix"
-                                | "simproc"
-                                | "unif_hint"
-                                | "default_instance"
-                        ))
+                    && matches!(
+                        token.as_str(),
+                        "instance" | "attribute" | "simproc" | "unif_hint" | "default_instance"
+                    )
                 {
                     return Err(format!(
                         "{}:{}: prohibited Lean token {token}",
@@ -142,6 +142,7 @@ fn check(file: &Path, source: &str, library: bool) -> Result<(), String> {
                 }
             } else if !ch.is_whitespace() {
                 after_hash = ch == '#';
+                attribute &= ch != ']';
             }
         }
         if quoted {
