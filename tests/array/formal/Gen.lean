@@ -8,6 +8,7 @@ import Arr.Scoped
 import Arr.Precompiles
 import Arr.Versions
 import Arr.Resize
+import Arr.Sized
 
 /-- `lake env lean --run Gen.lean <kernel> <generator arguments>`. -/
 def main (args : List String) : IO UInt32 :=
@@ -36,6 +37,7 @@ def main (args : List String) : IO UInt32 :=
   | "shrink" :: rest => Tarn.Kernel.GenArr.main Arr.shrink.kernel "Arr.shrink.kernel" ["Arr.Versions"] rest
   | "snapshot" :: rest => Tarn.Kernel.GenArr.main Arr.snapshot.kernel "Arr.snapshot.kernel" ["Arr.Versions"] rest
   | "forkBuffer" :: rest => Tarn.Kernel.GenArr.main Arr.forkBuffer.kernel "Arr.forkBuffer.kernel" ["Arr.Versions"] rest
+  | "sized" :: rest => Tarn.Kernel.GenArr.main Arr.sized.kernel "Arr.sized.kernel" ["Arr.Sized"] rest
   | _ => do
-    IO.eprintln "usage: sort-unique | layer | batch-inv | run-max | pack-runs | window | tariff | score | distribute | scan-rows | digest | tagged | filter-pair | odd-totals | scaled | buckets | power | sha | shrink | snapshot | compact | forkBuffer, then the generator's arguments"
+    IO.eprintln "usage: sort-unique | layer | batch-inv | run-max | pack-runs | window | tariff | score | distribute | scan-rows | digest | tagged | filter-pair | odd-totals | scaled | buckets | power | sha | shrink | snapshot | compact | forkBuffer | sized, then the generator's arguments"
     return 1

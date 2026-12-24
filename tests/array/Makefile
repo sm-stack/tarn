@@ -10,7 +10,8 @@
 # `distribute`, `scanRows` (inner break and revert) and `twoPass` (mixed failures).
 # `scaled` joins
 # distinct arrays across a failing loop and `buckets` uses a temporary
-# row in every turn. The two precompile tests use the same region
+# row in every turn. `sized` hands two arrays through the same functions, one
+# of a literal length and one whose length only a test shows. The two precompile tests use the same region
 # checker with word and calldata inputs. The array kernels use Lean's
 # `Array Nat`, read by `plain_kernel` and held to Solidity written here
 # (`baseline/`). The reader writes a node for each time an entry is named,
@@ -44,7 +45,7 @@ PACK    := f9032d85
 WINDOW  := d37837b6
 SINGLE  := sort-unique layer batch-inv run-max pack-runs window tariff score digest tagged scaled buckets power sha shrink snapshot forkBuffer
 NESTED  := distribute scan-rows two-pass
-KERNELS := $(SINGLE) $(NESTED) filter-pair odd-totals
+KERNELS := $(SINGLE) $(NESTED) filter-pair odd-totals sized
 BASE    := baseline/out-r500/Array.sol
 # The rules every variable-length kernel takes, each with a mutant refused.
 EACH    := zeroOk newOk asegOk aforkValOk arevertOk aentryOk astepOk aexitOk alastOk "the hash of a region" "size: 32 times a length"
@@ -99,6 +100,7 @@ sha          := Sha
 shrink       := Shrink
 snapshot     := Snapshot
 forkBuffer   := ForkBuffer
+sized        := Sized
 PRECOMPILE   := callZero callOutLen callOutOff callInLen callInOff callAddr callGas callMissing callStatus callDrop aforkValOk
 # The files of a kernel's code, as the generator takes them.
 FILES    = ../artifacts/$(1).hex ../artifacts/$(1).facts ../artifacts/$(1).plan ../artifacts/$(1).low
@@ -106,7 +108,7 @@ TAMPERED = cd formal && $(GEN) $(1) tamper Arr.$($(1))Tamper Arr.$($(1))Artifact
 
 .PHONY: check lean tamper diff cost regen proofs tools
 
-check: lean tamper diff cost rom nested slices workspace scoped precompiles versions compact optimization
+check: lean tamper diff cost rom nested slices workspace scoped precompiles versions sized compact optimization
 
 # Build a project from source, including placement, revm selection and
 # generation of the region proof for the winning nested-loop schedule.
@@ -197,6 +199,7 @@ tamper-run: lean
 	cd formal && $(GEN) shrink tamper Arr.ShrinkTamper Arr.ShrinkArtifact $(call FILES,shrink) ShrinkTamper.lean newOk maskedSizeOk
 	cd formal && $(GEN) snapshot tamper Arr.SnapshotTamper Arr.SnapshotArtifact $(call FILES,snapshot) SnapshotTamper.lean newOk commonSize
 	cd formal && $(GEN) forkBuffer tamper Arr.ForkBufferTamper Arr.ForkBufferArtifact $(call FILES,forkBuffer) ForkBufferTamper.lean newOk snapshotSource snapshotResult snapshotArray copyRoot copyChoice inheritedSize copyOrder copyDestination copyOpcode copyOverlap
+	cd formal && $(GEN) sized tamper Arr.SizedTamper Arr.SizedArtifact $(call FILES,sized) SizedTamper.lean aentryOk astepOk aexitOk entryOwes roundOwes exitOwes withinOk $(CALL)
 	grep -q "different snapshot" formal/SnapshotTamper.lean
 	grep -q "suspended array" formal/ForkBufferTamper.lean
 	grep -q "unrelated array argument" formal/ForkBufferTamper.lean
@@ -235,18 +238,19 @@ cost: diff
 regen: tools
 	$(MAKE) -C $(ROOT) lean
 	mkdir -p out
-	cd formal && lake build Arr.Functions Arr.Rom Arr.Nested Arr.Slices Arr.Workspace Arr.Scoped Arr.Precompiles Arr.Versions Arr.Resize
+	cd formal && lake build Arr.Functions Arr.Rom Arr.Nested Arr.Slices Arr.Workspace Arr.Scoped Arr.Precompiles Arr.Versions Arr.Resize Arr.Sized
 	cd formal && for k in $(KERNELS) compact; do $(EXPORT) $$k > ../out/$$k.graph || exit 1; done
 	for k in $(SINGLE); do $(TARN) lean out/$$k.graph artifacts $$k || exit 1; done
 	for k in $(NESTED); do $(TARN) lean out/$$k.graph artifacts $$k --shapes 0 --beam 3 --again 0 || exit 1; done
 	$(TARN) lean out/filter-pair.graph artifacts filter-pair --shapes 0 --beam 4 --again 0 --moves 3 --swap 6 --places 16 --turn-jumps 1 --hot 1
 	$(TARN) lean out/odd-totals.graph artifacts odd-totals --shapes 0 --beam 10 --again 1 --swap 6
+	$(TARN) lean out/sized.graph artifacts sized --hot 1
 	$(TARN) lean out/compact.graph artifacts compact --shapes 0 --beam 3 --again 0 --swap 6 --places 9
 	$(MAKE) proofs
 
 proofs:
 	$(MAKE) -C $(ROOT) lean
-	cd formal && lake build Arr.Functions Arr.Rom Arr.Nested Arr.Slices Arr.Workspace Arr.Scoped Arr.Precompiles Arr.Versions Arr.Resize
+	cd formal && lake build Arr.Functions Arr.Rom Arr.Nested Arr.Slices Arr.Workspace Arr.Scoped Arr.Precompiles Arr.Versions Arr.Resize Arr.Sized
 	cd formal && $(GEN) compact buffer Arr.CompactArtifact Arr.CompactLayout ../artifacts/compact.hex ../artifacts/compact.plan Arr/CompactLayout.lean Arr/CompactArtifact.lean
 	cd formal && $(foreach k,$(KERNELS),$(GEN) $(k) structured Arr.$($(k))Artifact $(call FILES,$(k)) Arr/$($(k))Artifact.lean && ) true
 
@@ -345,6 +349,16 @@ versions: tools
 	$(EVMRUN) cost artifacts/snapshot.hex artifacts/snapshot.gas 4 1000 e9edd5ed in:out/versions.txt path:any
 	$(EVMRUN) diff baseline/out-r500/Versions.sol/ForkBuffer.json artifacts/forkBuffer.hex 3 1000 e2756227
 	$(EVMRUN) cost artifacts/forkBuffer.hex artifacts/forkBuffer.gas 3 1000 e2756227 path:any
+
+# No access tests its index: the facts show each one. A random length is
+# wrong most of the time, so half of the calls listed have the right one.
+.PHONY: sized
+sized: tools
+	mkdir -p out
+	test "$$(grep '^BG ' artifacts/sized.facts | sort -u | wc -l)" -eq 6
+	perl -e 'for my $$k (0..249) { for my $$n (40,104,39,41) { print join("", map { sprintf("%064x", $$_) } $$n, $$k, map { $$_ * $$k } 1..40), "\n" } }' > out/sized.txt
+	$(EVMRUN) diff baseline/out-r500/Sized.sol/Sized.json artifacts/sized.hex 42 5000 6f33de2c in:out/sized.txt
+	$(EVMRUN) cost artifacts/sized.hex artifacts/sized.gas 42 1000 6f33de2c in:out/sized.txt
 
 .PHONY: compact
 compact: tools
