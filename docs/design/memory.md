@@ -167,6 +167,31 @@ which values remain live before deciding that storage can be reused.
 before reserving space. The selected source must use the same test.
 Exercise unequal lengths and a zero-length side.
 
+## Arrays that share memory
+
+An array may be in the memory of another. A loop that takes no turn leaves
+the array it took, and a function may return its argument. The layout gives
+each array the set of stores it may be in (`arrays::analysis`). A pointer
+choice has the stores of both sides. A new array, a copied choice and a
+snapshot have one of their own. A write ends every other array whose set
+meets that of the one written. A later read of such an array is refused as
+"written in place", and the build tries again with snapshots
+(`simplify::detach`). A layout accepted without them has no extra copy.
+
+A function's result names the memory from the call on, so a proof cannot
+read the argument there by its old name. If both are used and one is
+written, the call is given a copy.
+
+`verify_ir::heap` replays the finished memory graph over abstract regions
+and stops the build at a read that a write has reached. It shares no code
+with the layout. It does not cover scratch space, the copies that pack a
+loop's frame, or a choice between an array and its own update.
+
+`GenArr` proves few loops whose turn leaves a new array, such as
+`compact` of `tests/array`. `tarn verify` refuses the others, also with
+nothing shared. An array `if` whose side is made in place is read as such
+a loop ([chosen](../../tests/fixtures/control-arrays/chosen/src/Main.lean)).
+
 ## Response buffers
 
 A response can copy a dynamic slice after writing a fixed ABI head.

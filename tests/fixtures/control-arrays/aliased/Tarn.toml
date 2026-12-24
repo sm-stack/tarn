@@ -1,0 +1,17 @@
+name = "aliased"
+tarn_path = "../../../.."
+
+[build]
+inline = "never"
+
+[[test]]
+name = "the entry both hold"
+fn = "aliased"
+args = [40, 9]
+returns = [9, 8]
+
+[[test]]
+name = "another entry"
+fn = "aliased"
+args = [3, 9]
+returns = [7, 1]
