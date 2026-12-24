@@ -241,8 +241,14 @@ reverts. The two presets are values of one type:
 | --- | --- | --- |
 | a byte | `byte_gas` of the fork | worth more than any gas |
 | a way that returns | `max_regress`, 0 by default | 35 gas |
-| a way that reverts | 16 gas | no limit |
+| a way that reverts | 16 gas, or `max_regress` where that is more | no limit |
 | bytes counted | as laid out | once code is shared |
+
+The limits are for the layout. Code shared on a way that reverts is outside of
+them, in both presets: it is free in the price as well, and such a way can pay
+33 gas for each stretch of it. A way that returns pays for shared code out of
+what the layout left of its `max_regress`, and has no limit under `size` or in a
+frame over its limit of bytes.
 
 With a `max_regress` of 0 a way may not cost more than in the last layout kept
 either, and turns are left out of the price, since none can get dearer. With

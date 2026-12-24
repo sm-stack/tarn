@@ -219,8 +219,9 @@ where the contract reverted in the last call that failed:
 It knows the contract by its creation in the test, so one whose code was put in
 place with `vm.etch` is not found. Where several tests of one kind cannot be told
 apart, as after an early return, the line reads `one of`, and `likely` where
-the test can also be the library's. Code with shared parts (`opt = "size"`)
-has no map of its jumps, and there the bytes of the revert alone decide.
+the test can also be the library's. Code with shared parts, from `opt = "size"`,
+`max_regress` or a contract over the limit, has no map of its jumps, and there the
+bytes of the revert alone decide.
 
 The optional case fields `state_before` and `state_after` are reserved for
 stateful execution. Omit them or use `{}` or `[]`. Populated fields fail
@@ -1556,6 +1557,7 @@ A method that is not listed has 1, so `swap` counts here as a hundred calls for
 each call of such a method. Within a method each way that returns counts alike.
 Weights choose between layouts and between places to share. By themselves they
 let no call cost more: that takes `max_regress` or a contract over the limit.
+[tests/weights](../tests/weights/README.md) shows what each of the two keys does.
 `[weights]` is a table, so it goes after the other keys.
 
 #### A contract over the limit
@@ -1564,18 +1566,22 @@ A runtime with its immutable words may have 24,576 bytes. If the build for gas
 has more, it shares what the contract holds more than once, no more than it
 takes to fit, and first where the fewest calls pay for it: code of methods with
 a low weight, code outside of loops, and code that only leads to a revert, which
-is free. Give the methods that matter a weight, and they keep their code in
-place as long as the others have enough to give. The build prints what each
-method pays at most:
+is free. Where that is not enough it shares code inside a loop too, and then a
+call pays for it in every turn. Give the methods that matter a weight, and they
+keep their code in place as long as the others have enough to give. The build
+prints what each method pays at most:
 
 ```text
   [fit] 24488 B for 30963 B, over the limit of 24544 B. What a call that returns pays at most:
   [fit]   supply((address,address,address,address,uint256),uint256,uint256,address,bytes): 96 gas, in 3 places
 ```
 
+A method with shared code in a loop has `, and 33 in each turn` behind its gas.
 `max_regress` is no limit here. If the contract does not fit with everything
-shared, the build starts again from the layouts of `opt = "size"`, and if that
-is not enough either it gives the build for gas and says how far it got.
+shared, the build starts again from the layouts of `opt = "size"`. They can cost
+a call 35 gas more, once and in each turn of a loop, and the build says so beside
+what the shared code costs. If that is not enough either
+it gives the build for gas and says how far it got.
 
 A contract that is deployed often and called rarely can ask for the fewest bytes
 from the start:
@@ -1605,9 +1611,9 @@ Measure the methods that matter: [tests/outline](../tests/outline/README.md)
 has the bytes and the gas of both builds, and
 [the design](../formal/Tarn/Tx/DESIGN.md#code-that-is-shared) those of two
 larger projects. If the checker cannot follow the shared code, the build says so
-and gives the one for gas. The theorem is the same. `tarn audit --ethlib` takes such code unless
-immutable words or an embedded contract follow it in the account: then build
-with `opt = "gas"`.
+and gives the one for gas. The theorem is the same. `tarn audit --ethlib` takes
+such code unless immutable words or an embedded contract follow it in the
+account. Then it needs [a build without shared parts](#carry-the-theorem-to-ethereums-ethlib).
 
 What follows an `if` runs after either side. By default the code has it twice,
 which saves the jumps. A method where that would repeat more than 256 steps
@@ -2317,8 +2323,9 @@ words that premise would contradict the theorem's own, and needs `=assume` too.
 Code with shared parts, from `opt = "size"`, `max_regress` or a contract over the
 limit, jumps back to an address from the stack, which the scan does not follow.
 That is no matter where nothing follows the code. With immutable words or an
-embedded contract behind it the audit refuses it before any proof, and asks for
-a build without shared parts.
+embedded contract behind it the audit refuses it before any proof. A build
+without shared parts has `opt = "gas"`, no `max_regress` and a contract within the
+limit.
 
 `--fork` takes `osaka`, which is the default and also goes by EthLib's name
 `fusaka`, or `glamsterdam`. It has nothing to do with `fork` in `Tarn.toml`,
