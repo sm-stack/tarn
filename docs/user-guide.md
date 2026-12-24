@@ -37,20 +37,26 @@ export PATH="$PWD/target/release:$PATH"
 tarn doctor
 tarn init sum
 cd sum
-tarn ship
-tarn profile
+tarn test
+tarn build
+tarn audit
+tarn test --profile
 ```
 
 Tarn builds the required Lean libraries in `formal/` automatically through
 Lake. The first toolchain download and build can take a few minutes.
-`tarn ship` runs `check`, `test`, `build`, `inspect`, `verify` and `audit`
-in order. It stops on failure and leaves the artifacts locally. Deployment
-is a separate step. Use `tarn ship --fast` for a smaller layout search.
+`tarn build` compiles the contract, checks in Lean's kernel that the bytes do
+what the source says and writes the Solidity files. `tarn audit` replays that
+proof afresh. Deployment is a separate step. While you edit, `tarn check` reads
+the source alone, and `tarn build --fast` compiles a quick layout without a proof.
 
 Check that both tests pass, the audit matches the runtime to `Verified.code`
 and kernel replay succeeds. Use `.tarn/out/sum.creation.hex` to deploy and
 `.tarn/out/sum.hex` to [check the installed code](#audit-a-deployment).
-Run `tarn export --sol` to produce `.tarn/out/sum.sol` for Foundry.
+`.tarn/out/sum.sol` has the contract for Foundry.
+
+`tarn --help` lists the six commands and `tarn doctor`, and `tarn <command> --help`
+the options of one.
 
 ## Check your tools
 
@@ -355,7 +361,7 @@ For packed inputs, `Pure.loadWord` reads a raw `Nat`. Use `Pure.keccakNat`
 to hash a list of words and `Pure.keccakArray xs start count width` to
 hash a range of fixed-width array elements. With a `width` of 32 any range
 is proved, and one shown to end inside the array costs no clamp. A narrower
-`width` builds but `tarn verify` has no proof for it. If a calculation embeds
+`width` compiles, but `tarn build` has no proof for it. If a calculation embeds
 call-dependent helpers such as `CallArray.getUnchecked`, `Pure.withCall` supplies
 their `[CallCtx]` inside the `Pure` block. This also supplies `[ChainCtx]`.
 The intended progression is `Pure` → `View` → `Tx`.
@@ -448,7 +454,7 @@ with `a[i] := x`. Both indexing operations check the bound. See the
 
 Write arithmetic helpers as ordinary Lean definitions. If a helper calls
 an unsupported operation such as `List.foldl`, `tarn_do` reports the call
-chain leading to it. Use `tarn inspect --expanded` to see the elaborated
+chain leading to it. Use `tarn audit --expanded` to see the elaborated
 Lean definitions.
 
 ### Prove a property of a contract
@@ -757,7 +763,7 @@ Use `frames = []` to rely on source annotations alone.
 
 ## Profile gas and code size
 
-Run `tarn build` followed by `tarn profile`. The profiler executes
+Run `tarn build` followed by `tarn test --profile`. The profiler executes
 `.tarn/out/<name>.hex` against the selected workload in revm and checks each
 expected return or revert. A missing runtime triggers a build. After
 editing the source, rebuild so the `.spans` file matches your code.
@@ -789,27 +795,28 @@ the frame's code by what they revert with: `Panic(0x32)`, `Panic(0x11)` or
 lists above, counts as a bounds guard and never as one that ran. An inlined
 helper is part of the frame that it was inlined into.
 
-`tarn profile --disasm` adds the instructions of each frame that ran, with the
-runs and gas of each. `tarn profile --disasm squareSum` shows one frame.
+`tarn test --profile --disasm` adds the instructions of each frame that ran, with
+the runs and gas of each. With a name after it, as in `--disasm squareSum`, it
+shows one frame.
 
 ## Review what the compiler sees
 
-Run `tarn inspect` after changing a handler, an imported helper or a
+Run `tarn audit --summary` after changing a handler, an imported helper or a
 macro. Compare the printed ABI with the interface your callers use.
 Read the expanded entry and its dependencies, including generated guards
 and return encoders. Check the reported axioms.
 
-For a theorem, `tarn inspect --claim Main.scan_correct` lists every
+For a theorem, `tarn audit --claim Main.scan_correct` lists every
 definition and instance that its statement reaches, with the lines of each
 module, and warns of each one outside the pinned library. Put the module
 first: `Main`, a module under `src/`, or `Statements` for
-`Statements.Verified.bytecode` after `tarn verify`. The command exits with
+`Statements.Verified.bytecode` after `tarn build`. The command exits with
 an error if the proof rests on an axiom other than `propext`, `Quot.sound`
 and `Classical.choice`. `--strict-axioms`, which claims in `Verified` always
 have, refuses `Classical.choice` too, and also an edited pinned module among
 the imports, a definition of Tarn in the statement that no pin covers and a
-toolchain other than the library's. It replays no proof, which `tarn audit`
-does for the theorems listed in `Tarn.toml`.
+toolchain other than the library's. It replays no proof, which a plain
+`tarn audit` does for the theorems listed in `Tarn.toml`.
 
 The **Safety notes (unchecked & wrapping)** section points to source
 locations for `unchecked do`, wrapping `Word` uses, wrapping operators and
@@ -856,8 +863,8 @@ it loop: revm cannot tell that from an input that needs too much gas.
 
 Lean is asked at the first difference and not before. A runtime that gives
 what `Tarn.toml` declares, or a bench without a declared result whose
-layouts all agree, is not compared with Lean here. `tarn verify` proves the
-selected runtime against the source.
+layouts all agree, is not compared with Lean here. The proof at the end of
+`tarn build` compares the selected runtime with the source.
 
 After a miscompile or an internal error the trial stays in
 `.tarn/failed/<digest>/`: `graph`, `flags` and `error`, the `calldata.hex`
@@ -914,11 +921,11 @@ search had read beside the plain one, for inlining and for the library's
 equations. If one of them differs, the search runs in full. The output is
 the one a build with `--no-cache` gives.
 
-`tarn verify` then takes over the proof text as well if the edit was of
+The build then takes over the proof text as well if the edit was of
 comments and blank lines. Lean checks it again whenever the compiled export
 changed, which it does when a declaration moves to another line. `tarn
 audit` replays every module as before. Tarn itself keeps no result of a
-check. Lake does: `tarn verify` does not check a proof module again that
+check. Lake does: `tarn build` does not check a proof module again that
 Lake finds up to date, and only `tarn audit` does.
 
 ### The library store
@@ -987,17 +994,19 @@ and accepts the same values through `TARN_STRESS_SEEDS`.
 For projects without explicit frames, the optimizer can also share a
 repeated arithmetic helper defined in `src/Main.lean`. For split array
 projects it can inline a leaf in one caller while keeping it shared
-elsewhere. `tarn profile` reports gas by linked frame, including
+elsewhere. `tarn test --profile` reports gas by linked frame, including
 dispatch and call stubs. Set `inline = "never"` under `[build]` to disable
 the alternative source placements.
 
 Single-contract candidates must be nonempty and fit the EIP-170 limit of
-24,576 bytes. If none fits, Tarn tries [partitioning](#build-and-deploy-a-bundle). When `Tarn.toml` contains tests, Tarn runs each eligible candidate
+24,576 bytes. If none fits, Tarn tries [partitioning](#build-and-deploy-a-bundle),
+and [a flag for development](#measure-code-over-the-size-limit) keeps the code in
+one piece. When `Tarn.toml` contains tests, Tarn runs each eligible candidate
 in revm. A wrong result, unexpected revert or halt disqualifies that
 candidate. Single-runtime competition minimizes weighted execution gas,
 breaking ties by runtime length. Explicit `[[bench]]` cases determine the
 workload. Otherwise Tarn uses tests expecting success, or all tests if
-every case expects a revert. `tarn profile` reports the measured workload. Fast builds skip this competition.
+every case expects a revert. `tarn test --profile` reports the measured workload. Fast builds skip this competition.
 
 Without a workload, the ranking uses
 `200 × runtime bytes + optimizer_runs × estimated execution gas`, with
@@ -1020,10 +1029,12 @@ literal pushes in loops and immediate array offsets. Bounded search
 can reduce build time or find a layout where the default fails. It may
 miss a cheaper layout. The same revm ranking and proof checks apply.
 
-After changing the source, run `tarn test`, `tarn build`, then
-`tarn verify`. Verification checks the **existing** output against the
-current source and builds if the hex file is missing. Tarn selects the
-straight-line witness, structured plan or array lowering proof and runs
+After changing the source, run `tarn test`, then `tarn build`. Once the
+layout is selected, the build checks its bytes against the source.
+`--no-verify` stops before that, and `--fast` also skips the layout search.
+`tarn build --proof-only` starts there: it checks the **existing** output
+against the current source, and compiles only if the hex file is missing. Tarn
+selects the straight-line witness, structured plan or array lowering proof and runs
 Lake on `.tarn/Statements.lean`. The theorem `Verified.bytecode` states
 `Tarn.EVM.Runs` for every call and every state of the account. For the
 starter it proves `∀ cd own, Tarn.EVM.Runs cd own Verified.code
@@ -1038,7 +1049,7 @@ the table to a ROM. Lean checks the exact axiom list
 instruction table. The printed SHA-256 hashes the decoded runtime bytes.
 
 If the build reports `Selected cascade`, keep the generated rewrite witness
-with the other proof inputs. The same `tarn verify` command handles it.
+with the other proof inputs. The proof step handles it.
 Tarn splits scalar and array proofs at 24 plan segments or 4,096 runtime
 bytes. To split sooner, set
 `proof_split_segments = 8` above the first `[[test]]` in `Tarn.toml`.
@@ -1061,7 +1072,7 @@ intended ABI. The [two layers of the specification](../README.md#how-it-is-trust
 include the core semantics and the surface definitions used by the entry.
 The macros and elaborators in [Forward.lean](../formal/Tarn/Surface/Forward.lean)
 and [StdDo.lean](../formal/Tarn/Surface/StdDo.lean) sit outside the Core Semantic TCB. Review their output with
-`tarn inspect --expanded` or prove properties of the entry with `Tarn.Spec`.
+`tarn audit --expanded` or prove properties of the entry with `Tarn.Spec`.
 The audit pins the Core Semantic TCB files and `Check.lean`. Review
 the surface library revision separately.
 
@@ -1096,10 +1107,11 @@ the shape of the source:
 `tarn build` writes the runtime, creation code and standard JSON ABI under
 `.tarn/out/`. `@[external]` supplies the method signatures and return types.
 
-`tarn export --sol` verifies the current runtime, then writes a standalone
-Solidity file with the Lean entry, theorem and SHA-256. For the starter
-project, copy `sum.sol` into your Foundry source directory. A new build
-removes the old Solidity export, so export again after rebuilding.
+Once the proof is checked, it also writes a standalone Solidity file with the
+Lean entry, theorem and SHA-256. For the starter project, copy `sum.sol` into
+your Foundry source directory. A build removes the file of the one before, and
+one that proves nothing (`--fast` or `--no-verify`) writes no new one. The other
+files above are there without a proof too.
 
 ```solidity
 pragma solidity ^0.8.20;
@@ -1136,16 +1148,16 @@ In any directory:
 tarn init --tx mycounter
 cd mycounter
 tarn check
-tarn ship
-tarn export --sol && forge test
+tarn build && forge test
+tarn audit
 ```
 
 - `tarn check` reads the contract. It is the quick one to run while you edit.
-- `tarn ship` compiles it, proves that the bytecode does what the source says
-  and audits the proofs. It takes one to two minutes, most of it the audit. The
-  last line says `fresh Tx replay passed`.
-- `tarn export --sol` writes a Solidity interface and a deployment library to
-  `out/`, and `forge test` runs `test/Mycounter.t.sol` with them.
+- `tarn build` compiles it, proves that the bytecode does what the source says
+  and writes a Solidity interface and a deployment library to `out/`.
+  `forge test` runs `test/Mycounter.t.sol` with them.
+- `tarn audit` replays every proof afresh, which takes a minute or more. The last
+  line says `fresh Tx replay passed`. Run it before you deploy or share the bytes.
 
 The first command that builds also compiles the Tarn library, if that was not
 done yet. This may take a few minutes, and `tarn` shows each module as it is
@@ -1229,16 +1241,15 @@ In `test/Mycounter.t.sol`, put a test of it before the last `}`:
     }
 ```
 
-Build and test again. A build removes the old export, so export each time:
+Build and test again:
 
 ```sh
 tarn check
-tarn ship
-tarn export --sol && forge test
+tarn build && forge test
 ```
 
-For a quicker round while you edit, `tarn build && tarn export --sol && forge test`
-leaves out the audit. The export still proves the bytes that it writes.
+This leaves out the audit, for a quicker round while you edit. The build still
+proves the bytes that it writes to the Solidity files.
 
 Where the source has a mistake, `tarn check` names the line and says what to
 write. The commonest is `let new ← old + 1`: give the literal its type, as in
@@ -1246,7 +1257,7 @@ write. The commonest is `let new ← old + 1`: give the literal its type, as in
 
 ### 4. Prove something about it
 
-`tarn ship` has proved that the bytecode does what `Main.lean` says. Whether
+`tarn build` has proved that the bytecode does what `Main.lean` says. Whether
 `Main.lean` says what you meant is for you to state. Create `formal/Spec.lean`:
 
 ```lean
@@ -1281,7 +1292,7 @@ roots = ["Main", "Statements", "Witness", "Creation", "Spec"]
 ```
 
 ```sh
-tarn inspect --claim Spec.increase_result
+tarn audit --claim Spec.increase_result
 ```
 
 This checks the proof and lists what the theorem says and rests on. Read the
@@ -1298,7 +1309,7 @@ theorem from its middle. `cd` is any call and `s` any state before it.
 calls none. `W` is 2^256. In the `simp` list `tx_storage` opens the getters and
 setters, and `tx_wp` and `tx_frame` step through the method for you.
 
-`tarn ship` does not build `Spec.lean`, so run the last command, or
+`tarn build` does not build `Spec.lean`, so run the last command, or
 `(cd formal && lake build +Spec)`, when you change either file. If the proof
 breaks after you edit `increase`, first ask whether the theorem is still true,
 then name every helper and event that the method now uses in the `simp only` list,
@@ -1314,8 +1325,8 @@ checkout:
 ```sh
 cd examples/vault
 tarn check
-tarn ship
-tarn export --sol && forge test
+tarn build && forge test
+tarn audit
 (cd formal && lake build +Spec)
 ```
 
@@ -1357,9 +1368,8 @@ put the `git`, `rev` and `subDir` of the comment there in its place.
 
 - `tarn check` elaborates `Main.lean`, which includes the reader behind
   `tx_dispatch`. It generates no code and proves nothing.
-- `tarn ship` runs `check`, `build`, `inspect`, `verify` and `audit`, and stops
-  at the first failure. A stateful project has no `[[test]]` cases: Foundry
-  tests the export.
+- `tarn build` writes the Solidity files only for bytes that it has proved. A
+  stateful project has no `[[test]]` cases: Foundry tests what the build wrote.
 - An editor marks `Witness` and `Creation` in `Statements.lean` as missing until
   the first `tarn build`, which writes them.
 - After you add a method, name it in `tx_dispatch`. `Statements.lean` stays as
@@ -1578,7 +1588,7 @@ an answer, and unwrap with `.raw` where one goes out. An `Assets` where a
 `Shares` is expected does not typecheck, and neither has a `+` until you say
 what it means. You can give your own type an instance. An instance over the
 library's types alone, such as another `HAdd U256 U256`, is refused by
-`tarn audit`, and in a stateful project by `tarn verify` too: it would change
+`tarn audit`, and in a stateful project by `tarn build` too: it would change
 what `a + b` means in a source that looks the same. An instance that the library
 already has can still be turned on without a new definition, by `open` of a
 namespace that has it `scoped` or by `let _ : C := <library instance>`. The check
@@ -1828,27 +1838,26 @@ value or less gas, or one that answers with several words, use `call` or
 
 ### See what a macro wrote
 
-`tarn inspect --expanded` prints each definition of your project that the entry
+`tarn audit --expanded` prints each definition of your project that the entry
 is made of, after all macros, with every implicit argument (`pp.explicit`), and
 then the names of the library it uses. An `opaque` or an `axiom` is there with its
 type (a `partial def` is an `opaque`), and a proof with its name. Name a definition
 to start from that one:
 
 ```sh
-tarn inspect --expanded Locker.owner.set
+tarn audit --expanded Locker.owner.set
 ```
 
 It is long for a whole contract. Read `Locker.owner.field` there for the slot,
 the offset and the size of a field, and a method for the order of its checks.
-`tarn verify` and `tarn audit` compute the selector of each method, error, event
+`tarn build` and `tarn audit` compute the selector of each method, error, event
 and `interface!` stub again from its signature, in Rust, and refuse one that
 differs.
 
 ### Export to Foundry
 
-`tarn export --sol` verifies the runtime and the constructor, building them
-first if there are none, and writes three files under `out/`. A project named
-`erc20` gets these:
+`tarn build` proves the runtime and the constructor and then writes three files
+under `out/`. A project named `erc20` gets these:
 
 | File | Contents |
 | --- | --- |
@@ -1875,16 +1884,18 @@ emit IErc20.Transfer(alice, bob, 400);
   constructor written in another way gets `deploy(bytes memory args)`, which
   appends the bytes as they are, and is not in the JSON ABI.
 - Each selector and event topic is computed again and has to be one that
-  `tarn inspect` lists.
-- A build or a refused export removes the three files. A project with
-  `raw_entry = true` has no ABI to export.
+  `tarn audit --summary` lists.
+- A build removes the three files first, and writes none after a refused proof or
+  with `--no-verify`. A project with `raw_entry = true` has no ABI to export.
+- The library in `Erc20Deploy.sol` is how a stateful project is deployed.
+  `tarn deploy` is for stateless ones.
 
 #### Say that a call succeeds
 
 A theorem such as `transfer .. = .pure out t → ..`, an `OnSuccess` or a
 `Run.wp` whose `.reverts _` arm is `True` says what a call that succeeds has
-done. A contract that always reverts satisfies it. `tarn inspect`, `tarn audit`
-and `tarn ship` warn when `formal/Spec.lean` has only such claims. For each
+done. A contract that always reverts satisfies it. `tarn audit`, also with
+`--summary`, warns when `formal/Spec.lean` has only such claims. For each
 method, add a theorem that a call under stated conditions returns:
 `Succeeds P x Q`, `∃ t, transfer .. = .pure [1] t`, or a `Run.wp` whose
 `.reverts` arm says when it may revert. The warning reads the text of that one
@@ -1892,7 +1903,7 @@ file, changes no exit code and does not check that every method has such a theor
 
 #### What an export checks
 
-An export checks what `tarn verify` checks, for exactly the bytes it writes. It
+An export is of exactly the bytes whose proof the build has checked. It
 does not replay the proofs with `leanchecker --fresh`: run `tarn audit` for that.
 `Verified.bytecode` covers the runtime and `Created.bytecode` the constructor.
 Without a constructor the library creates the contract with an ordinary ten-byte
@@ -1973,12 +1984,12 @@ call later satellites in the manifest. Deployment starts at the end of
 that list and finishes with Main. Tarn ranks passing bundles by CREATE2
 deployment gas plus `optimizer_runs` times the weighted mean execution gas.
 Without a workload it estimates execution from the call graph.
-Run `tarn profile` to see module sizes, calls and gas. An **unexecuted cut** warning means the tests missed that call site.
+Run `tarn test --profile` to see module sizes, calls and gas. An **unexecuted cut** warning means the tests missed that call site.
 Add a case that reaches it to measure its cost.
 
 `tarn build` writes Main to `.tarn/out/<name>.hex`. A bundle also has
 `sat_0.hex` and subsequent satellite files, creation code, `bundle.json`,
-`<Name>Codes.sol` and `Deploy.s.sol`. Keep these files together. Run `tarn verify` and
+`<Name>Codes.sol` and `Deploy.s.sol`. Keep these files together. Run
 `tarn audit` as usual. Each satellite gets its own proof. The theorem for
 Main assumes the exact satellite bytes at each listed address. An audit
 checks the local satellites even when you supply Main's runtime as an
@@ -1996,8 +2007,8 @@ pinned, expected, actual)` at the first that differs.
 `verify(main, satellites)` also refuses a recorded satellite address that
 Main does not call. The check speaks of the block it runs in.
 
-`tarn deploy` verifies the selected output and simulates deployment in
-Forge. For a bundle use this script in place of `export --sol`. For a real
+`tarn deploy` checks the proof of the last build and simulates deployment in
+Forge. A bundle has this script in place of the one Solidity contract. For a real
 deployment, configure a Foundry signer such as `ETH_KEYSTORE_ACCOUNT` and
 run `tarn deploy --rpc-url "$RPC_URL" --broadcast`. The chain must have
 the standard deterministic deployment proxy. The script checks the proxy,
@@ -2006,7 +2017,7 @@ creation bytes and deployed code hashes and reuses matching contracts.
 See [Automatic partitioning](design/auto-partitioning.md) for the protocol,
 proof assumptions and reproducible benchmarks.
 
-## Include application proofs in ship and audit
+## Include application proofs in the audit
 
 List public Lean theorem names at the top of `Tarn.toml`, before any
 tables. The [CLZ example](../examples/clz/Tarn.toml) uses
@@ -2015,8 +2026,8 @@ tables. The [CLZ example](../examples/clz/Tarn.toml) uses
 theorems = ["scan_correct", "same_length"]
 ```
 
-`tarn ship` and `tarn audit` build the project modules under `src/`,
-check that each listed declaration is a theorem and print its transitive
+`tarn audit` builds the project modules under `src/`,
+checks that each listed declaration is a theorem and prints its transitive
 `#print axioms` report after kernel replay. Use qualified names for
 namespaced declarations. Keep shared definitions in an imported module
 when a proof lives in a separate file. The CLI embeds `Main.lean` in its
@@ -2036,7 +2047,6 @@ project code. The audit trusts your toolchain and the library you select.
 ```sh
 tarn doctor
 tarn build
-tarn verify
 tarn audit
 cast code "$ADDRESS" --rpc-url "$RPC_URL" > deployed.hex
 tarn audit deployed.hex
@@ -2073,7 +2083,7 @@ requires exactly `[propext, Quot.sound]`.
 A single differing byte causes a nonzero exit with its zero-based offset,
 both byte values and both digests. Check the address, chain, block, build
 settings and source revision. If you've intentionally rebuilt the project,
-inspect any changed statement and run `tarn verify` to refresh it before
+inspect any changed statement and run `tarn build --proof-only` to refresh it before
 auditing again. The supplied bytes never replace the local runtime.
 
 ### Carry the theorem to Ethereum's EthLib
@@ -2166,7 +2176,7 @@ Start with `tarn init` and change one handler and its `fn` tests together.
 For a fold over a dynamic input, see [sum](../examples/highlevel/src/Main.lean).
 For several methods sharing one runtime, see [StableSwap](../benchmarks/curve-stableswap/).
 For paired scalar and packed implementations, see [SWAR](../examples/swar/).
-Run `tarn ship` and compare `tarn profile` on the same calls before
+Run `tarn build` and compare `tarn test --profile` on the same calls before
 and after an optimization. Keep a separate implementation or known answers
 to test the algorithm itself.
 

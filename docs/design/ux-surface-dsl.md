@@ -6,7 +6,7 @@ two-route example, slices, errors and an array loop.
 
 [PreludeSpec](../../formal/Tarn/Surface/PreludeSpec.lean) contains the ordinary
 definitions used by generated code. [Prelude](../../formal/Tarn/Prelude.lean)
-provides syntax and elaboration. Inspect the result with `tarn inspect`.
+provides syntax and elaboration. Inspect the result with `tarn audit --expanded`.
 See [reader](reader.md) for the source equation and [language](language.md)
 for precompile failure and word semantics.
 

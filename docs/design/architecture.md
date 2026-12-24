@@ -52,7 +52,7 @@ The following modules answer different review questions.
 
 | Question | Source |
 | --- | --- |
-| Which entry, imports and handlers participate? | Project manifest, user modules and `tarn inspect` |
+| Which entry, imports and handlers participate? | Project manifest, user modules and `tarn audit --summary` |
 | What does a surface operation compute? | `PreludeSpec`, `Types`, `Pure`, `Cursor` |
 | What input checks run? | Expanded wrapper and `PreludeABI` |
 | What output reaches the caller? | Entry, `asWords` or `response`, `DynamicReturn` |

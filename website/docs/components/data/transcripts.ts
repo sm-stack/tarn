@@ -43,20 +43,12 @@ def add (a b : U256) : Pure U256 := tarn_do
   let sum ← a + b
   return sum`,
     cwd: 'sum',
-    command: 'tarn ship',
+    command: 'tarn build && tarn audit',
     lines: [
-      { tone: 'stage', parts: ['==> check'] },
-      { tone: 'stage', parts: ['==> test'] },
-      { parts: ['Running 2 tests in revm (execution gas)'] },
       'elide',
-      { parts: [['2 passed', 'ok']] },
-      { tone: 'stage', parts: ['==> build'] },
-      { tone: 'stage', parts: ['==> inspect'] },
-      'elide',
-      { tone: 'stage', parts: ['==> verify'] },
       { parts: ['  ∀ cd own, Tarn.EVM.Runs cd own Verified.code (Tarn.EVM.ended own (Tarn.Outcome.of (add.entry cd.toCall)))'] },
       { parts: ['  Axioms ', axioms, ' · ', ['2 tamper checks passed', 'ok']] },
-      { tone: 'stage', parts: ['==> audit'] },
+      'elide',
       {
         parts: [
           '  Axioms ',
@@ -71,7 +63,7 @@ def add (a b : U256) : Pure U256 := tarn_do
     ],
     note: 'Tarn infers add(uint256,uint256) from the declaration, checks the selector and call value, and reverts on overflow. The proof covers each of these paths.',
     caption:
-      'Abridged. Each stage also prints timings, gas per test, the runtime size and its SHA-256.',
+      'Abridged. The commands also print gas per test, the runtime size and its SHA-256.',
   },
   {
     id: 'curve',

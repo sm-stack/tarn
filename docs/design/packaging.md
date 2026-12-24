@@ -9,11 +9,9 @@ bytes, runtime bytes and the ABI distinct throughout release review.
 Run these commands from the directory containing `Tarn.toml`.
 
 ```sh
-tarn inspect
 tarn test
 tarn build
-tarn verify
-tarn export --sol
+tarn audit --summary
 tarn audit
 ```
 
@@ -39,8 +37,9 @@ of the frontend, since Lean copies into memory what a process maps twice. The
 library holds the bytes that were checked in memory. See
 [interface.rs](../../src/project/interface.rs).
 
-A new build can invalidate a Solidity export.
-Regenerate downstream files from the verified winner.
+`tarn build` removes the last Solidity export and writes a new one once
+the proof of the winner is checked. With `--fast` or `--no-verify` there is
+none until `tarn build --proof-only`.
 Preserve the manifest and sources needed to reconstruct the proof.
 
 ## Creation code

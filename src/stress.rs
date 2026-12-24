@@ -105,11 +105,11 @@ inline = "never"
     .unwrap();
     let build = run(
         dir,
-        &["build", "--strict-trials", "--opt-jobs", "2", "-j", "2"],
+        &["build", "--no-verify", "--strict-trials", "--opt-jobs", "2", "-j", "2"],
     );
     assert!(build.contains("· 0 internal errors"), "{build}");
     let verify = || {
-        let log = run(dir, &["verify", "--no-cache", "-j", "2"]);
+        let log = run(dir, &["build", "--proof-only", "--no-cache", "-j", "2"]);
         assert!(
             log.contains("tarn-gen-worker pid=") && log.contains("Verified stress"),
             "{log}"
@@ -123,7 +123,7 @@ inline = "never"
         // A standalone parity check with no prebuilt benchmark dependency.
         let proof = work.join("Artifact.lean");
         let native = fs::read(&proof).unwrap();
-        let log = run_with_worker(dir, &["verify", "--no-cache", "-j", "2"], "0");
+        let log = run_with_worker(dir, &["build", "--proof-only", "--no-cache", "-j", "2"], "0");
         assert!(
             log.contains("Verified stress") && !log.contains("tarn-gen-worker pid="),
             "{log}"

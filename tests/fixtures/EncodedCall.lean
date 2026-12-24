@@ -2,7 +2,7 @@
    of examples/highlevel returns 10 for the calldata of `sum([2, 3, 5])`.
    The kernel checks that the ABI codec writes these bytes, that the
    arguments are canonical, and what the source answers. Run by
-   `highlevel_frontend` against the `Statements` that `tarn verify` writes. -/
+   `highlevel_frontend` against the `Statements` that `tarn build` writes. -/
 import Statements
 
 open Tarn Tarn.Tx

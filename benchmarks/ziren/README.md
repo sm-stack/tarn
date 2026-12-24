@@ -63,11 +63,11 @@ and checks that deployment fails.
 | Check | Wall time (s) |
 |---|---:|
 | `tarn test` | 87.61 |
-| `tarn build --strict-trials -j 2 --opt-jobs 2` | 264.67 |
-| `tarn inspect` | 39.77 |
-| `tarn verify -j 2` | 547.32 |
+| `tarn build --no-verify --strict-trials -j 2 --opt-jobs 2` | 264.67 |
+| `tarn audit --summary` | 39.77 |
+| `tarn build --proof-only -j 2` | 547.32 |
 | `tarn audit -j 2` | 390.30 |
-| `tarn profile` | 0.13 |
+| `tarn test --profile` | 0.13 |
 | `forge test -j 2 -vv` | 0.89 |
 | Anvil measurement | 1.98 |
 | `lake exe replay` | 33.47 |
@@ -89,10 +89,9 @@ export PATH="$PWD/target/release:$PATH"
 cd benchmarks/ziren
 tarn test
 tarn build --strict-trials -j 2 --opt-jobs 2
-tarn inspect
-tarn verify -j 2
+tarn audit --summary
 tarn audit -j 2
-tarn profile
+tarn test --profile
 forge test -j 2 -vv
 cargo run --release -p bench -- ziren-measure > .tarn/osaka.json
 ```

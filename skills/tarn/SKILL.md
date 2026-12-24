@@ -32,18 +32,18 @@ tarn init mycontract && cd mycontract
 tarn doctor         # checks elan, Lean 4.36.0, Lake, Cargo, Foundry, Tarn lib
 tarn check          # fast elaboration + subset check (no bytecode or proof)
 tarn test           # fast build + [[test]] cases in revm (--fuzz N compares against Lean)
-tarn build          # profile-guided layout search against [[bench]] or [[test]] fixtures
-tarn profile        # gas per call, opcode class, loop and frame of every contract (--disasm [frame] lists instructions)
-tarn inspect        # prints ABI, expanded Core entry (--expanded), safety notes, axioms
-tarn inspect --claim Main.my_spec  # what a theorem says (definitions reached) and its axioms, fails on others
-tarn verify         # checks .tarn/out/<name>.hex + 2 tamper rejections
+tarn build          # layout search against [[bench]] or [[test]] fixtures, kernel proof + 2 tamper rejections,
+                    # then .tarn/out/{<name>.abi.json,I<Name>.sol,<Name>Deploy.sol} for Forge
+tarn test --profile # gas per call, opcode class, loop and frame of every contract (--disasm [frame] lists instructions)
+tarn audit --summary                 # ABI table, entry, safety notes, axioms (--expanded: the entry as macros left it)
+tarn audit --claim Main.my_spec      # what a theorem says (definitions reached) and its axioms, fails on others
 tarn audit          # compares bytes, verifies axioms, replays with leanchecker --fresh (--checker leap|both adds leap-kernel)
-tarn ship           # runs check -> test -> build -> inspect -> verify -> audit in order
-tarn export --sol   # emits .tarn/out/I<Name>.sol and .tarn/out/<Name>Deploy.sol for Forge
+tarn deploy         # CREATE2 deployment script in Forge, a simulation without --rpc-url and --broadcast
 forge test -vv      # run full Solidity/Foundry unit, differential, and fuzz tests
 ```
 
-- Use `--fast` while iterating (`tarn build --fast`, `tarn ship --fast`).
+- While iterating use `tarn build --fast` (small search, no proof) or `--no-verify` (whole search, no proof). `tarn build --proof-only` proves the bytes already built.
+- `verify`, `inspect`, `export`, `ship` and `profile` are no longer commands. Each prints what to run in its place.
 - Bound laptop resources:
   `export LEAN_NUM_THREADS=2 CHECK_JOBS=2 CARGO_BUILD_JOBS=2 RAYON_NUM_THREADS=2`
 - Both `tarn` and `evmrun` exit `2` on unknown subcommands or invalid CLI usage.
@@ -90,8 +90,8 @@ Place all top-level keys (`name`, `entry`, `optimizer_runs`, `tarn_path` or
 **above** the first `[build]`, `[[test]]`, or `[[bench]]` table.
 
 - **Built-in revm tests (`[[test]]`)**: `tarn init` writes starter `[[test]]` cases (`fn`, `args`, `returns`, `revert`, or `calldata_file`) run by `tarn test` and `tarn test --fuzz N`.
-- **Profile-guided optimization (`[[bench]]`)**: use `[[bench]]` with `calldata_file = "fixtures/....bin"` (and optional `weight`) to drive `tarn build` layout selection and `tarn profile`.
-- **Foundry tests**: run `tarn export --sol` (emits `.tarn/out/I<Name>.sol` and `.tarn/out/<Name>Deploy.sol`) and test with `forge test` for full unit, differential, and fuzz suites.
+- **Profile-guided optimization (`[[bench]]`)**: use `[[bench]]` with `calldata_file = "fixtures/....bin"` (and optional `weight`) to drive `tarn build` layout selection and `tarn test --profile`.
+- **Foundry tests**: run `tarn build` (writes `.tarn/out/I<Name>.sol` and `.tarn/out/<Name>Deploy.sol`) and test with `forge test` for full unit, differential, and fuzz suites.
 - For contracts exceeding 24,576 B (EIP-170), set `[build] split = "auto"` and mark cold stages `@[internal]`.
 
 ## Do Not
@@ -104,7 +104,7 @@ Place all top-level keys (`name`, `entry`, `optimizer_runs`, `tarn_path` or
 
 ## Current Scope & Trust Boundary
 
-- **Two kinds of project**: this skill covers stateless `Pure` ones. For storage, events, `msg.sender` or external calls create a stateful one with `tarn init --tx <dir>` (after `v0.1.0-beta.1`, so build `tarn` from source) and follow the [stateful tutorial](https://github.com/sm-stack/tarn/blob/main/docs/user-guide.md#tutorial-your-first-stateful-contract). `import Tarn.Tx.Std` has `Ownable`, `ReentrancyGuard` and `SafeERC20` as plain functions over your own fields, and `tarn inspect --expanded [name]` prints what `storage!`, `struct!` and `interface!` defined. Hegota EIP-8141 Frame transactions are on the roadmap.
+- **Two kinds of project**: this skill covers stateless `Pure` ones. For storage, events, `msg.sender` or external calls create a stateful one with `tarn init --tx <dir>` (after `v0.1.0-beta.1`, so build `tarn` from source) and follow the [stateful tutorial](https://github.com/sm-stack/tarn/blob/main/docs/user-guide.md#tutorial-your-first-stateful-contract). `import Tarn.Tx.Std` has `Ownable`, `ReentrancyGuard` and `SafeERC20` as plain functions over your own fields, and `tarn audit --expanded [name]` prints what `storage!`, `struct!` and `interface!` defined. Hegota EIP-8141 Frame transactions are on the roadmap.
 - **Gasless model**: `Machine.lean` omits gas accounting, physical memory limits, and the 1,024-word stack limit; hashes and precompiles are abstract `Chain` parameters verified against revm/Forge.
 
 ## Deeper References

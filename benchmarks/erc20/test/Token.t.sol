@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.20;
 
-// `tarn export --sol` writes this file, with the bytes that were proved.
+// `tarn build` writes this file, with the bytes that were proved.
 import {IToken, TokenDeploy} from "../out/TokenDeploy.sol";
 
 interface Vm {

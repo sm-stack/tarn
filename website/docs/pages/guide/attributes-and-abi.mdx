@@ -59,7 +59,8 @@ checks the following.
   at least `p` fails decoding. (To reduce a full word deliberately, accept
   `U256` and call `Fp.ofWord`.)
 - **Dynamic arguments.** The wrapper decodes ABI offsets and lengths for
-  `bytes` and array arguments. Read the exact guards in `tarn inspect`.
+  `bytes` and array arguments. Read the exact guards in
+  `tarn audit --expanded`.
 
 ### Stricter than `solc`
 
@@ -124,7 +125,8 @@ shared layout. See the [`Tarn.toml` Manifest](/reference/manifest).
 ## Check what was generated
 
 ```sh
-tarn inspect
+tarn audit --summary
+tarn audit --expanded
 ```
 
 Compare the printed ABI with the interface your callers use, and read the

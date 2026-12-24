@@ -522,7 +522,7 @@ end Verified
             && Path::new("Statements.lean").exists()
             && fs::read_to_string("Statements.lean")? != statements
         {
-            return Err("Statements.lean differs from the generated proof. Inspect the changes and run tarn verify to regenerate it".into());
+            return Err("Statements.lean differs from the generated proof. Inspect the changes and run tarn build --proof-only to regenerate it".into());
         }
         write_changed("Statements.lean", &statements)?;
         let pending = if split && (!hit || artifacts.iter().any(|name| !olean(name).is_file())) {

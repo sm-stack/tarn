@@ -47,8 +47,8 @@ export PATH="$PWD/target/release:$PATH"
 cd benchmarks/zklighter
 make CHECK_JOBS=2 reference
 for project in . .tarn/mainnet; do
-  (cd "$project" && tarn test && tarn build --strict-trials -j 2 --opt-jobs 2 && tarn inspect &&
-    tarn verify -j 2 && tarn audit -j 2) || exit 1
+  (cd "$project" && tarn test && tarn build --strict-trials -j 2 --opt-jobs 2 &&
+    tarn audit --summary && tarn audit -j 2) || exit 1
 done
 forge test -vv
 ```

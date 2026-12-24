@@ -3,5 +3,5 @@ PROJECTS := bn254Add bn254Mul modexp blake2f kzgPointEval bls12G1Add bls12G2Add 
 
 .PHONY: check
 check:
-	@set -e; for p in $(PROJECTS); do (cd $$p && $(TARN) test && $(TARN) build -j 2 && $(TARN) verify -j 2 && $(TARN) audit -j 2); done
+	@set -e; for p in $(PROJECTS); do (cd $$p && $(TARN) test && $(TARN) build -j 2 && $(TARN) audit -j 2); done
 	forge test

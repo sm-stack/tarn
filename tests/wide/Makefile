@@ -20,10 +20,9 @@ layout:
 
 regen: layout
 	$(TARN) build --runs $(RUNS)
-	$(TARN) verify
 
 audit: check
-	$(TARN) inspect
+	$(TARN) audit --summary
 	$(TARN) audit
 
 scale:
@@ -43,7 +42,7 @@ scale@%:
 	for f in lakefile.toml lake-manifest.json; do \
 	  sed 's#"\.\./\.\./\.\./formal"#"$(abspath ../../formal)"#' formal/$$f > out/scale/$*/formal/$$f; done
 	cd out/scale/$*/formal && $(TIME) lake build +Main
-	cd out/scale/$* && $(TIME) $(TARN) build --runs $(RUNS)
+	cd out/scale/$* && $(TIME) $(TARN) build --no-verify --runs $(RUNS)
 	cd out/scale/$*/formal && $(TIME) lake build +Witness
 	cd out/scale/$*/formal && $(TIME) lake build +Statements
-	cd out/scale/$* && $(TIME) $(TARN) verify
+	cd out/scale/$* && $(TIME) $(TARN) build --proof-only

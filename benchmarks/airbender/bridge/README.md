@@ -69,7 +69,6 @@ make lean
 export PATH="$PWD/target/release:$PATH"
 cd benchmarks/airbender
 tarn build --strict-trials -j 2 --opt-jobs 2
-tarn verify -j 2
 tarn audit -j 2
 cd bridge
 lake exe cache get

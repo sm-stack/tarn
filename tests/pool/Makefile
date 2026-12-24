@@ -18,11 +18,10 @@ layout:
 
 regen: layout
 	$(TARN) build --runs $(RUNS)
-	$(TARN) verify
 
 # A deployed code is the runtime with the three words after it.
 audit: check
-	$(TARN) inspect
+	$(TARN) audit --summary
 	$(TARN) audit
 	printf '%s%064x%064x%064x' "$$(tr -d '\n' < out/Witness.hex)" 4660 86 7 > out/Deployed.hex
 	$(TARN) audit out/Deployed.hex

@@ -231,7 +231,7 @@ fn satellite_deployment_and_failure_trace() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
     build_example(dir, "tests/fixtures/control-arrays/bundle");
-    tarn(dir, &["verify"], true);
+    tarn(dir, &["build", "--proof-only"], true);
     let out = dir.join(".tarn/out");
     let read = |file: &str| from_hex(fs::read_to_string(out.join(file)).unwrap().trim());
     let salt = [0; 32];
@@ -278,7 +278,7 @@ fn satellite_deployment_and_failure_trace() {
     fs::write(manifest, serde_json::to_vec(&bundle).unwrap()).unwrap();
     fs::write(out.join("check.hex"), to_hex(&code)).unwrap();
     fs::write(out.join("check.creation.hex"), to_hex(&init)).unwrap();
-    let log = tarn(dir, &["verify"], false);
+    let log = tarn(dir, &["build", "--proof-only"], false);
     assert!(log.contains("trace") && log.contains("revert"), "{log}");
 }
 
@@ -288,11 +288,11 @@ fn audit_checks_the_compiled_type_even_with_identical_source() {
     let tmp = tempfile::tempdir().unwrap();
     tarn(tmp.path(), &["init", "compiled"], true);
     let dir = tmp.path().join("compiled");
-    let early = tarn(&dir, &["inspect", "--claim", "Statements.Verified.bytecode"], false);
-    assert!(early.contains("Run tarn verify first"), "{early}");
+    let early = tarn(&dir, &["audit", "--claim", "Statements.Verified.bytecode"], false);
+    assert!(early.contains("Run tarn build first"), "{early}");
     tarn(&dir, &["build", "--fast"], true);
-    tarn(&dir, &["verify"], true);
-    let claim = tarn(&dir, &["inspect", "--claim", "Statements.Verified.bytecode"], true);
+    tarn(&dir, &["build", "--proof-only"], true);
+    let claim = tarn(&dir, &["audit", "--claim", "Statements.Verified.bytecode"], true);
     for module in ["Tarn.Machine", "Tarn.Tx.Tree", "Tarn.Lang", "Tarn.Surface.Dispatch"] {
         assert!(closure_lines(&claim, module, "pinned") > 0, "{claim}");
     }
@@ -498,14 +498,14 @@ fn tx_probe_runs_nothing_of_the_project() {
     let statements = root.join("formal/Statements.lean");
     let source = fs::read_to_string(&statements).unwrap();
     fs::write(&statements, source.replace(&chosen, ENDS_PROOF)).unwrap();
-    let log = tarn(root, &["verify"], false);
+    let log = tarn(root, &["build", "--proof-only"], false);
     assert!(log.contains("in Main gives an instance of BEq for types") && !log.contains(forged), "{log}");
 
     // Without it the proof is reported, and by the probe alone.
     let path = root.join("formal/Main.lean");
     let (initializer, _) = main.split_once("instance (priority").unwrap();
     fs::write(&path, initializer).unwrap();
-    let log = tarn(root, &["verify"], true);
+    let log = tarn(root, &["build", "--proof-only"], true);
     assert!(log.contains("Verified.bytecode Tx kernel type checked [propext]"), "{log}");
     assert!(!log.contains(forged), "{log}");
 }
@@ -686,7 +686,7 @@ fn audit_rejects_an_instance_over_library_types() {
     fs::write(dir.join("Tarn.toml"), format!("{head}[[test]]\nname = \"sum\"\nfn = \"add\"\nargs = [2, 3]\nreturns = [2]\n")).unwrap();
 
     tarn(&dir, &["build", "--fast"], true);
-    tarn(&dir, &["verify"], true);
+    tarn(&dir, &["build", "--proof-only"], true);
     let log = tarn(&dir, &["audit"], false);
 
     assert!(log.contains("add in Export gives an instance of HAdd for types"), "{log}");
@@ -835,8 +835,8 @@ fn tx_inspect_expanded_prints_what_the_macros_defined() {
         tx_dispatch dispatch [take]\n";
     let tmp = tx_project(main, "", false);
 
-    let all = tarn(tmp.path(), &["inspect", "--expanded"], true);
-    let one = tarn(tmp.path(), &["inspect", "--expanded", "Store.open_.get"], true);
+    let all = tarn(tmp.path(), &["audit", "--expanded"], true);
+    let one = tarn(tmp.path(), &["audit", "--expanded", "Store.open_.get"], true);
 
     for part in [
         "def dispatch : Tarn.Tx.Tx (List Nat) :=\n  Tarn.Tx.External.dispatch dispatch.methods\n",
@@ -855,9 +855,9 @@ fn tx_inspect_expanded_prints_what_the_macros_defined() {
     }
     assert!(!one.contains("dispatch"), "{one}");
     assert!(one.contains("not printed here\n  Store.open_.field._proof_1\n"), "{one}");
-    let spun = tarn(tmp.path(), &["inspect", "--expanded", "spun"], true);
+    let spun = tarn(tmp.path(), &["audit", "--expanded", "spun"], true);
     assert!(spun.contains("opaque spin : Nat → Nat\n"), "{spun}");
-    let log = tarn(tmp.path(), &["inspect", "--expanded", "Store.nothing"], false);
+    let log = tarn(tmp.path(), &["audit", "--expanded", "Store.nothing"], false);
     assert!(log.contains("no definition Store.nothing in this project"), "{log}");
 }
 
@@ -1052,7 +1052,7 @@ theorem Verified.chosen (p : Prop) : p ∨ ¬p := Classical.em p
 fn claim_closure_enters_definitions_and_instances() {
     let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
     let tmp = claims_project();
-    let inspect = |name: &str| tarn(tmp.path(), &["inspect", "--claim", name], true);
+    let inspect = |name: &str| tarn(tmp.path(), &["audit", "--claim", name], true);
 
     let log = inspect("Spec.Hidden.byDefinition");
     for module in ["Tarn.Tx.Tree", "Tarn.Tx.Run", "Tarn.Machine", "Tarn.Lang"] {
@@ -1093,17 +1093,17 @@ fn claim_axioms_fail_closed() {
         ("wished", "Hidden.wish", "an added axiom"),
         ("disguised", "Hidden.Classical.choice.again", "an added axiom"),
     ] {
-        let log = tarn(tmp.path(), &["inspect", "--claim", &format!("Spec.Hidden.{name}")], false);
+        let log = tarn(tmp.path(), &["audit", "--claim", &format!("Spec.Hidden.{name}")], false);
         let refused = log.lines().find(|l| l.contains("REFUSED: ")).unwrap_or_else(|| panic!("{log}"));
         assert!(refused.contains(axiom) && refused.contains(why), "{refused}");
         assert!(log.contains(&format!("tarn: Hidden.{name} rests on axioms that are not allowed: ")), "{log}");
     }
 
     // Choice is a user's to use and never the compiler's.
-    let log = tarn(tmp.path(), &["inspect", "--claim", "Spec.Hidden.chosen"], true);
+    let log = tarn(tmp.path(), &["audit", "--claim", "Spec.Hidden.chosen"], true);
     assert!(log.contains("Classical.choice is used"), "{log}");
     for args in [&["Spec.Hidden.chosen", "--strict-axioms"][..], &["Spec.Verified.chosen"]] {
-        let log = tarn(tmp.path(), &[&["inspect", "--claim"], args].concat(), false);
+        let log = tarn(tmp.path(), &[&["audit", "--claim"], args].concat(), false);
         assert!(log.contains("not allowed: Classical.choice"), "{log}");
     }
 
@@ -1111,7 +1111,7 @@ fn claim_axioms_fail_closed() {
     for (name, error) in [("Spec.Hidden.wish", "is not a theorem"), ("Spec.Hidden.Good", "is not a theorem"),
         ("Spec.Hidden.absent", "no theorem of that name"), ("Absent.claim", "no module")]
     {
-        let log = tarn(tmp.path(), &["inspect", "--claim", name], false);
+        let log = tarn(tmp.path(), &["audit", "--claim", name], false);
         assert!(log.contains(error), "{log}");
     }
 }
@@ -1147,7 +1147,7 @@ fn strict_claims_refuse_an_edited_pin() {
     let client = tmp.path().join("client");
     let strict: [&[&str]; 2] = [&["Spec.word", "--strict-axioms"], &["Spec.Verified.word"]];
     for args in strict {
-        let log = tarn(&client, &[&["inspect", "--claim"], args].concat(), true);
+        let log = tarn(&client, &[&["audit", "--claim"], args].concat(), true);
         assert!(closure_lines(&log, "Tarn.Lang", "pinned") > 0);
     }
 
@@ -1155,12 +1155,12 @@ fn strict_claims_refuse_an_edited_pin() {
     let text = fs::read_to_string(&lang).unwrap();
     fs::write(lang, format!("{text}\n-- altered\n")).unwrap();
     for args in strict {
-        let log = tarn(&client, &[&["inspect", "--claim"], args].concat(), false);
+        let log = tarn(&client, &[&["audit", "--claim"], args].concat(), false);
         assert!(closure_lines(&log, "Tarn.Lang", "Tarn, DIFFERS FROM ITS PIN") > 0);
         assert!(log.contains("imports modules that differ from their pins: Tarn.Lang"), "{log}");
     }
     // A user's claim is reported and not judged.
-    let log = tarn(&client, &["inspect", "--claim", "Spec.word"], true);
+    let log = tarn(&client, &["audit", "--claim", "Spec.word"], true);
     assert!(closure_lines(&log, "Tarn.Lang", "Tarn, DIFFERS FROM ITS PIN") > 0);
 }
 
@@ -1181,14 +1181,14 @@ fn strict_claims_refuse_a_statement_over_an_unpinned_module() {
     fs::write(client.join("Spec.lean"), spec).unwrap();
     let strict: [(&str, &[&str]); 3] = [("Spec", &["--strict-axioms"]), ("Spec.Verified", &[]), ("Spec.Created", &[])];
     for (name, flag) in strict {
-        let claim = |theorem: &str, ok| tarn(&client, &[&["inspect", "--claim", &format!("{name}.{theorem}")], flag].concat(), ok);
+        let claim = |theorem: &str, ok| tarn(&client, &[&["audit", "--claim", &format!("{name}.{theorem}")], flag].concat(), ok);
         let log = claim("says", false);
         assert!(closure_lines(&log, "Tarn.Loose", "Tarn, not pinned") > 0);
         assert!(log.contains("that no pin covers: Tarn.Loose"), "{log}");
         assert_eq!(off_the_pins(&claim("proves", true)), [""; 0]);
     }
     // A user's claim is reported and not judged.
-    let log = tarn(&client, &["inspect", "--claim", "Spec.says"], true);
+    let log = tarn(&client, &["audit", "--claim", "Spec.says"], true);
     assert!(closure_lines(&log, "Tarn.Loose", "Tarn, not pinned") > 0);
 }
 
@@ -1199,7 +1199,7 @@ fn the_compilers_claims_are_all_under_pins() {
     let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
     for project in ["batch", "erc721", "permit"] {
         for claim in ["Verified", "Created"] {
-            let log = tarn(&Path::new("tests").join(project), &["inspect", "--claim", &format!("Statements.{claim}.bytecode")], true);
+            let log = tarn(&Path::new("tests").join(project), &["audit", "--claim", &format!("Statements.{claim}.bytecode")], true);
             assert!(log.starts_with(&format!("Claim {claim}.bytecode  formal/Statements.lean:")), "{log}");
             assert!(closure_lines(&log, "Tarn.Machine", "pinned") > 0);
             assert!(closure_lines(&log, "Main", "project") > 0);
@@ -1224,19 +1224,19 @@ fn strict_claims_refuse_an_edited_pin_that_is_only_imported() {
         format!("import Tarn.Surface.{module}\ntheorem Spec.Verified.sum : {sum} := rfl\ntheorem Spec.sum : {sum} := rfl\n")).unwrap();
     let refused = |module: &str| {
         for args in [&["Spec.sum", "--strict-axioms"][..], &["Spec.Verified.sum"]] {
-            let log = tarn(&client, &[&["inspect", "--claim"], args].concat(), false);
+            let log = tarn(&client, &[&["audit", "--claim"], args].concat(), false);
             // Nothing of the module is in the closure.
             let modules = log.split("\nimports (").next().unwrap();
             assert!(modules.contains("closure (") && !modules.contains(module), "{log}");
             assert!(log.contains(&format!("imports modules that differ from their pins: Tarn.Surface.{module}")), "{log}");
         }
         // A user's claim is reported and not judged.
-        let log = tarn(&client, &["inspect", "--claim", "Spec.sum"], true);
+        let log = tarn(&client, &["audit", "--claim", "Spec.sum"], true);
         assert!(log.contains(&format!("  Tarn.Surface.{module}  DIFFERS FROM ITS PIN")), "{log}");
     };
 
     spec("PreludeABI", "1 + 1 = 2");
-    let log = tarn(&client, &["inspect", "--claim", "Spec.Verified.sum"], true);
+    let log = tarn(&client, &["audit", "--claim", "Spec.Verified.sum"], true);
     assert!(log.contains("  1 pinned modules have the pinned bytes\n"), "{log}");
     let text = fs::read_to_string(&abi).unwrap();
     fs::write(&abi, format!("{text}\n-- altered\n")).unwrap();
@@ -1256,7 +1256,7 @@ fn strict_claims_refuse_another_toolchain() {
     let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
     let tmp = copied_library();
     let client = tmp.path().join("client");
-    let log = tarn(&client, &["inspect", "--claim", "Spec.word", "--strict-axioms"], true);
+    let log = tarn(&client, &["audit", "--claim", "Spec.word", "--strict-axioms"], true);
     let pin = fs::read_to_string("formal/lean-toolchain").unwrap();
     let line = log.lines().find(|l| l.starts_with("Toolchain Lean (version ")).unwrap_or_else(|| panic!("{log}"));
     assert!(line.ends_with(&format!(", {}  [pinned]", pin.trim())), "{line}");
@@ -1268,7 +1268,7 @@ fn strict_claims_refuse_another_toolchain() {
     let path = env::join_paths([bin].into_iter().chain(env::split_paths(&env::var_os("PATH").unwrap()))).unwrap();
     for args in [&["Spec.word", "--strict-axioms"][..], &["Spec.Verified.word"]] {
         let out = Command::new(env!("CARGO_BIN_EXE_tarn")).current_dir(&client).env("PATH", &path)
-            .args(["inspect", "--claim"]).args(args).output().unwrap();
+            .args(["audit", "--claim"]).args(args).output().unwrap();
         let log = String::from_utf8_lossy(&out.stderr);
         assert_eq!(out.status.code(), Some(1), "{log}");
         assert!(log.contains("the active toolchain is not the pinned") && log.contains("4.35.0"), "{log}");
@@ -1281,7 +1281,7 @@ fn strict_claims_refuse_another_toolchain() {
     fs::write(client.join("lean-toolchain"), "elsewhere/lean4:v4.36.0\n").unwrap();
     for (args, code) in [(&["Spec.word"][..], 0), (&["Spec.word", "--strict-axioms"], 1)] {
         let out = Command::new(env!("CARGO_BIN_EXE_tarn")).current_dir(&client).env("PATH", &path)
-            .args(["inspect", "--claim"]).args(args).output().unwrap();
+            .args(["audit", "--claim"]).args(args).output().unwrap();
         let log = String::from_utf8_lossy(&out.stdout);
         assert_eq!(out.status.code(), Some(code), "{log}{}", String::from_utf8_lossy(&out.stderr));
         assert!(log.contains("elsewhere/lean4:v4.36.0  [DIFFERS FROM THE PIN"), "{log}");
@@ -1303,14 +1303,14 @@ fn claims_refuse_a_shadow_of_the_toolchain() {
         let path = tmp.path().join(file);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(&path, "").unwrap();
-        let log = tarn(&client, &["inspect", "--claim", "Spec.word"], false);
+        let log = tarn(&client, &["audit", "--claim", "Spec.word"], false);
         assert!(log.contains(&format!("reserved root module name {root}")) && !log.contains("Claim "), "{file}: {log}");
         fs::remove_file(&path).unwrap();
         if path.parent().unwrap() != client {
             fs::remove_dir_all(path.ancestors().find(|p| p.ends_with(root)).unwrap()).unwrap();
         }
     }
-    tarn(&client, &["inspect", "--claim", "Spec.word"], true);
+    tarn(&client, &["audit", "--claim", "Spec.word"], true);
 }
 
 /// A file that starts with `module` hides the body of a definition and a
@@ -1333,11 +1333,11 @@ fn claims_enter_the_private_part_of_a_module() {
         theorem Spec.bad : 1 = 2 := Sealed.bad\n").unwrap();
 
     for claim in ["Sealed.good", "Spec.good"] {
-        let log = tarn(&client, &["inspect", "--claim", claim], true);
+        let log = tarn(&client, &["audit", "--claim", claim], true);
         assert!(unpinned(&log, "Sealed.anything").is_some_and(|l| l.ends_with("via Sealed.Good")), "{log}");
     }
     for claim in ["Sealed.bad", "Spec.bad"] {
-        let log = tarn(&client, &["inspect", "--claim", claim], false);
+        let log = tarn(&client, &["audit", "--claim", claim], false);
         assert!(log.contains("REFUSED: a proof is missing"), "{log}");
     }
 }
@@ -1355,12 +1355,12 @@ fn claims_of_a_stateless_project() {
     let line = text.lines().count() + 2;
     fs::write(&main, format!("{text}\ndef limit : Nat := 9\ntheorem capped : limit = 9 := rfl\n")).unwrap();
 
-    let log = tarn(&dir, &["inspect", "--claim", "Spec.small"], true);
+    let log = tarn(&dir, &["audit", "--claim", "Spec.small"], true);
     assert!(log.starts_with("Claim Spec.small  src/Spec.lean:2\n"), "{log}");
     assert!(unpinned(&log, "Lib.fits").is_some_and(|l| l.contains("src/Lib.lean:2 ")), "{log}");
     assert!(closure_lines(&log, "Tarn.Lang", "pinned") > 0);
 
-    let log = tarn(&dir, &["inspect", "--claim", "Main.capped", "--strict-axioms"], true);
+    let log = tarn(&dir, &["audit", "--claim", "Main.capped", "--strict-axioms"], true);
     assert!(unpinned(&log, "limit").is_some_and(|l| l.contains(&format!("src/Main.lean:{line} "))), "{log}");
 }
 
@@ -1440,7 +1440,7 @@ tx_deploys create Verified.runtime code witness cuts
 end Created
 ";
 
-/// Only what `verify` has just proved is exported, and a refusal leaves no
+/// Only what the build has just proved is exported, and a refusal leaves no
 /// file of an earlier export behind.
 #[test]
 fn tx_export_requires_a_proof_of_the_exact_bytes() {
@@ -1449,7 +1449,7 @@ fn tx_export_requires_a_proof_of_the_exact_bytes() {
     let root = tmp.path();
     let files = ["Fault.abi.json", "IFault.sol", "FaultDeploy.sol"].map(|f| root.join("out").join(f));
     let refused = |why: &str| {
-        let log = tarn(root, &["export", "--sol"], false);
+        let log = tarn(root, &["build", "--proof-only"], false);
         assert!(log.contains(why), "{log}");
         assert!(files.iter().all(|f| !f.exists()), "{why}");
     };
@@ -1457,7 +1457,7 @@ fn tx_export_requires_a_proof_of_the_exact_bytes() {
     // A build without a theorem.
     refused("missing compiled Verified.bytecode");
     fs::write(root.join("formal/Statements.lean"), PROVED).unwrap();
-    tarn(root, &["export", "--sol"], true);
+    tarn(root, &["build", "--proof-only"], true);
     let [abi, interface, library] = files.each_ref().map(|f| fs::read_to_string(f).unwrap());
     let creation = fs::read_to_string(root.join("out/Creation.hex")).unwrap();
     assert!(library.contains(&format!("hex\"{}\"", creation.trim())), "{library}");
@@ -1537,10 +1537,10 @@ fn tx_export_requires_a_proof_of_the_exact_bytes() {
     tamper(&[("Witness", 0), ("Creation", start)], Some(("Witness", code)), "`decide`");
     tamper(&[("Creation", 0)], Some(("Creation", &prologue)), "`decide`");
 
-    tarn(root, &["export", "--sol"], true);
+    tarn(root, &["build", "--proof-only"], true);
     assert_eq!(fs::read_to_string(&files[2]).unwrap(), library);
     // What a build replaces is no longer exported.
-    tarn(root, &["build"], true);
+    tarn(root, &["build", "--no-verify"], true);
     assert!(files.iter().all(|f| !f.exists()));
 }
 
@@ -1639,7 +1639,7 @@ fn an_embedded_name_cannot_add_a_premise() {
     // The first name is what the second one closes the premise with.
     let text = text.replacen("def childCode", "def c : List Nat := [0x5f, 0x5f, 0xf3]\ndef childCode", 1);
     fs::write(&main, text.replace("childCode", forged)).unwrap();
-    tarn(root, &["build"], true);
+    tarn(root, &["build", "--no-verify"], true);
     fs::write(root.join("formal/Statements.lean"), PROVED.replace("childCode", forged)).unwrap();
 
     let log = tarn(root, &["audit"], false);

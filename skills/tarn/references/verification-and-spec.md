@@ -42,7 +42,7 @@ Given `bytecode : Computes code fun cd => Outcome.of (entry cd)`, which `Verifie
 ### Single-shot loop verification
 Run `plain_kernel f` once for the definition and rewrite with `rw [f.stdCore]` before loop verification. Supply `vcgen invariants` with a predicate over the loop index, loop state, and call. Early `break` passes its state directly to post-loop `require!` and `return` in one `vcgen` pass (see `formal/Test/NewtonSpecTest.lean`).
 
-Add `theorems = ["my_spec"]` at the top of `Tarn.toml` so `tarn ship` and `tarn audit` check the theorem and report its transitive axioms (`[propext, Classical.choice, Quot.sound]` via `Std.WP`).
+Add `theorems = ["my_spec"]` at the top of `Tarn.toml` so `tarn audit` checks the theorem and reports its transitive axioms (`[propext, Classical.choice, Quot.sound]` via `Std.WP`).
 
 ## 3. Built-in `tarn test` & Foundry Testing Workflow
 
@@ -59,12 +59,11 @@ name = "short call"
 fn = "add"
 revert = ""
 ```
-Run `tarn test` (or `tarn test --fuzz 128` to differentially fuzz against the Lean evaluator) and `tarn profile` to inspect per-call and per-loop gas.
+Run `tarn test` (or `tarn test --fuzz 128` to differentially fuzz against the Lean evaluator) and `tarn test --profile` to inspect per-call and per-loop gas.
 
 For production contracts, export the verified runtime and run Foundry (`forge test`):
 ```sh
-tarn build
-tarn export --sol   # emits .tarn/out/I<Name>.sol and .tarn/out/<Name>Deploy.sol
+tarn build          # proves, then writes .tarn/out/I<Name>.sol and .tarn/out/<Name>Deploy.sol
 forge test -vv
 ```
 Import both generated files in Solidity tests (`import {ISum} from "../.tarn/out/ISum.sol";` and `import {SumDeploy} from "../.tarn/out/SumDeploy.sol";`, then `sum = SumDeploy.deploy();`).

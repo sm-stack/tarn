@@ -6,6 +6,11 @@
 //!
 //! A graph is the text `formal/Tarn/Surface/Export.lean` prints.
 //!
+//! The commands of a project are in `project`, and `tarn --help` lists them.
+//! It leaves out the ones below, which are for compiler development: `lean`,
+//! `evm`, `fragment`, `frame-plan`, `mutants`, `inject`, `inline`, `yul`,
+//! `pack` and `opcodes`.
+//!
 //!   tarn lean <graph> <outdir> <name> [search]       bytecode inside the subset Lean models, straight-line
 //!                                                     and looped, each with its witness; for a kernel
 //!                                                     that branches or loops on an input, one build with
@@ -1640,7 +1645,9 @@ fn main() {
     let count = |i: usize| or_refuse(args[i].parse::<usize>().map_err(|_| format!("expected a number, got {:?}", args[i])));
     let options = |args: &[String]| or_refuse(options(args));
     match args.get(1).map(String::as_str) {
-        Some("deploy" | "doctor" | "ethlib" | "inspect" | "audit" | "init" | "ship" | "check" | "build" | "test" | "profile" | "verify" | "export" | "--help" | "-h") => project::run(&args[1..]),
+        Some("init" | "check" | "build" | "test" | "audit" | "deploy" | "doctor" | "ethlib" | "--help" | "-h"
+            // Removed. The project driver says what took their place.
+            | "verify" | "inspect" | "export" | "ship" | "profile") => project::run(&args[1..]),
         Some("__candidate") if args.len() >= 4 => {
             report_broken();
             lean(&args[2], &args[3], "code", &codegen::Options { project: true, ..options(&args[4..]) }, Copies { save_cost: true, ..sharing(&args[4..]) }, None, "called", &[], None)

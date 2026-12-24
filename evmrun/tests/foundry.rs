@@ -1,4 +1,4 @@
-//! Each JSON ABI that `tarn export --sol` writes for a stateful project,
+//! Each JSON ABI that `tarn build` writes for a stateful project,
 //! against the one that solc gives for the interface beside it. Run by
 //! `make -C tests/foundry check`, which writes both.
 use serde_json::{json, Value};

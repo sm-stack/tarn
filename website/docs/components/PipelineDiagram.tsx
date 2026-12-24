@@ -86,7 +86,7 @@ const stages: Stage[] = [
       </>,
       <>
         Macros and elaborators sit outside the Core Semantic TCB. Read their output with{' '}
-        <code>tarn inspect --expanded</code>.
+        <code>tarn audit --expanded</code>.
       </>,
       <>One IR serves scalar and array code. No compiler option selects it.</>,
     ],

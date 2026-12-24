@@ -29,7 +29,8 @@ fn lake_guard() -> std::sync::MutexGuard<'static, ()> {
 }
 
 fn tarn(dir: &Path, args: &[&str], success: bool) -> String {
-    if success && args.first() == Some(&"audit") {
+    let looks = args.iter().any(|a| matches!(*a, "--summary" | "--expanded" | "--claim"));
+    if success && args.first() == Some(&"audit") && !looks {
         let mut args = args.to_vec();
         args.push("--test-reuse-lib");
         return tarn_command(dir, &args, success);
@@ -152,8 +153,8 @@ fn usage_errors_exit_with_two_and_manifest_errors_with_one() {
     manifest("returns = []");
 
     // Act and assert: the command line.
-    for args in [&["build", "--runs", "x"][..], &["build", "--runs"], &["build", "--keep-failed", "--keep-failed"],
-        &["test", "--fuzz", "0"], &["verify", "--keep-failed"], &["init"], &["inspect", "--claim"]] {
+    for args in [&["build", "--no-verify", "--runs", "x"][..], &["build", "--no-verify", "--runs"], &["build", "--no-verify", "--keep-failed", "--keep-failed"],
+        &["test", "--fuzz", "0"], &["audit", "--keep-failed"], &["init"], &["audit", "--claim"]] {
         let (code, log) = refused(dir, args);
         assert_eq!(code, Some(2), "{args:?}\n{log}");
         assert!(!log.contains("error ·"), "{args:?}\n{log}");
@@ -167,7 +168,7 @@ fn usage_errors_exit_with_two_and_manifest_errors_with_one() {
         ("returns = []\n[build]\nframes = ['no name']", "build.frames must contain Lean names"),
     ] {
         manifest(test);
-        let (code, log) = refused(dir, &["build"]);
+        let (code, log) = refused(dir, &["build", "--no-verify"]);
         assert_eq!(code, Some(1), "{test}\n{log}");
         assert!(log.starts_with("tarn: config error · [E012]") && log.contains(why), "{test}\n{log}");
     }
@@ -176,7 +177,7 @@ fn usage_errors_exit_with_two_and_manifest_errors_with_one() {
 #[test]
 fn optimizer_jobs_must_be_positive_and_unique() {
     let temp = tempfile::tempdir().unwrap();
-    for command in ["build", "verify", "audit"] {
+    for command in ["build", "audit"] {
         for value in ["0", "-1", "invalid"] {
             let log = tarn(temp.path(), &[command, "--opt-jobs", value], false);
             assert!(
@@ -234,15 +235,15 @@ def pair (cd : Call) (s : Prelude.BytesSlice) : May Nat := kernel_do
 "#;
     let opted_in = raw.replace("precompileWord", "Precompiles.tryWord");
     let verify = || {
-        tarn(dir, &["build"], true);
+        tarn(dir, &["build", "--no-verify"], true);
         tarn(dir, &["test"], true);
-        tarn(dir, &["verify"], true);
+        tarn(dir, &["build", "--proof-only"], true);
     };
     fs::write(&source, format!("{header}{standard}")).unwrap();
     verify();
 
     fs::write(&source, format!("{header}{raw}")).unwrap();
-    let log = tarn(dir, &["build"], false);
+    let log = tarn(dir, &["build", "--no-verify"], false);
     for part in ["[E004]", "63/64", "OOG", "throw []", "Precompiles.tryWord"] {
         assert!(log.contains(part), "{log}");
     }
@@ -307,9 +308,9 @@ returns = [1]
         ),
     )
     .unwrap();
-    tarn(dir, &["build", "-j", "1", "--opt-jobs", "2"], true);
+    tarn(dir, &["build", "--no-verify", "-j", "1", "--opt-jobs", "2"], true);
     tarn(dir, &["test"], true);
-    tarn(dir, &["verify", "-j", "1", "--opt-jobs", "2"], true);
+    tarn(dir, &["build", "--proof-only", "-j", "1", "--opt-jobs", "2"], true);
 
     // "abc" is an invalid pairing coordinate. A speculative call can
     // consume nearly all forwarded gas even if digest still returns.
@@ -357,7 +358,7 @@ fn optimizer_jobs_preserve_release_sha256() {
     let build = |jobs: &str| {
         let log = tarn(
             dir,
-            &["build", "-j", "1", "--opt-jobs", jobs, "--no-cache"],
+            &["build", "--no-verify", "-j", "1", "--opt-jobs", jobs, "--no-cache"],
             true,
         );
         assert!(log.contains("passing candidates") && !log.contains("cache hit"));
@@ -809,8 +810,8 @@ revert = ""
             lake.contains("maxHeartbeats = 2200000") && lake.contains("tarn.kernelSeconds = 35")
         );
         run(&["build", "--fast"]);
-        let profile = run(&["profile"]);
-        let proof = run(&["verify"]);
+        let profile = run(&["test", "--profile"]);
+        let proof = run(&["build", "--proof-only"]);
         assert!(proof.contains("Tarn.Outcome.of (contract.entry cd.toCall)"));
         let statements = fs::read_to_string(dir.join(".tarn/Statements.lean")).unwrap();
         assert!(statements.contains("theorem encodedCall"), "{statements}");
@@ -824,7 +825,7 @@ revert = ""
                 log.contains("revert 0x5aed9cff at src/Main.lean:6"),
                 "{log}"
             );
-            run(&["export", "--sol"]);
+            run(&["build", "--proof-only"]);
             let sol = fs::read_to_string(dir.join(".tarn/out/routes.sol")).unwrap();
             for method in [
                 "first(bytes calldata",
@@ -866,12 +867,12 @@ def contract (cd : Call) : May (List Word) := kernel_do
                 )
                 .unwrap();
                 run(&["build", "--fast"]);
-                run(&["verify"]);
+                run(&["build", "--proof-only"]);
             }
             let load_loop = mix.replace("  require! n < 8", "  let n := (zeros 3)[x]");
             fs::write(&main, load_loop).unwrap();
             run(&["build", "--fast"]);
-            run(&["verify"]);
+            run(&["build", "--proof-only"]);
             // Ordinary Nat addition can overflow even when the load itself fits.
             fs::write(
                 &main,
@@ -913,7 +914,7 @@ def length (len : Word) : May Result := kernel_do
             )
             .unwrap();
             run(&["build", "--fast"]);
-            run(&["verify"]);
+            run(&["build", "--proof-only"]);
         } else {
             fs::write(
                 dir.join("src/Extra.lean"),
@@ -929,7 +930,7 @@ def verify [CallCtx] (pk msg sig : BytesSlice) : May Bool := kernel_do
             .unwrap();
             fs::write(&main, "import Extra\n").unwrap();
             run(&["build", "--fast"]);
-            run(&["verify"]);
+            run(&["build", "--proof-only"]);
             let spans = fs::read_to_string(dir.join(".tarn/Export.source")).unwrap();
             assert!(spans.contains("abi src/Extra.lean:3"), "{spans}");
             fs::write(
@@ -1205,10 +1206,10 @@ returns = [12,7,5,33,21]
     )
     .unwrap();
     tarn(dir, &["build", "--fast"], true);
-    tarn(dir, &["profile"], true);
+    tarn(dir, &["test", "--profile"], true);
     let frames = fs::read_to_string(dir.join(".tarn/Export.frames")).unwrap();
     assert_eq!(frames, "sumPair\nlocalWord");
-    assert!(tarn(dir, &["verify"], true).contains("[propext, Quot.sound]"));
+    assert!(tarn(dir, &["build", "--proof-only"], true).contains("[propext, Quot.sound]"));
 
     // Relocation can give two reads of the same graph node distinct ROM
     // offsets. Duplicate the image and repoint just the first PUSH2.
@@ -1221,7 +1222,7 @@ returns = [12,7,5,33,21]
     assert_eq!(code.matches(&old).count(), 2);
     let relocated = code.replacen(&old, &new, 1);
     fs::write(path, format!("{relocated}{table}{table}")).unwrap();
-    assert!(tarn(dir, &["verify"], true).contains("[propext, Quot.sound]"));
+    assert!(tarn(dir, &["build", "--proof-only"], true).contains("[propext, Quot.sound]"));
 }
 
 // The caller keeps the payload region, but drops its header from the
@@ -1289,8 +1290,8 @@ returns = [11,5,9]
     )
     .unwrap();
     assert!(tarn(dir, &["build", "--fast"], true).contains("sat_0"));
-    assert!(tarn(dir, &["profile"], true).contains("1 STATICCALL"));
-    let proof = tarn(dir, &["verify"], true);
+    assert!(tarn(dir, &["test", "--profile"], true).contains("1 STATICCALL"));
+    let proof = tarn(dir, &["build", "--proof-only"], true);
     assert!(proof.contains("codeAt") && proof.contains("[propext, Quot.sound]"));
     assert!(tarn(dir, &["audit"], true).contains("kernel replay passed"));
 }
@@ -1399,9 +1400,9 @@ returns = [0]
         }
         fs::write(&manifest, &text).unwrap();
         assert!(tarn(&dir, &["build", "--fast"], true).contains("sat_0"));
-        let profile = tarn(&dir, &["profile"], true);
+        let profile = tarn(&dir, &["test", "--profile"], true);
         assert!(profile.contains("2600 gas (call overhead)"));
-        let proof = tarn(&dir, &["verify"], true);
+        let proof = tarn(&dir, &["build", "--proof-only"], true);
         assert!(proof.contains("codeAt") && proof.contains("[propext, Quot.sound]"));
         if name == "power" {
             let missed = text
@@ -1409,7 +1410,7 @@ returns = [0]
                 .replace("returns = [\"7\"]", "revert = \"\"");
             fs::write(&manifest, missed).unwrap();
             tarn(&dir, &["build", "--fast"], true);
-            assert!(tarn(&dir, &["profile"], true).contains("unexecuted cut Main → cold"));
+            assert!(tarn(&dir, &["test", "--profile"], true).contains("unexecuted cut Main → cold"));
         }
     }
 }
@@ -1508,7 +1509,7 @@ returns = ["{expected}"]
     }
     fs::write(&manifest, text).unwrap();
     let build = if array {
-        tarn(&dir, &["build"], true)
+        tarn(&dir, &["build", "--no-verify"], true)
     } else {
         tarn(&dir, &["build", "--fast"], true)
     };
@@ -1534,7 +1535,7 @@ returns = ["{expected}"]
     for module in sats.iter().chain([&bundle["main"]]) {
         assert!(module["bytes"].as_u64().unwrap() <= limit);
     }
-    let profile = tarn(&dir, &["profile"], true);
+    let profile = tarn(&dir, &["test", "--profile"], true);
     assert!(profile.contains("STATICCALLs"));
     // Keep full large-bundle replay available for stress runs.
     if array || std::env::var_os("TARN_SMOKE_LARGE_PROOF").is_some() {
@@ -1658,8 +1659,8 @@ revert = "42"
         };
         fs::write(dir.join("src/Main.lean"), program).unwrap();
         fs::write(dir.join("Tarn.toml"), cases).unwrap();
-        tarn(dir, &["build"], true);
-        tarn(dir, &["verify"], true);
+        tarn(dir, &["build", "--no-verify"], true);
+        tarn(dir, &["build", "--proof-only"], true);
         let proof = fs::read_to_string(dir.join(".tarn/Artifact.lean")).unwrap();
         assert!(proof.contains("turnJump_to"));
         tarn(dir, &["audit", ".tarn/out/scan.hex"], true);
@@ -1832,7 +1833,7 @@ revert = ""
         } else {
             "200 runs"
         };
-        let built = run(&["build"]);
+        let built = run(&["build", "--no-verify"]);
         assert!(built.contains(expected));
         let base = dir.join(".tarn/out").join(name);
         assert!(base.with_extension(proof).exists());
@@ -1862,7 +1863,7 @@ revert = ""
         };
         assert!(tests.contains("PASS") && tests.contains(" gas)"));
         assert_eq!(fs::read_to_string(&hex).unwrap(), runtime);
-        let report = run(&["profile"]);
+        let report = run(&["test", "--profile"]);
         // Profile retains the negative tests. PGO excludes them when
         // there is at least one successful call.
         let mut returns = report
@@ -1953,9 +1954,9 @@ revert = ""
             }
         }
         let certificate = if name == "records" {
-            run(&["export", "--sol"])
+            run(&["build", "--proof-only"])
         } else {
-            run(&["verify"])
+            run(&["build", "--proof-only"])
         };
         let digest = Sha256::digest(evmrun::from_hex(&runtime));
         assert!(certificate.contains(&format!("{digest:x}")));
@@ -2042,7 +2043,7 @@ returns=[2]
                 HELPERS.replace("0x12345678", "0x12345679"),
             )
             .unwrap();
-            assert!(tarn(&dir, &["profile"], false).contains("source or runtime changed"));
+            assert!(tarn(&dir, &["test", "--profile"], false).contains("source or runtime changed"));
             assert!(tarn(&dir, &["test"], false).contains("0x12345679 at src/Field.lean:15"));
         }
         if name == "array" {
@@ -2059,7 +2060,7 @@ returns=[2]
                 ARRAY.replace("  if n ≥ 8 then throw []\n", ""),
             )
             .unwrap();
-            assert!(tarn(&dir, &["profile"], false).contains("source or runtime changed"));
+            assert!(tarn(&dir, &["test", "--profile"], false).contains("source or runtime changed"));
             let diagnostic = tarn(&dir, &["build", "--fast"], false);
             assert!(
                 diagnostic.contains("src/Main.lean:9")
@@ -2071,13 +2072,13 @@ returns=[2]
             assert!(certificate.contains("GenArr (structured)"));
             let main = dir.join("src/Main.lean");
             run(&["build", "--fast"]);
-            let report = run(&["profile"]);
+            let report = run(&["test", "--profile"]);
             assert!(report.contains("src/Main.lean:10  guarded array write"));
             assert!(report.contains("src/Main.lean:11  guarded array read"));
             let bounded = GUARDED.replace("  let a :=", "  require! i < n\n  let a :=");
             fs::write(&main, bounded).unwrap();
             run(&["build", "--fast"]);
-            let report = run(&["profile"]);
+            let report = run(&["test", "--profile"]);
             assert!(!report.contains("guarded array"), "{report}");
 
             // Keep the early exit and the six-turn cascade on the same Lake project.
@@ -2111,12 +2112,12 @@ returns=[5]
                 ),
             )
             .unwrap();
-            let build = run(&["build"]);
+            let build = run(&["build", "--no-verify"]);
             assert!(build.contains("Selected cascade (--cascade 1)"), "{build}");
             assert!(fs::read_to_string(base.with_extension("rewrite"))
                 .unwrap()
                 .starts_with("UNROLL\n"));
-            run(&["verify"]);
+            run(&["build", "--proof-only"]);
             assert!(
                 fs::read_to_string(dir.join(".tarn/Artifact.modules"))
                     .unwrap()
@@ -2127,7 +2128,7 @@ returns=[5]
             assert!(run(&["audit"]).contains("kernel replay passed"));
         }
         if name == "router" {
-            run(&["export", "--sol"]);
+            run(&["build", "--proof-only"]);
             assert!(!dir.join(".tarn/out/bundle.json").exists());
             forge_router(&dir);
             let mut flipped = evmrun::from_hex(&runtime);
@@ -2158,13 +2159,13 @@ returns=[5]
             fs::remove_file(extra).unwrap();
             fs::write(&hex, corrupt).unwrap();
             assert!(tarn(&dir, &["audit"], false).contains("runtime mismatch at byte 1"));
-            assert!(!tarn(&dir, &["verify"], false).contains("Verified router"));
-            assert!(run(&["build", "--runs", "0"]).contains("0 runs"));
+            assert!(!tarn(&dir, &["build", "--proof-only"], false).contains("Verified router"));
+            assert!(run(&["build", "--no-verify", "--runs", "0"]).contains("0 runs"));
             fs::write(&manifest, cases.replace("returns = [5]", "returns = [6]")).unwrap();
             assert!(tarn(&dir, &["test"], false).contains("FAIL"));
-            assert!(tarn(&dir, &["build"], false).contains("two plus three"));
+            assert!(tarn(&dir, &["build", "--no-verify"], false).contains("two plus three"));
             fs::write(&manifest, cases.split("[[test]]").next().unwrap()).unwrap();
-            let fallback = run(&["build"]);
+            let fallback = run(&["build", "--no-verify"]);
             assert!(fallback.contains("modelled gas") && !fallback.contains("Measured revm"));
             fs::write(
                 dir.join("src/Main.lean"),
@@ -2279,7 +2280,7 @@ returns = [428717762, 643076643, 1071794405, 1500512167]
             env!("CARGO_MANIFEST_DIR")
         );
         fs::write(dir.join("Tarn.toml"), manifest).unwrap();
-        let build = tarn(dir, &["build"], true);
+        let build = tarn(dir, &["build", "--no-verify"], true);
         let check_score = |label: &str, (gas, bytes): (u64, usize)| {
             let prefix = format!("{label} · ");
             let (cost, size) = build.lines()
@@ -2302,7 +2303,7 @@ returns = [428717762, 643076643, 1071794405, 1500512167]
         }
         let marker = dir.join(format!(".tarn/out/{name}.refinement"));
         assert_eq!(marker.exists(), refined);
-        let verify = tarn(dir, &["verify"], true);
+        let verify = tarn(dir, &["build", "--proof-only"], true);
         assert!(
             verify.contains("∀ cd own, Tarn.EVM.Runs cd own Verified.code (Tarn.EVM.ended own (Tarn.Outcome.of (contract cd.toCall)))")
         );
@@ -2317,7 +2318,7 @@ returns = [428717762, 643076643, 1071794405, 1500512167]
         if name == "bits" {
             assert!(tarn(dir, &["audit", "0xfe"], false).contains("runtime mismatch"));
             fs::write(&marker, "unexpected").unwrap();
-            assert!(tarn(dir, &["verify"], false).contains("invalid refinement plan"));
+            assert!(tarn(dir, &["build", "--proof-only"], false).contains("invalid refinement plan"));
             let fast = tarn(dir, &["build", "--fast"], true);
             assert!(!marker.exists() && !fast.contains("Selected library"));
         }
@@ -2339,10 +2340,10 @@ fn frontend_control_cursor() {
         );
         fs::write(dir.join("Tarn.toml"), manifest).unwrap();
         tarn(dir, &["check"], true);
-        tarn(dir, &["build"], true);
+        tarn(dir, &["build", "--no-verify"], true);
         let log = tarn(dir, &["test", "--fuzz", "64"], true);
         assert!(log.contains("PASS") && log.contains("64 passed · Lean vs revm"));
-        assert!(tarn(dir, &["verify"], true).contains("∀ cd own, Tarn.EVM.Runs cd own Verified.code"));
+        assert!(tarn(dir, &["build", "--proof-only"], true).contains("∀ cd own, Tarn.EVM.Runs cd own Verified.code"));
         // Audit replays Export, every Artifact module and Statements with leanchecker.
         assert!(tarn(dir, &["audit"], true).contains(
             "Axioms [propext, Quot.sound] · 2 tamper checks passed · kernel replay passed"
@@ -2621,7 +2622,7 @@ def contract (cd : Call) : May (List Word) := kernel_do
             assert!(!dir.join(".tarn").join(file).exists(), "{file}");
         }
     }
-    tarn(dir, &["build"], true);
+    tarn(dir, &["build", "--no-verify"], true);
     // `test` fuzzes the fast layout. Exercise the optimized bytes we
     // actually audit on both sides, including the short out-of-bounds read.
     let runtime = fs::read_to_string(dir.join(".tarn/out/join.hex")).unwrap();
@@ -2637,7 +2638,7 @@ def contract (cd : Call) : May (List Word) := kernel_do
     }
     let log = tarn(dir, &["test", "--fuzz", "64"], true);
     assert!(log.contains("64 passed · Lean vs revm"));
-    assert!(tarn(dir, &["verify"], true).contains("∀ cd own, Tarn.EVM.Runs cd own Verified.code"));
+    assert!(tarn(dir, &["build", "--proof-only"], true).contains("∀ cd own, Tarn.EVM.Runs cd own Verified.code"));
     let proof = fs::read_to_string(dir.join(".tarn/Artifact.lean")).unwrap();
     for rule in [
         "ArrayJoin.count_to",
@@ -2674,14 +2675,14 @@ fn direct_branches_dispatch_and_skip_fallible_calls() {
     let dir = temp.path();
     let name = fixture(dir, "tests/fixtures/direct-branches", |_| {});
     tarn(dir, &["test"], true);
-    tarn(dir, &["build", "--strict-trials"], true);
+    tarn(dir, &["build", "--no-verify", "--strict-trials"], true);
     let plan = fs::read_to_string(dir.join(format!(".tarn/out/{name}.plan"))).unwrap();
     // Three selectors need two forks. Both the single call and the
     // two calls sharing a computed argument need one fork each.
     for (op, count) in [("FORK", 4), ("ONCE", 7), ("SKIP", 7), ("LOOP", 0), ("HEAD", 0)] {
         assert_eq!(plan.lines().filter(|s| s.split_whitespace().next() == Some(op)).count(), count, "{plan}");
     }
-    tarn(dir, &["verify"], true);
+    tarn(dir, &["build", "--proof-only"], true);
 }
 
 #[test]
@@ -2691,12 +2692,12 @@ fn checked_square_preserves_panic_order() {
     let dir = temp.path();
     let name = fixture(dir, "tests/fixtures/checked-square", |_| {});
     tarn(dir, &["test"], true);
-    tarn(dir, &["build", "--strict-trials"], true);
+    tarn(dir, &["build", "--no-verify", "--strict-trials"], true);
     let witness = fs::read_to_string(dir.join(format!(".tarn/out/{name}.rewrite"))).unwrap();
     for op in ["shrby ", "JOIN "] {
         assert!(witness.lines().any(|line| line.starts_with(op)), "{witness}");
     }
-    tarn(dir, &["verify"], true);
+    tarn(dir, &["build", "--proof-only"], true);
 }
 
 #[test]
@@ -2735,8 +2736,8 @@ fn fast_build_streams_all_36_sphincs_endpoints() {
 // The example Makefiles invoke the full differential tests by exact name.
 fn osaka_build(dir: &Path, example: &str, configure: impl FnOnce(&mut toml::Table)) -> Vec<u8> {
     let name = fixture(dir, &format!("examples/{example}"), configure);
-    tarn(dir, &["build"], true);
-    tarn(dir, &["verify"], true);
+    tarn(dir, &["build", "--no-verify"], true);
+    tarn(dir, &["build", "--proof-only"], true);
     let main = format!(".tarn/out/{name}.hex");
     let rom = format!(".tarn/out/{name}.rom.hex");
     let mut args = vec!["audit", main.as_str()];
@@ -2845,7 +2846,7 @@ fn osaka_rom() {
     let dir = tmp.path();
     let external = osaka_build(dir, "rom", |_| {});
     tarn(dir, &["test"], true);
-    tarn(dir, &["profile"], true);
+    tarn(dir, &["test", "--profile"], true);
     let read = |ext: &str| {
         evmrun::from_hex(
             &fs::read_to_string(dir.join(format!(".tarn/out/twiddle.{ext}"))).unwrap(),
@@ -2876,7 +2877,7 @@ fn osaka_rom() {
     let msg = tarn(dir, &["audit", ".tarn/out/twiddle.hex", "bad.hex"], false);
     assert!(msg.contains("ROM mismatch"), "{msg}");
     fs::write(dir.join(".tarn/out/twiddle.rom.hex"), bad).unwrap();
-    let msg = tarn(dir, &["verify"], false);
+    let msg = tarn(dir, &["build", "--proof-only"], false);
     assert!(msg.contains("proof generation failed"), "{msg}");
 
     // Even a consistent new CREATE2 address must still match the Lean literal.
@@ -2887,7 +2888,7 @@ fn osaka_rom() {
         &evmrun::to_hex(addr.as_slice()),
     );
     fs::write(dir.join(".tarn/out/twiddle.hex"), relinked).unwrap();
-    let msg = tarn(dir, &["verify"], false);
+    let msg = tarn(dir, &["build", "--proof-only"], false);
     assert!(msg.contains("bad packed table"), "{msg}");
 
     let inline = osaka_build(dir, "rom", |c| c["build"]["external_rom"] = false.into());
@@ -3050,8 +3051,8 @@ returns = [{answer}]
             ),
         )
         .unwrap();
-        tarn(dir, &["build"], true);
-        let log = tarn(dir, &["profile"], true);
+        tarn(dir, &["build", "--no-verify"], true);
+        let log = tarn(dir, &["test", "--profile"], true);
         let gas: u64 = log
             .split_once("Total gas ")
             .unwrap()
@@ -3083,7 +3084,7 @@ def demo (cd : Call) : May (List Word) := kernel_do
     let (auto, plan) = run(hot, "", answer);
     assert_eq!(plan, "step");
     assert!(auto < baseline && auto <= plain);
-    assert!(tarn(dir, &["verify"], true).contains("[propext, Quot.sound]"));
+    assert!(tarn(dir, &["build", "--proof-only"], true).contains("[propext, Quot.sound]"));
 
     let repeated = r#"import Tarn.Prelude
 open Tarn.Prelude
@@ -3101,7 +3102,7 @@ def demo (cd : Call) : May (List Word) := kernel_do
     let (shared, plan) = run(repeated, "max_module_bytes = 120", 79300);
     assert_eq!(plan, "+step");
     assert!(expanded < shared);
-    assert!(tarn(dir, &["verify"], true).contains("[propext, Quot.sound]"));
+    assert!(tarn(dir, &["build", "--proof-only"], true).contains("[propext, Quot.sound]"));
     assert!(tarn(dir, &["audit"], true).contains("kernel replay passed"));
 }
 
@@ -3204,7 +3205,7 @@ contract NestedTest {{
 }
 
 fn check_nested(dir: &Path, shared: bool, forge: bool) {
-    tarn(dir, &["build"], true);
+    tarn(dir, &["build", "--no-verify"], true);
     let out = dir.join(".tarn/out");
     let bundle: serde_json::Value =
         serde_json::from_slice(&fs::read(out.join("bundle.json")).unwrap()).unwrap();
@@ -3224,7 +3225,7 @@ fn check_nested(dir: &Path, shared: bool, forge: bool) {
         );
         print!("{log}");
     }
-    let profile = tarn(dir, &["profile"], true);
+    let profile = tarn(dir, &["test", "--profile"], true);
     for i in 0..sats.len() {
         assert!(
             profile.contains(&format!("sat_{i} · 1 STATICCALLs")),
@@ -3329,9 +3330,9 @@ fn highlevel_frontend() {
         tarn(&dir, &["test"], true);
         // These assertions inspect fresh trial diagnostics on repeated runs too.
         let build = if subdir == "baby" {
-            tarn(&dir, &["build", "--no-cache"], true)
+            tarn(&dir, &["build", "--no-verify", "--no-cache"], true)
         } else {
-            tarn(&dir, &["build"], true)
+            tarn(&dir, &["build", "--no-verify"], true)
         };
         if subdir == "baby" {
             // Arbitrary calldata has no field or scalar range guarantees.
@@ -3343,10 +3344,10 @@ fn highlevel_frontend() {
         }
         if subdir != "refinement" {
             let name = format!("examples/highlevel/{subdir}");
-            optimized_budget(name.trim_end_matches('/'), &tarn(&dir, &["profile"], true));
+            optimized_budget(name.trim_end_matches('/'), &tarn(&dir, &["test", "--profile"], true));
         }
         // Refresh the proof when a previous run built different bytes.
-        tarn(&dir, &["verify"], true);
+        tarn(&dir, &["build", "--proof-only"], true);
         let audit = tarn(&dir, &["audit"], true);
         assert!(audit.contains("Axioms [propext, Quot.sound]"), "{audit}");
         assert!(audit.contains("kernel replay passed"), "{audit}");
@@ -3387,12 +3388,12 @@ fn a_table_that_reads_as_a_copy_needs_a_rom() {
     assert!(source.contains(entry));
     fs::write(&main, source.replace(entry, "if i = 0 then 0x5b3c else i")).unwrap();
 
-    let refused = tarn(dir, &["build", "--strict-trials"], false);
+    let refused = tarn(dir, &["build", "--no-verify", "--strict-trials"], false);
     let mut config = inline.parse::<toml::Table>().unwrap();
     config.remove("test");
     fs::write(dir.join("Tarn.toml"), toml::to_string(&config).unwrap()).unwrap();
-    tarn(dir, &["build", "--strict-trials"], true);
-    let verified = tarn(dir, &["verify"], true);
+    tarn(dir, &["build", "--no-verify", "--strict-trials"], true);
+    let verified = tarn(dir, &["build", "--proof-only"], true);
 
     assert!(refused.contains("[E018] src/Main.lean:14:4 in products: ") && refused.contains("external_rom = true"), "{refused}");
     assert!(verified.contains("[propext, Quot.sound]"), "{verified}");
@@ -3442,7 +3443,7 @@ revert = ""
     .unwrap();
     tarn(dir, &["test"], true);
     tarn(dir, &["build", "--fast"], true);
-    tarn(dir, &["verify"], true);
+    tarn(dir, &["build", "--proof-only"], true);
 
     for (signature, diagnostic) in [
         ("accept(uint8)(uint256)", "Nat parameters only support uint256 or bytes32"),
@@ -3478,8 +3479,8 @@ fn highlevel_types() {
         fixture(dir, &format!("{root}/{name}"), |_| {});
         tarn(dir, &["check"], true);
         tarn(dir, &["test"], true);
-        let build = tarn(dir, &["build"], true);
-        let profile = tarn(dir, &["profile"], true);
+        let build = tarn(dir, &["build", "--no-verify"], true);
+        let profile = tarn(dir, &["test", "--profile"], true);
         let audit = tarn(dir, &["audit"], true);
         assert!(audit.contains("Axioms [propext, Quot.sound]"), "{audit}");
         assert!(audit.contains("kernel replay passed"), "{audit}");
@@ -3538,7 +3539,7 @@ fn cached_build_and_proof_replay() {
     fs::write(&runtime, "00").unwrap();
     assert!(!build());
     assert_eq!(fs::read_to_string(&runtime).unwrap(), bytes);
-    let verify = || tarn(dir, &["verify", "-j", "2"], true).contains("generation cache hit");
+    let verify = || tarn(dir, &["build", "--proof-only", "-j", "2"], true).contains("generation cache hit");
     assert!(!verify());
     let manifest = work.join("Artifact.modules");
     let modules = fs::read_to_string(&manifest).unwrap();
@@ -3596,7 +3597,7 @@ fn a_reused_search_restores_every_kind_of_winner() {
             fs::read_to_string(root.join(project).join("Tarn.toml")).unwrap().parse().unwrap();
         manifest["tarn_path"] = root.to_str().unwrap().into();
         fs::write(dir.join("Tarn.toml"), toml::to_string(&manifest).unwrap()).unwrap();
-        assert!(!tarn(dir, &["build", "-j", "1"], true).contains("search reused"));
+        assert!(!tarn(dir, &["build", "--no-verify", "-j", "1"], true).contains("search reused"));
         let first = products(dir);
         assert!(first.keys().any(|name| name.ends_with(wins)), "{project}");
         let source = dir.join("src/Main.lean");
@@ -3605,17 +3606,17 @@ fn a_reused_search_restores_every_kind_of_winner() {
             let text = fs::read_to_string(&source).unwrap();
             fs::write(&source, edit.replace("{}", &text)).unwrap();
             fs::remove_file(dir.join(format!(".tarn/{module}.source"))).unwrap();
-            let log = tarn(dir, &["build", "-j", "1"], true);
+            let log = tarn(dir, &["build", "--no-verify", "-j", "1"], true);
             // Assert
             assert!(log.contains("search reused") && log.contains("Trials · 0 attempted"), "{log}");
             let reused = products(dir);
             let place = fs::read(dir.join(format!(".tarn/{module}.source"))).unwrap();
-            tarn(dir, &["build", "-j", "1", "--no-cache"], true);
+            tarn(dir, &["build", "--no-verify", "-j", "1", "--no-cache"], true);
             assert_eq!(products(dir), reused, "{project}");
             assert_eq!(fs::read(dir.join(format!(".tarn/{module}.source"))).unwrap(), place);
             assert!(!moves || first != reused, "{project}");
         }
-        assert!(tarn(dir, &["verify", "-j", "1"], true).contains("Verified"));
+        assert!(tarn(dir, &["build", "--proof-only", "-j", "1"], true).contains("Verified"));
     }
 }
 
@@ -3644,7 +3645,7 @@ fn a_comment_edit_reuses_the_search() {
     fs::write(dir.join("Tarn.toml"), manifest).unwrap();
     let build = |text: &str, flags: &[&str]| {
         fs::write(&source, text).unwrap();
-        let log = tarn(dir, &[&["build", "-j", "1"], flags].concat(), true);
+        let log = tarn(dir, &[&["build", "--no-verify", "-j", "1"], flags].concat(), true);
         let reused = log.contains("search reused");
         assert_eq!(reused, log.contains("Trials · 0 attempted"), "{log}");
         reused
@@ -3674,10 +3675,10 @@ fn a_comment_edit_reuses_the_search() {
     }
     assert!(!build(&format!("-- damaged\n{ARRAY}"), &[]));
     // The proof text is that of the first build. Lake checks it again.
-    tarn(dir, &["verify", "-j", "1"], true);
+    tarn(dir, &["build", "--proof-only", "-j", "1"], true);
     let artifact = fs::read(dir.join(".tarn/Artifact.lean")).unwrap();
     assert!(build(&edited, &[]));
-    assert!(tarn(dir, &["verify", "-j", "1"], true).contains("Proof generation cache hit"));
+    assert!(tarn(dir, &["build", "--proof-only", "-j", "1"], true).contains("Proof generation cache hit"));
     assert_eq!(fs::read(dir.join(".tarn/Artifact.lean")).unwrap(), artifact);
 }
 
@@ -3891,13 +3892,13 @@ fn highlevel_returns() {
     let run = |args: &[&str]| tarn(dir, args, true);
     run(&["check"]);
     run(&["test", "--fuzz", "60"]);
-    run(&["build", "-j", "1"]);
-    optimized_budget("tests/fixtures/mixed-returns", &run(&["profile"]));
+    run(&["build", "--no-verify", "-j", "1"]);
+    optimized_budget("tests/fixtures/mixed-returns", &run(&["test", "--profile"]));
     let audit = run(&["audit"]);
     assert!(audit.contains("contract.entry.response cd"), "{audit}");
     assert!(audit
         .contains("Axioms [propext, Quot.sound] · 2 tamper checks passed · kernel replay passed"));
-    run(&["export", "--sol"]);
+    run(&["build", "--proof-only"]);
     let base = dir.join(".tarn/out/mixed");
     let abi: serde_json::Value =
         serde_json::from_slice(&fs::read(base.with_extension("abi.json")).unwrap()).unwrap();
@@ -3998,7 +3999,7 @@ def trim (bs : BytesSlice) : May BytesSlice := kernel_do
     .unwrap();
     tarn(dir, &["test"], true);
     tarn(dir, &["build", "--fast"], true);
-    assert!(tarn(dir, &["verify"], true).contains("Tarn.Kernel.GenArr"));
+    assert!(tarn(dir, &["build", "--proof-only"], true).contains("Tarn.Kernel.GenArr"));
     assert!(tarn(dir, &["audit"], true).contains("kernel replay passed"));
 
     // Force proof generation to check each damaged exit against the same kernel.
@@ -4006,7 +4007,7 @@ def trim (bs : BytesSlice) : May BytesSlice := kernel_do
     let code = evmrun::from_hex(&fs::read_to_string(&path).unwrap());
     for (_, altered) in damaged_exits(&code) {
         fs::write(&path, altered).unwrap();
-        let msg = tarn(dir, &["verify"], false);
+        let msg = tarn(dir, &["build", "--proof-only"], false);
         assert!(msg.contains("invalid dynamic return"), "{msg}");
     }
 }
@@ -4053,7 +4054,7 @@ def next (x : U256) := (x, x + 1, x + 2)
     .unwrap();
     tarn(dir, &["test"], true);
     tarn(dir, &["build", "--fast"], true);
-    tarn(dir, &["verify"], true);
+    tarn(dir, &["build", "--proof-only"], true);
     assert!(tarn(dir, &["audit"], true).contains("kernel replay passed"));
 }
 
@@ -4223,7 +4224,7 @@ fn split_pgo_replays_and_pins_each_winner() {
         fs::write(dir.join("Tarn.toml"), toml::to_string(&project).unwrap()).unwrap();
         let out = dir.join(".tarn/out");
         let build = |jobs: &str| {
-            let log = tarn(dir, &["build", "--verify-ir", "--no-cache", "--opt-jobs", jobs], true);
+            let log = tarn(dir, &["build", "--no-verify", "--verify-ir", "--no-cache", "--opt-jobs", jobs], true);
             assert!(
                 log.contains("Split PGO") && log.contains("Main + 1 satellites"),
                 "{log}"
@@ -4247,7 +4248,7 @@ fn split_pgo_replays_and_pins_each_winner() {
         }
         if name == "split-pgo" {
             assert_eq!(manifest, build("4"));
-            let log = tarn(dir, &["profile"], true);
+            let log = tarn(dir, &["test", "--profile"], true);
             assert!(
                 log.contains("gas (revert)") && log.contains("advance · 16 entries"),
                 "{log}"
@@ -4272,7 +4273,7 @@ fn split_pgo_replays_and_pins_each_winner() {
     }
 }
 
-/// The numbers of one row of the frames of `tarn profile`: its contract, its
+/// The numbers of one row of the frames of `tarn test --profile`: its contract, its
 /// frame, exclusive and inclusive gas.
 fn frame_row(line: &str) -> Option<(&str, &str, u64, u64)> {
     let fields: Vec<_> = line.trim().split(" · ").collect();
@@ -4293,11 +4294,11 @@ fn a_profile_adds_up_over_every_contract() {
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path();
         let name = fixture(dir, path, |_| {});
-        tarn(dir, &["build", "--opt-jobs", "1"], true);
+        tarn(dir, &["build", "--no-verify", "--opt-jobs", "1"], true);
 
         // Act
-        let log = tarn(dir, &["profile", "--disasm"], true);
-        let missing = tarn(dir, &["profile", "--disasm", "absent"], false);
+        let log = tarn(dir, &["test", "--profile", "--disasm"], true);
+        let missing = tarn(dir, &["test", "--profile", "--disasm", "absent"], false);
 
         // Assert: the frames of a call spend what the call cost.
         let mut calls: Vec<(u64, Vec<_>)> = vec![];
@@ -4346,7 +4347,7 @@ fn a_refused_witness_names_its_frame_and_line() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     fixture(dir, "tests/fixtures/satellite-loop", |_| {});
-    tarn(dir, &["build", "--opt-jobs", "1"], true);
+    tarn(dir, &["build", "--no-verify", "--opt-jobs", "1"], true);
     for (file, row, changed, place) in [
         ("sat_0", "RET 30 : 4 5", "RET 30 : 5 5", "src/Main.lean:14:16 in cubeAt: the checker refuses the instruction AND"),
         ("sat_0", "CALL 3 13 :", "CALL 3 12 :", "src/Main.lean:14:16 in cubeAt: the call of the function is not at its entry"),
@@ -4359,7 +4360,7 @@ fn a_refused_witness_names_its_frame_and_line() {
         fs::write(&plan, honest.replace(row, changed)).unwrap();
 
         // Act
-        let log = tarn(dir, &["verify"], false);
+        let log = tarn(dir, &["build", "--proof-only"], false);
         fs::write(&plan, honest).unwrap();
 
         // Assert
@@ -4368,7 +4369,7 @@ fn a_refused_witness_names_its_frame_and_line() {
             assert!(!log.contains(raw), "{raw} in\n{log}");
         }
     }
-    tarn(dir, &["verify"], true);
+    tarn(dir, &["build", "--proof-only"], true);
 }
 
 // The satellite has no satellite of its own and hashes no calldata. Only its
@@ -4387,8 +4388,8 @@ fn satellite_loop_passes_scratch_to_a_word_leaf() {
     fs::write(dir.join("Tarn.toml"), manifest.replace("../../..", root.to_str().unwrap())).unwrap();
 
     // Act
-    let build = tarn(dir, &["build", "--opt-jobs", "2"], true);
-    let verify = tarn(dir, &["verify"], true);
+    let build = tarn(dir, &["build", "--no-verify", "--opt-jobs", "2"], true);
+    let verify = tarn(dir, &["build", "--proof-only"], true);
 
     // Assert
     assert!(build.contains("Main + 1 satellites"), "{build}");
@@ -4427,7 +4428,7 @@ fn satellite_loop_passes_scratch_to_a_word_leaf() {
         let forged = plan.replace(line(start), &line(start).replacen(own, wrong, 1));
         assert_ne!(forged, plan);
         fs::write(out.join("sat_0.plan"), forged).unwrap();
-        let refused = tarn(dir, &["verify", "--no-cache"], false);
+        let refused = tarn(dir, &["build", "--proof-only", "--no-cache"], false);
         assert!(refused.contains("proof generation failed") && refused.contains(why), "{refused}");
     }
     fs::write(out.join("sat_0.plan"), &plan).unwrap();
@@ -4463,8 +4464,8 @@ selector = "0x95270080"
 args = [41]
 returns = [42]
 "#, env!("CARGO_MANIFEST_DIR"))).unwrap();
-    tarn(dir, &["build", "--opt-jobs", "2"], true);
-    tarn(dir, &["verify"], true);
+    tarn(dir, &["build", "--no-verify", "--opt-jobs", "2"], true);
+    tarn(dir, &["build", "--proof-only"], true);
     let hex = fs::read_to_string(dir.join(".tarn/out/guards.hex")).unwrap();
     let world = evmrun::World::new(&evmrun::from_hex(hex.trim()));
     let mut data = evmrun::from_hex("95270080");
@@ -4513,10 +4514,10 @@ selector = "01020304"
 args = [17,0]
 returns = [17]
 "#, env!("CARGO_MANIFEST_DIR"))).unwrap();
-    tarn(dir, &["build", "--opt-jobs", "2"], true);
-    let cached = tarn(dir, &["build", "--verify-ir"], true);
+    tarn(dir, &["build", "--no-verify", "--opt-jobs", "2"], true);
+    let cached = tarn(dir, &["build", "--no-verify", "--verify-ir"], true);
     assert!(cached.contains("cache hit"), "{cached}");
-    tarn(dir, &["verify"], true);
+    tarn(dir, &["build", "--proof-only"], true);
 }
 
 #[test]
@@ -4541,7 +4542,7 @@ returns = [3]
     for mode in [&[][..], &["--fast"][..]] {
         let out = Command::new(env!("CARGO_BIN_EXE_tarn"))
             .env("TARN_STRICT_CANDIDATES", "1").current_dir(dir)
-            .args(["build", "--opt-jobs", "1"]).args(mode).output().unwrap();
+            .args(["build", "--no-verify", "--opt-jobs", "1"]).args(mode).output().unwrap();
         let error = String::from_utf8_lossy(&out.stderr);
         assert!(!out.status.success());
         assert!(error.contains("optimizer candidate") && error.contains("deliberately wrong")
@@ -4568,14 +4569,14 @@ def check (cd : Call) : May (List Word) := kernel_do
 
     // Act and assert: no strict flag is needed, and Lean says who is wrong.
     manifest("[[test]]\nname = \"declared\"\nargs = [1]\nreturns = [3]\n");
-    let log = tarn(dir, &["build", "--opt-jobs", "1"], false);
+    let log = tarn(dir, &["build", "--no-verify", "--opt-jobs", "1"], false);
     assert!(log.contains("tarn: workload error · ") && log.contains("test 'declared' failed in revm")
         && log.contains("so returns in Tarn.toml is wrong"), "{log}");
     assert!(!log.contains("Skipping trial") && !dir.join(".tarn/out/wrong.hex").exists(), "{log}");
     assert!(kept().is_empty());
 
     // The flag keeps what is not a bug of the compiler.
-    let log = tarn(dir, &["build", "--opt-jobs", "1", "--keep-failed"], false);
+    let log = tarn(dir, &["build", "--no-verify", "--opt-jobs", "1", "--keep-failed"], false);
     let [trial] = &kept()[..] else { panic!("{log}") };
     assert!(log.contains("Kept 1 failed trial in .tarn/failed ("), "{log}");
     for file in ["graph", "flags", "error", "code.ir", "code.facts", "code.hex"] {
@@ -4585,7 +4586,7 @@ def check (cd : Call) : May (List Word) := kernel_do
 
     // A bench that declares nothing and reverts.
     manifest("[[bench]]\nname = \"silent\"\nargs = [10]\n");
-    let log = tarn(dir, &["build", "--opt-jobs", "1"], false);
+    let log = tarn(dir, &["build", "--no-verify", "--opt-jobs", "1"], false);
     assert!(log.contains("workload error") && log.contains("The Lean source reverts here too"), "{log}");
 
     // An unknown frame and an unknown method, before the first trial.
@@ -4601,7 +4602,7 @@ def check (cd : Call) : May (List Word) := kernel_do
 
     // The same source with an honest manifest.
     manifest("[[test]]\nname = \"right\"\nargs = [1]\nreturns = [2]\n[[test]]\nname = \"over\"\nargs = [10]\nrevert = \"\"\n");
-    tarn(dir, &["build", "--opt-jobs", "1"], true);
+    tarn(dir, &["build", "--no-verify", "--opt-jobs", "1"], true);
 }
 
 #[test]
@@ -4625,7 +4626,7 @@ fn h1a_split_pgo_with_hash_feeding_helper() {
     let input = value.as_str().unwrap().parse::<U256>().unwrap().to_be_bytes::<32>();
     *value = U256::from_be_bytes(evmrun::keccak(&input)).to_string().into();
     fs::write(dir.join("Tarn.toml"), toml::to_string(&project).unwrap()).unwrap();
-    let log = tarn(dir, &["build", "--opt-jobs", "1"], true);
+    let log = tarn(dir, &["build", "--no-verify", "--opt-jobs", "1"], true);
     assert!(log.contains("Split PGO") && log.contains("Main + 1 satellites"), "{log}");
     assert!(!log.contains("invalid FN header"), "{log}");
     // The same graph can produce an extended header in a single contract.
@@ -4634,7 +4635,7 @@ fn h1a_split_pgo_with_hash_feeding_helper() {
     tarn(&dir.join(".tarn"), &["__candidate", "Export.graph", "landed", "--land", "1", "--simplify", "0"], true);
     let plan = fs::read_to_string(trial.join("code.plan")).unwrap();
     assert!(plan.lines().any(|l| l.starts_with("FN ") && l.split_whitespace().count() == 8), "{plan}");
-    tarn(dir, &["verify"], true);
+    tarn(dir, &["build", "--proof-only"], true);
 }
 
 #[test]
@@ -4716,16 +4717,16 @@ returns = [46]
         ),
     )
     .unwrap();
-    tarn(dir, &["build", "--verify-ir"], true);
+    tarn(dir, &["build", "--no-verify", "--verify-ir"], true);
     let path = dir.join(".tarn/out/demo.rewrite");
     let witness = fs::read_to_string(&path).unwrap();
     assert_eq!(witness.matches("STATE ").count(), 2, "{witness}");
     assert!(!dir.join(".tarn/Planned.lean").exists());
-    assert!(tarn(dir, &["verify"], true).contains("[propext, Quot.sound]"));
+    assert!(tarn(dir, &["build", "--proof-only"], true).contains("[propext, Quot.sound]"));
     let bad = witness.replacen("STATE 0 1", "STATE 1 1", 1);
     assert_ne!(witness, bad);
     fs::write(path, bad).unwrap();
-    let err = tarn(dir, &["verify"], false);
+    let err = tarn(dir, &["build", "--proof-only"], false);
     assert!(err.contains("Simplify.cloned"), "{err}");
 }
 
@@ -4769,7 +4770,7 @@ inline = "never"
         ),
     )
     .unwrap();
-    tarn(root, &["build", "--verify-ir"], true);
+    tarn(root, &["build", "--no-verify", "--verify-ir"], true);
     let witness = fs::read_to_string(root.join(".tarn/out/demo.rewrite")).unwrap();
     assert_eq!(
         witness
@@ -4778,7 +4779,7 @@ inline = "never"
             .count(),
         6
     );
-    assert!(tarn(root, &["verify"], true).contains("[propext, Quot.sound]"));
+    assert!(tarn(root, &["build", "--proof-only"], true).contains("[propext, Quot.sound]"));
 }
 
 #[test]
@@ -4806,7 +4807,7 @@ open Tarn.Surface
 "#,
     )
     .unwrap();
-    let out = tarn(dir, &["inspect"], true);
+    let out = tarn(dir, &["audit", "--summary"], true);
     for detail in [
         "ABI routing table",
         "bump  bump(uint256) → (uint256)  1",
@@ -4857,10 +4858,10 @@ fn h3_calldata_files_for_tests_and_benchmarks() {
         tests.contains("PASS  test-hex") && tests.contains("PASS  test-bin"),
         "{tests}"
     );
-    let build = tarn(&dir, &["build"], true);
+    let build = tarn(&dir, &["build", "--no-verify"], true);
     assert!(build.contains("2 weighted benchmarks"), "{build}");
     fs::write(dir.join("fixtures/add.bin"), [0; 4]).unwrap();
-    let log = tarn(&dir, &["build"], false);
+    let log = tarn(&dir, &["build", "--no-verify"], false);
     assert!(log.contains("expected return"), "{log}");
     fs::write(&manifest, config + "args=[]\n").unwrap();
     let log = tarn(&dir, &["test"], false);
@@ -4886,7 +4887,7 @@ fn h3_static_split_without_workload() {
         "name='pair'\nentry='tablePair'\ntarn_path='{}'\nmax_heartbeats=32000000\n[build]\nsplit='auto'\n",
         root.display()
     )).unwrap();
-    let log = tarn(dir, &["build", "--opt-jobs", "2"], true);
+    let log = tarn(dir, &["build", "--no-verify", "--opt-jobs", "2"], true);
     assert!(
         log.contains("Split static") && log.contains("Main + 1 satellites"),
         "{log}"
@@ -4895,7 +4896,7 @@ fn h3_static_split_without_workload() {
         !log.contains("0 distinct layouts") && !log.contains("Skipping split layout"),
         "{log}"
     );
-    tarn(dir, &["verify"], true);
+    tarn(dir, &["build", "--proof-only"], true);
 }
 
 #[test]
@@ -4940,13 +4941,13 @@ def start (n : Nat) : May (List Nat) := kernel_do
     .unwrap();
     tarn(dir, &["test"], true);
     tarn(dir, &["build", "--fast"], true);
-    let log = tarn(dir, &["verify"], true);
+    let log = tarn(dir, &["build", "--proof-only"], true);
     assert!(log.contains("Axioms [propext, Quot.sound]"), "{log}");
 }
 
 #[test]
 #[ignore = "requires Lake and fresh kernel replay"]
-fn init_ship_pipeline() {
+fn a_new_project_passes_every_command_as_it_is() {
     let temp = tempfile::tempdir().unwrap();
     tarn(temp.path(), &["init", "starter"], true);
     let dir = temp.path().join("starter");
@@ -4958,35 +4959,33 @@ fn init_ship_pipeline() {
     let config = dir.join("Tarn.toml");
     let manifest = fs::read_to_string(&config).unwrap();
     fs::write(&config, format!("theorems = [\"Proof.identity\"]\n{manifest}")).unwrap();
-    let out = tarn(&dir, &["ship", "--fast", "--runs", "0"], true);
-    let stages: Vec<_> = out.lines().filter_map(|s| s.strip_prefix("==> ")).collect();
-    assert_eq!(
-        stages,
-        ["check", "test", "build", "inspect", "verify", "audit"]
-    );
-    for expected in [
-        "2 passed",
-        "Built starter (fast",
-        "add(uint256,uint256)",
-        "Safety notes (unchecked & wrapping)",
-        "Verified starter",
-        "User theorems",
-        "Proof.identity' does not depend on any axioms",
-        "Audit passed",
-        "fresh replay of all modules",
+    let export = dir.join(".tarn/out/starter.sol");
+
+    let check = tarn(&dir, &["check"], true);
+    let test = tarn(&dir, &["test"], true);
+    let fast = tarn(&dir, &["build", "--fast"], true);
+    assert!(!export.exists(), "nothing unproved is exported");
+    let build = tarn(&dir, &["build", "--runs", "0"], true);
+    let again = tarn(&dir, &["build", "--runs", "0"], true);
+    let summary = tarn(&dir, &["audit", "--summary"], true);
+    // Without the shortcut of `tarn`, so that the library is replayed too.
+    let audit = tarn_command(&dir, &["audit"], true);
+
+    for (log, expected) in [
+        (&check, "Checked starter"), (&test, "2 passed"),
+        (&fast, "Built starter (fast"), (&fast, "Not proved."),
+        (&build, "Built starter (0 runs"), (&build, "Verified starter"),
+        (&build, "Exported IStarter and Starter"),
+        // An export is no part of what the build caches.
+        (&again, "Built starter (cache hit"), (&again, "Verified starter"),
+        (&summary, "add(uint256,uint256)"), (&summary, "Safety notes (unchecked & wrapping)"),
+        (&audit, "User theorems"), (&audit, "Proof.identity' does not depend on any axioms"),
+        (&audit, "Audit passed"), (&audit, "fresh replay of all modules"),
     ] {
-        assert!(out.contains(expected), "{out}");
+        assert!(log.contains(expected), "{expected}\n{log}");
     }
-    let file = dir.join("Tarn.toml");
-    let bad = fs::read_to_string(&file)
-        .unwrap()
-        .replace("returns = [5]", "returns = [6]");
-    fs::write(file, bad).unwrap();
-    let failed = tarn(&dir, &["ship"], false);
-    assert!(
-        failed.contains("FAIL  two plus three") && !failed.contains("==> build"),
-        "{failed}"
-    );
+    assert!(!fast.contains("Verified starter"), "{fast}");
+    assert!(export.is_file());
 }
 
 #[test]
@@ -5026,7 +5025,7 @@ open Tarn.Surface
 "#,
     )
     .unwrap();
-    let out = tarn(dir, &["inspect"], true);
+    let out = tarn(dir, &["audit", "--summary"], true);
     let notes = out
         .split_once("Safety notes (unchecked & wrapping)")
         .unwrap()
@@ -5062,7 +5061,7 @@ open Tarn.Surface
         "import Helper\nopen Tarn.Surface\n@[external] def add (a : U256) : Pure U256 := pure a\n",
     )
     .unwrap();
-    let empty = tarn(dir, &["inspect"], true);
+    let empty = tarn(dir, &["audit", "--summary"], true);
     assert!(
         empty.contains("Safety notes (unchecked & wrapping)\n  none\n"),
         "{empty}"

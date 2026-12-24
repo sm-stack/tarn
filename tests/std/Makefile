@@ -8,7 +8,7 @@ TARN := ../../target/release/tarn
 
 check: regen
 	cd formal && lake build +Spec +Negative
-	$(TARN) inspect --claim Spec.LockerSpec.withdraw_ends --strict-axioms
+	$(TARN) audit --claim Spec.LockerSpec.withdraw_ends --strict-axioms
 	cd ../.. && cargo test --offline --release -p evmrun --test std -- --ignored
 
 layout:
@@ -19,8 +19,7 @@ layout:
 
 regen: layout
 	$(TARN) build --runs $(RUNS)
-	$(TARN) verify
 
 audit: check
-	$(TARN) inspect
+	$(TARN) audit --summary
 	$(TARN) audit

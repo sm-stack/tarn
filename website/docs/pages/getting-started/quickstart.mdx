@@ -1,6 +1,6 @@
 ---
 title: Quickstart
-description: Create a Tarn project, run tarn ship, test in Foundry, and audit deployed bytecode.
+description: Create a Tarn project, prove it with tarn build, test in Foundry, and audit deployed bytecode.
 showAskAi: false
 ---
 
@@ -61,24 +61,25 @@ Foundry (`forge test`) below.
 `Pure U256` means the function can read calldata, return one unsigned word, or
 revert. Bind checked actions with `←` and pure values with `:=`.
 
-## Ship it
+## Build and audit it
 
 ```sh
-tarn ship
+tarn test
+tarn build
+tarn audit
 ```
 
-`tarn ship` runs six stages in order and stops at the first failure:
+Each command stops at its first failure:
 
-| Stage | What it checks |
+| Command | What it checks |
 | --- | --- |
-| `check` | Elaborates the entry and validates the supported subset. |
-| `test` | Runs configured revm checks on a fast build. |
-| `build` | Searches layouts against your `[[bench]]` fixtures and selects the cheapest runtime. |
-| `inspect` | Prints the expanded Core entry, ABI, safety notes, and axioms. |
-| `verify` | Checks `Verified.bytecode` and confirms two altered runtimes are rejected. |
-| `audit` | Compares bytes against `Verified.code` and replays all modules with `leanchecker --fresh`. |
+| `tarn test` | Runs the `[[test]]` cases in revm on a fast build. |
+| `tarn build` | Searches layouts against your `[[bench]]` fixtures, selects the cheapest runtime, checks `Verified.bytecode`, confirms that two altered runtimes are rejected and writes the ABI and Solidity files. |
+| `tarn audit` | Compares bytes against `Verified.code` and replays all modules with `leanchecker --fresh`. |
 
-Use `tarn ship --fast` for a smaller layout search while iterating.
+While iterating, `tarn check` only elaborates the source, and `tarn build --fast`
+makes a smaller layout search and leaves the proof out. `tarn audit --summary`
+prints the ABI table, the entry, safety notes and axioms.
 
 ```console
   Axioms [propext, Quot.sound] · 2 tamper checks passed · kernel replay passed
@@ -94,7 +95,7 @@ The generated theorem lives in `.tarn/Statements.lean`:
 ## Test with Foundry (Forge)
 
 Real Tarn projects write their contract test suites and differential fuzz tests
-in Foundry (`forge test`). `tarn export --sol` emits two files under
+in Foundry (`forge test`). `tarn build` writes two files under
 `.tarn/out/`: the interface (`ISum.sol`) and the deployment library
 (`SumDeploy.sol`). No `forge-std` install is required:
 
@@ -142,13 +143,13 @@ contract SumTest {
 :::
 
 ```sh
-tarn export --sol
+tarn build
 forge test -vv
 ```
 
 You can also run built-in differential fuzzing against the Lean evaluator with
 `tarn test --fuzz 128`, and measure execution gas by opcode class and loop with
-`tarn profile`.
+`tarn test --profile`.
 
 ## Deploy and audit on chain
 

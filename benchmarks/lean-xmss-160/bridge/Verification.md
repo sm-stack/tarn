@@ -7,9 +7,9 @@ dependencies and previously compiled modules.
 | Command | Seconds |
 | --- | ---: |
 | `tarn test` | 0.842 |
-| `tarn build -j 2 --opt-jobs 2` | 17.535 |
-| `tarn profile` | 0.005 |
-| `tarn verify -j 2` | 609.440 |
+| `tarn build --no-verify -j 2 --opt-jobs 2` | 17.535 |
+| `tarn test --profile` | 0.005 |
+| `tarn build --proof-only -j 2` | 609.440 |
 | `tarn audit -j 2 --checker both` | 921.828 |
 | `forge test -j 2 -vv` | 0.319 |
 | `lake build` | 493.18 |

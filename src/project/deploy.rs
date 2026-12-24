@@ -152,17 +152,21 @@ impl Project {
         write_new(base.with_extension("creation.hex"), evmrun::to_hex(&creation(code, dependencies)?))
     }
 
+    /// Check the proof of the bytes under `out/` and write a contract that
+    /// deploys them, where one contract can and has an interface.
     pub(super) fn solidity(&self, runs: u64) -> Result<()> {
         let code = self.verify(runs)?;
         if self.build.external_rom || split::Bundle::load("out", &code)?.is_some() {
-            return Err("use .tarn/out/Deploy.s.sol to deploy the complete bundle".into());
+            println!("  Deploy the bundle with .tarn/out/{}Deploy.sol or tarn deploy", foundry::contract_name(&self.name));
+            return Ok(());
         }
         let base = Path::new("out").join(&self.name);
         let module = ExportPlan::load(&base)?.module();
         let signatures = self.abi(module)?;
         self.artifacts(module, &code, &signatures, &[])?;
         if signatures.is_empty() {
-            return Err("set signatures in Tarn.toml or annotate dispatch! routes to generate a Solidity interface".into());
+            println!("  No Solidity contract: set signatures in Tarn.toml or annotate the routes of dispatch! for its interface");
+            return Ok(());
         }
         let name = foundry::contract_name(&self.name);
         let mut methods = String::new();

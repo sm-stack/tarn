@@ -1,4 +1,4 @@
-//! `inspect --claim`: what a theorem says and what its proof rests on.
+//! `audit --claim`: what a theorem says and what its proof rests on.
 //!
 //! The first section is for a person. It lists every definition that the
 //! statement reaches, so that none can hide behind another, and marks those
@@ -6,12 +6,12 @@
 //! set is an error. Under a compiler claim or `--strict-axioms` so is a pinned
 //! module that was edited, wherever it is imported, a definition of the
 //! library in the statement that no pin covers, and another toolchain than the
-//! library's. Neither section replays a proof, as `audit` does.
+//! library's. Neither section replays a proof, as a plain `audit` does.
 use super::{doctor::PIN, *};
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeSet, fmt::Write};
 
-const USAGE: &str = "expected inspect --claim <Module.theorem> [--strict-axioms]";
+const USAGE: &str = "expected audit --claim <Module.theorem> [--strict-axioms]";
 
 const STRICT: &[&str] = &["propext", "Quot.sound"];
 const CHOICE: &str = "Classical.choice";
@@ -21,7 +21,7 @@ pub(super) struct Request {
     strict: bool,
 }
 
-/// None if these are the arguments of another form of inspect.
+/// None if these are the arguments of another form of audit.
 pub(super) fn request(args: &[String]) -> Result<Option<Request>> {
     if !args.iter().any(|a| a == "--claim" || a == "--strict-axioms") {
         return Ok(None);
@@ -427,7 +427,7 @@ impl Request {
         if self.name.starts_with("Main.") {
             p.export(&ExportPlan::Spec)?;
         } else if self.name.starts_with("Statements.") && !Path::new("Statements.lean").is_file() {
-            return Err("there is no compiler claim yet. Run tarn verify first".into());
+            return Err("there is no compiler claim yet. Run tarn build first".into());
         }
         let main = Embedded { module: "Export", offset: export_offset(), lines: read_lines(Path::new("../src/Main.lean"))? };
         self.run(Path::new(".."), Some(&main))
@@ -443,7 +443,7 @@ mod tests {
     }
 
     #[test]
-    fn other_forms_of_inspect_are_left_alone() {
+    fn other_forms_of_audit_are_left_alone() {
         for args in ["--expanded", "--tx", "--tx Api", "Api"] {
             assert!(parse(args).unwrap().is_none(), "{args}");
         }

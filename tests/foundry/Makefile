@@ -1,6 +1,6 @@
-# check   the Solidity export of ten stateful projects: `tarn export --sol`
-#         in each, the calls of test/ through what it wrote, and each JSON
-#         ABI against the one that solc gives for the interface. Then a
+# check   the Solidity export of ten stateful projects: `tarn build` of the
+#         bytes in each, the calls of test/ through what it wrote, and each
+#         JSON ABI against the one that solc gives for the interface. Then a
 #         stateless bundle and the check of its codes.
 # bundle  build that bundle and copy its exports alone.
 #
@@ -17,7 +17,7 @@ BUNDLE := ../fixtures/satellite-loop
 check:
 	rm -rf out
 	mkdir -p out/src
-	for p in $(PROJECTS); do (cd ../$$p && $(abspath $(TARN)) export --sol) || exit 1; done
+	for p in $(PROJECTS); do (cd ../$$p && $(abspath $(TARN)) build --proof-only) || exit 1; done
 	for p in $(PROJECTS); do cp ../$$p/out/*.abi.json ../$$p/out/*.sol out/src || exit 1; done
 	$(MAKE) bundle
 	forge test
@@ -28,5 +28,5 @@ bundle:
 	mkdir -p out/src out/bundle
 	cp -R $(BUNDLE)/src out/bundle/
 	sed 's|^tarn_path = .*|tarn_path = "../../../.."|' $(BUNDLE)/Tarn.toml > out/bundle/Tarn.toml
-	cd out/bundle && $(abspath $(TARN)) build
+	cd out/bundle && $(abspath $(TARN)) build --no-verify
 	cp out/bundle/.tarn/out/*TableSums*.sol out/src

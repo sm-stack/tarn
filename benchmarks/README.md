@@ -146,13 +146,13 @@ after the common setup, run
 ```sh
 cd benchmarks/falcon512
 tarn build -j 2 --opt-jobs 2
-tarn profile
+tarn test --profile
 forge test -vv --gas-report
 ```
 
 Each `[[bench]]` points to a complete binary call via `calldata_file`.
 `tarn build` uses these inputs for profile-guided layout selection and
-`tarn profile` measures the selected runtime. Foundry runs the functional
+`tarn test --profile` measures the selected runtime. Foundry runs the functional
 and mutation tests in `test/`. Compare runtime hashes before using the
 recorded figures for a new build. The compiler and profiling inputs can
 both change the selected layout.

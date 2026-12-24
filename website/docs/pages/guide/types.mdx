@@ -87,7 +87,7 @@ full word deliberately, accept `U256` and call `Fp.ofWord` on its value.
 
 ## Reviewing wrapping code
 
-`tarn inspect` lists every `unchecked do`, wrapping `Word` use, wrapping
+`tarn audit --summary` lists every `unchecked do`, wrapping `Word` use, wrapping
 operator and unchecked read under **Safety notes (unchecked & wrapping)**.
 For each one, establish a bound or confirm that the protocol requires
 modular arithmetic, and test the boundary on both sides. An empty list does

@@ -209,7 +209,7 @@ impl Test {
         }
         if shared && !loose.is_empty() {
             return Err(format!(
-                "out/Witness.hex has shared parts, as a build with opt = \"size\" makes them. They return by the jumps at {}, whose destination the scan does not follow, and bytes follow the code in the account ({}). 'tarn verify' and 'tarn audit' without --ethlib hold for this build too. For EthLib set opt = \"gas\" in Tarn.toml, or run 'tarn build --opt gas', and audit again. 'tarn audit --ethlib=assume' keeps the premise instead",
+                "out/Witness.hex has shared parts, as a build with opt = \"size\" makes them. They return by the jumps at {}, whose destination the scan does not follow, and bytes follow the code in the account ({}). 'tarn build' and 'tarn audit' without --ethlib hold for this build too. For EthLib set opt = \"gas\" in Tarn.toml, or run 'tarn build --opt gas', and audit again. 'tarn audit --ethlib=assume' keeps the premise instead",
                 few(&loose), if immutables > 0 { "immutable words" } else { "an embedded contract" }).into());
         }
         let why = if loose.is_empty() { "its last instruction falls through".into() }
@@ -679,7 +679,7 @@ mod tests {
 
         assert_eq!(alone.name, "plainCode");
         for (said, what) in [(words, "(immutable words)"), (child, "(an embedded contract)")] {
-            for part in ["opt = \"size\"", "at pc 10,", what, "'tarn verify' and 'tarn audit' without --ethlib hold", "tarn build --opt gas"] {
+            for part in ["opt = \"size\"", "at pc 10,", what, "'tarn build' and 'tarn audit' without --ethlib hold", "tarn build --opt gas"] {
                 assert!(said.contains(part), "{part}: {said}");
             }
         }

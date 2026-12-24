@@ -154,7 +154,7 @@ pub(super) fn sorry_note(log: &str) -> Option<String> {
         }
     }
     let uses = if places.len() == 1 { "declaration uses" } else { "declarations use" };
-    (!places.is_empty()).then(|| format!("warning: {uses} `sorry` at {}. `tarn verify` will refuse it.", places.join(", ")))
+    (!places.is_empty()).then(|| format!("warning: {uses} `sorry` at {}. `tarn build` will refuse it.", places.join(", ")))
 }
 
 /// Lake's standard error without two notes on a new package, which would stand
@@ -294,10 +294,10 @@ mod tests {
 
         let main = format!("⚠ [205/206] Built Main (1s)\n{0}{0}", sorry("Main.lean:12:8"));
         assert_eq!(sorry_note(&format!("{library}{main}")).unwrap(),
-            "warning: declaration uses `sorry` at Main.lean:12:8. `tarn verify` will refuse it.");
+            "warning: declaration uses `sorry` at Main.lean:12:8. `tarn build` will refuse it.");
         let both = format!("⚠ [204/206] Replayed Notes\n{}{main}", sorry("Notes.lean:3:0"));
         assert_eq!(sorry_note(&both).unwrap(),
-            "warning: declarations use `sorry` at Notes.lean:3:0, Main.lean:12:8. `tarn verify` will refuse it.");
+            "warning: declarations use `sorry` at Notes.lean:3:0, Main.lean:12:8. `tarn build` will refuse it.");
     }
 
     #[test]

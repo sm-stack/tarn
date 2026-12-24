@@ -1,6 +1,6 @@
 //! The JSON ABI of a Tx project, from the report of the probe that also
 //! checked its claim. Each selector and topic is computed again from the JSON
-//! itself and has to be one that `tarn inspect` lists. That the values a
+//! itself and has to be one that `tarn audit --summary` lists. That the values a
 //! method returns are of the types its signature names is not checked here.
 use super::inspect::{tx_report, TxAbi};
 use super::*;
@@ -134,14 +134,14 @@ pub(super) fn abi(text: &str, constructor: bool) -> Result<(Vec<Value>, Argument
     Ok((distinct, arguments))
 }
 
-/// Hold the ABI as it is written to the report behind `tarn inspect`: each
+/// Hold the ABI as it is written to the report behind `tarn audit --summary`: each
 /// item is listed there, and no method of the entry's table is left out.
 fn check(abi: &[Value], report: &TxAbi) -> Result<()> {
     for item in abi {
         let kind = item["type"].as_str().ok_or("missing ABI type")?;
         if kind == "receive" || kind == "fallback" {
             if !report.doors.contains(&format!("{kind}()")) {
-                return Err(format!("{kind} is not in the report of tarn inspect").into());
+                return Err(format!("{kind} is not in the report of tarn audit --summary").into());
             }
             continue;
         }
@@ -165,7 +165,7 @@ fn check(abi: &[Value], report: &TxAbi) -> Result<()> {
             _ => return Err(format!("unexpected ABI item {kind}").into()),
         };
         if !listed.transpose()?.unwrap_or(false) {
-            return Err(format!("the ABI's {kind} {sig} is not in the report of tarn inspect").into());
+            return Err(format!("the ABI's {kind} {sig} is not in the report of tarn audit --summary").into());
         }
     }
     // The selectors of a table are distinct, so with each listed a count is enough.

@@ -59,7 +59,7 @@ const TX_HINTS: &[(&str, &[&str], &str)] = &[
     ("E019", &["two parameters are called"], "The ABI and Solidity know a parameter by its name. Give each its own."),
     // The first is that of a large entry, which is checked in stretches, and
     // the last a number of arms that the witness does not have.
-    ("E016", &["Stretch.ok tries witness", "DAG.upper fused.nodes witness", "DAG.upper tidied.nodes witness", "states.length ="], "The generated proof is of another source. Run tarn build, then tarn verify."),
+    ("E016", &["Stretch.ok tries witness", "DAG.upper fused.nodes witness", "DAG.upper tidied.nodes witness", "states.length ="], "The generated proof is of another source. Run tarn build."),
     ("E019", &["the reader cannot read"], "Lean's own arithmetic on .val has no opcode. On U256 write `let r ← x % (2 : U256)` in place of x.val % 2, and on words (.val) use wmul, wdiv, wmod, wand, wor, wshl and wshr. A test is a comparison of words."),
 ];
 
@@ -213,8 +213,8 @@ impl<'a> Diag<'a> {
     }
 
     fn classify(message: &'a str) -> Option<Self> {
-        // The usage names every command, and so words of other errors.
-        if message.starts_with("Usage: ") || message == super::HELP {
+        // A usage names every option, and so words of other errors.
+        if message.starts_with("Usage: ") {
             return None;
         }
         let at = source_location(message);
@@ -420,7 +420,7 @@ impl<'a> Diag<'a> {
             "build\" \"+Statements",
             "unverified artifact",
         ]) {
-            ("E016", ".tarn", "Run tarn build and tarn verify, then audit the resulting runtime before deployment.")
+            ("E016", ".tarn", "Run tarn build, then tarn audit before deployment.")
         } else {
             return None;
         };
@@ -710,7 +710,7 @@ mod tests {
         assert_eq!(d.location, "src/Math.lean:12:4");
         assert_eq!(d.to_string(), format!("[E008] {msg}"));
         assert!(Diag::classify("Usage: tarn").is_none());
-        for usage in [super::super::HELP, super::super::INIT_USAGE] {
+        for usage in [super::super::cli::HELP, super::super::cli::help("build").unwrap()] {
             assert_eq!(render(usage), usage);
         }
     }
@@ -720,7 +720,7 @@ mod tests {
         // Arrange: what a user's test is called must not pick a code.
         let typed = |class, text: &str| -> Box<dyn std::error::Error> { Failure::new(class, text).into() };
         let cases: [(Box<dyn std::error::Error>, &str, Option<Class>); 9] = [
-            (typed(Class::Usage, super::super::HELP), "New stateful contract", Some(Class::Usage)),
+            (typed(Class::Usage, super::super::cli::HELP), "Usage: tarn <command>", Some(Class::Usage)),
             (typed(Class::Config, "unknown ABI function f"), "config error · [E002]", Some(Class::Config)),
             ("a: returns in Tarn.toml: bad digit".into(), "config error · [E012]", Some(Class::Config)),
             ("build.frames: unknown definition f".into(), "config error · [E012]", Some(Class::Config)),

@@ -40,8 +40,7 @@ export PATH="$PWD/target/release:$PATH"
 cd benchmarks/broadcaster
 tarn test
 tarn build --strict-trials -j 2 --opt-jobs 2
-tarn inspect
-tarn verify -j 2
+tarn audit --summary
 tarn audit -j 2
 forge test -vv
 ```
@@ -68,7 +67,7 @@ cargo run --release -p bench -- check-integrity broadcaster
 ```
 
 The [slot 2 call](fixtures/mainnet-slot-2.bin) supplies the profile for
-`tarn build`. Run `tarn profile` after building to measure that call.
+`tarn build`. Run `tarn test --profile` after building to measure that call.
 `broadcaster-vectors` checks its encoding against `mainnet.json` and generates
 the shallow and embedded cases. `make profile` runs all three against the
 same release runtime in a temporary project.

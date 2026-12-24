@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: UNLICENSED
 pragma solidity ^0.8.20;
 
-// `tarn export --sol` writes this file, with the bytes that were proved.
+// `tarn build` writes this file, with the bytes that were proved.
 import {I@NAME@, @NAME@Deploy} from "../out/@NAME@Deploy.sol";
 
 contract @NAME@Test {

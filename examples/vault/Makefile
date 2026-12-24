@@ -10,7 +10,7 @@ check:
 
 commands:
 	tarn check
-	tarn ship
-	tarn export --sol && forge test
+	tarn build && forge test
+	tarn audit
 	(cd formal && lake build +Spec)
-	tarn inspect --claim Spec.VaultSpec.redeem_open --strict-axioms
+	tarn audit --claim Spec.VaultSpec.redeem_open --strict-axioms

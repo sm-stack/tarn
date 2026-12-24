@@ -58,11 +58,12 @@ tarn doctor
 ```
 
   </Step>
-  <Step title="Create and ship" note="`tarn ship` runs check, test, build, inspect, verify and fresh-kernel audit in order.">
+  <Step title="Create and prove" note="`tarn build` compiles, proves and exports. `tarn audit` replays the proof in a fresh kernel.">
 
 ```sh
 tarn init sum && cd sum
-tarn ship
+tarn build
+tarn audit
 ```
 
   </Step>

@@ -573,7 +573,7 @@ contract. They take facts about each method of the dispatch table, about
 | `Template.create2_installs` | The child's constructor | Right after a CREATE2 without value: the address of EIP-1014, no contract there before, the runtime and each slot now |
 | `Template.factory_run` | The same | The frame of the factory returned what the source says, with an address of which all of this holds |
 
-`tarn inspect --claim Bridge.Template.Osaka.Tx.Template.locked_run`, from
+`tarn audit --claim Bridge.Template.Osaka.Tx.Template.locked_run`, from
 this directory, lists what each says. The conclusions use `SameOutcome`,
 `World` and `seen`, which are equations about fields of EthLib's state, and no
 definition of the template file but `Gives`, which is a premise. An entry

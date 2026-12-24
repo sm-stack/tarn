@@ -24,12 +24,10 @@ layout:
 
 regen: layout
 	cd vault && $(TARN) build --runs $(RUNS)
-	cd vault && $(TARN) verify
 	cd router && $(TARN) build --runs $(RUNS)
-	cd router && $(TARN) verify
 
 audit: check
-	cd vault && $(TARN) inspect
+	cd vault && $(TARN) audit --summary
 	cd vault && $(TARN) audit
-	cd router && $(TARN) inspect
+	cd router && $(TARN) audit --summary
 	cd router && $(TARN) audit

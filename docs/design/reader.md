@@ -34,7 +34,7 @@ pure functions as the driver.
 ## Find the specification
 
 Start with the entry configured in `Tarn.toml`.
-Run `tarn inspect` in the project. It selects the specification export,
+Run `tarn audit --summary` in the project. It selects the specification export,
 prints the entry type, definition and axioms, lists canonical signatures
 and selectors, and prints definitions reached from the entry.
 
@@ -336,7 +336,7 @@ The public statement must keep the specification entry.
 
 Inspect the first unsupported expression or failed check.
 A position reconstructed from an expanded term can refer to the
-handler, a helper or its call site. Compare `tarn inspect` with the
+handler, a helper or its call site. Compare `tarn audit --expanded` with the
 original file before changing a guard.
 
 | Symptom | First check |

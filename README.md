@@ -80,9 +80,10 @@ Create, compile, verify, and audit a project:
 
 ```sh
 tarn init sum && cd sum
-tarn inspect       # review selectors, handlers, head words and dynamic offsets
-tarn ship          # check -> test -> build -> inspect -> verify -> audit
-tarn export --sol  # emits .tarn/out/ISum.sol and .tarn/out/SumDeploy.sol
+tarn test              # run the [[test]] cases of Tarn.toml in revm
+tarn build             # compile, prove, and write ISum.sol and SumDeploy.sol to .tarn/out
+tarn audit --summary   # review selectors, handlers, head words and dynamic offsets
+tarn audit             # replay the proof afresh and compare the runtime with it
 forge test -vv
 ```
 
@@ -103,9 +104,9 @@ and on-chain `tarn audit deployed.hex`.
   version, checks `[propext, Quot.sound]`, and replays with
   `leanchecker --fresh` (plus optional
   `--checker both` dual-kernel replay with `leap-kernel`).
-- For standard `@[external]` contracts, `tarn inspect` shows the routing
+- For standard `@[external]` contracts, `tarn audit --summary` shows the routing
   table used by [`Tarn.ABI.dispatch`](formal/Tarn/Surface/Dispatch.lean).
-  `tarn verify` generates `Verified.encodedCall` to relate a canonical
+  `tarn build` generates `Verified.encodedCall` to relate a canonical
   [Solidity ABI](formal/Tarn/SolidityABI.lean) call to the selected handler.
 - **Level 3 zero-compiler-TCB composition**: on `lean-xmss-160`,
   [Composition.lean](benchmarks/lean-xmss-160/bridge/Composition.lean) composes

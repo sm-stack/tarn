@@ -1,6 +1,6 @@
 # The Solidity export of stateful projects
 
-`make check` runs `tarn export --sol` in ten projects, copies what it wrote to
+`make check` runs `tarn build --proof-only` in ten projects, copies what it wrote to
 `out/src` and uses it as any Foundry project would.
 
 | Project | What the test covers |

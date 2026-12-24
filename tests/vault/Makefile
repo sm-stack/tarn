@@ -11,16 +11,16 @@ RUN := cargo run --offline --release -p evmrun --example vault
 
 check: tamper
 	cd formal && lake build +Spec +Negative
-	$(TARN) inspect --claim Spec.VaultSpec.deposit_result --strict-axioms
+	$(TARN) audit --claim Spec.VaultSpec.deposit_result --strict-axioms
 	$(RUN)
 
 # Change the first byte of the constructor, then the last of its runtime.
 tamper: regen
 	cp out/Creation.hex out/Creation.good
 	sed "s/^../00/" out/Creation.good > out/Creation.hex
-	! $(TARN) verify > out/tamper.log 2>&1
+	! $(TARN) build --proof-only > out/tamper.log 2>&1
 	sed "s/..$$/00/" out/Creation.good > out/Creation.hex
-	! $(TARN) verify >> out/tamper.log 2>&1
+	! $(TARN) build --proof-only >> out/tamper.log 2>&1
 	mv out/Creation.good out/Creation.hex
 	grep -q "runtime mismatch at byte 0" out/tamper.log
 	grep -q "does not end in the runtime" out/tamper.log
@@ -33,12 +33,11 @@ layout:
 
 regen: layout
 	$(TARN) build --runs $(RUNS)
-	$(TARN) verify
 
 # A deployed code is the runtime with the two words after it. One byte less
 # or a word more is not what the manifest describes.
 audit: check
-	$(TARN) inspect
+	$(TARN) audit --summary
 	$(TARN) audit
 	printf '%s%064x%064x' "$$(tr -d '\n' < out/Witness.hex)" 4660 86 > out/Deployed.hex
 	$(TARN) audit out/Deployed.hex

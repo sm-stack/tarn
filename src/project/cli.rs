@@ -1,0 +1,334 @@
+//! What a person types after `tarn`: the help texts, the options of each
+//! command and where a removed command went. It runs nothing. The low-level
+//! commands of compiler development are in main.rs, and no help lists them.
+use super::*;
+
+pub(super) const HELP: &str = "Usage: tarn <command> [options]
+
+  init     Create a project (--tx for a stateful one)
+  check    Elaborate the source and check that Tarn supports it. No code
+  build    Compile, check the proof in Lean's kernel, write the ABI and Solidity files
+  test     Run the [[test]] cases in revm, or measure them with --profile
+  audit    Replay the proof afresh and compare deployed bytes with it
+  deploy   Check the proof and run the CREATE2 deployment script in Forge
+
+  doctor   Check the tools, the pinned Lean version and the Tarn library
+
+'tarn <command> --help' lists the options of one.";
+
+const INIT: &str = "Usage: tarn init [--tx] <dir>
+
+Creates Tarn.toml and src/Main.lean, a stateless contract with two tests.
+
+  --tx  A stateful contract: Tarn.toml, a Lake package in formal/ and a Foundry test";
+
+const CHECK: &str = "Usage: tarn check
+
+Elaborates the entry and checks that Tarn supports it. Writes no bytecode and no proof.";
+
+const BUILD: &str = "Usage: tarn build [options]
+
+Compiles the entry, checks the theorem about the bytes in Lean's kernel and writes the
+ABI and the Solidity files. A refused proof leaves no Solidity export.
+
+  --fast             A small layout search for development, and no proof
+  --no-verify        The whole search, and no proof
+  --proof-only       Check and export the bytes of the last build. Compiles only if there are none
+  --runs N           Expected calls over the contract's life, for this build
+
+Stateful projects only:
+  --opt gas|size     The least gas or the fewest bytes, for this build
+
+Stateless projects only:
+  -j N               Concurrent Lean jobs (default CHECK_JOBS, or one for every 8 GiB of RAM)
+  --opt-jobs N       Concurrent layout searches (default the CPUs, up to eight)
+  --no-cache         Compile without Tarn's caches
+  --verify-ir        Check the compiler's own IR at each stage
+  --strict-trials    Fail on an internal error in any optimization trial
+  --keep-failed      Keep refused trials under .tarn/failed, up to eight";
+
+const TEST: &str = "Usage: tarn test [--fuzz N]
+       tarn test --profile [--disasm [frame]]
+
+Builds with --fast and runs the [[test]] cases in revm, or checks [[bench]] inputs against
+Lean. A stateful project is tested with Foundry: tarn build && forge test.
+
+  --fuzz N           Then compare N generated calls with the Lean definition
+  --profile          Measure the bytes of the last build instead: gas, calls and guards of each
+                     frame, in Main and in every satellite
+  --disasm [frame]   With --profile, also each instruction";
+
+const AUDIT: &str = "Usage: tarn audit [options] [file|0xHEX [rom-file|0xHEX]]
+       tarn audit --summary [module]
+       tarn audit --expanded [name]
+       tarn audit --claim <Module.theorem> [--strict-axioms]
+
+Checks the library's pins, replays the proof afresh and compares the runtime, or the
+deployed bytes given, with Verified.code.
+
+  --checker C        Kernel for the replay: leanchecker (default), leap or both
+  -j N, --opt-jobs N, --no-cache
+                     As in tarn build
+  --ethlib[=assume]  Stateful projects: also carry the theorem to frames of Ethereum's EthLib.
+                     With =assume, closed STATICCALLs and code copies stay premises
+  --fork F           With --ethlib, osaka (default) or glamsterdam
+
+These read, and replay no proof:
+  --summary          The ABI routing table, the entry, its axioms and safety notes. For a module
+                     of a stateful project, its selectors and event topics
+  --expanded         The entry as the macros left it, or the definition named
+  --claim            Every definition that a theorem's statement reaches. Fails on any axiom
+                     outside the allowed set
+
+In a bare Lake package, with no Tarn.toml:
+  tarn audit --tx <entry> <runtime.hex> [--raw-entry]
+  tarn audit --summary --tx [module]
+
+'tarn ethlib fetch' downloads the pinned EthLib sources, once for each Tarn checkout.";
+
+const DEPLOY: &str = "Usage: tarn deploy [--rpc-url URL --broadcast]
+
+Checks the proof of the last build and runs the CREATE2 deployment script in Forge, as a
+local simulation without the two options. A stateful
+project is deployed through the library in out/<Name>Deploy.sol.";
+
+const DOCTOR: &str = "Usage: tarn doctor
+
+Reports elan, Lean, Lake, Cargo, Forge and the Tarn library that the project uses.";
+
+/// The help of one command. `--help` alone gives `HELP`.
+pub(super) fn help(cmd: &str) -> Option<&'static str> {
+    Some(match cmd {
+        "init" => INIT,
+        "check" => CHECK,
+        "build" => BUILD,
+        "test" => TEST,
+        "audit" => AUDIT,
+        "deploy" => DEPLOY,
+        "doctor" => DOCTOR,
+        _ => return None,
+    })
+}
+
+/// What to run in place of a command that is no more. It is not run.
+pub(super) fn removed(cmd: &str) -> Option<&'static str> {
+    Some(match cmd {
+        "verify" => "'tarn build' compiles and checks the proof. For the bytes already built, run 'tarn build --proof-only'",
+        "inspect" => "Run 'tarn audit --summary', or 'tarn audit --expanded' or 'tarn audit --claim <Module.theorem>'",
+        "export" => "'tarn build' writes the ABI and the Solidity files once the proof is checked",
+        "ship" => "Run 'tarn build', then 'tarn audit'",
+        "profile" => "Run 'tarn test --profile'",
+        _ => return None,
+    })
+}
+
+/// An error in how `cmd` was called, with where its options are listed.
+pub(super) fn misuse(cmd: &str, what: impl std::fmt::Display) -> Box<dyn std::error::Error> {
+    usage(format!("{what}\nRun 'tarn {cmd} --help' for its options."))
+}
+
+/// The options of `build`, `test` and `audit`, and the arguments that are none.
+#[derive(Debug, Default, PartialEq)]
+pub(super) struct Options {
+    pub(super) fast: bool,
+    pub(super) no_verify: bool,
+    pub(super) proof_only: bool,
+    pub(super) no_cache: bool,
+    pub(super) strict_trials: bool,
+    pub(super) keep_failed: bool,
+    pub(super) reuse_lib: bool,
+    pub(super) runs: Option<u64>,
+    pub(super) opt: Option<tx::Goal>,
+    pub(super) jobs: Option<usize>,
+    pub(super) opt_jobs: Option<usize>,
+    pub(super) checker: Option<audit::Checker>,
+    pub(super) fuzz: Option<usize>,
+    pub(super) profile: bool,
+    pub(super) disasm: Option<Option<String>>,
+    pub(super) words: Vec<String>,
+}
+
+impl Options {
+    pub(super) fn parse(cmd: &str, args: &[String]) -> Result<Self> {
+        let mut o = Self::default();
+        let mut args = args.iter().map(String::as_str).peekable();
+        while let Some(arg) = args.next() {
+            let positive = |value: Option<&str>| {
+                value.and_then(|n| n.parse::<usize>().ok()).filter(|&n| n > 0)
+                    .ok_or_else(|| misuse(cmd, format!("{arg} expects a positive integer")))
+            };
+            let again = match (cmd, arg) {
+                ("build", "--fast") => std::mem::replace(&mut o.fast, true),
+                ("build", "--no-verify") => std::mem::replace(&mut o.no_verify, true),
+                ("build", "--proof-only") => std::mem::replace(&mut o.proof_only, true),
+                ("build", "--strict-trials") => std::mem::replace(&mut o.strict_trials, true),
+                ("build", "--keep-failed") => std::mem::replace(&mut o.keep_failed, true),
+                ("build", "--runs") => {
+                    let n = args.next().and_then(|n| n.parse().ok())
+                        .ok_or_else(|| misuse(cmd, "--runs expects a nonnegative integer"))?;
+                    o.runs.replace(n).is_some()
+                }
+                ("build", "--opt") => o.opt.replace(match args.next() {
+                    Some("gas") => tx::Goal::Gas,
+                    Some("size") => tx::Goal::Size,
+                    _ => return Err(misuse(cmd, "--opt expects gas or size")),
+                }).is_some(),
+                ("build" | "audit", "--no-cache") => std::mem::replace(&mut o.no_cache, true),
+                ("build" | "audit", "-j") => o.jobs.replace(positive(args.next())?).is_some(),
+                ("build" | "audit", "--opt-jobs") => o.opt_jobs.replace(positive(args.next())?).is_some(),
+                ("audit", "--checker") => {
+                    let name = args.next().unwrap_or_default();
+                    let checker = audit::Checker::parse(name).map_err(|e| misuse(cmd, e))?;
+                    o.checker.replace(checker).is_some()
+                }
+                // Internal regression harness only. No ambient configuration
+                // (environment, manifest or cache) can select this mode.
+                ("audit", "--test-reuse-lib") => std::mem::replace(&mut o.reuse_lib, true),
+                ("test", "--fuzz") => o.fuzz.replace(positive(args.next())?).is_some(),
+                ("test", "--profile") => std::mem::replace(&mut o.profile, true),
+                ("test", "--disasm") => {
+                    let frame = args.next_if(|next| !next.starts_with('-')).map(str::to_owned);
+                    o.disasm.replace(frame).is_some()
+                }
+                _ if arg.starts_with('-') => return Err(misuse(cmd, format!("tarn {cmd} has no option {arg}"))),
+                _ => {
+                    o.words.push(arg.to_owned());
+                    false
+                }
+            };
+            if again {
+                return Err(misuse(cmd, format!("duplicate {arg}")));
+            }
+        }
+        // Only an audit takes bytes, those of a runtime and of its ROM.
+        let most = if cmd == "audit" { 2 } else { 0 };
+        if let Some(word) = o.words.get(most) {
+            return Err(misuse(cmd, format!("tarn {cmd} does not take {word:?}")));
+        }
+        let both = |a: bool, b: bool, names: &str| if a && b { Err(misuse(cmd, format!("{names} exclude each other"))) } else { Ok(()) };
+        both(o.proof_only, o.fast, "--proof-only and --fast")?;
+        both(o.proof_only, o.no_verify, "--proof-only and --no-verify")?;
+        both(o.proof_only, o.runs.is_some(), "--proof-only and --runs")?;
+        both(o.proof_only, o.opt.is_some(), "--proof-only and --opt")?;
+        both(o.profile, o.fuzz.is_some(), "--profile and --fuzz")?;
+        if o.disasm.is_some() && !o.profile {
+            return Err(misuse(cmd, "--disasm is for tarn test --profile"));
+        }
+        Ok(o)
+    }
+
+    /// Whether a build ends with its bytes, before any proof.
+    pub(super) fn unproved(&self) -> bool {
+        self.fast || self.no_verify
+    }
+}
+
+/// The forms of `audit` that read and replay nothing.
+pub(super) enum Look {
+    /// The project's entry, or the tables of a module of a stateful one.
+    Summary(Option<String>),
+    /// The same for a module of the Lake package in this directory.
+    Package(String),
+    Expanded(Option<String>),
+    Claim(closure::Request),
+}
+
+impl Look {
+    pub(super) fn parse(args: &[String]) -> Result<Option<Self>> {
+        if let Some(claim) = closure::request(args).map_err(|e| usage(e.to_string()))? {
+            return Ok(Some(Self::Claim(claim)));
+        }
+        let asks = |s: &String| matches!(s.as_str(), "--summary" | "--expanded");
+        if !args.iter().any(asks) {
+            return Ok(None);
+        }
+        let name = |name: &[String]| match name {
+            [] => Some(None),
+            [name] if !name.starts_with('-') => Some(Some(name.clone())),
+            _ => None,
+        };
+        let look = match args {
+            [flag, tx, rest @ ..] if flag == "--summary" && tx == "--tx" => name(rest).map(|m| Self::Package(m.unwrap_or("Main".into()))),
+            [flag, rest @ ..] if flag == "--summary" => name(rest).map(Self::Summary),
+            [flag, rest @ ..] if flag == "--expanded" => name(rest).map(Self::Expanded),
+            _ => None,
+        };
+        look.map(Some).ok_or_else(|| misuse("audit", "expected --summary [module], --summary --tx [module] or --expanded [name], and no other option"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn words(line: &str) -> Vec<String> {
+        line.split_whitespace().map(str::to_owned).collect()
+    }
+
+    fn parse(line: &str) -> Result<Options> {
+        let args = words(line);
+        Options::parse(&args[0], &args[1..])
+    }
+
+    #[test]
+    fn help_lists_the_six_commands_and_doctor_and_no_other() {
+        let listed: Vec<_> = HELP.lines().filter_map(|l| l.strip_prefix("  "))
+            .filter_map(|l| l.split_whitespace().next()).collect();
+
+        assert_eq!(listed, ["init", "check", "build", "test", "audit", "deploy", "doctor"]);
+        for cmd in listed {
+            assert!(help(cmd).unwrap().starts_with(&format!("Usage: tarn {cmd}")), "{cmd}");
+        }
+        for hidden in ["evm", "fragment", "frame-plan", "mutants", "inject", "inline", "yul", "opcodes", "verify", "inspect", "ship", "export"] {
+            assert!(!HELP.split(|c: char| !c.is_alphanumeric() && c != '-').any(|w| w == hidden), "{hidden}");
+            assert!(help(hidden).is_none(), "{hidden}");
+        }
+    }
+
+    #[test]
+    fn a_removed_command_names_the_new_one_and_does_nothing() {
+        for (old, new) in [
+            ("verify", "tarn build --proof-only"), ("inspect", "tarn audit --summary"),
+            ("export --sol", "tarn build"), ("ship", "tarn audit"), ("ship --help", "tarn audit"),
+            ("profile --disasm", "tarn test --profile"),
+        ] {
+            let args = words(old);
+
+            let e = execute(&args).unwrap_err();
+
+            let (text, class) = diag::report(&*e);
+            assert!(text.contains(&format!("'tarn {}' was removed", args[0])) && text.contains(new), "{old}: {text}");
+            assert_eq!(class, Some(diag::Class::Usage), "{old}");
+        }
+    }
+
+    #[test]
+    fn each_option_belongs_to_its_commands() {
+        let o = parse("build --no-verify --runs 7 -j 2 --opt-jobs 3").unwrap();
+        assert!(o.unproved() && !o.fast);
+        assert_eq!((o.runs, o.jobs, o.opt_jobs), (Some(7), Some(2), Some(3)));
+        let o = parse("test --profile --disasm Main").unwrap();
+        assert_eq!((o.profile, o.disasm), (true, Some(Some("Main".into()))));
+        assert_eq!(parse("test --disasm --profile").unwrap().disasm, Some(None));
+        assert_eq!(parse("audit --checker both a.hex b.hex").unwrap().words, ["a.hex", "b.hex"]);
+
+        for (line, why) in [
+            ("build --fast --fast", "duplicate --fast"), ("build --runs", "--runs expects"),
+            ("build --runs -1", "--runs expects"), ("build --runs 0 --runs 1", "duplicate --runs"),
+            ("build --fuzz 5", "no option --fuzz"), ("build out.hex", "does not take \"out.hex\""),
+            ("build --proof-only --fast", "exclude"), ("build --proof-only --no-verify", "exclude"),
+            ("build --proof-only --runs 3", "exclude"), ("build -j 0", "-j expects a positive"),
+            ("build --opt fast", "--opt expects"), ("build --opt", "--opt expects"),
+            ("build --opt gas --opt size", "duplicate --opt"), ("build --proof-only --opt gas", "exclude"),
+            ("audit --opt size", "no option --opt"),
+            ("test --fast", "no option --fast"), ("test --fuzz 0", "--fuzz expects a positive"),
+            ("test --disasm", "--disasm is for"), ("test --profile --fuzz 2", "exclude"),
+            ("audit --fast", "no option --fast"), ("audit --checker", "--checker expects"),
+            ("audit --checker bogus", "--checker expects"), ("audit --checker leap --checker both", "duplicate --checker"),
+            ("audit a b c", "does not take \"c\""),
+        ] {
+            let e = parse(line).unwrap_err().to_string();
+            assert!(e.contains(why) && e.contains("--help"), "{line}: {e}");
+        }
+    }
+}
