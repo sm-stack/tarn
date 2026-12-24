@@ -348,11 +348,13 @@ fn write_low(outdir: &str, name: &str, low: &str) {
 }
 
 /// What each method pays for code that is shared to fit, or within what it may
-/// pay: none of it for a build that shares all it can.
-fn fit_note(built: &codegen::Structured, done: &codegen::Outlined, before: usize, limit: usize) -> Vec<String> {
+/// pay: none of it for a build that shares all it can. Layouts for size cost
+/// a call something by themselves, which `paid` does not count.
+fn fit_note(built: &codegen::Structured, done: &codegen::Outlined, before: usize, limit: usize, small: bool) -> Vec<String> {
     if done.paid.is_empty() { return Vec::new(); }
     let over = if limit > 0 && before > limit { format!(", over the limit of {limit} B") } else { String::new() };
-    let mut lines = vec![format!("{} B for {before} B{over}. What a call that returns pays at most:", built.linked().len())];
+    let layout = if small { format!(", beside {} gas for the layout", codegen::SIZE_GAS) } else { String::new() };
+    let mut lines = vec![format!("{} B for {before} B{over}. What a call that returns pays at most{layout}:", built.linked().len())];
     let (pay, free): (Vec<_>, Vec<_>) = built.methods.iter().zip(&done.paid).partition(|(_, paid)| paid.calls > 0);
     lines.extend(pay.iter().map(|(m, paid)| {
         let name = m.selector.map_or("without a selector".into(), |id| format!("0x{id:08x}"));
@@ -1293,7 +1295,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
         }
         if let Some(done) = &outlined {
             println!("  [outline] {} bodies for {} calls, at most {} gas each", done.bodies, done.calls, done.gas);
-            fit_note(&built, done, before, limit).iter().for_each(|line| println!("  [fit] {line}"));
+            fit_note(&built, done, before, limit, opt.small).iter().for_each(|line| println!("  [fit] {line}"));
         }
         let sites = format!("{outdir}/{name}.sites");
         if let Some(done) = outlined {
