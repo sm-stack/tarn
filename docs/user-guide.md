@@ -1804,8 +1804,9 @@ value or less gas, or one that answers with several words, use `call` or
 
 `tarn inspect --expanded` prints each definition of your project that the entry
 is made of, after all macros, with every implicit argument (`pp.explicit`), and
-then the names of the library it uses. Name a definition to start from that
-one:
+then the names of the library it uses. An `opaque` or an `axiom` is there with its
+type (a `partial def` is an `opaque`), and a proof with its name. Name a definition
+to start from that one:
 
 ```sh
 tarn inspect --expanded Locker.owner.set

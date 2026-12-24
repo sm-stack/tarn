@@ -701,6 +701,7 @@ fn tx_inspect_expanded_prints_what_the_macros_defined() {
         storage! Store { owner : Address, open_ : Bool, lots : Mapping Address Lot }\n\
         interface! Token { \"burn(uint256)()\" (amount : U256) : Unit }\n\
         def unused : Nat := 7\n\
+        partial def spin (n : Nat) : Nat := spin (n+1)\ndef spun : Nat := spin 0\n\
         @[external \"take(address)()\"]\ndef take (who : Address) : Tx (List Nat) := do\n  \
         Core.req (← Store.open_.get) []\n  Token.burn (← Store.owner.get) (← Store.lots.amount.get who)\n  return []\n\
         tx_dispatch dispatch [take]\n";
@@ -725,6 +726,9 @@ fn tx_inspect_expanded_prints_what_the_macros_defined() {
         assert!(flag.contains(&format!("(nat_lit {number})")), "{number}\n{one}");
     }
     assert!(!one.contains("dispatch"), "{one}");
+    assert!(one.contains("not printed here\n  Store.open_.field._proof_1\n"), "{one}");
+    let spun = tarn(tmp.path(), &["inspect", "--expanded", "spun"], true);
+    assert!(spun.contains("opaque spin : Nat → Nat\n"), "{spun}");
     let log = tarn(tmp.path(), &["inspect", "--expanded", "Store.nothing"], false);
     assert!(log.contains("no definition Store.nothing in this project"), "{log}");
 }
