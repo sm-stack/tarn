@@ -786,7 +786,8 @@ fn one_wrong_cut_fails_a_split_pilot() {
     assert_eq!(fs::read_to_string(temp.path().join("cut.sat_0.hex")).unwrap(), "60085f5260205ff3");
     // Want of gas is no wrong answer: the next cut is tried.
     assert_eq!(dry, Ok(true));
-    assert!(why.unwrap().contains("OutOfGas"));
+    let why = why.unwrap();
+    assert!(why.contains("OutOfGas") && optimize::is_open(&why, "starved"), "{why}");
     assert!(cut_gas(&path, &starved(), &cases()).unwrap().is_err());
     assert!(cut_gas(&path, &relay(7), &cases()).unwrap().is_ok());
 }

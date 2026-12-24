@@ -99,10 +99,16 @@ pub(super) fn fatal(message: &str) -> Option<TrialDiagnostic> {
         .max_by_key(|d| d.kind)
 }
 
+/// The diagnostic in an error of a trial: a fatal one anywhere in it, or the
+/// one line that the error is.
+pub(super) fn diagnosed(error: &str) -> Option<TrialDiagnostic> {
+    fatal(error).or_else(|| TrialDiagnostic::parse(error)?.ok())
+}
+
 /// An error with what was being done when it came, inside the diagnostic
-/// where it is one: text before the line would hide it from `fatal`.
+/// where it is one: text before the line would hide it.
 pub(super) fn within(context: &str, error: &str) -> String {
-    match fatal(error) {
+    match diagnosed(error) {
         Some(mut d) => {
             d.detail = format!("{context}: {}", d.detail);
             d.wire()
@@ -111,23 +117,45 @@ pub(super) fn within(context: &str, error: &str) -> String {
     }
 }
 
+/// An error as a person reads it.
+pub(super) fn plain(error: &str) -> String {
+    diagnosed(error).map_or_else(|| error.to_owned(), |d| d.detail)
+}
+
 /// Whether a trial failed through a bug of the compiler.
 pub(super) fn is_bug(error: &str) -> bool {
     matches!(classify_trial(error).kind, TrialFailure::Internal | TrialFailure::Miscompile)
 }
 
+/// Whether a call of the workload failed by `rule`, with no one to blame yet.
+pub(super) fn is_open(error: &str, rule: &str) -> bool {
+    diagnosed(error).is_some_and(|d| d.stage == "workload" && d.rule == rule)
+}
+
 pub(super) fn failing_input(error: &str) -> Option<String> {
-    fatal(error)?.input
+    diagnosed(error)?.input
 }
 
 /// What the command line says of an error that crossed as a diagnostic.
 pub(super) fn surface(error: Box<dyn std::error::Error>) -> Box<dyn std::error::Error> {
-    match fatal(&error.to_string()) {
+    match diagnosed(&error.to_string()) {
         Some(d) if d.kind == TrialFailure::Miscompile => diag::Failure::new(diag::Class::Miscompile, format!(
             "{}\n  This is a bug of Tarn and not of your source. Please report it, with the trial if one was kept.", d.detail)).into(),
-        Some(d) => diag::Failure::new(diag::Class::Workload, d.detail).into(),
-        None => error,
+        Some(d) if d.stage == "workload" => diag::Failure::new(diag::Class::Workload, d.detail).into(),
+        _ => error,
     }
+}
+
+/// Why no layout was left, by the last that failed the workload.
+fn none_passed(last: &str) -> String {
+    let why = if is_open(last, cases::STARVED) {
+        ". The last ran out of gas: the input needs more than a transaction has, or the compiler made code that does not end"
+    } else if is_open(last, cases::UNDECIDED) {
+        ". Either Tarn.toml or the compiler is wrong, and Lean could not tell which"
+    } else {
+        ""
+    };
+    format!("no candidate passed the configured tests{why}\n{}", plain(last))
 }
 
 // A retry is safe only for a kernel timeout. An independent error takes
@@ -202,6 +230,16 @@ impl Trials {
         }
         eprintln!("Skipping trial · {error}");
         Ok(())
+    }
+
+    /// Count a layout that failed its workload. A strict build takes none that
+    /// misses a test, although want of gas is no error of the compiler's.
+    fn unmeasured(&mut self, stage: &str, err: &str) -> Result<()> {
+        let diag = classify_trial(err);
+        if self.strict && !diag.kind.fatal() {
+            return self.internal_error(stage, diag);
+        }
+        self.skip(stage, err).map(drop)
     }
 
     /// Count a failed trial. A fatal one is an error in either mode.
@@ -1157,6 +1195,7 @@ impl Project {
         let mut stats = Trials { strict: self.strict_trials, ..Default::default() };
         let result = self.build_cached(fast, runs, dir, &mut stats);
         eprintln!("{}", stats.summary());
+        keep::report();
         result
     }
 
@@ -1584,15 +1623,12 @@ impl Project {
                             if measured {
                                 if let Err(e) = candidate.measure_once(&workload, &mut prices) {
                                     let e = e.to_string();
-                                    if fatal(&e).is_some() {
-                                        stats.skip(&format!("optimizer candidate {module} [{flags}]"), &e)?;
-                                    }
-                                    if i == id && !failed {
-                                        stats.internal_error(&format!("optimizer candidate {module} [{flags}]"), &e)?;
+                                    if (i == id && !failed) || fatal(&e).is_some() {
+                                        stats.unmeasured(&format!("optimizer candidate {module} [{flags}]"), &e)?;
                                         failed = true;
                                     }
                                     if strict_candidates() {
-                                        return Err(format!("optimizer candidate {module} [{flags}] failed: {e}").into());
+                                        return Err(format!("optimizer candidate {module} [{flags}] failed: {}", plain(&e)).into());
                                     }
                                     rejected = Some(e);
                                     continue;
@@ -1837,12 +1873,9 @@ impl Project {
                     if measured {
                         if let Err(e) = candidate.measure_once(&workload, &mut prices) {
                             let e = e.to_string();
-                            if fatal(&e).is_some() {
-                                stats.skip(&format!("IR optimizer candidate {sites:?}"), &e)?;
-                            }
-                            stats.internal_error("IR optimizer candidate", &e)?;
+                            stats.unmeasured(&format!("IR optimizer candidate {sites:?}"), &e)?;
                             if strict_candidates() {
-                                return Err(e.into());
+                                return Err(plain(&e).into());
                             }
                             miss("workload-failed");
                             rejected = Some(e);
@@ -1956,7 +1989,7 @@ impl Project {
                         split::partition(&path, &objects, self, "Export", runs, auto_inline, None)
                             .map_err(|e| {
                                 let d = classify_trial(&e.to_string());
-                                if d.kind.fatal() { d.wire() } else { d.detail }
+                                if d.stage == "workload" { d.wire() } else { d.detail }
                             })?;
                     return self.choose_partition(stats, bundle, fast, path, tmp.path(), runs, dir);
                 };
@@ -1974,9 +2007,7 @@ impl Project {
         }
         let best = winner(best, cascade, measured).ok_or_else(|| -> Box<dyn std::error::Error> {
             if let Some(e) = rejected {
-                // Short of gas in every layout, or unlike the manifest in all
-                // of them alike where Lean has no answer.
-                return diag::Failure::new(diag::Class::Workload, format!("no candidate passed the configured tests\n{e}")).into();
+                return diag::Failure::new(diag::Class::Workload, none_passed(&e)).into();
             }
             if let Some(at) = unknown_copy {
                 return tarn::copies::refusal(at).into();
@@ -2293,6 +2324,28 @@ error: build failed"#;
         assert_eq!(class, Some(diag::Class::Miscompile));
         assert!(shown.starts_with("miscompile · trial 7: test 'x': timeout\n"), "{shown}");
         assert_eq!(within("trial", "stack too deep"), "trial: stack too deep");
+    }
+
+    #[test]
+    fn a_failure_with_no_one_to_blame_is_counted_and_not_kept() {
+        for (rule, why) in [(cases::STARVED, "ran out of gas"), (cases::UNDECIDED, "Either Tarn.toml or the compiler is wrong")] {
+            // Arrange
+            let error = within("test 'x'", &refusal("workload", rule, "expected 1, got 2"));
+            let (mut trials, mut strict) = (Trials::default(), Trials { strict: true, ..Default::default() });
+
+            // Act
+            trials.unmeasured("layout 7", &error).unwrap();
+            let refused = strict.unmeasured("layout 7", &error).unwrap_err().to_string();
+
+            // Assert
+            assert!(!is_bug(&error) && fatal(&error).is_none());
+            assert_eq!((trials.expected, trials.internal), (1, 0));
+            assert!(trials.summary().contains(&format!("workload/{rule} · 1")));
+            assert!(refused.contains("test 'x': expected 1, got 2") && !refused.contains(TRIAL_PREFIX), "{refused}");
+            let last = none_passed(&error);
+            assert!(last.contains(why) && last.ends_with("\ntest 'x': expected 1, got 2"), "{last}");
+        }
+        assert_eq!(none_passed("overflow"), "no candidate passed the configured tests\noverflow");
     }
 
     #[test]

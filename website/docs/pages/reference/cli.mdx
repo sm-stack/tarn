@@ -88,7 +88,7 @@ tarn build --runs 1000
 | `--fast` | Small layout search for development. Skips the gas competition. |
 | `--runs N` | Changes the layout search for one build. The default is 200. |
 | `--strict-trials` | Fails on an internal error in any optimization trial |
-| `--keep-failed` | Keeps every failed trial under `.tarn/failed`. Miscompiles and internal errors are kept without it. |
+| `--keep-failed` | Keeps refused trials under `.tarn/failed` too, up to eight a build. Miscompiles and internal errors are kept without it. |
 | `--verify-ir` | Runs the compiler's structural and semantic IR checks at each stage boundary. A development aid for the untrusted optimizer, not part of the proof. |
 
 With tests or benches in the manifest, Tarn runs each eligible candidate in
@@ -205,7 +205,7 @@ Forge. Without flags it is a local simulation.
 | `-j N` | Bounds concurrent Lean jobs |
 | `--opt-jobs N` | Bounds Rust candidate workers |
 | `--strict-trials` | Fails a build on internal errors in optimization trials |
-| `--keep-failed` | Keeps every failed trial of a build |
+| `--keep-failed` | Keeps refused trials of a build too, up to eight |
 | `--no-cache` | Bypasses Tarn caches for build, verify or audit |
 
 ## Environment variables
