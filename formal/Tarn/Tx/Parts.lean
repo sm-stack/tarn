@@ -314,7 +314,7 @@ def Layout.length (l : Layout) (w : Witness) (code : List Nat) : Nat → CState 
   | n+1,s => match l.spans.get (l.key s) with
     | none => 0
     | some b => b.steps + ((advance w.graph code s b).bind fun t =>
-        (l.sites.get t.pc).bind fun _ => (hop code t).map (l.length w code n)).getD 0
+        if l.sites.get t.pc == some 0 then (hop code t).map (l.length w code n) else none).getD 0
 
 /-- Find the parts of a check that holds, each of `most` instructions. -/
 partial def Found.of (most : Nat) (arms : List Arm) (g : Nodes) (w : Witness) (l : Layout) (code : List Nat) (goal : Option CState)

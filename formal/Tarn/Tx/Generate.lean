@@ -225,20 +225,22 @@ private def lastBefore (code : List Nat) (stop : Nat) : Nat → Nat → Nat
     | some (_,q) => if q < stop then lastBefore code stop n q else pc
     | none => pc
 
-/-- The spans from `s` on through the JUMPs of shared code. -/
+/-- The spans from `s` on through the JUMPs into shared code and out of it. -/
 private partial def reach (w : Witness) (code : List Nat) (l : Layout) (s : CState) (focus : Option Nat := none) :
     Except String (Spans × CState) := do
   let (b,t) ← span w code s none focus
-  let some u := (l.sites.get t.pc).bind fun _ => hop code t | return ([(l.key s,b)],t)
+  if l.sites.get t.pc != some 0 then return ([(l.key s,b)],t)
+  let some u := hop code t | return ([(l.key s,b)],t)
   let (xs,t) ← reach w code l u focus
   return ((l.key s,b)::xs,t)
 
-/-- The span up to a JUMP of shared code and the state after it, where the
-    code from `s` on comes to one before anything else, and before `goal`. -/
+/-- The span up to a JUMP into shared code or out of it and the state after
+    it, where the code from `s` on comes to one before anything else, and
+    before `goal`. A JUMP to a join in a body is an end of an arm. -/
 private def cross (w : Witness) (code : List Nat) (l : Layout) (s : CState) (goal : Option CState) : Option (Spans × CState) := do
   let bs := drop s.pc code
   let last := s.pc + width bs.length bs
-  let _ ← l.sites.get last
+  if l.sites.get last != some 0 then none
   if (opcode code last).map (·.1) != some (EVM.ofStock .jump) then none
   if goal.any fun j => s.pc < j.pc && j.pc ≤ last then none
   let (b,t) ← (span w code s none).toOption

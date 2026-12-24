@@ -1,0 +1,6 @@
+kind = "tx"
+name = "meet"
+entry = "dispatch"
+optimizer_runs = 200
+opt = "size"
+join_after = 0

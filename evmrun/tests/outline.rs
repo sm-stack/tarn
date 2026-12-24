@@ -1,6 +1,7 @@
 //! The runtime of tests/outline, built for size, beside the build for gas:
 //! the same results, storage and logs in fewer bytes, and what each way that
-//! returns pays for it. Run by `make -C tests/outline check`.
+//! returns pays for it. The two of tests/outline/meet beside each other as
+//! well. Run by `make -C tests/outline check`.
 use evmrun::{keccak, load_code, Profile, World, TARGET};
 use revm::context::result::ExecutionResult;
 use revm::primitives::{address, hardfork::SpecId, Address, U256};
@@ -17,7 +18,7 @@ const CALL_GAS: i64 = 33;
 const SIZE_GAS: i64 = 35;
 
 /// A method, its words and the ether sent.
-type Call = (&'static str, Vec<U256>, u64);
+type Call<S = &'static str> = (S, Vec<U256>, u64);
 
 fn n(x: u64) -> U256 {
     U256::from(x)
@@ -43,9 +44,9 @@ fn world(code: &[u8], stamp: u64, refuses: bool) -> World {
     world
 }
 
-fn send(world: &mut World, (name, args, value): &Call) -> (ExecutionResult, Profile) {
+fn send<S: AsRef<str>>(world: &mut World, (name, args, value): &Call<S>) -> (ExecutionResult, Profile) {
     let words = args.iter().flat_map(|w| w.to_be_bytes::<32>());
-    let data: Vec<u8> = keccak(name.as_bytes())[..4].iter().copied().chain(words).collect();
+    let data: Vec<u8> = keccak(name.as_ref().as_bytes())[..4].iter().copied().chain(words).collect();
     world.transact(USER, n(*value), &data)
 }
 
@@ -100,6 +101,40 @@ fn shared_code_does_the_same_within_the_gas_it_may_cost() {
             }
         }
     }
+}
+
+/// The owner, a caller that the owner allowed and one that it did not, under
+/// every method of meet: the two ways to each join and the revert after it.
+#[test]
+#[ignore = "requires both builds, run make -C tests/outline check"]
+fn ways_that_meet_in_shared_code_do_the_same() {
+    let codes = ["out/Gas.hex", "formal/Witness.hex"].map(|file| load_code(&format!("../tests/outline/meet/{file}")));
+    let word = |a: Address| U256::from_be_slice(a.as_slice());
+    let slot = |key: U256, base: U256| U256::from_be_bytes(keccak(&[key.to_be_bytes::<32>(), base.to_be_bytes::<32>()].concat()));
+    let owner_first = ["keep", "more", "less", "move", "times", "parts"].map(|name| (name, true));
+    let owner_last = ["scale", "split", "rest"].map(|name| (name, false));
+    let mut returned = 0;
+    for (name, first) in owner_first.into_iter().chain(owner_last) {
+        for (owner, allowed) in [(USER, 0), (THEM, 1), (THEM, 0), (THEM, 2)] {
+            for x in [n(0), n(7), n(1_000), U256::MAX] {
+                let (args, types) = if first { (vec![word(owner), x], "address,uint256") } else { (vec![x, word(owner)], "uint256,address") };
+                let call = (format!("{name}({types})"), args, 0);
+
+                let [plain, small] = codes.each_ref().map(|code| {
+                    let mut world = world(code, 0, false);
+                    world.set_storage(TARGET, slot(word(owner), n(2)), n(900));
+                    world.set_storage(TARGET, slot(word(USER), slot(word(owner), n(1))), n(allowed));
+                    let (result, _) = send(&mut world, &call);
+                    (result.is_success(), result.output().cloned(), world.storage(TARGET))
+                });
+
+                assert_eq!(small, plain, "{call:?} with {allowed}");
+                assert!(owner == USER || allowed == 1 || !small.0, "{call:?} with {allowed}");
+                returned += usize::from(small.0);
+            }
+        }
+    }
+    assert!(returned >= 36, "{returned} calls returned");
 }
 
 #[test]

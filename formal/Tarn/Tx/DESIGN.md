@@ -1681,14 +1681,18 @@ The checker follows the literal address through the body as any other word of
 the stack. So nothing joins two uses of a body: each runs through it by itself,
 with its own words. Three definitions in [Flow](Flow.lean) allow this:
 
-- `Layout.sites` has the JUMPs into a body and out of it, and for each place in
-  a body how many words lie above the return address there.
+- `Layout.sites` says for each place in a body how many words lie above the
+  return address there. A JUMP out of a body has 0, since the address is on
+  top, and so has a JUMP into one. A JUMP between two places of a body has at
+  least 1, for the label that it takes.
 - `Layout.key` is what spans and joins go by. It is the PC, and in a body
   `r * 65536 + pc` with the return address `r`, which it reads from the state.
   A body that ends the call gets a small number from its caller in place of
   `r`, unless nothing in it needs a name.
-- `Layout.next` runs the span of a state, and at a JUMP of `sites` goes on at the
-  literal on top (`hop`, `hop_ok`). It keeps what is known of memory.
+- `Layout.next` runs the span of a state, and at a JUMP with 0 goes on at the
+  literal on top (`hop`, `hop_ok`). It keeps what is known of memory. At any
+  other JUMP it stops: where two ways of a body meet, that is the end of an arm
+  ([tests/outline/meet](../../../tests/outline/meet/README.md)).
 
 `next_ok` holds for any `sites` and any key: a wrong one finds no span, or one
 that `advance` refuses. Without `sites` the layout, its keys and the text of a

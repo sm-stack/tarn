@@ -177,9 +177,10 @@ structure Layout where
   joins : Trie CState := .nil
   /-- How many bytes of image follow the code. -/
   image : Nat := 0
-  /-- For code that is shared: the JUMPs into it and out of it, and how many
-      words lie above the return address where a span starts in it or a
-      JUMPI splits. -/
+  /-- For code that is shared: how many words lie above the return address
+      where a span starts in it, a JUMPI splits or a JUMP stands. None do at a
+      JUMP out of it, which has 0, as one into it does. A JUMP to a place in
+      the same body has more. -/
   sites : Trie Nat := .nil
 
 abbrev Spans := List (Nat × Span)
@@ -224,15 +225,16 @@ theorem hop_ok {g code cd ex s t z k} (h : hop code s = some t)
   refine onward ?_ (next e own ⟨d,r,m.mem⟩ hz he ⟨rfl,hs,hm.2.2⟩)
   exact step_next (hm.1.symm ▸ dec) (by simp [execI,eq,dest])
 
-/-- The span of a state, and on through at most `n` JUMPs of shared code. -/
+/-- The span of a state, and on through at most `n` JUMPs into shared code and
+    out of it. It ends at any other JUMP, such as one to a join. -/
 def Layout.along (l : Layout) (w : Witness) (code : List Nat) : Nat → CState → Option CState
   | 0,_ => none
   | n+1,s => ((l.spans.get (l.key s)).bind (advance w.graph code s)).bind fun t =>
     match l.sites.get t.pc with
-    | none => some t
-    | some _ => match hop code t with
+    | some 0 => match hop code t with
       | none => some t
       | some u => l.along w code n u
+    | _ => some t
 
 /-- How many JUMPs of shared code lie between two steps of a flow, at most. -/
 def hops := 64
@@ -444,10 +446,10 @@ theorem next_ok {g w l code s t k cd ex z} (v : Valid g w)
     obtain ⟨b,_,hb⟩ := Option.bind_eq_some_iff.mp h'
     have on : Resume w.low code cd ex r z k := by
       split at h
+      · split at h
+        · cases h; exact next
+        · rename_i hu; exact hop_ok hu (ih h)
       · cases h; exact next
-      split at h
-      · cases h; exact next
-      · rename_i hu; exact hop_ok hu (ih h)
     exact fun e own m hz he hm => advance_ok (x := w.graph) (g := w.low) v.low.graph hb _ hm (fun _ => on e own _ hz he)
 
 abbrev check := checkWith none
