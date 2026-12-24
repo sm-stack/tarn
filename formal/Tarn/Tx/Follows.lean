@@ -175,6 +175,28 @@ partial def Flow.bodies : List Exit → Flow → List Flow × List Exit
       (body :: yes ++ no,xs)
     | _,_ => ([p.splice .pass],xs)
 
+/-- For each of `methods`, in that order, the block that it lies in, counted
+    from `k`, and whether the block starts there. -/
+partial def Flow.marks (xs : List Exit) (p : Flow) (k := 0) : List (Nat × Bool) :=
+  let inside (p : Flow) (n : Nat) : List (Nat × Bool) := match p with
+    | .method _ => (k,true) :: .replicate (n-1) (k,false)
+    | _ => .replicate n (k,false)
+  match xs,p.door with
+  | .branch _ _ _::xs,some (_,_,a,b) =>
+    let (yes,rest) := a.bodies xs
+    let (x,y) := (a.marks xs (k+1),b.marks rest (k+1+yes.length))
+    inside p (p.methods.length-x.length-y.length) ++ x ++ y
+  | _,_ => inside p p.methods.length
+
+/-- The blocks with these exits, if they are the entry. -/
+def Entry.blocks (a : Entry) (xs : List (Exit × Info)) : Option (List Block) :=
+  let bs := ((a.body.bodies (xs.map (·.1))).1.zip xs).map fun (p,x,_) => ⟨p,x⟩
+  if bs.length == xs.length && follows bs a then some bs else none
+
+/-- The first proposal whose blocks are the entry. -/
+def Entry.firstBlocks (a : Entry) (xss : List (List (Exit × Info))) : Option (List (Exit × Info)) :=
+  xss.find? fun xs => (a.blocks xs).isSome
+
 /-- info: 'Tarn.Tx.DAG.Program.same_entry' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Program.same_entry
 
