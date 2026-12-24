@@ -3069,3 +3069,164 @@ fn frame_reads_have_osaka_stack_effects() {
         assert!(trace.steps.iter().any(|s| s.1 == opcode), "{name}");
     }
 }
+
+/// A dispatch of `methods` by the words 1, 2, .. to code that is the same but
+/// for a number of its own, `steps` sums and products long, and that stores
+/// what it computes and returns it with the word it began from.
+fn alike(methods: usize, steps: usize) -> (Lowered, crate::words::Words) {
+    let mut text = vec!["W 0".to_string(), "W 32".into(), "effect Return - 1".into()];
+    let mut line = |new: String| { text.push(new); text.len() - 1 };
+    let constants: Vec<usize> = (0..steps).map(|j| line(format!("U {:x}", 0x9b1d4c01 + 0x10101 * j))).collect();
+    let mut rest = 2;
+    for k in (1..=methods).rev() {
+        let number = line(format!("U {k:x}"));
+        let mut value = line(format!("wadd 1 {number}"));
+        for constant in &constants {
+            let sum = line(format!("wadd {value} {constant}"));
+            value = line(format!("wmul {sum} 1"));
+        }
+        let store = line(format!("effect SStore - {number} {value}"));
+        let end = line(format!("effect Return {store} {value} 1"));
+        let asked = line(format!("E 0 {number}"));
+        rest = line(format!("effect Select - {asked} {end} {rest}"));
+    }
+    line(format!("O {rest}"));
+    lowered_with_stops(&(text.join("\n") + "\n"), true)
+}
+
+/// What a call of method `k` costs, and its output.
+fn called(built: &Structured, k: usize) -> (u64, Vec<u8>) {
+    let input = [k as u64, 7].map(|w| U256::from(w).to_be_bytes::<32>()).concat();
+    let out = evmrun::World::new(&built.linked()).call(&input);
+    assert!(out.error.is_none(), "{k}");
+    (out.gas, out.output)
+}
+
+#[test]
+fn a_frame_over_the_limit_shares_the_code_of_cold_methods_alone() {
+    // Arrange: 60 methods of which the third and the last are hot.
+    const LIMIT: usize = crate::pack::CODE_LIMIT;
+    let (low, words) = alike(60, 50);
+    let given = emit_structured(&low, &words.places, &Options { pressure: true, ..Options::default() }, 0).unwrap();
+    assert!(given.linked().len() > LIMIT, "{}", given.linked().len());
+    let objective = Objective::gas(&Options { weights: &[(3, 1000), (60, 1000)], ..Options::default() });
+
+    // Act
+    let mut fitted = given.clone();
+    let Fitted::Shared(done) = fitted.fit(&objective, LIMIT).unwrap() else { panic!("nothing is shared") };
+
+    // Assert: it fits, a hot method costs what it did and a cold one what
+    // the report says at most.
+    assert!(fitted.linked().len() <= LIMIT, "{}", fitted.linked().len());
+    let mut paying = 0;
+    for k in 1..=60 {
+        let ((before, answer), (after, same)) = (called(&given, k), called(&fitted, k));
+        let arm = given.methods.iter().position(|m| m.selector == Some(k as u32)).unwrap();
+        assert_eq!(answer, same, "{k}");
+        assert!(after <= before + u64::from(done.paid[arm].gas), "{k}: {after} for {before}, {:?}", done.paid[arm]);
+        if [3, 60].contains(&k) { assert_eq!((after, done.paid[arm]), (before, Paid::default()), "{k}"); }
+        paying += usize::from(after > before);
+    }
+    assert!(paying > 0);
+}
+
+#[test]
+fn a_frame_within_the_limit_is_as_it_was() {
+    let (low, words) = alike(6, 6);
+    let given = emit_structured(&low, &words.places, &Options { pressure: true, ..Options::default() }, 0).unwrap();
+    let size = given.linked().len();
+    let plain = Objective::gas(&Options { runs: 1, byte_gas: 1530, ..Options::default() });
+
+    // No limit, and one that is just met. Bytes are dear, and none is saved.
+    for limit in [0, size] {
+        let mut built = given.clone();
+        assert!(matches!(built.fit(&plain, limit), Ok(Fitted::AsItIs)));
+        assert_eq!((built.linked(), built.model()), (given.linked(), given.model()));
+    }
+
+    // One byte less, and a limit that nothing meets.
+    let mut built = given.clone();
+    assert!(matches!(built.fit(&plain, size - 1), Ok(Fitted::Shared(_))));
+    assert!(built.linked().len() < size);
+    let mut built = given.clone();
+    let Ok(Fitted::TooLarge(least)) = built.fit(&plain, 50) else { panic!("50 bytes") };
+    assert!((51..size).contains(&least));
+    assert_eq!(built.linked(), given.linked());
+}
+
+#[test]
+fn a_method_pays_no_more_than_max_regress_for_bytes() {
+    // Arrange: a byte is worth far more than the gas of the one call expected.
+    let (low, words) = alike(6, 12);
+    let given = emit_structured(&low, &words.places, &Options { pressure: true, ..Options::default() }, 0).unwrap();
+    let mut last = given.linked().len();
+
+    for (max_regress, shares) in [(0, false), (5, false), (33, true), (200, true)] {
+        // Act
+        let mut built = given.clone();
+        let done = built.fit(&Objective::gas(&Options { runs: 1, byte_gas: 1530, max_regress, ..Options::default() }), 0).unwrap();
+
+        // Assert
+        assert_eq!(matches!(done, Fitted::Shared(_)), shares, "{max_regress}");
+        assert!(built.linked().len() <= last);
+        last = built.linked().len();
+        for k in 1..=6 {
+            let ((before, answer), (after, same)) = (called(&given, k), called(&built, k));
+            assert_eq!(answer, same);
+            assert!(after <= before + u64::from(max_regress), "{k}: {after} for {before}");
+        }
+    }
+
+    // What the layout has taken of it is not there to share with.
+    let mut spent = given.clone();
+    spent.methods.iter_mut().for_each(|m| m.paid = 30);
+    let dear = Objective::gas(&Options { runs: 1, byte_gas: 1530, max_regress: 33, ..Options::default() });
+    assert!(matches!(spent.fit(&dear, 0), Ok(Fitted::AsItIs)));
+}
+
+#[test]
+fn each_arm_of_a_dispatch_knows_its_selector_and_its_code() {
+    let (low, words) = alike(5, 2);
+    let built = emit_structured(&low, &words.places, &Options { pressure: true, ..Options::default() }, 0).unwrap();
+
+    // What follows the last test is an arm too, and asks for none.
+    let selectors: Vec<_> = built.methods.iter().map(|m| m.selector).collect();
+    assert_eq!(selectors, [Some(1), Some(2), Some(3), Some(4), Some(5), None]);
+    for (k, m) in built.methods.iter().enumerate().take(5) {
+        // The arm starts at a JUMPDEST that a call of the method alone passes.
+        let entry = m.entry.unwrap();
+        assert_eq!(built.code[entry], 0x5b);
+        for asked in 1..=5 {
+            let input = [asked as u64, 7].map(|w| U256::from(w).to_be_bytes::<32>()).concat();
+            let (_, trace) = evmrun::World::new(&built.linked()).profile(&input);
+            assert_eq!(trace.steps.iter().any(|step| step.0 == entry), asked == k + 1, "{asked} at {entry}");
+        }
+    }
+}
+
+#[test]
+fn a_weight_counts_the_calls_of_its_method() {
+    // Arrange: two methods of one way each. The second layout is cheaper for
+    // the first method and dearer for the second.
+    let (low, words) = alike(2, 1);
+    let built = emit_structured(&low, &words.places, &Options { pressure: true, ..Options::default() }, 0).unwrap();
+    let with = |gas: [u32; 2]| {
+        let mut new = built.clone();
+        for (k, gas) in gas.into_iter().enumerate() {
+            let way = new.methods[k].from.0;
+            new.methods[k].returns[0] = gas;
+            new.whole.returns[way] = gas;
+        }
+        new
+    };
+    let (old, new) = (with([100, 100]), with([90, 120]));
+    let by = |weights| Objective::gas(&Options { runs: 200, max_regress: 20, weights, ..Options::default() });
+
+    // Act and assert
+    assert!(!new.improves_ways(&old, &old.whole, &by(&[])));
+    assert!(new.improves_ways(&old, &old.whole, &by(&[(1, 3)])));
+    assert!(!new.improves_ways(&old, &old.whole, &by(&[(1, 3), (2, 2)])));
+    // Whatever the weight, no way pays more than the regress that is allowed.
+    assert!(!with([1, 121]).improves_ways(&old, &old.whole, &by(&[(1, 1000)])));
+    assert!(!new.improves_ways(&old, &old.whole, &Objective { max_regress: 0, ..by(&[(1, 1000)]) }));
+}

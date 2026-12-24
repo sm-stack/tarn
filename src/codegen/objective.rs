@@ -24,10 +24,6 @@ pub const SIZE_GAS: u32 = 35;
 /// How many turns a loop is taken to have where its turns are priced.
 pub const TURNS: u64 = 4;
 
-/// A byte that no gas of a call is worth: fewer bytes come first, and gas is
-/// between layouts of as many.
-const PRICELESS: u128 = 1 << 64;
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Objective {
     /// Gas to deploy a byte.
@@ -51,6 +47,10 @@ pub struct Objective {
 }
 
 impl Objective {
+    /// A byte that no gas of a call is worth: fewer bytes come first, and gas
+    /// is between layouts of as many.
+    pub const PRICELESS: u128 = 1 << 64;
+
     /// `opt = "gas"`, with what the manifest says of weights and regress.
     pub fn gas(opt: &Options) -> Self {
         let plain = opt.weights.is_empty() && opt.max_regress == 0;
@@ -62,7 +62,7 @@ impl Objective {
 
     /// `opt = "size"`.
     pub fn size(opt: &Options) -> Self {
-        Objective { byte_gas: PRICELESS, runs: 1, max_regress: SIZE_GAS, reverts: None, turns: 0, shared: true, ..Objective::gas(opt) }
+        Objective { byte_gas: Self::PRICELESS, runs: 1, max_regress: SIZE_GAS, reverts: None, turns: 0, shared: true, ..Objective::gas(opt) }
     }
 
     /// The same calls with another price of a byte.

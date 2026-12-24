@@ -1,7 +1,13 @@
-//! Subroutines for code that a frame holds more than once, for
-//! `opt = "size"`. This pass works on the instructions of a layout that is
-//! finished, whatever source they come from: a helper that was inlined at
-//! several places is found where its copies were laid out alike.
+//! Subroutines for code that a frame holds more than once. This pass works on
+//! the instructions of a layout that is finished, whatever source they come
+//! from: a helper that was inlined at several places is found where its copies
+//! were laid out alike.
+//!
+//! `opt = "size"` shares all of it (`outline`). A build for gas shares none,
+//! unless it may cost a call more (`max_regress`) or is over the limit of a
+//! deployed code (`fit`). Then a copy is shared where its bytes are worth
+//! more than the gas of the calls that pass it (`Objective::gain`), and one
+//! that hot methods pass stays in place.
 //!
 //! A stretch of code is entered from above and left at its end. It may hold
 //! branches whose arms revert, end the call or come back to it. One copy
@@ -24,6 +30,7 @@
 //! No loop goes into a body and no body calls another. Nothing here is
 //! trusted: the checker follows each use through the shared code.
 use super::*;
+use super::passes::{weights, Passes};
 
 /// What a call may cost over the code in place: two pushes, two jumps, their
 /// JUMPDESTs and three SWAPs for the return address.
@@ -40,7 +47,7 @@ const WORTH: isize = 12;
 const SEED: usize = 5;
 
 #[derive(Clone, PartialEq, Debug)]
-enum Item {
+pub(super) enum Item {
     /// An instruction, or a sequence that stays whole (`RECOVER`).
     Code(Vec<u8>),
     /// The push of a label. `narrow` finds how many bytes it takes.
@@ -54,13 +61,13 @@ enum Item {
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum Site {
+pub(super) enum Site {
     Ref(usize),
     Rom(usize),
 }
 
 impl Item {
-    fn op(&self) -> u8 {
+    pub(super) fn op(&self) -> u8 {
         match self {
             Item::Code(bytes) => bytes[0],
             Item::Push(_) | Item::Data(_) => 0x61,
@@ -88,15 +95,15 @@ impl Item {
     }
 
     /// The call ends here or goes elsewhere.
-    fn ends(&self) -> bool {
+    pub(super) fn ends(&self) -> bool {
         matches!(self.op(), 0x00 | 0x56 | 0xf3 | 0xfd | 0xfe | 0xff)
     }
 }
 
 /// An instruction and, in a body, how many words lie above the return address.
 #[derive(Clone, PartialEq, Debug)]
-struct Step {
-    item: Item,
+pub(super) struct Step {
+    pub item: Item,
     above: Option<usize>,
 }
 
@@ -119,11 +126,60 @@ struct Alike {
     meets: Vec<(usize, usize)>,
 }
 
-struct Program {
-    steps: Vec<Step>,
+#[derive(Clone)]
+pub(super) struct Program {
+    pub steps: Vec<Step>,
     /// Where each label is, and the pushes of it.
-    dest: Vec<usize>,
-    pushes: Vec<Vec<usize>>,
+    pub dest: Vec<usize>,
+    pub pushes: Vec<Vec<usize>>,
+    /// What passes each instruction, by its place in `kinds`.
+    by: Vec<usize>,
+    kinds: Vec<Passes>,
+}
+
+/// By what a round decides which copies to share, and what it has spent.
+struct Sharing {
+    objective: Objective,
+    /// How many calls are expected, by the weights.
+    calls: u64,
+    /// What each arm of the dispatch may still pay. None is no limit.
+    left: Option<Vec<u32>>,
+    paid: Vec<Paid>,
+}
+
+impl Sharing {
+    /// All that repeats, whoever pays.
+    fn all(opt: &Objective) -> Self {
+        Sharing { objective: opt.at(Objective::PRICELESS), calls: 1, left: None, paid: Vec::new() }
+    }
+
+    /// Whether the calls of `by` can pay `gas` out of `left`. A turn has no
+    /// number of times that it would pay.
+    fn pays(by: &Passes, gas: u32, left: &mut Option<Vec<u32>>) -> bool {
+        let Some(left) = left.as_mut().filter(|_| by.returns) else { return true };
+        if by.turns || by.arms.iter().any(|&arm| left[arm] < gas) { return false; }
+        by.arms.iter().for_each(|&arm| left[arm] -= gas);
+        true
+    }
+
+    fn spend(&mut self, by: &Passes, gas: u32) {
+        Self::pays(by, gas, &mut self.left);
+        for &arm in by.arms.iter().filter(|_| by.returns) {
+            let Some(paid) = self.paid.get_mut(arm) else { continue };
+            paid.calls += 1;
+            *(if by.turns { &mut paid.turn } else { &mut paid.gas }) += gas;
+        }
+    }
+}
+
+/// What sharing costs a call of one method that returns, at most: where it
+/// passes every shared piece that some way through the method does.
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub struct Paid {
+    pub calls: usize,
+    /// Once, and again in each turn of a loop.
+    pub gas: u32,
+    pub turn: u32,
 }
 
 /// A program as bytes, with the places in it that are addresses.
@@ -148,27 +204,98 @@ pub struct Outlined {
     /// `<pc> <words above the return address>` for each instruction of a body
     /// and `<pc> 0` for each jump into one, for `Layout.sites`.
     pub sites: String,
+    /// By the arms of the dispatch, where `fit` counted it.
+    pub paid: Vec<Paid>,
+}
+
+/// What `fit` came to.
+#[derive(Debug)]
+pub enum Fitted {
+    /// Nothing is shared: the code fits as it is.
+    AsItIs,
+    Shared(Outlined),
+    /// The bytes with everything shared, which are still too many. The code
+    /// is as it was.
+    TooLarge(usize),
 }
 
 impl Structured {
     /// Share what the code holds more than once. None where nothing is. With
     /// an error the code is as it was.
-    pub fn outline(&mut self) -> Result<Option<Outlined>, String> {
-        let mut new = self.clone();
-        let done = new.share()?;
-        if done.is_some() { *self = new; }
-        Ok(done)
+    pub fn outline(&mut self, objective: &Objective) -> Result<Option<Outlined>, String> {
+        if self.fixed() { return Ok(None); }
+        let mut program = Program::read(self)?;
+        let done = program.share(&mut Sharing::all(objective));
+        self.take(&program, done)
     }
 
-    fn share(&mut self) -> Result<Option<Outlined>, String> {
-        // A table of jump targets would have to move with them.
-        if self.objects || !self.calls.is_empty() || self.marks.iter().any(|(_, mark)| matches!(mark, Mark::Ways(_))) {
-            return Ok(None);
+    /// Share no more than it takes for the linked code to have at most `limit`
+    /// bytes, 0 for no limit: what the calls expected pay the least for. Past
+    /// it a byte is worth what it takes, so the least price at which the code
+    /// fits is used and not that of `objective`. Within the limit a copy is
+    /// shared at the given price, and only so far as `max_regress` leaves each
+    /// method something to pay.
+    pub fn fit(&mut self, objective: &Objective, limit: usize) -> Result<Fitted, String> {
+        let over = limit > 0 && self.linked().len() > limit;
+        if self.fixed() { return Ok(if over { Fitted::TooLarge(self.linked().len()) } else { Fitted::AsItIs }); }
+        if !over && objective.max_regress == 0 { return Ok(Fitted::AsItIs); }
+        let mut whole = Program::read(self)?;
+        let weights = weights(self, objective);
+        whole.passed(self, &weights);
+        let calls = weights.iter().sum::<u64>().max(1);
+        let share = |byte_gas: u128, left: Option<Vec<u32>>| {
+            let mut program = whole.clone();
+            let mut sharing = Sharing { objective: objective.at(byte_gas), calls, left, paid: vec![Paid::default(); self.methods.len()] };
+            let done = program.share(&mut sharing);
+            (program, done)
+        };
+        if !over {
+            let left = self.methods.iter().map(|m| objective.max_regress.saturating_sub(m.paid)).chain([objective.max_regress]).collect();
+            let (program, done) = share(objective.byte_gas, Some(left));
+            return Ok(self.take(&program, done)?.map_or(Fitted::AsItIs, Fitted::Shared));
         }
-        let mut program = Program::read(self)?;
-        let mut done = Outlined::default();
-        while program.round(&mut done) {}
+        // What the calls pay for a price, if the code then fits.
+        let fits = |byte_gas: u128| {
+            let (program, done) = share(byte_gas, None);
+            (self.linked_as(&program) <= limit).then(|| (weights.iter().zip(&done.paid)
+                .map(|(&weight, paid)| u128::from(weight) * (u128::from(paid.gas) + u128::from(TURNS) * u128::from(paid.turn))).sum::<u128>(), byte_gas))
+        };
+        let least = self.linked_as(&share(Objective::PRICELESS, None).0);
+        if least > limit { return Ok(Fitted::TooLarge(least)); }
+        let (mut low, mut high) = (0, 1);
+        let mut best = fits(high);
+        while best.is_none() {
+            (low, high) = (high, (high * 4).min(Objective::PRICELESS));
+            best = fits(high);
+        }
+        // To within a sixteenth. A price in between need not share a part of
+        // what the higher one does, so the cheapest that fits is kept.
+        while high - low > 1 + low / 16 {
+            let middle = low + (high - low) / 2;
+            match fits(middle) {
+                Some(found) => { high = middle; best = best.min(Some(found)); }
+                None => low = middle,
+            }
+        }
+        let (program, done) = share(best.expect("a price at which it fits").1, None);
+        Ok(self.take(&program, done)?.map_or(Fitted::AsItIs, Fitted::Shared))
+    }
+
+    /// Nothing in it can move: a table of jump targets would have to as well.
+    fn fixed(&self) -> bool {
+        self.objects || !self.calls.is_empty() || self.marks.iter().any(|(_, mark)| matches!(mark, Mark::Ways(_)))
+    }
+
+    /// Take `program` in place of the code, where it shares anything.
+    fn take(&mut self, program: &Program, done: Outlined) -> Result<Option<Outlined>, String> {
         if done.bodies == 0 { return Ok(None); }
+        let mut new = self.clone();
+        let sites = new.replace(program)?;
+        *self = new;
+        Ok(Some(Outlined { sites, ..done }))
+    }
+
+    fn replace(&mut self, program: &Program) -> Result<String, String> {
         let mut sites = program.write(self)?;
         narrow(self, &mut sites);
         for r in &self.relocs {
@@ -179,15 +306,19 @@ impl Structured {
         sites.sort_unstable();
         // `depth::frame` saw the code before a call had words of its own.
         depth::shared(&self.code, &sites)?;
-        done.sites = sites.iter().map(|(pc, above)| format!("{pc} {above}\n")).collect();
-        Ok(Some(done))
+        Ok(sites.iter().map(|(pc, above)| format!("{pc} {above}\n")).collect())
     }
 
     /// How many bytes `outline` would leave.
-    pub(super) fn outlined(&self) -> usize {
+    pub(super) fn outlined(&self, objective: &Objective) -> usize {
+        let Ok(mut program) = Program::read(self) else { return self.linked().len() };
+        program.share(&mut Sharing::all(objective));
+        self.linked_as(&program)
+    }
+
+    /// How many bytes the linked code has with `program` for its own.
+    fn linked_as(&self, program: &Program) -> usize {
         let whole = self.linked().len();
-        let Ok(mut program) = Program::read(self) else { return whole };
-        while program.round(&mut Outlined::default()) {}
         let Ok(bytes) = program.bytecode() else { return whole };
         whole - self.code.len() + narrowed(&bytes.code, &bytes.jumps, &bytes.relocs)
     }
@@ -235,9 +366,23 @@ impl Program {
             at += len;
         }
         if dest.contains(&usize::MAX) { return Err("a jump into an instruction".into()); }
-        let mut program = Program { steps, dest, pushes: Vec::new() };
+        let by = vec![0; steps.len()];
+        let mut program = Program { steps, dest, pushes: Vec::new(), by, kinds: vec![Passes::default()] };
         program.index();
         Ok(program)
+    }
+
+    /// Find what passes each instruction of the code just read from `built`.
+    fn passed(&mut self, built: &Structured, weights: &[u64]) {
+        let mut at = 0;
+        let mut starts = HashMap::new();
+        let mut size = built.jumps.iter().map(|&pc| (pc - 1, 3)).chain(built.thin.iter().map(|&pc| (pc - 1, 2))).collect::<HashMap<_, _>>();
+        for (k, step) in self.steps.iter().enumerate() {
+            starts.insert(at, k);
+            at += size.remove(&at).unwrap_or(step.item.size());
+        }
+        let entries: Vec<_> = built.methods.iter().enumerate().filter_map(|(arm, m)| Some((arm, *starts.get(&m.entry?)?))).collect();
+        (self.by, self.kinds) = self.passes(&entries, weights);
     }
 
     /// Put the code in place of what it was read from. Returns the sites.
@@ -418,9 +563,41 @@ impl Program {
             })
     }
 
+    /// Share what `sharing` finds worth it, until nothing is.
+    fn share(&mut self, sharing: &mut Sharing) -> Outlined {
+        let mut done = Outlined::default();
+        while self.round(sharing, &mut done) {}
+        Outlined { paid: std::mem::take(&mut sharing.paid), ..done }
+    }
+
+    /// Of `copies` those to share, where one call has `site` bytes and costs
+    /// `gas`, and the body `grown` bytes more than a copy: the ones that the
+    /// fewest calls pass, as many as gain the most. Returns the bytes saved.
+    fn worth(&self, copies: &[Copy], len: usize, (site, grown, gas): (usize, isize, u32), sharing: &Sharing) -> Option<(isize, Vec<Copy>)> {
+        let one = self.bytes(&copies[0], len) as isize;
+        let by = |k: usize| &self.kinds[self.by[copies[k].from]];
+        let mut order: Vec<usize> = (0..copies.len()).collect();
+        order.sort_by_key(|&k| by(k).heat);
+        let (mut left, mut heat, mut taken) = (sharing.left.clone(), 0, Vec::new());
+        let mut best: Option<(i128, isize, usize)> = None;
+        for k in order {
+            if !Sharing::pays(by(k), gas, &mut left) { continue; }
+            heat += by(k).heat;
+            taken.push(k);
+            let n = taken.len() as isize;
+            let saved = (n - 1) * one - n * site as isize - grown;
+            let gain = sharing.objective.gain(saved, sharing.calls, heat, gas);
+            if saved >= WORTH && gain > best.map_or(0, |best| best.0) { best = Some((gain, saved, taken.len())); }
+        }
+        let (_, saved, n) = best?;
+        taken.truncate(n);
+        taken.sort_unstable();
+        Some((saved, taken.into_iter().map(|k| copies[k].clone()).collect()))
+    }
+
     /// Take the stretches that save the most, none of which has a part of
     /// another. False where none is left.
-    fn round(&mut self, done: &mut Outlined) -> bool {
+    fn round(&mut self, sharing: &mut Sharing, done: &mut Outlined) -> bool {
         let mut seeds: HashMap<Vec<u8>, Vec<usize>> = HashMap::new();
         for at in 0..self.steps.len().saturating_sub(SEED) {
             if self.steps[at].above.is_some() || !self.parts(at) { continue; }
@@ -445,9 +622,10 @@ impl Program {
                 let mut last = usize::MAX;
                 for &most in lens.iter().rev() {
                     for len in (SEED..=most.min(last.saturating_sub(1))).rev() {
-                        let Some((saved, copies)) = self.stretch(p, len, &others) else { continue };
+                        let Some((back, copies)) = self.stretch(p, len, &others) else { continue };
                         last = len;
-                        if saved >= WORTH { found.push((saved, len, copies)); }
+                        let least = if back { (8, 2, THERE_AND_BACK) } else { (4, 1, THERE - 3) };
+                        found.extend(self.worth(&copies, len, least, sharing).map(|(saved, copies)| (saved, len, copies)));
                         break;
                     }
                 }
@@ -455,8 +633,8 @@ impl Program {
         }
         found.sort_by_key(|(saved, len, copies)| (std::cmp::Reverse(*saved), *len, copies[0].from));
         let mut used = vec![false; self.steps.len()];
-        let mut edits: Vec<(Range, Vec<Step>)> = Vec::new();
-        let mut bodies: Vec<Step> = Vec::new();
+        let mut edits: Vec<(Range, Vec<Step>, usize)> = Vec::new();
+        let (mut bodies, mut bodies_by) = (Vec::new(), Vec::new());
         for (_, len, copies) in found {
             let ranges = || copies.iter().flat_map(|c| c.apart.iter().cloned().chain([c.from..c.from + len]));
             if ranges().flatten().any(|at| used[at]) { continue; }
@@ -464,11 +642,21 @@ impl Program {
             // The bytes and the gas of one call, now that the SWAPs are known.
             let site = if body.back { 8 } else if body.named { 6 } else { 4 };
             let gas = 3 * body.swaps as u32 + if body.back { THERE_AND_BACK } else if body.named { THERE } else { THERE - 3 };
-            let old: usize = copies[1..].iter().map(|c| self.bytes(c, len)).sum();
-            let grown = 1 + usize::from(body.back) + body.bytes - self.bytes(&copies[0], len);
-            let saved = old as isize - (site * copies.len() + grown) as isize;
-            if saved < WORTH || gas > CALL_GAS { continue; }
-            ranges().flatten().for_each(|at| used[at] = true);
+            let grown = (1 + usize::from(body.back) + body.bytes) as isize - self.bytes(&copies[0], len) as isize;
+            if gas > CALL_GAS { continue; }
+            let Some((_, kept)) = self.worth(&copies, len, (site, grown, gas), sharing) else { continue };
+            // The body is that of a copy that goes.
+            let body = if kept[0].from == copies[0].from { body } else {
+                let Some(body) = self.body(&kept[0], len) else { continue };
+                body
+            };
+            let copies = kept;
+            let ranges = copies.iter().flat_map(|c| c.apart.iter().cloned().chain([c.from..c.from + len]));
+            ranges.flatten().for_each(|at| used[at] = true);
+            let passed: Vec<Passes> = copies.iter().map(|c| self.kinds[self.by[c.from]].clone()).collect();
+            passed.iter().for_each(|by| sharing.spend(by, gas));
+            let by = self.kinds.len();
+            self.kinds.push(passed.iter().skip(1).fold(passed[0].clone(), Passes::and));
             let plain = |item| Step { item, above: None };
             let entry = self.label();
             for (k, copy) in copies.iter().enumerate() {
@@ -478,27 +666,32 @@ impl Program {
                 if body.named { call.push(plain(Item::Code(push_bytes(U256::from(k))))); }
                 call.extend([plain(Item::Push(entry)), plain(Item::Hop)]);
                 if let Some(back) = back { call.push(plain(Item::Dest(back))); }
-                edits.push((copy.from..copy.from + len, call));
+                edits.push((copy.from..copy.from + len, call, self.by[copy.from]));
             }
             bodies.push(Step { item: Item::Dest(entry), above: (body.back || body.named).then_some(0) });
             bodies.extend(body.steps);
-            edits.extend(body.apart);
+            bodies_by.resize(bodies.len(), by);
+            edits.extend(body.apart.into_iter().map(|(range, steps)| (range, steps, by)));
             done.bodies += 1;
             done.calls += copies.len();
             done.gas = done.gas.max(gas);
         }
         if edits.is_empty() { return false; }
-        edits.sort_by_key(|(range, _)| range.start);
-        let mut steps = Vec::with_capacity(self.steps.len());
+        edits.sort_by_key(|(range, ..)| range.start);
+        let (mut steps, mut by) = (Vec::with_capacity(self.steps.len()), Vec::with_capacity(self.steps.len()));
         let mut at = 0;
-        for (range, new) in edits {
+        for (range, new, own) in edits {
             steps.extend_from_slice(&self.steps[at..range.start]);
+            by.extend_from_slice(&self.by[at..range.start]);
             steps.extend(new);
+            by.resize(steps.len(), own);
             at = range.end;
         }
         steps.extend_from_slice(&self.steps[at..]);
+        by.extend_from_slice(&self.by[at..]);
         steps.extend(bodies);
-        self.steps = steps;
+        by.extend(bodies_by);
+        (self.steps, self.by) = (steps, by);
         self.index();
         self.sweep();
         true
@@ -513,9 +706,9 @@ impl Program {
         (copy.from..copy.from + len).chain(copy.apart.iter().cloned().flatten()).map(|at| self.steps[at].item.size()).sum()
     }
 
-    /// The copies of the first `len` instructions from `p` on, and what one
-    /// body for all of them saves before any SWAP.
-    fn stretch(&self, p: usize, len: usize, others: &[(usize, Alike)]) -> Option<(isize, Vec<Copy>)> {
+    /// The copies of the first `len` instructions from `p` on, and whether one
+    /// body for them comes back to its caller.
+    fn stretch(&self, p: usize, len: usize, others: &[(usize, Alike)]) -> Option<(bool, Vec<Copy>)> {
         if !self.parts(p + len) { return None; }
         let mut first: Option<Copy> = None;
         let mut copies = Vec::new();
@@ -545,10 +738,7 @@ impl Program {
             copies.push(copy);
         }
         copies.insert(0, first?);
-        let back = !self.steps[p + len - 1].item.ends();
-        let site = if back { 8 } else { 4 };
-        let saved = (copies.len() as isize - 1) * self.bytes(&copies[0], len) as isize - (site * copies.len() + 1 + usize::from(back)) as isize;
-        Some((saved, copies))
+        Some((!self.steps[p + len - 1].item.ends(), copies))
     }
 
     /// Leave out what no jump and no instruction leads to any more.
@@ -563,8 +753,10 @@ impl Program {
                 at += 1;
             }
         }
-        let mut seen = seen.into_iter();
-        self.steps.retain(|_| seen.next().expect("one for each"));
+        let mut kept = seen.iter();
+        self.steps.retain(|_| *kept.next().expect("one for each"));
+        let mut kept = seen.iter();
+        self.by.retain(|_| *kept.next().expect("one for each"));
         self.index();
     }
 }
@@ -805,8 +997,7 @@ mod tests {
     fn outlined(text: &str, inputs: &[Vec<u8>], calls: u64) -> (Program, Outlined) {
         let mut program = program(text);
         let before = program.bytecode().unwrap().code;
-        let mut done = Outlined::default();
-        while program.round(&mut done) {}
+        let done = program.share(&mut Sharing::all(&Objective::size(&Options::default())));
         let after = program.bytecode().unwrap().code;
         assert!(after.len() <= before.len());
         // A call has two words of its own at most, and a body one.
@@ -847,7 +1038,7 @@ mod tests {
         let deep = |n: usize| {
             let mut program = program(&format!("{} {HELPER} {HELPER} {HELPER} {RETURN}", "5f ".repeat(n)));
             let before = depth::shared(&program.bytecode().unwrap().code, &[]);
-            while program.round(&mut Outlined::default()) {}
+            program.share(&mut Sharing::all(&Objective::size(&Options::default())));
             let bytes = program.bytecode().unwrap();
             (before, depth::shared(&bytes.code, &bytes.sites))
         };
@@ -920,6 +1111,35 @@ mod tests {
     }
 
     #[test]
+    fn what_passes_an_instruction_is_read_off_the_jumps() {
+        // Arrange: a dispatch to `a`, which has a loop and a test that
+        // reverts, and to `b`. What names neither returns.
+        let text = "5f35 80 6001 14 @a 57 80 6002 14 @b 57 6007 50 00 \
+            a: 6005 h: 6001 90 03 80 @h 57 @r 57 6008 50 00 r: 6009 50 5f 5f fd b: 600a 50 00";
+        let program = program(text);
+        let at = |bytes: &[u8]| program.steps.iter().position(|step| step.item == Item::Code(bytes.to_vec())).unwrap();
+        let entries = [(0, program.dest[pushed(&program, 0)]), (1, program.dest[pushed(&program, 1)])];
+
+        // Act: `a` weighs 10 and `b` 3.
+        let (by, kinds) = program.passes(&entries, &[10, 3, 1]);
+
+        // Assert
+        let of = |bytes: &[u8]| { let by = &kinds[by[at(bytes)]]; (by.arms.clone(), by.turns, by.returns, by.heat) };
+        assert_eq!(of(&[0x35]), (vec![0, 1, 2], false, true, 14));
+        assert_eq!(of(&[0x60, 7]), (vec![2], false, true, 1));
+        assert_eq!(of(&[0x60, 5]), (vec![0], false, true, 10));
+        assert_eq!(of(&[0x03]), (vec![0], true, true, 10 * TURNS));
+        assert_eq!(of(&[0x60, 8]), (vec![0], false, true, 10));
+        assert_eq!(of(&[0x60, 9]), (vec![0], false, false, 0));
+        assert_eq!(of(&[0x60, 10]), (vec![1], false, true, 3));
+    }
+
+    /// The label that the `k`th push of one in the code is of.
+    fn pushed(program: &Program, k: usize) -> usize {
+        program.steps.iter().filter_map(|step| if let Item::Push(label) = step.item { Some(label) } else { None }).nth(k).unwrap()
+    }
+
+    #[test]
     fn a_loop_and_a_place_entered_from_elsewhere_stay() {
         // The JUMPDEST in the middle of the second copy has another way in.
         let run = "6b112233445566778899aabbcc 01 6002 02";
@@ -928,7 +1148,7 @@ mod tests {
 
         let mut program = program(&text);
         let before = program.steps.iter().filter(|step| step.item.op() == 0x57).count();
-        while program.round(&mut Outlined::default()) {}
+        program.share(&mut Sharing::all(&Objective::size(&Options::default())));
 
         assert_eq!(program.steps.iter().filter(|step| step.item.op() == 0x57).count(), before);
         for (at, step) in program.steps.iter().enumerate() {

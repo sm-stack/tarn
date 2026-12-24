@@ -224,6 +224,47 @@ A passing candidate must keep its own graph, proof inputs and linked
 dependencies. Copying only the cheapest hex file can leave a stale
 plan or rewrite. Use `tarn build --proof-only` and `tarn audit` on the winner.
 
+## One objective for gas and bytes
+
+An ordered frame is compared by `Objective` in `src/codegen/objective.rs`:
+
+```text
+TotalCost = byte_gas * bytes + runs * sum(w_i * gas_i)
+```
+
+`gas_i` is a way that returns, `w_i` the share of its method in the calls. The
+price alone would let a call pay for bytes, so `allows` bounds each way as well:
+`max_regress` over the layout that gas alone chose, and 16 gas for a way that
+reverts. The two presets are values of one type:
+
+| | `gas` | `size` |
+| --- | --- | --- |
+| a byte | `byte_gas` of the fork | worth more than any gas |
+| a way that returns | `max_regress`, 0 by default | 35 gas |
+| a way that reverts | 16 gas | no limit |
+| bytes counted | as laid out | once code is shared |
+
+With a `max_regress` of 0 a way may not cost more than in the last layout kept
+either, and turns are left out of the price, since none can get dearer. With
+weights or a regress a loop is priced at four turns.
+
+`outline` finds copies of code in a finished frame, and `Objective::gain` says
+which of them to share: the bytes saved against the gas of the calls that pass.
+A group gives up its copies from the coldest on, as many as gain the most, so a
+hot copy stays in place while the others share a body. `passes.rs` reads the
+heat of an instruction off the jumps: the weights of the arms of the dispatch
+that lead to it, four times that in a loop, and 0 where the call can no longer
+return. It overstates what a call pays, since a call need not take every side of
+a method. Whatever form a body has, a pass that makes one asks the same two
+functions.
+
+For a frame over its limit `fit` looks for the least price of a byte at which
+the code fits, by doubling and then by halves, and of the layouts met on the way
+that fit takes the one whose calls pay least. The search is greedy: a longer
+stretch goes before a shorter one, and one that takes too many SWAPs is dropped
+without a try at a part of it. The checker follows the result through `sites`
+as it does for `opt = "size"`, and needs no rule for it.
+
 ## Investigating a regression
 
 1. Record the source, manifest, flags and calldata bytes.
