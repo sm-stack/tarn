@@ -19,7 +19,7 @@ mod tests;
 
 use tarn::pack::init_code;
 use evmrun::{create2_address, keccak, to_hex, PROXY};
-use optimize::{fatal, within};
+use optimize::{fatal, plain, within};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -413,7 +413,7 @@ impl Graph {
         let mut gas = vec![0u64; self.nodes.len()];
         for case in cases {
             let trace = bundle.run(case).inspect_err(|e| {
-                if strict_candidates() && fatal(&e.to_string()).is_none() { panic!("split profile failed in revm: {e}"); }
+                if strict_candidates() && fatal(&e.to_string()).is_none() { panic!("split profile failed in revm: {}", plain(&e.to_string())); }
             })?.1;
             for (i, m) in std::iter::once(&bundle.main)
                 .chain(&bundle.satellites)
@@ -502,8 +502,8 @@ fn pilot<'a>(
                 if fatal(&e.to_string()).is_some() {
                     return Err(bundle.failed(path, e));
                 }
-                if strict_candidates() { panic!("split pilot failed in revm: {e}"); }
-                failure.get_or_insert_with(|| format!("no pilot passed the workload: {e}"));
+                if strict_candidates() { panic!("split pilot failed in revm: {}", plain(&e.to_string())); }
+                failure.get_or_insert_with(|| within("no pilot passed the workload", &e.to_string()));
                 continue 'cuts;
             }
         }
@@ -520,7 +520,7 @@ fn cut_gas(path: &Path, bundle: &Bundle, workload: &[Case]) -> Result<std::resul
         match bundle.measure(case) {
             Ok(used) => gas = gas.checked_add(case.cost(used)).ok_or("weighted gas overflow")?,
             Err(e) if fatal(&e.to_string()).is_some() => return Err(bundle.failed(path, e)),
-            Err(e) => return Ok(Err(e.to_string())),
+            Err(e) => return Ok(Err(plain(&e.to_string()))),
         }
     }
     Ok(Ok(gas))

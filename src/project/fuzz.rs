@@ -8,6 +8,8 @@ use super::*;
 use tarn::pack::{Signature, Type};
 use ruint::aliases::U256;
 use std::fmt::Write;
+use std::io::{Read, Seek};
+use std::time::{Duration, Instant};
 
 const SEED: u64 = 0xadd3_2026_1234_5678;
 
@@ -216,20 +218,57 @@ fn precompile_calls(profile: &evmrun::Profile) -> u64 {
     all.saturating_sub(entered)
 }
 
+/// What a command prints, or nothing if it takes longer than `limit`. Only
+/// that process is ended, so it must not leave the work to a child.
+fn within_limit(cmd: &mut Command, limit: Option<Duration>) -> Result<Option<std::process::Output>> {
+    // Files and not pipes, which fill up while nothing reads them.
+    let (mut stdout, mut stderr) = (tempfile::tempfile()?, tempfile::tempfile()?);
+    let mut child = cmd.stdout(stdout.try_clone()?).stderr(stderr.try_clone()?).spawn()?;
+    let started = Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break status;
+        }
+        if limit.is_some_and(|limit| started.elapsed() > limit) {
+            child.kill()?;
+            child.wait()?;
+            return Ok(None);
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let read = |file: &mut fs::File| -> Result<Vec<u8>> {
+        let mut data = vec![];
+        file.rewind()?;
+        file.read_to_end(&mut data)?;
+        Ok(data)
+    };
+    Ok(Some(std::process::Output { status, stdout: read(&mut stdout)?, stderr: read(&mut stderr)? }))
+}
+
+/// Lean itself, with the paths Lake gives it. `lake env` would run it as a
+/// child that outlives a kill.
+fn lean() -> Result<Command> {
+    let env = String::from_utf8(run_command(Command::new("lake").args(["env", "printenv"]))?)?;
+    let value = |name: &str| env.lines().find_map(|l| l.strip_prefix(name)?.strip_prefix('=')).ok_or(format!("Lake sets no {name}"));
+    let mut lean = Command::new(Path::new(value("LEAN_SYSROOT")?).join("bin/lean"));
+    lean.env("LEAN_PATH", value("LEAN_PATH")?);
+    Ok(lean)
+}
+
 /// Evaluate a batch against the original entry, retaining precompile
 /// requests so callers never use an unavailable result as an oracle.
-pub(super) fn oracle(entry: &str, batch: String) -> Result<Vec<((&'static str, Vec<u8>), usize)>> {
+pub(super) fn oracle(entry: &str, batch: String, limit: Option<Duration>) -> Result<Vec<((&'static str, Vec<u8>), usize)>> {
     // One at a time: the files have fixed names, and trials run in parallel.
     static LEAN: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _guard = LEAN.lock().unwrap_or_else(|e| e.into_inner());
     write_changed("Fuzz.lean", &include_str!("Fuzz.lean").replace("@ENTRY@", &lean_entry(entry, "Export")?))?;
     fs::write("fuzz.inputs", batch)?;
-    let mut lean = Command::new("lake");
-    let lean = lean.args(["env", "lean", "Fuzz.lean"]);
-    let out = lean.output().map_err(|e| format!("cannot run {lean:?}: {e}"))?;
+    let out = within_limit(lean()?.arg("Fuzz.lean"), limit)
+        .map_err(|e| format!("cannot run lean Fuzz.lean: {e}"))?
+        .ok_or_else(|| format!("it took longer than {} s", limit.unwrap_or_default().as_secs()))?;
     let log = String::from_utf8(out.stdout)?;
     if !out.status.success() {
-        return Err(format!("{lean:?} failed\n{log}{}", String::from_utf8_lossy(&out.stderr)).into());
+        return Err(format!("lean Fuzz.lean failed\n{log}{}", String::from_utf8_lossy(&out.stderr)).into());
     }
     let (mut results, mut need) = (vec![], 0);
     for line in log.lines() {
@@ -350,7 +389,7 @@ impl Project {
                 }
             }
             start += calls.len();
-            let mut rows = oracle(&self.entry, batch)?.into_iter();
+            let mut rows = oracle(&self.entry, batch, None)?.into_iter();
             for (i, data, sent) in calls {
                 let (row, need) = rows.next().ok_or("Lean oracle returned too few results")?;
                 let (status, expected) = row;
@@ -455,6 +494,23 @@ impl Project {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_command_past_its_limit_is_ended() {
+        // Arrange
+        let slow = || { let mut cmd = Command::new("sleep"); cmd.arg("20"); cmd };
+        let mut quick = Command::new("echo");
+        let started = Instant::now();
+
+        // Act
+        let ended = within_limit(&mut slow(), Some(Duration::from_millis(100))).unwrap();
+        let out = within_limit(quick.arg("oracle"), Some(Duration::from_secs(20))).unwrap().unwrap();
+
+        // Assert
+        assert!(ended.is_none() && started.elapsed() < Duration::from_secs(10));
+        assert!(out.status.success() && out.stdout == b"oracle\n");
+        assert!(within_limit(&mut Command::new("no-such-command"), None).is_err());
+    }
 
     #[test]
     fn dynamic_offsets_padding_lengths_and_mutations() {

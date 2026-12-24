@@ -827,8 +827,9 @@ in a workload error that names the field. If the runtime contradicts the
 source, it ends in a miscompile, even if another layout passes. Two layouts
 that answer differently are a miscompile too. This covers a bench that
 declares no result and an input on which the source calls a precompile,
-where Lean gives no answer. A call that runs out of gas says nothing of the
-source and only rules out its layout.
+where Lean gives no answer, or takes longer than a minute. A call that runs
+out of gas only rules out its layout, also where a bug of the compiler made
+it loop: revm cannot tell that from an input that needs too much gas.
 
 Lean is asked at the first difference and not before. A runtime that gives
 what `Tarn.toml` declares, or a bench without a declared result whose
@@ -839,7 +840,8 @@ After a miscompile or an internal error the trial stays in
 `.tarn/failed/<digest>/`: `graph`, `flags` and `error`, the `calldata.hex`
 it failed on, and each file the layout wrote (`code.ir`, `code.facts`,
 `code.plan` and `code.hex`, and `cut.*.hex` for a split). `--keep-failed` or
-`TARN_KEEP_FAILED=1` keeps every other refused trial as well. Delete the
+`TARN_KEEP_FAILED=1` keeps refused trials as well. A build keeps eight at
+most, and a miscompile in any case. Its last line names them. Delete the
 directory when you no longer need it, since no command does.
 
 ### Error classes

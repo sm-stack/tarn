@@ -60,7 +60,7 @@ Usage: tarn <command> [options]
   -j N     Bound concurrent Lean jobs (default CHECK_JOBS or min(CPUs, max(2, RAM GiB / 3)), fallback up to four)
   --opt-jobs N  Bound Rust candidate workers (default available CPUs, up to eight)
   --strict-trials  Fail build on internal errors in optimization trials
-  --keep-failed  Keep every failed trial of a build under .tarn/failed, not only compiler bugs
+  --keep-failed  Keep refused trials of a build under .tarn/failed too, not only compiler bugs (up to eight)
   --no-cache  Bypass Tarn caches for build, verify or audit
   --checker   Kernel checker for audit: leanchecker (default), leap, or both
   deploy   Verify and run the CREATE2 deployment script in Forge (local simulation)
@@ -392,6 +392,7 @@ fn run_command(cmd: &mut Command) -> Result<Vec<u8>> {
             if fatal_candidate(out.status.code(), &stderr, strict_candidates(), tarn::verify_ir::enabled()) {
                 if let Some(out) = cmd.get_args().nth(2) {
                     keep::failed(Path::new(out), &stderr);
+                    keep::report();
                 }
                 panic!("optimizer candidate failed ({}) {cmd:?}\n{stderr}", out.status);
             }

@@ -4291,7 +4291,7 @@ def check (cd : Call) : May (List Word) := kernel_do
     // The flag keeps what is not a bug of the compiler.
     let log = tarn(dir, &["build", "--opt-jobs", "1", "--keep-failed"], false);
     let [trial] = &kept()[..] else { panic!("{log}") };
-    assert!(log.contains("Kept the failed trial in .tarn/failed/"), "{log}");
+    assert!(log.contains("Kept 1 failed trial in .tarn/failed ("), "{log}");
     for file in ["graph", "flags", "error", "code.ir", "code.facts", "code.hex"] {
         assert!(trial.join(file).exists(), "{file}\n{log}");
     }
