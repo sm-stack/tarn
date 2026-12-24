@@ -54,6 +54,10 @@ A lost leading zero changes the runtime even when the numeral is equal.
 - Use structural recursion for functions evaluated by the kernel.
 - Use boolean operations and `cond` in hot paths where possible.
 - Keep a lookup inside a match when its result controls reduction.
+- Build an index by its recursor, as `index` of
+  [Graph](../../formal/Tarn/Tx/Graph.lean) does. `match` and structural
+  recursion cost several steps for each element, and a `csimp` lemma gives the
+  compiler the plain function.
 - Use `kernel_rfl` where the equality follows by reduction of a large
   definition and elaboration would unfold it unnecessarily.
 
