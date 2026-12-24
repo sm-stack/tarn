@@ -1,4 +1,4 @@
-use super::analysis::is_bit;
+use super::analysis::{is_bit, Store, Stores};
 use super::Why;
 use crate::bounds::{Cut, Test};
 use crate::graph::{Body, FGraph, FNode};
@@ -10,9 +10,8 @@ pub(super) struct Unit<'a> {
     pub(super) g: &'a FGraph,
     pub(super) flat: FGraph,
     pub(super) to: Vec<u32>,
-    /// Of each array node: the node its length is, the array of the kernel
-    /// or the parameter whose place it has, and whether the source may no
-    /// longer read it.
+    /// Of each array node: the node its length is, and the array of the
+    /// kernel or the parameter whose place it has.
     pub(super) len: Vec<u32>,
     pub(super) root: Vec<Option<u32>>,
     /// Byte displacement and capacity by array root. A parameter has a
@@ -21,7 +20,16 @@ pub(super) struct Unit<'a> {
     /// Entry addresses by region and offset. A write has an independent
     /// ordering edge, so only writes may consume a previous version's hit.
     pub(super) entries: HashMap<(u32, u32), u32>,
-    pub(super) gone: Vec<bool>,
+    /// The stores each array may be in, how many writes came before it, and
+    /// whether it was overwritten already where a loop took it and left it.
+    pub(super) stores: Vec<Stores>,
+    pub(super) born: Vec<usize>,
+    pub(super) stale: Vec<bool>,
+    /// The writes so far, and the last one to each store.
+    pub(super) clock: usize,
+    pub(super) written: HashMap<Store, usize>,
+    /// When each loop ran, and which of the arrays it took were overwritten.
+    pub(super) ran: HashMap<u32, (usize, Vec<bool>)>,
     /// The loops of the source, as they are in `flat`.
     pub(super) loops: HashMap<u32, u32>,
     pub(super) why: HashMap<u32, Why>,
@@ -151,9 +159,30 @@ impl Unit<'_> {
         size
     }
 
+    /// Whether a write may have reached array `a` since it was made, by its
+    /// own name or by that of another in the same store.
+    pub(super) fn gone(&self, a: u32) -> bool {
+        let a = a as usize;
+        self.stale[a] || self.stores[a].iter().any(|s| self.written.get(s).is_some_and(|&at| at > self.born[a]))
+    }
+
+    /// A write to array `a`: each other array that may be in its store is
+    /// not to be read again. What the write leaves is made after it.
+    pub(super) fn write(&mut self, a: u32) {
+        self.clock += 1;
+        for s in &self.stores[a as usize] {
+            self.written.insert(*s, self.clock);
+        }
+    }
+
+    /// Array `id` is `a` under another name.
+    pub(super) fn same(&mut self, id: usize, a: u32) {
+        (self.born[id], self.stale[id]) = (self.born[a as usize], self.stale[a as usize]);
+    }
+
     /// An array the source may still read.
     pub(super) fn live(&self, a: u32, by: &str) -> Result<(), String> {
-        match self.gone[a as usize] {
+        match self.gone(a) {
             true => Err(format!("{by} reads array node {a} after an entry of it was set or a loop or a function wrote it: an array is written in place")),
             false => Ok(()),
         }
