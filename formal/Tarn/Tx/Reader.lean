@@ -5,6 +5,7 @@ import Tarn.Tx.Immutable
 import Tarn.Tx.Turns
 import Tarn.Tx.Joining
 import Tarn.Tx.Export
+import Tarn.Tx.Parts
 
 namespace Tarn.Read
 open Lean Meta Elab Command Tx
@@ -1388,6 +1389,33 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
   liftCoreM <| addDecl (.defnDecl {info with name := spec, value})
   liftTermElabM <| Read.checkEquation (spec ++ `same) (mkConst name) (mkConst spec) proof
 
+/-- How many nodes of a graph one declaration looks up in its trie. -/
+private def lookups := 1024
+
+/-- Prove `name`: the trie `graph` is of `nodes`, `size` of them. More than
+    `lookups` are looked up in several declarations. -/
+def addValid (name : Name) (nodes graph : Expr) (size : Nat) : MetaM Unit := do
+  let add (name : Name) (type is : Expr) : MetaM Unit := do
+    let value ← mkExpectedTypeHint (← mkEqRefl (mkConst ``Bool.true)) (← mkEq is (mkConst ``Bool.true))
+    if let some e ← addWithin (.thmDecl {name, levelParams := [], type, value}) then throw e
+  let type := mkApp2 (mkConst ``DAG.Graph.Valid) nodes graph
+  let trie := mkApp (mkConst ``DAG.Graph.nodes) graph
+  if size ≤ lookups then
+    return ← add name type (mkApp3 (mkConst ``Kernel.graphOk) nodes trie (mkApp (mkConst ``DAG.Graph.size) graph))
+  let part (i : Nat) := name.appendAfter (toString i)
+  let count := (size + lookups - 1) / lookups
+  for i in [0:count] do
+    let rest ← mkAppM ``List.drop #[mkNatLit (i*lookups),nodes]
+    let xs ← if i+1 == count then pure rest else mkAppM ``List.take #[mkNatLit lookups,rest]
+    let is ← mkAppM ``Trie.holds #[trie,xs,mkNatLit (i*lookups)]
+    add (part i) (← mkEq is (mkConst ``Bool.true)) is
+  let mut all := mkConst (part (count-1))
+  for i in (List.range (count-1)).reverse do
+    all ← mkAppOptM ``DAG.holds_drop #[trie,nodes,mkNatLit (i*lookups),mkNatLit lookups,mkConst (part i),all]
+  let length ← mkDecideProof (← mkEq (← mkAppM ``List.length #[nodes]) (mkApp (mkConst ``DAG.Graph.size) graph))
+  let value ← mkAppOptM ``DAG.graph_of #[nodes,graph,all,length]
+  if let some e ← addWithin (.thmDecl {name, levelParams := [], type, value}) then throw e
+
 /-- The nodes of `read` as a trie, and that it holds them. -/
 private def addGraph (read : Name) : MetaM (Expr × Expr) := do
   let entry ← unsafe evalExpr DAG.Entry (mkConst ``DAG.Entry) (mkConst read)
@@ -1396,12 +1424,8 @@ private def addGraph (read : Name) : MetaM (Expr × Expr) := do
   addDecl (.defnDecl {name, levelParams := [], type := mkConst ``DAG.Graph, value := ShareCommon.shareCommon value,
                       hints := .regular 0, safety := .safe})
   let nodes := mkApp (mkConst ``DAG.Entry.nodes) (mkConst read)
-  let ok := mkApp3 (mkConst ``Kernel.graphOk) nodes (mkApp (mkConst ``DAG.Graph.nodes) (mkConst name))
-    (mkApp (mkConst ``DAG.Graph.size) (mkConst name))
   let valid := read ++ `valid
-  let type := mkApp2 (mkConst ``DAG.Graph.Valid) nodes (mkConst name)
-  let value ← mkExpectedTypeHint (← mkEqRefl (mkConst ``Bool.true)) (← mkEq ok (mkConst ``Bool.true))
-  if let some e ← addWithin (.thmDecl {name := valid, levelParams := [], type, value}) then throw e
+  addValid valid nodes (mkConst name) entry.nodes.length
   return (mkConst name,mkConst valid)
 
 private def joins (source : Name) : MetaM Bool :=

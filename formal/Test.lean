@@ -28,6 +28,7 @@ import Test.Tx.Frontend
 import Test.Tx.Join
 import Test.Tx.Loops
 import Test.Tx.Memory
+import Test.Tx.Parts
 import Test.Tx.Questions
 import Test.Tx.Rules
 import Test.Tx.Signed

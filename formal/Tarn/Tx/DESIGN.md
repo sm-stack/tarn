@@ -1281,6 +1281,41 @@ what it needs of the whole entry is a literal, checked once.
   the witness are built once for each declaration, which for a view is most
   of what its check costs.
 
+### A large entry
+
+A table of small arms can be cut between them. One method of a large entry can
+be too much for a declaration by itself, and what a check reads of the whole
+entry grows with it. So an entry of more than 512 nodes is checked in parts
+that [Parts](Parts.lean) puts together. No rule is added, `checkFrom`,
+`follow` and `Graph.Valid` are what is proved, and a smaller entry has the
+theorems it had.
+
+- **An arm.** A part runs about 180 instructions (`most`). `walked` goes along
+  the flow to a place, a state with the nodes known to be narrow, and
+  `walked_ok` says that the check may go on from there in another theorem.
+  `forked` and `meets` give the two ways of a `choose`, and the arms and the
+  join of a `branch`, a theorem each. `Found.of` looks for the places. Nothing
+  trusts them: the kernel compares each with where the steps lead. Where it
+  finds none, the arm is checked whole and fails there. The body of a loop is
+  one part however long it is, and so is a single step.
+- **The graph.** The reader has checked the trie of `dispatch.read` as
+  `read.valid`. `fuses` and `tidyFits` use that theorem, and `tidiedValid` for
+  the nodes of `tidied`. Past 1,024 nodes such a theorem is put together from
+  several (`Read.addValid`, `holds_drop`).
+- **`tidied`.** `follow_fork` checks each side of a `choose` by itself, down to
+  80 steps.
+- **The facts** go 96 at a time: each is checked in a frame of all words.
+- **The bytes.** The code is a number, and cutting byte `n` out of it costs with
+  the length of both. `codeList` has the bytes written out and `codeListed`
+  says that they are the code's. `bytecode` still names the code.
+
+`fused`, `tidied` and `tidy` are compiled for the files that evaluate them, and
+no proof needs that. One too deep for the compiler stays without code. The
+arms are `noncomputable` then.
+
+Morpho Blue at 15,889 bytes takes 2.5 GB in `leanchecker --fresh`, and its
+largest declaration 0.9 GB. Before, single arms took 3.2 GB.
+
 `tx_segments` without a list of names takes the methods' own, with `receive`
 and `fallback`, and `<method>1`, `<method>2` for the arms after calls.
 `armNames` in [Segments](Segments.lean) is the one place that says so. In a
@@ -1299,7 +1334,7 @@ What the commands define beside the theorems, in the namespace they stand in:
 
 | Command | Names |
 | --- | --- |
-| `tx_segments` | `fused`, `fuses`, `tidied`, `tidies`, `tidy`, `tidyMatch`, `tidyFits`, `tidyCheck<i>`, `upperCheck`, `tries`, `rewriteCheck<i>`, `factsCheck<i>`, `pairsCheck<i>`, `srcGraph`, `midGraph`, `lowGraph`, `idsIndex`, `<arm>Arm`, `<arm>Check`, `armsCheck<i>`, `arms`, `checked`, `imageSize`, `bytecode` |
+| `tx_segments` | `fused`, `fuses`, `tidied`, `tidies`, `tidy`, `tidyMatch`, `tidyFits`, `tidyCheck<i>`, `upperCheck`, `tries`, `rewriteCheck<i>`, `factsCheck<i>`, `pairsCheck<i>`, `srcGraph`, `midGraph`, `lowGraph`, `idsIndex`, `<arm>Arm`, `<arm>Check`, `armsCheck<i>`, `arms`, `checked`, `imageSize`, `bytecode`, and for a [large entry](#a-large-entry) `fusedNamed`, `tidiedGraph`, `tidiedValid`, `codeList`, `codeListed`, `<arm>Part<i>`, `<arm>At<i>` and what is below `checked` |
 | `tx_encoded_call` | `layoutsOK`, `encodedCall` |
 | `tx_dispatch d` | `d`, and below it `methods`, of a hybrid table `methods.first`, `methods.others`, `methods.leaf<i>` and `methods.split`, `distinct`, `<method>.same`, `link.<method>`, `specialized`, `ap`, `read`, `stdCore`, `run_eq` |
 

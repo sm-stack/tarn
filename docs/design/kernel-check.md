@@ -58,6 +58,8 @@ A lost leading zero changes the runtime even when the numeral is equal.
   [Graph](../../formal/Tarn/Tx/Graph.lean) does. `match` and structural
   recursion cost several steps for each element, and a `csimp` lemma gives the
   compiler the plain function.
+- Prove a trie to be of its list once and pass the theorem on. Every
+  declaration that builds the trie again holds it again.
 - Use `kernel_rfl` where the equality follows by reduction of a large
   definition and elaboration would unfold it unnecessarily.
 
