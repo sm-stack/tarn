@@ -2,7 +2,14 @@
 //!
 //!   evmrun prof <code> <nwords>                               gas by opcode on one random input
 //!   evmrun prof <code> file:<hex file> [<address>=<code> ...]  profile long calldata with other deployed runtimes
-//!                                                             slot:<address>:<key>:<value> restores a storage word
+//!                                                             slot:<address>:<key>:<value> restores a storage word;
+//!                                                             ends with the gas of each frame of each contract
+//!                                                             that ran: its own, with what it called, and its
+//!                                                             tests by what they guard. plan:<file> cuts <code>
+//!                                                             and plan:<address>=<file> another code into the
+//!                                                             functions of a `.plan`; pcs:<n> adds the <n>
+//!                                                             offsets that cost most, by contract; disasm adds
+//!                                                             the instructions with the runs and gas of each
 //!   evmrun prof <code> cd:<calldata hex>                      the same on this call; one that reverts
 //!                                                             is profiled too, with `err=` after its gas
 //!   evmrun diff <codeA> <codeB> <nwords> <count> [<selector hex>] [<address>=<code> ...] [cap:<word>:<n> ...] [bits:<word> ...] [in:<file>] [value:<n>] [each]
@@ -100,7 +107,8 @@
 //! at 0xc0de; each <address>=<code> adds another contract. Inputs are <nwords>
 //! 32-byte words, after the selector if one is given.
 
-use evmrun::{from_hex, init_code, keccak, load_code, to_hex, Outcome, World};
+use evmrun::frames::{Contracts, Frame};
+use evmrun::{from_hex, init_code, keccak, load_code, to_hex, Outcome, Profile, World, TARGET};
 use revm::bytecode::opcode::OpCode;
 use revm::primitives::{uint, Address, U256};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -177,7 +185,9 @@ fn prof(code: &str, input: &str, others: &[String]) {
         Some(hex) => from_hex(hex),
         None => inputs(&mut Rng(0x9e3779b97f4a7c15), input.parse().expect("number of words, or cd:<calldata hex>"), 100),
     };
-    let (slots, deployed): (Vec<_>, Vec<_>) = others.iter().cloned().partition(|s| s.starts_with("slot:"));
+    let (shown, others): (Vec<_>, Vec<_>) = others.iter().cloned()
+        .partition(|s| s == "disasm" || s.starts_with("plan:") || s.starts_with("pcs:"));
+    let (slots, deployed): (Vec<_>, Vec<_>) = others.into_iter().partition(|s| s.starts_with("slot:"));
     let mut at = with_deployments(&bytes, &deployed);
     for slot in slots {
         let mut parts = slot[5..].split(':');
@@ -186,7 +196,7 @@ fn prof(code: &str, input: &str, others: &[String]) {
         let value = parts.next().unwrap().parse::<U256>().expect("value");
         at.set_storage(address, key, value);
     }
-    let (outcome, profile) = at.profile(&calldata);
+    let (outcome, mut profile) = at.profile(&calldata);
     // A call that reverts is profiled like any other, and said to revert.
     let failed = outcome.error.as_ref().map_or(String::new(), |why| format!(" err={why}"));
     println!("runtime={}B gas={} ret={}B{failed}", bytes.len(), outcome.gas, outcome.output.len());
@@ -201,10 +211,56 @@ fn prof(code: &str, input: &str, others: &[String]) {
     for (name, (gas, count)) in by_gas {
         println!("  {name:<16} ops={count:<5} gas={gas}");
     }
-    let mut ops: Vec<_> = profile.ops.into_iter().collect();
+    let mut ops: Vec<_> = std::mem::take(&mut profile.ops).into_iter().collect();
     ops.sort_by_key(|&(name, (gas, _))| (std::cmp::Reverse(gas), name));
     for (name, (gas, count)) in ops {
         println!("    {name:<10} n={count:<5} gas={gas}");
+    }
+    frames(&bytes, &deployed, &shown, &profile);
+}
+
+/// The end of `prof`: every contract that ran, by frame and by offset.
+fn frames(code: &[u8], deployed: &[String], shown: &[String], profile: &Profile) {
+    let mut codes = vec![(TARGET, "main".to_string(), code.to_vec())];
+    for (address, path) in deployed.iter().filter_map(|other| other.split_once('=')) {
+        codes.push((address.parse().expect("address"), address.to_string(), load_code(path)));
+    }
+    let mut map = vec![];
+    for (at, name, _) in &codes {
+        map.push(Frame { code: *at, start: 0, name: "entry".into() });
+        let plan = shown.iter().filter_map(|s| s.strip_prefix("plan:")).find_map(|s| match s.split_once('=') {
+            Some((address, file)) => (address == name).then_some(file),
+            None => (*at == TARGET).then_some(s),
+        });
+        let Some(plan) = plan else { continue };
+        let text = std::fs::read_to_string(plan).unwrap_or_else(|e| panic!("{plan}: {e}"));
+        for row in text.lines().filter_map(|line| line.strip_prefix("FN ")) {
+            let mut row = row.split_whitespace();
+            let (id, start) = (row.next().expect("a function"), row.next().expect("its offset"));
+            map.push(Frame { code: *at, start: start.parse().expect("an offset"), name: format!("function {id}") });
+        }
+    }
+    let contracts = Contracts::new(codes.iter().map(|(at, name, code)| (*at, name.clone(), code.as_slice())).collect(), map);
+    let ran = profile.by_offset();
+    let by_frame = profile.by_frame(&contracts.frames);
+    let spent: Vec<_> = by_frame.iter().map(|row| row.1).collect();
+    println!("frames:");
+    contracts.rows(&spent, &ran).iter().for_each(|row| println!("  {row}"));
+    // Code that the run created or that lies at an address nobody gave.
+    for (frame, spent) in &by_frame[contracts.frames.len()..] {
+        println!("  {} · {} entries · {} exclusive gas · {} inclusive gas", frame.code, spent.entries, spent.exclusive, spent.inclusive);
+    }
+    if let Some(n) = shown.iter().find_map(|s| s.strip_prefix("pcs:")) {
+        let mut rows: Vec<_> = ran.iter().collect();
+        rows.sort_by_key(|(at, row)| (std::cmp::Reverse(row.exclusive), **at));
+        println!("offsets:");
+        for (&(at, pc), row) in rows.into_iter().take(n.parse().expect("pcs:<n>")) {
+            let name = codes.iter().find(|c| c.0 == at).map_or(at.to_string(), |c| c.1.clone());
+            println!("  ({name}, {pc:#06x}) {:<12} n={:<5} gas={} with calls={}", evmrun::name(row.op), row.runs, row.exclusive, row.inclusive);
+        }
+    }
+    if shown.iter().any(|s| s == "disasm") {
+        print!("{}", contracts.listing(None, &spent, &ran).expect("a frame that ran"));
     }
 }
 
@@ -837,7 +893,7 @@ fn main() {
         Some("deploy") => deploy(&args[2], &args[3..]),
         Some("call") => println!("{}", describe(&world(&args[2], &args[4..]).call(&from_hex(&args[3])))),
         _ => {
-            eprintln!("usage: evmrun prof <code> <nwords>|cd:<calldata hex>|file:<hex file> [<address>=<code> ...] | diff <codeA> <codeB> <nwords> <count> [<selector>] [<address>=<code> ...] [cap:<word>:<n> ...] [bits:<word> ...] [in:<file>] | gas|call <code> <calldata hex> [<address>=<code> ...] | split <code> <nwords> <count> [...] | cost <code> <gas file> <nwords> <count> [...] | trace <code> <calldata hex> | stretches <code> <calldata hex> <opcode> <n> ... | deploy <code> [init:<file>] [at:<address>]");
+            eprintln!("usage: evmrun prof <code> <nwords>|cd:<calldata hex>|file:<hex file> [<address>=<code> ...] [plan:[<address>=]<file> ...] [pcs:<n>] [disasm] | diff <codeA> <codeB> <nwords> <count> [<selector>] [<address>=<code> ...] [cap:<word>:<n> ...] [bits:<word> ...] [in:<file>] | gas|call <code> <calldata hex> [<address>=<code> ...] | split <code> <nwords> <count> [...] | cost <code> <gas file> <nwords> <count> [...] | trace <code> <calldata hex> | stretches <code> <calldata hex> <opcode> <n> ... | deploy <code> [init:<file>] [at:<address>]");
             std::process::exit(2);
         }
     }

@@ -47,7 +47,7 @@ make check-ethlib-glamsterdam          # The same with --fork glamsterdam, on fi
 make -C tests/do check                 # Lean proofs, tamper rejection, EVM comparison and packaging
 make -C tests/do regen                 # Rebuild the proved artifact
 make -C tests/do proofs                # Rewrite only its Lean proof
-./target/release/evmrun prof <code> <nwords>   # Gas by opcode
+./target/release/evmrun prof <code> <nwords> [<address>=<code> ...] [plan:<file>] [pcs:<n>] [disasm]   # Gas by opcode, and by frame of each contract that ran
 ./target/release/evmrun split <code> <nwords> <count> [...]   # Where the gas goes: computing, copies needed, SWAP and POP, jumps, calls
 ./target/release/evmrun stretches <code> <calldata> <opcode> <n> ...   # One call's gas cut after the n-th run of an opcode, for each n
 cargo run --release -p evmrun --example txgas -- --against docs/design/tx-gas.md   # Tx projects under Osaka and Glamsterdam: a success path that costs more fails, and a revert that costs over 16 more
