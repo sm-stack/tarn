@@ -10,12 +10,15 @@ use revm::database::{CacheDB, EmptyDB};
 use revm::inspector::inspectors::GasInspector;
 use revm::interpreter::interpreter::EthInterpreter;
 use revm::interpreter::interpreter_types::{Jumps, MemoryTr};
-use revm::interpreter::{CallInputs, CallOutcome, InstructionResult, Interpreter};
+use revm::interpreter::{CallInputs, CallOutcome, CreateInputs, CreateOutcome, InstructionResult, Interpreter};
 use revm::primitives::hardfork::SpecId;
-use revm::primitives::{address, Address, Bytes, TxKind, B256, U256};
+pub use revm::primitives::Address;
+use revm::primitives::{address, Bytes, TxKind, B256, U256};
 use revm::state::AccountInfo;
 use revm::{DatabaseCommit, ExecuteEvm, InspectEvm, Inspector, MainBuilder, MainContext};
 use std::collections::BTreeMap;
+
+pub mod frames;
 
 /// Where the contract under test lives.
 pub const TARGET: Address = address!("0x000000000000000000000000000000000000c0de");
@@ -60,6 +63,16 @@ pub struct JumpProfile {
     pub second: Option<u32>,
 }
 
+/// A call that goes on, or that starts, at a step of the trace.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Running {
+    pub step: usize,
+    /// How many calls are open, this one among them.
+    pub depth: usize,
+    /// Whose code runs: under DELEGATECALL not the contract it runs for.
+    pub code: Address,
+}
+
 /// Gas and count per opcode, by name.
 #[derive(Default)]
 pub struct Profile {
@@ -70,6 +83,8 @@ pub struct Profile {
     pub memory: Vec<usize>,
     /// Step index and address at each change of executing contract.
     pub contracts: Vec<(usize, Address)>,
+    /// The call that runs, at each change of it.
+    pub calls: Vec<Running>,
     /// Per-contract branch counts. PCs overlap between nested calls.
     pub jumps: BTreeMap<(Address, usize), JumpProfile>,
     /// Net gas and completed calls per STATICCALL site, excluding child steps.
@@ -82,7 +97,10 @@ pub struct Profile {
 #[derive(Default)]
 struct Tracer {
     gas: Option<GasInspector>,
-    forwarded: Vec<(Address, usize, usize, u64)>,
+    /// Calls that are open: the depth each was made at, the offset it goes
+    /// on at, its step and the gas there was before it.
+    forwarded: Vec<(usize, usize, usize, u64)>,
+    depth: usize,
     opcode: u8,
     pc: usize,
     profile: Profile,
@@ -90,7 +108,7 @@ struct Tracer {
 
 impl<CTX> Inspector<CTX, EthInterpreter> for Tracer {
     fn step(&mut self, interp: &mut Interpreter<EthInterpreter>, _: &mut CTX) {
-        // STATICCALL debits forwarded gas before returning unused gas.
+        // A call debits forwarded gas before returning unused gas.
         // At the caller's continuation, exclude separately traced child
         // steps from the balance delta. Precompiles have no child steps.
         let caller = interp.input.target_address;
@@ -104,19 +122,26 @@ impl<CTX> Inspector<CTX, EthInterpreter> for Tracer {
                 .contracts
                 .push((self.profile.steps.len(), caller));
         }
+        let (depth, code) = (self.depth, interp.input.bytecode_address.unwrap_or(caller));
+        if self.profile.calls.last().is_none_or(|c| (c.depth, c.code) != (depth, code)) {
+            self.profile.calls.push(Running { step: self.profile.steps.len(), depth, code });
+        }
         let pc = interp.bytecode.pc();
-        if let Some(&(target, resume, index, before)) = self.forwarded.last() {
-            if target == caller && pc == resume {
+        if let Some(&(at, resume, index, before)) = self.forwarded.last() {
+            if at == depth && pc == resume {
                 self.forwarded.pop();
                 let child: u64 = self.profile.steps[index + 1..].iter().map(|s| s.2).sum();
                 let net = before.saturating_sub(interp.gas.remaining()).saturating_sub(child);
-                let cost = &mut self.profile.steps[index].2;
-                let total = &mut self.profile.ops.get_mut("STATICCALL").unwrap().0;
+                let (_, op, cost) = &mut self.profile.steps[index];
+                let op = *op;
+                let total = &mut self.profile.ops.get_mut(name(op)).expect("the call ran").0;
                 *total = *total - *cost + net;
                 *cost = net;
-                let site = self.profile.static_calls.entry((caller, resume - 1)).or_default();
-                site.0 += net;
-                site.1 += 1;
+                if op == 0xfa {
+                    let site = self.profile.static_calls.entry((caller, resume - 1)).or_default();
+                    site.0 += net;
+                    site.1 += 1;
+                }
             }
         }
         self.opcode = interp.bytecode.opcode();
@@ -127,8 +152,8 @@ impl<CTX> Inspector<CTX, EthInterpreter> for Tracer {
                 jump.second = jump.second.max(u32::try_from(n).ok());
             }
         }
-        if self.opcode == 0xfa {
-            self.forwarded.push((caller, pc + 1, self.profile.steps.len(), interp.gas.remaining()));
+        if matches!(self.opcode, 0xf0..=0xf2 | 0xf4 | 0xf5 | 0xfa) {
+            self.forwarded.push((depth, pc + 1, self.profile.steps.len(), interp.gas.remaining()));
         }
         self.pc = interp.bytecode.pc();
         self.gas.get_or_insert_with(GasInspector::new).step(&interp.gas);
@@ -137,21 +162,50 @@ impl<CTX> Inspector<CTX, EthInterpreter> for Tracer {
     fn step_end(&mut self, interp: &mut Interpreter<EthInterpreter>, _: &mut CTX) {
         let gas = self.gas.get_or_insert_with(GasInspector::new);
         gas.step_end(&interp.gas);
-        let name = OpCode::new(self.opcode).map_or("INVALID", |op| op.as_str());
-        let entry = self.profile.ops.entry(name).or_default();
+        let entry = self.profile.ops.entry(name(self.opcode)).or_default();
         entry.0 += gas.last_gas_cost();
         entry.1 += 1;
         self.profile.steps.push((self.pc, self.opcode, gas.last_gas_cost()));
         self.profile.memory.push(interp.memory.size());
     }
 
+    fn call(&mut self, _: &mut CTX, _: &mut CallInputs) -> Option<CallOutcome> {
+        self.depth += 1;
+        None
+    }
+
+    fn create(&mut self, _: &mut CTX, _: &mut CreateInputs) -> Option<CreateOutcome> {
+        self.depth += 1;
+        None
+    }
+
+    fn create_end(&mut self, _: &mut CTX, _: &CreateInputs, _: &mut CreateOutcome) {
+        self.depth -= 1;
+        self.leave();
+    }
+
     fn call_end(&mut self, _: &mut CTX, _: &CallInputs, outcome: &mut CallOutcome) {
         use InstructionResult::*;
+        self.depth -= 1;
+        self.leave();
         self.profile.starved |= matches!(
             outcome.result.result,
             OutOfGas | MemoryOOG | MemoryLimitOOG | PrecompileOOG | InvalidOperandOOG | ReentrancySentryOOG
         );
     }
+}
+
+impl Tracer {
+    /// A call that ended with calls of its own open does not go on with them.
+    fn leave(&mut self) {
+        while self.forwarded.last().is_some_and(|f| f.0 > self.depth) {
+            self.forwarded.pop();
+        }
+    }
+}
+
+pub fn name(op: u8) -> &'static str {
+    OpCode::new(op).map_or("INVALID", |op| op.as_str())
 }
 
 /// The chain state a call runs against: the contract under test and any others.
