@@ -133,6 +133,10 @@ def trialError (stage rule detail : String) (node segment : Option Nat := none)
     ("stage", .str stage), ("rule", .str rule), ("node", Lean.toJson node),
     ("segment", Lean.toJson segment), ("detail", .str detail)]).compress
 
+/-- A field that `trialError` put in an error, if it wrote it. -/
+def trialField (why name : String) : Option String :=
+  ((Lean.Json.parse (why.replace "TARN_TRIAL_DIAG:" "")).bind (·.getObjValAs? String name)).toOption
+
 /-! The checker takes a loop and a call over words alone. `Gen` reads and
     writes them under their names in `Lang.lean`. -/
 

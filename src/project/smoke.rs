@@ -4194,13 +4194,21 @@ fn satellite_loop_passes_scratch_to_a_word_leaf() {
         assert_eq!(got.output, want.map(|w| U256::from(w).to_be_bytes::<32>()).concat(), "{x}");
     }
 
-    // A plan without the cursor is another machine state, and is refused.
-    let turn = line("LOOP ");
-    let forged = plan.replace(turn, &turn.replacen(" 3 4 ", " 3 3 ", 1));
-    assert_ne!(forged, plan);
-    fs::write(out.join("sat_0.plan"), forged).unwrap();
-    let refused = tarn(dir, &["verify", "--no-cache"], false);
-    assert!(refused.contains("proof generation failed") && refused.contains("on body 4"), "{refused}");
+    // Another number of words is another machine state: a loop or a routed
+    // function without the cursor, and a leaf that takes a word after it.
+    // (The leaf without it is the same state, as this cursor is a literal.)
+    let forgeries = [
+        ("LOOP ", " 3 4 ", " 3 3 ", "on body 4"),
+        ("FN 5 ", " 2 1", " 1 1", "the checker refuses the instruction"),
+        ("FN 3 ", " 2 1", " 3 1", "no call of function 3"),
+    ];
+    for (start, own, wrong, why) in forgeries {
+        let forged = plan.replace(line(start), &line(start).replacen(own, wrong, 1));
+        assert_ne!(forged, plan);
+        fs::write(out.join("sat_0.plan"), forged).unwrap();
+        let refused = tarn(dir, &["verify", "--no-cache"], false);
+        assert!(refused.contains("proof generation failed") && refused.contains(why), "{refused}");
+    }
     fs::write(out.join("sat_0.plan"), &plan).unwrap();
     let code = fs::read_to_string(out.join("sat_0.hex")).unwrap();
     fs::write(out.join("sat_0.hex"), format!("fe{}", &code[2..])).unwrap();
