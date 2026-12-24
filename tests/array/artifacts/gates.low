@@ -1,0 +1,26 @@
+B
+WV 0
+alit 9 e 16 26 2d 51 7f a0
+U 7
+D 0 2
+aget 1 3
+U 3
+wmul 5 0
+wadd 6 4
+N 7
+B
+WV 0
+WV 1
+WV 2
+WV 3
+wsub 2 3
+wadd 1 4
+wcall 0 0 5
+wadd 0 6
+U 0
+N 7 1 2
+U 4
+U 0
+W 4
+WL 1 0 0 1 2 0
+O 3

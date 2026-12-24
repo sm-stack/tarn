@@ -4150,6 +4150,63 @@ fn split_pgo_replays_and_pins_each_winner() {
     }
 }
 
+// The satellite has no satellite of its own and hashes no calldata. Only its
+// plan says that the loop and the leaf take the scratch address.
+#[test]
+#[ignore = "requires Lake"]
+fn satellite_loop_passes_scratch_to_a_word_leaf() {
+    // Arrange
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let source = root.join("tests/fixtures/satellite-loop");
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    fs::create_dir(dir.join("src")).unwrap();
+    fs::copy(source.join("src/Main.lean"), dir.join("src/Main.lean")).unwrap();
+    let manifest = fs::read_to_string(source.join("Tarn.toml")).unwrap();
+    fs::write(dir.join("Tarn.toml"), manifest.replace("../../..", root.to_str().unwrap())).unwrap();
+
+    // Act
+    let build = tarn(dir, &["build", "--opt-jobs", "2"], true);
+    let verify = tarn(dir, &["verify"], true);
+
+    // Assert
+    assert!(build.contains("Main + 1 satellites"), "{build}");
+    assert!(verify.contains("Axioms [propext, Quot.sound]"), "{verify}");
+    let out = dir.join(".tarn/out");
+    let plan = fs::read_to_string(out.join("sat_0.plan")).unwrap();
+    // Three words of the turn and the cursor; one word of the leaf and it.
+    let line = |start: &str| plan.lines().find(|l| l.starts_with(start)).unwrap();
+    assert_eq!(line("LOOP ").split(' ').nth(3), Some("4"), "{plan}");
+    assert!(line("FN 3 ").ends_with(" 2 1"), "{plan}");
+
+    // The tables and what is added to them make (i + 1)^2 and (i + 1)^3.
+    let read = |file: &str| evmrun::from_hex(fs::read_to_string(out.join(file)).unwrap().trim());
+    let mut world = evmrun::World::new(&read("tableSums.hex"));
+    let at = evmrun::create2_address(evmrun::PROXY, &[0; 32], &read("sat_0.creation.hex"));
+    world.deploy(at, &read("sat_0.hex"));
+    let edges = (0..=256).map(U256::from).chain((0..5).map(|i| U256::MAX - U256::from(i)));
+    let random = (0u32..5000).map(|i| U256::from_be_bytes::<32>(Sha256::digest(i.to_be_bytes()).into()));
+    for x in edges.chain(random) {
+        let terms = (0..4u64).map(|i| (x.wrapping_add(U256::from(i)) & U256::from(255)).to::<u64>() + 1);
+        let want = [terms.clone().map(|i| i.pow(2)).sum::<u64>(), terms.map(|i| i.pow(3)).sum()];
+        let got = world.call(&x.to_be_bytes::<32>());
+        assert_eq!(got.error, None, "{x}");
+        assert_eq!(got.output, want.map(|w| U256::from(w).to_be_bytes::<32>()).concat(), "{x}");
+    }
+
+    // A plan without the cursor is another machine state, and is refused.
+    let turn = line("LOOP ");
+    let forged = plan.replace(turn, &turn.replacen(" 3 4 ", " 3 3 ", 1));
+    assert_ne!(forged, plan);
+    fs::write(out.join("sat_0.plan"), forged).unwrap();
+    let refused = tarn(dir, &["verify", "--no-cache"], false);
+    assert!(refused.contains("proof generation failed") && refused.contains("on body 4"), "{refused}");
+    fs::write(out.join("sat_0.plan"), &plan).unwrap();
+    let code = fs::read_to_string(out.join("sat_0.hex")).unwrap();
+    fs::write(out.join("sat_0.hex"), format!("fe{}", &code[2..])).unwrap();
+    assert!(tarn(dir, &["audit"], false).contains("satellite code hash changed"));
+}
+
 #[test]
 #[ignore = "requires Lake"]
 fn h1a_guarded_hash_after_precompile() {

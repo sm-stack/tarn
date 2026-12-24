@@ -20,3 +20,15 @@ contract Score {
         return (total, weights[start & 3]);
     }
 }
+
+contract Gates {
+    function gates(uint256 start) external pure returns (uint256 total) {
+        uint256[8] memory tolls = [uint256(9), 14, 22, 38, 45, 81, 127, 160];
+        unchecked {
+            for (uint256 i; i < 4; i++) {
+                uint256 x = start + i;
+                total += 3 * x + tolls[x & 7];
+            }
+        }
+    }
+}

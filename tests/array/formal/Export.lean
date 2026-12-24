@@ -9,6 +9,7 @@ import Arr.Precompiles
 import Arr.Versions
 import Arr.Resize
 import Arr.Sized
+import Arr.Leaf
 
 /-- `lake env lean --run Export.lean <kernel>` prints the kernel's graph. -/
 def main (args : List String) : IO UInt32 := do
@@ -19,6 +20,7 @@ def main (args : List String) : IO UInt32 := do
   | ["run-max"] => Tarn.exportArrays Arr.runMax.kernel
   | ["pack-runs"] => Tarn.exportArrays Arr.packRuns.kernel
   | ["window"] => Tarn.exportArrays Arr.window.kernel
+  | ["gates"] => Tarn.exportArrays Arr.gates.kernel
   | ["tariff"] => Tarn.exportArrays Arr.tariff.kernel
   | ["score"] => Tarn.exportArrays Arr.score.kernel
   | ["distribute"] => Tarn.exportArrays Arr.distribute.kernel
@@ -38,6 +40,6 @@ def main (args : List String) : IO UInt32 := do
   | ["forkBuffer"] => Tarn.exportArrays Arr.forkBuffer.kernel
   | ["sized"] => Tarn.exportArrays Arr.sized.kernel
   | _ =>
-    IO.eprintln "usage: sort-unique | layer | batch-inv | run-max | pack-runs | window | tariff | score | distribute | scan-rows | digest | tagged | filter-pair | odd-totals | scaled | buckets | power | sha | shrink | snapshot | compact | forkBuffer | sized"
+    IO.eprintln "usage: sort-unique | layer | batch-inv | run-max | pack-runs | window | tariff | score | gates | distribute | scan-rows | digest | tagged | filter-pair | odd-totals | scaled | buckets | power | sha | shrink | snapshot | compact | forkBuffer | sized"
     return 1
   return 0

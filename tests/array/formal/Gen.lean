@@ -9,6 +9,7 @@ import Arr.Precompiles
 import Arr.Versions
 import Arr.Resize
 import Arr.Sized
+import Arr.Leaf
 
 /-- `lake env lean --run Gen.lean <kernel> <generator arguments>`. -/
 def main (args : List String) : IO UInt32 :=
@@ -20,6 +21,7 @@ def main (args : List String) : IO UInt32 :=
   | "run-max" :: rest => Tarn.Kernel.GenArr.main Arr.runMax.kernel "Arr.runMax.kernel" imports rest
   | "pack-runs" :: rest => Tarn.Kernel.GenArr.main Arr.packRuns.kernel "Arr.packRuns.kernel" imports rest
   | "window" :: rest => Tarn.Kernel.GenArr.main Arr.window.kernel "Arr.window.kernel" imports rest
+  | "gates" :: rest => Tarn.Kernel.GenArr.main Arr.gates.kernel "Arr.gates.kernel" ["Arr.Leaf"] rest
   | "tariff" :: rest => Tarn.Kernel.GenArr.main Arr.tariff.kernel "Arr.tariff.kernel" ["Arr.Rom"] rest
   | "score" :: rest => Tarn.Kernel.GenArr.main Arr.score.kernel "Arr.score.kernel" ["Arr.Rom"] rest
   | "distribute" :: rest => Tarn.Kernel.GenArr.main Arr.distribute.kernel "Arr.distribute.kernel" ["Arr.Nested"] rest
@@ -39,5 +41,5 @@ def main (args : List String) : IO UInt32 :=
   | "forkBuffer" :: rest => Tarn.Kernel.GenArr.main Arr.forkBuffer.kernel "Arr.forkBuffer.kernel" ["Arr.Versions"] rest
   | "sized" :: rest => Tarn.Kernel.GenArr.main Arr.sized.kernel "Arr.sized.kernel" ["Arr.Sized"] rest
   | _ => do
-    IO.eprintln "usage: sort-unique | layer | batch-inv | run-max | pack-runs | window | tariff | score | distribute | scan-rows | digest | tagged | filter-pair | odd-totals | scaled | buckets | power | sha | shrink | snapshot | compact | forkBuffer | sized, then the generator's arguments"
+    IO.eprintln "usage: sort-unique | layer | batch-inv | run-max | pack-runs | window | tariff | score | gates | distribute | scan-rows | digest | tagged | filter-pair | odd-totals | scaled | buckets | power | sha | shrink | snapshot | compact | forkBuffer | sized, then the generator's arguments"
     return 1

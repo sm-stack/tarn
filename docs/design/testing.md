@@ -137,6 +137,10 @@ The nested scalar and array cases check call order, replicated helpers,
 preserved regions, route counts and damaged dependencies.
 `split_pgo_replays_and_pins_each_winner` checks the selected linked files.
 A split without manifest cases must also work using static costs.
+`satellite_loop_passes_scratch_to_a_word_leaf` proves a satellite whose loop
+passes scratch with no calldata hash to ask for it, compares 5,262 calls with
+closed forms and refuses a plan without the cursor. `gates` of the array
+suite takes the same path in one code, with a mutant of the address passed.
 
 The `claim` tests of `src/project/security.rs` build theorems whose
 statements hide a condition in a definition, an instance or a notation, and

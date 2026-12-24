@@ -1,0 +1,19 @@
+name = "tableSums"
+entry = "tableSums"
+tarn_path = "../../.."
+max_heartbeats = 32000000
+kernel_seconds = 180
+
+[build]
+split = "auto"
+
+[[test]]
+name = "three"
+args = [3]
+returns = [126, 748]
+
+[[test]]
+name = "masked"
+args = [261]
+returns = [230, 1800]
+
