@@ -732,6 +732,7 @@ impl Kernel {
         if asked.byte_gas > opt.byte_gas {
             each_method(&low, &words, &mut built, asked, base, label, true, &mut laid);
         }
+        if ordered && opt.small { smallest(&low, &words, &mut built, opt, base, label, laid); }
         Some((built, words))
     }
 }
@@ -811,6 +812,25 @@ fn each_method(low: &lower::Lowered, words: &tarn::words::Words, built: &mut cod
             if take { (*built, laid.kept) = (new, Some((pressure, bare))); }
         }
     }
+}
+
+/// For `opt = "size"`: of the layouts that were tried, the one with the fewest
+/// bytes once `outline` has shared what they repeat. The one that was cheapest
+/// in gas is `built`, and bounds what a call may pay (`Structured::shrinks`).
+fn smallest(low: &lower::Lowered, words: &tarn::words::Words, built: &mut codegen::Structured, opt: &codegen::Options, base: usize, label: &str, laid: Laid) {
+    let first = built.whole.clone();
+    let forms = (0..codegen::LOOPING).flat_map(|form| [form, form + codegen::EITHER]);
+    let alone = if laid.all.is_empty() {
+        forms.filter_map(|form| {
+            let trial = codegen::Options { shapes: false, trim: form >= codegen::EITHER, ..codegen::form(opt, form) };
+            codegen::worked(|| codegen::emit_structured(low, &words.places, &trial, base)).0.ok()
+        }).collect()
+    } else { Vec::new() };
+    let before = built.linked().len();
+    for new in laid.all.into_iter().flat_map(|(_, all)| all).map(|(_, new)| new).chain(alone) {
+        if new.shrinks(built, &first) { *built = new; }
+    }
+    println!("  [{label}, for size] {} B for {before} B before anything is shared", built.linked().len());
 }
 
 /// The search as given, with a stretch of no branch that fails in the
@@ -1189,12 +1209,25 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
         if let Some((candidate, witness)) = alternative {
             let other = Kernel::of(candidate, share);
             if let Some((new, words)) = other.try_structured(opt, 0, "simplified") {
-                let take = if opt.hot { new.prefer(&built, opt) } else { nowhere_dearer(&new, &built, opt) };
+                let take = if ordered && opt.small { new.shrinks(&built, &built.whole) }
+                    else if opt.hot { new.prefer(&built, opt) } else { nowhere_dearer(&new, &built, opt) };
                 if take {
                     (built, lowered) = (new, words);
                     write(&sidecar, witness);
                 }
             }
+        }
+        // Layouts are compared as they are: the copies that are left are of
+        // the best one.
+        let outlined = if ordered && opt.small { or_refuse(built.outline()) } else { None };
+        if let Some(done) = &outlined {
+            println!("  [outline] {} bodies for {} calls, at most {} gas each", done.bodies, done.calls, done.gas);
+        }
+        let sites = format!("{outdir}/{name}.sites");
+        if let Some(done) = outlined {
+            write(sites, done.sites);
+        } else if Path::new(&sites).exists() {
+            or_refuse(std::fs::remove_file(&sites).map_err(|e| format!("{sites}: {e}")));
         }
         if !built.external_rom.is_empty() {
             write(format!("{outdir}/{name}.rom.hex"), to_hex(&built.external_rom));
@@ -1507,6 +1540,7 @@ fn options(args: &[String]) -> Result<codegen::Options, String> {
             "--slack" => opt.slack = value,
             "--runs" => opt.runs = value as u64,
             "--byte-gas" => opt.byte_gas = value as u64,
+            "--small" => opt.small = value != 0,
             "--hot" => opt.hot = value != 0,
             "--fuse-count" => opt.fuse_count = value != 0,
             "--table-only" => opt.table_only = value != 0,

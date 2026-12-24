@@ -202,7 +202,7 @@ pub(super) fn emit_whole(low: &Lowered, places: &Places, opt: &Options, base: us
         peaks.insert(number, summary);
     }
     depth::frame(&main, base, 0, 0, &peaks).map_err(LayoutError::StackDepth)?;
-    if base == 0 && low.ops.iter().any(|op| matches!(op, LOp::Effect(..))) { narrow(&mut main); }
+    if base == 0 && low.ops.iter().any(|op| matches!(op, LOp::Effect(..))) { narrow(&mut main, &mut []); }
     main.notes.extend(notes);
     // Decide while every FN is still an independent PC-zero unit. Even
     // the last frame of a large project has only local PUSH2 operands.
