@@ -403,7 +403,8 @@ handler output. The EthLib layer retains its own assumptions.
   pins it.
 - Report every edit to `Lang.lean`, `Plain.lean`, `Machine.lean`, `Tx/Tree.lean`,
   `Core.lean`, `DynamicReturnDef.lean`, `IR.lean` or
-  `Tx/{Actions,External,Calls,Answers,Run,ImageDef,Recover,Query,Signed,Ghost,Immutable,Constructor}.lean`
+  `Tx/{Actions,External,Calls,Answers,Run,ImageDef,Recover,Query,Signed,Ghost,Immutable,Constructor}.lean`,
+  `Tx/{Field,Std}.lean` or `Tx/Std/{Ownable,ReentrancyGuard,SafeERC20}.lean`
   as a change to what is trusted. Fail
   on unmodelled behavior.
 - Never weaken `Check.lean` to make an artifact pass. Fix the optimizer or
