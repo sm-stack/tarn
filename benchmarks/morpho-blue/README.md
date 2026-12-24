@@ -35,102 +35,102 @@ deployed and has no column.
 
 | Osaka | Tarn | solc 0.8.19, 999999 | solc 0.8.34, 200 | solc 0.8.34, 999999 | Tarn against solc |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| creation transaction | 4,459,810 | 3,434,706 | **2,838,328** | 3,739,896 | +57.1% |
-| supply, assets | **73,398** | 77,531 | 78,811 | 78,135 | -5.3% |
-| supply, assets, with a fee | **98,465** | 103,418 | 104,970 | 104,174 | -4.8% |
-| supply, assets, same block | **34,392** | 37,378 | 38,238 | 37,845 | -8.0% |
-| supply, shares | **73,472** | 77,690 | 78,966 | 78,288 | -5.4% |
-| supply, with a callback | **78,122** | 82,400 | 83,733 | 83,042 | -5.2% |
-| withdraw, assets | **73,373** | 78,271 | 79,734 | 78,999 | -6.3% |
-| withdraw, assets, same block | **36,503** | 40,117 | 41,160 | 40,708 | -9.0% |
-| withdraw, shares, for another | **75,553** | 80,403 | 81,872 | 81,127 | -6.0% |
-| borrow, assets | **80,981** | 87,688 | 89,507 | 88,599 | -7.6% |
-| borrow, assets, same block | **44,237** | 49,534 | 50,933 | 50,308 | -10.7% |
-| borrow, shares, for another | **83,193** | 89,805 | 91,645 | 90,727 | -7.4% |
-| repay, assets | **73,621** | 77,494 | 78,687 | 77,953 | -5.0% |
-| repay, shares, all | **73,724** | 77,653 | 78,848 | 78,112 | -5.1% |
-| repay, with a callback | **78,345** | 82,386 | 83,612 | 82,871 | -4.9% |
-| supplyCollateral | **28,275** | 30,126 | 30,551 | 30,251 | -6.1% |
-| supplyCollateral, first | **45,375** | 47,226 | 47,651 | 47,351 | -3.9% |
-| withdrawCollateral | **79,851** | 85,184 | 86,248 | 85,522 | -6.3% |
-| withdrawCollateral, no debt | **72,249** | 76,599 | 77,447 | 76,804 | -5.7% |
-| liquidate, collateral | **103,333** | 108,329 | 110,126 | 109,130 | -4.6% |
-| liquidate, shares | **102,848** | 108,037 | 109,887 | 108,895 | -4.8% |
-| liquidate, with bad debt | **104,750** | 111,436 | 114,061 | 112,793 | -6.0% |
-| flashLoan | **28,367** | 30,961 | 31,344 | 31,137 | -8.4% |
-| accrueInterest | **46,452** | 48,258 | 48,720 | 48,350 | -3.7% |
-| accrueInterest, with a fee | **71,559** | 74,138 | 74,872 | 74,382 | -3.5% |
-| accrueInterest, same block | **2,865** | 3,283 | 3,325 | 3,238 | -11.5% |
-| createMarket | **172,107** | 173,668 | 174,147 | 173,799 | -0.9% |
-| createMarket, no rate model | **120,460** | 121,629 | 121,975 | 121,714 | -1.0% |
-| setAuthorization | **24,821** | 25,690 | 25,784 | 25,711 | -3.4% |
-| setAuthorizationWithSig | **35,229** | 36,634 | 36,954 | 36,753 | -3.8% |
-| setFee | **50,086** | 52,902 | 53,464 | 53,028 | -5.3% |
-| setFeeRecipient | **8,696** | 9,412 | 9,527 | 9,440 | -7.6% |
-| setOwner | **6,564** | 6,750 | 6,839 | 6,776 | -2.8% |
-| enableIrm | **25,839** | 26,396 | 26,490 | 26,427 | -2.1% |
-| enableLltv | **25,720** | 26,347 | 26,444 | 26,399 | -2.4% |
-| owner | **2,481** | 2,676 | 2,692 | 2,674 | -7.2% |
-| feeRecipient | 2,444 | 2,412 | 2,431 | **2,410** | +1.4% |
-| position | **4,746** | 5,045 | 5,080 | 5,041 | -5.9% |
-| market | 6,966 | 6,929 | 6,966 | **6,927** | +0.6% |
-| idToMarketParams | 11,019 | 10,963 | 11,009 | **10,958** | +0.6% |
-| isIrmEnabled | **2,593** | 2,980 | 3,011 | 2,978 | -12.9% |
+| creation transaction | 4,132,729 | 3,434,706 | **2,838,328** | 3,739,896 | +45.6% |
+| supply, assets | **73,302** | 77,531 | 78,811 | 78,135 | -5.5% |
+| supply, assets, with a fee | **98,413** | 103,418 | 104,970 | 104,174 | -4.8% |
+| supply, assets, same block | **34,397** | 37,378 | 38,238 | 37,845 | -8.0% |
+| supply, shares | **73,376** | 77,690 | 78,966 | 78,288 | -5.6% |
+| supply, with a callback | **78,026** | 82,400 | 83,733 | 83,042 | -5.3% |
+| withdraw, assets | **73,473** | 78,271 | 79,734 | 78,999 | -6.1% |
+| withdraw, assets, same block | **36,608** | 40,117 | 41,160 | 40,708 | -8.7% |
+| withdraw, shares, for another | **75,653** | 80,403 | 81,872 | 81,127 | -5.9% |
+| borrow, assets | **81,085** | 87,688 | 89,507 | 88,599 | -7.5% |
+| borrow, assets, same block | **44,316** | 49,534 | 50,933 | 50,308 | -10.5% |
+| borrow, shares, for another | **83,297** | 89,805 | 91,645 | 90,727 | -7.2% |
+| repay, assets | **73,587** | 77,494 | 78,687 | 77,953 | -5.0% |
+| repay, shares, all | **73,663** | 77,653 | 78,848 | 78,112 | -5.1% |
+| repay, with a callback | **78,311** | 82,386 | 83,612 | 82,871 | -4.9% |
+| supplyCollateral | **28,355** | 30,126 | 30,551 | 30,251 | -5.9% |
+| supplyCollateral, first | **45,455** | 47,226 | 47,651 | 47,351 | -3.8% |
+| withdrawCollateral | **79,840** | 85,184 | 86,248 | 85,522 | -6.3% |
+| withdrawCollateral, no debt | **72,224** | 76,599 | 77,447 | 76,804 | -5.7% |
+| liquidate, collateral | **103,430** | 108,329 | 110,126 | 109,130 | -4.5% |
+| liquidate, shares | **102,945** | 108,037 | 109,887 | 108,895 | -4.7% |
+| liquidate, with bad debt | **104,853** | 111,436 | 114,061 | 112,793 | -5.9% |
+| flashLoan | **28,406** | 30,961 | 31,344 | 31,137 | -8.3% |
+| accrueInterest | **46,483** | 48,258 | 48,720 | 48,350 | -3.7% |
+| accrueInterest, with a fee | **71,601** | 74,138 | 74,872 | 74,382 | -3.4% |
+| accrueInterest, same block | **2,887** | 3,283 | 3,325 | 3,238 | -10.8% |
+| createMarket | **172,190** | 173,668 | 174,147 | 173,799 | -0.9% |
+| createMarket, no rate model | **120,496** | 121,629 | 121,975 | 121,714 | -0.9% |
+| setAuthorization | **24,832** | 25,690 | 25,784 | 25,711 | -3.3% |
+| setAuthorizationWithSig | **35,218** | 36,634 | 36,954 | 36,753 | -3.9% |
+| setFee | **50,188** | 52,902 | 53,464 | 53,028 | -5.1% |
+| setFeeRecipient | **8,702** | 9,412 | 9,527 | 9,440 | -7.5% |
+| setOwner | **6,586** | 6,750 | 6,839 | 6,776 | -2.4% |
+| enableIrm | **25,834** | 26,396 | 26,490 | 26,427 | -2.1% |
+| enableLltv | **25,704** | 26,347 | 26,444 | 26,399 | -2.4% |
+| owner | **2,475** | 2,676 | 2,692 | 2,674 | -7.4% |
+| feeRecipient | 2,437 | 2,412 | 2,431 | **2,410** | +1.1% |
+| position | **4,768** | 5,045 | 5,080 | 5,041 | -5.4% |
+| market | **6,918** | 6,929 | 6,966 | 6,927 | -0.1% |
+| idToMarketParams | 11,063 | 10,963 | 11,009 | **10,958** | +1.0% |
+| isIrmEnabled | **2,604** | 2,980 | 3,011 | 2,978 | -12.6% |
 | isLltvEnabled | **2,528** | 2,814 | 2,815 | 2,812 | -10.1% |
-| isAuthorized | **2,671** | 2,810 | 2,857 | 2,806 | -4.8% |
-| nonce | **2,550** | 2,687 | 2,715 | 2,685 | -5.0% |
+| isAuthorized | **2,693** | 2,810 | 2,857 | 2,806 | -4.0% |
+| nonce | **2,561** | 2,687 | 2,715 | 2,685 | -4.6% |
 | DOMAIN_SEPARATOR | 354 | 281 | 282 | **279** | +26.9% |
-| supply, no such market, reverts | **3,023** | 3,913 | 4,054 | 3,964 | -22.7% |
-| withdraw, by a stranger, reverts | **5,223** | 6,443 | 6,727 | 6,559 | -18.9% |
-| withdraw, more than is there, reverts | **49,355** | 52,209 | 53,121 | 52,650 | -5.5% |
-| borrow, over the limit, reverts | **60,485** | 65,997 | 67,460 | 66,666 | -8.4% |
-| liquidate, a healthy position, reverts | **58,123** | 60,131 | 60,843 | 60,351 | -3.3% |
-| setAuthorizationWithSig, forged, reverts | **26,261** | 27,676 | 27,834 | 27,697 | -5.1% |
-| setOwner, by a stranger, reverts | **2,580** | 2,738 | 2,699 | 2,660 | -3.0% |
+| supply, no such market, reverts | **3,038** | 3,913 | 4,054 | 3,964 | -22.4% |
+| withdraw, by a stranger, reverts | **5,249** | 6,443 | 6,727 | 6,559 | -18.5% |
+| withdraw, more than is there, reverts | **49,360** | 52,209 | 53,121 | 52,650 | -5.5% |
+| borrow, over the limit, reverts | **60,567** | 65,997 | 67,460 | 66,666 | -8.2% |
+| liquidate, a healthy position, reverts | **58,182** | 60,131 | 60,843 | 60,351 | -3.2% |
+| setAuthorizationWithSig, forged, reverts | **26,250** | 27,676 | 27,834 | 27,697 | -5.2% |
+| setOwner, by a stranger, reverts | **2,602** | 2,738 | 2,699 | 2,660 | -2.2% |
 
 Under Glamsterdam the reverts before a write and the views cost what they do
 under Osaka, and its table leaves them out.
 
 | Glamsterdam | Tarn | solc 0.8.19, 999999 | solc 0.8.34, 200 | solc 0.8.34, 999999 | Tarn against solc |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| creation transaction | 31,662,574 | 24,387,018 | **20,035,522** | 26,583,732 | +58.0% |
-| supply, assets | **205,418** | 209,551 | 210,831 | 210,155 | -2.0% |
-| supply, assets, with a fee | **318,505** | 323,458 | 325,010 | 324,214 | -1.5% |
-| supply, assets, same block | **63,692** | 66,678 | 67,538 | 67,145 | -4.5% |
-| supply, shares | **205,492** | 209,710 | 210,986 | 210,308 | -2.0% |
-| supply, with a callback | **210,642** | 214,920 | 216,253 | 215,562 | -2.0% |
-| withdraw, assets | **205,393** | 210,291 | 211,754 | 211,019 | -2.3% |
-| withdraw, assets, same block | **65,803** | 69,417 | 70,460 | 70,008 | -5.2% |
-| withdraw, shares, for another | **207,573** | 212,423 | 213,892 | 213,147 | -2.3% |
-| borrow, assets | **213,401** | 220,108 | 221,927 | 221,019 | -3.0% |
-| borrow, assets, same block | **73,937** | 79,234 | 80,633 | 80,008 | -6.7% |
-| borrow, shares, for another | **215,613** | 222,225 | 224,065 | 223,147 | -3.0% |
-| repay, assets | **205,641** | 209,514 | 210,707 | 209,973 | -1.8% |
-| repay, shares, all | **205,744** | 209,673 | 210,868 | 210,132 | -1.9% |
-| repay, with a callback | **210,865** | 214,906 | 216,132 | 215,391 | -1.9% |
-| supplyCollateral | **50,375** | 52,226 | 52,651 | 52,351 | -3.5% |
-| supplyCollateral, first | **148,295** | 150,146 | 150,571 | 150,271 | -1.2% |
-| withdrawCollateral | **212,271** | 217,604 | 218,668 | 217,942 | -2.5% |
-| withdrawCollateral, no debt | **204,269** | 208,619 | 209,467 | 208,824 | -2.1% |
-| liquidate, collateral | **250,653** | 255,649 | 257,446 | 256,450 | -2.0% |
-| liquidate, shares | **250,168** | 255,357 | 257,207 | 256,215 | -2.0% |
-| liquidate, with bad debt | **252,070** | 258,756 | 261,381 | 260,113 | -2.6% |
-| flashLoan | **43,867** | 46,461 | 46,844 | 46,637 | -5.6% |
-| accrueInterest | **156,372** | 158,178 | 158,640 | 158,270 | -1.1% |
-| accrueInterest, with a fee | **269,499** | 272,078 | 272,812 | 272,322 | -0.9% |
-| createMarket | **788,047** | 790,008 | 790,487 | 790,139 | -0.2% |
-| createMarket, no rate model | **560,060** | 561,629 | 561,975 | 561,714 | -0.3% |
-| setAuthorization | **112,841** | 113,710 | 113,804 | 113,731 | -0.8% |
-| setAuthorizationWithSig | **130,349** | 131,854 | 132,174 | 131,973 | -1.1% |
-| setFee | **160,006** | 162,822 | 163,384 | 162,948 | -1.7% |
-| setFeeRecipient | **15,896** | 16,612 | 16,727 | 16,640 | -4.3% |
-| setOwner | **13,764** | 13,950 | 14,039 | 13,976 | -1.3% |
-| enableIrm | **113,859** | 114,416 | 114,510 | 114,447 | -0.5% |
-| enableLltv | **113,740** | 114,367 | 114,464 | 114,419 | -0.5% |
-| withdraw, more than is there, reverts | **61,355** | 64,209 | 65,121 | 64,650 | -4.4% |
-| borrow, over the limit, reverts | **80,085** | 85,597 | 87,060 | 86,266 | -6.4% |
-| liquidate, a healthy position, reverts | **70,523** | 72,531 | 73,243 | 72,751 | -2.8% |
-| setAuthorizationWithSig, forged, reverts | **16,361** | 17,776 | 17,934 | 17,797 | -8.0% |
+| creation transaction | 29,324,251 | 24,387,018 | **20,035,522** | 26,583,732 | +46.4% |
+| supply, assets | **205,322** | 209,551 | 210,831 | 210,155 | -2.0% |
+| supply, assets, with a fee | **318,453** | 323,458 | 325,010 | 324,214 | -1.5% |
+| supply, assets, same block | **63,697** | 66,678 | 67,538 | 67,145 | -4.5% |
+| supply, shares | **205,396** | 209,710 | 210,986 | 210,308 | -2.1% |
+| supply, with a callback | **210,546** | 214,920 | 216,253 | 215,562 | -2.0% |
+| withdraw, assets | **205,493** | 210,291 | 211,754 | 211,019 | -2.3% |
+| withdraw, assets, same block | **65,908** | 69,417 | 70,460 | 70,008 | -5.1% |
+| withdraw, shares, for another | **207,673** | 212,423 | 213,892 | 213,147 | -2.2% |
+| borrow, assets | **213,505** | 220,108 | 221,927 | 221,019 | -3.0% |
+| borrow, assets, same block | **74,016** | 79,234 | 80,633 | 80,008 | -6.6% |
+| borrow, shares, for another | **215,717** | 222,225 | 224,065 | 223,147 | -2.9% |
+| repay, assets | **205,607** | 209,514 | 210,707 | 209,973 | -1.9% |
+| repay, shares, all | **205,683** | 209,673 | 210,868 | 210,132 | -1.9% |
+| repay, with a callback | **210,831** | 214,906 | 216,132 | 215,391 | -1.9% |
+| supplyCollateral | **50,455** | 52,226 | 52,651 | 52,351 | -3.4% |
+| supplyCollateral, first | **148,375** | 150,146 | 150,571 | 150,271 | -1.2% |
+| withdrawCollateral | **212,260** | 217,604 | 218,668 | 217,942 | -2.5% |
+| withdrawCollateral, no debt | **204,244** | 208,619 | 209,467 | 208,824 | -2.1% |
+| liquidate, collateral | **250,750** | 255,649 | 257,446 | 256,450 | -1.9% |
+| liquidate, shares | **250,265** | 255,357 | 257,207 | 256,215 | -2.0% |
+| liquidate, with bad debt | **252,173** | 258,756 | 261,381 | 260,113 | -2.5% |
+| flashLoan | **43,906** | 46,461 | 46,844 | 46,637 | -5.5% |
+| accrueInterest | **156,403** | 158,178 | 158,640 | 158,270 | -1.1% |
+| accrueInterest, with a fee | **269,541** | 272,078 | 272,812 | 272,322 | -0.9% |
+| createMarket | **788,130** | 790,008 | 790,487 | 790,139 | -0.2% |
+| createMarket, no rate model | **560,096** | 561,629 | 561,975 | 561,714 | -0.3% |
+| setAuthorization | **112,852** | 113,710 | 113,804 | 113,731 | -0.8% |
+| setAuthorizationWithSig | **130,338** | 131,854 | 132,174 | 131,973 | -1.1% |
+| setFee | **160,108** | 162,822 | 163,384 | 162,948 | -1.7% |
+| setFeeRecipient | **15,902** | 16,612 | 16,727 | 16,640 | -4.3% |
+| setOwner | **13,786** | 13,950 | 14,039 | 13,976 | -1.2% |
+| enableIrm | **113,854** | 114,416 | 114,510 | 114,447 | -0.5% |
+| enableLltv | **113,724** | 114,367 | 114,464 | 114,419 | -0.6% |
+| withdraw, more than is there, reverts | **61,360** | 64,209 | 65,121 | 64,650 | -4.4% |
+| borrow, over the limit, reverts | **80,167** | 85,597 | 87,060 | 86,266 | -6.3% |
+| liquidate, a healthy position, reverts | **70,582** | 72,531 | 73,243 | 72,751 | -2.7% |
+| setAuthorizationWithSig, forged, reverts | **16,350** | 17,776 | 17,934 | 17,797 | -8.0% |
 
 The runtime of Tarn has the 32 bytes of the domain separator, which the
 constructor puts after the code. A byte of it costs 200 gas at creation under
@@ -138,8 +138,8 @@ Osaka and 1,530 under Glamsterdam.
 
 | Bytes | Tarn | solc 0.8.19, 999999 | solc 0.8.34, 200 | solc 0.8.34, 999999 | Tarn against solc |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| runtime | 20,268 | 15,569 | **12,746** | 16,991 | +59.0% |
-| creation | 20,431 | 16,001 | **13,149** | 17,394 | +55.4% |
+| runtime | 18,756 | 15,569 | **12,746** | 16,991 | +47.2% |
+| creation | 18,919 | 16,001 | **13,149** | 17,394 | +43.9% |
 
 What Morpho itself runs on four paths, without what its callees run. JUMPI
 counts the guards and the branches.
@@ -168,12 +168,12 @@ counts the guards and the branches.
 - Every path that writes is cheaper than all three builds of the original. The
   same words of storage are written. What is saved are warm reads, hashes of
   the same key and guards, as the table above counts them.
-- The creation loses to all three, by 57% under Osaka and 58% under
-  Glamsterdam against the smallest. Tarn's runtime is 7,522 bytes longer than
-  that one. By calculation a `supply` earns the difference back after 300 calls
-  under Osaka and 2,148 under Glamsterdam.
-- `feeRecipient`, `market`, `idToMarketParams` and `DOMAIN_SEPARATOR` lose, by
-  up to 75 gas. The entry compares eight selectors one after the other and
+- The creation loses to all three, by 46% under either fork
+  against the smallest. Tarn's runtime is 6,010 bytes longer than that one. By
+  calculation a `supply` earns the difference back after 235 calls under Osaka
+  and 1,687 under Glamsterdam.
+- `feeRecipient`, `idToMarketParams` and `DOMAIN_SEPARATOR` lose, by up to 105
+  gas. The entry compares eight selectors one after the other and
   searches for the others only then, so a short getter pays for the methods
   before it: 296 of the 354 gas of `DOMAIN_SEPARATOR` go before its body.
 - `createMarket` gains 1% at most: it is storage, whatever compiles it.
@@ -186,11 +186,11 @@ that one. The second row of a path is the cheapest build of the original.
 
 | Path, Osaka | Code | Own gas | up to the method | SWAP, POP, DUP, PUSH | SLOAD, SSTORE | calls | hash, memory, log | jumps | computing |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| supply, assets | Tarn | 33,990 | 33 (0%) | 1,684 (5%) | 20,800 (61%) | 5,316 (16%) | 4,673 (14%) | 1,062 (3%) | 455 (1%) |
+| supply, assets | Tarn | 33,894 | 33 (0%) | 1,597 (5%) | 20,800 (61%) | 5,316 (16%) | 4,673 (14%) | 864 (3%) | 644 (2%) |
 | supply, assets | solc 0.8.19, 999999 | 38,123 | 542 (1%) | 3,183 (8%) | 21,300 (56%) | 5,317 (14%) | 5,359 (14%) | 1,934 (5%) | 1,030 (3%) |
-| borrow, assets | Tarn | 37,230 | 77 (0%) | 1,741 (5%) | 21,000 (56%) | 7,924 (21%) | 4,929 (13%) | 1,097 (3%) | 539 (1%) |
+| borrow, assets | Tarn | 37,334 | 77 (0%) | 1,719 (5%) | 21,000 (56%) | 7,924 (21%) | 4,929 (13%) | 971 (3%) | 791 (2%) |
 | borrow, assets | solc 0.8.19, 999999 | 43,937 | 278 (1%) | 4,238 (10%) | 21,900 (50%) | 7,919 (18%) | 6,091 (14%) | 2,466 (6%) | 1,323 (3%) |
-| liquidate, collateral | Tarn | 44,723 | 165 (0%) | 4,163 (9%) | 21,000 (47%) | 10,632 (24%) | 6,260 (14%) | 1,872 (4%) | 796 (2%) |
+| liquidate, collateral | Tarn | 44,820 | 165 (0%) | 4,152 (9%) | 21,000 (47%) | 10,632 (24%) | 6,260 (14%) | 1,746 (4%) | 1,030 (2%) |
 | liquidate, collateral | solc 0.8.19, 999999 | 49,719 | 586 (1%) | 5,138 (10%) | 22,200 (45%) | 10,634 (21%) | 6,836 (14%) | 3,114 (6%) | 1,797 (4%) |
 | DOMAIN_SEPARATOR | Tarn | 354 | 296 (84%) | 142 (40%) | 0 (0%) | 0 (0%) | 15 (4%) | 142 (40%) | 55 (16%) |
 | DOMAIN_SEPARATOR | solc 0.8.34, 999999 | 279 | 210 (75%) | 108 (39%) | 0 (0%) | 0 (0%) | 24 (9%) | 102 (37%) | 45 (16%) |
@@ -293,14 +293,14 @@ What this does not cover:
 ## Time and memory
 
 One process at a time, with `LEAN_NUM_THREADS=1`, on an Apple Silicon Mac. The
-memory is the peak of the largest single process. `tarn build` does the first
-two in one run. They were measured as two commands, before it took in the second.
+memory is the peak of the largest single process. The audit, and what is said
+below of a replay and of single theorems, was measured on an earlier build,
+whose runtime had 20,268 bytes.
 
 | Stage | Time | Peak memory | Where the peak is |
 | --- | ---: | ---: | --- |
-| `tarn build --no-verify` | 396 s | 2,611 MB | reading Main.lean |
-| `tarn build --proof-only` | 990 s | 3,199 MB | `Statements.lean`, the kernel's check of the runtime |
-| `lake build +Spec` | 18 s | 2,301 MB | `Spec.lean` |
+| `tarn build` | 1,430 s | 3,112 MB | `Statements.lean`, the kernel's check of the runtime |
+| `lake build +Spec` | 17 s | 2,331 MB | `Spec.lean` |
 | `tarn audit` | 975 s | 3,267 MB | `leanchecker --fresh Statements` |
 
 Most of a replay is there for a small project too: 2,338 MB for the 1,260
