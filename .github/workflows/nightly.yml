@@ -64,15 +64,29 @@ jobs:
         run: |
           export PATH="$GITHUB_WORKSPACE/target/release:$PATH"
           WORK="$(mktemp -d)"
-          trap 'rm -rf "$WORK"' EXIT
-          tarn init "$WORK/gitproj"
-          sed -i.bak \
-            "s|^tarn_path = .*|tarn_git = \"file://$GITHUB_WORKSPACE\"\ntarn_rev = \"$REPO_SHA\"|" \
-            "$WORK/gitproj/Tarn.toml"
-          rm -f "$WORK/gitproj/Tarn.toml.bak"
+          # Stored libraries are read-only.
+          trap 'chmod -R u+w "$WORK" && rm -rf "$WORK"' EXIT
+          export TARN_STORE="$WORK/store"
+          for name in gitproj gitproj2; do
+            tarn init "$WORK/$name"
+            sed -i.bak \
+              "s|^tarn_path = .*|tarn_git = \"file://$GITHUB_WORKSPACE\"\ntarn_rev = \"$REPO_SHA\"|" \
+              "$WORK/$name/Tarn.toml"
+            rm -f "$WORK/$name/Tarn.toml.bak"
+          done
           cd "$WORK/gitproj"
           tarn check
           tarn test
+          tarn build
+          tarn verify
+          tarn audit
+          # The second project takes the library that the first one built.
+          cd "$WORK/gitproj2"
+          tarn build > build.log 2>&1 || { cat build.log; exit 1; }
+          cat build.log
+          if grep -E 'Fetching|Building Tarn library' build.log; then exit 1; fi
+          test ! -e .tarn/.lake/packages
+          cmp .tarn/out/gitproj2.hex ../gitproj/.tarn/out/gitproj.hex
 
   benchmarks:
     name: Audit benchmark (${{ matrix.bench }})
