@@ -303,7 +303,7 @@ The default runtime is `out/Witness.hex`.
    signatures.
 3. **Proof production.** `Link`, `SignedLink`, `ExternalProof`, `Lift`, `Graph`, `Piece`,
    `Boundary`, `Copy`, `Control`, `Counted`, `Loop`, `Turns`, `Join`, `Joining`, `Countdown`, `Recover`, `Open`, `Code`, `Create`, `Narrow`, `Flow`, `Fuse`,
-   `Tidy`, `TidyProof`, `Tidying`, `Parts`,
+   `Tidy`, `TidyProof`, `Tidying`, `Parts`, `Cfg`,
    `Export`, `Generate`,
    normalization and the Rust optimizer produce or check witnesses. `Inverse`,
    `Cases`, `Reenter`, `Questions` and `Patch` serve the Spec and Negative files of projects,

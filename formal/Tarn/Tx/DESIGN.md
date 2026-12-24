@@ -1899,6 +1899,31 @@ is large enough. The kernels of [Build](Build.lean) have joins too, and
 `Notify` in [tests/phaseb](../../../tests/phaseb/formal/Fixtures.lean) calls
 before one.
 
+#### Programs of blocks
+
+[Cfg](Cfg.lean) states a program as a flat list of blocks. The body of a block
+is a `Flow`, and its exit stops, goes to a block or to one of two, calls a
+region or goes back from one. A label is the number of blocks after it and an
+exit names only later blocks, so the meaning is a recursion on the list.
+`Program.accepts` checks each block by itself with `checkFrom` and an `Info`
+that is proposed for its label, and `Program.verified` gives `Runs`. A stretch
+of blocks is one `decide +kernel`, and `stretch_join` joins two.
+
+The reader, the search and the projects do not use it yet. These limits hold:
+
+- An `Info` has one entry state, and the return address and the stack below
+  the operands are part of it. A region that is called from two places needs a
+  label for each, over the same bytes, and is checked for each.
+- After a `call` nothing is known of the words, and what follows has to be
+  deaf even where the region makes no call. An `Info` does not say what its
+  region binds or whether it is still.
+- An address that a body reads or tests is known in that body alone.
+  `checkFrom_ok` hands on which words were bound and not what was learned, so
+  only the test of a `branch` tells later blocks of one.
+
+[Test/Tx/Cfg](../../Test/Tx/Cfg.lean) has a code for each exit, and refuses each
+with a byte of the code or a proposed state changed.
+
 See [above](#loops-that-carry-words) for the loops of the reader.
 [Countdown](Countdown.lean) supports one top-level countdown loop of
 [Build](Build.lean). The count is
