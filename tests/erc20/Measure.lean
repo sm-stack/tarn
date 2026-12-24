@@ -24,10 +24,10 @@ private def measureKernel (name : Name) : CommandElabM Nat := do
   return used
 
 run_cmd do
-  for n in [``Verified.upperCheck, ``Verified.blocksFollow, ``Verified.program.at0Check, ``Verified.initTokenCheck,
+  for n in [``Verified.blocksFollow, ``Verified.program.at0Check, ``Verified.initTokenCheck,
       ``Verified.totalSupplyCheck, ``Verified.balanceOfCheck, ``Verified.allowanceCheck,
       ``Verified.transferCheck, ``Verified.approveCheck, ``Verified.transferFromCheck,
       ``Verified.infiniteCheck, ``Verified.finiteCheck, ``Verified.nameCheck, ``Verified.symbolCheck,
       ``Verified.decimalsCheck,
-      ``Created.upperCheck, ``Created.checked] do
+      ``Created.checked] do
     discard <| measureKernel n
