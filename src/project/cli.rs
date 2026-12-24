@@ -35,6 +35,8 @@ ABI and the Solidity files. A refused proof leaves no Solidity export.
   --no-verify        The whole search, and no proof
   --proof-only       Check and export the bytes of the last build. Compiles only if there are none
   --runs N           Expected calls over the contract's life, for this build
+  --allow-oversize   Development only: let the runtime pass the EIP-170 limit of 24,576 B.
+                     No chain deploys such code, and tarn audit and tarn deploy refuse it
 
 Stateful projects only:
   --opt gas|size     The least gas or the fewest bytes, for this build
@@ -47,8 +49,8 @@ Stateless projects only:
   --strict-trials    Fail on an internal error in any optimization trial
   --keep-failed      Keep refused trials under .tarn/failed, up to eight";
 
-const TEST: &str = "Usage: tarn test [--fuzz N]
-       tarn test --profile [--disasm [frame]]
+const TEST: &str = "Usage: tarn test [--fuzz N] [--allow-oversize]
+       tarn test --profile [--disasm [frame]] [--allow-oversize]
 
 Builds with --fast and runs the [[test]] cases in revm, or checks [[bench]] inputs against
 Lean. A stateful project is tested with Foundry: tarn build && forge test.
@@ -56,7 +58,8 @@ Lean. A stateful project is tested with Foundry: tarn build && forge test.
   --fuzz N           Then compare N generated calls with the Lean definition
   --profile          Measure the bytes of the last build instead: gas, calls and guards of each
                      frame, in Main and in every satellite
-  --disasm [frame]   With --profile, also each instruction";
+  --disasm [frame]   With --profile, also each instruction
+  --allow-oversize   Development only: run a runtime over the EIP-170 limit of 24,576 B";
 
 const AUDIT: &str = "Usage: tarn audit [options] [file|0xHEX [rom-file|0xHEX]]
        tarn audit --summary [module]
@@ -64,7 +67,7 @@ const AUDIT: &str = "Usage: tarn audit [options] [file|0xHEX [rom-file|0xHEX]]
        tarn audit --claim <Module.theorem> [--strict-axioms]
 
 Checks the library's pins, replays the proof afresh and compares the runtime, or the
-deployed bytes given, with Verified.code.
+deployed bytes given, with Verified.code. Refuses code over 24,576 B (EIP-170).
 
   --checker C        Kernel for the replay: leanchecker (default), leap or both
   -j N, --opt-jobs N, --no-cache
@@ -89,7 +92,7 @@ In a bare Lake package, with no Tarn.toml:
 const DEPLOY: &str = "Usage: tarn deploy [--rpc-url URL --broadcast]
 
 Checks the proof of the last build and runs the CREATE2 deployment script in Forge, as a
-local simulation without the two options. A stateful
+local simulation without the two options. Refuses code over 24,576 B (EIP-170). A stateful
 project is deployed through the library in out/<Name>Deploy.sol.";
 
 const DOCTOR: &str = "Usage: tarn doctor
@@ -133,6 +136,7 @@ pub(super) struct Options {
     pub(super) fast: bool,
     pub(super) no_verify: bool,
     pub(super) proof_only: bool,
+    pub(super) allow_oversize: bool,
     pub(super) no_cache: bool,
     pub(super) strict_trials: bool,
     pub(super) keep_failed: bool,
@@ -161,6 +165,7 @@ impl Options {
                 ("build", "--fast") => std::mem::replace(&mut o.fast, true),
                 ("build", "--no-verify") => std::mem::replace(&mut o.no_verify, true),
                 ("build", "--proof-only") => std::mem::replace(&mut o.proof_only, true),
+                ("build" | "test", "--allow-oversize") => std::mem::replace(&mut o.allow_oversize, true),
                 ("build", "--strict-trials") => std::mem::replace(&mut o.strict_trials, true),
                 ("build", "--keep-failed") => std::mem::replace(&mut o.keep_failed, true),
                 ("build", "--runs") => {
@@ -257,6 +262,16 @@ impl Look {
     }
 }
 
+/// `--allow-oversize` is for looking at a layout. What says or does something
+/// about a deployed contract never takes it.
+pub(super) fn oversize_refused(cmd: &str, args: &[String]) -> Result<()> {
+    if matches!(cmd, "build" | "test") || !args.iter().any(|a| a.starts_with("--allow-oversize")) {
+        return Ok(());
+    }
+    Err(usage(format!(
+        "--allow-oversize is for 'tarn build' and 'tarn test' only. No chain deploys more than {CODE_LIMIT} B of code (EIP-170), so 'tarn {cmd}' has no way around it")))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -304,8 +319,8 @@ mod tests {
 
     #[test]
     fn each_option_belongs_to_its_commands() {
-        let o = parse("build --no-verify --runs 7 -j 2 --opt-jobs 3").unwrap();
-        assert!(o.unproved() && !o.fast);
+        let o = parse("build --no-verify --runs 7 -j 2 --opt-jobs 3 --allow-oversize").unwrap();
+        assert!(o.unproved() && o.allow_oversize && !o.fast);
         assert_eq!((o.runs, o.jobs, o.opt_jobs), (Some(7), Some(2), Some(3)));
         let o = parse("test --profile --disasm Main").unwrap();
         assert_eq!((o.profile, o.disasm), (true, Some(Some("Main".into()))));
@@ -325,10 +340,26 @@ mod tests {
             ("test --disasm", "--disasm is for"), ("test --profile --fuzz 2", "exclude"),
             ("audit --fast", "no option --fast"), ("audit --checker", "--checker expects"),
             ("audit --checker bogus", "--checker expects"), ("audit --checker leap --checker both", "duplicate --checker"),
-            ("audit a b c", "does not take \"c\""),
+            ("audit a b c", "does not take \"c\""), ("audit --allow-oversize", "no option --allow-oversize"),
         ] {
             let e = parse(line).unwrap_err().to_string();
             assert!(e.contains(why) && e.contains("--help"), "{line}: {e}");
+        }
+    }
+
+    #[test]
+    fn nothing_but_build_and_test_takes_oversized_code() {
+        for line in [
+            "audit --allow-oversize", "audit --allow-oversize=1 code.hex", "audit --ethlib --allow-oversize",
+            "audit --tx dispatch code.hex --allow-oversize", "audit --summary --allow-oversize",
+            "deploy --allow-oversize", "deploy --rpc-url http://x --broadcast --allow-oversize",
+            "check --allow-oversize", "init --allow-oversize", "doctor --allow-oversize",
+        ] {
+            let e = execute(&words(line)).unwrap_err();
+
+            let (text, class) = diag::report(&*e);
+            assert!(text.contains("--allow-oversize is for 'tarn build' and 'tarn test' only"), "{line}: {text}");
+            assert_eq!(class, Some(diag::Class::Usage), "{line}");
         }
     }
 }

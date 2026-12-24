@@ -44,6 +44,7 @@ forge test -vv      # run full Solidity/Foundry unit, differential, and fuzz tes
 
 - While iterating use `tarn build --fast` (small search, no proof) or `--no-verify` (whole search, no proof). `tarn build --proof-only` proves the bytes already built.
 - `verify`, `inspect`, `export`, `ship` and `profile` are no longer commands. Each prints what to run in its place.
+- `--allow-oversize` (`build` and `test` only) lets a runtime pass 24,576 B to measure it. `tarn audit` and `tarn deploy` refuse such code: never propose it for a release.
 - Bound laptop resources:
   `export LEAN_NUM_THREADS=2 CHECK_JOBS=2 CARGO_BUILD_JOBS=2 RAYON_NUM_THREADS=2`
 - Both `tarn` and `evmrun` exit `2` on unknown subcommands or invalid CLI usage.

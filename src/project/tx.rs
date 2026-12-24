@@ -61,6 +61,10 @@ pub(super) struct TxProject {
     /// Generate `<namespace>/Witness.lean` and `<namespace>/Creation.lean`, so
     /// that one module can import the witnesses of several projects.
     namespace: Option<String>,
+    /// Whether a runtime over the EIP-170 limit is built and proved. Only
+    /// `build` sets it.
+    #[serde(skip)]
+    allow_oversize: bool,
 }
 
 pub(super) fn manifest() -> Result<Option<TxProject>> {
@@ -255,7 +259,7 @@ fn moved(lake: &Path, key: &str) -> Option<String> {
 }
 
 impl TxProject {
-    pub(super) fn execute(self, cmd: &str, args: &[String], look: Option<cli::Look>) -> Result<()> {
+    pub(super) fn execute(mut self, cmd: &str, args: &[String], look: Option<cli::Look>) -> Result<()> {
         let (target, args) = if cmd == "audit" { ethlib::Target::take(args).map_err(|e| usage(e.to_string()))? } else { (None, args.to_vec()) };
         let o = match cmd {
             "test" => return Err(usage("Stateful (kind = \"tx\") projects are tested with Foundry: run 'tarn build && forge test'")),
@@ -271,6 +275,7 @@ impl TxProject {
             return Err(cli::misuse(cmd, "a stateful project has one runtime and no ROM"));
         }
         let supplied = o.words.first().map(|path| audit::input(path)).transpose()?;
+        self.allow_oversize = o.allow_oversize;
         env::set_current_dir("formal").map_err(|e| format!("cannot enter formal/, the Lake package of the project: {e}"))?;
         renew(Path::new(".lake"), &self.join_key())?;
         progress::announce(Path::new("."));
@@ -332,15 +337,16 @@ impl TxProject {
     /// The audit, then its theorem on frames of EthLib.
     fn refine(&self, supplied: Option<Vec<u8>>, target: ethlib::Target) -> Result<()> {
         // What needs no proof is refused before one, which takes longer.
+        let built = Path::new("../out/Witness.hex").exists().then(|| audit::input("../out/Witness.hex")).transpose()?;
+        built.as_ref().map_or(Ok(()), |bytes| self.sized(bytes))?;
         let sources = ethlib::Sources::find()?;
         if let Some(note) = target.note(self.fork) {
             eprintln!("{note}");
         }
-        if Path::new("../out/Witness.hex").exists() {
-            let bytes = audit::input("../out/Witness.hex")?;
+        if let Some(bytes) = &built {
             // What is said of the build is not said of other bytes.
-            if let Some(actual) = &supplied { self.deployed(actual, &bytes)?; }
-            let (code, tail) = self.parts(&bytes)?;
+            if let Some(actual) = &supplied { self.deployed(actual, bytes)?; }
+            let (code, tail) = self.parts(bytes)?;
             ethlib::scan(target, code, &tail, self.immutables)?;
         }
         let (report, bytes, _) = self.prove(supplied, true, false)?;
@@ -378,6 +384,7 @@ impl TxProject {
             self.build(self.asked(&Default::default()))?;
         }
         let bytes = audit::input("../out/Witness.hex")?;
+        self.sized(&bytes)?;
         if let Some(actual) = supplied {
             for (i, word) in self.deployed(&actual, &bytes)?.chunks(32).enumerate() {
                 println!("  immutable word {i} 0x{}", evmrun::to_hex(word));
@@ -390,6 +397,11 @@ impl TxProject {
         let report = audit::tx(&self.entry, self.raw_entry, claim, fresh)?;
         let init = creation.map(|c| [&c.prologue[..], &bytes].concat());
         Ok((report, bytes, init))
+    }
+
+    /// Whether a chain deploys the runtime with its immutable words.
+    fn sized(&self, runtime: &[u8]) -> Result<()> {
+        if self.allow_oversize { Ok(()) } else { deployable(runtime.len() + 32 * self.immutables) }
     }
 
     /// Check the proof, then write the ABI, the interface and the deployment
@@ -410,16 +422,22 @@ impl TxProject {
             return Ok(());
         }
         let (abi, arguments) = interface::abi(&report, init.is_some())?;
-        if runtime.len() + 32 * self.immutables > CODE_LIMIT {
-            return Err(format!("the runtime exceeds the EIP-170 limit of {CODE_LIMIT} B").into());
-        }
-        let init = init.map_or_else(|| deploy::creation(&runtime, &[]), Ok)?;
         let words = match &arguments { interface::Arguments::Typed(args) => args.len(), interface::Arguments::Raw => 0 };
-        if init.len() + 32 * words > 2 * CODE_LIMIT {
+        let long = |init: &[u8]| init.len() + 32 * words > 2 * CODE_LIMIT;
+        let init = if deployable(runtime.len() + 32 * self.immutables).is_err() {
+            None
+        } else {
+            Some(init.map_or_else(|| deploy::creation(&runtime, &[]), Ok)?)
+        };
+        if init.as_deref().is_some_and(long) && !self.allow_oversize {
             return Err(format!("the creation code exceeds the EIP-3860 limit of {} B", 2 * CODE_LIMIT).into());
         }
-        foundry::tx_emit(&self.name, Path::new("../out"), &abi, &init, &arguments)?;
-        println!("Exported out/{}", foundry::tx_files(&self.name).join(", out/"));
+        let init = init.filter(|init| !long(init));
+        let files = foundry::tx_emit(&self.name, Path::new("../out"), &abi, init.as_deref(), &arguments)?;
+        println!("Exported out/{}", files.join(", out/"));
+        if init.is_none() {
+            println!("{}", foundry::OVERSIZE);
+        }
         Ok(())
     }
 
@@ -468,6 +486,12 @@ impl TxProject {
         let (arms, linear) = arms.split_once(' ').ok_or("the export gave no number of methods")?;
         println!("{trace}");
         let tail = fs::read_to_string("../out/Embedded.hex")?;
+        let size = audit::input("../out/Witness.hex")?.len() + tail.trim().len() / 2;
+        if let (false, Err(e)) = (self.allow_oversize, deployable(size + 32 * self.immutables)) {
+            // No later step may take it for the last build.
+            fs::remove_file("../out/Witness.hex")?;
+            return Err(e);
+        }
         self.install("Witness", "../out/Witness.lean")?;
         if tail.is_empty() {
             fs::remove_file("../out/Embedded.hex")?;

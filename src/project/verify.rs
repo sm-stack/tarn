@@ -189,10 +189,12 @@ impl Project {
         }
         let code = bytes(fs::read_to_string(format!("{base}.hex"))?.trim())?;
         let len = code.len();
-        if !(1..=CODE_LIMIT).contains(&len) {
-            return Err(
-                format!("invalid runtime size {len} B (EIP-170 limit {CODE_LIMIT} B)").into(),
-            );
+        if len == 0 {
+            return Err("invalid runtime size 0 B".into());
+        }
+        // An audit and a deployment never have the flag.
+        if !self.allow_oversize {
+            deployable(len)?;
         }
         let plan = ExportPlan::load(Path::new(&base))?;
         let module = self.export(&plan)?;

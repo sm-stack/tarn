@@ -1274,7 +1274,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
             }
             return;
         }
-        if opt.hot && code.len() > tarn::pack::CODE_LIMIT {
+        if opt.hot && !opt.allow_oversize && code.len() > tarn::pack::CODE_LIMIT {
             refuse_layout("EIP-170", format!("hot layout exceeds EIP-170 ({} bytes)", code.len()))
         }
         if share.save_cost {
@@ -1603,6 +1603,7 @@ fn options(args: &[String]) -> Result<codegen::Options, String> {
             "--shapes" => opt.shapes = value != 0,
             "--external-rom" => opt.external_rom = value != 0,
             "--objects" => opt.objects = value != 0,
+            "--allow-oversize" => opt.allow_oversize = value != 0,
             "--land" => opt.land = value != 0,
             "--fall-cheap" => opt.fall_cheap = value != 0,
             "--turns" => opt.turns = value as u64,

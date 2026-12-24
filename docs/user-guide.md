@@ -1076,6 +1076,28 @@ and [StdDo.lean](../formal/Tarn/Surface/StdDo.lean) sit outside the Core Semanti
 The audit pins the Core Semantic TCB files and `Check.lean`. Review
 the surface library revision separately.
 
+### Measure code over the size limit
+
+A contract under development can pass 24,576 bytes before it is optimized.
+`tarn build --allow-oversize` and `tarn test --allow-oversize` take such a runtime,
+so that you can run its tests and measure its gas:
+
+```sh
+tarn test --allow-oversize
+tarn build --no-verify --allow-oversize
+tarn test --profile --allow-oversize
+```
+
+A layout that fits the limit is still preferred, and so is a bundle. Set
+`split = "never"` under `[build]` to measure one contract where Tarn would split
+it. A jump in the code has 16 bits, so 65,536 bytes stay the limit. Without
+`--no-verify` the proof is checked as for any other runtime.
+
+This is for development alone. No chain deploys such code, so the build writes
+the ABI and the interface, and no creation code or deployment library. `tarn audit`
+and `tarn deploy` have no such flag, and they refuse the bytes. The flag is no key
+of `Tarn.toml` and no environment variable.
+
 ### Large contracts and memory
 
 A Lean process takes up to about 4 GB while it checks a large proof. Tarn runs

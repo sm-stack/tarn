@@ -1415,6 +1415,66 @@ returns = [0]
     }
 }
 
+/// `--allow-oversize` builds and measures what no chain deploys. The bytes stay
+/// out of every command that speaks of a deployed contract.
+#[test]
+#[ignore = "release tool, Lean and revm"]
+fn code_over_the_size_limit_is_for_measuring_only() {
+    // Arrange: 812 constants of 32 bytes each, in one contract.
+    let temp = tempfile::tempdir().unwrap();
+    let (stages, width) = (14, 58);
+    tarn(temp.path(), &["init", "big"], true);
+    let dir = temp.path().join("big");
+    let mut source = String::from("import Tarn.Prelude\nopen Tarn.Prelude\nset_option maxHeartbeats 12000000\nset_option maxRecDepth 65536\n");
+    for i in 0..stages {
+        source.push_str(&format!("@[internal] def cold{i} (x : Word) : Word :=\n"));
+        for j in 0..width {
+            source.push_str(&format!("  let x := (x * 3) ^^^ 0x4{:063x}\n", i * width + j));
+        }
+        source.push_str("  x\n");
+    }
+    source.push_str("@[external \"add(uint256 a, uint256 b)(uint256 result)\"]\ndef add (a b : Word) : May Word := kernel_do\n  require! b < 4096\n  let mut x := a + b\n");
+    (0..stages).for_each(|i| source.push_str(&format!("  x := cold{i} x\n")));
+    source.push_str("  return x\n");
+    fs::write(dir.join("src/Main.lean"), source).unwrap();
+    let manifest = dir.join("Tarn.toml");
+    let mut text = fs::read_to_string(&manifest).unwrap();
+    text.truncate(text.find("[[test]]").unwrap());
+    text.push_str("max_heartbeats = 12000000\n[build]\nsplit = \"never\"\n[[test]]\nname = \"bound\"\nselector = \"771602f7\"\nargs = [2, 4096]\nrevert = \"\"\n");
+    fs::write(&manifest, text).unwrap();
+    let out = dir.join(".tarn/out");
+    let has = |name: &str| out.join(name).exists();
+
+    // Act and assert: a refusal without the flag, and one contract with it.
+    assert!(tarn(&dir, &["build", "--fast"], false).contains("EIP-170"));
+    let log = tarn(&dir, &["build", "--fast", "--allow-oversize"], true);
+    assert!(log.contains("over EIP-170, not deployable"), "{log}");
+    let code = fs::read_to_string(out.join("big.hex")).unwrap();
+    assert!(code.trim().len() / 2 > 24576);
+    assert!(has("big.abi.json") && has("IBig.sol"));
+    for name in ["big.creation.hex", "BigDeploy.sol", "big.sol", "BigCodes.sol"] {
+        assert!(!has(name), "{name} deploys the code");
+    }
+    tarn(&dir, &["test", "--allow-oversize"], true);
+    assert!(tarn(&dir, &["test", "--profile", "--allow-oversize"], true).contains("over EIP-170"));
+
+    // Every other command refuses the same bytes, from the build or given.
+    fs::write(dir.join("deployed.hex"), &code).unwrap();
+    for args in [
+        &["test"][..], &["test", "--profile"], &["build", "--proof-only"], &["audit"], &["audit", "deployed.hex"], &["deploy"],
+    ] {
+        let log = tarn(&dir, args, false);
+        assert!(log.contains("EIP-170"), "{args:?}\n{log}");
+    }
+    for args in [&["audit", "--allow-oversize"][..], &["audit", "deployed.hex", "--allow-oversize"], &["deploy", "--allow-oversize"]] {
+        let (code, log) = refused(&dir, args);
+        assert_eq!(code, Some(2), "{args:?}\n{log}");
+        assert!(log.contains("--allow-oversize is for 'tarn build' and 'tarn test' only"), "{args:?}\n{log}");
+    }
+    // The cache of the build with the flag serves none without it.
+    assert!(tarn(&dir, &["build", "--fast"], false).contains("EIP-170"));
+}
+
 // Hundreds of distinct PUSH32 constants keep the unsplit layout above
 // EIP-170 even with the optimizer enabled. The hot loop is in the ABI entry.
 fn auto_partition(root: &Path, name: &str) {

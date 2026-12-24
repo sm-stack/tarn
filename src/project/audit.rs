@@ -540,6 +540,9 @@ pub(super) fn tx_main(entry: &str, raw: bool) -> Result<()> {
 // The report is what the probe said of them.
 pub(super) fn tx(entry: &str, raw: bool, claimed: Claim, fresh: bool) -> Result<String> {
     let Claim { code: supplied, embedded, immutables, creation, files, .. } = claimed;
+    if fresh {
+        deployable(supplied.len() + embedded.len() + 32 * immutables)?;
+    }
     let core = tx_sources(entry)?;
     let witness = fs::read_to_string(module_path(&files[0]))?;
     compare(supplied, &literal(&witness)?)?;
@@ -622,6 +625,7 @@ impl Project {
             Some(bytes) => bytes,
             None => input(&runtime)?,
         };
+        deployable(deployed.len())?;
         // Catch mutation of either side before verify regenerates the file.
         if Path::new("Statements.lean").exists() {
             compare(
