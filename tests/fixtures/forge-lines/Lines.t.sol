@@ -30,6 +30,15 @@ contract LinesTest {
     function testReceive73() external { (bool ok,) = address(t).call{value: 1}(""); require(ok); }
     function testFallback77() external { (bool ok,) = address(t).call(hex"01020304"); require(ok); }
     function testFallbackValue() external { (bool ok,) = address(t).call{value: 1}(hex"01020304"); require(ok); }
+    function testNarrow92() external { t.narrow(7, 1); }
+    function testAnswerSum90() external { t.narrow(type(uint128).max, 1); }
+    function testLeast100() external { t.least(address(0), 1, 2); }
+    function testAnswerX98() external { t.least(address(1), uint256(type(uint64).max) + 1, type(uint256).max); }
+    function testAnswerY98() external { t.least(address(1), type(uint256).max, type(uint256).max); }
+    function testBounded109() external { t.bounded(256); }
+    function testAnswerPick112() external { t.pick(arr(2, 256)); }
+    function testPickItem114() external { t.pick(arr(0, 0)); }
+    function testAnswerNever117() external { t.never(); }
 }
 
 contract Bad { fallback() external payable { revert("bad"); } }

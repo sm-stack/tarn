@@ -160,12 +160,14 @@ fn each_failed_forge_test_names_its_line() {
             "FallbackValue" => "fallback() takes no ether, and the call sends 1 wei.".into(),
             "PassedOn" => "at passed (somewhere in formal/Main.lean:66:4)".into(),
             _ if name.starts_with("Early") => at,
+            _ if name.starts_with("Answer") => format!("(signature at {at}"),
             _ => format!("({at}"),
         };
         let first = call.lines().nth(2).unwrap();
         assert!(first.contains(&wanted) || name == "PassedOn" && call.contains(&wanted), "{name}: {wanted}\n{call}");
         assert!(!call.contains("likely"), "{call}");
     }
+    assert!(log.contains("    the answer of narrow does not fit uint128 (signature at formal/Main.lean:90:11)\n"), "{log}");
     assert!(said(&one).len() == 1 && !one.contains("Building lines first"), "{one}");
 }
 

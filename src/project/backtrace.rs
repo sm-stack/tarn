@@ -428,6 +428,13 @@ pub(super) fn places(found: &Found, within: &str, declared: impl Fn(&str) -> Str
     }
 }
 
+/// The line and the column of the string `sig` in `text`, from line `first`.
+fn place_of(text: &str, first: usize, sig: &str) -> Option<(usize, usize)> {
+    let quoted = format!("\"{sig}\"");
+    text.lines().enumerate().skip(first.checked_sub(1)?)
+        .find_map(|(i, line)| Some((i + 1, line[..line.find(&quoted)?].chars().count())))
+}
+
 /// What the rows of a source say.
 pub(super) struct Text {
     pub(super) rows: Rows,
@@ -468,6 +475,18 @@ impl Text {
 
     pub(super) fn says(&self, output: &[u8]) -> String {
         revert::says(output, &self.errors)
+    }
+
+    /// Where the signature of the method `id` is written. Its row has the line
+    /// on which the declaration starts, a comment included.
+    pub(super) fn signed(&self, id: u32) -> String {
+        let row = self.rows.0.values().flatten().find(|r| r[1] == "abi" && r[3].split(' ').next() == Some(&id.to_string()));
+        let Some((at, sig)) = row.and_then(|r| Some((&r[2], r[3].splitn(3, ' ').nth(2)?))) else { return "no line is known".into() };
+        let exact = at.rsplit_once(':').and_then(|(file, first)| {
+            let (first, text) = (first.parse::<usize>().ok()?, fs::read_to_string(Path::new("..").join(file)).ok()?);
+            place_of(&text, first, sig).map(|(line, column)| format!("{file}:{line}:{column}"))
+        });
+        format!("signature at {}", exact.as_ref().unwrap_or(at))
     }
 
     pub(super) fn declared(&self, name: &str) -> String {
@@ -741,6 +760,15 @@ mod tests {
         assert_eq!(said, [("site.require", "src/Lib.lean:9:2", "h"), ("apply", "src/Main.lean:5:3", "f")]);
         assert_eq!(found[0].through, [("f".to_string(), "src/Main.lean:4:3".to_string())]);
         assert!(found[1].through.is_empty());
+    }
+
+    #[test]
+    fn a_signature_is_found_below_the_comment_of_its_method() {
+        let text = "/-- a() -/\n/-- f of \"é\" -/\n  /- é -/ @[external \"f()(uint8)\"]\ndef f := 1\n";
+
+        assert_eq!(place_of(text, 2, "f()(uint8)"), Some((3, 21)));
+        assert_eq!(place_of(text, 4, "f()(uint8)"), None);
+        assert_eq!(place_of(text, 1, "f()(uint16)"), None);
     }
 
     #[test]

@@ -87,7 +87,38 @@ def early (x y : U256) : Tx U256 := tarn_do
   Core.req (x < 1000) (High 3)
   return x
 
-tx_dispatch dispatch [two, sides, sum, pay, relayed, passed, early] receive take fallback other
+@[external "narrow(uint256,uint256)(uint128)"]
+def narrow (x y : U256) : Tx U256 := tarn_do
+  Core.req (x ≠ 7) []
+  S.a.set x
+  let s ← x + y
+  return s
+
+/-- The smaller of two, tested on each way. -/
+@[external "least(address,uint256,uint256)(uint64)"]
+def least (who : Address) (x y : U256) : Tx U256 := tarn_do
+  Core.req (who ≠ (0 : Address)) []
+  if x < y then
+    return x
+  else
+    return y
+
+/- The table would test the same once more, so what fails is written here. -/
+@[external "bounded(uint256)(uint8)"]
+def bounded (x : U256) : Tx U256 := tarn_do
+  Core.req (x ≤ 255) []
+  return x
+
+@[external "pick(uint256[])(uint8)"]
+def pick (xs : CallArray U256) : Tx U256 := tarn_do
+  let x ← xs.item 0
+  return x
+
+@[external "never()(uint8)"]
+def never : View U256 := return 300
+
+tx_dispatch dispatch [two, sides, sum, pay, relayed, passed, early, narrow, least,
+  bounded, pick, never] receive take fallback other
 
 def construct : Tx Unit := S.a.set 0
 tx_constructor create := construct
