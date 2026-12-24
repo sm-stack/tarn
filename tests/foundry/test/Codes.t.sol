@@ -54,6 +54,8 @@ contract CodesTest {
 
     function test_a_satellite_without_code_is_refused() public {
         vm.etch(satellite, "");
+        // It has the nonce of its creation, so it is not empty.
+        require(satellite.codehash == keccak256(""), "not the hash of no code");
 
         refused(main, satellite, wrong("sat_0", satellite, satellite, satelliteHash, satellite.codehash));
     }
@@ -74,6 +76,7 @@ contract CodesTest {
 
     function test_main_at_an_address_without_code_is_refused() public view {
         address nobody = address(0xdead);
+        require(nobody.codehash == 0, "not an empty account");
 
         refused(nobody, satellite, wrong("tableSums", nobody, nobody, mainHash, nobody.codehash));
     }

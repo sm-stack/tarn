@@ -212,10 +212,19 @@ pub(super) fn codes_file(project: &str) -> String {
 }
 
 /// `names` are of the dependencies, which have a fixed address each. Main
-/// can be at any, since nothing in the bundle names its own.
+/// can be at any, since nothing in the bundle names its own. A ROM is data
+/// that Main copies from, and the only dependency where there is one.
 fn codes(project: &str, main: &[u8], dependencies: &[&[u8]], names: &[String]) -> Result<String> {
     let name = contract_name(project);
     let n = dependencies.len();
+    assert_eq!(n, names.len(), "each dependency has one name");
+    let rom = names == ["rom"];
+    let (what, reads, others) = if rom {
+        ("the ROM", "copies from", "the ROM at its address")
+    } else {
+        ("each contract", "calls", "the others where it calls them")
+    };
+    let (each, listed) = if rom { ("the ROM", "The ROM") } else { ("each of them", "The contracts") };
     let (mut pins, mut checks) = (String::new(), String::new());
     for (i, (code, file)) in dependencies.iter().zip(names).enumerate() {
         let at = to_hex(evmrun::create2_address(evmrun::PROXY, &[0; 32], &creation(code, &[])?).as_slice());
@@ -224,25 +233,29 @@ fn codes(project: &str, main: &[u8], dependencies: &[&[u8]], names: &[String]) -
     }
     let hash = to_hex(&keccak(main));
     Ok(format!(
-        r#"{HEADER}/// The theorem about {name} assumes the code of each contract that Main calls,
-/// at the address that Main calls it at. `verify` reads EXTCODEHASH of Main and
-/// of each of them, and reverts unless every one is the code that was built.
+        r#"{HEADER}/// The theorem about {name} assumes the code of {what} that Main {reads},
+/// at the address in Main's code. `verify` reads EXTCODEHASH of Main and of
+/// {each}, and reverts unless every one is the code that was built.
+/// The hashes match the built bytecode. That this bytecode computes the source
+/// is what `tarn verify` and `tarn audit` certify, not this library.
 library {name}Codes {{
     /// `account` was to be the contract `name` with code hash `expected`, which
-    /// Main calls at `pinned`. An account without code has the hash 0.
+    /// Main {reads} at `pinned`. An account that is empty has the hash 0, and
+    /// one with a balance or a nonce but no code has `keccak256("")`. Neither is
+    /// the hash of a runtime that has code.
     error CodeMismatch(string name, address account, address pinned, bytes32 expected, bytes32 actual);
 
-    /// The contracts that Main calls.
+    /// {listed} that Main {reads}.
     function satellites() internal pure returns (address[{n}] memory at) {{
 {pins}    }}
 
-    /// Main at `main`, and the others where it calls them.
+    /// Main at `main`, and {others}.
     function verify(address main) internal view {{
         verify(main, satellites());
     }}
 
     /// The same for the addresses that a deployment recorded. One that Main
-    /// does not call is a mismatch, whatever code it has.
+    /// does not use is a mismatch, whatever code it has.
     function verify(address main, address[{n}] memory given) internal view {{
         address[{n}] memory at = satellites();
         expect("{project}", main, main, hex"{hash}");
@@ -428,6 +441,32 @@ mod tests {
             let check = format!("expect(\"{name}\", given[{i}], at[{i}], hex\"{}\");", hash(code));
             assert!(s.contains(&pin) && s.contains(&check), "{pin}\n{check}\nin\n{s}");
         }
+        assert!(s.contains("each contract that Main calls,") && !s.contains("ROM"), "{s}");
+    }
+
+    #[test]
+    fn a_rom_is_checked_as_what_main_copies_from() {
+        let (main, rom): (&[u8], &[u8]) = (&[0x00], &[0x00, 0x2a]);
+
+        let s = codes("twiddle", main, &[rom], &["rom".to_owned()]).unwrap();
+
+        let at = evmrun::create2_address(evmrun::PROXY, &[0; 32], &creation(rom, &[]).unwrap());
+        for line in [
+            format!("at[0] = address(bytes20(hex\"{}\"));", to_hex(at.as_slice())),
+            format!("expect(\"twiddle\", main, main, hex\"{}\");", to_hex(&keccak(main))),
+            format!("expect(\"rom\", given[0], at[0], hex\"{}\");", to_hex(&keccak(rom))),
+            "the code of the ROM that Main copies from,".into(),
+            "/// Main copies from at `pinned`.".into(),
+        ] {
+            assert!(s.contains(&line), "{line} in\n{s}");
+        }
+        assert!(!s.contains("calls"), "{s}");
+    }
+
+    #[test]
+    #[should_panic(expected = "each dependency has one name")]
+    fn a_dependency_without_a_name_is_not_left_out() {
+        let _ = codes("sums", &[0x00], &[&[0x01], &[0x02]], &["sat_0".to_owned()]);
     }
 
     #[test]
