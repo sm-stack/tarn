@@ -8,6 +8,7 @@ pub mod copies;
 pub mod field;
 pub mod graph;
 pub mod hint;
+pub mod interpret;
 pub mod lift;
 pub mod lower;
 pub mod pack;

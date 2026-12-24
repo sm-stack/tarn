@@ -1150,6 +1150,61 @@ fn interpret(p: &Program, data: &[u8], value: U256) -> (bool, Vec<u8>) {
     }
 }
 
+/// Calldata and value: two words, a small index, and two more for what reads
+/// further.
+fn inputs(r: &mut Random) -> Vec<(Vec<u8>, u64)> {
+    let call = |words: &[U256]| words.iter().flat_map(|x| x.to_be_bytes::<32>()).collect::<Vec<u8>>();
+    let mut inputs = vec![
+        (call(&[U256::MAX, U256::ZERO, U256::ZERO, U256::MAX, U256::ZERO]), 0),
+        (call(&[U256::ZERO, U256::ONE, U256::ONE, r.word(), r.word()]), 0),
+        (call(&[r.word(), r.word(), U256::from(2), r.word(), r.word()]), 5),
+        (call(&[r.word(), U256::MAX, U256::from(3), r.word(), r.word()]), 0),
+        (call(&[r.word(), r.word()]), 0),
+        (vec![], 0),
+    ];
+    for index in [4u64, 5, 6, 7] {
+        inputs.push((call(&[r.word(), r.word(), U256::from(index), r.word(), r.word()]), 0));
+    }
+    inputs
+}
+
+/// The interpreter that a failed `tarn test` asks (`src/interpret.rs`) reads
+/// the text form and computes on demand. It shares nothing with the one here.
+#[test]
+fn a_backtrace_follows_the_kernel() {
+    use tarn::interpret::{run, Asked, Call as Asks, Ended::*};
+    let (mut seen, mut deep, mut refused) = (BTreeMap::new(), 0, 0);
+    for seed in 0..400 {
+        // Arrange
+        let mut r = Random(seed);
+        let p = generate(&mut r, &mut seen);
+        let text = p.text();
+        let parsed = tarn::graph::parse(&text);
+        for (data, value) in inputs(&mut r) {
+            let value = U256::from(value);
+            let want = interpret(&p, &data, value);
+
+            // Act
+            let call = Asks { data: &data, value, precompile: &evmrun::precompile };
+            let got = run(&parsed, &call, 10_000_000).unwrap_or_else(|why| panic!("seed {seed}: {why:?}\n{text}"));
+
+            // Assert
+            let bytes = match got {
+                Returned(words) => (false, words.iter().flat_map(|x| x.to_be_bytes::<32>()).collect()),
+                Refused(why) => {
+                    let (last, before) = why.path.split_last().expect("a way");
+                    assert!(matches!(last.asked, Asked::Check(_)) && before.iter().all(|l| matches!(l.asked, Asked::Ran(_))));
+                    refused += 1;
+                    deep += usize::from(!before.is_empty());
+                    (true, why.data)
+                }
+            };
+            assert_eq!(bytes, want, "seed {seed} on 0x{}\n{text}", evmrun::to_hex(&data));
+        }
+    }
+    assert!(refused > 100 && deep > 20, "{refused} refused, {deep} of them inside a loop or a function");
+}
+
 // ---- The run ----
 
 /// The search every build here is held to, so that a seed is quick.
@@ -1302,19 +1357,7 @@ fn differential() {
         let parsed = tarn::graph::parse(&text);
         tarn::verify_ir::parsed(&parsed).unwrap_or_else(|e| panic!("seed {seed}: {e}\n{text}"));
         fs::write(tmp.path().join("input.graph"), &text).unwrap();
-        // Two words, a small index, and two more for what reads further.
-        let call = |words: &[U256]| words.iter().flat_map(|x| x.to_be_bytes::<32>()).collect::<Vec<u8>>();
-        let mut inputs = vec![
-            (call(&[U256::MAX, U256::ZERO, U256::ZERO, U256::MAX, U256::ZERO]), 0),
-            (call(&[U256::ZERO, U256::ONE, U256::ONE, r.word(), r.word()]), 0),
-            (call(&[r.word(), r.word(), U256::from(2), r.word(), r.word()]), 5),
-            (call(&[r.word(), U256::MAX, U256::from(3), r.word(), r.word()]), 0),
-            (call(&[r.word(), r.word()]), 0),
-            (vec![], 0),
-        ];
-        for index in [4u64, 5, 6, 7] {
-            inputs.push((call(&[r.word(), r.word(), U256::from(index), r.word(), r.word()]), 0));
-        }
+        let inputs = inputs(&mut r);
         let expected: Vec<_> = inputs.iter().map(|(data, value)| interpret(&p, data, U256::from(*value))).collect();
         let mut flags = vec![format!("{QUICK} --hot 0 --simplify 0"), format!("{DEEP} --hot 1 --simplify 1")];
         for k in 0..pairs {

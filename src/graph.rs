@@ -1009,92 +1009,103 @@ impl FGraph {
         self.nodes.iter().any(|node| matches!(node, FNode::Ite(..) | FNode::Loop(..) | FNode::WLoop(..) | FNode::ALoop(..)))
     }
 
-    /// Value of every node for the given calldata, which reads as zeros past its end.
+    /// Value of every node for the given calldata, which reads as zeros past
+    /// its end, in a graph without arrays, hashes and loops.
     pub fn eval(&self, calldata: &[u8]) -> Vec<U256> {
-        let word = |offset: u32| {
-            let mut bytes = [0u8; 32];
-            for (i, byte) in bytes.iter_mut().enumerate() {
-                *byte = calldata.get(offset as usize + i).copied().unwrap_or(0);
-            }
-            U256::from_be_bytes(bytes)
-        };
-        let p = self.modulus;
         let mut v: Vec<U256> = Vec::with_capacity(self.nodes.len());
         for node in &self.nodes {
-            v.push(match *node {
-                FNode::Input(offset) => word(offset) % p,
-                FNode::Const(c) => c,
-                FNode::Add(a, b) => v[a as usize].add_mod(v[b as usize], p),
-                FNode::Mul(a, b) => v[a as usize].mul_mod(v[b as usize], p),
-                FNode::Ite(c, x, y) => {
-                    if v[c as usize].is_zero() {
-                        v[y as usize]
-                    } else {
-                        v[x as usize]
-                    }
-                }
-                FNode::Var(_) | FNode::Loop(..) | FNode::Pick(..) | FNode::WVar(_) | FNode::WLoop(..) => panic!("loops are not evaluated here"),
-                // Past what a u32 holds no calldata is: zeros.
-                FNode::Read(a) => u32::try_from(v[a as usize]).map_or(U256::ZERO, &word),
-                FNode::Size => U256::from(calldata.len()),
+            let value = match *node {
                 FNode::Value => U256::ZERO,
-                FNode::Effect(..) | FNode::Hash(..) | FNode::HashOf(..) | FNode::Pre(..) | FNode::HashData(..) | FNode::Slice(..) | FNode::HashArr(..) | FNode::HashPrefix(..) | FNode::HashWindow(..) | FNode::HashMem(..) => panic!("a hash is not evaluated here"),
-                FNode::ALit(_) | FNode::Rom(..) | FNode::ANew(..) | FNode::ASet(..) | FNode::AIte(..) | FNode::AVar(_) | FNode::AGet(..) | FNode::ALen(_) | FNode::ALoop(..) | FNode::ACopy(..) => panic!("arrays are not evaluated here"),
-                FNode::MLoad(_) | FNode::MStore(..) | FNode::Base(_) | FNode::PackLow(..) | FNode::Reserve(..) | FNode::Fill(..) | FNode::Forward(..) | FNode::After(..) | FNode::JoinLen(..) | FNode::JoinCopy(..) | FNode::MemCopy(..) | FNode::CdCopy(..) => panic!("memory is not evaluated here"),
-                FNode::Byte(i, a) => match u32::try_from(v[i as usize]) {
-                    Ok(i) if i < 32 => (v[a as usize] >> (248 - 8 * i as usize)) & U256::from(0xffu64),
-                    _ => U256::ZERO,
-                },
-                FNode::Neg(a) => (p - v[a as usize] % p) % p,
-                FNode::Word(offset) => word(offset),
-                FNode::Num(c) => c,
-                FNode::OfWord(a) => v[a as usize] % p,
-                FNode::Shr(k, a) => v[a as usize] >> k as usize,
-                FNode::Eq(a, b) => U256::from(v[a as usize] == v[b as usize]),
-                FNode::Lt(a, b) => U256::from(v[a as usize] < v[b as usize]),
-                FNode::IsZero(a) => U256::from(v[a as usize].is_zero()),
-                FNode::And(a, b) => v[a as usize] & v[b as usize],
-                FNode::WAdd(a, b) => v[a as usize].wrapping_add(v[b as usize]),
-                FNode::WSub(a, b) => v[a as usize].wrapping_sub(v[b as usize]),
-                FNode::WMul(a, b) => v[a as usize].wrapping_mul(v[b as usize]),
-                FNode::WDiv(a, b) => v[a as usize].checked_div(v[b as usize]).unwrap_or_default(),
-                FNode::WMod(a, b) => v[a as usize].checked_rem(v[b as usize]).unwrap_or_default(),
-                FNode::Or(a, b) => v[a as usize] | v[b as usize],
-                FNode::Xor(a, b) => v[a as usize] ^ v[b as usize],
-                FNode::Clz(a) => U256::from(v[a as usize].leading_zeros()),
-                FNode::Not(a) => !v[a as usize],
-                FNode::WShl(k, a) => v[a as usize] << k as usize,
-                FNode::WAddMod(a, b, n) => v[a as usize].add_mod(v[b as usize], v[n as usize]),
-                FNode::WMulMod(a, b, n) => v[a as usize].mul_mod(v[b as usize], v[n as usize]),
-                FNode::ShlBy(s, a) => shift(v[s as usize]).map_or(U256::ZERO, |s| v[a as usize] << s),
-                FNode::ShrBy(s, a) => shift(v[s as usize]).map_or(U256::ZERO, |s| v[a as usize] >> s),
-                FNode::Sar(s, a) => {
-                    let (x, negative) = (v[a as usize], v[a as usize].bit(255));
-                    match (shift(v[s as usize]), negative) {
-                        (Some(s), false) => x >> s,
-                        (Some(s), true) => !(!x >> s),
-                        (None, false) => U256::ZERO,
-                        (None, true) => U256::MAX,
-                    }
-                }
-                FNode::SDiv(a, b) => {
-                    let (x, y) = (v[a as usize], v[b as usize]);
-                    let quotient = magnitude(x).checked_div(magnitude(y)).unwrap_or_default();
-                    if x.bit(255) != y.bit(255) { quotient.wrapping_neg() } else { quotient }
-                }
-                FNode::SMod(a, b) => {
-                    let (x, y) = (v[a as usize], v[b as usize]);
-                    let remainder = magnitude(x).checked_rem(magnitude(y)).unwrap_or_default();
-                    if x.bit(255) { remainder.wrapping_neg() } else { remainder }
-                }
-                FNode::SLt(a, b) => {
-                    let (x, y) = (v[a as usize], v[b as usize]);
-                    U256::from(if x.bit(255) == y.bit(255) { x < y } else { x.bit(255) })
-                }
-                FNode::WExp(a, b) => v[a as usize].wrapping_pow(v[b as usize]),
-            });
+                FNode::Input(offset) => load(calldata, U256::from(offset)) % self.modulus,
+                node => node
+                    .read(calldata, |i| v[i as usize])
+                    .or_else(|| node.computed(self.modulus, |i| v[i as usize]))
+                    .unwrap_or_else(|| panic!("{node:?} is not evaluated here")),
+            };
+            v.push(value);
         }
         v
+    }
+}
+
+/// The word of the calldata at `offset`, with zeros past its end.
+pub fn load(calldata: &[u8], offset: U256) -> U256 {
+    let from = usize::try_from(offset).unwrap_or(usize::MAX);
+    U256::from_be_bytes(std::array::from_fn::<u8, 32, _>(|i| {
+        from.checked_add(i).and_then(|at| calldata.get(at)).copied().unwrap_or(0)
+    }))
+}
+
+impl FNode {
+    /// The value of a node that reads the calldata, from those it names.
+    pub fn read(&self, calldata: &[u8], v: impl Fn(u32) -> U256) -> Option<U256> {
+        Some(match *self {
+            FNode::Word(offset) => load(calldata, U256::from(offset)),
+            FNode::Read(a) => load(calldata, v(a)),
+            FNode::Size => U256::from(calldata.len()),
+            _ => return None,
+        })
+    }
+
+    /// The value of a node that only computes, from those it names. None for
+    /// one that asks for the call, a parameter, a loop, a hash or an array.
+    pub fn computed(&self, p: U256, v: impl Fn(u32) -> U256) -> Option<U256> {
+        Some(match *self {
+            FNode::Const(c) | FNode::Num(c) => c,
+            FNode::Add(a, b) => v(a).add_mod(v(b), p),
+            FNode::Mul(a, b) => v(a).mul_mod(v(b), p),
+            FNode::Ite(c, x, y) => if v(c).is_zero() { v(y) } else { v(x) },
+            FNode::Byte(i, a) => match u32::try_from(v(i)) {
+                Ok(i) if i < 32 => (v(a) >> (248 - 8 * i as usize)) & U256::from(0xffu64),
+                _ => U256::ZERO,
+            },
+            FNode::Neg(a) => (p - v(a) % p) % p,
+            FNode::OfWord(a) => v(a) % p,
+            FNode::Shr(k, a) => v(a) >> k as usize,
+            FNode::Eq(a, b) => U256::from(v(a) == v(b)),
+            FNode::Lt(a, b) => U256::from(v(a) < v(b)),
+            FNode::IsZero(a) => U256::from(v(a).is_zero()),
+            FNode::And(a, b) => v(a) & v(b),
+            FNode::WAdd(a, b) => v(a).wrapping_add(v(b)),
+            FNode::WSub(a, b) => v(a).wrapping_sub(v(b)),
+            FNode::WMul(a, b) => v(a).wrapping_mul(v(b)),
+            FNode::WDiv(a, b) => v(a).checked_div(v(b)).unwrap_or_default(),
+            FNode::WMod(a, b) => v(a).checked_rem(v(b)).unwrap_or_default(),
+            FNode::Or(a, b) => v(a) | v(b),
+            FNode::Xor(a, b) => v(a) ^ v(b),
+            FNode::Clz(a) => U256::from(v(a).leading_zeros()),
+            FNode::Not(a) => !v(a),
+            FNode::WShl(k, a) => v(a) << k as usize,
+            FNode::WAddMod(a, b, n) => v(a).add_mod(v(b), v(n)),
+            FNode::WMulMod(a, b, n) => v(a).mul_mod(v(b), v(n)),
+            FNode::ShlBy(s, a) => shift(v(s)).map_or(U256::ZERO, |s| v(a) << s),
+            FNode::ShrBy(s, a) => shift(v(s)).map_or(U256::ZERO, |s| v(a) >> s),
+            FNode::Sar(s, a) => {
+                let (x, negative) = (v(a), v(a).bit(255));
+                match (shift(v(s)), negative) {
+                    (Some(s), false) => x >> s,
+                    (Some(s), true) => !(!x >> s),
+                    (None, false) => U256::ZERO,
+                    (None, true) => U256::MAX,
+                }
+            }
+            FNode::SDiv(a, b) => {
+                let (x, y) = (v(a), v(b));
+                let quotient = magnitude(x).checked_div(magnitude(y)).unwrap_or_default();
+                if x.bit(255) != y.bit(255) { quotient.wrapping_neg() } else { quotient }
+            }
+            FNode::SMod(a, b) => {
+                let (x, y) = (v(a), v(b));
+                let remainder = magnitude(x).checked_rem(magnitude(y)).unwrap_or_default();
+                if x.bit(255) { remainder.wrapping_neg() } else { remainder }
+            }
+            FNode::SLt(a, b) => {
+                let (x, y) = (v(a), v(b));
+                U256::from(if x.bit(255) == y.bit(255) { x < y } else { x.bit(255) })
+            }
+            FNode::WExp(a, b) => v(a).wrapping_pow(v(b)),
+            _ => return None,
+        })
     }
 }
 
