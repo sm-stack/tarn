@@ -154,5 +154,6 @@ pub(super) fn narrow(built: &mut Structured, sites: &mut [(usize, usize)]) {
     built.loops_at.iter_mut().for_each(|l| l.0 = moved(l.0));
     built.loops_at.sort_unstable();
     built.marks.iter_mut().for_each(|m| m.0 = moved(m.0));
+    built.methods.iter_mut().filter_map(|m| m.entry.as_mut()).for_each(|at| *at = moved(*at));
     (built.code, built.jumps, built.thin) = (code, jumps, thin);
 }

@@ -67,9 +67,13 @@ pub struct Options {
     /// Gas to deploy one byte of code, by which layouts are compared. How a
     /// constant is pushed is not up to it (`push_const`).
     pub byte_gas: u64,
-    /// `opt = "size"`: fewer bytes come before less gas (`improves_ways`,
-    /// `Structured::outline`), and an exit leaves dead words on the stack.
+    /// `opt = "size"`: fewer bytes come before less gas (`Objective::size`),
+    /// and an exit leaves dead words on the stack.
     pub small: bool,
+    /// How often each method is called against the others, by its selector.
+    pub weights: &'static [(u32, u32)],
+    /// What a way that returns may cost more for fewer bytes.
+    pub max_regress: u32,
     /// Computed values a straight-line kernel keeps in memory: 0 for as few
     /// as make a build, none where it builds without.
     pub spill: usize,
@@ -190,6 +194,8 @@ impl Default for Options {
             runs: 500,
             byte_gas: OSAKA_BYTE,
             small: false,
+            weights: &[],
+            max_regress: 0,
             spill: 0,
             wide: true,
             again: 20_000_000,
