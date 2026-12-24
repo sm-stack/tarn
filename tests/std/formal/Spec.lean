@@ -4,6 +4,7 @@
    lock is taken is a hypothesis there, and what the token did with its own
    books is not said. -/
 import Statements
+import Tarn.Tx.StdProof
 import Tarn.Tx.Rules
 import Tarn.Tx.Frame
 import Tarn.Tx.Inverse

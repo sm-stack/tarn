@@ -8,7 +8,7 @@ event and method itself. A token that takes a fee, or whose balances move by
 themselves, breaks its books, so it is no locker to deploy.
 
 [Spec.lean](formal/Spec.lean) proves of the source of `Verified.bytecode`, from
-the lemmas that come with the modules:
+the lemmas of [Tarn.Tx.StdProof](../../formal/Tarn/Tx/StdProof.lean):
 
 | Theorem | What it says |
 | --- | --- |

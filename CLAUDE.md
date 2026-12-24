@@ -301,8 +301,8 @@ The default runtime is `out/Witness.hex`.
    `Export`, `Generate`,
    normalization and the Rust optimizer produce or check witnesses. `Inverse`,
    `Cases`, `Reenter`, `Questions` and `Patch` serve the Spec and Negative files of projects,
-   and so do `FieldProof`, `Rules`, `Frame`, `Triples` and `RuleSets`: prove a claim about a
-   source with `simp only [f, tx_storage, tx_wp, tx_frame]` and keep a `Pairwise` hypothesis
+   and so do `FieldProof`, `StdProof` with `Std/*Proof`, `Rules`, `Frame`, `Triples`
+   and `RuleSets`: prove a claim about a source with `simp only [f, tx_storage, tx_wp, tx_frame]` and keep a `Pairwise` hypothesis
    over mapping slots in its statement. State a final claim as `Run.wp allowed ..`,
    never as a `Triple`. The
    public claim names the source directly. `Token`, `Vault` and `Deploy` of
@@ -438,9 +438,10 @@ two close. They hold for every change to what a contract can be written with:
    | `Surface/Forward.lean` | 140 |
 
 4. **`Tarn.Tx.Std` has no macros and is pinned.** Its modules are definitions
-   over a `Field`, a slot or an address that the contract passes, with their
-   Spec lemmas. They add no syntax, instance, attribute or method: the
-   contract lists each method in its own `tx_dispatch`.
+   over a `Field`, a slot or an address that the contract passes. The lemmas
+   for a Spec are beside them in `Std/*Proof`, unpinned. Neither adds syntax, an
+   instance, an attribute or a method: the contract lists each method in its
+   own `tx_dispatch`.
 5. **No syntax with a hidden meaning.** What may revert, call, write or take a
    lock is visible where it is written. No modifier runs code around a
    method and no declaration adds a check that the method does not show.

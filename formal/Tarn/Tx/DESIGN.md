@@ -671,7 +671,7 @@ size. So a `Cell` with a wrong mask does not build, whoever writes it.
 field reads the value (`value_address`, `Cell.written_bits`), and every other
 slot, the transient words and the logs stay.
 
-The reader and `simp` see through all this. `Field.names` are registered as
+The reader and `simp` see through all this. The names in `fieldNames` are registered as
 the accessors are, so the graph of a source is the one it had when each
 macro wrote its own masks. `tx_wp` opens an access to a declared field by the
 `tx_field` step. A proof that goes through a setter by hand, without `tx_wp`,
@@ -684,8 +684,10 @@ file of ordinary definitions over what the contract hands it, a
 `Field Address`, the number of a transient word or the address of a token. It
 declares no storage, no method, no event and no error in the contract's ABI,
 and there is nothing to inherit: `Ownable.only Vault.owner.field` is a step of the
-method that needs it. Its only commands besides definitions and theorems are
-`tx_inline` lines, which let the reader open them.
+method that needs it. Its only commands besides definitions are
+`tx_inline` lines, which let the reader open them. A module is pinned, and its
+lemmas are beside it in a `*Proof` file that is not. A Spec imports all of them with
+[StdProof](StdProof.lean).
 
 | Module | Its lemmas say |
 | --- | --- |

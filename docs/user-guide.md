@@ -1598,8 +1598,8 @@ def sweep (to : Address) (amount : U256) : Tx (List Nat) := do
 
 The errors are OpenZeppelin's. For an error to be in your ABI, declare it with
 `error!` and pass it: `Ownable.only Locker.owner.field OwnableUnauthorizedAccount`.
-Each module has lemmas for a Spec, such as `Ownable.refused`,
-`ReentrancyGuard.wp_guarded` and `SafeERC20.wp_confirmed`.
+`import Tarn.Tx.StdProof` in a Spec gives the lemmas about them, such as
+`Ownable.refused`, `ReentrancyGuard.wp_guarded` and `SafeERC20.wp_confirmed`.
 [tests/std](../tests/std/README.md) is a contract with all three and its proofs.
 A lock protects only if every method that writes the same storage takes it, and
 no lemma checks that for you.
