@@ -716,7 +716,7 @@ pub(super) fn save(dst: &Path, module: &str, entry: &str, code: &[u8]) -> Result
             if guard { "guard" } else { "-" }
         )?;
     }
-    fs::write(dst.with_extension("spans"), text)?;
+    write_new(dst.with_extension("spans"), text)?;
     Ok(())
 }
 

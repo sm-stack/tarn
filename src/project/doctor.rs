@@ -157,15 +157,13 @@ pub(super) fn run() -> Result<()> {
             println!("  OK  Tarn library {}", dir.display());
             (dir, pin)
         }
-        Err(_) if release_pin.is_some() => {
-            let (git, rev) = release_pin.unwrap();
-            let short = &rev[..rev.len().min(12)];
-            println!("  OK  Tarn library release pin {short} ({git})");
-            (env::current_dir()?, PIN.to_owned())
-        }
         Err(e) => {
-            failed = true;
-            println!("  FAIL  Tarn library — {e}");
+            if let Some((git, rev)) = release_pin {
+                println!("  OK  Tarn library release pin {} ({git})", &rev[..rev.len().min(12)]);
+            } else {
+                failed = true;
+                println!("  FAIL  Tarn library: {e}");
+            }
             (env::current_dir()?, PIN.to_owned())
         }
     };

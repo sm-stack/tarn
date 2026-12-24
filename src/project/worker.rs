@@ -215,7 +215,7 @@ impl Request<'_> {
             limit,
             ..
         } = self;
-        fs::write(
+        write_new(
             &check,
             format!(
                 r#"import {module}

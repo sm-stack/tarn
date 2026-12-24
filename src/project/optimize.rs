@@ -700,7 +700,7 @@ impl Candidate {
 
     fn publish(&self, dir: &str, name: &str) -> Result<()> {
         Self::publish_plan(&self.path, dir, name, &self.plan)?;
-        fs::write(Path::new(dir).join(name).with_extension("hex"), evmrun::to_hex(&self.code))?;
+        write_new(Path::new(dir).join(name).with_extension("hex"), evmrun::to_hex(&self.code))?;
         Ok(())
     }
 
@@ -720,7 +720,7 @@ impl Candidate {
         }
         let creation = dst.with_extension("rom.creation.hex");
         if let Some(rom) = Rom::load(&dst)? {
-            fs::write(creation, evmrun::to_hex(&rom.init))?;
+            write_new(creation, evmrun::to_hex(&rom.init))?;
         } else if creation.exists() {
             fs::remove_file(creation)?;
         }
@@ -1860,7 +1860,7 @@ impl Project {
                     };
                     let input = tmp.path().join(format!("inline-{i}.graph"));
                     let out = tmp.path().join(format!("inline-{i}"));
-                    fs::write(&input, text)?;
+                    write_new(&input, text)?;
                     let mut cmd = Command::new(own_exe()?);
                     cmd.env("TARN_VERIFY_IR", "1")
                         .arg("__candidate")
@@ -1962,7 +1962,7 @@ impl Project {
                             candidate.price
                         );
                     }
-                    fs::write(file, proof + &post)?;
+                    write_new(file, proof + &post)?;
                     if !refining && cascade.as_ref().is_none_or(|prev| candidate.rank() < prev.rank()) {
                         seed = sites.clone();
                     }

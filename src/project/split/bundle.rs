@@ -40,12 +40,12 @@ impl Bundle {
             .chain([(p.name.clone(), &self.main)])
         {
             let dst = Path::new(dir).join(&name);
-            fs::write(dst.with_extension("hex"), to_hex(&m.code))?;
-            fs::write(
+            write_new(dst.with_extension("hex"), to_hex(&m.code))?;
+            write_new(
                 dst.with_extension("creation.hex"),
                 to_hex(&deploy::creation(&m.code, if name == p.name { &dependencies } else { &[] })?),
             )?;
-            fs::write(dst.with_extension("plan"), &m.plan)?;
+            write_new(dst.with_extension("plan"), &m.plan)?;
         }
         spans::save(&base, module, &p.entry, &self.main.code)?;
         if dir == "out" {
@@ -56,7 +56,7 @@ impl Bundle {
             p.artifacts(module, &self.main.code, &p.abi(module)?, &dependencies)?;
             self.script(&p.name)?;
         }
-        fs::write(
+        write_new(
             Path::new(dir).join("bundle.json"),
             serde_json::to_string_pretty(self)?,
         )?;
@@ -272,11 +272,8 @@ impl Bundle {
             }
             for &(from, pc) in m.routes.iter().flat_map(|r| &r.callers) {
                 let source = &self.satellites[from];
-                let addr = create2_address(
-                    PROXY,
-                    &[0; 32],
-                    &init_code(&source.code).expect("linked runtime"),
-                );
+                let Ok(init) = init_code(&source.code) else { continue };
+                let addr = create2_address(PROXY, &[0; 32], &init);
                 if let Some(&(g, n)) = trace.static_calls.get(&(addr, pc)) {
                     calls += n;
                     gas += g;
