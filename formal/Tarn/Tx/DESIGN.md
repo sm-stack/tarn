@@ -1310,8 +1310,12 @@ theorems it had.
   says that they are the code's. `bytecode` still names the code.
 
 `fused`, `tidied` and `tidy` are compiled for the files that evaluate them, and
-no proof needs that. One too deep for the compiler stays without code. The
-arms are `noncomputable` then.
+no proof needs that. One too deep for the compiler stays without code, and
+`trace.Tarn.segments` says why. The arms are `noncomputable` then.
+
+`set_option tarn.parts n` checks an entry of any size this way, in parts of `n`
+instructions and without code. [tests/join](../../../tests/join/Parts.lean)
+uses it for every kind of part.
 
 Morpho Blue at 15,889 bytes takes 2.5 GB in `leanchecker --fresh`, and its
 largest declaration 0.9 GB. Before, single arms took 3.2 GB.

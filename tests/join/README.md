@@ -24,7 +24,8 @@ Without the key it is 256, and none of these methods is large enough.
 [The test in revm](../../evmrun/tests/join.rs) runs six of them beside the same
 methods in Rust, on 144 pairs of words each, and compares the result and all of
 storage. [Negative.lean](formal/Negative.lean) changes what an arm does last
-and what the witness says of the join.
+and what the witness says of the join. [Parts.lean](Parts.lean) checks the same
+witness in parts, as one of a [large entry](../../formal/Tarn/Tx/DESIGN.md#a-large-entry).
 
 ## What a join costs
 

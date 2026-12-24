@@ -114,6 +114,16 @@ deriving instance ToExpr for Kernel.CState
 
 initialize registerTraceClass `Tarn.segments
 
+register_option tarn.parts : Nat := {
+  defValue := 0
+  descr := "check an entry of any size as a large one, in parts of this many instructions and without code, to test that path"
+}
+
+/-- What `tarn.parts` asks for, if it is set. -/
+private def forced : CommandElabM (Option Nat) := do
+  let n := tarn.parts.get (← getOptions)
+  return if n == 0 then none else some n
+
 /-- Define `id : type` as `x`, written out. `run` compiles it too, for the
     files that evaluate it. No proof does, and one too deep for the compiler
     stays without code: `trace.Tarn.segments` says why. Returns whether it
@@ -123,7 +133,7 @@ private def addLiteral (id : Ident) (type x : Expr) (run := false) : CommandElab
   let value := ShareCommon.shareCommon x
   let decl := .defnDecl {name, levelParams := [], type, value, hints := .regular 0, safety := .safe}
   liftTermElabM <| addDecl decl
-  unless run do return false
+  unless run && (← forced).isNone do return false
   try
     liftTermElabM <| compileDecl decl
     return true
@@ -158,7 +168,8 @@ private def factStretch := 96
 
 /-- An entry of more nodes than a `stretch` is checked in smaller parts, so
     that no declaration holds much more than another. -/
-private def Entry.large (a : Entry) : Bool := stretch < a.nodes.length
+private def Entry.large (a : Entry) : CommandElabM Bool :=
+  return stretch < a.nodes.length || (← forced).isSome
 
 /-- The entry that is checked in place of another. -/
 structure CheckedEntry where
@@ -176,6 +187,7 @@ structure CheckedEntry where
     `choose` that has more than a `portion`. -/
 private partial def followed (m t fused tidied : Ident) (p : Flow) : CommandElabM Term := do
   let count ← IO.mkRef 0
+  let limit := (← forced).getD portion
   let check (type : Term) : CommandElabM Term := do
     let i ← count.modifyGet fun i => (i,i+1)
     let name := mkIdent (.mkSimple s!"tidyCheck{i}")
@@ -184,7 +196,7 @@ private partial def followed (m t fused tidied : Ident) (p : Flow) : CommandElab
   let rec go (p : Flow) (a pl st b : Term) : CommandElabM Term := do
     match p with
     | .choose _ x y =>
-      if p.steps ≤ portion then return ← check (← `(follow $m (.turn [] []) $a $pl $st $b))
+      if p.steps ≤ limit then return ← check (← `(follow $m (.turn [] []) $a $pl $st $b))
       let test ← check (← `(($m).forks $st $pl $a $b))
       let side (p : Flow) (yes : Term) := do
         go p (← `(($a).onto $yes)) (← `(($pl).side $yes)) (← `(($m).side $yes $a $pl $st)) (← `(($b).onto $yes))
@@ -207,7 +219,7 @@ def addEntry (read : Ident) : CommandElabM CheckedEntry := do
   let origin := match env.find? source with
     | some (.defnInfo {value := .const c _, ..}) => c
     | _ => source
-  let known := a.large && env.contains (origin ++ `graph) && env.contains (origin ++ `valid)
+  let known := (← a.large) && env.contains (origin ++ `graph) && env.contains (origin ++ `valid)
   let valid := mkCIdent (origin ++ `valid)
   let names := mkIdent `fusedNamed
   if known then
@@ -281,7 +293,7 @@ private def addUpper (entry : CheckedEntry) (w : Ident) (witness : Witness) : Co
   let t := witness.tries entry.value.nodes
   let facts := witness.facts.length
   let nodes := t.src.size
-  if max nodes facts ≤ stretch then
+  if max nodes facts ≤ stretch && (← forced).isNone then
     return ← elabCommand (← `(theorem $upperProof : Valid ($body).nodes $w := upper_ok (by decide +kernel)))
   let tries := mkIdent `tries
   let literal := toExpr t
@@ -300,7 +312,7 @@ private def addUpper (entry : CheckedEntry) (w : Ident) (witness : Witness) : Co
         | some p => `(Stretch.join (lo := 0) (m := $(quote lo)) (n := $(quote n)) _ $p $name))
     return proof.getD (← `(rfl))
   let rewrite ← whole `rewrite (← `(Stretch.rewrite)) nodes
-  let ofFacts ← whole `facts (← `(Stretch.facts)) facts (if entry.value.large then factStretch else stretch)
+  let ofFacts ← whole `facts (← `(Stretch.facts)) facts (if ← entry.value.large then factStretch else stretch)
   let paired ← whole `pairs (← `(Stretch.pairs $(quote facts))) nodes
   let part (name : Name) (type : Term) : CommandElabM Term := do
     let id := mkIdent name
@@ -481,13 +493,14 @@ elab "tx_segments " source:ident runtime:ident w:ident l:ident states:ident name
       ($states).length = $(quote labels.size) := by decide +kernel))
   -- The parts of a large entry read the bytes from a list written out: the
   -- number that a code is costs the more to cut the longer it is.
-  let large := entry.value.large
+  let large ← entry.value.large
+  let most := (← forced).getD most
   let account := runtime
   let runtime ← if large then addBytes runtime else pure runtime
   let parts : List Arm → Flow → Kernel.CState → Option Found ← if !large then pure fun _ _ _ => none else do
     let l ← liftTermElabM do unsafe Term.evalTerm Layout (mkConst ``Layout) l
     let code ← evalBytes account
-    pure fun arms p s => Found.of arms entry.value.nodes witness l code none p [] s
+    pure fun arms p s => Found.of most arms entry.value.nodes witness l code none p [] s
   let given ← if !large then pure [] else liftTermElabM do
     unsafe Term.evalTerm (List Kernel.CState) (toTypeExpr (List Kernel.CState)) states
   let known := flow.methods.zip given
@@ -496,7 +509,7 @@ elab "tx_segments " source:ident runtime:ident w:ident l:ident states:ident name
   let found := (List.range known.length).map fun i => match known.drop i with
     | (p,s)::arms => parts arms p s
     | [] => none
-  let groups := if large then portions (found.reverse.map (·.elim (most+1) Found.alone)) most
+  let groups := if large then portions (found.reverse.map (·.elim (most+1) (Found.alone · most))) most
     else portions ((flow.methods.map Flow.steps).reverse)
   for n in groups, g in [0:groups.length] do
     -- One declaration checks `n` arms, and each has its part of it.
