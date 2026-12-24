@@ -251,7 +251,10 @@ the witnesses of several projects.
 `tarn init --tx <dir>` writes such a project with a Foundry test, whose output
 goes to `forge-out/` and not to Tarn's `out/`. From the manifest directory run
 `tarn check` (Main alone, no code), `tarn build` (compile, prove and export),
-`tarn audit [runtime]` and `tarn audit --summary`. `tarn build --no-verify`
+`tarn audit [runtime]` and `tarn audit --summary`. `tarn test` runs `forge test` on the
+proved export, building it first if the source changed, and names the Lean
+line where the contract reverted (`forge.rs`). `tarn deploy` runs a Forge script
+over the deployment library. `tarn build --no-verify`
 leaves the proof and the export out, and `--proof-only` makes them for the
 bytes already built. `diag.rs` adds a hint to the errors of the stateful reader
 (`E019`). The export proves first and writes the ABI, an interface and a

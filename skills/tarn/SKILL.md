@@ -41,6 +41,7 @@ tarn audit --claim Main.my_spec      # what a theorem says (definitions reached)
 tarn audit          # compares bytes, verifies axioms, replays with leanchecker --fresh (--checker leap|both adds leap-kernel)
 tarn deploy         # CREATE2 deployment script in Forge, a simulation without --rpc-url and --broadcast
 forge test -vv      # run full Solidity/Foundry unit, differential, and fuzz tests
+                    # (kind = "tx": tarn test runs forge test and names the Lean line of a revert)
 ```
 
 - While iterating use `tarn build --fast` (small search, no proof) or `--no-verify` (whole search, no proof). `tarn build --proof-only` proves the bytes already built.

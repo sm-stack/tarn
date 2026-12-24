@@ -10,6 +10,7 @@ mod deploy;
 mod diag;
 mod doctor;
 mod ethlib;
+mod forge;
 mod fuzz;
 mod foundry;
 mod inspect;

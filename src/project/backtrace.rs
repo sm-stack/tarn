@@ -21,7 +21,7 @@ const LIMIT: u64 = 10_000_000;
 /// What a requirement or a row of the source tests, by the bytes it reverts
 /// with. The three of `Panic(0x11)` are told apart by what they compute.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-enum Kind {
+pub(super) enum Kind {
     Bounds,
     Add,
     Sub,
@@ -42,19 +42,19 @@ impl Kind {
         if bytes.is_empty() { Self::Empty } else { Self::Data(std::hash::Hasher::finish(&hash)) }
     }
 
-    fn overflows(self) -> bool {
+    pub(super) fn overflows(self) -> bool {
         matches!(self, Self::Add | Self::Sub | Self::Mul)
     }
 }
 
 /// A place in the source that can revert, or that calls or repeats.
 #[derive(Clone, Debug, PartialEq)]
-struct Row {
-    op: String,
+pub(super) struct Row {
+    pub(super) op: String,
     /// `src/Main.lean:8:2`.
     at: String,
     /// The function whose text it is in.
-    within: String,
+    pub(super) within: String,
     /// The function it calls, the scope of its loop, or an error's selector.
     child: String,
     /// The bytes that it reverts with, in hex, if the text gives them.
@@ -67,14 +67,14 @@ struct Row {
 }
 
 impl Row {
-    fn kind(&self) -> Option<Kind> {
+    pub(super) fn kind(&self) -> Option<Kind> {
         Some(match self.op.as_str() {
             "site.aget" | "site.aset" => Kind::Bounds,
             "site.wadd" => Kind::Add,
             "site.wsub" => Kind::Sub,
             "site.wmul" => Kind::Mul,
             "site.wdiv" | "site.wmod" => Kind::Divisor,
-            "site.require" => Kind::Empty,
+            "site.require" | "site.cast" | "site.item" => Kind::Empty,
             "site.raise" => self.data.as_ref().map_or(Kind::Other, |hex| Kind::data(&evmrun::from_hex(hex))),
             "error" => Kind::Error(self.child.parse::<U256>().ok()?.to::<u128>() as u32),
             _ => return None,
@@ -84,14 +84,28 @@ impl Row {
 
 /// What is known of where a test is written.
 #[derive(Debug, PartialEq)]
-enum Found<'a> {
+pub(super) enum Found<'a> {
     Here(&'a Row),
     OneOf(Vec<&'a Row>),
+    /// Of these, or of the library, which has no line.
+    Likely(Vec<&'a Row>),
     Nowhere,
 }
 
+/// Which of `rows` a revert of this `kind` can be of, by its bytes alone.
+pub(super) fn guess(kind: Kind, rows: &[Row]) -> Found<'_> {
+    let alike = |k: Kind| k == kind || k.overflows() && kind.overflows();
+    let maybe: Vec<_> = rows.iter().filter(|r| r.kind().is_some_and(alike)).collect();
+    match maybe[..] {
+        [] => Found::Nowhere,
+        [row] if matches!(kind, Kind::Error(_) | Kind::Data(_)) => Found::Here(row),
+        // The library can panic too, and has no rows.
+        _ => Found::Likely(maybe),
+    }
+}
+
 /// The rows of `.source` by the scope they are in: a function or its loop.
-struct Rows(HashMap<String, Vec<[String; 4]>>);
+pub(super) struct Rows(HashMap<String, Vec<[String; 4]>>);
 
 impl Rows {
     fn read(text: &str) -> Self {
@@ -108,13 +122,23 @@ impl Rows {
     /// The rows of `scope` in the order they are evaluated in, with those of
     /// each function that has no frame where it is called. A loop's own are
     /// left out: they are of another unit.
-    fn walk(&self, scope: &str, frames: &[String]) -> Vec<Row> {
+    pub(super) fn walk(&self, scope: &str, frames: &[String]) -> Vec<Row> {
+        self.rows(scope, Some(frames))
+    }
+
+    /// The same where no function has a frame and a loop's rows stand where
+    /// the loop does.
+    pub(super) fn inline(&self, scope: &str) -> Vec<Row> {
+        self.rows(scope, None)
+    }
+
+    fn rows(&self, scope: &str, frames: Option<&[String]>) -> Vec<Row> {
         let mut found = vec![];
         self.enter(scope, frames, &mut vec![], &mut vec![], &mut found);
         found
     }
 
-    fn enter(&self, scope: &str, frames: &[String], open: &mut Vec<String>, through: &mut Vec<(String, String)>, found: &mut Vec<Row>) {
+    fn enter(&self, scope: &str, frames: Option<&[String]>, open: &mut Vec<String>, through: &mut Vec<(String, String)>, found: &mut Vec<Row>) {
         if open.iter().any(|s| s == scope) {
             return;
         }
@@ -146,11 +170,13 @@ impl Rows {
                 through: through.clone(),
                 compares: BTreeSet::new(),
             };
-            if op == "apply" && !frames.contains(child) {
+            if op == "loop" && frames.is_none() {
+                self.enter(child, frames, open, through, found);
+            } else if op == "apply" && !frames.is_some_and(|f| f.contains(child)) {
                 through.push((row.within, row.at));
                 self.enter(child, frames, open, through, found);
                 through.pop();
-            } else if matches!(op.as_str(), "apply" | "loop") || row.kind().is_some() {
+            } else if matches!(op.as_str(), "apply" | "loop" | "return") || row.kind().is_some() {
                 found.push(Row { compares: std::mem::take(&mut compares), ..row });
             }
         }
@@ -159,7 +185,7 @@ impl Rows {
 }
 
 /// The selectors of the entry's methods.
-type Routes = HashMap<u32, (String, Signature)>;
+pub(super) type Routes = HashMap<u32, (String, Signature)>;
 
 /// The side of a choice by the method that this node is, for a call of the
 /// method `selector`. None if it is the 1 that stands for every other one.
@@ -174,7 +200,7 @@ fn chosen(g: &FGraph, mut node: u32, routes: &Routes, selector: Option<u32>) -> 
 }
 
 /// The method whose selector `node` compares a word with.
-fn selector_test(g: &FGraph, node: u32, routes: &Routes) -> Option<u32> {
+pub(super) fn selector_test(g: &FGraph, node: u32, routes: &Routes) -> Option<u32> {
     let FNode::Eq(a, b) = g.nodes[node as usize] else { return None };
     [b, a].into_iter()
         .find_map(|x| if let FNode::Num(n) = g.nodes[x as usize] { u32::try_from(n).ok() } else { None })
@@ -196,7 +222,7 @@ fn branch(g: &FGraph, count: Option<u32>, routes: &Routes) -> Option<Branch> {
 }
 
 /// Whether two nodes compute the same, written out twice.
-fn same(g: &FGraph, a: u32, b: u32, depth: usize) -> bool {
+pub(super) fn same(g: &FGraph, a: u32, b: u32, depth: usize) -> bool {
     let (x, y) = (g.nodes[a as usize], g.nodes[b as usize]);
     a == b || depth > 0 && x.reading(|_| 0) == y.reading(|_| 0)
         && !matches!(x, FNode::Loop(..) | FNode::WLoop(..) | FNode::ALoop(..))
@@ -227,7 +253,7 @@ fn tests(g: &FGraph, node: u32) -> Vec<u32> {
 }
 
 /// What checked arithmetic a test is of, with its operands.
-fn arithmetic(g: &FGraph, node: u32) -> Option<(Kind, u32, u32)> {
+pub(super) fn arithmetic(g: &FGraph, node: u32) -> Option<(Kind, u32, u32)> {
     let all = tests(g, node);
     let at = |n: u32| g.nodes[n as usize];
     let product = all.iter().find_map(|&n| match at(n) {
@@ -243,12 +269,20 @@ fn arithmetic(g: &FGraph, node: u32) -> Option<(Kind, u32, u32)> {
     }))
 }
 
-/// `errors` has the selectors that the source reverts with by number.
 fn kind(g: &FGraph, (node, data, _): &Requirement, errors: &BTreeSet<u32>) -> Kind {
+    match kind_of(data, errors) {
+        kind if kind.overflows() => arithmetic(g, *node).map_or(kind, |a| a.0),
+        kind => kind,
+    }
+}
+
+/// The kind of a revert by its bytes alone. `errors` has the selectors that
+/// the source reverts with by number.
+pub(super) fn kind_of(data: &[u8], errors: &BTreeSet<u32>) -> Kind {
     match panic(data) {
         Some(0x32) => return Kind::Bounds,
         Some(0x12) => return Kind::Divisor,
-        Some(0x11) => return arithmetic(g, *node).map_or(Kind::Sub, |a| a.0),
+        Some(0x11) => return Kind::Sub,
         _ => {}
     }
     match data.first_chunk::<4>() {
@@ -286,12 +320,12 @@ fn repeated(g: &FGraph, checks: &[&Check]) -> bool {
 }
 
 /// A requirement of one unit: its number, its kind and the node it tests.
-type Check = (usize, Kind, u32);
+pub(super) type Check = (usize, Kind, u32);
 
 /// The row of requirement `at` among `checks`. `decoded` says that those of
 /// the ABI decoder, which have no row, can come first, and `part` that there
 /// are rows whose requirements are in another unit.
-fn row<'a>(g: &FGraph, checks: &[Check], at: usize, rows: &'a [Row], decoded: bool, part: bool) -> Found<'a> {
+pub(super) fn row<'a>(g: &FGraph, checks: &[Check], at: usize, rows: &'a [Row], decoded: bool, part: bool) -> Found<'a> {
     let Some(&(_, kind, _)) = checks.iter().find(|c| c.0 == at) else { return Found::Nowhere };
     // The bytes of a declared error are a kind of their own.
     let declared = |r: &Row| rows.iter().any(|e| e.op == "error" && line(&e.at) == line(&r.at));
@@ -323,7 +357,7 @@ fn row<'a>(g: &FGraph, checks: &[Check], at: usize, rows: &'a [Row], decoded: bo
     // that has none. Bytes that are known to be a row's are of it.
     let told = known && matches!(kind, Kind::Data(_) | Kind::Error(_));
     match maybe.as_slice() {
-        _ if maybe.len() < peers.len() && !told => Found::Nowhere,
+        [_, ..] if maybe.len() < peers.len() && !told => Found::Likely(maybe),
         [] => Found::Nowhere,
         [one] => Found::Here(one),
         _ => Found::OneOf(maybe),
@@ -347,7 +381,7 @@ fn line(at: &str) -> &str {
 }
 
 /// One line of the backtrace.
-struct Place {
+pub(super) struct Place {
     within: String,
     /// `src/Main.lean:8:2`, or what is known instead.
     at: std::result::Result<String, String>,
@@ -355,36 +389,58 @@ struct Place {
     turns: Vec<String>,
 }
 
-/// What `.tarn` has of the source that a runtime was built from.
-pub(super) struct Source {
-    rows: Rows,
-    graph: Parsed,
-    /// The name of each body that is a function.
-    frames: Vec<String>,
-    errors: Vec<Signature>,
+impl Place {
+    /// The line of the backtrace, and below it the source's.
+    pub(super) fn text(&self) -> String {
+        let turns: String = self.turns.iter().rev().map(|turn| format!(", {turn}")).collect();
+        match &self.at {
+            Ok(at) => {
+                let code = diag::snippet(Path::new(".."), at).filter(|code| !code.is_empty());
+                format!("at {} ({at}){turns}{}", self.within, code.map_or(String::new(), |code| format!("\n       | {code}")))
+            }
+            Err(what) => format!("at {} ({what}){turns}", self.within),
+        }
+    }
+}
+
+/// The calls written out in place on the way to `row`, from the outermost.
+fn way<'a>(row: &'a Row, entry: &'a str) -> impl Iterator<Item = Place> + 'a {
+    row.through.iter().filter(move |t| t.0 != entry)
+        .map(|(within, at)| Place { within: within.clone(), at: Ok(at.clone()), turns: vec![] })
+}
+
+/// Where a test is written, in the function `within` or one that it calls.
+/// The last is the innermost.
+pub(super) fn places(found: &Found, within: &str, declared: impl Fn(&str) -> String) -> Vec<Place> {
+    let lines = |rows: &[&Row]| {
+        let all: BTreeSet<_> = rows.iter().map(|r| r.at.as_str()).collect();
+        all.into_iter().collect::<Vec<_>>().join(", ")
+    };
+    let here = |at| vec![Place { within: within.into(), at: Err(at), turns: vec![] }];
+    match found {
+        Found::Here(row) => way(row, "").chain([Place { within: row.within.clone(), at: Ok(row.at.clone()), turns: vec![] }]).collect(),
+        Found::OneOf(rows) => here(format!("one of {}", lines(rows))),
+        Found::Likely(rows) => match rows[..] {
+            [row] => way(row, "").chain([Place { within: format!("{}, likely", row.within), at: Ok(row.at.clone()), turns: vec![] }]).collect(),
+            _ => here(format!("likely one of {}", lines(rows))),
+        },
+        Found::Nowhere => here(declared(within)),
+    }
+}
+
+/// What the rows of a source say.
+pub(super) struct Text {
+    pub(super) rows: Rows,
+    pub(super) errors: Vec<Signature>,
     /// The selectors of these and of each `customError`.
-    thrown: BTreeSet<u32>,
-    /// The method of each selector, and its signature.
-    routes: Routes,
-    entry: String,
-    /// Where the runtime's witness is, for the frame of a byte.
-    base: PathBuf,
+    pub(super) thrown: BTreeSet<u32>,
+    pub(super) routes: Routes,
+    pub(super) entry: String,
 }
 
-/// A call and how the runtime ended it.
-pub(super) struct Reverted<'a> {
-    pub(super) data: &'a [u8],
-    pub(super) value: U256,
-    pub(super) output: &'a [u8],
-    /// The REVERT, where it is in the entry's own code.
-    pub(super) pc: Option<usize>,
-}
-
-impl Source {
-    pub(super) fn load(entry: &str, base: &Path) -> Result<Self> {
-        let text = fs::read_to_string("Export.source")?;
-        let graph = crate::read_graph("Export.graph");
-        let mut routes = HashMap::new();
+impl Text {
+    pub(super) fn read(text: &str, entry: &str) -> Result<Self> {
+        let mut routes = Routes::new();
         for line in text.lines() {
             let fields: Vec<_> = line.splitn(6, ' ').collect();
             if let [_, "abi", _, id, _, sig] = fields[..] {
@@ -405,22 +461,45 @@ impl Source {
                 _ => last = None,
             }
         }
-        let rows = Rows::read(&text);
+        let rows = Rows::read(text);
         let thrown = rows.0.values().flatten().filter(|r| r[1] == "error").filter_map(|r| r[3].parse().ok()).collect();
-        Ok(Self {
-            frames: spans::frames("Export", &graph)?,
-            errors: revert::errors(&text)?,
-            thrown,
-            entry: spans::wrapper(&text).unwrap_or(entry).into(),
-            rows,
-            base: base.into(),
-            graph,
-            routes,
-        })
+        Ok(Self { errors: revert::errors(text)?, thrown, entry: spans::wrapper(text).unwrap_or(entry).into(), rows, routes })
     }
 
-    fn says(&self, output: &[u8]) -> String {
+    pub(super) fn says(&self, output: &[u8]) -> String {
         revert::says(output, &self.errors)
+    }
+
+    pub(super) fn declared(&self, name: &str) -> String {
+        let rows = self.rows.0.get(name).into_iter().flatten();
+        rows.into_iter().find(|r| r[1] == "site.def").map_or("no line is known".into(), |r| format!("somewhere in {}", r[2]))
+    }
+}
+
+/// What `.tarn` has of the source that a runtime was built from.
+pub(super) struct Source {
+    text: Text,
+    graph: Parsed,
+    /// The name of each body that is a function.
+    frames: Vec<String>,
+    /// Where the runtime's witness is, for the frame of a byte.
+    base: PathBuf,
+}
+
+/// A call and how the runtime ended it.
+pub(super) struct Reverted<'a> {
+    pub(super) data: &'a [u8],
+    pub(super) value: U256,
+    pub(super) output: &'a [u8],
+    /// The REVERT, where it is in the entry's own code.
+    pub(super) pc: Option<usize>,
+}
+
+impl Source {
+    pub(super) fn load(entry: &str, base: &Path) -> Result<Self> {
+        let graph = crate::read_graph("Export.graph");
+        let text = Text::read(&fs::read_to_string("Export.source")?, entry)?;
+        Ok(Self { frames: spans::frames("Export", &graph)?, text, base: base.into(), graph })
     }
 
     /// Where a call reverted, the innermost function first, and the operands
@@ -430,35 +509,35 @@ impl Source {
         let asks = interpret::Call { data: call.data, value: call.value, precompile: &precompile };
         let why = match interpret::run(&self.graph, &asks, LIMIT) {
             Ok(Ended::Refused(refused)) if refused.data == call.output => return self.follow(call, &refused),
-            Ok(Ended::Refused(refused)) => format!("The source reverts with {} here, and the runtime does not. That is a bug of the compiler.", self.says(&refused.data)),
+            Ok(Ended::Refused(refused)) => format!("The source reverts with {} here, and the runtime does not. That is a bug of the compiler.", self.text.says(&refused.data)),
             Ok(Ended::Returned(_)) => "The source returns here. That is a bug of the compiler, or the call ran out of gas.".into(),
             Err(why) => format!("The source gives no line: {}.", why.0),
         };
-        let frame = call.pc.and_then(|pc| spans::frame_at(&self.base, &self.entry, pc));
+        let frame = call.pc.and_then(|pc| spans::frame_at(&self.base, &self.text.entry, pc));
         let lines = frame.map(|at| format!("at {at}, by the runtime's own frames")).into_iter().chain([why]).collect();
         (lines, None)
     }
 
     fn follow(&self, call: &Reverted, refused: &Refused) -> (Vec<String>, Option<String>) {
         let selector = call.data.first_chunk::<4>().map(|id| u32::from_be_bytes(*id));
-        let route = selector.and_then(|id| self.routes.get(&id));
-        let decoded = !self.routes.is_empty();
+        let route = selector.and_then(|id| self.text.routes.get(&id));
+        let decoded = !self.text.routes.is_empty();
         let side = |unit: usize, l: usize| {
             let g = unit.checked_sub(1).map_or(&self.graph.graph, |body| &self.graph.bodies[body].graph);
-            branch(g, g.loops[l].count, &self.routes)
+            branch(g, g.loops[l].count, &self.text.routes)
         };
         // Methods come first, one in the other.
         let routed = refused.path.iter().take_while(|level| matches!(level.asked, Asked::Ran(l) if side(level.unit, l) == Some(Branch::Method))).count();
         // The decoder refuses at the top, or at the head of a method.
         if decoded && refused.path.len() == routed + 1 && refused.data.is_empty() {
-            if let Some(why) = self.undecoded(call, route.map(|r| &r.1)) {
+            if let Some(why) = undecoded(call.data, call.value, route.map(|r| &r.1)) {
                 return (vec![why], None);
             }
         }
         let (mut places, mut turns) = (Vec::<Place>::new(), vec![]);
         // The function that runs, and the scope of the unit in it.
-        let mut within = route.map_or(&self.entry, |r| &r.0).clone();
-        let mut scope = Some(self.entry.clone());
+        let mut within = route.map_or(&self.text.entry, |r| &r.0).clone();
+        let mut scope = Some(self.text.entry.clone());
         let mut detail = None;
         // Whether this unit is one side of an `if`, with a part of the rows.
         let mut part = false;
@@ -472,11 +551,12 @@ impl Source {
                 None => (&self.graph.graph, &self.graph.requires),
                 Some(body) => (&self.graph.bodies[body].graph, &self.graph.bodies[body].requires),
             };
-            let rows = scope.as_ref().map_or(vec![], |scope| self.rows.walk(scope, &self.frames));
-            // The calls written out in place, but not the wrapper's own.
-            let mut put = |row: &Row, turns: &mut Vec<String>| {
-                for (within, at) in row.through.iter().filter(|t| t.0 != self.entry) {
-                    places.push(Place { within: within.clone(), at: Ok(at.clone()), turns: std::mem::take(turns) });
+            let rows = scope.as_ref().map_or(vec![], |scope| self.text.rows.walk(scope, &self.frames));
+            // The calls written out in place, but not the wrapper's own. The
+            // turns are of the first of them.
+            let mut put = |found: Vec<Place>, turns: &mut Vec<String>| {
+                for place in found {
+                    places.push(Place { turns: std::mem::take(turns), ..place });
                 }
             };
             match level.asked {
@@ -494,7 +574,7 @@ impl Source {
                     let place = peers.iter().position(|&p| p == l).expect("one of its kind");
                     let found = if peers.len() == mine.len() && !std::mem::take(&mut part) { Some(mine[place]) } else if let [one] = mine[..] { Some(one) } else { None };
                     if let Some(row) = found {
-                        put(row, &mut turns);
+                        put(way(row, &self.text.entry).collect(), &mut turns);
                         within = row.within.clone();
                     }
                     let at = found.map(|row| row.at.clone());
@@ -503,67 +583,51 @@ impl Source {
                         turns.push(format!("turn {turn} of the loop{}", at.map_or(String::new(), |at| format!(" at {at}"))));
                         scope = found.map(|row| row.child.clone());
                     } else {
-                        let at = at.ok_or_else(|| self.declared(&within));
+                        let at = at.ok_or_else(|| self.text.declared(&within));
                         places.push(Place { within: std::mem::replace(&mut within, name.clone()), at, turns: std::mem::take(&mut turns) });
                         scope = Some(name);
                     }
                 }
                 Asked::Check(check) => {
                     let mine: Vec<Check> = checks.iter().enumerate().filter_map(|(i, asked)| {
-                        let node = if head { chosen(g, asked.0, &self.routes, selector)? } else { asked.0 };
-                        Some((i, kind(g, &(node, asked.1.clone(), vec![]), &self.thrown), node))
+                        let node = if head { chosen(g, asked.0, &self.text.routes, selector)? } else { asked.0 };
+                        Some((i, kind(g, &(node, asked.1.clone(), vec![]), &self.text.thrown), node))
                     }).collect();
                     let found = row(g, &mine, check, &rows, head, part);
-                    let here = match &found {
-                        Found::Here(row) => {
-                            put(row, &mut turns);
-                            within = row.within.clone();
-                            Ok(row.at.clone())
-                        }
-                        Found::OneOf(rows) => {
-                            let all: BTreeSet<_> = rows.iter().map(|r| r.at.as_str()).collect();
-                            Err(format!("one of {}", all.into_iter().collect::<Vec<_>>().join(", ")))
-                        }
-                        Found::Nowhere => Err(self.declared(&within)),
-                    };
-                    places.push(Place { within: within.clone(), at: here, turns: std::mem::take(&mut turns) });
+                    let mut all = self::places(&found, &within, |name| self.text.declared(name));
+                    let own = all.pop();
+                    all.retain(|place| place.within != self.text.entry);
+                    all.extend(own);
+                    put(all, &mut turns);
                     detail = mine.iter().find(|c| c.0 == check).and_then(|c| values(g, c, &refused.words));
                 }
             }
         }
-        let lines: Vec<_> = places.iter().rev().map(|place| {
-            let turns: String = place.turns.iter().rev().map(|turn| format!(", {turn}")).collect();
-            match &place.at {
-                Ok(at) => {
-                    let code = diag::snippet(Path::new(".."), at).filter(|code| !code.is_empty());
-                    format!("at {} ({at}){turns}{}", place.within, code.map_or(String::new(), |code| format!("\n       | {code}")))
-                }
-                Err(what) => format!("at {} ({what}){turns}", place.within),
-            }
-        }).collect();
+        let lines = places.iter().rev().map(Place::text).collect();
         (lines, detail)
     }
 
-    fn declared(&self, name: &str) -> String {
-        let rows = self.rows.0.get(name).into_iter().flatten();
-        rows.into_iter().find(|r| r[1] == "site.def").map_or("no line is known".into(), |r| format!("somewhere in {}", r[2]))
-    }
+}
 
-    /// Why the entry refuses the calldata before any method runs.
-    fn undecoded(&self, call: &Reverted, sig: Option<&Signature>) -> Option<String> {
-        let Some(sig) = sig else {
-            return Some(match call.data.first_chunk::<4>() {
-                Some(id) => format!("The entry has no method with the selector 0x{}.", evmrun::to_hex(id)),
-                None => format!("The calldata has {} bytes, and a selector is 4.", call.data.len()),
-            });
-        };
-        let types: Vec<_> = sig.inputs.iter().map(|p| p.ty.text()).collect();
-        let name = format!("{}({})", sig.name, types.join(","));
-        if !call.value.is_zero() {
-            return Some(format!("{name} takes no ether, and the call sends {} wei.", call.value));
-        }
-        refused(sig, &call.data[4..]).map(|why| format!("The ABI decoder of {name} refuses the calldata: {why}."))
+/// `transfer(address,uint256)`.
+pub(super) fn plain(sig: &Signature) -> String {
+    let types: Vec<_> = sig.inputs.iter().map(|p| p.ty.text()).collect();
+    format!("{}({})", sig.name, types.join(","))
+}
+
+/// Why the entry refuses a call before its method runs.
+pub(super) fn undecoded(data: &[u8], value: U256, sig: Option<&Signature>) -> Option<String> {
+    let Some(sig) = sig else {
+        return Some(match data.first_chunk::<4>() {
+            Some(id) => format!("The entry has no method with the selector 0x{}.", evmrun::to_hex(id)),
+            None => format!("The calldata has {} bytes, and a selector is 4.", data.len()),
+        });
+    };
+    let name = plain(sig);
+    if !value.is_zero() {
+        return Some(format!("{name} takes no ether, and the call sends {value} wei."));
     }
+    refused(sig, &data[4..]).map(|why| format!("The ABI decoder of {name} refuses the calldata: {why}."))
 }
 
 /// The operands of the test that failed, where they say more than its line.
@@ -585,7 +649,7 @@ pub(super) fn number(x: U256) -> String {
 
 /// Why the decoder refuses `args`, the calldata after the selector. It knows
 /// words, `bytes` and arrays of words, and not every type that has rules.
-fn refused(sig: &Signature, args: &[u8]) -> Option<String> {
+pub(super) fn refused(sig: &Signature, args: &[u8]) -> Option<String> {
     let head = 32 * sig.head_words();
     if args.len() < head {
         return Some(format!("it has {} bytes, and the arguments take at least {}", args.len() + 4, head + 4));
@@ -657,7 +721,7 @@ mod tests {
     fn at<'a>(found: &Found<'a>) -> Vec<&'a str> {
         match found {
             Found::Here(row) => vec![&row.at],
-            Found::OneOf(rows) => rows.iter().map(|r| r.at.as_str()).collect(),
+            Found::OneOf(rows) | Found::Likely(rows) => rows.iter().map(|r| r.at.as_str()).collect(),
             Found::Nowhere => vec![],
         }
     }
@@ -737,7 +801,8 @@ mod tests {
         // Act and Assert
         assert_eq!(row(&p.graph, &checks, 0, &source, true, false), Found::Nowhere);
         assert_eq!(at(&row(&p.graph, &checks, 1, &source, true, false)), ["src/Main.lean:2:2"]);
-        assert_eq!(row(&p.graph, &checks, 0, &source, false, false), Found::Nowhere);
+        // Without a decoder one of the two is of the library.
+        assert!(matches!(row(&p.graph, &checks, 0, &source, false, false), Found::Likely(_)));
     }
 
     fn data(hex: &str) -> String {

@@ -1,5 +1,5 @@
 //! The life of a stateful project outside this repository: `init --tx`,
-//! `check`, `build`, `audit` and `forge test`, with the library as a path
+//! `check`, `build`, `audit`, `test` and `deploy`, with the library as a path
 //! and as a git dependency, and the hints for a first contract's mistakes.
 use super::{tarn_command as tarn, LAKE};
 use std::{fs, path::Path, process::Command};
@@ -64,10 +64,13 @@ fn a_new_tx_project_passes_every_command_and_forge_test_as_it_is() {
     for file in ["Witness.hex", "Creation.hex", "MycounterDeploy.sol"] {
         assert!(project.join("out").join(file).is_file(), "forge clean removed {file}");
     }
-    let log = tarn(&project, &["test"], false);
-    assert!(log.contains("run 'tarn build && forge test'"), "{log}");
+    let log = tarn(&project, &["test"], true);
+    assert!(log.contains("[PASS] testLimit()") && !log.contains("Building mycounter first"), "{log}");
+    a_failed_forge_test_names_the_lean_line(&project);
     let log = tarn(&project, &["deploy"], false);
-    assert!(log.contains("out/MycounterDeploy.sol"), "{log}");
+    assert!(log.contains("the constructor of Mycounter takes uint256, and 0 were given"), "{log}");
+    let log = tarn(&project, &["deploy", "41"], true);
+    assert!(log.contains("Wrote out/Deploy.s.sol") && log.contains("Script ran successfully"), "{log}");
     let log = tarn(tmp.path(), &["init", "--tx", "mycounter"], false);
     assert!(log.contains("Tarn.toml already exists"), "{log}");
     // The commands above have built all of the library that a project needs.
@@ -83,6 +86,65 @@ fn a_new_tx_project_passes_every_command_and_forge_test_as_it_is() {
     let log = tarn(&project, &["build"], false);
     assert!(!log.contains("built out/Witness.hex") && !exported(), "{log}");
     assert!(log.contains("[E019] formal/Main.lean:") && log.contains("Give a literal its type"), "{log}");
+}
+
+/// `increment` at the limit, called by a test that does not expect the revert.
+fn a_failed_forge_test_names_the_lean_line(project: &Path) {
+    let file = project.join("test/Bad.t.sol");
+    let test = fs::read_to_string(project.join("test/Mycounter.t.sol")).unwrap();
+    let head = test.split_once("contract ").unwrap().0;
+    fs::write(&file, format!("{head}contract BadTest {{\n    function testOver() external {{\n        MycounterDeploy.deploy(100).increment();\n    }}\n}}\n")).unwrap();
+
+    let log = tarn(project, &["test", "--", "--match-contract", "BadTest"], false);
+
+    for line in [
+        "  testOver() of test/Bad.t.sol:BadTest",
+        "    increment() → revert with LimitReached(value=100)",
+        "    at increment (formal/Main.lean:26:24)",
+        "       | Core.req (old < 100) (LimitReached old)",
+    ] {
+        assert!(log.lines().any(|l| l == line), "{line}\n{log}");
+    }
+    fs::remove_file(file).unwrap();
+}
+
+/// Each failure of `tests/fixtures/forge-lines` with the line of Main.lean
+/// that the name of its test ends in.
+#[test]
+fn each_failed_forge_test_names_its_line() {
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let tmp = tempfile::tempdir().unwrap();
+    let project = tmp.path().join("lines");
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/forge-lines");
+    tarn(tmp.path(), &["init", "--tx", "lines"], true);
+    fs::copy(fixture.join("Main.lean"), project.join("formal/Main.lean")).unwrap();
+    fs::copy(fixture.join("Lines.t.sol"), project.join("test/Lines.t.sol")).unwrap();
+
+    let log = tarn(&project, &["test"], false);
+    let one = tarn(&project, &["test", "--", "--match-test", "testDiv22"], false);
+
+    let said = |log: &str| -> Vec<String> {
+        let failed = log.split_once("The last call of lines that failed").expect(log).1;
+        failed.split("\n  test").skip(1).map(str::to_owned).collect()
+    };
+    let calls = said(&log);
+    assert_eq!(calls.len(), fs::read_to_string(fixture.join("Lines.t.sol")).unwrap().matches("function test").count(), "{log}");
+    for call in &calls {
+        let name = call.split_once("()").unwrap().0;
+        let line = name.trim_start_matches(char::is_alphabetic);
+        let at = format!("formal/Main.lean:{line}:");
+        // An early return leaves the order of three alike open.
+        let wanted = match name {
+            "FallbackValue" => "fallback() takes no ether, and the call sends 1 wei.".into(),
+            "PassedOn" => "at passed (somewhere in formal/Main.lean:66:4)".into(),
+            _ if name.starts_with("Early") => at,
+            _ => format!("({at}"),
+        };
+        let first = call.lines().nth(2).unwrap();
+        assert!(first.contains(&wanted) || name == "PassedOn" && call.contains(&wanted), "{name}: {wanted}\n{call}");
+        assert!(!call.contains("likely"), "{call}");
+    }
+    assert!(said(&one).len() == 1 && !one.contains("Building lines first"), "{one}");
 }
 
 /// A method with an `if` before its end is laid out in one way with

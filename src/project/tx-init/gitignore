@@ -2,6 +2,9 @@
 formal/.lake/
 forge-out/
 forge-cache/
+# What Forge sent for tarn deploy, and what its fuzzing found.
+broadcast/
+cache/
 
 # Written by tarn. Leave these lines out to commit the proved bytecode.
 out/

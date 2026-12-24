@@ -1,10 +1,10 @@
 ---
 title: Stateful Contracts
-description: Create, prove and test an EVM contract with storage, events and custom errors, from tarn init --tx to forge test.
+description: Create, prove and test an EVM contract with storage, events and custom errors, from tarn init --tx to tarn test.
 showAskAi: false
 ---
 
-# Stateful Contracts [Storage, events and calls, from `tarn init --tx` to `forge test`]
+# Stateful Contracts [Storage, events and calls, from `tarn init --tx` to `tarn test`]
 
 A stateful project compiles a contract with storage, events, custom errors,
 `msg.sender`, immutables, a constructor and calls of other contracts. The
@@ -24,7 +24,8 @@ With [Foundry](https://getfoundry.sh/) installed:
 tarn init --tx mycounter
 cd mycounter
 tarn check
-tarn build && forge test
+tarn build
+tarn test
 tarn audit
 ```
 
@@ -50,7 +51,8 @@ def increment : Tx U256 := tarn_do
 
 `+`, `-`, `*`, `/` and `%` are checked as in Solidity. Once the proof is
 checked, `tarn build` writes an interface with the events and errors, and a
-library that deploys the proved bytes.
+library that deploys the proved bytes. `tarn test` runs the Foundry tests with
+them, and names the Lean line of a revert that a test did not expect.
 
 ## Go on
 
