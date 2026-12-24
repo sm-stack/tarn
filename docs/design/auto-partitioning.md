@@ -84,7 +84,10 @@ still uses the normal Solidity selector.
 
 * **Word helpers** take consecutive words and return fixed-width words.
   The scalar backend keeps scratch at byte 4096. In an array project the
-  split pass threads GenArr's scratch cursor above live regions. The child
+  split pass threads GenArr's scratch cursor above live regions. Whether a
+  loop or a function takes the cursor is read from its line of the plan, one
+  word past its own, so a satellite with no satellite below it and no
+  calldata hash has a proof too. The child
   shares `cd.chain`, so memory hashes and Osaka precompiles see the same
   chain functions. Raw calldata reads, size and value stay local.
 * **Array transforms** accept one fixed or bounded `Array Word` and return
