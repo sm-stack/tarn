@@ -1,0 +1,81 @@
+/- Where a check in parts goes on from, in codes written by hand: the places
+   that `walked`, `forked` and `meets` take, and others that they refuse.
+   Artifacts in parts are those of the larger projects, tests/pool among them. -/
+import Tarn.Tx.Generate
+import Tarn.Tx.Parts
+
+namespace Test.Tx.Parts
+open Tarn.Tx Tarn.Tx.DAG Tarn.Kernel
+
+private def nodes : Nodes := [.word 0,.num 5,.num 7,.wvar 3]
+private def node (i : Nat) (tag : Tag) : Tarn.Kernel.Entry := .node ⟨i,tag,[]⟩
+private def witness : Witness :=
+  ⟨nodes,List.range 4,nodes,List.range 4,[node 0 (.word 0),node 1 (.lit 5),node 2 (.lit 7),node 3 (.is 3)],List.range 4⟩
+
+/-- The spans and joins of a flow. The checker takes them. -/
+private def cuts (p : Flow) (code : List Nat) : Layout :=
+  match discover ⟨nodes,p⟩ witness code 0 p (cut 0 []) none with
+  | .ok d => layout d.spans d.joins
+  | .error _ => layout []
+
+private def start : CState := cut 0 []
+private def test (yes : Nat) := [0x5f,0x35,0x60,yes,0x57]
+private def finish := [0x5f,0x52,0x60,0x20,0x5f,0xf3]
+
+/-- Another place: a byte on, with one word more, or with a node taken for
+    an address. -/
+private def others (x : Spot) : List Spot :=
+  [(x.1,{x.2 with pc := x.2.pc+1}),(x.1,{x.2 with tags := .lit 0 :: x.2.tags}),(1::x.1,x.2)]
+
+/-! ### Two ways -/
+
+/-- `if x then 5 else 7`, returned by each way for itself. -/
+private def two : Flow := .choose 0 (.finish [1]) (.finish [2])
+private def twoCode (no : Nat) := test 13 ++ [0x60,no] ++ finish ++ [0x5b,0x60,5] ++ finish
+private def ways (code : List Nat) : Option (Spot × Spot) :=
+  (((cuts two (twoCode 7)).next witness code start).bind (fork nodes witness code · 0)).map fun (u,v) => (([],u),([],v))
+private def takes (code : List Nat) (x y : Spot) : Bool := forked nodes witness (cuts two (twoCode 7)) code two [] start x y
+
+#guard checkFrom none nodes witness (cuts two (twoCode 7)) (twoCode 7) two [] start none
+#guard (ways (twoCode 7)).any fun (x,y) => takes (twoCode 7) x y
+#guard (ways (twoCode 7)).any fun (x,y) => !takes (twoCode 7) y x && (others x).all (!takes (twoCode 7) · y) &&
+  (others y).all (!takes (twoCode 7) x ·)
+-- The jump goes elsewhere.
+#guard (ways (twoCode 7)).any fun (x,y) => !takes ((twoCode 7).set 3 14) x y
+-- A flow with one way has no fork.
+#guard (ways (twoCode 7)).any fun (x,y) => !forked nodes witness (cuts two (twoCode 7)) (twoCode 7) (.finish [1]) [] start x y
+
+/-- One way is gone along, and the other is checked beside it. -/
+private def along (code : List Nat) (x : Spot) : Bool := walked none nodes witness (cuts two (twoCode 7)) code none [true] two [] start x
+
+#guard (ways (twoCode 7)).any fun (x,_) => along (twoCode 7) x && (others x).all (!along (twoCode 7) ·)
+#guard (ways (twoCode 7)).any fun (x,y) => !along (twoCode 7) y && !along (twoCode 8) x
+-- There is no step after the last one.
+#guard (ways (twoCode 7)).any fun (x,_) => !walked none nodes witness (cuts two (twoCode 7)) (twoCode 7) none [true,true] two [] start x
+
+/-! ### Two ways that meet -/
+
+private def met (rest : Flow) : Flow := .branch 0 (.alias 1 3 .pass) (.alias 2 3 .pass) rest
+private def metCode := test 10 ++ [0x60,7,0x60,14,0x56] ++ [0x5b,0x60,5,0x5b] ++ [0x5b] ++ finish
+private def metCuts : Layout := cuts (met (.finish [3])) metCode
+private def places : Option (Spot × Spot × Spot) := do
+  let t ← metCuts.next witness metCode start
+  let (u,v) ← fork nodes witness metCode t 0
+  return (([],u),([],v),([],← metCuts.joins.get t.pc))
+private def meet (p : Flow) (x y z : Spot) : Bool := meets nodes witness metCuts metCode p [] start x y z
+
+#guard checkFrom none nodes witness metCuts metCode (met (.finish [3])) [] start none
+#guard places.any fun (x,y,z) => meet (met (.finish [3])) x y z
+#guard places.any fun (x,y,z) => !meet (met (.finish [3])) y x z && (others x).all (!meet (met (.finish [3])) · y z) &&
+  (others y).all (!meet (met (.finish [3])) x · z) && (others z).all (!meet (met (.finish [3])) x y ·)
+-- What a call in an arm answers is not known where the arms meet.
+private def asks (rest : Flow) : Flow := .branch 0 (.ask (.static 1 2) (.words []) 3 .pass) .pass rest
+#guard places.any fun (x,y,z) => meet (asks (.finish [1])) x y z && !meet (asks (.relay true)) x y z
+
+/-! ### A trie in parts -/
+
+private def trie : Graph := ⟨index nodes,4⟩
+example : trie.Valid nodes := graph_of (holds_drop 2 (by decide +kernel) (by decide +kernel)) rfl
+#guard !(index [Node.word 0,.num 5,.num 7,.num 3]).holds ((nodes.drop 2).take 2) 2
+
+end Test.Tx.Parts

@@ -1,0 +1,364 @@
+/- Checks of a large entry in parts. The kernel keeps what it computes until
+   a declaration ends, so what it holds at once goes with the largest one.
+   Each theorem here puts together what several declarations found. The
+   checks are those of `Flow`, `Fuse` and `Tidy`: no rule is added and none
+   is left out. A part names where it ends, and nothing trusts that. -/
+import Tarn.Tx.TidyProof
+
+namespace Tarn.Tx.DAG
+open Kernel
+
+/-! ### A trie of a list -/
+
+/-- From `lo` on `t` holds `n` nodes of `g`, and the rest after them. -/
+theorem holds_join {t : Trie Kernel.Node} : ∀ (g : Nodes) (lo n : Nat),
+    t.holds (g.take n) lo = true → t.holds (g.drop n) (lo+n) = true → t.holds g lo = true
+  | [],_,_,_,_ => rfl
+  | _::_,lo,0,_,h => by rwa [List.drop_zero,Nat.add_zero] at h
+  | x::g,lo,n+1,h,h' => by
+    simp only [List.take_succ_cons,Trie.holds,Bool.and_eq_true] at h ⊢
+    rw [List.drop_succ_cons,← Nat.add_assoc,Nat.add_right_comm] at h'
+    exact ⟨h.1,holds_join g (lo+1) n h.2 h'⟩
+
+/-- `holds_join` for a part that starts at `lo`. -/
+theorem holds_drop {t : Trie Kernel.Node} {g : Nodes} {lo : Nat} (n : Nat)
+    (h : t.holds ((g.drop lo).take n) lo = true) (rest : t.holds (g.drop (lo+n)) (lo+n) = true) :
+    t.holds (g.drop lo) lo = true :=
+  holds_join _ lo n h (by rwa [List.drop_drop])
+
+theorem graph_of {g : Nodes} {x : Graph} (h : x.nodes.holds (g.drop 0) 0 = true) (size : g.length = x.size) :
+    x.Valid g := by
+  rw [List.drop_zero] at h
+  simp [Graph.Valid,Kernel.graphOk,h,size]
+
+/-! ### What `fuse` and `tidied` leave -/
+
+/-- What `fuse` leaves of a flow, from a trie that is checked already. -/
+def fusedBody (x : Graph) (p : Flow) : Flow := prune x.bare x.size false (forward x.bare x.size [] p)
+
+theorem fused_with {a : Entry} {p : Flow} {x : Graph} (v : x.Valid a.nodes) (hn : named 0 a.nodes = true)
+    (h : p = fusedBody x a.body) : (⟨a.nodes,p⟩ : Entry).Same a := by
+  subst h
+  intro image args
+  funext cd s
+  have hc : CtxOk a.nodes x.bare := ⟨v,rfl⟩
+  unfold Entry.runWith fusedBody
+  dsimp only
+  rw [prune_eval hc hn _ _ false nofun]
+  exact forward_eval hc hn _ _ _ _ _ _ _ (fun _ h => by cases h)
+
+/-- `Match.fits` where both tries are checked already. -/
+theorem fits_of {a b : Entry} {x y : Graph} {to bits : Trie Nat} (hx : x.Valid a.nodes) (hy : y.Valid b.nodes)
+    (na : named 0 a.nodes = true) (nb : named 0 b.nodes = true) :
+    (Match.mk x.bare y.bare to bits).fits a b = true := by
+  simp only [Match.fits,Graph.bare,Bool.and_eq_true]
+  exact ⟨⟨⟨⟨⟨hx,hy⟩,by cases a.nodes <;> rfl⟩,by cases b.nodes <;> rfl⟩,na⟩,nb⟩
+
+/-- What the second entry knows on one way of a `choose`. -/
+def Match.side (m : Match) (yes : Bool) : Flow → Plan → Seen → Seen
+  | .choose i _ _,pl,st => m.know 16 yes i (m.visits pl.size pl.lo st)
+  | _,_,st => st
+
+def Plan.side (yes : Bool) (pl : Plan) : Plan := cond yes pl.next pl.other
+
+/-- Both flows are a `choose` of one word. -/
+def Match.forks (m : Match) (st : Seen) (pl : Plan) : Flow → Flow → Bool
+  | .choose i _ _,.choose i' _ _ => m.like (m.visits pl.size pl.lo st) i i'
+  | _,_ => false
+
+/-- What follows a step. The ways of a `choose` are two, and `yes` says which. -/
+def Flow.onto (yes : Bool) : Flow → Flow
+  | .require _ _ p | .read _ _ p | .write _ _ _ p | .log _ _ p | .arg _ _ p | .recover _ _ p | .ask _ _ _ p
+  | .look _ _ p | .code _ _ _ p | .create _ _ _ _ p | .reply _ _ p | .alias _ _ p | .branch _ _ _ p | .loop _ _ p => p
+  | .choose _ a b => cond yes a b
+  | p => p
+
+theorem follow_fork {m : Match} {js : Goal} {p : Flow} {pl : Plan} {st : Seen} {b : Flow} (h : m.forks st pl p b = true)
+    (yes : follow m js (p.onto true) (pl.side true) (m.side true p pl st) (b.onto true) = true)
+    (no : follow m js (p.onto false) (pl.side false) (m.side false p pl st) (b.onto false) = true) :
+    follow m js p pl st b = true := by
+  cases p <;> try cases h
+  cases b <;> try cases h
+  simp only [follow,Bool.and_eq_true]
+  exact ⟨⟨h,yes⟩,no⟩
+
+theorem same_follow {a b : Entry} (m : Match) (t : Tidy) (fits : m.fits a b = true)
+    (h : follow m (.turn [] []) a.body t.plan {} b.body = true) : b.Same a :=
+  same_of m t fits (by rw [List.drop_zero,Match.arms,alongside_all]; exact h)
+
+/-! ### An arm
+
+`strides` goes one step along a flow as `checkFrom` does: with what is known
+and the state, checking what lies beside the way. The two ways of a `choose`
+go on for themselves. `yes` says along which, and the other is beside it. -/
+
+def Flow.past : List Bool → Flow → Flow
+  | [],p => p
+  | d::ds,p => (p.onto d).past ds
+
+abbrev Spot := List Nat × CState
+
+variable (arms : Option (List Arm)) (g : Nodes) (w : Witness) (l : Layout) (code : List Nat)
+
+def strides (goal : Option CState) (yes : Bool) : Flow → List Nat → CState → List Spot
+  | .require i data _,fs,s => (((l.next w code s).bind fun t => fork g w code t i).bind fun x =>
+      cond ((l.next w code x.2).any fun r => reverts w code r data) (some (learn (bare g) 16 true i fs,x.1)) none).toList
+  | .choose i a b,fs,s => (((l.next w code s).bind fun t => fork g w code t i).bind fun x =>
+      cond yes
+        (cond (checkFrom arms g w l code b (learn (bare g) 16 false i fs) x.2 goal) (some (learn (bare g) 16 true i fs,x.1)) none)
+        (cond (checkFrom arms g w l code a (learn (bare g) 16 true i fs) x.1 goal) (some (learn (bare g) 16 false i fs,x.2)) none)).toList
+  | .read q j _,fs,s => (((l.next w code s).bind fun t => load g w code t q j).map fun t =>
+      (cond q.narrow (address (bare g) j (kept g [j] fs)) (kept g [j] fs),t)).toList
+  | .write temp x y _,fs,s => (((l.next w code s).bind fun t => store g w code t temp x y).map fun t => (fs,t)).toList
+  | .log d ts _,fs,s => (((l.next w code s).bind fun t => record g w code t d ts).map fun t => (fs,t)).toList
+  | .branch i a b p,fs,s => ((l.next w code s).bind fun t => (fork g w code t i).bind fun x => (l.joins.get t.pc).bind fun j =>
+      cond (((a.still && b.still) || p.deaf) && checkFrom arms g w l code a (learn (bare g) 16 true i fs) x.1 (some j) &&
+          checkFrom arms g w l code b (learn (bare g) 16 false i fs) x.2 (some j))
+        (some (kept g (a.binds ++ b.binds) fs,j)) none).toList
+  | .arg i j _,fs,s => (((l.next w code s).bind fun t => arg w code t l.image i j).map fun t => (kept g [j] fs,t)).toList
+  | .recover xs j _,fs,s => (((l.next w code s).bind fun t => recover g w code t xs j).map fun t => (kept g [j] fs,t)).toList
+  | .ask q x j _,fs,s =>
+    (((l.next w code s).bind fun t => ask g w code t q x j (elem · fs)).map fun t => (kept g [j] fs,t)).toList
+  | .create a salt x j _,fs,s =>
+    (((l.next w code s).bind fun t => make g w code l.image t a salt x j).map fun t => (address (bare g) j (kept g [j] fs),t)).toList
+  | .look q j _,fs,s => (((l.next w code s).bind fun t => look g w code t q j).map fun t => (kept g [j] fs,t)).toList
+  | .code a off js _,fs,s => (((l.next w code s).bind fun t => codeCopy g w code t a off js).map fun t => (kept g js fs,t)).toList
+  | .reply off j _,fs,s => (((l.next w code s).bind fun t => copy g w code t off j).map fun t => (kept g [j] fs,t)).toList
+  | .loop h body rest,fs,s => ((l.next w code s).bind fun t => (l.joins.get t.pc).bind fun j =>
+      cond (headOk g w h body.binds t j && (body.still || (body.deaf && rest.deaf)))
+        ((l.next w code j).bind fun u => (fork g w code u h.test).bind fun x =>
+          cond (checkFrom arms g w l code body [] x.1 (some (turned w h j))) (some (kept g h.ids fs,x.2)) none) none).toList
+  | .alias y j _,fs,s =>
+    ((rename g w s y j) ++ (l.next w code s).toList.flatMap fun t => rename g w t y j).map fun t => (kept g [j] fs,t)
+  | _,_,_ => []
+
+variable {arms g w l code}
+
+theorem strides_ok {goal yes} : ∀ {p : Flow} {fs s x}, x ∈ strides arms g w l code goal yes p fs s →
+    checkFrom arms g w l code (p.onto yes) x.1 x.2 goal = true → checkFrom arms g w l code p fs s goal = true := by
+  have one {α} {o : Option α} {x : α} (h : x ∈ o.toList) : o = some x := Option.mem_toList.mp h
+  have ends {α} {b : Bool} {x y : α} (h : cond b (some x) none = some y) : b = true ∧ x = y := by
+    cases b <;> cases h; exact ⟨rfl,rfl⟩
+  intro p fs s x h next
+  cases p with
+  | require i data p =>
+    obtain ⟨⟨u,v⟩,hf,h⟩ := Option.bind_eq_some_iff.mp (one h)
+    obtain ⟨t,hs,hf⟩ := Option.bind_eq_some_iff.mp hf
+    obtain ⟨hr,rfl⟩ := ends h
+    simp only [checkFrom,hs,hf,Option.any_some,hr,Bool.true_and]
+    exact next
+  | choose i a b =>
+    obtain ⟨⟨u,v⟩,hf,h⟩ := Option.bind_eq_some_iff.mp (one h)
+    obtain ⟨t,hs,hf⟩ := Option.bind_eq_some_iff.mp hf
+    cases yes
+    · obtain ⟨ha,rfl⟩ := ends h
+      simp only [checkFrom,hs,hf,Option.any_some,ha,Bool.true_and]
+      exact next
+    · obtain ⟨hb,rfl⟩ := ends h
+      simp only [checkFrom,hs,hf,Option.any_some,hb,Bool.and_true]
+      exact next
+  | branch i a b p =>
+    obtain ⟨t,hs,h⟩ := Option.bind_eq_some_iff.mp (one h)
+    obtain ⟨⟨u,v⟩,hf,h⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨j,hj,h⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨ok,rfl⟩ := ends h
+    simp only [Bool.and_eq_true] at ok
+    simp only [checkFrom,hs,hf,hj,Option.any_some,ok.1.1,ok.1.2,ok.2,Bool.true_and]
+    exact next
+  | loop h' body rest =>
+    obtain ⟨t,hs,h⟩ := Option.bind_eq_some_iff.mp (one h)
+    obtain ⟨j,hj,h⟩ := Option.bind_eq_some_iff.mp h
+    cases ok : headOk g w h' body.binds t j && (body.still || (body.deaf && rest.deaf)) <;> rw [ok] at h
+    · cases h
+    obtain ⟨u,hu,h⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨⟨a,b⟩,hf,h⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨hb,rfl⟩ := ends h
+    simp only [checkFrom,hs,hj,hu,hf,Option.any_some,ok,hb,Bool.true_and]
+    exact next
+  | alias y j p =>
+    obtain ⟨t,mem,rfl⟩ := List.mem_map.mp h
+    simp only [checkFrom,Bool.or_eq_true,List.any_eq_true,Option.any_eq_true]
+    rcases List.mem_append.mp mem with mem | mem
+    · exact .inl ⟨t,mem,next⟩
+    · obtain ⟨u,hu,mem⟩ := List.mem_flatMap.mp mem
+      exact .inr ⟨u,one hu,t,mem,next⟩
+  | read | write | log | arg | recover | ask | create | look | code | reply =>
+    obtain ⟨t,ht,rfl⟩ := Option.map_eq_some_iff.mp (one h)
+    simp only [checkFrom,ht,Option.any_some]
+    exact next
+  | _ => cases h
+
+variable (arms g w l code)
+
+/-- Where the steps `ds` can lead. It is one place but where a word has two
+    slots. -/
+def walks (goal : Option CState) : List Bool → Flow → List Nat → CState → List Spot
+  | [],_,fs,s => [(fs,s)]
+  | d::ds,p,fs,s => (strides arms g w l code goal d p fs s).flatMap fun x => walks goal ds (p.onto d) x.1 x.2
+
+def walked (goal : Option CState) (ds : List Bool) (p : Flow) (fs : List Nat) (s : CState) (x : Spot) : Bool :=
+  (walks arms g w l code goal ds p fs s).any fun y => decide (y = x)
+
+/-- The two ways of a `choose`, each to be checked by itself. -/
+def forked (p : Flow) (fs : List Nat) (s : CState) (x y : Spot) : Bool :=
+  match p with
+  | .choose i _ _ => decide ((l.next w code s).bind (fork g w code · i) = some (x.2,y.2) ∧
+      learn (bare g) 16 true i fs = x.1 ∧ learn (bare g) 16 false i fs = y.1)
+  | _ => false
+
+def Flow.arm (yes : Bool) : Flow → Flow
+  | .branch _ a b _ => cond yes a b
+  | p => p
+
+/-- The arms of a `branch` and what follows where they meet, each to be
+    checked by itself. -/
+def meets (p : Flow) (fs : List Nat) (s : CState) (x y z : Spot) : Bool :=
+  match p with
+  | .branch i a b p => decide ((l.next w code s).bind (fun t => (fork g w code t i).bind fun u =>
+        (l.joins.get t.pc).map fun j => (u,j)) = some ((x.2,y.2),z.2) ∧
+      learn (bare g) 16 true i fs = x.1 ∧ learn (bare g) 16 false i fs = y.1 ∧ kept g (a.binds ++ b.binds) fs = z.1) &&
+    ((a.still && b.still) || p.deaf)
+  | _ => false
+
+variable {arms g w l code}
+
+theorem meets_ok {goal} {p : Flow} {fs s} {x y z : Spot} (h : meets g w l code p fs s x y z = true)
+    (yes : checkFrom arms g w l code (p.arm true) x.1 x.2 (some z.2) = true)
+    (no : checkFrom arms g w l code (p.arm false) y.1 y.2 (some z.2) = true)
+    (rest : checkFrom arms g w l code (p.onto true) z.1 z.2 goal = true) : checkFrom arms g w l code p fs s goal = true := by
+  cases p <;> try cases h
+  obtain ⟨h,ok⟩ := Bool.and_eq_true_iff.mp h
+  obtain ⟨hf,hx,hy,hz⟩ := of_decide_eq_true h
+  obtain ⟨t,hs,hf⟩ := Option.bind_eq_some_iff.mp hf
+  obtain ⟨u,hf,hj⟩ := Option.bind_eq_some_iff.mp hf
+  obtain ⟨j,hj,eq⟩ := Option.map_eq_some_iff.mp hj
+  cases eq
+  simp only [checkFrom,hs,hf,hj,hx,hy,hz,Option.any_some,Bool.and_eq_true]
+  exact ⟨ok,⟨yes,no⟩,rest⟩
+
+/-- The steps lead to `x`, and the check goes on from there. -/
+theorem walked_ok {goal} {ds : List Bool} {p : Flow} {fs s} {x : Spot} (h : walked arms g w l code goal ds p fs s x = true)
+    (rest : checkFrom arms g w l code (p.past ds) x.1 x.2 goal = true) : checkFrom arms g w l code p fs s goal = true := by
+  obtain ⟨y,mem,eq⟩ := List.any_eq_true.mp h
+  cases of_decide_eq_true eq
+  clear h eq
+  induction ds generalizing p fs s with
+  | nil => cases List.mem_singleton.mp mem; exact rest
+  | cons d ds ih =>
+    obtain ⟨z,hz,mem⟩ := List.mem_flatMap.mp mem
+    exact strides_ok hz (ih rest mem)
+
+theorem forked_ok {goal} {p : Flow} {fs s} {x y : Spot} (h : forked g w l code p fs s x y = true)
+    (yes : checkFrom arms g w l code (p.onto true) x.1 x.2 goal = true)
+    (no : checkFrom arms g w l code (p.onto false) y.1 y.2 goal = true) : checkFrom arms g w l code p fs s goal = true := by
+  cases p <;> try cases h
+  obtain ⟨hf,hx,hy⟩ := of_decide_eq_true h
+  obtain ⟨t,hs,hf⟩ := Option.bind_eq_some_iff.mp hf
+  simp only [checkFrom,hs,hf,hx,hy,Option.any_some,Bool.and_eq_true]
+  exact ⟨yes,no⟩
+
+/-! ### Where to cut
+
+Nothing here is proved: a wrong part is refused. What the kernel builds for a
+declaration goes with how many instructions it runs. -/
+
+/-- How many instructions one declaration of a large entry runs, unless a
+    single step has more. -/
+def most := 180
+
+/-- The check of a flow from a place: whole, along a way up to `x` and from
+    there on, or each way of a `choose`, or the arms of a `branch` and what
+    follows them. -/
+inductive Part where
+  | whole
+  | walk (ds : List Bool) (x : Spot) (rest : Part)
+  | fork (x y : Spot) (yes no : Part)
+  | meet (x y z : Spot) (yes no rest : Part)
+
+/-- The parts of a check, what the first of them costs and what all do. -/
+structure Found where
+  cost : Nat
+  total : Nat
+  parts : Part
+
+namespace Found
+
+/-- What a check costs beside others in one declaration. One in parts
+    stays alone. -/
+def alone (a : Found) : Nat := match a.parts with
+  | .whole => a.cost
+  | _ => most+1
+
+/-- One step before, of cost `n`, that leads to `x`. -/
+def before (a : Found) (yes : Bool) (n : Nat) (x : Spot) : Found :=
+  let far : Found := ⟨n,a.total+n,.walk [yes] x a.parts⟩
+  if a.cost + n > most then far else match a.parts with
+  | .whole => ⟨a.cost+n,a.total+n,.whole⟩
+  | .walk ds y rest => ⟨a.cost+n,a.total+n,.walk (yes::ds) y rest⟩
+  | _ => far
+
+end Found
+
+/-- How many steps a flow has. -/
+def Flow.steps : Flow → Nat
+  | .method p => p.steps
+  | .choose _ a b | .loop _ a b => a.steps + b.steps + 1
+  | .branch _ a b p => a.steps + b.steps + p.steps + 1
+  | .require _ _ p | .read _ _ p | .write _ _ _ p | .log _ _ p | .arg _ _ p | .recover _ _ p | .ask _ _ _ p | .look _ _ p
+  | .create _ _ _ _ p | .code _ _ _ p | .reply _ _ p | .alias _ _ p => p.steps + 1
+  | _ => 1
+
+/-- Find the parts of a check that holds. -/
+partial def Found.of (arms : List Arm) (g : Nodes) (w : Witness) (l : Layout) (code : List Nat) (goal : Option CState)
+    (p : Flow) (fs : List Nat) (s : CState) : Option Found := do
+  let span (s : CState) := ((l.spans.get s.pc).map Span.steps).getD 0
+  let own := 2 + span s
+  let on (beside : Nat) := (strides arms g w l code goal true p fs s).firstM fun x =>
+    (Found.of arms g w l code goal (p.onto true) x.1 x.2).map (·.before true (own+beside) x)
+  match p with
+  | .choose i a b =>
+    let (u,v) ← (l.next w code s).bind (DAG.fork g w code · i)
+    let (x,y) := ((learn (bare g) 16 true i fs,u),(learn (bare g) 16 false i fs,v))
+    let c ← Found.of arms g w l code goal a x.1 x.2
+    let d ← Found.of arms g w l code goal b y.1 y.2
+    let beside (c : Found) := match c.parts with
+      | .whole => own + c.cost ≤ most
+      | _ => false
+    if beside d && (c.cost ≥ d.cost || !beside c) then return c.before true (own+d.cost) x
+    if beside c then return d.before false (own+c.cost) y
+    return ⟨own,own+c.total+d.total,.fork x y c.parts d.parts⟩
+  | .branch i a b _ =>
+    let t ← l.next w code s
+    let (u,v) ← DAG.fork g w code t i
+    let j ← l.joins.get t.pc
+    let c ← Found.of arms g w l code (some j) a (learn (bare g) 16 true i fs) u
+    let d ← Found.of arms g w l code (some j) b (learn (bare g) 16 false i fs) v
+    if own + c.total + d.total ≤ most then return ← on (c.total+d.total)
+    let rest := (kept g (a.binds ++ b.binds) fs,j)
+    let e ← Found.of arms g w l code goal (p.onto true) rest.1 j
+    return ⟨own,own+c.total+d.total+e.total,.meet (learn (bare g) 16 true i fs,u) (learn (bare g) 16 false i fs,v) rest
+      c.parts d.parts e.parts⟩
+  | .loop h body _ =>
+    let t ← l.next w code s
+    let j ← l.joins.get t.pc
+    let u ← l.next w code j
+    let (a,_) ← DAG.fork g w code u h.test
+    on (span j + (← Found.of arms g w l code (some (turned w h j)) body [] a).total)
+  | .require .. | .read .. | .write .. | .log .. | .arg .. | .recover .. | .ask .. | .look .. | .create .. | .code ..
+  | .reply .. | .alias .. => on 0
+  | .method q => if checkFrom arms g w l code p fs s goal then some ⟨4+q.steps/4,4+q.steps/4,.whole⟩ else none
+  | _ => if checkFrom arms g w l code p fs s goal then some ⟨own,own,.whole⟩ else none
+
+/-- A claim of a code is one of the same bytes written another way. -/
+theorem at_code {b c : List Nat} (h : b = c) {P : List Nat → Prop} (claim : P b) : P c := h ▸ claim
+
+/-- info: 'Tarn.Tx.DAG.walked_ok' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms walked_ok
+
+/-- info: 'Tarn.Tx.DAG.meets_ok' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms meets_ok
+
+/-- info: 'Tarn.Tx.DAG.forked_ok' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms forked_ok
+
+end Tarn.Tx.DAG
