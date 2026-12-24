@@ -4,7 +4,9 @@ use super::analysis::{
 use super::layout::Unit;
 use super::{allocation_bounds, Flat, Options, Site, Why};
 use crate::graph::{Body, FGraph, FNode, LoopSpec, Requirement};
+use crate::site::Site as Place;
 use ruint::aliases::U256;
+use std::cell::Cell;
 use std::collections::HashMap;
 
 pub(crate) fn flatten_with(
@@ -12,6 +14,21 @@ pub(crate) fn flatten_with(
     bodies: &[Body],
     requires: &[Requirement],
     options: Options,
+) -> Result<Flat, String> {
+    // Each refusal carries the unit and the node that were being laid out.
+    let at = Cell::new(None);
+    laid(graph, bodies, requires, options, &at).map_err(|why| match at.get() {
+        Some(place) => Place::mark(place, why),
+        None => why,
+    })
+}
+
+fn laid(
+    graph: &FGraph,
+    bodies: &[Body],
+    requires: &[Requirement],
+    options: Options,
+    place: &Cell<Option<Place>>,
 ) -> Result<Flat, String> {
     crate::verify_ir::graph(graph, &[], bodies, requires)?;
     let mut uses: Vec<Use> = Vec::new();
@@ -139,6 +156,7 @@ pub(crate) fn flatten_with(
     > = (0..=bodies.len()).map(|_| None).collect();
     // The kernel, then each body after every unit that may name it.
     for unit in std::iter::once(0).chain((1..=bodies.len()).rev()) {
+        place.set(Some(Place::unit(unit)));
         let body = unit.checked_sub(1).map(|b| &bodies[b]);
         let g = body.map_or(graph, |body| &body.graph);
         // A body's words and its arrays. The length of each array is a
@@ -155,10 +173,7 @@ pub(crate) fn flatten_with(
             if mine.iter().any(|site| {
                 site.call != call || site.words != words || site.lens.len() != arrays as usize
             }) {
-                return Err(format!(
-                    "body {} is given other numbers of words or of arrays in different places",
-                    unit - 1
-                ));
+                return Err("it is given other numbers of words or of arrays in different places".into());
             }
             // Each place that names it gives the lengths.
             for site in mine {
@@ -271,15 +286,7 @@ pub(crate) fn flatten_with(
         });
         for id in (0..n).map(|i| order.as_ref().map_or(i, |ids| ids[i])) {
             let node = &g.nodes[id];
-            // Node numbers change during sharing. Include the access's
-            // ordinal within its body for diagnostics in the project driver.
-            let location = |op: &str, why: &str| {
-                let nth = g.nodes[..id]
-                    .iter()
-                    .filter(|n| std::mem::discriminant(*n) == std::mem::discriminant(node))
-                    .count();
-                format!("unit {unit} {op} {nth}: {why}")
-            };
+            place.set(Some(Place::node(unit, id)));
             u.born[id] = usize::MAX;
             let at = match *node {
                 FNode::ALit(t) if heap && g.tables[t as usize].is_empty() => {
@@ -311,10 +318,7 @@ pub(crate) fn flatten_with(
                 }
                 FNode::ANew(count, value) => {
                     if !heap && g.nodes[value as usize] != FNode::Num(U256::ZERO) {
-                        return Err(location(
-                            "anew",
-                            "a new array of entries that are not the number 0 is not laid out",
-                        ));
+                        return Err("a new array of entries that are not the number 0 is not laid out".into());
                     }
                     if heap {
                         let n = u.to[count as usize];
@@ -331,7 +335,7 @@ pub(crate) fn flatten_with(
                         base
                     } else {
                         if sizes[count as usize].is_none() {
-                            return Err(location("anew", "an array is as long as a node says that no requirement of the kernel holds below 2^32"));
+                            return Err("an array is as long as a node says that no requirement of the kernel holds below 2^32".into());
                         }
                         let end = match last {
                             Some(_) if next_base.is_some() => next_base.take(),
@@ -357,7 +361,7 @@ pub(crate) fn flatten_with(
                     u.word(FNode::WVar(words as u32 + j))
                 }
                 FNode::ASet(a, i, v) => {
-                    u.live(a, "a store").map_err(|e| location("aset", &e))?;
+                    u.live(a, "a store")?;
                     (u.len[id], u.root[id]) = (u.len[a as usize], u.root[a as usize]);
                     let original = u.to[a as usize];
                     // A recycled base must follow the final observation of
@@ -542,7 +546,7 @@ pub(crate) fn flatten_with(
                         .flatten();
                     // A forwarded read takes the stored word, not the memory.
                     if writer.is_none() {
-                        u.live(a, "a read").map_err(|e| location("aget", &e))?;
+                        u.live(a, "a read")?;
                     }
                     if let Some(v) = writer {
                         u.made(
@@ -777,19 +781,14 @@ pub(crate) fn flatten_with(
                                 || writes(k)
                                 || inner.reads.get(k) == Some(&true)
                             {
-                                u.live(a, "a loop or a call").map_err(|e| {
-                                    format!(
-                                        "unit {unit} node {id} body {} input {k}: {e}",
-                                        spec.body
-                                    )
-                                })?;
+                                u.live(a, &format!("input {k} of a loop or a call"))?;
                                 if spec
                                     .ainit
                                     .iter()
                                     .enumerate()
                                     .any(|(i, &b)| i != k && writes(i) && !u.stores[a as usize].is_disjoint(&u.stores[b as usize]))
                                 {
-                                    return Err(format!("unit {unit} node {id} body {} input {k}: a loop observes another parameter written in place", spec.body));
+                                    return Err(format!("input {k} of a loop observes another parameter written in place"));
                                 }
                             }
                             lens.push(u.len[a as usize]);
@@ -960,6 +959,7 @@ pub(crate) fn flatten_with(
             }
         }
         u.held();
+        place.set(Some(Place::unit(unit)));
         // A body: its bases and the lengths it is given are words of its
         // state or arguments, whether or not it reads them.
         let (mut next, mut asked, mut stop) = (Vec::new(), Vec::new(), None);

@@ -3394,7 +3394,7 @@ fn a_table_that_reads_as_a_copy_needs_a_rom() {
     tarn(dir, &["build", "--strict-trials"], true);
     let verified = tarn(dir, &["verify"], true);
 
-    assert!(refused.contains("[E018] Tarn.toml") && refused.contains("external_rom = true"), "{refused}");
+    assert!(refused.contains("[E018] src/Main.lean:14:4 in products: ") && refused.contains("external_rom = true"), "{refused}");
     assert!(verified.contains("[propext, Quot.sound]"), "{verified}");
 }
 

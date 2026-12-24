@@ -13,6 +13,7 @@ pub mod lower;
 pub mod pack;
 pub mod period;
 pub mod simplify;
+pub mod site;
 pub mod words;
 pub mod yul;
 pub mod verify_ir;

@@ -322,7 +322,8 @@ impl Project {
                 .generate(pool, Path::new("."), Path::new("."))
                 .map_err(|e| format!("proof generation failed\n{e}"))?;
             } else {
-                lake(&["env", "lean", "Gen.lean"])?;
+                lake(&["env", "lean", "Gen.lean"])
+                    .map_err(|e| spans::resolve(module, entry, Some(Path::new(&base)), &e.to_string()))?;
             }
             if tree {
                 split_tree_data()?;

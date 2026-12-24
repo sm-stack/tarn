@@ -337,13 +337,17 @@ impl Bundle {
         self.satellites.iter().map(|m| (m.address.clone(), m.code.as_slice()))
     }
 
-    /// What `copiesKnown` refuses in Main or a satellite, before a proof.
-    pub fn unknown_copy(&self) -> Result<Option<usize>> {
+    /// What `copiesKnown` refuses in Main or a satellite, before a proof, and
+    /// which functions lie there.
+    pub fn unknown_copy(&self) -> Result<Option<String>> {
         let known = self.satellites.iter()
             .map(|m| <[u8; 20]>::try_from(bytes(&m.address)?).map_err(|_| "invalid satellite address".into()))
             .collect::<Result<Vec<_>>>()?;
-        Ok(std::iter::once(&self.main).chain(&self.satellites)
-            .find_map(|m| tarn::copies::unknown_copy(&m.code, &known)))
+        Ok(std::iter::once(&self.main).chain(&self.satellites).enumerate().find_map(|(i, m)| {
+            let at = tarn::copies::unknown_copy(&m.code, &known)?;
+            let name = i.checked_sub(1).map_or("Main".into(), |i| format!("sat_{i}"));
+            Some(format!("{}, in {name} with the code of {}", tarn::copies::refusal(at), m.functions.join(", ")))
+        }))
     }
 
     pub fn pins(&self) -> (String, String) {

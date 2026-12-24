@@ -67,9 +67,9 @@ pub(crate) fn replay(source: &FGraph, bodies: &[Body], flat: &Flat) -> Check {
             below.push(Effect::default());
             continue;
         };
-        let heap = Heap::over(&body.graph, &flat.bodies[i].graph, &flat.body_to[i], &below).map_err(|e| format!("body {i}: {e}"))?;
+        let heap = Heap::over(&body.graph, &flat.bodies[i].graph, &flat.body_to[i], &below).map_err(|e| crate::site::Site::unit(i + 1).mark(e))?;
         let effect = heap.effect(body, &flat.bodies[i].next, words as u32, arrays as u32, &below);
-        below.push(effect.map_err(|e| format!("body {i}: {e}"))?);
+        below.push(effect.map_err(|e| crate::site::Site::unit(i + 1).mark(e))?);
     }
     Heap::over(source, &flat.graph, &flat.to, &below)?.reads(&[], &below).map(|_| ())
 }

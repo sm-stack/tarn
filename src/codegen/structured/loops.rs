@@ -356,7 +356,7 @@ impl<'a> Emitter<'a> {
             self.in_body = false;
             self.body_opt = previous;
             self.focused = focused;
-            let turned = turned.map_err(|e| e.context(format!("straight turn {}", self.numbers[l])))?;
+            let turned = turned.map_err(|e| e.inside(lp.number as usize))?;
             self.cut("BODY");
             turned
         };
@@ -435,7 +435,7 @@ impl<'a> Emitter<'a> {
         }
         match best {
             Some((_, piece)) => Ok(Some(piece)),
-            None => Err(refused.ok_or("no turn was laid out")?.context(format!("loop body {}", self.numbers[l]))),
+            None => Err(refused.ok_or("no turn was laid out")?.inside(lp.number as usize)),
         }
     }
 

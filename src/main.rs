@@ -108,6 +108,7 @@ use tarn::lift;
 use tarn::lower::{self, LOp};
 use tarn::pack;
 use tarn::period;
+use tarn::site;
 use tarn::words::{words, AtOnce, Shared};
 use tarn::yul;
 use std::fmt::Display;
@@ -117,12 +118,32 @@ use std::time::Instant;
 // Keep standalone CLI messages readable. Only the optimizer's child
 // process speaks the trial diagnostic protocol.
 fn refuse_layout(rule: &str, detail: String) -> ! {
-    if std::env::args().nth(1).as_deref() == Some("__candidate") {
+    if is_candidate() {
         eprintln!("{}", project::refusal("layout", rule, detail));
     } else {
-        eprintln!("{detail}");
+        eprintln!("{}", site::plain(&detail));
     }
     std::process::exit(1)
+}
+
+fn is_candidate() -> bool {
+    std::env::args().nth(1).as_deref() == Some("__candidate")
+}
+
+/// An error of a layout. The project driver resolves the places in it, and
+/// a graph named on the command line has no sources to resolve them in.
+fn said(why: impl Display) -> String {
+    let why = why.to_string();
+    if is_candidate() { why } else { site::plain(&why) }
+}
+
+/// Why the kernel is not laid out, with nodes of the graph that was read
+/// and not of what `rewrite`, if it was applied, made of it.
+fn not_laid(why: &str, rewrite: &str) -> String {
+    let map = site::moves(&std::fs::read_to_string(rewrite).unwrap_or_default(), "MAP");
+    let known = |unit| map.keys().any(|&(u, _)| u == unit);
+    let why = site::renumber(why, |unit, node| if known(unit) { site::origin(&map, unit, node) } else { Some(node) });
+    format!("not laid out: {why}")
 }
 
 /// Have a trial say on its own line which panic no other trial may hide.
@@ -561,7 +582,7 @@ impl Kernel {
             let words = match self.words(shared, &low) {
                 Ok(words) => words,
                 Err(why) => {
-                    println!("  [{label}, {how}] not used: {why}");
+                    println!("  [{label}, {how}] not used: {}", said(why));
                     lowered.push(None);
                     continue;
                 }
@@ -616,7 +637,7 @@ impl Kernel {
                         _ => best = Some((built, at)),
                     }
                 }
-                Err(why) => println!("  [{label}, {how}] not emitted: {why}"),
+                Err(why) => println!("  [{label}, {how}] not emitted: {}", said(why)),
             }
             lowered.push(Some((low, words, spent)));
         }
@@ -637,7 +658,7 @@ impl Kernel {
                     best = Some((built, at));
                 }
                 Ok(built) => println!("  [{label}, {how}] swaps to any depth: {} B, modelled gas {}, not cheaper or dearer some way through", built.linked().len(), built.gas),
-                Err(why) => println!("  [{label}, {how}] swaps to any depth: {why}"),
+                Err(why) => println!("  [{label}, {how}] swaps to any depth: {}", said(why)),
             }
         }
         // The copy that is kept, once more with no copy of a last read:
@@ -651,7 +672,7 @@ impl Kernel {
                         best.as_mut().expect("a copy").0 = built;
                     }
                     Ok(built) => println!("  [{label}, {how}] no copy of a last read: {} B, modelled gas {}, not cheaper or dearer some way through", built.linked().len(), built.gas),
-                    Err(why) => println!("  [{label}, {how}] no copy of a last read: {why}"),
+                    Err(why) => println!("  [{label}, {how}] no copy of a last read: {}", said(why)),
                 },
                 Err(why) => why.into_iter().for_each(|why| println!("  [{label}, {how}] {why}")),
             }
@@ -1091,7 +1112,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
                     return None;
                 }
                 let proof = tarn::simplify::rewrite_inner(&mut copy, false, true, share.algebra);
-                Kernel::try_of(copy, share).inspect_err(|e| eprintln!("detached layout: {e}")).ok().map(|k| (k, proof))
+                Kernel::try_of(copy, share).inspect_err(|e| eprintln!("detached layout: {}", said(e))).ok().map(|k| (k, proof))
             };
             if let Some((k, proof)) = retry() {
                 write(&sidecar, proof);
@@ -1103,7 +1124,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
                 scalar = None;
                 other
             } else {
-                refuse_layout("regions", format!("not laid out: {why}"))
+                refuse_layout("regions", not_laid(&why, &sidecar))
             }
         }
     };

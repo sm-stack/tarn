@@ -180,7 +180,18 @@ pub(super) struct Request<'a> {
 }
 
 impl Request<'_> {
+    /// Generate the proof in `cwd`, of a kernel exported in `work`.
     pub fn generate(&self, pool: &Pool, work: &Path, cwd: &Path) -> Result<()> {
+        self.request(pool, work, cwd).map_err(|e| self.located(work, cwd, e))
+    }
+
+    /// An error of the generator, with its places in the sources.
+    fn located(&self, work: &Path, cwd: &Path, error: Box<dyn std::error::Error>) -> Box<dyn std::error::Error> {
+        let module = work.join(self.module);
+        spans::resolve(&module.to_string_lossy(), self.entry, Some(&cwd.join(self.base)), &error.to_string()).into()
+    }
+
+    fn request(&self, pool: &Pool, work: &Path, cwd: &Path) -> Result<()> {
         let request = json!({
             "cwd": cwd.canonicalize()?, "kernel": work.canonicalize()?.join(format!("{}.kernel.json",self.module)),
             "term": format!("{}.kernel",self.entry), "base": self.base, "module": self.module, "limit": self.limit,
@@ -222,6 +233,7 @@ import Tarn.Gen.GenBundle
                 .arg(check),
         )
         .map(drop)
+        .map_err(|e| self.located(work, dir, e))
     }
 }
 
