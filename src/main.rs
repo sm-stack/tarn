@@ -106,7 +106,7 @@
 mod frame_plan;
 mod project;
 
-use tarn::codegen::{self, Objective};
+use tarn::codegen::{self, Fitted, Objective};
 use tarn::graph::{parse, parse_contract, Parsed};
 use tarn::hint;
 use tarn::lift;
@@ -347,6 +347,22 @@ fn write_low(outdir: &str, name: &str, low: &str) {
     }
 }
 
+/// What each method pays for code that is shared to fit, or within what it may
+/// pay: none of it for a build that shares all it can.
+fn fit_note(built: &codegen::Structured, done: &codegen::Outlined, before: usize, limit: usize) -> Vec<String> {
+    if done.paid.is_empty() { return Vec::new(); }
+    let over = if limit > 0 && before > limit { format!(", over the limit of {limit} B") } else { String::new() };
+    let mut lines = vec![format!("{} B for {before} B{over}. What a call that returns pays at most:", built.linked().len())];
+    let (pay, free): (Vec<_>, Vec<_>) = built.methods.iter().zip(&done.paid).partition(|(_, paid)| paid.calls > 0);
+    lines.extend(pay.iter().map(|(m, paid)| {
+        let name = m.selector.map_or("without a selector".into(), |id| format!("0x{id:08x}"));
+        let turn = if paid.turn > 0 { format!(", and {} in each turn", paid.turn) } else { String::new() };
+        format!("  {name}: {} gas{turn}, in {} places", paid.gas, paid.calls)
+    }));
+    lines.push(format!("  {} other methods: nothing", free.len()));
+    lines
+}
+
 /// What a turn of each loop costs, for a build's report.
 fn turn_note(turns: &[u32]) -> String {
     let costs: Vec<String> = turns.iter().filter(|&&turn| turn > 0).map(|turn| turn.to_string()).collect();
@@ -556,7 +572,7 @@ impl Kernel {
         // another way only where no way that returns gets dearer.
         let asked = opt;
         let ordered = self.copies.iter().any(|copy| copy.shared.graph.nodes.iter().any(|node| matches!(node, tarn::graph::FNode::Effect(..))));
-        let opt = &codegen::Options { byte_gas: if ordered { opt.byte_gas.min(codegen::OSAKA_BYTE) } else { opt.byte_gas }, ..*opt };
+        let opt = &codegen::Options { byte_gas: if ordered { opt.byte_gas.min(codegen::OSAKA_BYTE) } else { opt.byte_gas }, max_regress: 0, ..*opt };
         let price = |built: &codegen::Structured| layout_price(built, opt);
         let mut lowered = Vec::new();
         let mut best: Option<(codegen::Structured, usize)> = None;
@@ -750,9 +766,18 @@ impl Kernel {
         // Then with the operands of a sum or an equality in either order.
         if ordered { each_method(&low, &words, &mut built, opt, base, label, true, &mut laid); }
         if asked.byte_gas > opt.byte_gas {
+            each_method(&low, &words, &mut built, &codegen::Options { max_regress: 0, ..*asked }, base, label, true, &mut laid);
+        }
+        // This is the build for gas. What a call may pay is counted from it.
+        let first = built.methods.clone();
+        if ordered && asked.max_regress > 0 {
+            (laid.whole, laid.methods) = (built.whole.clone(), first.clone());
             each_method(&low, &words, &mut built, asked, base, label, true, &mut laid);
         }
         if ordered && opt.small { smallest(&low, &words, &mut built, opt, base, label, laid); }
+        for (m, first) in built.methods.iter_mut().zip(first) {
+            m.paid = m.succeeding().zip(first.succeeding()).map(|(new, old)| new.saturating_sub(old)).max().unwrap_or(0);
+        }
         Some((built, words))
     }
 }
@@ -1241,16 +1266,34 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
         }
         // Layouts are compared as they are: the copies that are left are of
         // the best one.
-        let outlined = match if ordered && opt.small { built.outline() } else { Ok(None) } {
-            Ok(outlined) => outlined,
+        let again = |opt: codegen::Options| lean(path, outdir, name, &opt, share, placed, first, forms, hint);
+        let (before, limit) = (built.linked().len(), if opt.fit > 0 { opt.fit.saturating_sub(opt.image).max(1) } else { 0 });
+        let shared = if !ordered { Ok(Fitted::AsItIs) }
+            else if opt.small && limit == 0 { built.outline(&Objective::size(opt)).map(|done| done.map_or(Fitted::AsItIs, Fitted::Shared)) }
+            else { built.fit(&Objective::gas(opt), limit) };
+        let outlined = match shared {
+            Ok(Fitted::AsItIs) => None,
+            Ok(Fitted::Shared(done)) => Some(done),
+            // Layouts for size are the last resort: every method pays for one.
+            Ok(Fitted::TooLarge(least)) if !opt.small => {
+                println!("  [fit] {least} B with all shared, over the limit of {limit} B: again from the layouts for size");
+                return again(codegen::Options { small: true, ..*opt });
+            }
+            Ok(Fitted::TooLarge(least)) => {
+                println!("  [fit] {least} B at the least, over the limit of {limit} B: this is the build for gas");
+                return again(codegen::Options { small: false, fit: 0, ..*opt });
+            }
             Err(why) => {
                 println!("  [outline] not used, this is the build for gas: {why}");
-                let opt = codegen::Options { small: false, ..*opt };
-                return lean(path, outdir, name, &opt, share, placed, first, forms, hint);
+                return again(codegen::Options { small: false, fit: 0, max_regress: 0, ..*opt });
             }
         };
+        for id in opt.weights.iter().map(|w| w.0).filter(|id| ordered && !built.methods.iter().any(|m| m.selector == Some(*id))) {
+            println!("  [weights] no method is asked for by 0x{id:08x}");
+        }
         if let Some(done) = &outlined {
             println!("  [outline] {} bodies for {} calls, at most {} gas each", done.bodies, done.calls, done.gas);
+            fit_note(&built, done, before, limit).iter().for_each(|line| println!("  [fit] {line}"));
         }
         let sites = format!("{outdir}/{name}.sites");
         if let Some(done) = outlined {
@@ -1544,6 +1587,19 @@ fn first_form(args: &[String]) -> &str {
     args.chunks_exact(2).find(|pair| pair[0] == "--as").map_or("called", |pair| pair[1].as_str())
 }
 
+/// The weights of the methods, each `<selector>=<number>`.
+fn weights(args: &[String]) -> Result<Vec<(u32, u32)>, String> {
+    let given = args.chunks_exact(2).filter(|pair| pair[0] == "--weight");
+    let weights: Vec<(u32, u32)> = given.map(|pair| {
+        let parsed = pair[1].split_once('=').and_then(|(id, n)| Some((u32::from_str_radix(id.strip_prefix("0x")?, 16).ok()?, n.parse().ok()?)));
+        parsed.ok_or_else(|| format!("--weight expects 0x<selector>=<number>, not {:?}", pair[1]))
+    }).collect::<Result<_, _>>()?;
+    match weights.iter().enumerate().find(|(k, w)| weights[..*k].iter().any(|o| o.0 == w.0)) {
+        Some((_, twice)) => Err(format!("two weights for 0x{:08x}", twice.0)),
+        None => Ok(weights),
+    }
+}
+
 /// The options of a layout, each a name and a value.
 fn options(args: &[String]) -> Result<codegen::Options, String> {
     let mut opt = codegen::Options::default();
@@ -1551,7 +1607,7 @@ fn options(args: &[String]) -> Result<codegen::Options, String> {
     if let [last] = pairs.remainder() {
         return Err(format!("{last} is without a value: options come as --name value"));
     }
-    for pair in pairs.filter(|pair| !["--placed", "--form", "--as", "--hint"].contains(&pair[0].as_str())) {
+    for pair in pairs.filter(|pair| !["--placed", "--form", "--as", "--hint", "--weight"].contains(&pair[0].as_str())) {
         let value = pair[1].parse::<usize>();
         if !pair[0].starts_with("--") {
             return Err(format!("expected an option, got {:?}", pair[0]));
@@ -1570,6 +1626,8 @@ fn options(args: &[String]) -> Result<codegen::Options, String> {
             "--runs" => opt.runs = value as u64,
             "--byte-gas" => opt.byte_gas = value as u64,
             "--small" => opt.small = value != 0,
+            "--fit" => opt.fit = value,
+            "--max-regress" => opt.max_regress = u32::try_from(value).map_err(|_| format!("--max-regress is too large: {value}"))?,
             "--hot" => opt.hot = value != 0,
             "--fuse-count" => opt.fuse_count = value != 0,
             "--table-only" => opt.table_only = value != 0,
@@ -1614,6 +1672,8 @@ fn options(args: &[String]) -> Result<codegen::Options, String> {
         }
     }
     if opt.hot && flag(args, "--turns").is_none() { opt.turns = 8; }
+    // One command has one list, and `Options` is copied everywhere.
+    opt.weights = weights(args)?.leak();
     Ok(opt)
 }
 
@@ -1759,4 +1819,16 @@ fn dynamic_return_copies_only_live_bytes() {
             assert_eq!(out.output, expected, "head={h} bytes={n}");
         }
     }
+}
+
+#[test]
+fn weights_are_read_by_selector() {
+    let parsed = |args: &[&str]| options(&args.iter().map(|arg| arg.to_string()).collect::<Vec<_>>()).map(|opt| (opt.weights.to_vec(), opt.max_regress, opt.fit));
+
+    assert_eq!(parsed(&[]), Ok((vec![], 0, 0)));
+    assert_eq!(parsed(&["--weight", "0xa9059cbb=90", "--max-regress", "5", "--fit", "24576", "--weight", "0x1=0"]), Ok((vec![(0xa9059cbb, 90), (1, 0)], 5, 24576)));
+    for wrong in ["a9059cbb=1", "0xa9059cbb", "0xa9059cbb=-1", "0xa9059cbb01=1", "0xa9059cbb="] {
+        assert!(parsed(&["--weight", wrong]).unwrap_err().contains("--weight expects"), "{wrong}");
+    }
+    assert!(parsed(&["--weight", "0x1=1", "--weight", "0x00000001=2"]).unwrap_err().contains("two weights for 0x00000001"));
 }

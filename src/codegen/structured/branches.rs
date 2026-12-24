@@ -288,19 +288,20 @@ impl<'a> Emitter<'a> {
     }
 
     /// The selector that an arm of the dispatch is for, where `c` is the test
-    /// that leads to it. The last arm is what no test leads to, and asks for
-    /// its selector itself: `last` is where it does.
+    /// that leads to it. The last arm is what no test leads to, and refuses
+    /// any other selector itself: `last` is where it does, by an EQ or a XOR
+    /// (`polarity`).
     fn selector(&self, c: u32, last: Option<usize>) -> Option<u32> {
         let number = |v: u32| match self.low.ops[v as usize] { LOp::Num(n) => u32::try_from(n).ok(), _ => None };
-        let asked = |op: &LOp| match *op {
-            LOp::Eq(a, b) => number(b).map(|id| (a, id)).or(number(a).map(|id| (b, id))),
-            LOp::Lt(a, _) => Some((a, 0)),
+        let asked = |id: usize| match self.low.ops[id] {
+            LOp::Eq(a, b) | LOp::Xor(a, b) => number(b).map(|id| (a, id)).or(number(a).map(|id| (b, id))),
             _ => None,
         };
-        let (word, id) = asked(&self.low.ops[c as usize])?;
-        let Some(last) = last else { return Some(id) };
-        (0..self.low.ops.len()).filter(|&at| self.region[at] == last && matches!(self.low.ops[at], LOp::Eq(..)))
-            .find_map(|at| asked(&self.low.ops[at]).filter(|own| own.0 == word)).map(|own| own.1)
+        let first = asked(c as usize);
+        let Some(last) = last else { return first.map(|own| own.1) };
+        // The test before it is of the same word, or splits the table by it.
+        let word = first.map(|own| own.0).or(match self.low.ops[c as usize] { LOp::Lt(word, _) => Some(word), _ => None })?;
+        (0..self.low.ops.len()).filter(|&at| self.region[at] == last).find_map(|at| asked(at).filter(|own| own.0 == word)).map(|own| own.1)
     }
 
     /// What arm `k` of the dispatch came to: its selector, its code from
@@ -313,7 +314,7 @@ impl<'a> Emitter<'a> {
             size: self.code.len() - start, returns: costs[from..].to_vec(),
             reverts: self.whole.reverts.iter().filter(|&&way| way >= from).map(|way| way - from).collect(),
             turns: self.whole.turns[turned..].to_vec(),
-            selector, entry: Some(entry), from: (from, turned),
+            selector, entry: Some(entry), from: (from, turned), paid: 0,
         };
     }
 

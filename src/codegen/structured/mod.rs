@@ -99,6 +99,8 @@ mod turns;
 mod meets;
 pub(super) use meets::{joined, joins};
 mod outline;
+pub use outline::{Fitted, Outlined, Paid};
+mod passes;
 mod polarity;
 mod direct;
 mod exits;
@@ -351,6 +353,9 @@ pub struct Method {
     pub entry: Option<usize>,
     /// Its first way and its first turn among those of the whole.
     pub from: (usize, usize),
+    /// What a way of it that returns costs more than in the layout that gas
+    /// alone chose, at most.
+    pub paid: u32,
 }
 
 impl Method {
@@ -652,7 +657,7 @@ impl Structured {
     pub fn total(&self, objective: &Objective) -> u128 {
         let [ways, turns] = self.weighted(objective);
         let gas = |each: &[(u32, u64)]| each.iter().map(|&(gas, weight)| u128::from(gas) * u128::from(weight)).sum::<u128>();
-        let bytes = if objective.shared { self.outlined() } else { self.linked().len() };
+        let bytes = if objective.shared { self.outlined(objective) } else { self.linked().len() };
         let calls = ways.iter().map(|way| way.1).sum::<u64>();
         objective.total(bytes, calls.max(1), gas(&ways) + gas(&turns) * u128::from(objective.turns))
     }
