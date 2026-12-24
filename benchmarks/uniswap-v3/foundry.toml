@@ -1,0 +1,21 @@
+# Tarn writes the proved bytecode and the exported Solidity into out/, so
+# Foundry has directories of its own. `forge clean` removes only those.
+[profile.default]
+src = "out"
+test = "test"
+out = "forge-out"
+cache_path = "forge-cache"
+libs = []
+solc = "0.8.34"
+fs_permissions = [
+  { access = "read", path = "reference/upstream/out" },
+  { access = "read", path = "out" },
+]
+# The EVM that Tarn's model describes.
+evm_version = "osaka"
+# Each call of a test is a transaction, so that no slot is warm before it.
+isolate = true
+
+[profile.default.fuzz]
+runs = 5000
+seed = "0x18"
