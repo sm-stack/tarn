@@ -21,6 +21,9 @@
 #            and a mask's: `walk` by cases of its steps, which the reader
 #            writes because every call of it has the bound (`hops.upto`).
 #            No loop is left in the code.
+#   stretch  two windows of an array hashed in place, neither from its first
+#            entry: one of any two words, clamped to the array, and one that
+#            masks show to end inside it, with no test.
 #
 # check   Lean proofs, tamper rejection and EVM comparison of the proved artifacts.
 # regen   rebuild them from the Lean sources.
@@ -50,6 +53,14 @@ LEAVES  := leaf4 leaf4-called leaf4-walk
 # hops(uint256,uint256,bytes32,bytes32)
 HOPS    := 72e8c175
 OUTH    := baseline/out-r200/Hops.sol
+# stretch(uint256,uint256,uint256)
+STRETCH := ce5970d5
+OUTS    := baseline/out-r200/Stretch.sol
+
+# Each start and count up to two past the array, and the two together with a
+# word that wraps the address or the end of the window.
+WINDOWS := my @n = ((map { sprintf "%064x", $$_ } 0..10), "f" x 64, "8" . "0" x 63, "08" . "0" x 62, sprintf "%064x", 1 << 59); \
+	for my $$s (@n) { for my $$c (@n) { print $$s, $$c, "0123456789abcdef" x 4, "\n" } }
 
 .PHONY: check lean tamper diff cost gas regen proofs tools harness
 
@@ -93,7 +104,8 @@ tamper-run: lean
 	cd formal && $(GEN) leaf4-called tamper-calls Hashes.Leaf4CalledCallsTamper ../artifacts/leaf4-called.hex ../artifacts/leaf4-called.ir ../artifacts/leaf4-called.plan Leaf4CalledCallsTamper.lean return argument result
 	cd formal && $(GEN) leaf4-called tamper-aside Hashes.Leaf4CalledAsideTamper ../artifacts/leaf4-called.hex ../artifacts/leaf4-called.ir ../artifacts/leaf4-called.plan Leaf4CalledAsideTamper.lean
 	grep -q "still remembers, where the loop may write" formal/Leaf4CalledAsideTamper.lean
-	cd formal && for m in Climb8 Chain3 Climb8Facts ClimbFacts Chain3Facts Leaf4CalledCalls Leaf4CalledAside; do lake env lean $${m}Tamper.lean || exit 1; done
+	cd formal && $(GEN) stretch tamper Hashes.StretchTamper Hashes.StretchArtifact ../artifacts/stretch.hex ../artifacts/stretch.facts ../artifacts/stretch.plan ../artifacts/stretch.low StretchTamper.lean windowStart windowCount windowBase windowInside
+	cd formal && for m in Climb8 Chain3 Climb8Facts ClimbFacts Chain3Facts Leaf4CalledCalls Leaf4CalledAside Stretch; do lake env lean $${m}Tamper.lean || exit 1; done
 
 # Each piece against the verifier's own statements for it. The climbs on
 # calls laid out as the ABI lays out a path: written out for eight levels,
@@ -110,6 +122,8 @@ diff: tools harness
 	$(EVMRUN) diff $(OUT)/Theirs.json artifacts/chain3.hex 3 0 $(CHAIN) in:out/chain3.txt
 	for k in $(LEAVES); do $(EVMRUN) diff $(OUT4)/Leaf4.json artifacts/$$k.hex 6 5000 $(LEAF4) || exit 1; done
 	$(EVMRUN) diff $(OUTH)/Hops.json artifacts/hops.hex 4 5000 $(HOPS)
+	perl -e '$(WINDOWS)' > out/stretch.txt
+	$(EVMRUN) diff $(OUTS)/Stretch.json artifacts/stretch.hex 3 5000 $(STRETCH) in:out/stretch.txt
 
 # The optimizer's cost model beside revm. `tarn` writes beside each code what
 # its model says a call costs (`<name>.gas`), and `diff` holds each call of a
@@ -127,6 +141,8 @@ cost: diff
 	$(EVMRUN) cost artifacts/chain3.hex artifacts/chain3.gas 3 0 $(CHAIN) in:out/chain3.txt
 	for k in $(LEAVES); do $(EVMRUN) cost artifacts/$$k.hex artifacts/$$k.gas 6 5000 $(LEAF4) || exit 1; done
 	$(EVMRUN) cost artifacts/hops.hex artifacts/hops.gas 4 5000 $(HOPS)
+	perl -e '$(WINDOWS)' > out/stretch.txt
+	$(EVMRUN) cost artifacts/stretch.hex artifacts/stretch.gas 3 5000 $(STRETCH) in:out/stretch.txt
 
 # Three steps of a chain; eight levels written out, and four of the
 # verifier's (a call of the four goes through one more test of the selector
@@ -151,7 +167,7 @@ TURNS   := 16
 regen: tools
 	$(MAKE) -C $(ROOT) lean
 	mkdir -p out
-	cd formal && lake build Hashes.Pieces
+	cd formal && lake build Hashes.Pieces Hashes.Stretch
 	cd formal && for k in $(KERNELS); do $(EXPORT) $$k > ../out/$$k.graph || exit 1; done
 	cd formal && for k in $(LOOPS); do for f in by4 by8; do $(EXPORT) $$k-$$f > ../out/$$k-$$f.graph || exit 1; done; done
 	for k in $(filter-out $(LOOPS),$(KERNELS)); do $(TARN) lean out/$$k.graph artifacts $$k || exit 1; done
@@ -164,16 +180,19 @@ regen: tools
 	$(TARN) lean out/leaf4-walk.graph artifacts leaf4-walk
 	cd formal && $(EXPORT) hops > ../out/hops.graph
 	$(TARN) lean out/hops.graph artifacts hops
+	cd formal && $(EXPORT) stretch > ../out/stretch.graph
+	$(TARN) lean out/stretch.graph artifacts stretch
 	$(MAKE) proofs
 
 proofs:
 	$(MAKE) -C $(ROOT) lean
-	cd formal && lake build Hashes.Pieces
+	cd formal && lake build Hashes.Pieces Hashes.Stretch
 	cd formal && $(GEN) climb-$$(cat ../artifacts/climb.form) structured Hashes.ClimbArtifact ../artifacts/climb.hex ../artifacts/climb.ir ../artifacts/climb.facts ../artifacts/climb.plan Hashes/ClimbArtifact.lean
 	cd formal && $(GEN) leaf4-$$(cat ../artifacts/leaf4.form) structured Hashes.Leaf4Artifact ../artifacts/leaf4.hex ../artifacts/leaf4.ir ../artifacts/leaf4.facts ../artifacts/leaf4.plan Hashes/Leaf4Artifact.lean
 	cd formal && $(GEN) leaf4-called structured Hashes.Leaf4CalledArtifact ../artifacts/leaf4-called.hex ../artifacts/leaf4-called.ir ../artifacts/leaf4-called.facts ../artifacts/leaf4-called.plan Hashes/Leaf4CalledArtifact.lean
 	cd formal && $(GEN) leaf4-walk structured Hashes.Leaf4WalkArtifact ../artifacts/leaf4-walk.hex ../artifacts/leaf4-walk.ir ../artifacts/leaf4-walk.facts ../artifacts/leaf4-walk.plan Hashes/Leaf4WalkArtifact.lean
 	cd formal && $(GEN) hops structured Hashes.HopsArtifact ../artifacts/hops.hex ../artifacts/hops.ir ../artifacts/hops.facts ../artifacts/hops.plan Hashes/HopsArtifact.lean
+	cd formal && $(GEN) stretch structured Hashes.StretchArtifact ../artifacts/stretch.hex ../artifacts/stretch.facts ../artifacts/stretch.plan ../artifacts/stretch.low Hashes/StretchArtifact.lean
 	cd formal && for pair in climb8:Climb8 chain3:Chain3; do \
 	  k=$${pair%%:*}; m=$${pair##*:}; \
 	  $(GEN) $$k structured Hashes.$${m}Artifact ../artifacts/$$k.hex ../artifacts/$$k.ir ../artifacts/$$k.facts ../artifacts/$$k.plan Hashes/$${m}Artifact.lean || exit 1; done

@@ -177,7 +177,7 @@ Use known vectors and compare fast and current release code where present.
 | [control](../../tests/control) | Calls, switches, grouped choices and memory preservation |
 | [do](../../tests/do) | Early exit and throw in counted loops |
 | [array](../../tests/array) | Region reads, updates, copies and refinement |
-| [hash](../../tests/hash) | Hash input bytes and store overlap |
+| [hash](../../tests/hash) | Hash input bytes, store overlap and windows of an array |
 | [meaning](../../tests/meaning) | Handwritten kernels related to functions |
 
 For a checker rule, keep a successful artifact and a targeted mutant.

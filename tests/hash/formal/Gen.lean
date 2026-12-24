@@ -1,5 +1,6 @@
-import Tarn.Gen.Gen
+import Tarn.Gen.GenArr
 import Hashes.Pieces
+import Hashes.Stretch
 
 /-- `lake env lean --run Gen.lean <kernel> <generator arguments>`. -/
 def main (args : List String) : IO UInt32 :=
@@ -19,6 +20,7 @@ def main (args : List String) : IO UInt32 :=
       (some "Hashes.leaf4.placing.walk.denote")
   | "hops" :: rest =>
     Tarn.Gen.main Hashes.hops.upto.kernel "Hashes.hops.upto.kernel" ["Hashes.Pieces"] rest (some "Hashes.hops.upto.denote")
+  | "stretch" :: rest => Tarn.Kernel.GenArr.main Hashes.stretch.kernel "Hashes.stretch.kernel" ["Hashes.Stretch"] rest
   | _ => do
-    IO.eprintln "usage: <kernel> ..., with <kernel> one of: climb-by1, climb-by4, climb-by8, climb8, chain3, leaf4-called, leaf4-walk, hops"
+    IO.eprintln "usage: <kernel> ..., with <kernel> one of: climb-by1, climb-by4, climb-by8, climb8, chain3, leaf4-called, leaf4-walk, hops, stretch"
     return 1
