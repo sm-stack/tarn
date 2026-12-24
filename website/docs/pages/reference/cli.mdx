@@ -42,9 +42,18 @@ Five commands are gone. Each prints what to run in its place, and runs nothing.
 ```sh
 tarn init sum
 tarn init --tx mycounter
+tarn init sum --rev v1.2.3
+tarn init sum --local ../tarn
 ```
 
-Writes a starter contract and a manifest with two tests.
+Writes a starter contract and a manifest with two tests, and says where the
+project finds the Lean library.
+
+| Option | The library |
+| --- | --- |
+| none | The release tag `v<version>` of your `tarn`, from GitHub |
+| `--rev <rev>` | Another tag or commit from there. Use the `tarn` of that revision |
+| `--local [path]` | A Tarn checkout on this machine: the one at `path`, or the one that your `tarn` was built in |
 
 With `--tx` it writes a stateful counter with its constructor, theorems and
 Foundry test. `tarn test` and `tarn audit` take it as it is. It replaces no file. Foundry's output goes to `forge-out/`, so
