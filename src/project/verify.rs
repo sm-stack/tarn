@@ -285,11 +285,16 @@ impl Project {
         } else {
             lake(&["build", &format!("+{lib}")])?;
         }
-        let mut inputs = cache::Key::project(self)?;
+        // The generator reads the kernel, and no comment or position of its
+        // source. Lake still checks its proof against the export of now.
+        let mut inputs = reuse::settings(self)?;
+        inputs.add(reuse::text()?);
         inputs.file("Gen.lean")?;
-        inputs.directory(Path::new("out"))?;
-        inputs.file(format!("{module}.lean"))?;
-        inputs.file(olean(module))?;
+        for file in cache::files(Path::new("out"))? {
+            if file != Path::new(&format!("{base}.spans")) {
+                inputs.file(file)?;
+            }
+        }
         inputs.file(
             self.formal(Path::new(".."))?
                 .join(".lake/build/lib/lean")

@@ -1034,15 +1034,9 @@ impl Project {
     ) -> Result<Vec<u8>> {
         let cases = self.workload("Export")?;
         let weight = cases.iter().map(|case| u128::from(case.weight())).sum();
-        // A split plan's Lean export depends on sources and reader
-        // settings (included by trial_export), not gas weights or caps.
         let library = cache::Key::library(self)?;
         let layout_cache = (!self.no_cache).then_some(&library);
-        let mut project = library.clone();
-        project.add(fs::read(own_exe()?)?);
-        for path in sources()? {
-            project.file(path)?;
-        }
+        let project = self.plan_key()?;
         let prior = best.hits.clone();
         let lean = LeanSlots(Mutex::new(self.jobs.min(2)), Condvar::new());
         let trial = |placement: &str, module: &str, flags: &str| -> Result<SplitCandidate> {
@@ -1209,13 +1203,16 @@ impl Project {
     }
 
     fn build_cached(&self, fast: bool, runs: u64, dir: &str, stats: &mut Trials) -> Result<Vec<u8>> {
+        let start = std::time::Instant::now();
         if self.no_cache || dir != "out" {
-            return self.compete(fast, runs, dir, stats);
+            self.export(&ExportPlan::Spec)?;
+            return self.compete(fast, runs, dir, stats, start);
         }
         let mut key = cache::Key::project(self)?;
         // A non-strict winner may have skipped a failing candidate.
-        key.add([fast as u8, strict_candidates() as u8, self.strict_trials as u8, self.keep_failed as u8]);
-        key.add(runs.to_le_bytes());
+        let mut options = vec![fast as u8, strict_candidates() as u8, self.strict_trials as u8, self.keep_failed as u8];
+        options.extend(runs.to_le_bytes());
+        key.add(&options);
         let stamp = Path::new("cache/build").join(key.digest());
         let base = Path::new(dir).join(&self.name);
         let products = || -> Result<cache::Key> {
@@ -1227,27 +1224,34 @@ impl Project {
             }
             Ok(result)
         };
-        if products().is_ok_and(|sum| sum.matches(&stamp)) {
-            let code = bytes(fs::read_to_string(base.with_extension("hex"))?.trim())?;
-            println!(
-                "Built {} (cache hit, {} B) · .tarn/out/{}.hex",
-                self.name,
-                code.len(),
-                self.name
-            );
+        let report = |how: &str, code: &[u8]| {
+            println!("Built {} ({how}, {} B) · .tarn/out/{}.hex", self.name, code.len(), self.name);
             if env::var("TARN_OPT_DIAG").as_deref() == Ok("1") || env::var_os("TARN_BUILD_TRACE").is_some() {
                 profile::dispatch(&fs::read_to_string(base.with_extension("gas")).unwrap_or_default());
             }
+        };
+        if products().is_ok_and(|sum| sum.matches(&stamp)) {
+            let code = bytes(fs::read_to_string(base.with_extension("hex"))?.trim())?;
+            report("cache hit", &code);
             return Ok(code);
         }
-        let code = self.compete(fast, runs, dir, stats)?;
+        self.export(&ExportPlan::Spec)?;
+        let search = reuse::Search::of(self, &options)?;
+        let code = if let Some(code) = search.restore(self)? {
+            report("same graph, search reused", &code);
+            code
+        } else {
+            self.plans.lock().unwrap().clear();
+            let code = self.compete(fast, runs, dir, stats, start)?;
+            search.save(self, std::mem::take(&mut self.plans.lock().unwrap()))?;
+            code
+        };
         products()?.save(&stamp)?;
         Ok(code)
     }
 
-    fn compete(&self, fast: bool, runs: u64, dir: &str, stats: &mut Trials) -> Result<Vec<u8>> {
-        let start = std::time::Instant::now();
-        self.export(&ExportPlan::Spec)?;
+    // The plain export is made. It is part of the time since `start`.
+    fn compete(&self, fast: bool, runs: u64, dir: &str, stats: &mut Trials, start: std::time::Instant) -> Result<Vec<u8>> {
         // The last of the manifest that a trial would trip over.
         self.resolve_cases("Export").map_err(|e| diag::Failure::new(diag::Class::Config, e.to_string()))?;
         let library = (!self.no_cache).then(|| cache::Key::library(self)).transpose()?;
@@ -1332,7 +1336,9 @@ impl Project {
                     .lines()
                     .any(|line| line.split_whitespace().nth(1) == Some("impl")));
         if compete {
-            if stats.record("library refinement", self.export(&ExportPlan::Refined))?.is_some() {
+            let refined = self.export(&ExportPlan::Refined).map(String::from);
+            reuse::note(&self.plans, &ExportPlan::Refined, &refined);
+            if stats.record("library refinement", refined)?.is_some() {
                 forms.insert(0, ExportPlan::Refined);
             }
         }

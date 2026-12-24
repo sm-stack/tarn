@@ -875,6 +875,28 @@ after a request if its resident memory exceeds `TARN_GEN_WORKER_RSS_MB`
 `TARN_BUILD_TRACE=1` to see worker PIDs, elapsed time and RSS. Changes to
 the worker binary or the Lean library invalidate cached trials.
 
+### What a rebuild repeats
+
+`tarn build` keeps two kinds of results in `.tarn/cache`.
+
+- With the same sources, `Tarn.toml`, compiler and library, and an intact
+  `.tarn/out`, nothing runs (`cache hit`).
+- With other sources that export the same graph, frames and ABI, the export
+  runs and the trials, their measurements and the proof trials do not
+  (`same graph, search reused`). A comment, a blank line, a lemma and a
+  field of `Tarn.toml` that names a theorem are such edits. The spans in
+  `.tarn/out` are written again, so that reports name the lines of now.
+
+After an edit outside comments, Tarn also repeats every export that the
+search had read beside the plain one, for inlining and for the library's
+equations. If one of them differs, the search runs in full. The output is
+the one a build with `--no-cache` gives.
+
+`tarn verify` then takes over the proof text as well if the edit was of
+comments and blank lines. Lean checks it again whenever the compiled export
+changed, which it does when a declaration moves to another line. `tarn
+audit` replays every module as before. No result of a check is cached.
+
 To compare proof generation, run `TARN_GEN_WORKER=1 tarn build` in
 `benchmarks/curve-stableswap`, `benchmarks/nitro-p384/test/layout`,
 `benchmarks/nitro-p384/hinted` and `tests/fixtures/control-arrays/bundle`.

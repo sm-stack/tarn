@@ -3576,6 +3576,66 @@ fn cached_build_and_proof_replay() {
     }
 }
 
+/// The files of a project's out/ by name.
+fn products(dir: &Path) -> std::collections::BTreeMap<String, Vec<u8>> {
+    fs::read_dir(dir.join(".tarn/out"))
+        .unwrap()
+        .map(|file| file.unwrap())
+        .map(|file| (file.file_name().into_string().unwrap(), fs::read(file.path()).unwrap()))
+        .collect()
+}
+
+#[test]
+#[ignore = "requires Lake and the pinned Lean toolchain"]
+fn a_comment_edit_reuses_the_search() {
+    // Arrange
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    fs::create_dir(dir.join("src")).unwrap();
+    let source = dir.join("src/Main.lean");
+    let case = "args = [3, 5]\nselector = \"771602f7\"\nreturns = [7]\n";
+    let manifest = format!(
+        "name = \"array\"\nentry = \"add\"\ntarn_path = \"{}\"\n[[test]]\nname = \"three\"\n{case}",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    fs::write(dir.join("Tarn.toml"), manifest).unwrap();
+    let build = |text: &str, flags: &[&str]| {
+        fs::write(&source, text).unwrap();
+        let log = tarn(dir, &[&["build", "-j", "1"], flags].concat(), true);
+        let reused = log.contains("search reused");
+        assert_eq!(reused, log.contains("Trials · 0 attempted"), "{log}");
+        reused
+    };
+    assert!(!build(ARRAY, &[]));
+    let line = |out: &std::collections::BTreeMap<String, Vec<u8>>| {
+        let spans = String::from_utf8(out["array.spans"].clone()).unwrap();
+        let (_, tail) = spans.split_once("src/Main.lean:").expect("a span");
+        tail.split(|c: char| !c.is_ascii_digit()).next().unwrap().parse::<usize>().unwrap()
+    };
+    let first = products(dir);
+    // Act
+    let edited = format!("-- one more line\n{}", ARRAY.replace("  let n :=", "  -- and one\n  let n :="));
+    assert!(build(&edited, &[]));
+    // Assert: what a build with no cache writes, with the lines of now.
+    let reused = products(dir);
+    assert!(line(&reused) > line(&first));
+    assert!(!build(&edited, &["--no-cache"]));
+    assert_eq!(products(dir), reused);
+    // An edit of the code is searched again, and so is a damaged entry.
+    let other = ARRAY.replace("x * x + x + y", "x * x * x + x + y");
+    assert!(!build(&other, &[]));
+    for entry in fs::read_dir(dir.join(".tarn/cache/search")).unwrap() {
+        fs::write(entry.unwrap().path().join("data/array.hex"), "00").unwrap();
+    }
+    assert!(!build(&format!("-- damaged\n{ARRAY}"), &[]));
+    // The proof text is that of the first build. Lake checks it again.
+    tarn(dir, &["verify", "-j", "1"], true);
+    let artifact = fs::read(dir.join(".tarn/Artifact.lean")).unwrap();
+    assert!(build(&edited, &[]));
+    assert!(tarn(dir, &["verify", "-j", "1"], true).contains("Proof generation cache hit"));
+    assert_eq!(fs::read(dir.join(".tarn/Artifact.lean")).unwrap(), artifact);
+}
+
 #[test]
 #[ignore = "requires Lake and the pinned Lean toolchain"]
 fn proof_shards_are_siblings() {
