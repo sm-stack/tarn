@@ -308,6 +308,33 @@ private def dialled (q : Flow) : Bool :=
 -- The turn of a loop ends in it, and nothing can stand after that.
 #guard !follows [⟨.next [] [],.stop⟩] ⟨nodes,.next [] []⟩
 
+/-! Where a block starts at a mark, `marks` has its place. -/
+
+/-- A table of two methods, the first of which goes on in two ways. -/
+private def marked : Flow :=
+  .choose 0 (.method (.read .retSize 5 (.choose 1 (.method (.finish [3])) (.method (.finish [4])))))
+    (.choose 2 (.method (.finish [5])) (.revert (.words [])))
+private def cuts : List Exit := [.branch 0 5 2,.branch 1 4 3,.stop,.stop,.branch 2 1 0,.stop,.stop]
+
+#guard marked.marks cuts == [(1,true),(2,true),(3,true),(5,true)]
+#guard (marked.bodies cuts).1.length == 7 && (marked.bodies cuts).2.isEmpty
+-- One block has all of them inside, and the first method has those of its two ways.
+#guard marked.marks [.stop] == [(0,false),(0,false),(0,false),(0,false)]
+#guard marked.marks [.branch 0 3 2,.stop,.branch 2 1 0,.stop,.stop] == [(1,true),(1,false),(1,false),(3,true)]
+#guard (marked.methods.zip (marked.marks cuts)).all fun (p,k) =>
+  let q := match p with | .read q j _ => .read q j .pass | _ => p
+  (marked.bodies cuts).1[k.1]? == some q
+
+/-! The generator takes the first proposal that is the entry. A wrong one is
+passed over, and the entry as one block is always right. -/
+private def one : List (Exit × Info) := [(.stop,{entry := ⟨0,[],[]⟩})]
+private def proposal (xs : List Exit) : List (Exit × Info) := xs.map fun x => (x,{entry := ⟨0,[],[]⟩})
+private def both : DAG.Entry := ⟨nodes,marked⟩
+#guard (both.firstBlocks [proposal cuts,one]).any (·.length == 7)
+#guard (both.firstBlocks [proposal (cuts.set 0 (.branch 0 2 5)),one]).any (·.length == 1)
+#guard (both.firstBlocks [proposal (cuts ++ [.stop]),one]).any (·.length == 1)
+#guard (both.firstBlocks [proposal cuts.dropLast]).isNone
+
 private theorem follow : follows meeting.blocks entry = true := by decide +kernel
 
 /-- The code does what the entry says, with a byte of image and any words after it. -/
