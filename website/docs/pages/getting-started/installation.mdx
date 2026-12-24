@@ -102,6 +102,30 @@ builds the repository's `formal` subdirectory once in `~/.cache/tarn/lib`,
 for all projects that pin the same sources. Commit `Tarn.toml` and `src/`.
 Other build output stays under `.tarn/`.
 
+Stored libraries are read-only. To remove one of them, or the whole store,
+run
+
+```bash
+chmod -R u+w <store> && rm -r <store>
+```
+
+`tarn audit` replays the compiled files of the store in a fresh kernel. It
+does not compile them again. For an audit that starts from the sources, let
+`TARN_STORE` name an empty directory, or run with `TARN_STORE=0` in a
+checkout without `.tarn`.
+
+In GitHub Actions, keep the store between runs:
+
+```yaml
+- uses: actions/cache@v4
+  with:
+    path: ~/.cache/tarn/lib
+    key: tarn-lib-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/Tarn.toml') }}
+```
+
+Whoever can write that cache can replace the library, so leave it out of a
+job whose audit you rely on.
+
 :::warning[Builds run code]
 Lean elaboration and Lake can execute project code. Review a third-party
 project before building it, and run untrusted builds in isolation.

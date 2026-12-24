@@ -898,17 +898,24 @@ the one a build with `--no-cache` gives.
 `tarn verify` then takes over the proof text as well if the edit was of
 comments and blank lines. Lean checks it again whenever the compiled export
 changed, which it does when a declaration moves to another line. `tarn
-audit` replays every module as before. No result of a check is cached.
+audit` replays every module as before. Tarn itself keeps no result of a
+check. Lake does: `tarn verify` does not check a proof module again that
+Lake finds up to date, and only `tarn audit` does.
 
 ### The library store
 
 For a project with `tarn_git`, the library lives in `~/.cache/tarn/lib`, or
 in `$XDG_CACHE_HOME/tarn/lib`. An entry is named by the digest of its
-sources, built once under a file lock and then read-only. It takes some 550
+sources, built once under a file lock and then read-only. It takes some 420
 MB, and more with the native proof generator that `TARN_GEN_WORKER=1` adds.
 Each command hashes the sources against that name, and the compiled files
 against a list made after the build. It stops at any difference and prints
-how to remove the entry. Nothing is repaired or deleted by itself.
+how to remove the entry. Nothing is repaired or deleted by itself. Entries
+of older revisions stay. Remove one of them, or the whole store, with
+
+```bash
+chmod -R u+w <store> && rm -r <store>
+```
 
 `TARN_STORE=<absolute path>` puts the store elsewhere. `TARN_STORE=0` has
 Lake clone and build the library in `.tarn/.lake` of each project. That
@@ -917,8 +924,28 @@ directory is not used with the store, and you can delete an old one.
 The check finds damage and edits. It cannot find a process of your own user
 that replaces a compiled file and its line in the list, so keep the store
 away from builds you do not trust. `tarn audit` still compares the sources
-to its pins. Stateful projects declare the library in their own
-`formal/lakefile.toml` and do not use the store.
+to its pins and replays the compiled files of the store in a fresh kernel.
+It does not compile them again. For an audit that starts from the sources,
+let `TARN_STORE` name an empty directory, or run with `TARN_STORE=0` in a
+checkout without `.tarn`.
+
+Stateful projects declare the library in their own `formal/lakefile.toml`
+and do not use the store. An entry has only those modules under `Tarn/Tx`
+that others import, so a stateless project that imports another one needs
+`TARN_STORE=0`.
+
+In GitHub Actions, keep the store between runs. A new `tarn_rev` gets a new
+cache:
+
+```yaml
+- uses: actions/cache@v4
+  with:
+    path: ~/.cache/tarn/lib
+    key: tarn-lib-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/Tarn.toml') }}
+```
+
+Whoever can write that cache can replace the library and its list, so leave
+it out of a job whose audit you rely on.
 
 To compare proof generation, run `TARN_GEN_WORKER=1 tarn build` in
 `benchmarks/curve-stableswap`, `benchmarks/nitro-p384/test/layout`,
