@@ -102,6 +102,19 @@ A missing compiler executable must never count as a rejected program.
 For user-facing errors check the diagnostic code, location and suggested
 fix where stable.
 
+A layout, a generator in Lean or the Rust check that refuses a kernel writes
+`TARN_SITE unit=<u> node=<n> pc=<p>` before its reason, with `?` for what it
+does not know ([site.rs](../../src/site.rs), `atSite` in
+[Gen.lean](../../formal/Tarn/Gen/Gen.lean)). Unit 0 is the entry, unit `b+1` is
+body `b`. [spans.rs](../../src/project/spans.rs) alone turns a marker into a
+line, a column and a function. The generators number the copy that they
+check, so the resolver goes back through the `M`, `MAP`, `B` and `FN` rows of
+the witness. Never put a number of a node or a body into the text itself.
+What follows `; state: ` in a message is the checker's state. The CLI leaves
+it out, and `TARN_BUILD_TRACE=1` prints the message as it came.
+`a_refused_witness_names_its_frame_and_line` edits the plan of a satellite and
+of Main and looks for the function and the line.
+
 ## Proof and cache regressions
 
 - `cached_build_and_proof_replay` distinguishes reused build products

@@ -302,7 +302,9 @@ fn arrays_that_may_share_memory_and_an_unread_word() {
             // revm alone holds it to its source. Once this verifies, move it
             // to the proved ones.
             let refusal = fail(dir, &["verify", "-j", "1"], &[]);
-            assert!(refusal.contains("GenArr") && refusal.contains("the checker refuses the instruction at code offset"), "{refusal}");
+            let place = "src/Main.lean:7:4 in contract.entry (loop that the reader made in `def chosen";
+            assert!(refusal.contains("GenArr") && refusal.contains(place), "{refusal}");
+            assert!(refusal.contains("the checker refuses the instruction SUB"), "{refusal}");
         }
     }
 }

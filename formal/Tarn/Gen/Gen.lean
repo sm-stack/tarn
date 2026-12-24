@@ -123,11 +123,22 @@ end Tarn.Kernel.Simplify
 
 namespace Tarn.Kernel.Gen
 
+/-- `why` with the place it speaks of, for `src/site.rs`: unit 0 is the entry
+    and unit b+1 is body b, both as the copy numbers them. The place written
+    first is the innermost and stays, and takes a unit where it has none. -/
+def atSite (why : String) (unit node pc : Option Nat := none) : String :=
+  let tag := "TARN_SITE unit="
+  let number (x : Option Nat) := (x.map toString).getD "?"
+  if why.contains tag then why.replace s!"{tag}? " s!"{tag}{number unit} " else
+  let site := s!"{tag}{number unit} node={number node} pc={number pc}: "
+  if why.startsWith "TARN_TRIAL_DIAG:" then why.replace "\"detail\":\"" s!"\"detail\":\"{site}" else site ++ why
+
 /-- Trial failures cross a process boundary. Keep the most specific diagnostic
     when a driver adds context. A segment is identified by its start PC. -/
 def trialError (stage rule detail : String) (node segment : Option Nat := none)
     (expected := false) : String :=
   if detail.startsWith "TARN_TRIAL_DIAG:" then detail else
+  let detail := if node.isSome || segment.isSome then atSite detail none node segment else detail
   "TARN_TRIAL_DIAG:" ++ (Lean.Json.mkObj [
     ("kind", .str (if expected then "expected" else "internal")),
     ("stage", .str stage), ("rule", .str rule), ("node", Lean.toJson node),
@@ -257,7 +268,7 @@ where
       match advance μ c size 0 s w with
       | .at n s' w' => go fuel (total + n) s' w' (⟨n, s, some s', w.take (w.length - w'.length)⟩ :: acc)
       | .done n => .ok (⟨n, s, none, w⟩ :: acc).reverse
-      | .fail n bad => .error s!"the checker refuses step {total + n}, at code offset {bad.pc}"
+      | .fail n bad => .error (atSite s!"the checker refuses step {total + n}" (pc := bad.pc))
 
 /-! ### Printing Lean -/
 
@@ -767,7 +778,7 @@ def lowered (μ : Nat) (k : Src) (code : List Nat) (irText factsText : String) :
       | .node f => if f.w = x then some f.pre else none
       | _ => none with
     | some pre => pure pre
-    | none => throw s!"no fact about node {x}, a loop the kernel asks about"
+    | none => throw (atSite "no fact about this node, a loop the kernel asks about" (node := x))
   let askFacts ← if plainAsks asks then pure [] else
     if asks.length ≠ certificate.asks.length then throw "the facts about what the kernel asks are not one for each"
     else (asks.zip certificate.asks).mapM fun (ask, word) =>
@@ -1315,22 +1326,22 @@ def upper (μ : Nat) (k : Src) (l : Lowered) (source : Names) (tree := false) : 
   for (low, cert) in l.bodies.zip l.bodyFacts do
     let some srcBody := bodyAt sourceBodies cert.src | throw s!"the source has no loop body {cert.src}"
     let (sc, lc, T, m) := (bare srcBody.nodes, bare low.nodes, ofList cert.facts, cert.facts.length)
-    if !factsOk μ (l.bodyFrame b low cert) sc lc T 0 m then throw s!"the upper check refuses a fact of body {b}"
+    if !factsOk μ (l.bodyFrame b low cert) sc lc T 0 m then throw (atSite "the upper check refuses a fact of the loop" (unit := some (b + 1)))
     match cert.out with
     | none =>
       if !bodyOk μ sc T m cert.inv srcBody.next low.next cert.next then
-        throw s!"the next state of loop body {b} does not stand for the source's within its bounds"
+        throw (atSite "the next state of the loop does not stand for the source's within its bounds" (unit := some (b + 1)))
     | some bounds =>
       if !fnOk μ sc T m bounds srcBody.next low.next cert.next then
-        throw s!"the results of function {b} do not stand for the source's within their bounds"
+        throw (atSite "the results of the function do not stand for the source's within their bounds" (unit := some (b + 1)))
     -- A body that asks or stops: its requirements and the node that stops
     -- it are the source's.
     let ends := !(low.isPlain && srcBody.isPlain)
     if ends then
       if !plainAsks srcBody.requires then throw s!"body {cert.src} of the source asks something that is no node required with fixed bytes"
-      if cert.out.isSome then throw s!"function {b} asks or stops"
+      if cert.out.isSome then throw (atSite "the function asks or stops" (unit := some (b + 1)))
       if !endsOk μ sc T m (downReqs srcBody.requires) (downReqs low.requires) cert.reqs srcBody.stop low.stop cert.stop then
-        throw s!"what loop body {b} asks, or the node that stops it, is not exactly the source's"
+        throw (atSite "what the loop asks, or the node that stops it, is not exactly the source's" (unit := some (b + 1)))
     out := out ++ s!"/-! {if cert.out.isSome then "Function" else "Loop"} body {b} of the kernel of words, and body {cert.src} of the source. -/\n\n"
     out := out ++ s!"noncomputable def srcBody{b} : List Node := {list (srcBody.nodes.map node)}\n\n"
     out := out ++ s!"noncomputable def srcNext{b} : List Nat := {list (srcBody.next.map toString)}\n\n"
@@ -2317,6 +2328,11 @@ structure Written where
 
 abbrev GenM := StateT Written (Except String)
 
+/-- `job`, with an error that names no unit placed in `unit`, at `pc`. The
+    state is not kept for a handler, or each string in it would be copied. -/
+def located {α : Type} (unit pc : Nat) (job : GenM α) : GenM α :=
+  fun w => (job.run w).mapError (atSite · unit none pc)
+
 /-- A job run from nothing written; where it fails, once more with memory
     put aside over each loop (`Written.asides`), and the first failure
     where that fails too. A file that was written without is written the
@@ -2397,7 +2413,7 @@ def Leaving.held (lv : Leaving) (c : Ctx) (ctx label : String) : GenM String := 
   let mut proofs : List String := []
   for ((x, _), j) in lv.reqs.zipIdx do
     if !knowsOk c lv.facts lv.fuel x true then
-      throw s!"a turn ends on a path that does not know its requirement on node {x} to hold, knowing {lv.text}"
+      throw (atSite s!"a turn ends on a path that does not know its requirement on this node to hold, knowing {lv.text}" (node := x))
     addCheck s!"held{label}x{j}" s!"knowsOk {ctx} {lv.text} {lv.fuel} {x} true"
     proofs := proofs ++ [s!"(knows_sound {ctx}_ok held{label}x{j} {lv.proof})"]
   return proofs.foldr (fun p acc => s!"(Held.cons {p} {acc})") "Held.nil"
@@ -2412,11 +2428,11 @@ def Leaving.failsAt (lv : Leaving) (c : Ctx) (ctx label : String) (data : List N
       before := before ++ [s!"(knows_sound {ctx}_ok past{label}x{j} {lv.proof})"]
     else if knowsOk c lv.facts lv.fuel x false then
       if d ≠ data then
-        throw s!"a turn reverts with other bytes than its requirement on node {x} fails with"
+        throw (atSite "a turn reverts with other bytes than its requirement on this node fails with" (node := x))
       addCheck s!"fails{label}" s!"knowsOk {ctx} {lv.text} {lv.fuel} {x} false"
       return before.foldr (fun p acc => s!"(FailsAt.skip {p} {acc})")
         s!"(FailsAt.here (knows_sound {ctx}_ok fails{label} {lv.proof}))"
-    else throw s!"a turn reverts on a path that does not know whether its requirement on node {x} holds, knowing {lv.text}"
+    else throw (atSite s!"a turn reverts on a path that does not know whether its requirement on this node holds, knowing {lv.text}" (node := x))
   throw s!"a turn reverts on a path where each of its requirements holds, knowing {lv.text}"
 
 inductive ReturnMode where
@@ -2526,22 +2542,22 @@ def Reading.held (r : Reading) (facts : List Fact) : Except String String :=
     r.kernel.requires.foldrM (init := "Held.nil") fun (req, _) rest =>
       match facts.find? fun f => f.node == req && f.nz with
       | some f => .ok s!"(Held.cons {f.name} {rest})"
-      | none => .error s!"the code returns on a path that has not tested the requirement on node {req}"
+      | none => .error (atSite "the code returns on a path that has not tested the requirement on this node" (node := req))
   else
     r.asks.foldrM (init := "Asked.nil") fun ask rest =>
       match ask with
       | .nonzero req _ _ =>
         match facts.find? fun f => f.node == req && f.nz with
         | some f => .ok s!"(Asked.cons {f.name} {rest})"
-        | none => .error s!"the code returns on a path that has not tested the requirement on node {req}"
+        | none => .error (atSite "the code returns on a path that has not tested the requirement on this node" (node := req))
       | .ran x =>
         match facts.find? fun f => f.ran == some x && !f.under with
         | some f => .ok s!"(Asked.ran {f.name} {rest})"
-        | none => .error s!"the code returns on a path that has not run the loop of node {x}"
+        | none => .error (atSite "the code returns on a path that has not run the loop of this node" (node := x))
       | .ranIf c x =>
         match passed facts c x with
         | some p => .ok s!"(Asked.passed {p} {rest})"
-        | none => .error s!"the code returns on a path that has neither run the loop of node {x} nor found node {c} zero"
+        | none => .error (atSite "the code returns on a path that has neither run the loop of this node nor found its condition zero" (node := x))
 
 /-- A proof that the first thing the kernel asks that does not hold on a
     path fails with the bytes at hand: `hit` is the proof for the one
@@ -2584,13 +2600,13 @@ def Reading.failsAt (r : Reading) (facts : List Fact) (cond : Nat) (fails : Stri
     | _ => none) s!"the requirement on node {cond}"
 where
   go : List (Nat × List Nat) → Except String String
-    | [] => .error s!"the kernel has no requirement on node {cond}"
+    | [] => .error (atSite "the kernel has no requirement on this node" (node := cond))
     | (req, _) :: rest =>
       match facts.find? fun f => f.node == req && f.nz with
       | some f => (go rest).map fun later => s!"(FailsAt.skip {f.name} {later})"
       | none =>
         if req = cond then .ok s!"(FailsAt.here {fails})"
-        else .error s!"the requirement on node {cond} is tested before the one on node {req}, which comes first"
+        else .error (atSite "the requirement on this node is tested before one that the kernel asks first" (node := cond))
 
 def addDef (text : String) : GenM Unit :=
   modify fun w => { w with defs := w.defs ++ text ++ "\n\n" }
@@ -2671,10 +2687,10 @@ def turnFrom (μ : Nat) (cb : Ctx) (size head turn : Nat) (turnWit : List Nat) (
       match advance μ cb turn 0 taken turnWit with
       | .at _ back _ => .ok (taken, exit, back)
       | .done _ => .error "a loop body returns"
-      | .fail n bad => .error s!"the checker refuses step {n} of a loop body, at code offset {bad.pc}"
-    | none => .error s!"no branch on the counter at code offset {atJumpi.pc}"
+      | .fail n bad => .error (atSite s!"the checker refuses step {n} of a loop body" (pc := bad.pc))
+    | none => .error (atSite "no branch on the counter" (pc := atJumpi.pc))
   | .done _ => .error "a loop head returns"
-  | .fail n bad => .error s!"the checker refuses step {n} from a loop head, at code offset {bad.pc}"
+  | .fail n bad => .error (atSite s!"the checker refuses step {n} from a loop head" (pc := bad.pc))
 
 /-- From the head to the fork on the counter: the states where a turn starts
     and where the loop is left. -/
@@ -2683,9 +2699,9 @@ def headFork (μ : Nat) (cb : Ctx) (size head : Nat) (f : CState) : Except Strin
   | .at _ atJumpi _ =>
     match cfork cb size atJumpi with
     | some (taken, exit) => .ok (taken, exit)
-    | none => .error s!"no branch on the counter at code offset {atJumpi.pc}"
+    | none => .error (atSite "no branch on the counter" (pc := atJumpi.pc))
   | .done _ => .error "a loop head returns"
-  | .fail n bad => .error s!"the checker refuses step {n} from a loop head, at code offset {bad.pc}"
+  | .fail n bad => .error (atSite s!"the checker refuses step {n} from a loop head" (pc := bad.pc))
 
 /-- A loop's head from the state that arrives at it, with what it keeps of
     memory: the literal words, and, where a turn is one piece, the bytes
@@ -2820,7 +2836,7 @@ def firstSteps (μ : Nat) (c : Ctx) (r : Reading) (s : CState) (name h : String)
     let rest ← next s' name' s!"h{i}" wit'
     return s!"({r.rule "seg_sound" "seg_to"} seg{i}{wr} {h} fun _ h{i} =>\n  {rest})"
   | .done n => throw s!"the code returns {n} steps into a piece that should go on"
-  | .fail n bad => throw s!"the checker refuses step {n} of a piece, at code offset {bad.pc}"
+  | .fail n bad => throw (atSite s!"the checker refuses step {n} of a piece" (pc := bad.pc))
 
 /-- Node `o` read down the choices this path has taken to a number that is
     not zero: each choice with the fact that decides it and the tag of the
@@ -2941,7 +2957,7 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
     modify fun w => { w with resume := some ⟨plan, state, start, facts⟩ }
     return s!"(k{factArgs facts} _ {proof})"
   let r := if r.tree then { r with budget := r.budget - 1 } else r
-  match plan, state, start, proof with
+  located (r.below.elim 0 (· + 1)) state.pc <| match plan, state, start, proof with
   -- In a turn that may leave, what a side knows is what its path knows.
   | .join, s, name, h =>
     match r.leave with
@@ -2990,7 +3006,7 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
           s!"      {r.kont} _ {held} (goes_on (r := r) (σ := σ) {r.ctx}_ok goes{i} {lv.proof})\n" ++
           s!"        (read_under {r.ctx}_ok read{i} {lv.proof} h{i}))"
     | .done n => throw s!"the code returns {n} steps into a turn of a loop"
-    | .fail n bad => throw s!"the checker refuses step {n} of a turn, at code offset {bad.pc}"
+    | .fail n bad => throw (atSite s!"the checker refuses step {n} of a turn" (pc := bad.pc))
   | .guard .., _, _, _ => throw "GUARD outside an array loop's head"
   | .direct .., _, _, _ => throw "direct turn needs the array checker"
   | .leaves .., _, _, _ => throw "LEAVES outside a loop's turn"
@@ -3006,7 +3022,7 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
       let cond := if (fork cond).isSome then cond else under c lv.facts lv.fuel cond
       let rule := if (cforkVal μ c cond atJumpi).isSome then "forkVal" else "turnJump"
       let some (sT, sE) := fork cond
-        | throw s!"no branch on node {cond} at code offset {atJumpi.pc}"
+        | throw (atSite "no branch on this node" (node := cond) (pc := atJumpi.pc))
       let i ← fresh
       let nameT ← addState sT
       let nameF ← addState sE
@@ -3021,7 +3037,7 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
       let more ← if rule == "turnJump" then inRegionCheck r i s sE name nameF "e" else pure ""
       return s!"({rule}_{if r.region.isSome then "in" else "to"} {r.ctx}_ok {r.q} fork{i}{wr}{more} {h}\n  (fun c{i} _ h{i} => {termT})\n  (fun c{i} _ h{i} => {termF}))"
     | .done n => throw s!"the code returns {n} steps into a piece that should branch"
-    | .fail n bad => throw s!"the checker refuses step {n} before a way out of a turn, at code offset {bad.pc}"
+    | .fail n bad => throw (atSite s!"the checker refuses step {n} before a way out of a turn" (pc := bad.pc))
   | .out steps wit, s, name, h => do
     let some lv := r.leave | throw "OUT outside a turn that leaves its loop by itself"
     if steps > 400 then
@@ -3033,7 +3049,7 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
       let nameL ← addState left
       addCheck s!"seg{i}" s!"segOk μ {r.ctx} {n} {name} {nameL} {← addWitness wit}"
       if !leaveOk μ c lv.next lv.size lv.stop lv.facts lv.fuel lv.exit left then
-        throw s!"a way out of a turn does not come to the loop's exit with what the kernel's turn leaves: it holds {left.tags.map tag} at {left.pc}, the exit {lv.exit.tags.map tag} at {lv.exit.pc}, knowing {lv.text}"
+        throw (atSite s!"a way out of a turn does not come to the loop's exit with what the kernel's turn leaves: it holds {left.tags.map tag}, the exit {lv.exit.tags.map tag}, knowing {lv.text}" (pc := left.pc))
       addCheck s!"leave{i}" s!"leaveOk μ {r.ctx} next{lv.i} {lv.size} {lv.stopText} {lv.text} {lv.fuel} {lv.nameE} {nameL}"
       let held ← lv.held c r.ctx s!"{i}"
       let wr ← inRegionCheck r i s left name nameL
@@ -3041,7 +3057,7 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
         s!"      have l{i} := leave_transfer (r := r) (σ := σ) {r.ctx}_ok leave{i} {lv.proof} h{i}\n" ++
         s!"      s{lv.i} _ {held} l{i}.1 l{i}.2)"
     | .done n => throw s!"the code returns {n} steps into a way out of a turn"
-    | .fail n bad => throw s!"the checker refuses step {n} of a way out of a turn, at code offset {bad.pc}"
+    | .fail n bad => throw (atSite s!"the checker refuses step {n} of a way out of a turn" (pc := bad.pc))
   | .ret steps wit, s, name, h => do
     if steps > 400 then
       return ← firstSteps μ c r s name h wit fun s' name' h' wit' =>
@@ -3051,7 +3067,7 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
       | throw "missing return convention"
     let outs := fn.outs
     if !retOk μ c r.kernel.outs r.args outs steps s wit then
-      throw s!"the checker refuses the end of a function: {steps} steps from code offset {s.pc} do not come to a JUMP to its return address over its results alone"
+      throw (atSite s!"the checker refuses the end of a function: {steps} steps do not come to a JUMP to its return address over its results alone" (pc := s.pc))
     let i ← fresh
     -- To the JUMP, a piece like any other; then the JUMP back.
     match advance μ c steps 0 s wit with
@@ -3069,22 +3085,22 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
     if steps > 400 then
       return ← firstSteps μ c r s name h wit fun s' name' h' wit' =>
         follow μ c r facts atJoin (.call f (steps - 400) wit' res rest) s' name' h'
-    let some fn := r.fns.find? (·.number == f) | throw s!"the plan has no function {f}"
-    let some first := res.head? | throw s!"a call of function {f} with no result"
-    let some (wcall _ args _) := c.node first | throw s!"node {first} is no result of a call"
+    let some fn := r.fns.find? (·.number == f) | throw (atSite "the plan does not have the function" (unit := some (f + 1)))
+    let some first := res.head? | throw (atSite "a call of the function with no result" (unit := some (f + 1)))
+    let some (wcall _ args _) := c.node first | throw (atSite "this node is no result of a call" (node := first))
     if r.span.isSome then throw "a call in a function that writes at an address is not followed yet"
     match advance μ c steps 0 s wit with
     | .at n atJump _ =>
       let ret := atJump.pc + 1
       -- What the function may write is no longer known, but what it left
       -- at the address it was given; the rest of what was remembered stays.
-      let some (region, exit) := (← get).regions.lookup f | throw s!"function {f} is called before it is followed"
-      let some body := bodyAt r.kernel.bodies f | throw s!"the kernel has no body {f} for a function"
+      let some (region, exit) := (← get).regions.lookup f | throw (atSite "the function is called before it is followed" (unit := some (f + 1)))
+      let some body := bodyAt r.kernel.bodies f | throw (atSite "the kernel does not have the function" (unit := some (f + 1)))
       let (d, land, after) := afterCall fn region exit body.next res atJump
       let onStack := if fn.at_.isSome then [] else res
       let (lo, hi) := fn.bounds
       if !callOk μ c f args fn.ins fn.outs onStack fn.entry ret region fn.span d lo hi exit body.next land atJump after then
-        throw s!"the checker refuses the call of function {f} at code offset {atJump.pc}"
+        throw (atSite "the checker refuses the call of the function" (unit := some (f + 1)) (pc := atJump.pc))
       let i ← fresh
       let nameJ ← addState atJump
       addCheck s!"seg{i}" s!"segOk μ {r.ctx} {n} {name} {nameJ} {← addWitness wit}"
@@ -3107,13 +3123,13 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
         s!"  {if r.region.isSome then "call_in" else "call_to"} {r.ctx}_ok {r.q} (args := {nats args}) (fncode{f} cd) ({r.calledAt s!"fnAt{f}"}) call{i}{sub} a{i} fun _ h{i} =>\n" ++
         s!"  {restTerm})"
     | .done n => throw s!"the code returns {n} steps into a piece that should call a function"
-    | .fail n bad => throw s!"the checker refuses step {n} before a call, at code offset {bad.pc}"
+    | .fail n bad => throw (atSite s!"the checker refuses step {n} before a call" (pc := bad.pc))
   | .turns b count size steps wit head order turn rest, s, name, h => do
     if steps > 400 then
       return ← firstSteps μ c r s name h wit fun s' name' h' wit' =>
         follow μ c r facts atJoin (.turns b count size (steps - 400) wit' head order turn rest) s' name' h'
-    let some body := bodyAt r.kernel.bodies b | throw s!"the kernel has no loop body {b}"
-    let some init := loopInit r.kernel.nodes b count | throw s!"the kernel has no loop on body {b}"
+    let some body := bodyAt r.kernel.bodies b | throw (atSite "the kernel has no loop" (unit := some (b + 1)))
+    let some init := loopInit r.kernel.nodes b count | throw (atSite "the kernel has no loop" (unit := some (b + 1)))
     match advance μ c steps 0 s wit with
     | .at n arrive _ =>
       let i ← fresh
@@ -3165,12 +3181,12 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
         throw "a loop whose turn requires, in a function, in a turn of a loop or over words its code does not see, is not followed yet"
       -- The kernel asks whether such a loop failed, by its first node.
       let askNode ← if !failing then pure none else do
-        let some x := loopNode r.kernel.nodes b count init 0 | throw s!"the kernel has no node for the loop on body {b}"
+        let some x := loopNode r.kernel.nodes b count init 0 | throw (atSite "the kernel has no node for the loop" (unit := some (b + 1)))
         if !r.asks.any (fun
             | .ran x' => x' == x
             | .ranIf _ x' => x' == x
             | _ => false) then
-          throw s!"the kernel does not ask whether the loop of node {x} failed, and its turn requires"
+          throw (atSite "the kernel does not ask whether the loop of this node failed, and its turn requires" (node := x))
         pure (some x)
       let aside := r.span.isSome || ((← get).asides && lost)
       let outer := r
@@ -3220,11 +3236,11 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
       -- A turn of a body that asks or stops knows nothing where it starts.
       let leaving ← if !ends then pure none else do
         if r.region.isSome then throw "a loop that stops in a function that writes at an address is not followed yet"
-        if body.next.length ≠ size then throw s!"loop body {b} leaves {body.next.length} words of a state of {size}"
+        if body.next.length ≠ size then throw (atSite s!"the loop leaves {body.next.length} words of a state of {size}" (unit := some (b + 1)))
         pure (some (Leaving.mk i body.next size breqs body.stop atHead exit nameE (cb.nodes + 1) []))
       let (turnTerm, nameB, back) ← match turn with
         | .back steps turnWit =>
-          if leaving.isSome then throw s!"a turn of loop body {b} asks or stops and is one piece: it tests nothing"
+          if leaving.isSome then throw (atSite "a turn of the loop asks or stops and is one piece: it tests nothing" (unit := some (b + 1)))
           match advance μ cb steps 0 start turnWit with
           | .at _ back _ =>
             let nameB ← addState back
@@ -3232,7 +3248,7 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
             let wrT ← inRegionCheck r i start back nameS nameB "t"
             pure (s!"{if r.region.isSome then "seg_in" else "seg_to"} inside{i}_ok {q} turn{i}{wrT} {hS} {kB}", nameB, back)
           | .done _ => throw "a loop body returns"
-          | .fail n bad => throw s!"the checker refuses step {n} of a loop body, at code offset {bad.pc}"
+          | .fail n bad => throw (atSite s!"the checker refuses step {n} of a loop body" (unit := some (b + 1)) (pc := bad.pc))
         | plan =>
           let inner : Reading := { r with
             tree := false, sem := s!"({below}) (wloopEnv {size} σ (r + 1)) nodes{i}", kernel := ⟨body.nodes, body.next, r.kernel.bodies, [], μ⟩,
@@ -3245,7 +3261,7 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
           | [] => throw "a turn of a loop does not come back to its test"
       addCheck s!"step{i}" s!"stepOk inside{i} next{i} {size} {nameH} {nameB}"
       if !stepOk cb body.next size atHead back then
-        throw s!"a turn of loop body {b} does not come back to the state at its test: a call in it forgets memory, so it may read no table"
+        throw (atSite "a turn of the loop does not come back to the state at its test: a call in it forgets memory, so it may read no table" (unit := some (b + 1)))
       -- A function's number names what it leaves of memory (`exit{f}`).
       let exitCheck := if r.fns.any (·.number == i) then s!"exitOf{i}" else s!"exit{i}"
       addCheck exitCheck s!"exitOk {r.ctx} inside{i} {b} {count} {initText} {size} {nameE} {nameN}"
@@ -3320,7 +3336,7 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
         return s!"({r.rule "seg_sound" "seg_to"} seg{i}{wr} {h} fun _ a{i} =>\n  {if r.region.isSome then "under_in" else "under_to"} {r.q} under{i} a{i}\n" ++
           s!"  (fun _ hQ{i} _ p{i} kont{i} => {looped s!"p{i}"}\n    kont{i} _ {out}{closing})\n  fun _ u{i} =>\n  {restTerm})"
     | .done n => throw s!"the code returns {n} steps into a piece that should reach a loop"
-    | .fail n bad => throw s!"the checker refuses step {n} before a loop, at code offset {bad.pc}"
+    | .fail n bad => throw (atSite s!"the checker refuses step {n} before a loop" (pc := bad.pc))
   | .last steps wit, s, name, h => do
     if r.back.isSome then throw "the code returns inside a function or a turn of a loop"
     -- A long last piece is cut like any other.
@@ -3333,7 +3349,7 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
         let rest ← follow μ c r facts atJoin (.last (steps - 400) wit') s' name' s!"h{i}"
         return s!"(seg_sound ctx_ok seg{i} {h} fun _ h{i} =>\n  {rest})"
       | .done n => throw s!"the code returns after {n} steps, sooner than its plan says"
-      | .fail n bad => throw s!"the checker refuses step {n} of the last piece, at code offset {bad.pc}"
+      | .fail n bad => throw (atSite s!"the checker refuses step {n} of the last piece" (pc := bad.pc))
     else
     if r.mode.dynamic then
       let .at n endState _ := advance μ c steps 0 s wit | throw "cannot reach dynamic return"
@@ -3349,8 +3365,8 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
       let i ← fresh
       addCheck s!"last{i}" s!"lastOk μ ctx {n} {name} {← addWitness wit}"
       return s!"({r.lastRule} ctx_ok last{i} {h} {← r.held facts})"
-    | .at n bad _ => throw s!"the code does not return within {n} steps of offset {bad.pc}"
-    | .fail n bad => throw s!"the checker refuses step {n} of the last piece, at code offset {bad.pc}"
+    | .at n bad _ => throw (atSite s!"the code does not return within {n} steps" (pc := bad.pc))
+    | .fail n bad => throw (atSite s!"the checker refuses step {n} of the last piece" (pc := bad.pc))
   | .seg steps wit rest, s, name, h => do
     if steps = 0 then
       follow μ c r facts atJoin rest s name h
@@ -3365,7 +3381,7 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
         let rest ← follow μ c r facts atJoin (.seg (steps - size) wit' rest) s' name' s!"h{i}"
         return s!"({r.rule "seg_sound" "seg_to"} seg{i}{wr} {h} fun _ h{i} =>\n  {rest})"
       | .done n => throw s!"the code returns {n} steps into a piece that should go on"
-      | .fail n bad => throw s!"the checker refuses step {n} of a piece, at code offset {bad.pc}"
+      | .fail n bad => throw (atSite s!"the checker refuses step {n} of a piece" (pc := bad.pc))
   | .both x y steps wit rest, s, name, h => do
     if r.back.isSome then throw "combined requirements outside the main code"
     let .at n before _ := advance μ c steps 0 s wit | throw "cannot reach combined requirements"
@@ -3400,7 +3416,7 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
         let cond := if (fork cond).isSome then cond else under c lv.facts lv.fuel cond
         let rule := if (cforkVal μ c cond atJumpi).isSome then "forkVal" else "turnJump"
         let some (sT, sE) := fork cond
-          | throw s!"no branch on node {cond} at code offset {atJumpi.pc}"
+          | throw (atSite "no branch on this node" (node := cond) (pc := atJumpi.pc))
         let i ← fresh
         let nameT ← addState sT
         let nameE ← addState sE
@@ -3409,8 +3425,8 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
           | .at _ atRevert _ =>
             match crevert c atRevert with
             | some data => pure data
-            | none => throw s!"no REVERT the checker can read at code offset {atRevert.pc}"
-          | _ => throw s!"the checker does not reach the REVERT of the requirement on node {cond}"
+            | none => throw (atSite "no REVERT the checker can read" (pc := atRevert.pc))
+          | _ => throw (atSite "the checker does not reach the REVERT of the requirement on this node" (node := cond))
         addCheck s!"revert{i}" s!"revertOk μ {r.ctx} {revert} {nameE} [] {bytes data}"
         let side (nz : Bool) : Leaving := { lv with known := lv.known ++ [(cond, nz, s!"c{i}")] }
         let fails ← (side false).failsAt c r.ctx s!"{i}" data
@@ -3420,7 +3436,7 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
         return s!"({rule}_{if r.region.isSome then "in" else "to"} {r.ctx}_ok {r.q} fork{i}{wr}{more} {h}\n  (fun c{i} _ h{i} => {restTerm})\n" ++
           s!"  (fun c{i} _ h{i} => {if r.region.isSome then s!"abort{lv.i} _ " else ""}(revert_in (x{lv.i} _ {fails}) (revert_sound {r.ctx}_ok revert{i} h{i}))))"
       | .done n => throw s!"the code returns {n} steps into a piece that should test a requirement"
-      | .fail n bad => throw s!"the checker refuses step {n} before a requirement of a turn, at code offset {bad.pc}"
+      | .fail n bad => throw (atSite s!"the checker refuses step {n} before a requirement of a turn" (pc := bad.pc))
     else
     match advance μ c steps 0 s wit with
     | .at n atJumpi _ =>
@@ -3440,9 +3456,9 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
         | none => do
           let (dest, top, below) ← match atJumpi.tags with
             | dest :: top :: below => pure (dest, top, below)
-            | _ => throw s!"no branch on node {cond} at code offset {atJumpi.pc}"
+            | _ => throw (atSite "no branch on this node" (node := cond) (pc := atJumpi.pc))
           let some chain := readAs μ c facts top cond
-            | throw s!"no branch on node {cond} at code offset {atJumpi.pc}"
+            | throw (atSite "no branch on this node" (node := cond) (pc := atJumpi.pc))
           let (nameJ, before) ← if n = 0 then pure (name, "") else do
             let nameJ ← addState atJumpi
             addCheck s!"seg{i}" s!"segOk μ ctx {n} {name} {nameJ} {← addWitness wit}"
@@ -3458,7 +3474,7 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
             nameR := nameN
             atR := next
           let some (sT, sE) := cforkVal μ c cond atR
-            | throw s!"no branch on node {cond} at code offset {atJumpi.pc}"
+            | throw (atSite "no branch on this node" (node := cond) (pc := atJumpi.pc))
           let nameT ← addState sT
           let nameE ← addState sE
           addCheck s!"fork{i}" s!"{rule}Ok μ ctx 0 {nameR} {cond} {nameT} {nameE} []"
@@ -3468,8 +3484,8 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
         | .at _ atRevert _ =>
           match crevert c atRevert with
           | some data => pure data
-          | none => throw s!"no REVERT the checker can read at code offset {atRevert.pc}"
-        | _ => throw s!"the checker does not reach the REVERT of the requirement on node {cond}"
+          | none => throw (atSite "no REVERT the checker can read" (pc := atRevert.pc))
+        | _ => throw (atSite "the checker does not reach the REVERT of the requirement on this node" (node := cond))
       addCheck s!"revert{i}" s!"revertOk μ ctx {revert} {nameE} [] {bytes data}"
       -- A node this path has required already is not zero here: the
       -- second test of it cannot fail, whatever it would revert with,
@@ -3483,7 +3499,7 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
       return s!"({before}{rule}_sound ctx_ok fork{i} {h}\n  (fun c{i} _ h{i} => {restTerm})\n" ++
         s!"  (fun c{i} _ h{i} => {r.revertRule} {failing} (revert_sound ctx_ok revert{i} h{i})))"
     | .done n => throw s!"the code returns {n} steps into a piece that should test a requirement"
-    | .fail n bad => throw s!"the checker refuses step {n} before a requirement, at code offset {bad.pc}"
+    | .fail n bad => throw (atSite s!"the checker refuses step {n} before a requirement" (pc := bad.pc))
   | .loop b count size steps wit head order turn turnWit rest, s, name, h => do
     if steps > 400 then
       return ← firstSteps μ c r s name h wit fun s' name' h' wit' =>
@@ -3498,14 +3514,14 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
     let ends := ((bodyAt r.kernel.bodies b).map (!·.isPlain)).getD false
     if r.back.isSome || aside || ends || (← get).asides then
       return ← follow μ c r facts atJoin (.turns b count size steps wit head order (.back turn turnWit) rest) s name h
-    let some body := bodyAt r.kernel.bodies b | throw s!"the kernel has no loop body {b}"
-    let some init := loopInit r.kernel.nodes b count | throw s!"the kernel has no loop on body {b}"
+    let some body := bodyAt r.kernel.bodies b | throw (atSite "the kernel has no loop" (unit := some (b + 1)))
+    let some init := loopInit r.kernel.nodes b count | throw (atSite "the kernel has no loop" (unit := some (b + 1)))
     match advance μ c steps 0 s wit with
     | .at n arrive _ =>
       let i ← fresh
       let cb : Ctx := ⟨ofList body.nodes, body.nodes.length, c.table, c.stop, c.code, []⟩
       let atHead := headState arrive size order
-      let (taken, exit, back) ← turnFrom μ cb size head turn turnWit atHead
+      let (taken, exit, back) ← (turnFrom μ cb size head turn turnWit atHead).mapError (atSite · (unit := some (b + 1)))
       -- After the loop the state is the kernel's `wloop` nodes.
       let mut afterTags : List Tag := []
       for t in exit.tags do
@@ -3541,7 +3557,7 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
         s!"  loop_sound (Lb := loopsBelow μ cd {r.bodies} {b}) inside{i}_ok fork{i} turn{i} step{i} (den μ cd {r.sem} {count}) _ _\n" ++
         s!"    (entry_transfer ctx_ok inside{i}_ok entry{i} a{i}) fun _ d{i} =>\n  {restTerm})"
     | .done n => throw s!"the code returns {n} steps into a piece that should reach a loop"
-    | .fail n bad => throw s!"the checker refuses step {n} before a loop, at code offset {bad.pc}"
+    | .fail n bad => throw (atSite s!"the checker refuses step {n} before a loop" (pc := bad.pc))
   | .fork cond steps wit other taken ites asked rest named, s, name, h => do
     if steps > 400 then
       return ← firstSteps μ c r s name h wit fun s' name' h' wit' =>
@@ -3552,7 +3568,7 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
       let reversed := if r.back.isNone then reversedFork μ c cond atJumpi else none
       let rule := if reversed.isSome then "reversedFork" else "forkVal"
       let some (sT, sE) := reversed <|> cforkVal μ c cond atJumpi
-        | throw s!"no branch on node {cond} at code offset {atJumpi.pc}"
+        | throw (atSite "no branch on this node" (node := cond) (pc := atJumpi.pc))
       let i ← fresh
       let nameT ← addState sT
       let nameE ← addState sE
@@ -3584,7 +3600,7 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
           let here : Leaving := { lv with known := fs.map fun f => (f.node, f.nz, f.name) }
           for (req, k) in asked.zipIdx do
             if !knowsOk c here.facts here.fuel req true then
-              throw s!"a side of the branch on node {cond} neither tests the requirement on node {req} nor knows that it holds"
+              throw (atSite "a side of the branch on this node neither tests a requirement that the kernel asks nor knows that it holds" (node := cond))
             let check := s!"held{i}{if nz then "t" else "f"}x{k}"
             addCheck check s!"knowsOk {r.ctx} {here.text} {here.fuel} {req} true"
             held := held ++ s!" (knows_sound {r.ctx}_ok {check} {here.proof})"
@@ -3592,17 +3608,17 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
         for req in asked do
           match fs.find? fun f => f.node == req && f.nz with
           | some f => held := held ++ s!" {f.name}"
-          | none => throw s!"a side of the branch on node {cond} neither tests the requirement on node {req} nor knows that it holds"
+          | none => throw (atSite "a side of the branch on this node neither tests a requirement that the kernel asks nor knows that it holds" (node := cond))
         for (x, under) in ran do
           match under with
           | none =>
             match fs.find? fun f => f.ran == some x && !f.under with
             | some f => held := held ++ s!" {f.name}"
-            | none => throw s!"a side of the branch on node {cond} does not run the loop of node {x}, which the kernel asks about"
+            | none => throw (atSite "a side of the branch on this node does not run a loop that the kernel asks about" (node := cond))
           | some u =>
             match passed fs u x with
             | some p => held := held ++ s!" {p}"
-            | none => throw s!"a side of the branch on node {cond} neither runs the loop of node {x} nor finds node {u} zero"
+            | none => throw (atSite "a side of the branch on this node neither runs a loop that the kernel asks about nor finds its condition zero" (node := cond))
         -- In a function the join is a step of the same proof, with what the function was given in reach.
         let join := if r.back.isSome then s!"join{i}" else if r.tree then s!"join{i}{held}" else s!"join{i} cd {known}{held}"
         return s!"({join} _ (choose_sound {r.ctx}_ok c{i} choose{i}{if nz then "t" else "f"} {hEnd}))"
@@ -3622,7 +3638,7 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
           pure (ne, e, nt, t)
         | _ => throw "a side of a branch does not reach its join"
       if endT.pc ≠ endE.pc ∨ endT.tags.length ≠ endE.tags.length then
-        throw s!"the sides of the branch on node {cond} do not meet"
+        throw (atSite "the sides of the branch on this node do not meet" (node := cond))
       -- Where the sides wrote memory differently, the join remembers what
       -- both find the same.
       -- A slot the sides hold differently is the choice of the join whose
@@ -3634,7 +3650,7 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
           if a = b then .ok a else
           match ites.find? fun o => slotChoose μ c cond true (.is o) a && slotChoose μ c cond false (.is o) b with
           | some o => .ok (.is o)
-          | none => .error s!"the sides of the branch on node {cond} hold a slot that no choice of its join gives"
+          | none => .error (atSite "the sides of the branch on this node hold a slot that no choice of its join gives" (node := cond))
       let tags ← (List.zip endT.tags endE.tags).mapM fun (a, b) => slot a b
       -- A choice both of whose sides are one value has its name where the
       -- plan says: the sides hold that slot alike.
@@ -3677,7 +3693,7 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
         { w with joins := w.joins.take before ++ w.joins.drop (before + sides) ++ [text] ++ inside }
       return s!"({rule}_sound ctx_ok fork{i} {h}\n  (fun c{i} _ h{i} => {haveT}{termT})\n  (fun c{i} _ h{i} => {haveE}{termE}))"
     | .done n => throw s!"the code returns {n} steps into a piece that should branch"
-    | .fail n bad => throw s!"the checker refuses step {n} before a branch, at code offset {bad.pc}"
+    | .fail n bad => throw (atSite s!"the checker refuses step {n} before a branch" (pc := bad.pc))
   | .ways sel ite steps wit sides rest, s, name, h => do
     if steps > 400 then
       return ← firstSteps μ c r s name h wit fun s' name' h' wit' =>
@@ -3685,8 +3701,8 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
     match advance μ c steps 0 s wit with
     | .at n atJump _ =>
       let some (sel', states) := cways c atJump
-        | throw s!"no jump by a node at code offset {atJump.pc}"
-      if sel' ≠ sel ∨ sides.length < 2 then throw s!"the jump at code offset {atJump.pc} is by node {sel'}, not {sel}"
+        | throw (atSite "no jump by a node of the kernel" (pc := atJump.pc))
+      if sel' ≠ sel ∨ sides.length < 2 then throw (atSite "the jump is by another node than the plan says" (pc := atJump.pc))
       -- The chain of tests, from node `ite`: each its `ite`, its test and
       -- the number the node is compared with.
       let depth := sides.length - 1
@@ -3696,10 +3712,10 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
         match c.node at_ with
         | some (.ite e _ y) =>
           let some k := (List.range (states.length - 1)).find? fun k => eqNum c e sel k
-            | throw s!"node {e} is no test of node {sel} against a number the jump tells apart"
+            | throw (atSite "this node is no test against a number that the jump tells apart" (node := e))
           links := links.push (at_, e, k)
           at_ := y
-        | _ => throw s!"node {at_} is no branch of the chain the jump stands for"
+        | _ => throw (atSite "this node is no branch of the chain the jump stands for" (node := at_))
       let i ← fresh
       let nameAt ← addState atJump
       -- A state for each place: several values of the node lead to one.
@@ -3733,7 +3749,7 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
       let mut terms : Array String := #[]
       for (plan, j) in sides.zipIdx do
         let some v := (List.range states.length).find? fun v => sideOf v == j
-          | throw s!"no value of node {sel} leads to side {j} of the jump at code offset {atJump.pc}"
+          | throw (atSite s!"no value of this node leads to side {j} of the jump" (node := sel) (pc := atJump.pc))
         let own : List Fact := (List.range (min (j + 1) depth)).map fun k =>
           ⟨s!"c{i}x{k}", (links[k]?.map (·.2.1)).getD 0, k == j, none, false⟩
         terms := terms.push (← followTree μ c r (facts ++ own) (side j) plan (states.getD v atJump) (names.getD v "") s!"h{i}")
@@ -3744,7 +3760,7 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
         pure (all.take sides.length).reverse
       let some (_, end0) := ends.head? | throw "a jump by a node with no side"
       if ends.any fun (_, e) => e.pc ≠ end0.pc ∨ e.tags.length ≠ end0.tags.length then
-        throw s!"the sides of the jump by node {sel} do not meet"
+        throw (atSite "the sides of the jump by this node do not meet" (node := sel))
       -- A slot the sides do not all hold the same is the chain's value;
       -- memory is what every side finds the same.
       let same (k : Nat) : Bool := ends.all fun (_, e) => e.tags[k]? == end0.tags[k]?
@@ -3798,7 +3814,7 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
         { w with joins := w.joins.take before ++ w.joins.drop (before + inner) ++ [text] ++ inside }
       return s!"(ways_sound ctx_ok ways{i} {h}\n  {ways})"
     | .done n => throw s!"the code returns {n} steps into a piece that should jump by a node"
-    | .fail n bad => throw s!"the checker refuses step {n} before a jump by a node, at code offset {bad.pc}"
+    | .fail n bad => throw (atSite s!"the checker refuses step {n} before a jump by a node" (pc := bad.pc))
 
 end
 
@@ -3807,7 +3823,7 @@ end
     its own. -/
 def functionText (μ : Nat) (bodies : List Body) (c : Ctx) (main : Reading) (fn : FnPlan) : GenM String := do
   let f := fn.number
-  let some body := bodyAt bodies f | throw s!"the kernel of words has no body {f} for a function"
+  let some body := bodyAt bodies f | throw (atSite "the kernel of words does not have the function" (unit := some (f + 1)))
   let cf : Ctx := ⟨ofList body.nodes, body.nodes.length, c.table, c.stop, c.code, []⟩
   let below := s!"(loopsBelow μ cd lowBodies {f})"
   let reading : Reading := { main with
@@ -3817,13 +3833,13 @@ def functionText (μ : Nat) (bodies : List Body) (c : Ctx) (main : Reading) (fn 
   let nats (l : List Nat) := list (l.map toString)
   let start : CState := ⟨fn.entry, fn.tags, []⟩
   if !(paramFree fn.args body.nodes && paramFree (fn.args + 1) body.nodes) then
-    throw s!"function {f} reads a parameter after its arguments"
+    throw (atSite "the function reads a parameter after its arguments" (unit := some (f + 1)))
   let (lo, hi) := fn.bounds
   let before : Written ← get
   modify fun w => { w with defs := "", checks := "", wrote := [], exit := none, lastMem := none }
   let term ← followTree μ cf reading [] (fun _ _ _ _ => throw "JOIN in a function") fn.plan start s!"enter{f}" "h"
   let written : Written ← get
-  let some (exitName, exit) := written.exit | throw s!"function {f} comes to no JUMP back"
+  let some (exitName, exit) := written.exit | throw (atSite "the function comes to no JUMP back" (unit := some (f + 1)))
   -- What the function may write: where the writes of its pieces lie, those
   -- of the functions it calls among them.
   let region ← match regionOf written.wrote [] with

@@ -3852,7 +3852,7 @@ def main (args : List String) : IO UInt32 :=
         plan.replace(caller, &format!("{prefix} 3 1")),
     )
     .unwrap();
-    assert!(generate("bad.plan", false).contains("no call of function 1"));
+    assert!(generate("bad.plan", false).contains("TARN_SITE unit=2 node=? pc=36: no call of the function"));
 }
 
 fn damaged_exits(code: &[u8]) -> impl Iterator<Item = (usize, String)> + '_ {
@@ -4256,6 +4256,40 @@ fn split_pgo_replays_and_pins_each_winner() {
     }
 }
 
+// A witness that the generator refuses, in Main and in a satellite. No error
+// shows a number of the copy, and each names the frame that was changed.
+#[test]
+#[ignore = "requires Lake"]
+fn a_refused_witness_names_its_frame_and_line() {
+    // Arrange
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    fixture(dir, "tests/fixtures/satellite-loop", |_| {});
+    tarn(dir, &["build", "--opt-jobs", "1"], true);
+    for (file, row, changed, place) in [
+        ("sat_0", "RET 30 : 4 5", "RET 30 : 5 5", "src/Main.lean:14:16 in cubeAt: the checker refuses the instruction AND"),
+        ("sat_0", "CALL 3 13 :", "CALL 3 12 :", "src/Main.lean:14:16 in cubeAt: the call of the function is not at its entry"),
+        ("sat_0", "BODY 2 : 9", "BODY 1 : 9", "src/Main.lean:26:2 in cubeSum (loop in `for i in [0:4] do`): a turn of the loop"),
+        ("tableSums", "RET 26 : 4 5", "RET 26 : 5 5", "src/Main.lean:10:16 in squareAt: the checker refuses the instruction AND"),
+    ] {
+        let plan = dir.join(format!(".tarn/out/{file}.plan"));
+        let honest = fs::read_to_string(&plan).unwrap();
+        assert_eq!(honest.matches(row).count(), 1, "{honest}");
+        fs::write(&plan, honest.replace(row, changed)).unwrap();
+
+        // Act
+        let log = tarn(dir, &["verify"], false);
+        fs::write(&plan, honest).unwrap();
+
+        // Assert
+        assert!(log.contains(place), "{place}\nin\n{log}");
+        for raw in ["TARN_", "unit ", "code offset", "body ", ".lit"] {
+            assert!(!log.contains(raw), "{raw} in\n{log}");
+        }
+    }
+    tarn(dir, &["verify"], true);
+}
+
 // The satellite has no satellite of its own and hashes no calldata. Only its
 // plan says that the loop and the leaf take the scratch address.
 #[test]
@@ -4304,9 +4338,9 @@ fn satellite_loop_passes_scratch_to_a_word_leaf() {
     // function without the cursor, and a leaf that takes a word after it.
     // (The leaf without it is the same state, as this cursor is a literal.)
     let forgeries = [
-        ("LOOP ", " 3 4 ", " 3 3 ", "on body 4"),
+        ("LOOP ", " 3 4 ", " 3 3 ", "in cubeSum (loop in `for i in [0:4] do`): no loop of the kernel"),
         ("FN 5 ", " 2 1", " 1 1", "the checker refuses the instruction"),
-        ("FN 3 ", " 2 1", " 3 1", "no call of function 3"),
+        ("FN 3 ", " 2 1", " 3 1", "in cubeAt: no call of the function"),
     ];
     for (start, own, wrong, why) in forgeries {
         let forged = plan.replace(line(start), &line(start).replacen(own, wrong, 1));

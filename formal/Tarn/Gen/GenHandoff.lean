@@ -120,16 +120,16 @@ def edgeProof (ns codeHex : String) (start stop depth : Nat) : Except String Str
       ops := #[]
       block := ""
       continue
-    let some (op,d) := c.instr pc | throw s!"no instruction at {pc}"
+    let some (op,d) := c.instr pc | throw (atSite "no instruction" (pc := pc))
     let v := s!"v{pc}"
     let mut rhs := ""
     match op, stack with
     | .push k, _ => stack := toString k :: stack
     | .dup j, _ =>
-      let some x := stack[j-1]? | throw s!"short DUP at {pc}"
+      let some x := stack[j-1]? | throw (atSite "short DUP" (pc := pc))
       stack := x :: stack
     | .swap j, x :: _ =>
-      let some y := stack[j]? | throw s!"short SWAP at {pc}"
+      let some y := stack[j]? | throw (atSite "short SWAP" (pc := pc))
       stack := (stack.set j x).set 0 y
     | .pop, _ :: xs => stack := xs
     | .gt, a :: b :: xs => rhs := s!"if {b} < {a} then 1 else 0"; stack := v::xs
@@ -142,7 +142,7 @@ def edgeProof (ns codeHex : String) (start stop depth : Nat) : Except String Str
     | .mload, a :: xs => rhs := s!"loadWord {mem} {a}"; stack := v::xs
     | .mstore, a :: b :: xs => rhs := s!"storeWord {mem} {a} {b}"; mem := v; stack := xs
     | .jumpdest, _ => pure ()
-    | _, _ => throw s!"unsupported shuffle or stack underflow at {pc}"
+    | _, _ => throw (atSite "unsupported shuffle or stack underflow" (pc := pc))
     if !rhs.isEmpty then
       defs := defs ++ s!"    let {v} := {rhs}\n"
       intros := intros.push v
