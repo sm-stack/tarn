@@ -76,13 +76,27 @@ impl Effect {
         }
     }
 
-    /// Whether memory holds something else after it than before, but for the
-    /// words of a log, which `Builder::store_words` counts. A call names no
-    /// output, and yet nothing is taken to be there after one.
-    pub fn writes_memory(self) -> bool {
+    /// Whether nothing is known of memory after it: bytes of the calldata or
+    /// of a code are copied there, or the frame ends. The words of the
+    /// others are counted where they are stored (`Builder::store_words`),
+    /// and a call names no output window.
+    pub fn forgets(self) -> bool {
         use Effect::*;
-        matches!(self, Finish | Return | Recover | Call(_) | CallCode(_) | Delegate(_) | Static(_) | Create(_) | Create2(_)
-            | ReplyWord | Relay | Bubble | Revert | CodeCopy(_) | CodeWord(_) | SelfDestruct | CodeArg(_) | Deploy)
+        match self {
+            Call(form) | CallCode(form) | Delegate(form) | Static(form) | Create(form) | Create2(form) =>
+                !matches!(form, Form::Words | Form::Typed),
+            _ => matches!(self, Finish | Return | Relay | Bubble | Revert | CodeCopy(_) | CodeWord(_) | SelfDestruct | Deploy),
+        }
+    }
+
+    /// Where its own result lies in memory after it: the word it copies
+    /// there and reads back.
+    pub fn result_at(self) -> Option<usize> {
+        match self {
+            Effect::Recover => Some(128),
+            Effect::ReplyWord | Effect::CodeArg(_) => Some(0),
+            _ => None,
+        }
     }
 
     /// Whether an arm ends here with what it returns or reverts with.

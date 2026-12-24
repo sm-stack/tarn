@@ -133,8 +133,8 @@ theorem rejectJoined {arms g w l code c a salt x j p b n r s goal} :
 
 end Verified
 
-/-! What memory held before a creation is not known after it, and a read is
-not made before it. Assembled by hand: slot 0 is read after a creation whose
+/-! A creation from words leaves memory as it was, and what is stored after it
+counts. A read is not made before it. Assembled by hand: slot 0 is read after a creation whose
 one word of initcode is 5. -/
 namespace Hoisted
 
@@ -147,6 +147,8 @@ private def inOrder := words ++ [0xf0,0x50, 0x5f,0x54] ++ answer
 private def hoisted := [0x5f,0x54] ++ words ++ [0xf0,0x50] ++ answer
 /-- Returns the word at 0 as the creation left it. -/
 private def remembered := words ++ [0xf0,0x50, 0x5f,0x54,0x50, 0x60,32,0x5f,0xf3]
+/-- The same, after the new address was stored over it. -/
+private def overwritten := words ++ [0xf0,0x5f,0x52, 0x5f,0x54,0x50, 0x60,32,0x5f,0xf3]
 
 private def node (i : Nat) (tag : Tarn.Kernel.Tag) : Tarn.Kernel.Entry := .node ⟨i,tag,[]⟩
 private def witness : Witness :=
@@ -160,9 +162,11 @@ theorem rejectHoisted (spans : List (Nat × Span)) :
     accepts (entry 3) witness (layout spans) hoisted = false := by
   revert spans
   decide +kernel
-theorem rejectRemembered (spans : List (Nat × Span)) :
-    spans ∈ (List.range 6).map (fun n => [(0,⟨6,[]⟩),(9,⟨2,[]⟩),(12,⟨n,[]⟩)]) →
-    accepts (entry 0) witness (layout spans) remembered = false := by
+theorem acceptRemembered :
+    accepts (entry 0) witness (layout [(0,⟨6,[]⟩),(9,⟨2,[]⟩),(12,⟨3,[]⟩)]) remembered = true := by decide +kernel
+theorem rejectOverwritten (spans : List (Nat × Span)) :
+    spans ∈ (List.range 6).map (fun n => [(0,⟨6,[]⟩),(9,⟨3,[]⟩),(13,⟨n,[]⟩)]) →
+    accepts (entry 0) witness (layout spans) overwritten = false := by
   revert spans
   decide +kernel
 

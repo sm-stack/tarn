@@ -181,14 +181,39 @@ pub(super) fn run(
 
 /// With `tidy`, an operand nothing reads afterwards is moved and never
 /// copied, so that no dead copy of it stays on the stack: for where what is
-/// left under the operands cannot be popped later.
+/// left under the operands cannot be popped later. A word that is read after
+/// a call stays on the stack if it can, since what is in memory comes back
+/// for a load each.
 pub(super) fn run_with(
+    ops: &[Op],
+    beam: Vec<State>,
+    need: &mut Vec<u32>,
+    p: u32,
+    opt: &Options,
+    tidy: bool,
+) -> Result<Vec<State>, LayoutError> {
+    if opt.places > 0 && ops.iter().any(Op::calls_out) {
+        let mut left = need.clone();
+        match run_past(ops, beam.clone(), &mut left, p, opt, tidy, false) {
+            Err(LayoutError::StackDepth(_)) => {}
+            done => {
+                *need = left;
+                return done;
+            }
+        }
+    }
+    run_past(ops, beam, need, p, opt, tidy, true)
+}
+
+/// `across`: words may be in memory during a call.
+fn run_past(
     ops: &[Op],
     mut beam: Vec<State>,
     need: &mut Vec<u32>,
     p: u32,
     opt: &Options,
     tidy: bool,
+    across: bool,
 ) -> Result<Vec<State>, LayoutError> {
     if opt.beam == 0 || beam.is_empty() {
         return Err("empty scheduling beam".into());
@@ -212,9 +237,9 @@ pub(super) fn run_with(
                 .for_each(|v| reads.entry(v).or_default().push(i));
         }
     }
-    // The instructions a spilled word does not outlive.
+    // The instructions no word is spilled over.
     let losses: Vec<usize> = (0..ops.len())
-        .filter(|&i| opt.places > 0 && ops[i].forgets())
+        .filter(|&i| opt.places > 0 && (ops[i].forgets() || !across && ops[i].calls_out()))
         .collect();
     for (i, op) in ops.iter().enumerate() {
         if WORK.with(|work| work.get()) > opt.limit {

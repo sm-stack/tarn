@@ -1016,8 +1016,9 @@ Runs cd pre (code ++ child) (dispatch cd pre)
   `embed` the words are stored where the child ends, and one CODECOPY brings
   the child. The rule fixes its three operands: the size of the child, the end
   of the checked code and 0. No other CODECOPY passes there.
-- What follows is checked for every answer. No fact about memory survives, so
-  a second creation writes its initcode again. No effect or read crosses it.
+- What follows is checked for every answer. Memory is known after it as after
+  [a call](#memory-from-one-path-to-the-next): an initcode of words stays, and
+  after an `embed` nothing does. No effect or read crosses it.
 - The return buffer after it is the creation's. After a success it is empty.
 - A creation may stand in a loop or before a join, as a call may.
 - An entry embeds one child. A constructor embeds none, since the bytes after
@@ -1619,14 +1620,21 @@ keeps that list where nothing is written:
   asks for it of the way in and of the end of every turn, and only of words
   that no turn binds. A word that is stored before the loop is then not stored
   in a turn, and a call without a turn has it after the loop as well.
+- **A call or a creation whose input is words.** The code stores them where
+  the checker sees it, and the output window is empty (`writeReply` of no
+  bytes), so all of memory is known after it as before.
+- **A word that a rule copies.** A word of a reply or after the code is known
+  where it was copied to, and the answer of ecrecover at 128. What lies beside
+  it stays.
 
 Where the arms of a `branch` meet, nothing is known of memory. Nor is it after
-a call, a creation, ecrecover, or a copy of code, calldata or a reply. A
+an input of as many bytes as the caller says (`whole` and `tail`), an image
+that is copied for a creation, or a copy of the code of an account. A
 write over a known word ends what was known of that word, one byte as well.
 
 The optimizer holds the same facts in `Builder::held` and leaves out a store
-of what is there. It spills no word that is read after one of these, and none
-into the words that an effect stores
+of what is there. It spills no word that is read after an effect that leaves
+nothing (`Effect::forgets`), and none into the words that an effect stores
 ([layout](../../../docs/design/layout.md#spills-and-scratch)).
 `Builder::enter_turns` stores a word before the head where the turns
 and the code after the last turn both store it at one place. A word that only
@@ -1663,11 +1671,10 @@ What is refused, in [Test/Tx/Memory](../../Test/Tx/Memory.lean) unless named:
 | Memory at the head | not stored on the way in, written over in a turn, a word that a turn binds; `rejectMemory`, `rejectStaleMemory`, `rejectBaseSlot` in batch |
 | A word on the stack at the head | the index as one that stays; `rejectHoistedAddress` in batch |
 | A test before the loop | `aheadOk each`: it reverts a call without a turn |
-| Memory after a call in a turn | a head that still says what was stored before the loop, `called` |
+| Memory after a call | a word that the input went over, whole or by one byte, `called`; any word after a `whole`, a `tail` or an image, `left` |
 | The XOR for an EQ | the XOR of other words or of the same two in the other order, SUB, an EQ for the XOR, in [Test/Tx/Fork](../../Test/Tx/Fork.lean) |
 
-A loop in a loop, words that go from one arm to the other, and the memory of a
-loop whose turns call are not covered.
+A loop in a loop and words that go from one arm to the other are not covered.
 
 ### Joins, loops and results
 

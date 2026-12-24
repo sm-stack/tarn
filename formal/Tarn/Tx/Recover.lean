@@ -32,7 +32,8 @@ def recovered (cd : TxCall) (xs : List Nat) (k : List Nat → Nat → Run) : Run
   | some bs => k bs (firstWord bs)
 
 /-- Each instruction with its offset and the offset after it. The input is
-    at 0, the output at 128. `d` is where status one goes on. -/
+    at 0, the output at 128, and no other byte of memory changes. `d` is where
+    status one goes on. -/
 def recoverCode (d : Nat) : List (Nat × Instr × Nat) :=
   [(0,.push 0,1),(1,.push 128,3),(3,.mstore,4),(4,.push 32,6),(6,.push 128,8),(8,.push 128,10),
    (10,.push 0,11),(11,.push 1,13),(13,.push 0,14),(14,.not,15),(15,.staticcall,16),
@@ -46,7 +47,7 @@ def recover (g : Nodes) (w : Witness) (code : List Nat) (s : CState) (xs : List 
       isDest code (s.pc+23) = true ∧ xs.length = 4 ∧ allBelowB g.length xs = true ∧
       checkOuts P (bare w.low) s.mem 0 (xs.map w.atN) = true ∧
       (bare w.low).node r = some (.wvar j) ∧ fresh w.low j r s.tags = true then
-    some ⟨s.pc+27,.is r :: s.tags,[]⟩
+    some ⟨s.pc+27,.is r :: s.tags,Seg.word 128 (.is r) :: remember (live r) s.mem⟩
   else none
 
 theorem recover_ok {z g w code cd} {ex : Extra} {s xs j t} {k : List Nat → Tail} (v : Valid g w)
@@ -141,12 +142,23 @@ theorem recover_ok {z g w code cd} {ex : Extra} {s xs j t} {k : List Nat → Tai
         onward (m' := frame ⟨s.pc+26,128::st,ν⟩ own bs) ?_ <|
         onward (m' := frame ⟨s.pc+27,firstWord bs::st,ν⟩ own bs) ?_ ?_
       case refine_7 =>
-        refine next bs _ _ ⟨s.pc+27,firstWord bs::st,ν⟩ (reach_bind hz j _) ?_ ⟨rfl,⟨⟨?_,low bs⟩,rebind fr (firstWord bs) (st := st) hm.2.1⟩,memOk_nil' _⟩
+        have top : TagOk P cd.toCall Kernel.noLoops (bindWord e j (firstWord bs)) w.low (.is (w.atN j)) (firstWord bs) := by
+          refine ⟨?_,low bs⟩
+          rw [Kernel.den_wvar _ _ _ _ _ (ctx_node v.low node)]
+          simp [bindWord_eq,put]
+        refine next bs _ _ ⟨s.pc+27,firstWord bs::st,ν⟩ (reach_bind hz j _) ?_
+          ⟨rfl,⟨top,rebind fr (firstWord bs) (st := st) hm.2.1⟩,fun asm given => holds_here (w := Seg.word 128 _) (a := 128) rfl top (fun k h1 h2 => ?_)
+            (fun k hk => ?_) (fun _ _ => low bs) (rebind_mem fr _ hm.2.2 asm given)⟩
         · intro i
           simp only [bindWord_eq,put]
           split <;> first | exact low bs | exact he i
-        · rw [Kernel.den_wvar _ _ _ _ _ (ctx_node v.low node)]
-          simp [bindWord_eq,put]
+        · have h2' : k < 128 + 32 := h2
+          rw [Nat.zero_add,← word,getD_loadWord _ 128 (by omega : k - 128 < 32),Nat.add_sub_cancel' h1]
+        · have hk' : k < 128 ∨ 128 + 32 ≤ k := hk
+          have least : min 32 bs.length ≤ 32 := Nat.min_le_left _ _
+          simp only [ν,μ',copyBytes]
+          rw [ite_eq_right (by omega)]
+          exact storeWord_out _ _ _ hk'
       · exact (step_precompile p15 (by decide) rfl).trans (by rw [call])
       · exact step_next p16 rfl
       · exact step_next p19 (by simp only [execI,d,dest]; rfl)

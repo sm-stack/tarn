@@ -839,7 +839,7 @@ fn traced(built: &Structured, words: &[u64]) -> (evmrun::Outcome, HashMap<&'stat
 }
 
 #[test]
-fn a_word_in_memory_outlives_a_fork_and_a_store_but_no_call() {
+fn a_word_in_memory_outlives_what_does_not_write_over_it() {
     // Arrange: log the first word, do something, and log it in either arm.
     let log = |between: &str, prev: u32, n: u32| {
         let (a, b, end) = (n, n + 1, n + 2);
@@ -850,14 +850,18 @@ fn a_word_in_memory_outlives_a_fork_and_a_store_but_no_call() {
     let fork = log("", 4, 5);
     let store = log("effect SStore 4 2 1\n", 5, 6);
     let call = log("effect Call(Words) 4 3 2 2\n", 5, 6);
+    let sends = log("effect Call(Words) 4 3 2 2 1\n", 5, 6);
+    let copies = log("size\neffect Call(Whole) 4 3 2 2 5\n", 6, 7);
 
     for x in [0u64, 1] {
         // Act
         let stores = |built| { let (out, ran) = traced(built, &[7, x]); assert_eq!((out.error, ran["LOG"]), (None, 2)); ran["MSTORE"] };
-        let (fork, store, call) = (stores(&fork), stores(&store), stores(&call));
+        let kept = [&fork, &store, &call].map(stores);
+        let gone = [&sends, &copies].map(stores);
 
-        // Assert: the exit stores what it returns whatever is there.
-        assert_eq!((fork, store, call), (2, 2, 3));
+        // Assert: the exit stores what it returns whatever is there. The
+        // input of one call is a store too, and the other copies its own.
+        assert_eq!((kept, gone), ([2, 2, 2], [4, 3]));
     }
 }
 
@@ -1121,7 +1125,7 @@ fn across_a_call(live: usize) -> Structured {
 }
 
 #[test]
-fn no_spilled_word_is_read_after_a_call_or_lies_in_its_input() {
+fn a_word_spilled_before_a_call_lies_outside_its_input() {
     // Arrange: a callee that stores the hash of what it was sent. The
     // address is the first word, and word i is the slot that holds i + 100.
     let callee = [0x36, 0x5f, 0x5f, 0x37, 0x36, 0x5f, 0x20, 0x5f, 0x55, 0x00];
@@ -1129,7 +1133,7 @@ fn no_spilled_word_is_read_after_a_call_or_lies_in_its_input() {
     at.copy_from_slice(&[7; 20]);
     let args: Vec<U256> = std::iter::once(U256::from_be_slice(&at[..])).chain((1..12).map(|i| U256::from(i * i))).collect();
     let input: Vec<u8> = args.iter().flat_map(|w| w.to_be_bytes::<32>()).collect();
-    for live in [4, 12, 20] {
+    for (live, spills) in [(4, false), (12, false), (20, true), (30, true)] {
         let code = across_a_call(live).linked();
         let mut world = evmrun::World::new(&code);
         world.deploy(at, &callee);
@@ -1143,6 +1147,9 @@ fn no_spilled_word_is_read_after_a_call_or_lies_in_its_input() {
         assert_eq!(out.output().unwrap().as_ref(), kept, "{live} words");
         let sent = [&[0x0a, 0x0b, 0x0c, 0x0d][..], &input[32..]].concat();
         assert_eq!(world.storage(at)[&U256::ZERO], U256::from_be_bytes(evmrun::keccak(&sent)));
+        // Only what the stack has no room for comes back from memory.
+        let after = code.iter().rposition(|&op| op == 0xf1).unwrap();
+        assert_eq!(code[after..].contains(&0x51), spills, "{live} words");
     }
 }
 

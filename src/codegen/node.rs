@@ -73,17 +73,16 @@ impl<'a> Builder<'a> {
     /// output window. The input is written from 0, a selector as the end of
     /// the word before the arguments. The gas is the call's own on a warm
     /// account without a value, and not what the callee takes.
-    fn call_unknown(&mut self, ops: &mut Vec<Op>, call: crate::graph::Effect, form: crate::graph::Form,
-        mut args: Vec<u32>, input: &[u32], r: Option<u32>) {
+    fn call_unknown(&mut self, id: usize, ops: &mut Vec<Op>, call: crate::graph::Effect, form: crate::graph::Form,
+        mut args: Vec<u32>, input: &[u32]) {
+        let r = Some(id as u32);
         use crate::graph::{Effect, Form};
         let words = match form {
             Form::Whole => vec![],
             Form::Tail => [&input[..1], &input[5..]].concat(),
             _ => input.to_vec(),
         };
-        for (i, &word) in words.iter().enumerate() {
-            self.emit(ops, &[word], false, false, None, 0x52, 3, Some(U256::from(i * 32)));
-        }
+        self.store_words(id, &words, 0, ops);
         // The address is on top of the value, and the gas on top of both.
         if args.len() == 3 {
             args.swap(0, 1);
@@ -135,14 +134,13 @@ impl<'a> Builder<'a> {
     /// CREATE or CREATE2. The initcode is written from 0, or its words are
     /// and the image goes below them right before the instruction. The gas
     /// is without what the initcode itself takes and its deposit.
-    fn creation(&mut self, ops: &mut Vec<Op>, form: crate::graph::Form, salted: bool, mut args: Vec<u32>, r: Option<u32>) {
+    fn creation(&mut self, id: usize, ops: &mut Vec<Op>, form: crate::graph::Form, salted: bool, mut args: Vec<u32>) {
+        let r = Some(id as u32);
         use crate::graph::Form;
         let input = args.split_off(1 + usize::from(salted));
         let words: &[u32] = if form == Form::Whole { &[] } else { &input };
         let base = if form == Form::Image { self.image } else { 0 };
-        for (i, &word) in words.iter().enumerate() {
-            self.emit(ops, &[word], false, false, None, 0x52, 3, Some(U256::from(base + i * 32)));
-        }
+        self.store_words(id, words, base, ops);
         // From the bottom: the salt, the size, the offset and the value.
         args.reverse();
         let above = usize::from(salted);
@@ -340,9 +338,9 @@ impl<'a> Builder<'a> {
                     }
                     Call(form) | CallCode(form) | Delegate(form) | Static(form) => {
                         let input = args.split_off(op.operands());
-                        self.call_unknown(ops, op, form, args, &input, r);
+                        self.call_unknown(id, ops, op, form, args, &input);
                     }
-                    Create(form) | Create2(form) => self.creation(ops, form, matches!(op, Create2(_)), args, r),
+                    Create(form) | Create2(form) => self.creation(id, ops, form, matches!(op, Create2(_)), args),
                     CodeSize | Gas | Balance | CodeHash | BlobHash => {
                         let (opcode, gas) = match op {
                             CodeSize => (0x3b, 100), Gas => (0x5a, 2), Balance => (0x31, 100),
@@ -376,9 +374,7 @@ impl<'a> Builder<'a> {
                     Next(_) => {}
                     Head => self.enter_turns(id, ops),
                     Recover => {
-                        for (i, &word) in args.iter().enumerate() {
-                            self.emit(ops, &[word], false, false, None, 0x52, 3, Some(U256::from(i * 32)));
-                        }
+                        self.store_words(id, &args, 0, ops);
                         self.emit(ops, &[], false, false, r, 0, 3151, None);
                         let op = ops.last_mut().unwrap();
                         op.tail = RECOVER.to_vec();
@@ -389,8 +385,14 @@ impl<'a> Builder<'a> {
                         ops.last_mut().unwrap().tail.clear();
                     }
                 }
-                if op.writes_memory() {
-                    self.held.remove(&self.regions.get(id).copied().unwrap_or(0));
+                let region = self.regions.get(id).copied().unwrap_or(0);
+                if op.forgets() {
+                    self.held.remove(&region);
+                }
+                if let Some(at) = op.result_at() {
+                    let held = self.held.entry(region).or_default();
+                    held.resize(held.len().max(at + 32), None);
+                    (0..32).for_each(|j| held[at + j] = Some((id as u32, j as u8)));
                 }
             }
             LOp::Read(a) => self.emit(ops, &[a], false, false, r, 0x35, 3, None),
@@ -892,7 +894,7 @@ impl<'a> Builder<'a> {
             }
         }
         // The last instruction of such an effect is the one that writes.
-        if matches!(op, LOp::Effect(effect, ..) if effect.writes_memory()) {
+        if matches!(op, LOp::Effect(effect, ..) if effect.forgets()) {
             if let Some(traits) = ops[before..].last_mut().and_then(|last| last.traits.as_mut()) {
                 traits.writes = traits.writes | MemDomain::UNKNOWN;
             }
