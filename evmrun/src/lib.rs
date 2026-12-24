@@ -219,6 +219,8 @@ pub struct World {
     blobs: Vec<B256>,
     /// The rules every transaction runs under.
     spec: SpecId,
+    /// What TIMESTAMP answers to every `transact`.
+    time: u64,
 }
 
 /// What every transaction pays before its first opcode.
@@ -239,7 +241,7 @@ fn outcome(result: ExecutionResult, calldata: &[u8]) -> Outcome {
 
 impl World {
     pub fn new(code: &[u8]) -> Self {
-        let mut world = World { db: CacheDB::new(EmptyDB::new()), value: U256::ZERO, limit: GAS_LIMIT, blobs: vec![], spec: SpecId::OSAKA };
+        let mut world = World { db: CacheDB::new(EmptyDB::new()), value: U256::ZERO, limit: GAS_LIMIT, blobs: vec![], spec: SpecId::OSAKA, time: 1 };
         world.deploy(TARGET, code);
         world
     }
@@ -290,6 +292,11 @@ impl World {
         self
     }
 
+    /// The time of every later `transact`. It is 1 before.
+    pub fn warp(&mut self, time: u64) {
+        self.time = time;
+    }
+
     /// Every later `transact` carries blobs with these versioned hashes.
     pub fn carrying(mut self, blobs: Vec<B256>) -> Self {
         self.blobs = blobs;
@@ -311,7 +318,9 @@ impl World {
             tx.blob_hashes = self.blobs.clone();
             tx.max_fee_per_blob_gas = 1;
         }
-        let context = Context::mainnet().with_db(&mut self.db).modify_cfg_chained(|cfg| cfg.set_spec_and_mainnet_gas_params(self.spec));
+        let time = U256::from(self.time);
+        let context = Context::mainnet().with_db(&mut self.db).modify_cfg_chained(|cfg| cfg.set_spec_and_mainnet_gas_params(self.spec))
+            .modify_block_chained(|block| block.timestamp = time);
         let mut evm = context.build_mainnet_with_inspector(Tracer::default());
         let result = evm.inspect_one_tx(tx).expect("transaction is valid");
         let state = evm.finalize();

@@ -41,7 +41,7 @@ sizes exclude creation code.
 
 </details>
 
-## A stateful contract
+## Stateful contracts
 
 [ERC-20](erc20/README.md) is a token with storage, events and custom errors that
 answers as OpenZeppelin's does. Gas is before refunds, less that of the same
@@ -58,6 +58,21 @@ transaction to a code that is only STOP, with 200 optimizer runs and no solc met
 
 Its README has every method, Glamsterdam, 2,000 runs, the proved properties and
 the licences of the three references.
+
+[Morpho Blue](morpho-blue/README.md) is the lending market with 27 of its 28
+methods, under GPL-2.0-or-later. Two things are proved: that the bytecode
+computes Main.lean, and that the totals of a market never owe more than was
+supplied. Gas is counted as above, with that of the callees. The original is
+built with two versions of solc:
+
+| Osaka | Tarn | solc 0.8.19, 999,999 runs | solc 0.8.34, 200 runs |
+| --- | ---: | ---: | ---: |
+| supply | **73,398** | 77,531 | 78,811 |
+| borrow | **80,981** | 87,688 | 89,507 |
+| liquidate | **103,333** | 108,329 | 110,126 |
+| DOMAIN_SEPARATOR | 354 | **281** | 282 |
+| creation transaction | 4,459,810 | 3,434,706 | **2,838,328** |
+| Runtime bytes | 20,268 | 15,569 | **12,746** |
 
 ## How to read the results
 

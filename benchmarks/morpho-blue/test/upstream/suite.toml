@@ -1,0 +1,17 @@
+# The original's own tests: `make suite`. Its foundry.toml has the same runs.
+[profile.default]
+src = "src"
+test = "test"
+libs = ["lib"]
+auto_detect_remappings = false
+remappings = ["made/=src/"]
+via_ir = true
+optimizer = true
+optimizer_runs = 200
+evm_version = "osaka"
+gas_limit = 4294967295
+fs_permissions = [{ access = "read", path = "../../.." }]
+
+[profile.default.fuzz]
+runs = 1024
+seed = "0x18"
