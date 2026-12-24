@@ -582,6 +582,32 @@ run_cmd modifyEnv fun env => errors.addEntry env ("Short(uint256,uint256)", ``Ot
     );
 }
 
+/// What `interface!` writes, by hand and with one thing wrong.
+#[test]
+fn tx_audit_rejects_a_tampered_stub() {
+    let stub = |selector: &str, sent: &str| {
+        format!(
+            "import Tarn.Tx.Dispatch\nopen Tarn Tarn.Tx\n\
+             abbrev Token.burn.selector : Nat := {selector}\n\
+             abbrev Token.burn.signature : String := \"burn(uint256)\"\n\
+             def Token.burn (token : Address) (n : U256) : Tx Unit := do\n  \
+             succeed (← call token.val 0 (← gas) (callData {sent} [n.val]))\n\
+             def dispatch : Tx (List Nat) := do Token.burn 7 1; return []\n"
+        )
+    };
+    // Right, up to the check of the entry that follows this one.
+    tx_audit_fault(&stub("0x42966c68", "Token.burn.selector"), "", false, "burn(uint256)  selector 0x42966c68 in Token.burn");
+    tx_audit_fault(&stub("0x42966c69", "Token.burn.selector"), "", false, "selector mismatch for burn(uint256)");
+    // The right selector is declared, and another is sent.
+    tx_audit_fault(&stub("0x42966c68", "0x42966c69"), "", false, "Token.burn does not use Token.burn.selector");
+    tx_audit_fault(
+        &stub("0x42966c68", "(Token.burn.selector + 1)"),
+        "",
+        false,
+        "Token.burn sends another selector than Token.burn.selector",
+    );
+}
+
 /// An instance over the library's own types gives `a + b` another meaning.
 /// Lean takes each of these, and `example` shows that the source then says
 /// what the instance says.

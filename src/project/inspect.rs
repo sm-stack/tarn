@@ -193,6 +193,9 @@ pub(super) struct TxAbi {
     pub doors: Vec<String>,
     pub events: Vec<(String, String)>,
     pub errors: Vec<(String, u32)>,
+    /// The methods of other contracts that `interface!` or `Tarn.Tx.Std`
+    /// calls, and payloads of Std: the definition, its signature and selector.
+    pub calls: Vec<(String, (String, u32))>,
     /// How many methods the entry's own table has.
     pub methods: usize,
     pub registered: bool,
@@ -237,6 +240,12 @@ pub(super) fn tx_abi(module: &str, text: &str) -> Result<TxAbi> {
     println!("Errors in {module}");
     for (sig, id) in &report.errors {
         println!("  {}", checked_selector(sig, *id)?);
+    }
+    if !report.calls.is_empty() {
+        println!("Calls and payloads in {module}");
+    }
+    for (name, (sig, id)) in &report.calls {
+        println!("  {} in {name}", checked_selector(sig, *id)?);
     }
     Ok(report)
 }

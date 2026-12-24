@@ -108,6 +108,35 @@ def imports (root : Name) (within : Array Name) : IO Unit := do
       modules := modules.push (n.toString, path.toString)
   IO.println s!"Tx imports {root} {(toJson modules).compress}"
 
+/-- The input of a call, as a source may build it: what the name of a method
+    of another contract, or of a payload, puts its selector into. -/
+def payload (e : Expr) : Option Expr :=
+  if e.isAppOfArity `Tarn.Tx.callData 2 || e.isAppOfArity `Tarn.Tx.forward 3 then some (e.getArg! 0) else none
+
+/-- Each definition `f` of the project or of `Tarn.Tx.Std` that says of itself
+    `f.signature` and `f.selector`, as `interface!` writes them. Every input
+    that `f` builds has to begin with that selector, and so has `f.tryCall`. -/
+def stubs (env : Environment) (modules : Array ModuleIdx) : IO (Array (String × String × Nat)) := do
+  let mut found := #[]
+  for i in modules do
+    let module := env.header.moduleNames[i.toNat]!
+    if [`Init, `Std, `Lean, `Tarn].contains module.getRoot && !(`Tarn.Tx.Std).isPrefixOf module then continue
+    for c in env.header.moduleData[i.toNat]!.constants do
+      let .defnInfo d := c | continue
+      let .str f "signature" := d.name | continue
+      unless d.type.isConstOf ``String do continue
+      let selector := f ++ `selector
+      let some s := definition? env modules selector | continue
+      let .lit (.strVal signature) := d.value | stop s!"the signature of {f} is not a literal"
+      let some n ← pure (literal? s.value) | stop s!"nonliteral selector {selector}"
+      for g in [f, f ++ `tryCall] do
+        let some b := definition? env modules g | if g == f then stop s!"no definition {f} has the selector {selector}" else continue
+        unless b.value.getUsedConstants.contains selector do stop s!"{g} does not use {selector}"
+        if (b.value.find? fun e => (payload e).any (!·.isConstOf selector)).isSome then
+          stop s!"{g} sends another selector than {selector}"
+      found := found.push (f.toString,signature,n)
+  return found.qsort fun a b => a.1 < b.1
+
 /-- The routes, dispatch tables, events and errors of `modules`, how many
     methods the table of `target` has, and whether `target` is a registered
     table or reaches an ABI interpreter without one. -/
@@ -163,6 +192,7 @@ def abi (env : Environment) (modules : Array ModuleIdx) (target : Name) : IO Uni
     let some s := definition? env modules selector | stop s!"unknown error selector {selector}"
     let some n ← pure (literal? s.value) | stop s!"invalid error selector {selector}"
     errors := errors.push (signature,n)
+  let calls ← stubs env modules
   -- Raw entries can wrap other definitions. Follow the compiled constants,
   -- including aliases, so raw_entry cannot opt an ABI interpreter out.
   let mut pending := if registered || target.isAnonymous then [] else [target]
@@ -179,7 +209,7 @@ def abi (env : Environment) (modules : Array ModuleIdx) (target : Name) : IO Uni
     if let some (.defnInfo d) := env.find? n then
       pending := d.value.getUsedConstants.toList ++ pending
   let report := Json.mkObj [("selectors", toJson selectors), ("doors", toJson doors), ("events", toJson topics), ("errors", toJson errors),
-    ("methods", toJson methods), ("registered", toJson registered), ("uses_abi", toJson usesABI)]
+    ("calls", toJson calls), ("methods", toJson methods), ("registered", toJson registered), ("uses_abi", toJson usesABI)]
   IO.println s!"Tx ABI {report.compress}"
 
 /-- `name` as a source writes it, if that takes no «». Lean never escapes some
