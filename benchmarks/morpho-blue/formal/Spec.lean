@@ -4,14 +4,17 @@
    bytecode, as the theorems named `runtime_` show.
 
    Every call: `kept`, `solvent`, `nonce_rises` and `owner_stays` hold for any
-   calldata and any callees, which may call Morpho again to any depth.
+   calldata and whatever the callees answer. They assume `Reentered`: a callee
+   changes the storage of Morpho only by calling Morpho, to any depth, and each
+   of these calls is `Clean`. `fresh` and `created` say where this starts.
    Who may: `owner_only`, `strangers` and `signature_result`.
    Health: `borrow_healthy`, `withdrawCollateral_healthy` and `healthy_stays`.
-   What goes through: the theorems named `_goes`.
+   What goes through: the theorems named `_goes`. In `borrow_premises` all that
+   `borrow_goes` asks for holds.
 
-   Not proved: that Keccak-256 keeps the slots at hand apart, which the
-   theorems ask for by name (`Apart`, `Clean`), anything of gas, and that the
-   tokens hold what the totals say. -/
+   Not proved: `Reentered` of the EVM, that Keccak-256 keeps the slots at hand
+   apart, which the theorems ask for by name (`Apart`, `Clean`), anything of
+   gas, and that the tokens hold what the totals say. -/
 import Statements
 import Tarn.Tx.Rules
 import Tarn.Tx.Frame
@@ -811,9 +814,11 @@ def paramsOf (cd : TxCall) : MarketParams :=
     Word256.read cd.toCall 132⟩
 
 /-- What the theorem asks of a call. The slots that its own calldata names are
-    the watched ones or none of them, as they are if no two of these few
-    hashes collide, and the watched owner did not send it. Nothing is asked of
-    its arguments, its value or the state. -/
+    the watched ones or none of them, and the watched owner did not send it.
+    Nothing is asked of its arguments, its value or the state. The slots are a
+    few hashes of the calldata but for `positions`: that one is asked of every
+    account, 2^160 of them, and not only of those that the call names. It says
+    that no position of the market lies on a watched slot. -/
 structure Clean (w : Watch) (cd : TxCall) : Prop where
   market : w.Spot (marketAt cd (idOf cd (paramsOf cd)))
   positions : ∀ who : Address, ∀ i, i < 2 → w.Free (wadd (positionAt cd (idOf cd (paramsOf cd)) who.val) i)
@@ -1938,12 +1943,35 @@ theorem signature_result (allowed : Allowed) (cd : TxCall) (s : Own) (separator 
 
 /-! ### What stays as it is -/
 
-/-- Before the first market is made the invariant holds. -/
-theorem fresh (w : Watch) (s : Own) (empty : ∀ q, s.slot q = 0) (none : w.least = 0)
-    (o : w.owner = .none) : Sound w s := by
-  refine ⟨?_,none ▸ Nat.zero_le _,fun x e => ?_⟩
-  · unfold borrowAssets supplyAssets; rw [empty, empty]; exact Nat.le_refl _
-  · rw [o] at e; cases e
+/-- Before the first market is made the invariant holds: the storage is empty
+    but for the owner in slot 0. -/
+theorem fresh {w : Watch} (ap : w.Apart) (s : Own) (empty : ∀ q, q ≠ 0 → s.slot q = 0) (none : w.least = 0)
+    (o : ∀ o, w.owner = some o → ownerOf s = o) : Sound w s := by
+  refine ⟨?_,none ▸ Nat.zero_le _,o⟩
+  have one : s.slot (Market.totalBorrowAssets w.market) = 0 := empty _ (ap.owner 1 (by decide))
+  unfold borrowAssets
+  rw [one]
+  exact Nat.zero_le _
+
+/-- The constructor leaves just that, with the account that its first word
+    names as the owner. -/
+theorem created {w : Watch} (ap : w.Apart) (allowed : Allowed) (image args : List Nat) (cd : TxCall) (s : Own)
+    (empty : ∀ q, s.slot q = 0) (none : w.least = 0) (o : ∀ o, w.owner = some o → Address.ofWord (wordAt args 0) = o) :
+    Run.wp allowed (create image args cd s) (Leaves (Sound w)) := by
+  have left {t : Own} (h : Sound w t) (bs : List Nat) : Run.wp allowed (output bs t) (Leaves (Sound w)) := by
+    unfold output; split <;> exact h
+  have arg {i : Nat} {k : U256 → Tx (List Nat)} {post : Resolved → Prop} :
+      Run.wp allowed ((codeArg args i >>= k) cd s) post ↔
+        Run.wp allowed (k ⟨wordAt args i,Kernel.loadWord_lt _ _⟩ cd s) post := Iff.rfl
+  unfold create Constructor.unpaid Constructor.addr construct Morpho.owner.set SetOwner.emit
+  simp only [Tx.bind_assoc, tx_wp, Tx.pure_bind, arg]
+  intro _ fits _ _ _
+  refine left (fresh ap _ (fun q ne => ?_) none fun a is => ?_) _
+  · simp only [ne, tx_frame]
+    exact empty q
+  · rw [← o a is]
+    simp only [ownerOf, tx_frame]
+    exact congrArg Address.ofWord (Nat.mod_eq_of_lt (Nat.lt_of_le_pred (by decide) fits))
 
 /-- The nonce of an account never falls, whatever is called meanwhile. -/
 theorem nonce_rises {w : Watch} (ap : w.Apart) (ok : TxCall → Bool) (clean : ∀ cd, ok cd = true → Clean w cd)
@@ -2135,6 +2163,57 @@ theorem premises_hold : ∃ w : Watch, w.Apart ∧ ∀ cd : TxCall, cd.chain.has
   · exact .inl (toy_pair h (by decide) _)
   · rw [m, q]; unfold Apart; decide
 
+/-! ### A loan that goes through
+
+`borrow_goes` has many premises. Here is a state in which all of them hold: a
+market with 100 tokens supplied and 50 borrowed, one of these by an account
+that has put up ten tokens of collateral, each as dear as a loan token. It
+borrows one more. The hash is `toy` again. -/
+
+private def E18 : Nat := 1000000000000000000
+
+private def lent : Own where
+  store.slot q :=
+    if q = 130 then 100 * E18 + 100 * E18 * 1000000 * 2^128
+    else if q = 131 then 50 * E18 + 50 * E18 * 1000000 * 2^128
+    else if q = 132 then 1000
+    else if q = 1301 then E18 * 1000000 + 10 * E18 * 2^128
+    else 0
+  store.temp _ := 0
+  store.balance := 0
+  logs := []
+
+private def borrower : TxCall where
+  data _ := 0
+  size := 0
+  value := 0
+  chain.hash := toy
+  caller := 1
+  static := false
+  self := 2
+  blockCtx := ⟨1000,1,1,0,0,0,0,1,0,0,fun _ => 0,fun _ => 0,0⟩
+
+/-- The loan token, the collateral, the oracle and the rate model, and a limit
+    of 80%. -/
+private def pair : MarketParams := ⟨⟨16,by decide⟩,⟨17,by decide⟩,⟨18,by decide⟩,⟨19,by decide⟩,
+  ⟨800000000000000000,by decide⟩⟩
+
+/-- The premises of `borrow_goes` hold together: here the loan goes through. -/
+theorem borrow_premises : Run.wp (Pays ⟨18,by decide⟩ (E18 * E18))
+    (borrow pair ⟨E18,by decide⟩ 0 ⟨1,by decide⟩ ⟨1,by decide⟩ borrower lent) fun r => ∃ t,
+      r = .returns [E18,E18 * 1000000] t ∧ borrowAssets t 130 = 51 * E18 ∧
+      borrowShares t 1300 = 2 * E18 * 1000000 := by
+  have hm : marketAt borrower (idOf borrower pair) = 130 := toy_pair rfl (by decide) _
+  have hq : positionAt borrower (idOf borrower pair) 1 = 1300 := by
+    unfold positionAt; rw [toy_pair rfl (by decide) (idOf borrower pair)]; exact toy_pair rfl (by decide) _
+  have goes := borrow_goes borrower lent pair ⟨E18,by decide⟩ ⟨1,by decide⟩ ⟨1,by decide⟩ (E18 * E18) (by decide)
+  simp only [hm, hq] at goes
+  refine Run.wp_mono (fun _ _ _ h => h) (fun r h => ?_) (goes (by unfold Apart; decide) rfl (by unfold Exists; decide)
+    (by unfold Current; decide) (by decide) (by decide) (.inl rfl) (by decide) (by decide) (by decide) (by decide)
+    (by decide) (by decide) (by decide) (by decide))
+  obtain ⟨t,e,a,_,b,_⟩ := h
+  exact ⟨t,e,a,b⟩
+
 /-! ### Axioms -/
 
 /-- info: 'MorphoSpec.kept' depends on axioms: [propext, Quot.sound] -/
@@ -2151,6 +2230,9 @@ theorem premises_hold : ∃ w : Watch, w.Apart ∧ ∀ cd : TxCall, cd.chain.has
 
 /-- info: 'MorphoSpec.fresh' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms fresh
+
+/-- info: 'MorphoSpec.created' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms created
 
 /-- info: 'MorphoSpec.premises_hold' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms premises_hold
@@ -2184,6 +2266,9 @@ theorem premises_hold : ∃ w : Watch, w.Apart ∧ ∀ cd : TxCall, cd.chain.has
 
 /-- info: 'MorphoSpec.borrow_goes' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms borrow_goes
+
+/-- info: 'MorphoSpec.borrow_premises' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms borrow_premises
 
 /-- info: 'MorphoSpec.repay_goes' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms repay_goes
