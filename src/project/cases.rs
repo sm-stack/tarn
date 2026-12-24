@@ -65,12 +65,33 @@ impl Mismatch {
         }
     }
 
+    /// What was expected and what came, on a line each. `says` reads the
+    /// bytes of a revert.
+    pub(super) fn lines(&self, says: impl Fn(&[u8]) -> String) -> [String; 2] {
+        let answer = |reverts: bool, data: &[u8]| if reverts { format!("revert with {}", says(data)) } else { format!("return {}", returned(data)) };
+        let (expected, got) = match self {
+            Self::Output { expected, got, .. } => (expected, answer(expected.reverts, got)),
+            Self::Status { expected, got, .. } => (expected, answer(!expected.reverts, got)),
+            Self::Halt { expected, reason, .. } => (expected, format!("the call halted: {reason}")),
+        };
+        [format!("expected {}", answer(expected.reverts, &expected.data)), format!("got      {got}")]
+    }
+
     fn rule(&self) -> &'static str {
         match self {
             Self::Output { .. } => "output",
             Self::Status { .. } => "status",
             Self::Halt { .. } => "halt",
         }
+    }
+}
+
+/// Returned words, a small one in decimal. Other bytes as they are.
+fn returned(data: &[u8]) -> String {
+    match data.len() {
+        0 => "nothing".into(),
+        n if n % 32 == 0 && n <= 32 * 16 => data.chunks(32).map(|word| backtrace::number(U256::from_be_slice(word))).collect::<Vec<_>>().join(", "),
+        _ => format!("0x{}", evmrun::to_hex(data)),
     }
 }
 
@@ -120,6 +141,16 @@ pub(super) struct Case {
     revert: Option<String>,
     state_before: Option<toml::Value>,
     state_after: Option<toml::Value>,
+}
+
+/// A case that ran, in the world it ran in.
+pub(super) struct Ran {
+    pub(super) world: evmrun::World,
+    pub(super) data: Vec<u8>,
+    pub(super) value: U256,
+    pub(super) out: evmrun::Outcome,
+    /// How it differs from what was expected.
+    pub(super) wrong: Option<Mismatch>,
 }
 
 fn words(xs: &[Word]) -> Result<Vec<u8>> {
@@ -371,30 +402,15 @@ impl Case {
         Ok(out)
     }
 
-    pub(super) fn check(
-        &self,
-        code: &[u8],
-        spans: &str,
-        rom: Option<&Rom>,
-        bundle: Option<&split::Bundle>,
-        trace: &revert::Trace,
-    ) -> Result<()> {
+    /// Run the case once and hold it to what the manifest says.
+    pub(super) fn run(&self, code: &[u8], rom: Option<&Rom>, bundle: Option<&split::Bundle>) -> Result<Ran> {
         let (mut world, data) = self.input(code, rom)?;
         if let Some(b) = bundle {
             b.install(&mut world)?;
         }
         let out = world.call(&data);
-        let mut detail = cause(&out, spans);
-        if out.reverted {
-            // Only collect the instruction trace on a revert. The world
-            // starts both executions from the same state.
-            detail += &trace.render(&data, &out, &world.profile(&data).1);
-        }
-        if let Some(wrong) = self.expect(&out)? {
-            return Err(format!("{wrong}{detail}").into());
-        }
-        println!("  PASS  {} ({} gas){detail}", self.name, out.gas);
-        Ok(())
+        let wrong = self.expect(&out)?;
+        Ok(Ran { world, data, value: self.value.as_ref().map(Word::value).transpose()?.unwrap_or_default(), out, wrong })
     }
 
     pub(super) fn profile(
@@ -538,6 +554,28 @@ impl Project {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_mismatch_says_what_was_expected_and_what_came() {
+        // Arrange
+        let word = |n: u64| U256::from(n).to_be_bytes::<32>().to_vec();
+        let expected = |reverts, data| Answer { reverts, data };
+        let out = |reverted: bool, output: Vec<u8>, error: Option<&str>| evmrun::Outcome { gas: 9, output, error: error.map(Into::into), reverted };
+        let lines = |expected, out: evmrun::Outcome| Mismatch::of(expected, &out).map(|m| m.lines(|data| format!("{} bytes", data.len())));
+
+        // Act and Assert
+        assert_eq!(lines(expected(false, word(7)), out(false, word(7), None)), None);
+        let cases = [
+            (expected(false, word(7)), out(false, word(8), None), ["expected return 7", "got      return 8"]),
+            (expected(false, vec![]), out(true, word(8), Some("revert")), ["expected return nothing", "got      revert with 32 bytes"]),
+            (expected(true, vec![]), out(false, vec![1, 2], None), ["expected revert with 0 bytes", "got      return 0x0102"]),
+            (expected(false, word(7)), out(false, vec![], Some("OutOfGas")), ["expected return 7", "got      the call halted: OutOfGas"]),
+        ];
+        for (expected, out, said) in cases {
+            assert_eq!(lines(expected, out), Some(said.map(String::from)));
+        }
+    }
+
     #[test]
     fn calldata_formats_and_conflicts() {
         let dir = tempfile::tempdir().unwrap();

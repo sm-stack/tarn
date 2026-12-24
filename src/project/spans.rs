@@ -164,22 +164,25 @@ pub(super) fn reader_diagnostic(text: &str, entry: &str, log: &str) -> Option<St
     Some(clean.replace(&marker, &format!("{at}:")))
 }
 
+/// The function that each body of `p` is, and `-` for a loop.
+pub(super) fn frames(module: &str, p: &Parsed) -> Result<Vec<String>> {
+    let names = fs::read_to_string(format!("{module}.frames"))?;
+    let mut frames: Vec<_> = names.lines().map(|s| s.trim_end_matches(".counted")).collect();
+    // The list of an array kernel leaves out its loops, which have bodies.
+    if frames.len() != p.bodies.len() {
+        frames = split::array_names(p, &frames);
+    }
+    Ok(frames.into_iter().map(str::to_owned).collect())
+}
+
 fn locations(module: &str, entry: &str, columns: bool) -> Result<Source> {
     let text = fs::read_to_string(format!("{module}.source"))?;
-    let names = fs::read_to_string(format!("{module}.frames"))?;
     let p = crate::read_graph(&format!("{module}.graph"));
+    let names = frames(module, &p)?;
     let mut raw = HashMap::<_, Vec<_>>::new();
     let mut metadata = String::new();
-    let mut frames: Vec<_> = names
-        .lines()
-        .map(|s| s.trim_end_matches(".counted"))
-        .collect();
-    // The list of an array kernel leaves out its loops, which have bodies.
-    let partial = frames.len() != p.bodies.len();
-    if partial {
-        frames = split::array_names(&p, &frames);
-    }
-    for (body, name) in frames.iter().enumerate().filter(|(_, name)| !partial || **name != "-") {
+    let frames: Vec<_> = names.iter().map(String::as_str).collect();
+    for (body, name) in frames.iter().enumerate().filter(|(_, name)| **name != "-") {
         writeln!(metadata, "frame {body} {name}")?;
     }
     let mut site = None;
@@ -427,6 +430,14 @@ impl Places {
     fn resolve(&self, text: &str) -> String {
         site::replace(text, |at| self.name(at))
     }
+}
+
+/// The frame that holds a byte of the runtime whose witness is at `base`.
+pub(super) fn frame_at(base: &Path, entry: &str, pc: usize) -> Option<String> {
+    let module = ExportPlan::load(base).map_or("Export", |plan| plan.module());
+    let places = Places::load(module, entry, Some(base)).ok()?;
+    let (line, frame, _) = places.find(site::Site::pc(pc))?;
+    Some(format!("{frame} ({line})"))
 }
 
 /// How many accesses of the published `.spans` a mask guards, by the frame

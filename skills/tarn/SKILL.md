@@ -32,6 +32,7 @@ tarn init mycontract && cd mycontract
 tarn doctor         # checks elan, Lean 4.36.0, Lake, Cargo, Foundry, Tarn lib
 tarn check          # fast elaboration + subset check (no bytecode or proof)
 tarn test           # fast build + [[test]] cases in revm (--fuzz N compares against Lean)
+                    # a failed case names the error, each file:line:col and loop turn by itself (--trace: every case)
 tarn build          # layout search against [[bench]] or [[test]] fixtures, kernel proof + 2 tamper rejections,
                     # then .tarn/out/{<name>.abi.json,I<Name>.sol,<Name>Deploy.sol} for Forge
 tarn test --profile # gas per call, opcode class, loop and frame of every contract (--disasm [frame] lists instructions)
