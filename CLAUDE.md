@@ -243,8 +243,12 @@ Set `kind = "tx"`, `name`, `entry` and optionally `constructor`,
 `immutables` (words after the deployed runtime), `optimizer_runs`, `fork`
 (`"glamsterdam"` by default or `"osaka"`: what a deployed byte costs), `opt`
 (`"gas"` by default or `"size"`: the fewest bytes, where repeated code becomes
-subroutines) and `join_after` (how many steps a method may repeat after its `if`s before what
-follows is compiled once, 256 by default) in `Tarn.toml`. The Lake package in `formal/` supplies
+subroutines), `max_regress` (what a call that returns may cost more to save
+bytes, 0 by default), `[weights]` (how often a method is called against the
+others, 1 by default) and `join_after` (how many steps a method may repeat after
+its `if`s before what follows is compiled once, 256 by default) in `Tarn.toml`.
+A build for gas over the EIP-170 limit shares code until it fits, that of the
+methods with the lowest weights first. The Lake package in `formal/` supplies
 `Main.lean` and `Statements.lean`. Reserve `Witness.lean`, `Witness.hex` and
 `Creation.lean` for generation. With `namespace = "Safe"` they are
 `Safe/Witness.lean` and `Safe/Creation.lean`, so that one module can import

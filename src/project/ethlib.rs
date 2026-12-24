@@ -209,7 +209,7 @@ impl Test {
         }
         if shared && !loose.is_empty() {
             return Err(format!(
-                "out/Witness.hex has shared parts, as a build with opt = \"size\" makes them. They return by the jumps at {}, whose destination the scan does not follow, and bytes follow the code in the account ({}). 'tarn build' and 'tarn audit' without --ethlib hold for this build too. For EthLib set opt = \"gas\" in Tarn.toml, or run 'tarn build --opt gas', and audit again. 'tarn audit --ethlib=assume' keeps the premise instead",
+                "out/Witness.hex has shared parts, as a build with opt = \"size\" makes them, and one for gas with max_regress or over the EIP-170 limit. They return by the jumps at {}, whose destination the scan does not follow, and bytes follow the code in the account ({}). 'tarn build' and 'tarn audit' without --ethlib hold for this build too. For EthLib set opt = \"gas\" in Tarn.toml, or run 'tarn build --opt gas', and audit again. 'tarn audit --ethlib=assume' keeps the premise instead",
                 few(&loose), if immutables > 0 { "immutable words" } else { "an embedded contract" }).into());
         }
         let why = if loose.is_empty() { "its last instruction falls through".into() }
