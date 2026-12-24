@@ -68,9 +68,9 @@ jobs:
           trap 'chmod -R u+w "$WORK" && rm -rf "$WORK"' EXIT
           export TARN_STORE="$WORK/store"
           for name in gitproj gitproj2; do
-            tarn init "$WORK/$name"
+            tarn init "$WORK/$name" --rev "$REPO_SHA"
             sed -i.bak \
-              "s|^tarn_path = .*|tarn_git = \"file://$GITHUB_WORKSPACE\"\ntarn_rev = \"$REPO_SHA\"|" \
+              "s|^tarn_git = .*|tarn_git = \"file://$GITHUB_WORKSPACE\"|" \
               "$WORK/$name/Tarn.toml"
             rm -f "$WORK/$name/Tarn.toml.bak"
           done

@@ -16,11 +16,15 @@ pub(super) const HELP: &str = "Usage: tarn <command> [options]
 
 'tarn <command> --help' lists the options of one.";
 
-const INIT: &str = "Usage: tarn init [--tx] <dir>
+const INIT: &str = "Usage: tarn init [--tx] <dir> [--rev REV | --local [path]]
 
-Creates Tarn.toml and src/Main.lean, a stateless contract with two tests.
+Creates Tarn.toml and src/Main.lean, a stateless contract with two tests. The project takes
+the Tarn library from GitHub, at the release tag of this tarn's version.
 
-  --tx  A stateful contract: Tarn.toml, a Lake package in formal/ and a Foundry test";
+  --tx            A stateful contract: Tarn.toml, a Lake package in formal/ and a Foundry test
+  --rev REV       Another tag or commit of the library. Use the tarn of that revision
+  --local [path]  The library of a Tarn checkout on this machine, for work on Tarn itself: the
+                  one at path, or the one this tarn was built in";
 
 const CHECK: &str = "Usage: tarn check
 
@@ -142,6 +146,74 @@ pub(super) fn removed(cmd: &str) -> Option<&'static str> {
 /// An error in how `cmd` was called, with where its options are listed.
 pub(super) fn misuse(cmd: &str, what: impl std::fmt::Display) -> Box<dyn std::error::Error> {
     usage(format!("{what}\nRun 'tarn {cmd} --help' for its options."))
+}
+
+/// Where `init` was told to find the library.
+#[derive(Debug, PartialEq)]
+pub(super) enum Source {
+    Release,
+    Rev(String),
+    /// A checkout, or the one that the binary was built in.
+    Local(Option<String>),
+}
+
+#[derive(Debug, PartialEq)]
+pub(super) struct Init {
+    pub(super) dir: PathBuf,
+    pub(super) tx: bool,
+    pub(super) source: Source,
+}
+
+impl Init {
+    /// One word is the directory. With two the one right after `--local` is
+    /// its path.
+    pub(super) fn parse(args: &[String]) -> Result<Self> {
+        let wrong = |what: &str| misuse("init", what);
+        let (mut tx, mut rev, mut local, mut words) = (false, None, None, Vec::new());
+        let mut args = args.iter().map(String::as_str).peekable();
+        while let Some(arg) = args.next() {
+            let again = match arg {
+                "--tx" => std::mem::replace(&mut tx, true),
+                "--rev" => {
+                    let name = args.next().filter(|rev| !rev.is_empty() && !rev.starts_with('-'))
+                        .ok_or_else(|| wrong("--rev expects a tag or a commit"))?;
+                    rev.replace(name.to_owned()).is_some()
+                }
+                "--local" => local.replace(args.peek().filter(|next| !next.starts_with('-')).map(|_| words.len())).is_some(),
+                _ if arg.starts_with('-') => return Err(wrong(&format!("tarn init has no option {arg}"))),
+                _ => {
+                    words.push(arg.to_owned());
+                    false
+                }
+            };
+            if again {
+                return Err(wrong(&format!("duplicate {arg}")));
+            }
+        }
+        let path = match (words.len(), local) {
+            (2, Some(Some(at))) => Some(words.remove(at)),
+            // Else the new project would lie in the checkout.
+            (1, Some(Some(_))) if is_checkout(Path::new(&words[0])) =>
+                return Err(wrong(&format!("--local {} is a Tarn checkout. Name a directory for the project too", words[0]))),
+            _ => None,
+        };
+        let [dir] = &words[..] else { return Err(wrong("expected one directory")) };
+        let source = match (rev, local) {
+            (Some(_), Some(_)) => return Err(wrong("--rev and --local exclude each other")),
+            (Some(rev), None) => Source::Rev(rev),
+            (None, Some(_)) => Source::Local(path),
+            (None, None) => Source::Release,
+        };
+        Ok(Self { dir: dir.into(), tx, source })
+    }
+
+    pub(super) fn library(&self) -> Result<InitLibrary> {
+        match &self.source {
+            Source::Release => Ok(InitLibrary::git(None)),
+            Source::Rev(rev) => Ok(InitLibrary::git(Some(rev))),
+            Source::Local(path) => InitLibrary::local(path.as_deref()),
+        }
+    }
 }
 
 /// The options of `build`, `test` and `audit`, and the arguments that are none.
@@ -362,6 +434,38 @@ mod tests {
         ] {
             let e = parse(line).unwrap_err().to_string();
             assert!(e.contains(why) && e.contains("--help"), "{line}: {e}");
+        }
+    }
+
+    #[test]
+    fn init_takes_a_directory_and_one_place_of_the_library() {
+        let init = |line: &str| Init::parse(&words(line));
+        let local = |path: Option<&str>| Source::Local(path.map(str::to_owned));
+        for (line, dir, tx, source) in [
+            ("sum", "sum", false, Source::Release),
+            ("--tx sum", "sum", true, Source::Release),
+            ("sum --tx --rev v1.2.3", "sum", true, Source::Rev("v1.2.3".into())),
+            ("--rev deadbeef sum", "sum", false, Source::Rev("deadbeef".into())),
+            ("sum --local", "sum", false, local(None)),
+            ("--local sum", "sum", false, local(None)),
+            ("--local --tx sum", "sum", true, local(None)),
+            ("sum --local ../lib", "sum", false, local(Some("../lib"))),
+            ("--local ../lib sum --tx", "sum", true, local(Some("../lib"))),
+        ] {
+            assert_eq!(init(line).unwrap(), Init { dir: dir.into(), tx, source }, "{line}");
+        }
+
+        let checkout = format!("--local {}", env!("CARGO_MANIFEST_DIR"));
+        for (line, why) in [
+            ("", "expected one directory"), ("--tx", "expected one directory"), ("a b", "expected one directory"),
+            ("a b --local", "expected one directory"), ("a --local b c", "expected one directory"),
+            ("a --rev", "--rev expects"), ("a --rev --tx", "--rev expects"), ("a --git x", "no option --git"),
+            ("a --rev x --rev y", "duplicate --rev"), ("a --local --local", "duplicate --local"),
+            ("a --rev x --local", "exclude each other"), (&checkout, "Name a directory for the project too"),
+        ] {
+            let (text, class) = diag::report(&*init(line).unwrap_err());
+            assert!(text.contains(why) && text.contains("tarn init --help"), "{line}: {text}");
+            assert_eq!(class, Some(diag::Class::Usage), "{line}");
         }
     }
 

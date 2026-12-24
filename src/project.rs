@@ -218,8 +218,11 @@ fn valid_name(name: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
 }
 
-/// Where a new project finds the library: the checkout this binary was built
-/// in or, for a release binary without one, the commit of the release.
+/// Where the releases are, each under the tag `v<version>`.
+const REPOSITORY: &str = "https://github.com/sm-stack/tarn";
+
+/// Where a new project finds the library: the release of this binary's version
+/// or, where `tarn init` is told so, another revision or a checkout here.
 #[derive(Debug, PartialEq)]
 enum InitLibrary {
     Path(String),
@@ -227,27 +230,30 @@ enum InitLibrary {
 }
 
 impl InitLibrary {
-    fn find() -> Self {
-        let root = env!("CARGO_MANIFEST_DIR");
-        Self::choose(
-            root,
-            Path::new(root).join("formal/lakefile.toml").is_file(),
-            option_env!("TARN_RELEASE_GIT"),
-            option_env!("TARN_RELEASE_REV"),
-        )
+    /// `rev`, or the tag of this version. Cargo.toml alone names the version.
+    fn git(rev: Option<&str>) -> Self {
+        let rev = rev.unwrap_or(concat!("v", env!("CARGO_PKG_VERSION")));
+        Self::Git { git: REPOSITORY.into(), rev: rev.into() }
     }
 
-    fn choose(
-        manifest_dir: &str,
-        has_local_formal: bool,
-        release_git: Option<&str>,
-        release_rev: Option<&str>,
-    ) -> Self {
-        match (release_git, release_rev) {
-            (Some(git), Some(rev)) if !has_local_formal && !git.is_empty() && !rev.is_empty() => {
-                Self::Git { git: git.into(), rev: rev.into() }
-            }
-            _ => Self::Path(manifest_dir.into()),
+    /// The checkout at `path`, or the one that this binary was built in.
+    fn local(path: Option<&str>) -> Result<Self> {
+        let root = Path::new(path.unwrap_or(env!("CARGO_MANIFEST_DIR")));
+        if !is_checkout(root) {
+            return Err(cli::misuse("init", match path {
+                Some(path) => format!("--local {path} is no Tarn checkout, which has formal/lakefile.toml and formal/lean-toolchain"),
+                None => format!("the checkout that this tarn was built in is not at {}. Name one with --local <path>", root.display()),
+            }));
+        }
+        let root = root.canonicalize()?;
+        Ok(Self::Path(root.to_str().ok_or("the path of a Tarn checkout must be UTF-8")?.into()))
+    }
+
+    /// What `init` says of it, in one line.
+    fn note(&self) -> String {
+        match self {
+            Self::Path(root) => format!("Tarn library: the checkout {root} (--local), a path of this machine"),
+            Self::Git { git, rev } => format!("Tarn library: {rev} of {git}"),
         }
     }
 
@@ -259,6 +265,26 @@ impl InitLibrary {
             Self::Git { git, rev } => format!("tarn_git = {}\ntarn_rev = {}", quoted(git), quoted(rev)),
         }
     }
+}
+
+/// Whether `root` has the library in its `formal`.
+fn is_checkout(root: &Path) -> bool {
+    ["lakefile.toml", "lean-toolchain"].iter().all(|file| root.join("formal").join(file).is_file())
+}
+
+/// `tarn init`, and where the project it wrote finds the library.
+fn create(args: &[String]) -> Result<()> {
+    let asked = cli::Init::parse(args)?;
+    let library = asked.library()?;
+    if asked.tx { tx::init(&asked.dir, &library)? } else { init(&asked.dir, &library)? }
+    println!("{}", library.note());
+    // The sources of a checkout go on after a release, and `audit` refuses a
+    // library with other pins than the binary's.
+    let built_in = Path::new(env!("CARGO_MANIFEST_DIR"));
+    if asked.source == cli::Source::Release && is_checkout(built_in) {
+        println!("This tarn was built in the checkout {}. For the library there, start with 'tarn init <dir> --local'.", built_in.display());
+    }
+    Ok(())
 }
 
 /// The directory's own name, where Lake and Solidity can use it.
@@ -284,13 +310,13 @@ fn shell_quote(path: &Path) -> String {
     }
 }
 
-fn init(dir: &Path) -> Result<()> {
+fn init(dir: &Path, library: &InitLibrary) -> Result<()> {
     if dir.join("Tarn.toml").exists() || dir.join("src/Main.lean").exists() {
         return Err("Tarn.toml or src/Main.lean already exists".into());
     }
     fs::create_dir_all(dir.join("src"))?;
     let name = init_name(dir)?;
-    let library = InitLibrary::find().manifest();
+    let library = library.manifest();
     let config = format!(
         r#"name = "{name}"
 entry = "add"
@@ -1057,9 +1083,7 @@ fn execute(args: &[String]) -> Result<()> {
         return audit::tx(entry, raw, audit::Claim { code: &supplied, embedded: &[], immutables: 0, creation: None, files: &["Witness".into(), "Creation".into()], export: false }, true).map(drop);
     }
     match (cmd, rest) {
-        ("init", [flag, dir]) if flag == "--tx" && !dir.starts_with('-') => return tx::init(Path::new(dir), &InitLibrary::find()),
-        ("init", [dir]) if !dir.starts_with('-') => return init(Path::new(dir)),
-        ("init", _) => return Err(cli::misuse(cmd, "expected a directory")),
+        ("init", _) => return create(rest),
         ("doctor", []) => return doctor::run(),
         ("ethlib", [what]) if what == "fetch" => return ethlib::fetch(),
         ("ethlib", _) => return Err(usage("expected ethlib fetch")),
@@ -1135,7 +1159,7 @@ pub fn run(args: &[String]) {
 #[test]
 fn init_surface_named_routes() {
     let dir = tempfile::tempdir().unwrap();
-    init(dir.path()).unwrap();
+    init(dir.path(), &InitLibrary::git(None)).unwrap();
     let main = fs::read_to_string(dir.path().join("src/Main.lean")).unwrap();
     for expected in [
         "open Tarn.Surface",
@@ -1172,25 +1196,31 @@ fn paths_are_quoted_for_a_shell() {
 }
 
 #[test]
-fn init_library_config_uses_release_pin_when_local_formal_missing() {
-    let local = InitLibrary::choose(
-        "/repo",
-        true,
-        Some("https://github.com/sm-stack/tarn.git"),
-        Some("deadbeef"),
-    );
-    assert_eq!(local.manifest(), "tarn_path = \"/repo\"");
+fn a_new_project_names_the_release_of_this_version() {
+    let tag = format!("v{}", env!("CARGO_PKG_VERSION"));
 
-    let release = InitLibrary::choose(
-        "/runner/work/tarn",
-        false,
-        Some("https://github.com/sm-stack/tarn.git"),
-        Some("deadbeef"),
-    );
-    assert_eq!(
-        release.manifest(),
-        "tarn_git = \"https://github.com/sm-stack/tarn.git\"\ntarn_rev = \"deadbeef\""
-    );
+    let release = InitLibrary::git(None);
+    let other = InitLibrary::git(Some("deadbeef"));
+
+    assert_eq!(release.manifest(), format!("tarn_git = \"https://github.com/sm-stack/tarn\"\ntarn_rev = \"{tag}\""));
+    assert_eq!(release.note(), format!("Tarn library: {tag} of https://github.com/sm-stack/tarn"));
+    assert!(other.manifest().ends_with("\ntarn_rev = \"deadbeef\""));
+}
+
+#[test]
+fn a_local_library_is_a_checkout_by_its_full_path() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).canonicalize().unwrap();
+    let empty = tempfile::tempdir().unwrap();
+
+    let own = InitLibrary::local(None).unwrap();
+    let named = InitLibrary::local(Some(&format!("{}/src/..", root.display()))).unwrap();
+    let refused = InitLibrary::local(empty.path().to_str()).unwrap_err().to_string();
+
+    assert_eq!(own, InitLibrary::Path(root.to_str().unwrap().into()));
+    assert_eq!(named, own);
+    assert_eq!(own.manifest(), format!("tarn_path = \"{}\"", root.display()));
+    assert!(own.note().contains(root.to_str().unwrap()) && own.note().contains("--local"));
+    assert!(refused.contains("is no Tarn checkout") && refused.contains("tarn init --help") && refused.contains(empty.path().to_str().unwrap()), "{refused}");
 }
 
 #[test]
