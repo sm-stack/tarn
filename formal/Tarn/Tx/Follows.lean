@@ -1,0 +1,184 @@
+/- That a program of blocks runs as the entry of a source does. The blocks are
+   put together to one `Flow` again, each exit in the place of the `pass` it
+   stands for, and that has to be the entry without its `method` marks. So a
+   witness proposes where to cut and nothing trusts it.
+
+   A program that calls a region is no such `Flow` and is refused. -/
+import Tarn.Tx.Cfg
+import Tarn.Tx.Tidy
+
+namespace Tarn.Tx.DAG
+
+/-- `p` with `rest` where it goes on. An arm of a `branch` and a turn of a
+    loop end where they did. The marks on the way are left out. -/
+def Flow.splice : Flow → Flow → Flow
+  | .pass,rest => rest
+  | .method p,rest => p.splice rest
+  | .choose i a b,rest => .choose i (a.splice rest) (b.splice rest)
+  | .branch i a b p,rest => .branch i a b (p.splice rest)
+  | .loop h a p,rest => .loop h a (p.splice rest)
+  | .read q j p,rest => .read q j (p.splice rest)
+  | .write t x y p,rest => .write t x y (p.splice rest)
+  | .log d ts p,rest => .log d ts (p.splice rest)
+  | .require i d p,rest => .require i d (p.splice rest)
+  | .arg i j p,rest => .arg i j (p.splice rest)
+  | .recover xs j p,rest => .recover xs j (p.splice rest)
+  | .ask q x j p,rest => .ask q x j (p.splice rest)
+  | .look q j p,rest => .look q j (p.splice rest)
+  | .code a off js p,rest => .code a off js (p.splice rest)
+  | .create a salt x j p,rest => .create a salt x j (p.splice rest)
+  | .reply off j p,rest => .reply off j (p.splice rest)
+  | .alias y j p,rest => .alias y j (p.splice rest)
+  | p,_ => p
+
+/-- What stands in the place of a `pass` may follow. A block goes on with the
+    return buffer that it started with, so after a call the rest has to be
+    `deaf`. A turn of a loop ends inside it. -/
+def Flow.hands (deaf : Bool) : Flow → Bool
+  | .next _ _ => false
+  | .recover _ _ p | .ask _ _ _ p | .create _ _ _ _ p => deaf && p.hands deaf
+  | .choose _ a b => a.hands deaf && b.hands deaf
+  | .read _ _ p | .write _ _ _ p | .log _ _ p | .require _ _ p | .method p | .arg _ _ p | .look _ _ p | .code _ _ _ p
+  | .reply _ _ p | .alias _ _ p | .branch _ _ _ p | .loop _ _ p => p.hands deaf
+  | _ => true
+
+theorem splice_eval (v cd) (rest : Flow) (k : Tail) : ∀ (p : Flow) (ex : Extra), p.hands rest.deaf = true →
+    (p.splice rest).eval v cd ex k = p.eval v cd ex (rest.eval v cd ex k)
+  | .pass,_,_ => rfl
+  | .method p,ex,h => splice_eval v cd rest k p ex h
+  | .choose _ a b,ex,h => by
+    simp only [Flow.hands,Bool.and_eq_true] at h
+    simp only [Flow.splice,Flow.eval,splice_eval v cd rest k a ex h.1,splice_eval v cd rest k b ex h.2]
+  | .branch _ _ _ p,ex,h | .loop _ _ p,ex,h | .read _ _ p,ex,h | .write _ _ _ p,ex,h | .log _ _ p,ex,h
+  | .require _ _ p,ex,h | .arg _ _ p,ex,h | .look _ _ p,ex,h | .code _ _ _ p,ex,h | .reply _ _ p,ex,h
+  | .alias _ _ p,ex,h => by
+    simp only [Flow.splice,Flow.eval,splice_eval v cd rest k p ex h]
+  | .recover _ _ p,ex,h | .ask _ _ _ p,ex,h | .create _ _ _ _ p,ex,h => by
+    simp only [Flow.hands,Bool.and_eq_true] at h
+    have on (d) := (splice_eval v cd rest k p {ex with ret := d} h.2).trans
+      (congrArg (p.eval v cd {ex with ret := d}) (deaf_eval v cd ex d rest k h.1))
+    simp only [Flow.splice,Flow.eval,on]
+  | .next _ _,_,h => by cases h
+  | .revert _,_,_ | .buffer _ _,_,_ | .finish _,_,_ | .deploy _,_,_ | .destroys _,_,_ | .relay _,_,_ => rfl
+
+/-! ### The blocks as one flow -/
+
+/-- What an exit stands for. Nothing follows a `stop`. -/
+def Exit.flow (below : Nat → Flow) : Exit → Flow
+  | .goto t => below t
+  | .branch i a b => .choose i (below a) (below b)
+  | _ => .pass
+
+/-- All that a program does from label `n` on. -/
+def flowFrom : List Block → Nat → Flow
+  | [],_ => .pass
+  | b::bs,n => cond (Nat.beq n bs.length) (b.body.splice (b.exit.flow (flowFrom bs))) (flowFrom bs n)
+
+/-- No block calls a region, and each hands on what its exit goes on with. -/
+def joined : List Block → Bool
+  | [] => true
+  | b::bs => (match b.exit with | .call _ _ => false | _ => true) &&
+      b.body.hands (b.exit.flow (flowFrom bs)).deaf && joined bs
+
+theorem flow_eval (v cd) : ∀ (bs : List Block), joined bs = true → ∀ n (ex : Extra),
+    evalFrom v cd ex bs n (fun _ _ => .halts) = (flowFrom bs n).eval v cd ex fun _ _ => .halts
+  | [],_,_,_ => rfl
+  | b::bs,h,n,ex => by
+    simp only [joined,Bool.and_eq_true] at h
+    have rest n := flow_eval v cd bs h.2 n ex
+    unfold evalFrom flowFrom
+    split
+    · rename_i eq
+      rw [show Nat.beq n bs.length = true from Nat.beq_eq.mpr eq,Bool.cond_true,splice_eval v cd _ _ _ ex h.1.2]
+      refine congrArg _ ?_
+      cases hx : b.exit with
+      | call => rw [hx] at h; cases h.1.1
+      | stop | back => rfl
+      | goto t => exact rest t
+      | branch i x y => simp only [Exit.eval,Exit.flow,Flow.eval,rest]
+    · rename_i ne
+      rw [show Nat.beq n bs.length = false from Bool.eq_false_iff.mpr fun h => ne (Nat.beq_eq.mp h),Bool.cond_false]
+      exact rest n
+
+/-- The blocks, over the nodes of the entry, are the entry. -/
+def follows (bs : List Block) (a : Entry) : Bool :=
+  decide (flowFrom bs (bs.length-1) = a.body.splice .pass) && joined bs && a.body.hands true
+
+theorem Program.same_entry {bs : List Block} {a : Entry} (h : follows bs a = true) (image args : List Nat) :
+    (⟨a.nodes,bs⟩ : Program).runWith image args = a.runWith image args := by
+  simp only [follows,Bool.and_eq_true,decide_eq_true_eq] at h
+  funext cd s
+  unfold Program.runWith Entry.runWith Flow.run
+  dsimp only
+  rw [flow_eval _ _ bs h.1.2,h.1.1,splice_eval _ _ .pass _ _ _ h.2]
+  rfl
+
+/-- The code, with an image of `n` bytes and any words after it, does what the
+    entry says. No definition: the elaborator would unfold it and run the entry. -/
+structure Does (code : List Nat) (n : Nat) (a : Entry) : Prop where
+  runs (image args : List Nat) : image.length = n → ∀ cd pre,
+    Runs cd pre (code ++ (image ++ args)) (a.runWith image args cd pre)
+
+/-- The check is of `b`, a simpler entry that runs as `a` does. -/
+theorem Program.does {a b : Entry} {bs : List Block} {w l code info n} (same : b.Same a) (v : Valid b.nodes w)
+    (is : follows bs b = true) (start : (⟨b.nodes,bs⟩ : Program).starts info = true) (count : bs.length = n)
+    (ok : stretchOk b.nodes w l code info bs n = true) : Does code l.image a := by
+  subst count
+  refine ⟨fun image args size cd pre => ?_⟩
+  rw [← same,← Program.same_entry is]
+  exact Program.runs_of v start ok image args size cd pre
+
+/-! ### Where to cut
+
+Nothing here is proved: a wrong cut is refused. -/
+
+/-- The parts of a flow with a mark. -/
+def Flow.methods : Flow → List Flow
+  | .method p => p :: p.methods
+  | .choose _ a b => a.methods ++ b.methods
+  | .branch _ a b p => a.methods ++ b.methods ++ p.methods
+  | .require _ _ p | .read _ _ p | .write _ _ _ p | .log _ _ p | .arg _ _ p | .recover _ _ p | .ask _ _ _ p | .look _ _ p
+  | .create _ _ _ _ p
+  | .code _ _ _ p | .reply _ _ p | .alias _ _ p => p.methods
+  | .loop _ a p => a.methods ++ p.methods
+  | _ => []
+
+/-- What comes before the first `choose` between methods, with a `pass` in its
+    place, and then its word and its two ways. -/
+def Flow.door : Flow → Option (Flow × Nat × Flow × Flow)
+  | .choose i a b => cond (a.methods.isEmpty && b.methods.isEmpty) none (some (.pass,i,a,b))
+  | .method p => p.door
+  | .branch i a b p => p.door.map fun (x,d) => (.branch i a b x,d)
+  | .loop h a p => p.door.map fun (x,d) => (.loop h a x,d)
+  | .read q j p => p.door.map fun (x,d) => (.read q j x,d)
+  | .write t x y p => p.door.map fun (z,d) => (.write t x y z,d)
+  | .log d ts p => p.door.map fun (x,e) => (.log d ts x,e)
+  | .require i d p => p.door.map fun (x,e) => (.require i d x,e)
+  | .arg i j p => p.door.map fun (x,d) => (.arg i j x,d)
+  | .recover xs j p => p.door.map fun (x,d) => (.recover xs j x,d)
+  | .ask q y j p => p.door.map fun (x,d) => (.ask q y j x,d)
+  | .look q j p => p.door.map fun (x,d) => (.look q j x,d)
+  | .code a off js p => p.door.map fun (x,d) => (.code a off js x,d)
+  | .create a salt y j p => p.door.map fun (x,d) => (.create a salt y j x,d)
+  | .reply off j p => p.door.map fun (x,d) => (.reply off j x,d)
+  | .alias y j p => p.door.map fun (x,d) => (.alias y j x,d)
+  | _ => none
+
+/-- The bodies of the blocks with these exits, and the exits that are left. A
+    block stands before those that it leads to, the way for a true test first. -/
+partial def Flow.bodies : List Exit → Flow → List Flow × List Exit
+  | [],_ => ([],[])
+  | x::xs,p => match x,p.door with
+    | .branch _ _ _,some (body,_,a,b) =>
+      let (yes,xs) := a.bodies xs
+      let (no,xs) := b.bodies xs
+      (body :: yes ++ no,xs)
+    | _,_ => ([p.splice .pass],xs)
+
+/-- info: 'Tarn.Tx.DAG.Program.same_entry' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Program.same_entry
+
+/-- info: 'Tarn.Tx.DAG.Program.does' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Program.does
+
+end Tarn.Tx.DAG

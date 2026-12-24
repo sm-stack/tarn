@@ -1,6 +1,8 @@
 /- Untrusted certificate discovery. Only the resulting graph and proposed
    span lengths and IDs cross into the kernel. -/
 import Tarn.Tx.Tidying
+import Tarn.Tx.Parts
+import Tarn.Tx.Follows
 import Tarn.Gen.Gen
 
 namespace Tarn.Tx.DAG
@@ -468,6 +470,47 @@ partial def discover (a : Entry) (w : Witness) (code : List Nat) (l : Layout) :
           pure {spans := f}
     return {rest with spans := (l.key s,b)::rest.spans}
 
+/-- Where the body of a block goes on to its exit. A state between blocks says
+    nothing of memory. -/
+private partial def ended (a : Entry) (w : Witness) (code : List Nat) (l : Layout) (p : Flow) (fs : List Nat) (s : CState) :
+    Option CState :=
+  match p with
+  | .pass => (l.next w code s).map fun t => cut t.pc t.tags
+  | _ => (strides none a.nodes w l code none true p fs s).firstM fun x => ended a w code l (p.onto true) x.1 x.2
+
+/-- The blocks of `p` from `s` on, with `n` blocks after them: one that ends at
+    the first `choose` between methods, and those of its two ways. Where that
+    does not hold, as when a way needs what memory had before, `p` is one block.
+    `deaf` is that a block before these makes a call. -/
+private partial def carve (a : Entry) (w : Witness) (code : List Nat) (l : Layout) (p : Flow) (s : CState) (n : Nat)
+    (deaf : Bool) : Option (List (Exit × Info)) :=
+  let holds (b : Flow) (out : Option CState) : Bool :=
+    (!deaf || b.deaf) && checkFrom none a.nodes w l code b [] s out
+  let cuts := do
+    let (b,i,x,y) ← p.door
+    let t ← ended a w code l b [] s
+    _root_.guard (holds b (some t))
+    let (u,v) ← fork a.nodes w code t i
+    let deaf' := deaf || !b.still
+    let no ← carve a w code l y v n deaf'
+    let yes ← carve a w code l x u (n+no.length) deaf'
+    let at_ := n + no.length
+    return (.branch i (at_+yes.length-1) (at_-1),{entry := s, out := some t, deaf}) :: yes ++ no
+  cuts <|> do
+    _root_.guard (holds (p.splice .pass) none)
+    return [(.stop,{entry := s, deaf})]
+
+private def renderBlock : Exit × Info → String
+  | (x,i) =>
+    let exit := match x with
+      | .branch c a b => s!".branch {c} {a} {b}"
+      | .goto t => s!".goto {t}"
+      | .call f r => s!".call {f} {r}"
+      | .stop => ".stop"
+      | .back => ".back"
+    let out := (i.out.map fun t => s!", out := some {Gen.state t}").getD ""
+    s!"({exit},\{entry := {Gen.state i.entry}{out}{if i.deaf then ", deaf := true" else ""}})"
+
 /-- What Lean may use for a witness file. A list of nodes is one term, and its
     depth grows with it: 4,589 nodes, for 20 KB of code, take under 70,000 and
     300,000 heartbeats, and 8,000 pass within these. The largest code that
@@ -475,7 +518,7 @@ partial def discover (a : Entry) (w : Witness) (code : List Nat) (l : Layout) :
 private def limits := "set_option maxRecDepth 131072\nset_option maxHeartbeats 1000000"
 
 def render (name : String) (code : List Nat) (hex : String) (w : Witness)
-    (d : Discovery) (back := 0) (image := 0) (sites : List (Nat × Nat) := []) : String :=
+    (d : Discovery) (back := 0) (image := 0) (sites : List (Nat × Nat) := []) (blocks : List (Exit × Info) := []) : String :=
   let joins := Gen.list (d.joins.map fun (pc,j) =>
     if j.mem.isEmpty then s!"({pc},cut {j.pc} {Gen.list (j.tags.map Gen.tag)})" else s!"({pc},{Gen.state j})")
   -- Tests that fail alike lead to one stub, whose span is one.
@@ -483,7 +526,8 @@ def render (name : String) (code : List Nat) (hex : String) (w : Witness)
   let runtime := if hex.isEmpty then "" else s!"@[irreducible] def code : List Nat := Tarn.bytesOf {code.length} 0x{hex}\n"
   s!"namespace {name}\n{limits}\n{runtime}def states : List Tarn.Kernel.CState := {Gen.list (d.methods.map Gen.state)}\n" ++
     s!"def witness : Witness := ⟨{Gen.list (w.low.map Gen.node)},{w.ids},\n  {Gen.list (w.mid.map Gen.node)},{w.rewrite},\n  {Gen.list (w.facts.map Gen.entry)},{w.links}⟩\n" ++
-    s!"def back : Nat := {back}\ndef cuts : Layout := layout {spans} {joins}{if image == 0 && sites.isEmpty then "" else s!" {image}"}{if sites.isEmpty then "" else s!" {sites}"}\nend {name}\n"
+    s!"def back : Nat := {back}\ndef cuts : Layout := layout {spans} {joins}{if image == 0 && sites.isEmpty then "" else s!" {image}"}{if sites.isEmpty then "" else s!" {sites}"}\n" ++
+    (if blocks.isEmpty then "" else s!"def blocks : List (Exit × Info) := {Gen.list (blocks.map renderBlock)}\n") ++ s!"end {name}\n"
 
 /-- The lines `<pc> <words above the return address>` that the optimizer wrote
     for the code it shares, if it did. -/
@@ -496,7 +540,8 @@ private def sitesOf (file : String) : IO (Except String (List (Nat × Nat))) := 
 
 -- Generate only data. Statements imports the compiler's actual runtime
 -- independently and certifies every arm against that same constant. The
--- certificate is of the entry that `tidied` gives, as the graph is.
+-- certificate is of the entry that `tidied` gives, as the graph is. With
+-- TARN_CFG_BLOCKS=1 it has the blocks of an entry with methods as well.
 def emitEntry (graphName file : String) (a : Entry) (image := 0) (ns := "Verified") : IO Unit := do
   let path := "../out/" ++ file
   let rew := path ++ ".rewrite"
@@ -515,8 +560,14 @@ def emitEntry (graphName file : String) (a : Entry) (image := 0) (ns := "Verifie
   let d ← IO.ofExcept (discover a w code (layout [] [] image sites) a.body (cut 0 []) none)
   let named := (d.spans.map (·.1) ++ d.joins.map (·.1)).map (· % 65536)
   let sites := sites.filter fun (pc,_) => named.contains pc || (opcode code pc).any (·.1 == EVM.ofStock .jump)
-  unless check a.nodes w (layout d.spans d.joins image sites) code a.body (cut 0 []) none do throw (IO.userError s!"invalid certificate for {file}")
+  let l := layout d.spans d.joins image sites
+  let invalid := IO.userError s!"invalid certificate for {file}"
+  let blocks ← if (← IO.getEnv "TARN_CFG_BLOCKS") == some "1" && !a.body.methods.isEmpty then
+      -- This checks all of the entry, a block at a time.
+      IO.ofExcept ((carve a w code l a.body (cut 0 []) 0 false).elim (.error invalid) .ok)
+    else if check a.nodes w l code a.body (cut 0 []) none then pure [] else throw invalid
   let runtime := (← IO.FS.readFile (path ++ ".lean")).replace "Verified" ns
-  IO.FS.writeFile (path ++ ".lean") (runtime ++ "open Tarn.Tx.DAG\n" ++ render ns code "" w d (image := image) (sites := sites))
+  let runtime := if blocks.isEmpty then runtime else runtime.replace "import Tarn.Tx.Flow\n" "import Tarn.Tx.Cfg\n"
+  IO.FS.writeFile (path ++ ".lean") (runtime ++ "open Tarn.Tx.DAG\n" ++ render ns code "" w d (image := image) (sites := sites) (blocks := blocks))
 
 end Tarn.Tx.DAG
