@@ -3846,6 +3846,22 @@ def main (args : List String) : IO UInt32 :=
     let plan = fs::read_to_string(dir.join("chain.plan")).unwrap();
     let caller = plan.lines().find(|l| l.starts_with("FN 1 ")).unwrap();
     let prefix = caller.strip_suffix(" 1 1").unwrap();
+    // A plan may claim the scratch address as a second argument, though the
+    // code passes none. The kernel accepts what is written from it: the stack
+    // is stated as it is, and the theorem is the same one about the same code.
+    let last = |proof: &str| proof.split_once("theorem runs (cd : Call)").unwrap().1.to_owned();
+    let first = fs::read_to_string(dir.join("Artifact.lean")).unwrap();
+    fs::write(
+        dir.join("cursor.plan"),
+        plan.replace(caller, &format!("{prefix} 2 1")),
+    )
+    .unwrap();
+    generate("cursor.plan", true);
+    let second = fs::read_to_string(dir.join("Artifact.lean")).unwrap();
+    assert_ne!(second, first);
+    assert_eq!(last(&second), last(&first));
+    lake(&["build", "+Artifact"], true);
+    lake(&["env", "leanchecker", "Artifact"], true);
     // One more word than the function takes with the scratch address.
     fs::write(
         dir.join("bad.plan"),
