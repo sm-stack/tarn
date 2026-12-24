@@ -3,8 +3,8 @@ STATEMENTS for functions that keep arrays.
 
 What to read. Each theorem states an ordinary Lean function that returns
 `May (List Nat)`: the functions (`Arr/Functions.lean`: `sortUnique` with
-`shift`, `layer`, `batchInv` with `powP`, `runMax`, `packRuns`, `window`, and `Arr/Rom.lean` for `tariff` and
-`score`, `Arr/Nested.lean` for `distribute`, `scanRows` and `twoPass`, and `Arr/Slices.lean`
+`shift`, `layer`, `batchInv` with `powP`, `runMax`, `packRuns`, `window`, `Arr/Rom.lean` for `tariff` and
+`score`, `Arr/Leaf.lean` for `gates`, `Arr/Nested.lean` for `distribute`, `scanRows` and `twoPass`, and `Arr/Slices.lean`
 for `digest` and `tagged`, `Arr/Workspace.lean` for `filterPair` and `oddTotals`,
 `Arr/Scoped.lean` for `scaled` and `buckets`, `Arr/Precompiles.lean`
 for `power` and `sha`, and `Arr/Sized.lean` for `sized`), what they are
@@ -39,6 +39,7 @@ nothing to review.
 import Tarn.Proof.Machine
 import Arr.Functions
 import Arr.Rom
+import Arr.Leaf
 import Arr.SortArtifact
 import Arr.LayerArtifact
 import Arr.BatchArtifact
@@ -47,6 +48,7 @@ import Arr.PackArtifact
 import Arr.WindowArtifact
 import Arr.TariffArtifact
 import Arr.ScoreArtifact
+import Arr.GatesArtifact
 import Arr.DistributeArtifact
 import Arr.ScanRowsArtifact
 import Arr.TwoPassArtifact
@@ -198,6 +200,18 @@ theorem score_bytecode (cd : TxCall) (own : Own) :
 /-- info: 'Arr.score_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms score_bytecode
+
+theorem gates_stock (cd : Call) :
+    Runs cd GatesArtifact.code (.of (gates (cd 4))) :=
+  gates.outcome cd ▸ GatesArtifact.runs cd
+
+theorem gates_bytecode (cd : TxCall) (own : Own) :
+    EVM.Runs cd own GatesArtifact.code (EVM.ended own (.of (gates (cd.toCall 4)))) :=
+  (EVM.runs_of_stock (by decide +kernel) gates_stock cd own :)
+
+/-- info: 'Arr.gates_bytecode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms gates_bytecode
 
 theorem distribute_stock (cd : Call) :
     Runs cd DistributeArtifact.code (.of (distribute (cd 4) (cd 36))) :=

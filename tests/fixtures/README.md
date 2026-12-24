@@ -15,6 +15,7 @@ packages for equivalence proofs.
 | [guarded-arith](guarded-arith/) | Guarded arithmetic and selector isolation |
 | [split-pgo](split-pgo/) | Profile-guided split placement |
 | [inlining](inlining/) | Function inlining and split calls |
+| [satellite-loop](satellite-loop/) | A satellite's counted loop over a word leaf |
 | [precompiles](precompiles/) | Osaka precompiles |
 | [legacy](legacy/) | Reference kernels, input generators and expected outputs |
 

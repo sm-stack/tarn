@@ -5,7 +5,8 @@
 # by one power, the power a function), `runMax` (a loop that stops, a
 # store under a choice), `packRuns` (equal neighbours packed in place,
 # a singleton zero rejected), `window` (a fixed frame), `tariff` and `score`
-# (constant tables with and without an index test), `digest` and `tagged`
+# (constant tables with and without an index test), `gates` (a leaf that takes
+# the scratch address with no calldata hash to need it), `digest` and `tagged`
 # (calldata slices with and without a word prefix), and three nested loops,
 # `distribute`, `scanRows` (inner break and revert) and `twoPass` (mixed failures).
 # `scaled` joins
@@ -45,7 +46,7 @@ PACK    := f9032d85
 WINDOW  := d37837b6
 SINGLE  := sort-unique layer batch-inv run-max pack-runs window tariff score digest tagged scaled buckets power sha shrink snapshot forkBuffer
 NESTED  := distribute scan-rows two-pass
-KERNELS := $(SINGLE) $(NESTED) filter-pair odd-totals sized
+KERNELS := $(SINGLE) $(NESTED) filter-pair odd-totals sized gates
 BASE    := baseline/out-r500/Array.sol
 # The rules every variable-length kernel takes, each with a mutant refused.
 EACH    := zeroOk newOk asegOk aforkValOk arevertOk aentryOk astepOk aexitOk alastOk "the hash of a region" "size: 32 times a length"
@@ -86,6 +87,7 @@ pack-runs    := Pack
 window       := Window
 tariff       := Tariff
 score        := Score
+gates        := Gates
 distribute   := Distribute
 scan-rows    := ScanRows
 two-pass := TwoPass
@@ -184,6 +186,7 @@ tamper-run: lean
 	grep -q "wrong folded entry" formal/TariffTamper.lean
 	grep -q "wrong folded length" formal/TariffTamper.lean
 	cd formal && $(GEN) score tamper Arr.ScoreTamper Arr.ScoreArtifact $(call FILES,score) ScoreTamper.lean imageOk lookupOk unchecked guarded literal mask
+	cd formal && $(GEN) gates tamper Arr.GatesTamper Arr.GatesArtifact $(call FILES,gates) GatesTamper.lean aenterOk abackOk cursorPassed
 	cd formal && $(GEN) distribute tamper Arr.DistributeTamper Arr.DistributeArtifact $(call FILES,distribute) DistributeTamper.lean aentryOk astepOk aexitOk entryOwes withinOk
 	cd formal && $(GEN) scan-rows tamper Arr.ScanRowsTamper Arr.ScanRowsArtifact $(call FILES,scan-rows) ScanRowsTamper.lean $(GUARD) nested reqsRanOkA "arevertOk in a turn" aturn_fails aleaveOk
 	cd formal && $(GEN) two-pass tamper Arr.TwoPassTamper Arr.TwoPassArtifact $(call FILES,two-pass) TwoPassTamper.lean nestedOrder aturn_fails
@@ -238,7 +241,7 @@ cost: diff
 regen: tools
 	$(MAKE) -C $(ROOT) lean
 	mkdir -p out
-	cd formal && lake build Arr.Functions Arr.Rom Arr.Nested Arr.Slices Arr.Workspace Arr.Scoped Arr.Precompiles Arr.Versions Arr.Resize Arr.Sized
+	cd formal && lake build Arr.Functions Arr.Rom Arr.Nested Arr.Slices Arr.Workspace Arr.Scoped Arr.Precompiles Arr.Versions Arr.Resize Arr.Sized Arr.Leaf
 	cd formal && for k in $(KERNELS) compact; do $(EXPORT) $$k > ../out/$$k.graph || exit 1; done
 	for k in $(SINGLE); do $(TARN) lean out/$$k.graph artifacts $$k || exit 1; done
 	for k in $(NESTED); do $(TARN) lean out/$$k.graph artifacts $$k --shapes 0 --beam 3 --again 0 || exit 1; done
@@ -246,11 +249,12 @@ regen: tools
 	$(TARN) lean out/odd-totals.graph artifacts odd-totals --shapes 0 --beam 10 --again 1 --swap 6
 	$(TARN) lean out/sized.graph artifacts sized --hot 1
 	$(TARN) lean out/compact.graph artifacts compact --shapes 0 --beam 3 --again 0 --swap 6 --places 9
+	$(TARN) lean out/gates.graph artifacts gates --objects 1
 	$(MAKE) proofs
 
 proofs:
 	$(MAKE) -C $(ROOT) lean
-	cd formal && lake build Arr.Functions Arr.Rom Arr.Nested Arr.Slices Arr.Workspace Arr.Scoped Arr.Precompiles Arr.Versions Arr.Resize Arr.Sized
+	cd formal && lake build Arr.Functions Arr.Rom Arr.Nested Arr.Slices Arr.Workspace Arr.Scoped Arr.Precompiles Arr.Versions Arr.Resize Arr.Sized Arr.Leaf
 	cd formal && $(GEN) compact buffer Arr.CompactArtifact Arr.CompactLayout ../artifacts/compact.hex ../artifacts/compact.plan Arr/CompactLayout.lean Arr/CompactArtifact.lean
 	cd formal && $(foreach k,$(KERNELS),$(GEN) $(k) structured Arr.$($(k))Artifact $(call FILES,$(k)) Arr/$($(k))Artifact.lean && ) true
 
@@ -269,6 +273,11 @@ rom: tools
 	perl -e 'for my $$i (0..8) { for (0..7) { printf "%064x%064x\n", $$i, $$_; print "f"x62, sprintf("%02x%064x\n", 255-$$i, $$_) } }' > out/windows.txt
 	$(EVMRUN) diff baseline/out-r500/Rom.sol/Score.json artifacts/score.hex 2 5000 b445e7a1 in:out/windows.txt
 	$(EVMRUN) cost artifacts/score.hex artifacts/score.gas 2 5000 b445e7a1 in:out/windows.txt
+	# The loop and its leaf each take a word past their own: the cursor.
+	grep -q '^LOOP 1 1 4 ' artifacts/gates.plan
+	grep -Eq '^FN 0 [0-9]+ 2 1$$' artifacts/gates.plan
+	$(EVMRUN) diff baseline/out-r500/Rom.sol/Gates.json artifacts/gates.hex 1 5000 3d783d7b
+	$(EVMRUN) cost artifacts/gates.hex artifacts/gates.gas 1 5000 3d783d7b
 
 # Every triangular size, the first invalid size, wrapping additions,
 # early and late failures, empty rows and re-entry after a short row.

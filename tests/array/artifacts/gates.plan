@@ -1,0 +1,8 @@
+REGIONS 64
+LOOP 1 1 4 9 : 
+HEAD 3 : 0 1 2 3 4
+CALL 0 13 : 6 7 ; 8
+BODY 2 : 9
+END 5 : 
+FN 0 79 2 1
+RET 21 : 4 5 7 8
