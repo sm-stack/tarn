@@ -112,9 +112,12 @@ deriving instance ToExpr for Kernel.Place
 deriving instance ToExpr for Kernel.Seg
 deriving instance ToExpr for Kernel.CState
 
+initialize registerTraceClass `Tarn.segments
+
 /-- Define `id : type` as `x`, written out. `run` compiles it too, for the
     files that evaluate it. No proof does, and one too deep for the compiler
-    stays without code. Returns whether it has some. -/
+    stays without code: `trace.Tarn.segments` says why. Returns whether it
+    has some. -/
 private def addLiteral (id : Ident) (type x : Expr) (run := false) : CommandElabM Bool := do
   let name := (← getCurrNamespace) ++ id.getId
   let value := ShareCommon.shareCommon x
@@ -124,7 +127,9 @@ private def addLiteral (id : Ident) (type x : Expr) (run := false) : CommandElab
   try
     liftTermElabM <| compileDecl decl
     return true
-  catch _ => return false
+  catch e =>
+    trace[Tarn.segments] "{name} has no code: {e.toMessageData}"
+    return false
 
 /-- The flows that `alongside` splits `p` into. -/
 private def Flow.split : Flow → List Flow
