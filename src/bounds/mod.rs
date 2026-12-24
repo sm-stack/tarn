@@ -334,6 +334,10 @@ pub(crate) fn find_options(
     let better = |new: Found, old: Found| {
         if (paid(&new), new.guards.len()) > (paid(&old), old.guards.len()) { new } else { old }
     };
+    // One more test in a loop can cost more than several fewer outside it.
+    let nowhere_less = |new: &Found, old: &Found| {
+        (0..old.free.len()).all(|unit| new.paid(unit) >= old.paid(unit))
+    };
     let run = |more, wide| find_with(graph, bodies, requires, (more, wide), sites.clone(), options);
     let (more, told) = run(true, false);
     let best = if options.hot { more } else { better(more, run(false, false).0) };
@@ -349,7 +353,8 @@ pub(crate) fn find_options(
         let below = graphs[unit].loops.iter().any(|l| open.get(l.body as usize) == Some(&true));
         let here = left(unit) || below;
         if here && told.contains(&unit) {
-            return better(run(true, true).0, best);
+            let wide = run(true, true).0;
+            return if nowhere_less(&wide, &best) { better(wide, best) } else { best };
         }
         open.push(here);
     }

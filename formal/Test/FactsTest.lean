@@ -510,6 +510,22 @@ example : (derive sizes [] none [fitsSize 0 1] (.sizeDown 2 [(0,1)])).isSome := 
 example : (derive sizes [] none [fitsSize 0 0] (.sizeDown 2 [(0,1)])).isNone := by decide +kernel
 example : (derive sizes [] none [fitsSize 1 1] (.sizeDown 2 [(0,1)])).isNone := by decide +kernel
 example : (derive sizes [] none [] (.sizeDown 2 [])).isNone := by decide +kernel
+
+-- The size is tested to be 39. With the same reasons the array has 39
+-- entries, and no sum of up to two of each fact shows a fortieth.
+abbrev tested : Ctx := ⟨Gen.ofList [.avar 0, .alen 0, .num 39, .op .eq [2, 1]], 4, .nil, 0, [], []⟩
+def testedLen (whys : List Why) (uses : List (Nat × Nat)) (k : Nat) : Bool :=
+  owesLe tested [(3, true)] none [.sign 3 true] whys uses (.num k) (.one (.len 0))
+def testedWhys : List Why := [.num 2 false, .size 1, .sizeWord 1, .same 0 true]
+example : testedLen testedWhys [(1,1), (2,1), (4,1)] 39 = true := by decide +kernel
+example : testedLen testedWhys [(1,1), (2,1), (4,1)] 40 = false := by decide +kernel
+example : ((List.range 81).any fun i => testedLen testedWhys
+    [(1, i % 3), (2, i / 3 % 3), (3, i / 9 % 3), (4, i / 27)] 40) = false := by decide +kernel
+-- Nor does the test say it from its other side, or of a size it is not of.
+example : testedLen [.num 2 false, .size 1, .sizeWord 1, .same 0 false] [(1,1), (2,1), (4,1)] 39 = false := by
+  decide +kernel
+example : testedLen [.num 2 false, .size 2, .sizeWord 1, .same 0 true] [(1,1), (2,1), (4,1)] 39 = false := by
+  decide +kernel
 #print axioms derive_sound
 
 -- Only the predecessor of this counter can serve as its descending index.
