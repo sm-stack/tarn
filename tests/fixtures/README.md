@@ -18,6 +18,7 @@ packages for equivalence proofs.
 | [satellite-loop](satellite-loop/) | A satellite's counted loop over a word leaf |
 | [precompiles](precompiles/) | Osaka precompiles |
 | [forge-lines](forge-lines/) | The Lean line of each kind of revert in a failed Forge test |
+| [narrow-answers](narrow-answers/) | A `U256` that the signature returns as `uint24`, `uint128` or `uint160` |
 | [legacy](legacy/) | Reference kernels, input generators and expected outputs |
 
 The [do-notation tests](../do/) compare against the calldata, Merkle and exp64
