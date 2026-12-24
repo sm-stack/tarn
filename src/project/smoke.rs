@@ -4281,6 +4281,60 @@ def add (cd : Call) : May (List Word) := kernel_do
     }
 }
 
+/// The statement that the reader refuses, in the method or in a function that
+/// it calls, with the calls that lead there. Each source is refused where it
+/// says `-- here`.
+#[test]
+fn a_refusal_names_its_statement() {
+    let _guard = lake_guard();
+    let tmp = tempfile::tempdir().unwrap();
+    tarn(tmp.path(), &["init", "refusals"], true);
+    let dir = tmp.path().join("refusals");
+    let manifest = fs::read_to_string(dir.join("Tarn.toml")).unwrap();
+    fs::write(dir.join("Tarn.toml"), manifest.split("[[").next().unwrap()).unwrap();
+    let lib = r#"import Tarn.Prelude
+namespace Lib
+open Tarn.Surface
+
+@[internal]
+def scale (a b : U256) : Pure U256 := tarn_do
+  let c ← a + b
+  let d := c.val ^ b.val -- here
+  require! d < 9
+  return c
+
+end Lib
+"#;
+    let method = |body: &str| format!("import Lib\nopen Tarn.Surface\n\n@[external]\ndef add (x y : U256) : Pure U256 := tarn_do\n{body}");
+    let place = |file: &str, text: &str| {
+        let (row, line) = text.lines().enumerate().find(|(_, l)| l.ends_with("-- here")).unwrap();
+        format!("src/{file}.lean:{}:{}", row + 1, line.len() - line.trim_start().len())
+    };
+    fs::write(dir.join("src/Lib.lean"), lib).unwrap();
+
+    // Lean's `+` before the statement must not take the blame.
+    for (body, hint) in [
+        ("  let z ← x + y\n  let q := Nat.gcd z.val 5 -- here\n  return .ofNat q\n", "a helper of your own"),
+        ("  let mut a := Array.replicate 4 0\n  for i in [0:4] do\n    let z ← x + y\n    a[i] ← z + y -- here\n  return x\n", "a[i] := v.val"),
+        ("  let mut a := Array.replicate 4 (0 : U256)\n  a[0] := x -- here\n  let v ← a[1]\n  return v\n", "Array.replicate 4 0"),
+        ("  let mut s ← x + y\n  if x.val < 5 then\n    let k := x.val ^ y.val -- here\n    require! k < 9\n  return s\n", "Tarn.wexp"),
+        ("  let mut s ← x + y\n  for i in [0:x.val % 6] do -- here\n    s ← s + y\n  return s\n", "let k ← n % 6"),
+    ] {
+        let source = method(body);
+        fs::write(dir.join("src/Main.lean"), &source).unwrap();
+        let log = tarn(&dir, &["check"], false);
+        let at = place("Main", &source);
+        assert!(log.contains(&format!("[E001] {at}")) && log.contains(hint) && !log.contains("DryRun"), "{at}: {log}");
+    }
+
+    let source = method("  let z ← x + 1\n  if z.val < 9 then\n    let w ← Lib.scale z y -- here\n    return w\n  return y\n");
+    fs::write(dir.join("src/Main.lean"), &source).unwrap();
+    let log = tarn(&dir, &["check"], false);
+    let (inner, outer) = (place("Lib", lib), place("Main", &source));
+    assert!(log.contains(&format!("[E001] {inner} in Lib.scale: ")), "{log}");
+    assert!(log.contains(&format!("called at {outer} in add\n")), "{log}");
+}
+
 #[test]
 fn migrated_benchmarks() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));

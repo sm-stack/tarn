@@ -118,6 +118,20 @@ const TX_HINTS: &[(&str, &[&str], &str)] = &[
     ("E019", &["the reader cannot read"], "Lean's own arithmetic on .val has no opcode. On U256 write `let r ← x % (2 : U256)` in place of x.val % 2, and on words (.val) use wmul, wdiv, wmod, wand, wor, wshl and wshr. A test is a comparison of words."),
 ];
 
+const TWO_256: &str = "115792089237316195423570985008687907853269984665640564039457584007913129639936";
+
+/// The same for a stateless project, where the text is the reader's own.
+const PURE_HINTS: &[(&[&str], &str)] = &[
+    (&["marked with `[match_pattern]`"], "An array takes a value with `:=`, and `←` binds what an action answers. Bind it first: `let v ← x + y`, and then `a[i] := v.val`."),
+    (&["cannot read Tarn.Domain."], "An array in memory holds words and not U256. Allocate it with `Array.replicate 4 0`, store `x.val`, and make a U256 of what `let v ← a[i]` reads with `Checked.Operand.pack v`."),
+    (&["unsupported ABI array operation"], "`Array U256` is a parameter and has no `xs[i]` in a loop. Take a `CallArray U256` and read it with `let x ← xs.get i`."),
+    (&["which arm of a match", "Nat.succ _", "remaining term:\n  StdDo.run\n    (match", "StdDo.run\n  (match"], "Lean's own numbers, lists and options are not read where the call decides them. Write a match as `if` and `else`, and compute on U256: `let k ← n % 6`, and then `for i in [0:k.val] do`."),
+    (&["Unknown constant `Tarn.U256.of", "Unknown constant `Tarn.Word256.of"], "Make a U256 of a word with `Checked.Operand.pack v`."),
+    (&["cannot compile Nat.pow"], "`^` of two Nat has no bound. Write `Tarn.wexp a b` on words, which wraps."),
+    (&["unsupported pure helper"], "The reader has no rule for this function. Write what it does with `if`, `for` and the operations of U256, in a helper of your own."),
+    (&["unbounded loops are unsupported"], "Write `for i in [0:n] do` with the most turns that it takes, and leave it early with `break`."),
+];
+
 /// Whose error it is. Every code has one, and an error without a code can
 /// say its own.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -421,7 +435,11 @@ impl<'a> Diag<'a> {
             (
                 "E011",
                 "src/Main.lean",
-                "Use word operations and literals in the range 0 through 2^256 - 1.",
+                if has(&[TWO_256]) {
+                    "`Word256.ofNat v` divides by 2^256, which is no word. Make a U256 of a word with `Checked.Operand.pack v`."
+                } else {
+                    "Use word operations and literals in the range 0 through 2^256 - 1."
+                },
             )
         } else if has(&[
             "tarn_path",
@@ -468,7 +486,8 @@ impl<'a> Diag<'a> {
             "A May function",
         ]) || at.is_some()
         {
-            ("E001", "src/Main.lean", "Use a supported Tarn.Surface construct and run tarn check to isolate the failing expression.")
+            let known = PURE_HINTS.iter().find(|(keys, _)| has(keys)).map(|(_, hint)| *hint);
+            ("E001", "src/Main.lean", known.unwrap_or("Use a supported Tarn.Surface construct and run tarn check to isolate the failing expression."))
         } else if has(&[
             "proof files",
             "cannot read runtime",
@@ -602,8 +621,15 @@ pub(super) fn locate(
         return error;
     }
     let message = error.to_string();
+    if refused(&message) {
+        if let Some(places) = p.blame() {
+            let (at, name) = &places[0];
+            let calls: String = places[1..].iter().map(|(at, name)| format!("\n  called at {at} in {name}")).collect();
+            return format!("{at} in {name}: {}{calls}", reason(&message)).into();
+        }
+    }
     if !Diag::classify(&message).is_some_and(|d| d.wants_source() && !d.location.contains(':')) {
-        return error;
+        return elaborated(&message).map_or(error, Into::into);
     }
     let dir = if cmd == "test" { "test" } else { "out" };
     if let Some(site) = super::spans::saved(p, dir, &message) {
@@ -620,6 +646,42 @@ pub(super) fn locate(
         }
     }
     error
+}
+
+/// Whether the reader refuses the source and names no expression of it.
+fn refused(message: &str) -> bool {
+    let named = message.lines().any(|line| source_location(line).is_some_and(|at| line.contains(&format!("{at} in "))));
+    !named && ["While reading ", "the reader cannot", "tarn_do: ", "unsupported ABI array operation"].iter().any(|key| message.contains(key))
+}
+
+/// Whether a line is of Lake and says nothing of the source.
+fn of_lake(line: &str) -> bool {
+    line.starts_with('"')
+        || line.contains(" has an error of its own above")
+        || ["✖", "✔", "ℹ", "⚠", "trace: ", "Some required targets", "- DryRun", "- Export", "error: build failed"].iter().any(|key| line.starts_with(key))
+}
+
+/// What the reader says, without the lines of Lake around it and without its
+/// places, which are of the module that Tarn writes.
+fn reason(message: &str) -> String {
+    let mut kept = Vec::new();
+    for line in message.lines().filter(|line| !of_lake(line) && !line.starts_with("warning: ")) {
+        let text = line.strip_prefix("error: ").and_then(|l| l.split_once(".lean:")).and_then(|(_, l)| l.splitn(3, ':').nth(2));
+        let text = text.map_or(line, str::trim_start);
+        if !(text.starts_with("While reading ") && text.contains(" at DryRun.lean:")) {
+            kept.push(text);
+        }
+    }
+    kept.join("\n").trim().to_owned()
+}
+
+/// Lean's own errors of the source, which name their places, or the message
+/// as it is where there is none.
+fn elaborated(message: &str) -> Option<String> {
+    let kept: Vec<_> = message.lines().filter(|line| !of_lake(line)).collect();
+    let first = kept.iter().position(|line| line.starts_with("error: src/"))?;
+    let text = kept[first..].join("\n");
+    Some(text.trim_start_matches("error: ").trim_end().to_owned())
 }
 
 // A failed elaboration can leave a previous run's side file behind.
@@ -722,6 +784,40 @@ mod tests {
             "precompile arity",
         ] {
             assert!(stack.contains(part), "{stack}");
+        }
+    }
+
+    #[test]
+    fn a_refusal_without_a_place_is_the_readers_to_find() {
+        // Arrange
+        let entry = "While reading f.entry at DryRun.lean:39:0\nthe reader cannot read Tarn.Domain.uint: it is no number";
+        let lake = "\"lake\" \"build\" \"+DryRun\" failed\n✖ [109/110] Building DryRun (1.0s)\ntrace: .> LEAN_PATH=/x lean\nerror: DryRun.lean:37:0: unsupported ABI array operation. Use size\nSome required targets logged failures:\n- DryRun\nerror: build failed";
+        let placed = "src/Main.lean:4:2 in f: While reading f\nthe reader cannot read this";
+        let own = "\"lake\" \"build\" \"+DryRun\" failed\n✖ [109/110] Building DryRun (1.0s)\nerror: src/Main.lean:9:4: Invalid pattern\n  a\nerror: DryRun.lean:27:0: f has an error of its own above: the contract is not read\nerror: build failed";
+
+        // Act and assert
+        assert!(refused(entry) && refused(lake) && !refused(placed) && !refused(own) && !refused("out of memory"));
+        assert_eq!(reason(entry), "the reader cannot read Tarn.Domain.uint: it is no number");
+        assert_eq!(reason(lake), "unsupported ABI array operation. Use size");
+        assert_eq!(elaborated(own).unwrap(), "src/Main.lean:9:4: Invalid pattern\n  a");
+        assert_eq!(elaborated(lake), None);
+    }
+
+    #[test]
+    fn pure_hints_match_texts_of_the_library() {
+        for (text, part) in [
+            ("src/A.lean:1:2: Invalid pattern: Expected a constructor or constant marked with `[match_pattern]`", "a[i] := v.val"),
+            ("the reader cannot read Tarn.Domain.uint: it is not a number", "Array.replicate 4 0"),
+            ("src/A.lean:1:2: unsupported ABI array operation. Use size", "CallArray U256"),
+            ("the reader cannot read _: which arm of a match it takes is not known", "`if` and `else`"),
+            ("the reader cannot read Nat.succ _: it is not a number", "`if` and `else`"),
+            ("While reading f, the reader cannot compile Nat.pow on runtime values", "Tarn.wexp"),
+            ("src/A.lean:1:2 in f: tarn_do: unsupported pure helper 'Nat.gcd'", "a helper of your own"),
+            ("src/A.lean:1:2: Tarn: unbounded loops are unsupported", "for i in [0:n] do"),
+            (&format!("the reader cannot read the number {TWO_256}: a word is below 2^256"), "Checked.Operand.pack"),
+        ] {
+            let d = Diag::classify(text).unwrap();
+            assert!(d.hint.contains(part), "{text}: {}", d.hint);
         }
     }
 

@@ -940,6 +940,23 @@ An error that Tarn can classify starts with its class:
 | miscompile | A runtime that contradicts the source | |
 | internal | A trial or proof that failed where it should not | `E016` |
 
+Where the reader refuses a stateless source, the error names the statement
+and the calls that lead to it:
+
+```text
+tarn: source error · [E001] src/Main.lean:7:2 in inner: the reader cannot compile Nat.pow on runtime values. Use wexp for wrapping exponentiation
+  called at src/Main.lean:13:2 in outer
+  called at src/Main.lean:23:4 in f
+  Hint: `^` of two Nat has no bound. Write `Tarn.wexp a b` on words, which wraps.
+  src/Main.lean:7:2 | let d := c.val ^ b.val
+```
+
+Tarn finds it by reading the function again, cut after one statement or
+another, until it has the shortest that is refused for the same reason. That
+takes a second or two, and a source that is accepted does not pay for it. A
+value that nothing reads yet can be named at its first use. After 30 seconds
+the search stops, and the error names the function alone.
+
 `Tarn.toml` is checked before the first trial: the values of each test and
 bench, their files, the methods they name and `build.frames`.
 

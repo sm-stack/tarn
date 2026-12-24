@@ -716,6 +716,34 @@ roots = {roots}
         Ok((src, offset, main))
     }
 
+    /// Where the reader refuses the source: the statement and the function
+    /// that it is in, and after them the calls that lead there. Each takes
+    /// Lean a fraction of a second to try, so it is asked for after an error
+    /// alone.
+    fn blame(&self) -> Option<Vec<(String, String)>> {
+        let template = include_str!("project/Blame.lean");
+        let offset = template.lines().position(|l| l == "@MAIN@")?;
+        let main = fs::read_to_string("../src/Main.lean").ok()?;
+        let arrays = if self.build.project_arrays() { "set_option tarn.projectArrays true" } else { "" };
+        let src = template
+            .replace("@OFFSET@", &offset.to_string())
+            .replace("@PROJECT_ARRAYS@", arrays)
+            .replace("@HEARTBEATS@", &self.max_heartbeats.unwrap_or(DEFAULT_MAX_HEARTBEATS).to_string())
+            .replace("@SECONDS@", &self.kernel_seconds.unwrap_or(30).to_string())
+            .replace("@PLAN@", "\"\"")
+            .replace("@ENTRY@", &self.entry)
+            .replace("@MAIN@", &main);
+        let _ = fs::remove_file("Blame.out");
+        fs::write("Blame.lean", src).ok()?;
+        // An older library has no such module.
+        progress::lake_build(&["+Tarn.Surface.PreludeBlame"]).ok()?;
+        // Its own errors are those that brought us here.
+        Command::new("lake").args(["env", "lean", "Blame.lean"]).output().ok()?;
+        let found = fs::read_to_string("Blame.out").ok()?;
+        let places: Vec<_> = found.lines().filter_map(|l| l.split_once(' ')).map(|(at, name)| (at.to_owned(), name.to_owned())).collect();
+        (!places.is_empty()).then_some(places)
+    }
+
     fn add_calldata(&self, key: &mut cache::Key) {
         for data in self.test.iter().chain(&self.bench).filter_map(|c| c.calldata.as_ref()) {
             key.add(data);
