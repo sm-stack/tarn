@@ -20,6 +20,18 @@
 # check-morpho  the build and the proofs of benchmarks/morpho-blue, some 25
 #         minutes on one thread. Not part of check: CI has a job of its own
 #         for it.
+# check-morpho-code, check-morpho-proof  the same in two steps, for the job
+#         that skips the second where nothing it reads has changed.
+# check-tx-gas  the comparison at the end of check-tx alone. Every stateful
+#         project has to be built.
+# check-queue  check without running the Rust tests: it only builds them.
+# check-shard-tx-a, -tx-b, -stateless, -fixtures  a part of that queue each,
+#         for the jobs of CI. With test-units and test-project they are what
+#         check runs.
+# test-units, test-project  test in two parts: the suite of whole projects,
+#         and all others.
+# check-shards  that each entry of the queue is in one shard and no more.
+#         Builds nothing. `list-shards` prints them for the path filter of CI.
 # rerun   every graph laid out again by the optimizer as it is, each by
 #         the lines of its directory's `regen` that run `tarn lean`, and
 #         any artifact that differs said. Needs the graphs a `regen` left
@@ -58,12 +70,32 @@ LONGEST  := test tests/pool tests/ticks examples/highlevel check-tutorial tests/
   tests/payouts tests/errors tests/hybrid tests/checked tests/market tests/flash tests/signed tests/join tests/outline tests/std tests/deployer tests/meaning
 QUEUE    := $(filter $(ALL) $(GOALS),$(LONGEST)) $(filter-out $(LONGEST),$(GOALS) $(ALL))
 
+# What tests/foundry exports, and so has to be checked before it.
+FOUNDRY_READS := $(addprefix tests/,erc20 errors calls vault deployer factory market flash signed ticks)
+# The queue in four parts, for CI. Written out, so that a new directory fails
+# `check-shards` until someone says where it runs. One that needs another's
+# check goes beside it: tests/do reads tests/control.
+SHARD_TX_A      := $(FOUNDRY_READS) tests/foundry
+SHARD_TX_B      := tests/pool tests/wide tests/tx tests/phaseb tests/batch tests/erc721 tests/permit \
+  tests/router tests/evm tests/create tests/payouts tests/checked tests/hybrid tests/join tests/outline tests/std
+SHARD_STATELESS := tests/array tests/control tests/do tests/hash tests/straight tests/meaning \
+  examples/clz examples/rom examples/vault check-abi benchmarks/erc20
+SHARD_FIXTURES  := examples/highlevel check-tutorial
+SHARDED         := $(SHARD_TX_A) $(SHARD_TX_B) $(SHARD_STATELESS) $(SHARD_FIXTURES)
+
+# Every integration test of the workspace: those that Cargo.toml names and
+# those that Cargo finds in the other packages.
+ROOT_TESTS   := $(shell sed -n '/^\[\[test\]\]/{n;s/^name = "\(.*\)"$$/\1/p;}' Cargo.toml)
+MEMBER_TESTS := $(notdir $(basename $(wildcard $(addsuffix /tests/*.rs,evmrun tools/bench tests/*/rust tests/fixtures/legacy/*/rust))))
+
 CHECK_JOBS ?= 2
 RERUN_JOBS ?= 4
 # Each `lake build` starts several of Lean: with two directories at once
 # the threads of each are held to this.
 export LEAN_NUM_THREADS ?= 2
 
+.PHONY: test-units test-project test-programs prepare-queue check-queue check-shard-tx-a check-shard-tx-b \
+  check-shard-stateless check-shard-fixtures check-shards list-shards check-tx-gas check-morpho-code check-morpho-proof
 .PHONY: build test check-tx check-smoke check-abi check-tutorial check-bridge check-ethlib check-ethlib-glamsterdam check-morpho lean opcodes prepare rules check rerun $(addprefix check@,$(ALL) $(GOALS)) $(addprefix rerun@,$(ALL))
 
 build:
@@ -71,6 +103,17 @@ build:
 
 test:
 	cargo test --release --workspace
+
+# `test` in two parts. The first names every test target but `project`.
+test-units:
+	cargo test --release --workspace --lib --bins --examples $(addprefix --test ,$(filter-out project,$(ROOT_TESTS)) $(MEMBER_TESTS))
+	cargo test --release --workspace --doc
+
+test-project:
+	cargo test --release --workspace --test project
+
+test-programs:
+	cargo test --release --workspace --no-run
 
 # Prebuild shared imports. The example Makefiles run the three full suites by
 # name, and check-tutorial the fourth.
@@ -143,12 +186,53 @@ prepare: build test lean opcodes
 check: prepare
 	@$(MAKE) -j$(CHECK_JOBS) $(addprefix check@,$(QUEUE))
 
+# `prepare` and `check` where the Rust tests run elsewhere. The test programs
+# are still built first, since several of the queue run them.
+prepare-queue: build test-programs lean opcodes
+	cd tests/fixtures && lake build
+
+check-queue: prepare-queue
+	@$(MAKE) -j$(CHECK_JOBS) $(addprefix check@,$(QUEUE))
+
+check-shard-tx-a check-shard-tx-b check-shard-stateless check-shard-fixtures: check-shard-%: prepare-queue
+	@$(MAKE) -j$(CHECK_JOBS) $(addprefix check@,$(filter $(SHARD_$(shell echo $* | tr a-z- A-Z_)),$(QUEUE)))
+
+check-shards:
+	@twice="$$(printf '%s\n' $(SHARDED) | sort | uniq -d | xargs)"; \
+	missing="$(strip $(filter-out $(SHARDED),$(ALL) $(GOALS)))"; \
+	unknown="$(strip $(filter-out $(ALL) $(GOALS),$(SHARDED)))"; \
+	if [ -n "$$twice$$missing$$unknown" ]; then \
+	  echo "in no shard: $$missing"; echo "in two shards or twice in one: $$twice"; \
+	  echo "in a shard and not in the queue: $$unknown"; exit 1; \
+	fi
+	@test $(words $(ROOT_TESTS)) = "$$(grep -c '^\[\[test\]\]' Cargo.toml)" \
+	  || { echo "test-units does not see every [[test]] of Cargo.toml"; exit 1; }
+	@echo "$(words $(SHARDED)) entries in four shards, $(words $(sort $(ALL) $(GOALS))) in the queue"
+
+list-shards:
+	@printf 'tx_a %s\n' $(SHARD_TX_A)
+	@printf 'tx_b %s\n' $(SHARD_TX_B)
+	@printf 'stateless %s\n' $(SHARD_STATELESS)
+	@printf 'fixtures %s\n' $(SHARD_FIXTURES)
+
 check-tx: build lean
 	@$(MAKE) -j$(CHECK_JOBS) $(addprefix check@,$(filter $(TX_TESTS),$(QUEUE)))
+	@$(MAKE) check-tx-gas
+
+check-tx-gas:
 	cargo run --release -p evmrun --example txgas -- --against docs/design/tx-gas.md
 
 check-morpho: build lean
 	$(MAKE) -C benchmarks/morpho-blue check
+
+check-morpho-code: build lean
+	cd benchmarks/morpho-blue && ../../target/release/tarn build --no-verify
+	cd benchmarks/morpho-blue/formal && lake env lean --run Export.lean > ../out/storage.lock.json
+	cd benchmarks/morpho-blue && diff -u storage.lock.json out/storage.lock.json
+
+check-morpho-proof:
+	cd benchmarks/morpho-blue && ../../target/release/tarn build --proof-only
+	cd benchmarks/morpho-blue/formal && lake build +Spec
 
 # What a failed log says: a panic with what follows it, the other lines
 # that name an error, then the end. Tests that expect errors print some too.
@@ -180,7 +264,7 @@ requires = $(patsubst $(CURDIR)/%/formal,%,$(abspath $(addprefix $(1)/formal/,$(
 $(foreach d,$(ALL),$(eval check@$(d): $(addprefix check@,$(filter $(ALL),$(call requires,$(d))))))
 
 # This one exports what the checks of ten others built.
-check@tests/foundry: $(addprefix check@tests/,erc20 errors calls vault deployer factory market flash signed ticks)
+check@tests/foundry: $(addprefix check@,$(FOUNDRY_READS))
 
 # The two that take the most memory, never side by side. Where both are
 # queued the second waits, and alone it does not ask for the first.
