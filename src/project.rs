@@ -19,6 +19,7 @@ pub(crate) use optimize::{broken, refusal};
 mod pins;
 mod profile;
 mod progress;
+mod reuse;
 mod revert;
 mod rom;
 mod source;
@@ -106,6 +107,8 @@ struct Project {
     reuse_lib: bool,
     #[serde(skip)]
     checker: audit::Checker,
+    #[serde(skip)]
+    plans: reuse::Plans,
     name: String,
     #[serde(default = "default_entry")]
     entry: String,
@@ -697,9 +700,32 @@ roots = {roots}
         Ok((src, offset, main))
     }
 
+    fn add_calldata(&self, key: &mut cache::Key) {
+        for data in self.test.iter().chain(&self.bench).filter_map(|c| c.calldata.as_ref()) {
+            key.add(data);
+        }
+    }
+
+    // A trial export depends on the sources and on the reader's settings,
+    // which its text includes, but not on gas weights or caps.
+    fn plan_key(&self) -> Result<cache::Key> {
+        let mut key = cache::Key::compiler()?;
+        key.add(cache::Key::library(self)?.digest());
+        for path in sources()? {
+            key.file(path)?;
+        }
+        Ok(key)
+    }
+
     // A speculative placement only needs the reader's side files. Use
     // separate paths so different plans can be evaluated concurrently.
     fn trial_export(&self, plan: &ExportPlan, project: &cache::Key) -> Result<String> {
+        let result = self.export_aside(plan, project);
+        reuse::note(&self.plans, plan, &result);
+        result
+    }
+
+    fn export_aside(&self, plan: &ExportPlan, project: &cache::Key) -> Result<String> {
         let mut key = project.clone();
         key.add(plan.frames());
         let dir = Path::new("cache/plans").join(key.digest());
@@ -742,7 +768,7 @@ roots = {roots}
     // its side files for diagnostics, leaving Lake to compile Planned only
     // if verify needs to import it.
     fn stage_plan(&self, plan: &ExportPlan) -> Result<()> {
-        let trial = self.trial_export(plan, &cache::Key::project(self)?)?;
+        let trial = self.trial_export(plan, &self.plan_key()?)?;
         let (src, _, _) = self.export_source(plan, "Planned")?;
         write_changed("Planned.lean", &src)?;
         for ext in ["graph", "frames", "source"] {

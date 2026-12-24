@@ -45,7 +45,7 @@ impl Key {
         Ok(())
     }
 
-    fn compiler() -> Result<Self> {
+    pub fn compiler() -> Result<Self> {
         static HASH: OnceLock<Key> = OnceLock::new();
         if let Some(key) = HASH.get() {
             return Ok(key.clone());
@@ -58,16 +58,8 @@ impl Key {
 
     pub fn project(p: &Project) -> Result<Self> {
         let mut key = Self::compiler()?;
-        key.file(if Path::new("../Tarn.toml").exists() {
-            "../Tarn.toml"
-        } else {
-            "../tarn.toml"
-        })?;
-        for case in p.test.iter().chain(&p.bench) {
-            if let Some(data) = &case.calldata {
-                key.add(data);
-            }
-        }
+        key.file(manifest())?;
+        p.add_calldata(&mut key);
         for path in sources()? {
             key.file(path)?;
         }
@@ -88,6 +80,14 @@ impl Key {
             key.file(file)?;
         }
         Ok(key)
+    }
+}
+
+pub(super) fn manifest() -> &'static str {
+    if Path::new("../Tarn.toml").exists() {
+        "../Tarn.toml"
+    } else {
+        "../tarn.toml"
     }
 }
 
@@ -165,14 +165,19 @@ pub(super) fn layout(cmd: &mut Command, library: Option<&Key>) -> Result<Vec<u8>
         fs::copy(&file, dir.join(file.file_name().unwrap()))?;
     }
     digest(&dir)?.save(&tmp.path().join("digest"))?;
-    // Concurrent publishers have the same key. A damaged entry can be
-    // replaced without touching the live output directory.
-    if root.exists() {
-        let old = tempfile::tempdir_in(parent)?;
-        fs::rename(&root, old.path().join("old"))?;
-    }
-    fs::rename(tmp.path(), root)?;
+    replace(tmp, &root)?;
     Ok(log)
+}
+
+// Concurrent publishers have the same key. A damaged entry can be
+// replaced without touching the live output directory.
+pub(super) fn replace(entry: tempfile::TempDir, root: &Path) -> Result<()> {
+    if root.exists() {
+        let old = tempfile::tempdir_in(root.parent().unwrap())?;
+        fs::rename(root, old.path().join("old"))?;
+    }
+    fs::rename(entry.path(), root)?;
+    Ok(())
 }
 
 #[cfg(test)]

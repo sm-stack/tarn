@@ -120,6 +120,10 @@ input file contents, sources and library fingerprint.
 Change a file's contents without changing its path to exercise invalidation.
 A cache hit cannot substitute for statement checking or kernel replay.
 
+- `a_comment_edit_reuses_the_search` compares the output of a reused
+  [search](../../src/project/reuse.rs) with that of a build with no cache,
+  including the moved lines, and damages an entry.
+
 Successful smoke audits use `--test-reuse-lib` to replay project modules
 against the prebuilt library. Ordinary audits use fresh replay.
 See [kernel checking](kernel-check.md) for the distinction.
