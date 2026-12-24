@@ -19,6 +19,24 @@ impl Fork {
     }
 }
 
+/// What a build prefers where bytes and the gas of a call disagree.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Goal {
+    #[default]
+    Gas,
+    /// The fewest bytes: a layout may cost a way a few gas more, and what
+    /// the code repeats is shared.
+    Size,
+}
+
+/// What `build` and `ship` take: the runs a byte is spread over and the goal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Asked {
+    runs: u64,
+    goal: Goal,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct TxProject {
@@ -30,6 +48,8 @@ pub(super) struct TxProject {
     #[serde(default)]
     immutables: usize,
     optimizer_runs: Option<u64>,
+    #[serde(default)]
+    opt: Goal,
     /// The fork whose price of a deployed byte layouts are compared by.
     #[serde(default)]
     fork: Fork,
@@ -196,9 +216,33 @@ pub(super) fn probe(modules: &[&str], step: &str) -> Result<String> {
     Ok(String::from_utf8(out)?)
 }
 
-fn runs(n: &str) -> Result<u64> {
-    n.parse().map_err(|_| usage("--runs expects a nonnegative integer"))
+impl Asked {
+    /// The flags of a command over what the manifest says.
+    fn take(mut self, args: &[String]) -> Result<Self> {
+        let (mut runs, mut goal) = (None, None);
+        for pair in args.chunks(2) {
+            let twice = match pair {
+                [flag, n] if flag == "--runs" => {
+                    runs.replace(n.parse().map_err(|_| usage("--runs expects a nonnegative integer"))?).is_some()
+                }
+                [flag, name] if flag == "--opt" => goal.replace(match name.as_str() {
+                    "gas" => Goal::Gas,
+                    "size" => Goal::Size,
+                    _ => return Err(usage("--opt expects gas or size")),
+                }).is_some(),
+                _ => return Err(usage(COMMANDS)),
+            };
+            if twice {
+                return Err(usage(format!("duplicate {}", pair[0])));
+            }
+        }
+        self.runs = runs.unwrap_or(self.runs);
+        self.goal = goal.unwrap_or(self.goal);
+        Ok(self)
+    }
 }
+
+const COMMANDS: &str = "Tx commands: check, build [--runs N] [--opt gas|size], verify, ship [--runs N] [--opt gas|size], export --sol, inspect [module], audit [--ethlib[=assume] [--fork osaka|glamsterdam]] [file|0xHEX]";
 
 /// Under `.lake`: the `join_after` that Main was last elaborated with, and
 /// that of the last build.
@@ -246,17 +290,13 @@ impl TxProject {
             ("test", _) => Err(usage("Stateful (kind = \"tx\") projects are tested with Foundry: run 'tarn export --sol && forge test'")),
             ("inspect", []) => inspect::tx("Main"),
             ("inspect", [module]) => inspect::tx(module),
-            ("build", []) => self.build(self.optimizer_runs.unwrap_or(500)),
-            ("build", [flag, n]) if flag == "--runs" => self.build(runs(n)?),
+            ("build", flags) => self.asked().take(flags).and_then(|asked| self.build(asked)),
             ("check", []) => self.check(),
-            ("ship", []) => self.ship(self.optimizer_runs.unwrap_or(500)),
-            ("ship", [flag, n]) if flag == "--runs" => self.ship(runs(n)?),
+            ("ship", flags) => self.asked().take(flags).and_then(|asked| self.ship(asked)),
             ("audit", [] | [_]) if target.is_some() => self.refine(supplied, target.unwrap()),
             ("verify", []) | ("audit", [] | [_]) => self.prove(supplied, cmd == "audit", false).map(drop),
             ("export", [flag]) if flag == "--sol" => self.export(),
-            _ => Err(usage(
-                "Tx commands: check, build [--runs N], verify, ship [--runs N], export --sol, inspect [module], audit [--ethlib[=assume] [--fork osaka|glamsterdam]] [file|0xHEX]",
-            )),
+            _ => Err(usage(COMMANDS)),
         };
         if done.is_ok() && matches!(cmd, "inspect" | "audit" | "ship") {
             liveness::warn();
@@ -265,6 +305,10 @@ impl TxProject {
             (Err(e), Some(said)) if matches!(cmd, "verify" | "audit" | "export") && !e.is::<diag::Failure>() => Err(format!("{e}\n{said}").into()),
             (done, _) => done,
         }
+    }
+
+    fn asked(&self) -> Asked {
+        Asked { runs: self.optimizer_runs.unwrap_or(500), goal: self.opt }
     }
 
     /// The key as a stamp has it. Without the key it is empty.
@@ -285,11 +329,11 @@ impl TxProject {
 
     /// Every step up to a fresh replay of the proofs. The first that fails
     /// is the last one.
-    fn ship(&self, runs: u64) -> Result<()> {
+    fn ship(&self, asked: Asked) -> Result<()> {
         println!("==> check");
         self.check()?;
         println!("==> build");
-        self.build(runs)?;
+        self.build(asked)?;
         println!("==> inspect");
         inspect::tx("Main")?;
         println!("==> verify");
@@ -333,7 +377,7 @@ impl TxProject {
         let created = self.constructor.is_some() && !Path::new("../out/Creation.hex").exists();
         if created || !Path::new("../out/Witness.hex").exists() {
             audit::tx_main(&self.entry, self.raw_entry)?;
-            self.build(self.optimizer_runs.unwrap_or(500))?;
+            self.build(self.asked())?;
         }
         let bytes = audit::input("../out/Witness.hex")?;
         if let Some(actual) = supplied {
@@ -403,7 +447,7 @@ impl TxProject {
         Ok(())
     }
 
-    fn build(&self, runs: u64) -> Result<()> {
+    fn build(&self, asked: Asked) -> Result<()> {
         fs::create_dir_all("../out")?;
         // An export of the bytes that this build replaces.
         self.remove_export()?;
@@ -418,8 +462,9 @@ impl TxProject {
                 .args(["env", "lean", "--run", ".lake/TxExport.lean"])
                 .arg(own_exe()?)
                 .args(["lean", "../out/Witness.graph", "../out", "Witness"])
-                .args(["--verify-ir", "--runs", &runs.to_string()])
-                .args(["--byte-gas", &self.fork.byte_gas().to_string()]),
+                .args(["--verify-ir", "--runs", &asked.runs.to_string()])
+                .args(["--byte-gas", &self.fork.byte_gas().to_string()])
+                .args(if asked.goal == Goal::Size { &["--small", "1"][..] } else { &[] }),
         )?;
         fs::write("../out/Witness.trace", &trace)?;
         let trace = String::from_utf8(trace)?;
@@ -498,6 +543,24 @@ mod tests {
         assert_eq!(price("fork = \"glamsterdam\""), Some(1530));
         assert_eq!(price("fork = \"osaka\""), Some(200));
         assert_eq!(price("fork = \"prague\""), None);
+    }
+
+    #[test]
+    fn a_build_is_for_gas_unless_the_manifest_or_a_flag_says_size() {
+        let asked = |line: &str, flags: &[&str]| {
+            let manifest = format!("kind = \"tx\"\nname = \"a\"\nentry = \"main\"\n{line}");
+            let flags: Vec<_> = flags.iter().map(|flag| flag.to_string()).collect();
+            toml::from_str::<TxProject>(&manifest).ok()?.asked().take(&flags).ok().map(|asked| (asked.runs, asked.goal))
+        };
+
+        assert_eq!(asked("", &[]), Some((500, Goal::Gas)));
+        assert_eq!(asked("opt = \"size\"\noptimizer_runs = 200", &[]), Some((200, Goal::Size)));
+        assert_eq!(asked("opt = \"size\"", &["--opt", "gas"]), Some((500, Goal::Gas)));
+        assert_eq!(asked("", &["--opt", "size", "--runs", "7"]), Some((7, Goal::Size)));
+        for flags in [&["--opt", "fast"][..], &["--opt"], &["--runs", "x"], &["--size", "1"], &["--opt", "gas", "--opt", "size"]] {
+            assert_eq!(asked("", flags), None, "{flags:?}");
+        }
+        assert_eq!(asked("opt = \"bytes\"", &[]), None);
     }
 
     #[test]
