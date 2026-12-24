@@ -64,8 +64,12 @@ fn a_new_tx_project_passes_every_command_and_forge_test_as_it_is() {
     for file in ["Witness.hex", "Creation.hex", "MycounterDeploy.sol"] {
         assert!(project.join("out").join(file).is_file(), "forge clean removed {file}");
     }
+    // A Spec is no part of what was built.
+    let spec = project.join("formal/Spec.lean");
+    fs::write(&spec, "import Statements\n").unwrap();
     let log = tarn(&project, &["test"], true);
     assert!(log.contains("[PASS] testLimit()") && !log.contains("Building mycounter first"), "{log}");
+    fs::remove_file(spec).unwrap();
     a_failed_forge_test_names_the_lean_line(&project);
     let log = tarn(&project, &["deploy"], false);
     assert!(log.contains("the constructor of Mycounter takes uint256, and 0 were given"), "{log}");

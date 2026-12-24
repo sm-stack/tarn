@@ -1,6 +1,7 @@
 //! A Tx project uses an ordinary Lake package in formal/. Main defines the
 //! entry, Witness is generated and Statements composes the checked segments.
 use super::*;
+use std::collections::BTreeSet;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -260,6 +261,33 @@ fn moved(lake: &Path, key: &str) -> Option<String> {
     (built != key).then(|| "Tarn.toml has another `join_after` than at the last build. Run `tarn build` again.".into())
 }
 
+/// Those of `sources` that Main and Statements can import, directly or not. A
+/// module whose name stands in a comment as a word of its own counts too, and
+/// so does one whose name is no plain identifier: at worst a build is repeated.
+fn needed(sources: &[(PathBuf, String)]) -> Vec<&PathBuf> {
+    let module = |path: &Path| -> String {
+        let parts: Vec<_> = path.with_extension("").iter().map(|p| p.to_string_lossy().into_owned()).filter(|p| p != ".").collect();
+        parts.join(".")
+    };
+    let plain = |name: &str| name.chars().all(|c| c.is_alphanumeric() || matches!(c, '_' | '.' | '\''));
+    let names: Vec<_> = sources.iter().map(|s| module(&s.0)).collect();
+    let mut found: Vec<_> = names.iter().map(|name| matches!(name.as_str(), "Main" | "Statements") || !plain(name)).collect();
+    let mut work: Vec<_> = (0..names.len()).filter(|&i| found[i]).collect();
+    while let Some(i) = work.pop() {
+        let text = ["--", "/-", "-/", "«", "»"].iter().fold(sources[i].1.clone(), |text, mark| {
+            text.replace(mark, if mark.is_ascii() { " " } else { "" })
+        });
+        let words: BTreeSet<_> = text.split_whitespace().collect();
+        for (j, name) in names.iter().enumerate() {
+            if !found[j] && words.contains(name.as_str()) {
+                found[j] = true;
+                work.push(j);
+            }
+        }
+    }
+    sources.iter().zip(found).filter(|(_, found)| *found).map(|(s, _)| &s.0).collect()
+}
+
 impl TxProject {
     pub(super) fn execute(mut self, cmd: &str, args: &[String], look: Option<cli::Look>) -> Result<()> {
         let (target, args) = if cmd == "audit" { ethlib::Target::take(args).map_err(|e| usage(e.to_string()))? } else { (None, args.to_vec()) };
@@ -345,8 +373,8 @@ impl TxProject {
         self.exported(source)?.save(Path::new(EXPORTED))
     }
 
-    /// The manifest and the Lean files of the project, without those that a
-    /// build writes.
+    /// The manifest and the Lean files that a build reads, without those that
+    /// it writes. A Spec that Main and Statements do not import is not read.
     fn source(&self) -> Result<cache::Key> {
         let mut key = cache::Key::compiler()?;
         key.file(cache::manifest())?;
@@ -354,8 +382,11 @@ impl TxProject {
             key.file(file)?;
         }
         let made = ["Witness", "Creation"].map(|name| Path::new(".").join(audit::module_path(&self.module(name))));
-        for path in lean_sources(Path::new("."))? {
-            if !made.contains(&path) {
+        let texts = lean_sources(Path::new("."))?.into_iter()
+            .map(|path| fs::read_to_string(&path).map(|text| (path, text)))
+            .collect::<std::io::Result<Vec<_>>>()?;
+        for path in needed(&texts) {
+            if !made.contains(path) {
                 key.file(path)?;
             }
         }
@@ -689,6 +720,30 @@ mod tests {
             let kept = ["Main.olean", "Main.trace", "Witness.olean"].map(|file| built.join(file).exists());
             assert_eq!(kept, [!again, !again, true], "{key:?}");
         }
+    }
+
+    #[test]
+    fn a_build_needs_what_main_and_statements_import_and_no_spec() {
+        let files = [
+            ("./Main.lean", "/- What is proved is in Spec.lean, -/\nimport Lib.Bank--x\n"),
+            ("./Statements.lean", "import Main\nimport Safe.Witness\npublic import\n  «Late»\n"),
+            ("./Spec.lean", "import Statements\nimport SpecLemmas\n"),
+            ("./SpecLemmas.lean", ""),
+            ("./Lib/Bank.lean", "import Lib.Deep\n"),
+            ("./Lib/Deep.lean", ""),
+            ("./Late.lean", ""),
+            ("./Odd-name.lean", ""),
+            ("./Safe/Witness.lean", ""),
+        ];
+        let of = |files: &[(&str, &str)]| -> Vec<String> {
+            let sources: Vec<_> = files.iter().map(|(path, text)| (PathBuf::from(path), text.to_string())).collect();
+            needed(&sources).iter().map(|path| path.display().to_string()).collect()
+        };
+        let mut imported = files;
+        imported[5].1 = "import Spec\n";
+
+        assert_eq!(of(&files), ["./Main.lean", "./Statements.lean", "./Lib/Bank.lean", "./Lib/Deep.lean", "./Late.lean", "./Odd-name.lean", "./Safe/Witness.lean"]);
+        assert_eq!(of(&imported).len(), files.len());
     }
 
     #[test]

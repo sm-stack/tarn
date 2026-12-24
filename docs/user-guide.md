@@ -178,7 +178,9 @@ too, and adds the frames of every case with their gas.
 
 With `kind = "tx"`, `tarn test` runs `forge test`. It builds and proves the
 contract first if the source changed since the last build, so the tests are
-always of proved bytes. What follows `--` goes to Forge, `--trace` is its
+always of proved bytes. The source is `Tarn.toml` and what `Main.lean` and
+`Statements.lean` import. An edit of a Spec that they do not import asks for no
+build, and `tarn test` does not check that Spec either. What follows `--` goes to Forge, `--trace` is its
 `-vvvv` and `--fuzz N` its `--fuzz-runs N`:
 
 ```sh
