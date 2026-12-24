@@ -1,8 +1,11 @@
 /- What the token promises, proved of Main.lean: how each call ends, what a
-   call that returns has changed, and that the supply is always the sum of all
-   balances. Statements.lean carries it to the bytecode, since both speak of
-   the same `dispatch`. The token calls nobody, so no theorem here assumes
-   anything of other contracts. -/
+   call that returns has changed, and that the supply stays the sum of the
+   balances. The sum is over any finite set of accounts with distinct slots
+   that holds everyone the calls name, and not over all 2^160 addresses: of so
+   many, some two share a slot if a hash of 256 bits behaves as a random one.
+   Statements.lean carries it to the bytecode, since both speak of the same
+   `dispatch`. The token calls nobody, so no theorem here assumes anything of
+   other contracts. -/
 import Statements
 import Tarn.Tx.Rules
 import Tarn.Tx.Frame
@@ -19,59 +22,92 @@ def limitKey (cd : TxCall) (owner spender : Nat) : Nat := hashPair cd spender (h
 def limit (cd : TxCall) (s : Own) (owner spender : Nat) : Nat := s.slot (limitKey cd owner spender) % W
 def supply (s : Own) : Nat := s.slot Token.supply % W
 
-/-- No two balances share a slot, and none has that of an allowance or of the
+/-- The accounts `hs` have balances in distinct slots, and none in that of the
     supply. The model leaves the hash open, so this says of it what Solidity's
-    storage layout takes for granted of Keccak-256. -/
-structure Apart (cd : TxCall) : Prop where
-  accounts : ∀ a b, a < 2^160 → b < 2^160 → key cd a = key cd b → a = b
-  supply : ∀ a, a < 2^160 → key cd a ≠ 2
-  limits : ∀ a b c, a < 2^160 → b < 2^160 → c < 2^160 → limitKey cd a b ≠ key cd c ∧ limitKey cd a b ≠ 2
+    storage layout takes for granted of Keccak-256, for these accounts alone.
+    No account is in `hs` twice, since its slot would be there twice. -/
+structure ApartOn (cd : TxCall) (hs : List Nat) : Prop where
+  bound : ∀ a ∈ hs, a < 2^160
+  accounts : hs.Pairwise fun a b => key cd a ≠ key cd b
+  supply : ∀ a ∈ hs, key cd a ≠ 2
+
+/-- `k` is not the slot of the supply or of a balance of `hs`. -/
+def Off (cd : TxCall) (hs : List Nat) (k : Nat) : Prop := k ≠ 2 ∧ ∀ a ∈ hs, k ≠ key cd a
 
 /-- The account runs the proved code with its owner after it. -/
 def Deployed (cd : TxCall) (owner : Address) : Prop :=
   cd.chain.codeAt (cd.self % 2^160) = Verified.code ++ wordsBytes [owner.val]
 
-/-- `f 0 + f 1 + .. + f (n-1)`. -/
-def total (f : Nat → Nat) : Nat → Nat
-  | 0 => 0
-  | n+1 => total f n + f n
+/-- The supply is the sum of the balances of `hs`. -/
+def BackedOn (cd : TxCall) (hs : List Nat) (s : Own) : Prop := supply s = (hs.map (balance cd s)).sum
 
-/-- The supply is the sum of the balances of all 2^160 accounts. -/
-def Backed (cd : TxCall) (s : Own) : Prop := supply s = total (balance cd s) (2^160)
+private theorem ApartOn.ne {cd hs a b} (apart : ApartOn cd hs) (ha : a ∈ hs) (hb : b ∈ hs) (ne : a ≠ b) :
+    key cd a ≠ key cd b := by
+  have all := apart.accounts
+  clear apart
+  induction hs with
+  | nil => cases ha
+  | cons c l ih =>
+    obtain ⟨here,rest⟩ := List.pairwise_cons.mp all
+    rcases List.mem_cons.mp ha with ea | ha <;> rcases List.mem_cons.mp hb with eb | hb
+    · exact absurd (ea.trans eb.symm) ne
+    · exact ea ▸ here _ hb
+    · exact eb ▸ (here _ ha).symm
+    · exact ih ha hb rest
 
-private theorem total_same {f g : Nat → Nat} : ∀ {n}, (∀ a, a < n → g a = f a) → total g n = total f n
-  | 0, _ => rfl
-  | n+1, h => by
-    rw [total, total, total_same fun a lt => h a (Nat.lt_succ_of_lt lt), h n (Nat.lt_succ_self n)]
+private theorem sum_same {f g : Nat → Nat} {hs : List Nat} (h : ∀ a ∈ hs, g a = f a) :
+    (hs.map g).sum = (hs.map f).sum := congrArg List.sum (List.map_congr_left h)
 
-private theorem total_add {f g : Nat → Nat} {k d : Nat} : ∀ {n}, k < n → g k = f k + d →
-    (∀ a, a < n → a ≠ k → g a = f a) → total g n = total f n + d
-  | 0, lt, _, _ => by omega
-  | n+1, lt, at_, rest => by
-    rw [total, total]
-    by_cases e : k = n
+/-- One account of `hs` has `d` more and the others what they had. -/
+private theorem sum_add {cd : TxCall} {f g : Nat → Nat} {k d : Nat} : ∀ {hs : List Nat}, ApartOn cd hs → k ∈ hs →
+    g k = f k + d → (∀ a ∈ hs, a ≠ k → g a = f a) → (hs.map g).sum = (hs.map f).sum + d
+  | [], _, mem, _, _ => nomatch mem
+  | c :: l, apart, mem, at_, rest => by
+    obtain ⟨here,far⟩ := List.pairwise_cons.mp apart.accounts
+    simp only [List.map_cons, List.sum_cons]
+    by_cases e : c = k
     · subst e
-      rw [at_, total_same fun a lt => rest a (by omega) (by omega)]
+      rw [at_, sum_same fun a m => rest a (List.mem_cons_of_mem _ m) fun e => here a m (by rw [e])]
       omega
-    · rw [total_add (by omega) at_ fun a lt => rest a (by omega), rest n (by omega) (Ne.symm e)]
+    · have mem : k ∈ l := (List.mem_cons.mp mem).resolve_left (Ne.symm e)
+      rw [rest c List.mem_cons_self e, sum_add ⟨fun a m => apart.bound a (List.mem_cons_of_mem _ m),far,
+        fun a m => apart.supply a (List.mem_cons_of_mem _ m)⟩ mem at_ fun a m => rest a (List.mem_cons_of_mem _ m)]
       omega
-
--- Nothing below may count to 2^160.
-attribute [local irreducible] total
 
 /-- What one account has is part of the sum. -/
-private theorem part_le {f : Nat → Nat} {n k : Nat} (lt : k < n) : f k ≤ total f n := by
-  have := total_add (f := fun a => if a = k then 0 else f a) (g := f) (d := f k) lt
-    (by simp only [ite_true, Nat.zero_add]) fun a _ ne => (ite_eq_right ne).symm
-  omega
+private theorem part_le {f : Nat → Nat} {k : Nat} : ∀ {hs : List Nat}, k ∈ hs → f k ≤ (hs.map f).sum
+  | c :: l, mem => by
+    simp only [List.map_cons, List.sum_cons]
+    rcases List.mem_cons.mp mem with rfl | mem
+    · omega
+    · have := part_le (f := f) mem
+      omega
+
+/-- And so is what two of them have. -/
+private theorem parts_le {f : Nat → Nat} {j k : Nat} (ne : j ≠ k) : ∀ {hs : List Nat}, j ∈ hs → k ∈ hs →
+    f j + f k ≤ (hs.map f).sum
+  | c :: l, hj, hk => by
+    simp only [List.map_cons, List.sum_cons]
+    rcases List.mem_cons.mp hj with ej | hj <;> rcases List.mem_cons.mp hk with ek | hk
+    · exact absurd (ej.trans ek.symm) ne
+    · have := part_le (f := f) hk
+      rw [ej]
+      omega
+    · have := part_le (f := f) hj
+      rw [ek]
+      omega
+    · have := parts_le (f := f) ne hj hk
+      omega
 
 /-! ### What a call changes -/
 
-/-- `amount` went from `src` to `dst`, which may be the same account. -/
+/-- `amount` went from `src` to `dst`, which may be the same account. Two
+    slots are written and `others` has the rest, so every balance in another
+    slot is as it was. -/
 structure Moved (cd : TxCall) (s : Own) (src dst : Address) (amount : Nat) (t : Own) : Prop where
   covered : amount ≤ balance cd s src.val
-  balances : ∀ a, a < 2^160 → balance cd t a =
-    (if a = src.val then balance cd s a - amount else balance cd s a) + if a = dst.val then amount else 0
+  debited : src ≠ dst → balance cd t src.val = balance cd s src.val - amount
+  credited : balance cd t dst.val = (if src = dst then balance cd s dst.val - amount else balance cd s dst.val) + amount
   others : ∀ k, k ≠ key cd src.val → k ≠ key cd dst.val → t.slot k = s.slot k
   event : t.logs = s.logs ++ [⟨[Transfer.topic, src.val, dst.val], bytesOf 32 amount⟩]
 
@@ -84,7 +120,7 @@ def Refused (cd : TxCall) (s : Own) (src dst : Address) (amount : U256) (e : Lis
   else e = Surface.panicPayload 0x11 ∧ src ≠ dst ∧ W ≤ balance cd s dst.val + amount.val
 
 private theorem move_wp (allowed : Allowed) (cd : TxCall) (s : Own) (src dst : Address) (amount : U256)
-    (apart : Apart cd) {k : Unit → Tx (List Nat)} {post : Resolved → Prop}
+    (apart : src ≠ dst → key cd src.val ≠ key cd dst.val) {k : Unit → Tx (List Nat)} {post : Resolved → Prop}
     (halts : cd.static = true → post .halts) (reverts : ∀ e, Refused cd s src dst amount e → post (.reverts e))
     (goes : cd.static = false → ∀ t, src ≠ 0 → dst ≠ 0 → Moved cd s src dst amount.val t → Run.wp allowed (k () cd t) post) :
     Run.wp allowed ((move src dst amount >>= k) cd s) post := by
@@ -92,22 +128,16 @@ private theorem move_wp (allowed : Allowed) (cd : TxCall) (s : Own) (src dst : A
   have bound : balance cd s src.val < W := Nat.mod_lt _ (by decide)
   refine ⟨fun a => ⟨fun b => ⟨fun c => ⟨fun _ live => ⟨fun fits => ?_,fun over => ?_⟩,fun d => ?_⟩,fun c => ?_⟩,fun b => ?_⟩,
     fun a => ?_⟩
-  · refine goes live _ a b ⟨c,fun x lt => ?_,fun q n m => ?_,by simp only [tx_frame]⟩
-    · by_cases xd : x = dst.val
-      · subst xd
-        by_cases same : dst.val = src.val
-        · simp only [same, balance, key, tx_frame] at fits ⊢
-          exact Nat.mod_eq_of_lt fits
-        · have far : ¬ hashPair cd dst.val 0 = hashPair cd src.val 0 :=
-            fun e => same (apart.accounts _ _ dst.bound src.bound e)
-          simp only [far, same, balance, key, tx_frame] at fits ⊢
-          exact Nat.mod_eq_of_lt fits
-      · have kd : ¬ hashPair cd x 0 = hashPair cd dst.val 0 := fun e => xd (apart.accounts _ _ lt dst.bound e)
-        by_cases same : x = src.val
-        · subst same
-          simp only [kd, xd, balance, key, Nat.add_zero, tx_frame]
-        · have ks : ¬ hashPair cd x 0 = hashPair cd src.val 0 := fun e => same (apart.accounts _ _ lt src.bound e)
-          simp only [kd, ks, xd, same, balance, key, Nat.add_zero, tx_frame]
+  · refine goes live _ a b ⟨c,fun ne => ?_,?_,fun q n m => ?_,by simp only [tx_frame]⟩
+    · have far : ¬ hashPair cd src.val 0 = hashPair cd dst.val 0 := apart ne
+      simp only [far, balance, key, tx_frame]
+    · by_cases same : src = dst
+      · subst same
+        simp only [balance, key, tx_frame] at fits ⊢
+        exact Nat.mod_eq_of_lt fits
+      · have far : ¬ hashPair cd dst.val 0 = hashPair cd src.val 0 := (apart same).symm
+        simp only [far, same, balance, key, tx_frame] at fits ⊢
+        exact Nat.mod_eq_of_lt fits
     · unfold key at n m
       simp only [n, m, tx_frame]
   · refine reverts _ ?_
@@ -129,9 +159,10 @@ private theorem move_wp (allowed : Allowed) (cd : TxCall) (s : Own) (src dst : A
   · refine reverts _ ?_
     simp only [Refused, Decidable.not_not.mp a, ite_true]
 
-/-- `transfer` ends in one of these ways and no other. -/
+/-- `transfer` ends in one of these ways and no other, if the sender and the
+    receiver do not share a slot. -/
 theorem transfer_result (allowed : Allowed) (cd : TxCall) (s : Own) (dst : Address) (amount : U256)
-    (apart : Apart cd) :
+    (apart : Address.ofWord cd.sender ≠ dst → key cd (Address.ofWord cd.sender).val ≠ key cd dst.val) :
     Run.wp allowed (transfer dst amount cd s) fun
       | .returns out t => out = [1] ∧ Moved cd s (Address.ofWord cd.sender) dst amount.val t
       | .reverts e => Refused cd s (Address.ofWord cd.sender) dst amount e
@@ -140,27 +171,38 @@ theorem transfer_result (allowed : Allowed) (cd : TxCall) (s : Own) (dst : Addre
   simp only [transfer, tx_wp]
   exact move_wp _ cd s _ _ _ apart id (fun _ h => h) fun _ _ _ _ h => ⟨rfl,h⟩
 
-/-- The sum of all balances does not change, nor does the supply. -/
-theorem moved_backed {cd s src dst amount t} (apart : Apart cd) (h : Moved cd s src dst amount t)
-    (backed : Backed cd s) : Backed cd t := by
+/-- The sum of the balances does not change, nor does the supply. -/
+theorem moved_backed {cd hs s src dst amount t} (apart : ApartOn cd hs) (from_ : src.val ∈ hs) (to : dst.val ∈ hs)
+    (h : Moved cd s src dst amount t) (backed : BackedOn cd hs s) : BackedOn cd hs t := by
   have same : supply t = supply s := by
     unfold supply
-    rw [h.others _ (apart.supply _ src.bound).symm (apart.supply _ dst.bound).symm]
-  unfold Backed at backed ⊢
+    rw [h.others _ (apart.supply _ from_).symm (apart.supply _ to).symm]
+  unfold BackedOn at backed ⊢
   rw [same, backed]
   -- The balances once the amount left `src`, and before it is with `dst`.
   let mid := fun a => if a = src.val then balance cd s a - amount else balance cd s a
-  have out : total (balance cd s) (2^160) = total mid (2^160) + amount :=
-    total_add src.bound (by simp only [mid, ite_true]; exact (Nat.sub_add_cancel h.covered).symm)
+  have out : (hs.map (balance cd s)).sum = (hs.map mid).sum + amount :=
+    sum_add apart from_ (by simp only [mid, ite_true]; exact (Nat.sub_add_cancel h.covered).symm)
       fun a _ ne => (ite_eq_right ne).symm
-  have into : total (balance cd t) (2^160) = total mid (2^160) + amount :=
-    total_add dst.bound (by simp only [h.balances _ dst.bound, mid, ite_true])
-      fun a lt ne => by simp only [h.balances _ lt, mid, ne, ite_false, Nat.add_zero]
+  have into : (hs.map (balance cd t)).sum = (hs.map mid).sum + amount := by
+    refine sum_add apart to ?_ fun a mem ne => ?_
+    · rw [h.credited]
+      by_cases e : src = dst
+      · simp only [mid, e, ite_true]
+      · have e' : ¬ dst.val = src.val := fun v => e (by rw [← address_same src, ← v, address_same])
+        simp only [mid, e, e', ite_false]
+    · by_cases e : a = src.val
+      · subst e
+        simp only [mid, ite_true]
+        exact h.debited fun e => ne (by rw [e])
+      · simp only [mid, e, ite_false]
+        exact congrArg (· % W) (h.others _ (apart.ne mem from_ e) (apart.ne mem to ne))
   rw [out, into]
 
 /-- Where the books balance no transfer overflows, so the check that
     OpenZeppelin leaves out never decides. -/
-theorem no_overflow {cd s src dst amount e} (backed : Backed cd s) (h : Refused cd s src dst amount e) :
+theorem no_overflow {cd hs s src dst amount e} (from_ : src.val ∈ hs) (to : dst.val ∈ hs) (backed : BackedOn cd hs s)
+    (h : Refused cd s src dst amount e) :
     (src = 0 ∧ e = ERC20InvalidSender 0) ∨ (dst = 0 ∧ e = ERC20InvalidReceiver 0) ∨
     ∃ b, b.val = balance cd s src.val ∧ b.val < amount.val ∧ e = ERC20InsufficientBalance src b amount := by
   unfold Refused at h
@@ -177,14 +219,10 @@ theorem no_overflow {cd s src dst amount e} (backed : Backed cd s) (h : Refused 
     exact .inr (.inr ⟨_,rfl,c,h⟩)
   · rw [ite_eq_right c] at h
     obtain ⟨_,ne,over⟩ := h
-    have ne : dst.val ≠ src.val := fun e => ne (by rw [← address_same src, ← e, address_same])
-    have split := total_add (f := fun a => if a = src.val then 0 else balance cd s a) (g := balance cd s)
-      (d := balance cd s src.val) src.bound (by simp only [ite_true, Nat.zero_add])
-      fun a _ ne => (ite_eq_right ne).symm
-    have part := part_le (f := fun a => if a = src.val then 0 else balance cd s a) dst.bound
-    simp only [ne, ite_false] at part
+    have ne : src.val ≠ dst.val := fun e => ne (by rw [← address_same src, e, address_same])
+    have parts := parts_le (f := balance cd s) ne from_ to
     have : supply s < W := Nat.mod_lt _ (by decide)
-    unfold Backed at backed
+    unfold BackedOn at backed
     exfalso
     omega
 
@@ -221,8 +259,8 @@ structure Spent (cd : TxCall) (s : Own) (src dst : Address) (amount : Nat) (t : 
   allowed : amount ≤ limit cd s src.val cd.sender
   limit : limit cd t src.val cd.sender = left cd s src amount
   covered : amount ≤ balance cd s src.val
-  balances : ∀ a, a < 2^160 → balance cd t a =
-    (if a = src.val then balance cd s a - amount else balance cd s a) + if a = dst.val then amount else 0
+  debited : src ≠ dst → balance cd t src.val = balance cd s src.val - amount
+  credited : balance cd t dst.val = (if src = dst then balance cd s dst.val - amount else balance cd s dst.val) + amount
   others : ∀ k, k ≠ limitKey cd src.val cd.sender → k ≠ key cd src.val → k ≠ key cd dst.val → t.slot k = s.slot k
   event : t.logs = s.logs ++ [⟨[Transfer.topic, src.val, dst.val], bytesOf 32 amount⟩]
 
@@ -235,14 +273,16 @@ def RefusedSpend (cd : TxCall) (s : Own) (src dst : Address) (amount : U256) (e 
   else if Address.ofWord cd.sender = 0 then e = ERC20InvalidSpender 0
   else Refused cd s src dst amount e
 
+/-- `transferFrom` ends in one of these ways and no other, if the two balances
+    and the allowance that it names are in slots of their own. -/
 theorem transferFrom_result (allowed : Allowed) (cd : TxCall) (s : Own) (src dst : Address) (amount : U256)
-    (apart : Apart cd) :
+    (apart : src ≠ dst → key cd src.val ≠ key cd dst.val)
+    (offSrc : limitKey cd src.val cd.sender ≠ key cd src.val) (offDst : limitKey cd src.val cd.sender ≠ key cd dst.val) :
     Run.wp allowed (transferFrom src dst amount cd s) fun
       | .returns out t => out = [1] ∧ Spent cd s src dst amount.val t
       | .reverts e => RefusedSpend cd s src dst amount e
       | .halts => cd.static = true
       | .raw .. | .destroys .. => False := by
-  have away (c : Nat) (lt : c < 2^160) := apart.limits _ _ c src.bound (sender_lt cd) lt
   have top (h : limit cd s src.val cd.sender = W - 1) : amount.val ≤ limit cd s src.val cd.sender :=
     h ▸ Nat.le_pred_of_lt amount.bound
   simp +contextual only [transferFrom, Token.allowances.get, Token.allowances.set, INFINITE, tx_wp, tx_frame]
@@ -255,21 +295,22 @@ theorem transferFrom_result (allowed : Allowed) (cd : TxCall) (s : Own) (src dst
       obtain ⟨m,eq⟩ : ∃ m, m = s.sstore (limitKey cd src.val cd.sender) (limit cd s src.val cd.sender - amount.val) := ⟨_,rfl⟩
       have same : ∀ k, k ≠ limitKey cd src.val cd.sender → m.slot k = s.slot k := fun k ne => by
         simp only [eq, ne, tx_frame]
-      have held : ∀ x, x < 2^160 → balance cd m x = balance cd s x := fun x lt =>
-        congrArg (· % W) (same _ (away _ lt).1.symm)
+      have heldSrc : balance cd m src.val = balance cd s src.val := congrArg (· % W) (same _ offSrc.symm)
+      have heldDst : balance cd m dst.val = balance cd s dst.val := congrArg (· % W) (same _ offDst.symm)
       change Run.wp allowed ((move src dst amount >>= fun _ => pure [1]) cd
         (s.sstore (limitKey cd src.val cd.sender) (limit cd s src.val cd.sender - amount.val))) _
       rw [← eq]
       refine move_wp allowed cd m src dst amount apart (fun st => by rw [live] at st; cases st) (fun e h => ?_)
-        fun _ t _ _ h => ⟨rfl,enough,?_,?_,fun x lt => ?_,fun k l n o => (h.others k n o).trans (same k l),?_⟩
+        fun _ t _ _ h => ⟨rfl,enough,?_,?_,fun ne => ?_,?_,fun k l n o => (h.others k n o).trans (same k l),?_⟩
       · unfold RefusedSpend
         simp only [finite, Nat.not_lt.mpr enough, a, b, ite_false]
-        simpa only [Refused, held _ src.bound, held _ dst.bound] using h
-      · refine (congrArg (· % W) (h.others _ (away _ src.bound).1 (away _ dst.bound).1)).trans ?_
+        simpa only [Refused, heldSrc, heldDst] using h
+      · refine (congrArg (· % W) (h.others _ offSrc offDst)).trans ?_
         simp only [left, finite, eq, ite_false, tx_frame]
         exact Nat.mod_eq_of_lt (Nat.lt_of_le_of_lt (Nat.sub_le ..) (Nat.mod_lt _ (by decide)))
-      · exact held _ src.bound ▸ h.covered
-      · rw [h.balances x lt, held x lt]
+      · exact heldSrc ▸ h.covered
+      · rw [h.debited ne, heldSrc]
+      · rw [h.credited, heldDst]
       · rw [h.event, eq]; rfl
     · have enough : amount.val ≤ limit cd s src.val cd.sender := enough
       simp only [RefusedSpend, finite, Nat.not_lt.mpr enough, a, Decidable.not_not.mp b, ite_true, ite_false]
@@ -280,75 +321,71 @@ theorem transferFrom_result (allowed : Allowed) (cd : TxCall) (s : Own) (src dst
         ite_true, ite_false]
       rfl
   · have inf : limit cd s src.val cd.sender = W - 1 := congrArg Word256.val (Decidable.not_not.mp inf)
-    refine move_wp _ cd s _ _ _ apart id (fun e h => ?_) fun _ t _ _ h => ⟨rfl,top inf,?_,h.covered,h.balances,
+    refine move_wp _ cd s _ _ _ apart id (fun e h => ?_) fun _ t _ _ h => ⟨rfl,top inf,?_,h.covered,h.debited,h.credited,
       fun k _ => h.others k,h.event⟩
     · simp only [RefusedSpend, inf, ite_true]; exact h
     · simp only [left, inf, ite_true]
       rw [← inf]
-      exact congrArg (· % W) (h.others _ (away _ src.bound).1 (away _ dst.bound).1)
+      exact congrArg (· % W) (h.others _ offSrc offDst)
 
-theorem spent_backed {cd s src dst amount t} (apart : Apart cd) (h : Spent cd s src dst amount t)
-    (backed : Backed cd s) : Backed cd t := by
-  have away (c : Nat) (lt : c < 2^160) := apart.limits _ _ c src.bound (sender_lt cd) lt
+theorem spent_backed {cd hs s src dst amount t} (apart : ApartOn cd hs) (from_ : src.val ∈ hs) (to : dst.val ∈ hs)
+    (off : Off cd hs (limitKey cd src.val cd.sender)) (h : Spent cd s src dst amount t) (backed : BackedOn cd hs s) :
+    BackedOn cd hs t := by
   -- The same transfer from the state with the allowance spent already.
   let m := s.sstore (limitKey cd src.val cd.sender) (t.slot (limitKey cd src.val cd.sender))
   have same : ∀ k, k ≠ limitKey cd src.val cd.sender → m.slot k = s.slot k := fun k ne => by
     simp only [m, ne, tx_frame]
-  have held : ∀ x, x < 2^160 → balance cd m x = balance cd s x := fun x lt =>
-    congrArg (· % W) (same _ (away _ lt).1.symm)
-  refine moved_backed (s := m) apart ⟨held _ src.bound ▸ h.covered,fun x lt => by rw [h.balances x lt, held x lt],
-    fun k n o => ?_,h.event⟩ ?_
+  have held : ∀ x ∈ hs, balance cd m x = balance cd s x := fun x mem =>
+    congrArg (· % W) (same _ (off.2 x mem).symm)
+  refine moved_backed (s := m) apart from_ to ⟨held _ from_ ▸ h.covered,fun ne => by rw [h.debited ne, held _ from_],
+    by rw [h.credited, held _ to],fun k n o => ?_,h.event⟩ ?_
   · by_cases e : k = limitKey cd src.val cd.sender
     · subst e; simp only [m, tx_frame]
     · rw [h.others k e n o, same k e]
-  · unfold Backed at backed ⊢
-    rw [total_same held, ← backed]
-    exact congrArg (· % W) (same _ (away 0 (by decide)).2.symm)
+  · unfold BackedOn at backed ⊢
+    rw [sum_same held, ← backed]
+    exact congrArg (· % W) (same _ off.1.symm)
 
-theorem approved_backed {cd s owner spender amount t} (apart : Apart cd) (h : Approved cd s owner spender amount t)
-    (backed : Backed cd s) : Backed cd t := by
-  have away (c : Nat) (lt : c < 2^160) := apart.limits _ _ c owner.bound spender.bound lt
-  unfold Backed at backed ⊢
-  rw [show total (balance cd t) _ = total (balance cd s) _ from
-    total_same fun x lt => congrArg (· % W) (h.others _ (away x lt).1.symm), ← backed]
-  exact congrArg (· % W) (h.others _ (away 0 (by decide)).2.symm)
+/-- An approval names one slot, so it asks nothing of the accounts themselves. -/
+theorem approved_backed {cd hs s owner spender amount t} (off : Off cd hs (limitKey cd owner.val spender.val))
+    (h : Approved cd s owner spender amount t) (backed : BackedOn cd hs s) : BackedOn cd hs t := by
+  unfold BackedOn at backed ⊢
+  rw [show (hs.map (balance cd t)).sum = (hs.map (balance cd s)).sum from
+    sum_same fun x mem => congrArg (· % W) (h.others _ (off.2 x mem).symm), ← backed]
+  exact congrArg (· % W) (h.others _ off.1.symm)
 
 /-! ### New tokens -/
 
 /-- `t` is `s` with `amount` new tokens for `dst`. -/
 structure Minted (cd : TxCall) (s : Own) (dst : Address) (amount : Nat) (t : Own) : Prop where
   supply : supply t = supply s + amount
-  balances : ∀ a, a < 2^160 → balance cd t a = balance cd s a + if a = dst.val then amount else 0
+  credited : balance cd t dst.val = balance cd s dst.val + amount
   others : ∀ k, k ≠ Token.supply → k ≠ key cd dst.val → t.slot k = s.slot k
   event : t.logs = s.logs ++ [⟨[Transfer.topic, 0, dst.val], bytesOf 32 amount⟩]
 
-theorem minted_backed {cd s dst amount t} (h : Minted cd s dst amount t) (backed : Backed cd s) : Backed cd t := by
-  unfold Backed at backed ⊢
+theorem minted_backed {cd hs s dst amount t} (apart : ApartOn cd hs) (to : dst.val ∈ hs)
+    (h : Minted cd s dst amount t) (backed : BackedOn cd hs s) : BackedOn cd hs t := by
+  unfold BackedOn at backed ⊢
   rw [h.supply, backed]
-  exact (total_add dst.bound (by simp only [h.balances _ dst.bound, ite_true])
-    fun a lt ne => by simp only [h.balances _ lt, ne, ite_false, Nat.add_zero]).symm
+  exact (sum_add apart to h.credited fun a mem ne =>
+    congrArg (· % W) (h.others _ (apart.supply a mem) (apart.ne mem to ne))).symm
 
 private theorem issue_wp (allowed : Allowed) (cd : TxCall) (s : Own) (dst : Address) (amount : U256)
-    (apart : Apart cd) {k : Unit → Tx (List Nat)} {post : Resolved → Prop}
+    (low : key cd dst.val ≠ 2) {k : Unit → Tx (List Nat)} {post : Resolved → Prop}
     (halts : cd.static = true → post .halts)
     (reverts : ∀ e, (dst = 0 ∧ e = ERC20InvalidReceiver 0) ∨
       (e = Surface.panicPayload 0x11 ∧ (W ≤ supply s + amount.val ∨ W ≤ balance cd s dst.val + amount.val)) → post (.reverts e))
     (goes : cd.static = false → ∀ t, dst ≠ 0 → Minted cd s dst amount.val t → Run.wp allowed (k () cd t) post) :
     Run.wp allowed ((issue dst amount >>= k) cd s) post := by
-  have low : ¬ hashPair cd dst.val 0 = 2 := apart.supply _ dst.bound
+  have low : ¬ hashPair cd dst.val 0 = 2 := low
   simp +contextual only [issue, Token.supply.get, Token.supply.set, Token.balances.get, Token.balances.set,
     Transfer.emit, low, halts, tx_wp, tx_frame]
-  refine ⟨fun a => ⟨fun f1 live => ⟨fun f2 => goes live _ a ⟨?_,fun x lt => ?_,fun q n o => ?_,?_⟩,
+  refine ⟨fun a => ⟨fun f1 live => ⟨fun f2 => goes live _ a ⟨?_,?_,fun q n o => ?_,?_⟩,
     fun over => reverts _ (.inr ⟨rfl,.inr over⟩)⟩,fun over => reverts _ (.inr ⟨rfl,.inl over⟩)⟩,
     fun a => reverts _ (.inl ⟨Decidable.not_not.mp a,rfl⟩)⟩
   · have low : ¬ 2 = hashPair cd dst.val 0 := Ne.symm low
     exact (congrArg (· % W) (by simp only [supply, low, tx_frame])).trans (Nat.mod_eq_of_lt f1)
-  · have two : ¬ hashPair cd x 0 = 2 := apart.supply _ lt
-    by_cases e : x = dst.val
-    · subst e
-      simp only [balance, key, f2, tx_frame]
-    · have ne : ¬ hashPair cd x 0 = hashPair cd dst.val 0 := fun h => e (apart.accounts _ _ lt dst.bound h)
-      simp only [balance, key, two, ne, e, Nat.add_zero, tx_frame]
+  · simp only [balance, key, f2, tx_frame]
   · unfold key at o
     simp only [show ¬ q = 2 from n, o, tx_frame]
   · simp only [tx_frame]
@@ -356,7 +393,7 @@ private theorem issue_wp (allowed : Allowed) (cd : TxCall) (s : Own) (dst : Addr
 
 /-- Only the owner mints. -/
 theorem mint_result (allowed : Allowed) (cd : TxCall) (s : Own) (dst owner : Address) (amount : U256)
-    (apart : Apart cd) (own : Deployed cd owner) :
+    (low : key cd dst.val ≠ 2) (own : Deployed cd owner) :
     Run.wp allowed (mint dst amount cd s) fun
       | .returns out t => out = [] ∧ cd.sender = owner.val ∧ Minted cd s dst amount.val t
       | .reverts e => (cd.sender ≠ owner.val ∧ e = OwnableUnauthorizedAccount (Address.ofWord cd.sender)) ∨
@@ -365,7 +402,7 @@ theorem mint_result (allowed : Allowed) (cd : TxCall) (s : Own) (dst owner : Add
       | .halts => cd.static = true
       | .raw .. | .destroys .. => False := by
   simp only [mint, Config.owner, Run.wp_immutable own, tx_wp, tx_frame]
-  refine ⟨fun who => issue_wp _ cd s _ _ apart id (fun _ h => .inr h) fun _ _ _ h => ⟨rfl,?_,h⟩,fun who => .inl fun e => who ?_⟩
+  refine ⟨fun who => issue_wp _ cd s _ _ low id (fun _ h => .inr h) fun _ _ _ h => ⟨rfl,?_,h⟩,fun who => .inl fun e => who ?_⟩
   · rw [← address_val (sender_lt cd), who]
   · rw [e, address_same]
 
@@ -379,8 +416,10 @@ structure CallOf (cd : TxCall) (selector words : Nat) : Prop where
   size : 4 + 32 * words ≤ dataSize cd.toCall
 
 /-- The code of the account, called with `transfer(address,uint256)`. -/
-theorem runtime_transfer (cd : TxCall) (s : Own) (owner : Address) (own : Deployed cd owner) (apart : Apart cd)
-    (h : CallOf cd 0xa9059cbb 2) (to : cd.toCall 4 < 2^160) :
+theorem runtime_transfer (cd : TxCall) (s : Own) (owner : Address) (own : Deployed cd owner)
+    (h : CallOf cd 0xa9059cbb 2) (to : cd.toCall 4 < 2^160)
+    (apart : Address.ofWord cd.sender ≠ Address.ofWord (cd.toCall 4) →
+      key cd (Address.ofWord cd.sender).val ≠ key cd (Address.ofWord (cd.toCall 4)).val) :
     ∃ r, Runs cd s (Verified.code ++ wordsBytes [owner.val]) r ∧ r.wp (fun _ _ _ => True) fun
       | .returns out t => out = [1] ∧
           Moved cd s (Address.ofWord cd.sender) (Address.ofWord (cd.toCall 4)) (cd.toCall 36) t
@@ -397,8 +436,12 @@ theorem runtime_transfer (cd : TxCall) (s : Own) (owner : Address) (own : Deploy
   exact transfer_result _ cd s _ _ apart
 
 /-- The code of the account, called with `transferFrom(address,address,uint256)`. -/
-theorem runtime_transferFrom (cd : TxCall) (s : Own) (owner : Address) (own : Deployed cd owner) (apart : Apart cd)
-    (h : CallOf cd 0x23b872dd 3) (from_ : cd.toCall 4 < 2^160) (to : cd.toCall 36 < 2^160) :
+theorem runtime_transferFrom (cd : TxCall) (s : Own) (owner : Address) (own : Deployed cd owner)
+    (h : CallOf cd 0x23b872dd 3) (from_ : cd.toCall 4 < 2^160) (to : cd.toCall 36 < 2^160)
+    (apart : Address.ofWord (cd.toCall 4) ≠ Address.ofWord (cd.toCall 36) →
+      key cd (Address.ofWord (cd.toCall 4)).val ≠ key cd (Address.ofWord (cd.toCall 36)).val)
+    (offSrc : limitKey cd (Address.ofWord (cd.toCall 4)).val cd.sender ≠ key cd (Address.ofWord (cd.toCall 4)).val)
+    (offDst : limitKey cd (Address.ofWord (cd.toCall 4)).val cd.sender ≠ key cd (Address.ofWord (cd.toCall 36)).val) :
     ∃ r, Runs cd s (Verified.code ++ wordsBytes [owner.val]) r ∧ r.wp (fun _ _ _ => True) fun
       | .returns out t => out = [1] ∧
           Spent cd s (Address.ofWord (cd.toCall 4)) (Address.ofWord (cd.toCall 36)) (cd.toCall 68) t
@@ -415,7 +458,7 @@ theorem runtime_transferFrom (cd : TxCall) (s : Own) (owner : Address) (own : De
       change (Prelude.checkedAddress (cd.toCall 36)).bind _ = _
       rw [External.checked_address to]
       rfl)]
-  exact transferFrom_result _ cd s _ _ _ apart
+  exact transferFrom_result _ cd s _ _ _ apart offSrc offDst
 
 /-- The code of the account, called with `approve(address,uint256)`. -/
 theorem runtime_approve (cd : TxCall) (s : Own) (owner : Address) (own : Deployed cd owner)
@@ -439,14 +482,17 @@ theorem runtime_approve (cd : TxCall) (s : Own) (owner : Address) (own : Deploye
 private theorem codeBytes : ∀ b ∈ Verified.code, b < 256 := by decide +kernel
 
 /-- The constructor returns the runtime with the owner after it and gives the
-    owner the first tokens, which back the supply. -/
-theorem runtime_create (cd : TxCall) (s : Own) (owner : Address) (amount : U256) (rest : List Nat) (apart : Apart cd)
+    owner the first tokens, which are the supply of any accounts that it is
+    one of. -/
+theorem runtime_create (cd : TxCall) (s : Own) (owner : Address) (amount : U256) (rest : List Nat)
+    (low : key cd owner.val ≠ 2)
     (free : callValue cd.toCall = 0) (live : cd.static = false) (someone : owner ≠ 0) (empty : ∀ k, s.slot k = 0) :
     let args := wordsBytes [owner.val, amount.val] ++ rest
     let out := create Verified.code args cd s
     Runs cd s (Created.code ++ (Verified.code ++ args)) out ∧
     ∃ t, returnedBytes out = some (Verified.code ++ wordsBytes [owner.val],t) ∧
-      Minted cd s owner amount.val t ∧ supply t = amount.val ∧ Backed cd t := by
+      Minted cd s owner amount.val t ∧ supply t = amount.val ∧
+      ∀ hs, ApartOn cd hs → owner.val ∈ hs → BackedOn cd hs t := by
   dsimp only
   refine ⟨Created.bytecode _ cd s,?_⟩
   have value (k : Nat → External.Entry) : (Core.callValue >>= k) cd s = k (callValue cd.toCall) cd s := by
@@ -457,7 +503,7 @@ theorem runtime_create (cd : TxCall) (s : Own) (owner : Address) (amount : U256)
   have lo : owner.val ≤ 2^160-1 := Nat.le_of_lt_succ owner.bound
   have none (k : Nat) : s.slot k % W = 0 := by rw [empty k]; rfl
   have ran : ∃ t, issue owner amount cd s = .pure () t ∧ Minted cd s owner amount.val t := by
-    have w := issue_wp (fun _ _ _ => True) cd s owner amount apart (k := fun _ => pure []) (post := fun
+    have w := issue_wp (fun _ _ _ => True) cd s owner amount low (k := fun _ => pure []) (post := fun
       | .returns _ t => Minted cd s owner amount.val t
       | _ => False) (fun st => by rw [live] at st; cases st) (fun e h => by
         have : amount.val < W := amount.bound
@@ -475,7 +521,7 @@ theorem runtime_create (cd : TxCall) (s : Own) (owner : Address) (amount : U256)
     | _ => rw [h] at w; exact w.elim
   obtain ⟨t,ran,made⟩ := ran
   have start : supply s = 0 := none 2
-  refine ⟨t,?_,made,by rw [made.supply, start, Nat.zero_add],minted_backed made ?_⟩
+  refine ⟨t,?_,made,by rw [made.supply, start, Nat.zero_add],fun hs apart mem => minted_backed apart mem made ?_⟩
   · have eq : create Verified.code (wordsBytes [owner.val, amount.val] ++ rest) cd s =
         deploy Verified.code [owner.val] cd t := by
       simp only [create, Constructor.unpaid, value, free, decide_true, Tx.bind_apply, req_apply, ite_true, Run.bind,
@@ -483,13 +529,62 @@ theorem runtime_create (cd : TxCall) (s : Own) (owner : Address) (amount : U256)
       rfl
     rw [eq]
     exact returned_deploy codeBytes _ _ _
-  · have zero (n : Nat) : total (fun _ => 0) n = 0 := by
-      induction n with
-      | zero => unfold total; rfl
-      | succ n ih => unfold total; rw [ih]
-    unfold Backed
-    rw [start, ← zero (2^160)]
-    exact (total_same fun a _ => none _).symm
+  · have zero : ∀ l : List Nat, (l.map (balance cd s)).sum = 0 := fun l => by
+      induction l with
+      | nil => rfl
+      | cons a l ih => rw [List.map_cons, List.sum_cons, ih]; exact none _
+    exact start.trans (zero hs).symm
+
+/-! ### That the hypotheses can hold
+
+A hash that keeps small words apart, three accounts and a state in which all
+that the theorems above ask of `transferFrom` holds at once. Account 3 spends
+5 of the 40 that account 1 allows it, for account 2. -/
+
+namespace Toy
+
+/-- Two words of 32 bytes, the first below 1,024. Nothing hashes to 0, 1 or 2. -/
+private def hash (bytes : List Nat) : Nat := 3 + beNat (bytes.take 32) 0 + 1024 * beNat (bytes.drop 32) 0
+
+private def cd : TxCall where
+  data _ := 0
+  size := 100
+  value := 0
+  chain := {hash}
+  caller := 3
+  static := false
+  self := 9
+  blockCtx := ⟨0,0,0,0,0,0,0,0,0,0,fun _ => 0,fun _ => 0,0⟩
+
+private def accounts : List Nat := [1,2,3]
+
+/-- The supply is 60: 10, 20 and 30. -/
+private def state : Own where
+  store := {
+    slot := fun k => if k = 2 then 60 else if k = key cd 1 then 10 else if k = key cd 2 then 20
+      else if k = key cd 3 then 30 else if k = limitKey cd 1 3 then 40 else 0
+    temp := fun _ => 0
+    balance := 0 }
+  logs := []
+
+private theorem apart : ApartOn cd accounts := ⟨by decide +kernel,by decide +kernel,by decide +kernel⟩
+private theorem off : Off cd accounts (limitKey cd 1 cd.sender) := by unfold Off; decide +kernel
+private theorem backed : BackedOn cd accounts state := by unfold BackedOn; decide +kernel
+
+/-- What `transferFrom_result` and `spent_backed` ask, all at once. -/
+example : let src : Address := 1; let dst : Address := 2
+    ApartOn cd accounts ∧ Off cd accounts (limitKey cd src.val cd.sender) ∧ BackedOn cd accounts state ∧
+    src.val ∈ accounts ∧ dst.val ∈ accounts ∧ (src ≠ dst → key cd src.val ≠ key cd dst.val) ∧
+    limitKey cd src.val cd.sender ≠ key cd src.val ∧ limitKey cd src.val cd.sender ≠ key cd dst.val :=
+  ⟨apart,off,backed,by decide,by decide,fun _ => by decide +kernel,by decide +kernel,by decide +kernel⟩
+
+/-- And the call returns, so the conclusion is of a transfer that happens. -/
+example : (match transferFrom 1 2 ⟨5,by decide⟩ cd state with
+    | .pure out t => out == [1] && balance cd t 1 == 5 && balance cd t 2 == 25 && balance cd t 3 == 30 &&
+        limit cd t 1 3 == 35 && supply t == 60
+    | _ => false) = true := by decide +kernel
+
+end Toy
 
 /-! No other axiom in any of it. -/
 
@@ -514,7 +609,7 @@ theorem runtime_create (cd : TxCall) (s : Own) (owner : Address) (amount : U256)
 /-- info: 'TokenSpec.spent_backed' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms spent_backed
 
-/-- info: 'TokenSpec.approved_backed' does not depend on any axioms -/
+/-- info: 'TokenSpec.approved_backed' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms approved_backed
 
 /-- info: 'TokenSpec.minted_backed' depends on axioms: [propext, Quot.sound] -/

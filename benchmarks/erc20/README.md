@@ -158,16 +158,21 @@ axioms:
 | Theorem | Says |
 | --- | --- |
 | `transfer_result`, `transferFrom_result`, `approve_result`, `mint_result` | The exact balances, allowance, supply and event after a call that returns, that every other slot is as it was, and which error each revert carries and when |
-| `moved_backed`, `spent_backed`, `approved_backed`, `minted_backed` | One for each method that writes: if the supply is the sum of the balances of all 2^160 accounts before a call of it that returns, it is so after |
-| `no_overflow` | Where that holds, no credit of a transfer can overflow |
+| `moved_backed`, `spent_backed`, `approved_backed`, `minted_backed` | One for each method that writes: if the supply is the sum of the balances of a list of accounts before a call of it that returns, it is so after. The list is any finite one with distinct slots that holds everyone the call names |
+| `no_overflow` | Where that holds of a list with both accounts of a transfer, its credit cannot overflow |
 | `runtime_transfer`, `runtime_transferFrom`, `runtime_approve`, `runtime_create` | The same of the deployed bytes |
 
 What this does not cover:
 
 - Conservation of the supply is proved method by method, as above. No single
   theorem says it of every call of `dispatch`, or of a sequence of calls.
-- That slots of the mappings are distinct is a hypothesis, `Apart`. The
-  hash is a parameter of the model and no theorem speaks of Keccak-256 itself.
+- That slots of the mappings are distinct is a hypothesis, about the accounts
+  of the list (`ApartOn`) and the one allowance that a call uses (`Off`). It is
+  not made of all 2^160 addresses, for which it is almost surely false. An
+  example in Spec.lean meets all of it with a small hash. The hash is a
+  parameter of the model and no theorem speaks of Keccak-256 itself.
+- Of a balance outside the list, the theorems say that its slot is as it was if
+  it is none of those written, and not that the supply counts it.
 - Gas, the memory limit and the depth of the stack are outside the model.
 - That the token equals OpenZeppelin's is tested, as above, and not proved.
 - The exported Solidity files are outside the theorems.
