@@ -49,6 +49,11 @@ a failed call that is ignored and a lock that is kept.
 and the whole storage with a model in Rust. It also has tokens that refuse,
 that answer nothing and that call back.
 
+The same calls go to two more builds of the graph, for limits of 3,040 and 2,950 B
+that the 3,211 B of this one are over: such a build shares code until it fits.
+They are held to the gas that the build says a method pays, and to 35 more where
+only the layouts for size fit. They have no proof here.
+
 What each path costs is in [the gas page](../../docs/design/tx-gas.md), and
 what its stack costs is printed by
 

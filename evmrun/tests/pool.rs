@@ -1,7 +1,11 @@
 //! The runtime of tests/pool against a model of it: random calls, their
 //! answers, the calls and logs in order, and the whole storage after each.
+//! The builds of its graph for limits that it does not fit do the same.
 //! Run by `make -C tests/pool check`.
-use evmrun::{from_hex, keccak, load_code, to_hex, World};
+mod build;
+
+use build::lean;
+use evmrun::{from_hex, keccak, load_code, to_hex, World, TARGET};
 use revm::context::result::{ExecutionResult, Output};
 use revm::primitives::{address, Address, TxKind, U256};
 use std::collections::BTreeMap;
@@ -250,22 +254,37 @@ fn create(fee: u64) -> (World, Address) {
     (world, at)
 }
 
-fn send(world: &mut World, at: Address, from: Address, data: &[u8]) -> (Answer, Vec<Entry>) {
-    match world.transact_to(TxKind::Call(at), from, U256::ZERO, data).0 {
+/// A runtime put in place with its immutable words, as the constructor leaves it.
+fn placed(runtime: &[u8], fee: u64) -> (World, Address) {
+    let mut world = World::new(&[runtime, &bytes(&[word(T0), word(T1), word(OWNER)])].concat());
+    [T0, T1].iter().for_each(|t| world.deploy(*t, &from_hex(TOKEN)));
+    world.set_storage(TARGET, n(4), n(fee) << 224);
+    (world, TARGET)
+}
+
+fn send(world: &mut World, at: Address, from: Address, data: &[u8]) -> (Answer, Vec<Entry>, u64) {
+    let result = world.transact_to(TxKind::Call(at), from, U256::ZERO, data).0;
+    let gas = result.tx_gas_used();
+    match result {
         ExecutionResult::Success { output, logs, .. } => {
             let logs = logs.iter().map(|l| {
                 let topics = l.data.topics().iter().map(|t| U256::from_be_bytes(t.0)).collect();
                 (l.address, topics, l.data.data.to_vec())
             });
-            (Ok(output.data().chunks(32).map(U256::from_be_slice).collect()), logs.collect())
+            (Ok(output.data().chunks(32).map(U256::from_be_slice).collect()), logs.collect(), gas)
         }
-        ExecutionResult::Revert { output, .. } => (Err(output.to_vec()), vec![]),
+        ExecutionResult::Revert { output, .. } => (Err(output.to_vec()), vec![], gas),
         ExecutionResult::Halt { reason, .. } => panic!("{reason:?}"),
     }
 }
 
 /// Sends the call to both and compares all that can be seen. Whether it ended well.
 fn both(world: &mut World, at: Address, model: &mut Pool, from: Address, call: Call) -> bool {
+    spent(world, at, model, from, call).is_some()
+}
+
+/// The same, with the gas of a call that ended well.
+fn spent(world: &mut World, at: Address, model: &mut Pool, from: Address, call: Call) -> Option<u64> {
     let mut next = Pool { logs: vec![], ..model.clone() };
     let said = next.run(at, from, call);
     let ok = said.is_ok();
@@ -274,11 +293,12 @@ fn both(world: &mut World, at: Address, model: &mut Pool, from: Address, call: C
     } else {
         model.logs.clear();
     }
-    assert_eq!(send(world, at, from, &data(call)), (said, model.logs.clone()), "{from} {call:?} {model:?}");
+    let (answer, logs, gas) = send(world, at, from, &data(call));
+    assert_eq!((answer, &logs), (said, &model.logs), "{from} {call:?} {model:?}");
     let mut stored = world.storage(at);
     stored.retain(|_, x| !x.is_zero());
     assert_eq!(stored, model.storage(), "{call:?}");
-    ok
+    ok.then_some(gas)
 }
 
 struct Dice(u64);
@@ -326,14 +346,14 @@ impl Dice {
     }
 }
 
-#[test]
-#[ignore = "requires the generated witness, run make -C tests/pool check"]
-fn random_calls_agree_with_the_model() {
+/// 5,000 calls to pools that `make` puts up, each compared with the model.
+/// The method of each, and its gas if it returned.
+fn series(make: impl Fn(u64) -> (World, Address)) -> Vec<(u32, Option<u64>)> {
     let mut dice = Dice(0x5eed_0000_a3a3);
-    let mut good = BTreeMap::<String, [u64; 2]>::new();
+    let mut sent = Vec::new();
     for round in 0..40 {
         let fee = dice.roll(101);
-        let (mut world, at) = create(fee);
+        let (mut world, at) = make(fee);
         let mut model = Pool { fee: n(fee), ..Default::default() };
         let first = Call::Seed(dice.word(90) + n(1000), dice.word(90) + n(1000), BOB);
         // Every other pool starts empty and waits for a seed.
@@ -344,13 +364,54 @@ fn random_calls_agree_with_the_model() {
             let shared = model.storage().get(&U256::ZERO).copied().unwrap_or_default();
             world.set_storage(at, U256::ZERO, shared);
             let (from, call) = (dice.who(), dice.call(&model));
-            let ok = both(&mut world, at, &mut model, from, call);
-            let name = format!("{call:?}").split('(').next().unwrap().to_string();
-            good.entry(name).or_default()[usize::from(!ok)] += 1;
+            let gas = spent(&mut world, at, &mut model, from, call);
+            sent.push((u32::from_be_bytes(data(call)[..4].try_into().expect("a selector")), gas));
         }
     }
-    println!("5000 calls, [successes, reverts] of each: {good:?}");
+    let mut good = BTreeMap::<String, [u64; 2]>::new();
+    sent.iter().for_each(|(id, gas)| good.entry(format!("{id:08x}")).or_default()[usize::from(gas.is_none())] += 1);
+    println!("{} calls, [successes, reverts] of each: {good:?}", sent.len());
     assert!(good.len() == 6 && good.values().all(|c| c[0] > 10 && c[1] > 10), "{good:?}");
+    sent
+}
+
+#[test]
+#[ignore = "requires the generated witness, run make -C tests/pool check"]
+fn random_calls_agree_with_the_model() {
+    series(create);
+}
+
+/// The limit is made up: the one of EIP-170 is far above 3,211 B. Under the
+/// first the layouts for gas fit once they share code that calls run through,
+/// and under the second only those for size do, which may cost 35 gas more.
+#[test]
+#[ignore = "requires the generated witness, run make -C tests/pool check"]
+fn a_pool_over_its_limit_agrees_with_the_model_for_the_gas_it_says() {
+    let runtime = load_code("../tests/pool/out/Witness.hex");
+    let plain = series(|fee| placed(&runtime, fee));
+    let build = |limit: usize| lean("pool", &format!("under-{limit}"), &format!("--runs 2000 --fit {limit}"));
+    let [first, second] = std::thread::scope(|s| {
+        [3040, 2950].map(|limit| s.spawn(move || build(limit))).map(|built| built.join().expect("a build"))
+    });
+    assert!(!first.said.contains("layouts for size") && second.said.contains("again from the layouts for size"));
+    assert!(!first.said.contains("gas for the layout") && second.said.contains("at most, beside 35 gas for the layout:"));
+
+    for (built, limit, layout) in [(first, 3040, 0), (second, 2950, 35)] {
+        let shared = series(|fee| placed(&built.code, fee));
+
+        assert!(runtime.len() > limit && built.code.len() <= limit, "{}", built.said);
+        let mut most = BTreeMap::<u32, i64>::new();
+        for ((id, old), (_, new)) in plain.iter().zip(&shared) {
+            let (Some(old), Some(new)) = (old, new) else { continue };
+            let more = *new as i64 - *old as i64;
+            let may = built.pays.get(id).copied().unwrap_or(0) + layout;
+            assert!(more <= may, "0x{id:08x}: {more} gas, where the build says {may}");
+            most.entry(*id).and_modify(|m| *m = more.max(*m)).or_insert(more);
+        }
+        println!("{} B for {} B, by method the most gas over the build for gas:", built.code.len(), runtime.len());
+        most.iter().for_each(|(id, more)| println!("  0x{id:08x}: {more}, shared code {}", built.pays.get(id).unwrap_or(&0)));
+        assert!(most.values().any(|&more| more > 0));
+    }
 }
 
 #[test]
