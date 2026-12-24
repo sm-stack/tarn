@@ -18,6 +18,63 @@ fn unbound(text: &str) -> bool {
     types().unwrap_or(false)
 }
 
+/// What Lean prints for the type of a number.
+#[derive(Clone, Copy, PartialEq)]
+enum Number {
+    Signed(u16),
+    Unsigned(u16),
+    Nat,
+}
+
+fn number(text: &str) -> Option<Number> {
+    let text = text.trim_matches(['(', ')']);
+    let bits = |prefix: &str| text.trim_start_matches("Tarn.").strip_prefix(prefix)?.parse().ok();
+    if text == "Nat" { return Some(Number::Nat) }
+    bits("IntN ").or_else(|| bits("I")).map(Number::Signed).or_else(|| bits("U").map(Number::Unsigned))
+}
+
+/// What to write where a signed word meets a number of another type, or is
+/// negated with `-`. The text is Lean's: an operator without an instance, or
+/// a comparison whose second side has the wrong type.
+fn signed(text: &str, tx: bool) -> Option<&'static str> {
+    if ["checked unary minus", "\n  Neg I", "\n  Neg (IntN"].iter().any(|key| text.contains(key)) {
+        return Some(if tx {
+            "`-x` of a signed word is `← x.neg`, which panics for the least number as Solidity does. A constant below zero is `(.ofInt (-60) : I24)`."
+        } else {
+            "`-x` of a signed word is `← 0 - x`, which panics for the least number as Solidity does: `let y ← 0 - x`."
+        });
+    }
+    let operator = || ["HAdd ", "HSub ", "HMul ", "HDiv ", "HMod "].iter().find_map(|op| {
+        let rest = text.split_once(&format!("instance of type class\n  {op}"))?.1;
+        let first = if rest.starts_with('(') { rest.find(')')? + 1 } else { rest.find(' ')? };
+        let (a, rest) = rest.split_at(first);
+        let rest = rest.trim_start();
+        let second = if rest.starts_with('(') { rest.find(')')? + 1 } else { rest.find([' ', '\n'])? };
+        Some((number(a)?, number(&rest[..second])?))
+    });
+    let mismatch = || {
+        let (found, expected) = text.split_once("has type\n  ")?.1.split_once("\nbut is expected to have type\n  ")?;
+        Some((number(found)?, number(expected.lines().next()?)?))
+    };
+    Some(match operator().or_else(mismatch)? {
+        (Number::Unsigned(n), _) | (_, Number::Unsigned(n)) if n != 256 => {
+            "U8 to U248 are types of storage fields and members of structs. A value of one is a U256: write `(x : U256)`, and the width in the signature, as in `@[external \"f(uint128)(uint256)\"]`."
+        }
+        (Number::Signed(a), Number::Signed(b)) if a != b => if tx {
+            "Both sides have one width. Widen the narrower one, which always fits: `let c ← a.toI256 + b`. A narrower type takes a wide number through a check: `let n ← x.toI24`."
+        } else {
+            "Both sides have one width. Widen the narrower one, which always fits: `let wide : I256 := .ofWord a.val`, and then `let c ← wide + b`."
+        },
+        (Number::Signed(_), Number::Unsigned(_)) | (Number::Unsigned(_), Number::Signed(_)) => if tx {
+            "One side has a sign and the other has none. Turn the U256 into a signed word, which reverts if it does not fit: `let s ← x.toI256`. The other way it is `let u ← s.toU256`."
+        } else {
+            "One side has a sign and the other has none. Turn the U256 into a signed word once it is known to fit: `require! x.val < 2 ^ 255`, and then `let s : I256 := .ofWord x.val`."
+        },
+        (Number::Signed(_), Number::Nat) | (Number::Nat, Number::Signed(_)) => "Give the number the type of the other side: `let c ← a + (1 : I256)`.",
+        _ => return None,
+    })
+}
+
 /// What a stateful project refuses, by the text of Lean's error, and what to
 /// write instead. A more specific text comes before the one that contains it.
 const TX_HINTS: &[(&str, &[&str], &str)] = &[
@@ -25,8 +82,6 @@ const TX_HINTS: &[(&str, &[&str], &str)] = &[
     ("E019", &["has type\n  Address\nbut is expected to have type\n  Nat", "has type\n  Nat\nbut is expected to have type\n  Address"], "`caller` returns a word (Nat), and a field or parameter of type address is an Address. Turn the word into one: `owner = Address.ofWord sender`. Where a word is asked for, as in a List Nat, write `owner.val`."),
     ("E019", &["calls itself, and an action cannot"], "A `for` carries each `let mut` from turn to turn."),
     ("E019", &["HAdd U256 Nat", "HSub U256 Nat", "HMul U256 Nat", "HDiv U256 Nat", "HMod U256 Nat", "HAdd Nat U256", "HSub Nat U256", "HMul Nat U256", "HDiv Nat U256", "HMod Nat U256", "Nat Nat (Tx ", "Nat Nat (View ", "Nat Nat (Query "], "Both sides of a checked `+`, `-`, `*`, `/` or `%` are U256. Give a literal its type, and leave .val out: `let c ← old + (1 : U256)`."),
-    ("E019", &["Neg I", "Neg (IntN"], "`-x` is `← x.neg`, which panics for the least number as Solidity does. A constant below zero is `(.ofInt (-60) : I24)`."),
-    ("E019", &["HAdd I", "HSub I", "HMul I", "HDiv I", "HMod I"], "Both sides have one type. Widen the narrower one with `x.toI256`, and turn a U256 into a signed word with `← x.toI256`."),
     ("E019", &["HAdd ", "HSub ", "HMul ", "HDiv ", "HMod "], TX_UNBOUND),
     ("E019", &["a cast is to a width", "a cast names a literal width", "a signed word has a literal width"], "Write the width as a number: `x.toI24`, `x.toU160` or `x.toInt 40`."),
     ("E019", &["the text of Error(string)"], "Write the text between quotes: `stringPayload \"not the owner\"`. What a call computes goes into an error!."),
@@ -192,8 +247,10 @@ pub(super) fn snippet(root: &Path, at: &str) -> Option<String> {
         .parse::<usize>()
         .ok()?
         .checked_sub(1)?;
-    let src = root.join("src").canonicalize().ok()?;
-    let file = src.join(path.strip_prefix("src/")?).canonicalize().ok()?;
+    // The sources of a stateful project are in `formal/`.
+    let (dir, path) = path.split_once('/').filter(|(dir, _)| matches!(*dir, "src" | "formal"))?;
+    let src = root.join(dir).canonicalize().ok()?;
+    let file = src.join(path).canonicalize().ok()?;
     if !file.starts_with(src) || !path.ends_with(".lean") || !file.is_file() {
         return None;
     }
@@ -275,6 +332,8 @@ impl<'a> Diag<'a> {
                 "src/Main.lean",
                 "Stage violation. Pure helpers may use [ChainCtx] for oracles only. Return Pure and bind calldata reads with let x ← Pure.wordAt offset.",
             )
+        } else if let Some(hint) = signed(message, false) {
+            ("E001", "src/Main.lean", hint)
         } else if has(&["precompile failure", "revert on none"]) {
             (
                 "E004",
@@ -449,6 +508,9 @@ impl<'a> Diag<'a> {
             if unbound(text) {
                 return Some(Self { code: "E019", location, message, hint: TX_UNBOUND });
             }
+            if let Some(hint) = signed(text, true) {
+                return Some(Self { code: "E019", location, message, hint });
+            }
             let known = |keys: &[&str]| keys.iter().any(|key| text.contains(key));
             if let Some((code, _, hint)) = TX_HINTS.iter().find(|(_, keys, _)| known(keys)) {
                 return Some(Self { code, location, message, hint });
@@ -498,7 +560,10 @@ pub(super) fn tx(error: Box<dyn std::error::Error>) -> Box<dyn std::error::Error
     match Diag::classify_tx(&message) {
         Some(d) => match at_dispatch(Path::new(".."), &d.location).filter(|l| l.starts_with("tx_") || !d.hint.contains("tx_dispatch")) {
             Some(line) => format!("{d}\n  {line}").into(),
-            None => d.to_string().into(),
+            None => match snippet(Path::new(".."), &d.location).filter(|code| !code.is_empty()) {
+                Some(code) => format!("{d}\n  {} | {code}", d.location).into(),
+                None => d.to_string().into(),
+            },
         },
         None => error,
     }
@@ -771,8 +836,6 @@ mod tests {
             ("the reader cannot read _ =\n  _: a `do` function tests two numbers with `<`, `≤`, `>`, `≥`, `=` or `≠`", "compare two U256"),
             ("unsupported Tx primitive @View.toTx", "is a Query"),
             ("Type mismatch\n  xs.item i\nhas type\n  Tx U256\nbut is expected to have type\n  View ?m.3", "runs a loop is a Tx"),
-            ("failed to synthesize instance of type class\n  Neg I24", "`← x.neg`"),
-            ("failed to synthesize instance of type class\n  HAdd I24 I256 ?m.3", "`x.toI256`"),
             ("a cast is to a width of 8, 16, .. or 256 bits, not 20", "`x.toI24`"),
             ("the text of Error(string) is a literal, not toString x", "between quotes"),
             ("a method that returns Unit has the results (), not (uint256)", "returns Unit"),
@@ -810,6 +873,38 @@ mod tests {
             let shown = d.to_string();
             assert!(shown.starts_with("[E019] formal/Main.lean:16:0") && shown.contains(error), "{shown}");
             assert_eq!(render(&shown), shown);
+        }
+    }
+
+    #[test]
+    fn signed_arithmetic_says_what_to_write() {
+        // Arrange: the texts of Lean, and what each kind of project is told.
+        let class = "failed to synthesize instance of type class\n  ";
+        let cases = [
+            ("Tarn: checked unary minus requires an explicit bind, use ← Checked.Arithmetic.sub 0 x".to_owned(), "`← x.neg`", "`← 0 - x`"),
+            (format!("{class}Neg I24"), "`← x.neg`", "`← 0 - x`"),
+            (format!("{class}Neg (IntN 24)"), "`← x.neg`", "`← 0 - x`"),
+            (format!("{class}HAdd I24 I256 ?m.5"), "a.toI256 + b", ".ofWord a.val"),
+            (format!("{class}HMul I256 (IntN 24) ?m.7"), "a.toI256 + b", ".ofWord a.val"),
+            ("Type mismatch\n  b\nhas type\n  I256\nbut is expected to have type\n  I24".to_owned(), "a.toI256 + b", ".ofWord a.val"),
+            (format!("{class}HSub I256 U256 ?m.5"), "`let s ← x.toI256`", "require! x.val < 2 ^ 255"),
+            (format!("{class}HSub I24 Nat (Query ?m.2)"), "(1 : I256)", "(1 : I256)"),
+            (format!("{class}HAdd U128 U256 ?m.5"), "write `(x : U256)`", "write `(x : U256)`"),
+        ];
+        for (error, stateful, stateless) in cases {
+            // Act
+            let (own, other) = (format!("error: Main.lean:7:10: {error}\n"), format!("error: src/Main.lean:5:10: {error}\n"));
+            let (tx, pure) = (Diag::classify_tx(&own).unwrap(), Diag::classify(&other).unwrap());
+
+            // Assert
+            assert_eq!((tx.code, tx.location.as_str()), ("E019", "formal/Main.lean:7:10"), "{error}");
+            assert_eq!((pure.code, pure.location.as_str()), ("E001", "src/Main.lean:5:10"), "{error}");
+            assert!(tx.hint.contains(stateful), "{error}: {}", tx.hint);
+            assert!(pure.hint.contains(stateless), "{error}: {}", pure.hint);
+        }
+        // Two of one type wait to be bound, and one type is no mistake of width.
+        for other in ["HAdd U256 U256 ?m.5", "HAdd I24 I24 (Tx U256)", "HAdd Address U256 ?m.5", "Neg Address"] {
+            assert!(signed(&format!("{class}{other}"), true).is_none(), "{other}");
         }
     }
 
