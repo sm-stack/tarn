@@ -72,7 +72,8 @@ export default defineConfig({
           path?.startsWith('/getting-started') ||
             path?.startsWith('/guide') ||
             path === '/reference/manifest' ||
-            path === '/reference/limits',
+            path === '/reference/limits' ||
+            path === '/reference/policies',
         ),
     },
     { text: 'Benchmarks', link: '/benchmarks/overview', match: '/benchmarks' },
@@ -127,6 +128,7 @@ export default defineConfig({
         { text: 'CLI Commands', link: '/reference/cli' },
         { text: 'Tarn.toml Manifest', link: '/reference/manifest' },
         { text: 'Current Limits & Roadmap', link: '/reference/limits' },
+        { text: 'Guarantees & Versions', link: '/reference/policies' },
       ],
     },
   ],
