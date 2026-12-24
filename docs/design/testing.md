@@ -123,6 +123,10 @@ A cache hit cannot substitute for statement checking or kernel replay.
 - `a_comment_edit_reuses_the_search` compares the output of a reused
   [search](../../src/project/reuse.rs) with that of a build with no cache,
   including the moved lines, and damages an entry.
+- The tests in [`store.rs`](../../src/project/store.rs) let two projects
+  ask for one library at once and change each kind of file in an entry.
+  They compile nothing. `a_stored_library_serves_two_packages` has Lake
+  read a small package from a read-only entry.
 
 Successful smoke audits use `--test-reuse-lib` to replay project modules
 against the prebuilt library. Ordinary audits use fresh replay.

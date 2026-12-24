@@ -25,6 +25,7 @@ mod rom;
 mod source;
 mod spans;
 mod split;
+mod store;
 mod tx;
 mod verify;
 mod worker;
@@ -109,6 +110,8 @@ struct Project {
     checker: audit::Checker,
     #[serde(skip)]
     plans: reuse::Plans,
+    #[serde(skip)]
+    stored: Option<store::Entry>,
     name: String,
     #[serde(default = "default_entry")]
     entry: String,
@@ -567,6 +570,9 @@ impl Project {
             return Err("proof_split_segments must be positive".into());
         }
         p.build.validate()?;
+        if let (Some(url), Some(rev)) = (&p.tarn_git, &p.tarn_rev) {
+            p.stored = store::Entry::open(url, rev)?;
+        }
         p.configure_library()?;
         Ok(p)
     }
