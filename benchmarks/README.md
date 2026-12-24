@@ -78,6 +78,19 @@ built with two versions of solc:
     0.8.34 with 999,999 runs. The README of Morpho Blue has all three. In the
     other rows that build is not the lowest.
 
+[Uniswap v3](uniswap-v3/README.md), under GPL-2.0-or-later, has the math of a
+pool so far, 15 functions as methods of one contract, and two builds of the
+original pool to measure against. It is proved that the bytecode computes
+Main.lean and that `mulDiv` is exact:
+
+| Osaka | Tarn | solc 0.8.34, 200 runs | solc 0.8.34, 800 runs |
+| --- | ---: | ---: | ---: |
+| mulDiv, of 512 bits | **552** | 818 | 818 |
+| getSqrtRatioAtTick, -200040 | **1,173** | 1,335 | 1,314 |
+| computeSwapStep, input ends, token0 | **2,567** | 3,033 | 3,006 |
+| addDelta, less | 572 | **486** | **486** |
+| Runtime bytes | 9,395 | **5,506** | 5,517 |
+
 ## How to read the results
 
 Each project uses its own call format and meter. The optimizer can use the

@@ -142,5 +142,9 @@ directory's LICENSE.
 `benchmarks/morpho-blue` is a port of Morpho Blue and so is under
 GPL-2.0-or-later, not under the licence of the repository. Its LICENSE has the
 notices. The Solidity is fetched at a pinned commit and not committed.
+`benchmarks/uniswap-v3` is a port of libraries of Uniswap v3-core, whose
+Business Source License turned into GPL-2.0-or-later on 2023-04-01, and is
+under that licence too. Its FullMath is under MIT, as the original is. The
+Solidity and the published bytecode are fetched and not committed.
 Check benchmark-specific licenses and the EthLib pin independently.
 Keep the repository private unless publication is explicitly authorized.

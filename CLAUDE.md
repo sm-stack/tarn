@@ -83,7 +83,8 @@ the Rust check (`lift.rs`) runs first.
 - `examples/` contains clz, highlevel, rom, swar and the stateful vault. Find
   the SWAR example in `examples/highlevel/baby` and measurements in
   `examples/swar`.
-- `benchmarks/` has the stateful erc20 and morpho-blue and 11 stateless benchmarks covering
+- `benchmarks/` has the stateful erc20 and morpho-blue, the math of a pool in
+  uniswap-v3 (its proof peaks at 3.2 GB), and 11 stateless benchmarks covering
   airbender, broadcaster, curve-stableswap, falcon512, lean-sphincs-144,
   lean-sphincs-160, lean-xmss-160, mldsa, nitro-p384, ziren and zklighter.
 - `tests/` contains straight, control, hash, do, array and meaning rule
