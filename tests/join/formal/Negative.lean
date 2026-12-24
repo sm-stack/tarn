@@ -26,24 +26,24 @@ private def meets (a : Arm) : List (Nat × CState) :=
 /-! ### What an arm does last -/
 
 -- The sum below its operand, PUSH1 panic, JUMPI, and the words change places.
-private def swaps := [0x10,0x60,0xfe,0x57,0x90]
+private def swaps := [0x10,0x60,0x86,0x57,0x90]
 -- y at slot 3, and y in place of x.
 private def takes := [0x60,0x03,0x55,0x90,0x50]
 -- PUSH1 1, SSTORE, PUSH2 join, JUMP.
-private def leaves := [0x60,0x01,0x55,0x61,0x03,0x2b,0x56]
+private def leaves := [0x60,0x01,0x55,0x61,0x03,0x9a,0x56]
 
 theorem original : (stood pairArm swaps && stood mostArm takes && stood markArm leaves) = true := by decide +kernel
 
 /-- The two words of an arm stay where they were. -/
-theorem rejectOrder : refused pairArm swaps [0x10,0x60,0xfe,0x57,0x5b] = true := by decide +kernel
+theorem rejectOrder : refused pairArm swaps [0x10,0x60,0x86,0x57,0x5b] = true := by decide +kernel
 /-- The arm keeps the word that the other arm gives. -/
 theorem rejectOther : refused mostArm takes [0x60,0x03,0x55,0x5b,0x50] = true := by decide +kernel
 /-- An arm goes to the other arm, or to the join of another method. -/
 theorem rejectTarget :
-    (refused markArm leaves [0x60,0x01,0x55,0x61,0x03,0x26,0x56] &&
-     refused markArm leaves [0x60,0x01,0x55,0x61,0x02,0xfd,0x56]) = true := by decide +kernel
+    (refused markArm leaves [0x60,0x01,0x55,0x61,0x03,0x95,0x56] &&
+     refused markArm leaves [0x60,0x01,0x55,0x61,0x03,0x6c,0x56]) = true := by decide +kernel
 /-- An arm stores its word at a key of the other. -/
-theorem rejectKey : refused markArm leaves [0x60,0x00,0x55,0x61,0x03,0x2b,0x56] = true := by decide +kernel
+theorem rejectKey : refused markArm leaves [0x60,0x00,0x55,0x61,0x03,0x9a,0x56] = true := by decide +kernel
 
 /-! ### What the join says -/
 

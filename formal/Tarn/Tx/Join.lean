@@ -177,6 +177,40 @@ theorem branched {v cd} {ex : Extra} {i a b p k e s} {r : List Nat → Own → R
   · exact lands_eval step v cd b ex _ [] _ _ e s lb ⟨e.word,rfl,fun _ _ => rfl⟩ nofun land
   · exact lands_eval step v cd a ex _ [] _ _ e s la ⟨e.word,rfl,fun _ _ => rfl⟩ nofun land
 
+/-- The end of an arm: `ys` are the words of the join, from `mid` on. -/
+def Flow.ending : List Nat → Nat → Flow
+  | [], _ => .pass
+  | y::ys, j => .alias y j (ending ys (j+1))
+
+/-- The words that such an end names are `as`. -/
+def Ends (v : Kernel.Env → Nat → Nat) : Kernel.Env → List Nat → Nat → List Nat → Prop
+  | _, [], _, [] => True
+  | e, y::ys, j, a::as => v e y = a ∧ Ends v (bindWord e j (v e y % W)) ys (j+1) as
+  | _, _, _, _ => False
+
+private theorem ending_eval {v cd ex k s} : ∀ {ys : List Nat} {as mid e}, Ends v e ys mid as →
+    ∃ e', Flow.eval v cd ex (Flow.ending ys mid) k e s = k e' s ∧ (∀ j, j < mid → e'.word j = e.word j) ∧
+      (List.range' mid ys.length).map e'.word = as.map (· % W)
+  | [], [], _, e, _ => ⟨e,rfl,fun _ _ => rfl,rfl⟩
+  | [], _::_, _, _, h | _::_, [], _, _, h => h.elim
+  | y::ys, a::as, mid, e, ⟨h,hs⟩ => by
+    obtain ⟨e',run,low,all⟩ := ending_eval (k := k) (s := s) (cd := cd) (ex := ex) hs
+    refine ⟨e',run,fun j hj => ?_,?_⟩
+    · rw [low j (by omega),bindWord_eq]
+      exact ite_eq_right (by omega)
+    · rw [List.length_cons,List.range'_succ,List.map_cons,all,low mid (by omega),bindWord_eq,← h]
+      simp [put]
+
+/-- What an arm leaves, for a `k` that asks no more than the words of the
+    join. `k` is a variable where the arms are checked: with what really
+    follows in its place, the kernel computes the words, and a signed one
+    counts down from 2^256. -/
+theorem ended {v cd ex} {k : Tail} {ys as mid e s} {r : Run} (h : Ends v e ys mid as)
+    (hk : ∀ e', (List.range' mid ys.length).map e'.word = as.map (· % W) → r = k e' s) :
+    r = Flow.eval v cd ex (Flow.ending ys mid) k e s := by
+  obtain ⟨e',run,_,all⟩ := ending_eval (cd := cd) (ex := ex) (k := k) (s := s) h
+  rw [run,hk e' all]
+
 end DAG
 
 namespace Link
@@ -190,13 +224,14 @@ def joined {α : Type} (k : σ → α) (b : (σ → α) → α) : α := b k
 theorem met [Carried σ] (cd : TxCall) (s : Own)
     (rest : σ → Entry) (arms : (σ → Entry) → Entry) {v} {ex : Extra} {i a b p k e} {lo mid n : Nat}
     (la : a.lands lo (mid+n) (List.range' mid n) [] = true) (lb : b.lands lo (mid+n) (List.range' mid n) [] = true)
-    (hb : ∀ (j : σ → Entry) (q : List Nat → Own → Run), (∀ x s, j x cd s = q ((Carried.words x).map (· % W)) s) →
-      arms j cd s = DAG.Flow.eval v cd ex (.branch i a b .pass) (fun e' => q ((List.range' mid n).map e'.word)) e s)
+    (hb : ∀ (j : σ → Entry) (k : DAG.Tail),
+      (∀ x s e', (List.range' mid n).map e'.word = (Carried.words x).map (· % W) → j x cd s = k e' s) →
+      arms j cd s = DAG.Flow.eval v cd ex (.branch i a b .pass) k e s)
     (hr : ∀ f s, rest (Carried.make ((List.range' mid n).map f)) cd s =
       p.eval v cd ex k (DAG.over e f lo mid (mid+n)) s) :
     joined rest arms cd s = DAG.Flow.eval v cd ex (.branch i a b p) k e s := by
   unfold joined
-  rw [hb rest (fun ys => rest (Carried.make ys) cd) fun x s => by rw [Carried.small,Carried.law]]
+  rw [hb rest (fun e' => rest (Carried.make ((List.range' mid n).map e'.word)) cd) fun x s e' h => by rw [h,Carried.small,Carried.law]]
   exact DAG.branched (r := fun ys => rest (Carried.make ys) cd) la lb hr
 /-! ### Making one
 

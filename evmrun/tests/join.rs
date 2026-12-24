@@ -185,3 +185,32 @@ fn a_reply_is_used_on_both_sides() {
         assert_eq!(world.storage(TARGET), Slots::from([(n(slot), n(33)), (n(3), n(result))]));
     }
 }
+
+/// The word that both sides leave carries its sign, and the least number of
+/// 128 bits has no opposite.
+#[test]
+#[ignore = "requires the generated witness, run make -C tests/join check"]
+fn a_signed_word_leaves_both_sides() {
+    let least = U256::from(1) << 127;
+    let minus = |x: U256| U256::ZERO.wrapping_sub(x);
+    // What slot 0 holds, its low 128 bits as a number, and the opposite.
+    let cases = [
+        (n(0), n(0), Some(n(0))),
+        (n(5), n(5), Some(minus(n(5)))),
+        (minus(n(5)), minus(n(5)), Some(n(5))),
+        ((n(1) << 200) + n(9), n(9), Some(minus(n(9)))),
+        (least - n(1), least - n(1), Some(minus(least - n(1)))),
+        (least, minus(least), None),
+    ];
+    for (slot, plain, opposite) in cases {
+        for (back, expected) in [(0, Some(plain)), (1, opposite)] {
+            let mut world = world();
+            world.set_storage(TARGET, n(0), slot);
+
+            let answer = send(&mut world, "minus(bool)", &[n(back)]);
+
+            assert_eq!(answer, expected.map(|x| vec![x]), "{slot} {back}");
+            assert_eq!(world.storage(TARGET).get(&n(1)).copied(), expected.filter(|x| !x.is_zero()), "{slot} {back}");
+        }
+    }
+}

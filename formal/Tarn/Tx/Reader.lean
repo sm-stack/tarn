@@ -573,8 +573,9 @@ elab "ordered_entry% " f:ident : term => do
   | .error msg => throwError msg
 
 /-- The graph's run `t` at its next test or call. `Flow.eval` is stepped here
-    and not by `whnf`, which loses the sharing of the words. -/
-private partial def stepRun (t : Expr) : MetaM (Option (Name × Array Expr × (Expr → Expr → Expr → Expr → Expr))) := do
+    and not by `whnf`, which loses the sharing of the words. With `ends`
+    it stops at the end of an arm too. -/
+private partial def stepRun (t : Expr) (ends := false) : MetaM (Option (Name × Array Expr × (Expr → Expr → Expr → Expr → Expr))) := do
   unless t.isAppOfArity ``DAG.Flow.eval 7 do return none
   let #[v,cd,ex,p,k,e,s] := t.getAppArgs | return none
   let p ← if p.isAppOf ``DAG.Entry.body then whnf p else pure p
@@ -583,15 +584,16 @@ private partial def stepRun (t : Expr) : MetaM (Option (Name × Array Expr × (E
   let bind j a := mkApp3 (mkConst ``DAG.bindWord) e j a
   let .const c _ := p.getAppFn | return none
   let xs := p.getAppArgs
+  if ends && (c == ``DAG.Flow.alias || c == ``DAG.Flow.pass) then return some (c,#[v,cd,ex,k,e,s,p],go)
   match c with
-  | ``DAG.Flow.method => stepRun (go xs[0]! k e s)
+  | ``DAG.Flow.method => stepRun (go xs[0]! k e s) ends
   | ``DAG.Flow.pass => stepRun (mkApp2 k e s)
   | ``DAG.Flow.read =>
     let a := mkAppN (mkConst ``DAG.Read.get) #[cd,s,ex,(mkApp v e).headBeta,xs[0]!]
-    stepRun (go xs[2]! k (bind xs[1]! a) s)
+    stepRun (go xs[2]! k (bind xs[1]! a) s) ends
   | ``DAG.Flow.arg =>
     let a := mkApp2 (mkConst ``Tarn.Tx.wordAt) (mkApp (mkConst ``Extra.args) ex) xs[0]!
-    stepRun (go xs[2]! k (bind xs[1]! a) s)
+    stepRun (go xs[2]! k (bind xs[1]! a) s) ends
   | ``DAG.Flow.alias =>
     stepRun (go xs[2]! k (bind xs[1]! (← mkAppM ``HMod.hMod #[word xs[0]!,mkConst ``W])) s)
   | _ => return some (c,#[v,cd,ex,k,e,s] ++ xs,go)
@@ -611,7 +613,8 @@ private def nextTest (t : Expr) : MetaM (Option (Expr × Expr)) := do
     let entry ← mkAppM ``Log.mk #[words xs[1]!,mkApp (mkConst ``wordsBytes) (words xs[0]!)]
     return some (halts,go xs[2]! k e (← mkAppM ``Own.emit #[s,entry]))
   | ``DAG.Flow.branch =>
-    let next := mkAppN (mkConst ``DAG.Flow.eval) #[v,cd,ex,xs[3]!,k]
+    -- An arm of `Link.met` ends in `k` itself.
+    let next := if xs[3]!.isConstOf ``DAG.Flow.pass then k else mkAppN (mkConst ``DAG.Flow.eval) #[v,cd,ex,xs[3]!,k]
     return some (go xs[2]! next e s,go xs[1]! next e s)
   | ``DAG.Flow.require =>
     return some (mkApp2 (mkConst ``RunWith.reverts) (toTypeExpr (List Nat)) xs[1]!,go xs[2]! k e s)
@@ -696,6 +699,33 @@ private partial def value? : Expr → Option Expr
   | .app (.app (.const ``Word256.val _) _) (.app (.app (.app (.const ``Word256.mk _) _) v) _) => some (v.replace value?)
   | _ => none
 
+/-- `j x cd s` as the run `t` of its graph, at the end of an arm. `h` says
+    that it is what follows any words like those of `x`. -/
+private def arrived (h x s t : Expr) : MetaM Expr := do
+  let some (_,#[v,cd,ex,k,env,_,p],_) ← stepRun t true | throwError "an arm of the graph goes on where its source ends"
+  let h := mkApp2 h x s
+  let .forallE _ _ (.forallE _ same to _) _ ← whnf (← inferType h) | throwError "expected a rule"
+  let some (_,left,right) := same.eq? | throwError "expected the words of the join"
+  let nat := mkConst ``Nat
+  let nil := mkApp (mkConst ``List.nil [0]) nat
+  let cons (x xs : Expr) := mkApp3 (mkConst ``List.cons [0]) nat x xs
+  let mut (p,ws,e) := (p,right.appArg!,env)
+  let mut all : Array (Expr × Expr × Expr × Expr) := #[]
+  repeat
+    let .app (.app (.app (.const ``DAG.Flow.alias _) y) j) next := p | break
+    let some (_,a,more) := (← whnf ws).app3? ``List.cons | throwError "an arm of the graph names more words than its source"
+    all := all.push (y,j,a,e)
+    e := mkApp3 (mkConst ``DAG.bindWord) e j (← mkAppM ``HMod.hMod #[(mkApp2 v e y).headBeta,mkConst ``W])
+    (p,ws) := (next,more)
+  let mut (ys,as,ok,is) := (nil,nil,mkConst ``True.intro,mkConst ``True)
+  for (y,j,a,own) in all.reverse do
+    ok := mkApp4 (mkConst ``And.intro) (← mkEq (mkApp2 v own y).headBeta a) is (← mkEqRefl a) ok
+    (ys,as) := (cons y ys,cons a as)
+    is := mkApp5 (mkConst ``DAG.Ends) v own ys j as
+  let some (_,r,_) := to.eq? | throwError "expected an equation"
+  let mid := left.appArg!.getArg! 0
+  return mkAppN (mkConst ``DAG.ended) #[v,cd,ex,k,ys,as,mid,env,s,r,ok,h]
+
 /-- Link one bind at a time. The rule's premise supplies the exact next
     expression and state. Pure reads reduce at the head only. -/
 private partial def linkAction (cd hash eq s src : Expr) (run : Option Track := none) : MetaM Expr := do
@@ -720,7 +750,8 @@ private partial def linkAction (cd hash eq s src : Expr) (run : Option Track := 
       | none => unused (t.part ++ `part)
     hoist name (← mkEq (mkApp2 src cd s) t.run) h
   if let .letE _ _ v body _ := e then return ← linkAction cd hash eq s (body.instantiate1 v) run
-  if let some (_,h) := run.bind fun t => t.joins.find? (·.1 == e.getAppFn) then return mkApp2 h e.appArg! s
+  if let some t := run then
+    if let some (_,h) := t.joins.find? (·.1 == e.getAppFn) then return ← arrived h e.appArg! s t.run
   if [``deploy,``Link.leave,``Tx.relay,``Tx.bubble,``Tx.destroy,``Link.abort].any e.isAppOf then return ← mkEqRefl (mkApp2 e cd s)
   if e.isAppOf ``Link.loop then
     let #[type,n,init,turn,rest] := e.getAppArgs | throwError "expected a loop"
@@ -1303,7 +1334,8 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
       if e.isAppOfArity ``Bind.bind 6 && (e.getArg! 4).isAppOfArity ``ForIn.forIn 8 then
         let range := (e.getArg! 4).getArg! 5
         let other := (← inferType ((e.getArg! 4).getArg! 6)) != (e.getArg! 4).getArg! 4
-        if other && range.isAppOfArity ``Std.Legacy.Range.mk 4 && (range.getArg! 0).nat? == some 0 && (range.getArg! 2).nat? == some 1 then
+        if other && range.isAppOfArity ``Std.Legacy.Range.mk 4 && (range.getArg! 0).nat? == some 0 && (range.getArg! 2).nat? == some 1 &&
+            (← Joining.isEntry (← inferType e)) then
           let h := mkAppN (mkConst ``Link.range) #[(e.getArg! 4).getArg! 4,range.getArg! 1,range.appArg!,
             (e.getArg! 4).getArg! 6,(e.getArg! 4).appArg!,e.appArg!]
           let some (_,_,to) := (← inferType h).eq? | throwError "expected an equation"
