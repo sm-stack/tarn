@@ -178,7 +178,7 @@ theorem signextend_runs (cd : TxCall) (own : Own) :
 /-! ### 3. A stock theorem on a chain with its satellites
 
 The bundle of examples/rom as `tarn build` made it: the runtime copies
-two words from the account of its table. `stock` is what `tarn verify`
+two words from the account of its table. `stock` is what `tarn build`
 proves of it, `Verified.bytecode`, for the outcome `F` of the source. -/
 
 @[irreducible] def twiddleCode : List Nat := bytesOf 144 0x600435610100811061000f575f5ffd5b604435610100811061001f575f5ffd5b9060011b61000101600290610020736bf639b5dc37f508086d90e8cab05ca7c40661fd3c6100205160f01c60243561300191099060011b61000101600290610020736bf639b5dc37f508086d90e8cab05ca7c40661fd3c6100205160f01c6064356130019109905f5260205260405ff3
