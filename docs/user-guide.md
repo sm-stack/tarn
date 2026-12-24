@@ -352,7 +352,9 @@ points to a read or a `Pure` result used in the wrong context.
 
 For packed inputs, `Pure.loadWord` reads a raw `Nat`. Use `Pure.keccakNat`
 to hash a list of words and `Pure.keccakArray xs start count width` to
-hash a range of fixed-width array elements. If a calculation embeds
+hash a range of fixed-width array elements. With a `width` of 32 any range
+is proved, and one shown to end inside the array costs no clamp. A narrower
+`width` builds but `tarn verify` has no proof for it. If a calculation embeds
 call-dependent helpers such as `CallArray.getUnchecked`, `Pure.withCall` supplies
 their `[CallCtx]` inside the `Pure` block. This also supplies `[ChainCtx]`.
 The intended progression is `Pure` → `View` → `Tx`.

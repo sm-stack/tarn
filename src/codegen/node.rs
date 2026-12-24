@@ -1,7 +1,7 @@
 use super::ops::pack_low;
 use super::structured::joined;
 use super::{
-    push2, push_bytes, rom_width, Builder, MemoryMap, Op, RelocKind, TailSite, ARRAY_SELECT, RECOVER,
+    push2, push_bytes, rom_width, Builder, MemoryMap, Op, RelocKind, TailSite, ARRAY_SELECT, HASH_PREFIX, RECOVER,
     CALL_COPY, CLAMP_BYTES, COPY_WORDS, IMM,
 };
 use crate::lower::{LOp, MemDomain};
@@ -802,9 +802,22 @@ impl<'a> Builder<'a> {
             LOp::HashPrefix(a, len, count) => {
                 // PrefixHash.program clamps count before scaling it to bytes.
                 self.emit(ops, &[a, len, count], false, false, r, 0, 70, None);
-                ops.last_mut().unwrap().tail = vec![
-                    0x81, 0x81, 0x10, 0x90, 0x82, 0x03, 0x02, 0x90, 0x03, 0x60, 5, 0x1b, 0x90, 0x20,
-                ];
+                ops.last_mut().unwrap().tail = HASH_PREFIX.to_vec();
+            }
+            LOp::HashWindow(a, start, count, len) => {
+                // WindowHash.program, or WindowHash.direct inside the array.
+                let args: Vec<_> = [count, a, start].into_iter().chain(len).collect();
+                let gas = crate::lower::window_cost(len);
+                self.emit(ops, &args, false, false, r, 0, gas, None);
+                let mut tail = Vec::new();
+                if len.is_some() {
+                    tail.extend([0x81, 0x81, 0x03, 0x90, 0x82, 0x10, 0x02]); // entries left
+                    tail.extend([0x91, 0x90, 0x60, 5, 0x1b, 0x01, 0x91]); // address of the first
+                    tail.extend(HASH_PREFIX);
+                } else {
+                    tail.extend([0x60, 5, 0x1b, 0x01, 0x90, 0x60, 5, 0x1b, 0x90, 0x20]);
+                }
+                ops.last_mut().ok_or("missing window hash")?.tail = tail;
             }
             LOp::HashMem(a, len) => self.emit(ops, &[len, a], false, false, r, 0x20, 30, None),
             // The place on top of the offset on top of the length; then
@@ -939,6 +952,7 @@ impl<'a> Builder<'a> {
             | LOp::MemCopy(..)
             | LOp::Slice(..)
             | LOp::HashPrefix(..)
+            | LOp::HashWindow(..)
             | LOp::HashMem(..) => true,
             _ => false,
         };

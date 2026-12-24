@@ -378,6 +378,7 @@ fn exact_op(op: &LOp) -> Option<(&'static str, Vec<u32>)> {
         LOp::Pre(_, _, _, xs, (b, _)) => ("static", xs.words().into_iter().chain([b]).collect()),
         LOp::Slice(b, o, n, p) => ("slice", [b, o, n].into_iter().chain(p).collect()),
         LOp::HashPrefix(a, l, n) => ("hashprefix", vec![a, l, n]),
+        LOp::HashWindow(a, s, n, l) => ("hashwindow", [a, s, n].into_iter().chain(l).collect()),
         LOp::HashMem(a, len) => ("hashmem", vec![a, len]),
         LOp::PackLow(a, b, c, _) => ("packlow", vec![a, b, c]),
         LOp::Reserve(a, b) => ("reserve", vec![a, b]),

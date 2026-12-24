@@ -698,6 +698,17 @@ pub(crate) fn flatten_with(
                             ),
                             Why::Hash(id as u32),
                         )
+                    } else if !whole && width == 32 {
+                        let clamp = !found.windows[unit].contains(&(id as u32));
+                        u.made(
+                            FNode::HashWindow(
+                                u.to[a as usize],
+                                u.to[start as usize],
+                                u.to[count as usize],
+                                clamp.then(|| u.len[a as usize]),
+                            ),
+                            Why::Hash(id as u32),
+                        )
                     } else {
                         let mut base = u.to[a as usize];
                         let bytes = if whole && width == 32 {

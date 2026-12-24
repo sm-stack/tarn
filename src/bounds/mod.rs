@@ -164,13 +164,21 @@ pub struct Found {
     pub held: Vec<HashMap<u32, Vec<Test>>>,
     pub stores: Vec<HashMap<u32, (u32, Vec<Test>)>>,
     pub cuts: Vec<HashMap<u32, Cut>>,
+    /// The hashes of a window that ends inside its array.
+    pub windows: Vec<HashSet<u32>>,
     pub lines: Vec<String>,
 }
 
 impl Found {
     /// How many accesses of a unit need no test of their own.
-    fn paid(&self, unit: usize) -> usize {
+    fn untested(&self, unit: usize) -> usize {
         self.free[unit].len() + self.held[unit].len() + self.stores[unit].len()
+    }
+
+    /// These and the windows that need no clamp. An access left with a test
+    /// must be looked for in `untested`: a window would stand in for it.
+    fn paid(&self, unit: usize) -> usize {
+        self.untested(unit) + self.windows[unit].len()
     }
 }
 
@@ -279,6 +287,7 @@ struct Finder<'a> {
     held: Vec<HashMap<u32, Vec<Test>>>,
     stores: Vec<HashMap<u32, (u32, Vec<Test>)>>,
     cuts: Vec<HashMap<u32, Cut>>,
+    windows: Vec<HashSet<u32>>,
     /// The lines of each unit, written again where it is gone through again.
     lines: Vec<Vec<String>>,
 }
@@ -346,7 +355,7 @@ pub(crate) fn find_options(
     let graphs: Vec<&FGraph> = std::iter::once(graph).chain(bodies.iter().map(|b| &b.graph)).collect();
     let left = |unit: usize| {
         let accesses = graphs[unit].nodes.iter().filter(|n| matches!(n, FNode::AGet(..) | FNode::ASet(..)));
-        best.paid(unit) < accesses.count()
+        best.untested(unit) < accesses.count()
     };
     let mut open: Vec<bool> = Vec::new();
     for unit in (1..graphs.len()).chain([0]) {
