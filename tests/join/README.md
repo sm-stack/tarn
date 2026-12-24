@@ -42,7 +42,9 @@ a method and both flags of `minus`. The runtime has 934 B and 1,096 B.
 | `side` | -9, 12 | |
 | `minus` | -7, 4 | |
 
-**Limits.** The words that meet are of the types a loop can carry. After a
-side with a call no earlier reply can be read: the reader refuses the source.
+**Limits.** The words that meet are of the types a loop can carry. Where what
+follows reads a reply from before a side with a call, it is repeated for each
+side, whatever `join_after` is. A path that calls and then reads the older
+reply is refused, with a join and without: read the word before the `if`.
 At a join nothing is known of memory, so what follows stores the words it
 needs again.

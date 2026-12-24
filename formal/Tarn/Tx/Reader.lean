@@ -484,7 +484,7 @@ private partial def readArms (fault : IO.Ref (Array Nat)) (call : Expr) : ReadM 
     let #[type,_,rest,arms] := t.getAppArgs | throwError "expected two paths that meet"
     -- After an arm that calls the return buffer holds another reply.
     if Joining.replies arms && usesReply rest then
-      throwError "a reply from before an `if` is read after it, and one side makes a call. Read the word before the `if`."
+      throwError "a reply from before an `if` is read after it, and one side makes a call. Read the word before the `if`, or raise `join_after` in Tarn.toml, so that what follows is compiled for each side."
     let .lam _ to body _ := arms.consumeMData | throwError "a join names what follows"
     let body ← withLocalDeclD `next to fun j => return (body.instantiate1 j).replace fun
       | .app f x => if f == j then some (mkApp2 (mkConst ``landed) type x) else none

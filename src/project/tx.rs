@@ -200,6 +200,35 @@ fn runs(n: &str) -> Result<u64> {
     n.parse().map_err(|_| usage("--runs expects a nonnegative integer"))
 }
 
+/// Under `.lake`: the `join_after` that Main was last elaborated with, and
+/// that of the last build.
+const READ: &str = "join_after";
+const BUILT: &str = "join_after.built";
+
+/// Lake does not know that Main reads `join_after`: after a change of the
+/// key Main is built again.
+fn renew(lake: &Path, key: &str) -> Result<()> {
+    let stamp = lake.join(READ);
+    if fs::read_to_string(&stamp).unwrap_or_default() == key {
+        return Ok(());
+    }
+    for file in ["Main.olean", "Main.trace"] {
+        let path = lake.join("build/lib/lean").join(file);
+        if path.exists() {
+            fs::remove_file(path)?;
+        }
+    }
+    fs::create_dir_all(lake)?;
+    Ok(fs::write(stamp, key)?)
+}
+
+/// What to say below a proof that failed, if the witness was built here with
+/// another `join_after`. One that still holds needs no build.
+fn moved(lake: &Path, key: &str) -> Option<String> {
+    let built = fs::read_to_string(lake.join(BUILT)).ok()?;
+    (built != key).then(|| "Tarn.toml has another `join_after` than at the last build. Run `tarn build` again, then `tarn verify`.".into())
+}
+
 impl TxProject {
     pub(super) fn execute(self, cmd: &str, args: &[String]) -> Result<()> {
         let (target, args) = if cmd == "audit" { ethlib::Target::take(args).map_err(|e| usage(e.to_string()))? } else { (None, args.to_vec()) };
@@ -209,7 +238,7 @@ impl TxProject {
             None
         };
         env::set_current_dir("formal")?;
-        self.renew()?;
+        renew(Path::new(".lake"), &self.join_key())?;
         if matches!(cmd, "check" | "build" | "ship" | "verify" | "export" | "inspect" | "audit") {
             progress::announce(Path::new("."));
         }
@@ -232,25 +261,15 @@ impl TxProject {
         if done.is_ok() && matches!(cmd, "inspect" | "audit" | "ship") {
             liveness::warn();
         }
-        done
+        match (done, moved(Path::new(".lake"), &self.join_key())) {
+            (Err(e), Some(said)) if matches!(cmd, "verify" | "audit" | "export") && !e.is::<diag::Failure>() => Err(format!("{e}\n{said}").into()),
+            (done, _) => done,
+        }
     }
 
-    /// Lake does not know that Main reads `join_after`: after a change of the
-    /// key Main is built again.
-    fn renew(&self) -> Result<()> {
-        let stamp = Path::new(".lake/join_after");
-        let key = self.join_after.map(|n| n.to_string()).unwrap_or_default();
-        if fs::read_to_string(stamp).unwrap_or_default() == key {
-            return Ok(());
-        }
-        for file in ["Main.olean", "Main.trace"] {
-            let path = Path::new(".lake/build/lib/lean").join(file);
-            if path.exists() {
-                fs::remove_file(path)?;
-            }
-        }
-        fs::create_dir_all(".lake")?;
-        Ok(fs::write(stamp, key)?)
+    /// The key as a stamp has it. Without the key it is empty.
+    fn join_key(&self) -> String {
+        self.join_after.map(|n| n.to_string()).unwrap_or_default()
     }
 
     /// Elaborate Main, where `tx_dispatch` and `tx_constructor` read the
@@ -417,6 +436,7 @@ impl TxProject {
         }
         write_changed("Witness.hex", &fs::read_to_string("../out/Witness.hex")?)?;
         println!("{} built out/Witness.hex", self.name);
+        fs::write(Path::new(".lake").join(BUILT), self.join_key())?;
         if let Some(name) = &self.constructor {
             self.create(name)?;
         }
@@ -478,6 +498,38 @@ mod tests {
         assert_eq!(price("fork = \"glamsterdam\""), Some(1530));
         assert_eq!(price("fork = \"osaka\""), Some(200));
         assert_eq!(price("fork = \"prague\""), None);
+    }
+
+    #[test]
+    fn main_is_elaborated_again_after_a_change_of_join_after() {
+        let tmp = tempfile::tempdir().unwrap();
+        let built = tmp.path().join("build/lib/lean");
+        fs::create_dir_all(&built).unwrap();
+        // The first project has no key and no stamp, like one of an older tarn.
+        for (key, again) in [("", false), ("0", true), ("0", false), ("256", true), ("", true), ("", false)] {
+            for file in ["Main.olean", "Main.trace", "Witness.olean"] {
+                fs::write(built.join(file), "").unwrap();
+            }
+
+            renew(tmp.path(), key).unwrap();
+
+            let kept = ["Main.olean", "Main.trace", "Witness.olean"].map(|file| built.join(file).exists());
+            assert_eq!(kept, [!again, !again, true], "{key:?}");
+        }
+    }
+
+    #[test]
+    fn a_failed_proof_names_the_key_only_after_a_change_of_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let said = |key: &str| moved(tmp.path(), key).is_some();
+
+        // A checkout with a witness from elsewhere has no stamp.
+        let unknown = said("0");
+        fs::write(tmp.path().join(BUILT), "").unwrap();
+        let (same, changed) = (said(""), said("0"));
+
+        assert_eq!((unknown, same, changed), (false, false, true));
+        assert!(moved(tmp.path(), "0").unwrap().contains("Run `tarn build` again"));
     }
 
     const FILES: [&str; 7] = [
