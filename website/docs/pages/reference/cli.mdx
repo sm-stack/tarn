@@ -51,9 +51,9 @@ project finds the Lean library.
 
 | Option | The library |
 | --- | --- |
-| none | The release tag `v<version>` of your `tarn`, from GitHub |
+| none | The commit that your release binary was built from, from GitHub. A `tarn` built from source names the tag `v<version>` instead |
 | `--rev <rev>` | Another tag or commit from there. Use the `tarn` of that revision |
-| `--local [path]` | A Tarn checkout on this machine: the one at `path`, or the one that your `tarn` was built in |
+| `--local [path]` | A Tarn checkout on this machine. `tarn init --local <project>` takes the one that your `tarn` was built in, and `tarn init --local <path> <project>` the one at `<path>` |
 
 With `--tx` it writes a stateful counter with its constructor, theorems and
 Foundry test. `tarn test` and `tarn audit` take it as it is. It replaces no file. Foundry's output goes to `forge-out/`, so
