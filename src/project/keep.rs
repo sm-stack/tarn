@@ -80,11 +80,11 @@ fn write(root: &Path, graph: &Path, flags: &[String], out: &Path, error: &str) -
         fs::remove_dir_all(&dir)?;
     }
     fs::create_dir_all(&dir)?;
-    fs::write(dir.join("graph"), source)?;
-    fs::write(dir.join("flags"), flags.join(" ") + "\n")?;
-    fs::write(dir.join("error"), error)?;
+    write_new(dir.join("graph"), source)?;
+    write_new(dir.join("flags"), flags.join(" ") + "\n")?;
+    write_new(dir.join("error"), error)?;
     if let Some(input) = optimize::failing_input(error) {
-        fs::write(dir.join("calldata.hex"), input)?;
+        write_new(dir.join("calldata.hex"), input)?;
     }
     // A layout can fail before it has a directory.
     for file in cache::files(out).unwrap_or_default() {

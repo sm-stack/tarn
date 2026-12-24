@@ -187,10 +187,10 @@ impl ExportPlan {
     }
 
     fn save(&self, base: &Path) -> Result<()> {
-        fs::write(base.with_extension("frames"), self.frames())?;
+        write_new(base.with_extension("frames"), self.frames())?;
         let marker = base.with_extension("refinement");
         if self == &Self::Refined {
-            fs::write(marker, "library-v1\n")?;
+            write_new(marker, "library-v1\n")?;
         } else if marker.try_exists()? {
             fs::remove_file(marker)?;
         }
@@ -347,8 +347,8 @@ fn = "add"
 revert = ""
 "#
     );
-    fs::write(dir.join("Tarn.toml"), config)?;
-    fs::write(dir.join("src/Main.lean"), include_str!("project/Main.lean"))?;
+    write_new(dir.join("Tarn.toml"), config)?;
+    write_new(dir.join("src/Main.lean"), include_str!("project/Main.lean"))?;
     println!(
         "Created {name} in {}\n  cd {} && tarn test",
         dir.display(),
@@ -361,8 +361,18 @@ fn write_changed(path: &str, data: &str) -> Result<bool> {
     if fs::read_to_string(path).as_deref().ok() == Some(data) {
         return Ok(false);
     }
-    fs::write(path, data)?;
+    write_new(path, data)?;
     Ok(true)
+}
+
+/// Write a file and the directory it goes to, and name the file on failure.
+fn write_new(path: impl AsRef<Path>, data: impl AsRef<[u8]>) -> Result<()> {
+    let path = path.as_ref();
+    let failed = |e| format!("cannot write {}: {e}", path.display());
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir).map_err(failed)?;
+    }
+    Ok(fs::write(path, data).map_err(failed)?)
 }
 
 // Exit 1 is an ordinary layout refusal. Panic exits 101, and an

@@ -262,7 +262,7 @@ pub(super) fn oracle(entry: &str, batch: String, limit: Option<Duration>) -> Res
     static LEAN: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _guard = LEAN.lock().unwrap_or_else(|e| e.into_inner());
     write_changed("Fuzz.lean", &include_str!("Fuzz.lean").replace("@ENTRY@", &lean_entry(entry, "Export")?))?;
-    fs::write("fuzz.inputs", batch)?;
+    write_new("fuzz.inputs", batch)?;
     let out = within_limit(lean()?.arg("Fuzz.lean"), limit)
         .map_err(|e| format!("cannot run lean Fuzz.lean: {e}"))?
         .ok_or_else(|| format!("it took longer than {} s", limit.unwrap_or_default().as_secs()))?;

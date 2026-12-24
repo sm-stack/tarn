@@ -219,9 +219,24 @@ fn try_graph(path: &str) -> Result<Parsed, String> {
     Ok(parse(&text))
 }
 
+/// End with what is wrong in Tarn's own work. A trial panics instead: the
+/// driver reads that as a bug, and exit code 1 as one layout less.
+fn fail(why: impl Display) -> ! {
+    if is_candidate() {
+        panic!("{why}");
+    }
+    eprintln!("tarn: {why}");
+    std::process::exit(1)
+}
+
+/// What the Rust check says of code that was just made.
+fn checked<T>(step: &str, result: Result<T, String>) -> T {
+    result.unwrap_or_else(|why| fail(format!("a bug in tarn: its own check refuses the code at {step}: {why}")))
+}
+
 /// A graph that Tarn wrote itself.
 fn read_graph(path: &str) -> Parsed {
-    try_graph(path).unwrap_or_else(|why| panic!("{why}"))
+    try_graph(path).unwrap_or_else(|why| fail(why))
 }
 
 /// A graph named on the command line.
@@ -285,8 +300,8 @@ fn evm(path: &str, outdir: &str, name: &str, opt: &codegen::Options) {
         };
         println!("  [{tag}] {} (model {})", op_counts(&low.ops), low.cost);
         println!("  [{tag}] bytecode {} B, modelled gas {}, scheduled in {:.1?}", emitted.code.len(), emitted.gas, started.elapsed());
-        let lifted = lift::lift(&emitted.code, g.modulus).expect("lift");
-        lift::check(&lifted, &g, &outputs).expect("check");
+        let lifted = checked("lift", lift::lift(&emitted.code, g.modulus));
+        checked("check", lift::check(&lifted, &g, &outputs));
         println!("  [{tag}] check PASS ({} steps, {} lifted nodes)", lifted.steps, lifted.nodes.len());
         write(file, to_hex(&emitted.code));
     }
@@ -920,9 +935,9 @@ fn straight(kernel: &Kernel, how: &str, shared: &Shared, name: &str, opt: &codeg
         };
         println!("  [{tag}, {how}] {} (model {})", op_counts(&low.ops), low.cost);
         println!("  [{tag}, {how}] bytecode {} B, modelled gas {}", emitted.code.len(), emitted.gas);
-        let lifted = lift::lift(&emitted.code, source.graph.modulus).expect("lift");
-        lift::check(&lifted, &source.graph, &source.outputs).expect("check");
-        let made = lift::witness(&lifted, &source.graph).expect("witness");
+        let lifted = checked("lift", lift::lift(&emitted.code, source.graph.modulus));
+        checked("check", lift::check(&lifted, &source.graph, &source.outputs));
+        let made = checked("witness", lift::witness(&lifted, &source.graph));
         println!("  [{tag}, {how}] check PASS, {} steps, witness of {} nodes", lifted.steps, made.len());
         // An instruction that ran makes the operation of its source node:
         // the reduced copy if it is a MOD, the operation itself if not.
@@ -993,7 +1008,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
     let sidecar = format!("{outdir}/{name}.rewrite");
     // A later build with no rewrite must not pick up an old certificate.
     if std::path::Path::new(&sidecar).exists() {
-        std::fs::remove_file(&sidecar).expect("remove obsolete rewrite");
+        or_refuse(std::fs::remove_file(&sidecar).map_err(|why| format!("cannot remove {sidecar}: {why}")));
     }
     let single = functions.is_empty() && placed.is_none() && forms.is_empty() && hint.is_none();
     let share = Copies { simplify: share.simplify && single, ..share };
@@ -1314,8 +1329,8 @@ fn fragment(path: &str, outdir: &str, name: &str, opt: &codegen::Options) {
             return;
         }
     };
-    let lifted = lift::lift_fragment(&emitted.code, &inputs, g.modulus).expect("lift");
-    lift::check(&lifted, &g, &outputs).expect("check");
+    let lifted = checked("lift", lift::lift_fragment(&emitted.code, &inputs, g.modulus));
+    checked("check", lift::check(&lifted, &g, &outputs));
     println!("{name}: fragment {} B, modelled gas {}, check PASS ({} steps)", emitted.code.len(), emitted.gas, lifted.steps);
     make_dir(outdir);
     write(format!("{outdir}/{name}.frag.hex"), to_hex(&emitted.code));

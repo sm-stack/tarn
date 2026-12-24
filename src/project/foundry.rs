@@ -412,10 +412,10 @@ pub(super) fn tx_emit(project: &str, dir: &Path, abi: &[Value], init: &[u8], arg
         tx_library(&name, init, arguments),
     ];
     for (file, text) in tx_files(project).iter().zip(texts) {
-        if let Err(e) = fs::write(dir.join(file), text) {
+        if let Err(e) = write_new(dir.join(file), text) {
             // The first error is the one to report.
             let _ = tx_remove(project, dir);
-            return Err(format!("cannot write {file}: {e}").into());
+            return Err(e);
         }
     }
     Ok(())

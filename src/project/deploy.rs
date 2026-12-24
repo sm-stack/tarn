@@ -148,15 +148,8 @@ impl Project {
             (0..dependencies.len()).rev().map(|i| format!("sat_{i}")).collect()
         };
         foundry::emit(&self.name, &abi, code, dependencies, &names)?;
-        fs::write(
-            base.with_extension("abi.json"),
-            serde_json::to_string_pretty(&abi)?,
-        )?;
-        fs::write(
-            base.with_extension("creation.hex"),
-            evmrun::to_hex(&creation(code, dependencies)?),
-        )?;
-        Ok(())
+        write_new(base.with_extension("abi.json"), serde_json::to_string_pretty(&abi)?)?;
+        write_new(base.with_extension("creation.hex"), evmrun::to_hex(&creation(code, dependencies)?))
     }
 
     pub(super) fn solidity(&self, runs: u64) -> Result<()> {
@@ -207,7 +200,7 @@ contract {name} {{
 "#,
             entry = self.lean_entry(module)?
         );
-        fs::write(base.with_extension("sol"), sol)?;
+        write_new(base.with_extension("sol"), sol)?;
         println!("Exported I{name} and {name} · .tarn/out/{}.sol", self.name);
         Ok(())
     }

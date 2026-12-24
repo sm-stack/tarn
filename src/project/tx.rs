@@ -158,7 +158,7 @@ pub(super) fn init(dir: &Path, library: &InitLibrary) -> Result<()> {
         include_str!("tx-init/foundry.toml"),
     ];
     for (file, text) in own.iter().zip(texts).chain([(&test.as_str(), solidity.as_str())]) {
-        fs::write(dir.join(file), text)?;
+        write_new(dir.join(file), text)?;
     }
     let ignored = include_str!("tx-init/gitignore");
     println!("Created {name} in {}", dir.display());
@@ -167,7 +167,7 @@ pub(super) fn init(dir: &Path, library: &InitLibrary) -> Result<()> {
         let lines: Vec<_> = ignored.lines().filter(|l| !l.is_empty() && !l.starts_with('#')).collect();
         println!("Your .gitignore is as it was. Add to it: {}", lines.join(" "));
     } else {
-        fs::write(dir.join(".gitignore"), ignored)?;
+        write_new(dir.join(".gitignore"), ignored)?;
     }
     println!("\nNext:\n  cd {}\n  tarn check\n  tarn ship\n  tarn export --sol && forge test\n", shell_quote(dir));
     println!("{}", library_note(&dir.join("formal")));
@@ -272,8 +272,7 @@ fn renew(lake: &Path, key: &str) -> Result<()> {
             fs::remove_file(path)?;
         }
     }
-    fs::create_dir_all(lake)?;
-    Ok(fs::write(stamp, key)?)
+    write_new(stamp, key)
 }
 
 /// What to say below a proof that failed, if the witness was built here with
@@ -291,7 +290,7 @@ impl TxProject {
         } else {
             None
         };
-        env::set_current_dir("formal")?;
+        env::set_current_dir("formal").map_err(|e| format!("cannot enter formal/, the Lake package of the project: {e}"))?;
         renew(Path::new(".lake"), &self.join_key())?;
         if matches!(cmd, "check" | "build" | "ship" | "verify" | "export" | "inspect" | "audit") {
             progress::announce(Path::new("."));
@@ -461,9 +460,6 @@ impl TxProject {
 
     fn install(&self, name: &str, from: &str) -> Result<()> {
         let path = audit::module_path(&self.module(name));
-        if let Some(dir) = path.parent() {
-            fs::create_dir_all(dir)?;
-        }
         write_changed(&path.to_string_lossy(), &fs::read_to_string(from)?)?;
         Ok(())
     }
@@ -487,7 +483,7 @@ impl TxProject {
                 .args(["--byte-gas", &self.fork.byte_gas().to_string()])
                 .args(if asked.goal == Goal::Size { &["--small", "1"][..] } else { &[] }),
         )?;
-        fs::write("../out/Witness.trace", &trace)?;
+        write_new("../out/Witness.trace", &trace)?;
         let trace = String::from_utf8(trace)?;
         let (trace, arms) = trace.trim_end().rsplit_once("\narms ").ok_or("the export gave no number of arms")?;
         let (arms, linear) = arms.split_once(' ').ok_or("the export gave no number of methods")?;
@@ -502,7 +498,7 @@ impl TxProject {
         }
         write_changed("Witness.hex", &fs::read_to_string("../out/Witness.hex")?)?;
         println!("{} built out/Witness.hex", self.name);
-        fs::write(Path::new(".lake").join(BUILT), self.join_key())?;
+        write_new(Path::new(".lake").join(BUILT), self.join_key())?;
         if let Some(name) = &self.constructor {
             self.create(name)?;
         }
@@ -533,7 +529,7 @@ impl TxProject {
                 .args(["lean", "../out/Prologue.graph", "../out", "Prologue"])
                 .args(["--verify-ir", "--runs", "1", "--image", &runtime.len().to_string()]),
         )?;
-        fs::write("../out/Prologue.trace", &trace)?;
+        write_new("../out/Prologue.trace", &trace)?;
         print!("{}", String::from_utf8(trace)?);
         self.install("Creation", "../out/Prologue.lean")?;
         let initcode = [audit::input("../out/Prologue.hex")?, runtime].concat();
