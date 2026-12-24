@@ -104,6 +104,52 @@ pub(super) fn frame(
     })
 }
 
+/// The peak of finished code that shares parts (`outline`). A body is entered
+/// from several heights, so a place in it is told apart by its return address,
+/// which `sites` finds on the stack. A jump goes to the literal on top.
+pub(super) fn shared(code: &[u8], sites: &[(usize, usize)]) -> Result<usize, String> {
+    let sites: HashMap<usize, usize> = sites.iter().copied().collect();
+    let mut seen: HashMap<(usize, Option<usize>), usize> = HashMap::new();
+    let mut todo = vec![(0, Vec::<Option<usize>>::new())];
+    let mut peak = 0;
+    while let Some((mut pc, mut stack)) = todo.pop() {
+        while let Some(&op) = code.get(pc) {
+            let back = sites.get(&pc).and_then(|above| stack.iter().rev().nth(*above).copied().flatten());
+            // Ends are met at several heights: the highest counts. A cycle
+            // that grows ends at the limit.
+            match seen.get(&(pc, back)) {
+                Some(&height) if height >= stack.len() => break,
+                _ => seen.insert((pc, back), stack.len()),
+            };
+            let (take, give) = words(op).ok_or_else(|| format!("unknown stack effect of opcode {op:#x} at pc {pc}"))?;
+            let below = stack.len().checked_sub(take).ok_or_else(|| format!("stack underflow at pc {pc}"))?;
+            let top = stack.last().copied().flatten();
+            let len = usize::from(op.saturating_sub(0x5f)) * usize::from(op < 0x80);
+            match op {
+                0x80..=0x8f => stack.push(stack[below]),
+                0x90..=0x9f => { let last = stack.len() - 1; stack.swap(below, last); }
+                _ => {
+                    stack.truncate(below);
+                    stack.resize(below + give, None);
+                }
+            }
+            if (0x5f..=0x61).contains(&op) {
+                let bytes = code.get(pc + 1..pc + 1 + len).ok_or("a push past the end")?;
+                *stack.last_mut().expect("the word pushed") = Some(bytes.iter().fold(0, |n, &b| n << 8 | usize::from(b)));
+            }
+            peak = peak.max(stack.len());
+            if peak > 1024 { return Err(format!("EVM stack depth {peak} exceeds 1024 at pc {pc}")); }
+            if matches!(op, 0x56 | 0x57) {
+                let target = top.filter(|&to| code.get(to) == Some(&0x5b)).ok_or_else(|| format!("no JUMPDEST for the jump at pc {pc}"))?;
+                todo.push((target, stack.clone()));
+            }
+            if matches!(op, 0x00 | 0x56 | 0xf3 | 0xfd | 0xff) { break; }
+            pc += 1 + len;
+        }
+    }
+    Ok(peak)
+}
+
 pub(in crate::codegen) fn straight(code: &[u8], inputs: usize) -> Result<usize, String> {
     walk(code, inputs, 0, None, Edges::default())
 }
