@@ -6,6 +6,17 @@ import Tarn.Prelude
 namespace Tarn.Project
 open Lean Elab Command
 
+/-- The bytes of a revert that its text gives: a string, a word or a list of
+    literals. None for what the call computes. -/
+private partial def payload? (s : Syntax) : Option (List Nat) := do
+  if s.isOfKind ``Parser.Term.paren then return ← payload? s[1]
+  if s.isOfKind `«term[_]» then return ← s[1].getSepArgs.toList.mapM (·.isNatLit?)
+  unless s.isOfKind ``Parser.Term.app && s[1].getNumArgs == 1 do none
+  match s[0].getId with
+  | .str _ "stringPayload" => return Surface.stringPayload (← s[1][0].isStrLit?)
+  | .str _ "wordBytes" => return wordBytes (← s[1][0].isNatLit?)
+  | _ => none
+
 partial def writeSpans (entry : Name) (offset : Nat) (file : String) : CommandElabM Unit := do
   let env ← getEnv
   let all ← liftCoreM <| Read.reached entry
@@ -48,11 +59,22 @@ partial def writeSpans (entry : Name) (offset : Nat) (file : String) : CommandEl
     let resolve (n : Name) := used.find? fun c =>
       (c == n || c.toString.endsWith ("." ++ n.toString)) && all.contains c
     let recordError (scope : String) (line : Nat) (code : Syntax) : IO Unit := do
-      if let some n := code.isNatLit? then record scope "error" line (toString n)
+      let found (n : Nat) := do
+        let at_ := map.toPosition (code.getPos?.getD 0)
+        rows.modify (·.push s!"{scope} site.error {path}:{at_.line - skip}:{at_.column} {f}\n")
+        record scope "error" line (toString n)
+      if let some n := code.isNatLit? then found n
       else if code.isIdent then
         if let some c := resolve code.getId then
           if let some v := (env.find? c).bind (·.value?) then
-            if let some n := v.nat? then record scope "error" line (toString n)
+            if let some n := v.nat? then found n
+    -- A revert whose bytes can be read off the source goes with them.
+    let raise (scope : String) (at_ data : Syntax) : IO Unit := do
+      let place := map.toPosition (at_.getPos?.getD 0)
+      if let some bytes := payload? data then
+        let hex := String.join (bytes.map fun b => String.ofList (Nat.toDigits 16 (256 + b)).tail)
+        rows.modify (·.push s!"{scope} says {place.line - skip} {if hex.isEmpty then "-" else hex}\n")
+      rows.modify (·.push s!"{scope} site.raise {path}:{place.line - skip}:{place.column} {f}\n")
     let rec visit (scope : String) (s : Syntax) : IO Unit := do
       let some p := s.getPos? | return
       let line := (map.toPosition p).line
@@ -61,6 +83,10 @@ partial def writeSpans (entry : Name) (offset : Nat) (file : String) : CommandEl
       let site (op : String) (pos := p) := do
         let at_ := map.toPosition pos
         rows.modify (·.push s!"{scope} site.{op} {path}:{at_.line - skip}:{at_.column} {f}\n")
+      -- Two libraries can have one macro. Only one of the readings counts.
+      if s.isOfKind choiceKind then
+        visit scope s[0]
+        return
       let nested := s!"{scope}@{p.byteIdx}"
       if s.isOfKind ``Parser.Term.doFor then
         site "loop"
@@ -68,8 +94,12 @@ partial def writeSpans (entry : Name) (offset : Nat) (file : String) : CommandEl
         for a in s.getArgs do visit nested a
         return
       for a in s.getArgs do visit scope a
-      if s.isOfKind `«term__[_]_!» || s.isOfKind ``Prelude.arrayRead then record scope "aget" line
-      if s.isOfKind ``Prelude.arrayWrite then record scope "aset" line
+      if s.isOfKind `«term__[_]_!» || s.isOfKind ``Prelude.arrayRead then
+        site "aget"
+        record scope "aget" line
+      if s.isOfKind ``Prelude.arrayWrite then
+        site "aset"
+        record scope "aset" line
       if s.isOfKind ``Prelude.zeroArray then
         site "anew"
         record scope "anew" line
@@ -84,6 +114,9 @@ partial def writeSpans (entry : Name) (offset : Nat) (file : String) : CommandEl
               let routeLine := (map.toPosition (route.getPos?.getD p)).line
               record scope "abi" routeLine s!"{sig.getNat} {arity.getNat} {abi.getString}"
       if s.getNumArgs == 2 && s[0].getAtomVal == "require!" then site "require"
+      -- A requirement with bytes of its own, or a revert.
+      if s.getNumArgs > 2 && s[0].getAtomVal == "require!" || s.getNumArgs == 2 && s[0].getAtomVal == "revert!" then
+        raise scope s s.getArgs.back!
       if s.getNumArgs > 0 && ["requireErr!", "revert!"].contains s[0].getAtomVal then
         recordError scope line s.getArgs.back!
       if s.isOfKind ``Parser.Term.app then
@@ -91,13 +124,22 @@ partial def writeSpans (entry : Name) (offset : Nat) (file : String) : CommandEl
         let name := s[0].getId
         if s[0].isIdent then
           if let some c := resolve name then
+            site "apply"
             record scope "apply" line c.toString
             if let some (_,sig) := (ABI.errors.getState env).find? (·.1 == c) then
-              if let .ok (id,_,_) := ABI.route sig then record scope "error" line (toString id)
+              if let .ok (id,_,_) := ABI.route sig then
+                site "error"
+                record scope "error" line (toString id)
+        if name == `throw then raise scope s s[1][0]
         if name == `Array.replicate then
           site "anew"
           record scope "anew" line
         if let .str _ "set!" := name then record scope "aset" line
+        -- A read or a write with a test, which is no operator.
+        if let .str _ "get" := name then
+          if used.contains ``Surface.Checked.get || used.contains ``CallArray.get then site "aget"
+        if let .str _ "set" := name then
+          if used.contains ``Surface.Checked.set then site "aset"
       if s.getNumArgs > 0 && s[0].getAtomVal == "Array.fill" then
         site "anew"
         record scope "anew" line
@@ -109,8 +151,8 @@ partial def writeSpans (entry : Name) (offset : Nat) (file : String) : CommandEl
         | "+" => site "wadd" (s[1].getPos?.getD p); record scope "wadd" line
         | "-" => site "wsub" (s[1].getPos?.getD p); record scope "wsub" line
         | "*" => site "wmul" (s[1].getPos?.getD p); record scope "wmul" line
-        | "/" => record scope "wdiv" line
-        | "%" => record scope "wmod" line
+        | "/" => site "wdiv" (s[1].getPos?.getD p); record scope "wdiv" line
+        | "%" => site "wmod" (s[1].getPos?.getD p); record scope "wmod" line
         | "<" | ">" | "<=" | ">=" => record scope "lt" line
         | "==" | "!=" => record scope "eq" line
         | _ => pure ()
