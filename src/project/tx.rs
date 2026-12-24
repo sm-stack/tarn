@@ -823,7 +823,7 @@ mod tests {
             fs::create_dir_all(dir.join(file).parent().unwrap()).unwrap();
             fs::write(dir.join(file), "mine").unwrap();
 
-            let error = init(&dir, &InitLibrary::git(None)).unwrap_err().to_string();
+            let error = init(&dir, &InitLibrary::git(None, None)).unwrap_err().to_string();
 
             assert_eq!(error, format!("{file} already exists"));
             assert_eq!(fs::read_to_string(dir.join(file)).unwrap(), "mine");
@@ -837,7 +837,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join("my-counter");
         fs::create_dir(&dir).unwrap();
-        init(&dir, &InitLibrary::git(None)).unwrap();
+        init(&dir, &InitLibrary::git(None, None)).unwrap();
 
         let config: toml::Table = fs::read_to_string(dir.join("foundry.toml")).unwrap().parse().unwrap();
         let profile = &config["profile"]["default"];
@@ -859,7 +859,7 @@ mod tests {
     fn a_gitignore_is_kept() {
         let tmp = tempfile::tempdir().unwrap();
         fs::write(tmp.path().join(".gitignore"), "mine\n").unwrap();
-        init(tmp.path(), &InitLibrary::git(None)).unwrap();
+        init(tmp.path(), &InitLibrary::git(None, None)).unwrap();
         assert_eq!(fs::read_to_string(tmp.path().join(".gitignore")).unwrap(), "mine\n");
     }
 
@@ -867,7 +867,7 @@ mod tests {
     fn a_directory_without_a_usable_name_is_called_contract() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join("my counter");
-        init(&dir, &InitLibrary::git(None)).unwrap();
+        init(&dir, &InitLibrary::git(None, None)).unwrap();
         assert!(fs::read_to_string(dir.join("Tarn.toml")).unwrap().contains("name = \"contract\""));
         assert!(dir.join("test/Contract.t.sol").is_file());
     }
@@ -899,7 +899,7 @@ mod tests {
     fn a_package_is_not_named_as_the_library() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join("tarn");
-        init(&dir, &InitLibrary::git(None)).unwrap();
+        init(&dir, &InitLibrary::git(None, None)).unwrap();
         let lakefile = fs::read_to_string(dir.join("formal/lakefile.toml")).unwrap();
         assert!(lakefile.starts_with("name = \"contract\""), "{lakefile}");
     }
