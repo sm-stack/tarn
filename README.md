@@ -87,8 +87,8 @@ tarn audit             # replay the proof afresh and compare the runtime with it
 forge test -vv
 ```
 
-`tarn init` takes the library at the release tag of your `tarn`, and with
-`--local` from the checkout that it was built in.
+`tarn init` of a release binary takes the library at the commit of that release,
+and with `--local` a `tarn` built from source takes it from its checkout.
 
 For a contract with storage and events, start with `tarn init --tx mycounter` and
 the [stateful tutorial](docs/user-guide.md#tutorial-your-first-stateful-contract).

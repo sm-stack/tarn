@@ -118,20 +118,23 @@ finds the Lean library:
 
 | Command | The library |
 | --- | --- |
-| `tarn init sum` | The release tag `v<version>` of your `tarn`, from GitHub |
+| `tarn init sum` with a release binary | The commit that the binary was built from, from GitHub |
+| `tarn init sum` with a `tarn` built from source | The tag `v<version>` of your `tarn`, from GitHub |
 | `tarn init sum --rev <rev>` | Another tag or commit from there |
 | `tarn init sum --local` | The checkout that your `tarn` was built in |
 | `tarn init sum --local <path>` | The Tarn checkout at `<path>` |
 
-The first is for a release binary. A `tarn` built from a checkout can be ahead of
-the last release, and `tarn audit` refuses a library whose pinned files are not
-its own: use `--local` there. A project with `--local` holds a path of your
+A `tarn` built from a checkout can be ahead of the last release, and `tarn audit`
+refuses a library whose pinned files are not its own: use `--local` there. Version
+`0.0.0` is a dev version without a tag. With `--local`, a single directory is the
+project: `tarn init --local sum` takes the checkout that `tarn` was built in, and
+`tarn init --local <path> sum` the one at `<path>`. A project with `--local` holds a path of your
 machine. To make it portable, replace `tarn_path` above the first `[[test]]` with
 these two fields, for the revision of your `tarn`:
 
 ```toml
 tarn_git = "https://github.com/sm-stack/tarn"
-tarn_rev = "<release tag or full commit SHA>"
+tarn_rev = "<full commit SHA>"
 ```
 
 Run `tarn build` once to fetch the dependency, then `tarn doctor`.
@@ -1272,8 +1275,8 @@ tarn audit
 The first command that builds also compiles the Tarn library, if that was not
 done yet. This may take a few minutes, and `tarn` shows each module as it is
 done. `tarn init --tx` says whether the library is built already, and where it is:
-with `--local` in the checkout that your `tarn` was built in, and without it at
-the release tag of your `tarn` on GitHub.
+with `--local` in the checkout that your `tarn` was built in, and with a release
+binary at its commit on GitHub.
 
 ### 2. Read the contract
 
@@ -1477,7 +1480,8 @@ A contract with storage, events or external calls is a project with
 
 `tarn init --tx` replaces none of these files. It keeps a `.gitignore` that is
 there and prints the lines to add. `lakefile.toml` names the library at the
-release tag of your `tarn`, or at another tag or commit with `--rev <rev>`. With
+commit of your release binary or, with a `tarn` built from source, at the tag of its
+version. `--rev <rev>` names another tag or commit. With
 `--local [path]` it holds the path of a Tarn checkout on this machine. Before you
 share such a project, put the `git`, `rev` and `subDir` of the comment there in
 its place.

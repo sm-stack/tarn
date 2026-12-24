@@ -250,8 +250,9 @@ follows is compiled once, 256 by default) in `Tarn.toml`. The Lake package in `f
 the witnesses of several projects.
 `tarn init --tx <dir>` writes such a project with a Foundry test, whose output
 goes to `forge-out/` and not to Tarn's `out/`. `tarn init` names the library at
-the tag `v<version of Cargo.toml>`, with `--rev <rev>` at another and with
-`--local [path]` in a checkout: tests use `--local`. From the manifest directory run
+the commit that a release binary was built from (`TARN_RELEASE_REV`) and, built
+from source, at the tag `v<version of Cargo.toml>`. `--rev <rev>` names another and
+`--local [path]` a checkout: tests use `--local`. From the manifest directory run
 `tarn check` (Main alone, no code), `tarn build` (compile, prove and export),
 `tarn audit [runtime]` and `tarn audit --summary`. `tarn test` runs `forge test` on the
 proved export, building it first if the source changed, and names the Lean

@@ -129,9 +129,10 @@ Test the gas you forward, as with any contract.
 
 Name the library by its full commit, `tarn_rev` in `Tarn.toml` or `rev` in a
 stateful project's `formal/lakefile.toml`, and use the `tarn` of that commit.
-`tarn init` writes the release tag of its own version. A tag can be moved, so put
-the commit it stands for in its place before you deploy, or start with
-`tarn init <dir> --rev <commit>`.
+`tarn init` of a release binary writes the commit that the binary was built from.
+A `tarn` built from source writes the tag of its version, and a tag can be moved.
+There, or where you wrote a tag yourself, put the commit it stands for in its
+place before you deploy, or start with `tarn init <dir> --rev <commit>`.
 
 ### What can change the bytes
 

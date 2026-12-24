@@ -7,9 +7,9 @@ showAskAi: false
 # Installation [Install the CLI and check your tools]
 
 Install the `tarn` binary from a prebuilt GitHub Release tarball or build it
-from source. `tarn init` names the Tarn library at the release tag of your
-`tarn`, so with a prebuilt binary it works in any directory without a clone of
-this repository.
+from source. Prebuilt binaries embed the commit that they were built from, and
+`tarn init` names the Tarn library at that commit, so it works in any directory
+without a clone of this repository.
 
 ## Requirements
 
@@ -93,19 +93,20 @@ Lean library:
 
 | Command | The library |
 | --- | --- |
-| `tarn init sum` | The release tag `v<version>` of your `tarn`, from GitHub |
+| `tarn init sum` with a release binary | The commit that the binary was built from, from GitHub |
+| `tarn init sum` with a `tarn` built from source | The tag `v<version>` of your `tarn`, from GitHub |
 | `tarn init sum --rev <rev>` | Another tag or commit from there |
 | `tarn init sum --local` | The checkout that your `tarn` was built in |
 | `tarn init sum --local <path>` | The Tarn checkout at `<path>` |
 
 A `tarn` built from source can be ahead of the last release, and `tarn audit`
-refuses a library whose pinned files are not its own. Use `--local` there. Such a
-project holds a path of your machine. To make it portable, replace `tarn_path` in
+refuses a library whose pinned files are not its own. Use `--local` there. Version
+`0.0.0` is a dev version without a tag. A project with `--local` holds a path of your machine. To make it portable, replace `tarn_path` in
 `Tarn.toml` with the revision of your `tarn`:
 
 ```toml [Tarn.toml]
 tarn_git = "https://github.com/sm-stack/tarn"
-tarn_rev = "<release tag or full commit SHA>"
+tarn_rev = "<full commit SHA>"
 ```
 
 Run `tarn build` once to fetch the dependency, then `tarn doctor`. Tarn
