@@ -167,6 +167,13 @@ pub struct Found {
     pub lines: Vec<String>,
 }
 
+impl Found {
+    /// How many accesses of a unit need no test of their own.
+    fn paid(&self, unit: usize) -> usize {
+        self.free[unit].len() + self.held[unit].len() + self.stores[unit].len()
+    }
+}
+
 /// The node a test is of through its ISZEROs, and whether the test is
 /// zero where that node is not.
 pub fn base(g: &FGraph, mut c: u32) -> (u32, bool) {
@@ -234,6 +241,9 @@ struct Ctx<'a> {
     tried: HashSet<(u8, u32)>,
     /// Whether the lower bound of a sum is among the reasons (`Finder::more`).
     more: bool,
+    /// Whether an array's length is guessed from all that is known of it
+    /// (`length_floors`).
+    wide: bool,
 }
 
 struct Finder<'a> {
@@ -258,6 +268,13 @@ struct Finder<'a> {
     /// word with the turns left at most a length, a turn's bounds a side
     /// at a time, the lower bound of a sum.
     more: bool,
+    /// Whether array lengths are guessed from all that is known of them.
+    wide: bool,
+    /// The length each place that names a shared body gives its array, by
+    /// body and array and then by unit and loop.
+    floors: HashMap<(usize, usize), HashMap<(usize, u32), u128>>,
+    /// The units a wide search would tell of a length this one does not.
+    told: HashSet<usize>,
     free: Vec<HashSet<u32>>,
     held: Vec<HashMap<u32, Vec<Test>>>,
     stores: Vec<HashMap<u32, (u32, Vec<Test>)>>,
@@ -308,21 +325,33 @@ pub(crate) fn find_options(
     {
         sites[spec.body as usize] += 1;
     }
-    // With the reasons the checker reads; and with the others too, kept
-    // only where they pay for an access more.
-    if options.hot {
-        return find_with(graph, bodies, requires, true, sites, options);
-    }
-    let plain = find_with(graph, bodies, requires, false, sites.clone(), options);
-    let more = find_with(graph, bodies, requires, true, sites, options);
+    // With the reasons the checker reads; with the others too; and with
+    // more guesses of an array's length. Each is kept only where it pays
+    // for an access more, or an artifact would change for nothing.
     let paid = |found: &Found| -> usize {
-        (0..found.free.len())
-            .map(|unit| found.free[unit].len() + found.held[unit].len() + found.stores[unit].len())
-            .sum()
+        (0..found.free.len()).map(|unit| found.paid(unit)).sum()
     };
-    if (paid(&more), more.guards.len()) > (paid(&plain), plain.guards.len()) {
-        more
-    } else {
-        plain
+    let better = |new: Found, old: Found| {
+        if (paid(&new), new.guards.len()) > (paid(&old), old.guards.len()) { new } else { old }
+    };
+    let run = |more, wide| find_with(graph, bodies, requires, (more, wide), sites.clone(), options);
+    let (more, told) = run(true, false);
+    let best = if options.hot { more } else { better(more, run(false, false).0) };
+    // The search is most of the work, so only for a unit that hears of a
+    // length and has an access left with a test, or names a body that has.
+    let graphs: Vec<&FGraph> = std::iter::once(graph).chain(bodies.iter().map(|b| &b.graph)).collect();
+    let left = |unit: usize| {
+        let accesses = graphs[unit].nodes.iter().filter(|n| matches!(n, FNode::AGet(..) | FNode::ASet(..)));
+        best.paid(unit) < accesses.count()
+    };
+    let mut open: Vec<bool> = Vec::new();
+    for unit in (1..graphs.len()).chain([0]) {
+        let below = graphs[unit].loops.iter().any(|l| open.get(l.body as usize) == Some(&true));
+        let here = left(unit) || below;
+        if here && told.contains(&unit) {
+            return better(run(true, true).0, best);
+        }
+        open.push(here);
     }
+    best
 }

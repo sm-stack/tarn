@@ -151,6 +151,15 @@ optimizer (`src/bounds.rs`) names them one by one, and a
 bound owed is then shown as a sum of bounds known, each times a number
 (`follows`): nothing is searched for.
 
+A literal that an array is at least as long as is guessed where a loop or
+a function takes the array (`length_floors`). It can come from the
+allocation, from another array known to be no longer, or from a test of
+`size`. A function that several places call gets the least of what they
+have. A search with all of these runs only where it could tell a unit
+something new, and is kept only if it pays for an access more. The length
+of a choice between two unrelated arrays has no rule in the checker, so
+such an array keeps its tests.
+
 Use the actual array length, even when the allocation reserves extra
 capacity. A size preserved across an update can support another access.
 An arithmetic step that can wrap needs evidence before a natural-number

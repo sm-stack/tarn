@@ -789,3 +789,51 @@ fn a_frame_requirement_bounds_the_nested_store() {
     assert!(f.bounds.iter().any(|s| s.starts_with("BG 1 3 2 ")));
     assert_eq!(inside(&frame_fill("W 4", "", 7), 1), 1);
 }
+
+/// How many accesses of body `b` need no test, with the bounds the default
+/// project build looks for.
+fn untested(text: &str, b: usize) -> usize {
+    let p = parse(&text.replace(';', "\n"));
+    let options = crate::arrays::Options {
+        specialize: false,
+        stops: true,
+        simplify: true,
+        satellites: false,
+        split_reads: true,
+        hot: false,
+        forward: false,
+        word_bounds: false,
+        stride_bounds: false,
+    };
+    find_options(&p.graph, &p.bodies, &p.requires, options).free[b + 1].len()
+}
+
+#[test]
+fn a_test_of_the_length_reaches_a_helper_in_a_loop() {
+    // The size is a word of the call, and the kernel fails unless it is 40.
+    let text = "B;WV 0;WV 1;AV 0;WV 2;wsub 1 3;WV 2;wsub 1 5;aget 2 4;wadd 7 0;aset 2 4 8;U 0;AN 9;N 0 1;B;WV 0;AV 0;WV 1;wsub 0 2;U 24;U 20;wmul 5 3;wadd 4 6;read 7;U 28;U 28;XL 0 9 a 0 8 10 | 1;U 0;AN 11;N 0;W 4;U 3f;D 0 1;U 0;anew 2 3;alen 4;U 28;E 5 6;U 4;U 4;XL 1 8 a 0 9 | 4;U 3;aget 10 11;U 27;aget 10 13;O 12 14;Q 7;";
+    assert_eq!(untested(text, 0), 2);
+    let short = text.replace("U 28;E 5 6", "U 27;E 5 6");
+    assert_ne!(short, text);
+    assert_eq!(untested(&short, 0), 0);
+}
+
+#[test]
+fn a_length_passes_through_the_array_a_helper_returns() {
+    // The size is at least 40, and the last helper takes what others leave.
+    let text = "B;WV 0;AV 0;WV 1;wsub 0 2;WV 1;wsub 0 4;aget 1 3;U 1;wadd 6 7;aset 1 3 8;U 0;AN 9;N 0;B;WV 0;WV 1;AV 0;WV 2;wsub 1 3;WV 2;wsub 1 5;aget 2 4;wadd 7 0;aset 2 4 8;U 0;AN 9;N 0 1;B;WV 0;AV 0;WV 1;wsub 0 2;U 24;U 20;wmul 5 3;wadd 4 6;read 7;U 28;U 28;XL 1 9 a 0 8 10 | 1;U 0;AN 11;N 0;W 4;U 3f;D 0 1;U 0;anew 2 3;alen 4;U 28;S 5 6;Z 7;W 36;U 7;D 9 10;XL 0 11 a 0 11 | 4;U 3;D 0 13;XL 2 14 a 0 14 | 12;U 3;aget 15 16;U 27;aget 15 18;O 17 19;Q 8;";
+    assert_eq!(untested(text, 1), 2);
+    let short = text.replace("U 28;S 5 6", "U 27;S 5 6");
+    assert_ne!(short, text);
+    assert_eq!(untested(&short, 1), 0);
+}
+
+#[test]
+fn a_shared_helper_has_the_least_length_of_its_callers() {
+    // It is given 48 entries first, then 40, and reads 40.
+    let text = "B;WV 0;WV 1;AV 0;AV 1;WV 2;wsub 1 4;E 0 5;Z 6;aget 2 5;wadd 8 0;aset 2 5 9;U 0;Q 7;AN 10 3;N 0 1;B;WV 0;AV 0;AV 1;U 28;U 28;XL 0 3 a 0 0 4 | 1 2;Q ran:5;AN 5 2;N ;W 4;U 30;anew 1 0;U 28;anew 3 0;W 36;xcall 1 a 0 5 | 2 4;xcall 1 a 1 5 | 2 4;W 68;xcall 1 a 0 8 | 7 6;xcall 1 a 1 8 | 7 6;U 3;aget 10 11;U 2f;aget 10 13;U 27;aget 9 15;O 12 14 16;Q ran:6 ran:9;";
+    assert_eq!(untested(text, 0), 2);
+    let short = text.replace("anew 1 0;U 28;", "anew 1 0;U 27;");
+    assert_ne!(short, text);
+    assert_eq!(untested(&short, 0), 0);
+}
