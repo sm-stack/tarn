@@ -208,6 +208,14 @@ pub fn name(op: u8) -> &'static str {
     OpCode::new(op).map_or("INVALID", |op| op.as_str())
 }
 
+/// What the precompile at `address` returns on `input`. None where it fails.
+pub fn precompile(address: u32, input: &[u8]) -> Option<Vec<u8>> {
+    // Copy the calldata to memory, STATICCALL, and end as the call did.
+    let code = format!("365f5f375f5f365f61{address:04x}5afa3d5f5f3e3d5f82601857fd5bf3");
+    let out = World::new(&from_hex(&code)).call(input);
+    out.error.is_none().then_some(out.output)
+}
+
 /// The chain state a call runs against: the contract under test and any others.
 pub struct World {
     db: CacheDB<EmptyDB>,
@@ -448,6 +456,18 @@ mod tests {
 
     /// PUSH1 42, PUSH0, MSTORE, PUSH1 32, PUSH0, RETURN.
     const RETURN_42: &str = "602a5f5260205ff3";
+
+    #[test]
+    fn a_precompile_answers_or_fails_as_it_does_for_a_contract() {
+        // A digest, the identity, a sum of points on no curve, P256Verify of
+        // what is no signature, and an address without a precompile.
+        let digest = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+        assert_eq!(precompile(2, &[]), Some(from_hex(digest)));
+        assert_eq!(precompile(4, &[7; 40]), Some(vec![7; 40]));
+        assert_eq!(precompile(6, &[1; 128]), None);
+        assert_eq!(precompile(0x100, &[1; 160]), Some(vec![]));
+        assert_eq!(precompile(0x99, &[1]), Some(vec![]));
+    }
 
     #[test]
     fn osaka_comparisons_and_leading_zeroes() {
