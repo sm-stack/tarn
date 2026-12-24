@@ -8,8 +8,8 @@ use super::*;
 use serde_json::Value;
 use ruint::aliases::U256;
 use std::collections::HashMap;
-use tarn::graph::{Effect, FNode, Parsed};
-use tarn::pack::Signature;
+use tarn::graph::{Effect, FGraph, FNode, Parsed};
+use tarn::pack::{Signature, Type};
 
 /// Run Forge in the project's directory. The caller is in `formal/`.
 fn forge(args: &[String]) -> Command {
@@ -165,6 +165,18 @@ struct Test {
     /// The conditions of the choices around it where both ways go on, and
     /// which way it is on.
     path: Vec<(u32, bool)>,
+    /// Whether it can be the one that the table puts after a method, for a
+    /// U256 that the signature narrows.
+    answer: bool,
+}
+
+/// Where the test that failed is written.
+enum Failing<'a> {
+    At(backtrace::Found<'a>),
+    /// In the table: the answer does not fit the type of the signature.
+    Answer,
+    /// Either there or here.
+    Either(backtrace::Found<'a>),
 }
 
 /// The jumps of one kind by pc. The rows of the plan and those of the cost
@@ -232,6 +244,25 @@ impl Source {
         found
     }
 
+    /// The bits of the one unsigned word that a method returns, below 256.
+    fn narrow(&self, selector: Option<u32>) -> Option<usize> {
+        let [out] = &self.text.routes.get(&selector?)?.1.outputs[..] else { return None };
+        let Type::Word(name) = &out.ty else { return None };
+        name.strip_prefix("uint")?.parse().ok().filter(|&bits| bits < 256)
+    }
+
+    /// Whether `sig` is of a payable method.
+    fn payable(&self, sig: &Signature) -> bool {
+        self.abi.iter().any(|f| f["stateMutability"] == "payable" && signature(f).is_some_and(|s| backtrace::plain(&s) == backtrace::plain(sig)))
+    }
+
+    /// How many tests the ABI decoder has for a call of this method: one of
+    /// the value, the size and the arguments together, if any can fail.
+    fn decoder(&self, selector: Option<u32>) -> usize {
+        let sig = selector.and_then(|id| self.text.routes.get(&id)).map(|r| &r.1);
+        sig.map_or(0, |sig| usize::from(!sig.inputs.is_empty() || !self.payable(sig)))
+    }
+
     /// The tests from the effect after `start` to `end`, the last of a way.
     /// `cond` chose the way and `path` has the choices that both go on.
     /// Of `methods` the first is the one that the way is of.
@@ -243,9 +274,15 @@ impl Source {
             chain.push((at.unwrap(), op, parts.words(), before));
             at = before.filter(|_| before != start);
         }
+        // The way ends by returning a word right after a test that it fits.
+        let answer = match chain[..] {
+            [(_, Effect::Return, ref out, _), (id, Effect::Check, ref cond, _), ..] if out.len() == 1 =>
+                self.narrow(methods.1).filter(|&bits| fits(g, cond[0], out[0], bits)).map(|_| id),
+            _ => None,
+        };
         for (id, op, words, before) in chain.into_iter().rev() {
             let mut test = |kind, cond| if methods.0 == methods.1 {
-                found.push(Test { check: (id as usize, kind, cond), path: path.clone() });
+                found.push(Test { check: (id as usize, kind, cond), path: path.clone(), answer: answer == Some(id) });
             };
             match op {
                 Effect::Check => test(Kind::Empty, words[0]),
@@ -288,23 +325,29 @@ impl Source {
 
     /// The rows that the revert of `call` can be of: by the last jump that
     /// the plan has, and else by its bytes.
-    fn row<'a>(&self, call: &Failed, selector: Option<u32>, rows: &'a [backtrace::Row]) -> backtrace::Found<'a> {
+    fn row<'a>(&self, call: &Failed, selector: Option<u32>, rows: &'a [backtrace::Row]) -> Failing<'a> {
         let g = &self.graph.graph;
         let kind = backtrace::kind_of(&call.output, &self.text.thrown);
         let known = |step: &(usize, &(usize, u64))| self.guards.contains_key(&step.1.0) || self.forks.contains_key(&step.1.0);
         let last = call.steps.iter().enumerate().rev().find(|step| step.1.1 == 0x57 && known(step));
+        let tests = self.tests(selector);
         if let Some((i, &(pc, _))) = last {
-            let tests = self.tests(selector);
             let jumped = call.steps.get(i + 1).is_some_and(|next| next.0 != pc + 1);
             // One that held is not what failed.
             let guard = self.guards.get(&pc).filter(|guard| guard.1 == jumped && (kind == Kind::Empty || kind.overflows())).map(|guard| &guard.0);
             let fork = self.forks.get(&pc);
             let here: Vec<_> = tests.iter().filter(|t| Some(&(t.check.0 as u32)) == guard || Some(&t.check.2) == fork && t.check.1 == kind).collect();
             if let [test] = here[..] {
-                return placed(g, &tests, test, rows, guard.is_some());
+                return placed(g, &tests, test, rows, guard.is_some(), self.decoder(selector));
             }
         }
-        backtrace::guess(kind, rows)
+        let found = backtrace::guess(kind, rows);
+        match tests.iter().find(|t| t.answer && kind == Kind::Empty) {
+            // A test that always fails has no jump.
+            Some(t) if never(g, t.check.2) && found == backtrace::Found::Nowhere => Failing::Answer,
+            Some(_) => Failing::Either(found),
+            None => Failing::At(found),
+        }
     }
 
     fn says(&self, call: &Failed) -> Vec<String> {
@@ -326,7 +369,7 @@ impl Source {
         let runtime = format!("runtime: {}{end}", if call.output.is_empty() { "no data".into() } else { format!("0x{}", evmrun::to_hex(&call.output)) });
         let sig = route.map(|(_, (_, sig))| sig);
         let refused = if call.output.is_empty() && (sig.is_some() || ran.is_none()) {
-            let payable = sig.is_some_and(|sig| self.abi.iter().any(|f| f["stateMutability"] == "payable" && signature(f).is_some_and(|s| backtrace::plain(&s) == backtrace::plain(sig))));
+            let payable = sig.is_some_and(|sig| self.payable(sig));
             backtrace::undecoded(&call.data, if payable { U256::ZERO } else { call.value }, sig)
         } else if name == "fallback()" && call.output.is_empty() && !call.value.is_zero() && self.abi.iter().any(|f| f["type"] == "fallback" && f["stateMutability"] != "payable") {
             Some(format!("{name} takes no ether, and the call sends {} wei.", call.value))
@@ -340,16 +383,63 @@ impl Source {
             lines.push(why);
         } else if let Some((function, _)) = ran {
             let rows = self.text.rows.inline(function);
-            let found = self.row(call, route.map(|r| *r.0), &rows);
-            lines.extend(backtrace::places(&found, function, |name| self.text.declared(name)).iter().rev().map(Place::text));
+            let selector = route.map(|r| *r.0);
+            let at = |found: &backtrace::Found| -> Vec<_> {
+                backtrace::places(found, function, |name| self.text.declared(name)).iter().rev().map(Place::text).collect()
+            };
+            let answer = || {
+                let (method, sig) = route.expect("only a method has an answer");
+                format!("the answer of {} does not fit uint{} ({})", sig.1.name, self.narrow(Some(*method)).unwrap_or(256), self.text.signed(*method))
+            };
+            match self.row(call, selector, &rows) {
+                Failing::At(found) => lines.extend(at(&found)),
+                Failing::Answer => lines.push(answer()),
+                Failing::Either(found) => {
+                    lines.extend(at(&found));
+                    lines.push(format!("or {}", answer()));
+                }
+            }
         }
         lines.push(runtime);
         lines
     }
 }
 
-/// The row of `test` among `tests`, all those of its method.
-fn placed<'a>(g: &tarn::graph::FGraph, tests: &[Test], test: &Test, rows: &'a [backtrace::Row], decoded: bool) -> backtrace::Found<'a> {
+fn never(g: &FGraph, cond: u32) -> bool {
+    g.nodes[cond as usize] == FNode::Num(U256::ZERO)
+}
+
+/// Whether `cond` says that the word `x` has at most `bits` bits, as the table
+/// of `tx_dispatch` does. Of a number it says 0 where that is too large.
+fn fits(g: &FGraph, cond: u32, x: u32, bits: usize) -> bool {
+    if let FNode::Num(n) = g.nodes[x as usize] {
+        return never(g, cond) && n.bit_len() > bits;
+    }
+    let FNode::IsZero(over) = g.nodes[cond as usize] else { return false };
+    let FNode::Lt(most, word) = g.nodes[over as usize] else { return false };
+    word == x && g.nodes[most as usize] == FNode::Num((U256::from(1) << bits) - U256::from(1))
+}
+
+/// The place of `test` among `tests`, all those of its method. `decoder` is
+/// how many of them the ABI has.
+fn placed<'a>(g: &FGraph, tests: &[Test], test: &Test, rows: &'a [backtrace::Row], decoded: bool, decoder: usize) -> Failing<'a> {
+    let empty = |t: &&&Test| t.check.1 == Kind::Empty;
+    let (answers, others): (Vec<_>, Vec<_>) = tests.iter().partition(|t| t.answer);
+    // A test that the source or the decoder has already is not made twice,
+    // and the first of the two is what fails.
+    let written = rows.iter().filter(|r| r.kind() == Some(Kind::Empty)).count();
+    let folded = others.iter().filter(empty).count() < decoder + written;
+    if answers.is_empty() || folded {
+        Failing::At(ordered(g, &tests.iter().collect::<Vec<_>>(), test, rows, decoded))
+    } else if test.answer {
+        Failing::Answer
+    } else {
+        Failing::At(ordered(g, &others, test, rows, decoded))
+    }
+}
+
+/// The row of `test` by the order of `tests`.
+fn ordered<'a>(g: &FGraph, tests: &[&Test], test: &Test, rows: &'a [backtrace::Row], decoded: bool) -> backtrace::Found<'a> {
     let apart = |a: &Test, b: &Test| a.path.iter().any(|(c, side)| b.path.contains(&(*c, !side)));
     let twice = |a: &Test, b: &Test| a.check.1 == b.check.1 && apart(a, b) && backtrace::same(g, a.check.2, b.check.2, 6);
     // What follows an `if` is written out for each side. The last of the
@@ -362,7 +452,7 @@ fn placed<'a>(g: &tarn::graph::FGraph, tests: &[Test], test: &Test, rows: &'a [b
     let mut returns = HashMap::new();
     rows.iter().filter(|r| r.op == "return").for_each(|r| *returns.entry(&r.within).or_insert(0) += 1);
     let early = returns.values().any(|&n| n > 1);
-    let alike = |t: &&Test| t.check.1 == test.check.1;
+    let alike = |t: &&&Test| t.check.1 == test.check.1;
     match found {
         backtrace::Found::Here(row) if early && tests.iter().filter(alike).any(|t| apart(t, test)) => {
             let all: Vec<_> = rows.iter().filter(|r| r.kind() == row.kind()).collect();
@@ -525,6 +615,18 @@ mod tests {
         let ir = "W 4\neffect Next(12) 3 0\neffect Pass(0) 3 0\neffect CodeArg(1) 3 \n";
 
         assert_eq!(unnumbered(ir), "W 4\neffect Next 3 0\neffect Pass 3 0\neffect CodeArg(1) 3 \n");
+    }
+
+    #[test]
+    fn the_test_of_a_narrow_answer_is_known_by_its_bound_and_its_word() {
+        // Arrange: 3 is that word 0 is at most 255, 7 that word 4 is. The
+        // number 300 is not, and 8 says so.
+        let p = tarn::graph::parse("W 0\nU ff\nS 1 0\nZ 2\nW 4\nU 12c\nS 1 4\nZ 6\nU 0\nO 0\n");
+        let fits = |cond, x, bits| fits(&p.graph, cond, x, bits);
+
+        assert!(fits(3, 0, 8) && fits(7, 4, 8) && fits(8, 5, 8));
+        assert!(!fits(3, 4, 8) && !fits(3, 0, 16) && !fits(2, 0, 8));
+        assert!(!fits(8, 0, 8) && !fits(8, 5, 16) && !fits(3, 5, 8));
     }
 
     /// One frame of Forge's trace. `at` is the account and `to` what it calls.
