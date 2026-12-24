@@ -45,7 +45,7 @@ private theorem credit_asks : credit.Silent := by
 
 private theorem withdraw_asks (amount : U256) : Tx.Asks plain (withdraw amount) := by
   unfold withdraw Vault.balances.set Vault.total.set Withdrawn.emit
-  repeat' first | exact .call rfl | exact Tx.Silent.any | refine .bind ?_ fun _ => ?_
+  repeat' first | exact .call rfl | exact Tx.Silent.any | exact Tx.Silent.uint256.any | refine .bind ?_ fun _ => ?_
 
 /-- The lock's word is read before anything else. -/
 private theorem after_credit (k : U256 → Tx (List Nat)) (hk : ∀ a, (k a).Silent)

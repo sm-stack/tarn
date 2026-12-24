@@ -292,7 +292,8 @@ theorem add_triple [Answered] (n : U256) (before : Nat) :
     Triple (add n) (fun cd s => cd.static = false ∧ s.slot 1 % W = before)
       (fun out _ t => before + n.val < W ∧ out = [before + n.val] ∧ t.slot 1 = before + n.val)
       (fun r => r = .reverts (Surface.panicPayload 0x11) ∧ W ≤ before + n.val) := by
-  unfold add Pot.total.get Pot.total.set
+  unfold add
+  simp only [Pot.total.get, Pot.total.set, tx_field]
   vcgen
   all_goals first | cases ‹_ = Except.ok _› | cases ‹_ = Except.error _›
   all_goals simp_all [tx_frame]

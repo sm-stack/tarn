@@ -75,7 +75,7 @@ theorem paused_set {cd : TxCall} {s t : Own} {v : Bool} (h : Vault.paused.set v 
 theorem fee_set {cd : TxCall} {s t : Own} {v : U256} (h : Vault.fee.set v cd s = .pure () t) :
     v.val < 2^16 ∧ first t = (first s).set 2 v.val ∧ ∀ q, q ≠ 0 → t.slot q = s.slot q := by
   obtain ⟨le,e⟩ := fitted h
-  have lt : v.val < 2^16 := by omega
+  have lt : v.val < 2^16 := Nat.lt_succ_of_le le
   refine ⟨lt,?_⟩
   refine ⟨?_,Only.other e⟩
   have w := kept e (by apply withField_lt; decide +kernel)
@@ -88,7 +88,7 @@ theorem fee_set {cd : TxCall} {s t : Own} {v : U256} (h : Vault.fee.set v cd s =
 theorem nonce_set {cd : TxCall} {s t : Own} {v : U256} (h : Vault.nonce.set v cd s = .pure () t) :
     v.val < 2^64 ∧ first t = (first s).set 3 v.val ∧ ∀ q, q ≠ 0 → t.slot q = s.slot q := by
   obtain ⟨le,e⟩ := fitted h
-  have lt : v.val < 2^64 := by omega
+  have lt : v.val < 2^64 := Nat.lt_succ_of_le le
   refine ⟨lt,?_⟩
   refine ⟨?_,Only.other e⟩
   have w := kept e (by apply withField_lt; decide +kernel)
@@ -101,7 +101,7 @@ theorem nonce_set {cd : TxCall} {s t : Own} {v : U256} (h : Vault.nonce.set v cd
 theorem low_set {cd : TxCall} {s t : Own} {v : U256} (h : Vault.low.set v cd s = .pure () t) :
     v.val < 2^128 ∧ third t = (third s).set 0 v.val ∧ ∀ q, q ≠ 2 → t.slot q = s.slot q := by
   obtain ⟨le,e⟩ := fitted h
-  have lt : v.val < 2^128 := by omega
+  have lt : v.val < 2^128 := Nat.lt_succ_of_le le
   refine ⟨lt,?_⟩
   refine ⟨?_,Only.other e⟩
   have w := kept e (by apply withField_lt; decide +kernel)
@@ -112,7 +112,7 @@ theorem low_set {cd : TxCall} {s t : Own} {v : U256} (h : Vault.low.set v cd s =
 theorem high_set {cd : TxCall} {s t : Own} {v : U256} (h : Vault.high.set v cd s = .pure () t) :
     v.val < 2^128 ∧ third t = (third s).set 1 v.val ∧ ∀ q, q ≠ 2 → t.slot q = s.slot q := by
   obtain ⟨le,e⟩ := fitted h
-  have lt : v.val < 2^128 := by omega
+  have lt : v.val < 2^128 := Nat.lt_succ_of_le le
   refine ⟨lt,?_⟩
   refine ⟨?_,Only.other e⟩
   have w := kept e (by apply withField_lt; decide +kernel)
