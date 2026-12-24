@@ -1,0 +1,138 @@
+B
+WV 0
+WV 1
+WV 2
+WV 3
+U 30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001
+WV 4
+wsub 1 5
+U 5
+shlby 7 6
+wadd 2 8
+mload 9
+wadd 10 0
+mstore 9 11 2
+N 0 1 12 3
+B
+WV 0
+WV 1
+WV 2
+U 30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001
+U 28
+WL 0 4 0 0 4 1 2
+WL 0 4 1 0 4 1 2
+WL 0 4 2 0 4 1 2
+WL 0 4 3 0 4 1 2
+N 7 8
+B
+WV 0
+WV 1
+WV 2
+WV 3
+WV 4
+WV 5
+U 30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001
+S 0 4
+U 5
+shlby 8 0
+wadd 2 9
+wmul 7 10
+mload 11
+wadd 12 1
+wmul 7 13
+mstore 11 14 2
+N 15 3 4 5
+B
+WV 0
+WV 1
+WV 2
+WV 3
+WV 4
+U 30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001
+WV 5
+wsub 0 6
+U 20
+wmul 8 7
+U 44
+wadd 10 9
+read 11
+wcall 2 0 7 12 1 2 3 4
+wcall 2 1 7 12 1 2 3 4
+wcall 2 2 7 12 1 2 3 4
+wcall 2 3 7 12 1 2 3 4
+U 5
+shlby 17 7
+wadd 13 18
+mload 19
+wcall 2 0 7 20 14 13 16 15
+wcall 2 1 7 20 14 13 16 15
+wcall 2 2 7 20 14 13 16 15
+wcall 2 3 7 20 14 13 16 15
+N 0 22 21 24 23
+B
+WV 0
+WV 1
+WV 2
+WV 3
+WV 4
+WV 5
+U 30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001
+WV 6
+wsub 1 7
+U 5
+shlby 9 8
+wadd 2 10
+mload 11
+wadd 12 0
+mstore 11 13 2
+N 0 1 14 3 4 5
+B
+WV 0
+WV 1
+WV 2
+WV 3
+WV 4
+U 30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001
+U 28
+WL 4 6 0 0 6 1 2 3 4
+WL 4 6 1 0 6 1 2 3 4
+WL 4 6 2 0 6 1 2 3 4
+WL 4 6 3 0 6 1 2 3 4
+WL 4 6 4 0 6 1 2 3 4
+WL 4 6 5 0 6 1 2 3 4
+N 9 10 11 12
+U 30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001
+W 36
+U 3
+U 28
+base 
+wcall 1 0 1 4 3
+wcall 1 1 1 4 3
+W 4
+U 3f
+D 7 8
+U 5
+shlby 10 6
+wadd 5 11
+base 12
+E 9 3
+WL 3 6 0 6 5 13 6 9
+WL 3 6 1 6 5 13 6 9
+WL 3 6 2 6 5 13 6 9
+WL 3 6 3 6 5 13 6 9
+WL 3 6 4 6 5 13 6 9
+wcall 5 0 1 17 16 19 18
+wcall 5 1 1 17 16 19 18
+wcall 5 2 1 17 16 19 18
+wcall 5 3 1 17 16 19 18
+shlby 10 2
+wadd 21 24
+mload 25
+U 27
+shlby 10 27
+wadd 21 28
+mload 29
+wadd 20 24
+mload 31
+O 26 30 32
+Q 14

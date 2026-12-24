@@ -6,8 +6,8 @@ What to read. Each theorem states an ordinary Lean function that returns
 `shift`, `layer`, `batchInv` with `powP`, `runMax`, `packRuns`, `window`, and `Arr/Rom.lean` for `tariff` and
 `score`, `Arr/Nested.lean` for `distribute`, `scanRows` and `twoPass`, and `Arr/Slices.lean`
 for `digest` and `tagged`, `Arr/Workspace.lean` for `filterPair` and `oddTotals`,
-`Arr/Scoped.lean` for `scaled` and `buckets`, and `Arr/Precompiles.lean`
-for `power` and `sha`), what they are
+`Arr/Scoped.lean` for `scaled` and `buckets`, `Arr/Precompiles.lean`
+for `power` and `sha`, and `Arr/Sized.lean` for `sized`), what they are
 written with (`formal/Tarn/Plain.lean`: `May`, which is
 `Except (List Nat)`, and `Outcome.of`, which reads a value returned as
 the words returned and the bytes raised as the bytes of the revert; the
@@ -62,6 +62,7 @@ import Arr.CompactArtifact
 import Arr.ShrinkArtifact
 import Arr.SnapshotArtifact
 import Arr.ForkBufferArtifact
+import Arr.SizedArtifact
 
 open Tarn
 open Tx (TxCall Own)
@@ -367,6 +368,18 @@ theorem forkBuffer_bytecode (cd : TxCall) (own : Own) :
 /-- info: 'Arr.forkBuffer_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms forkBuffer_bytecode
+
+theorem sized_stock (cd : Call) :
+    Runs cd SizedArtifact.code (.of (sized cd (cd 4) (cd 36))) :=
+  sized.outcome cd ▸ SizedArtifact.runs cd
+
+theorem sized_bytecode (cd : TxCall) (own : Own) :
+    EVM.Runs cd own SizedArtifact.code (EVM.ended own (.of (sized cd.toCall (cd.toCall 4) (cd.toCall 36)))) :=
+  (EVM.runs_of_stock (by decide +kernel) sized_stock cd own :)
+
+/-- info: 'Arr.sized_bytecode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms sized_bytecode
 
 theorem compact_stock (cd : Call) :
     Runs cd CompactArtifact.code (.of (compact cd (cd 4))) :=

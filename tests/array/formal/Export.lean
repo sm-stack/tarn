@@ -8,6 +8,7 @@ import Arr.Scoped
 import Arr.Precompiles
 import Arr.Versions
 import Arr.Resize
+import Arr.Sized
 
 /-- `lake env lean --run Export.lean <kernel>` prints the kernel's graph. -/
 def main (args : List String) : IO UInt32 := do
@@ -35,7 +36,8 @@ def main (args : List String) : IO UInt32 := do
   | ["shrink"] => Tarn.exportArrays Arr.shrink.kernel
   | ["snapshot"] => Tarn.exportArrays Arr.snapshot.kernel
   | ["forkBuffer"] => Tarn.exportArrays Arr.forkBuffer.kernel
+  | ["sized"] => Tarn.exportArrays Arr.sized.kernel
   | _ =>
-    IO.eprintln "usage: sort-unique | layer | batch-inv | run-max | pack-runs | window | tariff | score | distribute | scan-rows | digest | tagged | filter-pair | odd-totals | scaled | buckets | power | sha | shrink | snapshot | compact | forkBuffer"
+    IO.eprintln "usage: sort-unique | layer | batch-inv | run-max | pack-runs | window | tariff | score | distribute | scan-rows | digest | tagged | filter-pair | odd-totals | scaled | buckets | power | sha | shrink | snapshot | compact | forkBuffer | sized"
     return 1
   return 0
