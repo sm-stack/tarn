@@ -24,7 +24,9 @@ partial def reached (env : Environment) (n : Name) : StateM (NameSet × Array Na
   match env.find? n with
   | some (.defnInfo d) => for c in d.type.getUsedConstants ++ d.value.getUsedConstants do reached env c
   | some (.inductInfo d) => for c in d.ctors do reached env c
+  | some (.opaqueInfo d) => for c in d.type.getUsedConstants ++ d.value.getUsedConstants do reached env c
   | some (.ctorInfo d) => for c in d.type.getUsedConstants do reached env c
+  | some (.axiomInfo d) => for c in d.type.getUsedConstants do reached env c
   | _ => return
 
 def options : Options := Options.empty
@@ -41,6 +43,7 @@ def main (name : String) : IO Unit := do
     throw <| .userError s!"no definition {name} in this project"
   let (_,_,order) := (reached env root).run ({},#[])
   let body : MetaM Unit := do
+    let mut rest := #[]
     for n in order do
       if library env n then continue
       match env.find? n with
@@ -48,7 +51,14 @@ def main (name : String) : IO Unit := do
         IO.println s!"def {n} : {← shown d.type} :=\n  {(← shown d.value).replace "\n" "\n  "}\n"
       | some (.inductInfo d) => IO.println s!"inductive {n} : {← shown d.type}"
       | some (.ctorInfo d) => IO.println s!"  | {n} : {(← shown d.type).replace "\n" "\n    "}\n"
-      | _ => pure ()
+      -- A `partial def` is one of these: what it computes is not in the term.
+      | some (.opaqueInfo d) => IO.println s!"opaque {n} : {← shown d.type}\n"
+      | some (.axiomInfo d) => IO.println s!"axiom {n} : {← shown d.type}\n"
+      | _ => rest := rest.push n
+    unless rest.isEmpty do
+      IO.println "Proofs and recursors of the project, not printed here"
+      for n in rest do IO.println s!"  {n}"
+      IO.println ""
     IO.println "Used of the libraries, not printed here"
     for n in order do
       if library env n && n.getRoot == `Tarn then IO.println s!"  {n}"
