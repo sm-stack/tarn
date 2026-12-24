@@ -494,10 +494,17 @@ fn tx_probe_runs_nothing_of_the_project() {
     let direct = String::from_utf8_lossy(&out.stdout);
     assert!(direct.contains(forged) && direct.contains("equal true"), "{direct}");
 
-    // A proof that holds is reported by the probe alone.
+    // With a proof that holds, the instance is what is left to refuse.
     let statements = root.join("formal/Statements.lean");
     let source = fs::read_to_string(&statements).unwrap();
     fs::write(&statements, source.replace(&chosen, ENDS_PROOF)).unwrap();
+    let log = tarn(root, &["verify"], false);
+    assert!(log.contains("in Main gives an instance of BEq for types") && !log.contains(forged), "{log}");
+
+    // Without it the proof is reported, and by the probe alone.
+    let path = root.join("formal/Main.lean");
+    let (initializer, _) = main.split_once("instance (priority").unwrap();
+    fs::write(&path, initializer).unwrap();
     let log = tarn(root, &["verify"], true);
     assert!(log.contains("Verified.bytecode Tx kernel type checked [propext]"), "{log}");
     assert!(!log.contains(forged), "{log}");
@@ -643,8 +650,18 @@ fn tx_audit_rejects_an_instance_over_library_types() {
     ] {
         tx_audit_fault(&format!("{source}{raw}"), "", true, &format!("in Main gives an instance of {class} for types"));
     }
+    // A type that is a class for one argument alone, and one that nothing tells.
+    let either = sum("abbrev Give (b : Bool) : Type := if b then LT U256 else Nat\ndef evil (b : Bool) : Give b := \
+                      match b with | true => (inferInstance : LT U256) | false => (0 : Nat)", "return a", "pure a");
+    tx_audit_fault(&format!("{either}{raw}"), "", true, "evil in Main gives an instance of LT for types");
+    let held = sum("structure Held where\n  type : Type\ndef evil (h : Held) (x : h.type) : h.type := x", "return a", "pure a");
+    tx_audit_fault(&format!("{held}{raw}"), "", true, "evil in Main has a type that depends on an argument");
+    // A `partial def` is no definition to the kernel.
+    let partly = sum("partial def evil (a : LT U256) : LT U256 := evil a", "return a", "pure a");
+    tx_audit_fault(&format!("{partly}{raw}"), "", true, "evil in Main gives an instance of LT for types");
     // Over a type of the project's own the same instance is its author's.
-    let own = "structure Price where\n  raw : U256\ninstance : HAdd Price Price (Tx Price) := \
+    let own = "structure Price where\n  raw : U256\ninductive Side where | bid | ask\n\
+               inductive Order where | none | at (p : Price) | both (a b : Order)\ninstance : HAdd Price Price (Tx Price) := \
                ⟨fun a b => do return ⟨← a.raw + b.raw⟩⟩\ninstance : LT Price := ⟨fun a b => a.raw < b.raw⟩";
     let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
     let added = sum(own, "let c ← (⟨a⟩ : Price) + (⟨b⟩ : Price)\n  return c.raw", "sum a b");

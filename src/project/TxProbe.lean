@@ -480,11 +480,12 @@ def main (root target : Name) (claimed : Option (Nat × Nat × Nat × (Nat × Na
   let modules ← closure env `Main
   imports `Main (names modules)
   abi env modules target
-  Instances.check env
   if let some (length,bytes,immutables,embedded,creation) := claimed then
     imports root (names within)
     claim env modules target length bytes immutables embedded creation
     if exported then solidity env modules target (creation.map (·.1))
+  -- Last, since nothing above may depend on an instance of the project.
+  Instances.check env
 
 /-- Report on the tables of any one module. -/
 def inspect (root : Name) : IO Unit := do
