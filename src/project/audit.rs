@@ -789,6 +789,22 @@ mod tests {
         }
     }
 
+    /// The table of CLAUDE.md says how long each file of macros may be.
+    #[test]
+    fn the_macro_files_stay_under_their_caps() {
+        let rows = include_str!("../../CLAUDE.md").split_once("| File under `formal/Tarn/` | Lines at most |").unwrap().1;
+        let caps: Vec<(&str, usize)> = rows.lines().skip(2).map_while(|row| {
+            let (file, cap) = row.trim().strip_prefix("| `")?.split_once("` | ")?;
+            Some((file, cap.trim_end_matches(" |").parse().unwrap()))
+        }).collect();
+        let files: Vec<&str> = caps.iter().map(|c| c.0).collect();
+        assert_eq!(files, ["Tx/Schema.lean", "Tx/Dispatch.lean", "Surface/StdDo.lean", "Surface/Forward.lean"]);
+        for (file, cap) in caps {
+            let lines = fs::read_to_string(format!("formal/Tarn/{file}")).unwrap().lines().count();
+            assert!(lines <= cap, "{file} has {lines} lines, more than the {cap} of CLAUDE.md");
+        }
+    }
+
     #[test]
     fn a_project_declares_no_operator_and_enables_no_instance() {
         let check = |s: &str| scan(Path::new("Main.lean"), s).map_err(|e| e.to_string());

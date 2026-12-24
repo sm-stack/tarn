@@ -195,18 +195,25 @@ high-level project, divide the reading list into three categories:
      `Forward`, helper registration in `Helpers`, and `Packed`, `Buffer` and
      `Table` macros once per pinned version.
      Use `tarn inspect --expanded` to follow a particular project.
+     Of a stateful one it prints what each macro defined, with
+     `pp.explicit`, and `--expanded <name>` starts from that definition.
 3. **Proofs and syntax-only linters (outside the semantic TCB)**:
    - `Evm.lean`, `Check.lean`, `Proof/Sound.lean`, `Proof/Machine.lean`, `DynamicReturn.lean` (exit bytecode &
      proofs, 372 lines), `StdDo.lean` and `Forward.lean` lint checks, `Read/`
      normalizer, `Gen/`, and the Rust optimizer.
 
-`tarn audit` checks 29 SHA-256 pins under `formal/Tarn/`. It also scans
+`tarn audit` checks 29 SHA-256 pins under `formal/Tarn/`. No definition of a
+project may be or build an instance of a data class over types of the library
+alone, so that `a + b` of two `U256` means what the library says
+(`src/project/Instances.lean`). It also scans
 project sources and the nine core, IR and checker files (`Lang`, `Plain`,
 `Tx/Tree`, `Machine`, `Core`, `DynamicReturnDef`, `IR`, `Proof/WordBounds`,
 `Check`) for prohibited tokens. The audit of a stateful project scans
 `Tx/{Actions,External,Calls,Answers,Run,ImageDef,Recover,Query,Signed,Ghost}` as well,
 where the one `run_cmd` of `Actions` and of `Query` may stand exactly as it
-is. Only a Spec imports `Ghost`. `Tx/Immutable` and `Tx/Constructor` are hash-pinned only, because they
+is. `Tx/Field`, `Tx/Std` and the modules under `Tx/Std/` are scanned as strictly
+as an unpinned module: they may define no syntax, instance or attribute.
+Only a Spec imports `Ghost`. `Tx/Immutable` and `Tx/Constructor` are hash-pinned only, because they
 contain `elab`.
 The remaining files use exact hashes alone because the library defines
 elaborators. They are `Prelude`, `Precompiles`, `SolidityABI` and these modules in
@@ -250,7 +257,9 @@ The default runtime is `out/Witness.hex`.
    (`Surface/Dispatch.lean`, `SolidityABI.lean`) and `Tarn.Tx` modules
    `Tree`, `Run`, `Actions` (including `boolWord`, and
    `fieldOf` and `withField` for fields that share a slot, and `Element` and
-   `CallArray.item` for arrays) and `External`. A source that compares two `Address`
+   `CallArray.item` for arrays), `Field` (what a getter or a setter of a
+   declared field does) and `External`. A source that uses `Tarn.Tx.Std` also
+   reads those of its modules that it calls. A source that compares two `Address`
    also uses the `DecidableEq` of `Schema`, and one with `+`, `-`, `*`, `/` or `%`
    the `May` operators of `Surface/Checked`. With signed words also read `Signed`:
    the casts, `ofInt`, `neg` and the field of a storage word. For ecrecover also read
@@ -281,15 +290,18 @@ The default runtime is `out/Witness.hex`.
    `struct!` (fields of a mapping's value) and `interface!` (stubs of calls)
    in `Schema` define nothing but terms over the actions above. `At S` there is
    the slot where a struct starts, typed by the struct.
-   Rust recomputes the selectors of methods and of each `error!` and event
-   topic0 from the elaborated signatures.
+   `struct!` and `storage!` say where a field lies, as a `Field`, and `Field.lean`
+   says what is done with it.
+   Rust recomputes the selectors of methods, of each `error!`, of each stub of
+   `interface!` and payload of `Tx/Std`, and event topic0 from the elaborated
+   signatures.
 3. **Proof production.** `Link`, `SignedLink`, `ExternalProof`, `Lift`, `Graph`, `Piece`,
    `Boundary`, `Copy`, `Control`, `Counted`, `Loop`, `Turns`, `Join`, `Joining`, `Countdown`, `Recover`, `Open`, `Code`, `Create`, `Narrow`, `Flow`, `Fuse`,
    `Tidy`, `TidyProof`, `Tidying`, `Parts`,
    `Export`, `Generate`,
    normalization and the Rust optimizer produce or check witnesses. `Inverse`,
    `Cases`, `Reenter`, `Questions` and `Patch` serve the Spec and Negative files of projects,
-   and so do `Rules`, `Frame`, `Triples` and `RuleSets`: prove a claim about a
+   and so do `FieldProof`, `Rules`, `Frame`, `Triples` and `RuleSets`: prove a claim about a
    source with `simp only [f, tx_storage, tx_wp, tx_frame]` and keep a `Pairwise` hypothesis
    over mapping slots in its statement. State a final claim as `Run.wp allowed ..`,
    never as a `Triple`. The
@@ -301,9 +313,9 @@ The default runtime is `out/Witness.hex`.
    `tarn audit --ethlib` writes such a refinement for any Tx project, at
    Osaka or with `--fork glamsterdam`.
 
-Tx audit checks **82 pins** (29 stateless plus 53 additional). The
+Tx audit checks **87 pins** (29 stateless plus 58 additional). The
 additional pins include shared proof modules that introduce syntax or
-instances. Ten files of `Tx/` are also scanned for prohibited tokens, as
+instances. Fifteen files of `Tx/` are also scanned for prohibited tokens, as
 said [above](#trust-boundary). The transitive `Tarn.Tx.Dispatch` guard has no proof-directory
 exception. Audit scans all project Lean sources under `formal/` outside
 Lake's build directory, enforces reserved module roots, compares the
@@ -402,6 +414,36 @@ handler output. The EthLib layer retains its own assumptions.
   code with `lower.rs` or `codegen.rs`. Do not factor helpers across that
   line: the Rust check is only worth having while it is independent.
 - `Gen.lean` is untrusted too: whatever it writes, the kernel checks.
+
+### Frontend guardrails
+
+An author reads the source and the auditor what it expands to. These keep the
+two close. They hold for every change to what a contract can be written with:
+
+1. **An ordinary definition first.** What a function, a structure or an
+   argument can say gets no macro. A macro that has to be there gives data and
+   names, and an ordinary definition beside it says what they mean, as
+   `struct!` gives a `Field` and `Field.lean` the operations.
+2. **A macro change shows its expansion.** Its PR has the diff of
+   `tarn inspect --expanded` for a project that uses it, and an `rfl` or a
+   theorem that says what the expansion means without the macro.
+3. **The macro files do not grow.** A test holds each to its line here. Raise
+   one only in the PR that needs it, with the reason.
+
+   | File under `formal/Tarn/` | Lines at most |
+   | --- | ---: |
+   | `Tx/Schema.lean` | 540 |
+   | `Tx/Dispatch.lean` | 330 |
+   | `Surface/StdDo.lean` | 345 |
+   | `Surface/Forward.lean` | 140 |
+
+4. **`Tarn.Tx.Std` has no macros and is pinned.** Its modules are definitions
+   over a `Field`, a slot or an address that the contract passes, with their
+   Spec lemmas. They add no syntax, instance, attribute or method: the
+   contract lists each method in its own `tx_dispatch`.
+5. **No syntax with a hidden meaning.** What may revert, call, write or take a
+   lock is visible where it is written. No modifier runs code around a
+   method and no declaration adds a check that the method does not show.
 
 ### Checking in the Kernel
 

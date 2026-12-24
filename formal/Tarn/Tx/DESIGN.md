@@ -82,7 +82,7 @@ frame's ancestor lookup and `View.selfbalance` includes incoming value.
 | Errors | `error!` with `throw` or `require!`, claimed by `RevertsWhen` and its payload | `error!` with `throw` or `Core.req`, claimed in `post`, which ranges over `Resolved`: `reverts`, `halts`, `raw` and `destroys` |
 | Assumed of the world | Hash, precompiles and `codeAt` in `cd.chain` | The same, the `allowed` answers and any `Pairwise` slots in the statement |
 | Axioms of a user's claim | `Classical.choice` comes in with `Std.WP` | None beyond `[propext, Quot.sound]` without `Triples` |
-| Audit | `tarn audit`, 29 pins | `tarn audit`, 82 pins, and the import closure of Main |
+| Audit | `tarn audit`, 29 pins | `tarn audit`, 87 pins, and the import closure of Main |
 | Reading list | `tarn inspect --claim Main.f`, `Spec.f` or `Statements.Verified.bytecode` | `tarn inspect --claim Spec.f`, `Statements.Verified.bytecode` or `Statements.Created.bytecode` |
 
 ### What a claim says and rests on
@@ -530,17 +530,20 @@ are checked U256 actions. Both arithmetic failures revert with the full
 6. From the fixture's Lake package, `tarn audit --tx dispatch Witness.hex --raw-entry`
    checks the literal and compiled runtime, kernel type, transitive proof
    dependencies and fresh replay. It reports the 29 stateless pins and
-   53 additional SHA-256 pins for the kernel language, checked
+   58 additional SHA-256 pins for the kernel language, checked
    surface, stateful semantics and simulation proofs. The reviewed
    [pins](../../../src/project/pins.rs) are independent of the project
    being audited. The files that a statement reads, `Tx/Actions`,
    `Tx/External`, `Tx/Calls`, `Tx/Answers`, `Tx/Run`, `Tx/ImageDef`,
    `Tx/Recover`, `Tx/Query`, `Tx/Signed`, and `Tx/Ghost`, which only a Spec
-   reads, are scanned for prohibited tokens too.
+   reads, are scanned for prohibited tokens too, and `Tx/Field` and `Tx/Std`
+   for syntax, instances and attributes besides.
    `Tx/Immutable` and `Tx/Constructor` contain `elab` and are pinned only. The dispatch closure requires pins even for proof
    modules defining instances or local macros. Audit scans every project
-   Lean module outside .lake, rejects reserved roots and checks selectors
-   and event topic0 independently with Rust Keccak.
+   Lean module outside .lake, rejects reserved roots and checks selectors,
+   those of `interface!` stubs among them, and event topic0 independently with
+   Rust Keccak. It refuses an instance over types of the library, which could
+   change what `a + b` means.
 
 Reproduce with the thread limits in the contributor guide.
 
@@ -650,6 +653,50 @@ mean is proved apart from any artifact. [PackedProof](PackedProof.lean) has
 `field_same`, the written field reads the value, and `field_other`, a field
 sharing no bit with it reads what it did. Their layout hypotheses are closed
 and decided for each pair of fields.
+
+#### Fields as data
+
+What an access does is in no macro. `storage!` and `struct!` define for each
+field a `Field` of [Field](Field.lean), under the name `Vault.fee.field`: a
+`Cell`, which has the slot, the byte offset and the size, and a `Codec`, which
+says how the type is kept there. `Vault.fee.get` and `set` are `Field.get` and
+`Field.set` of it, and `update`, `add` and `sub` are made of those two. For a field
+of a mapping's value `field` takes the hashed slot. The macros still choose
+the slots.
+
+The shift and the two masks of a cell stand in it as numbers, since the graph
+has them as constants, and the proof `numbers` ties them to the offset and the
+size. So a `Cell` with a wrong mask does not build, whoever writes it.
+[FieldProof](FieldProof.lean) has what a write leaves, for any cell: the
+field reads the value (`value_address`, `Cell.written_bits`), and every other
+slot, the transient words and the logs stay.
+
+The reader and `simp` see through all this. `Field.names` are registered as
+the accessors are, so the graph of a source is the one it had when each
+macro wrote its own masks. `tx_wp` opens an access to a declared field by the
+`tx_field` step. A proof that goes through a setter by hand, without `tx_wp`,
+names `tx_field` in its `simp` list to get to the `readSlot` and the `sstore`.
+
+#### Standard modules
+
+[Std](Std.lean) has `Ownable`, `ReentrancyGuard` and `SafeERC20`. A module is a
+file of ordinary definitions over what the contract hands it, a
+`Field Address`, the number of a transient word or the address of a token. It
+declares no storage, no method, no event and no error in the contract's ABI,
+and there is nothing to inherit: `Ownable.only Vault.owner.field` is a step of the
+method that needs it. Its only commands besides definitions and theorems are
+`tx_inline` lines, which let the reader open them.
+
+| Module | Its lemmas say |
+| --- | --- |
+| `Ownable` | `refused`: a method that starts with `only` commits nothing and asks nothing for anyone else. `transferred`: after a transfer that returned, the caller was the owner and `next` is |
+| `ReentrancyGuard` | `refused`: a method under the lock does the same while it is taken. `kept`: an answer that `Locked` allows leaves the storage. `released`: the lock is free afterwards |
+| `SafeERC20` | `wp_confirmed`: what follows a call runs only if the call did not fail and its answer `Counts`. `transfer_input` and its like: the calldata is the ABI encoding of the arguments |
+
+None of them says that the token moved anything, that nobody else writes the
+owner's slot, or that every method of a contract takes the lock. The last is
+what `Locked` assumes. [tests/std](../../../tests/std/formal/Spec.lean) puts the
+three together.
 
 #### Structs in a mapping
 
@@ -1070,6 +1117,7 @@ arithmetic has to be named.
 | [Rules](Rules.lean), `tx_wp` | `Run.wp` of each action followed by any continuation, for every `allowed` and every postcondition over `Resolved` |
 | [Frame](Frame.lean), `tx_frame` | What a slot, a transient word, the logs or a packed field reads after writes and answers |
 | [Frame](Frame.lean), `tx_apart` | Inequalities out of `[k₁, k₂, …].Pairwise (· ≠ ·)` |
+| [FieldProof](FieldProof.lean) | What a write to any `Field` leaves, with no simp set |
 | [Frame](Frame.lean), `tx_storage` | Opens the getters, setters, handles and slots that `storage!` and `struct!` define |
 | [Inverse](Inverse.lean), `Run.wp_forIn` | A loop by an invariant `I` and an exit predicate `Q` |
 | [Triples](Triples.lean), `@[spec]` | The rules of `Rules` as `Std.WP` triples for `vcgen`, an experiment |

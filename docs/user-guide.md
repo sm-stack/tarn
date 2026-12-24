@@ -1496,6 +1496,114 @@ another module write `tx_inline <helper>` before `tx_dispatch`. A helper that
 reverts, loops or writes is a `Tx`, and one that calls itself has to become a
 `for`.
 
+### What `do` does for you
+
+A method is ordinary Lean `do` notation, stateless ones too, and three of its
+rules matter in a contract:
+
+- **A result cannot be dropped by accident.** A step that gives anything but
+  `Unit` has to be bound, so the answer of a call or of `credited` below is never
+  lost silently, as with `must_use` in Rust. To drop it on purpose, write
+  `let _ ← credited amount`.
+- **`←` runs the step and passes a revert on.** If the step reverts, the method
+  reverts with the same bytes, as with `?` in Rust, and nothing after it
+  happens. No error code is there to forget.
+- **`let x := step` does not run the step.** It names the action. Lean warns that
+  `x` is not referenced, and an `x` used as a number does not typecheck. In a
+  contract that warning is a bug: `let sent := IERC20.transfer token to amount`
+  sends nothing.
+
+```lean
+def credited (amount : U256) : Tx U256 := do
+  let all ← (← Bank.total.get) + amount
+  Bank.total.set all
+  return all
+
+  credited amount             -- refused: the sum is not used
+  let _ ← credited amount     -- runs, and drops the sum
+  let sum := credited amount  -- never runs, with a warning
+```
+
+### Types of your own
+
+Two numbers that must not be mixed up, shares and assets or two currencies, get
+a `structure` each. It is there for Lean alone: the bytecode is that of the
+number inside.
+
+```lean
+structure Assets where
+  raw : U256
+structure Shares where
+  raw : U256
+
+def toShares (a : Assets) (rate : U256) : Tx Shares := do
+  return ⟨← a.raw * rate⟩
+
+@[external "deposit(uint256)()"]
+def deposit (amount : U256) : Tx (List Nat) := do
+  let assets : Assets := ⟨amount⟩
+  let shares ← toShares assets 3
+  Bank.total.field.add shares.raw
+  return []
+```
+
+Wrap with `⟨x⟩` where a number comes in, from an argument, a field of storage or
+an answer, and unwrap with `.raw` where one goes out. An `Assets` where a
+`Shares` is expected does not typecheck, and neither has a `+` until you say
+what it means. You can give your own type an instance. An instance over the
+library's types alone, such as another `HAdd U256 U256`, is refused by
+`tarn audit`, and in a stateful project by `tarn verify` too: it would change
+what `a + b` means in a source that looks the same.
+
+### Fields and the standard modules
+
+`Vault.fee.get` and `Vault.fee.set` are enough for most code. The field itself is
+`Vault.fee.field`, a value of type `Field U256` that a function can take as an
+argument:
+
+| Write | For |
+| --- | --- |
+| `Bank.total.field.add n`, `.sub n` | Read, checked `+` or `-`, write. Past 256 bits or below zero it is `Panic(0x11)`, and past the width of a narrower field a revert with no data |
+| `Bank.total.field.update f` | The same with any `f : U256 → Tx U256` |
+| `let key ← Bank.credit who.val`, then `(Bank.credit.field key).add n` | A value of a mapping: the hash is taken once |
+
+`import Tarn.Tx.Std` and `open Tarn.Tx.Std` give three modules made that way.
+They are plain functions. You declare the field, call the function in the method
+that needs it and list your methods in `tx_dispatch` as always:
+
+```lean
+storage! Locker { owner : Address, paused : Bool, token : Address }
+
+abbrev lock : Nat := 0
+
+@[external "setPaused(bool)()"]
+def setPaused (on : Bool) : Tx (List Nat) := do
+  Ownable.only Locker.owner.field
+  Locker.paused.set on
+  return []
+
+@[external "sweep(address,uint256)()"]
+def sweep (to : Address) (amount : U256) : Tx (List Nat) := do
+  Ownable.only Locker.owner.field
+  ReentrancyGuard.guarded lock do
+    SafeERC20.transfer (← Locker.token.get) to amount
+  return []
+```
+
+| Module | Gives |
+| --- | --- |
+| `Ownable` | `only`, `transfer`, `renounce`. Your constructor sets the first owner. `transfer` returns the owner before, for your event |
+| `ReentrancyGuard` | `guarded lock do ..` around a body, or `enter` and `leave`, and `unlocked` for a method that only reads. `lock` is a transient slot that nothing else may use |
+| `SafeERC20` | `transfer`, `transferFrom`, `approve`. An answer of 1 or, from an account with code, no answer passes. Anything else reverts |
+
+The errors are OpenZeppelin's. For an error to be in your ABI, declare it with
+`error!` and pass it: `Ownable.only Locker.owner.field OwnableUnauthorizedAccount`.
+Each module has lemmas for a Spec, such as `Ownable.refused`,
+`ReentrancyGuard.wp_guarded` and `SafeERC20.wp_confirmed`.
+[tests/std](../tests/std/README.md) is a contract with all three and its proofs.
+A lock protects only if every method that writes the same storage takes it, and
+no lemma checks that for you.
+
 ### Signed words
 
 `I8` to `I256`, in steps of eight bits, are Solidity's `int8` to `int256`. They
@@ -1688,6 +1796,23 @@ An argument may be a struct of `abi_struct!`, and the last one may be a
 does not decode reverts and does not reach the second function. For a call with
 value or less gas, or one that answers with several words, use `call` or
 `static` with `callData`, and read the answer with `replyWord`.
+
+### See what a macro wrote
+
+`tarn inspect --expanded` prints each definition of your project that the entry
+is made of, after all macros, with every implicit argument (`pp.explicit`), and
+then the names of the library it uses. Name a definition to start from that
+one:
+
+```sh
+tarn inspect --expanded Locker.owner.set
+```
+
+It is long for a whole contract. Read `Locker.owner.field` there for the slot,
+the offset and the size of a field, and a method for the order of its checks.
+`tarn verify` and `tarn audit` compute the selector of each method, error, event
+and `interface!` stub again from its signature, in Rust, and refuse one that
+differs.
 
 ### Export to Foundry
 
