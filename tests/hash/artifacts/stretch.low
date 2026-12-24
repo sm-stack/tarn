@@ -1,0 +1,26 @@
+B
+WV 0
+WV 1
+WV 2
+AV 0
+wsub 1 2
+U 1
+wadd 4 5
+wmul 0 6
+aset 3 4 7
+U 0
+AN 8
+N 0 1
+W 4
+W 36
+U 3
+U 8
+U 0
+anew 3 4
+W 68
+XL 0 3 a 0 6 3 | 5
+harr 7 0 1 32
+D 0 2
+D 1 2
+harr 7 9 10 32
+O 8 11

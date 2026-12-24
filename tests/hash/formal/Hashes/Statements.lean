@@ -5,6 +5,7 @@ for `leaf4`, four walks of a hash and the hash of their ends, written
 here, in the form the optimizer kept and in each of its two forms.
 And for `hops`, two such walks of at most five steps, read with `walk`
 by cases of its steps: the theorem states `hops` as written, a loop each.
+And for `stretch`, two windows of an array, neither from its first entry.
 
 What to read. Each theorem states an ordinary Lean function: the function
 (`Hashes/Pieces.lean`), what it is written with (the arithmetic on words,
@@ -39,6 +40,7 @@ import Hashes.Leaf4Artifact
 import Hashes.Leaf4CalledArtifact
 import Hashes.Leaf4WalkArtifact
 import Hashes.HopsArtifact
+import Hashes.StretchArtifact
 
 open Tarn
 open Tx (TxCall Own)
@@ -53,6 +55,7 @@ example : climb8.kernel.modulus = P := rfl
 example : chain3.kernel.modulus = P := rfl
 example : leaf4.kernel.modulus = P := rfl
 example : leaf4.placing.walk.kernel.modulus = P := rfl
+example : stretch.kernel.modulus = P := rfl
 
 /-- The bytes compiled from the function `climb`. -/
 def climbCode : List Nat := ClimbArtifact.code
@@ -171,5 +174,19 @@ theorem hops_bytecode (cd : TxCall) (own : Own) :
 /-- info: 'Hashes.hops_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms hops_bytecode
+
+theorem stretch_stock (cd : Call) :
+    Runs cd StretchArtifact.code (.of (stretch cd (cd 4) (cd 36) (cd 68))) :=
+  stretch.outcome cd ▸ StretchArtifact.runs cd
+
+/-- On every call the code does what `stretch` (`Hashes/Stretch.lean`) says
+    of the call and its three argument words, whatever the first two are. -/
+theorem stretch_bytecode (cd : TxCall) (own : Own) :
+    EVM.Runs cd own StretchArtifact.code (EVM.ended own (.of (stretch cd.toCall (cd.toCall 4) (cd.toCall 36) (cd.toCall 68)))) :=
+  (EVM.runs_of_stock (by decide +kernel) stretch_stock cd own :)
+
+/-- info: 'Hashes.stretch_bytecode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms stretch_bytecode
 
 end Hashes
