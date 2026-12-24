@@ -4256,6 +4256,61 @@ fn split_pgo_replays_and_pins_each_winner() {
     }
 }
 
+/// The numbers of one row of the frames of `tarn profile`: its contract, its
+/// frame, exclusive and inclusive gas.
+fn frame_row(line: &str) -> Option<(&str, &str, u64, u64)> {
+    let fields: Vec<_> = line.trim().split(" · ").collect();
+    let [contract, frame, _, own, all, _] = fields[..] else { return None };
+    let gas = |s: &str, kind| s.strip_suffix(kind)?.parse().ok();
+    Some((contract, frame, gas(own, " exclusive gas")?, gas(all, " inclusive gas")?))
+}
+
+#[test]
+#[ignore = "requires Lake"]
+fn a_profile_adds_up_over_every_contract() {
+    for (path, satellite) in [
+        ("tests/fixtures/control-arrays/bundle", Some("mix")),
+        ("tests/fixtures/satellite-loop", Some("cubeAt")),
+        ("tests/fixtures/control-arrays/heaplive", None),
+    ] {
+        // Arrange
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        let name = fixture(dir, path, |_| {});
+        tarn(dir, &["build", "--opt-jobs", "1"], true);
+
+        // Act
+        let log = tarn(dir, &["profile", "--disasm"], true);
+        let missing = tarn(dir, &["profile", "--disasm", "absent"], false);
+
+        // Assert: the frames of a call spend what the call cost.
+        let mut calls: Vec<(u64, Vec<_>)> = vec![];
+        for line in log.lines() {
+            let gas = line.split_once(" gas (").and_then(|(s, _)| s.rsplit(' ').next()?.parse().ok());
+            if let Some(gas) = gas.filter(|_| line.contains(" gas (return)") || line.contains(" gas (revert)")) {
+                calls.push((gas, vec![]));
+            } else if line.starts_with("Total gas ") {
+                calls.push((line.split(' ').nth(2).unwrap().parse().unwrap(), vec![]));
+            } else if let Some(row) = frame_row(line) {
+                calls.last_mut().unwrap().1.push(row);
+            }
+        }
+        let total = calls.last().unwrap().0;
+        for (gas, rows) in calls.iter().filter(|c| !c.1.is_empty()) {
+            assert_eq!(rows.iter().map(|r| r.2).sum::<u64>(), *gas, "{path}: {log}");
+            assert!(rows.iter().all(|r| r.2 <= r.3 && r.3 <= *gas), "{path}: {log}");
+            assert!(rows.iter().any(|r| r.0 == name && r.3 == *gas), "{path}: {log}");
+            assert_eq!(rows.iter().any(|r| Some(r.1) == satellite && r.0 == "sat_0"), satellite.is_some(), "{path}: {log}");
+        }
+        assert!(calls.iter().any(|c| !c.1.is_empty()), "{path}: {log}");
+        // The listing has each instruction once, so it adds up to the total.
+        let listed: u64 = log.lines().filter(|l| l.starts_with("0x"))
+            .filter_map(|l| l.split_once(" runs ")?.1.split_once(" gas")?.0.trim().parse::<u64>().ok()).sum();
+        assert_eq!(listed, total, "{path}: {log}");
+        assert!(missing.contains("no frame `absent`"), "{missing}");
+    }
+}
+
 // A witness that the generator refuses, in Main and in a satellite. No error
 // shows a number of the copy, and each names the frame that was changed.
 #[test]

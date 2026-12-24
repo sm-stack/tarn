@@ -773,6 +773,25 @@ Code size splits the linked runtime at shared frame addresses. Inlined
 helpers share their caller’s budget. Trailing data counts toward the last
 range. Rebuild after changing any module under `src/`.
 
+The last rows give each linked frame, for a bundle in Main and in every
+satellite:
+
+```text
+tableSums · squareSum · 1 entries · 329 exclusive gas · 687 inclusive gas · guards 0 bounds, 0 overflow, 0 check (0 run)
+sat_0 · cubeAt · 4 entries · 414 exclusive gas · 414 inclusive gas · guards 0 bounds, 0 overflow, 0 check (0 run)
+```
+
+**Exclusive** gas is what the frame's own instructions cost, a STATICCALL's
+overhead among them, and adds up to the gas of the call. **Inclusive** gas
+adds what the frame called, so these rows overlap. The guards are the tests in
+the frame's code by what they revert with: `Panic(0x32)`, `Panic(0x11)` or
+`Panic(0x12)`, and any other revert. A masked array access, which the profiler
+lists above, counts as a bounds guard and never as one that ran. An inlined
+helper is part of the frame that it was inlined into.
+
+`tarn profile --disasm` adds the instructions of each frame that ran, with the
+runs and gas of each. `tarn profile --disasm squareSum` shows one frame.
+
 ## Review what the compiler sees
 
 Run `tarn inspect` after changing a handler, an imported helper or a
@@ -968,7 +987,7 @@ and accepts the same values through `TARN_STRESS_SEEDS`.
 For projects without explicit frames, the optimizer can also share a
 repeated arithmetic helper defined in `src/Main.lean`. For split array
 projects it can inline a leaf in one caller while keeping it shared
-elsewhere. `tarn profile` reports exclusive gas by linked frame, including
+elsewhere. `tarn profile` reports gas by linked frame, including
 dispatch and call stubs. Set `inline = "never"` under `[build]` to disable
 the alternative source placements.
 

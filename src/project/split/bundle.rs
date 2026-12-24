@@ -200,9 +200,19 @@ impl Bundle {
         }
         Ok((deploy, deploy + intrinsic))
     }
-    // A PC is meaningful only in the contract executing it. Attribute the
+    /// Main and then each satellite: its address and the name of its files.
+    pub fn contracts(&self, project: &str) -> Result<Vec<(evmrun::Address, String, &[u8])>> {
+        let mut all = vec![(evmrun::TARGET, project.to_owned(), self.main.code.as_slice())];
+        for (i, m) in self.satellites.iter().enumerate() {
+            let address = create2_address(PROXY, &[0; 32], &init_code(&m.code)?);
+            all.push((address, format!("sat_{i}"), m.code.as_slice()));
+        }
+        Ok(all)
+    }
+
+    // A PC is meaningful only in the contract executing it. Name the
     // dispatch prefix, Main's stubs and each shared frame separately.
-    pub fn profile_frames(&self, project: &str, trace: &evmrun::Profile) -> Result<()> {
+    pub fn frames(&self, project: &str) -> Result<Vec<evmrun::frames::Frame>> {
         let stubs: BTreeSet<_> = self
             .satellites
             .iter()
@@ -214,67 +224,38 @@ impl Bundle {
                     .chain(r.callers.iter().map(|&(i, _)| (i + 1, r.id)))
             })
             .collect();
-        for (i, m) in std::iter::once(&self.main)
-            .chain(&self.satellites)
-            .enumerate()
-        {
-            let (address, file) = if i == 0 {
-                (evmrun::TARGET, project.to_owned())
-            } else {
-                (
-                    create2_address(PROXY, &[0; 32], &init_code(&m.code)?),
-                    format!("sat_{}", i - 1),
-                )
-            };
+        let mut frames = vec![];
+        let modules = std::iter::once(&self.main).chain(&self.satellites);
+        for (i, (m, (code, file, _))) in modules.zip(self.contracts(project)?).enumerate() {
             let plan = fs::read_to_string(format!("out/{file}.plan"))?;
             let mut names = m.functions.iter();
-            let mut rows = vec![(
-                0,
-                if i == 0 {
-                    names.next().ok_or("missing Main")?.clone()
-                } else {
-                    format!("{file} dispatcher")
-                },
-                0u64,
-                0u64,
-            )];
+            let first = if i == 0 {
+                names.next().ok_or("missing Main")?.clone()
+            } else {
+                format!("{file} dispatcher")
+            };
+            let mut last = 0;
+            frames.push(evmrun::frames::Frame { code, start: 0, name: first });
             for line in plan.lines().filter_map(|l| l.strip_prefix("FN ")) {
                 let mut fields = line.split_whitespace();
                 let id: usize = fields.next().ok_or("missing FN id")?.parse()?;
                 let start: usize = fields.next().ok_or("missing FN entry")?.parse()?;
-                if start < rows.last().unwrap().0 || start >= m.bytes {
+                if start < last || start >= m.bytes {
                     return Err("invalid frame offset".into());
                 }
+                last = start;
                 let name = if stubs.contains(&(i, id)) {
                     format!("stub {id}")
                 } else {
                     names.next().ok_or("missing frame name")?.clone()
                 };
-                rows.push((start, name, 0, 0));
+                frames.push(evmrun::frames::Frame { code, start, name });
             }
             if names.next().is_some() {
                 return Err("missing frame plan".into());
             }
-            for (j, &(start, addr)) in trace.contracts.iter().enumerate() {
-                if addr != address {
-                    continue;
-                }
-                let end = trace
-                    .contracts
-                    .get(j + 1)
-                    .map_or(trace.steps.len(), |r| r.0);
-                for &(pc, _, gas) in &trace.steps[start..end] {
-                    let index = rows.partition_point(|r| r.0 <= pc) - 1;
-                    let row = &mut rows[index];
-                    row.2 += gas;
-                    row.3 += u64::from(pc == row.0);
-                }
-            }
-            for (_, name, gas, entries) in rows {
-                println!("  {file} · {name} · {entries} entries · {gas} exclusive gas");
-            }
         }
-        Ok(())
+        Ok(frames)
     }
 
     pub fn profile_calls(&self, trace: &evmrun::Profile) {

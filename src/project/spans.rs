@@ -429,6 +429,25 @@ impl Places {
     }
 }
 
+/// How many accesses of the published `.spans` a mask guards, by the frame
+/// that has them: "" is the entry.
+pub(super) fn masked(text: &str, module: &str, entry: &str) -> std::collections::BTreeMap<String, usize> {
+    let owners = locations(module, entry, false).map(|src| src.frames).unwrap_or_default();
+    let mut seen = std::collections::BTreeSet::new();
+    let mut found = std::collections::BTreeMap::new();
+    for line in text.lines() {
+        let fields: Vec<_> = line.split_whitespace().collect();
+        if let [unit, _, "aget" | "aset", _, node, "guard"] = fields[..] {
+            if seen.insert((unit, node)) {
+                let owner = unit.parse::<usize>().ok().and_then(|u| owners.get(u));
+                let name = owner.filter(|o| o.0 != entry).map_or("", |o| &o.0);
+                *found.entry(name.to_owned()).or_default() += 1;
+            }
+        }
+    }
+    found
+}
+
 /// `text` with its places resolved in the sources of `module`. `base` is the
 /// path of the witness that a generator read, for what comes from one.
 pub(super) fn resolve(module: &str, entry: &str, base: Option<&Path>, text: &str) -> String {
