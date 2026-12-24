@@ -2,6 +2,7 @@ use super::*;
 
 pub(in crate::project) fn clear(dir: &str, project: &str) -> Result<()> {
     let path = Path::new(dir);
+    let codes = foundry::codes_file(project);
     for entry in fs::read_dir(path)? {
         let file = entry?.path();
         let name = file.file_name().and_then(|n| n.to_str()).unwrap_or("");
@@ -9,6 +10,7 @@ pub(in crate::project) fn clear(dir: &str, project: &str) -> Result<()> {
             continue;
         }
         if matches!(name, "bundle.json" | "Deploy.s.sol")
+            || name == codes
             || name
                 .strip_prefix("sat_")
                 .and_then(|s| s.split_once('.'))

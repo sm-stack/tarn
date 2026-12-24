@@ -116,7 +116,9 @@ init-code hashes, deploys satellites before Main and checks each runtime's
 `EXTCODEHASH`. Already deployed identical modules can be reused. Plain
 `tarn deploy` verifies and simulates locally. Broadcasting requires
 `--rpc-url URL --broadcast` and a configured Foundry signer. Check the code
-at all recorded addresses when auditing an actual chain. The optional hex
+at all recorded addresses when auditing an actual chain. The library in
+`<Name>Codes.sol` does that in Solidity for Main and every satellite, and
+[its test](../../tests/foundry/test/Codes.t.sol) changes each of them. The optional hex
 argument of `tarn audit` supplies Main. The satellites come from local files.
 
 ## Proof boundary

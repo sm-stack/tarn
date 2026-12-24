@@ -4268,10 +4268,10 @@ fn frame_row(line: &str) -> Option<(&str, &str, u64, u64)> {
 #[test]
 #[ignore = "requires Lake"]
 fn a_profile_adds_up_over_every_contract() {
-    for (path, satellite) in [
-        ("tests/fixtures/control-arrays/bundle", Some("mix")),
-        ("tests/fixtures/satellite-loop", Some("cubeAt")),
-        ("tests/fixtures/control-arrays/heaplive", None),
+    for (path, satellite, codes) in [
+        ("tests/fixtures/control-arrays/bundle", Some("mix"), "Check"),
+        ("tests/fixtures/satellite-loop", Some("cubeAt"), "TableSums"),
+        ("tests/fixtures/control-arrays/heaplive", None, "Heaplive"),
     ] {
         // Arrange
         let temp = tempfile::tempdir().unwrap();
@@ -4308,6 +4308,16 @@ fn a_profile_adds_up_over_every_contract() {
             .filter_map(|l| l.split_once(" runs ")?.1.split_once(" gas")?.0.trim().parse::<u64>().ok()).sum();
         assert_eq!(listed, total, "{path}: {log}");
         assert!(missing.contains("no frame `absent`"), "{missing}");
+
+        // The check of the codes is there for a bundle and goes with it.
+        let checked = dir.join(format!(".tarn/out/{codes}Codes.sol"));
+        assert_eq!(checked.exists(), satellite.is_some(), "{path}");
+        if let Some(text) = satellite.map(|_| fs::read_to_string(&checked).unwrap()) {
+            for file in [format!("{name}.hex"), "sat_0.hex".into()] {
+                let code = evmrun::from_hex(fs::read_to_string(dir.join(".tarn/out").join(&file)).unwrap().trim());
+                assert!(text.contains(&evmrun::to_hex(&evmrun::keccak(&code))), "{file}: {text}");
+            }
+        }
     }
 }
 

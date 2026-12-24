@@ -29,6 +29,7 @@ the corresponding Solidity caller.
 | `.tarn/out/<name>.sol` | Standalone Solidity export for a single runtime |
 | `.tarn/Statements.lean` | The final Lean statement |
 | `bundle.json` | Linked modules, routes, digests and addresses |
+| `.tarn/out/<Name>Codes.sol` | For a bundle or a runtime with a ROM, `verify` of every code hash that the theorem assumes |
 
 A project with `kind = "tx"` writes `out/<Name>.abi.json`, `out/I<Name>.sol`
 and `out/<Name>Deploy.sol` instead. [TxProbe.lean](../../src/project/TxProbe.lean)
@@ -127,6 +128,12 @@ The deployment script checks the proxy, creation inputs and code
 hashes. Plain `tarn deploy` performs a local simulation.
 Broadcasting needs an explicit request, RPC endpoint and signer.
 Check the selected account and chain before broadcasting.
+
+The generated `<Name>Codes.verify` compares `EXTCODEHASH` of Main and of each
+dependency with the build and reverts with `CodeMismatch`. Main can be at any
+address, so the caller names it. A dependency must be at the one address that
+Main's code calls: the right code elsewhere is a mismatch too. The library is
+not part of any proof.
 
 The theorem assumes exact code at the dependency addresses on every
 call. A deployment-time check observes one point in time.
