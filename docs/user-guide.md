@@ -1367,10 +1367,27 @@ fork = "glamsterdam"
 | `"osaka"` | 200 gas |
 
 `fork` changes that price alone. It selects no opcodes, and the theorem is about
-the same EVM model with either. The build never saves bytes at the cost of a
-call that succeeds, so both forks often give the same bytecode. It passes the
-price to the optimizer as `--byte-gas`, an option of the low-level `tarn lean`
-that `tarn build` itself does not take.
+the same EVM model with either. By default the build never saves bytes at the
+cost of a call that succeeds, so both forks often give the same bytecode. It
+passes the price to the optimizer as `--byte-gas`, an option of the low-level
+`tarn lean` that `tarn build` itself does not take.
+
+A contract that is too large for its limit, or that is deployed often and
+called rarely, can ask for the fewest bytes instead:
+
+```toml
+opt = "size"
+```
+
+`tarn build --opt size` does the same once, and `"gas"` is the default. What the
+code holds more than once, such as a helper that several methods inline, is then
+there once, and each place that had a copy jumps to it and back. One such call
+costs at most 33 gas. A helper can end up in several parts, each with a call of
+its own, where its copies were not laid out alike.
+[tests/outline](../tests/outline/README.md) has the bytes and the gas of both
+builds. The theorem is the same. `tarn audit --ethlib` takes such code unless
+immutable words or an embedded contract follow it in the account: then build
+with `opt = "gas"`.
 
 What follows an `if` runs after either side. By default the code has it twice,
 which saves the jumps. A method where that would repeat more than 256 steps
@@ -1929,6 +1946,10 @@ others `tarn audit --ethlib=assume` writes
 copies the code of accounts passes with the premise `blank`: the model's chain
 function has none, so that EthLib answers each copy. Together with immutable
 words that premise would contradict the theorem's own, and needs `=assume` too.
+Code built with `opt = "size"` jumps back to an address from the stack, which
+the scan does not follow. That is no matter where nothing follows the code. With
+immutable words or an embedded contract behind it the audit refuses it before any
+proof, and asks for a build with `opt = "gas"`.
 
 `--fork` takes `osaka`, which is the default and also goes by EthLib's name
 `fusaka`, or `glamsterdam`. It has nothing to do with `fork` in `Tarn.toml`,
