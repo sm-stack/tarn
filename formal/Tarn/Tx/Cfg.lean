@@ -8,7 +8,7 @@
 
    A label has one entry state, and the return address in shared code is part
    of it. So a region that is called from two places needs a label for each,
-   over the same bytes. The reader makes no program of this form yet. -/
+   over the same bytes. `Follows` ties a program to the entry of a source. -/
 import Tarn.Tx.Flow
 
 namespace Tarn.Tx.DAG
@@ -57,6 +57,11 @@ def Program.runWith (p : Program) (image args : List Nat) : Tx (List Nat) := fun
 
 /-- A program whose code is all of the account's. -/
 def Program.run (p : Program) : Tx (List Nat) := p.runWith [] []
+
+/-- An entry is a program of one block. -/
+def Entry.program (a : Entry) : Program := ⟨a.nodes,[⟨a.body,.stop⟩]⟩
+
+theorem Program.of_entry (a : Entry) : a.program.runWith = a.runWith := rfl
 
 /-! ### The check -/
 
@@ -119,8 +124,12 @@ def Program.starts (p : Program) (info : Trie Info) : Bool :=
   !p.blocks.isEmpty && (info.get (p.blocks.length-1)).any fun i =>
     decide (i.entry = ⟨0,[],[]⟩) && i.goal.isNone && i.low.isEmpty
 
+/-- For a code with `l.image` bytes of image after it and any words after those. -/
+def Program.acceptsWith (p : Program) (w : Witness) (l : Layout) (info : Trie Info) (code : List Nat) : Bool :=
+  upper p.nodes w && p.starts info && stretchOk p.nodes w l code info p.blocks p.blocks.length
+
 def Program.accepts (p : Program) (w : Witness) (l : Layout) (info : Trie Info) (code : List Nat) : Bool :=
-  upper p.nodes w && decide (l.image = 0) && p.starts info && stretchOk p.nodes w l code info p.blocks p.blocks.length
+  decide (l.image = 0) && p.acceptsWith w l info code
 
 /-! ### Soundness -/
 
@@ -134,6 +143,20 @@ theorem stretch_join : ∀ {bs : List Block} (m : Nat) {n : Nat}, stretchOk g w 
   | b::bs,m+1,n,h,h' => by
     simp only [List.take_succ_cons,← Nat.add_assoc,stretchOk,Bool.and_eq_true] at h ⊢
     exact ⟨h.1,stretch_join m h.2 h'⟩
+
+/-- One block and then the others. -/
+theorem stretch_cons {b : Block} {bs n} (h : blockOk g w l code info n b = true)
+    (rest : stretchOk g w l code info bs n = true) : stretchOk g w l code info (b::bs) (n+1) = true := by
+  simp only [stretchOk,h,rest,Bool.and_self]
+
+/-- A block whose three checks are declarations of their own. That of the body
+    may be in the parts of `Parts`, which lose nothing where they meet. -/
+theorem block_of {b : Block} {n i} (at_ : info.get n = some i)
+    (body : checkFrom none g w l code b.body i.low i.entry i.out = true)
+    (exit : Exit.ok g w code info n i b.body.still (kept g b.body.binds i.low) b.exit = true)
+    (quiet : (!i.deaf || (b.body.deaf && b.exit.targets.all fun t => (info.get t).any (·.deaf))) = true) :
+    blockOk g w l code info n b = true := by
+  simp only [blockOk,at_,Option.any_some,body,exit,quiet,Bool.and_self]
 
 private theorem all_low {cd e} {fs xs : List Nat} (h : xs.all (elem · fs) = true) (lo : Low g cd e fs) :
     Low g cd e xs := by
@@ -234,16 +257,38 @@ theorem blocks_ok (v : Valid g w) (cd) : ∀ (bs : List Block), stretchOk g w l 
     · rename_i ne
       exact ih n i (Nat.lt_of_le_of_ne (Nat.le_of_lt_succ lt) ne) hi ex k size hk
 
+/-- The code with any image of the given length and any words after it. -/
+theorem Program.runs_of {p : Program} (v : Valid p.nodes w) (start : p.starts info = true)
+    (ok : stretchOk p.nodes w l code info p.blocks p.blocks.length = true)
+    (image args : List Nat) (size : image.length = l.image) (cd pre) :
+    Runs cd pre (code ++ (image ++ args)) (p.runWith image args cd pre) := by
+  simp only [starts,Bool.and_eq_true,decide_eq_true_eq,Option.any_eq_true,Option.isNone_iff_eq_none,
+    List.isEmpty_iff,Bool.not_eq_true',List.isEmpty_eq_false_iff] at start
+  obtain ⟨some,i,hi,⟨entry,goal⟩,low⟩ := start
+  exact blocks_ok v cd p.blocks ok _ i (Nat.sub_lt (List.length_pos_iff.mpr some) Nat.one_pos) hi ⟨[],image,args⟩
+    (fun _ _ => .halts) size (by simp [goal]) Kernel.noEnv pre ⟨0,[],fun _ => 0⟩ (low ▸ .nil)
+    (fun _ => Nat.zero_lt_succ _) (entry ▸ ⟨rfl,trivial,memOk_nil' _⟩)
+
+theorem Program.verifiedWith {p : Program} (h : p.acceptsWith w l info code = true)
+    (image args : List Nat) (size : image.length = l.image) (cd pre) :
+    Runs cd pre (code ++ (image ++ args)) (p.runWith image args cd pre) := by
+  simp only [acceptsWith,Bool.and_eq_true] at h
+  exact p.runs_of (upper_ok h.1.1) h.1.2 h.2 image args size cd pre
+
 /-- Whatever the caller, the block and its state, `code` does what `p` says. -/
 theorem Program.verified {p : Program} (h : p.accepts w l info code = true) (cd pre) :
     Runs cd pre code (p.run cd pre) := by
-  simp only [accepts,starts,Bool.and_eq_true,decide_eq_true_eq,Option.any_eq_true,Option.isNone_iff_eq_none,
-    List.isEmpty_iff,Bool.not_eq_true',List.isEmpty_eq_false_iff] at h
-  obtain ⟨⟨⟨u,size⟩,some,i,hi,⟨entry,goal⟩,low⟩,ok⟩ := h
-  have run := blocks_ok (upper_ok u) cd p.blocks ok _ i
-    (Nat.sub_lt (List.length_pos_iff.mpr some) Nat.one_pos) hi {} (fun _ _ => .halts) size.symm (by simp [goal])
-    Kernel.noEnv pre ⟨0,[],fun _ => 0⟩ (low ▸ .nil) (fun _ => Nat.zero_lt_succ _)
-    (entry ▸ ⟨rfl,trivial,memOk_nil' _⟩)
-  rwa [Extra.full_ret] at run
+  simp only [accepts,Bool.and_eq_true,decide_eq_true_eq] at h
+  have run := p.verifiedWith h.2 [] [] h.1.symm cd pre
+  rwa [List.append_nil,List.append_nil] at run
+
+/-- `DAG.verified` once more: the check of a whole entry is that of a program
+    of one block. -/
+theorem Program.verified_entry {a : Entry} (h : DAG.accepts a w l code = true) (cd pre) :
+    Runs cd pre code (a.run cd pre) := by
+  simp only [DAG.accepts,Bool.and_eq_true,decide_eq_true_eq] at h
+  refine Program.verified (p := a.program) (w := w) (l := l) (info := .node (some {entry := ⟨0,[],[]⟩}) .nil .nil) ?_ cd pre
+  have body : checkFrom none a.nodes w l code a.body [] ⟨0,[],[]⟩ none = true := h.2
+  simp [accepts,acceptsWith,starts,stretchOk,blockOk,Exit.ok,Entry.program,Trie.get,h.1.1,h.1.2,body]
 
 end Tarn.Tx.DAG
