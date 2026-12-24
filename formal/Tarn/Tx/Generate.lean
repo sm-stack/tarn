@@ -468,6 +468,12 @@ partial def discover (a : Entry) (w : Witness) (code : List Nat) (l : Layout) :
           pure {spans := f}
     return {rest with spans := (l.key s,b)::rest.spans}
 
+/-- What Lean may use for a witness file. A list of nodes is one term, and its
+    depth grows with it: 4,589 nodes, for 20 KB of code, take under 70,000 and
+    300,000 heartbeats, and 8,000 pass within these. The largest code that
+    EIP-170 lets a contract have needs about 5,600. -/
+private def limits := "set_option maxRecDepth 131072\nset_option maxHeartbeats 1000000"
+
 def render (name : String) (code : List Nat) (hex : String) (w : Witness)
     (d : Discovery) (back := 0) (image := 0) (sites : List (Nat × Nat) := []) : String :=
   let joins := Gen.list (d.joins.map fun (pc,j) =>
@@ -475,7 +481,7 @@ def render (name : String) (code : List Nat) (hex : String) (w : Witness)
   -- Tests that fail alike lead to one stub, whose span is one.
   let spans := Gen.list (d.spans.map fun (pc,b) => s!"({pc},⟨{b.steps},{b.witness}⟩)").eraseDups
   let runtime := if hex.isEmpty then "" else s!"@[irreducible] def code : List Nat := Tarn.bytesOf {code.length} 0x{hex}\n"
-  s!"namespace {name}\nset_option maxRecDepth 65536\n{runtime}def states : List Tarn.Kernel.CState := {Gen.list (d.methods.map Gen.state)}\n" ++
+  s!"namespace {name}\n{limits}\n{runtime}def states : List Tarn.Kernel.CState := {Gen.list (d.methods.map Gen.state)}\n" ++
     s!"def witness : Witness := ⟨{Gen.list (w.low.map Gen.node)},{w.ids},\n  {Gen.list (w.mid.map Gen.node)},{w.rewrite},\n  {Gen.list (w.facts.map Gen.entry)},{w.links}⟩\n" ++
     s!"def back : Nat := {back}\ndef cuts : Layout := layout {spans} {joins}{if image == 0 && sites.isEmpty then "" else s!" {image}"}{if sites.isEmpty then "" else s!" {sites}"}\nend {name}\n"
 

@@ -4,7 +4,8 @@ namespace Created
 end Created
 open Tarn.Tx.DAG
 namespace Created
-set_option maxRecDepth 65536
+set_option maxRecDepth 131072
+set_option maxHeartbeats 1000000
 def states : List Tarn.Kernel.CState := []
 def witness : Witness := ⟨[.num 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, .num 0x0, .value, .op .iszero [2], .wvar 2, .wvar 3, .num 0xffffffffffffffffffffffffffffffffffffffff, .op .lt [6, 5], .op .iszero [7], .wvar 7, .wvar 8, .wvar 10, .num 0x1, .keccak [5, 12], .wvar 13, .num 0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef, .wvar 15, .wvar 16],[2, 3, 4, 5, 6, 7, 8, 9, 10, 1, 11, 12, 13, 14, 15, 16, 17],
   [.value, .op .iszero [0], .wvar 2, .wvar 3, .num 0xffffffffffffffffffffffffffffffffffffffff, .op .lt [4, 3], .op .iszero [5], .wvar 7, .wvar 8, .num 0x0, .wvar 10, .num 0x1, .keccak [3, 11], .wvar 13, .num 0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef, .wvar 15, .wvar 16],[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16],
