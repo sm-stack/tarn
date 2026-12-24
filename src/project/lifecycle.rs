@@ -44,7 +44,7 @@ fn a_new_tx_project_passes_every_command_and_forge_test_as_it_is() {
     let tmp = tempfile::tempdir().unwrap();
     let project = tmp.path().join("mycounter");
 
-    tarn(tmp.path(), &["init", "--tx", "mycounter"], true);
+    tarn(tmp.path(), &["init", "--tx", "mycounter", "--local"], true);
     let log = tarn(&project, &["doctor"], true);
     assert!(log.contains("OK  Tarn library ") && !log.contains("FAIL"), "{log}");
     let log = tarn(&project, &["check"], true);
@@ -75,10 +75,10 @@ fn a_new_tx_project_passes_every_command_and_forge_test_as_it_is() {
     assert!(log.contains("the constructor of Mycounter takes uint256, and 0 were given"), "{log}");
     let log = tarn(&project, &["deploy", "41"], true);
     assert!(log.contains("Wrote out/Deploy.s.sol") && log.contains("Script ran successfully"), "{log}");
-    let log = tarn(tmp.path(), &["init", "--tx", "mycounter"], false);
+    let log = tarn(tmp.path(), &["init", "--tx", "mycounter", "--local"], false);
     assert!(log.contains("Tarn.toml already exists"), "{log}");
     // The commands above have built all of the library that a project needs.
-    let log = tarn(tmp.path(), &["init", "--tx", "second"], true);
+    let log = tarn(tmp.path(), &["init", "--tx", "second", "--local"], true);
     assert!(log.contains("The Tarn library is built already") && !log.contains("minutes"), "{log}");
 
     // What Lean refuses is not compiled, and the error says what to write.
@@ -120,7 +120,7 @@ fn a_narrow_answer_is_tested_and_has_its_type() {
     let tmp = tempfile::tempdir().unwrap();
     let project = tmp.path().join("narrow");
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/narrow-answers");
-    tarn(tmp.path(), &["init", "--tx", "narrow"], true);
+    tarn(tmp.path(), &["init", "--tx", "narrow", "--local"], true);
     fs::remove_file(project.join("test/Narrow.t.sol")).unwrap();
     fs::copy(fixture.join("Main.lean"), project.join("formal/Main.lean")).unwrap();
     fs::copy(fixture.join("Narrow.t.sol"), project.join("test/Narrow.t.sol")).unwrap();
@@ -142,7 +142,7 @@ fn each_failed_forge_test_names_its_line() {
     let tmp = tempfile::tempdir().unwrap();
     let project = tmp.path().join("lines");
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/forge-lines");
-    tarn(tmp.path(), &["init", "--tx", "lines"], true);
+    tarn(tmp.path(), &["init", "--tx", "lines", "--local"], true);
     fs::copy(fixture.join("Main.lean"), project.join("formal/Main.lean")).unwrap();
     fs::copy(fixture.join("Lines.t.sol"), project.join("test/Lines.t.sol")).unwrap();
 
@@ -182,7 +182,7 @@ fn a_change_of_join_after_asks_for_a_build() {
     let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
     let tmp = tempfile::tempdir().unwrap();
     let project = tmp.path().join("joined");
-    tarn(tmp.path(), &["init", "--tx", "joined"], true);
+    tarn(tmp.path(), &["init", "--tx", "joined", "--local"], true);
     let main = project.join("formal/Main.lean");
     let counter = fs::read_to_string(&main).unwrap();
     let step = counter.replace("← caller\n", "← caller\n  if sender < 9 then sstore 7 1 else sstore 8 1\n");
@@ -275,7 +275,7 @@ fn mistakes_in_a_first_contract_get_a_hint_that_works() {
     let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
     let tmp = tempfile::tempdir().unwrap();
     let project = tmp.path().join("mycounter");
-    tarn(tmp.path(), &["init", "--tx", "mycounter"], true);
+    tarn(tmp.path(), &["init", "--tx", "mycounter", "--local"], true);
     let main = project.join("formal/Main.lean");
     let counter = fs::read_to_string(&main).unwrap();
     let edit = |from: &str, to: &str| {
@@ -382,7 +382,7 @@ fn a_proof_of_another_source_is_refused() {
     let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
     let tmp = tempfile::tempdir().unwrap();
     let project = tmp.path().join("mycounter");
-    tarn(tmp.path(), &["init", "--tx", "mycounter"], true);
+    tarn(tmp.path(), &["init", "--tx", "mycounter", "--local"], true);
     let log = tarn(&project, &["build", "--no-verify"], true);
     assert!(!log.contains("states"), "{log}");
 
@@ -449,7 +449,7 @@ fn tx_sources_finds_a_git_dependency() {
     let tmp = tempfile::tempdir().unwrap();
     let project = tmp.path().join("mycounter");
     let formal = project.join("formal");
-    tarn(tmp.path(), &["init", "--tx", "mycounter"], true);
+    tarn(tmp.path(), &["init", "--tx", "mycounter", "--local"], true);
     let library = tmp.path().join("library");
     let rev = library_repository(&library);
     let lakefile = fs::read_to_string(formal.join("lakefile.toml")).unwrap();

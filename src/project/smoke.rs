@@ -141,6 +141,32 @@ fn low_level_outputs_make_their_directory() {
     assert!(temp.path().join("new/deep/k.hex").exists() || temp.path().join("new/deep/k-loop.hex").exists());
 }
 
+/// Neither Lean nor the network is asked.
+#[test]
+fn init_says_which_library_the_project_takes() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).canonicalize().unwrap();
+    let tag = format!("v{}", env!("CARGO_PKG_VERSION"));
+    for (tx, file, path) in [(None, "Tarn.toml", root.clone()), (Some("--tx"), "formal/lakefile.toml", root.join("formal"))] {
+        for (name, flags, kept, said) in [
+            ("release", &[][..], format!("rev = \"{tag}\"\n"), format!("Tarn library: {tag} of https://github.com/sm-stack/tarn\n")),
+            ("other", &["--rev", "deadbeef"], "rev = \"deadbeef\"\n".into(), "Tarn library: deadbeef of https://github.com/sm-stack/tarn\n".into()),
+            ("local", &["--local"], format!("path = \"{}\"\n", path.display()), format!("Tarn library: the checkout {} (--local)", root.display())),
+        ] {
+            let dir = format!("{name}{}", tx.unwrap_or_default());
+            let args: Vec<_> = ["init", dir.as_str()].into_iter().chain(tx).chain(flags.iter().copied()).collect();
+
+            let log = tarn(temp.path(), &args, true);
+
+            let text = fs::read_to_string(temp.path().join(&dir).join(file)).unwrap();
+            assert!(text.contains(&kept) && log.contains(&said), "{args:?}\n{log}\n{text}");
+            assert_eq!(text.contains(root.to_str().unwrap()), name == "local", "{text}");
+            // Only where nobody chose is there something to say of the checkout.
+            assert_eq!(log.contains("This tarn was built in the checkout"), name == "release", "{log}");
+        }
+    }
+}
+
 #[test]
 fn usage_errors_exit_with_two_and_manifest_errors_with_one() {
     // Arrange
@@ -788,7 +814,7 @@ revert = ""
 "#,
         ),
     ] {
-        tarn(root, &["init", name], true);
+        tarn(root, &["init", name, "--local"], true);
         let dir = root.join(name);
         let manifest = dir.join("Tarn.toml");
         let mut config = fs::read_to_string(&manifest).unwrap();
@@ -1324,7 +1350,7 @@ fn cold_boundaries() {
         ("transform", "", "15"),
         ("fixed", "", "15"),
     ] {
-        tarn(temp.path(), &["init", name], true);
+        tarn(temp.path(), &["init", name, "--local"], true);
         let dir = temp.path().join(name);
         let array = matches!(name, "transform" | "fixed");
         let slice = matches!(name, "slice" | "masked");
@@ -1423,7 +1449,7 @@ fn code_over_the_size_limit_is_for_measuring_only() {
     // Arrange: 812 constants of 32 bytes each, in one contract.
     let temp = tempfile::tempdir().unwrap();
     let (stages, width) = (14, 58);
-    tarn(temp.path(), &["init", "big"], true);
+    tarn(temp.path(), &["init", "big", "--local"], true);
     let dir = temp.path().join("big");
     let mut source = String::from("import Tarn.Prelude\nopen Tarn.Prelude\nset_option maxHeartbeats 12000000\nset_option maxRecDepth 65536\n");
     for i in 0..stages {
@@ -1478,7 +1504,7 @@ fn code_over_the_size_limit_is_for_measuring_only() {
 // Hundreds of distinct PUSH32 constants keep the unsplit layout above
 // EIP-170 even with the optimizer enabled. The hot loop is in the ABI entry.
 fn auto_partition(root: &Path, name: &str) {
-    tarn(root, &["init", name], true);
+    tarn(root, &["init", name, "--local"], true);
     let dir = root.join(name);
     let array = name == "arrayhash";
     // Stress large relocations once. Use a low byte cap for the array/hash
@@ -1769,11 +1795,11 @@ mod projects {
 
     fn check(name: &str, source: &str, proof: &str) {
         let temp = tempfile::tempdir().unwrap();
-        tarn(temp.path(), &["init", name], true);
+        tarn(temp.path(), &["init", name, "--local"], true);
         let dir = temp.path().join(name);
         let run = |args: &[&str]| tarn(&dir, args, true);
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
-        tarn(temp.path(), &["init", name], false);
+        tarn(temp.path(), &["init", name, "--local"], false);
         let manifest = dir.join("Tarn.toml");
         let mut cases = fs::read_to_string(&manifest).unwrap();
         // These replacements for the starter have no ABI to resolve by name.
@@ -3168,7 +3194,7 @@ def demo (cd : Call) : May (List Word) := kernel_do
 fn nested_bundle(array: bool) {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
-    tarn(root, &["init", "nested"], true);
+    tarn(root, &["init", "nested", "--local"], true);
     let dir = root.join("nested");
     let block = |i| {
         (i..i + 9)
@@ -3744,7 +3770,7 @@ fn a_comment_edit_reuses_the_search() {
 fn proof_shards_are_siblings() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
-    tarn(dir, &["init", "dag"], true);
+    tarn(dir, &["init", "dag", "--local"], true);
     let root = dir.join("dag");
     tarn(&root, &["build", "--fast"], true);
     let work = root.join(".tarn");
@@ -4258,7 +4284,7 @@ def pay (n : U256) (ok : Bool) : Pure U256 := tarn_do
 fn reader_diagnostic_codes() {
     let _guard = lake_guard();
     let tmp = tempfile::tempdir().unwrap();
-    tarn(tmp.path(), &["init", "client"], true);
+    tarn(tmp.path(), &["init", "client", "--local"], true);
     let dir = tmp.path().join("client");
     let source = dir.join("src/Main.lean");
     fs::write(&source, "import Tarn.Prelude\ndef helper (x : Nat) := x\n").unwrap();
@@ -4288,7 +4314,7 @@ def add (cd : Call) : May (List Word) := kernel_do
 fn a_refusal_names_its_statement() {
     let _guard = lake_guard();
     let tmp = tempfile::tempdir().unwrap();
-    tarn(tmp.path(), &["init", "refusals"], true);
+    tarn(tmp.path(), &["init", "refusals", "--local"], true);
     let dir = tmp.path().join("refusals");
     let manifest = fs::read_to_string(dir.join("Tarn.toml")).unwrap();
     fs::write(dir.join("Tarn.toml"), manifest.split("[[").next().unwrap()).unwrap();
@@ -5035,7 +5061,7 @@ open Tarn.Surface
 #[ignore = "requires Lake"]
 fn h3_calldata_files_for_tests_and_benchmarks() {
     let temp = tempfile::tempdir().unwrap();
-    tarn(temp.path(), &["init", "starter"], true);
+    tarn(temp.path(), &["init", "starter", "--local"], true);
     let dir = temp.path().join("starter");
     fs::create_dir(dir.join("fixtures")).unwrap();
     let manifest = dir.join("Tarn.toml");
@@ -5154,7 +5180,7 @@ def start (n : Nat) : May (List Nat) := kernel_do
 #[ignore = "requires Lake and fresh kernel replay"]
 fn a_new_project_passes_every_command_as_it_is() {
     let temp = tempfile::tempdir().unwrap();
-    tarn(temp.path(), &["init", "starter"], true);
+    tarn(temp.path(), &["init", "starter", "--local"], true);
     let dir = temp.path().join("starter");
     fs::write(
         dir.join("src/Proof.lean"),
@@ -5198,7 +5224,7 @@ fn a_new_project_passes_every_command_as_it_is() {
 fn inspect_safety_reached_helpers_and_empty_entry() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
-    tarn(dir, &["init", "."], true);
+    tarn(dir, &["init", ".", "--local"], true);
     fs::write(
         dir.join("src/Helper.lean"),
         r#"import Tarn.Prelude
@@ -5278,7 +5304,7 @@ open Tarn.Surface
 fn diag_imported_expression_and_main_offset() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
-    tarn(dir, &["init", "."], true);
+    tarn(dir, &["init", ".", "--local"], true);
     let lib = dir.join("src/Math.lean");
     fs::write(&lib, "import Tarn.Surface.SurfaceAbi\nopen Tarn.Surface\ndef helper (x : U256) :=\n  x + missing\n").unwrap();
     fs::write(dir.join("src/Main.lean"), "import Math\nopen Tarn.Surface\n@[external] def add (a : U256) : Pure U256 := pure (helper a)\n").unwrap();
@@ -5323,7 +5349,7 @@ fn init_bootstraps_missing_library_build_once() {
     ] {
         fs::write(formal.join(path), "").unwrap();
     }
-    tarn(dir, &["init", "starter"], true);
+    tarn(dir, &["init", "starter", "--local"], true);
     let project = dir.join("starter");
     fs::write(
         project.join("Tarn.toml"),
@@ -5549,7 +5575,7 @@ open Tarn.Surface
 fn dx6b_effects() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
-    tarn(dir, &["init", "."], true);
+    tarn(dir, &["init", ".", "--local"], true);
     for read in ["wordAt 4", "Pure.wordAt 4"] {
         fs::write(
             dir.join("src/Main.lean"),

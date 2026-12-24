@@ -13,7 +13,7 @@ fn audit_rejects_hidden_tokens_and_shadow_declarations() {
     let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join("shadow");
-    tarn(tmp.path(), &["init", "shadow"], true);
+    tarn(tmp.path(), &["init", "shadow", "--local"], true);
     let main = dir.join("src/Main.lean");
     let good = fs::read_to_string(&main).unwrap();
     let hole = concat!("sor", "ry");
@@ -176,7 +176,7 @@ fn audit_rejects_each_modified_pin_in_another_checkout() {
     for path in ["lean-toolchain", "lakefile.toml"] {
         fs::copy(Path::new("formal").join(path), formal.join(path)).unwrap();
     }
-    tarn(root, &["init", "client"], true);
+    tarn(root, &["init", "client", "--local"], true);
     let dir = root.join("client");
     fs::write(dir.join("Tarn.toml"), "name = 'client'\ntarn_path = '..'\n").unwrap();
     for &(name, _) in pins::all() {
@@ -286,7 +286,7 @@ fn satellite_deployment_and_failure_trace() {
 fn audit_checks_the_compiled_type_even_with_identical_source() {
     let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
     let tmp = tempfile::tempdir().unwrap();
-    tarn(tmp.path(), &["init", "compiled"], true);
+    tarn(tmp.path(), &["init", "compiled", "--local"], true);
     let dir = tmp.path().join("compiled");
     let early = tarn(&dir, &["audit", "--claim", "Statements.Verified.bytecode"], false);
     assert!(early.contains("Run tarn build first"), "{early}");
@@ -332,7 +332,7 @@ fn audit_rejects_reserved_roots() {
     let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join("pin");
-    tarn(tmp.path(), &["init", "pin"], true);
+    tarn(tmp.path(), &["init", "pin", "--local"], true);
     // Reserved root module names under src/ must be rejected before audit proceeds.
     fs::create_dir_all(dir.join("src/Tarn")).unwrap();
     fs::write(dir.join("src/Tarn/Sneaky.lean"), "def x := 1\n").unwrap();
@@ -676,7 +676,7 @@ fn tx_audit_rejects_an_instance_over_library_types() {
 fn audit_rejects_an_instance_over_library_types() {
     let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
     let tmp = tempfile::tempdir().unwrap();
-    tarn(tmp.path(), &["init", "summed"], true);
+    tarn(tmp.path(), &["init", "summed", "--local"], true);
     let dir = tmp.path().join("summed");
     let main = "import Tarn.Prelude\nopen Tarn.Surface\n\n@[external]\ndef add (a b : U256) : Pure U256 := do\n  \
                 let _ : HAdd U256 U256 (Pure U256) := ⟨fun a _ => pure a⟩\n  let sum ← a + b\n  return sum\n";
@@ -698,7 +698,7 @@ fn audit_rejects_an_instance_over_library_types() {
 fn audit_takes_what_the_dispatcher_and_the_reader_make() {
     let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
     let tmp = tempfile::tempdir().unwrap();
-    tarn(tmp.path(), &["init", "held"], true);
+    tarn(tmp.path(), &["init", "held", "--local"], true);
     let dir = tmp.path().join("held");
     let main = "import Tarn.Prelude\nopen Tarn.Surface\n\n\
         def level [CallCtx] (proof : CallArray Bytes32) (leaf : Bytes32) : Bytes32 :=\n  \
@@ -1346,7 +1346,7 @@ fn claims_enter_the_private_part_of_a_module() {
 fn claims_of_a_stateless_project() {
     let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
     let tmp = tempfile::tempdir().unwrap();
-    tarn(tmp.path(), &["init", "plain"], true);
+    tarn(tmp.path(), &["init", "plain", "--local"], true);
     let dir = tmp.path().join("plain");
     fs::write(dir.join("src/Lib.lean"), "import Tarn.Prelude\ndef Lib.fits (x : Nat) : Prop := x < Tarn.W ∨ True\n").unwrap();
     fs::write(dir.join("src/Spec.lean"), "import Lib\ntheorem Spec.small (x : Nat) : Lib.fits x := .inr trivial\n").unwrap();
