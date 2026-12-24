@@ -1,0 +1,203 @@
+# The math of Uniswap v3 beside the original
+
+The libraries that a pool of [Uniswap v3](https://github.com/Uniswap/v3-core)
+(Uniswap Labs) computes with, in Lean, and two builds of the original pool to
+measure against. This is the first stage: the pool itself, its ticks,
+positions and oracle are not here yet. The licence is GPL-2.0-or-later and not
+that of this repository, and the two files of FullMath are under MIT: see
+[LICENSE](LICENSE).
+
+| File | From | What it has |
+| --- | --- | --- |
+| [FullMath.lean](formal/FullMath.lean) | FullMath.sol | `a * b / d` through 512 bits. It needs nothing else of this directory |
+| [FullMathProof.lean](formal/FullMathProof.lean) | | That it is exact |
+| [BitMath.lean](formal/V3/BitMath.lean) | BitMath.sol | The highest and the lowest bit, with CLZ |
+| [TickMath.lean](formal/V3/TickMath.lean) | TickMath.sol | The price at a tick and back |
+| [SqrtPriceMath.lean](formal/V3/SqrtPriceMath.lean) | SqrtPriceMath.sol | Amounts between two prices and the price after an amount |
+| [SwapMath.lean](formal/V3/SwapMath.lean) | SwapMath.sol | One step of a swap |
+| [UnsafeMath.lean](formal/V3/UnsafeMath.lean), [LiquidityMath.lean](formal/V3/LiquidityMath.lean) | the same | A quotient rounded up, and liquidity with its change |
+| [Main.lean](formal/Main.lean) | | Each of the 15 functions as a method, to compare it by itself |
+
+## Two builds of the original
+
+- **B0** is the pool as deployed: the creation code in the npm package
+  `@uniswap/v3-core` 1.0.1, from solc 0.7.6 with 800 runs. Its hash is the
+  `POOL_INIT_CODE_HASH` that the factory on mainnet puts into the address of
+  every pool, and `make fetch` fails where it is another.
+- **B1** is the `0.8` branch of the original at
+  `6562c52e8f75f0c10f9deaf44861847585fc8129`, from solc 0.8.34 via IR for Osaka
+  without metadata. That is a copy with another pragma.
+
+| Bytes of the pool | B0 | B1, 200 runs | B1, 625 runs | B1, 800 runs |
+| --- | ---: | ---: | ---: | ---: |
+| creation | 22,728 | **21,757** | 22,121 | 22,347 |
+| runtime | 22,142 | **21,097** | 21,461 | 21,687 |
+
+`make baseline` sends both the same calls and asks for the same answers. Gas of
+one call in a transaction of its own, under Osaka. The gas of the tokens and of
+the callbacks is in it and the 21,000 of the transaction are not:
+
+| Osaka | B0 | B1, 200 runs | B1, 625 runs | B1, 800 runs |
+| --- | ---: | ---: | ---: | ---: |
+| creation, the frame alone | 4,473,561 | **4,264,482** | 4,337,401 | 4,382,676 |
+| initialize | **51,968** | 52,095 | 52,020 | 52,008 |
+| mint, around the price | 299,483 | 298,106 | 297,682 | **297,625** |
+| mint, again | 111,232 | 109,687 | 109,187 | **109,181** |
+| mint, below the price | 143,992 | 143,085 | 142,764 | **142,725** |
+| swap, within a tick | 112,608 | 110,196 | 109,848 | **109,830** |
+| swap, exact output | 109,580 | 108,038 | 107,642 | **107,624** |
+| swap, over a tick | 142,140 | 139,952 | 139,549 | **139,501** |
+| swap, to a limit | 161,068 | 159,386 | 158,920 | **158,842** |
+| flash | 83,006 | 81,661 | **81,425** | **81,425** |
+| burn, a part | 119,562 | 119,032 | **118,872** | **118,872** |
+| burn, all | 135,236 | 134,604 | 134,353 | **134,347** |
+| burn, too much, reverts | **21,657** | 21,878 | 21,852 | 21,852 |
+| collect | 48,106 | 47,427 | **47,338** | **47,338** |
+| slot0 | 5,811 | **5,754** | 5,761 | 5,761 |
+| liquidity | 5,507 | **5,439** | 5,445 | 5,445 |
+
+## Results
+
+Gas of one call to the contract with the 15 methods, less that of the same call
+to a code that is only STOP. B1 is a contract with the same methods over the
+original's libraries. Both answer the same. **Bold** is the lowest of a row.
+What the entry spends to find the method is in every figure, and a pool will
+not spend it.
+
+| Osaka | Tarn | B1, 200 runs | B1, 800 runs | Tarn against the lower |
+| --- | ---: | ---: | ---: | ---: |
+| mulDiv, of 256 bits | **203** | 572 | 572 | -64.5% |
+| mulDiv, of 512 bits | **552** | 818 | 818 | -32.5% |
+| mulDivRoundingUp, of 512 bits | **613** | 745 | 745 | -17.7% |
+| mulDiv, too large, reverts | **184** | 536 | 536 | -65.7% |
+| divRoundingUp | **158** | 277 | 277 | -43.0% |
+| mostSignificantBit | **195** | 780 | 780 | -75.0% |
+| leastSignificantBit | **228** | 825 | 825 | -72.4% |
+| getSqrtRatioAtTick, 0 | **1,045** | 1,070 | 1,049 | -0.4% |
+| getSqrtRatioAtTick, 60 | **1,109** | 1,252 | 1,231 | -9.9% |
+| getSqrtRatioAtTick, -200040 | **1,173** | 1,335 | 1,314 | -10.7% |
+| getSqrtRatioAtTick, 524287 | **1,329** | 1,685 | 1,664 | -20.1% |
+| getTickAtSqrtRatio, between two ticks | **2,088** | 2,430 | 2,400 | -13.0% |
+| getTickAtSqrtRatio, at a tick | **2,084** | 2,412 | 2,382 | -12.5% |
+| getNextSqrtPriceFromInput, token0 | **705** | 1,199 | 1,178 | -40.2% |
+| getNextSqrtPriceFromInput, token1 | **480** | 913 | 904 | -46.9% |
+| getNextSqrtPriceFromOutput, token0 | **729** | 1,353 | 1,338 | -45.5% |
+| getNextSqrtPriceFromOutput, token1 | **533** | 950 | 938 | -43.2% |
+| getAmount0Delta, rounded up | **733** | 946 | 940 | -22.0% |
+| getAmount1Delta, rounded up | **583** | 895 | 895 | -34.9% |
+| getAmount0Delta, signed | **849** | 1,107 | 1,107 | -23.3% |
+| getAmount1Delta, signed | **675** | 730 | 709 | -4.8% |
+| addDelta, more | 503 | **465** | **465** | +8.2% |
+| addDelta, less | 572 | **486** | **486** | +17.7% |
+| computeSwapStep, input to the target, token1 | **1,811** | 2,247 | 2,220 | -18.4% |
+| computeSwapStep, input to the target, token0 | **1,834** | 2,178 | 2,163 | -15.2% |
+| computeSwapStep, input ends, token1 | **2,103** | 2,720 | 2,660 | -20.9% |
+| computeSwapStep, input ends, token0 | **2,567** | 3,033 | 3,006 | -14.6% |
+| computeSwapStep, output to the target, token1 in | **1,744** | 2,114 | 2,087 | -16.4% |
+| computeSwapStep, output ends, token1 in | **2,576** | 3,198 | 3,159 | -18.5% |
+| computeSwapStep, output ends, token0 in | **2,217** | 2,588 | 2,543 | -12.8% |
+| Runtime bytes of the 15 methods | 9,395 | **5,506** | 5,517 | +70.6% |
+
+How to read them:
+
+- Every function but `addDelta` takes less gas than in either build of B1. The
+  whole range is in the table: a tick with no bit set is within 1% of B1.
+- `addDelta` loses by 38 and 86 gas. The source negates, casts and adds with a
+  check of its own for each, as Solidity 0.8 does.
+- The code is 71% longer. A function that others call is written out in each
+  of them here, and `mulDiv` is in seven of the 15 methods. solc has it once.
+- `opt = "size"` finds shared bodies that would bring the runtime to 7,468
+  bytes. The generator of the proof does not follow the code that uses them,
+  so the build falls back to the one of 9,395 bytes that this table has.
+
+## What is checked by running
+
+`make compare` sends the same calldata to Tarn's proved bytes and to B1 and
+asks for the same end and the same bytes. None differs:
+
+- Eight fuzz tests of 5,000 runs each, with a fixed seed. They cover all 15
+  methods, with inputs of every size, prices next to the price of a tick,
+  words that are none of their types and calldata that is too short.
+- Chosen edges: 14 words in every place of `mulDiv`, every bit by itself, both
+  ends of the ticks and of the prices, and steps with a fee of 100% and more.
+- `test_mix` counts how many of 1,000 random inputs return, so that answers
+  are compared and not reverts alone: 829 of `mulDiv`, 691 and 495 of the two
+  next prices, and all of `getAmount0Delta` and `computeSwapStep`.
+
+The functions are those of the `0.8` branch, and so are their reverts. B0 has
+other ones where 0.8 checks a sum or a cast.
+
+## What is proved
+
+`tarn build` proves these with axioms `[propext, Quot.sound]` alone:
+
+- `Verified.bytecode`: the runtime computes `dispatch` of Main.lean, for every
+  call.
+- `Verified.encodedCall`: calldata as Solidity encodes it reaches the method
+  with those arguments.
+
+[FullMathProof.lean](formal/FullMathProof.lean) says what the source of
+FullMath computes, for all words `a`, `b` and `d`, with the same two axioms:
+
+| Theorem | Says |
+| --- | --- |
+| `mulDiv_exact` | `mulDiv a b d` returns `a * b / d` rounded down if `d` is not 0 and the quotient is below 2^256. If not it reverts with no data |
+| `mulDivRoundingUp_exact` | The same with the quotient rounded up |
+| `mulDivRound_exact` | Both, by a flag |
+
+What this does not cover:
+
+- TickMath, SqrtPriceMath, SwapMath, BitMath and LiquidityMath have no theorem
+  about their source. That they equal the original is tested, as above, and not
+  proved, and nothing is said of how close a price is to `1.0001^tick`.
+- Gas is outside the model.
+
+## Time and memory
+
+One process at a time, with `LEAN_NUM_THREADS=1`, on an Apple Silicon Mac with
+other work on it. The memory is the peak of the largest process and that of all
+together.
+
+| Stage | Time | Peak memory |
+| --- | ---: | ---: |
+| `tarn build --no-verify` | 196 s | 1,989 / 2,251 MB |
+| `tarn build --proof-only` | 224 s | 3,247 / 3,356 MB |
+| `lake build +FullMathProof` | 2 s | 1,387 / 1,446 MB |
+| `leanchecker --fresh FullMathProof` | 66 s | 1,515 / 1,570 MB |
+| `tarn audit`, with a fresh replay of all proofs | 286 s | 3,177 / 3,224 MB |
+
+## How the source differs from the Solidity
+
+- `mulDiv` finds the high word and tests it as the original does.
+  `mulDivRoundingUp` adds the rounding without a branch.
+- `getAmount1Delta` shifts the two words of the product by 96 bits where the
+  original divides by 2^96 through `mulDiv`.
+- `computeSwapStep` and the two functions for the next price share what their
+  cases have in common, and pass on in a flag what differs.
+- `once` divides a word by 1. The compiler writes a `let` out at each use, and
+  what a checked operation returns has a name. This costs 8 gas for each and
+  keeps the proof small: with fewer names `computeSwapStep` alone needs more
+  than 4 GB.
+
+## Reproduce
+
+From the root run `make build lean` once, then here:
+
+```sh
+make check      # Build, theorems and the proof about mulDiv. No network
+make fetch      # Both baselines, compared with the hashes here
+make reference  # B1 from solc 0.8.34, and the sizes
+make baseline   # B0 beside B1
+make compare    # Tarn beside B1: edges, fuzzed inputs and the gas table
+make audit      # `tarn audit` with a fresh replay of the proofs
+```
+
+`make reference` needs solc 0.8.34 where svm puts it, or `SOLC=<path>`.
+
+## License and attribution
+
+No source or test of the original is in this repository. `make fetch` downloads
+what is named above, compares each file with
+[upstream.sha256](reference/upstream.sha256) and puts it where git ignores it.
+[Harness.sol](reference/src/Harness.sol) is ours and calls the original's
+libraries.
