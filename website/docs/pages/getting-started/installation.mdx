@@ -97,10 +97,10 @@ tarn_git = "https://github.com/sm-stack/tarn.git"
 tarn_rev = "<full commit SHA>"
 ```
 
-Run `tarn build` once to fetch the dependency, then `tarn doctor`. Lake uses
-the repository's `formal` subdirectory and records its revision in
-`.tarn/lake-manifest.json`. Commit `Tarn.toml` and `src/`. Build output
-stays under `.tarn/`.
+Run `tarn build` once to fetch the dependency, then `tarn doctor`. Tarn
+builds the repository's `formal` subdirectory once in `~/.cache/tarn/lib`,
+for all projects that pin the same sources. Commit `Tarn.toml` and `src/`.
+Other build output stays under `.tarn/`.
 
 :::warning[Builds run code]
 Lean elaboration and Lake can execute project code. Review a third-party

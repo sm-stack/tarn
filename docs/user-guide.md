@@ -116,10 +116,11 @@ tarn_rev = "<full commit SHA>"
 ```
 
 Run `tarn build` once to fetch the dependency, then `tarn doctor`.
-Lake uses the repository's `formal` subdirectory and records its revision
-in `.tarn/lake-manifest.json`. The CLI bootstraps the download with its
-own Lean pin. With a local checkout, `tarn_path` points to the repository
-root and the checkout supplies the pin. Commit `Tarn.toml` and `src/`.
+Tarn takes the repository's `formal` subdirectory and builds it once for
+all projects that pin the same sources, in the
+[library store](#the-library-store). The CLI bootstraps the download with
+its own Lean pin. With a local checkout, `tarn_path` points to the
+repository root and the checkout supplies the pin. Commit `Tarn.toml` and `src/`.
 Build output stays under `.tarn/`.
 
 ## Test a boundary
@@ -896,6 +897,26 @@ the one a build with `--no-cache` gives.
 comments and blank lines. Lean checks it again whenever the compiled export
 changed, which it does when a declaration moves to another line. `tarn
 audit` replays every module as before. No result of a check is cached.
+
+### The library store
+
+For a project with `tarn_git`, the library lives in `~/.cache/tarn/lib`, or
+in `$XDG_CACHE_HOME/tarn/lib`. An entry is named by the digest of its
+sources, built once under a file lock and then read-only. It takes some 550
+MB, and more with the native proof generator that `TARN_GEN_WORKER=1` adds.
+Each command hashes the sources against that name, and the compiled files
+against a list made after the build. It stops at any difference and prints
+how to remove the entry. Nothing is repaired or deleted by itself.
+
+`TARN_STORE=<absolute path>` puts the store elsewhere. `TARN_STORE=0` has
+Lake clone and build the library in `.tarn/.lake` of each project. That
+directory is not used with the store, and you can delete an old one.
+
+The check finds damage and edits. It cannot find a process of your own user
+that replaces a compiled file and its line in the list, so keep the store
+away from builds you do not trust. `tarn audit` still compares the sources
+to its pins. Stateful projects declare the library in their own
+`formal/lakefile.toml` and do not use the store.
 
 To compare proof generation, run `TARN_GEN_WORKER=1 tarn build` in
 `benchmarks/curve-stableswap`, `benchmarks/nitro-p384/test/layout`,

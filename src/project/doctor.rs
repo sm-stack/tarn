@@ -5,6 +5,10 @@ const GIT_FORMAL: &str = ".tarn/.lake/packages/tarn/formal";
 
 impl Project {
     pub(super) fn ensure_formal(&self) -> Result<()> {
+        if let Some(entry) = &self.stored {
+            let worker = env::var("TARN_GEN_WORKER").as_deref() == Ok("1");
+            return if entry.ready(worker) { Ok(()) } else { entry.build(worker) };
+        }
         let dir = self.formal(Path::new(".."))?;
         if !dir.join(".lake/build").try_exists()? {
             println!("Building Tarn library in {}", dir.display());
@@ -23,7 +27,7 @@ impl Project {
                 .canonicalize()
                 .map_err(|e| format!("check tarn_path in Tarn.toml ({e})").into()),
             (None, Some(url), Some(rev)) if !url.trim().is_empty() && !rev.trim().is_empty() => {
-                Ok(root.join(GIT_FORMAL))
+                Ok(self.stored.as_ref().map_or_else(|| root.join(GIT_FORMAL), store::Entry::formal))
             }
             _ => Err("set either tarn_path or both tarn_git and tarn_rev in Tarn.toml".into()),
         }
@@ -32,7 +36,7 @@ impl Project {
     pub(super) fn dependency(&self, root: &Path) -> Result<String> {
         let dir = self.formal(root)?;
         let spec = match (&self.tarn_git, &self.tarn_rev) {
-            (Some(url), Some(rev)) => format!(
+            (Some(url), Some(rev)) if self.stored.is_none() => format!(
                 "git = {}\nrev = {}\nsubDir = \"formal\"",
                 toml::Value::String(url.clone()),
                 toml::Value::String(rev.clone())
@@ -60,7 +64,7 @@ impl Project {
             return Ok(false);
         };
         Ok(match (&self.tarn_git, &self.tarn_rev) {
-            (Some(url), Some(rev)) => {
+            (Some(url), Some(rev)) if self.stored.is_none() => {
                 pkg["type"] == "git"
                     && pkg["url"] == *url
                     && pkg["inputRev"] == *rev
@@ -128,7 +132,10 @@ fn locate() -> Result<PathBuf> {
         }
         Ok(dir.canonicalize().map_err(|e| format!("check the path of tarn in formal/lakefile.toml ({e})"))?)
     } else if Path::new("Tarn.toml").exists() {
-        let project: Project = toml::from_str(&fs::read_to_string("Tarn.toml")?)?;
+        let mut project: Project = toml::from_str(&fs::read_to_string("Tarn.toml")?)?;
+        if let (Some(url), Some(rev)) = (&project.tarn_git, &project.tarn_rev) {
+            project.stored = store::Entry::noted(Path::new(".tarn"), url, rev)?;
+        }
         if project.tarn_git.is_some() && !project.resolved(Path::new("."))? {
             return Err("Git dependency unresolved. Run tarn build to fetch tarn_rev".into());
         }
