@@ -216,6 +216,13 @@ pub(super) fn probe(modules: &[&str], step: &str) -> Result<String> {
     Ok(String::from_utf8(out)?)
 }
 
+/// An error of the proof of a code that shares parts, and the build to try.
+fn shared(e: Box<dyn std::error::Error>, sites: bool) -> Box<dyn std::error::Error> {
+    let said = e.to_string();
+    if !sites || e.is::<diag::Failure>() || !said.contains("Statements.lean") { return e; }
+    format!("{said}\nThe code has shared parts (opt = \"size\"). If its own proof fails and not yours, 'tarn build --opt gas' makes a code without them.").into()
+}
+
 impl Asked {
     /// The flags of a command over what the manifest says.
     fn take(mut self, args: &[String]) -> Result<Self> {
@@ -301,6 +308,7 @@ impl TxProject {
         if done.is_ok() && matches!(cmd, "inspect" | "audit" | "ship") {
             liveness::warn();
         }
+        let done = done.map_err(|e| if matches!(cmd, "verify" | "audit" | "export" | "ship") { shared(e, Path::new(ethlib::SITES).exists()) } else { e });
         match (done, moved(Path::new(".lake"), &self.join_key())) {
             (Err(e), Some(said)) if matches!(cmd, "verify" | "audit" | "export") && !e.is::<diag::Failure>() => Err(format!("{e}\n{said}").into()),
             (done, _) => done,
@@ -561,6 +569,16 @@ mod tests {
             assert_eq!(asked("", flags), None, "{flags:?}");
         }
         assert_eq!(asked("opt = \"bytes\"", &[]), None);
+    }
+
+    #[test]
+    fn a_failed_proof_of_shared_code_names_the_build_to_try() {
+        let hint = "tarn build --opt gas";
+        let said = |text: &str, sites| shared(text.into(), sites).to_string();
+
+        assert!(said("error: Statements.lean:9:0: maximum recursion depth", true).contains(hint));
+        assert!(!said("error: Statements.lean:9:0: maximum recursion depth", false).contains(hint));
+        assert!(!said("cannot run lake", true).contains(hint));
     }
 
     #[test]

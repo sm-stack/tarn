@@ -56,7 +56,7 @@ impl PlanLine {
 
 /// Keep the existing slice API for CLI consumers. Only materialize the
 /// wire strings when a finished plan is read.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Plan {
     lines: Vec<PlanLine>,
     wire: OnceCell<Vec<String>>,

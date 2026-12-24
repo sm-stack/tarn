@@ -149,8 +149,16 @@ pub struct Outlined {
 }
 
 impl Structured {
-    /// Share what the code holds more than once. None where nothing is.
+    /// Share what the code holds more than once. None where nothing is. With
+    /// an error the code is as it was.
     pub fn outline(&mut self) -> Result<Option<Outlined>, String> {
+        let mut new = self.clone();
+        let done = new.share()?;
+        if done.is_some() { *self = new; }
+        Ok(done)
+    }
+
+    fn share(&mut self) -> Result<Option<Outlined>, String> {
         // A table of jump targets would have to move with them.
         if self.objects || !self.calls.is_empty() || self.marks.iter().any(|(_, mark)| matches!(mark, Mark::Ways(_))) {
             return Ok(None);

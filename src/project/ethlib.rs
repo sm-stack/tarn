@@ -227,7 +227,7 @@ impl Test {
 
 /// What a build for size writes beside code with shared parts, and any other
 /// build removes.
-const SITES: &str = "../out/Witness.sites";
+pub(super) const SITES: &str = "../out/Witness.sites";
 
 /// The test for a code, or why there is none. With `Assumed` none is needed.
 pub(super) fn scan(target: Target, code: &[u8], embedded: &[u8], immutables: usize) -> Result<Option<Test>> {

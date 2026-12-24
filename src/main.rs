@@ -1219,7 +1219,14 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
         }
         // Layouts are compared as they are: the copies that are left are of
         // the best one.
-        let outlined = if ordered && opt.small { or_refuse(built.outline()) } else { None };
+        let outlined = match if ordered && opt.small { built.outline() } else { Ok(None) } {
+            Ok(outlined) => outlined,
+            Err(why) => {
+                println!("  [outline] not used, this is the build for gas: {why}");
+                let opt = codegen::Options { small: false, ..*opt };
+                return lean(path, outdir, name, &opt, share, placed, first, forms, hint);
+            }
+        };
         if let Some(done) = &outlined {
             println!("  [outline] {} bodies for {} calls, at most {} gas each", done.bodies, done.calls, done.gas);
         }
