@@ -13,6 +13,8 @@ pub(super) enum TrialFailure {
     Internal,
     /// The manifest contradicts the source: no layout can satisfy it.
     Workload,
+    /// The compiler's own check of a layout failed (`verify_ir::hold`).
+    Broken,
     /// A runtime ran to its end and answered what the source does not.
     Miscompile,
 }
@@ -21,7 +23,7 @@ impl TrialFailure {
     /// Whether it ends a build, strict or not. Another layout that passes
     /// would only hide it.
     fn fatal(self) -> bool {
-        matches!(self, Self::Workload | Self::Miscompile)
+        matches!(self, Self::Workload | Self::Broken | Self::Miscompile)
     }
 }
 
@@ -90,6 +92,11 @@ pub(crate) fn refusal(stage: &str, rule: &str, detail: impl std::fmt::Display) -
     TrialDiagnostic::new(TrialFailure::Expected, stage, rule, detail.to_string()).wire()
 }
 
+/// The line of a trial whose own check found a bug of the compiler.
+pub(crate) fn broken(detail: &str) -> String {
+    TrialDiagnostic::new(TrialFailure::Broken, "layout", "check", detail.into()).wire()
+}
+
 /// The failure in a message that no other trial may hide, if there is one.
 pub(super) fn fatal(message: &str) -> Option<TrialDiagnostic> {
     message
@@ -124,7 +131,7 @@ pub(super) fn plain(error: &str) -> String {
 
 /// Whether a trial failed through a bug of the compiler.
 pub(super) fn is_bug(error: &str) -> bool {
-    matches!(classify_trial(error).kind, TrialFailure::Internal | TrialFailure::Miscompile)
+    matches!(classify_trial(error).kind, TrialFailure::Internal | TrialFailure::Broken | TrialFailure::Miscompile)
 }
 
 /// Whether a call of the workload failed by `rule`, with no one to blame yet.
@@ -138,9 +145,11 @@ pub(super) fn failing_input(error: &str) -> Option<String> {
 
 /// What the command line says of an error that crossed as a diagnostic.
 pub(super) fn surface(error: Box<dyn std::error::Error>) -> Box<dyn std::error::Error> {
+    let bug = |class, d: TrialDiagnostic| diag::Failure::new(class, format!(
+        "{}\n  This is a bug of Tarn and not of your source. Please report it, with the trial if one was kept.", d.detail)).into();
     match diagnosed(&error.to_string()) {
-        Some(d) if d.kind == TrialFailure::Miscompile => diag::Failure::new(diag::Class::Miscompile, format!(
-            "{}\n  This is a bug of Tarn and not of your source. Please report it, with the trial if one was kept.", d.detail)).into(),
+        Some(d) if d.kind == TrialFailure::Miscompile => bug(diag::Class::Miscompile, d),
+        Some(d) if d.kind == TrialFailure::Broken => bug(diag::Class::Internal, d),
         Some(d) if d.stage == "workload" => diag::Failure::new(diag::Class::Workload, d.detail).into(),
         _ => error,
     }
@@ -255,7 +264,7 @@ impl Trials {
                 *self.refusals.entry(diag.location()).or_default() += 1;
                 self.internal_error(stage, diag)?;
             }
-            TrialFailure::Workload | TrialFailure::Miscompile => {
+            TrialFailure::Workload | TrialFailure::Broken | TrialFailure::Miscompile => {
                 *self.refusals.entry(diag.location()).or_default() += 1;
                 return Err(within(stage, &diag.wire()).into());
             }
@@ -2297,7 +2306,7 @@ error: build failed"#;
                 "Trials · 3 attempted · 1 accepted · 1 expected skips · 1 internal errors"));
             // A wrong answer ends the build in either mode, and so does a
             // manifest that the source contradicts.
-            for kind in [TrialFailure::Miscompile, TrialFailure::Workload] {
+            for kind in [TrialFailure::Miscompile, TrialFailure::Broken, TrialFailure::Workload] {
                 let error = TrialDiagnostic::new(kind, "workload", "output", "differs".into()).wire();
                 let error = trials.record("test", Err::<(), _>(error)).unwrap_err().to_string();
                 assert_eq!(fatal(&error).unwrap().kind, kind, "{error}");

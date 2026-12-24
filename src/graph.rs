@@ -491,7 +491,8 @@ pub struct Body {
     pub stop: Option<u32>,
     /// The parameters it takes as residues, as the source has them. Every
     /// other is a word, also one whose node a pass left out: nothing reads
-    /// that one, and a word is never reduced for a call.
+    /// that one, and a word is never reduced for a call. No pass may read a
+    /// parameter by another kind than this set gives it.
     pub residues: BTreeSet<u32>,
 }
 

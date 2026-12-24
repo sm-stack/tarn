@@ -183,8 +183,8 @@ read the argument there by its old name. If both are used and one is
 written, the call is given a copy.
 
 `verify_ir::heap` replays the finished memory graph over abstract regions
-and stops the build at a read that a write has reached. It shares no code
-with the layout. It does not cover scratch space, the copies that pack a
+and ends the build, in any mode, at a read that a write has reached. It
+shares no code with the layout. It does not cover scratch space, the copies that pack a
 loop's frame, or a choice between an array and its own update.
 
 `GenArr` proves few loops whose turn leaves a new array, such as
