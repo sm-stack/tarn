@@ -74,6 +74,8 @@ pub(super) struct Builder<'a> {
     /// only the late stores may move, after the final call.
     pub(crate) stores: HashMap<usize, (usize, usize)>,
     pub(super) runs: Option<u64>,
+    /// `Options::small`, for the same.
+    pub(super) small: bool,
     /// See `Options::image`.
     pub(super) image: usize,
     /// See `Options::array_base`.
@@ -150,6 +152,7 @@ impl<'a> Builder<'a> {
             fn_writes: HashMap::new(),
             stores: HashMap::new(),
             runs: (!opt.objects).then_some(opt.runs),
+            small: opt.small,
             image: opt.image,
             array_base: opt.array_base,
             rom_scratch: opt.rom_scratch,
@@ -262,7 +265,7 @@ impl<'a> Builder<'a> {
 
     pub(super) fn pins(&self, skip: std::ops::Range<usize>) -> Vec<Op> {
         let op = |result: u32, value: U256| {
-            let (tail, gas) = push_const(value, self.runs);
+            let (tail, gas) = push_const(value, self.runs, self.small);
             Op {
                 req: vec![],
                 imms: vec![],

@@ -12,10 +12,10 @@ set_option maxRecDepth 16000
 namespace Verified
 
 /-- The methods that run through the body of `authorized` and of `trusted`. -/
-private def authorized : List Arm := [keepArm,moreArm,lessArm,moveArm,timesArm]
+private def authorized : List Arm := [keepArm,moreArm,lessArm,moveArm,timesArm,partsArm]
 private def trusted : List Arm := [scaleArm,splitArm]
 /-- These two have the helper in place, in another order. -/
-private def neither : List Arm := [partsArm,restArm]
+private def neither : List Arm := [restArm,gainArm]
 
 private def accepts (l : Layout) (bs : List Nat) (a : Arm) : Bool := check tidied.nodes witness l bs a.1 a.2 none
 
@@ -36,22 +36,26 @@ private def hop (pc n : Nat) (users others : List Arm) : Bool :=
     users.all (fun a => !accepts (put pc 0) code a) && (others ++ neither).all (accepts (put pc 0) code)
 
 /-- With no word above the return address it is one that leaves the body. -/
-theorem rejectHop : (hop 0x2ae 2 authorized trusted && hop 0x312 3 trusted authorized) = true := by decide +kernel
+theorem rejectHop : (hop 0x2aa 2 authorized trusted && hop 0x2fd 3 trusted authorized) = true := by decide +kernel
 
 /-- PUSH2 join, JUMP: to where the other arm starts. -/
-theorem rejectTarget : (rejected authorized trusted [0x61,0x02,0xb4,0x56] [0x61,0x02,0xaf,0x56] &&
-    rejected trusted authorized [0x61,0x03,0x1a,0x56] [0x61,0x03,0x13,0x56]) = true := by decide +kernel
+theorem rejectTarget : (rejected authorized trusted [0x61,0x02,0xaf,0x56] [0x61,0x02,0xab,0x56] &&
+    rejected trusted authorized [0x61,0x03,0x04,0x56] [0x61,0x02,0xfe,0x56]) = true := by decide +kernel
 
 /-! ### What is there -/
 
 /-- The hash at the join of `authorized`, up to the JUMP out of the body. -/
 private def last := [0x5f,0x52,0x60,0x02,0x60,0x20,0x52,0x60,0x40,0x5f,0x20,0x90,0x56]
+/-- The start of the join of `trusted`, up to where it goes if the word is 1.
+    `gain` has the same instructions, and goes elsewhere. -/
+private def tested := [0x90,0x61,0x03,0x32]
 /-- The join starts with a byte that is no JUMPDEST. -/
 theorem rejectJoin : (rejected authorized trusted (0x5b::last) (0x58::last) &&
-    rejected trusted authorized [0x50,0x50,0x50,0x5b,0x90,0x61] [0x50,0x50,0x50,0x58,0x90,0x61]) = true := by decide +kernel
+    rejected trusted authorized ([0x50,0x50,0x5b] ++ tested) ([0x50,0x50,0x58] ++ tested)) = true := by decide +kernel
 
-/-- PUSH1 1, SWAP4: the owner itself is not trusted. -/
-theorem rejectWord : rejected trusted authorized [0x60,0x01,0x93,0x50,0x50,0x50] [0x60,0x00,0x93,0x50,0x50,0x50] = true := by
+/-- PUSH1 1, SWAP3: the owner itself is not trusted. -/
+theorem rejectWord : rejected trusted authorized ([0x60,0x01,0x92,0x50,0x50,0x5b] ++ tested)
+    ([0x60,0x00,0x92,0x50,0x50,0x5b] ++ tested) = true := by
   decide +kernel
 
 end Verified

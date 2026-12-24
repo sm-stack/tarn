@@ -137,7 +137,7 @@ pub(super) fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: 
         fn counts(g: &Lowered, seen: &mut BTreeMap<U256,usize>) {
             for op in &g.ops {
                 if let LOp::Num(v) | LOp::Const(v) = op {
-                    if push_const(*v, Some(500)).0.len() > 12 {
+                    if push_const(*v, Some(500), false).0.len() > 12 {
                         *seen.entry(*v).or_default() += 1;
                     }
                 }
