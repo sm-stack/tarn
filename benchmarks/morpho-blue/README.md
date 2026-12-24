@@ -10,7 +10,10 @@ this repository: see [LICENSE](LICENSE).
 order, the arithmetic, the calls, the events and the revert strings of the
 original. The compiler proves that the bytecode computes that source, and
 [Spec.lean](formal/Spec.lean) proves what the source keeps: a market never owes
-more than it was supplied with, whatever the contracts that it calls do.
+more than it was supplied with. The contracts that it calls may answer anything
+and may call Morpho again, to any depth. That this is the only way in which they
+change Morpho's storage is [an assumption](#what-is-proved), and so is that the
+hashes at hand do not collide.
 
 ## Results
 
@@ -223,7 +226,9 @@ axioms:
 | --- | --- |
 | `solvent`, `kept` | After every call of Morpho, and after every call that a callee makes to it meanwhile, to any depth, `totalBorrowAssets <= totalSupplyAssets` of a market, if that held before |
 | `nonce_rises`, `owner_stays` | Through the same calls the nonce of an account never falls, and the owner stays the owner unless the owner calls |
-| `fresh`, `premises_hold` | Empty storage has the invariant, and there is a hash with which every call meets the premises on slots |
+| `fresh`, `created` | Storage that is empty but for the owner has the invariant, and the constructor leaves such storage in a new account |
+| `premises_hold` | There is a hash with which every call meets the premises on slots. It is a toy, with which all markets lie at one slot and all positions at another, so this shows that the premises do not contradict each other and nothing of Keccak-256 |
+| `borrow_premises` | One state in which all premises of `borrow_goes` hold together, with the same toy hash: 100 tokens supplied, 50 borrowed, and a loan of one more goes through |
 | `owner_only` | `setOwner`, `setFeeRecipient`, `enableIrm`, `enableLltv` and `setFee` revert with "not owner" for everybody else |
 | `strangers` | `withdraw`, `borrow` and `withdrawCollateral` never return for a caller that the account has not authorized |
 | `signature_result` | `setAuthorizationWithSig` returns only in time, with the account's nonce and a signature from which ecrecover takes the account. The nonce is then one higher and the flag as signed |
@@ -234,6 +239,12 @@ axioms:
 
 What this does not cover:
 
+- `solvent`, `kept`, `nonce_rises` and `owner_stays` assume `Reentered`: all
+  that a callee can do to Morpho's storage is to call Morpho, with calls that
+  are `Clean`. That nobody else writes this storage is not proved here. The
+  [EthLib bridge](../../bridges/ethlib) proves it for other projects and
+  refuses this build: its scan cannot tell the STATICCALLs of the shared parts
+  from closed ones.
 - That the slots at hand are distinct is a hypothesis: `Apart`, and `Clean`,
   which is also asked of each call that comes back in. The hash is a parameter
   of the model and no theorem speaks of Keccak-256 itself.
@@ -256,10 +267,10 @@ memory is the peak of the largest single process.
 
 | Stage | Time | Peak memory | Where the peak is |
 | --- | ---: | ---: | --- |
-| `tarn build` | 401 s | 2,528 MB | reading Main.lean |
-| `tarn verify` | 983 s | 3,216 MB | `Statements.lean`, the kernel's check of the runtime |
-| `lake build +Spec` | 13 s | 2,323 MB | `Spec.lean` |
-| `tarn audit` | 934 s | 3,246 MB | `leanchecker --fresh Statements` |
+| `tarn build` | 396 s | 2,611 MB | reading Main.lean |
+| `tarn verify` | 990 s | 3,199 MB | `Statements.lean`, the kernel's check of the runtime |
+| `lake build +Spec` | 18 s | 2,301 MB | `Spec.lean` |
+| `tarn audit` | 975 s | 3,267 MB | `leanchecker --fresh Statements` |
 
 Most of a replay is there for a small project too: 2,338 MB for the 1,260
 bytes of [erc20](../erc20) and 2,187 MB for the 3,211 of
@@ -277,7 +288,7 @@ From the root run `make build lean` once, then here:
 make check      # Build, theorems, Spec.lean and the storage layout
 make compare    # The tables, compared with this page. Fetches the original once
 make suite      # The original's Foundry tests on the proved bytes
-make audit      # And `tarn audit`: 82 pins and a fresh replay of the proofs
+make audit      # And `tarn audit`: 87 pins and a fresh replay of the proofs
 ```
 
 `make compare` needs solc 0.8.19 and 0.8.34 where svm puts them. The figures
