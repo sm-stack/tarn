@@ -1065,6 +1065,32 @@ and [StdDo.lean](../formal/Tarn/Surface/StdDo.lean) sit outside the Core Semanti
 The audit pins the Core Semantic TCB files and `Check.lean`. Review
 the surface library revision separately.
 
+### Large contracts and memory
+
+A Lean process takes up to about 4 GB while it checks a large proof. Tarn runs
+one job for every 8 GiB of RAM, and gives Lean two threads:
+
+| Setting | Default |
+| --- | --- |
+| `-j N` or `CHECK_JOBS` | RAM / 8 GiB, from 1 to 8 and at most the CPUs. 2 where the RAM is unknown |
+| `LEAN_NUM_THREADS` | 2, or 1 with one CPU |
+
+If a build swaps, run `LEAN_NUM_THREADS=1 tarn build -j 1`. `--opt-jobs N` bounds
+the layout searches, which take the CPUs up to eight. A stateful project has no
+`-j`, and `LEAN_NUM_THREADS` bounds its proofs. If memory still runs out, change
+the shape of the source:
+
+- **Do not unroll a large loop in the source.** A `for` is proved once for all its
+  turns, while each written copy of its body is laid out and proved again. The
+  optimizer unrolls a loop itself where that saves gas and fits the size limit.
+- **Split a long method into frames.** Mark a stage that is used more than once, or
+  that is long by itself, `@[internal]`. A frame is compiled and proved once, and
+  each call of it is one step in the proof of its caller. Pass a frame few words:
+  each one stays on the stack.
+- **Keep the search small.** `bounded_layout = true` above limits what is tried for
+  large nested loops, and a `proof_split_segments` below 24 cuts the proof into
+  smaller files.
+
 ## Deploy from Foundry
 
 `tarn build` writes the runtime, creation code and standard JSON ABI under

@@ -59,7 +59,7 @@ Usage: tarn <command> [options]
   audit --ethlib[=assume] [--fork osaka|glamsterdam] [file|0xHEX] | ethlib fetch
   export --sol | deploy [--rpc-url URL --broadcast]
 
-  -j N     Bound concurrent Lean jobs (default CHECK_JOBS or min(CPUs, max(2, RAM GiB / 3)), fallback up to four)
+  -j N     Bound concurrent Lean jobs (default CHECK_JOBS or one for every 8 GiB of RAM, up to eight)
   --opt-jobs N  Bound Rust candidate workers (default available CPUs, up to eight)
   --strict-trials  Fail build on internal errors in optimization trials
   --keep-failed  Keep refused trials of a build under .tarn/failed too, not only compiler bugs (up to eight)
@@ -458,21 +458,31 @@ fn host_ram_bytes() -> Option<u64> {
     None
 }
 
+/// One Lean job for every 8 GiB, since a large proof takes up to about 4 and
+/// a build is not the only thing in memory. Two where the size is unknown.
 fn auto_jobs(cpus: usize, bytes: Option<u64>) -> usize {
-    let jobs = bytes
-        .filter(|&n| n > 0)
-        .map_or(4, |n| (n / (3 << 30)).max(2) as usize);
+    let jobs = bytes.filter(|&n| n > 0).map_or(2, |n| (n / (8 << 30)).clamp(1, 8) as usize);
     cpus.min(jobs).max(1)
+}
+
+/// The threads of one Lean process, where the caller has not set them. Lean
+/// itself takes a thread for each CPU, and Lake a module on each.
+fn lean_threads(cpus: usize) -> usize {
+    cpus.clamp(1, 2)
+}
+
+fn cpus() -> usize {
+    std::thread::available_parallelism().map_or(1, usize::from)
 }
 
 #[test]
 fn lean_jobs_respect_memory_and_cpu_limits() {
-    assert_eq!(auto_jobs(16, Some(24 << 30)), 8);
-    assert_eq!(auto_jobs(16, Some(11 << 30)), 3);
-    assert_eq!(auto_jobs(8, Some(2 << 30)), 2);
-    assert_eq!(auto_jobs(1, Some(32 << 30)), 1);
-    assert_eq!(auto_jobs(8, None), 4);
-    assert_eq!(auto_jobs(2, None), 2);
+    for (cpus, gib, jobs) in [(16, 64, 8), (16, 128, 8), (16, 32, 4), (16, 24, 3), (16, 16, 2), (16, 11, 1), (8, 2, 1), (1, 32, 1)] {
+        assert_eq!(auto_jobs(cpus, Some(gib << 30)), jobs, "{cpus} CPUs, {gib} GiB");
+    }
+    assert_eq!(auto_jobs(8, None), 2);
+    assert_eq!(auto_jobs(1, None), 1);
+    assert_eq!([1, 2, 12].map(lean_threads), [1, 2, 2]);
 }
 
 // Keep scheduling independent from selection. Joining by input index also
@@ -1046,14 +1056,9 @@ fn execute(args: &[String]) -> Result<()> {
         }
         p.jobs = jobs
             .or_else(|| env::var("CHECK_JOBS").ok()?.parse().ok())
-            .unwrap_or_else(|| {
-                let cpus = std::thread::available_parallelism().map_or(1, usize::from);
-                auto_jobs(cpus, host_ram_bytes())
-            })
+            .unwrap_or_else(|| auto_jobs(cpus(), host_ram_bytes()))
             .max(1);
-        p.opt_jobs = opt_jobs.unwrap_or_else(|| {
-            std::thread::available_parallelism().map_or(1, usize::from).min(8)
-        });
+        p.opt_jobs = opt_jobs.unwrap_or_else(|| cpus().min(8));
         if matches!(cmd.as_str(), "build" | "verify" | "ship" | "test") {
             p.workers = worker::Pool::discover(&p)?;
         }
@@ -1149,6 +1154,10 @@ fn execute(args: &[String]) -> Result<()> {
 }
 
 pub fn run(args: &[String]) {
+    // Before any thread or child of this process.
+    if env::var_os("LEAN_NUM_THREADS").is_none() {
+        env::set_var("LEAN_NUM_THREADS", lean_threads(cpus()).to_string());
+    }
     if let Err(e) = execute(args) {
         let (text, class) = diag::report(&*e);
         eprintln!("tarn: {text}");

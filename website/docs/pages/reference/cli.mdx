@@ -217,7 +217,8 @@ Forge. Without flags it is a local simulation.
 
 | Variable | Effect |
 | --- | --- |
-| `LEAN_NUM_THREADS`, `CHECK_JOBS` | Bound Lean's parallelism |
+| `CHECK_JOBS` | Concurrent Lean jobs, as `-j`. The default is one for every 8 GiB of RAM, from 1 to 8 and at most the CPUs. |
+| `LEAN_NUM_THREADS` | Threads of each Lean process. The default is 2, or 1 with one CPU. |
 | `CARGO_BUILD_JOBS`, `RAYON_NUM_THREADS` | Bound Rust's parallelism |
 | `TARN_BUILD_TRACE=1` | Prints profile counts, the inline plan and each passing candidate |
 | `TARN_STRICT_TRIALS=1` | Same as `--strict-trials` |
