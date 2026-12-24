@@ -640,6 +640,36 @@ fn flash() -> Run {
     r
 }
 
+/// The locker of the standard modules, with a token that answers with a true
+/// word and one that answers with nothing.
+fn std() -> Run {
+    let mut r = Run::created("std", &[word(ANN), word(OTHER)]);
+    for w in &mut r.worlds {
+        w.deploy(OTHER, &from_hex("60015f5260205ff3"));
+    }
+    let deposit = encode("deposit(uint256)", &[n(100)]);
+    let withdraw = |v| encode("withdraw(uint256)", &[n(v)]);
+    r.ok("deposit, first", BOB, 0, &deposit);
+    r.ok("deposit, later", BOB, 0, &deposit);
+    r.ok("withdraw, a part", BOB, 0, &withdraw(50));
+    r.ok("withdraw, the rest", BOB, 0, &withdraw(150));
+    r.fails("withdraw, more than the credit", BOB, 0, &withdraw(1));
+    r.set(n(1), word(SINK));
+    r.ok("deposit, the token says nothing", BOB, 0, &deposit);
+    r.set(n(1), word(DEAF));
+    r.fails("deposit, the token refuses", BOB, 0, &deposit);
+    r.set(n(1), word(EVE));
+    r.fails("deposit, the token has no code", BOB, 0, &deposit);
+    r.ok("owner", BOB, 0, &encode("owner()", &[]));
+    r.ok("credit", BOB, 0, &encode("credit(address)", &[word(BOB)]));
+    r.fails("setPaused, another caller", BOB, 0, &encode("setPaused(bool)", &[n(1)]));
+    r.ok("setPaused", ANN, 0, &encode("setPaused(bool)", &[n(1)]));
+    r.fails("deposit, paused", BOB, 0, &deposit);
+    r.ok("transferOwnership", ANN, 0, &encode("transferOwnership(address)", &[word(BOB)]));
+    r.misses(&deposit);
+    r
+}
+
 /// A number with a sign, in two's complement.
 fn i(x: i64) -> U256 {
     if x < 0 { U256::ZERO.wrapping_sub(n(x.unsigned_abs())) } else { n(x as u64) }
@@ -771,7 +801,7 @@ fn compare(old: &str, runs: &[Run]) -> Vec<String> {
 fn main() {
     let args: Vec<_> = std::env::args().skip(1).collect();
     let runs = [erc20(), vault(), permit(), erc721(), router(), factory(), batch(), payouts(), errors(), deployer(),
-        checked(), pool(), market(), flash(), signed(), ticks()];
+        checked(), pool(), market(), flash(), signed(), ticks(), std()];
     match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         [] => {
             println!("{HEAD}");

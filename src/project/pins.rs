@@ -266,6 +266,22 @@ pub const TX: &[(&str, &str)] = &[
         "d1d5318e8a16b2e5e62c5f1a35fdf628dbddf5ddcda2d27c54e4092dde11a640",
     ),
     (
+        "Tx/Std",
+        "e2e1663cca2db370cc50aa0c2d179132364a52c5a7e30026a0d87e1d8a47de00",
+    ),
+    (
+        "Tx/Std/Ownable",
+        "6429b6f0afaf59b0b0fcfff806a73985120797ed0246b887a7a532a54922d704",
+    ),
+    (
+        "Tx/Std/ReentrancyGuard",
+        "c0023a8729a6fe22525331382f94f8a5dc4404b3ea890bf14db137e246a25c81",
+    ),
+    (
+        "Tx/Std/SafeERC20",
+        "5913f395e4dc3c4998e42317c02325b82be2b082ddd6c33e3d5db84402752c63",
+    ),
+    (
         "Tx/Dispatch",
         "fb8471da75ba2d73044229ad78f16f3e1b96d91c0516d087a74ff226e1ef3d6e",
     ),

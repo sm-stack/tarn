@@ -375,6 +375,24 @@ Build the projects first.
 | ticks | unknown selector | reverts | 173 | 173 |
 | ticks | a byte short | reverts | 215 | 215 |
 | ticks | value where none is taken | reverts | 215 | 215 |
+| std | creation transaction | ok | 302034 | 1865658 |
+| std | deposit, first | ok | 51892 | 228332 |
+| std | deposit, later | ok | 17692 | 32492 |
+| std | withdraw, a part | ok | 15558 | 30358 |
+| std | withdraw, the rest | ok | 15558 | 30358 |
+| std | withdraw, more than the credit | reverts | 2674 | 2674 |
+| std | deposit, the token says nothing | ok | 51934 | 228474 |
+| std | deposit, the token refuses | reverts | 7388 | 7788 |
+| std | deposit, the token has no code | reverts | 7512 | 8012 |
+| std | owner | ok | 2187 | 2187 |
+| std | credit | ok | 2444 | 2444 |
+| std | setPaused, another caller | reverts | 2352 | 2352 |
+| std | setPaused | ok | 5253 | 12453 |
+| std | deposit, paused | reverts | 2572 | 2572 |
+| std | transferOwnership | ok | 6761 | 13961 |
+| std | unknown selector | reverts | 192 | 192 |
+| std | a byte short | reverts | 203 | 203 |
+| std | value where none is taken | reverts | 203 | 203 |
 
 | Project | Runtime bytes | Deposit, Osaka | Deposit, Glamsterdam |
 | --- | --- | --- | --- |
@@ -396,6 +414,7 @@ Build the projects first.
 | flash | 612 | 122400 | 936360 |
 | signed | 2905 | 581000 | 4444650 |
 | ticks | 1943 | 388600 | 2972790 |
+| std | 927 | 185400 | 1418310 |
 
 ## What the stack costs
 

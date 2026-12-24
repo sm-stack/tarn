@@ -36,6 +36,7 @@ import Test.Tx.Try
 import Test.Tx.Fork
 import Test.Tx.Fuse
 import Test.Tx.Ghost
+import Test.Tx.Std
 import Test.Tx.Tidy
 import Test.Tx.Words
 import Test.TypesTest
