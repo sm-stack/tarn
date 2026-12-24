@@ -287,14 +287,33 @@ impl<'a> Emitter<'a> {
         self.settle(start, need, |stack: &[u32]| stack.last().is_none_or(|&v| need[v as usize] > 0), None)
     }
 
-    /// What arm `k` of the dispatch came to: its code from `start` on, its
-    /// turns from `turned` on and the ways from `from` on.
-    fn method(&mut self, k: usize, start: usize, turned: usize, from: usize, costs: &[u32]) {
+    /// The selector that an arm of the dispatch is for, where `c` is the test
+    /// that leads to it. The last arm is what no test leads to, and asks for
+    /// its selector itself: `last` is where it does.
+    fn selector(&self, c: u32, last: Option<usize>) -> Option<u32> {
+        let number = |v: u32| match self.low.ops[v as usize] { LOp::Num(n) => u32::try_from(n).ok(), _ => None };
+        let asked = |op: &LOp| match *op {
+            LOp::Eq(a, b) => number(b).map(|id| (a, id)).or(number(a).map(|id| (b, id))),
+            LOp::Lt(a, _) => Some((a, 0)),
+            _ => None,
+        };
+        let (word, id) = asked(&self.low.ops[c as usize])?;
+        let Some(last) = last else { return Some(id) };
+        (0..self.low.ops.len()).filter(|&at| self.region[at] == last && matches!(self.low.ops[at], LOp::Eq(..)))
+            .find_map(|at| asked(&self.low.ops[at]).filter(|own| own.0 == word)).map(|own| own.1)
+    }
+
+    /// What arm `k` of the dispatch came to: its selector, its code from
+    /// `start` on, its turns from `turned` on and the ways from `from` on.
+    /// `entry` is the label of its first instruction.
+    #[allow(clippy::too_many_arguments)]
+    fn method(&mut self, k: usize, selector: Option<u32>, entry: usize, start: usize, turned: usize, from: usize, costs: &[u32]) {
         if self.methods.len() <= k { self.methods.resize(k + 1, Method::default()); }
         self.methods[k] = Method {
             size: self.code.len() - start, returns: costs[from..].to_vec(),
             reverts: self.whole.reverts.iter().filter(|&&way| way >= from).map(|way| way - from).collect(),
             turns: self.whole.turns[turned..].to_vec(),
+            selector, entry: Some(entry), from: (from, turned),
         };
     }
 
@@ -456,7 +475,12 @@ impl<'a> Emitter<'a> {
         if let Some(k) = last { start = self.own_form(k, start, &need_other)?; }
         self.side(other, start, &mut need_other, Vec::new(), ends(self, false), join, apart && falls)?;
         self.opt = opt;
-        if let Some(k) = last { self.method(k, start_at, turned, from, &join.costs); }
+        if let Some(k) = last {
+            // It has no JUMPDEST. The code before it is not moved any more.
+            let entry = self.label();
+            self.labels[entry] = self.base + start_at;
+            self.method(k, self.selector(c, Some(other)), entry, start_at, turned, from, &join.costs);
+        }
         if flip { self.rejoin(); }
         let mut steps_other = self.trace.pop().expect("the side's steps");
         let between = join.costs.len();
@@ -552,7 +576,7 @@ impl<'a> Emitter<'a> {
             self.side(taken, start, &mut need_taken, Vec::new(), ends(self, true), join, !apart && falls)?;
             self.opt = opt;
             if self.direct_returns { self.share_revert(to_taken); }
-            if let Some(k) = arm { self.method(k, start_at, turned, between, &join.costs); }
+            if let Some(k) = arm { self.method(k, self.selector(c, None), to_taken, start_at, turned, between, &join.costs); }
             let mut steps_taken = self.trace.pop().expect("the side's steps");
             // What each side costs at most, to where the sides meet: a call
             // that goes the cheaper way costs that much less than the model's.

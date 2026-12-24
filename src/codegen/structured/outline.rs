@@ -247,6 +247,7 @@ impl Program {
         (built.marks, built.loops_at, built.thin) = Default::default();
         built.rom.iter_mut().for_each(|(_, sites)| sites.clear());
         built.refs.clear();
+        built.methods.iter_mut().for_each(|m| m.entry = None);
         for (at, site) in bytes.data {
             match site {
                 Site::Ref(offset) => built.refs.push((at, offset)),

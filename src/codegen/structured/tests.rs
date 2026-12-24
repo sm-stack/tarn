@@ -741,10 +741,10 @@ fn a_receive_is_no_method_of_the_dispatch() {
 #[test]
 fn a_mix_of_schedules_makes_no_way_dearer() {
     // Arrange
-    let by = |runs| Options { runs, ..Options::default() };
+    let by = |runs| Objective::gas(&Options { runs, ..Options::default() });
     let with = |returns: &[u32], turns: &[u32]| {
         let (_, _, built) = laid("W 0\nW 32\neffect SStore - 1 0\neffect Return 2\neffect Return - 1\neffect Select - 0 3 4\nO 5\n");
-        let whole = Method { size: 0, returns: returns.to_vec(), reverts: vec![1], turns: turns.to_vec() };
+        let whole = Method { size: 0, returns: returns.to_vec(), reverts: vec![1], turns: turns.to_vec(), ..Method::default() };
         Structured { methods: vec![whole.clone()], whole, ..built }
     };
 
@@ -763,7 +763,7 @@ fn a_mix_of_schedules_makes_no_way_dearer() {
     shorter.code.pop();
     assert!(shorter.improves_ways(&base, &base.whole, &by(200)));
     shorter.whole.returns[2] += 1;
-    assert!(!shorter.improves_ways(&base, &base.whole, &Options { byte_gas: 1_000_000, ..by(1) }));
+    assert!(!shorter.improves_ways(&base, &base.whole, &by(1).at(1_000_000)));
     // What is saved ahead of a loop does not pay for its turns.
     assert!(!with(&[90, 90, 90], &[51]).improves_ways(&base, &base.whole, &by(200)));
     // Other ways, a deeper stack, and code that is not worth it.
@@ -782,12 +782,12 @@ fn for_size_a_few_gas_buy_bytes_once() {
     let with = |returns: &[u32], turns: &[u32], bytes: usize| {
         let (_, _, mut built) = laid("W 0\nW 32\neffect SStore - 1 0\neffect Return 2\neffect Return - 1\neffect Select - 0 3 4\nO 5\n");
         built.code.extend(std::iter::repeat_n(0, bytes));
-        let whole = Method { size: 0, returns: returns.to_vec(), reverts: vec![1], turns: turns.to_vec() };
+        let whole = Method { size: 0, returns: returns.to_vec(), reverts: vec![1], turns: turns.to_vec(), ..Method::default() };
         Structured { methods: vec![whole.clone()], whole, ..built }
     };
     let first = with(&[100, 100, 100], &[50], 9);
     let old = with(&[120, 100, 100], &[50], 5);
-    let shrinks = |new: Structured| new.shrinks(&old, &first.whole);
+    let shrinks = |new: Structured| new.improves_ways(&old, &first.whole, &Objective::size(&Options::default()));
 
     // Assert: fewer bytes for 35 gas over the first layout, not over the last.
     assert!(shrinks(with(&[135, 500, 135], &[85], 4)));
@@ -823,10 +823,10 @@ fn a_search_spends_the_allowance_of_a_revert_once() {
     // Arrange: each layout is cheaper than the last on the way that returns.
     let with = |returns: u32, reverts: u32| {
         let (_, _, built) = laid("W 0\nW 32\neffect SStore - 1 0\neffect Return 2\neffect Return - 1\neffect Select - 0 3 4\nO 5\n");
-        let whole = Method { size: 0, returns: vec![returns, reverts], reverts: vec![1], turns: vec![] };
+        let whole = Method { size: 0, returns: vec![returns, reverts], reverts: vec![1], turns: vec![], ..Method::default() };
         Structured { methods: vec![whole.clone()], whole, ..built }
     };
-    let opt = Options { runs: 200, ..Options::default() };
+    let opt = Objective::gas(&Options { runs: 200, ..Options::default() });
     let (first, kept) = (with(100, 100), with(99, 110));
     let improves = |new: &Structured| new.improves_ways(&kept, &first.whole, &opt);
 
@@ -990,7 +990,7 @@ fn a_dearer_turn_is_told_apart_from_a_dearer_way() {
     // Arrange
     let with = |ret: u32, turns: &[u32]| {
         let (_, _, built) = laid("W 0\nW 32\neffect SStore - 1 0\neffect Return 2\nO 3\n");
-        Structured { whole: Method { size: 0, returns: vec![ret], reverts: vec![], turns: turns.to_vec() }, ..built }
+        Structured { whole: Method { size: 0, returns: vec![ret], reverts: vec![], turns: turns.to_vec(), ..Method::default() }, ..built }
     };
     let kept = with(100, &[50, 60]);
 

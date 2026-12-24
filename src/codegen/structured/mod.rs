@@ -117,6 +117,7 @@ use layout::{emit_with, emit_laid};
 #[cfg(test)]
 mod tests;
 
+use super::objective::{Objective, REVERT_ALLOWANCE, TURNS};
 use crate::words::Places;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -330,13 +331,6 @@ fn raise(steps: &mut [Step], by: u32) {
     }
 }
 
-/// What a call that reverts may cost more in a layout that is cheaper.
-const REVERT_ALLOWANCE: u32 = 16;
-
-/// What a call that returns may cost more for `opt = "size"`, before anything
-/// is shared.
-const SIZE_GAS: u32 = 35;
-
 /// An arm of the dispatch of an ordered frame, or all of it: its bytes,
 /// what each of its ways through costs from the start of the frame to where
 /// it returns, reverts or ends its first turn, which of those ways revert,
@@ -350,6 +344,13 @@ pub struct Method {
     pub returns: Vec<u32>,
     pub reverts: Vec<usize>,
     pub turns: Vec<u32>,
+    /// What the dispatch compares the selector to. None for a fallback.
+    pub selector: Option<u32>,
+    /// Where its code starts: a label until the layout is finished, and
+    /// None once code is shared.
+    pub entry: Option<usize>,
+    /// Its first way and its first turn among those of the whole.
+    pub from: (usize, usize),
 }
 
 impl Method {
@@ -359,10 +360,13 @@ impl Method {
         self.returns.iter().enumerate().filter(|(k, _)| !self.reverts.contains(k)).map(|(_, &g)| g)
     }
 
-    /// Its part of what the calls expected of each of `ways` ways cost with
-    /// the code of the whole.
-    pub fn price(&self, opt: &Options, ways: usize) -> u64 {
-        self.succeeding().map(u64::from).sum::<u64>() * opt.runs + opt.byte_gas * (self.size * ways) as u64
+    /// How many of the calls expected take one of its ways that return, and
+    /// the gas of all of them.
+    pub fn expected(&self, objective: &Objective) -> (u64, u128) {
+        let weight = objective.weight(self.selector);
+        let turns = self.turns.iter().map(|&g| u128::from(g)).sum::<u128>() * u128::from(objective.turns);
+        let gas = self.succeeding().map(u128::from).sum::<u128>() + turns;
+        (weight * self.succeeding().count() as u64, u128::from(weight) * gas)
     }
 
     /// The ways and turns of the same frame laid out again, each with what
@@ -379,6 +383,13 @@ impl Method {
     /// that reverts not more than `no_way_dearer` lets it.
     pub fn nowhere_dearer(&self, old: &Self) -> bool {
         self.beside(old).is_some_and(|mut each| each.all(|(new, old, reverts)| new <= old + if reverts { REVERT_ALLOWANCE } else { 0 }))
+    }
+
+    /// Whether each way and turn costs what `objective` allows, where `kept`
+    /// is the layout before this one and `first` the one gas alone chose.
+    pub fn allowed(&self, kept: &Self, first: &Self, objective: &Objective) -> bool {
+        let (Some(kept), Some(first)) = (self.beside(kept), self.beside(first)) else { return false };
+        kept.zip(first).all(|((new, kept, reverts), (_, first, _))| objective.allows(new, kept, first, reverts))
     }
 }
 
@@ -612,12 +623,38 @@ impl Structured {
     /// The gas by which two layouts are compared. The costliest way says
     /// little of an ordered frame with a loop, whose turns are most of what
     /// a call costs: there it is a way that returns and four turns, each the
-    /// mean of its kind.
-    pub fn typical(&self) -> u64 {
-        const TURNS: u64 = 4;
-        let mean = |costs: &[u32]| costs.iter().map(|&g| u64::from(g)).sum::<u64>() / costs.len().max(1) as u64;
-        if self.whole.turns.is_empty() { return self.gas; }
-        mean(&self.whole.succeeding().collect::<Vec<_>>()) + TURNS * mean(&self.whole.turns)
+    /// mean of its kind. So it is too where some methods weigh more.
+    pub fn typical(&self, objective: &Objective) -> u64 {
+        if self.whole.turns.is_empty() && objective.weights.is_empty() { return self.gas; }
+        let [ways, turns] = self.weighted(objective).map(|each| {
+            let calls = each.iter().map(|&(_, weight)| u128::from(weight)).sum::<u128>().max(1);
+            (each.iter().map(|&(gas, weight)| u128::from(gas) * u128::from(weight)).sum::<u128>() / calls) as u64
+        });
+        ways + TURNS * turns
+    }
+
+    /// The gas and the weight of each way that returns and of each turn of an
+    /// ordered frame. One that is no method's weighs 1.
+    fn weighted(&self, objective: &Objective) -> [Vec<(u32, u64)>; 2] {
+        let mut ways: Vec<_> = self.whole.returns.iter().map(|&gas| (gas, 1)).collect();
+        let mut turns: Vec<_> = self.whole.turns.iter().map(|&gas| (gas, 1)).collect();
+        for m in &self.methods {
+            let weight = objective.weight(m.selector);
+            let own = ways.iter_mut().skip(m.from.0).take(m.returns.len()).chain(turns.iter_mut().skip(m.from.1).take(m.turns.len()));
+            own.for_each(|way| way.1 = weight);
+        }
+        let ways = ways.into_iter().enumerate().filter(|(k, _)| !self.whole.reverts.contains(k)).map(|(_, way)| way).collect();
+        [ways, turns]
+    }
+
+    /// `Objective::total` of an ordered frame, over the calls expected of each
+    /// way that returns. Where none has a weight the bytes alone count.
+    pub fn total(&self, objective: &Objective) -> u128 {
+        let [ways, turns] = self.weighted(objective);
+        let gas = |each: &[(u32, u64)]| each.iter().map(|&(gas, weight)| u128::from(gas) * u128::from(weight)).sum::<u128>();
+        let bytes = if objective.shared { self.outlined() } else { self.linked().len() };
+        let calls = ways.iter().map(|way| way.1).sum::<u64>();
+        objective.total(bytes, calls.max(1), gas(&ways) + gas(&turns) * u128::from(objective.turns))
     }
 
     /// Whether a turn of an ordered frame costs more than in `old`, or may:
@@ -627,32 +664,19 @@ impl Structured {
             || self.whole.turns.iter().zip(&old.whole.turns).any(|(new, old)| new > old)
     }
 
-    /// The ways of an ordered frame are compared one by one: none that
-    /// returns and no turn of a loop may cost more, whatever the bytes are
-    /// worth. A way that reverts may cost a little more (`nowhere_dearer`).
+    /// Whether an ordered frame is better than `old` by `objective`. Its ways
+    /// are compared one by one: none that returns and no turn of a loop may
+    /// cost more than the objective allows, whatever the bytes are worth.
     /// The whole must be cheaper over the calls expected of each way that
     /// returns, by its gas or by its bytes alone. A search keeps one layout
-    /// after another: `first` is the frame as the search found it, and the
-    /// allowance of a way that reverts is spent once from there, not again
-    /// by each layout that is kept.
-    pub fn improves_ways(&self, old: &Self, first: &Method, opt: &Options) -> bool {
-        let ways = self.whole.succeeding().count();
-        let price = |s: &Self| Method { size: s.linked().len(), ..s.whole.clone() }.price(opt, ways);
-        !self.whole.returns.is_empty() && self.memory_end <= old.memory_end && self.top <= old.top
+    /// after another: `first` is the frame as gas alone chose it, and what is
+    /// allowed is spent once from there, not again by each layout kept.
+    pub fn improves_ways(&self, old: &Self, first: &Method, objective: &Objective) -> bool {
+        (objective.shared || self.whole.succeeding().next().is_some())
+            && self.memory_end <= old.memory_end && self.top <= old.top
             && self.methods.len() == old.methods.len()
-            && self.whole.nowhere_dearer(&old.whole)
-            && self.whole.nowhere_dearer(first)
-            && price(self) < price(old)
-    }
-
-    /// `improves_ways` for `opt = "size"`: fewer bytes, or as many for less
-    /// gas. No way that returns and no turn may cost more than `SIZE_GAS`
-    /// over what it does in `first`, the layout that gas alone would have.
-    pub fn shrinks(&self, old: &Self, first: &Method) -> bool {
-        let gas = |s: &Self| s.whole.succeeding().map(u64::from).sum::<u64>();
-        let fair = self.whole.beside(first).is_some_and(|mut each| each.all(|(new, first, reverts)| reverts || new <= first + SIZE_GAS));
-        fair && self.memory_end <= old.memory_end && self.top <= old.top
-            && (self.outlined(), gas(self)) < (old.outlined(), gas(old))
+            && self.whole.allowed(&old.whole, first, objective)
+            && self.total(objective) < old.total(objective)
     }
 
     /// With one unconditional, fixed-count loop compare the actual

@@ -327,7 +327,7 @@ fn emit_unit(low: &Lowered, places: &Places, opt: &Options, base: usize, functio
 
 fn emit_unit_as(low: &Lowered, places: &Places, opt: &Options, base: usize, function: Option<(usize, &[u8])>, functions: &BTreeMap<usize, Function>, memory: usize) -> Result<Structured, LayoutError> {
     let price = |built: &Structured| if opt.objects { u128::from(built.gas) }
-        else { built.gas as u128 * opt.runs as u128 + u128::from(opt.byte_gas) * built.code.len() as u128 };
+        else { Objective::gas(opt).total(built.code.len(), 1, built.gas.into()) };
     // Keep the topological order of effects. Still search stack layouts
     // and reconcile branch exits with the ordinary structured scheduler.
     if low.ops.iter().any(|op| matches!(op, LOp::Effect(..))) {

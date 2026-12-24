@@ -1129,6 +1129,7 @@ pub(super) fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: 
             mark => (at, mark),
         })
         .collect();
+    e.methods.iter_mut().filter_map(|m| m.entry.as_mut()).for_each(|at| *at = e.labels[*at] - e.base);
     verify_ir::candidate(map.verify(e.mem_top as usize, memory_top))?;
     if opt.places > 0 {
         memory_top = memory_top.max(e.inner_end);
