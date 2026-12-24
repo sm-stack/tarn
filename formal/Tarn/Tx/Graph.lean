@@ -9,8 +9,44 @@ open Kernel
 
 abbrev Nodes := List Kernel.Node
 
-def index {α} (xs : List α) : Trie α :=
-  (xs.foldl (fun (t : Trie α × Nat) a => (t.1.put (t.2+1) t.2 a, t.2+1)) (.nil,0)).1
+/-- Every second element, from the first on or from the second. -/
+def halve {α : Type} : List α → Bool → List α
+  | [],_ => []
+  | a::l,b => cond b (a :: halve l false) (halve l true)
+
+private def build {α : Type} : Nat → List α → Trie α
+  | n+1,a::l => .node (some a) (build n (halve l true)) (build n (halve l false))
+  | _,_ => .nil
+
+/-- `halve` and `build` by their recursors. The kernel takes one step for an
+    element, and only for what a lookup needs. -/
+private noncomputable def halve' {α : Type} (l : List α) : Bool → List α :=
+  List.rec (fun _ => []) (fun a _ ih b => cond b (a :: ih false) (ih true)) l
+
+private noncomputable def build' {α : Type} (n : Nat) : List α → Trie α :=
+  Nat.rec (fun _ => .nil) (fun _ ih l => List.casesOn l .nil fun a l =>
+    .node (some a) (ih (halve' l true)) (ih (halve' l false))) n
+
+@[csimp] private theorem halve_eq : @halve' = @halve := by
+  funext α l
+  induction l with
+  | nil => rfl
+  | cons a l ih => funext b; show cond b (a :: halve' l false) (halve' l true) = _; rw [ih]; rfl
+
+@[csimp] private theorem build_eq : @build' = @build := by
+  funext α n
+  induction n with
+  | zero => funext l; rfl
+  | succ n ih =>
+    funext l
+    cases l with
+    | nil => rfl
+    | cons a l =>
+      show Trie.node (some a) (build' n (halve' l true)) (build' n (halve' l false)) = _
+      rw [ih,halve_eq]; rfl
+
+/-- The trie with element `i` at position `i`. -/
+def index {α : Type} (xs : List α) : Trie α := build' xs.length xs
 
 def bare (g : Nodes) : Ctx := ⟨index g,g.length,.nil,0,[],[]⟩
 
@@ -76,24 +112,41 @@ The kernel builds `index xs` anew in each declaration that looks into it. A
 `Tries` has them as literals: three are checked once to be of their graphs,
 `ids` once to be the index, and the others are proposals like the lists. -/
 
-theorem index_get {α} (xs : List α) (i : Nat) (h : i < xs.length) : (index xs).get i = xs[i]? := by
-  have go : ∀ (ys : List α) (t : Trie α) (n i : Nat), i < n + ys.length →
-      (ys.foldl (fun (t : Trie α × Nat) a => (t.1.put (t.2+1) t.2 a, t.2+1)) (t,n)).1.get i =
-        if i < n then t.get i else ys[i-n]? := by
-    intro ys
-    induction ys with
-    | nil => intro t n i h; rw [ite_eq_left (by simpa using h)]; rfl
-    | cons a ys ih =>
-      intro t n i h
-      rw [List.foldl_cons,ih _ _ _ (by rw [List.length_cons] at h; omega)]
-      by_cases lt : i < n
-      · rw [ite_eq_left (by omega),ite_eq_left lt,Trie.get_put_other _ _ _ _ _ (by omega)]
-      · rw [ite_eq_right lt]
-        by_cases eq : i = n
-        · subst eq
-          rw [ite_eq_left (by omega),Trie.get_put_same _ _ _ _ (by omega),Nat.sub_self]; rfl
-        · rw [ite_eq_right (by omega),show i-n = i-(n+1)+1 by omega,List.getElem?_cons_succ]
-  rw [index,go xs .nil 0 i (by omega),ite_eq_right (by omega)]; rfl
+private theorem halve_get {α : Type} : ∀ (l : List α) (b : Bool) (i : Nat), (halve l b)[i]? = l[2*i + cond b 0 1]?
+  | [],_,_ => by simp [halve]
+  | _::_,true,0 => rfl
+  | _::l,true,i+1 => by
+    show (halve l false)[i]? = _
+    rw [halve_get l false i]; simp [Nat.mul_add]
+  | _::l,false,i => by
+    show (halve l true)[i]? = _
+    rw [halve_get l true i]; simp
+
+private theorem halve_length {α : Type} : ∀ (l : List α) (b : Bool), (halve l b).length ≤ l.length
+  | [],_ => Nat.le_refl _
+  | _::l,true => Nat.succ_le_succ (halve_length l false)
+  | _::l,false => Nat.le_succ_of_le (halve_length l true)
+
+private theorem build_get {α : Type} : ∀ (n : Nat) (xs : List α) (i : Nat), xs.length ≤ n → (build n xs).get i = xs[i]?
+  | 0,[],_,_ | _+1,[],_,_ => rfl
+  | n+1,a::l,i,h => by
+    have le (b) := Nat.le_trans (halve_length l b) (Nat.le_of_succ_le_succ h)
+    simp only [build,Trie.get]
+    rw [build_get n _ _ (le true),build_get n _ _ (le false),halve_get,halve_get]
+    match i with
+    | 0 => rfl
+    | i+1 =>
+      rw [show Nat.beq (i+1) 0 = false from rfl]
+      simp only [Bool.cond_false,Bool.cond_true,List.getElem?_cons_succ]
+      cases e : Nat.beq ((i+1)%2) 1 <;> simp only [Bool.cond_false,Bool.cond_true]
+      · have := Nat.ne_of_beq_eq_false e
+        congr 1; omega
+      · have := Nat.eq_of_beq_eq_true e
+        congr 1; omega
+
+theorem index_get {α : Type} (xs : List α) (i : Nat) (_ : i < xs.length) : (index xs).get i = xs[i]? := by
+  rw [index,build_eq]
+  exact build_get _ xs i (Nat.le_refl _)
 
 theorem index_ok (g : Nodes) : Kernel.graphOk g (index g) g.length = true := by
   have go : ∀ (xs : Nodes) (t : Trie Kernel.Node) (n : Nat), (∀ i, i < xs.length → t.get (n+i) = xs[i]?) →
@@ -275,6 +328,36 @@ private theorem before (cd : Call) (e : Kernel.Env) (j a i : Nat) :
     simp only [List.length_append,List.length_singleton]
     omega
 
+/-- The nodes that read a word of the environment: the place of each and the
+    number of its word. A check asks of many words whether the nodes below one
+    read them. This list is one term, so the kernel goes along the graph once
+    for all of them. -/
+def words : Nodes → Nat → List (Nat × Nat)
+  | [],_ => []
+  | nd::g,i => match nd with
+    | .wvar k | .var k | .pick _ _ k => (i,k) :: words g (i+1)
+    | _ => words g (i+1)
+
+/-- `p` holds of each word that is read below node `n`. -/
+def below (p : Nat → Bool) (n : Nat) : List (Nat × Nat) → Bool
+  | [] => true
+  | x::xs => cond (Nat.blt x.1 n) (p x.2 && below p n xs) true
+
+/-- That is what a walk along the nodes finds. -/
+theorem below_words {p : Nat → Bool} {q : Kernel.Node → Bool}
+    (h : ∀ nd, q nd = match nd with | .wvar k | .var k | .pick _ _ k => p k | _ => true) (n : Nat) :
+    ∀ (g : Nodes) (i : Nat), below p n (words g i) = (g.take (n-i)).all q
+  | [],i => by rw [List.take_nil]; rfl
+  | nd::g,i => by
+    have ih := below_words h n g (i+1)
+    by_cases lt : i < n
+    · rw [show n-i = n-(i+1)+1 by omega,List.take_succ_cons,List.all_cons,← ih,h]
+      cases nd <;> simp [words,below,Nat.blt_eq.mpr lt]
+    · rw [show n-(i+1) = 0 by omega] at ih
+      have no : Nat.blt i n = false := Bool.eq_false_iff.mpr fun h => lt (Nat.blt_eq.mp h)
+      rw [show n-i = 0 by omega]
+      cases nd <;> first | exact ih | simp [words,below,no]
+
 -- Unknown memory is safe. Retain live stack slots only if rebinding
 -- the result cannot change their interpretation.
 def live (r : Nat) : Tag → Bool
@@ -283,7 +366,11 @@ def live (r : Nat) : Tag → Bool
   | _ => false
 
 def fresh (g : Nodes) (j r : Nat) (ts : List Tag) :=
-  (g.take r).all (freeOf j) && ts.all (live r)
+  below (fun k => !Nat.beq k j) r (words g 0) && ts.all (live r)
+
+private theorem free_below (g : Nodes) (j r : Nat) :
+    below (fun k => !Nat.beq k j) r (words g 0) = (g.take r).all (freeOf j) :=
+  below_words (fun nd => by cases nd <;> rfl) r g 0
 
 abbrev Stack (g : Nodes) (cd : TxCall) (e : Kernel.Env) :=
   Rel (TagOk P cd.toCall Kernel.noLoops e g)
@@ -301,7 +388,7 @@ theorem rebind {g j r ts cd e st} (h : fresh g j r ts = true) (a : Nat)
     · exact hx
     · rename_i i
       refine ⟨hx.1.trans ?_,hx.2⟩
-      exact (before cd.toCall e j a i g r [] [] h.1 (by simpa using of_decide_eq_true l)).symm
+      exact (before cd.toCall e j a i g r [] [] (free_below g j r ▸ h.1) (by simpa using of_decide_eq_true l)).symm
     · exact hx
     · exact hx
 

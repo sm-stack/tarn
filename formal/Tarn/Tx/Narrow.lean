@@ -27,7 +27,7 @@ def learn (c : Ctx) : Nat → Bool → Nat → List Nat → List Nat
 
 /-- The nodes that keep their values when words `ids` are bound. -/
 def kept (g : Nodes) (ids fs : List Nat) : List Nat :=
-  fs.filter fun i => (g.take (i+1)).all (avoids ids)
+  fs.filter fun i => below (fun k => !elem k ids) (i+1) (words g 0)
 
 /-- Word `j` is an address. -/
 def address (c : Ctx) (j : Nat) (fs : List Nat) : List Nat :=
@@ -118,6 +118,7 @@ theorem learn_ok (hc : CtxOk g (bare g)) : ∀ n yes x fs, Low g cd e fs →
 theorem kept_ok {ids fs a} (l : Low g cd a fs) (s : Same ids a e) : Low g cd e (kept g ids fs) := by
   intro i m
   obtain ⟨m,free⟩ := List.mem_filter.mp m
+  rw [below_words (q := avoids ids) (fun nd => by cases nd <;> rfl)] at free
   rw [steady free (Nat.lt_succ_self i) s]
   exact l i m
 
