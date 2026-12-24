@@ -7,7 +7,9 @@
 //! branches whose arms revert, end the call or come back to it. One copy
 //! becomes the body, and each place where one stood is now
 //!
-//!     PUSH back  PUSH entry  JUMP  JUMPDEST(back)
+//! ```text
+//! PUSH back  PUSH entry  JUMP  JUMPDEST(back)
+//! ```
 //!
 //! The body starts with the return address on top of the words that it
 //! reads, and carries it along (`Carry`): a DUP or SWAP that reaches below it
