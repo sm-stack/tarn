@@ -359,6 +359,8 @@ impl TxProject {
         }
         if Path::new("../out/Witness.hex").exists() {
             let bytes = audit::input("../out/Witness.hex")?;
+            // What is said of the build is not said of other bytes.
+            if let Some(actual) = &supplied { self.deployed(actual, &bytes)?; }
             let (code, tail) = self.parts(&bytes)?;
             ethlib::scan(target, code, &tail, self.immutables)?;
         }
@@ -368,6 +370,15 @@ impl TxProject {
         let files = [self.module("Witness"), self.module("Creation")];
         let claim = audit::Claim { code, embedded: &tail, immutables: self.immutables, creation: creation.as_ref(), files: &files, export: false };
         ethlib::audit(&sources, target, &self.name, &self.entry, &claim, &report)
+    }
+
+    /// Compare a runtime with the build. Deployed code carries its immutable
+    /// words, which are returned, and the build does not.
+    fn deployed<'a>(&self, actual: &'a [u8], bytes: &[u8]) -> Result<&'a [u8]> {
+        let words = self.immutables > 0 && actual.len() == bytes.len() + 32 * self.immutables;
+        let (code, words) = actual.split_at(if words { bytes.len() } else { actual.len() });
+        audit::compare(code, bytes)?;
+        Ok(words)
     }
 
     /// The checked code and the initcode of its creations, which the build
@@ -389,11 +400,7 @@ impl TxProject {
         }
         let bytes = audit::input("../out/Witness.hex")?;
         if let Some(actual) = supplied {
-            // Deployed code carries its immutable words, the build does not.
-            let deployed = self.immutables > 0 && actual.len() == bytes.len() + 32 * self.immutables;
-            let (code, words) = actual.split_at(if deployed { bytes.len() } else { actual.len() });
-            audit::compare(code, &bytes)?;
-            for (i, word) in words.chunks(32).enumerate() {
+            for (i, word) in self.deployed(&actual, &bytes)?.chunks(32).enumerate() {
                 println!("  immutable word {i} 0x{}", evmrun::to_hex(word));
             }
         }
