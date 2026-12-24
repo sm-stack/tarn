@@ -1815,10 +1815,11 @@ takes these types too, also as parameters of its own. Its `emit` tests that
 each fits first, so it can revert where an `emit` of Solidity cannot. An
 `error!` cannot test its parameters, so it takes none of them.
 
-A single `U256` is returned as `uint256`. For a narrower answer return a
-`List Nat` and write its type in the signature, as in
-`@[external "decimals()(uint8)"] def decimals : View (List Nat) := return [18]`.
-Nothing tests that the word fits.
+A single `U256` is returned as `uint256`, or as the narrower type that the
+signature gives, as in
+`@[external "decimals()(uint8)"] def decimals : View U256 := return 18`. The
+entry tests that the word fits, as an `emit` does, and reverts with no data if
+it does not. Of the words of a `List Nat` nothing is tested.
 
 A `bytes` argument is a `CallBytes`, and needs a signature. A method can test
 its length and send it on as the last argument of a call:

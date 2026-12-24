@@ -108,6 +108,28 @@ fn a_failed_forge_test_names_the_lean_line(project: &Path) {
     fs::remove_file(file).unwrap();
 }
 
+/// A U256 that a signature narrows: its type for Solidity, the largest that
+/// fits and a revert for one more.
+#[test]
+fn a_narrow_answer_is_tested_and_has_its_type() {
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let tmp = tempfile::tempdir().unwrap();
+    let project = tmp.path().join("narrow");
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/narrow-answers");
+    tarn(tmp.path(), &["init", "--tx", "narrow"], true);
+    fs::remove_file(project.join("test/Narrow.t.sol")).unwrap();
+    fs::copy(fixture.join("Main.lean"), project.join("formal/Main.lean")).unwrap();
+    fs::copy(fixture.join("Narrow.t.sol"), project.join("test/Narrow.t.sol")).unwrap();
+
+    let log = tarn(&project, &["test"], true);
+
+    assert!(log.contains("2 passed; 0 failed"), "{log}");
+    let interface = fs::read_to_string(project.join("out/INarrow.sol")).unwrap();
+    for line in ["returns (uint128);", "returns (uint24);", "returns (uint160);", "returns (uint256);"] {
+        assert_eq!(interface.matches(line).count(), 1, "{interface}");
+    }
+}
+
 /// Each failure of `tests/fixtures/forge-lines` with the line of Main.lean
 /// that the name of its test ends in.
 #[test]

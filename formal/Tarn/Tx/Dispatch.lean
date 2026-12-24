@@ -89,8 +89,12 @@ private def buildMethod (id : Ident) : CommandElabM (Name × Term) := do
   let given := "(" ++ String.intercalate "," outs.toList ++ ")"
   let x := mkIdent `x
   if let some (ty,word) ← resultWord? value x then
-    unless outs == #[ty] do throwErrorAt id "a method that returns {value} has the results ({ty}), not {given}"
-    app ← `($app >>= fun $x => pure [$word])
+    let bits := if ty == "uint256" && outs.size == 1 then unsignedBits? outs[0]! else none
+    unless outs == #[ty] || bits.isSome do throwErrorAt id "a method that returns {value} has the results ({ty}), not {given}"
+    -- A U256 for a narrower type is tested as a parameter of an event is.
+    app ← match bits.filter (· < 256) with
+      | none => `($app >>= fun $x => pure [$word])
+      | some bits => `($app >>= fun $x => Core.req (decide ($word ≤ $(quote (2^bits-1)))) [] >>= fun _ => pure [$word])
   else if ← liftTermElabM <| isDefEq value (mkConst ``Unit) then
     unless outs.isEmpty do throwErrorAt id "a method that returns Unit has the results (), not {given}"
     app ← `(quiet $app)
