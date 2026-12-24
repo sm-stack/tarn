@@ -3,13 +3,14 @@
 //! nodes and map are retained for a separate refinement check. The existing
 //! facts describe lowering from that intermediate graph only.
 
-use crate::graph::{FGraph, FNode, Parsed, Parts, Requirement};
+use crate::graph::{Body, FGraph, FNode, Parsed, Parts, Requirement};
 use std::collections::{HashMap, HashSet};
 use ruint::aliases::U256;
 use FNode::*;
 mod word;
 mod expand;
 mod inline;
+use crate::arrays::{array_readers, stores_of, Store, Stores, Use};
 pub use inline::{backend_supported, hash_suffix, inline_calls, inline_layout, Site};
 pub use expand::{expand, expand_selected};
 
@@ -667,12 +668,122 @@ fn factor_unit(source: &mut FGraph, roots: &[u32]) -> Vec<u32> {
     to
 }
 
-#[cfg(test)]
-fn unit(source: &mut FGraph, roots: &[u32], unpack: bool, forward: bool, writes: &[Vec<bool>], algebra: Algebra) -> Vec<u32> {
-    rewrite_unit(source, roots, unpack, forward, writes, algebra, None)
+/// What to know of a unit to give each array that is still read a copy of
+/// its own before a write reaches it: its body, none for the kernel, and
+/// what each body does with its arrays.
+#[derive(Clone, Copy)]
+struct Own<'a> {
+    body: Option<&'a Body>,
+    below: &'a [Use],
 }
 
-fn rewrite_unit(source: &mut FGraph, roots: &[u32], unpack: bool, forward: bool, writes: &[Vec<bool>], algebra: Algebra, counter: Option<u32>) -> Vec<u32> {
+/// The arrays made so far, each with the stores it may be in.
+struct Owned<'a> {
+    own: Own<'a>,
+    readers: Vec<Vec<usize>>,
+    stores: Vec<Stores>,
+    /// The arrays each loop takes a copy of, by the place it has among them.
+    copies: HashMap<u32, Vec<usize>>,
+    /// The stores with no copy made.
+    plain: Vec<Stores>,
+    /// The last node that needs the entries of each array, 0 for none. A
+    /// call that neither uses nor returns an argument does not.
+    needed: Vec<usize>,
+}
+
+impl<'a> Owned<'a> {
+    fn new(own: Own<'a>, source: &FGraph, last: &[usize]) -> Owned<'a> {
+        let n = source.nodes.len();
+        let mut owned = Owned { own, readers: array_readers(source), stores: vec![Default::default(); n], copies: HashMap::new(), plain: Vec::new(), needed: vec![0; n] };
+        for id in 0..n {
+            let here = owned.of(source, &owned.plain, id);
+            owned.plain.push(here);
+        }
+        for a in (0..n).filter(|&a| last[a] != 0) {
+            let needs = |&r: &usize| match source.nodes[r] {
+                ALen(_) => None,
+                // All results of a loop or a call are there with the first.
+                Loop(l, _) | WLoop(l, _) | ALoop(l, _) => {
+                    let spec = &source.loops[l as usize];
+                    let inner = &own.below[spec.body as usize];
+                    let used = spec.ainit.iter().enumerate().any(|(k, &x)| x as usize == a && inner.needs(k as u32, spec.count.is_some()));
+                    let first = || source.nodes.iter().position(|n| matches!(*n, Loop(m, _) | WLoop(m, _) | ALoop(m, _) if m == l));
+                    used.then(first).flatten()
+                }
+                _ => (last[r] != 0).then_some(r),
+            };
+            owned.needed[a] = if last[a] == n { n } else { owned.readers[a].iter().filter_map(needs).max().unwrap_or(0) };
+        }
+        owned
+    }
+
+    /// Whether call `id` may return its argument `k`, array `a`, and a
+    /// write follows while another array in the same store is still read.
+    /// The proof knows the memory by the name of the result from then on,
+    /// so the copy has to be made for the call and not for the write.
+    fn renamed(&self, g: &FGraph, id: usize, k: usize, a: u32) -> bool {
+        let (Loop(l, _) | WLoop(l, _) | ALoop(l, _)) = g.nodes[id] else { return false };
+        let spec = &g.loops[l as usize];
+        let mine = &self.plain[a as usize];
+        let inner = &self.own.below[spec.body as usize];
+        let returned = |n: usize| matches!(g.nodes[n], ALoop(m, j) if m == l && inner.returns_as(j, k as u32));
+        if spec.count.is_some() || self.needed[a as usize] <= id || !(id..g.nodes.len()).any(|n| self.needed[n] != 0 && returned(n)) {
+            return false;
+        }
+        let written = |n: usize| -> Vec<u32> {
+            match g.nodes[n] {
+                ASet(x, ..) | ACopy(x, _) => vec![x],
+                Loop(m, _) | WLoop(m, _) | ALoop(m, _) if m != l => {
+                    let spec = &g.loops[m as usize];
+                    let writes = &self.own.below[spec.body as usize].writes;
+                    spec.ainit.iter().zip(writes).filter(|(_, &w)| w).map(|(&x, _)| x).collect()
+                }
+                _ => Vec::new(),
+            }
+        };
+        (id + 1..g.nodes.len()).any(|n| written(n).into_iter().any(|x| {
+            !self.plain[x as usize].is_disjoint(mine)
+                && (0..n).any(|m| m != x as usize && self.needed[m] > n && !self.plain[m].is_disjoint(mine))
+        }))
+    }
+
+    /// Whether node `id` writes array `a` while another that may be in the
+    /// same store is still read after it.
+    fn shared(&self, a: u32, id: usize) -> bool {
+        let mine = &self.stores[a as usize];
+        self.stores.iter().enumerate().any(|(m, s)| m != a as usize && self.needed[m] > id && !s.is_disjoint(mine))
+    }
+
+    /// Node `id` as it is rewritten. A loop leaves all its arrays at once,
+    /// and what it leaves of one it took a copy of is in the copy.
+    fn made(&mut self, g: &FGraph, id: usize, copied: bool) {
+        let (ALoop(l, _) | Loop(l, _) | WLoop(l, _)) = g.nodes[id] else {
+            self.stores[id] = if copied { [Store::Node(id as u32)].into() } else { self.of(g, &self.stores, id) };
+            return;
+        };
+        let taken = &g.loops[l as usize].ainit;
+        let mut given = self.stores.clone();
+        for &k in self.copies.get(&l).into_iter().flatten() {
+            if taken.iter().filter(|&&a| a == taken[k]).count() == 1 {
+                given[taken[k] as usize] = [Store::Left(l, u32::MAX - k as u32)].into();
+            }
+        }
+        for n in (id..g.nodes.len()).filter(|&n| matches!(g.nodes[n], ALoop(m, _) if m == l)) {
+            self.stores[n] = self.of(g, &given, n);
+        }
+    }
+
+    fn of(&self, g: &FGraph, stores: &[Stores], id: usize) -> Stores {
+        stores_of(g, &self.readers, self.own.body, self.own.below, stores, id)
+    }
+}
+
+#[cfg(test)]
+fn unit(source: &mut FGraph, roots: &[u32], unpack: bool, forward: bool, algebra: Algebra) -> Vec<u32> {
+    rewrite_unit(source, roots, unpack, forward, None, algebra, None)
+}
+
+fn rewrite_unit(source: &mut FGraph, roots: &[u32], unpack: bool, forward: bool, own: Option<Own>, algebra: Algebra, counter: Option<u32>) -> Vec<u32> {
     let mut index = vec![false; source.nodes.len()];
     for (id, &node) in source.nodes.iter().enumerate().rev() {
         match node {
@@ -711,16 +822,19 @@ fn rewrite_unit(source: &mut FGraph, roots: &[u32], unpack: bool, forward: bool,
         }
     }
     for &x in roots { last[x as usize] = source.nodes.len(); }
+    let mut owned = own.map(|own| Owned::new(own, source, &last));
     for (id, (&node, index)) in source.nodes.iter().zip(index).enumerate() {
         if let Loop(l, _) | WLoop(l, _) | ALoop(l, _) = node {
             let spec = &source.loops[l as usize];
             if std::mem::take(&mut sites[l as usize]) {
-                if let Some(mutates) = writes.get(spec.body as usize) {
+                if let Some(o) = &mut owned {
                     for (k, &a) in spec.ainit.iter().enumerate() {
-                        let shared = last[a as usize] > id || spec.ainit.iter().filter(|&&x| x == a).count() > 1;
-                        if shared && mutates.get(k) == Some(&true) {
+                        let shared = last[a as usize] > id || spec.ainit.iter().filter(|&&x| x == a || !o.stores[x as usize].is_disjoint(&o.stores[a as usize])).count() > 1
+                            || o.shared(a, id);
+                        if shared && o.own.below[spec.body as usize].writes.get(k) == Some(&true) || o.renamed(source, id, k, a) {
                             if let Some(copy) = snapshot(&mut g, to[a as usize], true) {
                                 detached.push((l as usize, k, copy));
+                                o.copies.entry(l).or_default().push(k);
                                 changed = true;
                             }
                         }
@@ -736,10 +850,13 @@ fn rewrite_unit(source: &mut FGraph, roots: &[u32], unpack: bool, forward: bool,
             matches!(g.nodes[x as usize], Num(_) | Word(_) | WVar(_) | Read(_) | AGet(..)
                 | WAdd(..) | WSub(..) | WMul(..) | And(..) | Or(..) | Xor(..)
                 | WAddMod(..) | WMulMod(..) | WMod(..) | ShlBy(..) | ShrBy(..)));
+        let mut copied = false;
         let version = match (node, mapped) {
             (_, AIte(c, x, y)) if x != y => fixed_choice(&mut g, c, x, y).or_else(|| select_store(&mut g, c, x, y)),
-            (ASet(old, ..), ASet(a, i, v)) if last[old as usize] > id => {
-                snapshot(&mut g, a, !writes.is_empty()).map(|b| g.node(ASet(b, i, v)))
+            (ASet(old, ..), ASet(a, i, v)) if last[old as usize] > id || owned.as_ref().is_some_and(|o| o.shared(old, id)) => {
+                let copy = snapshot(&mut g, a, own.is_some());
+                copied = copy.is_some();
+                copy.map(|b| g.node(ASet(b, i, v)))
             }
             (_, AGet(a, _) | ALen(a)) => match g.nodes[a as usize] {
                 AIte(c, x, y) if x != y && !matches!(g.nodes[x as usize], ASet(b, ..) if b == y)
@@ -753,6 +870,7 @@ fn rewrite_unit(source: &mut FGraph, roots: &[u32], unpack: bool, forward: bool,
             },
             _ => None,
         };
+        if let Some(o) = &mut owned { o.made(source, id, copied); }
         let next = version.or(forwarded).or_else(|| step(&mut g, counter, &seen, mapped, index, unpack, algebra));
         // A loop or call projection can carry a failure. Replacing a
         // total word operation by that projection changes the certificate's
@@ -778,7 +896,7 @@ fn rewrite_unit(source: &mut FGraph, roots: &[u32], unpack: bool, forward: bool,
     }
     for (l, k, copy) in detached { g.loops[l].ainit[k] = copy; }
     if unpack && !algebra.lanes && source.has_arrays() && crowded(&g, roots.iter().map(|&r| to[r as usize])) {
-        return rewrite_unit(source, roots, false, forward, writes, algebra, counter);
+        return rewrite_unit(source, roots, false, forward, own, algebra, counter);
     }
     *source = g;
     to
@@ -1030,7 +1148,7 @@ fn coalesce(g: &mut FGraph, reqs: &mut Vec<Requirement>, runs: &mut [&mut usize]
 fn rewrite_units(source: &mut Parsed, forward: bool, detach: bool, algebra: Algebra, mode: Rewrite) -> String {
     let mut changed = false;
     let mut witness = String::new();
-    let writes = if detach { crate::arrays::writes(&source.bodies) } else { Vec::new() };
+    let uses = if detach { crate::arrays::uses(&source.bodies) } else { Vec::new() };
     // Rewrite.allowed must hold at every use of a bounded body.
     let mut counters = vec![None];
     counters.extend(source.bodies.iter().map(|b| Some(b.next.len() as u32)));
@@ -1041,6 +1159,7 @@ fn rewrite_units(source: &mut Parsed, forward: bool, detach: bool, algebra: Alge
             }
         }
     }
+    let bodies = if detach { source.bodies.clone() } else { Vec::new() };
     let mut run = |id: usize, g: &mut FGraph, roots: Vec<u32>, reqs: &mut Vec<Requirement>, runs: &mut [&mut usize]| {
         let old = g.nodes.clone();
         let mut to = match mode {
@@ -1050,7 +1169,10 @@ fn rewrite_units(source: &mut Parsed, forward: bool, detach: bool, algebra: Alge
                 map
             }
             Rewrite::Factor => factor_unit(g, &roots),
-            Rewrite::Full => rewrite_unit(g, &roots, true, forward, &writes, algebra, counters[id]),
+            Rewrite::Full => {
+                let own = detach.then(|| Own { body: id.checked_sub(1).map(|b| &bodies[b]), below: &uses });
+                rewrite_unit(g, &roots, true, forward, own, algebra, counters[id])
+            }
         };
         if id == 0 && matches!(mode, Rewrite::Full) {
             let ends: Vec<_> = roots.iter().map(|&x| to[x as usize]).collect();
@@ -1149,7 +1271,7 @@ mod tests {
     #[test]
     fn scaled_differences_can_use_shift_bounds() {
         let mut p = parse("W 0\nW 32\nwsub 0 1\nU 8\nwmul 3 2\nU 0\nanew 3 5\naget 6 4\nO 7\n");
-        let to = unit(&mut p.graph, &p.outputs, true, false, &[], Algebra { reduce: true, ..Algebra::default() });
+        let to = unit(&mut p.graph, &p.outputs, true, false, Algebra { reduce: true, ..Algebra::default() });
         let ShlBy(k, x) = p.graph.nodes[to[4] as usize] else { panic!("expected a shift") };
         assert_eq!(literal(&p.graph, k), Some(U256::from(3)));
         assert_eq!(x, to[2]);
@@ -1292,6 +1414,21 @@ mod tests {
     }
 
     #[test]
+    fn a_call_that_returns_its_argument_is_given_a_copy_if_both_are_used() {
+        let text = |read: &str| format!("B\nAV 0\nU 0\naget 0 1\nAN 0\nN 2\nW 0\nU 0\nU 4\nanew 2 1\naset 3 0 2\nxcall 0 a 0 | 4\nxcall 0 w 0 | 4\naset 5 0 0\naget 7 1\n{read}\nO 8 6 9\n");
+        for (read, copied) in [("aget 4 0", true), ("aget 7 0", false)] {
+            let mut p = parse(&text(read));
+            detach(&mut p);
+            let ASet(result, ..) = p.graph.nodes.iter().copied().rfind(|n| matches!(n, ASet(..))).unwrap() else { unreachable!() };
+            let ALoop(l, 0) = p.graph.nodes[result as usize] else { panic!("the write makes a copy") };
+            let AGet(last, _) = p.graph.nodes[p.outputs[2] as usize] else { panic!("no read") };
+            assert_eq!(p.graph.loops[l as usize].ainit[0] != last && last != result, true);
+            assert_eq!(p.graph.nodes.iter().filter(|n| matches!(n, ANew(..))).count(), 1 + usize::from(copied));
+            crate::arrays::flatten(&p.graph, &p.bodies, &p.requires).unwrap();
+        }
+    }
+
+    #[test]
     fn long_live_versions_copy_once_without_dropping_a_store() {
         let mut text = String::from("U 40\nU 0\nanew 0 1\nW 4\nW 36\n");
         let mut a = 2;
@@ -1349,7 +1486,7 @@ mod tests {
     fn checked_with(text: &str, algebra: Algebra) -> (FGraph, Vec<u32>) {
         let mut p = parse(text);
         let before = p.graph.clone();
-        let to = unit(&mut p.graph, &p.outputs, true, false, &[], algebra);
+        let to = unit(&mut p.graph, &p.outputs, true, false, algebra);
         for x in [U256::ZERO, U256::ONE, U256::MAX, U256::from(0x1234)] {
             for y in [U256::MAX, U256::from(0xabcd), U256::ZERO] {
                 for m in [U256::ZERO, U256::ONE, U256::from(13), U256::MAX] {
@@ -1411,7 +1548,7 @@ mod tests {
     #[test]
     fn loop_projection_keeps_its_word_wrap() {
         let mut p = parse("B\nWV 0\nN 0\nW 4\nU 2\nWL 0 1 0 0\nU 0\nwadd 2 3\nO 4\n");
-        let to = unit(&mut p.graph, &p.outputs, true, false, &[], Algebra::default());
+        let to = unit(&mut p.graph, &p.outputs, true, false, Algebra::default());
         assert_ne!(to[2], to[4]);
     }
 
@@ -1436,7 +1573,7 @@ mod tests {
     #[test]
     fn read_offsets_only_protect_the_copy_stride() {
         let mut p = parse("W 0\nU 2\nwmul 1 0\nread 2\nU 20\nwmul 4 0\nU 0\nwadd 6 5\nread 7\nO 3 8\n");
-        let t = unit(&mut p.graph, &p.outputs, true, false, &[], Algebra::default());
+        let t = unit(&mut p.graph, &p.outputs, true, false, Algebra::default());
         assert!(matches!(p.graph.nodes[t[2] as usize], ShlBy(..)));
         assert_eq!(p.graph.nodes[t[7] as usize], WAdd(t[6], t[5]));
     }
@@ -1527,7 +1664,7 @@ mod tests {
             assert_eq!(small(&g, value, None), expected, "{node:?}");
             let wrapped = g.node(WMul(value, one));
             for algebra in [Algebra::default(), Algebra { objects: true, reduce: true, ..Algebra::default() }] {
-                let to = unit(&mut g.clone(), &[wrapped], false, false, &[], algebra);
+                let to = unit(&mut g.clone(), &[wrapped], false, false, algebra);
                 // Reduction may spell the wrap as a zero-bit left shift.
                 if !expected || !algebra.reduce {
                     assert_eq!(to[wrapped as usize] == to[value as usize], expected, "{node:?}");

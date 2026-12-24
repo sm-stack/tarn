@@ -1,16 +1,98 @@
 use crate::bounds::Test;
 use crate::graph::{Body, FGraph, FNode, Requirement};
 use ruint::aliases::U256;
+use std::collections::BTreeSet;
+
+/// A stretch of memory that holds an array: a parameter's, one that a node
+/// of the unit makes, or one that a loop or a call makes and leaves.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub(crate) enum Store {
+    Param(u32),
+    Node(u32),
+    Left(u32, u32),
+}
+
+/// The stores an array may be in, one of them on each run. Two arrays may
+/// share memory where their sets meet.
+pub(crate) type Stores = BTreeSet<Store>;
 
 /// What a body does with its arrays: which it may write or inspect
-/// beyond their lengths, and for each
-/// array it leaves the parameter whose place it has.
+/// beyond their lengths, for each array it leaves the parameter whose
+/// place it has, and the stores that one may be in.
 #[derive(Clone, Default)]
-pub(super) struct Use {
-    pub(super) writes: Vec<bool>,
+pub(crate) struct Use {
+    pub(crate) writes: Vec<bool>,
     pub(super) reads: Vec<bool>,
     pub(super) roots: Vec<Option<u32>>,
+    pub(super) stores: Vec<Stores>,
     pub(super) heap: bool,
+}
+
+impl Use {
+    /// Whether it needs the entries of its parameter `k`: a loop hands an
+    /// array it does not use to the next turn, and a call may return it.
+    pub(crate) fn needs(&self, k: u32, counted: bool) -> bool {
+        let at = |of: &[bool]| of.get(k as usize) == Some(&true);
+        counted || at(&self.reads) || at(&self.writes) || self.returns(k)
+    }
+
+    /// Whether an array it leaves may be its parameter `k` itself.
+    pub(crate) fn returns(&self, k: u32) -> bool {
+        (0..self.stores.len() as u32).any(|j| self.returns_as(j, k))
+    }
+
+    /// The same of array `j` that it leaves.
+    pub(crate) fn returns_as(&self, j: u32, k: u32) -> bool {
+        self.stores.get(j as usize).is_some_and(|s| s.contains(&Store::Param(k)))
+    }
+}
+
+/// The stores of array node `id`, from those of the nodes before it. A
+/// choice laid out as a pointer may be in those of either side. One that
+/// copies has a store of its own. `below` is what the bodies do.
+pub(crate) fn stores_of(g: &FGraph, readers: &[Vec<usize>], body: Option<&Body>, below: &[Use], stores: &[Stores], id: usize) -> Stores {
+    let at = |a: u32| stores[a as usize].clone();
+    match g.nodes[id] {
+        FNode::AVar(j) => [Store::Param(j)].into(),
+        FNode::ANew(..) => [Store::Node(id as u32)].into(),
+        FNode::ASet(a, ..) | FNode::ACopy(a, _) => at(a),
+        FNode::AIte(c, x, y) => {
+            if x == y {
+                at(x)
+            } else if snapshots(g, c, x, y) {
+                at(y)
+            } else if materializes(g, readers, body, c, x, y)
+                && body.is_none_or(|b| loop_update(b, below, readers, id).is_none())
+            {
+                [Store::Node(id as u32)].into()
+            } else {
+                &at(x) | &at(y)
+            }
+        }
+        FNode::ALoop(l, j) => {
+            let spec = &g.loops[l as usize];
+            let inner = &below[spec.body as usize];
+            if let Some(count) = spec.count {
+                // With no turn it is what it was. A turn that leaves it
+                // anywhere but in its place has it copied into the frame.
+                let own = || spec.ainit.get(j as usize).map_or_else(Stores::new, |&a| at(a));
+                if inner.roots.get(j as usize) == Some(&Some(j)) {
+                    return own();
+                }
+                let runs = matches!(g.nodes[count as usize], FNode::Num(n) if !n.is_zero());
+                let mut all = if runs { Stores::new() } else { own() };
+                all.insert(Store::Left(l, j));
+                return all;
+            }
+            // Results may share a store that the call made.
+            let made: Stores = inner.stores.iter().flatten().copied().filter(|s| !matches!(s, Store::Param(_))).collect();
+            inner.stores.get(j as usize).into_iter().flatten().flat_map(|s| match *s {
+                Store::Param(k) => spec.ainit.get(k as usize).map_or_else(Stores::new, |&a| at(a)),
+                _ => [Store::Left(l, made.iter().take_while(|m| *m != s).count() as u32)].into(),
+            }).collect()
+        }
+        _ => Stores::new(),
+    }
 }
 
 /// How many arrays a body takes.
@@ -22,7 +104,7 @@ pub(super) fn taken(body: &Body) -> usize {
     named.max().unwrap_or(0).max(body.anext.len())
 }
 
-pub(super) fn array_readers(g: &FGraph) -> Vec<Vec<usize>> {
+pub(crate) fn array_readers(g: &FGraph) -> Vec<Vec<usize>> {
     let mut readers: Vec<Vec<usize>> = vec![Vec::new(); g.nodes.len()];
     for (id, node) in g.nodes.iter().enumerate() {
         let reads = match *node {
@@ -120,6 +202,13 @@ pub(super) fn conditional_store(
     }
 }
 
+/// The copy that `simplify::snapshot` asks for: always the first side, into
+/// a new array as long as it.
+fn snapshots(g: &FGraph, c: u32, x: u32, y: u32) -> bool {
+    g.nodes[c as usize] == FNode::Num(U256::ONE)
+        && matches!(g.nodes[y as usize], FNode::ANew(n, _) if g.nodes[n as usize] == FNode::ALen(x))
+}
+
 /// A conditional in-place store and a copy-on-write snapshot already
 /// have a destination. Other choices need a fresh header and payload.
 pub(super) fn materializes(
@@ -135,8 +224,7 @@ pub(super) fn materializes(
         && read_back(g, readers, body, y as usize).is_none()
         && !matches!(g.nodes[x as usize], FNode::ASet(a, ..) if a == y && conditional_store(g, readers, body, x as usize))
         && !matches!(g.nodes[y as usize], FNode::ASet(a, ..) if a == x && conditional_store(g, readers, body, y as usize))
-        && !(g.nodes[c as usize] == FNode::Num(U256::ONE)
-            && matches!(g.nodes[y as usize], FNode::ANew(n, _) if g.nodes[n as usize] == FNode::ALen(x)))
+        && !snapshots(g, c, x, y)
 }
 
 /// The parameter whose place each array node of a body has, where it has
@@ -149,14 +237,23 @@ pub(super) fn used(body: &Body, below: &[Use]) -> Use {
     let mut reads = vec![false; taken(body)];
     let readers = array_readers(g);
     let mut choice_allocates = false;
+    let mut stores: Vec<Stores> = Vec::with_capacity(g.nodes.len());
+    // What touches an array touches each parameter it may be.
+    fn mark(all: &mut [bool], of: &Stores) {
+        for s in of {
+            if let Store::Param(j) = *s {
+                all[j as usize] = true;
+            }
+        }
+    }
     for (id, node) in g.nodes.iter().enumerate() {
+        let here = stores_of(g, &readers, Some(body), below, &stores, id);
+        stores.push(here);
         match *node {
             FNode::AVar(j) => root[id] = Some(j),
             FNode::ASet(a, ..) => {
                 root[id] = root[a as usize];
-                if let Some(j) = root[id] {
-                    writes[j as usize] = true;
-                }
+                mark(&mut writes, &stores[a as usize]);
             }
             FNode::Pre(
                 _,
@@ -165,14 +262,10 @@ pub(super) fn used(body: &Body, below: &[Use]) -> Use {
                 xs,
                 _,
             ) => {
-                if let Some(j) = root[xs.words()[0] as usize] {
-                    reads[j as usize] = true;
-                }
+                mark(&mut reads, &stores[xs.words()[0] as usize]);
             }
             FNode::AGet(a, _) | FNode::HashArr(a, ..) => {
-                if let Some(j) = root[a as usize] {
-                    reads[j as usize] = true;
-                }
+                mark(&mut reads, &stores[a as usize]);
             }
             FNode::AIte(c, x, y) => {
                 if root[x as usize] == root[y as usize]
@@ -183,30 +276,23 @@ pub(super) fn used(body: &Body, below: &[Use]) -> Use {
                 } else {
                     choice_allocates = true;
                 }
-                for a in [x, y] {
-                    if let Some(j) = root[a as usize] {
-                        reads[j as usize] = true;
-                    }
-                }
+                mark(&mut reads, &stores[x as usize]);
+                mark(&mut reads, &stores[y as usize]);
             }
             FNode::ACopy(a, _) => {
                 root[id] = root[a as usize];
-                if let Some(j) = root[id] {
-                    writes[j as usize] = true;
-                }
+                mark(&mut writes, &stores[a as usize]);
             }
             FNode::Loop(l, _) | FNode::WLoop(l, _) | FNode::ALoop(l, _) => {
                 let spec = &g.loops[l as usize];
                 let inner = &below[spec.body as usize];
                 for (k, &a) in spec.ainit.iter().enumerate() {
-                    if let Some(j) = root[a as usize] {
-                        // Calls can return a different arrangement of parameters.
-                        if spec.count.is_none() || inner.reads.get(k) == Some(&true) {
-                            reads[j as usize] = true;
-                        }
+                    // Calls can return a different arrangement of parameters.
+                    if spec.count.is_none() || inner.reads.get(k) == Some(&true) {
+                        mark(&mut reads, &stores[a as usize]);
                     }
-                    if let (Some(j), Some(true)) = (root[a as usize], inner.writes.get(k)) {
-                        writes[j as usize] = true;
+                    if inner.writes.get(k) == Some(&true) {
+                        mark(&mut writes, &stores[a as usize]);
                     }
                 }
                 if let FNode::ALoop(_, j) = *node {
@@ -223,6 +309,7 @@ pub(super) fn used(body: &Body, below: &[Use]) -> Use {
         }
     }
     let roots: Vec<_> = body.anext.iter().map(|&a| root[a as usize]).collect();
+    let left = body.anext.iter().map(|&a| stores[a as usize].clone()).collect();
     let heap = choice_allocates
         || roots.iter().enumerate().any(|(j, &r)| r != Some(j as u32))
         || g.nodes.iter().any(|n| matches!(n, FNode::ANew(..)))
@@ -231,17 +318,19 @@ pub(super) fn used(body: &Body, below: &[Use]) -> Use {
         writes,
         reads,
         roots,
+        stores: left,
         heap,
     }
 }
 
-/// Identify arguments that require exclusive ownership at loop or call entry.
-pub(crate) fn writes(bodies: &[Body]) -> Vec<Vec<bool>> {
+/// What each body does with its arrays, in the order in which they may
+/// name each other.
+pub(crate) fn uses(bodies: &[Body]) -> Vec<Use> {
     let mut uses = Vec::new();
     for body in bodies {
         uses.push(used(body, &uses));
     }
-    uses.into_iter().map(|u| u.writes).collect()
+    uses
 }
 
 /// Inclusive upper bounds, for a word or the length of an array. Keep

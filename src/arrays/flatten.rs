@@ -1,5 +1,5 @@
 use super::analysis::{
-    array_readers, conditional_store, loop_update, materializes, read_back, taken, used, Use,
+    array_readers, conditional_store, loop_update, materializes, read_back, stores_of, taken, used, Store, Use,
 };
 use super::layout::Unit;
 use super::{allocation_bounds, Flat, Options, Site, Why};
@@ -224,7 +224,12 @@ pub(crate) fn flatten_with(
             to: vec![u32::MAX; n],
             len: vec![u32::MAX; n],
             root: vec![None; n],
-            gone: vec![false; n],
+            stores: Vec::new(),
+            born: vec![0; n],
+            stale: vec![false; n],
+            clock: 0,
+            written: HashMap::new(),
+            ran: HashMap::new(),
             loops: HashMap::new(),
             why: HashMap::new(),
             holds: Vec::new(),
@@ -238,6 +243,10 @@ pub(crate) fn flatten_with(
         // An entry set only for a choice of arrays to take or leave is
         // stored by the choice, under its test.
         let readers = array_readers(g);
+        for id in 0..n {
+            let here = stores_of(g, &readers, body, &uses, &u.stores, id);
+            u.stores.push(here);
+        }
         let left = |id: usize| body.is_some_and(|body| body.anext.contains(&(id as u32)));
         let chosen = |id| conditional_store(g, &readers, body, id);
         let cuts = &found.cuts[unit];
@@ -271,6 +280,7 @@ pub(crate) fn flatten_with(
                     .count();
                 format!("unit {unit} {op} {nth}: {why}")
             };
+            u.born[id] = usize::MAX;
             let at = match *node {
                 FNode::ALit(t) if heap && g.tables[t as usize].is_empty() => {
                     let zero = u.word(FNode::Num(U256::ZERO));
@@ -360,7 +370,7 @@ pub(crate) fn flatten_with(
                         u.to[a as usize] = u.word(FNode::After(original, u.to[read]));
                     }
                     let put = if let Some(test) = read_back(g, &readers, body, id) {
-                        u.gone[a as usize] = true;
+                        u.write(a);
                         let fresh = u.flat.nodes.len();
                         let put = if found.free[unit].contains(&(id as u32)) {
                             let address = u.address(a, i, true);
@@ -391,21 +401,21 @@ pub(crate) fn flatten_with(
                                 } else {
                                     u.word(FNode::IsZero(u.to[c as usize]))
                                 };
-                                u.gone[a as usize] = true;
+                                u.write(a);
                                 stored[id] = true;
                                 u.store(a, i, v, Some(test), choice as u32)
                             }
                             _ => u.to[a as usize],
                         }
                     } else if found.free[unit].contains(&(id as u32)) {
-                        u.gone[a as usize] = true;
+                        u.write(a);
                         let address = u.address(a, i, true);
                         u.made(
                             FNode::MStore(address, u.to[v as usize], u.to[a as usize]),
                             Why::Put(id as u32, v),
                         )
                     } else {
-                        u.gone[a as usize] = true;
+                        u.write(a);
                         u.store(a, i, v, None, id as u32)
                     };
                     u.to[a as usize] = original;
@@ -420,14 +430,14 @@ pub(crate) fn flatten_with(
                         _ => None,
                     };
                     if x == y {
-                        u.gone[id] = u.gone[x as usize];
+                        u.same(id, x);
                         u.to[x as usize]
                     } else if g.nodes[c as usize] == FNode::Num(U256::from(1))
                         && matches!(g.nodes[y as usize], FNode::ANew(n, _) if g.nodes[n as usize] == FNode::ALen(x))
                     {
                         u.live(x, "a snapshot source")?;
                         u.live(y, "a snapshot destination")?;
-                        u.gone[y as usize] = true;
+                        u.write(y);
                         u.root[id] = u.root[y as usize];
                         let bytes = u.sized(x);
                         u.made(
@@ -438,12 +448,15 @@ pub(crate) fn flatten_with(
                         body.and_then(|b| loop_update(b, &uses, &readers, id))
                     {
                         u.live(new, "a guarded loop result")?;
+                        u.same(id, new);
                         u.hold(u.to[new as usize], true, &[guard]);
                         u.len[id] = u.choice(cuts, c, u.len[x as usize], u.len[y as usize]);
                         u.choice(cuts, c, u.to[x as usize], u.to[y as usize])
                     } else if read_back(g, &readers, body, x as usize).is_some()
                         || read_back(g, &readers, body, y as usize).is_some()
                     {
+                        // The later of the two is the one the store leaves.
+                        u.same(id, x.max(y));
                         u.choice(cuts, c, u.to[x as usize], u.to[y as usize])
                     } else if let Some((set, tests)) = found.stores[unit].get(&(id as u32)) {
                         // The store its side alone makes, with no test:
@@ -454,7 +467,7 @@ pub(crate) fn flatten_with(
                             return Err("expected array store".into());
                         };
                         u.live(a, "a store")?;
-                        u.gone[a as usize] = true;
+                        u.write(a);
                         let address = u.address(a, i, true);
                         let fresh = u.flat.nodes.len();
                         let put = u.made(
@@ -469,16 +482,17 @@ pub(crate) fn flatten_with(
                         };
                         u.choice(cuts, c, on, off)
                     } else if let Some(&side) = [x, y].iter().find(|&&side| stored[side as usize]) {
+                        u.same(id, side);
                         u.to[side as usize]
                     } else if let Some((a, i, v)) = set(x, y) {
                         u.live(a, "a store")?;
                         let test = u.bit(c);
-                        u.gone[a as usize] = true;
+                        u.write(a);
                         u.store(a, i, v, Some(test), id as u32)
                     } else if let Some((a, i, v)) = set(y, x) {
                         u.live(a, "a store")?;
                         let test = u.word(FNode::IsZero(u.to[c as usize]));
-                        u.gone[a as usize] = true;
+                        u.write(a);
                         u.store(a, i, v, Some(test), id as u32)
                     } else {
                         u.live(x, "a choice")?;
@@ -515,7 +529,6 @@ pub(crate) fn flatten_with(
                     }
                 }
                 FNode::AGet(a, i) => {
-                    u.live(a, "a read").map_err(|e| location("aget", &e))?;
                     let held = found.held[unit].get(&(id as u32));
                     let free = found.free[unit].contains(&(id as u32));
                     // A just-stored word is already live here. Even the
@@ -527,6 +540,10 @@ pub(crate) fn flatten_with(
                     let writer = (free && (options.forward || adjacent))
                         .then(|| crate::simplify::writer(g, a, i))
                         .flatten();
+                    // A forwarded read takes the stored word, not the memory.
+                    if writer.is_none() {
+                        u.live(a, "a read").map_err(|e| location("aget", &e))?;
+                    }
                     if let Some(v) = writer {
                         u.made(
                             FNode::Forward(u.to[v as usize], id as u32),
@@ -556,7 +573,7 @@ pub(crate) fn flatten_with(
                         return Err("a copy of the call's data into an array that is not one just made is not laid out".into());
                     };
                     u.live(a, "a copy of the call's data")?;
-                    u.gone[a as usize] = true;
+                    u.write(a);
                     (u.len[id], u.root[id]) = (u.len[a as usize], u.root[a as usize]);
                     let bytes = match g.nodes[count as usize] {
                         FNode::Num(n) if options.simplify => u.word(FNode::Num(n << 5)),
@@ -745,7 +762,7 @@ pub(crate) fn flatten_with(
                         // the write, even through another counted loop.
                         let writes = |k: usize| inner.writes.get(k) == Some(&true);
                         for (k, &a) in spec.ainit.iter().enumerate() {
-                            if spec.count.is_none()
+                            if spec.count.is_none() && inner.returns(k as u32)
                                 || writes(k)
                                 || inner.reads.get(k) == Some(&true)
                             {
@@ -759,16 +776,20 @@ pub(crate) fn flatten_with(
                                     .ainit
                                     .iter()
                                     .enumerate()
-                                    .any(|(i, &b)| i != k && b == a && writes(i))
+                                    .any(|(i, &b)| i != k && writes(i) && !u.stores[a as usize].is_disjoint(&u.stores[b as usize]))
                                 {
                                     return Err(format!("unit {unit} node {id} body {} input {k}: a loop observes another parameter written in place", spec.body));
                                 }
                             }
                             lens.push(u.len[a as usize]);
                         }
-                        for (k, &a) in spec.ainit.iter().enumerate() {
-                            u.gone[a as usize] |= writes(k);
+                        for (_, &a) in spec.ainit.iter().enumerate().filter(|&(k, _)| writes(k)) {
+                            u.write(a);
                         }
+                        // What it does not write it leaves as it took it,
+                        // also where that was already overwritten.
+                        let lost = spec.ainit.iter().enumerate().map(|(k, &a)| !writes(k) && u.gone(a)).collect();
+                        u.ran.insert(l, (u.clock, lost));
                         init.extend(spec.ainit.iter().map(|&a| u.to[a as usize]));
                         u.flat.loops.push(LoopSpec {
                             body: spec.body,
@@ -831,7 +852,6 @@ pub(crate) fn flatten_with(
                             let a = spec.ainit[j as usize] as usize;
                             u.len[id] = u.len[a];
                             u.root[id] = u.root[a];
-                            u.gone[id] = u.gone[a];
                             u.to[a]
                         }
                         _ if inner.heap => {
@@ -870,8 +890,6 @@ pub(crate) fn flatten_with(
                             // function leaves for it, after the bases.
                             let inside = &bodies[spec.body as usize];
                             let place = inner.roots[j as usize].ok_or("missing input array")?;
-                            // An unchanged alias may leave as a length, never as fresh elements.
-                            u.gone[id] = u.gone[from as usize] && !inner.writes[place as usize];
                             u.root[id] = u.root[from as usize];
                             u.len[id] = u.word(FNode::WLoop(
                                 at,
@@ -900,6 +918,22 @@ pub(crate) fn flatten_with(
                 }
             };
             u.to[id] = at;
+            // An array is as old as what made it, not as the node that names it.
+            if u.born[id] == usize::MAX {
+                (u.born[id], u.stale[id]) = match *node {
+                    FNode::AVar(_) => (0, false),
+                    FNode::ALoop(l, j) => {
+                        let spec = &g.loops[l as usize];
+                        let (when, lost) = &u.ran[&l];
+                        let took = |k: u32| match spec.count {
+                            Some(_) => k == j && !u.stores[spec.ainit[k as usize] as usize].is_disjoint(&u.stores[id]),
+                            None => uses[spec.body as usize].stores.get(j as usize).is_some_and(|s| s.contains(&Store::Param(k))),
+                        };
+                        (*when, lost.iter().enumerate().any(|(k, &lost)| lost && took(k as u32)))
+                    }
+                    _ => (u.clock, false),
+                };
+            }
             if heap
                 && !buffers_first
                 && (body.is_some() || last_reservation.is_some_and(|end| id < end))
@@ -910,7 +944,7 @@ pub(crate) fn flatten_with(
             {
                 scratch = Some(u.word(FNode::After(scratch.ok_or("missing scratch address")?, at)));
             }
-            if let Some(root) = u.root[id].filter(|_| body.is_none() && !u.gone[id]) {
+            if let Some(root) = u.root[id].filter(|_| body.is_none() && !u.gone(id as u32)) {
                 now.insert(root, id as u32);
             }
         }
@@ -970,7 +1004,7 @@ pub(crate) fn flatten_with(
         flats[unit] = Some((u.flat, u.to, next, asked, stop, u.why));
     }
     let mut flats = flats.into_iter();
-    let (graph, to, _, _, _, first) = flats.next().flatten().ok_or("missing flattened kernel")?;
+    let (kernel, to, _, _, _, first) = flats.next().flatten().ok_or("missing flattened kernel")?;
     let (mut out, mut body_to, mut why) = (Vec::new(), Vec::new(), vec![first]);
     for (body, flat) in bodies.iter().zip(flats) {
         let (graph, to, next, asked, stop, made) = flat.ok_or("unflattened body")?;
@@ -1004,7 +1038,7 @@ pub(crate) fn flatten_with(
         .map(|(b, lt)| (b, body_to[b][lt as usize]))
         .collect();
     Ok(Flat {
-        graph,
+        graph: kernel,
         to,
         bodies: out,
         body_to,

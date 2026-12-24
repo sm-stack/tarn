@@ -126,7 +126,6 @@ mod tests {
             &p.outputs,
             true,
             false,
-            &[],
             Algebra {
                 reduce: true,
                 ..Default::default()

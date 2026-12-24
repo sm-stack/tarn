@@ -34,6 +34,11 @@
 //! that writes it: such a kernel is refused, and so is all else named in
 //! the messages below. Nothing here is trusted.
 //!
+//! Two arrays may be in one place: a loop that takes no turn leaves the
+//! array it took, and a function may return its argument. So each array
+//! has the set of places it may be in (`Stores`), and a write to one ends
+//! every other whose set meets its own.
+//!
 //! A source need not be written so. Before its arrays become memory a
 //! copy is made ready (`tidy`): an array read after a loop that only
 //! read it is read as what the loop left, and a choice of arrays over a
@@ -53,7 +58,7 @@ mod reuse;
 mod tests;
 mod tidy;
 
-pub(crate) use analysis::writes;
+pub(crate) use analysis::{array_readers, stores_of, uses, Store, Stores, Use};
 pub use analysis::{allocation_bounds, carried};
 pub use copy::copies;
 pub(crate) use copy::copies_with;

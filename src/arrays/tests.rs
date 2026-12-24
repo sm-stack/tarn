@@ -852,6 +852,35 @@ fn a_second_parameter_can_observe_length_but_not_overwritten_elements() {
 }
 
 #[test]
+fn a_loop_that_may_take_no_turn_leaves_the_array_it_took() {
+    // Arrange: a turn leaves the second array, and the first is read
+    // after a write to the result.
+    let text = "B\nAV 0\nAV 1\nAN 1 0\nN\nW 0\nU 0\nU 4\nanew 2 1\naset 3 1 0\nanew 2 1\nU 1\nD 0 6\nXL 0 7 a 0 | 4 5\naset 8 0 0\naget 9 1\naget 4 1\nO 10 11\n";
+
+    // Act
+    let refused = flat(text).err().expect("a kernel that is refused");
+
+    // Assert: with a turn for certain, the result is a copy.
+    assert!(refused.contains("written in place"), "{refused}");
+    assert!(flat(&text.replace("XL 0 7", "XL 0 6")).is_ok());
+}
+
+/// A function that returns its argument, whose result is then written.
+fn returned(read: &str) -> String {
+    format!("B\nAV 0\nU 0\naget 0 1\nAN 0\nN 2\nW 0\nU 0\nU 4\nanew 2 1\naset 3 1 2\nxcall 0 a 0 | 4\nxcall 0 w 0 | 4\naset 5 0 0\naget 7 1\n{read}\nO 8 6 9\n")
+}
+
+#[test]
+fn a_function_may_return_the_array_it_was_given() {
+    let refused = flat(&returned("aget 4 0")).err().expect("a kernel that is refused");
+    assert!(refused.contains("written in place"), "{refused}");
+    // Entry 0 is known from the store to it, so memory is not read.
+    let known = parse(&returned("aget 4 1"));
+    let options = Options { forward: true, simplify: true, satellites: false, specialize: false, word_bounds: false, stride_bounds: false, hot: false, stops: true, split_reads: true };
+    assert!(flatten_with(&known.graph, &known.bodies, &known.requires, options).is_ok());
+}
+
+#[test]
 fn an_allocation_must_fit_after_scaling_or_counting() {
     let a = "U 7fffffff\nU 0\nanew 0 1\nalen 2\nU 2\nwmul 3 4\nanew 5 1\nalen 6\nO 7\n";
     assert!(flat(a).is_ok());
