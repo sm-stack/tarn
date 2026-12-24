@@ -3576,6 +3576,49 @@ fn cached_build_and_proof_replay() {
     }
 }
 
+#[test]
+#[ignore = "requires Lake and the pinned Lean toolchain"]
+fn a_reused_search_restores_every_kind_of_winner() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    for (project, wins, module) in [
+        ("examples/highlevel/refinement", "refinement", "Refined"),
+        ("tests/fixtures/split-pgo", "bundle.json", "Planned"),
+    ] {
+        // Arrange
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        fs::create_dir(dir.join("src")).unwrap();
+        for file in fs::read_dir(root.join(project).join("src")).unwrap() {
+            let file = file.unwrap().path();
+            fs::copy(&file, dir.join("src").join(file.file_name().unwrap())).unwrap();
+        }
+        let mut manifest: toml::Table =
+            fs::read_to_string(root.join(project).join("Tarn.toml")).unwrap().parse().unwrap();
+        manifest["tarn_path"] = root.to_str().unwrap().into();
+        fs::write(dir.join("Tarn.toml"), toml::to_string(&manifest).unwrap()).unwrap();
+        assert!(!tarn(dir, &["build", "-j", "1"], true).contains("search reused"));
+        let first = products(dir);
+        assert!(first.keys().any(|name| name.ends_with(wins)), "{project}");
+        let source = dir.join("src/Main.lean");
+        for (edit, moves) in [("-- one more line\n{}", true), ("{}\ntheorem oneMore : 1 = 1 := rfl\n", false)] {
+            // Act
+            let text = fs::read_to_string(&source).unwrap();
+            fs::write(&source, edit.replace("{}", &text)).unwrap();
+            fs::remove_file(dir.join(format!(".tarn/{module}.source"))).unwrap();
+            let log = tarn(dir, &["build", "-j", "1"], true);
+            // Assert
+            assert!(log.contains("search reused") && log.contains("Trials · 0 attempted"), "{log}");
+            let reused = products(dir);
+            let place = fs::read(dir.join(format!(".tarn/{module}.source"))).unwrap();
+            tarn(dir, &["build", "-j", "1", "--no-cache"], true);
+            assert_eq!(products(dir), reused, "{project}");
+            assert_eq!(fs::read(dir.join(format!(".tarn/{module}.source"))).unwrap(), place);
+            assert!(!moves || first != reused, "{project}");
+        }
+        assert!(tarn(dir, &["verify", "-j", "1"], true).contains("Verified"));
+    }
+}
+
 /// The files of a project's out/ by name.
 fn products(dir: &Path) -> std::collections::BTreeMap<String, Vec<u8>> {
     fs::read_dir(dir.join(".tarn/out"))
@@ -3607,6 +3650,8 @@ fn a_comment_edit_reuses_the_search() {
         reused
     };
     assert!(!build(ARRAY, &[]));
+    // The winner is an export of its own, in one contract.
+    assert_eq!(fs::read_to_string(dir.join(".tarn/out/array.frames")).unwrap(), "squarePlus");
     let line = |out: &std::collections::BTreeMap<String, Vec<u8>>| {
         let spans = String::from_utf8(out["array.spans"].clone()).unwrap();
         let (_, tail) = spans.split_once("src/Main.lean:").expect("a span");
