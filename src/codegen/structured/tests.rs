@@ -84,9 +84,27 @@ fn early_pops_rebase_external_copies_only() {
 }
 
 #[test]
+fn a_mask_is_made_of_ones_for_size_alone() {
+    let mask = |bits: usize| (U256::ONE << bits) - U256::ONE;
+    let made = |bits: usize| (vec![0x5f, 0x19, 0x60, bits as u8, 0x1b, 0x19], 14);
+    let least = [U256::from(255), mask(40), mask(128) - U256::ONE, mask(128) << 8, U256::MAX];
+
+    for bits in (48..256).step_by(8).chain([49, 127, 129, 255]) {
+        assert_eq!(push_const(mask(bits), Some(200), true), made(bits), "{bits}");
+        // At the price of Osaka and 200 runs the mask of an address would be made for gas too.
+        assert_ne!(push_const(mask(bits), Some(200), false), made(bits), "{bits}");
+        assert_eq!(push_const(mask(bits), None, true), (push_bytes(mask(bits)), 3), "{bits}");
+    }
+    // Another word, or one that a PUSH has in 6 bytes, is pushed as for gas.
+    for value in least {
+        assert_eq!(push_const(value, Some(200), true), push_const(value, Some(200), false), "{value:x}");
+    }
+}
+
+#[test]
 fn compact_decrement_pays_for_not_with_saved_swaps() {
-    assert_eq!(push_const(U256::MAX, Some(500)), (vec![0x5f, 0x19], 5));
-    assert_eq!(push_const(U256::MAX, Some(10_000)), (push_bytes(U256::MAX), 3));
+    assert_eq!(push_const(U256::MAX, Some(500), false), (vec![0x5f, 0x19], 5));
+    assert_eq!(push_const(U256::MAX, Some(10_000), false), (push_bytes(U256::MAX), 3));
     let mut other = push_bytes(U256::MAX - U256::ONE);
     other.extend([1, 0x90, 0x50, 0x90, 0x50]);
     assert_eq!(early_literals(&mut other, 0), 0);

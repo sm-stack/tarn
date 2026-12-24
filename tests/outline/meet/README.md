@@ -17,5 +17,5 @@ shared code, `tarn build` falls back to the build for gas and leaves none.
 [Negative.lean](formal/Negative.lean) changes what the layout says of each JUMP,
 where it goes, the JUMPDEST at the join and a word that an arm leaves.
 
-The runtime has 954 B, and 1,390 B with `opt = "gas"`. `parts` and `rest` have
+The runtime has 902 B, and 1,527 B with `opt = "gas"`. `rest` and `gain` have
 the helper in place: their words were laid out in another order.

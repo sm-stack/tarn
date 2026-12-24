@@ -73,8 +73,13 @@ def rest (x : U256) (owner : Address) : Tx Unit := do
   trusted owner
   Book.held.set owner (← (← Book.held.get owner) % x)
 
+@[external "gain(uint256,address)"]
+def gain (x : U256) (owner : Address) : Tx Unit := do
+  trusted owner
+  Book.held.set owner (← (← Book.held.get owner) + x)
+
 end Shared
 
 open Shared
 
-tx_dispatch dispatch [Shared.keep, Shared.more, Shared.less, Shared.move, Shared.times, Shared.parts, Shared.scale, Shared.split, Shared.rest]
+tx_dispatch dispatch [Shared.keep, Shared.more, Shared.less, Shared.move, Shared.times, Shared.parts, Shared.scale, Shared.split, Shared.rest, Shared.gain]

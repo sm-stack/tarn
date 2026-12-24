@@ -156,7 +156,7 @@ pub(super) fn arrangements_new(
                         [push_bytes(U256::from(at)), vec![0x51]].concat(),
                         if at == 0 { 5 } else { 6 },
                     ),
-                    None => push_const(op.imms[k], (!opt.objects).then_some(opt.runs)),
+                    None => push_const(op.imms[k], (!opt.objects).then_some(opt.runs), opt.small),
                 };
                 bytes.extend(push);
                 cost += gas;
@@ -232,7 +232,7 @@ fn search_moves(
                 [push_bytes(U256::from(at)), vec![0x51]].concat(),
                 if at == 0 { 5 } else { 6 },
             ),
-            None => push_const(*imm, (!opt.objects).then_some(opt.runs)),
+            None => push_const(*imm, (!opt.objects).then_some(opt.runs), opt.small),
         };
         loads.push((IMM | k as u32, 1, gas, bytes));
     }
@@ -389,7 +389,7 @@ fn swapped_up_order(
                     [push_bytes(U256::from(place)), vec![0x51]].concat(),
                     if place == 0 { 5 } else { 6 },
                 ),
-                None => push_const(op.imms[slot], (!opt.objects).then_some(opt.runs)),
+                None => push_const(op.imms[slot], (!opt.objects).then_some(opt.runs), opt.small),
             };
             bytes.extend(push);
             cost = gas;

@@ -10,7 +10,13 @@ pub const GLAMSTERDAM_BYTE: u64 = 1530;
 /// each byte is charged Osaka's deposit over `runs` calls: at a higher price
 /// bytes would be bought with the gas of every call. A value of many ones
 /// or many trailing zeros takes few bytes the second or the third way.
-pub(super) fn push_const(value: U256, runs: Option<u64>) -> (Vec<u8>, u32) {
+///
+/// `small`, for `opt = "size"` alone, has one form more: 2^n - 1 as the NOT of
+/// ones shifted left by n, in 6 bytes and 14 gas. It is taken where it is
+/// shorter, whatever the gas. By the price above it would also be taken for
+/// gas at 200 runs, where each use costs 11 gas more than a PUSH. SHR would
+/// save a NOT, but the checker has no rule for SHR of a literal.
+pub(super) fn push_const(value: U256, runs: Option<u64>, small: bool) -> (Vec<u8>, u32) {
     let plain = |v: U256| (push_bytes(v), if v.is_zero() { 2 } else { 3 });
     // Relocatable objects minimize execution gas. Even a much shorter
     // synthesized constant needs at least one additional instruction.
@@ -32,10 +38,15 @@ pub(super) fn push_const(value: U256, runs: Option<u64>) -> (Vec<u8>, u32) {
         form.1 as u128 * runs.max(1) as u128 + (OSAKA_BYTE * form.0.len() as u64) as u128
     };
     let best = forms.iter().map(cost).min().expect("a form");
-    forms
+    let best = forms
         .into_iter()
         .find(|form| cost(form) == best)
-        .expect("a form")
+        .expect("a form");
+    let bits = value.bit_len();
+    if small && bits < 256 && value.count_ones() == bits && best.0.len() > 6 {
+        return (vec![0x5f, 0x19, 0x60, bits as u8, 0x1b, 0x19], 14);
+    }
+    best
 }
 
 /// Slot tag for the k-th immediate of the operation being prepared.

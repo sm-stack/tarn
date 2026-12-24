@@ -112,7 +112,7 @@ fn ways_that_meet_in_shared_code_do_the_same() {
     let word = |a: Address| U256::from_be_slice(a.as_slice());
     let slot = |key: U256, base: U256| U256::from_be_bytes(keccak(&[key.to_be_bytes::<32>(), base.to_be_bytes::<32>()].concat()));
     let owner_first = ["keep", "more", "less", "move", "times", "parts"].map(|name| (name, true));
-    let owner_last = ["scale", "split", "rest"].map(|name| (name, false));
+    let owner_last = ["scale", "split", "rest", "gain"].map(|name| (name, false));
     let mut returned = 0;
     for (name, first) in owner_first.into_iter().chain(owner_last) {
         for (owner, allowed) in [(USER, 0), (THEM, 1), (THEM, 0), (THEM, 2)] {

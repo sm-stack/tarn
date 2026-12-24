@@ -1545,9 +1545,13 @@ a method can cost over the build for gas:
   itself, where its copies were not laid out alike.
 - Up to 35 gas once on a way that returns, and in each turn of a loop. That is
   for the layout, which is chosen by its bytes before anything is shared.
+- 11 gas each time that it uses a mask of more than 40 bits, such as
+  2^160 - 1 for an address. The code computes it in 6 bytes where a PUSH takes
+  21. Nothing limits how many times one method does.
 - A way that reverts has no limit of the second kind.
 
-A turn of a loop can enter shared code too, and then pays for it every time.
+A turn of a loop can enter shared code or use a mask too, and then pays for it
+every time.
 Measure the methods that matter: [tests/outline](../tests/outline/README.md)
 has the bytes and the gas of both builds, and
 [the design](../formal/Tarn/Tx/DESIGN.md#code-that-is-shared) those of two

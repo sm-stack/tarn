@@ -577,7 +577,7 @@ impl<'a> Emitter<'a> {
                     bytes.push(0x51);
                     cost += 6;
                 } else {
-                    let (push, gas) = push_const(*imms.get(j)?, (!self.opt.objects).then_some(if self.in_body { self.body_opt.runs } else { self.opt.runs }));
+                    let (push, gas) = push_const(*imms.get(j)?, (!self.opt.objects).then_some(if self.in_body { self.body_opt.runs } else { self.opt.runs }), self.opt.small);
                     bytes.extend(push);
                     cost += gas;
                 }
