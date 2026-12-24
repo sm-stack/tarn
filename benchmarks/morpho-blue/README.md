@@ -241,7 +241,7 @@ that does.
 
 ## What is proved
 
-`tarn verify` checks these with axioms `[propext, Quot.sound]` alone:
+`tarn build` proves these with axioms `[propext, Quot.sound]` alone:
 
 - `Verified.bytecode`: the runtime computes `dispatch` of Main.lean, for every
   call, every state of the account and every answer of its callees.
@@ -293,12 +293,13 @@ What this does not cover:
 ## Time and memory
 
 One process at a time, with `LEAN_NUM_THREADS=1`, on an Apple Silicon Mac. The
-memory is the peak of the largest single process.
+memory is the peak of the largest single process. `tarn build` does the first
+two in one run. They were measured as two commands, before it took in the second.
 
 | Stage | Time | Peak memory | Where the peak is |
 | --- | ---: | ---: | --- |
-| `tarn build` | 396 s | 2,611 MB | reading Main.lean |
-| `tarn verify` | 990 s | 3,199 MB | `Statements.lean`, the kernel's check of the runtime |
+| `tarn build --no-verify` | 396 s | 2,611 MB | reading Main.lean |
+| `tarn build --proof-only` | 990 s | 3,199 MB | `Statements.lean`, the kernel's check of the runtime |
 | `lake build +Spec` | 18 s | 2,301 MB | `Spec.lean` |
 | `tarn audit` | 975 s | 3,267 MB | `leanchecker --fresh Statements` |
 

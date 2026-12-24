@@ -23,7 +23,6 @@ CODE := perl -0pe 's{/\*.*?\*/|//[^\n]*}{}gs; s/pragma solidity[^;]*;//g; s/\s+/
 
 check:
 	$(TARN) build
-	$(TARN) verify
 	cd formal && lake build +Spec
 	cd formal && lake env lean --run Export.lean > ../out/storage.lock.json
 	diff -u storage.lock.json out/storage.lock.json
@@ -72,9 +71,8 @@ suite: reference
 
 compare: reference check
 	cd ../.. && cargo run --release -p evmrun --example morpho_bench -- --against benchmarks/morpho-blue/README.md
-	$(TARN) export --sol
 	forge test --match-path "test/upstream/*"
 
 audit: check
-	$(TARN) inspect
+	$(TARN) audit --summary
 	$(TARN) audit
