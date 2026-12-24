@@ -169,20 +169,27 @@ pub(super) fn layout(cmd: &mut Command, library: Option<&Key>) -> Result<Vec<u8>
     Ok(log)
 }
 
-// Concurrent publishers have the same key. A damaged entry can be
+// Concurrent publishers have the same key, so whichever of them comes last
+// may find its entry there or the damaged one gone. A damaged entry can be
 // replaced without touching the live output directory.
 pub(super) fn replace(entry: tempfile::TempDir, root: &Path) -> Result<()> {
     if root.exists() {
         let old = tempfile::tempdir_in(root.parent().unwrap())?;
-        fs::rename(root, old.path().join("old"))?;
+        match fs::rename(root, old.path().join("old")) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+            _ => {}
+        }
     }
-    fs::rename(entry.path(), root)?;
-    Ok(())
+    match fs::rename(entry.path(), root) {
+        Err(e) if !matches!(e.kind(), std::io::ErrorKind::DirectoryNotEmpty | std::io::ErrorKind::AlreadyExists) => Err(e.into()),
+        _ => Ok(()),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Mutex;
 
     #[test]
     fn fingerprints_cover_names_bytes_options_and_missing_files() {
@@ -208,6 +215,38 @@ mod tests {
         assert!(!key(b"fast").matches(&stamp));
         fs::remove_file(dir.join("other")).unwrap();
         assert!(!key(b"fast").matches(&stamp));
+    }
+
+    #[test]
+    fn publishers_of_one_entry_all_succeed() {
+        // Arrange
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("entry");
+        let start = std::sync::Barrier::new(4);
+        let failed = Mutex::new(vec![]);
+        // Act
+        std::thread::scope(|s| {
+            for _ in 0..4 {
+                s.spawn(|| {
+                    for _ in 0..200 {
+                        let entry = tempfile::tempdir_in(tmp.path()).unwrap();
+                        fs::write(entry.path().join("data"), "same").unwrap();
+                        start.wait();
+                        // A panic here would leave the others waiting.
+                        if let Err(e) = replace(entry, &root) {
+                            failed.lock().unwrap().push(e.to_string());
+                        }
+                    }
+                });
+            }
+        });
+        // Assert
+        assert_eq!(failed.into_inner().unwrap(), Vec::<String>::new());
+        assert_eq!(fs::read_to_string(root.join("data")).unwrap(), "same");
+        assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 1);
+        // Another failure is still one.
+        let entry = tempfile::tempdir_in(tmp.path()).unwrap();
+        assert!(replace(entry, &tmp.path().join("none/entry")).is_err());
     }
 
     /// The copy waits until its file is replaced, then starts itself.
