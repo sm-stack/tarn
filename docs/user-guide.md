@@ -35,7 +35,7 @@ run the following from the Tarn checkout.
 cargo build --release -p tarn-lang
 export PATH="$PWD/target/release:$PATH"
 tarn doctor
-tarn init sum
+tarn init sum --local
 cd sum
 tarn test
 tarn build
@@ -43,8 +43,9 @@ tarn audit
 tarn test --profile
 ```
 
-Tarn builds the required Lean libraries in `formal/` automatically through
-Lake. The first toolchain download and build can take a few minutes.
+`--local` takes the Lean library from this checkout. Leave it out with a
+[release binary](#use-tarn-from-another-repository). Tarn builds the required
+Lean libraries in `formal/` automatically through Lake. The first toolchain download and build can take a few minutes.
 `tarn build` compiles the contract, checks in Lean's kernel that the bytes do
 what the source says and writes the Solidity files. `tarn audit` replays that
 proof afresh. Deployment is a separate step. While you edit, `tarn check` reads
@@ -83,7 +84,7 @@ Trailing bytes are allowed. The same signature supplies the JSON ABI,
 test routing, fuzz inputs and Solidity interface.
 
 The starter manifest below uses a relative `tarn_path` for a project
-immediately inside the checkout. `tarn init` writes the checkout path for you.
+immediately inside the checkout. `tarn init --local` writes the full path for you.
 
 ```toml
 name = "sum"
@@ -112,13 +113,25 @@ only when needed. Omitting `entry` lets the CLI name the generated dispatcher
 
 ### Use Tarn from another repository
 
-You can run `tarn init` anywhere. To make a project portable, replace
-`tarn_path` above the first `[[test]]` with these two fields. Substitute
-a published commit that matches your CLI and toolchain.
+You can run `tarn init` anywhere. It says in one line where the new project
+finds the Lean library:
+
+| Command | The library |
+| --- | --- |
+| `tarn init sum` | The release tag `v<version>` of your `tarn`, from GitHub |
+| `tarn init sum --rev <rev>` | Another tag or commit from there |
+| `tarn init sum --local` | The checkout that your `tarn` was built in |
+| `tarn init sum --local <path>` | The Tarn checkout at `<path>` |
+
+The first is for a release binary. A `tarn` built from a checkout can be ahead of
+the last release, and `tarn audit` refuses a library whose pinned files are not
+its own: use `--local` there. A project with `--local` holds a path of your
+machine. To make it portable, replace `tarn_path` above the first `[[test]]` with
+these two fields, for the revision of your `tarn`:
 
 ```toml
-tarn_git = "https://github.com/sm-stack/Tarn.git"
-tarn_rev = "<full commit SHA>"
+tarn_git = "https://github.com/sm-stack/tarn"
+tarn_rev = "<release tag or full commit SHA>"
 ```
 
 Run `tarn build` once to fetch the dependency, then `tarn doctor`.
@@ -1239,7 +1252,7 @@ the checkout as in the [quickstart](#five-minute-quickstart): the release
 In any directory:
 
 ```sh
-tarn init --tx mycounter
+tarn init --tx mycounter --local
 cd mycounter
 tarn check
 tarn build
@@ -1258,7 +1271,9 @@ tarn audit
 
 The first command that builds also compiles the Tarn library, if that was not
 done yet. This may take a few minutes, and `tarn` shows each module as it is
-done. `tarn init --tx` says whether the library is built already.
+done. `tarn init --tx` says whether the library is built already, and where it is:
+with `--local` in the checkout that your `tarn` was built in, and without it at
+the release tag of your `tarn` on GitHub.
 
 ### 2. Read the contract
 
@@ -1461,9 +1476,11 @@ A contract with storage, events or external calls is a project with
 | `.gitignore` | The generated files. Take out its last lines to commit the proved bytecode |
 
 `tarn init --tx` replaces none of these files. It keeps a `.gitignore` that is
-there and prints the lines to add. A `tarn` built from a checkout
-writes the checkout's path into `lakefile.toml`. Before you share the project,
-put the `git`, `rev` and `subDir` of the comment there in its place.
+there and prints the lines to add. `lakefile.toml` names the library at the
+release tag of your `tarn`, or at another tag or commit with `--rev <rev>`. With
+`--local [path]` it holds the path of a Tarn checkout on this machine. Before you
+share such a project, put the `git`, `rev` and `subDir` of the comment there in
+its place.
 
 - `tarn check` elaborates `Main.lean`, which includes the reader behind
   `tx_dispatch`. It generates no code and proves nothing.

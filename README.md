@@ -79,13 +79,16 @@ export PATH="$PWD/target/release:$PATH"
 Create, compile, verify, and audit a project:
 
 ```sh
-tarn init sum && cd sum
+tarn init sum && cd sum  # with a tarn built from source: tarn init sum --local
 tarn test              # run the [[test]] cases of Tarn.toml in revm
 tarn build             # compile, prove, and write ISum.sol and SumDeploy.sol to .tarn/out
 tarn audit --summary   # review selectors, handlers, head words and dynamic offsets
 tarn audit             # replay the proof afresh and compare the runtime with it
 forge test -vv
 ```
+
+`tarn init` takes the library at the release tag of your `tarn`, and with
+`--local` from the checkout that it was built in.
 
 For a contract with storage and events, start with `tarn init --tx mycounter` and
 the [stateful tutorial](docs/user-guide.md#tutorial-your-first-stateful-contract).

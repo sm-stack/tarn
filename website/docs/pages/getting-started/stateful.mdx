@@ -21,13 +21,16 @@ in [Installation](/getting-started/installation).
 With [Foundry](https://getfoundry.sh/) installed:
 
 ```sh
-tarn init --tx mycounter
+tarn init --tx mycounter --local
 cd mycounter
 tarn check
 tarn build
 tarn test
 tarn audit
 ```
+
+`--local` takes the Lean library from the checkout that `tarn` was built in. A
+release binary goes without it and takes the library at its own release tag.
 
 The contract is `formal/Main.lean`. This is a method of it:
 
