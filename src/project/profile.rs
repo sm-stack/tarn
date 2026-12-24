@@ -285,6 +285,21 @@ fn add_masked(contracts: &mut Contracts, masked: &BTreeMap<String, usize>) {
 }
 
 impl Project {
+    /// The frames of the runtime whose witness is at `base`, and of its
+    /// satellites.
+    pub(super) fn frames(&self, base: &Path, spans: &str, bundle: Option<&split::Bundle>) -> Result<Vec<Frame>> {
+        if let Some(b) = bundle {
+            return b.frames(&self.name, base.parent().unwrap_or(Path::new("")));
+        }
+        let read = |ext| fs::read_to_string(base.with_extension(ext)).unwrap_or_default();
+        let (plan, facts) = (read("plan"), read("facts"));
+        let scalar = !base.with_extension("low").exists();
+        let entry = Frame { code: evmrun::TARGET, start: 0, name: self.entry.clone() };
+        let shared = frame_ranges(spans, &plan, scalar.then_some(facts.as_str())).into_iter()
+            .map(|(start, name)| Frame { code: evmrun::TARGET, start, name: name.unwrap_or("-").into() });
+        Ok(std::iter::once(entry).chain(shared).collect())
+    }
+
     /// `disasm` asks for the instructions too: of one frame or of each that ran.
     pub(super) fn profile(&self, runs: u64, disasm: Option<Option<&str>>) -> Result<()> {
         if self.test.is_empty() && self.bench.is_empty() && !Path::new("out/bundle.json").exists() {
@@ -332,21 +347,12 @@ impl Project {
             budget(code.len(), &spans, &plan, &placement);
             loops(&plan, &model)
         };
-        let facts = fs::read_to_string(base.with_extension("facts")).unwrap_or_default();
-        let scalar = !base.with_extension("low").exists();
-        let ranges = frame_ranges(&spans, &plan, scalar.then_some(facts.as_str()));
         let mut contracts = {
-            let (all, frames) = match &bundle {
-                Some(b) => (b.contracts(&self.name)?, b.frames(&self.name)?),
-                None => {
-                    let entry = Frame { code: evmrun::TARGET, start: 0, name: self.entry.clone() };
-                    let shared = ranges.iter().map(|(&start, name)| Frame {
-                        code: evmrun::TARGET, start, name: name.unwrap_or("-").into(),
-                    });
-                    (vec![(evmrun::TARGET, self.name.clone(), code.as_slice())], std::iter::once(entry).chain(shared).collect())
-                }
+            let all = match &bundle {
+                Some(b) => b.contracts(&self.name)?,
+                None => vec![(evmrun::TARGET, self.name.clone(), code.as_slice())],
             };
-            Contracts::new(all, frames)
+            Contracts::new(all, self.frames(&base, &spans, bundle.as_ref())?)
         };
         let module = ExportPlan::load(&base).map_or("Export", |plan| plan.module());
         add_masked(&mut contracts, &spans::masked(&spans, module, &self.entry));

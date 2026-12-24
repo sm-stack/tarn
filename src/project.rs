@@ -1,5 +1,6 @@
 //! The two-file project interface. All relative build paths below are inside .tarn.
 mod audit;
+mod backtrace;
 mod bridge_digest;
 mod cache;
 mod cases;
@@ -903,7 +904,9 @@ impl Project {
         self.solidity(runs)
     }
 
-    fn run_tests(&self, runs: u64, fuzz: Option<usize>) -> Result<()> {
+    /// Run every case. One that fails runs again, to say where it reverted,
+    /// and with `trace` each one does.
+    fn run_tests(&self, runs: u64, fuzz: Option<usize>, trace: bool) -> Result<()> {
         let code = self.build(true, runs, "test")?;
         let abi = deploy::abi_json(&self.abi("Export")?);
         let mut tests = self.test.clone();
@@ -919,13 +922,61 @@ impl Project {
         println!("Running {} tests in revm (execution gas)", tests.len());
         let bundle = split::Bundle::load("test", &code)?;
         let rom = self.rom("test")?;
-        let trace = revert::Trace::load(&self.entry)?;
+        let base = Path::new("test").join(&self.name);
+        let errors = revert::errors(&fs::read_to_string("Export.source")?)?;
+        let source = std::cell::OnceCell::new();
+        let frames = if trace { self.frames(&base, &spans, bundle.as_ref())? } else { vec![] };
         let mut failed = 0;
         for case in &tests {
-            let result = case.check(&code, &spans, rom.as_ref(), bundle.as_ref(), &trace);
-            if let Err(e) = result {
+            let ran = match case.run(&code, rom.as_ref(), bundle.as_ref()) {
+                Ok(ran) => ran,
+                Err(e) => {
+                    failed += 1;
+                    eprintln!("  FAIL  {}: {}", case.name, diag::render(&e.to_string()));
+                    continue;
+                }
+            };
+            let out = &ran.out;
+            let mut lines = match &ran.wrong {
+                Some(wrong) => wrong.lines(|data| revert::says(data, &errors)).to_vec(),
+                None => vec![],
+            };
+            if ran.wrong.is_some() || trace {
+                let (_, profile) = ran.world.profile(&ran.data);
+                let end = profile.steps.last().map(|s| s.0).filter(|_| profile.calls.last().is_some_and(|c| c.code == evmrun::TARGET));
+                if out.reverted {
+                    let source = source.get_or_init(|| backtrace::Source::load(&self.entry, &base).map_err(|e| e.to_string()));
+                    let call = backtrace::Reverted { data: &ran.data, value: ran.value, output: &out.output, pc: end };
+                    match source {
+                        Ok(source) => {
+                            let (places, operands) = source.explain(&call);
+                            if let (Some(operands), Some(got)) = (operands, lines.last_mut()) {
+                                got.push_str(&format!(": {operands}"));
+                            }
+                            lines.extend(places);
+                        }
+                        Err(why) => lines.push(format!("The source gives no line: {why}")),
+                    }
+                    let data = if out.output.is_empty() { "no data".into() } else { format!("0x{}", evmrun::to_hex(&out.output)) };
+                    lines.push(format!("runtime: {data}{}", end.map_or(String::new(), |pc| format!(", REVERT pc={pc:#x}"))));
+                } else if out.error.is_some() {
+                    lines.extend(end.and_then(|pc| spans::frame_at(&base, &self.entry, pc)).map(|at| format!("at {at}")));
+                }
+                if trace {
+                    lines.extend(profile.tree(&frames).iter().map(|(depth, frame, spent)| {
+                        let name = if frame.name == "-" { "code without a name" } else { &frame.name };
+                        let times = if spent.entries > 1 { format!(" × {}", spent.entries) } else { String::new() };
+                        format!("{}{name}{times} · {} gas, {} of them its own", "  ".repeat(*depth), spent.inclusive, spent.exclusive)
+                    }));
+                }
+            }
+            let details: String = lines.iter().map(|line| format!("\n    {line}")).collect();
+            if ran.wrong.is_some() {
                 failed += 1;
-                eprintln!("  FAIL  {} — {}", case.name, diag::render(&e.to_string()));
+                eprintln!("  FAIL  {} ({} gas){details}", case.name, out.gas);
+            } else {
+                let how = if out.reverted { format!(" → revert with {}", revert::says(&out.output, &errors)) } else { String::new() };
+                println!("  PASS  {} ({} gas){how}{details}", case.name, out.gas);
             }
         }
         if failed > 0 {
@@ -1029,7 +1080,7 @@ fn execute(args: &[String]) -> Result<()> {
         ("check", _) => p.check(),
         ("build", _) => p.make(&o, runs),
         ("test", _) if o.profile => p.profile(runs, o.disasm.as_ref().map(Option::as_deref)),
-        ("test", _) => p.run_tests(runs, o.fuzz),
+        ("test", _) => p.run_tests(runs, o.fuzz, o.trace),
         ("deploy", _) => p.deploy(runs, rpc),
         ("audit", None) => p.audit(supplied.next(), supplied.next()),
         ("audit", Some(cli::Look::Summary(None))) => p.inspect(false),

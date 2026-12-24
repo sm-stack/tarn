@@ -1,5 +1,6 @@
-//! Test-time decoding only. Keep the raw bytes and actual REVERT PC even
-//! when metadata is absent, ambiguous or inconsistent with the payload.
+//! The name and the arguments of what a call reverted with. Bytes that are
+//! no whole encoding of one known error stay bytes. Where it reverted is
+//! `backtrace.rs`.
 use super::*;
 use tarn::pack::Signature;
 use ruint::aliases::U256;
@@ -52,7 +53,12 @@ fn decode(data: &[u8], errors: &[Signature]) -> Option<String> {
     let mut args = vec![];
     for (p, word) in sig.inputs.iter().zip(payload.chunks_exact(32)) {
         let value = match p.ty.text().as_str() {
-            "uint256" => U256::from_be_slice(word).to_string(),
+            ty if ty.starts_with("uint") => {
+                let n = U256::from_be_slice(word);
+                if n.bit_len() > ty[4..].parse().ok()? { return None }
+                n.to_string()
+            }
+            "bool" if word[..31] == [0; 31] && word[31] < 2 => (word[31] == 1).to_string(),
             ty if ty.starts_with("int") => {
                 let bits = ty[3..].parse::<usize>().ok()?;
                 let start = 32 - bits / 8;
@@ -64,7 +70,11 @@ fn decode(data: &[u8], errors: &[Signature]) -> Option<String> {
                 let n = U256::from_be_slice(word);
                 if negative { format!("-{}", n.wrapping_neg()) } else { n.to_string() }
             }
-            "bytes32" => format!("0x{}", evmrun::to_hex(word)),
+            ty if ty.starts_with("bytes") => {
+                let (kept, rest) = word.split_at(ty[5..].parse().ok().filter(|n| *n <= 32)?);
+                if rest.iter().any(|&b| b != 0) { return None }
+                format!("0x{}", evmrun::to_hex(kept))
+            }
             "address" if word[..12] == [0; 12] => format!("0x{}", evmrun::to_hex(&word[12..])),
             _ => return None,
         };
@@ -73,80 +83,27 @@ fn decode(data: &[u8], errors: &[Signature]) -> Option<String> {
     Some(format!("{}({})", sig.name, args.join(", ")))
 }
 
-pub(super) struct Trace {
-    source: String,
-    errors: Vec<Signature>,
-    entry: String,
-}
-
-impl Trace {
-    pub(super) fn load(entry: &str) -> Result<Self> {
-        let source = fs::read_to_string("Export.source")?;
-        Ok(Self {
-            errors: errors(&source)?,
-            source,
-            entry: entry.into(),
-        })
+/// What a revert says, for a person: its error with the arguments, or the
+/// bytes where they have no known name.
+pub(super) fn says(data: &[u8], errors: &[Signature]) -> String {
+    if data.is_empty() {
+        return "no data".into();
     }
-
-    pub(super) fn render(
-        &self,
-        data: &[u8],
-        out: &evmrun::Outcome,
-        profile: &evmrun::Profile,
-    ) -> String {
-        let id = |bs: &[u8]| Some(u32::from_be_bytes(bs.get(..4)?.try_into().ok()?));
-        let mut entry = self.entry.clone();
-        let mut sites = std::collections::BTreeSet::new();
-        let mut guards = vec![];
-        for row in self.source.lines() {
-            let mut fields = row.splitn(6, ' ');
-            let (Some(scope), Some(op), Some(at), Some(value)) =
-                (fields.next(), fields.next(), fields.next(), fields.next())
-            else {
-                continue;
-            };
-            match op {
-                "abi" if value.parse::<u32>().is_ok_and(|n| Some(n) == id(data)) => {
-                    if let Some((name, _)) = fields.nth(1).and_then(|s| s.split_once('(')) {
-                        entry = format!("{name} at {at}");
-                    }
-                }
-                "error"
-                    if value
-                        .parse::<u32>()
-                        .is_ok_and(|n| Some(n) == id(&out.output)) =>
-                {
-                    sites.insert(format!("{scope} at {at}"));
-                }
-                "site.require" if out.output.is_empty() => guards.push((value, at)),
-                _ => {}
-            }
-        }
-        let mut text = format!("\n    {entry}");
-        if let Some(name) = decode(&out.output, &self.errors) {
-            text += &format!(" → {name}");
-        } else if out.output.is_empty() {
-            text += " → empty revert";
-            for (function, at) in guards {
-                if function.rsplit('.').next() == entry.split_whitespace().next() {
-                    sites.insert(format!("require! at {at}"));
-                }
-            }
-        } else {
-            text += " → revert";
-        }
-        if let Some((pc, 0xfd, _)) = profile.steps.last() {
-            text += &format!(" (REVERT pc=0x{pc:x})");
-        }
-        if !sites.is_empty() {
-            text += &format!(
-                "\n    possible source: {}",
-                sites.into_iter().collect::<Vec<_>>().join(", ")
-            );
-        }
-        text
-    }
+    let Some(text) = decode(data, errors) else { return format!("0x{}", evmrun::to_hex(data)) };
+    let code = data.strip_prefix(&[0x4e, 0x48, 0x7b, 0x71]).map(U256::from_be_slice).and_then(|n| u8::try_from(n).ok());
+    let why = match code {
+        Some(0x01) => "assertion failed",
+        Some(0x11) => "arithmetic overflow or underflow",
+        Some(0x12) => "division or remainder by zero",
+        Some(0x21) => "no value of the enum",
+        Some(0x22) => "badly encoded storage bytes",
+        Some(0x31) => "pop of an empty array",
+        Some(0x32) => "array index out of bounds",
+        Some(0x41) => "too much memory",
+        Some(0x51) => "call of an uninitialized function",
+        _ => return text,
+    };
+    format!("{text}, {why}")
 }
 
 #[cfg(test)]
@@ -208,5 +165,23 @@ mod tests {
         let mut panic = evmrun::from_hex("4e487b71");
         panic.extend(U256::from(17).to_be_bytes::<32>());
         assert_eq!(decode(&panic, &[]).unwrap(), "Panic(0x11)");
+        assert_eq!(says(&panic, &[]), "Panic(0x11), arithmetic overflow or underflow");
+        assert_eq!((says(&[], &[]), says(&[1, 2], &[])), ("no data".into(), "0x0102".into()));
+    }
+
+    #[test]
+    fn narrow_arguments_are_read_only_if_they_fit() {
+        let sig = Signature::parse("Low(uint128 fee,bool open,bytes4 tag)").unwrap();
+        let mut data = deploy::selector(&sig).to_vec();
+        for word in [U256::from(9), U256::from(1), U256::from(0xabcdef01u32) << 224] {
+            data.extend(word.to_be_bytes::<32>());
+        }
+        let errors = [sig];
+        assert_eq!(decode(&data, &errors).unwrap(), "Low(fee=9, open=true, tag=0xabcdef01)");
+        for at in [4, 4 + 32, 4 + 64 + 31] {
+            let mut wide = data.clone();
+            wide[at] = 1;
+            assert!(decode(&wide, &errors).is_none(), "byte {at}");
+        }
     }
 }

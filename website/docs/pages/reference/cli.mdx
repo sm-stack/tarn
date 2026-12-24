@@ -137,12 +137,19 @@ and refuse the bytes.
 ```sh
 tarn test
 tarn test --fuzz 128
+tarn test --trace
 tarn test --profile
 ```
 
 Runs each `[[test]]` case in revm under Osaka rules, using a fast build
 under `.tarn/test/`. Your selected build in `.tarn/out/` stays intact. A project
 with `kind = "tx"` is tested with Foundry: `tarn build && forge test`.
+
+A case that fails is run once more, to say where it reverted: the decoded error,
+then each function from the innermost with its `file:line:col`, and the turn of
+each loop. Calldata that the ABI decoder refuses is told by its first fault.
+`--trace` does this for each case that reverts, the expected ones too, and gives
+the frames of every case with their gas.
 
 `--fuzz N` runs your cases first, then compares the status and all output
 bytes of `N` generated calls against the original Lean definition. Inputs

@@ -822,7 +822,7 @@ revert = ""
         assert!(!dir.join(".tarn/out/bundle.json").exists());
         if name == "routes" {
             assert!(
-                log.contains("revert 0x5aed9cff at src/Main.lean:6"),
+                log.lines().any(|line| line.contains("PASS  empty byte") && line.ends_with("→ revert with BadLength()")),
                 "{log}"
             );
             run(&["build", "--proof-only"]);
@@ -1910,7 +1910,7 @@ revert = ""
         let tests = if name == "dynamic" {
             let log = run(&["test", "--fuzz", "96"]);
             assert!(log.contains("96 passed · Lean vs revm"));
-            assert!(log.contains("revert 0x12345678 at src/Main.lean:6"));
+            assert!(log.contains("→ revert with 0x12345678"));
             let abi: serde_json::Value =
                 serde_json::from_slice(&fs::read(base.with_extension("abi.json")).unwrap())
                     .unwrap();
@@ -1981,12 +1981,8 @@ revert = ""
                     && fuzz.matches("gas min / avg / max").count() == 2
             );
             if name == "records" {
-                for log in [&tests, &report] {
-                    assert!(
-                        log.contains("revert 0x12345678 at src/Field.lean:15"),
-                        "{log}"
-                    );
-                }
+                assert!(tests.contains("→ revert with 0x12345678"), "{tests}");
+                assert!(report.contains("revert 0x12345678 at src/Field.lean:15"), "{report}");
                 for (line, count) in [(20, 2), (23, 2), (24, 4)] {
                     assert!(
                         report
@@ -2104,7 +2100,8 @@ returns=[2]
             )
             .unwrap();
             assert!(tarn(&dir, &["test", "--profile"], false).contains("source or runtime changed"));
-            assert!(tarn(&dir, &["test"], false).contains("0x12345679 at src/Field.lean:15"));
+            let log = tarn(&dir, &["test"], false);
+            assert!(log.contains("revert with 0x12345679") && log.contains("(src/Field.lean:15:"), "{log}");
         }
         if name == "array" {
             assert!(certificate.contains("GenArr (modules)"));
@@ -4133,7 +4130,7 @@ fn test_decodes_expected_and_unexpected_reverts() {
         .replace("selector = \"d15fcc5e\"", "fn = \"inspect\"");
     fs::write(&path, &manifest).unwrap();
     let pass = tarn(dir, &["test"], true);
-    assert!(pass.contains("require! at src/Main.lean:25"), "{pass}");
+    let traced = tarn(dir, &["test", "--trace"], true);
     let runtime = dir.join(".tarn/test/proof.hex");
     let before = fs::read(&runtime).unwrap();
     let changed = manifest
@@ -4149,20 +4146,111 @@ fn test_decodes_expected_and_unexpected_reverts() {
         .join("\n");
     fs::write(path, changed).unwrap();
     let fail = tarn(dir, &["test"], false);
-    assert!(fail.contains("FAIL  invalid header"), "{fail}");
     assert_eq!(before, fs::read(runtime).unwrap());
-    for log in [pass, fail] {
-        assert!(
-            log.lines().any(|line| line.contains("invalid header") && line.contains("(1621 gas)")),
-            "{log}"
-        );
-        for part in [
-            "InvalidNode(index=0, got=0x5657",
-            "inspect at src/Main.lean:14",
-            "REVERT pc=0x",
-        ] {
-            assert!(log.contains(part), "{log}");
-        }
+    let error = "revert with InvalidNode(index=0, got=0x5657";
+    // A case that passes runs once, and says only how it ended.
+    assert!(pass.contains(&format!("PASS  invalid header (1621 gas) → {error}")), "{pass}");
+    assert!(!pass.contains("runtime: ") && !pass.contains(" at "), "{pass}");
+    assert!(fail.contains("FAIL  invalid header (1621 gas)\n    expected return 0\n") && fail.contains(error), "{fail}");
+    for log in [traced, fail] {
+        assert!(log.contains("at inspect (src/Main.lean:14:"), "{log}");
+        assert!(log.contains("| require! valid, InvalidNode 0 node.keccak"), "{log}");
+        assert!(log.contains(", REVERT pc=0x"), "{log}");
+    }
+}
+
+/// The lines of the failed or traced case `name`, without its data.
+fn told<'a>(log: &'a str, name: &str) -> Vec<&'a str> {
+    let from = log.lines().skip_while(|line| !line.contains(&format!("  {name} (")));
+    from.skip(1).take_while(|line| line.starts_with("    ")).map(str::trim).filter(|line| !line.starts_with("runtime: ")).collect()
+}
+
+#[test]
+fn a_failed_case_says_where_it_reverted() {
+    // Arrange: every case expects a return of 1, and none gives it.
+    let _guard = lake_guard();
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    fs::create_dir(dir.join("src")).unwrap();
+    fs::write(dir.join("src/Main.lean"), r#"import Tarn.Prelude
+open Tarn.Surface
+
+error! TooLarge(uint256 got, uint256 most)
+
+@[internal]
+def scale (x d : U256) : Pure U256 := tarn_do
+  require! d < 1000, TooLarge d 1000
+  let y ← x * 3
+  return ← y / d
+
+@[external]
+def total (xs : Array U256) (n d : U256) : Pure U256 := tarn_do
+  let mut s : U256 := 0
+  for i in [0:n.val] do
+    let v ← Checked.get xs i
+    let q ← scale v d
+    s ← s + q
+  require! s != 7
+  return s
+
+@[external]
+def pay (n : U256) (ok : Bool) : Pure U256 := tarn_do
+  require! ok
+  require! n != 2, stringPayload "no two"
+  return ← n - 3
+"#).unwrap();
+    let cases = [
+        ("good", "total", "96, 1, 3, 1, 5"),
+        ("too large", "total", "96, 1, 1000, 1, 5"),
+        ("by zero", "total", "96, 1, 0, 1, 5"),
+        ("overflow", "total", "96, 2, 1, 2, 5, \"0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\""),
+        ("bounds", "total", "96, 3, 1, 2, 5, 6"),
+        ("seven", "total", "96, 1, 3, 1, 7"),
+        ("short", "total", "1"),
+        ("not ok", "pay", "5, 0"),
+        ("two", "pay", "2, 1"),
+        ("under", "pay", "2000, 2"),
+        ("minus", "pay", "1, 1"),
+    ];
+    let mut manifest = format!("name = \"back\"\ntarn_path = {:?}\n", env!("CARGO_MANIFEST_DIR"));
+    for (name, f, args) in cases {
+        manifest += &format!("\n[[test]]\nname = {name:?}\nfn = {f:?}\nargs = [{args}]\nreturns = [1]\n");
+    }
+    fs::write(dir.join("Tarn.toml"), manifest).unwrap();
+
+    // Act
+    let log = tarn(dir, &["test"], false);
+    let traced = tarn(dir, &["test", "--trace"], false);
+
+    // Assert: the error, then each frame from the innermost with its line.
+    let turn = |n: u32| format!("at total (src/Main.lean:17:12), turn {n} of the loop at src/Main.lean:15:2");
+    let (first, second) = (turn(1), turn(2));
+    let scale = "| let q ← scale v d";
+    for (name, wanted) in [
+        ("good", vec!["expected return 1", "got      return 5"]),
+        ("too large", vec!["expected return 1", "got      revert with TooLarge(got=1000, most=1000)",
+            "at scale (src/Main.lean:8:21)", "| require! d < 1000, TooLarge d 1000", &first, scale]),
+        ("by zero", vec!["expected return 1", "got      revert with Panic(0x12), division or remainder by zero",
+            "at scale (src/Main.lean:10:13)", "| return ← y / d", &first, scale]),
+        ("overflow", vec!["expected return 1",
+            "got      revert with Panic(0x11), arithmetic overflow or underflow: 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff * 3",
+            "at scale (src/Main.lean:9:12)", "| let y ← x * 3", &second, scale]),
+        ("bounds", vec!["expected return 1", "got      revert with Panic(0x32), array index out of bounds: index 2, length 2",
+            "at total (src/Main.lean:16:12), turn 3 of the loop at src/Main.lean:15:2", "| let v ← Checked.get xs i"]),
+        ("seven", vec!["expected return 1", "got      revert with no data", "at total (src/Main.lean:19:2)", "| require! s != 7"]),
+        ("short", vec!["expected return 1", "got      revert with no data",
+            "The ABI decoder of total(uint256[],uint256,uint256) refuses the calldata: it has 36 bytes, and the arguments take at least 100."]),
+        ("not ok", vec!["expected return 1", "got      revert with no data", "at pay (src/Main.lean:24:2)", "| require! ok"]),
+        ("two", vec!["expected return 1", "got      revert with Error(\"no two\")",
+            "at pay (src/Main.lean:25:2)", "| require! n != 2, stringPayload \"no two\""]),
+        ("under", vec!["expected return 1", "got      revert with no data",
+            "The ABI decoder of pay(uint256,bool) refuses the calldata: argument 2 (bool) is 2, which the type does not hold."]),
+        ("minus", vec!["expected return 1", "got      revert with Panic(0x11), arithmetic overflow or underflow: 1 - 3",
+            "at pay (src/Main.lean:26:13)", "| return ← n - 3"]),
+    ] {
+        assert_eq!(told(&log, name), wanted, "{log}");
+        assert!(told(&traced, name).starts_with(&wanted), "{traced}");
+        assert!(told(&traced, name).last().unwrap().ends_with("of them its own"), "{traced}");
     }
 }
 
@@ -4313,6 +4401,9 @@ fn split_pgo_replays_and_pins_each_winner() {
                 log.contains("gas (revert)") && log.contains("advance · 16 entries"),
                 "{log}"
             );
+            // The frames of the satellites have names in a trace too.
+            let log = tarn(dir, &["test", "--trace"], true);
+            assert!(log.lines().any(|line| line.trim().starts_with("advance × 16 · ")), "{log}");
         }
 
         let read =

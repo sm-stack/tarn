@@ -144,7 +144,8 @@ impl Bundle {
         let (out, trace) = world.profile(&data);
         let detail = match (case.expect(&out)?, entry) {
             (Some(_), Some(name)) if out.reverted => {
-                revert::Trace::load(name).map(|meta| meta.render(&data, &out, &trace)).unwrap_or_default()
+                let source = fs::read_to_string("Export.source").unwrap_or_default();
+                format!("\n    {name} → {}", revert::says(&out.output, &revert::errors(&source).unwrap_or_default()))
             }
             _ => String::new(),
         };
@@ -213,8 +214,9 @@ impl Bundle {
     }
 
     // A PC is meaningful only in the contract executing it. Name the
-    // dispatch prefix, Main's stubs and each shared frame separately.
-    pub fn frames(&self, project: &str) -> Result<Vec<evmrun::frames::Frame>> {
+    // dispatch prefix, Main's stubs and each shared frame separately. The
+    // plans are those in `dir`.
+    pub fn frames(&self, project: &str, dir: &Path) -> Result<Vec<evmrun::frames::Frame>> {
         let stubs: BTreeSet<_> = self
             .satellites
             .iter()
@@ -229,7 +231,7 @@ impl Bundle {
         let mut frames = vec![];
         let modules = std::iter::once(&self.main).chain(&self.satellites);
         for (i, (m, (code, file, _))) in modules.zip(self.contracts(project)?).enumerate() {
-            let plan = fs::read_to_string(format!("out/{file}.plan"))?;
+            let plan = fs::read_to_string(dir.join(format!("{file}.plan")))?;
             let mut names = m.functions.iter();
             let first = if i == 0 {
                 names.next().ok_or("missing Main")?.clone()

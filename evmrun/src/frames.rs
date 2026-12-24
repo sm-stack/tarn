@@ -85,40 +85,93 @@ impl Profile {
     /// What each frame of `map` spent, and each contract that ran and has no
     /// frame there, as one. The exclusive gas adds up to that of the trace.
     pub fn by_frame(&self, map: &[Frame]) -> Vec<(Frame, Spent)> {
+        let frames = self.known(map);
+        let mut total = vec![Spent::default(); frames.len()];
+        self.follow(&frames, |open, event| match event {
+            Event::Entered => total[open.last().expect("a frame").frame].entries += 1,
+            Event::Spent(gas) => total[open.last().expect("a frame").frame].exclusive += gas,
+            // A frame that a call entered again counts once, for the outer one.
+            Event::Left(done, spent) => if open.iter().all(|o| o.frame != done.frame) {
+                total[done.frame].inclusive += spent - done.before;
+            },
+        });
+        frames.into_iter().zip(total).collect()
+    }
+
+    /// The frames as they called each other, each after its caller and one
+    /// level below it. What a caller calls again adds to the same row.
+    pub fn tree(&self, map: &[Frame]) -> Vec<(usize, Frame, Spent)> {
+        struct Node { frame: usize, spent: Spent, calls: Vec<usize> }
+        let frames = self.known(map);
+        // The first is no frame: it holds the outermost ones.
+        let mut nodes = vec![Node { frame: usize::MAX, spent: Spent::default(), calls: vec![] }];
+        let mut way = vec![0];
+        self.follow(&frames, |open, event| match event {
+            Event::Entered => {
+                let (frame, caller) = (open.last().expect("a frame").frame, *way.last().expect("the root"));
+                let known = nodes[caller].calls.iter().copied().find(|&n| nodes[n].frame == frame);
+                let node = known.unwrap_or_else(|| {
+                    nodes.push(Node { frame, spent: Spent::default(), calls: vec![] });
+                    let new = nodes.len() - 1;
+                    nodes[caller].calls.push(new);
+                    new
+                });
+                nodes[node].spent.entries += 1;
+                way.push(node);
+            }
+            Event::Spent(gas) => nodes[*way.last().expect("a frame")].spent.exclusive += gas,
+            Event::Left(done, spent) => nodes[way.pop().expect("a frame")].spent.inclusive += spent - done.before,
+        });
+        let (mut rows, mut work) = (vec![], vec![(0, 0)]);
+        while let Some((node, depth)) = work.pop() {
+            if node > 0 {
+                rows.push((depth - 1, frames[nodes[node].frame].clone(), nodes[node].spent));
+            }
+            work.extend(nodes[node].calls.iter().rev().map(|&n| (n, depth + 1)));
+        }
+        rows
+    }
+
+    /// `map` with each contract that ran and has no frame there, as one.
+    fn known(&self, map: &[Frame]) -> Vec<Frame> {
         let mut frames = map.to_vec();
         let known: BTreeSet<_> = map.iter().filter(|f| f.start == 0).map(|f| f.code).collect();
         let ran: BTreeSet<_> = self.calls.iter().map(|c| c.code).collect();
         frames.extend(ran.difference(&known).map(|&code| Frame { code, start: 0, name: "-".into() }));
+        frames
+    }
+
+    /// Say when a frame is entered and left, and what each step costs. `on`
+    /// sees the frames that are open then, the innermost last.
+    fn follow(&self, frames: &[Frame], mut on: impl FnMut(&[Open], Event)) {
         let mut starts: HashMap<Address, Vec<(usize, usize)>> = HashMap::new();
         for (i, frame) in frames.iter().enumerate() {
             starts.entry(frame.code).or_default().push((frame.start, i));
         }
         starts.values_mut().for_each(|rows| rows.sort_unstable());
-        let mut total = vec![Spent::default(); frames.len()];
         let (mut open, mut spent): (Vec<Open>, u64) = (vec![], 0);
         for (range, call) in self.stretches() {
             let rows = &starts[&call.code];
-            close(&mut open, &mut total, spent, |o| o.depth > call.depth);
+            close(&mut open, spent, &mut on, |o| o.depth > call.depth);
             for &(pc, _, gas) in &self.steps[range] {
                 let (start, frame) = rows[rows.partition_point(|r| r.0 <= pc) - 1];
                 let here = |o: &Open| o.depth == call.depth;
                 if !open.last().is_some_and(|o| here(o) && o.frame == frame) {
                     if open.iter().any(|o| here(o) && o.frame == frame) {
                         // Back in a frame that called: what it called is over.
-                        close(&mut open, &mut total, spent, |o| o.frame != frame);
+                        close(&mut open, spent, &mut on, |o| o.frame != frame);
                     } else if pc == start || !open.last().is_some_and(here) {
-                        total[frame].entries += 1;
                         open.push(Open { frame, depth: call.depth, before: spent });
+                        on(&open, Event::Entered);
                     }
                     // Else it jumped into a tail that lies in another frame,
                     // and the gas is still that of the frame that jumped.
                 }
-                total[open.last().expect("a frame").frame].exclusive += gas;
+                on(&open, Event::Spent(gas));
                 spent += gas;
             }
         }
-        close(&mut open, &mut total, spent, |_| true);
-        frames.into_iter().zip(total).collect()
+        close(&mut open, spent, &mut on, |_| true);
     }
 
     /// The steps between two changes of the running call, with that call.
@@ -130,14 +183,18 @@ impl Profile {
     }
 }
 
-/// End the innermost frames while `over` holds. A frame that a call entered
-/// again counts once, for the outer one.
-fn close(open: &mut Vec<Open>, total: &mut [Spent], spent: u64, over: impl Fn(&Open) -> bool) {
+enum Event {
+    Entered,
+    Spent(u64),
+    /// The frame that ended, and the gas of the trace until then.
+    Left(Open, u64),
+}
+
+/// End the innermost frames while `over` holds.
+fn close(open: &mut Vec<Open>, spent: u64, on: &mut impl FnMut(&[Open], Event), over: impl Fn(&Open) -> bool) {
     while open.last().is_some_and(&over) {
         let done = open.pop().expect("an open frame");
-        if open.iter().all(|o| o.frame != done.frame) {
-            total[done.frame].inclusive += spent - done.before;
-        }
+        on(open, Event::Left(done, spent));
     }
 }
 
@@ -476,6 +533,7 @@ mod tests {
         // Act
         let (out, trace) = world.profile(&[]);
         let rows = trace.by_frame(&[frame(0, "main"), frame(0x11, "leaf")]);
+        let tree = trace.tree(&[frame(0, "main"), frame(0x11, "leaf")]);
         let at = trace.by_offset();
 
         // Assert
@@ -484,6 +542,8 @@ mod tests {
         assert_eq!(rows[1], (frame(0x11, "leaf"), spent(1, 13, 13)));
         assert_eq!(rows[2], (Frame { code: CHILD, start: 0, name: "-".into() }, spent(1, 4, 4)));
         assert_eq!(rows.iter().map(|r| r.1.exclusive).sum::<u64>(), out.gas);
+        let tree: Vec<_> = tree.iter().map(|(depth, frame, spent)| (*depth, frame.name.as_str(), spent.inclusive)).collect();
+        assert_eq!(tree, [(0, "main", out.gas), (1, "-", 4), (1, "leaf", 13)]);
         assert_eq!(at[&(TARGET, 8)], At { op: 0xfa, runs: 1, exclusive: 2600, inclusive: 2604 });
         assert_eq!(at[&(CHILD, 1)].exclusive, 2);
         assert_eq!(at.values().map(|a| a.exclusive).sum::<u64>(), out.gas);

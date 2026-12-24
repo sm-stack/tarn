@@ -151,6 +151,30 @@ status or payload fails the command.
 under Osaka rules. Each gas figure excludes intrinsic transaction gas.
 Your selected build in `.tarn/out/` stays intact.
 
+A case that passes runs once. One that fails is run once more, without a flag,
+to say where it reverted: the error by name, each function from the innermost
+with its line and column, and the turn of each loop.
+
+```text
+  FAIL  overflow (791 gas)
+    expected return 11
+    got      revert with Panic(0x11), arithmetic overflow or underflow: 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff * 3
+    at scale (src/Main.lean:9:12)
+       | let y ← x * 3
+    at total (src/Main.lean:17:12), turn 2 of the loop at src/Main.lean:15:2
+       | let q ← scale v d
+    runtime: 0x4e487b710000000000000000000000000000000000000000000000000000000000000011, REVERT pc=0x191
+```
+
+Calldata that the ABI decoder refuses is told by its first fault, such as
+`argument 2 (bool) is 7, which the type does not hold`. The lines come from
+running the exported source, before any optimization, and Tarn names one only
+if that reverts with the same bytes as the runtime. Where the export folded a
+check away, a line can read `one of` with the lines that it can be.
+`tarn test --trace` does this for each case that reverts, the expected ones
+too, and adds the frames of every case with their gas. A stateful project is
+tested with Foundry, which has traces of its own.
+
 The optional case fields `state_before` and `state_after` are reserved for
 stateful execution. Omit them or use `{}` or `[]`. Populated fields fail
 in stateless mode so a test cannot silently skip a state assertion.

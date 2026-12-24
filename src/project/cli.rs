@@ -49,12 +49,16 @@ Stateless projects only:
   --strict-trials    Fail on an internal error in any optimization trial
   --keep-failed      Keep refused trials under .tarn/failed, up to eight";
 
-const TEST: &str = "Usage: tarn test [--fuzz N] [--allow-oversize]
+const TEST: &str = "Usage: tarn test [--fuzz N] [--trace] [--allow-oversize]
        tarn test --profile [--disasm [frame]] [--allow-oversize]
 
 Builds with --fast and runs the [[test]] cases in revm, or checks [[bench]] inputs against
-Lean. A stateful project is tested with Foundry: tarn build && forge test.
+Lean. A case that fails is run once more: where it reverted in the Lean source, through
+which functions and in which turn of a loop. A stateful project is tested with Foundry:
+tarn build && forge test.
 
+  --trace            Say so of every case that reverts, and give the frames of each case with
+                     their gas
   --fuzz N           Then compare N generated calls with the Lean definition
   --profile          Measure the bytes of the last build instead: gas, calls and guards of each
                      frame, in Main and in every satellite
@@ -147,6 +151,7 @@ pub(super) struct Options {
     pub(super) opt_jobs: Option<usize>,
     pub(super) checker: Option<audit::Checker>,
     pub(super) fuzz: Option<usize>,
+    pub(super) trace: bool,
     pub(super) profile: bool,
     pub(super) disasm: Option<Option<String>>,
     pub(super) words: Vec<String>,
@@ -190,6 +195,7 @@ impl Options {
                 // (environment, manifest or cache) can select this mode.
                 ("audit", "--test-reuse-lib") => std::mem::replace(&mut o.reuse_lib, true),
                 ("test", "--fuzz") => o.fuzz.replace(positive(args.next())?).is_some(),
+                ("test", "--trace") => std::mem::replace(&mut o.trace, true),
                 ("test", "--profile") => std::mem::replace(&mut o.profile, true),
                 ("test", "--disasm") => {
                     let frame = args.next_if(|next| !next.starts_with('-')).map(str::to_owned);
@@ -216,6 +222,7 @@ impl Options {
         both(o.proof_only, o.runs.is_some(), "--proof-only and --runs")?;
         both(o.proof_only, o.opt.is_some(), "--proof-only and --opt")?;
         both(o.profile, o.fuzz.is_some(), "--profile and --fuzz")?;
+        both(o.profile, o.trace, "--profile and --trace")?;
         if o.disasm.is_some() && !o.profile {
             return Err(misuse(cmd, "--disasm is for tarn test --profile"));
         }
@@ -338,6 +345,7 @@ mod tests {
             ("audit --opt size", "no option --opt"),
             ("test --fast", "no option --fast"), ("test --fuzz 0", "--fuzz expects a positive"),
             ("test --disasm", "--disasm is for"), ("test --profile --fuzz 2", "exclude"),
+            ("test --trace --profile", "exclude"), ("build --trace", "no option --trace"),
             ("audit --fast", "no option --fast"), ("audit --checker", "--checker expects"),
             ("audit --checker bogus", "--checker expects"), ("audit --checker leap --checker both", "duplicate --checker"),
             ("audit a b c", "does not take \"c\""), ("audit --allow-oversize", "no option --allow-oversize"),
