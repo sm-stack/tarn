@@ -1,0 +1,8 @@
+kind = "tx"
+name = "weights"
+entry = "dispatch"
+optimizer_runs = 5000
+max_regress = 40
+
+[weights]
+stake = 20
