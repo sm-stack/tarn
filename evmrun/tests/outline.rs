@@ -16,6 +16,8 @@ const CALL_GAS: i64 = 33;
 /// What the layout may cost a way that returns before anything is shared
 /// (`SIZE_GAS`).
 const SIZE_GAS: i64 = 35;
+/// What a mask costs over its PUSH, as in `src/codegen/ops.rs`.
+const MASK_GAS: i64 = 11;
 
 /// A method, its words and the ether sent.
 type Call<S = &'static str> = (S, Vec<U256>, u64);
@@ -63,6 +65,18 @@ fn entries(profile: &Profile, sites: &HashSet<usize>) -> i64 {
     profile.steps.windows(2).filter(|pair| pair[1].1 == 0x56 && sites.contains(&pair[1].0) && !sites.contains(&pair[0].0)).count() as i64
 }
 
+/// How often a run computes a mask: PUSH0, NOT, PUSH1, SHL and NOT in a row.
+fn masks(profile: &Profile) -> i64 {
+    let made = [(0, 0x5f), (1, 0x19), (2, 0x60), (4, 0x1b), (5, 0x19)];
+    profile.steps.windows(5).filter(|run| run.iter().zip(made).all(|(step, (at, op))| step.0 == run[0].0 + at && step.1 == op)).count() as i64
+}
+
+/// The masks in a way that returns: the time in `accrue`, and in `split` the
+/// address that it takes.
+fn masks_in(name: &str) -> i64 {
+    if name.starts_with("split") { 2 } else { 1 }
+}
+
 fn calls() -> Vec<Call> {
     let to = U256::from_be_slice(THEM.as_slice());
     vec![
@@ -85,7 +99,7 @@ fn shared_code_does_the_same_within_the_gas_it_may_cost() {
     let (codes, sites) = (codes(), sites());
     for call in calls() {
         for (stamp, refuses) in [(0, false), (1, true), (u64::MAX, false)] {
-            let [(plain, _, old), (small, profile, new)] = codes.each_ref().map(|code| {
+            let [(plain, pushed, old), (small, profile, new)] = codes.each_ref().map(|code| {
                 let mut world = world(code, stamp, refuses);
                 let (result, profile) = send(&mut world, &call);
                 (result, profile, world.storage(TARGET))
@@ -95,9 +109,10 @@ fn shared_code_does_the_same_within_the_gas_it_may_cost() {
             assert_eq!(small.is_success(), plain.is_success(), "{call:?}");
             if small.is_success() {
                 let more = small.tx_gas_used() as i64 - plain.tx_gas_used() as i64;
-                let entries = entries(&profile, &sites);
-                println!("{} at {stamp}: {} gas, {more} of it for {entries} calls of shared code", call.0, small.tx_gas_used());
-                assert!(entries > 0 && more <= SIZE_GAS + CALL_GAS * entries, "{call:?}: {more} gas for {entries}");
+                let (entries, masks) = (entries(&profile, &sites), [masks(&pushed), masks(&profile)]);
+                println!("{} at {stamp}: {} gas, {more} of it for {entries} calls of shared code and {} masks", call.0, small.tx_gas_used(), masks[1]);
+                assert_eq!(masks, [0, masks_in(call.0)], "{call:?}: the masks computed");
+                assert!(entries > 0 && more <= SIZE_GAS + CALL_GAS * entries + MASK_GAS * masks[1], "{call:?}: {more} gas for {entries} and {}", masks[1]);
             }
         }
     }
