@@ -219,6 +219,33 @@ pub(crate) fn regions(source: &FGraph, flat: &FGraph) -> Check {
     Ok(())
 }
 
+/// A kernel of words alone has nothing to reduce. A reduction there means
+/// that a pass took a word for a residue, which is wrong above the modulus.
+pub(crate) fn unreduced(g: &FGraph, bodies: &[Body], low: &Lowered) -> Check {
+    use FNode::*;
+    let residues = |g: &FGraph| {
+        g.nodes.iter().any(|n| {
+            matches!(
+                n,
+                Input(_) | Const(_) | Add(..) | Mul(..) | Neg(_) | OfWord(_) | Pick(..) | Var(_) | Loop(..)
+            )
+        })
+    };
+    fn reduced(low: &Lowered) -> Option<LOp> {
+        let own = low.ops.iter().find(|op| {
+            matches!(op, LOp::Mod(_) | LOp::AddMod(..) | LOp::MulMod(..) | LOp::Neg(_))
+        });
+        own.copied().or_else(|| low.loops.iter().find_map(|l| reduced(&l.body)))
+    }
+    if residues(g) || bodies.iter().any(|b| residues(&b.graph)) {
+        return Ok(());
+    }
+    match reduced(low) {
+        Some(op) => Err(format!("{op:?} reduces a word of a kernel that has no residue")),
+        None => Ok(()),
+    }
+}
+
 pub fn lowered(low: &Lowered) -> Check {
     fn unit(
         g: &Lowered,
@@ -432,6 +459,16 @@ mod tests {
         p.graph.loops[0].body = 0;
         p.bodies[0].next.clear();
         assert!(parsed(&p).unwrap_err().contains("arity"));
+    }
+    #[test]
+    fn a_reduction_with_no_residue_is_refused() {
+        for (text, clean) in [("W 0\nW 32\nwadd 0 1\nO 2\n", true), ("I 0\nI 32\nA 0 1\nO 2\n", false)] {
+            let p = crate::graph::parse(text);
+            let mut low = crate::lower::lower_structured(&p.graph, &p.outputs, &p.bodies, &[]);
+            unreduced(&p.graph, &p.bodies, &low).unwrap();
+            low.ops.push(LOp::Mod(0));
+            assert_eq!(unreduced(&p.graph, &p.bodies, &low).is_err(), clean);
+        }
     }
     #[test]
     fn array_and_edges() {

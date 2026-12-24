@@ -993,6 +993,7 @@ pub(crate) fn flatten_with(
             requires,
             ran,
             stop,
+            residues: body.residues.clone(),
         });
         body_to.push(to);
         why.push(made);
