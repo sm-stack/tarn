@@ -3846,9 +3846,10 @@ def main (args : List String) : IO UInt32 :=
     let plan = fs::read_to_string(dir.join("chain.plan")).unwrap();
     let caller = plan.lines().find(|l| l.starts_with("FN 1 ")).unwrap();
     let prefix = caller.strip_suffix(" 1 1").unwrap();
+    // One more word than the function takes with the scratch address.
     fs::write(
         dir.join("bad.plan"),
-        plan.replace(caller, &format!("{prefix} 2 1")),
+        plan.replace(caller, &format!("{prefix} 3 1")),
     )
     .unwrap();
     assert!(generate("bad.plan", false).contains("no call of function 1"));
