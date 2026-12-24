@@ -1037,7 +1037,7 @@ pub(crate) fn flatten_with(
         .into_iter()
         .map(|(b, lt)| (b, body_to[b][lt as usize]))
         .collect();
-    Ok(Flat {
+    let flat = Flat {
         graph: kernel,
         to,
         bodies: out,
@@ -1045,5 +1045,10 @@ pub(crate) fn flatten_with(
         why,
         bounds: found.lines,
         guards,
-    })
+    };
+    // Only a bug of this pass fails here, so no other layout may hide it.
+    if let Err(why) = crate::verify_ir::heap::replay(graph, bodies, &flat) {
+        panic!("invalid memory layout: {why}");
+    }
+    Ok(flat)
 }

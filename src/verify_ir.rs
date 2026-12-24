@@ -5,6 +5,8 @@ use crate::lower::{LOp, Lowered, Numbering, Numbers};
 use crate::words::Places;
 use std::collections::HashMap;
 
+pub(crate) mod heap;
+
 type Check = Result<(), String>;
 
 pub fn enabled() -> bool {
