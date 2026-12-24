@@ -111,7 +111,7 @@ def strides (goal : Option CState) (yes : Bool) : Flow → List Nat → CState �
       (cond q.narrow (address (bare g) j (kept g [j] fs)) (kept g [j] fs),t)).toList
   | .write temp x y _,fs,s => (((l.next w code s).bind fun t => store g w code t temp x y).map fun t => (fs,t)).toList
   | .log d ts _,fs,s => (((l.next w code s).bind fun t => record g w code t d ts).map fun t => (fs,t)).toList
-  | .branch i a b p,fs,s => ((l.next w code s).bind fun t => (fork g w code t i).bind fun x => (l.joins.get t.pc).bind fun j =>
+  | .branch i a b p,fs,s => ((l.next w code s).bind fun t => (fork g w code t i).bind fun x => (l.join t).bind fun j =>
       cond (((a.still && b.still) || p.deaf) && checkFrom arms g w l code a (learn (bare g) 16 true i fs) x.1 (some j) &&
           checkFrom arms g w l code b (learn (bare g) 16 false i fs) x.2 (some j))
         (some (kept g (a.binds ++ b.binds) fs,j)) none).toList
@@ -124,7 +124,7 @@ def strides (goal : Option CState) (yes : Bool) : Flow → List Nat → CState �
   | .look q j _,fs,s => (((l.next w code s).bind fun t => look g w code t q j).map fun t => (kept g [j] fs,t)).toList
   | .code a off js _,fs,s => (((l.next w code s).bind fun t => codeCopy g w code t a off js).map fun t => (kept g js fs,t)).toList
   | .reply off j _,fs,s => (((l.next w code s).bind fun t => copy g w code t off j).map fun t => (kept g [j] fs,t)).toList
-  | .loop h body rest,fs,s => ((l.next w code s).bind fun t => (l.joins.get t.pc).bind fun j =>
+  | .loop h body rest,fs,s => ((l.next w code s).bind fun t => (l.join t).bind fun j =>
       cond (headOk g w h body.binds t j && (body.still || (body.deaf && rest.deaf)))
         ((l.next w code j).bind fun u => (fork g w code u h.test).bind fun x =>
           cond (checkFrom arms g w l code body [] x.1 (some (turned w h j))) (some (kept g h.ids fs,x.2)) none) none).toList
@@ -215,7 +215,7 @@ def Flow.arm (yes : Bool) : Flow → Flow
 def meets (p : Flow) (fs : List Nat) (s : CState) (x y z : Spot) : Bool :=
   match p with
   | .branch i a b p => decide ((l.next w code s).bind (fun t => (fork g w code t i).bind fun u =>
-        (l.joins.get t.pc).map fun j => (u,j)) = some ((x.2,y.2),z.2) ∧
+        (l.join t).map fun j => (u,j)) = some ((x.2,y.2),z.2) ∧
       learn (bare g) 16 true i fs = x.1 ∧ learn (bare g) 16 false i fs = y.1 ∧ kept g (a.binds ++ b.binds) fs = z.1) &&
     ((a.still && b.still) || p.deaf)
   | _ => false
@@ -308,10 +308,18 @@ def Flow.steps : Flow → Nat
   | .create _ _ _ _ p | .code _ _ _ p | .reply _ _ p | .alias _ _ p => p.steps + 1
   | _ => 1
 
+/-- How many instructions `Layout.along` runs. -/
+def Layout.length (l : Layout) (w : Witness) (code : List Nat) : Nat → CState → Nat
+  | 0,_ => 0
+  | n+1,s => match l.spans.get (l.key s) with
+    | none => 0
+    | some b => b.steps + ((advance w.graph code s b).bind fun t =>
+        (l.sites.get t.pc).bind fun _ => (hop code t).map (l.length w code n)).getD 0
+
 /-- Find the parts of a check that holds, each of `most` instructions. -/
 partial def Found.of (most : Nat) (arms : List Arm) (g : Nodes) (w : Witness) (l : Layout) (code : List Nat) (goal : Option CState)
     (p : Flow) (fs : List Nat) (s : CState) : Option Found := do
-  let span (s : CState) := ((l.spans.get s.pc).map Span.steps).getD 0
+  let span := l.length w code hops
   let own := 2 + span s
   let on (beside : Nat) := (strides arms g w l code goal true p fs s).firstM fun x =>
     (Found.of most arms g w l code goal (p.onto true) x.1 x.2).map (·.before true (own+beside) x most)
@@ -330,7 +338,7 @@ partial def Found.of (most : Nat) (arms : List Arm) (g : Nodes) (w : Witness) (l
   | .branch i a b _ =>
     let t ← l.next w code s
     let (u,v) ← DAG.fork g w code t i
-    let j ← l.joins.get t.pc
+    let j ← l.join t
     let c ← Found.of most arms g w l code (some j) a (learn (bare g) 16 true i fs) u
     let d ← Found.of most arms g w l code (some j) b (learn (bare g) 16 false i fs) v
     if own + c.total + d.total ≤ most then return ← on (c.total+d.total)
@@ -340,7 +348,7 @@ partial def Found.of (most : Nat) (arms : List Arm) (g : Nodes) (w : Witness) (l
       c.parts d.parts e.parts⟩
   | .loop h body _ =>
     let t ← l.next w code s
-    let j ← l.joins.get t.pc
+    let j ← l.join t
     let u ← l.next w code j
     let (a,_) ← DAG.fork g w code u h.test
     on (span j + (← Found.of most arms g w l code (some (turned w h j)) body [] a).total)

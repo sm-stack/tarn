@@ -14,7 +14,7 @@ private def witness : Witness :=
 
 /-- The spans and joins of a flow. The checker takes them. -/
 private def cuts (p : Flow) (code : List Nat) : Layout :=
-  match discover ⟨nodes,p⟩ witness code 0 p (cut 0 []) none with
+  match discover ⟨nodes,p⟩ witness code (layout []) p (cut 0 []) none with
   | .ok d => layout d.spans d.joins
   | .error _ => layout []
 

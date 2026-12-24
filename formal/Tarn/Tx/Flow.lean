@@ -177,17 +177,71 @@ structure Layout where
   joins : Trie CState := .nil
   /-- How many bytes of image follow the code. -/
   image : Nat := 0
+  /-- For code that is shared: the JUMPs into it and out of it, and how many
+      words lie above the return address where a span starts in it or a
+      JUMPI splits. -/
+  sites : Trie Nat := .nil
 
 abbrev Spans := List (Nat × Span)
 
 abbrev Joins := List (Nat × CState)
 
-def layout (xs : Spans) (js : Joins := []) (image : Nat := 0) : Layout :=
+def layout (xs : Spans) (js : Joins := []) (image : Nat := 0) (sites : List (Nat × Nat) := []) : Layout :=
   ⟨xs.foldl (fun t x => t.put (x.1+1) x.1 x.2) .nil,
-   js.foldl (fun t x => t.put (x.1+1) x.1 x.2) .nil,image⟩
+   js.foldl (fun t x => t.put (x.1+1) x.1 x.2) .nil,image,
+   sites.foldl (fun t x => t.put (x.1+1) x.1 x.2) .nil⟩
+
+/-- What the layout says of a state goes by its PC. In shared code it goes by
+    the literal at the return address too: each use has words of its own. -/
+def Layout.key (l : Layout) (s : CState) : Nat :=
+  match l.sites.get s.pc with
+  | none => s.pc
+  | some n => match s.tags.drop n with
+    | .lit r :: _ => r * 65536 + s.pc
+    | _ => s.pc
+
+/-- A JUMP to the literal on top. It writes nothing. -/
+def hop (code : List Nat) (s : CState) : Option CState :=
+  match s.tags with
+  | .lit d :: ts => cond (decide (opcode code s.pc = some (ofStock .jump,s.pc+1)) && isDest code d) (some ⟨d,ts,s.mem⟩) none
+  | _ => none
+
+theorem hop_ok {g code cd ex s t z k} (h : hop code s = some t)
+    (next : Resume g code cd ex t z k) : Resume g code cd ex s z k := by
+  intro e own m hz he hm
+  simp only [hop,opcode_eq] at h
+  split at h <;> try contradiction
+  rename_i d ts tags
+  cases ok : decide (EVM.fetch code s.pc = some (ofStock .jump,s.pc+1)) && isDest code d <;> rw [ok] at h <;> cases h
+  obtain ⟨dec,dest⟩ := Bool.and_eq_true_iff.mp ok
+  replace dec := ex.fetch (of_decide_eq_true dec)
+  replace dest := ex.dest dest
+  have stack := hm.2.1
+  rw [tags] at stack
+  obtain ⟨x,r,eq,hx,hs⟩ := rel_cons stack
+  change x = d at hx
+  subst x
+  refine onward ?_ (next e own ⟨d,r,m.mem⟩ hz he ⟨rfl,hs,hm.2.2⟩)
+  exact step_next (hm.1.symm ▸ dec) (by simp [execI,eq,dest])
+
+/-- The span of a state, and on through at most `n` JUMPs of shared code. -/
+def Layout.along (l : Layout) (w : Witness) (code : List Nat) : Nat → CState → Option CState
+  | 0,_ => none
+  | n+1,s => ((l.spans.get (l.key s)).bind (advance w.graph code s)).bind fun t =>
+    match l.sites.get t.pc with
+    | none => some t
+    | some _ => match hop code t with
+      | none => some t
+      | some u => l.along w code n u
+
+/-- How many JUMPs of shared code lie between two steps of a flow, at most. -/
+def hops := 64
 
 def Layout.next (l : Layout) (w : Witness) (code : List Nat) (s : CState) : Option CState :=
-  (l.spans.get s.pc).bind (advance w.graph code s)
+  l.along w code hops s
+
+/-- The state where the ways from this JUMPI meet. -/
+def Layout.join (l : Layout) (t : CState) : Option CState := l.joins.get (l.key t)
 
 /-- RETURN of the words from memory. Without words a STOP does. -/
 def finish (g : Nodes) (w : Witness) (code : List Nat) (s : CState) (xs : List Nat) :=
@@ -343,7 +397,7 @@ def checkFrom (arms : Option (List Arm)) (g : Nodes) (w : Witness) (l : Layout) 
   | .branch i a b p, fs, s, goal =>
     (l.next w code s).any fun t =>
       (fork g w code t i).any fun (u,v) =>
-        ((a.still && b.still) || p.deaf) && (l.joins.get t.pc).any fun j =>
+        ((a.still && b.still) || p.deaf) && (l.join t).any fun j =>
           checkFrom arms g w l code a (learn (bare g) 16 true i fs) u (some j) && checkFrom arms g w l code b (learn (bare g) 16 false i fs) v (some j) &&
           checkFrom arms g w l code p (kept g (a.binds ++ b.binds) fs) j goal
   | .pass, _, s, goal => goal.any fun j => (l.next w code s).any fun t => pass code t j
@@ -366,7 +420,7 @@ def checkFrom (arms : Option (List Arm)) (g : Nodes) (w : Witness) (l : Layout) 
   | .reply off j p, fs, s, goal =>
     ((l.next w code s).bind fun t => copy g w code t off j).any (checkFrom arms g w l code p (kept g [j] fs) · goal)
   | .relay ok, _, s, _ => (l.next w code s).any fun t => relays code t ok
-  | .loop h body rest, fs, s, goal => (l.next w code s).any fun t => (l.joins.get t.pc).any fun j =>
+  | .loop h body rest, fs, s, goal => (l.next w code s).any fun t => (l.join t).any fun j =>
       headOk g w h body.binds t j && (body.still || (body.deaf && rest.deaf)) && (l.next w code j).any fun u =>
         (fork g w code u h.test).any fun (a,b) =>
           checkFrom arms g w l code body [] a (some (turned w h j)) && checkFrom arms g w l code rest (kept g h.ids fs) b goal
@@ -381,8 +435,20 @@ def checkWith (arms : Option (List Arm)) (g : Nodes) (w : Witness) (l : Layout) 
 theorem next_ok {g w l code s t k cd ex z} (v : Valid g w)
     (h : Layout.next l w code s = some t) (next : Resume w.low code cd ex t z k) :
     Resume w.low code cd ex s z k := by
-  obtain ⟨b,_,hb⟩ := Option.bind_eq_some_iff.mp h
-  exact fun e own m hz he hm => advance_ok (x := w.graph) (g := w.low) v.low.graph hb _ hm (fun _ => next e own _ hz he)
+  unfold Layout.next at h
+  generalize hops = n at h
+  induction n generalizing s with
+  | zero => cases h
+  | succ n ih =>
+    obtain ⟨r,h',h⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨b,_,hb⟩ := Option.bind_eq_some_iff.mp h'
+    have on : Resume w.low code cd ex r z k := by
+      split at h
+      · cases h; exact next
+      split at h
+      · cases h; exact next
+      · rename_i hu; exact hop_ok hu (ih h)
+    exact fun e own m hz he hm => advance_ok (x := w.graph) (g := w.low) v.low.graph hb _ hm (fun _ => on e own _ hz he)
 
 abbrev check := checkWith none
 

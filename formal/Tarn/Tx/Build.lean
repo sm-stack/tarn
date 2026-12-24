@@ -82,7 +82,7 @@ def exportText (program : Build (List Nat)) : String :=
 def generate (name : String) (a : Entry) (graph ir facts hex : String) : Except String String := do
   let code := Kernel.Gen.fromHex hex
   let w ← propose a.nodes graph ir facts
-  let d ← discover a w code 0 a.body ⟨0,[],[]⟩ none
+  let d ← discover a w code (layout []) a.body ⟨0,[],[]⟩ none
   unless accepts a w (layout d.spans d.joins) code do throw "invalid Tx certificate"
   return render name code hex w d
 
@@ -91,15 +91,15 @@ def generate (name : String) (a : Entry) (graph ir facts hex : String) : Except 
 def generateLoop (name : String) (a : Loop) (graph ir facts hex : String) : Except String (String × String) := do
   let raw := Kernel.Gen.fromHex hex
   let w ← propose a.after.nodes graph ir facts
-  let probe ← discover a.after w raw 0 a.turn (cut 0 [.kept 0]) (some (cut 0 []))
+  let probe ← discover a.after w raw (layout []) a.turn (cut 0 [.kept 0]) (some (cut 0 []))
   let some j := probe.exit | throw "no loop edge"
   let b := 9+j.pc
   let endPc := b+7
   unless endPc < 65536 do throw "loop destination exceeds PUSH2"
   let code := [0x5f,0x35,0x5b,0x80,0x15,0x61,endPc/256,endPc%256,0x57] ++ raw.take j.pc ++
     [0x60,1,0x90,3,0x60,2,0x56,0x5b,0x50] ++ raw.drop j.pc
-  let x ← discover a.after w code 0 a.turn (cut 9 [.kept 0]) (some (cut b []))
-  let y ← discover a.after w code 0 a.after.body (cut (b+9) []) none
+  let x ← discover a.after w code (layout []) a.turn (cut 9 [.kept 0]) (some (cut b []))
+  let y ← discover a.after w code (layout []) a.after.body (cut (b+9) []) none
   let d : Discovery := {spans := x.spans ++ y.spans,joins := x.joins ++ y.joins}
   unless a.accepts w (layout d.spans d.joins) code b do throw "invalid loop certificate"
   let bytes := String.join (code.map fun n =>
