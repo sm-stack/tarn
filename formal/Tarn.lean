@@ -39,6 +39,7 @@ import Tarn.Gen.GenArr
 import Tarn.Proof.CountedReturn
 import Tarn.Prelude
 import Tarn.Proof.AbiDispatch
+import Tarn.Surface.PreludeBlame
 import Tarn.Surface.PreludeSpans
 import Tarn.Gen.GenBundle
 import Tarn.Precompiles
