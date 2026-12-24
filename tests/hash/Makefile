@@ -104,7 +104,7 @@ tamper-run: lean
 	cd formal && $(GEN) leaf4-called tamper-calls Hashes.Leaf4CalledCallsTamper ../artifacts/leaf4-called.hex ../artifacts/leaf4-called.ir ../artifacts/leaf4-called.plan Leaf4CalledCallsTamper.lean return argument result
 	cd formal && $(GEN) leaf4-called tamper-aside Hashes.Leaf4CalledAsideTamper ../artifacts/leaf4-called.hex ../artifacts/leaf4-called.ir ../artifacts/leaf4-called.plan Leaf4CalledAsideTamper.lean
 	grep -q "still remembers, where the loop may write" formal/Leaf4CalledAsideTamper.lean
-	cd formal && $(GEN) stretch tamper Hashes.StretchTamper Hashes.StretchArtifact ../artifacts/stretch.hex ../artifacts/stretch.facts ../artifacts/stretch.plan ../artifacts/stretch.low StretchTamper.lean windowStart windowCount windowBase windowInside
+	cd formal && $(GEN) stretch tamper Hashes.StretchTamper Hashes.StretchArtifact ../artifacts/stretch.hex ../artifacts/stretch.facts ../artifacts/stretch.plan ../artifacts/stretch.low StretchTamper.lean windowStart windowCount windowBase windowOrder windowLength windowInside
 	cd formal && for m in Climb8 Chain3 Climb8Facts ClimbFacts Chain3Facts Leaf4CalledCalls Leaf4CalledAside Stretch; do lake env lean $${m}Tamper.lean || exit 1; done
 
 # Each piece against the verifier's own statements for it. The climbs on

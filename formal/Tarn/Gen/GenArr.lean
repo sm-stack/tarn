@@ -2273,14 +2273,14 @@ def windowStep (j : Job) (v : View) (facts : Facts) (s : CState) (name h : Strin
   let some idx := baseOf s.mem base | throw "unknown window address"
   let some (lo,_) := regionAt idx s.mem 0 | throw "unknown window region"
   let t := { s with pc := z.finish, tags := .is z.r :: s.tags.drop (below+3) }
-  let rule := if z.clamp then WindowHash.check else WindowHash.directCheck
-  let what := if z.clamp then "check" else "directCheck"
-  let test := fun start count idx => rule j.μ v.c z.r z.a start count idx lo s t
+  let check := if z.clamp then WindowHash.check else WindowHash.directCheck
+  let rule := if z.clamp then "check" else "directCheck"
+  let test := fun start count idx => check j.μ v.c z.r z.a start count idx lo s t
   unless test z.start z.count idx do throw s!"invalid window hash at {s.pc}: {state s}"
   let i ← fresh
   let nn ← addState t
   let claim := fun start count idx =>
-    s!"WindowHash.{what} μ {v.name} {z.r} {z.a} {start} {count} {idx} {lo} {name} {nn}"
+    s!"WindowHash.{rule} μ {v.name} {z.r} {z.a} {start} {count} {idx} {lo} {name} {nn}"
   addCheck s!"window{i}" (claim z.start z.count idx)
   addMutant "windowStart" "a window from another entry" (fun _ => claim (z.start+1) z.count idx)
     (fun _ => test (z.start+1) z.count idx)
@@ -2288,6 +2288,16 @@ def windowStep (j : Job) (v : View) (facts : Facts) (s : CState) (name h : Strin
     (fun _ => test z.start (z.count+1) idx)
   addMutant "windowBase" "a window of another buffer" (fun _ => claim z.start z.count (idx+1))
     (fun _ => test z.start z.count (idx+1))
+  -- The operands of the code itself, from the top: the length where it is
+  -- clamped, the start, the base and the count.
+  let wrong := fun what why (tags : List Tag) => do
+    let u := { s with tags }
+    addMutant what why
+      (fun _ => s!"WindowHash.{rule} μ {v.name} {z.r} {z.a} {z.start} {z.count} {idx} {lo} {stateText u} {nn}")
+      (fun _ => check j.μ v.c z.r z.a z.start z.count idx lo u t)
+  if let (some first, some last) := (s.tags[below]?, s.tags[below+2]?) then
+    wrong "windowOrder" "a window whose start and count are exchanged" ((s.tags.set below last).set (below+2) first)
+    if z.clamp then wrong "windowLength" "a window clamped to another word than the length" (s.tags.set 0 first)
   if z.clamp then
     return (t,nn,s!"h{i}",s!"WindowHash.run_to {v.ok} {qT} window{i} {h} fun _ h{i} =>\n  ")
   let key := (z.start,z.count,z.a)
@@ -5515,7 +5525,8 @@ private def structuredOf (k : Kernel.Compiled) (t : Target) (codeHex factsText p
   return out ++ s!"end\n\nend {t.namespace_}\n"
 
 /-- The first hash of entries that are not whole words. The optimizer lays
-    one out (`PackLow`), but a proof of it needs a block written by hand. -/
+    one out (`PackLow`), but a proof of it needs a block written by hand:
+    without one it is the likely cause of a refusal, which is told too. -/
 private def narrowHash (k : Kernel.Compiled) : Option Nat :=
   (k.nodes :: k.bodies.map (·.nodes)).flatten.findSome? fun
     | .hashOf [.arr _ _ _ w] => if w == 32 then none else some w
@@ -5526,9 +5537,11 @@ def structured (k : Kernel.Compiled) (t : Target) (codeHex factsText planText lo
     (witness : String := "") (splitProof : Bool := false) (graphOnly : Bool := false)
     (blocks : List ForkBlock := []) (remotes : List Remote := []) (pins : String := "")
     (rom : Option (Nat × List Nat) := none) : Except String String :=
-  match structuredOf k t codeHex factsText planText lowText witness splitProof graphOnly blocks remotes pins rom, narrowHash k with
-  | .error _, some w => .error (trialError "GenArr" "WindowHash" (s!"no rule proves the hash of array entries of {w} bytes each. " ++
-      "Hash whole words (a width of 32), from any entry on, or pack the entries into words first"))
+  let narrow := if blocks.isEmpty then narrowHash k else none
+  match structuredOf k t codeHex factsText planText lowText witness splitProof graphOnly blocks remotes pins rom, narrow with
+  | .error why, some w => .error (trialError "GenArr" "WindowHash" (s!"no rule proves the hash of array entries of {w} bytes each. " ++
+      "Hash whole words (a width of 32), from any entry on, or pack the entries into words first. " ++
+      s!"Refused with: {(trialField why "detail").getD why}") (expected := trialField why "kind" == some "expected"))
   | out, _ => out
 
 /-- The tamper file of a kernel that keeps arrays: every mutant kept as
