@@ -21,6 +21,7 @@ jobs:
     outputs:
       compiler: ${{ steps.filter.outputs.compiler }}
       website: ${{ steps.filter.outputs.website }}
+      morpho: ${{ steps.filter.outputs.morpho }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -33,6 +34,7 @@ jobs:
           if [ "$EVENT_NAME" != "pull_request" ]; then
             echo "compiler=true" >> "$GITHUB_OUTPUT"
             echo "website=true" >> "$GITHUB_OUTPUT"
+            echo "morpho=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           CHANGED=$(git diff --name-only "$BASE_SHA"...HEAD)
@@ -45,6 +47,12 @@ jobs:
             echo "website=true" >> "$GITHUB_OUTPUT"
           else
             echo "website=false" >> "$GITHUB_OUTPUT"
+          fi
+          # What makes and proves a large table. The nightly run has the rest.
+          if echo "$CHANGED" | grep -qE '^(formal/Tarn/Tx/|src/codegen|src/project/tx|benchmarks/morpho-blue/)'; then
+            echo "morpho=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "morpho=false" >> "$GITHUB_OUTPUT"
           fi
 
   rust-unit:
@@ -143,6 +151,44 @@ jobs:
             echo "=== tarn check: $dir ==="
             (cd "$dir" && "$GITHUB_WORKSPACE/target/release/tarn" check)
           done
+
+  morpho-check:
+    name: Morpho Blue build & proofs
+    needs: changes
+    if: needs.changes.outputs.morpho == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      LEAN_NUM_THREADS: 2
+      CARGO_BUILD_JOBS: 4
+      RAYON_NUM_THREADS: 4
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      # lean-check writes this cache.
+      - name: Restore elan and Lean build artifacts
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.elan
+            formal/.lake/build
+          key: lean-${{ runner.os }}-${{ hashFiles('formal/lean-toolchain', 'formal/lakefile.toml', 'formal/Tarn/**/*.lean', 'formal/Test/**/*.lean', 'formal/Test.lean') }}
+          restore-keys: |
+            lean-${{ runner.os }}-${{ hashFiles('formal/lean-toolchain', 'formal/lakefile.toml') }}-
+            lean-${{ runner.os }}-
+
+      - name: Install elan (pinned) and Lean toolchain
+        run: |
+          if ! command -v elan >/dev/null 2>&1; then
+            curl -sSf https://raw.githubusercontent.com/leanprover/elan/58e8d545e33641f66dbcbd22c4283109e71757be/elan-init.sh \
+              | sh -s -- -y --no-modify-path --default-toolchain none
+          fi
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+          "$HOME/.elan/bin/elan" toolchain install "$(cat formal/lean-toolchain)"
+
+      - name: Build Morpho Blue and check its proofs
+        run: /usr/bin/time -v make check-morpho
 
   website-and-skills:
     name: Website build & skill validation

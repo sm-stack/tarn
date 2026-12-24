@@ -17,6 +17,9 @@
 #         Run check-bridge first. Not part of check.
 # check-ethlib-glamsterdam  the same with `--fork glamsterdam`, and on
 #         tests/pool as well.
+# check-morpho  the build and the proofs of benchmarks/morpho-blue, some 25
+#         minutes on one thread. Not part of check: CI has a job of its own
+#         for it.
 # rerun   every graph laid out again by the optimizer as it is, each by
 #         the lines of its directory's `regen` that run `tarn lean`, and
 #         any artifact that differs said. Needs the graphs a `regen` left
@@ -61,7 +64,7 @@ RERUN_JOBS ?= 4
 # the threads of each are held to this.
 export LEAN_NUM_THREADS ?= 2
 
-.PHONY: build test check-tx check-smoke check-abi check-tutorial check-bridge check-ethlib check-ethlib-glamsterdam lean opcodes prepare rules check rerun $(addprefix check@,$(ALL) $(GOALS)) $(addprefix rerun@,$(ALL))
+.PHONY: build test check-tx check-smoke check-abi check-tutorial check-bridge check-ethlib check-ethlib-glamsterdam check-morpho lean opcodes prepare rules check rerun $(addprefix check@,$(ALL) $(GOALS)) $(addprefix rerun@,$(ALL))
 
 build:
 	cargo build --release --workspace
@@ -143,6 +146,9 @@ check: prepare
 check-tx: build lean
 	@$(MAKE) -j$(CHECK_JOBS) $(addprefix check@,$(filter $(TX_TESTS),$(QUEUE)))
 	cargo run --release -p evmrun --example txgas -- --against docs/design/tx-gas.md
+
+check-morpho: build lean
+	$(MAKE) -C benchmarks/morpho-blue check
 
 # What a failed log says: a panic with what follows it, the other lines
 # that name an error, then the end. Tests that expect errors print some too.

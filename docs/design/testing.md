@@ -17,6 +17,7 @@ Run these from the repository root with Lean v4.36.0.
 | `make test` | Release workspace tests under Cargo's ordinary selection |
 | `make rules` | Build, test, compare opcode tables and check rule suites |
 | `make check` | Rules, the example Makefiles, `benchmarks/erc20` and the tutorial |
+| `make check-morpho` | The build and the proofs of `benchmarks/morpho-blue`, outside `make check` |
 | `make check-tutorial` | Each command of the stateful tutorial in the user guide |
 | `make check-tx` | The stateful projects alone, without Rust unit tests or examples |
 | `make check-smoke` | Parallel ignored project tests excluding the three full example suites and the tutorial |
