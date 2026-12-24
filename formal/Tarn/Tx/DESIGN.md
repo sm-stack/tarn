@@ -1601,6 +1601,58 @@ layout, so sizes are compared after it. It gains nothing where the dispatcher
 and the last method pass 256 bytes by themselves, as in permit, pool and
 vault. The checker follows the code from the jumps and needs no change.
 
+### Code that is shared
+
+With `opt = "size"` in Tarn.toml fewer bytes come before less gas. Three things
+change in the optimizer, and none by default:
+
+- Of the layouts that were tried, the one that is smallest in the end is kept.
+  No way that returns costs over 35 gas more than in the layout that gas alone
+  would have (`Structured::shrinks`).
+- An exit leaves dead words on the stack.
+- [outline.rs](../../../src/codegen/structured/outline.rs) goes over the
+  finished code. Stretches of the same instructions, with the arms that they
+  jump to, become one body. Each place where one stood pushes the address
+  behind it and jumps there. The body carries that address below the words that
+  it takes, and its last JUMP goes back. No body calls another and none has a
+  loop.
+
+A call costs 24 gas, and 3 for each SWAP that moves the address, 33 at most. A
+stretch that ends the call has no way back and costs 12 or 15.
+
+The checker follows the literal address through the body as any other word of
+the stack. So nothing joins two uses of a body: each runs through it by itself,
+with its own words. Three definitions in [Flow](Flow.lean) allow this:
+
+- `Layout.sites` has the JUMPs into a body and out of it, and for each place in
+  a body how many words lie above the return address there.
+- `Layout.key` is what spans and joins go by. It is the PC, and in a body
+  `r * 65536 + pc` with the return address `r`, which it reads from the state.
+  A body that ends the call gets a small number from its caller in place of
+  `r`, unless nothing in it needs a name.
+- `Layout.next` runs the span of a state, and at a JUMP of `sites` goes on at the
+  literal on top (`hop`, `hop_ok`). It keeps what is known of memory.
+
+`next_ok` holds for any `sites` and any key: a wrong one finds no span, or one
+that `advance` refuses. Without `sites` the layout, its keys and the text of a
+witness are what they were. The proof is as long as without sharing, since
+every use is checked.
+
+The search looks at instructions and not at helpers, so it also finds what no
+helper names, such as a common end. It misses a helper whose copies were laid
+out in different ways. For Morpho Blue the runtime goes from 15,889 to
+10,473 B. Its `accrueInterest`, inlined four times, still takes 2,432 B there,
+where one copy is about 1,116 B.
+
+`tightCode` of the [EthLib bridge](../../../bridges/ethlib/README.md) takes no
+JUMP to an address from the stack, so the audit refuses shared code before
+immutable words or an embedded contract. Code that nothing follows passes by
+`plainCode`.
+
+[tests/outline](../../../tests/outline/README.md) has the gas of both builds, and
+its Negative file changes the return address, a JUMPDEST, `sites` and the words
+that a body leaves.
+
 ### The dispatcher stays in source order
 
 A test that does not match costs 22 gas (PUSH4, DUP, EQ, PUSH, JUMPI). The

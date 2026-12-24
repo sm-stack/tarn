@@ -225,9 +225,10 @@ third-party builds in isolation because Lake and Lean can execute project code.
 #### Stateful projects
 
 Set `kind = "tx"`, `name`, `entry` and optionally `constructor`,
-`immutables` (words after the deployed runtime), `optimizer_runs` and `fork`
-(`"glamsterdam"` by default or `"osaka"`: what a deployed byte costs) and
-`join_after` (how many steps a method may repeat after its `if`s before what
+`immutables` (words after the deployed runtime), `optimizer_runs`, `fork`
+(`"glamsterdam"` by default or `"osaka"`: what a deployed byte costs), `opt`
+(`"gas"` by default or `"size"`: the fewest bytes, where repeated code becomes
+subroutines) and `join_after` (how many steps a method may repeat after its `if`s before what
 follows is compiled once, 256 by default) in `Tarn.toml`. The Lake package in `formal/` supplies
 `Main.lean` and `Statements.lean`. Reserve `Witness.lean`, `Witness.hex` and
 `Creation.lean` for generation. With `namespace = "Safe"` they are
