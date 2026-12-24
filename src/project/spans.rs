@@ -170,11 +170,16 @@ fn locations(module: &str, entry: &str, columns: bool) -> Result<Source> {
     let p = crate::read_graph(&format!("{module}.graph"));
     let mut raw = HashMap::<_, Vec<_>>::new();
     let mut metadata = String::new();
-    let frames: Vec<_> = names
+    let mut frames: Vec<_> = names
         .lines()
         .map(|s| s.trim_end_matches(".counted"))
         .collect();
-    for (body, name) in frames.iter().enumerate() {
+    // The list of an array kernel leaves out its loops, which have bodies.
+    let partial = frames.len() != p.bodies.len();
+    if partial {
+        frames = split::array_names(&p, &frames);
+    }
+    for (body, name) in frames.iter().enumerate().filter(|(_, name)| !partial || **name != "-") {
         writeln!(metadata, "frame {body} {name}")?;
     }
     let mut site = None;
