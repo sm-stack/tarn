@@ -11,8 +11,11 @@
 import Tarn.Tx.Tables
 import Lean.Data.Json
 import Lean.Util.CollectAxioms
+import Lean.Class
 
 open Lean
+
+-- @INSTANCES@
 
 namespace TxProbe
 
@@ -447,6 +450,7 @@ def main (root target : Name) (claimed : Option (Nat × Nat × Nat × (Nat × Na
   let modules ← closure env `Main
   imports `Main (names modules)
   abi env modules target
+  Instances.check env
   if let some (length,bytes,immutables,embedded,creation) := claimed then
     imports root (names within)
     claim env modules target length bytes immutables embedded creation

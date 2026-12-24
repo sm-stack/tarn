@@ -207,7 +207,7 @@ fn order_hint(methods: usize) -> Option<String> {
 /// process that imports nothing of the project itself.
 pub(super) fn probe(modules: &[&str], step: &str) -> Result<String> {
     progress::lake_build(&[&["+Tarn.Tx.Dispatch"], modules].concat())?;
-    let lib = include_str!("TxProbe.lean");
+    let lib = include_str!("TxProbe.lean").replace("-- @INSTANCES@\n", include_str!("Instances.lean"));
     write_changed(
         ".lake/TxProbe.lean",
         &format!("{lib}\n#eval ({step} : IO Unit)\n"),

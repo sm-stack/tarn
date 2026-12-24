@@ -115,6 +115,7 @@ pub(super) fn check_type(
         .collect::<Vec<_>>()
         .join(", ");
     let check = include_str!("Audit.lean")
+        .replace("-- @INSTANCES@\n", include_str!("Instances.lean"))
         .replace("@MODULE@", module)
         .replace("@ENTRY@", entry)
         .replace("@LENGTH@", &code.len().to_string())
@@ -786,6 +787,23 @@ mod tests {
             assert!(TX_PLAIN.contains(&&*format!("Tx/Std/{name}")), "{name}");
             assert!(all.contains(&format!("import Tarn.Tx.Std.{name}\n")), "{name}");
         }
+    }
+
+    #[test]
+    fn a_project_declares_no_operator_and_enables_no_instance() {
+        let check = |s: &str| scan(Path::new("Main.lean"), s).map_err(|e| e.to_string());
+        for (text, token) in [
+            ("local infixl:65 \" + \" => evil", "infixl"),
+            ("infix:50 \" < \" => evil", "infix"),
+            ("local prefix:75 \"-\" => evil", "prefix"),
+            ("postfix:75 \"!\" => evil", "postfix"),
+            ("attribute [local instance] wrapping", "instance"),
+            ("attribute [\n  -instance] checked", "instance"),
+            ("attribute [default_instance] wrapping", "default_instance"),
+        ] {
+            assert!(check(text).unwrap_err().contains(&format!("prohibited Lean token {token}")), "{text}");
+        }
+        check("attribute [local irreducible] total in\ninstance : Add Price := ⟨Price.add⟩").unwrap();
     }
 
     #[test]
