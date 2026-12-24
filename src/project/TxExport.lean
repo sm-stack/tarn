@@ -22,11 +22,11 @@ def main (args : List String) : IO Unit := do
   let emit := Tarn.Tx.DAG.emitEntry "Witness" "Witness" _root_.@ENTRY@.read image.length "@NAMESPACE@"
   optimize args
   try emit catch why =>
-    -- The optimizer writes the sites where it shared code, for opt = "size".
+    -- The optimizer writes the sites where it shared code.
     unless ← System.FilePath.pathExists "../out/Witness.sites" do throw why
     IO.println s!"  [outline] not used, this is the build for gas. The checker did not follow the shared code: {why}"
     (← IO.getStdout).flush
-    optimize (args ++ ["--small","0"])
+    optimize (args ++ ["--small","0","--fit","0","--max-regress","0"])
     emit
   -- The entry that `tx_segments` checks: `Tidying.find`'s, or what `fuse`
   -- leaves. tarn compares the number with the names in Statements. After it

@@ -1524,12 +1524,61 @@ fork = "glamsterdam"
 
 `fork` changes that price alone. It selects no opcodes, and the theorem is about
 the same EVM model with either. By default the build never saves bytes at the
-cost of a call that succeeds, so both forks often give the same bytecode. It
-passes the price to the optimizer as `--byte-gas`, an option of the low-level
-`tarn lean` that `tarn build` itself does not take.
+cost of a call that succeeds, unless the contract is [over the
+limit](#a-contract-over-the-limit) of EIP-170, so both forks often give the same
+bytecode. It passes the price to the optimizer as `--byte-gas`, an option of the
+low-level `tarn lean` that `tarn build` itself does not take.
 
-A contract that is too large for its limit, or that is deployed often and
-called rarely, can ask for the fewest bytes instead:
+A call may pay a little for bytes if you say how much:
+
+```toml
+max_regress = 100
+```
+
+A way through the contract that returns then costs at most 100 gas more than in
+the layout that gas alone would have, and only where the bytes saved are worth it
+at the prices above. Code that is there more than once is shared: a method jumps
+there and back, for 33 gas at most each time. A turn of a loop has the same limit
+for its layout, and never enters code that is shared this way. A way that reverts
+can pay more than the limit for what it shares. The default is 0.
+
+Where some methods are called more than others, say so by name, or by signature
+where one name has several methods:
+
+```toml
+[weights]
+swap = 100
+setFee = 0
+"mint(address,uint256)" = 10
+```
+
+A method that is not listed has 1, so `swap` counts here as a hundred calls for
+each call of such a method. Within a method each way that returns counts alike.
+Weights choose between layouts and between places to share. By themselves they
+let no call cost more: that takes `max_regress` or a contract over the limit.
+`[weights]` is a table, so it goes after the other keys.
+
+#### A contract over the limit
+
+A runtime with its immutable words may have 24,576 bytes. If the build for gas
+has more, it shares what the contract holds more than once, no more than it
+takes to fit, and first where the fewest calls pay for it: code of methods with
+a low weight, code outside of loops, and code that only leads to a revert, which
+is free. Give the methods that matter a weight, and they keep their code in
+place as long as the others have enough to give. The build prints what each
+method pays at most:
+
+```text
+  [fit] 24488 B for 30963 B, over the limit of 24544 B. What a call that returns pays at most:
+  [fit]   supply((address,address,address,address,uint256),uint256,uint256,address,bytes): 96 gas, in 3 places
+```
+
+`max_regress` is no limit here. If the contract does not fit with everything
+shared, the build starts again from the layouts of `opt = "size"`, and if that
+is not enough either it gives the build for gas and says how far it got.
+
+A contract that is deployed often and called rarely can ask for the fewest bytes
+from the start:
 
 ```toml
 opt = "size"
@@ -2265,10 +2314,11 @@ others `tarn audit --ethlib=assume` writes
 copies the code of accounts passes with the premise `blank`: the model's chain
 function has none, so that EthLib answers each copy. Together with immutable
 words that premise would contradict the theorem's own, and needs `=assume` too.
-Code built with `opt = "size"` jumps back to an address from the stack, which
-the scan does not follow. That is no matter where nothing follows the code. With
-immutable words or an embedded contract behind it the audit refuses it before any
-proof, and asks for a build with `opt = "gas"`.
+Code with shared parts, from `opt = "size"`, `max_regress` or a contract over the
+limit, jumps back to an address from the stack, which the scan does not follow.
+That is no matter where nothing follows the code. With immutable words or an
+embedded contract behind it the audit refuses it before any proof, and asks for
+a build without shared parts.
 
 `--fork` takes `osaka`, which is the default and also goes by EthLib's name
 `fusaka`, or `glamsterdam`. It has nothing to do with `fork` in `Tarn.toml`,

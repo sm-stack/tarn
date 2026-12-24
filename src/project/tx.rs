@@ -1,7 +1,7 @@
 //! A Tx project uses an ordinary Lake package in formal/. Main defines the
 //! entry, Witness is generated and Statements composes the checked segments.
 use super::*;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -51,6 +51,14 @@ pub(super) struct TxProject {
     optimizer_runs: Option<u64>,
     #[serde(default)]
     opt: Goal,
+    /// With `opt = "gas"`: what a call that returns may cost more than in the
+    /// build for gas alone, where that saves bytes worth it.
+    #[serde(default)]
+    max_regress: u32,
+    /// How often each method is called against the others, by its name or its
+    /// signature. One that is not listed has 1.
+    #[serde(default)]
+    weights: BTreeMap<String, u32>,
     /// The fork whose price of a deployed byte layouts are compared by.
     #[serde(default)]
     fork: Fork,
@@ -90,6 +98,7 @@ pub(super) fn manifest() -> Result<Option<TxProject>> {
     {
         return Err("expected kind = \"tx\", a project name and Lean names of the entry and any constructor and namespace".into());
     }
+    p.check_objective()?;
     Ok(Some(p))
 }
 
@@ -189,6 +198,38 @@ fn library_note(formal: &Path) -> &'static str {
     }
 }
 
+/// The selector of each method that `weights` names, by its name or by its
+/// signature, among the `methods` of the project.
+fn weighted(weights: &BTreeMap<String, u32>, methods: &[(String, u32)]) -> Result<Vec<(u32, u32)>> {
+    let mut found: BTreeMap<u32, (&str, u32)> = BTreeMap::new();
+    for (name, &weight) in weights {
+        let named: BTreeMap<u32, &str> = methods.iter()
+            .filter(|(sig, _)| sig == name || sig.split('(').next() == Some(name)).map(|(sig, id)| (*id, sig.as_str())).collect();
+        let id = match named.len() {
+            1 => *named.keys().next().expect("one"),
+            0 => return Err(format!("[weights] in Tarn.toml names {name}, which is no method. There are: {}", methods.iter().map(|m| &m.0[..]).collect::<Vec<_>>().join(", ")).into()),
+            _ => return Err(format!("[weights] in Tarn.toml names {name}, which is several methods. Name one by its signature: {}", named.values().map(|sig| format!("\"{sig}\"")).collect::<Vec<_>>().join(", ")).into()),
+        };
+        if let Some((other, _)) = found.insert(id, (name, weight)) {
+            return Err(format!("[weights] in Tarn.toml has two weights for one method: {other} and {name}").into());
+        }
+    }
+    Ok(found.into_iter().map(|(id, (_, weight))| (id, weight)).collect())
+}
+
+/// A trace of the optimizer with the methods for the selectors that it names.
+fn with_names(trace: &str, methods: &[(String, u32)]) -> String {
+    let line = |line: &str| match line.split_once("0x").filter(|_| ["  [fit]", "  [weights]"].iter().any(|of| line.starts_with(of))) {
+        Some((before, rest)) => {
+            let id = rest.get(..8).and_then(|id| u32::from_str_radix(id, 16).ok());
+            let sig = id.and_then(|id| methods.iter().find(|m| m.1 == id));
+            sig.map_or(line.to_string(), |(sig, _)| format!("{before}{sig}{}", &rest[8..]))
+        }
+        None => line.to_string(),
+    };
+    trace.lines().map(line).collect::<Vec<_>>().join("\n")
+}
+
 /// What to say where Statements names the blocks of the code and has another
 /// number of names. The library names them after the methods without a list.
 fn block_names(statements: &str, entry: &str, blocks: usize) -> Option<String> {
@@ -228,7 +269,7 @@ pub(super) fn script(name: &str, lib: &str, modules: &[&str], step: &str) -> Res
 fn shared(e: Box<dyn std::error::Error>, sites: bool) -> Box<dyn std::error::Error> {
     let said = e.to_string();
     if !sites || e.is::<diag::Failure>() || !said.contains("Statements.lean") { return e; }
-    format!("{said}\nThe code has shared parts (opt = \"size\"). If its own proof fails and not yours, 'tarn build --opt gas' makes a code without them.").into()
+    format!("{said}\nThe code has shared parts (opt = \"size\", max_regress, or a code that was over the EIP-170 limit). If its own proof fails and not yours, 'tarn build --opt gas' without max_regress makes a code without them, if it is within the limit.").into()
 }
 
 /// Under `.lake`: the `join_after` that Main was last elaborated with, and
@@ -332,6 +373,40 @@ impl TxProject {
             (Err(e), Some(said)) if matches!(cmd, "build" | "audit") && !e.is::<diag::Failure>() => Err(format!("{e}\n{said}").into()),
             (done, _) => done,
         }
+    }
+
+    /// What of the keys about gas and bytes does not go together.
+    fn check_objective(&self) -> Result<()> {
+        if self.max_regress > 0 && self.opt == Goal::Size {
+            return Err("max_regress is for opt = \"gas\". A build for size has a limit of its own".into());
+        }
+        if !self.weights.is_empty() && self.raw_entry {
+            return Err("[weights] names the methods of a tx_dispatch table, which a raw_entry has not".into());
+        }
+        Ok(())
+    }
+
+    /// The options of the optimizer that say how gas and bytes are compared,
+    /// with the selector of each weight.
+    fn objective(&self, asked: Asked, weights: &[(u32, u32)]) -> Vec<String> {
+        let mut args = vec!["--runs".into(), asked.runs.to_string(), "--byte-gas".into(), self.fork.byte_gas().to_string()];
+        match asked.goal {
+            Goal::Size => args.extend(["--small".into(), "1".into()]),
+            Goal::Gas => {
+                // What the account holds: the immutable words follow the code.
+                let limit = CODE_LIMIT.saturating_sub(32 * self.immutables).max(1);
+                args.extend(["--fit".into(), limit.to_string()]);
+                if self.max_regress > 0 { args.extend(["--max-regress".into(), self.max_regress.to_string()]); }
+            }
+        }
+        args.extend(weights.iter().flat_map(|(id, weight)| ["--weight".into(), format!("0x{id:08x}={weight}")]));
+        args
+    }
+
+    /// The methods of the project, each with its selector.
+    fn methods() -> Result<Vec<(String, u32)>> {
+        let report = probe(&["+Main"], "TxProbe.inspect \"Main\".toName")?;
+        Ok(inspect::tx_report::<inspect::TxAbi>(&report, "Tx ABI ")?.selectors)
     }
 
     /// The flags of a build over what the manifest says.
@@ -576,6 +651,8 @@ impl TxProject {
         // An export of the bytes that this build replaces.
         self.remove_export()?;
         progress::lake_build(&["+Main", "+Tarn.Tx.Generate", "+Tarn.Tx.Segments"])?;
+        let mut methods = if self.weights.is_empty() { Vec::new() } else { Self::methods()? };
+        let weights = weighted(&self.weights, &methods)?;
         let script = include_str!("TxExport.lean")
             .replace("@ENTRY@", &self.entry)
             .replace("@NAMESPACE@", &self.inside("Witness", "Verified"));
@@ -586,15 +663,18 @@ impl TxProject {
                 .args(["env", "lean", "--run", ".lake/TxExport.lean"])
                 .arg(own_exe()?)
                 .args(["lean", "../out/Witness.graph", "../out", "Witness"])
-                .args(["--verify-ir", "--runs", &asked.runs.to_string()])
-                .args(["--byte-gas", &self.fork.byte_gas().to_string()])
-                .args(if asked.goal == Goal::Size { &["--small", "1"][..] } else { &[] }),
+                .arg("--verify-ir")
+                .args(self.objective(asked, &weights)),
         )?;
         write_new("../out/Witness.trace", &trace)?;
         let trace = String::from_utf8(trace)?;
         let (trace, counts) = trace.trim_end().rsplit_once("\nblocks ").ok_or("the export gave no number of blocks")?;
         let (blocks, linear) = counts.split_once(' ').ok_or("the export gave no number of methods")?;
-        println!("{trace}");
+        if methods.is_empty() && trace.contains("\n  [fit]   0x") {
+            // The names are for the reader alone.
+            methods = Self::methods().unwrap_or_default();
+        }
+        println!("{}", with_names(trace, &methods));
         let tail = fs::read_to_string("../out/Embedded.hex")?;
         let size = audit::input("../out/Witness.hex")?.len() + tail.trim().len() / 2;
         if let (false, Err(e)) = (self.allow_oversize, deployable(size + 32 * self.immutables)) {
@@ -692,6 +772,72 @@ mod tests {
             assert_eq!(asked("", flags), None, "{flags:?}");
         }
         assert_eq!(asked("opt = \"bytes\"", &[]), None);
+    }
+
+    fn project(lines: &str) -> TxProject {
+        toml::from_str(&format!("kind = \"tx\"\nname = \"a\"\nentry = \"main\"\n{lines}")).unwrap()
+    }
+
+    #[test]
+    fn a_build_passes_the_limit_and_what_a_call_may_pay() {
+        let args = |lines: &str, flags: &[&str], weights: &[(u32, u32)]| {
+            let p = project(lines);
+            let flags: Vec<_> = flags.iter().map(|flag| flag.to_string()).collect();
+            p.objective(p.asked(&cli::Options::parse("build", &flags).unwrap()), weights).join(" ")
+        };
+
+        assert_eq!(args("", &[], &[]), "--runs 200 --byte-gas 1530 --fit 24576");
+        assert_eq!(args("immutables = 2\nfork = \"osaka\"\nmax_regress = 100", &["--runs", "7"], &[(0xa9059cbb, 90), (1, 0)]),
+            "--runs 7 --byte-gas 200 --fit 24512 --max-regress 100 --weight 0xa9059cbb=90 --weight 0x00000001=0");
+        // A build for size shares all it can, and has its own regress.
+        assert_eq!(args("opt = \"size\"", &[], &[]), "--runs 200 --byte-gas 1530 --small 1");
+        assert_eq!(args("max_regress = 100", &["--opt", "size"], &[]), "--runs 200 --byte-gas 1530 --small 1");
+    }
+
+    #[test]
+    fn keys_about_gas_and_bytes_that_do_not_go_together_are_refused() {
+        for (lines, said) in [
+            ("opt = \"size\"\nmax_regress = 1", Some("max_regress is for opt = \"gas\"")),
+            ("raw_entry = true\n[weights]\nswap = 2", Some("[weights] names the methods")),
+            ("max_regress = 1\n[weights]\nswap = 2", None),
+            ("opt = \"size\"\n[weights]\nswap = 2", None),
+        ] {
+            let error = project(lines).check_objective().err().map(|e| e.to_string());
+            assert_eq!(error.is_some(), said.is_some(), "{lines}");
+            assert!(said.is_none_or(|said| error.unwrap().contains(said)), "{lines}");
+        }
+        for lines in ["max_regress = -1", "[weights]\nswap = -1", "[weights]\nswap = 1.5", "[weights]\nswap = \"2\""] {
+            assert!(toml::from_str::<TxProject>(&format!("kind = \"tx\"\nname = \"a\"\nentry = \"main\"\n{lines}")).is_err(), "{lines}");
+        }
+    }
+
+    #[test]
+    fn a_weight_is_of_one_method_by_its_name_or_signature() {
+        let methods = [("swap(uint256)", 1), ("swap(uint256,address)", 2), ("setFee(uint256)", 3), ("setFee(uint256)", 3)]
+            .map(|(sig, id)| (sig.to_string(), id));
+        let of = |lines: &str| weighted(&project(&format!("[weights]\n{lines}")).weights, &methods).map_err(|e| e.to_string());
+
+        assert_eq!(of("setFee = 0\n\"swap(uint256)\" = 100"), Ok(vec![(1, 100), (3, 0)]));
+        assert_eq!(of(""), Ok(vec![]));
+        for (lines, said) in [
+            ("swap = 2", "several methods. Name one by its signature: \"swap(uint256)\", \"swap(uint256,address)\""),
+            ("fee = 2", "names fee, which is no method. There are: swap(uint256), "),
+            ("setFee = 2\n\"setFee(uint256)\" = 3", "two weights for one method"),
+        ] {
+            let error = of(lines).unwrap_err();
+            assert!(error.contains(said), "{error}");
+        }
+    }
+
+    #[test]
+    fn a_trace_names_the_methods_that_pay() {
+        let methods = [("setFee(uint256)".to_string(), 0x69fe0e2d)];
+        let trace = "  [outline] 0x69fe0e2d\n  [fit]   0x69fe0e2d: 30 gas, in 1 places\n  [fit]   0x00000001: 3 gas, in 1 places\n  [fit]   2 other methods: nothing";
+
+        let said = with_names(trace, &methods);
+
+        assert_eq!(said, trace.replace("[fit]   0x69fe0e2d", "[fit]   setFee(uint256)"));
+        assert_eq!(with_names(trace, &[]), trace);
     }
 
     #[test]
