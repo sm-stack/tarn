@@ -1,6 +1,7 @@
 /- The search for the witness of a join in codes written by hand, for each
    place where the join can lie: after both arms or between them. What a
    source gives is in tests/join. -/
+import Tarn.Tx.Dispatch
 import Tarn.Tx.Generate
 
 namespace Test.Tx.Join
@@ -30,3 +31,36 @@ private def rest := [0x5b,0x5f,0x52,0x60,0x20,0x5f,0xf3]
 #guard !found (test 17 ++ [0x60,7,0x60,10,0x56] ++ rest ++ [0x5b,0x60,5,0x60,11,0x56])
 
 end Test.Tx.Join
+
+/-! ### What reads and links, with a join for each `if` and with none -/
+
+namespace Test.Tx.Joined
+open Tarn hiding dispatch
+open Tarn.Tx Tarn.Surface
+
+storage! Kept {
+  tick : I24,
+  net : I128
+}
+
+/-- A signed word leaves both sides. -/
+@[external "turn(bool)"]
+def turn (back : Bool) : Tx Unit := do
+  let net ← Kept.net.get
+  let net ← if back then net.neg else pure net
+  Kept.net.set net
+
+/-- A loop from an argument, in a method that returns nothing. -/
+@[external "walk(bool,int24)"]
+def walk (back : Bool) (start : I24) : Tx Unit := do
+  let mut tick := start
+  for _ in [0:16] do
+    if tick < 5 then break
+    tick ← tick + (if back then .ofInt (-60) else 60 : I24)
+  Kept.tick.set tick
+
+tx_dispatch apart [Joined.turn, Joined.walk]
+set_option tarn.joins 0 in
+tx_dispatch met [Joined.turn, Joined.walk]
+
+end Test.Tx.Joined

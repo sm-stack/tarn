@@ -121,9 +121,17 @@ def side (x y : U256) : Tx (List Nat) := do
   sstore 14 y.val
   return [a.val]
 
+/-- A signed word, which one side negates. That reverts for the least one. -/
+@[external "minus(bool)(int128)"]
+def minus (back : Bool) : Tx (List Nat) := do
+  let x : I128 := .ofWord (← sload 0)
+  let x : I128 ← if back then x.neg else pure x
+  sstore 1 x.val
+  return [x.val]
+
 end Join
 
 open Join
 
-tx_dispatch dispatch [mark, most, pair, pay, ask, deep, around, side]
+tx_dispatch dispatch [mark, most, pair, pay, ask, deep, around, side, minus]
 
