@@ -160,6 +160,9 @@ The nested scalar and array cases check call order, replicated helpers,
 preserved regions, route counts and damaged dependencies.
 `split_pgo_replays_and_pins_each_winner` checks the selected linked files.
 A split without manifest cases must also work using static costs.
+`a_profile_adds_up_over_every_contract` profiles two bundles and a single
+contract: the exclusive gas of the frames, and that of the listing, is the gas
+of the call.
 `satellite_loop_passes_scratch_to_a_word_leaf` proves a satellite whose loop
 passes scratch with no calldata hash to ask for it, compares 5,262 calls with
 closed forms and refuses a plan without the cursor. `gates` of the array

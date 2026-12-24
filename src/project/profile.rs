@@ -1,4 +1,5 @@
 use super::*;
+use evmrun::frames::{Contracts, Frame, Offsets, Spent};
 use std::collections::{BTreeMap, BTreeSet};
 
 const GROUPS: [&str; 6] = ["Compute", "Copies", "Control", "Memory", "Calls", "Hash"];
@@ -268,8 +269,24 @@ fn hotspot(gas: &BTreeMap<&str, u128>, total: u128) -> Option<String> {
     Some(format!("Hotspot: {name} ({pct:.1}% of traced gas) — use @[impl {name} fastFn] on a proof of equality to try a verified fast path."))
 }
 
+/// Count the array accesses of each frame that a mask guards and no branch,
+/// under "" for the entry.
+fn add_masked(contracts: &mut Contracts, masked: &BTreeMap<String, usize>) {
+    for (name, count) in masked {
+        let frames = contracts.frames.iter().enumerate();
+        // A small leaf can be in several contracts. A frame that was laid
+        // out nowhere is part of the entry.
+        let mut into: Vec<_> = frames.clone().filter(|(_, f)| f.name == *name).map(|(i, _)| i).collect();
+        if into.is_empty() {
+            into.extend(frames.clone().find(|(_, f)| f.code == evmrun::TARGET && f.start == 0).map(|(i, _)| i));
+        }
+        into.into_iter().for_each(|i| contracts.guards[i].bounds += count);
+    }
+}
+
 impl Project {
-    pub(super) fn profile(&self, runs: u64) -> Result<()> {
+    /// `disasm` asks for the instructions too: of one frame or of each that ran.
+    pub(super) fn profile(&self, runs: u64, disasm: Option<Option<&str>>) -> Result<()> {
         if self.test.is_empty() && self.bench.is_empty() && !Path::new("out/bundle.json").exists() {
             return Err("add a [[test]] case to Tarn.toml".into());
         }
@@ -316,8 +333,23 @@ impl Project {
         let facts = fs::read_to_string(base.with_extension("facts")).unwrap_or_default();
         let scalar = !base.with_extension("low").exists();
         let ranges = frame_ranges(&spans, &plan, scalar.then_some(facts.as_str()));
-        let mut by_frame = BTreeMap::new();
-        let mut traced = 0;
+        let mut contracts = {
+            let (all, frames) = match &bundle {
+                Some(b) => (b.contracts(&self.name)?, b.frames(&self.name)?),
+                None => {
+                    let entry = Frame { code: evmrun::TARGET, start: 0, name: self.entry.clone() };
+                    let shared = ranges.iter().map(|(&start, name)| Frame {
+                        code: evmrun::TARGET, start, name: name.unwrap_or("-").into(),
+                    });
+                    (vec![(evmrun::TARGET, self.name.clone(), code.as_slice())], std::iter::once(entry).chain(shared).collect())
+                }
+            };
+            Contracts::new(all, frames)
+        };
+        let module = ExportPlan::load(&base).map_or("Export", |plan| plan.module());
+        add_masked(&mut contracts, &spans::masked(&spans, module, &self.entry));
+        let mut spent = vec![Spent::default(); contracts.frames.len()];
+        let mut ran = Offsets::new();
         let mut groups = [0u128; 6];
         let mut ops = BTreeMap::<&str, (u128, u128)>::new();
         let abi = serde_json::from_slice::<Vec<_>>(&fs::read(base.with_extension("abi.json"))?)?;
@@ -349,21 +381,25 @@ impl Project {
                     format!(" × {}", case.weight())
                 }
             );
+            let mine = trace.by_frame(&contracts.frames);
+            let here = trace.by_offset();
             if let Some(b) = &bundle {
                 b.profile_calls(&trace);
-                b.profile_frames(&self.name, &trace)?;
+                let mine: Vec<_> = mine.iter().map(|row| row.1).collect();
+                contracts.rows(&mine, &here).iter().for_each(|row| println!("  {row}"));
+            }
+            for (sum, (_, one)) in spent.iter_mut().zip(mine) {
+                sum.add(one, case.weight());
+            }
+            for (at, one) in here {
+                let sum = ran.entry(at).or_default();
+                sum.op = one.op;
+                sum.runs += one.runs * case.weight();
+                sum.exclusive += one.exclusive * case.weight();
+                sum.inclusive += one.inclusive * case.weight();
             }
             let weight = u128::from(case.weight());
             total += case.cost(out.gas);
-            if bundle.is_none() {
-                for &(pc, _, gas) in &trace.steps {
-                    let gas = u128::from(gas) * weight;
-                    traced += gas;
-                    if let Some((_, Some(name))) = ranges.range(..=pc).next_back() {
-                        *by_frame.entry(*name).or_default() += gas;
-                    }
-                }
-            }
             for (_, pc, measured) in &mut loops {
                 measured.measure(*pc, &trace.steps, case.weight());
             }
@@ -397,8 +433,24 @@ impl Project {
             );
         }
         guards(&spans);
-        if let Some(hint) = hotspot(&by_frame, traced) {
-            println!("{hint}");
+        // One call of a bundle has its rows above.
+        if bundle.is_none() || cases.len() != 1 || cases[0].weight() != 1 {
+            println!("Frames · weighted totals · a caller includes what it calls");
+            contracts.rows(&spent, &ran).iter().for_each(|row| println!("  {row}"));
+        }
+        if bundle.is_none() {
+            let mut by_frame = BTreeMap::new();
+            for (frame, spent) in contracts.frames.iter().zip(&spent).filter(|(f, _)| f.start > 0 && f.name != "-") {
+                *by_frame.entry(frame.name.as_str()).or_default() += u128::from(spent.exclusive);
+            }
+            let traced = spent.iter().map(|s| u128::from(s.exclusive)).sum();
+            if let Some(hint) = hotspot(&by_frame, traced) {
+                println!("{hint}");
+            }
+        }
+        match disasm {
+            Some(name) => print!("{}", contracts.listing(name, &spent, &ran)?),
+            None => (),
         }
         Ok(())
     }

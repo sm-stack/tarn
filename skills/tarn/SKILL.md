@@ -33,7 +33,7 @@ tarn doctor         # checks elan, Lean 4.36.0, Lake, Cargo, Foundry, Tarn lib
 tarn check          # fast elaboration + subset check (no bytecode or proof)
 tarn test           # fast build + [[test]] cases in revm (--fuzz N compares against Lean)
 tarn build          # profile-guided layout search against [[bench]] or [[test]] fixtures
-tarn profile        # gas breakdown per call, opcode class, loop, and frame size
+tarn profile        # gas per call, opcode class, loop and frame of every contract (--disasm [frame] lists instructions)
 tarn inspect        # prints ABI, expanded Core entry (--expanded), safety notes, axioms
 tarn inspect --claim Main.my_spec  # what a theorem says (definitions reached) and its axioms, fails on others
 tarn verify         # checks .tarn/out/<name>.hex + 2 tamper rejections

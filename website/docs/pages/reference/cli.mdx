@@ -135,6 +135,9 @@ The expanded Lean entry, reachable handlers, axioms and safety notes follow.
 Measures the selected runtime across your cases: execution gas per input,
 gas by class (copies, control, memory, calls, hash, compute), the five most
 expensive opcodes, each loop with its source line, and code size by frame.
+For each frame of Main and of every satellite it prints exclusive gas,
+inclusive gas and the number of bounds, overflow and other guards.
+`--disasm [frame]` adds the instructions with the runs and gas of each.
 
 ### `tarn verify`
 

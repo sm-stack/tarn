@@ -51,7 +51,7 @@ const HELP: &str = "New stateful contract: tarn init --tx <dir>
 New stateless contract: tarn init <dir>
 
 Usage: tarn <command> [options]
-  init [--tx] <dir> | doctor | check | inspect [--expanded] | profile | verify
+  init [--tx] <dir> | doctor | check | inspect [--expanded] | profile [--disasm [frame]] | verify
   test [--fuzz N]
   build [--fast] [--runs N] [--verify-ir] [--strict-trials] [--keep-failed]
   ship [--fast] [--runs N]
@@ -85,7 +85,8 @@ Usage: tarn <command> [options]
   test     Build with --fast and run [[test]] cases, or check [[bench]] inputs against Lean
   export   Verify and write a standalone Solidity deployment contract with --sol
            For a Tx project, a JSON ABI, an interface and a deployment library
-  profile  Measure the selected runtime across [[test]] cases and show array guards
+  profile  Measure the selected runtime across [[test]] cases: gas, calls and guards of each
+           frame, in Main and in every satellite. With --disasm, also each instruction
   verify   Check the current runtime against the Lean entry (build if missing)
 Low-level commands: lean evm fragment frame-plan mutants inject inline yul pack opcodes";
 
@@ -1106,6 +1107,14 @@ fn execute(args: &[String]) -> Result<()> {
     if expanded {
         rest = &[];
     }
+    let disasm = match rest {
+        [flag] if cmd == "profile" && flag == "--disasm" => Some(None),
+        [flag, frame] if cmd == "profile" && flag == "--disasm" => Some(Some(frame.as_str())),
+        _ => None,
+    };
+    if disasm.is_some() {
+        rest = &[];
+    }
     if cmd == "init" || !rest.is_empty() {
         return Err(usage(HELP));
     }
@@ -1117,7 +1126,7 @@ fn execute(args: &[String]) -> Result<()> {
         "build" => p.build(fast, runs, "out").map(drop),
         "test" => p.run_tests(runs, fuzz),
         "ship" => p.ship(fast, runs),
-        "profile" => p.profile(runs),
+        "profile" => p.profile(runs, disasm),
         "deploy" => p.deploy(runs, None),
         "verify" => p.verify(runs).map(drop),
         "export" => p.solidity(runs),
