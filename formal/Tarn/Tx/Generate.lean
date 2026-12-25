@@ -175,14 +175,57 @@ private def seek (code : List Nat) (p : Nat → Bool) : Nat → Nat → Option N
   | 0, _ => none
   | n+1, pc => if p pc then some pc else (opcode code pc).bind fun (_,q) => seek code p n q
 
-/-- The head states a loop can have: each of `ids` names one slot that
-    holds its first value, or none. Slots come from the bottom up. -/
-private def heads (g : Nodes) (w : Witness) : List Tag → List (Nat × Nat) → List (List Tag)
-  | [], _ => [[]]
-  | a::as, ids =>
-    let named := ids.filter fun p => operands g w [a] [p.2]
-    named.flatMap (fun p => (heads g w as (ids.erase p)).map (.is (w.atN p.1) :: ·)) ++
-      (heads g w as ids).map (a :: ·)
+/-- Gives slot `s` one of the words `can s`, where `taken` says which slot has
+    a word. A slot that has one may take another for it. -/
+private partial def settle (can : Nat → List Nat) (s : Nat) (seen : List Nat) (taken : List (Nat × Nat)) :
+    List Nat × Option (List (Nat × Nat)) :=
+  (can s).foldl (init := (seen,none)) fun (seen,found) i =>
+    if found.isSome || seen.contains i then (seen,found) else
+      let put (xs : List (Nat × Nat)) := (i,s) :: xs.filter (·.1 != i)
+      match taken.lookup i with
+      | none => (i::seen,some (put taken))
+      | some other => let (seen,moved) := settle can other (i::seen) taken; (seen,moved.map put)
+
+/-- How many slots can have a word of their own, of those that each may have. -/
+private def matched (slots : List (List Nat)) : Nat :=
+  ((List.range slots.length).foldl (init := []) fun taken s =>
+    (settle (slots[·]?.getD []) s [] taken).2.getD taken).length
+
+/-- A head state in the making. `tags` are the slots that are settled, from the
+    last one down, and `rest` those above them, from the bottom up, each with
+    the words of the loop whose first value it holds. -/
+structure Heads where
+  tags : List Tag := []
+  rest : List (Tag × List (Nat × Tag))
+  /-- The words without a slot, and how many of them have to get one yet. -/
+  free : List Nat
+  left : Nat
+
+private def Heads.fits (h : Heads) : Bool :=
+  h.left == 0 || h.left ≤ matched (h.rest.map fun (_,names) => (names.map (·.1)).filter h.free.contains)
+
+/-- The next head state and what is left to try. Only what fits is kept, so no
+    step is lost on states that cannot be. -/
+partial def Heads.next : List Heads → Option (List Tag × List Heads)
+  | [] => none
+  | h::more => match h.rest with
+    | [] => some (h.tags,more)
+    | (a,names)::rest =>
+      let named := if h.left == 0 then [] else (names.filter (h.free.contains ·.1)).map fun (i,t) =>
+        {tags := t::h.tags, rest, free := h.free.erase i, left := h.left-1}
+      next ((named ++ [{h with tags := a::h.tags, rest}]).filter Heads.fits ++ more)
+
+/-- All of them. Those that name the most words come first: the code reads a
+    word of the loop from its slot. Of as many, the lower slots have the first
+    words. They are many, so each is made when it is asked for. -/
+def Heads.from (rest : List (Tag × List (Nat × Tag))) (free : List Nat) : List Heads :=
+  (List.range (matched (rest.map (·.2.map (·.1))) + 1)).reverse.map fun left => {rest, free, left}
+
+/-- The head states a loop can have: each of `ids` names one slot that holds
+    its first value, or none. -/
+private def heads (g : Nodes) (w : Witness) (tags : List Tag) (ids : List (Nat × Nat)) : List Heads :=
+  Heads.from (tags.reverse.map fun a =>
+    (a,(ids.filter fun p => operands g w [a] [p.2]).map fun p => (p.1,.is (w.atN p.1)))) (ids.map (·.1))
 
 structure Discovery where
   spans : Spans := []
@@ -400,28 +443,30 @@ partial def discover (a : Entry) (w : Witness) (code : List Nat) (l : Layout) :
           let (b,t) ← span w code s (some head) (h.xs.head?.map w.atN)
           failed := s!"no head state at PC {t.pc}, {Gen.state t}"
           let known := steadyWords (w.low.takeWhile (avoids (h.ids ++ body.binds))).length t.mem
-          let states := (heads a.nodes w t.tags.reverse (h.ids.zip (h.start::h.xs))).map fun tags => (tags.reverse,known)
-          let mut queue := states
-          -- Each turn that leaves less in memory has the head tried again.
-          for _ in [:states.length*(known.length+1)] do
-            let (tags,mem)::more := queue | break
-            queue := more
-            let j : CState := ⟨t.pc,tags,mem⟩
-            unless headOk a.nodes w h body.binds t j do continue
-            let found : Except String (Discovery × CState) := do
-              let (f,u) ← reach w code l j (some (w.atN h.test))
-              let some (x,y) := fork a.nodes w code u h.test | throw s!"loop test at PC {u.pc}, {Gen.state u}"
-              let inner ← discover a w code l body x none (some (turned w h j))
-              pure ({inner with spans := f ++ inner.spans, joins := (l.key t,j)::inner.joins},y)
-            match found with
-            | .error e => failed := e
-            | .ok (inner,y) =>
-              unless inner.lost.isEmpty do
-                queue := (tags,mem.filter (!inner.lost.contains ·)) :: queue
-                continue
-              let inner := {inner with lost := []}
-              let next ← discover a w code l rest y goal turn (kept a.nodes h.ids fs)
-              return {next with spans := (l.key s,b)::inner.spans ++ next.spans, joins := inner.joins ++ next.joins}
+          let mut states := heads a.nodes w t.tags (h.ids.zip (h.start::h.xs))
+          repeat
+            let some (tags,more) := Heads.next states | break
+            states := more
+            let mut mem := known
+            -- Each turn that leaves less in memory has the head tried again.
+            for _ in [:known.length+1] do
+              let j : CState := ⟨t.pc,tags,mem⟩
+              unless headOk a.nodes w h body.binds t j do break
+              let found : Except String (Discovery × CState) := do
+                let (f,u) ← reach w code l j (some (w.atN h.test))
+                let some (x,y) := fork a.nodes w code u h.test | throw s!"loop test at PC {u.pc}, {Gen.state u}"
+                let inner ← discover a w code l body x none (some (turned w h j))
+                pure ({inner with spans := f ++ inner.spans, joins := (l.key t,j)::inner.joins},y)
+              match found with
+              | .error e =>
+                failed := e
+                break
+              | .ok (inner,y) =>
+                unless inner.lost.isEmpty do
+                  mem := mem.filter (!inner.lost.contains ·)
+                  continue
+                let next ← discover a w code l rest y goal turn (kept a.nodes h.ids fs)
+                return {next with spans := (l.key s,b)::inner.spans ++ next.spans, joins := inner.joins ++ next.joins}
         throw failed
 
       | .alias y j p => do

@@ -26,6 +26,7 @@ import Test.TxTest
 import Test.Tx.Cfg
 import Test.Tx.Conditions
 import Test.Tx.Frontend
+import Test.Tx.Heads
 import Test.Tx.Join
 import Test.Tx.Loops
 import Test.Tx.Memory
