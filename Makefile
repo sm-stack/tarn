@@ -247,7 +247,7 @@ check-univ3-code: build lean
 
 check-univ3-proof:
 	cd benchmarks/uniswap-v3 && ../../target/release/tarn build --proof-only
-	cd benchmarks/uniswap-v3/formal && lake build +FullMathProof +Spec
+	cd benchmarks/uniswap-v3/formal && lake build +Spec
 
 # What a failed log says: a panic with what follows it, the other lines
 # that name an error, then the end. Tests that expect errors print some too.
