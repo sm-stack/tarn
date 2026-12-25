@@ -13,7 +13,3 @@ roots = ["Main", "Statements", "Witness", "Creation", "Spec"]
 [[lean_lib]]
 name = "Checks"
 roots = ["Negative"]
-
-[[lean_lib]]
-name = "Dependencies"
-srcDir = ".."

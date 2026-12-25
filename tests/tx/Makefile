@@ -19,7 +19,8 @@ regen:
 	cd formal && lake build +ExtraProofs
 
 tamper: regen
-	cd formal && lake build +Reject +Dependencies
+	cd formal && lake build +Reject
+	cd formal && lake env lean ../Dependencies.lean
 	cd formal && ! ../$(TARN) audit --tx dispatch 0x00 --raw-entry > ../out/mismatch.log 2>&1
 	grep -q 'runtime mismatch at byte 0' out/mismatch.log
 	cd formal && ! ../$(TARN) audit --tx dispatch.read Witness.hex --raw-entry > ../out/type.log 2>&1
