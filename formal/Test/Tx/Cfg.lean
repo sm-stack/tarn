@@ -331,6 +331,34 @@ private def putParams (ps xs : List Nat) (f : Info → Info := id) : Bool :=
 #guard !putArgs 3 2 [6,7,8,9] [10,5,11,1] && !putArgs 3 2 [6,7,8,9] [11,5,8,1] && !putArgs 3 2 [6,7,8,9] [11,5,11,0]
 #guard !putArgs 3 2 [6,7,8,9] [11,5,1,11] && !putArgs 3 2 [6,7,8,9] [11,5,99,1]
 
+/-! What the entry of a region may not rest on. -/
+
+/-- 5 is an argument and the caller writes no memory. The region returns 5 by
+    `code`, and says that it finds `mem` when it is entered. -/
+private def recalls (mem : List Kernel.Seg) (code : List Nat) := case ⟨places,[
+    ⟨.pass,.call 1 0 [3] [1]⟩,
+    ⟨.finish [1],.stop⟩,
+    ⟨.finish [1],.stop⟩]⟩ placeTags [
+    {entry := cut 0 [], out := some (cut 4 [.lit 14,.lit 5])},
+    {entry := {cut 14 [.is 3] with mem}, goal := some ([],[]), link := 3, params := [3]},
+    {entry := cut 5 [], deaf := true}] ([0x60,5,0x60,14,0x56] ++ [0x5b,0x60,5] ++ ret ++ code)
+#guard (recalls [] ([0x5b,0x60,5] ++ ret)).tight
+-- Memory. It returns the word at 0, which is not 5: with what it says of memory
+-- its own check passes, and only the call is refused.
+#guard (recalls [.word 0 (.lit 5)] [0x5b,0x60,0x20,0x5f,0xf3]).refuses == [2]
+#guard (recalls [] [0x5b,0x60,0x20,0x5f,0xf3]).refuses == [1]
+#guard (region.info 2 ({· with entry.mem := [.word 0 (.lit 5)]})).refuses == [3]
+
+/-- One more node, which no block reads. In the code it is the word 5. -/
+private def Case.adds (c : Case) (tags : List Tag) (n : Kernel.Node) : Case :=
+  let nodes := c.p.nodes ++ [n]
+  {c with p := {c.p with nodes}, w := {witness nodes (tags ++ [.lit 5]) with low := c.p.nodes ++ [.num 5]}}
+-- A node that is not `wordy`, here a constant of the modulus. The graph is
+-- taken, and so is each block that calls nothing.
+#guard (region.adds placeTags (.num 5)).ok && (put.adds putTags (.num 5)).ok && (meet.adds tags (.const 5)).ok
+#guard (region.adds placeTags (.const 5)).refuses == [3] && (put.adds putTags (.const 5)).refuses == [3,4,5]
+#guard [region.adds placeTags (.const 5),put.adds putTags (.const 5)].all fun c => upper c.p.nodes c.w && !c.ok
+
 /-! What the caller has after a call. -/
 
 -- `a` was word 10, which the second call bound again: its name is that of the parameter it was.
