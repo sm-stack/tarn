@@ -17,6 +17,9 @@
 #         Run check-bridge first. Not part of check: CI runs it at night.
 # check-ethlib-glamsterdam  the same with `--fork glamsterdam`, and on
 #         tests/pool as well.
+# check-ethlib-mutants  seven changes to the code of tests/permit around its
+#         call of ecrecover, which the kernel and `tarn audit --ethlib` refuse.
+#         Run check-ethlib first.
 # check-ethlib-morpho, check-ethlib-morpho-glamsterdam  the same audit of
 #         benchmarks/morpho-blue, half an hour each. Run check-bridge and
 #         check-morpho first. No job of CI runs them.
@@ -104,7 +107,7 @@ export LEAN_NUM_THREADS ?= 2
 .PHONY: test-units test-project test-programs prepare-queue check-queue check-shard-tx-a check-shard-tx-b \
   check-shard-stateless check-shard-fixtures check-shards list-shards check-tx-gas check-morpho-code check-morpho-proof \
   check-univ3-code check-univ3-proof
-.PHONY: build test check-tx check-smoke check-abi check-tutorial check-bridge check-ethlib check-ethlib-glamsterdam check-ethlib-morpho check-ethlib-morpho-glamsterdam check-morpho check-univ3 lean opcodes prepare rules check rerun $(addprefix check@,$(ALL) $(GOALS)) $(addprefix rerun@,$(ALL))
+.PHONY: build test check-tx check-smoke check-abi check-tutorial check-bridge check-ethlib check-ethlib-glamsterdam check-ethlib-mutants check-ethlib-morpho check-ethlib-morpho-glamsterdam check-morpho check-univ3 lean opcodes prepare rules check rerun $(addprefix check@,$(ALL) $(GOALS)) $(addprefix rerun@,$(ALL))
 
 build:
 	cargo build --release --workspace
@@ -176,6 +179,9 @@ check-ethlib-glamsterdam: build
 	$(call ethlib_audit,$(ETHLIB_AUDITS) tests/pool:Pool,--fork glamsterdam,ethlib-glamsterdam,audit/glamsterdam)
 	cd tests/erc20 && ! ../../target/release/tarn audit --ethlib --fork glamsterdam 0x00 > out/ethlib.log 2>&1
 	grep -q 'runtime mismatch at byte 0' tests/erc20/out/ethlib.log
+
+check-ethlib-mutants: build
+	cd tests/permit && ../../bridges/ethlib/audit/mutants.sh
 
 check-ethlib-morpho: build
 	$(call ethlib_audit,benchmarks/morpho-blue:Morpho,,ethlib,audit)

@@ -140,6 +140,9 @@ jobs:
       - name: Audit the small stateful projects at Osaka
         run: /usr/bin/time -v make check-ethlib
 
+      - name: Refuse the changed codes
+        run: make check-ethlib-mutants
+
       - name: Audit them at Glamsterdam
         run: /usr/bin/time -v make check-ethlib-glamsterdam
 

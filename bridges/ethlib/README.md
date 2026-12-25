@@ -70,6 +70,9 @@ small projects and compares the generated theorems with types written by hand in
 on seven projects with [these types](audit/glamsterdam/Erc20.lean). CI runs both
 at night. `make check-ethlib-morpho` and `make check-ethlib-morpho-glamsterdam`
 are for `benchmarks/morpho-blue` alone and take half an hour each.
+`make check-ethlib-mutants` gives the audit and the kernel
+[seven changes](audit/PermitMutants.lean) to the code of tests/permit around its
+call of ecrecover, one of them a call of another address. Both refuse each.
 
 Two of the projects, [tests/permit](audit/Permit.lean) and
 [benchmarks/morpho-blue](audit/Morpho.lean), call ecrecover. Their theorems have
