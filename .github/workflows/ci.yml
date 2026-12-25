@@ -74,10 +74,11 @@ jobs:
                 CLAUDE.md) jobs="rust_a rust_b" ;;
                 # Packages of the Rust workspace.
                 tests/*/rust/*) ;;
-                # Projects that a Rust test or the tutorial builds as well.
-                tests/erc20/*|examples/rom/*) jobs="${listed:-$shards} rust_b" ;;
+                # The project suite reads several of tests/ and may read more.
+                tests/*|examples/rom/*) jobs="${listed:-$shards} rust_b" ;;
+                # The tutorial reads the vault.
                 examples/vault/*) jobs="${listed:-$shards} fixtures" ;;
-                tests/*|examples/*|benchmarks/erc20/*) jobs=${listed:-$shards} ;;
+                examples/*|benchmarks/erc20/*) jobs=${listed:-$shards} ;;
                 # Has a job of its own.
                 benchmarks/morpho-blue/*) jobs= ;;
                 # `tarn check` of each, and the Rust tests that read some.
@@ -342,8 +343,9 @@ jobs:
       - name: Compile Morpho Blue and check its storage layout
         run: /usr/bin/time -v make check-morpho-code
 
-      # Every file that Statements and Spec are checked from. Spec imports
-      # Statements, so one key covers both.
+      # Every file that Statements and Spec are checked from, and the driver
+      # that checks and exports them. Spec imports Statements, so one key
+      # covers both. The rest of the optimizer shows in the witness.
       - name: Hash what the proofs read
         id: inputs
         shell: bash
@@ -351,6 +353,7 @@ jobs:
           project=benchmarks/morpho-blue
           hash=$({
             git ls-files formal/Tarn formal/Tarn.lean formal/lakefile.toml formal/lake-manifest.json formal/lean-toolchain
+            git ls-files src/main.rs src/project.rs src/project
             git ls-files "$project/formal" "$project/Tarn.toml" "$project/storage.lock.json"
             printf "$project/formal/%s\n" Witness.lean Witness.hex Creation.lean
           } | LC_ALL=C sort -u | xargs sha256sum | sha256sum | cut -d' ' -f1)
