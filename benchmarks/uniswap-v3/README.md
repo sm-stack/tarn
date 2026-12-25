@@ -72,37 +72,37 @@ is the one with less gas in that column.
 
 | Osaka | Tarn | B1, 200 runs | B1, 800 runs | Tarn against the lower | Tarn, method alone | Lower B1, method alone | Method alone |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| mulDiv, of 256 bits | **203** | 572 | 572 | -64.5% | **170** | 276 | -38.4% |
-| mulDiv, of 512 bits | **552** | 818 | 818 | -32.5% | **519** | 522 | -0.6% |
-| mulDivRoundingUp, of 512 bits | **613** | 745 | 745 | -17.7% | **558** | 647 | -13.8% |
-| mulDiv, too large, reverts | **184** | 536 | 536 | -65.7% | **151** | 240 | -37.1% |
+| mulDiv, of 256 bits | **202** | 572 | 572 | -64.7% | **169** | 276 | -38.8% |
+| mulDiv, of 512 bits | **444** | 818 | 818 | -45.7% | **411** | 522 | -21.3% |
+| mulDivRoundingUp, of 512 bits | **522** | 745 | 745 | -29.9% | **467** | 647 | -27.8% |
+| mulDiv, too large, reverts | **174** | 536 | 536 | -67.5% | **141** | 240 | -41.2% |
 | divRoundingUp | **158** | 277 | 277 | -43.0% | **81** | 113 | -28.3% |
 | mostSignificantBit † | **195** | 780 | 780 | -75.0% | **96** | 418 | -77.0% |
 | leastSignificantBit † | **228** | 825 | 825 | -72.4% | **107** | 485 | -77.9% |
-| getSqrtRatioAtTick, 0 | **1,045** | 1,070 | 1,049 | -0.4% | 902 | **797** | +13.2% |
-| getSqrtRatioAtTick, 60 | **1,109** | 1,252 | 1,231 | -9.9% | **966** | 979 | -1.3% |
-| getSqrtRatioAtTick, -200040 | **1,173** | 1,335 | 1,314 | -10.7% | **1,030** | 1,062 | -3.0% |
-| getSqrtRatioAtTick, 524287 | **1,329** | 1,685 | 1,664 | -20.1% | **1,186** | 1,412 | -16.0% |
-| getTickAtSqrtRatio, between two ticks † | **2,088** | 2,430 | 2,400 | -13.0% | **1,923** | 2,170 | -11.4% |
-| getTickAtSqrtRatio, at a tick † | **2,084** | 2,412 | 2,382 | -12.5% | **1,919** | 2,152 | -10.8% |
-| getNextSqrtPriceFromInput, token0 | **705** | 1,199 | 1,178 | -40.2% | **518** | 904 | -42.7% |
-| getNextSqrtPriceFromInput, token1 | **480** | 913 | 904 | -46.9% | **293** | 630 | -53.5% |
-| getNextSqrtPriceFromOutput, token0 | **729** | 1,353 | 1,338 | -45.5% | **520** | 957 | -45.7% |
-| getNextSqrtPriceFromOutput, token1 | **533** | 950 | 938 | -43.2% | **324** | 557 | -41.8% |
-| getAmount0Delta, rounded up | **733** | 946 | 940 | -22.0% | **502** | 798 | -37.1% |
-| getAmount1Delta, rounded up | **583** | 895 | 895 | -34.9% | **330** | 687 | -52.0% |
-| getAmount0Delta, signed | **849** | 1,107 | 1,107 | -23.3% | **574** | 789 | -27.2% |
-| getAmount1Delta, signed | **675** | 730 | 709 | -4.8% | **378** | 633 | -40.3% |
+| getSqrtRatioAtTick, 0 | **1,007** | 1,070 | 1,049 | -4.0% | 864 | **797** | +8.4% |
+| getSqrtRatioAtTick, 60 | **1,047** | 1,252 | 1,231 | -14.9% | **904** | 979 | -7.7% |
+| getSqrtRatioAtTick, -200040 | **1,087** | 1,335 | 1,314 | -17.3% | **944** | 1,062 | -11.1% |
+| getSqrtRatioAtTick, 524287 | **1,181** | 1,685 | 1,664 | -29.0% | **1,038** | 1,412 | -26.5% |
+| getTickAtSqrtRatio, between two ticks † | **1,826** | 2,430 | 2,400 | -23.9% | **1,661** | 2,170 | -23.5% |
+| getTickAtSqrtRatio, at a tick † | **1,820** | 2,412 | 2,382 | -23.6% | **1,655** | 2,152 | -23.1% |
+| getNextSqrtPriceFromInput, token0 | **668** | 1,199 | 1,178 | -43.3% | **481** | 904 | -46.8% |
+| getNextSqrtPriceFromInput, token1 | **473** | 913 | 904 | -47.7% | **286** | 630 | -54.6% |
+| getNextSqrtPriceFromOutput, token0 | **690** | 1,353 | 1,338 | -48.4% | **481** | 957 | -49.7% |
+| getNextSqrtPriceFromOutput, token1 | **520** | 950 | 938 | -44.6% | **311** | 557 | -44.2% |
+| getAmount0Delta, rounded up | **686** | 946 | 940 | -27.0% | **455** | 798 | -43.0% |
+| getAmount1Delta, rounded up | **572** | 895 | 895 | -36.1% | **319** | 687 | -53.6% |
+| getAmount0Delta, signed | **810** | 1,107 | 1,107 | -26.8% | **535** | 789 | -32.2% |
+| getAmount1Delta, signed | **664** | 730 | 709 | -6.3% | **367** | 633 | -42.0% |
 | addDelta, more | 503 | **465** | **465** | +8.2% | **184** | 279 | -34.1% |
 | addDelta, less | 572 | **486** | **486** | +17.7% | **253** | 300 | -15.7% |
-| computeSwapStep, input to the target, token1 | **1,811** | 2,247 | 2,220 | -18.4% | **1,458** | 2,100 | -30.6% |
-| computeSwapStep, input to the target, token0 | **1,834** | 2,178 | 2,163 | -15.2% | **1,481** | 2,043 | -27.5% |
-| computeSwapStep, input ends, token1 | **2,103** | 2,720 | 2,660 | -20.9% | **1,750** | 2,540 | -31.1% |
-| computeSwapStep, input ends, token0 | **2,567** | 3,033 | 3,006 | -14.6% | **2,214** | 2,886 | -23.3% |
-| computeSwapStep, output to the target, token1 in | **1,744** | 2,114 | 2,087 | -16.4% | **1,391** | 1,967 | -29.3% |
-| computeSwapStep, output ends, token1 in | **2,576** | 3,198 | 3,159 | -18.5% | **2,223** | 3,039 | -26.9% |
-| computeSwapStep, output ends, token0 in | **2,217** | 2,588 | 2,543 | -12.8% | **1,864** | 2,423 | -23.1% |
-| Runtime bytes of the 15 methods | 9,395 | **5,506** | 5,517 | +70.6% | | | |
+| computeSwapStep, input to the target, token1 | **1,734** | 2,247 | 2,220 | -21.9% | **1,396** | 2,100 | -33.5% |
+| computeSwapStep, input to the target, token0 | **1,791** | 2,178 | 2,163 | -17.2% | **1,453** | 2,043 | -28.9% |
+| computeSwapStep, input ends, token1 | **1,902** | 2,720 | 2,660 | -28.5% | **1,564** | 2,540 | -38.4% |
+| computeSwapStep, input ends, token0 | **2,330** | 3,033 | 3,006 | -22.5% | **1,992** | 2,886 | -31.0% |
+| computeSwapStep, output to the target, token1 in | **1,666** | 2,114 | 2,087 | -20.2% | **1,328** | 1,967 | -32.5% |
+| computeSwapStep, output ends, token1 in | **2,376** | 3,198 | 3,159 | -24.8% | **2,038** | 3,039 | -32.9% |
+| computeSwapStep, output ends, token0 in | **2,008** | 2,588 | 2,543 | -21.0% | **1,670** | 2,423 | -31.1% |
+| Runtime bytes of the 15 methods | 8,307 | **5,506** | 5,517 | +50.9% | | | |
 
 How to read them:
 
@@ -113,15 +113,15 @@ How to read them:
   `mostSignificantBit` is another algorithm on a newer opcode and no measure of
   the compiler. How much of the rows with † is CLZ was not measured apart.
 - By itself every method takes less gas than in either build of B1 but
-  `getSqrtRatioAtTick` of tick 0, which takes 902 for 797. With the entry that
-  row is 0.4% lower, by the entry alone.
+  `getSqrtRatioAtTick` of tick 0, which takes 864 for 797. With the entry that
+  row is 4.0% lower, by the entry alone.
 - `addDelta` loses by 38 and 86 gas as called, and that is the entry: it is
   the 14th method that Tarn asks for and the 6th of solc's, 319 gas for 186.
   By itself it takes 184 for 279 and 253 for 300.
 - The same effect flatters `mulDiv`, which is Tarn's first and solc's 11th: 33
-  gas for 296. By itself the product of 512 bits is 0.6% lower and not 32.5%,
-  and that of 256 bits 38.4% and not 64.5%.
-- The code is 71% longer. A function that others call is written out in each
+  gas for 296. By itself the product of 512 bits is 21.3% lower and not 45.7%,
+  and that of 256 bits 38.8% and not 64.7%.
+- The code is 51% longer. A function that others call is written out in each
   of them here, and `mulDiv` is in seven of the 15 methods. solc has it once.
 - Every figure here is of the default build, for gas. The one for size is
   [below](#the-build-for-size).
@@ -133,44 +133,44 @@ Code that the methods have in common is there once and is jumped to:
 
 | Osaka | Tarn, default | Tarn, `--opt size` | Against the default | Lower B1 | `--opt size` against B1 |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| mulDiv, of 256 bits | **203** | 242 | +19.2% | 572 | -57.7% |
-| mulDiv, of 512 bits | **552** | 597 | +8.2% | 818 | -27.0% |
-| mulDivRoundingUp, of 512 bits | **613** | 721 | +17.6% | 745 | -3.2% |
-| mulDiv, too large, reverts | **184** | **184** | 0 | 536 | -65.7% |
+| mulDiv, of 256 bits | **202** | 241 | +19.3% | 572 | -57.9% |
+| mulDiv, of 512 bits | **444** | 489 | +10.1% | 818 | -40.2% |
+| mulDivRoundingUp, of 512 bits | **522** | 559 | +7.1% | 745 | -25.0% |
+| mulDiv, too large, reverts | **174** | **174** | 0 | 536 | -67.5% |
 | divRoundingUp | **158** | 170 | +7.6% | 277 | -38.6% |
 | mostSignificantBit | **195** | 207 | +6.2% | 780 | -73.5% |
 | leastSignificantBit | **228** | 240 | +5.3% | 825 | -70.9% |
-| getSqrtRatioAtTick, 0 | **1,045** | 1,104 | +5.6% | 1,049 | +5.2% |
-| getSqrtRatioAtTick, 60 | **1,109** | 1,288 | +16.1% | 1,231 | +4.6% |
-| getSqrtRatioAtTick, -200040 | **1,173** | 1,472 | +25.5% | 1,314 | +12.0% |
-| getSqrtRatioAtTick, 524287 | **1,329** | 1,898 | +42.8% | 1,664 | +14.1% |
-| getTickAtSqrtRatio, between two ticks | **2,088** | 2,363 | +13.2% | 2,400 | -1.5% |
-| getTickAtSqrtRatio, at a tick | **2,084** | 2,329 | +11.8% | 2,382 | -2.2% |
-| getNextSqrtPriceFromInput, token0 | **705** | 810 | +14.9% | 1,178 | -31.2% |
-| getNextSqrtPriceFromInput, token1 | **480** | 569 | +18.5% | 904 | -37.1% |
-| getNextSqrtPriceFromOutput, token0 | **729** | 834 | +14.4% | 1,338 | -37.7% |
-| getNextSqrtPriceFromOutput, token1 | **533** | 628 | +17.8% | 938 | -33.0% |
-| getAmount0Delta, rounded up | **733** | 838 | +14.3% | 940 | -10.9% |
-| getAmount1Delta, rounded up | **583** | 672 | +15.3% | 895 | -24.9% |
-| getAmount0Delta, signed | **849** | 992 | +16.8% | 1,107 | -10.4% |
-| getAmount1Delta, signed | **675** | 824 | +22.1% | 709 | +16.2% |
-| addDelta, more | 503 | 586 | +16.5% | **465** | +26.0% |
-| addDelta, less | 572 | 655 | +14.5% | **486** | +34.8% |
-| computeSwapStep, input to the target, token1 | **1,811** | 2,014 | +11.2% | 2,220 | -9.3% |
-| computeSwapStep, input to the target, token0 | **1,834** | 1,993 | +8.7% | 2,163 | -7.9% |
-| computeSwapStep, input ends, token1 | **2,103** | 2,345 | +11.5% | 2,660 | -11.8% |
-| computeSwapStep, input ends, token0 | **2,567** | 2,764 | +7.7% | 3,006 | -8.1% |
-| computeSwapStep, output to the target, token1 in | **1,744** | 1,920 | +10.1% | 2,087 | -8.0% |
-| computeSwapStep, output ends, token1 in | **2,576** | 2,817 | +9.4% | 3,159 | -10.8% |
-| computeSwapStep, output ends, token0 in | **2,217** | 2,404 | +8.4% | 2,543 | -5.5% |
-| Runtime bytes of the 15 methods | 9,395 | 7,158 | -23.8% | **5,506** | +30.0% |
+| getSqrtRatioAtTick, 0 | **1,007** | 1,061 | +5.4% | 1,049 | +1.1% |
+| getSqrtRatioAtTick, 60 | **1,047** | 1,101 | +5.2% | 1,231 | -10.6% |
+| getSqrtRatioAtTick, -200040 | **1,087** | 1,141 | +5.0% | 1,314 | -13.2% |
+| getSqrtRatioAtTick, 524287 | **1,181** | 1,235 | +4.6% | 1,664 | -25.8% |
+| getTickAtSqrtRatio, between two ticks | **1,826** | 1,874 | +2.6% | 2,400 | -21.9% |
+| getTickAtSqrtRatio, at a tick | **1,820** | 1,868 | +2.6% | 2,382 | -21.6% |
+| getNextSqrtPriceFromInput, token0 | **668** | 810 | +21.3% | 1,178 | -31.2% |
+| getNextSqrtPriceFromInput, token1 | **473** | 607 | +28.3% | 904 | -32.9% |
+| getNextSqrtPriceFromOutput, token0 | **690** | 831 | +20.4% | 1,338 | -37.9% |
+| getNextSqrtPriceFromOutput, token1 | **520** | 637 | +22.5% | 938 | -32.1% |
+| getAmount0Delta, rounded up | **686** | 854 | +24.5% | 940 | -9.1% |
+| getAmount1Delta, rounded up | **572** | 694 | +21.3% | 895 | -22.5% |
+| getAmount0Delta, signed | **810** | 924 | +14.1% | 1,107 | -16.5% |
+| getAmount1Delta, signed | **664** | 781 | +17.6% | 709 | +10.2% |
+| addDelta, more | 503 | 559 | +11.1% | **465** | +20.2% |
+| addDelta, less | 572 | 628 | +9.8% | **486** | +29.2% |
+| computeSwapStep, input to the target, token1 | **1,734** | 1,889 | +8.9% | 2,220 | -14.9% |
+| computeSwapStep, input to the target, token0 | **1,791** | 1,933 | +7.9% | 2,163 | -10.6% |
+| computeSwapStep, input ends, token1 | **1,902** | 2,113 | +11.1% | 2,660 | -20.6% |
+| computeSwapStep, input ends, token0 | **2,330** | 2,539 | +9.0% | 3,006 | -15.5% |
+| computeSwapStep, output to the target, token1 in | **1,666** | 1,818 | +9.1% | 2,087 | -12.9% |
+| computeSwapStep, output ends, token1 in | **2,376** | 2,594 | +9.2% | 3,159 | -17.9% |
+| computeSwapStep, output ends, token0 in | **2,008** | 2,187 | +8.9% | 2,543 | -14.0% |
+| Runtime bytes of the 15 methods | 8,307 | 6,344 | -23.6% | **5,506** | +15.2% |
 
-- 29 of the 30 rows cost more than in the default build, by 5.3% to 42.8%. The
+- 29 of the 30 rows cost more than in the default build, by 2.6% to 28.3%. The
   other one reverts and costs the same.
-- Seven rows lose to solc, for two in the default build: `getSqrtRatioAtTick`
-  at all four ticks, the signed `getAmount1Delta` and both of `addDelta`. The
-  gas is as called, with the entry.
-- The code is still 30% longer than solc's.
+- Four rows lose to solc, for two in the default build: `getSqrtRatioAtTick` at
+  tick 0, the signed `getAmount1Delta` and both of `addDelta`. The gas is as
+  called, with the entry.
+- The code is still 15.2% longer than solc's.
 - So the default is what a pool should have as long as its code fits. What
   could give both is one copy of `mulDiv` for the seven methods that have it,
   with its arguments passed on the stack. That is not there yet. The sharing
@@ -209,7 +209,7 @@ stands. The two builds of B1 have the same.
 | getAmount0Delta, signed | **275** | 318 |
 | getAmount1Delta, signed | 297 | **76** |
 | addDelta | 319 | **186** |
-| computeSwapStep | 353 | **120** |
+| computeSwapStep | 338 | **120** |
 
 ## What is checked by running
 
@@ -268,14 +268,14 @@ One process at a time, with `LEAN_NUM_THREADS=1`, on an Apple Silicon Mac with
 other work on it. The memory is the peak of the largest process and that of all
 together.
 
-| Stage | Time | Peak memory |
-| --- | ---: | ---: |
-| `tarn build --no-verify` | 133 s | 2,059 / 2,244 MB |
-| `tarn build --proof-only` | 224 s | 3,247 / 3,356 MB |
-| `lake build +FullMathProof` | 2 s | 1,387 / 1,446 MB |
-| `leanchecker --fresh FullMathProof` | 66 s | 1,515 / 1,570 MB |
-| `leanchecker --fresh Spec`, with the proof of the bytecode | 292 s | 3,365 / 3,410 MB |
-| `tarn audit`, with a fresh replay of all proofs | 286 s | 3,177 / 3,224 MB |
+| Stage | Default | Peak memory | `--opt size` | Peak memory |
+| --- | ---: | ---: | ---: | ---: |
+| `tarn build --no-verify` | 118 s | 1,462 / 2,345 MB | 143 s | 1,964 / 2,320 MB |
+| `lake build +Spec`, the proof of the bytecode and Spec.lean | 175 s | 2,867 / 2,983 MB | 167 s | 2,871 / 2,981 MB |
+| `leanchecker --fresh Spec`, with the proof of the bytecode | 223 s | 2,972 / 3,027 MB | 226 s | 2,979 / 3,034 MB |
+| `tarn audit`, with a fresh replay of all proofs | 229 s | 2,969 / 3,030 MB | | |
+
+`leanchecker --fresh FullMathProof` takes 62 s and 1,538 / 1,593 MB with either.
 
 ## How the source differs from the Solidity
 
@@ -291,13 +291,12 @@ together.
 
 ### What is there for the compiler
 
-Three things are here because of what Tarn cannot do yet, and not for Uniswap.
-None of them is trusted: the theorem is about the source as it stands.
+Two things are here because of what Tarn cannot do yet, and not for Uniswap.
+Neither is trusted: the theorem is about the source as it stands.
 
 | What | Where | Why, and until when |
 | --- | --- | --- |
 | `set_option maxRecDepth 1000000 in` before `tx_dispatch` | [Main.lean](formal/Main.lean) | Lets Lean's elaborator recurse as deep as these 15 methods need. By default and at 16,000, which other projects here set, it stops with "maximum recursion depth has been reached". It changes no check of the kernel |
-| `once`, a division by 1, in 46 places | [FullMath.lean](formal/FullMath.lean) and three files of `V3/` | **A temporary workaround.** The reader writes a `let` out at each use, and what a checked operation returns has a name. Each stays in the code for 8 gas with its PUSH. All are to go once the reader (`Reader.lean`, `Link.named`) keeps the name of a word |
 | The shape of `computeSwapStep` | [SwapMath.lean](formal/V3/SwapMath.lean) | The original has a branch for each kind of step. The proof is cut only at the branches a method begins with, and one `tidyCheck` of that shape took more than 4 GB. So the two kinds share their steps here, and what differs is a flag |
 
 ## Reproduce

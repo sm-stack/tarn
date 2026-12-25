@@ -21,11 +21,10 @@ def rest96 (a b : Nat) (up : Bool) : Nat := wmul (boolWord up) (wlt 0 (wand (wmu
     `liquidity * price / (liquidity ± amount * price)`, or where that
     overflows on the way in `liquidity / (liquidity / price + amount)`. -/
 def nextFromAmount0 (price liquidity amount : U256) (add : Bool) : Tx U256 := do
-  if amount.val = 0 then return ← once price.val price.bound
-  let l ← once (wshl 96 liquidity.val) (wshl_lt _ _)
-  let product ← once (wmul amount.val price.val)
+  if amount.val = 0 then return price
+  let l := word (wshl 96 liquidity.val) (wshl_lt _ _)
+  let product := word (wmul amount.val price.val)
   let d := if add then word (wadd l.val product.val) else word (wsub l.val product.val)
-  let d ← once d.val d.bound
   -- That `d` did not wrap: `l ≤ l + product`, or `product ≤ l`.
   let low := if add then l else product
   let top := if add then d else l
@@ -45,7 +44,6 @@ def nextFromAmount1 (price liquidity amount : U256) (add : Bool) : Tx U256 := do
       let more := wmul (boolWord (!add)) (wlt 0 (wmod whole liquidity.val))
       pure (word (wadd (wdiv whole liquidity.val) more))
     else mulDivRound amount (word (2^96) (by decide)) liquidity (!add)
-  let q ← once q.val q.bound
   if add then (← price + q).toU160
   else
     Core.req (q.val < price.val) []
@@ -72,19 +70,16 @@ def getNextSqrtPriceFromOutput (price liquidity amountOut : U256) (zeroForOne : 
 /-- The token0 between two prices: `liquidity * (b - a) / (a * b)`. -/
 def getAmount0Delta (a b liquidity : U256) (roundUp : Bool) : Tx U256 := do
   let low := if b < a then b else a
-  let low ← once low.val low.bound
   let top := if b < a then a else b
-  let top ← once top.val top.bound
   Core.req (low.val ≠ 0) []
-  let l ← once (wshl 96 liquidity.val) (wshl_lt _ _)
-  let width ← once (wsub top.val low.val)
+  let l := word (wshl 96 liquidity.val) (wshl_lt _ _)
+  let width := word (wsub top.val low.val)
   let q ← mulDivRound l width top roundUp
   return word (wadd (wdiv q.val low.val) (wmul (boolWord roundUp) (wlt 0 (wmod q.val low.val))))
 
 /-- The token1 between two prices: `liquidity * (b - a)`. -/
 def getAmount1Delta (a b liquidity : U256) (roundUp : Bool) : Tx U256 := do
   let width := if b < a then word (wsub a.val b.val) else word (wsub b.val a.val)
-  let width ← once width.val width.bound
   -- Below 2^288, so the quotient has 192 bits.
   return word (wadd (mulQ96 liquidity.val width.val) (rest96 liquidity.val width.val roundUp))
 

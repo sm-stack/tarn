@@ -85,12 +85,12 @@ Main.lean and that `mulDiv` is exact:
 
 | Osaka | Tarn | solc 0.8.34 | Tarn, method alone | solc, method alone |
 | --- | ---: | ---: | ---: | ---: |
-| mulDiv, of 512 bits | **552** | 818 | **519** | 522 |
-| getSqrtRatioAtTick, 0 | **1,045** | 1,049 | 902 | **797** |
-| getSqrtRatioAtTick, -200040 | **1,173** | 1,314 | **1,030** | 1,062 |
-| computeSwapStep, input ends, token0 | **2,567** | 3,006 | **2,214** | 2,886 |
+| mulDiv, of 512 bits | **444** | 818 | **411** | 522 |
+| getSqrtRatioAtTick, 0 | **1,007** | 1,049 | 864 | **797** |
+| getSqrtRatioAtTick, -200040 | **1,087** | 1,314 | **944** | 1,062 |
+| computeSwapStep, input ends, token0 | **2,330** | 3,006 | **1,992** | 2,886 |
 | addDelta, less | 572 | **486** | **253** | 300 |
-| Runtime bytes | 9,395 | **5,506** | | |
+| Runtime bytes | 8,307 | **5,506** | | |
 
 Of solc it is the lower of 200 and 800 runs. A method alone is without what the
 entry spends to find it, which depends on its place in the table.
