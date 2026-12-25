@@ -79,12 +79,16 @@ impl Project {
         let root = Path::new("..");
         let dir = self.formal(root)?;
         // Bootstrap Git dependencies with the CLI pin before Lake can read theirs.
-        let pin = if self.tarn_git.is_some() {
-            PIN.to_owned()
-        } else {
-            library(&dir)?
-        };
-        write_changed("lean-toolchain", &pin)?;
+        // A checkout names the Lean that builds it, before Lake runs there.
+        let pin = PIN;
+        if self.tarn_git.is_none() {
+            library(&dir)?;
+            lakefile::toolchain(&dir)?;
+        }
+        if dir.is_dir() {
+            lakefile::toml_only(&dir)?;
+        }
+        write_changed("lean-toolchain", pin)?;
         self.configure()?;
         if !self.resolved(root)? {
             lake(&["update"])?;
@@ -149,7 +153,12 @@ pub(super) fn run() -> Result<()> {
     let mut failed = false;
     let in_project = Path::new("Tarn.toml").exists();
     let release_pin = release().filter(|_| !in_project);
-    let (cwd, pin) = match locate().and_then(|dir| Ok((dir.clone(), library(&dir)?))) {
+    let located = locate().and_then(|dir| Ok((dir.clone(), library(&dir)?)));
+    // elan would fetch whatever a directory names.
+    if let Ok((dir, _)) = &located {
+        lakefile::toolchain(dir)?;
+    }
+    let (cwd, pin) = match located {
         Ok((dir, pin)) => {
             println!("  OK  Tarn library {}", dir.display());
             (dir, pin)

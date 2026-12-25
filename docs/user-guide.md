@@ -1472,7 +1472,7 @@ A contract with storage, events or external calls is a project with
 | File | Contents |
 | --- | --- |
 | `Tarn.toml` | The name, the entry and the constructor |
-| `formal/lakefile.toml` | A Lake package. Its `[[require]]` is the one place that names the library |
+| `formal/lakefile.toml` | A Lake package. Its `[[require]]` is the one place that names the library. It may set no compiler options, each `srcDir` has to be inside `formal/`, and only `tarn` may come from git |
 | `formal/Main.lean` | Your contract |
 | `formal/Statements.lean` | The theorems about the generated code |
 | `test/Mycounter.t.sol` | A Foundry test of the exported contract |

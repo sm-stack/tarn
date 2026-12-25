@@ -581,9 +581,11 @@ theorem settles {binders}{blank}
 
 /// The packages of the modules that no project has. Those of the bridge are
 /// built from the sources that `checked` compares, EthLib among them.
-fn packages(bridge: &Path) -> Result<Vec<(&'static str, PathBuf)>> {
-    let bridge = bridge.canonicalize()?;
-    Ok(["Bridge", "EthLib", "SolidityABI"].map(|first| (first, bridge.clone())).into())
+fn packages(bridge: &Path) -> Result<Vec<audit::Other>> {
+    let package = bridge.canonicalize()?;
+    [("Bridge", "."), ("EthLib", ".upstream"), ("SolidityABI", "../abi")].into_iter()
+        .map(|(first, dir)| Ok(audit::Other { first, package: package.clone(), sources: package.join(dir).canonicalize()? }))
+        .collect()
 }
 
 /// Write the package, build it and replay it. Called in `formal/` after the
@@ -603,10 +605,13 @@ pub(super) fn audit(sources: &Sources, target: Target, invariant: Option<&Invari
     fs::create_dir_all(dir)?;
     let write = |file: &str, text: &str| write_changed(&dir.join(file).to_string_lossy(), text);
     write("lean-toolchain", &fs::read_to_string(sources.library.join("lean-toolchain"))?)?;
-    if write("lakefile.toml", &lakefile(sources, Path::new(".")))? && dir.join("lake-manifest.json").exists() {
-        // It names the packages of another lakefile.
+    write("lakefile.toml", &lakefile(sources, Path::new(".")))?;
+    // It may name other packages than this lakefile. Lake writes it again.
+    if dir.join("lake-manifest.json").exists() {
         fs::remove_file(dir.join("lake-manifest.json"))?;
     }
+    let configured = || lakefile::bridged(dir, &sources.library, &bridge(&sources.library));
+    configured()?;
     write("EthlibAudit.lean", &text)?;
     let beside = format!("{}.lean", invariant::MODULE);
     match &kept {
@@ -618,13 +623,15 @@ pub(super) fn audit(sources: &Sources, target: Target, invariant: Option<&Invari
     eprintln!("Building the bridge to EthLib. The first run also compiles EthLib, which takes minutes.");
     let root = if kept.is_some() { invariant::MODULE } else { "EthlibAudit" };
     run_command(offline("lake").current_dir(dir).args(["build", root]))?;
+    // Lake has written the lock file again.
+    configured()?;
     // Another package that the project requires is on the path here as well, and
     // it could have a module with a name of the bridge.
     let own = dir.canonicalize()?;
-    others.extend(["EthlibAudit", invariant::MODULE].map(|name| (name, own.clone())));
+    others.extend(["EthlibAudit", invariant::MODULE].map(|first| audit::Other { first, package: own.clone(), sources: own.clone() }));
     write(".lake/Imports.lean", &tx::probing(&audit::reach(root)))?;
     let report = run_command(offline("lake").current_dir(dir).args(["env", "lean", ".lake/Imports.lean"]))?;
-    audit::reached(root, &String::from_utf8(report)?, &sources.library, &others)?;
+    audit::reached(root, &String::from_utf8(report)?, &sources.library, &others, dir)?;
     eprintln!("Replaying every proof of the bridge in a fresh kernel.");
     run_command(offline("lake").current_dir(dir).args(["env", "leanchecker", "--fresh", "EthlibAudit"]))?;
     if let Some(found) = &found {

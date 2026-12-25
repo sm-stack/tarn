@@ -271,6 +271,7 @@ fn stepped(lib: &str, step: &str) -> String {
 /// Builds `modules`, then runs `step` after the Lean source `lib`.
 pub(super) fn script(name: &str, lib: &str, modules: &[&str], step: &str) -> Result<String> {
     progress::lake_build(modules)?;
+    origin::check_own(modules.iter().map(|m| m.trim_start_matches('+')).filter(|m| !m.starts_with("Tarn.")))?;
     let path = format!(".lake/{name}");
     write_changed(&path, &stepped(lib, step))?;
     let out = run_command(Command::new("lake").args(["env", "lean", &path]))?;
@@ -365,6 +366,7 @@ impl TxProject {
         let supplied = o.words.first().map(|path| audit::input(path)).transpose()?;
         self.allow_oversize = o.allow_oversize;
         env::set_current_dir("formal").map_err(|e| format!("cannot enter formal/, the Lake package of the project: {e}"))?;
+        lakefile::check(Path::new("."))?;
         renew(Path::new(".lake"), &self.join_key())?;
         progress::announce(Path::new("."));
         let done = match (cmd, look, target) {
@@ -378,6 +380,8 @@ impl TxProject {
             ("audit", ..) => self.prove(supplied, true, false).map(drop),
             _ => Err(usage(cli::HELP)),
         };
+        // Lake may have fetched a package in between.
+        let done = done.and_then(|()| lakefile::check(Path::new(".")));
         if done.is_ok() && cmd == "audit" {
             liveness::warn();
         }
@@ -436,6 +440,7 @@ impl TxProject {
     /// source. No code and no proof of any.
     fn check(&self) -> Result<()> {
         let log = progress::lake_build(&["+Main"])?;
+        origin::check_own(["Main"])?;
         println!("Checked {}", self.name);
         if let Some(note) = progress::sorry_note(&log) {
             eprintln!("{note}");
