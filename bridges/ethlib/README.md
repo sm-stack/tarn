@@ -35,8 +35,8 @@ and proves its empty return decodes correctly. This standalone package needs nei
 optimizer, generates the witnesses of `tests/erc20`, `tests/router` and
 `tests/factory` where they are, since none is checked in, and runs
 `lake build` in `bridges/ethlib/` and in `bridges/ethlib/examples/`. These
-include [regression tests](examples/BridgeExamples/Examples.lean) and 247 axiom
-checks using `#guard_msgs`: 170 of [the bridge](AxiomsCheck.lean) and 77 of
+include [regression tests](examples/BridgeExamples/Examples.lean) and 262 axiom
+checks using `#guard_msgs`: 185 of [the bridge](AxiomsCheck.lean) and 77 of
 [the examples](examples/ExamplesCheck.lean) at Osaka, and 34 and 6 at
 Glamsterdam ([bridge](AxiomsCheckGlamsterdam.lean),
 [examples](examples/ExamplesCheckGlamsterdam.lean)). It then runs
@@ -63,11 +63,15 @@ frames that it is applied to are a package of their own in
 package that it writes to the project's `out/ethlib/`
 ([user guide](../../docs/user-guide.md#carry-the-theorem-to-ethereums-ethlib)).
 It refuses a bridge whose sources are not those that `tarn` was built with, and
-EthLib sources that are not the pinned commit. `make check-ethlib` runs it on four
+EthLib sources that are not the pinned commit. `make check-ethlib` runs it on seven
 projects and compares the generated theorems with types written by hand in
 [audit](audit/Erc20.lean). With `--fork glamsterdam` the package is
 `out/ethlib-glamsterdam/`, and `make check-ethlib-glamsterdam` does the same
-on five projects with [these types](audit/glamsterdam/Erc20.lean).
+on eight projects with [these types](audit/glamsterdam/Erc20.lean).
+
+Two of the projects, [tests/permit](audit/Permit.lean) and
+[benchmarks/morpho-blue](audit/Morpho.lean), call ecrecover. Their theorems have
+the premises of [closed calls of ecrecover](#closed-calls-of-ecrecover).
 
 ## Choosing a theorem
 
@@ -539,12 +543,14 @@ closed STATICCALL. [Scan](Bridge/Scan.lean) decides it in one pass, which skips
 the data of each PUSH and takes a STATICCALL only right after a PUSH of a gas
 other than `W - 1`. `Scanned copies code` is what `plain_matches`,
 `plain_discipline`, `plain_faithful`, `plain_builds` and `Started.outer` ask
-for. There are two ways to it.
+for. There are two ways to it, and a third with the premises of the
+[next section](#closed-calls-of-ecrecover).
 
 | Test | Of | What it reads |
 | --- | --- | --- |
 | `tightCode copies front` | A front of the code, `Scanned.front` | Nothing behind the front. Each jump has to follow a PUSH of a place inside, and the last instruction may not fall through |
 | `plainCode copies code` | All of it, `Scanned.whole` | Every byte but those between an instruction that does not fall through and the next JUMPDEST |
+| `flowCode labels copies front` | A front of the code, `Scanned.flow`, with `(calls := true)` | Nothing behind the front, and nothing that no run reaches. Each jump goes to a known place, also one from deeper in the stack |
 
 With `tightCode` the bytes behind may be anything: immutable words, an owner,
 the image of a child. 0xfa, 0x3c and JUMPDEST in them change nothing
@@ -554,9 +560,53 @@ a JUMPDEST behind the code counts as reached. The vault, the factory and the
 wallet's constructor below pass `tightCode`.
 
 A code with an EXTCODECOPY passes with `copies`, and then the chain function
-must have no code. A code with a closed STATICCALL, such as one to a pinned
-satellite, passes neither test, and `Matches` and `Discipline` stay hypotheses.
+must have no code. A code with a closed STATICCALL to a pinned satellite passes
+no test, and `Matches` and `Discipline` stay hypotheses.
 `Env` holds of every message (`env`).
+
+### Closed calls of ecrecover
+
+`flowCode` of [Labels](Bridge/Labels.lean) follows literals through the stack. A
+label is what a run is known to have on top of its stack, by PUSH, DUP, SWAP and
+NOT, and whether a closed call of the frame has answered zero. One pass over the
+bytes carries the labels, and a table gives those at each JUMPDEST. `tarn audit
+--ethlib` computes the table and the kernel checks it, so a wrong one proves
+nothing. The pass refuses a code unless on every path
+
+- each jump goes to a literal place inside the front whose labels hold there,
+- the gas of each STATICCALL is a literal, and with `W - 1` the address is 1,
+- a run with a status of zero ends in REVERT without data, and makes no second
+  closed call.
+
+`Discipline` and `Matches` then follow from what [Recover](Bridge/Recover.lean)
+says of the frame:
+
+| Premise | Says | Asked by |
+| --- | --- | --- |
+| `Native root z` | At each closed call of the run account 1 has no delegation. The precompile map of the transaction sends address 1 to itself. The frame inherits that map unchanged (`labelled`) | All |
+| `Signs ch` | The chain function answers ecrecover as EthLib computes it. `ethChain` does by definition (`signs_eth`) | All |
+| `Served root z` | Each closed call of the run starts its callee, and the callee ends without an error | Theorems about every end of a frame |
+
+`Served` fails where the callee gets less than the 3000 gas of ecrecover, and
+where the frame is at the depth limit of 1024. The model knows neither. Without
+it, `Started.settles` gives a frame whose own gas lasts (`Fuelled`) one more
+end: it does what the source does, or it reverts without data. A frame that
+succeeds needs no `Served`. For code without a closed call `Served` and the
+delegation in `Native` say nothing.
+
+A bad signature is no failure: ecrecover then succeeds and returns no bytes, in
+EthLib and in the model.
+[RecoverExample](Bridge/RecoverExample.lean) is such a call, in a frame of Osaka
+where `Native` and `Served` hold together. Which key made a signature is
+EthLib's `Ecrecover.compute`, and nothing here says that it is right.
+
+`ethChain`, the chain function that these theorems read off a frame, answers
+ecrecover by that definition, and no other precompile. The definition depends on
+`Classical.choice`, so a statement that names `ethChain` does too.
+
+[Template](Bridge/Template.lean) takes such a code with `Native` of each frame of
+the contract. At Glamsterdam `Modest` of it stays an assumption, since only a
+scan without closed calls proves it (`Scanned.modest`).
 
 ### Templates
 

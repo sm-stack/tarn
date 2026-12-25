@@ -12,9 +12,9 @@
 # check-bridge  the bridge to EthLib and its examples, built and replayed
 #         with `leanchecker --fresh`, one fork after the other so that no
 #         replay holds both. Not part of check.
-# check-ethlib  `tarn audit --ethlib` on four stateful projects, their
+# check-ethlib  `tarn audit --ethlib` on seven stateful projects, their
 #         theorems against types written by hand, and what it refuses.
-#         Run check-bridge first. Not part of check.
+#         Run check-bridge and check-morpho first. Not part of check.
 # check-ethlib-glamsterdam  the same with `--fork glamsterdam`, and on
 #         tests/pool as well.
 # check-morpho  the build and the proofs of benchmarks/morpho-blue, some 25
@@ -144,29 +144,27 @@ check-bridge:
 	cd bridges/ethlib/examples && lake env leanchecker --fresh --verbose ExamplesCheck
 	cd bridges/ethlib/examples && lake env leanchecker --fresh --verbose ExamplesCheckGlamsterdam
 
-# `tarn audit --ethlib` on four projects, each beside the types that
+# `tarn audit --ethlib` on seven projects, each beside the types that
 # bridges/ethlib/audit writes by hand, and what it has to refuse. The other
-# witnesses are those that check-bridge builds.
-ETHLIB_AUDITS := erc20:Erc20 router/vault:Vault factory/factory:Factory deployer:Deployer
+# witnesses are those that check-bridge and check-morpho build.
+# `ETHLIB_AUDITS=tests/permit:Permit` for one.
+ETHLIB_AUDITS := tests/erc20:Erc20 tests/router/vault:Vault tests/factory/factory:Factory tests/deployer:Deployer \
+  tests/permit:Permit tests/outline:Outline benchmarks/morpho-blue:Morpho
 check-ethlib: build
-	for p in deployer permit; do $(MAKE) -C tests/$$p regen || exit 1; done
-	set -e; for p in $(ETHLIB_AUDITS); do d=tests/$${p%%:*}; \
+	for p in deployer permit outline; do $(MAKE) -C tests/$$p regen || exit 1; done
+	set -e; for p in $(ETHLIB_AUDITS); do d=$${p%%:*}; \
 	  (cd $$d && $(CURDIR)/target/release/tarn audit --ethlib); \
 	  (cd $$d/out/ethlib && lake env lean -M4096 $(CURDIR)/bridges/ethlib/audit/$${p##*:}.lean); done
-	cd tests/permit && ! ../../target/release/tarn audit --ethlib > out/ethlib.log 2>&1
-	grep -q 'closed STATICCALL' tests/permit/out/ethlib.log
 	cd tests/permit && ../../target/release/tarn audit --ethlib=assume
 	cd tests/erc20 && ! ../../target/release/tarn audit --ethlib 0x00 > out/ethlib.log 2>&1
 	grep -q 'runtime mismatch at byte 0' tests/erc20/out/ethlib.log
 
 # Both forks have a package of their own, so neither audit undoes the other.
 check-ethlib-glamsterdam: build
-	for p in deployer permit pool; do $(MAKE) -C tests/$$p regen || exit 1; done
-	set -e; for p in $(ETHLIB_AUDITS) pool:Pool; do d=tests/$${p%%:*}; \
+	for p in deployer permit outline pool; do $(MAKE) -C tests/$$p regen || exit 1; done
+	set -e; for p in $(ETHLIB_AUDITS) tests/pool:Pool; do d=$${p%%:*}; \
 	  (cd $$d && $(CURDIR)/target/release/tarn audit --ethlib --fork glamsterdam); \
 	  (cd $$d/out/ethlib-glamsterdam && lake env lean -M4096 $(CURDIR)/bridges/ethlib/audit/glamsterdam/$${p##*:}.lean); done
-	cd tests/permit && ! ../../target/release/tarn audit --ethlib --fork glamsterdam > out/ethlib.log 2>&1
-	grep -q 'closed STATICCALL' tests/permit/out/ethlib.log
 	cd tests/permit && ../../target/release/tarn audit --ethlib=assume --fork glamsterdam
 	cd tests/erc20 && ! ../../target/release/tarn audit --ethlib --fork glamsterdam 0x00 > out/ethlib.log 2>&1
 	grep -q 'runtime mismatch at byte 0' tests/erc20/out/ethlib.log

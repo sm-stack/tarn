@@ -1611,9 +1611,9 @@ Measure the methods that matter: [tests/outline](../tests/outline/README.md)
 has the bytes and the gas of both builds, and
 [the design](../formal/Tarn/Tx/DESIGN.md#code-that-is-shared) those of two
 larger projects. If the checker cannot follow the shared code, the build says so
-and gives the one for gas. The theorem is the same. `tarn audit --ethlib` takes
-such code unless immutable words or an embedded contract follow it in the
-account. Then it needs [a build without shared parts](#carry-the-theorem-to-ethereums-ethlib).
+and gives the one for gas. The theorem is the same. `tarn audit --ethlib` takes such code
+too. Where immutable words or an embedded contract follow it in the account, its
+theorems have the premises [for ecrecover](#carry-the-theorem-to-ethereums-ethlib).
 
 What follows an `if` runs after either side. By default the code has it twice,
 which saves the jumps. A method where that would repeat more than 256 steps
@@ -2307,13 +2307,24 @@ EthLib. The module has these theorems about your entry:
 | --- | --- |
 | `refines` | With enough gas (`Funded`) it ends as the source does, reverts included |
 | `succeeds` | With any gas, if it succeeds it did what the source does |
-| `scanned`, `whole` | No run of the code reaches a closed STATICCALL, which the kernel decides from the bytes. `whole` says it of the account's code, with what stands behind the checked bytes |
+| `scanned`, `whole` | No run of the code reaches a closed STATICCALL but of ecrecover, which the kernel decides from the bytes. `whole` says it of the account's code, with what stands behind the checked bytes |
 | `started` | Both of the first two, for a frame that starts with this code, without the premises `Matches` and `Discipline` |
+| `settles` | Only for a code that calls ecrecover: a frame with enough gas for itself ends as the source does, or reverts without data because ecrecover did not run |
 
 A closed STATICCALL has the gas operand 2^256 - 1, as `Tx.recover` and calls
-of pinned code have. What it answers is an assumption about the chain, so the
-audit refuses such a code with the place of the call, and one whose gas operand is
-not pushed right before the call. In a call by `Tx.static` or `Query.static`,
+of pinned code have. Of a code with `Tx.recover` the audit shows that it calls
+address 1 and reverts without data where the call fails. `started` and
+`settles` then have these premises:
+
+- `native`: address 1 has no delegation at the call, and is ecrecover for the
+  transaction. A simulation with overrides may do otherwise.
+- `signs`: the chain function answers ecrecover as EthLib computes it.
+- `Served`, only in the first half of `started`: ecrecover got its 3000 gas, and
+  the call was not deeper than 1024.
+
+What any other closed call answers is an assumption about the chain, so the
+audit refuses such a code with the place of the call, and one with a gas operand
+that is not the same constant on each path. In a call by `Tx.static` or `Query.static`,
 pass `W - 2`, which forwards all gas too and makes the answer EthLib's. For the
 others `tarn audit --ethlib=assume` writes
 `refines` and `succeeds` alone, with the assumption as a premise. A code that
@@ -2321,11 +2332,11 @@ copies the code of accounts passes with the premise `blank`: the model's chain
 function has none, so that EthLib answers each copy. Together with immutable
 words that premise would contradict the theorem's own, and needs `=assume` too.
 Code with shared parts, from `opt = "size"`, `max_regress` or a contract over the
-limit, jumps back to an address from the stack, which the scan does not follow.
-That is no matter where nothing follows the code. With immutable words or an
-embedded contract behind it the audit refuses it before any proof. A build
-without shared parts has `opt = "gas"`, no `max_regress` and a contract within the
-limit.
+limit, jumps back to an address from the stack. That is no matter where nothing
+follows the code. With immutable words or an embedded contract behind it the
+audit follows those addresses, as it does for a code with `Tx.recover`, and the
+theorems have the premises above. Without a closed call `Served` says nothing.
+Where it cannot follow one it says so before any proof.
 
 `--fork` takes `osaka`, which is the default and also goes by EthLib's name
 `fusaka`, or `glamsterdam`. It has nothing to do with `fork` in `Tarn.toml`,
