@@ -437,18 +437,39 @@ specification:
 tarn audit --ethlib --invariant Spec.MorphoSpec.solid_upheld
 ```
 
-`invariant_message` then says that no message leaves the deployed code with a
-market that is not `Solid`, if it was before: whoever sends the message, and
-however deep the token, the oracle, the rate model or a callback calls Morpho
-again. `Reentered` is not assumed there. [These types](../../bridges/ethlib/audit/MorphoInvariant.lean)
-state it in full. Its premises:
+`invariant_message` then says of a message, whoever sends it: if the market was
+`Solid` before, it is after, provided that every message to Morpho inside of it,
+at any depth, meets the premises below. So calls that come back into Morpho from
+the token, the oracle, the rate model or a callback are covered if they meet
+them, and only then. What this adds to the theorems about the source is that
+`Reentered` is not assumed: that a callee can change this storage only by
+calling Morpho is proved. [These types](../../bridges/ethlib/audit/MorphoInvariant.lean)
+state the theorem in full. Its premises:
 
-- `Apart` and `Meets`, for the slots of the market and of the accounts on the
-  list. `Meets` is asked of every message to Morpho inside, with EthLib's
-  Keccak-256 as the hash.
-- Each message to Morpho runs the deployed code and finds ecrecover at address
-  1, and none creates a contract at Morpho's address.
+- `Apart`: the watched slots are distinct, and the owner is in none of them.
+  They are those of the market, of the accounts on a finite list, of the fee
+  recipient and of the watched flags.
+- `Meets`, of every message to Morpho inside: its calldata names an account on
+  the list if it is about the watched market, a new fee recipient is on the list,
+  and no other slot that it can write is a watched one. The slots are those of
+  EthLib's Keccak-256. If one message that comes back in names an account off the
+  list in the watched market, the theorem says nothing of the whole run.
+- `Carries`: each message to Morpho runs the deployed code with its immutable
+  word. This is a premise and is not proved.
+- Each frame of Morpho finds ecrecover at address 1, and no message creates a
+  contract at Morpho's address.
 - At Glamsterdam, that Morpho is not at the system address.
+
+What it does not say:
+
+- That `Meets` holds of real calls. `sites_hold` shows that the premises hold
+  together under a toy hash. It has not been evaluated on Keccak-256.
+- That a new Morpho is `Solid` in EthLib. `solid_fresh` and `books_created` are
+  about the source, and no theorem takes the constructor to EthLib.
+- Anything of the transaction around the message, of the ether that Morpho has,
+  or of how much gas is enough.
+- `invariant_frame`, the same for a frame of Morpho itself, is about frames that
+  succeed only.
 
 ### What this does not cover
 
@@ -456,9 +477,9 @@ state it in full. Its premises:
   sums, the fee, limits and accounts assume `Reentered`: all that a callee can
   do to Morpho's storage is to call Morpho, with calls that are `Clean` or
   `Meets`.
-  For the totals, the sums, the fee and the limits
-  [the section above](#in-ethereums-ethlib) proves it of EthLib. The others
-  have no such theorem yet.
+  For the totals, the sums, the fee and the limits `solid_upheld` needs no such
+  assumption in EthLib, under [the premises above](#in-ethereums-ethlib). The
+  others have no such theorem yet.
 - That the slots at hand are distinct is a hypothesis: `Apart`, and `Clean` or
   `Meets`, which is also asked of each call that comes back in. The hash is a
   parameter of the model and no theorem speaks of Keccak-256 itself.

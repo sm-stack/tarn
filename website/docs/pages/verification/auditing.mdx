@@ -160,8 +160,9 @@ theorems also depend on `Classical.choice`, which EthLib brings. See the
 [user guide](https://github.com/sm-stack/tarn/blob/main/docs/user-guide.md#carry-the-theorem-to-ethereums-ethlib).
 
 With `--invariant <Module.theorem>` the audit also carries an invariant of the
-storage that your Spec proves. No message in EthLib breaks it, whoever sends it
-and however deep it calls back, for the calls that the theorem is about. See
+storage that your Spec proves. A message in EthLib leaves it true, whoever sends
+it, if each message that reaches your contract meanwhile, at any depth, runs the
+audited code and is a call that the theorem is about. See
 [Carry an invariant](https://github.com/sm-stack/tarn/blob/main/docs/user-guide.md#carry-an-invariant).
 
 ## Outside an audit

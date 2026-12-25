@@ -203,10 +203,10 @@ run_cmd do
 pub(super) fn said(found: &Found, test: &Test, fork: Fork) -> Vec<(&'static str, String)> {
     let mut lines = vec![
         ("Invariant", format!("{}, a theorem of {}", found.names[0], found.module)),
-        ("", "invariant_message: every message leaves it as it found it, whoever sends it".into()),
+        ("", "invariant_message: a message leaves it true if it finds it so and those inside are Picked".into()),
         ("", "invariant_frame: so does a frame of the contract that succeeds".into()),
-        ("", "Picked: each message to the contract inside of these runs its code, and the predicate".into()),
-        ("", "of the theorem holds of the call that it is. Nothing is assumed of other contracts.".into()),
+        ("", "Picked: each message to the contract, at any depth, runs its code, and the predicate".into()),
+        ("", "of the theorem holds of the call that it is. One that is not leaves the run outside.".into()),
         ("", "A predicate that holds of no call makes the theorem empty: read it above".into()),
         ("", "Spares: the contract is there, and no message creates one at its address".into()),
     ];
