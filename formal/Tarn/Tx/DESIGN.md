@@ -1946,6 +1946,13 @@ the caller keeps below them, each a `.wvar` and each in a slot.
 | `callOk`, `call_to` | `enters` and `returns`, `enters_ok` |
 | `retOk` | `backs`, `backs_ok` |
 | `FnCode` | `Follows` of the first label, for every return address |
+| `Through.under`, the frame of the stack | None yet, left for phase U7 |
+| `gone` and `memOk_land`, the frame of memory | None yet, left for phase U7 |
+
+Without the first, what a caller keeps on the stack has to be among the
+parameters, and a region is checked again for each depth. Without the second, a
+region is entered with nothing known of memory, and after a call the caller
+knows of memory what the region says and nothing of its own earlier writes.
 
 - `Exit.call f r params args` binds all of `params` at once to what the nodes
   `args` were before, so an argument can be made of a word that the same call

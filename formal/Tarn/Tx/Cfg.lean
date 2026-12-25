@@ -129,7 +129,14 @@ def Exit.targets : Exit → List Nat
 /-! ### A call of a region
 
 The shape is that of `Proof/Call`: `enters` and `returns` are its `callOk`,
-`backs` its `retOk`, and `Follows` of the first label is its `FnCode`. -/
+`backs` its `retOk`, and `Follows` of the first label is its `FnCode`.
+
+Two of its rules have no counterpart here yet, and are left for phase U7:
+- The stack has no frame rule (`Through.under`). The words that a caller keeps
+  below the return address are parameters too, so each depth has a label.
+- Memory has none either (`gone`, `memOk_land`). A region is entered with
+  nothing known of memory, and afterwards the caller knows what the region says
+  of it and nothing of its own earlier writes. -/
 
 /-- Each slot of a region holds a parameter, and the caller has its argument
     there. -/
