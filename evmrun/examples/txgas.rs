@@ -113,8 +113,11 @@ fn root() -> String {
     format!("{}/../tests", env!("CARGO_MANIFEST_DIR"))
 }
 
+/// `<project>, for gas` is the build with `opt = "gas"` of a project whose own
+/// is for size. `make check` there leaves it beside the other.
 fn runtime(project: &str) -> Vec<u8> {
-    load_code(&format!("{}/{project}/out/Witness.hex", root()))
+    let (project, file) = project.strip_suffix(", for gas").map_or((project, "Witness"), |project| (project, "Gas"));
+    load_code(&format!("{}/{project}/out/{file}.hex", root()))
 }
 
 impl Run {
@@ -571,6 +574,27 @@ fn names() -> Run {
     r
 }
 
+/// Pools that earn with time, for either build of tests/region. Each method
+/// runs where the time has gone on and again in the same block.
+fn region(project: &'static str) -> Run {
+    let mut r = Run::new(project);
+    let (pool, ann) = (n(7), word(ANN));
+    let two = |name: &str, x| encode(&format!("{name}(uint256,uint256)"), &[pool, x]);
+    let sync = encode("sync(uint256)", &[pool]);
+    for (slot, value) in [(n(0), n(10).pow(n(15))), (entry(pool, n(2)), n(1_000_000)), (entry(pool, n(3)), n(5)), (entry(ann, entry(pool, n(5))), n(900))] {
+        r.set(slot, value);
+    }
+    for (name, data) in [("sync", sync.clone()), ("save", two("save", n(50))), ("take", two("take", n(100))), ("setCap", two("setCap", n(9)))] {
+        r.set(entry(pool, n(1)), n(0));
+        r.ok(&format!("{name}, later"), ANN, 0, &data);
+        r.ok(&format!("{name}, same block"), ANN, 0, &data);
+    }
+    r.fails("save, past 2^256", ANN, 0, &two("save", U256::MAX));
+    r.fails("take, too much", ANN, 0, &two("take", n(901)));
+    r.misses(&sync);
+    r
+}
+
 fn pool() -> Run {
     let (one, two) = (OTHER, ROUTER);
     let mut r = Run::created("pool", &[word(one), word(two), word(ANN), n(30)]);
@@ -851,7 +875,8 @@ fn compare(old: &str, runs: &[Run]) -> Vec<String> {
 fn main() {
     let args: Vec<_> = std::env::args().skip(1).collect();
     let runs = [erc20(), vault(), permit(), erc721(), router(), factory(), batch(), payouts(), errors(), deployer(),
-        checked(), pool(), market(), flash(), signed(), ticks(), std(), names()];
+        checked(), pool(), market(), flash(), signed(), ticks(), std(), names(),
+        region("region"), region("region, for gas")];
     match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         [] => {
             println!("{HEAD}");
