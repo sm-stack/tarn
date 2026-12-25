@@ -508,16 +508,29 @@ private def blocksOf (a : Entry) (w : Witness) (code : List Nat) (l : Layout) : 
     _root_.guard (checkFrom none a.nodes w l code (a.body.splice .pass) [] (cut 0 []) none)
     a.firstBlocks [[(.stop,{entry := cut 0 []})]]
 
-private def renderBlock : Exit × Info → String
-  | (x,i) =>
+/-- What a trie has, each with its position. -/
+private def entries {α : Type} (at_ : Nat → Nat := id) : Trie α → List (Nat × α)
+  | .nil => []
+  | .node v l r => (v.map (at_ 0,·)).toList ++ entries (at_ <| 2*· + 1) l ++ entries (at_ <| 2*· + 2) r
+
+/-- An exit and its `Info` as a witness has them. A field with its default is
+    left out. All fields are named here, so that a new one is not forgotten. -/
+def renderBlock : Exit × Info → String
+  | (x,⟨entry,out,goal,link,params,binds,still,low,deaf,joins⟩) =>
     let exit := match x with
       | .branch c a b => s!".branch {c} {a} {b}"
       | .goto t => s!".goto {t}"
       | .call f r ps xs => s!".call {f} {r} {ps} {xs}"
       | .stop => ".stop"
       | .back => ".back"
-    let out := (i.out.map fun t => s!", out := some {Gen.state t}").getD ""
-    s!"({exit},\{entry := {Gen.state i.entry}{out}{if i.deaf then ", deaf := true" else ""}})"
+    let given (name : String) (there : Bool) (value : String) := if there then s!", {name} := {value}" else ""
+    let some_ {α : Type} (name : String) (v : Option α) (f : α → String) := given name v.isSome s!"some {(v.map f).getD ""}"
+    s!"({exit},\{entry := {Gen.state entry}" ++ some_ "out" out Gen.state ++
+      some_ "goal" goal (fun (ts,m) => s!"({Gen.list (ts.map Gen.tag)},{Gen.list (m.map Gen.segText)})") ++
+      given "link" (link != 0) s!"{link}" ++ given "params" (!params.isEmpty) s!"{params}" ++
+      given "binds" (!binds.isEmpty) s!"{binds}" ++ given "still" still "true" ++ given "low" (!low.isEmpty) s!"{low}" ++
+      given "deaf" deaf "true" ++
+      some_ "joins" joins (fun t => s!"(layout [] {Gen.list ((entries id t).map fun (k,s) => s!"({k},{Gen.state s})")}).joins") ++ "})"
 
 /-- What Lean may use for a witness file. A list of nodes is one term, and its
     depth grows with it: 4,589 nodes, for 20 KB of code, take under 70,000 and

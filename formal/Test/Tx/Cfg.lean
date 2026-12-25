@@ -463,6 +463,31 @@ private def caller (low : List Nat) := case ⟨calls,[
 #guard (case ⟨calls,[⟨.read .caller 3 (.ask (.call 3 4 1) (.words []) 5 (.finish [5])),.stop⟩]⟩ callTags
   [{entry := cut 0 []}] (caller []).code).ok
 
+/-! ### In a witness
+
+What the generator writes of a block is read back as it was: each exit, and an
+`Info` with every field of its own. -/
+
+private def written : List (List (Exit × Info)) :=
+  [meet,region,twice,put,nest,told].map (fun c => (c.p.blocks.map (·.exit)).zip c.is) ++
+  [[(.back,{entry := ⟨3,[.lit 7],[Kernel.Seg.word 0 (.is 2)]⟩, out := some (cut 9 [.word 32]),
+            goal := some ([.is 4],[Kernel.Seg.word 32 (.lit 5)]), link := 6, params := [6,7], binds := [8],
+            still := true, low := [7],
+            deaf := true, joins := some (layout [] [(0,cut 1 []),(1,cut 2 [.is 6]),(2,cut 3 []),
+              (43,cut 54 [.is 7]),(700,cut 5 [])]).joins})]]
+
+open Lean Elab in
+run_cmd Command.liftTermElabM do
+  for i in [0:written.length] do
+    let text := Gen.list ((written[i]?.getD []).map renderBlock)
+    let stx ← ofExcept (Parser.runParserCategory (← getEnv) `term text)
+    let same ← Term.elabTermAndSynthesize (← `((some $(⟨stx⟩) : Option (List (Exit × DAG.Info))) = written[$(quote i)]?)) none
+    let some (_,a,b) := same.eq? | throwError "no equation"
+    unless ← Meta.isDefEq a b do throwError "read back as another: {text}"
+-- What has no region is written as it was before there were any.
+#guard renderBlock (.branch 2 1 0,{entry := cut 0 [], out := some (cut 4 [.is 2]), deaf := true}) ==
+  "(.branch 2 1 0,{entry := ⟨0, [], []⟩, out := some ⟨4, [.is 2], []⟩, deaf := true})"
+
 /-! ### What the code then does -/
 
 /-- A literal, so that the kernel has no search to run. -/
