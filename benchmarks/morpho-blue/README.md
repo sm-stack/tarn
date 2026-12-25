@@ -439,11 +439,12 @@ tarn audit --ethlib --invariant Spec.MorphoSpec.solid_upheld
 
 `invariant_message` then says of a message, whoever sends it: if the market was
 `Solid` before, it is after, provided that every message to Morpho inside of it,
-at any depth, meets the premises below. So calls that come back into Morpho from
-the token, the oracle, the rate model or a callback are covered if they meet
-them, and only then. What this adds to the theorems about the source is that
-`Reentered` is not assumed: that a callee can change this storage only by
-calling Morpho is proved. [These types](../../bridges/ethlib/audit/MorphoInvariant.lean)
+at any depth and itself included, meets the premises below. So calls that come
+back into Morpho from the token, the oracle, the rate model or a callback are
+covered if they meet them, and only then. What this adds to the theorems about
+the source is that `Reentered` is not assumed: that a callee can change this
+storage only by calling Morpho is proved.
+[These types](../../bridges/ethlib/audit/MorphoInvariant.lean)
 state the theorem in full. Its premises:
 
 - `Apart`: the watched slots are distinct, and the owner is in none of them.
@@ -460,6 +461,9 @@ state the theorem in full. Its premises:
   contract at Morpho's address.
 - At Glamsterdam, that Morpho is not at the system address.
 
+The audit proves this at both forks for the runtime of 12,005 bytes with the
+region. Its table has 719 labels at 458 places.
+
 What it does not say:
 
 - That `Meets` holds of real calls. `sites_hold` shows that the premises hold
@@ -468,8 +472,8 @@ What it does not say:
   about the source, and no theorem takes the constructor to EthLib.
 - Anything of the transaction around the message, of the ether that Morpho has,
   or of how much gas is enough.
-- `invariant_frame`, the same for a frame of Morpho itself, is about frames that
-  succeed only.
+- Anything of a frame of Morpho that fails. `invariant_frame`, the same claim for
+  a frame of Morpho itself, is about one that succeeds.
 
 ### What this does not cover
 
@@ -525,7 +529,8 @@ The memory is the peak of all processes of a stage together.
 | `lake build +Spec` | 37 s | 2,720 MB | `Spec.lean` |
 | `leanchecker --fresh Spec` | 610 s | 3,176 MB | The replay of the Spec and all that it imports |
 | `tarn audit` | 650 s | 3,096 MB | `leanchecker --fresh Statements` |
-| `make check-ethlib-morpho` | 1,327 s | 3,152 MB | `leanchecker --fresh EthlibAudit`. It repeats `tarn audit` first, and EthLib was compiled already |
+| `make check-ethlib-morpho` | 1,959 s | 3,324 MB | Not told apart. It repeats `tarn audit`, then replays the bridge and the Spec, each with `--fresh`. EthLib was compiled already |
+| `make check-ethlib-morpho-glamsterdam` | 2,144 s | 3,245 MB | The same at the other fork |
 
 The build looks for the code twice, without the region and with it. For gas it
 took 568 s and 2,877 MB, and its proof 743 s and 3,098 MB.

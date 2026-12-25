@@ -22,7 +22,7 @@
 #         call of ecrecover, which the kernel and `tarn audit --ethlib` refuse.
 #         Run check-ethlib first.
 # check-ethlib-morpho, check-ethlib-morpho-glamsterdam  the same audit of
-#         benchmarks/morpho-blue, 40 minutes each. Run check-bridge and
+#         benchmarks/morpho-blue, 35 minutes each. Run check-bridge and
 #         check-morpho first. No job of CI runs them.
 # check-morpho  the build and the proofs of benchmarks/morpho-blue, some 25
 #         minutes on one thread. Not part of check: CI has a job of its own
