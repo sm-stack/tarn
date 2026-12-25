@@ -189,8 +189,10 @@ check-ethlib-morpho: build
 check-ethlib-morpho-glamsterdam: build
 	$(call ethlib_audit,benchmarks/morpho-blue:Morpho,--fork glamsterdam,ethlib-glamsterdam,audit/glamsterdam)
 
+# The modules by name are those that no root of the two libraries imports.
 lean:
-	cd formal && lake build Tarn Test tarn-gen-worker +Tarn.Tx.Generate +Tarn.Tx.Constructor
+	cd formal && lake build Tarn Test tarn-gen-worker +Tarn.Tx.Generate +Tarn.Tx.Constructor \
+	  +Tarn.Tx.Build +Tarn.Tx.Std +Tarn.Tx.Countdown +Tarn.Tx.Timer +Test.Tx.Measure
 
 # The opcodes `tarn pack` reads a code by are the model's.
 opcodes: build lean
