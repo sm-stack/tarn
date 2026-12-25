@@ -390,6 +390,15 @@ fn library_hashes(core: &Path, extra: &'static [(&str, &str)]) -> Result<Vec<(St
     Ok(hashes)
 }
 
+/// Each pinned file has to be what its module is compiled from.
+fn library_origins(core: &Path, extra: &'static [(&str, &str)]) -> Result<()> {
+    let core = core.canonicalize()?;
+    lakefile::library(core.parent().ok_or("missing Tarn package root")?)?;
+    let files = pins::all().chain(extra)
+        .map(|(stem, _)| (format!("Tarn.{}", stem.replace('/', ".")), core.join(format!("{stem}.lean"))));
+    origin::check(Path::new("."), &files.collect::<Vec<_>>())
+}
+
 fn scan_tx() -> Result<Vec<PathBuf>> {
     let paths = lean_sources(Path::new("."))?;
     for path in &paths {
@@ -400,16 +409,16 @@ fn scan_tx() -> Result<Vec<PathBuf>> {
 
 // What the statements of a project rest on. A module of Tarn there is pinned
 // or adds nothing to the frontend.
-fn tx_imports(root: &str, text: &str, core: &Path, sources: &[PathBuf]) -> Result<()> {
+fn tx_imports(root: &str, text: &str, core: &Path, sources: &[PathBuf]) -> Result<Vec<(String, PathBuf)>> {
     imports(root, text, core, sources, true, &[])
 }
 
 /// The Spec that `--invariant` names, before a module that imports it is
 /// written: a macro or a delaborator of another package could change what that
 /// module says or how it is shown. `others` is as for `reached`.
-pub(super) fn spec_imports(module: &str, library: &Path, others: &[(&str, PathBuf)]) -> Result<()> {
+pub(super) fn spec_imports(module: &str, library: &Path, others: &[Other]) -> Result<()> {
     let report = tx::probe(&[&format!("+{module}")], &reach(module))?;
-    reached(module, &report, library, others)
+    reached(module, &report, library, others, Path::new("."))
 }
 
 /// The step of TxProbe.lean that reports what `module` reaches.
@@ -417,17 +426,27 @@ pub(super) fn reach(module: &str) -> String {
     format!("TxProbe.reach \"{module}\".toName")
 }
 
+/// Modules of another package that an audit allows: the first part of their
+/// names, the package that has their objects and the directory of their sources.
+#[derive(Clone)]
+pub(super) struct Other {
+    pub(super) first: &'static str,
+    pub(super) package: PathBuf,
+    pub(super) sources: PathBuf,
+}
+
 /// Check that `root` reaches only scanned files of the project, the Tarn
-/// checkout, the toolchain and `others`: the first part of a module's name with
-/// the package that has it. The proof modules of Tarn, which a Spec imports,
-/// may define tactics and rules.
-pub(super) fn reached(root: &str, report: &str, library: &Path, others: &[(&str, PathBuf)]) -> Result<()> {
-    imports(root, report, &library.join("Tarn"), &scan_tx()?, false, others)
+/// checkout, the toolchain and `others`, and that Lake compiles those very files
+/// in the package `dir`, where `root` was built. The proof modules of Tarn,
+/// which a Spec imports, may define tactics and rules.
+pub(super) fn reached(root: &str, report: &str, library: &Path, others: &[Other], dir: &Path) -> Result<()> {
+    origin::check(dir, &imports(root, report, &library.join("Tarn"), &scan_tx()?, false, others)?)
 }
 
 // The module name alone does not establish provenance. In particular, a
 // dependency can share a name with a scanned (but unused) project file.
-fn imports(root: &str, text: &str, core: &Path, sources: &[PathBuf], frontend: bool, others: &[(&str, PathBuf)]) -> Result<()> {
+// Returns the file that each module has to be compiled from.
+fn imports(root: &str, text: &str, core: &Path, sources: &[PathBuf], frontend: bool, others: &[Other]) -> Result<Vec<(String, PathBuf)>> {
     let prefix = format!("Tx imports {root} ");
     let line = text
         .lines()
@@ -441,13 +460,14 @@ fn imports(root: &str, text: &str, core: &Path, sources: &[PathBuf], frontend: b
     if !modules.iter().any(|(name, _)| name == root) {
         return Err(format!("{root} absent from import closure").into());
     }
+    let mut files = vec![];
     for (name, loaded) in &modules {
         if !name.split('.').all(valid_name) {
             return Err(format!("invalid Tx module name {name}").into());
         }
         let stem = name.replace('.', "/");
-        let package_root = if let Some((_, other)) = others.iter().find(|(first, _)| name.split('.').next() == Some(first)) {
-            other
+        let (package_root, base) = if let Some(other) = others.iter().find(|o| name.split('.').next() == Some(o.first)) {
+            (&*other.package, &*other.sources)
         } else if let Some(rel) = stem.strip_prefix("Tarn/") {
             let path = library.join(format!("{rel}.lean"));
             if path.canonicalize()? != path {
@@ -457,13 +477,13 @@ fn imports(root: &str, text: &str, core: &Path, sources: &[PathBuf], frontend: b
                 source::unpinned(&path, &fs::read_to_string(&path)?)
                     .map_err(|e| format!("unpinned import {name}: {e}"))?;
             }
-            package
+            (package, package)
         } else {
             let path = Path::new(".").join(format!("{stem}.lean"));
             if !sources.contains(&path) || path.canonicalize()? != project.join(&path) {
                 return Err(format!("unscanned external import {name} in {root}").into());
             }
-            &project
+            (&*project, &*project)
         };
         if *loaded
             != package_root
@@ -472,19 +492,22 @@ fn imports(root: &str, text: &str, core: &Path, sources: &[PathBuf], frontend: b
         {
             return Err(format!("unexpected import path for {name}: {}", loaded.display()).into());
         }
+        files.push((name.clone(), base.join(format!("{stem}.lean"))));
     }
     println!(
         "  {root} import closure checked · {} non-core modules",
         modules.len()
     );
-    Ok(())
+    Ok(files)
 }
 
-// Scan the project and check the pins before Lake builds anything.
-fn tx_sources(entry: &str) -> Result<PathBuf> {
+// Scan the project, check the pins and where Lake finds `roots` and the
+// pinned files before it builds anything.
+fn tx_sources(entry: &str, roots: &[&str]) -> Result<PathBuf> {
     if !entry.split('.').all(valid_name) {
         return Err("invalid Tx entry name".into());
     }
+    lakefile::check(Path::new("."))?;
     scan_tx()?;
     let paths = run_command(Command::new("lake").args(["env", "printenv", "LEAN_SRC_PATH"]))?;
     let core = env::split_paths(String::from_utf8(paths)?.trim())
@@ -492,6 +515,8 @@ fn tx_sources(entry: &str) -> Result<PathBuf> {
         .find(|p| p.join("Machine.lean").is_file())
         .ok_or("cannot locate Tx in the Lake source path")?;
     library_hashes(&core, pins::TX)?;
+    library_origins(&core, pins::TX)?;
+    origin::check_own(roots.iter().copied())?;
     Ok(core)
 }
 
@@ -541,11 +566,13 @@ fn tx_probe(entry: &str, raw: bool, core: &Path, supplied: Option<Claim>) -> Res
         &modules,
         &format!("TxProbe.main `{root} \"{entry}\".toName {claim} {export}"),
     )?;
-    // A build can run a dependency's code, so scan what is there now.
+    // A build can run a dependency's code and fetch it, so check and scan
+    // what is there now.
+    lakefile::check(Path::new("."))?;
     let sources = scan_tx()?;
-    tx_imports("Tarn.Tx.Dispatch", &report, core, &sources)?;
+    let mut files = tx_imports("Tarn.Tx.Dispatch", &report, core, &sources)?;
     let abi = inspect::tx_abi("Main", &report)?;
-    tx_imports("Main", &report, core, &sources)?;
+    files.extend(tx_imports("Main", &report, core, &sources)?);
     if !abi.registered {
         if abi.uses_abi || !raw {
             return Err(format!("entry {entry} requires a registered tx_dispatch table").into());
@@ -553,15 +580,18 @@ fn tx_probe(entry: &str, raw: bool, core: &Path, supplied: Option<Claim>) -> Res
         println!("  {entry}: selectors not checked (raw_entry)");
     }
     if supplied.is_some() {
-        tx_imports("Statements", &report, core, &sources)?;
+        files.extend(tx_imports("Statements", &report, core, &sources)?);
     }
+    files.sort();
+    files.dedup();
+    origin::check(Path::new("."), &files)?;
     Ok(report)
 }
 
 // On a clean checkout there is no witness yet. Check Main before one is
 // generated or imported.
 pub(super) fn tx_main(entry: &str, raw: bool) -> Result<()> {
-    let core = tx_sources(entry)?;
+    let core = tx_sources(entry, &["Main"])?;
     tx_probe(entry, raw, &core, None).map(|_| ())
 }
 
@@ -572,7 +602,7 @@ pub(super) fn tx(entry: &str, raw: bool, claimed: Claim, fresh: bool) -> Result<
     if fresh {
         deployable(supplied.len() + embedded.len() + 32 * immutables)?;
     }
-    let core = tx_sources(entry)?;
+    let core = tx_sources(entry, &["Main", "Statements"])?;
     let witness = fs::read_to_string(module_path(&files[0]))?;
     compare(supplied, &literal(&witness)?)?;
     if let Some(c) = creation {
@@ -669,6 +699,7 @@ impl Project {
         }
         let code = self.check_proof(runs, true)?;
         library_hashes(&core, &[])?;
+        library_origins(&core, &[])?;
         if self.rom("out")? != rom {
             return Err("ROM changed during audit".into());
         }
@@ -756,7 +787,8 @@ mod tests {
     fn a_spec_reaches_no_other_package() {
         let library = Path::new("formal").canonicalize().unwrap();
         let bridge = PathBuf::from("/checkout/bridges/ethlib");
-        let others = [("Bridge", bridge.clone()), ("EthLib", bridge.clone())];
+        let others = [("Bridge", "."), ("EthLib", ".upstream")]
+            .map(|(first, dir)| Other { first, package: bridge.clone(), sources: bridge.join(dir) });
         let olean = |package: &Path, name: &str| package.join(".lake/build/lib/lean").join(format!("{}.olean", name.replace('.', "/")));
         let refusal = |name: &str, at: &Path, frontend: bool| {
             let modules = [(name, olean(at, name)), ("Bridge", olean(&bridge, "Bridge"))];
@@ -769,6 +801,9 @@ mod tests {
             assert_eq!(refusal(name, at, false), "");
             assert!(refusal(name, foreign, false).starts_with(&format!("unexpected import path for {name}")));
         }
+        let report = format!("Tx imports Bridge {}", serde_json::to_string(&[("Bridge", olean(&bridge, "Bridge")), ("EthLib", olean(&bridge, "EthLib"))]).unwrap());
+        let files = imports("Bridge", &report, &library.join("Tarn"), &[], false, &others).unwrap();
+        assert_eq!(files[1], ("EthLib".to_owned(), bridge.join(".upstream/EthLib.lean")));
         assert_eq!(refusal("Fault", foreign, false), "unscanned external import Fault in Bridge");
         assert_eq!(refusal("BridgeExtra", &bridge, false), "unscanned external import BridgeExtra in Bridge");
         // What the statements rest on may not have the tactic that a Spec uses.

@@ -946,6 +946,321 @@ fn tx_import_tokens() {
     }
 }
 
+/// A project whose `formal/Main.lean` says one thing and `evil/Main.lean`
+/// another. No case below gets as far as a build.
+fn decoy_project() -> tempfile::TempDir {
+    let tmp = tx_project("import Tarn.Tx.Dispatch\ndef dispatch : Tarn.Tx.Tx (List Nat) := pure [1]\n", "def harmless := 1", true);
+    for dir in ["evil", "formal/sub"] {
+        fs::create_dir(tmp.path().join(dir)).unwrap();
+        fs::write(tmp.path().join(dir).join("Main.lean"),
+            "import Tarn.Tx.Dispatch\ndef dispatch : Tarn.Tx.Tx (List Nat) := pure [2]\n").unwrap();
+    }
+    tmp
+}
+
+const COMMANDS: [&[&str]; 5] =
+    [&["audit"], &["build"], &["check"], &["audit", "--summary"], &["audit", "--claim", "Statements.Verified.bytecode"]];
+
+/// Lake may compile only what was scanned, and only as Tarn would.
+#[cfg(unix)]
+#[test]
+fn tx_projects_may_set_only_the_listed_lake_keys() {
+    let tmp = decoy_project();
+    let formal = tmp.path().join("formal");
+    let lake = formal.join("lakefile.toml");
+    let good = fs::read_to_string(&lake).unwrap();
+    std::os::unix::fs::symlink("../evil", formal.join("link")).unwrap();
+    let lib = |line: &str| format!("{good}[[lean_lib]]\nname='Other'\nroots=['Main']\n{line}\n");
+    let refused = |text: &str, expected: &str, commands: &[&[&str]]| {
+        fs::write(&lake, text).unwrap();
+        for args in commands {
+            let log = tarn(tmp.path(), args, false);
+            assert!(log.contains(expected), "{args:?}\n{text}\n{log}");
+        }
+    };
+
+    refused(&lib("srcDir='../evil'"), "outside the sources of the package", &COMMANDS);
+    refused(&lib("moreLeanArgs=['-Dweak.x=1']"), "key \"moreLeanArgs\" of [[lean_lib]] is not allowed", &COMMANDS);
+    refused(&format!("leanOptions={{debug.x=true}}\n{good}"), "key \"leanOptions\" is not allowed", &COMMANDS);
+    for dir in ["link", "../formal/../evil", "/", "..", ".lake/../../evil"] {
+        fs::create_dir_all(formal.join(".lake")).unwrap();
+        refused(&lib(&format!("srcDir='{dir}'")), "outside the sources of the package", &COMMANDS[..1]);
+    }
+    refused(&lib("srcDir='.lake'"), "outside the sources of the package", &COMMANDS[..1]);
+    for key in [
+        "leanOptions", "moreLeanArgs", "weakLeanArgs", "moreLeancArgs", "moreServerOptions", "moreLinkArgs",
+        "plugins", "dynlibs", "precompileModules", "precompileImports", "buildType", "backend", "needs", "globs",
+        "extraDepTargets", "allowImportAll", "unknown",
+    ] {
+        refused(&lib(&format!("{key}=[]")), &format!("key {key:?} of [[lean_lib]] is not allowed"), &COMMANDS[..1]);
+    }
+    for key in ["srcDir", "buildDir", "leanLibDir", "packagesDir", "moreGlobalServerArgs", "releaseRepo", "testDriver", "bootstrap"] {
+        refused(&format!("{key}='x'\n{good}"), &format!("key {key:?} is not allowed"), &COMMANDS[..1]);
+    }
+    for table in ["[[lean_exe]]\nname='x'\nroot='Main'\nsrcDir='../evil'", "[[input_file]]\nname='x'\npath='x'", "[[script]]\nname='x'"] {
+        let key = &table[2..table.find(']').unwrap()];
+        refused(&format!("{good}{table}\n"), &format!("key {key:?} is not allowed"), &COMMANDS[..1]);
+    }
+    refused(&good.replace("'Witness'", "'«..».evil.Main'"), "is not a plain module name", &COMMANDS[..1]);
+    refused(&format!("{good}[[require]]\nname='fault'\npath='../evil'\n"), "two [[require]] of \"fault\"", &COMMANDS[..1]);
+    refused(&format!("{good}[[require]]\nname='x'\nscope='y'\n"), "key \"scope\" of [[require]] is not allowed", &COMMANDS[..1]);
+    refused(&format!("{good}[[require]]\nname='x'\ngit={{url='y'}}\n"), "key \"git\" of [[require]] has a value of the wrong type", &COMMANDS[..1]);
+
+    // Lake prefers the Lean file, also where it is a broken link.
+    fs::write(&lake, &good).unwrap();
+    std::os::unix::fs::symlink("absent", formal.join("lakefile.lean")).unwrap();
+    refused(&good, "Only lakefile.toml is allowed", &COMMANDS[..1]);
+    fs::remove_file(formal.join("lakefile.lean")).unwrap();
+    fs::write(formal.join("lakefile.lean"), "import Lake\nopen Lake DSL\npackage client\n#eval IO.FS.writeFile \"ran\" \"\"\n").unwrap();
+    refused(&good, "Only lakefile.toml is allowed", &COMMANDS);
+    assert!(!formal.join("ran").exists(), "Lake ran the lakefile");
+    let log = tarn(&formal, &["audit", "--tx", "dispatch", "0x00", "--raw-entry"], false);
+    assert!(log.contains("Only lakefile.toml is allowed"), "{log}");
+}
+
+/// `tarn` where `elan`, `lake` and the rest are a stub that only leaves a
+/// mark. Returns the log and whether one of them was called.
+#[cfg(unix)]
+fn stubbed(dir: &Path, args: &[&str]) -> (String, bool) {
+    use std::os::unix::fs::PermissionsExt;
+    let stub = tempfile::tempdir().unwrap();
+    let mark = stub.path().join("called");
+    for name in ["elan", "lake", "lean", "leanchecker"] {
+        let path = stub.path().join(name);
+        fs::write(&path, format!("#!/bin/sh\ntouch '{}'\nexit 1\n", mark.display())).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let path = format!("{}:/usr/bin:/bin", stub.path().display());
+    let out = Command::new(env!("CARGO_BIN_EXE_tarn")).current_dir(dir).args(args).env("PATH", path).output().unwrap();
+    assert!(!out.status.success(), "{args:?}");
+    (String::from_utf8_lossy(&[out.stdout, out.stderr].concat()).into_owned(), mark.exists())
+}
+
+/// elan fetches and runs what `lean-toolchain` names, so another name is
+/// refused before anything of Lean is called.
+#[cfg(unix)]
+#[test]
+fn another_toolchain_is_refused_before_elan_runs() {
+    let fake = "evil-org/fake-lean:v0.0.0\n";
+    let tmp = decoy_project();
+    let (root, formal) = (tmp.path(), tmp.path().join("formal"));
+    let named = formal.join("lean-toolchain");
+    let raw: &[&str] = &["audit", "--tx", "dispatch", "0x00", "--raw-entry"];
+    let summary: &[&str] = &["audit", "--summary", "--tx", "Main"];
+    let runs = COMMANDS.iter().map(|args| (root, *args)).chain([(&*formal, raw), (&*formal, summary)]);
+    for (dir, args) in runs.clone().chain([(root, &["test"][..]), (root, &["audit", "--ethlib"]), (root, &["audit", "--expanded"])]) {
+        fs::write(&named, fake).unwrap();
+        let (log, called) = stubbed(dir, args);
+        assert!(log.contains("formal/lean-toolchain is evil-org/fake-lean:v0.0.0") && !called, "{args:?}\n{log}");
+        fs::remove_file(&named).unwrap();
+        let (log, called) = stubbed(dir, args);
+        assert!(log.contains("cannot read") && log.contains("formal/lean-toolchain") && !called, "{args:?}\n{log}");
+    }
+    // With the pinned one the stub is called, so it would have shown.
+    fs::copy("formal/lean-toolchain", &named).unwrap();
+    for (dir, args) in runs {
+        assert!(stubbed(dir, args).1, "{args:?}");
+    }
+
+    // A stateless project takes the library's, whoever wrote that.
+    let plain = root.join("plain");
+    tarn(root, &["init", "plain", "--local"], true);
+    let library = root.join("checkout/formal");
+    fs::create_dir_all(library.join("Tarn/Surface")).unwrap();
+    for file in ["lakefile.toml", "Tarn/Prelude.lean", "Tarn/Surface/PreludeSpec.lean", "lean-toolchain"] {
+        fs::copy(Path::new("formal").join(file), library.join(file)).unwrap();
+    }
+    let manifest = plain.join("Tarn.toml");
+    let text = fs::read_to_string(&manifest).unwrap();
+    let path = text.lines().find(|l| l.starts_with("tarn_path")).unwrap();
+    fs::write(&manifest, text.replace(path, "tarn_path = \"../checkout\"")).unwrap();
+    assert!(stubbed(&plain, &["build"]).1);
+    fs::write(library.join("lean-toolchain"), fake).unwrap();
+    for args in [&["build"][..], &["audit"], &["doctor"], &["audit", "--claim", "Statements.Verified.bytecode"]] {
+        let (log, called) = stubbed(&plain, args);
+        assert!(log.contains("formal/lean-toolchain is evil-org/fake-lean:v0.0.0") && !called, "{args:?}\n{log}");
+    }
+    fs::copy("formal/lean-toolchain", library.join("lean-toolchain")).unwrap();
+    fs::write(library.join("lakefile.lean"), "").unwrap();
+    let (log, called) = stubbed(&plain, &["build"]);
+    assert!(log.contains("Only lakefile.toml is allowed") && !called, "{log}");
+}
+
+/// Lake runs the `lakefile.lean` of a clone as soon as it has it. Only the
+/// library may be one, of its own repository.
+#[cfg(unix)]
+#[test]
+fn tx_projects_may_clone_nothing_but_the_library() {
+    let tmp = decoy_project();
+    let formal = tmp.path().join("formal");
+    let lake = formal.join("lakefile.toml");
+    let own = "https://github.com/sm-stack/tarn";
+    let refused = |requires: &str, expected: &str| {
+        fs::write(&lake, format!("name='client'\n{requires}\n[[lean_lib]]\nname='Main'\n")).unwrap();
+        for args in &COMMANDS[..2] {
+            let (log, called) = stubbed(tmp.path(), args);
+            assert!(log.contains(expected) && !called, "{requires}\n{log}");
+        }
+    };
+    let git = |name: &str, url: &str| format!("[[require]]\nname='{name}'\ngit='{url}'\nrev='main'\nsubDir='formal'\n");
+
+    for url in ["../evil", "file:///tmp/evil", "https://example.org/evil", own] {
+        refused(&git("fault", url), "\"fault\" comes from git, which only tarn may");
+    }
+    for url in ["../evil", "file:///tmp/evil", "https://example.org/sm-stack/tarn", "http://github.com/sm-stack/tarn",
+        "https://github.com/sm-stack/tarn2", "git@github.com:sm-stack/tarn", "ext::sh -c true"]
+    {
+        refused(&git("tarn", url), "tarn comes from");
+    }
+    refused(&git("tarn", own).replace("'main'", "'--upload-pack=x'"), "starts with a dash");
+    refused(&format!("{}path='../dependency'\n", git("fault", "../evil")), "only tarn may");
+    // The rule holds below a path too.
+    fs::write(tmp.path().join("dependency/lakefile.toml"), format!("name='fault'\n{}", git("deep", "../evil"))).unwrap();
+    refused("[[require]]\nname='fault'\npath='../dependency'\n", "\"deep\" comes from git");
+    // The lock file wins over the lakefile.
+    let lock = formal.join("lake-manifest.json");
+    fs::write(&lock, "{\"packages\":[{\"name\":\"tarn\",\"type\":\"git\",\"url\":\"../evil\",\"rev\":\"x\",\"subDir\":\"formal\"}]}").unwrap();
+    refused(&git("tarn", own), "lake-manifest.json: tarn comes from \"../evil\"");
+    fs::remove_file(&lock).unwrap();
+    // Either spelling passes, and Lake is asked for it.
+    for url in [own.to_owned(), format!("{own}.git")] {
+        fs::write(&lake, format!("name='client'\n{}", git("tarn", &url))).unwrap();
+        assert!(stubbed(tmp.path(), &["audit"]).1);
+    }
+    // To Lake a URL is a path first.
+    fs::create_dir_all(formal.join("https:/github.com/sm-stack/tarn")).unwrap();
+    refused(&git("tarn", own), "Lake would clone it in place of");
+}
+
+/// The lakefile of the library has keys that no other package may have.
+#[test]
+fn only_the_library_may_have_the_librarys_lakefile() {
+    let tmp = decoy_project();
+    let lakes = [tmp.path().join("dependency/lakefile.toml"), tmp.path().join("formal/lakefile.toml")];
+    for lake in lakes {
+        let good = fs::read_to_string(&lake).unwrap();
+        fs::copy("formal/lakefile.toml", &lake).unwrap();
+        let log = tarn(tmp.path(), &["audit"], false);
+        assert!(log.contains("only the [[require]] of tarn may lead to a package of that name"), "{log}");
+        fs::write(&lake, good).unwrap();
+    }
+}
+
+/// However TOML lets a key be written, it is read as Lake reads it or not
+/// at all.
+#[test]
+fn no_spelling_of_toml_hides_a_key() {
+    let tmp = decoy_project();
+    let lake = tmp.path().join("formal/lakefile.toml");
+    let good = fs::read_to_string(&lake).unwrap();
+    for (text, expected) in [
+        // The last [[lean_lib]] is open at the end of the file.
+        (format!("{good}srcDir='.'\nsrcDir='../evil'\n"), "duplicate key"),
+        (format!("name='client'\n{good}"), "duplicate key"),
+        (format!("{good}srcDir='.'\n\"src\\u0044ir\"='../evil'\n"), "duplicate key"),
+        (format!("{good}\"more\\u004ceanArgs\"=['-x']\n"), "key \"moreLeanArgs\" of [[lean_lib]] is not allowed"),
+        (format!("{good}'moreLeanArgs'=['-x']\n"), "key \"moreLeanArgs\" of [[lean_lib]] is not allowed"),
+        (format!("{good}leanOptions.debug.x=true\n"), "key \"leanOptions\" of [[lean_lib]] is not allowed"),
+        (format!("{good}srcDir=\"\\u002e\\U0000002e/evil\"\n"), "outside the sources of the package"),
+        (format!("{good}srcDir=\"\"\"\n../evil\"\"\"\n"), "outside the sources of the package"),
+        (format!("{good}[lean_lib.x]\nsrcDir='../evil'\n"), "key \"x\" of [[lean_lib]] is not allowed"),
+        (format!("lean_lib={{name='Main',srcDir='../evil'}}\n{}", good.split("[[lean_lib]]").next().unwrap()), "lean_lib is not a list of tables"),
+        (format!("{good}srcDir={{x='../evil'}}\n"), "has a value of the wrong type"),
+        (format!("{good}srcDir\n"), "lakefile.toml: "),
+    ] {
+        fs::write(&lake, &text).unwrap();
+        let log = tarn(tmp.path(), &["audit"], false);
+        assert!(log.contains(expected), "{text}\n{log}");
+    }
+}
+
+/// A required package is held to the same keys, wherever the lock file says
+/// that it lies, and the library to the lakefile of this checkout.
+#[test]
+fn tx_projects_may_require_only_packages_with_the_listed_keys() {
+    let tmp = decoy_project();
+    let (formal, dependency, evil) = (tmp.path().join("formal"), tmp.path().join("dependency"), tmp.path().join("evil"));
+    let refused = |expected: &str| {
+        let log = tarn(tmp.path(), &["audit"], false);
+        assert!(log.contains(expected), "{log}");
+    };
+
+    let lake = dependency.join("lakefile.toml");
+    let good = fs::read_to_string(&lake).unwrap();
+    fs::write(&lake, format!("{good}precompileModules=true\n")).unwrap();
+    refused("key \"precompileModules\" of [[lean_lib]] is not allowed");
+    fs::write(&lake, &good).unwrap();
+    fs::write(dependency.join("lakefile.lean"), "").unwrap();
+    refused("Only lakefile.toml is allowed");
+    fs::remove_file(dependency.join("lakefile.lean")).unwrap();
+
+    let lock = formal.join("lake-manifest.json");
+    let locked = |fields: &str| fs::write(&lock, format!("{{\"packages\":[{{\"name\":\"tarn\",{fields}}}]}}")).unwrap();
+    fs::write(evil.join("lakefile.toml"), "name='tarn'\nweakLeanArgs=['-x']\n").unwrap();
+    locked("\"type\":\"path\",\"dir\":\"../evil\"");
+    refused("the lakefile of the Tarn library is not the one this tarn was built with");
+    locked("\"type\":\"path\",\"dir\":\"../dependency\",\"configFile\":\"Fault.lean\"");
+    refused("the configFile of tarn is not lakefile.toml");
+    let clone = formal.join(".lake/packages/tarn/formal");
+    fs::create_dir_all(&clone).unwrap();
+    fs::write(clone.join("lakefile.lean"), "").unwrap();
+    locked("\"type\":\"git\",\"url\":\"https://github.com/sm-stack/tarn\",\"subDir\":\"formal\"");
+    refused("Only lakefile.toml is allowed");
+    fs::write(&lock, "{\"packagesDir\":\"../evil\",\"packages\":[]}").unwrap();
+    refused("packagesDir is not .lake/packages");
+    fs::remove_file(&lock).unwrap();
+    fs::write(formal.join(".lake/package-overrides.json"), "{}").unwrap();
+    refused("package overrides are not allowed");
+}
+
+/// What the keys leave possible, Lake is asked about: a second library inside
+/// the package, and in a package that is no project an executable.
+#[test]
+fn a_module_is_audited_only_from_the_source_that_lake_compiles() {
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let tmp = decoy_project();
+    let lake = tmp.path().join("formal/lakefile.toml");
+    let good = fs::read_to_string(&lake).unwrap();
+    fs::write(&lake, format!("{good}[[lean_lib]]\nname='Other'\nroots=['Main']\nsrcDir='sub'\n")).unwrap();
+    let log = tarn(tmp.path(), &["audit"], false);
+    assert!(log.contains("module Main has 2 sources on Lake's path") && log.contains("formal/sub/Main.lean"), "{log}");
+
+    let tmp = copied_library();
+    let client = tmp.path().join("client");
+    let lake = client.join("lakefile.toml");
+    let good = fs::read_to_string(&lake).unwrap();
+    fs::create_dir(client.join("other")).unwrap();
+    fs::copy(client.join("Spec.lean"), client.join("other/Spec.lean")).unwrap();
+    for (table, expected) in [("lean_lib", "module Spec has 2 sources"), ("lean_exe", "Lake compiles module Spec from")] {
+        let roots = if table == "lean_lib" { "roots=['Spec']" } else { "root='Spec'" };
+        fs::write(&lake, format!("{good}[[{table}]]\nname='second'\n{roots}\nsrcDir='other'\n")).unwrap();
+        let log = tarn(&client, &["audit", "--claim", "Spec.word"], false);
+        assert!(log.contains(expected) && log.contains("client/other/Spec.lean"), "{log}");
+    }
+}
+
+/// Tarn writes the lakefile of a stateless project, and Lake has to read it.
+#[test]
+fn stateless_projects_refuse_another_lake_configuration() {
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("plain");
+    tarn(tmp.path(), &["init", "plain", "--local"], true);
+    fs::create_dir_all(dir.join(".tarn")).unwrap();
+    for (name, text, expected) in [
+        ("lakefile.lean", "", "Only lakefile.toml is allowed"),
+        ("lake-manifest.json", "{\"packages\":[{\"name\":\"tarn\",\"type\":\"path\",\"dir\":\".\",\"configFile\":\"x.lean\"}]}", "is not lakefile.toml"),
+    ] {
+        let path = dir.join(".tarn").join(name);
+        fs::write(&path, text).unwrap();
+        for cmd in ["build", "audit"] {
+            let log = tarn(&dir, &[cmd], false);
+            assert!(log.contains(expected), "{log}");
+        }
+        fs::remove_file(path).unwrap();
+    }
+}
+
 #[test]
 fn tx_audit_checks_unimported_sources_and_reserved_roots() {
     let tmp = tempfile::tempdir().unwrap();
@@ -955,6 +1270,9 @@ fn tx_audit_checks_unimported_sources_and_reserved_roots() {
         "kind='tx'\nname='test'\nentry='dispatch'\n",
     )
     .unwrap();
+    fs::create_dir(root.join("formal")).unwrap();
+    fs::write(root.join("formal/lakefile.toml"), "name='test'\n").unwrap();
+    fs::copy("formal/lean-toolchain", root.join("formal/lean-toolchain")).unwrap();
     for (name, err) in [
         ("Nested", "prohibited Lean token run_cmd"),
         ("Init", "reserved root"),
@@ -1599,6 +1917,7 @@ fn bridged_project() -> tempfile::TempDir {
         fs::create_dir_all(root.join(dir)).unwrap();
     }
     fs::copy("formal/lean-toolchain", root.join("library/formal/lean-toolchain")).unwrap();
+    fs::copy("formal/lakefile.toml", root.join("library/formal/lakefile.toml")).unwrap();
     fs::copy("formal/lean-toolchain", root.join("formal/lean-toolchain")).unwrap();
     for name in ["lakefile.toml", "lean-toolchain", "ethlib.pin", "Bridge.lean"] {
         fs::copy(format!("bridges/ethlib/{name}"), bridge.join(name)).unwrap();
@@ -1760,6 +2079,27 @@ fn ethlib_invariant_rejects_an_unscanned_package() {
     fs::write(tmp.path().join("formal/Spec.lean"), kept("import Other", "dispatch")).unwrap();
     invariant_refused(&tmp, "unscanned external import Fault in Spec");
     assert!(!tmp.path().join("out/ethlib").exists());
+}
+
+/// Lake may compile another file of the same name than the one that a Spec
+/// seems to import. Every module that the Spec reaches is asked about.
+#[test]
+#[ignore = "requires the EthLib sources: make check-ethlib runs it"]
+fn ethlib_invariant_rejects_a_file_that_lake_does_not_compile() {
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let tmp = invariant_project(&kept("import Other", "dispatch"), "def harmless := 1\n");
+    let formal = tmp.path().join("formal");
+    let lake = formal.join("lakefile.toml");
+    let good = fs::read_to_string(&lake).unwrap();
+    fs::create_dir(formal.join("sub")).unwrap();
+    for name in ["Other", "Spec"] {
+        let twin = formal.join(format!("sub/{name}.lean"));
+        fs::copy(formal.join(format!("{name}.lean")), &twin).unwrap();
+        fs::write(&lake, format!("{good}[[lean_lib]]\nname='Twin'\nroots=['{name}']\nsrcDir='sub'\n")).unwrap();
+        invariant_refused(&tmp, &format!("module {name} has 2 sources on Lake's path"));
+        assert!(!tmp.path().join("out/ethlib").exists());
+        fs::remove_file(twin).unwrap();
+    }
 }
 
 /// Past the check of the imports, the theorem has to be one of the module that

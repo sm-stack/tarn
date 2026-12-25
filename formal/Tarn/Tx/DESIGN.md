@@ -44,8 +44,26 @@ using Lake's standard `.lake/build/lib/lean` layout. Only scanned project
 modules, toolchain modules under Init, Std and Lean, and modules from the
 audited Tarn checkout are allowed. Each unpinned Tarn import must pass
 the same frontend token scan as the dispatch closure test. Keep timers and
-test builders in separate modules outside Main's imports. This check assumes
-a trusted toolchain and build environment. Run untrusted projects in isolation.
+test builders in separate modules outside Main's imports.
+
+An object path does not say which source Lake compiled, or with which
+options. So the project's `lakefile.toml` may set only the keys listed in
+`src/project/lakefile.rs`, with each `srcDir` inside `formal/`, and there may be
+no `lakefile.lean`. Every package in a `[[require]]` or in `lake-manifest.json`
+is held to the same keys, and the library to its own lakefile. The library
+alone may come from git, and from its own repository. Audit also asks
+Lake for the source of each module it reaches, which has to be the scanned
+file and the only one of that name on Lake's source path. A package that needs
+more, such as one over Mathlib, belongs outside `formal/`, as the bridges are.
+
+`lean-toolchain` has to name the toolchain that the library pins, and is
+compared before the first call of Lake or Lean: elan would fetch and run any
+other. The check still assumes that the pinned toolchain as installed, the
+variables of elan and the build environment are sound. Lake loads the library
+at the `rev` that a project names as soon as it has fetched it, and GitHub also
+serves commits of forks there, so read that `rev`. Lake takes objects under
+`.lake` that match their traces without compiling them again. Remove `.lake`
+from a tree that others built, and run untrusted projects in isolation.
 
 The gasless proof starts after message setup. In the EthLib refinement of the
 token, Matching, Separation and Enabled remain hypotheses. Exact agreement

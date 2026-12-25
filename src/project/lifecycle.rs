@@ -454,9 +454,22 @@ fn tx_sources_finds_a_git_dependency() {
     let rev = library_repository(&library);
     let lakefile = fs::read_to_string(formal.join("lakefile.toml")).unwrap();
     let path = lakefile.lines().find(|l| l.starts_with("path = ")).unwrap();
-    let git = format!("git = \"file://{}\"\nrev = \"{rev}\"\nsubDir = \"formal\"", library.display());
+    let url = "https://github.com/sm-stack/tarn";
+    let git = format!("git = \"{url}\"\nrev = \"{rev}\"\nsubDir = \"formal\"");
+    // No other URL is allowed. git reads this one from the copy.
+    let offline = |program: &str, dir: &Path, args: &[&str]| {
+        let out = Command::new(program).current_dir(dir).args(args)
+            .env("GIT_CONFIG_COUNT", "1").env("GIT_CONFIG_VALUE_0", url)
+            .env("GIT_CONFIG_KEY_0", format!("url.file://{}.insteadOf", library.display()))
+            .output().unwrap();
+        (out.status.success(), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
+    };
+    let passes = |program: &str, dir: &Path, args: &[&str]| {
+        let (ok, log) = offline(program, dir, args);
+        assert!(ok, "{program} {args:?}\n{log}");
+    };
     fs::write(formal.join("lakefile.toml"), lakefile.replace(path, &git)).unwrap();
-    run(&formal, "lake", &["update"]);
+    passes("lake", &formal, &["update"]);
 
     // Copies of the objects built here save the minutes of building them
     // again: `--no-build` fails if one does not fit the sources of the clone.
@@ -466,12 +479,13 @@ fn tx_sources_finds_a_git_dependency() {
     for dir in ["lib/lean/Tarn", "ir/Tarn"] {
         copy_tree(&built.join(dir), &clone.join(".lake/build").join(dir));
     }
-    run(&formal, "lake", &["build", "--no-build", "+Tarn.Tx.Segments", "+Tarn.Tx.Constructor", "+Tarn.Tx.Generate"]);
-    tarn(&project, &["build", "--proof-only"], true);
+    passes("lake", &formal, &["build", "--no-build", "+Tarn.Tx.Segments", "+Tarn.Tx.Constructor", "+Tarn.Tx.Generate"]);
+    let tarn = env!("CARGO_BIN_EXE_tarn");
+    passes(tarn, &project, &["build", "--proof-only"]);
 
     let pinned = clone.join("Tarn/Tx/Run.lean");
     let text = fs::read_to_string(&pinned).unwrap();
     fs::write(&pinned, text + "\n-- edited\n").unwrap();
-    let log = tarn(&project, &["build", "--proof-only"], false);
-    assert!(log.contains("core hash mismatch for") && log.contains("Run"), "{log}");
+    let (ok, log) = offline(tarn, &project, &["build", "--proof-only"]);
+    assert!(!ok && log.contains("core hash mismatch for") && log.contains("Run"), "{log}");
 }

@@ -16,8 +16,10 @@ mod foundry;
 mod inspect;
 mod interface;
 mod keep;
+mod lakefile;
 mod liveness;
 mod optimize;
+mod origin;
 pub(crate) use optimize::{broken, refusal};
 mod pins;
 mod profile;
@@ -625,6 +627,7 @@ impl Project {
         p.formal(Path::new("."))?;
         fs::create_dir_all(".tarn")?;
         env::set_current_dir(".tarn")?;
+        lakefile::generated(Path::new("."))?;
         write_changed(".gitignore", "*\n")?;
         if p.proof_split_segments == Some(0) {
             return Err("proof_split_segments must be positive".into());
@@ -1094,7 +1097,10 @@ fn execute(args: &[String]) -> Result<()> {
     let look = if cmd == "audit" { cli::Look::parse(rest)? } else { None };
     match &look {
         Some(cli::Look::Claim(claim)) => return claim.execute(),
-        Some(cli::Look::Package(module)) => return inspect::tx(module),
+        Some(cli::Look::Package(module)) => {
+            lakefile::check(Path::new("."))?;
+            return inspect::tx(module);
+        }
         _ => {}
     }
     if cmd == "audit" && look.is_none() && rest.first().is_some_and(|s| s == "--tx") {
@@ -1172,6 +1178,9 @@ pub fn run(args: &[String]) {
     // Before any thread or child of this process.
     if env::var_os("LEAN_NUM_THREADS").is_none() {
         env::set_var("LEAN_NUM_THREADS", lean_threads(cpus()).to_string());
+    }
+    for name in lakefile::ENVIRONMENT {
+        env::remove_var(name);
     }
     if let Err(e) = execute(args) {
         let (text, class) = diag::report(&*e);

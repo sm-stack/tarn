@@ -110,17 +110,6 @@ impl Owner {
     }
 }
 
-/// The directories of a search path that exist.
-fn search_path(variable: &str) -> Result<Vec<PathBuf>> {
-    let paths = run_command(Command::new("lake").args(["env", "printenv", variable]))?;
-    let mut dirs: Vec<PathBuf> = env::split_paths(String::from_utf8(paths)?.trim())
-        .filter_map(|p| p.canonicalize().ok())
-        .collect();
-    dirs.sort();
-    dirs.dedup();
-    Ok(dirs)
-}
-
 /// The probe imports `Lean`, and Lake searches packages before the toolchain.
 /// A package with a module of that name could answer in its place.
 fn refuse_shadows(dirs: &[PathBuf], toolchain: &Path) -> Result<()> {
@@ -156,24 +145,17 @@ fn owner(module: &str, package: &Path, project: &Path, text: &[u8]) -> Owner {
     }
 }
 
-fn source(m: &Module, dirs: &[PathBuf], root: &Path, main: Option<&Embedded>) -> Result<Source> {
+fn source(m: &Module, path: &Path, root: &Path, main: Option<&Embedded>) -> Result<Source> {
     let stem = m.name.replace('.', "/");
     let object = Path::new(".lake/build/lib/lean").join(format!("{stem}.olean"));
     let package = m.olean.to_str().zip(object.to_str())
         .and_then(|(path, tail)| path.strip_suffix(tail))
         .map(|p| PathBuf::from(p.trim_end_matches('/')))
         .ok_or_else(|| format!("unexpected object path for {}: {}", m.name, m.olean.display()))?;
-    let mut found: Vec<_> = dirs.iter().map(|d| d.join(format!("{stem}.lean"))).filter(|p| p.is_file()).collect();
-    if found.len() > 1 {
-        found.retain(|p| *p == package.join(format!("{stem}.lean")));
-    }
-    let [path] = &found[..] else {
-        return Err(format!("cannot tell the source file of {}", m.name).into());
-    };
     let owner = owner(&m.name, &package, &env::current_dir()?.canonicalize()?, &fs::read(path)?);
     let (path, lines) = match main.filter(|e| e.module == m.name) {
         Some(e) => (root.join("src/Main.lean"), e.lines),
-        None => (path.clone(), read_lines(path)?),
+        None => (path.to_owned(), read_lines(path)?),
     };
     let base = if m.name.starts_with("Tarn.") { &package } else { root };
     let shown = path.strip_prefix(base).unwrap_or(&path).display().to_string();
@@ -362,7 +344,7 @@ impl Request {
             println!("{active}");
             return Err(e.into());
         }
-        let dirs = search_path("LEAN_SRC_PATH")?;
+        let dirs = origin::search_path(Path::new("."), "LEAN_SRC_PATH")?;
         let toolchain = String::from_utf8(run_command(Command::new("lean").arg("--print-prefix"))?)?;
         let toolchain = Path::new(toolchain.trim()).canonicalize()?;
         refuse_shadows(&dirs, &toolchain)?;
@@ -386,17 +368,21 @@ impl Request {
         build.extend(claims.iter().map(|(m, _)| format!("+{m}")));
         run_command(Command::new("lake").args(&build))?;
         // Object files without a source count too.
-        refuse_shadows(&search_path("LEAN_PATH")?, &toolchain)?;
+        refuse_shadows(&origin::search_path(Path::new("."), "LEAN_PATH")?, &toolchain)?;
         let pairs: Vec<_> = claims.iter().map(|(m, n)| format!("(\"{m}\".toName, [\"{n}\".toName, \"{}\".toName])", self.name)).collect();
         write_changed(".lake/Closure.lean", &format!(
             "{}\nrun_cmd liftTermElabM (Closure.run [{}])\n", include_str!("Closure.lean"), pairs.join(", ")))?;
         let text = String::from_utf8(run_command(Command::new("lake").args(["env", "lean", ".lake/Closure.lean"]))?)?;
         let line = text.lines().rev().find_map(|s| s.strip_prefix("Claim ")).ok_or("missing claim report")?;
         let report: Report = serde_json::from_str(line)?;
+        let read = |i: usize, m: &Module| !m.core
+            && (i == report.claim.module || pin(&m.name).is_some() || report.closure.iter().any(|c| c.module == i));
+        let names: Vec<_> = report.modules.iter().enumerate().filter(|&(i, m)| read(i, m)).map(|(_, m)| m.name.as_str()).collect();
+        let mut files = origin::sources(Path::new("."), &names, &dirs)?.into_iter();
         let mut sources = vec![];
         for (i, m) in report.modules.iter().enumerate() {
-            let read = i == report.claim.module || pin(&m.name).is_some() || report.closure.iter().any(|c| c.module == i);
-            sources.push(if m.core || !read { None } else { Some(source(m, &dirs, &root, main)?) });
+            let path = if read(i, m) { files.next() } else { None };
+            sources.push(path.map(|p| source(m, &p, &root, main)).transpose()?);
         }
         let at = sources[report.claim.module].as_ref().map_or("Lean".into(), |s| place(&report.claim, s, main));
         println!("Claim {}  {at}\n{active}\n", report.claim.name);
@@ -415,6 +401,7 @@ impl Request {
     pub(super) fn execute(&self) -> Result<()> {
         if tx::manifest()?.is_some() {
             env::set_current_dir("formal")?;
+            lakefile::check(Path::new("."))?;
             return self.run(Path::new(".."), None);
         }
         if !["Tarn.toml", "tarn.toml"].iter().any(|p| Path::new(p).is_file()) {

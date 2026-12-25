@@ -236,8 +236,10 @@ pins for syntax, macros, elaborators and initializers. Only proof production
 in `Surface/Read/`, `Proof/` and `Gen/` is exempt. Imports through those
 directories are still checked. These hashes cannot
 establish that the entry, its wrappers or its dependencies express the
-intended specification. Use a trusted toolchain and Tarn checkout. Run
-third-party builds in isolation because Lake and Lean can execute project code.
+intended specification. `lean-toolchain` is held to the pin (`doctor::PIN`), but
+not the installed files behind that name. Use a trusted toolchain and Tarn
+checkout. Run third-party builds in isolation because Lake and Lean can execute
+project code.
 
 #### Stateful projects
 
@@ -354,6 +356,21 @@ Unpinned Tarn imports must pass the frontend token scan. Other packages
 are rejected. The manifest entry must have a nonempty `tx_dispatch` table.
 Use `raw_entry = true` only for low-level entries that do not use either
 ABI dispatcher. Audit reports when selector checks are unavailable.
+Every command of a stateful project holds its `lakefile.toml` to a list of
+keys (`src/project/lakefile.rs`): `name`, `defaultTargets`, `[[require]]` with
+`name`, `path`, `git`, `rev` and `subDir`, and `[[lean_lib]]` with `name`,
+`roots` and a `srcDir` inside `formal/`. A `lakefile.lean` is refused, and
+required packages are held to the same, the library to the `lakefile.toml` of
+the checkout that this `tarn` was built from. Only `tarn` may be a git
+dependency, of its own repository. Before the first call of Lake or Lean,
+`lean-toolchain` has to name the pinned toolchain, since elan fetches and runs
+whatever it names. Audit then asks Lake which file each module is compiled
+from (`origin.rs`), those that a Spec of `--invariant` reaches included.
+Extend the list only for a key that cannot change what is compiled or how.
+Two things stay outside. A `rev` of the library is trusted when Lake fetches
+it: GitHub also serves commits of forks under the URL of the repository. And
+Lake trusts the objects under `.lake`: remove it from a tree that others built
+before you audit it.
 See [the Tx design](formal/Tarn/Tx/DESIGN.md) for scope and examples.
 
 For standard `@[external]` methods the generated entry calls
