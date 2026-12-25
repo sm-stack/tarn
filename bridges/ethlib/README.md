@@ -35,8 +35,8 @@ and proves its empty return decodes correctly. This standalone package needs nei
 optimizer, generates the witnesses of `tests/erc20`, `tests/router` and
 `tests/factory` where they are, since none is checked in, and runs
 `lake build` in `bridges/ethlib/` and in `bridges/ethlib/examples/`. These
-include [regression tests](examples/BridgeExamples/Examples.lean) and 262 axiom
-checks using `#guard_msgs`: 185 of [the bridge](AxiomsCheck.lean) and 77 of
+include [regression tests](examples/BridgeExamples/Examples.lean) and 266 axiom
+checks using `#guard_msgs`: 189 of [the bridge](AxiomsCheck.lean) and 77 of
 [the examples](examples/ExamplesCheck.lean) at Osaka, and 35 and 6 at
 Glamsterdam ([bridge](AxiomsCheckGlamsterdam.lean),
 [examples](examples/ExamplesCheckGlamsterdam.lean)). It then runs
