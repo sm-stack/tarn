@@ -1934,6 +1934,7 @@ the bodies together again, each exit in the place of the `pass` it stands for,
 and decides that this is the entry without its `method` marks. After a call
 what a body goes on to has to be deaf. `Program.same_entry` then says that both
 run the same, for every image and argument. A `call` is refused.
+`Program.does_of` takes any other proof that a program runs as the entry.
 
 A boundary is at one of the two ways of a JUMPI, at the JUMPDEST of a literal
 JUMP, or at the end of a span where memory is empty.
