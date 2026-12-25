@@ -206,6 +206,14 @@ example {cd : Tarn.Tx.TxCall} {s : Tarn.Tx.Own} {msg : Glamsterdam.Msg}
     Discipline (start msg t u g) z ∧ SmallInit (start msg t u g) z ∧
     (Fuelled (start msg t u g) z → Agree (start msg t u g) z out ∨ SameOutcome (.reverts []) z) :=
   have first := labelled_start h.bytesEq.symm read
-  have small := label_small read first native rfl
+  have small := label_small read first (fun _ => native) rfl
   have : Apart .glamsterdam msg.currentTarget := ⟨fun _ => apart⟩
-  ⟨label_discipline read first native,small,h.settles rfl read nofun model small native signs⟩
+  ⟨label_discipline read first fun _ => native,small,h.settles rfl read nofun model small native signs⟩
+
+-- Without `calls` the pass takes no closed call, and nothing is asked of one.
+example {msg : Glamsterdam.Msg} {t : EthLib.Execution.State.TransactionState} {u : Substate} {g : Nat}
+    {z : Glamsterdam.Frame} {front tail : List Nat} {labels : Labels} (same : bytes msg.code = front ++ tail)
+    (read : flowCode labels false front (makes := false) (calls := false) = true) :
+    Discipline (start msg t u g) z ∧ SmallInit (start msg t u g) z ∧ Matches ethChain (start msg t u g) z true :=
+  have ok : Scanned false (bytes msg.code) .glamsterdam (makes := false) := same ▸ .flow read tail
+  ⟨plain_discipline ok.any,plain_small ok,plain_matches ok.any nofun⟩

@@ -141,9 +141,12 @@ private theorem child_same {x y : Evm fork Meter} (h : ChildRun c msg x) (g : Ch
   obtain ⟨_,_,g⟩ := g
   exact Except.ok.inj (h.symm.trans g)
 
-/-! ### Along the run of a frame -/
+/-! ### Along the run of a frame
 
-variable {t : Labels} {copies makes : Bool} {front tail : List Nat}
+A pass without `calls` has taken no closed call. So the premises about them
+are asked for only where `calls` is true. -/
+
+variable {t : Labels} {copies makes calls : Bool} {front tail : List Nat}
 
 private theorem runs_on (run : RunsFrame root z) (vis : Visit root z e z) : RunsFrame e z := by
   cases vis with
@@ -153,9 +156,9 @@ private theorem runs_on (run : RunsFrame root z) (vis : Visit root z e z) : Runs
 
 /-- Every frame that the run visits is one of the code itself, with a label.
     None is entered by a closed call. -/
-theorem labelled (read : flowCode t copies front makes = true) (first : Labelled t copies makes front tail false root)
-    (native : Native root z) {y : Evm fork Meter} (vis : Visit root z e y) (live : e.running = true) :
-    y = z ∧ e.message = root.message ∧ Labelled t copies makes front tail false e := by
+theorem labelled (read : flowCode t copies front makes calls = true) (first : Labelled t copies makes calls front tail false root)
+    (native : calls = true → Native root z) {y : Evm fork Meter} (vis : Visit root z e y) (live : e.running = true) :
+    y = z ∧ e.message = root.message ∧ Labelled t copies makes calls front tail false e := by
   induction vis with
   | start => exact ⟨rfl,rfl,first⟩
   | next here running hs _ ih =>
@@ -170,18 +173,19 @@ theorem labelled (read : flowCode t copies front makes = true) (first : Labelled
   | enter here running shut hs body ordinary _ _ _ ih =>
     obtain ⟨rfl,msg,lab⟩ := ih running
     rw [call_step shut] at hs
-    have := (native_call (msg ▸ native.map) (native.bare here running shut) (lab.closed shut).2 hs).1
+    obtain ⟨on,_,one⟩ := lab.closed shut
+    have := (native_call (msg ▸ (native on).map) ((native on).bare here running shut) one hs).1
     rw [ordinary] at this; cases this
 
 /-- The first frame of a message to such a code. -/
 theorem labelled_start {s : TransactionState} {u : Substate} {g : Nat} (same : bytes msg.code = front ++ tail)
-    (read : flowCode t copies front makes = true) :
-    Labelled t copies makes front tail false (start (Meter := Meter) msg s u g) :=
+    (read : flowCode t copies front makes calls = true) :
+    Labelled t copies makes calls front tail false (start (Meter := Meter) msg s u g) :=
   ⟨rfl,same,_,_,read,List.mem_singleton_self _,trivial⟩
 
 section
-variable (read : flowCode t copies front makes = true) (first : Labelled t copies makes front tail false root)
-  (native : Native root z)
+variable (read : flowCode t copies front makes calls = true) (first : Labelled t copies makes calls front tail false root)
+  (native : calls = true → Native root z)
 include read first native
 
 /-- Behind a closed call that answered zero the frame does not succeed. -/
@@ -206,21 +210,21 @@ theorem label_discipline : Discipline root z := by
       obtain ⟨_,_,_,backs⟩ := strides live ((call_step shut).trans hs) hp
       rw [(backs _ _ _ _ _ rfl back).1] at on; cases on
 
-theorem label_matches {ch : Chain} {mode : Bool} (signs : Signs ch)
-    (blank : copies = true → ∀ a, ch.codeAt a = []) (served : mode = true → Served root z) :
+theorem label_matches {ch : Chain} {mode : Bool} (signs : calls = true → Signs ch)
+    (blank : copies = true → ∀ a, ch.codeAt a = []) (served : mode = true → calls = true → Served root z) :
     Matches ch root z mode := by
   intro e vis live _
-  obtain ⟨_,msg,lab⟩ := labelled read first native vis live
-  have map := msg ▸ native.map
+  obtain ⟨_,same,lab⟩ := labelled read first native vis live
   refine ⟨fun _ _ _ dec => ?_,fun shut c msg k child a hc p body good => ?_⟩
   · have none := blank (lab.copy_ok dec)
     cases top : e.stack.val.head? with
     | some x => exact .inl ⟨x,top,none _⟩
     | none => exact .inr fun _ _ some => absurd (top.symm.trans some) nofun
-  · have bare := native.bare vis live shut
-    have one := (lab.closed shut).2
-    refine ⟨signer_target signs map bare one hc p body ?_,fun _ ordinary => ?_⟩
-    · exact good.elim (fun exact_ => (served exact_ vis live shut).2 hc body) id
+  · obtain ⟨on,_,one⟩ := lab.closed shut
+    have map := same ▸ (native on).map
+    have bare := (native on).bare vis live shut
+    refine ⟨signer_target (signs on) map bare one hc p body ?_,fun _ ordinary => ?_⟩
+    · exact good.elim (fun exact_ => (served exact_ on vis live shut).2 hc body) id
     · rw [(native_call map bare one hc).1] at ordinary; cases ordinary
 
 theorem label_small (none : makes = false) : SmallInit root z :=
@@ -229,11 +233,11 @@ theorem label_small (none : makes = false) : SmallInit root z :=
     rw [none] at this; cases this
 
 /-- Where every closed call is served, `Fuelled` is all of `Funded`. -/
-theorem label_funded (paid : Fuelled root z) (served : Served root z) : Funded root z := by
+theorem label_funded (paid : Fuelled root z) (served : calls = true → Served root z) : Funded root z := by
   refine ⟨fun e y vis live => ?_,fun _ _ vis live at_ hs => (paid vis live).2.2 _ at_ hs⟩
-  obtain ⟨rfl,_,_⟩ := labelled read first native vis live
+  obtain ⟨rfl,_,lab⟩ := labelled read first native vis live
   refine ⟨(paid vis live).1,(paid vis live).2.1,fun shut f hc => ?_⟩
-  exact call_stops live hc ((served vis live shut).1 f hc) ((paid vis live).2.2 f (.inr shut.1) ((call_step shut).trans hc))
+  exact call_stops live hc ((served (lab.closed shut).1 vis live shut).1 f hc) ((paid vis live).2.2 f (.inr shut.1) ((call_step shut).trans hc))
 
 /-- The third end of a frame whose gas lasts: some closed call was not
     served, and the frame reverts without data. -/
