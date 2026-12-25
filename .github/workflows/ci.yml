@@ -96,7 +96,7 @@ jobs:
             # What lays out a large table compiles both of them. Only a change
             # of the benchmark itself proves it here: the proofs of Morpho Blue
             # alone take longer than any other job. A push to main runs both,
-            # and nightly.yml audits Morpho Blue.
+            # and nightly.yml audits both.
             if grep -qE '^(formal/Tarn/Tx/|src/codegen|src/project/tx|\.github/workflows/ci\.yml$)' <<< "$changed"; then
               want="${want}morpho univ3 "
             fi
