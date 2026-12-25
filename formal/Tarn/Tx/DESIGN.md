@@ -1130,6 +1130,7 @@ arithmetic has to be named.
 | [Frame](Frame.lean), `tx_storage` | Opens the getters, setters, handles and slots that `storage!` and `struct!` define |
 | [Inverse](Inverse.lean), `Run.wp_forIn` | A loop by an invariant `I` and an exit predicate `Q` |
 | [Spec/Invariant](Spec/Invariant.lean), `tx_vc` | An invariant that each call of another contract finds and leaves, by parts of a method |
+| [Spec/Upholds](Spec/Upholds.lean), `tx_plain` | An invariant of the calls that a predicate picks, as `tarn audit --ethlib --invariant` takes it |
 | [Spec/May](Spec/May.lean) | `Yields`, what checked arithmetic answers if it does, and `Ran`, the same where it does |
 | [Spec/Methods](Spec/Methods.lean) | From a claim about each method to one about every call, and what a call with a given selector runs |
 | [Spec/Apart](Spec/Apart.lean), [Spec/Backed](Spec/Backed.lean) | Slots of a finite list of accounts, and a total that is the sum of what they hold |

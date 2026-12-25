@@ -6,6 +6,7 @@ import Tarn.Tx.Spec.Apart
 import Tarn.Tx.Spec.Backed
 import Tarn.Tx.Spec.Invariant
 import Tarn.Tx.Spec.Methods
+import Tarn.Tx.Spec.Upholds
 import Tarn.Tx.Dispatch
 
 namespace Test.Spec
@@ -110,6 +111,33 @@ example (cd : Call) (flag : cd 4 < 2) (small : cd 68 < 256) :
     ABI.Decodes cd 3 [.bool,.bytes32,.field 256] 0
       (decide (cd 4 = 1),Word256.read cd 36,⟨cd 68,small⟩,()) :=
   .flag flag (.digest (.field (p := 256) (i := 2) small (.nil _)))
+
+/-! ### What the EthLib bridge takes -/
+
+theorem mint_plain {who : Address} {n : U256} : (mint who n).Plain := by
+  tx_plain [mint, Bank.total.set, Bank.held.set]
+
+/-- An invariant for the calls that mint to somebody on the list, with the
+    slots apart under the hash `h`. -/
+example (h : List Nat → Nat) (hs : List Nat) (at_ : TxCall) (same : at_.chain.hash = h)
+    (apart : ApartOn (keyOf at_) 1 hs [0]) :
+    Upholds (fun cd => cd.chain.hash = h ∧ (Address.ofWord (cd.toCall 4)).val ∈ hs) (Full at_ hs) bank where
+  same e i := i.kept (e.slot 0 (by decide)) fun a _ => e.slot (keyOf at_ a) (Nat.mod_lt _ (by decide))
+  plain cd s _ := by
+    refine External.dispatch_all (P := fun r => r.allAsks _) (fun _ => trivial) ?_
+    simp only [bank.methods, List.forall_mem_cons]
+    refine ⟨fun _ xs _ => (mint_plain.bind fun _ => .pure _).ofRun cd s,fun _ xs _ => ?_,nofun⟩
+    dsimp only [External.run]
+    exact (Tx.Plain.reads _).ofRun cd s
+  ends cd s ok i := by
+    have key : keyOf at_ = keyOf cd := by funext a; unfold keyOf hashPair; rw [same, ok.1]
+    unfold Full at i ⊢
+    rw [key] at i apart ⊢
+    exact bank_keeps apart i ok.2
+
+/-- A call that runs foreign code as the account is not plain, wherever it is. -/
+example (cd : TxCall) (s : Own) : ¬ (Tx.delegate 7 0 [] >>= fun r => pure r.1).Plain := fun h => nomatch (h cd s).1
+example : (Tx.static 7 0 [] >>= fun r => pure r.1).Plain := by unfold Tx.Plain; exact .bind Tx.Plain.static fun _ => .pure _
 
 /-! ### Arithmetic -/
 
