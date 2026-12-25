@@ -281,7 +281,82 @@ axioms:
 | `runtime_withdraw`, `runtime_borrow`, `runtime_createMarket`, `runtime_setOwner`, `runtime_canWithdrawCollateralAll` | What goes through, of the deployed bytes and from calldata on |
 | `runtime_withdraw_refuses`, `runtime_borrow_refuses`, `runtime_withdrawCollateral_refuses`, `runtime_createMarket_refuses`, `runtime_setFee_refuses`, `runtime_enableLltv_refuses`, `runtime_setAuthorizationWithSig_refuses` | The deployed bytes revert with exactly that message, from calldata on. For `setFee` and `enableLltv` "not owner" is among them |
 
-What this does not cover:
+### Beside the rules of Certora
+
+The original has rules for the Certora Prover in
+[certora/specs](https://github.com/morpho-org/morpho-blue/tree/019087435a57416792e0d6f074f65ca01c394a90/certora/specs),
+read here at `019087435a57416792e0d6f074f65ca01c394a90`, the commit that
+`make fetch` takes the original from. Of the 103 rules and invariants in the 16
+files there, 30 have a theorem here that corresponds, 7 have a part of one and
+66 have none. The names of our theorems follow theirs where the claims
+correspond. They are proved of another subject: the Prover checks the Solidity
+source of the original and some harnesses, and these theorems are about
+Main.lean and through `Verified.bytecode` about our bytes. Neither result
+carries over to the other contract.
+
+These differences hold for every row of the first table:
+
+- Ours hold through every call that a callee makes back, to any depth, under
+  `Reentered`. Each of those calls has to be `Meets` too, and `Stranger` for the
+  rules about an account.
+- That slots differ is a premise here (`Site.Apart`, `Meets`, for one market and
+  a finite list of accounts). Their specs have no such premise.
+- Theirs quantify over all markets and accounts at once. Ours take any one
+  market, and accounts that are on the list.
+
+| Certora, file and rule | Here | What differs |
+| --- | --- | --- |
+| ConsistentState `borrowLessThanSupply` | `borrowLessThanSupply`, `runtime_borrowLessThanSupply` | Nothing more |
+| ConsistentState `feeInRange` | `feeInRange` | Nothing more. ExchangeRate has the rule again |
+| ConsistentState `lltvSmallerThanWad` | `lltvSmallerThanWad`, `runtime_lltvSmallerThanWad` | One limit `L` at a time. If `L >= WAD` its slot is on the list `extra` of the `Site` |
+| ConsistentState `sumSupplySharesCorrect`, `sumBorrowSharesCorrect` | The same names, `runtime_books` | Their sum is over all addresses, ours over the list, which has to hold everyone whom a call names on the market |
+| ConsistentState `onlyUserCanAuthorizeWithoutSig` | `authorizationStays` | Theirs leaves `setAuthorizationWithSig` out. Ours has it for calls without a valid signature of the account |
+| ConsistentState `userCannotLoseSupplyShares`, `userCannotGainBorrowShares` | The same names | Nothing more |
+| ConsistentState `userCannotLoseCollateralExceptLiquidate` | `userCannotLoseCollateral` | Theirs leaves `liquidate` out. Ours has it where it names another account |
+| ConsistentState `userWithoutBorrowCannotLoseCollateral` | The same name | Ours adds that the account still owes nothing |
+| ConsistentState `nonceCannotDecrease` | `nonce_rises` | Ours is weaker: the nonce never falls. Theirs is that one call raises it by one at most. The premises are `Clean`, not `Meets` |
+
+These are claims about one call of one method. They need no `Site`:
+
+| Certora, file and rule | Here | What differs |
+| --- | --- | --- |
+| Reverts `setOwnerRevertCondition` | `owner_only`, `owner_refuses`, `setOwner_returns` | Theirs is one equivalence. Ours are its two directions, in a frame that may write. That ether is refused is not stated |
+| Reverts `enableIrmRevertCondition`, `enableLltvRevertCondition`, `setFeeRecipientRevertCondition` | `owner_only`, `owner_refuses`, `runtime_enableLltv_refuses` | Ours say when it reverts and with which message, not that it returns otherwise. Nothing about ether |
+| Reverts `setFeeInputValidation`, `createMarketInputValidation` | `owner_only`, `setFee_refuses`, `createMarket_refuses` and their `runtime_` forms | Ours have the message. Nothing about ether |
+| Reverts `withdrawInputValidation`, `borrowInputValidation`, `withdrawCollateralInputValidation` | `withdraw_refuses`, `borrow_refuses`, `withdrawCollateral_refuses` and their `runtime_` forms | Theirs has `onBehalf = 0` as a case, under the invariant that 0 authorizes nobody. Ours has every account that did not authorize the caller |
+| Reverts `supplyInputValidation`, `repayInputValidation`, `supplyCollateralInputValidation`, `flashLoanInputValidation`, `liquidateInputValidation`, `accrueInterestInputValidation` | The theorem of the method named `_refuses` | Ours have the message, and are of the source with its arguments decoded |
+| Reverts `setAuthorizationWithSigInputValidation` | `setAuthorizationWithSig_refuses`, `runtime_setAuthorizationWithSig_refuses` | Ours adds the signature. It leaves out the last nonce of all, 2^256 - 1, which ends in a panic |
+| Reachability `setAuthorizationWithSigChangesNonceAndAuthorizes` | `signature_result` | Ours adds the deadline, the nonce and the signature. That two slots differ is a premise |
+| Liveness `canWithdrawCollateralAll` | `canWithdrawCollateralAll`, `runtime_canWithdrawCollateralAll` | Ours is only for the block of the last accrual, and assumes that the token pays (`Pays`) where theirs has its balance. Ours is also for a caller whom the account authorized |
+
+And these have a part of theirs:
+
+| Certora, file and rule | Here | What is missing |
+| --- | --- | --- |
+| Health `healthyUserCannotLoseCollateral` | `healthy_stays`, `userCannotLoseCollateral` | They are two claims and not one: `liquidate` never returns on a healthy account, and nothing else takes collateral from it. The first is for callees that leave the storage of Morpho as it is |
+| StayHealthy `stayHealthy` | `borrow_healthy`, `withdrawCollateral_healthy` | Only these two methods, and only the account that they act for, which need not have been healthy before |
+| Reachability `supplyChangesTokensAndShares`, `withdrawChangesTokensAndShares`, `borrowChangesTokensAndShares`, `repayChangesTokensAndShares`, `withdrawCollateralChangesTokensAndBalance` | `supply_goes`, `withdraw_goes`, `borrow_goes`, `repay_goes`, `withdrawCollateral_goes` | The balances of the tokens, an amount given in shares, and the callback. Ours say under which conditions the call returns, which theirs do not |
+
+No theorem here corresponds to the other 66, listed here, nor to the rules under
+`periphery/`, which are about other contracts:
+
+- ConsistentState: `hashOfMarketParamsOf`, `marketParamsOfHashOf`,
+  `idleAmountLessThanBalance`, `onlyEnabledLltv`, `onlyEnabledIrm`, `libIdUnique`,
+  `noTimeTravel`, `lastUpdateNonZero`, `lastUpdateCannotDecrease`,
+  `irmCannotBeDisabled`, `lltvCannotBeDisabled` and
+  `idToMarketParamsForCreatedMarketCannotChange`.
+- Reverts: `notCreatedIsEmpty` and `zeroDoesNotAuthorize`.
+- Liveness: `canRepayAll` and `canWithdrawAll`.
+- Health: `alwaysCollateralized` and
+  `liquidateEquivalentInputDebtAndInputCollateral`.
+- StayHealthy: the three rules about `liquidate`.
+- Reachability: `supplyCollateralChangesTokensAndBalance`,
+  `liquidateChangesTokens` and the five named `ByPassingShares`.
+- All of AccrueInterest, AccrueInterestFirst, AccrueInterestWrites,
+  AssetsAccounting, ExactMath, ExchangeRate but for `feeInRange`, LibSummary,
+  LiquidateBuffer, Reentrancy and Transfer.
+
+### What this does not cover
 
 - `solvent`, `kept`, `nonce_rises`, `owner_stays` and the rules about totals,
   sums, the fee, limits and accounts assume `Reentered`: all that a callee can do to
@@ -330,7 +405,8 @@ whose runtime had 20,268 bytes.
 | Stage | Time | Peak memory | Where the peak is |
 | --- | ---: | ---: | --- |
 | `tarn build` | 1,430 s | 3,112 MB | `Statements.lean`, the kernel's check of the runtime |
-| `lake build +Spec` | 38 s | 2,706 MB | `Spec.lean` |
+| `lake build +Spec` | 41 s | 2,636 MB | `Spec.lean` |
+| `leanchecker --fresh Spec` | 890 s | 3,363 MB | The replay of the Spec and all that it imports |
 | `tarn audit` | 975 s | 3,267 MB | `leanchecker --fresh Statements` |
 
 Most of a replay is there for a small project too: 2,338 MB for the 1,260
