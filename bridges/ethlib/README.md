@@ -69,7 +69,7 @@ small projects and compares the generated theorems with types written by hand in
 `out/ethlib-glamsterdam/`, and `make check-ethlib-glamsterdam` does the same
 on seven projects with [these types](audit/glamsterdam/Erc20.lean). CI runs both
 at night. `make check-ethlib-morpho` and `make check-ethlib-morpho-glamsterdam`
-are for `benchmarks/morpho-blue` alone and take 40 minutes each.
+are for `benchmarks/morpho-blue` alone and take 35 minutes each.
 `make check-ethlib-glamsterdam` also audits tests/pool built with
 `--opt size` (`make check-ethlib-shared` alone): shared parts that return
 through the stack, with immutable words behind them and no closed call.
