@@ -213,11 +213,13 @@ partial def Heads.next : List Heads → Option (List Tag × List Heads)
     | (a,names)::rest =>
       let named := if h.left == 0 then [] else (names.filter (h.free.contains ·.1)).map fun (i,t) =>
         {tags := t::h.tags, rest, free := h.free.erase i, left := h.left-1}
-      next ((named ++ [{h with tags := a::h.tags, rest}]).filter Heads.fits ++ more)
+      next (({h with tags := a::h.tags, rest} :: named.reverse).filter Heads.fits ++ more)
 
 /-- All of them. Those that name the most words come first: the code reads a
-    word of the loop from its slot. Of as many, the lower slots have the first
-    words. They are many, so each is made when it is asked for. -/
+    word of the loop from its slot. Of as many, the upper slots have the words
+    and the last ones come first, since that is how the layout by the present
+    scheduler has them. The order decides how long the search takes and nothing
+    else. They are many, so each is made when it is asked for. -/
 def Heads.from (rest : List (Tag × List (Nat × Tag))) (free : List Nat) : List Heads :=
   (List.range (matched (rest.map (·.2.map (·.1))) + 1)).reverse.map fun left => {rest, free, left}
 
