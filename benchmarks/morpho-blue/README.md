@@ -260,10 +260,11 @@ axioms:
 | `nonce_rises`, `owner_stays` | Through the same calls the nonce of an account never falls, and the owner stays the owner unless the owner calls |
 | `fresh`, `created` | Storage that is empty but for the owner has the invariant, and the constructor leaves such storage in a new account |
 | `sumSupplySharesCorrect`, `sumBorrowSharesCorrect` | Through the same calls each total of shares of a market is the sum of what the accounts on a list have |
-| `feeInRange`, `lltvSmallerThanWad` | Through the same calls the fee of a market is at most 25%, and a limit of 100% or more is never enabled |
+| `borrowLessThanSupply` | Through the same calls `totalBorrowAssets <= totalSupplyAssets` of a market. `solvent` says so too, and asks more of the slots of accounts |
+| `feeInRange`, `lltvSmallerThanWad` | Through the same calls the fee of a market is at most 25%, and a limit that is enabled is below 100%: `L >= WAD` never is |
 | `userCannotLoseSupplyShares`, `userCannotGainBorrowShares`, `userCannotLoseCollateral`, `userWithoutBorrowCannotLoseCollateral` | Calls of others, whom an account has not authorized, take no supply shares from it, make it owe no more shares, and take no collateral unless they liquidate it, which they cannot while it owes nothing |
 | `authorizationStays` | Whom an account authorizes changes only by its own call or by its signature |
-| `books_fresh`, `books_created` | Both sums and the fee hold in storage that is empty but for the owner, and after the constructor |
+| `books_fresh`, `books_created`, `lltv_created` | Both sums, the fee and the totals hold in storage that is empty but for the owner, and after the constructor, which enables no limit |
 | `sites_hold` | With a toy hash and the accounts 0 and 1, the premises of these rules hold together |
 | `premises_hold` | There is a hash with which every call meets the premises on slots. It is a toy, with which all markets lie at one slot and all positions at another, so this shows that the premises do not contradict each other and nothing of Keccak-256 |
 | `borrow_premises` | One state in which all premises of `borrow_goes` hold together, with the same toy hash: 100 tokens supplied, 50 borrowed, and a loan of one more goes through |
@@ -275,13 +276,15 @@ axioms:
 | `supply_goes`, `withdraw_goes`, `borrow_goes`, `repay_goes`, `createMarket_goes`, `setOwner_goes`, `setOwner_returns` | Under conditions that each names, the call returns, with exactly these totals and shares after it |
 | `withdrawCollateral_goes`, `canWithdrawCollateralAll` | An account that owes nothing takes back any part of its collateral, or all of it, and the oracle is not asked |
 | The theorems named `_refuses` | Which check of each of the 17 methods that are not views refuses a call, in their order, with its exact message: "market not created", "inconsistent input", "zero assets", "zero address", "unauthorized", "already set", "max fee exceeded", "max LLTV exceeded", "IRM not enabled", "LLTV not enabled", "market already created", "signature expired", "invalid nonce" and "invalid signature" |
-| `runtime_claim`, `runtime_books` | Any claim about `dispatch` is one about the deployed bytes, the sums among them |
-| `runtime_kept`, `runtime_withdraw`, `runtime_borrow`, `runtime_createMarket`, `runtime_setOwner` | The same of the deployed bytes |
+| `runtime_claim` | Any claim about `dispatch` is one about the deployed bytes |
+| `runtime_kept`, `runtime_books`, `runtime_borrowLessThanSupply`, `runtime_lltvSmallerThanWad` | The invariants above of the deployed bytes |
+| `runtime_withdraw`, `runtime_borrow`, `runtime_createMarket`, `runtime_setOwner`, `runtime_canWithdrawCollateralAll` | What goes through, of the deployed bytes and from calldata on |
+| `runtime_withdraw_refuses`, `runtime_borrow_refuses`, `runtime_withdrawCollateral_refuses`, `runtime_createMarket_refuses`, `runtime_setFee_refuses`, `runtime_enableLltv_refuses`, `runtime_setAuthorizationWithSig_refuses` | The deployed bytes revert with exactly that message, from calldata on. For `setFee` and `enableLltv` "not owner" is among them |
 
 What this does not cover:
 
-- `solvent`, `kept`, `nonce_rises`, `owner_stays` and the rules about sums, the
-  fee, limits and accounts assume `Reentered`: all that a callee can do to
+- `solvent`, `kept`, `nonce_rises`, `owner_stays` and the rules about totals,
+  sums, the fee, limits and accounts assume `Reentered`: all that a callee can do to
   Morpho's storage is to call Morpho, with calls that are `Clean` or `Meets`.
   That nobody else writes this storage is not proved here. The
   [EthLib bridge](../../bridges/ethlib) proves it for other projects. For this
@@ -299,8 +302,13 @@ What this does not cover:
 - The rules about an account are for calls of others alone, none of whom it has
   authorized, and for calls that carry no signature of it. A share that is not
   taken may still lose its worth, where bad debt is written off.
-- The `_refuses` theorems are about the methods with their arguments decoded,
-  and each about one failing check. They do not say that nothing else reverts.
+- Each part of a `_refuses` theorem is about one failing check. They do not say
+  that nothing else reverts. Seven of them have a `runtime_` form. Those of
+  `supply`, `repay`, `supplyCollateral`, `liquidate` and `flashLoan`, which take
+  `bytes`, and of `accrueInterest`, `setAuthorization`, `setOwner`,
+  `setFeeRecipient` and `enableIrm` are about the method with its arguments
+  decoded. No theorem says which calldata the decoder refuses, or that a call
+  with ether is.
 - `borrow_healthy`, `withdrawCollateral_healthy`, `healthy_stays` and the
   `_goes` theorems of the methods on a market take callees that leave Morpho's
   storage as it is. `healthy_stays`, `supply_goes`, `withdraw_goes`,
