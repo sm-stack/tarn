@@ -1,0 +1,4 @@
+kind = "tx"
+name = "dynamic"
+entry = "dispatch"
+optimizer_runs = 2000
