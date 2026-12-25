@@ -56,13 +56,13 @@ theorem mint_keeps {who : Address} {n : U256} (mem : who.val ∈ hs) :
   refine .assoc (.find (φ := (·.val = s.slot 0 % W)) (fun t e => ⟨⟨s.slot 0 % W,Nat.mod_lt _ (by decide)⟩,rfl,?_⟩)
     fun x hx => ?_)
   · subst e; rfl
-  refine .assoc (.gives Gives.add fun y hy => .assoc (.write (P' := (· = s.sstore 0 y.val)) (fun _ e => e ▸ rfl) ?_))
+  refine .assoc (.yields Yields.add fun y hy => .assoc (.write (P' := (· = s.sstore 0 y.val)) (fun _ e => e ▸ rfl) ?_))
   refine .assoc (.find (φ := (·.val = s.slot (keyOf cd who.val) % W)) (fun t e =>
     ⟨⟨s.slot (keyOf cd who.val) % W,Nat.mod_lt _ (by decide)⟩,rfl,?_⟩) fun u hu => ?_)
   · subst e
     refine Eq.trans (show _ = RunWith.pure (⟨(s.sstore 0 y.val).slot (keyOf cd who.val) % W,_⟩ : U256) _ from rfl) ?_
     simp only [t0, tx_frame]
-  refine .assoc (.gives Gives.add fun z hz => .assoc (.assoc (.look (v := keyOf cd who.val) (fun _ => rfl) ?_)))
+  refine .assoc (.yields Yields.add fun z hz => .assoc (.assoc (.look (v := keyOf cd who.val) (fun _ => rfl) ?_)))
   refine .write (P' := Full cd hs) (fun t e => ?_) ?_
   · subst e
     have dy := Nat.mod_eq_of_lt y.bound
@@ -110,10 +110,10 @@ example (cd : TxCall) (s : Own) (sel : Prelude.selector cd.toCall = 0x40c10f19) 
 def down (a b c : U256) : Tx U256 := do (← a * b) / c
 
 /-- What it gives where it gives something, and when it does. -/
-example (a b c : U256) : Gives (down a b c) fun d => d.val = a.val * b.val / c.val := Gives.mulDivDown
+example (a b c : U256) : Yields (down a b c) fun d => d.val = a.val * b.val / c.val := Yields.mulDivDown
 example (a b c : U256) (cd : TxCall) (s : Own) (h : a.val * b.val < W) (d : c.val ≠ 0) :
     down a b c cd s = .pure ⟨a.val * b.val / c.val,Nat.lt_of_le_of_lt (Nat.div_le_self ..) h⟩ s := Ran.mulDivDown h d
-example (a b c : U256) : Quiet (down a b c) := by unfold down; infer_instance
+example (a b c : U256) : OnlyReads (down a b c) := by unfold down; infer_instance
 
 /-! ### Rules found by their mark -/
 
@@ -123,8 +123,8 @@ variable {β : Type} {I P : Own → Prop} {cd : TxCall} {T : β → Own → Prop
 @[tx_vc_rule] theorem seeTotal {f : U256 → Tx β}
     (g : ∀ x : U256, Does I cd (fun s => P s ∧ s.slot 0 % W = x.val) (f x) T) :
     Does I cd P (liftM Bank.total.get >>= f) T := .theSlot (fun _ => rfl) g
-@[tx_vc_rule] theorem gives_down {a b c : U256} : Gives (down a b c) fun d => d.val * c.val ≤ a.val * b.val :=
-  Gives.mulDivDown.mono fun _ e => e ▸ Nat.div_mul_le_self ..
+@[tx_vc_rule] theorem yields_down {a b c : U256} : Yields (down a b c) fun d => d.val * c.val ≤ a.val * b.val :=
+  Yields.mulDivDown.mono fun _ e => e ▸ Nat.div_mul_le_self ..
 
 def partOf (b c : U256) : Tx U256 := do down (← Bank.total.get) b c
 

@@ -54,9 +54,9 @@ theorem learn {f : α → Tx β} {φ : α → Prop} (h : ∀ s, P s → (∃ a, 
   · rw [e]; exact g a q s p k goes
   · rw [e']; trivial
   · rw [e]; trivial
-theorem gives {f : α → Tx β} {φ : α → Prop} (h : Gives x φ) (g : ∀ a, φ a → Does I cd P (f a) T) :
+theorem yields {f : α → Tx β} {φ : α → Prop} (h : Yields x φ) (g : ∀ a, φ a → Does I cd P (f a) T) :
     Does I cd P (x >>= f) T := learn (fun s _ => h cd s) g
-theorem step {f : α → Tx β} [h : Quiet x] (g : ∀ a, Does I cd P (f a) T) : Does I cd P (x >>= f) T := gives
+theorem step {f : α → Tx β} [h : OnlyReads x] (g : ∀ a, Does I cd P (f a) T) : Does I cd P (x >>= f) T := yields
     h.ends fun a _ => g a
 theorem req {b : Bool} {e : List Nat} {f : Unit → Tx β} (g : b = true → Does I cd P (f ()) T) :
     Does I cd P (Core.req b e >>= f) T := fun s p k goes =>
@@ -146,7 +146,7 @@ theorem run {x : Tx (List Nat)} {s : Own} (h : Does I cd I x fun _ => I) (i : I 
 theorem quiet {x : Tx Unit} {s : Own} (h : Does I cd I x fun _ => I) (i : I s) :
     Run.wp (Preserves I) (External.quiet x cd s) (Leaves I) := h s i (fun _ => pure []) fun _ _ p => p
 /-- A method that only reads. -/
-theorem reads {x : Tx (List Nat)} [q : Quiet x] {s : Own} (i : I s) : Run.wp (Preserves I) (x cd s) (Leaves I) := by
+theorem reads {x : Tx (List Nat)} [q : OnlyReads x] {s : Own} (i : I s) : Run.wp (Preserves I) (x cd s) (Leaves I) := by
   rcases q.ends cd s with ⟨a,_,e⟩ | ⟨e,e'⟩ | e
   · rw [e]; exact i
   · rw [e']; trivial
@@ -156,7 +156,7 @@ end Does
 /-- A theorem that `tx_vc` tries at every step: how a contract names its slots,
     and what its getters and setters do to what is known. It is about
     `Does I cd P (x >>= f) T`, and its explicit premises are where the walk
-    goes on. Or it is a `Gives x P`, which says what a computation answers. -/
+    goes on. Or it is a `Yields x P`, which says what a computation answers. -/
 register_label_attr tx_vc_rule
 
 open Lean Meta Elab Tactic in
@@ -164,7 +164,7 @@ open Lean Meta Elab Tactic in
 elab "tx_vc_marked" : tactic => do
   for rule in ← labelled `tx_vc_rule do
     let says ← forallTelescope (← getConstInfo rule).type fun _ says => return says.getAppFn.constName?
-    let step ← if says == some ``Gives then `(tactic| refine Does.gives $(mkCIdent rule) ?_)
+    let step ← if says == some ``Yields then `(tactic| refine Does.yields $(mkCIdent rule) ?_)
       else `(tactic| apply $(mkCIdent rule))
     if ← tryTactic (evalTactic (← `(tactic| (with_reducible $step:tactic) <;> intros))) then return
   throwError "no marked rule fits"
@@ -188,8 +188,8 @@ macro_rules
       | tx_vc_marked
       | with_reducible refine Does.ite (fun _ => ?_) (fun _ => ?_)
       | with_reducible refine Does.fork (fun _ => ?_) (fun _ => ?_)
-      | with_reducible refine Does.gives Gives.add fun _ _ => ?_
-      | with_reducible refine Does.gives Gives.sub fun _ _ => ?_
+      | with_reducible refine Does.yields Yields.add fun _ _ => ?_
+      | with_reducible refine Does.yields Yields.sub fun _ _ => ?_
       | with_reducible refine Does.gas fun _ => ?_
       | with_reducible refine Does.codeSize fun _ => ?_
       | with_reducible refine Does.query fun _ => ?_
