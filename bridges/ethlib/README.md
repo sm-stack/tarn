@@ -69,7 +69,7 @@ small projects and compares the generated theorems with types written by hand in
 `out/ethlib-glamsterdam/`, and `make check-ethlib-glamsterdam` does the same
 on seven projects with [these types](audit/glamsterdam/Erc20.lean). CI runs both
 at night. `make check-ethlib-morpho` and `make check-ethlib-morpho-glamsterdam`
-are for `benchmarks/morpho-blue` alone and take half an hour each.
+are for `benchmarks/morpho-blue` alone and take 40 minutes each.
 `make check-ethlib-glamsterdam` also audits tests/pool built with
 `--opt size` (`make check-ethlib-shared` alone): shared parts that return
 through the stack, with immutable words behind them and no closed call.
@@ -669,8 +669,8 @@ proves. `Tiny` asks the same only of frames with `Native`, so here the scan
 proves it for code that calls ecrecover too, if it creates no contract.
 
 `tarn audit --ethlib --invariant <Module.theorem>` writes both for a project, in
-`EthlibInvariant.lean`. [This](audit/VaultInvariant.lean) is what it proves of
-the vault below.
+`EthlibInvariant.lean`. [This](audit/MorphoInvariant.lean) is what it proves of
+Morpho Blue and [this](audit/VaultInvariant.lean) of the vault below.
 
 ### A vault under a lock
 
