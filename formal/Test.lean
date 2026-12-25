@@ -34,6 +34,7 @@ import Test.Tx.Parts
 import Test.Tx.Questions
 import Test.Tx.Rules
 import Test.Tx.Signed
+import Test.Tx.Spec
 import Test.Tx.Try
 import Test.Tx.Fork
 import Test.Tx.Fuse

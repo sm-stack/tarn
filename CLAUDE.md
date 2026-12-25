@@ -322,8 +322,9 @@ The default runtime is `out/Witness.hex`.
    `Export`, `Generate`,
    normalization and the Rust optimizer produce or check witnesses. `Inverse`,
    `Cases`, `Reenter`, `Questions` and `Patch` serve the Spec and Negative files of projects,
-   and so do `FieldProof`, `StdProof` with `Std/*Proof`, `Rules`, `Frame`, `Triples`
-   and `RuleSets`: prove a claim about a source with `simp only [f, tx_storage, tx_wp, tx_frame]` and keep a `Pairwise` hypothesis
+   and so do `FieldProof`, `StdProof` with `Std/*Proof`, `Rules`, `Frame`, `Triples`,
+   `RuleSets` and the modules under `Tx/Spec/` (invariants through calls, sums over
+   accounts): prove a claim about a source with `simp only [f, tx_storage, tx_wp, tx_frame]` and keep a `Pairwise` hypothesis
    over mapping slots in its statement. State a final claim as `Run.wp allowed ..`,
    never as a `Triple`. The
    public claim names the source directly. `Token`, `Vault` and `Deploy` of
