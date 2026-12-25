@@ -362,9 +362,8 @@ fn checked(library: &Path) -> Result<()> {
     if head != pin {
         return Err(format!("the EthLib sources are at {head}, not at the pinned {pin}. {fetch}").into());
     }
-    let changed = git(&upstream, &["status", "--porcelain", "--untracked-files=all"])?;
-    if let Some(line) = changed.lines().next() {
-        return Err(format!("the EthLib sources differ from commit {pin}: {line}. Remove {} and {}", upstream.canonicalize()?.display(), fetch.replacen("Run", "run", 1)).into());
+    if let Some(file) = clone::foreign(&upstream, pin)? {
+        return Err(format!("the EthLib sources differ from commit {pin}: {file}. Remove {} and {}", upstream.canonicalize()?.display(), fetch.replacen("Run", "run", 1)).into());
     }
     if fs::read(upstream.join("lean-toolchain"))? != fs::read(library.join("lean-toolchain"))? {
         return Err(format!("EthLib and the Tarn library name different Lean toolchains. {fetch}").into());

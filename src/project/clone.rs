@@ -124,6 +124,9 @@ pub(super) fn quiet(dir: &Path, url: &str) -> Result<()> {
                 return Err(bad(format!("{name} sets {key}, which could have git run a program")).into());
             }
             let plain = |url: &str| url.strip_suffix(".git").unwrap_or(url).to_owned();
+            if key == "extensions.partialclone" && value != "origin" {
+                return Err(bad(format!("{name} has {key} as {value:?}, not as origin")).into());
+            }
             if key == "remote.origin.url" && plain(value) != plain(url) {
                 return Err(bad(format!("it comes from {value:?}, not from {url}")).into());
             }
@@ -183,21 +186,15 @@ pub(super) fn renew(root: &Path, bridge: bool) -> Result<()> {
 fn same(dir: &Path, rev: &str) -> Result<()> {
     let dir = dir.canonicalize()?;
     let own = dir.join(".git");
+    // Git would take another text for an option or for a name to look up.
+    if !commit(rev) {
+        return Err(format!("{} is at {rev:?}, which is no commit. Remove the directory, and Lake fetches it again", dir.display()).into());
+    }
     let data = run_command(git().arg("--git-dir").arg(&own).args(["cat-file", "commit", rev]))?;
-    let tmp = tempfile::tempdir()?;
-    let empty = tmp.path().canonicalize()?;
-    let here = || {
-        let mut cmd = git();
-        // No setting of the user may change what is hashed.
-        cmd.env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1").env("GIT_ATTR_NOSYSTEM", "1");
-        cmd.arg("--git-dir").arg(&empty).arg("--work-tree").arg(&dir).args(["-c", "core.bare=false", "-c", "core.quotePath=false"]);
-        cmd
-    };
-    run_command(git().args(["init", "-q", "--bare"]).arg(&empty))?;
-    let mut child = here().args(["hash-object", "-t", "commit", "--stdin"]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn()?;
-    child.stdin.take().ok_or("git has no standard input")?.write_all(&data)?;
-    let hash = child.wait_with_output()?;
-    if !hash.status.success() || String::from_utf8(hash.stdout)?.trim() != rev {
+    let empty = Empty::new(&dir)?;
+    let here = || empty.git();
+    let hash = fed(here().args(["hash-object", "-t", "commit", "--stdin"]), &data)?;
+    if String::from_utf8(hash)?.trim() != rev {
         return Err(format!("{}: the commit {rev} does not have the hash that names it. Remove the directory, and Lake fetches it again", dir.display()).into());
     }
     let tree = std::str::from_utf8(&data)?.lines().next().and_then(|line| line.strip_prefix("tree ")).ok_or("a commit without a tree")?.to_owned();
@@ -208,13 +205,67 @@ fn same(dir: &Path, rev: &str) -> Result<()> {
         return Ok(());
     }
     // Which one is only for the message, so here the clone may be asked.
-    let shown = "%(objectmode) %(objectname) %(path)";
-    let found = text(here().args(["ls-files", &format!("--format={shown}")]).current_dir(&dir)).unwrap_or_default();
-    let named = text(git().arg("--git-dir").arg(&own).args(["-c", "core.quotePath=false", "ls-tree", "-r", &format!("--format={shown}"), &tree])).unwrap_or_default();
+    let found = text(here().args(["ls-files", SHOWN]).current_dir(&dir)).unwrap_or_default();
+    let named = text(git().arg("--git-dir").arg(&own).args(["-c", "core.quotePath=false", "ls-tree", "-r", SHOWN, &tree])).unwrap_or_default();
     let set = |text: &str| text.lines().map(str::to_owned).collect::<BTreeSet<_>>();
     let first = set(&found).symmetric_difference(&set(&named)).filter_map(|line| line.splitn(3, ' ').nth(2).map(str::to_owned)).min();
     Err(format!("the Tarn library in {} is not its commit {rev}: {} differs. Remove the directory, and Lake fetches it again",
         dir.display(), first.as_deref().unwrap_or("a file")).into())
+}
+
+/// A mode, a name and a path, for a file of the index and one of a tree.
+const SHOWN: &str = "--format=%(objectmode) %(objectname) %(path)";
+
+/// The first file of a sparse checkout `dir` that its commit `rev` does not
+/// have as it is. Files that are missing are no matter: a build that needs one
+/// fails. Neither the index of the clone nor the names in its store count. The
+/// commit and its trees are packed and indexed again in an empty repository,
+/// which computes the name of each from what it holds.
+pub(super) fn foreign(dir: &Path, rev: &str) -> Result<Option<String>> {
+    let dir = dir.canonicalize()?;
+    let empty = Empty::new(&dir)?;
+    let pack = fed(git().arg("--git-dir").arg(dir.join(".git"))
+        .args(["pack-objects", "-q", "--revs", "--stdout", "--filter=blob:none", "--missing=allow-any"]), format!("{rev}\n").as_bytes())?;
+    fed(empty.git().args(["index-pack", "--stdin"]), &pack)?;
+    let named = text(empty.git().args(["ls-tree", "-r", SHOWN, rev]))
+        .map_err(|e| format!("{} does not have the files of its commit {rev} by name\n{e}", dir.display()))?;
+    let named: BTreeSet<_> = named.lines().collect();
+    run_command(empty.git().args(["add", "-A", "-f", "--", "."]).current_dir(&dir))?;
+    let found = text(empty.git().args(["ls-files", SHOWN]).current_dir(&dir))?;
+    Ok(found.lines().find(|line| !named.contains(line)).map(|line| line.splitn(3, ' ').nth(2).unwrap_or(line).to_owned()))
+}
+
+/// A repository with nothing in it, to name the files of another by.
+struct Empty {
+    tmp: tempfile::TempDir,
+    files: PathBuf,
+}
+
+impl Empty {
+    fn new(files: &Path) -> Result<Self> {
+        let tmp = tempfile::tempdir()?;
+        run_command(git().args(["init", "-q", "--bare"]).arg(tmp.path().canonicalize()?))?;
+        Ok(Self { tmp, files: files.to_owned() })
+    }
+
+    fn git(&self) -> Command {
+        let mut cmd = git();
+        // No setting of the user may change what is hashed.
+        cmd.env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1").env("GIT_ATTR_NOSYSTEM", "1");
+        cmd.arg("--git-dir").arg(self.tmp.path()).arg("--work-tree").arg(&self.files).args(["-c", "core.bare=false", "-c", "core.quotePath=false"]);
+        cmd
+    }
+}
+
+/// `run_command` with an input, which git reads before it answers.
+fn fed(cmd: &mut Command, input: &[u8]) -> Result<Vec<u8>> {
+    let mut child = cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+    // One that stops early says why below.
+    let _ = child.stdin.take().ok_or("git has no standard input")?.write_all(input);
+    let out = child.wait_with_output()?;
+    if out.status.success() { Ok(out.stdout) } else {
+        Err(format!("{cmd:?} failed\n{}", String::from_utf8_lossy(&out.stderr).trim_end()).into())
+    }
 }
 
 #[cfg(test)]
@@ -325,6 +376,11 @@ mod tests {
         fs::write(own.join("config"), config.replace(&url, "ext::sh -c x")).unwrap();
         refused("it comes from \"ext::sh -c x\"");
         fs::write(own.join("config"), &config).unwrap();
+        fs::write(own.join("config"), format!("{config}[extensions]\n\tpartialClone = /x\n")).unwrap();
+        refused("config has extensions.partialclone as \"/x\", not as origin");
+        fs::write(own.join("config"), format!("{config}[extensions]\n\tpartialClone = origin\n")).unwrap();
+        check(&root, &url, &rev).unwrap();
+        fs::write(own.join("config"), &config).unwrap();
         fs::write(own.join("commondir"), "/x").unwrap();
         refused("this is no repository that was cloned here");
         fs::remove_file(own.join("commondir")).unwrap();
@@ -399,8 +455,57 @@ mod tests {
         fs::create_dir_all(object(&rev).parent().unwrap()).unwrap();
         let _ = fs::remove_file(object(&rev));
         fs::copy(object(&forged), object(&rev)).unwrap();
+        for text in ["", "HEAD", "--textconv", "main"] {
+            assert!(same(&dir, text).unwrap_err().to_string().contains("which is no commit"), "{text}");
+        }
         let error = same(&dir, &rev).unwrap_err().to_string();
         assert!(error.contains("does not have the hash that names it") || error.contains("hash mismatch"), "{error}");
         same(&dir, &forged).unwrap();
+    }
+
+    /// The checkout of EthLib is a part of its commit. No flag of the index
+    /// hides an edit, and no object under the name of another a foreign file.
+    #[test]
+    fn a_sparse_checkout_with_another_file_than_its_commit_is_found() {
+        let (tmp, _, rev) = cloned();
+        let dir = tmp.path().join("formal").join(DIR);
+        run(&dir, &["sparse-checkout", "set", "--no-cone", "/formal/"]);
+        assert!(!dir.join("a").exists());
+        assert_eq!(foreign(&dir, &rev).unwrap(), None);
+
+        let lang = dir.join("formal/Tarn/Lang.lean");
+        let good = fs::read_to_string(&lang).unwrap();
+        for flag in ["--assume-unchanged", "--skip-worktree"] {
+            run(&dir, &["update-index", flag, "formal/Tarn/Lang.lean"]);
+            fs::write(&lang, "def one := 2\n").unwrap();
+            assert_eq!(run(&dir, &["status", "--porcelain", "--untracked-files=all"]), "");
+            assert_eq!(foreign(&dir, &rev).unwrap().as_deref(), Some("formal/Tarn/Lang.lean"));
+            fs::write(&lang, &good).unwrap();
+        }
+        fs::write(dir.join(".git/info/exclude"), "*\n").unwrap();
+        fs::write(dir.join("formal/Evil.lean"), "").unwrap();
+        assert_eq!(foreign(&dir, &rev).unwrap().as_deref(), Some("formal/Evil.lean"));
+        fs::remove_file(dir.join("formal/Evil.lean")).unwrap();
+        assert_eq!(foreign(&dir, &rev).unwrap(), None);
+
+        // A tree of the edited files, stored as the tree of the commit.
+        fs::write(&lang, "def one := 2\n").unwrap();
+        run(&dir, &["update-index", "--no-assume-unchanged", "--no-skip-worktree", "formal/Tarn/Lang.lean"]);
+        run(&dir, &["add", "-f", "--sparse", "formal/Tarn/Lang.lean"]);
+        let object = |name: &str| dir.join(".git/objects").join(&name[..2]).join(&name[2..]);
+        let (own, forged) = (run(&dir, &["rev-parse", &format!("{rev}^{{tree}}")]), run(&dir, &["write-tree"]));
+        let packs: Vec<_> = fs::read_dir(dir.join(".git/objects/pack")).unwrap().map(|p| p.unwrap().path()).collect();
+        let aside = tmp.path().join("packs");
+        fs::create_dir(&aside).unwrap();
+        for pack in &packs {
+            fs::rename(pack, aside.join(pack.file_name().unwrap())).unwrap();
+        }
+        for pack in fs::read_dir(&aside).unwrap().map(|p| p.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "pack")) {
+            fed(git().arg("--git-dir").arg(dir.join(".git")).args(["unpack-objects", "-q"]), &fs::read(pack).unwrap()).unwrap();
+        }
+        assert_ne!(own, forged);
+        let _ = fs::remove_file(object(&own));
+        fs::copy(object(&forged), object(&own)).unwrap();
+        assert!(foreign(&dir, &rev).is_err());
     }
 }
