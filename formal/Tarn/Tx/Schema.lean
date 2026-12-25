@@ -447,12 +447,13 @@ private def stub (ns : Ident) (sig : TSyntax `str) (view : Bool) (params : Array
   let mut types := #[]
   let mut words : Array Term := #[]
   let mut bounds := #[]
-  let mut last : Option Ident := none
+  let mut tails : Array Ident := #[]
+  let mut parts : Array Term := #[]
   for (x,type) in params do
     let x ← paramName x (own ++ names)
-    if last.isSome then throwErrorAt type "an argument of type bytes comes last"
     if type.getId == `CallBytes then
-      last := some x
+      tails := tails.push x
+      parts := parts.push (← `(Arg.ofBytes $x))
       types := types.push "bytes"
       kinds := kinds.push (← `(CallBytes))
     else
@@ -460,6 +461,7 @@ private def stub (ns : Ident) (sig : TSyntax `str) (view : Bool) (params : Array
       types := types.push sol
       kinds := kinds.push kind
       words := words ++ ws
+      parts := parts ++ (← ws.mapM fun w => `(Arg.word $w))
       bounds := bounds ++ fit
     names := names.push x
   let named ← liftCoreM <| try some <$> realizeGlobalConstNoOverload ret catch _ => pure none
@@ -493,16 +495,17 @@ private def stub (ns : Ident) (sig : TSyntax `str) (view : Bool) (params : Array
     if out.isNone then
       body ← `($(step query ``Query.codeSize ``codeSize) ($(mkIdent `callee)).val >>= fun size =>
         Core.req (decide (size ≠ 0)) [] >>= fun _ => $body)
-    body ← match last with
-      | some b => `(Tx.forward $sel [$words,*] $b >>= fun input => $body)
-      | none => `((fun input => $body) (callData $sel [$words,*]))
+    -- One `bytes` at the end is `Tx.forward`, which `forward_eq` says is the same.
+    body ← if tails.isEmpty then `((fun input => $body) (callData $sel [$words,*]))
+      else if tails.size == 1 && tails.back? == names.back? then `(Tx.forward $sel [$words,*] $(tails[0]!) >>= fun input => $body)
+      else do tails.foldrM (fun b (body : Term) => `(liftM (CallArray.bytes $b) >>= fun $b => $body)) (← `((fun input => $body) (bytesOf 4 $sel ++ encoded [$parts,*])))
     bounds.foldrM (fun b (body : Term) => `(Core.req $b [] >>= fun _ => $body)) body
   let answer (query : Bool) (data : Term) : CommandElabM Term := do
     let some f := out | `(pure ())
     let w := mkIdent `w
     `($(step query ``Query.replySize ``replySize) $data >>= fun size => Core.req (decide (32 ≤ size)) [] >>= fun _ =>
       $(step query ``Query.replyWord ``replyWord) $data 0 >>= fun $w => $(← decoded f.sol w))
-  if view && last.isSome then throwErrorAt sig "a view method takes no bytes"
+  if view && !tails.isEmpty then throwErrorAt sig "a view method takes no bytes"
   let callee := mkIdent `callee
   let direct ← sent view (← `($(step view ``Query.succeed ``succeed) r >>= fun _ => $(← answer view (← `(r.2)))))
   let result ← if view then `(Query $kind) else `(Tx $kind)
@@ -519,7 +522,7 @@ private def stub (ns : Ident) (sig : TSyntax `str) (view : Bool) (params : Array
 
 /-- Methods of a contract that is called, each with its signature, its
     parameters and its answer: `"balanceOf(address)(uint256)" view (who :
-    Address) : U256`. The selector is computed. `CallBytes` comes last and
+    Address) : U256`. The selector is computed. `CallBytes`
     sends bytes of the calldata on, and `Unit` is no answer. -/
 elab "interface! " ns:ident " {" methods:(str (&" view")? ("(" (ident <|> &"from" <|> &"to") " : " ident ")")* " : " ident)* "}" : command => do
   for m in methods do
