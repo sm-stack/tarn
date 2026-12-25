@@ -4,9 +4,9 @@
 RUNS ?= 200
 TARN := ../../target/release/tarn
 
-.PHONY: check layout regen audit
+.PHONY: check layout regen carried audit
 
-check: regen
+check: regen carried
 	cd formal && lake build +Negative
 	cd ../.. && cargo test --offline --release -p evmrun --test ticks -- --ignored
 
@@ -18,6 +18,10 @@ layout:
 
 regen: layout
 	$(TARN) build --runs $(RUNS)
+
+# A loop with eight words. The search for its head state once took 23 s.
+carried:
+	cd carried && ../$(TARN) build --runs $(RUNS)
 
 audit: check
 	$(TARN) audit --summary
