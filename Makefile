@@ -23,6 +23,9 @@
 # check-morpho-code, check-morpho-proof  the same in two steps, for the job
 #         that skips the second where nothing it reads has changed, and for
 #         a pull request that does not touch the benchmark.
+# check-univ3, check-univ3-code, check-univ3-proof  the same three for
+#         benchmarks/uniswap-v3. They need no network: its `make compare`
+#         fetches the original.
 # check-tx-gas  the comparison at the end of check-tx alone. Every stateful
 #         project has to be built.
 # check-queue  check without running the Rust tests: it only builds them.
@@ -96,8 +99,9 @@ RERUN_JOBS ?= 4
 export LEAN_NUM_THREADS ?= 2
 
 .PHONY: test-units test-project test-programs prepare-queue check-queue check-shard-tx-a check-shard-tx-b \
-  check-shard-stateless check-shard-fixtures check-shards list-shards check-tx-gas check-morpho-code check-morpho-proof
-.PHONY: build test check-tx check-smoke check-abi check-tutorial check-bridge check-ethlib check-ethlib-glamsterdam check-morpho lean opcodes prepare rules check rerun $(addprefix check@,$(ALL) $(GOALS)) $(addprefix rerun@,$(ALL))
+  check-shard-stateless check-shard-fixtures check-shards list-shards check-tx-gas check-morpho-code check-morpho-proof \
+  check-univ3-code check-univ3-proof
+.PHONY: build test check-tx check-smoke check-abi check-tutorial check-bridge check-ethlib check-ethlib-glamsterdam check-morpho check-univ3 lean opcodes prepare rules check rerun $(addprefix check@,$(ALL) $(GOALS)) $(addprefix rerun@,$(ALL))
 
 build:
 	cargo build --release --workspace
@@ -234,6 +238,16 @@ check-morpho-code: build lean
 check-morpho-proof:
 	cd benchmarks/morpho-blue && ../../target/release/tarn build --proof-only
 	cd benchmarks/morpho-blue/formal && lake build +Spec
+
+check-univ3: build lean
+	$(MAKE) -C benchmarks/uniswap-v3 check
+
+check-univ3-code: build lean
+	cd benchmarks/uniswap-v3 && ../../target/release/tarn build --no-verify
+
+check-univ3-proof:
+	cd benchmarks/uniswap-v3 && ../../target/release/tarn build --proof-only
+	cd benchmarks/uniswap-v3/formal && lake build +FullMathProof +Spec
 
 # What a failed log says: a panic with what follows it, the other lines
 # that name an error, then the end. Tests that expect errors print some too.
