@@ -751,3 +751,21 @@ example {cd s code t u g} {msg : Msg} {z : Frame} (ex : Tx.Execution cd s code m
 /-- info: 'Osaka.Tx.RecoverExample.premises_hold' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Osaka.Tx.RecoverExample.premises_hold
+
+-- The chain function of EthLib has `Classical.choice` from ecrecover alone.
+-- There it comes from proofs about 64-bit words that its secp256k1 carries.
+/-- info: 'EthLib.Execution.Evm.keccak' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms EthLib.Execution.Evm.keccak
+
+/-- info: 'EthLib.Cryptography.Word64.low_toNat' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms EthLib.Cryptography.Word64.low_toNat
+
+/-- info: 'EthLib.Execution.Evm.Precompiles.Ecrecover.compute' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms EthLib.Execution.Evm.Precompiles.Ecrecover.compute
+
+/-- info: 'Osaka.ethChain' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.ethChain
