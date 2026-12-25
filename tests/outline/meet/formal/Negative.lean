@@ -1,62 +1,55 @@
-/- Joins inside shared code. A JUMP there that is taken for one that leaves
-   the body, that goes to another place or that lands on no JUMPDEST is
-   refused by every method that runs through it, and by no other. So is an
-   arm that leaves another word at the join. -/
+/- Joins inside code that several methods use. `authorized` is a region and
+   `trusted` a body of `outline.rs`. A JUMP there that goes to another place or
+   that lands on no JUMPDEST is refused by the region alone, or by every method
+   that runs through the body and by no other. So is a JUMP of the body that is
+   taken for one that leaves it, and an arm that leaves another word. -/
 import Statements
 import Tarn.Tx.Patch
 
-open Tarn.Tx Tarn.Tx.DAG
+open Tarn Tarn.Tx Tarn.Tx.DAG
 
 set_option maxRecDepth 16000
 
 namespace Verified
+noncomputable section
 
-/-- The methods that run through the body of `authorized` and of `trusted`. -/
-private def authorized : List (Block × Info) := [(keepBlock,keepInfo),(moreBlock,moreInfo),(lessBlock,lessInfo),(moveBlock,moveInfo),(timesBlock,timesInfo),(partsBlock,partsInfo)]
-private def trusted : List (Block × Info) := [(scaleBlock,scaleInfo),(splitBlock,splitInfo)]
-/-- These two have the helper in place, in another order. -/
-private def neither : List (Block × Info) := [(restBlock,restInfo),(gainBlock,gainInfo)]
+private def count := program.length
 
-private def accepts (l : Layout) (bs : List Nat) (a : Block × Info) : Bool :=
-  blockHolds tidied.nodes witness l bs infos a.1 a.2
+/-- The blocks that do not hold, by their place in `program`. -/
+private def refused (l : Layout) (bs : List Nat) : List Nat :=
+  (List.range count).filter fun k => !(program.drop k).head?.any (blockOk shared.nodes witness l bs infos (count-1-k))
 
-/-- The first `old` in the code replaced: all of `users` refuse it, and all the
-    rest, whose bytes are as they were, still hold. -/
-private def rejected (users others : List (Block × Info)) (old new : List Nat) : Bool :=
-  match patch code 0 old new with
-  | some bs => users.all (fun a => !accepts cuts bs a) && (others ++ neither).all (accepts cuts bs)
-  | none => false
+private def changed (old new : List Nat) : Option (List Nat) := (patch code 0 old new).map (refused cuts)
 
-theorem original : ((authorized ++ trusted ++ neither).all (accepts cuts code)) = true := by decide +kernel
+theorem original : refused cuts code = [] := by decide +kernel
+
+/-- The region of `authorized`, and `scale`, `split` and `rest`, which run
+    through the body of `trusted`. `gain`, at 24, has the helper in place: its
+    words were laid out in another order. -/
+private def region := [25]
+private def trusted := [19,21,23]
+
+theorem places : (program.zipIdx.filterMap fun (b,k) => match b.exit with | .call .. => some k | _ => none) = [1,4,7,10,13,16] ∧
+    (program.zipIdx.filterMap fun (b,k) => match b.exit with | .back => some k | _ => none) = region := by decide +kernel
 
 /-! ### The JUMP to the join -/
 
-private def put (pc n : Nat) : Layout := {cuts with sites := cuts.sites.put (pc+1) pc n}
-private def hop (pc n : Nat) (users others : List (Block × Info)) : Bool :=
-  cuts.sites.get pc == some n && users.all (accepts (put pc n) code) &&
-    users.all (fun a => !accepts (put pc 0) code a) && (others ++ neither).all (accepts (put pc 0) code)
-
 /-- With no word above the return address it is one that leaves the body. -/
-theorem rejectHop : (hop 0x2aa 2 authorized trusted && hop 0x2fd 3 trusted authorized) = true := by decide +kernel
+theorem rejectHop : cuts.sites.get 0x32b = some 4 ∧
+    refused {cuts with sites := cuts.sites.put 0x32c 0x32b 0} code = trusted := by decide +kernel
 
-/-- PUSH2 join, JUMP: to where the other arm starts. -/
-theorem rejectTarget : (rejected authorized trusted [0x61,0x02,0xaf,0x56] [0x61,0x02,0xab,0x56] &&
-    rejected trusted authorized [0x61,0x03,0x04,0x56] [0x61,0x02,0xfe,0x56]) = true := by decide +kernel
+/-- PUSH join, JUMP: to where the other arm starts. -/
+theorem rejectTarget : changed [0x60,0xc6,0x56] [0x60,0xc3,0x56] = some region ∧
+    changed [0x61,0x03,0x32,0x56] [0x61,0x03,0x2c,0x56] = some trusted := by decide +kernel
 
 /-! ### What is there -/
 
-/-- The hash at the join of `authorized`, up to the JUMP out of the body. -/
-private def last := [0x5f,0x52,0x60,0x02,0x60,0x20,0x52,0x60,0x40,0x5f,0x20,0x90,0x56]
-/-- The start of the join of `trusted`, up to where it goes if the word is 1.
-    `gain` has the same instructions, and goes elsewhere. -/
-private def tested := [0x90,0x61,0x03,0x32]
 /-- The join starts with a byte that is no JUMPDEST. -/
-theorem rejectJoin : (rejected authorized trusted (0x5b::last) (0x58::last) &&
-    rejected trusted authorized ([0x50,0x50,0x5b] ++ tested) ([0x50,0x50,0x58] ++ tested)) = true := by decide +kernel
+theorem rejectJoin : changed [0x50,0x50,0x5b,0x56] [0x50,0x50,0x58,0x56] = some region ∧
+    changed [0x50,0x50,0x5b,0x61,0x03,0x50] [0x50,0x50,0x58,0x61,0x03,0x50] = some trusted := by decide +kernel
 
-/-- PUSH1 1, SWAP3: the owner itself is not trusted. -/
-theorem rejectWord : rejected trusted authorized ([0x60,0x01,0x92,0x50,0x50,0x5b] ++ tested)
-    ([0x60,0x00,0x92,0x50,0x50,0x5b] ++ tested) = true := by
-  decide +kernel
+/-- PUSH1 1, SWAP2: the owner itself is not trusted. -/
+theorem rejectWord : changed [0x60,0x01,0x91,0x50,0x50,0x5b] [0x60,0x00,0x91,0x50,0x50,0x5b] = some trusted := by decide +kernel
 
+end
 end Verified

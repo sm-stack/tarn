@@ -18,12 +18,14 @@ regen:
 	cp out/Witness.hex out/Gas.hex
 	$(TARN) build --runs $(RUNS)
 
-# A build that the checker refuses leaves the one for gas, and no sites.
+# A build that the checker refuses leaves the one for gas, and no sites. A
+# region that it refuses leaves no Shared.
 meet:
 	cd meet && ../$(TARN) build --runs $(RUNS) --opt gas --no-verify
 	cp meet/out/Witness.hex meet/out/Gas.hex
 	cd meet && ../$(TARN) build --runs $(RUNS)
 	test -f meet/out/Witness.sites
+	test -f meet/out/Shared.region.graph
 	cd meet/formal && lake build +Negative
 
 audit: check
