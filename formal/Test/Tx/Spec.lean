@@ -105,6 +105,12 @@ example (cd : TxCall) (s : Own) (sel : Prelude.selector cd.toCall = 0x40c10f19) 
   External.dispatch_method (m := bank.methods[0]) (xs := (Address.ofWord (cd.toCall 4),Word256.read cd.toCall 36,()))
     bank.distinct (List.getElem_mem _) sel (.inr pay) size (.address small (.word (.nil _)))
 
+/-- A flag, a word of bytes and a number below a bound, as calldata has them. -/
+example (cd : Call) (flag : cd 4 < 2) (small : cd 68 < 256) :
+    ABI.Decodes cd 3 [.bool,.bytes32,.field 256] 0
+      (decide (cd 4 = 1),Word256.read cd 36,⟨cd 68,small⟩,()) :=
+  .flag flag (.digest (.field (p := 256) (i := 2) small (.nil _)))
+
 /-! ### Arithmetic -/
 
 def down (a b c : U256) : Tx U256 := do (← a * b) / c
@@ -144,5 +150,71 @@ example (p : Prop) (h : p) (a b c : Nat) (e : p → a = b) : a + c = c + b ∧ b
 
 /-- info: 'Test.Spec.bank_keeps' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms bank_keeps
+
+/-! `Tx/Spec/Apart` -/
+
+/-- info: 'Tarn.Tx.ApartOn.ne' depends on axioms: [propext] -/
+#guard_msgs in #print axioms ApartOn.ne
+
+/-! `Tx/Spec/Backed` -/
+
+/-- info: 'Tarn.Tx.BackedOn.step' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms BackedOn.step
+
+/-- info: 'Tarn.Tx.BackedOn.le' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms BackedOn.le
+
+/-- info: 'Tarn.Tx.BackedOn.empty' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms BackedOn.empty
+
+/-! `Tx/Spec/May` -/
+
+/-- info: 'Tarn.Tx.Yields.mulDivUp' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Yields.mulDivUp
+
+/-- info: 'Tarn.Tx.OnlyReads.view' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms OnlyReads.view
+
+/-- info: 'Tarn.Tx.Ran.mulDivUp' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Ran.mulDivUp
+
+/-! `Tx/Spec/Invariant` -/
+
+/-- info: 'Tarn.Tx.Does.bind' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Does.bind
+
+/-- info: 'Tarn.Tx.Does.call' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Does.call
+
+/-- info: 'Tarn.Tx.Does.query' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Does.query
+
+/-- info: 'Tarn.Tx.Does.run' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Does.run
+
+/-! `Tx/Spec/Methods` -/
+
+/-- info: 'Tarn.Tx.External.dispatch_decoded' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms External.dispatch_decoded
+
+/-- info: 'Tarn.Tx.External.dispatch_all' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms External.dispatch_all
+
+/-- info: 'Tarn.Tx.External.dispatch_method' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms External.dispatch_method
+
+open Lean in
+/- All else in those five modules rests on no other axiom either. -/
+run_cmd do
+  let env ← getEnv
+  let mut seen : Nat := 0
+  for (name,_) in env.constants.map₁ do
+    let some i := env.getModuleIdxFor? name | continue
+    let of := env.header.moduleNames[i.toNat]!
+    if name.isInternalDetail || !(`Tarn.Tx.Spec).isPrefixOf of then continue
+    seen := seen + 1
+    for ax in ← collectAxioms name do
+      unless ax == ``propext || ax == ``Quot.sound do throwError "{name} of {of} depends on {ax}"
+  unless 100 ≤ seen do throwError "only {seen} names of the five modules were found"
 
 end Test.Spec
