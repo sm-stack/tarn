@@ -122,7 +122,7 @@ Test the gas you forward, as with any contract.
   included. `tarn doctor` fails on another. `ELAN_TOOLCHAIN` overrides the file:
   leave it unset.
 - **The `tarn` program and the Lean library are of one revision.** The program
-  holds the SHA-256 of 29 library files, and of 58 more for a stateful project.
+  holds the SHA-256 of 29 library files, and of 59 more for a stateful project.
   `tarn audit` refuses a library that differs in one byte of them, a comment
   included.
 - **Before 1.0 no version promises to keep another's output.** A release may

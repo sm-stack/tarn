@@ -173,6 +173,27 @@ private def bind (v j : Nat) (p : Path) : Walk (Nat × Path) := do
   let some st := (← get).m.both p.st v j | throw s!"word {j} is bound out of order"
   return (t,{p with st})
 
+def _root_.Tarn.Tx.DAG.Grow.map (f : Nat → Nat) : Grow → Grow
+  | .done n => .done (f n)
+  | .read q j p => .read (q.map f) (f j) (p.map f)
+  | .look q j p => .look (q.map f) (f j) (p.map f)
+  | .require i d p => .require (f i) d (p.map f)
+  | .fork i a b => .fork (f i) (a.map f) (b.map f)
+  | .put x s p => .put (f x) (f s) (p.map f)
+  | .bytes o n l s p => .bytes (f o) (f n) (f l) (f s) (p.map f)
+  | .raw o n s p => .raw (f o) (f n) (f s) (p.map f)
+  | .loop h a l b p => .loop ⟨f h.i,f h.start,f h.test,f h.up,f h.count,h.js.map f,h.xs.map f⟩ (f a) (f l) (b.map f) (p.map f)
+  | .next js ys => .next (js.map f) (ys.map f)
+
+def _root_.Tarn.Tx.DAG.Lead.map (f : Nat → Nat) (l : Lead) : Lead := ⟨l.sel.map f,l.xs.map f⟩
+
+def _root_.Tarn.Tx.DAG.Out.map (f : Nat → Nat) : Out → Out
+  | .ret => .ret
+  | .fail => .fail
+  | .log ts => .log (ts.map f)
+  | .hash j => .hash (f j)
+  | .ask q j => .ask (q.map f) (f j)
+
 /-- Nodes and words with other numbers. -/
 def Flow.map (f : Nat → Nat) : Flow → Flow
   | .read q j p => .read (q.map f) (f j) (Flow.map f p)
@@ -199,6 +220,7 @@ def Flow.map (f : Nat → Nat) : Flow → Flow
   | .loop h a b => .loop ⟨f h.i,f h.start,f h.test,f h.up,f h.count,h.js.map f,h.xs.map f⟩ (Flow.map f a) (Flow.map f b)
   | .next js ys => .next (js.map f) (ys.map f)
   | .alias y j p => .alias (f y) (f j) (Flow.map f p)
+  | .built b i s l o p => .built b (f i) (s.map f) (l.map f) (o.map f) (Flow.map f p)
 
 /-- What the end of an arm calls word `j` of the join, whose line comes only
     after both arms. -/
@@ -214,6 +236,19 @@ def args : Kernel.Node → List Nat
   | .op _ xs | .keccak xs | .hash xs _ => xs
   | .read x => [x]
   | _ => []
+
+/-- The nodes that the steps of an open buffer name. -/
+def _root_.Tarn.Tx.DAG.Grow.names : Grow → List Nat
+  | .done n => [n]
+  | .read q j p => q.args ++ j :: p.names
+  | .look q j p => q.args ++ j :: p.names
+  | .require i _ p => i :: p.names
+  | .fork i a b => i :: a.names ++ b.names
+  | .put x s p => x :: s :: p.names
+  | .bytes o n l s p => o :: n :: l :: s :: p.names
+  | .raw o n s p => o :: n :: s :: p.names
+  | .loop h a l b p => h.i :: h.start :: h.test :: h.up :: h.count :: a :: l :: (h.js ++ h.xs ++ b.names ++ p.names)
+  | .next js ys => js ++ ys
 
 /-- The nodes that a flow names, and the words only a read binds. -/
 def named : Flow → List Nat × List Nat
@@ -238,6 +273,11 @@ def named : Flow → List Nat × List Nat
   | .loop h a b => both (on (h.i::h.start::h.test::h.up::h.count::h.js ++ h.xs) a) (named b)
   | .next js ys => (js ++ ys,[])
   | .alias y j p => on [y,j] p
+  | .built _ i s l o p => on (i :: s.names ++ l.sel.toList ++ l.xs ++ (match o with
+      | .ret | .fail => []
+      | .log ts => ts
+      | .hash j => [j]
+      | .ask q j => j :: q.args)) p
 where
   on (xs : List Nat) (p : Flow) := let (a,b) := named p; (xs ++ a,b)
   both (x y : List Nat × List Nat) := (x.1 ++ y.1,x.2 ++ y.2)
@@ -309,6 +349,8 @@ private partial def walk (c : Ctx) (n : Nat) : Flow → Path → Walk (Flow × P
         send j (m.at_ y)
         let some st := (← get).m.one p.st v j | throw s!"alias {j} is bound out of order"
         return ({p with st := {st with done := mark st.done j, same := (j,y)::st.same}},id,true)
+    -- What memory holds past a literal place is not followed here.
+    | .built .. => throw "a buffer of any length"
     | .method r => do
       let (b,pl) ← walk c n r p
       return (.method b,.step lo lo false pl .done)
@@ -442,7 +484,7 @@ private def counted (g : Array Kernel.Node) (p : Flow) : Array Nat := Id.run do
     | .choose _ a b | .loop _ a b => aliases a ++ aliases b
     | .branch _ a b p => aliases a ++ aliases b ++ aliases p
     | .read _ _ p | .write _ _ _ p | .log _ _ p | .require _ _ p | .method p | .arg _ _ p | .recover _ _ p
-    | .ask _ _ _ p | .look _ _ p | .code _ _ _ p | .create _ _ _ _ p | .reply _ _ p => aliases p
+    | .ask _ _ _ p | .look _ _ p | .code _ _ _ p | .create _ _ _ _ p | .reply _ _ p | .built _ _ _ _ _ p => aliases p
     | _ => []
   -- What more than one arm names is a word of its own.
   let all := aliases p

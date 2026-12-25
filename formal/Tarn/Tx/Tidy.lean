@@ -468,6 +468,7 @@ def follow (m : Match) (js : Goal) : Flow → Plan → Seen → Flow → Bool
       m.like st i i' && follow m (.join on) p pl.next (m.know 16 true i st) p' &&
         follow m (.join on) q pl.other.next (m.know 16 false i st) q' && follow m js r pl.other.other on r'
     | _ => false
+  | .built .., _,_,_ => false
   | .pass,_,st,b => match js,b with
     | .join on,.pass => on.under st
     | _,_ => false

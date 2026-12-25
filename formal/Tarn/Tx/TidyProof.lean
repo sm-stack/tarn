@@ -1140,6 +1140,7 @@ theorem follow_ok : ∀ (p : Flow) (pl : Plan) (st : Seen) (b : Flow) (js : Goal
     simp only [follow,Bool.and_eq_true,decide_eq_true_eq] at h
     obtain ⟨rfl,has⟩ := h
     simp only [Flow.eval]; rw [f.has has x List.mem_cons_self]
+  | built => intro pl st b js ex k k' e e' s h; cases h
   | relay ok =>
     intro pl st b js ex k k' e e' s h f ends
     simp only [follow,decide_eq_true_eq] at h

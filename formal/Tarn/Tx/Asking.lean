@@ -91,6 +91,7 @@ def covers (f : Moves) : Bool → Flow → Bool
   | _,.buffer _ xs | _,.finish xs | _,.deploy xs => f.has xs
   | _,.destroys x => f.has [x]
   | _,.relay _ => true
+  | _,.built .. => false
 
 end Asking.Moves
 
@@ -383,6 +384,7 @@ private theorem moved_eval (ha : CtxOk g m.a) (hb : CtxOk g' m.b) (ok : f.ok m =
     intro on ex k k' c _ e e' s h
     simp only [Tidying.Flow.map,Flow.eval]; rw [← (values _ _ h).has c x List.mem_cons_self]
   | relay ok => intro on ex k k' _ _ e e' s _; rfl
+  | built => intro on ex k k' c; cases c
 
 end moves
 

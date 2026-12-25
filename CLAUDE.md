@@ -320,7 +320,7 @@ The default runtime is `out/Witness.hex`.
    Rust recomputes the selectors of methods, of each `error!`, of each stub of
    `interface!` and payload of `Tx/Std`, and event topic0 from the elaborated
    signatures.
-3. **Proof production.** `Link`, `SignedLink`, `ExternalProof`, `Lift`, `Graph`, `Piece`,
+3. **Proof production.** `Link`, `SignedLink`, `ExternalProof`, `Lift`, `Graph`, `Piece`, `Buffer`,
    `Boundary`, `Copy`, `Control`, `Counted`, `Loop`, `Turns`, `Join`, `Joining`, `Countdown`, `Recover`, `Open`, `Code`, `Create`, `Narrow`, `Flow`, `Fuse`,
    `Tidy`, `TidyProof`, `Tidying`, `Parts`, `Cfg`, `Follows`,
    `Regions`, `Mirror`, `Sharing`, `Asking`, `Regional`,
@@ -341,7 +341,7 @@ The default runtime is `out/Witness.hex`.
    Osaka or with `--fork glamsterdam`. `--invariant <Module.theorem>` also carries
    an invariant of a Spec (`Upholds` in `Tx/Spec/Upholds`) to every message of EthLib.
 
-Tx audit checks **87 pins** (29 stateless plus 58 additional). The
+Tx audit checks **88 pins** (29 stateless plus 59 additional). The
 additional pins include shared proof modules that introduce syntax or
 instances. Fifteen files of `Tx/` are also scanned for prohibited tokens, as
 said [above](#trust-boundary). The transitive `Tarn.Tx.Dispatch` guard has no proof-directory

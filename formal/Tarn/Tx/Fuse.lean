@@ -121,7 +121,7 @@ def spares (c : Ctx) (m : Nat) (k : Bool × Nat × Nat) : Flow → Bool
   | .branch _ a b p => spares c m k a && spares c m k b && spares c m k p
   | .loop h a p => h.ids.all (Nat.ble m) && spares c m k a && spares c m k p
   | .next js _ => js.all (Nat.ble m)
-  | .recover .. | .ask .. | .look .. | .code .. | .create .. | .reply .. => false
+  | .recover .. | .ask .. | .look .. | .code .. | .create .. | .reply .. | .built .. => false
   | _ => true
 
 /-- What holds in every turn of a loop and after the last. -/
@@ -140,7 +140,7 @@ def after (c : Ctx) (n : Nat) : Known → Flow → Option Known
   | ks,.choose _ a b => Known.meet c n (after c n ks a) (after c n ks b)
   | ks,.branch _ a b p => (Known.meet c n (after c n ks a) (after c n ks b)).bind (after c n · p)
   | ks,.loop h a p => after c n (ks.turns c h a) p
-  | _,.create _ _ _ _ p => after c n [] p
+  | _,.create _ _ _ _ p | _,.built _ _ _ _ _ p => after c n [] p
   | ks,.pass => some ks
   | _,.next _ _ => some []
   | _,_ => none
@@ -164,6 +164,7 @@ def forward (c : Ctx) (n : Nat) : Known → Flow → Flow
   | ks,.look q j p => .look q j (forward c n (ks.keep j) p)
   | ks,.code a off js p => .code a off js (forward c n (ks.keeps js) p)
   | _,.create a salt x j p => .create a salt x j (forward c n [] p)
+  | _,.built b i s l o p => .built b i s l o (forward c n [] p)
   | ks,.reply off j p => .reply off j (forward c n (ks.keep j) p)
   | _,p => p
 
@@ -202,6 +203,7 @@ def prune (c : Ctx) (n : Nat) : Bool → Flow → Flow
   | l,.code a off js p => .code a off js (prune c n l p)
   | l,.create a salt x j p => .create a salt x j (prune c n l p)
   | l,.reply off j p => .reply off j (prune c n l p)
+  | l,.built b i s xs o p => .built b i s xs o (prune c n l p)
   | _,p => p
 
 /-- Whether the numbers of the words are what the proof goes by. -/
@@ -553,7 +555,7 @@ private theorem spares_eval (hc : CtxOk g c) (hn : named 0 g = true) {m : Nat} {
     simp only [Flow.eval]
     exact same _ _ (be.assign hn (ok r hr)) hs
   | pass => intro ex k k' _ same e s be hs; exact same e s be hs
-  | recover | ask | look | code | create | reply => intro ex k k' ok; cases ok r hr
+  | recover | ask | look | code | create | reply | built => intro ex k k' ok; cases ok r hr
   | _ => intros; rfl
 
 /-- A loop may run another body and another rest that do the same wherever
@@ -670,7 +672,7 @@ private theorem after_eval (hc : CtxOk g c) (hn : named 0 g = true) (n) : ∀ (p
     split
     · exact ih _ _ k k' same _ _ (hs.keep hn _ _)
     · rfl
-  | create a salt x j p ih =>
+  | create a salt x j p ih | built b i st l o p ih =>
     intro ex ks k k' same e s _
     simp only [Flow.eval,none ih _ k k' same]
   | pass => intro ex ks k k' same e s hs; exact same e s ⟨ks,rfl,hs⟩
@@ -763,7 +765,7 @@ theorem forward_eval (hc : CtxOk g c) (hn : named 0 g = true) (n) :
     split
     · exact ih _ _ _ _ _ (h.keep hn _ _)
     · rfl
-  | create a salt x j p ih =>
+  | create a salt x j p ih | built b i st l o p ih =>
     intro ex ks k e s _
     simp only [forward,Flow.eval,none ih]
   | _ => intros; rfl
@@ -889,7 +891,8 @@ theorem prune_eval (hc : CtxOk g c) (hn : named 0 g = true) (n) :
   | loop h a p iha ihp => intro l live ex k; simp only [prune,Flow.eval,ihp l live,funext fun k => iha l live ex k]
   | method p ih => intro l live ex k; simp only [prune,Flow.eval,ih l live]
   | read q j p ih | alias y j p ih | arg i j p ih | require i d p ih | recover xs j p ih
-  | ask q x j p ih | look q j p ih | code a off js p ih | create a salt x j p ih | reply off j p ih =>
+  | ask q x j p ih | look q j p ih | code a off js p ih | create a salt x j p ih | reply off j p ih
+  | built b i st xs o p ih =>
     intro l live ex k; funext e s; simp only [prune,Flow.eval,ih l live]
   | _ => intro l _ ex k; cases l <;> rfl
 

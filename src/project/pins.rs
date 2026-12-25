@@ -175,7 +175,7 @@ pub const TX: &[(&str, &str)] = &[
     ),
     (
         "Tx/Piece",
-        "0cdda1b110c369eb10efdcf4f3692e21afbc522ca17d30ea7ed9222294b6663b",
+        "fc75258d17b037aa8e8c18a66a5b23561e3d34bd91c482fd242678a9c05c6a16",
     ),
     (
         "Tx/Graph",
@@ -198,12 +198,16 @@ pub const TX: &[(&str, &str)] = &[
         "2e07c4866419678ddec9ea0fd1c1cc657be14e1d29186fd8b1f52fb5be321edc",
     ),
     (
+        "Tx/Buffer",
+        "363766c54cc39dd5d3f6bb73af4983024f4942f7a716017aafcce13301315d5c",
+    ),
+    (
         "Tx/Flow",
-        "36287b2c8f56c849bc769890e6a4965fe6fd9d795a4a297de81ad17d9e9c0e61",
+        "004c8af75fe82518cea5fbb726cf3c8fdfcfe137f09d305d345e78dfbb19b057",
     ),
     (
         "Tx/Loop",
-        "5f67f6e7f6a581ce0c63e2e99894d97f1a5a0107d3552412cc28ba9530d06e3f",
+        "6c1462abbc79752f5e341b6b1b90fd39ff78694a3f8084186cdf480780d31258",
     ),
     (
         "Tx/Countdown",
@@ -287,7 +291,7 @@ pub const TX: &[(&str, &str)] = &[
     ),
     (
         "Tx/Reader",
-        "1f8f7a75dba31a9eb2a2d223edea1170d803bf5541090ebcda2b17a88c0e2880",
+        "19db0100f4978149b403851c2449fe4800a26d331be4f2c688bba824aac16271",
     ),
     (
         "Tx/Segments",

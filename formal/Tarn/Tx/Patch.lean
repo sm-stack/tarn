@@ -70,7 +70,8 @@ def conditions : Flow → List Nat
   | .choose _ p q | .loop _ p q => conditions p ++ conditions q
   | .branch _ p q r => conditions p ++ conditions q ++ conditions r
   | .read _ _ p | .write _ _ _ p | .log _ _ p | .method p | .arg _ _ p | .recover _ _ p | .ask _ _ _ p
-  | .look _ _ p | .code _ _ _ p | .create _ _ _ _ p | .reply _ _ p | .alias _ _ p => conditions p
+  | .look _ _ p | .code _ _ _ p | .create _ _ _ _ p | .reply _ _ p | .alias _ _ p
+  | .built _ _ _ _ _ p => conditions p
   | _ => []
 
 /-- An entry with the checks of condition `x` taken out too, and the plan
