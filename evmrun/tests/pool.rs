@@ -383,7 +383,8 @@ fn random_calls_agree_with_the_model() {
 
 /// The limit is made up: the one of EIP-170 is far above 3,211 B. Under the
 /// first the layouts for gas fit once they share code that calls run through,
-/// and under the second only those for size do, which may cost 35 gas more.
+/// and under the second only those for size do. What such a layout costs a call,
+/// the masks that it computes included, is part of what the build says.
 #[test]
 #[ignore = "requires the generated witness, run make -C tests/pool check"]
 fn a_pool_over_its_limit_agrees_with_the_model_for_the_gas_it_says() {
@@ -394,9 +395,9 @@ fn a_pool_over_its_limit_agrees_with_the_model_for_the_gas_it_says() {
         [3040, 2950].map(|limit| s.spawn(move || build(limit))).map(|built| built.join().expect("a build"))
     });
     assert!(!first.said.contains("layouts for size") && second.said.contains("again from the layouts for size"));
-    assert!(!first.said.contains("gas for the layout") && second.said.contains("at most, beside 35 gas for the layout:"));
+    assert!(!first.said.contains("of it for the layout") && second.said.contains("of it for the layout"), "{}", second.said);
 
-    for (built, limit, layout) in [(first, 3040, 0), (second, 2950, 35)] {
+    for (built, limit) in [(first, 3040), (second, 2950)] {
         let shared = series(|fee| placed(&built.code, fee));
 
         assert!(runtime.len() > limit && built.code.len() <= limit, "{}", built.said);
@@ -404,12 +405,12 @@ fn a_pool_over_its_limit_agrees_with_the_model_for_the_gas_it_says() {
         for ((id, old), (_, new)) in plain.iter().zip(&shared) {
             let (Some(old), Some(new)) = (old, new) else { continue };
             let more = *new as i64 - *old as i64;
-            let may = built.pays.get(id).copied().unwrap_or(0) + layout;
+            let may = built.pays.get(id).copied().unwrap_or(0);
             assert!(more <= may, "0x{id:08x}: {more} gas, where the build says {may}");
             most.entry(*id).and_modify(|m| *m = more.max(*m)).or_insert(more);
         }
-        println!("{} B for {} B, by method the most gas over the build for gas:", built.code.len(), runtime.len());
-        most.iter().for_each(|(id, more)| println!("  0x{id:08x}: {more}, shared code {}", built.pays.get(id).unwrap_or(&0)));
+        println!("{} B for {} B, by method the most gas over the build for gas, and what the build says:", built.code.len(), runtime.len());
+        most.iter().for_each(|(id, more)| println!("  0x{id:08x}: {more} of {}", built.pays.get(id).unwrap_or(&0)));
         assert!(most.values().any(|&more| more > 0));
     }
 }

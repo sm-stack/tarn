@@ -347,21 +347,34 @@ fn write_low(outdir: &str, name: &str, low: &str) {
     }
 }
 
-/// What each method pays for code that is shared to fit, or within what it may
-/// pay: none of it for a build that shares all it can. Layouts for size cost
-/// a call something by themselves, which `paid` does not count.
-fn fit_note(built: &codegen::Structured, done: &codegen::Outlined, before: usize, limit: usize, small: bool) -> Vec<String> {
+/// What each method pays at most in a frame that shares code to fit, or within
+/// what it may pay: none of it for a build that shares all it can. `gas` has
+/// the methods of the build for gas where this one starts from the layouts for
+/// size. What those cost, the masks that they compute included, is counted too.
+fn fit_note(built: &codegen::Structured, done: &codegen::Outlined, before: usize, limit: usize, gas: Option<&[codegen::Method]>, small: bool) -> Vec<String> {
     if done.paid.is_empty() { return Vec::new(); }
     let over = if limit > 0 && before > limit { format!(", over the limit of {limit} B") } else { String::new() };
-    let layout = if small { format!(", beside {} gas for the layout", codegen::SIZE_GAS) } else { String::new() };
+    let layout = if small && gas.is_none() { ", beside the layout for size" } else { "" };
     let mut lines = vec![format!("{} B for {before} B{over}. What a call that returns pays at most{layout}:", built.linked().len())];
-    let (pay, free): (Vec<_>, Vec<_>) = built.methods.iter().zip(&done.paid).partition(|(_, paid)| paid.calls > 0);
-    lines.extend(pay.iter().map(|(m, paid)| {
+    let mut free = 0;
+    for (k, (m, paid)) in built.methods.iter().zip(&done.paid).enumerate() {
+        // The ways are others where the two builds are of different graphs.
+        let laid = gas.map(|gas| gas.get(k).and_then(|old| m.dearer(old)));
+        let (way, turn) = laid.flatten().unwrap_or_default();
+        let unknown = laid == Some(None);
+        if paid.calls == 0 && way == 0 && turn == 0 && !unknown { free += 1; continue; }
         let name = m.selector.map_or("without a selector".into(), |id| format!("0x{id:08x}"));
-        let turn = if paid.turn > 0 { format!(", and {} in each turn", paid.turn) } else { String::new() };
-        format!("  {name}: {} gas{turn}, in {} places", paid.gas, paid.calls)
-    }));
-    lines.push(format!("  {} other methods: nothing", free.len()));
+        let turns = if paid.turn + turn > 0 { format!(", and {} in each turn", paid.turn + turn) } else { String::new() };
+        let shared = if paid.calls > 0 { format!(", in {} places", paid.calls) } else { String::new() };
+        let of_it = match (way, paid.calls) {
+            (0, _) => String::new(),
+            (_, 0) => " for the layout".into(),
+            _ => format!(", {way} of it for the layout"),
+        };
+        let not = if unknown { ", beside a layout with other ways" } else { "" };
+        lines.push(format!("  {name}: {} gas{of_it}{turns}{shared}{not}", paid.gas + way));
+    }
+    lines.push(format!("  {free} other methods: nothing"));
     lines
 }
 
@@ -1029,7 +1042,7 @@ fn hinted(kernel: &Kernel, path: &str, name: &str, opt: &codegen::Options, share
 /// fact each of its nodes stands for in the source, and the witness: per
 /// arithmetic instruction, in execution order, the node of that kernel it
 /// makes.
-fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Copies, placed: Option<&str>, first: &str, forms: &[(String, String)], hint: Option<&str>) {
+fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Copies, placed: Option<&str>, first: &str, forms: &[(String, String)], hint: Option<&str>, gas: Option<&[codegen::Method]>) {
     let text = read(path);
     let functions = parse_contract(&text);
     let pair_return = text.lines().any(|l| l == "PAIR_RETURN");
@@ -1117,7 +1130,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
         };
         println!("  [forms] kept: {}, over {} calls", if keep_called { "called" } else { "in place" }, opt.runs);
         write(format!("{outdir}/{name}.form"), if keep_called { "called\n" } else { "placed\n" });
-        let Some((built, lowered)) = (if keep_called { called } else { return lean(placed, outdir, name, opt, share, None, first, &[], None) }) else { unreachable!() };
+        let Some((built, lowered)) = (if keep_called { called } else { return lean(placed, outdir, name, opt, share, None, first, &[], None, None) }) else { unreachable!() };
         write(format!("{outdir}/{name}.gas"), built.model());
         write(format!("{outdir}/{name}.hex"), to_hex(&built.linked()));
         write_low(outdir, name, &lowered.low);
@@ -1268,7 +1281,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
         }
         // Layouts are compared as they are: the copies that are left are of
         // the best one.
-        let again = |opt: codegen::Options| lean(path, outdir, name, &opt, share, placed, first, forms, hint);
+        let again = |opt: codegen::Options, gas: Option<&[codegen::Method]>| lean(path, outdir, name, &opt, share, placed, first, forms, hint, gas);
         let (before, limit) = (built.linked().len(), if opt.fit > 0 { opt.fit.saturating_sub(opt.image).max(1) } else { 0 });
         let shared = if !ordered { Ok(Fitted::AsItIs) }
             else if opt.small && limit == 0 { built.outline(&Objective::size(opt)).map(|done| done.map_or(Fitted::AsItIs, Fitted::Shared)) }
@@ -1279,15 +1292,15 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
             // Layouts for size are the last resort: every method pays for one.
             Ok(Fitted::TooLarge(least)) if !opt.small => {
                 println!("  [fit] {least} B with all shared, over the limit of {limit} B: again from the layouts for size");
-                return again(codegen::Options { small: true, ..*opt });
+                return again(codegen::Options { small: true, ..*opt }, Some(&built.methods));
             }
             Ok(Fitted::TooLarge(least)) => {
                 println!("  [fit] {least} B at the least, over the limit of {limit} B: this is the build for gas");
-                return again(codegen::Options { small: false, fit: 0, ..*opt });
+                return again(codegen::Options { small: false, fit: 0, ..*opt }, None);
             }
             Err(why) => {
                 println!("  [outline] not used, this is the build for gas: {why}");
-                return again(codegen::Options { small: false, fit: 0, max_regress: 0, ..*opt });
+                return again(codegen::Options { small: false, fit: 0, max_regress: 0, ..*opt }, None);
             }
         };
         for id in opt.weights.iter().map(|w| w.0).filter(|id| ordered && !built.methods.iter().any(|m| m.selector == Some(*id))) {
@@ -1295,7 +1308,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
         }
         if let Some(done) = &outlined {
             println!("  [outline] {} bodies for {} calls, at most {} gas each", done.bodies, done.calls, done.gas);
-            fit_note(&built, done, before, limit, opt.small).iter().for_each(|line| println!("  [fit] {line}"));
+            fit_note(&built, done, before, limit, gas, opt.small).iter().for_each(|line| println!("  [fit] {line}"));
         }
         let sites = format!("{outdir}/{name}.sites");
         if let Some(done) = outlined {
@@ -1715,7 +1728,7 @@ fn main() {
             | "verify" | "inspect" | "export" | "ship" | "profile") => project::run(&args[1..]),
         Some("__candidate") if args.len() >= 4 => {
             report_broken();
-            lean(&args[2], &args[3], "code", &codegen::Options { project: true, ..options(&args[4..]) }, Copies { save_cost: true, ..sharing(&args[4..]) }, None, "called", &[], None)
+            lean(&args[2], &args[3], "code", &codegen::Options { project: true, ..options(&args[4..]) }, Copies { save_cost: true, ..sharing(&args[4..]) }, None, "called", &[], None, None)
         }
         Some("cascade-plan") => {
             let plan = read(&args[2]);
@@ -1731,7 +1744,7 @@ fn main() {
             let frames = read(&args[3]);
             println!("{}", frame_plan::plan(&given_graph(&args[2]), &frames.split_whitespace().collect::<Vec<_>>(), count(4).min(pack::CODE_LIMIT), opt.turns));
         }
-        Some("lean") => lean(&args[2], &args[3], &args[4], &options(&args[5..]), sharing(&args[5..]), placed(&args[5..]), first_form(&args[5..]), &or_refuse(forms(&args[5..])), hint_graph(&args[5..])),
+        Some("lean") => lean(&args[2], &args[3], &args[4], &options(&args[5..]), sharing(&args[5..]), placed(&args[5..]), first_form(&args[5..]), &or_refuse(forms(&args[5..])), hint_graph(&args[5..]), None),
         Some("evm") => evm(&args[2], &args[3], &args[4], &options(&args[5..])),
         Some("fragment") => fragment(&args[2], &args[3], &args[4], &options(&args[5..])),
         Some("mutants") => mutants(&args[2], &args[3], count(4), &args[5]),

@@ -246,7 +246,11 @@ reverts. The two presets are values of one type:
 
 The limits are for the layout. Code shared on a way that reverts is outside of
 them, in both presets: it is free in the price as well, and such a way can pay
-33 gas for each stretch of it. A way that returns pays for shared code out of
+33 gas for each stretch of it. So is a mask that `size` computes in place of a
+long PUSH, for 11 gas each time: every layout of that build has it, the first one
+too. A frame that comes to these layouts because it was over its limit is
+compared with the build for gas way by way (`fit_note`), and what the build says
+of a method has all of it. A way that returns pays for shared code out of
 what the layout left of its `max_regress`, and has no limit under `size` or in a
 frame over its limit of bytes.
 

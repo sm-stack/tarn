@@ -390,6 +390,15 @@ impl Method {
         self.beside(old).is_some_and(|mut each| each.all(|(new, old, reverts)| new <= old + if reverts { REVERT_ALLOWANCE } else { 0 }))
     }
 
+    /// What a way that returns and what a turn costs more than in `old`, at
+    /// most. None if the ways are not the same ones.
+    pub fn dearer(&self, old: &Self) -> Option<(u32, u32)> {
+        let each: Vec<_> = self.beside(old)?.collect();
+        let (ways, turns) = each.split_at(self.returns.len());
+        let most = |of: &[(u32, u32, bool)]| of.iter().filter(|way| !way.2).map(|way| way.0.saturating_sub(way.1)).max().unwrap_or(0);
+        Some((most(ways), most(turns)))
+    }
+
     /// Whether each way and turn costs what `objective` allows, where `kept`
     /// is the layout before this one and `first` the one gas alone chose.
     pub fn allowed(&self, kept: &Self, first: &Self, objective: &Objective) -> bool {
