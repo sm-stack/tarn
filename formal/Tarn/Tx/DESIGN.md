@@ -1129,6 +1129,10 @@ arithmetic has to be named.
 | [FieldProof](FieldProof.lean) | What a write to any `Field` leaves, with no simp set |
 | [Frame](Frame.lean), `tx_storage` | Opens the getters, setters, handles and slots that `storage!` and `struct!` define |
 | [Inverse](Inverse.lean), `Run.wp_forIn` | A loop by an invariant `I` and an exit predicate `Q` |
+| [Spec/Invariant](Spec/Invariant.lean), `tx_vc` | An invariant that each call of another contract finds and leaves, by parts of a method |
+| [Spec/May](Spec/May.lean) | `Gives`, what checked arithmetic answers if it does, and `Ran`, the same where it does |
+| [Spec/Methods](Spec/Methods.lean) | From a claim about each method to one about every call, and what a call with a given selector runs |
+| [Spec/Apart](Spec/Apart.lean), [Spec/Backed](Spec/Backed.lean) | Slots of a finite list of accounts, and a total that is the sum of what they hold |
 | [Triples](Triples.lean), `@[spec]` | The rules of `Rules` as `Std.WP` triples for `vcgen`, an experiment |
 
 **State a final claim as `Run.wp allowed ..` and never as a `Triple`.** The
@@ -1178,8 +1182,27 @@ split on `a = b`: `Separation.pair` there. A claim that holds either way
 splits on the slots and needs no hypothesis (`move_conservation`). Packed
 fields need none: their layout is literal and `simp` computes it.
 
-`Rules`, `Frame` and `Inverse` stay within `[propext, Quot.sound]`. `Triples`
-depends on `Classical.choice` through `Std.WP`. There is no rule for
+An invariant of a contract that calls others in the middle of a method is an
+`I` with `Does I cd P x Q` for each part of a method: from `P` the part ends
+with `Q`, and `I` holds wherever another contract runs. `tx_vc` goes
+through a part by its first step. A Spec marks what is true of the contract's
+own getters, setters and arithmetic with `@[tx_vc_rule]`, and gives what one
+method alone needs in brackets. A Spec cannot have a macro of its own: the
+scan of a project's sources refuses it. What is left are claims about words.
+`dispatch_all` then makes one claim of those about the methods, and
+`Run.wp_reentered` drops `I` from what is assumed of the callees.
+[Test/Tx/Spec](../../Test/Tx/Spec.lean) does this for two methods and
+[Morpho Blue](../../../benchmarks/morpho-blue/formal/Spec.lean) for the seventeen
+that are not views.
+
+A sum over accounts is over a list, `BackedOn`, whose premise `ApartOn` is about
+the slots of those accounts. Over all 2^160 addresses that premise would ask
+for a hash without any collision among them, which nobody claims of one. The list
+has to hold everyone that the calls at hand name.
+
+`Rules`, `Frame`, `Inverse` and the modules under `Spec` stay within
+`[propext, Quot.sound]`. `Triples` depends on `Classical.choice` through
+`Std.WP`. There is no rule for
 `delegate`, `callcode`, `gas`, `balance`, `codeSize`, `codeHash`, `codeWords`,
 `replyWord` or `relay`: unfold those, and `Run.wp` ranges over the answers.
 All of these are claims in the gasless model.
