@@ -42,6 +42,43 @@ keeping on the stack or in a reserved memory slot.
 The cost of an instruction includes the necessary operand arrangement.
 Counting arithmetic instructions alone misses this difference.
 
+### A name is no place
+
+A stateful source can name a word that only one side of a later fork reads, or
+that both do. Its graph then has the word before the fork. Written out at each
+use, the same source has it after. A name must not cost gas, so such a frame is
+laid out in both orders.
+
+`FGraph::first_use` walks the effects from the first and puts each word where
+it is first read. A word that both sides of a fork read, and nothing before it, is
+computed once on each side. What came before the fork is never computed again.
+Two kinds of words stay beside the effect whose answer they are made of:
+
+- One that is read once. A name is only for a word that is read twice, so no
+  name put it there.
+- The next index of a loop. The checker wants it before the words that the loop
+  starts from.
+
+`Shared::gather` gives the copies of one word one node in the witness, so the
+certificate has it once. A graph where no word stands before a fork that does
+not need it has no order by first use, and builds as if there were none. Nor has
+a stateless graph, with its loops and arrays: it has no effect to walk from. The
+loop of an action is a row of effects and is walked like the rest.
+
+Each order gets a whole search of its own, and `or_first_use` compares the ends.
+The form with shorter arithmetic is searched in each order too. Where its checks
+could not be laid out in the graph's order, they may be by first use, and then the
+build pays for a third search. For Morpho Blue that is the
+[longest](../../benchmarks/morpho-blue/README.md#the-three-passes-of-the-search).
+In one search the copy that leads after the first stage decides which one the
+later stages work on, and that cost `tests/deployer` 41 bytes. The frame by first
+use is the reference, as the one that its source has without names. The graph's
+own order replaces it only where no way through costs more.
+
+This is a rule of the search and no proof. A way through an `if` between two
+values is priced by its dearer side, so the cheaper one can get dearer unseen.
+[tx-gas.md](tx-gas.md) is what holds each path to its figure.
+
 ## Scheduling constraints
 
 The scheduler considers runs of pure operations and, where enabled,
