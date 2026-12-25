@@ -2390,6 +2390,56 @@ constructor, the code of created children and the other fork. The theorems depen
 [The bridge](../bridges/ethlib/README.md#what-the-premises-mean) defines each
 premise.
 
+#### Carry an invariant
+
+The theorems above are about one frame, and about the answers of other
+contracts they say nothing. An invariant of the storage needs more: whoever is
+called may call back in. With `--invariant` the audit also proves that an
+invariant of your Spec lasts through all of that in EthLib:
+
+```sh
+tarn audit --ethlib --invariant SafeSpec.Safe.open_upheld
+```
+
+The name is that of a theorem as `--claim` takes it, which ends in
+`Upholds ok I <entry>` ([Upholds](../formal/Tarn/Tx/Spec/Upholds.lean)):
+
+- `I` is the invariant, a claim about storage and transient storage.
+- `ok` picks the calls that keep it. `fun _ => True` is all of them. A contract
+  with mappings often needs that the slots named by the calldata differ.
+- `same`: `I` reads no more than the words of the storage.
+- `plain`: no picked call makes a DELEGATECALL or a CALLCODE. `tx_plain` proves
+  it of a method.
+- `ends`: a picked call that starts with `I` ends with it, if each call that it
+  makes with `I` comes back with it (`Preserves I`). `tx_vc` proves it method
+  by method.
+
+`open_upheld` in [SafeSpec](../tests/router/vault/formal/SafeSpec.lean) is a
+short one. The theorem may have parameters, which stay in front. The audit
+writes `EthlibInvariant.lean` beside `EthlibAudit.lean`, with two theorems:
+
+| Theorem | What it says |
+| --- | --- |
+| `invariant_message` | Any message of EthLib, whoever sends it and however deep it calls, leaves `I` true of the contract's storage if it finds it so. One that fails does too |
+| `invariant_frame` | So does a frame of the contract that succeeds |
+
+Nothing is assumed of the other contracts. The premises are about the messages
+that reach yours, at any depth (`Picked`): each runs the audited code, `ok`
+holds of the call that it is, and for a code with `Tx.recover` ecrecover is at
+address 1. In that call the hash is EthLib's Keccak-256, so where `ok` asks that
+slots differ, it asks it of real hashes. `Spares` says that the contract is
+there and that the message creates none at its address. `--ethlib=assume` has no
+such theorems, since its premises would be asked of every frame inside.
+
+The audit prints the invariant's theorem and the one about messages. Read what
+`ok` says there: one that holds of no call makes both empty. A Spec shows that it
+is not, as `sites_hold` does for Morpho Blue.
+
+An audit takes one invariant. Several of one contract are best stated as one
+structure, as `Solid` of [Morpho Blue](../benchmarks/morpho-blue/README.md) is.
+Its module is replayed with `--fresh` on its own, beside the usual replay, and
+then the two last modules over both.
+
 ### How the replay works
 
 A normal audit checks the compiled theorem type and uses

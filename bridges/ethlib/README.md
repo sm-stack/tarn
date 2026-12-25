@@ -668,6 +668,10 @@ At Glamsterdam `Template` needs `Modest`, which no scan with closed calls
 proves. `Tiny` asks the same only of frames with `Native`, so here the scan
 proves it for code that calls ecrecover too, if it creates no contract.
 
+`tarn audit --ethlib --invariant <Module.theorem>` writes both for a project, in
+`EthlibInvariant.lean`. [This](audit/VaultInvariant.lean) is what it proves of
+the vault below.
+
 ### A vault under a lock
 
 [Vault](examples/BridgeExamples/Vault.lean) applies this to the ether vault of

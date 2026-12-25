@@ -90,6 +90,9 @@ deployed bytes given, with Verified.code. Refuses code over 24,576 B (EIP-170).
   --ethlib[=assume]  Stateful projects: also carry the theorem to frames of Ethereum's EthLib.
                      With =assume, closed STATICCALLs and code copies stay premises
   --fork F           With --ethlib, osaka (default) or glamsterdam
+  --invariant <Module.theorem>
+                     With --ethlib, also carry an invariant that a Spec proves of the source
+                     (Tarn.Tx.Upholds) to every message that EthLib runs
 
 These read, and replay no proof:
   --summary          The ABI routing table, the entry, its axioms and safety notes. For a module

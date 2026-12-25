@@ -331,7 +331,8 @@ fn needed(sources: &[(PathBuf, String)]) -> Vec<&PathBuf> {
 
 impl TxProject {
     pub(super) fn execute(mut self, cmd: &str, args: &[String], look: Option<cli::Look>) -> Result<()> {
-        let (target, args) = if cmd == "audit" { ethlib::Target::take(args).map_err(|e| usage(e.to_string()))? } else { (None, args.to_vec()) };
+        let (invariant, args) = if cmd == "audit" { ethlib::Invariant::take(args).map_err(|e| usage(e.to_string()))? } else { (None, args.to_vec()) };
+        let (target, args) = if cmd == "audit" { ethlib::Target::take(&args).map_err(|e| usage(e.to_string()))? } else { (None, args) };
         // What follows `--` is for Forge.
         let split = args.iter().position(|a| a == "--").filter(|_| matches!(cmd, "test" | "deploy"));
         let (args, own) = split.map_or((&args[..], &[][..]), |at| (&args[..at], &args[at + 1..]));
@@ -361,7 +362,7 @@ impl TxProject {
             ("deploy", ..) => self.deploy(&deployment.expect("parsed above"), own),
             ("audit", Some(cli::Look::Summary(module)), _) => inspect::tx(module.as_deref().unwrap_or("Main")),
             ("audit", Some(cli::Look::Expanded(name)), _) => inspect::tx_expanded(name.as_ref().unwrap_or(&self.entry)),
-            ("audit", _, Some(target)) => self.refine(supplied, target),
+            ("audit", _, Some(target)) => self.refine(supplied, target, invariant.as_ref()),
             ("audit", ..) => self.prove(supplied, true, false).map(drop),
             _ => Err(usage(cli::HELP)),
         };
@@ -520,11 +521,12 @@ impl TxProject {
     }
 
     /// The audit, then its theorem on frames of EthLib.
-    fn refine(&self, supplied: Option<Vec<u8>>, target: ethlib::Target) -> Result<()> {
+    fn refine(&self, supplied: Option<Vec<u8>>, target: ethlib::Target, invariant: Option<&ethlib::Invariant>) -> Result<()> {
         // What needs no proof is refused before one, which takes longer.
         let built = Path::new("../out/Witness.hex").exists().then(|| audit::input("../out/Witness.hex")).transpose()?;
         built.as_ref().map_or(Ok(()), |bytes| self.sized(bytes))?;
         let sources = ethlib::Sources::find()?;
+        invariant.map_or(Ok(()), |given| given.exists())?;
         if let Some(note) = target.note(self.fork) {
             eprintln!("{note}");
         }
@@ -539,7 +541,7 @@ impl TxProject {
         let (code, tail) = self.parts(&bytes)?;
         let files = [self.module("Witness"), self.module("Creation")];
         let claim = audit::Claim { code, embedded: &tail, immutables: self.immutables, creation: creation.as_ref(), files: &files, export: false };
-        ethlib::audit(&sources, target, &self.name, &self.entry, &claim, &report)
+        ethlib::audit(&sources, target, invariant, &self.name, &self.entry, &claim, &report)
     }
 
     /// Compare a runtime with the build. Deployed code carries its immutable
