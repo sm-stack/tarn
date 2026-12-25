@@ -76,7 +76,7 @@ private def bound (i v : Nat) : Walk Unit := do
 private def image (m : Match) (st : Seen) (x : Nat) : Nat :=
   st.same.foldl (fun t p => if p.1 == x then min t (m.at_ p.2) else if p.2 == x then min t (m.at_ p.1) else t) (m.at_ x)
 
-private def rename (f : Nat → Nat) : Kernel.Node → Kernel.Node
+def rename (f : Nat → Nat) : Kernel.Node → Kernel.Node
   | .op o xs => .op o (xs.map f)
   | .read x => .read (f x)
   | .keccak xs => .keccak (xs.map f)
@@ -174,7 +174,7 @@ private def bind (v j : Nat) (p : Path) : Walk (Nat × Path) := do
   return (t,{p with st})
 
 /-- Nodes and words with other numbers. -/
-private def Flow.map (f : Nat → Nat) : Flow → Flow
+def Flow.map (f : Nat → Nat) : Flow → Flow
   | .read q j p => .read (q.map f) (f j) (Flow.map f p)
   | .write t x y p => .write t (f x) (f y) (Flow.map f p)
   | .log d ts p => .log (d.map f) (ts.map f) (Flow.map f p)
@@ -389,13 +389,13 @@ private partial def drop (dead : Nat → Bool) : Flow → Plan → Flow × Plan
     | b => (b,.step lo hi s p q)
   | b,.done => (b,.done)
 
-private def args : Kernel.Node → List Nat
+def args : Kernel.Node → List Nat
   | .op _ xs | .keccak xs | .hash xs _ => xs
   | .read x => [x]
   | _ => []
 
 /-- The nodes that a flow names, and the words only a read binds. -/
-private def named : Flow → List Nat × List Nat
+def named : Flow → List Nat × List Nat
   | .read q j p => let (a,b) := named p; (q.args ++ a,j::b)
   | .write _ x y p => on [x,y] p
   | .log d ts p => on (d ++ ts) p
@@ -498,7 +498,7 @@ def guess (a : Entry) (form : List Nat := []) (merged : Option (List Nat) := non
 
 /-- For the address of each call whether the checker of the code sees that
     it is below 2^160. -/
-private def near (g : Nodes) (f : Flow) (fs : List Nat) : List Bool :=
+def near (g : Nodes) (f : Flow) (fs : List Nat) : List Bool :=
   let c := bare g
   match f with
   | .ask q _ j p => (narrow c q.addr || fs.contains q.addr) :: near g p (kept g [j] fs)
@@ -515,7 +515,7 @@ private def near (g : Nodes) (f : Flow) (fs : List Nat) : List Bool :=
   | .arg _ j p | .recover _ j p | .look _ j p | .reply _ j p | .alias _ j p => near g p (kept g [j] fs)
   | _ => []
 
-private def calls : Flow → List Nat
+def calls : Flow → List Nat
   | .ask q _ _ p => q.addr :: calls p
   | .choose _ a b | .loop _ a b => calls a ++ calls b
   | .branch _ a b p => calls a ++ calls b ++ calls p
@@ -523,13 +523,14 @@ private def calls : Flow → List Nat
   | .look _ _ p | .code _ _ _ p | .create _ _ _ _ p | .reply _ _ p | .alias _ _ p => calls p
   | _ => []
 
-def find (a : Entry) : Except String Result := do
+/-- The simpler entry for `a`. The nodes `fixed` keep their form as well. -/
+def find (a : Entry) (fixed : List Nat := []) : Except String Result := do
   let wide (r : Result) := ((calls a.body).zip (near r.entry.nodes r.entry.body [])).filterMap fun (x,ok) =>
     if ok then none else some x
   -- Equal nodes are one at first, so that a test is found again. Then only
   -- those that led to something are, and the optimizer decides on the others.
   let first ← guess a
-  let mut form := wide first
+  let mut form := fixed ++ wide first
   let mut r ← guess a form first.asked
   for _ in [0:3] do
     let more := wide r
