@@ -29,7 +29,7 @@ pub(crate) use options::work_done;
 pub use objective::Objective;
 pub use ops::{GLAMSTERDAM_BYTE, OSAKA_BYTE};
 pub use options::{DROPS, EITHER, FORMS, form, LOOPING, ARMS, deeper, order_untried, others, stricter, wider, worked, Options};
-pub use structured::{emit_structured, link, try_link, Fitted, Method, Outlined, Paid, Structured};
+pub use structured::{emit_structured, link, try_link, Callee, Entered, Fitted, Method, Outlined, Paid, Structured};
 
 use beam::{run_with, Chunk, State};
 use builder::Builder;

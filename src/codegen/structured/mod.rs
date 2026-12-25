@@ -101,6 +101,8 @@ pub(super) use meets::{joined, joins};
 mod outline;
 pub use outline::{Fitted, Outlined, Paid};
 mod passes;
+mod region;
+pub use region::{Callee, Entered};
 mod polarity;
 mod direct;
 mod exits;

@@ -64,6 +64,8 @@ pub(super) enum Item {
 pub(super) enum Site {
     Ref(usize),
     Rom(usize),
+    /// Where the region starts, which is a label once it is there.
+    Region,
 }
 
 impl Item {
@@ -99,6 +101,10 @@ impl Item {
         matches!(self.op(), 0x00 | 0x56 | 0xf3 | 0xfd | 0xfe | 0xff)
     }
 }
+
+/// Added to `Step::above` in the region and at the jumps into it. It is no
+/// body, so `Layout.sites` does not name its instructions.
+const REGION: usize = 1 << 20;
 
 /// An instruction and, in a body, how many words lie above the return address.
 #[derive(Clone, PartialEq, Debug)]
@@ -220,13 +226,32 @@ pub enum Fitted {
 }
 
 impl Structured {
-    /// Share what the code holds more than once. None where nothing is. With
-    /// an error the code is as it was.
-    pub fn outline(&mut self, objective: &Objective) -> Result<Option<Outlined>, String> {
-        if self.fixed() { return Ok(None); }
-        let mut program = Program::read(self)?;
+    /// Put the code of the region that this enters after it, if there is one,
+    /// and share what the code holds more than once. None where it stays as it
+    /// was. With an error it does too.
+    pub fn outline(&mut self, objective: &Objective, region: Option<Entered>) -> Result<Option<Outlined>, String> {
+        if self.fixed(region) { return Ok(None); }
+        let mut program = self.program(region)?;
         let done = program.share(&mut Sharing::all(objective));
-        self.take(&program, done)
+        self.take(&program, done, region)
+    }
+
+    /// What a caller has to know of this code, the frame of a region.
+    pub fn callee(&self, args: usize) -> Result<Callee, String> {
+        let (_, peak) = Program::read(self)?.follow(args)?;
+        Ok(Callee { args, peak, gas: u32::try_from(self.gas).map_err(|_| "a region costs too much")? })
+    }
+
+    /// The code, with that of the region that it enters after it.
+    fn program(&self, region: Option<Entered>) -> Result<Program, String> {
+        let mut program = Program::read(self)?;
+        if let Some((region, callee)) = region {
+            if !region.calls.is_empty() || !region.refs.is_empty() || !region.rom.is_empty() || region.relocs.iter().any(|r| r.kind != RelocKind::Recover) {
+                return Err("a region has a call or data of its own".into());
+            }
+            program.enter(Program::read(region)?, callee.args)?;
+        }
+        Ok(program)
     }
 
     /// Share no more than it takes for the linked code to have at most `limit`
@@ -234,12 +259,13 @@ impl Structured {
     /// it a byte is worth what it takes, so the least price at which the code
     /// fits is used and not that of `objective`. Within the limit a copy is
     /// shared at the given price, and only so far as `max_regress` leaves each
-    /// method something to pay.
-    pub fn fit(&mut self, objective: &Objective, limit: usize) -> Result<Fitted, String> {
-        let over = limit > 0 && self.linked().len() > limit;
-        if self.fixed() { return Ok(if over { Fitted::TooLarge(self.linked().len()) } else { Fitted::AsItIs }); }
-        if !over && objective.max_regress == 0 { return Ok(Fitted::AsItIs); }
-        let mut whole = Program::read(self)?;
+    /// method something to pay. A `region` is there in any case.
+    pub fn fit(&mut self, objective: &Objective, limit: usize, region: Option<Entered>) -> Result<Fitted, String> {
+        let alone = self.linked().len();
+        if self.fixed(region) { return Ok(if limit > 0 && alone > limit { Fitted::TooLarge(alone) } else { Fitted::AsItIs }); }
+        if region.is_none() && objective.max_regress == 0 && (limit == 0 || alone <= limit) { return Ok(Fitted::AsItIs); }
+        let mut whole = self.program(region)?;
+        let over = limit > 0 && self.linked_as(&whole) > limit;
         let weights = weights(self, objective);
         whole.passed(self, &weights);
         let calls = weights.iter().sum::<u64>().max(1);
@@ -252,7 +278,7 @@ impl Structured {
         if !over {
             let left = self.methods.iter().map(|m| objective.max_regress.saturating_sub(m.paid)).chain([objective.max_regress]).collect();
             let (program, done) = share(objective.byte_gas, Some(left));
-            return Ok(self.take(&program, done)?.map_or(Fitted::AsItIs, Fitted::Shared));
+            return Ok(self.take(&program, done, region)?.map_or(Fitted::AsItIs, Fitted::Shared));
         }
         // What the calls pay for a price, if the code then fits.
         let fits = |byte_gas: u128| {
@@ -278,17 +304,17 @@ impl Structured {
             }
         }
         let (program, done) = share(best.expect("a price at which it fits").1, None);
-        Ok(self.take(&program, done)?.map_or(Fitted::AsItIs, Fitted::Shared))
+        Ok(self.take(&program, done, region)?.map_or(Fitted::AsItIs, Fitted::Shared))
     }
 
     /// Nothing in it can move: a table of jump targets would have to as well.
-    fn fixed(&self) -> bool {
-        self.objects || !self.calls.is_empty() || self.marks.iter().any(|(_, mark)| matches!(mark, Mark::Ways(_)))
+    fn fixed(&self, region: Option<Entered>) -> bool {
+        self.objects || self.calls.is_empty() != region.is_none() || self.marks.iter().any(|(_, mark)| matches!(mark, Mark::Ways(_)))
     }
 
     /// Take `program` in place of the code, where it shares anything.
-    fn take(&mut self, program: &Program, done: Outlined) -> Result<Option<Outlined>, String> {
-        if done.bodies == 0 { return Ok(None); }
+    fn take(&mut self, program: &Program, done: Outlined, region: Option<Entered>) -> Result<Option<Outlined>, String> {
+        if done.bodies == 0 && region.is_none() { return Ok(None); }
         let mut new = self.clone();
         let sites = new.replace(program)?;
         *self = new;
@@ -305,8 +331,9 @@ impl Structured {
         }
         sites.sort_unstable();
         // `depth::frame` saw the code before a call had words of its own.
-        depth::shared(&self.code, &sites)?;
-        Ok(sites.iter().map(|(pc, above)| format!("{pc} {above}\n")).collect())
+        let all: Vec<_> = sites.iter().map(|&(pc, above)| (pc, above % REGION)).collect();
+        depth::shared(&self.code, &all)?;
+        Ok(sites.iter().filter(|(_, above)| *above < REGION).map(|(pc, above)| format!("{pc} {above}\n")).collect())
     }
 
     /// How many bytes `outline` would leave.
@@ -332,7 +359,8 @@ impl Program {
     fn read(built: &Structured) -> Result<Self, String> {
         let whole = built.relocs.iter().filter(|r| r.kind == RelocKind::Recover).map(|r| r.at).collect();
         let data = built.refs.iter().map(|&(at, offset)| (at, Site::Ref(offset)))
-            .chain(built.rom.iter().enumerate().flat_map(|(k, (_, sites))| sites.iter().map(move |&at| (at, Site::Rom(k))))).collect();
+            .chain(built.rom.iter().enumerate().flat_map(|(k, (_, sites))| sites.iter().map(move |&at| (at, Site::Rom(k)))))
+            .chain(built.calls.iter().map(|&(at, _)| (at, Site::Region))).collect();
         let jumps = built.jumps.iter().map(|&at| (at, 2)).chain(built.thin.iter().map(|&at| (at, 1))).collect();
         Program::parse(&built.code, &jumps, &whole, &data)
     }
@@ -390,6 +418,7 @@ impl Program {
         let bytes = self.bytecode()?;
         // The model and the relocations name places of the code before.
         (built.marks, built.loops_at, built.thin) = Default::default();
+        built.calls.clear();
         built.rom.iter_mut().for_each(|(_, sites)| sites.clear());
         built.refs.clear();
         built.methods.iter_mut().for_each(|m| m.entry = None);
@@ -397,10 +426,103 @@ impl Program {
             match site {
                 Site::Ref(offset) => built.refs.push((at, offset)),
                 Site::Rom(k) => built.rom[k].1.push(at),
+                Site::Region => return Err("a jump into no region".into()),
             }
         }
         (built.code, built.jumps, built.relocs) = (bytes.code, bytes.jumps, bytes.relocs);
         Ok(bytes.sites)
+    }
+
+    /// Follow the frame of a region with `args` arguments. For each instruction
+    /// from which it can still go back, how many words lie above the return
+    /// address there, and the most words on the stack.
+    fn follow(&self, args: usize) -> Result<(Vec<Option<usize>>, usize), String> {
+        #[derive(Clone, Copy, PartialEq)]
+        enum Word { Any, Back, Label(usize) }
+        let mut above: Vec<Option<usize>> = vec![None; self.steps.len()];
+        let mut from: Vec<(usize, usize)> = Vec::new();
+        let mut returns: Vec<bool> = vec![false; self.steps.len()];
+        let mut mixed = Vec::new();
+        let mut stack = vec![Word::Any; args];
+        stack.push(Word::Back);
+        let (mut peak, mut todo) = (stack.len(), vec![(0, stack)]);
+        while let Some((mut at, mut stack)) = todo.pop() {
+            loop {
+                let step = self.steps.get(at).ok_or("a region runs past its end")?;
+                let here = stack.iter().rev().position(|&w| w == Word::Back).unwrap_or(REGION);
+                if let Some(known) = above[at] {
+                    if known != here { mixed.push(at); }
+                    break;
+                }
+                above[at] = Some(here);
+                let (take, give) = step.item.words().ok_or("unknown stack effect in a region")?;
+                let below = stack.len().checked_sub(take).ok_or("stack underflow in a region")?;
+                let top = stack.last().copied();
+                match step.item.op() {
+                    0x80..=0x8f => stack.push(stack[below]),
+                    0x90..=0x9f => { let last = stack.len() - 1; stack.swap(below, last); }
+                    _ => {
+                        stack.truncate(below);
+                        stack.resize(below + give, Word::Any);
+                    }
+                }
+                if let Item::Push(label) = step.item { *stack.last_mut().expect("the label") = Word::Label(label); }
+                peak = peak.max(stack.len());
+                if matches!(step.item.op(), 0x56 | 0x57) {
+                    match top {
+                        Some(Word::Label(label)) => {
+                            from.push((at, self.dest[label]));
+                            todo.push((self.dest[label], stack.clone()));
+                        }
+                        Some(Word::Back) if step.item.op() == 0x56 && stack.is_empty() => returns[at] = true,
+                        _ => return Err("a region jumps to no label".into()),
+                    }
+                }
+                if step.item.ends() { break; }
+                from.push((at, at + 1));
+                at += 1;
+            }
+        }
+        loop {
+            let more: Vec<usize> = from.iter().filter(|&&(a, b)| returns[b] && !returns[a]).map(|&(a, _)| a).collect();
+            if more.is_empty() { break; }
+            more.into_iter().for_each(|a| returns[a] = true);
+        }
+        if returns.first() != Some(&true) { return Err("a region that never goes back".into()); }
+        if mixed.iter().any(|&at| returns[at]) || above.iter().zip(&returns).any(|(above, back)| *back && *above == Some(REGION)) {
+            return Err("a region has its return address at two depths, or nowhere".into());
+        }
+        Ok((above.into_iter().zip(returns).map(|(above, back)| above.filter(|_| back)).collect(), peak))
+    }
+
+    /// Append the frame of a region and have each `Enter` jump there.
+    fn enter(&mut self, mut region: Program, args: usize) -> Result<(), String> {
+        let (above, _) = region.follow(args)?;
+        let labels = self.dest.len();
+        if region.steps.first().map(|step| &step.item) == Some(&Item::Code(vec![0x5b])) {
+            region.steps[0].item = Item::Dest(region.label());
+        }
+        let Some(&Item::Dest(entry)) = region.steps.first().map(|step| &step.item) else { return Err("a region starts with no JUMPDEST".into()) };
+        for at in 0..self.steps.len() {
+            if self.steps[at].item == Item::Data(Site::Region) {
+                self.steps[at].item = Item::Push(labels + entry);
+                self.steps[at + 1] = Step { item: Item::Hop, above: Some(REGION) };
+            }
+        }
+        for (step, above) in region.steps.into_iter().zip(above) {
+            let item = match step.item {
+                Item::Push(label) => Item::Push(labels + label),
+                Item::Dest(label) => Item::Dest(labels + label),
+                Item::Code(bytes) if bytes == [0x56] && above == Some(0) => Item::Hop,
+                item => item,
+            };
+            self.steps.push(Step { item, above: above.map(|n| REGION + n) });
+        }
+        // `passed` finds what passes the steps of the region.
+        self.by.resize(self.steps.len(), 0);
+        self.dest.resize(labels + region.dest.len(), usize::MAX);
+        self.index();
+        Ok(())
     }
 
     fn bytecode(&self) -> Result<Bytes, String> {
