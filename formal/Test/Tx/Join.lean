@@ -16,7 +16,7 @@ private def witness : Witness :=
 
 /-- Whether the search finds spans and joins that the checker takes. -/
 private def found (code : List Nat) : Bool :=
-  match discover entry witness code (layout []) entry.body (cut 0 []) none with
+  match discover entry witness code (layout []) none entry.body (cut 0 []) none with
   | .ok d => accepts entry witness (layout d.spans d.joins) code
   | .error _ => false
 
@@ -59,7 +59,7 @@ theorem skips_run (cd pre) : Tarn.EVM.Runs cd pre jumps (skips.run cd pre) ∧ T
 #guard_msgs in #print axioms skips_run
 
 -- The search finds the first one's spans.
-#guard match discover skips skipsWitness jumps (layout []) skips.body (cut 0 []) none with
+#guard match discover skips skipsWitness jumps (layout []) none skips.body (cut 0 []) none with
   | .ok d => takes (layout d.spans d.joins) jumps
   | .error _ => false
 -- The join is a byte before or after, has a word more, or says something of memory.

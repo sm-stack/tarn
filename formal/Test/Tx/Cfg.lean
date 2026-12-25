@@ -31,7 +31,7 @@ private def Case.ok (c : Case) : Bool := c.p.accepts c.w c.l (table c.is) c.code
 private def case (p : Program) (tags : List Tag) (is : List Info) (code : List Nat) : Case :=
   let w := witness p.nodes tags
   ⟨p,w,is,code,layout <| (p.blocks.zip is).flatMap fun (b,i) =>
-    match discover ⟨p.nodes,b.body⟩ w code (i.layout (layout [])) b.body i.entry i.out none i.low with
+    match discover ⟨p.nodes,b.body⟩ w code (i.layout (layout [])) none b.body i.entry i.out none i.low with
     | .ok d => d.spans
     | .error _ => []⟩
 
