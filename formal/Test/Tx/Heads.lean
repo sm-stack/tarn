@@ -22,12 +22,13 @@ private def first (n : Nat) (s : Slots) (ids : List Nat) : List (List Tag) := Id
     out := tags :: out
   return out.reverse
 
-/-- Each slot with each word that is not taken yet, and then without one. -/
+/-- Each slot without a word, and then with each that is not taken yet, the last
+    one first. -/
 private def every : List (Tag × List (Nat × Tag)) → List Nat → List (List Tag)
   | [],_ => [[]]
   | (a,names)::rest,ids =>
-    (names.filter (ids.contains ·.1)).flatMap (fun (i,t) => (every rest (ids.erase i)).map (t::·)) ++
-      (every rest ids).map (a::·)
+    (every rest ids).map (a::·) ++
+      (names.filter (ids.contains ·.1)).reverse.flatMap fun (i,t) => (every rest (ids.erase i)).map (t::·)
 
 private def named (tags : List Tag) : Nat := (tags.filter fun | .is _ => true | _ => false).length
 
