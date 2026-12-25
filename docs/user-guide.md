@@ -887,7 +887,8 @@ an error if the proof rests on an axiom other than `propext`, `Quot.sound`
 and `Classical.choice`. `--strict-axioms`, which claims in `Verified` always
 have, refuses `Classical.choice` too, and also an edited pinned module among
 the imports, a definition of Tarn in the statement that no pin covers and a
-toolchain other than the library's. It replays no proof, which a plain
+toolchain other than the library's. `lean-toolchain` has to name the pinned
+Lean for every claim. It replays no proof, which a plain
 `tarn audit` does for the theorems listed in `Tarn.toml`.
 
 The **Safety notes (unchecked & wrapping)** section points to source

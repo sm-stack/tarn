@@ -554,6 +554,14 @@ fn parallel<T: Send, U: Send>(jobs: usize, tasks: Vec<T>, run: impl Fn(T) -> U +
     })
 }
 
+/// Lake, which is not to write the toolchain of a dependency into the project's
+/// `lean-toolchain` and have elan fetch and run it.
+fn lake_command() -> Command {
+    let mut cmd = Command::new("lake");
+    cmd.arg("--keep-toolchain");
+    cmd
+}
+
 fn lake(args: &[&str]) -> Result<()> {
     // Lean 4.36 can crash in findOLean when concurrent replay tasks
     // release shared import regions (observed on both macOS and Linux).
@@ -562,12 +570,12 @@ fn lake(args: &[&str]) -> Result<()> {
     if let ["env", "leanchecker", modules @ ..] = args {
         if modules.len() > 1 && modules.iter().all(|m| !m.starts_with('-')) {
             for module in modules {
-                run_command(Command::new("lake").args(["env", "leanchecker", *module]))?;
+                run_command(lake_command().args(["env", "leanchecker", *module]))?;
             }
             return Ok(());
         }
     }
-    run_command(Command::new("lake").args(args)).map(drop)
+    run_command(lake_command().args(args)).map(drop)
 }
 
 /// The definition behind an entry: the wrapper of its methods where there is one.
@@ -791,7 +799,7 @@ roots = {roots}
         // An older library has no such module.
         progress::lake_build(&["+Tarn.Surface.PreludeBlame"]).ok()?;
         // Its own errors are those that brought us here.
-        Command::new("lake").args(["env", "lean", "Blame.lean"]).output().ok()?;
+        lake_command().args(["env", "lean", "Blame.lean"]).output().ok()?;
         let found = fs::read_to_string("Blame.out").ok()?;
         let places: Vec<_> = found.lines().filter_map(|l| l.split_once(' ')).map(|(at, name)| (at.to_owned(), name.to_owned())).collect();
         (!places.is_empty()).then_some(places)

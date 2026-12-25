@@ -9,7 +9,7 @@ use super::*;
 
 /// The directories of a search path in the package `dir` that exist.
 pub(super) fn search_path(dir: &Path, variable: &str) -> Result<Vec<PathBuf>> {
-    let paths = run_command(Command::new("lake").current_dir(dir).args(["env", "printenv", variable]))?;
+    let paths = run_command(lake_command().current_dir(dir).args(["env", "printenv", variable]))?;
     let mut dirs: Vec<PathBuf> = env::split_paths(String::from_utf8(paths)?.trim())
         .filter_map(|p| p.canonicalize().ok())
         .collect();
@@ -40,7 +40,7 @@ pub(super) fn sources(dir: &Path, modules: &[&str], dirs: &[PathBuf]) -> Result<
         files.push(path.canonicalize()?);
     }
     let targets = modules.iter().map(|name| format!("+{name}:lean"));
-    let out = String::from_utf8(run_command(Command::new("lake").current_dir(dir).arg("query").args(targets))?)?;
+    let out = String::from_utf8(run_command(lake_command().current_dir(dir).arg("query").args(targets))?)?;
     let compiled: Vec<_> = out.lines().collect();
     if compiled.len() != modules.len() {
         return Err(format!("lake query named {} sources for {} modules", compiled.len(), modules.len()).into());

@@ -82,7 +82,7 @@ impl Pool {
         // Check Lake's transitive inputs concurrently on a warm build. Only
         // serialize C builds, so a debug client's hashing of the executable
         // cannot stall unrelated cache hits in other projects.
-        if run_command(Command::new("lake").current_dir(formal).args([
+        if run_command(lake_command().current_dir(formal).args([
             "--no-build",
             "build",
             "tarn-gen-worker",
@@ -97,7 +97,7 @@ impl Pool {
                 .open(formal.join(".lake/tarn-gen-worker.lock"))?;
             lock.lock()?;
             run_command(
-                Command::new("lake")
+                lake_command()
                     .current_dir(formal)
                     .args(["build", "tarn-gen-worker"]),
             )?;
@@ -227,7 +227,7 @@ import Tarn.Gen.GenBundle
             ),
         )?;
         run_command(
-            Command::new("lake")
+            lake_command()
                 .current_dir(work)
                 .args(["env", "lean"])
                 .arg(check),

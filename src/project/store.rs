@@ -296,7 +296,7 @@ impl Entry {
             if worker {
                 targets.push("tarn-gen-worker".into());
             }
-            run_command(Command::new("lake").current_dir(formal).arg("build").args(targets)).map(drop)
+            run_command(lake_command().current_dir(formal).arg("build").args(targets)).map(drop)
         })
     }
 

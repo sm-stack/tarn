@@ -364,7 +364,8 @@ required packages are held to the same, the library to the `lakefile.toml` of
 the checkout that this `tarn` was built from. Only `tarn` may be a git
 dependency, of its own repository. Before the first call of Lake or Lean,
 `lean-toolchain` has to name the pinned toolchain, since elan fetches and runs
-whatever it names. Audit then asks Lake which file each module is compiled
+whatever it names. That of a required package is held to the same, and every
+Lake is started by `lake_command`, which keeps it from changing the file. Audit then asks Lake which file each module is compiled
 from (`origin.rs`), those that a Spec of `--invariant` reaches included.
 Extend the list only for a key that cannot change what is compiled or how.
 Two things stay outside. A `rev` of the library is trusted when Lake fetches

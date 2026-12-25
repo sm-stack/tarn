@@ -248,7 +248,7 @@ fn within_limit(cmd: &mut Command, limit: Option<Duration>) -> Result<Option<std
 /// Lean itself, with the paths Lake gives it. `lake env` would run it as a
 /// child that outlives a kill.
 fn lean() -> Result<Command> {
-    let env = String::from_utf8(run_command(Command::new("lake").args(["env", "printenv"]))?)?;
+    let env = String::from_utf8(run_command(lake_command().args(["env", "printenv"]))?)?;
     let value = |name: &str| env.lines().find_map(|l| l.strip_prefix(name)?.strip_prefix('=')).ok_or(format!("Lake sets no {name}"));
     let mut lean = Command::new(Path::new(value("LEAN_SYSROOT")?).join("bin/lean"));
     lean.env("LEAN_PATH", value("LEAN_PATH")?);
