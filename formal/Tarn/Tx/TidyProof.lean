@@ -824,21 +824,21 @@ end steps
 section maps
 variable {f A B : Nat → Nat}
 
-private theorem map_same : ∀ {xs : List Nat}, (∀ x ∈ xs, A x = B (f x)) → (xs.map f).map B = xs.map A
+theorem map_same : ∀ {xs : List Nat}, (∀ x ∈ xs, A x = B (f x)) → (xs.map f).map B = xs.map A
   | [],_ => rfl
   | x::xs,h => by
     rw [List.map_cons,List.map_cons,List.map_cons,h x List.mem_cons_self,map_same fun y hy => h y (List.mem_cons_of_mem _ hy)]
 
-private theorem read_map {cd s ex} {q : Read} (h : ∀ x ∈ q.args, A x = B (f x)) : (q.map f).get cd s ex B = q.get cd s ex A := by
+theorem read_map {cd s ex} {q : Read} (h : ∀ x ∈ q.args, A x = B (f x)) : (q.map f).get cd s ex B = q.get cd s ex A := by
   cases q <;> first | rfl | (simp only [Read.map,Read.get]; rw [h _ (List.mem_singleton.mpr rfl)])
 
-private theorem read_width {cd s ex} {v : Nat → Nat} (q : Read) : Within (q.get cd s ex v) q.width := by
+theorem read_width {cd s ex} {v : Nat → Nat} (q : Read) : Within (q.get cd s ex v) q.width := by
   have pos : 0 < W := by decide
   cases q <;> first
     | exact within_word.mpr (Nat.mod_lt _ pos)
     | exact within_pow (Nat.mod_lt _ (by decide))
 
-private theorem input_map {cd : Call} {x : Input} (h : ∀ y ∈ x.args, A y = B (f y)) : (x.map f).bytes cd B = x.bytes cd A := by
+theorem input_map {cd : Call} {x : Input} (h : ∀ y ∈ x.args, A y = B (f y)) : (x.map f).bytes cd B = x.bytes cd A := by
   cases x with
   | words xs => simp only [Input.map,Input.bytes]; rw [map_same (xs := xs) h]
   | typed s xs =>
@@ -850,13 +850,13 @@ private theorem input_map {cd : Call} {x : Input} (h : ∀ y ∈ x.args, A y = B
     rw [h s (by simp [Input.args]),h off (by simp [Input.args]),h len (by simp [Input.args]),
       map_same (xs := xs) fun y m => h y (List.mem_append_right _ m)]
 
-private theorem init_map {cd : Call} {image} {x : Init} (h : ∀ y ∈ x.args, A y = B (f y)) :
+theorem init_map {cd : Call} {image} {x : Init} (h : ∀ y ∈ x.args, A y = B (f y)) :
     (x.map f).bytes image cd B = x.bytes image cd A := by
   cases x with
   | plain x => exact input_map h
   | image xs => simp only [Init.map,Init.bytes]; rw [map_same (xs := xs) h]
 
-private theorem ask_map {cd s input k k'} {q : Ask} (h : ∀ y ∈ q.args, A y = B (f y))
+theorem ask_map {cd s input k k'} {q : Ask} (h : ∀ y ∈ q.args, A y = B (f y))
     (same : ∀ d a s, a ≤ 1 → k d a s = k' d a s) : q.eval cd A s input k = (q.map f).eval cd B s input k' := by
   have heard_same : heard s k = heard s k' := by
     funext r; cases r <;> exact same _ _ _ (by decide)
@@ -873,12 +873,12 @@ private theorem ask_map {cd s input k k'} {q : Ask} (h : ∀ y ∈ q.args, A y =
       show (fun r : Bool × List Nat => k r.2 (boolWord r.1) s) = fun r => k' r.2 (boolWord r.1) s from
         funext fun r => same _ _ _ (by cases r.1 <;> decide)]
 
-private theorem look_map {s k k'} {q : Look} (h : ∀ y ∈ q.args, A y = B (f y)) (same : ∀ n, n < W → k n = k' n) :
+theorem look_map {s k k'} {q : Look} (h : ∀ y ∈ q.args, A y = B (f y)) (same : ∀ n, n < W → k n = k' n) :
     q.eval A s k = (q.map f).eval B s k' := by
   have : (fun n => k (n % W)) = fun n => k' (n % W) := funext fun n => same _ (Nat.mod_lt _ (by decide))
   cases q <;> simp only [Look.map,Look.eval,this] <;> rw [h _ (List.mem_singleton.mpr rfl)]
 
-private theorem creates_same {cd s value salt init k k'} (same : ∀ d a s, a < 2^160 → k d a s = k' d a s) :
+theorem creates_same {cd s value salt init k k'} (same : ∀ d a s, a < 2^160 → k d a s = k' d a s) :
     creates cd s value salt init k = creates cd s value salt init k' := by
   have : born s k = born s k' := by
     funext r
@@ -899,20 +899,20 @@ private theorem firstWord_lt (bs : List Nat) : firstWord bs < W := by
   simp only [List.length_append,List.length_map,List.length_take,List.length_replicate]
   omega
 
-private theorem recovered_same {cd xs k k'} (same : ∀ d a, a < W → k d a = k' d a) : recovered cd xs k = recovered cd xs k' := by
+theorem recovered_same {cd xs k k'} (same : ∀ d a, a < W → k d a = k' d a) : recovered cd xs k = recovered cd xs k' := by
   unfold recovered
   split
   · rfl
   · exact same _ _ (firstWord_lt _)
 
-private theorem pick_word {bs : List Nat} {off : Nat} : ∀ n i, ∀ x ∈ pick (codeWord bs off) n i, x < W
+theorem pick_word {bs : List Nat} {off : Nat} : ∀ n i, ∀ x ∈ pick (codeWord bs off) n i, x < W
   | 0,_,_,h => by cases h
   | n+1,i,x,h => by
     rcases List.mem_cons.mp h with rfl | h
     · exact codeWord_lt _ _ _
     · exact pick_word n (i+1) x h
 
-private theorem pick_length {f : Nat → Nat} : ∀ n i, (pick f n i).length = n
+theorem pick_length {f : Nat → Nat} : ∀ n i, (pick f n i).length = n
   | 0,_ => rfl
   | n+1,i => congrArg Nat.succ (pick_length n (i+1))
 
