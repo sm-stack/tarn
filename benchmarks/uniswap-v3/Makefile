@@ -1,5 +1,5 @@
-# check      the build and its theorems, then the proof about `mulDiv`.
-#            Needs no network.
+# check      the build and its theorems, then the proof that `mulDiv` is exact
+#            and Spec.lean, which says it of the bytes. Needs no network.
 # fetch      the pool as deployed (B0: the package @uniswap/v3-core 1.0.1) and
 #            the source of the `0.8` branch (B1), compared with the hashes here
 #            and in reference/upstream.sha256. Needs the network once. Fails
@@ -12,7 +12,8 @@
 #            README.md names, chosen edges and fuzzed inputs.
 # entry      Gas that Tarn's code and both builds of B1 spend up to the jump to
 #            each method, to take it off the figures of compare.
-# audit      check, then `tarn audit` of the runtime.
+# audit      check, then `tarn audit` of the runtime and what the theorems about
+#            `mulDiv` say and rest on.
 TARN := ../../target/release/tarn
 EVMRUN := ../../target/release/evmrun
 PIN  := 6562c52e8f75f0c10f9deaf44861847585fc8129
@@ -31,7 +32,7 @@ RUNS := 200 625 800
 
 check:
 	$(TARN) build
-	cd formal && lake build +FullMathProof
+	cd formal && lake build +Spec
 
 fetch:
 	@mkdir -p $(UP)/b0 $(UP)/b1 $(OUT)
@@ -97,3 +98,5 @@ entry: reference check
 audit: check
 	$(TARN) audit --summary
 	$(TARN) audit
+	$(TARN) audit --claim FullMathProof.FullMath.mulDiv_exact --strict-axioms
+	$(TARN) audit --claim Spec.MathSpec.runtime_mulDiv --strict-axioms

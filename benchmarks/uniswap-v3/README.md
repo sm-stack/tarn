@@ -11,6 +11,7 @@ that of this repository, and the two files of FullMath are under MIT: see
 | --- | --- | --- |
 | [FullMath.lean](formal/FullMath.lean) | FullMath.sol | `a * b / d` through 512 bits. It needs nothing else of this directory |
 | [FullMathProof.lean](formal/FullMathProof.lean) | | That it is exact |
+| [Spec.lean](formal/Spec.lean) | | That the bytecode is, for a call of `mulDiv` |
 | [BitMath.lean](formal/V3/BitMath.lean) | BitMath.sol | The highest and the lowest bit, with CLZ |
 | [TickMath.lean](formal/V3/TickMath.lean) | TickMath.sol | The price at a tick and back |
 | [SqrtPriceMath.lean](formal/V3/SqrtPriceMath.lean) | SqrtPriceMath.sol | Amounts between two prices and the price after an amount |
@@ -187,8 +188,17 @@ FullMath computes, for all words `a`, `b` and `d`, with the same two axioms:
 | `mulDivRoundingUp_exact` | The same with the quotient rounded up |
 | `mulDivRound_exact` | Both, by a flag |
 
+[Spec.lean](formal/Spec.lean) puts the two together, with the same axioms.
+`runtime_mulDiv` says that the proved bytes, called with Solidity's encoding of
+`mulDiv(a, b, d)` and no value, return `a * b / d` rounded down if `d` is not 0
+and that is a word, and otherwise revert with no data. The storage stays as it
+was. `make audit` prints what this and `mulDiv_exact` say and rest on.
+
 What this does not cover:
 
+- `runtime_mulDiv` is about calldata as Solidity encodes it. Of any other
+  calldata `Verified.bytecode` says that the bytes do what the source does.
+- `mulDivRoundingUp` has the theorem about its source and none about the bytes.
 - TickMath, SqrtPriceMath, SwapMath, BitMath and LiquidityMath have no theorem
   about their source. That they equal the original is tested, as above, and not
   proved, and nothing is said of how close a price is to `1.0001^tick`.
@@ -206,6 +216,7 @@ together.
 | `tarn build --proof-only` | 224 s | 3,247 / 3,356 MB |
 | `lake build +FullMathProof` | 2 s | 1,387 / 1,446 MB |
 | `leanchecker --fresh FullMathProof` | 66 s | 1,515 / 1,570 MB |
+| `leanchecker --fresh Spec`, with the proof of the bytecode | 292 s | 3,365 / 3,410 MB |
 | `tarn audit`, with a fresh replay of all proofs | 286 s | 3,177 / 3,224 MB |
 
 ## How the source differs from the Solidity
