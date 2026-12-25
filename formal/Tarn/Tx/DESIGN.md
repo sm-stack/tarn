@@ -1762,9 +1762,11 @@ tests/pool each call computes three masks, 33 gas of what it pays more.
 | tests/pool | `setFee` | 6,248 | 6,311 | 63 | 1 |
 
 `tightCode` of the [EthLib bridge](../../../bridges/ethlib/README.md) takes no
-JUMP to an address from the stack, so the audit refuses shared code before
-immutable words or an embedded contract. Code that nothing follows passes by
-`plainCode`.
+JUMP to an address from the stack. Code that nothing follows passes by
+`plainCode` all the same. Before immutable words or an embedded contract
+`tarn audit --ethlib` checks shared code by `flowCode`, which follows each
+return address to the JUMP that takes it. It adds no premise for that. A jump
+whose address it cannot follow is refused before any proof.
 
 [tests/outline](../../../tests/outline/README.md) has the gas of both builds, and
 its Negative file changes the return address, a JUMPDEST, `sites` and the words
