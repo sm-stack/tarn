@@ -10,10 +10,12 @@ this repository: see [LICENSE](LICENSE).
 order, the arithmetic, the calls, the events and the revert strings of the
 original. The compiler proves that the bytecode computes that source, and
 [Spec.lean](formal/Spec.lean) proves what the source keeps: a market never owes
-more than it was supplied with. The contracts that it calls may answer anything
-and may call Morpho again, to any depth. That this is the only way in which they
-change Morpho's storage is [an assumption](#what-is-proved), and so is that the
-hashes at hand do not collide.
+more than it was supplied with, its shares are those of its accounts, and
+nobody takes from an account that has not authorized them. The contracts that it
+calls may answer anything and may call Morpho again, to any depth. That this is
+the only way in which they change Morpho's storage is
+[an assumption](#what-is-proved), and so is that the hashes at hand do not
+collide.
 
 ## Results
 
@@ -257,6 +259,12 @@ axioms:
 | `solvent`, `kept` | After every call of Morpho, and after every call that a callee makes to it meanwhile, to any depth, `totalBorrowAssets <= totalSupplyAssets` of a market, if that held before |
 | `nonce_rises`, `owner_stays` | Through the same calls the nonce of an account never falls, and the owner stays the owner unless the owner calls |
 | `fresh`, `created` | Storage that is empty but for the owner has the invariant, and the constructor leaves such storage in a new account |
+| `sumSupplySharesCorrect`, `sumBorrowSharesCorrect` | Through the same calls each total of shares of a market is the sum of what the accounts on a list have |
+| `feeInRange`, `lltvSmallerThanWad` | Through the same calls the fee of a market is at most 25%, and a limit of 100% or more is never enabled |
+| `userCannotLoseSupplyShares`, `userCannotGainBorrowShares`, `userCannotLoseCollateral`, `userWithoutBorrowCannotLoseCollateral` | Calls of others, whom an account has not authorized, take no supply shares from it, make it owe no more shares, and take no collateral unless they liquidate it, which they cannot while it owes nothing |
+| `authorizationStays` | Whom an account authorizes changes only by its own call or by its signature |
+| `books_fresh`, `books_created` | Both sums and the fee hold in storage that is empty but for the owner, and after the constructor |
+| `sites_hold` | With a toy hash and the accounts 0 and 1, the premises of these rules hold together |
 | `premises_hold` | There is a hash with which every call meets the premises on slots. It is a toy, with which all markets lie at one slot and all positions at another, so this shows that the premises do not contradict each other and nothing of Keccak-256 |
 | `borrow_premises` | One state in which all premises of `borrow_goes` hold together, with the same toy hash: 100 tokens supplied, 50 borrowed, and a loan of one more goes through |
 | `owner_only` | `setOwner`, `setFeeRecipient`, `enableIrm`, `enableLltv` and `setFee` revert with "not owner" for everybody else |
@@ -265,25 +273,39 @@ axioms:
 | `borrow_healthy`, `withdrawCollateral_healthy` | If they return, the account owes nothing or no more than its collateral allows at the oracle's price |
 | `healthy_stays` | `liquidate` never returns on a healthy account in a block where interest was accrued already |
 | `supply_goes`, `withdraw_goes`, `borrow_goes`, `repay_goes`, `createMarket_goes`, `setOwner_goes`, `setOwner_returns` | Under conditions that each names, the call returns, with exactly these totals and shares after it |
+| `withdrawCollateral_goes`, `canWithdrawCollateralAll` | An account that owes nothing takes back any part of its collateral, or all of it, and the oracle is not asked |
+| The theorems named `_refuses` | Which check of each of the 17 methods that are not views refuses a call, in their order, with its exact message: "market not created", "inconsistent input", "zero assets", "zero address", "unauthorized", "already set", "max fee exceeded", "max LLTV exceeded", "IRM not enabled", "LLTV not enabled", "market already created", "signature expired", "invalid nonce" and "invalid signature" |
+| `runtime_claim`, `runtime_books` | Any claim about `dispatch` is one about the deployed bytes, the sums among them |
 | `runtime_kept`, `runtime_withdraw`, `runtime_borrow`, `runtime_createMarket`, `runtime_setOwner` | The same of the deployed bytes |
 
 What this does not cover:
 
-- `solvent`, `kept`, `nonce_rises` and `owner_stays` assume `Reentered`: all
-  that a callee can do to Morpho's storage is to call Morpho, with calls that
-  are `Clean`. That nobody else writes this storage is not proved here. The
+- `solvent`, `kept`, `nonce_rises`, `owner_stays` and the rules about sums, the
+  fee, limits and accounts assume `Reentered`: all that a callee can do to
+  Morpho's storage is to call Morpho, with calls that are `Clean` or `Meets`.
+  That nobody else writes this storage is not proved here. The
   [EthLib bridge](../../bridges/ethlib) proves it for other projects. For this
   one `tarn audit --ethlib` proves what
   [these types](../../bridges/ethlib/audit/Morpho.lean) say of one frame.
-- That the slots at hand are distinct is a hypothesis: `Apart`, and `Clean`,
-  which is also asked of each call that comes back in. The hash is a parameter
-  of the model and no theorem speaks of Keccak-256 itself.
-- The invariant is about the totals that Morpho writes down. That Morpho holds
-  the tokens, or that the shares of all accounts add up, is not proved.
+- That the slots at hand are distinct is a hypothesis: `Apart`, and `Clean` or
+  `Meets`, which is also asked of each call that comes back in. The hash is a
+  parameter of the model and no theorem speaks of Keccak-256 itself.
+- The invariants are about the totals that Morpho writes down. That Morpho holds
+  the tokens is not proved.
+- The sums are over a finite list of accounts. It has to hold each account that
+  a call names on the market, each fee recipient that a call sets, and the
+  first recipient, which is the account 0. A call that names somebody else is
+  outside these theorems.
+- The rules about an account are for calls of others alone, none of whom it has
+  authorized, and for calls that carry no signature of it. A share that is not
+  taken may still lose its worth, where bad debt is written off.
+- The `_refuses` theorems are about the methods with their arguments decoded,
+  and each about one failing check. They do not say that nothing else reverts.
 - `borrow_healthy`, `withdrawCollateral_healthy`, `healthy_stays` and the
   `_goes` theorems of the methods on a market take callees that leave Morpho's
   storage as it is. `healthy_stays`, `supply_goes`, `withdraw_goes`,
-  `borrow_goes` and `repay_goes` also start in the block of the last accrual.
+  `borrow_goes`, `repay_goes` and `withdrawCollateral_goes` also start in the
+  block of the last accrual.
 - The `_goes` theorems of `supply`, `withdraw`, `borrow` and `repay` are for an
   amount of assets, and for no callback. `createMarket_goes` is for a market
   without a rate model. `liquidate` has none.
@@ -300,7 +322,7 @@ whose runtime had 20,268 bytes.
 | Stage | Time | Peak memory | Where the peak is |
 | --- | ---: | ---: | --- |
 | `tarn build` | 1,430 s | 3,112 MB | `Statements.lean`, the kernel's check of the runtime |
-| `lake build +Spec` | 17 s | 2,331 MB | `Spec.lean` |
+| `lake build +Spec` | 38 s | 2,706 MB | `Spec.lean` |
 | `tarn audit` | 975 s | 3,267 MB | `leanchecker --fresh Statements` |
 
 Most of a replay is there for a small project too: 2,338 MB for the 1,260
