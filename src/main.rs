@@ -419,6 +419,12 @@ fn layout_price(built: &codegen::Structured, opt: &codegen::Options) -> u128 {
     }
 }
 
+/// Whether the layout of a rewritten graph is taken in place of `kept`.
+fn better(new: &codegen::Structured, kept: &codegen::Structured, opt: &codegen::Options, ordered: bool) -> bool {
+    if ordered && opt.small { new.improves_ways(kept, &kept.whole, &Objective::size(opt)) }
+        else if opt.hot { new.prefer(kept, opt) } else { nowhere_dearer(new, kept, opt) }
+}
+
 /// Cheaper over the expected calls and no return path dearer. An ordered
 /// frame has its own in `whole`, and `paths` has none of them.
 fn nowhere_dearer(new: &codegen::Structured, kept: &codegen::Structured, opt: &codegen::Options) -> bool {
@@ -1271,9 +1277,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
         if let Some((candidate, witness)) = alternative {
             let other = Kernel::of(candidate, share);
             if let Some((new, words)) = other.try_structured(opt, 0, "simplified") {
-                let take = if ordered && opt.small { new.improves_ways(&built, &built.whole, &Objective::size(opt)) }
-                    else if opt.hot { new.prefer(&built, opt) } else { nowhere_dearer(&new, &built, opt) };
-                if take {
+                if better(&new, &built, opt, ordered) {
                     (built, lowered) = (new, words);
                     write(&sidecar, witness);
                 }
@@ -1282,25 +1286,23 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
         // Layouts are compared as they are: the copies that are left are of
         // the best one.
         let again = |opt: codegen::Options, gas: Option<&[codegen::Method]>| lean(path, outdir, name, &opt, share, placed, first, forms, hint, gas);
-        let (before, limit) = (built.linked().len(), if opt.fit > 0 { opt.fit.saturating_sub(opt.image).max(1) } else { 0 });
-        let shared = if !ordered { Ok(Fitted::AsItIs) }
-            else if opt.small && limit == 0 { built.outline(&Objective::size(opt), None).map(|done| done.map_or(Fitted::AsItIs, Fitted::Shared)) }
-            else { built.fit(&Objective::gas(opt), limit, None) };
-        let outlined = match shared {
+        let (before, limit) = (built.linked().len(), fit_limit(opt));
+        let over = opt.over || ordered && limit > 0 && before > limit;
+        let outlined = match if ordered { share_code(&mut built, opt, None) } else { Ok(Fitted::AsItIs) } {
             Ok(Fitted::AsItIs) => None,
             Ok(Fitted::Shared(done)) => Some(done),
             // Layouts for size are the last resort: every method pays for one.
             Ok(Fitted::TooLarge(least)) if !opt.small => {
                 println!("  [fit] {least} B with all shared, over the limit of {limit} B: again from the layouts for size");
-                return again(codegen::Options { small: true, ..*opt }, Some(&built.methods));
+                return again(codegen::Options { small: true, over, ..*opt }, Some(&built.methods));
             }
             Ok(Fitted::TooLarge(least)) => {
                 println!("  [fit] {least} B at the least, over the limit of {limit} B: this is the build for gas");
-                return again(codegen::Options { small: false, fit: 0, ..*opt }, None);
+                return again(codegen::Options { small: false, fit: 0, over, ..*opt }, None);
             }
             Err(why) => {
                 println!("  [outline] not used, this is the build for gas: {why}");
-                return again(codegen::Options { small: false, fit: 0, max_regress: 0, ..*opt }, None);
+                return again(codegen::Options { small: false, fit: 0, max_regress: 0, over, ..*opt }, None);
             }
         };
         for id in opt.weights.iter().map(|w| w.0).filter(|id| ordered && !built.methods.iter().any(|m| m.selector == Some(*id))) {
@@ -1309,6 +1311,10 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
         if let Some(done) = &outlined {
             println!("  [outline] {} bodies for {} calls, at most {} gas each", done.bodies, done.calls, done.gas);
             fit_note(&built, done, before, limit, gas, opt.small).iter().for_each(|line| println!("  [fit] {line}"));
+        }
+        if ordered {
+            let paid = outlined.as_ref().map_or(&[][..], |done| &done.paid);
+            write(format!("{outdir}/{name}.price"), Price::of(&built, paid, over, gas.unwrap_or(&built.methods)).text());
         }
         let sites = format!("{outdir}/{name}.sites");
         if let Some(done) = outlined {
@@ -1553,6 +1559,160 @@ fn write_code(outdir: &str, name: &str, code: &[u8]) {
         end Verified\n", code.len(), to_hex(code)));
 }
 
+/// The bytes that the code itself may have, or 0 for no limit.
+fn fit_limit(opt: &codegen::Options) -> usize {
+    if opt.fit > 0 { opt.fit.saturating_sub(opt.image).max(1) } else { 0 }
+}
+
+/// Share what a finished ordered frame repeats, as far as the goal asks for it,
+/// with the `region` that it enters.
+fn share_code(built: &mut codegen::Structured, opt: &codegen::Options, region: Option<codegen::Entered>) -> Result<Fitted, String> {
+    if opt.small && opt.fit == 0 {
+        built.outline(&Objective::size(opt), region).map(|done| done.map_or(Fitted::AsItIs, Fitted::Shared))
+    } else {
+        built.fit(&Objective::gas(opt), fit_limit(opt), region)
+    }
+}
+
+/// `<name>.price` beside the code of an ordered frame: what a build of it from
+/// another graph is compared with. The ways of two graphs cannot be paired, so
+/// a method counts by the way that returns and costs the most, which is the
+/// same calls in both.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Price {
+    bytes: usize,
+    /// It was over its limit before any code was shared.
+    over: bool,
+    /// For each method where a call returns: the selector, what the dearest
+    /// such call costs, and what it costs in the build for gas.
+    calls: Vec<(Option<u32>, u32, u32)>,
+}
+
+impl Price {
+    /// `gas` has the methods of the build for gas.
+    fn of(built: &codegen::Structured, paid: &[codegen::Paid], over: bool, gas: &[codegen::Method]) -> Self {
+        let calls = built.methods.iter().enumerate().filter_map(|(k, m)| {
+            let shared = paid.get(k).map_or(0, |paid| paid.gas);
+            let now = m.succeeding().max()? + shared;
+            Some((m.selector, now, gas.get(k).and_then(|m| m.succeeding().max()).unwrap_or(now)))
+        }).collect();
+        Price { bytes: built.linked().len(), over, calls }
+    }
+
+    fn text(&self) -> String {
+        let calls: String = self.calls.iter().map(|(id, now, gas)| format!("call {} {now} {gas}\n", id.map_or("-".into(), |id| format!("0x{id:08x}")))).collect();
+        format!("bytes {}\nover {}\n{calls}", self.bytes, u8::from(self.over))
+    }
+
+    fn read(text: &str) -> Option<Self> {
+        let of = |key: &str| text.lines().find_map(|line| line.strip_prefix(key));
+        let call = |line: &str| {
+            let mut words = line.split(' ');
+            let id = match words.next()? { "-" => None, id => Some(u32::from_str_radix(id.strip_prefix("0x")?, 16).ok()?) };
+            Some((id, words.next()?.parse().ok()?, words.next()?.parse().ok()?))
+        };
+        let calls = text.lines().filter_map(|line| line.strip_prefix("call ")).map(call).collect::<Option<_>>()?;
+        Some(Price { bytes: of("bytes ")?.parse().ok()?, over: of("over ")? == "1", calls })
+    }
+
+    fn total(&self, objective: &Objective) -> u128 {
+        let calls = self.calls.iter().map(|call| objective.weight(call.0)).sum::<u64>().max(1);
+        objective.total(self.bytes, calls, self.calls.iter().map(|&(id, now, _)| u128::from(objective.weight(id)) * u128::from(now)).sum())
+    }
+
+    /// Whether this is taken in place of `old`: one that fits before one that
+    /// does not, and then the cheaper.
+    fn beats(&self, old: &Self, objective: &Objective, limit: usize) -> bool {
+        let fits = |price: &Self| limit == 0 || price.bytes <= limit;
+        if fits(self) == fits(old) { self.total(objective) < old.total(objective) } else { fits(self) }
+    }
+}
+
+/// The build of an ordered frame that enters a region (`Enter`), and of the
+/// region from a graph of its own, by the same options as the build that
+/// `beside` is the price of. Each has a kernel of words and facts, and one code
+/// has both. Its files are there only if it is better by the same objective.
+fn lean_region(path: &str, region: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Copies, beside: &str) {
+    make_dir(outdir);
+    let old = Price::read(&read(beside)).unwrap_or_else(|| refuse(&format!("{beside} is no price of a build")));
+    let below = format!("{name}.region");
+    let file = |name: &str, ext: &str| format!("{outdir}/{name}.{ext}");
+    for (name, ext) in ["hex", "sites", "gas", "plan", "lean"].map(|ext| (name, ext)).into_iter()
+        .chain([name, &below].into_iter().flat_map(|name| ["low", "ir", "facts", "rewrite"].map(|ext| (name, ext)))) {
+        let stale = file(name, ext);
+        if Path::new(&stale).exists() { or_refuse(std::fs::remove_file(&stale).map_err(|why| format!("cannot remove {stale}: {why}"))); }
+    }
+    let lay = |path: &str, name: &str, opt: &codegen::Options| {
+        let source = given_graph(path);
+        let args = source.graph.nodes.iter().filter(|n| matches!(n, tarn::graph::FNode::Effect(tarn::graph::Effect::Param(_), ..))).count();
+        // The words as the source has them, and rewritten.
+        let mut other = given_graph(path);
+        let proof = if share.simplify && tarn::simplify::eligible(&source) {
+            tarn::simplify::rewrite_inner(&mut other, false, false, share.algebra)
+        } else { String::new() };
+        let kernel = Kernel::of(source, share);
+        println!("{name}: {} nodes, {} in the copy that is lowered", kernel.source.graph.nodes.len(), kernel.copies[0].shared.graph.nodes.len());
+        let (mut built, mut lowered) = kernel.structured(opt, 0, name);
+        let mut rewrite = None;
+        if !proof.is_empty() {
+            if let Some((new, words)) = Kernel::of(other, share).try_structured(opt, 0, "simplified") {
+                if better(&new, &built, opt, true) { (built, lowered, rewrite) = (new, words, Some(proof)); }
+            }
+        }
+        (built, lowered, rewrite, args)
+    };
+    let limit = fit_limit(opt);
+    let build = |opt: &codegen::Options| {
+        let (shared, words, proof, args) = lay(region, &below, opt);
+        let callee = or_refuse(shared.callee(args));
+        let (mut built, lowered, rewrite, _) = lay(path, name, &codegen::Options { region: Some(callee), ..*opt });
+        println!("  [region] {} B with {args} arguments, entered by {} B, at most {} gas and {} words", shared.code.len(), built.code.len(), callee.gas, callee.peak);
+        let done = or_refuse(share_code(&mut built, opt, Some((&shared, callee))));
+        (built, done, [(name, lowered, rewrite), (below.as_str(), words, proof)])
+    };
+    let mut found = build(opt);
+    if let (false, Fitted::TooLarge(least)) = (opt.small, &found.1) {
+        println!("  [region] {least} B with all shared, over the limit of {limit} B: again from the layouts for size");
+        found = build(&codegen::Options { small: true, ..*opt });
+    }
+    let (built, done, parts) = found;
+    let done = match done {
+        Fitted::Shared(done) => done,
+        Fitted::TooLarge(least) => return println!("  [region] not kept: {least} B at the least, over the limit of {limit} B"),
+        Fitted::AsItIs => refuse("a region that nothing enters"),
+    };
+    let new = Price::of(&built, &done.paid, true, &[]);
+    let kept = new.beats(&old, &if limit == 0 { Objective::size(opt) } else { Objective::gas(opt) }, limit);
+    println!("  [region] {}: {} B, {} B without it", if kept { "kept" } else { "not kept" }, new.bytes, old.bytes);
+    if !kept { return; }
+    println!("  [outline] {} bodies for {} calls, at most {} gas each", done.bodies, done.calls, done.gas);
+    if limit > 0 { region_note(&new, &old, limit).iter().for_each(|line| println!("  [fit] {line}")); }
+    let code = built.linked();
+    write(file(name, "sites"), done.sites);
+    write(file(name, "hex"), to_hex(&code));
+    write(file(name, "gas"), built.model());
+    write(file(name, "plan"), built.plan.join("\n") + "\n");
+    write_code(outdir, name, &code);
+    for (name, words, proof) in parts {
+        write_low(outdir, name, &words.low);
+        write(file(name, "ir"), words.graph);
+        write(file(name, "facts"), words.facts);
+        if let Some(proof) = proof { write(file(name, "rewrite"), proof); }
+    }
+}
+
+/// `fit_note` of a build with a region, whose ways are not those of the build
+/// for gas: the dearest call that returns of each method beside it.
+fn region_note(new: &Price, old: &Price, limit: usize) -> Vec<String> {
+    let mut lines = vec![format!("{} B, under the limit of {limit} B. What the dearest call that returns pays over the build for gas:", new.bytes)];
+    lines.extend(new.calls.iter().filter_map(|(id, now, _)| {
+        let gas = old.calls.iter().find(|call| call.0 == *id)?.2;
+        let name = id.map_or("without a selector".into(), |id| format!("0x{id:08x}"));
+        Some(format!("  {name}: {} gas", i64::from(*now) - i64::from(gas)))
+    }));
+    lines
+}
+
 /// `--share 0` lowers the source as it is written: for measuring what
 /// sharing equal nodes and folding constants gains. `--fold 0` leaves out
 /// the copy with numbers added to a word at once.
@@ -1626,7 +1786,7 @@ fn options(args: &[String]) -> Result<codegen::Options, String> {
     if let [last] = pairs.remainder() {
         return Err(format!("{last} is without a value: options come as --name value"));
     }
-    for pair in pairs.filter(|pair| !["--placed", "--form", "--as", "--hint", "--weight"].contains(&pair[0].as_str())) {
+    for pair in pairs.filter(|pair| !["--placed", "--form", "--as", "--hint", "--weight", "--region", "--beside"].contains(&pair[0].as_str())) {
         let value = pair[1].parse::<usize>();
         if !pair[0].starts_with("--") {
             return Err(format!("expected an option, got {:?}", pair[0]));
@@ -1748,6 +1908,10 @@ fn main() {
             let frames = read(&args[3]);
             println!("{}", frame_plan::plan(&given_graph(&args[2]), &frames.split_whitespace().collect::<Vec<_>>(), count(4).min(pack::CODE_LIMIT), opt.turns));
         }
+        Some("lean") if flag(&args[5..], "--region").is_some() => {
+            let beside = flag(&args[5..], "--beside").unwrap_or_else(|| refuse("--region needs --beside, the price of the build without it"));
+            lean_region(&args[2], flag(&args[5..], "--region").expect("the region"), &args[3], &args[4], &options(&args[5..]), sharing(&args[5..]), beside)
+        }
         Some("lean") => lean(&args[2], &args[3], &args[4], &options(&args[5..]), sharing(&args[5..]), placed(&args[5..]), first_form(&args[5..]), &or_refuse(forms(&args[5..])), hint_graph(&args[5..]), None),
         Some("evm") => evm(&args[2], &args[3], &args[4], &options(&args[5..])),
         Some("fragment") => fragment(&args[2], &args[3], &args[4], &options(&args[5..])),
@@ -1838,6 +2002,27 @@ fn dynamic_return_copies_only_live_bytes() {
             assert_eq!(out.output, expected, "head={h} bytes={n}");
         }
     }
+}
+
+#[test]
+fn a_build_that_fits_comes_before_a_cheaper_one() {
+    let price = |bytes, gas| Price { bytes, over: true, calls: vec![(Some(1), gas, 10), (None, 7, 7)] };
+    let by = |weights| Objective::gas(&codegen::Options { runs: 1, byte_gas: 1, weights, ..codegen::Options::default() });
+    let (plain, hot, size) = (by(&[]), by(&[(1, 1000)]), Objective::size(&codegen::Options::default()));
+
+    let (small, quick) = (price(90, 40), price(110, 20));
+
+    // 20 bytes for each of two calls against 20 gas in one of them.
+    assert!(small.beats(&quick, &plain, 0) && !quick.beats(&small, &plain, 0));
+    assert!(quick.beats(&price(90, 61), &plain, 0));
+    // For size gas is between two of as many bytes.
+    assert!(small.beats(&price(91, 1), &size, 0) && !price(91, 1).beats(&small, &size, 0));
+    assert!(price(90, 39).beats(&small, &size, 0) && !small.beats(&small, &size, 0));
+    // One over the limit loses to one that is not, whatever they cost.
+    let dear = price(90, 1_000_000);
+    assert!(quick.beats(&dear, &hot, 0) && dear.beats(&quick, &hot, 100) && quick.beats(&dear, &hot, 80));
+    assert_eq!(Price::read(&small.text()), Some(small.clone()));
+    assert_eq!(Price::read("bytes 7\nover 1\ncall 0x01 x 3\n"), None);
 }
 
 #[test]

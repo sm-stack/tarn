@@ -275,6 +275,15 @@ stretch goes before a shorter one, and one that takes too many SWAPs is dropped
 without a try at a part of it. The checker follows the result through `sites`
 as it does for `opt = "size"`, and needs no rule for it.
 
+A [region](../../formal/Tarn/Tx/DESIGN.md#regions-in-a-project) comes with
+another graph, so it is a build of its own (`lean_region`): the same options, the
+same sharing over the result, and the same price. `<name>.price` has what the
+first build came to, its bytes and the gas of each method. The ways of two
+graphs cannot be paired, so a method counts by its dearest way that returns, and
+no way has a limit of its own. A build that fits goes before one that does not
+(`Price::beats`). So a region is tried only where a call may pay for shared code
+without a limit: for `size`, and for a frame over its limit of bytes.
+
 ## Investigating a regression
 
 1. Record the source, manifest, flags and calldata bytes.

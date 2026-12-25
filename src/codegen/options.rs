@@ -79,6 +79,8 @@ pub struct Options {
     /// The bytes that an ordered frame may have with its `image`, or 0 for no
     /// limit. One with more shares code until it has no more (`Structured::fit`).
     pub fit: usize,
+    /// The frame was over that limit before a build that starts again.
+    pub over: bool,
     /// Computed values a straight-line kernel keeps in memory: 0 for as few
     /// as make a build, none where it builds without.
     pub spill: usize,
@@ -203,6 +205,7 @@ impl Default for Options {
             weights: &[],
             max_regress: 0,
             fit: 0,
+            over: false,
             spill: 0,
             wide: true,
             again: 20_000_000,
