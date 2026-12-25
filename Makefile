@@ -197,12 +197,17 @@ check-ethlib-glamsterdam: build
 
 # The pool once more, built for size: shared parts that return through the
 # stack, words behind the code and no closed call. Its types are the same.
+# The build for gas is put back however this ends.
 check-ethlib-shared: build
+	trap 'code=$$?; trap - EXIT; $(MAKE) -C tests/pool regen || code=1; exit $$code' EXIT; trap 'exit 1' HUP INT TERM; \
+	$(MAKE) check-ethlib-shared-audit
+
+.PHONY: check-ethlib-shared-audit
+check-ethlib-shared-audit:
 	cd tests/pool && ../../target/release/tarn build --runs 2000 --opt size
 	$(call ethlib_audit,tests/pool:Pool,--fork glamsterdam,ethlib-glamsterdam,audit/glamsterdam)
 	grep -q 'flowCode labels false _root_.Verified.code (makes := false) (calls := false) = true' \
 	  tests/pool/out/ethlib-glamsterdam/EthlibAudit.lean
-	$(MAKE) -C tests/pool regen
 
 check-ethlib-mutants: build
 	cd tests/permit && ../../bridges/ethlib/audit/mutants.sh
