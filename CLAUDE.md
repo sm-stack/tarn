@@ -375,19 +375,27 @@ first use of a commit asks the repository.
 A stateful audit removes the compiled modules of the project first, so that
 Lake compiles what was scanned (`objects.rs`). It keeps the generated modules
 and Statements, which it loads as data, type checks and replays. With
-`--ethlib`, or where a module it compiles imports them, they go too. A clone
-of the library under `.lake/packages` is compared with its commit and built
-again.
+`--ethlib`, where a module it compiles imports them, or where Lake finds one
+out of date, they go too and are compiled again. Before it builds, it follows
+the imports of what it will compile and refuses a module of any package but
+the project, the library and, with `--ethlib`, the bridge (`imports.rs`). A
+clone of the library under `.lake/packages` is compared with its commit and
+built again. The files of EthLib are compared with the pinned commit.
 
 What an audit still trusts:
 
-- the objects of a library named by a path, which it never removes. The
-  report says so;
+- the objects of a library named by a path, which it never removes, and with
+  `--ethlib` those of the bridge and of EthLib beside it. The report names the
+  library;
+- Lean's reader of object files, for the modules that it keeps. They come with
+  the project and are read before their proofs are replayed;
 - the objects in `.tarn` of a stateless project: remove `.tarn` from a tree that
   others built before you audit it. Those of the library store are held to
   their seal alone;
-- for `--claim`, the library's objects and, in a package without `Tarn.toml`,
-  all of them. The report says which.
+- for `--claim` and `--summary <module>`, the objects of the library and of
+  every other package that the module imports. In a package without `Tarn.toml`
+  `--claim` trusts all objects and the lakefile too: it checks the toolchain
+  alone. Use it on a package of your own.
 See [the Tx design](formal/Tarn/Tx/DESIGN.md) for scope and examples.
 
 For standard `@[external]` methods the generated entry calls

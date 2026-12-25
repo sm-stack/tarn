@@ -1276,7 +1276,9 @@ tarn audit
   line says `fresh Tx replay passed`. Run it before you deploy or share the bytes.
   It first removes what Lake compiled of your project, except the generated
   modules and `Statements`, whose proofs it checks anyway. So the next build
-  compiles your `Spec` again. The line above the last names the library. One from
+  compiles your `Spec` again. If `Statements` is out of date, all of them are
+  compiled again. `Main` and `Statements` may import your own modules and those
+  of Tarn and Lean alone. The line above the last names the library. One from
   git is compared with its commit and compiled again, which takes minutes. One
   that is a path is used as it was built.
 
