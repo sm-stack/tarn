@@ -234,7 +234,7 @@ impl Test {
                 few(&loose), if immutables > 0 { "immutable words" } else { "an embedded contract" }).into());
         }
         let why = if loose.is_empty() { "its last instruction falls through".into() }
-            else { format!("the jump at {} has no pushed destination inside", few(&loose)) };
+            else { format!("the scan knows no place inside for the jump at {}", few(&loose)) };
         Err(format!(
             "bytes follow the checked code in the account, and the scan cannot rule out that a run reaches them: {why}. The label pass stops at pc {at}: {stops}. Run 'tarn audit --ethlib=assume'").into())
     }
@@ -751,7 +751,7 @@ mod tests {
 
         assert_eq!(Test::choose(Fork::Osaka, &jump, true, 3, false).unwrap(), Test { name: "tightCode", copies: vec![], makes: vec![], labels: None });
         assert_eq!(Test::choose(Fork::Osaka, &deep, false, 0, false).unwrap(), Test { name: "plainCode", copies: vec![], makes: vec![], labels: None });
-        assert!(refusal(&deep, true, 0).contains("the jump at pc 5 has no pushed destination"));
+        assert!(refusal(&deep, true, 0).contains("the scan knows no place inside for the jump at pc 5."));
         assert!(refusal(&[0x5f], true, 1).contains("falls through"));
         assert_eq!(Test::choose(Fork::Osaka, &[0x5f, 0x3c, 0], false, 0, false).unwrap(), Test { name: "tightCode", copies: vec![1], makes: vec![], labels: None });
         assert!(refusal(&[0x5f, 0x3c, 0], true, 1).contains("copies another account's code at pc 1"));
