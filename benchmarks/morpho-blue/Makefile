@@ -1,4 +1,5 @@
-# check      the build and its theorems, Spec.lean, then the storage lock.
+# check      the build and its theorems, Spec.lean, then the storage lock. Fails
+#            where the build has no region or takes more bytes than below.
 #            Needs no network. `make check-morpho` at the root runs it.
 # fetch      Morpho Blue at the revisions below, compared with
 #            reference/upstream.sha256. Needs the network once. Fails where
@@ -21,8 +22,14 @@ CODE := perl -0pe 's{/\*.*?\*/|//[^\n]*}{}gs; s/pragma solidity[^;]*;//g; s/\s+/
 
 .PHONY: check fetch reference suite compare audit
 
+# The most that the runtime may have without its immutable word. A build that
+# loses the region has 18,724 bytes and would pass for the rest.
+MOST := 12000
+
 check:
 	$(TARN) build
+	test -f out/Shared.region.graph
+	test $$(($$(tr -d '[:space:]' < out/Witness.hex | wc -c) / 2)) -le $(MOST)
 	cd formal && lake build +Spec
 	cd formal && lake env lean --run Export.lean > ../out/storage.lock.json
 	diff -u storage.lock.json out/storage.lock.json
