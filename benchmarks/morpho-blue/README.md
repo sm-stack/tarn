@@ -424,18 +424,41 @@ No theorem here corresponds to the other 66, listed here, nor to the rules under
   AssetsAccounting, ExactMath, ExchangeRate but for `feeInRange`, LibSummary,
   LiquidateBuffer, Reentrancy and Transfer.
 
+### In Ethereum's EthLib
+
+`solid_upheld` puts four of the rules into one invariant of a market, `Solid`:
+each total is the sum of the shares, the market owes no more than it was
+supplied with, the fee is at most 25%, and no watched flag is set, such as that
+of a limit of 100% or more. The audit takes it to frames of
+[EthLib](https://github.com/ethereum/EthLib), Ethereum's executable
+specification:
+
+```sh
+tarn audit --ethlib --invariant Spec.MorphoSpec.solid_upheld
+```
+
+`invariant_message` then says that no message leaves the deployed code with a
+market that is not `Solid`, if it was before: whoever sends the message, and
+however deep the token, the oracle, the rate model or a callback calls Morpho
+again. `Reentered` is not assumed there. [These types](../../bridges/ethlib/audit/MorphoInvariant.lean)
+state it in full. Its premises:
+
+- `Apart` and `Meets`, for the slots of the market and of the accounts on the
+  list. `Meets` is asked of every message to Morpho inside, with EthLib's
+  Keccak-256 as the hash.
+- Each message to Morpho runs the deployed code and finds ecrecover at address
+  1, and none creates a contract at Morpho's address.
+- At Glamsterdam, that Morpho is not at the system address.
+
 ### What this does not cover
 
 - `solvent`, `kept`, `nonce_rises`, `owner_stays` and the rules about totals,
   sums, the fee, limits and accounts assume `Reentered`: all that a callee can
   do to Morpho's storage is to call Morpho, with calls that are `Clean` or
   `Meets`.
-  That nobody else writes this storage is not proved here. The
-  [EthLib bridge](../../bridges/ethlib) proves it for other projects. For this
-  one `tarn audit --ethlib` proves what
-  [these types](../../bridges/ethlib/audit/Morpho.lean) say of one frame.
-  That holds of the runtime of 12,005 bytes with the region: its table has 719
-  labels at 458 places, and the audit is at Osaka.
+  For the totals, the sums, the fee and the limits
+  [the section above](#in-ethereums-ethlib) proves it of EthLib. The others
+  have no such theorem yet.
 - That the slots at hand are distinct is a hypothesis: `Apart`, and `Clean` or
   `Meets`, which is also asked of each call that comes back in. The hash is a
   parameter of the model and no theorem speaks of Keccak-256 itself.

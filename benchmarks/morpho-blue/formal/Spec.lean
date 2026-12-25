@@ -21,7 +21,8 @@
    What is refused, with its message: the theorems named `_refuses`, seven of
    them once more of the deployed bytes, as `runtime_withdraw_refuses` is.
 
-   Not proved: `Reentered` of the EVM, that Keccak-256 keeps the slots at hand
+   Not proved here: `Reentered` of the EVM, which the EthLib bridge replaces for
+   `solid_upheld`, that Keccak-256 keeps the slots at hand
    apart, which the theorems ask for by name (`Apart`, `Clean`, `Meets`),
    anything of gas, and that the tokens hold what the totals say. -/
 import Statements
@@ -29,6 +30,7 @@ import Tarn.Tx.Spec.Apart
 import Tarn.Tx.Spec.Backed
 import Tarn.Tx.Spec.Invariant
 import Tarn.Tx.Spec.Methods
+import Tarn.Tx.Spec.Upholds
 
 set_option maxRecDepth 16000
 
@@ -2870,23 +2872,26 @@ theorem holds_closed (ap : w.Apart) (c : w.Meets cd) (mem : who.val ∈ w.accoun
     exact i.words
 end Site
 
+/-- Storage that reads the same. -/
+theorem Site.still_same {w : Site} (ap : w.Apart) {s t : Own} (same : Own.Same s t) : w.Still s t := by
+  refine Site.still ap fun k h => same.slot k ?_
+  rcases h with h | ⟨a,mem,rfl | rfl⟩
+  · simp only [List.mem_cons] at h
+    rcases h with rfl | rfl | rfl | rfl | h
+    · decide
+    · exact ap.market.1
+    · exact Nat.mod_lt _ (by decide)
+    · exact Nat.mod_lt _ (by decide)
+    · exact (ap.extra _ h).1
+  · exact ap.seats a mem
+  · exact Nat.mod_lt _ (by decide)
+
 /-- An invariant that the steps of each picked call keep holds after every
     call and every call that its callees make meanwhile. -/
 theorem every_call {w : Site} (ap : w.Apart) {I : Own → Prop} (still : ∀ {s t}, w.Still s t → I s → I t)
     (ok : TxCall → Bool) (closed : ∀ cd, ok cd = true → Closed I cd ∧ Low I cd) (cd : TxCall) (s : Own)
     (c : Closed I cd ∧ Low I cd) (i : I s) : Run.wp (Reentered (calls ok)) (dispatch cd s) (Leaves I) := by
-  have slots {k : Nat} (h : w.Slot k) : k < W := by
-    rcases h with h | ⟨a,mem,rfl | rfl⟩
-    · simp only [List.mem_cons] at h
-      rcases h with rfl | rfl | rfl | rfl | h
-      · decide
-      · exact ap.market.1
-      · exact Nat.mod_lt _ (by decide)
-      · exact Nat.mod_lt _ (by decide)
-      · exact (ap.extra _ h).1
-    · exact ap.seats a mem
-    · exact Nat.mod_lt _ (by decide)
-  refine Run.wp_reentered (fun same => still (Site.still ap fun k h => same.slot k (slots h))) (fun cd s i => ?_)
+  refine Run.wp_reentered (fun same => still (Site.still_same ap same)) (fun cd s i => ?_)
     (call_effects c.1 c.2 i)
   unfold calls
   cases e : ok cd
@@ -3045,6 +3050,147 @@ theorem lltv_created (allowed : Allowed) (image args : List Nat) (cd : TxCall) (
     Run.wp allowed (create image args cd s) (Leaves fun t => t.slot (hashPair cd L 5) % W = 1 → L < WAD.val) :=
   construct_leaves allowed image args cd s empty fun t none _ on => by
     rw [none _ apart] at on; exact absurd on (by decide)
+
+/-! ### For frames of EthLib
+
+`tarn audit --ethlib --invariant Spec.MorphoSpec.solid_upheld` takes that
+theorem to the deployed bytes in EthLib, where nothing is assumed of the callees
+but that `Meets` holds of the messages that they send back to Morpho. -/
+
+private theorem id_plain {p : MarketParams} : p.id.Plain := by tx_plain [MarketParams.id]
+private theorem rate_plain {a : Address} {p : MarketParams} {m : MarketState} : (IIrm.borrowRate a p m).Plain := by
+  tx_plain [IIrm.borrowRate]
+private theorem state_plain {m : At Market} : (Market.state m).Plain := by tx_plain [Market.state]
+private theorem accrue_plain {p : MarketParams} {id : Bytes32} {m : At Market} : (accrue p id m).Plain := by
+  tx_plain [accrue, AccrueInterest.emit] using rate_plain, state_plain
+private theorem answered_plain {d r : List Nat} : (answered d r).Plain := by tx_plain [answered]
+private theorem pay_plain {t to : Address} {v : U256} : (safeTransfer t to v).Plain := by
+  tx_plain [safeTransfer] using answered_plain
+private theorem take_plain {t src : Address} {v : U256} : (safeTransferFrom t src v).Plain := by
+  tx_plain [safeTransferFrom] using answered_plain
+private theorem healthy_plain {p : MarketParams} {m : At Market} {q : At Position} : (requireHealthy p m q).Plain := by
+  tx_plain [requireHealthy, IOracle.price]
+private theorem sender_plain {a b : Address} : (senderAuthorized a b).Plain := by tx_plain [senderAuthorized]
+private theorem supplied_plain {m id p o d a b x y} : (supplied m id p o d a b x y).Plain := by
+  tx_plain [supplied, Supply.emit, ICallbacks.onMorphoSupply] using take_plain
+private theorem withdrawn_plain {m id p o r a b x y} : (withdrawn m id p o r a b x y).Plain := by
+  tx_plain [withdrawn, Withdraw.emit] using pay_plain
+private theorem borrowed_plain {m id p o r a b x y} : (borrowed m id p o r a b x y).Plain := by
+  tx_plain [borrowed, Borrow.emit] using healthy_plain, pay_plain
+private theorem repaid_plain {m id p o d a b x y} : (repaid m id p o d a b x y).Plain := by
+  tx_plain [repaid, Repay.emit, ICallbacks.onMorphoRepay] using take_plain
+private theorem written_plain {m p} : (writeOff m p).Plain := by tx_plain [writeOff]
+private theorem liquidated_plain {m q id p o d a b x y} : (liquidated m q id p o d a b x y).Plain := by
+  tx_plain [liquidated, Liquidate.emit, ICallbacks.onMorphoLiquidate] using written_plain, pay_plain, take_plain
+
+private theorem supply_plain {p a b o d} : (supply p a b o d).Plain := by
+  tx_plain [supply] using id_plain, accrue_plain, supplied_plain
+private theorem withdraw_plain {p a b o r} : (withdraw p a b o r).Plain := by
+  tx_plain [withdraw] using id_plain, accrue_plain, sender_plain, withdrawn_plain
+private theorem borrow_plain {p a b o r} : (borrow p a b o r).Plain := by
+  tx_plain [borrow] using id_plain, accrue_plain, sender_plain, borrowed_plain
+private theorem repay_plain {p a b o d} : (repay p a b o d).Plain := by
+  tx_plain [repay] using id_plain, accrue_plain, repaid_plain
+private theorem liquidate_plain {p o a b d} : (liquidate p o a b d).Plain := by
+  tx_plain [liquidate, IOracle.price] using id_plain, accrue_plain, liquidated_plain
+private theorem supplyCollateral_plain {a b c d} : (supplyCollateral a b c d).Plain := by
+  tx_plain [supplyCollateral, SupplyCollateral.emit, ICallbacks.onMorphoSupplyCollateral] using id_plain, take_plain
+private theorem withdrawCollateral_plain {a b c d} : (withdrawCollateral a b c d).Plain := by
+  tx_plain [withdrawCollateral, WithdrawCollateral.emit] using
+    id_plain, accrue_plain, sender_plain, healthy_plain, pay_plain
+private theorem flashLoan_plain {a b c} : (flashLoan a b c).Plain := by
+  tx_plain [flashLoan, FlashLoan.emit, ICallbacks.onMorphoFlashLoan] using pay_plain, take_plain
+private theorem accrueInterest_plain {a} : (accrueInterest a).Plain := by
+  tx_plain [accrueInterest] using id_plain, accrue_plain
+private theorem createMarket_plain {a} : (createMarket a).Plain := by
+  tx_plain [createMarket, CreateMarket.emit] using id_plain, rate_plain, state_plain
+private theorem setFee_plain {a b} : (setFee a b).Plain := by
+  tx_plain [setFee, SetFee.emit, onlyOwner] using id_plain, accrue_plain
+private theorem setAuthorization_plain {a b} : (setAuthorization a b).Plain := by
+  tx_plain [setAuthorization, Morpho.isAuthorized.set, SetAuthorization.emit]
+private theorem setAuthorizationWithSig_plain {a b} : (setAuthorizationWithSig a b).Plain := by
+  tx_plain [setAuthorizationWithSig, Morpho.nonce.set, Morpho.isAuthorized.set, IncrementNonce.emit,
+    SetAuthorization.emit]
+private theorem setOwner_plain {a} : (setOwner a).Plain := by
+  tx_plain [setOwner, onlyOwner, Morpho.owner.set, SetOwner.emit]
+private theorem enableIrm_plain {a} : (enableIrm a).Plain := by
+  tx_plain [enableIrm, onlyOwner, Morpho.isIrmEnabled.set, EnableIrm.emit]
+private theorem enableLltv_plain {a} : (enableLltv a).Plain := by
+  tx_plain [enableLltv, onlyOwner, Morpho.isLltvEnabled.set, EnableLltv.emit]
+private theorem setFeeRecipient_plain {a} : (setFeeRecipient a).Plain := by
+  tx_plain [setFeeRecipient, onlyOwner, Morpho.feeRecipient.set, SetFeeRecipient.emit]
+
+/-- No method makes a DELEGATECALL or a CALLCODE. -/
+theorem dispatch_plain (cd : TxCall) (s : Own) :
+    Run.allAsks (fun q _ => q.sharesStorage = false) (dispatch cd s) := by
+  have loud {x : Tx (List Nat)} (h : x.Plain) : Run.allAsks (fun q _ => q.sharesStorage = false) (x cd s) :=
+    h.ofRun cd s
+  have quiet {x : Tx Unit} (h : x.Plain) :
+      Run.allAsks (fun q _ => q.sharesStorage = false) (External.quiet x cd s) :=
+    Tx.Asks.ofRun (h.bind fun _ => .pure _) cd s
+  refine External.dispatch_all (P := fun r => r.allAsks _) (fun _ => trivial) ?_
+  simp only [dispatch.methods, List.forall_mem_cons]
+  refine ⟨?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,nofun⟩ <;> intro _ xs _
+  · exact loud supply_plain
+  · exact loud withdraw_plain
+  · exact loud borrow_plain
+  · exact loud repay_plain
+  · exact quiet supplyCollateral_plain
+  · exact quiet withdrawCollateral_plain
+  · exact loud liquidate_plain
+  · exact quiet flashLoan_plain
+  · exact quiet accrueInterest_plain
+  · exact quiet createMarket_plain
+  · exact quiet setFee_plain
+  · exact quiet setAuthorization_plain
+  · exact quiet setAuthorizationWithSig_plain
+  · exact quiet setOwner_plain
+  · exact quiet enableIrm_plain
+  · exact quiet enableLltv_plain
+  · exact quiet setFeeRecipient_plain
+  all_goals
+    refine loud ?_
+    dsimp only [External.run]
+    exact Tx.Plain.reads _
+
+/-- Every invariant above by itself, for the calls that `ok` picks. -/
+theorem Site.upholds {w : Site} (ap : w.Apart) {I : Own → Prop} {ok : TxCall → Prop}
+    (still : ∀ {s t}, w.Still s t → I s → I t) (closed : ∀ cd, ok cd → Closed I cd ∧ Low I cd) :
+    Upholds ok I dispatch where
+  same same := still (Site.still_same ap same)
+  plain cd s _ := dispatch_plain cd s
+  ends cd _ picked i := call_effects (closed cd picked).1 (closed cd picked).2 i
+
+/-- What is kept of a market at once: the totals are the sums of the shares,
+    the market owes no more than it was supplied with, the fee is at most 25%
+    and no watched flag is set, such as that of a limit of 100% or more. -/
+structure Solid (w : Site) (s : Own) : Prop where
+  books : Books w s
+  fair : Fair w s
+  covered : Covered w s
+  flags : ∀ q ∈ w.extra, s.slot q % W ≠ 1
+
+private theorem unset_closed {w : Site} {cd : TxCall} (ap : w.Apart) (c : w.Meets cd) :
+    Closed (fun s => (recipientOf s).val ∈ w.accounts ∧ ∀ q ∈ w.extra, s.slot q % W ≠ 1) cd :=
+  (Site.closed ap c (fun _ i => i.1) (fun _ _ i h =>
+      ⟨h.recipient.elim (fun e => e ▸ i.1) id,fun q mem => h.extra q mem ▸ i.2 q mem⟩)
+    fun _ _ _ _ _ i m _ => ⟨m.recipient ▸ i.1,fun q mem => m.extra q mem ▸ i.2 q mem⟩).1
+
+theorem solid_upheld (w : Site) (ap : w.Apart) : Upholds w.Meets (Solid w) dispatch := by
+  refine Site.upholds ap (fun h i => ⟨Site.books_still h i.books,Site.fair_still h i.fair,Site.covered_still h i.covered,
+    fun q mem => h.extra q mem ▸ i.flags q mem⟩) fun cd c => ?_
+  have b := Site.books_closed ap c
+  exact ⟨fun seen s t j i e => ⟨b.1 seen s t j.books i.books e,(Site.fair_closed ap c).1 seen s t j.fair i.fair e,
+    (Site.covered_closed ap c).1 seen s t j.covered i.covered e,
+    (unset_closed ap c seen s t ⟨j.fair.recipient,j.flags⟩ ⟨i.fair.recipient,i.flags⟩ e).2⟩,
+    b.2.1,fun s i => b.2.2 s i.books⟩
+
+/-- Before the first market is made. -/
+theorem solid_fresh {w : Site} (ap : w.Apart) (zero : 0 ∈ w.accounts) (s : Own)
+    (empty : ∀ q, q ≠ 0 → s.slot q = 0) : Solid w s :=
+  have ⟨books,fair,covered⟩ := books_fresh ap zero s empty
+  ⟨books,fair,covered,fun q mem => by
+    rw [empty q fun e => ap.owner (e ▸ .inl (by simp [mem]))]; decide⟩
 
 /-! ### What is refused, and with which message
 
@@ -3924,6 +4070,12 @@ theorem lltv_premises (L : Nat) (big : WAD.val ≤ L) (lt : L < W) : ∃ (w : Si
 
 /-- info: 'MorphoSpec.books_fresh' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms books_fresh
+
+/-- info: 'MorphoSpec.solid_upheld' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms solid_upheld
+
+/-- info: 'MorphoSpec.solid_fresh' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms solid_fresh
 
 /-- info: 'MorphoSpec.books_created' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms books_created
