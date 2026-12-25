@@ -3,7 +3,7 @@
 import Tarn.Tx.Control
 import Tarn.Tx.Counted
 import Tarn.Tx.Copy
-import Tarn.Tx.Narrow
+import Tarn.Tx.Buffer
 import Tarn.Tx.Recover
 import Tarn.Tx.Create
 import Tarn.Tx.Code
@@ -51,6 +51,9 @@ inductive Flow where
   | next (js ys : List Nat)
   /-- Word `j` becomes the value of node `y`. No instruction does it. -/
   | alias (y j : Nat) (next : Flow)
+  /-- Bytes of any length: words `lead`, and after them what `steps` leave in
+      memory from `base` on. Node `start` is `base`, and `out` takes them. -/
+  | built (base start : Nat) (steps : Grow) (lead : Lead) (out : Out) (next : Flow)
   deriving Repr, DecidableEq
 
 structure Entry where
@@ -98,6 +101,9 @@ def Flow.eval (v : Kernel.Env → Nat → Nat) (cd : TxCall) (ex : Extra) : Flow
   | .loop h body rest,k => h.eval v (eval v cd ex body) (eval v cd ex rest k)
   | .next js ys,k => fun e => k (assign e js (ys.map (v e)))
   | .alias y j p,k => fun e s => eval v cd ex p k (bindWord e j (v e y % W)) s
+  -- The bytes are no part of what follows.
+  | .built _ _ b l o p,k => fun e => b.eval v cd ex (o.eval v cd ex (fun e => l.bytes (v e) ++ contents e)
+      fun d e2 => eval v cd {ex with ret := d} p k (refill e2 e.arr)) (fill e [])
 
 /-- The words a flow may bind before it goes on. -/
 def Flow.binds : Flow → List Nat
@@ -109,6 +115,7 @@ def Flow.binds : Flow → List Nat
   | .choose _ a b => a.binds ++ b.binds
   | .loop h _ rest => h.ids ++ rest.binds
   | .next js _ => js
+  | .built _ _ b _ o p => b.binds ++ o.binds ++ p.binds
   | _ => []
 
 /-! ### The return buffer where paths meet
@@ -126,6 +133,7 @@ def Flow.deaf : Flow → Bool
   | .branch _ a b p => a.deaf && b.deaf && p.deaf
   | .choose _ a b => a.deaf && b.deaf
   | .loop _ body rest => body.deaf && rest.deaf
+  | .built _ _ b _ o p => b.deaf && (!o.still || p.deaf)
   | _ => true
 
 /-- No instruction here writes the buffer. -/
@@ -136,6 +144,7 @@ def Flow.still : Flow → Bool
   | .branch _ a b p => a.still && b.still && p.still
   | .choose _ a b => a.still && b.still
   | .loop _ body rest => body.still && rest.still
+  | .built _ _ _ _ o p => o.still && p.still
   | _ => true
 
 theorem deaf_eval (v cd) (ex : Extra) (d : List Nat) : ∀ (p : Flow) (k : Tail), p.deaf = true →
@@ -160,6 +169,13 @@ theorem deaf_eval (v cd) (ex : Extra) (d : List Nat) : ∀ (p : Flow) (k : Tail)
     simp only [Flow.deaf,Bool.and_eq_true] at h
     simp only [Flow.eval]
     rw [deaf_eval v cd ex d p k h.2,funext fun k => deaf_eval v cd ex d a k h.1]
+  | .built _ _ b _ o p,k,h => by
+    simp only [Flow.deaf,Bool.and_eq_true] at h
+    funext e s; simp only [Flow.eval]
+    rw [Grow.deaf_eval v cd ex d b _ h.1]
+    congr 1; funext e1 s1
+    cases o <;> simp only [Out.eval,Out.still,Bool.not_true,Bool.not_false,Bool.false_or] at h ⊢
+    all_goals rw [deaf_eval v cd ex d p k h.2,deaf_eval v cd ex ex.ret p k h.2]
   | .reply _ _ _,_,h | .relay _,_,h => by cases h
   | .revert _,_,_ | .pass,_,_ | .buffer _ _,_,_ | .finish _,_,_ | .deploy _,_,_ | .recover _ _ _,_,_
   | .ask _ _ _ _,_,_ | .create _ _ _ _ _,_,_ | .destroys _,_,_ | .next _ _,_,_ => rfl
@@ -201,30 +217,6 @@ def Layout.key (l : Layout) (s : CState) : Nat :=
     | .lit r :: _ => r * 65536 + s.pc
     | _ => s.pc
 
-/-- A JUMP to the literal on top. It writes nothing. -/
-def hop (code : List Nat) (s : CState) : Option CState :=
-  match s.tags with
-  | .lit d :: ts => cond (decide (opcode code s.pc = some (ofStock .jump,s.pc+1)) && isDest code d) (some ⟨d,ts,s.mem⟩) none
-  | _ => none
-
-theorem hop_ok {g code cd ex s t z k} (h : hop code s = some t)
-    (next : Resume g code cd ex t z k) : Resume g code cd ex s z k := by
-  intro e own m hz he hm
-  simp only [hop,opcode_eq] at h
-  split at h <;> try contradiction
-  rename_i d ts tags
-  cases ok : decide (EVM.fetch code s.pc = some (ofStock .jump,s.pc+1)) && isDest code d <;> rw [ok] at h <;> cases h
-  obtain ⟨dec,dest⟩ := Bool.and_eq_true_iff.mp ok
-  replace dec := ex.fetch (of_decide_eq_true dec)
-  replace dest := ex.dest dest
-  have stack := hm.2.1
-  rw [tags] at stack
-  obtain ⟨x,r,eq,hx,hs⟩ := rel_cons stack
-  change x = d at hx
-  subst x
-  refine onward ?_ (next e own ⟨d,r,m.mem⟩ hz he ⟨rfl,hs,hm.2.2⟩)
-  exact step_next (hm.1.symm ▸ dec) (by simp [execI,eq,dest])
-
 /-- The span of a state, and on through at most `n` JUMPs into shared code and
     out of it. It ends at any other JUMP, such as one to a join. -/
 def Layout.along (l : Layout) (w : Witness) (code : List Nat) : Nat → CState → Option CState
@@ -241,6 +233,16 @@ def hops := 64
 
 def Layout.next (l : Layout) (w : Witness) (code : List Nat) (s : CState) : Option CState :=
   l.along w code hops s
+
+/-- `along` while a buffer is open from `base` on, which no write here reaches. -/
+def Layout.below (l : Layout) (w : Witness) (code : List Nat) (base : Nat) : Nat → CState → Option CState
+  | 0,_ => none
+  | n+1,s => ((l.spans.get (l.key s)).bind (hold w code base s)).bind fun t =>
+    match l.sites.get t.pc with
+    | some 0 => match hop code t with
+      | none => some t
+      | some u => l.below w code base n u
+    | _ => some t
 
 /-- The state where the ways from this JUMPI meet. -/
 def Layout.join (l : Layout) (t : CState) : Option CState := l.joins.get (l.key t)
@@ -299,6 +301,12 @@ theorem reverts_ok {g w code s data} (v : Valid g w)
     (L := Kernel.noLoops) (env := e) valid ⟨rfl,hm.2⟩ hc
   change execI cd.toCall [0xfd] .revert 1 {m with pc := 0} = _ at last
   exact ⟨1,step_done (i := .revert) (out := .reverts data) (hm.1.symm ▸ dec) last⟩
+
+/-- What a layout gives while a buffer is open. -/
+def Layout.way (l : Layout) (w : Witness) (code : List Nat) (base : Nat) : Way where
+  go := l.below w code base hops
+  join := l.join
+  bad s data := (l.next w code s).any fun r => reverts w code r data
 
 -- A terminal arm may jump to the common return. Keep the complete
 -- incoming stack, dropping just the destination and scratch memory.
@@ -379,6 +387,14 @@ def methodOk (arms : Option (List Arm)) (p : Flow) (s : CState) (goal : Option C
   | none => body ()
   | some as => goal.isNone && decide ((p,s) ∈ as)
 
+/-- The steps of an open buffer and the instruction that takes the bytes. `go`
+    checks what follows them. -/
+def builtOk (g : Nodes) (w : Witness) (l : Layout) (code : List Nat) (base start : Nat) (b : Grow) (xs : Lead) (o : Out)
+    (fs : List Nat) (s : CState) (go : List Nat → CState → Bool) : Bool :=
+  g.all wordy && w.low.all wordy && (begin g base start s).any fun t =>
+    b.check g w code base (l.way w code base) (fun fs stop size t =>
+      o.check g w code base stop size xs (elem · fs) t fun r => (shut r).any (go (kept g o.binds fs))) fs start (base+1) t none
+
 /-- `fs` are nodes below 2^160 on the way here. Only a call looks at them,
     for its address and for the length of bytes it sends on. -/
 def checkFrom (arms : Option (List Arm)) (g : Nodes) (w : Witness) (l : Layout) (code : List Nat) :
@@ -428,6 +444,7 @@ def checkFrom (arms : Option (List Arm)) (g : Nodes) (w : Witness) (l : Layout) 
         (fork g w code u h.test).any fun (a,b) =>
           checkFrom arms g w l code body [] a (some (turned w h j)) && checkFrom arms g w l code rest (kept g h.ids fs) b goal
   | .next js ys, _, s, goal => goal.any fun j => (l.next w code s).any fun t => ends g w code t j js ys
+  | .built base start b xs o p, fs, s, goal => builtOk g w l code base start b xs o fs s fun fs r => checkFrom arms g w l code p fs r goal
   -- A span leads to it only where the slot is not there yet.
   | .alias y j p, fs, s, goal => (rename g w s y j).any (checkFrom arms g w l code p (kept g [j] fs) · goal) ||
     (l.next w code s).any fun t => (rename g w t y j).any (checkFrom arms g w l code p (kept g [j] fs) · goal)
@@ -452,6 +469,25 @@ theorem next_ok {g w l code s t k cd ex z} (v : Valid g w)
         · rename_i hu; exact hop_ok hu (ih h)
       · cases h; exact next
     exact fun e own m hz he hm => advance_ok (x := w.graph) (g := w.low) v.low.graph hb _ hm (fun _ => on e own _ hz he)
+
+theorem way_ok {g w} {l : Layout} {code base cd} {ex : Extra} (v : Valid g w) : Way.Ok (l.way w code base) g w base code cd ex where
+  go {s t stop z k} h next := by
+    change Layout.below l w code base hops s = some t at h
+    generalize hops = n at h
+    induction n generalizing s with
+    | zero => cases h
+    | succ n ih =>
+      obtain ⟨r,h',h⟩ := Option.bind_eq_some_iff.mp h
+      obtain ⟨b,_,hb⟩ := Option.bind_eq_some_iff.mp h'
+      refine hold_ok v hb ?_
+      split at h
+      · split at h
+        · cases h; exact next
+        · rename_i hu; exact hop_open hu (ih h)
+      · cases h; exact next
+  bad {s data z} h := by
+    obtain ⟨r,hr,h⟩ := Option.any_eq_true _ _ |>.mp h
+    exact next_ok v hr (reverts_ok v h cd ex z)
 
 abbrev check := checkWith none
 
@@ -645,6 +681,25 @@ theorem checkFrom_ok {arms g w l code} (v : Valid g w) (cd) (ex : Extra) (size :
     rcases h with ⟨u,hu,hp⟩ | ⟨t,hs,u,hu,hp⟩
     · exact rename_ok v hu (after hp)
     · exact next_ok v hs (rename_ok v hu (after hp))
+
+  | .built base start b xs o p,fs,s,goal,z,k,h,lo,hk => by
+    simp only [checkFrom,builtOk,Option.any_eq_true,Bool.and_eq_true] at h
+    obtain ⟨⟨gw,lw⟩,t,ht,h⟩ := h
+    intro e own m hz he hm
+    refine begin_ok v gw lw ht (z := (e = ·)) (k := b.eval (value g cd) cd ex _) ?_ e own m rfl he hm
+    refine Grow.check_ok v gw lw (way_ok v) b fs start (base+1) t none _ _ h ?_ (fun _ fs' stop n t z' hf le => ?_) nofun
+    · rintro _ ⟨_,rfl,rfl⟩
+      exact ⟨low_fill gw (lo e hz),Nat.lt_succ_self _,rfl⟩
+    refine Out.check_ok v gw hf (fun e hz _ m => (le e hz).1 _ (elem_mem m)) fun d r hr st => ?_
+    obtain ⟨u,hu,hp⟩ := Option.any_eq_true _ _ |>.mp hr
+    refine shut_ok lw hu (z' := fun e => Reach (b.binds ++ o.binds) z e ∧ Low g cd e (kept g o.binds fs')) ?_
+      (checkFrom_ok v cd {ex with ret := d} size known p _ u goal _ k hp (fun _ h => h.2) fun d' t ht st' =>
+        (hk d' t ht fun h => (st' (Bool.and_eq_true_iff.mp h).2).trans (st (Bool.and_eq_true_iff.mp h).1)).mono fun e r =>
+          reach_reach (fun _ h => List.mem_append_left _ h) (fun _ h => List.mem_append_right _ h) e (reach_le (fun _ h => h.1) e r))
+    rintro e2 ⟨a,ha,s⟩
+    obtain ⟨low,_,bs,⟨_,rfl,rfl⟩,s'⟩ := le a ha
+    exact ⟨⟨e,hz,(same_refill s' e.arr).trans (same_refill s e.arr) (fun _ h => List.mem_append_left _ h)
+      fun _ h => List.mem_append_right _ h⟩,low_fill gw (kept_ok low s)⟩
 
 theorem checkWith_ok {arms g w l code} (v : Valid g w) (cd) (ex : Extra) (size : ex.image.length = l.image)
     (known : ∀ as, arms = some as → ∀ a ∈ as, ∀ d z k,

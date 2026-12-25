@@ -28,7 +28,7 @@ def Flow.lands (lo hi : Nat) (js : List Nat) : Flow → List Nat → Bool
   | .branch _ a b p, _ => a.lands lo hi [] [] && b.lands lo hi [] [] && p.lands lo hi js []
   | .choose _ a b, _ => a.lands lo hi js [] && b.lands lo hi js []
   | .loop h _ rest, _ => h.ids.all inside && rest.lands lo hi js []
-  | .next _ _, _ => false
+  | .next _ _, _ | .built .., _ => false
   | .revert _, _ | .buffer _ _, _ | .finish _, _ | .deploy _, _ | .destroys _, _ | .relay _, _ => true
 where
   inside (j : Nat) := Nat.ble lo j && Nat.blt j hi

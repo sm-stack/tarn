@@ -40,6 +40,7 @@ def Flow.apart (ids : List Nat) : Flow → Bool
   | .choose _ a b => a.apart ids && b.apart ids
   | .read _ _ p | .write _ _ _ p | .log _ _ p | .require _ _ p | .method p | .arg _ _ p | .recover _ _ p
   | .ask _ _ _ p | .look _ _ p | .code _ _ _ p | .create _ _ _ _ p | .reply _ _ p | .alias _ _ p => p.apart ids
+  | .built .. => false
   | _ => true
 
 private theorem out {j : Nat} : ∀ {ids : List Nat}, elem j ids = false → j ∉ ids
@@ -142,6 +143,7 @@ theorem quiet_eval (hv : ∀ {e e'}, Same ids e e' → v e' = v e) : ∀ (p : Fl
     simp only [Flow.eval,hv he]
     exact hk _ _ _ (he.assign _ _)
   | .pass,_,_,_,_,hk,e,e',s,he => hk e e' s he
+  | .built .., _,_,_,h,_,_,_,_,_ => by cases h
   | .revert _,_,_,_,_,_,_,_,_,he | .buffer _ _,_,_,_,_,_,_,_,_,he | .finish _,_,_,_,_,_,_,_,_,he
   | .deploy _,_,_,_,_,_,_,_,_,he | .destroys _,_,_,_,_,_,_,_,_,he | .relay _,_,_,_,_,_,_,_,_,he => by
     simp only [Flow.eval,hv he]

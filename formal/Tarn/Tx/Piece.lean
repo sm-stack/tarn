@@ -3,6 +3,7 @@
    limit needs a table. PC-relative relocation never invents bytes. -/
 import Tarn.Proof.Sound
 import Tarn.Proof.WordBounds
+import Tarn.Proof.Frame
 import Tarn.Tx.Lift
 import Tarn.Tx.Image
 
@@ -189,5 +190,62 @@ theorem advance_ok {x g code s b t} (v : Graph.Valid g x) (h : advance x code s 
   rw [← eq]
   refine lift_segment (b := a) vp tail ?_ b.steps {s with pc := 0} b.witness _ ⟨rfl,hs.2⟩ run
   exact fun u hu => k _ ⟨congrArg (p.base + ·) hu.1,hu.2⟩
+
+private local instance : Modulus P := ⟨by decide, by decide⟩
+
+/-- The same, where memory outside `R` is known to be as it was. -/
+theorem lift_kept {p code g} (v : Cache.Valid g code p) {R : Kernel.Region}
+    {cd : TxCall} {env : Kernel.Env} {own ret out} {b : CState} (t : List Nat) (mem0 : Nat → Nat)
+    (k : ∀ m', StateOk P cd.toCall Kernel.noLoops env g b m' → Kernel.Kept R mem0 m'.mem →
+      From cd (code ++ t) (frame (shift p.base m') own ret) out) (hw : b.mem.all (segIn R []) = true) :
+    ∀ (n : Nat) (s : CState) (w : List Nat) (m : Machine),
+      StateOk P cd.toCall Kernel.noLoops env g s m → crun P p.ctx n s w = .at b →
+      (Kernel.Kept R mem0 m.mem → From cd (code ++ t) (frame (shift p.base m) own ret) out) ∧ s.mem.all (segIn R []) = true
+  | 0, _, _, m, hs, h => by
+    cases h
+    exact ⟨k m hs,hw⟩
+  | n+1, s, w, m, hs, h => by
+    rw [crun] at h
+    split at h <;> try contradiction
+    rename_i s' w' st
+    obtain ⟨m', step', hs'⟩ := cstep_next v.valid hs st
+    obtain ⟨go,all⟩ := lift_kept v t mem0 k hw n s' w' m' hs' h
+    obtain ⟨r,hr,hin⟩ := raw_writes st all
+    obtain ⟨add,he,_,hk⟩ := rawStep_grew v.valid hs hr step'
+    rw [he] at hin
+    refine ⟨fun kept => onward ?_ (go fun j hout => (hk j fun x hx cov => hout ?_).trans (kept j hout)),
+      List.all_eq_true.mpr fun x hx => hin x (List.mem_append.mpr (.inr hx))⟩
+    · obtain ⟨_,_,raw,_⟩ := cstep_raw st
+      unfold rawStep at raw
+      split at raw <;> try contradiction
+      rename_i i len hi
+      have lt : s.pc < p.ctx.stop := by
+        unfold Ctx.instr at hi
+        split at hi <;> first | assumption | contradiction
+      have ok := List.all_eq_true.mp v.linear s.pc (List.mem_range.mpr lt)
+      simp only [hi] at ok
+      simp only [Tarn.step,hs.1,instr_decode v.valid hi] at step'
+      rw [EVM.step,show (frame (shift p.base m) own ret).pc = p.base + s.pc from congrArg (p.base + ·) hs.1,
+        fetch_append (hit v hi) t]
+      exact relocate ok step' (code ++ t) p.base own ret
+    · exact segIn_covers (P := []) (hin x (List.mem_append.mpr (.inl hx))) cov
+
+theorem advance_kept {x g code s b t} (v : Graph.Valid g x) (h : advance x code s b = some t) {R : Kernel.Region}
+    {m cd e own ret out} (tail : List Nat) (hs : At g cd e s m) (hw : t.mem.all (segIn R []) = true)
+    (k : ∀ m', At g cd e t m' → Kernel.Kept R m.mem m'.mem → From cd (code ++ tail) (frame m' own ret) out) :
+    From cd (code ++ tail) (frame m own ret) out := by
+  unfold advance at h
+  simp only [suffix_eq] at h
+  split at h <;> try contradiction
+  rename_i ok
+  split at h <;> try contradiction
+  rename_i a run
+  cases h
+  let p : Cache := ⟨s.pc,context x (drop s.pc code) (width b.steps (drop s.pc code))⟩
+  have vp : Cache.Valid g code p := ⟨context_ok v ok,rfl,(Bool.and_eq_true_iff.mp ok).2⟩
+  have eq : shift p.base {m with pc := 0} = m := by simp [p,shift,← hs.1]
+  rw [← eq]
+  exact (lift_kept (b := a) vp tail m.mem (fun u hu kept => k _ ⟨congrArg (p.base + ·) hu.1,hu.2⟩ kept) hw
+    b.steps {s with pc := 0} b.witness {m with pc := 0} ⟨rfl,hs.2⟩ run).1 (Kernel.Kept.refl _ _)
 
 end Tarn.Tx.DAG

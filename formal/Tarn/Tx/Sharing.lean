@@ -35,6 +35,7 @@ def Flow.then_ : Flow → Flow → Flow
   | .create a salt x j _,p => .create a salt x j p
   | .reply off j _,p => .reply off j p
   | .alias y j _,p => .alias y j p
+  | .built b i s l o _,p => .built b i s l o p
   | f,_ => f
 
 namespace Sharing
@@ -120,6 +121,7 @@ private partial def parse (src : Array Kernel.Node) : Flow → Parse Tree
     | .code _ _ js r => ahead js.length r
     | .method r => return .mark (← parse src r)
     | .loop .. | .next .. => throw "a loop"
+    | .built .. => throw "a buffer of any length"
     | .choose i a b => do
       let hi := max lo (i+1)
       set hi
@@ -575,7 +577,8 @@ def split (a : Entry) (lines : Array String) (s : Sites) : Except String Split :
 /-- What follows a step that has one way on. -/
 def _root_.Tarn.Tx.DAG.Flow.rest? : Flow → Option Flow
   | .branch _ _ _ p | .read _ _ p | .write _ _ _ p | .log _ _ p | .require _ _ p | .method p | .arg _ _ p | .recover _ _ p
-  | .ask _ _ _ p | .look _ _ p | .code _ _ _ p | .create _ _ _ _ p | .reply _ _ p | .loop _ _ p | .alias _ _ p => some p
+  | .ask _ _ _ p | .look _ _ p | .code _ _ _ p | .create _ _ _ _ p | .reply _ _ p | .loop _ _ p | .alias _ _ p
+  | .built _ _ _ _ _ p => some p
   | _ => none
 
 /-- Whether a call is what `p` starts with: only the region and the names of

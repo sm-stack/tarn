@@ -50,7 +50,7 @@ def Head.eval (h : Head) (v : Kernel.Env → Nat → Nat) (body : Tail → Tail)
 
 /-! ### Environments -/
 
-private theorem same_carry (e : Kernel.Env) : ∀ js xs, Same js e (carry e js xs)
+theorem same_carry (e : Kernel.Env) : ∀ js xs, Same js e (carry e js xs)
   | [], _ => .refl _ _
   | j::js, xs => (same_bind e j _).trans (same_carry _ js _)
       (by simp) (fun _ h => List.mem_cons_of_mem _ h)
@@ -65,17 +65,17 @@ theorem Same.word {ids e e'} (h : Same ids e e') {j} (hj : j ∉ ids) : e'.word 
   obtain ⟨f,rfl,hf⟩ := h
   exact hf j hj
 
-private theorem bound_word (e : Kernel.Env) (j a : Nat) : (bindWord e j a).word j = a := by
+theorem bound_at (e : Kernel.Env) (j a : Nat) : (bindWord e j a).word j = a := by
   simp [bindWord_eq,put]
 
-private theorem carried (e : Kernel.Env) : ∀ js xs, js.Nodup → js.length = xs.length →
+theorem carried (e : Kernel.Env) : ∀ js xs, js.Nodup → js.length = xs.length →
     ∀ p ∈ js.zip xs, (carry e js xs).word p.1 = p.2 % W
   | [], _, _, _, _, h => by cases h
   | _::_, [], _, l, _, _ => by cases l
   | j::js, x::xs, nd, l, p, h => by
     obtain ⟨out,nd⟩ := List.nodup_cons.mp nd
     rcases List.mem_cons.mp h with rfl | h
-    · exact ((same_carry _ js xs).word out).trans (bound_word _ _ _)
+    · exact ((same_carry _ js xs).word out).trans (bound_at _ _ _)
     · exact carried _ js xs nd (Nat.succ.inj l) p h
 
 theorem assigned (e : Kernel.Env) : ∀ js xs, js.Nodup → js.length = xs.length →
@@ -85,16 +85,16 @@ theorem assigned (e : Kernel.Env) : ∀ js xs, js.Nodup → js.length = xs.lengt
   | j::js, x::xs, nd, l, p, h => by
     obtain ⟨out,nd⟩ := List.nodup_cons.mp nd
     rcases List.mem_cons.mp h with rfl | h
-    · exact ((same_assign _ js xs).word out).trans (bound_word _ _ _)
+    · exact ((same_assign _ js xs).word out).trans (bound_at _ _ _)
     · exact assigned _ js xs nd (Nat.succ.inj l) p h
 
-private theorem bind_lt {e : Kernel.Env} (he : Bounded e) (j : Nat) {a} (ha : a < W) :
+theorem bind_lt {e : Kernel.Env} (he : Bounded e) (j : Nat) {a} (ha : a < W) :
     Bounded (bindWord e j a) := by
   intro i
   simp only [bindWord_eq,put]
   split <;> first | exact ha | exact he i
 
-private theorem carry_lt : ∀ {e : Kernel.Env} js xs, Bounded e → Bounded (carry e js xs)
+theorem carry_lt : ∀ {e : Kernel.Env} js xs, Bounded e → Bounded (carry e js xs)
   | _, [], _, he => he
   | _, j::js, xs, he => carry_lt js _ (bind_lt he j (Nat.mod_lt _ (by decide)))
 
@@ -110,7 +110,7 @@ def avoids (ids : List Nat) : Kernel.Node → Bool
   | .wvar k | .var k | .pick _ _ k => !elem k ids
   | _ => true
 
-private theorem not_mem {k : Nat} : ∀ {ids : List Nat}, (!elem k ids) = true → k ∉ ids
+theorem not_mem {k : Nat} : ∀ {ids : List Nat}, (!elem k ids) = true → k ∉ ids
   | [], _ => by simp
   | a::ids, h => by
     unfold elem at h
@@ -213,7 +213,7 @@ def slots (g : Nodes) (w : Witness) (n : Nat) (js ys : List Nat) : List Tag → 
   | a::as, b::bs => slot g w n js ys a b && slots g w n js ys as bs
   | _, _ => false
 
-private theorem slots_ok {g w n js ys ids cd e e'} (v : Valid g w) (he : Bounded e) (he' : Bounded e')
+theorem slots_ok {g w n js ys ids cd e e'} (v : Valid g w) (he : Bounded e) (he' : Bounded e')
     (free : (w.low.take n).all (avoids ids) = true) (s : Same ids e e')
     (named : ∀ p ∈ js.zip ys, e'.word p.1 = value g cd e p.2) :
     ∀ {as bs st}, slots g w n js ys as bs = true → Stack w.low cd e as st → Stack w.low cd e' bs st
@@ -259,7 +259,7 @@ def lasting (n : Nat) : Tag → Bool
     says it of words that no turn binds. -/
 def keeps (n : Nat) (new old : List Seg) : Bool := memSub new old && new.all fun s => lasting n s.tag
 
-private theorem keeps_again {g : Nodes} {n new old ids cd e e' mem} (h : keeps n new old = true)
+theorem keeps_again {g : Nodes} {n new old ids cd e e' mem} (h : keeps n new old = true)
     (free : (g.take n).all (avoids ids) = true) (s : Same ids e e') (hm : Holding g cd e new mem) :
     Holding g cd e' new mem := by
   obtain ⟨sub,all⟩ := Bool.and_eq_true_iff.mp h
@@ -286,7 +286,7 @@ private theorem keeps_again {g : Nodes} {n new old ids cd e e' mem} (h : keeps n
   · exact ⟨hx.1.trans (steady free (Nat.blt_eq.mp ok) s).symm,hx.2⟩
   · exact hx
 
-private theorem keeps_ok {g : Nodes} {n new old ids cd e e' mem} (h : keeps n new old = true)
+theorem keeps_ok {g : Nodes} {n new old ids cd e e' mem} (h : keeps n new old = true)
     (free : (g.take n).all (avoids ids) = true) (s : Same ids e e') (hm : Holding g cd e old mem) :
     Holding g cd e' new mem :=
   keeps_again h free s (memOk_sub (Bool.and_eq_true_iff.mp h).1 hm)
@@ -313,7 +313,7 @@ def headOk (g : Nodes) (w : Witness) (h : Head) (body : List Nat) (s t : CState)
   slots g w n h.ids (h.up :: h.js) (turned w h t).tags t.tags
 
 
-private theorem taken {α} (p : α → Bool) : ∀ xs : List α, (xs.take (xs.takeWhile p).length).all p = true
+theorem taken {α} (p : α → Bool) : ∀ xs : List α, (xs.take (xs.takeWhile p).length).all p = true
   | [] => rfl
   | x::xs => by
     rw [List.takeWhile_cons]
@@ -322,19 +322,19 @@ private theorem taken {α} (p : α → Bool) : ∀ xs : List α, (xs.take (xs.ta
       simp only [List.length_cons,List.take_succ_cons,List.all_cons,hx,taken p xs,Bool.and_self]
     · rfl
 
-private theorem diag {p : Nat × Nat} : ∀ {l : List Nat}, p ∈ l.zip l → p.1 = p.2 ∧ p.1 ∈ l
+theorem diag {p : Nat × Nat} : ∀ {l : List Nat}, p ∈ l.zip l → p.1 = p.2 ∧ p.1 ∈ l
   | _::_, h => by
     rcases List.mem_cons.mp h with rfl | h
     · exact ⟨rfl,List.mem_cons_self ..⟩
     · exact ⟨(diag h).1,List.mem_cons_of_mem _ (diag h).2⟩
 
-private theorem zip_map {f : Nat → Nat} {j} : ∀ {l : List Nat}, j ∈ l → (j,f j) ∈ l.zip (l.map f)
+theorem zip_map {f : Nat → Nat} {j} : ∀ {l : List Nat}, j ∈ l → (j,f j) ∈ l.zip (l.map f)
   | _::_, h => by
     rcases List.mem_cons.mp h with rfl | h
     · exact List.mem_cons_self ..
     · exact List.mem_cons_of_mem _ (zip_map h)
 
-private theorem add_one {m : Nat} (h : m+1 < W) : Tarn.Op.add.eval [m,1] = m+1 := Nat.mod_eq_of_lt h
+theorem add_one {m : Nat} (h : m+1 < W) : Tarn.Op.add.eval [m,1] = m+1 := Nat.mod_eq_of_lt h
 
 /-- `turn` and `last` are what the checks of the two sides give, `test`
     what the check from the head to the branch gives. `R` is what is known of
@@ -361,7 +361,7 @@ theorem loop_ok {g w code cd} {ex : Extra} {h : Head} {ids s t back a b z} {body
     (same_bind e h.i m).trans (same_carry _ h.js ys) (by simp [Head.ids]) (fun _ h => List.mem_cons_of_mem _ h)
   have envLt {m} (hm : m < W) (ys) : Bounded (h.env e m ys) := carry_lt _ _ (bind_lt he _ hm)
   have index (m ys) : (h.env e m ys).word h.i = m :=
-    ((same_carry _ h.js ys).word ni).trans (bound_word _ _ _)
+    ((same_carry _ h.js ys).word ni).trans (bound_at _ _ _)
   let N := value g cd e h.count
   have hN : N < W := value_lt sm he cd _
   have count (m ys) : value g cd (h.env e m ys) h.count = N := by

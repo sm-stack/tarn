@@ -31,6 +31,7 @@ def Flow.splice : Flow → Flow → Flow
   | .create a salt x j p,rest => .create a salt x j (p.splice rest)
   | .reply off j p,rest => .reply off j (p.splice rest)
   | .alias y j p,rest => .alias y j (p.splice rest)
+  | .built b i s l o p,rest => .built b i s l o (p.splice rest)
   | p,_ => p
 
 /-- What stands in the place of a `pass` may follow. A block goes on with the
@@ -40,6 +41,7 @@ def Flow.hands (deaf : Bool) : Flow → Bool
   | .next _ _ => false
   | .recover _ _ p | .ask _ _ _ p | .create _ _ _ _ p => deaf && p.hands deaf
   | .choose _ a b => a.hands deaf && b.hands deaf
+  | .built _ _ _ _ o p => (o.still || deaf) && p.hands deaf
   | .read _ _ p | .write _ _ _ p | .log _ _ p | .require _ _ p | .method p | .arg _ _ p | .look _ _ p | .code _ _ _ p
   | .reply _ _ p | .alias _ _ p | .branch _ _ _ p | .loop _ _ p => p.hands deaf
   | _ => true
@@ -60,6 +62,17 @@ theorem splice_eval (v cd) (rest : Flow) (k : Tail) : ∀ (p : Flow) (ex : Extra
     have on (d) := (splice_eval v cd rest k p {ex with ret := d} h.2).trans
       (congrArg (p.eval v cd {ex with ret := d}) (deaf_eval v cd ex d rest k h.1))
     simp only [Flow.splice,Flow.eval,on]
+  | .built _ _ b _ o p,ex,h => by
+    simp only [Flow.hands,Bool.and_eq_true] at h
+    simp only [Flow.splice,Flow.eval]
+    funext e s
+    congr 1; funext e1 s1
+    cases o <;> simp only [Out.eval,Out.still,Bool.true_or,Bool.false_or] at h ⊢
+    case ask =>
+      have on (d) := (splice_eval v cd rest k p {ex with ret := d} h.2).trans
+        (congrArg (p.eval v cd {ex with ret := d}) (deaf_eval v cd ex d rest k h.1))
+      simp only [on]
+    all_goals simp only [splice_eval v cd rest k p _ h.2]
   | .next _ _,_,h => by cases h
   | .revert _,_,_ | .buffer _ _,_,_ | .finish _,_,_ | .deploy _,_,_ | .destroys _,_,_ | .relay _,_,_ => rfl
 
@@ -77,6 +90,7 @@ def Flow.methods : Flow → List Flow
   | .branch _ a b p => a.methods ++ b.methods ++ p.methods
   | .require _ _ p | .read _ _ p | .write _ _ _ p | .log _ _ p | .arg _ _ p | .recover _ _ p | .ask _ _ _ p | .look _ _ p
   | .create _ _ _ _ p
+  | .built _ _ _ _ _ p
   | .code _ _ _ p | .reply _ _ p | .alias _ _ p => p.methods
   | .loop _ a p => a.methods ++ p.methods
   | _ => []
@@ -116,7 +130,7 @@ theorem opened_eval (v cd) (ex : Extra) (k : Tail) : ∀ p : Flow, p.opens = tru
     simp only [Flow.opened,Flow.eval,side ha ha' ea,side hb hb' eb]
   | .read _ _ _,_ | .write _ _ _ _,_ | .log _ _ _,_ | .require _ _ _,_ | .method _,_ | .arg _ _ _,_ | .recover _ _ _,_
   | .ask _ _ _ _,_ | .look _ _ _,_ | .code _ _ _ _,_ | .create _ _ _ _ _,_ | .reply _ _ _,_ | .alias _ _ _,_ | .loop _ _ _,_
-  | .next _ _,_ | .pass,_ | .revert _,_ | .buffer _ _,_ | .finish _,_ | .deploy _,_ | .destroys _,_ | .relay _,_ => rfl
+  | .built _ _ _ _ _ _,_ | .next _ _,_ | .pass,_ | .revert _,_ | .buffer _ _,_ | .finish _,_ | .deploy _,_ | .destroys _,_ | .relay _,_ => rfl
 
 /-- The entry whose blocks are those of `a`. -/
 def Entry.opened (a : Entry) : Entry := ⟨a.nodes,a.body.opened⟩
@@ -230,6 +244,7 @@ def Flow.door : Flow → Option (Flow × Nat × Flow × Flow × Option Flow)
   | .create a salt y j p => p.door.map fun (x,d) => (.create a salt y j x,d)
   | .reply off j p => p.door.map fun (x,d) => (.reply off j x,d)
   | .alias y j p => p.door.map fun (x,d) => (.alias y j x,d)
+  | .built b i s l o p => p.door.map fun (x,d) => (.built b i s l o x,d)
   | _ => none
 
 /-- The bodies of the blocks with these exits, and the exits that are left. A
