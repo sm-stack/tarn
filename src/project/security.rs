@@ -2300,3 +2300,36 @@ fn ethlib_invariant_rejects_another_entry_or_module() {
     fs::write(tmp.path().join("formal/Spec.lean"), "import Other\n").unwrap();
     invariant_refused(&tmp, "Spec has no theorem kept");
 }
+
+/// EthLib says what the theorems mean. Its files are compared with the pinned
+/// commit, whatever the index of the checkout says of them.
+#[test]
+#[ignore = "requires the EthLib sources: make check-ethlib runs it"]
+fn ethlib_invariant_needs_the_files_of_the_pinned_commit() {
+    let tmp = bridged_project();
+    let upstream = tmp.path().join("library/bridges/ethlib/.upstream");
+    assert!(Command::new("cp").arg("-R").arg("bridges/ethlib/.upstream").arg(&upstream).status().unwrap().success());
+    let git = |args: &[&str]| {
+        let out = Command::new("git").arg("-C").arg(&upstream).args(args).output().unwrap();
+        assert!(out.status.success(), "{args:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let differ = "the EthLib sources differ from commit 8af1eef8b3de9fdff4fffbb64de9d969cf6f5b9e";
+    let audit = || tarn(tmp.path(), &["audit", "--ethlib"], false);
+    let log = audit();
+    assert!(!log.contains(differ), "{log}");
+
+    let file = "EthLib/Execution/ErrorFormat.lean";
+    let text = fs::read_to_string(upstream.join(file)).unwrap();
+    git(&["update-index", "--assume-unchanged", file]);
+    fs::write(upstream.join(file), format!("{text}\n")).unwrap();
+    assert_eq!(git(&["status", "--porcelain", "--untracked-files=all"]), "");
+    let log = audit();
+    assert!(log.contains(&format!("{differ}: {file}. Remove")), "{log}");
+    fs::write(upstream.join(file), text).unwrap();
+
+    fs::write(upstream.join(".git/info/exclude"), "*\n").unwrap();
+    fs::write(upstream.join("EthLib/Evil.lean"), "").unwrap();
+    let log = audit();
+    assert!(log.contains(&format!("{differ}: EthLib/Evil.lean. Remove")), "{log}");
+}
