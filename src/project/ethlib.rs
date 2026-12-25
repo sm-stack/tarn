@@ -2,7 +2,8 @@
 //! frames of EthLib, in a Lake package written to `out/ethlib`. `--fork`
 //! picks Osaka or Glamsterdam, whose package is `out/ethlib-glamsterdam`. An
 //! audit without the flag needs no EthLib. `tarn ethlib fetch` gets the pinned
-//! sources, and nothing else here uses the network.
+//! sources, and nothing else here uses the network. `--invariant` also carries
+//! an invariant of the source (`invariant.rs`).
 //!
 //! Not trusted: the generated module is checked by Lean and replayed. The
 //! scan of the bytes only picks which test the kernel then decides.
@@ -11,14 +12,16 @@ use super::tx::Fork;
 use sha2::{Digest, Sha256};
 use std::fmt::Write;
 
+mod invariant;
 mod labels;
+pub(super) use invariant::Invariant;
 use labels::Labels;
 
 /// The commit whose sources the bridge is proved against.
 const PIN: &str = include_str!("../../bridges/ethlib/ethlib.pin");
 
-/// Modules of the bridge, and the one written here.
-const RESERVED: [&str; 6] = ["Bridge", "EthLib", "SolidityABI", "AxiomsCheck", "AxiomsCheckGlamsterdam", "EthlibAudit"];
+/// Modules of the bridge, and those written here.
+const RESERVED: [&str; 7] = ["Bridge", "EthLib", "SolidityABI", "AxiomsCheck", "AxiomsCheckGlamsterdam", "EthlibAudit", invariant::MODULE];
 
 /// The address that Glamsterdam logs a transfer of ether under.
 const SYSTEM_ADDRESS: &str = "0xfffffffffffffffffffffffffffffffffffffffe";
@@ -396,7 +399,7 @@ weakLeanArgs = [\"-M4096\"]
         let path = path.canonicalize().unwrap_or_else(|_| path.into());
         write!(text, "\n[[require]]\nname = {}\npath = {}\n", quoted(name), quoted(&path.to_string_lossy())).unwrap();
     }
-    text + "\n[[lean_lib]]\nname = \"EthlibAudit\"\n"
+    text + &format!("\n[[lean_lib]]\nname = \"EthlibAudit\"\n\n[[lean_lib]]\nname = \"{}\"\n", invariant::MODULE)
 }
 
 /// Whether the generated module may write a name of the project. Lean takes
@@ -578,10 +581,13 @@ theorem settles {binders}{blank}
 
 /// Write the package, build it and replay it. Called in `formal/` after the
 /// audit of the project, whose probe wrote `report`.
-pub(super) fn audit(sources: &Sources, target: Target, name: &str, entry: &str, claim: &audit::Claim, report: &str) -> Result<()> {
+pub(super) fn audit(sources: &Sources, target: Target, invariant: Option<&Invariant>, name: &str, entry: &str, claim: &audit::Claim, report: &str) -> Result<()> {
     let statement: Statement = inspect::tx_report(report, "Tx statement ")?;
     let test = scan(target, claim.code, claim.embedded, statement.immutables)?;
     let text = module(target.fork, entry, &statement, test.as_ref())?;
+    let found = invariant.map(|given| given.find(Path::new("."))).transpose()?;
+    let kept = found.as_ref().zip(test.as_ref())
+        .map(|(found, test)| invariant::module(target.fork, entry, &statement, test, found));
     let dir = &Path::new("../out").join(target.fork.names().dir);
     fs::create_dir_all(dir)?;
     let write = |file: &str, text: &str| write_changed(&dir.join(file).to_string_lossy(), text);
@@ -591,16 +597,39 @@ pub(super) fn audit(sources: &Sources, target: Target, name: &str, entry: &str, 
         fs::remove_file(dir.join("lake-manifest.json"))?;
     }
     write("EthlibAudit.lean", &text)?;
+    let beside = format!("{}.lean", invariant::MODULE);
+    match &kept {
+        Some(kept) => drop(write(&beside, kept)?),
+        // An earlier audit may have named one.
+        None if dir.join(&beside).exists() => fs::remove_file(dir.join(&beside))?,
+        None => {}
+    }
     eprintln!("Building the bridge to EthLib. The first run also compiles EthLib, which takes minutes.");
-    run_command(offline("lake").current_dir(dir).args(["build", "EthlibAudit"]))?;
+    run_command(offline("lake").current_dir(dir).args(["build", if kept.is_some() { invariant::MODULE } else { "EthlibAudit" }]))?;
     eprintln!("Replaying every proof of the bridge in a fresh kernel.");
     run_command(offline("lake").current_dir(dir).args(["env", "leanchecker", "--fresh", "EthlibAudit"]))?;
+    if let Some(found) = &found {
+        // One replay of both would hold EthLib and the Spec at once. What is
+        // below the last two modules was replayed by the first two runs.
+        eprintln!("Replaying every proof of {} and then the invariant for EthLib.", found.module);
+        run_command(offline("lake").current_dir(dir).args(["env", "leanchecker", "--fresh", &found.module]))?;
+        // One module at a time: given two, leanchecker of Lean 4.36 crashes.
+        for module in ["Bridge.Upheld", invariant::MODULE] {
+            run_command(offline("lake").current_dir(dir).args(["env", "leanchecker", module]))?;
+        }
+    }
     checked(&sources.library)?;
-    print!("{}", summary(target.fork, name, &statement, test.as_ref(), claim));
+    if let Some(found) = &found {
+        // What `ok` and `I` are is the project's to say and the reader's to judge.
+        write(".lake/Said.lean", &invariant::shown(found))?;
+        let said = run_command(offline("lake").current_dir(dir).args(["env", "lean", ".lake/Said.lean"]))?;
+        println!("\n{}", String::from_utf8(said)?.trim_end());
+    }
+    print!("{}", summary(target.fork, name, &statement, test.as_ref(), found.as_ref(), claim));
     Ok(())
 }
 
-fn summary(fork: Fork, name: &str, statement: &Statement, test: Option<&Test>, claim: &audit::Claim) -> String {
+fn summary(fork: Fork, name: &str, statement: &Statement, test: Option<&Test>, found: Option<&invariant::Found>, claim: &audit::Claim) -> String {
     let mut said = format!("\n  EthLib refinement of {name}, out/{}/EthlibAudit.lean\n", fork.names().dir);
     let mut line = |head: &str, text: &str| writeln!(said, "  {head:<12}{text}").unwrap();
     line("EthLib", &format!("commit {}, fork {}", PIN.trim(), match fork {
@@ -651,6 +680,9 @@ fn summary(fork: Fork, name: &str, statement: &Statement, test: Option<&Test>, c
         line("", "settles: where only the gas of the frame itself lasts (Fuelled), it ends as the");
         line("", "source does or reverts without data, because a closed call was not served");
     }
+    for (head, text) in found.zip(test).map(|(found, test)| invariant::said(found, test, fork)).unwrap_or_default() {
+        line(head, &text);
+    }
     line("Assumed", "the frame starts with this runtime, and the call, the account's storage,");
     line("", "balance and logs, the block and the hash function are those of the model");
     if fork == Fork::Glamsterdam {
@@ -695,6 +727,10 @@ fn summary(fork: Fork, name: &str, statement: &Statement, test: Option<&Test>, c
     line("Axioms", &format!("EthlibAudit {AXIOMS}"));
     line("", "Classical.choice comes with EthLib. Verified.bytecode stays on [propext, Quot.sound]");
     line("Replay", "every proof below EthlibAudit, in a fresh kernel");
+    if let Some(found) = found {
+        line("", &format!("every proof below {}, in another", found.module));
+        line("", &format!("Bridge.Upheld and {}, over what those two replayed", invariant::MODULE));
+    }
     said
 }
 
@@ -843,7 +879,7 @@ mod tests {
             let test = Test::choose(fork, &code, true, 2, true).unwrap();
 
             let text = module(fork, "dispatch", &statement(None, 2), Some(&test)).unwrap();
-            let said = summary(fork, "p", &statement(None, 2), Some(&test), &claim);
+            let said = summary(fork, "p", &statement(None, 2), Some(&test), None, &claim);
 
             assert!(text.contains(&format!("flowCode labels false _root_.Verified.code{without} (calls := false) = true := by decide +kernel")), "{text}");
             assert!(text.contains("No run of the code reaches a closed STATICCALL or an EXTCODECOPY"));
@@ -922,7 +958,7 @@ mod tests {
     fn the_summary_says_where_each_premise_comes_from() {
         let claim = audit::Claim { code: &[0], embedded: &[], immutables: 0, creation: None, files: &Default::default(), export: false };
         let test = |makes| Test { name: "tightCode", copies: vec![], makes, labels: None };
-        let of = |fork, test: Option<&Test>| summary(fork, "p", &statement(None, 0), test, &claim);
+        let of = |fork, test: Option<&Test>| summary(fork, "p", &statement(None, 0), test, None, &claim);
         let assumes = |text: &str| text.contains("small: each CREATE and CREATE2");
         let proves = |text: &str| text.contains("which proves the premise small");
 

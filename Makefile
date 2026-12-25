@@ -156,20 +156,31 @@ check-bridge:
 # witnesses are those that check-bridge builds.
 # `ETHLIB_AUDITS=tests/permit:Permit` for one. The assumed audit of permit
 # comes first, since the other one has to leave its table for the mutants.
-ETHLIB_AUDITS := tests/erc20:Erc20 tests/router/vault:Vault tests/factory/factory:Factory tests/deployer:Deployer \
-  tests/permit:Permit tests/outline:Outline
+# A third part names an invariant, whose types are in <Types>Invariant.lean.
+ETHLIB_AUDITS := tests/erc20:Erc20 tests/router/vault:Vault:SafeSpec.Safe.open_upheld tests/factory/factory:Factory \
+  tests/deployer:Deployer tests/permit:Permit tests/outline:Outline
 
 # $(1) projects, $(2) flags, $(3) package under out/, $(4) types.
 define ethlib_audit
-	set -e; for p in $(1); do d=$${p%%:*}; \
-	  (cd $$d && $(CURDIR)/target/release/tarn audit --ethlib $(2)); \
-	  (cd $$d/out/$(3) && lake env lean -M4096 $(CURDIR)/bridges/ethlib/$(4)/$${p##*:}.lean); done
+	set -e; for p in $(1); do d=$${p%%:*}; t=$${p#*:}; i=; \
+	  case $$t in *:*) i=$${t#*:}; t=$${t%%:*};; esac; \
+	  (cd $$d && $(CURDIR)/target/release/tarn audit --ethlib $(2) $${i:+--invariant $$i}); \
+	  for types in $$t $${i:+$${t}Invariant}; do \
+	    (cd $$d/out/$(3) && lake env lean -M4096 $(CURDIR)/bridges/ethlib/$(4)/$$types.lean); done; done
+endef
+
+# A theorem of the vault that is no `Upholds` of its entry has to be refused.
+define ethlib_no_invariant
+	cd tests/router/vault/out/$(1) && sed 's/open_upheld/locks/g' EthlibInvariant.lean > Refused.lean
+	cd tests/router/vault/out/$(1) && ! lake env lean -M4096 Refused.lean > refused.log 2>&1
+	grep -q 'has to end in Tarn.Tx.Upholds ok I Safe.dispatch' tests/router/vault/out/$(1)/refused.log
 endef
 
 check-ethlib: build
 	for p in deployer permit outline; do $(MAKE) -C tests/$$p regen || exit 1; done
 	cd tests/permit && ../../target/release/tarn audit --ethlib=assume
 	$(call ethlib_audit,$(ETHLIB_AUDITS),,ethlib,audit)
+	$(if $(findstring open_upheld,$(ETHLIB_AUDITS)),$(call ethlib_no_invariant,ethlib))
 	cd tests/erc20 && ! ../../target/release/tarn audit --ethlib 0x00 > out/ethlib.log 2>&1
 	grep -q 'runtime mismatch at byte 0' tests/erc20/out/ethlib.log
 
@@ -178,6 +189,7 @@ check-ethlib-glamsterdam: build
 	for p in deployer permit outline pool; do $(MAKE) -C tests/$$p regen || exit 1; done
 	cd tests/permit && ../../target/release/tarn audit --ethlib=assume --fork glamsterdam
 	$(call ethlib_audit,$(ETHLIB_AUDITS) tests/pool:Pool,--fork glamsterdam,ethlib-glamsterdam,audit/glamsterdam)
+	$(if $(findstring open_upheld,$(ETHLIB_AUDITS)),$(call ethlib_no_invariant,ethlib-glamsterdam))
 	$(MAKE) check-ethlib-shared
 	cd tests/erc20 && ! ../../target/release/tarn audit --ethlib --fork glamsterdam 0x00 > out/ethlib.log 2>&1
 	grep -q 'runtime mismatch at byte 0' tests/erc20/out/ethlib.log

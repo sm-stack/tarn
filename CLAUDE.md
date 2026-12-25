@@ -336,7 +336,8 @@ The default runtime is `out/Witness.hex`.
    execution result. `Vault` also has `Outer` and `Faithful`,
    and `Deploy` has `Builds` for the frame of the child's constructor.
    `tarn audit --ethlib` writes such a refinement for any Tx project, at
-   Osaka or with `--fork glamsterdam`.
+   Osaka or with `--fork glamsterdam`. `--invariant <Module.theorem>` also carries
+   an invariant of a Spec (`Upholds` in `Tx/Spec/Upholds`) to every message of EthLib.
 
 Tx audit checks **87 pins** (29 stateless plus 58 additional). The
 additional pins include shared proof modules that introduce syntax or

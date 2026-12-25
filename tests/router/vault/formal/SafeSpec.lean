@@ -8,6 +8,7 @@
 import Safe
 import Tarn.Tx.Rules
 import Tarn.Tx.Frame
+import Tarn.Tx.Spec.Upholds
 
 set_option maxRecDepth 16000
 
@@ -130,6 +131,15 @@ theorem other_open (cd : TxCall) (s : Own) (free : Open s) :
     simp +contextual only [other, credit, Vault.balances.get, Vault.balances.set, Vault.total.get, Vault.total.set,
       Deposited.emit, free, tx_wp, tx_frame]
 
+/-- So every call leaves the lock open that finds it open, as
+    `tarn audit --ethlib --invariant SafeSpec.Safe.open_upheld` says of EthLib. -/
+theorem open_upheld : Upholds (fun _ => True) Open dispatch where
+  same same free := (same.temp LOCK (by decide)).trans free
+  plain cd s _ := locks.1 cd s
+  ends cd s _ free := route_all (P := fun r => r.wp (Preserves Open) (Leaves Open)) (fun _ => trivial)
+    (fun m mem xs => method_open m mem xs cd s free) (fun f h => by cases h; exact (other_open cd s free).1)
+    (other_open cd s free).2
+
 /-! ### A withdrawal that returns -/
 
 /-- The slot of an account's balance. -/
@@ -186,6 +196,9 @@ theorem withdraw_entry (cd : TxCall) (s : Own) (h : WithdrawCall cd)
 
 /-- info: 'Safe.method_open' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms method_open
+
+/-- info: 'Safe.open_upheld' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms open_upheld
 
 /-- info: 'Safe.withdraw_entry' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms withdraw_entry
