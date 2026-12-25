@@ -6,13 +6,19 @@ namespace Osaka
 open Tarn SolidityABI
 open EthLib.Base (Fork)
 open EthLib.Execution.Evm (keccak Substate Message Evm GasMeter LawfulGasMeter)
+open EthLib.Execution.Evm.Precompiles (Ecrecover.compute)
 open EthLib.Execution.State (TransactionState)
 
 variable {fork : Fork} {Meter : Type} [GasMeter Meter] [LawfulGasMeter Meter] [Exact Meter]
   [Late fork] [Metered fork Meter]
 
+/-- What EthLib computes: Keccak-256, and ecrecover, whose answer for a bad
+    signature has no bytes. No other precompile is given. -/
 def ethChain : Tarn.Chain :=
-  {hash := fun ns => (keccak ⟨(ns.map Nat.toUInt8).toArray⟩).toNat}
+  {hash := fun ns => (keccak ⟨(ns.map Nat.toUInt8).toArray⟩).toNat
+   precompile := fun
+     | .ecRecover, ns => some (bytes (Ecrecover.compute ⟨(ns.map Nat.toUInt8).toArray⟩))
+     | _, _ => none}
 
 def inputOf (msg : Message fork) : Tarn.Call :=
   ⟨Osaka.mem msg.data, msg.data.size, msg.value.toNat, ethChain⟩

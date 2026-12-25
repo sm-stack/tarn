@@ -103,7 +103,7 @@ open Osaka
 #guard_msgs in
 #print axioms Osaka.Tx.StoreExample.funded_store
 
-/-- info: 'Osaka.Tx.GasExample.model' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Osaka.Tx.GasExample.model' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Osaka.Tx.GasExample.model
 
@@ -123,7 +123,7 @@ open Osaka
 #guard_msgs in
 #print axioms Osaka.Tx.LogExample.emitters
 
-/-- info: 'Osaka.Tx.LogExample.model' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Osaka.Tx.LogExample.model' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Osaka.Tx.LogExample.model
 
@@ -155,7 +155,7 @@ open Osaka
 #guard_msgs in
 #print axioms Osaka.Tx.ReentryExample.trace
 
-/-- info: 'Osaka.Tx.ReentryExample.model' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Osaka.Tx.ReentryExample.model' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Osaka.Tx.ReentryExample.model
 
@@ -175,7 +175,7 @@ open Osaka
 #guard_msgs in
 #print axioms Osaka.Tx.CreateExample.assumptions
 
-/-- info: 'Osaka.Tx.CreateExample.model' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Osaka.Tx.CreateExample.model' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Osaka.Tx.CreateExample.model
 
@@ -259,7 +259,7 @@ open Osaka
 #guard_msgs in
 #print axioms Osaka.Tx.MakeExample.born_and_gone
 
-/-- info: 'Osaka.Tx.MakeExample.model' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Osaka.Tx.MakeExample.model' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Osaka.Tx.MakeExample.model
 
