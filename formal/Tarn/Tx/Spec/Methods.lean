@@ -102,6 +102,24 @@ theorem address {xs : ParamsType ps} (small : Prelude.argWord cd i < 2^160) (res
     rw [Tx.External.checked_address small]; rfl) rest
 theorem word {xs : ParamsType ps} (rest : Decodes cd n ps (i+1) xs) :
     Decodes cd n (.uint256 :: ps) i (Word256.read cd (4 + i * 32),xs) := .cons (fun _ => rfl) rest
+theorem flag {xs : ParamsType ps} (small : Prelude.argWord cd i < 2) (rest : Decodes cd n ps (i+1) xs) :
+    Decodes cd n (.bool :: ps) i (decide (Prelude.argWord cd i = 1),xs) :=
+  .cons (fun _ => by
+    change (Prelude.checkedBool (Prelude.argWord cd i)).bind _ = _
+    unfold Prelude.checkedBool wlt
+    rw [ite_eq_left small]; rfl) rest
+theorem digest {xs : ParamsType ps} (rest : Decodes cd n ps (i+1) xs) :
+    Decodes cd n (.bytes32 :: ps) i (Word256.read cd (4 + i * 32),xs) := .cons (fun _ => rfl) rest
+theorem field {p : Nat} [NeZero p] {xs : ParamsType ps} (small : Prelude.argWord cd i < p)
+    (rest : Decodes cd n ps (i+1) xs) : Decodes cd n (.field p :: ps) i (⟨Prelude.argWord cd i,small⟩,xs) := by
+  have same : (Fp.ofWord (Prelude.argWord cd i) : Fp p) = ⟨Prelude.argWord cd i,small⟩ := by
+    unfold Fp.ofWord wmod
+    congr 1
+    rw [ite_eq_right (NeZero.ne p), Nat.mod_eq_of_lt small]
+  refine .cons (fun _ => ?_) rest
+  change (Prelude.checkedWord (Prelude.argWord cd i) p).bind _ = _
+  unfold Prelude.checkedWord wlt
+  rw [ite_eq_left small, ← same]; rfl
 end Decodes
 end Tarn.ABI
 
