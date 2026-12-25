@@ -1,17 +1,23 @@
-//! The Tarn library as Lake clones it, below the project. Who sent the project
-//! may have sent the clone, so its commit has to be one of the library's own
-//! history.
+//! The Tarn library as Lake clones it, below the project that is audited. Who
+//! sent the project may have sent the clone, so nothing in it is believed:
+//! its commit has to be one of the library's own history, and an audit
+//! compares the files with that commit and builds the objects again.
 //!
 //! Lake runs git inside the clone, and git runs what a configuration or a
 //! hook names. Both are looked at first, by a git that reads neither.
 //!
-//! The files are not compared with the commit. Lake prints a warning where they
-//! were edited.
+//! The files are not compared for a command that is no audit. Lake prints a
+//! warning where they were edited.
 use super::*;
-use std::{collections::BTreeSet, sync::Mutex};
+use std::{collections::BTreeSet, io::Write, process::Stdio, sync::Mutex};
 
 /// Where Lake puts the library, below the package that requires it.
 pub(super) const DIR: &str = ".lake/packages/tarn";
+
+/// What builds leave in a clone. `.upstream` is EthLib, which
+/// `tarn ethlib fetch` puts there and `ethlib` compares with its own commit.
+const BUILT: [&str; 2] = ["formal/.lake", "bridges/ethlib/.lake"];
+const UPSTREAM: &str = "bridges/ethlib/.upstream";
 
 /// What Lake, git and `fetch.sh` write to a configuration. Every other key is
 /// refused, since many of them name a program.
@@ -147,9 +153,68 @@ pub(super) fn check(root: &Path, url: &str, rev: &str) -> Result<()> {
 pub(super) fn within(root: &Path, below: &str) -> Result<()> {
     let (path, found) = (root.canonicalize()?.join(below), root.join(below).canonicalize()?);
     if found != path {
-        return Err(format!("{} leads to {}. It has to be a directory of the project. Remove the link", path.display(), found.display()).into());
+        return Err(format!("{} leads to {}. An audit removes compiled files there, so it has to be a directory of the project. Remove the link", path.display(), found.display()).into());
     }
     Ok(())
+}
+
+/// Compare the clone below `root` with its commit and remove the objects that
+/// came with it. `bridge` is whether those of the bridge to EthLib are read.
+pub(super) fn renew(root: &Path, bridge: bool) -> Result<()> {
+    let dir = root.join(DIR);
+    if dir.symlink_metadata().is_err() {
+        return Ok(());
+    }
+    let head = fs::read_to_string(dir.join(".git/HEAD"))?;
+    same(&dir, head.trim())?;
+    for built in &BUILT[..1 + usize::from(bridge)] {
+        if dir.join(built).symlink_metadata().is_ok() {
+            within(root, &format!("{DIR}/{built}"))?;
+            fs::remove_dir_all(dir.join(built))?;
+        }
+    }
+    Ok(())
+}
+
+/// Refuse a clone with a file more, less or other than its commit `rev`,
+/// ignored ones too. The commit's name fixes its tree, and the tree's name
+/// every file. So the tree of the files is computed in an empty repository,
+/// and of the clone's own only the commit is read.
+fn same(dir: &Path, rev: &str) -> Result<()> {
+    let dir = dir.canonicalize()?;
+    let own = dir.join(".git");
+    let data = run_command(git().arg("--git-dir").arg(&own).args(["cat-file", "commit", rev]))?;
+    let tmp = tempfile::tempdir()?;
+    let empty = tmp.path().canonicalize()?;
+    let here = || {
+        let mut cmd = git();
+        // No setting of the user may change what is hashed.
+        cmd.env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1").env("GIT_ATTR_NOSYSTEM", "1");
+        cmd.arg("--git-dir").arg(&empty).arg("--work-tree").arg(&dir).args(["-c", "core.bare=false", "-c", "core.quotePath=false"]);
+        cmd
+    };
+    run_command(git().args(["init", "-q", "--bare"]).arg(&empty))?;
+    let mut child = here().args(["hash-object", "-t", "commit", "--stdin"]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn()?;
+    child.stdin.take().ok_or("git has no standard input")?.write_all(&data)?;
+    let hash = child.wait_with_output()?;
+    if !hash.status.success() || String::from_utf8(hash.stdout)?.trim() != rev {
+        return Err(format!("{}: the commit {rev} does not have the hash that names it. Remove the directory, and Lake fetches it again", dir.display()).into());
+    }
+    let tree = std::str::from_utf8(&data)?.lines().next().and_then(|line| line.strip_prefix("tree ")).ok_or("a commit without a tree")?.to_owned();
+    let mut add = here();
+    add.args(["add", "-A", "-f", "--", "."]).args(BUILT.iter().chain([&UPSTREAM]).map(|built| format!(":(exclude,top){built}")));
+    run_command(add.current_dir(&dir))?;
+    if text(here().arg("write-tree"))? == tree {
+        return Ok(());
+    }
+    // Which one is only for the message, so here the clone may be asked.
+    let shown = "%(objectmode) %(objectname) %(path)";
+    let found = text(here().args(["ls-files", &format!("--format={shown}")]).current_dir(&dir)).unwrap_or_default();
+    let named = text(git().arg("--git-dir").arg(&own).args(["-c", "core.quotePath=false", "ls-tree", "-r", &format!("--format={shown}"), &tree])).unwrap_or_default();
+    let set = |text: &str| text.lines().map(str::to_owned).collect::<BTreeSet<_>>();
+    let first = set(&found).symmetric_difference(&set(&named)).filter_map(|line| line.splitn(3, ' ').nth(2).map(str::to_owned)).min();
+    Err(format!("the Tarn library in {} is not its commit {rev}: {} differs. Remove the directory, and Lake fetches it again",
+        dir.display(), first.as_deref().unwrap_or("a file")).into())
 }
 
 #[cfg(test)]
@@ -275,5 +340,67 @@ mod tests {
             std::os::unix::fs::symlink(tmp.path().join("library"), root.join(DIR)).unwrap();
             refused("Remove the link");
         }
+    }
+
+    /// Neither a flag of the clone's index nor an ignore rule hides a file.
+    #[test]
+    fn a_clone_with_another_file_than_its_commit_is_refused() {
+        let (tmp, _, _) = cloned();
+        let root = tmp.path().join("formal");
+        let dir = root.join(DIR);
+        for built in [BUILT[0], BUILT[1], UPSTREAM] {
+            fs::create_dir_all(dir.join(built).join("build")).unwrap();
+            fs::write(dir.join(built).join("build/x"), "").unwrap();
+        }
+        renew(&root, false).unwrap();
+        assert!(!dir.join(BUILT[0]).exists() && dir.join(BUILT[1]).exists());
+        renew(&root, true).unwrap();
+        assert!(!dir.join(BUILT[1]).exists() && dir.join(UPSTREAM).exists());
+
+        let refused = |file: &str| {
+            let error = renew(&root, false).unwrap_err().to_string();
+            assert!(error.contains(&format!("{file} differs")), "{error}");
+        };
+        let lang = dir.join("formal/Tarn/Lang.lean");
+        let good = fs::read_to_string(&lang).unwrap();
+        run(&dir, &["update-index", "--assume-unchanged", "formal/Tarn/Lang.lean"]);
+        fs::write(&lang, "def one := 2\n").unwrap();
+        assert_eq!(run(&dir, &["status", "--porcelain", "--untracked-files=no"]), "");
+        refused("formal/Tarn/Lang.lean");
+        fs::write(&lang, good).unwrap();
+        renew(&root, false).unwrap();
+        for file in ["formal/lakefile.lean", "formal/Tarn/.lake/x", "bridges/x"] {
+            fs::create_dir_all(dir.join(file).parent().unwrap()).unwrap();
+            fs::write(dir.join(file), "x").unwrap();
+            refused(file);
+            fs::remove_file(dir.join(file)).unwrap();
+        }
+        fs::write(dir.join("formal/.gitignore"), "*\n").unwrap();
+        refused("formal/.gitignore");
+        fs::remove_file(dir.join("formal/.gitignore")).unwrap();
+        fs::remove_file(dir.join("a")).unwrap();
+        refused("a");
+    }
+
+    /// What the store of the clone says of a commit is held to its name.
+    #[test]
+    fn a_forged_commit_is_refused() {
+        let (tmp, _, rev) = cloned();
+        let dir = tmp.path().join("formal").join(DIR);
+        fs::write(dir.join("formal/Tarn/Lang.lean"), "def one := 2\n").unwrap();
+        run(&dir, &["add", "-A"]);
+        run(&dir, &["commit", "-q", "--no-verify", "-m", "forged"]);
+        let forged = run(&dir, &["rev-parse", "HEAD"]);
+        let object = |rev: &str| dir.join(".git/objects").join(&rev[..2]).join(&rev[2..]);
+        // git takes the object by the name of its file.
+        for pack in fs::read_dir(dir.join(".git/objects/pack")).unwrap() {
+            fs::remove_file(pack.unwrap().path()).unwrap();
+        }
+        fs::create_dir_all(object(&rev).parent().unwrap()).unwrap();
+        let _ = fs::remove_file(object(&rev));
+        fs::copy(object(&forged), object(&rev)).unwrap();
+        let error = same(&dir, &rev).unwrap_err().to_string();
+        assert!(error.contains("does not have the hash that names it") || error.contains("hash mismatch"), "{error}");
+        same(&dir, &forged).unwrap();
     }
 }

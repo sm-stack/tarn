@@ -490,10 +490,17 @@ fn tx_sources_finds_a_git_dependency() {
     let (ok, log) = offline(tarn, &project, &["build", "--proof-only"]);
     assert!(!ok && log.contains("core hash mismatch for") && log.contains("Run"), "{log}");
 
+    // An audit does not take the clone as it is, down to a file of no pin.
     let refused = |expected: &str| {
         let (ok, log) = offline(tarn, &project, &["audit"]);
         assert!(!ok && log.contains(expected), "{log}");
     };
+    refused("formal/Tarn/Tx/Run.lean differs");
+    run(&clone, "git", &["checkout", "-q", "--", "."]);
+    fs::write(clone.join("Tarn/Tx/Added.lean"), "").unwrap();
+    refused("formal/Tarn/Tx/Added.lean differs");
+    fs::remove_file(clone.join("Tarn/Tx/Added.lean")).unwrap();
+    assert!(clone.join(".lake/build").exists());
 
     // A commit that the repository has, and its main has not.
     let identity = ["-c", "user.name=test", "-c", "user.email=test@example.org", "-c", "commit.gpgsign=false"];

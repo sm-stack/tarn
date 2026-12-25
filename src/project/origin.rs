@@ -4,7 +4,7 @@
 //! is the one that was compiled.
 //!
 //! This trusts Lake's answers. It does not look for objects that something
-//! other than Lake wrote.
+//! other than Lake wrote: `objects.rs` removes them before an audit.
 use super::*;
 
 /// The directories of a search path in the package `dir` that exist.

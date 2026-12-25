@@ -331,8 +331,9 @@ fn axioms(report: &Report, strict: bool) -> (String, Option<String>) {
 
 impl Request {
     /// In a Lake package. `root` is where shown paths start and `main` the
-    /// embedded Main of a stateless project.
-    fn run(&self, root: &Path, main: Option<&Embedded>) -> Result<()> {
+    /// embedded Main of a stateless project. `cleared` is whether Lake had to
+    /// compile the modules of the project again.
+    fn run(&self, root: &Path, main: Option<&Embedded>, cleared: bool) -> Result<()> {
         let root = root.canonicalize()?;
         // elan takes the nearest one, and fetches and runs what it names.
         let here = env::current_dir()?;
@@ -395,6 +396,11 @@ impl Request {
         let (section, error) = axioms(&report, self.strict);
         print!("{section}");
         println!("  No proof was replayed. `lake env leanchecker --fresh {}` does that.", report.modules[report.claim.module].name);
+        println!("  {}", if cleared {
+            "The project's modules were compiled again for this report, and those of the library were not."
+        } else {
+            "Modules that Lake found up to date were not compiled again. Remove .lake or .tarn first where others built them."
+        });
         let pins = edited.into_iter().chain(loose(&report, &sources)).filter(|_| self.strict);
         let errors: Vec<_> = pins.chain(error).collect();
         if errors.is_empty() { Ok(()) } else { Err(errors.join("\n").into()) }
@@ -402,13 +408,17 @@ impl Request {
 
     /// In the directory of a manifest, or in a Lake package without one.
     pub(super) fn execute(&self) -> Result<()> {
-        if tx::manifest()?.is_some() {
+        if let Some(project) = tx::manifest()? {
             env::set_current_dir("formal")?;
             lakefile::check(Path::new("."))?;
-            return self.run(Path::new(".."), None);
+            let parts: Vec<&str> = self.name.split('.').collect();
+            let modules: Vec<_> = (1..parts.len()).map(|i| parts[..i].join(".")).collect();
+            let modules: Vec<_> = modules.iter().map(String::as_str).collect();
+            project.clear(&modules)?;
+            return self.run(Path::new(".."), None, true);
         }
         if !["Tarn.toml", "tarn.toml"].iter().any(|p| Path::new(p).is_file()) {
-            return self.run(Path::new("."), None);
+            return self.run(Path::new("."), None, false);
         }
         let p = Project::open()?;
         p.ensure_formal()?;
@@ -420,7 +430,7 @@ impl Request {
             return Err("there is no compiler claim yet. Run tarn build first".into());
         }
         let main = Embedded { module: "Export", offset: export_offset(), lines: read_lines(Path::new("../src/Main.lean"))? };
-        self.run(Path::new(".."), Some(&main))
+        self.run(Path::new(".."), Some(&main), false)
     }
 }
 

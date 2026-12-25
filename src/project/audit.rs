@@ -643,6 +643,7 @@ pub(super) fn tx(entry: &str, raw: bool, claimed: Claim, fresh: bool) -> Result<
     if immutables > 0 {
         println!("  {immutables} immutable words follow the code, as the theorem's premise on codeAt says");
     }
+    println!("  {}", objects::premise(core.parent().ok_or("missing Tarn package root")?)?);
     println!("  {} B · SHA-256 {:x} · {} library pins · fresh Tx replay passed",
         supplied.len() + embedded.len(), Sha256::digest([supplied, embedded].concat()), hashes.len());
     Ok(report)

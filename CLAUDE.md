@@ -370,9 +370,24 @@ from (`origin.rs`), those that a Spec of `--invariant` reaches included.
 Extend the list only for a key that cannot change what is compiled or how.
 A library from git, that of a stateless project too, has to be a release tag
 or a full commit in the history of `main` or of a release (`clone.rs`). The
-first use of a commit asks the repository. One thing stays outside.
-Lake trusts the objects under `.lake`: remove it from a tree that others built
-before you audit it.
+first use of a commit asks the repository.
+
+A stateful audit removes the compiled modules of the project first, so that
+Lake compiles what was scanned (`objects.rs`). It keeps the generated modules
+and Statements, which it loads as data, type checks and replays. With
+`--ethlib`, or where a module it compiles imports them, they go too. A clone
+of the library under `.lake/packages` is compared with its commit and built
+again.
+
+What an audit still trusts:
+
+- the objects of a library named by a path, which it never removes. The
+  report says so;
+- the objects in `.tarn` of a stateless project: remove `.tarn` from a tree that
+  others built before you audit it. Those of the library store are held to
+  their seal alone;
+- for `--claim`, the library's objects and, in a package without `Tarn.toml`,
+  all of them. The report says which.
 See [the Tx design](formal/Tarn/Tx/DESIGN.md) for scope and examples.
 
 For standard `@[external]` methods the generated entry calls
