@@ -241,15 +241,6 @@ theorem div_word (x y : U256) (nz : y.val ≠ 0) :
   simp only [e]
   rfl
 
-theorem once_eq (x : Nat) (h : x < 2^256) : once x h = pure ⟨x,h⟩ := by
-  unfold once
-  rw [div_word _ _ (by decide)]
-  simp only [show (1 : U256).val = 1 from rfl, Nat.div_one]
-
-/-- `once` gives a word a name and does nothing else. -/
-theorem once_bind {α : Type} (x : Nat) (h : x < 2^256) (k : U256 → Tx α) : (once x h >>= k) = k ⟨x,h⟩ :=
-  (congrArg (· >>= k) (once_eq x h)).trans (Tx.pure_bind _ _)
-
 private theorem same_word {x y : Nat} {hx : x < 2^256} {hy : y < 2^256} (e : x = y) :
     (pure (⟨x,hx⟩ : U256) : Tx U256) = pure ⟨y,hy⟩ := by subst e; rfl
 
@@ -279,15 +270,13 @@ theorem mulDiv_exact (a b d : U256) : mulDiv a b d =
   · rw [ite_eq_right top]
     by_cases fits : a.val * b.val / 2^256 < d.val
     · rw [accept (decide_eq_true fits)]
-      iterate 8 refine (once_bind _ _ _).trans ?_
-      refine (once_eq _ _).trans ?_
       have pos : 0 < d.val := by omega
       have small := quotient_lt pos fits
       rw [dite_eq_left ⟨Nat.ne_of_gt pos,small⟩]
       have odd : wdiv d.val (wand d.val (wsub 0 d.val)) % 2 = 1 := odd_part pos d.bound
       have eq := exact_eq pos d.bound fits (inverse odd)
       have rem : wmulmod a.val b.val d.val = a.val * b.val % d.val := ite_eq_right (Nat.ne_of_gt pos)
-      rw [← rem, ← high_eq a.bound b.bound] at eq
+      rw [← rem] at eq
       exact same_word eq
     · rw [refuse (decide_eq_false fits), dite_eq_right]
       intro h

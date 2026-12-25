@@ -17,8 +17,7 @@ structure Step where
 /-- What goes in (`into`, rounded up) or out (rounded down) between two
     prices, of token0 if `zero` and of token1 if not. -/
 def moved (a b liquidity : U256) (zero into : Bool) : Tx U256 := do
-  let x ← if zero then getAmount0Delta a b liquidity into else getAmount1Delta a b liquidity into
-  once x.val x.bound
+  if zero then getAmount0Delta a b liquidity into else getAmount1Delta a b liquidity into
 
 /-- A step from `current` towards `target` with `remaining` to go, which is
     exact input if it is not negative and exact output if it is. The fee is in
@@ -30,20 +29,17 @@ def computeSwapStep (current target liquidity : U256) (remaining : I256) (feePip
   -- Whether the side that moves the price, in or out, is token0.
   let zero : Bool := zeroForOne && exactIn || !zeroForOne && !exactIn
   -- A `uint24` that wraps, for a fee over a million. The factory allows none.
-  let part ← once (wand (wsub 1000000 feePips.val) (2^24-1)) (Nat.lt_of_le_of_lt Nat.and_le_right (by decide))
+  let part := word (wand (wsub 1000000 feePips.val) (2^24-1)) (Nat.lt_of_le_of_lt Nat.and_le_right (by decide))
   let size : U256 := if exactIn then ⟨remaining.val,remaining.bound⟩ else word (wsub 0 remaining.val)
-  let size ← once size.val size.bound
   -- What moves the price: an input without its fee, or the output.
   let left ← if exactIn then mulDiv size part (word 1000000 (by decide)) else pure size
-  let left ← once left.val left.bound
   let whole ← moved target current liquidity zero exactIn
-  let next ← if whole ≤ left then once target.val target.bound
+  let next ← if whole ≤ left then pure target
     else nextFrom current liquidity left zero exactIn
-  let next ← once next.val next.bound
   -- At the target one of the two amounts is known.
-  let used ← if exactIn && decide (next = target) then once whole.val whole.bound
+  let used ← if exactIn && decide (next = target) then pure whole
     else moved next current liquidity zeroForOne true
-  let out ← if !exactIn && decide (next = target) then once whole.val whole.bound
+  let out ← if !exactIn && decide (next = target) then pure whole
     else moved next current liquidity (!zeroForOne) false
   let most := if exactIn then out else size
   let out := if most < out then most else out
