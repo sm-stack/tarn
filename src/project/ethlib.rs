@@ -17,8 +17,11 @@ mod labels;
 pub(super) use invariant::Invariant;
 use labels::Labels;
 
-/// The commit whose sources the bridge is proved against.
+/// The commit whose sources the bridge is proved against, where they are and
+/// the script that fetches them.
 const PIN: &str = include_str!("../../bridges/ethlib/ethlib.pin");
+const UPSTREAM: &str = "https://github.com/ethereum/EthLib";
+const FETCH: &str = include_str!("../../bridges/ethlib/fetch.sh");
 
 /// Modules of the bridge, and those written here.
 const RESERVED: [&str; 7] = ["Bridge", "EthLib", "SolidityABI", "AxiomsCheck", "AxiomsCheckGlamsterdam", "EthlibAudit", invariant::MODULE];
@@ -354,6 +357,7 @@ fn checked(library: &Path) -> Result<()> {
     if !upstream.join(".git").exists() {
         return Err(format!("missing the EthLib sources. {fetch}, which downloads commit {pin}").into());
     }
+    clone::quiet(&upstream, UPSTREAM)?;
     let head = git(&upstream, &["rev-parse", "HEAD"])?;
     if head != pin {
         return Err(format!("the EthLib sources are at {head}, not at the pinned {pin}. {fetch}").into());
@@ -374,9 +378,21 @@ pub(super) fn fetch() -> Result<()> {
         Some(_) => tx::library(Path::new("formal")).ok_or("formal/lakefile.toml has no [[require]] of tarn")?,
         None => Path::new(env!("CARGO_MANIFEST_DIR")).join("formal"),
     };
-    let script = bridge(&library).join("fetch.sh");
+    let bridge = bridge(&library);
+    let script = bridge.join("fetch.sh");
     if !script.is_file() {
         return Err(format!("missing {}. In a project, run tarn check first to fetch the Tarn library", script.display()).into());
+    }
+    // The library may have come with the project.
+    for (file, own) in [("fetch.sh", FETCH), ("ethlib.pin", PIN)] {
+        let path = bridge.join(file);
+        if fs::read_to_string(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))? != own {
+            return Err(format!("{} is not the one this tarn was built with. Use the tarn of that checkout", path.display()).into());
+        }
+    }
+    let upstream = bridge.join(".upstream");
+    if upstream.symlink_metadata().is_ok() {
+        clone::quiet(&upstream, UPSTREAM)?;
     }
     let status = Command::new("sh").arg(script.canonicalize()?).status()?;
     if !status.success() {

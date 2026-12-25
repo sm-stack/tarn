@@ -150,7 +150,7 @@ fn init_says_which_library_the_project_takes() {
     for (tx, file, path) in [(None, "Tarn.toml", root.clone()), (Some("--tx"), "formal/lakefile.toml", root.join("formal"))] {
         for (name, flags, kept, said) in [
             ("release", &[][..], format!("rev = \"{tag}\"\n"), format!("Tarn library: {tag} of https://github.com/sm-stack/tarn\n")),
-            ("other", &["--rev", "deadbeef"], "rev = \"deadbeef\"\n".into(), "Tarn library: deadbeef of https://github.com/sm-stack/tarn\n".into()),
+            ("other", &["--rev", "v9.9.9"], "rev = \"v9.9.9\"\n".into(), "Tarn library: v9.9.9 of https://github.com/sm-stack/tarn\n".into()),
             ("local", &["--local"], format!("path = \"{}\"\n", path.display()), format!("Tarn library: the checkout {} (--local)", root.display())),
         ] {
             let dir = format!("{name}{}", tx.unwrap_or_default());

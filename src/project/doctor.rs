@@ -91,6 +91,12 @@ impl Project {
         write_changed("lean-toolchain", pin)?;
         self.configure()?;
         if !self.resolved(root)? {
+            // Lake would check the new revision out of what is there.
+            let clone = Path::new(clone::DIR);
+            if clone.symlink_metadata().is_ok() {
+                clone::within(Path::new("."), clone::DIR)?;
+                fs::remove_dir_all(clone)?;
+            }
             lake(&["update"])?;
             if !self.resolved(root)? {
                 return Err("Lake resolved a different Tarn package. Check Tarn.toml and .tarn/lake-manifest.json".into());

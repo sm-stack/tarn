@@ -368,8 +368,9 @@ whatever it names. That of a required package is held to the same, and every
 Lake is started by `lake_command`, which keeps it from changing the file. Audit then asks Lake which file each module is compiled
 from (`origin.rs`), those that a Spec of `--invariant` reaches included.
 Extend the list only for a key that cannot change what is compiled or how.
-Two things stay outside. A `rev` of the library is trusted when Lake fetches
-it: GitHub also serves commits of forks under the URL of the repository. And
+A library from git, that of a stateless project too, has to be a release tag
+or a full commit in the history of `main` or of a release (`clone.rs`). The
+first use of a commit asks the repository. One thing stays outside.
 Lake trusts the objects under `.lake`: remove it from a tree that others built
 before you audit it.
 See [the Tx design](formal/Tarn/Tx/DESIGN.md) for scope and examples.

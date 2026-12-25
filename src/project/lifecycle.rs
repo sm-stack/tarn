@@ -31,7 +31,7 @@ fn library_repository(dir: &Path) -> String {
     for file in ["lakefile.toml", "lake-manifest.json", "lean-toolchain", "Tarn.lean"] {
         fs::copy(formal.join(file), dir.join("formal").join(file)).unwrap();
     }
-    run(dir, "git", &["init", "-q"]);
+    run(dir, "git", &["init", "-q", "-b", "main"]);
     run(dir, "git", &["add", "-f", "."]);
     let identity = ["-c", "user.name=test", "-c", "user.email=test@example.org", "-c", "commit.gpgsign=false"];
     run(dir, "git", &[&identity[..], &["commit", "-q", "--no-verify", "-m", "Library"]].concat());
@@ -461,6 +461,7 @@ fn tx_sources_finds_a_git_dependency() {
         let out = Command::new(program).current_dir(dir).args(args)
             .env("GIT_CONFIG_COUNT", "1").env("GIT_CONFIG_VALUE_0", url)
             .env("GIT_CONFIG_KEY_0", format!("url.file://{}.insteadOf", library.display()))
+            .env("TARN_STORE", tmp.path().join("store"))
             .output().unwrap();
         (out.status.success(), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
     };
@@ -488,4 +489,22 @@ fn tx_sources_finds_a_git_dependency() {
     fs::write(&pinned, text + "\n-- edited\n").unwrap();
     let (ok, log) = offline(tarn, &project, &["build", "--proof-only"]);
     assert!(!ok && log.contains("core hash mismatch for") && log.contains("Run"), "{log}");
+
+    let refused = |expected: &str| {
+        let (ok, log) = offline(tarn, &project, &["audit"]);
+        assert!(!ok && log.contains(expected), "{log}");
+    };
+
+    // A commit that the repository has, and its main has not.
+    let identity = ["-c", "user.name=test", "-c", "user.email=test@example.org", "-c", "commit.gpgsign=false"];
+    run(&library, "git", &["checkout", "-q", "--detach"]);
+    run(&library, "git", &[&identity[..], &["commit", "-q", "--no-verify", "--allow-empty", "-m", "Fork"]].concat());
+    let fork = run(&library, "git", &["rev-parse", "HEAD"]).trim().to_owned();
+    fs::remove_dir_all(formal.join(".lake/packages")).unwrap();
+    for file in ["lakefile.toml", "lake-manifest.json"] {
+        let text = fs::read_to_string(formal.join(file)).unwrap();
+        fs::write(formal.join(file), text.replace(&rev, &fork)).unwrap();
+    }
+    refused(&format!("{fork} is not in the history of main or of a release"));
+    assert!(!formal.join(".lake/packages").exists());
 }
