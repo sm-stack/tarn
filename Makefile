@@ -61,7 +61,7 @@ EXAMPLES := $(patsubst %/Makefile,%,$(wildcard examples/*/Makefile))
 # Require the ordered pipeline even if its Makefile is accidentally removed.
 TX_TESTS := tests/tx tests/erc20 tests/phaseb tests/vault tests/batch tests/erc721 tests/permit \
   tests/calls tests/router tests/evm tests/create tests/factory tests/deployer tests/payouts \
-  tests/errors tests/checked tests/hybrid tests/market tests/flash tests/signed tests/ticks tests/join tests/outline tests/region tests/weights tests/std tests/pool tests/foundry
+  tests/errors tests/checked tests/hybrid tests/market tests/flash tests/signed tests/ticks tests/join tests/names tests/outline tests/region tests/weights tests/std tests/pool tests/foundry
 # What a large table costs to check. It takes no rule that the others do not,
 # so `check` alone runs it.
 WIDE     := tests/wide
@@ -78,7 +78,7 @@ LONGEST  := test tests/pool tests/ticks examples/highlevel check-tutorial tests/
   examples/rom tests/tx check-abi tests/do tests/phaseb tests/erc20 \
   tests/hash benchmarks/erc20 tests/batch tests/permit tests/erc721 tests/straight \
   tests/vault tests/router tests/factory tests/calls tests/evm tests/create \
-  tests/payouts tests/errors tests/hybrid tests/checked tests/market tests/flash tests/signed tests/join tests/outline tests/region tests/weights tests/std tests/deployer tests/meaning
+  tests/payouts tests/errors tests/hybrid tests/checked tests/market tests/flash tests/signed tests/join tests/names tests/outline tests/region tests/weights tests/std tests/deployer tests/meaning
 QUEUE    := $(filter $(ALL) $(GOALS),$(LONGEST)) $(filter-out $(LONGEST),$(GOALS) $(ALL))
 
 # What tests/foundry exports, and so has to be checked before it.
@@ -88,7 +88,7 @@ FOUNDRY_READS := $(addprefix tests/,erc20 errors calls vault deployer factory ma
 # check goes beside it: tests/do reads tests/control.
 SHARD_TX_A      := $(FOUNDRY_READS) tests/foundry
 SHARD_TX_B      := tests/pool tests/wide tests/tx tests/phaseb tests/batch tests/erc721 tests/permit \
-  tests/router tests/evm tests/create tests/payouts tests/checked tests/hybrid tests/join tests/outline tests/region tests/weights tests/std
+  tests/router tests/evm tests/create tests/payouts tests/checked tests/hybrid tests/join tests/names tests/outline tests/region tests/weights tests/std
 SHARD_STATELESS := tests/array tests/control tests/do tests/hash tests/straight tests/meaning \
   examples/clz examples/rom examples/vault check-abi benchmarks/erc20
 SHARD_FIXTURES  := examples/highlevel check-tutorial

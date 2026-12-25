@@ -1572,8 +1572,8 @@ keep their code in place as long as the others have enough to give. The build
 prints what each method pays at most:
 
 ```text
-  [fit] 24488 B for 30963 B, over the limit of 24544 B. What a call that returns pays at most:
-  [fit]   supply((address,address,address,address,uint256),uint256,uint256,address,bytes): 96 gas, in 3 places
+  [fit] 24498 B for 29105 B, over the limit of 24544 B. What a call that returns pays at most:
+  [fit]   supply((address,address,address,address,uint256),uint256,uint256,address,bytes)(uint256,uint256): 180 gas, in 6 places
 ```
 
 If at least three methods share a helper that reads, branches and writes, a
@@ -1618,7 +1618,7 @@ build for gas:
   21. Nothing limits how many times one method does.
 - A way that reverts has no limit of the second kind.
 - A way through a region has none of these limits: what the method still needs
-  after it is computed again. In tests/region that is up to 105 gas, and in
+  after it is computed again. In tests/region that is up to 104 gas, and in
   [Morpho Blue](../benchmarks/morpho-blue/README.md) most ways got cheaper.
 
 A turn of a loop can enter shared code or use a mask too, and then pays for it
@@ -1691,7 +1691,7 @@ error! TooMuch (asked : U256) (limit : U256)
   if owner ≠ Address.ofWord sender then throw (NotOwner owner)
 ```
 
-`if .. then throw []` is not read. Write what has to hold in `Core.req` there.
+`throw` stands on either side of an `if`, with an error or with `[]` for no data.
 `stringPayload "not the owner"` is Solidity's `Error(string)`, for a text that is
 written out: `Core.req (owner = sender) (stringPayload "not the owner")`.
 
@@ -1700,6 +1700,15 @@ An `if` between two values computes both and takes one without a jump:
 ```lean
   let amount0 := if zeroForOne then given else taken
 ```
+
+A `let` of a word in an action may be used as often as you like, and so may a word
+that an action returns: neither costs gas for its name. A long row of `let`s that
+each use the one before twice belongs in an action, not in a helper that returns
+a plain `U256`: there Lean stops at its recursion limit. An `Address` and a `Bool` are
+written out at each use before the code is made, which costs no gas either.
+A `for` of an action changes nothing here. Only a stateless method, with its loops
+and arrays, is laid out in the order of its source alone: there a name that one side
+of a later `if` reads may still cost gas.
 
 An `if` between two actions is a branch. The code has what follows it once for
 each side, so put it late in a method, or choose a value.

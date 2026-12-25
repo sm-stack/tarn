@@ -28,24 +28,24 @@ theorem original : ((stakeBlock,stakeInfo) :: users).all (accepts cuts code) = t
 -- Bytes that are not in the code are no case.
 example : splits 0 [0xfe,0xfe,0xfe] [0xfe,0xfe,0xff] [] [] = false := by decide +kernel
 
-/-! ### The body, at 0x5a -/
+/-! ### The body, at 0x59 -/
 
 /-- It starts with a byte that is no JUMPDEST. -/
-theorem rejectEntry : splits 0x5a [0x5b,0x91,0x90,0x5f,0x52] [0x58,0x91,0x90,0x5f,0x52] users [(stakeBlock,stakeInfo)] = true := by
+theorem rejectEntry : splits 0x59 [0x5b,0x90,0x60,0x20,0x52] [0x58,0x90,0x60,0x20,0x52] users [(stakeBlock,stakeInfo)] = true := by
   decide +kernel
-/-- SWAP1 for SWAP2: the return address is no longer below the words. -/
-theorem rejectWords : splits 0x5a [0x5b,0x91,0x90,0x5f,0x52] [0x5b,0x90,0x90,0x5f,0x52] users [(stakeBlock,stakeInfo)] = true := by
+/-- No SWAP1: the word that is stored is the return address. -/
+theorem rejectWords : splits 0x59 [0x5b,0x90,0x60,0x20,0x52] [0x5b,0x5b,0x60,0x20,0x52] users [(stakeBlock,stakeInfo)] = true := by
   decide +kernel
 /-- The log has another topic: in the body, and in the copy that `stake` has. -/
-theorem rejectTopic : splits 0x5a [0x7f,0xe0,0xc5,0x0b] [0x7f,0xe0,0xc5,0x0c] users [(stakeBlock,stakeInfo)] = true := by decide +kernel
-theorem rejectOwnTopic : splits 0x17f [0x7f,0xe0,0xc5,0x0b] [0x7f,0xe0,0xc5,0x0c] [(stakeBlock,stakeInfo)] users = true := by decide +kernel
+theorem rejectTopic : splits 0x59 [0x7f,0xe0,0xc5,0x0b] [0x7f,0xe0,0xc5,0x0c] users [(stakeBlock,stakeInfo)] = true := by decide +kernel
+theorem rejectOwnTopic : splits 0x17d [0x7f,0xe0,0xc5,0x0b] [0x7f,0xe0,0xc5,0x0c] [(stakeBlock,stakeInfo)] users = true := by decide +kernel
 
 /-! ### Where a call of the body goes back to -/
 
 /-- `leave` goes on in `setRate`, and `setRate` past its JUMPDEST. -/
-theorem rejectReturn : splits 0xfb [0x61,0x01,0x5c,0x60,0x5a,0x56] [0x61,0x00,0xdd,0x60,0x5a,0x56] [(leaveBlock,leaveInfo)] [(stakeBlock,stakeInfo),(setRateBlock,setRateInfo)] = true := by
+theorem rejectReturn : splits 0xf8 [0x61,0x01,0x5a,0x60,0x59,0x56] [0x61,0x00,0xdb,0x60,0x59,0x56] [(leaveBlock,leaveInfo)] [(stakeBlock,stakeInfo),(setRateBlock,setRateInfo)] = true := by
   decide +kernel
-theorem rejectPast : splits 0x23 [0x60,0xdd,0x60,0x5a,0x56] [0x60,0xde,0x60,0x5a,0x56] [(setRateBlock,setRateInfo)] [(stakeBlock,stakeInfo),(leaveBlock,leaveInfo)] = true := by
+theorem rejectPast : splits 0x23 [0x60,0xdb,0x60,0x59,0x56] [0x60,0xdc,0x60,0x59,0x56] [(setRateBlock,setRateInfo)] [(stakeBlock,stakeInfo),(leaveBlock,leaveInfo)] = true := by
   decide +kernel
 
 /-! ### What the layout says -/
@@ -53,7 +53,7 @@ theorem rejectPast : splits 0x23 [0x60,0xdd,0x60,0x5a,0x56] [0x60,0xde,0x60,0x5a
 /-- No JUMP is one of shared code. -/
 theorem rejectNoSites : users.all (fun a => !accepts {cuts with sites := .nil} code a) = true := by decide +kernel
 /-- The return address is said to lie one word off at the entry of the body. -/
-theorem rejectSite : (cuts.sites.get 0x5a == some 0 &&
-    users.all fun a => !accepts {cuts with sites := cuts.sites.put (0x5a+1) 0x5a 1} code a) = true := by decide +kernel
+theorem rejectSite : (cuts.sites.get 0x59 == some 0 &&
+    users.all fun a => !accepts {cuts with sites := cuts.sites.put (0x59+1) 0x59 1} code a) = true := by decide +kernel
 
 end Verified

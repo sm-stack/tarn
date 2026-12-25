@@ -521,6 +521,56 @@ fn checked() -> Run {
     r
 }
 
+/// Words that a `let` names, slots that a method computes, and `throw`.
+fn names() -> Run {
+    let mut r = Run::new("names");
+    let one = |name: &str, x| encode(&format!("{name}(uint256)"), &[n(x)]);
+    let two = |signature: &str, x, y| encode(signature, &[n(x), n(y)]);
+    r.ok("chain", BOB, 0, &one("chain", 3));
+    r.ok("sides, one side", BOB, 0, &two("sides(uint256,uint256)", 3, 100));
+    r.ok("sides, the other", BOB, 0, &two("sides(uint256,uint256)", 3, 4));
+    r.ok("turns, 3", BOB, 0, &one("turns", 3));
+    r.ok("returned", BOB, 0, &one("returned", 3));
+    r.fails("returned, refused", BOB, 0, &one("returned", 7));
+    r.ok("masked", BOB, 0, &one("masked", 3));
+    r.ok("seen", BOB, 0, &one("seen", 3));
+    r.ok("signed, below", BOB, 0, &encode("signed(int256,uint256)", &[n(1) << 254, n(9)]));
+    r.ok("signed", BOB, 0, &two("signed(int256,uint256)", 3, 100));
+    r.ok("digest, one side", BOB, 0, &two("digest(bytes32,uint256)", 3, 100));
+    r.ok("digest, the other", BOB, 0, &two("digest(bytes32,uint256)", 3, 4));
+    r.ok("put, first", BOB, 0, &two("put(uint256,uint256)", 1, 5));
+    r.ok("put, later", BOB, 0, &two("put(uint256,uint256)", 1, 6));
+    r.fails("put, past the last slot", BOB, 0, &encode("put(uint256,uint256)", &[U256::MAX, n(5)]));
+    r.ok("item", BOB, 0, &one("item", 1));
+    r.ok("itemSeen", BOB, 0, &one("itemSeen", 1));
+    r.ok("bump", BOB, 0, &one("bump", 1));
+    r.ok("brief", BOB, 0, &two("brief(uint256,uint256)", 1, 8));
+    r.ok("entry, first", BOB, 0, &two("entry(uint256,uint256)", 1, 2));
+    r.ok("entry, later", BOB, 0, &two("entry(uint256,uint256)", 1, 2));
+    r.ok("noneThen", BOB, 0, &one("noneThen", 5));
+    r.fails("noneThen, thrown", BOB, 0, &one("noneThen", 4));
+    r.ok("noneElse", BOB, 0, &one("noneElse", 4));
+    r.fails("noneElse, thrown", BOB, 0, &one("noneElse", 5));
+    r.ok("lowThen", BOB, 0, &one("lowThen", 5));
+    r.fails("lowThen, thrown", BOB, 0, &one("lowThen", 4));
+    r.ok("lowElse", BOB, 0, &one("lowElse", 4));
+    r.fails("lowElse, thrown", BOB, 0, &one("lowElse", 5));
+    r.ok("early", BOB, 0, &one("early", 6));
+    r.fails("early, thrown after a write", BOB, 0, &one("early", 101));
+    r.ok("nested", BOB, 0, &two("nested(uint256,uint256)", 4, 6));
+    r.fails("nested, the inner side", BOB, 0, &two("nested(uint256,uint256)", 4, 4));
+    r.fails("nested, the outer side", BOB, 0, &two("nested(uint256,uint256)", 5, 6));
+    r.ok("nestedSeen", BOB, 0, &one("nestedSeen", 6));
+    r.fails("nestedSeen, thrown", BOB, 0, &one("nestedSeen", 10));
+    r.ok("stop, 3", BOB, 0, &one("stop", 3));
+    r.fails("stop, thrown in the turn", BOB, 0, &one("stop", 9));
+    r.ok("named, one side", BOB, 0, &two("named(uint256,uint256)", 3, 9));
+    r.ok("named, the other", BOB, 0, &two("named(uint256,uint256)", 9, 3));
+    r.fails("named, thrown", BOB, 0, &two("named(uint256,uint256)", 101, 3));
+    r.misses(&one("chain", 3));
+    r
+}
+
 fn pool() -> Run {
     let (one, two) = (OTHER, ROUTER);
     let mut r = Run::created("pool", &[word(one), word(two), word(ANN), n(30)]);
@@ -801,7 +851,7 @@ fn compare(old: &str, runs: &[Run]) -> Vec<String> {
 fn main() {
     let args: Vec<_> = std::env::args().skip(1).collect();
     let runs = [erc20(), vault(), permit(), erc721(), router(), factory(), batch(), payouts(), errors(), deployer(),
-        checked(), pool(), market(), flash(), signed(), ticks(), std()];
+        checked(), pool(), market(), flash(), signed(), ticks(), std(), names()];
     match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         [] => {
             println!("{HEAD}");

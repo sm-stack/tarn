@@ -129,8 +129,13 @@ def propose (src : Nodes) (graph ir factsText : String) (gone : List Nat := []) 
   unless certified src w do throw "invalid Tx rewrite or lowering facts"
   return w
 
+/-- How often `span` goes back to an earlier choice. -/
+private def retries := 64
+
 -- Try a witness only on an operation that consumes one. crun independently
--- replays the entire span with the resulting list.
+-- replays the entire span with the resulting list. Two nodes can say the same
+-- of a word, as `a ^ b` and `b ^ a` do, and only one of them leads on. So where
+-- no node fits, the last choice that had another way is taken again.
 private def span (w : Witness) (code : List Nat) (start : CState) (endPc : Option Nat) (focus : Option Nat := none)
     (counts : Bool := false) :
     Except String (Span × CState) := do
@@ -148,24 +153,36 @@ private def span (w : Witness) (code : List Nat) (start : CState) (endPc : Optio
   let mut s := {start with pc := 0}
   let mut ids := #[]
   let mut count := 0
-  for _ in [:len] do
+  let rec guess (s : CState) : List Nat → Option (Array Nat × CState × List Nat)
+    | [] => none
+    | j::rest =>
+      -- A hash of parts of words takes a second witness, unused here.
+      let js := match w.low[j]? with | some (.hash ..) => [j,j] | _ => ([j] : List Nat)
+      match cstep P c s js with
+      | .next t [] => some (js.toArray,t,rest)
+      | _ => guess s rest
+  -- The choices so far: the state before each, and the nodes not tried there.
+  let mut choices : List (CState × Array Nat × Nat × List Nat) := []
+  let mut left := retries
+  let mut why := none
+  for _ in [:len*(retries+1)] do
     if s.pc == len then break
     if counts && (drop s.pc bs).take 2 == [0x5f,0x51] then break
     -- Most instructions leave a witness where it is, whichever it is.
     let idle := cstep P c s [0] matches .next _ [_]
-    let guessed := if idle then none else order.findSome? fun j =>
-      -- A hash of parts of words takes a second witness, unused here.
-      let js := match w.low[j]? with | some (.hash ..) => [j,j] | _ => ([j] : List Nat)
-      match cstep P c s js with
-      | .next t [] => some (js.toArray,t)
-      | _ => none
-    if let some (js,t) := guessed then
-      ids := ids ++ js
-      s := t
-    else
-      let .next t _ := cstep P c s [] | throw s!"no witness at PC {start.pc+s.pc}, {Gen.state s}, focus {focus}"
-      s := t
-    count := count+1
+    let mut found := if idle then none else guess s order
+    if found.isNone then
+      if let .next t _ := cstep P c s [] then
+        (s,count) := (t,count+1)
+        continue
+      why := why <|> some s!"no witness at PC {start.pc+s.pc}, {Gen.state s}, focus {focus}"
+      while found.isNone && left > 0 do
+        let (s',ids',count',rest)::more := choices | break
+        (s,ids,count,choices,left) := (s',ids',count',more,left-1)
+        found := guess s rest
+    let some (js,t,rest) := found | throw (why.getD "no witness")
+    choices := (s,ids,count,rest)::choices
+    (s,ids,count) := (t,ids ++ js,count+1)
   let b := Span.mk count ids.toList
   let some t := advance w.graph code start b | throw s!"span replay failed at PC {start.pc}"
   return (b,t)

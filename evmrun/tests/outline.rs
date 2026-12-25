@@ -77,6 +77,12 @@ fn masks_in(name: &str) -> i64 {
     if name.starts_with("split") { 2 } else { 1 }
 }
 
+/// All but `split` call the body of `accrue`. It has those steps in another
+/// order in place, and shares the ends of its reverts.
+fn calls_a_body(name: &str) -> bool {
+    !name.starts_with("split")
+}
+
 fn calls() -> Vec<Call> {
     let to = U256::from_be_slice(THEM.as_slice());
     vec![
@@ -112,7 +118,8 @@ fn shared_code_does_the_same_within_the_gas_it_may_cost() {
                 let (entries, masks) = (entries(&profile, &sites), [masks(&pushed), masks(&profile)]);
                 println!("{} at {stamp}: {} gas, {more} of it for {entries} calls of shared code and {} masks", call.0, small.tx_gas_used(), masks[1]);
                 assert_eq!(masks, [0, masks_in(call.0)], "{call:?}: the masks computed");
-                assert!(entries > 0 && more <= SIZE_GAS + CALL_GAS * entries + MASK_GAS * masks[1], "{call:?}: {more} gas for {entries} and {}", masks[1]);
+                assert_eq!(entries > 0, calls_a_body(call.0), "{call:?}: {entries} calls of shared code");
+                assert!(more <= SIZE_GAS + CALL_GAS * entries + MASK_GAS * masks[1], "{call:?}: {more} gas for {entries} and {}", masks[1]);
             }
         }
     }

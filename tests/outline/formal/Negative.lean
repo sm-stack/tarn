@@ -31,34 +31,34 @@ example : refused (syncBlock,syncInfo) [0xfe,0xfe,0xfe] [0xfe,0xfe,0xff] = false
 /-! ### Where the body goes back to -/
 
 /-- PUSH2 back, PUSH1 body, JUMP of `sync`. -/
-private def call (hi lo : Nat) := [0x61,hi,lo,0x60,0xfd,0x56]
+private def call (hi lo : Nat) := [0x61,hi,lo,0x60,0xfe,0x56]
 
 /-- To where another method goes on, and past the JUMPDEST. -/
-theorem rejectReturn : (refused (syncBlock,syncInfo) (call 0x02 0xd7) (call 0x02 0xaf) && refused (syncBlock,syncInfo) (call 0x02 0xd7) (call 0x02 0xd8)) = true := by
+theorem rejectReturn : (refused (syncBlock,syncInfo) (call 0x02 0xec) (call 0x02 0xc6) && refused (syncBlock,syncInfo) (call 0x02 0xec) (call 0x02 0xed)) = true := by
   decide +kernel
 /-- Another method, whose bytes are as they were, still holds. -/
-theorem others : (match patch code 0 (call 0x02 0xd7) (call 0x02 0xaf) with
+theorem others : (match patch code 0 (call 0x02 0xec) (call 0x02 0xc6) with
     | some bs => accepts cuts bs (setRateBlock,setRateInfo) && accepts cuts bs (takeBlock,takeInfo)
     | none => false) = true := by decide +kernel
 
 /-! ### JUMPDEST -/
 
 /-- The body starts with a byte that is none, and so does what follows the call. -/
-theorem rejectEntry : (users.all fun a => refused a [0x5b,0x42,0x60,0x01,0x54] [0x58,0x42,0x60,0x01,0x54]) = true := by
+theorem rejectEntry : (users.all fun a => refused a [0x5b,0x90,0x60,0xe3,0x57] [0x58,0x90,0x60,0xe3,0x57]) = true := by
   decide +kernel
-theorem rejectBack : refused (syncBlock,syncInfo) (call 0x02 0xd7 ++ [0x5b]) (call 0x02 0xd7 ++ [0x58]) = true := by decide +kernel
-/-- The call jumps to another body. -/
-theorem rejectBody : refused (syncBlock,syncInfo) (call 0x02 0xd7) [0x61,0x02,0xd7,0x60,0x89,0x56] = true := by decide +kernel
+theorem rejectBack : refused (syncBlock,syncInfo) (call 0x02 0xec ++ [0x5b]) (call 0x02 0xec ++ [0x58]) = true := by decide +kernel
+/-- The call jumps to other shared code. -/
+theorem rejectBody : refused (syncBlock,syncInfo) (call 0x02 0xec) [0x61,0x02,0xec,0x60,0xcf,0x56] = true := by decide +kernel
 
 /-! ### The words that the body leaves -/
 
-/-- SWAP1, SWAP2, SWAP3, JUMP at the end: two words change places, or the
-    body jumps to a word that it computed. -/
-theorem rejectWords : (users.all fun a => refused a [0x90,0x91,0x92,0x56] [0x90,0x92,0x91,0x56]) = true := by decide +kernel
-theorem rejectJump : (users.all fun a => refused a [0x90,0x91,0x92,0x56] [0x90,0x91,0x5b,0x56]) = true := by decide +kernel
-/-- The SWAP2 after the first SSTORE reads as if no return address lay
+/-- PUSH0, MSTORE, SWAP1, SWAP2, JUMP at the end: two words change places, or
+    the body jumps to a word that it computed. -/
+theorem rejectWords : (users.all fun a => refused a [0x5f,0x52,0x90,0x91,0x56] [0x5f,0x52,0x5b,0x91,0x56]) = true := by decide +kernel
+theorem rejectJump : (users.all fun a => refused a [0x5f,0x52,0x90,0x91,0x56] [0x5f,0x52,0x90,0x5b,0x56]) = true := by decide +kernel
+/-- The SWAP3 after the first SSTORE reads as if no return address lay
     between. -/
-theorem rejectDepth : (users.all fun a => refused a [0x81,0x5f,0x55,0x91,0x60,0x01] [0x81,0x5f,0x55,0x90,0x60,0x01]) = true := by
+theorem rejectDepth : (users.all fun a => refused a [0x81,0x5f,0x55,0x92,0x60,0x01] [0x81,0x5f,0x55,0x91,0x60,0x01]) = true := by
   decide +kernel
 
 /-! ### What the layout says -/
@@ -69,11 +69,11 @@ private def put (pc n : Nat) : Layout := {cuts with sites := cuts.sites.put (pc+
 theorem rejectNoSites : (users.all fun a => !accepts {cuts with sites := .nil} code a) = true := by decide +kernel
 /-- The return address is said to lie one word off at the entry of the body
     and at the JUMPI in it. -/
-theorem rejectSite : (users.all fun a => (cuts.sites.get 0xfd == some 0) && accepts (put 0xfd 0) code a &&
-    !accepts (put 0xfd 1) code a) = true := by decide +kernel
+theorem rejectSite : (users.all fun a => (cuts.sites.get 0xfe == some 0) && accepts (put 0xfe 0) code a &&
+    !accepts (put 0xfe 1) code a) = true := by decide +kernel
 /-- The words of one use are not those of another: `sync` with the spans that
     are there for `setRate`. -/
-theorem rejectOtherUse : (refused (setRateBlock,setRateInfo) (call 0x02 0xaf) (call 0x02 0xd7) && refused (syncBlock,syncInfo) (call 0x02 0xd7) (call 0x02 0x5e)) = true := by
+theorem rejectOtherUse : (refused (setRateBlock,setRateInfo) (call 0x02 0xc6) (call 0x02 0xec) && refused (syncBlock,syncInfo) (call 0x02 0xec) (call 0x02 0x72)) = true := by
   decide +kernel
 
 end Verified

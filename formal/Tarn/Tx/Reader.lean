@@ -309,10 +309,58 @@ private def sum? (a : Expr) : Option (Bool × Bool × Expr × Expr) := do
     pick x true ``HAdd.hAdd ``HSub.hSub
   else pick a false ``Surface.Checked.add ``Surface.Checked.sub
 
+/-! ### A revert with no data
+
+The graph has it as what a guard does where its test fails. So a source that
+ends in one elsewhere is read as the guard that does the same, and linked by
+one of these. -/
+
+/-- Whether `e` is `throw []`, whatever would follow it. -/
+private partial def refuses (e : Expr) : Bool :=
+  let e := e.consumeMData
+  if e.isAppOfArity ``Bind.bind 6 then refuses (e.getArg! 4)
+  else (e.isAppOf ``throw || e.isAppOf ``MonadExceptOf.throw) && e.appArg!.consumeMData.isAppOf ``List.nil
+
+private theorem turned {p q : Prop} [Decidable p] [Decidable q] (is : q ↔ ¬ p) {a b : Link.Entry} (no : a = throw [])
+    {cd : TxCall} {s : Own} {r : Run} (h : (if q then b else throw []) cd s = r) : (if p then a else b) cd s = r := by
+  subst no
+  rw [← h]
+  by_cases ok : p
+  · rw [ite_eq_left ok,ite_eq_right fun z => is.mp z ok]
+  · rw [ite_eq_right ok,ite_eq_left (is.mpr ok)]
+
+private theorem refused {cd : TxCall} {s : Own} {r : Run}
+    (h : (if 1 = 0 then pure [] else throw [] : Link.Entry) cd s = r) : (throw [] : Link.Entry) cd s = r := h
+
+private theorem flag_turned (b : Bool) : (!b) = true ↔ ¬ b = true := by cases b <;> decide
+
+/-- `if p then throw [] else b`, or `throw []` alone, as a guard, and the rule
+    from the run of that to the run of `e`. -/
+private def guarding (e : Expr) : MetaM (Option (Expr × Expr)) := do
+  let entry := mkApp (mkConst ``Tx) (toTypeExpr (List Nat))
+  let no ← mkAppOptM ``throw #[toTypeExpr (List Nat),mkConst ``Tx,none,toTypeExpr (List Nat),toExpr ([] : List Nat)]
+  let nat (n : Nat) := mkNatLit n
+  if refuses e then
+    let never ← mkEq (nat 1) (nat 0)
+    let none_ ← mkAppOptM ``Pure.pure #[mkConst ``Tx,none,none,toExpr ([] : List Nat)]
+    return some (← mkAppOptM ``_root_.ite #[entry,never,mkApp2 (mkConst ``instDecidableEqNat) (nat 1) (nat 0),none_,no],
+      mkConst ``refused)
+  unless e.isAppOfArity ``_root_.ite 5 && refuses (e.getArg! 3) && !refuses e.appArg! do return none
+  let p := (e.getArg! 1).consumeMData
+  let (q,is) ← if let some b := isFlag? p then
+      pure (← mkEq (mkApp (mkConst ``Bool.not) b) (mkConst ``Bool.true),mkApp (mkConst ``flag_turned) b)
+    else if p.isAppOfArity ``Not 1 then pure (p.appArg!,← mkAppM ``Iff.symm #[← mkAppOptM ``Decidable.not_not #[p.appArg!,none]])
+    else pure (mkNot p,mkApp (mkConst ``Iff.refl) (mkNot p))
+  let i ← synthInstance (mkApp (mkConst ``Decidable) q)
+  let same ← mkExpectedTypeHint (← mkEqRefl no) (← mkEq (e.getArg! 3) no)
+  return some (← mkAppOptM ``_root_.ite #[entry,q,i,e.appArg!,no],
+    mkAppN (mkConst ``turned) #[p,q,e.getArg! 2,i,is,e.getArg! 3,e.appArg!,same])
+
 /-- Stands for the end of an arm that goes on to its join, while it is read. -/
 private def landed {σ : Type} (_ : σ) : Link.Entry := fun _ _ => .halts
 
 private def txHead (e : Expr) : MetaM (Option ActionHead) := do
+  let e := ((← guarding e).map (·.1)).getD e
   if [``Link.loop,``Link.leave,``Link.joined,``landed].any e.isAppOf then return some (.result e)
   if e.isAppOfArity ``Link.asked 3 then return ← askHead (e.getArg! 0) (e.getArg! 1) e.appArg!
   if e.isAppOfArity ``Link.made 4 then
@@ -391,7 +439,7 @@ private def txHead (e : Expr) : MetaM (Option ActionHead) := do
     return step ``Effect.log #[mkRawNatLit DAG.argCount, a.appArg!] true
   if a.isAppOf ``mappingKey then return step ``E.hash2 #[mkRawNatLit 0, scalarArg a.appArg!]
   if a.isAppOf ``mappingSlot then
-    return step ``E.hash2 (#[a.appArg!] ++ (← txWords a.appFn!.appArg!))
+    return step ``E.hash2 (#[scalarArg a.appArg!] ++ (← txWords a.appFn!.appArg!))
   if a.isAppOf ``Tx.origin then return step ``Effect.origin
   if a.isAppOf ``Tx.gasprice then return step ``Effect.gasprice
   if a.isAppOf ``Tx.blockhash then return step ``Effect.blockhash #[scalarArg a.appArg!]
@@ -406,9 +454,9 @@ private def txHead (e : Expr) : MetaM (Option ActionHead) := do
   if a.isAppOf ``Tx.blobbasefee then return step ``Effect.blobbasefee
   if a.isConstOf ``caller then return step ``Effect.caller
   if a.isConstOf ``address then return step ``Effect.address
-  if a.isAppOf ``readSlot then return step ``Effect.sload #[a.appArg!] true
-  if a.isAppOf ``sload then return step ``Effect.sload #[a.appArg!]
-  if a.isAppOf ``tload then return step ``Effect.tload #[a.appArg!]
+  if a.isAppOf ``readSlot then return step ``Effect.sload #[scalarArg a.appArg!] true
+  if a.isAppOf ``sload then return step ``Effect.sload #[scalarArg a.appArg!]
+  if a.isAppOf ``tload then return step ``Effect.tload #[scalarArg a.appArg!]
   if a.isAppOf ``logWords then
     let ds ← txWords a.appArg!
     let ts ← txWords a.appFn!.appArg!
@@ -754,6 +802,9 @@ private partial def linkAction (cd hash eq s src : Expr) (run : Option Track := 
   if let some t := run then
     if let some (_,h) := t.joins.find? (·.1 == e.getAppFn) then return ← arrived h e.appArg! s t.run
   if [``deploy,``Link.leave,``Tx.relay,``Tx.bubble,``Tx.destroy,``Link.abort].any e.isAppOf then return ← mkEqRefl (mkApp2 e cd s)
+  if let some (e,rule) ← guarding e then
+    let h ← linkAction cd hash eq s e run
+    return mkAppN rule #[cd,s,(← inferType h).appArg!,h]
   if e.isAppOf ``Link.loop then
     let #[type,n,init,turn,rest] := e.getAppArgs | throwError "expected a loop"
     let inst ← synthInstance (← mkAppM ``Carried #[type])
@@ -952,6 +1003,8 @@ private theorem not_flag (n : Nat) :
     (!decide (n = 1)) = decide (weq n 1 = 0) := by
   by_cases h : n = 1 <;> simp [weq, h]
 
+private theorem throw_bind {α β : Type} (e : List Nat) (k : α → Tx β) : ((throw e : Tx α) >>= k) = throw e := rfl
+private theorem view_throw {α : Type} (e : List Nat) : (throw e : View α).toTx = throw e := rfl
 private theorem zero_word : (0 : U256).val = 0 := rfl
 private theorem zero_addr : (0 : Address).val = 0 := rfl
 /-- What a constant field of zero leaves of the test that it fits. -/
@@ -1010,10 +1063,14 @@ private def plainTests (e : Expr) : MetaM Expr := Core.transform e (post := fun 
   let i := mkApp2 (mkConst ``instDecidableEqNat) (p.getArg! 1) p.appArg!
   return .done (mkAppN e.getAppFn (e.getAppArgs.set! 2 i)))
 
+private theorem retest {α : Type} {p : Prop} (i j : Decidable p) (a b : α) :
+    @_root_.ite α p i a b = @_root_.ite α p j a b := by
+  cases i <;> cases j <;> first | rfl | contradiction
+
 /-- An `if` between two values, before the rest of its method, or that is all of
     a View or Query, with the instance of its test as it now reads: simp rewrites a test and
     keeps the instance of the old one, and then no rule for the `if` applies. -/
-private def retested (e : Expr) : MetaM (Option Expr) := do
+private def retested (e : Expr) : MetaM (Option (Expr × Expr)) := do
   if e.isAppOfArity ``_root_.ite 5 then
     let type ← whnfR (e.getArg! 0)
     unless [``IntN,``Word256,``Address,``Bool].any type.isAppOf do return none
@@ -1022,14 +1079,17 @@ private def retested (e : Expr) : MetaM (Option Expr) := do
     else if e.isAppOfArity ``View.toTx 2 || e.isAppOfArity ``Query.toTx 2 then pure 1 else return none
   let a := (e.getArg! at_).consumeMData
   unless a.isAppOfArity ``_root_.ite 5 do return none
-  return (← own a).map fun a => mkAppN e.getAppFn (e.getAppArgs.set! at_ a)
+  let some (b,h) ← own a | return none
+  let f ← withLocalDeclD `x (← inferType a) fun x => mkLambdaFVars #[x] (mkAppN e.getAppFn (e.getAppArgs.set! at_ x))
+  return some (mkAppN e.getAppFn (e.getAppArgs.set! at_ b),← mkCongrArg f h)
 where
-  own (a : Expr) : MetaM (Option Expr) := do
+  own (a : Expr) : MetaM (Option (Expr × Expr)) := do
     let want := mkApp (mkConst ``Decidable) (a.getArg! 1)
     if (← instantiateMVars (← inferType (a.getArg! 2))) == want then return none
     let some i ← synthInstance? want | return none
     if i == a.getArg! 2 then return none
-    return some (mkAppN a.getAppFn (a.getAppArgs.set! 2 i))
+    let args := a.getAppArgs
+    return some (mkAppN a.getAppFn (args.set! 2 i),mkAppN (mkConst ``retest) #[args[0]!,args[1]!,args[2]!,i,args[3]!,args[4]!])
 
 /-- The handler that the action `e` runs first, if it is one of `handlers`. -/
 private def handlerOf (handlers : Array Name) (e : Expr) : Option Name := do
@@ -1262,6 +1322,177 @@ private def casts : Array Name :=
     ``Word256.toI8,``Word256.toI16,``Word256.toI24,``Word256.toI32,``Word256.toI56,``Word256.toI64,``Word256.toI128,``Word256.toI256,
     ``Word256.toU8,``Word256.toU16,``Word256.toU24,``Word256.toU32,``Word256.toU64,``Word256.toU128,``Word256.toU160]
 
+/-! ### Words that a `let` names
+
+simp writes the value of a `let` out at each use, and a chain of them doubles
+what is written at each step. So `let x := v; b` becomes `kept v >>= fun x => b`
+before it comes to that. Once `b` is simplified, with the helpers in it opened,
+`kept` is `Link.named` if `b` has `x` twice, and is filled in if not. So each
+operation of the source is written once, and what is read grows with its
+length. A name is no node of the graph and costs no gas. It puts what it names
+in front of what follows, and the optimizer takes the words of a frame where
+they are first read (`FGraph::first_use` in `src/graph.rs`).
+
+An `Address` and a `Bool` are written out as before. As words that are bound,
+one would be masked again and the other compared with 0. -/
+
+/-- A word that a `let` of the source names, in any kind of action. -/
+private def kept {m : Type → Type} [Monad m] (x : U256) : m U256 := pure x
+
+private theorem kept_view (x : U256) : (kept x : View U256).toTx = kept x := rfl
+private theorem kept_query (x : U256) : (kept x : Query U256).toTx = kept x := rfl
+private theorem kept_may (x : U256) : (liftM (kept x : May U256) : Tx U256) = kept x := rfl
+private theorem kept_pure (x : U256) : (liftM (kept x : Surface.Pure U256) : View U256) = kept x := rfl
+
+-- Without these the kernel would unfold all that follows to compare it.
+private theorem kept_tx {β : Type} (x : U256) (k : U256 → Tx β) : k x = (kept x >>= k) := rfl
+private theorem kept_in_view {β : Type} (x : U256) (k : U256 → View β) : k x = (kept x >>= k) := rfl
+private theorem kept_in_query {β : Type} (x : U256) (k : U256 → Query β) : k x = (kept x >>= k) := rfl
+private theorem kept_in_may {β : Type} (x : U256) (k : U256 → May β) : k x = (kept x >>= k) := rfl
+private theorem kept_in_pure {β : Type} (x : U256) (k : U256 → Surface.Pure β) : k x = (kept x >>= k) := rfl
+private theorem kept_named {β : Type} {x y : U256} (is : x = y) (k : U256 → Tx β) : (kept x >>= k) = Link.named y >>= k := by
+  subst is; rfl
+private theorem pure_named {α β : Type} {v : α} {x : U256} (get : U256 → α) (same : get x = v) (k : α → Tx β) :
+    (pure v >>= k) = Link.named x >>= fun w => k (get w) := by subst same; rfl
+
+private theorem same_bound {x : U256} {n : Nat} (is : x.val = n) : n < 2^256 := is ▸ x.bound
+private theorem same_uint {x : U256} {n : Nat} (is : x.val = n) : x = ⟨n,same_bound is⟩ := by subst is; rfl
+
+/-- What is no shorter with a name: a constant, a variable, a part of one or
+    one of them with another type. -/
+private partial def isPlain (e : Expr) : Bool :=
+  let e := e.consumeMData
+  if !e.hasFVar then true else match e with
+  | .fvar _ => true
+  | .proj _ _ x => isPlain x
+  | _ =>
+    if e.isAppOfArity ``Word256.mk 3 then isPlain (e.getArg! 1)
+    else if e.isAppOfArity ``IntN.mk 3 then isPlain (e.getArg! 1)
+    else [``Word256.val,``IntN.val,``Address.val,``Prod.fst,``Prod.snd].any e.isAppOf && isPlain e.appArg!
+
+/-- How often `e` has the bound variable `i`, up to twice. What a proof says
+    of it and how a test of it is decided are no use of it. -/
+private partial def timesUsed (e : Expr) (i : Nat) : Nat :=
+  if !e.hasLooseBVar i then 0
+  else if e.isAppOfArity ``Word256.mk 3 || e.isAppOfArity ``IntN.mk 3 then timesUsed (e.getArg! 1) i
+  else if e.isAppOfArity ``Decidable.decide 2 then timesUsed (e.getArg! 0) i
+  else if e.isAppOfArity ``_root_.ite 5 then
+    add (timesUsed (e.getArg! 1) i) fun _ => add (timesUsed (e.getArg! 3) i) fun _ => timesUsed e.appArg! i
+  else match e with
+  | .bvar _ => 1
+  | .app f a => add (timesUsed f i) fun _ => timesUsed a i
+  | .lam _ _ b _ => timesUsed b (i+1)
+  | .letE _ _ v b _ => add (timesUsed v i) fun _ => timesUsed b (i+1)
+  | .mdata _ e | .proj _ _ e => timesUsed e i
+  | _ => 0
+where add (n : Nat) (more : Unit → Nat) : Nat := if n ≥ 2 then n else n + more ()
+
+/-- `e` with the proofs that Lean put into lemmas of their own written out,
+    and there and elsewhere `x` for `v`: those lemmas have the value of a `let`
+    and not its name. Each part is looked at once, however often it occurs. -/
+private def withProofs (e : Expr) (v x : Option Expr := none) : MetaM Expr := do
+  let env ← getEnv
+  Core.transform e (post := fun e => return .done (if some e == v then x.getD e else e)) (pre := fun e => do
+    let .const c us := e.getAppFn | return .continue
+    let .str _ s := c | return .continue
+    unless s.startsWith "_proof_" do return .continue
+    let some (.thmInfo info) := env.find? c | return .continue
+    return .visit (info.value.instantiateLevelParams info.levelParams us |>.beta e.getAppArgs))
+
+/-- Whether `e` has a type, as far as a little work can tell. A `let` whose
+    body has none with a variable for its value, or where it takes too long to
+    say, is written out as simp does it. That is the same source, longer: the
+    kernel checks the equality to the entry either way. -/
+private def hasType (e : Expr) : MetaM Bool :=
+  withCurrHeartbeats <| withTheReader Core.Context ({· with maxHeartbeats := 20000000}) do
+    tryCatchRuntimeEx (isTypeCorrect e) fun _ => return false
+
+/-- The word `v` of the type `type` as a U256, and the way back. -/
+private def asUint (type v : Expr) : MetaM (Option (Expr × (Expr → Expr))) := do
+  let word ← withReducible <| whnfR type
+  let uint := mkConst ``Domain.uint
+  if word.isAppOfArity ``IntN 1 then
+    let n := word.appArg!
+    return some (mkApp3 (mkConst ``Word256.mk) uint (mkApp2 (mkConst ``IntN.val) n v) (mkApp2 (mkConst ``IntN.bound) n v),
+      fun w => mkApp3 (mkConst ``IntN.mk) n (mkApp2 (mkConst ``Word256.val) uint w) (mkApp2 (mkConst ``Word256.bound) uint w))
+  unless word.isAppOfArity ``Word256 1 do return none
+  let d := word.appArg!
+  if d == uint then return some (v,id)
+  let turn (a b v : Expr) := mkApp3 (mkConst ``Word256.mk) b (mkApp2 (mkConst ``Word256.val) a v) (mkApp2 (mkConst ``Word256.bound) a v)
+  return some (turn d uint v,turn uint d)
+
+/-- `let x := v; b` in an action as `kept v >>= fun x => b`, if `x` is a word
+    that may get a name, and why. Another word than a U256 goes through one.
+    None leaves the `let` to simp, which writes it out. -/
+private def keeps (e : Expr) : MetaM (Option (Expr × Expr)) := withDefault do
+  let .letE n type v b _ := e | return none
+  if !b.hasLooseBVar 0 || isPlain v || type.isForall then return none
+  let some (put,get) ← asUint type v | return none
+  let u := mkApp (mkConst ``Word256) (mkConst ``Domain.uint)
+  withLocalDeclD n u fun w => do
+    let x := get w
+    let body ← withProofs (b.instantiate1 x) (some (← withProofs v)) (some x)
+    unless ← hasType body do return none
+    let .app m β ← inferType body | return none
+    let rules := [(``Tx,``kept_tx),(``View,``kept_in_view),(``Query,``kept_in_query),(``Except,``kept_in_may),(``May,``kept_in_may),
+      (``Surface.Pure,``kept_in_pure)]
+    let some rule := m.getAppFn.constName?.bind (List.lookup · rules) | return none
+    let h := mkApp3 (mkConst rule) β put (← mkLambdaFVars #[w] body)
+    let some (_,_,to) := (← inferType h).eq? | return none
+    return some (to.headBeta,h)
+
+/-- The first of a row of lets that has a name to keep, with those before it
+    filled in, as simp does with a whole row at once. `joins` also looks for
+    what several paths lead to. -/
+private partial def keepsIn (joins : IO.Ref Bool) (joining : Bool) (e : Expr) : MetaM (Option (Expr × Option Expr)) := do
+  let .letE n type v b _ := e | return none
+  if let some (e,h) ← keeps e then return some (e,some h)
+  if joining then
+    if let some e ← Joining.named.found n type v b then
+      joins.set true
+      return some (e,none)
+  keepsIn joins joining (b.instantiate1 v).headBeta
+
+/-- The U256 `x` as a number with its bound, as `Link.named` is read, and why.
+    `Word256.ofNat` of a word is one only with the bound that simp finds. -/
+private def spelled (x : Expr) : Simp.SimpM (Expr × Expr) := do
+  let n := match x.consumeMData with
+    | .app (.app (.app (.const ``Word256.mk _) _) n) _ => n.consumeMData
+    | x => x
+  if x.isAppOfArity ``Word256.mk 3 && !n.isAppOf ``IntN.val && !n.isAppOf ``Word256.val then return (x,← mkEqRefl x)
+  let word := mkApp2 (mkConst ``Word256.val) (mkConst ``Domain.uint) x
+  let r ← Simp.simp word
+  if r.expr.isAppOf ``Word256.val then return (x,← mkEqRefl x)
+  let is ← mkExpectedTypeHint (← r.getProof) (← mkEq word r.expr)
+  let h := mkApp3 (mkConst ``same_uint) x r.expr is
+  let some (_,_,y) := (← inferType h).eq? | return (x,← mkEqRefl x)
+  return (y,h)
+
+/-- `kept v >>= fun x => b` once `b` is simplified, why, and whether that is
+    simplified too: `Link.named` if `x` keeps its name, and else `b` with `v`
+    in it. A word that a helper returns with `pure` gets a name likewise, where
+    `Tx.pure_bind` would write it out. -/
+private def settled (e : Expr) : Simp.SimpM (Option (Expr × Expr × Bool)) := do
+  unless e.isAppOfArity ``Bind.bind 6 && (e.getArg! 0).isConstOf ``Tx do return none
+  let (β,a,k) := (e.getArg! 3,(e.getArg! 4).consumeMData,e.appArg!)
+  let .lam n type b _ := k | return none
+  let returned := a.isAppOfArity ``Pure.pure 4
+  unless returned || a.isAppOfArity ``kept 3 do return none
+  let v := a.appArg!
+  let fill := do
+    if returned then return none
+    return some (b.instantiate1 v,← mkEqSymm (mkApp3 (mkConst ``kept_tx) β v k),false)
+  if isPlain v || timesUsed b 0 < 2 then return ← fill
+  let some (put,get) ← asUint type v | return none
+  let (put,is) ← spelled put
+  let u := mkApp (mkConst ``Word256) (mkConst ``Domain.uint)
+  let word := mkApp (mkConst ``Link.named) put
+  unless returned do return some (mkAppN e.getAppFn (e.getAppArgs.set! 4 word),← mkAppM ``kept_named #[is,k],true)
+  let back := mkLambda n .default u (get (.bvar 0))
+  let h ← mkAppOptM ``pure_named #[type,β,v,put,back,← mkCongrArg back (← mkEqSymm is),k]
+  let rest := mkLambda n .default u (b.instantiate1 (get (.bvar 0)))
+  return some (← mkAppM ``Bind.bind #[word,rest],h,type == u)
+
 /-- Normalize typed actions before reification. External tables supply the
     decoder equations in addition to the common source rules. The table is
     normalized with its `handlers` closed. A rule in `first` goes before one
@@ -1280,7 +1511,7 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
     let decls := decls ++ (← helpers roots at_).filter (!handlers.contains ·)
     let mut rules : SimpTheorems := {}
     for n in first.push ``Link.bool_slt do rules ← rules.addConst n (prio := 1100)
-    for n in rulesABI ++ #[``not_flag,``zero_word,``zero_addr,``zero_fits,``flag_word,``flag_nat,``addr_word,``small_word,``hash_word,``field_word,``of_word,``with_word,
+    for n in rulesABI ++ #[``not_flag,``throw_bind,``view_throw,``kept_view,``kept_query,``kept_may,``kept_pure,``zero_word,``zero_addr,``zero_fits,``flag_word,``flag_nat,``addr_word,``small_word,``hash_word,``field_word,``of_word,``with_word,
         ``View.lift_pure,``View.lift_bind,``View.lift_word,``View.lift_size,``View.lift_value,
         ``View.slot_eq,``View.arg_eq,``View.caller_eq,``View.address_eq,``View.map_eq,
         ``View.bind_eq,``View.pure_eq,``View.lift_eq,
@@ -1313,21 +1544,23 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
     let closed ← Simp.mkContext config (simpTheorems := #[rules])
     let base := Simp.mkDefaultMethodsCore #[]
     let post (e : Expr) : Simp.SimpM Simp.Step := do
+      if let some (e,h,done) ← settled e then
+        let r : Simp.Result := {expr := e,proof? := some h}
+        return if done then .done r else .visit r
       if let some r ← folded e then return .visit r
       if let some r ← arithmetic e then return .visit r
       if let some r ← signed e then return .visit r
       if let some r ← message e then return .visit r
       if let some r ← picked e then return .visit r
       if let some r ← recoded e then return .visit r
-      if let some t ← retested e then return .visit {expr := t}
+      if let some (t,h) ← retested e then return .visit {expr := t,proof? := some h}
       base.post e
     -- The same with joins, and whether there was one to make.
     let met ← IO.mkRef false
     let early ← IO.mkRef false
-    let named (e : Expr) : Simp.SimpM Simp.Step := do
-      let some e ← Joining.named e | return .continue
-      met.set true
-      return .visit {expr := e}
+    let named (joining : Bool) (e : Expr) : Simp.SimpM Simp.Step := do
+      let some (e,proof?) ← keepsIn met joining e | base.pre e
+      return .visit {expr := e,proof?}
     let joining (e : Expr) : Simp.SimpM Simp.Step := do
       -- `Link.range` where a loop starts from an argument as the table has
       -- it, whose type is a word only once unfolded. The table's own pass
@@ -1343,7 +1576,7 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
           early.set true
           return .visit {expr := to.headBeta,proof? := some h}
       if e.isAppOfArity ``Bind.bind 6 && Joining.forks (e.getArg! 4) then
-        if let some t ← retested e then return .visit {expr := t}
+        if let some (t,h) ← retested e then return .visit {expr := t,proof? := some h}
         met.set true
         if let some (e,h) ← Joining.spreads e then return .visit {expr := e,proof? := some h}
         unless ← Joining.isEntry (← inferType e) do return .continue
@@ -1353,14 +1586,10 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
     let run (e : Expr) (ctx : Simp.Context) : MetaM Simp.Result := do
       met.set false
       early.set false
-      let pre (e : Expr) : Simp.SimpM Simp.Step := do
-        match ← named e with
-        | .continue none => base.pre e
-        | step => return step
-      let (r,_) ← Simp.main e ctx (methods := {base with pre, post := joining})
+      let (r,_) ← Simp.main e ctx (methods := {base with pre := named true, post := joining})
       let (some_,early) := (← met.get,← early.get)
       if some_ && Joining.copied r.expr > most || !some_ && !early then return r
-      return (← Simp.main e ctx (methods := {base with post})).1
+      return (← Simp.main e ctx (methods := {base with pre := named false, post})).1
     if handlers.isEmpty then
       let r ← run info.value closed
       return (← plainTests r.expr,← r.getProof)
