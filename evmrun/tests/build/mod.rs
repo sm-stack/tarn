@@ -5,8 +5,8 @@ use std::{collections::BTreeMap, path::Path, process::Command};
 
 pub struct Built {
     pub code: Vec<u8>,
-    /// By selector, the gas that a call which returns pays at most for shared
-    /// code, as the build says.
+    /// By selector, the gas that a call which returns pays at most over the
+    /// build for gas, as the build says.
     pub pays: BTreeMap<u32, i64>,
     pub said: String,
 }

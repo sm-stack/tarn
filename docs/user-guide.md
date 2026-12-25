@@ -1578,10 +1578,10 @@ prints what each method pays at most:
 
 A method with shared code in a loop has `, and 33 in each turn` behind its gas.
 `max_regress` is no limit here. If the contract does not fit with everything
-shared, the build starts again from the layouts of `opt = "size"`. They can cost
-a call 35 gas more, once and in each turn of a loop, and the build says so beside
-what the shared code costs. If that is not enough either
-it gives the build for gas and says how far it got.
+shared, the build starts again from the layouts of `opt = "size"`. What those
+cost a call is counted too, with `, 33 of it for the layout` behind the gas. If
+that is not enough either, the build gives the one for gas and says how far it
+got.
 
 A contract that is deployed often and called rarely can ask for the fewest bytes
 from the start:
