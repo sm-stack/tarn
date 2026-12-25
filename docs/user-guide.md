@@ -1576,12 +1576,20 @@ prints what each method pays at most:
   [fit]   supply((address,address,address,address,uint256),uint256,uint256,address,bytes): 96 gas, in 3 places
 ```
 
+If at least three methods share a helper that reads, branches and writes, a
+second build has it as [one stretch of code](#a-contract-that-is-to-be-small)
+in all of them, whatever their weights. It is taken where it fits and the other
+does not, or where both fit and it costs less by the same measure. The build
+then says `[region] kept`.
+
 A method with shared code in a loop has `, and 33 in each turn` behind its gas.
 `max_regress` is no limit here. If the contract does not fit with everything
 shared, the build starts again from the layouts of `opt = "size"`. What those
 cost a call is counted too, with `, 33 of it for the layout` behind the gas. If
 that is not enough either, the build gives the one for gas and says how far it
 got.
+
+#### A contract that is to be small
 
 A contract that is deployed often and called rarely can ask for the fewest bytes
 from the start:
@@ -1592,8 +1600,13 @@ opt = "size"
 
 `tarn build --opt size` does the same once, and `"gas"` is the default. What the
 code holds more than once, such as a helper that several methods inline, is then
-there once, and each place that had a copy jumps to it and back. What a call of
-a method can cost over the build for gas:
+there once, and each place that had a copy jumps to it and back. A helper that
+at least three methods share is looked for in the source as well, where it
+reads, branches and writes, and has one stretch of code in all of them
+([tests/region](../tests/region/README.md)). The build has it only if that takes
+fewer bytes. It takes one such region out of a contract, and none if the
+contract has a loop or embeds another. What a call of a method can cost over the
+build for gas:
 
 - Up to 33 gas each time that it enters shared code. Nothing limits how many
   times one method does. A helper can end up in several parts, each entered by
@@ -1604,6 +1617,9 @@ a method can cost over the build for gas:
   2^160 - 1 for an address. The code computes it in 6 bytes where a PUSH takes
   21. Nothing limits how many times one method does.
 - A way that reverts has no limit of the second kind.
+- A way through a region has none of these limits: what the method still needs
+  after it is computed again. In tests/region that is up to 105 gas, and in
+  [Morpho Blue](../benchmarks/morpho-blue/README.md) most ways got cheaper.
 
 A turn of a loop can enter shared code or use a mask too, and then pays for it
 every time.

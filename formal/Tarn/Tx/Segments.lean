@@ -5,6 +5,7 @@ import Tarn.Tx.Reader
 import Tarn.Tx.TidyProof
 import Tarn.Tx.Parts
 import Tarn.Tx.Follows
+import Tarn.Tx.Regional
 import Lean
 
 namespace Tarn.Tx.DAG
@@ -161,14 +162,19 @@ private partial def followed (m t fused tidied : Ident) (p : Flow) : CommandElab
 
 /-- The entry that is checked in place of `read`, and that it runs as `read`
     does. `fused` is what `fuse` leaves. `tidied` is the simpler one that is
-    compared with it, where there is one. -/
-def addEntry (read : Ident) : CommandElabM CheckedEntry := do
+    compared with it, where there is one. For a region, `value`
+    is what `read` stands for, which has no code then, and `forms` are the
+    addresses of `Tidying.find` that keep their bits. -/
+def addEntry (read : Ident) (value : Option Entry := none) (forms : List Nat := []) : CommandElabM CheckedEntry := do
   let (fused,fuses) := (mkIdent `fused,mkIdent `fuses)
   let source ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo read
-  let a ← liftTermElabM do unsafe Term.evalTerm Entry (mkConst ``Entry) read
+  let a ← match value with
+    | some a => pure a
+    | none => liftTermElabM do unsafe Term.evalTerm Entry (mkConst ``Entry) read
   let body := a.fuse.body
   let runs ← addLiteral fused (mkConst ``Entry)
-    (mkApp2 (mkConst ``Entry.mk) (mkApp (mkConst ``Entry.nodes) (mkConst source)) (toExpr body)) (run := true)
+    (mkApp2 (mkConst ``Entry.mk) (mkApp (mkConst ``Entry.nodes) (mkConst source)) (toExpr body))
+    (run := value.isNone)
   -- The reader has checked the trie of a large entry already.
   let env ← getEnv
   let origin := match env.find? source with
@@ -184,7 +190,7 @@ def addEntry (read : Ident) : CommandElabM CheckedEntry := do
   else
     elabCommand (← `(theorem $fuses : ($fused).Same $read :=
       fused_same (fuse_of_body (p := ($fused).body) (by decide +kernel))))
-  let .ok r := Tidying.find a | return ⟨fused,fuses,⟨a.nodes,body⟩,runs,if known then some (origin ++ `graph,origin ++ `valid) else none⟩
+  let .ok r := Tidying.find a forms | return ⟨fused,fuses,⟨a.nodes,body⟩,runs,if known then some (origin ++ `graph,origin ++ `valid) else none⟩
   let (tidied,tidies,tidy) := (mkIdent `tidied,mkIdent `tidies,mkIdent `tidy)
   let runs ← addLiteral tidied (mkConst ``Entry) (toExpr r.entry) (run := true)
   let entry : CheckedEntry := {name := tidied, same := tidies, value := r.entry, runs}
@@ -232,6 +238,16 @@ def addEntry (read : Ident) : CommandElabM CheckedEntry := do
   elabCommand (← `(theorem $tidies : ($tidied).Same $read := fun image args =>
     (same_of $both $tidy $fits $(proof.get!) image args).trans ($fuses image args)))
   return entry
+
+/-- `addEntry` for a witness with a region. -/
+private def addRegion (read : Name) (r : Sharing.Regions) : CommandElabM (CheckedEntry × Option Sharing.Split) := do
+  let limit := (← forced).getD portion
+  let source ← liftTermElabM do unsafe Term.evalTerm Entry (mkConst ``Entry) (mkCIdent read)
+  let joined ← Sharing.addJoined read source r limit
+  let a ← addEntry (mkIdent (`_root_ ++ joined.name)) (some joined.value) r.forms
+  let here ← getCurrNamespace
+  let (b,split) ← Sharing.addShared read joined ⟨here ++ a.name.getId,a.value,some a.same⟩ r limit
+  return (⟨mkIdent b.name,mkIdent `sharedSame,b.value,false,some (b.name ++ `graph,b.name ++ `valid)⟩,some split)
 
 /-- `addEntry` for a constructor: the entry and the theorem. -/
 def addFused (read : Ident) : CommandElabM (Ident × Ident) := do
@@ -426,14 +442,17 @@ elab "linear_methods% " f:ident : term => do
     Several small blocks share a declaration, and the body of a large one is
     checked in parts. -/
 private def addBlocks (entry : CheckedEntry) (w l code : Ident) (labels : Array Ident) (witness : Witness)
-    (bytes : List Nat) (xs : List (Exit × Info)) : CommandElabM Term := do
+    (bytes : List Nat) (xs : List (Exit × Info)) (split : Option Sharing.Split := none) : CommandElabM Term := do
   let large ← entry.value.large
   let most := (← forced).getD most
   let flow := entry.value.body
-  let (bodies,_) := flow.bodies (xs.map (·.1))
+  let exits := xs.map (·.1)
+  let bodies : List Flow := match split with
+    | none => (flow.bodies exits).1
+    | some s => (s.blocks exits).map Block.body
   let blocks := (bodies.zip xs).map fun (p,x,i) => (Block.mk p x,i)
   let n := blocks.length
-  let marks := (flow.marks (xs.map (·.1))).zip labels.toList
+  let marks := (match split with | none => flow.marks exits | some s => s.marks flow exits).zip labels.toList
   let named (k : Nat) (what : String) : Ident :=
     let name := ((marks.find? (·.1 == (k,true))).map (·.2.getId)).getD (`program ++ .mkSimple s!"at{k}")
     mkIdent (name.appendAfter what)
@@ -454,11 +473,12 @@ private def addBlocks (entry : CheckedEntry) (w l code : Ident) (labels : Array 
   discard <| addLiteral infos (mkApp (mkConst ``Trie) (mkConst ``Info)) (toExpr (index (blocks.reverse.map (·.2))))
     (run := entry.runs)
   let follow := mkIdent `blocksFollow
-  elabCommand (← `(theorem $follow : follows $names $(entry.name) = true := by decide +kernel))
+  let whole ← if split.isSome then `(recalls) else `(follows)
+  elabCommand (← `(theorem $follow : $whole $names $(entry.name) = true := by decide +kernel))
   let g ← `(($(entry.name)).nodes)
   let layout ← liftTermElabM do unsafe Term.evalTerm Layout (mkConst ``Layout) l
   let found := blocks.map fun (b,i) =>
-    if large then Found.of most [] entry.value.nodes witness layout bytes i.out b.body i.low i.entry else none
+    if large then Found.of most [] entry.value.nodes witness (i.layout layout) bytes i.out b.body i.low i.entry else none
   let costs := if large then found.map (·.elim (most+1) (Found.alone · most)) else blocks.map (·.1.body.steps)
   let check (k : Nat) : CommandElabM Term :=
     `(blockOk $g $w $l $code $infos $(quote (n-1-k)) $(named k "Block"))
@@ -473,7 +493,11 @@ private def addBlocks (entry : CheckedEntry) (w l code : Ident) (labels : Array 
       | x =>
         let (b,info,at_) := (named k "Block",named k "Info",named k "At")
         elabCommand (← `(kernel_rfl $at_ : ($infos).get $(quote (n-1-k)) = some $info))
-        let body ← addParts (named k "").getId ⟨entry.name,w,l,code⟩
+        -- A region has its own joins.
+        let own := named k "Layout"
+        let apart := (xs[k]?).any (·.2.joins.isSome)
+        if apart then elabCommand (← `(noncomputable def $own : Layout := ($info).layout $l))
+        let body ← addParts (named k "").getId ⟨entry.name,w,cond apart own l,code⟩
           (← `(($b).body)) (← `(($info).low)) (← `(($info).entry)) (← `(($info).out)) x
         elabCommand (← `(theorem $proof : $(← check k) = true :=
           block_of $at_ $body (by decide +kernel) (by decide +kernel)))
@@ -492,7 +516,10 @@ private def addBlocks (entry : CheckedEntry) (w l code : Ident) (labels : Array 
   elabCommand (← `(theorem $checked : stretchOk $g $w $l $code $infos $names $(quote n) = true := $proof))
   let start := mkIdent `blocksStart
   elabCommand (← `(theorem $start : (Program.mk $g $names).starts $infos = true := by decide +kernel))
-  `(Program.does (n := $(quote n)) $(entry.same) $(mkIdent `upperCheck) $follow $start (by decide +kernel) $checked)
+  let upper := mkIdent `upperCheck
+  if split.isSome then
+    return ← `(Program.does_calls (n := $(quote n)) $(entry.same) $upper (by decide +kernel) $follow $start (by decide +kernel) $checked)
+  `(Program.does (n := $(quote n)) $(entry.same) $upper $follow $start (by decide +kernel) $checked)
 
 /-- `bytecode`, from a proof that `code`, the bytes of `account`, does what
     the entry of `src` says. -/
@@ -537,10 +564,15 @@ syntax nameList := " [" ident,* "]"
 /-- `tx_segments entry code witness cuts states [names]` proves `bytecode`, a
     block at a time. The names are those of the arms, and without the list
     `blockNames`. The blocks are what the witness has as `blocks`, or the entry
-    as one. -/
+    as one. With `regions` in the witness the entry is `Regional`'s `shared`. -/
 elab "tx_segments " source:ident runtime:ident w:ident l:ident states:ident names:(nameList)? : command => Read.withRoom (serial := true) do
   let src ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo source
-  let entry ← addEntry (mkIdent (`_root_ ++ src ++ `read))
+  let beside := (← liftCoreM <| realizeGlobalConstNoOverloadWithInfo w).getPrefix
+  let (entry,split) ← if !(← getEnv).contains (beside ++ `regions) then
+      pure (← addEntry (mkIdent (`_root_ ++ src ++ `read)),none)
+    else do
+      let r ← liftTermElabM do unsafe Term.evalTerm Sharing.Regions (mkConst ``Sharing.Regions) (mkCIdent (beside ++ `regions))
+      addRegion (src ++ `read) r
   let (body,flow) := (entry.name,entry.value.body)
   let count := flow.methods.length
   let labels : Array Ident ← match names with
@@ -562,10 +594,10 @@ elab "tx_segments " source:ident runtime:ident w:ident l:ident states:ident name
   let large ← entry.value.large
   let account := runtime
   let runtime ← if large then addBytes runtime else pure runtime
-  let blocks := (← liftCoreM <| realizeGlobalConstNoOverloadWithInfo w).getPrefix ++ `blocks
+  let blocks := beside ++ `blocks
   let xs ← if !(← getEnv).contains blocks then pure [(.stop,{entry := cut 0 []})] else liftTermElabM do
     let type := mkApp2 (mkConst ``Prod [0,0]) (mkConst ``Exit) (mkConst ``Info)
     unsafe Term.evalTerm (List (Exit × Info)) (mkApp (mkConst ``List [0]) type) (mkCIdent blocks)
-  addClaims src source account l large (← addBlocks entry w l runtime labels witness (← evalBytes account) xs)
+  addClaims src source account l large (← addBlocks entry w l runtime labels witness (← evalBytes account) xs split)
 
 end Tarn.Tx.DAG
