@@ -16,7 +16,8 @@
 #         theorems against types written by hand, and what it refuses.
 #         Run check-bridge first. Not part of check: CI runs it at night.
 # check-ethlib-glamsterdam  the same with `--fork glamsterdam`, and on
-#         tests/pool as well.
+#         tests/pool as well, built for gas and for size.
+# check-ethlib-shared  the last of these alone.
 # check-ethlib-mutants  seven changes to the code of tests/permit around its
 #         call of ecrecover, which the kernel and `tarn audit --ethlib` refuse.
 #         Run check-ethlib first.
@@ -107,7 +108,7 @@ export LEAN_NUM_THREADS ?= 2
 .PHONY: test-units test-project test-programs prepare-queue check-queue check-shard-tx-a check-shard-tx-b \
   check-shard-stateless check-shard-fixtures check-shards list-shards check-tx-gas check-morpho-code check-morpho-proof \
   check-univ3-code check-univ3-proof
-.PHONY: build test check-tx check-smoke check-abi check-tutorial check-bridge check-ethlib check-ethlib-glamsterdam check-ethlib-mutants check-ethlib-morpho check-ethlib-morpho-glamsterdam check-morpho check-univ3 lean opcodes prepare rules check rerun $(addprefix check@,$(ALL) $(GOALS)) $(addprefix rerun@,$(ALL))
+.PHONY: build test check-tx check-smoke check-abi check-tutorial check-bridge check-ethlib check-ethlib-glamsterdam check-ethlib-shared check-ethlib-mutants check-ethlib-morpho check-ethlib-morpho-glamsterdam check-morpho check-univ3 lean opcodes prepare rules check rerun $(addprefix check@,$(ALL) $(GOALS)) $(addprefix rerun@,$(ALL))
 
 build:
 	cargo build --release --workspace
@@ -177,8 +178,18 @@ check-ethlib-glamsterdam: build
 	for p in deployer permit outline pool; do $(MAKE) -C tests/$$p regen || exit 1; done
 	cd tests/permit && ../../target/release/tarn audit --ethlib=assume --fork glamsterdam
 	$(call ethlib_audit,$(ETHLIB_AUDITS) tests/pool:Pool,--fork glamsterdam,ethlib-glamsterdam,audit/glamsterdam)
+	$(MAKE) check-ethlib-shared
 	cd tests/erc20 && ! ../../target/release/tarn audit --ethlib --fork glamsterdam 0x00 > out/ethlib.log 2>&1
 	grep -q 'runtime mismatch at byte 0' tests/erc20/out/ethlib.log
+
+# The pool once more, built for size: shared parts that return through the
+# stack, words behind the code and no closed call. Its types are the same.
+check-ethlib-shared: build
+	cd tests/pool && ../../target/release/tarn build --runs 2000 --opt size
+	$(call ethlib_audit,tests/pool:Pool,--fork glamsterdam,ethlib-glamsterdam,audit/glamsterdam)
+	grep -q 'flowCode labels false _root_.Verified.code (makes := false) (calls := false) = true' \
+	  tests/pool/out/ethlib-glamsterdam/EthlibAudit.lean
+	$(MAKE) -C tests/pool regen
 
 check-ethlib-mutants: build
 	cd tests/permit && ../../bridges/ethlib/audit/mutants.sh

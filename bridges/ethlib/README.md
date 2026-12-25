@@ -70,6 +70,9 @@ small projects and compares the generated theorems with types written by hand in
 on seven projects with [these types](audit/glamsterdam/Erc20.lean). CI runs both
 at night. `make check-ethlib-morpho` and `make check-ethlib-morpho-glamsterdam`
 are for `benchmarks/morpho-blue` alone and take half an hour each.
+`make check-ethlib-glamsterdam` also audits tests/pool built with
+`--opt size` (`make check-ethlib-shared` alone): shared parts that return
+through the stack, with immutable words behind them and no closed call.
 `make check-ethlib-mutants` gives the audit and the kernel
 [seven changes](audit/PermitMutants.lean) to the code of tests/permit around its
 call of ecrecover, one of them a call of another address. Both refuse each.
