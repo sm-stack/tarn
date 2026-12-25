@@ -639,13 +639,15 @@ pub(super) fn audit(sources: &Sources, target: Target, invariant: Option<&Invari
     }
     eprintln!("Building the bridge to EthLib. The first run also compiles EthLib, which takes minutes.");
     let root = if kept.is_some() { invariant::MODULE } else { "EthlibAudit" };
-    run_command(offline(lake_command()).current_dir(dir).args(["build", root]))?;
-    // Lake has written the lock file again.
-    configured()?;
     // Another package that the project requires is on the path here as well, and
     // it could have a module with a name of the bridge.
     let own = dir.canonicalize()?;
     others.extend(["EthlibAudit", invariant::MODULE].map(|first| audit::Other { first, package: own.clone(), sources: own.clone() }));
+    imports::check(&[root], &sources.library, &others, dir)?;
+    // Lake has written the lock file for that, and writes it again for the build.
+    configured()?;
+    run_command(offline(lake_command()).current_dir(dir).args(["build", root]))?;
+    configured()?;
     write(".lake/Imports.lean", &tx::probing(&audit::reach(root)))?;
     let report = run_command(offline(lake_command()).current_dir(dir).args(["env", "lean", ".lake/Imports.lean"]))?;
     audit::reached(root, &String::from_utf8(report)?, &sources.library, &others, dir)?;

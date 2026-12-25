@@ -112,7 +112,7 @@ impl Owner {
 
 /// The probe imports `Lean`, and Lake searches packages before the toolchain.
 /// A package with a module of that name could answer in its place.
-fn refuse_shadows(dirs: &[PathBuf], toolchain: &Path) -> Result<()> {
+pub(super) fn refuse_shadows(dirs: &[PathBuf], toolchain: &Path) -> Result<()> {
     for dir in dirs.iter().filter(|d| !d.starts_with(toolchain)) {
         for root in ["Lean", "Init", "Std"] {
             for name in [root.to_owned(), format!("{root}.lean"), format!("{root}.olean")] {

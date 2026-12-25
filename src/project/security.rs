@@ -428,6 +428,18 @@ fn tx_audit_fault(main: &str, dependency: &str, raw: bool, expected: &str) {
     assert!(log.contains(expected), "{log}");
 }
 
+/// What is recomputed of the tables that the macros fill. Only another package
+/// can fill them by hand. An audit loads none, and a build that does compares
+/// the tables all the same.
+fn tx_registry_fault(dependency: &str, expected: &str) {
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let tmp = tx_project("import Fault\n", dependency, false);
+    let log = tarn(tmp.path(), &["audit"], false);
+    assert!(log.contains("unscanned external import Fault in Main"), "{log}");
+    let log = tarn(tmp.path(), &["build", "--proof-only"], false);
+    assert!(log.contains(expected), "{log}");
+}
+
 /// The entry of `tx_statements`, and a proof that its runtime does what it says.
 const ENDS: &str = "import Tarn.Tx.Reader\ndef dispatch : Tarn.Tx.Tx (List Nat) := pure []\n";
 const ENDS_PROOF: &str = "by
@@ -538,28 +550,24 @@ fn tx_statements_rejects_external_import() {
 
 #[test]
 fn tx_audit_rejects_tampered_selector() {
-    tx_audit_fault(
-        "import Fault\n",
+    tx_registry_fault(
         r#"
 @[external "supply()(uint256)"] def supply : View Tarn.U256 := pure 1
 def dispatch.methods : List External.Method :=
   [External.method 42 false [] (fun _ => pure [1])]
 run_cmd modifyEnv fun env => External.tables.addEntry env (`dispatch, #[``supply])
 "#,
-        false,
         "selector mismatch for supply",
     );
 }
 
 #[test]
 fn tx_audit_rejects_tampered_topic() {
-    tx_audit_fault(
-        "import Fault\n",
+    tx_registry_fault(
         r#"
 abbrev wrongTopic : Nat := 42
 run_cmd modifyEnv fun env => events.addEntry env ("Paid(uint256)", ``wrongTopic)
 "#,
-        false,
         "topic0 mismatch for Paid",
     );
 }
@@ -567,24 +575,20 @@ run_cmd modifyEnv fun env => events.addEntry env ("Paid(uint256)", ``wrongTopic)
 #[test]
 fn tx_audit_rejects_tampered_error() {
     // The selector of another signature.
-    tx_audit_fault(
-        "import Fault\n",
+    tx_registry_fault(
         r#"
 error! Short (held : U256) (asked : U256)
 run_cmd modifyEnv fun env => errors.addEntry env ("Short(address,uint256)", ``Short, ``Short.selector)
 "#,
-        false,
         "selector mismatch for Short(address,uint256)",
     );
     // Bytes that begin with another selector than the one that is reported.
-    tx_audit_fault(
-        "import Fault\n",
+    tx_registry_fault(
         r#"
 error! Short (held : U256) (asked : U256)
 def Other (a b : Nat) : List Nat := callData 42 [a, b]
 run_cmd modifyEnv fun env => errors.addEntry env ("Short(uint256,uint256)", ``Other, ``Short.selector)
 "#,
-        false,
         "invalid error",
     );
 }
@@ -1315,6 +1319,68 @@ fn an_object_that_was_not_compiled_from_the_source_is_not_audited() {
     plant();
     let log = tarn(&formal, &["audit", "--tx", "dispatch", "0x5f5ff3", "--raw-entry"], false);
     assert!(log.contains("Statements.lean") && !log.contains("fresh Tx replay passed"), "{log}");
+}
+
+/// An initializer that says that it ran. Lean runs one of a module as soon as
+/// it compiles another that imports it.
+fn marks(marker: &Path) -> String {
+    format!("\ninitialize IO.FS.writeFile {:?} \"ran\"\n", marker.display().to_string())
+}
+
+/// An audit knows every module that a build would load before it starts one.
+/// The object of another package would act as soon as Main is compiled.
+#[test]
+fn no_module_of_another_package_is_loaded_before_it_is_refused() {
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let tmp = tx_statements(ENDS, "import Witness", ENDS_PROOF);
+    let root = tmp.path();
+    let formal = root.join("formal");
+    let marker = root.canonicalize().unwrap().join("marker");
+    let compiled = root.join("dependency/.lake/build/lib/lean");
+    let lakefile = fs::read_to_string(formal.join("lakefile.toml")).unwrap();
+    fs::write(formal.join("lakefile.toml"), lakefile.replace("'Witness'", "'Witness','Helper'")).unwrap();
+    let package = fs::read_to_string(root.join("dependency/lakefile.toml")).unwrap();
+    let (requires, _) = package.split_once("[[lean_lib]]").unwrap();
+    let claims = |roots: &str| {
+        let lakefile = format!("{requires}[[lean_lib]]\nname='Fault'\nroots=[{roots}]\n");
+        fs::write(root.join("dependency/lakefile.toml"), lakefile).unwrap();
+    };
+    claims("'Fault','Tarn.Fault','Helper'");
+    fs::create_dir(root.join("dependency/Tarn")).unwrap();
+    for name in ["Fault", "Tarn/Fault"] {
+        fs::write(root.join(format!("dependency/{name}.lean")), marks(&marker)).unwrap();
+    }
+    let refused = |expected: &str| {
+        for (dir, args) in [(root, &["audit"][..]), (&formal, &["audit", "--tx", "dispatch", "0x5f5ff3", "--raw-entry"])] {
+            let log = tarn(dir, args, false);
+            assert!(log.contains(expected), "{log}");
+            assert!(!marker.exists() && !compiled.exists(), "{args:?}: {log}");
+        }
+    };
+    let main = |import: &str| fs::write(formal.join("Main.lean"), format!("{import}\n{ENDS}")).unwrap();
+
+    main("import /- a comment -/ Fault");
+    refused("unscanned external import Fault in Main");
+    main("import Tarn.Fault");
+    refused("unscanned external import Tarn.Fault in Main");
+    main("import Helper");
+    fs::write(formal.join("Helper.lean"), "import Fault\n").unwrap();
+    refused("unscanned external import Fault in Main");
+    // A file of the project with the name of another package's module.
+    fs::write(formal.join("Helper.lean"), "def one := 1\n").unwrap();
+    fs::write(root.join("dependency/Helper.lean"), marks(&marker)).unwrap();
+    refused("module Helper has 2 sources on Lake's path");
+    fs::remove_file(root.join("dependency/Helper.lean")).unwrap();
+    // Lake compiles a module for every package that has it as a root.
+    claims("'Fault','Tarn.Fault'");
+    fs::create_dir(root.join("dependency/Lean")).unwrap();
+    refused("reserved root module name Lean");
+    fs::remove_dir(root.join("dependency/Lean")).unwrap();
+
+    // What an audit does not compile may import what it wants.
+    fs::write(formal.join("Extra.lean"), "import Fault\n").unwrap();
+    let log = tarn(root, &["audit"], true);
+    assert!(log.contains("fresh Tx replay passed") && !marker.exists(), "{log}");
 }
 
 /// Every call of Lake goes through `lake_command`: without its flag an update
@@ -2257,6 +2323,7 @@ fn ethlib_invariant_rejects_an_unscanned_package() {
 
     invariant_refused(&tmp, "unscanned external import Fault in Spec");
     assert!(!tmp.path().join("out/ethlib").exists());
+    assert!(!tmp.path().join("dependency/.lake/build").exists());
 
     // The same through another file of the project.
     fs::write(tmp.path().join("formal/Other.lean"), "import Fault\n").unwrap();
@@ -2332,4 +2399,22 @@ fn ethlib_invariant_needs_the_files_of_the_pinned_commit() {
     fs::write(upstream.join("EthLib/Evil.lean"), "").unwrap();
     let log = audit();
     assert!(log.contains(&format!("{differ}: EthLib/Evil.lean. Remove")), "{log}");
+}
+
+/// The project's packages are on the path of the module over the bridge too.
+#[test]
+#[ignore = "requires the EthLib sources: make check-ethlib runs it"]
+fn ethlib_invariant_loads_no_module_of_the_bridge_from_another_package() {
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let tmp = invariant_project(&kept("", "dispatch"), "");
+    let root = tmp.path();
+    let marker = root.canonicalize().unwrap().join("marker");
+    fs::create_dir(root.join("dependency/Bridge")).unwrap();
+    fs::write(root.join("dependency/Bridge/World.lean"), marks(&marker)).unwrap();
+    fs::write(root.join("dependency/lakefile.toml"), "name='fault'\n[[lean_lib]]\nname='Fault'\nroots=['Bridge.World']\n").unwrap();
+
+    let log = tarn(root, &["audit", "--ethlib=assume"], false);
+
+    assert!(log.contains("module Bridge.World has 2 sources on Lake's path"), "{log}");
+    assert!(!marker.exists() && !root.join("dependency/.lake/build").exists() && !root.join("out/ethlib/.lake/build").exists(), "{log}");
 }
