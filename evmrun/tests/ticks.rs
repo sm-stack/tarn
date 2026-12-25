@@ -162,22 +162,22 @@ fn the_richest_is_found() {
     assert_eq!(send(&mut world, "richest(address[])", &dirty), Err(vec![]));
 }
 
-/// What tests/ticks/carried returns, and what it leaves for `key`.
-fn cross(words: &[(U256, U256)], [turns, amount, limit, fee, key]: [U256; 5]) -> ([U256; 8], U256) {
+/// What tests/ticks/carried returns, what it leaves for `key` and the turns
+/// that it runs.
+fn cross(words: &[(U256, U256)], [turns, amount, limit, fee, key]: [U256; 5]) -> ([U256; 8], U256, u64) {
     let get = |k: U256| words.iter().find(|w| w.0 == k).map_or(U256::ZERO, |w| w.1);
     let (price, tick) = (get(key), get(fee));
     let mut carried = [amount, U256::ZERO, price, tick, get(price), U256::ZERO, get(tick), limit];
     let stays = [amount, limit, fee, key];
-    for _ in 0..turns.to::<u64>() {
-        if carried[0] == carried[1] {
-            break;
-        }
+    let mut ran = 0;
+    while ran < turns.to::<u64>() && carried[0] != carried[1] {
+        ran += 1;
         let step = get(carried[0]);
         for j in 0..8 {
             carried[j] = carried[j].wrapping_add(carried[(j + 1) % 8] & (step | stays[j % 4]));
         }
     }
-    (carried, carried[1])
+    (carried, carried[1], ran)
 }
 
 #[test]
@@ -186,9 +186,9 @@ fn eight_words_are_carried() {
     let code = load_code("../tests/ticks/carried/formal/Witness.hex");
     let big = U256::MAX - n(41);
     let words = [(n(3), n(5)), (n(4), n(6)), (n(5), big), (n(6), n(0xf0f0)), (n(9), n(77)), (big, n(12))];
-    let mut left = [0, 0];
+    let mut left = [0, 0, 0];
     for turns in [0, 1, 2, 7, 40] {
-        for [amount, limit, fee, key] in [[9, 100, 4, 3], [0, 1, 4, 3], [1, 0, 0, 0], [0xffff, 0x1234, 3, 4]].map(|a| a.map(n)).into_iter().chain([[big, big, n(4), n(3)]]) {
+        for [amount, limit, fee, key] in [[9, 100, 4, 3], [0, 1, 4, 3], [1, 0, 0, 0], [0xffff, 0x1234, 3, 4], [5, 0xff, 4, 3]].map(|a| a.map(n)).into_iter().chain([[big, big, n(4), n(3)]]) {
             let args = [n(turns), amount, limit, fee, key];
             let mut world = World::new(&code);
             for (k, v) in words {
@@ -197,12 +197,12 @@ fn eight_words_are_carried() {
 
             let answer = send(&mut world, "cross(uint256,uint256,uint256,uint256,uint256)", &args);
 
-            let (carried, paid) = cross(&words, args);
+            let (carried, paid, ran) = cross(&words, args);
             assert_eq!(answer, Ok(carried.to_vec()), "{args:?}");
             assert_eq!(world.storage(TARGET).get(&entry(key, 0)).copied().unwrap_or_default(), paid, "{args:?}");
-            left[usize::from(carried[0] == carried[1])] += 1;
+            left[if ran == turns { 0 } else if ran == 0 { 1 } else { 2 }] += 1;
         }
     }
-    // The loop is left by its count and by the break.
+    // By the count, by the break before any turn, and by the break after one.
     assert!(left.iter().all(|&calls| calls > 0), "{left:?}");
 }
