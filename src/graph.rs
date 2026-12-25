@@ -390,6 +390,11 @@ pub fn hashed(count: u8, words: &[u32; 4]) -> &[u32] {
 }
 
 impl FNode {
+    /// Whether it is one instruction by itself, or none.
+    pub fn leaf(&self) -> bool {
+        matches!(self, FNode::Num(_) | FNode::Word(_) | FNode::Size | FNode::Value)
+    }
+
     /// The nodes it reads, in the order it has them. A `Loop` node reads
     /// where its loop starts from, which only its graph knows.
     pub fn reads(&self) -> Vec<u32> {
@@ -1007,6 +1012,44 @@ impl FGraph {
         (out, to)
     }
 
+    /// An ordered frame as its source has it with no word named: each word is
+    /// computed where it is first needed, once on each side of a fork that
+    /// needs it, and equal words are shared where both are at hand. None
+    /// where no word stands before a fork that only its sides read, since no
+    /// name moved one then, or where an effect does not lead to the last, and
+    /// none of any other graph.
+    ///
+    /// Also where each node of this graph went, `u32::MAX` for one nothing
+    /// needs, and for each node of the copy the first that is the same word.
+    pub fn first_use(&self) -> Option<(FGraph, Vec<u32>, Vec<u32>)> {
+        use FNode::*;
+        let last = self.nodes.iter().rposition(|node| matches!(node, Effect(..)))? as u32;
+        let known = |node: &FNode| !matches!(node, Input(_) | Const(_) | Var(_) | WVar(_) | Loop(..) | WLoop(..) | Pick(..));
+        if self.has_arrays() || !self.loops.is_empty() || !self.nodes.iter().all(known) {
+            return None;
+        }
+        let mut walk = FirstUse {
+            source: self,
+            out: FGraph { tables: self.tables.clone(), ..FGraph::over(self.modulus) },
+            at: vec![u32::MAX; self.nodes.len()],
+            first: vec![u32::MAX; self.nodes.len()],
+            same: Vec::new(),
+            made: Vec::new(),
+            fork: 0,
+            moved: false,
+            readers: vec![(0, 0); self.nodes.len()],
+        };
+        for (id, node) in self.nodes.iter().enumerate() {
+            for x in if let Effect(_, args, _) = node { args.words() } else { node.reads() } {
+                walk.readers[x as usize] = (walk.readers[x as usize].0 + 1, id as u32);
+            }
+        }
+        walk.arm(last, None)?;
+        let whole = self.nodes.iter().zip(&walk.first).all(|(node, &to)| to != u32::MAX || !matches!(node, Effect(..)));
+        walk.out.faithful = true;
+        (whole && walk.moved).then_some((walk.out, walk.first, walk.same))
+    }
+
     /// The parameters read as residues.
     fn residues(&self) -> BTreeSet<u32> {
         self.nodes.iter().filter_map(|node| if let FNode::Var(j) = node { Some(*j) } else { None }).collect()
@@ -1034,6 +1077,125 @@ impl FGraph {
         }
         v
     }
+}
+
+/// A walk over an ordered frame for `FGraph::first_use`.
+struct FirstUse<'a> {
+    source: &'a FGraph,
+    out: FGraph,
+    /// Where each node is that is at hand here, and where it went first.
+    at: Vec<u32>,
+    first: Vec<u32>,
+    /// For each node of the copy the first that is the same word.
+    same: Vec<u32>,
+    /// The words made so far, to forget at the end of an arm those it made.
+    made: Vec<u32>,
+    /// The test of the fork that this arm is a side of, and whether some word
+    /// that stands before such a test is computed after it here.
+    fork: u32,
+    moved: bool,
+    /// How often each node is read, and by which node last.
+    readers: Vec<(u32, u32)>,
+}
+
+impl FirstUse<'_> {
+    /// The effects from the one after `start` to `end`, and what they need.
+    fn arm(&mut self, end: u32, start: Option<u32>) -> Option<()> {
+        let mut effects = Vec::new();
+        let mut at = Some(end);
+        while at != start {
+            let FNode::Effect(op, args, prev) = self.source.nodes[at? as usize] else { return None };
+            effects.push((at?, op, args, prev));
+            at = prev;
+        }
+        for (id, op, args, prev) in effects.into_iter().rev() {
+            let words = args.words();
+            if matches!(op, Effect::Select | Effect::Join) {
+                let (&test, ends) = words.split_first()?;
+                self.words(vec![test]);
+                let outer = std::mem::replace(&mut self.fork, test);
+                for &end in ends {
+                    let (nodes, made) = (self.out.nodes.len() as u32, self.made.len());
+                    self.arm(end, prev)?;
+                    for id in self.made.drain(made..) {
+                        self.at[id as usize] = u32::MAX;
+                    }
+                    self.out.index.retain(|_, &mut id| id < nodes);
+                }
+                self.fork = outer;
+            } else {
+                self.words(words);
+            }
+            let node = self.source.nodes[id as usize].reading(|x| self.at[x as usize]);
+            self.at[id as usize] = self.out.node(node);
+            self.first[id as usize] = self.at[id as usize];
+            self.same.push(self.at[id as usize]);
+            // Of the words that the source has right after an effect and
+            // makes of its answer, two kinds stay. One that is read once, by
+            // a later effect than the next, has no name to move it. And the
+            // next index of a loop is among the words the loop starts from:
+            // the checker takes no word made later for one a turn ends with.
+            let next: Vec<u32> = (id + 1..self.source.nodes.len() as u32).take_while(|&k| !matches!(self.source.nodes[k as usize], FNode::Effect(..))).collect();
+            let mut made = BTreeSet::from([id]);
+            for &k in &next {
+                if self.source.nodes[k as usize].reads().iter().any(|x| made.contains(x)) { made.insert(k); }
+            }
+            let end = id + 1 + next.len() as u32;
+            let stays = next.into_iter().filter(|&k| made.contains(&k) && (op == Effect::Carry || matches!(self.readers[k as usize], (1, last) if last > end))).collect();
+            self.words(stays);
+        }
+        Some(())
+    }
+
+    /// Computes here the words `xs` and what they need, those that are not at
+    /// hand, as the source writes a term: the size and the value of the call
+    /// first, and each operand after the ones before it.
+    fn words(&mut self, xs: Vec<u32>) {
+        let (mut todo, mut seen) = (xs.clone(), BTreeSet::new());
+        while let Some(id) = todo.pop() {
+            if self.at[id as usize] == u32::MAX && seen.insert(id) {
+                todo.extend(self.source.nodes[id as usize].reads());
+            }
+        }
+        seen.into_iter().filter(|&id| matches!(self.source.nodes[id as usize], FNode::Size | FNode::Value)).for_each(|id| self.word(id));
+        xs.into_iter().for_each(|x| self.word(x));
+    }
+
+    /// Computes the word of node `id` here if it is not at hand, and before
+    /// it what it reads.
+    fn word(&mut self, id: u32) {
+        if self.at[id as usize] != u32::MAX {
+            return;
+        }
+        let node = self.source.nodes[id as usize];
+        self.moved |= id < self.fork && !node.leaf();
+        node.reads().into_iter().for_each(|x| self.word(x));
+        let to = self.out.node(node.reading(|x| self.at[x as usize]));
+        if to as usize == self.same.len() {
+            self.same.push(to);
+        }
+        // Two nodes of the source that went to one are one word wherever
+        // either is computed again.
+        let first = &mut self.first[id as usize];
+        if *first == u32::MAX {
+            *first = to;
+        }
+        join(&mut self.same, *first, to);
+        self.at[id as usize] = to;
+        self.made.push(id);
+    }
+}
+
+/// Has two nodes be the same word. `same` leads from each to an earlier
+/// one, and from the first to itself.
+pub(crate) fn join(same: &mut [u32], a: u32, b: u32) {
+    let [a, b] = [a, b].map(|mut id| {
+        while same[id as usize] != id {
+            id = same[id as usize];
+        }
+        id
+    });
+    same[a.max(b) as usize] = a.min(b);
 }
 
 /// The word of the calldata at `offset`, with zeros past its end.
@@ -1646,6 +1808,70 @@ mod tests {
 
         // Assert
         assert_eq!(first, second);
+    }
+
+    #[test]
+    fn a_name_has_no_part_in_what_is_computed_where_it_is_needed() {
+        // Arrange: both sides of a fork store x * x and return x * x + 5. In
+        // the first the source names the product and the sum before the fork.
+        let named = "W 4\nwmul 0 0\nU 5\nwadd 1 2\nU 1\nZ 0\neffect SStore - 4 1\neffect Return 6 3\neffect SStore - 0 1\neffect Return 8 3\neffect Select - 5 7 9\nO\n";
+        let written = "W 4\nZ 0\nU 1\nwmul 0 0\neffect SStore - 2 3\nU 5\nwadd 3 5\neffect Return 4 6\n\
+            wmul 0 0\neffect SStore - 0 8\nU 5\nwadd 8 10\neffect Return 9 11\neffect Select - 1 7 12\nO\n";
+
+        // Act
+        let (first, to, same) = parse(named).graph.first_use().unwrap();
+        let second = parse(written).graph;
+
+        // Assert: the second graph, with the product once on each side.
+        assert_eq!(first.nodes, second.nodes);
+        assert!(second.first_use().is_none());
+        let products: Vec<u32> = (0..first.nodes.len() as u32).filter(|&id| matches!(first.nodes[id as usize], FNode::WMul(..))).collect();
+        assert_eq!(products.len(), 2);
+        assert_eq!((to[1], same[products[1] as usize]), (products[0], products[0]));
+    }
+
+    #[test]
+    fn what_a_way_has_before_a_fork_is_not_computed_again() {
+        // Arrange: x * x is stored before the fork and returned on one side.
+        // The other returns x + x twice, which has a name before the fork.
+        let text = "W 4\nwmul 0 0\neffect SStore - 0 1\nwadd 0 0\nZ 0\neffect Return 2 1\neffect Return 2 3 3\neffect Select 2 4 5 6\nO\n";
+
+        // Act
+        let (copy, _, same) = parse(text).graph.first_use().unwrap();
+
+        // Assert
+        assert_eq!(copy.nodes.iter().filter(|node| matches!(node, FNode::WMul(..))).count(), 1);
+        assert!((0..same.len() as u32).eq(same));
+    }
+
+    #[test]
+    fn what_is_made_of_an_answer_stays_beside_it_if_read_once() {
+        // Arrange: the time, its double and its square. One side of the fork
+        // reads, after a write, the double once and the square, which has a
+        // name, twice.
+        let text = "W 4\neffect Timestamp -\nwadd 1 1\nwmul 1 1\nZ 0\neffect SStore 1 0 0\neffect Return 5 2 3 3\neffect Return 1 0\neffect Select 1 4 6 7\nO\n";
+
+        // Act
+        let (copy, to, _) = parse(text).graph.first_use().unwrap();
+
+        // Assert
+        assert!(to[2] < to[4] && to[3] > to[4], "{:?}", copy.nodes);
+    }
+
+    #[test]
+    fn only_a_frame_with_one_end_and_a_word_to_move_is_put_by_first_use() {
+        // Arrange: no effect, a word that the last effect does not lead to
+        // beside one to move, and words that all stand where they are read.
+        let apart = [
+            "W 4\nwmul 0 0\nO 1\n",
+            "W 4\neffect SStore - 0 0\nwadd 0 0\nZ 0\neffect Return - 2 2\neffect Return - 0\neffect Select - 3 4 5\nO\n",
+            "W 4\nZ 0\nwadd 0 0\neffect Return - 2\nwadd 0 0\neffect Return - 4\neffect Select - 1 3 5\nO\n",
+        ];
+
+        for text in apart {
+            // Act, Assert
+            assert!(parse(text).graph.first_use().is_none(), "{text}");
+        }
     }
 
     #[test]

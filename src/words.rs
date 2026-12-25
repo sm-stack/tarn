@@ -50,6 +50,9 @@ pub enum AtOnce {
 pub struct Shared {
     pub graph: FGraph,
     pub to: Vec<u32>,
+    /// For each node of the copy the first that is the same source nodes'
+    /// word (`first_use`), or empty where each is its own.
+    pub same: Vec<u32>,
     pub outputs: Vec<u32>,
     pub requires: Vec<Requirement>,
     /// The loop bodies, and for each where its source nodes went.
@@ -188,7 +191,7 @@ impl Shared {
             graph = copied;
         }
         let requires: Vec<Requirement> = requires.iter().zip(&went).map(|((_, data, args), &r)| (r, data.clone(), args.iter().map(|&i| to[i as usize]).collect())).collect();
-        let copy = Shared { outputs: went[requires.len()..requires.len()+outputs.len()].to_vec(), requires, graph, to, hinted: vec![false; copies.len()], bodies: copies, body_to, why: Vec::new(), bounds: Vec::new(), guards: HashMap::new(), low: None };
+        let copy = Shared { outputs: went[requires.len()..requires.len()+outputs.len()].to_vec(), requires, graph, to, same: Vec::new(), hinted: vec![false; copies.len()], bodies: copies, body_to, why: Vec::new(), bounds: Vec::new(), guards: HashMap::new(), low: None };
         // A place in the copy, as one of the source: the first node of the
         // same kind that became it, or else the first of any.
         let graphs: Vec<&FGraph> = std::iter::once(source).chain(bodies.iter().map(|b| &b.graph)).collect();
@@ -209,6 +212,49 @@ impl Shared {
                 .map_err(|why| site::renumber(&why, |_, _| None))?;
         }
         Ok(flat)
+    }
+
+    /// An ordered frame with each word computed where it is first needed
+    /// (`FGraph::first_use`), and with `share` its constants folded too. None
+    /// of any other kernel. Several nodes of the copy can be one node of the
+    /// source then: `same` says which.
+    pub fn first_use(source: &FGraph, outputs: &[u32], requires: &[Requirement], share: bool) -> Option<Shared> {
+        let (mut graph, mut to, mut same) = source.first_use()?;
+        let gone = |id: &u32| to[*id as usize] == u32::MAX;
+        if outputs.iter().chain(requires.iter().flat_map(|(r, _, args)| std::iter::once(r).chain(args))).any(gone) {
+            return None;
+        }
+        if share {
+            let roots: Vec<u32> = requires.iter().map(|r| r.0).chain(outputs.iter().copied()).map(|r| to[r as usize]).collect();
+            let (shared, went) = graph.shared();
+            let (ordered, moved) = shared.ordered(&roots.iter().map(|&r| went[r as usize]).collect::<Vec<_>>(), &[]);
+            let through = |id: u32| moved[went[id as usize] as usize];
+            let mut joined: Vec<u32> = (0..ordered.nodes.len() as u32).collect();
+            for (id, &first) in same.iter().enumerate() {
+                crate::graph::join(&mut joined, through(id as u32), through(first));
+            }
+            to = to.iter().map(|&t| if t == u32::MAX { t } else { through(t) }).collect();
+            (graph, same) = (ordered, joined);
+        }
+        for id in 0..same.len() {
+            same[id] = same[same[id] as usize];
+        }
+        let to: Vec<u32> = to.into_iter().map(|t| if t == u32::MAX { t } else { same[t as usize] }).collect();
+        let at = |id: &u32| to[*id as usize];
+        Some(Shared {
+            outputs: outputs.iter().map(at).collect(),
+            requires: requires.iter().map(|(r, data, args)| (at(r), data.clone(), args.iter().map(at).collect())).collect(),
+            graph, same, hinted: Vec::new(), bodies: Vec::new(), body_to: Vec::new(), why: Vec::new(), bounds: Vec::new(), guards: HashMap::new(), low: None,
+            to,
+        })
+    }
+
+    /// Has each operation of `low` stand for the first node that is the
+    /// same word: the certificate then has them as one (`nodes`).
+    pub fn gather(&self, low: &mut Lowered) {
+        for id in &mut low.origin {
+            *id = self.same.get(*id as usize).copied().unwrap_or(*id);
+        }
     }
 
     /// The copy with its arrays as memory, where it has any: what is
@@ -246,6 +292,7 @@ impl Shared {
             outputs: through(&self.outputs, &flat.to),
             requires: self.requires.iter().map(|(r, data, args)| (flat.to[*r as usize], data.clone(), args.iter().map(|&i| flat.to[i as usize]).collect())).collect(),
             to: through(&self.to, &flat.to),
+            same: Vec::new(),
             body_to: self.body_to.iter().zip(&flat.body_to).map(|(to, flat)| through(to, flat)).collect(),
             graph: flat.graph,
             bodies: flat.bodies,
@@ -440,14 +487,16 @@ fn exact_args(node: &FNode) -> Result<Vec<u32>, String> {
 /// The nodes of the kernel of words, one for each lowered operation that is
 /// an instruction or a leaf. A loop body, whose state has `size` components,
 /// starts with them as words, then p; a kernel starts with p. Returns the
-/// text and the node of each operation.
-fn nodes(low: &Lowered, size: u32, numbers: &Numbers, regions: bool) -> Result<(String, Vec<u32>, Vec<(u32, u8, u32)>), String> {
+/// text and the node of each operation. With `again` an operation done again
+/// on another side of a fork is the first one's node (`Shared::gather`).
+fn nodes(low: &Lowered, size: u32, numbers: &Numbers, regions: bool, again: bool) -> Result<(String, Vec<u32>, Vec<(u32, u8, u32)>), String> {
     let mut graph: String = (0..size).map(|j| format!("WV {j}\n")).collect();
     graph += &format!("U {:x}\n", low.modulus);
     let mut node: Vec<u32> = Vec::with_capacity(low.ops.len());
     let mut next = size + 1;
     let mut results: HashMap<u32, u32> = HashMap::new();
-    for op in &low.ops {
+    let mut done: HashMap<(u32, String), u32> = HashMap::new();
+    for (op, &origin) in low.ops.iter().zip(&low.origin) {
         let n = |x: u32| node[x as usize];
         let text = match *op {
             LOp::OfWord(a) => {
@@ -520,9 +569,14 @@ fn nodes(low: &Lowered, size: u32, numbers: &Numbers, regions: bool) -> Result<(
                 format!("{name} {}", args.join(" "))
             }
         };
+        if let Some(&first) = done.get(&(origin, text.clone())).filter(|_| again && origin != u32::MAX) {
+            node.push(first);
+            continue;
+        }
         graph += &text;
         graph.push('\n');
         node.push(next);
+        done.insert((origin, text), next);
         next += 1;
     }
     let mut shifts = Vec::new();
@@ -735,7 +789,10 @@ impl Side<'_> {
         let p = cert.emit(format!("{size} lit {:x} |", low.modulus));
         let mut ops_of: HashMap<u32, Vec<u32>> = HashMap::new();
         for (i, &h) in low.origin.iter().enumerate() {
-            ops_of.entry(h).or_default().push(i as u32);
+            // One the lowering made is no node's.
+            if h != u32::MAX {
+                ops_of.entry(h).or_default().push(i as u32);
+            }
         }
         let constant = self.constants();
         // The entry about a leaf, which says nothing of the source: one for all.
@@ -888,7 +945,7 @@ pub fn words(source: &FGraph, outputs: &[u32], bodies: &[Body], requires: &[Requ
     let numbers = Numbering::default().of(low);
     let mut written = 0;
     let inside = inner(low, &numbers, bodies, shared, &mut written, &mut graph, &mut facts, &mut notes)?;
-    let (text, node, shifts) = nodes(low, 0, &numbers, shared.low.is_some())?;
+    let (text, node, shifts) = nodes(low, 0, &numbers, shared.low.is_some(), !shared.same.is_empty())?;
     let cert = Side { source, to: &shared.to, shared: &shared.graph, low, node: &node, head: &[], words: &[] }.certify(shared.low.is_some())?;
     graph += &text;
     graph += &format!("O {}\n", join(&mut low.outputs.iter().map(|&o| node[o as usize])));
@@ -962,7 +1019,7 @@ fn inner(low: &Lowered, numbers: &Numbers, bodies: &[Body], shared: &Shared, wri
     for (l, lp) in low.loops.iter().enumerate() {
         let deeper = inner(&lp.body, &numbers.inner[l], bodies, shared, written, graph, facts, notes)?;
         let number = lp.number as usize;
-        let (text, node, shifts) = nodes(&lp.body, lp.head.len() as u32, &numbers.inner[l], shared.low.is_some())?;
+        let (text, node, shifts) = nodes(&lp.body, lp.head.len() as u32, &numbers.inner[l], shared.low.is_some(), false)?;
         if numbers.of[l] == *written {
             *written += 1;
             // What a turn requires and its stop, before what it leaves.
@@ -1048,6 +1105,26 @@ fn inner(low: &Lowered, numbers: &Numbers, bodies: &[Body], shared: &Shared, wri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_word_computed_on_both_sides_of_a_fork_has_one_node() {
+        // Arrange: x * x, named before the fork and stored on both sides.
+        let text = "W 4\nwmul 0 0\nU 1\nZ 0\neffect SStore - 2 1\neffect Return 4 1\neffect SStore - 0 1\neffect Return 6 1\neffect Select - 3 5 7\nO 8\n";
+        let source = crate::graph::parse(text);
+        let g = &source.graph;
+
+        for share in [false, true] {
+            // Act
+            let shared = Shared::first_use(g, &source.outputs, &source.requires, share).unwrap();
+            let mut low = crate::lower::lower_structured_with(&shared.graph, &shared.outputs, &shared.bodies, &shared.requires, crate::lower::Choices::default());
+            shared.gather(&mut low);
+            let made = words(g, &source.outputs, &source.bodies, &source.requires, &source.ran, &shared, &low).unwrap();
+
+            // Assert: two operations and one node of the kernel of words.
+            assert_eq!(low.ops.iter().filter(|op| matches!(op, LOp::WMul(..))).count(), 2);
+            assert_eq!(made.graph.matches("wmul").count(), 1, "{}", made.graph);
+        }
+    }
 
     #[test]
     fn a_word_that_a_function_does_not_read_stays_a_word() {
