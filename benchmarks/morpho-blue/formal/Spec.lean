@@ -3671,14 +3671,16 @@ theorem premises_hold : ∃ w : Watch, w.Apart ∧ ∀ cd : TxCall, cd.chain.has
   · rw [m, q]; unfold Apart; decide
 
 /-- Another hash for this check alone. Of a pair it keeps the second word, and
-    of the first whether it is odd where an account or its flags are named. -/
+    of the first whether it is odd where an account or its flags are named and
+    whether it is 100% or more where a limit is. -/
 private def parity (bs : List Nat) : Nat :=
   let b := beNat (bs.drop 32) 0
-  let odd := beNat (bs.take 32) 0 % 2
-  100 + 10 * b + (if b = 120 then 2 * odd else if b = 6 then odd else 0)
+  let a := beNat (bs.take 32) 0
+  100 + 10 * b + (if b = 120 then 2 * (a % 2) else if b = 6 then a % 2 else if b = 5 ∧ WAD.val ≤ a then 1 else 0)
 
 private theorem parity_pair {cd : TxCall} (h : cd.chain.hash = parity) {b : Nat} (small : b < 1000) (k : Nat) :
-    hashPair cd k b = 100 + 10 * b + (if b = 120 then 2 * (k % 2) else if b = 6 then k % 2 else 0) := by
+    hashPair cd k b = 100 + 10 * b + (if b = 120 then 2 * (k % 2) else if b = 6 then k % 2 else
+      if b = 5 ∧ WAD.val ≤ k % W then 1 else 0) := by
   have big : 100 + 10 * 1000 + 2 < W := by decide
   have even : k % W % 2 = k % 2 := Nat.mod_mod_of_dvd k (by decide)
   unfold hashPair
@@ -3687,21 +3689,33 @@ private theorem parity_pair {cd : TxCall} (h : cd.chain.hash = parity) {b : Nat}
   rw [List.drop_left' (Kernel.bytesOf_length 32 _), List.take_left' (Kernel.bytesOf_length 32 _),
       Kernel.beNat_bytesOf,
     Kernel.beNat_bytesOf, show 256^32 = W by decide, Nat.mod_mod, Nat.mod_mod, Nat.mod_eq_of_lt
-        (show b < W by omega), even]
+        (show b < W by omega)]
   dsimp only
+  rw [even]
   refine Nat.mod_eq_of_lt ?_
   split
   · omega
-  · split <;> omega
+  · split
+    · omega
+    · split <;> omega
+
+private theorem parity_limit {cd : TxCall} (h : cd.chain.hash = parity) (L : Nat) :
+    hashPair cd L 5 = if WAD.val ≤ L % W then 151 else 150 := by
+  rw [parity_pair h (by decide)]
+  by_cases big : WAD.val ≤ L % W
+  · rw [ite_eq_left big, ite_eq_left (c := 5 = 5 ∧ _) ⟨rfl,big⟩]; rfl
+  · rw [ite_eq_right big, ite_eq_right (c := 5 = 5 ∧ _) fun e => big e.2]; rfl
 
 /-- The premises of the rules hold together, for the accounts 0 and 1 and with
-    1 as the one that strangers do not harm. -/
+    1 as the one that strangers do not harm. Every limit of 100% or more has its
+    flag in a watched slot, which no call with a smaller one writes. -/
 theorem sites_hold : ∃ w : Site, w.Apart ∧ w.accounts = [0,1] ∧ ∀ cd : TxCall, cd.chain.hash = parity →
     (Address.ofWord cd.sender).val % 2 = 0 → (Address.ofWord (cd.toCall 4)).val = 0 →
     (∀ who, accountOf cd = some who → who.val ∈ [0,1]) →
-    w.Meets cd ∧ Stranger w ⟨1,by decide⟩ cd ∧ ∀ id a, w.market = marketAt cd id ∧ w.seat a = positionAt cd id a := by
-  let w : Site := ⟨130,fun a => 1300 + 2 * (a % 2),[0,1],[1710]⟩
-  have slot (k : Nat) : w.Slot k ↔ k ∈ [1,130,131,132,1710,1300,1301,1302,1303] := by
+    w.Meets cd ∧ Stranger w ⟨1,by decide⟩ cd ∧ (∀ id a, w.market = marketAt cd id ∧ w.seat a = positionAt cd id a) ∧
+      ∀ L, WAD.val ≤ L → L < W → hashPair cd L 5 ∈ w.extra := by
+  let w : Site := ⟨130,fun a => 1300 + 2 * (a % 2),[0,1],[1710,151]⟩
+  have slot (k : Nat) : w.Slot k ↔ k ∈ [1,130,131,132,1710,151,1300,1301,1302,1303] := by
     unfold Site.Slot
     simp only [w, List.mem_cons, List.not_mem_nil, or_false, exists_eq_or_imp, exists_eq_left]
     rw [show wadd 130 1 = 131 by decide, show wadd 130 2 = 132 by decide,
@@ -3718,18 +3732,21 @@ theorem sites_hold : ∃ w : Site, w.Apart ∧ w.accounts = [0,1] ∧ ∀ cd : T
     rw [show hashPair cd a 6 = 160 + a % 2 from parity_pair h (by decide) a, parity_pair h (by omega)]
     split
     · omega
-    · split <;> omega
-  refine ⟨⟨.inl ⟨m _,fun a _ => q _ a,named⟩,fun _ => by rw [zero]; decide,fun i lt => ?_,?_,fun _ => ?_,?_,fun _ =>
+    · split
+      · omega
+      · split <;> omega
+  refine ⟨⟨.inl ⟨m _,fun a _ => q _ a,named⟩,fun _ => by rw [zero]; decide,fun i lt => ?_,?_,fun small => ?_,?_,fun _ =>
       ⟨?_,?_⟩⟩,
-    ⟨fun e => ?_,?_⟩,fun id a => ⟨(m id).symm,(q id a).symm⟩⟩
+    ⟨fun e => ?_,?_⟩,fun id a => ⟨(m id).symm,(q id a).symm⟩,fun L big lt => ?_⟩
   · rw [show hashPair cd (idOf cd (paramsOf cd)) 8 = 180 from parity_pair h (by decide) _, slot]; revert i; decide
   · rw [show hashPair cd (Address.ofWord (cd.toCall 4)).val 4 = 140 from parity_pair h (by decide) _, slot]; decide
-  · rw [show hashPair cd (cd.toCall 4) 5 = 150 from parity_pair h (by decide) _, slot]; decide
+  · rw [parity_limit h, ite_eq_right (Nat.not_le_of_lt (Nat.lt_of_le_of_lt (Nat.mod_le ..) small)), slot]; decide
   · rw [f, even, slot]; decide
   · rw [show nonceAt cd (Address.ofWord (cd.toCall 4)).val = 170 from parity_pair h (by decide) _, slot]; decide
   · rw [f, zero, slot]; decide
   · rw [e] at even; exact absurd even (by decide)
   · rw [f]; decide
+  · rw [parity_limit h, Nat.mod_eq_of_lt lt, ite_eq_left big]; decide
 
 /-! ### A loan that goes through
 
@@ -3781,6 +3798,16 @@ theorem borrow_premises : Run.wp (Pays ⟨18,by decide⟩ (E18 * E18))
     (by decide) (by decide) (by decide) (by decide))
   obtain ⟨t,e,a,_,b,_⟩ := h
   exact ⟨t,e,a,b⟩
+
+/-- `lltvSmallerThanWad` says something where `L` is 100% or more: all of its
+    premises hold together there, for any such `L`. -/
+theorem lltv_premises (L : Nat) (big : WAD.val ≤ L) (lt : L < W) : ∃ (w : Site) (cd : TxCall) (s : Own),
+    w.Apart ∧ w.Meets cd ∧ (recipientOf s).val ∈ w.accounts ∧ hashPair cd L 5 ∈ w.extra ∧
+      s.slot (hashPair cd L 5) % W ≠ 1 := by
+  obtain ⟨w,ap,on,all⟩ := sites_hold
+  obtain ⟨meets,_,_,limits⟩ := all {borrower with chain.hash := parity, caller := 0} rfl (by decide) (by decide)
+    fun _ e => by cases (show (none : Option Address) = some _ from e)
+  exact ⟨w,_,{lent with store.slot := fun _ => 0},ap,meets,by rw [on]; decide,limits L big lt,fun e => nomatch (e : 0 = 1)⟩
 
 /-! ### Axioms -/
 
@@ -3903,6 +3930,9 @@ theorem borrow_premises : Run.wp (Pays ⟨18,by decide⟩ (E18 * E18))
 
 /-- info: 'MorphoSpec.sites_hold' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms sites_hold
+
+/-- info: 'MorphoSpec.lltv_premises' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms lltv_premises
 
 /-- info: 'MorphoSpec.withdrawCollateral_goes' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms withdrawCollateral_goes

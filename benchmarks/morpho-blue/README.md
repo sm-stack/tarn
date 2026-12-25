@@ -265,7 +265,7 @@ axioms:
 | `userCannotLoseSupplyShares`, `userCannotGainBorrowShares`, `userCannotLoseCollateral`, `userWithoutBorrowCannotLoseCollateral` | Calls of others, whom an account has not authorized, take no supply shares from it, make it owe no more shares, and take no collateral unless they liquidate it, which they cannot while it owes nothing |
 | `authorizationStays` | Whom an account authorizes changes only by its own call or by its signature |
 | `books_fresh`, `books_created`, `lltv_created` | Both sums, the fee and the totals hold in storage that is empty but for the owner, and after the constructor, which enables no limit |
-| `sites_hold` | With a toy hash and the accounts 0 and 1, the premises of these rules hold together |
+| `sites_hold`, `lltv_premises` | With a toy hash and the accounts 0 and 1, the premises of these rules hold together, those of `lltvSmallerThanWad` for each `L >= WAD` |
 | `premises_hold` | There is a hash with which every call meets the premises on slots. It is a toy, with which all markets lie at one slot and all positions at another, so this shows that the premises do not contradict each other and nothing of Keccak-256 |
 | `borrow_premises` | One state in which all premises of `borrow_goes` hold together, with the same toy hash: 100 tokens supplied, 50 borrowed, and a loan of one more goes through |
 | `owner_only` | `setOwner`, `setFeeRecipient`, `enableIrm`, `enableLltv` and `setFee` revert with "not owner" for everybody else |
@@ -359,8 +359,9 @@ No theorem here corresponds to the other 66, listed here, nor to the rules under
 ### What this does not cover
 
 - `solvent`, `kept`, `nonce_rises`, `owner_stays` and the rules about totals,
-  sums, the fee, limits and accounts assume `Reentered`: all that a callee can do to
-  Morpho's storage is to call Morpho, with calls that are `Clean` or `Meets`.
+  sums, the fee, limits and accounts assume `Reentered`: all that a callee can
+  do to Morpho's storage is to call Morpho, with calls that are `Clean` or
+  `Meets`.
   That nobody else writes this storage is not proved here. The
   [EthLib bridge](../../bridges/ethlib) proves it for other projects. For this
   one `tarn audit --ethlib` proves what
@@ -386,7 +387,9 @@ No theorem here corresponds to the other 66, listed here, nor to the rules under
   with ether is.
 - `borrow_healthy`, `withdrawCollateral_healthy`, `healthy_stays` and the
   `_goes` theorems of the methods on a market take callees that leave Morpho's
-  storage as it is. `healthy_stays`, `supply_goes`, `withdraw_goes`,
+  storage as it is. `Pays`, in all of the `_goes` theorems that move a token,
+  is for tokens that answer with 32 bytes of the word 1: one that returns
+  nothing is outside it. `healthy_stays`, `supply_goes`, `withdraw_goes`,
   `borrow_goes`, `repay_goes` and `withdrawCollateral_goes` also start in the
   block of the last accrual.
 - The `_goes` theorems of `supply`, `withdraw`, `borrow` and `repay` are for an
