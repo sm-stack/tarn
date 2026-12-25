@@ -30,6 +30,48 @@ private def rest := [0x5b,0x5f,0x52,0x60,0x20,0x5f,0xf3]
 #guard !found (test 17 ++ [0x60,7,0x60,10,0x56] ++ rest ++ [0x5b,0x60,5,0x60,17,0x56])
 #guard !found (test 17 ++ [0x60,7,0x60,10,0x56] ++ rest ++ [0x5b,0x60,5,0x60,11,0x56])
 
+/-! ### An arm that is at the join when it ends
+
+Where the first word is zero the slot at 1 becomes 5, and then the word at 32
+is returned. The JUMPI goes to the join itself. So the way that does nothing
+has no span left there, and what the layout has at that PC is the span of what
+follows the join. -/
+
+private def skips : DAG.Entry :=
+  ⟨[.word 0,.num 5,.num 1,.word 32],.branch 0 .pass (.write false 2 1 .pass) (.finish [3])⟩
+private def skipsWitness : Witness :=
+  ⟨skips.nodes,List.range 4,skips.nodes,List.range 4,
+    [node 0 (.word 0),node 1 (.lit 5),node 2 (.lit 1),node 3 (.word 32)],List.range 4⟩
+private def store := [0x60,5,0x60,1,0x55]
+private def last := [0x5b,0x60,32,0x35,0x5f,0x52,0x60,0x20,0x5f,0xf3]
+private def jumps := test 13 ++ store ++ [0x60,13,0x56] ++ last
+/-- The other arm falls into the join, so its SSTORE leaves it there. -/
+private def falls := test 10 ++ store ++ last
+private def jumpsCuts (j := cut 13 []) := layout [(0,⟨3,[]⟩),(5,⟨2,[]⟩),(10,⟨1,[]⟩),(13,⟨7,[]⟩)] [(4,j)]
+private def fallsCuts (j := cut 10 []) := layout [(0,⟨3,[]⟩),(5,⟨2,[]⟩),(10,⟨7,[]⟩)] [(4,j)]
+private def takes := accepts skips skipsWitness
+
+theorem jumps_ok : accepts skips skipsWitness jumpsCuts jumps = true := by decide +kernel
+theorem falls_ok : accepts skips skipsWitness fallsCuts falls = true := by decide +kernel
+theorem skips_run (cd pre) : Tarn.EVM.Runs cd pre jumps (skips.run cd pre) ∧ Tarn.EVM.Runs cd pre falls (skips.run cd pre) :=
+  ⟨verified jumps_ok cd pre,verified falls_ok cd pre⟩
+/-- info: 'Test.Tx.Join.skips_run' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms skips_run
+
+-- The search finds the first one's spans.
+#guard match discover skips skipsWitness jumps (layout []) skips.body (cut 0 []) none with
+  | .ok d => takes (layout d.spans d.joins) jumps
+  | .error _ => false
+-- The join is a byte before or after, has a word more, or says something of memory.
+#guard [cut 12 [],cut 14 [],cut 13 [.lit 0],cut 13 [.word 0],⟨13,[],[.word 0 (.lit 0)]⟩].all fun j => !takes (jumpsCuts j) jumps
+#guard [cut 9 [],cut 11 [],cut 10 [.lit 0],cut 10 [.word 0],⟨10,[],[.word 0 (.lit 0)]⟩].all fun j => !takes (fallsCuts j) falls
+-- One way is not there: it jumps past the join or to what is no JUMPDEST, or a
+-- word is left on its stack.
+#guard !takes jumpsCuts (jumps.set 3 14) && !takes jumpsCuts (jumps.set 11 14) && !takes jumpsCuts (jumps.set 13 0x58)
+#guard !takes fallsCuts (falls.set 3 11) && !takes fallsCuts (falls.set 10 0x58) && !takes fallsCuts (falls.set 9 0x50)
+-- The way that does nothing is said to write as well.
+#guard !accepts {skips with body := .branch 0 (.write false 2 1 .pass) (.write false 2 1 .pass) (.finish [3])} skipsWitness jumpsCuts jumps
+
 end Test.Tx.Join
 
 /-! ### What reads and links, with a join for each `if` and with none -/
