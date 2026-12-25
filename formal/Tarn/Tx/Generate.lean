@@ -3,6 +3,7 @@
 import Tarn.Tx.Tidying
 import Tarn.Tx.Parts
 import Tarn.Tx.Follows
+import Tarn.Tx.Sharing
 import Tarn.Gen.Gen
 
 namespace Tarn.Tx.DAG
@@ -234,6 +235,14 @@ private def heads (g : Nodes) (w : Witness) (tags : List Tag) (ids : List (Nat �
   Heads.from (tags.reverse.map fun a =>
     (a,(ids.filter fun p => operands g w [a] [p.2]).map fun p => (p.1,.is (w.atN p.1)))) (ids.map (·.1))
 
+/-- How a flow and its region know each other. -/
+inductive Role where
+  /-- What calls it has an `alias` for each of `params` words from node `base`
+      on, and then `steps` steps of the region. -/
+  | caller (base params steps : Nat)
+  /-- It goes back to the address in node `link` of the kernel of words. -/
+  | region (link : Nat)
+
 structure Discovery where
   spans : Spans := []
   joins : Joins := []
@@ -243,6 +252,8 @@ structure Discovery where
   methods : List CState := []
   /-- What the head of the loop says of memory and some turn does not leave. -/
   lost : List Seg := []
+  /-- For each call of the region, the state at its JUMP and after it. -/
+  calls : List (CState × CState) := []
 
 /-- The words a head may say that memory holds: no turn may bind what they
     are of. Whether every turn leaves them is found out after. -/
@@ -320,12 +331,23 @@ private def land (g : Nodes) (w : Witness) (code : List Nat) (l : Layout) (s : C
   let j::others := ends | throw s!"no words for the join at PC {t.pc}, {Gen.state t}"
   return {spans := [(l.key s,b),(l.key t,⟨0,[]⟩)], exit := some j, others}
 
-partial def discover (a : Entry) (w : Witness) (code : List Nat) (l : Layout) :
+partial def discover (a : Entry) (w : Witness) (code : List Nat) (l : Layout) (role : Option Role) :
     Flow → CState → Option CState → (turn : Option CState := none) → (fs : List Nat := []) → (entered : Bool := false) →
       Except String Discovery
   | p,s,goal,turn,fs,entered => do
+    if let some (.caller base params steps) := role then
+      if Sharing.begins base p then
+        let rec past : Nat → Flow → Flow
+          | 0,p => p
+          | n+1,p => past n (p.onto true)
+        let args := (List.range params).filterMap fun k => match past k p with | .alias y _ _ => some y | _ => none
+        let (f,t) ← reach w code l s (args.map w.atN).max?
+        let .lit _ :: .lit back :: tags := t.tags | throw s!"no call at PC {t.pc}, {Gen.state t}"
+        let u : CState := ⟨back,tags.drop params,[]⟩
+        let next ← discover a w code l role (past (params+steps) p) u goal turn
+        return {next with spans := f ++ next.spans, calls := (t,u) :: next.calls}
     let onward (xs : Spans) (u : CState) := do
-      let next ← discover a w code l p u goal turn fs true
+      let next ← discover a w code l role p u goal turn fs true
       return {next with spans := xs ++ next.spans}
     let shared := cross w code l s goal
     if let some (xs,u) := shared then
@@ -360,40 +382,40 @@ partial def discover (a : Entry) (w : Witness) (code : List Nat) (l : Layout) :
               (goal.isNone && p matches .buffer ..)
     let rest ← match p with
       | .method p => do
-        let inner ← discover a w code l p s goal turn
+        let inner ← discover a w code l role p s goal turn
         return {inner with methods := s :: inner.methods}
       | .require i data p => do
         let some (u,v) := fork a.nodes w code t i | throw s!"guard {i} at PC {t.pc}, {Gen.state t}"
         let (f,r) ← reach w code l v
         unless reverts w code r data do throw s!"revert payload at PC {r.pc}"
-        let next ← discover a w code l p u goal turn (learn c 16 true i fs)
+        let next ← discover a w code l role p u goal turn (learn c 16 true i fs)
         pure {next with spans := f ++ next.spans}
       | .revert x => do
         unless raises a.nodes w code t x do throw s!"revert at PC {t.pc}, {Gen.state t}"
         pure {}
       | .choose i y n => do
         let some (u,v) := fork a.nodes w code t i | throw s!"condition {i} at PC {t.pc}, {Gen.state t}"
-        let yes ← discover a w code l y u goal turn (learn c 16 true i fs)
-        let no ← discover a w code l n v (goal <|> yes.exit) turn (learn c 16 false i fs)
+        let yes ← discover a w code l role y u goal turn (learn c 16 true i fs)
+        let no ← discover a w code l role n v (goal <|> yes.exit) turn (learn c 16 false i fs)
         pure {spans := yes.spans ++ no.spans, joins := yes.joins ++ no.joins, lost := yes.lost ++ no.lost,
               exit := yes.exit <|> no.exit,
-              methods := yes.methods ++ no.methods}
+              methods := yes.methods ++ no.methods, calls := yes.calls ++ no.calls}
       | .read q j p => do
         let some u := load a.nodes w code t q j | throw s!"read {repr q} at PC {t.pc}"
-        discover a w code l p u goal turn (cond q.narrow (address c j (kept a.nodes [j] fs)) (kept a.nodes [j] fs))
+        discover a w code l role p u goal turn (cond q.narrow (address c j (kept a.nodes [j] fs)) (kept a.nodes [j] fs))
       | .write temp x y p => do
         let some u := store a.nodes w code t temp x y | throw s!"write at PC {t.pc}"
-        discover a w code l p u goal turn fs
+        discover a w code l role p u goal turn fs
       | .log d ts p => do
         let some u := record a.nodes w code t d ts | throw s!"log at PC {t.pc}"
-        discover a w code l p u goal turn fs
+        discover a w code l role p u goal turn fs
       | .branch i y n p => do
         let some (u,v) := fork a.nodes w code t i | throw s!"fork at PC {t.pc}"
         -- The arm after the JUMPI jumps to the join, and the other one can
         -- fall into it.
         let arm (yes : Bool) (goal : Option CState) :=
-          if yes then discover a w code l y u goal turn (learn c 16 true i fs)
-          else discover a w code l n v goal turn (learn c 16 false i fs)
+          if yes then discover a w code l role y u goal turn (learn c 16 true i fs)
+          else discover a w code l role n v goal turn (learn c 16 false i fs)
         let first := u.pc == t.pc+1
         let left ← arm first none
         let some j := left.exit | throw "missing join"
@@ -401,7 +423,7 @@ partial def discover (a : Entry) (w : Witness) (code : List Nat) (l : Layout) :
         for j in j::left.others do
           let found : Except String Discovery := do
             let right ← arm (!first) (some j)
-            let tail ← discover a w code l p j goal turn (kept a.nodes (y.binds ++ n.binds) fs)
+            let tail ← discover a w code l role p j goal turn (kept a.nodes (y.binds ++ n.binds) fs)
             pure {tail with spans := left.spans ++ right.spans ++ tail.spans,
                             joins := (l.key t,j)::(left.joins ++ right.joins ++ tail.joins),
                             lost := left.lost ++ right.lost ++ tail.lost}
@@ -411,6 +433,8 @@ partial def discover (a : Entry) (w : Witness) (code : List Nat) (l : Layout) :
         throw failed
       | .pass => do
         let at_ := goal.map (·.pc)
+        if let (some (.region link),.is r :: _) := (role,t.tags) then
+          if r == link then return {spans := [(l.key s,b)], exit := some (cut t.pc t.tags)}
         let j ← if at_ == some t.pc || at_ == some 0 then pure (cut t.pc t.tags) else
           let some j := jump t | throw s!"jump at PC {t.pc}"
           pure j
@@ -418,25 +442,25 @@ partial def discover (a : Entry) (w : Witness) (code : List Nat) (l : Layout) :
         pure {exit := some j}
       | .recover xs j p => do
         let some u := recover a.nodes w code t xs j | throw s!"ecrecover at PC {t.pc}, {Gen.state t}"
-        discover a w code l p u goal turn (kept a.nodes [j] fs)
+        discover a w code l role p u goal turn (kept a.nodes [j] fs)
       | .ask q x j p => do
         let some u := ask a.nodes w code t q x j (elem · fs) | throw s!"call {repr q} at PC {t.pc}, {Gen.state t}"
-        discover a w code l p u goal turn (kept a.nodes [j] fs)
+        discover a w code l role p u goal turn (kept a.nodes [j] fs)
       | .create v salt x j p => do
         let some u := make a.nodes w code l.image t v salt x j | throw s!"creation at PC {t.pc}, {Gen.state t}"
-        discover a w code l p u goal turn (address c j (kept a.nodes [j] fs))
+        discover a w code l role p u goal turn (address c j (kept a.nodes [j] fs))
       | .look q j p => do
         let some u := look a.nodes w code t q j | throw s!"question {repr q} at PC {t.pc}, {Gen.state t}"
-        discover a w code l p u goal turn (kept a.nodes [j] fs)
+        discover a w code l role p u goal turn (kept a.nodes [j] fs)
       | .code i off js p => do
         let some u := codeCopy a.nodes w code t i off js | throw s!"copy of code at PC {t.pc}, {Gen.state t}"
-        discover a w code l p u goal turn (kept a.nodes js fs)
+        discover a w code l role p u goal turn (kept a.nodes js fs)
       | .destroys i => do
         unless destroys a.nodes w code t i do throw s!"SELFDESTRUCT at PC {t.pc}, {Gen.state t}"
         pure {}
       | .reply i j p => do
         let some u := copy a.nodes w code t i j | throw s!"copy of a reply at PC {t.pc}, {Gen.state t}"
-        discover a w code l p u goal turn (kept a.nodes [j] fs)
+        discover a w code l role p u goal turn (kept a.nodes [j] fs)
       | .relay ok => do
         unless relays code t ok do throw s!"relay at PC {t.pc}"
         pure {}
@@ -462,7 +486,7 @@ partial def discover (a : Entry) (w : Witness) (code : List Nat) (l : Layout) :
               let found : Except String (Discovery × CState) := do
                 let (f,u) ← reach w code l j (some (w.atN h.test))
                 let some (x,y) := fork a.nodes w code u h.test | throw s!"loop test at PC {u.pc}, {Gen.state u}"
-                let inner ← discover a w code l body x none (some (turned w h j))
+                let inner ← discover a w code l role body x none (some (turned w h j))
                 pure ({inner with spans := f ++ inner.spans, joins := (l.key t,j)::inner.joins},y)
               match found with
               | .error e =>
@@ -472,7 +496,7 @@ partial def discover (a : Entry) (w : Witness) (code : List Nat) (l : Layout) :
                 unless inner.lost.isEmpty do
                   mem := mem.filter (!inner.lost.contains ·)
                   continue
-                let next ← discover a w code l rest y goal turn (kept a.nodes h.ids fs)
+                let next ← discover a w code l role rest y goal turn (kept a.nodes h.ids fs)
                 return {next with spans := (l.key s,b)::inner.spans ++ next.spans, joins := inner.joins ++ next.joins}
           if (Heads.next states).isSome then
             failed := s!"no head state for the loop at PC {t.pc} among the first {Heads.limit}, the last one: {failed}"
@@ -493,7 +517,7 @@ partial def discover (a : Entry) (w : Witness) (code : List Nat) (l : Layout) :
           let here := if pc == s.pc then .ok (⟨0,[]⟩,s) else span w code s (some pc) (some (w.atN y))
           if let .ok (b,t) := here then
             for u in rename a.nodes w t y j do
-              match discover a w code l p u goal turn (kept a.nodes [j] fs) with
+              match discover a w code l role p u goal turn (kept a.nodes [j] fs) with
               | .ok next => return if pc == s.pc then next else {next with spans := (l.key s,b)::next.spans}
               | .error e => failed := e
           let some (_,q) := opcode code pc | break
@@ -510,7 +534,7 @@ partial def discover (a : Entry) (w : Witness) (code : List Nat) (l : Layout) :
         pure {}
       | .arg i j p => do
         let some u := arg w code t l.image i j | throw s!"argument {i} at PC {t.pc}, {Gen.state t}"
-        discover a w code l p u goal turn (kept a.nodes [j] fs)
+        discover a w code l role p u goal turn (kept a.nodes [j] fs)
       | .deploy xs => do
         unless installs a.nodes w code t l.image xs do throw s!"deploy at PC {t.pc}, {Gen.state t}"
         pure {}
@@ -593,7 +617,8 @@ def renderBlock : Exit × Info → String
 private def limits := "set_option maxRecDepth 131072\nset_option maxHeartbeats 1000000"
 
 def render (name : String) (code : List Nat) (hex : String) (w : Witness)
-    (d : Discovery) (back := 0) (image := 0) (sites : List (Nat × Nat) := []) (blocks : List (Exit × Info) := []) : String :=
+    (d : Discovery) (back := 0) (image := 0) (sites : List (Nat × Nat) := []) (blocks : List (Exit × Info) := [])
+    (regions := "") : String :=
   let joins := Gen.list (d.joins.map fun (pc,j) =>
     if j.mem.isEmpty then s!"({pc},cut {j.pc} {Gen.list (j.tags.map Gen.tag)})" else s!"({pc},{Gen.state j})")
   -- Tests that fail alike lead to one stub, whose span is one.
@@ -602,7 +627,7 @@ def render (name : String) (code : List Nat) (hex : String) (w : Witness)
   s!"namespace {name}\n{limits}\n{runtime}def states : List Tarn.Kernel.CState := {Gen.list (d.methods.map Gen.state)}\n" ++
     s!"def witness : Witness := ⟨{Gen.list (w.low.map Gen.node)},{w.ids},\n  {Gen.list (w.mid.map Gen.node)},{w.rewrite},\n  {Gen.list (w.facts.map Gen.entry)},{w.links}⟩\n" ++
     s!"def back : Nat := {back}\ndef cuts : Layout := layout {spans} {joins}{if image == 0 && sites.isEmpty then "" else s!" {image}"}{if sites.isEmpty then "" else s!" {sites}"}\n" ++
-    (if blocks.isEmpty then "" else s!"def blocks : List (Exit × Info) := {Gen.list (blocks.map renderBlock)}\n") ++ s!"end {name}\n"
+    (if blocks.isEmpty then "" else s!"def blocks : List (Exit × Info) := {Gen.list (blocks.map renderBlock)}\n") ++ regions ++ s!"end {name}\n"
 
 /-- The lines `<pc> <words above the return address>` that the optimizer wrote
     for the code it shares, if it did. -/
@@ -632,7 +657,7 @@ def emitEntry (graphName file : String) (a : Entry) (image := 0) (ns := "Verifie
   let code := Gen.fromHex (← IO.FS.readFile (path ++ ".hex")).trimAscii.toString
   let w ← IO.ofExcept (propose a.nodes graph ir facts gone)
   let sites ← IO.ofExcept (← sitesOf (path ++ ".sites"))
-  let d ← IO.ofExcept (discover a w code (layout [] [] image sites) a.body (cut 0 []) none)
+  let d ← IO.ofExcept (discover a w code (layout [] [] image sites) none a.body (cut 0 []) none)
   let named := (d.spans.map (·.1) ++ d.joins.map (·.1)).map (· % 65536)
   let sites := sites.filter fun (pc,_) => named.contains pc || (opcode code pc).any (·.1 == EVM.ofStock .jump)
   let l := layout d.spans d.joins image sites
@@ -644,5 +669,197 @@ def emitEntry (graphName file : String) (a : Entry) (image := 0) (ns := "Verifie
   let runtime := (← IO.FS.readFile (path ++ ".lean")).replace "Verified" ns
   let runtime := if blocks.isEmpty then runtime else runtime.replace "import Tarn.Tx.Flow\n" "import Tarn.Tx.Cfg\n"
   IO.FS.writeFile (path ++ ".lean") (runtime ++ "open Tarn.Tx.DAG\n" ++ render ns code "" w d (image := image) (sites := sites) (blocks := blocks))
+
+/-! ### An entry with a region
+
+The optimizer gives its callers and the region a kernel of words each. The
+certificate has one for both, and the nodes of the region come last. -/
+
+/-- Both certificates as one, where the first is of `base` nodes. -/
+private def Witness.beside (a b : Witness) (base : Nat) : Except String Witness := do
+  let (low,mid,facts) := (a.low.length,a.mid.length,a.facts.length)
+  let node (n : Nat) : Kernel.Node → Kernel.Node
+    | .wvar j => .wvar (j+base)
+    | x => Tidying.rename (· + n) x
+  let said ← b.facts.mapM fun
+    | .node ⟨w,t,pre⟩ => do
+      let t ← match t with
+        | .is r => pure (Tag.is (r+mid))
+        | .val r b => pure (Tag.val (r+mid) b)
+        | .lit _ | .word _ => pure t
+        | _ => throw s!"a fact of a region is {Gen.tag t}"
+      return Kernel.Entry.node ⟨w+low,t,pre.map (· + facts)⟩
+    | .lin _ => throw "a sum in a region"
+  return ⟨a.low ++ b.low.map (node low),a.ids ++ b.ids.map (· + low),a.mid ++ b.mid.map (node mid),
+    a.rewrite ++ b.rewrite.map (· + mid),a.facts ++ said,a.links ++ b.links.map (· + facts)⟩
+
+/-- The same where the nodes `rets` are numbers, with the nodes `more` after
+    the others and `extra` words that no node of the source reads. The callers
+    have `split` nodes in the code. -/
+private def Witness.placed (w : Witness) (split : Nat) (rets : List (Nat × Nat)) (more : Nodes) (extra : Nat) : Except String Witness := do
+  let mut (low,ids,mid) := (w.low.toArray,w.ids.toArray,w.mid.toArray)
+  let mut (rewrite,facts,links) := (w.rewrite.toArray,w.facts.toArray,w.links.toArray)
+  for (e,r) in rets do
+    let old := ids.getD e 0
+    mid := mid.set! (rewrite.getD e 0) (.num r)
+    facts := facts.set! (links.getD e 0) (.node ⟨old,.lit 0,[]⟩)
+    ids := ids.set! e low.size
+    links := links.set! e facts.size
+    facts := facts.push (.node ⟨low.size,.lit r,[]⟩)
+    low := (low.set! old (.num 0)).push (.num r)
+  for n in more do
+    let t ← match n with
+      | .num c => pure (Tag.lit c)
+      | .word o => pure (Tag.word o)
+      | _ => throw "a word on the stack of a caller is no node"
+    rewrite := rewrite.push mid.size
+    mid := mid.push n
+    ids := ids.push low.size
+    links := links.push facts.size
+    facts := facts.push (.node ⟨low.size,t,[]⟩)
+    low := low.push n
+  -- What is below the region is there before it and after the callers: a word
+  -- that is bound keeps those of the stack that come before its own, and a
+  -- caller has back what reads none of them.
+  let on (i : Nat) := if i < split then i else i+extra
+  let words := (Array.range extra).map fun k => Kernel.Node.wvar (rewrite.size+k)
+  low := low.map (Tidying.rename on)
+  low := low.extract 0 split ++ words ++ low.extract split low.size
+  facts := facts.map fun | .node f => .node {f with w := on f.w} | e => e
+  ids := ids.map on ++ words.mapIdx fun k _ => split+k
+  let (nodes,said,at_) := merge low facts ids
+  return ⟨nodes.toList,at_.toList,mid.toList,rewrite.toList,said.toList,links.toList⟩
+
+/-- What the callers have on the stack at a call, as nodes of the source. -/
+private def heldBy (a : Entry) (w : Witness) (t : Tag) : Option Nat :=
+  let is (p : Nat → Bool) := (List.range a.nodes.length).find? p
+  match t with
+  | .is r => is fun x => w.atN x == r
+  | .lit c => let g := a.nodes.toArray; is fun x => g[x]? == some (.num c)
+  | .word o => let g := a.nodes.toArray; is fun x => g[x]? == some (.word o)
+  | _ => none
+
+/-- What is there for each depth that the region is entered at. -/
+private structure Depth where
+  kept : Nat
+  spans : Spans
+  info : Info
+
+/-- The blocks of the callers from `s` on, with `n` blocks after them. Each
+    starts with nothing known of memory. -/
+private partial def carveCalls (made : Sharing.Split) (a : Entry) (w : Witness) (code : List Nat) (l : Layout)
+    (depths : List Depth) (p : Flow) (s : CState) (n : Nat) (deaf : Bool) : Except String (List (Exit × Info)) := do
+  let holds (b : Flow) (out : Option CState) : Bool :=
+    (!deaf || b.deaf) && checkFrom none a.nodes w l code b [] s out
+  let all : Except String (List (Exit × Info)) := do
+    unless holds (p.splice .pass) none do throw s!"the block at PC {s.pc} is not proved by itself"
+    return [(.stop,{entry := s, deaf})]
+  let some (b,q) := p.until made.cuts | all
+  let cuts : Except String (List (Exit × Info)) := do
+    let some t := ended a w code l b [] s | throw s!"the block at PC {s.pc} has no end"
+    unless holds b (some t) do throw s!"the block at PC {s.pc} is not proved by itself"
+    let deaf' := deaf || !b.still
+    match q with
+    | .choose i x y => do
+      let some (u,v) := fork a.nodes w code t i | throw s!"condition {i} at PC {t.pc}"
+      let no ← carveCalls made a w code l depths y v n deaf'
+      let yes ← carveCalls made a w code l depths x u (n+no.length) deaf'
+      let at_ := n + no.length
+      return (.branch i (at_+yes.length-1) (at_-1),{entry := s, out := some t, deaf}) :: yes ++ no
+    | q => do
+      let .lit _ :: .lit back :: tags := t.tags | throw s!"no call at PC {t.pc}"
+      let kept := tags.drop made.params
+      let some k := depths.findIdx? (·.kept == kept.length) | throw s!"no region for {kept.length} words at PC {t.pc}"
+      let args := (List.range made.params).filterMap fun k =>
+        match (List.range k).foldl (fun p _ => Flow.onto true p) q with | .alias y _ _ => some y | _ => none
+      let some held := (Tag.lit back :: kept).mapM (heldBy a w) | throw s!"a word on the stack at PC {t.pc} is no node"
+      let info := (depths[k]?.map (·.info)).getD {entry := s}
+      let rest ← carveCalls made a w code l depths (made.after q) ⟨back,kept,[]⟩ n (deaf' || !info.still)
+      let xs := held.headD 0 :: args ++ held.drop 1
+      return (.call (depths.length-1-k) (n+rest.length-1) info.params xs,{entry := s, out := some t, deaf}) :: rest
+  if Sharing.calls made.base p then cuts else match cuts with
+    | .ok xs => return xs
+    | .error _ => all
+
+/-- The two numbers of `Sharing.Regions` that the code gives, the certificate
+    and the blocks. `code` is that of the callers and of the region. -/
+private def regional (made : Sharing.Split) (main region : Witness) (code : List Nat) (image : Nat) (sites : List (Nat × Nat)) :
+    Except String (List Nat × Nodes × Witness × Discovery × List (Exit × Info)) := do
+  let w ← main.beside region made.base
+  let l := layout [] [] image sites
+  let caller := Role.caller made.base made.params made.steps
+  let start := cut 0 []
+  let first := made.entry
+  let d ← discover first w code l (some caller) first.body start none
+  let rets := d.calls.map (·.2.pc)
+  unless rets.length == made.enters.length do throw "a call is missing"
+  -- Numbers and words of the calldata on a stack that are no node yet.
+  let more := (d.calls.flatMap (·.2.tags)).eraseDups.filterMap fun t => match t with
+    | .lit c => if (heldBy first w t).isSome then none else some (Kernel.Node.num c)
+    | .word o => if (heldBy first w t).isSome then none else some (Kernel.Node.word o)
+    | _ => none
+  let a := made.placed rets more
+  let sizes := (d.calls.map (·.2.tags.length)).eraseDups.mergeSort (· ≤ ·)
+  let link := a.nodes.length
+  let w ← w.placed main.low.length (made.enters.zip rets) more (1 + (sizes.getLast?.getD 0))
+  unless certified a.nodes w do throw "the certificate of the callers and the region does not hold"
+  let d ← discover a w code l (some caller) a.body start none
+  let some (Tag.lit pc) := d.calls.head?.bind (·.1.tags.head?) | throw "no call"
+  let depths ← sizes.mapM fun n => do
+    let kept := (List.range n).map (link+1+·)
+    let params := link :: (List.range made.params).map (made.base + ·) ++ kept
+    let entry : CState := ⟨pc,params.map fun p => .is (w.atN p),[]⟩
+    let found ← discover a w code l (some (.region (w.atN link))) made.body entry none
+    let some out := found.exit | throw "the region does not go back"
+    let info : Info := {
+      entry, out := some out, goal := some (kept.map fun p => .is (w.atN p),[]), link, params
+      binds := made.body.binds, still := made.body.still, deaf := made.body.deaf, joins := some (layout [] found.joins).joins}
+    return {kept := n, spans := found.spans, info : Depth}
+  let d := {d with spans := d.spans ++ depths.flatMap (·.spans)}
+  let named := (d.spans.map (·.1) ++ d.joins.map (·.1)).map (· % 65536)
+  let sites := sites.filter fun (pc,_) => named.contains pc || (opcode code pc).any (·.1 == EVM.ofStock .jump)
+  let l := layout d.spans d.joins image sites
+  let main ← carveCalls made a w code l depths a.body start depths.length false
+  let xs := main ++ depths.map fun d => (.back,d.info)
+  let bs := made.blocks (xs.map (·.1))
+  unless bs.length == xs.length && recalls bs a do throw "the blocks are not the entry"
+  let info := index (xs.reverse.map (·.2))
+  for b in bs, k in [0:bs.length] do
+    unless blockOk a.nodes w l code info (bs.length-1-k) b do throw s!"block {k} does not hold"
+  return (rets,more,w,d,xs)
+
+/-- The graphs that the optimizer takes for a region: `<file>.graph` with its
+    callers and `<file>.region.graph`. `g` is that of the entry. -/
+def writeRegion (file : String) (g : Tarn.Graph) (made : Sharing.Made) : IO Unit := do
+  for (name,lines) in [("",made.split.main),(".region",made.split.region)] do
+    IO.FS.withFile s!"../out/{file}{name}.graph" .write fun h => do
+      let out ← IO.setStdout (.ofHandle h)
+      try ({g with nodes := lines.toList, outs := [lines.size-1]} : Tarn.Graph).print finally discard <| IO.setStdout out
+
+/-- `emitEntry` for an entry that `Sharing.find` has a region for. -/
+def emitRegion (file : String) (made : Sharing.Made) (image := 0) (ns := "Verified") : IO Unit := do
+  let path := "../out/" ++ file
+  let read (name : String) := IO.FS.readFile (path ++ name)
+  let split := made.split
+  let base := split.base
+  let given (nodes : Nodes) (lines : Array String) (name : String) : IO Witness := do
+    let rew := path ++ name ++ ".rewrite"
+    let graph ← if ← System.FilePath.pathExists rew then IO.FS.readFile rew else pure ("\n".intercalate lines.toList)
+    IO.ofExcept (propose nodes graph (← read (name ++ ".ir")) (← read (name ++ ".facts")))
+  let local_ : Kernel.Node → Kernel.Node
+    | .wvar j => .wvar (j-base)
+    | n => Tidying.rename (· - base) n
+  let main ← given (split.entry.nodes.take base) split.main ""
+  let region ← given ((split.entry.nodes.drop base).map local_) split.region ".region"
+  let code := Gen.fromHex (← read ".hex").trimAscii.toString
+  let sites ← IO.ofExcept (← sitesOf (path ++ ".sites"))
+  let (rets,more,w,d,blocks) ← IO.ofExcept (regional split main region code image sites)
+  let named := (d.spans.map (·.1) ++ d.joins.map (·.1)).map (· % 65536)
+  let sites := sites.filter fun (pc,_) => named.contains pc || (opcode code pc).any (·.1 == EVM.ofStock .jump)
+  let r := made.regions
+  let runtime := (← read ".lean").replace "Verified" ns |>.replace "import Tarn.Tx.Flow\n" "import Tarn.Tx.Sharing\n"
+  let regions := s!"def regions : Sharing.Regions := \{joins := {r.joins}, forms := {r.forms}, sites := ⟨{r.sites.starts},{r.sites.steps}⟩, rets := {rets}, more := {Gen.list (more.map Gen.node)}}\n"
+  IO.FS.writeFile (path ++ ".lean") (runtime ++ "open Tarn.Tx.DAG\n" ++
+    render ns code "" w d (image := image) (sites := sites) (blocks := blocks) (regions := regions))
 
 end Tarn.Tx.DAG

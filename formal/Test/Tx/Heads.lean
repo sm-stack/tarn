@@ -72,7 +72,7 @@ private def stuck (n : Nat) : String :=
     .node ⟨i,t,match nd with | .op _ xs => xs | _ => []⟩,own⟩
   let h : Head := {i := 3,start := 0,test := 5,up := 4,count := 2,js,xs := js.map fun _ => 0}
   let body : Flow := .loop h (.next js js) (.finish [0])
-  match discover ⟨g,body⟩ w (List.replicate n 0x5f ++ [0x5b,0x00]) (layout []) body (cut 0 []) none with
+  match discover ⟨g,body⟩ w (List.replicate n 0x5f ++ [0x5b,0x00]) (layout []) none body (cut 0 []) none with
   | .ok _ => "found"
   | .error e => e
 -- Eight words have 40,320 orders. The error says where the loop is and why the last one failed.
