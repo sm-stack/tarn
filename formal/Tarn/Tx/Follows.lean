@@ -79,7 +79,7 @@ def flowFrom : List Block → Nat → Flow
 /-- No block calls a region, and each hands on what its exit goes on with. -/
 def joined : List Block → Bool
   | [] => true
-  | b::bs => (match b.exit with | .call _ _ => false | _ => true) &&
+  | b::bs => (match b.exit with | .call _ _ _ _ => false | _ => true) &&
       b.body.hands (b.exit.flow (flowFrom bs)).deaf && joined bs
 
 theorem flow_eval (v cd) : ∀ (bs : List Block), joined bs = true → ∀ n (ex : Extra),

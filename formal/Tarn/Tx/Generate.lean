@@ -513,7 +513,7 @@ private def renderBlock : Exit × Info → String
     let exit := match x with
       | .branch c a b => s!".branch {c} {a} {b}"
       | .goto t => s!".goto {t}"
-      | .call f r => s!".call {f} {r}"
+      | .call f r ps xs => s!".call {f} {r} {ps} {xs}"
       | .stop => ".stop"
       | .back => ".back"
     let out := (i.out.map fun t => s!", out := some {Gen.state t}").getD ""
