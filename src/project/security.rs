@@ -1339,7 +1339,7 @@ fn nothing_is_compiled_against_an_object_that_an_audit_keeps() {
     let build = formal.join(".lake/build");
     let marker = root.canonicalize().unwrap().join("marker");
     let lakefile = fs::read_to_string(formal.join("lakefile.toml")).unwrap();
-    fs::write(formal.join("lakefile.toml"), lakefile.replace("'Witness'", "'Witness','Names'")).unwrap();
+    fs::write(formal.join("lakefile.toml"), lakefile.replace("'Witness'", "'Witness','Names','Spec'")).unwrap();
     fs::write(formal.join("Names.lean"), "def Names.one := 1\n").unwrap();
     let lake = |args: &[&str]| {
         let out = Command::new("lake").current_dir(&formal).args(args).output().unwrap();
@@ -1384,19 +1384,27 @@ fn nothing_is_compiled_against_an_object_that_an_audit_keeps() {
     lake(&["build", "+Statements"]);
     assert!(marker.exists(), "the planted object does not run");
 
-    for (dir, args) in [(root, &["audit"][..]), (&formal, &["audit", "--tx", "dispatch", "0x5f5ff3", "--raw-entry"])] {
+    // Lean ends the name of a module where no space follows it too.
+    let glued = "import Witness@[simp] theorem";
+    let raw = (&*formal, &["audit", "--tx", "dispatch", "0x5f5ff3", "--raw-entry"][..]);
+    for (names, (dir, args)) in [("def", (root, &["audit"][..])), ("def", raw), (glued, (root, &["audit"]))] {
+        fs::write(formal.join("Names.lean"), format!("{names} Names.one : 1 = 1 := rfl\n")).unwrap();
         fs::remove_file(&marker).unwrap_or(());
         plant();
         let log = tarn(dir, args, true);
-        assert!(!marker.exists(), "{args:?} ran the planted object");
+        assert!(!marker.exists(), "{args:?} ran the planted object below {names}");
         assert!(log.contains("fresh Tx replay passed"), "{log}");
         assert_ne!(fs::read(&files[0]).unwrap(), evil[0]);
     }
+    fs::write(formal.join("Spec.lean"), format!("{glued} Spec.nothing : dispatch = pure [] := rfl\n")).unwrap();
+    plant();
+    let log = tarn(root, &["audit", "--claim", "Spec.nothing"], true);
+    assert!(!marker.exists(), "{log}");
 
     // Lean finds an object without a source too, where Lake knows no module of
     // that name.
     let lakefile = fs::read_to_string(formal.join("lakefile.toml")).unwrap();
-    fs::write(formal.join("lakefile.toml"), lakefile.replace("'Witness'", "'Spec'")).unwrap();
+    fs::write(formal.join("lakefile.toml"), lakefile.replace("'Witness',", "")).unwrap();
     fs::remove_file(formal.join("Witness.lean")).unwrap();
     fs::write(formal.join("Spec.lean"), "import Main\nimport Witness\ntheorem Spec.nothing : dispatch = pure [] := rfl\n").unwrap();
     plant();
