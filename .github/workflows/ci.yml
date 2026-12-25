@@ -264,7 +264,7 @@ jobs:
       # For `tx-gas`, which reads projects of both shards.
       - name: Pack the bytes that this shard proved
         run: |
-          find tests -path '*/out/*' \( -name Witness.hex -o -name Creation.hex \) -print0 \
+          find tests -path '*/out/*' \( -name Witness.hex -o -name Creation.hex -o -path '*/region/out/Gas.hex' \) -print0 \
             | tar --null --files-from=- -cf "$RUNNER_TEMP/tx-b.tar"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:

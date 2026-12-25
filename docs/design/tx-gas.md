@@ -18,6 +18,10 @@ In `market`, `flash` and `ticks` a row that sends `bytes` on includes what the c
 spends: a supplier that is an EIP-7702 account with a STOP for its code, or a
 token and a borrower that only answer.
 
+`region` is tests/region as its Tarn.toml builds it, for size. `region, for gas`
+is the same source with `opt = "gas"`, from the `out/Gas.hex` that
+`make -C tests/region check` leaves.
+
 ```bash
 cargo run --release -p evmrun --example txgas                  # print the tables
 cargo run --release -p evmrun --example txgas -- --against docs/design/tx-gas.md
@@ -437,6 +441,32 @@ Build the projects first.
 | names | unknown selector | reverts | 541 | 541 |
 | names | a byte short | reverts | 65 | 65 |
 | names | value where none is taken | reverts | 65 | 65 |
+| region | sync, later | ok | 53223 | 236363 |
+| region | sync, same block | ok | 2324 | 2324 |
+| region | save, later | ok | 38820 | 141140 |
+| region | save, same block | ok | 12621 | 27021 |
+| region | take, later | ok | 38858 | 141178 |
+| region | take, same block | ok | 12659 | 27059 |
+| region | setCap, later | ok | 38477 | 140797 |
+| region | setCap, same block | ok | 4678 | 4678 |
+| region | save, past 2^256 | reverts | 4655 | 4655 |
+| region | take, too much | reverts | 2409 | 2409 |
+| region | unknown selector | reverts | 101 | 101 |
+| region | a byte short | reverts | 65 | 65 |
+| region | value where none is taken | reverts | 65 | 65 |
+| region, for gas | sync, later | ok | 53185 | 236325 |
+| region, for gas | sync, same block | ok | 2284 | 2284 |
+| region, for gas | save, later | ok | 38724 | 141044 |
+| region, for gas | save, same block | ok | 12570 | 26970 |
+| region, for gas | take, later | ok | 38754 | 141074 |
+| region, for gas | take, same block | ok | 12607 | 27007 |
+| region, for gas | setCap, later | ok | 38429 | 140749 |
+| region, for gas | setCap, same block | ok | 4632 | 4632 |
+| region, for gas | save, past 2^256 | reverts | 4602 | 4602 |
+| region, for gas | take, too much | reverts | 2418 | 2418 |
+| region, for gas | unknown selector | reverts | 119 | 119 |
+| region, for gas | a byte short | reverts | 80 | 80 |
+| region, for gas | value where none is taken | reverts | 80 | 80 |
 
 | Project | Runtime bytes | Deposit, Osaka | Deposit, Glamsterdam |
 | --- | --- | --- | --- |
@@ -460,6 +490,8 @@ Build the projects first.
 | ticks | 1906 | 381200 | 2916180 |
 | std | 927 | 185400 | 1418310 |
 | names | 1939 | 387800 | 2966670 |
+| region | 544 | 108800 | 832320 |
+| region, for gas | 1034 | 206800 | 1582020 |
 
 ## What the stack costs
 
@@ -489,7 +521,7 @@ four projects and two views, under Osaka:
 The figures decide whether the layout needs a second layer that plans the
 stack across a whole method. It is worth its cost if SWAP and POP take more
 than 15% of the rest, or if no layout reaches a word. Neither holds. The
-largest share of all 223 paths that `--stack` prints is 12.1%, in `richest` of
+largest share of all 239 paths that `--stack` prints is 12.1%, in `richest` of
 tests/ticks. The code of tests/pool has up to 22 words on the stack. The kept
 layouts reach each word they use and spill none to memory. One kind of
 candidate, which keeps local words in memory, does fail there for want of
