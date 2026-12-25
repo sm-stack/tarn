@@ -30,6 +30,7 @@ import Test.Tx.Heads
 import Test.Tx.Join
 import Test.Tx.Loops
 import Test.Tx.Memory
+import Test.Tx.Mirror
 import Test.Tx.Parts
 import Test.Tx.Questions
 import Test.Tx.Rules
