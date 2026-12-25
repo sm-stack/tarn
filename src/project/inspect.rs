@@ -206,7 +206,7 @@ pub(super) fn tx(module: &str) -> Result<()> {
     if !module.split('.').all(|s| valid_name(s) && !s.contains('-')) {
         return Err("invalid Tx module name".into());
     }
-    audit::look_imports(module)?;
+    audit::look_imports(&["Tarn.Tx.Dispatch", module])?;
     let report = tx::probe(
         &[&format!("+{module}")],
         &format!("TxProbe.inspect \"{module}\".toName"),
@@ -219,7 +219,7 @@ pub(super) fn tx_expanded(name: &str) -> Result<()> {
     if !name.split('.').all(valid_name) {
         return Err(format!("invalid Lean name {name}").into());
     }
-    audit::look_imports("Main")?;
+    audit::look_imports(&["Tarn.Tx.Dispatch", "Main"])?;
     let step = format!("TxExpanded.main \"{name}\"");
     print!("{}", tx::script("TxExpanded.lean", include_str!("TxExpanded.lean"), &["+Main"], &step)?);
     Ok(())

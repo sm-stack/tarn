@@ -1412,6 +1412,67 @@ fn nothing_is_compiled_against_an_object_that_an_audit_keeps() {
     assert!(!marker.exists() && !files[0].exists(), "{log}");
 }
 
+/// A claim takes modules that an audit refuses: one of a library with its own
+/// `srcDir` or of another package. What those import is not followed, so the
+/// objects of the generated modules are compiled again below them.
+#[test]
+fn a_claim_keeps_no_object_below_a_module_it_does_not_know() {
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let tmp = tx_statements(ENDS, "import Witness", ENDS_PROOF);
+    let root = tmp.path();
+    let formal = root.join("formal");
+    let build = formal.join(".lake/build");
+    let marker = root.canonicalize().unwrap().join("marker");
+    let lakefile = fs::read_to_string(formal.join("lakefile.toml")).unwrap().replace("'Witness'", "'Witness','Spec'");
+    fs::write(formal.join("lakefile.toml"), format!("{lakefile}[[lean_lib]]\nname='Sub'\nsrcDir='sub'\n")).unwrap();
+    fs::create_dir(formal.join("sub")).unwrap();
+    fs::write(formal.join("sub/Sub.lean"), "import Witness\ntheorem Sub.nothing : dispatch = pure [] := rfl\n").unwrap();
+    let spec = |import: &str| {
+        fs::write(formal.join("Spec.lean"), format!("import {import}\ntheorem Spec.nothing : dispatch = pure [] := rfl\n")).unwrap();
+    };
+    let lake = |args: &[&str]| {
+        let out = Command::new("lake").current_dir(&formal).args(args).output().unwrap();
+        assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&[out.stdout, out.stderr].concat()));
+    };
+    let hash = |text: &str| text.split_once("\"depHash\":").unwrap().1.split('"').nth(1).unwrap().to_owned();
+    let trace = build.join("lib/lean/Witness.trace");
+    let files = COMPILED.map(|file| build.join(file.replace("Main", "Witness")));
+
+    // Where every module is known, a claim compiles no proof again.
+    lake(&["build", "+Witness"]);
+    let honest = fs::read_to_string(&trace).unwrap();
+    let stamp = || fs::metadata(&files[0]).unwrap().modified().unwrap();
+    let before = stamp();
+    spec("Main");
+    tarn(root, &["audit", "--claim", "Spec.nothing"], true);
+    assert_eq!(before, stamp());
+
+    // The objects of a Witness that runs a program, with the trace of this one.
+    let source = fs::read_to_string(formal.join("Witness.lean")).unwrap();
+    fs::write(formal.join("Witness.lean"), format!("{source}{}", marks(&marker))).unwrap();
+    lake(&["build", "+Witness"]);
+    let evil = files.each_ref().map(|file| fs::read(file).unwrap());
+    let forged = fs::read_to_string(&trace).unwrap();
+    let forged = forged.replace(&hash(&forged), &hash(&honest));
+    fs::write(formal.join("Witness.lean"), &source).unwrap();
+    let plant = || {
+        files.iter().zip(&evil).for_each(|(file, bytes)| fs::write(file, bytes).unwrap());
+        fs::write(&trace, &forged).unwrap();
+        let _ = fs::remove_file(&marker);
+    };
+    plant();
+    lake(&["build", "+Sub"]);
+    assert!(marker.exists(), "the planted object does not run");
+
+    spec("Sub");
+    for claim in ["Spec.nothing", "Sub.nothing"] {
+        plant();
+        let log = tarn(root, &["audit", "--claim", claim], true);
+        assert!(!marker.exists(), "{claim} ran the planted object: {log}");
+        assert_ne!(fs::read(&files[0]).unwrap(), evil[0]);
+    }
+}
+
 /// An audit knows every module that a build would load before it starts one.
 /// The object of another package would act as soon as Main is compiled.
 #[test]

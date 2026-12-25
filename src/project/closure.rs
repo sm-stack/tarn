@@ -412,9 +412,18 @@ impl Request {
             env::set_current_dir("formal")?;
             lakefile::check(Path::new("."))?;
             let parts: Vec<&str> = self.name.split('.').collect();
-            let modules: Vec<_> = (1..parts.len()).map(|i| parts[..i].join(".")).collect();
+            // Those that `run` builds.
+            let dirs = origin::search_path(Path::new("."), "LEAN_SRC_PATH")?;
+            let modules: Vec<_> = (1..parts.len()).map(|i| parts[..i].join("."))
+                .filter(|m| dirs.iter().any(|d| d.join(format!("{}.lean", m.replace('.', "/"))).is_file())).collect();
             let modules: Vec<_> = modules.iter().map(String::as_str).collect();
-            project.clear(&modules)?;
+            // A claim may lead to a module that an audit refuses. What that one
+            // imports is not known, so then no object is kept.
+            if audit::look_imports(&modules).is_ok() {
+                project.clear(&modules)?;
+            } else {
+                objects::clear(Path::new("."), &[])?;
+            }
             return self.run(Path::new(".."), None, true);
         }
         if !["Tarn.toml", "tarn.toml"].iter().any(|p| Path::new(p).is_file()) {

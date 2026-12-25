@@ -104,13 +104,13 @@ impl Own {
 
     /// The modules that `roots` lead to, each with its file. Where that is not
     /// certain it is all of them: at worst something is compiled again. So it
-    /// is if Lean cannot list the imports of one. A file system may take two
-    /// cases of a name for one, and two spellings of a letter that is not ASCII.
+    /// is if Lean cannot list the imports of one, and where a name is not ASCII,
+    /// as one in « » is not: such a part may hold a dot, and a file system may
+    /// take two spellings of a letter for one. It may do so with two cases too.
     pub(super) fn reached(&self, roots: &[&str]) -> BTreeMap<&str, &PathBuf> {
         let mut found = BTreeMap::new();
         let mut work: Vec<_> = roots.iter().map(|&root| root.to_owned()).collect();
         while let Some(name) = work.pop() {
-            let name = name.replace(['«', '»'], "");
             if !name.is_ascii() {
                 return self.all();
             }
@@ -188,7 +188,7 @@ mod tests {
         let own = |late: File| {
             let files = [
                 ("Main", importing(&["Init", "Tarn.Tx.Dispatch", "Lib.Bank"])),
-                ("Statements", importing(&["Main", "Safe.Witness", "late", "«Odd-name»"])),
+                ("Statements", importing(&["Main", "Safe.Witness", "late"])),
                 ("Spec", importing(&["Statements", "SpecLemmas"])),
                 ("SpecLemmas", importing(&[])),
                 ("Lib.Bank", importing(&["Lib.Deep"])),
@@ -204,12 +204,14 @@ mod tests {
         let plain = own(importing(&[]));
 
         let read: Vec<_> = plain.reached(&["Main", "Statements"]).into_keys().collect();
-        assert_eq!(read, ["Late", "Lib.Bank", "Lib.Deep", "Main", "Odd-name", "Safe.Witness", "Statements"]);
+        assert_eq!(read, ["Late", "Lib.Bank", "Lib.Deep", "Main", "Safe.Witness", "Statements"]);
         assert!(!plain.reaches(&["Main"], &kept) && plain.reaches(&["Spec"], &kept) && plain.reaches(&["STATEMENTS"], &kept));
         assert!(!plain.reaches(&["Tarn.Tx.Dispatch"], &kept) && plain.has("Late") && !plain.has("late"));
+        assert_eq!(own(importing(&["Spec"])).reached(&["Statements"]).len(), 8);
         // Where it cannot tell it says all.
-        assert_eq!(own(importing(&["Spec"])).reached(&["Statements"]).len(), 9);
-        assert_eq!(own(importing(&["É"])).reached(&["Late"]).len(), 9);
+        for name in ["É", "«Odd-name»", "«Safe.Witness»", "Lib.«Deep.er»"] {
+            assert_eq!(own(importing(&[name])).reached(&["Late"]).len(), 9, "{name}");
+        }
         assert_eq!(own(File { result: None, errors: vec!["no header".into()] }).reached(&["Late"]).len(), 9);
     }
 
