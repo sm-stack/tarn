@@ -398,9 +398,36 @@ fn scan_tx() -> Result<Vec<PathBuf>> {
     Ok(paths)
 }
 
+// What the statements of a project rest on. A module of Tarn there is pinned
+// or adds nothing to the frontend.
+fn tx_imports(root: &str, text: &str, core: &Path, sources: &[PathBuf]) -> Result<()> {
+    imports(root, text, core, sources, true, &[])
+}
+
+/// The Spec that `--invariant` names, before a module that imports it is
+/// written: a macro or a delaborator of another package could change what that
+/// module says or how it is shown. `others` is as for `reached`.
+pub(super) fn spec_imports(module: &str, library: &Path, others: &[(&str, PathBuf)]) -> Result<()> {
+    let report = tx::probe(&[&format!("+{module}")], &reach(module))?;
+    reached(module, &report, library, others)
+}
+
+/// The step of TxProbe.lean that reports what `module` reaches.
+pub(super) fn reach(module: &str) -> String {
+    format!("TxProbe.reach \"{module}\".toName")
+}
+
+/// Check that `root` reaches only scanned files of the project, the Tarn
+/// checkout, the toolchain and `others`: the first part of a module's name with
+/// the package that has it. The proof modules of Tarn, which a Spec imports,
+/// may define tactics and rules.
+pub(super) fn reached(root: &str, report: &str, library: &Path, others: &[(&str, PathBuf)]) -> Result<()> {
+    imports(root, report, &library.join("Tarn"), &scan_tx()?, false, others)
+}
+
 // The module name alone does not establish provenance. In particular, a
 // dependency can share a name with a scanned (but unused) project file.
-fn tx_imports(root: &str, text: &str, core: &Path, sources: &[PathBuf]) -> Result<()> {
+fn imports(root: &str, text: &str, core: &Path, sources: &[PathBuf], frontend: bool, others: &[(&str, PathBuf)]) -> Result<()> {
     let prefix = format!("Tx imports {root} ");
     let line = text
         .lines()
@@ -419,12 +446,14 @@ fn tx_imports(root: &str, text: &str, core: &Path, sources: &[PathBuf]) -> Resul
             return Err(format!("invalid Tx module name {name}").into());
         }
         let stem = name.replace('.', "/");
-        let package_root = if let Some(rel) = stem.strip_prefix("Tarn/") {
+        let package_root = if let Some((_, other)) = others.iter().find(|(first, _)| name.split('.').next() == Some(first)) {
+            other
+        } else if let Some(rel) = stem.strip_prefix("Tarn/") {
             let path = library.join(format!("{rel}.lean"));
             if path.canonicalize()? != path {
                 return Err(format!("unexpected Tarn source path for {name}").into());
             }
-            if !pins::all().chain(pins::TX).any(|&(n, _)| n == rel) {
+            if frontend && !pins::all().chain(pins::TX).any(|&(n, _)| n == rel) {
                 source::unpinned(&path, &fs::read_to_string(&path)?)
                     .map_err(|e| format!("unpinned import {name}: {e}"))?;
             }
@@ -719,6 +748,31 @@ mod tests {
             assert!(compare(&altered, &proved).is_err());
             assert!(compare(&proved[..i], &proved).is_err());
         }
+    }
+
+    /// A module is known by where it is, not by its name: a package may have
+    /// one that is called as a module of the bridge, of Tarn or of the project.
+    #[test]
+    fn a_spec_reaches_no_other_package() {
+        let library = Path::new("formal").canonicalize().unwrap();
+        let bridge = PathBuf::from("/checkout/bridges/ethlib");
+        let others = [("Bridge", bridge.clone()), ("EthLib", bridge.clone())];
+        let olean = |package: &Path, name: &str| package.join(".lake/build/lib/lean").join(format!("{}.olean", name.replace('.', "/")));
+        let refusal = |name: &str, at: &Path, frontend: bool| {
+            let modules = [(name, olean(at, name)), ("Bridge", olean(&bridge, "Bridge"))];
+            let report = format!("Tx imports Bridge {}", serde_json::to_string(&modules).unwrap());
+            imports("Bridge", &report, &library.join("Tarn"), &[], frontend, &others).err().map(|e| e.to_string()).unwrap_or_default()
+        };
+        let foreign = Path::new("/checkout/fault");
+
+        for (name, at) in [("Bridge.Upheld", &bridge), ("EthLib.Base", &bridge), ("Tarn.Tx.Spec.Upholds", &library)] {
+            assert_eq!(refusal(name, at, false), "");
+            assert!(refusal(name, foreign, false).starts_with(&format!("unexpected import path for {name}")));
+        }
+        assert_eq!(refusal("Fault", foreign, false), "unscanned external import Fault in Bridge");
+        assert_eq!(refusal("BridgeExtra", &bridge, false), "unscanned external import BridgeExtra in Bridge");
+        // What the statements rest on may not have the tactic that a Spec uses.
+        assert!(refusal("Tarn.Tx.Spec.Upholds", &library, true).starts_with("unpinned import Tarn.Tx.Spec.Upholds"));
     }
 
     #[test]

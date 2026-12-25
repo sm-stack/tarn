@@ -42,25 +42,30 @@ def all (x : Name) (type : Expr) (body : Expr → Expr) : Expr :=
 def load (module : Name) : IO Environment := do
   importModules #[{ module }] {}
 
+/-- The modules that `root` reaches in the order of their import. Those that
+    `loaded` does not have are read from their files. -/
+partial def order (root : Name) (loaded : Name → Option (Array Import) := fun _ => none) : IO (Array Name) := do
+  return (← (visit root).run ({},#[])).2.2
+where
+  visit (n : Name) : StateT (NameSet × Array Name) IO Unit := do
+    if (← get).1.contains n then return
+    modify fun (seen,order) => (seen.insert n,order)
+    let direct ← match loaded n with
+      | some direct => pure direct
+      | none => pure (← readModuleData (← findOLean n)).1.imports
+    for i in direct do visit i.module
+    modify fun (seen,order) => (seen,order.push n)
+
 /-- The modules of the frontend in the order of their import. A raw entry may
     not import them all. Of one that `env` does not have the imports are read
     from its file: an environment of its own would double the memory, and in
     that of the project a name of the project could stand against the
     library's before its imports are checked. -/
-partial def frontend (env : Environment) : IO (Array Name) := do
+def frontend (env : Environment) : IO (Array Name) := do
   if (env.getModuleIdx? `Tarn.Tx.Dispatch).isSome then
     for n in known do
       unless env.contains n do stop s!"the frontend has no {n}"
-  return (← (visit `Tarn.Tx.Dispatch).run ({},#[])).2.2
-where
-  visit (n : Name) : StateT (NameSet × Array Name) IO Unit := do
-    if (← get).1.contains n then return
-    modify fun (seen,order) => (seen.insert n,order)
-    let direct ← match env.getModuleIdx? n with
-      | some i => pure env.header.moduleData[i.toNat]!.imports
-      | none => pure (← readModuleData (← findOLean n)).1.imports
-    for i in direct do visit i.module
-    modify fun (seen,order) => (seen,order.push n)
+  order `Tarn.Tx.Dispatch fun n => (env.getModuleIdx? n).map (env.header.moduleData[·.toNat]!.imports)
 
 /-- The modules `root` reaches through the imports each one was compiled
     with, `root` among them, in the import order of `env`. -/
@@ -107,6 +112,9 @@ def imports (root : Name) (within : Array Name) : IO Unit := do
     else
       modules := modules.push (n.toString, path.toString)
   IO.println s!"Tx imports {root} {(toJson modules).compress}"
+
+/-- Report where the modules are that `root` reaches, and load none of them. -/
+def reach (root : Name) : IO Unit := do imports root (← order root)
 
 /-- The input of a call, as a source may build it: what the name of a method
     of another contract, or of a payload, puts its selector into. -/

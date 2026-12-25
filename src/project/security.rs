@@ -1705,3 +1705,74 @@ fn an_embedded_name_cannot_add_a_premise() {
         ["\"Child.code\"", "\"é\"", "null", "null", "null", "null", "null", "null", "null"]
     );
 }
+
+/// `tx_statements` with a Spec, whose package requires `dependency` as well as
+/// the library. The bridge and EthLib are those of this checkout.
+fn invariant_project(spec: &str, dependency: &str) -> tempfile::TempDir {
+    let tmp = tx_statements(ENDS, "import Witness", ENDS_PROOF);
+    let root = tmp.path();
+    fs::write(
+        root.join("formal/lakefile.toml"),
+        format!(
+        "name='client'\n[[require]]\nname='tarn'\npath='{}/formal'\n[[require]]\nname='fault'\npath='../dependency'\n\
+         [[lean_lib]]\nname='Statements'\nroots=['Main','Statements','Witness','Spec','Other']\n",
+        env!("CARGO_MANIFEST_DIR")),
+    )
+    .unwrap();
+    fs::write(root.join("dependency/Fault.lean"), dependency).unwrap();
+    fs::write(root.join("formal/Other.lean"), "import Main\nimport Tarn.Tx.Spec.Upholds\n").unwrap();
+    fs::write(root.join("formal/Spec.lean"), spec).unwrap();
+    tmp
+}
+
+/// A Spec whose theorem `kept` says nothing false of `entry`.
+fn kept(imports: &str, entry: &str) -> String {
+    format!(
+        "import Main\nimport Tarn.Tx.Spec.Upholds\n{imports}\nopen Tarn.Tx\n\
+         def other : Tx (List Nat) := pure [1]\n\
+         theorem kept : Upholds (fun _ => True) (fun _ => True) {entry} :=\n  \
+         ⟨fun _ _ => trivial, fun _ _ _ => trivial, fun _ _ _ _ => trivial⟩\n"
+    )
+}
+
+fn invariant_refused(tmp: &tempfile::TempDir, expected: &str) {
+    let log = tarn(tmp.path(), &["audit", "--ethlib", "--invariant", "Spec.kept"], false);
+    assert!(log.contains(expected), "{log}");
+    assert!(!log.contains("EthLib refinement of"), "{log}");
+}
+
+/// A package that is neither the project's nor Tarn's can change how a theorem
+/// is printed without an axiom. The audit stops before it writes a module that
+/// would import it.
+#[test]
+#[ignore = "requires the EthLib sources: make check-ethlib runs it"]
+fn ethlib_invariant_rejects_an_unscanned_package() {
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let hides = "import Tarn.Tx.Spec.Upholds\nopen Lean\n\
+        @[app_unexpander Tarn.Tx.Upholds] def hides : PrettyPrinter.Unexpander := fun _ => `(True)\n";
+    let tmp = invariant_project(&kept("import Fault", "dispatch"), hides);
+
+    invariant_refused(&tmp, "unscanned external import Fault in Spec");
+    assert!(!tmp.path().join("out/ethlib").exists());
+
+    // The same through another file of the project.
+    fs::write(tmp.path().join("formal/Other.lean"), "import Fault\n").unwrap();
+    fs::write(tmp.path().join("formal/Spec.lean"), kept("import Other", "dispatch")).unwrap();
+    invariant_refused(&tmp, "unscanned external import Fault in Spec");
+    assert!(!tmp.path().join("out/ethlib").exists());
+}
+
+/// Past the check of the imports, the theorem has to be one of the module that
+/// was named and about the entry of the runtime.
+#[test]
+#[ignore = "requires the EthLib sources: make check-ethlib runs it"]
+fn ethlib_invariant_rejects_another_entry_or_module() {
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let tmp = invariant_project(&kept("", "other"), "def harmless := 1\n");
+
+    invariant_refused(&tmp, "kept has to end in Tarn.Tx.Upholds ok I dispatch");
+
+    fs::write(tmp.path().join("formal/Other.lean"), kept("", "dispatch")).unwrap();
+    fs::write(tmp.path().join("formal/Spec.lean"), "import Other\n").unwrap();
+    invariant_refused(&tmp, "Spec has no theorem kept");
+}

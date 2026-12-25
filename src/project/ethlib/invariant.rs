@@ -23,6 +23,7 @@ pub(crate) struct Invariant {
 pub(super) struct Found {
     pub(super) module: String,
     /// What the theorem may be called there: with or without the module's name.
+    /// A constant of another module that is called so is not it.
     names: [String; 2],
 }
 
@@ -162,7 +163,8 @@ theorem frame {head}
    that was named, after the parameters that it has. The kernel checks both. -/
 open _root_.Lean _root_.Lean.Meta _root_.Lean.Elab.Command in
 run_cmd liftTermElabM do
-  let some name := [{given_names}].find? (← getEnv).contains
+  let env ← getEnv
+  let some name := [{given_names}].find? fun name => (env.getModuleIdxFor? name).any fun i => env.header.moduleNames[i.toNat]! == `{module}
     | throwError \"{module} has no theorem {}\"
   let given ← mkConstWithLevelParams name
   for (to, rule) in [(`{MODULE}.invariant_message, `{MODULE}.message), (`{MODULE}.invariant_frame, `{MODULE}.frame)] do
@@ -189,7 +191,9 @@ pub(super) fn shown(found: &Found) -> String {
 open Tarn.Tx Osaka.Tx EthLib.Execution.Evm
 open Lean Elab Command in
 run_cmd do
-  let some name := [`{}, `{}].find? (← getEnv).contains | throwError \"{module} has no such theorem\"
+  let env ← getEnv
+  let some name := [`{}, `{}].find? fun name => (env.getModuleIdxFor? name).any fun i => env.header.moduleNames[i.toNat]! == `{module}
+    | throwError \"{module} has no such theorem\"
   elabCommand (← `(#check $(mkCIdent name)))
 #check {MODULE}.invariant_message
 ", names[0], names[1])
@@ -287,7 +291,7 @@ mod tests {
             assert_eq!((count(text, "(picked :"), count(text, "(spares :"), count(text, "(mine : ok cd)"), count(text, "(good :")), (2, 1, 1, 1));
             assert_eq!((count(text, "#guard_msgs in #print axioms"), count(text, "sorry"), count(text, "\naxiom")), (4, 0, 0));
             assert!(text.contains("import EthlibAudit\nimport Bridge.Upheld\nimport Spec\n"));
-            assert!(text.contains("[`Main.kept, `Spec.Main.kept].find?") && text.contains("isDefEq says.appArg! (mkConst `dispatch)"));
+            assert!(text.contains("[`Main.kept, `Spec.Main.kept].find? fun name => (env.getModuleIdxFor? name).any fun i => env.header.moduleNames[i.toNat]! == `Spec\n") && text.contains("isDefEq says.appArg! (mkConst `dispatch)"));
         }
         assert_eq!((count(&osaka, "(apart :"), count(&glamsterdam, "(apart :"), count(&makes, "(apart :")), (0, 2, 2));
         assert_eq!((count(&osaka, "(modest :"), count(&glamsterdam, "(modest :"), count(&makes, "(modest :")), (0, 0, 2));

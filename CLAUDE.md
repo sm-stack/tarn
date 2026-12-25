@@ -348,6 +348,8 @@ Lake's build directory, enforces reserved module roots, compares the
 runtime to the kernel theorem and runs fresh replay of Statements.
 Audit also checks the actual imports of Main against the scanned project,
 the toolchain's Init, Std and Lean modules, and the selected Tarn checkout.
+With `--ethlib` it checks those of the module it writes and of the Spec that
+`--invariant` names, where the bridge and its EthLib are allowed as well.
 Unpinned Tarn imports must pass the frontend token scan. Other packages
 are rejected. The manifest entry must have a nonempty `tx_dispatch` table.
 Use `raw_entry = true` only for low-level entries that do not use either
@@ -517,7 +519,8 @@ is committed: it pins revm, and the gas figures depend on it.
 - `make check-smoke` depends on `lean`. Keep generated files local to
   each worker. The full `highlevel_frontend`, `osaka_clz`, `osaka_rom` and
   `the_tutorial_works_to_the_letter` tests run by exact name under
-  `make check` and are skipped in smoke. Smoke audits reuse the prebuilt
+  `make check` and are skipped in smoke. So are the `ethlib_invariant` tests,
+  which need the EthLib sources: `make check-ethlib` runs them. Smoke audits reuse the prebuilt
   library. Normal audits replay the import closure with `leanchecker --fresh`.
 - Project builds default to 200 optimizer runs. Weighted `[[bench]]` cases
   drive selection when present. The dedicated examples below have their

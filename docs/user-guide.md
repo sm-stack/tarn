@@ -2435,6 +2435,10 @@ The audit prints the invariant's theorem and the one about messages. Read what
 `ok` says there: one that holds of no call makes both empty. A Spec shows that it
 is not, as `sites_hold` does for Morpho Blue.
 
+The audit refuses a Spec that reaches a module of any package but yours, Tarn,
+the bridge with its EthLib and the Lean toolchain, directly or through another
+file. A macro of such a package could change what the theorem seems to say.
+
 An audit takes one invariant. Several of one contract are best stated as one
 structure, as `Solid` of [Morpho Blue](../benchmarks/morpho-blue/README.md) is.
 Its module is replayed with `--fresh` on its own, beside the usual replay, and

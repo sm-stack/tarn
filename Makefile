@@ -130,7 +130,7 @@ test-programs:
 # Prebuild shared imports. The example Makefiles run the three full suites by
 # name, and check-tutorial the fourth.
 check-smoke: lean
-	TARN_STRICT_TRIALS=1 LEAN_NUM_THREADS=2 CHECK_JOBS=2 CARGO_BUILD_JOBS=2 RAYON_NUM_THREADS=2 cargo test --release --test project -- --ignored --test-threads=4 --skip highlevel_frontend --skip osaka_clz --skip osaka_rom --skip the_tutorial_works_to_the_letter
+	TARN_STRICT_TRIALS=1 LEAN_NUM_THREADS=2 CHECK_JOBS=2 CARGO_BUILD_JOBS=2 RAYON_NUM_THREADS=2 cargo test --release --test project -- --ignored --test-threads=4 --skip highlevel_frontend --skip osaka_clz --skip osaka_rom --skip ethlib_invariant --skip the_tutorial_works_to_the_letter
 
 check-abi:
 	cd bridges/abi && lake build && lake env leanchecker --fresh SolidityABI.Proofs
@@ -181,6 +181,7 @@ check-ethlib: build
 	cd tests/permit && ../../target/release/tarn audit --ethlib=assume
 	$(call ethlib_audit,$(ETHLIB_AUDITS),,ethlib,audit)
 	$(if $(findstring open_upheld,$(ETHLIB_AUDITS)),$(call ethlib_no_invariant,ethlib))
+	cargo test --release --test project -- --ignored --test-threads=1 ethlib_invariant
 	cd tests/erc20 && ! ../../target/release/tarn audit --ethlib 0x00 > out/ethlib.log 2>&1
 	grep -q 'runtime mismatch at byte 0' tests/erc20/out/ethlib.log
 
