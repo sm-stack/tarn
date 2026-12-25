@@ -166,39 +166,39 @@ end Does
 /-! ### Arithmetic -/
 
 @[tx_vc_rule]
-theorem gives_add128 {a b : U256} : Gives (add128 a b) fun c => c.val = a.val + b.val ∧ c.val ≤ MAX128.val :=
-  Gives.add.bind fun _ h => .req fun fits => .done ⟨h,of_decide_eq_true fits⟩
-@[tx_vc_rule] theorem gives_toUint128 {x : U256} : Gives (toUint128 x) fun y => y.val = x.val ∧ x.val ≤ MAX128.val :=
+theorem yields_add128 {a b : U256} : Yields (add128 a b) fun c => c.val = a.val + b.val ∧ c.val ≤ MAX128.val :=
+  Yields.add.bind fun _ h => .req fun fits => .done ⟨h,of_decide_eq_true fits⟩
+@[tx_vc_rule] theorem yields_toUint128 {x : U256} : Yields (toUint128 x) fun y => y.val = x.val ∧ x.val ≤ MAX128.val :=
   .req fun fits => .done ⟨rfl,of_decide_eq_true fits⟩
-@[tx_vc_rule] theorem gives_zeroFloorSub {x y : U256} : Gives (zeroFloorSub x y) fun c => c.val = x.val - y.val := by
+@[tx_vc_rule] theorem yields_zeroFloorSub {x y : U256} : Yields (zeroFloorSub x y) fun c => c.val = x.val - y.val := by
   unfold zeroFloorSub
   split
-  · exact Gives.sub.mono fun _ h => h.2
+  · exact Yields.sub.mono fun _ h => h.2
   · rename_i h
     exact .done (Nat.sub_eq_zero_of_le (Nat.le_of_not_lt h)).symm
 
-instance {a b : U256} : Quiet (add128 a b) := by unfold add128; infer_instance
-instance {a : U256} : Quiet (toUint128 a) := by unfold toUint128; infer_instance
-instance {a b : U256} : Quiet (zeroFloorSub a b) := by unfold zeroFloorSub; infer_instance
-instance {a b c : U256} : Quiet (mulDivDown a b c) := by unfold mulDivDown; infer_instance
-instance {a b c : U256} : Quiet (mulDivUp a b c) := by unfold mulDivUp; infer_instance
-instance {a b : U256} : Quiet (wMulDown a b) := by unfold wMulDown; infer_instance
-instance {a b : U256} : Quiet (wDivDown a b) := by unfold wDivDown; infer_instance
-instance {a b : U256} : Quiet (wDivUp a b) := by unfold wDivUp; infer_instance
-instance {a b : U256} : Quiet (wTaylorCompounded a b) := by unfold wTaylorCompounded; infer_instance
-instance {a b c : U256} : Quiet (toSharesDown a b c) := by unfold toSharesDown; infer_instance
-instance {a b c : U256} : Quiet (toSharesUp a b c) := by unfold toSharesUp; infer_instance
-instance {a b c : U256} : Quiet (toAssetsDown a b c) := by unfold toAssetsDown; infer_instance
-instance {a b c : U256} : Quiet (toAssetsUp a b c) := by unfold toAssetsUp; infer_instance
-instance : Quiet now := by unfold now timestamp; infer_instance
-instance : Quiet now128 := by unfold now128 timestamp; infer_instance
-instance {m : At Market} : Quiet (Market.state m) := by unfold Market.state; infer_instance
-instance {a : U256} : Quiet (incentive a) := by unfold incentive; infer_instance
-instance {p : MarketParams} {m : At Market} {q : At Position} {a b : U256} : Quiet (healthyAt p m q a b) := by
+instance {a b : U256} : OnlyReads (add128 a b) := by unfold add128; infer_instance
+instance {a : U256} : OnlyReads (toUint128 a) := by unfold toUint128; infer_instance
+instance {a b : U256} : OnlyReads (zeroFloorSub a b) := by unfold zeroFloorSub; infer_instance
+instance {a b c : U256} : OnlyReads (mulDivDown a b c) := by unfold mulDivDown; infer_instance
+instance {a b c : U256} : OnlyReads (mulDivUp a b c) := by unfold mulDivUp; infer_instance
+instance {a b : U256} : OnlyReads (wMulDown a b) := by unfold wMulDown; infer_instance
+instance {a b : U256} : OnlyReads (wDivDown a b) := by unfold wDivDown; infer_instance
+instance {a b : U256} : OnlyReads (wDivUp a b) := by unfold wDivUp; infer_instance
+instance {a b : U256} : OnlyReads (wTaylorCompounded a b) := by unfold wTaylorCompounded; infer_instance
+instance {a b c : U256} : OnlyReads (toSharesDown a b c) := by unfold toSharesDown; infer_instance
+instance {a b c : U256} : OnlyReads (toSharesUp a b c) := by unfold toSharesUp; infer_instance
+instance {a b c : U256} : OnlyReads (toAssetsDown a b c) := by unfold toAssetsDown; infer_instance
+instance {a b c : U256} : OnlyReads (toAssetsUp a b c) := by unfold toAssetsUp; infer_instance
+instance : OnlyReads now := by unfold now timestamp; infer_instance
+instance : OnlyReads now128 := by unfold now128 timestamp; infer_instance
+instance {m : At Market} : OnlyReads (Market.state m) := by unfold Market.state; infer_instance
+instance {a : U256} : OnlyReads (incentive a) := by unfold incentive; infer_instance
+instance {p : MarketParams} {m : At Market} {q : At Position} {a b : U256} : OnlyReads (healthyAt p m q a b) := by
   unfold healthyAt; infer_instance
-instance {a b : Address} : Quiet (senderAuthorized a b) := by unfold senderAuthorized; infer_instance
-instance : Quiet onlyOwner := by unfold onlyOwner; infer_instance
-instance {d e : List Nat} : Quiet (answered d e) := by unfold answered; infer_instance
+instance {a b : Address} : OnlyReads (senderAuthorized a b) := by unfold senderAuthorized; infer_instance
+instance : OnlyReads onlyOwner := by unfold onlyOwner; infer_instance
+instance {d e : List Nat} : OnlyReads (answered d e) := by unfold answered; infer_instance
 
 /-! ### The words of the market -/
 
@@ -511,7 +511,7 @@ theorem setAuthorizationWithSig_keeps {a : Authorization} {g : Signature}
   dsimp only [tx_field]
   refine .assoc (.step fun _ => .assoc (.req fun _ => .assoc ?_))
   refine .theSlot (q := nonceAt cd a.authorizer.val) (fun _ => rfl) fun used => ?_
-  refine .assoc (.gives Gives.add fun next more => .assoc (.req fun _ => .assoc (.assoc ?_)))
+  refine .assoc (.yields Yields.add fun next more => .assoc (.req fun _ => .assoc (.assoc ?_)))
   refine .look (v := nonceAt cd a.authorizer.val) (fun _ =>
       rfl) (.write (P' := Mid w w.market (· ≤ ·)) (fun s ⟨i,e⟩ => ?_) ?_)
   · rcases at_ with same | free
@@ -733,7 +733,7 @@ private theorem after {k : α → Tx (List Nat)} (h : ∀ a t, Run.wp allowed (k
   | pure a t => exact h a t
   | ask q t f ih => exact fun a _ => ih a
   | _ => trivial
-private theorem reading [q : Quiet x] {k : α → Tx (List Nat)} (h : ∀ a, Run.wp allowed (k a cd s) (Returned P)) :
+private theorem reading [q : OnlyReads x] {k : α → Tx (List Nat)} (h : ∀ a, Run.wp allowed (k a cd s) (Returned P)) :
     Run.wp allowed ((x >>= k) cd s) (Returned P) := by
   rw [Tx.bind_apply]
   rcases q.ends cd s with ⟨a,_,e⟩ | ⟨e,e'⟩ | e
@@ -811,16 +811,16 @@ private theorem wp_replyWord {allowed : Allowed} {cd : TxCall} {s : Own} {d : Li
 section
 variable {cd : TxCall} {s : Own} {p : MarketParams} {m q price : Nat} {P : Own → Prop}
 
-private theorem gives_toAssetsUp {x a n : U256} :
-    Gives (toAssetsUp x a n) fun c => c.val = (x.val * (a.val + 1) + (n.val + 1000000 - 1)) / (n.val + 1000000) :=
-  Gives.add.bind fun _ e => Gives.add.bind fun _ f => by
+private theorem yields_toAssetsUp {x a n : U256} :
+    Yields (toAssetsUp x a n) fun c => c.val = (x.val * (a.val + 1) + (n.val + 1000000 - 1)) / (n.val + 1000000) :=
+  Yields.add.bind fun _ e => Yields.add.bind fun _ f => by
     rename_i y z
-    have := Gives.mulDivUp (a := x) (b := y) (c := z)
+    have := Yields.mulDivUp (a := x) (b := y) (c := z)
     rw [e, f] at this
     exact this
 
 /-- The word that an action gives, under what is known of it. -/
-private theorem given {α : Type} {allowed : Allowed} {x : Tx α} {φ : α → Prop} {k : α → Tx (List Nat)} (g : Gives x φ)
+private theorem given {α : Type} {allowed : Allowed} {x : Tx α} {φ : α → Prop} {k : α → Tx (List Nat)} (g : Yields x φ)
     (h : ∀ a, φ a → Run.wp allowed (k a cd s) (Returned P)) : Run.wp allowed ((x >>= k) cd s) (Returned P) := by
   rw [Tx.bind_apply]
   rcases g cd s with ⟨a,f,e⟩ | ⟨e,e'⟩ | e
@@ -867,9 +867,9 @@ private theorem judged {allowed : Allowed} {k : Bool → Tx (List Nat)} {shares 
   simp only [Tx.bind_assoc]
   refine Ran.wp (v := ⟨borrowAssets s m,Nat.lt_of_le_of_lt Nat.and_le_right (by decide)⟩) rfl ?_
   refine Ran.wp (v := ⟨borrowTotal s m,Nat.lt_of_le_of_lt Nat.and_le_right (by decide)⟩) rfl ?_
-  refine given gives_toAssetsUp fun owed e1 => ?_
+  refine given yields_toAssetsUp fun owed e1 => ?_
   refine Ran.wp (v := ⟨collateral s q,Nat.lt_of_le_of_lt Nat.and_le_right (by decide)⟩) rfl ?_
-  refine given Gives.mulDivDown fun value e2 => given Gives.mulDivDown fun most e3 => ?_
+  refine given Yields.mulDivDown fun value e2 => given Yields.mulDivDown fun most e3 => ?_
   have same : decide (owed ≤ most) = decide (debt s m q ≤ limit s q unit.val p.lltv.val) := by
     have a : owed.val = debt s m q := by rw [e1, e]; rfl
     have b : most.val = limit s q unit.val p.lltv.val := by rw [e3, e2]; rfl
@@ -1992,10 +1992,10 @@ theorem trusts {who : Address} {f : Unit → Tx β} (g : Trusted cd s who → Do
 end Does
 
 /-- Who owes nothing is healthy. -/
-private theorem gives_healthyAt {p : MarketParams} {m : At Market} {q : At Position} {shares price : U256} :
-    Gives (healthyAt p m q shares price) fun ok => shares.val = 0 → ok = true := by
+private theorem yields_healthyAt {p : MarketParams} {m : At Market} {q : At Position} {shares price : U256} :
+    Yields (healthyAt p m q shares price) fun ok => shares.val = 0 → ok = true := by
   unfold healthyAt
-  refine .step fun _ => .step fun total => .bind gives_toAssetsUp fun owed e => .step fun _ => .step fun _ =>
+  refine .step fun _ => .step fun total => .bind yields_toAssetsUp fun owed e => .step fun _ => .step fun _ =>
       .step fun _ =>
     .done fun none => decide_eq_true ?_
   show owed.val ≤ _
@@ -2077,7 +2077,7 @@ private theorem Does.unhealthy {β : Type} {f : Unit → Tx β} {T : β → Own 
     {m : At Market} {q : At Position} {shares price : U256} {e : List Nat}
     (g : shares.val ≠ 0 → Does I cd P (f ()) T) :
     Does I cd P (healthyAt ps m q shares price >>= fun ok => Core.req (!ok) e >>= f) T :=
-  .gives gives_healthyAt fun ok h => .req fun no => g fun z => by rw [h z] at no; cases no
+  .yields yields_healthyAt fun ok h => .req fun no => g fun z => by rw [h z] at no; cases no
 
 include closed low in
 theorem accrue_does : Does I cd I (accrue (paramsOf cd) (wordOf cd) ⟨marketOf cd⟩) fun _ => I := by
@@ -2374,7 +2374,7 @@ theorem setAuthorizationWithSig_does {g : Signature} (gv : g.v.val = cd.toCall 1
     Morpho.isAuthorized.set
   dsimp only [tx_field]
   refine .assoc (.step fun _ => .assoc (.req fun _ => .assoc (.step fun used => ?_)))
-  refine .assoc (.gives Gives.add fun next more => .assoc (.req fun _ => .assoc (.assoc ?_)))
+  refine .assoc (.yields Yields.add fun next more => .assoc (.req fun _ => .assoc (.assoc ?_)))
   refine .look (v := nonceAt cd (Address.ofWord (cd.toCall 4)).val) (fun _ => rfl)
     (.write (P' := fun t => t.slot = (s.sstore (nonceAt cd (Address.ofWord (cd.toCall 4)).val) next.val).slot)
       (fun _ e => e ▸ rfl) ?_)
