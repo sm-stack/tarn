@@ -2,4 +2,3 @@ kind = "tx"
 name = "v3math"
 entry = "dispatch"
 optimizer_runs = 200
-opt = "size"

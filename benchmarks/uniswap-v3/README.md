@@ -123,9 +123,67 @@ How to read them:
   and that of 256 bits 38.4% and not 64.5%.
 - The code is 71% longer. A function that others call is written out in each
   of them here, and `mulDiv` is in seven of the 15 methods. solc has it once.
-- `opt = "size"` finds shared bodies that would bring the runtime to 7,468
-  bytes. The checker refuses the certificate for that code, so the build falls
-  back to the one for gas, of 9,395 bytes, and every figure here is of that.
+- Every figure here is of the default build, for gas. The one for size is
+  [below](#the-build-for-size).
+
+### The build for size
+
+`tarn build --opt size` builds and proves the same source with the fewest bytes.
+Code that the methods have in common is there once and is jumped to:
+
+| Osaka | Tarn, default | Tarn, `--opt size` | Against the default | Lower B1 | `--opt size` against B1 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| mulDiv, of 256 bits | **203** | 242 | +19.2% | 572 | -57.7% |
+| mulDiv, of 512 bits | **552** | 597 | +8.2% | 818 | -27.0% |
+| mulDivRoundingUp, of 512 bits | **613** | 721 | +17.6% | 745 | -3.2% |
+| mulDiv, too large, reverts | **184** | **184** | 0 | 536 | -65.7% |
+| divRoundingUp | **158** | 170 | +7.6% | 277 | -38.6% |
+| mostSignificantBit | **195** | 207 | +6.2% | 780 | -73.5% |
+| leastSignificantBit | **228** | 240 | +5.3% | 825 | -70.9% |
+| getSqrtRatioAtTick, 0 | **1,045** | 1,104 | +5.6% | 1,049 | +5.2% |
+| getSqrtRatioAtTick, 60 | **1,109** | 1,288 | +16.1% | 1,231 | +4.6% |
+| getSqrtRatioAtTick, -200040 | **1,173** | 1,472 | +25.5% | 1,314 | +12.0% |
+| getSqrtRatioAtTick, 524287 | **1,329** | 1,898 | +42.8% | 1,664 | +14.1% |
+| getTickAtSqrtRatio, between two ticks | **2,088** | 2,363 | +13.2% | 2,400 | -1.5% |
+| getTickAtSqrtRatio, at a tick | **2,084** | 2,329 | +11.8% | 2,382 | -2.2% |
+| getNextSqrtPriceFromInput, token0 | **705** | 810 | +14.9% | 1,178 | -31.2% |
+| getNextSqrtPriceFromInput, token1 | **480** | 569 | +18.5% | 904 | -37.1% |
+| getNextSqrtPriceFromOutput, token0 | **729** | 834 | +14.4% | 1,338 | -37.7% |
+| getNextSqrtPriceFromOutput, token1 | **533** | 628 | +17.8% | 938 | -33.0% |
+| getAmount0Delta, rounded up | **733** | 838 | +14.3% | 940 | -10.9% |
+| getAmount1Delta, rounded up | **583** | 672 | +15.3% | 895 | -24.9% |
+| getAmount0Delta, signed | **849** | 992 | +16.8% | 1,107 | -10.4% |
+| getAmount1Delta, signed | **675** | 824 | +22.1% | 709 | +16.2% |
+| addDelta, more | 503 | 586 | +16.5% | **465** | +26.0% |
+| addDelta, less | 572 | 655 | +14.5% | **486** | +34.8% |
+| computeSwapStep, input to the target, token1 | **1,811** | 2,014 | +11.2% | 2,220 | -9.3% |
+| computeSwapStep, input to the target, token0 | **1,834** | 1,993 | +8.7% | 2,163 | -7.9% |
+| computeSwapStep, input ends, token1 | **2,103** | 2,345 | +11.5% | 2,660 | -11.8% |
+| computeSwapStep, input ends, token0 | **2,567** | 2,764 | +7.7% | 3,006 | -8.1% |
+| computeSwapStep, output to the target, token1 in | **1,744** | 1,920 | +10.1% | 2,087 | -8.0% |
+| computeSwapStep, output ends, token1 in | **2,576** | 2,817 | +9.4% | 3,159 | -10.8% |
+| computeSwapStep, output ends, token0 in | **2,217** | 2,404 | +8.4% | 2,543 | -5.5% |
+| Runtime bytes of the 15 methods | 9,395 | 7,158 | -23.8% | **5,506** | +30.0% |
+
+- 29 of the 30 rows cost more than in the default build, by 5.3% to 42.8%. The
+  other one reverts and costs the same.
+- Seven rows lose to solc, for two in the default build: `getSqrtRatioAtTick`
+  at all four ticks, the signed `getAmount1Delta` and both of `addDelta`. The
+  gas is as called, with the entry.
+- The code is still 30% longer than solc's.
+- So the default is what a pool should have as long as its code fits. What
+  could give both is one copy of `mulDiv` for the seven methods that have it,
+  with its arguments passed on the stack. That is not there yet. The sharing
+  above finds only code that was laid out alike.
+
+To reproduce it, after `make reference`:
+
+```sh
+tarn build --opt size
+forge test --match-path "test/upstream/Math.t.sol" -vv
+```
+
+`make compare` builds the default again before it measures.
 
 ### The entries
 
@@ -212,7 +270,7 @@ together.
 
 | Stage | Time | Peak memory |
 | --- | ---: | ---: |
-| `tarn build --no-verify` | 196 s | 1,989 / 2,251 MB |
+| `tarn build --no-verify` | 133 s | 2,059 / 2,244 MB |
 | `tarn build --proof-only` | 224 s | 3,247 / 3,356 MB |
 | `lake build +FullMathProof` | 2 s | 1,387 / 1,446 MB |
 | `leanchecker --fresh FullMathProof` | 66 s | 1,515 / 1,570 MB |
@@ -233,7 +291,7 @@ together.
 
 ### What is there for the compiler
 
-Four things are here because of what Tarn cannot do yet, and not for Uniswap.
+Three things are here because of what Tarn cannot do yet, and not for Uniswap.
 None of them is trusted: the theorem is about the source as it stands.
 
 | What | Where | Why, and until when |
@@ -241,7 +299,6 @@ None of them is trusted: the theorem is about the source as it stands.
 | `set_option maxRecDepth 1000000 in` before `tx_dispatch` | [Main.lean](formal/Main.lean) | Lets Lean's elaborator recurse as deep as these 15 methods need. By default and at 16,000, which other projects here set, it stops with "maximum recursion depth has been reached". It changes no check of the kernel |
 | `once`, a division by 1, in 46 places | [FullMath.lean](formal/FullMath.lean) and three files of `V3/` | **A temporary workaround.** The reader writes a `let` out at each use, and what a checked operation returns has a name. Each stays in the code for 8 gas with its PUSH. All are to go once the reader (`Reader.lean`, `Link.named`) keeps the name of a word |
 | The shape of `computeSwapStep` | [SwapMath.lean](formal/V3/SwapMath.lean) | The original has a branch for each kind of step. The proof is cut only at the branches a method begins with, and one `tidyCheck` of that shape took more than 4 GB. So the two kinds share their steps here, and what differs is a flag |
-| `opt = "size"` | [Tarn.toml](Tarn.toml) | **Not in effect.** The build finds 7,468 bytes, its proof is refused, and it falls back to the build for gas, of 9,395 bytes. Every figure here is of that one |
 
 ## Reproduce
 
