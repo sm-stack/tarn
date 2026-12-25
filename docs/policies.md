@@ -108,7 +108,8 @@ and depth back. For a stateful project `tarn audit --ethlib` proves `succeeds`:
 whatever the gas, a frame that succeeds did what the source does. For ecrecover
 it checks that a failed call ends in a revert, and `settles` names that end. It
 refuses a code that can reach another closed call unless you accept the
-assumption about its answer with `--ethlib=assume`. How much gas is enough is not proved there either.
+assumption about its answer with `--ethlib=assume`. How much gas is enough is
+not proved there either.
 
 Test the gas you forward, as with any contract.
 
