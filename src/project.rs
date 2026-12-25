@@ -19,6 +19,7 @@ mod interface;
 mod keep;
 mod lakefile;
 mod liveness;
+mod objects;
 mod optimize;
 mod origin;
 pub(crate) use optimize::{broken, refusal};
@@ -1108,6 +1109,7 @@ fn execute(args: &[String]) -> Result<()> {
         Some(cli::Look::Claim(claim)) => return claim.execute(),
         Some(cli::Look::Package(module)) => {
             lakefile::check(Path::new("."))?;
+            objects::clear(Path::new("."), &tx::kept(None, &[module])?)?;
             return inspect::tx(module);
         }
         _ => {}
@@ -1119,6 +1121,9 @@ fn execute(args: &[String]) -> Result<()> {
             _ => return Err(usage("expected audit --tx <entry> <runtime.hex> [--raw-entry]")),
         };
         let supplied = audit::input(runtime)?;
+        lakefile::check(Path::new("."))?;
+        objects::clear(Path::new("."), &tx::kept(None, &["Main"])?)?;
+        clone::renew(Path::new("."), false)?;
         return audit::tx(entry, raw, audit::Claim { code: &supplied, embedded: &[], immutables: 0, creation: None, files: &["Witness".into(), "Creation".into()], export: false }, true).map(drop);
     }
     match (cmd, rest) {

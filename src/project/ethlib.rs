@@ -627,6 +627,9 @@ pub(super) fn audit(sources: &Sources, target: Target, invariant: Option<&Invari
     }
     let configured = || lakefile::bridged(dir, &sources.library, &bridge(&sources.library));
     configured()?;
+    // An object of these modules says what the source says only if it was
+    // compiled from it.
+    objects::clear(dir, &[])?;
     write("EthlibAudit.lean", &text)?;
     let beside = format!("{}.lean", invariant::MODULE);
     match &kept {

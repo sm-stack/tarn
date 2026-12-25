@@ -292,6 +292,20 @@ const BUILT: &str = "join_after.built";
 /// There too: the digest of the source and the files of the last export.
 const EXPORTED: &str = ".lake/exported";
 
+/// The modules whose objects an audit keeps (`objects.rs`): those with the
+/// long proofs, unless what it compiles from the modules `roots` imports one.
+/// Called in `formal/`.
+pub(super) fn kept(namespace: Option<&str>, roots: &[&str]) -> Result<Vec<String>> {
+    let within = |name: &str| namespace.map_or(name.to_owned(), |space| format!("{space}.{name}"));
+    let kept = vec!["Statements".to_owned(), within("Witness"), within("Creation")];
+    let texts = lean_sources(Path::new("."))?.into_iter()
+        .map(|path| fs::read_to_string(&path).map(|text| (path, text)))
+        .collect::<std::io::Result<Vec<_>>>()?;
+    let read = needed(&texts, roots);
+    let reached = kept.iter().any(|name| read.contains(&&Path::new(".").join(audit::module_path(name))));
+    Ok(if reached { vec![] } else { kept })
+}
+
 /// Lake does not know that Main reads `join_after`: after a change of the
 /// key Main is built again.
 fn renew(lake: &Path, key: &str) -> Result<()> {
@@ -315,17 +329,17 @@ fn moved(lake: &Path, key: &str) -> Option<String> {
     (built != key).then(|| "Tarn.toml has another `join_after` than at the last build. Run `tarn build` again.".into())
 }
 
-/// Those of `sources` that Main and Statements can import, directly or not. A
+/// Those of `sources` that the modules `roots` can import, directly or not. A
 /// module whose name stands in a comment as a word of its own counts too, and
 /// so does one whose name is no plain identifier: at worst a build is repeated.
-fn needed(sources: &[(PathBuf, String)]) -> Vec<&PathBuf> {
+fn needed<'a>(sources: &'a [(PathBuf, String)], roots: &[&str]) -> Vec<&'a PathBuf> {
     let module = |path: &Path| -> String {
         let parts: Vec<_> = path.with_extension("").iter().map(|p| p.to_string_lossy().into_owned()).filter(|p| p != ".").collect();
         parts.join(".")
     };
     let plain = |name: &str| name.chars().all(|c| c.is_alphanumeric() || matches!(c, '_' | '.' | '\''));
     let names: Vec<_> = sources.iter().map(|s| module(&s.0)).collect();
-    let mut found: Vec<_> = names.iter().map(|name| matches!(name.as_str(), "Main" | "Statements") || !plain(name)).collect();
+    let mut found: Vec<_> = names.iter().map(|name| roots.contains(&name.as_str()) || !plain(name)).collect();
     let mut work: Vec<_> = (0..names.len()).filter(|&i| found[i]).collect();
     while let Some(i) = work.pop() {
         let text = ["--", "/-", "-/", "«", "»"].iter().fold(sources[i].1.clone(), |text, mark| {
@@ -367,6 +381,9 @@ impl TxProject {
         self.allow_oversize = o.allow_oversize;
         env::set_current_dir("formal").map_err(|e| format!("cannot enter formal/, the Lake package of the project: {e}"))?;
         lakefile::check(Path::new("."))?;
+        if cmd == "audit" {
+            self.recompile(look.as_ref(), target.is_some())?;
+        }
         renew(Path::new(".lake"), &self.join_key())?;
         progress::announce(Path::new("."));
         let done = match (cmd, look, target) {
@@ -390,6 +407,26 @@ impl TxProject {
             (Err(e), Some(said)) if matches!(cmd, "build" | "audit") && !e.is::<diag::Failure>() => Err(format!("{e}\n{said}").into()),
             (done, _) => done,
         }
+    }
+
+    /// Remove the objects that this audit is to have compiled from the sources.
+    fn recompile(&self, look: Option<&cli::Look>, bridge: bool) -> Result<()> {
+        match look {
+            None => {
+                // The modules of the bridge import Statements. Else what the
+                // audit reads of the source is Main.
+                self.clear(&[if bridge { "Statements" } else { "Main" }])?;
+                clone::renew(Path::new("."), bridge)
+            }
+            // What only prints does not wait for the library.
+            Some(cli::Look::Summary(Some(module))) => self.clear(&[module]),
+            Some(_) => self.clear(&["Main"]),
+        }
+    }
+
+    /// Remove the project's objects before the modules `roots` are compiled.
+    pub(super) fn clear(&self, roots: &[&str]) -> Result<()> {
+        objects::clear(Path::new("."), &kept(self.namespace.as_deref(), roots)?)
     }
 
     /// What of the keys about gas and bytes does not go together.
@@ -478,7 +515,7 @@ impl TxProject {
         let texts = lean_sources(Path::new("."))?.into_iter()
             .map(|path| fs::read_to_string(&path).map(|text| (path, text)))
             .collect::<std::io::Result<Vec<_>>>()?;
-        for path in needed(&texts) {
+        for path in needed(&texts, &["Main", "Statements"]) {
             if !made.contains(path) {
                 key.file(path)?;
             }
@@ -902,7 +939,7 @@ mod tests {
         ];
         let of = |files: &[(&str, &str)]| -> Vec<String> {
             let sources: Vec<_> = files.iter().map(|(path, text)| (PathBuf::from(path), text.to_string())).collect();
-            needed(&sources).iter().map(|path| path.display().to_string()).collect()
+            needed(&sources, &["Main", "Statements"]).iter().map(|path| path.display().to_string()).collect()
         };
         let mut imported = files;
         imported[5].1 = "import Spec\n";

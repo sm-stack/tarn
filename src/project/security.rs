@@ -1250,6 +1250,73 @@ fn a_module_is_audited_only_from_the_source_that_lake_compiles() {
     }
 }
 
+/// The files of a compiled Main, other than its trace.
+const COMPILED: [&str; 7] = ["lib/lean/Main.olean", "lib/lean/Main.olean.hash", "lib/lean/Main.ilean",
+    "lib/lean/Main.ilean.hash", "ir/Main.c", "ir/Main.c.hash", "ir/Main.setup.json"];
+
+/// Whoever sends a project may send `.lake` with it. Lake takes an object
+/// whose trace fits the source, so an audit has to compile the source itself.
+#[test]
+fn an_object_that_was_not_compiled_from_the_source_is_not_audited() {
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    // The runtime `5f5ff3` returns nothing, and the source seems to say 1.
+    let tmp = tx_statements(ENDS, "import Witness", ENDS_PROOF);
+    let root = tmp.path();
+    let formal = root.join("formal");
+    let build = formal.join(".lake/build");
+    let main = formal.join("Main.lean");
+    fs::write(formal.join("Spec.lean"), "import Main\ntheorem Spec.nothing : dispatch = pure [] := rfl\n").unwrap();
+    let lakefile = fs::read_to_string(formal.join("lakefile.toml")).unwrap();
+    fs::write(formal.join("lakefile.toml"), lakefile.replace("'Witness'", "'Witness','Spec'")).unwrap();
+    let lake = |args: &[&str]| {
+        let out = Command::new("lake").current_dir(&formal).args(args).output().unwrap();
+        (out.status.success(), String::from_utf8_lossy(&[out.stdout, out.stderr].concat()).into_owned())
+    };
+    let stamp = |file: &str| fs::metadata(build.join("lib/lean").join(file)).unwrap().modified().unwrap();
+
+    // An honest tree passes, and its long proofs are not compiled twice.
+    tarn(root, &["build", "--proof-only"], true);
+    let library = Path::new("formal/.lake/build/lib/lean/Tarn/Lang.olean");
+    let shared = fs::metadata(library).unwrap().modified().unwrap();
+    let before = ["Main.olean", "Statements.olean", "Witness.olean"].map(stamp);
+    let log = tarn(root, &["audit"], true);
+    assert!(log.contains("fresh Tx replay passed") && log.contains("formal (path; library objects not rebuilt)"), "{log}");
+    let after = ["Main.olean", "Statements.olean", "Witness.olean"].map(stamp);
+    assert!(before[0] < after[0] && before[1..] == after[1..], "{before:?} {after:?}");
+    assert_eq!(fs::metadata(library).unwrap().modified().unwrap(), shared);
+    let (ok, log) = lake(&["build", "Spec"]);
+    assert!(ok, "{log}");
+
+    // The objects of that source below another, with the trace of the other.
+    let kept: Vec<_> = COMPILED.iter().map(|file| fs::read(build.join(file)).unwrap()).collect();
+    let trace = build.join("lib/lean/Main.trace");
+    let own = fs::read_to_string(&trace).unwrap();
+    fs::write(&main, ENDS.replace("pure []", "pure [1]")).unwrap();
+    assert!(lake(&["build", "+Main"]).0);
+    let hash = |text: &str| text.split_once("\"depHash\":").unwrap().1.split('"').nth(1).unwrap().to_owned();
+    let other = hash(&fs::read_to_string(&trace).unwrap());
+    let plant = || {
+        for (file, bytes) in COMPILED.iter().zip(&kept) {
+            fs::write(build.join(file), bytes).unwrap();
+        }
+        fs::write(&trace, own.replace(&hash(&own), &other)).unwrap();
+    };
+    assert_ne!(other, hash(&own));
+
+    plant();
+    // Lake finds nothing to do.
+    let (ok, log) = lake(&["build", "--no-build", "+Statements", "+Spec"]);
+    assert!(ok, "the planted objects do not pass for Lake's: {log}");
+    let log = tarn(root, &["audit"], false);
+    assert!(log.contains("Statements.lean") && !log.contains("fresh Tx replay passed"), "{log}");
+    plant();
+    let log = tarn(root, &["audit", "--claim", "Spec.nothing"], false);
+    assert!(log.contains("Spec.lean:2") && !log.contains("Claim Spec.nothing"), "{log}");
+    plant();
+    let log = tarn(&formal, &["audit", "--tx", "dispatch", "0x5f5ff3", "--raw-entry"], false);
+    assert!(log.contains("Statements.lean") && !log.contains("fresh Tx replay passed"), "{log}");
+}
+
 /// Every call of Lake goes through `lake_command`: without its flag an update
 /// may write a dependency's toolchain into the project and have elan run it.
 #[cfg(unix)]

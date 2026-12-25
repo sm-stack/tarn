@@ -1043,7 +1043,8 @@ away from builds you do not trust. `tarn audit` still compares the sources
 to its pins and replays the compiled files of the store in a fresh kernel.
 It does not compile them again. For an audit that starts from the sources,
 let `TARN_STORE` name an empty directory, or run with `TARN_STORE=0` in a
-checkout without `.tarn`.
+checkout without `.tarn`. Remove `.tarn` in any case where others built it: the
+audit of a stateless project takes the objects there that Lake finds up to date.
 
 Stateful projects declare the library in their own `formal/lakefile.toml`
 and do not use the store. An entry has only those modules under `Tarn/Tx`
@@ -1273,6 +1274,11 @@ tarn audit
   that reverted.
 - `tarn audit` replays every proof afresh, which takes a minute or more. The last
   line says `fresh Tx replay passed`. Run it before you deploy or share the bytes.
+  It first removes what Lake compiled of your project, except the generated
+  modules and `Statements`, whose proofs it checks anyway. So the next build
+  compiles your `Spec` again. The line above the last names the library. One from
+  git is compared with its commit and compiled again, which takes minutes. One
+  that is a path is used as it was built.
 
 The first command that builds also compiles the Tarn library, if that was not
 done yet. This may take a few minutes, and `tarn` shows each module as it is
