@@ -3,6 +3,7 @@ import Bridge.Create
 import Bridge.Drive
 import Bridge.RecoverExample
 import Bridge.Template
+import Bridge.Upheld
 
 open Osaka
 
@@ -491,6 +492,14 @@ example {cd s code t u g} {msg : Msg} {z : Frame} (ex : Tx.Execution cd s code m
 /-- info: 'Osaka.Tx.invariant_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Osaka.Tx.invariant_sound
+
+/-- info: 'Osaka.Tx.upheld_message' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.upheld_message
+
+/-- info: 'Osaka.Tx.upheld_frame' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.upheld_frame
 
 /-- info: 'Osaka.Tx.invariant_run' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
