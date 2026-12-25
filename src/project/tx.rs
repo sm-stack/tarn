@@ -621,7 +621,7 @@ impl TxProject {
     fn prove(&self, supplied: Option<Vec<u8>>, fresh: bool, export: bool) -> Result<(String, Vec<u8>, Option<Vec<u8>>)> {
         let created = self.constructor.is_some() && !Path::new("../out/Creation.hex").exists();
         if created || !Path::new("../out/Witness.hex").exists() {
-            audit::tx_main(&self.entry, self.raw_entry)?;
+            audit::tx_main(&self.entry, self.raw_entry, fresh)?;
             self.build(self.asked(&Default::default()))?;
         }
         let bytes = audit::input("../out/Witness.hex")?;

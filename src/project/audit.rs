@@ -417,6 +417,7 @@ fn tx_imports(root: &str, text: &str, core: &Path, sources: &[PathBuf]) -> Resul
 /// written: a macro or a delaborator of another package could change what that
 /// module says or how it is shown. `others` is as for `reached`.
 pub(super) fn spec_imports(module: &str, library: &Path, others: &[Other]) -> Result<()> {
+    imports::check(&[module], library, others, Path::new("."))?;
     let report = tx::probe(&[&format!("+{module}")], &reach(module))?;
     reached(module, &report, library, others, Path::new("."))
 }
@@ -502,8 +503,9 @@ fn imports(root: &str, text: &str, core: &Path, sources: &[PathBuf], frontend: b
 }
 
 // Scan the project, check the pins and where Lake finds `roots` and the
-// pinned files before it builds anything.
-fn tx_sources(entry: &str, roots: &[&str]) -> Result<PathBuf> {
+// pinned files before it builds anything. For an audit, `fresh`, also check
+// every module that the build would load, and return their names.
+fn tx_sources(entry: &str, roots: &[&str], fresh: bool) -> Result<(PathBuf, Vec<String>)> {
     if !entry.split('.').all(valid_name) {
         return Err("invalid Tx entry name".into());
     }
@@ -517,7 +519,9 @@ fn tx_sources(entry: &str, roots: &[&str]) -> Result<PathBuf> {
     library_hashes(&core, pins::TX)?;
     library_origins(&core, pins::TX)?;
     origin::check_own(roots.iter().copied())?;
-    Ok(core)
+    let library = core.parent().ok_or("missing Tarn package root")?;
+    let loaded = if fresh { imports::check(roots, library, &[], Path::new("."))? } else { vec![] };
+    Ok((core, loaded))
 }
 
 /// A constructor in Main and the code that runs it before the runtime.
@@ -590,8 +594,8 @@ fn tx_probe(entry: &str, raw: bool, core: &Path, supplied: Option<Claim>) -> Res
 
 // On a clean checkout there is no witness yet. Check Main before one is
 // generated or imported.
-pub(super) fn tx_main(entry: &str, raw: bool) -> Result<()> {
-    let core = tx_sources(entry, &["Main"])?;
+pub(super) fn tx_main(entry: &str, raw: bool, fresh: bool) -> Result<()> {
+    let (core, _) = tx_sources(entry, &["Main"], fresh)?;
     tx_probe(entry, raw, &core, None).map(|_| ())
 }
 
@@ -602,7 +606,7 @@ pub(super) fn tx(entry: &str, raw: bool, claimed: Claim, fresh: bool) -> Result<
     if fresh {
         deployable(supplied.len() + embedded.len() + 32 * immutables)?;
     }
-    let core = tx_sources(entry, &["Main", "Statements"])?;
+    let (core, _) = tx_sources(entry, &["Main", "Statements"], fresh)?;
     let witness = fs::read_to_string(module_path(&files[0]))?;
     compare(supplied, &literal(&witness)?)?;
     if let Some(c) = creation {
