@@ -272,9 +272,9 @@ What this does not cover:
 - `solvent`, `kept`, `nonce_rises` and `owner_stays` assume `Reentered`: all
   that a callee can do to Morpho's storage is to call Morpho, with calls that
   are `Clean`. That nobody else writes this storage is not proved here. The
-  [EthLib bridge](../../bridges/ethlib) proves it for other projects and
-  refuses this build: its scan cannot tell the STATICCALLs of the shared parts
-  from closed ones.
+  [EthLib bridge](../../bridges/ethlib) proves it for other projects. For this
+  one `tarn audit --ethlib` proves what
+  [these types](../../bridges/ethlib/audit/Morpho.lean) say of one frame.
 - That the slots at hand are distinct is a hypothesis: `Apart`, and `Clean`,
   which is also asked of each call that comes back in. The hash is a parameter
   of the model and no theorem speaks of Keccak-256 itself.
