@@ -18,6 +18,9 @@ Run these from the repository root with Lean v4.36.0.
 | `make rules` | Build, test, compare opcode tables and check rule suites |
 | `make check` | Rules, the example Makefiles, `benchmarks/erc20` and the tutorial |
 | `make check-morpho` | The build and the proofs of `benchmarks/morpho-blue`, outside `make check` |
+| `make check-bridge` | The [EthLib bridge](../../bridges/ethlib/README.md) and its examples, built and replayed |
+| `make check-ethlib`, `make check-ethlib-glamsterdam` | `tarn audit --ethlib` on the small stateful projects. CI runs both at night |
+| `make check-ethlib-morpho`, `make check-ethlib-morpho-glamsterdam` | The same on `benchmarks/morpho-blue`. No job runs them |
 | `make check-tutorial` | Each command of the stateful tutorial in the user guide |
 | `make check-tx` | The stateful projects alone, without Rust unit tests or examples |
 | `make check-smoke` | Parallel ignored project tests excluding the three full example suites and the tutorial |

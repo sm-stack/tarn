@@ -12,11 +12,14 @@
 # check-bridge  the bridge to EthLib and its examples, built and replayed
 #         with `leanchecker --fresh`, one fork after the other so that no
 #         replay holds both. Not part of check.
-# check-ethlib  `tarn audit --ethlib` on seven stateful projects, their
+# check-ethlib  `tarn audit --ethlib` on six small stateful projects, their
 #         theorems against types written by hand, and what it refuses.
-#         Run check-bridge and check-morpho first. Not part of check.
+#         Run check-bridge first. Not part of check: CI runs it at night.
 # check-ethlib-glamsterdam  the same with `--fork glamsterdam`, and on
 #         tests/pool as well.
+# check-ethlib-morpho, check-ethlib-morpho-glamsterdam  the same audit of
+#         benchmarks/morpho-blue, half an hour each. Run check-bridge and
+#         check-morpho first. No job of CI runs them.
 # check-morpho  the build and the proofs of benchmarks/morpho-blue, some 25
 #         minutes on one thread. Not part of check: CI has a job of its own
 #         for it.
@@ -101,7 +104,7 @@ export LEAN_NUM_THREADS ?= 2
 .PHONY: test-units test-project test-programs prepare-queue check-queue check-shard-tx-a check-shard-tx-b \
   check-shard-stateless check-shard-fixtures check-shards list-shards check-tx-gas check-morpho-code check-morpho-proof \
   check-univ3-code check-univ3-proof
-.PHONY: build test check-tx check-smoke check-abi check-tutorial check-bridge check-ethlib check-ethlib-glamsterdam check-morpho check-univ3 lean opcodes prepare rules check rerun $(addprefix check@,$(ALL) $(GOALS)) $(addprefix rerun@,$(ALL))
+.PHONY: build test check-tx check-smoke check-abi check-tutorial check-bridge check-ethlib check-ethlib-glamsterdam check-ethlib-morpho check-ethlib-morpho-glamsterdam check-morpho check-univ3 lean opcodes prepare rules check rerun $(addprefix check@,$(ALL) $(GOALS)) $(addprefix rerun@,$(ALL))
 
 build:
 	cargo build --release --workspace
@@ -144,30 +147,41 @@ check-bridge:
 	cd bridges/ethlib/examples && lake env leanchecker --fresh --verbose ExamplesCheck
 	cd bridges/ethlib/examples && lake env leanchecker --fresh --verbose ExamplesCheckGlamsterdam
 
-# `tarn audit --ethlib` on seven projects, each beside the types that
+# `tarn audit --ethlib` on six projects, each beside the types that
 # bridges/ethlib/audit writes by hand, and what it has to refuse. The other
-# witnesses are those that check-bridge and check-morpho build.
-# `ETHLIB_AUDITS=tests/permit:Permit` for one.
+# witnesses are those that check-bridge builds.
+# `ETHLIB_AUDITS=tests/permit:Permit` for one. The assumed audit of permit
+# comes first, since the other one has to leave its table for the mutants.
 ETHLIB_AUDITS := tests/erc20:Erc20 tests/router/vault:Vault tests/factory/factory:Factory tests/deployer:Deployer \
-  tests/permit:Permit tests/outline:Outline benchmarks/morpho-blue:Morpho
+  tests/permit:Permit tests/outline:Outline
+
+# $(1) projects, $(2) flags, $(3) package under out/, $(4) types.
+define ethlib_audit
+	set -e; for p in $(1); do d=$${p%%:*}; \
+	  (cd $$d && $(CURDIR)/target/release/tarn audit --ethlib $(2)); \
+	  (cd $$d/out/$(3) && lake env lean -M4096 $(CURDIR)/bridges/ethlib/$(4)/$${p##*:}.lean); done
+endef
+
 check-ethlib: build
 	for p in deployer permit outline; do $(MAKE) -C tests/$$p regen || exit 1; done
-	set -e; for p in $(ETHLIB_AUDITS); do d=$${p%%:*}; \
-	  (cd $$d && $(CURDIR)/target/release/tarn audit --ethlib); \
-	  (cd $$d/out/ethlib && lake env lean -M4096 $(CURDIR)/bridges/ethlib/audit/$${p##*:}.lean); done
 	cd tests/permit && ../../target/release/tarn audit --ethlib=assume
+	$(call ethlib_audit,$(ETHLIB_AUDITS),,ethlib,audit)
 	cd tests/erc20 && ! ../../target/release/tarn audit --ethlib 0x00 > out/ethlib.log 2>&1
 	grep -q 'runtime mismatch at byte 0' tests/erc20/out/ethlib.log
 
 # Both forks have a package of their own, so neither audit undoes the other.
 check-ethlib-glamsterdam: build
 	for p in deployer permit outline pool; do $(MAKE) -C tests/$$p regen || exit 1; done
-	set -e; for p in $(ETHLIB_AUDITS) tests/pool:Pool; do d=$${p%%:*}; \
-	  (cd $$d && $(CURDIR)/target/release/tarn audit --ethlib --fork glamsterdam); \
-	  (cd $$d/out/ethlib-glamsterdam && lake env lean -M4096 $(CURDIR)/bridges/ethlib/audit/glamsterdam/$${p##*:}.lean); done
 	cd tests/permit && ../../target/release/tarn audit --ethlib=assume --fork glamsterdam
+	$(call ethlib_audit,$(ETHLIB_AUDITS) tests/pool:Pool,--fork glamsterdam,ethlib-glamsterdam,audit/glamsterdam)
 	cd tests/erc20 && ! ../../target/release/tarn audit --ethlib --fork glamsterdam 0x00 > out/ethlib.log 2>&1
 	grep -q 'runtime mismatch at byte 0' tests/erc20/out/ethlib.log
+
+check-ethlib-morpho: build
+	$(call ethlib_audit,benchmarks/morpho-blue:Morpho,,ethlib,audit)
+
+check-ethlib-morpho-glamsterdam: build
+	$(call ethlib_audit,benchmarks/morpho-blue:Morpho,--fork glamsterdam,ethlib-glamsterdam,audit/glamsterdam)
 
 lean:
 	cd formal && lake build Tarn Test tarn-gen-worker +Tarn.Tx.Generate +Tarn.Tx.Constructor

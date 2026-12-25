@@ -87,6 +87,62 @@ jobs:
           test ! -e .tarn/.lake/packages
           cmp .tarn/out/gitproj2.hex ../gitproj/.tarn/out/gitproj.hex
 
+  # A change to the optimizer can leave a code that the scan of the bridge does
+  # not follow. check-bridge comes first: it builds three of the witnesses.
+  ethlib:
+    name: EthLib bridge & audits at both forks
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    env:
+      LEAN_NUM_THREADS: 2
+      CHECK_JOBS: 2
+      CARGO_BUILD_JOBS: 2
+      RAYON_NUM_THREADS: 2
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1
+        with:
+          version: v1.7.1
+
+      - name: Cache elan, the Lean library and the build of EthLib
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.elan
+            formal/.lake/build
+            bridges/ethlib/.lake/build
+          key: nightly-ethlib-${{ runner.os }}-${{ hashFiles('formal/lean-toolchain', 'formal/lakefile.toml', 'formal/Tarn/**/*.lean', 'bridges/ethlib/ethlib.pin', 'bridges/ethlib/Bridge/*.lean') }}
+          restore-keys: |
+            nightly-ethlib-${{ runner.os }}-
+
+      - name: Install elan (pinned) and Lean toolchain
+        run: |
+          if ! command -v elan >/dev/null 2>&1; then
+            curl -sSf https://raw.githubusercontent.com/leanprover/elan/58e8d545e33641f66dbcbd22c4283109e71757be/elan-init.sh \
+              | sh -s -- -y --no-modify-path --default-toolchain none
+          fi
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+          "$HOME/.elan/bin/elan" toolchain install "$(cat formal/lean-toolchain)"
+
+      - name: Fetch the pinned EthLib sources
+        run: bridges/ethlib/fetch.sh
+
+      - name: Build Tarn CLI and Lean library
+        run: |
+          make build
+          make lean
+
+      - name: Build and replay the bridge
+        run: /usr/bin/time -v make check-bridge
+
+      - name: Audit the small stateful projects at Osaka
+        run: /usr/bin/time -v make check-ethlib
+
+      - name: Audit them at Glamsterdam
+        run: /usr/bin/time -v make check-ethlib-glamsterdam
+
   benchmarks:
     name: Audit benchmark (${{ matrix.bench }})
     runs-on: ubuntu-latest

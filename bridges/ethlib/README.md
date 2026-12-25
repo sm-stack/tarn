@@ -63,11 +63,13 @@ frames that it is applied to are a package of their own in
 package that it writes to the project's `out/ethlib/`
 ([user guide](../../docs/user-guide.md#carry-the-theorem-to-ethereums-ethlib)).
 It refuses a bridge whose sources are not those that `tarn` was built with, and
-EthLib sources that are not the pinned commit. `make check-ethlib` runs it on seven
-projects and compares the generated theorems with types written by hand in
+EthLib sources that are not the pinned commit. `make check-ethlib` runs it on six
+small projects and compares the generated theorems with types written by hand in
 [audit](audit/Erc20.lean). With `--fork glamsterdam` the package is
 `out/ethlib-glamsterdam/`, and `make check-ethlib-glamsterdam` does the same
-on eight projects with [these types](audit/glamsterdam/Erc20.lean).
+on seven projects with [these types](audit/glamsterdam/Erc20.lean). CI runs both
+at night. `make check-ethlib-morpho` and `make check-ethlib-morpho-glamsterdam`
+are for `benchmarks/morpho-blue` alone and take half an hour each.
 
 Two of the projects, [tests/permit](audit/Permit.lean) and
 [benchmarks/morpho-blue](audit/Morpho.lean), call ecrecover. Their theorems have
