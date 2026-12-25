@@ -141,21 +141,30 @@ theorem wp_immutable {code ws : List Nat} (own : cd.chain.codeAt (cd.self % 2^16
 /-- An array element. An index past the end reverts with empty data, and so
     does a word that is no address. -/
 @[tx_wp] theorem wp_itemWord {xs : CallArray U256} {i : Nat} {k : U256 → Tx (List Nat)} :
-    wp allowed ((xs.item i >>= k) cd s) post ↔
+    wp allowed (((xs.item i).toTx >>= k) cd s) post ↔
       (i < xs.len → wp allowed (k ⟨cd.toCall (wadd xs.off (wmul 32 i)),cd.toCall.word_lt _⟩ cd s) post) ∧
       (xs.len ≤ i → post (.reverts [])) := by
   unfold CallArray.item
+  rw [View.bind_eq,View.need_eq]
   rw [wp_bind,wp_req,decide_eq_true_eq,decide_eq_false_iff_not,Nat.not_lt]; rfl
 
+private theorem read_address (off : Nat) : (Element.read off : View Address).toTx =
+    (Core.callWord off >>= fun x => Core.req (decide (x ≤ 2^160-1)) [] >>= fun _ => pure (Address.ofWord x)) := by
+  show View.toTx (_ >>= _) = _
+  rw [View.bind_eq,View.lift_word]
+  refine congrArg (_ >>= ·) (funext fun x => ?_)
+  rw [View.bind_eq,View.need_eq]; rfl
+
 @[tx_wp] theorem wp_itemAddress {xs : CallArray Address} {i : Nat} {k : Address → Tx (List Nat)} :
-    wp allowed ((xs.item i >>= k) cd s) post ↔
+    wp allowed (((xs.item i).toTx >>= k) cd s) post ↔
       (i < xs.len →
         (cd.toCall (wadd xs.off (wmul 32 i)) ≤ 2^160-1 →
           wp allowed (k (Address.ofWord (cd.toCall (wadd xs.off (wmul 32 i)))) cd s) post) ∧
         (2^160-1 < cd.toCall (wadd xs.off (wmul 32 i)) → post (.reverts []))) ∧
       (xs.len ≤ i → post (.reverts [])) := by
   unfold CallArray.item
-  rw [wp_bind,wp_req,decide_eq_true_eq,decide_eq_false_iff_not,Nat.not_lt]
+  rw [View.bind_eq,View.need_eq]
+  rw [wp_bind,wp_req,decide_eq_true_eq,decide_eq_false_iff_not,Nat.not_lt,read_address]
   change (_ → wp allowed (((Core.callWord _ >>= fun x => Core.req (decide (x ≤ 2^160-1)) [] >>= fun _ =>
     (pure (Address.ofWord x) : Tx Address)) >>= k) cd s) post) ∧ _ ↔ _
   rw [wp_bind,Core.callWord,wp_readCall,wp_bind,wp_req,decide_eq_true_eq,decide_eq_false_iff_not,Nat.not_le]; rfl

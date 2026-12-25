@@ -27,19 +27,6 @@ def argument (off : Nat) : Tx U256 := fun cd s =>
 /-- The ether sent with the call, as a word with a type. -/
 def received : Tx U256 := fun cd s => .pure ⟨callValue cd.toCall,Nat.mod_lt _ (by decide)⟩ s
 
-/-- What the ABI decoder asks of one array element. -/
-class Element (α : Type) where
-  read : Nat → Tx α
-
-instance : Element U256 := ⟨argument⟩
-instance : Element Address := ⟨fun off => Core.callWord off >>= fun x =>
-  Core.req (decide (x ≤ 2^160-1)) [] >>= fun _ => pure (Address.ofWord x)⟩
-
-/-- Element `i` of a calldata array. An index past the end reverts with
-    empty data, where Solidity gives Panic(0x32). -/
-def _root_.Tarn.CallArray.item {α : Type} [Element α] (xs : CallArray α) (i : Nat) : Tx α :=
-  Core.req (decide (i < xs.len)) [] >>= fun _ => Element.read (wadd xs.off (wmul 32 i))
-
 def readSlot (key : Nat) : Tx U256 := fun _ s =>
   .pure ⟨s.slot key % W, Nat.mod_lt _ (by decide)⟩ s
 
@@ -51,6 +38,9 @@ def logWord (topics : List Nat) (word : U256) : Tx Unit :=
   emit ⟨topics, bytesOf 32 (word.val % W)⟩
 
 def logWords (topics data : List Nat) : Tx Unit := emit ⟨topics, wordsBytes data⟩
+
+/-- One log of these bytes. -/
+def logBytes (topics bs : List Nat) : Tx Unit := emit ⟨topics, bs⟩
 
 /-- Read-only computations have no output state or effect channel. -/
 def View (α : Type) := TxCall → Own → May α
@@ -86,6 +76,26 @@ def View.caller : View Nat := fun cd _ => .ok cd.sender
 def View.address : View Nat := fun cd _ => .ok (cd.self % 2^160)
 def View.mappingSlot (keys : List Nat) (base : Nat) : View Nat := fun cd _ =>
   .ok (keys.foldl (fun acc key => hashPair cd key acc) base)
+
+/-- Go on where `b` holds, and revert with no data where it does not. -/
+def View.need (b : Bool) : View Unit := if b then pure () else throw []
+
+/-- What the ABI decoder asks of one array element. -/
+class Element (α : Type) where
+  read : Nat → View α
+
+instance : Element U256 := ⟨View.argument⟩
+instance : Element Bytes32 := ⟨fun off => View.argument off >>= fun x => pure ⟨x.val,x.bound⟩⟩
+instance : Element Address := ⟨fun off => liftM (Core.callWord off : Surface.Pure Nat) >>= fun x =>
+  View.need (decide (x ≤ 2^160-1)) >>= fun _ => pure (Address.ofWord x)⟩
+
+/-- Element `i` of a calldata array. An index past the end reverts with
+    empty data, where Solidity gives Panic(0x32). -/
+def _root_.Tarn.CallArray.item {α : Type} [Element α] (xs : CallArray α) (i : Nat) : View α :=
+  View.need (decide (i < xs.len)) >>= fun _ => Element.read (wadd xs.off (wmul 32 i))
+
+/-- KECCAK256 of some bytes. -/
+def hashBytes (bs : List Nat) : View Nat := fun cd _ => .ok (cd.chain.hash bs % W)
 
 def View.origin : View Nat := fun cd _ => .ok (cd.blockCtx.origin % W)
 def origin : Tx Nat := View.origin.toTx

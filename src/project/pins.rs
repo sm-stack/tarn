@@ -231,7 +231,7 @@ pub const TX: &[(&str, &str)] = &[
     ),
     (
         "Tx/Actions",
-        "f0a9add7bcad8aef93a7f8f235a3c02d2376c1bda19007b8a27eaafde40bf7b2",
+        "aa7b95a35c10056c6cd58a0630335e80a0368a38827b6570fc9bfe800a9ccd2c",
     ),
     (
         "Tx/Signed",
@@ -239,7 +239,7 @@ pub const TX: &[(&str, &str)] = &[
     ),
     (
         "Tx/Calls",
-        "ac25144a17898207dc13e11e22de09022d8b7ceaa1354e0a0545556364f69532",
+        "56aa561ba276079476aa049df64f1814904a3d4880b894bda433e9fa3c61a6ca",
     ),
     (
         "Tx/Query",
@@ -287,7 +287,7 @@ pub const TX: &[(&str, &str)] = &[
     ),
     (
         "Tx/Reader",
-        "0fd0da697aca805847bff27c6debec0c6174734f498c6876464bcc3d9f115362",
+        "1f8f7a75dba31a9eb2a2d223edea1170d803bf5541090ebcda2b17a88c0e2880",
     ),
     (
         "Tx/Segments",

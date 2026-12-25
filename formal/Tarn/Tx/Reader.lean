@@ -1513,7 +1513,7 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
     for n in first.push ``Link.bool_slt do rules ← rules.addConst n (prio := 1100)
     for n in rulesABI ++ #[``not_flag,``throw_bind,``view_throw,``kept_view,``kept_query,``kept_may,``kept_pure,``zero_word,``zero_addr,``zero_fits,``flag_word,``flag_nat,``addr_word,``small_word,``hash_word,``field_word,``of_word,``with_word,
         ``View.lift_pure,``View.lift_bind,``View.lift_word,``View.lift_size,``View.lift_value,
-        ``View.slot_eq,``View.arg_eq,``View.caller_eq,``View.address_eq,``View.map_eq,
+        ``View.need_eq,``View.slot_eq,``View.arg_eq,``View.caller_eq,``View.address_eq,``View.map_eq,
         ``View.bind_eq,``View.pure_eq,``View.lift_eq,
         ``View.origin_eq,``View.gasprice_eq,``View.blockhash_eq,``View.coinbase_eq,
         ``View.timestamp_eq,``View.number_eq,``View.prevrandao_eq,``View.gaslimit_eq,
@@ -1538,7 +1538,7 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
         ``Tx.bind_assoc,``Tx.pure_bind,``eq_self,``ite_true,``ite_false,``Bool.false_eq_true] do
       rules ← rules.addConst n
     for n in (accessors.getState (← getEnv)) ++ decls ++
-        #[``Tx.tryCall,``Tx.tryCreate,``Tx.forward,``Link.product,``Link.quotient,``Link.remainder,``CallArray.item,``Element.read,``instElementU256,``instElementAddress,``signExtend] ++ casts do
+        #[``Tx.tryCall,``Tx.tryCreate,``Tx.forward,``Link.product,``Link.quotient,``Link.remainder,``CallArray.item,``Element.read,``instElementU256,``instElementBytes32,``instElementAddress,``signExtend] ++ casts do
       rules ← rules.addDeclToUnfold n
     let config : Simp.Config := {maxSteps := 1000000}
     let closed ← Simp.mkContext config (simpTheorems := #[rules])
