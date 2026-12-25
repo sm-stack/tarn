@@ -5,6 +5,7 @@ import Bridge
 import Bridge.Create
 import Bridge.Drive
 import Bridge.Template
+import Bridge.RecoverExample
 
 open Osaka Osaka.Tx EthLib.Execution.Evm
 
@@ -217,3 +218,7 @@ example {msg : Glamsterdam.Msg} {t : EthLib.Execution.State.TransactionState} {u
     Discipline (start msg t u g) z ∧ SmallInit (start msg t u g) z ∧ Matches ethChain (start msg t u g) z true :=
   have ok : Scanned false (bytes msg.code) .glamsterdam (makes := false) := same ▸ .flow read tail
   ⟨plain_discipline ok.any,plain_small ok,plain_matches ok.any nofun⟩
+
+/-- info: 'Osaka.Tx.RecoverExample.premises_hold_glamsterdam' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.RecoverExample.premises_hold_glamsterdam

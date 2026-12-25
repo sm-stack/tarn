@@ -37,7 +37,7 @@ optimizer, generates the witnesses of `tests/erc20`, `tests/router` and
 `lake build` in `bridges/ethlib/` and in `bridges/ethlib/examples/`. These
 include [regression tests](examples/BridgeExamples/Examples.lean) and 262 axiom
 checks using `#guard_msgs`: 185 of [the bridge](AxiomsCheck.lean) and 77 of
-[the examples](examples/ExamplesCheck.lean) at Osaka, and 34 and 6 at
+[the examples](examples/ExamplesCheck.lean) at Osaka, and 35 and 6 at
 Glamsterdam ([bridge](AxiomsCheckGlamsterdam.lean),
 [examples](examples/ExamplesCheckGlamsterdam.lean)). It then runs
 `lake env leanchecker --fresh --verbose` over the entire stateless and
@@ -600,8 +600,9 @@ succeeds needs no `Served`.
 A bad signature is no failure: ecrecover then succeeds and returns no bytes, in
 EthLib and in the model.
 [RecoverExample](Bridge/RecoverExample.lean) is such a call, in a frame of Osaka
-where `Native` and `Served` hold together. Which key made a signature is
-EthLib's `Ecrecover.compute`, and nothing here says that it is right.
+and in one of Glamsterdam. In each `Native` and `Served` hold together. Which
+key made a signature is EthLib's `Ecrecover.compute`, and nothing here says that
+it is right.
 
 `ethChain`, the chain function that these theorems read off a frame, answers
 ecrecover by that definition, and no other precompile. The definition depends on
