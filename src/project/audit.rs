@@ -511,12 +511,12 @@ fn tx_core() -> Result<PathBuf> {
         .ok_or("cannot locate Tx in the Lake source path")?)
 }
 
-/// Before what only prints builds `module`: nothing of another package may be
-/// loaded for that.
-pub(super) fn look_imports(module: &str) -> Result<()> {
+/// Before what only prints builds `modules`: whether they lead to files of the
+/// project, of the library and of the toolchain alone.
+pub(super) fn look_imports(modules: &[&str]) -> Result<()> {
     let core = tx_core()?;
     let library = core.parent().ok_or("missing Tarn package root")?;
-    imports::check(&["Tarn.Tx.Dispatch", module], library, &[], Path::new(".")).map(drop)
+    imports::check(modules, library, &[], Path::new(".")).map(drop)
 }
 
 // Scan the project, check the pins and where Lake finds `roots` and the
