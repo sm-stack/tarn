@@ -392,10 +392,12 @@ What an audit still trusts:
 - the objects in `.tarn` of a stateless project: remove `.tarn` from a tree that
   others built before you audit it. Those of the library store are held to
   their seal alone;
-- for `--claim` and `--summary <module>`, the objects of the library and of
-  every other package that the module imports. In a package without `Tarn.toml`
-  `--claim` trusts all objects and the lakefile too: it checks the toolchain
-  alone. Use it on a package of your own.
+- for `--summary` and `--expanded`, the objects of the library, a clone of Lake's
+  included. They refuse a module of another package before they build, as an
+  audit does;
+- for `--claim`, the objects of the library and of every other package that the
+  module imports. In a package without `Tarn.toml` it trusts all objects and the
+  lakefile too: it checks the toolchain alone. Use it on a package of your own.
 See [the Tx design](formal/Tarn/Tx/DESIGN.md) for scope and examples.
 
 For standard `@[external]` methods the generated entry calls

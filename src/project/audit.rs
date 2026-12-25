@@ -502,6 +502,23 @@ fn imports(root: &str, text: &str, core: &Path, sources: &[PathBuf], frontend: b
     Ok(files)
 }
 
+/// `Tarn/` of the library that Lake in the package here takes.
+fn tx_core() -> Result<PathBuf> {
+    let paths = run_command(lake_command().args(["env", "printenv", "LEAN_SRC_PATH"]))?;
+    Ok(env::split_paths(String::from_utf8(paths)?.trim())
+        .map(|p| p.join("Tarn"))
+        .find(|p| p.join("Machine.lean").is_file())
+        .ok_or("cannot locate Tx in the Lake source path")?)
+}
+
+/// Before what only prints builds `module`: nothing of another package may be
+/// loaded for that.
+pub(super) fn look_imports(module: &str) -> Result<()> {
+    let core = tx_core()?;
+    let library = core.parent().ok_or("missing Tarn package root")?;
+    imports::check(&["Tarn.Tx.Dispatch", module], library, &[], Path::new(".")).map(drop)
+}
+
 // Scan the project, check the pins and where Lake finds `roots` and the
 // pinned files before it builds anything. For an audit, `fresh`, also check
 // every module that the build would load, and return their names.
@@ -511,11 +528,7 @@ fn tx_sources(entry: &str, roots: &[&str], fresh: bool) -> Result<(PathBuf, Vec<
     }
     lakefile::check(Path::new("."))?;
     scan_tx()?;
-    let paths = run_command(lake_command().args(["env", "printenv", "LEAN_SRC_PATH"]))?;
-    let core = env::split_paths(String::from_utf8(paths)?.trim())
-        .map(|p| p.join("Tarn"))
-        .find(|p| p.join("Machine.lean").is_file())
-        .ok_or("cannot locate Tx in the Lake source path")?;
+    let core = tx_core()?;
     library_hashes(&core, pins::TX)?;
     library_origins(&core, pins::TX)?;
     origin::check_own(roots.iter().copied())?;

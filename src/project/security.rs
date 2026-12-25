@@ -1436,9 +1436,15 @@ fn no_module_of_another_package_is_loaded_before_it_is_refused() {
         fs::write(root.join(format!("dependency/{name}.lean")), marks(&marker)).unwrap();
     }
     let refused = |expected: &str| {
-        for (dir, args) in [(root, &["audit"][..]), (&formal, &["audit", "--tx", "dispatch", "0x5f5ff3", "--raw-entry"])] {
+        for (dir, args) in [
+            (root, &["audit"][..]),
+            (&formal, &["audit", "--tx", "dispatch", "0x5f5ff3", "--raw-entry"]),
+            (root, &["audit", "--summary"]),
+            (&formal, &["audit", "--summary", "--tx", "Main"]),
+            (root, &["audit", "--expanded"]),
+        ] {
             let log = tarn(dir, args, false);
-            assert!(log.contains(expected), "{log}");
+            assert!(log.contains(expected), "{args:?}: {log}");
             assert!(!marker.exists() && !compiled.exists(), "{args:?}: {log}");
         }
     };
@@ -1466,6 +1472,10 @@ fn no_module_of_another_package_is_loaded_before_it_is_refused() {
     fs::write(formal.join("Extra.lean"), "import Fault\n").unwrap();
     let log = tarn(root, &["audit"], true);
     assert!(log.contains("fresh Tx replay passed") && !marker.exists(), "{log}");
+    tarn(root, &["audit", "--summary"], true);
+    tarn(root, &["audit", "--expanded"], true);
+    let log = tarn(root, &["audit", "--summary", "Extra"], false);
+    assert!(log.contains("unscanned external import Fault in Extra") && !marker.exists() && !compiled.exists(), "{log}");
 }
 
 /// Every call of Lake goes through `lake_command`: without its flag an update
