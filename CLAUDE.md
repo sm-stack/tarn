@@ -250,7 +250,9 @@ bytes, 0 by default), `[weights]` (how often a method is called against the
 others, 1 by default) and `join_after` (how many steps a method may repeat after
 its `if`s before what follows is compiled once, 256 by default) in `Tarn.toml`.
 A build for gas over the EIP-170 limit shares code until it fits, that of the
-methods with the lowest weights first. The Lake package in `formal/` supplies
+methods with the lowest weights first. There and for size a build with a region
+(steps of the source that three places share) is compared with the one without
+by the same objective, and `[region]` in the output says which was kept. The Lake package in `formal/` supplies
 `Main.lean` and `Statements.lean`. Reserve `Witness.lean`, `Witness.hex` and
 `Creation.lean` for generation. With `namespace = "Safe"` they are
 `Safe/Witness.lean` and `Safe/Creation.lean`, so that one module can import
@@ -319,6 +321,7 @@ The default runtime is `out/Witness.hex`.
 3. **Proof production.** `Link`, `SignedLink`, `ExternalProof`, `Lift`, `Graph`, `Piece`,
    `Boundary`, `Copy`, `Control`, `Counted`, `Loop`, `Turns`, `Join`, `Joining`, `Countdown`, `Recover`, `Open`, `Code`, `Create`, `Narrow`, `Flow`, `Fuse`,
    `Tidy`, `TidyProof`, `Tidying`, `Parts`, `Cfg`, `Follows`,
+   `Regions`, `Mirror`, `Sharing`, `Regional`,
    `Export`, `Generate`,
    normalization and the Rust optimizer produce or check witnesses. `Inverse`,
    `Cases`, `Reenter`, `Questions` and `Patch` serve the Spec and Negative files of projects,

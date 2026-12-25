@@ -1743,6 +1743,8 @@ helper names, such as a common end. It misses a helper whose copies were laid
 out in different ways. For Morpho Blue the runtime goes from 15,889 to
 10,473 B, and its dearest method pays 454 gas more. Its `accrueInterest`,
 inlined four times, still takes 2,432 B there, where one copy is about 1,116 B.
+[A region](#regions-in-a-project) is found in the source and takes such a
+helper. The figures here are of builds without one.
 
 Both builds of two projects on the same calls, in revm under Osaka: execution
 gas, and how often the run enters shared code. The methods of Morpho Blue are
@@ -1993,12 +1995,21 @@ knows of memory what the region says and nothing of its own earlier writes.
   slot keeps the name of the parameter.
 - `Info.still` says that a region leaves the return buffer alone. What follows
   has to be deaf only where it does not.
+- A parameter need not be a `.wvar` in the source's graph `g`: `enters` asks it
+  of the witness, where a slot or `Info.low` names one, and `enters_ok` is proved
+  from that.
 - `Info.low` of a region is of its parameters, and each call shows it of its
   arguments. After the call a node is still known to be below 2^160 where none
   of the words that it reads was bound.
 - A region has a label for each depth, over the same bytes. Two depths have
   different stacks where the ways of a body meet, and a `Layout` has one state
   for a PC. `Info.joins` are the joins of one label in place of those.
+
+`Exit.call` binds what its arguments are worth, so each node of such a program
+has to be a word whatever words it reads. `isWord` says so of every node but a
+sum or a product that is not taken modulo 2^256, and `sound` asks it once of the
+program. A hash of parts is a word here, though `wordy` of [Loop](Loop.lean)
+does not say so.
 
 A boundary is at one of the two ways of a JUMPI, at the JUMPDEST of a literal
 JUMP, or at the end of a span where memory is empty.
@@ -2010,10 +2021,10 @@ what it proposes, and makes the entry one block where that fails, so the kernel
 does not find it later. `tx_segments` takes the bodies from the entry and
 checks `follows` and each block, a large body in [parts](#a-large-entry). An
 entry with no methods, or a witness without `blocks`, is one block
-(`Entry.program`). These limits hold:
+(`Entry.program`). `follows` refuses a `call`, and
+[an entry with a region](#regions-in-a-project) goes another way. These limits
+hold:
 
-- The generator proposes no `call`, and `follows` refuses one. Regions are in
-  the hand-written codes of the tests alone.
 - A region is entered at a JUMP with the literal of its address on top, and not
   by falling into it. It knows nothing of memory when it is entered.
 - A body binds a word only above the nodes on its stack. So the parameters of
@@ -2030,6 +2041,82 @@ an entry without regions says. In another a region calls a region. The tests
 have the programs that `follows` takes and refuses as well.
 `make -C tests/erc20 blocks` has a branch and a state of a project's witness
 changed, and `tarn build --proof-only` refuses both.
+
+#### Regions in a project
+
+A build for size, or one for gas that is over the limit of a deployed code,
+looks for steps of the source that several methods share, such as a helper that
+reads, branches and writes. It takes them out as a region, which has one stretch
+of code and is entered from each of its places. Unlike a body of `outline.rs` it
+is found before there is code, so it does not matter how its copies would have
+been laid out. The other way to share code still goes over the result.
+
+It is one candidate beside the build without a region, and the same
+[objective](../../../docs/design/layout.md#one-objective-for-gas-and-bytes)
+chooses. The files of the build without are kept if the region loses, or if the
+checker does not follow it. A build prints which it was: `[region] kept`,
+`not kept`, `none` with the reason, or `not used` where something failed.
+
+The program that the code is checked against has other nodes than `read`, since
+the places of a region share theirs. Four entries stand between them, and each
+is proved to do what the one before does:
+
+| Entry | What changes | Proof |
+| --- | --- | --- |
+| `read` | | the reader's |
+| `joined` | A `choose` whose arms both go on with a copy of the rest is a `branch`, with the rest once. Only those in the region are taken | `mirror_same` |
+| `tidied` | Simplified as [without a region](#what-is-known-on-the-way) | `tidy_same` |
+| `shared` | The nodes of the region stand once, after an `alias` for each of its parameters | `mirror_same` |
+| the program | The region is a block, and its places are calls | `Program.does_calls` |
+
+- [Mirror](Mirror.lean) goes along two flows whose steps are the same over
+  other nodes. A `Track` says which node of the second is worth which of the
+  first, and `mirror` checks each pair by what the two read. What is known when
+  a region starts is known again after it (`hold` and `drop`), and what was
+  learned inside is not, so nothing after the region can read a word of it.
+- [Regions](Regions.lean) puts the calls of a program back in a flow:
+  `recalls` decides that this is `shared`, with an `alias` for each parameter in
+  the order of the call. No argument may read a word that the same call binds
+  before it, and each way has at most one call. The return address and what the
+  caller keeps on the stack are parameters that no node reads, and have no
+  `alias`.
+- [Sharing](Sharing.lean) proposes all of it and proves nothing. The witness
+  has its choices as `regions`: the places, how many steps, which `choose`s are
+  joined, the return addresses. `tx_segments` makes the entries again from
+  those, and [Regional](Regional.lean) declares them with their checks.
+
+The region is of the steps around a `branch` that at least three places share,
+with all steps on both sides that are the same there, and of several the one
+that takes the most steps out. Its parameters are the words and the hashes from
+before it. What else it reads it computes again.
+
+What it takes:
+
+- One region in an entry, around a `branch`, that at least three places share.
+- No loop anywhere in the entry, and no embedded contract after its code.
+- At most one call of it on each way.
+- At most 16 arguments, the words that it is given.
+
+What is left for phase U4c, and what its absence costs:
+
+- Several regions, and an entry with loops.
+- What is known of the bits of a word, across a call. A block starts with
+  nothing known of them, so an address that a test before the call showed to be
+  below 2^160 is masked again where a later call needs it. `Regions.forms` has
+  those.
+- A word that a side of the `branch` read from storage, handed to what follows
+  where the sides meet. In the source each side has a copy of the rest, which
+  uses the word. The one copy in the region reads the slot again.
+- One check for all depths of the stack. The region is checked for each, and
+  `mirror` goes along its steps at each place.
+- A choice for each place. A region is taken by all its places or by none, so
+  the weight of a method does not keep a copy in place for it.
+- A region for `max_regress` within the limit of bytes. The ways of the two
+  builds cannot be paired, so nothing could hold each to that number.
+
+[tests/region](../../../tests/region/README.md) has four methods that enter a
+region at three depths. Its Negative file changes the code, the calls, the
+entry and what the witness says of the region.
 
 See [above](#loops-that-carry-words) for the loops of the reader.
 [Countdown](Countdown.lean) supports one top-level countdown loop of
