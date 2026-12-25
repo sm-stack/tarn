@@ -402,7 +402,8 @@ def checkFrom (arms : Option (List Arm)) (g : Nodes) (w : Witness) (l : Layout) 
         ((a.still && b.still) || p.deaf) && (l.join t).any fun j =>
           checkFrom arms g w l code a (learn (bare g) 16 true i fs) u (some j) && checkFrom arms g w l code b (learn (bare g) 16 false i fs) v (some j) &&
           checkFrom arms g w l code p (kept g (a.binds ++ b.binds) fs) j goal
-  | .pass, _, s, goal => goal.any fun j => (l.next w code s).any fun t => pass code t j
+  -- The code may be at the join already, or at the JUMP to it, with no span left.
+  | .pass, _, s, goal => goal.any fun j => pass code s j || (l.next w code s).any fun t => pass code t j
   | .buffer dyn xs, _, s, _ => (l.next w code s).any fun t => counted g w code t dyn xs
   | .finish xs, _, s, _ => (l.next w code s).any fun t => exitOk g w l code t xs
   | .arg i j p, fs, s, goal =>
@@ -548,9 +549,12 @@ theorem checkFrom_ok {arms g w l code} (v : Valid g w) (cd) (ex : Extra) (size :
         exact (join d fun h => st (Bool.and_eq_true_iff.mp h).2).mono fun e r =>
           reach_more (fun _ h => List.mem_append_right _ h) e (reach_le (fun _ h => h.1) e r))))
   | .pass,_,s,goal,z,k,h,_,hk => by
-    simp only [checkFrom,Option.any_eq_true] at h
-    obtain ⟨j,hj,t,hs,ht⟩ := h
-    exact next_ok v hs (pass_ok ht ((hk ex.ret j hj fun _ => rfl).mono fun _ => reach_self _))
+    simp only [checkFrom,Option.any_eq_true,Bool.or_eq_true] at h
+    obtain ⟨j,hj,h⟩ := h
+    have next := (hk ex.ret j hj fun _ => rfl).mono fun _ => reach_self _
+    rcases h with here|⟨t,hs,ht⟩
+    · exact pass_ok here next
+    · exact next_ok v hs (pass_ok ht next)
   | .buffer dyn xs,_,s,_,z,_,h,_,_ => by
     simp only [checkFrom,Option.any_eq_true] at h
     obtain ⟨t,hs,ht⟩ := h
