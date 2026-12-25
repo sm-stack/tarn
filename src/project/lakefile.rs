@@ -10,6 +10,8 @@
 //!
 //! `lean-toolchain` names the Lean that elan runs, and fetches if it is not
 //! there. It has to be the pinned one, before the first call of Lake or Lean.
+//! That of a required package too, where it has one: an update by Lake writes
+//! the newest of them into the project's. `lake_command` tells it not to.
 use super::*;
 use std::collections::BTreeSet;
 
@@ -168,7 +170,14 @@ fn cloned(top: &Path, name: &str, url: &str, rev: &str) -> std::result::Result<(
 }
 
 fn required((dir, is_tarn): Place, top: &Path, seen: &mut BTreeSet<PathBuf>) -> Result<()> {
-    if is_tarn { library(&dir) } else { package(&dir, top, seen) }
+    if is_tarn {
+        library(&dir)?;
+        return toolchain(&dir);
+    }
+    if dir.join("lean-toolchain").symlink_metadata().is_ok() {
+        toolchain(&dir)?;
+    }
+    package(&dir, top, seen)
 }
 
 fn package(root: &Path, top: &Path, seen: &mut BTreeSet<PathBuf>) -> Result<()> {
@@ -277,7 +286,9 @@ mod tests {
             fs::create_dir(dir).unwrap();
             fs::write(dir.join("lakefile.toml"), text).unwrap();
         }
-        fs::write(root.join("lean-toolchain"), doctor::PIN).unwrap();
+        for dir in [&root, &tarn] {
+            fs::write(dir.join("lean-toolchain"), doctor::PIN).unwrap();
+        }
         let entry = |name: &str, more: &str| format!("{{\"name\":\"{name}\",\"type\":\"path\",\"dir\":\"../{name}\"{more}}}");
         let lock = |entries: &[String]| fs::write(root.join("lake-manifest.json"), format!("{{\"packages\":[{}]}}", entries.join(","))).unwrap();
         let checked = || bridged(&root, &tarn, &bridge).map_err(|e| e.to_string());

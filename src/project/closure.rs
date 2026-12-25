@@ -334,10 +334,13 @@ impl Request {
     /// embedded Main of a stateless project.
     fn run(&self, root: &Path, main: Option<&Embedded>) -> Result<()> {
         let root = root.canonicalize()?;
-        let version = String::from_utf8(run_command(Command::new("lean").arg("--version"))?)?;
+        // elan takes the nearest one, and fetches and runs what it names.
         let here = env::current_dir()?;
-        let file = here.ancestors().map(|d| d.join("lean-toolchain")).find(|p| p.is_file());
-        let file = file.map(fs::read_to_string).transpose()?;
+        let named = here.ancestors().find(|d| d.join("lean-toolchain").symlink_metadata().is_ok())
+            .ok_or_else(|| format!("no lean-toolchain in {} or above it. Write one that names {}", here.display(), PIN.trim()))?;
+        lakefile::toolchain(named)?;
+        let file = Some(fs::read_to_string(named.join("lean-toolchain"))?);
+        let version = String::from_utf8(run_command(Command::new("lean").arg("--version"))?)?;
         let (active, foreign) = toolchain(&version, file.as_deref());
         // Another Lean may fail on the probe, so say why first.
         if let Some(e) = foreign.filter(|_| self.strict) {
@@ -366,13 +369,13 @@ impl Request {
         }
         let mut build = vec!["build".to_owned()];
         build.extend(claims.iter().map(|(m, _)| format!("+{m}")));
-        run_command(Command::new("lake").args(&build))?;
+        run_command(lake_command().args(&build))?;
         // Object files without a source count too.
         refuse_shadows(&origin::search_path(Path::new("."), "LEAN_PATH")?, &toolchain)?;
         let pairs: Vec<_> = claims.iter().map(|(m, n)| format!("(\"{m}\".toName, [\"{n}\".toName, \"{}\".toName])", self.name)).collect();
         write_changed(".lake/Closure.lean", &format!(
             "{}\nrun_cmd liftTermElabM (Closure.run [{}])\n", include_str!("Closure.lean"), pairs.join(", ")))?;
-        let text = String::from_utf8(run_command(Command::new("lake").args(["env", "lean", ".lake/Closure.lean"]))?)?;
+        let text = String::from_utf8(run_command(lake_command().args(["env", "lean", ".lake/Closure.lean"]))?)?;
         let line = text.lines().rev().find_map(|s| s.strip_prefix("Claim ")).ok_or("missing claim report")?;
         let report: Report = serde_json::from_str(line)?;
         let read = |i: usize, m: &Module| !m.core

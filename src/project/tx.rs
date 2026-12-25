@@ -274,7 +274,7 @@ pub(super) fn script(name: &str, lib: &str, modules: &[&str], step: &str) -> Res
     origin::check_own(modules.iter().map(|m| m.trim_start_matches('+')).filter(|m| !m.starts_with("Tarn.")))?;
     let path = format!(".lake/{name}");
     write_changed(&path, &stepped(lib, step))?;
-    let out = run_command(Command::new("lake").args(["env", "lean", &path]))?;
+    let out = run_command(lake_command().args(["env", "lean", &path]))?;
     Ok(String::from_utf8(out)?)
 }
 
@@ -678,7 +678,7 @@ impl TxProject {
         write_changed(".lake/TxExport.lean", &script)?;
         // Lean runs the optimizer between the graph and the certificate.
         let trace = run_command(
-            Command::new("lake")
+            lake_command()
                 .args(["env", "lean", "--run", ".lake/TxExport.lean"])
                 .arg(own_exe()?)
                 .args(["lean", "../out/Witness.graph", "../out", "Witness"])
@@ -735,7 +735,7 @@ impl TxProject {
             .replace("@NAMESPACE@", &self.inside("Creation", "Created"));
         write_changed(".lake/TxCreate.lean", &script)?;
         let trace = run_command(
-            Command::new("lake")
+            lake_command()
                 .args(["env", "lean", "--run", ".lake/TxCreate.lean", &runtime.len().to_string()])
                 .arg(own_exe()?)
                 .args(["lean", "../out/Prologue.graph", "../out", "Prologue"])

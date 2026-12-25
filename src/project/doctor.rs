@@ -13,7 +13,7 @@ impl Project {
         if !dir.join(".lake/build").try_exists()? {
             println!("Building Tarn library in {}", dir.display());
             // Inherit the caller's LEAN_NUM_THREADS and the library's toolchain.
-            run_command(Command::new("lake").current_dir(dir).arg("build"))?;
+            run_command(lake_command().current_dir(dir).arg("build"))?;
         }
         Ok(())
     }

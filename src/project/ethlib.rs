@@ -296,14 +296,13 @@ pub(super) struct Sources {
 }
 
 /// A child that must not reach the network, even through a partial clone.
-fn offline(program: &str) -> Command {
-    let mut cmd = Command::new(program);
+fn offline(mut cmd: Command) -> Command {
     cmd.env("GIT_ALLOW_PROTOCOL", "none").env("GIT_NO_LAZY_FETCH", "1");
     cmd
 }
 
 fn git(dir: &Path, args: &[&str]) -> Result<String> {
-    Ok(String::from_utf8(run_command(offline("git").arg("-C").arg(dir).args(args))?)?.trim().to_owned())
+    Ok(String::from_utf8(run_command(offline(Command::new("git")).arg("-C").arg(dir).args(args))?)?.trim().to_owned())
 }
 
 fn bridge(library: &Path) -> PathBuf {
@@ -622,7 +621,7 @@ pub(super) fn audit(sources: &Sources, target: Target, invariant: Option<&Invari
     }
     eprintln!("Building the bridge to EthLib. The first run also compiles EthLib, which takes minutes.");
     let root = if kept.is_some() { invariant::MODULE } else { "EthlibAudit" };
-    run_command(offline("lake").current_dir(dir).args(["build", root]))?;
+    run_command(offline(lake_command()).current_dir(dir).args(["build", root]))?;
     // Lake has written the lock file again.
     configured()?;
     // Another package that the project requires is on the path here as well, and
@@ -630,25 +629,25 @@ pub(super) fn audit(sources: &Sources, target: Target, invariant: Option<&Invari
     let own = dir.canonicalize()?;
     others.extend(["EthlibAudit", invariant::MODULE].map(|first| audit::Other { first, package: own.clone(), sources: own.clone() }));
     write(".lake/Imports.lean", &tx::probing(&audit::reach(root)))?;
-    let report = run_command(offline("lake").current_dir(dir).args(["env", "lean", ".lake/Imports.lean"]))?;
+    let report = run_command(offline(lake_command()).current_dir(dir).args(["env", "lean", ".lake/Imports.lean"]))?;
     audit::reached(root, &String::from_utf8(report)?, &sources.library, &others, dir)?;
     eprintln!("Replaying every proof of the bridge in a fresh kernel.");
-    run_command(offline("lake").current_dir(dir).args(["env", "leanchecker", "--fresh", "EthlibAudit"]))?;
+    run_command(offline(lake_command()).current_dir(dir).args(["env", "leanchecker", "--fresh", "EthlibAudit"]))?;
     if let Some(found) = &found {
         // One replay of both would hold EthLib and the Spec at once. What is
         // below the last two modules was replayed by the first two runs.
         eprintln!("Replaying every proof of {} and then the invariant for EthLib.", found.module);
-        run_command(offline("lake").current_dir(dir).args(["env", "leanchecker", "--fresh", &found.module]))?;
+        run_command(offline(lake_command()).current_dir(dir).args(["env", "leanchecker", "--fresh", &found.module]))?;
         // One module at a time: given two, leanchecker of Lean 4.36 crashes.
         for module in ["Bridge.Upheld", invariant::MODULE] {
-            run_command(offline("lake").current_dir(dir).args(["env", "leanchecker", module]))?;
+            run_command(offline(lake_command()).current_dir(dir).args(["env", "leanchecker", module]))?;
         }
     }
     checked(&sources.library)?;
     if let Some(found) = &found {
         // What `ok` and `I` are is the project's to say and the reader's to judge.
         write(".lake/Said.lean", &invariant::shown(found))?;
-        let said = run_command(offline("lake").current_dir(dir).args(["env", "lean", ".lake/Said.lean"]))?;
+        let said = run_command(offline(lake_command()).current_dir(dir).args(["env", "lean", ".lake/Said.lean"]))?;
         println!("\n{}", String::from_utf8(said)?.trim_end());
     }
     print!("{}", summary(target.fork, name, &statement, test.as_ref(), found.as_ref(), claim));

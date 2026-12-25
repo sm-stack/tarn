@@ -109,7 +109,7 @@ impl Project {
                     .to_string(),
             );
         write_changed("Inspect.lean", &source)?;
-        let output = run_command(Command::new("lake").args(["env", "lean", "Inspect.lean"]))?;
+        let output = run_command(lake_command().args(["env", "lean", "Inspect.lean"]))?;
         println!("Entry {entry}");
         let handlers: Vec<(u32, (String, bool))> =
             serde_json::from_slice(&fs::read("Inspect.routes")?)?;

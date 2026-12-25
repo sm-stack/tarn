@@ -122,7 +122,7 @@ pub(super) fn check_type(
         .replace("@HEX@", &evmrun::to_hex(code))
         .replace("@PINS@", &literals);
     write_changed("Audit.lean", &check)?;
-    let log = run_command(Command::new("lake").args(["env", "lean", "Audit.lean"]))?;
+    let log = run_command(lake_command().args(["env", "lean", "Audit.lean"]))?;
     if !String::from_utf8(log)?
         .lines()
         .any(|s| s == "Verified.bytecode kernel type checked")
@@ -188,7 +188,7 @@ run_cmd do
         );
     }
     write_changed("AuditReplay.lean", &source)?;
-    let report = String::from_utf8(run_command(Command::new("lake").args([
+    let report = String::from_utf8(run_command(lake_command().args([
         "env",
         "lean",
         "-o",
@@ -335,7 +335,7 @@ fn replay_leap(jobs: usize, theorems: &[String]) -> Result<String> {
 
     let mut args = vec!["env", "leanexport", "AuditReplay", "--"];
     args.extend(targets.iter().map(String::as_str));
-    let export = Command::new("lake").args(&args).output().map_err(|e| {
+    let export = lake_command().args(&args).output().map_err(|e| {
         format!("cannot run `lake env leanexport`: {e}")
     })?;
     let stderr = String::from_utf8_lossy(&export.stderr);
@@ -509,7 +509,7 @@ fn tx_sources(entry: &str, roots: &[&str]) -> Result<PathBuf> {
     }
     lakefile::check(Path::new("."))?;
     scan_tx()?;
-    let paths = run_command(Command::new("lake").args(["env", "printenv", "LEAN_SRC_PATH"]))?;
+    let paths = run_command(lake_command().args(["env", "printenv", "LEAN_SRC_PATH"]))?;
     let core = env::split_paths(String::from_utf8(paths)?.trim())
         .map(|p| p.join("Tarn"))
         .find(|p| p.join("Machine.lean").is_file())

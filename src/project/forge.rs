@@ -208,7 +208,7 @@ impl Source {
         progress::lake_build(&["+Main", "+Tarn.Tx.Dispatch", "+Tarn.Surface.PreludeSpans"])?;
         let script = include_str!("TxSpans.lean").replace("@ENTRY@", entry);
         write_changed(".lake/TxSpans.lean", &script)?;
-        run_command(Command::new("lake").args(["env", "lean", ".lake/TxSpans.lean"]))?;
+        run_command(lake_command().args(["env", "lean", ".lake/TxSpans.lean"]))?;
         let read = |file: &str| fs::read_to_string(Path::new("../out").join(file)).map_err(|e| format!("out/{file}: {e}"));
         let rows = fs::read_to_string(".lake/Witness.source")?;
         let mut text = Text::read(&rows, entry)?;

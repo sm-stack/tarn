@@ -1239,6 +1239,34 @@ fn a_module_is_audited_only_from_the_source_that_lake_compiles() {
     }
 }
 
+/// Every call of Lake goes through `lake_command`: without its flag an update
+/// may write a dependency's toolchain into the project and have elan run it.
+#[cfg(unix)]
+#[test]
+fn lake_keeps_the_toolchain_that_was_checked() {
+    let mut calls = vec![];
+    for file in fs::read_dir("src/project").unwrap().map(|item| item.unwrap().path()).chain(["src/project.rs".into()]) {
+        let name = file.file_name().unwrap().to_str().unwrap().to_owned();
+        if ["security.rs", "smoke.rs", "lifecycle.rs"].contains(&&*name) || !name.ends_with(".rs") {
+            continue;
+        }
+        let text = fs::read_to_string(&file).unwrap();
+        let text = text.split("#[cfg(test)]\nmod tests").next().unwrap();
+        calls.extend(text.lines().filter(|line| line.contains("Command::new(\"lake\")")).map(|line| format!("{name}: {}", line.trim())));
+    }
+    assert_eq!(calls, ["project.rs: let mut cmd = Command::new(\"lake\");"]);
+
+    let tmp = decoy_project();
+    fs::write(tmp.path().join("dependency/lean-toolchain"), "leanprover/lean4:v4.99.0\n").unwrap();
+    for args in COMMANDS {
+        let (log, called) = stubbed(tmp.path(), args);
+        assert!(log.contains("dependency/lean-toolchain is leanprover/lean4:v4.99.0") && !called, "{args:?}\n{log}");
+    }
+    fs::remove_file(tmp.path().join("dependency/lean-toolchain")).unwrap();
+    let (log, called) = stubbed(tmp.path(), &["check"]);
+    assert!(log.contains("\"lake\" \"--keep-toolchain\" \"build\"") && called, "{log}");
+}
+
 /// Tarn writes the lakefile of a stateless project, and Lake has to read it.
 #[test]
 fn stateless_projects_refuse_another_lake_configuration() {
@@ -1592,17 +1620,17 @@ fn strict_claims_refuse_another_toolchain() {
         assert!(log.contains("the active toolchain is not the pinned") && log.contains("4.35.0"), "{log}");
     }
 
-    // The name alone, with the pinned Lean still running.
-    let lean = Command::new("lean").current_dir(&client).arg("--print-prefix").output().unwrap();
-    let real = Path::new(String::from_utf8(lean.stdout).unwrap().trim()).join("bin");
-    let path = env::join_paths([real].into_iter().chain(env::split_paths(&env::var_os("PATH").unwrap()))).unwrap();
-    fs::write(client.join("lean-toolchain"), "elsewhere/lean4:v4.36.0\n").unwrap();
-    for (args, code) in [(&["Spec.word"][..], 0), (&["Spec.word", "--strict-axioms"], 1)] {
-        let out = Command::new(env!("CARGO_BIN_EXE_tarn")).current_dir(&client).env("PATH", &path)
-            .args(["audit", "--claim"]).args(args).output().unwrap();
-        let log = String::from_utf8_lossy(&out.stdout);
-        assert_eq!(out.status.code(), Some(code), "{log}{}", String::from_utf8_lossy(&out.stderr));
-        assert!(log.contains("elsewhere/lean4:v4.36.0  [DIFFERS FROM THE PIN"), "{log}");
+    // The name alone: elan would fetch and run it, so nothing is called.
+    let named = client.join("lean-toolchain");
+    for args in [&["audit", "--claim", "Spec.word"][..], &["audit", "--claim", "Spec.word", "--strict-axioms"]] {
+        fs::write(&named, "elsewhere/lean4:v4.36.0\n").unwrap();
+        let (log, called) = stubbed(&client, args);
+        assert!(log.contains("lean-toolchain is elsewhere/lean4:v4.36.0") && !called, "{log}");
+        fs::remove_file(&named).unwrap();
+        let (log, called) = stubbed(&client, args);
+        assert!(log.contains("no lean-toolchain in") && !called, "{log}");
+        fs::write(&named, &pin).unwrap();
+        assert!(stubbed(&client, args).1);
     }
 }
 

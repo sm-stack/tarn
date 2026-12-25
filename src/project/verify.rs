@@ -136,7 +136,7 @@ fn build_shards(
     for (_, group) in groups {
         if group.len() > jobs {
             for chunk in group.chunks(jobs) {
-                run_command(Command::new("lake").arg("build").args(chunk))?;
+                run_command(lake_command().arg("build").args(chunk))?;
             }
         }
     }
