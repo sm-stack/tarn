@@ -1284,8 +1284,8 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
         let again = |opt: codegen::Options, gas: Option<&[codegen::Method]>| lean(path, outdir, name, &opt, share, placed, first, forms, hint, gas);
         let (before, limit) = (built.linked().len(), if opt.fit > 0 { opt.fit.saturating_sub(opt.image).max(1) } else { 0 });
         let shared = if !ordered { Ok(Fitted::AsItIs) }
-            else if opt.small && limit == 0 { built.outline(&Objective::size(opt)).map(|done| done.map_or(Fitted::AsItIs, Fitted::Shared)) }
-            else { built.fit(&Objective::gas(opt), limit) };
+            else if opt.small && limit == 0 { built.outline(&Objective::size(opt), None).map(|done| done.map_or(Fitted::AsItIs, Fitted::Shared)) }
+            else { built.fit(&Objective::gas(opt), limit, None) };
         let outlined = match shared {
             Ok(Fitted::AsItIs) => None,
             Ok(Fitted::Shared(done)) => Some(done),
@@ -1341,10 +1341,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
             write(format!("{outdir}/{name}.cost"), built.hot_cost(opt).1.to_string());
         }
         if ordered {
-            let witness = format!("import Tarn.Tx.Flow\nnamespace Verified\n\
-                @[irreducible] def code : _root_.List _root_.Nat := _root_.Tarn.bytesOf {} 0x{}\n\
-                end Verified\n", code.len(), to_hex(&code));
-            write(format!("{outdir}/{name}.lean"), witness);
+            write_code(outdir, name, &code);
         }
         builds.push(Build { tag: "structured", file: name.to_string(), code, gas: built.gas, words: lowered.graph, facts: lowered.facts, low: lowered.low, guide: ("plan", built.plan.join("\n") + "\n"), model: built.model() });
     } else {
@@ -1547,6 +1544,13 @@ fn pack_code(hexfile: &str, signatures: &str, name: &str, outdir: &str, hash: &s
         write(&path, text);
         println!("  {}", path.display());
     }
+}
+
+/// The Lean module with the bytes of an ordered frame, for its witness.
+fn write_code(outdir: &str, name: &str, code: &[u8]) {
+    write(format!("{outdir}/{name}.lean"), format!("import Tarn.Tx.Flow\nnamespace Verified\n\
+        @[irreducible] def code : _root_.List _root_.Nat := _root_.Tarn.bytesOf {} 0x{}\n\
+        end Verified\n", code.len(), to_hex(code)));
 }
 
 /// `--share 0` lowers the source as it is written: for measuring what

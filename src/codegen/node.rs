@@ -372,6 +372,17 @@ impl<'a> Builder<'a> {
                     Relay | Bubble => {}
                     // The emitter settles the stack there (`structured/turns.rs`).
                     Next(_) => {}
+                    // An argument lies on the stack, and `Back` is the end of the frame.
+                    Param(_) | Back => {}
+                    // As a call of a function: the first argument on top, then
+                    // the return address.
+                    Enter => {
+                        args.reverse();
+                        self.emit(ops, &args, false, false, None, 0, 15 + self.region.map_or(0, |r| r.gas), None);
+                        let call = ops.last_mut().unwrap();
+                        call.tail = vec![0x61, 0, 0, 0x61, 0, 0, 0x56, 0x5b];
+                        call.call = Some(TailSite::Call(u32::MAX));
+                    }
                     Head => self.enter_turns(id, ops),
                     Recover => {
                         self.store_words(id, &args, 0, ops);

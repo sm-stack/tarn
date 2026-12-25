@@ -48,6 +48,9 @@ pub enum Form {
 /// CodeCopy(n) puts n words of an account's code in memory, from the byte
 /// at its second operand on, and CodeWord reads one of them right after.
 /// SelfDestruct ends an arm and names who takes the balance.
+/// Enter runs a region, which is a graph of its own (`structured/region.rs`),
+/// with its operands as arguments. There Param(j) is argument j, and Back,
+/// which comes last, goes on after the Enter.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Effect {
     Caller, Address, SLoad, SStore, TLoad, TStore, Log, LogWords(u8), Check, Panic, Finish, Select, Return,
@@ -62,6 +65,7 @@ pub enum Effect {
     Refuse(bool),
     Origin, GasPrice, BlockHash, Coinbase, Timestamp, Number, PrevRandao,
     GasLimit, ChainId, SelfBalance, BaseFee, BlobBaseFee, ReturnDataSize,
+    Enter, Param(u8), Back,
 }
 
 impl Effect {
@@ -77,7 +81,7 @@ impl Effect {
     }
 
     /// Whether nothing is known of memory after it: bytes of the calldata or
-    /// of a code are copied there, or the frame ends. The words of the
+    /// of a code are copied there, a region runs or the frame ends. The words of the
     /// others are counted where they are stored (`Builder::store_words`),
     /// and a call names no output window.
     pub fn forgets(self) -> bool {
@@ -85,7 +89,7 @@ impl Effect {
         match self {
             Call(form) | CallCode(form) | Delegate(form) | Static(form) | Create(form) | Create2(form) =>
                 !matches!(form, Form::Words | Form::Typed),
-            _ => matches!(self, Finish | Return | Relay | Bubble | Revert | CodeCopy(_) | CodeWord(_) | SelfDestruct | Deploy),
+            _ => matches!(self, Finish | Return | Relay | Bubble | Revert | CodeCopy(_) | CodeWord(_) | SelfDestruct | Deploy | Enter | Back),
         }
     }
 
@@ -101,7 +105,7 @@ impl Effect {
 
     /// Whether an arm ends here with what it returns or reverts with.
     pub fn exits(self) -> bool {
-        matches!(self, Effect::Return | Effect::Deploy | Effect::Relay | Effect::Bubble | Effect::Revert | Effect::SelfDestruct)
+        matches!(self, Effect::Return | Effect::Deploy | Effect::Relay | Effect::Bubble | Effect::Revert | Effect::SelfDestruct | Effect::Back)
     }
 
     fn parse(s: &str, arity: usize) -> Self {
@@ -114,6 +118,10 @@ impl Effect {
         if let Some(i) = s.strip_prefix("CodeArg(").and_then(|n| n.strip_suffix(')')) {
             assert_eq!(arity, 0);
             return CodeArg(i.parse().expect("code argument index"));
+        }
+        if let Some(j) = s.strip_prefix("Param(").and_then(|n| n.strip_suffix(')')) {
+            assert_eq!(arity, 0);
+            return Param(j.parse().ok().filter(|j| *j < 16).expect("parameter of a region"));
         }
         if let Some(n) = s.strip_prefix("CodeCopy(").and_then(|n| n.strip_suffix(')')) {
             assert_eq!(arity, 2);
@@ -172,7 +180,7 @@ impl Effect {
             ("Panic", 1) => Panic, ("Finish", 1) => Finish,
             ("Carry", 1) => Carry, ("Head", 1..) => Head, ("Next", 1..) => Next(0),
             ("Join", 3) => Join, ("Joined", 0) => Joined, ("Pass", _) => Pass(0),
-            ("Recover", 4) => Recover,
+            ("Recover", 4) => Recover, ("Enter", _) => Enter, ("Back", 0) => Back,
             _ => panic!("invalid effect {s} with {arity} operands"),
         }
     }

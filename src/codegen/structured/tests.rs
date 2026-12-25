@@ -3074,6 +3074,11 @@ fn frame_reads_have_osaka_stack_effects() {
 /// for a number of its own, `steps` sums and products long, and that stores
 /// what it computes and returns it with the word it began from.
 fn alike(methods: usize, steps: usize) -> (Lowered, crate::words::Words) {
+    lowered_with_stops(&alike_text(methods, steps, ""), true)
+}
+
+/// `then` is a line between what a method stores and its return.
+fn alike_text(methods: usize, steps: usize, then: &str) -> String {
     let mut text = vec!["W 0".to_string(), "W 32".into(), "effect Return - 1".into()];
     let mut line = |new: String| { text.push(new); text.len() - 1 };
     let constants: Vec<usize> = (0..steps).map(|j| line(format!("U {:x}", 0x9b1d4c01 + 0x10101 * j))).collect();
@@ -3085,13 +3090,14 @@ fn alike(methods: usize, steps: usize) -> (Lowered, crate::words::Words) {
             let sum = line(format!("wadd {value} {constant}"));
             value = line(format!("wmul {sum} 1"));
         }
-        let store = line(format!("effect SStore - {number} {value}"));
+        let mut store = line(format!("effect SStore - {number} {value}"));
+        if !then.is_empty() { store = line(format!("effect {then} {store} {number} {value}")); }
         let end = line(format!("effect Return {store} {value} 1"));
         let asked = line(format!("E 0 {number}"));
         rest = line(format!("effect Select - {asked} {end} {rest}"));
     }
     line(format!("O {rest}"));
-    lowered_with_stops(&(text.join("\n") + "\n"), true)
+    text.join("\n") + "\n"
 }
 
 /// What a call of method `k` costs, and its output.
@@ -3113,7 +3119,7 @@ fn a_frame_over_the_limit_shares_the_code_of_cold_methods_alone() {
 
     // Act
     let mut fitted = given.clone();
-    let Fitted::Shared(done) = fitted.fit(&objective, LIMIT).unwrap() else { panic!("nothing is shared") };
+    let Fitted::Shared(done) = fitted.fit(&objective, LIMIT, None).unwrap() else { panic!("nothing is shared") };
 
     // Assert: it fits, a hot method costs what it did and a cold one what
     // the report says at most.
@@ -3140,16 +3146,16 @@ fn a_frame_within_the_limit_is_as_it_was() {
     // No limit, and one that is just met. Bytes are dear, and none is saved.
     for limit in [0, size] {
         let mut built = given.clone();
-        assert!(matches!(built.fit(&plain, limit), Ok(Fitted::AsItIs)));
+        assert!(matches!(built.fit(&plain, limit, None), Ok(Fitted::AsItIs)));
         assert_eq!((built.linked(), built.model()), (given.linked(), given.model()));
     }
 
     // One byte less, and a limit that nothing meets.
     let mut built = given.clone();
-    assert!(matches!(built.fit(&plain, size - 1), Ok(Fitted::Shared(_))));
+    assert!(matches!(built.fit(&plain, size - 1, None), Ok(Fitted::Shared(_))));
     assert!(built.linked().len() < size);
     let mut built = given.clone();
-    let Ok(Fitted::TooLarge(least)) = built.fit(&plain, 50) else { panic!("50 bytes") };
+    let Ok(Fitted::TooLarge(least)) = built.fit(&plain, 50, None) else { panic!("50 bytes") };
     assert!((51..size).contains(&least));
     assert_eq!(built.linked(), given.linked());
 }
@@ -3164,7 +3170,7 @@ fn a_method_pays_no_more_than_max_regress_for_bytes() {
     for (max_regress, shares) in [(0, false), (5, false), (33, true), (200, true)] {
         // Act
         let mut built = given.clone();
-        let done = built.fit(&Objective::gas(&Options { runs: 1, byte_gas: 1530, max_regress, ..Options::default() }), 0).unwrap();
+        let done = built.fit(&Objective::gas(&Options { runs: 1, byte_gas: 1530, max_regress, ..Options::default() }), 0, None).unwrap();
 
         // Assert
         assert_eq!(matches!(done, Fitted::Shared(_)), shares, "{max_regress}");
@@ -3181,7 +3187,7 @@ fn a_method_pays_no_more_than_max_regress_for_bytes() {
     let mut spent = given.clone();
     spent.methods.iter_mut().for_each(|m| m.paid = 30);
     let dear = Objective::gas(&Options { runs: 1, byte_gas: 1530, max_regress: 33, ..Options::default() });
-    assert!(matches!(spent.fit(&dear, 0), Ok(Fitted::AsItIs)));
+    assert!(matches!(spent.fit(&dear, 0, None), Ok(Fitted::AsItIs)));
 }
 
 #[test]
@@ -3230,3 +3236,110 @@ fn a_weight_counts_the_calls_of_its_method() {
     assert!(!with([1, 121]).improves_ways(&old, &old.whole, &by(&[(1, 1000)])));
     assert!(!new.improves_ways(&old, &old.whole, &Objective { max_regress: 0, ..by(&[(1, 1000)]) }));
 }
+
+/// A region with two arguments: `x` is a slot and `y` goes to slot 3 if the
+/// slot has a word. The time and `y` are added to that word.
+const REGION: &str = "effect Param(0) -\neffect Param(1) 0\neffect Timestamp 1\neffect SLoad 2 0\nZ 3\nwadd 1 2\nwadd 3 5\n\
+    effect SStore 3 0 6\nU 3\neffect SStore 7 8 1\neffect Pass 9\neffect Pass 3\neffect Join 3 3 10 11\neffect Back 12\nO 13\n";
+/// Three ways that enter it: with nothing, with a word and with two words
+/// below the arguments. The last one has the same word as both arguments.
+const ENTERS: &str = "W 0\nU 1\nE 0 1\nW 32\nW 64\neffect Enter - 3 4\nU 5\neffect SLoad 5 6\neffect Return 7 7\n\
+    U 2\nE 0 9\nU 7\neffect SLoad - 11\nwadd 3 12\neffect Enter 12 3 13\nU 8\neffect SStore 14 15 12\neffect Return 16 12\n\
+    U 3\nE 0 18\neffect Caller -\neffect SLoad 20 3\neffect Enter 21 3 3\nwadd 20 21\neffect Return 22 21 23\n\
+    effect Revert - 1\neffect Select - 19 24 25\neffect Select - 10 17 26\neffect Select - 2 8 27\nO 28\n";
+
+/// The region, what its callers know of it, and the callers.
+fn entered(callers: &str, region: &str, args: usize) -> (Structured, Callee, Structured) {
+    let (_, _, region) = laid(region);
+    let callee = region.callee(args).unwrap();
+    let (low, words) = lowered_with_stops(callers, true);
+    let opt = Options { region: Some(callee), ..Options::default() };
+    (region, callee, emit_structured(&low, &words.places, &opt, 0).unwrap())
+}
+
+#[test]
+fn a_region_is_entered_from_each_depth_and_goes_back() {
+    // Arrange
+    let (region, callee, mut built) = entered(ENTERS, REGION, 2);
+    let alone = built.code.len();
+
+    // Act
+    let done = built.outline(&Objective::size(&Options::default()), Some((&region, callee))).unwrap().unwrap();
+
+    // Assert: the region is there once, and no site is in it.
+    let code = built.linked();
+    assert!(code.len() <= alone + region.code.len());
+    assert_eq!(count_of(&code, 0x42), 1);
+    assert!(done.sites.is_empty() || done.bodies > 0);
+    let (x, y, time) = (U256::from(9), U256::from(40), 1000u64);
+    for (way, there) in [(1u64, 0u64), (1, 6), (2, 0), (2, 6), (3, 0), (3, 6)] {
+        let mut world = evmrun::World::new(&code);
+        world.warp(time);
+        world.set_storage(evmrun::TARGET, x, U256::from(there));
+        world.set_storage(evmrun::TARGET, U256::from(5), U256::from(77));
+        world.set_storage(evmrun::TARGET, U256::from(7), U256::from(5));
+        let input = [U256::from(way), x, y].map(|w| w.to_be_bytes::<32>()).concat();
+        let (out, _) = world.transact(Default::default(), U256::ZERO, &input);
+        assert!(out.is_success(), "{way} {there}");
+        let second = match way { 1 => y, 2 => x + U256::from(5), _ => x };
+        let returned = match way { 1 => vec![77], 2 => vec![5], _ => vec![there, there] };
+        assert_eq!(out.output().unwrap().as_ref(), returned.iter().flat_map(|&w| U256::from(w).to_be_bytes::<32>()).collect::<Vec<u8>>());
+        let after = world.storage(evmrun::TARGET);
+        let slot = |k: U256| after.get(&k).copied().unwrap_or_default();
+        assert_eq!(slot(x), if there == 0 { U256::ZERO } else { second + U256::from(time + there) });
+        assert_eq!(slot(U256::from(3)), if there == 0 { U256::ZERO } else { second });
+        assert_eq!(slot(U256::from(8)), if way == 2 { U256::from(5) } else { U256::ZERO });
+    }
+}
+
+#[test]
+fn what_enters_a_region_shares_the_rest_until_it_fits() {
+    // Arrange: a region that all methods enter and nothing else shared.
+    let (region, callee, given) = entered(&alike_text(12, 8, "Enter"), REGION, 2);
+    let objective = Objective::gas(&Options { weights: &[(3, 100_000), (12, 100_000)], ..Options::default() });
+    let mut plain = given.clone();
+    let Ok(Fitted::Shared(none)) = plain.fit(&objective, 0, Some((&region, callee))) else { panic!("no region") };
+    assert_eq!((none.bodies, count_of(&plain.linked(), 0x42)), (0, 1));
+
+    // Act
+    let limit = plain.linked().len() * 3 / 4;
+    let mut fitted = given.clone();
+    let Ok(Fitted::Shared(done)) = fitted.fit(&objective, limit, Some((&region, callee))) else { panic!("nothing is shared") };
+    let mut never = given.clone();
+    let Ok(Fitted::TooLarge(least)) = never.fit(&objective, 100, Some((&region, callee))) else { panic!("100 bytes") };
+
+    // Assert: a hot method pays nothing for it, a cold one what is said.
+    assert!(fitted.linked().len() <= limit && least > 100 && done.bodies > 0);
+    assert_eq!((count_of(&fitted.linked(), 0x42), &never.code), (1, &given.code));
+    for k in 1..=12 {
+        let ((before, answer), (after, same)) = (called(&plain, k), called(&fitted, k));
+        let arm = given.methods.iter().position(|m| m.selector == Some(k as u32)).unwrap();
+        assert_eq!(answer, same, "{k}");
+        assert!(after <= before + u64::from(done.paid[arm].gas), "{k}: {after} for {before}");
+        if [3, 12].contains(&k) { assert_eq!((after, done.paid[arm]), (before, Paid::default()), "{k}"); }
+    }
+}
+
+#[test]
+fn what_is_no_region_is_refused() {
+    // Arrange
+    let refused = |text: &str| {
+        let (low, words) = lowered_with_stops(text, true);
+        emit_structured(&low, &words.places, &Options::default(), 0).err().map(String::from)
+    };
+    let (region, callee, mut built) = entered(ENTERS, REGION, 2);
+    let (before, size) = (built.code.clone(), Objective::size(&Options::default()));
+
+    // Act and assert: a parameter outside of one, and an end that is not `Back`.
+    assert!(refused("effect Param(0) -\neffect Return 0 0\nO 1\n").unwrap().contains("only a region has parameters"));
+    // One that is entered from nowhere, or a caller without one.
+    let (_, _, mut plain) = laid(CARRIES_AND_RETURNS);
+    assert!(plain.outline(&size, Some((&region, callee))).unwrap().is_none());
+    assert!(built.outline(&size, None).unwrap().is_none());
+    // A frame of another code where the region should stand.
+    assert!(plain.callee(2).is_err());
+    assert!(built.outline(&size, Some((&plain, callee))).is_err());
+    assert_eq!(built.code, before);
+}
+
+const CARRIES_AND_RETURNS: &str = "W 0\nU 7\nwadd 0 1\neffect SStore - 1 2\neffect Return 3 0\nO 4\n";

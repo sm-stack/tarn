@@ -368,7 +368,7 @@ pub(super) fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: 
             }
             // The results: left on the stack, or in memory.
             let results = landed.and_then(|landed| landed.get(&l)).cloned().unwrap_or_else(|| op.more.iter().rev().copied().collect());
-            sites.push((numbers[l as usize], results));
+            sites.push((numbers.get(l as usize).copied().unwrap_or(region::NUMBER), results));
         }
     };
     ops.iter_mut().flatten().for_each(|op| site(op, &places.number, Some(&landed)));
@@ -430,13 +430,16 @@ pub(super) fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: 
             values += 1;
             values - 1
         };
-        let given: Vec<u32> = (0..args as u32).map(|j| low.ops.iter().position(|op| *op == LOp::Var(j)).map_or_else(&mut fresh, |i| i as u32)).collect();
+        let is = |op: &LOp, j: u32| *op == LOp::Var(j) || matches!(op, LOp::Effect(crate::graph::Effect::Param(i), ..) if u32::from(*i) == j);
+        let given: Vec<u32> = (0..args as u32).map(|j| low.ops.iter().position(|op| is(op, j)).map_or_else(&mut fresh, |i| i as u32)).collect();
         let back = fresh();
+        // A region leaves nothing.
+        let outputs: &[u32] = if direct_returns { &[] } else { &low.outputs };
         let plain = |o: u32| !matches!(low.ops[o as usize], LOp::Const(_) | LOp::Num(_)) || b.pinned(o);
-        let distinct = low.outputs.iter().all(|&o| plain(o) && low.outputs.iter().filter(|&&other| other == o).count() == 1);
-        let results: Vec<u32> = if distinct { low.outputs.clone() } else { low.outputs.iter().map(|_| fresh()).collect() };
+        let distinct = outputs.iter().all(|&o| plain(o) && outputs.iter().filter(|&&other| other == o).count() == 1);
+        let results: Vec<u32> = if distinct { outputs.to_vec() } else { outputs.iter().map(|_| fresh()).collect() };
         if !distinct {
-            for (&o, &name) in low.outputs.iter().zip(&results).rev() {
+            for (&o, &name) in outputs.iter().zip(&results).rev() {
                 let (req, imms) = match low.ops[o as usize] {
                     LOp::Const(c) | LOp::Num(c) if !b.pinned(o) => (vec![IMM], vec![c]),
                     _ => (vec![o], vec![]),
@@ -1069,6 +1072,11 @@ pub(super) fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: 
             end.iter().for_each(|&v| need[v as usize] += 1);
             let at = e.run(&prologue, LiveState { stack: start.clone(), cost: 1, ..initial }, &mut need)?;
             let at = e.region(0, at, &mut need, tail, Some(end))?;
+            if direct_returns {
+                let mut ways = vec![at.cost + 8];
+                e.stray(&mut ways);
+                e.whole.returns = ways;
+            }
             e.cut("RET");
             e.code.push(0x56);
             at.cost as u64 + 8

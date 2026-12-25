@@ -9,6 +9,8 @@ pub struct Options {
     /// Link a project's candidate over the EIP-170 limit as one runtime. For
     /// `tarn build --allow-oversize`: nothing that is deployed is laid out so.
     pub allow_oversize: bool,
+    /// The region that the frame enters (`structured/region.rs`).
+    pub region: Option<super::Callee>,
     /// Compare loop-weighted execution and deployment cost in structured code.
     pub hot: bool,
     /// Wider operand search in the additional profiled layout.
@@ -169,6 +171,7 @@ impl Default for Options {
             project: false,
             objects: false,
             allow_oversize: false,
+            region: None,
             static_entries: false,
             read_schedule: false,
             entry_cost: false,

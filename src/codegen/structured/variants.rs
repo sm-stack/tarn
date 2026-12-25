@@ -177,7 +177,9 @@ pub(super) fn emit_whole(low: &Lowered, places: &Places, opt: &Options, base: us
         notes.extend(built.notes.iter().map(|note| format!("function {number} {note}")));
         functions.insert(number, Function { args, results: if lens.is_empty() { body.outputs.len() } else { 0 }, built, into: lens, writes });
     }
-    let mut main = emit_unit(low, places, opt, base, None, &functions, memory)?;
+    // The graph of a region is a frame that a caller enters.
+    let own = region::arguments(low)?;
+    let mut main = emit_unit(low, places, opt, base, own.map(|args| (args, &[][..])), &functions, memory)?;
     // Main has no FN number. Its sentinel cannot alias a source u32.
     if opt.objects && opt.hot_frames.contains(&Some(usize::MAX)) {
         let mut hot = Options {
@@ -192,6 +194,7 @@ pub(super) fn emit_whole(low: &Lowered, places: &Places, opt: &Options, base: us
         }
     }
     let mut peaks = HashMap::new();
+    peaks.extend(opt.region.map(|r| (region::NUMBER, depth::Summary { inputs: r.args + 1, results: 0, peak: r.peak })));
     for (&number, f) in &functions {
         let inputs = f.args + 1 + usize::from(!f.into.is_empty());
         let mut summary = depth::frame(&f.built, 0, inputs, f.results, &peaks)
@@ -201,7 +204,7 @@ pub(super) fn emit_whole(low: &Lowered, places: &Places, opt: &Options, base: us
         }
         peaks.insert(number, summary);
     }
-    depth::frame(&main, base, 0, 0, &peaks).map_err(LayoutError::StackDepth)?;
+    depth::frame(&main, base, own.map_or(0, |args| args + 1), 0, &peaks).map_err(LayoutError::StackDepth)?;
     if base == 0 && low.ops.iter().any(|op| matches!(op, LOp::Effect(..))) { narrow(&mut main, &mut []); }
     main.notes.extend(notes);
     // Decide while every FN is still an independent PC-zero unit. Even
@@ -243,7 +246,7 @@ pub(super) fn emit_whole(low: &Lowered, places: &Places, opt: &Options, base: us
         main.data.extend(&function.built.data);
     }
     if main.objects { return Ok(main); }
-    for &(at, number) in &main.calls {
+    for &(at, number) in main.calls.iter().filter(|(_, number)| *number != region::NUMBER) {
         let entry = *entries.get(&number).ok_or("missing function entry")?;
         let entry = u16::try_from(entry).map_err(|_| "call exceeds PUSH2")?;
         main.code.get_mut(at..at+2).ok_or("invalid call relocation")?.copy_from_slice(&entry.to_be_bytes());

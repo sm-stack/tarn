@@ -53,6 +53,8 @@ pub(super) struct Builder<'a> {
     /// The modelled gas of each function, by its loop of `Lowered::loops`:
     /// what a call of it costs beyond getting there and back.
     pub(crate) fn_gas: HashMap<u32, u32>,
+    /// The region it enters.
+    pub(crate) region: Option<super::Callee>,
     /// Parts of a hash that memory holds when a turn of the loop starts: a
     /// word and where its bytes begin. Those a hash then found in place,
     /// and did not store, are `seed_used`.
@@ -145,6 +147,7 @@ impl<'a> Builder<'a> {
             forgetful: false,
             turns: HashMap::new(),
             fn_gas: HashMap::new(),
+            region: opt.region,
             seeded: Vec::new(),
             seed_used: Vec::new(),
             feeds: Vec::new(),
