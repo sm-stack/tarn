@@ -1,10 +1,10 @@
 /- Programs of blocks over codes written by hand: what the checker takes for
    each exit, what it refuses beside it, and what `Program.verified` then says
    of the code. `Follows` then ties programs to entries, and refuses those that
-   an entry does not say. -/
+   an entry does not say, and `Regions` does so where a program has calls. -/
 import Tarn.Surface.Read.Link
 import Tarn.Tx.Generate
-import Tarn.Tx.Follows
+import Tarn.Tx.Regions
 
 namespace Test.Tx.Cfg
 open Tarn Tarn.Tx Tarn.Tx.DAG Tarn.Kernel
@@ -314,7 +314,7 @@ private def lands (at_ : Nat) (rest : List Nat) := case ⟨places.set 2 (.num at
 
 /-! The parameters. -/
 
--- One is bound in the region, stands twice, is no word of its own, or is left out.
+-- One is bound in the region, stands twice, or is left out.
 #guard [6,8,9].all fun x => (put.info 0 ({· with binds := [10,x]})).refuses == [3,4]
 #guard put.says 0 [({· with binds := []})] && put.says 1 [({· with binds := []})]
 private def putParams (ps xs : List Nat) (f : Info → Info := id) : Bool :=
@@ -322,7 +322,9 @@ private def putParams (ps xs : List Nat) (f : Info → Info := id) : Bool :=
     |>.info 0 fun i => f {i with params := ps}).ok
 #guard putParams [6,7,8,9] [10,4,10,1] && putParams [9,8,7,6] [1,10,4,10]
 #guard !putParams [6,7,8,9,9] [10,4,10,1,1] && !putParams [6,6,7,8,9] [10,10,4,10,1]
-#guard !putParams [6,7,8,9,10] [10,4,10,1,10] && !putParams [6,7,8,9,11] [10,4,10,1,1] && !putParams [6,7,8,9,1] [10,4,10,1,1]
+#guard !putParams [6,7,8,9,10] [10,4,10,1,10]
+-- One that no node reads changes nothing: 11 is a sum, 1 a word of calldata and 99 nothing.
+#guard [11,1,99].all fun p => putParams [6,7,8,9,p] [10,4,10,1,1]
 #guard !putParams [6,7,8] [10,4,10] && !putParams [6,7,9] [10,4,1] && !putParams [7,8,9] [4,10,1] && !putParams [] []
 #guard !putParams [6,7,8,9] [10,4,10] && !putParams [6,7,8] [10,4,10,1]
 -- What the call and the label say of them is not the same.
@@ -353,11 +355,14 @@ private def recalls (mem : List Kernel.Seg) (code : List Nat) := case ⟨places,
 private def Case.adds (c : Case) (tags : List Tag) (n : Kernel.Node) : Case :=
   let nodes := c.p.nodes ++ [n]
   {c with p := {c.p with nodes}, w := {witness nodes (tags ++ [.lit 5]) with low := c.p.nodes ++ [.num 5]}}
--- A node that is not `wordy`, here a constant of the modulus. The graph is
--- taken, and so is each block that calls nothing.
+-- A node that may be no word, here a constant of the modulus. The graph and
+-- each block are taken, and the program is not, but where nothing is called.
 #guard (region.adds placeTags (.num 5)).ok && (put.adds putTags (.num 5)).ok && (meet.adds tags (.const 5)).ok
-#guard (region.adds placeTags (.const 5)).refuses == [3] && (put.adds putTags (.const 5)).refuses == [3,4,5]
-#guard [region.adds placeTags (.const 5),put.adds putTags (.const 5)].all fun c => upper c.p.nodes c.w && !c.ok
+#guard [region.adds placeTags (.const 5),put.adds putTags (.const 5)].all fun c =>
+  upper c.p.nodes c.w && c.refuses == [] && !sound c.p.nodes c.p.blocks && !c.p.starts (table c.is) && !c.ok
+-- The hash of parts is a word, which `wordy` does not say, and a number can be too large.
+#guard let h := Kernel.Node.hash [0,1] [(0,52)]
+  isWord h && !wordy h && !isWord (.num W) && sound (places ++ [h]) region.p.blocks && !sound (places ++ [.num W]) region.p.blocks
 
 /-! What the caller has after a call. -/
 
@@ -612,14 +617,43 @@ theorem does : Does meetingCode 1 entry :=
 
 /-! ### What a code with regions does
 
-The entry has a word for each read, and no region. `follows` does not put a
-call back in its place, so that both run alike is proved here by unfolding. -/
+`Regions` puts the body of a region back in the place of each of its calls. -/
 
-/-- `putBody` for each call, with words of its own, and then the two words. -/
+/-- What `twice` does: the body for each call, after an `alias` for the parameter. -/
+private def twiceEntry : DAG.Entry :=
+  ⟨places,.alias 1 3 (.write false 1 0 (.alias 2 3 (.write false 1 0 (.finish [1]))))⟩
+
+#guard DAG.recalls twice.p.blocks twiceEntry
+-- An argument, the block after a call, the parameter or the region is another.
+#guard [.call 1 0 [3] [1],.call 1 1 [3] [2],.call 1 2 [3] [2],.call 1 0 [2] [2],.call 1 0 [] [],.call 0 0 [3] [2],
+  .goto 0,.goto 1,.stop].all fun x => !DAG.recalls (twice.exit 2 x).p.blocks twiceEntry
+#guard [.write false 1 1 .pass,.write true 1 0 .pass,.pass].all fun q =>
+  !DAG.recalls (twice.block 1 ({· with body := q})).p.blocks twiceEntry
+#guard !DAG.recalls (twice.exit 1 .stop).p.blocks twiceEntry && !DAG.recalls [] twiceEntry
+-- An argument reads a word that the call binds, so that the order of the aliases would matter.
+#guard !DAG.recalls (twice.exit 2 (.call 1 0 [3] [3])).p.blocks
+  ⟨places,.alias 1 3 (.write false 1 0 (.alias 3 3 (.write false 1 0 (.finish [1]))))⟩
+-- A word that is no node of the graph gets no `alias`, and what a region does cannot rest on it.
+#guard aliased 5 [3,7,4] [0,1,2] .pass == .alias 0 3 (.alias 2 4 .pass)
+#guard DAG.recalls [⟨.pass,.call 1 0 [9] [1]⟩,⟨.pass,.back⟩,⟨.finish [1],.stop⟩] ⟨places,.finish [1]⟩
+
+private def twiceSpans : Layout := layout [(0,⟨2,[]⟩),(5,⟨3,[]⟩),(11,⟨6,[]⟩),(20,⟨4,[]⟩),(26,⟨0,[]⟩)]
+theorem twiceDoes : Does twice.code 0 twiceEntry :=
+  Program.does_calls (bs := twice.p.blocks) (l := twiceSpans) (info := table twice.is) (fun _ _ => rfl)
+    (upper_ok (src := places) (w := witness places placeTags) (by decide +kernel)) (by decide +kernel)
+    (by decide +kernel) (by decide +kernel) rfl (by decide +kernel)
+
+/-- info: 'Test.Tx.Cfg.twiceDoes' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms twiceDoes
+
+/-- `putBody` for each call of `puts`. The arguments of a later call read what
+    an earlier one bound, which `recalls` does not take, so that both run alike
+    is proved here by unfolding. -/
 private def putEntry : DAG.Entry :=
-  let put (x t : Nat) (p : Flow) : Flow := .read (.slot 2) t (.branch x (.write false 2 x .pass) .pass p)
-  ⟨[.word 0,.word 32,.num 0,.wvar 3,.wvar 4,.op .add [4,3],.wvar 6,.op .add [6,5]],
-    put 0 3 (put 3 4 (put 5 6 (.finish [7,1])))⟩
+  let put (xs : List Nat) (p : Flow) : Flow :=
+    aliased putNodes.length [6,7,8,9] xs (.read (.slot 2) 10 (.branch 6 (.write false 2 6 .pass) .pass p))
+  ⟨putNodes,put [0,3,1] (put [10,4,10,1] (put [11,5,11,1] (.finish [11,1])))⟩
+#guard !DAG.recalls puts.blocks putEntry
 
 kernel_rfl putsRun : ∀ image args cd s, puts.runWith image args cd s = putEntry.runWith image args cd s
 
