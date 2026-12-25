@@ -101,6 +101,7 @@ jobs:
           - broadcaster
           - falcon512
           - morpho-blue
+          - uniswap-v3
     env:
       LEAN_NUM_THREADS: 2
       CHECK_JOBS: 2
@@ -140,7 +141,7 @@ jobs:
           make lean
 
       - name: Build, verify, audit, and Forge-test ${{ matrix.bench }}
-        if: matrix.bench != 'morpho-blue'
+        if: matrix.bench != 'morpho-blue' && matrix.bench != 'uniswap-v3'
         working-directory: benchmarks/${{ matrix.bench }}
         run: |
           export PATH="$GITHUB_WORKSPACE/target/release:$PATH"
@@ -171,3 +172,10 @@ jobs:
           make audit
           make suite SVM="$RUNNER_TEMP/svm"
           make compare SVM="$RUNNER_TEMP/svm"
+
+      # `check` and a fresh replay of its proofs. Neither `fetch` nor
+      # `reference`, which need the network, is a part of it.
+      - name: Audit the Uniswap v3 math
+        if: matrix.bench == 'uniswap-v3'
+        working-directory: benchmarks/uniswap-v3
+        run: make audit
