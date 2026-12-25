@@ -194,3 +194,18 @@ example {e z : Evm .glamsterdam Nat} {r : Tarn.Tx.Run} (ag : Agree e z r) := ag.
 /-- info: 'Osaka.Metered.glamsterdam' does not depend on any axioms -/
 #guard_msgs in
 #print axioms Osaka.Metered.glamsterdam
+
+-- The label pass and what it gives, at Glamsterdam.
+example {cd : Tarn.Tx.TxCall} {s : Tarn.Tx.Own} {msg : Glamsterdam.Msg}
+    {t : EthLib.Execution.State.TransactionState} {u : Substate} {g : Nat} {z : Glamsterdam.Frame}
+    {front tail : List Nat} {labels : Labels} {out : Tarn.Tx.Run}
+    (read : flowCode labels false front (makes := false) = true)
+    (h : Started cd s (front ++ tail) msg t u g z) (model : Tarn.Tx.Runs cd s (front ++ tail) out)
+    (apart : msg.currentTarget ≠ SYSTEM_ADDRESS)
+    (native : Native (start msg t u g) z) (signs : Signs cd.chain) :
+    Discipline (start msg t u g) z ∧ SmallInit (start msg t u g) z ∧
+    (Fuelled (start msg t u g) z → Agree (start msg t u g) z out ∨ SameOutcome (.reverts []) z) :=
+  have first := labelled_start h.bytesEq.symm read
+  have small := label_small read first native rfl
+  have : Apart .glamsterdam msg.currentTarget := ⟨fun _ => apart⟩
+  ⟨label_discipline read first native,small,h.settles rfl read nofun model small native signs⟩

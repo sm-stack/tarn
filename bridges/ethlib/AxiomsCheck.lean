@@ -744,6 +744,10 @@ example {cd s code t u g} {msg : Msg} {z : Frame} (ex : Tx.Execution cd s code m
 #guard_msgs in
 #print axioms Osaka.Tx.served_or
 
+/-- info: 'Osaka.Tx.Started.settles' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.Started.settles
+
 /-- info: 'Osaka.Tx.RecoverExample.premises_hold' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Osaka.Tx.RecoverExample.premises_hold

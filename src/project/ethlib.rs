@@ -11,6 +11,9 @@ use super::tx::Fork;
 use sha2::{Digest, Sha256};
 use std::fmt::Write;
 
+mod labels;
+use labels::Labels;
+
 /// The commit whose sources the bridge is proved against.
 const PIN: &str = include_str!("../../bridges/ethlib/ethlib.pin");
 
@@ -19,6 +22,10 @@ const RESERVED: [&str; 6] = ["Bridge", "EthLib", "SolidityABI", "AxiomsCheck", "
 
 /// The address that Glamsterdam logs a transfer of ether under.
 const SYSTEM_ADDRESS: &str = "0xfffffffffffffffffffffffffffffffffffffffe";
+
+/// The premise `apart` as the instance that `Started.settles` takes.
+const APART: &str = "
+  have : _root_.Osaka.Tx.Apart _root_.EthLib.Base.Fork.glamsterdam msg.currentTarget := ⟨fun _ => apart⟩";
 
 const AXIOMS: &str = "[propext, Classical.choice, Quot.sound]";
 
@@ -177,6 +184,8 @@ pub(super) struct Test {
     name: &'static str,
     copies: Vec<usize>,
     makes: Vec<usize>,
+    /// The table of `flowCode`. The other tests have none.
+    labels: Option<Labels>,
 }
 
 impl Test {
@@ -189,33 +198,45 @@ impl Test {
                 "the code can reach DUPN, SWAPN or EXCHANGE of EIP-8024 at {}. Glamsterdam runs them, the model has no rule for them and Tarn emits none",
                 places(&deep)).into());
         }
+        let words = |copies: &[usize]| match copies {
+            [_, ..] if immutables > 0 => Err(format!(
+                "the code copies another account's code at {} and has immutable words. The scan asks for a chain function without code, and the theorem for one with the account's own. Run 'tarn audit --ethlib=assume'",
+                places(copies))),
+            _ => Ok(()),
+        };
+        if closed.is_empty() {
+            words(&copies)?;
+            if loose.is_empty() && !falls {
+                return Ok(Self { name: "tightCode", copies, makes, labels: None });
+            }
+            if !tail {
+                return Ok(Self { name: "plainCode", copies, makes, labels: None });
+            }
+        }
+        // A closed call of ecrecover, or a jump that returns.
+        let (at, stops) = match Labels::of(code) {
+            Ok(labels) => {
+                words(&labels.copies)?;
+                return Ok(Self { name: "flowCode", copies: labels.copies.clone(), makes: labels.makes.clone(), labels: Some(labels) });
+            }
+            Err(stop) => stop,
+        };
         if !closed.is_empty() {
             let places = closed.iter().map(|&(pc, known)| format!("pc {pc} ({})",
                 if known { "gas 2^256 - 1" } else { "its gas is not pushed right before it" }));
             return Err(format!(
-                "the code can reach a closed STATICCALL, or one that the scan cannot tell from it, at {}. What it answers is an assumption about the chain. If the source makes the call with Tx.static or Query.static, pass W - 2 as the gas: that forwards all of it too, and the answer is then EthLib's. Otherwise run 'tarn audit --ethlib=assume' to keep the assumption as a premise",
+                "the code can reach a closed STATICCALL, or one that the scan cannot tell from it, at {}. The label pass takes such a call of ecrecover alone, where a failure of it ends in a revert without data. It stops at pc {at}: {stops}. What another closed call answers is an assumption about the chain. If the source makes the call with Tx.static or Query.static, pass W - 2 as the gas: that forwards all of it too, and the answer is then EthLib's. Otherwise run 'tarn audit --ethlib=assume' to keep the assumption as a premise",
                 places.collect::<Vec<_>>().join(", ")).into());
-        }
-        if !copies.is_empty() && immutables > 0 {
-            return Err(format!(
-                "the code copies another account's code at {} and has immutable words. The scan asks for a chain function without code, and the theorem for one with the account's own. Run 'tarn audit --ethlib=assume'",
-                places(&copies)).into());
-        }
-        if loose.is_empty() && !falls {
-            return Ok(Self { name: "tightCode", copies, makes });
-        }
-        if !tail {
-            return Ok(Self { name: "plainCode", copies, makes });
         }
         if shared && !loose.is_empty() {
             return Err(format!(
-                "out/Witness.hex has shared parts, as a build with opt = \"size\" makes them, and one for gas with max_regress or over the EIP-170 limit. They return by the jumps at {}, whose destination the scan does not follow, and bytes follow the code in the account ({}). 'tarn build' and 'tarn audit' without --ethlib hold for this build too. For EthLib build without shared parts: 'tarn build --opt gas' with no max_regress in Tarn.toml, if the code is within the limit. Then audit again. 'tarn audit --ethlib=assume' keeps the premise instead",
+                "out/Witness.hex has shared parts, as a build with opt = \"size\" makes them, and one for gas with max_regress or over the EIP-170 limit. They return by the jumps at {}, which the scan could not follow to their ends (pc {at}: {stops}), and bytes follow the code in the account ({}). 'tarn build' and 'tarn audit' without --ethlib hold for this build too. For EthLib build without shared parts: 'tarn build --opt gas' with no max_regress in Tarn.toml, if the code is within the limit. Then audit again. 'tarn audit --ethlib=assume' keeps the premise instead",
                 few(&loose), if immutables > 0 { "immutable words" } else { "an embedded contract" }).into());
         }
         let why = if loose.is_empty() { "its last instruction falls through".into() }
             else { format!("the jump at {} has no pushed destination inside", few(&loose)) };
         Err(format!(
-            "bytes follow the checked code in the account, and the scan cannot rule out that a run reaches them: {why}. Run 'tarn audit --ethlib=assume'").into())
+            "bytes follow the checked code in the account, and the scan cannot rule out that a run reaches them: {why}. The label pass stops at pc {at}: {stops}. Run 'tarn audit --ethlib=assume'").into())
     }
 
     /// Whether the kernel is to decide that no run makes a contract, which
@@ -406,19 +427,30 @@ fn module(fork: Fork, entry: &str, statement: &Statement, test: Option<&Test>) -
     let runtime = if front { format!("({runtime})") } else { runtime };
     let root = "(_root_.Osaka.start msg t u g)";
     let small = test.is_some_and(|test| test.small(fork));
+    let labels = test.and_then(|test| test.labels.as_ref());
+    let native = format!("\n    (native : _root_.Osaka.Tx.Native {root} z)");
     // What Glamsterdam adds: the premises, and where the proofs take them.
     let (mut premises, mut ran, mut began) = (String::new(), String::new(), String::new());
     if fork == Fork::Glamsterdam {
         premises += "\n    (apart : msg.currentTarget ≠ _root_.EthLib.Execution.Evm.SYSTEM_ADDRESS)";
         if small {
-            ran += " apart (_root_.Osaka.Tx.Execution.small whole ex)";
-            began += " apart (_root_.Osaka.Tx.Started.small whole h)";
+            let given = if labels.is_some() { " (fun _ => native)" } else { "" };
+            premises += if labels.is_some() { &native } else { "" };
+            write!(ran, " apart (_root_.Osaka.Tx.Execution.small whole ex{given})").unwrap();
+            write!(began, " apart (_root_.Osaka.Tx.Started.small whole h{given})").unwrap();
         } else {
             write!(premises, "\n    (small : _root_.Osaka.Tx.SmallInit {root} z)").unwrap();
             ran += " apart small";
             began += " apart small";
         }
     }
+    // What stands behind the code that a test reads, and how both join.
+    let behind = match (&statement.image, statement.immutables > 0) {
+        (None, false) => ("[]".to_owned(), "(_root_.List.append_nil _).symm"),
+        (None, true) => ("data".into(), "rfl"),
+        (Some(image), false) => (format!("_root_.{image}"), "rfl"),
+        (Some(image), true) => (format!("_root_.{image} ++ data"), "(_root_.List.append_assoc ..)"),
+    };
     let agree = format!("_root_.Osaka.Tx.Agree {root} z (_root_.{entry} cd s)");
     let mut text = format!("/- Generated by tarn audit --ethlib. Do not edit.
    `Verified.bytecode` of this project for frames of EthLib at {title}.
@@ -433,27 +465,35 @@ variable {{msg : {space}.Msg}} {{t : _root_.EthLib.Execution.State.TransactionSt
 ");
     if let Some(test) = test {
         let copies = !test.copies.is_empty();
-        let mut says = vec!["a closed STATICCALL"];
+        let mut says = vec![if labels.is_some() { "a closed STATICCALL of another address than 1" } else { "a closed STATICCALL" }];
         says.extend((!copies).then_some("an EXTCODECOPY"));
         says.extend(small.then_some("a CREATE or CREATE2"));
         let without = if small { " (makes := false)" } else { "" };
-        // `Scanned` of a front takes what stands behind it and how both join.
-        let scan = match (test.name, &statement.image, statement.immutables > 0) {
-            ("plainCode", ..) => ".inl scanned".to_owned(),
-            (_, None, false) => ".inr ⟨_,[],(_root_.List.append_nil _).symm,scanned⟩".into(),
-            (_, None, true) => ".inr ⟨_,data,rfl,scanned⟩".into(),
-            (_, Some(image), false) => format!(".inr ⟨_,_root_.{image},rfl,scanned⟩"),
-            (_, Some(image), true) => format!(".inr ⟨_,_root_.{image} ++ data,_root_.List.append_assoc ..,scanned⟩"),
+        let scan = match test.name {
+            "plainCode" => ".inl scanned".to_owned(),
+            "tightCode" => format!(".inr (.inl ⟨_,{},{},scanned⟩)", behind.0, behind.1),
+            _ => format!(".inr (.inr ⟨rfl,_,_,{},{},scanned⟩)", behind.0, behind.1),
         };
+        let (table, calls, fork, more) = match labels {
+            None => (String::new(), "", argument, if copies { " It copies code of accounts." } else { "" }.to_owned()),
+            Some(labels) => (format!("
+/-- What a run that gets to a JUMPDEST is known to have on its stack. The pass
+    checks it, so how it was found does not matter. -/
+def labels : _root_.Osaka.Tx.Labels :=
+{}
+", labels.term()), " (calls := true)", "", format!("{}
+    Where such a call of address 1 answers zero, the code reverts without data.", if copies { " It copies code of accounts." } else { "" })),
+        };
+        let table_name = if labels.is_some() { "labels " } else { "" };
         let data = if statement.immutables > 0 { " {data : _root_.List _root_.Nat}" } else { "" };
-        write!(text, "
-/-- No run of the code reaches {}.{} -/
-theorem scanned : _root_.Osaka.Tx.{} {copies} _root_.Verified.code{argument}{without} = true := by decide +kernel
+        write!(text, "{table}
+/-- No run of the code reaches {}.{more} -/
+theorem scanned : _root_.Osaka.Tx.{} {table_name}{copies} _root_.Verified.code{fork}{without} = true := by decide +kernel
 
 /-- The same of all the bytes of the account. -/
-theorem whole{data} : _root_.Osaka.Tx.Scanned {copies} {runtime}{argument}{without} :=
+theorem whole{data} : _root_.Osaka.Tx.Scanned {copies} {runtime}{argument}{without}{calls} :=
   {scan}
-", says.join(" or "), if copies { " It copies code of accounts." } else { "" }, test.name).unwrap();
+", says.join(" or "), test.name).unwrap();
     }
     write!(text, "
 /-- A frame with enough gas ends as the source does, reverts included. -/
@@ -476,18 +516,43 @@ theorem succeeds {binders}
         let blank = if copies { "\n    (blank : ∀ a, cd.chain.codeAt a = [])" } else { "" };
         let given = if copies { "(fun _ => blank)" } else { "(fun no => nomatch no)" };
         let ok = if small { "whole.any" } else { "whole" };
+        let (asks, gives, served, funded, takes) = match labels {
+            None => (String::new(), "", "", String::new(), ""),
+            Some(_) => (
+                format!("{}\n    (signs : _root_.Osaka.Tx.Signs cd.chain)", if premises.contains(&native) { "" } else { &native }),
+                " (fun _ => native) (fun _ => signs)", " (fun _ _ => served)",
+                format!("_root_.Osaka.Tx.Served {root} z → "), " (fun _ => native)"),
+        };
         write!(text, "
 /-- So a frame that starts with this code needs neither `Matches` nor
     `Discipline`. -/
 theorem started {binders}{blank}
-    (h : _root_.Osaka.Tx.Started cd s {runtime} msg t u g z){premises} :
-    (_root_.Osaka.Tx.Funded {root} z → {agree}) ∧
+    (h : _root_.Osaka.Tx.Started cd s {runtime} msg t u g z){premises}{asks} :
+    ({funded}_root_.Osaka.Tx.Funded {root} z → {agree}) ∧
     (z.error = _root_.Option.none → {agree}) :=
-  ⟨fun paid => {refines} (h.execution {ok} {given}) {proof}{began} paid,
-    fun good => {succeeds} (h.execution {ok} {given})
-      {proof}{began} (h.guarded {ok}) good⟩
-").unwrap();
+  ⟨fun {}paid => {refines} (h.execution {ok} {given}{gives}{served}) {proof}{began} paid,
+    fun good => {succeeds} (h.execution {ok} {given}{gives})
+      {proof}{began} (h.guarded {ok}{takes}) good⟩
+", if labels.is_some() { "served " } else { "" }).unwrap();
         names.push("started");
+        if labels.is_some() {
+            let (apart, small) = match (fork, small) {
+                (Fork::Osaka, _) => ("", "_root_.Osaka.Tx.SmallInit.osaka".to_owned()),
+                (_, true) => (APART, "(_root_.Osaka.Tx.Started.small whole h (fun _ => native))".into()),
+                (_, false) => (APART, "small".into()),
+            };
+            write!(text, "
+/-- Without `Served` a frame with enough gas has one more end: it reverts
+    without data, because a closed call did not run or failed. -/
+theorem settles {binders}{blank}
+    (h : _root_.Osaka.Tx.Started cd s {runtime} msg t u g z){premises}{asks}
+    (paid : _root_.Osaka.Tx.Fuelled {root} z) :
+    {agree} ∨
+    _root_.Osaka.SameOutcome (.reverts []) z :={apart}
+  h.settles (tail := {}) {} scanned {given} {proof} {small} native signs paid
+", behind.0, behind.1).unwrap();
+            names.push("settles");
+        }
     }
     for name in names {
         write!(text, "
@@ -536,7 +601,19 @@ fn summary(fork: Fork, name: &str, statement: &Statement, test: Option<&Test>, c
     line("Runtime", &format!("SHA-256 {:x}", Sha256::digest([claim.code, claim.embedded].concat())));
     match test {
         Some(test) => {
-            line("Scan", &format!("{} holds: no run reaches a closed STATICCALL", test.name));
+            match &test.labels {
+                None => line("Scan", &format!("{} holds: no run reaches a closed STATICCALL", test.name)),
+                Some(labels) => {
+                    let (count, dests) = labels.size();
+                    line("Scan", &format!("{} holds, with {count} labels at {dests} JUMPDESTs", test.name));
+                    if labels.closed.is_empty() {
+                        line("", "no run reaches a closed STATICCALL");
+                    } else {
+                        line("", &format!("closed STATICCALLs only of ecrecover, at {}", few(&labels.closed)));
+                        line("", "where one answers 0 the frame reverts without data");
+                    }
+                }
+            }
             if test.copies.is_empty() {
                 line("", "no run reaches an EXTCODECOPY");
             } else {
@@ -556,6 +633,11 @@ fn summary(fork: Fork, name: &str, statement: &Statement, test: Option<&Test>, c
     if test.is_some() {
         line("", "started: both, for a frame that starts with this code (Started)");
     }
+    let calls = test.is_some_and(|test| test.labels.is_some());
+    if calls {
+        line("", "settles: where only the gas of the frame itself lasts (Fuelled), it ends as the");
+        line("", "source does or reverts without data, because a closed call was not served");
+    }
     line("Assumed", "the frame starts with this runtime, and the call, the account's storage,");
     line("", "balance and logs, the block and the hash function are those of the model");
     if fork == Fork::Glamsterdam {
@@ -567,6 +649,13 @@ fn summary(fork: Fork, name: &str, statement: &Statement, test: Option<&Test>, c
             line("", "CREATE and CREATE2 needs no such premise: the scan of --ethlib proves it");
         }
         line("Example", "bridges/ethlib/audit/glamsterdam/Erc20.lean states these theorems in full");
+    }
+    if calls {
+        line("", "Native: at each closed call address 1 has no delegation, and the precompile map of");
+        line("", "the transaction sends address 1 to itself");
+        line("", "Served (refines, started): each closed call runs its callee, which ends with status");
+        line("", "1. It fails out of gas, and beyond a depth of 1024. succeeds and settles do not ask it");
+        line("", "Signs: the chain function answers ecrecover as EthLib computes it, as ethChain does");
     }
     if statement.immutables > 0 {
         line("", &format!("{} immutable words follow the code, and codeAt has both", statement.immutables));
@@ -645,13 +734,13 @@ mod tests {
     #[test]
     fn the_test_follows_from_the_code_and_what_stands_behind_it() {
         let jump = [0x60, 3, 0x56, 0x5b, 0];
-        let deep = [0x60, 5, 0x80, 0x56, 0, 0x5b, 0];
+        let deep = [0x60, 5, 0x60, 0, 0x01, 0x56, 0, 0x5b, 0];
 
-        assert_eq!(Test::choose(Fork::Osaka, &jump, true, 3, false).unwrap(), Test { name: "tightCode", copies: vec![], makes: vec![] });
-        assert_eq!(Test::choose(Fork::Osaka, &deep, false, 0, false).unwrap(), Test { name: "plainCode", copies: vec![], makes: vec![] });
-        assert!(refusal(&deep, true, 0).contains("the jump at pc 3 has no pushed destination"));
+        assert_eq!(Test::choose(Fork::Osaka, &jump, true, 3, false).unwrap(), Test { name: "tightCode", copies: vec![], makes: vec![], labels: None });
+        assert_eq!(Test::choose(Fork::Osaka, &deep, false, 0, false).unwrap(), Test { name: "plainCode", copies: vec![], makes: vec![], labels: None });
+        assert!(refusal(&deep, true, 0).contains("the jump at pc 5 has no pushed destination"));
         assert!(refusal(&[0x5f], true, 1).contains("falls through"));
-        assert_eq!(Test::choose(Fork::Osaka, &[0x5f, 0x3c, 0], false, 0, false).unwrap(), Test { name: "tightCode", copies: vec![1], makes: vec![] });
+        assert_eq!(Test::choose(Fork::Osaka, &[0x5f, 0x3c, 0], false, 0, false).unwrap(), Test { name: "tightCode", copies: vec![1], makes: vec![], labels: None });
         assert!(refusal(&[0x5f, 0x3c, 0], true, 1).contains("copies another account's code at pc 1"));
         assert!(refusal(&[0x5a, 0xfa, 0], false, 0).contains("pc 1 (its gas is not pushed right before it)"));
         for op in [0xf0, 0xf5] {
@@ -667,22 +756,68 @@ mod tests {
     }
 
     #[test]
-    fn shared_code_is_refused_only_with_bytes_behind_it() {
+    fn shared_code_with_bytes_behind_it_takes_the_label_pass() {
         // PUSH1 5, PUSH1 7, JUMP, JUMPDEST(5) STOP, and at 7 a body that
         // returns by what lies below its word.
-        let code = [0x60, 5, 0x60, 7, 0x56, 0x5b, 0x00, 0x5b, 0x5f, 0x50, 0x56];
-        let choose = |tail, immutables| Test::choose(Fork::Glamsterdam, &code, tail, immutables, true);
+        let mut code = [0x60, 5, 0x60, 7, 0x56, 0x5b, 0x00, 0x5b, 0x5f, 0x50, 0x56];
+        let choose = |code: &[u8], tail, immutables| Test::choose(Fork::Glamsterdam, code, tail, immutables, true);
 
-        let alone = choose(false, 0).unwrap();
-        let words = choose(true, 2).unwrap_err().to_string();
-        let child = choose(true, 0).unwrap_err().to_string();
+        let alone = choose(&code, false, 0).unwrap();
+        let front = choose(&code, true, 2).unwrap();
+        code[9] = 0x01;
+        let words = choose(&code, true, 2).unwrap_err().to_string();
+        let child = choose(&code, true, 0).unwrap_err().to_string();
 
-        assert_eq!(alone.name, "plainCode");
+        assert_eq!((alone.name, front.name), ("plainCode", "flowCode"));
+        assert!(front.small(Fork::Glamsterdam) && front.labels.unwrap().closed.is_empty());
         for (said, what) in [(words, "(immutable words)"), (child, "(an embedded contract)")] {
-            for part in ["opt = \"size\"", "at pc 10,", what, "'tarn build' and 'tarn audit' without --ethlib hold", "tarn build --opt gas"] {
+            for part in ["opt = \"size\"", "at pc 10,", "(pc 10: a jump", what, "'tarn build' and 'tarn audit' without --ethlib hold", "tarn build --opt gas"] {
                 assert!(said.contains(part), "{part}: {said}");
             }
         }
+    }
+
+    /// A closed call of address 1 with the gas `NOT 0`, and
+    /// REVERT without data where it answers zero.
+    const SIGNED: [u8; 17] = [0x5f, 0x5f, 0x5f, 0x5f, 0x60, 1, 0x5f, 0x19, 0xfa, 0x60, 15, 0x57, 0x5f, 0x5f, 0xfd, 0x5b, 0];
+
+    #[test]
+    fn a_closed_call_needs_ecrecover_and_the_revert_behind_it() {
+        let choose = |at: usize, byte| {
+            let mut code = SIGNED;
+            code[at] = byte;
+            Test::choose(Fork::Osaka, &code, true, 1, false)
+        };
+
+        assert_eq!(choose(0, 0x5f).unwrap().labels.unwrap().closed, [8]);
+        for (at, byte, says) in [(5, 2, "pc 8: a closed STATICCALL of another address"), (6, 0x5a, "pc 8: a STATICCALL whose gas"),
+            (14, 0xf3, "pc 14: with the status 0"), (10, 17, "pc 11: a jump")] {
+            let said = choose(at, byte).unwrap_err().to_string();
+            assert!(said.contains(says) && said.contains("closed STATICCALL, or one that the scan cannot tell"), "{said}");
+        }
+    }
+
+    #[test]
+    fn the_module_of_closed_calls_says_what_it_asks() {
+        let of = |fork, immutables| {
+            let test = Test::choose(fork, &SIGNED, immutables > 0, immutables, false).unwrap();
+            module(fork, "dispatch", &statement(None, immutables), Some(&test)).unwrap()
+        };
+        let count = |text: &str, part: &str| text.matches(part).count();
+
+        let osaka = of(Fork::Osaka, 1);
+        let glamsterdam = of(Fork::Glamsterdam, 0);
+
+        assert!(osaka.contains("flowCode labels false _root_.Verified.code = true := by decide +kernel"));
+        assert!(osaka.contains(".inr (.inr ⟨rfl,_,_,data,rfl,scanned⟩)") && osaka.contains("(calls := true)"));
+        assert!(glamsterdam.contains("flowCode labels false _root_.Verified.code (makes := false) = true"));
+        // Where the scan proves `small`, it is for a run with `native`.
+        assert_eq!((count(&osaka, "(native :"), count(&glamsterdam, "(native :")), (2, 4));
+        for text in [&osaka, &glamsterdam] {
+            assert_eq!((count(text, "(signs :"), count(text, "Served (_root_"), count(text, "Fuelled (_root_")), (2, 1, 1));
+            assert_eq!((count(text, "decide"), count(text, "#print axioms"), count(text, "SameOutcome (.reverts [])")), (1, 4, 1));
+        }
+        assert!(!osaka.contains("apart") && count(&glamsterdam, "(apart :") == 4 && !glamsterdam.contains("(small :"));
     }
 
     #[test]
@@ -695,7 +830,7 @@ mod tests {
 
     #[test]
     fn the_module_states_the_theorem_that_the_probe_saw() {
-        let test = |copies| Test { name: "tightCode", copies, makes: vec![] };
+        let test = |copies| Test { name: "tightCode", copies, makes: vec![], labels: None };
 
         let plain = module(Fork::Osaka, "dispatch", &statement(None, 0), Some(&test(vec![]))).unwrap();
         let both = module(Fork::Osaka, "Pool.dispatch", &statement(Some("Pool.child"), 3), Some(&test(vec![]))).unwrap();
@@ -719,7 +854,7 @@ mod tests {
     /// that a reader has to compare. The scan proves `small` where it can.
     #[test]
     fn the_module_of_glamsterdam_adds_its_two_premises() {
-        let test = |makes| Test { name: "tightCode", copies: vec![], makes };
+        let test = |makes| Test { name: "tightCode", copies: vec![], makes, labels: None };
         let of = |fork, test: Option<&Test>| module(fork, "dispatch", &statement(Some("Child.code"), 1), test).unwrap();
         let apart = "\n    (apart : msg.currentTarget ≠ _root_.EthLib.Execution.Evm.SYSTEM_ADDRESS)";
         let small = "\n    (small : _root_.Osaka.Tx.SmallInit (_root_.Osaka.start msg t u g) z)";
@@ -751,7 +886,7 @@ mod tests {
     #[test]
     fn the_summary_says_where_each_premise_comes_from() {
         let claim = audit::Claim { code: &[0], embedded: &[], immutables: 0, creation: None, files: &Default::default(), export: false };
-        let test = |makes| Test { name: "tightCode", copies: vec![], makes };
+        let test = |makes| Test { name: "tightCode", copies: vec![], makes, labels: None };
         let of = |fork, test: Option<&Test>| summary(fork, "p", &statement(None, 0), test, &claim);
         let assumes = |text: &str| text.contains("small: each CREATE and CREATE2");
         let proves = |text: &str| text.contains("which proves the premise small");
