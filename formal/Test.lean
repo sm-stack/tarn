@@ -23,6 +23,7 @@ import Test.SurfaceAbiTest
 import Test.SurfaceSafetyTest
 import Test.SwarTest
 import Test.TxTest
+import Test.Tx.Buffer
 import Test.Tx.Cfg
 import Test.Tx.Conditions
 import Test.Tx.Frontend

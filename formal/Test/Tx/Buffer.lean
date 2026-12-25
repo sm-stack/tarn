@@ -1,0 +1,587 @@
+/- The rules of an open buffer on codes written by hand, and codes that one
+   check alone refuses.
+
+   A mutant has nodes and states that are true of its code, so everything else
+   about it holds: `Case.alone` shows the checks before the place, the
+   conditions there by name and the checks after it as if they had held. That
+   the names are all that a rule asks is a theorem for each rule. Then the
+   machine runs the code, and what it does is not what the flow says. -/
+import Tarn.Tx.Generate
+
+namespace Test.Tx.Buffer
+open Tarn Tarn.Tx Tarn.Tx.DAG Tarn.Kernel
+open EVM (ofStock)
+
+/-! ### The conditions of each rule, by name -/
+
+abbrev Named := List (String × Bool)
+def Named.holds (xs : Named) : Bool := xs.all (·.2)
+def Named.refused (xs : Named) : List String := (xs.filter (!·.2)).map (·.1)
+
+section
+variable (g : Nodes) (w : Witness) (code : List Nat) (base stop : Nat) (s : CState)
+
+def rest (n : Nat) : Named :=
+  [("flat",(drop n s.tags).all flat),("beneath",beneath base (remember flat s.mem))]
+
+def putParts (x stop' : Nat) : Named :=
+  [("opcode",decide (opcode code s.pc = some (ofStock .mstore,s.pc+1))),("operands",operands g w s.tags [stop,x]),
+   ("plus",plus (bare g) stop' stop 32)] ++ rest base s 2
+
+theorem put_parts (x stop') : (putWord g w code base stop stop' x s).isSome = (putParts g w code base stop s x stop').holds := by
+  unfold putWord putParts rest Named.holds tidy
+  dsimp only
+  split <;> simp_all
+
+def rawParts (off len stop' : Nat) : Named :=
+  [("opcode",decide (opcode code s.pc = some (ofStock .cdcopy,s.pc+1))),("operands",operands g w s.tags [stop,off,len]),
+   ("sumOf",sumOf (bare g) stop' stop len)] ++ rest base s 3
+
+theorem raw_parts (off len stop') : (putRaw g w code base stop stop' off len s).isSome = (rawParts g w code base stop s off len stop').holds := by
+  unfold putRaw rawParts rest Named.holds tidy
+  dsimp only
+  split <;> simp_all
+
+def bytesParts (off len last stop' : Nat) : Named :=
+  match s.tags with
+  | a :: .lit z :: b :: c :: d :: ts =>
+    [("opcodes",decide (opcode code s.pc = some (ofStock .mstore,s.pc+1) ∧ opcode code (s.pc+1) = some (ofStock .cdcopy,s.pc+2))),
+     ("zero",decide (z = 0)),("operands",operands g w [a,b,c,d] [last,stop,off,len]),("sumOf",sumOf (bare g) last stop len),
+     ("padded",padded (bare g) stop' stop len),("flat",ts.all flat),("beneath",beneath base (remember flat s.mem))]
+  | _ => [("stack",false)]
+
+theorem bytes_parts (off len last stop') :
+    (putBytes g w code base stop stop' off len last s).isSome = (bytesParts g w code base stop s off len last stop').holds := by
+  unfold putBytes bytesParts Named.holds tidy
+  split
+  · split <;> simp_all
+  · split
+    · rename_i no _ _ _ _ _ _ _ h; exact absurd h (no _ _ _ _ _ _)
+    · rfl
+
+def boundParts (j : Nat) (rule : Option CState) : Named :=
+  [("fresh",(g.take (stop+1)).all (avoids [j])),("closed",rule.isSome)]
+
+theorem load_parts (q j) : (loadB g w stop code s q j).isSome = (boundParts g stop j (load g w code s q j)).holds := by
+  unfold loadB boundParts Named.holds
+  cases (g.take (stop+1)).all (avoids [j]) <;> simp
+
+theorem look_parts (q j) : (lookB g w stop code s q j).isSome = (boundParts g stop j (look g w code s q j)).holds := by
+  unfold lookB boundParts Named.holds
+  cases (g.take (stop+1)).all (avoids [j]) <;> simp
+
+def holdParts (b : DAG.Span) : Named :=
+  [("span",(advance w.graph code s b).isSome),("beneath",(advance w.graph code s b).all fun t => beneath base t.mem)]
+
+theorem hold_parts (b) : (hold w code base s b).isSome = (holdParts w code base s b).holds := by
+  unfold hold holdParts Named.holds
+  cases e : advance w.graph code s b with
+  | none => simp
+  | some t => cases h : beneath base t.mem <;> simp [h]
+
+def liesParts (size : Nat) (l : Lead) (off : Nat) (len : Tag) : Named :=
+  (match l.sel with
+    | none => [("base",decide (off + 32 * l.xs.length = base)),("nodes",allBelowB g.length l.xs),
+        ("lead",checkOuts P (bare w.low) s.mem off (l.xs.map w.atN))]
+    | some sel => [("base",decide (28 ≤ off ∧ off - 28 + 32 * (l.xs.length+1) = base)),("nodes",allBelowB g.length (sel::l.xs)),
+        ("lead",checkOuts P (bare w.low) s.mem (off-28) ((sel::l.xs).map w.atN))]) ++
+    [("less",less (bare g) size stop off),("length",operands g w [len] [size])]
+
+theorem lies_parts (size l off len) : Lead.lies g w base stop size s l off len = (liesParts g w base stop s size l off len).holds := by
+  unfold Lead.lies liesParts Named.holds
+  cases l.sel <;> simp [Bool.and_assoc]
+
+def outParts (size : Nat) (l : Lead) (near : Nat → Bool) (o : DAG.Out) : Named :=
+  let lies := liesParts g w base stop s size l
+  match o,s.tags with
+  | .ret,.lit off :: len :: _ => ("opcode",decide (opcode code s.pc = some (ofStock .ret,s.pc+1))) :: lies off len
+  | .fail,.lit off :: len :: _ => ("opcode",decide (opcode code s.pc = some (ofStock .revert,s.pc+1))) :: lies off len
+  | .log topics,.lit off :: len :: ts =>
+    ("opcode",decide (opcode code s.pc = some (.log topics.length,s.pc+1))) :: lies off len ++ [("topics",operands g w ts topics)]
+  | .hash j,.lit off :: len :: ts =>
+    ("opcode",decide (opcode code s.pc = some (ofStock .keccak,s.pc+1))) :: lies off len ++
+      [("word",decide ((bare w.low).node (w.atN j) = some (.wvar j))),("fresh",fresh w.low j (w.atN j) ts)]
+  | .ask q j,ts => match drop q.args.length ts with
+    | .lit off :: len :: .lit _ :: .lit 0 :: us =>
+      [("opcode",decide (opcode code s.pc = some (q.op,s.pc+1))),("operands",operands g w ts q.args),
+       ("address",narrow (bare w.low) (w.atN q.addr) || near q.addr),("gas",q.gasOk (bare w.low) w)] ++ lies off len ++
+      [("word",decide ((bare w.low).node (w.atN j) = some (.wvar j))),("fresh",fresh w.low j (w.atN j) us)]
+    | _ => [("stack",false)]
+  | _,_ => [("stack",false)]
+
+theorem out_parts (size l near o) :
+    DAG.Out.check g w code base stop size l near s (fun _ => true) o = (outParts g w code base stop s size l near o).holds := by
+  obtain ⟨pc,tags,mem⟩ := s
+  cases o with
+  | ask q j =>
+    unfold DAG.Out.check outParts dial
+    dsimp only
+    split
+    · rename_i h
+      simp only [h,lies_parts]
+      split <;> simp_all [Named.holds]
+    · rename_i no
+      split
+      · rename_i h; exact absurd h (no _ _ _ _)
+      · rfl
+  | _ =>
+    rcases tags with _ | ⟨t,_ | ⟨len,ts⟩⟩ <;> try rfl
+    all_goals cases t <;> first | rfl | simp [DAG.Out.check,outParts,Named.holds,lies_parts,Bool.and_assoc]
+
+def pacedParts (h : Head) (body : List Nat) (at_ last : Nat) : Named :=
+  [("place",match (bare g).node at_ with
+    | some (.op .add [o,p]) => decide (p = stop ∧ o < at_ ∧ p < at_) && (match (bare g).node o with
+      | some (.op .shl [f,i]) => decide (i = h.i ∧ f < o ∧ i < o) && DAG.isNum (bare g) f 5
+      | _ => false)
+    | _ => false),("step",plus (bare g) last at_ 32),("start",(g.take (stop+1)).all (avoids (h.ids ++ body)))]
+
+theorem paced_parts (h body at_ last) : paced g h body stop at_ last = (pacedParts g stop h body at_ last).holds := by
+  simp only [paced,pacedParts,Named.holds,List.all_cons,List.all_nil,Bool.and_true,Bool.and_assoc]
+  rfl
+end
+
+/-! ### A code, its flow and a place in it -/
+
+deriving instance Lean.ToExpr for Tag
+deriving instance Lean.ToExpr for Place
+deriving instance Lean.ToExpr for Seg
+deriving instance Lean.ToExpr for DAG.Span
+deriving instance Lean.ToExpr for CState
+
+open Lean Elab Term Meta in
+/-- The spans that the search finds, as a literal for the kernel. -/
+elab "found% " t:term : term => do
+  let ty ← mkAppM ``Except #[mkConst ``String,← elabType (← `(Spans × Joins))]
+  let e ← elabTermEnsuringType t ty
+  synthesizeSyntheticMVarsNoPostponing
+  match ← unsafe evalExpr (Except String (Spans × Joins)) ty (← instantiateMVars e) with
+  | .ok d => return toExpr d
+  | .error why => throwError why
+
+/-- The place where a mutant fails: a step of its flow, the span after the
+    last step or the instruction that takes the bytes. -/
+inductive Spot where
+  | step (n : Nat)
+  | last
+  | out
+
+/-- A guard on word 0, then a buffer from `base` on, whose first end is node 4. -/
+structure Case where
+  g : Nodes
+  code : List Nat
+  base : Nat
+  steps : Grow
+  lead : Lead := {}
+  out : DAG.Out := .ret
+  goes : Flow := .finish []
+  at_ : Spot := .out
+
+namespace Case
+variable (c : Case)
+
+def w : Witness := ⟨c.g,List.range c.g.length,c.g,[],[],[]⟩
+def flow : Flow := .require 3 [] (.built c.base 4 c.steps c.lead c.out c.goes)
+
+def way (l : Layout) : Way := l.way c.w c.code c.base
+
+/-- A step, by the rules of the checker. -/
+def stride (l : Layout) (stop : Nat) (fs : List Nat) (s : CState) : Grow → Option (Grow × List Nat × Nat × CState)
+  | .put x stop' p => ((c.way l).go s).bind fun t => (putWord c.g c.w c.code c.base stop stop' x t).map (p,fs,stop',·)
+  | .bytes off len last stop' p => ((c.way l).go s).bind fun t =>
+    (putBytes c.g c.w c.code c.base stop stop' off len last t).map (p,fs,stop',·)
+  | .raw off len stop' p => ((c.way l).go s).bind fun t => (putRaw c.g c.w c.code c.base stop stop' off len t).map (p,fs,stop',·)
+  | .read q j p => ((c.way l).go s).bind fun t => (loadB c.g c.w stop c.code t q j).map (p,kept c.g [j] fs,stop,·)
+  | .look q j p => ((c.way l).go s).bind fun t => (lookB c.g c.w stop c.code t q j).map (p,kept c.g [j] fs,stop,·)
+  | .require i data p => ((c.way l).go s).bind fun t => (DAG.fork c.g c.w c.code t i).bind fun (a,b) =>
+    cond ((c.way l).bad b data) (some (p,learn (bare c.g) 16 true i fs,stop,a)) none
+  | _ => none
+
+def walk (l : Layout) : Nat → Grow × List Nat × Nat × CState → Option (Grow × List Nat × Nat × CState)
+  | 0,x => some x
+  | n+1,(p,fs,stop,s) => (c.stride l stop fs s p).bind (walk l n)
+
+def length : Grow → Nat
+  | .read _ _ p | .look _ _ p | .require _ _ p | .put _ _ p | .bytes _ _ _ _ p | .raw _ _ _ p | .loop _ _ _ _ p => length p + 1
+  | _ => 0
+def next : Grow → Grow
+  | .read _ _ p | .look _ _ p | .require _ _ p | .put _ _ p | .bytes _ _ _ _ p | .raw _ _ _ p | .loop _ _ _ _ p => p
+  | p => p
+
+/-- What the rule at the place asks, and what it would leave: the end of the
+    buffer and the state. -/
+def asks (p : Grow) (fs : List Nat) (stop : Nat) (s : CState) : Named × Nat × Option CState :=
+  let kept := remember flat s.mem
+  match p with
+  | .put x stop' _ => (putParts c.g c.w c.code c.base stop s x stop',stop',some ⟨s.pc+1,drop 2 s.tags,kept⟩)
+  | .bytes off len last stop' _ => (bytesParts c.g c.w c.code c.base stop s off len last stop',stop',some ⟨s.pc+2,drop 5 s.tags,kept⟩)
+  | .raw off len stop' _ => (rawParts c.g c.w c.code c.base stop s off len stop',stop',some ⟨s.pc+1,drop 3 s.tags,kept⟩)
+  | .read q j _ => let r := load c.g c.w c.code s q j; (boundParts c.g stop j r,stop,r)
+  | .look q j _ => let r := look c.g c.w c.code s q j; (boundParts c.g stop j r,stop,r)
+  | .done size => (outParts c.g c.w c.code c.base stop s size c.lead (elem · fs) c.out,stop,match c.out with
+    | .ask q j => let r := c.w.atN j; some ⟨s.pc+1,.is r :: drop (q.args.length+4) s.tags,remember (live r) s.mem⟩
+    | o => o.leads c.g c.w c.code c.base stop size {} (fun _ => false) s)
+  | _ => ([],stop,none)
+
+def opened (l : Layout) : Option (List Nat × CState) :=
+  ((l.next c.w c.code (cut 0 [])).bind fun t => DAG.fork c.g c.w c.code t 3).bind fun (u,_) =>
+    (begin c.g c.base 4 u).map fun t => (learn (bare c.g) 16 true 3 [],t)
+
+def leaves (l : Layout) (s : CState) : Bool := (shut s).any (checkFrom none c.g c.w l c.code c.goes [] · none)
+def takes (l : Layout) (fs : List Nat) (stop size : Nat) (s : CState) : Bool :=
+  c.out.check c.g c.w c.code c.base stop size c.lead (elem · fs) s (c.leaves l)
+
+/-- The checks before the place, what fails there and the checks after it. -/
+def alone (d : Spans × Joins) : Bool × List String × Bool :=
+  let l := layout d.1 d.2
+  let n := match c.at_ with | .step n => n | _ => length c.steps
+  match ((c.opened l).bind fun (fs,t) => c.walk l n (c.steps,fs,4,t)) with
+  | none => (false,[],false)
+  | some (p,fs,stop,s) =>
+    let goes := (c.way l).go s
+    match c.at_,p with
+    | .last,.done size =>
+      let b := (l.spans.get s.pc).getD ⟨0,[]⟩
+      (true,(holdParts c.w c.code c.base s b).refused,(advance c.w.graph c.code s b).any (c.takes l fs stop size))
+    | .out,.done _ => match goes with
+      | some s =>
+        let (ps,_,t) := c.asks p fs stop s
+        (true,ps.refused,c.out matches .ret | .fail || t.any (c.leaves l))
+      | none => (false,[],false)
+    | .step _,.loop h at_ last body rest =>
+      match goes.bind fun t => (l.join t).map (t,·) with
+      | none => (false,[],false)
+      | some (t,j) =>
+        let o := c.way l
+        let size := c.base + 1 + 2^165
+        (true,Named.refused <| [("head",headOk c.g c.w h body.binds t j)] ++ pacedParts c.g stop h body.binds at_ last ++
+            [("flat",j.tags.all flat),("stays",decide (remember flat j.mem = j.mem)),("count",elem h.count fs)],
+          (o.go j).any fun u => (DAG.fork c.g c.w c.code u h.test).any fun (a,b) =>
+            body.check c.g c.w c.code c.base o (c.takes l) [] at_ size a (some (last,turned c.w h j)) &&
+            rest.check c.g c.w c.code c.base o (c.takes l) (kept c.g h.ids fs) at_ size b none)
+    | .step _,p => match goes with
+      | some s =>
+        let (ps,stop',t) := c.asks p fs stop s
+        (true,ps.refused,t.any fun t => (next p).check c.g c.w c.code c.base (c.way l) (c.takes l) fs stop' (c.base+1) t none)
+      | none => (false,[],false)
+    | _,_ => (false,[],false)
+
+/-- The spans of such a code. A step that fails one check is gone past. -/
+partial def follow (p : Grow) (fs : List Nat) (stop : Nat) (s : CState) : Except String Discovery := do
+  let nearly (s : CState) := let (ps,stop',t) := c.asks p fs stop s
+    if ps.refused.length ≤ 1 then t.map (stop',·) else none
+  let l := layout []
+  let to (op : EVM.Instr) := place c.w c.code l none s!"nothing for {repr p}" (· == op) nearly s
+  let go (r : Spans × Nat × CState) (fs : List Nat) := do
+    let d ← follow (next p) fs r.2.1 r.2.2
+    return {d with spans := r.1 ++ d.spans}
+  match p with
+  | .put .. | .bytes .. => go (← to (ofStock .mstore)) fs
+  | .raw .. => go (← to (ofStock .cdcopy)) fs
+  | .read q j _ => go (← to q.op) (kept c.g [j] fs)
+  | .look q j _ => go (← to q.op) (kept c.g [j] fs)
+  | .require i _ p =>
+    let (b,t) ← span c.w c.code s none (some i)
+    let some (u,v) := DAG.fork c.g c.w c.code t i | throw s!"guard {i} at PC {t.pc}, {Gen.state t}"
+    let (d,_) ← span c.w c.code v none
+    let e ← follow p (learn (bare c.g) 16 true i fs) stop u
+    return {e with spans := (s.pc,b) :: (v.pc,d) :: e.spans}
+  | .loop h at_ last body rest =>
+    headed c.g c.w c.code l h body.binds true s (fun j => do
+      let (b,u) ← span c.w c.code j none (some h.test)
+      let some (x,y) := DAG.fork c.g c.w c.code u h.test | throw s!"loop test at PC {u.pc}, {Gen.state u}"
+      let d ← grown c.g c.w c.code l c.base (fun _ _ _ _ => throw "the bytes end in a turn") body [] at_ x (some (last,turned c.w h j))
+      return ({d with spans := (j.pc,b) :: d.spans},y)) fun y => follow rest (kept c.g h.ids fs) at_ y
+
+  | .done size =>
+    let op := match c.out with
+      | .ret => ofStock .ret | .fail => ofStock .revert | .log ts => .log ts.length | .hash _ => ofStock .keccak | .ask q _ => q.op
+    let nearly (t : CState) := if (c.asks p fs stop t).1.refused.length ≤ 1 then some (c.asks p fs stop t).2.2 else none
+    let (xs,t) ← place c.w c.code l (some size) s!"nothing takes node {size}" (· == op) nearly s
+    let some t := t.bind shut | return {spans := xs}
+    let d ← discover ⟨c.g,c.goes⟩ c.w c.code l none c.goes t none
+    return {d with spans := xs ++ d.spans}
+  | _ => throw "no such step here"
+
+def find : Except String (Spans × Joins) := do
+  let (b,t) ← span c.w c.code (cut 0 []) none (some 3)
+  let some (u,v) := DAG.fork c.g c.w c.code t 3 | throw s!"no guard at PC {t.pc}, {Gen.state t}"
+  let (d,_) ← span c.w c.code v none
+  let some u := begin c.g c.base 4 u | throw "no buffer"
+  let e ← c.follow c.steps (learn (bare c.g) 16 true 3 []) 4 u
+  return ((0,b) :: (v.pc,d) :: e.spans,e.joins)
+
+def holds (d : Spans × Joins) : Bool := check c.g c.w (layout d.1 d.2) c.code c.flow (cut 0 []) none
+
+/-! What the code does and what the flow says, with some answers. -/
+
+private local instance : Inhabited Run := ⟨.halts⟩
+
+partial def machine (cd : TxCall) (code : List Nat) (m : EVM.State) : Run :=
+  match EVM.segment cd code 4096 m with
+  | some (.done r) => r
+  | some (.ask q s k) => .ask q s fun a => machine cd code (k a)
+  | none => .halts
+
+/-- What is seen of a run: the end, the logs and each question. The `n`-th
+    answer about an account's code is `sizes[n]`. -/
+partial def seen (sizes : List Nat) : Run → List (String × List Nat)
+  | .pure ws s => ("return",wordsBytes ws) :: s.logs.map fun l => (s!"log {l.topics}",l.data)
+  | .raw d s => ("return",d) :: s.logs.map fun l => (s!"log {l.topics}",l.data)
+  | .reverts d => [("revert",d)]
+  | .halts => [("halt",[])]
+  | .destroys .. => [("destroys",[])]
+  | .ask q s f => match q with
+    | .gas => seen sizes (f (100000 : Nat))
+    | .codeSize _ => seen (sizes.drop 1) (f (sizes.headD 0 : Nat))
+    | .call a v _ d => (s!"call {a} {v}",d) :: seen sizes (f (Reply.ok [] s.store []))
+    | _ => [("another question",[])]
+
+def call (data : List Nat) : TxCall where
+  data i := data[i]?.getD 0
+  size := data.length
+  value := 0
+  chain := {hash := fun bs => bs.foldl (fun h b => (h * 257 + b + 1) % (2^255-19)) bs.length}
+  caller := 7
+  static := false
+  self := 8
+  blockCtx := ⟨0,0,0,0,0,0,0,0,0,0,fun _ => 0,fun _ => 0,0⟩
+
+def own (slots : List Nat) : Own := ⟨⟨fun k => slots[k]?.getD 0,fun _ => 0,0⟩,[]⟩
+
+variable (data : List Nat) (slots : List Nat := []) (sizes : List Nat := [])
+def does := seen sizes (machine (call data) c.code (EVM.start (own slots)))
+def says := seen sizes ((⟨c.g,c.flow⟩ : DAG.Entry).run (call data) (own slots))
+def agrees : Bool := c.does data slots sizes == c.says data slots sizes
+end Case
+
+/-! ### Codes -/
+
+private def P (n : Nat) : List Nat := [0x60,n]
+private def len : List Nat := [0x5f,0x35]
+/-- A guard on word 0 below 2^64, after `pre`. -/
+private def front (pre : List Nat := []) : List Nat :=
+  pre ++ len ++ 0x67 :: List.replicate 8 0xff ++ [0x10,0x15] ++ P (19+pre.length) ++ [0x57,0x5f,0x5f,0xfd,0x5b]
+
+/-- The nodes of all. 10 is where `bytes` of the calldata from 32 on end, up to
+    whole words, and 11 without them. -/
+private def nodes (base : Nat) (more : Nodes := []) : Nodes :=
+  [.num (2^64-1),.word 0,.op .lt [0,1],.op .iszero [2],.num base,.num 32,.num 31,.num (W-32),
+   .op .add [1,6],.op .and [8,7],.op .add [4,9],.op .add [4,1],.num 0] ++ more
+
+private def lead := P 32 ++ [0x5f,0x52] ++ len ++ P 32 ++ [0x52]
+private def copy (base : Nat) := len ++ P 32 ++ P base ++ [0x5f] ++ len ++ P base ++ [0x01,0x52,0x37]
+/-- Node 10. -/
+private def end_ (base : Nat) := P 31 ++ [0x19] ++ P 31 ++ len ++ [0x01,0x16] ++ P base ++ [0x01]
+
+private def code_ (base : Nat) (body : List Nat) (pre : List Nat := []) := front pre ++ copy base ++ body
+private def words : Lead := {xs := [5,1]}
+
+/-- A length, some bytes of that length, and what follows them. -/
+private def data (n : Nat) (more : Nat := 40) : List Nat := bytesOf 32 n ++ (List.range (n+more)).map (· % 255 + 1)
+
+section
+local notation "ret" => [0x5f,0xf3]
+
+/-- 32, the length and the bytes up to whole words, returned. -/
+private def tail : Case := ⟨nodes 64,code_ 64 (lead ++ end_ 64 ++ ret),64,.bytes 5 1 11 10 (.done 10),words,.ret,.finish [],.out⟩
+
+/-- The same handed over in each way. `less` is what the number of bytes is
+    short of the end by, or 32 too many, and `base` where the buffer starts. -/
+private def outs (base : Nat) (over : Bool) : List Case :=
+  let more : Nodes := [.op .add [10,5],.wvar 14]
+  let g := nodes base more
+  let size := if over then 13 else 10
+  let sized := if over then P 32 ++ end_ base ++ [0x01] else end_ base
+  let one (o : DAG.Out) (before after : List Nat) (goes : Flow := .finish []) : Case :=
+    ⟨g,code_ base (lead ++ before ++ sized ++ [0x5f] ++ after),base,.bytes 5 1 11 10 (.done size),words,o,goes,.out⟩
+  [one .ret [] [0xf3],one .fail [] [0xfd],one (.log [5]) (P 32) [0xa1,0],
+   one (.hash 14) [] ([0x20,0x5f,0x52] ++ P 32 ++ ret) (.finish [14])]
+
+private def handed (i base : Nat) (over : Bool) : Case := (outs base over)[i]?.getD tail
+
+/-- A selector goes before the words, and a call takes them. -/
+private def sent (base short : Nat) : Case where
+  g := nodes base [.num short,.op .sub [10,13],.wvar 15,.wvar 16,.num 0xaa,.num 0x01020304]
+  code := code_ base ([0x63,1,2,3,4,0x5f,0x52] ++ P 32 ++ P 32 ++ [0x52] ++ len ++ P 64 ++ [0x52,0x5f,0x5f] ++
+    P short ++ end_ base ++ [0x03] ++ P 28 ++ [0x5f] ++ P 0xaa ++ [0x5a,0xf1,0])
+  base := base
+  steps := .bytes 5 1 11 10 (.look .gas 15 (.done 14))
+  lead := {sel := some 18,xs := [5,1]}
+  out := .ask (.call 17 12 15) 16
+
+/-- The bytes, the length once more and 32. The first word takes `n` bytes. -/
+private def twoWords (n : Nat) : Case where
+  g := nodes 64 [.num n,.op .add [10,13],.op .add [14,5]]
+  code :=
+    let first := P n ++ end_ 64 ++ [0x01]
+    code_ 64 (len ++ end_ 64 ++ [0x52] ++ P 32 ++ first ++ [0x52] ++ lead ++ P 32 ++ first ++ [0x01] ++ ret)
+  base := 64
+  steps := .bytes 5 1 11 10 (.put 1 14 (.put 5 15 (.done 15)))
+  lead := words
+  at_ := .step 1
+
+/-- The bytes end where they end, not at a whole word. -/
+private def short : Case := {tail with
+  code := code_ 64 (lead ++ len ++ P 64 ++ [0x01] ++ ret), steps := .bytes 5 1 11 11 (.done 11), at_ := .step 0}
+
+/-- The bytes twice. -/
+private def pair : Case where
+  g := nodes 64 [.op .add [10,1],.op .add [10,9]]
+  code :=
+    let whole := P 31 ++ [0x19] ++ P 31 ++ len ++ [0x01,0x16]
+    code_ 64 (len ++ P 32 ++ end_ 64 ++ [0x5f] ++ len ++ end_ 64 ++ [0x01,0x52,0x37] ++ lead ++ whole ++ end_ 64 ++ [0x01] ++ ret)
+  base := 64
+  steps := .bytes 5 1 11 10 (.bytes 5 1 13 14 (.done 14))
+  lead := words
+
+/-- Memory has other bytes there, and the zero goes `n` bytes further. -/
+private def stained (n : Nat) : Case where
+  g := nodes 64 [.num n,.op .add [1,13],.op .add [4,14]]
+  code := front ([0x5f,0x19] ++ P 96 ++ [0x52]) ++ len ++ P 32 ++ P 64 ++ [0x5f] ++ P n ++ len ++ [0x01] ++ P 64 ++ [0x01,0x52,0x37] ++
+    lead ++ end_ 64 ++ ret
+  base := 64
+  steps := .bytes 5 1 15 10 (.done 10)
+  lead := words
+  at_ := .step 0
+
+/-- The bytes alone, and an end `n` bytes after them. -/
+private def raw (n : Nat) : Case := {stained n with
+  code := front ++ len ++ P 32 ++ P 64 ++ [0x37] ++ lead ++ P n ++ len ++ [0x01] ++ P 64 ++ [0x01] ++ ret
+  steps := .raw 5 1 15 (.done 15)}
+private def rawTail : Case := {raw 0 with
+  code := front ++ len ++ P 32 ++ P 64 ++ [0x37] ++ lead ++ len ++ P 64 ++ [0x01] ++ ret
+  steps := .raw 5 1 11 (.done 11)}
+
+/-- A zero goes over the first word of the buffer. -/
+private def wiped : Case := {tail with
+  code := code_ 64 (lead ++ [0x5f] ++ P 64 ++ [0x52] ++ end_ 64 ++ ret), at_ := .last}
+
+/-- A guard on the word on the stack at PC `pc`. -/
+private def guarded (pc : Nat) := [0x80,0x67] ++ List.replicate 8 0xff ++ [0x10,0x15] ++ P (pc+18) ++ [0x57,0x5f,0x5f,0xfd,0x5b]
+
+/-- As many bytes as word 13 says, which is bound again after the copy. The
+    end is of the word that is there last. -/
+private def rebound (first second : List Nat) (one : Nat → Grow → Grow) (two : Option (Nat → Grow → Grow)) : Case where
+  g := nodes 64 [.wvar 13,.op .lt [0,13],.op .iszero [14],.op .add [4,13],.num 1,.num 0xaa]
+  code := front ++ first ++ guarded (20+first.length) ++ [0x80] ++ P 32 ++ P 64 ++ [0x37] ++ (if two.isSome then 0x50 :: second else []) ++
+    lead ++ P 64 ++ [0x01] ++ ret
+  base := 64
+  steps := one 13 (.require 15 [] (.raw 5 13 16 ((two.getD fun _ p => p) 13 (.done 16))))
+  lead := words
+  at_ := if two.isSome then .step 3 else .out
+private def loads (two : Bool) := rebound [0x5f,0x54] (P 1 ++ [0x54]) (.read (.slot 12)) (if two then some (.read (.slot 17)) else none)
+private def looks (two : Bool) := rebound (P 0xaa ++ [0x3b]) (P 0xaa ++ [0x3b]) (.look (.codeSize 18)) (if two then some (.look (.codeSize 18)) else none)
+
+/-- The storage words 0, 1 and on, as many as word 0 says. Word `i` goes to
+    `i << by_`, and without `puts` a turn writes nothing. -/
+private def slots (by_ : Nat) (puts : Bool) : Case where
+  g := nodes 64 [.num by_,.wvar 14,.op .lt [14,1],.op .shl [13,14],.op .add [16,4],.op .add [17,5],.num 1,.op .add [14,19],.wvar 21]
+  code :=
+    let after := lead ++ P 64 ++ [0x90] ++ P by_ ++ [0x1b,0x01] ++ ret
+    front ++ [0x5f,0x5b] ++ len ++ [0x81,0x10] ++ P (29+after.length) ++ [0x57] ++ after ++ [0x5b] ++
+      (if puts then [0x80,0x54] ++ P 64 ++ [0x82] ++ P by_ ++ [0x1b,0x01,0x52] else []) ++ P 1 ++ [0x90,0x01] ++ P 21 ++ [0x56]
+  base := 64
+  steps := .loop ⟨14,12,15,20,1,[],[]⟩ 17 (if puts then 18 else 17)
+    (if puts then .read (.slot 14) 21 (.put 21 18 (.next [] [])) else .next [] []) (.done 17)
+  lead := words
+  at_ := .step 0
+
+/-- Bytes as many as word 14 says and then the storage words. With `anew` the
+    loop has word 14 as 32, and its writes start from there. -/
+private def after (anew : Bool) : Case where
+  g := nodes 64 [.num 5,.wvar 14,.op .lt [0,14],.op .iszero [15],.op .add [4,14],.wvar 18,.op .lt [18,1],.op .shl [13,18],
+    .op .add [20,17],.op .add [21,5],.num 1,.op .add [18,23],.wvar 25]
+  code :=
+    let before := front ++ [0x5f,0x54] ++ guarded 22 ++ [0x80] ++ P 32 ++ P 64 ++ [0x37] ++ (if anew then 0x50 :: P 32 else []) ++ [0x5f]
+    let last := lead ++ P 5 ++ [0x1b,0x90] ++ P 64 ++ [0x01,0x90,0x01] ++ ret
+    before ++ [0x5b] ++ len ++ [0x81,0x10] ++ P (before.length+8+last.length) ++ [0x57] ++ last ++ [0x5b,0x80,0x54,0x82] ++ P 64 ++
+      [0x01,0x82] ++ P 5 ++ [0x1b,0x01,0x52] ++ P 1 ++ [0x90,0x01] ++ P before.length ++ [0x56]
+  base := 64
+  steps := .read (.slot 12) 14 (.require 16 [] (.raw 5 14 17 (.loop ⟨18,12,19,24,1,if anew then [14] else [],if anew then [5] else []⟩ 21 22
+    (.read (.slot 18) 25 (.put 25 22 (.next [] []))) (.done 21))))
+  lead := words
+  at_ := .step 3
+end
+
+/-! ### What holds, and what one check alone refuses
+
+`refuses` says it of a code: the checks before the place hold, there only the
+named one fails, and those after it hold. All that is said to the kernel. Then
+the code does something else than the flow says, and with `holds` the same. -/
+
+syntax "holds " term " on " term:max+ : command
+syntax "refuses " term " by " str " on " term:max+ : command
+macro_rules
+  | `(holds $c on $xs*) => `(
+    example : Case.holds $c (found% Case.find $c) = true := by decide +kernel
+    #guard Case.agrees $c $xs*)
+  | `(refuses $c by $why on $xs*) => `(
+    example : Case.alone $c (found% Case.find $c) = (true,[$why],true) := by decide +kernel
+    example : Case.holds $c (found% Case.find $c) = false := by decide +kernel
+    #guard !Case.agrees $c $xs*)
+
+holds tail on (data 0)
+holds tail on (data 33)
+holds pair on (data 33)
+holds twoWords 32 on (data 33)
+holds rawTail on (data 33)
+holds loads false on (data 33) [40]
+holds looks false on (data 33) [] [40]
+holds slots 5 true on (data 0) [40,8,7,6]
+holds slots 5 true on (data 3) [40,8,7,6]
+holds after false on (data 3) [40,8,7,6]
+holds handed 1 64 false on (data 33)
+holds handed 2 64 false on (data 33)
+holds handed 3 64 false on (data 33)
+holds sent 96 28 on (data 33)
+
+-- A write of a span in the buffer.
+refuses wiped by "beneath" on (data 33)
+-- The end after a word, after bytes and where the zeros go.
+refuses twoWords 64 by "plus" on (data 33)
+refuses short by "padded" on (data 33)
+refuses stained 32 by "sumOf" on (data 33)
+refuses raw 1 by "sumOf" on (data 33)
+-- How many bytes are handed over: RETURN, REVERT, LOG, KECCAK256 and CALL.
+refuses handed 0 64 true by "less" on (data 33)
+refuses handed 1 64 true by "less" on (data 33)
+refuses handed 2 64 true by "less" on (data 33)
+refuses handed 3 64 true by "less" on (data 33)
+refuses sent 96 27 by "less" on (data 33)
+-- A word lies free between those of `Lead` and the buffer.
+refuses handed 0 96 false by "base" on (data 33)
+refuses handed 1 96 false by "base" on (data 33)
+refuses handed 2 96 false by "base" on (data 33)
+refuses handed 3 96 false by "base" on (data 33)
+refuses sent 128 28 by "base" on (data 33)
+-- Where a turn writes, how much, and from where.
+refuses slots 6 true by "place" on (data 3) [40,8,7,6]
+refuses slots 5 false by "step" on (data 3) [40,8,7,6]
+refuses after true by "start" on (data 3) [40,8,7,6]
+-- A word that the end is of is bound again.
+refuses loads true by "fresh" on (data 33) [40,8]
+refuses looks true by "fresh" on (data 33) [] [40,8]
+
+/-! ### Changed bytes under the certificate of the honest code -/
+
+private def edit (c : Case) (pc byte : Nat) : Case := {c with code := c.code.set pc byte}
+
+/-- The checker refuses each change, and each does something else. -/
+syntax "edits " term " at " "[" (num ":" num),+ "]" " on " term:max+ : command
+macro_rules
+  | `(edits $c at [$[$pc:num : $byte:num],*] on $xs*) => `(
+    example : [$[($pc,$byte)],*].all (fun (pc,byte) => !Case.holds (edit $c pc byte) (found% Case.find $c)) = true := by decide +kernel
+    #guard [$[($pc,$byte)],*].all fun (pc,byte) => !Case.agrees (edit $c pc byte) $xs*)
+
+-- The length goes over the buffer or one byte into it, the padding is not
+-- zero, another head, and one byte too many. The padding is the size of the
+-- calldata, of which only the second byte from the end is in the buffer.
+edits tail at [41:64,41:33,26:54,35:0,53:65] on (data 33 300)
+edits pair at [50:54] on (data 33 300)
+-- The length goes over the buffer, a word too many and one too few, each
+-- write a word later, and every other word.
+edits slots 5 true at [36:64,39:96,39:32,51:96,59:2] on (data 3) [40,8,7,6]
+
+/-- info: 'Test.Tx.Buffer.out_parts' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms out_parts
+end Test.Tx.Buffer
