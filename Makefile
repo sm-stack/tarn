@@ -21,7 +21,8 @@
 #         minutes on one thread. Not part of check: CI has a job of its own
 #         for it.
 # check-morpho-code, check-morpho-proof  the same in two steps, for the job
-#         that skips the second where nothing it reads has changed.
+#         that skips the second where nothing it reads has changed, and for
+#         a pull request that does not touch the benchmark.
 # check-tx-gas  the comparison at the end of check-tx alone. Every stateful
 #         project has to be built.
 # check-queue  check without running the Rust tests: it only builds them.
