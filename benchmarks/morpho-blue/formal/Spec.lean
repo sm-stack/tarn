@@ -8,16 +8,18 @@
    changes the storage of Morpho only by calling Morpho, to any depth, and each
    of these calls is `Clean`. `fresh` and `created` say where this starts.
    Every call, for a finite list of accounts: under the heading "The rules, for
-   every call" the sums of the shares, the fee, the limits and what strangers
-   cannot do to an account, named as the rules that Certora proves of the
-   original. Each call has to meet the `Site`, a few hashes of its calldata.
+   every call" the totals, the sums of the shares, the fee, the limits and what
+   strangers cannot do to an account, named as the rules that Certora proves of
+   the original. README.md says rule by rule where the two differ. Each call
+   has to meet the `Site`, a few hashes of its calldata.
    `call_effects` goes through the methods once for all of them.
    Who may: `owner_only`, `strangers` and `signature_result`.
    Health: `borrow_healthy`, `withdrawCollateral_healthy` and `healthy_stays`.
    What goes through: the theorems named `_goes`, and
    `canWithdrawCollateralAll`. In `borrow_premises` all that `borrow_goes`
    asks for holds.
-   What is refused, with its message: the theorems named `_refuses`.
+   What is refused, with its message: the theorems named `_refuses`, seven of
+   them once more of the deployed bytes, as `runtime_withdraw_refuses` is.
 
    Not proved: `Reentered` of the EVM, that Keccak-256 keeps the slots at hand
    apart, which the theorems ask for by name (`Apart`, `Clean`, `Meets`),
@@ -2551,6 +2553,7 @@ structure Still (w : Site) (s t : Own) : Prop where
   extra : ∀ q ∈ w.extra, t.slot q % W = s.slot q % W
   words : ∀ a ∈ w.accounts, w.words t a = w.words s a
   totals : supplyTotal t w.market = supplyTotal s w.market ∧ borrowTotal t w.market = borrowTotal s w.market
+  assets : supplyAssets t w.market = supplyAssets s w.market ∧ borrowAssets t w.market = borrowAssets s w.market
   fee : feeOf t w.market = feeOf s w.market ∨ feeOf t w.market ≤ MAX_FEE.val
 
 /-- A step on the watched market and one account in it. -/
@@ -2570,7 +2573,7 @@ theorem still_but (ap : w.Apart) (same : ∀ k, w.Slot k → k ≠ 1 → t.slot 
     (recipient : recipientOf t = recipientOf s ∨ (recipientOf t).val ∈ w.accounts) : w.Still s t := by
   have m0 := ap.market.2 0 (by decide)
   rw [first_slot ap.market.1] at m0
-  refine ⟨recipient,fun q h => same q (.inl ?_) (ap.extra q h).2.1,fun a h => ?_,⟨?_,?_⟩,.inl ?_⟩
+  refine ⟨recipient,fun q h => same q (.inl ?_) (ap.extra q h).2.1,fun a h => ?_,⟨?_,?_⟩,⟨?_,?_⟩,.inl ?_⟩
   · simp [h]
   · have g0 := ap.accounts.rest _ h 0 (by decide)
     have g1 := ap.accounts.rest _ h 1 (by decide)
@@ -2582,6 +2585,10 @@ theorem still_but (ap : w.Apart) (same : ∀ k, w.Slot k → k ≠ 1 → t.slot 
   · unfold supplyTotal; rw [same (Market.totalSupplyShares w.market) (.inl (by simp [Market.totalSupplyShares])) m0]
   · unfold borrowTotal
     rw [same (Market.totalBorrowShares w.market) (.inl (by simp [Market.totalBorrowShares])) (ap.market.2 1
+        (by decide))]
+  · unfold supplyAssets; rw [same (Market.totalSupplyAssets w.market) (.inl (by simp [Market.totalSupplyAssets])) m0]
+  · unfold borrowAssets
+    rw [same (Market.totalBorrowAssets w.market) (.inl (by simp [Market.totalBorrowAssets])) (ap.market.2 1
         (by decide))]
   · unfold feeOf; rw [same (Market.fee w.market) (.inl (by simp [Market.fee])) (ap.market.2 2 (by decide))]
 theorem still (ap : w.Apart) (same : ∀ k, w.Slot k → t.slot k % W = s.slot k % W) : w.Still s t :=
@@ -2668,7 +2675,7 @@ theorem closed (ap : w.Apart) (c : w.Meets cd) {I : Own → Prop} (listed : ∀ 
     · rw [em] at rest fee
       have m := second ap.market.1
       have two {k : Nat} (h : w.Slot k) (ne : k ≠ wadd w.market 2) : t.slot k = s.slot k := rest k h ne
-      refine ⟨.inl ?_,fun q h => ?_,fun a h => ?_,⟨?_,?_⟩,fee⟩
+      refine ⟨.inl ?_,fun q h => ?_,fun a h => ?_,⟨?_,?_⟩,⟨?_,?_⟩,fee⟩
       · unfold recipientOf; rw [two one (ap.market.2 2 (by decide)).symm]
       · rw [two (.inl (by simp [h])) ((ap.extra q h).2.2 2 (by decide))]
       · have g0 := ap.accounts.rest _ h 0 (by decide)
@@ -2686,6 +2693,12 @@ theorem closed (ap : w.Apart) (c : w.Meets cd) {I : Own → Prop} (listed : ∀ 
       · unfold borrowTotal
         rw [show t.slot (Market.totalBorrowShares w.market) = s.slot (Market.totalBorrowShares w.market) from
           two (.inl (by simp [Market.totalBorrowShares])) m.2.2.2]
+      · unfold supplyAssets
+        rw [show t.slot (Market.totalSupplyAssets w.market) = s.slot (Market.totalSupplyAssets w.market) from
+          two (.inl (by simp [Market.totalSupplyAssets])) m.2.2.1]
+      · unfold borrowAssets
+        rw [show t.slot (Market.totalBorrowAssets w.market) = s.slot (Market.totalBorrowAssets w.market) from
+          two (.inl (by simp [Market.totalBorrowAssets])) m.2.2.2]
     · exact Site.still ap fun k h => by rw [rest k h fun e => fm 2 (by decide) (e ▸ h)]
   refine ⟨fun seen s t j i e => ?_,fun k lt => ?_,fun s i k lt => ?_⟩
   · cases e with
@@ -2735,6 +2748,11 @@ structure Books (w : Site) (s : Own) : Prop where
   supply : BackedOn (supplyTotal · w.market) (fun s a => supplyShares s (w.seat a)) w.accounts s
   borrow : BackedOn (borrowTotal · w.market) (fun s a => borrowShares s (w.seat a)) w.accounts s
 
+/-- The market owes no more than it was supplied with. -/
+structure Covered (w : Site) (s : Own) : Prop where
+  recipient : (recipientOf s).val ∈ w.accounts
+  assets : borrowAssets s w.market ≤ supplyAssets s w.market
+
 /-- The fee is in its range. -/
 structure Fair (w : Site) (s : Own) : Prop where
   recipient : (recipientOf s).val ∈ w.accounts
@@ -2781,6 +2799,16 @@ theorem books_closed (ap : w.Apart) (c : w.Meets cd) : Closed (Books w) cd ∧ L
   · unfold bookOf at x y; dsimp only at x y; constructor <;> omega
   · cases h <;> rename_i x <;> unfold bookOf at * <;> simp only [Book.mk.injEq, and_true] at * <;> constructor
       <;> omega
+
+theorem covered_still (h : w.Still s t) (i : Covered w s) : Covered w t :=
+  ⟨h.listed i.recipient,by rw [h.assets.1, h.assets.2]; exact i.assets⟩
+theorem covered_closed (ap : w.Apart) (c : w.Meets cd) : Closed (Covered w) cd ∧ Low (Covered w) cd := by
+  refine closed ap c (fun _ i => i.recipient) (fun _ _ i h => covered_still h i) fun seen s t who j i m h => ?_
+  have le := i.assets
+  suffices borrowAssets t w.market ≤ supplyAssets t w.market from ⟨m.recipient ▸ i.recipient,this⟩
+  rcases h with ⟨x,_,_⟩ | ⟨_,h⟩
+  · unfold bookOf at x; dsimp only at x; omega
+  · cases h <;> unfold bookOf at * <;> simp only [Book.mk.injEq] at * <;> omega
 
 theorem fair_still (h : w.Still s t) (i : Fair w s) : Fair w t :=
   ⟨h.listed i.recipient,h.fee.elim (fun e => e ▸ i.fee) fun le => le⟩
@@ -2865,6 +2893,11 @@ theorem every_call {w : Site} (ap : w.Apart) {I : Own → Prop} (still : ∀ {s 
   · trivial
   · exact call_effects (closed cd e).1 (closed cd e).2 i
 
+/-- What holds however a call ends needs nothing of its callees. -/
+private theorem wp_always {allowed : Allowed} {post : Resolved → Prop} (h : ∀ x, post x) : ∀ {r : Run}, r.wp allowed post
+  | .ask .. => fun _ _ => wp_always h
+  | .pure .. | .raw .. | .reverts _ | .halts | .destroys .. => h _
+
 /-! ### The rules, for every call
 
 Each is about a call of any method with any calldata, and about every call
@@ -2890,6 +2923,13 @@ theorem sumBorrowSharesCorrect (i : Books w s) : Run.wp (Reentered (calls ok)) (
     (Leaves fun t => borrowTotal t w.market = (w.accounts.map fun a => borrowShares t (w.seat a)).sum) :=
   (books_kept ap ok meets cd s c i).leaves fun _ h => h.borrow
 
+/-- `totalBorrowAssets <= totalSupplyAssets`. `solvent` says so too, with the
+    nonces and the owner. Here nothing is asked of accounts off the list. -/
+theorem borrowLessThanSupply (i : Covered w s) : Run.wp (Reentered (calls ok)) (dispatch cd s)
+    (Leaves fun t => (recipientOf t).val ∈ w.accounts ∧ borrowAssets t w.market ≤ supplyAssets t w.market) :=
+  (every_call ap Site.covered_still ok (fun _ h => Site.covered_closed ap (meets _ h)) cd s
+    (Site.covered_closed ap c) i).leaves fun _ h => ⟨h.recipient,h.assets⟩
+
 /-- The fee of a market is at most 25%. -/
 theorem feeInRange (i : Fair w s) : Run.wp (Reentered (calls ok)) (dispatch cd s)
     (Leaves fun t => (recipientOf t).val ∈ w.accounts ∧ feeOf t w.market ≤ MAX_FEE.val) :=
@@ -2897,13 +2937,24 @@ theorem feeInRange (i : Fair w s) : Run.wp (Reentered (calls ok)) (dispatch cd s
       (Site.fair_closed ap c) i).leaves
     fun _ h => ⟨h.recipient,h.fee⟩
 
-/-- A limit of 100% or more is never enabled. `L` is any whose flag no call
-    with a smaller one writes, as `Meets` has it: `enableLltv` refuses `L`. -/
-theorem lltvSmallerThanWad (listed : (recipientOf s).val ∈ w.accounts) {L : Nat} (at_ : hashPair cd L 5 ∈ w.extra)
+/-- A flag of a limit that is off stays off if `Meets` has it apart from what a
+    call with a limit below 100% writes, as it does for no such `L`. -/
+private theorem limit_stays_off (listed : (recipientOf s).val ∈ w.accounts) {L : Nat} (at_ : hashPair cd L 5 ∈ w.extra)
     (off : s.slot (hashPair cd L 5) % W ≠ 1) :
     Run.wp (Reentered (calls ok)) (dispatch cd s) (Leaves fun t => t.slot (hashPair cd L 5) % W ≠ 1) :=
   (every_call ap (Site.stays_still at_) ok (fun _ h => Site.stays_closed ap (meets _ h) at_) cd s
     (Site.stays_closed ap c at_) ⟨listed,rfl⟩).leaves fun _ h => h.word ▸ off
+
+/-- A limit that is enabled is below 100%. Only where `L` is 100% or more is
+    its slot watched: no call with a smaller limit writes it, as `Meets` has
+    it, and `enableLltv` refuses `L`. -/
+theorem lltvSmallerThanWad (listed : (recipientOf s).val ∈ w.accounts) {L : Nat}
+    (at_ : WAD.val ≤ L → hashPair cd L 5 ∈ w.extra) (i : s.slot (hashPair cd L 5) % W = 1 → L < WAD.val) :
+    Run.wp (Reentered (calls ok)) (dispatch cd s) (Leaves fun t => t.slot (hashPair cd L 5) % W = 1 → L < WAD.val) := by
+  by_cases big : WAD.val ≤ L
+  · exact (limit_stays_off ap ok meets cd s c listed (at_ big) fun on => absurd (i on) (Nat.not_lt_of_le big)).leaves
+      fun _ off on => absurd on off
+  · exact wp_always fun r => by cases r <;> first | trivial | exact fun _ => Nat.lt_of_not_le big
 
 /-- Whom `who` authorizes changes only by its own call or its signature:
     `Meets` asks that no call sets this flag in either way. -/
@@ -2964,11 +3015,11 @@ end Rules
 /-- Before the first market is made, with the account 0, the first fee
     recipient, on the list. -/
 theorem books_fresh {w : Site} (ap : w.Apart) (zero : 0 ∈ w.accounts) (s : Own) (empty : ∀ q, q ≠ 0 → s.slot q = 0) :
-    Books w s ∧ Fair w s := by
+    Books w s ∧ Fair w s ∧ Covered w s := by
   have none {k : Nat} (h : w.Slot k) : s.slot k = 0 := empty k fun e => ap.owner (e ▸ h)
   have to : (recipientOf s).val ∈ w.accounts := by
     unfold recipientOf; rw [empty 1 (by decide)]; exact zero
-  refine ⟨⟨to,.empty ?_ fun a h => ?_,.empty ?_ fun a h => ?_⟩,to,?_⟩
+  refine ⟨⟨to,.empty ?_ fun a h => ?_,.empty ?_ fun a h => ?_⟩,⟨to,?_⟩,to,?_⟩
   · unfold supplyTotal
     rw [show s.slot (Market.totalSupplyShares w.market) = 0 from none (.inl (by simp
         [Market.totalSupplyShares]))]; rfl
@@ -2979,11 +3030,21 @@ theorem books_fresh {w : Site} (ap : w.Apart) (zero : 0 ∈ w.accounts) (s : Own
   · unfold borrowShares; rw [show s.slot (Position.borrowShares (w.seat a)) = 0 from none (.inr ⟨a,h,.inr rfl⟩)]; rfl
   · unfold feeOf
     rw [show s.slot (Market.fee w.market) = 0 from none (.inl (by simp [Market.fee]))]; exact Nat.zero_le _
+  · unfold borrowAssets
+    rw [show s.slot (Market.totalBorrowAssets w.market) = 0 from none (.inl (by simp
+        [Market.totalBorrowAssets]))]; exact Nat.zero_le _
 
 theorem books_created {w : Site} (ap : w.Apart) (zero : 0 ∈ w.accounts) (allowed : Allowed) (image args : List Nat)
     (cd : TxCall) (s : Own) (empty : ∀ q, s.slot q = 0) :
-    Run.wp allowed (create image args cd s) (Leaves fun t => Books w t ∧ Fair w t) :=
+    Run.wp allowed (create image args cd s) (Leaves fun t => Books w t ∧ Fair w t ∧ Covered w t) :=
   construct_leaves allowed image args cd s empty fun t none _ => books_fresh ap zero t none
+
+/-- The constructor enables no limit. -/
+theorem lltv_created (allowed : Allowed) (image args : List Nat) (cd : TxCall) (s : Own) (empty : ∀ q, s.slot q = 0)
+    {L : Nat} (apart : hashPair cd L 5 ≠ 0) :
+    Run.wp allowed (create image args cd s) (Leaves fun t => t.slot (hashPair cd L 5) % W = 1 → L < WAD.val) :=
+  construct_leaves allowed image args cd s empty fun t none _ on => by
+    rw [none _ apart] at on; exact absurd on (by decide)
 
 /-! ### What is refused, and with which message
 
@@ -3271,6 +3332,23 @@ theorem runtime_books {w : Site} (ap : w.Apart) (ok : TxCall → Bool) (meets : 
     ∃ r, Runs cd s (Verified.code ++ wordsBytes [separator.val]) r ∧ r.wp (Reentered (calls ok)) (Leaves (Books w)) :=
   runtime_claim cd s separator own (books_kept ap ok meets cd s c i)
 
+/-- The deployed code keeps `totalBorrowAssets <= totalSupplyAssets`. -/
+theorem runtime_borrowLessThanSupply {w : Site} (ap : w.Apart) (ok : TxCall → Bool)
+    (meets : ∀ cd, ok cd = true → w.Meets cd) (cd : TxCall) (s : Own) (separator : Bytes32)
+    (own : Deployed cd separator) (c : w.Meets cd) (i : Covered w s) :
+    ∃ r, Runs cd s (Verified.code ++ wordsBytes [separator.val]) r ∧ r.wp (Reentered (calls ok))
+      (Leaves fun t => (recipientOf t).val ∈ w.accounts ∧ borrowAssets t w.market ≤ supplyAssets t w.market) :=
+  runtime_claim cd s separator own (borrowLessThanSupply ap ok meets cd s c i)
+
+/-- The deployed code enables no limit of 100% or more. -/
+theorem runtime_lltvSmallerThanWad {w : Site} (ap : w.Apart) (ok : TxCall → Bool)
+    (meets : ∀ cd, ok cd = true → w.Meets cd) (cd : TxCall) (s : Own) (separator : Bytes32)
+    (own : Deployed cd separator) (c : w.Meets cd) (listed : (recipientOf s).val ∈ w.accounts) {L : Nat}
+    (at_ : WAD.val ≤ L → hashPair cd L 5 ∈ w.extra) (i : s.slot (hashPair cd L 5) % W = 1 → L < WAD.val) :
+    ∃ r, Runs cd s (Verified.code ++ wordsBytes [separator.val]) r ∧ r.wp (Reentered (calls ok))
+      (Leaves fun t => t.slot (hashPair cd L 5) % W = 1 → L < WAD.val) :=
+  runtime_claim cd s separator own (lltvSmallerThanWad ap ok meets cd s c listed at_ i)
+
 theorem runtime_setOwner (allowed : Allowed) (cd : TxCall) (s : Own) (separator : Bytes32)
     (own : Deployed cd separator)
     (h : CallOf cd 0x13af4035 1) (new : cd.toCall 4 < 2^160) (live : cd.static = false)
@@ -3290,6 +3368,48 @@ private theorem market_words {cd : TxCall} {n : Nat} {ps : List ABI.AbiParam} {x
       ((paramsOf cd).loanToken,(paramsOf cd).collateralToken,(paramsOf cd).oracle,(paramsOf cd).irm,
         (paramsOf cd).lltv,xs) :=
   .address h.1 (.address h.2.1 (.address h.2.2.1 (.address h.2.2.2 (.word rest))))
+
+/-! What the calls of four methods run. -/
+
+section
+variable {cd : TxCall} {s : Own}
+private theorem withdraw_called (h : CallOf cd 0x5c2bea49 9) (named : Named cd) (h1 : cd.toCall 228 < 2^160)
+    (h2 : cd.toCall 260 < 2^160) : dispatch cd s = withdraw (paramsOf cd) (Word256.read cd.toCall 164)
+      (Word256.read cd.toCall 196) (Address.ofWord (cd.toCall 228)) (Address.ofWord (cd.toCall 260)) cd s :=
+  External.dispatch_method (m := dispatch.methods[1]) dispatch.distinct (List.getElem_mem _) h.selected (.inr h.free)
+    h.size (market_words named (.word (.word (.address h1 (.address h2 (.nil _))))))
+private theorem borrow_called (h : CallOf cd 0x50d8cd4b 9) (named : Named cd) (h1 : cd.toCall 228 < 2^160)
+    (h2 : cd.toCall 260 < 2^160) : dispatch cd s = borrow (paramsOf cd) (Word256.read cd.toCall 164)
+      (Word256.read cd.toCall 196) (Address.ofWord (cd.toCall 228)) (Address.ofWord (cd.toCall 260)) cd s :=
+  External.dispatch_method (m := dispatch.methods[2]) dispatch.distinct (List.getElem_mem _) h.selected (.inr h.free)
+    h.size (market_words named (.word (.word (.address h1 (.address h2 (.nil _))))))
+private theorem withdrawCollateral_called (h : CallOf cd 0x8720316d 8) (named : Named cd)
+    (h1 : cd.toCall 196 < 2^160) (h2 : cd.toCall 228 < 2^160) : dispatch cd s = External.quiet (withdrawCollateral
+      (paramsOf cd) (Word256.read cd.toCall 164) (Address.ofWord (cd.toCall 196)) (Address.ofWord (cd.toCall 228)))
+        cd s :=
+  External.dispatch_method (m := dispatch.methods[5]) dispatch.distinct (List.getElem_mem _) h.selected (.inr h.free)
+    h.size (market_words named (.word (.address h1 (.address h2 (.nil _)))))
+
+/-- The signature in the last three words of a call. -/
+private def signatureOf (cd : TxCall) (small : cd.toCall 164 < 256) : Signature :=
+  ⟨⟨cd.toCall 164,Nat.lt_trans small (by decide)⟩,Word256.read cd.toCall 196,Word256.read cd.toCall 228⟩
+/- The words are read in two parts, since the unifier runs out of steps on
+   all eight at once. -/
+private theorem signature_words (h : cd.toCall 164 < 256) : ABI.Decodes cd.toCall 8 [.field 256,.bytes32,.bytes32] 5
+    (⟨cd.toCall 164,h⟩,Word256.read cd.toCall 196,Word256.read cd.toCall 228,()) :=
+  .field (p := 256) (i := 5) h (.digest (.digest (.nil _)))
+private theorem authorization_words (h1 : cd.toCall 4 < 2^160) (h2 : cd.toCall 36 < 2^160) (h3 : cd.toCall 68 < 2)
+    {ps : List ABI.AbiParam} {xs : ABI.ParamsType ps} (rest : ABI.Decodes cd.toCall 8 ps 5 xs) :
+    ABI.Decodes cd.toCall 8 (.address :: .address :: .bool :: .uint256 :: .uint256 :: ps) 0
+      (Address.ofWord (cd.toCall 4),Address.ofWord (cd.toCall 36),decide (cd.toCall 68 = 1),
+        Word256.read cd.toCall 100,Word256.read cd.toCall 132,xs) :=
+  .address h1 (.address h2 (.flag h3 (.word (.word rest))))
+private theorem signature_called (h : CallOf cd 0x8069218f 8) (h1 : cd.toCall 4 < 2^160)
+    (h2 : cd.toCall 36 < 2^160) (h3 : cd.toCall 68 < 2) (h4 : cd.toCall 164 < 256) :
+    dispatch cd s = External.quiet (setAuthorizationWithSig (authorizationOf cd) (signatureOf cd h4)) cd s :=
+  (External.dispatch_method (m := dispatch.methods[12]) dispatch.distinct (List.getElem_mem _) h.selected
+    (.inr h.free) h.size (authorization_words h1 h2 h3 (signature_words h4))).trans rfl
+end
 
 /-- The code of Morpho, called with `createMarket`. -/
 theorem runtime_createMarket (allowed : Allowed) (cd : TxCall) (s : Own) (separator : Bytes32)
@@ -3337,10 +3457,7 @@ theorem runtime_borrow (cd : TxCall) (s : Own) (separator : Bytes32) (own : Depl
       borrowShares t q = borrowShares s q + owed ∧ supplyAssets t m = supplyAssets s m := by
   intro p assets who m q owed up apart live made same some_ to_ may f0 f1 f2 free g1 g2 g3 ok
   refine ⟨_,Verified.bytecode _ rfl cd s own,?_⟩
-  rw [show dispatch cd s = borrow (paramsOf cd) assets 0 who (Address.ofWord (cd.toCall 260)) cd s from exact_ ▸
-    External.dispatch_method (m := dispatch.methods[2]) dispatch.distinct (List.getElem_mem _) h.selected
-        (.inr h.free)
-      h.size (market_words named (.word (.word (.address h1 (.address h2 (.nil _))))))]
+  rw [borrow_called h named h1 h2, exact_]
   exact borrow_goes cd s p assets who _ price lt apart live made same some_ to_ may f0 f1 f2 free g1 g2 g3 ok
 
 /-- The code of Morpho, called with `withdraw` for an amount of assets. -/
@@ -3363,11 +3480,159 @@ theorem runtime_withdraw (cd : TxCall) (s : Own) (separator : Bytes32) (own : De
       supplyShares t q = supplyShares s q - burned ∧ borrowAssets t m = borrowAssets s m := by
   intro p assets who m q burned apart live made same some_ to_ may f0 has all free
   refine ⟨_,Verified.bytecode _ rfl cd s own,?_⟩
-  rw [show dispatch cd s = withdraw (paramsOf cd) assets 0 who (Address.ofWord (cd.toCall 260)) cd s from exact_ ▸
-    External.dispatch_method (m := dispatch.methods[1]) dispatch.distinct (List.getElem_mem _) h.selected
-        (.inr h.free)
-      h.size (market_words named (.word (.word (.address h1 (.address h2 (.nil _))))))]
+  rw [withdraw_called h named h1 h2, exact_]
   exact withdraw_goes cd s p assets who _ o price apart live made same some_ to_ may f0 has all free
+
+/-- An account that owes nothing takes all of its collateral back from the
+    deployed code, and the oracle is not asked. -/
+theorem runtime_canWithdrawCollateralAll (cd : TxCall) (s : Own) (separator : Bytes32) (own : Deployed cd separator)
+    (h : CallOf cd 0x8720316d 8) (named : Named cd) (h1 : cd.toCall 196 < 2^160) (h2 : cd.toCall 228 < 2^160)
+    (o : Address) (price : Nat) :
+    let p := paramsOf cd
+    let who := Address.ofWord (cd.toCall 196)
+    let m := marketAt cd (idOf cd p)
+    let q := positionAt cd (idOf cd p) who.val
+    (Word256.read cd.toCall 164 : U256).val = collateral s q →
+    Apart m q → cd.static = false → Exists s m → Current cd s m → (Address.ofWord (cd.toCall 228)).val ≠ 0 →
+    Trusted cd s who → borrowShares s q = 0 → collateral s q ≠ 0 →
+    ∃ r, Runs cd s (Verified.code ++ wordsBytes [separator.val]) r ∧ r.wp (Pays o price) fun r =>
+      ∃ t, r = .returns [] t ∧ collateral t q = 0 := by
+  intro p who m q all apart live made same to_ may none some_
+  refine ⟨_,Verified.bytecode _ rfl cd s own,?_⟩
+  rw [withdrawCollateral_called h named h1 h2, same_word (b := ⟨collateral s q,top_lt Nat.and_le_right⟩) all]
+  exact canWithdrawCollateralAll cd s p who _ o price apart live made same to_ may none some_
+
+/-! ### What the deployed code refuses
+
+The checks above from calldata on, for the methods without a `bytes` argument
+that have one of the messages first. The code reverts with exactly these bytes,
+whatever is in the storage and whoever its callees are: none was called. -/
+
+/-- The deployed code reverts with this message. -/
+def CodeRefuses (cd : TxCall) (s : Own) (separator : Bytes32) (message : String) : Prop :=
+  Runs cd s (Verified.code ++ wordsBytes [separator.val]) (.reverts (stringPayload message))
+
+section
+variable (cd : TxCall) (s : Own) (separator : Bytes32) (own : Deployed cd separator)
+include own
+
+private theorem refused {message : String} (h : dispatch cd s = .reverts (stringPayload message)) :
+    CodeRefuses cd s separator message := by
+  have run := Verified.bytecode _ rfl cd s own
+  rw [h] at run
+  exact run
+
+theorem runtime_withdraw_refuses (h : CallOf cd 0x5c2bea49 9) (named : Named cd) (h1 : cd.toCall 228 < 2^160)
+    (h2 : cd.toCall 260 < 2^160) :
+    let made := Exists s (marketAt cd (idOf cd (paramsOf cd)))
+    let one := OneOf (Word256.read cd.toCall 164) (Word256.read cd.toCall 196)
+    let to := (Address.ofWord (cd.toCall 260)).val
+    let refuses := CodeRefuses cd s separator
+    (¬ made → refuses "market not created") ∧ (made → ¬ one → refuses "inconsistent input") ∧
+    (made → one → to = 0 → refuses "zero address") ∧
+    (made → one → to ≠ 0 → ¬ Trusted cd s (Address.ofWord (cd.toCall 228)) → refuses "unauthorized") := by
+  have all := withdraw_refuses cd s (paramsOf cd) (Word256.read cd.toCall 164) (Word256.read cd.toCall 196)
+    (Address.ofWord (cd.toCall 228)) (Address.ofWord (cd.toCall 260))
+  have go {e} (r : Refuses cd s _ e) := refused cd s separator own ((withdraw_called h named h1 h2).trans r)
+  exact ⟨fun a => go (all.1 a),fun a b => go (all.2.1 a b),fun a b c => go (all.2.2.1 a b c),
+    fun a b c d => go (all.2.2.2 a b c d)⟩
+
+theorem runtime_borrow_refuses (h : CallOf cd 0x50d8cd4b 9) (named : Named cd) (h1 : cd.toCall 228 < 2^160)
+    (h2 : cd.toCall 260 < 2^160) :
+    let made := Exists s (marketAt cd (idOf cd (paramsOf cd)))
+    let one := OneOf (Word256.read cd.toCall 164) (Word256.read cd.toCall 196)
+    let to := (Address.ofWord (cd.toCall 260)).val
+    let refuses := CodeRefuses cd s separator
+    (¬ made → refuses "market not created") ∧ (made → ¬ one → refuses "inconsistent input") ∧
+    (made → one → to = 0 → refuses "zero address") ∧
+    (made → one → to ≠ 0 → ¬ Trusted cd s (Address.ofWord (cd.toCall 228)) → refuses "unauthorized") := by
+  have all := borrow_refuses cd s (paramsOf cd) (Word256.read cd.toCall 164) (Word256.read cd.toCall 196)
+    (Address.ofWord (cd.toCall 228)) (Address.ofWord (cd.toCall 260))
+  have go {e} (r : Refuses cd s _ e) := refused cd s separator own ((borrow_called h named h1 h2).trans r)
+  exact ⟨fun a => go (all.1 a),fun a b => go (all.2.1 a b),fun a b c => go (all.2.2.1 a b c),
+    fun a b c d => go (all.2.2.2 a b c d)⟩
+
+theorem runtime_withdrawCollateral_refuses (h : CallOf cd 0x8720316d 8) (named : Named cd)
+    (h1 : cd.toCall 196 < 2^160) (h2 : cd.toCall 228 < 2^160) :
+    let made := Exists s (marketAt cd (idOf cd (paramsOf cd)))
+    let assets := (Word256.read cd.toCall 164 : U256).val
+    let to := (Address.ofWord (cd.toCall 228)).val
+    let refuses := CodeRefuses cd s separator
+    (¬ made → refuses "market not created") ∧ (made → assets = 0 → refuses "zero assets") ∧
+    (made → assets ≠ 0 → to = 0 → refuses "zero address") ∧
+    (made → assets ≠ 0 → to ≠ 0 → ¬ Trusted cd s (Address.ofWord (cd.toCall 196)) → refuses "unauthorized") := by
+  have all := withdrawCollateral_refuses cd s (paramsOf cd) (Word256.read cd.toCall 164)
+    (Address.ofWord (cd.toCall 196)) (Address.ofWord (cd.toCall 228))
+  have go {e} (r : Refuses cd s _ e) := refused cd s separator own
+    ((withdrawCollateral_called h named h1 h2).trans (Ran.stopped r))
+  exact ⟨fun a => go (all.1 a),fun a b => go (all.2.1 a b),fun a b c => go (all.2.2.1 a b c),
+    fun a b c d => go (all.2.2.2 a b c d)⟩
+
+theorem runtime_createMarket_refuses (h : CallOf cd 0x8c1358a2 5) (named : Named cd) :
+    let p := paramsOf cd
+    let irm := s.slot (hashPair cd p.irm.val 4) % W = 1
+    let lltv := s.slot (hashPair cd p.lltv.val 5) % W = 1
+    let refuses := CodeRefuses cd s separator
+    (¬ irm → refuses "IRM not enabled") ∧ (irm → ¬ lltv → refuses "LLTV not enabled") ∧
+    (irm → lltv → Exists s (marketAt cd (idOf cd p)) → refuses "market already created") := by
+  have all := createMarket_refuses cd s (paramsOf cd)
+  have is : dispatch cd s = External.quiet (createMarket (paramsOf cd)) cd s :=
+    External.dispatch_method (m := dispatch.methods[9]) dispatch.distinct (List.getElem_mem _) h.selected
+      (.inr h.free) h.size (market_words named (.nil _))
+  have go {e} (r : Refuses cd s _ e) := refused cd s separator own (is.trans (Ran.stopped r))
+  exact ⟨fun a => go (all.1 a),fun a b => go (all.2.1 a b),fun a b c => go (all.2.2 a b c)⟩
+
+/-- `setFee`, for the owner and for everybody else. -/
+theorem runtime_setFee_refuses (h : CallOf cd 0x2b4f013c 6) (named : Named cd) :
+    let m := marketAt cd (idOf cd (paramsOf cd))
+    let owner := Address.ofWord cd.sender = ownerOf s
+    let fee := (Word256.read cd.toCall 164 : U256).val
+    let refuses := CodeRefuses cd s separator
+    (¬ owner → refuses "not owner") ∧ (owner → ¬ Exists s m → refuses "market not created") ∧
+    (owner → Exists s m → fee = feeOf s m → refuses "already set") ∧
+    (owner → Exists s m → fee ≠ feeOf s m → MAX_FEE.val < fee → refuses "max fee exceeded") := by
+  have all (own) := setFee_refuses cd s own (paramsOf cd) (Word256.read cd.toCall 164)
+  have is : dispatch cd s = External.quiet (setFee (paramsOf cd) (Word256.read cd.toCall 164)) cd s :=
+    External.dispatch_method (m := dispatch.methods[10]) dispatch.distinct (List.getElem_mem _) h.selected
+      (.inr h.free) h.size (market_words named (.word (.nil _)))
+  have go {e} (r : Refuses cd s _ e) := refused cd s separator own (is.trans (Ran.stopped r))
+  exact ⟨fun no => go ((owner_only cd s no).2.2.2.2 _ _),fun o a => go ((all o).1 a),
+    fun o a b => go ((all o).2.1 a b),fun o a b c => go ((all o).2.2 a b c)⟩
+
+/-- `enableLltv`, whose last check is why `lltvSmallerThanWad` holds. -/
+theorem runtime_enableLltv_refuses (h : CallOf cd 0x4d98a93b 1) :
+    let L := (Word256.read cd.toCall 4 : U256).val
+    let owner := Address.ofWord cd.sender = ownerOf s
+    let on := s.slot (hashPair cd L 5) % W = 1
+    let refuses := CodeRefuses cd s separator
+    (¬ owner → refuses "not owner") ∧ (owner → on → refuses "already set") ∧
+    (owner → ¬ on → WAD.val ≤ L → refuses "max LLTV exceeded") := by
+  have is : dispatch cd s = External.quiet (enableLltv (Word256.read cd.toCall 4)) cd s :=
+    External.dispatch_method (m := dispatch.methods[15]) (xs := (Word256.read cd.toCall 4,())) dispatch.distinct
+      (List.getElem_mem _) h.selected (.inr h.free) h.size (.word (.nil _))
+  have go {e} (r : Refuses cd s _ e) := refused cd s separator own (is.trans (Ran.stopped r))
+  exact ⟨fun no => go ((owner_only cd s no).2.2.2.1 _),fun o a => go ((owner_refuses cd s o).2.2.2.1 _ a),
+    fun o a b => go ((owner_refuses cd s o).2.2.2.2 _ a b)⟩
+
+/-- `setAuthorizationWithSig`: too late, another nonce, or a signature from
+    which ecrecover takes nobody or somebody else. -/
+theorem runtime_setAuthorizationWithSig_refuses (h : CallOf cd 0x8069218f 8) (h1 : cd.toCall 4 < 2^160)
+    (h2 : cd.toCall 36 < 2^160) (h3 : cd.toCall 68 < 2) (h4 : cd.toCall 164 < 256) :
+    let a := authorizationOf cd
+    let used := s.slot (nonceAt cd a.authorizer.val) % W
+    let due := cd.blockCtx.timestamp % W ≤ a.deadline.val
+    let refuses := CodeRefuses cd s separator
+    (¬ due → refuses "signature expired") ∧
+    (due → used + 1 < W → a.nonce.val ≠ used → refuses "invalid nonce") ∧
+    (due → used + 1 < W → a.nonce.val = used → cd.static = false → ∀ signer,
+      precompileWord cd.toCall .ecRecover ([signedAs cd (separatorOf cd) a,cd.toCall 164,cd.toCall 196,
+        cd.toCall 228].flatMap wordBytes) = some signer → signer = 0 ∨ signer ≠ a.authorizer.val →
+      refuses "invalid signature") := by
+  have all := setAuthorizationWithSig_refuses cd s (authorizationOf cd) (signatureOf cd h4)
+  have go {e} (r : Refuses cd s _ e) := refused cd s separator own
+    ((signature_called h h1 h2 h3 h4).trans (Ran.stopped r))
+  exact ⟨fun a => go (all.1 a),fun a b c => go (all.2.1 a b c),fun a b c d x e f => go (all.2.2 a b c d x e f)⟩
+end
 
 /-! ### The premises on slots hold together -/
 
@@ -3689,6 +3954,42 @@ theorem borrow_premises : Run.wp (Pays ⟨18,by decide⟩ (E18 * E18))
 
 /-- info: 'MorphoSpec.runtime_claim' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms runtime_claim
+
+/-- info: 'MorphoSpec.borrowLessThanSupply' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms borrowLessThanSupply
+
+/-- info: 'MorphoSpec.lltv_created' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms lltv_created
+
+/-- info: 'MorphoSpec.runtime_borrowLessThanSupply' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms runtime_borrowLessThanSupply
+
+/-- info: 'MorphoSpec.runtime_lltvSmallerThanWad' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms runtime_lltvSmallerThanWad
+
+/-- info: 'MorphoSpec.runtime_canWithdrawCollateralAll' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms runtime_canWithdrawCollateralAll
+
+/-- info: 'MorphoSpec.runtime_withdraw_refuses' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms runtime_withdraw_refuses
+
+/-- info: 'MorphoSpec.runtime_borrow_refuses' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms runtime_borrow_refuses
+
+/-- info: 'MorphoSpec.runtime_withdrawCollateral_refuses' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms runtime_withdrawCollateral_refuses
+
+/-- info: 'MorphoSpec.runtime_createMarket_refuses' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms runtime_createMarket_refuses
+
+/-- info: 'MorphoSpec.runtime_setFee_refuses' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms runtime_setFee_refuses
+
+/-- info: 'MorphoSpec.runtime_enableLltv_refuses' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms runtime_enableLltv_refuses
+
+/-- info: 'MorphoSpec.runtime_setAuthorizationWithSig_refuses' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms runtime_setAuthorizationWithSig_refuses
 
 /-- info: 'MorphoSpec.runtime_books' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms runtime_books
