@@ -76,14 +76,14 @@ is the one with less gas in that column.
 | mulDivRoundingUp, of 512 bits | **613** | 745 | 745 | -17.7% | **558** | 647 | -13.8% |
 | mulDiv, too large, reverts | **184** | 536 | 536 | -65.7% | **151** | 240 | -37.1% |
 | divRoundingUp | **158** | 277 | 277 | -43.0% | **81** | 113 | -28.3% |
-| mostSignificantBit | **195** | 780 | 780 | -75.0% | **96** | 418 | -77.0% |
-| leastSignificantBit | **228** | 825 | 825 | -72.4% | **107** | 485 | -77.9% |
+| mostSignificantBit † | **195** | 780 | 780 | -75.0% | **96** | 418 | -77.0% |
+| leastSignificantBit † | **228** | 825 | 825 | -72.4% | **107** | 485 | -77.9% |
 | getSqrtRatioAtTick, 0 | **1,045** | 1,070 | 1,049 | -0.4% | 902 | **797** | +13.2% |
 | getSqrtRatioAtTick, 60 | **1,109** | 1,252 | 1,231 | -9.9% | **966** | 979 | -1.3% |
 | getSqrtRatioAtTick, -200040 | **1,173** | 1,335 | 1,314 | -10.7% | **1,030** | 1,062 | -3.0% |
 | getSqrtRatioAtTick, 524287 | **1,329** | 1,685 | 1,664 | -20.1% | **1,186** | 1,412 | -16.0% |
-| getTickAtSqrtRatio, between two ticks | **2,088** | 2,430 | 2,400 | -13.0% | **1,923** | 2,170 | -11.4% |
-| getTickAtSqrtRatio, at a tick | **2,084** | 2,412 | 2,382 | -12.5% | **1,919** | 2,152 | -10.8% |
+| getTickAtSqrtRatio, between two ticks † | **2,088** | 2,430 | 2,400 | -13.0% | **1,923** | 2,170 | -11.4% |
+| getTickAtSqrtRatio, at a tick † | **2,084** | 2,412 | 2,382 | -12.5% | **1,919** | 2,152 | -10.8% |
 | getNextSqrtPriceFromInput, token0 | **705** | 1,199 | 1,178 | -40.2% | **518** | 904 | -42.7% |
 | getNextSqrtPriceFromInput, token1 | **480** | 913 | 904 | -46.9% | **293** | 630 | -53.5% |
 | getNextSqrtPriceFromOutput, token0 | **729** | 1,353 | 1,338 | -45.5% | **520** | 957 | -45.7% |
@@ -105,6 +105,12 @@ is the one with less gas in that column.
 
 How to read them:
 
+- † These use CLZ (EIP-7939) and B1 does not.
+  [BitMath.lean](formal/V3/BitMath.lean) and `getTickAtSqrtRatio` in
+  [TickMath.lean](formal/V3/TickMath.lean) find the highest bit with that one
+  opcode, and the original with a binary search of eight steps. So the 75% of
+  `mostSignificantBit` is another algorithm on a newer opcode and no measure of
+  the compiler. How much of the rows with † is CLZ was not measured apart.
 - By itself every method takes less gas than in either build of B1 but
   `getSqrtRatioAtTick` of tick 0, which takes 902 for 797. With the entry that
   row is 0.4% lower, by the entry alone.
@@ -204,16 +210,27 @@ together.
 
 ## How the source differs from the Solidity
 
+- `mostSignificantBit`, `leastSignificantBit` and `getTickAtSqrtRatio` find the
+  highest bit with CLZ, one opcode of Osaka, where the original has a binary
+  search of eight steps. The rows with † above compare the two.
 - `mulDiv` finds the high word and tests it as the original does.
   `mulDivRoundingUp` adds the rounding without a branch.
 - `getAmount1Delta` shifts the two words of the product by 96 bits where the
   original divides by 2^96 through `mulDiv`.
 - `computeSwapStep` and the two functions for the next price share what their
   cases have in common, and pass on in a flag what differs.
-- `once` divides a word by 1. The compiler writes a `let` out at each use, and
-  what a checked operation returns has a name. This costs 8 gas for each and
-  keeps the proof small: with fewer names `computeSwapStep` alone needs more
-  than 4 GB.
+
+### What is there for the compiler
+
+Four things are here because of what Tarn cannot do yet, and not for Uniswap.
+None of them is trusted: the theorem is about the source as it stands.
+
+| What | Where | Why, and until when |
+| --- | --- | --- |
+| `set_option maxRecDepth 1000000 in` before `tx_dispatch` | [Main.lean](formal/Main.lean) | Lets Lean's elaborator recurse as deep as these 15 methods need. By default and at 16,000, which other projects here set, it stops with "maximum recursion depth has been reached". It changes no check of the kernel |
+| `once`, a division by 1, in 46 places | [FullMath.lean](formal/FullMath.lean) and three files of `V3/` | **A temporary workaround.** The reader writes a `let` out at each use, and what a checked operation returns has a name. Each stays in the code for 8 gas with its PUSH. All are to go once the reader (`Reader.lean`, `Link.named`) keeps the name of a word |
+| The shape of `computeSwapStep` | [SwapMath.lean](formal/V3/SwapMath.lean) | The original has a branch for each kind of step. The proof is cut only at the branches a method begins with, and one `tidyCheck` of that shape took more than 4 GB. So the two kinds share their steps here, and what differs is a flag |
+| `opt = "size"` | [Tarn.toml](Tarn.toml) | **Not in effect.** The build finds 7,468 bytes, its proof is refused, and it falls back to the build for gas, of 9,395 bytes. Every figure here is of that one |
 
 ## Reproduce
 
