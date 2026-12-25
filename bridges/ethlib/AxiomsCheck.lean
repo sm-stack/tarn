@@ -1,6 +1,7 @@
 import Bridge
 import Bridge.Create
 import Bridge.Drive
+import Bridge.RecoverExample
 import Bridge.Template
 
 open Osaka
@@ -690,3 +691,59 @@ example {cd s code t u g} {msg : Msg} {z : Frame} (ex : Tx.Execution cd s code m
 /-- info: 'Osaka.Tx.Drive.Trace.creates' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Osaka.Tx.Drive.Trace.creates
+
+/-- info: 'Osaka.Tx.strides' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.strides
+
+/-- info: 'Osaka.Tx.Labelled.closed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.Labelled.closed
+
+/-- info: 'Osaka.Tx.Labelled.next' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.Labelled.next
+
+/-- info: 'Osaka.Tx.Labelled.reverts' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.Labelled.reverts
+
+/-- info: 'Osaka.Tx.signs_eth' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.signs_eth
+
+/-- info: 'Osaka.Tx.native_call' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.native_call
+
+/-- info: 'Osaka.Tx.signer_target' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.signer_target
+
+/-- info: 'Osaka.Tx.labelled' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.labelled
+
+/-- info: 'Osaka.Tx.label_discipline' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.label_discipline
+
+/-- info: 'Osaka.Tx.label_matches' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.label_matches
+
+/-- info: 'Osaka.Tx.label_small' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.label_small
+
+/-- info: 'Osaka.Tx.label_funded' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.label_funded
+
+/-- info: 'Osaka.Tx.served_or' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.served_or
+
+/-- info: 'Osaka.Tx.RecoverExample.premises_hold' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.RecoverExample.premises_hold
