@@ -294,16 +294,37 @@ const EXPORTED: &str = ".lake/exported";
 
 /// The modules whose objects an audit keeps (`objects.rs`): those with the
 /// long proofs, unless what it compiles from the modules `roots` imports one.
-/// Called in `formal/`.
+/// An object without a source is none of them. Called in `formal/`.
 pub(super) fn kept(namespace: Option<&str>, roots: &[&str]) -> Result<Vec<String>> {
     let within = |name: &str| namespace.map_or(name.to_owned(), |space| format!("{space}.{name}"));
     let kept = vec!["Statements".to_owned(), within("Witness"), within("Creation")];
-    let texts = lean_sources(Path::new("."))?.into_iter()
+    let texts = texts()?;
+    if reaches(&texts, roots, &kept) {
+        return Ok(vec![]);
+    }
+    Ok(kept.into_iter().filter(|name| texts.iter().any(|(path, _)| module_name(path) == *name)).collect())
+}
+
+/// Those of `modules` that import none of `kept`, as no module of the library
+/// does. Lake may compile them while the objects of those are there.
+pub(super) fn apart(modules: Vec<String>, kept: &[String]) -> Result<Vec<String>> {
+    let texts = texts()?;
+    Ok(modules.into_iter().filter(|name| name.starts_with("Tarn.") || !reaches(&texts, &[name], kept)).collect())
+}
+
+fn texts() -> Result<Vec<(PathBuf, String)>> {
+    Ok(lean_sources(Path::new("."))?.into_iter()
         .map(|path| fs::read_to_string(&path).map(|text| (path, text)))
-        .collect::<std::io::Result<Vec<_>>>()?;
-    let read = needed(&texts, roots);
-    let reached = kept.iter().any(|name| read.contains(&&Path::new(".").join(audit::module_path(name))));
-    Ok(if reached { vec![] } else { kept })
+        .collect::<std::io::Result<Vec<_>>>()?)
+}
+
+fn reaches(texts: &[(PathBuf, String)], roots: &[&str], kept: &[String]) -> bool {
+    needed(texts, roots).into_iter().any(|path| kept.contains(&module_name(path)))
+}
+
+fn module_name(path: &Path) -> String {
+    let parts: Vec<_> = path.with_extension("").iter().map(|p| p.to_string_lossy().into_owned()).filter(|p| p != ".").collect();
+    parts.join(".")
 }
 
 /// Lake does not know that Main reads `join_after`: after a change of the
@@ -333,12 +354,8 @@ fn moved(lake: &Path, key: &str) -> Option<String> {
 /// module whose name stands in a comment as a word of its own counts too, and
 /// so does one whose name is no plain identifier: at worst a build is repeated.
 fn needed<'a>(sources: &'a [(PathBuf, String)], roots: &[&str]) -> Vec<&'a PathBuf> {
-    let module = |path: &Path| -> String {
-        let parts: Vec<_> = path.with_extension("").iter().map(|p| p.to_string_lossy().into_owned()).filter(|p| p != ".").collect();
-        parts.join(".")
-    };
     let plain = |name: &str| name.chars().all(|c| c.is_alphanumeric() || matches!(c, '_' | '.' | '\''));
-    let names: Vec<_> = sources.iter().map(|s| module(&s.0)).collect();
+    let names: Vec<_> = sources.iter().map(|s| module_name(&s.0)).collect();
     let mut found: Vec<_> = names.iter().map(|name| roots.contains(&name.as_str()) || !plain(name)).collect();
     let mut work: Vec<_> = (0..names.len()).filter(|&i| found[i]).collect();
     while let Some(i) = work.pop() {
@@ -512,10 +529,7 @@ impl TxProject {
             key.file(file)?;
         }
         let made = ["Witness", "Creation"].map(|name| Path::new(".").join(audit::module_path(&self.module(name))));
-        let texts = lean_sources(Path::new("."))?.into_iter()
-            .map(|path| fs::read_to_string(&path).map(|text| (path, text)))
-            .collect::<std::io::Result<Vec<_>>>()?;
-        for path in needed(&texts, &["Main", "Statements"]) {
+        for path in needed(&texts()?, &["Main", "Statements"]) {
             if !made.contains(path) {
                 key.file(path)?;
             }

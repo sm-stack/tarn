@@ -4,9 +4,10 @@
 //!
 //! An audit without `--ethlib` keeps the generated modules and Statements,
 //! whose proofs take the longest: it loads them as data, compares the type of
-//! the theorem with the entry and the bytes and replays every proof. Where
-//! another module that imports them is compiled, they go too, since syntax in
-//! them would act on it.
+//! the theorem with the entry and the bytes and replays every proof. As data
+//! only: where a module that imports them is compiled, what is in them would
+//! act on it. So they go too if the source leads there, and if Lake finds one
+//! of them out of date (`settle`).
 //!
 //! The library is another matter. A clone of Lake's lies below the project and
 //! is built again (`clone.rs`). A path is a checkout of the user's, which other
@@ -25,26 +26,45 @@ pub(super) fn clear(root: &Path, kept: &[String]) -> Result<()> {
         return Ok(());
     }
     clone::within(root, ".lake/build")?;
-    let kept: Vec<_> = kept.iter().map(|name| name.replace('.', "/")).collect();
-    sweep(&build, "", &kept)
+    sweep(&build, "", &|module| module.is_some_and(|name| kept.contains(name)))
 }
 
-fn sweep(dir: &Path, at: &str, kept: &[String]) -> Result<()> {
+/// Before anything imports Statements: have Lake compile the modules `first`,
+/// those below it that import none of the `kept`, and ask it whether it takes
+/// the kept ones as they are. If it would compile one of them, that one would
+/// be compiled against the others, so all of them go and are built from their
+/// sources.
+pub(super) fn settle(kept: &[String], first: &[String]) -> Result<()> {
+    if kept.is_empty() {
+        return Ok(());
+    }
+    let first: Vec<_> = first.iter().map(|name| format!("+{name}")).collect();
+    progress::lake_build(&first.iter().map(String::as_str).collect::<Vec<_>>())?;
+    let mut ask = lake_command();
+    if !ask.args(["--no-build", "build", "+Statements"]).output()?.status.success() {
+        sweep(Path::new(".lake/build"), "", &|module| module.is_none_or(|name| !kept.contains(name)))?;
+    }
+    Ok(())
+}
+
+/// Remove the files below `dir` that `keep` does not want, asked with the name
+/// of the module that a file belongs to, if it lies where those are.
+fn sweep(dir: &Path, at: &str, keep: &dyn Fn(Option<&String>) -> bool) -> Result<()> {
     for item in fs::read_dir(dir)? {
         let item = item?;
         let (path, kind) = (item.path(), item.file_type()?);
         let name = item.file_name().to_string_lossy().into_owned();
         let below = format!("{at}{name}");
         if kind.is_dir() {
-            sweep(&path, &format!("{below}/"), kept)?;
-            // One that still has a kept module stays.
+            sweep(&path, &format!("{below}/"), keep)?;
+            // One that still has a file stays.
             let _ = fs::remove_dir(&path);
             continue;
         }
         // Main.olean, Main.olean.hash, Main.setup.json and so on.
         let module = format!("{at}{}", name.split('.').next().unwrap_or_default());
-        let keep = MODULES.iter().filter_map(|m| module.strip_prefix(m)?.strip_prefix('/')).any(|m| kept.iter().any(|k| k == m));
-        if !(keep && kind.is_file()) {
+        let module = MODULES.iter().find_map(|m| module.strip_prefix(m)?.strip_prefix('/')).map(|m| m.replace('/', "."));
+        if !(kind.is_file() && keep(module.as_ref())) {
             fs::remove_file(path)?;
         }
     }

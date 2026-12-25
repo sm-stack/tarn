@@ -606,7 +606,7 @@ pub(super) fn tx(entry: &str, raw: bool, claimed: Claim, fresh: bool) -> Result<
     if fresh {
         deployable(supplied.len() + embedded.len() + 32 * immutables)?;
     }
-    let (core, _) = tx_sources(entry, &["Main", "Statements"], fresh)?;
+    let (core, loaded) = tx_sources(entry, &["Main", "Statements"], fresh)?;
     let witness = fs::read_to_string(module_path(&files[0]))?;
     compare(supplied, &literal(&witness)?)?;
     if let Some(c) = creation {
@@ -614,6 +614,10 @@ pub(super) fn tx(entry: &str, raw: bool, claimed: Claim, fresh: bool) -> Result<
             return Err("invalid Tx constructor name".into());
         }
         compare(&c.prologue, &literal(&fs::read_to_string(module_path(&files[1]))?)?)?;
+    }
+    if fresh {
+        let kept = [&["Statements".to_owned()], &files[..]].concat();
+        objects::settle(&kept, &tx::apart(loaded, &kept)?)?;
     }
     let report = tx_probe(entry, raw, &core, Some(claimed))?;
     let claim = report.lines().find(|s| s.starts_with("Verified.bytecode Tx kernel type checked "))
