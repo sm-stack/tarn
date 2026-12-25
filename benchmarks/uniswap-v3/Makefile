@@ -10,8 +10,11 @@
 # baseline   B0 and B1 on the same calls of a pool, with the gas of each.
 # compare    Tarn's math beside that of B1, function by function: what
 #            README.md names, chosen edges and fuzzed inputs.
+# entry      Gas that Tarn's code and both builds of B1 spend up to the jump to
+#            each method, to take it off the figures of compare.
 # audit      check, then `tarn audit` of the runtime.
 TARN := ../../target/release/tarn
+EVMRUN := ../../target/release/evmrun
 PIN  := 6562c52e8f75f0c10f9deaf44861847585fc8129
 RAW  := https://raw.githubusercontent.com/Uniswap/v3-core/$(PIN)
 NPM  := https://registry.npmjs.org/@uniswap/v3-core/-/v3-core-1.0.1.tgz
@@ -24,7 +27,7 @@ SVM  ?= $(HOME)/Library/Application Support/svm
 SOLC ?= $(SVM)/0.8.34/solc-0.8.34
 RUNS := 200 625 800
 
-.PHONY: check fetch reference baseline compare audit
+.PHONY: check fetch reference baseline compare entry audit
 
 check:
 	$(TARN) build
@@ -66,6 +69,30 @@ baseline: reference
 
 compare: reference check
 	forge test --match-path "test/upstream/Math.t.sol" -vv
+
+# The words of a call are 0: the entry reads the selector alone. The jump is the
+# first JUMPI after a PUSH of it, and a PUSH leaves out zeros in front.
+METHODS := mulDiv(uint256,uint256,uint256) mulDivRoundingUp(uint256,uint256,uint256) \
+  divRoundingUp(uint256,uint256) mostSignificantBit(uint256) leastSignificantBit(uint256) \
+  getSqrtRatioAtTick(int24) getTickAtSqrtRatio(uint160) \
+  getNextSqrtPriceFromInput(uint160,uint128,uint256,bool) \
+  getNextSqrtPriceFromOutput(uint160,uint128,uint256,bool) \
+  getAmount0Delta(uint160,uint160,uint128,bool) getAmount1Delta(uint160,uint160,uint128,bool) \
+  getAmount0Delta(uint160,uint160,int128) getAmount1Delta(uint160,uint160,int128) \
+  addDelta(uint128,int128) computeSwapStep(uint160,uint160,uint128,int256,uint24)
+CODES := out/Witness.hex $(OUT)/b1-200/Harness.bin-runtime $(OUT)/b1-800/Harness.bin-runtime
+
+entry: reference check
+	@echo "| Method | Tarn | B1, 200 | B1, 800 |"; echo "| --- | ---: | ---: | ---: |"
+	@zeros=$$(printf '%0320d' 0); for method in $(foreach m,$(METHODS),'$(m)'); do \
+	  sel=$$(cast sig "$$method" | cut -c3-); row="| $$method |"; \
+	  for code in $(CODES); do \
+	    gas=$$($(EVMRUN) trace $$code $$sel$$zeros | awk -v code="$$(tr -d '\n' < $$code | sed 's/^0x//')" -v sel=$$sel ' \
+	      { gas += $$3 } \
+	      $$2 ~ /^PUSH[1-4]$$/ { n = 2 * substr($$2, 5); found = found || substr("00000000", n + 1) substr(code, 2 * $$1 + 3, n) == sel } \
+	      $$2 == "JUMPI" && found { print gas; exit }'); \
+	    test -n "$$gas" || { echo "$$code: no jump to $$method"; exit 1; }; row="$$row $$gas |"; done; \
+	  echo "$$row"; done
 
 audit: check
 	$(TARN) audit --summary
