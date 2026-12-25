@@ -7,5 +7,6 @@ external:
 	$(TARN) audit --summary Api
 	cd formal && lake env lean --run ../../ApiExport.lean sh -ec 'cd ..; for entry in Api Context Metadata; do \
 	  $(TARN) lean out/$$entry.graph out $$entry --verify-ir > out/$$entry.trace; done'
-	cd formal && lake build +ApiProof
+	cd formal && lake build +ApiWitness
+	cd formal && lake env lean ../../ApiProof.lean
 	cd ../.. && cargo test --offline --release -p evmrun --test external -- $(notdir $(CURDIR)) --ignored --nocapture

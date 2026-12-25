@@ -5,6 +5,10 @@ defaultTargets = ["Statements"]
 name = "tarn"
 path = "../../../formal"
 
+[[require]]
+name = "support"
+path = "../../support"
+
 [[lean_lib]]
 name = "Statements"
 roots = ["ExtraProofs", "Api", "ApiWitness", "Main", "Statements", "Witness", "Single", "Effects", "Spend", "Ordered", "Kernels", "OrderedProofs"]
@@ -13,12 +17,3 @@ roots = ["ExtraProofs", "Api", "ApiWitness", "Main", "Statements", "Witness", "S
 [[lean_lib]]
 name = "Checks"
 roots = ["Reject"]
-
-[[lean_lib]]
-name = "Dependencies"
-srcDir = ".."
-
-[[lean_lib]]
-name = "Shared"
-srcDir = "../.."
-roots = ["Pipeline", "ApiProof"]

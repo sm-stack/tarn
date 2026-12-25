@@ -1,0 +1,7 @@
+# What the export scripts of tests/tx and tests/phaseb share. No theorem of
+# theirs imports it.
+name = "support"
+defaultTargets = ["Pipeline"]
+
+[[lean_lib]]
+name = "Pipeline"

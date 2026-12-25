@@ -7,7 +7,8 @@ SOLADY_SHA := 0b96ce470f2ab3facccaa56c7aa9dd244dffb967ac9331f0747b5ad1c68f203d
 .PHONY: check layout regen tamper blocks audit osaka measure
 
 check: tamper
-	cd formal && lake build +Spec +Negative +Dependencies
+	cd formal && lake build +Spec +Negative
+	cd formal && lake env lean ../Dependencies.lean
 	$(TARN) audit --claim Spec.TokenSpec.move_result --strict-axioms
 	$(TARN) audit --claim Statements.Verified.bytecode
 	$(RUN)
