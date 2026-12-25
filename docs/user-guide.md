@@ -120,7 +120,7 @@ finds the Lean library:
 | --- | --- |
 | `tarn init sum` with a release binary | The commit that the binary was built from, from GitHub |
 | `tarn init sum` with a `tarn` built from source | The tag `v<version>` of your `tarn`, from GitHub |
-| `tarn init sum --rev <rev>` | Another tag or commit from there |
+| `tarn init sum --rev <rev>` | Another release tag or full commit from there |
 | `tarn init sum --local` | The checkout that your `tarn` was built in |
 | `tarn init sum --local <path>` | The Tarn checkout at `<path>` |
 
@@ -1473,7 +1473,7 @@ A contract with storage, events or external calls is a project with
 | File | Contents |
 | --- | --- |
 | `Tarn.toml` | The name, the entry and the constructor |
-| `formal/lakefile.toml` | A Lake package. Its `[[require]]` is the one place that names the library. It may set no compiler options, each `srcDir` has to be inside `formal/`, and only `tarn` may come from git |
+| `formal/lakefile.toml` | A Lake package. Its `[[require]]` is the one place that names the library. It may set no compiler options, each `srcDir` has to be inside `formal/`, and only `tarn` may come from git, at a release tag or a full commit of its `main` |
 | `formal/Main.lean` | Your contract |
 | `formal/Statements.lean` | The theorems about the generated code |
 | `test/Mycounter.t.sol` | A Foundry test of the exported contract |
@@ -1483,7 +1483,7 @@ A contract with storage, events or external calls is a project with
 `tarn init --tx` replaces none of these files. It keeps a `.gitignore` that is
 there and prints the lines to add. `lakefile.toml` names the library at the
 commit of your release binary or, with a `tarn` built from source, at the tag of its
-version. `--rev <rev>` names another tag or commit. With
+version. `--rev <rev>` names another release tag or full commit. With
 `--local [path]` it holds the path of a Tarn checkout on this machine. Before you
 share such a project, put the `git`, `rev` and `subDir` of the comment there in
 its place.

@@ -1102,7 +1102,7 @@ fn tx_projects_may_clone_nothing_but_the_library() {
             assert!(log.contains(expected) && !called, "{requires}\n{log}");
         }
     };
-    let git = |name: &str, url: &str| format!("[[require]]\nname='{name}'\ngit='{url}'\nrev='main'\nsubDir='formal'\n");
+    let git = |name: &str, url: &str| format!("[[require]]\nname='{name}'\ngit='{url}'\nrev='v0.1.0'\nsubDir='formal'\n");
 
     for url in ["../evil", "file:///tmp/evil", "https://example.org/evil", own] {
         refused(&git("fault", url), "\"fault\" comes from git, which only tarn may");
@@ -1112,7 +1112,10 @@ fn tx_projects_may_clone_nothing_but_the_library() {
     {
         refused(&git("tarn", url), "tarn comes from");
     }
-    refused(&git("tarn", own).replace("'main'", "'--upload-pack=x'"), "starts with a dash");
+    for rev in ["--upload-pack=x", "main", "refs/pull/1/head", "0123abc", ""] {
+        refused(&git("tarn", own).replace("v0.1.0", rev), "is neither a release tag (v...) nor a full commit");
+    }
+    refused(&git("tarn", own).replace("'formal'", "'bridges/ethlib'"), "the subDir of tarn is not formal");
     refused(&format!("{}path='../dependency'\n", git("fault", "../evil")), "only tarn may");
     // The rule holds below a path too.
     fs::write(tmp.path().join("dependency/lakefile.toml"), format!("name='fault'\n{}", git("deep", "../evil"))).unwrap();
@@ -1204,8 +1207,16 @@ fn tx_projects_may_require_only_packages_with_the_listed_keys() {
     let clone = formal.join(".lake/packages/tarn/formal");
     fs::create_dir_all(&clone).unwrap();
     fs::write(clone.join("lakefile.lean"), "").unwrap();
-    locked("\"type\":\"git\",\"url\":\"https://github.com/sm-stack/tarn\",\"subDir\":\"formal\"");
+    let from_git = |rev: &str, dir: &str| locked(&format!("\"type\":\"git\",\"url\":\"https://github.com/sm-stack/tarn\",\"rev\":\"{rev}\",\"subDir\":\"{dir}\""));
+    let commit = "0123456789abcdef0123456789abcdef01234567";
+    from_git(commit, "formal");
     refused("Only lakefile.toml is allowed");
+    fs::remove_file(clone.join("lakefile.lean")).unwrap();
+    refused("this is no repository that was cloned here");
+    from_git("refs/pull/1/head", "formal");
+    refused("is neither a release tag (v...) nor a full commit");
+    from_git(commit, "bridges/ethlib");
+    refused("the subDir of tarn is not formal");
     fs::write(&lock, "{\"packagesDir\":\"../evil\",\"packages\":[]}").unwrap();
     refused("packagesDir is not .lake/packages");
     fs::remove_file(&lock).unwrap();
@@ -1265,6 +1276,84 @@ fn lake_keeps_the_toolchain_that_was_checked() {
     fs::remove_file(tmp.path().join("dependency/lean-toolchain")).unwrap();
     let (log, called) = stubbed(tmp.path(), &["check"]);
     assert!(log.contains("\"lake\" \"--keep-toolchain\" \"build\"") && called, "{log}");
+}
+
+/// Lake runs git in a clone that may have come with hooks. What the user sets
+/// for git in the same way stays.
+#[cfg(unix)]
+#[test]
+fn git_below_lake_runs_no_hook() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = decoy_project();
+    let bin = tmp.path().join("bin");
+    let said = tmp.path().join("said");
+    fs::create_dir(&bin).unwrap();
+    fs::write(bin.join("lake"), format!("#!/bin/sh\ngit config --get core.hooksPath > '{0}'\ngit config --get test.own >> '{0}'\nexit 1\n", said.display())).unwrap();
+    fs::set_permissions(bin.join("lake"), fs::Permissions::from_mode(0o755)).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_tarn")).current_dir(tmp.path()).arg("check")
+        .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+        .env("GIT_CONFIG_COUNT", "1").env("GIT_CONFIG_KEY_0", "test.own").env("GIT_CONFIG_VALUE_0", "kept")
+        .output().unwrap();
+    assert!(!out.status.success());
+    assert_eq!(fs::read_to_string(said).unwrap(), "/dev/null\nkept\n");
+}
+
+/// The library may have come with the project, and `ethlib fetch` runs a
+/// script of it.
+#[cfg(unix)]
+#[test]
+fn only_the_script_of_this_tarn_fetches_ethlib() {
+    let tmp = decoy_project();
+    let root = tmp.path();
+    let bridge = root.join("checkout/bridges/ethlib");
+    fs::create_dir_all(&bridge).unwrap();
+    fs::create_dir_all(root.join("checkout/formal")).unwrap();
+    fs::write(root.join("formal/lakefile.toml"), "name='client'\n[[require]]\nname='tarn'\npath='../checkout/formal'\n").unwrap();
+    let mark = root.join("ran");
+    let good = ["fetch.sh", "ethlib.pin"].map(|file| (file, fs::read_to_string(Path::new("bridges/ethlib").join(file)).unwrap()));
+    for (file, text) in [("fetch.sh", format!("touch '{}'\n", mark.display())), ("ethlib.pin", "0".repeat(40))] {
+        for (file, text) in &good {
+            fs::write(bridge.join(file), text).unwrap();
+        }
+        fs::write(bridge.join(file), text).unwrap();
+        let log = tarn(root, &["ethlib", "fetch"], false);
+        assert!(log.contains(&format!("{file} is not the one this tarn was built with")) && !mark.exists(), "{log}");
+    }
+    // The script runs git in what is there.
+    fs::write(bridge.join("ethlib.pin"), &good[1].1).unwrap();
+    let own = bridge.join(".upstream/.git");
+    fs::create_dir_all(&own).unwrap();
+    fs::write(own.join("config"), format!("[core]\n\tfsmonitor = touch '{}'\n", mark.display())).unwrap();
+    let log = tarn(root, &["ethlib", "fetch"], false);
+    assert!(log.contains("config sets core.fsmonitor") && !mark.exists(), "{log}");
+}
+
+/// A stateless project may take the library from the same places only.
+#[cfg(unix)]
+#[test]
+fn stateless_projects_may_clone_nothing_but_the_library() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("plain");
+    tarn(tmp.path(), &["init", "plain"], true);
+    let manifest = dir.join("Tarn.toml");
+    let good = fs::read_to_string(&manifest).unwrap();
+    let line = |key: &str| good.lines().find(|l| l.starts_with(key)).unwrap().to_owned();
+    let (url, rev) = (line("tarn_git"), line("tarn_rev"));
+    let refused = |text: &str, expected: &str| {
+        fs::write(&manifest, text).unwrap();
+        for args in [&["build"][..], &["check"], &["audit"], &["audit", "--claim", "Statements.Verified.bytecode"]] {
+            let (log, called) = stubbed(&dir, args);
+            assert!(log.contains(expected) && !called, "{args:?}\n{text}\n{log}");
+        }
+    };
+    for other in ["../evil", "file:///tmp/evil", "https://example.org/sm-stack/tarn", "ext::sh -c true"] {
+        refused(&good.replace(&url, &format!("tarn_git = \"{other}\"")), "Tarn.toml: tarn comes from");
+    }
+    for other in ["main", "refs/pull/1/head", "deadbeef"] {
+        refused(&good.replace(&rev, &format!("tarn_rev = \"{other}\"")), "is neither a release tag (v...) nor a full commit");
+    }
+    fs::create_dir_all(dir.join(".tarn/https:/github.com/sm-stack/tarn")).unwrap();
+    refused(&good, "Lake would clone it in place of");
 }
 
 /// Tarn writes the lakefile of a stateless project, and Lake has to read it.

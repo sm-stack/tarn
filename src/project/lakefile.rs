@@ -5,8 +5,9 @@
 //!
 //! The same holds for every package that it requires. The Tarn library has to
 //! have the lakefile this binary was built with. It alone may come from git,
-//! and from its own repository: Lake runs the `lakefile.lean` of a clone as
-//! soon as it has it, before anything here can refuse it.
+//! and from its own history: Lake runs the `lakefile.lean` of a clone as soon
+//! as it has it, before anything here can refuse it. `clone.rs` looks at a
+//! clone that is there already.
 //!
 //! `lean-toolchain` names the Lean that elan runs, and fetches if it is not
 //! there. It has to be the pinned one, before the first call of Lake or Lean.
@@ -23,15 +24,6 @@ const BRIDGE: &str = include_str!("../../bridges/ethlib/lakefile.toml");
 /// Variables that would add to what the package says.
 pub(super) const ENVIRONMENT: &[&str] = &["LEAN_PATH", "LEAN_SRC_PATH", "LAKE_PKG_URL_MAP"];
 
-/// Which package of git Lake may clone.
-#[derive(Clone, Copy, PartialEq)]
-enum Clones {
-    /// The library, from its own repository.
-    Library,
-    /// What a stateless Tarn.toml names in `tarn_git`.
-    Named,
-}
-
 /// A package on disk, and whether it is required as the Tarn library.
 type Place = (PathBuf, bool);
 
@@ -39,20 +31,35 @@ type Place = (PathBuf, bool);
 /// Lean runs and, since Lake may fetch the library, once more after.
 pub(super) fn check(root: &Path) -> Result<()> {
     toolchain(root)?;
-    let mut seen = BTreeSet::new();
-    let top = root.canonicalize()?;
-    package(root, &top, &mut seen)?;
-    for place in locked(root, Clones::Library)? {
-        required(place, &top, &mut seen)?;
+    let mut walk = Walk::new(root)?;
+    walk.package(root)?;
+    let (places, clone) = locked(root)?;
+    for place in places {
+        walk.required(place)?;
+    }
+    if clone.is_none() && !walk.gits.is_empty() && root.join(clone::DIR).symlink_metadata().is_ok() {
+        return Err(format!("{} is there, and no lake-manifest.json names its commit. Remove the directory, and Lake fetches it again", root.join(clone::DIR).display()).into());
+    }
+    // Last, since this may ask the network.
+    for (url, rev) in walk.gits.into_iter().chain(clone) {
+        clone::official(&url, &rev)?;
     }
     Ok(())
 }
 
 /// Check the package that Tarn writes for a stateless project: that Lake reads
-/// its `lakefile.toml`.
-pub(super) fn generated(root: &Path) -> Result<()> {
+/// its `lakefile.toml`, and that the library comes from its own history if
+/// `source`, the URL and the revision in Tarn.toml, has it come from git.
+pub(super) fn generated(root: &Path, source: Option<(&str, &str)>) -> Result<()> {
     toml_only(root)?;
-    locked(root, Clones::Named).map(drop)
+    let (_, clone) = locked(root)?;
+    if let Some((url, rev)) = source {
+        cloned(root, "tarn", url, rev).map_err(|e| format!("Tarn.toml: {e}"))?;
+    }
+    for (url, rev) in source.map(|(url, rev)| (url.to_owned(), rev.to_owned())).into_iter().chain(clone) {
+        clone::official(&url, &rev)?;
+    }
+    Ok(())
 }
 
 /// Check the package that `audit --ethlib` writes, over the library and the
@@ -62,11 +69,11 @@ pub(super) fn bridged(root: &Path, tarn: &Path, bridge: &Path) -> Result<()> {
     toml_only(root)?;
     library(tarn)?;
     exactly(bridge, BRIDGE, "the bridge to EthLib")?;
-    let (top, bridge) = (root.canonicalize()?, bridge.canonicalize()?);
-    let mut seen = BTreeSet::new();
-    for (dir, is_tarn) in locked(root, Clones::Library)? {
+    let bridge = bridge.canonicalize()?;
+    let mut walk = Walk::new(root)?;
+    for (dir, is_tarn) in locked(root)?.0 {
         if is_tarn || dir.canonicalize()? != bridge {
-            required((dir, is_tarn), &top, &mut seen)?;
+            walk.required((dir, is_tarn))?;
         }
     }
     Ok(())
@@ -108,15 +115,16 @@ pub(super) fn toml_only(root: &Path) -> Result<()> {
     Ok(())
 }
 
-/// The packages on disk that the lock file names, wherever it puts them.
-fn locked(root: &Path, clones: Clones) -> Result<Vec<Place>> {
+/// The packages on disk that the lock file names, wherever it puts them, and
+/// the URL and the commit of the library if that is a clone.
+fn locked(root: &Path) -> Result<(Vec<Place>, Option<(String, String)>)> {
     let overrides = root.join(".lake/package-overrides.json");
     if overrides.symlink_metadata().is_ok() {
         return Err(format!("{}: package overrides are not allowed", overrides.display()).into());
     }
     let path = root.join("lake-manifest.json");
     if !path.exists() {
-        return Ok(vec![]);
+        return Ok((vec![], None));
     }
     let bad = |what: &str| format!("{}: {what}", path.display());
     let manifest: serde_json::Value = serde_json::from_str(&fs::read_to_string(&path)?).map_err(|e| bad(&e.to_string()))?;
@@ -124,7 +132,7 @@ fn locked(root: &Path, clones: Clones) -> Result<Vec<Place>> {
     if manifest.get("packagesDir").is_some_and(|dir| !dir.is_null() && dir.as_str().map(Path::new) != Some(packages)) {
         return Err(bad("packagesDir is not .lake/packages").into());
     }
-    let mut dirs = vec![];
+    let (mut dirs, mut clone) = (vec![], None);
     for entry in manifest.get("packages").and_then(|p| p.as_array()).into_iter().flatten() {
         let text = |key: &str| entry.get(key).and_then(|v| v.as_str());
         let name = text("name").ok_or_else(|| bad("a package has no name"))?;
@@ -134,11 +142,15 @@ fn locked(root: &Path, clones: Clones) -> Result<Vec<Place>> {
         }
         let dir = match text("type") {
             Some("path") => root.join(text("dir").ok_or_else(|| bad(&format!("{name} has no dir")))?),
-            Some("git") if clones == Clones::Library => {
-                cloned(root, name, text("url").unwrap_or_default(), text("rev").unwrap_or_default()).map_err(|e| bad(&e))?;
-                root.join(packages).join(name).join(text("subDir").unwrap_or("."))
+            Some("git") => {
+                let (url, rev) = (text("url").unwrap_or_default(), text("rev").unwrap_or_default());
+                cloned(root, name, url, rev).map_err(|e| bad(&e))?;
+                if text("subDir") != Some("formal") {
+                    return Err(bad("the subDir of tarn is not formal").into());
+                }
+                clone = Some((url.to_owned(), rev.to_owned()));
+                root.join(clone::DIR).join("formal")
             }
-            Some("git") => root.join(packages).join(name).join(text("subDir").unwrap_or(".")),
             _ => return Err(bad(&format!("{name} is neither a path nor a git package")).into()),
         };
         // One that is not there yet Lake will fetch.
@@ -146,11 +158,20 @@ fn locked(root: &Path, clones: Clones) -> Result<Vec<Place>> {
             dirs.push((dir, name == "tarn"));
         }
     }
-    Ok(dirs)
+    if let Some((url, rev)) = &clone {
+        toml_only(&root.join(clone::DIR).join("formal"))?;
+        clone::check(root, url, rev)?;
+    }
+    Ok((dirs, clone))
 }
 
 /// Lake may clone the library, from where its releases are, and nothing else.
 /// `top` is where Lake runs: it takes a path of that name there for the URL.
+///
+/// That the check of `top` is enough rests on `materializeGitRepo` in
+/// `Lake/Load/Materialize.lean` of Lean 4.36, which makes a repository with
+/// `git init` and `git fetch`. `git clone` would look for a path of that name
+/// in other ways. Read it again when the toolchain changes.
 fn cloned(top: &Path, name: &str, url: &str, rev: &str) -> std::result::Result<(), String> {
     if name != "tarn" {
         return Err(format!("{name:?} comes from git, which only tarn may. Lake would run its lakefile.lean. Name a path"));
@@ -162,74 +183,90 @@ fn cloned(top: &Path, name: &str, url: &str, rev: &str) -> std::result::Result<(
     if top.join(url).symlink_metadata().is_ok() {
         return Err(format!("{} exists, and Lake would clone it in place of {url}", top.join(url).display()));
     }
-    // git reads an option there.
-    if rev.starts_with('-') {
-        return Err(format!("rev {rev:?} starts with a dash"));
-    }
-    Ok(())
+    clone::named(rev)
 }
 
-fn required((dir, is_tarn): Place, top: &Path, seen: &mut BTreeSet<PathBuf>) -> Result<()> {
-    if is_tarn {
-        library(&dir)?;
-        return toolchain(&dir);
-    }
-    if dir.join("lean-toolchain").symlink_metadata().is_ok() {
-        toolchain(&dir)?;
-    }
-    package(&dir, top, seen)
+/// The packages that one requires, directly or not.
+struct Walk {
+    /// Where Lake runs.
+    top: PathBuf,
+    seen: BTreeSet<PathBuf>,
+    /// The URL and the revision of each requirement from git.
+    gits: BTreeSet<(String, String)>,
 }
 
-fn package(root: &Path, top: &Path, seen: &mut BTreeSet<PathBuf>) -> Result<()> {
-    let root = root.canonicalize().map_err(|e| format!("cannot find the package {}: {e}", root.display()))?;
-    if !seen.insert(root.clone()) {
-        return Ok(());
+impl Walk {
+    fn new(root: &Path) -> Result<Self> {
+        Ok(Self { top: root.canonicalize()?, seen: BTreeSet::new(), gits: BTreeSet::new() })
     }
-    toml_only(&root)?;
-    let path = root.join("lakefile.toml");
-    let text = fs::read_to_string(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-    let bad = |what: String| format!("{}: {what}", path.display());
-    let table: toml::Table = text.parse().map_err(|e| bad(format!("{e}")))?;
-    if table.get("name").and_then(|n| n.as_str()) == Some("tarn") {
-        return Err(bad("only the [[require]] of tarn may lead to a package of that name".into()).into());
+
+    fn required(&mut self, (dir, is_tarn): Place) -> Result<()> {
+        if is_tarn {
+            library(&dir)?;
+            return toolchain(&dir);
+        }
+        if dir.join("lean-toolchain").symlink_metadata().is_ok() {
+            toolchain(&dir)?;
+        }
+        self.package(&dir)
     }
-    allow(&table, PACKAGE, "").map_err(bad)?;
-    for lib in entries(&table, "lean_lib").map_err(bad)? {
-        allow(lib, LEAN_LIB, " of [[lean_lib]]").map_err(bad)?;
-        let named = lib.get("name").into_iter().chain(lib.get("roots").and_then(|r| r.as_array()).into_iter().flatten());
-        for name in named {
-            // «..» is a component of a name, and Lake makes a path of it.
-            let name = name.as_str().unwrap_or_default();
-            if !name.split('.').all(valid_name) {
-                return Err(bad(format!("{name:?} is not a plain module name")).into());
+
+    fn package(&mut self, root: &Path) -> Result<()> {
+        let root = root.canonicalize().map_err(|e| format!("cannot find the package {}: {e}", root.display()))?;
+        if !self.seen.insert(root.clone()) {
+            return Ok(());
+        }
+        toml_only(&root)?;
+        let path = root.join("lakefile.toml");
+        let text = fs::read_to_string(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+        let bad = |what: String| format!("{}: {what}", path.display());
+        let table: toml::Table = text.parse().map_err(|e| bad(format!("{e}")))?;
+        if table.get("name").and_then(|n| n.as_str()) == Some("tarn") {
+            return Err(bad("only the [[require]] of tarn may lead to a package of that name".into()).into());
+        }
+        allow(&table, PACKAGE, "").map_err(bad)?;
+        for lib in entries(&table, "lean_lib").map_err(bad)? {
+            allow(lib, LEAN_LIB, " of [[lean_lib]]").map_err(bad)?;
+            let named = lib.get("name").into_iter().chain(lib.get("roots").and_then(|r| r.as_array()).into_iter().flatten());
+            for name in named {
+                // «..» is a component of a name, and Lake makes a path of it.
+                let name = name.as_str().unwrap_or_default();
+                if !name.split('.').all(valid_name) {
+                    return Err(bad(format!("{name:?} is not a plain module name")).into());
+                }
+            }
+            if let Some(dir) = lib.get("srcDir") {
+                let dir = dir.as_str().unwrap_or_default();
+                let found = root.join(dir).canonicalize().map_err(|e| bad(format!("srcDir {dir:?}: {e}")))?;
+                // The scan skips .lake, which has what Lake builds and fetches.
+                if !found.starts_with(&root) || found.starts_with(root.join(".lake")) {
+                    return Err(bad(format!("srcDir {dir:?} is {}, outside the sources of the package", found.display())).into());
+                }
             }
         }
-        if let Some(dir) = lib.get("srcDir") {
-            let dir = dir.as_str().unwrap_or_default();
-            let found = root.join(dir).canonicalize().map_err(|e| bad(format!("srcDir {dir:?}: {e}")))?;
-            // The scan skips .lake, which has what Lake builds and fetches.
-            if !found.starts_with(&root) || found.starts_with(root.join(".lake")) {
-                return Err(bad(format!("srcDir {dir:?} is {}, outside the sources of the package", found.display())).into());
+        let mut names = BTreeSet::new();
+        for require in entries(&table, "require").map_err(bad)? {
+            allow(require, REQUIRE, " of [[require]]").map_err(bad)?;
+            let name = require.get("name").and_then(|n| n.as_str()).unwrap_or_default();
+            if !names.insert(name) {
+                return Err(bad(format!("two [[require]] of {name:?}")).into());
+            }
+            let text = |key: &str| require.get(key).and_then(|v| v.as_str());
+            // Lake takes the path where both are there.
+            if let Some(url) = text("git") {
+                let rev = text("rev").unwrap_or_default();
+                cloned(&self.top, name, url, rev).map_err(bad)?;
+                if text("subDir") != Some("formal") {
+                    return Err(bad("the subDir of tarn is not formal".into()).into());
+                }
+                self.gits.insert((url.to_owned(), rev.to_owned()));
+            }
+            if let Some(dir) = text("path").map(|p| root.join(p)).filter(|p| p.exists()) {
+                self.required((dir, name == "tarn"))?;
             }
         }
+        Ok(())
     }
-    let mut names = BTreeSet::new();
-    for require in entries(&table, "require").map_err(bad)? {
-        allow(require, REQUIRE, " of [[require]]").map_err(bad)?;
-        let name = require.get("name").and_then(|n| n.as_str()).unwrap_or_default();
-        if !names.insert(name) {
-            return Err(bad(format!("two [[require]] of {name:?}")).into());
-        }
-        let text = |key: &str| require.get(key).and_then(|v| v.as_str());
-        // Lake takes the path where both are there.
-        if let Some(url) = text("git") {
-            cloned(top, name, url, text("rev").unwrap_or_default()).map_err(bad)?;
-        }
-        if let Some(dir) = text("path").map(|p| root.join(p)).filter(|p| p.exists()) {
-            required((dir, name == "tarn"), top, seen)?;
-        }
-    }
-    Ok(())
 }
 
 fn entries<'a>(table: &'a toml::Table, key: &str) -> std::result::Result<Vec<&'a toml::Table>, String> {

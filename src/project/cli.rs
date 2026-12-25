@@ -23,7 +23,7 @@ the Tarn library from GitHub: at the commit of the release if this is a release 
 at the tag of its version if this tarn was built from source.
 
   --tx            A stateful contract: Tarn.toml, a Lake package in formal/ and a Foundry test
-  --rev REV       Another tag or commit of the library. Use the tarn of that revision
+  --rev REV       Another release tag or full commit of the library. Use the tarn of that revision
   --local [path]  The library of a Tarn checkout on this machine, for work on Tarn itself
                     tarn init --local <project>         the checkout this tarn was built in
                     tarn init --local <path> <project>  the checkout at <path>";
@@ -183,6 +183,8 @@ impl Init {
                 "--rev" => {
                     let name = args.next().filter(|rev| !rev.is_empty() && !rev.starts_with('-'))
                         .ok_or_else(|| wrong("--rev expects a tag or a commit"))?;
+                    // What every command of the project would refuse.
+                    clone::named(name).map_err(|e| wrong(&e))?;
                     rev.replace(name.to_owned()).is_some()
                 }
                 "--local" => local.replace(args.peek().filter(|next| !next.starts_with('-')).map(|_| words.len())).is_some(),
@@ -451,7 +453,7 @@ mod tests {
             ("sum", "sum", false, Source::Own),
             ("--tx sum", "sum", true, Source::Own),
             ("sum --tx --rev v1.2.3", "sum", true, Source::Rev("v1.2.3".into())),
-            ("--rev deadbeef sum", "sum", false, Source::Rev("deadbeef".into())),
+            ("--rev v0.1.0-beta.1 sum", "sum", false, Source::Rev("v0.1.0-beta.1".into())),
             ("sum --local", "sum", false, local(None)),
             ("--local sum", "sum", false, local(None)),
             ("--local --tx sum", "sum", true, local(None)),
@@ -466,8 +468,8 @@ mod tests {
             ("", "expected one directory"), ("--tx", "expected one directory"), ("a b", "expected one directory"),
             ("a b --local", "expected one directory"), ("a --local b c", "expected one directory"),
             ("a --rev", "--rev expects"), ("a --rev --tx", "--rev expects"), ("a --git x", "no option --git"),
-            ("a --rev x --rev y", "duplicate --rev"), ("a --local --local", "duplicate --local"),
-            ("a --rev x --local", "exclude each other"), (&checkout, "Name a directory for the project too"),
+            ("a --rev v1 --rev v2", "duplicate --rev"), ("a --rev main", "neither a release tag"), ("a --rev deadbeef", "nor a full commit"), ("a --local --local", "duplicate --local"),
+            ("a --rev v1 --local", "exclude each other"), (&checkout, "Name a directory for the project too"),
         ] {
             let (text, class) = diag::report(&*init(line).unwrap_err());
             assert!(text.contains(why) && text.contains("tarn init --help"), "{line}: {text}");

@@ -135,6 +135,8 @@ stateful project's `formal/lakefile.toml`, and use the `tarn` of that commit.
 A `tarn` built from source writes the tag of its version, and a tag can be moved.
 There, or where you wrote a tag yourself, put the commit it stands for in its
 place before you deploy, or start with `tarn init <dir> --rev <commit>`.
+The commit has to be in the history of `main` or of a release. `tarn` asks the
+repository so once for each commit and keeps the answer in the library store.
 
 ### What can change the bytes
 

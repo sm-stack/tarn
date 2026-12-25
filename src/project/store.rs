@@ -37,6 +37,13 @@ fn root() -> Result<Option<PathBuf>> {
     root_from(|name| env::var_os(name))
 }
 
+/// Where `clone` notes the commits that the library's repository has. It is
+/// outside the project, and there without a store too.
+pub(super) fn notes() -> Result<Option<PathBuf>> {
+    let shared = root_from(|name| env::var_os(name).filter(|v| name != VARIABLE || v != "0"))?;
+    Ok(shared.map(|root| root.join("official")))
+}
+
 fn root_from(var: impl Fn(&str) -> Option<std::ffi::OsString>) -> Result<Option<PathBuf>> {
     for (name, below) in [(VARIABLE, ""), ("XDG_CACHE_HOME", "tarn/lib"), ("HOME", ".cache/tarn/lib")] {
         let Some(path) = var(name).filter(|v| !v.is_empty()).map(PathBuf::from) else { continue };

@@ -5,6 +5,7 @@ mod bridge_digest;
 mod cache;
 mod cases;
 mod cli;
+mod clone;
 mod closure;
 mod deploy;
 mod diag;
@@ -635,7 +636,7 @@ impl Project {
         p.formal(Path::new("."))?;
         fs::create_dir_all(".tarn")?;
         env::set_current_dir(".tarn")?;
-        lakefile::generated(Path::new("."))?;
+        lakefile::generated(Path::new("."), p.tarn_git.as_deref().zip(p.tarn_rev.as_deref()))?;
         write_changed(".gitignore", "*\n")?;
         if p.proof_split_segments == Some(0) {
             return Err("proof_split_segments must be positive".into());
@@ -1190,6 +1191,7 @@ pub fn run(args: &[String]) {
     for name in lakefile::ENVIRONMENT {
         env::remove_var(name);
     }
+    clone::without_hooks();
     if let Err(e) = execute(args) {
         let (text, class) = diag::report(&*e);
         eprintln!("tarn: {text}");
