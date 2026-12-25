@@ -58,4 +58,26 @@ private def swap : Slots := (List.range 8 ++ List.range 8 ++ List.range 14).map 
 #guard (first 1 swap (List.range 17)).map named == [16]
 #guard (first 1 (List.replicate 30 [0,1,2]) (List.range 16)).map named == [3]
 
+/-! ### A loop that has none
+
+`n` words that all start as zero, over `n` slots, and STOP where the test of
+the loop should be. Each order of the words is a head state, and none leads on. -/
+
+private def stuck (n : Nat) : String :=
+  let js := (List.range (n-1)).map (· + 6)
+  let g : Nodes := [.num 0,.num 1,.num 3,.wvar 3,.op .add [3,1],.op .lt [3,2]] ++ js.map .wvar
+  let tags : List Tag := [.lit 0,.lit 1,.lit 3,.is 3,.is 4,.is 5] ++ js.map .is
+  let own := List.range g.length
+  let w : Witness := ⟨g,own,g,own,(tags.zip g).mapIdx fun i (t,nd) =>
+    .node ⟨i,t,match nd with | .op _ xs => xs | _ => []⟩,own⟩
+  let h : Head := {i := 3,start := 0,test := 5,up := 4,count := 2,js,xs := js.map fun _ => 0}
+  let body : Flow := .loop h (.next js js) (.finish [0])
+  match discover ⟨g,body⟩ w (List.replicate n 0x5f ++ [0x5b,0x00]) (layout []) body (cut 0 []) none with
+  | .ok _ => "found"
+  | .error e => e
+-- Eight words have 40,320 orders. The error says where the loop is and why the last one failed.
+#guard (stuck 8).startsWith "no head state for the loop at PC 8 among the first 1024, the last one: loop test at PC 9, "
+-- Three words have 34 states in all, so none is left out.
+#guard (stuck 3).startsWith "loop test at PC 4, "
+
 end Test.Tx.Heads

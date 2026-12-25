@@ -10,7 +10,10 @@ same word there are thousands of ways. `Heads` in
 begins with those that name the most words, and
 [a test](../../../formal/Test/Tx/Heads.lean) compares their order with a list of
 all of them. Before, that list was made first, and the ways that name every word
-came late in it.
+came late in it. Of the ways that name as many words, those come first that
+have them in the upper slots of the stack, the last word of the loop before the
+others. After 1,024 ways without a head state that holds the build stops with
+an error that says so.
 
 `make -C .. carried` builds and proves this project, and
 [the test in revm](../../../evmrun/tests/ticks.rs) runs it beside the same loop

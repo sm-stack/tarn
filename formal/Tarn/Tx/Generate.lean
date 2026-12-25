@@ -223,6 +223,11 @@ partial def Heads.next : List Heads → Option (List Tag × List Heads)
 def Heads.from (rest : List (Tag × List (Nat × Tag))) (free : List Nat) : List Heads :=
   (List.range (matched (rest.map (·.2.map (·.1))) + 1)).reverse.map fun left => {rest, free, left}
 
+/-- How many of them are tried. The loops of tests/ take 24 at most, and a loop
+    that has none would else be searched for hours. One that has a head state
+    can reach the limit too, if many of its words start with the same value. -/
+def Heads.limit : Nat := 1024
+
 /-- The head states a loop can have: each of `ids` names one slot that holds
     its first value, or none. -/
 private def heads (g : Nodes) (w : Witness) (tags : List Tag) (ids : List (Nat × Nat)) : List Heads :=
@@ -446,7 +451,7 @@ partial def discover (a : Entry) (w : Witness) (code : List Nat) (l : Layout) :
           failed := s!"no head state at PC {t.pc}, {Gen.state t}"
           let known := steadyWords (w.low.takeWhile (avoids (h.ids ++ body.binds))).length t.mem
           let mut states := heads a.nodes w t.tags (h.ids.zip (h.start::h.xs))
-          repeat
+          for _ in [:Heads.limit] do
             let some (tags,more) := Heads.next states | break
             states := more
             let mut mem := known
@@ -469,6 +474,8 @@ partial def discover (a : Entry) (w : Witness) (code : List Nat) (l : Layout) :
                   continue
                 let next ← discover a w code l rest y goal turn (kept a.nodes h.ids fs)
                 return {next with spans := (l.key s,b)::inner.spans ++ next.spans, joins := inner.joins ++ next.joins}
+          if (Heads.next states).isSome then
+            failed := s!"no head state for the loop at PC {t.pc} among the first {Heads.limit}, the last one: {failed}"
         throw failed
 
       | .alias y j p => do
