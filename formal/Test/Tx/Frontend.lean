@@ -350,9 +350,6 @@ example (desk : Address) (id : Bytes32) : IDesk.price desk id = (do
 /-- error: the parameters and the answer are those of move(address)(), not of move(address)(bool) -/
 #guard_msgs in interface! INone { "move(address)(bool)" (to : Address) : Unit }
 
-/-- error: an argument of type bytes comes last -/
-#guard_msgs in interface! IFirst { "f(bytes,uint256)()" (data : CallBytes) (amount : U256) : Unit }
-
 /-- error: a view method takes no bytes -/
 #guard_msgs in interface! IView { "f(bytes)(uint256)" view (data : CallBytes) : U256 }
 

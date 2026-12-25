@@ -960,7 +960,9 @@ revert can stand, and what an error costs.
 
 ### Array arguments
 
-`uint256[]` and `address[]` decode to a `CallArray` of offset and length. The
+`uint256[]`, `bytes32[]` and `address[]` decode to a `CallArray` of offset and
+length. The first two are one `Scalar`, so `encodedCall` does not tell them
+apart, and the exported ABI has the type of the signature. The
 decoder asks for an offset at a multiple of 32 past the head and a body wholly
 inside the calldata, with one combined test per array. solc also takes
 unaligned offsets and offsets into the head. `xs.item i` in
@@ -1018,8 +1020,30 @@ sums in the source's graph. After the call nothing is known of memory.
 That the result is Solidity's encoding is tested and not proved:
 [tests/flash](../../../tests/flash/README.md) and tests/market compare the
 callback's calldata byte for byte, in revm and with a receiver in Solidity.
-`bytes` that is not the last argument, in storage, hashed, in an event or
-returned has no rule.
+
+### Bytes of any length
+
+`Calls` has the rest of it as definitions: `CallArray.bytes`, `slice` and
+`wordAt` read bytes, `encoded` lays out arguments with any number of tails, and
+`hashBytes`, `logBytes` and `returnBytes` take what it gives. `Tx.forward`,
+`relay` and `logWords` came before and are special cases, as `forward_eq`,
+`relay_eq` and `logWords_eq` in [DynamicProof](DynamicProof.lean) say. They stay,
+since the rules of `feed` and of the relay have code that depends on them.
+
+[Buffer](Buffer.lean) has the checker's rules. Memory from `base` on holds the
+bytes, and the graph has a node for their end. Each step adds to the end: a word,
+bytes of the calldata with zeros after them, the bytes alone, or a loop that adds
+a word a turn. No other write reaches `base` until RETURN, REVERT, LOG, KECCAK256
+or a call takes the bytes, with the words of `Lead` before them. The end is below
+2^241 before each step, which a guard on each length gives.
+`Flow.built` is all of this as one step of a flow. A second loop within the first
+one and ways that meet while the buffer is open have no rule.
+
+**No source gets there yet.** The reader refuses these definitions, and
+[Export](Export.lean) writes no `built`. `interface!` writes `encoded` for a method
+with more than one `bytes` or with one that is not last, so a contract that calls
+such a method is refused too. [Test/Tx/Buffer](../../Test/Tx/Buffer.lean) has the
+rules on codes written by hand, with a mutant for each check.
 
 ### Osaka costs
 
