@@ -239,6 +239,12 @@ impl Test {
             "bytes follow the checked code in the account, and the scan cannot rule out that a run reaches them: {why}. The label pass stops at pc {at}: {stops}. Run 'tarn audit --ethlib=assume'").into())
     }
 
+    /// Whether the code calls ecrecover through a closed call. Only then do the
+    /// theorems have premises about such calls.
+    fn calls(&self) -> bool {
+        self.labels.as_ref().is_some_and(|labels| !labels.closed.is_empty())
+    }
+
     /// Whether the kernel is to decide that no run makes a contract, which
     /// proves the premise `small` of Glamsterdam. Osaka has no such premise.
     fn small(&self, fork: Fork) -> bool {
@@ -428,14 +434,15 @@ fn module(fork: Fork, entry: &str, statement: &Statement, test: Option<&Test>) -
     let root = "(_root_.Osaka.start msg t u g)";
     let small = test.is_some_and(|test| test.small(fork));
     let labels = test.and_then(|test| test.labels.as_ref());
+    let calls = test.is_some_and(Test::calls);
     let native = format!("\n    (native : _root_.Osaka.Tx.Native {root} z)");
     // What Glamsterdam adds: the premises, and where the proofs take them.
     let (mut premises, mut ran, mut began) = (String::new(), String::new(), String::new());
     if fork == Fork::Glamsterdam {
         premises += "\n    (apart : msg.currentTarget ≠ _root_.EthLib.Execution.Evm.SYSTEM_ADDRESS)";
         if small {
-            let given = if labels.is_some() { " (fun _ => native)" } else { "" };
-            premises += if labels.is_some() { &native } else { "" };
+            let given = if calls { " (fun _ => native)" } else { "" };
+            premises += if calls { &native } else { "" };
             write!(ran, " apart (_root_.Osaka.Tx.Execution.small whole ex{given})").unwrap();
             write!(began, " apart (_root_.Osaka.Tx.Started.small whole h{given})").unwrap();
         } else {
@@ -465,33 +472,39 @@ variable {{msg : {space}.Msg}} {{t : _root_.EthLib.Execution.State.TransactionSt
 ");
     if let Some(test) = test {
         let copies = !test.copies.is_empty();
-        let mut says = vec![if labels.is_some() { "a closed STATICCALL of another address than 1" } else { "a closed STATICCALL" }];
+        let mut says = vec![if calls { "a closed STATICCALL of another address than 1" } else { "a closed STATICCALL" }];
         says.extend((!copies).then_some("an EXTCODECOPY"));
         says.extend(small.then_some("a CREATE or CREATE2"));
         let without = if small { " (makes := false)" } else { "" };
+        // `flowCode` takes closed calls unless told not to, `Scanned` does not.
+        let closed = if labels.is_some() && !calls { " (calls := false)" } else { "" };
+        let able = if calls { " (calls := true)" } else { "" };
         let scan = match test.name {
             "plainCode" => ".inl scanned".to_owned(),
             "tightCode" => format!(".inr (.inl ⟨_,{},{},scanned⟩)", behind.0, behind.1),
-            _ => format!(".inr (.inr ⟨rfl,_,_,{},{},scanned⟩)", behind.0, behind.1),
+            _ => format!(".inr (.inr ⟨labels,_,{},{},scanned⟩)", behind.0, behind.1),
         };
-        let (table, calls, fork, more) = match labels {
-            None => (String::new(), "", argument, if copies { " It copies code of accounts." } else { "" }.to_owned()),
+        let mut more = if copies { " It copies code of accounts." } else { "" }.to_owned();
+        if calls {
+            more += "\n    Where such a call of address 1 answers zero, the code reverts without data.";
+        }
+        let (table, fork) = match labels {
+            None => (String::new(), argument),
             Some(labels) => (format!("
 /-- What a run that gets to a JUMPDEST is known to have on its stack. The pass
     checks it, so how it was found does not matter. -/
 def labels : _root_.Osaka.Tx.Labels :=
 {}
-", labels.term()), " (calls := true)", "", format!("{}
-    Where such a call of address 1 answers zero, the code reverts without data.", if copies { " It copies code of accounts." } else { "" })),
+", labels.term()), ""),
         };
         let table_name = if labels.is_some() { "labels " } else { "" };
         let data = if statement.immutables > 0 { " {data : _root_.List _root_.Nat}" } else { "" };
         write!(text, "{table}
 /-- No run of the code reaches {}.{more} -/
-theorem scanned : _root_.Osaka.Tx.{} {table_name}{copies} _root_.Verified.code{fork}{without} = true := by decide +kernel
+theorem scanned : _root_.Osaka.Tx.{} {table_name}{copies} _root_.Verified.code{fork}{without}{closed} = true := by decide +kernel
 
 /-- The same of all the bytes of the account. -/
-theorem whole{data} : _root_.Osaka.Tx.Scanned {copies} {runtime}{argument}{without}{calls} :=
+theorem whole{data} : _root_.Osaka.Tx.Scanned {copies} {runtime}{argument}{without}{able} :=
   {scan}
 ", says.join(" or "), test.name).unwrap();
     }
@@ -516,12 +529,12 @@ theorem succeeds {binders}
         let blank = if copies { "\n    (blank : ∀ a, cd.chain.codeAt a = [])" } else { "" };
         let given = if copies { "(fun _ => blank)" } else { "(fun no => nomatch no)" };
         let ok = if small { "whole.any" } else { "whole" };
-        let (asks, gives, served, funded, takes) = match labels {
-            None => (String::new(), "", "", String::new(), ""),
-            Some(_) => (
-                format!("{}\n    (signs : _root_.Osaka.Tx.Signs cd.chain)", if premises.contains(&native) { "" } else { &native }),
+        let (asks, gives, served, funded, takes) = if calls {
+            (format!("{}\n    (signs : _root_.Osaka.Tx.Signs cd.chain)", if premises.contains(&native) { "" } else { &native }),
                 " (fun _ => native) (fun _ => signs)", " (fun _ _ => served)",
-                format!("_root_.Osaka.Tx.Served {root} z → "), " (fun _ => native)"),
+                format!("_root_.Osaka.Tx.Served {root} z → "), " (fun _ => native)")
+        } else {
+            (String::new(), "", "", String::new(), "")
         };
         write!(text, "
 /-- So a frame that starts with this code needs neither `Matches` nor
@@ -533,9 +546,9 @@ theorem started {binders}{blank}
   ⟨fun {}paid => {refines} (h.execution {ok} {given}{gives}{served}) {proof}{began} paid,
     fun good => {succeeds} (h.execution {ok} {given}{gives})
       {proof}{began} (h.guarded {ok}{takes}) good⟩
-", if labels.is_some() { "served " } else { "" }).unwrap();
+", if calls { "served " } else { "" }).unwrap();
         names.push("started");
-        if labels.is_some() {
+        if calls {
             let (apart, small) = match (fork, small) {
                 (Fork::Osaka, _) => ("", "_root_.Osaka.Tx.SmallInit.osaka".to_owned()),
                 (_, true) => (APART, "(_root_.Osaka.Tx.Started.small whole h (fun _ => native))".into()),
@@ -633,7 +646,7 @@ fn summary(fork: Fork, name: &str, statement: &Statement, test: Option<&Test>, c
     if test.is_some() {
         line("", "started: both, for a frame that starts with this code (Started)");
     }
-    let calls = test.is_some_and(|test| test.labels.is_some());
+    let calls = test.is_some_and(Test::calls);
     if calls {
         line("", "settles: where only the gas of the frame itself lasts (Fuelled), it ends as the");
         line("", "source does or reverts without data, because a closed call was not served");
@@ -809,7 +822,7 @@ mod tests {
         let glamsterdam = of(Fork::Glamsterdam, 0);
 
         assert!(osaka.contains("flowCode labels false _root_.Verified.code = true := by decide +kernel"));
-        assert!(osaka.contains(".inr (.inr ⟨rfl,_,_,data,rfl,scanned⟩)") && osaka.contains("(calls := true)"));
+        assert!(osaka.contains(".inr (.inr ⟨labels,_,data,rfl,scanned⟩)") && osaka.contains("(calls := true)"));
         assert!(glamsterdam.contains("flowCode labels false _root_.Verified.code (makes := false) = true"));
         // Where the scan proves `small`, it is for a run with `native`.
         assert_eq!((count(&osaka, "(native :"), count(&glamsterdam, "(native :")), (2, 4));
@@ -818,6 +831,28 @@ mod tests {
             assert_eq!((count(text, "decide"), count(text, "#print axioms"), count(text, "SameOutcome (.reverts [])")), (1, 4, 1));
         }
         assert!(!osaka.contains("apart") && count(&glamsterdam, "(apart :") == 4 && !glamsterdam.contains("(small :"));
+    }
+
+    /// Shared code with immutable words behind it needs the labels, and makes
+    /// no closed call.
+    #[test]
+    fn the_module_of_labels_without_a_closed_call_asks_nothing_of_one() {
+        let code = [0x60, 5, 0x60, 7, 0x56, 0x5b, 0x00, 0x5b, 0x5f, 0x50, 0x56];
+        let claim = audit::Claim { code: &code, embedded: &[], immutables: 2, creation: None, files: &Default::default(), export: false };
+        for (fork, without) in [(Fork::Osaka, ""), (Fork::Glamsterdam, " (makes := false)")] {
+            let test = Test::choose(fork, &code, true, 2, true).unwrap();
+
+            let text = module(fork, "dispatch", &statement(None, 2), Some(&test)).unwrap();
+            let said = summary(fork, "p", &statement(None, 2), Some(&test), &claim);
+
+            assert!(text.contains(&format!("flowCode labels false _root_.Verified.code{without} (calls := false) = true := by decide +kernel")), "{text}");
+            assert!(text.contains("No run of the code reaches a closed STATICCALL or an EXTCODECOPY"));
+            assert_eq!(text.matches("#print axioms").count(), 3);
+            for part in ["Native", "native", "Signs", "signs", "Served", "served", "Fuelled", "settles", "calls := true", "address 1"] {
+                assert!(!text.contains(part) && !said.contains(part), "{part}: {text}{said}");
+            }
+            assert!(said.contains("no run reaches a closed STATICCALL"));
+        }
     }
 
     #[test]

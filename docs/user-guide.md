@@ -1611,9 +1611,9 @@ Measure the methods that matter: [tests/outline](../tests/outline/README.md)
 has the bytes and the gas of both builds, and
 [the design](../formal/Tarn/Tx/DESIGN.md#code-that-is-shared) those of two
 larger projects. If the checker cannot follow the shared code, the build says so
-and gives the one for gas. The theorem is the same. `tarn audit --ethlib` takes such code
-too. Where immutable words or an embedded contract follow it in the account, its
-theorems have the premises [for ecrecover](#carry-the-theorem-to-ethereums-ethlib).
+and gives the one for gas. The theorem is the same.
+[`tarn audit --ethlib`](#carry-the-theorem-to-ethereums-ethlib) takes such code
+too, also where immutable words or an embedded contract follow it.
 
 What follows an `if` runs after either side. By default the code has it twice,
 which saves the jumps. A method where that would repeat more than 256 steps
@@ -2334,9 +2334,9 @@ words that premise would contradict the theorem's own, and needs `=assume` too.
 Code with shared parts, from `opt = "size"`, `max_regress` or a contract over the
 limit, jumps back to an address from the stack. That is no matter where nothing
 follows the code. With immutable words or an embedded contract behind it the
-audit follows those addresses, as it does for a code with `Tx.recover`, and the
-theorems have the premises above. Without a closed call `Served` says nothing.
-Where it cannot follow one it says so before any proof.
+audit follows those addresses, as it does for a code with `Tx.recover`. The
+premises above are only for a code that calls ecrecover. Where the audit cannot
+follow an address it says so before any proof.
 
 `--fork` takes `osaka`, which is the default and also goes by EthLib's name
 `fusaka`, or `glamsterdam`. It has nothing to do with `fork` in `Tarn.toml`,

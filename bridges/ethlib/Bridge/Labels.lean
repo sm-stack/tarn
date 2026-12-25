@@ -144,26 +144,31 @@ def flows (t : Labels) (size : Nat) (word : Option Nat) (a : Act) : List Label �
       | none => none
       | some y => some (x ++ y)
 
+/-- The gas is not the `W - 1` of a closed call. -/
+def opens (l : Label) : Bool := !is (nth l.1 0) (W - 1)
+
 /-- The pass, from byte `p` on. `n` bytes of PUSH data are still to skip. No
     run gets to an instruction without a label. -/
-def pass (t : Labels) (size : Nat) (copies makes : Bool) : List Nat → (p n : Nat) → List Label → Bool
+def pass (t : Labels) (size : Nat) (copies makes calls : Bool) : List Nat → (p n : Nat) → List Label → Bool
   | [], _, _, live => live.isEmpty
-  | _ :: l, p, n+1, live => pass t size copies makes l (p+1) n live
+  | _ :: l, p, n+1, live => pass t size copies makes calls l (p+1) n live
   | b :: l, p, 0, live =>
     bif Nat.beq b 0x5b then
-      live.all (lands t p) && pass t size copies makes l (p+1) 0 ((t.get p).getD [])
+      live.all (lands t p) && pass t size copies makes calls l (p+1) 0 ((t.get p).getD [])
     else match live with
-      | [] => pass t size copies makes l (p+1) (width b) []
+      | [] => pass t size copies makes calls l (p+1) (width b) []
       | _ :: _ =>
         (!Nat.beq b 0x3c || copies) && (!(Nat.beq b 0xf0 || Nat.beq b 0xf5) || makes) &&
+        (!Nat.beq b 0xfa || calls || live.all opens) &&
         match flows t size (putWord (b :: l)) (act b) live with
         | none => false
-        | some next => pass t size copies makes l (p+1) (width b) next
+        | some next => pass t size copies makes calls l (p+1) (width b) next
 
-/-- `front` makes no closed call but to address 1, reverts with no data where
-    such a call answers zero, and no run leaves it. -/
-def flowCode (t : Labels) (copies : Bool) (front : List Nat) (makes : Bool := true) : Bool :=
-  pass t front.length copies makes front 0 0 [([],false)]
+/-- `front` makes no closed call but to address 1, and none at all without
+    `calls`. It reverts with no data where such a call answers zero, and no
+    run leaves it. -/
+def flowCode (t : Labels) (copies : Bool) (front : List Nat) (makes : Bool := true) (calls : Bool := true) : Bool :=
+  pass t front.length copies makes calls front 0 0 [([],false)]
 
 /-! A routine at 7 that calls ecrecover and returns to 5, by the word below
     its own. Every change of one step is refused, with the same table. -/
@@ -180,6 +185,10 @@ private def known : Labels := table [([],false)] [([some 5],false)] [([some 5],f
 
 example : flowCode known false routine = true := by decide +kernel
 example : flowCode known false routine (makes := false) = true := by decide +kernel
+-- Without `calls` no closed call, but one of the gas `W - 2` with any status.
+example : flowCode known false routine (calls := false) = false := by decide +kernel
+example : flowCode known false (routine.take 12 ++ [0x5f,0x60,1,0x19] ++ routine.drop 16) (calls := false) = true := by
+  decide +kernel
 -- The return address: no JUMPDEST, another JUMPDEST, a place outside.
 example : flowCode known false (routine.set 1 6) = false := by decide +kernel
 example : flowCode known false (routine.set 1 7) = false := by decide +kernel
@@ -662,7 +671,7 @@ private theorem below_self (a : Known) : Known.below a a = true := by
     | none => exact ih
     | some v => exact Bool.and_eq_true_iff.mpr ⟨is_iff.mpr rfl,ih⟩
 
-variable {t : Labels} {size : Nat} {copies makes : Bool}
+variable {t : Labels} {size : Nat} {copies makes calls : Bool}
 
 private theorem lands_iff {d : Nat} {s : Known} {doomed : Bool} (h : lands t d (s,doomed) = true) :
     ∃ a, (a,doomed) ∈ (t.get d).getD [] ∧ Known.below a s = true := by
@@ -696,8 +705,8 @@ private theorem flows_mem {word : Option Nat} {a : Act} {live next : List Label}
       exact ⟨z,hz,fun _ h => List.mem_append_right _ (sub _ h)⟩
 
 private theorem pass_skip (l : List Nat) (p n : Nat) (live : List Label)
-    (ok : pass t size copies makes l p n live = true) :
-    pass t size copies makes (l.drop n) (p+n) 0 live = true := by
+    (ok : pass t size copies makes calls l p n live = true) :
+    pass t size copies makes calls (l.drop n) (p+n) 0 live = true := by
   induction n generalizing l p with
   | zero => exact ok
   | succ n ih =>
@@ -709,11 +718,12 @@ private theorem pass_skip (l : List Nat) (p n : Nat) (live : List Label)
 
 /-- What the pass has checked behind the byte `b` at `p`. -/
 private theorem pass_step {b p : Nat} {l : List Nat} {live : List Label}
-    (ok : pass t size copies makes (b :: l) p 0 live = true) :
-    (b = 0x5b ∧ live.all (lands t p) = true ∧ pass t size copies makes l (p+1) 0 ((t.get p).getD []) = true) ∨
-    (b ≠ 0x5b ∧ (live = [] ∨ ((b = 0x3c → copies = true) ∧ (b = 0xf0 ∨ b = 0xf5 → makes = true))) ∧
+    (ok : pass t size copies makes calls (b :: l) p 0 live = true) :
+    (b = 0x5b ∧ live.all (lands t p) = true ∧ pass t size copies makes calls l (p+1) 0 ((t.get p).getD []) = true) ∨
+    (b ≠ 0x5b ∧ (live = [] ∨ ((b = 0x3c → copies = true) ∧ (b = 0xf0 ∨ b = 0xf5 → makes = true) ∧
+        (b = 0xfa → calls = true ∨ live.all opens = true))) ∧
       ∃ next, flows t size (putWord (b :: l)) (act b) live = some next ∧
-        pass t size copies makes l (p+1) (width b) next = true) := by
+        pass t size copies makes calls l (p+1) (width b) next = true) := by
   unfold pass at ok
   cases dest : Nat.beq b 0x5b with
   | true =>
@@ -727,16 +737,18 @@ private theorem pass_step {b p : Nat} {l : List Nat} {live : List Label}
     | cons m live =>
       dsimp only [Bool.cond_false] at ok
       obtain ⟨able,ok⟩ := Bool.and_eq_true_iff.mp ok
+      obtain ⟨able,call⟩ := Bool.and_eq_true_iff.mp able
       obtain ⟨copy,make⟩ := Bool.and_eq_true_iff.mp able
       split at ok
       · cases ok
       rename_i next flown
-      refine ⟨.inr ⟨fun eq => ?_,fun eq => ?_⟩,next,flown,ok⟩
+      refine ⟨.inr ⟨fun eq => ?_,fun eq => ?_,fun eq => ?_⟩,next,flown,ok⟩
       · subst eq; exact copy
       · rcases eq with eq | eq <;> subst eq <;> exact make
+      · subst eq; exact Bool.or_eq_true_iff.mp call
 
 private theorem pass_any (l : List Nat) (p n : Nat) (live : List Label)
-    (ok : pass t size copies makes l p n live = true) : pass t size copies true l p n live = true := by
+    (ok : pass t size copies makes calls l p n live = true) : pass t size copies true calls l p n live = true := by
   induction l generalizing p n live with
   | nil => exact ok
   | cons b l ih =>
@@ -756,28 +768,30 @@ private theorem pass_any (l : List Nat) (p n : Nat) (live : List Label)
         | cons m live =>
           dsimp only [Bool.cond_false] at ok ⊢
           obtain ⟨able,ok⟩ := Bool.and_eq_true_iff.mp ok
-          rw [(Bool.and_eq_true_iff.mp able).1,Bool.or_true,Bool.true_and,Bool.true_and]
+          obtain ⟨able,call⟩ := Bool.and_eq_true_iff.mp able
+          rw [(Bool.and_eq_true_iff.mp able).1,Bool.or_true,Bool.true_and,Bool.true_and,call,Bool.true_and]
           split at ok
           · cases ok
           · exact ih _ _ _ ok
 
 /-- A pass that takes no creation is one that would. -/
-theorem flow_any {l : List Nat} (ok : flowCode t copies l makes = true) : flowCode t copies l = true := pass_any _ _ _ _ ok
+theorem flow_any {l : List Nat} (ok : flowCode t copies l makes calls = true) :
+    flowCode t copies l (calls := calls) = true := pass_any _ _ _ _ ok
 
 /-- The pass of a front gets to each JUMPDEST in it. -/
 private theorem pass_at (l tail : List Nat) (p k d : Nat) (live : List Label)
-    (ok : pass t size copies makes l p k live = true) (hit : elem d (jumpdests (l ++ tail) p k) = true)
+    (ok : pass t size copies makes calls l p k live = true) (hit : elem d (jumpdests (l ++ tail) p k) = true)
     (inside : d < p + l.length) :
     ∃ n rest, d = p+n ∧ l.drop n = 0x5b :: rest ∧
-      pass t size copies makes rest (d+1) 0 ((t.get d).getD []) = true := by
+      pass t size copies makes calls rest (d+1) 0 ((t.get d).getD []) = true := by
   induction l generalizing p k live with
   | nil => exact absurd (dest_ge hit) (Nat.not_le.mpr inside)
   | cons b l ih =>
     have inside : d < p + 1 + l.length := by rw [List.length_cons] at inside; omega
-    have next (w : Nat) (live : List Label) (h : pass t size copies makes l (p+1) w live = true)
+    have next (w : Nat) (live : List Label) (h : pass t size copies makes calls l (p+1) w live = true)
         (hd : elem d (jumpdests (l ++ tail) (p+1) w) = true) :
         ∃ n rest, d = p+n ∧ (b :: l).drop n = 0x5b :: rest ∧
-          pass t size copies makes rest (d+1) 0 ((t.get d).getD []) = true := by
+          pass t size copies makes calls rest (d+1) 0 ((t.get d).getD []) = true := by
       obtain ⟨n,rest,eq,hs⟩ := ih _ _ _ h hd inside
       exact ⟨n+1,rest,by omega,hs⟩
     cases k with
@@ -854,16 +868,16 @@ private theorem loose_leaps {op : Opcode} (h : loose op = true) : leaps op = fal
 
 /-- A frame of a code with this front, at an instruction where the pass has a
     label that holds of its stack. -/
-structure Labelled (t : Labels) (copies makes : Bool) (front tail : List Nat) (doomed : Bool)
+structure Labelled (t : Labels) (copies makes calls : Bool) (front tail : List Nat) (doomed : Bool)
     (e : Evm fork Meter) : Prop where
   flags : e.validJumpDestinations = validJumpDestinations e.code
   code : bytes e.code = front ++ tail
-  here : ∃ live s, pass t front.length copies makes (front.drop e.pc) e.pc 0 live = true ∧
+  here : ∃ live s, pass t front.length copies makes calls (front.drop e.pc) e.pc 0 live = true ∧
     (s,doomed) ∈ live ∧ Knows s e.stack.val
 
 variable {front tail : List Nat} {doomed : Bool} {e f : Evm fork Meter}
 
-theorem Labelled.byte (h : Labelled t copies makes front tail doomed e) :
+theorem Labelled.byte (h : Labelled t copies makes calls front tail doomed e) :
     e.pc < front.length ∧ ∃ hp : e.pc < e.code.size,
       front.drop e.pc = e.code[e.pc].toNat :: front.drop (e.pc+1) := by
   have total : front.length + tail.length = e.code.size := by
@@ -881,11 +895,11 @@ theorem Labelled.byte (h : Labelled t copies makes front tail doomed e) :
     List.drop_eq_getElem_cons low,List.cons_append] at get
   rw [List.drop_eq_getElem_cons low,(List.cons.inj get).1]
 
-private theorem Labelled.land (read : flowCode t copies front makes = true)
+private theorem Labelled.land (read : flowCode t copies front makes calls = true)
     (flags : f.validJumpDestinations = validJumpDestinations f.code) (code : bytes f.code = front ++ tail)
     (dest : isValidJumpDest f.validJumpDestinations f.pc = true) (inside : f.pc < front.length)
     {s : Known} (lands : lands t f.pc (s,doomed) = true) (knows : Knows s f.stack.val) :
-    Labelled t copies makes front tail doomed f := by
+    Labelled t copies makes calls front tail doomed f := by
   rw [flags,← dest_eq,code] at dest
   obtain ⟨n,rest,eq,here,ok⟩ := pass_at front tail 0 0 f.pc _ read dest (by omega)
   rw [Nat.zero_add] at eq
@@ -916,13 +930,14 @@ private theorem sealed_byte (hp : e.pc < e.code.size) (h : Sealed e) : e.code[e.
 
 private theorem act_call : act 0xfa = .call := by decide +kernel
 
-/-- At a closed call the run is not doomed and the address is 1. -/
-theorem Labelled.closed (h : Labelled t copies makes front tail doomed e) (shut : Sealed e) :
-    doomed = false ∧ e.stack.val[1]?.map BitVec.toNat = some 1 := by
+/-- At a closed call the run is not doomed and the address is 1. A pass
+    without `calls` has taken none. -/
+theorem Labelled.closed (h : Labelled t copies makes calls front tail doomed e) (shut : Sealed e) :
+    calls = true ∧ doomed = false ∧ e.stack.val[1]?.map BitVec.toNat = some 1 := by
   obtain ⟨_,hp,byte⟩ := h.byte
   obtain ⟨live,s,ok,mem,knows⟩ := h.here
   rw [byte,sealed_byte hp shut] at ok
-  rcases pass_step ok with ⟨bad,_⟩ | ⟨_,_,next,flown,_⟩
+  rcases pass_step ok with ⟨bad,_⟩ | ⟨_,able,next,flown,_⟩
   · cases bad
   obtain ⟨x,hx,_⟩ := flows_mem flown mem
   rw [act_call] at hx
@@ -933,18 +948,25 @@ theorem Labelled.closed (h : Labelled t copies makes front tail doomed e) (shut 
   have eq := knows.nth gas
   rw [← List.head?_eq_getElem?,shut.2] at eq
   cases eq
+  have on : calls = true := by
+    rcases able with none | ⟨_,_,able⟩
+    · subst none; cases mem
+    refine (able rfl).resolve_right fun all => ?_
+    have open_ := List.all_eq_true.mp all _ mem
+    rw [opens,gas,is_iff.mpr rfl] at open_
+    cases open_
   rw [Nat.beq_refl,Bool.cond_true] at hx
   cases able : !doomed && Known.is (Known.nth s 1) 1 with
   | false => rw [able] at hx; cases hx
   | true =>
     obtain ⟨safe,one⟩ := Bool.and_eq_true_iff.mp able
-    exact ⟨by simpa using safe,knows.nth (is_iff.mp one)⟩
+    exact ⟨on,by simpa using safe,knows.nth (is_iff.mp one)⟩
 
 private theorem act_live {word : Option Nat} {a : Act} {l : Label} {x : List Label}
     (h : flow t size word a l = some x) : a ≠ .bad := by
   intro eq; subst eq; cases h
 
-private theorem Labelled.plain (h : Labelled t copies makes front tail doomed e) (hp : e.pc < e.code.size) :
+private theorem Labelled.plain (h : Labelled t copies makes calls front tail doomed e) (hp : e.pc < e.code.size) :
     deep fork e.code[e.pc].toNat = false := by
   cases new : deep fork e.code[e.pc].toNat with
   | false => rfl
@@ -1120,12 +1142,12 @@ private theorem flow_step {op : Opcode} {word : Option Nat} {a : Act} {s : Known
 
 /-- The label goes along with a step, the way back of a message included.
     Behind a closed call that answered zero the frame is doomed too. -/
-theorem Labelled.next {r : StepResult fork Meter} (read : flowCode t copies front makes = true)
-    (h : Labelled t copies makes front tail doomed e) (live : e.running = true)
+theorem Labelled.next {r : StepResult fork Meter} (read : flowCode t copies front makes calls = true)
+    (h : Labelled t copies makes calls front tail doomed e) (live : e.running = true)
     (hs : EthLib.Execution.Evm.step fork e = .ok r)
     (from_ : r = .next f ∨ ∃ c msg k child, r = .child c msg k ∧ k child = .ok f) (on : f.running = true) :
-    Labelled t copies makes front tail doomed f ∧
-      (Sealed e → f.stack.val.head? = some 0 → Labelled t copies makes front tail true f) := by
+    Labelled t copies makes calls front tail doomed f ∧
+      (Sealed e → f.stack.val.head? = some 0 → Labelled t copies makes calls front tail true f) := by
   obtain ⟨low,hp,byte⟩ := h.byte
   obtain ⟨op,at_,nexts,backs⟩ := strides live hs hp
   have moved : Moved op e f := by
@@ -1148,9 +1170,9 @@ theorem Labelled.next {r : StepResult fork Meter} (read : flowCode t copies fron
   have goes : ends op = true → leaps op = true := fun last =>
     (g.pc on).elim (fun ⟨falls,_⟩ => by rw [stop last] at falls; cases falls) fun ⟨jump,_⟩ => leap.trans jump
   have fall {d : Bool} {next : List Label} (pc : f.pc = e.pc + 1 + width e.code[e.pc].toNat)
-      (ok : pass t front.length copies makes (front.drop (e.pc+1)) (e.pc+1) (width e.code[e.pc].toNat) next = true)
+      (ok : pass t front.length copies makes calls (front.drop (e.pc+1)) (e.pc+1) (width e.code[e.pc].toNat) next = true)
       {s : Known} (mem : (s,d) ∈ next) (knows : Knows s f.stack.val) :
-      Labelled t copies makes front tail d f := by
+      Labelled t copies makes calls front tail d f := by
     have := pass_skip _ _ _ _ ok
     rw [List.drop_drop,← pc] at this
     exact ⟨flags,code,next,s,this,mem,knows⟩
@@ -1189,7 +1211,7 @@ theorem Labelled.next {r : StepResult fork Meter} (read : flowCode t copies fron
       rw [sealed_byte hp shut]; exact act_call
 
 /-- A doomed frame that ends does so in a REVERT without data, or halts. -/
-private theorem Labelled.ends (h : Labelled t copies makes front tail true e) (live : e.running = true)
+private theorem Labelled.ends (h : Labelled t copies makes calls front tail true e) (live : e.running = true)
     (hs : EthLib.Execution.Evm.step fork e = .ok (.next f)) (off : f.running = false) :
     (f.error = some .revert ∧ f.output = .empty) ∨
     (f.error ≠ none ∧ (decode (Tarn.drop e.pc (bytes e.code)) = none ∨ AtCall e)) := by
@@ -1239,7 +1261,7 @@ private theorem Labelled.ends (h : Labelled t copies makes front tail true e) (l
     refine (noisy loud _).imp_right fun eq => ?_
     rw [eq]; rfl
 
-theorem Labelled.copy_ok (h : Labelled t copies makes front tail doomed e) {n : Nat}
+theorem Labelled.copy_ok (h : Labelled t copies makes calls front tail doomed e) {n : Nat}
     (dec : decode (Tarn.drop e.pc (bytes e.code)) = some (.extcodecopy,n)) : copies = true := by
   obtain ⟨_,hp,byte⟩ := h.byte
   obtain ⟨live,s,ok,mem,_⟩ := h.here
@@ -1259,7 +1281,7 @@ theorem Labelled.copy_ok (h : Labelled t copies makes front tail doomed e) {n : 
   · subst none; cases mem
   · exact able.1 at_
 
-theorem Labelled.make_ok (h : Labelled t copies makes front tail doomed e)
+theorem Labelled.make_ok (h : Labelled t copies makes calls front tail doomed e)
     (at_ : Fetches e .create ∨ Fetches e .create2) : makes = true := by
   obtain ⟨_,hp,byte⟩ := h.byte
   obtain ⟨live,s,ok,mem,_⟩ := h.here
@@ -1278,7 +1300,7 @@ theorem Labelled.make_ok (h : Labelled t copies makes front tail doomed e)
   rcases pass_step ok with ⟨bad,_⟩ | ⟨_,none | able,_⟩
   · rcases make with eq | eq <;> rw [eq] at bad <;> cases bad
   · subst none; cases mem
-  · exact able.2 make
+  · exact able.2.1 make
 
 /-- Each step of the frame itself, and each return to it, is paid for. This
     is `Funded` without what `Paid` asks of the closed calls that start no
@@ -1295,8 +1317,8 @@ theorem Funded.fuelled {root result : Evm fork Meter} (h : Funded root result) :
   fun _ vis live => ⟨(h.1 vis live).1,(h.1 vis live).2.1,fun _ => h.2 vis live⟩
 
 /-- A doomed frame does not succeed. If its gas lasts it reverts without data. -/
-theorem Labelled.reverts {root z : Evm fork Meter} (read : flowCode t copies front makes = true)
-    {e : Evm fork Meter} (h : Labelled t copies makes front tail true e) (live : e.running = true)
+theorem Labelled.reverts {root z : Evm fork Meter} (read : flowCode t copies front makes calls = true)
+    {e : Evm fork Meter} (h : Labelled t copies makes calls front tail true e) (live : e.running = true)
     (run : RunsFrame e z) :
     z.error ≠ none ∧ (Fuelled root z → Visit root z e z → SameOutcome (.reverts []) z) := by
   have next {f : Evm fork Meter} {r : StepResult fork Meter} (hs : EthLib.Execution.Evm.step fork e = .ok r)

@@ -578,6 +578,10 @@ nothing. The pass refuses a code unless on every path
 - a run with a status of zero ends in REVERT without data, and makes no second
   closed call.
 
+With `calls := false` it takes no closed call at all. That is the pass for shared
+code with immutable words or an embedded contract behind it that never calls
+ecrecover. Its theorems have none of the premises below.
+
 `Discipline` and `Matches` then follow from what [Recover](Bridge/Recover.lean)
 says of the frame:
 
@@ -591,8 +595,7 @@ says of the frame:
 where the frame is at the depth limit of 1024. The model knows neither. Without
 it, `Started.settles` gives a frame whose own gas lasts (`Fuelled`) one more
 end: it does what the source does, or it reverts without data. A frame that
-succeeds needs no `Served`. For code without a closed call `Served` and the
-delegation in `Native` say nothing.
+succeeds needs no `Served`.
 
 A bad signature is no failure: ecrecover then succeeds and returns no bytes, in
 EthLib and in the model.

@@ -22,11 +22,12 @@
    (`makes := false`). `SmallInit` then holds of every run (`plain_small`),
    and `Scanned.any` gives the other theorems the scan that they ask for.
 
-   A code with closed calls of ecrecover passes neither. For it `Scanned` has
-   a third way, the label pass of `Labels` (`calls`), and there the theorems
-   ask for what `Recover` says of the frame: `Native`, `Signs` and, for a
-   theorem about every end of the frame, `Served`. Without `calls` those
-   premises say nothing. -/
+   A code that returns through the stack, or one with closed calls of
+   ecrecover, may pass neither. For it `Scanned` has a third way, the label
+   pass of `Labels`. With `calls` that pass takes such closed calls, and the
+   theorems ask for what `Recover` says of the frame: `Native`, `Signs` and,
+   for a theorem about every end of the frame, `Served`. Without `calls` it
+   takes none, and those premises say nothing. -/
 import Bridge.Recover
 
 namespace Osaka.Tx
@@ -114,13 +115,13 @@ example : tightCode false [0x61,0xf0,0xf5,0x00,0xf0] .glamsterdam (makes := fals
 example : plainCode false [0x00,0x5b,0xf5] .fusaka (makes := false) = false := by decide +kernel
 
 /-- What the theorems below ask of the code of an account: all of it passes
-    `plainCode`, or a front of it passes `tightCode`, or with `calls` the
-    label pass. -/
+    `plainCode`, or a front of it passes `tightCode` or the label pass, which
+    takes closed calls of ecrecover only with `calls`. -/
 def Scanned (copies : Bool) (code : List Nat) (fork : Fork := .fusaka) (makes : Bool := true)
     (calls : Bool := false) : Prop :=
   plainCode copies code fork makes = true ∨
     (∃ front tail, code = front ++ tail ∧ tightCode copies front fork makes = true) ∨
-    (calls = true ∧ ∃ t front tail, code = front ++ tail ∧ flowCode t copies front makes = true)
+    ∃ t front tail, code = front ++ tail ∧ flowCode t copies front makes calls = true
 
 theorem Scanned.whole {copies makes : Bool} {code : List Nat} (ok : plainCode copies code fork makes = true) :
     Scanned copies code fork makes := .inl ok
@@ -130,8 +131,9 @@ theorem Scanned.front {copies makes : Bool} {code : List Nat} (ok : tightCode co
     (tail : List Nat) : Scanned copies (code ++ tail) fork makes := .inr (.inl ⟨_,_,rfl,ok⟩)
 
 /-- So are those behind a code that the label pass takes, at any fork. -/
-theorem Scanned.flow {copies makes : Bool} {code : List Nat} {t : Labels} (ok : flowCode t copies code makes = true)
-    (tail : List Nat) : Scanned copies (code ++ tail) fork makes (calls := true) := .inr (.inr ⟨rfl,_,_,_,rfl,ok⟩)
+theorem Scanned.flow {copies makes calls : Bool} {code : List Nat} {t : Labels}
+    (ok : flowCode t copies code makes calls = true) (tail : List Nat) :
+    Scanned copies (code ++ tail) fork makes calls := .inr (.inr ⟨_,_,_,rfl,ok⟩)
 
 private theorem allowed_any {copies makes : Bool} {size : Option Nat} {b : Nat} {top : Option Nat}
     (ok : allowed fork copies makes size b top = true) : allowed fork copies true size b top = true := by
@@ -160,27 +162,20 @@ private theorem scan_any {copies makes : Bool} {size : Option Nat} (l : List Nat
 theorem Scanned.any {copies makes calls : Bool} {code : List Nat} (ok : Scanned copies code fork makes calls) :
     Scanned copies code fork (calls := calls) :=
   ok.imp (scan_any _ _ _) (.imp (fun ⟨front,tail,eq,ok⟩ => ⟨front,tail,eq,scan_any _ _ _ ok⟩)
-    fun ⟨on,t,front,tail,eq,ok⟩ => ⟨on,t,front,tail,eq,flow_any ok⟩)
-
-private theorem Scanned.ways {copies makes calls : Bool} {code : List Nat} (h : Scanned copies code fork makes calls) :
-    Scanned copies code fork makes ∨
-      (calls = true ∧ ∃ t front tail, code = front ++ tail ∧ flowCode t copies front makes = true) := by
-  rcases h with h | h | h
-  · exact .inl (.inl h)
-  · exact .inl (.inr (.inl h))
-  · exact .inr h
+    fun ⟨t,front,tail,eq,ok⟩ => ⟨t,front,tail,eq,flow_any ok⟩)
 
 /-- `Scanned` as one scan of a front `l`. Without a `size` it is everything. -/
 private structure Read (fork : Fork) (copies makes : Bool) (size : Option Nat) (l tail : List Nat) : Prop where
   full : scan fork copies makes size l 0 (.live none) = true
   bound : size = some l.length ∨ (size = none ∧ tail = [])
 
-private theorem Scanned.read {copies makes : Bool} {code : List Nat} (h : Scanned copies code fork makes) :
-    ∃ size l tail, code = l ++ tail ∧ Read fork copies makes size l tail := by
-  rcases h with ok | ⟨l,tail,eq,ok⟩ | ⟨bad,_⟩
-  case inr.inr => cases bad
-  · exact ⟨none,code,[],(List.append_nil _).symm,ok,.inr ⟨rfl,rfl⟩⟩
-  · exact ⟨_,l,tail,eq,ok,.inl rfl⟩
+private theorem Scanned.read {copies makes calls : Bool} {code : List Nat} (h : Scanned copies code fork makes calls) :
+    (∃ size l tail, code = l ++ tail ∧ Read fork copies makes size l tail) ∨
+      ∃ t front tail, code = front ++ tail ∧ flowCode t copies front makes calls = true := by
+  rcases h with ok | ⟨l,tail,eq,ok⟩ | ok
+  · exact .inl ⟨none,code,[],(List.append_nil _).symm,ok,.inr ⟨rfl,rfl⟩⟩
+  · exact .inl ⟨_,l,tail,eq,ok,.inl rfl⟩
+  · exact .inr ok
 
 variable {copies makes : Bool} {size : Option Nat}
 
@@ -408,19 +403,17 @@ variable {calls : Bool}
     which the scan has followed the status zero. So none can fail unnoticed. -/
 theorem plain_discipline (ok : Scanned copies (bytes msg.code) fork (calls := calls))
     (native : calls = true → Native (start msg t u g) z := by nofun) : Discipline (start msg t u g) z := by
-  rcases ok.ways with ok | ⟨on,_,_,_,same,read⟩
-  · obtain ⟨_,_,_,same,read⟩ := ok.read
-    exact fun _ _ _ vis live closed => absurd closed ((along same read vis live).no_call read)
-  · exact label_discipline read (labelled_start same read) (native on)
+  rcases ok.read with ⟨_,_,_,same,read⟩ | ⟨_,_,_,same,read⟩
+  · exact fun _ _ _ vis live closed => absurd closed ((along same read vis live).no_call read)
+  · exact label_discipline read (labelled_start same read) native
 
 /-- Scanned code without CREATE and CREATE2 makes no creation, so none is
     above the limit of the model. -/
 theorem plain_small (ok : Scanned copies (bytes msg.code) fork (makes := false) (calls := calls))
     (native : calls = true → Native (start msg t u g) z := by nofun) : SmallInit (start msg t u g) z := by
-  rcases ok.ways with ok | ⟨on,_,_,_,same,read⟩
-  · obtain ⟨_,_,_,same,read⟩ := ok.read
-    exact fun _ _ vis live at_ => nomatch (along same read vis live).no_make read at_
-  · exact label_small read (labelled_start same read) (native on) rfl
+  rcases ok.read with ⟨_,_,_,same,read⟩ | ⟨_,_,_,same,read⟩
+  · exact fun _ _ vis live at_ => nomatch (along same read vis live).no_make read at_
+  · exact label_small read (labelled_start same read) native rfl
 
 /-- Scanned code asks nothing of the chain function, except that it has no
     code for an account that is copied, and the answers of ecrecover where
@@ -431,10 +424,8 @@ theorem plain_matches {ch : Chain} {mode : Bool} (ok : Scanned copies (bytes msg
     (signs : calls = true → Signs ch := by nofun)
     (served : mode = true → calls = true → Served (start msg t u g) z := by nofun) :
     Matches ch (start msg t u g) z mode := by
-  rcases ok.ways with ok | ⟨on,_,_,_,same,read⟩
-  case inr =>
-    exact label_matches read (labelled_start same read) (native on) (signs on) blank fun exact_ => served exact_ on
-  obtain ⟨_,_,_,same,read⟩ := ok.read
+  rcases ok.read with ⟨_,_,_,same,read⟩ | ⟨_,_,_,same,read⟩
+  case inr => exact label_matches read (labelled_start same read) native signs blank served
   exact fun e vis live _ =>
     ⟨fun _ _ _ dec => by
       have none := blank ((along same read vis live).no_copy read dec)
@@ -572,9 +563,9 @@ theorem Started.settles [Apart fork msg.currentTarget] {front tail : List Nat} {
     Agree (start msg t u g) z out ∨ SameOutcome (.reverts []) z := by
   subst same
   have first := labelled_start (Meter := Meter) (s := t) (u := u) (g := g) h.bytesEq.symm read
-  refine (served_or read first native ⟨g,start_held ..,h.eth⟩ paid).imp_left fun served => ?_
+  refine (served_or read first (fun _ => native) ⟨g,start_held ..,h.eth⟩ paid).imp_left fun served => ?_
   exact runs_refines_ethlib (h.execution (.flow (flow_any read) tail) blank (fun _ => native) (fun _ => signs)
-    fun _ _ => served) model small (label_funded read first native paid served)
+    fun _ _ => served) model small (label_funded read first (fun _ => native) paid fun _ => served)
 
 /-- For scanned code `Outer` asks only that the messages back to the contract
     run its code, and where it calls ecrecover `Native` of each frame. -/
