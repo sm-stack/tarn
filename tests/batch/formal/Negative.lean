@@ -81,8 +81,8 @@ theorem rejectConstant :
 /-- What a turn computes from the index, the address of its amount, is said
     to be what every turn starts with, in place of the address of the first. -/
 theorem rejectHoistedAddress :
-    nodeIs 101 (fun | .op .add [74,95] => true | _ => false) = true ∧ nodeIs 95 (fun | .op .mul [8,90] => true | _ => false) = true ∧
-      tags[5]? = some (.is 74) ∧ refusedAt (tags.set 5 (.is 101)) = true := by decide +kernel
+    nodeIs 91 (fun | .op .add [49,90] => true | _ => false) = true ∧ nodeIs 90 (fun | .op .shl [89,84] => true | _ => false) = true ∧
+      tags[2]? = some (.is 49) ∧ refusedAt (tags.set 2 (.is 91)) = true := by decide +kernel
 /-- A word is forgotten, or there is one more. -/
 theorem rejectLength : (refusedAt tags.tail && refusedAt (.lit 0 :: tags)) = true := by decide +kernel
 /-- There is no state at the head. -/

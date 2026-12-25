@@ -233,6 +233,35 @@ reader writes `a ^ b` one way round, so `if p then b else a` takes the same
 word. A comparison that is returned or stored goes the same way, as SLT, LT,
 EQ and ISZERO without a jump.
 
+### Words that a `let` names
+
+In an action, `let x := v` of a `U256`, a word below another bound or an `IntN`
+is read as `Link.named v` where `x` is used twice or more, counted after `v` and
+what follows are simplified. A `v` that is a constant, a variable or already named
+is written in its place. A row of lets that each use the one before twice so
+grows with its length, where it doubled with each. A word that a helper returns
+with `pure` is named by the same rule.
+
+`Link.named` is an alias in the graph and costs no gas itself. It does put `v`
+before what follows, where its writing out has it at each use. The optimizer
+undoes that: it also lays out the graph with each word where it is first needed
+([by first use](../../../docs/design/layout.md#a-name-is-no-place)). The search
+that makes the lemmas of joins visits such a word before the fork it stands
+over (`before` in [Tidying](Tidying.lean)).
+
+An `Address` or a `Bool` is not named, since the name would cost its mask or its
+test again. If a name does not type, the value is written out instead: that is
+the reading without names, and the kernel checks whichever was taken.
+`specializeTx` proves each step with a lemma beside it, the `kept_` ones in
+[Reader](Reader.lean), so that the kernel need not unfold what follows.
+[tests/names](../../../tests/names/README.md) has one in each place.
+
+**Not named: a `let` in a plain function to a word.** A helper `U256 → U256` is
+no action, and there is no step of `specializeTx` in it to hang a name on. Its
+lets are written out when it is opened, so a long row there still doubles, until
+Lean stops at its recursion limit. A helper that returns its word in `Tx`,
+`View` or `May` is not affected.
+
 ### What a source leaves out
 
 - **Helpers.** `tx_dispatch` and `tx_constructor` open the definitions of the
@@ -899,6 +928,9 @@ type of what a call sends. `raises` checks the REVERT with the same
 `Input.lies` that a call uses. So the arguments are computed only on the side
 that fails. A guard with no data stays `Flow.require`, and `coalesce` joins
 only guards with equal data. It never crosses an error, which is a branch.
+
+`throw []` on the other side of an `if` is read as that guard too, by `turned`
+and `refused` in [Reader](Reader.lean), with the test the other way round.
 
 [tests/errors](../../../tests/errors/README.md) has an error in each place a
 revert can stand, and what an error costs.

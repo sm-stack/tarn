@@ -19,19 +19,18 @@ a JUMPDEST, what the layout says of a body and the words that it leaves.
 
 ## What it costs
 
-Measured with `evmrun` under Osaka, 200 optimizer runs. The runtime has 868 B,
-and 1,229 B with `opt = "gas"`.
+Measured with `evmrun` under Osaka, 200 optimizer runs. The runtime has 842 B,
+and 1,226 B with `opt = "gas"`.
 
 | Method | More gas | Calls of shared code | Masks computed | Helpers in the source |
 | --- | --- | --- | --- | --- |
-| `sync` | 51 | 2 | 1 | `accrue` |
-| `setRate` | 51 | 2 | 1 | `accrue` |
-| `save` | 78 | 3 | 1 | `accrue`, and an end that `take` has too |
-| `take` | 85 | 3 | 1 | `accrue`, and the same end |
-| `split` | 63 | 2 | 2 | `accrue`, in part, and the same end |
+| `sync` | 44 | 1 | 1 | `accrue` |
+| `setRate` | 44 | 1 | 1 | `accrue` |
+| `save` | 50 | 1 | 1 | `accrue` |
+| `take` | 46 | 1 | 1 | `accrue`, and the end of a revert |
+| `split` | 22 | 0 | 2 | The ends of reverts |
 
-**Limits.** One helper can become two subroutines: the event of `accrue` is a
-body of its own, since `split` shares only that. So a call of `accrue` costs 40
-gas and not 24, and 11 for the mask in it. In `split` the rest of `accrue` was
-laid out in another order, and stays in place. `pay` is too short to be shared
-but for its revert.
+**Limits.** The body has `accrue` up to its event. With the topic on the stack
+from the start the event is too short to be shared, and each method has it in
+place. In `split` all of `accrue` was laid out in another order, and stays in
+place. `pay` is too short to be shared but for its revert.

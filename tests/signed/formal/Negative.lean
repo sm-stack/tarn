@@ -18,7 +18,7 @@ private def stood := stands tidied.nodes witness cuts code infos
 
 -- SWAP1, SDIV, then SHL and SAR by 232, which is int24 of the word.
 private def quotient := [0x90,0x05,0x60,0xe8,0x1b,0x60,0xe8,0x1d]
-private def guarded := [0x15,0x17,0x61,0x0a,0x2b,0x57]
+private def guarded := [0x15,0x17,0x61,0x0a,0x28,0x57]
 
 theorem original : (stood div24Block div24Info quotient && stood div24Block div24Info guarded && stood mod24Block mod24Info [0x91,0x07] &&
     stood div256Block div256Info [0x85,0x05] && stood mod256Block mod256Info [0x35,0x07]) = true := by decide +kernel
@@ -34,7 +34,7 @@ theorem rejectExtension :
 /-- `MIN / -1`: one of the two conditions is dropped, or the panic is the one
     of a division by zero. -/
 theorem rejectLeast :
-    (refused div24Block div24Info guarded [0x15,0x50,0x61,0x0a,0x2b,0x57] &&
+    (refused div24Block div24Info guarded [0x15,0x50,0x61,0x0a,0x28,0x57] &&
      refused div24Block div24Info [0x60,0x11,0x60,0x20,0x52] [0x60,0x12,0x60,0x20,0x52]) = true := by decide +kernel
 /-- The test of a sum compares without the sign. -/
 theorem rejectSumTest : refused add24Block add24Info [0x91,0x82,0x12,0x14] [0x91,0x82,0x10,0x14] = true := by decide +kernel

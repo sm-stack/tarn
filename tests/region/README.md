@@ -27,16 +27,16 @@ only the build with the region fits, and is taken. With a million runs under
 
 ## What it costs
 
-Measured with `evmrun`, 200 optimizer runs. The runtime has 544 B, 1,028 B with
-`opt = "gas"`, and 889 B with the shared code of
+Measured with `evmrun`, 200 optimizer runs. The runtime has 544 B, 1,034 B with
+`opt = "gas"`, and 877 B with the shared code of
 [tests/outline](../outline/README.md) alone.
 
 | Method | Osaka, time has gone on | More | Osaka, it has not | More | Glamsterdam, gone on | More |
 | --- | --- | --- | --- | --- | --- | --- |
 | `sync` | 71,627 | 38 | 23,528 | 40 | 241,567 | 38 |
-| `save` | 80,064 | 96 | 33,965 | 49 | 264,404 | 96 |
-| `take` | 80,102 | 105 | 34,003 | 52 | 264,442 | 105 |
-| `setCap` | 79,721 | 45 | 26,022 | 44 | 264,061 | 45 |
+| `save` | 80,064 | 96 | 33,965 | 51 | 264,404 | 96 |
+| `take` | 80,102 | 104 | 34,003 | 52 | 264,442 | 104 |
+| `setCap` | 79,721 | 48 | 26,022 | 46 | 264,061 | 48 |
 
 Every path pays more: the call itself, words that a method computes again after
 the region, and masks computed in place of a PUSH.

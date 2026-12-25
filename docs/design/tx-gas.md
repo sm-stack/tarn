@@ -169,11 +169,11 @@ Build the projects first.
 | factory/factory | wallet, unknown selector | reverts | 125 | 125 |
 | batch | creation transaction | ok | 192640 | 1083094 |
 | batch | batchTransfer, none | ok | 2762 | 2762 |
-| batch | batchTransfer, 1, new holder | ok | 29658 | 124878 |
-| batch | batchTransfer, 1, old holder | ok | 12558 | 26958 |
-| batch | batchTransfer, 4, old holder | ok | 19146 | 33546 |
-| batch | batchTransfer, 20, old holder | ok | 54282 | 68682 |
-| batch | batchTransfer, over the balance | reverts | 9668 | 16868 |
+| batch | batchTransfer, 1, new holder | ok | 29656 | 124876 |
+| batch | batchTransfer, 1, old holder | ok | 12556 | 26956 |
+| batch | batchTransfer, 4, old holder | ok | 19138 | 33538 |
+| batch | batchTransfer, 20, old holder | ok | 54242 | 68642 |
+| batch | batchTransfer, over the balance | reverts | 9666 | 16866 |
 | batch | batchTransfer, two lengths | reverts | 414 | 414 |
 | batch | balanceOf | ok | 2280 | 2280 |
 | batch | totalSupply | ok | 2175 | 2175 |
@@ -195,15 +195,15 @@ Build the projects first.
 | payouts | makeAll, 20 | ok | 1124868 | 6375288 |
 | payouts | makeAll, the second is taken | reverts | 16495408 | 16211449 |
 | payouts | unknown selector | reverts | 79 | 79 |
-| errors | deposit, new holder | ok | 24431 | 112451 |
-| errors | deposit, old holder | ok | 7331 | 14531 |
+| errors | deposit, new holder | ok | 24428 | 112448 |
+| errors | deposit, old holder | ok | 7328 | 14528 |
 | errors | withdraw | ok | 14196 | 23696 |
 | errors | withdraw, too much | reverts | 4473 | 4473 |
 | errors | withdrawPlain | ok | 14220 | 23720 |
 | errors | withdrawPlain, too much | reverts | 4467 | 4467 |
-| errors | sum, 1 | ok | 22571 | 110491 |
-| errors | sum, 3 | ok | 5705 | 12805 |
-| errors | sum, the second is over | reverts | 542 | 542 |
+| errors | sum, 1 | ok | 22569 | 110489 |
+| errors | sum, 3 | ok | 5699 | 12799 |
+| errors | sum, the second is over | reverts | 538 | 538 |
 | errors | range | ok | 298 | 298 |
 | errors | range, low is zero | reverts | 201 | 201 |
 | errors | range, below | reverts | 276 | 276 |
@@ -257,14 +257,14 @@ Build the projects first.
 | checked | unknown selector | reverts | 267 | 267 |
 | checked | a byte short | reverts | 68 | 68 |
 | checked | value where none is taken | reverts | 68 | 68 |
-| pool | creation transaction | ok | 791298 | 5432852 |
+| pool | creation transaction | ok | 790866 | 5429760 |
 | pool | swap, no shares yet | reverts | 2588 | 2588 |
 | pool | seed | ok | 75067 | 339927 |
 | pool | seed, a second time | reverts | 2544 | 2544 |
-| pool | swap, new price sums | ok | 63729 | 254969 |
-| pool | swap, later | ok | 29529 | 59129 |
-| pool | swap, in the same second | ok | 23929 | 39129 |
-| pool | swap, the other way | ok | 23929 | 39129 |
+| pool | swap, new price sums | ok | 63725 | 254965 |
+| pool | swap, later | ok | 29525 | 59125 |
+| pool | swap, in the same second | ok | 23925 | 39125 |
+| pool | swap, the other way | ok | 23925 | 39125 |
 | pool | swap, expired | reverts | 464 | 464 |
 | pool | swap, less than asked | reverts | 9723 | 9723 |
 | pool | swap, nothing out | reverts | 9722 | 9722 |
@@ -283,7 +283,7 @@ Build the projects first.
 | pool | setFee, by another | reverts | 199 | 199 |
 | pool | reserves | ok | 2263 | 2263 |
 | pool | sharesOf | ok | 2303 | 2303 |
-| pool | swap, the token refuses | reverts | 18769 | 33569 |
+| pool | swap, the token refuses | reverts | 18767 | 33567 |
 | pool | unknown selector | reverts | 221 | 221 |
 | pool | a byte short | reverts | 195 | 195 |
 | pool | value where none is taken | reverts | 195 | 195 |
@@ -311,16 +311,16 @@ Build the projects first.
 | market | a byte short | reverts | 353 | 353 |
 | market | value where none is taken | reverts | 353 | 353 |
 | flash | flashFee | ok | 150 | 150 |
-| flash | flashLoan, no bytes | ok | 6293 | 7093 |
-| flash | flashLoan, 32 bytes | ok | 6299 | 7099 |
-| flash | flashLoan, 1000 bytes | ok | 6488 | 7288 |
-| flash | flashLoan, not accepted | reverts | 5997 | 6797 |
-| flash | flashLoan, the borrower refuses | reverts | 5941 | 6741 |
+| flash | flashLoan, no bytes | ok | 6289 | 7089 |
+| flash | flashLoan, 32 bytes | ok | 6295 | 7095 |
+| flash | flashLoan, 1000 bytes | ok | 6484 | 7284 |
+| flash | flashLoan, not accepted | reverts | 5995 | 6795 |
+| flash | flashLoan, the borrower refuses | reverts | 5939 | 6739 |
 | flash | flashLoan, the token refuses | reverts | 3025 | 3425 |
 | flash | flashLoan, a token without code | reverts | 3019 | 3419 |
-| flash | unknown selector | reverts | 81 | 81 |
-| flash | a byte short | reverts | 285 | 285 |
-| flash | value where none is taken | reverts | 285 | 285 |
+| flash | unknown selector | reverts | 60 | 60 |
+| flash | a byte short | reverts | 279 | 279 |
+| flash | value where none is taken | reverts | 279 | 279 |
 | signed | add, int24 | ok | 241 | 241 |
 | signed | add, int256 | ok | 294 | 294 |
 | signed | add, int24, too large | reverts | 256 | 256 |
@@ -330,7 +330,7 @@ Build the projects first.
 | signed | sub, int24, too large | reverts | 278 | 278 |
 | signed | sub, int256, too large | reverts | 331 | 331 |
 | signed | mul, int24 | ok | 330 | 330 |
-| signed | mul, int256 | ok | 392 | 392 |
+| signed | mul, int256 | ok | 389 | 389 |
 | signed | mul, int24, too large | reverts | 345 | 345 |
 | signed | mul, int256, too large | reverts | 406 | 406 |
 | signed | div, int24 | ok | 326 | 326 |
@@ -344,23 +344,23 @@ Build the projects first.
 | signed | toI24 | ok | 455 | 455 |
 | signed | toI24, too large | reverts | 447 | 447 |
 | signed | toU160 | ok | 465 | 465 |
-| signed | setTick, first | ok | 67240 | 331300 |
-| signed | setTick, later | ok | 10340 | 17540 |
+| signed | setTick, first | ok | 67229 | 331289 |
+| signed | setTick, later | ok | 10329 | 17529 |
 | signed | ticks | ok | 7098 | 7098 |
 | signed | owe, first | ok | 22782 | 110802 |
 | signed | owe, later | ok | 5682 | 12882 |
 | signed | move | ok | 2894 | 2894 |
 | signed | move, no range | reverts | 750 | 750 |
 | signed | store, first | ok | 67366 | 331226 |
-| signed | rate | ok | 9876 | 10276 |
+| signed | rate | ok | 9873 | 10273 |
 | signed | spacing | ok | 3501 | 3901 |
 | signed | unknown selector | reverts | 641 | 641 |
 | signed | a byte short | reverts | 563 | 563 |
 | signed | value where none is taken | reverts | 563 | 563 |
 | ticks | swap, locked | reverts | 2353 | 2353 |
 | ticks | initialize | ok | 22317 | 110337 |
-| ticks | mint, new ticks | ok | 113478 | 553578 |
-| ticks | mint, old ticks | ok | 22378 | 43978 |
+| ticks | mint, new ticks | ok | 113444 | 553544 |
+| ticks | mint, old ticks | ok | 22344 | 43944 |
 | ticks | mint, no multiple of the spacing | reverts | 340 | 340 |
 | ticks | swap, no tick | ok | 9577 | 9577 |
 | ticks | swap, one tick, a new account | ok | 34689 | 129909 |
@@ -393,6 +393,50 @@ Build the projects first.
 | std | unknown selector | reverts | 192 | 192 |
 | std | a byte short | reverts | 203 | 203 |
 | std | value where none is taken | reverts | 203 | 203 |
+| names | chain | ok | 303 | 303 |
+| names | sides, one side | ok | 22491 | 110411 |
+| names | sides, the other | ok | 27369 | 122389 |
+| names | turns, 3 | ok | 743 | 743 |
+| names | returned | ok | 577 | 577 |
+| names | returned, refused | reverts | 159 | 159 |
+| names | masked | ok | 324 | 324 |
+| names | seen | ok | 2466 | 2466 |
+| names | signed, below | ok | 22390 | 110310 |
+| names | signed | ok | 5288 | 12388 |
+| names | digest, one side | ok | 5288 | 12388 |
+| names | digest, the other | ok | 278 | 278 |
+| names | put, first | ok | 22379 | 110299 |
+| names | put, later | ok | 5279 | 12379 |
+| names | put, past the last slot | reverts | 311 | 311 |
+| names | item | ok | 2405 | 2405 |
+| names | itemSeen | ok | 2405 | 2405 |
+| names | bump | ok | 5342 | 12542 |
+| names | brief | ok | 685 | 685 |
+| names | entry, first | ok | 22556 | 110576 |
+| names | entry, later | ok | 5456 | 12656 |
+| names | noneThen | ok | 409 | 409 |
+| names | noneThen, thrown | reverts | 401 | 401 |
+| names | noneElse | ok | 432 | 432 |
+| names | noneElse, thrown | reverts | 422 | 422 |
+| names | lowThen | ok | 453 | 453 |
+| names | lowThen, thrown | reverts | 479 | 479 |
+| names | lowElse | ok | 476 | 476 |
+| names | lowElse, thrown | reverts | 500 | 500 |
+| names | early | ok | 22689 | 110609 |
+| names | early, thrown after a write | reverts | 27652 | 24752 |
+| names | nested | ok | 22705 | 110625 |
+| names | nested, the inner side | reverts | 540 | 540 |
+| names | nested, the outer side | reverts | 523 | 523 |
+| names | nestedSeen | ok | 2666 | 2666 |
+| names | nestedSeen, thrown | reverts | 589 | 589 |
+| names | stop, 3 | ok | 864 | 864 |
+| names | stop, thrown in the turn | reverts | 1274 | 1274 |
+| names | named, one side | ok | 22717 | 110637 |
+| names | named, the other | ok | 621 | 621 |
+| names | named, thrown | reverts | 645 | 645 |
+| names | unknown selector | reverts | 541 | 541 |
+| names | a byte short | reverts | 65 | 65 |
+| names | value where none is taken | reverts | 65 | 65 |
 
 | Project | Runtime bytes | Deposit, Osaka | Deposit, Glamsterdam |
 | --- | --- | --- | --- |
@@ -406,15 +450,16 @@ Build the projects first.
 | factory/wallet | 171 | 34200 | 261630 |
 | batch | 421 | 84200 | 644130 |
 | payouts | 672 | 134400 | 1028160 |
-| errors | 727 | 145400 | 1112310 |
+| errors | 726 | 145200 | 1110780 |
 | deployer | 367 | 73400 | 561510 |
 | checked | 2020 | 404000 | 3090600 |
-| pool | 3211 | 642200 | 4912830 |
+| pool | 3209 | 641800 | 4909770 |
 | market | 1446 | 289200 | 2212380 |
-| flash | 612 | 122400 | 936360 |
-| signed | 2905 | 581000 | 4444650 |
-| ticks | 1943 | 388600 | 2972790 |
+| flash | 632 | 126400 | 966960 |
+| signed | 2902 | 580400 | 4440060 |
+| ticks | 1906 | 381200 | 2916180 |
 | std | 927 | 185400 | 1418310 |
+| names | 1939 | 387800 | 2966670 |
 
 ## What the stack costs
 
@@ -432,9 +477,9 @@ four projects and two views, under Osaka:
 | payouts | payAll, 4 | 43886 | 42724 | 1162 | 85 | 240 | 275 | 18 | 256 | 288 | 7.3% |
 | payouts | payOne, told | 14678 | 14400 | 278 | 11 | 33 | 98 | 15 | 74 | 47 | 4.0% |
 | payouts | makeAll, 3 | 173123 | 172562 | 561 | 27 | 75 | 173 | 18 | 174 | 94 | 4.8% |
-| pool | swap, in the same second | 23929 | 22300 | 1629 | 152 | 339 | 353 | 51 | 310 | 424 | 9.3% |
-| pool | swap, later | 29529 | 27900 | 1629 | 152 | 339 | 353 | 51 | 310 | 424 | 9.3% |
-| pool | swap, new price sums | 63729 | 62100 | 1629 | 152 | 339 | 353 | 51 | 310 | 424 | 9.3% |
+| pool | swap, in the same second | 23925 | 22300 | 1625 | 151 | 336 | 353 | 51 | 310 | 424 | 9.3% |
+| pool | swap, later | 29525 | 27900 | 1625 | 151 | 336 | 353 | 51 | 310 | 424 | 9.3% |
+| pool | swap, new price sums | 63725 | 62100 | 1625 | 151 | 336 | 353 | 51 | 310 | 424 | 9.3% |
 | pool | mint, old holder | 28654 | 27300 | 1354 | 117 | 231 | 341 | 66 | 278 | 321 | 8.6% |
 | pool | burn | 28662 | 27400 | 1262 | 95 | 219 | 329 | 57 | 257 | 305 | 7.5% |
 | pool | seed | 75067 | 74100 | 967 | 59 | 126 | 287 | 63 | 227 | 205 | 6.1% |
@@ -444,8 +489,8 @@ four projects and two views, under Osaka:
 The figures decide whether the layout needs a second layer that plans the
 stack across a whole method. It is worth its cost if SWAP and POP take more
 than 15% of the rest, or if no layout reaches a word. Neither holds. The
-largest share of all 119 paths that `--stack` prints is 11.3%, in `fields` of
-tests/vault. The code of tests/pool has up to 22 words on the stack. The kept
+largest share of all 223 paths that `--stack` prints is 12.1%, in `richest` of
+tests/ticks. The code of tests/pool has up to 22 words on the stack. The kept
 layouts reach each word they use and spill none to memory. One kind of
 candidate, which keeps local words in memory, does fail there for want of
 reach, and another is taken.

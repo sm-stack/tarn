@@ -344,7 +344,11 @@ fn mistakes_in_a_first_contract_get_a_hint_that_works() {
     refused("`let c ← old + x`, not `let c := old + x`");
 
     edit(sum, &format!("  if old >= 50 then throw []\n{sum}"));
-    refused("`Core.req (old < 100) []` in place of `if old >= 100 then throw []`");
+    tarn(&project, &["check"], true);
+    edit(sum, &format!("  if old >= 50 then throw [1]\n{sum}"));
+    refused("is `[]` or an error of error!");
+    edit(sum, &format!("  Core.req (old < 50) [1]\n{sum}"));
+    refused("`if old >= 100 then throw (MyError old)`");
     edit(sum, &format!("  if old >= 50 then throw (LimitReached old)\n  Core.req (old ≠ 7 && sender != 0) []\n  Core.req (old.val < 40) []\n{sum}"));
     tarn(&project, &["check"], true);
     edit("indexed who : Address) (value", "indexed value : Address) (value");

@@ -210,6 +210,50 @@ private def names (at_ : Nat → Nat) : Flow → Option (Flow × Plan)
   | .pass => some (.pass,.done)
   | _ => none
 
+def args : Kernel.Node → List Nat
+  | .op _ xs | .keccak xs | .hash xs _ => xs
+  | .read x => [x]
+  | _ => []
+
+/-- The nodes that a flow names, and the words only a read binds. -/
+def named : Flow → List Nat × List Nat
+  | .read q j p => let (a,b) := named p; (q.args ++ a,j::b)
+  | .write _ x y p => on [x,y] p
+  | .log d ts p => on (d ++ ts) p
+  | .branch i a b p => both (both (on [i] a) (named b)) (named p)
+  | .require i _ p => on [i] p
+  | .revert x => (x.args,[])
+  | .choose i a b => both (on [i] a) (named b)
+  | .method p => named p
+  | .pass | .relay _ => ([],[])
+  | .buffer _ xs | .finish xs | .deploy xs => (xs,[])
+  | .arg _ j p => on [j] p
+  | .recover xs j p => on (j::xs) p
+  | .ask q x j p => on (j::q.args ++ x.args) p
+  | .look q j p => on (j::q.args) p
+  | .code a off js p => on (a::off::js) p
+  | .create a salt x j p => on (a::j::salt.toList ++ x.args) p
+  | .destroys x => ([x],[])
+  | .reply off j p => on [off,j] p
+  | .loop h a b => both (on (h.i::h.start::h.test::h.up::h.count::h.js ++ h.xs) a) (named b)
+  | .next js ys => (js ++ ys,[])
+  | .alias y j p => on [y,j] p
+where
+  on (xs : List Nat) (p : Flow) := let (a,b) := named p; (xs ++ a,b)
+  both (x y : List Nat × List Nat) := (x.1 ++ y.1,x.2 ++ y.2)
+
+/-- Where the nodes that are computed before a fork end, its test the last of
+    those before `lo`. A word that the source names there is a node that `fs`,
+    what the first arm does not run, read as well. -/
+private def before (src : Array Kernel.Node) (lo hi : Nat) (fs : List Flow) : Nat := Id.run do
+  let mut live := Array.replicate src.size false
+  for f in fs do for x in (named f).1 do live := live.setIfInBounds x true
+  for k in [0:src.size-lo] do
+    let i := src.size-1-k
+    if live.getD i false then for x in args (src.getD i (.num 0)) do live := live.setIfInBounds x true
+  for k in [0:hi-lo] do if live.getD (hi-1-k) false then return hi-k
+  return lo
+
 private partial def walk (c : Ctx) (n : Nat) : Flow → Path → Walk (Flow × Plan)
   | f,p => do
     let lo := (← get).pos
@@ -270,6 +314,7 @@ private partial def walk (c : Ctx) (n : Nat) : Flow → Path → Walk (Flow × P
       return (.method b,.step lo lo false pl .done)
     | .choose i a b => do
       let p ← upTo (i+1) [] p
+      let p ← upTo (before (← get).src (← get).pos (← ahead) [b]) [] p
       let m := (← get).m
       let hi := (← get).pos
       let (a,pa) ← walk c n a {p with st := m.know 16 true i p.st}
@@ -343,6 +388,7 @@ private partial def walk (c : Ctx) (n : Nat) : Flow → Path → Walk (Flow × P
     | .pass => last fun _ => .pass
     | .branch i a b r => do
       let p ← upTo (i+1) [] p
+      let p ← upTo (before (← get).src (← get).pos (← ahead) [b,r]) [] p
       let m := (← get).m
       let hi := (← get).pos
       let (a,pa) ← walk c n a {p with st := m.know 16 true i p.st}
@@ -388,38 +434,6 @@ private partial def drop (dead : Nat → Bool) : Flow → Plan → Flow × Plan
     | .reply off j r => on r (.reply off j)
     | b => (b,.step lo hi s p q)
   | b,.done => (b,.done)
-
-def args : Kernel.Node → List Nat
-  | .op _ xs | .keccak xs | .hash xs _ => xs
-  | .read x => [x]
-  | _ => []
-
-/-- The nodes that a flow names, and the words only a read binds. -/
-def named : Flow → List Nat × List Nat
-  | .read q j p => let (a,b) := named p; (q.args ++ a,j::b)
-  | .write _ x y p => on [x,y] p
-  | .log d ts p => on (d ++ ts) p
-  | .branch i a b p => both (both (on [i] a) (named b)) (named p)
-  | .require i _ p => on [i] p
-  | .revert x => (x.args,[])
-  | .choose i a b => both (on [i] a) (named b)
-  | .method p => named p
-  | .pass | .relay _ => ([],[])
-  | .buffer _ xs | .finish xs | .deploy xs => (xs,[])
-  | .arg _ j p => on [j] p
-  | .recover xs j p => on (j::xs) p
-  | .ask q x j p => on (j::q.args ++ x.args) p
-  | .look q j p => on (j::q.args) p
-  | .code a off js p => on (a::off::js) p
-  | .create a salt x j p => on (a::j::salt.toList ++ x.args) p
-  | .destroys x => ([x],[])
-  | .reply off j p => on [off,j] p
-  | .loop h a b => both (on (h.i::h.start::h.test::h.up::h.count::h.js ++ h.xs) a) (named b)
-  | .next js ys => (js ++ ys,[])
-  | .alias y j p => on [y,j] p
-where
-  on (xs : List Nat) (p : Flow) := let (a,b) := named p; (xs ++ a,b)
-  both (x y : List Nat × List Nat) := (x.1 ++ y.1,x.2 ++ y.2)
 
 /-- For each node how often it is read. Another name counts for the word. -/
 private def counted (g : Array Kernel.Node) (p : Flow) : Array Nat := Id.run do
