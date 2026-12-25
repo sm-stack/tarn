@@ -1936,6 +1936,38 @@ what a body goes on to has to be deaf. `Program.same_entry` then says that both
 run the same, for every image and argument. A `call` is refused.
 `Program.does_of` takes any other proof that a program runs as the entry.
 
+A region is checked once for all its calls at one depth of the stack, as
+[Proof/Call](../Proof/Call.lean) does it for a function of words. Its first
+label has `Info.params`: the arguments, the return address and the words that
+the caller keeps below them, each a `.wvar` and each in a slot.
+
+| `Proof/Call` | [Cfg](Cfg.lean) |
+| --- | --- |
+| `callOk`, `call_to` | `enters` and `returns`, `enters_ok` |
+| `retOk` | `backs`, `backs_ok` |
+| `FnCode` | `Follows` of the first label, for every return address |
+
+- `Exit.call f r params args` binds all of `params` at once to what the nodes
+  `args` were before, so an argument can be made of a word that the same call
+  binds again. The parameters are different words and not among `Info.binds`,
+  the words that the region binds.
+- The return address is the parameter `Info.link`. `backs` needs that word on
+  top of the stack at the JUMP out. `returns` needs that its argument is the
+  number where the entry state of the next label is, and a JUMPDEST there.
+- `unseats` says what the caller has on the stack afterwards: what the region
+  says of a slot in `Info.goal`, or the caller's own node where a parameter is
+  still in its slot and no node up to that one reads a word that the call bound.
+  Such a node has to stand in the graph before the words of the region. Else the
+  slot keeps the name of the parameter.
+- `Info.still` says that a region leaves the return buffer alone. What follows
+  has to be deaf only where it does not.
+- `Info.low` of a region is of its parameters, and each call shows it of its
+  arguments. After the call a node is still known to be below 2^160 where none
+  of the words that it reads was bound.
+- A region has a label for each depth, over the same bytes. Two depths have
+  different stacks where the ways of a body meet, and a `Layout` has one state
+  for a PC. `Info.joins` are the joins of one label in place of those.
+
 A boundary is at one of the two ways of a JUMPI, at the JUMPDEST of a literal
 JUMP, or at the end of a span where memory is empty.
 
@@ -1948,21 +1980,24 @@ checks `follows` and each block, a large body in [parts](#a-large-entry). An
 entry with no methods, or a witness without `blocks`, is one block
 (`Entry.program`). These limits hold:
 
-- An `Info` has one entry state, and the return address and the stack below
-  the operands are part of it. A region that is called from two places needs a
-  label for each, over the same bytes, and is checked for each.
-- After a `call` nothing is known of the words, and what follows has to be
-  deaf even where the region makes no call. An `Info` does not say what its
-  region binds or whether it is still.
+- The generator proposes no `call`, and `follows` refuses one. Regions are in
+  the hand-written codes of the tests alone.
+- A region is entered at a JUMP with the literal of its address on top, and not
+  by falling into it. It knows nothing of memory when it is entered.
+- A body binds a word only above the nodes on its stack. So the parameters of
+  a region stand in the graph before the words that it binds.
+- The spans of a body go by PC, and the labels over the same bytes share them.
 - An address that a body reads or tests is known in that body alone.
   `checkFrom_ok` hands on which words were bound and not what was learned, so
   only the test of a `branch` tells later blocks of one.
 
 [Test/Tx/Cfg](../../Test/Tx/Cfg.lean) has a code for each exit, and refuses each
-with a byte of the code or a proposed state changed. It has the programs that
-`follows` takes and refuses as well. `make -C tests/erc20 blocks` has a branch
-and a state of a project's witness changed, and `tarn build --proof-only`
-refuses both.
+with a byte of the code or a proposed state changed. One code calls a region
+three times on one path and at two depths, and `putDoes` says that it does what
+an entry without regions says. In another a region calls a region. The tests
+have the programs that `follows` takes and refuses as well.
+`make -C tests/erc20 blocks` has a branch and a state of a project's witness
+changed, and `tarn build --proof-only` refuses both.
 
 See [above](#loops-that-carry-words) for the loops of the reader.
 [Countdown](Countdown.lean) supports one top-level countdown loop of

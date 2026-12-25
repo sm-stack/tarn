@@ -6,13 +6,17 @@
    and for the labels that it names. Nothing trusts the proposal. The rules for
    a body are those of `Flow.checkFrom`, and only the exits are new here.
 
-   A label has one entry state, and the return address in shared code is part
-   of it. So a region that is called from two places needs a label for each,
-   over the same bytes. `Follows` ties a program to the entry of a source. -/
+   A region is checked once for all its calls, as `Proof/Call` does it for a
+   function of words. Its parameters are words of the environment: the
+   arguments, the return address and whatever the caller has on the stack
+   below them. A call binds them all at once. How many there are is the depth of
+   the stack, so a region has a label for each depth it is called at, over the
+   same bytes. `Follows` ties a program to the entry of a source. -/
 import Tarn.Tx.Flow
 
 namespace Tarn.Tx.DAG
 open Kernel
+open EVM (ofStock From frame)
 
 /-- How a block ends. A label is the number of blocks that stand after it. -/
 inductive Exit where
@@ -20,8 +24,9 @@ inductive Exit where
   | stop
   | goto (to : Nat)
   | branch (cond : Nat) (yes no : Nat)
-  /-- Run `region` until it goes back, and then go on at `ret`. -/
-  | call (region ret : Nat)
+  /-- Bind words `params` to the values of nodes `args`, run `region` until it
+      goes back, and then go on at `ret`. What the region bound stays bound. -/
+  | call (region ret : Nat) (params args : List Nat)
   /-- Leave the region. -/
   | back
 
@@ -40,7 +45,7 @@ def Exit.eval (v : Kernel.Env → Nat → Nat) (below : Nat → Tail → Tail) :
   | .stop,_ => fun _ _ => .halts
   | .goto t,k => below t k
   | .branch i a b,k => fun e s => if v e i = 0 then below b k e s else below a k e s
-  | .call f r,k => below f (below r k)
+  | .call f r ps xs,k => fun e => below f (below r k) (assign e ps (xs.map (v e)))
   | .back,k => k
 
 /-- From label `n` on. `k` is what follows the region. A label that no block
@@ -65,52 +70,137 @@ theorem Program.of_entry (a : Entry) : a.program.runWith = a.runWith := rfl
 
 /-! ### The check -/
 
-/-- What is proposed for a label. -/
+/-- What is proposed for a label. In a region it is said for every caller: of
+    the words `params`, and not of the literals of one call. -/
 structure Info where
   entry : CState
-  /-- Where the body goes on to the exit, if it does. A branch is at its JUMPI. -/
+  /-- Where the body goes on to the exit, if it does. A branch is at its JUMPI,
+      a call and a `back` at their JUMP. -/
   out : Option CState := none
-  /-- Where the region that the block is in goes back to. -/
-  goal : Option CState := none
+  /-- The stack and the memory where the region that the block is in goes back. -/
+  goal : Option (List Tag × List Seg) := none
+  /-- The word that has the address where it goes back to. -/
+  link : Nat := 0
+  /-- At the first label of a region, the words that a call binds. -/
+  params : List Nat := []
+  /-- In a region, the words that may be bound from here until it goes back. -/
+  binds : List Nat := []
+  /-- In a region, nothing from here until it goes back writes the return
+      buffer. -/
+  still : Bool := false
   /-- Nodes below 2^160 at the entry. They come from the tests of branches:
       what a body learns by itself does not pass its exit. -/
   low : List Nat := []
   /-- Nothing from here on reads the return buffer from before. -/
   deaf : Bool := false
+  /-- The joins of the body where they are not those of the layout. A layout
+      has one for a PC, and a region has another stack there at each depth. -/
+  joins : Option (Trie CState) := none
+
+/-- The layout for the body of this label. -/
+def Info.layout (i : Info) (l : Layout) : Layout :=
+  match i.joins with
+  | none => l
+  | some js => {l with joins := js}
+
+/-- `j` is of a later label in the same region as `i`, or in none as `i`. -/
+def Info.leads (i j : Info) : Bool :=
+  decide (j.goal = i.goal) &&
+    (i.goal.isNone || (Nat.beq j.link i.link && j.binds.all (elem · i.binds) && (!i.still || j.still)))
+
+/-- What a block of a region binds and does to the return buffer is what its
+    `Info` says, and the return address is not bound again. -/
+def Info.holds (i : Info) (p : Flow) : Bool :=
+  i.goal.isNone || (!elem i.link i.binds && p.binds.all (elem · i.binds) && (!i.still || p.still))
 
 /-- The code may go on at label `t` from state `s` with the facts `fs`. The
     label is below `n`, so its block stands after this one. `still` says that
     the return buffer is as it was where this block started. -/
-def leads (info : Trie Info) (n : Nat) (goal : Option CState) (still : Bool) (s : CState) (fs : List Nat) (t : Nat) :
-    Bool :=
+def leads (info : Trie Info) (n : Nat) (i : Info) (still : Bool) (s : CState) (fs : List Nat) (t : Nat) : Bool :=
   Nat.blt t n && (info.get t).any fun j =>
-    decide (j.entry = s) && decide (j.goal = goal) && (still || j.deaf) && j.low.all (elem · fs)
+    decide (j.entry = s) && i.leads j && (still || j.deaf) && j.low.all (elem · fs)
 
 def Exit.targets : Exit → List Nat
   | .stop | .back => []
   | .goto t => [t]
   | .branch _ a b => [a,b]
-  | .call f r => [f,r]
+  | .call f r _ _ => [f,r]
 
-/-- A region may bind words and make calls, and its `Info` does not say which.
-    So where a `call` goes on nothing is known of the words and the buffer. -/
+/-! ### A call of a region
+
+The shape is that of `Proof/Call`: `enters` and `returns` are its `callOk`,
+`backs` its `retOk`, and `Follows` of the first label is its `FnCode`. -/
+
+/-- Each slot of a region holds a parameter, and the caller has its argument
+    there. -/
+def seats (g : Nodes) (w : Witness) (ps xs : List Nat) : List Tag → List Tag → Bool
+  | [],[] => true
+  | a::as,b::bs => (ps.zip xs).any (fun (p,x) => decide (b = .is (w.atN p)) &&
+      decide ((bare w.low).node (w.atN p) = some (.wvar p)) && operands g w [a] [x]) && seats g w ps xs as bs
+  | _,_ => false
+
+/-- No node up to `i` reads one of the words `ids`. -/
+def lasts (g : Nodes) (ids : List Nat) (i : Nat) : Bool := below (fun k => !elem k ids) (i+1) (words g 0)
+
+/-- A slot where the region goes back, for the caller. It is what the region
+    says of it, or the caller's own argument where nothing up to that was bound
+    again. An argument that was keeps the name of the parameter. -/
+def unseats (g : Nodes) (w : Witness) (ids ps xs : List Nat) : List Tag → List Tag → Bool
+  | [],[] => true
+  | a::as,b::bs => (decide (b = a) || (ps.zip xs).any fun (p,x) => decide (a = .is (w.atN p)) &&
+      decide ((bare w.low).node (w.atN p) = some (.wvar p)) && Nat.blt x g.length && match b with
+        | .is r => Nat.beq r (w.atN x) && lasts w.low ids r
+        | .lit c => decide ((bare w.low).node (w.atN x) = some (.num c))
+        | .word o => decide ((bare w.low).node (w.atN x) = some (.word o))
+        | _ => false) && unseats g w ids ps xs as bs
+  | _,_ => false
+
+/-- The JUMP to the first label `f` of a region. The parameters are different
+    words, the region binds none of them again, and it knows nothing of
+    memory. `fs` are the nodes known to be below 2^160. -/
+def enters (g : Nodes) (w : Witness) (code : List Nat) (f : Info) (ps xs fs : List Nat) (s : CState) : Bool :=
+  match s.tags with
+  | .lit d :: ts =>
+    decide (opcode code s.pc = some (ofStock .jump,s.pc+1) ∧ isDest code d = true ∧ f.entry.pc = d ∧
+      f.entry.mem = [] ∧ f.params = ps ∧ ps.Nodup ∧ ps.length = xs.length) &&
+    ps.all (fun p => !elem p f.binds && decide ((bare g).node p = some (.wvar p))) && g.all wordy &&
+    seats g w ps xs ts f.entry.tags &&
+    f.low.all fun i => elem i (kept g ps fs) || (ps.zip xs).any fun (p,x) => Nat.beq i p && elem x fs
+  | _ => false
+
+/-- State `s` is where region `f` goes back to: at the number that is the
+    argument for the return address, which has to be a JUMPDEST. -/
+def returns (g : Nodes) (w : Witness) (code : List Nat) (f : Info) (ps xs : List Nat) (s : CState) : Bool :=
+  isDest code s.pc &&
+  (ps.zip xs).any (fun (p,x) => Nat.beq p f.link && decide ((bare g).node x = some (.num s.pc))) &&
+  f.goal.any fun t => decide (s.mem = t.2) && unseats g w (ps ++ f.binds) ps xs t.1 s.tags
+
+/-- The JUMP out of a region, to whatever word `link` is. -/
+def backs (w : Witness) (code : List Nat) (link : Nat) (s : CState) (t : List Tag × List Seg) : Bool :=
+  match s.tags with
+  | .is r :: ts => decide (opcode code s.pc = some (ofStock .jump,s.pc+1) ∧
+      (bare w.low).node r = some (.wvar link) ∧ t = (ts,s.mem))
+  | _ => false
+
 def Exit.ok (g : Nodes) (w : Witness) (code : List Nat) (info : Trie Info) (n : Nat) (i : Info) (still : Bool)
     (fs : List Nat) : Exit → Bool
   | .stop => i.out.isNone
-  | .goto t => i.out.any fun s => leads info n i.goal still s fs t
+  | .goto t => i.out.any fun s => leads info n i still s fs t
   | .branch c a b => i.out.any fun s => (fork g w code s c).any fun (u,v) =>
-      leads info n i.goal still u (learn (bare g) 16 true c fs) a &&
-      leads info n i.goal still v (learn (bare g) 16 false c fs) b
-  | .call f r => i.out.any fun s => (info.get r).any fun j =>
-      leads info n (some j.entry) still s fs f && leads info n i.goal false j.entry [] r
-  | .back => i.out.isSome && decide (i.out = i.goal)
+      leads info n i still u (learn (bare g) 16 true c fs) a &&
+      leads info n i still v (learn (bare g) 16 false c fs) b
+  | .call f r ps xs => i.out.any fun s => (info.get f).any fun j => (info.get r).any fun t =>
+      Nat.blt f n && (still || j.deaf) && enters g w code j ps xs fs s && returns g w code j ps xs t.entry &&
+      leads info n i (still && j.still) t.entry (kept g (ps ++ j.binds) fs) r &&
+      (i.goal.isNone || ((ps ++ j.binds).all (elem · i.binds) && (!i.still || j.still)))
+  | .back => i.out.any fun s => i.goal.any (backs w code i.link s)
 
 /-- The block with `n` blocks after it. -/
 def blockOk (g : Nodes) (w : Witness) (l : Layout) (code : List Nat) (info : Trie Info) (n : Nat) (b : Block) : Bool :=
   (info.get n).any fun i =>
-    checkFrom none g w l code b.body i.low i.entry i.out &&
+    checkFrom none g w (i.layout l) code b.body i.low i.entry i.out &&
     Exit.ok g w code info n i b.body.still (kept g b.body.binds i.low) b.exit &&
-    (!i.deaf || (b.body.deaf && b.exit.targets.all fun t => (info.get t).any (·.deaf)))
+    ((!i.deaf || (b.body.deaf && b.exit.targets.all fun t => (info.get t).any (·.deaf))) && i.holds b.body)
 
 /-- Blocks that stand next to each other, the first with label `n-1`. This is
     what one `decide +kernel` checks. -/
@@ -152,25 +242,27 @@ theorem stretch_cons {b : Block} {bs n} (h : blockOk g w l code info n b = true)
 /-- A block whose three checks are declarations of their own. That of the body
     may be in the parts of `Parts`, which lose nothing where they meet. -/
 theorem block_of {b : Block} {n i} (at_ : info.get n = some i)
-    (body : checkFrom none g w l code b.body i.low i.entry i.out = true)
+    (body : checkFrom none g w (i.layout l) code b.body i.low i.entry i.out = true)
     (exit : Exit.ok g w code info n i b.body.still (kept g b.body.binds i.low) b.exit = true)
-    (quiet : (!i.deaf || (b.body.deaf && b.exit.targets.all fun t => (info.get t).any (·.deaf))) = true) :
+    (quiet : ((!i.deaf || (b.body.deaf && b.exit.targets.all fun t => (info.get t).any (·.deaf))) &&
+      i.holds b.body) = true) :
     blockOk g w l code info n b = true := by
   simp only [blockOk,at_,Option.any_some,body,exit,quiet,Bool.and_self]
 
+private theorem elem_iff {x : Nat} : ∀ {ys : List Nat}, elem x ys = true ↔ x ∈ ys
+  | [] => by simp [elem]
+  | y::ys => by
+    have ih := @elem_iff x ys
+    unfold elem
+    split
+    · subst x; simp
+    · rename_i ne; simp [ih,Ne.symm ne]
+
+private theorem all_mem {xs ys : List Nat} (h : xs.all (elem · ys) = true) : ∀ j ∈ xs, j ∈ ys :=
+  fun j m => elem_iff.mp (List.all_eq_true.mp h j m)
+
 private theorem all_low {cd e} {fs xs : List Nat} (h : xs.all (elem · fs) = true) (lo : Low g cd e fs) :
-    Low g cd e xs := by
-  have mem {x : Nat} : ∀ {ys : List Nat}, elem x ys = true → x ∈ ys := by
-    intro ys
-    induction ys with
-    | nil => intro h; cases h
-    | cons y ys ih =>
-      intro h
-      unfold elem at h
-      split at h
-      · subst x; exact List.mem_cons_self ..
-      · exact List.mem_cons_of_mem _ (ih h)
-  exact fun i m => lo i (mem (List.all_eq_true.mp h i m))
+    Low g cd e xs := fun i m => lo i (all_mem h i m)
 
 /-- From a label that is `deaf` the buffer at the start does not matter. -/
 theorem deaf_from (v cd) (ex : Extra) (d : List Nat) : ∀ (bs : List Block),
@@ -186,7 +278,7 @@ theorem deaf_from (v cd) (ex : Extra) (d : List Nat) : ∀ (bs : List Block),
       subst eq
       simp only [blockOk,hi,Option.any_some,Bool.and_eq_true,quiet,Bool.not_true,Bool.false_or,List.all_eq_true,
         Option.any_eq_true] at h
-      obtain ⟨⟨_,body,all⟩,_⟩ := h
+      obtain ⟨⟨_,⟨body,all⟩,_⟩,_⟩ := h
       have to (t) (m : t ∈ b.exit.targets) (k) : evalFrom v cd {ex with ret := d} bs t k = evalFrom v cd ex bs t k :=
         let ⟨j,hj,q⟩ := all t m; rest t j k hj q
       have same : b.exit.eval v (evalFrom v cd {ex with ret := d} bs) k = b.exit.eval v (evalFrom v cd ex bs) k := by
@@ -196,24 +288,173 @@ theorem deaf_from (v cd) (ex : Extra) (d : List Nat) : ∀ (bs : List Block),
       exact deaf_eval v cd ex d b.body _ body
     · exact rest n i k hi quiet
 
-/-- The code does from label `n` on what the blocks say, if it does what `k`
-    says where the region goes back, whatever is in the return buffer there. -/
+private theorem lasts_ok {ids i cd e e'} (h : lasts g ids i = true) (s : Same ids e e') :
+    value g cd e' i = value g cd e i := by
+  rw [lasts,below_words (q := avoids ids) (fun nd => by cases nd <;> rfl)] at h
+  exact steady h (Nat.lt_succ_self i) s
+
+/-- The parameters in the slots of the region have the values of the arguments. -/
+private theorem seats_ok {ps xs cd e e'} (v : Valid g w) (he : Bounded e) (he' : Bounded e')
+    (is : ∀ p ∈ ps.zip xs, e'.word p.1 = value g cd e p.2) :
+    ∀ {as bs st}, seats g w ps xs as bs = true → Stack w.low cd e as st → Stack w.low cd e' bs st
+  | [],[],st,_,h => by cases st <;> first | trivial | contradiction
+  | [],_::_,_,h,_ | _::_,[],_,h,_ => by cases h
+  | a::as,b::bs,st,h,hs => by
+    obtain ⟨h1,h2⟩ := Bool.and_eq_true_iff.mp h
+    obtain ⟨x,r,rfl,hx,ht⟩ := rel_cons hs
+    refine ⟨?_,seats_ok v he he' is h2 ht⟩
+    obtain ⟨p,mem,h⟩ := List.any_eq_true.mp h1
+    simp only [Bool.and_eq_true,decide_eq_true_eq] at h
+    obtain ⟨⟨rfl,node⟩,ok⟩ := h
+    have one : Stack w.low cd e [a] [x] := ⟨hx,trivial⟩
+    obtain ⟨rest,eq,_⟩ := pop v ok he one
+    have val : x = e'.word p.1 := (List.cons.inj eq).1.trans (is p mem).symm
+    exact ⟨val.trans (Kernel.den_wvar _ _ _ _ _ (ctx_node v.low node)).symm,val ▸ he' _⟩
+
+/-- `e` is before the call and `e'` where the region goes back. -/
+private theorem unseats_ok {ids ps xs cd e e'} (v : Valid g w) (he : Bounded e) (same : Same ids e e')
+    (is : ∀ p ∈ ps.zip xs, e'.word p.1 = value g cd e p.2) :
+    ∀ {as bs st}, unseats g w ids ps xs as bs = true → Stack w.low cd e' as st → Stack w.low cd e' bs st
+  | [],[],st,_,h => h
+  | [],_::_,_,h,_ | _::_,[],_,h,_ => by cases h
+  | a::as,b::bs,st,h,hs => by
+    obtain ⟨h1,h2⟩ := Bool.and_eq_true_iff.mp h
+    obtain ⟨x,r,rfl,hx,ht⟩ := rel_cons hs
+    refine ⟨?_,unseats_ok v he same is h2 ht⟩
+    rcases Bool.or_eq_true_iff.mp h1 with h | h
+    · cases of_decide_eq_true h
+      exact hx
+    obtain ⟨p,mem,own⟩ := List.any_eq_true.mp h
+    simp only [Bool.and_eq_true,decide_eq_true_eq] at own
+    obtain ⟨⟨⟨rfl,node⟩,lt⟩,own⟩ := own
+    have val : x = value w.low cd e (w.atN p.2) := by
+      rw [v.refines cd e p.2 he (Nat.blt_eq.mp lt),← is p mem]
+      exact hx.1.trans (Kernel.den_wvar _ _ _ _ _ (ctx_node v.low node))
+    split at own
+    · obtain ⟨eq,all⟩ := Bool.and_eq_true_iff.mp own
+      cases Nat.eq_of_beq_eq_true eq
+      exact ⟨val.trans (lasts_ok all same).symm,hx.2⟩
+    · exact val.trans (Kernel.den_num _ _ _ _ _ (ctx_node v.low (of_decide_eq_true own)))
+    · exact val.trans (Kernel.den_word _ _ _ _ _ (ctx_node v.low (of_decide_eq_true own)))
+    · cases own
+
+private theorem bound_to {ps xs cd} {e : Kernel.Env} (nd : ps.Nodup) (len : ps.length = xs.length) :
+    ∀ p ∈ ps.zip xs, (assign e ps (xs.map (value g cd e))).word p.1 = value g cd e p.2 := fun p m =>
+  assigned e ps _ nd (by simpa using len) (p.1,value g cd e p.2)
+    (by rw [List.zip_map_right]; exact List.mem_map.mpr ⟨p,m,rfl⟩)
+
+/-- What a call says of the environment of the region. -/
+private structure Bound (g : Nodes) (f : Info) (ps xs fs : List Nat) : Prop where
+  is : ∀ {cd} {e : Kernel.Env}, ∀ p ∈ ps.zip xs, (assign e ps (xs.map (value g cd e))).word p.1 = value g cd e p.2
+  free : ∀ p ∈ ps.zip xs, p.1 ∉ f.binds
+  low : ∀ {w cd} {e : Kernel.Env}, Valid g w → Bounded e → Low g cd e fs →
+    Low g cd (assign e ps (xs.map (value g cd e))) f.low
+
+private theorem enters_facts {f : Info} {ps xs fs s} (h : enters g w code f ps xs fs s = true) : Bound g f ps xs fs := by
+  unfold enters at h
+  split at h <;> try contradiction
+  simp only [Bool.and_eq_true,decide_eq_true_eq,List.all_eq_true,Bool.not_eq_true'] at h
+  obtain ⟨⟨⟨⟨⟨_,_,_,_,_,nd,len⟩,vars⟩,_⟩,_⟩,low⟩ := h
+  refine ⟨bound_to nd len,fun p m h => ?_,fun {_ cd e} v _ lo i m => ?_⟩
+  · simpa [elem_iff.mpr h] using (vars p.1 (List.of_mem_zip m).1).1
+  · rcases Bool.or_eq_true_iff.mp (low i m) with h | h
+    · exact kept_ok lo (same_assign e ps _) i (elem_iff.mp h)
+    · obtain ⟨p,at_,h⟩ := List.any_eq_true.mp h
+      obtain ⟨eq,said⟩ := Bool.and_eq_true_iff.mp h
+      cases Nat.eq_of_beq_eq_true eq
+      have node := (vars p.1 (List.of_mem_zip at_).1).2
+      rw [show value g cd _ p.1 = _ from Kernel.den_wvar _ _ _ _ _ (ctx_node v.given node),bound_to nd len p at_]
+      exact lo _ (elem_iff.mp said)
+
+/-- CALL. What the region does for every caller, it does for this one: all
+    parameters are bound at once, to what the arguments are here. -/
+theorem enters_ok {cd} {ex : Extra} {f : Info} {ps xs fs s z k} (v : Valid g w)
+    (h : enters g w code f ps xs fs s = true)
+    (next : Resume w.low code cd ex f.entry
+      (fun e' => ∃ e, z e ∧ Bounded e ∧ e' = assign e ps (xs.map (value g cd e))) k) :
+    Resume w.low code cd ex s z fun e => k (assign e ps (xs.map (value g cd e))) := by
+  intro e own m hz he hm
+  simp only [enters,opcode_eq] at h
+  split at h <;> try contradiction
+  rename_i d ts tags
+  simp only [Bool.and_eq_true,decide_eq_true_eq] at h
+  obtain ⟨⟨⟨⟨⟨dec,dest,pc,mem,_,nd,len⟩,_⟩,sm⟩,slots⟩,_⟩ := h
+  replace dec := ex.fetch dec
+  replace dest := ex.dest dest
+  have stack := hm.2.1
+  rw [tags] at stack
+  obtain ⟨x,r,eq,hx,hs⟩ := rel_cons stack
+  change x = d at hx
+  subst x
+  have lt : Bounded (assign e ps (xs.map (value g cd e))) := assign_lt _ _ he fun x hx => by
+    obtain ⟨y,_,rfl⟩ := List.mem_map.mp hx
+    exact value_lt sm he cd y
+  refine onward ?_ (next _ own ⟨d,r,m.mem⟩ ⟨e,hz,he,rfl⟩ lt ⟨pc.symm,?_,mem ▸ memOk_nil' _⟩)
+  · exact step_next (hm.1.symm ▸ dec) (by simp [execI,eq,dest])
+  · exact seats_ok v he lt (bound_to nd len) slots hs
+
+/-- RETURN. The code of a region ends at a JUMP to word `link`, for every value
+    of it that is a JUMPDEST. -/
+theorem backs_ok {cd} {ex : Extra} {link r s t} {z : Kernel.Env → Prop} {k} (v : Valid g w)
+    (h : backs w code link s t = true) (dest : isDest code r = true) (is : ∀ e, z e → e.word link = r)
+    (next : Resume w.low code cd ex ⟨r,t.1,t.2⟩ z k) : Resume w.low code cd ex s z k := by
+  intro e own m hz he hm
+  simp only [backs,opcode_eq] at h
+  split at h <;> try contradiction
+  rename_i i ts tags
+  obtain ⟨dec,node,rfl⟩ := of_decide_eq_true h
+  replace dec := ex.fetch dec
+  replace dest := ex.dest dest
+  have stack := hm.2.1
+  rw [tags] at stack
+  obtain ⟨x,rest,eq,hx,hs⟩ := rel_cons stack
+  have : x = r := (hx.1.trans (Kernel.den_wvar _ _ _ _ _ (ctx_node v.low node))).trans (is e hz)
+  subst x
+  refine onward ?_ (next e own ⟨r,rest,m.mem⟩ hz he ⟨rfl,hs,hm.2.2⟩)
+  exact step_next (hm.1.symm ▸ dec) (by simp [execI,eq,dest])
+
+/-- The code does from label `n` on what the blocks say. In a region that
+    is said for every address `r` that word `link` may be, if the code does what
+    `k` says from there, whatever is in the return buffer unless `still`. -/
 def Follows (g : Nodes) (w : Witness) (l : Layout) (code : List Nat) (cd : TxCall) (bs : List Block) (n : Nat)
     (i : Info) : Prop :=
-  ∀ (ex : Extra) k, ex.image.length = l.image →
-    (∀ d t, i.goal = some t → Resume w.low code cd {ex with ret := d} t (fun _ => True) k) →
-    Resume w.low code cd ex i.entry (fun e => Low g cd e i.low) (evalFrom (value g cd) cd ex bs n k)
+  ∀ (ex : Extra) k r (z : Kernel.Env → Prop), ex.image.length = l.image → (∀ e, z e → Low g cd e i.low) →
+    (i.goal.isSome = true → isDest code r = true ∧ ∀ e, z e → e.word i.link = r) →
+    (∀ d t, i.goal = some t → (i.still = true → d = ex.ret) →
+      Resume w.low code cd {ex with ret := d} ⟨r,t.1,t.2⟩ (Reach i.binds z) k) →
+    Resume w.low code cd ex i.entry z (evalFrom (value g cd) cd ex bs n k)
 
+/-- On to label `t` of the same region. `ids` are bound on the way there, and
+    `d` is in the return buffer. -/
 private theorem leads_ok {cd bs} (ok : stretchOk g w l code info bs bs.length = true)
     (ih : ∀ n i, n < bs.length → info.get n = some i → Follows g w l code cd bs n i)
-    {ex : Extra} (size : ex.image.length = l.image) {goal still s fs t d k} {z : Kernel.Env → Prop}
-    (h : leads info bs.length goal still s fs t = true) (hd : still = true → d = ex.ret)
-    (lo : ∀ e, z e → Low g cd e fs)
-    (hk : ∀ d u, goal = some u → Resume w.low code cd {ex with ret := d} u (fun _ => True) k) :
-    Resume w.low code cd {ex with ret := d} s z (evalFrom (value g cd) cd ex bs t k) := by
-  simp only [leads,Bool.and_eq_true,Option.any_eq_true,decide_eq_true_eq] at h
-  obtain ⟨lt,j,hj,⟨⟨rfl,rfl⟩,quiet⟩,all⟩ := h
-  have run := (ih t j (Nat.blt_eq.mp lt) hj {ex with ret := d} k size hk).mono fun e hz => all_low all (lo e hz)
+    {ex : Extra} (size : ex.image.length = l.image) {i : Info} {still s fs t d k r ids} {z z' : Kernel.Env → Prop}
+    (h : leads info bs.length i still s fs t = true) (hd : still = true → d = ex.ret)
+    (hs : i.goal.isSome = true → i.still = true → still = true)
+    (hi : i.goal.isSome = true → ∀ j ∈ ids, j ∈ i.binds) (out : i.goal.isSome = true → i.link ∉ i.binds)
+    (from_ : ∀ e, z' e → Reach ids z e) (lo : ∀ e, z' e → Low g cd e fs)
+    (hr : i.goal.isSome = true → isDest code r = true ∧ ∀ e, z e → e.word i.link = r)
+    (hk : ∀ d t, i.goal = some t → (i.still = true → d = ex.ret) →
+      Resume w.low code cd {ex with ret := d} ⟨r,t.1,t.2⟩ (Reach i.binds z) k) :
+    Resume w.low code cd {ex with ret := d} s z' (evalFrom (value g cd) cd ex bs t k) := by
+  simp only [leads,Info.leads,Bool.and_eq_true,Option.any_eq_true,decide_eq_true_eq] at h
+  obtain ⟨lt,j,hj,⟨⟨rfl,goal,same⟩,quiet⟩,all⟩ := h
+  have same (h : i.goal.isSome = true) :
+      j.link = i.link ∧ (∀ x ∈ j.binds, x ∈ i.binds) ∧ (i.still = true → j.still = true) := by
+    rw [Option.isNone_eq_false_iff.mpr h,Bool.false_or,Bool.and_eq_true,Bool.and_eq_true] at same
+    exact ⟨Nat.eq_of_beq_eq_true same.1.1,all_mem same.1.2,fun q => by simpa [q] using same.2⟩
+  have run := ih t j (Nat.blt_eq.mp lt) hj {ex with ret := d} k r z' size (fun e hz => all_low all (lo e hz))
+    (fun h => by
+      rw [goal] at h
+      refine ⟨(hr h).1,fun e hz => ?_⟩
+      obtain ⟨a,ha,s⟩ := from_ e hz
+      rw [(same h).1,s.word fun m => out h (hi h _ m)]
+      exact (hr h).2 a ha)
+    (fun d' t ht st => by
+      have some_ : i.goal.isSome = true := by rw [← goal,ht]; rfl
+      refine (hk d' t (goal ▸ ht) fun q => (st ((same some_).2.2 q)).trans (hd (hs some_ q))).mono fun e h => ?_
+      obtain ⟨b,hb,s⟩ := h
+      exact reach_reach (hi some_) (same some_).2.1 e ⟨b,from_ b hb,s⟩)
   have same : evalFrom (value g cd) cd {ex with ret := d} bs t k = evalFrom (value g cd) cd ex bs t k :=
     (Bool.or_eq_true_iff.mp quiet).elim (fun h => by rw [hd h]) (deaf_from _ cd ex d bs ok t j k hj)
   rwa [same] at run
@@ -224,38 +465,93 @@ theorem blocks_ok (v : Valid g w) (cd) : ∀ (bs : List Block), stretchOk g w l 
   | b::bs,h,n,i,lt,hi => by
     simp only [List.length_cons,stretchOk,Bool.and_eq_true] at h
     have ih := blocks_ok v cd bs h.2
-    intro ex k size hk
+    intro ex k ρ z size low hr hk
     unfold evalFrom
     split
     · rename_i eq
       subst eq
       simp only [blockOk,hi,Option.any_some,Bool.and_eq_true] at h
-      obtain ⟨⟨⟨body,exit⟩,_⟩,rest⟩ := h
-      refine checkFrom_ok v cd ex size (by simp) b.body i.low i.entry i.out _ _ body (fun _ h => h) fun d s hs st => ?_
-      have lo (e) (r : Reach b.body.binds (fun e => Low g cd e i.low) e) : Low g cd e (kept g b.body.binds i.low) :=
-        let ⟨_,ha,s⟩ := r; kept_ok ha s
+      obtain ⟨⟨⟨body,exit⟩,_,holds⟩,rest⟩ := h
+      have holds (h : i.goal.isSome = true) :
+          i.link ∉ i.binds ∧ (∀ x ∈ b.body.binds, x ∈ i.binds) ∧ (i.still = true → b.body.still = true) := by
+        rw [Info.holds,Option.isNone_eq_false_iff.mpr h,Bool.false_or,Bool.and_eq_true,Bool.and_eq_true] at holds
+        exact ⟨fun m => by simp [elem_iff.mpr m] at holds,all_mem holds.1.2,fun q => by simpa [q] using holds.2⟩
+      refine checkFrom_ok v cd ex (size.trans (by unfold Info.layout; split <;> rfl)) (by simp) b.body i.low i.entry i.out z _
+        body low fun d s hs st => ?_
+      have lo (e) (r : Reach b.body.binds z e) : Low g cd e (kept g b.body.binds i.low) :=
+        let ⟨a,ha,s⟩ := r; kept_ok (low a ha) s
       cases hx : b.exit with
       | stop => rw [hx,Exit.ok,hs] at exit; cases exit
       | goto t =>
         simp only [hx,Exit.ok,hs,Option.any_some] at exit
-        exact leads_ok rest ih size exit st lo hk
+        exact leads_ok rest ih size exit st (fun h => (holds h).2.2) (fun h => (holds h).2.1) (fun h => (holds h).1)
+          (fun _ h => h) lo hr hk
       | branch c a b =>
         simp only [hx,Exit.ok,hs,Option.any_some,Option.any_eq_true,Bool.and_eq_true] at exit
         obtain ⟨⟨x,y⟩,hf,ha,hb⟩ := exit
         exact fork_ok v hf
-          (leads_ok rest ih size ha st (fun e h => learn_ok v.given 16 _ c _ (lo e h.1) (by simp [h.2])) hk)
-          (leads_ok rest ih size hb st (fun e h => learn_ok v.given 16 _ c _ (lo e h.1) (by simp [h.2])) hk)
-      | call f r =>
+          (leads_ok rest ih size ha st (fun h => (holds h).2.2) (fun h => (holds h).2.1) (fun h => (holds h).1)
+            (fun _ h => h.1) (fun e h => learn_ok v.given 16 _ c _ (lo e h.1) (by simp [h.2])) hr hk)
+          (leads_ok rest ih size hb st (fun h => (holds h).2.2) (fun h => (holds h).2.1) (fun h => (holds h).1)
+            (fun _ h => h.1) (fun e h => learn_ok v.given 16 _ c _ (lo e h.1) (by simp [h.2])) hr hk)
+      | call f r ps xs =>
         simp only [hx,Exit.ok,hs,Option.any_some,Option.any_eq_true,Bool.and_eq_true] at exit
-        obtain ⟨j,_,hf,hr⟩ := exit
-        refine leads_ok rest ih size hf st lo fun d u hu => ?_
-        cases hu
-        exact leads_ok rest ih size hr nofun (fun _ _ => .nil) hk
+        obtain ⟨j,hj,t,_,⟨⟨⟨⟨lt,quiet⟩,enter⟩,back⟩,on⟩,inner⟩ := exit
+        have inner (h : i.goal.isSome = true) :
+            (∀ x ∈ ps ++ j.binds, x ∈ i.binds) ∧ (i.still = true → j.still = true) := by
+          rw [Option.isNone_eq_false_iff.mpr h,Bool.false_or,Bool.and_eq_true] at inner
+          exact ⟨all_mem inner.1,fun q => by simpa [q] using inner.2⟩
+        have facts := enters_facts enter
+        simp only [returns,Bool.and_eq_true,Option.any_eq_true,List.any_eq_true,decide_eq_true_eq] at back
+        obtain ⟨⟨dest,⟨p,mem,link,num⟩⟩,u,hu,same,slots⟩ := back
+        have same_mem := same
+        have link := Nat.eq_of_beq_eq_true link
+        -- The environments of the region, each with the one before its call.
+        let Z : Kernel.Env → Prop := fun e' =>
+          ∃ e, Reach b.body.binds z e ∧ Bounded e ∧ e' = assign e ps (xs.map (value g cd e))
+        have both {a u : Kernel.Env} (s : Same j.binds (assign a ps (xs.map (value g cd a))) u) : Same (ps ++ j.binds) a u :=
+          (same_assign a ps _).trans s (fun _ h => List.mem_append_left _ h) (fun _ h => List.mem_append_right _ h)
+        refine enters_ok v enter ?_
+        have run := ih f j (Nat.blt_eq.mp lt) hj {ex with ret := d} (evalFrom (value g cd) cd ex bs r k) t.entry.pc Z size
+          (by
+            rintro _ ⟨e,he,bd,rfl⟩
+            exact facts.low v bd (lo e he))
+          (fun _ => ⟨dest,by
+            rintro _ ⟨e,_,_,rfl⟩
+            exact (link ▸ facts.is _ mem).trans (Kernel.den_num _ _ _ _ _ (ctx_node v.given num))⟩)
+          (fun d' u' hu' st' => by
+            cases hu.symm.trans hu'
+            have next := leads_ok (d := d') (k := k) (r := ρ) (ids := b.body.binds ++ (ps ++ j.binds)) (z := z)
+              (z' := Reach j.binds Z) rest ih size on
+              (fun q => (st' (Bool.and_eq_true_iff.mp q).2).trans (st (Bool.and_eq_true_iff.mp q).1))
+              (fun h q => Bool.and_eq_true_iff.mpr ⟨(holds h).2.2 q,(inner h).2 q⟩)
+              (fun h x m => (List.mem_append.mp m).elim ((holds h).2.1 x) ((inner h).1 x)) (fun h => (holds h).1)
+              (by
+                rintro e ⟨_,⟨a,ha,_,rfl⟩,s⟩
+                exact reach_reach (fun _ h => List.mem_append_left _ h) (fun _ h => List.mem_append_right _ h) e
+                  ⟨a,ha,both s⟩)
+              (by
+                rintro e ⟨_,⟨a,ha,_,rfl⟩,s⟩
+                exact kept_ok (lo a ha) (both s))
+              hr hk
+            rintro e own m ⟨_,⟨a,ha,bd,rfl⟩,s⟩ he hm
+            refine next e own m ⟨_,⟨a,ha,bd,rfl⟩,s⟩ he ⟨hm.1,?_,same_mem ▸ hm.2.2⟩
+            exact unseats_ok v bd (both s)
+              (fun p m => (s.word (facts.free p m)).trans (facts.is p m)) slots hm.2.1)
+        have same : evalFrom (value g cd) cd {ex with ret := d} bs f (evalFrom (value g cd) cd ex bs r k) =
+            evalFrom (value g cd) cd ex bs f (evalFrom (value g cd) cd ex bs r k) :=
+          (Bool.or_eq_true_iff.mp quiet).elim (fun h => by rw [st h]) (deaf_from _ cd ex d bs rest f j _ hj)
+        rwa [same] at run
       | back =>
-        simp only [hx,Exit.ok,Bool.and_eq_true,decide_eq_true_eq] at exit
-        exact (hk d s (exit.2 ▸ hs)).mono fun _ _ => trivial
+        simp only [hx,Exit.ok,hs,Option.any_some,Option.any_eq_true] at exit
+        obtain ⟨t,ht,exit⟩ := exit
+        have some_ : i.goal.isSome = true := by rw [ht]; rfl
+        obtain ⟨out,all,quiet⟩ := holds some_
+        refine backs_ok v exit (hr some_).1 (fun e h => ?_) ((hk d t ht fun q => st (quiet q)).mono (reach_more all))
+        obtain ⟨a,ha,s⟩ := h
+        exact (s.word fun m => out (all _ m)).trans ((hr some_).2 a ha)
     · rename_i ne
-      exact ih n i (Nat.lt_of_le_of_ne (Nat.le_of_lt_succ lt) ne) hi ex k size hk
+      exact ih n i (Nat.lt_of_le_of_ne (Nat.le_of_lt_succ lt) ne) hi ex k ρ z size low hr hk
 
 /-- The code with any image of the given length and any words after it. -/
 theorem Program.runs_of {p : Program} (v : Valid p.nodes w) (start : p.starts info = true)
@@ -266,7 +562,8 @@ theorem Program.runs_of {p : Program} (v : Valid p.nodes w) (start : p.starts in
     List.isEmpty_iff,Bool.not_eq_true',List.isEmpty_eq_false_iff] at start
   obtain ⟨some,i,hi,⟨entry,goal⟩,low⟩ := start
   exact blocks_ok v cd p.blocks ok _ i (Nat.sub_lt (List.length_pos_iff.mpr some) Nat.one_pos) hi ⟨[],image,args⟩
-    (fun _ _ => .halts) size (by simp [goal]) Kernel.noEnv pre ⟨0,[],fun _ => 0⟩ (low ▸ .nil)
+    (fun _ _ => .halts) 0 (fun _ => True) size (fun _ _ => low ▸ .nil) (by simp [goal]) (by simp [goal])
+    Kernel.noEnv pre ⟨0,[],fun _ => 0⟩ trivial
     (fun _ => Nat.zero_lt_succ _) (entry ▸ ⟨rfl,trivial,memOk_nil' _⟩)
 
 theorem Program.verifiedWith {p : Program} (h : p.acceptsWith w l info code = true)
@@ -289,6 +586,6 @@ theorem Program.verified_entry {a : Entry} (h : DAG.accepts a w l code = true) (
   simp only [DAG.accepts,Bool.and_eq_true,decide_eq_true_eq] at h
   refine Program.verified (p := a.program) (w := w) (l := l) (info := .node (some {entry := ⟨0,[],[]⟩}) .nil .nil) ?_ cd pre
   have body : checkFrom none a.nodes w l code a.body [] ⟨0,[],[]⟩ none = true := h.2
-  simp [accepts,acceptsWith,starts,stretchOk,blockOk,Exit.ok,Entry.program,Trie.get,h.1.1,h.1.2,body]
+  simp [accepts,acceptsWith,starts,stretchOk,blockOk,Info.layout,Info.holds,Exit.ok,Entry.program,Trie.get,h.1.1,h.1.2,body]
 
 end Tarn.Tx.DAG
