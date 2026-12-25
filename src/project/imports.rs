@@ -75,8 +75,67 @@ fn known(library: &Path, others: &[audit::Other]) -> Result<BTreeMap<String, Pat
     Ok(known)
 }
 
+/// The modules of the project and what each imports, for what is decided
+/// before `check`, or where a file that does not compile is no error.
+pub(super) struct Own {
+    files: BTreeMap<String, PathBuf>,
+    imports: BTreeMap<String, File>,
+}
+
+impl Own {
+    /// Called in `formal/`.
+    pub(super) fn read() -> Result<Self> {
+        let files: BTreeMap<_, _> = lean_sources(Path::new("."))?.into_iter().map(|path| {
+            let stem = path.with_extension("");
+            let parts: Vec<_> = stem.iter().map(|part| part.to_string_lossy()).filter(|part| part != ".").collect();
+            (parts.join("."), path)
+        }).collect();
+        let imports = listed(&files)?.into_iter().map(|(name, file)| (name.to_owned(), file)).collect();
+        Ok(Self { files, imports })
+    }
+
+    pub(super) fn has(&self, name: &str) -> bool {
+        self.files.contains_key(name)
+    }
+
+    pub(super) fn reaches(&self, roots: &[&str], modules: &[String]) -> bool {
+        self.reached(roots).keys().any(|name| modules.iter().any(|module| module == name))
+    }
+
+    /// The modules that `roots` lead to, each with its file. Where that is not
+    /// certain it is all of them: at worst something is compiled again. So it
+    /// is if Lean cannot list the imports of one. A file system may take two
+    /// cases of a name for one, and two spellings of a letter that is not ASCII.
+    pub(super) fn reached(&self, roots: &[&str]) -> BTreeMap<&str, &PathBuf> {
+        let mut found = BTreeMap::new();
+        let mut work: Vec<_> = roots.iter().map(|&root| root.to_owned()).collect();
+        while let Some(name) = work.pop() {
+            let name = name.replace(['«', '»'], "");
+            if !name.is_ascii() {
+                return self.all();
+            }
+            for (own, path) in self.files.iter().filter(|(own, _)| own.eq_ignore_ascii_case(&name)) {
+                if found.insert(&**own, path).is_some() {
+                    continue;
+                }
+                let file = &self.imports[own];
+                let Some(header) = file.result.as_ref().filter(|_| file.errors.is_empty()) else { return self.all() };
+                work.extend(header.imports.iter().map(|import| import.module.clone()));
+            }
+        }
+        found
+    }
+
+    fn all(&self) -> BTreeMap<&str, &PathBuf> {
+        self.files.iter().map(|(name, path)| (&**name, path)).collect()
+    }
+}
+
 /// What each file imports, or why Lean cannot say.
 fn listed(known: &BTreeMap<String, PathBuf>) -> Result<BTreeMap<&str, File>> {
+    if known.is_empty() {
+        return Ok(BTreeMap::new());
+    }
     let mut child = Command::new("lean").args(["--deps-json", "--stdin"])
         .stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().map_err(|e| format!("cannot run lean: {e}"))?;
     let files: Vec<_> = known.values().map(|path| path.to_str().filter(|path| !path.contains('\n')).ok_or("a source path that Lean cannot read"))
@@ -120,14 +179,45 @@ fn reached(roots: &[&str], known: &BTreeMap<String, PathBuf>, listed: &BTreeMap<
 mod tests {
     use super::*;
 
+    fn importing(names: &[&str]) -> File {
+        File { result: Some(Header { imports: names.iter().map(|m| Import { module: (*m).into() }).collect() }), errors: vec![] }
+    }
+
+    #[test]
+    fn a_build_needs_what_main_and_statements_import_and_no_spec() {
+        let own = |late: File| {
+            let files = [
+                ("Main", importing(&["Init", "Tarn.Tx.Dispatch", "Lib.Bank"])),
+                ("Statements", importing(&["Main", "Safe.Witness", "late", "«Odd-name»"])),
+                ("Spec", importing(&["Statements", "SpecLemmas"])),
+                ("SpecLemmas", importing(&[])),
+                ("Lib.Bank", importing(&["Lib.Deep"])),
+                ("Lib.Deep", importing(&["Lib.Bank"])),
+                ("Late", late),
+                ("Odd-name", importing(&[])),
+                ("Safe.Witness", importing(&["Main"])),
+            ];
+            let paths = files.iter().map(|(name, _)| (name.to_string(), PathBuf::from(name))).collect();
+            Own { files: paths, imports: files.into_iter().map(|(name, file)| (name.to_owned(), file)).collect() }
+        };
+        let kept = ["Statements".to_owned(), "Safe.Witness".to_owned()];
+        let plain = own(importing(&[]));
+
+        let read: Vec<_> = plain.reached(&["Main", "Statements"]).into_keys().collect();
+        assert_eq!(read, ["Late", "Lib.Bank", "Lib.Deep", "Main", "Odd-name", "Safe.Witness", "Statements"]);
+        assert!(!plain.reaches(&["Main"], &kept) && plain.reaches(&["Spec"], &kept) && plain.reaches(&["STATEMENTS"], &kept));
+        assert!(!plain.reaches(&["Tarn.Tx.Dispatch"], &kept) && plain.has("Late") && !plain.has("late"));
+        // Where it cannot tell it says all.
+        assert_eq!(own(importing(&["Spec"])).reached(&["Statements"]).len(), 9);
+        assert_eq!(own(importing(&["É"])).reached(&["Late"]).len(), 9);
+        assert_eq!(own(File { result: None, errors: vec!["no header".into()] }).reached(&["Late"]).len(), 9);
+    }
+
     #[test]
     fn an_import_leads_to_a_known_module_or_is_refused() {
         let known: BTreeMap<_, _> = ["Main", "Spec", "Helper", "Tarn.Tx.Dispatch"].map(|name| (name.to_owned(), PathBuf::from(name))).into();
         let of = |main: &[&str], helper: &str| {
-            let file = |imports: &[&str]| File {
-                result: Some(Header { imports: imports.iter().map(|m| Import { module: (*m).into() }).collect() }), errors: vec![],
-            };
-            let listed = [("Main", file(main)), ("Spec", file(&["Support"])), ("Helper", file(&[helper])), ("Tarn.Tx.Dispatch", file(&["Lean", "Init"]))].into();
+            let listed = [("Main", importing(main)), ("Spec", importing(&["Support"])), ("Helper", importing(&[helper])), ("Tarn.Tx.Dispatch", importing(&["Lean", "Init"]))].into();
             reached(&["Main"], &known, &listed).map(|found| found.into_iter().map(|f| f.0).collect::<Vec<_>>()).map_err(|e| e.to_string())
         };
 

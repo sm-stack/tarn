@@ -1,7 +1,7 @@
 //! A Tx project uses an ordinary Lake package in formal/. Main defines the
 //! entry, Witness is generated and Statements composes the checked segments.
 use super::*;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -298,33 +298,18 @@ const EXPORTED: &str = ".lake/exported";
 pub(super) fn kept(namespace: Option<&str>, roots: &[&str]) -> Result<Vec<String>> {
     let within = |name: &str| namespace.map_or(name.to_owned(), |space| format!("{space}.{name}"));
     let kept = vec!["Statements".to_owned(), within("Witness"), within("Creation")];
-    let texts = texts()?;
-    if reaches(&texts, roots, &kept) {
+    let own = imports::Own::read()?;
+    if own.reaches(roots, &kept) {
         return Ok(vec![]);
     }
-    Ok(kept.into_iter().filter(|name| texts.iter().any(|(path, _)| module_name(path) == *name)).collect())
+    Ok(kept.into_iter().filter(|name| own.has(name)).collect())
 }
 
 /// Those of `modules` that import none of `kept`, as no module of the library
 /// does. Lake may compile them while the objects of those are there.
 pub(super) fn apart(modules: Vec<String>, kept: &[String]) -> Result<Vec<String>> {
-    let texts = texts()?;
-    Ok(modules.into_iter().filter(|name| name.starts_with("Tarn.") || !reaches(&texts, &[name], kept)).collect())
-}
-
-fn texts() -> Result<Vec<(PathBuf, String)>> {
-    Ok(lean_sources(Path::new("."))?.into_iter()
-        .map(|path| fs::read_to_string(&path).map(|text| (path, text)))
-        .collect::<std::io::Result<Vec<_>>>()?)
-}
-
-fn reaches(texts: &[(PathBuf, String)], roots: &[&str], kept: &[String]) -> bool {
-    needed(texts, roots).into_iter().any(|path| kept.contains(&module_name(path)))
-}
-
-fn module_name(path: &Path) -> String {
-    let parts: Vec<_> = path.with_extension("").iter().map(|p| p.to_string_lossy().into_owned()).filter(|p| p != ".").collect();
-    parts.join(".")
+    let own = imports::Own::read()?;
+    Ok(modules.into_iter().filter(|name| !own.reaches(&[name], kept)).collect())
 }
 
 /// Lake does not know that Main reads `join_after`: after a change of the
@@ -348,29 +333,6 @@ fn renew(lake: &Path, key: &str) -> Result<()> {
 fn moved(lake: &Path, key: &str) -> Option<String> {
     let built = fs::read_to_string(lake.join(BUILT)).ok()?;
     (built != key).then(|| "Tarn.toml has another `join_after` than at the last build. Run `tarn build` again.".into())
-}
-
-/// Those of `sources` that the modules `roots` can import, directly or not. A
-/// module whose name stands in a comment as a word of its own counts too, and
-/// so does one whose name is no plain identifier: at worst a build is repeated.
-fn needed<'a>(sources: &'a [(PathBuf, String)], roots: &[&str]) -> Vec<&'a PathBuf> {
-    let plain = |name: &str| name.chars().all(|c| c.is_alphanumeric() || matches!(c, '_' | '.' | '\''));
-    let names: Vec<_> = sources.iter().map(|s| module_name(&s.0)).collect();
-    let mut found: Vec<_> = names.iter().map(|name| roots.contains(&name.as_str()) || !plain(name)).collect();
-    let mut work: Vec<_> = (0..names.len()).filter(|&i| found[i]).collect();
-    while let Some(i) = work.pop() {
-        let text = ["--", "/-", "-/", "«", "»"].iter().fold(sources[i].1.clone(), |text, mark| {
-            text.replace(mark, if mark.is_ascii() { " " } else { "" })
-        });
-        let words: BTreeSet<_> = text.split_whitespace().collect();
-        for (j, name) in names.iter().enumerate() {
-            if !found[j] && words.contains(name.as_str()) {
-                found[j] = true;
-                work.push(j);
-            }
-        }
-    }
-    sources.iter().zip(found).filter(|(_, found)| *found).map(|(s, _)| &s.0).collect()
 }
 
 impl TxProject {
@@ -529,7 +491,7 @@ impl TxProject {
             key.file(file)?;
         }
         let made = ["Witness", "Creation"].map(|name| Path::new(".").join(audit::module_path(&self.module(name))));
-        for path in needed(&texts()?, &["Main", "Statements"]) {
+        for path in imports::Own::read()?.reached(&["Main", "Statements"]).into_values() {
             if !made.contains(path) {
                 key.file(path)?;
             }
@@ -936,30 +898,6 @@ mod tests {
             let kept = ["Main.olean", "Main.trace", "Witness.olean"].map(|file| built.join(file).exists());
             assert_eq!(kept, [!again, !again, true], "{key:?}");
         }
-    }
-
-    #[test]
-    fn a_build_needs_what_main_and_statements_import_and_no_spec() {
-        let files = [
-            ("./Main.lean", "/- What is proved is in Spec.lean, -/\nimport Lib.Bank--x\n"),
-            ("./Statements.lean", "import Main\nimport Safe.Witness\npublic import\n  «Late»\n"),
-            ("./Spec.lean", "import Statements\nimport SpecLemmas\n"),
-            ("./SpecLemmas.lean", ""),
-            ("./Lib/Bank.lean", "import Lib.Deep\n"),
-            ("./Lib/Deep.lean", ""),
-            ("./Late.lean", ""),
-            ("./Odd-name.lean", ""),
-            ("./Safe/Witness.lean", ""),
-        ];
-        let of = |files: &[(&str, &str)]| -> Vec<String> {
-            let sources: Vec<_> = files.iter().map(|(path, text)| (PathBuf::from(path), text.to_string())).collect();
-            needed(&sources, &["Main", "Statements"]).iter().map(|path| path.display().to_string()).collect()
-        };
-        let mut imported = files;
-        imported[5].1 = "import Spec\n";
-
-        assert_eq!(of(&files), ["./Main.lean", "./Statements.lean", "./Lib/Bank.lean", "./Lib/Deep.lean", "./Late.lean", "./Odd-name.lean", "./Safe/Witness.lean"]);
-        assert_eq!(of(&imported).len(), files.len());
     }
 
     #[test]
