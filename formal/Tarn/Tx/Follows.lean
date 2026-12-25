@@ -3,7 +3,9 @@
    stands for, and that has to be the entry without its `method` marks. So a
    witness proposes where to cut and nothing trusts it.
 
-   A program that calls a region is no such `Flow` and is refused. -/
+   A program that calls a region is no such `Flow` and `follows` refuses it.
+   What ties it to an entry has to be another proof that both run alike, and
+   `Program.does_of` takes any. -/
 import Tarn.Tx.Cfg
 import Tarn.Tx.Tidy
 
@@ -119,14 +121,19 @@ structure Does (code : List Nat) (n : Nat) (a : Entry) : Prop where
   runs (image args : List Nat) : image.length = n → ∀ cd pre,
     Runs cd pre (code ++ (image ++ args)) (a.runWith image args cd pre)
 
+/-- The code of a program that is known to run as the entry. -/
+theorem Program.does_of {p : Program} {a : Entry} {w l code info} (runs : p.runWith = a.runWith) (v : Valid p.nodes w)
+    (start : p.starts info = true) (ok : stretchOk p.nodes w l code info p.blocks p.blocks.length = true) :
+    Does code l.image a :=
+  ⟨fun image args size cd pre => runs ▸ p.runs_of v start ok image args size cd pre⟩
+
 /-- The check is of `b`, a simpler entry that runs as `a` does. -/
 theorem Program.does {a b : Entry} {bs : List Block} {w l code info n} (same : b.Same a) (v : Valid b.nodes w)
     (is : follows bs b = true) (start : (⟨b.nodes,bs⟩ : Program).starts info = true) (count : bs.length = n)
     (ok : stretchOk b.nodes w l code info bs n = true) : Does code l.image a := by
   subst count
-  refine ⟨fun image args size cd pre => ?_⟩
-  rw [← same,← Program.same_entry is]
-  exact Program.runs_of v start ok image args size cd pre
+  exact Program.does_of (funext fun image => funext fun args => (Program.same_entry is image args).trans (same image args))
+    v start ok
 
 /-! ### Where to cut
 
@@ -199,6 +206,9 @@ def Entry.firstBlocks (a : Entry) (xss : List (List (Exit × Info))) : Option (L
 
 /-- info: 'Tarn.Tx.DAG.Program.same_entry' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Program.same_entry
+
+/-- info: 'Tarn.Tx.DAG.Program.does_of' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Program.does_of
 
 /-- info: 'Tarn.Tx.DAG.Program.does' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Program.does
