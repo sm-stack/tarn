@@ -888,6 +888,8 @@ theorem View.lift_value :
   unfold Core.callValue
   rfl
 
+theorem View.need_eq (b : Bool) : (View.need b).toTx = Core.req b [] := by
+  unfold View.need Core.req; cases b <;> rfl
 theorem View.slot_eq (key : Nat) : (View.readSlot key).toTx = Tx.readSlot key := rfl
 theorem View.arg_eq (i : Nat) : (View.argument i).toTx = Tx.argument i := rfl
 theorem View.caller_eq : View.caller.toTx = Tx.caller := rfl

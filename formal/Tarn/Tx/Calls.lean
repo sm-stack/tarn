@@ -83,6 +83,20 @@ protected def Byte := Fp 256
     how many there are. -/
 abbrev CallBytes := CallArray Tx.Byte
 
+/-- The bytes of an argument. A length of 2^64 or more reverts, as in
+    Solidity. -/
+def _root_.Tarn.CallArray.bytes (b : CallBytes) : View (List Nat) :=
+  View.need (decide (b.len < 2^64)) >>= fun _ cd _ => .ok (bytesAt cd.data b.off b.len)
+
+/-- `n` bytes of an argument from byte `i` on. Past its end it reverts. -/
+def _root_.Tarn.CallArray.slice (b : CallBytes) (i n : Nat) : View CallBytes :=
+  View.need (decide (i ≤ b.len)) >>= fun _ =>
+  View.need (decide (n ≤ wsub b.len i)) >>= fun _ => pure ⟨wadd b.off i, n⟩
+
+/-- The word at byte `i` of an argument. -/
+def _root_.Tarn.CallArray.wordAt (b : CallBytes) (i : Nat) : View U256 :=
+  b.slice i 32 >>= fun w => View.argument w.off
+
 /-- The zeros that fill `n` bytes up to whole words. -/
 protected def padding (n : Nat) : List Nat := List.replicate ((32 - n % 32) % 32) 0
 
@@ -122,6 +136,33 @@ def bubble {α : Type} (data : List Nat) : Tx α := fun _ _ => .reverts (replyBy
 
 /-- Return the bytes of a reply. -/
 def relay (data : List Nat) : Tx (List Nat) := fun _ s => output (replyBytes data) s
+
+/-- Return these bytes. -/
+def returnBytes (bs : List Nat) : Tx (List Nat) := fun _ s => output bs s
+
+/-- An argument as the ABI lays it out: a word of the head, or bytes after the
+    head, for which the head has the place. -/
+inductive Arg where
+  | word (x : Nat)
+  | tail (bs : List Nat)
+
+/-- The words of the head, where the next tail starts at `next`. -/
+def Arg.head : List Arg → Nat → List Nat
+  | [], _ => []
+  | .word x :: as, next => x :: head as next
+  | .tail bs :: as, next => next :: head as (next + bs.length)
+
+def Arg.tails : List Arg → List Nat
+  | [] => []
+  | .word _ :: as => tails as
+  | .tail bs :: as => bs ++ tails as
+
+/-- Solidity's `abi.encode`. -/
+def encoded (as : List Arg) : List Nat := wordsBytes (Arg.head as (32 * as.length)) ++ Arg.tails as
+
+/-- The tail of a `bytes`, and of an array of words. -/
+def Arg.ofBytes (bs : List Nat) : Arg := .tail (wordsBytes [bs.length] ++ bs ++ Tx.padding bs.length)
+def Arg.ofWords (ws : List Nat) : Arg := .tail (wordsBytes (ws.length :: ws))
 
 /-- Go on after a call that succeeded. A failed one reverts with its data. -/
 def succeed (r : Bool × List Nat) : Tx Unit := if r.1 then pure () else bubble r.2
