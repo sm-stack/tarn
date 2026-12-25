@@ -35,9 +35,9 @@ and proves its empty return decodes correctly. This standalone package needs nei
 optimizer, generates the witnesses of `tests/erc20`, `tests/router` and
 `tests/factory` where they are, since none is checked in, and runs
 `lake build` in `bridges/ethlib/` and in `bridges/ethlib/examples/`. These
-include [regression tests](examples/BridgeExamples/Examples.lean) and 266 axiom
-checks using `#guard_msgs`: 189 of [the bridge](AxiomsCheck.lean) and 77 of
-[the examples](examples/ExamplesCheck.lean) at Osaka, and 35 and 6 at
+include [regression tests](examples/BridgeExamples/Examples.lean) and 268 axiom
+checks using `#guard_msgs`: 191 of [the bridge](AxiomsCheck.lean) and 77 of
+[the examples](examples/ExamplesCheck.lean) at Osaka, and 37 and 6 at
 Glamsterdam ([bridge](AxiomsCheckGlamsterdam.lean),
 [examples](examples/ExamplesCheckGlamsterdam.lean)). It then runs
 `lake env leanchecker --fresh --verbose` over the entire stateless and
@@ -655,7 +655,7 @@ picks the calls, and asks that it hold of the messages of the run.
 
 | Theorem | What it proves |
 | --- | --- |
-| `upheld_message` | Every message leaves `I` true of the contract's storage if it finds it so, whoever sends it, at any depth, and if it fails |
+| `upheld_message` | A message leaves `I` true of the contract's storage if it finds it so, whoever sends it and also if it fails, where each message to the contract inside of it is `Picked` |
 | `upheld_frame` | So does a frame of the contract that succeeds |
 
 `Picked` is what is asked of each message to the contract: `Carries`, `ok` of

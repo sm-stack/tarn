@@ -2395,7 +2395,8 @@ premise.
 The theorems above are about one frame, and about the answers of other
 contracts they say nothing. An invariant of the storage needs more: whoever is
 called may call back in. With `--invariant` the audit also proves that an
-invariant of your Spec lasts through all of that in EthLib:
+invariant of your Spec lasts through that in EthLib, as long as each call that
+comes back in is one that the Spec covers:
 
 ```sh
 tarn audit --ethlib --invariant SafeSpec.Safe.open_upheld
@@ -2420,7 +2421,7 @@ writes `EthlibInvariant.lean` beside `EthlibAudit.lean`, with two theorems:
 
 | Theorem | What it says |
 | --- | --- |
-| `invariant_message` | Any message of EthLib, whoever sends it and however deep it calls, leaves `I` true of the contract's storage if it finds it so. One that fails does too |
+| `invariant_message` | A message of EthLib, whoever sends it, leaves `I` true of the contract's storage if it finds it so and each message to the contract inside of it, at any depth, is `Picked`. One that fails does too |
 | `invariant_frame` | So does a frame of the contract that succeeds |
 
 Nothing is assumed of the other contracts. The premises are about the messages
@@ -2432,8 +2433,11 @@ there and that the message creates none at its address. `--ethlib=assume` has no
 such theorems, since its premises would be asked of every frame inside.
 
 The audit prints the invariant's theorem and the one about messages. Read what
-`ok` says there: one that holds of no call makes both empty. A Spec shows that it
-is not, as `sites_hold` does for Morpho Blue.
+`ok` says there: one that holds of no call makes both empty. A Spec can show that
+its predicate can be met. For Morpho Blue `sites_hold` shows it for one concrete
+hash function, a toy (`parity`). That real calls meet it under EthLib's
+Keccak-256 has not been evaluated, so that is for you to check of the slots of
+your market and accounts.
 
 The audit refuses a Spec that reaches a module of any package but yours, Tarn,
 the bridge with its EthLib and the Lean toolchain, directly or through another
