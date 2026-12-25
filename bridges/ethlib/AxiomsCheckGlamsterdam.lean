@@ -5,6 +5,7 @@ import Bridge
 import Bridge.Create
 import Bridge.Drive
 import Bridge.Template
+import Bridge.Upheld
 import Bridge.RecoverExample
 
 open Osaka Osaka.Tx EthLib.Execution.Evm
@@ -119,6 +120,14 @@ example {e z : Evm .glamsterdam Nat} {r : Tarn.Tx.Run} (ag : Agree e z r) := ag.
 /-- info: 'Osaka.Tx.invariant_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Osaka.Tx.invariant_sound
+
+/-- info: 'Osaka.Tx.upheld_message' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.upheld_message
+
+/-- info: 'Osaka.Tx.upheld_frame' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Osaka.Tx.upheld_frame
 
 /-- info: 'Osaka.Tx.locked_run' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in

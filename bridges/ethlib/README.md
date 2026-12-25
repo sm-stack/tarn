@@ -645,6 +645,29 @@ The head of the file lists every premise. The main ones are `Started`,
 child, that the hash of its runtime is not that of empty code. A creation with
 value, one by CREATE and what happens to the child afterwards are not covered.
 
+### An invariant of some calls
+
+`Template.invariant_run` takes `Keeps I`, which is about every call there is. A
+contract with mappings keeps an invariant only for calls whose slots are apart.
+[Upheld](Bridge/Upheld.lean) takes `Upholds ok I entry` of
+[Spec/Upholds](../../formal/Tarn/Tx/Spec/Upholds.lean), where the predicate `ok`
+picks the calls, and asks that it hold of the messages of the run.
+
+| Theorem | What it proves |
+| --- | --- |
+| `upheld_message` | Every message leaves `I` true of the contract's storage if it finds it so, whoever sends it, at any depth, and if it fails |
+| `upheld_frame` | So does a frame of the contract that succeeds |
+
+`Picked` is what is asked of each message to the contract: `Carries`, `ok` of
+the call that the message is (`calledBy`) and, for code that calls ecrecover,
+`Natives`. In `calledBy` the hash is EthLib's. Of other contracts nothing is
+asked. The entry is cut down to the calls that `ok` picks, and the rest is
+`invariant_sound` of `Reentry`.
+
+At Glamsterdam `Template` needs `Modest`, which no scan with closed calls
+proves. `Tiny` asks the same only of frames with `Native`, so here the scan
+proves it for code that calls ecrecover too, if it creates no contract.
+
 ### A vault under a lock
 
 [Vault](examples/BridgeExamples/Vault.lean) applies this to the ether vault of
