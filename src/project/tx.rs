@@ -252,15 +252,27 @@ fn order_hint(methods: usize) -> Option<String> {
 /// Build `modules` and run one step of TxProbe.lean on them, in one Lean
 /// process that imports nothing of the project itself.
 pub(super) fn probe(modules: &[&str], step: &str) -> Result<String> {
-    let lib = include_str!("TxProbe.lean").replace("-- @INSTANCES@\n", include_str!("Instances.lean"));
-    script("TxProbe.lean", &lib, &[&["+Tarn.Tx.Dispatch"], modules].concat(), step)
+    script("TxProbe.lean", &lib(), &[&["+Tarn.Tx.Dispatch"], modules].concat(), step)
+}
+
+fn lib() -> String {
+    include_str!("TxProbe.lean").replace("-- @INSTANCES@\n", include_str!("Instances.lean"))
+}
+
+/// The file that runs one step of TxProbe.lean.
+pub(super) fn probing(step: &str) -> String {
+    stepped(&lib(), step)
+}
+
+fn stepped(lib: &str, step: &str) -> String {
+    format!("{lib}\n#eval ({step} : IO Unit)\n")
 }
 
 /// Builds `modules`, then runs `step` after the Lean source `lib`.
 pub(super) fn script(name: &str, lib: &str, modules: &[&str], step: &str) -> Result<String> {
     progress::lake_build(modules)?;
     let path = format!(".lake/{name}");
-    write_changed(&path, &format!("{lib}\n#eval ({step} : IO Unit)\n"))?;
+    write_changed(&path, &stepped(lib, step))?;
     let out = run_command(Command::new("lake").args(["env", "lean", &path]))?;
     Ok(String::from_utf8(out)?)
 }
