@@ -11,8 +11,13 @@
      `good`: it did not fail.
    - `back`, `carries`: a message to the contract runs its code (`Carries`).
    - `scanned`, `child`: the code passes the scan. One with a closed
-     STATICCALL does not, and then `Matches` and `Discipline` have to be
-     given to `locked_run` of `Reentry` itself.
+     STATICCALL of anything but ecrecover does not, and then `Matches` and
+     `Discipline` have to be given to `locked_run` of `Reentry` itself.
+   - `native`, `signs`, `natives`: only for code that calls ecrecover
+     (`calls`). The frame, and each one that comes back to the contract, finds
+     the precompile at address 1 (`Native`), and the chain function answers as
+     it does (`Signs`). From Glamsterdam on such code has to be `Modest` too,
+     which only the scan without closed calls proves.
    - `blank`: where the scan lets an EXTCODECOPY pass (`copies`), the chain
      function of the call has no code at any address.
    - `covered`: the call meets the condition `fits` of the bytecode theorem,
@@ -44,7 +49,7 @@ variable {fork : Fork} {Meter : Type} [GasMeter Meter] [LawfulGasMeter Meter] [E
   [Late fork] [Metered fork Meter]
 
 variable {ms : List External.Method} {receive : Option External.Entry} {miss : External.Entry}
-  {lock : Nat} {I : Own → Prop} {copies : Bool} {fits : TxCall → Prop} {code : List Nat}
+  {lock : Nat} {I : Own → Prop} {copies calls : Bool} {fits : TxCall → Prop} {code : List Nat}
   {cd : TxCall} {s : Own} {msg : Message fork} {t : TransactionState} {u : Substate} {g : Nat} {z : Evm fork Meter}
 
 /-! ### From the methods to the entry
@@ -95,15 +100,19 @@ theorem locked_run {post : List Nat → Own → Prop} [Modest fork Meter code] [
     (empty : ∀ f, receive = some f → Locks lock f) (other : Locks lock miss)
     (runs : ∀ cd s, fits cd → Runs cd s code (External.route ms receive miss cd s))
     (fit : ∀ cd : TxCall, (copies = false → cd.chain.codeAt (cd.self % 2^160) = code) → fits cd)
-    (scanned : Scanned copies code fork) (blank : copies = true → ∀ a, cd.chain.codeAt a = [])
+    (scanned : Scanned copies code fork (calls := calls)) (blank : copies = true → ∀ a, cd.chain.codeAt a = [])
     (ex : Started cd s code msg t u g z) (covered : fits cd) (good : z.error = none)
     (back : ∀ {c m c' m'}, Sent (start (Meter := Meter) msg t u g) c m → Inner c m c' m' →
       Aimed msg.currentTarget c' m' → Carries code m')
     (source : Run.wp (Locked lock) (External.route ms receive miss cd s) fun
-      | .returns out p => post out p | .raw .. | .destroys .. => False | .reverts _ | .halts => True) :
+      | .returns out p => post out p | .raw .. | .destroys .. => False | .reverts _ | .halts => True)
+    (native : calls = true → Native (start msg t u g) z := by nofun)
+    (signs : calls = true → Signs cd.chain := by nofun)
+    (natives : calls = true → ∀ {c m c' m'}, Sent (start (Meter := Meter) msg t u g) c m → Inner c m c' m' →
+      Aimed msg.currentTarget c' m' → Natives c' m' := by nofun) :
     ∃ out p, post out p ∧ SameOutcome (.returns out) z ∧ World msg.currentTarget p z.state z.substate :=
   returned ex good (Tx.locked_run small runs (locks methods empty other)
-    (ex.outer scanned blank fit covered back) good source)
+    (ex.outer scanned blank fit covered back native signs natives) good source)
 
 /-- While the lock is taken, no message changes the storage of the contract
     or logs in its name, whoever sends it. -/
@@ -113,15 +122,16 @@ theorem locked_sound {b : Address} {c child : Evm fork Meter} [Modest fork Meter
     (empty : ∀ f, receive = some f → Locks lock f) (other : Locks lock miss)
     (runs : ∀ cd s, fits cd → Runs cd s code (External.route ms receive miss cd s))
     (fit : ∀ cd : TxCall, (copies = false → cd.chain.codeAt (cd.self % 2^160) = code) → fits cd)
-    (scanned : Scanned copies code fork) (run : ChildRun c msg child)
+    (scanned : Scanned copies code fork (calls := calls)) (run : ChildRun c msg child)
     (carries : ∀ {c' msg'}, Inner c msg c' msg' → Aimed b c' msg' → Carries code msg')
     (aim : Aimed b c msg ∨ msg.currentTarget ≠ b) (spares : Spares b msg c.state)
-    (taken : (c.state.getTransientStorage b (U256.toBeBytes (BitVec.ofNat 256 lock))).toNat = 1) :
+    (taken : (c.state.getTransientStorage b (U256.toBeBytes (BitVec.ofNat 256 lock))).toNat = 1)
+    (natives : calls = true → ∀ {c' msg'}, Inner c msg c' msg' → Aimed b c' msg' → Natives c' msg' := by nofun) :
     (∀ k, child.state.getStorage b k = c.state.getStorage b k) ∧
     (∀ k, child.state.getTransientStorage b k = c.state.getTransientStorage b k) ∧
     (child.error = none → own b child.substate = []) := by
   obtain ⟨still,logs⟩ := Tx.locked_sound small runs (locks methods empty other) run
-    (fun inner aim => plain_faithful scanned fit (carries inner aim)) aim spares
+    (fun inner aim => plain_faithful scanned fit (carries inner aim) fun on => natives on inner aim) aim spares
     (by change (c.state.getTransientStorage b _).toNat % W = 1; rw [taken]; rfl)
   exact ⟨still.slot,still.temp,logs⟩
 
@@ -133,17 +143,21 @@ theorem invariant_run {post : List Nat → Own → Prop} [Modest fork Meter code
     (empty : ∀ f, receive = some f → Keeps I f) (other : Keeps I miss)
     (runs : ∀ cd s, fits cd → Runs cd s code (External.route ms receive miss cd s))
     (fit : ∀ cd : TxCall, (copies = false → cd.chain.codeAt (cd.self % 2^160) = code) → fits cd)
-    (scanned : Scanned copies code fork) (blank : copies = true → ∀ a, cd.chain.codeAt a = [])
+    (scanned : Scanned copies code fork (calls := calls)) (blank : copies = true → ∀ a, cd.chain.codeAt a = [])
     (ex : Started cd s code msg t u g z) (covered : fits cd) (good : z.error = none)
     (back : ∀ {c m c' m'}, Sent (start (Meter := Meter) msg t u g) c m → Inner c m c' m' →
       Aimed msg.currentTarget c' m' → Carries code m')
     (before : I s)
     (source : Run.wp (Preserves I) (External.route ms receive miss cd s) fun
-      | .returns out p => post out p | .raw .. | .destroys .. => False | .reverts _ | .halts => True) :
+      | .returns out p => post out p | .raw .. | .destroys .. => False | .reverts _ | .halts => True)
+    (native : calls = true → Native (start msg t u g) z := by nofun)
+    (signs : calls = true → Signs cd.chain := by nofun)
+    (natives : calls = true → ∀ {c m c' m'}, Sent (start (Meter := Meter) msg t u g) c m → Inner c m c' m' →
+      Aimed msg.currentTarget c' m' → Natives c' m' := by nofun) :
     (∃ out p, post out p ∧ SameOutcome (.returns out) z ∧ World msg.currentTarget p z.state z.substate) ∧
     I (seen msg.currentTarget z.state) := by
   have inv := keeps same methods empty other
-  have outer := ex.outer scanned blank fit covered back
+  have outer := ex.outer scanned blank fit covered back native signs natives
   refine ⟨returned ex good (keeps_run runs inv outer good source),?_⟩
   obtain ⟨x,hx,ended⟩ := keeps_run runs inv outer good (inv.ends cd s before)
   rw [run_message ⟨g,start_held ..,ex.eth⟩] at ended
@@ -161,12 +175,14 @@ theorem invariant_sound {b : Address} {c child : Evm fork Meter} [Modest fork Me
     (empty : ∀ f, receive = some f → Keeps I f) (other : Keeps I miss)
     (runs : ∀ cd s, fits cd → Runs cd s code (External.route ms receive miss cd s))
     (fit : ∀ cd : TxCall, (copies = false → cd.chain.codeAt (cd.self % 2^160) = code) → fits cd)
-    (scanned : Scanned copies code fork) (run : ChildRun c msg child)
+    (scanned : Scanned copies code fork (calls := calls)) (run : ChildRun c msg child)
     (carries : ∀ {c' msg'}, Inner c msg c' msg' → Aimed b c' msg' → Carries code msg')
     (aim : Aimed b c msg ∨ msg.currentTarget ≠ b) (spares : Spares b msg c.state)
-    (before : I (seen b c.state)) : I (seen b child.state) :=
+    (before : I (seen b c.state))
+    (natives : calls = true → ∀ {c' msg'}, Inner c msg c' msg' → Aimed b c' msg' → Natives c' msg' := by nofun) :
+    I (seen b child.state) :=
   Tx.invariant_sound runs (keeps same methods empty other) run
-    (fun inner aim => plain_faithful scanned fit (carries inner aim)) aim spares before
+    (fun inner aim => plain_faithful scanned fit (carries inner aim) fun on => natives on inner aim) aim spares before
 
 /-! ### A factory
 
@@ -215,20 +231,22 @@ theorem factory_run {entry : TxCall → Own → Run} {post : Nat → Nat → Lis
       cd'.sender % 2^160 = cd.self % 2^160 → (∀ k : U256, s₀.slot k.toNat % W = 0) →
       ∃ p, returnedBytes (out cd' s₀) = some (runtime,p) ∧ ∀ k : U256, p.slot k.toNat % W = left k.toNat)
     (real : ∀ b, bytes b = runtime → keccak256 b ≠ EMPTY_CODE_HASH) (child : Scanned kids init fork)
-    (runs : Runs cd s code (entry cd s)) (scanned : Scanned copies code fork)
+    (runs : Runs cd s code (entry cd s)) (scanned : Scanned copies code fork (calls := calls))
     (blank : copies = true → ∀ a, cd.chain.codeAt a = [])
     (ex : Started cd s code msg t u g z) (good : z.error = none)
     (source : ∀ P : Nat → Nat → Prop, (entry cd s).wp (Gives init P) fun
       | .returns out p => ∃ salt addr, P salt addr ∧ post salt addr out p
-      | .raw .. | .destroys .. => False | .reverts _ | .halts => True) :
+      | .raw .. | .destroys .. => False | .reverts _ | .halts => True)
+    (native : calls = true → Native (start msg t u g) z := by nofun)
+    (signs : calls = true → Signs cd.chain := by nofun) :
     ∃ salt addr out p, post salt addr out p ∧
       SameOutcome (.returns out) z ∧ World msg.currentTarget p z.state z.substate ∧
       addr = create2At cd.chain.hash (cd.self % 2^160) salt init ∧
       ∃ (e f : Evm fork Meter) (a : Address) (code : ByteArray), Reach (start msg t u g) e ∧ Reach e f ∧
         addr = a.toU256.toNat ∧ ¬ Occupied a e.state ∧ codeOf f.state a = .ok code ∧ bytes code = runtime ∧
         ∀ k : U256, (f.state.getStorage a (U256.toBeBytes k)).toNat = left k.toNat := by
-  have agree := no_oog_forgery (ex.execution scanned blank) runs
-    (Modest.small ex.bytesEq ⟨g,start_held ..,ex.eth⟩) (ex.guarded scanned) good
+  have agree := no_oog_forgery (ex.execution scanned blank native signs) runs
+    (Modest.small ex.bytesEq ⟨g,start_held ..,ex.eth⟩) (ex.guarded scanned native) good
   obtain ⟨out,p,⟨salt,addr,⟨at_,e,f,rest⟩,done⟩,output,world⟩ := returned ex good
     (agree.wp_along (source fun salt addr => addr = create2At cd.chain.hash (cd.self % 2^160) salt init ∧
       ∃ (e f : Evm fork Meter) (a : Address) (code : ByteArray), Reach (start msg t u g) e ∧ Reach e f ∧
