@@ -381,7 +381,7 @@ fn random_calls_agree_with_the_model() {
     series(create);
 }
 
-/// The limit is made up: the one of EIP-170 is far above 3,211 B. Under the
+/// The limit is made up: the one of EIP-170 is far above 3,238 B. Under the
 /// first the layouts for gas fit once they share code that calls run through,
 /// and under the second only those for size do. What such a layout costs a call,
 /// the masks that it computes included, is part of what the build says.
@@ -392,12 +392,12 @@ fn a_pool_over_its_limit_agrees_with_the_model_for_the_gas_it_says() {
     let plain = series(|fee| placed(&runtime, fee));
     let build = |limit: usize| lean("pool", &format!("under-{limit}"), &format!("--runs 2000 --fit {limit}"));
     let [first, second] = std::thread::scope(|s| {
-        [3040, 2950].map(|limit| s.spawn(move || build(limit))).map(|built| built.join().expect("a build"))
+        [3040, 2860].map(|limit| s.spawn(move || build(limit))).map(|built| built.join().expect("a build"))
     });
     assert!(!first.said.contains("layouts for size") && second.said.contains("again from the layouts for size"));
     assert!(!first.said.contains("of it for the layout") && second.said.contains("of it for the layout"), "{}", second.said);
 
-    for (built, limit) in [(first, 3040), (second, 2950)] {
+    for (built, limit) in [(first, 3040), (second, 2860)] {
         let shared = series(|fee| placed(&built.code, fee));
 
         assert!(runtime.len() > limit && built.code.len() <= limit, "{}", built.said);

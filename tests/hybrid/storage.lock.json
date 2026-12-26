@@ -35,4 +35,10 @@
    "offset": 0,
    "name": "allowed",
    "mappingBase": 5,
-   "bytes": 32}]}
+   "bytes": 32},
+  {"type": "address",
+   "slot": 6,
+   "offset": 0,
+   "name": "handler",
+   "mappingBase": null,
+   "bytes": 20}]}

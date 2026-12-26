@@ -297,23 +297,41 @@ gets calldata shorter than a selector. `receive` takes any value, `fallback`
 only with `@[payable]`. Both are `Tx Unit` or `Tx (List Nat)` without
 arguments. Without them the rest reverts, empty calldata with value too.
 The reader tests one key for each method, the selector with bit 32 set for
-short calldata, so `fallback` stands once in the code. `encodedCall` holds
+short calldata. `encodedCall` holds
 with either part, `route_empty` and `route_miss` say when they run.
 
-`tx_dispatch entry [f, g, ..] hybrid k` asks for the first `k` methods in the
-order given, as a table does by default, and finds the others by halves of
-their selectors, down to leaves of three. `receive` can follow, `fallback`
-cannot: each leaf would end in the whole of it. The statement does not know of
-it. `entry` is `dispatch` or `route` over `entry.methods` as always, and
-`entry.methods.split` proves that the search runs as the table, by
-[`tree_split`](ExternalProof.lean): a comparison with any number leaves the
-methods on its side. It rests on no order of the selectors and on no claim
-that they differ. The reader then takes `<` as it takes any test, so no rule
-of the checker is new. On the 32 methods of
-[tests/wide](../../../tests/wide/README.md#a-hybrid-table) the last ones cost
-up to 483 gas less, and the first few that are no longer asked for in turn up
-to 67 more. So the order of the list still matters: the methods called most
-go first, and `k` is how many of them there are.
+The order of the list says nothing of gas. The reader takes the table as it is
+written, and the build puts it in an order of its own:
+[`ask.rs`](../../../src/project/ask.rs) proposes one from the selectors and the
+weights, `arrange` in [Asking](Asking.lean) puts the entry and its graph in it,
+and the witness keeps it as `asks`. The rule has no key in `Tarn.toml`:
+
+| Methods | Order |
+| --- | --- |
+| up to 5 | that of the source |
+| 6 to 13 | the cheapest by `byte_gas * bytes + runs * gas` of the source's, that by weight and halves, by a model of 22 gas for a test and 9.5 bytes for a fork. With `opt = "size"` no fork is worth its bytes |
+| from 14 | halves of the selectors down to leaves of three |
+
+With `[weights]` the heaviest methods come first, as many as the model gains by,
+and the others follow by halves. No build of the source's order is laid out
+beside the new one, so `max_regress` does not bound what a method may cost
+more than there: the first few of a list can cost up to 67 gas more.
+
+`Entry.Same` ties the entry in the new order, `asked`, to `read`, and everything
+after it (`fused`, `tidied`, regions, blocks) starts from `asked`. The proof is
+`asked_same`. `Tables.pairs` follows both tables, keeps what the comparisons
+before a place say of the selector and refuses a place without a method unless
+they rule out each method of the source. A comparison with any number is sound,
+so nothing rests on the order of the selectors. It gives the pairs of arms that
+must be alike, and `same` checks one pair: the arm of `asked` is that of
+`read` with its nodes moved, each node the same over the nodes moved. Large
+arms have a declaration each.
+
+A `fallback` stands once. The table is a `branch` whose ways without a method
+are a `pass`, with the fallback after it. For the blocks `Entry.opened` gives
+each such way the fallback, over the same nodes, and the ways lead to one block
+by `goto`. Where the checker does not follow a new order the build says so in a
+line `[dispatch]` and takes that of the source.
 
 `External.encodedCall_wp` and `encodedRoute_wp` in [Cases](Cases.lean) join
 `encodedCall` with a claim about the method: the runtime, called with the
@@ -1453,9 +1471,9 @@ largest declaration 0.9 GB. Before, single arms took 3.2 GB.
 
 `tx_segments` without a list of names takes the methods' own, with `receive`
 and `fallback`, and `<method>1`, `<method>2` for the blocks after calls.
-`blockNames` in [Segments](Segments.lean) is the one place that says so. In a
-hybrid table the methods come in the order of the search and not in that of
-the list. A block of the table has no such name and goes by its place, as
+`blockNames` in [Segments](Segments.lean) is the one place that says so. A list
+of names is in the order of the table in the source, whatever order the code
+asks in. A block of the table has no such name and goes by its place, as
 `program.at<k>`, and so do those that a method is cut into at its checks. A name
 after a call whose code lies in another block, since it reads the reply or what
 memory had, is a second name of that block. `tx_segments` asks for a list where
@@ -1473,9 +1491,9 @@ What the commands define beside the theorems, in the namespace they stand in:
 
 | Command | Names |
 | --- | --- |
-| `tx_segments` | `fused`, `fuses`, `tidied`, `tidies`, `tidy`, `tidyMatch`, `tidyFits`, `tidyCheck<i>`, `upperCheck`, `tries`, `rewriteCheck<i>`, `factsCheck<i>`, `pairsCheck<i>`, `srcGraph`, `midGraph`, `lowGraph`, `idsIndex`, `<block>Block`, `<block>Info`, `<block>Check`, `program`, `program.at<k>Block` and so on, `infos`, `blocksFollow`, `blocksCheck<k>`, `blocksStart`, `checked`, `imageSize`, `bytecode`, and for a [large entry](#a-large-entry) `fusedNamed`, `tidiedGraph`, `tidiedValid`, `codeList`, `codeListed`, `<block>At`, `<block>Part<i>` and `<block>At<i>` |
+| `tx_segments` | `fused`, `fuses`, `tidied`, `tidies`, `tidy`, `tidyMatch`, `tidyFits`, `tidyCheck<i>`, `upperCheck`, `tries`, `rewriteCheck<i>`, `factsCheck<i>`, `pairsCheck<i>`, `srcGraph`, `midGraph`, `lowGraph`, `idsIndex`, `<block>Block`, `<block>Info`, `<block>Check`, `program`, `program.at<k>Block` and so on, `infos`, `blocksFollow`, `blocksCheck<k>`, `blocksStart`, `checked`, `imageSize`, `bytecode`, and for a [large entry](#a-large-entry) `fusedNamed`, `tidiedGraph`, `tidiedValid`, `codeList`, `codeListed`, `<block>At`, `<block>Part<i>` and `<block>At<i>`. In another order than that of the source also `asked`, `askedMatch`, `askedTables`, `askedArms`, `askedOpens`, `askedTable`, `askedMoves<i>`, `askedCheck<i>`, `askedSame`, `sourceSame`, and with a `fallback` `opened` and `openedSame` |
 | `tx_encoded_call` | `layoutsOK`, `encodedCall` |
-| `tx_dispatch d` | `d`, and below it `methods`, of a hybrid table `methods.first`, `methods.others`, `methods.leaf<i>` and `methods.split`, `distinct`, `<method>.same`, `link.<method>`, `specialized`, `ap`, `read`, `stdCore`, `run_eq` |
+| `tx_dispatch d` | `d`, and below it `methods`, `distinct`, `<method>.same`, `link.<method>`, `specialized`, `ap`, `read`, `stdCore`, `run_eq` |
 
 They are in `Verified` or in the project's namespace, which no other file
 should add to. Only `bytecode` and `encodedCall` are claims to cite.

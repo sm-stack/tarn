@@ -31,7 +31,7 @@ theorem rejectRewrite : Stretch.rewrite.ok {tries with rewrite := .nil} witness 
 
 /-! ### An arm at a time -/
 
-private def arm (m : Match) (b : Entry) (i : Nat) : Bool := (m.arms tidy fused b).getD i false
+private noncomputable def arm (m : Match) (b : Entry) (i : Nat) : Bool := (m.arms tidy fused b).getD i false
 
 /-- The table with its third arm in the place of the second too. -/
 private def swapped : Flow → Flow
@@ -50,9 +50,13 @@ end Verified
 
 A method with a call has two blocks inside it, `pay1` and `pay2`. A method that
 is called `pay1` too leaves them without a name, and so does an entry with no
-table. Each is refused before anything is proved of the code. -/
+table. Each is refused before anything is proved of the code. The witness has
+its own name here, since that of `Verified` comes with an order for the table
+of 32 methods. -/
 
 namespace Twice
+
+def witness := Verified.witness
 
 @[external "pay(address)(uint256)"]
 def pay (dst : Address) : Tx U256 := tarn_do
@@ -79,11 +83,13 @@ example := both.link.pay1_1
 example := both.pay1.same_1
 
 /-- error: two blocks of Twice.table would be pay1, name the blocks: `states [..]` -/
-#guard_msgs in tx_segments table Verified.code Verified.witness Verified.cuts Verified.states
+#guard_msgs in tx_segments table Verified.code witness Verified.cuts Verified.states
 
 end Twice
 
 namespace Alone
+
+def witness := Verified.witness
 
 def entry : Tx (List Nat) := tarn_do
   let r ← Tx.call 1 0 50000 []
@@ -93,6 +99,14 @@ def entry : Tx (List Nat) := tarn_do
 plain_kernel entry
 
 /-- error: Alone.entry has no table of methods to name its arms by, name the blocks: `states [..]` -/
-#guard_msgs in tx_segments entry Verified.code Verified.witness Verified.cuts Verified.states
+#guard_msgs in tx_segments entry Verified.code witness Verified.cuts Verified.states
 
 end Alone
+
+/-! An order is for the table that the build made it for. -/
+namespace Another
+
+/-- error: the order of Twice.table: the table has fewer methods -/
+#guard_msgs in tx_segments Twice.table Verified.code Verified.witness Verified.cuts Verified.states
+
+end Another

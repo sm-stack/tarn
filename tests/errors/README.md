@@ -16,13 +16,13 @@ selector of the name is not in the theorem: Lean computes it in `error!`, and
 `tarn audit` computes it again from the signature.
 
 What an error costs, in gas of the whole transaction, measured by
-`evmrun/tests/errors.rs` on Osaka. The two methods stand one level apart in the dispatcher, which is 22 gas and is taken
-out here:
+`evmrun/tests/errors.rs` on Osaka. The table finds each of the two methods by
+its third test, so none of the difference is the dispatcher's:
 
 | Call | With errors | With no data |
 | --- | ---: | ---: |
-| `withdraw` that succeeds | 35,439 | 35,441 |
-| `withdraw` of too much | 25,696 | 25,666 |
+| `withdraw` that succeeds | 35,401 | 35,402 |
+| `withdraw` of too much | 25,678 | 25,649 |
 
 [Negative.lean](formal/Negative.lean) has the changed codes and the changed
 sources that the checker refuses.

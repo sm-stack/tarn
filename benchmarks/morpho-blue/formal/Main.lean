@@ -664,7 +664,6 @@ tx_dispatch dispatch [supply, withdraw, borrow, repay, supplyCollateral, withdra
   accrueInterest, createMarket, setFee, setAuthorization, setAuthorizationWithSig, setOwner, enableIrm, enableLltv, setFeeRecipient,
   owner, feeRecipient, position, market, isIrmEnabled, isLltvEnabled, isAuthorized, nonce, idToMarketParams,
   domainSeparator]
-  hybrid 8
 
 /-! ### Deployment -/
 

@@ -548,49 +548,6 @@ theorem tree_cons (m : Method) (ms : List Method) (key : Nat) (miss : Entry) :
     tree (m :: ms) key miss =
       (if key = m.selector.toNat then serve m else tree ms key miss : Tx (List Nat)) := rfl
 
-/-! ### A table that splits its selectors -/
-
-theorem tree_append (key : Nat) (miss : Entry) : ∀ as bs : List Method,
-    tree (as ++ bs) key miss = tree as key (tree bs key miss)
-  | [], _ => rfl
-  | a :: as, bs => by rw [List.cons_append,tree,tree,tree_append key miss as bs]
-
-/-- Leaving out methods that the key does not name changes nothing. -/
-private theorem tree_filter {key : Nat} {miss : Entry} {keep : Method → Bool}
-    (named : ∀ m : Method, key = m.selector.toNat → keep m = true) : ∀ ms : List Method,
-    tree (ms.filter keep) key miss = tree ms key miss
-  | [] => rfl
-  | m :: ms => by
-    by_cases h : key = m.selector.toNat
-    · rw [List.filter_cons_of_pos (named m h),tree,tree,ite_eq_left h,ite_eq_left h]
-    · by_cases k : keep m = true
-      · rw [List.filter_cons_of_pos k,tree,tree,tree_filter named ms]
-      · rw [List.filter_cons_of_neg k,tree,ite_eq_right h,tree_filter named ms]
-
-/-- One comparison leaves the methods on its side of `p`. -/
-theorem tree_split {ms lo hi : List Method} {miss : Entry} (key p : Nat)
-    (hl : ms.filter (fun m => decide (m.selector.toNat < p)) = lo)
-    (hh : ms.filter (fun m => decide (¬ m.selector.toNat < p)) = hi) :
-    tree ms key miss = if key < p then tree lo key miss else tree hi key miss := by
-  subst hl hh
-  split
-  · exact (tree_filter (fun m h => decide_eq_true (by omega)) ms).symm
-  · exact (tree_filter (fun m h => decide_eq_true (by omega)) ms).symm
-
-/-- The table without doors as `tree`. A selector is read past the end of
-    short calldata, and each method checks the length itself. -/
-theorem dispatch_tree (ms : List Method) :
-    dispatch ms = (Core.callWord 0 >>= fun x => selector x >>= fun key => tree ms key (throw [])) := by
-  induction ms with
-  | nil => rw [nil]; funext cd s; unfold Core.callWord; rfl
-  | cons m ms ih =>
-    rw [cons,ih]
-    funext cd s
-    unfold Core.callWord
-    show (if _ then _ else _ : Entry) cd s = (tree (m :: ms) _ _ : Entry) cd s
-    rw [tree]
-    split <;> rfl
-
 /-- Empty calldata runs `receive`, with whatever value. -/
 theorem route_empty (ms : List Method) (f miss : Entry) (cd : TxCall) (h : dataSize cd.toCall = 0) :
     route ms (some f) miss cd = f cd := by simp only [route,h,ite_true]

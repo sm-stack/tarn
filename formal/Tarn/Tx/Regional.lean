@@ -1,9 +1,10 @@
-/- Declares the entries of a witness that has a region, and proves that each
-   does what the one before it does. `Sharing` says what they are, and the
+/- Declares the entries of a witness that asks for its methods in another order
+   or has a region, and proves that each does what the one before it does. `Sharing` says what they are, and the
    kernel checks it by `mirror`. `Segments` has the rest: the simpler entry in
    between, and the blocks of the last one. -/
 import Tarn.Tx.Reader
 import Tarn.Tx.Sharing
+import Tarn.Tx.Asking
 
 namespace Tarn.Tx.DAG.Sharing
 open Lean Elab Command
@@ -90,6 +91,37 @@ private partial def compare (read : Name) (a b : Known) (orig : Array (Option Na
   let same := mkIdent (named "Same")
   elabCommand (← `(theorem $same : ($second).Same $(mkCIdent read) := $whole))
   return {b with same := some same}
+
+/-- `asked`, the entry `a` in the order of the build, and that it does what
+    `read` does. The arms are checked about `limit` steps at a time. -/
+def addAsked (read : Name) (a : Entry) (r : Asking.Arranged) (limit : Nat) : CommandElabM Known := do
+  let some arms := r.pairs a | throwError "the order of {read} is not of the same methods"
+  unless arms.length == r.moves.length do throwError "the order of {read} has {arms.length} arms and {r.moves.length} places"
+  let name ← declare `asked r.entry
+  let ((ga,va),(gb,vb)) := (← lookup read,← lookup name)
+  let (match_,tables,pairs) := (mkIdent `askedMatch,mkIdent `askedTables,mkIdent `askedArms)
+  elabCommand (← `(noncomputable def $match_ : Match := ⟨$ga,$gb,.nil,.nil⟩))
+  let o := r.tables
+  literal `askedTables (mkConst ``Asking.Tables)
+    (mkAppN (mkConst ``Asking.Tables.mk) #[toExpr o.first,toExpr o.methods,toExpr o.key,toExpr o.key',toExpr o.front])
+  let (first,second) := (mkCIdent read,mkCIdent name)
+  elabCommand (← `(noncomputable def $pairs := ($tables).pairs $match_ ($first).body ($second).body.opened))
+  let opens ← prove `askedOpens (← `(($second).body.opens))
+  let table ← prove `askedTable (← `(($pairs).any (·.length.ble $(quote arms.length))))
+  let mut proof : Term ← `(Asking.alikes_none)
+  let mut (lo,sum,now) := (0,0,#[])
+  let mut i := 0
+  for (p,_) in arms, f in r.moves, k in [1:arms.length+1] do
+    (now,sum) := (now.push f,sum+p.steps)
+    if sum < limit && k < arms.length then continue
+    let moves := .mkSimple s!"askedMoves{i}"
+    literal moves (toTypeExpr (List Asking.Moves)) (toExpr now.toList)
+    let part ← prove (.mkSimple s!"askedCheck{i}") (← `(Asking.alikes $match_ (($pairs).getD []) $(quote lo) $(mkIdent moves)))
+    proof ← `(Asking.alikes_more (n := $(quote k)) $proof $part rfl)
+    (lo,sum,now,i) := (k,0,#[],i+1)
+  let same := mkIdent `askedSame
+  elabCommand (← `(theorem $same : ($second).Same $first := Asking.asked_same (m := $match_) (o := $tables) $va $vb $opens $table $proof))
+  return {name,value := r.entry,same := some same}
 
 /-- What `Segments` simplifies: `a`, which is `read`, or `joined` with the rest
     once. -/

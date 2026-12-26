@@ -1,7 +1,8 @@
 //! The runtime of tests/hybrid: every method of the table once, those asked
 //! for first and those found by halves, `receive`, and selectors beside those
-//! of the table, which no method takes. Run by `make -C tests/hybrid check`.
-use evmrun::{keccak, load_code, World, TARGET};
+//! of the table, which go to the fallback. Then what the build's model of a table
+//! says of each method, beside the run. Run by `make -C tests/hybrid check`.
+use evmrun::{frames::instructions, keccak, load_code, World, TARGET};
 use revm::context::result::ExecutionResult;
 use revm::primitives::{address, Address, U256};
 
@@ -94,21 +95,98 @@ fn every_method_is_found_and_does_its_own() {
 
 #[test]
 #[ignore = "requires the generated witness, run make -C tests/hybrid check"]
-fn a_selector_of_no_method_reverts() {
+fn a_selector_of_no_method_is_the_fallback() {
+    // Arrange: the handler gives back what it is sent.
     let mut world = world();
+    let handler = address!("00000000000000000000000000000000000000aa");
+    world.deploy(handler, &[0x36, 0x5f, 0x5f, 0x37, 0x36, 0x5f, 0xf3]);
     let known = METHODS.map(selector);
     // Every place where a comparison could take the wrong side is next to a
     // selector of the table: a pivot is one past such a selector.
     let near = known.iter().flat_map(|&s| [s.wrapping_sub(1), s.wrapping_add(1), s ^ 1 << 31, s ^ 1 << 8]);
-    for selector in near.chain([0, 1, u32::MAX]).filter(|s| !known.contains(s)) {
-        for value in [0, 1] {
-            assert_eq!(send(&mut world, ANN, value, &encode(selector, &[n(1); 3])), Err(vec![]), "{selector:08x}");
+    let mut unknown: Vec<Vec<u8>> = near.chain([0, 1, u32::MAX]).filter(|s| !known.contains(s))
+        .map(|selector| encode(selector, &[n(1); 3])).collect();
+    // Calldata too short for a selector is no method's, and not `receive`.
+    unknown.extend([vec![0], vec![0xa9, 0x05, 0x9c]]);
+    for (to, answers) in [(Address::ZERO, false), (handler, true)] {
+        world.set_storage(TARGET, n(6), word(to));
+        for data in &unknown {
+            // Act, Assert
+            let answer = if answers { data.clone() } else { vec![] };
+            assert_eq!(send(&mut world, ANN, 0, data), Ok(answer), "{data:02x?}");
+            assert_eq!(send(&mut world, ANN, 1, data), Err(vec![]), "{data:02x?} with value");
+        }
+        // The selector of a method is that method's, also where it reverts:
+        // without its arguments, and paid where it is not payable.
+        assert_eq!(send(&mut world, ANN, 0, &encode(known[17], &[])), Err(vec![]));
+        assert_eq!(send(&mut world, ANN, 1, &encode(known[17], &[n(1)])), Err(vec![]));
+    }
+}
+
+/// The tests before method `place` and its own, by the `asks` of the witness:
+/// of each whether it is a fork, and the pivot or the selector it asks for.
+fn way(asks: &str, place: usize) -> Vec<(bool, u32)> {
+    fn go(words: &mut dyn Iterator<Item = &str>, place: usize) -> Option<Vec<(bool, u32)>> {
+        let selectors = METHODS.map(selector);
+        match words.next().expect("an order") {
+            "miss" => None,
+            "first" => {
+                let m: usize = words.next().unwrap().parse().unwrap();
+                let rest = go(words, place);
+                let rest = if m == place { Some(vec![]) } else { rest };
+                rest.map(|way| [vec![(false, selectors[m])], way].concat())
+            }
+            "fork" => {
+                let pivot: u32 = words.next().unwrap().parse().unwrap();
+                let (low, high) = (go(words, place), go(words, place));
+                low.or(high).map(|way| [vec![(true, pivot)], way].concat())
+            }
+            word => panic!("{word} in the order"),
         }
     }
-    // Calldata too short for a selector is no method's, and not `receive`.
-    for data in [&[0u8][..], &[0xa9, 0x05, 0x9c], &encode(known[17], &[])] {
-        assert_eq!(send(&mut world, ANN, 0, data), Err(vec![]), "{data:02x?}");
+    let plain = asks.replace(['(', ')', '.'], " ");
+    go(&mut plain.split_whitespace(), place).expect("every method is asked for")
+}
+
+/// `TEST` of src/project/ask.rs: DUP, PUSH4, EQ or LT, PUSH2 and JUMPI.
+const TEST: u64 = 22;
+
+#[test]
+#[ignore = "requires the generated witness, run make -C tests/hybrid check"]
+fn the_model_of_the_table_is_what_a_call_pays() {
+    // Arrange
+    let code = load_code("../tests/hybrid/formal/Witness.hex");
+    let witness = std::fs::read_to_string("../tests/hybrid/formal/Witness.lean").unwrap();
+    let asks = witness.lines().find_map(|line| line.strip_prefix("def asks : Asking.Asks := ")).expect("the build chose an order");
+    let all = instructions(&code);
+    for (place, signature) in METHODS.iter().enumerate() {
+        // Act
+        let (_, profile) = world().transact(ANN, n(0), &encode(selector(signature), &[n(1); 3]));
+
+        // Assert: a test has its number in a PUSH4 and ends in a JUMPI.
+        let ran = profile.by_offset();
+        let mut met: Vec<((bool, u32), u64)> = vec![];
+        for (i, &(pc, _, data)) in all.iter().enumerate().filter(|(_, (_, op, _))| *op == 0x63) {
+            let Some(end) = (i + 1..i + 5).find(|&j| all.get(j).is_some_and(|x| x.1 == 0x57)) else { continue };
+            let Some(kind) = all[i + 1..end].iter().map(|x| x.1).find(|op| [0x10, 0x14, 0x18].contains(op)) else { continue };
+            if !ran.contains_key(&(TARGET, pc)) {
+                continue;
+            }
+            // The selector is copied before the number or after it.
+            let start = if all[i - 1].1 == 0x80 && !all[i + 1..end].iter().any(|x| x.1 == 0x81) { i - 1 } else { i };
+            let gas = all[start..=end].iter().map(|x| ran[&(TARGET, x.0)].exclusive).sum();
+            met.push(((kind == 0x10, u32::from_be_bytes(data.try_into().unwrap())), gas));
+        }
+        let mut told = way(asks, place);
+        let gas: u64 = met.iter().map(|x| x.1).sum();
+        // The last test of a leaf has the selector to itself: no DUP.
+        let last = met.iter().filter(|x| x.1 == TEST - 3).count() as u64;
+        assert!(last <= 1, "{signature}: {met:?}");
+        assert_eq!(gas + 3 * last, TEST * told.len() as u64, "{signature}: {met:?}");
+        // The code may lay a half out in either place.
+        let mut asked: Vec<_> = met.iter().map(|x| x.0).collect();
+        told.sort_unstable();
+        asked.sort_unstable();
+        assert_eq!(asked, told, "{signature}");
     }
-    // A method is paid only where it is payable.
-    assert_eq!(send(&mut world, ANN, 1, &encode(known[17], &[n(1)])), Err(vec![]));
 }

@@ -1507,12 +1507,12 @@ its place.
   after a call `<method>1`, `<method>2` and so on. Where a file of yours refers
   to such a block, give the names yourself with `states [first, second, ..]`,
   one for each block. The compiler tells you if their number is wrong.
-- A call pays for each method that `tx_dispatch` lists before its own, so put
-  those called most first. From about 16 methods on, `hybrid 4` after the list
-  keeps the first four in order and finds the others by halves of their
-  selectors: `tx_dispatch dispatch [..] hybrid 4`, with `receive` after it if
-  there is one. It cannot stand with `fallback`. The theorem is the same. The
-  methods just after the first four can cost a little more, so compare the gas.
+- The build decides in what order the code asks for your methods. From 14
+  methods on it finds them by halves of their selectors, from 6 to 13 where the
+  gas over `optimizer_runs` calls is worth the bytes, and up to 5 it takes the
+  order of the list. The line `[dispatch]` of the build says what it did. To
+  have a method asked for first, give it a weight under `[weights]` in
+  `Tarn.toml`, which counts from 6 methods on. The theorem is the same.
 - `E019` marks source that the stateful reader does not take, and says what to
   write in its place. An error in a method that stands at `tx_dispatch` is at
   the method's name in the list.
@@ -1566,6 +1566,9 @@ A method that is not listed has 1, so `swap` counts here as a hundred calls for
 each call of such a method. Within a method each way that returns counts alike.
 Weights choose between layouts and between places to share. By themselves they
 let no call cost more: that takes `max_regress` or a contract over the limit.
+The order in which the table asks for its methods is apart from that rule. It
+follows the weights from 6 methods on, and a method that is asked for later than
+in the list of the source pays 22 gas for each test before it.
 [tests/weights](../tests/weights/README.md) shows what each of the two keys does.
 `[weights]` is a table, so it goes after the other keys.
 

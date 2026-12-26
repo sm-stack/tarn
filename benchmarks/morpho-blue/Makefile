@@ -23,7 +23,7 @@ CODE := perl -0pe 's{/\*.*?\*/|//[^\n]*}{}gs; s/pragma solidity[^;]*;//g; s/\s+/
 .PHONY: check fetch reference suite compare audit
 
 # The most that the runtime may have without its immutable word. A build that
-# loses the region has 15,135 bytes and would pass for the rest.
+# loses the region has 15,316 bytes and would pass for the rest.
 MOST := 12000
 
 check:

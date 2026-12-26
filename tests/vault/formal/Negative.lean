@@ -75,7 +75,7 @@ theorem rejectOtherSlot : refused depositBlock depositInfo [0x80,0x60,0xb8,0x1c]
 theorem allChecksNeeded : allNeeded fused tidied tidy = true := by decide +kernel
 
 /-- The source with other nodes. -/
-private def with_ (f : Tarn.Kernel.Node → Tarn.Kernel.Node) : DAG.Entry := ⟨fused.nodes.map f,fused.body⟩
+private noncomputable def with_ (f : Tarn.Kernel.Node → Tarn.Kernel.Node) : DAG.Entry := ⟨fused.nodes.map f,fused.body⟩
 private def proposed (a : DAG.Entry) : Bool := tidyOk a tidied tidy
 example : proposed (with_ id) = true := by decide +kernel
 

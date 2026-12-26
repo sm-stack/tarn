@@ -1,23 +1,36 @@
 # A table that is searched by halves
 
-18 methods and a `receive`. `tx_dispatch dispatch [..] hybrid 4 receive topUp`
-in [Main.lean](formal/Main.lean) asks for the first four one after another and
-finds the other 14 by comparisons of the selector. Which half a method is in
-follows from its selector alone. A method with a call and one with a loop are
-among the 14, so arms after a call and the back edge of a loop lie inside a
-leaf.
+18 methods, a `receive` and a `fallback`, as a wallet has them. The list of
+`tx_dispatch` in [Main.lean](formal/Main.lean) says nothing of an order. The
+build asks for the four methods with a weight in [Tarn.toml](Tarn.toml) first,
+the heaviest before the others, and finds the other 14 by comparisons of the
+selector: 5 forks, with two or three methods after the last one. Which half a
+method is in follows from its selector alone. Arms after a call and the back
+edge of a loop lie inside a leaf.
+
+What no method takes runs `handle`, from every leaf. It branches and calls, and
+is in the code once: the table and the fallback are a branch of the source and
+what follows it, and each leaf without a method jumps there.
 
 `Verified.bytecode` and `Verified.encodedCall` are the statements that a table
-without `hybrid` has. The first says that the runtime does what `route` over
-the list `dispatch.methods` does, so the order of the search is nothing to
-read. It says nothing of gas.
+asked in order has. The first says that the runtime does what `route` over the
+list `dispatch.methods` does, so the order of the search is nothing to read. It
+says nothing of gas.
 
 [Negative.lean](formal/Negative.lean) changes a comparison in the runtime: its
 pivot by one, `LT` into `GT`, its jump into that of another branch and the
 place of its operands. The check of the table refuses each and passes the
-original. It also has the tables that `hybrid` refuses. `make check` runs each
-method once in revm, `receive`, and selectors next to those of the table
-([test](../../evmrun/tests/hybrid.rs)).
+original. It also changes the order that the build proposed: two selectors in each
+other's place, a selector that is no method's, a method left out, asked for
+twice or with the arm of another, a pivot that sends a method to the half that
+does not have it, and a leaf or all of them without the fallback. `asked_same`
+takes none of them.
+
+`make check` runs each method once in revm, `receive`, and selectors next to
+those of the table, with a handler and without
+([test](../../evmrun/tests/hybrid.rs)). There the model that the build chooses
+by, 22 gas for each test on the way to a method, is held to what each call pays
+for its tests. One JUMPDEST at the start of a half, 1 gas, is not in the model.
 
 What a search costs beside a table in order is measured on the 32 methods of
-[tests/wide](../wide/README.md#a-hybrid-table).
+[tests/wide](../wide/README.md#in-the-order-of-the-build).

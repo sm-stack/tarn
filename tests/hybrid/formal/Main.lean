@@ -1,7 +1,8 @@
-/- Points that members pass on, in a table of 18 methods with a `receive`. The
-   first four are asked for in the order given and the others found by
-   halves. Among those are a method with a call and one with a loop, whose
-   arms lie inside a leaf. -/
+/- Points that members pass on, in a table of 18 methods with a `receive` and a
+   `fallback`. Tarn.toml gives a weight to four, which are asked for first, and
+   the others are found by halves. Among those are a method with a call and one
+   with a loop, whose arms lie inside a leaf. Every leaf ends in the fallback,
+   which branches and calls and is in the code once. -/
 import Tarn.Tx.Dispatch
 
 open Tarn hiding dispatch
@@ -10,7 +11,8 @@ open Tarn.Tx
 storage! Points {
   owner : Address, total : U256, cap : U256, fee : U256,
   points : Mapping Address U256,
-  allowed : Mapping Address (Mapping Address U256)
+  allowed : Mapping Address (Mapping Address U256),
+  handler : Address
 }
 
 event! Moved (indexed src : Address) (indexed dst : Address) (value : U256)
@@ -34,7 +36,7 @@ def give (who : Address) (value : U256) : Tx Unit := tarn_do
   let new ← held + value
   Points.points.set who new
 
-/-! ### Asked for first -/
+/-! ### With a weight -/
 
 @[external "transfer(address,uint256)(bool)"]
 def transfer (dst : Address) (value : U256) : Tx (List Nat) := tarn_do
@@ -65,7 +67,7 @@ def transferFrom (src dst : Address) (value : U256) : Tx (List Nat) := tarn_do
   Moved.emit src dst value
   return [1]
 
-/-! ### Found by halves -/
+/-! ### Without one -/
 
 @[external]
 def allowance (who spender : Address) : View U256 := Points.allowed.get who spender
@@ -158,7 +160,16 @@ def topUp : Tx (List Nat) := tarn_do
   give (Address.ofWord sender) amount
   return []
 
+/-- What no method takes goes to the handler, if there is one. -/
+def handle : Tx (List Nat) := tarn_do
+  let to ← Points.handler.get
+  if to.val = 0 then return []
+  let data ← Tx.calldata
+  let r ← Tx.call to.val 0 (W - 2) data
+  succeed r
+  relay r.2
+
 tx_dispatch dispatch [
   transfer, balanceOf, approve, transferFrom,
   allowance, owner, total, cap, fee, setOwner, setCap, setFee,
-  mint, burn, deposit, cash, sum, twice] hybrid 4 receive topUp
+  mint, burn, deposit, cash, sum, twice] receive topUp fallback handle

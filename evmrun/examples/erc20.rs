@@ -451,7 +451,9 @@ fn random_call(seed: &mut u64, m: &Model) -> Tx {
 // Keep the gate offline, including the revert paths and gas floor.
 const GAS_LIMITS: [(&str, u64); 26] = [
     ("initialize", 89987),
-    ("repeat-init", 23823),
+    // 4 more than in Step 2, which asked for `initialize` first. The build
+    // now finds it by halves of the selectors, like the others.
+    ("repeat-init", 23827),
     ("totalSupply", 23320),
     ("transfer-new", 50985),
     ("transfer-existing", 33885),
