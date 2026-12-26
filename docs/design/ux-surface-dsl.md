@@ -103,10 +103,12 @@ applications and reports the user line and a fix. Scheduling and macro
 expansion can change occurrence counts, so these locations are best
 effort. Diagnostic replay has no role in accepting proofs.
 
-The generated Lake libraries and export commands use 2,000,000 heartbeats,
-a recursion limit of 65,536 and 30 seconds for the reader's kernel check.
-The project fields `max_heartbeats` and `kernel_seconds` override the first
-and last settings. Source files need no option declarations.
+The generated Lake libraries and export commands use 64,000,000 heartbeats and
+a recursion limit of 65,536. Lean's kernel may use 200 million heartbeats for
+each equation of the reader (`addWithin` in `Surface/Read/Link.lean`). Each
+equation is checked in a thread of its own, so the count does not depend on what
+came before, on the machine or on its load. Source files need no option
+declarations.
 
 ## Regression checks
 

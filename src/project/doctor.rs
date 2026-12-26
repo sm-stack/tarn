@@ -142,7 +142,7 @@ fn locate() -> Result<PathBuf> {
         }
         Ok(dir.canonicalize().map_err(|e| format!("check the path of tarn in formal/lakefile.toml ({e})"))?)
     } else if Path::new("Tarn.toml").exists() {
-        let mut project: Project = toml::from_str(&fs::read_to_string("Tarn.toml")?)?;
+        let mut project = Project::parse(&fs::read_to_string("Tarn.toml")?)?;
         if let (Some(url), Some(rev)) = (&project.tarn_git, &project.tarn_rev) {
             project.stored = store::Entry::noted(Path::new(".tarn"), url, rev)?;
         }
@@ -250,6 +250,16 @@ pub(super) fn run() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_key_of_earlier_versions_is_refused_by_name() {
+        for key in ["kernel_seconds", "max_heartbeats"] {
+            let Err(e) = Project::parse(&format!("name = 'sum'\n{key} = 30")) else { panic!("{key}") };
+            assert!(e.to_string().starts_with(&format!("{key} is no setting any more: remove the line")), "{e}");
+        }
+        let Err(e) = Project::parse("name = 'sum'\nkernel_minutes = 1") else { panic!() };
+        assert!(e.to_string().contains("unknown field `kernel_minutes`"), "{e}");
+    }
 
     #[test]
     fn git_package_lakefile() {

@@ -1,7 +1,5 @@
 name = "heap10"
 tarn_path = "../../../.."
-max_heartbeats = 24000000
-kernel_seconds = 120
 [[test]]
 name = "ten"
 selector = "1d1d15d4"

@@ -1,8 +1,6 @@
 name = "stress"
 entry = "stress"
 tarn_path = "../../../.."
-max_heartbeats = 16000000
-kernel_seconds = 120
 [build]
 inline = "never"
 

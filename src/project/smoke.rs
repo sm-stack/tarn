@@ -821,10 +821,7 @@ revert = ""
         let mut config = fs::read_to_string(&manifest).unwrap();
         config.truncate(config.find("[[test]]").unwrap());
         assert!(!config.contains("signatures"));
-        config = config.replace(
-            "entry = \"add\"",
-            "max_heartbeats = 2200000\nkernel_seconds = 35",
-        );
+        config = config.replace("entry = \"add\"", "");
         fs::write(manifest, config + tests).unwrap();
         let main = dir.join("src/Main.lean");
         fs::write(&main, source).unwrap();
@@ -832,10 +829,6 @@ revert = ""
         run(&["check"]);
         let log = run(&["test"]);
         assert!(!dir.join(".tarn/out/bundle.json").exists());
-        let lake = fs::read_to_string(dir.join(".tarn/lakefile.toml")).unwrap();
-        assert!(
-            lake.contains("maxHeartbeats = 2200000") && lake.contains("tarn.kernelSeconds = 35")
-        );
         run(&["build", "--fast"]);
         let profile = run(&["test", "--profile"]);
         let proof = run(&["build", "--proof-only"]);
@@ -1467,7 +1460,7 @@ fn code_over_the_size_limit_is_for_measuring_only() {
     let manifest = dir.join("Tarn.toml");
     let mut text = fs::read_to_string(&manifest).unwrap();
     text.truncate(text.find("[[test]]").unwrap());
-    text.push_str("max_heartbeats = 12000000\n[build]\nsplit = \"never\"\n[[test]]\nname = \"bound\"\nselector = \"771602f7\"\nargs = [2, 4096]\nrevert = \"\"\n");
+    text.push_str("[build]\nsplit = \"never\"\n[[test]]\nname = \"bound\"\nselector = \"771602f7\"\nargs = [2, 4096]\nrevert = \"\"\n");
     fs::write(&manifest, text).unwrap();
     let out = dir.join(".tarn/out");
     let has = |name: &str| out.join(name).exists();
@@ -1576,9 +1569,7 @@ def add (a b : Word) : May Word := kernel_do
     let mut text = fs::read_to_string(&manifest).unwrap();
     text.truncate(text.find("[[test]]").unwrap());
     text.push_str(&format!(
-        r#"max_heartbeats = 12000000
-kernel_seconds = 120
-[build]
+        r#"[build]
 split = "auto"
 # The fixture declares every cut with @[internal]. Keep the ABI entry in Main.
 frames = []
@@ -5116,7 +5107,7 @@ fn h3_static_split_without_workload() {
     )
     .unwrap();
     fs::write(dir.join("Tarn.toml"), format!(
-        "name='pair'\nentry='tablePair'\ntarn_path='{}'\nmax_heartbeats=32000000\n[build]\nsplit='auto'\n",
+        "name='pair'\nentry='tablePair'\ntarn_path='{}'\n[build]\nsplit='auto'\n",
         root.display()
     )).unwrap();
     let log = tarn(dir, &["build", "--no-verify", "--opt-jobs", "2"], true);

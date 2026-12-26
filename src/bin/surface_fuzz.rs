@@ -544,7 +544,7 @@ fn run(bin: &Path, root: &Path, seed: u64, options: &Options, verified: &mut u64
     fs::write(
         dir.join("Tarn.toml"),
         format!(
-            "name = \"sample\"\ntarn_path = {}\nbounded_layout = true\nmax_heartbeats = 24000000\nkernel_seconds = 120\n{frames}",
+            "name = \"sample\"\ntarn_path = {}\nbounded_layout = true\n{frames}",
             toml::Value::String(root.display().to_string())
         ),
     )?;

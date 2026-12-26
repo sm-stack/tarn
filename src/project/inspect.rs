@@ -101,13 +101,7 @@ impl Project {
             .replace("@MODULE@", module)
             .replace("@ENTRY@", &entry)
             .replace("@OFFSET@", &export_offset().to_string())
-            .replace(
-                "@HEARTBEATS@",
-                &self
-                    .max_heartbeats
-                    .unwrap_or(DEFAULT_MAX_HEARTBEATS)
-                    .to_string(),
-            );
+            .replace("@HEARTBEATS@", &MAX_HEARTBEATS.to_string());
         write_changed("Inspect.lean", &source)?;
         let output = run_command(lake_command().args(["env", "lean", "Inspect.lean"]))?;
         println!("Entry {entry}");

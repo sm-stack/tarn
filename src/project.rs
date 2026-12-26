@@ -53,7 +53,9 @@ use std::{
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-const DEFAULT_MAX_HEARTBEATS: u64 = 64_000_000;
+/// Of a whole command in a source or in what Tarn writes for it. The kernel's
+/// limit for one equation is `tarn.kernelHeartbeats` in `Surface/Read/Link.lean`.
+const MAX_HEARTBEATS: u64 = 64_000_000;
 
 /// `optimizer_runs` of a manifest without the key.
 const DEFAULT_RUNS: u64 = 200;
@@ -88,8 +90,6 @@ struct Project {
     name: String,
     #[serde(default = "default_entry")]
     entry: String,
-    max_heartbeats: Option<u64>,
-    kernel_seconds: Option<u64>,
     tarn_path: Option<PathBuf>,
     tarn_git: Option<String>,
     tarn_rev: Option<String>,
@@ -606,6 +606,17 @@ impl Project {
         Ok(checks)
     }
 
+    /// The manifest, with a word on a key that earlier versions had.
+    fn parse(config: &str) -> Result<Self> {
+        toml::from_str(config).map_err(|e| {
+            let text = e.to_string();
+            match ["kernel_seconds", "max_heartbeats"].iter().find(|key| text.contains(&format!("unknown field `{key}`"))) {
+                Some(key) => format!("{key} is no setting any more: remove the line from Tarn.toml. Lean's limits count work now, not time, and need no setting").into(),
+                None => e.into(),
+            }
+        })
+    }
+
     fn open() -> Result<Self> {
         let config = fs::read_to_string(if Path::new("Tarn.toml").exists() {
             "Tarn.toml"
@@ -615,7 +626,7 @@ impl Project {
         .map_err(|e| {
             format!("cannot read Tarn.toml ({e}). Run tarn init <dir> to start a project")
         })?;
-        let mut p: Self = toml::from_str(&config)?;
+        let mut p = Self::parse(&config)?;
         p.validate_cases()?;
         if !valid_name(&p.name) {
             return Err("name must contain only letters, digits, - and _".into());
@@ -679,9 +690,7 @@ impl Project {
         }
         let modules = toml::Value::Array(modules);
         let options = format!(
-            r#"leanOptions = {{ maxHeartbeats = {}, maxRecDepth = 65536, weak.tarn.kernelSeconds = {}, weak.tarn.projectSites = true }}"#,
-            self.max_heartbeats.unwrap_or(DEFAULT_MAX_HEARTBEATS),
-            self.kernel_seconds.unwrap_or(30)
+            r#"leanOptions = {{ maxHeartbeats = {MAX_HEARTBEATS}, maxRecDepth = 65536, weak.tarn.projectSites = true }}"#
         );
         let config = format!(
             r#"name = "contract"
@@ -758,11 +767,7 @@ roots = {roots}
             } else {
                 ""
             })
-            .replace(
-                "@HEARTBEATS@",
-                &self.max_heartbeats.unwrap_or(DEFAULT_MAX_HEARTBEATS).to_string(),
-            )
-            .replace("@SECONDS@", &self.kernel_seconds.unwrap_or(30).to_string())
+            .replace("@HEARTBEATS@", &MAX_HEARTBEATS.to_string())
             .replace("@OFFSET@", &offset.to_string())
             .replace("@ENTRY@", &self.entry)
             .replace("@MODULE@", module)
@@ -794,8 +799,7 @@ roots = {roots}
         let src = template
             .replace("@OFFSET@", &offset.to_string())
             .replace("@PROJECT_ARRAYS@", arrays)
-            .replace("@HEARTBEATS@", &self.max_heartbeats.unwrap_or(DEFAULT_MAX_HEARTBEATS).to_string())
-            .replace("@SECONDS@", &self.kernel_seconds.unwrap_or(30).to_string())
+            .replace("@HEARTBEATS@", &MAX_HEARTBEATS.to_string())
             .replace("@PLAN@", "\"\"")
             .replace("@ENTRY@", &self.entry)
             .replace("@MAIN@", &main);
@@ -859,14 +863,7 @@ roots = {roots}
                 "lean",
                 "-Dweak.tarn.projectSites=true",
                 "-DmaxRecDepth=65536",
-                &format!(
-                    "-DmaxHeartbeats={}",
-                    self.max_heartbeats.unwrap_or(DEFAULT_MAX_HEARTBEATS)
-                ),
-                &format!(
-                    "-Dweak.tarn.kernelSeconds={}",
-                    self.kernel_seconds.unwrap_or(30)
-                ),
+                &format!("-DmaxHeartbeats={MAX_HEARTBEATS}"),
                 &file,
             ])?;
             products()?.save(&stamp)?;

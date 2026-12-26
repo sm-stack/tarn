@@ -1,7 +1,5 @@
 name = "broadcaster"
 tarn_path = "../.."
-kernel_seconds = 240
-max_heartbeats = 32000000
 bounded_layout = true
 
 # Retain shared frames for the compact deployment. Remove this section to compete with inlining.

@@ -13,7 +13,6 @@ generated. Unknown manifest fields are rejected.
 name = "CurveStableSwap"
 tarn_path = "../.."
 bounded_layout = true
-kernel_seconds = 120
 optimizer_runs = 10000
 
 [[bench]]
@@ -43,8 +42,6 @@ above the first `[build]`, `[[bench]]`, or `[[test]]` section.
 | `signatures` | list | Client metadata and `fn` routing for a raw entry (does not enforce dispatch) |
 | `bounded_layout` | bool | Fixes initial loop order and narrows search for large nested loops |
 | `proof_split_segments` | integer | Splits Lean proof files sooner than the default 24 plan segments |
-| `max_heartbeats` | integer | Lean elaboration budget (default 64,000,000) |
-| `kernel_seconds` | integer | Time limit per kernel equation (default 30) |
 
 The 29 [library pins](/verification/auditing#library-pins) are built into
 Tarn. Projects migrating from v0.1.0-beta.1 should remove the old expanded

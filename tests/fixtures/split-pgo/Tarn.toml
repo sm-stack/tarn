@@ -1,8 +1,6 @@
 name = "splitLoop"
 entry = "splitLoop"
 tarn_path = "../../.."
-max_heartbeats = 32000000
-kernel_seconds = 180
 
 [build]
 max_module_bytes = 425

@@ -1,8 +1,6 @@
 name = "tableSums"
 entry = "tableSums"
 tarn_path = "../../.."
-max_heartbeats = 32000000
-kernel_seconds = 180
 
 [build]
 split = "auto"

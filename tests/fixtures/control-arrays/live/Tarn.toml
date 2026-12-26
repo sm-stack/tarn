@@ -1,8 +1,6 @@
 name = "live"
 entry = "live"
 tarn_path = "../../../.."
-max_heartbeats = 48000000
-kernel_seconds = 240
 
 [[test]]
 name = "turns4"

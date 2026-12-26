@@ -1,8 +1,6 @@
 name = "branchless"
 entry = "branchless"
 tarn_path = "../../../.."
-max_heartbeats = 24000000
-kernel_seconds = 180
 [[test]]
 name = "sample"
 args = [5,17,32]

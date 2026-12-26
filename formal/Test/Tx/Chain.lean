@@ -59,7 +59,7 @@ def read (p : U256) : Tx Unit := do
   let u ← Book.words.get r
   Book.c.set (← turns u (← turns t r))
 
-set_option tarn.kernelSeconds 20 in
+set_option tarn.kernelHeartbeats 200000 in
 tx_dispatch dispatch [written, logged, noted, read]
 
 /-- info: 'Test.Tx.Chain.dispatch.stdCore' depends on axioms: [propext, Quot.sound] -/

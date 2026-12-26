@@ -1,6 +1,5 @@
 name = "proof"
 tarn_path = "../../.."
-max_heartbeats = 8000000
 
 [[test]]
 name = "nested words"

@@ -3,7 +3,7 @@ import Tarn.Prelude
 namespace IdiomTest
 open Tarn Tarn.Prelude
 set_option tarn.scalarFrames true
-set_option tarn.kernelSeconds 2
+set_option tarn.kernelHeartbeats 20000
 
 @[internal] def fill (a : Array Nat) (x : Nat) : May (Array Nat) := kernel_do
   let mut a := a
@@ -156,7 +156,7 @@ namespace GuardTest
 open Tarn Tarn.Surface
 set_option tarn.scalarFrames true
 set_option tarn.closedFrames false
-set_option tarn.kernelSeconds 2
+set_option tarn.kernelHeartbeats 20000
 
 def branches (x : Nat) : May (List Nat) := kernel_do
   let mut a := Array.replicate 2 0

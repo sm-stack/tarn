@@ -376,9 +376,9 @@ fn mistakes_in_a_first_contract_get_a_hint_that_works() {
     let log = tarn(&project, &["check"], true);
     assert!(!log.contains("sorry"), "{log}");
 
-    // Zero seconds are too few for any equation.
-    edit("tx_dispatch dispatch", "set_option tarn.kernelSeconds 0\ntx_dispatch dispatch");
-    refused("set_option tarn.kernelSeconds 300");
+    // Ten thousand allocations are too few for the equations of this entry.
+    edit("tx_dispatch dispatch", "set_option tarn.kernelHeartbeats 10\ntx_dispatch dispatch");
+    refused("set_option tarn.kernelHeartbeats 2000000");
 }
 
 #[test]

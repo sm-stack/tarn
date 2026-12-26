@@ -28,7 +28,7 @@ globs = [
   "ArtifactPart61", "ArtifactPart62", "ArtifactPart63", "ArtifactPart64", "ArtifactPart65",
   "ArtifactPart66",
 ]
-leanOptions = { maxHeartbeats = 64000000, maxRecDepth = 65536, weak.tarn.kernelSeconds = 300, weak.tarn.projectSites = true }
+leanOptions = { maxHeartbeats = 64000000, maxRecDepth = 65536, weak.tarn.projectSites = true }
 
 [[lean_lib]]
 name = "Compiled"

@@ -78,7 +78,7 @@ fn signed(text: &str, tx: bool) -> Option<&'static str> {
 /// What a stateful project refuses, by the text of Lean's error, and what to
 /// write instead. A more specific text comes before the one that contains it.
 const TX_HINTS: &[(&str, &[&str], &str)] = &[
-    ("E019", &["did not finish an equation"], "Give the kernel more time: write `set_option tarn.kernelSeconds 300` on the line before tx_dispatch. Helpers need no splitting for this."),
+    ("E019", &["did not finish an equation"], "Give the kernel more work: write `set_option tarn.kernelHeartbeats 2000000` on the line before tx_dispatch. Helpers need no splitting for this."),
     ("E019", &["has type\n  Address\nbut is expected to have type\n  Nat", "has type\n  Nat\nbut is expected to have type\n  Address"], "`caller` returns a word (Nat), and a field or parameter of type address is an Address. Turn the word into one: `owner = Address.ofWord sender`. Where a word is asked for, as in a List Nat, write `owner.val`."),
     ("E019", &["calls itself, and an action cannot"], "A `for` carries each `let mut` from turn to turn."),
     ("E019", &["HAdd U256 Nat", "HSub U256 Nat", "HMul U256 Nat", "HDiv U256 Nat", "HMod U256 Nat", "HAdd Nat U256", "HSub Nat U256", "HMul Nat U256", "HDiv Nat U256", "HMod Nat U256", "Nat Nat (Tx ", "Nat Nat (View ", "Nat Nat (Query "], "Both sides of a checked `+`, `-`, `*`, `/` or `%` are U256. Give a literal its type, and leave .val out: `let c ← old + (1 : U256)`."),
@@ -911,7 +911,7 @@ mod tests {
     fn tx_errors_name_what_to_write() {
         for (error, hint) in [
             ("unsupported Tx primitive h", "tx_inline"),
-            ("Lean's kernel did not finish an equation in 120 s (`set_option tarn.kernelSeconds`). Try splitting the function into smaller `internal` helpers.", "set_option tarn.kernelSeconds 300"),
+            ("Lean's kernel did not finish an equation in 200 million heartbeats (`set_option tarn.kernelHeartbeats`). Try splitting the function into smaller `internal` helpers.", "set_option tarn.kernelHeartbeats 2000000"),
             ("unsupported Tx primitive @throw", "then throw (MyError old)`"),
             ("a revert has no data or that of an error!", "then throw (MyError old)`"),
             ("failed to synthesize instance of type class\n  HAdd U256 Nat (Tx U256)", "old + (1 : U256)"),
