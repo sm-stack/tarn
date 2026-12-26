@@ -627,7 +627,7 @@ partial def discover (a : Entry) (w : Witness) (code : List Nat) (l : Layout) (r
         return ← headed a.nodes w code l h body.binds false s (fun j => do
           let (f,u) ← reach w code l j (some (w.atN h.test))
           let some (x,y) := fork a.nodes w code u h.test | throw s!"loop test at PC {u.pc}, {Gen.state u}"
-          let inner ← discover a w code l role body x none (some (turned w h j))
+          let inner ← discover a w code l role body x none (some (turned w h j)) (kept a.nodes h.ids fs)
           return ({inner with spans := f ++ inner.spans},y)) fun y =>
             discover a w code l role rest y goal turn (kept a.nodes h.ids fs)
       | .alias y j p => do

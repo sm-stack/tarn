@@ -628,6 +628,67 @@ denies .bytes 5 1 11 10 (.fork 2 (.put 13 15 (.done 15)) (.put 14 15 (.done 15))
 denies .read (.slot 12) 13 (.require 15 [1] (.raw 5 13 16 (.done 16))) of loads false on (data 33) [2^64]
 denies .read (.slot 12) 13 (.require 14 [] (.raw 5 13 16 (.done 16))) of loads false on (data 33) [40]
 
+/-! ### A length that is known before a loop
+
+Each turn writes the hash of bytes and starts at PC 1 or 3. That a length is
+below 2^64 is known only from before the loop. It holds in a turn where the
+length is the same word, and not where a turn leaves another one. -/
+
+private def turnNodes : Nodes := nodes 64
+  [.wvar 13,.op .lt [13,1],.num 1,.op .add [13,15],.wvar 17,.op .add [4,17],.wvar 19]
+private def turnWitness : Witness := ⟨turnNodes,List.range turnNodes.length,turnNodes,[],[],[]⟩
+
+/-- A loop with the bytes of a turn: `init` before it, and in a turn how to put
+    the length on the stack and what goes on from the hash. -/
+private structure Turns where
+  init : List Nat
+  size : List Nat
+  goes : List Nat
+  head : Head
+  body : Flow
+
+namespace Turns
+private def code (c : Turns) : List Nat :=
+  let head := c.init.length
+  c.init ++ [0x5b] ++ len ++ [0x81,0x10] ++ P (head+9) ++ [0x57,0x00,0x5b] ++ lead ++ c.size ++ P 32 ++ P 64 ++ [0x37] ++
+    c.size ++ P 64 ++ [0x01,0x5f,0x20] ++ c.goes ++ P 1 ++ [0x90,0x01] ++ P head ++ [0x56]
+private def flow (c : Turns) : Flow := .loop c.head c.body (.finish [])
+
+/-- The spans that the search finds where a turn knows `fs`. -/
+private def find (c : Turns) (fs : List Nat) : Except String (Spans × Joins) := do
+  let search (p : Flow) (x : CState) (turn : Option CState) (fs : List Nat) :=
+    discover ⟨turnNodes,c.flow⟩ turnWitness c.code (layout []) none p x none turn fs
+  let d ← headed turnNodes turnWitness c.code (layout []) c.head c.body.binds false (cut 0 []) (fun j => do
+    let (b,u) ← span turnWitness c.code j none (some c.head.test)
+    let some (x,y) := DAG.fork turnNodes turnWitness c.code u c.head.test | throw "no test"
+    let d ← search c.body x (some (turned turnWitness c.head j)) fs
+    return ({d with spans := (j.pc,b) :: d.spans},y)) fun y => search (.finish []) y none []
+  return (d.spans,d.joins)
+
+private def passes (c : Turns) (d : Spans × Joins) (fs : List Nat) : Bool :=
+  checkFrom none turnNodes turnWitness (layout d.1 d.2) c.code c.flow fs (cut 0 []) none
+/-- The check of the turn alone, as if it knew `fs`. -/
+private def turn (c : Turns) (d : Spans × Joins) (fs : List Nat) : Bool :=
+  let l := layout d.1 d.2
+  ((l.next turnWitness c.code (cut 0 [])).bind l.join).any fun j => (l.next turnWitness c.code j).any fun u =>
+    (DAG.fork turnNodes turnWitness c.code u c.head.test).any fun (a,_) =>
+      checkFrom none turnNodes turnWitness l c.code c.body fs a (some (turned turnWitness c.head j))
+end Turns
+
+/-- As many bytes as word 0 says. -/
+private def same : Turns := ⟨[0x5f],len,[0x81,0x55],⟨13,12,14,16,1,[],[]⟩,
+  .built 64 4 (.raw 5 1 11 (.done 11)) words (.hash 19) (.write false 13 19 (.next [] []))⟩
+/-- As many as word 0 says in the first turn, and then as the last hash says. -/
+private def grows : Turns := ⟨len ++ [0x5f],[0x81],[0x80,0x82,0x55,0x91,0x50],⟨13,12,14,16,1,[17],[1]⟩,
+  .built 64 4 (.raw 5 17 18 (.done 18)) words (.hash 19) (.write false 13 19 (.next [17] [19]))⟩
+
+example : same.passes (found% same.find [1]) [1] = true := by decide +kernel
+-- Nothing is known, or something of another word.
+example : (same.passes (found% same.find [1]) [] || same.passes (found% same.find [1]) [11]) = false := by decide +kernel
+-- All else holds of the turn, and no fact from before the loop is enough.
+example : grows.turn (found% grows.find [17]) [17] = true := by decide +kernel
+example : (grows.passes (found% grows.find [17]) [17] || grows.passes (found% grows.find [17]) [1,17]) = false := by decide +kernel
+
 /-- info: 'Test.Tx.Buffer.out_parts' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms out_parts
 end Test.Tx.Buffer

@@ -159,7 +159,7 @@ def strides (goal : Option CState) (yes : Bool) : Flow → List Nat → CState �
   | .loop h body rest,fs,s => ((l.next w code s).bind fun t => (l.join t).bind fun j =>
       cond (headOk g w h body.binds t j && (body.still || (body.deaf && rest.deaf)))
         ((l.next w code j).bind fun u => (fork g w code u h.test).bind fun x =>
-          cond (checkFrom arms g w l code body [] x.1 (some (turned w h j))) (some (kept g h.ids fs,x.2)) none) none).toList
+          cond (checkFrom arms g w l code body (kept g h.ids fs) x.1 (some (turned w h j))) (some (kept g h.ids fs,x.2)) none) none).toList
   | .alias y j _,fs,s =>
     ((rename g w s y j) ++ (l.next w code s).toList.flatMap fun t => rename g w t y j).map fun t => (kept g [j] fs,t)
   | .built base start b xs o _,fs,s =>
@@ -443,7 +443,7 @@ partial def Found.of (most : Nat) (arms : List Arm) (g : Nodes) (w : Witness) (l
     let j ← l.join t
     let u ← l.next w code j
     let (a,_) ← DAG.fork g w code u h.test
-    on (span j + (← Found.of most arms g w l code (some (turned w h j)) body [] a).total)
+    on (span j + (← Found.of most arms g w l code (some (turned w h j)) body (kept g h.ids fs) a).total)
   | .require .. | .read .. | .write .. | .log .. | .arg .. | .recover .. | .ask .. | .look .. | .create .. | .code ..
   | .reply .. | .alias .. => on 0
   | .built _ _ _ _ (.log _) _ | .built _ _ _ _ (.hash _) _ | .built _ _ _ _ (.ask _ _) _ => on 0

@@ -1671,9 +1671,12 @@ the call. [Narrow](Narrow.lean) carries the nodes that are known to be below:
 by a test against a constant, by CALLER or ADDRESS, or as the address of a
 creation. `checkFrom` in [Flow](Flow.lean) passes them on, and `ask` takes the
 address of a node on the list as it is, and the length of
-[bytes](#bytes-in-a-callback) only of one. The list is empty where a method or
-the body of a loop begins, and a node leaves it when a word is bound that it
-may read.
+[bytes](#bytes-in-a-callback) only of one. The list is empty where a method
+begins, and a node leaves it when a word is bound that it may read. A turn of
+a loop starts with what was known before the loop, less the nodes that may
+read the index or a carried word: `loop_ok` gives a turn an environment that
+differs from the one before the loop in those words alone. A turn that adds a
+word to a list starts with nothing.
 
 ### Each rule, its mutant and its users
 

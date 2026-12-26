@@ -346,8 +346,8 @@ theorem loop_ok {g w code cd} {ex : Extra} {h : Head} {ids s t back a b z} {body
       Resume w.low code cd {ex with ret := d} a (fun e => z e ∧ value g cd e h.test ≠ 0) k →
       Resume w.low code cd {ex with ret := d} b (fun e => z e ∧ value g cd e h.test = 0) k →
       Resume w.low code cd {ex with ret := d} t z k)
-    (turn : ∀ d, R d → ∀ z k, (∀ d, R d → Resume w.low code cd {ex with ret := d} back (Reach ids z) k) →
-      Resume w.low code cd {ex with ret := d} a z (body k))
+    (turn : ∀ d, R d → ∀ z', (∀ e, z' e → Reach h.ids z e) → ∀ k, (∀ d, R d → Resume w.low code cd {ex with ret := d} back (Reach ids z') k) →
+      Resume w.low code cd {ex with ret := d} a z' (body k))
     (last : ∀ d, R d → Resume w.low code cd {ex with ret := d} b (Reach h.ids z) rest) (first : R ex.ret) :
     Resume w.low code cd ex s z (h.eval (value g cd) body rest) := by
   subst eq
@@ -395,7 +395,7 @@ theorem loop_ok {g w code cd} {ex : Extra} {h : Head} {ids s t back a b z} {body
       have nxt : N - min r N = N - (r+1) + 1 := by rw [Nat.min_eq_left (by omega)]; omega
       refine test d _ _ ?_ ?_
       · rintro e' s' m' ⟨rfl,_⟩ he' hm'
-        refine turn d hd (fun x => x = h.env e (N - min (r+1) N) ys) _ ?_ _ _ _ rfl he' hm'
+        refine turn d hd (fun x => x = h.env e (N - min (r+1) N) ys) (fun _ hx => ⟨e,hz,hx ▸ envSame _ ys⟩) _ ?_ _ _ _ rfl he' hm'
         rintro d1 hd1 e1 s1 m1 ⟨_,rfl,same⟩ h1 hm1
         refine ih (by omega) (h.js.map e1.word) d1 hd1 _ _ m1 rfl (envLt (by omega) _) ?_
         have all : Same (h.ids ++ ids) e1 (h.env e (N - min r N) (h.js.map e1.word)) := by
