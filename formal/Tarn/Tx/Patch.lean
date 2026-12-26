@@ -1,6 +1,7 @@
 /- Changed codes and changed proposals for the negative tests of a project. A
    change of a code names the bytes it expects, so a test cannot pass because
-   nothing was changed. -/
+   nothing was changed. The same for the order that a table is asked in. -/
+import Tarn.Tx.Asking
 import Tarn.Tx.Cfg
 import Tarn.Tx.Tidy
 
@@ -38,6 +39,30 @@ def refuses (g : Nodes) (w : Witness) (l : Layout) (code : List Nat) (info : Tri
 def stands (g : Nodes) (w : Witness) (l : Layout) (code : List Nat) (info : Trie Info) (b : Block) (i : Info)
     (old : List Nat) : Bool :=
   (find old code 0 i.entry.pc).isSome && blockHolds g w l code info b i
+
+/-- All that `asked_same` asks of `b`, an entry that asks for the methods of
+    `a` in another order, where `m` is what looks the nodes of `a` up. -/
+def orders (m : Match) (o : Asking.Tables) (fs : List Asking.Moves) (a b : Entry) : Bool :=
+  let m : Match := ⟨m.a,bare b.nodes,.nil,.nil⟩
+  match b.body.opens,o.pairs m a.body b.body.opened with
+  | true,some xs => xs.length == fs.length && Asking.alikes m xs 0 fs
+  | _,_ => false
+
+/-- The table `p` with `f` done to what its `n`th test leads to. The first
+    test is the outermost one, and those on the way of a true test come before
+    those on the other. -/
+def atTest (f : Flow → Flow) : Nat → Flow → Flow
+  | n,.method p => .method (atTest f n p)
+  | 0,p => f p
+  | n+1,.choose i (.method a) b => .choose i (.method a) (atTest f n b)
+  | n+1,.choose i a b => .choose i (atTest f n a) b
+  | n+1,.branch i (.method a) b q => .branch i (.method a) (atTest f n b) q
+  | n+1,.branch i a b q => .branch i (atTest f n a) b q
+  | _,p => p
+
+/-- The nodes with each number that `f` changes changed. -/
+def renumbered (f : Nat → Nat) (g : Nodes) : Nodes :=
+  g.map fun | .num v => .num (f v) | n => n
 
 /-- The conditions of the checks. -/
 def conditions : Flow → List Nat

@@ -393,7 +393,7 @@ end
 /-- info: 'Frontend.encodeCall_twice' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms encodeCall_twice
 
-/-! ### A hybrid table of all these arguments -/
+/-! ### A table of all these arguments -/
 
 abi_struct! Tick { index : I24, net : I128, gross : U128, open_ : Bool }
 storage! Pool { tick : I24, net : I128, gross : U128, count : U256 }
@@ -424,12 +424,9 @@ def grossOf : View U256 := do return (← Pool.gross.get)
 @[external]
 def clear : Tx Unit := Pool.count.set 0
 
--- One is asked for first and the other five are found by halves.
-tx_dispatch combined [tickOf, setTick, tell, scale, grossOf, clear] hybrid 1
+tx_dispatch combined [tickOf, setTick, tell, scale, grossOf, clear]
 
 /-- info: 'Frontend.combined.stdCore' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms combined.stdCore
-/-- info: 'Frontend.combined.methods.split' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms combined.methods.split
 
 end Frontend

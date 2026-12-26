@@ -9,8 +9,6 @@ const SENDER: Address = address!("f39fd6e51aad88f6f4ce6ab8827279cfffb92266");
 /// Where a contract stands that passes calldata and ether on to the target
 /// and answers as it does, but takes no ether itself.
 const DEAF: Address = address!("000000000000000000000000000000000000030a");
-/// Each level of the dispatcher: DUP, PUSH4, EQ, PUSH2 and JUMPI.
-const LEVEL: u64 = 22;
 
 fn n(x: u64) -> U256 {
     U256::from(x)
@@ -145,13 +143,13 @@ fn an_error_costs_a_call_that_succeeds_nothing() {
         let mut world = world();
         send(&mut world, 0, &encode(method, &[n(amount)]))
     };
-    // `withdrawPlain` is one level further down in the dispatcher.
+    // The table finds both by the third test on their way.
     let (named, plain) = (run("withdraw(uint256)", 40), run("withdrawPlain(uint256)", 40));
     println!("success: errors {} gas, no data {} gas", named.1, plain.1);
     assert_eq!(named.0, plain.0);
-    assert!(named.1 + LEVEL <= plain.1, "{} {}", named.1, plain.1);
+    assert!(named.1 <= plain.1, "{} {}", named.1, plain.1);
     // What fails pays for its data, and for nothing else.
     let (named, plain) = (run("withdraw(uint256)", 101), run("withdrawPlain(uint256)", 101));
     println!("Short: errors {} gas, no data {} gas", named.1, plain.1);
-    assert!(named.1 + LEVEL <= plain.1 + 40, "{} {}", named.1, plain.1);
+    assert!(named.1 <= plain.1 + 40, "{} {}", named.1, plain.1);
 }

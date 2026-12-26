@@ -112,74 +112,19 @@ private def handler (id : Ident) (open_ : Bool) : CommandElabM Term := do
     else throwErrorAt id "expected Tx Unit or Tx (List Nat)"
   if open_ || payable.hasTag (← getEnv) n then return f else `(unpaid $f)
 
-/-- How many methods a leaf of a hybrid table has at most. -/
-private def leafSize := 3
-
-/-- Halves `ms` by selector down to leaves. A leaf keeps the order of the
-    table. The pivot is past the last selector of the low half, where a number
-    of no method stands, so that an error is not put at one. -/
-private partial def halve (ms : Array (Nat × Name)) : Search :=
-  if ms.size ≤ leafSize then .leaf (ms.map (·.2)) else
-    let sorted := ms.qsort (·.1 < ·.1)
-    let pivot := sorted[ms.size/2-1]!.1+1
-    .fork pivot (halve (ms.filter (·.1 < pivot))) (halve (ms.filter (pivot ≤ ·.1)))
-
-/-- The methods that are asked for first and each leaf as tables of their own,
-    and `<table>.split`: the table runs as the search does. -/
-private def addSearch (table : Ident) (first : Nat) (entries : Array (Name × Term)) (search : Search) :
-    CommandElabM (Array Name) := do
-  let mut made := #[]
-  let define (n : Name) (ms : Array Term) : CommandElabM Name := do
-    let id := mkIdent (table.getId ++ n)
-    elabCommand (← `(def $id : List Method := [$ms,*]))
-    liftCoreM <| realizeGlobalConstNoOverloadWithInfo id
-  let hot ← define `first ((entries.extract 0 first).map (·.2))
-  let others ← define `others ((entries.extract first entries.size).map (·.2))
-  made := made.push hot
-  let key := mkIdent `key
-  let miss := mkIdent `miss
-  let rec walk (made : Array Name) : Search → CommandElabM (Array Name × Term × Term)
-    | .leaf ms => do
-      let leaf ← define (.mkSimple s!"leaf{made.size-1}") ((entries.filter (ms.contains ·.1)).map (·.2))
-      let t ← `(tree $(mkIdent (`_root_ ++ leaf)) $key $miss)
-      return (made.push leaf,t,← `((rfl : _ = $t)))
-    | .fork p low high => do
-      let (made,a,ha) ← walk made low
-      let (made,b,hb) ← walk made high
-      return (made,← `((if $key < $(quote p) then $a else $b : Tx (List Nat))),
-        ← `((tree_split $key $(quote p) rfl rfl).trans (ite_congr rfl (fun _ => $ha) (fun _ => $hb))))
-  let (all,rest,proof) ← walk made search
-  let split := mkIdent (table.getId ++ `split)
-  elabCommand (← `(theorem $split ($key : Nat) ($miss : Entry) :
-      tree $table $key $miss = tree $(mkIdent (`_root_ ++ hot)) $key $rest :=
-    (tree_append $key $miss $(mkIdent (`_root_ ++ hot)) $(mkIdent (`_root_ ++ others))).trans
-      (congrArg (tree $(mkIdent (`_root_ ++ hot)) $key) $proof)))
-  return all
-
-syntax hybridOrder := &" hybrid " num
 syntax receiveDoor := &" receive " ident
 syntax fallbackDoor := &" fallback " ident
 
-/-- `tx_dispatch entry [f, g, ..]` asks for the methods in the order given.
-    With `hybrid k` after the list it asks for the first `k` in that order and
-    finds the others by halves. `receive r` and `fallback h` come last. -/
-elab "tx_dispatch " id:ident " [" fs:ident,* "]" hybrid:(hybridOrder)? recv:(receiveDoor)? fall:(fallbackDoor)? : command => Read.withRoom do
+/-- `tx_dispatch entry [f, g, ..]` is the entry with these methods. The order
+    says nothing of gas: the build asks for them in its own, which `Asking`
+    proves alike. `receive r` and `fallback h` come last. -/
+elab "tx_dispatch " id:ident " [" fs:ident,* "]" recv:(receiveDoor)? fall:(fallbackDoor)? : command => Read.withRoom do
   let methods ← fs.getElems.mapM buildMethod
   let doors : List Ident := (recv.map (⟨·.raw[1]⟩)).toList ++ (fall.map (⟨·.raw[1]⟩)).toList
   if methods.isEmpty && doors.isEmpty then throwErrorAt id "an entry has a method, receive or fallback"
   let selectors ← liftTermElabM <| methods.mapM fun (_,m) => do
     let sel ← unsafe Term.evalTerm Nat (mkConst ``Nat) (← `((ABI.MethodOf.selector ($m : Method)).toNat))
     return sel
-  let search : Option (Nat × Search) ← hybrid.mapM fun x => do
-    let some k := x.raw[1].isNatLit? | throwErrorAt x "expected a number of methods"
-    -- Each leaf would end in the whole of it.
-    if let some h := fall then throwErrorAt h "a hybrid table cannot have a fallback"
-    if methods.size ≤ k+leafSize then
-      throwErrorAt x "hybrid {k} leaves {methods.size-k} methods to find by halves, and {leafSize} or fewer are asked for one by one. Leave it out"
-    for s in selectors, i in [0:selectors.size] do
-      if let some j := (selectors.extract 0 i).idxOf? s then
-        throwErrorAt fs.getElems[i]! "{fs.getElems[i]!} has the selector of {fs.getElems[j]!}"
-    return (k,halve ((selectors.zip (methods.map Prod.fst)).extract k methods.size))
   let table := mkIdent (id.getId ++ `methods)
   let entries := methods.map Prod.snd
   elabCommand (← `(def $table : List Method := [$entries,*]))
@@ -196,15 +141,8 @@ elab "tx_dispatch " id:ident " [" fs:ident,* "]" hybrid:(hybridOrder)? recv:(rec
   modifyEnv fun env => tables.addEntry env (name, methods.map Prod.fst)
   modifyEnv fun env => External.doors.addEntry env (name, recv.isSome, fall.isSome)
   let handlers ← doors.toArray.mapM fun (x : Ident) => return (← liftCoreM <| realizeGlobalConstNoOverloadWithInfo x,x.raw)
-  -- A hybrid table stays closed until its search takes its place.
-  let (lists,order) ← match search with
-    | none => pure (#[name ++ `methods],#[``cons,``nil])
-    | some (k,s) => do
-      modifyEnv fun env => searches.addEntry env (name,k,s)
-      let lists ← addSearch table k methods s
-      pure (lists,#[``dispatch_tree,name ++ `methods ++ `split])
-  Read.specializeTx name (lists ++ #[``list,``small,``narrow,``cut,``misplaced,``misplacedBytes,``unpaid,``quiet,``routeKey])
-    (#[``route_none,``route_some,``tree_nil,``tree_cons] ++ order ++ #[``paid,``word,``addr,``flag,``digest,``byte,``words,``addrs,``bytes,``External.int,``External.uint,``empty])
+  Read.specializeTx name #[name ++ `methods,``list,``small,``narrow,``cut,``misplaced,``misplacedBytes,``unpaid,``quiet,``routeKey]
+    #[``route_none,``route_some,``tree_nil,``tree_cons,``cons,``nil,``paid,``word,``addr,``flag,``digest,``byte,``words,``addrs,``bytes,``External.int,``External.uint,``empty]
     (methods.zipWith (fun m f => (m.1,f.raw)) fs.getElems ++ handlers) (first := #[``int256])
   let sub (n : Name) := mkIdent (`_root_ ++ name ++ n)
   let distinct := sub `distinct

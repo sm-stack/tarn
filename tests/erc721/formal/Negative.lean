@@ -13,7 +13,7 @@ namespace Verified
 private def refused := refuses tidied.nodes witness cuts code infos
 
 -- The caller is the owner or the account approved, and that slot is cleared.
-private def who := [0x90,0x8a,0x16,0x85,0x14,0x17,0x5f,0x10]
+private def who := [0x90,0x89,0x16,0x85,0x14,0x17,0x5f,0x10]
 private def clear := [0x5f,0x90,0x55,0x84,0x5f,0x52]
 
 theorem original : (stands tidied.nodes witness cuts code infos transferFromBlock transferFromInfo who &&
@@ -23,10 +23,10 @@ theorem original : (stands tidied.nodes witness cuts code infos transferFromBloc
 theorem rejectKeptApproval : refused transferFromBlock transferFromInfo clear [0x50,0x5b,0x5b,0x84,0x5f,0x52] = true := by
   decide +kernel
 /-- Being the owner and approved is asked, not one of them. -/
-theorem rejectBoth : refused transferFromBlock transferFromInfo who [0x90,0x8a,0x16,0x85,0x14,0x16,0x5f,0x10] = true := by
+theorem rejectBoth : refused transferFromBlock transferFromInfo who [0x90,0x89,0x16,0x85,0x14,0x16,0x5f,0x10] = true := by
   decide +kernel
 /-- Anybody may move the token. -/
-theorem rejectAnybody : refused transferFromBlock transferFromInfo who [0x90,0x8a,0x16,0x85,0x14,0x17,0x5f,0x14] = true := by
+theorem rejectAnybody : refused transferFromBlock transferFromInfo who [0x90,0x89,0x16,0x85,0x14,0x17,0x5f,0x14] = true := by
   decide +kernel
 /-- The token goes to the zero address. -/
 theorem rejectZeroReceiver : refused transferFromBlock transferFromInfo [0x80,0x5f,0x10,0x61]

@@ -283,7 +283,7 @@ pub const TX: &[(&str, &str)] = &[
     ),
     (
         "Tx/Dispatch",
-        "f6c44c1f87c5fb32855a08359f54b80a752d6e3644f47a3d9f85ad65ac6ca415",
+        "2c136fcb6401b4b51d2dbdb1d4f80021fb7a64bb4b6cf011663a7e27a7584fdb",
     ),
     (
         "Tx/Reader",
@@ -291,7 +291,7 @@ pub const TX: &[(&str, &str)] = &[
     ),
     (
         "Tx/Segments",
-        "86829a0a3857a0c0f344a1951b70213fbdc4d0c5ce64b23f9f37c8c4abc28722",
+        "c33273ae4d7c0235b94afd9ac038094439839eb387f62bdc359d6942eafdcd63",
     ),
     (
         "KernelProps",

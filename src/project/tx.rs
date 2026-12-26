@@ -240,15 +240,6 @@ fn block_names(statements: &str, entry: &str, blocks: usize) -> Option<String> {
     (had != blocks).then(|| format!("The code has {blocks} blocks to name, and formal/Statements.lean names {had} after `states`. Leave the list out, and each is called after its method, or give one name for each."))
 }
 
-/// From how many methods on a build says that a table can be `hybrid`. With
-/// fewer the comparisons cost about what they save.
-const MANY_METHODS: usize = 16;
-
-/// What to say of a table that asks for `methods` one after another.
-fn order_hint(methods: usize) -> Option<String> {
-    (methods >= MANY_METHODS).then(|| format!("The table asks for its {methods} methods one after another, at 22 gas each. With `hybrid 4` after the list in tx_dispatch only the first 4 are, and the others are found by halves of their selectors. The last ones then cost less, and those just after the first 4 somewhat more."))
-}
-
 /// Build `modules` and run one step of TxProbe.lean on them, in one Lean
 /// process that imports nothing of the project itself.
 pub(super) fn probe(modules: &[&str], step: &str) -> Result<String> {
@@ -700,8 +691,7 @@ impl TxProject {
         )?;
         write_new("../out/Witness.trace", &trace)?;
         let trace = String::from_utf8(trace)?;
-        let (trace, counts) = trace.trim_end().rsplit_once("\nblocks ").ok_or("the export gave no number of blocks")?;
-        let (blocks, linear) = counts.split_once(' ').ok_or("the export gave no number of methods")?;
+        let (trace, blocks) = trace.trim_end().rsplit_once("\nblocks ").ok_or("the export gave no number of blocks")?;
         if methods.is_empty() && trace.contains("\n  [fit]   0x") {
             // The names are for the reader alone.
             methods = Self::methods().unwrap_or_default();
@@ -730,9 +720,6 @@ impl TxProject {
         // Last, below the traces, since it asks for an edit.
         let statements = fs::read_to_string("Statements.lean").unwrap_or_default();
         if let Some(said) = block_names(&statements, &self.entry, blocks.parse()?) {
-            println!("{said}");
-        }
-        if let Some(said) = order_hint(linear.parse()?) {
             println!("{said}");
         }
         Ok(())
@@ -1037,16 +1024,6 @@ mod tests {
         for (statements, blocks) in [(named, 3), (without, 4), ("", 2)] {
             assert_eq!(block_names(statements, "dispatch", blocks), None);
         }
-    }
-
-    #[test]
-    fn a_build_speaks_of_halves_only_for_a_long_table() {
-        // 0 is a table that is hybrid already or has a fallback.
-        for methods in [0, 1, 15] {
-            assert_eq!(order_hint(methods), None);
-        }
-        let said = order_hint(32).unwrap();
-        assert!(said.contains("its 32 methods") && said.contains("`hybrid 4`"), "{said}");
     }
 
     #[test]

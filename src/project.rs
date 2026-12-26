@@ -1,4 +1,5 @@
 //! The two-file project interface. All relative build paths below are inside .tarn.
+mod ask;
 mod audit;
 mod backtrace;
 mod bridge_digest;
@@ -23,6 +24,7 @@ mod liveness;
 mod objects;
 mod optimize;
 mod origin;
+pub(crate) use ask::order;
 pub(crate) use optimize::{broken, refusal};
 mod pins;
 mod profile;

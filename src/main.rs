@@ -1928,6 +1928,12 @@ fn main() {
             report_broken();
             lean(&args[2], &args[3], "code", &codegen::Options { project: true, ..options(&args[4..]) }, Copies { save_cost: true, ..sharing(&args[4..]) }, None, "called", &[], None, None)
         }
+        // TxExport.lean asks with the selectors of a table, after `--`.
+        Some("__ask") => {
+            let at = args.iter().position(|arg| arg == "--").unwrap_or_else(|| refuse("expected selectors after --"));
+            let selectors: Vec<u32> = or_refuse(args[at + 1..].iter().map(|s| s.parse()).collect::<Result<_, _>>().map_err(|e| format!("a selector: {e}")));
+            println!("{}", project::order(&selectors, &options(&args[2..at])).map_or("source".into(), |ask| ask.to_string()));
+        }
         Some("cascade-plan") => {
             let plan = read(&args[2]);
             let size = read_hex(&args[3]).len();

@@ -2,3 +2,9 @@ kind = "tx"
 name = "hybrid"
 entry = "dispatch"
 optimizer_runs = 2000
+
+[weights]
+transfer = 40
+balanceOf = 30
+transferFrom = 20
+approve = 10

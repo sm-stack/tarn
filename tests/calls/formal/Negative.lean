@@ -57,11 +57,13 @@ namespace Verified
 private def accepts (b : Block) (i : Info) (bs : List Nat) :=
   blockHolds tidied.nodes witness cuts bs infos b i
 
-/-- The patch applies, the arm passes before it and is refused after it. -/
-private def refused (b : Block) (i : Info) (old new : List Nat) : Bool :=
-  match patch code i.entry.pc old new with
+/-- The patch applies past `pc`, the arm passes before it and is refused after it. -/
+private def refusedAt (pc : Nat) (b : Block) (i : Info) (old new : List Nat) : Bool :=
+  match patch code pc old new with
   | some bs => accepts b i code && !accepts b i bs
   | none => false
+
+private def refused (b : Block) (i : Info) := refusedAt i.entry.pc b i
 
 example : (patch code payInfo.entry.pc [0xf1] [0xf1]).any (accepts payBlock payInfo) = true := by decide +kernel
 
@@ -83,7 +85,7 @@ theorem rejectCallInput : refused sendBlock sendInfo [0x60,0x44,0x35,0x60,0x20,0
 theorem rejectWideAddress : refused sendBlock sendInfo [0x80,0x94,0x10,0x17] [0x5f,0x94,0x10,0x17] = true := by
   decide +kernel
 -- Status zero goes on.
-theorem rejectIgnoredFailure : refused sendBlock sendInfo [0xf1,0x61,0x01,0xf4,0x57,0x5f,0x5f,0xfd] [0xf1,0x61,0x01,0xf4,0x57,0x5b,0x5b,0x5b] = true := by
+theorem rejectIgnoredFailure : refused sendBlock sendInfo [0xf1,0x61,0x02,0x48,0x57,0x5f,0x5f,0xfd] [0xf1,0x61,0x02,0x48,0x57,0x5b,0x5b,0x5b] = true := by
   decide +kernel
 
 /-! ### CALLCODE and DELEGATECALL -/
@@ -97,16 +99,12 @@ theorem rejectSelectorOffset : refused borrowBlock borrowInfo [0x60,0x44,0x60,0x
 theorem rejectTypedLength : refused borrowBlock borrowInfo [0x60,0x44,0x60,0x1c] [0x60,0x43,0x60,0x1c] = true := by
   decide +kernel
 
-/-- `forward` is the end of the routing tree, outside every method. -/
-private def restBlock : Block := ⟨tidied.body,.stop⟩
-private def restInfo : Info := {entry := Tarn.Tx.DAG.cut 0 []}
-
-theorem rejectDelegateAsCallcode : refused restBlock restInfo [0xf4] [0xf2] = true := by decide +kernel
-theorem rejectDelegateOperands : refused restBlock restInfo [0x84,0x86,0x36,0x5f,0x5f,0x37] [0x86,0x84,0x36,0x5f,0x5f,0x37] = true := by
+theorem rejectDelegateAsCallcode : refused forwardDoneBlock forwardDoneInfo [0xf4] [0xf2] = true := by decide +kernel
+theorem rejectDelegateOperands : refused forwardDoneBlock forwardDoneInfo [0x84,0x87,0x36,0x5f,0x5f,0x37] [0x87,0x84,0x36,0x5f,0x5f,0x37] = true := by
   decide +kernel
-theorem rejectShortForward : refused restBlock restInfo [0x36,0x5f,0x5f,0x37,0xf4] [0x34,0x5f,0x5f,0x37,0xf4] = true := by
+theorem rejectShortForward : refused forwardDoneBlock forwardDoneInfo [0x36,0x5f,0x5f,0x37,0xf4] [0x34,0x5f,0x5f,0x37,0xf4] = true := by
   decide +kernel
-theorem rejectShiftedForward : refused restBlock restInfo [0x36,0x5f,0x5f,0x37,0xf4] [0x36,0x59,0x5f,0x37,0xf4] = true := by
+theorem rejectShiftedForward : refused forwardDoneBlock forwardDoneInfo [0x36,0x5f,0x5f,0x37,0xf4] [0x36,0x59,0x5f,0x37,0xf4] = true := by
   decide +kernel
 
 /-! ### STATICCALL and EXTCODESIZE
@@ -114,7 +112,12 @@ theorem rejectShiftedForward : refused restBlock restInfo [0x36,0x5f,0x5f,0x37,0
 `W - 1` is the gas of a closed call alone. The words at the top of the code
 hold `W - 2`, and `sum` takes it from the stack. -/
 
-theorem rejectClosedGas : refused restBlock restInfo ((0x7f :: Tarn.bytesOf 32 (Tarn.W-2)) ++ [0x5f,0x19])
+/-- The block that the code starts with. -/
+private def refusedFirst (old new : List Nat) : Bool := match program,blocks with
+  | b::_,(_,i)::_ => refused b i old new
+  | _,_ => false
+
+theorem rejectClosedGas : refusedFirst ((0x7f :: Tarn.bytesOf 32 (Tarn.W-2)) ++ [0x5f,0x19])
     ((0x7f :: Tarn.bytesOf 32 (Tarn.W-1)) ++ [0x5f,0x19]) = true := by decide +kernel
 -- The other of the two gas operands on the stack is `W - 1`.
 theorem rejectStaticGas : refused sumBlock sumInfo [0x86,0x86,0xfa] [0x86,0x85,0xfa] = true := by decide +kernel
@@ -143,14 +146,15 @@ theorem rejectCopyLength : refused sendBlock sendInfo [0x60,0x20,0x5f,0x5f,0x3e]
 theorem rejectCopyTarget : refused sumDoneBlock sumDoneInfo [0x60,0x24,0x35,0x60,0x20,0x90,0x5f,0x3e]
     [0x60,0x24,0x35,0x60,0x20,0x90,0x59,0x3e] = true := by decide +kernel
 theorem rejectCalldataCopy : refused sumDoneBlock sumDoneInfo [0x90,0x5f,0x3e] [0x90,0x5f,0x37] = true := by decide +kernel
-theorem rejectReplySize : refused sumDoneBlock sumDoneInfo [0x3d,0x60,0x20,0x11,0x60,0x75,0x57,0x60,0x24]
-    [0x36,0x60,0x20,0x11,0x60,0x75,0x57,0x60,0x24] = true := by decide +kernel
+theorem rejectReplySize : refused sumDoneBlock sumDoneInfo [0x3d,0x60,0x20,0x11,0x60,0x8d,0x57,0x60,0x24]
+    [0x36,0x60,0x20,0x11,0x60,0x8d,0x57,0x60,0x24] = true := by decide +kernel
 
-theorem rejectRelayedRevert : refused borrowDoneBlock borrowDoneInfo [0xf3] [0xfd] = true := by decide +kernel
+-- The code puts what `borrow` does with the reply at 110, before `borrow`.
+theorem rejectRelayedRevert : refusedAt 110 borrowDoneBlock borrowDoneInfo [0xf3] [0xfd] = true := by decide +kernel
 theorem rejectReturnedFailure : refused payFailedBlock payFailedInfo [0xfd] [0xf3] = true := by decide +kernel
-theorem rejectRelayLength : refused borrowDoneBlock borrowDoneInfo [0x3e,0x3d,0x5f,0xf3] [0x3e,0x36,0x5f,0xf3] = true := by
+theorem rejectRelayLength : refusedAt 110 borrowDoneBlock borrowDoneInfo [0x3e,0x3d,0x5f,0xf3] [0x3e,0x36,0x5f,0xf3] = true := by
   decide +kernel
-theorem rejectRelayOffset : refused borrowDoneBlock borrowDoneInfo [0x5b,0x3d,0x5f,0x5f,0x3e] [0x5b,0x3d,0x59,0x5f,0x3e] = true := by
+theorem rejectRelayOffset : refusedAt 110 borrowDoneBlock borrowDoneInfo [0x5b,0x3d,0x5f,0x5f,0x3e] [0x5b,0x3d,0x59,0x5f,0x3e] = true := by
   decide +kernel
 
 /-! ### Nothing crosses a call

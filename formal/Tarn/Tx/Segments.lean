@@ -240,9 +240,8 @@ def addEntry (read : Ident) (value : Option Entry := none) (forms : List Nat := 
   return entry
 
 /-- `addEntry` for a witness with a region. -/
-private def addRegion (read : Name) (r : Sharing.Regions) : CommandElabM (CheckedEntry × Option Sharing.Split) := do
+private def addRegion (read : Name) (source : Entry) (r : Sharing.Regions) : CommandElabM (CheckedEntry × Option Sharing.Split) := do
   let limit := (← forced).getD portion
-  let source ← liftTermElabM do unsafe Term.evalTerm Entry (mkConst ``Entry) (mkCIdent read)
   let joined ← Sharing.addJoined read source r limit
   let a ← addEntry (mkIdent (`_root_ ++ joined.name)) (some joined.value) r.forms
   let here ← getCurrNamespace
@@ -373,35 +372,14 @@ private def addParts (name : Name) (a : Shared) (p fs s goal : Term) (found : Pa
 private def innerNames (m : String) (p : Flow) : List String :=
   (List.range p.methods.length).map fun i => s!"{m}{i+1}"
 
-/-- What the choices of a table lead to: a method and what is asked for after
-    it, or two halves. -/
-private inductive Doors where
-  | last (method : String)
-  | next (method : String) (rest : Doors)
-  | halves (low high : Doors)
-
-private def Doors.each : List String → Option Doors
-  | [] => none
-  | [m] => some (.last m)
-  | m::ms => (.next m ·) <$> each ms
-
-private def Doors.after (first : List String) (rest : Doors) : Doors := first.foldr .next rest
-
-private def Doors.of : External.Search → Option Doors
-  | .leaf ms => Doors.each (ms.toList.map (·.getString!))
-  | .fork _ a b => return .halves (← of a) (← of b)
-
-/-- The names of the arms of `p`, whose choices lead to `doors`: those of
-    `Flow.methods`, in its order, which need not be the order of the table. -/
-private def doorNames (p : Flow) (doors : Doors) : Option (List String) :=
-  match p,doors with
-  | .choose _ (.method a) b,.next m ds => (m :: innerNames m a ++ ·) <$> doorNames b ds
-  | .choose _ a b,.next m ds => (innerNames m a ++ ·) <$> doorNames b ds
-  | .choose _ a b,.halves low high => return (← doorNames a low) ++ (← doorNames b high)
-  | .method a,.last m => some (m :: innerNames m a)
-  | .choose .., .last m => some (innerNames m p)
-  | .require _ _ q,ds | .read _ _ q,ds | .arg _ _ q,ds => doorNames q ds
-  | _,.last m => some (innerNames m p)
+/-- The names of the arms of `p`, a table that asks for the methods in this
+    order: those of `Flow.methods`. -/
+private def doorNames : Flow → List String → Option (List String)
+  | .choose _ (.method a) b,m::n::ms => (m :: innerNames m a ++ ·) <$> doorNames b (n::ms)
+  | .choose _ a b,m::n::ms => (innerNames m a ++ ·) <$> doorNames b (n::ms)
+  | .method a,[m] => some (m :: innerNames m a)
+  | .require _ _ q,ms | .read _ _ q,ms | .arg _ _ q,ms => doorNames q ms
+  | p,[m] => some (innerNames m p)
   | _,_ => none
 
 /-- The names of the arms where `tx_segments` gives none: an arm of the table
@@ -415,24 +393,57 @@ private def blockNames (at_ : Syntax) (src : Name) (body : Flow) : CommandElabM 
     | throwErrorAt at_ "{src} has no table of methods to name its arms by, {ask}"
   let (receive,fallback) := (((External.doors.getState env).find? (·.1 == src)).map (·.2)).getD (false,false)
   let table := cond receive ["receive"] [] ++ ms.toList.map (·.getString!) ++ cond fallback ["fallback"] []
-  let doors := match (External.searches.getState env).find? (·.1 == src) with
-    | none => Doors.each table
-    | some (_,k,s) => Doors.after (table.take (k + cond receive 1 0)) <$> Doors.of s
-  let some names := doors.bind (doorNames body)
+  let some names := doorNames body table
     | throwErrorAt at_ "the blocks of {src} are not one for each of {table}, {ask}"
   if let some x := names.find? fun x => 1 < names.count x then
     throwErrorAt at_ "two blocks of {src} would be {x}, {ask}"
   return names.toArray.map fun x => mkIdent (.mkSimple x)
 
-/-- How many methods the table of an entry asks for one after another, where
-    `hybrid` could find them by halves: 0 without a table, with a `fallback`
-    and where it is hybrid. -/
-elab "linear_methods% " f:ident : term => do
+/-- The arms of a table in the order of the build, `receive` first and the
+    fallback last. -/
+private def armsOf : Flow → List Flow
+  | .require _ _ p | .read _ _ p | .arg _ _ p => armsOf p
+  | .method p => [.method p]
+  | .choose _ (.method a) p => .method a :: armsOf p
+  | .choose _ a b => armsOf a ++ armsOf b
+  | .branch _ (.method a) p q => .method a :: armsOf p ++ [q]
+  | .branch _ a b q => armsOf a ++ armsOf b ++ [q]
+  | _ => []
+
+/-- `names`, which are in the order of the source, or without them those of
+    `blockNames`, for a table that asks for the methods in the order `t`. A
+    region has some of the blocks that an arm has in the source. -/
+private def orderedNames (at_ : Syntax) (src : Name) (t : Asking.Asks) (body : Flow) (names : Option (Array Ident)) :
+    CommandElabM (Array Ident) := do
+  let env ← getEnv
+  let some (_,ms) := (External.tables.getState env).find? (·.1 == src) | throwErrorAt at_ "{src} has no table of methods"
+  let (receive,fallback) := (((External.doors.getState env).find? (·.1 == src)).map (·.2)).getD (false,false)
+  let table := cond receive ["receive"] [] ++ ms.toList.map (·.getString!) ++ cond fallback ["fallback"] []
+  let front := cond receive 1 0
+  let places := cond receive [0] [] ++ t.order.map (front + ·) ++ cond fallback [front + ms.size] []
+  let arms := armsOf body
+  unless arms.length == places.length do
+    throwErrorAt at_ "the order of {src} has {arms.length} arms for each of {table}"
+  let parts := places.zip arms
+  let mut out := #[]
+  for (k,p) in parts do
+    match names with
+    | some xs =>
+      let before := (parts.filter (·.1 < k)).foldl (fun n x => n + x.2.methods.length) 0
+      out := out ++ xs.extract before (before + p.methods.length)
+    | none =>
+      let m := table.getD k ""
+      let xs := match p with | .method p => m :: innerNames m p | p => innerNames m p
+      out := out ++ (xs.map fun x => mkIdent (.mkSimple x)).toArray
+  return out
+
+/-- How many methods the table of an entry has, 0 without one, and whether
+    it has a `receive`. -/
+elab "table_of% " f:ident : term => do
   let src ← realizeGlobalConstNoOverloadWithInfo f
   let env ← getEnv
   let mine {α : Type} (xs : Array (Name × α)) := (xs.find? (·.1 == src)).map (·.2)
-  if (mine (External.searches.getState env)).isSome || (mine (External.doors.getState env)).any (·.2) then return toExpr 0
-  return toExpr (((mine (External.tables.getState env)).map (·.size)).getD 0)
+  return toExpr (((mine (External.tables.getState env)).map (·.size)).getD 0,((mine (External.doors.getState env)).map (·.1)).getD false)
 
 /-- That `code` does what the entry says, from the blocks `xs` that the witness
     proposes. Their bodies come from the entry, and `blocksFollow` is that they
@@ -564,30 +575,64 @@ syntax nameList := " [" ident,* "]"
 /-- `tx_segments entry code witness cuts states [names]` proves `bytecode`, a
     block at a time. The names are those of the arms, and without the list
     `blockNames`. The blocks are what the witness has as `blocks`, or the entry
-    as one. With `regions` in the witness the entry is `Regional`'s `shared`. -/
+    as one. With `asks` in the witness the methods are asked for in that order,
+    by `Regional`'s `asked`, and with `regions` the entry is its `shared`. The
+    names are in the order of the source for either. -/
 elab "tx_segments " source:ident runtime:ident w:ident l:ident states:ident names:(nameList)? : command => Read.withRoom (serial := true) do
   let src ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo source
   let beside := (← liftCoreM <| realizeGlobalConstNoOverloadWithInfo w).getPrefix
+  let read := src ++ `read
+  let value : CommandElabM Entry := liftTermElabM do unsafe Term.evalTerm Entry (mkConst ``Entry) (mkCIdent read)
+  let asked : Option (Sharing.Known × Asking.Asks) ← if !(← getEnv).contains (beside ++ `asks) then pure none else do
+    let t ← liftTermElabM do unsafe Term.evalTerm Asking.Asks (mkConst ``Asking.Asks) (mkCIdent (beside ++ `asks))
+    let body ← liftTermElabM do unsafe Term.evalTerm Arms (mkConst ``Arms) (mkCIdent (src ++ `ap))
+    let (n,first) ← liftTermElabM do
+      unsafe Term.evalTerm (Nat × Bool) (toTypeExpr (Nat × Bool)) (← `(table_of% $(mkCIdent src)))
+    let a ← value
+    match lowerMany body >>= fun (_,g) => Asking.arrange a g first n t with
+    | .error e => throwErrorAt source "the order of {src}: {e}"
+    | .ok r => pure (some (← Sharing.addAsked read a r ((← forced).getD portion),t))
+  let start := (asked.map (·.1.name)).getD read
   let (entry,split) ← if !(← getEnv).contains (beside ++ `regions) then
-      pure (← addEntry (mkIdent (`_root_ ++ src ++ `read)),none)
+      pure (← addEntry (mkIdent (`_root_ ++ start)) (asked.map (·.1.value)),none)
     else do
       let r ← liftTermElabM do unsafe Term.evalTerm Sharing.Regions (mkConst ``Sharing.Regions) (mkCIdent (beside ++ `regions))
-      addRegion (src ++ `read) r
+      addRegion start (← match asked with | some (x,_) => pure x.value | none => value) r
+  let marks := entry.name
+  -- The blocks go on from several places with a fallback that is there once.
+  let entry ← if !entry.value.body.shut then pure entry else do
+    let (opened,opens) := (mkIdent `opened,mkIdent `openedSame)
+    elabCommand (← if entry.runs then `(def $opened : Entry := ($(entry.name)).opened)
+      else `(noncomputable def $opened : Entry := ($(entry.name)).opened))
+    elabCommand (← `(theorem $opens : ($opened).Same $(mkIdent (`_root_ ++ start)) := fun image args =>
+      (Entry.opened_same (a := $(entry.name)) (by decide +kernel) image args).trans ($(entry.same) image args)))
+    pure {entry with name := opened, same := opens}
+  let entry ← match asked.bind (·.1.same) with
+    | none => pure entry
+    | some before => do
+      let same := mkIdent `sourceSame
+      elabCommand (← `(theorem $same : ($(entry.name)).Same $(mkCIdent read) := fun image args =>
+        ($(entry.same) image args).trans ($before image args)))
+      pure {entry with same}
   let (body,flow) := (entry.name,entry.value.body)
   let count := flow.methods.length
-  let labels : Array Ident ← match names with
-    | some xs => pure (xs.raw[1].getSepArgs.map (⟨·⟩))
-    | none => blockNames source src flow
+  let given : Option (Array Ident) := names.map fun xs => xs.raw[1].getSepArgs.map (⟨·⟩)
+  let labels ← match given,asked with
+    | some xs,_ => pure xs
+    | none,some (_,t) => orderedNames source src t flow none
+    | none,none => blockNames source src flow
   -- Before any proof, which would only say that two numbers differ.
   if labels.size != count then
     let at_ : Syntax := (names.map (·.raw)).getD source
-    let order := if (External.searches.getState (← getEnv)).any (·.1 == src) then "search, the low half first" else "table"
-    throwErrorAt at_ "{src} has {count} blocks to name and {labels.size} names. Leave the list out, or name the blocks: one for each method in the order of the {order}, and one more for each way to go on after a call"
+    throwErrorAt at_ "{src} has {count} blocks to name and {labels.size} names. Leave the list out, or name the blocks: one for each method in the order of the table, and one more for each way to go on after a call"
   if let some x := labels.find? fun x => 1 < labels.toList.countP (·.getId == x.getId) then
     throwErrorAt x "two blocks are named {x.getId}"
+  let labels ← match given,asked with
+    | some _,some (_,t) => orderedNames source src t flow labels
+    | _,_ => pure labels
   let witness ← liftTermElabM do unsafe Term.evalTerm Witness (mkConst ``Witness) w
   addUpper entry w witness
-  elabCommand (← `(example : ($body).body.methods.length = $(quote labels.size) ∧
+  elabCommand (← `(example : ($marks).body.methods.length = $(quote labels.size) ∧
       ($states).length = $(quote labels.size) := by decide +kernel))
   -- The parts of a large entry read the bytes from a list written out: the
   -- number that a code is costs the more to cut the longer it is.
