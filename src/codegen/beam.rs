@@ -4,7 +4,9 @@ use super::{
     WORK,
 };
 use ruint::aliases::U256;
+use std::cell::RefCell;
 use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
 /// Linked list of emitted chunks, shared between search states.
@@ -179,12 +181,76 @@ pub(super) fn run(
     run_with(ops, beam, need, p, opt, false).map_err(String::from)
 }
 
+thread_local! {
+    /// The runs of operations that were scheduled, each with the states it
+    /// ended in and the work that took, and how large they are together. The
+    /// layouts of one frame differ in a few arms, and every other arm asks for
+    /// the same again. What is found here counts as the work it took, so it
+    /// changes no build.
+    static FOUND: RefCell<(HashMap<(u64, u64), Found>, usize)> = RefCell::default();
+}
+
+type Found = (Vec<State>, u64);
+
+/// How many operations, each of every state it ended in, `FOUND` holds before
+/// it is emptied.
+const FOUND_LIMIT: usize = 4_000_000;
+
+/// All that the search of `ops` from `beam` depends on, as two hashes. Which
+/// form another arm has is no part of it, nor what the layout does later.
+fn asked(ops: &[Op], beam: &[State], need: &[u32], p: u32, opt: &Options, tidy: bool) -> (u64, u64) {
+    let opt = Options { arm_forms: [0; super::ARMS], bare: false, trim: false, ..*opt };
+    let held = beam.iter().flat_map(|s| s.stack.iter().copied().chain(s.mem.iter().map(|m| m.0)));
+    let made = ops.iter().flat_map(|op| op.result.iter().chain(&op.more).copied());
+    let left: Vec<u32> = ops.iter().flat_map(Op::values).chain(held).chain(made).filter(|v| v & IMM == 0).map(|v| need[v as usize]).collect();
+    let hash = |seed: u64| {
+        let mut to = DefaultHasher::new();
+        (seed, p, tidy, need.len(), need.get(p as usize), &opt, ops, &left).hash(&mut to);
+        beam.iter().for_each(|s| (&s.stack, s.cost, &s.mem, s.top).hash(&mut to));
+        to.finish()
+    };
+    (hash(0), hash(1))
+}
+
 /// With `tidy`, an operand nothing reads afterwards is moved and never
 /// copied, so that no dead copy of it stays on the stack: for where what is
 /// left under the operands cannot be popped later. A word that is read after
 /// a call stays on the stack if it can, since what is in memory comes back
 /// for a load each.
 pub(super) fn run_with(
+    ops: &[Op],
+    beam: Vec<State>,
+    need: &mut Vec<u32>,
+    p: u32,
+    opt: &Options,
+    tidy: bool,
+) -> Result<Vec<State>, LayoutError> {
+    // A limit counts from the work done before, which is no part of the question.
+    let key = (ops.len() > 1 && opt.limit == u64::MAX && beam.iter().all(|s| s.code.is_none()))
+        .then(|| asked(ops, &beam, need, p, opt, tidy));
+    if let Some((states, spent)) = key.and_then(|key| FOUND.with(|found| found.borrow().0.get(&key).cloned())) {
+        WORK.with(|work| work.set(work.get() + spent));
+        ops.iter().flat_map(Op::values).for_each(|v| need[v as usize] -= 1);
+        return Ok(states);
+    }
+    let before = work_done();
+    let states = run_anew(ops, beam, need, p, opt, tidy)?;
+    if let Some(key) = key {
+        FOUND.with(|found| {
+            let (runs, size) = &mut *found.borrow_mut();
+            if *size > FOUND_LIMIT {
+                runs.clear();
+                *size = 0;
+            }
+            *size += ops.len() * states.len();
+            runs.insert(key, (states.clone(), work_done() - before));
+        });
+    }
+    Ok(states)
+}
+
+/// The search itself.
+pub(super) fn run_anew(
     ops: &[Op],
     beam: Vec<State>,
     need: &mut Vec<u32>,
