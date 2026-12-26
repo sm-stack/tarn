@@ -478,9 +478,13 @@ pub(super) fn diagnostic(module: &str, entry: &str, error: &str) -> String {
     if diag::source_location(error).is_some() {
         return site::plain(error);
     }
-    let Ok(places) = Places::load(module, entry, None) else {
-        return site::plain(error);
-    };
+    match Places::load(module, entry, None) {
+        Ok(places) => described(&places, entry, error),
+        Err(_) => site::plain(error),
+    }
+}
+
+fn described(places: &Places, entry: &str, error: &str) -> String {
     let detail = error
         .lines()
         .find_map(|s| {
@@ -520,7 +524,7 @@ pub(super) fn diagnostic(module: &str, entry: &str, error: &str) -> String {
     } else if error.contains("stack window") {
         ("Too many inputs to a precompile.", diag::STACK_HINT)
     } else if error.contains(crate::PAST_LIMIT) {
-        ("The search for a layout reached the limit on its work.", diag::LIMIT_HINT)
+        ("No layout was found within the work limit.", diag::LIMIT_HINT)
     } else if error.contains("stack arrangement")
         || error.contains("swaps and pops")
         || error.contains("stack layout")
@@ -751,6 +755,30 @@ mod tests {
             Some("src/Helper.lean:7")
         );
         assert_eq!(saved_site(text, "EIP-170"), Some("src/Main.lean:3"));
+    }
+
+    #[test]
+    fn a_layout_past_its_limit_is_not_said_to_overflow_the_stack() {
+        // Arrange
+        let source = Source {
+            sites: vec![],
+            entry: "src/Main.lean:3".into(),
+            result: "src/Main.lean:9".into(),
+            bodies: vec![],
+            frames: vec![],
+            metadata: String::new(),
+            graph: tarn::graph::parse("B\nWV 0\nN 0\n"),
+        };
+        let places = Places { source, witness: None };
+
+        // Act
+        let limit = described(&places, "f", &format!("{} 7 stack layouts and 3 sums of bounds", crate::PAST_LIMIT));
+        let stack = described(&places, "f", "no clean stack layout before the loop");
+
+        // Assert
+        assert!(limit.starts_with("src/Main.lean:3 in f: No layout was found within the work limit."), "{limit}");
+        assert!(limit.ends_with(diag::LIMIT_HINT) && !limit.contains(diag::STACK_HINT), "{limit}");
+        assert!(stack.starts_with("src/Main.lean:9 in f") && stack.ends_with(diag::STACK_HINT), "{stack}");
     }
 
     #[test]
