@@ -26,6 +26,7 @@
    apart, which the theorems ask for by name (`Apart`, `Clean`, `Meets`),
    anything of gas, and that the tokens hold what the totals say. -/
 import Statements
+import Tarn.Tx.DynamicProof
 import Tarn.Tx.Spec.Apart
 import Tarn.Tx.Spec.Backed
 import Tarn.Tx.Spec.Invariant
@@ -37,6 +38,39 @@ set_option maxRecDepth 16000
 namespace MorphoSpec
 open Tarn hiding dispatch
 open Tarn.Tx Tarn.Surface
+
+/-! ### `extSloads` only reads -/
+
+/-- So does a loop whose turns only read, with what comes after it. -/
+private instance loop_reads {σ : Type} {n : Nat} {pos : 0 < 1} {init : σ} {f : Nat → σ → Tx (ForInStep σ)}
+    {k : σ → Tx (List Nat)} [turn : ∀ i a, OnlyReads (f i a)] [rest : ∀ a, OnlyReads (k a)] :
+    OnlyReads (forIn (m := Tx) (Std.Legacy.Range.mk 0 n 1 pos) init f >>= k) := ⟨fun cd s => by
+  rw [Link.range]
+  suffices ∀ r a, (∃ b, True ∧ Link.loopFrom n (fun i a next => f i a >>= Link.settle next k) k cd r a s = .pure b s) ∨
+      (∃ e, Link.loopFrom n (fun i a next => f i a >>= Link.settle next k) k cd r a s = .reverts e) ∨
+      Link.loopFrom n (fun i a next => f i a >>= Link.settle next k) k cd r a s = .halts from this n init
+  intro r
+  induction r with
+  | zero => exact fun a => (rest a).ends cd s
+  | succ r ih =>
+    intro a
+    rw [Link.loopFrom, Tx.bind_apply]
+    rcases (turn (n - min (r+1) n) a).ends cd s with ⟨b,_,e⟩ | ⟨_,e⟩ | e <;> rw [e]
+    · cases b with
+      | done b => exact (rest b).ends cd s
+      | yield b => exact ih b
+    · exact .inr (.inl ⟨_,rfl⟩)
+    · exact .inr (.inr rfl)⟩
+
+private instance answer_reads {ws : List Nat} : OnlyReads (returnBytes (encoded [.ofWords ws])) := ⟨fun _ s => by
+  have whole : (encoded [.ofWords ws]).length % 32 = 0 := by
+    rw [array_answer, wordsBytes_length]
+    exact Nat.mul_mod_right ..
+  exact .inl ⟨_,trivial,ite_eq_left whole⟩⟩
+
+private instance extSloads_reads {slots : CallArray Bytes32} : OnlyReads (extSloads slots) := by
+  unfold extSloads
+  infer_instance
 
 /-! ### Words of the storage -/
 
@@ -613,7 +647,7 @@ theorem call_keeps (ap : w.Apart) (c : Clean w cd) (i : Sound w s) :
   have market := methods_keep ap c.market c.positions c.params
   refine External.dispatch_all (P := (Run.wp _ · _)) (fun _ => trivial) ?_
   simp only [dispatch.methods, List.forall_mem_cons]
-  refine ⟨?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,nofun⟩ <;> intro _ xs dec
+  refine ⟨?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,nofun⟩ <;> intro _ xs dec
   · change Run.wp _ ((supply _ _ _ _ _) cd s) _
     rw [market_args dec]
     exact Does.whole (market.supply _ _ _ _) i
@@ -2420,7 +2454,7 @@ theorem call_effects (closed : Closed I cd) (low : Low I cd) {s : Own} (i : I s)
   have to {who x : Address} (e : x = who) (h : accountOf cd = some who) : accountOf cd = some x := e ▸ h
   refine External.dispatch_all (P := (Run.wp _ · _)) (fun _ => trivial) ?_
   simp only [dispatch.methods, List.forall_mem_cons]
-  refine ⟨?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,nofun⟩ <;> intro sel xs dec
+  refine ⟨?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,nofun⟩ <;> intro sel xs dec
   · change Run.wp _ ((supply _ _ _ _ _) cd s) _
     rw [market_args dec]
     exact (supply_does closed low (to (market_rest dec).word_eq.2.word_eq.2.address_eq.1
@@ -3130,7 +3164,7 @@ theorem dispatch_plain (cd : TxCall) (s : Own) :
     Tx.Asks.ofRun (h.bind fun _ => .pure _) cd s
   refine External.dispatch_all (P := fun r => r.allAsks _) (fun _ => trivial) ?_
   simp only [dispatch.methods, List.forall_mem_cons]
-  refine ⟨?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,nofun⟩ <;> intro _ xs _
+  refine ⟨?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,nofun⟩ <;> intro _ xs _
   · exact loud supply_plain
   · exact loud withdraw_plain
   · exact loud borrow_plain
