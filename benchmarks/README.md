@@ -19,6 +19,11 @@ sizes exclude creation code.
 | [leanXMSS-160](lean-xmss-160/README.md) · `key0_0` | 14,785 | 8,653 B | Tarn saved 24.70% against Geas (19,635 gas in 780 B). On six valid calls Tarn used 88,435 gas vs 117,872 (−24.97%). | 67 | 4/4 |
 | [Nitro P-384](nitro-p384/README.md) · 5 signatures | 13,866,000 hinted (~2.77M/sig) / 27,172,430 Jacobian (~5.43M/sig) | 4,017 B / 4,894 B | Hinted saved 43.97% vs Base Solidity (24,749,459). Jacobian is a separate hintless mechanism (2,580 B calldata, −98.15% vs hinted; no hintless baseline in Base). | 33 / 32 | 18/18 combined |
 
+The rows and digests of Broadcaster and of Airbender's Main are from before
+`8f5273ac`, which changed both. Since then Broadcaster has 3,638 bytes and uses
+191,850 gas on slot 2, and Airbender uses 3,219,912 gas wrapped and 3,057,651 raw
+at the same size. See [the baseline](../docs/design/stateless-baseline.md#what-the-readmes-say-otherwise).
+
 <details>
 <summary>Audited runtime SHA-256 digests</summary>
 
