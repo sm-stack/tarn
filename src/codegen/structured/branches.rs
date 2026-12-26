@@ -367,6 +367,7 @@ impl<'a> Emitter<'a> {
         // (`shared_pairs`), or the second: its taken side goes on into
         // the block the first test jumps to.
         let second = self.shared.get(&id).copied();
+        let left_by = self.left_by(id);
         let entered = join.into.clone().filter(|into| into.inner == id && into.came.is_none());
         let to_taken = self.label();
         let reverse = reverse && !xor && !flip && inside.is_empty()
@@ -477,6 +478,14 @@ impl<'a> Emitter<'a> {
         at.debug_assert_invariants();
         let mut start = LiveState { cost: at.cost + 13 + flip as u32, ..at.clone() };
         start.path.push((c, false));
+        if let Some((head, follows_taken)) = left_by {
+            let label = if follows_taken { to_taken } else { self.label() };
+            self.exit(head, label, &at)?;
+            if !follows_taken {
+                self.place(label);
+                start.cost += 1;
+            }
+        }
         let (start_at, turned, opt) = (self.code.len(), self.whole.turns.len(), self.opt);
         if let Some(k) = last { start = self.own_form(k, start, &need_other)?; }
         self.side(other, start, &mut need_other, Vec::new(), ends(self, false), join, apart && falls)?;
@@ -993,6 +1002,11 @@ impl<'a> Emitter<'a> {
             let last = last.ok_or("missing terminal operation")?;
             if matches!(self.low.ops[last], LOp::Effect(crate::graph::Effect::Next(_), ..)) {
                 let cost = self.turn_back(last, at, need)?;
+                join.costs.push(cost);
+                return Ok(());
+            }
+            if matches!(self.low.ops[last], LOp::Effect(crate::graph::Effect::Quit(_), ..)) {
+                let cost = self.turn_out(last, at, need)?;
                 join.costs.push(cost);
                 return Ok(());
             }

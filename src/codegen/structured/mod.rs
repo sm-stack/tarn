@@ -1023,6 +1023,10 @@ struct Emitter<'a> {
     direct_returns: bool,
     /// The heads of ordered loops laid out so far (`turns.rs`).
     heads: HashMap<usize, turns::Turn>,
+    /// The ways out of their turns, each with what it keeps beside the words
+    /// of the head, and where what follows each such loop starts.
+    quits: BTreeMap<usize, Vec<u32>>,
+    exits: HashMap<usize, turns::Exit>,
     /// The branches whose sides meet, those being laid out, and the ways out
     /// of their sides, each with whether it reverts (`meets.rs`).
     joins: HashSet<usize>,

@@ -446,7 +446,7 @@ impl<'a> Builder<'a> {
                     // `return_tail` writes the exit.
                     Relay | Bubble => {}
                     // The emitter settles the stack there (`structured/turns.rs`).
-                    Next(_) => {}
+                    Next(_) | Quit(_) => {}
                     // An argument lies on the stack, and `Back` is the end of the frame.
                     Param(_) | Back => {}
                     // As a call of a function: the first argument on top, then

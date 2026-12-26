@@ -252,6 +252,7 @@ pub(super) fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: 
     let pins: HashSet<u32> = (0..n as u32).filter(|&id| matches!(low.ops[id as usize], LOp::Const(_) | LOp::Num(_)) && b.pinned(id)).collect();
     b.regions = region.clone();
     if direct_returns { b.turns = turns::memory(low, &region, &arms); }
+    let quits = turns::quits(low, &region, &b.turns)?;
     if variant.together && (variant.late || variant.ways) {
         return Err("the choices of one test as one branch are laid out in the order as written, with no jump by a table".into());
     }
@@ -795,6 +796,8 @@ pub(super) fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: 
         ordered: b.ordered,
         direct_returns,
         heads: HashMap::new(),
+        quits,
+        exits: HashMap::new(),
         joins: b.joins.clone(),
         met: Vec::new(),
         strays: Vec::new(),

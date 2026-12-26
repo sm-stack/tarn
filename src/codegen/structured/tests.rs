@@ -1129,6 +1129,42 @@ fn a_call_sends_bytes_of_the_calldata_and_zeros_after_its_words() {
 }
 
 #[test]
+fn a_turn_leaves_its_loop_with_the_words_that_what_follows_reads() {
+    // Arrange: from the slot in word 0 on each slot has the number of the
+    // next in its low byte, for at most as many turns as word 32 says. The
+    // sum of the slots read, and the last byte: a turn and what follows the
+    // loop both make it of the carried word.
+    let text = "W 0\nW 32\nU 0\nU ff\neffect Carry - 2\nU 1\nwadd 4 5\neffect Carry 4 2\neffect Carry 7 0\neffect Head 8 4 7 8\nS 4 1\n\
+        D 8 3\neffect SLoad 9 11\nwadd 7 12\nS 12 5\neffect Carry 12 13\neffect Carry 15 12\neffect Quit 16 15 16\n\
+        effect Carry 12 6\neffect Carry 18 13\neffect Carry 19 12\neffect Next 20 18 19 20\neffect Select 12 14 17 21\n\
+        D 8 3\neffect Return 9 7 23\neffect Select 9 10 22 24\nO 25\n";
+    // The same with one node for that byte, which both sides read.
+    let source = crate::graph::parse(&text.replace("Return 9 7 23", "Return 9 7 11"));
+    let lay = |shared: &crate::words::Shared| {
+        let mut low = crate::lower::lower_structured_with(&shared.graph, &shared.outputs, &shared.bodies, &shared.requires, crate::lower::Choices::default());
+        shared.gather(&mut low);
+        let words = crate::words::words(&source.graph, &source.outputs, &source.bodies, &source.requires, &source.ran, shared, &low).unwrap();
+        emit_structured(&low, &words.places, &Options::default(), 0)
+    };
+    let shared = |share| crate::words::Shared::first_use(&source.graph, &source.outputs, &source.requires, share).unwrap();
+    let once = crate::words::Shared::of(&source.graph, &source.outputs, &source.bodies, &source.requires, false, crate::words::AtOnce::Nowhere).unwrap();
+
+    // Act and Assert: made once, a way out cannot have another there.
+    assert!(lay(&once).err().unwrap().to_string().contains("made once for a turn that leaves"));
+    for share in [false, true] {
+        let code = lay(&shared(share)).unwrap().linked();
+        // 3 leads to 0x105, that to 0x207, and slot 7 is empty.
+        for (start, most, sum, last) in [(3u64, 0u64, 0u64, 3u64), (3, 1, 0x105, 5), (3, 2, 0x30c, 7), (3, 3, 0x30c, 0), (3, 9, 0x30c, 0), (9, 5, 0, 0)] {
+            let mut world = evmrun::World::new(&code);
+            for (slot, word) in [(3u64, 0x105u64), (5, 0x207)] { world.set_storage(evmrun::TARGET, U256::from(slot), U256::from(word)); }
+            let word = |x: u64| U256::from(x).to_be_bytes::<32>();
+            let (out, _) = world.profile(&[word(start), word(most)].concat());
+            assert_eq!((out.reverted, out.output), (false, [word(sum), word(last)].concat()), "{start} for {most} turns");
+        }
+    }
+}
+
+#[test]
 fn what_takes_a_buffer_gets_its_words_and_bytes() {
     // Arrange: a callee in word 0, a length in word 32 and bytes from 64 on,
     // with others after them. In front of the bytes go two words, and a
@@ -1800,7 +1836,7 @@ fn leaving_preserves_both_spill_maps_for_the_continuing_arm() {
     low.ops = vec![LOp::Var(0), LOp::Var(1), LOp::Var(2), LOp::Ite(0, 1, 2)];
     let opt = Options { keep_spills: true, kept_from: 96, places: 15, ..Options::default() };
     let mut e = Emitter {
-        heads: Default::default(), joins: Default::default(), met: vec![], strays: vec![],
+        heads: Default::default(), quits: Default::default(), exits: Default::default(), joins: Default::default(), met: vec![], strays: vec![],
         low: &low, opt: &opt, body_opt: opt, functions: &BTreeMap::new(), inner: &[], numbers: &[],
         memory: 0, nested: vec![], keeps_p: false, sites: vec![], rets: vec![], calls: vec![],
         orient_turns: false, in_body: false, turn: true, focused: false, arrays: false, compact: false, ordered: false, direct_returns: false,
