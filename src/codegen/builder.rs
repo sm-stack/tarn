@@ -41,6 +41,8 @@ pub(super) struct Builder<'a> {
     /// The arms of a branch begin with none of it, but in an ordered frame
     /// they know what was known before it, and a head what no turn changes.
     pub(super) held: HashMap<usize, Vec<Option<(u32, u8)>>>,
+    /// The operations from the start of a buffer to what takes its bytes.
+    pub(super) open: HashSet<usize>,
     /// The region of each operation, where the kernel branches.
     pub(crate) regions: Vec<usize>,
     /// Nothing is taken to be in memory already: where an operation may run
@@ -97,6 +99,25 @@ pub(crate) struct Turns {
     pub steady: u32,
 }
 
+/// All operations between an `Open` and a `Built` that follows it. They are
+/// in the order of their effects.
+fn opened(low: &Lowered) -> HashSet<usize> {
+    use crate::graph::Effect::{Built, Open};
+    let mut open = HashSet::new();
+    for (end, op) in low.ops.iter().enumerate() {
+        let LOp::Effect(Built(..), _, mut before) = *op else { continue };
+        while let Some(id) = before {
+            let LOp::Effect(op, _, prev) = low.ops[id as usize] else { break };
+            if matches!(op, Open(_)) {
+                open.extend(id as usize..=end);
+                break;
+            }
+            before = prev;
+        }
+    }
+    open
+}
+
 impl<'a> Builder<'a> {
     pub(super) fn new(low: &'a Lowered, opt: &Options) -> Self {
         let n = low.ops.len();
@@ -143,6 +164,7 @@ impl<'a> Builder<'a> {
             pairs: HashMap::new(),
             ahead,
             held: HashMap::new(),
+            open: opened(low),
             regions: Vec::new(),
             forgetful: false,
             turns: HashMap::new(),
@@ -697,6 +719,11 @@ impl<'a> Builder<'a> {
             LOp::Hash(count, words) => Some((MemoryMap::hash_start(self.array_base), words[..count as usize].to_vec())),
             LOp::Effect(Log, xs, _) => Some((0, xs.words()[..1].to_vec())),
             LOp::Effect(LogWords(n), xs, _) => Some((0, xs.words()[..n as usize].to_vec())),
+            LOp::Effect(op @ Built(_, span), xs, _) =>
+                Some((span.start(), xs.words()[op.operands() + 1..][..span.stored()].to_vec())),
+            // The bytes themselves lie above every word at a fixed place.
+            LOp::Effect(Put | PutBytes | PutRaw, ..) => Some((0, Vec::new())),
+            LOp::Effect(Open(_), ..) => None,
             LOp::Effect(op, ..) if op.forgets() => None,
             LOp::Effect(op @ (Call(_) | CallCode(_) | Delegate(_) | Static(_) | Create(_) | Create2(_)), xs, _) =>
                 Some((0, xs.words()[op.operands()..].to_vec())),

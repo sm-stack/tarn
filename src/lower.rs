@@ -1163,7 +1163,7 @@ fn lower_graph(
                 let copy = |x: u32| exact_copy(x, &renumber, &renumber_reduced);
                 LOp::HashAt([five + 1, copy(x), copy(o0), copy(o1), to[0], to[1]])
             }
-            (LOp::Effect(crate::graph::Effect::Check | crate::graph::Effect::Panic, ..), _) => {
+            (LOp::Effect(crate::graph::Effect::Check | crate::graph::Effect::Panic(_), ..), _) => {
                 // A test of two words for equality may jump on their XOR
                 // where it fails (`polarity.rs`). It is no node of the source.
                 if let LOp::Eq(a, b) = dense[to[0] as usize] {
@@ -1596,6 +1596,8 @@ impl Lowered {
                     // The answer lies after the input.
                     Recover => 32 * (input + 1),
                     LogWords(n) | CodeCopy(n) => 32 * n as usize,
+                    // Nothing lies above a buffer, and the words of its bytes are below.
+                    Open(base) => usize::from(base),
                     Log | CodeArg(_) | ReplyWord => 32,
                     _ => 0,
                 }

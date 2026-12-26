@@ -4,7 +4,7 @@
 //! carried words take new values. Memory keeps what no turn writes over
 //! (`Builder::enter_turns`), and no local word stays there across a turn.
 use super::*;
-use crate::graph::Effect::{Head, Next, Select};
+use crate::graph::Effect::{Carry, Head, Next, Select};
 use crate::graph::Parts;
 use crate::codegen::builder::Turns;
 
@@ -82,6 +82,28 @@ pub(super) fn plan(low: &mut Lowered) {
     }
 }
 
+/// `order` with each word that is made of what a loop starts from, and that
+/// the turn and the code after the loop both read, right behind the head: it
+/// is another in every turn. The place of a word in a buffer is one.
+pub(super) fn behind_heads(low: &Lowered, region: &[usize], mut order: Vec<usize>) -> Vec<usize> {
+    for head in 0..low.ops.len() {
+        let LOp::Effect(Head, first, _) = low.ops[head] else { continue };
+        let mut varies: HashSet<u32> = first.words().into_iter().filter(|&v| matches!(low.ops[v as usize], LOp::Effect(Carry, ..))).collect();
+        let mut late = Vec::new();
+        for id in 0..head {
+            if !matches!(low.ops[id], LOp::Effect(..)) && low.ops[id].reads(false).iter().any(|(v, _)| varies.contains(v)) {
+                varies.insert(id as u32);
+                if region[id] == region[head] { late.push(id); }
+            }
+        }
+        if late.is_empty() { continue; }
+        order.retain(|id| !late.contains(id));
+        let at = order.iter().position(|&id| id == head).expect("the head of a loop") + 1;
+        order.splice(at..at, late);
+    }
+    order
+}
+
 /// What each loop does between its head and its ends, after `plan`: the arms
 /// of the first branch after the head are its turn and what follows it.
 pub(super) fn memory(low: &Lowered, region: &[usize], arms: &HashMap<usize, (usize, usize)>) -> HashMap<usize, Turns> {
@@ -105,7 +127,7 @@ pub(super) fn memory(low: &Lowered, region: &[usize], arms: &HashMap<usize, (usi
             false => (other, taken),
         };
         // The index and what is carried are effects before the head.
-        let carried = first.words().into_iter().filter(|&v| matches!(low.ops[v as usize], LOp::Effect(crate::graph::Effect::Carry, ..))).min();
+        let carried = first.words().into_iter().filter(|&v| matches!(low.ops[v as usize], LOp::Effect(Carry, ..))).min();
         let mut ops: Vec<usize> = (0..n).filter(|&id| within(id, turn)).collect();
         // The test runs once more than the turns do.
         ops.extend((head + 1..fork).filter(|&id| region[id] == region[head]));

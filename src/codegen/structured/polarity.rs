@@ -26,7 +26,7 @@ pub(super) fn plan(low: &mut Lowered, forks: &[usize]) {
         let mut tests = Vec::new();
         let read = low.ops.iter().enumerate().any(|(id, op)| {
             let (test, rest) = match op {
-                LOp::Effect(Effect::Check | Effect::Panic, xs, _) => (only(&xs.words()), false),
+                LOp::Effect(Effect::Check | Effect::Panic(_), xs, _) => (only(&xs.words()), false),
                 LOp::Effect(_, xs, _) => (false, xs.words().contains(&c)),
                 &LOp::Ite(t, y, n) if forks.contains(&id) => (t == c && !pair && only(&[t, y, n]), [y, n].contains(&c) || pair && t == c),
                 op => (false, op.reads(false).iter().any(|r| r.0 == c)),
@@ -38,7 +38,7 @@ pub(super) fn plan(low: &mut Lowered, forks: &[usize]) {
         for id in tests {
             low.ops[id] = match low.ops[id] {
                 LOp::Ite(_, y, n) => LOp::Ite(x, n, y),
-                LOp::Effect(op, _, prev) => LOp::Effect(Effect::Refuse(op == Effect::Panic), Parts::new(&[x], &[(0, 32)]), prev),
+                LOp::Effect(op, _, prev) => LOp::Effect(Effect::Refuse(match op { Effect::Panic(n) => Some(n), _ => None }), Parts::new(&[x], &[(0, 32)]), prev),
                 _ => unreachable!("a test"),
             };
         }

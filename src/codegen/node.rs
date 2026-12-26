@@ -131,6 +131,45 @@ impl<'a> Builder<'a> {
         });
     }
 
+    /// The words of a buffer below it, and what takes them all. The operands
+    /// are the size of the bytes, the words, and before or after them what
+    /// else a call or a log takes.
+    fn take(&mut self, id: usize, ops: &mut Vec<Op>, by: crate::graph::Taker, span: crate::graph::Span, mut args: Vec<u32>) {
+        use crate::graph::{Effect, Taker::*};
+        let input = args.split_off(Effect::Built(by, span).operands());
+        let (words, topics) = input[1..].split_at(span.stored());
+        self.store_words(id, words, span.start(), ops);
+        // The address is on top of the value, and the gas on top of both.
+        if args.len() == 3 {
+            args.swap(0, 1);
+        }
+        args.extend(topics.iter().rev());
+        let sends = matches!(by, Call | CallCode | Delegate | Static);
+        args.insert(if sends { 0 } else { args.len() }, input[0]);
+        let (opcode, gas) = match by {
+            Hash => (0x20, 30),
+            Log => (0xa0 + topics.len() as u8, 375 * (1 + topics.len() as u32)),
+            Return => (0xf3, 0),
+            Revert => (0xfd, 0),
+            Call => (0xf1, 100),
+            CallCode => (0xf2, 100),
+            Delegate => (0xf4, 100),
+            Static => (0xfa, 100),
+        };
+        let result = (sends || by == Hash).then_some(id as u32);
+        if !sends {
+            self.emit(ops, &args, false, false, result, opcode, gas, Some(U256::from(span.first())));
+            return;
+        }
+        self.emit(ops, &args, false, false, result, opcode, gas, None);
+        let op = ops.last_mut().unwrap();
+        for (at, value) in [(1, span.first()), (0, 0), (0, 0)] {
+            op.req.insert(at, IMM | op.imms.len() as u32);
+            op.imms.push(U256::from(value));
+            op.gas += 3 - u32::from(value == 0);
+        }
+    }
+
     /// CREATE or CREATE2. The initcode is written from 0, or its words are
     /// and the image goes below them right before the instruction. The gas
     /// is without what the initcode itself takes and its deposit.
@@ -368,6 +407,30 @@ impl<'a> Builder<'a> {
                         op.imms.push(U256::from(32));
                         op.tail = vec![0x3e, 0x5f, 0x51];
                     }
+                    // What was at its place or above is lost.
+                    Open(base) => {
+                        let region = self.regions.get(id).copied().unwrap_or(0);
+                        self.held.entry(region).or_default().truncate(usize::from(base));
+                    }
+                    Put => {
+                        args.reverse();
+                        self.emit(ops, &args, false, false, None, 0x52, 3, None);
+                    }
+                    // From the bottom: length, offset, where the bytes go, and
+                    // for the MSTORE before them zero and their last word.
+                    PutBytes => {
+                        args.reverse();
+                        self.emit(ops, &args, false, false, None, 0, 8, None);
+                        let op = ops.last_mut().unwrap();
+                        op.req.insert(3, IMM | op.imms.len() as u32);
+                        op.imms.push(U256::ZERO);
+                        op.tail = vec![0x52, 0x37];
+                    }
+                    PutRaw => {
+                        args.reverse();
+                        self.emit(ops, &args, false, false, None, 0x37, 3, None);
+                    }
+                    Built(by, span) => self.take(id, ops, by, span, args),
                     // `return_tail` writes the exit.
                     Relay | Bubble => {}
                     // The emitter settles the stack there (`structured/turns.rs`).
@@ -391,7 +454,7 @@ impl<'a> Builder<'a> {
                         op.tail = RECOVER.to_vec();
                         op.relocate(RelocKind::Recover, 0, RECOVER.len());
                     }
-                    Finish | Carry | Check | Panic | Refuse(_) => {
+                    Finish | Carry | Check | Panic(_) | Refuse(_) => {
                         self.emit(ops, &args, false, false, matches!(op, Finish | Carry).then_some(id as u32), 0, 0, None);
                         ops.last_mut().unwrap().tail.clear();
                     }
@@ -915,6 +978,14 @@ impl<'a> Builder<'a> {
         for instruction in &mut ops[before..] {
             if instruction.result == r || matches!(op, LOp::Effect(..)) {
                 instruction.traits = Some(op.traits());
+            }
+        }
+        // Between the start of a buffer and what takes it no word is spilled:
+        // the slots may lie where its bytes go.
+        if self.open.contains(&id) {
+            for instruction in &mut ops[before..] {
+                let traits = instruction.traits.get_or_insert(op.traits());
+                traits.writes = traits.writes | MemDomain::UNKNOWN;
             }
         }
         // The last instruction of such an effect is the one that writes.

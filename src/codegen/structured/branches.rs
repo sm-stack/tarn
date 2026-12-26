@@ -5,12 +5,17 @@ impl<'a> Emitter<'a> {
     /// already returned on both sides and need no common suffix. The gas
     /// of the exit, or none if `id` is no exit.
     pub(super) fn return_tail(&mut self, id: usize) -> Option<u64> {
-        use crate::graph::Effect::{Bubble, Deploy, Relay, Return, Revert, SelfDestruct};
-        let LOp::Effect(end @ (Return | Deploy | Relay | Bubble | Revert | SelfDestruct), args, _) = self.low.ops[id] else { return None };
+        use crate::graph::Effect::{Bubble, Built, Deploy, Relay, Return, Revert, SelfDestruct};
+        use crate::graph::Taker;
+        let LOp::Effect(end @ (Return | Deploy | Relay | Bubble | Revert | SelfDestruct | Built(Taker::Return | Taker::Revert, _)), args, _) = self.low.ops[id] else { return None };
         // The operation itself is the exit.
         if end == SelfDestruct {
             self.cut("END");
             return Some(5000);
+        }
+        if let Built(..) = end {
+            self.cut("END");
+            return Some(0);
         }
         if matches!(end, Relay | Bubble) {
             // The whole return buffer to 0, over what no exit reads.
@@ -116,13 +121,13 @@ impl<'a> Emitter<'a> {
                     at = self.head(id, at, need)?;
                     continue;
                 }
-                if let LOp::Effect(op @ (Check | Panic | Refuse(_)), ..) = self.low.ops[id] {
+                if let LOp::Effect(op @ (Check | Panic(_) | Refuse(_)), ..) = self.low.ops[id] {
                     at = self.run_with(&std::mem::take(&mut pending), at, need, false, region == 0)?;
                     let mut data = Vec::new();
-                    if matches!(op, Panic | Refuse(true)) {
+                    if let Panic(code) | Refuse(Some(code)) = op {
                         data.extend([0x4e, 0x48, 0x7b, 0x71]);
                         data.resize(36, 0);
-                        data[35] = 0x11;
+                        data[35] = code;
                     }
                     at = if matches!(op, Refuse(_)) { self.refuse(id, &data, at) } else { self.guard_exit(id, &data, None, at, need, false)? };
                 }
