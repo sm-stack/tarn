@@ -264,7 +264,8 @@ structure Discovery where
   spans : Spans := []
   joins : Joins := []
   exit : Option CState := none
-  /-- The same, where another copy of a word is the join's. -/
+  /-- The same, where another copy of a word is the join's. After a
+      `choose` its ways are followed again to see whether both come there. -/
   others : List CState := []
   methods : List CState := []
   /-- What the head of the loop says of memory and some turn does not leave. -/
@@ -550,7 +551,7 @@ partial def discover (a : Entry) (w : Witness) (code : List Nat) (l : Layout) (r
         let yes ← discover a w code l role y u goal turn (learn c 16 true i fs)
         let no ← discover a w code l role n v (goal <|> yes.exit) turn (learn c 16 false i fs)
         pure {spans := yes.spans ++ no.spans, joins := yes.joins ++ no.joins, lost := yes.lost ++ no.lost,
-              exit := yes.exit <|> no.exit,
+              exit := yes.exit <|> no.exit, others := yes.others ++ no.others,
               methods := yes.methods ++ no.methods, calls := yes.calls ++ no.calls}
       | .read q j p => do
         let some u := load a.nodes w code t q j | throw s!"read {repr q} at PC {t.pc}"
@@ -574,8 +575,10 @@ partial def discover (a : Entry) (w : Witness) (code : List Nat) (l : Layout) (r
         let (first,left) ← if one.exit.isSome then pure (first,one) else pure (!first,← arm (!first) none)
         let some j := left.exit | throw "missing join"
         let mut failed := ""
-        for j in j::left.others do
+        for (j,again) in (j,false)::left.others.map (·,true) do
           let found : Except String Discovery := do
+            -- A way inside the arm may have to leave the words as `j` has them.
+            let left ← if again then arm first (some j) else pure left
             let right ← arm (!first) (some j)
             let tail ← discover a w code l role p j goal turn (kept a.nodes (y.binds ++ n.binds) fs)
             let (yes,no) := cond first (left,right) (right,left)
