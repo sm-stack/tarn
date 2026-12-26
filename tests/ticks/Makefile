@@ -23,6 +23,7 @@ regen: layout
 # in the optimizer and under 1 in the search for the head state.
 carried:
 	cd carried && ../$(TARN) build --runs $(RUNS)
+	cd carried/formal && lake build +Negative
 
 audit: check
 	$(TARN) audit --summary

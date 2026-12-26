@@ -2135,10 +2135,11 @@ knows of memory what the region says and nothing of its own earlier writes.
   for a PC. `Info.joins` are the joins of one label in place of those.
 
 `Exit.call` binds what its arguments are worth, so each node of such a program
-has to be a word whatever words it reads. `isWord` says so of every node but a
-sum or a product that is not taken modulo 2^256, and `sound` asks it once of the
-program. A hash of parts is a word here, though `wordy` of [Loop](Loop.lean)
-does not say so.
+has to be a word whatever words it reads. `wordy` of [Loop](Loop.lean) says so of
+every node but a sum or a product that is not taken modulo 2^256, and `sound`
+asks it once of the program. The head of a loop asks it too. A hash of parts is
+a word, so a method may have one beside a loop
+([a test](../../../tests/ticks/carried/README.md)).
 
 A boundary is at one of the two ways of a JUMPI, at the JUMPDEST of a literal
 JUMP, or at the end of a span where memory is empty.

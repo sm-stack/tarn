@@ -206,3 +206,17 @@ fn eight_words_are_carried() {
     // By the count, by the break before any turn, and by the break after one.
     assert!(left.iter().all(|&calls| calls > 0), "{left:?}");
 }
+
+#[test]
+#[ignore = "requires the generated witness, run make -C tests/ticks check"]
+fn a_packed_hash_stands_beside_the_loop() {
+    let mut world = World::new(&load_code("../tests/ticks/carried/formal/Witness.hex"));
+    let tick = i(-60);
+    let packed = [&PAYER[..], &tick.to_be_bytes::<32>()[29..]].concat();
+    world.set_storage(TARGET, entry(U256::from_be_bytes(keccak(&packed)), 0), n(7));
+
+    let owner = PAYER.into_word().into();
+    let answers = [tick, i(60)].map(|t| send(&mut world, "keyed(address,uint256)", &[owner, t]));
+
+    assert_eq!(answers, [Ok(vec![n(7)]), Ok(vec![n(0)])]);
+}
