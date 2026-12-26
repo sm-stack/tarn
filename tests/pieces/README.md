@@ -1,0 +1,43 @@
+# Bytes put together from pieces
+
+The names are those of Safe's methods. The order, the storage and the checks
+around them are of no contract, and nothing here says that they do what Safe
+does.
+
+| Method | What it needs |
+| --- | --- |
+| `encodeTransactionData`, `transactionHash` | 0x1901 before two words: 66 bytes |
+| the fallback | the calldata and then the 20 bytes of the caller, as a call's input |
+| `execute` | what a call returned, as `bytes` after a `bool` |
+| `simulateAndRevert` | the same behind two words, in a revert |
+| `relayed` | the reply of one call as the input of the next |
+| `getStorageAt` | the words that a loop wrote, as `bytes` |
+| `getModulesPaginated` | a list whose loop stops early, with a word that is known after it |
+| `marked` in [marked](marked) | such a loop in one side of an `if` and pieces that the other side logs |
+
+`bytesOf n x` is the last `n` bytes of a word. It may stand between other
+pieces, so what follows need not start at a whole word. `replyBytes r` is what a
+call returned. Its length is read and bounded before that:
+
+```lean
+let n ← replySize r.2
+Core.req (decide (n < 2^64)) []
+```
+
+A turn of a loop that writes a list may `break` before it adds its word. A turn
+that has added one ends there: what tells it to stop goes into a variable, and
+the next turn looks at it first.
+
+The project builds with the default settings. `marked` is one of its own, with
+`join_after = 0` in its [Tarn.toml](marked/Tarn.toml). That makes a join of each
+`if`, however little follows it. Without a join the sides are checked as two
+methods, where the bound on `n` is not known.
+
+[Statements.lean](formal/Statements.lean) proves the runtime for calldata of
+any length and every answer of the accounts called. That the bytes are what
+Solidity's `abi.encode` gives is tested and not proved.
+[Negative.lean](formal/Negative.lean) and [that of marked](marked/formal/Negative.lean)
+have changes of one place in the runtime or in what is claimed of it, and the
+check refuses them. `make check` also runs both runtimes in revm
+([test](../../evmrun/tests/pieces.rs)). What no rule covers is in
+[Test/Tx/Written](../../formal/Test/Tx/Written.lean), with the message of each.
