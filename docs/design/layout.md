@@ -97,6 +97,8 @@ things in the optimizer keep to this:
   that still breaks the rule. The search drops it with the reason and goes on with
   the others.
 
+[tests/arms](../../tests/arms/README.md) has the sources that Lean refused before.
+
 ### What the search does not repeat
 
 Each arm of a dispatch gets the schedule that is cheapest for it, so the whole
