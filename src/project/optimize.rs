@@ -473,6 +473,13 @@ fn gives_up(row: usize, done: &[Option<bool>]) -> bool {
     }).any(|row| row >= GIVE_UP)
 }
 
+/// Past so many frames, a project with arrays starts as a bundle, and other
+/// searches run only where none is found. Its ordinary layout can exhaust the
+/// stack before it says that the code is too large. A project just past it can
+/// come out other than one just below: `[build] split = "never"` keeps it one
+/// contract.
+const BUNDLE_FRAMES: usize = 32;
+
 /// Wide joins in a fixed order, with room for the deep operands of array loops.
 const BOUNDED_JOINS: &[&str] = &["--bounded-joins", "1", "--places", "32", "--deep-operands", "1"];
 /// No search over the shapes of the stack at a join.
@@ -1527,13 +1534,10 @@ impl Project {
         // Low-level compilation may exit on a layout failure. Run each
         // search independently and retain the complete winning proof input.
         let tmp = tempfile::tempdir_in(".")?;
-        // For large array projects the ordinary layout can exhaust the
-        // stack before it ever reports an oversize runtime. Try relocatable
-        // frames first in bounded mode. Only take this shortcut if the
-        // resulting object actually needs partitioning.
-        if self.bounded_layout
-            && self.build.can_split()
-            && names.lines().count() > 32
+        // Try relocatable frames first where there are many. Only take this
+        // shortcut if the resulting object actually needs partitioning.
+        if self.build.can_split()
+            && names.lines().count() > BUNDLE_FRAMES
             && crate::read_graph("Export.graph").graph.has_arrays()
         {
             let mut seeds = vec![("bounded", "--simplify 0".to_owned())];

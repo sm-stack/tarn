@@ -94,6 +94,8 @@ struct Project {
     tarn_git: Option<String>,
     tarn_rev: Option<String>,
     optimizer_runs: Option<u64>,
+    /// Read by no build: both searches are tried. The line is still allowed.
+    #[allow(dead_code)]
     #[serde(default)]
     bounded_layout: bool,
     #[serde(default)]
