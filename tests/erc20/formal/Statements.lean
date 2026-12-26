@@ -10,7 +10,7 @@ set_option Elab.async false
 set_option maxRecDepth 16000
 
 -- Also tie the certificate to the reviewed layout when compiling directly.
-theorem layoutLocked : Ledger.layout = include_str "../storage.lock.json" := by decide +kernel
+theorem layoutLocked : Ledger.layout = include_str "../storage.lock.json" := rfl
 
 namespace Verified
 

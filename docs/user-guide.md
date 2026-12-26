@@ -2101,10 +2101,12 @@ one, so compute the new values first and set the fields after that. Setting a
 field narrower than 256 bits reverts with no data if the value is too large.
 
 `Morpho.layout` is the text of `storage.lock.json`. Commit that file, and state
-`Morpho.layout = include_str "../storage.lock.json"` in `Statements.lean`: a
-declaration that moves a field then fails to build. With a struct the file has
-version 2 and lists for each field its slot in the struct, its first bit and its
-width. Without one it is version 1, as before.
+`theorem layoutLocked : Morpho.layout = include_str "../storage.lock.json" := rfl`
+in `Statements.lean`: a declaration that moves a field then fails to build. Keep
+to `rfl` there. `decide +kernel` compares the text byte by byte, and its memory
+grows faster than the text: 0.7 GB more for 405 bytes and 2.6 GB more for 810.
+With a struct the file has version 2 and lists for each field its slot in the
+struct, its first bit and its width. Without one it is version 1, as before.
 [tests/market](../tests/market/README.md) has the structs of Morpho Blue and a test
 that solc puts each field in the same place.
 

@@ -7,7 +7,7 @@ open Tarn.Tx
 set_option Elab.async false
 set_option maxRecDepth 16000
 
-theorem layoutLocked : Probe.layout = include_str "../storage.lock.json" := by decide +kernel
+theorem layoutLocked : Probe.layout = include_str "../storage.lock.json" := rfl
 
 namespace Verified
 
