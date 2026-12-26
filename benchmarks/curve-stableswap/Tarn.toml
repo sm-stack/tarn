@@ -1,7 +1,6 @@
 name = "CurveStableSwap"
 tarn_path = "../.."
 bounded_layout = true
-kernel_seconds = 120
 optimizer_runs = 10000
 
 [[bench]]

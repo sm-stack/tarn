@@ -6,7 +6,6 @@ import Tarn.Surface.Export
 @OUTLINE@
 set_option maxHeartbeats @HEARTBEATS@
 set_option maxRecDepth 65536
-set_option tarn.kernelSeconds @SECONDS@
 set_option Elab.inServer false
 set_option tarn.scalarFrames true
 @PROJECT_ARRAYS@

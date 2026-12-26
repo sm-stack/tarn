@@ -1487,7 +1487,7 @@ what it needs of the whole entry is a literal, checked once.
   as its part of `dispatch.read`. `dispatch.link.<method>.part_i` are the rests
   after 16 tests and calls, and `dispatch.link.part_i` what is outside every
   method. `dispatch.stdCore` puts them together. Every theorem goes through
-  `addWithin`, so `tarn.kernelSeconds` bounds each and not their sum: with
+  `addWithin`, so `tarn.kernelHeartbeats` bounds each and not their sum: with
   `Elab.async` the sum was waited for by the last one.
 - **The upper certificate.** Past 512 nodes or facts it is checked in stretches
   against `tries`, the indexes of the witness written out. Three theorems check

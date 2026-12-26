@@ -1,6 +1,7 @@
 import Test.ApPassTest
 import Test.DocSnippets
 import Test.FrameLengthTest
+import Test.KernelLimit
 import Test.ForwardTest
 import Test.CoreTest
 import Test.DecodeGapTest

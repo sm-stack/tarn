@@ -1,7 +1,6 @@
 name = "baby"
 entry = "computeScalar"
 tarn_path = "../../.."
-kernel_seconds = 120
 
 [build]
 refine = true

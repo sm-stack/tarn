@@ -2227,7 +2227,7 @@ mod tests {
     use super::*;
 
     const KERNEL_LIMIT: &str =
-        "Planned.lean:311:0: error: Lean's kernel did not finish an equation in 3 s (`set_option tarn.kernelSeconds`)";
+        "Planned.lean:311:0: error: Lean's kernel did not finish an equation in 200 million heartbeats (`set_option tarn.kernelHeartbeats`)";
 
     #[test]
     fn inline_timeout_preserves_callers_and_recovers_successful_subsets() {

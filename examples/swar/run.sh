@@ -39,7 +39,6 @@ for name in BabyScalar BabyPacked FalconScalar FalconPacked BinaryScalar BinaryP
 name = "bench"
 entry = "$name.compute"
 tarn_path = "$PWD"
-kernel_seconds = 120
 MANIFEST
     pushd "$dir" >/dev/null
     for action in build verify audit; do

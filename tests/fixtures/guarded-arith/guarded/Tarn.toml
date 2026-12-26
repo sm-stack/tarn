@@ -1,6 +1,5 @@
 name = "benchmath"
 tarn_path = "../../../.."
-max_heartbeats = 16000000
 
 [[test]]
 name = "0"

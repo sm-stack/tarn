@@ -120,22 +120,24 @@ that of the build and of the audit.
 
 ## Settings chosen by hand
 
-| Project | Limits | Search | Frames | Cases |
+| Project | Split | Search | Frames | Cases |
 | --- | --- | --- | --- | --- |
-| Curve | `kernel_seconds` 120 | `bounded_layout` | | 13 bench |
-| Broadcaster | 240, heartbeats 32M | `bounded_layout` | 3, `inline = "never"` | 1 bench |
-| Falcon-512 | 120, 16M | `bounded_layout` | | 1 bench |
-| Nitro hinted | 10, split 16 | `bounded_layout` | 16, `inline = "never"` | 5 test |
-| Nitro Jacobian | 8, split 16 | `bounded_layout` | 16, `inline = "never"` | 5 test |
-| Lighter | 300 | `bounded_layout` | `inline = "never"` | 2 bench |
-| leanXMSS-160 | 300, 64M | | 2 | 2 bench, 33 test |
-| ML-DSA-44 | split 16 | `bounded_layout` | `[]` | 2 bench |
-| leanSPHINCS-160 | 300, 64M | | 7 | 2 bench |
-| leanSPHINCS-144 | 300, 64M | | 5 | 2 bench |
-| Ziren | 45, split 32 | `bounded_layout` | 88, `inline = "never"`, `split`, `max_contracts` 5 | 1 bench |
-| Airbender | 120, split 32 | `bounded_layout` | 47, `split`, `max_contracts` 5 | 1 bench |
+| Curve | | `bounded_layout` | | 13 bench |
+| Broadcaster | | `bounded_layout` | 3, `inline = "never"` | 1 bench |
+| Falcon-512 | | `bounded_layout` | | 1 bench |
+| Nitro hinted | 16 | `bounded_layout` | 16, `inline = "never"` | 5 test |
+| Nitro Jacobian | 16 | `bounded_layout` | 16, `inline = "never"` | 5 test |
+| Lighter | | `bounded_layout` | `inline = "never"` | 2 bench |
+| leanXMSS-160 | | | 2 | 2 bench, 33 test |
+| ML-DSA-44 | 16 | `bounded_layout` | `[]` | 2 bench |
+| leanSPHINCS-160 | | | 7 | 2 bench |
+| leanSPHINCS-144 | | | 5 | 2 bench |
+| Ziren | 32 | `bounded_layout` | 88, `inline = "never"`, `split`, `max_contracts` 5 | 1 bench |
+| Airbender | 32 | `bounded_layout` | 47, `split`, `max_contracts` 5 | 1 bench |
 
-"Split" is `proof_split_segments`. `optimizer_runs` is 10,000 in most, 1,000 in
+"Split" is `proof_split_segments`. At the time of the figures every project but ML-DSA
+also set `kernel_seconds`, from 8 to 300, and five set `max_heartbeats`. Both keys
+are [gone](#the-limit-of-the-kernel). `optimizer_runs` is 10,000 in most, 1,000 in
 Lighter, 1,000,000 in leanXMSS and the default 200 in Broadcaster and Falcon. It
 says what a user wants, as solc's option does, and stays.
 
@@ -145,12 +147,11 @@ No project uses `opt`, `@[impl]`, `max_module_bytes`, `max_proof_weight` or
 ### What each one changes
 
 Built from copies without the setting. Gas is the total of the project's own cases.
-The limits were not removed from Airbender and
-leanSPHINCS-144. Only the copies under [Proofs of the changed builds](#proofs-of-the-changed-builds) were proved.
+The split was not removed from Airbender. Only the copies under [Proofs of the changed builds](#proofs-of-the-changed-builds) were proved.
 
 | Setting removed | Project | Runtime | Gas | Build |
 | --- | --- | ---: | ---: | ---: |
-| Limits and split | Curve, Nitro (both), Falcon, Broadcaster, Lighter, leanXMSS, leanSPHINCS-160, ML-DSA, Ziren | same bytes | same | similar |
+| Split, and the limits of that time | Curve, Nitro (both), Falcon, Broadcaster, Lighter, leanXMSS, leanSPHINCS-160, ML-DSA, Ziren | same bytes | same | similar |
 | `bounded_layout` | Curve | 2,272 → 2,280 | 35,626 → 35,704 | 13 → 31 s |
 | | Falcon-512 | 4,675 → 4,758 | 827,495 → 836,563 | 84 → 158 s |
 | | Broadcaster | 3,638 → 3,640 | 191,850 → 191,858 | 119 → 321 s |
@@ -162,7 +163,7 @@ leanSPHINCS-144. Only the copies under [Proofs of the changed builds](#proofs-of
 | `inline = "never"` | Lighter, Broadcaster | same bytes | same | similar |
 | | **Nitro hinted** | 4,017 → 4,796 | 13,866,000 → **12,859,968** | 36 → 75 s |
 | `inline` and `frames` | **Nitro hinted** | 4,017 → 5,008 | 13,866,000 → **12,578,477** | 36 → 328 s |
-| | Nitro Jacobian | fails: an equation takes over 8 s | | |
+| | Nitro Jacobian | fails: an equation takes over 8 s, the `kernel_seconds` of that time | | |
 | | Broadcaster | fails: no layout | | |
 | `frames` | ML-DSA-44 (`[]`) | same bytes | same | similar |
 | | leanXMSS-160 | fails: no layout | | |
@@ -231,13 +232,8 @@ read from the source and the design, not measured.
 The nightly job builds, proves and audits Airbender, Ziren and leanSPHINCS-144
 as well, and a pull request logs the peak of `tarn check` for each benchmark.
 
-1. **Limits (`U9a`).** `max_heartbeats` is at or below its default of 64M in every
-   manifest and can go with no compiler change. `kernel_seconds` measures wall
-   clock, so a slower machine can keep another candidate. Lean's kernel takes a
-   heartbeat limit as well (`addDeclCore`). In a small trial it used the same
-   count twice and stopped at a lower limit with "deterministic timeout". It has
-   not been tried on these equations. The size of a proof file can follow from
-   the size of the code.
+1. **Limits (`U9a`).** Done, [below](#the-limit-of-the-kernel). What is left of them is
+   `proof_split_segments`, which can follow from the size of the code.
 2. **Cases (`U9b`).** Calls that represent the use of a contract are information that no
    analysis replaces: Falcon loses 2.1% and ML-DSA 1.6% without them.
    Where `[[test]]` is present, a build already ranks by the tests that return.
@@ -267,3 +263,38 @@ Each step keeps the candidate of today's settings in its search, so that no case
 above gets dearer. leanSPHINCS-160 has 18 bytes left under EIP-170. A changed byte in
 Airbender or Ziren also changes satellite addresses, and one in leanXMSS,
 leanSPHINCS-160 or Airbender calls for their bridges to be proved again.
+
+## The limit of the kernel
+
+A build drops a layout when Lean's kernel does not finish one of its equations.
+That was a time, so a slower machine could keep another layout. It is now a count
+of the kernel's work: 200 million heartbeats for each equation (`addWithin` in
+`Surface/Read/Link.lean`). No key of the manifest sets it. A source can, with
+`set_option tarn.kernelHeartbeats`, and none here does.
+
+Called directly, the kernel counts on from one check to the next in a thread, and an
+equation passes or not by what was checked before it. `Lean.addDecl` starts the count
+again, which was found by trial and is promised nowhere. Each equation therefore has a
+thread of its own. `formal/Test/KernelLimit.lean` finds the least limit of one equation,
+lets the kernel check another and finds the same limit again.
+
+With the limit off, every project above but leanSPHINCS-144 was built and the 43
+stateful ones went through `tarn check`. The least limit that an equation passes was
+searched for in the projects with the largest ones:
+
+| | Equations | Largest least limit | Time of that equation |
+| --- | ---: | ---: | ---: |
+| Stateless, ten projects | 2,084 | 4.75 million, Broadcaster | 2.0 to 2.3 s |
+| Stateful, 43 projects | 1,924 | 10.25 million, Morpho Blue | 3.0 to 3.1 s |
+
+None of them passed the old limits either, so the bytes did not depend on them.
+200 million is about 20 times the largest. An equation made never to finish is refused
+there after 39 s, with the process at 2.9 GB. A stateless build had 30 seconds by
+default and a stateful source 120.
+
+`IO.getNumHeartbeats` around the check is no measure of this count. It gave 2.7 to
+5.3 times as much.
+
+The count is the same on every machine by construction, and was not compared on a
+second one. What one operation on large numbers costs is not in it, so an equation of
+a few huge numbers could take long without reaching the limit. No project has one.

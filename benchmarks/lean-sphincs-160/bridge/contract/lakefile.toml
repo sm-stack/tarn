@@ -11,7 +11,7 @@ path = "../../../../formal"
 name = "Sources"
 srcDir = "../../src"
 roots = ["Params"]
-leanOptions = { maxHeartbeats = 64000000, maxRecDepth = 65536, weak.tarn.kernelSeconds = 300, weak.tarn.projectSites = true }
+leanOptions = { maxHeartbeats = 64000000, maxRecDepth = 65536, weak.tarn.projectSites = true }
 
 [[lean_lib]]
 name = "VerifiedContract"
@@ -58,4 +58,4 @@ globs = [
   "ArtifactPart181", "ArtifactPart182", "ArtifactPart183", "ArtifactPart184", "ArtifactPart185",
   "ArtifactPart186", "ArtifactPart187", "ArtifactPart188", "ArtifactPart189",
 ]
-leanOptions = { maxHeartbeats = 64000000, maxRecDepth = 65536, weak.tarn.kernelSeconds = 300, weak.tarn.projectSites = true }
+leanOptions = { maxHeartbeats = 64000000, maxRecDepth = 65536, weak.tarn.projectSites = true }

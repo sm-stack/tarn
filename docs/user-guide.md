@@ -105,11 +105,10 @@ revert = ""
 ```
 
 Run the CLI beside the manifest. Tarn generates a Lake package, compiler
-graph, proof inputs and statements under `.tarn/`. The default limits are
-64,000,000 heartbeats, a recursion depth of 65,536 and 30 seconds per kernel
-equation. Override `max_heartbeats` or `kernel_seconds` above the first table
-only when needed. Omitting `entry` lets the CLI name the generated dispatcher
-`contract.entry`.
+graph, proof inputs and statements under `.tarn/`. No key of the manifest
+sets the limits of Lean. One that still has `kernel_seconds` or `max_heartbeats`
+is refused: remove the line. Omitting `entry` lets the CLI name the generated
+dispatcher `contract.entry`.
 
 ### Use Tarn from another repository
 

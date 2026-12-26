@@ -689,7 +689,7 @@ plain_kernel otherCall
 /-- Reorient the constants exposed by the literal fold before linking. -/
 def constantSecond (x : Nat) : Nat := [2 ^ 200, 2 ^ 201].foldl (fun acc c => fadd (fmul acc x) c) 5
 
-set_option tarn.kernelSeconds 2 in
+set_option tarn.kernelHeartbeats 20000 in
 plain_kernel constantSecond
 
 /-- The same with the constant first is read at once. -/
@@ -717,7 +717,7 @@ def addFlagged (up : Bool) (a : Nat) (rest : Nat → Outcome) : Outcome :=
 
 def addFlag (a : Nat) : Outcome := addFlagged true a fun r => .returns [r]
 
-set_option tarn.kernelSeconds 1 in
+set_option tarn.kernelHeartbeats 10000 in
 plain_kernel addFlag
 
 /-- With the literal first it is read. -/
@@ -1231,7 +1231,7 @@ def shifted (cd : Call) (_ n : Nat) : May (List Nat) := kernel_do
   let x ← next (wshl 32 (cd 100))
   return [x, a.size]
 
-set_option tarn.kernelSeconds 20 in
+set_option tarn.kernelHeartbeats 200000 in
 plain_kernel shifted
 
 /-- info: 'Tarn.ReadTest.shifted.outcome' depends on axioms: [propext, Quot.sound] -/
@@ -1992,7 +1992,7 @@ end PlacementTest
 namespace LinkScalingTest
 open Tarn Tarn.Prelude
 set_option tarn.scalarFrames true
-set_option tarn.kernelSeconds 3
+set_option tarn.kernelHeartbeats 30000
 
 @[internal] def innerStage (a : Array Nat) (x : Nat) : May Nat := kernel_do
   require! x < 7
@@ -2067,7 +2067,7 @@ end LinkScalingTest
 namespace ClosedStageTest
 open Tarn Tarn.Prelude
 set_option tarn.scalarFrames true
-set_option tarn.kernelSeconds 3
+set_option tarn.kernelHeartbeats 30000
 
 @[internal] def prepare (a : Array Nat) (x : Nat) : May (Array Nat) := kernel_do
   return a.set! 0 (x + 1)

@@ -147,13 +147,13 @@ repository so once for each commit and keeps the answer in the library store.
 | `optimizer_runs`, `bounded_layout`, `[build]`, `[[test]]` and `[[bench]]` | Yes, in a stateless project |
 | `optimizer_runs`, `fork`, `opt` and `join_after` | Yes, in a stateful project |
 | `--runs`, `--opt` and `--fast` | Yes, for that build. Write lasting settings into `Tarn.toml`. |
-| `kernel_seconds` and `max_heartbeats` | Yes, in a stateless project: a layout whose check passes the limit is dropped |
 | `-j` and `--opt-jobs` | Not meant to: ties are broken in a fixed order |
 
-`kernel_seconds` is wall time. On a slow or crowded machine a stateless build
-can drop a layout that another machine keeps, and end with other bytes. Both
-results are proved. Where the bytes have to repeat, build on an idle machine and
-leave room in the limit. Tarn does not promise the same bytes across platforms.
+No key sets how long Lean may take. A stateless build drops a layout when an
+equation passes the kernel's limit. The limit counts work, not time, so a slow
+or crowded machine keeps the same layouts. Only the source can change it, with
+`set_option tarn.kernelHeartbeats`, stateless or stateful. Tarn does not promise the same bytes across
+platforms.
 
 A pin that changed does not mean that the bytes did, and equal pins do not mean
 equal bytes. Pins say which definitions the theorem was read with.

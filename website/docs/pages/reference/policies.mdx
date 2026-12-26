@@ -97,12 +97,12 @@ deploy, or start with `tarn init <dir> --rev <commit>`.
 | `optimizer_runs`, `bounded_layout`, `[build]`, `[[test]]`, `[[bench]]` | Yes, in a stateless project |
 | `optimizer_runs`, `fork`, `opt`, `join_after` | Yes, in a stateful project |
 | `--runs`, `--opt`, `--fast` | Yes, for that build |
-| `kernel_seconds`, `max_heartbeats` | Yes, in a stateless project: a layout whose check passes the limit is dropped |
 | `-j`, `--opt-jobs` | Not meant to |
 
-`kernel_seconds` is wall time, so a slow or crowded machine can end with other
-bytes, which are proved too. Tarn does not promise the same bytes across
-platforms.
+A layout is dropped when an equation passes the limit of Lean's kernel. The
+limit counts work, not time, so a slow or crowded machine keeps the same
+layouts. Only the source can change it, with
+`set_option tarn.kernelHeartbeats`. Tarn does not promise the same bytes across platforms.
 
 ### Reproduce a deployment
 
