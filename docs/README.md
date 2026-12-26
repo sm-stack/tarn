@@ -26,5 +26,5 @@ specification boundary and testing for the parallel `make check-smoke` gate.
 | Semantics and trust | [Architecture](design/architecture.md) · [Layers](design/layers.md) · [Kernel check](design/kernel-check.md) |
 | Source programs | [Language](design/language.md) · [Reader](design/reader.md) · [Surface DSL](design/ux-surface-dsl.md) · [SWAR](design/swar-library.md) |
 | Execution | [Memory](design/memory.md) · [Calls](design/calls.md) · [Control flow](design/control-flow.md) |
-| Bytecode | [Layout](design/layout.md) · [Automatic partitioning](design/auto-partitioning.md) · [Verbatim](design/verbatim.md) · [Gas of the Tx projects](design/tx-gas.md) |
+| Bytecode | [Layout](design/layout.md) · [Automatic partitioning](design/auto-partitioning.md) · [Verbatim](design/verbatim.md) · [Gas of the Tx projects](design/tx-gas.md) · [Baseline of the stateless benchmarks](design/stateless-baseline.md) |
 | Integration | [Testing](design/testing.md) · [Packaging](design/packaging.md) |

@@ -1,0 +1,269 @@
+# Baseline of the stateless benchmarks
+
+What the eleven stateless projects under [benchmarks](../../benchmarks/README.md)
+cost, which settings and source forms their authors had to choose by hand, and
+what each choice changes. An optimizer change that removes one of them is compared
+with these figures.
+
+Measured on an M-series Mac with `LEAN_NUM_THREADS=1`, `CHECK_JOBS=1` and
+`--opt-jobs 1`, one project at a time, while another build used the machine.
+Every process tree was stopped at 4,096 MB. Gas is Osaka execution gas from
+revm or Forge. The times are single runs.
+
+The figures were taken at `78d51996`, those of Airbender at `db612046` with the
+literal arrays of [below](#literal-arrays-below-a-branch) and `--opt-jobs 2`. At
+`d8b8af5a` with that change every project of the table was built again and gave
+the same bytes. Its proofs and audits were not repeated there.
+
+## Figures
+
+Runtimes marked "same" have the SHA-256 that
+[the overview](../../benchmarks/README.md) lists.
+
+| Project | Runtime | Digest | Gas | Reference | Build / proof / audit | Peak of the three |
+| --- | ---: | --- | ---: | ---: | ---: | ---: |
+| Curve, 13 calls | 2,272 B | same | 35,626 | 74,150 ¹ | 13 / 22 / 91 s | 3,843 MB |
+| Broadcaster, slot 2 | 3,638 B | **changed** | 191,850 | 796,502 | 119 / 56 / 108 s | 2,304 MB |
+| Broadcaster, slot 5 | | | 191,431 | 777,481 | | |
+| Falcon-512, KAT 16 | 4,675 B | same | 827,495 | 1,335,452 ¹ | 84 / 30 / 97 s | 2,598 MB |
+| Nitro hinted, five calls | 4,017 B | same | 13,866,000 | 24,749,459 ¹ | 36 / 88 / 127 s | 3,834 MB |
+| Nitro Jacobian, five calls | 4,894 B | same | **27,172,430** | 24,749,459 ¹ | 126 / 100 / 147 s | 3,721 MB |
+| Lighter, GitHub key | 10,281 B | same | 354,160 | 357,074 | 40 / 174 / 205 s | 3,817 MB |
+| leanXMSS-160, `key0_0` | 8,653 B | same | 14,785 | 19,635 ¹ | 23 / 1,085 / 868 s | 3,369 MB |
+| ML-DSA-44, seed with adapter | 19,831 B | same | 1,122,535 | 1,217,945 | 70 / 126 / 176 s | 3,244 MB |
+| leanSPHINCS-160, `key0_0` | 24,558 B | same | 79,193 | 89,958 | 75 / 981 / 832 s | 3,814 MB |
+| leanSPHINCS-160, wrong checksum | | | **79,147 to 79,276** | 25,049 to 67,257 | | |
+| Ziren, raw | 48,233 B in 3 | same | 9,542,016 | 10,580,055 ¹ | 578 / 612 / 439 s | 3,422 MB |
+| Ziren, Mode 3 | | | 9,845,147 | 10,790,610 ¹ | | |
+| Airbender v3, raw | 43,734 B in 2 | **Main changed** | 3,057,651 | 3,656,477 ² | 483 / 396 / 306 s | 3,001 MB |
+| Airbender v3, wrapped | 44,324 B in 3 | | 3,219,912 | 3,656,477 | | |
+| leanSPHINCS-144 | not measured | | | | [stopped](#leansphincs-144) after 28 to 32 s | over 4,096 MB |
+
+¹ Taken from the project's README, not run again.
+² The published verifier with its registry, which the raw call leaves out.
+
+Creation code is ten bytes longer than the runtime, except for Ziren's Main
+(21,806 for 21,667 bytes), which also checks its satellites.
+
+Where Tarn costs more than its reference (bold above):
+
+- Nitro Jacobian uses 9.8% more execution gas than Base's Solidity. It takes 516
+  bytes of calldata for a call where the hinted form takes about 28,000.
+- leanSPHINCS-160 does not leave early on a wrong checksum. Six such inputs cost
+  11,890 to 54,227 gas more than in Solidity.
+- Lighter's code is 2,208 bytes larger than solc's 8,073.
+
+The Forge suite of Lighter could not run, because the source of the Ethereum key
+could not be downloaded (HTTP 403). A test of the GitHub key alone, made for
+this table, gave the figures above. Airbender passes 54 of 54 tests with its
+regenerated pins, where the wrapped call costs 3,219,912 gas. The suite of Nitro
+reads the output of both forms: run after the hinted build alone, its `setUp`
+failed for want of `jacobian.creation.hex` (0 passed, 2 failed), and with both
+built 18 of 18 pass. leanSPHINCS-144 has no output to test. All other suites
+passed.
+
+### What the READMEs say otherwise
+
+`8f5273ac` changed the bytes of two projects, and their READMEs give the figures
+from before. Built at its parent `03f7c8de` and at the commit, for Airbender with
+the change [below](#literal-arrays-below-a-branch) and nothing else:
+
+| Project | Parent, as in the README | Since | Gas |
+| --- | --- | --- | ---: |
+| Broadcaster, slot 2 | 3,629 B, `97030fb1` | 3,638 B, `1a182475` | 191,844 → 191,850 |
+| Airbender, raw | 43,734 B, Main `99135a2a` | 43,734 B, Main `6e5763a5` | 3,056,007 → 3,057,651 |
+
+The commit keeps a helper with parameters by its name, so that each argument is
+bound once (`lowerEntry` in `Surface/Read/Transform.lean`). Before, the call was
+rewritten with the helper's body and the argument copied to each use. In
+Broadcaster's graph the sum `header.off + header.len` of `rootAt` stood four
+times and now stands once. The meaning is the same and the new graph is what the
+source says, so it is no fault of the reader. The layout that the search finds for
+it is 9 bytes and 6 gas dearer. The search can compute a cheap word again
+(`remat` in `src/codegen/schedule.rs`), and why that does not win the 6 gas back
+was not looked into. In Airbender the graphs were not compared, so there the
+mechanism is an inference.
+
+The READMEs of ML-DSA (19,843 bytes) and of Nitro (Jacobian, 4,896 bytes)
+are older than the overview, which is right.
+
+### Literal arrays below a branch
+
+`openQuery` of Airbender (`src/Whir.lean`) binds a literal array, `roots`, before
+an `if` and reads it after. From `8f5273ac` on that did not build. The reader
+put a literal where it is read only if its one use was in the same straight line
+(`inlineArray` in `Surface/CoreRead.lean`). Otherwise the array became a part of
+the state of the loop of zero or one turn that holds the code after the `if`, and
+`arrays::flatten` refuses a literal array there.
+
+An array of literals alone, of `Nat` or of words of 256 bits, is a table in the
+code. It reserves no memory and reading it again costs nothing more, so it now
+goes to each use whatever the control flow. One with a computed element is still
+written once and shared. The fixture `tests/fixtures/control-arrays/numerals` and
+the guards in `formal/Test/StdDoTest.lean` hold both.
+
+One shape is still refused: a table read after a first `if` and again inside a
+second one. A later step of the reader (`Surface/Read/Reify.lean`) shares the two
+reads again. No benchmark has it.
+
+### leanSPHINCS-144
+
+One process passes the limit: `lean .tarn/Export.lean`, which `tarn build` starts
+through `lake build +Export`. It reads the source into the graph, before any layout
+search or proof. Logged once a second, it held 1.4 GB after 2 s, 2.0 GB after 13 s,
+3.0 GB after 27 s and 4,427 MB at 32 s, when it was stopped. Lake and `tarn`
+together held less than 200 MB beside it. Four earlier runs were stopped after 28
+to 29 s, at 4,172 to 4,249 MB. The build, the profile, the proof and the audit all
+stop at this step. Its full peak is not known here. `tarn check` runs the same
+reader in `DryRun.lean`, whose peak a pull request logs, and the nightly job logs
+that of the build and of the audit.
+
+## Settings chosen by hand
+
+| Project | Limits | Search | Frames | Cases |
+| --- | --- | --- | --- | --- |
+| Curve | `kernel_seconds` 120 | `bounded_layout` | | 13 bench |
+| Broadcaster | 240, heartbeats 32M | `bounded_layout` | 3, `inline = "never"` | 1 bench |
+| Falcon-512 | 120, 16M | `bounded_layout` | | 1 bench |
+| Nitro hinted | 10, split 16 | `bounded_layout` | 16, `inline = "never"` | 5 test |
+| Nitro Jacobian | 8, split 16 | `bounded_layout` | 16, `inline = "never"` | 5 test |
+| Lighter | 300 | `bounded_layout` | `inline = "never"` | 2 bench |
+| leanXMSS-160 | 300, 64M | | 2 | 2 bench, 33 test |
+| ML-DSA-44 | split 16 | `bounded_layout` | `[]` | 2 bench |
+| leanSPHINCS-160 | 300, 64M | | 7 | 2 bench |
+| leanSPHINCS-144 | 300, 64M | | 5 | 2 bench |
+| Ziren | 45, split 32 | `bounded_layout` | 88, `inline = "never"`, `split`, `max_contracts` 5 | 1 bench |
+| Airbender | 120, split 32 | `bounded_layout` | 47, `split`, `max_contracts` 5 | 1 bench |
+
+"Split" is `proof_split_segments`. `optimizer_runs` is 10,000 in most, 1,000 in
+Lighter, 1,000,000 in leanXMSS and the default 200 in Broadcaster and Falcon. It
+says what a user wants, as solc's option does, and stays.
+
+No project uses `opt`, `@[impl]`, `max_module_bytes`, `max_proof_weight` or
+`refine`. Falcon's external ROM is a Make target beside its default build.
+
+### What each one changes
+
+Built from copies without the setting. Gas is the total of the project's own cases.
+The limits were not removed from Airbender and
+leanSPHINCS-144. Only the copies under [Proofs of the changed builds](#proofs-of-the-changed-builds) were proved.
+
+| Setting removed | Project | Runtime | Gas | Build |
+| --- | --- | ---: | ---: | ---: |
+| Limits and split | Curve, Nitro (both), Falcon, Broadcaster, Lighter, leanXMSS, leanSPHINCS-160, ML-DSA, Ziren | same bytes | same | similar |
+| `bounded_layout` | Curve | 2,272 → 2,280 | 35,626 → 35,704 | 13 → 31 s |
+| | Falcon-512 | 4,675 → 4,758 | 827,495 → 836,563 | 84 → 158 s |
+| | Broadcaster | 3,638 → 3,640 | 191,850 → 191,858 | 119 → 321 s |
+| | Lighter | 10,281 → 10,909 | 708,320 → 711,626 | 40 → 36 s |
+| | Nitro hinted | same bytes | same | 36 → 296 s |
+| | **Nitro Jacobian** | 4,894 → **4,813** | 27,172,430 → **26,954,281** | 126 → 318 s |
+| | ML-DSA-44 | 19,831 → 19,442 | 2,775,135 → 2,776,927 | 70 → 203 s |
+| | Ziren | no result: stopped after 77 minutes | | over 77 min |
+| `inline = "never"` | Lighter, Broadcaster | same bytes | same | similar |
+| | **Nitro hinted** | 4,017 → 4,796 | 13,866,000 → **12,859,968** | 36 → 75 s |
+| `inline` and `frames` | **Nitro hinted** | 4,017 → 5,008 | 13,866,000 → **12,578,477** | 36 → 328 s |
+| | Nitro Jacobian | fails: an equation takes over 8 s | | |
+| | Broadcaster | fails: no layout | | |
+| `frames` | ML-DSA-44 (`[]`) | same bytes | same | similar |
+| | leanXMSS-160 | fails: no layout | | |
+| | leanSPHINCS-160 | over 4,096 MB | | |
+| `[[bench]]` | leanXMSS-160, which has tests | same bytes | same | similar |
+| | Lighter | same bytes | same | similar |
+| | Broadcaster | 3,638 → 3,638 | 191,850 → 191,862 | similar |
+| | Curve | 2,272 → 2,277 | 35,626 → 35,695 | similar |
+| | Falcon-512 | 4,675 → 3,534 | 827,495 → 844,741 | 84 → 61 s |
+| | ML-DSA-44 | 19,831 → 19,491 | 2,775,135 → 2,820,082 | 70 → 59 s |
+| | leanSPHINCS-160 | 24,558 → 24,474 | 158,469 → 159,369 | similar |
+
+With `frames = "auto"` and no `inline`, every build costs more gas or fails:
+
+| Project | Runtime | Gas |
+| --- | ---: | ---: |
+| leanXMSS-160 (`frames` alone) | 8,653 → 9,009 | 29,477 → 43,687 |
+| Nitro hinted | 4,017 → 4,133 | 13,866,000 → 20,081,358 |
+| Nitro Jacobian | 4,894 → 4,865 | 27,172,430 → 33,946,780 |
+| Broadcaster | fails: type mismatch in the exported frame of `rootAt` | |
+| Ziren | fails: the partition runs out of gas on its case | |
+| leanSPHINCS-160 (`frames` alone) | over 4,096 MB | |
+
+### Proofs of the changed builds
+
+`tarn build --proof-only` on the copies above:
+
+| Copy | Proof | Peak | Runtime and gas |
+| --- | --- | ---: | --- |
+| Nitro hinted without `inline` | proved in 82 s | 2,136 MB | 4,796 bytes, 12,859,968 |
+| Nitro hinted without `inline` and `frames` | **refused**: a loop of `contract.entry` has an MSTORE that `GenArr` does not prove | | 5,008 bytes, 12,578,477 |
+| Nitro Jacobian without `bounded_layout` | proved in 88 s | 2,137 MB | 4,813 bytes, 26,954,281 |
+| Airbender, no `store` or `stageQuery` ³ | proved in 390 s | 2,316 MB | 43,443 bytes, 3,054,527 |
+| Ziren with `if` | proved in 529 s | 2,409 MB | 48,388 bytes, 9,542,444 |
+
+³ With `roots` bound below the `if`, which gives the bytes of today's source.
+
+None of these copies was audited or ran its Forge suite.
+
+## Source written for the compiler
+
+Found by searching the sources for attributes and for comments that give the
+compiler as the reason, so one without a comment can be missing. Code that merely implements a packed algorithm (lanes, bit slicing, Horner steps)
+is not listed: a Solidity author would choose it too. The numbers in the last
+column are the steps [below](#what-follows-for-the-optimizer).
+
+| Where | What was written | Why | Without it | What becomes of it |
+| --- | --- | --- | --- | --- |
+| Airbender `Params.lean`, `store` | A framed function for one array update, called in three places | "Mark a completed update at the boundary of a counted loop" | builds, 28 bytes and 2,809 gas less | `U9e`: delete it |
+| Airbender `Whir.lean`, `stageQuery` | A framed function for one update that reads the same array | the same order of a read and a write | builds, 261 bytes and 249 gas less | `U9e`: delete it |
+| Ziren `Whir.lean`, `rounds` | `for _ in [0:(wlt r 4)]` for `if r < 4` | "so the query header is read before the in-place updates" | builds, 155 bytes and 428 gas **more** | `U9e`: the order of a read and a write |
+| Airbender `Whir.lean`, `climb` | A masked node bound before the loop | "Materialize the masked node before the loop bound" | not tried | `U9c`: the order of bindings decides what a loop captures, so it needs a candidate for each order |
+| Ziren `Air.lean`, `dot` | `count &&& 511` as a loop bound | the rewrite of `count-1-j` needs a bound | not tried | keep: it states a bound that the proof needs |
+| Ziren `Extension.lean`, `Whir.lean` | `Fold.*` and `mono*`, second copies of `E4.*` | a frame of its own in each contract of the partition | not tried | `U9d`: the partition copies a leaf by itself |
+| Ziren `Whir.lean`, `mono` | A loop of zero or one turn for the odd factor | shares the code after it | not tried | `U9e`: an `if` with a shared continuation |
+| leanSPHINCS-160 `Main.lean`, `endpoint` | Sixteen nested continuations and an `if` chain | a switch whose cases share their tails | not tried | keep: a computed entry into an unrolled chain is the algorithm, and no step adds one |
+| leanSPHINCS-160 `Main.lean`, `wotsLeaf` | Twenty `pair` bindings by hand, two chains to a frame | one frame call for two chains | not tried | `U9d`: what goes into one frame |
+| ML-DSA `Keccak.lean` | Two rounds to a turn | three permutations share one loop | not tried | `U9c`: unrolling is a candidate of the search already |
+| Nitro `Field384.lean` | Flat argument lists and nested pairs | what a closed frame accepts | not tried | `U9d`: frames that take structures |
+
+"Not tried" means that no build without it was made. What becomes of those eight is
+read from the source and the design, not measured.
+
+## What follows for the optimizer
+
+The nightly job builds, proves and audits Airbender, Ziren and leanSPHINCS-144
+as well, and a pull request logs the peak of `tarn check` for each benchmark.
+
+1. **Limits (`U9a`).** `max_heartbeats` is at or below its default of 64M in every
+   manifest and can go with no compiler change. `kernel_seconds` measures wall
+   clock, so a slower machine can keep another candidate. Lean's kernel takes a
+   heartbeat limit as well (`addDeclCore`). In a small trial it used the same
+   count twice and stopped at a lower limit with "deterministic timeout". It has
+   not been tried on these equations. The size of a proof file can follow from
+   the size of the code.
+2. **Cases (`U9b`).** Calls that represent the use of a contract are information that no
+   analysis replaces: Falcon loses 2.1% and ML-DSA 1.6% without them.
+   Where `[[test]]` is present, a build already ranks by the tests that return.
+   What remains is a name that says so, and a warning when neither is present.
+3. **Search (`U9c`).** Always try the bounded candidates, then the full search within a
+   fixed count of trials, and rank both. Bounded alone would keep Nitro Jacobian
+   0.8% dearer. The full search alone loses gas in five of the seven that finish
+   and did not finish in Ziren. The same setting also starts the partition of a
+   project with more than 32 frames, which has to follow from the graph instead.
+   The 6 gas that a shared sum costs Broadcaster belong here as well.
+4. **Array order (`U9e`).** None of the three workarounds is needed to build or to prove
+   any more. Without its two Airbender gets 3,124 gas cheaper. That of Ziren still
+   saves 428 gas of 9.5 million, and that cost is the work left.
+5. **Frames (`U9d`).** The hand-written lists are needed: automatic frames cost up to 48%
+   more gas or fail. This is the largest gap and comes last. `inline = "never"`
+   can go from Lighter, Broadcaster and Nitro hinted now, the last for 7.3% less
+   gas and 779 bytes more.
+
+One defect belongs to no step. Where a loop of three turns hands an array from
+turn to turn and is laid out as three calls, the build keeps the layout and the
+proof is refused where the entry reads the array's first word (`GenArr/runF`,
+MLOAD). A length that the checker does not know there is the likely reason, not
+a confirmed one. The same bytes are refused without the change of literal arrays.
+No benchmark has this shape.
+
+Each step keeps the candidate of today's settings in its search, so that no case
+above gets dearer. leanSPHINCS-160 has 18 bytes left under EIP-170. A changed byte in
+Airbender or Ziren also changes satellite addresses, and one in leanXMSS,
+leanSPHINCS-160 or Airbender calls for their bridges to be proved again.
