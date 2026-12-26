@@ -1065,26 +1065,77 @@ private theorem past_hash (e2 : Kernel.Env) (x y b l j p)
     (h : ∀ k : DAG.Tail, b.eval v cd ex k (DAG.fill e []) s = k e2 s) :
     (DAG.Flow.built x y b l (.hash j) p).eval v cd ex k e s =
       p.eval v cd ex k (DAG.refill (DAG.bindWord e2 j (cd.chain.hash (l.bytes (v e2) ++ DAG.contents e2) % W)) e.arr) s := h _
+
+/-! After a loop that writes a list the run is one of the steps of an open
+buffer, whose end is this. `e0` is from before the buffer was opened. -/
+
+private def closes (l : DAG.Lead) (o : DAG.Out) (p : DAG.Flow) (e0 : Kernel.Env) : DAG.Tail :=
+  DAG.Out.eval v cd ex (fun e => l.bytes (v e) ++ DAG.contents e) o fun d e =>
+    DAG.Flow.eval v cd {ex with ret := d} p k (DAG.refill e e0.arr)
+
+private theorem past_get (q j p) :
+    (DAG.Grow.read q j p).eval v cd ex k e s = p.eval v cd ex k (DAG.bindWord e j (q.get cd s ex (v e))) s := rfl
+private theorem past_put (x z p) :
+    (DAG.Grow.put x z p).eval v cd ex k e s = p.eval v cd ex k (DAG.fill e (DAG.contents e ++ bytesOf 32 (v e x))) s := rfl
+private theorem past_bytes (a n y z p) : (DAG.Grow.bytes a n y z p).eval v cd ex k e s =
+    p.eval v cd ex k (DAG.fill e (DAG.contents e ++ (bytesAt cd.data (v e a) (v e n) ++ Tx.padding (v e n)))) s := rfl
+private theorem past_raw (a n z p) : (DAG.Grow.raw a n z p).eval v cd ex k e s =
+    p.eval v cd ex k (DAG.fill e (DAG.contents e ++ bytesAt cd.data (v e a) (v e n))) s := rfl
+private theorem past_closed (n l j p) (e0 : Kernel.Env) :
+    (DAG.Grow.done n).eval v cd ex (closes v cd ex k l (.hash j) p e0) e s =
+      p.eval v cd ex k (DAG.refill (DAG.bindWord e j (cd.chain.hash (l.bytes (v e) ++ DAG.contents e) % W)) e0.arr) s := rfl
 end
+
+/-- What runs `p`, a flow or the steps of an open buffer. -/
+private def evalOf (p : Expr) : Expr :=
+  mkConst (if p.getAppFn.constName?.any (``DAG.Grow).isPrefixOf then ``DAG.Grow.eval else ``DAG.Flow.eval)
 
 /-- The graph's run `t` at its next test or call. `Flow.eval` is stepped here
     and not by `whnf`, which loses the sharing of the words. With `ends`
-    it stops at the end of an arm too. -/
-private partial def stepRun (t : Expr) (ends := false) : MetaM (Option Step) := do
-  unless t.isAppOfArity ``DAG.Flow.eval 7 do return none
+    it stops at the end of an arm too, and with `loops` where a buffer opens
+    for a loop. -/
+private partial def stepRun (t : Expr) (ends := false) (loops := false) : MetaM (Option Step) := do
+  unless t.isAppOfArity ``DAG.Flow.eval 7 || t.isAppOfArity ``DAG.Grow.eval 7 do return none
   let #[v,cd,ex,p,k,e,s] := t.getAppArgs | return none
   let p ← if p.isAppOf ``DAG.Entry.body then whnf p else pure p
-  let go p k e s := mkAppN t.getAppFn #[v,cd,ex,p,k,e,s]
+  let go p k e s := mkAppN (evalOf p) #[v,cd,ex,p,k,e,s]
   let word x := (mkApp2 v e x).headBeta
   let bind j a := mkApp3 (mkConst ``DAG.bindWord) e j a
   let .const c _ := p.getAppFn | return none
   let xs := p.getAppArgs
   if ends && (c == ``DAG.Flow.alias || c == ``DAG.Flow.pass) then return some {step := c, all := #[v,cd,ex,k,e,s,p], go, run := t}
   let past (law : Name) (to : Expr) (own : Array Expr) : MetaM (Option Step) := do
-    let some r ← stepRun to ends | return none
+    let some r ← stepRun to ends loops | return none
     let h := mkAppN (mkConst law) (#[v,cd,ex,k,e,s] ++ own)
     return some {r with same := some ((r.same.map (eqTrans t to r.run h)).getD h)}
+  let fill (more : Expr) := do mkAppM ``DAG.fill #[e,appended (mkApp (mkConst ``DAG.contents) e) more]
+  let data (off len : Expr) := mkApp3 (mkConst ``bytesAt) (mkApp (mkConst ``Call.data) (mkApp (mkConst ``TxCall.toCall) cd)) (word off) (word len)
+  let hashed (e bs j : Expr) : MetaM Expr := do
+    let hash := mkApp2 (mkConst ``Chain.hash) (mkApp (mkConst ``Call.chain) (mkApp (mkConst ``TxCall.toCall) cd)) bs
+    return mkApp3 (mkConst ``DAG.bindWord) e j (← mkAppM ``HMod.hMod #[hash,mkConst ``W])
+  let back (e e0 : Expr) : MetaM Expr := do mkAppM ``DAG.refill #[e,← mkAppM ``Kernel.Env.arr #[e0]]
   match c with
+  | ``DAG.Grow.read =>
+    let a := mkAppN (mkConst ``DAG.Read.get) #[cd,s,ex,(mkApp v e).headBeta,xs[0]!]
+    past ``past_get (go xs[2]! k (bind xs[1]! a) s) xs
+  | ``DAG.Grow.put => past ``past_put (go xs[2]! k (← fill (mkApp2 (mkConst ``Tarn.bytesOf) (mkNatLit 32) (word xs[0]!))) s) xs
+  | ``DAG.Grow.bytes =>
+    past ``past_bytes (go xs[4]! k (← fill (appended (data xs[0]! xs[1]!) (mkApp (mkConst ``Tx.padding) (word xs[1]!)))) s) xs
+  | ``DAG.Grow.raw => past ``past_raw (go xs[3]! k (← fill (data xs[0]! xs[1]!)) s) xs
+  | ``DAG.Grow.require => return some {step := ``DAG.Flow.require, all := #[v,cd,ex,k,e,s] ++ xs, go, run := t}
+  | ``DAG.Grow.fork => return some {step := ``DAG.Flow.choose, all := #[v,cd,ex,k,e,s] ++ xs, go, run := t}
+  | ``DAG.Grow.look => return some {step := ``DAG.Flow.look, all := #[v,cd,ex,k,e,s] ++ xs, go, run := t}
+  | ``DAG.Grow.done =>
+    let #[_,_,_,k,l,o,q,e0] := k.getAppArgs | return none
+    let bs := builtBytes v e l
+    if o.isAppOf ``DAG.Out.hash then
+      let to := go q k (← back (← hashed e bs o.appArg!) e0) s
+      let some r ← stepRun to ends loops | return none
+      let h := mkAppN (mkConst ``past_closed) #[v,cd,ex,k,e,s,xs[0]!,l,o.appArg!,q,e0]
+      return some {r with same := some ((r.same.map (eqTrans t to r.run h)).getD h)}
+    -- As the step of a whole buffer, where nothing is left to write.
+    let none_ := mkRawNatLit 0
+    return some {step := ``DAG.Flow.built, all := #[v,cd,ex,k,e,s,none_,none_,p,l,o,q,bs,e0], go, run := t}
   | ``DAG.Flow.method => past ``past_method (go xs[0]! k e s) xs
   | ``DAG.Flow.pass => past ``past_pass (mkApp2 k e s) #[]
   | ``DAG.Flow.read =>
@@ -1094,15 +1145,15 @@ private partial def stepRun (t : Expr) (ends := false) : MetaM (Option Step) := 
     let a := mkApp2 (mkConst ``Tarn.Tx.wordAt) (mkApp (mkConst ``Extra.args) ex) xs[0]!
     past ``past_arg (go xs[2]! k (bind xs[1]! a) s) xs
   | ``DAG.Flow.built =>
-    let some e2 ← afterSteps v cd e xs[2]! | return none
+    let some e2 ← afterSteps v cd e xs[2]! | do
+      unless loops && xs[2]!.isAppOf ``DAG.Grow.loop do return none
+      return some {step := ``DAG.Grow.loop, all := #[v,cd,ex,k,e,s] ++ xs, go, run := t}
     let bs := builtBytes v e2 xs[3]!
     let grown ← withLocalDeclD `k (mkConst ``DAG.Tail) fun k => do
       let left := mkAppN (mkConst ``DAG.Grow.eval) #[v,cd,ex,xs[2]!,k,← mkAppM ``DAG.fill #[e,natList []],s]
       mkLambdaFVars #[k] (mkExpectedPropHint (← mkEqRefl left) (← mkEq left (mkApp2 k e2 s)))
     if xs[4]!.isAppOf ``DAG.Out.hash then
-      let hash := mkApp2 (mkConst ``Chain.hash) (mkApp (mkConst ``Call.chain) (mkApp (mkConst ``TxCall.toCall) cd)) bs
-      let hashed := mkApp3 (mkConst ``DAG.bindWord) e2 xs[4]!.appArg! (← mkAppM ``HMod.hMod #[hash,mkConst ``W])
-      let to := go xs[5]! k (← mkAppM ``DAG.refill #[hashed,← mkAppM ``Kernel.Env.arr #[e]]) s
+      let to := go xs[5]! k (← back (← hashed e2 bs xs[4]!.appArg!) e) s
       return ← past ``past_hash to (#[e2] ++ xs[:4].toArray ++ #[xs[4]!.appArg!,xs[5]!,grown])
     return some {step := c, all := #[v,cd,ex,k,e2,s] ++ xs ++ #[bs,e,grown], go, run := t}
   | ``DAG.Flow.alias =>
@@ -1212,7 +1263,7 @@ private def goOn (all : Array Expr) (p e s : Expr) (d : Option Expr := none) : E
   let ex := match d with
     | none => all[2]!
     | some d => mkApp3 (mkConst ``Extra.mk) d (mkApp (mkConst ``Extra.image) all[2]!) (mkApp (mkConst ``Extra.args) all[2]!)
-  mkAppN (mkConst ``DAG.Flow.eval) #[all[0]!,all[1]!,ex,p,all[3]!,e,s]
+  mkAppN (evalOf p) #[all[0]!,all[1]!,ex,p,all[3]!,e,s]
 
 /-- `v` of `⟨v,_⟩.val`. -/
 private partial def value? : Expr → Option Expr
@@ -1346,6 +1397,12 @@ private theorem emitted_bytes (e2 : Kernel.Env) (x y b l ts p)
   cases same
   exact (rule _ (h _)).trans (grown fun e2 s => if cd.static then .halts else DAG.Flow.eval v cd ex p k (DAG.refill e2 e.arr)
     (s.emit ⟨ts.map (v e2),l.bytes (v e2) ++ DAG.contents e2⟩)).symm
+
+private theorem emitted_closed (n l ts p) (e0 : Kernel.Env) (same : s' = s.emit ⟨ts.map (v e),l.bytes (v e) ++ DAG.contents e⟩)
+    (h : ∀ s, next cd s = DAG.Flow.eval v cd ex p k (DAG.refill e e0.arr) s) :
+    left = (DAG.Grow.done n).eval v cd ex (closes v cd ex k l (.log ts) p e0) e s := by
+  cases same
+  exact rule _ (h _)
 end
 
 /-- Link one bind at a time. The rule's premise supplies the exact next
@@ -1376,7 +1433,10 @@ private partial def linkAction (cd hash eq s src : Expr) (run : Option Track := 
       | some m => free m.link
       | none => unused (t.part ++ `part)
     hoist name (← mkEq (mkApp2 src cd s) t.run) h
-  -- A loop that writes a list. Its graph is not followed.
+  -- A loop that writes a list. The graph of a turn is not followed, and that of
+  -- what comes after the loop only where paths meet: in the arm of a join, or
+  -- if a join comes later.
+  let track := run
   let grownLoop (type n init turn rest : Expr) : MetaM Expr := do
     let inst ← synthInstance (← mkAppM ``Carried #[type])
     let list := toTypeExpr (List Nat)
@@ -1400,14 +1460,28 @@ private partial def linkAction (cd hash eq s src : Expr) (run : Option Track := 
           let to ← without ws h "a turn uses its list other than to add a word"
           if to.containsFVar next.fvarId! then throwError "a turn uses its list other than to add a word"
           return (← mkLambdaFVars #[i,ys,bs,k,s] to,← mkLambdaFVars #[i,ys,ws,bs,next,k,hk,s] h)
+    let meets := track.any fun t => t.whole && (!t.joins.isEmpty || (rest.find? (·.isConstOf ``Link.joined)).isSome)
+    let opened ← if !meets then pure none else match track with
+      | some t => pure ((← stepRun t.run (loops := true)).bind fun r => if r.step == ``DAG.Grow.loop then some (t,r) else none)
+      | none => pure none
+    let after (ys bs s : Expr) : MetaM (Option Track) := do
+      let some (t,{all, ..}) := opened | return none
+      let #[v,cd,ex,k,e,_,_,_,steps,l,o,p] := all | return none
+      let #[h,_,_,_,steps] := steps.getAppArgs | return none
+      let e1 ← mkAppM ``DAG.fill #[e,natList []]
+      let count := (mkApp2 v e1 (mkApp (mkConst ``DAG.Head.count) h)).headBeta
+      let e2 ← mkAppM ``DAG.fill #[mkApp4 (mkConst ``DAG.Head.env) h e1 count ys,bs]
+      return some {t with run := mkAppN (evalOf steps) #[v,cd,ex,steps,mkAppN (mkConst ``closes) #[v,cd,ex,k,l,o,p,e],e2,s]}
     let (R,hr) ← withLocalDeclD `ys list fun ys => withLocalDeclD `ws list fun ws => withLocalDeclD `bs list fun bs => do
       withLocalDeclD `is (← mkEq bs (mkApp (mkConst ``wordsBytes) ws)) fun is => do
       withLocalDeclD `len (← mkEq (mkApp2 (mkConst ``List.length [0]) (mkConst ``Nat) ws) n) fun len =>
       withLocalDeclD `s own fun s => do
-        let h ← linkAction cd hash eq s (rest.beta #[whole ys ws])
+        let h ← linkAction cd hash eq s (rest.beta #[whole ys ws]) (← after ys bs s)
         let to ← without ws h "a list that a loop wrote is only hashed, logged, sent or returned"
         return (← mkLambdaFVars #[ys,bs,s] to,← mkLambdaFVars #[ys,ws,bs,is,len,s] h)
-    return mkAppN (mkConst ``Link.grown) #[type,inst,cd,s,n,partOf init 0,turn,rest,B,R,hb,hr]
+    let h := mkAppN (mkConst ``Link.grown) #[type,inst,cd,s,n,partOf init 0,turn,rest,B,R,hb,hr]
+    let some (t,{run := on, same := some same, ..}) := opened | return h
+    return eqTrans (mkApp2 src cd s) on t.run h (mkAppN (mkConst ``Eq.symm [1]) #[mkConst ``Run,t.run,on,same])
   if let .letE _ _ v body _ := e then return ← linkAction cd hash eq s (body.instantiate1 v) run
   if let some t := run then
     if let some (_,h) := t.joins.find? (·.1 == e.getAppFn) then return ← arrived h e.appArg! s t.run
@@ -1522,6 +1596,9 @@ private partial def linkAction (cd hash eq s src : Expr) (run : Option Track := 
       | ``DAG.Flow.log => return some (``emitted,all[4]!,all[4]!,xs,xs[2]!)
       | ``DAG.Flow.built => do
         unless xs[4]!.isAppOf ``DAG.Out.log do return none
+        if xs[2]!.isAppOf ``DAG.Grow.done && xs.size == 8 then
+          return some (``emitted_closed,all[4]!,← mkAppM ``DAG.refill #[all[4]!,← mkAppM ``Kernel.Env.arr #[xs[7]!]],
+            #[xs[2]!.appArg!,xs[3]!,xs[4]!.appArg!,xs[5]!,xs[7]!],xs[5]!)
         return some (``emitted_bytes,xs[7]!,← mkAppM ``DAG.refill #[all[4]!,← mkAppM ``Kernel.Env.arr #[xs[7]!]],
           #[all[4]!] ++ xs[:4].toArray ++ #[xs[4]!.appArg!,xs[5]!,xs[8]!],xs[5]!)
       | _ => return none : MetaM (Option (Name × Expr × Expr × Array Expr × Expr))) | continueWith rule

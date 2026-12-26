@@ -152,7 +152,8 @@ def much (x : U256) : Tx Unit := do
 private def joins : DAG.Flow → Nat
   | .branch _ a b p => 1 + joins a + joins b + joins p
   | .choose _ a b => joins a + joins b
-  | .method p | .require _ _ p | .read _ _ p | .arg _ _ p | .write _ _ _ p | .ask _ _ _ p | .reply _ _ p | .alias _ _ p => joins p
+  | .method p | .require _ _ p | .read _ _ p | .arg _ _ p | .write _ _ _ p | .ask _ _ _ p | .reply _ _ p | .alias _ _ p
+  | .built _ _ _ _ _ p => joins p
   | _ => 0
 
 /-! The limit is of a method and not of the table: `much` alone repeats more
@@ -177,6 +178,53 @@ def marks (data : CallBytes) (x : U256) : Tx Unit := do
 set_option tarn.joins 0 in
 tx_dispatch marked [marks]
 #guard joins marked.specialized.read.body == 1
+
+/-! ### A list that a side writes -/
+
+/-- The gas and a guard come between the loop and the hash. The side may also
+    end the method. -/
+@[external "listed(uint256[],uint256)(uint256)"]
+def listed (xs : CallArray U256) (x : U256) : Tx (List Nat) := do
+  Core.req (decide (xs.len < 2^64)) []
+  let mut a := x
+  if x < 9 then
+    let mut out : List Nat := []
+    for i in [0:xs.len] do
+      let y ← xs.item i
+      out := out ++ [y.val]
+    let g ← gas
+    let more ← readSlot 5
+    Core.req (decide (more.val < 100)) []
+    let h ← hashBytes (wordsBytes [g,more.val] ++ wordsBytes out)
+    if h = 5 then return [7]
+    a := Word256.ofNat h
+  sstore 0 a.val
+  sstore 1 x.val
+  return [a.val]
+
+/-- The list comes before the `if`. -/
+@[external "ahead(uint256[],uint256)(uint256)"]
+def ahead (xs : CallArray U256) (x : U256) : Tx (List Nat) := do
+  Core.req (decide (xs.len < 2^64)) []
+  let mut out : List Nat := []
+  for i in [0:xs.len] do
+    let y ← xs.item i
+    out := out ++ [y.val]
+  let h ← hashBytes (wordsBytes out)
+  let mut a := x
+  if x < 9 then a := Word256.ofNat h
+  sstore 0 a.val
+  sstore 1 x.val
+  return [a.val]
+
+tx_dispatch twice [listed, ahead]
+set_option tarn.joins 0 in
+tx_dispatch lists [listed, ahead]
+#guard joins twice.specialized.read.body == 0
+#guard joins lists.specialized.read.body == 2
+
+/-- info: 'Test.Tx.Joined.lists.stdCore' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms lists.stdCore
 
 /-! ### A reply from before a side that calls -/
 
