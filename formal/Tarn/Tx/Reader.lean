@@ -1061,6 +1061,10 @@ private theorem past_alias (y j p) :
     (DAG.Flow.alias y j p).eval v cd ex k e s = p.eval v cd ex k (DAG.bindWord e j (v e y % W)) s := rfl
 private theorem past_method (p) : (DAG.Flow.method p).eval v cd ex k e s = p.eval v cd ex k e s := rfl
 private theorem past_pass : DAG.Flow.pass.eval v cd ex k e s = k e s := rfl
+/-- Where paths meet and nothing follows, as at the end of an arm of another
+    join. The arms go on with `k` itself and not with the empty rest. -/
+private theorem past_branch (i a b) : (DAG.Flow.branch i a b .pass).eval v cd ex k e s =
+    if v e i = 0 then b.eval v cd ex k e s else a.eval v cd ex k e s := rfl
 private theorem past_hash (e2 : Kernel.Env) (x y b l j p)
     (h : ∀ k : DAG.Tail, b.eval v cd ex k (DAG.fill e []) s = k e2 s) :
     (DAG.Flow.built x y b l (.hash j) p).eval v cd ex k e s =
@@ -1574,6 +1578,15 @@ private partial def linkAction (cd hash eq s src : Expr) (run : Option Track := 
   let tested : MetaM (Option (Expr × Expr)) := match run with
     | some t => nextTest t.run
     | none => return none
+  -- `h` says that the source is its two ways on, as `tested` gives them. By
+  -- `rfl` the kernel would follow every path of the arms to where they end.
+  let parted (h : Expr) : MetaM Expr := do
+    let some t := run | return h
+    let some {step := ``DAG.Flow.branch, all, ..} ← stepRun t.run | return h
+    unless all[9]!.isConstOf ``DAG.Flow.pass do return h
+    let is := mkAppN (mkConst ``past_branch) (all[:9].toArray)
+    let some (_,_,ways) := (← inferType is).eq? | throwError "expected an equation"
+    return eqTrans (mkApp2 src cd s) ways t.run h (mkAppN (mkConst ``Eq.symm [1]) #[mkConst ``Run,t.run,ways,is])
   let continueWith (rule : Expr) (door : Option Door := none) : MetaM Expr := do
     let .forallE _ _ (.forallE _ premise concl _) _ ← inferType rule | throwError "expected a rule"
     let lhs := premise.appFn!.appArg!
@@ -1625,7 +1638,7 @@ private partial def linkAction (cd hash eq s src : Expr) (run : Option Track := 
       let runs ← tested
       let yes ← rest s (e.getArg! 3) (at? (runs.map (·.2)) next)
       let no ← if reverts then mkEqRefl (mkApp2 b cd s) else rest s b (at? (runs.map (·.1)) next)
-      return mkAppN (mkConst ``Link.split_on) #[cd,s,t,p,e.getArg! 2,is,e.getArg! 3,b,
+      return ← parted <| mkAppN (mkConst ``Link.split_on) #[cd,s,t,p,e.getArg! 2,is,e.getArg! 3,b,
         (← inferType yes).appArg!,(← inferType no).appArg!,yes,no]
     let args := #[cd, s, p.appFn!.appArg!, p.appArg!, e.getArg! 3]
     let door := run.bind (·.door? p)
@@ -1633,7 +1646,7 @@ private partial def linkAction (cd hash eq s src : Expr) (run : Option Track := 
     let runs ← tested
     let yes ← rest s (e.getArg! 3) (at? (runs.map (·.2)) 0) door
     let no ← linkAction cd hash eq s b (at? (runs.map (·.1)) 0)
-    return mkAppN (mkConst ``Link.branch)
+    return ← parted <| mkAppN (mkConst ``Link.branch)
       (args ++ #[b, (← inferType yes).appArg!, (← inferType no).appArg!, yes, no])
   if e.isAppOf ``Pure.pure then return ← mkEqRefl (mkApp2 e cd s)
   unless e.isAppOfArity ``Bind.bind 6 do throwError "unsupported ordered link {e}"
