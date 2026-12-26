@@ -925,7 +925,8 @@ the checker, in the machine or in a statement is new.
   A path that calls and then reads the older reply is refused, with a join and
   without: read the word before the `if`.
 - **Memory.** [Nothing](#memory-from-one-path-to-the-next) is known of it at
-  the join.
+  the join. A side may hash, send or log bytes of any length, if it closes the
+  buffer before the sides meet ([tests/sides](../../../tests/sides/README.md)).
 
 In the graph the sides come first, each with `Pass` at its ends, then `Join`
 and a `Joined` for each word.
