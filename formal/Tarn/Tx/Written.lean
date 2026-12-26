@@ -13,22 +13,32 @@ def DAG.copied (_ _ : Nat) : List Nat := []
 def DAG.growing : List Nat := []
 def DAG.listed (_ : Nat) : List Nat := []
 
+/-- The first `n` bytes of the reply `d`, where a source took the length of
+    all of it as `n`. -/
+def DAG.echoed (_ : Nat) (_ : List Nat) : List Nat := []
+
 namespace Link
 open Surface Kernel
 
 /-- A part of what a source writes: a word, bytes of the calldata with zeros
-    up to whole words, those bytes alone, or all that a loop has written. -/
+    up to whole words, those bytes alone, all that a loop has written, the
+    last `n` bytes of a word, or the first `n` of a reply, `full` with zeros
+    up to whole words. -/
 inductive Bit where
   | word (x : Nat)
   | bytes (off len : Nat)
   | raw (off len : Nat)
   | held (ws : List Nat)
+  | part (n x : Nat)
+  | reply (full : Bool) (n : Nat) (d : List Nat)
 
 def Bit.run (cd : TxCall) : Bit → List Nat
   | .word x => bytesOf 32 x
   | .bytes off len => bytesAt cd.data off len ++ Tx.padding len
   | .raw off len => bytesAt cd.data off len
   | .held ws => wordsBytes ws
+  | .part n x => bytesOf n x
+  | .reply full n d => DAG.Replied full n d
 
 def flat (cd : TxCall) : List Bit → List Nat
   | [] => []
@@ -60,6 +70,12 @@ theorem put_raw (off len : Nat) (is : r = flat cd bs) : bytesAt cd.data off len 
 theorem put_bytes (off len : Nat) (is : r = flat cd bs) :
     bytesAt cd.data off len ++ (Tx.padding len ++ r) = flat cd (.bytes off len :: bs) := by
   rw [is,← List.append_assoc]; rfl
+theorem put_part (n x : Nat) (is : r = flat cd bs) : bytesOf n x ++ r = flat cd (.part n x :: bs) := by rw [is]; rfl
+theorem put_reply (d : List Nat) (is : r = flat cd bs) : replyBytes d ++ r = flat cd (.reply false (d.length % W) d :: bs) := by
+  rw [is]; exact congrArg (· ++ flat cd bs) (List.append_nil (replyBytes d)).symm
+theorem put_filled (d : List Nat) (is : r = flat cd bs) :
+    replyBytes d ++ (Tx.padding (d.length % W) ++ r) = flat cd (.reply true (d.length % W) d :: bs) := by
+  rw [is,← List.append_assoc]; rfl
 theorem put_some {a : List Nat} {b : List Bit} (it : a = flat cd b) (is : r = flat cd bs) : a ++ r = flat cd (b ++ bs) := by
   rw [is,it,flat_append]
 theorem put_last {b : List Bit} {a : List Nat} (h : a ++ [] = flat cd b) : a = flat cd b := (List.append_nil a).symm.trans h
@@ -74,6 +90,8 @@ def Bit.size : Bit → Nat
   | .bytes _ len => len + (32 - len % 32) % 32
   | .raw _ len => len
   | .held ws => 32 * ws.length
+  | .part n _ => n
+  | .reply full n d => (DAG.Replied full n d).length
 
 def total : Nat → List Bit → Nat
   | n, [] => n
@@ -90,6 +108,8 @@ private theorem size_run (cd : TxCall) (b : Bit) : (b.run cd).length = b.size :=
   | word => exact bytesOf_length _ _
   | raw => exact bytesAt_length ..
   | held => exact words_length _
+  | part => exact bytesOf_length _ _
+  | reply => rfl
   | bytes =>
     show (bytesAt cd.data _ _ ++ Tx.padding _).length = _
     rw [List.length_append,bytesAt_length]
@@ -163,11 +183,43 @@ theorem of_held (cd : TxCall) (ws : List Nat) {n : Nat} (len : ws.length = n) :
 theorem of_tail (cd : TxCall) {a : List Nat} {b : List Bit} (is : a = flat cd b) : Arg.tail a = (Item.tail b).arg cd :=
   congrArg Arg.tail is
 
+theorem replied_length (d : List Nat) : (replyBytes d).length = d.length % W := by
+  unfold replyBytes
+  rw [List.length_map,List.length_take,Nat.min_eq_left (Nat.mod_le _ _)]
+
+/-- The bytes of a reply as an argument. -/
+theorem of_reply (cd : TxCall) (d : List Nat) :
+    Arg.ofBytes (replyBytes d) = (Item.tail [.word (d.length % W),.reply true (d.length % W) d]).arg cd := by
+  show Arg.tail (_ ++ _) = Arg.tail (_ ++ (_ ++ []))
+  rw [replied_length,List.append_nil,List.append_assoc]
+  simp only [wordsBytes,List.append_nil]; rfl
+
+/-- The words of a list as one argument of so many bytes. They need no zeros. -/
+theorem of_words (cd : TxCall) (ws : List Nat) {n : Nat} (len : ws.length = n) :
+    Arg.ofBytes (wordsBytes ws) = (Item.tail [.word (wmul 32 n),.held ws]).arg cd := by
+  subst len
+  have none_ : Tx.padding (32 * ws.length) = [] := by
+    show List.replicate ((32 - 32 * ws.length % 32) % 32) 0 = []
+    rw [Nat.mul_mod_right]; rfl
+  show Arg.tail (_ ++ _) = Arg.tail (_ ++ (_ ++ []))
+  rw [words_length,none_,List.append_nil,List.append_nil]
+  show Arg.tail ((bytesOf 32 _ ++ []) ++ _) = Arg.tail (bytesOf 32 (32 * ws.length % W) ++ _)
+  rw [DAG.bytes_mod,List.append_nil]; rfl
+
+/-- Bytes whose number `n` is known, with the zeros `z` that follow them. -/
+theorem of_known (cd : TxCall) {a : List Nat} {b z : List Bit} (n : Nat) (is : a = flat cd b) (len : total 0 b = n)
+    (zeros : Tx.padding n = flat cd z) : Arg.ofBytes a = (Item.tail (.word n :: (b ++ z))).arg cd := by
+  have size : a.length = n := by rw [is,← len,← total_flat cd b 0,Nat.zero_add]
+  show Arg.tail (_ ++ _) = Arg.tail (_ ++ flat cd (b ++ z))
+  rw [size,flat_append,← is,← zeros,List.append_assoc]
+  simp only [wordsBytes,List.append_nil]; rfl
+
 def Small : List Bit → Prop
   | [] => True
   | .word _ :: bs => Small bs
   | .bytes _ len :: bs | .raw _ len :: bs => len < 2^64 ∧ Small bs
-  | .held _ :: _ => False
+  | .part n _ :: bs => n ≤ 32 ∧ Small bs
+  | .held _ :: _ | .reply .. :: _ => False
 
 private def more : Option Nat → Nat → Nat
   | none, x => x
@@ -181,7 +233,8 @@ def place : Nat → Option Nat → List Bit → Nat
   | n, a, .word _ :: bs => place (n+32) a bs
   | n, a, .bytes _ len :: bs => place n (some (more a (wand (wadd len 31) (W-32)))) bs
   | n, a, .raw _ len :: bs => place n (some (more a len)) bs
-  | n, _, .held _ :: _ => n
+  | n, a, .part k _ :: bs => place (n+k) a bs
+  | n, _, .held _ :: _ | n, _, .reply .. :: _ => n
 
 private theorem more_eq {a : Option Nat} {x : Nat} (h : a.getD 0 + x < W) : more a x = a.getD 0 + x := by
   cases a with
@@ -200,6 +253,11 @@ theorem place_eq : ∀ (bs : List Bit) (n : Nat) (a : Option Nat), Small bs → 
     rw [List.length_cons] at h
     show place (n+32) a bs = total (n + a.getD 0 + 32) bs
     rw [place_eq bs (n+32) a s (by omega)]
+    congr 1; omega
+  | .part k x :: bs,n,a,⟨l,s⟩,h => by
+    rw [List.length_cons] at h
+    show place (n+k) a bs = total (n + a.getD 0 + k) bs
+    rw [place_eq bs (n+k) a s (by omega)]
     congr 1; omega
   | .bytes o len :: bs,n,a,⟨l,s⟩,h => by
     rw [List.length_cons] at h
@@ -265,6 +323,13 @@ theorem copies (cd : TxCall) (s : Own) (off len : Nat) (k : List Nat → Entry) 
   · simp only [ok,decide_false,test]; rfl
 
 theorem returns (cd : TxCall) (s : Own) {a b : List Nat} (is : a = b) : returnBytes a cd s = output b s := by rw [is]; rfl
+
+/-- A revert with bytes. -/
+theorem throws (cd : TxCall) (s : Own) {a b : List Nat} (is : a = b) : (throw a : Entry) cd s = .reverts b := by rw [is]; rfl
+
+/-- The code copies as many bytes of a reply as it has, so it never halts. -/
+theorem within (d : List Nat) {l r : Run} (h : l = r) : l = if d.length % W ≤ d.length then r else .halts := by
+  rw [ite_eq_left (Nat.mod_le _ _)]; exact h
 
 theorem hashes (cd : TxCall) (s : Own) {a b : List Nat} (is : a = b) (k : Nat → Entry) {r : Run}
     (h : k (cd.chain.hash b % W) cd s = r) : ((hashBytes a).toTx >>= k) cd s = r := by rw [is]; exact h
@@ -333,6 +398,77 @@ theorem grown [Carried τ] (cd : TxCall) (s : Own) (n : Nat) (init : τ)
     rw [loopFrom,DAG.grow,← hb _ _ ws bs (loopFrom n turn rest cd r) _ fun a x s => ih a (ws ++ [x]) _ s (by rw [one_more,is]) (by
       rw [List.length_append,List.length_singleton]; omega),Carried.law]
 
+/-! A `break` in such a loop. A turn that adds no word goes to what follows
+the loop with the list as it is, and `out` stands for that. So what follows is
+there once, with as many words as there were turns before. -/
+
+variable {ρ : Type}
+
+def ended (next out : ρ → Own → Run) : ForInStep ρ → Entry
+  | .yield a => leave next a
+  | .done a => leave out a
+
+def filled (n : Nat) (init : ρ) (turn : Nat → ρ → (ρ → Own → Run) → (ρ → Own → Run) → Entry) (rest : ρ → Entry) : Entry := fun cd =>
+  loop n init (fun i a next => turn i a next fun b => rest b cd) rest cd
+
+theorem range_filled (n : Nat) (pos : 0 < 1) (init : ρ) (f : Nat → ρ → Tx (ForInStep ρ)) (k : ρ → Entry) :
+    (forIn (m := Tx) (Std.Legacy.Range.mk 0 n 1 pos) init f >>= k) =
+      filled n init (fun i a next out => f i a >>= ended next out) k := by
+  rw [range]
+  funext cd s
+  unfold filled loop
+  suffices ∀ r a, loopFrom n (fun i a next => f i a >>= settle next k) k cd r a =
+      loopFrom n (fun i a next => f i a >>= ended next fun b => k b cd) k cd r a from congrFun (this n init) s
+  intro r
+  induction r with
+  | zero => intro a; rfl
+  | succ r ih =>
+    intro a
+    rw [loopFrom,loopFrom,funext ih]
+    funext s
+    show Run.bind _ _ = Run.bind _ _
+    congr 1
+    funext x s'
+    cases x <;> rfl
+
+theorem ended_on (next out : ρ → Own → Run) (a : ρ) : ended next out (.yield a) = leave next a := rfl
+theorem ended_out (next out : ρ → Own → Run) (a : ρ) : ended next out (.done a) = leave out a := rfl
+
+theorem filled_recoded {ν : Type} (l : Lane ρ ν) (n : Nat) (init : ρ)
+    (turn : Nat → ρ → (ρ → Own → Run) → (ρ → Own → Run) → Entry) (rest : ρ → Entry) :
+    filled n init turn rest = filled n (l.put init)
+      (fun i b next out => turn i (l.get b) (via l.put next) (via l.put out)) fun b => rest (l.get b) := by
+  funext cd s
+  unfold filled
+  have back : via l.put (fun b => rest (l.get b) cd) = fun b => rest b cd := funext fun b => congrArg (rest · cd) (l.law b)
+  rw [recoded l]
+  exact congrArg (fun o => loop n (l.put init) (fun i a next => turn i (l.get a) (via l.put next) o) (fun a => rest (l.get a)) cd s) back.symm
+
+theorem broken [Carried τ] (cd : TxCall) (s : Own) (n : Nat) (init : τ)
+    (turn : Nat → τ × List Nat → (τ × List Nat → Own → Run) → (τ × List Nat → Own → Run) → Entry) (rest : τ × List Nat → Entry)
+    {B : Nat → List Nat → List Nat → (List Nat → List Nat → Own → Run) → (List Nat → List Nat → Own → Run) → Own → Run}
+    {R : Nat → List Nat → List Nat → Own → Run}
+    (hb : ∀ i ys ws bs (next out : τ × List Nat → Own → Run) (k o : List Nat → List Nat → Own → Run),
+      (∀ a x s, next (a,ws ++ [x]) s = k (Carried.words a) (bs ++ bytesOf 32 x) s) →
+      (∀ a s, out (a,ws) s = o (Carried.words a) bs s) → ∀ s,
+      turn i (Carried.make ys,ws) next out cd s = B i ys bs k o s)
+    (hr : ∀ i ys ws bs, bs = wordsBytes ws → ws.length = i → ∀ s, rest (Carried.make ys,ws) cd s = R i ys bs s) :
+    filled n (init,[]) turn rest cd s =
+      DAG.grow (fun i ys bs k => B i ys bs k (R i)) (R n) n n (Carried.words init) [] s := by
+  unfold filled loop
+  suffices ∀ r a ws bs s, bs = wordsBytes ws → ws.length + r = n →
+      loopFrom n (fun i a next => turn i a next fun b => rest b cd) rest cd r (a,ws) s =
+        DAG.grow (fun i ys bs k => B i ys bs k (R i)) (R n) n r (Carried.words a) bs s from this n init [] [] s rfl (Nat.zero_add n)
+  intro r
+  induction r with
+  | zero => intro a ws bs s is len; rw [loopFrom,DAG.grow,← hr n _ ws bs is len,Carried.law]
+  | succ r ih =>
+    intro a ws bs s is len
+    have here : ws.length = n - min (r+1) n := by omega
+    rw [loopFrom,DAG.grow,← hb _ _ ws bs (loopFrom n _ rest cd r) (fun b => rest b cd) _ _
+      (fun a x s => ih a (ws ++ [x]) _ s (by rw [one_more,is]) (by rw [List.length_append,List.length_singleton]; omega))
+      (fun a s => by rw [← hr _ _ ws bs is here,Carried.law]),Carried.law]
+
 /-- Solidity's panic, which a source names by its number. -/
 theorem panic_req {β : Type} (b : Bool) (code : Nat) (k : Unit → Tx β) :
     (Core.req b (panicPayload code) >>= k) = if b then k () else abort 0x4e487b71 [code] := by
@@ -347,5 +483,11 @@ end Tarn.Tx
 
 /-- info: 'Tarn.Tx.Link.grown' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Tarn.Tx.Link.grown
+/-- info: 'Tarn.Tx.Link.broken' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Tarn.Tx.Link.broken
+/-- info: 'Tarn.Tx.Link.range_filled' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Tarn.Tx.Link.range_filled
+/-- info: 'Tarn.Tx.Link.of_known' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Tarn.Tx.Link.of_known
 /-- info: 'Tarn.Tx.Link.placed' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Tarn.Tx.Link.placed

@@ -36,8 +36,11 @@ private def steps (f : Grow → Grow) : Grow → Grow
   | .put x s p => f (.put x s (steps f p))
   | .bytes o n l s p => f (.bytes o n l s (steps f p))
   | .raw o n s p => f (.raw o n s (steps f p))
+  | .part n x y s p => f (.part n x y s (steps f p))
+  | .reply full n l s p => f (.reply full n l s (steps f p))
   | .loop h a l b p => f (.loop h a l (steps f b) (steps f p))
   | .next js ys => f (.next js ys)
+  | .leave js ys => f (.leave js ys)
 
 private def refused (f : Grow → Lead → Out → Grow × Lead × Out) : Bool :=
   let b : DAG.Entry := ⟨asked.nodes,buffers f asked.body⟩

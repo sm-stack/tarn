@@ -9,7 +9,8 @@
 
    `Grow` is what a flow does while the buffer is open and `Out` who takes the
    bytes. There is one buffer at a time, and a loop fills it by one word in
-   each turn. A loop in a loop is refused. -/
+   each turn. A turn can also leave the loop before it adds one. A loop in a
+   loop is refused. -/
 import Tarn.Tx.Open
 import Tarn.Tx.Narrow
 
@@ -417,22 +418,34 @@ theorem look_open {z g w base stop code cd ex s q j t k} (v : Valid g w) (h : lo
 
 /-! ### Rules that write at the end -/
 
-/-- Node `i` is node `a` and `n` more. -/
+/-- Node `i` is node `a` and `n` more. Where both are numbers so is the sum:
+    the tags of the check know it as such. -/
 def plus (c : Ctx) (i a n : Nat) : Bool :=
   match c.node i with
   | some (.op .add [x,y]) => decide (x = a ∧ x < i ∧ y < i) && isNum c y n
+  | some (.num b) => match c.node a with
+    | some (.num x) => Nat.beq b (wadd x n)
+    | _ => false
   | _ => false
 
 theorem plus_ok {g cd e i a n} (hc : CtxOk g (bare g)) (h : plus (bare g) i a n = true) :
     value g cd e i = wadd (value g cd e a) n := by
   unfold plus at h
-  split at h <;> try contradiction
-  rename_i x y nd
-  simp only [Bool.and_eq_true,decide_eq_true_eq] at h
-  obtain ⟨⟨rfl,lx,ly⟩,hy⟩ := h
-  have d : value g cd e i = wadd (value g cd e x) (value g cd e y) :=
-    Kernel.den_op P cd.toCall Kernel.noLoops e g (ctx_node hc nd) (⟨lx,ly,trivial⟩ : allBelow _ [_,_])
-  rw [d,isNum_ok hc hy]
+  split at h
+  · rename_i x y nd
+    simp only [Bool.and_eq_true,decide_eq_true_eq] at h
+    obtain ⟨⟨rfl,lx,ly⟩,hy⟩ := h
+    have d : value g cd e i = wadd (value g cd e x) (value g cd e y) :=
+      Kernel.den_op P cd.toCall Kernel.noLoops e g (ctx_node hc nd) (⟨lx,ly,trivial⟩ : allBelow _ [_,_])
+    rw [d,isNum_ok hc hy]
+  · rename_i b nd
+    split at h
+    · rename_i x na
+      rw [show value g cd e i = b from Kernel.den_num _ _ _ _ _ (ctx_node hc nd),
+        show value g cd e a = x from Kernel.den_num _ _ _ _ _ (ctx_node hc na)]
+      exact Nat.eq_of_beq_eq_true h
+    · cases h
+  · cases h
 
 /-- What the rules below ask of what is left on the stack and of memory. -/
 def tidy (base : Nat) (ts : List Tag) (mem : List Seg) : Bool :=
@@ -656,6 +669,261 @@ theorem putRaw_ok {g w base stop stop' off len code cd ex s t z k} (v : Valid g 
       rw [ite_eq_left ⟨by omega,by omega⟩,Nat.mod_mod,hstop]
       congr 2; omega
 
+/-- Node `y` has the last `n` bytes of node `x` as its first ones, and zeros
+    after them. -/
+def raised (c : Ctx) (y x n : Nat) : Bool :=
+  match c.node y with
+  | some (.op .shl [f,z]) => decide (z = x ∧ f < y ∧ z < y) && isNum c f (8*(32-n))
+  | some (.num b) => match c.node x with
+    | some (.num a) => Nat.beq b (wshl (8*(32-n)) a)
+    | _ => false
+  | _ => false
+
+theorem raised_ok {g cd e y x n} (hc : CtxOk g (bare g)) (h : raised (bare g) y x n = true) :
+    value g cd e y = wshl (8*(32-n)) (value g cd e x) := by
+  unfold raised at h
+  split at h
+  · rename_i f z nd
+    simp only [Bool.and_eq_true,decide_eq_true_eq] at h
+    obtain ⟨⟨rfl,lf,lz⟩,hf⟩ := h
+    have d : value g cd e y = wshl (value g cd e f) (value g cd e z) :=
+      Kernel.den_op P cd.toCall Kernel.noLoops e g (ctx_node hc nd) (⟨lf,lz,trivial⟩ : allBelow _ [_,_])
+    rw [d,isNum_ok hc hf]
+  · rename_i b nd
+    split at h
+    · rename_i a na
+      rw [show value g cd e y = b from Kernel.den_num _ _ _ _ _ (ctx_node hc nd),
+        show value g cd e x = a from Kernel.den_num _ _ _ _ _ (ctx_node hc na)]
+      exact Nat.eq_of_beq_eq_true h
+    · cases h
+  · cases h
+
+/-- The first `n` bytes of a word that was shifted so far to the left. -/
+theorem raised_bytes {n : Nat} (x : Nat) (pos : 0 < n) (le : n ≤ 32) :
+    (bytesOf 32 (wshl (8*(32-n)) x)).take n = bytesOf n x := by
+  have cut : bytesOf 32 (wshl (8*(32-n)) x) = bytesOf n (wshl (8*(32-n)) x >>> (8*(32-n))) ++ bytesOf (32-n) (wshl (8*(32-n)) x) := by
+    have := Kernel.bytesOf_split n (32-n) (wshl (8*(32-n)) x)
+    rwa [show n + (32-n) = 32 by omega] at this
+  have mod (v : Nat) : bytesOf n (v % 256^n) = bytesOf n v := by
+    have := Kernel.bytesOf_beNat (bytesOf n v) (fun b hb => Kernel.bytesOf_lt n v b hb)
+    rwa [bytesOf_length,Kernel.beNat_bytesOf] at this
+  have low : wshl (8*(32-n)) x >>> (8*(32-n)) = x % 256^n := by
+    show (if 8*(32-n) < 256 then x * 2^(8*(32-n)) % W else 0) >>> _ = _
+    rw [ite_eq_left (by omega),Nat.shiftRight_eq_div_pow,show W = 2^(8*(32-n)) * 256^n by
+      rw [show (256 : Nat)^n = 2^(8*n) by rw [show (256 : Nat) = 2^8 by decide,← Nat.pow_mul],← Nat.pow_add,
+        show 8*(32-n) + 8*n = 256 by omega]; rfl,
+      Nat.mul_comm x,Nat.mul_mod_mul_left,Nat.mul_div_cancel_left _ (Nat.pow_pos (by decide))]
+  rw [cut,low,mod]
+  exact List.take_left' (bytesOf_length _ _)
+
+/-- MSTORE of node `y` at the end, whose first `n` bytes are kept: the last
+    ones of node `x`. -/
+def putPart (g : Nodes) (w : Witness) (code : List Nat) (base stop stop' n x y : Nat) (s : CState) : Option CState :=
+  let ts := drop 2 s.tags
+  if (0 < n ∧ n < 32) ∧ opcode code s.pc = some (ofStock .mstore,s.pc+1) ∧ operands g w s.tags [stop,y] = true ∧
+      raised (bare g) y x n = true ∧ plus (bare g) stop' stop n = true ∧ tidy base ts s.mem = true then
+    some ⟨s.pc+1,ts,remember flat s.mem⟩ else none
+
+theorem putPart_ok {g w base stop stop' n x y code cd ex s t z k} (v : Valid g w) (gw : g.all wordy = true) (lw : w.low.all wordy = true)
+    (h : putPart g w code base stop stop' n x y s = some t)
+    (small : ∀ e, z e → base + (contents e).length + 32 < W)
+    (next : Going g w base stop' code cd ex t (Grown z fun e => contents e ++ bytesOf n (value g cd e x)) k) :
+    Going g w base stop code cd ex s z fun e own => k (fill e (contents e ++ bytesOf n (value g cd e x))) own := by
+  intro e own m hz he hm ⟨hstop,hmem⟩
+  simp only [putPart,opcode_eq] at h
+  split at h <;> try contradiction
+  rename_i ok
+  cases h
+  obtain ⟨⟨pos,lt⟩,dec,args,up,more,tid⟩ := ok
+  replace dec := ex.fetch dec
+  obtain ⟨rest,eq,hs⟩ := pop v args he hm.2.1
+  have small := small e hz
+  obtain ⟨pc,st,mem⟩ := m
+  have hpc : pc = s.pc := hm.1
+  subst hpc
+  simp only [List.map_cons,List.map_nil,List.cons_append,List.nil_append] at eq
+  subst eq
+  have len : (bytesOf n (value g cd e x)).length = n := bytesOf_length _ _
+  refine onward (m' := frame ⟨s.pc+1,rest,storeWord mem (value g cd e stop) (value g cd e y)⟩ own ex.ret) (step_next dec rfl)
+    (next _ own _ ⟨e,hz,rfl⟩ he (filled_state lw tid hs hm.2.2 fun k hk => ?_) ⟨?_,?_⟩)
+  · exact storeWord_out _ _ _ (.inl (by rw [hstop]; omega))
+  · rw [fill_value gw,plus_ok v.given more,hstop]
+    show wadd _ n = base + (contents e ++ _).length
+    rw [List.length_append,len]
+    exact (Nat.mod_eq_of_lt (show base + (contents e).length + n < W by omega) : wadd (base + (contents e).length) n = _).trans (Nat.add_assoc ..)
+  · show bytesAt _ base (contents e ++ _).length = contents e ++ _
+    rw [List.length_append,len,bytesAt_add]
+    congr 1
+    · refine (bytesAt_congr _ _ _ fun i hi => ?_).trans hmem
+      exact congrArg (· % 256) (storeWord_out _ _ _ (.inl (by rw [hstop]; omega)))
+    · show bytesAt (storeWord mem _ _) _ n = _
+      rw [← hstop,← bytesAt_take _ _ (Nat.le_of_lt lt),bytesAt_word,loadWord_store_same,Nat.mod_eq_of_lt (value_lt gw he cd y),
+        raised_ok v.given up]
+      exact raised_bytes _ pos (Nat.le_of_lt lt)
+
+/-- The first `n` bytes of a reply. -/
+def replied (n : Nat) (data : List Nat) : List Nat := (data.take n).map (· % 256)
+
+/-- RETURNDATACOPY of the first `len` bytes of the last reply to the end. With
+    `full` a zero goes where they will end before that, and the buffer then
+    ends after a whole word, as for `putBytes`. -/
+def putReply (g : Nodes) (w : Witness) (code : List Nat) (base stop stop' : Nat) (full : Bool) (len last : Nat) (s : CState) : Option CState :=
+  match full,s.tags with
+  | true,a :: .lit z :: b :: .lit o :: d :: ts =>
+    if (opcode code s.pc = some (ofStock .mstore,s.pc+1) ∧ opcode code (s.pc+1) = some (EVM.Instr.retcopy,s.pc+2) ∧ z = 0 ∧ o = 0) ∧
+        operands g w [a,b,d] [last,stop,len] = true ∧ sumOf (bare g) last stop len = true ∧
+        padded (bare g) stop' stop len = true ∧ tidy base ts s.mem = true then
+      some ⟨s.pc+2,ts,remember flat s.mem⟩ else none
+  | false,b :: .lit o :: d :: ts =>
+    if (opcode code s.pc = some (EVM.Instr.retcopy,s.pc+1) ∧ o = 0) ∧ operands g w [b,d] [stop,len] = true ∧
+        sumOf (bare g) stop' stop len = true ∧ tidy base ts s.mem = true then
+      some ⟨s.pc+1,ts,remember flat s.mem⟩ else none
+  | _,_ => none
+
+private theorem sumOf_ok {g cd e i a b} (hc : CtxOk g (bare g)) (h : sumOf (bare g) i a b = true) :
+    value g cd e i = wadd (value g cd e a) (value g cd e b) := by
+  unfold sumOf at h
+  split at h <;> try contradiction
+  rename_i x y nd
+  obtain ⟨rfl,rfl,lx,ly⟩ := of_decide_eq_true h
+  exact Kernel.den_op P cd.toCall Kernel.noLoops e g (ctx_node hc nd) (⟨lx,ly,trivial⟩ : allBelow _ [_,_])
+
+/-- What `putReply` appends. -/
+def Replied (full : Bool) (n : Nat) (data : List Nat) : List Nat := replied n data ++ cond full (Tx.padding n) []
+
+theorem putReply_ok {g w base stop stop' full len last code cd} {ex : Extra} {s t z k} (v : Valid g w) (gw : g.all wordy = true)
+    (lw : w.low.all wordy = true) (h : putReply g w code base stop stop' full len last s = some t)
+    (near : ∀ e, z e → value g cd e len < 2^160) (small : ∀ e, z e → base + (contents e).length < 2^241)
+    (next : Going g w base stop' code cd ex t (Grown (fun e => z e ∧ value g cd e len ≤ ex.ret.length)
+      fun e => contents e ++ Replied full (value g cd e len) ex.ret) k) :
+    Going g w base stop code cd ex s z fun e own => if value g cd e len ≤ ex.ret.length then
+      k (fill e (contents e ++ Replied full (value g cd e len) ex.ret)) own else .halts := by
+  intro e own m hz he hm ⟨hstop,hmem⟩
+  have near := near e hz
+  have small := small e hz
+  have big : 2^241 + 2^161 < W := by decide
+  have stack := hm.2.1
+  have pad : (32 - value g cd e len % 32) % 32 < 32 := Nat.mod_lt _ (by decide)
+  -- The copy itself, over a memory that is the old one below the end.
+  have copied (μ : Nat → Nat) (fits : value g cd e len ≤ ex.ret.length) (low : ∀ k, k < base + (contents e).length → μ k = m.mem k) :
+      bytesAt (copyBytes (ex.ret.drop 0) (value g cd e stop) (value g cd e len) μ) base ((contents e).length + value g cd e len) =
+        contents e ++ replied (value g cd e len) ex.ret := by
+    have least : min (value g cd e len) ex.ret.length = value g cd e len := Nat.min_eq_left fits
+    rw [bytesAt_add]
+    congr 1
+    · refine (bytesAt_congr _ _ _ fun i hi => ?_).trans hmem
+      simp only [copyBytes,List.drop_zero,least]
+      rw [ite_eq_right (by omega),low _ (by omega)]
+    · have cut := bytesAt_cut (copyBytes (ex.ret.drop 0) (value g cd e stop) (value g cd e len) μ) (ex.ret.map (· % 256))
+        (value g cd e len) (base + (contents e).length) 0 (by simpa using fits) (fun i hi => by
+          simp only [copyBytes,List.drop_zero,least]
+          rw [ite_eq_left ⟨by omega,by omega⟩,Nat.mod_mod,hstop,Nat.add_sub_cancel_left,Nat.zero_add]
+          have lt : i < ex.ret.length := by omega
+          rw [getD_of_lt _ lt,getD_of_lt _ (show i < (ex.ret.map (· % 256)).length by simpa using lt),List.getElem_map])
+      rw [cut,List.drop_zero,replied,List.map_take]
+  have length (fits : value g cd e len ≤ ex.ret.length) : (replied (value g cd e len) ex.ret).length = value g cd e len := by
+    rw [replied,List.length_map,List.length_take,Nat.min_eq_left fits]
+  have below (μ : Nat → Nat) (k : Nat) (hk : k < base + (contents e).length) :
+      copyBytes (ex.ret.drop 0) (value g cd e stop) (value g cd e len) μ k = μ k := by
+    simp only [copyBytes]
+    rw [ite_eq_right (by omega)]
+  obtain ⟨pc,st,mem⟩ := m
+  have hpc : pc = s.pc := hm.1
+  subst hpc
+  unfold putReply at h
+  split at h <;> try contradiction
+  · rename_i a z0 b o d ts tags
+    split at h <;> try contradiction
+    rename_i ok
+    cases h
+    obtain ⟨⟨p0,p1,rfl,rfl⟩,args,hlast,more,tid⟩ := ok
+    rw [opcode_eq] at p0 p1
+    replace p0 := ex.fetch p0
+    replace p1 := ex.fetch p1
+    rw [tags] at stack
+    obtain ⟨x0,_,eq,h0,s1⟩ := rel_cons stack
+    obtain ⟨x1,_,rfl,h1,s2⟩ := rel_cons s1
+    obtain ⟨x2,_,rfl,h2,s3⟩ := rel_cons s2
+    obtain ⟨x3,_,rfl,h3,s4⟩ := rel_cons s3
+    obtain ⟨x4,rest,rfl,h4,s5⟩ := rel_cons s4
+    cases h1; cases h3
+    obtain ⟨_,vals,_⟩ := pop v args he (st := [x0,x2,x4]) ⟨h0,h2,h4,trivial⟩
+    simp only [List.map_cons,List.map_nil,List.cons_append,List.nil_append,List.cons.injEq] at vals
+    obtain ⟨rfl,rfl,rfl,_⟩ := vals
+    simp only at eq
+    subst eq
+    have vlast : value g cd e last = value g cd e stop + value g cd e len := by
+      rw [sumOf_ok v.given hlast]; exact Nat.mod_eq_of_lt (by omega)
+    have vstop : value g cd e stop' = value g cd e stop + (value g cd e len + (32 - value g cd e len % 32) % 32) := by
+      unfold padded at more
+      split at more <;> try contradiction
+      rename_i x y nd
+      simp only [Bool.and_eq_true,decide_eq_true_eq] at more
+      obtain ⟨⟨rfl,lx,ly⟩,hy⟩ := more
+      have d : value g cd e stop' = wadd (value g cd e x) (value g cd e y) :=
+        Kernel.den_op P cd.toCall Kernel.noLoops e g (ctx_node v.given nd) (⟨lx,ly,trivial⟩ : allBelow _ [_,_])
+      rw [d,filled_ok v.given near hy]; exact Nat.mod_eq_of_lt (by omega)
+    refine onward (m' := frame ⟨s.pc+1,_,storeWord mem (value g cd e last) 0⟩ own ex.ret) (step_next p0 rfl) ?_
+    dsimp only
+    split
+    · rename_i fits
+      have padLen : (Tx.padding (value g cd e len)).length = (32 - value g cd e len % 32) % 32 := List.length_replicate ..
+      have low : ∀ k, k < base + (contents e).length → storeWord mem (value g cd e last) 0 k = mem k :=
+        fun k hk => storeWord_out _ _ _ (.inl (by omega))
+      refine onward (m' := frame ⟨s.pc+2,rest,copyBytes (ex.ret.drop 0) (value g cd e stop) (value g cd e len) (storeWord mem (value g cd e last) 0)⟩ own ex.ret)
+        (by simp only [EVM.step,frame,p1,EVM.execute,EVM.reply_part _ _ 0 _ _ (by omega : 0 + value g cd e len ≤ ex.ret.length)]
+            exact ite_eq_left (by omega))
+        (next _ own _ ⟨e,⟨hz,fits⟩,rfl⟩ he (filled_state lw tid s5 hm.2.2 fun k hk => by rw [below _ _ (by omega),low _ (by omega)]) ⟨?_,?_⟩)
+      · rw [fill_value gw,vstop,hstop]
+        show _ = base + (contents e ++ (replied _ _ ++ Tx.padding _)).length
+        rw [List.length_append,List.length_append,length fits,padLen]; omega
+      · show bytesAt _ base (contents e ++ (replied _ _ ++ Tx.padding _)).length = contents e ++ (replied _ _ ++ Tx.padding _)
+        rw [List.length_append,List.length_append,length fits,padLen,← Nat.add_assoc,bytesAt_add,copied _ fits low,← List.append_assoc]
+        congr 1
+        refine zeros _ _ _ fun i hi => ?_
+        simp only [copyBytes,List.drop_zero,Nat.min_eq_left fits]
+        rw [ite_eq_right (by omega),storeWord_in _ _ _ (by omega) (by omega)]
+        have all : ∀ i : Fin 32, (bytesOf 32 0).getD i.val 0 = 0 := by decide
+        exact all ⟨_,by omega⟩
+    · rename_i short
+      rw [From]
+      exact ⟨1,by simp only [segment,EVM.step,frame,p1,EVM.execute,show ¬ (0 + value g cd e len ≤ ex.ret.length) by omega,ite_false]⟩
+  · rename_i b o d ts tags
+    split at h <;> try contradiction
+    rename_i ok
+    cases h
+    obtain ⟨⟨p0,rfl⟩,args,more,tid⟩ := ok
+    rw [opcode_eq] at p0
+    replace p0 := ex.fetch p0
+    rw [tags] at stack
+    obtain ⟨x2,_,eq,h2,s3⟩ := rel_cons stack
+    obtain ⟨x3,_,rfl,h3,s4⟩ := rel_cons s3
+    obtain ⟨x4,rest,rfl,h4,s5⟩ := rel_cons s4
+    cases h3
+    obtain ⟨_,vals,_⟩ := pop v args he (st := [x2,x4]) ⟨h2,h4,trivial⟩
+    simp only [List.map_cons,List.map_nil,List.cons_append,List.nil_append,List.cons.injEq] at vals
+    obtain ⟨rfl,rfl,_⟩ := vals
+    simp only at eq
+    subst eq
+    have vstop : value g cd e stop' = value g cd e stop + value g cd e len := by
+      rw [sumOf_ok v.given more]; exact Nat.mod_eq_of_lt (by omega)
+    dsimp only
+    split
+    · rename_i fits
+      refine onward (m' := frame ⟨s.pc+1,rest,copyBytes (ex.ret.drop 0) (value g cd e stop) (value g cd e len) mem⟩ own ex.ret)
+        (by simp only [EVM.step,frame,p0,EVM.execute,EVM.reply_part _ _ 0 _ _ (by omega : 0 + value g cd e len ≤ ex.ret.length)]
+            exact ite_eq_left (by omega))
+        (next _ own _ ⟨e,⟨hz,fits⟩,rfl⟩ he (filled_state lw tid s5 hm.2.2 fun k hk => below _ _ (by omega)) ⟨?_,?_⟩)
+      · rw [fill_value gw,vstop,hstop]
+        show _ = base + (contents e ++ (replied _ _ ++ [])).length
+        rw [List.append_nil,List.length_append,length fits]; omega
+      · show bytesAt _ base (contents e ++ (replied _ _ ++ [])).length = contents e ++ (replied _ _ ++ [])
+        rw [List.append_nil,List.length_append,length fits]
+        exact copied _ fits fun _ _ => rfl
+    · rename_i short
+      rw [From]
+      exact ⟨1,by simp only [segment,EVM.step,frame,p0,EVM.execute,show ¬ (0 + value g cd e len ≤ ex.ret.length) by omega,ite_false]⟩
+
 /-! ### Rules that hand the bytes over -/
 
 /-- Node `i` is where the buffer ends less `n`. -/
@@ -736,10 +1004,11 @@ theorem Lead.lies_ok {g w base stop size s l off len cd e m n} (v : Valid g w) (
     rw [vn,bytesAt_add,t,show off + (4 + 32 * xs.length) = base by omega,hmem]
     rfl
 
-/-- Who takes the bytes. RETURN ends the frame. The hash becomes
+/-- Who takes the bytes. RETURN and REVERT end the frame. The hash becomes
     word `j`, and so does the status of a call. -/
 inductive Out where
   | ret
+  | revert
   | log (topics : List Nat)
   | hash (j : Nat)
   | ask (q : Ask) (j : Nat)
@@ -749,6 +1018,7 @@ def Out.eval (v : Kernel.Env → Nat → Nat) (cd : TxCall) (ex : Extra) (bs : K
     (k : List Nat → Tail) : Tail := fun e s =>
   match o with
   | .ret => output (bs e) s
+  | .revert => .reverts (bs e)
   | .log ts => if cd.static then .halts else k ex.ret e (s.emit ⟨ts.map (v e),bs e⟩)
   | .hash j => k ex.ret (bindWord e j (cd.chain.hash (bs e) % W)) s
   | .ask q j => q.eval cd (v e) s (bs e) fun d a s => k d (bindWord e j a) s
@@ -768,6 +1038,7 @@ def Out.check (g : Nodes) (w : Witness) (code : List Nat) (base stop size : Nat)
   let lies := l.lies g w base stop size s
   match o,s.tags with
   | .ret,.lit off :: len :: _ => decide (opcode code s.pc = some (ofStock .ret,s.pc+1)) && lies off len
+  | .revert,.lit off :: len :: _ => decide (opcode code s.pc = some (ofStock .revert,s.pc+1)) && lies off len
   | .log topics,.lit off :: len :: ts =>
     decide (opcode code s.pc = some (.log topics.length,s.pc+1)) && lies off len && operands g w ts topics &&
       go ⟨s.pc+1,drop topics.length ts,s.mem⟩
@@ -806,6 +1077,17 @@ theorem Out.check_ok {g w base stop size l near code cd} {ex : Extra} {s go o z}
       exact ⟨1,step_done (i := .ret) (out := .returns _) (hm.1.symm ▸ dec) (by simp only [execI,eq,whole,ite_true])⟩
     · rename_i part
       exact ⟨1,step_done (i := .ret) (out := .raw _) (hm.1.symm ▸ dec) (by simp only [execI,eq,part,ite_false])⟩
+  · rename_i off len ts tags
+    obtain ⟨dec,lies⟩ := Bool.and_eq_true_iff.mp h
+    replace dec := ex.fetch ((opcode_eq ..).symm.trans (of_decide_eq_true dec))
+    rw [tags] at stack
+    obtain ⟨o,_,eq,ho,s1⟩ := rel_cons stack
+    obtain ⟨n,_,rfl,hn,_⟩ := rel_cons s1
+    change o = off at ho
+    subst o
+    show From _ _ _ (.reverts (l.bytes (value g cd e) ++ contents e))
+    rw [← l.lies_ok v gw lies he hm hh hn,From]
+    exact ⟨1,step_done (i := .revert) (out := .reverts _) (hm.1.symm ▸ dec) (by simp only [execI,eq])⟩
   · rename_i topics off len ts tags
     simp only [Bool.and_eq_true,decide_eq_true_eq,opcode_eq] at h
     obtain ⟨⟨⟨dec,lies⟩,args⟩,on⟩ := h
@@ -859,8 +1141,11 @@ def grow (turn : Nat → List Nat → List Nat → (List Nat → List Nat → Ow
   | 0, xs, bs => fin xs bs
   | r+1, xs, bs => turn (n - min (r+1) n) xs bs (grow turn fin n r)
 
-def Head.evalB (h : Head) (v : Kernel.Env → Nat → Nat) (body : Tail → Tail) (rest : Tail) : Tail := fun e =>
-  grow (fun m ys bs k => body (fun e' => k (h.js.map e'.word) (contents e')) (fill (h.env e m ys) bs))
+/-- A turn goes on in one of two ways: to `rest` with its index in place of the
+    count, or to the next one. -/
+def Head.evalB (h : Head) (v : Kernel.Env → Nat → Nat) (body : Tail → Tail → Tail) (rest : Tail) : Tail := fun e =>
+  grow (fun m ys bs k => body (fun e' => rest (fill (h.env e m (h.js.map e'.word)) (contents e')))
+      (fun e' => k (h.js.map e'.word) (contents e')) (fill (h.env e m ys) bs))
     (fun ys bs => rest (fill (h.env e (v e h.count) ys) bs)) (v e h.count) (v e h.count) (h.xs.map (v e)) (contents e)
 
 /-- The environments that turns lead to: words of `ids` bound again, and other
@@ -877,6 +1162,14 @@ theorem same_fill {ids e e'} (h : Same ids e e') (bs : List Nat) : Same ids (fil
 
 theorem same_contents {ids e bs e'} (h : Same ids (fill e bs) e') : contents e' = bs := by
   obtain ⟨f,rfl,_⟩ := h; rfl
+
+private theorem mem_of {x : Nat} : ∀ {xs : List Nat}, elem x xs = true → x ∈ xs
+  | [],h => by cases h
+  | y::ys,h => by
+    unfold elem at h
+    split at h
+    · subst x; exact List.mem_cons_self ..
+    · exact List.mem_cons_of_mem _ (mem_of h)
 
 /-- At the head the buffer ends `32 * i` past `start`, a node that no turn
     changes, and after a turn one word later. -/
@@ -909,7 +1202,33 @@ private theorem paced_ok {g h body start at_ last} (ok : paced g h body start at
   rw [da,d,isNum_ok hc hf]
   rfl
 
-theorem loop_open {g w base start at_ last code cd} {ex : Extra} {h : Head} {ids s t back a b z} {body : Tail → Tail} {rest : Tail}
+/-- State `b`, right after a loop, says nothing of what a turn binds but for
+    the words `js` that it carries. -/
+def settles (w : Witness) (js ids : List Nat) (b : CState) : Bool :=
+  let n := (w.low.takeWhile (avoids (ids.filter (!elem · js)))).length
+  b.tags.all (lasting n) && keeps n b.mem b.mem
+
+private theorem lasting_stack {g : Nodes} {n ids cd e e'} (free : (g.take n).all (avoids ids) = true) (s : Same ids e e') :
+    ∀ {ts st}, ts.all (lasting n) = true → Stack g cd e ts st → Stack g cd e' ts st
+  | [],[],_,_ => trivial
+  | [],_::_,_,h => by cases h
+  | _::_,[],_,h => by cases h
+  | t::_,_::_,f,h => by
+    obtain ⟨a,b⟩ := Bool.and_eq_true_iff.mp f
+    refine ⟨?_,lasting_stack free s b h.2⟩
+    have hx := h.1
+    cases t <;> simp only [lasting] at a <;> try contradiction
+    · exact hx
+    · exact ⟨hx.1.trans (steady free (Nat.blt_eq.mp a) s).symm,hx.2⟩
+    · exact hx
+
+private theorem settles_ok {w : Witness} {js ids b cd e e' m} (h : settles w js ids b = true)
+    (s : Same (ids.filter (!elem · js)) e e') (hm : At w.low cd e b m) : At w.low cd e' b m := by
+  obtain ⟨tags,mem⟩ := Bool.and_eq_true_iff.mp h
+  exact ⟨hm.1,lasting_stack (taken _ _) s tags hm.2.1,keeps_again mem (taken _ _) s hm.2.2⟩
+
+/-- `o` is where a turn leaves to: the state `b` right after the last one. -/
+theorem loop_open {g w base start at_ last code cd} {ex : Extra} {h : Head} {ids s t back a b z} {body : Tail → Tail → Tail} {rest : Tail}
     (v : Valid g w) (ok : headOk g w h ids s t = true) (pace : paced g h ids start at_ last = true)
     (plain : t.tags.all flat = true ∧ remember flat t.mem = t.mem ∧ w.low.all wordy = true) (eq : back = turned w h t)
     (few : ∀ e, z e → value g cd e h.count < 2^160) {B : Nat} (room : B ≤ 2^241)
@@ -918,8 +1237,9 @@ theorem loop_open {g w base start at_ last code cd} {ex : Extra} {h : Head} {ids
       Going g w base at_ code cd ex a (fun e => z e ∧ value g cd e h.test ≠ 0) k →
       Going g w base at_ code cd ex b (fun e => z e ∧ value g cd e h.test = 0) k →
       Going g w base at_ code cd ex t z k)
-    (turn : ∀ (z : Kernel.Env → Prop) k, (∀ e, z e → (e.arr = fun _ => contents e) ∧ base + (contents e).length < B + 2^165 ∧ value g cd e h.test ≠ 0) →
-      Going g w base last code cd ex back (ReachB ids z) k → Going g w base at_ code cd ex a z (body k))
+    (turn : ∀ (z : Kernel.Env → Prop) o k, (∀ e, z e → (e.arr = fun _ => contents e) ∧ base + (contents e).length < B + 2^165 ∧ value g cd e h.test ≠ 0) →
+      (settles w h.js ids b = true → Going g w base at_ code cd ex b (ReachB ids z) o) →
+      Going g w base last code cd ex back (ReachB ids z) k → Going g w base at_ code cd ex a z (body o k))
     (after : Going g w base at_ code cd ex b (fun e => ReachB h.ids z e ∧ base + (contents e).length < B + 2^165) rest) :
     Going g w base start code cd ex s z (h.evalB (value g cd) body rest) := by
   subst eq
@@ -966,7 +1286,8 @@ theorem loop_open {g w base start at_ last code cd} {ex : Extra} {h : Head} {ids
       rw [ite_eq_left (by decide),Nat.mod_eq_of_lt (by omega),Nat.mul_comm]
     rw [shl]
     exact (Nat.mod_eq_of_lt (show 32*m + (base+L) < W by omega)).trans (by omega)
-  let T : Nat → List Nat → List Nat → (List Nat → List Nat → Own → Run) → Own → Run := fun m ys bs k => body (fun e' => k (h.js.map e'.word) (contents e')) (fill (h.env e m ys) bs)
+  let O : Nat → Tail := fun m e' => rest (fill (h.env e m (h.js.map e'.word)) (contents e'))
+  let T : Nat → List Nat → List Nat → (List Nat → List Nat → Own → Run) → Own → Run := fun m ys bs k => body (O m) (fun e' => k (h.js.map e'.word) (contents e')) (fill (h.env e m ys) bs)
   let F : List Nat → List Nat → Own → Run := fun ys bs => rest (fill (h.env e N ys) bs)
   have wideSame (m ys bs) : Same (h.ids ++ ids) (fill e bs) (fill (h.env e m ys) bs) :=
     (same_fill (envSame m ys) bs).trans (.refl [] _) (fun j hj => List.mem_append_left _ hj) (by simp)
@@ -990,11 +1311,48 @@ theorem loop_open {g w base start at_ last code cd} {ex : Extra} {h : Head} {ids
       have nxt : N - min r N = N - (r+1) + 1 := by rw [Nat.min_eq_left (by omega)]; omega
       refine test _ _ ?_ ?_
       · rintro e' s' m' ⟨rfl,ne⟩ he' hm'
-        refine turn (fun x => x = fill (h.env e (N - min (r+1) N) ys) bs) _ ?_ ?_ _ _ _ rfl he' hm'
+        refine turn (fun x => x = fill (h.env e (N - min (r+1) N) ys) bs) _ _ ?_ ?_ ?_ _ _ _ rfl he' hm'
         · rintro _ rfl
           refine ⟨rfl,?_,ne⟩
           show base + bs.length < _
           rw [hbs]; omega
+        · rintro free' e1 s1 m1 ⟨_,b1,rfl,same⟩ h1 hm1 ⟨hs1,hb1⟩
+          have cont : contents e1 = b1 := same_contents same
+          have same' : Same ids (fill (h.env e (N - min (r+1) N) ys) b1) e1 := same
+          have iAt : e1.word h.i = N - min (r+1) N := by rw [same'.word (not_mem out)]; exact index _ _
+          have e1Same : Same (h.ids ++ ids) (fill e b1) e1 :=
+            (same_fill (envSame _ ys) b1).trans same' (fun j hj => List.mem_append_left _ hj) (fun j hj => List.mem_append_right _ hj)
+          have le' : N - min (r+1) N ≤ N := Nat.sub_le _ _
+          -- The words as `rest` has them, for those of the turn itself.
+          have there : Same (ids.filter (!elem · h.js)) e1 (fill (h.env e (N - min (r+1) N) (h.js.map e1.word)) b1) := by
+            obtain ⟨f,eq,_⟩ := e1Same.symm.trans (wideSame (N - min (r+1) N) (h.js.map e1.word) b1) (fun _ h => h) (fun _ h => h)
+            refine ⟨f,eq,fun j hj => ?_⟩
+            rw [show f j = (h.env e (N - min (r+1) N) (h.js.map e1.word)).word j from (congrArg (fun x : Kernel.Env => x.word j) eq).symm]
+            by_cases i : j = h.i
+            · subst i; rw [iAt]; exact index _ _
+            by_cases js : j ∈ h.js
+            · refine (carried (bindWord e h.i _) h.js (h.js.map e1.word) njs (by simp) (j,e1.word j) (zip_map js)).trans ?_
+              exact Nat.mod_eq_of_lt (h1 _)
+            · have no : j ∉ h.ids := fun m => (List.mem_cons.mp m).elim i js
+              have no' : j ∉ ids := fun m => hj (List.mem_filter.mpr ⟨m,by
+                cases k : elem j h.js
+                · rfl
+                · exact absurd (mem_of k) js⟩)
+              exact ((envSame _ _).word no).trans (((same'.word no').trans ((envSame _ ys).word no)).symm)
+          have grew : b1.length = L + 32*(N - min (r+1) N) := by
+            have := ends _ le' (.inr ⟨b1,e1Same⟩) iAt
+            rw [hs1,cont] at this
+            omega
+          show From _ _ _ (rest (fill (h.env e _ (h.js.map e1.word)) (contents e1)) s1)
+          rw [cont]
+          refine after _ s1 m1 ⟨⟨e,b1,hz,same_fill (envSame _ _) b1⟩,?_⟩ (envLt (by omega) _) (settles_ok free' there hm1) ⟨?_,?_⟩
+          · show base + b1.length < _
+            rw [grew]; omega
+          · rw [ends _ le' (.inr ⟨b1,wideSame _ _ b1⟩) (index _ _)]
+            show _ = base + b1.length
+            rw [grew]
+          · show bytesAt _ base b1.length = b1
+            rw [← cont]; exact hb1
         rintro e1 s1 m1 ⟨_,b1,rfl,same⟩ h1 hm1 ⟨hs1,hb1⟩
         have cont : contents e1 = b1 := same_contents same
         have same' : Same ids (fill (h.env e (N - min (r+1) N) ys) b1) e1 := same
@@ -1111,7 +1469,8 @@ theorem hop_open {g w base stop code cd ex s t z k} (h : hop code s = some t)
 /-! ### What a flow does while the buffer is open -/
 
 /-- Each write names the node where the buffer ends after it. `bytes` also
-    names where the bytes themselves end, before the zeros. -/
+    names where the bytes themselves end, before the zeros, and so does a
+    `reply`. -/
 inductive Grow where
   /-- The bytes are complete, and node `size` is how many are handed over. -/
   | done (size : Nat)
@@ -1125,59 +1484,82 @@ inductive Grow where
   | bytes (off len last stop : Nat) (next : Grow)
   /-- `len` bytes of the calldata alone. -/
   | raw (off len stop : Nat) (next : Grow)
+  /-- The last `n` bytes of node `x`, which node `y` has as its first ones. -/
+  | part (n x y stop : Nat) (next : Grow)
+  /-- The first `len` bytes of the last reply, and where `full` zeros up to
+      whole words. It halts where the reply is shorter. -/
+  | reply (full : Bool) (len last stop : Nat) (next : Grow)
   /-- Each turn adds a word. The buffer ends at `at_` when one starts, and at
       `last` when it ends. -/
   | loop (h : Head) (at_ last : Nat) (body rest : Grow)
   | next (js ys : List Nat)
+  /-- A turn that adds no word and is the last: what follows the loop is next.
+      The index says how many words there are. -/
+  | leave (js ys : List Nat)
   deriving Repr, DecidableEq
 
-def Grow.eval (v : Kernel.Env → Nat → Nat) (cd : TxCall) (ex : Extra) : Grow → Tail → Tail
-  | .done _,k => k
-  | .read q j p,k => fun e s => eval v cd ex p k (bindWord e j (q.get cd s ex (v e))) s
-  | .look q j p,k => fun e s => q.eval (v e) s fun n => eval v cd ex p k (bindWord e j n) s
-  | .require i data p,k => fun e s => if v e i = 0 then .reverts data else eval v cd ex p k e s
-  | .fork i a b,k => fun e s => if v e i = 0 then eval v cd ex b k e s else eval v cd ex a k e s
-  | .put x _ p,k => fun e => eval v cd ex p k (fill e (contents e ++ bytesOf 32 (v e x)))
-  | .bytes off len _ _ p,k => fun e =>
-    eval v cd ex p k (fill e (contents e ++ (bytesAt cd.data (v e off) (v e len) ++ Tx.padding (v e len))))
-  | .raw off len _ p,k => fun e => eval v cd ex p k (fill e (contents e ++ bytesAt cd.data (v e off) (v e len)))
-  | .loop h _ _ body rest,k => h.evalB v (eval v cd ex body) (eval v cd ex rest k)
-  | .next js ys,k => fun e => k (assign e js (ys.map (v e)))
+/-- `o` is what follows the loop around, and `k` the end of a turn or, in no
+    loop, what takes the bytes. -/
+def Grow.run (v : Kernel.Env → Nat → Nat) (cd : TxCall) (ex : Extra) : Grow → Tail → Tail → Tail
+  | .done _,_,k => k
+  | .read q j p,o,k => fun e s => run v cd ex p o k (bindWord e j (q.get cd s ex (v e))) s
+  | .look q j p,o,k => fun e s => q.eval (v e) s fun n => run v cd ex p o k (bindWord e j n) s
+  | .require i data p,o,k => fun e s => if v e i = 0 then .reverts data else run v cd ex p o k e s
+  | .fork i a b,o,k => fun e s => if v e i = 0 then run v cd ex b o k e s else run v cd ex a o k e s
+  | .put x _ p,o,k => fun e => run v cd ex p o k (fill e (contents e ++ bytesOf 32 (v e x)))
+  | .bytes off len _ _ p,o,k => fun e =>
+    run v cd ex p o k (fill e (contents e ++ (bytesAt cd.data (v e off) (v e len) ++ Tx.padding (v e len))))
+  | .raw off len _ p,o,k => fun e => run v cd ex p o k (fill e (contents e ++ bytesAt cd.data (v e off) (v e len)))
+  | .part n x _ _ p,o,k => fun e => run v cd ex p o k (fill e (contents e ++ bytesOf n (v e x)))
+  | .reply full len _ _ p,o,k => fun e s => if v e len ≤ ex.ret.length then
+      run v cd ex p o k (fill e (contents e ++ Replied full (v e len) ex.ret)) s else .halts
+  | .loop h _ _ body rest,o,k => h.evalB v (run v cd ex body) (run v cd ex rest o k)
+  | .next js ys,_,k => fun e => k (assign e js (ys.map (v e)))
+  | .leave js ys,o,_ => fun e => o (assign e js (ys.map (v e)))
+
+/-- In no loop. -/
+def Grow.eval (v : Kernel.Env → Nat → Nat) (cd : TxCall) (ex : Extra) (p : Grow) (k : Tail) : Tail :=
+  p.run v cd ex (fun _ _ => .halts) k
 
 /-- The words it may bind. -/
 def Grow.binds : Grow → List Nat
   | .read _ j p | .look _ j p => j :: p.binds
-  | .require _ _ p | .put _ _ p | .bytes _ _ _ _ p | .raw _ _ _ p => p.binds
+  | .require _ _ p | .put _ _ p | .bytes _ _ _ _ p | .raw _ _ _ p | .part _ _ _ _ p | .reply _ _ _ _ p => p.binds
   | .fork _ a b => a.binds ++ b.binds
   | .loop h _ _ _ rest => h.ids ++ rest.binds
-  | .next js _ => js
+  | .next js _ | .leave js _ => js
   | .done _ => []
 
-/-- It does not read how long the last reply was. No step here changes that. -/
+/-- It reads nothing of the last reply. No step here changes that. -/
 def Grow.deaf : Grow → Bool
-  | .read .retSize _ _ => false
-  | .read _ _ p | .look _ _ p | .require _ _ p | .put _ _ p | .bytes _ _ _ _ p | .raw _ _ _ p => p.deaf
+  | .read .retSize _ _ | .reply _ _ _ _ _ => false
+  | .read _ _ p | .look _ _ p | .require _ _ p | .put _ _ p | .bytes _ _ _ _ p | .raw _ _ _ p | .part _ _ _ _ p => p.deaf
   | .fork _ a b => a.deaf && b.deaf
   | .loop _ _ _ body rest => body.deaf && rest.deaf
-  | .next _ _ | .done _ => true
+  | .next _ _ | .leave _ _ | .done _ => true
 
-theorem Grow.deaf_eval (v cd) (ex : Extra) (d : List Nat) : ∀ (p : Grow) (k : Tail), p.deaf = true →
-    p.eval v cd {ex with ret := d} k = p.eval v cd ex k
-  | .read q j p,k,h => by
+private theorem Grow.deaf_run (v cd) (ex : Extra) (d : List Nat) : ∀ (p : Grow) (o k : Tail), p.deaf = true →
+    p.run v cd {ex with ret := d} o k = p.run v cd ex o k
+  | .read q j p,o,k,h => by
     cases q <;> first
       | cases h
-      | (funext e s; simp only [Grow.eval,Read.get]; rw [deaf_eval v cd ex d p k h])
-  | .look _ _ p,k,h | .require _ _ p,k,h | .put _ _ p,k,h | .bytes _ _ _ _ p,k,h | .raw _ _ _ p,k,h => by
-    funext e s; simp only [Grow.eval]; rw [deaf_eval v cd ex d p k h]
-  | .fork _ a b,k,h => by
+      | (funext e s; simp only [Grow.run,Read.get]; rw [deaf_run v cd ex d p o k h])
+  | .look _ _ p,o,k,h | .require _ _ p,o,k,h | .put _ _ p,o,k,h | .bytes _ _ _ _ p,o,k,h | .raw _ _ _ p,o,k,h
+  | .part _ _ _ _ p,o,k,h => by
+    funext e s; simp only [Grow.run]; rw [deaf_run v cd ex d p o k h]
+  | .fork _ a b,o,k,h => by
     simp only [Grow.deaf,Bool.and_eq_true] at h
-    funext e s; simp only [Grow.eval]
-    rw [deaf_eval v cd ex d a k h.1,deaf_eval v cd ex d b k h.2]
-  | .loop _ _ _ a p,k,h => by
+    funext e s; simp only [Grow.run]
+    rw [deaf_run v cd ex d a o k h.1,deaf_run v cd ex d b o k h.2]
+  | .loop _ _ _ a p,o,k,h => by
     simp only [Grow.deaf,Bool.and_eq_true] at h
-    simp only [Grow.eval]
-    rw [deaf_eval v cd ex d p k h.2,funext fun k => deaf_eval v cd ex d a k h.1]
-  | .next _ _,_,_ | .done _,_,_ => rfl
+    simp only [Grow.run]
+    rw [deaf_run v cd ex d p o k h.2,funext fun o => funext fun k => deaf_run v cd ex d a o k h.1]
+  | .reply _ _ _ _ _,_,_,h => by cases h
+  | .next _ _,_,_,_ | .leave _ _,_,_,_ | .done _,_,_,_ => rfl
+
+theorem Grow.deaf_eval (v cd) (ex : Extra) (d : List Nat) (p : Grow) (k : Tail) (h : p.deaf = true) :
+    p.eval v cd {ex with ret := d} k = p.eval v cd ex k := p.deaf_run v cd ex d _ k h
 
 /-- What a layout gives while the buffer is open: the code up to the next
     step, the state where paths meet, and a way out that reverts. -/
@@ -1186,13 +1568,23 @@ structure Way where
   join : CState → Option CState
   bad : CState → List Nat → Bool
 
+/-- Where the turns of a loop end. -/
+structure Turn where
+  /-- The end of the buffer after a turn, and the state at the head. -/
+  last : Nat
+  head : CState
+  /-- The end of the buffer where a turn leaves the loop, the state after the
+      loop, and what `settles` says of it. -/
+  at_ : Nat
+  past : CState
+  free : Bool
+
 /-- `fs` are nodes below 2^160, as in `checkFrom`. The buffer ends below `B`
-    and at node `stop`. `turn` is where a turn of the loop around ends: the
-    end of the buffer there and the state at the head. `fin` checks what takes
-    the bytes. -/
+    and at node `stop`. `turn` is where a turn of the loop around ends. `fin`
+    checks what takes the bytes. -/
 def Grow.check (g : Nodes) (w : Witness) (code : List Nat) (base : Nat) (o : Way)
     (fin : List Nat → Nat → Nat → CState → Bool) :
-    Grow → List Nat → Nat → Nat → CState → Option (Nat × CState) → Bool
+    Grow → List Nat → Nat → Nat → CState → Option Turn → Bool
   | .done size,fs,stop,_,s,turn => turn.isNone && (o.go s).any (fin fs stop size)
   | .read q j p,fs,stop,B,s,turn => ((o.go s).bind fun t => loadB g w stop code t q j).any
       (check g w code base o fin p (kept g [j] fs) stop B · turn)
@@ -1211,26 +1603,25 @@ def Grow.check (g : Nodes) (w : Witness) (code : List Nat) (base : Nat) (o : Way
   | .raw off len stop' p,fs,stop,B,s,turn => Nat.ble B (2^241) && elem len fs &&
       ((o.go s).bind (putRaw g w code base stop stop' off len)).any
         (check g w code base o fin p fs stop' (B+2^160) · turn)
+  | .part n x y stop' p,fs,stop,B,s,turn => Nat.ble B (2^241) && ((o.go s).bind (putPart g w code base stop stop' n x y)).any
+      (check g w code base o fin p fs stop' (B+32) · turn)
+  | .reply full len last stop' p,fs,stop,B,s,turn => Nat.ble B (2^241) && elem len fs &&
+      ((o.go s).bind (putReply g w code base stop stop' full len last)).any
+        (check g w code base o fin p fs stop' (B+(2^160+32)) · turn)
   | .loop h at_ last body rest,fs,stop,B,s,turn => turn.isNone && Nat.ble B (2^241) && elem h.count fs &&
       (o.go s).any fun t => (o.join t).any fun j => headOk g w h body.binds t j && paced g h body.binds stop at_ last &&
         j.tags.all flat && decide (remember flat j.mem = j.mem) && (o.go j).any fun u =>
           (DAG.fork g w code u h.test).any fun (a,b) =>
-            check g w code base o fin body [] at_ (B+2^165) a (some (last,turned w h j)) &&
+            check g w code base o fin body [] at_ (B+2^165) a (some ⟨last,turned w h j,at_,b,settles w h.js body.binds b⟩) &&
             check g w code base o fin rest (kept g h.ids fs) at_ (B+2^165) b none
-  | .next js ys,_,stop,_,s,turn => turn.any fun (last,j) => Nat.beq stop last && (o.go s).any fun t =>
-      endsB g w stop code t j js ys
+  | .next js ys,_,stop,_,s,turn => turn.any fun q => Nat.beq stop q.last && (o.go s).any fun t =>
+      endsB g w stop code t q.head js ys
+  | .leave js ys,_,stop,_,s,turn => turn.any fun q => q.free && Nat.beq stop q.at_ && (o.go s).any fun t =>
+      endsB g w stop code t q.past js ys
 
 /-- What the check knows of an environment. -/
 def Inside (g : Nodes) (cd : TxCall) (base : Nat) (fs : List Nat) (B : Nat) (e : Kernel.Env) : Prop :=
   Low g cd e fs ∧ base + (contents e).length < B ∧ e.arr = fun _ => contents e
-
-private theorem mem_of {x : Nat} : ∀ {xs : List Nat}, elem x xs = true → x ∈ xs
-  | [],h => by cases h
-  | y::ys,h => by
-    unfold elem at h
-    split at h
-    · subst x; exact List.mem_cons_self ..
-    · exact List.mem_cons_of_mem _ (mem_of h)
 
 private theorem reachB_self {z : Kernel.Env → Prop} (ids) (e) (h : z e) (one : e.arr = fun _ => contents e) : ReachB ids z e :=
   ⟨e,contents e,h,by rw [fill,refill,← one]; exact .refl _ _⟩
@@ -1288,49 +1679,51 @@ private theorem inside_no {g w cd base fs B n i} {z : Kernel.Env → Prop} (v : 
   ⟨learn_ok v.given n _ i fs (fit e h.1).1 (by simp [h.2]),(fit e h.1).2⟩
 
 /-- `last` is what follows the complete buffer, in environments that the steps
-    lead to, and `back` what follows the end of a turn. -/
-theorem Grow.check_ok {g w code base o fin cd ex} (v : Valid g w) (gw : g.all wordy = true) (lw : w.low.all wordy = true)
-    (way : Way.Ok o g w base code cd ex) : ∀ (p : Grow) fs stop B s turn (z : Kernel.Env → Prop) k,
+    lead to, `back` what follows the end of a turn and `left` what follows one
+    that leaves the loop. -/
+private theorem Grow.run_ok {g w code base o fin cd ex} (v : Valid g w) (gw : g.all wordy = true) (lw : w.low.all wordy = true)
+    (way : Way.Ok o g w base code cd ex) : ∀ (p : Grow) fs stop B s turn (z : Kernel.Env → Prop) out k,
     Grow.check g w code base o fin p fs stop B s turn = true → (∀ e, z e → Inside g cd base fs B e) →
     (turn = none → ∀ fs stop size t z', fin fs stop size t = true → (∀ e, z' e → Low g cd e fs ∧ ReachB p.binds z e) →
       Going g w base stop code cd ex t z' k) →
-    (∀ last j, turn = some (last,j) → Going g w base last code cd ex j (ReachB p.binds z) k) →
-    Going g w base stop code cd ex s z (p.eval (value g cd) cd ex k)
-  | .done size,fs,stop,B,s,turn,z,k,h,fit,last,_ => by
+    (∀ q, turn = some q → Going g w base q.last code cd ex q.head (ReachB p.binds z) k) →
+    (∀ q, turn = some q → q.free = true → Going g w base q.at_ code cd ex q.past (ReachB p.binds z) out) →
+    Going g w base stop code cd ex s z (p.run (value g cd) cd ex out k)
+  | .done size,fs,stop,B,s,turn,z,out,k,h,fit,last,_,_ => by
     simp only [Grow.check,Bool.and_eq_true,Option.any_eq_true,Option.isNone_iff_eq_none] at h
     obtain ⟨none,t,ht,h⟩ := h
     exact way.go ht (last none _ _ _ _ _ h fun e hz => ⟨(fit e hz).1,reachB_self _ e hz (fit e hz).2.2⟩)
-  | .read q j p,fs,stop,B,s,turn,z,k,h,fit,last,back => by
+  | .read q j p,fs,stop,B,s,turn,z,out,k,h,fit,last,back,left => by
     simp only [Grow.check,Option.any_eq_true,Option.bind_eq_some_iff] at h
     obtain ⟨u,⟨t,ht,hu⟩,h⟩ := h
     have up := reachB_reach (xs := [j]) (ys := p.binds) (zs := j :: p.binds) (z := z) (by simp) fun _ h => List.mem_cons_of_mem _ h
-    exact way.go ht (load_open v hu (check_ok v gw lw way p _ _ _ _ _ _ k h (inside_reach fit)
+    exact way.go ht (load_open v hu (run_ok v gw lw way p _ _ _ _ _ _ out k h (inside_reach fit)
       (fun none _ _ _ _ _ hf le => last none _ _ _ _ _ hf fun e hz => ⟨(le e hz).1,up e (le e hz).2⟩)
-      fun l j ht => (back l j ht).mono up))
-  | .look q j p,fs,stop,B,s,turn,z,k,h,fit,last,back => by
+      (fun q ht => (back q ht).mono up) fun q ht fr => (left q ht fr).mono up))
+  | .look q j p,fs,stop,B,s,turn,z,out,k,h,fit,last,back,left => by
     simp only [Grow.check,Option.any_eq_true,Option.bind_eq_some_iff] at h
     obtain ⟨u,⟨t,ht,hu⟩,h⟩ := h
     have up := reachB_reach (xs := [j]) (ys := p.binds) (zs := j :: p.binds) (z := z) (by simp) fun _ h => List.mem_cons_of_mem _ h
-    exact way.go ht (look_open v hu (check_ok v gw lw way p _ _ _ _ _ _ k h (inside_reach fit)
+    exact way.go ht (look_open v hu (run_ok v gw lw way p _ _ _ _ _ _ out k h (inside_reach fit)
       (fun none _ _ _ _ _ hf le => last none _ _ _ _ _ hf fun e hz => ⟨(le e hz).1,up e (le e hz).2⟩)
-      fun l j ht => (back l j ht).mono up))
-  | .require i data p,fs,stop,B,s,turn,z,k,h,fit,last,back => by
+      (fun q ht => (back q ht).mono up) fun q ht fr => (left q ht fr).mono up))
+  | .require i data p,fs,stop,B,s,turn,z,out,k,h,fit,last,back,left => by
     simp only [Grow.check,Option.any_eq_true,Bool.and_eq_true] at h
     obtain ⟨t,ht,⟨a,b⟩,hf,hb,h⟩ := h
     have up := reachB_le (z := z) (xs := p.binds) (fun _ h => h) (fun e (h : z e ∧ value g cd e i ≠ 0) => h.1)
     refine way.go ht (fork_open v hf ?_ ?_)
-    · have run := check_ok v gw lw way p _ _ _ _ _ _ k h (inside_yes v fit)
+    · have run := run_ok v gw lw way p _ _ _ _ _ _ out k h (inside_yes v fit)
         (fun none _ _ _ _ _ hf le => last none _ _ _ _ _ hf fun e hz => ⟨(le e hz).1,up e (le e hz).2⟩)
-        fun l j ht => (back l j ht).mono up
+        (fun q ht => (back q ht).mono up) fun q ht fr => (left q ht fr).mono up
       intro e own m hz he hm hh
-      simp only [Grow.eval]
+      simp only [Grow.run]
       rw [ite_eq_right hz.2]
       exact run e own m hz he hm hh
     · intro e own m hz he hm hh
-      simp only [Grow.eval]
+      simp only [Grow.run]
       rw [ite_eq_left hz.2]
       exact way.bad (z := fun e => z e ∧ value g cd e i = 0) hb e own m hz he hm
-  | .fork i a b,fs,stop,B,s,turn,z,k,h,fit,last,back => by
+  | .fork i a b,fs,stop,B,s,turn,z,out,k,h,fit,last,back,left => by
     simp only [Grow.check,Option.any_eq_true,Bool.and_eq_true] at h
     obtain ⟨t,ht,⟨x,y⟩,hf,ha,hb⟩ := h
     have upA := reachB_le (z := z) (xs := a.binds) (ys := a.binds ++ b.binds) (fun _ h => List.mem_append_left _ h)
@@ -1338,53 +1731,53 @@ theorem Grow.check_ok {g w code base o fin cd ex} (v : Valid g w) (gw : g.all wo
     have upB := reachB_le (z := z) (xs := b.binds) (ys := a.binds ++ b.binds) (fun _ h => List.mem_append_right _ h)
       (fun e (h : z e ∧ value g cd e i = 0) => h.1)
     refine way.go ht (fork_open v hf ?_ ?_)
-    · have run := check_ok v gw lw way a _ _ _ _ _ _ k ha (inside_yes v fit)
+    · have run := run_ok v gw lw way a _ _ _ _ _ _ out k ha (inside_yes v fit)
         (fun none _ _ _ _ _ hf le => last none _ _ _ _ _ hf fun e hz => ⟨(le e hz).1,upA e (le e hz).2⟩)
-        fun l j ht => (back l j ht).mono upA
+        (fun q ht => (back q ht).mono upA) fun q ht fr => (left q ht fr).mono upA
       intro e own m hz he hm hh
-      simp only [Grow.eval]
+      simp only [Grow.run]
       rw [ite_eq_right hz.2]
       exact run e own m hz he hm hh
-    · have run := check_ok v gw lw way b _ _ _ _ _ _ k hb (inside_no v fit)
+    · have run := run_ok v gw lw way b _ _ _ _ _ _ out k hb (inside_no v fit)
         (fun none _ _ _ _ _ hf le => last none _ _ _ _ _ hf fun e hz => ⟨(le e hz).1,upB e (le e hz).2⟩)
-        fun l j ht => (back l j ht).mono upB
+        (fun q ht => (back q ht).mono upB) fun q ht fr => (left q ht fr).mono upB
       intro e own m hz he hm hh
-      simp only [Grow.eval]
+      simp only [Grow.run]
       rw [ite_eq_left hz.2]
       exact run e own m hz he hm hh
-  | .put x stop' p,fs,stop,B,s,turn,z,k,h,fit,last,back => by
+  | .put x stop' p,fs,stop,B,s,turn,z,out,k,h,fit,last,back,left => by
     simp only [Grow.check,Option.any_eq_true,Option.bind_eq_some_iff,Bool.and_eq_true] at h
     obtain ⟨room,u,⟨t,ht,hu⟩,h⟩ := h
     have room := Nat.le_of_ble_eq_true room
-    refine way.go ht (putWord_ok v gw lw hu (fun e hz => ?_) (check_ok v gw lw way p _ _ _ _ _ _ k h
+    refine way.go ht (putWord_ok v gw lw hu (fun e hz => ?_) (run_ok v gw lw way p _ _ _ _ _ _ out k h
       (inside_grown (n := 32) gw fit fun e _ => by rw [List.length_append,bytesOf_length]; exact Nat.le_refl _)
       (fun none _ _ _ _ _ hf le => last none _ _ _ _ _ hf fun e hz => ⟨(le e hz).1,reachB_grown e (le e hz).2⟩)
-      fun l j ht => (back l j ht).mono reachB_grown))
+      (fun q ht => (back q ht).mono reachB_grown) fun q ht fr => (left q ht fr).mono reachB_grown))
     have := (fit e hz).2.1
     have big : 2^241 + 32 < W := by decide
     omega
-  | .bytes off len last' stop' p,fs,stop,B,s,turn,z,k,h,fit,last,back => by
+  | .bytes off len last' stop' p,fs,stop,B,s,turn,z,out,k,h,fit,last,back,left => by
     simp only [Grow.check,Option.any_eq_true,Option.bind_eq_some_iff,Bool.and_eq_true] at h
     obtain ⟨⟨room,near⟩,u,⟨t,ht,hu⟩,h⟩ := h
     have room := Nat.le_of_ble_eq_true room
     have near := fun e hz => (fit e hz).1 _ (mem_of near)
     refine way.go ht (putBytes_ok v gw lw hu near (fun e hz => Nat.lt_of_lt_of_le (fit e hz).2.1 room)
-      (check_ok v gw lw way p _ _ _ _ _ _ k h (inside_grown (n := 2^160+32) gw fit fun e hz => ?_)
+      (run_ok v gw lw way p _ _ _ _ _ _ out k h (inside_grown (n := 2^160+32) gw fit fun e hz => ?_)
       (fun none _ _ _ _ _ hf le => last none _ _ _ _ _ hf fun e hz => ⟨(le e hz).1,reachB_grown e (le e hz).2⟩)
-      fun l j ht => (back l j ht).mono reachB_grown))
+      (fun q ht => (back q ht).mono reachB_grown) fun q ht fr => (left q ht fr).mono reachB_grown))
     have near := near e hz
     have pad : (Tx.padding (value g cd e len)).length = (32 - value g cd e len % 32) % 32 := List.length_replicate ..
     rw [List.length_append,List.length_append,bytesAt_length,pad]
     omega
-  | .raw off len stop' p,fs,stop,B,s,turn,z,k,h,fit,last,back => by
+  | .raw off len stop' p,fs,stop,B,s,turn,z,out,k,h,fit,last,back,left => by
     simp only [Grow.check,Option.any_eq_true,Option.bind_eq_some_iff,Bool.and_eq_true] at h
     obtain ⟨⟨room,near⟩,u,⟨t,ht,hu⟩,h⟩ := h
     have room := Nat.le_of_ble_eq_true room
     have near := fun e hz => (fit e hz).1 _ (mem_of near)
     refine way.go ht (putRaw_ok v gw lw hu (fun e hz => ?_)
-      (check_ok v gw lw way p _ _ _ _ _ _ k h (inside_grown (n := 2^160) gw fit fun e hz => ?_)
+      (run_ok v gw lw way p _ _ _ _ _ _ out k h (inside_grown (n := 2^160) gw fit fun e hz => ?_)
       (fun none _ _ _ _ _ hf le => last none _ _ _ _ _ hf fun e hz => ⟨(le e hz).1,reachB_grown e (le e hz).2⟩)
-      fun l j ht => (back l j ht).mono reachB_grown))
+      (fun q ht => (back q ht).mono reachB_grown) fun q ht fr => (left q ht fr).mono reachB_grown))
     · have := (fit e hz).2.1
       have := near e hz
       have big : 2^241 + 2^160 < W := by decide
@@ -1392,33 +1785,89 @@ theorem Grow.check_ok {g w code base o fin cd ex} (v : Valid g w) (gw : g.all wo
     · have := near e hz
       rw [List.length_append,bytesAt_length]
       omega
-  | .loop h at_ last' body rest,fs,stop,B,s,turn,z,k,c,fit,last,back => by
+  | .part n x y stop' p,fs,stop,B,s,turn,z,out,k,h,fit,last,back,left => by
+    simp only [Grow.check,Option.any_eq_true,Option.bind_eq_some_iff,Bool.and_eq_true] at h
+    obtain ⟨room,u,⟨t,ht,hu⟩,h⟩ := h
+    have room := Nat.le_of_ble_eq_true room
+    have few : n ≤ 32 := by
+      unfold putPart at hu
+      dsimp only at hu
+      split at hu <;> try contradiction
+      rename_i ok
+      exact Nat.le_of_lt ok.1.2
+    refine way.go ht (putPart_ok v gw lw hu (fun e hz => ?_) (run_ok v gw lw way p _ _ _ _ _ _ out k h
+      (inside_grown (n := 32) gw fit fun e _ => by rw [List.length_append,bytesOf_length]; exact Nat.add_le_add_left few _)
+      (fun none _ _ _ _ _ hf le => last none _ _ _ _ _ hf fun e hz => ⟨(le e hz).1,reachB_grown e (le e hz).2⟩)
+      (fun q ht => (back q ht).mono reachB_grown) fun q ht fr => (left q ht fr).mono reachB_grown))
+    have := (fit e hz).2.1
+    have big : 2^241 + 32 < W := by decide
+    omega
+  | .reply full len last' stop' p,fs,stop,B,s,turn,z,out,k,h,fit,last,back,left => by
+    simp only [Grow.check,Option.any_eq_true,Option.bind_eq_some_iff,Bool.and_eq_true] at h
+    obtain ⟨⟨room,near⟩,u,⟨t,ht,hu⟩,h⟩ := h
+    have room := Nat.le_of_ble_eq_true room
+    have near := fun e hz => (fit e hz).1 _ (mem_of near)
+    have less := fun e (h : z e ∧ value g cd e len ≤ ex.ret.length) => h.1
+    have up := fun e (r : ReachB p.binds (Grown (fun e => z e ∧ value g cd e len ≤ ex.ret.length) _) e) =>
+      reachB_le (fun _ h => h) less e (reachB_grown (f := fun e => contents e ++ Replied full (value g cd e len) ex.ret) e r)
+    refine way.go ht (putReply_ok v gw lw hu near (fun e hz => Nat.lt_of_lt_of_le (fit e hz).2.1 room)
+      (run_ok v gw lw way p _ _ _ _ _ _ out k h (inside_grown (n := 2^160+32) gw (fun e h => fit e h.1) fun e hz => ?_)
+      (fun none _ _ _ _ _ hf le => last none _ _ _ _ _ hf fun e hz => ⟨(le e hz).1,up e (le e hz).2⟩)
+      (fun q ht => (back q ht).mono up) fun q ht fr => (left q ht fr).mono up))
+    have near := near e hz.1
+    have one : (replied (value g cd e len) ex.ret).length ≤ value g cd e len := by
+      rw [replied,List.length_map,List.length_take]; exact Nat.min_le_left _ _
+    have pad : (cond full (Tx.padding (value g cd e len)) []).length ≤ 32 := by
+      cases full
+      · exact Nat.zero_le _
+      · exact Nat.le_trans (Nat.le_of_eq (List.length_replicate ..)) (Nat.le_of_lt (Nat.mod_lt _ (by decide)))
+    rw [List.length_append,Replied,List.length_append]
+    omega
+  | .loop h at_ last' body rest,fs,stop,B,s,turn,z,out,k,c,fit,last,back,_ => by
     simp only [Grow.check,Option.any_eq_true,Bool.and_eq_true,Option.isNone_iff_eq_none,decide_eq_true_eq] at c
     obtain ⟨⟨⟨none,room⟩,few⟩,t,ht,j,_,⟨⟨⟨ok,pace⟩,ts⟩,mem⟩,u,hu,⟨a,b⟩,hf,hb,hr⟩ := c
     have room := Nat.le_of_ble_eq_true room
     refine way.go ht (loop_open v ok pace ⟨ts,mem,lw⟩ rfl (fun e hz => (fit e hz).1 _ (mem_of few)) room
-      (fun e hz => (fit e hz).2.1) (fun z k ha hb => way.go hu (fork_open v hf ha hb)) (fun z' k' bnd on => ?_) ?_)
-    · refine check_ok v gw lw way body _ _ _ _ _ _ k' hb (fun e hz => ⟨.nil,(bnd e hz).2.1,(bnd e hz).1⟩) nofun ?_
-      rintro _ _ ⟨⟩
-      exact on
+      (fun e hz => (fit e hz).2.1) (fun z k ha hb => way.go hu (fork_open v hf ha hb)) (fun z' o' k' bnd off on => ?_) ?_)
+    · refine run_ok v gw lw way body _ _ _ _ _ _ o' k' hb (fun e hz => ⟨.nil,(bnd e hz).2.1,(bnd e hz).1⟩) nofun ?_ ?_
+      · rintro _ ⟨⟩
+        exact on
+      · rintro _ ⟨⟩
+        exact off
     · have up := reachB_reachB (xs := h.ids) (ys := rest.binds) (zs := h.ids ++ rest.binds) (z := z)
         (fun _ h => List.mem_append_left _ h) fun _ h => List.mem_append_right _ h
       have up := fun e (r : ReachB rest.binds (fun e => ReachB h.ids z e ∧ base + (contents e).length < B + 2^165) e) =>
         up e (reachB_le (fun _ h => h) (fun _ h => h.1) e r)
-      refine check_ok v gw lw way rest _ _ _ _ _ _ k hr ?_
-        (fun _ _ _ _ _ _ hf le => last none _ _ _ _ _ hf fun e hz => ⟨(le e hz).1,up e (le e hz).2⟩) nofun
+      refine run_ok v gw lw way rest _ _ _ _ _ _ out k hr ?_
+        (fun _ _ _ _ _ _ hf le => last none _ _ _ _ _ hf fun e hz => ⟨(le e hz).1,up e (le e hz).2⟩) nofun nofun
       rintro e ⟨⟨a,bs,ha,s⟩,lt⟩
       refine ⟨kept_ok (low_fill gw (fit a ha).1) s,lt,?_⟩
       obtain ⟨f,rfl,_⟩ := s
       rfl
-  | .next js ys,fs,stop,B,s,turn,z,k,h,fit,_,back => by
+  | .next js ys,fs,stop,B,s,turn,z,out,k,h,fit,_,back,_ => by
     simp only [Grow.check,Option.any_eq_true,Bool.and_eq_true] at h
-    obtain ⟨⟨last,j⟩,rfl,here,t,ht,h⟩ := h
+    obtain ⟨q,rfl,here,t,ht,h⟩ := h
     cases Nat.eq_of_beq_eq_true here
-    refine way.go ht (ends_open v h ((back _ _ rfl).mono fun e r => ?_))
+    refine way.go ht (ends_open v h ((back _ rfl).mono fun e r => ?_))
     obtain ⟨a,ha,s⟩ := r
     exact reachB_reach (xs := js) (ys := []) (fun _ h => h) (by simp) e
       (reachB_self _ e ⟨a,ha,s⟩ (by obtain ⟨f,rfl,_⟩ := s; exact (fit a ha).2.2))
+  | .leave js ys,fs,stop,B,s,turn,z,out,k,h,fit,_,_,left => by
+    simp only [Grow.check,Option.any_eq_true,Bool.and_eq_true] at h
+    obtain ⟨q,rfl,⟨free,here⟩,t,ht,h⟩ := h
+    cases Nat.eq_of_beq_eq_true here
+    refine way.go ht (ends_open v h ((left _ rfl free).mono fun e r => ?_))
+    obtain ⟨a,ha,s⟩ := r
+    exact reachB_reach (xs := js) (ys := []) (fun _ h => h) (by simp) e
+      (reachB_self _ e ⟨a,ha,s⟩ (by obtain ⟨f,rfl,_⟩ := s; exact (fit a ha).2.2))
+
+theorem Grow.check_ok {g w code base o fin cd ex} (v : Valid g w) (gw : g.all wordy = true) (lw : w.low.all wordy = true)
+    (way : Way.Ok o g w base code cd ex) (p : Grow) (fs stop B s) (turn : Option Turn) (z : Kernel.Env → Prop) (k)
+    (h : Grow.check g w code base o fin p fs stop B s turn = true) (fit : ∀ e, z e → Inside g cd base fs B e)
+    (last : turn = none → ∀ fs stop size t z', fin fs stop size t = true → (∀ e, z' e → Low g cd e fs ∧ ReachB p.binds z e) →
+      Going g w base stop code cd ex t z' k) (outer : ∀ q, turn ≠ some q) :
+    Going g w base stop code cd ex s z (p.eval (value g cd) cd ex k) :=
+  p.run_ok v gw lw way fs stop B s turn z _ k h fit last (fun q t => (outer q t).elim) fun q t => (outer q t).elim
 
 end Tarn.Tx.DAG
 

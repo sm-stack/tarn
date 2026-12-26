@@ -1,7 +1,7 @@
 /- Sources that write bytes in a way that no buffer has a rule for: each is
    refused where it is read, with the reason. The loop whose count nothing
    bounds is refused by the search (Test/Tx/Buffer). What compiles is in
-   tests/dynamic. -/
+   tests/dynamic and tests/pieces. -/
 import Tarn.Tx.Dispatch
 
 namespace Test.Tx.Written
@@ -12,14 +12,18 @@ open Tarn.Tx
 @[external "big()()"]
 def big : Tx (List Nat) := tarn_do
   returnBytes [256]
-/-- error: bytes are made of words, bytes of the calldata and the list that a loop wrote, not [256] -/
+/--
+error: bytes are made of words, bytes of the calldata or of a reply and the list that a loop wrote, not [256]
+-/
 #guard_msgs in tx_dispatch bigs [big]
 
 @[external "bigLog()()"]
 def bigLog : Tx (List Nat) := tarn_do
   logBytes [] [256]
   return []
-/-- error: bytes are made of words, bytes of the calldata and the list that a loop wrote, not [256] -/
+/--
+error: bytes are made of words, bytes of the calldata or of a reply and the list that a loop wrote, not [256]
+-/
 #guard_msgs in tx_dispatch bigLogs [bigLog]
 
 @[external "reply(bytes)(bytes)"]
@@ -30,6 +34,25 @@ def reply (x : CallBytes) : Tx (List Nat) := tarn_do
 error: a list that a method holds is not bytes to write, unless a loop wrote it. `Tx.relay` returns a whole reply
 -/
 #guard_msgs in tx_dispatch replies [reply]
+
+@[external "unread(bytes)(bytes)"]
+def unread (x : CallBytes) : Tx (List Nat) := tarn_do
+  let r ← Tx.call 5 0 (← gas) (← x.bytes)
+  returnBytes (replyBytes r.2)
+/--
+error: the bytes of a reply are written once their length is known: `let n ← replySize r.2` and `Core.req (decide (n < 2^64)) []` before them
+-/
+#guard_msgs in tx_dispatch unreads [unread]
+
+@[external "early(bytes)(bytes,bytes)"]
+def early (x : CallBytes) : Tx (List Nat) := tarn_do
+  let y ← x.bytes
+  let r ← Tx.call 5 0 (← gas) y
+  let n ← replySize r.2
+  Core.req (decide (n < 2^64)) []
+  returnBytes (encoded [.ofBytes (replyBytes r.2), .ofBytes y])
+/-- error: the bytes of a reply are the last tail of `encoded` -/
+#guard_msgs in tx_dispatch earlies [early]
 
 -- The place of the second tail would be the length of the bytes before it.
 @[external "behind(bytes32[],bytes)(bytes32[],bytes)"]
@@ -52,11 +75,11 @@ def stop (slots : CallArray Bytes32) : Tx (List Nat) := tarn_do
   let mut out : List Nat := []
   for i in [0:slots.len] do
     let s ← slots.item i
-    if s.val = 0 then break
     out := out ++ [s.val]
+    if s.val = 0 then break
   returnBytes (encoded [.ofWords out])
 /--
-error: a loop that writes a list ends after its last turn: no `break` and no return inside it
+error: a turn that has added its word to the list ends there. Keep what tells it to stop in a variable and `break` first in the next turn
 -/
 #guard_msgs in tx_dispatch stops [stop]
 
@@ -69,7 +92,7 @@ def odd (slots : CallArray Bytes32) : Tx (List Nat) := tarn_do
     if s.val ≠ 0 then out := out ++ [s.val]
   returnBytes (encoded [.ofWords out])
 /--
-error: each turn of a loop that writes a list adds one word to its end: `out := out ++ [x]`
+error: a turn of a loop that writes a list adds a word or leaves the loop: `break` where there is none to add
 -/
 #guard_msgs in tx_dispatch odds [odd]
 

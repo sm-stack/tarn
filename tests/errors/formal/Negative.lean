@@ -110,7 +110,7 @@ def loose : Tx (List Nat) := tarn_do
   else
     throw [1,2,3]
 
-/-- error: a revert has no data or that of an error! -/
+/-- error: a revert has no data, that of an error! or bytes -/
 #guard_msgs (substring := true) in
 tx_dispatch looseEntry [] fallback loose
 end Refused

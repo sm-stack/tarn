@@ -410,7 +410,7 @@ partial def place {α : Type} (w : Witness) (code : List Nat) (l : Layout) (focu
     of its end. `fin` goes on from the state in which the bytes are complete. -/
 partial def grown (g : Nodes) (w : Witness) (code : List Nat) (l : Layout) (base : Nat)
     (fin : List Nat → Nat → Nat → CState → Except String Discovery) :
-    Grow → List Nat → Nat → CState → Option (Nat × CState) → Except String Discovery
+    Grow → List Nat → Nat → CState → Option Turn → Except String Discovery
   | p,fs,stop,s,turn => do
     let c := bare g
     let on (xs : Spans) (p : Grow) (fs : List Nat) (stop : Nat) (s : CState) := do
@@ -418,6 +418,12 @@ partial def grown (g : Nodes) (w : Witness) (code : List Nat) (l : Layout) (base
       return {next with spans := xs ++ next.spans}
     let to (i : Nat) := reach w code l s (some (w.atN i))
     let write (what : String) (op : Tarn.Instr) (ids : List Nat) := place (α := CState) w code l (ids.map w.atN).max? what (· == EVM.ofStock op)
+    let back (what : String) (head : CState) (js ys : List Nat) : Except String Discovery := do
+      let (xs,t) ← reach w code l s
+      let (held,lost) := head.mem.partition fun s => memSub [s] t.mem
+      unless endsB g w stop code t {head with mem := held} js ys do
+        throw s!"{what} at PC {t.pc}, {Gen.state t}, head {Gen.state head}"
+      return {spans := xs, lost}
     match p with
     | .done size => fin fs stop size s
     | .read q j p => do
@@ -449,26 +455,37 @@ partial def grown (g : Nodes) (w : Witness) (code : List Nat) (l : Layout) (base
     | .raw off len stop' p => do
       let (xs,t) ← write s!"no plain copy of node {len} bytes to the buffer" .cdcopy [off,len] (putRaw g w code base stop stop' off len) s
       on xs p fs stop' t
+    | .part n x y stop' p => do
+      let (xs,t) ← write s!"no write of {n} bytes of node {x} to the buffer" .mstore [y,stop] (putPart g w code base stop stop' n x y) s
+      on xs p fs stop' t
+    | .reply full len last stop' p => do
+      let what := s!"no copy of node {len} bytes of the reply to the buffer"
+      let put := putReply g w code base stop stop' full len last
+      let (xs,t) ← if full then write what .mstore [len,last] put s
+        else place (α := CState) w code l ([len].map w.atN).max? what (· == EVM.Instr.retcopy) put s
+      on xs p fs stop' t
     | .loop h at_ last body rest => do
       unless elem h.count fs do throw "a loop that writes a list ends at a count the path knows nothing of: check it first, as in `Core.req (decide (n < 2^64)) []`"
       unless paced g h body.binds stop at_ last do throw s!"the end of the buffer in the loop of word {h.i}"
       headed g w code l h body.binds true s (fun j => do
         let (f,u) ← reach w code l j (some (w.atN h.test))
         let some (x,y) := fork g w code u h.test | throw s!"loop test at PC {u.pc}, {Gen.state u}"
-        let inner ← grown g w code l base fin body [] at_ x (some (last,turned w h j))
+        let inner ← grown g w code l base fin body [] at_ x (some ⟨last,turned w h j,at_,y,settles w h.js body.binds y⟩)
         return ({inner with spans := f ++ inner.spans},y)) fun y => on [] rest (kept g h.ids fs) at_ y
     | .next js ys => do
-      let some (last,j) := turn | throw "a turn ends outside a loop"
-      unless stop == last do throw "a turn adds something else than a word"
-      let (xs,t) ← reach w code l s
-      let (held,lost) := j.mem.partition fun s => memSub [s] t.mem
-      unless endsB g w stop code t {j with mem := held} js ys do
-        throw s!"end of a turn at PC {t.pc}, {Gen.state t}, head {Gen.state j}"
-      return {spans := xs, lost}
+      let some q := turn | throw "a turn ends outside a loop"
+      unless stop == q.last do throw "a turn adds something else than a word"
+      back "end of a turn" q.head js ys
+    | .leave js ys => do
+      let some q := turn | throw "a turn leaves outside a loop"
+      unless stop == q.at_ do throw "a turn that leaves the loop adds a word"
+      unless q.free do throw s!"the state after the loop goes by a word of a turn, {Gen.state q.past}"
+      back "way out of a loop" q.past js ys
 
 /-- The instruction that takes the bytes of an open buffer. -/
 private def Out.op : Out → EVM.Instr
   | .ret => EVM.ofStock .ret
+  | .revert => EVM.ofStock .revert
   | .log ts => .log ts.length
   | .hash _ => EVM.ofStock .keccak
   | .ask q _ => q.op

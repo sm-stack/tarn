@@ -319,7 +319,7 @@ def Lead.map (f : Nat → Nat) (l : Lead) : Lead := ⟨l.sel.map f,l.xs.map f⟩
 def Lead.args (l : Lead) : List Nat := l.sel.toList ++ l.xs
 
 def Out.args : Out → List Nat
-  | .ret | .hash _ => []
+  | .ret | .revert | .hash _ => []
   | .log ts => ts
   | .ask q _ => q.args
 
@@ -408,6 +408,16 @@ def Grow.copies {σ : Type} (c : Pairing σ) (fin : σ → Bool) :
       let st := c.wants [off,len] [off',len'] st
       decide (off' = c.at_ st off ∧ len' = c.at_ st len) && c.has st off && c.has st len && copies c fin p p' turn st
     | _ => false
+  | .part n x _ _ p,b,turn,st => match b with
+    | .part n' x' _ _ p' =>
+      let st := c.wants [x] [x'] st
+      decide (n' = n ∧ x' = c.at_ st x) && c.has st x && copies c fin p p' turn st
+    | _ => false
+  | .reply full len _ _ p,b,turn,st => match b with
+    | .reply full' len' _ _ p' =>
+      let st := c.wants [len] [len'] st
+      decide (full' = full ∧ len' = c.at_ st len) && c.has st len && copies c fin p p' turn st
+    | _ => false
   | .loop h _ _ p q,b,turn,st => match b with
     | .loop h' _ _ p' q' =>
       let st := c.wants (h.count::h.xs) (h'.count::h'.xs) st
@@ -421,13 +431,18 @@ def Grow.copies {σ : Type} (c : Pairing σ) (fin : σ → Bool) :
       let st := c.wants ys ys' st
       decide (ys' = ys.map (c.at_ st) ∧ js = us ∧ js' = vs ∧ ys.length = js.length) && ys.all (c.has st)
     | _,_ => false
+  | .leave js ys,b,turn,st => match b,turn with
+    | .leave js' ys',some (us,vs) =>
+      let st := c.wants ys ys' st
+      decide (ys' = ys.map (c.at_ st) ∧ js = us ∧ js' = vs ∧ ys.length = js.length) && ys.all (c.has st)
+    | _,_ => false
 
 /-- The same with the words below the buffer and what takes the bytes. -/
 def Pairing.built {σ : Type} (c : Pairing σ) (fin : σ → Bool) (s s' : Grow) (l l' : Lead) (o o' : Out) (st : σ) : Bool :=
   s.copies c (fun st =>
     let st := c.wants (l.args ++ o.args) (l'.args ++ o'.args) st
     decide (l' = l.map (c.at_ st)) && (l.args ++ o.args).all (c.has st) && match o,o' with
-      | .ret,.ret => true
+      | .ret,.ret | .revert,.revert => true
       | .log ts,.log ts' => decide (ts' = ts.map (c.at_ st)) && fin st
       | .hash j,.hash j' => (c.both st j j').any fin
       | .ask q j,.ask q' j' => decide (q' = q.map (c.at_ st)) && (c.both st j j').any fin
