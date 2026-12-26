@@ -26,10 +26,10 @@ const METHODS: [&str; 17] = [
     "setAuthorization(address,bool)", "accrueInterest(P)", "createMarket(P)", "setFee(P,uint256)",
     "setFeeRecipient(address)", "setOwner(address)", "enableIrm(address)", "enableLltv(uint256)",
 ];
-const VIEWS: [&str; 10] = [
+const VIEWS: [&str; 11] = [
     "owner()", "feeRecipient()", "DOMAIN_SEPARATOR()", "position(bytes32,address)", "market(bytes32)",
     "idToMarketParams(bytes32)", "isIrmEnabled(address)", "isLltvEnabled(uint256)", "isAuthorized(address,address)",
-    "nonce(address)",
+    "nonce(address)", EXT_SLOADS,
 ];
 
 const OWNER: Address = address!("00000000000000000000000000000000000a11ce");
@@ -76,6 +76,10 @@ fn call(signature: &str, words: &[U256], tail: Option<&[u8]>) -> Vec<u8> {
         data.resize(data.len() + tail.len().next_multiple_of(32) - tail.len(), 0);
     }
     data
+}
+
+fn ext_sloads(slots: &[U256]) -> Vec<u8> {
+    call(EXT_SLOADS, &[&[n(32), n(slots.len() as u128)], slots].concat(), None)
 }
 
 type Market = [U256; 5];
@@ -156,6 +160,7 @@ const WITHDRAW_COLLATERAL: &str = "withdrawCollateral(P,uint256,address,address)
 const LIQUIDATE: &str = "liquidate(P,address,uint256,uint256,bytes)";
 const FLASH_LOAN: &str = "flashLoan(address,uint256,bytes)";
 const WITH_SIG: &str = "setAuthorizationWithSig((address,address,bool,uint256,uint256),(uint8,bytes32,bytes32))";
+const EXT_SLOADS: &str = "extSloads(bytes32[])";
 
 struct Path {
     name: &'static str,
@@ -254,6 +259,9 @@ fn paths(at: Address) -> (Vec<(U256, U256)>, Vec<Path>) {
     path("isAuthorized", true, YOU, call("isAuthorized(address,address)", &[me, you], None), &[]);
     path("nonce", true, YOU, call("nonce(address)", &[me], None), &[]);
     path("DOMAIN_SEPARATOR", true, YOU, call("DOMAIN_SEPARATOR()", &[], None), &[]);
+    for (name, count) in [("extSloads, no slots", 0), ("extSloads, 1 slot", 1), ("extSloads, 10 slots", 10), ("extSloads, 100 slots", 100)] {
+        path(name, true, YOU, ext_sloads(&(0..count).map(|k| place + n(k)).collect::<Vec<_>>()), &[]);
+    }
     path("supply, no such market", false, KEY, call(SUPPLY, &[&other[..], &[n(1), n(0), me]].concat(), Some(&[])), &[]);
     path("withdraw, by a stranger", false, ACTOR, draw(WITHDRAW, 1000, 0), &[]);
     path("withdraw, more than is there", false, KEY, draw(WITHDRAW, 1 << 60, 0), &[]);
@@ -625,14 +633,19 @@ impl Pair {
             }
             28 => (call("createMarket(P)", &m, None), None),
             _ => {
-                let views: [(&str, Vec<U256>); 11] = [
+                let slots: Vec<_> = (0..self.random.next(6)).map(|_| {
+                    let start = self.random.one(&[n(0), slot(id(&m), n(3)), position(&m, who)]);
+                    start + n(self.random.next(3).into())
+                }).collect();
+                let views: [(&str, Vec<U256>); 12] = [
                     ("owner()", vec![]), ("feeRecipient()", vec![]), ("DOMAIN_SEPARATOR()", vec![]),
                     ("position(bytes32,address)", vec![id(&m), who_]), ("market(bytes32)", vec![id(&m)]),
                     ("idToMarketParams(bytes32)", vec![id(&m)]), ("isIrmEnabled(address)", vec![m[3]]),
                     ("isLltvEnabled(uint256)", vec![m[4]]), ("isAuthorized(address,address)", vec![who_, to_]),
                     ("nonce(address)", vec![who_]), ("burn()", vec![]),
+                    (EXT_SLOADS, [vec![n(32), n(slots.len() as u128)], slots].concat()),
                 ];
-                let (name, words) = &views[self.random.next(11) as usize];
+                let (name, words) = &views[self.random.next(12) as usize];
                 (call(name, words, None), None)
             }
         }
@@ -738,7 +751,7 @@ fn selector(signature: &str) -> String {
     evmrun::to_hex(&call(signature, &[], None))
 }
 
-/// How the random calls end, by method. The ten views have one row, and so has
+/// How the random calls end, by method. The eleven views have one row, and so has
 /// what names no method.
 fn ended((ends, bad): &Ends) -> String {
     let of = |signature: &str| ends.get(&selector(signature)).copied().unwrap_or_default();
@@ -755,7 +768,7 @@ fn ended((ends, bad): &Ends) -> String {
     }
     let views = VIEWS.iter().map(|v| of(v)).fold([0; 2], add);
     let all = ends.values().copied().fold([0; 2], add);
-    out.push(row("the ten views", views));
+    out.push(row("the eleven views", views));
     out.push(row("no such method", [0, 1].map(|k| all[k] - named[k] - views[k])));
     out.push(row("all", all));
     out.join("\n")

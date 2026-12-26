@@ -2,8 +2,7 @@
 /- Morpho Blue, a port of src/Morpho.sol and its libraries
    (https://github.com/morpho-org/morpho-blue, Morpho Labs, GPL-2.0-or-later).
    Every method has the checks, their order, the arithmetic, the calls, the
-   events and the revert strings of the original. `extSloads(bytes32[])` is
-   not here: a method of Tarn returns no array.
+   events and the revert strings of the original.
 
    README.md says what is compared with the original, and how. -/
 import Tarn.Tx.Dispatch
@@ -659,11 +658,21 @@ def idToMarketParams (id : Bytes32) : View (List Nat) := do
   return [(← Params.loanToken.getAt p).val,(← Params.collateralToken.getAt p).val,(← Params.oracle.getAt p).val,
     (← Params.irm.getAt p).val,(← Params.lltv.getAt p).val]
 
+@[external "extSloads(bytes32[])(bytes32[])"]
+def extSloads (slots : CallArray Bytes32) : Tx (List Nat) := tarn_do
+  Core.req (decide (slots.len < 2^64)) []
+  let mut res : List Nat := []
+  for i in [0:slots.len] do
+    let slot ← slots.item i
+    let word ← readSlot slot.val
+    res := res ++ [word.val]
+  returnBytes (encoded [.ofWords res])
+
 set_option maxRecDepth 65536 in
 tx_dispatch dispatch [supply, withdraw, borrow, repay, supplyCollateral, withdrawCollateral, liquidate, flashLoan,
   accrueInterest, createMarket, setFee, setAuthorization, setAuthorizationWithSig, setOwner, enableIrm, enableLltv, setFeeRecipient,
   owner, feeRecipient, position, market, isIrmEnabled, isLltvEnabled, isAuthorized, nonce, idToMarketParams,
-  domainSeparator]
+  domainSeparator, extSloads]
 
 /-! ### Deployment -/
 
