@@ -45,5 +45,6 @@ import Test.Tx.Ghost
 import Test.Tx.Std
 import Test.Tx.Tidy
 import Test.Tx.Words
+import Test.Tx.Written
 import Test.TypesTest
 import Test.WordCopyTest

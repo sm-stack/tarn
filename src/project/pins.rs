@@ -255,7 +255,7 @@ pub const TX: &[(&str, &str)] = &[
     ),
     (
         "Tx/Export",
-        "2fd371f427059ea9f0c0f08098d405743a025103e69db09de13496611f4e688e",
+        "9b5e8fa868cae439545b8d99925a299cb863bb882322cb59ef878d05c2d60d9a",
     ),
     (
         "Tx/External",
@@ -291,7 +291,7 @@ pub const TX: &[(&str, &str)] = &[
     ),
     (
         "Tx/Reader",
-        "19db0100f4978149b403851c2449fe4800a26d331be4f2c688bba824aac16271",
+        "1ae30b0d2c45e7c29b1fe990a32c0f1b0da920b16eeedbc787d50e792ba65d5a",
     ),
     (
         "Tx/Segments",
