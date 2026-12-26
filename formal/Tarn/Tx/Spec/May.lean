@@ -6,6 +6,7 @@
    step of a fixed-point product or quotient, rounded either way.
 
    No statement of a contract reads this file and compilation does not use it. -/
+import Tarn.Tx.DynamicProof
 import Tarn.Tx.Rules
 
 namespace Tarn.Tx
@@ -111,6 +112,28 @@ instance {n : Nat} {xs : List Nat} {b : CallBytes} : OnlyReads (Tx.forward n xs 
   unfold Tx.forward; infer_instance
 instance {h v r t : Nat} : OnlyReads (Tx.recover h v r t) := ⟨fun cd s => by
   unfold Tx.recover; split; exact .inr (.inl ⟨_,rfl⟩); exact .inl ⟨_,trivial,rfl⟩⟩
+/-- A `for` whose turns only read. -/
+instance loop {σ : Type} {r : Std.Legacy.Range} {init : σ} {f : Nat → σ → Tx (ForInStep σ)}
+    [turn : ∀ i a, OnlyReads (f i a)] : OnlyReads (forIn (m := Tx) r init f) := by
+  suffices go : ∀ (g : Nat → σ → Tx (ForInStep σ)), (∀ i a, OnlyReads (g i a)) → ∀ n a, OnlyReads (turns g n a) by
+    show OnlyReads (Core.forLoop ..)
+    unfold Core.forLoop
+    refine go _ (fun _ _ => bind (h := bind (g := ?_)) (g := ?_)) _ _ <;> rintro (_ | _) <;> infer_instance
+  intro g each n
+  induction n with
+  | zero => exact fun a => inferInstanceAs (OnlyReads (pure a : Tx σ))
+  | succ n ih =>
+    intro a
+    refine bind (h := each _ a) (g := ?_)
+    rintro (b | b)
+    · exact inferInstanceAs (OnlyReads (pure b : Tx σ))
+    · exact ih b
+/-- An answer of an array of words is whole words. -/
+instance {ws : List Nat} : OnlyReads (returnBytes (encoded [.ofWords ws])) := ⟨fun _ _ => by
+  have whole : (encoded [.ofWords ws]).length % 32 = 0 := by
+    rw [array_answer, wordsBytes_length]
+    exact Nat.mul_mod_right ..
+  exact .inl ⟨_,trivial,ite_eq_left whole⟩⟩
 end OnlyReads
 
 /-! ### Steps that go through -/

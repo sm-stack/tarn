@@ -149,6 +149,18 @@ example (a b c : U256) (cd : TxCall) (s : Own) (h : a.val * b.val < W) (d : c.va
     down a b c cd s = .pure ⟨a.val * b.val / c.val,Nat.lt_of_le_of_lt (Nat.div_le_self ..) h⟩ s := Ran.mulDivDown h d
 example (a b c : U256) : OnlyReads (down a b c) := by unfold down; infer_instance
 
+/-- A loop over an array of the call that answers with another. -/
+def loads (slots : CallArray Bytes32) : Tx (List Nat) := tarn_do
+  let mut out : List Nat := []
+  for i in [0:slots.len] do
+    let slot ← slots.item i
+    let x ← readSlot slot.val
+    if x.val = 0 then break
+    out := out ++ [x.val]
+  returnBytes (encoded [.ofWords out])
+
+example (slots : CallArray Bytes32) : OnlyReads (loads slots) := by unfold loads; infer_instance
+
 /-! ### Rules found by their mark -/
 
 section
@@ -202,6 +214,9 @@ example (p : Prop) (h : p) (a b c : Nat) (e : p → a = b) : a + c = c + b ∧ b
 
 /-- info: 'Tarn.Tx.OnlyReads.view' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms OnlyReads.view
+
+/-- info: 'Tarn.Tx.OnlyReads.loop' depends on axioms: [propext] -/
+#guard_msgs in #print axioms OnlyReads.loop
 
 /-- info: 'Tarn.Tx.Ran.mulDivUp' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Ran.mulDivUp
