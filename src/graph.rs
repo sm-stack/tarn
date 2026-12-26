@@ -51,21 +51,53 @@ pub enum Form {
 /// Enter runs a region, which is a graph of its own (`structured/region.rs`),
 /// with its operands as arguments. There Param(j) is argument j, and Back,
 /// which comes last, goes on after the Enter.
+/// Open(base) starts bytes of any length at that offset, where nothing else is
+/// written until a Built takes them. Put writes a word at its first operand,
+/// where they end so far, PutBytes calldata with zeros up to a whole word,
+/// from the place of that word on, and PutRaw calldata alone.
+/// Panic(n) is Solidity's Panic with that number.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Effect {
-    Caller, Address, SLoad, SStore, TLoad, TStore, Log, LogWords(u8), Check, Panic, Finish, Select, Return,
+    Caller, Address, SLoad, SStore, TLoad, TStore, Log, LogWords(u8), Check, Panic(u8), Finish, Select, Return,
     Carry, Head, Next(u32), Join, Joined, Pass(u32), Recover,
     Call(Form), CallCode(Form), Delegate(Form), Static(Form), Create(Form), Create2(Form), CodeSize, ReplyWord, Relay, Bubble, Revert,
     Gas, Balance, CodeHash, BlobHash, CodeCopy(u8), CodeWord(u8), SelfDestruct,
     /// Word `i` of what follows the code and its image, and a return of
     /// the image with every operand after it. `Options::image` is its size.
     CodeArg(u16), Deploy,
-    /// `Check`, or `Panic` where true, of a word that must be zero. Only the
-    /// layout of a frame has it (`codegen/structured/polarity.rs`).
-    Refuse(bool),
+    /// `Check`, or `Panic` where it has a number, of a word that must be zero.
+    /// Only the layout of a frame has it (`codegen/structured/polarity.rs`).
+    Refuse(Option<u8>),
     Origin, GasPrice, BlockHash, Coinbase, Timestamp, Number, PrevRandao,
     GasLimit, ChainId, SelfBalance, BaseFee, BlobBaseFee, ReturnDataSize,
     Enter, Param(u8), Back,
+    Open(u16), Put, PutBytes, PutRaw, Built(Taker, Span),
+}
+
+/// What takes the bytes of a buffer.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Taker { Hash, Log, Return, Revert, Call, CallCode, Delegate, Static }
+
+/// The words right below a buffer that go with it: `words` of them end at
+/// `base`, and below them is a selector where `typed`.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct Span { pub base: u16, pub words: u8, pub typed: bool }
+
+impl Span {
+    /// How many words are stored for it, the selector's among them.
+    pub fn stored(self) -> usize {
+        usize::from(self.words) + usize::from(self.typed)
+    }
+
+    /// Where the first of those is.
+    pub fn start(self) -> usize {
+        usize::from(self.base) - 32 * self.stored()
+    }
+
+    /// Where the bytes start.
+    pub fn first(self) -> usize {
+        self.start() + if self.typed { 28 } else { 0 }
+    }
 }
 
 impl Effect {
@@ -76,6 +108,8 @@ impl Effect {
             Call(_) | CallCode(_) => 3,
             Delegate(_) | Static(_) | Create2(_) => 2,
             Create(_) => 1,
+            Built(Taker::Call | Taker::CallCode, _) => 3,
+            Built(Taker::Delegate | Taker::Static, _) => 2,
             _ => 0,
         }
     }
@@ -105,7 +139,8 @@ impl Effect {
 
     /// Whether an arm ends here with what it returns or reverts with.
     pub fn exits(self) -> bool {
-        matches!(self, Effect::Return | Effect::Deploy | Effect::Relay | Effect::Bubble | Effect::Revert | Effect::SelfDestruct | Effect::Back)
+        matches!(self, Effect::Return | Effect::Deploy | Effect::Relay | Effect::Bubble | Effect::Revert | Effect::SelfDestruct | Effect::Back
+            | Effect::Built(Taker::Return | Taker::Revert, _))
     }
 
     fn parse(s: &str, arity: usize) -> Self {
@@ -114,6 +149,29 @@ impl Effect {
             let n: u8 = count.parse().expect("LOG data words");
             assert!(n <= 7 && (n as usize..=n as usize + 4).contains(&arity));
             return LogWords(n);
+        }
+        if let Some(n) = s.strip_prefix("Panic(").and_then(|n| n.strip_suffix(')')) {
+            assert_eq!(arity, 1);
+            return Panic(n.parse().expect("number of a panic"));
+        }
+        if let Some(base) = s.strip_prefix("Open(").and_then(|n| n.strip_suffix(')')) {
+            assert_eq!(arity, 0);
+            return Open(base.parse().ok().filter(|n: &u16| n.is_multiple_of(32)).expect("offset of a buffer"));
+        }
+        if let Some((by, span)) = s.strip_suffix(')').and_then(|s| s.split_once("Bytes(")).filter(|(by, _)| *by != "Put") {
+            let numbers: Vec<u16> = span.split(',').map(|n| n.parse().expect("span of a buffer")).collect();
+            let &[base, words, typed @ (0 | 1)] = &numbers[..] else { panic!("invalid span {s}") };
+            let span = Span { base, words: words.try_into().expect("words of a buffer"), typed: typed == 1 };
+            let by = match by {
+                "Hash" => Taker::Hash, "Log" => Taker::Log, "Return" => Taker::Return, "Revert" => Taker::Revert,
+                "Call" => Taker::Call, "CallCode" => Taker::CallCode, "Delegate" => Taker::Delegate, "Static" => Taker::Static,
+                _ => panic!("invalid effect {s}"),
+            };
+            let op = Built(by, span);
+            assert!(32 * span.stored() <= usize::from(base), "words below offset 0");
+            let more = arity.checked_sub(op.operands() + 1 + span.stored()).expect("operands of a buffer");
+            assert!(more <= if by == Taker::Log { 4 } else { 0 });
+            return op;
         }
         if let Some(i) = s.strip_prefix("CodeArg(").and_then(|n| n.strip_suffix(')')) {
             assert_eq!(arity, 0);
@@ -177,7 +235,7 @@ impl Effect {
             ("TLoad", 1) => TLoad, ("TStore", 2) => TStore,
             ("Log", 1..=5) => Log, ("Check", 1) => Check,
             ("Select", 3) => Select, ("Return", _) => Return, ("Deploy", _) => Deploy,
-            ("Panic", 1) => Panic, ("Finish", 1) => Finish,
+            ("Panic", 1) => Panic(0x11), ("Put", 2) => Put, ("PutBytes", 4) => PutBytes, ("PutRaw", 3) => PutRaw, ("Finish", 1) => Finish,
             ("Carry", 1) => Carry, ("Head", 1..) => Head, ("Next", 1..) => Next(0),
             ("Join", 3) => Join, ("Joined", 0) => Joined, ("Pass", _) => Pass(0),
             ("Recover", 4) => Recover, ("Enter", _) => Enter, ("Back", 0) => Back,
@@ -1851,6 +1909,25 @@ mod tests {
         for bad in ["0 1 0", "18 1 0", "257 0 0", "5 2 0", "13 10 1 0 0", "2 0 1 0", "1 1 2"] {
             let text = format!("W 4\npre {bad}\nO 1\n");
             assert!(std::panic::catch_unwind(|| parse(&text)).is_err());
+        }
+    }
+
+    #[test]
+    fn a_buffer_says_where_its_words_are() {
+        // Arrange: a selector and two words end at 96. As many operands as
+        // are named, and a base with room for the words.
+        let text = |op: &str| format!("W 4\neffect Open(96) -\neffect {op}\neffect Return 2\nO 3\n");
+        let bad = ["HashBytes(96,2,1) 1 0 0 0", "HashBytes(96,2,1) 1 0 0 0 0 0", "HashBytes(64,2,1) 1 0 0 0 0",
+            "HashBytes(96,2,2) 1 0 0 0 0", "HashBytes(96,2) 1 0 0 0", "KeepBytes(96,2,1) 1 0 0 0 0", "Open(33) 1"];
+
+        // Act
+        let parsed = parse(&text("HashBytes(96,2,1) 1 0 0 0 0"));
+
+        // Assert
+        let span = parsed.graph.nodes.iter().find_map(|n| match n { FNode::Effect(Effect::Built(Taker::Hash, span), ..) => Some(*span), _ => None }).unwrap();
+        assert_eq!((span.stored(), span.start(), span.first()), (3, 0, 28));
+        for op in bad {
+            assert!(std::panic::catch_unwind(|| parse(&text(op))).is_err(), "{op}");
         }
     }
 

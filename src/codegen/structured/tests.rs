@@ -1129,6 +1129,45 @@ fn a_call_sends_bytes_of_the_calldata_and_zeros_after_its_words() {
 }
 
 #[test]
+fn what_takes_a_buffer_gets_its_words_and_bytes() {
+    // Arrange: a callee in word 0, a length in word 32 and bytes from 64 on,
+    // with others after them. In front of the bytes go two words, and a
+    // selector for a call. The callee returns what it is sent.
+    let run = |effect: &str, len: usize| {
+        let base = if effect.contains("(96") { 96 } else { 64 };
+        let text = format!("W 0\nW 32\nU 40\nU 1f\nU {}e0\nU {base:x}\nwadd 1 3\nD 6 4\nwadd 5 1\nU {:x}\nwadd 9 7\nU ffff\nU 12345678\nU 3\n\
+            effect Open({base}) -\neffect PutBytes 14 8 5 2 1\neffect {effect}\n", "f".repeat(62), if base == 96 { 0x44 } else { 0x40 });
+        let mut world = evmrun::World::new(&laid(&text).2.linked());
+        world.deploy(evmrun::PROXY, &[0x36, 0x5f, 0x5f, 0x37, 0x36, 0x5f, 0xf3]);
+        world.fund(evmrun::TARGET, U256::from(9));
+        let word = |x: usize| U256::from(x).to_be_bytes::<32>();
+        let bytes: Vec<u8> = (1..=100).collect();
+        let (out, trace) = world.profile(&[&[0; 12][..], evmrun::PROXY.as_slice(), &word(len), &bytes].concat());
+        let mut taken = [&word(64)[..], &word(len), &bytes[..len]].concat();
+        taken.resize(64 + len.div_ceil(32) * 32, 0);
+        let op = trace.steps.iter().map(|s| s.1).find(|op| matches!(op, 0xf1..=0xf4 | 0xfa | 0xfd));
+        (op, out.reverted, out.output, taken)
+    };
+    let sent = |by: &str| format!("{by} 10 12 2 1\neffect Relay 16\neffect Bubble 16\neffect Select - 16 17 18\nO 19");
+
+    // Act and Assert: with lengths around a word.
+    for (effect, op) in [
+        ("ReturnBytes(64,2,0) 15 10 2 1\nO 16".into(), 0xf3),
+        ("RevertBytes(64,2,0) 15 10 2 1\nO 16".into(), 0xfd),
+        (sent("CallBytes(96,2,1) 15 0 13 11"), 0xf1),
+        (sent("CallCodeBytes(96,2,1) 15 0 13 11"), 0xf2),
+        (sent("DelegateBytes(96,2,1) 15 0 11"), 0xf4),
+        (sent("StaticBytes(96,2,1) 15 0 11"), 0xfa),
+    ] {
+        for len in [0, 1, 31, 32, 33, 64, 95] {
+            let (ran, reverted, output, mut taken) = run(&effect, len);
+            if !matches!(op, 0xf3 | 0xfd) { taken.splice(0..0, [0x12, 0x34, 0x56, 0x78]); }
+            assert_eq!((ran, reverted, output), (Some(op), op == 0xfd, taken), "{effect} of {len} bytes");
+        }
+    }
+}
+
+#[test]
 fn reads_of_an_account_keep_their_order_and_the_contract_can_end() {
     // Arrange: word 0 names an account with 7 wei and code. The balance is
     // read twice, around a store of the gas left.

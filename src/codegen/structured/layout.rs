@@ -258,7 +258,7 @@ pub(super) fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: 
     let order: Vec<usize> = match (variant.late, variant.needed) {
         (true, _) => late_order(low, &region, &arms).ok_or("the order as written is the only one")?,
         (false, true) => needed_order(low).ok_or("the order as written is the only one")?,
-        (false, false) => (0..n).collect(),
+        (false, false) => turns::behind_heads(low, &region, (0..n).collect()),
     };
     // Where each requirement is tested: after the operation that makes its
     // node, or inside the sides of the branch that chooses it.
