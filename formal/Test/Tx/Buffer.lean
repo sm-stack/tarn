@@ -284,6 +284,12 @@ partial def follow (p : Grow) (fs : List Nat) (stop : Nat) (s : CState) : Except
     let (d,_) ← span c.w c.code v none
     let e ← follow p (learn (bare c.g) 16 true i fs) stop u
     return {e with spans := (s.pc,b) :: (v.pc,d) :: e.spans}
+  | .fork i a b =>
+    let (r,t) ← span c.w c.code s none (some i)
+    let some (u,v) := DAG.fork c.g c.w c.code t i | throw s!"condition {i} at PC {t.pc}, {Gen.state t}"
+    let yes ← follow a (learn (bare c.g) 16 true i fs) stop u
+    let no ← follow b (learn (bare c.g) 16 false i fs) stop v
+    return {no with spans := (s.pc,r) :: yes.spans ++ no.spans}
   | .loop h at_ last body rest =>
     headed c.g c.w c.code l h body.binds true s (fun j => do
       let (b,u) ← span c.w c.code j none (some h.test)
@@ -471,6 +477,17 @@ private def rebound (first second : List Nat) (one : Nat → Grow → Grow) (two
 private def loads (two : Bool) := rebound [0x5f,0x54] (P 1 ++ [0x54]) (.read (.slot 12)) (if two then some (.read (.slot 17)) else none)
 private def looks (two : Bool) := rebound (P 0xaa ++ [0x3b]) (P 0xaa ++ [0x3b]) (.look (.codeSize 18)) (if two then some (.look (.codeSize 18)) else none)
 
+/-- 32, the length, the bytes and 7, or 8 where the length is 0. -/
+private def either : Case where
+  g := nodes 64 [.num 7,.num 8,.op .add [10,5]]
+  code :=
+    let arm (x : Nat) := P x ++ end_ 64 ++ [0x52] ++ P 32 ++ end_ 64 ++ [0x01] ++ ret
+    let before := code_ 64 lead ++ len
+    before ++ P (before.length+3+(arm 8).length) ++ [0x57] ++ arm 8 ++ [0x5b] ++ arm 7
+  base := 64
+  steps := .bytes 5 1 11 10 (.fork 1 (.put 13 15 (.done 15)) (.put 14 15 (.done 15)))
+  lead := words
+
 /-- The storage words 0, 1 and on, as many as word 0 says. Word `i` goes to
     `i << by_`, and without `puts` a turn writes nothing. -/
 private def slots (by_ : Nat) (puts : Bool) : Case where
@@ -531,6 +548,8 @@ holds slots 5 true on (data 3) [40,8,7,6]
 holds after false on (data 3) [40,8,7,6]
 holds handed 1 64 false on (data 33)
 holds handed 2 64 false on (data 33)
+holds either on (data 0)
+holds either on (data 33)
 holds sent 96 28 on (data 33)
 
 -- A write of a span in the buffer.
@@ -592,6 +611,22 @@ edits pair at [50:54] on (data 33 300)
 -- The length goes over the buffer, a word too many and one too few, each
 -- write a word later, and every other word.
 edits slots 5 true at [36:64,39:96,39:32,51:96,59:2] on (data 3) [40,8,7,6]
+
+/-! ### Another flow under the certificate of the honest code -/
+
+/-- The checker refuses other steps, and the code does something else. -/
+syntax "denies " term " of " term " on " term:max+ : command
+macro_rules
+  | `(denies $p of $c on $xs*) => `(
+    example : Case.holds {$c with steps := $p} (found% Case.find $c) = false := by decide +kernel
+    #guard !Case.agrees {$c with steps := $p} $xs*)
+
+-- The arms of a choice change places, and it is made by another word.
+denies .bytes 5 1 11 10 (.fork 1 (.put 14 15 (.done 15)) (.put 13 15 (.done 15))) of either on (data 33)
+denies .bytes 5 1 11 10 (.fork 2 (.put 13 15 (.done 15)) (.put 14 15 (.done 15))) of either on (data 33)
+-- A guard reverts with a byte that the code does not give, and asks the opposite.
+denies .read (.slot 12) 13 (.require 15 [1] (.raw 5 13 16 (.done 16))) of loads false on (data 33) [2^64]
+denies .read (.slot 12) 13 (.require 14 [] (.raw 5 13 16 (.done 16))) of loads false on (data 33) [40]
 
 /-- info: 'Test.Tx.Buffer.out_parts' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms out_parts
