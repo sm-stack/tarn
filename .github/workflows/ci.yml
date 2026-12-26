@@ -308,7 +308,7 @@ jobs:
       - *elan
       - name: Run the shard (with wall-clock and peak RSS telemetry)
         run: /usr/bin/time -v make check-shard-stateless
-      - name: Check all benchmark frontends (tarn check)
+      - name: Check all benchmark frontends (tarn check, with peak RSS)
         run: |
           make -C benchmarks/lean-xmss-160 fetch
           for dir in \
@@ -326,7 +326,8 @@ jobs:
             benchmarks/ziren \
             benchmarks/zklighter; do
             echo "=== tarn check: $dir ==="
-            (cd "$dir" && "$GITHUB_WORKSPACE/target/release/tarn" check)
+            # The peak is that of the largest process, not of the tree.
+            (cd "$dir" && /usr/bin/time -v "$GITHUB_WORKSPACE/target/release/tarn" check)
           done
 
   fixtures:

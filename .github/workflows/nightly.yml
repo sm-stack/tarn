@@ -150,8 +150,10 @@ jobs:
     name: Audit benchmark (${{ matrix.bench }})
     runs-on: ubuntu-latest
     # morpho-blue proves its table once and replays it, and then runs the
-    # original's tests and 120,078 random calls.
-    timeout-minutes: ${{ matrix.bench == 'morpho-blue' && 180 || 90 }}
+    # original's tests and 120,078 random calls. The three listed after
+    # uniswap-v3 are split over two or three contracts or over 219 proof
+    # modules: about an hour each.
+    timeout-minutes: ${{ matrix.minutes || 90 }}
     strategy:
       fail-fast: false
       matrix:
@@ -161,6 +163,18 @@ jobs:
           - falcon512
           - morpho-blue
           - uniswap-v3
+          - airbender
+          - ziren
+          - lean-sphincs-144
+        include:
+          - bench: morpho-blue
+            minutes: 180
+          - bench: airbender
+            minutes: 150
+          - bench: ziren
+            minutes: 150
+          - bench: lean-sphincs-144
+            minutes: 150
     env:
       LEAN_NUM_THREADS: 2
       CHECK_JOBS: 2
@@ -205,8 +219,8 @@ jobs:
         run: |
           export PATH="$GITHUB_WORKSPACE/target/release:$PATH"
           tarn check
-          tarn build --strict-trials -j 2 --opt-jobs 2
-          tarn audit --no-cache -j 2
+          /usr/bin/time -v tarn build --strict-trials -j 2 --opt-jobs 2
+          /usr/bin/time -v tarn audit --no-cache -j 2
           forge test -vv
 
       - name: Fetch both versions of solc
