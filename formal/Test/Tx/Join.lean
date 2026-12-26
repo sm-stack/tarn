@@ -72,6 +72,30 @@ theorem skips_run (cd pre) : Tarn.EVM.Runs cd pre jumps (skips.run cd pre) ∧ T
 -- The way that does nothing is said to write as well.
 #guard !accepts {skips with body := .branch 0 (.write false 2 1 .pass) (.write false 2 1 .pass) (.finish [3])} skipsWitness jumpsCuts jumps
 
+/-! ### A side with an open buffer
+
+`lands` lets a side bind the words from 10 on and before 20, and here it names
+no word for the join. Whatever else it binds, what follows could tell which
+side ran. -/
+
+private def hashes (steps : Grow) (j : Nat) : Flow := .built 128 1 steps ⟨none,[]⟩ (.hash j) .pass
+private def lands (p : Flow) : Bool := p.lands 10 20 [] []
+
+#guard lands (hashes (.raw 2 3 4 (.done 4)) 10) && lands (hashes (.raw 2 3 4 (.done 4)) 19)
+-- The word of the hash is one from before the `if`, or one past the side's own.
+#guard !lands (hashes (.raw 2 3 4 (.done 4)) 9) && !lands (hashes (.raw 2 3 4 (.done 4)) 20)
+-- The side ends with its buffer open.
+#guard !lands (hashes (.raw 2 3 4 (.next [] [])) 10) && !lands (hashes (.next [10] [2]) 11)
+
+/-- A word a turn. What the turn itself binds, 30 here, is gone when it ends, so
+    it may be any word, and only the turn may end with `next`. -/
+private def turns (js : List Nat) (rest : Grow) : Flow :=
+  hashes (.loop ⟨10,1,2,3,4,js,js⟩ 5 6 (.read (.slot 7) 30 (.put 30 8 (.next js js))) rest) 12
+#guard lands (turns [11] (.done 6))
+#guard !lands (turns [9] (.done 6)) && !lands (turns [11] (.next [] [])) && !lands (turns [11] (.read (.slot 7) 20 (.done 6)))
+-- And one way of a fork is enough to be refused.
+#guard lands (hashes (.fork 2 (.done 4) (.done 5)) 10) && !lands (hashes (.fork 2 (.done 4) (.next [] [])) 10)
+
 end Test.Tx.Join
 
 /-! ### What reads and links, with a join for each `if` and with none -/
@@ -144,6 +168,15 @@ tx_dispatch both [little, much]
 #guard joins neither.specialized.read.body == 0
 #guard joins one.specialized.read.body == 1 && joins alone.specialized.read.body == 0
 #guard joins both.specialized.read.body == 2
+
+/-- One side hashes bytes of any length. -/
+@[external "marks(bytes,uint256)"]
+def marks (data : CallBytes) (x : U256) : Tx Unit := do
+  if x < 9 then sstore 1 (← hashBytes (← data.bytes))
+  sstore 0 x.val
+set_option tarn.joins 0 in
+tx_dispatch marked [marks]
+#guard joins marked.specialized.read.body == 1
 
 /-! ### A reply from before a side that calls -/
 
