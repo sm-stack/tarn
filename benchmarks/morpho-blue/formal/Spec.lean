@@ -26,7 +26,6 @@
    apart, which the theorems ask for by name (`Apart`, `Clean`, `Meets`),
    anything of gas, and that the tokens hold what the totals say. -/
 import Statements
-import Tarn.Tx.DynamicProof
 import Tarn.Tx.Spec.Apart
 import Tarn.Tx.Spec.Backed
 import Tarn.Tx.Spec.Invariant
@@ -40,33 +39,6 @@ open Tarn hiding dispatch
 open Tarn.Tx Tarn.Surface
 
 /-! ### `extSloads` only reads -/
-
-/-- So does a loop whose turns only read, with what comes after it. -/
-private instance loop_reads {σ : Type} {n : Nat} {pos : 0 < 1} {init : σ} {f : Nat → σ → Tx (ForInStep σ)}
-    {k : σ → Tx (List Nat)} [turn : ∀ i a, OnlyReads (f i a)] [rest : ∀ a, OnlyReads (k a)] :
-    OnlyReads (forIn (m := Tx) (Std.Legacy.Range.mk 0 n 1 pos) init f >>= k) := ⟨fun cd s => by
-  rw [Link.range]
-  suffices ∀ r a, (∃ b, True ∧ Link.loopFrom n (fun i a next => f i a >>= Link.settle next k) k cd r a s = .pure b s) ∨
-      (∃ e, Link.loopFrom n (fun i a next => f i a >>= Link.settle next k) k cd r a s = .reverts e) ∨
-      Link.loopFrom n (fun i a next => f i a >>= Link.settle next k) k cd r a s = .halts from this n init
-  intro r
-  induction r with
-  | zero => exact fun a => (rest a).ends cd s
-  | succ r ih =>
-    intro a
-    rw [Link.loopFrom, Tx.bind_apply]
-    rcases (turn (n - min (r+1) n) a).ends cd s with ⟨b,_,e⟩ | ⟨_,e⟩ | e <;> rw [e]
-    · cases b with
-      | done b => exact (rest b).ends cd s
-      | yield b => exact ih b
-    · exact .inr (.inl ⟨_,rfl⟩)
-    · exact .inr (.inr rfl)⟩
-
-private instance answer_reads {ws : List Nat} : OnlyReads (returnBytes (encoded [.ofWords ws])) := ⟨fun _ s => by
-  have whole : (encoded [.ofWords ws]).length % 32 = 0 := by
-    rw [array_answer, wordsBytes_length]
-    exact Nat.mul_mod_right ..
-  exact .inl ⟨_,trivial,ite_eq_left whole⟩⟩
 
 private instance extSloads_reads {slots : CallArray Bytes32} : OnlyReads (extSloads slots) := by
   unfold extSloads
