@@ -20,7 +20,9 @@ token and a borrower that only answer.
 
 `region` is tests/region as its Tarn.toml builds it, for size. `region, for gas`
 is the same source with `opt = "gas"`, from the `out/Gas.hex` that
-`make -C tests/region check` leaves.
+`make -C tests/region check` leaves. `region/bytes` has three methods that share
+such a region and two that write bytes of any length. In `dynamic`, `ask` calls a
+contract that is only a STOP.
 
 ```bash
 cargo run --release -p evmrun --example txgas                  # print the tables
@@ -485,6 +487,49 @@ The order in which a table asks for its methods is outside that rule: the build
 | region, for gas | unknown selector | reverts | 119 | 119 |
 | region, for gas | a byte short | reverts | 80 | 80 |
 | region, for gas | value where none is taken | reverts | 80 | 80 |
+| region/bytes | sync, later | ok | 45932 | 221872 |
+| region/bytes | sync, same block | ok | 2345 | 2345 |
+| region/bytes | save, later | ok | 31161 | 126281 |
+| region/bytes | save, same block | ok | 7474 | 14674 |
+| region/bytes | take, later | ok | 31196 | 126316 |
+| region/bytes | take, same block | ok | 7509 | 14709 |
+| region/bytes | save, past 2^256 | reverts | 4606 | 4606 |
+| region/bytes | take, too much | reverts | 2368 | 2368 |
+| region/bytes | digest, 32 bytes | ok | 417 | 417 |
+| region/bytes | extSloads, 2 | ok | 4748 | 4748 |
+| region/bytes | unknown selector | reverts | 126 | 126 |
+| region/bytes | a byte short | reverts | 90 | 90 |
+| region/bytes | value where none is taken | reverts | 90 | 90 |
+| dynamic | extSloads, 0 | ok | 371 | 371 |
+| dynamic | announce, 0 | ok | 1694 | 1694 |
+| dynamic | balances, 0 | ok | 413 | 413 |
+| dynamic | extSloads, 1 | ok | 2579 | 2579 |
+| dynamic | announce, 1 | ok | 2086 | 2086 |
+| dynamic | balances, 1 | ok | 649 | 649 |
+| dynamic | extSloads, 10 | ok | 22451 | 22451 |
+| dynamic | announce, 10 | ok | 5614 | 5614 |
+| dynamic | balances, 10 | ok | 2773 | 2773 |
+| dynamic | total, 10 | ok | 22194 | 22194 |
+| dynamic | fill, 2 | ok | 44627 | 220467 |
+| dynamic | getOwners, 3 of 3 | ok | 11357 | 11357 |
+| dynamic | getOwners, 3 of 5 | ok | 11583 | 11583 |
+| dynamic | getOwners, more than it says | reverts | 9099 | 9099 |
+| dynamic | note, 32 bytes | ok | 1991 | 1991 |
+| dynamic | digest, 32 bytes | ok | 475 | 475 |
+| dynamic | twice, 32 bytes each | ok | 847 | 847 |
+| dynamic | ask, 32 bytes each | ok | 3705 | 4205 |
+| dynamic | note, 1024 bytes | ok | 10115 | 10115 |
+| dynamic | digest, 1024 bytes | ok | 849 | 849 |
+| dynamic | twice, 1024 bytes each | ok | 1228 | 1228 |
+| dynamic | ask, 1024 bytes each | ok | 4086 | 4586 |
+| dynamic | part, 50 of 100 bytes | ok | 611 | 611 |
+| dynamic | digestPart, 50 of 100 bytes | ok | 581 | 581 |
+| dynamic | wordOf, 100 bytes | ok | 520 | 520 |
+| dynamic | wordOf, past the end | reverts | 506 | 506 |
+| dynamic | announce, a word that is no address | reverts | 476 | 476 |
+| dynamic | unknown selector | reverts | 311 | 311 |
+| dynamic | a byte short | reverts | 274 | 274 |
+| dynamic | value where none is taken | reverts | 274 | 274 |
 
 | Project | Runtime bytes | Deposit, Osaka | Deposit, Glamsterdam |
 | --- | --- | --- | --- |
@@ -511,11 +556,14 @@ The order in which a table asks for its methods is outside that rule: the build
 | arms | 919 | 183800 | 1406070 |
 | region | 544 | 108800 | 832320 |
 | region, for gas | 1034 | 206800 | 1582020 |
+| region/bytes | 540 | 108000 | 826200 |
+| dynamic | 2194 | 438800 | 3356820 |
 
 ## What the order of the table costs
 
 Beside the same projects in the order of the source, 47 of the 431 rows above
-cost more, 149 less and 235 the same, under both forks:
+that are not of `region/bytes` or `dynamic` cost more, 149 less and 235 the same,
+under both forks:
 
 | Rows | More | Less | Same | Most more | Most less |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -569,7 +617,7 @@ four projects and two views, under Osaka:
 The figures decide whether the layout needs a second layer that plans the
 stack across a whole method. It is worth its cost if SWAP and POP take more
 than 15% of the rest, or if no layout reaches a word. Neither holds. The
-largest share of all 239 paths that `--stack` prints is 12.2%, in `fields` of
+largest share of all 271 paths that `--stack` prints is 12.2%, in `fields` of
 tests/vault. The code of tests/pool has up to 22 words on the stack. The kept
 layouts reach each word they use and spill none to memory. One kind of
 candidate, which keeps local words in memory, does fail there for want of

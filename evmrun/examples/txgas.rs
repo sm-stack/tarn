@@ -850,6 +850,77 @@ fn ticks() -> Run {
 const HEAD: &str = "| Project | Path | Ends | Osaka | Glamsterdam |\n| --- | --- | --- | --- | --- |";
 const SIZES: &str = "| Project | Runtime bytes | Deposit, Osaka | Deposit, Glamsterdam |\n| --- | --- | --- | --- |";
 
+/// Arrays and bytes of any length. `ask` calls a contract that is only a STOP.
+fn dynamic() -> Run {
+    let mut r = Run::new("dynamic");
+    let list = |signature: &str, count: u64| {
+        let words: Vec<U256> = (1..=count).map(n).collect();
+        encode(signature, &[&[n(32), n(count)][..], &words].concat())
+    };
+    let pair = |signature: &str, before: &[U256], len: usize| {
+        let at = n(32 * (before.len() as u64 + 2));
+        let one = [bytes(&[n(len as u64)]), vec![0xab; len], vec![0; len.next_multiple_of(32) - len]].concat();
+        [encode(signature, &[before, &[at, at + n(one.len() as u64)]].concat()), one.clone(), one].concat()
+    };
+    let part = |signature: &str, more: &[U256]| {
+        let head = [&[n(32 * (more.len() as u64 + 1))], more, &[n(100)]].concat();
+        [encode(signature, &head), vec![0xab; 100], vec![0; 28]].concat()
+    };
+    for slot in 2..=10 {
+        r.set(n(slot), n(slot));
+    }
+    for count in [0, 1, 10] {
+        r.ok(&format!("extSloads, {count}"), ANN, 0, &list("extSloads(bytes32[])", count));
+        r.ok(&format!("announce, {count}"), ANN, 0, &list("announce(address[])", count));
+        r.ok(&format!("balances, {count}"), ANN, 0, &list("balances(address[])", count));
+    }
+    r.ok("total, 10", ANN, 0, &list("total(bytes32[])", 10));
+    r.ok("fill, 2", ANN, 0, &pairs("fill(bytes32[],uint256)", &[n(11), n(12)], &[])[..4 + 32 * 5]);
+    let owners = [1, 70, 80, 90, 1];
+    for two in owners.windows(2) {
+        r.set(entry(n(two[0]), n(0)), n(two[1]));
+    }
+    for count in [3, 5] {
+        r.set(n(1), n(count));
+        r.ok(&format!("getOwners, 3 of {count}"), ANN, 0, &encode("getOwners()", &[]));
+    }
+    r.set(n(1), n(2));
+    r.fails("getOwners, more than it says", ANN, 0, &encode("getOwners()", &[]));
+    for len in [32, 1024] {
+        r.ok(&format!("note, {len} bytes"), ANN, 0, &tail("note(bytes)", &[], len));
+        r.ok(&format!("digest, {len} bytes"), ANN, 0, &tail("digest(bytes)", &[], len));
+        r.ok(&format!("twice, {len} bytes each"), ANN, 0, &pair("twice(bytes,bytes)", &[], len));
+        r.ok(&format!("ask, {len} bytes each"), ANN, 0, &pair("ask(address,bytes,bytes)", &[word(SINK)], len));
+    }
+    r.ok("part, 50 of 100 bytes", ANN, 0, &part("part(bytes,uint256,uint256)", &[n(25), n(50)]));
+    r.ok("digestPart, 50 of 100 bytes", ANN, 0, &part("digestPart(bytes,uint256,uint256)", &[n(25), n(50)]));
+    r.ok("wordOf, 100 bytes", ANN, 0, &part("wordOf(bytes,uint256)", &[n(60)]));
+    r.fails("wordOf, past the end", ANN, 0, &part("wordOf(bytes,uint256)", &[n(69)]));
+    r.fails("announce, a word that is no address", ANN, 0, &encode("announce(address[])", &[n(32), n(1), U256::MAX]));
+    r.misses(&list("extSloads(bytes32[])", 1));
+    r
+}
+
+/// The methods of tests/region/bytes that share a region, and beside them
+/// those that write a buffer.
+fn beside() -> Run {
+    let mut r = Run::new("region/bytes");
+    let (id, sync) = (n(7), encode("sync(uint256)", &[n(7)]));
+    let two = |name: &str, x| encode(&format!("{name}(uint256,uint256)"), &[id, x]);
+    r.set(entry(id, n(2)), n(1000));
+    for (name, data) in [("sync", sync.clone()), ("save", two("save", n(50))), ("take", two("take", n(100)))] {
+        r.set(entry(id, n(0)), n(0));
+        r.ok(&format!("{name}, later"), ANN, 0, &data);
+        r.ok(&format!("{name}, same block"), ANN, 0, &data);
+    }
+    r.fails("save, past 2^256", ANN, 0, &two("save", U256::MAX));
+    r.fails("take, too much", ANN, 0, &two("take", n(5000)));
+    r.ok("digest, 32 bytes", ANN, 0, &tail("digest(bytes)", &[], 32));
+    r.ok("extSloads, 2", ANN, 0, &encode("extSloads(bytes32[])", &[n(32), n(2), n(1), n(2)]));
+    r.misses(&sync);
+    r
+}
+
 /// The figures of each row of a table that this program printed.
 fn parse(text: &str) -> BTreeMap<(String, String), Vec<u64>> {
     text.lines().filter_map(|line| {
@@ -904,7 +975,7 @@ fn main() {
     let args: Vec<_> = std::env::args().skip(1).collect();
     let runs = [erc20(), vault(), permit(), erc721(), router(), factory(), batch(), payouts(), errors(), deployer(),
         checked(), pool(), market(), flash(), signed(), ticks(), std(), names(), arms(),
-        region("region"), region("region, for gas")];
+        region("region"), region("region, for gas"), beside(), dynamic()];
     match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         [] => {
             println!("{HEAD}");
