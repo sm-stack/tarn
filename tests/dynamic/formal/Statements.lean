@@ -9,7 +9,7 @@ set_option maxRecDepth 16000
 
 namespace Verified
 
-tx_segments dispatch code witness cuts states [total, fill]
+tx_segments dispatch code witness cuts states
 
 tx_encoded_call dispatch code
 

@@ -1,0 +1,17 @@
+[profile.default]
+src = "src"
+out = "out-r2000"
+cache_path = "cache-r2000"
+solc_version = "0.8.34"
+via_ir = true
+optimizer = true
+optimizer_runs = 2000
+evm_version = "osaka"
+bytecode_hash = "none"
+cbor_metadata = false
+remappings = ["src/=src/"]
+
+[profile.most]
+out = "out-r999999"
+cache_path = "cache-r999999"
+optimizer_runs = 999999
