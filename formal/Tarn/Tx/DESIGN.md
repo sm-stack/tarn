@@ -233,6 +233,12 @@ reader writes `a ^ b` one way round, so `if p then b else a` takes the same
 word. A comparison that is returned or stored goes the same way, as SLT, LT,
 EQ and ISZERO without a jump.
 
+Two numbers go that way where each is below 2^256: the `val` of a word, a
+constant or what `Word256.ofNat` cut. So a gas limit can be
+`if payment = 0 then 2300 else 0`. `chosen` in [Reader](Reader.lean) has the two
+bounds from the terms alone, so an `if` between a sum of numbers and another one
+is refused.
+
 ### Words that a `let` names
 
 In an action, `let x := v` of a `U256`, a word below another bound or an `IntN`

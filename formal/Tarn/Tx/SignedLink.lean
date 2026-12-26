@@ -93,6 +93,8 @@ private theorem mixed_lt {m n k : Nat} (hm : m < W) (hn : n < W) (a : m < k) (b 
 
 private theorem address_lt (a : Address) : a.val < W := Nat.lt_trans a.bound (by decide)
 
+theorem nat_ite {m n : Nat} (hm : m < W) (hn : n < W) : (if p then m else n) = mixed (boolWord (decide p)) m n :=
+  (mixed_eq p hm hn).symm
 theorem word_ite (a b : Word256 d) : (if p then a else b) =
     ⟨mixed (boolWord (decide p)) a.val b.val,mixed_lt p a.bound b.bound a.bound b.bound⟩ := by
   simp only [mixed_eq p a.bound b.bound]; split <;> rfl

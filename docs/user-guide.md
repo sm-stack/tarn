@@ -1714,6 +1714,9 @@ An `if` between two values computes both and takes one without a jump:
   let amount0 := if zeroForOne then given else taken
 ```
 
+The values may be numbers too, where each is a constant or the `val` of a word:
+`Tx.call to.val x.val (if x = 0 then 2300 else 0) []`.
+
 A `let` of a word in an action may be used as often as you like, and so may a word
 that an action returns: neither costs gas for its name. A long row of `let`s that
 each use the one before twice belongs in an action, not in a helper that returns

@@ -1682,7 +1682,11 @@ private def message (e : Expr) : MetaM (Option Simp.Result) := do
   let to := mkApp2 (mkConst ``callData) (mkNatLit 0x08c379a0) (← mkListLit (mkConst ``Nat) (ws.map mkNatLit))
   -- For the kernel alone, which adds up the bytes of both.
   return some {expr := to, proof? := some (mkExpectedPropHint (← mkEqRefl to) (← mkEq e to))}
-private theorem hash_word {d : Domain} (n : Nat) : (Word256.ofNat n : Word256 d).val = wand n (2^256-1) := (Tarn.and_low 256 n).symm
+private theorem masked (n : Nat) : wand n (2^256-1) < 2^256 := Nat.lt_of_le_of_lt Nat.and_le_right (by decide)
+/-- What `Word256.ofNat` keeps, as a number with its bound, which every place
+    for a word takes. -/
+private theorem hash_word {d : Domain} (n : Nat) : (Word256.ofNat n : Word256 d) = ⟨wand n (2^256-1),masked n⟩ :=
+  (Word256.eqVal _ _).mpr (Tarn.and_low 256 n).symm
 private theorem field_word (s m : Nat) (w : U256) : (U256.field s m w).val = wand (wshr s w.val) m := rfl
 private theorem of_word (s m w : Nat) : fieldOf s m w = wand (wshr s w) m := rfl
 private theorem with_word (s k w v : Nat) : withField s k w v = wor (wand w k) (wshl s v) := rfl
@@ -1701,6 +1705,28 @@ private partial def fits? (v : Expr) : Option Expr := do
     if x.isAppOfArity ``wshl 2 then return mkApp3 (mkConst ``Link.sar_lt) s x.appFn!.appArg! x.appArg! else none
   | _,#[x,y] => return mkApp2 (mkConst (← both.lookup f)) x y
   | _,_ => none
+
+/-- The same, or that it is a small number or a word that `Word256.ofNat` cut. -/
+private def bounded? (v : Expr) : MetaM (Option Expr) := do
+  if let some h := fits? v then return some h
+  let below := mkConst ``W
+  if v.isAppOfArity ``wand 2 then
+    let h := mkApp (mkConst ``masked) (v.getArg! 0)
+    return if ← isDefEq (← inferType h) (← mkLt v below) then some h else none
+  if v.hasFVar || v.hasMVar then return none
+  let some n ← evalNat v | return none
+  if 2^256 ≤ n then return none
+  return some (← mkDecideProof (← mkLt v below))
+
+/-- An `if` between two numbers, where each is below 2^256. It stays as it is
+    otherwise, and the graph has no node for it. -/
+private def chosen (e : Expr) : MetaM (Option Simp.Result) := do
+  unless e.isAppOfArity ``_root_.ite 5 && (e.getArg! 0).isConstOf ``Nat do return none
+  let some hm ← bounded? (e.getArg! 3) | return none
+  let some hn ← bounded? (e.getArg! 4) | return none
+  let proof := mkAppN (mkConst ``Link.nat_ite) #[e.getArg! 1,e.getArg! 2,e.getArg! 3,e.getArg! 4,hm,hn]
+  let some (_,_,to) := (← inferType proof).eq? | return none
+  return some {expr := to,proof? := some proof}
 
 /-- A word whose bound is proved from its operands. The proof that simp leaves
     has the source in it, and with it that of every word the source names. -/
@@ -2227,6 +2253,7 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
       if let some r ← arithmetic e then return .visit r
       if let some r ← signed e then return .visit r
       if let some r ← message e then return .visit r
+      if let some r ← chosen e then return .visit r
       if let some r ← picked e then return .visit r
       if let some r ← recoded e then return .visit r
       if let some (t,h) ← retested e then return .visit {expr := t,proof? := some h}

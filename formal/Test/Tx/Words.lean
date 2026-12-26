@@ -1,6 +1,7 @@
 /- What the reader takes of the words that pure arithmetic makes, and of a
    packed field that is set to zero. A long method and calls in a row
-   go through the links that are theorems of their own. -/
+   go through the links that are theorems of their own. Words of the machine
+   are cut to 256 bits, and an `if` may pick one of two numbers. -/
 import Tarn.Tx.Dispatch
 
 namespace Test.Tx.Words
@@ -71,5 +72,38 @@ tx_dispatch entry [split, reset, long]
 
 /-- info: 'Test.Tx.Words.entry.stdCore' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms entry.stdCore
+
+/-! ### Words of the machine and an `if` between numbers -/
+
+/-- `ofNat` cuts to 256 bits. What is left is an operand of checked sums. -/
+@[external "used(uint256,uint256)(uint256)"]
+def used (base most : U256) : Tx U256 := do
+  let start ← gas
+  sstore 0 base.val
+  let price ← Tx.gasprice
+  let price : U256 := if most.val < price then most else Word256.ofNat price
+  let spent ← (Word256.ofNat start : U256) - (Word256.ofNat (← gas) : U256)
+  (← spent + base) * price
+
+/-- An `if` picks a value, a gas limit, a key and the largest word. -/
+@[external "stipend(address,uint256)()"]
+def stipend (to : Address) (x : U256) : Tx (List Nat) := do
+  let r ← Tx.call to.val (if x = 0 then 0 else 7) (if x < 9 then 2300 else x.val) []
+  Core.req r.1 []
+  sstore (if x = 0 then x.val else 5) (if x < 7 then 2^256-1 else 0)
+  return []
+
+tx_dispatch relayed [used, stipend]
+
+/-- info: 'Test.Tx.Words.relayed.stdCore' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms relayed.stdCore
+
+/-- Nothing says that the sum is below 2^256. -/
+@[external "wide(uint256)()"]
+def wide (x : U256) : Tx (List Nat) := do
+  sstore 0 (if x = 0 then x.val + 5 else 0)
+  return []
+/-- error: unsupported ordered Ap operation -/
+#guard_msgs in tx_dispatch wides [wide]
 
 end Test.Tx.Words
