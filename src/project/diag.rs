@@ -6,7 +6,7 @@ pub(super) const STACK_HINT: &str = "Optimizer v2 spills segment values automati
 
 /// For a layout that ran past the limit on its work, which says nothing of
 /// what would fit on the stack.
-pub(super) const LIMIT_HINT: &str = "Give each part less to arrange: move repeated work into an @[internal] helper and set frames = \"auto\" under [build].";
+pub(super) const LIMIT_HINT: &str = "The layout search reached the work limit of the compiler. This is not an error in the source. Please report it.";
 
 const TX_UNBOUND: &str = "This is an action and not its value yet. A checked `+`, `-`, `*`, `/` or `%` can revert, and a read asks the storage, so bind each with `←`: `let c ← old + x`, not `let c := old + x`, and then use c. Or bind it in place: `let d ← (← a * b) + c`.";
 
