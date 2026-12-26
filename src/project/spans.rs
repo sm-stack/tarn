@@ -519,6 +519,8 @@ pub(super) fn diagnostic(module: &str, entry: &str, error: &str) -> String {
         )
     } else if error.contains("stack window") {
         ("Too many inputs to a precompile.", diag::STACK_HINT)
+    } else if error.contains(crate::PAST_LIMIT) {
+        ("The search for a layout reached the limit on its work.", diag::LIMIT_HINT)
     } else if error.contains("stack arrangement")
         || error.contains("swaps and pops")
         || error.contains("stack layout")

@@ -132,8 +132,10 @@ fn refuse_layout(rule: &str, detail: String) -> ! {
     std::process::exit(1)
 }
 
-/// The rule of a trial that ran past its limit, and the file with its work.
+/// The rule of a trial that ran past its limit, how its message starts, and
+/// the file with its work.
 const EFFORT: &str = "effort";
+const PAST_LIMIT: &str = "past its limit after";
 const WORK_FILE: &str = "work";
 
 fn is_candidate() -> bool {
@@ -1940,7 +1942,7 @@ fn main() {
             report_broken();
             let most = |name| flag(&args[4..], name).and_then(|n| n.parse().ok()).unwrap_or(u64::MAX);
             effort::limit(Effort { layouts: most("--most-layouts"), sums: most("--most-sums") }, |done| {
-                refuse_layout(EFFORT, format!("past its limit after {} stack layouts and {} sums of bounds", done.layouts, done.sums))
+                refuse_layout(EFFORT, format!("{PAST_LIMIT} {} stack layouts and {} sums of bounds", done.layouts, done.sums))
             });
             lean(&args[2], &args[3], "code", &codegen::Options { project: true, ..options(&args[4..]) }, Copies { save_cost: true, ..sharing(&args[4..]) }, None, "called", &[], None, None);
             // A file, since a layout from the cache has no log.

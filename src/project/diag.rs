@@ -4,6 +4,10 @@ use std::{fmt, fs, path::Path};
 
 pub(super) const STACK_HINT: &str = "Optimizer v2 spills segment values automatically. Check for deep live loop state or excessive precompile arity (at most 14 input words).";
 
+/// For a layout that ran past the limit on its work, which says nothing of
+/// what would fit on the stack.
+pub(super) const LIMIT_HINT: &str = "Give each part less to arrange: move repeated work into an @[internal] helper and set frames = \"auto\" under [build].";
+
 const TX_UNBOUND: &str = "This is an action and not its value yet. A checked `+`, `-`, `*`, `/` or `%` can revert, and a read asks the storage, so bind each with `←`: `let c ← old + x`, not `let c := old + x`, and then use c. Or bind it in place: `let d ← (← a * b) + c`.";
 
 /// Whether an action stands where its value is expected, as a `Tx U256` for a
@@ -406,6 +410,9 @@ impl<'a> Diag<'a> {
                 "src/Main.lean",
                 "Guard the access with require! i < n.",
             )
+        } else if has(&[crate::PAST_LIMIT]) {
+            // Its message counts stack layouts, which the next ones look for.
+            ("E008", "src/Main.lean", LIMIT_HINT)
         } else if has(&[
             "stack window",
             "EVM stack",
@@ -872,6 +879,9 @@ mod tests {
         let d = Diag::classify(msg).unwrap();
         assert_eq!(d.location, "src/Math.lean:12:4");
         assert_eq!(d.to_string(), format!("[E008] {msg}"));
+        let limit = format!("no deployable layout (EIP-170 limit 24576 B)\n{} 7 stack layouts and 3 sums of bounds", crate::PAST_LIMIT);
+        let d = Diag::classify(&limit).unwrap();
+        assert_eq!((d.code, d.hint), ("E008", LIMIT_HINT));
         assert!(Diag::classify("Usage: tarn").is_none());
         for usage in [super::super::cli::HELP, super::super::cli::help("build").unwrap()] {
             assert_eq!(render(usage), usage);
