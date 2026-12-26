@@ -20,6 +20,9 @@ entries have in common, and has a method read a word of the region afterwards.
 field at a time, and names the reason for which each is refused. [pay](pay) has
 three methods that call an address after the region, which has to be masked
 again there, and its [Mutants.lean](pay/Mutants.lean) changes that field.
+[many](many) has 14 methods, so the build finds each by halves of the selectors.
+Four of them, which are not beside each other in that order, enter a region that
+itself calls a contract.
 
 The test in revm also builds for gas over limits made up there. Under 700 B
 only the build with the region fits, and is taken. With a million runs under
