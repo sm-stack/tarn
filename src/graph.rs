@@ -33,8 +33,10 @@ pub enum Form {
 /// Finish anchors an arm's last effect to its returned word.
 /// Carry renames a word a loop starts from or a turn ends with. Head reads
 /// the index and the carried words where a turn starts, and Next, the end
-/// of a turn's arm, the words that take their places. The number of the
-/// head in Next is the layout's (`structured/turns.rs`).
+/// of a turn's arm, the words that take their places. Quit ends an arm of a
+/// turn too: the loop is over, and what follows it finds these words in the
+/// places of the carried ones. The number of the head in both is the
+/// layout's (`structured/turns.rs`).
 /// Join is a Select whose arms can both lead to what follows it: an arm that
 /// does ends in Pass, with a word for each Joined right after the Join. The
 /// number in Pass is the layout's too (`structured/meets.rs`).
@@ -60,7 +62,7 @@ pub enum Form {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Effect {
     Caller, Address, SLoad, SStore, TLoad, TStore, Log, LogWords(u8), Check, Panic(u8), Finish, Select, Return,
-    Carry, Head, Next(u32), Join, Joined, Pass(u32), Recover,
+    Carry, Head, Next(u32), Quit(u32), Join, Joined, Pass(u32), Recover,
     Call(Form), CallCode(Form), Delegate(Form), Static(Form), Create(Form), Create2(Form), CodeSize, ReplyWord, Relay, Bubble, Revert,
     Gas, Balance, CodeHash, BlobHash, CodeCopy(u8), CodeWord(u8), SelfDestruct,
     /// Word `i` of what follows the code and its image, and a return of
@@ -238,7 +240,7 @@ impl Effect {
             ("Select", 3) => Select, ("Return", _) => Return, ("Deploy", _) => Deploy,
             ("Panic", 1) => Panic(0x11), ("Put", 2) => Put, ("PutBytes", 4) => PutBytes, ("PutRaw", 3) => PutRaw, ("Finish", 1) => Finish,
             ("PutReply", 3) => PutReply, ("PutReplyRaw", 2) => PutReplyRaw,
-            ("Carry", 1) => Carry, ("Head", 1..) => Head, ("Next", 1..) => Next(0),
+            ("Carry", 1) => Carry, ("Head", 1..) => Head, ("Next", 1..) => Next(0), ("Quit", _) => Quit(0),
             ("Join", 3) => Join, ("Joined", 0) => Joined, ("Pass", _) => Pass(0),
             ("Recover", 4) => Recover, ("Enter", _) => Enter, ("Back", 0) => Back,
             _ => panic!("invalid effect {s} with {arity} operands"),
@@ -1108,7 +1110,9 @@ impl FGraph {
     /// needs it, and equal words are shared where both are at hand. None
     /// where no word stands before a fork that only its sides read, since no
     /// name moved one then, or where an effect does not lead to the last, and
-    /// none of any other graph.
+    /// none of any other graph. Where a turn leaves its loop there is always
+    /// one: what a turn and the code after the loop both make of a carried
+    /// word has to be made in each, since a way out has another value for it.
     ///
     /// Also where each node of this graph went, `u32::MAX` for one nothing
     /// needs, and for each node of the copy the first that is the same word.
@@ -1138,7 +1142,8 @@ impl FGraph {
         walk.arm(last, None)?;
         let whole = self.nodes.iter().zip(&walk.first).all(|(node, &to)| to != u32::MAX || !matches!(node, Effect(..)));
         walk.out.faithful = true;
-        (whole && walk.moved).then_some((walk.out, walk.first, walk.same))
+        let leaves = self.nodes.iter().any(|node| matches!(node, Effect(self::Effect::Quit(_), ..)));
+        (whole && (walk.moved || leaves)).then_some((walk.out, walk.first, walk.same))
     }
 
     /// An ordered frame with each word that is computed before a fork before the

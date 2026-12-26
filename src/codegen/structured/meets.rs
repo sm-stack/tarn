@@ -4,7 +4,7 @@
 //! laid out once. Any other side ends the frame or a turn, as in every other
 //! branch of an ordered frame. Nothing in memory is known at the join.
 use super::*;
-use crate::graph::Effect::{Join as Meet, Joined, Next, Pass, Select};
+use crate::graph::Effect::{Join as Meet, Joined, Next, Pass, Quit, Select};
 
 /// A join whose sides are being laid out.
 pub(super) struct Open {
@@ -59,7 +59,7 @@ impl Emitter<'_> {
     pub(super) fn ends(&self, region: usize) -> bool {
         (0..self.low.ops.len()).filter(|&id| self.region[id] == region).all(|id| match self.low.ops[id] {
             LOp::Effect(Pass(join), ..) => self.met.iter().all(|open| open.id != join as usize),
-            LOp::Effect(Next(head), ..) => !self.heads.contains_key(&(head as usize)),
+            LOp::Effect(Next(head) | Quit(head), ..) => !self.heads.contains_key(&(head as usize)),
             _ => self.arms.get(&id).is_none_or(|&(taken, other)| self.ends(taken) && self.ends(other)),
         })
     }

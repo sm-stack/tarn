@@ -3,8 +3,11 @@
 //! at the head keep their slots around a turn, and only the index and the
 //! carried words take new values. Memory keeps what no turn writes over
 //! (`Builder::enter_turns`), and no local word stays there across a turn.
+//!
+//! An arm that ends in `Quit` leaves the loop: it goes to where the code
+//! after the loop starts, with the stack that the fork leaves there.
 use super::*;
-use crate::graph::Effect::{Carry, Head, Next, Select};
+use crate::graph::Effect::{Carry, Head, Next, Quit, Select};
 use crate::graph::Parts;
 use crate::codegen::builder::Turns;
 
@@ -14,6 +17,15 @@ pub(super) struct Turn {
     label: usize,
     stack: Vec<u32>,
     /// What the way to it costs.
+    cost: u32,
+}
+
+/// Where the code after a loop starts, for the turns that leave it.
+#[derive(Clone)]
+pub(super) struct Exit {
+    label: usize,
+    stack: Vec<u32>,
+    /// What the way to it costs, before its JUMPDEST.
     cost: u32,
 }
 
@@ -76,6 +88,11 @@ pub(super) fn plan(low: &mut Lowered) {
                 LOp::Effect(Next(_), xs, prev) => {
                     low.ops[id as usize] = LOp::Effect(Next(head as u32), with(xs), prev);
                 }
+                // The index stays as it is.
+                LOp::Effect(Quit(_), xs, prev) => {
+                    let all: Vec<u32> = first.words()[..1].iter().copied().chain(xs.words()).collect();
+                    low.ops[id as usize] = LOp::Effect(Quit(head as u32), with(Parts::new(&all, &vec![(0, 32); all.len()])), prev);
+                }
                 _ => {}
             }
         }
@@ -137,13 +154,95 @@ pub(super) fn memory(low: &Lowered, region: &[usize], arms: &HashMap<usize, (usi
     found
 }
 
+/// For each `Quit`, after `plan`, the words made between the head of its loop
+/// and the fork that the code after the loop reads. They lie on the stack
+/// there, so none may be made of a word that the way out has another value for.
+pub(super) fn quits(low: &Lowered, region: &[usize], turns: &HashMap<usize, Turns>) -> Result<BTreeMap<usize, Vec<u32>>, String> {
+    let mut found = BTreeMap::new();
+    for (id, op) in low.ops.iter().enumerate() {
+        let LOp::Effect(Quit(head), ..) = *op else { continue };
+        let LOp::Effect(Head, first, _) = low.ops[head as usize] else { return Err("a way out of no loop".into()) };
+        let turn = turns.get(&(head as usize)).ok_or("a way out of a loop with no turn")?;
+        let first = first.words();
+        let count = first.iter().filter(|&&v| matches!(low.ops[v as usize], LOp::Effect(Carry, ..))).count();
+        let mut varies: HashSet<u32> = first[1..count].iter().copied().collect();
+        for (v, op) in low.ops.iter().enumerate() {
+            if !matches!(op, LOp::Effect(..)) && op.reads(false).iter().any(|(x, _)| varies.contains(x)) { varies.insert(v as u32); }
+        }
+        let inside: HashSet<usize> = turn.ops.iter().copied().collect();
+        let own = |v: u32| region[v as usize] == region[head as usize] && !matches!(low.ops[v as usize], LOp::Num(_) | LOp::Const(_));
+        // What neither a turn nor the head does, and reads a word from there.
+        let mut words: Vec<u32> = (0..low.ops.len()).filter(|k| !inside.contains(k) && region[*k] != region[head as usize]).flat_map(|k| match low.ops[k] {
+            LOp::Effect(_, xs, _) => xs.words(),
+            LOp::Ite(c, ..) => vec![c],
+            ref op => op.reads(false).into_iter().map(|(v, _)| v).collect(),
+        }).filter(|&v| own(v) && !first.contains(&v)).collect();
+        words.sort_unstable();
+        words.dedup();
+        if words.iter().any(|v| varies.contains(v)) {
+            return Err("a word made of what a loop carries is made once for a turn that leaves and for what follows".into());
+        }
+        found.insert(id, words);
+    }
+    Ok(found)
+}
+
 impl Emitter<'_> {
-    /// What `Head` and `Next` keep, for the count of the reads ahead.
+    /// What `Head`, `Next` and `Quit` keep, for the count of the reads ahead.
     pub(super) fn kept(&self, id: usize) -> Vec<u32> {
         match self.low.ops[id] {
-            LOp::Effect(Head | Next(_), xs, _) => xs.words().into_iter().filter(|v| !self.number(*v) || self.pins.contains(v)).collect(),
+            LOp::Effect(Head | Next(_) | Quit(_), xs, _) => xs.words().into_iter().chain(self.quits.get(&id).into_iter().flatten().copied())
+                .filter(|v| !self.number(*v) || self.pins.contains(v)).collect(),
             _ => Vec::new(),
         }
+    }
+
+    /// The loop whose turns and what follows it are the sides of branch
+    /// `id`, where a turn leaves it, and whether what follows is the side
+    /// taken.
+    pub(super) fn left_by(&self, id: usize) -> Option<(usize, bool)> {
+        let (taken, other) = *self.arms.get(&id)?;
+        self.quits.keys().find_map(|&quit| {
+            let LOp::Effect(Quit(head), ..) = self.low.ops[quit] else { return None };
+            if self.region[head as usize] != self.region[id] || !self.heads.contains_key(&(head as usize)) { return None; }
+            let mut at = self.region[quit];
+            while at != taken && at != other {
+                at = self.region[*self.arms.iter().find(|(_, sides)| sides.0 == at || sides.1 == at)?.0];
+            }
+            Some((head as usize, at == other))
+        })
+    }
+
+    /// What follows the loop of `head` starts at `label`, from the state `at`
+    /// that the fork leaves.
+    pub(super) fn exit(&mut self, head: usize, label: usize, at: &LiveState) -> Result<(), LayoutError> {
+        if !at.mem.is_empty() || !at.parked.is_empty() {
+            return Err(LayoutError::StackDepth("a word is in memory where a turn leaves its loop".into()));
+        }
+        self.exits.insert(head, Exit { label, stack: at.stack.clone(), cost: at.cost + 13 });
+        Ok(())
+    }
+
+    /// The end of a turn that leaves its loop: on to what follows it.
+    pub(super) fn turn_out(&mut self, id: usize, at: LiveState, need: &mut [u32]) -> Result<u32, LayoutError> {
+        let LOp::Effect(Quit(head), last, _) = self.low.ops[id] else { return Err("not a way out of a loop".into()) };
+        let exit = self.exits.get(&(head as usize)).cloned().ok_or("a turn leaves a loop before its fork")?;
+        let LOp::Effect(Head, first, _) = self.low.ops[head as usize] else { return Err("a turn without a head".into()) };
+        let (first, last) = (first.words(), last.words());
+        let own = self.quits.get(&id).cloned().unwrap_or_default();
+        let target: Vec<u32> = exit.stack.iter()
+            .map(|v| first.iter().position(|x| x == v).map(|j| last[j]).or((own.contains(v) || !self.met.is_empty() && need[*v as usize] > 0).then_some(*v)).ok_or("a word after a loop that a turn that leaves does not have"))
+            .collect::<Result<_, _>>()?;
+        need.fill(0);
+        target.iter().for_each(|&v| need[v as usize] = 1);
+        let at = self.settle(at, need, |stack| stack == target, Some(&target))?;
+        self.push_label(exit.label);
+        self.code.push(0x56);
+        self.steps += 1;
+        self.cut("SEG");
+        // A call that leaves here pays for this beside what follows the loop.
+        self.whole.turns.push(at.cost + 11 - exit.cost);
+        Ok(at.cost + 11)
     }
 
     /// The words no turn needs go before the loop's first words come on top
