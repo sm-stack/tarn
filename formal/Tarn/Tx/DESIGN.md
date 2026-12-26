@@ -1039,11 +1039,38 @@ or a call takes the bytes, with the words of `Lead` before them. The end is belo
 `Flow.built` is all of this as one step of a flow. A second loop within the first
 one and ways that meet while the buffer is open have no rule.
 
-**No source gets there yet.** The reader refuses these definitions, and
-[Export](Export.lean) writes no `built`. `interface!` writes `encoded` for a method
-with more than one `bytes` or with one that is not last, so a contract that calls
-such a method is refused too. [Test/Tx/Buffer](../../Test/Tx/Buffer.lean) has the
-rules on codes written by hand, with a mutant for each check.
+**From the source.** [Reader](Reader.lean) splits what is hashed, logged, sent or
+returned into words, bytes of the calldata and at most one list that a loop
+wrote, and proves with [Written](Written.lean) that the steps write the same
+bytes. [Export](Export.lean) gives each step a line, `Open`, `Put`, `PutBytes`,
+`PutRaw` and one such as `ReturnBytes(64,2,0)` for what takes them, with the
+base, how many words lie below it and whether a selector goes first. A method
+can say all of [tests/dynamic](../../../tests/dynamic/README.md). It cannot do
+this, and [Test/Tx/Written](../../Test/Tx/Written.lean) has the message of each:
+
+- Write a literal byte that is no word, or a list that a call answered with.
+  `Tx.relay` returns a whole reply.
+- Put anything between or behind a list that a loop wrote, but words before it.
+- Leave such a loop early, add to the list in some turns only, or add more than
+  one word. `if` chooses the word: both arms add one.
+- Store, log or call before the list is handed over. Reads are fine.
+- Write a list whose length nothing bounds. The source says
+  `Core.req (decide (n < 2^64)) []` before the loop, as Solidity's decoder does
+  for an array of the call. The search says so, since only it knows the path.
+
+**Beside the rest of the contract.** Tidy copies the steps of a buffer as they
+are and what comes before and after them as always, so an index that a turn tests
+twice stays tested twice. A region has no such step in it. The methods that
+share one keep it, whatever other methods write: [tests/region/bytes](../../../tests/region/README.md).
+An arm with a buffer moves with the table when the build orders it: `Asking.same`
+compares the steps over the moved nodes, and
+[Mutants](../../../tests/region/bytes/Mutants.lean) changes them.
+In the optimizer no word is spilled between `Open` and what takes the bytes,
+where its place could be one of theirs. A kernel that needs more words there
+than the stack reaches is not laid out.
+
+[Test/Tx/Buffer](../../Test/Tx/Buffer.lean) has the rules on codes written by
+hand, with a mutant for each check. No source reaches the REVERT of a buffer.
 
 ### Osaka costs
 
