@@ -468,6 +468,73 @@ private def bufferLoopFlags : Ap → List Bool
 #guard bufferLoopFlags sharedTable.raw == [false]
 #guard bufferLoopFlags sharedInput.raw == [false]
 
+-- A table of numerals is read where it is used. Named across a branch it would
+-- be a second array in the state of the code below, which has no layout.
+def branchTable (x : Nat) : Pure Nat := tarn_do
+  unchecked do
+    let mut s := Array.replicate 2 (0 : Nat)
+    let table := #[5, 11, 21]
+    if x == 0 then s[0] := 1
+    else s[1] := x
+    s[0] := table[x]
+    return wadd s[0] s[1]
+plain_kernel branchTable
+
+-- So is one of words.
+def branchWords (x : Nat) : Pure Nat := tarn_do
+  unchecked do
+    let mut s := Array.replicate 2 (0 : Nat)
+    let table : Array U256 := #[5, 11, 21]
+    if x == 0 then s[0] := 1
+    else s[1] := x
+    s[0] := table[x].val
+    return wadd s[0] s[1]
+plain_kernel branchWords
+
+-- One entry that is computed keeps the array named: see sharedTable.
+def branchComputed (x : Nat) : Pure Nat := tarn_do
+  unchecked do
+    let mut s := Array.replicate 2 (0 : Nat)
+    let table := #[x, 11, 21]
+    if x == 0 then s[0] := 1
+    else s[1] := x
+    s[0] := table[x]
+    return wadd s[0] s[1]
+plain_kernel branchComputed
+
+-- The arrays bound above the first branch.
+private def aboveBranch : Ap → Nat
+  | .arr _ _ k => aboveBranch k + 1
+  | .word _ _ k | .req _ _ _ _ k | .call _ _ _ _ k => aboveBranch k
+  | .ret _ | .join .. | .loop .. => 0
+
+#guard aboveBranch branchTable.raw == 1
+#guard aboveBranch branchWords.raw == 1
+-- The buffer of the table and its three writes.
+#guard aboveBranch branchComputed.raw == 5
+
+run_meta do
+  let nat := Lean.mkConst ``Nat
+  let listOf (ty : Lean.Expr) (xs : List Lean.Expr) := Lean.mkApp2 (.const ``List.toArray [0]) ty
+    (xs.foldr (Lean.mkApp3 (.const ``List.cons [0]) ty) (.app (.const ``List.nil [0]) ty))
+  let list := listOf nat
+  let five := Lean.mkNatLit 5
+  let computed := Lean.mkApp (Lean.mkConst ``Nat.succ) five
+  for (xs, expected) in [([five, Lean.mkRawNatLit 7], true), ([], false), ([five, computed], false)] do
+    unless Read.numeralArray (list xs) == expected do throwError "unexpected answer for {list xs}"
+  -- A literal of another type is no numeral here, though `Expr.nat?` takes it.
+  for (ty, expected) in [(``U256, true), (``Bytes32, true), (``Address, false)] do
+    let ty := Lean.mkConst ty
+    let inst ← Lean.Meta.synthInstance (Lean.mkApp2 (.const ``OfNat [0]) ty (Lean.mkRawNatLit 5))
+    let x := Lean.mkApp3 (.const ``OfNat.ofNat [0]) ty (Lean.mkRawNatLit 5) inst
+    unless x.nat?.isSome && Read.numeralArray (listOf ty [x]) == expected do
+      throwError "unexpected answer for {listOf ty [x]}"
+  -- Two uses, or one under a binder, keep any other array named.
+  let array := Lean.mkApp (.const ``Array [0]) nat
+  let twice := Lean.mkApp2 (.bvar 5) (.bvar 0) (.bvar 0)
+  unless Read.inlineArray array (list [five]) twice && !Read.inlineArray array (list [computed]) twice do
+    throwError "unexpected choice of the arrays to inline"
+
 -- Nat comparisons returned as Bool stay in a Core branch before Bool.toNat reduces.
 def natBeqReturn (x : Nat) : Pure Bool := tarn_do
   if x = 0 then return false

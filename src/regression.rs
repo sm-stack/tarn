@@ -383,6 +383,20 @@ fn entry_edit_reuses_satellite_proofs() {
     assert!(same.iter().zip(rebuilt).any(|(a, b)| a.1 != b.1));
 }
 
+// The code below a branch takes the array it writes, and no table with it.
+// `tarn check` accepts the program either way: only the layout refuses it.
+#[test]
+fn table_of_numerals_is_read_below_a_branch() {
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    fixture(dir, "tests/fixtures/control-arrays/numerals");
+    let log = run(dir, &["build", "--no-verify", "--strict-trials", "--verify-ir", "-j", "1"]);
+    assert!(log.contains("0 internal errors"), "{log}");
+    assert!(run(dir, &["test"]).contains("3 passed"));
+    run(dir, &["build", "--proof-only", "-j", "1"]);
+}
+
 #[test]
 fn shared_word_selections_keep_masks_local() {
     let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());

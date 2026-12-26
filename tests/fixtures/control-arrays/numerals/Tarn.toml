@@ -1,0 +1,20 @@
+name = "numerals"
+tarn_path = "../../../.."
+
+[[test]]
+name = "the first side"
+fn = "numerals"
+args = [0, 7]
+returns = ["6", "1", "11605558286126218"]
+
+[[test]]
+name = "the other side"
+fn = "numerals"
+args = [2, 305419896]
+returns = ["305419896", "304505390", "62704312126009713"]
+
+[[test]]
+name = "no entry of the table"
+fn = "numerals"
+args = [3, 7]
+revert = "74d75a44"
