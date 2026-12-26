@@ -229,6 +229,8 @@ pub struct World {
     spec: SpecId,
     /// What TIMESTAMP answers to every `transact`.
     time: u64,
+    /// What every `transact` pays for gas.
+    price: u128,
 }
 
 /// What every transaction pays before its first opcode.
@@ -249,7 +251,7 @@ fn outcome(result: ExecutionResult, calldata: &[u8]) -> Outcome {
 
 impl World {
     pub fn new(code: &[u8]) -> Self {
-        let mut world = World { db: CacheDB::new(EmptyDB::new()), value: U256::ZERO, limit: GAS_LIMIT, blobs: vec![], spec: SpecId::OSAKA, time: 1 };
+        let mut world = World { db: CacheDB::new(EmptyDB::new()), value: U256::ZERO, limit: GAS_LIMIT, blobs: vec![], spec: SpecId::OSAKA, time: 1, price: 0 };
         world.deploy(TARGET, code);
         world
     }
@@ -305,6 +307,12 @@ impl World {
         self.time = time;
     }
 
+    /// Every later `transact` pays this for its gas. It is 0 before.
+    pub fn pricing(mut self, price: u128) -> Self {
+        self.price = price;
+        self
+    }
+
     /// Every later `transact` carries blobs with these versioned hashes.
     pub fn carrying(mut self, blobs: Vec<B256>) -> Self {
         self.blobs = blobs;
@@ -320,7 +328,7 @@ impl World {
     /// The same for any recipient, or a creation whose `data` is the init code.
     pub fn transact_to(&mut self, kind: TxKind, caller: Address, value: U256, data: &[u8]) -> (ExecutionResult, Profile) {
         let nonce = self.db.load_account(caller).expect("empty backing database").info.nonce;
-        let mut tx = TxEnv { caller, value, nonce, kind, ..self.tx(data) };
+        let mut tx = TxEnv { caller, value, nonce, kind, gas_price: self.price, ..self.tx(data) };
         if !self.blobs.is_empty() {
             tx.tx_type = TransactionType::Eip4844 as u8;
             tx.blob_hashes = self.blobs.clone();
