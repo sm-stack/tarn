@@ -8,6 +8,7 @@ But for `getOwners`, which is Safe's, the contract does nothing useful.
 | `fill` | slots of storage and a word that goes to each | storage |
 | `extSloads` | slots of storage | returns the word of each |
 | `getOwners` | nothing | returns a linked list of storage |
+| `balances` | addresses | returns what each account holds |
 | `announce` | addresses | a log of them |
 | `note` | `bytes` | a log of them |
 | `digest` | `bytes` | their hash |
@@ -39,17 +40,19 @@ Execution gas under Osaka, printed by the test. solc is 0.8.34 with `via_ir`, as
 | `extSloads`, 100 slots | 221,191 | 240,812 | 240,803 |
 | `getOwners`, 3 owners | 11,357 | 12,310 | 12,295 |
 | `getOwners`, 10 owners | 27,275 | 29,342 | 29,313 |
-| `announce`, 1 address | 2,064 | 2,133 | 2,130 |
-| `announce`, 10 addresses | **5,592** | 5,571 | 5,568 |
-| `ask`, twice 32 bytes | 3,569 | 3,960 | 3,945 |
-| `twice`, twice 32 bytes | 825 | 1,604 | 1,583 |
-| `note`, 32 bytes | 1,969 | 2,046 | 2,040 |
-| `digest`, 32 bytes | 453 | 685 | 676 |
-| `digestPart`, half of 32 bytes | 547 | 1,169 | 1,160 |
-| `part`, half of 32 bytes | 583 | 1,119 | 1,107 |
-| `wordOf`, 100 bytes | 498 | 758 | 755 |
+| `balances`, 10 addresses | 2,773 | 5,286 | 5,277 |
+| `announce`, 1 address | 2,086 | 2,133 | 2,130 |
+| `announce`, 10 addresses | **5,614** | 5,571 | 5,568 |
+| `ask`, twice 32 bytes | 3,705 | 3,960 | 3,945 |
+| `twice`, twice 32 bytes | 847 | 1,609 | 1,588 |
+| `note`, 32 bytes | 1,991 | 2,046 | 2,040 |
+| `digest`, 32 bytes | 475 | 685 | 676 |
+| `digestPart`, half of 32 bytes | 569 | 1,169 | 1,160 |
+| `part`, half of 32 bytes | 605 | 1,119 | 1,107 |
+| `wordOf`, 100 bytes | 520 | 758 | 755 |
 
 A turn of `announce` costs 10 gas more than solc's, which is more than the rest
-of the call saves from the eighth address on. Nothing is simplified while a
+of the call saves from the sixth address on. Nothing is simplified while a
 buffer is open, so each turn tests the index against the length twice and masks
-the address again after its test.
+the address again after its test. The topics of `announce` and `note` are written
+by hand, since `event!` takes no `bytes` and no array.
