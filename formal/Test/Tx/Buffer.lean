@@ -562,6 +562,14 @@ refuses after true by "start" on (data 3) [40,8,7,6]
 refuses loads true by "fresh" on (data 33) [40,8]
 refuses looks true by "fresh" on (data 33) [] [40,8]
 
+/-! ### Where a buffer opens -/
+
+-- What memory holds is still known where all of it is below the buffer.
+private def opens (mem : List Seg) := (begin tail.g 64 4 {cut 0 [] with mem}).map (·.mem)
+#guard opens [.word 32 (.lit 1)] == some [.word 32 (.lit 1)]
+#guard opens [.word 32 (.lit 1),.word 33 (.lit 2)] == some []
+#guard opens [.word 64 (.lit 2)] == some []
+
 /-! ### Changed bytes under the certificate of the honest code -/
 
 private def edit (c : Case) (pc byte : Nat) : Case := {c with code := c.code.set pc byte}
