@@ -1010,6 +1010,8 @@ mod tests {
             "syntax",
             "run_cmd",
             "run_meta",
+            "run_elab",
+            "by_elab",
             concat!("debug.skip", "KernelTC"),
             "ofReduceBool",
             concat!("implemented", "_by"),

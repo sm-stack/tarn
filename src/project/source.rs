@@ -104,6 +104,8 @@ fn check(file: &Path, source: &str, library: bool) -> Result<(), String> {
                         | "syntax"
                         | "run_cmd"
                         | "run_meta"
+                        | "run_elab"
+                        | "by_elab"
                         | SKIP_KERNEL_TC
                         | "ofReduceBool"
                         | IMPLEMENTED_BY
