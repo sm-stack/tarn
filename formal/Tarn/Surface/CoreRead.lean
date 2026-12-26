@@ -216,9 +216,25 @@ def linearUse (body : Expr) (idx : Nat := 0) : Bool :=
        else linearUse b (idx + 1))
   | _ => false
 
+/-- `#[n, m, ..]`: one literal or more, of `Nat` or of a word of 256 bits.
+    `Expr.nat?` alone takes a literal of any type. -/
+def numeralArray (val : Expr) : Bool :=
+  val.isAppOfArity ``List.toArray 2 && words val.appFn!.appArg! &&
+    !val.appArg!.isAppOf ``List.nil && numerals val.appArg!
+where
+  words (ty : Expr) : Bool :=
+    [``Nat, `Tarn.Word256, `Tarn.U256, `Tarn.Bytes32].any ty.isAppOf
+  numerals : Expr → Bool
+    | .app (.app (.app (.const ``List.cons _) _) x) xs => (x.isRawNatLit || x.nat?.isSome) && numerals xs
+    | xs => xs.isAppOf ``List.nil
+
+-- An array of numerals is a table in the code and reserves no memory, so each
+-- read can name it. Named once above a branch it becomes a part of the state
+-- that the code after the branch takes, where no table can be.
 def inlineArray (ty val body : Expr) : Bool :=
-  ty.isAppOf ``Array && (val.isAppOf ``List.toArray || val.isAppOf `Tarn.Surface.mapRange ||
-    val.getUsedConstants.contains ``Array.push) && linearUse body
+  ty.isAppOf ``Array && (numeralArray val ||
+    (val.isAppOf ``List.toArray || val.isAppOf `Tarn.Surface.mapRange ||
+      val.getUsedConstants.contains ``Array.push) && linearUse body)
 
 -- Apply the environment once, without touching a continuation's body.
 partial def applyCall (x cd : Expr) : Expr :=
