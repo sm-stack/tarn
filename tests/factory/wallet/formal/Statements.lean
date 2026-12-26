@@ -9,7 +9,7 @@ open Tarn.Tx
 set_option Elab.async false
 set_option maxRecDepth 16000
 
-theorem layoutLocked : Wallet.Book.layout = include_str "../storage.lock.json" := by decide +kernel
+theorem layoutLocked : Wallet.Book.layout = include_str "../storage.lock.json" := rfl
 
 namespace Verified
 open Wallet.Witness (witness cuts states)
