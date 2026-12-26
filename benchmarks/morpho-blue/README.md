@@ -1,10 +1,8 @@
 # Morpho Blue beside the original
 
-27 of the 28 selectors of [Morpho Blue](https://github.com/morpho-org/morpho-blue)
-(Morpho Labs), under GPL-2.0-or-later. `extSloads(bytes32[])` is excluded, as
-a method of Tarn returns no array, so the sizes below compare a contract with
-one method less than solc's. The licence is that of the original and not of
-this repository: see [LICENSE](LICENSE).
+All 28 selectors of [Morpho Blue](https://github.com/morpho-org/morpho-blue)
+(Morpho Labs), under GPL-2.0-or-later. The licence is that of the original and
+not of this repository: see [LICENSE](LICENSE).
 
 [Main.lean](formal/Main.lean) is the contract in Lean, with the checks, their
 order, the arithmetic, the calls, the events and the revert strings of the
@@ -36,102 +34,106 @@ bytes more for less gas and has [a table of its own](#the-build-for-gas).
 
 | Osaka | Tarn | solc 0.8.19, 999999 | solc 0.8.34, 200 | solc 0.8.34, 999999 | Tarn against solc |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| creation transaction | **2,630,928** | 3,434,706 | 2,838,328 | 3,739,896 | -7.3% |
-| supply, assets | **72,739** | 77,531 | 78,811 | 78,135 | -6.2% |
-| supply, assets, with a fee | **97,618** | 103,418 | 104,970 | 104,174 | -5.6% |
-| supply, assets, same block | **34,350** | 37,378 | 38,238 | 37,845 | -8.1% |
-| supply, shares | **72,803** | 77,690 | 78,966 | 78,288 | -6.3% |
-| supply, with a callback | **77,451** | 82,400 | 83,733 | 83,042 | -6.0% |
-| withdraw, assets | **73,037** | 78,271 | 79,734 | 78,999 | -6.7% |
-| withdraw, assets, same block | **36,648** | 40,117 | 41,160 | 40,708 | -8.6% |
-| withdraw, shares, for another | **75,285** | 80,403 | 81,872 | 81,127 | -6.4% |
-| borrow, assets | **80,596** | 87,688 | 89,507 | 88,599 | -8.1% |
-| borrow, assets, same block | **44,207** | 49,534 | 50,933 | 50,308 | -10.8% |
-| borrow, shares, for another | **82,832** | 89,805 | 91,645 | 90,727 | -7.8% |
-| repay, assets | **72,935** | 77,494 | 78,687 | 77,953 | -5.9% |
-| repay, shares, all | **73,001** | 77,653 | 78,848 | 78,112 | -6.0% |
-| repay, with a callback | **77,647** | 82,386 | 83,612 | 82,871 | -5.8% |
-| supplyCollateral | **28,152** | 30,126 | 30,551 | 30,251 | -6.6% |
-| supplyCollateral, first | **45,252** | 47,226 | 47,651 | 47,351 | -4.2% |
-| withdrawCollateral | **79,366** | 85,184 | 86,248 | 85,522 | -6.8% |
-| withdrawCollateral, no debt | **71,799** | 76,599 | 77,447 | 76,804 | -6.3% |
-| liquidate, collateral | **99,968** | 108,329 | 110,126 | 109,130 | -7.7% |
-| liquidate, shares | **99,849** | 108,037 | 109,887 | 108,895 | -7.6% |
-| liquidate, with bad debt | **101,165** | 111,436 | 114,061 | 112,793 | -9.2% |
-| flashLoan | **28,208** | 30,961 | 31,344 | 31,137 | -8.9% |
+| creation transaction | **2,626,966** | 3,434,706 | 2,838,328 | 3,739,896 | -7.4% |
+| supply, assets | **72,713** | 77,531 | 78,811 | 78,135 | -6.2% |
+| supply, assets, with a fee | **97,592** | 103,418 | 104,970 | 104,174 | -5.6% |
+| supply, assets, same block | **34,324** | 37,378 | 38,238 | 37,845 | -8.2% |
+| supply, shares | **72,783** | 77,690 | 78,966 | 78,288 | -6.3% |
+| supply, with a callback | **77,392** | 82,400 | 83,733 | 83,042 | -6.1% |
+| withdraw, assets | **73,112** | 78,271 | 79,734 | 78,999 | -6.6% |
+| withdraw, assets, same block | **36,723** | 40,117 | 41,160 | 40,708 | -8.5% |
+| withdraw, shares, for another | **75,316** | 80,403 | 81,872 | 81,127 | -6.3% |
+| borrow, assets | **80,812** | 87,688 | 89,507 | 88,599 | -7.8% |
+| borrow, assets, same block | **44,423** | 49,534 | 50,933 | 50,308 | -10.3% |
+| borrow, shares, for another | **83,016** | 89,805 | 91,645 | 90,727 | -7.6% |
+| repay, assets | **72,877** | 77,494 | 78,687 | 77,953 | -6.0% |
+| repay, shares, all | **72,928** | 77,653 | 78,848 | 78,112 | -6.1% |
+| repay, with a callback | **77,558** | 82,386 | 83,612 | 82,871 | -5.9% |
+| supplyCollateral | **28,367** | 30,126 | 30,551 | 30,251 | -5.8% |
+| supplyCollateral, first | **45,467** | 47,226 | 47,651 | 47,351 | -3.7% |
+| withdrawCollateral | **79,525** | 85,184 | 86,248 | 85,522 | -6.6% |
+| withdrawCollateral, no debt | **71,949** | 76,599 | 77,447 | 76,804 | -6.1% |
+| liquidate, collateral | **99,898** | 108,329 | 110,126 | 109,130 | -7.8% |
+| liquidate, shares | **99,765** | 108,037 | 109,887 | 108,895 | -7.7% |
+| liquidate, with bad debt | **101,032** | 111,436 | 114,061 | 112,793 | -9.3% |
+| flashLoan | **28,292** | 30,961 | 31,344 | 31,137 | -8.6% |
 | accrueInterest | **46,053** | 48,258 | 48,720 | 48,350 | -4.6% |
 | accrueInterest, with a fee | **70,932** | 74,138 | 74,872 | 74,382 | -4.3% |
 | accrueInterest, same block | **2,864** | 3,283 | 3,325 | 3,238 | -11.6% |
-| createMarket | **171,946** | 173,668 | 174,147 | 173,799 | -1.0% |
-| createMarket, no rate model | **120,277** | 121,629 | 121,975 | 121,714 | -1.1% |
-| setAuthorization | **24,621** | 25,690 | 25,784 | 25,711 | -4.2% |
-| setAuthorizationWithSig | **35,039** | 36,634 | 36,954 | 36,753 | -4.4% |
-| setFee | **49,890** | 52,902 | 53,464 | 53,028 | -5.7% |
-| setFeeRecipient | **8,548** | 9,412 | 9,527 | 9,440 | -9.2% |
+| createMarket | **171,988** | 173,668 | 174,147 | 173,799 | -1.0% |
+| createMarket, no rate model | **120,319** | 121,629 | 121,975 | 121,714 | -1.1% |
+| setAuthorization | **24,654** | 25,690 | 25,784 | 25,711 | -4.0% |
+| setAuthorizationWithSig | **35,094** | 36,634 | 36,954 | 36,753 | -4.2% |
+| setFee | **49,939** | 52,902 | 53,464 | 53,028 | -5.6% |
+| setFeeRecipient | **8,578** | 9,412 | 9,527 | 9,440 | -8.9% |
 | setOwner | **6,435** | 6,750 | 6,839 | 6,776 | -4.7% |
-| enableIrm | **25,702** | 26,396 | 26,490 | 26,427 | -2.6% |
-| enableLltv | **25,507** | 26,347 | 26,444 | 26,399 | -3.2% |
+| enableIrm | **25,735** | 26,396 | 26,490 | 26,427 | -2.5% |
+| enableLltv | **25,562** | 26,347 | 26,444 | 26,399 | -3.0% |
 | owner | **2,281** | 2,676 | 2,692 | 2,674 | -14.7% |
-| feeRecipient | **2,283** | 2,412 | 2,431 | 2,410 | -5.3% |
-| position | **4,602** | 5,045 | 5,080 | 5,041 | -8.7% |
-| market | **6,739** | 6,929 | 6,966 | 6,927 | -2.7% |
-| idToMarketParams | **10,936** | 10,963 | 11,009 | 10,958 | -0.2% |
-| isIrmEnabled | **2,414** | 2,980 | 3,011 | 2,978 | -18.9% |
-| isLltvEnabled | **2,383** | 2,814 | 2,815 | 2,812 | -15.3% |
-| isAuthorized | **2,527** | 2,810 | 2,857 | 2,806 | -9.9% |
-| nonce | **2,410** | 2,687 | 2,715 | 2,685 | -10.2% |
+| feeRecipient | **2,301** | 2,412 | 2,431 | 2,410 | -4.5% |
+| position | **4,632** | 5,045 | 5,080 | 5,041 | -8.1% |
+| market | **6,694** | 6,929 | 6,966 | 6,927 | -3.4% |
+| idToMarketParams | **10,891** | 10,963 | 11,009 | 10,958 | -0.6% |
+| isIrmEnabled | **2,434** | 2,980 | 3,011 | 2,978 | -18.3% |
+| isLltvEnabled | **2,377** | 2,814 | 2,815 | 2,812 | -15.5% |
+| isAuthorized | **2,562** | 2,810 | 2,857 | 2,806 | -8.7% |
+| nonce | **2,392** | 2,687 | 2,715 | 2,685 | -10.9% |
 | DOMAIN_SEPARATOR | **200** | 281 | 282 | 279 | -28.3% |
-| supply, no such market, reverts | **3,006** | 3,913 | 4,054 | 3,964 | -23.2% |
-| withdraw, by a stranger, reverts | **5,301** | 6,443 | 6,727 | 6,559 | -17.7% |
-| withdraw, more than is there, reverts | **48,906** | 52,209 | 53,121 | 52,650 | -6.3% |
-| borrow, over the limit, reverts | **60,051** | 65,997 | 67,460 | 66,666 | -9.0% |
-| liquidate, a healthy position, reverts | **56,332** | 60,131 | 60,843 | 60,351 | -6.3% |
-| setAuthorizationWithSig, forged, reverts | **26,086** | 27,676 | 27,834 | 27,697 | -5.7% |
-| setOwner, by a stranger, reverts | **2,451** | 2,738 | 2,699 | 2,660 | -7.9% |
+| extSloads, no slots | **420** | 1,039 | 1,007 | 998 | -57.9% |
+| extSloads, 1 slot | **2,631** | 3,423 | 3,369 | 3,358 | -21.6% |
+| extSloads, 10 slots | **22,530** | 24,880 | 24,628 | 24,599 | -8.4% |
+| extSloads, 100 slots | **221,540** | 239,522 | 237,290 | 237,081 | -6.6% |
+| supply, no such market, reverts | **2,900** | 3,913 | 4,054 | 3,964 | -25.9% |
+| withdraw, by a stranger, reverts | **5,207** | 6,443 | 6,727 | 6,559 | -19.2% |
+| withdraw, more than is there, reverts | **48,901** | 52,209 | 53,121 | 52,650 | -6.3% |
+| borrow, over the limit, reverts | **60,153** | 65,997 | 67,460 | 66,666 | -8.9% |
+| liquidate, a healthy position, reverts | **56,316** | 60,131 | 60,843 | 60,351 | -6.3% |
+| setAuthorizationWithSig, forged, reverts | **26,114** | 27,676 | 27,834 | 27,697 | -5.6% |
+| setOwner, by a stranger, reverts | **2,472** | 2,738 | 2,699 | 2,660 | -7.1% |
 
 Under Glamsterdam the reverts before a write and the views cost what they do
 under Osaka, and its table leaves them out.
 
 | Glamsterdam | Tarn | solc 0.8.19, 999999 | solc 0.8.34, 200 | solc 0.8.34, 999999 | Tarn against solc |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| creation transaction | **18,580,302** | 24,387,018 | 20,035,522 | 26,583,732 | -7.3% |
-| supply, assets | **204,759** | 209,551 | 210,831 | 210,155 | -2.3% |
-| supply, assets, with a fee | **317,658** | 323,458 | 325,010 | 324,214 | -1.8% |
-| supply, assets, same block | **63,650** | 66,678 | 67,538 | 67,145 | -4.5% |
-| supply, shares | **204,823** | 209,710 | 210,986 | 210,308 | -2.3% |
-| supply, with a callback | **209,971** | 214,920 | 216,253 | 215,562 | -2.3% |
-| withdraw, assets | **205,057** | 210,291 | 211,754 | 211,019 | -2.5% |
-| withdraw, assets, same block | **65,948** | 69,417 | 70,460 | 70,008 | -5.0% |
-| withdraw, shares, for another | **207,305** | 212,423 | 213,892 | 213,147 | -2.4% |
-| borrow, assets | **213,016** | 220,108 | 221,927 | 221,019 | -3.2% |
-| borrow, assets, same block | **73,907** | 79,234 | 80,633 | 80,008 | -6.7% |
-| borrow, shares, for another | **215,252** | 222,225 | 224,065 | 223,147 | -3.1% |
-| repay, assets | **204,955** | 209,514 | 210,707 | 209,973 | -2.2% |
-| repay, shares, all | **205,021** | 209,673 | 210,868 | 210,132 | -2.2% |
-| repay, with a callback | **210,167** | 214,906 | 216,132 | 215,391 | -2.2% |
-| supplyCollateral | **50,252** | 52,226 | 52,651 | 52,351 | -3.8% |
-| supplyCollateral, first | **148,172** | 150,146 | 150,571 | 150,271 | -1.3% |
-| withdrawCollateral | **211,786** | 217,604 | 218,668 | 217,942 | -2.7% |
-| withdrawCollateral, no debt | **203,819** | 208,619 | 209,467 | 208,824 | -2.3% |
-| liquidate, collateral | **247,288** | 255,649 | 257,446 | 256,450 | -3.3% |
-| liquidate, shares | **247,169** | 255,357 | 257,207 | 256,215 | -3.2% |
-| liquidate, with bad debt | **248,485** | 258,756 | 261,381 | 260,113 | -4.0% |
-| flashLoan | **43,708** | 46,461 | 46,844 | 46,637 | -5.9% |
+| creation transaction | **18,553,730** | 24,387,018 | 20,035,522 | 26,583,732 | -7.4% |
+| supply, assets | **204,733** | 209,551 | 210,831 | 210,155 | -2.3% |
+| supply, assets, with a fee | **317,632** | 323,458 | 325,010 | 324,214 | -1.8% |
+| supply, assets, same block | **63,624** | 66,678 | 67,538 | 67,145 | -4.6% |
+| supply, shares | **204,803** | 209,710 | 210,986 | 210,308 | -2.3% |
+| supply, with a callback | **209,912** | 214,920 | 216,253 | 215,562 | -2.3% |
+| withdraw, assets | **205,132** | 210,291 | 211,754 | 211,019 | -2.5% |
+| withdraw, assets, same block | **66,023** | 69,417 | 70,460 | 70,008 | -4.9% |
+| withdraw, shares, for another | **207,336** | 212,423 | 213,892 | 213,147 | -2.4% |
+| borrow, assets | **213,232** | 220,108 | 221,927 | 221,019 | -3.1% |
+| borrow, assets, same block | **74,123** | 79,234 | 80,633 | 80,008 | -6.5% |
+| borrow, shares, for another | **215,436** | 222,225 | 224,065 | 223,147 | -3.1% |
+| repay, assets | **204,897** | 209,514 | 210,707 | 209,973 | -2.2% |
+| repay, shares, all | **204,948** | 209,673 | 210,868 | 210,132 | -2.3% |
+| repay, with a callback | **210,078** | 214,906 | 216,132 | 215,391 | -2.2% |
+| supplyCollateral | **50,467** | 52,226 | 52,651 | 52,351 | -3.4% |
+| supplyCollateral, first | **148,387** | 150,146 | 150,571 | 150,271 | -1.2% |
+| withdrawCollateral | **211,945** | 217,604 | 218,668 | 217,942 | -2.6% |
+| withdrawCollateral, no debt | **203,969** | 208,619 | 209,467 | 208,824 | -2.2% |
+| liquidate, collateral | **247,218** | 255,649 | 257,446 | 256,450 | -3.3% |
+| liquidate, shares | **247,085** | 255,357 | 257,207 | 256,215 | -3.2% |
+| liquidate, with bad debt | **248,352** | 258,756 | 261,381 | 260,113 | -4.0% |
+| flashLoan | **43,792** | 46,461 | 46,844 | 46,637 | -5.7% |
 | accrueInterest | **155,973** | 158,178 | 158,640 | 158,270 | -1.4% |
 | accrueInterest, with a fee | **268,872** | 272,078 | 272,812 | 272,322 | -1.2% |
-| createMarket | **787,886** | 790,008 | 790,487 | 790,139 | -0.3% |
-| createMarket, no rate model | **559,877** | 561,629 | 561,975 | 561,714 | -0.3% |
-| setAuthorization | **112,641** | 113,710 | 113,804 | 113,731 | -0.9% |
-| setAuthorizationWithSig | **130,159** | 131,854 | 132,174 | 131,973 | -1.3% |
-| setFee | **159,810** | 162,822 | 163,384 | 162,948 | -1.8% |
-| setFeeRecipient | **15,748** | 16,612 | 16,727 | 16,640 | -5.2% |
+| createMarket | **787,928** | 790,008 | 790,487 | 790,139 | -0.3% |
+| createMarket, no rate model | **559,919** | 561,629 | 561,975 | 561,714 | -0.3% |
+| setAuthorization | **112,674** | 113,710 | 113,804 | 113,731 | -0.9% |
+| setAuthorizationWithSig | **130,214** | 131,854 | 132,174 | 131,973 | -1.2% |
+| setFee | **159,859** | 162,822 | 163,384 | 162,948 | -1.8% |
+| setFeeRecipient | **15,778** | 16,612 | 16,727 | 16,640 | -5.0% |
 | setOwner | **13,635** | 13,950 | 14,039 | 13,976 | -2.3% |
-| enableIrm | **113,722** | 114,416 | 114,510 | 114,447 | -0.6% |
-| enableLltv | **113,527** | 114,367 | 114,464 | 114,419 | -0.7% |
-| withdraw, more than is there, reverts | **60,906** | 64,209 | 65,121 | 64,650 | -5.1% |
-| borrow, over the limit, reverts | **79,651** | 85,597 | 87,060 | 86,266 | -6.9% |
-| liquidate, a healthy position, reverts | **68,732** | 72,531 | 73,243 | 72,751 | -5.2% |
-| setAuthorizationWithSig, forged, reverts | **16,186** | 17,776 | 17,934 | 17,797 | -8.9% |
+| enableIrm | **113,755** | 114,416 | 114,510 | 114,447 | -0.6% |
+| enableLltv | **113,582** | 114,367 | 114,464 | 114,419 | -0.7% |
+| withdraw, more than is there, reverts | **60,901** | 64,209 | 65,121 | 64,650 | -5.2% |
+| borrow, over the limit, reverts | **79,753** | 85,597 | 87,060 | 86,266 | -6.8% |
+| liquidate, a healthy position, reverts | **68,716** | 72,531 | 73,243 | 72,751 | -5.3% |
+| setAuthorizationWithSig, forged, reverts | **16,214** | 17,776 | 17,934 | 17,797 | -8.8% |
 
 The runtime of Tarn has the 32 bytes of the domain separator, which the
 constructor puts after the code. A byte of it costs 200 gas at creation under
@@ -139,8 +141,8 @@ Osaka and 1,530 under Glamsterdam.
 
 | Bytes | Tarn | solc 0.8.19, 999999 | solc 0.8.34, 200 | solc 0.8.34, 999999 | Tarn against solc |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| runtime | **11,808** | 15,569 | 12,746 | 16,991 | -7.4% |
-| creation | **11,971** | 16,001 | 13,149 | 17,394 | -9.0% |
+| runtime | **11,791** | 15,569 | 12,746 | 16,991 | -7.5% |
+| creation | **11,954** | 16,001 | 13,149 | 17,394 | -9.1% |
 
 What Morpho itself runs on four paths, without what its callees run. JUMPI
 counts the guards and the branches.
@@ -154,7 +156,7 @@ counts the guards and the branches.
 | borrow, assets: SLOAD | **12** | 21 | 27 | 27 | -42.9% |
 | borrow, assets: SSTORE | **6** | **6** | **6** | **6** | +0.0% |
 | borrow, assets: KECCAK256 | **4** | 22 | 25 | 25 | -81.8% |
-| borrow, assets: JUMPI | **52** | 98 | 98 | 98 | -46.9% |
+| borrow, assets: JUMPI | **51** | 98 | 98 | 98 | -48.0% |
 | accrueInterest: SLOAD | **7** | 10 | 12 | 12 | -30.0% |
 | accrueInterest: SSTORE | **3** | **3** | **3** | **3** | +0.0% |
 | accrueInterest: KECCAK256 | **2** | 9 | 9 | 9 | -77.8% |
@@ -170,18 +172,21 @@ counts the guards and the branches.
   same words of storage are written. What is saved are warm reads, hashes of
   the same key and guards, as the table above counts them.
 - The creation is cheaper than all three, by 7% against the smallest of them,
-  whose runtime is 938 bytes longer. The accrual of interest, which eight places
+  whose runtime is 955 bytes longer. The accrual of interest, which eight places
   of the source share, is there once: a
   [region](../../formal/Tarn/Tx/DESIGN.md#regions-in-a-project) of 958 bytes
   before other code is shared, that the build finds by itself.
-- No row loses. The build finds each of the 27 methods by halves of the
-  selectors, with 10 forks, so none waits for all that the list names before
+- No row loses. The build finds each of the 28 methods by halves of the
+  selectors, with 11 forks, so none waits for all that the list names before
   it. `DOMAIN_SEPARATOR` pays 142 of its 200 gas before its body.
-- That order is the build's own. Beside a table that asks for the first eight of
-  the list one after another and only then searches, as this benchmark had
-  before, 37 of the 51 calls cost less, by up to 227 gas. The other 14 cost more:
+- From 10 to 100 slots each slot costs `extSloads` 2,100 gas for the read and
+  111 more. In the cheapest build of solc it is 261 more.
+- The order of the table is the build's own. Before `extSloads` was here it was
+  measured beside a table that asks for the first eight of the list one after
+  another and only then searches, as this benchmark had before. Of the 51 calls
+  37 cost less, by up to 227 gas. The other 14 cost more:
   `supply` 70 and `withdraw` 37, which were the first two, and `repay` 6. The
-  runtime is one byte longer, and the creation costs 168 gas more under Osaka
+  runtime was one byte longer, and the creation cost 168 gas more under Osaka
   and 1,498 under Glamsterdam. `[weights]` in Tarn.toml would have those methods
   asked for first.
 - `createMarket` gains 1% at most: it is storage, whatever compiles it.
@@ -194,21 +199,66 @@ that one. The second row of a path is the cheapest build of the original.
 
 | Path, Osaka | Code | Own gas | up to the method | SWAP, POP, DUP, PUSH | SLOAD, SSTORE | calls | hash, memory, log | jumps | computing |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| supply, assets | Tarn | 33,331 | 100 (0%) | 1,358 (4%) | 20,800 (62%) | 5,316 (16%) | 4,607 (14%) | 626 (2%) | 624 (2%) |
+| supply, assets | Tarn | 33,305 | 100 (0%) | 1,350 (4%) | 20,800 (62%) | 5,316 (16%) | 4,607 (14%) | 608 (2%) | 624 (2%) |
 | supply, assets | solc 0.8.19, 999999 | 38,123 | 542 (1%) | 3,183 (8%) | 21,300 (56%) | 5,317 (14%) | 5,359 (14%) | 1,934 (5%) | 1,030 (3%) |
-| borrow, assets | Tarn | 36,845 | 123 (0%) | 1,548 (4%) | 21,000 (57%) | 7,924 (22%) | 4,869 (13%) | 722 (2%) | 782 (2%) |
+| borrow, assets | Tarn | 37,061 | 101 (0%) | 1,633 (4%) | 21,000 (57%) | 7,924 (21%) | 4,869 (13%) | 856 (2%) | 779 (2%) |
 | borrow, assets | solc 0.8.19, 999999 | 43,937 | 278 (1%) | 4,238 (10%) | 21,900 (50%) | 7,919 (18%) | 6,091 (14%) | 2,466 (6%) | 1,323 (3%) |
-| liquidate, collateral | Tarn | 41,358 | 122 (0%) | 2,219 (5%) | 21,000 (51%) | 10,632 (26%) | 5,447 (13%) | 1,079 (3%) | 981 (2%) |
+| liquidate, collateral | Tarn | 41,288 | 122 (0%) | 2,195 (5%) | 21,000 (51%) | 10,632 (26%) | 5,435 (13%) | 1,043 (3%) | 983 (2%) |
 | liquidate, collateral | solc 0.8.19, 999999 | 49,719 | 586 (1%) | 5,138 (10%) | 22,200 (45%) | 10,634 (21%) | 6,836 (14%) | 3,114 (6%) | 1,797 (4%) |
 | DOMAIN_SEPARATOR | Tarn | 200 | 142 (71%) | 79 (40%) | 0 (0%) | 0 (0%) | 15 (8%) | 72 (36%) | 34 (17%) |
 | DOMAIN_SEPARATOR | solc 0.8.34, 999999 | 279 | 210 (75%) | 108 (39%) | 0 (0%) | 0 (0%) | 24 (9%) | 102 (37%) | 45 (16%) |
+
+### What the 28th method costs the others
+
+Without `extSloads` this build had 11,776 bytes beside the immutable word, and
+with it 11,759. The region is the same one, for the same eight places. The
+search over the whole code ends elsewhere, with other pieces of it shared, so
+the other methods move too: of the 51 calls 19 got cheaper, by up to 133 gas,
+six cost the same and 26 got dearer. All of them stay below solc. `borrow` pays
+134 of its 216 for jumps and 85 for the stack, and computes for 3 less. On the
+paths that [the table above](#where-the-gas-goes) takes apart, storage and
+calls cost what they did.
+
+"Without" is what this page had before: the 27 methods that were here first, as
+measured at `8e1d81ca`, before arrays could be returned and before the search
+had its present [limit](#what-a-loop-costs-the-search).
+
+| Path under Osaka, dearer | Without | With | More |
+| --- | ---: | ---: | ---: |
+| borrow, assets | 80,596 | 80,812 | 216 |
+| borrow, assets, same block | 44,207 | 44,423 | 216 |
+| supplyCollateral | 28,152 | 28,367 | 215 |
+| supplyCollateral, first | 45,252 | 45,467 | 215 |
+| borrow, shares, for another | 82,832 | 83,016 | 184 |
+| withdrawCollateral | 79,366 | 79,525 | 159 |
+| withdrawCollateral, no debt | 71,799 | 71,949 | 150 |
+| borrow, over the limit, reverts | 60,051 | 60,153 | 102 |
+| flashLoan | 28,208 | 28,292 | 84 |
+| withdraw, assets | 73,037 | 73,112 | 75 |
+| withdraw, assets, same block | 36,648 | 36,723 | 75 |
+| setAuthorizationWithSig | 35,039 | 35,094 | 55 |
+| enableLltv | 25,507 | 25,562 | 55 |
+| setFee | 49,890 | 49,939 | 49 |
+| createMarket | 171,946 | 171,988 | 42 |
+| createMarket, no rate model | 120,277 | 120,319 | 42 |
+| isAuthorized | 2,527 | 2,562 | 35 |
+| setAuthorization | 24,621 | 24,654 | 33 |
+| enableIrm | 25,702 | 25,735 | 33 |
+| withdraw, shares, for another | 75,285 | 75,316 | 31 |
+| setFeeRecipient | 8,548 | 8,578 | 30 |
+| position | 4,602 | 4,632 | 30 |
+| setAuthorizationWithSig, forged, reverts | 26,086 | 26,114 | 28 |
+| setOwner, by a stranger, reverts | 2,451 | 2,472 | 21 |
+| isIrmEnabled | 2,414 | 2,434 | 20 |
+| feeRecipient | 2,283 | 2,301 | 18 |
 
 ### What the region costs
 
 This section and the next two were measured before the build chose the order of
 the table, with the first eight methods asked for one after another. Each build
-in them has that same table. The code for size had 11,775 bytes then without the
-immutable word and has 11,776 now, and without the region 15,135 and 15,316.
+in them has that same table. `extSloads` was not here yet.
+The code for size had 11,775 bytes then without the immutable word and has
+11,759 now, and without the region 15,135 and 15,954.
 
 Measured under Osaka beside the build for size without the region, which had
 15,135 bytes and not 11,775. Of the 51 calls above, 31 got cheaper, by up to 679
@@ -423,36 +473,44 @@ compiler. That is what this table is for.
   calls, and none differs. The callees are the mocks, among them tokens that
   refuse, answer nothing or have no code. Each run has the same calls, and the
   table below says how they end.
-- `make suite` runs the original's own Foundry tests on the proved bytes: 138
-  pass and none fails. One is left out, `testExtSloads`. The tests read storage
-  through `extSloads`, and here a cheat code does that for them. The same 138
-  pass on the bytes of solc.
+- `make suite` runs the original's own Foundry tests on the proved bytes: 139
+  pass and none fails. They read storage through `extSloads` of these bytes. The
+  same 139 pass on the bytes of solc.
 - `make check` compares the storage layout with
   [storage.lock.json](storage.lock.json).
 
+`extSloads` begins with a test of `slots.len < 2^64`, which the original leaves
+to solc's decoder. Tarn's compares the length with the words left in the
+calldata, `len <= (size - start) / 32`, and has no such test, so the source has
+it until the decoder does. Of offsets and padding Tarn's decoder is the stricter
+of the two: an offset that is no multiple of 32, or `bytes` whose padding to
+whole words is cut off, reverts here and not in the original
+([External.lean](../../formal/Tarn/Tx/External.lean)). The calldata of a standard
+encoder has neither.
+
 | Random calls | Return | Revert |
 | --- | ---: | ---: |
-| supply | 1,258 | 2,091 |
-| withdraw | 545 | 786 |
-| borrow | 1,121 | 1,510 |
-| repay | 305 | 1,009 |
-| supplyCollateral | 1,201 | 1,454 |
-| withdrawCollateral | 184 | 464 |
-| liquidate | 113 | 2,576 |
-| of these, with bad debt | 35 | |
-| flashLoan | 230 | 426 |
-| setAuthorizationWithSig | 640 | 737 |
-| setAuthorization | 210 | 436 |
-| accrueInterest | 568 | 69 |
-| createMarket | 8 | 717 |
-| setFee | 161 | 151 |
-| setFeeRecipient | 63 | 36 |
-| setOwner | 50 | 35 |
-| enableIrm | 7 | 75 |
-| enableLltv | 73 | 10 |
-| the ten views | 608 | 4 |
-| no such method | 0 | 82 |
-| all | 7,345 | 12,668 |
+| supply | 1,264 | 2,002 |
+| withdraw | 557 | 742 |
+| borrow | 1,116 | 1,534 |
+| repay | 297 | 1,048 |
+| supplyCollateral | 1,252 | 1,428 |
+| withdrawCollateral | 202 | 453 |
+| liquidate | 88 | 2,640 |
+| of these, with bad debt | 31 | |
+| flashLoan | 241 | 423 |
+| setAuthorizationWithSig | 610 | 741 |
+| setAuthorization | 165 | 435 |
+| accrueInterest | 603 | 66 |
+| createMarket | 8 | 697 |
+| setFee | 182 | 161 |
+| setFeeRecipient | 55 | 32 |
+| setOwner | 58 | 34 |
+| enableIrm | 7 | 76 |
+| enableLltv | 64 | 24 |
+| the eleven views | 634 | 10 |
+| no such method | 0 | 64 |
+| all | 7,403 | 12,610 |
 
 The first 13 calls set the markets up: the eight of `createMarket`, two of
 `enableIrm` and three of `enableLltv`. So no random `createMarket` returned,
@@ -611,11 +669,12 @@ state the theorem in full. Its premises:
   contract at Morpho's address.
 - At Glamsterdam, that Morpho is not at the system address.
 
-The audit proves this at Osaka for the runtime of 11,808 bytes, in the order of
-the build and with the region. Its table has 664 labels at 431 places. At
-Glamsterdam it was last run on 11,944 bytes, the same source in the order of the
-build before [a name had a place](#before-and-after-a-name-had-a-place), and
-proved it of those. No CI job runs these two audits.
+The audit proves this at Osaka for the runtime of 11,791 bytes, `extSloads`
+among its methods, in the order of the build and with the region. Its table has
+739 labels at 460 places. At Glamsterdam it was last run on 11,944 bytes, the
+source without `extSloads` in the order of the build before [a name had a
+place](#before-and-after-a-name-had-a-place), and proved it of those. No CI job
+runs these two audits.
 
 What it does not say:
 
@@ -673,28 +732,38 @@ What it does not say:
 
 One process at a time, with `LEAN_NUM_THREADS=1`, on an Apple Silicon Mac that
 ran other work beside it, builds of Lean too. The memory is the peak of all
-processes of a stage together. `make check`, the replay of the Spec and the EthLib
-audit at Osaka are of today's runtime. The others are of the 11,807 bytes that it
-had before the build chose the order of the table.
+processes of a stage together. The build, its proof, the Spec and the EthLib
+audit at Osaka are of today's runtime. The others are of one without
+`extSloads`.
 
 | Stage | Time | Peak memory | Where the peak is |
 | --- | ---: | ---: | --- |
-| `make check` | 1,718 s | 2,982 MB | The three stages below together |
-| `tarn build --no-verify` | 910 s | 3,073 MB | The search over the code, with the reader's Lean process still there. It took 503 s with one pass of the search and not [three](#the-three-passes-of-the-search) |
-| `tarn build --proof-only` | 595 s | 2,933 MB | `Statements.lean`, the kernel's check of the runtime |
-| `lake build +Spec` | 45 s | 2,692 MB | `Spec.lean` |
+| `make check` | 1,984 s | 3,397 MB | The three stages below and the storage lock, run one by one and added up |
+| `tarn build --no-verify` | 1,206 s | 3,337 MB | The search over the code, with the reader's Lean process still there. Without `extSloads` and [its loop](#what-a-loop-costs-the-search) it took 910 s |
+| `tarn build --proof-only` | 732 s | 3,397 MB | `Statements.lean`, the kernel's check of the runtime |
+| `lake build +Spec` | 45 s | 2,785 MB | `Spec.lean` |
 | `leanchecker --fresh Spec` | 686 s | 2,937 MB | The replay of the Spec and all that it imports |
 | `tarn audit` | 677 s | 2,748 MB | `leanchecker --fresh Statements` |
-| `make check-ethlib-morpho` | 2,737 s | 3,151 MB | Not told apart. It repeats `tarn audit`, then replays the bridge and the Spec, each with `--fresh`. EthLib was compiled already |
+| `make check-ethlib-morpho` | 2,697 s | 3,626 MB | Not told apart. It repeats `tarn audit`, then replays the bridge and the Spec, each with `--fresh`. EthLib was compiled already |
 | `make check-ethlib-morpho-glamsterdam` | 2,246 s | 3,292 MB | The same at the other fork, on the runtime of 11,944 bytes |
 
 For gas the build took 805 s and 3,064 MB, and its proof 682 s and 2,892 MB.
 
+### What a loop costs the search
+
+`extSloads` has the first loop of this contract, and a frame with a loop has more
+[schedules to try](../../docs/design/layout.md#what-the-search-does-not-repeat).
+The search with the region, run by itself, takes 279 s of processor time. Today's
+optimizer takes 136 s for the graph of the 27 methods, from the build of 11,775
+bytes before it chose the order of the table. When every method still had the
+widest schedule beside a loop the 28 took 1,717 s, and the whole build 4,589 s
+for the same bytes.
+
 ### The three passes of the search
 
-The build looks for the code twice, without the region and with it. Before a name
-had a place each of the two was one pass, and is three now. With two threads and
-nothing but the search:
+Measured before `extSloads` was here. The build looks for the code twice,
+without the region and with it. Before a name had a place each of the two was
+one pass, and is three now. With two threads and nothing but the search:
 
 | Pass | Without the region | With it | Before |
 | --- | ---: | ---: | --- |
