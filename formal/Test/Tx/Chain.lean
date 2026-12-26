@@ -59,8 +59,20 @@ def read (p : U256) : Tx Unit := do
   let u ← Book.words.get r
   Book.c.set (← turns u (← turns t r))
 
+/-- The paths stand in an arm of the `if` before them, and the last test adds a
+    constant that no one can count down to 0. -/
+def least (t r : U256) (low high : I24) : Tx I24 := do
+  if low = high then return low
+  let x ← turns t r
+  if (⟨wadd x.val (2^32-1),Nat.mod_lt _ (by decide)⟩ : U256) ≤ t then return high else return low
+
+@[external "rounded(uint256,uint160,int24,int24)"]
+def rounded (p t : U256) (low high : I24) : Tx Unit := do
+  let x ← least t p low high
+  Book.c.set ⟨x.val,x.bound⟩
+
 set_option tarn.kernelHeartbeats 200000 in
-tx_dispatch dispatch [written, logged, noted, read]
+tx_dispatch dispatch [written, logged, noted, read, rounded]
 
 /-- info: 'Test.Tx.Chain.dispatch.stdCore' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms dispatch.stdCore

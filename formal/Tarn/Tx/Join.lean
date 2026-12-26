@@ -314,8 +314,11 @@ theorem met [Carried σ] (cd : TxCall) (s : Own)
 theorem shared {α : Type} (x : Tx σ) (k : σ → Tx α) (b : (σ → Tx α) → Tx α)
     (h : ∀ j, (∀ a, k a = j a) → (x >>= k) = b j) : (x >>= k) = joined k b := h k fun _ => rfl
 
-theorem split_to {α β : Type} (p : Prop) [Decidable p] {a b : Tx α} {k : α → Tx β} {a' b' : Tx β}
-    (ha : (a >>= k) = a') (hb : (b >>= k) = b') : ((if p then a else b) >>= k) = if p then a' else b' := by
+/-- `i` decides the test as the source has it and `j` as it reads now. The
+    kernel would count the constants of the test down to see that they agree. -/
+theorem split_to {α β : Type} (p : Prop) (i j : Decidable p) {a b : Tx α} {k : α → Tx β} {a' b' : Tx β}
+    (ha : (a >>= k) = a') (hb : (b >>= k) = b') : (@_root_.ite _ p i a b >>= k) = @_root_.ite _ p j a' b' := by
+  rw [Subsingleton.elim j i]
   split <;> assumption
 
 theorem bind_to {α β γ : Type} {a : Tx α} {f : α → Tx β} {k : β → Tx γ} {g : α → Tx γ} (h : ∀ x, (f x >>= k) = g x) :
