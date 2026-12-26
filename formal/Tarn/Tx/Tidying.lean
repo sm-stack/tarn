@@ -182,11 +182,15 @@ def _root_.Tarn.Tx.DAG.Grow.map (f : Nat → Nat) : Grow → Grow
   | .put x s p => .put (f x) (f s) (p.map f)
   | .bytes o n l s p => .bytes (f o) (f n) (f l) (f s) (p.map f)
   | .raw o n s p => .raw (f o) (f n) (f s) (p.map f)
+  | .part n x y s p => .part n (f x) (f y) (f s) (p.map f)
+  | .reply full n l s p => .reply full (f n) (f l) (f s) (p.map f)
   | .loop h a l b p => .loop ⟨f h.i,f h.start,f h.test,f h.up,f h.count,h.js.map f,h.xs.map f⟩ (f a) (f l) (b.map f) (p.map f)
   | .next js ys => .next (js.map f) (ys.map f)
+  | .leave js ys => .leave (js.map f) (ys.map f)
 
 def _root_.Tarn.Tx.DAG.Out.map (f : Nat → Nat) : Out → Out
   | .ret => .ret
+  | .revert => .revert
   | .log ts => .log (ts.map f)
   | .hash j => .hash (f j)
   | .ask q j => .ask (q.map f) (f j)
@@ -239,25 +243,30 @@ def _root_.Tarn.Tx.DAG.Grow.names : Grow → List Nat
   | .put x s p => x :: s :: p.names
   | .bytes o n l s p => o :: n :: l :: s :: p.names
   | .raw o n s p => o :: n :: s :: p.names
+  | .part _ x y s p => x :: y :: s :: p.names
+  | .reply _ n l s p => n :: l :: s :: p.names
   | .loop h a l b p => h.i :: h.start :: h.test :: h.up :: h.count :: a :: l :: (h.js ++ h.xs ++ b.names ++ p.names)
-  | .next js ys => js ++ ys
+  | .next js ys | .leave js ys => js ++ ys
 
 /-- How many effects the text has for the steps, but for the choice that ends
     a loop: it stands after all that follows the loop. -/
 def _root_.Tarn.Tx.DAG.Grow.lines : Grow → Nat
   | .done _ => 0
-  | .read _ _ p | .look _ _ p | .require _ _ p | .put _ _ p | .bytes _ _ _ _ p | .raw _ _ _ p => p.lines+1
+  | .read _ _ p | .look _ _ p | .require _ _ p | .put _ _ p | .bytes _ _ _ _ p | .raw _ _ _ p
+  | .part _ _ _ _ p | .reply _ _ _ _ p => p.lines+1
   | .fork _ a b => a.lines + b.lines + 1
   | .loop h _ _ a p => h.js.length + 2 + a.lines + p.lines
   | .next _ ys => ys.length + 2
+  | .leave _ ys => ys.length + 1
 
 def _root_.Tarn.Tx.DAG.Grow.loops : Grow → Bool
   | .loop .. => true
-  | .read _ _ p | .look _ _ p | .require _ _ p | .put _ _ p | .bytes _ _ _ _ p | .raw _ _ _ p => p.loops
+  | .read _ _ p | .look _ _ p | .require _ _ p | .put _ _ p | .bytes _ _ _ _ p | .raw _ _ _ p
+  | .part _ _ _ _ p | .reply _ _ _ _ p => p.loops
   | _ => false
 
 def _root_.Tarn.Tx.DAG.Out.ends : Out → Bool
-  | .ret => true
+  | .ret | .revert => true
   | _ => false
 
 /-- What `copies` knows after the last step, on the first way to it. -/
@@ -267,7 +276,8 @@ def _root_.Tarn.Tx.DAG.Grow.past {σ : Type} (c : Pairing σ) : Grow → Grow �
   | .look q j p,.look q' j' p',st => (c.both (c.wants q.args q'.args st) j j').bind (past c p p')
   | .require i _ p,.require i' _ p',st => past c p p' (c.wants [i] [i'] st)
   | .fork i p q,.fork i' p' q',st => let st := c.wants [i] [i'] st; (past c p p' st).or (past c q q' st)
-  | .put x _ p,.put x' _ p',st => past c p p' (c.wants [x] [x'] st)
+  | .put x _ p,.put x' _ p',st | .part _ x _ _ p,.part _ x' _ _ p',st | .reply _ x _ _ p,.reply _ x' _ _ p',st =>
+    past c p p' (c.wants [x] [x'] st)
   | .bytes off len _ _ p,.bytes off' len' _ _ p',st | .raw off len _ p,.raw off' len' _ p',st =>
     past c p p' (c.wants [off,len] [off',len'] st)
   | .loop h _ _ _ p,.loop h' _ _ _ p',st =>
@@ -305,7 +315,7 @@ def named : Flow → List Nat × List Nat
   | .next js ys => (js ++ ys,[])
   | .alias y j p => on [y,j] p
   | .built _ i s l o p => on (i :: s.names ++ l.sel.toList ++ l.xs ++ (match o with
-      | .ret => []
+      | .ret | .revert => []
       | .log ts => ts
       | .hash j => [j]
       | .ask q j => j :: q.args)) p

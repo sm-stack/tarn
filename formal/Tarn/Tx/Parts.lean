@@ -120,12 +120,16 @@ def Grow.leads (g : Nodes) (w : Witness) (code : List Nat) (base : Nat) (o : Way
       (leads g w code base o fin p fs stop')
   | .loop h at_ _ _ rest,fs,_,s => ((o.go s).bind o.join).bind fun j => ((o.go j).bind (DAG.fork g w code · h.test)).bind fun x =>
       leads g w code base o fin rest (kept g h.ids fs) at_ x.2
-  | .next _ _,_,_,_ => none
+  | .part n x y stop' p,fs,stop,s => ((o.go s).bind (putPart g w code base stop stop' n x y)).bind
+      (leads g w code base o fin p fs stop')
+  | .reply full len last stop' p,fs,stop,s => ((o.go s).bind (putReply g w code base stop stop' full len last)).bind
+      (leads g w code base o fin p fs stop')
+  | .next _ _,_,_,_ | .leave _ _,_,_,_ => none
 
 /-- The state after the instruction that takes the bytes. -/
 def Out.leads (g : Nodes) (w : Witness) (code : List Nat) (base stop size : Nat) (l : Lead) (near : Nat → Bool) (s : CState) :
     Out → Option CState
-  | .ret => none
+  | .ret | .revert => none
   | .log topics => some ⟨s.pc+1,drop (topics.length+2) s.tags,s.mem⟩
   | .hash j => let r := w.atN j; some ⟨s.pc+1,.is r :: drop 2 s.tags,remember (live r) s.mem⟩
   | .ask q j => dial g w code s.pc s.tags s.mem q j near (l.lies g w base stop size s)
@@ -176,6 +180,7 @@ theorem Out.check_mono {g w code base stop size l near s o} {go go' : CState →
   dsimp only at ok ⊢
   split at ok
   · exact ok
+  · exact ok
   · obtain ⟨a,b⟩ := Bool.and_eq_true_iff.mp ok; exact Bool.and_eq_true_iff.mpr ⟨a,h _ b⟩
   · obtain ⟨a,b⟩ := Bool.and_eq_true_iff.mp ok; exact Bool.and_eq_true_iff.mpr ⟨a,h _ b⟩
   · obtain ⟨t,a,b⟩ := Option.any_eq_true _ _ |>.mp ok; exact Option.any_eq_true _ _ |>.mpr ⟨t,a,h _ b⟩
@@ -202,7 +207,7 @@ theorem Grow.check_mono {g w code base o} {fin fin' : List Nat → Nat → Nat �
     intro fs stop B s turn c
     simp only [Grow.check,Option.any_eq_true,Bool.and_eq_true] at c ⊢
     exact c.imp fun _ x => ⟨x.1,x.2.imp fun _ y => ⟨y.1,iha _ _ _ _ _ y.2.1,ihb _ _ _ _ _ y.2.2⟩⟩
-  | put x stop p ih | bytes off len last stop p ih | raw off len stop p ih =>
+  | put x stop p ih | bytes off len last stop p ih | raw off len stop p ih | part n x y stop p ih | reply full len last stop p ih =>
     intro fs stop B s turn c
     simp only [Grow.check,Option.any_eq_true,Bool.and_eq_true] at c ⊢
     exact ⟨c.1,c.2.imp fun _ x => ⟨x.1,ih _ _ _ _ _ x.2⟩⟩
@@ -211,7 +216,7 @@ theorem Grow.check_mono {g w code base o} {fin fin' : List Nat → Nat → Nat �
     simp only [Grow.check,Option.any_eq_true,Bool.and_eq_true] at c ⊢
     exact ⟨c.1,c.2.imp fun _ x => ⟨x.1,x.2.imp fun _ y => ⟨y.1,y.2.1,y.2.2.imp fun _ z => ⟨z.1,z.2.imp fun _ u =>
       ⟨u.1,iha _ _ _ _ _ u.2.1,ihb _ _ _ _ _ u.2.2⟩⟩⟩⟩⟩
-  | next js ys => intro fs stop B s turn c; exact c
+  | next js ys | leave js ys => intro fs stop B s turn c; exact c
 
 theorem builtOk_mono {g w l code base start b xs o fs s} {go go' : List Nat → CState → Bool}
     (h : ∀ fs r, go fs r = true → go' fs r = true) (ok : builtOk g w l code base start b xs o fs s go = true) :

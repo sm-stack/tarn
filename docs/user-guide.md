@@ -2022,12 +2022,40 @@ def extSloads (slots : CallArray Bytes32) : Tx (List Nat) := tarn_do
 - `hashBytes bs` is the hash of just these bytes, `logBytes topics bs` a log and
   `returnBytes bs` the answer. The first topic is the hash of the event's
   signature, which you write: `event!` takes no `bytes`.
+- `throw bs` reverts with such bytes. It takes what `returnBytes` does.
 - A list grows by one word at the end of each turn. Bound its length before the
-  loop. The loop has no `break`, and nothing is stored or called until the list
-  is handed over. It comes last, with nothing but words before it.
+  loop. Nothing is stored or called until the list is handed over. It comes
+  last, with nothing but words before it.
+- A turn may `break` before it adds its word, and not after. Keep in a variable
+  what tells the loop to stop, and look at it first in the next turn.
+- `.ofBytes (wordsBytes out)` returns the list as `bytes` where `.ofWords out`
+  returns it as an array.
+
+Bytes are joined with `++`, and a piece can be shorter than a word. `bytesOf n x`
+is the last `n` bytes of a word, here the two that EIP-712 puts first:
+
+```lean
+@[external "transactionHash(bytes32,bytes32)(bytes32)"]
+def digest (domain hash : Bytes32) : Tx (List Nat) := do
+  return [← hashBytes (bytesOf 2 0x1901 ++ bytesOf 32 domain.val ++ bytesOf 32 hash.val)]
+```
+
+What a call returned is `replyBytes r.2`. Read its length and bound it first.
+In `encoded` it comes last:
+
+```lean
+@[external "execute(address,bytes)(bool,bytes)"]
+def execute (to : Address) (data : CallBytes) : Tx (List Nat) := do
+  let r ← Tx.call to.val 0 (← gas) (← data.bytes)
+  let n ← replySize r.2
+  Core.req (decide (n < 2^64)) []
+  returnBytes (encoded [.word (boolWord r.1), .ofBytes (replyBytes r.2)])
+```
 
 [tests/dynamic](../tests/dynamic/README.md) has more of these, `getOwners` of a
 Safe among them, and what they cost beside Solidity.
+[tests/pieces](../tests/pieces/README.md) has the pieces, the replies and a page
+of a linked list.
 
 ### Structs in storage
 

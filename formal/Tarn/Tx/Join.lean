@@ -20,10 +20,10 @@ def over (e : Kernel.Env) (f : Nat → Nat) (lo mid hi : Nat) : Kernel.Env :=
 def Grow.lands (lo hi : Nat) : Grow → Bool
   | .done _ => true
   | .read _ j p | .look _ j p => inside j && p.lands lo hi
-  | .require _ _ p | .put _ _ p | .bytes _ _ _ _ p | .raw _ _ _ p => p.lands lo hi
+  | .require _ _ p | .put _ _ p | .bytes _ _ _ _ p | .raw _ _ _ p | .part _ _ _ _ p | .reply _ _ _ _ p => p.lands lo hi
   | .fork _ a b => a.lands lo hi && b.lands lo hi
   | .loop h _ _ _ rest => h.ids.all inside && rest.lands lo hi
-  | .next _ _ => false
+  | .next _ _ | .leave _ _ => false
 where
   inside (j : Nat) := Nat.ble lo j && Nat.blt j hi
 
@@ -39,7 +39,7 @@ def Flow.lands (lo hi : Nat) (js : List Nat) : Flow → List Nat → Bool
   | .branch _ a b p, _ => a.lands lo hi [] [] && b.lands lo hi [] [] && p.lands lo hi js []
   | .choose _ a b, _ => a.lands lo hi js [] && b.lands lo hi js []
   | .loop h _ rest, _ => h.ids.all inside && rest.lands lo hi js []
-  | .built _ _ b _ o p, _ => b.lands lo hi && o.binds.all inside && (match o with | .ret => true | _ => p.lands lo hi js [])
+  | .built _ _ b _ o p, _ => b.lands lo hi && o.binds.all inside && (match o with | .ret | .revert => true | _ => p.lands lo hi js [])
   | .next _ _, _ => false
   | .revert _, _ | .buffer _ _, _ | .finish _, _ | .deploy _, _ | .destroys _, _ | .relay _, _ => true
 where
@@ -62,46 +62,43 @@ private theorem lands_carry : ∀ ids xs e, ids.all (Flow.lands.inside lo hi) = 
     simp only [List.all_cons,Bool.and_eq_true] at ok
     exact lands_carry js xs.tail _ ok.2 (step _ j _ ok.1 h)
 
-private theorem grow_lands (v cd) (ex : Extra) (full : ∀ e bs, z e → z (fill e bs)) : ∀ (p : Grow) (k k' : Tail) (e s),
-    p.lands lo hi = true → z e → (∀ e s, z e → k e s = k' e s) → p.eval v cd ex k e s = p.eval v cd ex k' e s
+private theorem grow_lands (v cd) (ex : Extra) (o : Tail) (full : ∀ e bs, z e → z (fill e bs)) : ∀ (p : Grow) (k k' : Tail) (e s),
+    p.lands lo hi = true → z e → (∀ e s, z e → k e s = k' e s) → p.run v cd ex o k e s = p.run v cd ex o k' e s
   | .done _,_,_,e,s,_,he,hk => hk e s he
   | .read _ _ p,k,k',e,s,h,he,hk => by
     simp only [Grow.lands,Bool.and_eq_true] at h
-    exact grow_lands v cd ex full p k k' _ s h.2 (step _ _ _ h.1 he) hk
+    exact grow_lands v cd ex o full p k k' _ s h.2 (step _ _ _ h.1 he) hk
   | .look _ _ p,k,k',e,s,h,he,hk => by
     simp only [Grow.lands,Bool.and_eq_true] at h
-    simp only [Grow.eval]
+    simp only [Grow.run]
     congr 1
     funext n
-    exact grow_lands v cd ex full p k k' _ s h.2 (step _ _ _ h.1 he) hk
+    exact grow_lands v cd ex o full p k k' _ s h.2 (step _ _ _ h.1 he) hk
   | .require _ _ p,k,k',e,s,h,he,hk => by
-    simp only [Grow.eval]
+    simp only [Grow.run]
     split
     · rfl
-    · exact grow_lands v cd ex full p k k' e s h he hk
+    · exact grow_lands v cd ex o full p k k' e s h he hk
   | .fork _ a b,k,k',e,s,h,he,hk => by
     simp only [Grow.lands,Bool.and_eq_true] at h
-    simp only [Grow.eval]
+    simp only [Grow.run]
     split
-    · exact grow_lands v cd ex full b k k' e s h.2 he hk
-    · exact grow_lands v cd ex full a k k' e s h.1 he hk
-  | .put _ _ p,k,k',e,s,h,he,hk | .bytes _ _ _ _ p,k,k',e,s,h,he,hk | .raw _ _ _ p,k,k',e,s,h,he,hk =>
-    grow_lands v cd ex full p k k' _ s h (full _ _ he) hk
+    · exact grow_lands v cd ex o full b k k' e s h.2 he hk
+    · exact grow_lands v cd ex o full a k k' e s h.1 he hk
+  | .put _ _ p,k,k',e,s,h,he,hk | .bytes _ _ _ _ p,k,k',e,s,h,he,hk | .raw _ _ _ p,k,k',e,s,h,he,hk
+  | .part _ _ _ _ p,k,k',e,s,h,he,hk =>
+    grow_lands v cd ex o full p k k' _ s h (full _ _ he) hk
+  | .reply _ _ _ _ p,k,k',e,s,h,he,hk => by
+    simp only [Grow.run]
+    split
+    · exact grow_lands v cd ex o full p k k' _ s h (full _ _ he) hk
+    · rfl
   | .loop l _ _ a p,k,k',e,s,h,he,hk => by
     simp only [Grow.lands,Head.ids,List.all_cons,Bool.and_eq_true] at h
-    simp only [Grow.eval,Head.evalB]
-    generalize v e l.count = n
-    suffices ∀ r ys bs s, _ = _ from this n _ _ s
-    intro r
-    induction r with
-    | zero =>
-      intro ys bs s
-      exact grow_lands v cd ex full p k k' _ s h.2 (full _ _ (lands_carry step l.js ys _ h.1.2 (step _ _ _ h.1.1 he))) hk
-    | succ r ih =>
-      intro ys bs s
-      exact congrArg (fun k => a.eval v cd ex (fun e' => k (l.js.map e'.word) (contents e')) _ s)
-        (funext fun ys => funext fun bs => funext (ih ys bs))
-  | .next _ _,_,_,_,_,h,_,_ => by cases h
+    have last (m ys bs) : p.run v cd ex o k (fill (l.env e m ys) bs) = p.run v cd ex o k' (fill (l.env e m ys) bs) := funext fun s =>
+      grow_lands v cd ex o full p k k' _ s h.2 (full _ _ (lands_carry step l.js ys _ h.1.2 (step _ _ _ h.1.1 he))) hk
+    simp only [Grow.run,Head.evalB,last]
+  | .next _ _,_,_,_,_,h,_,_ | .leave _ _,_,_,_,_,h,_,_ => by cases h
 
 /-- Two ways to go on that agree wherever `p` can lead are the same after it. -/
 theorem lands_eval (v cd) : ∀ (p : Flow) (ex : Extra) (js got : List Nat) (k k' : Tail) (e s), p.lands lo hi js got = true → z e →
@@ -195,12 +192,12 @@ theorem lands_eval (v cd) : ∀ (p : Flow) (ex : Extra) (js got : List Nat) (k k
     simp only [Flow.lands,Bool.and_eq_true] at h
     simp only [Flow.eval]
     -- The bytes come and go, so the ghost of `e` is put back before `z`.
-    refine grow_lands (z := fun a => z (refill a e.arr)) (fun a j x hj ha => step _ j x hj ha) v cd ex (fun _ _ ha => ha)
+    refine grow_lands (z := fun a => z (refill a e.arr)) (fun a j x hj ha => step _ j x hj ha) v cd ex _ (fun _ _ ha => ha)
       b _ _ _ s h.1.1 he fun a s ha => ?_
     have on (lp : p.lands lo hi js [] = true) (d a s) (ha : z (refill a e.arr)) :=
       lands_eval v cd p {ex with ret := d} js [] k k' (refill a e.arr) s lp ha nofun hk
     cases o with
-    | ret => rfl
+    | ret | revert => rfl
     | log ts =>
       simp only [Out.eval]
       split

@@ -1002,12 +1002,14 @@ theorem carry (l : c.Law A B rel P) : ∀ js qs xs {st st' e e'}, rel st e e' �
 
 end Pairing.Law
 
-/-- Tails that do the same after the steps, or after a turn. -/
-private def Goes {σ : Type} (rel : σ → Kernel.Env → Kernel.Env → Prop) (fin : σ → Bool) (k k' : Tail) :
+/-- Tails that do the same after the steps, or after a turn: `o` where it
+    leaves the loop and `k` where the next one follows. -/
+private def Goes {σ : Type} (rel : σ → Kernel.Env → Kernel.Env → Prop) (fin : σ → Bool) (o o' k k' : Tail) :
     Option (List Nat × List Nat) → Prop
   | none => ∀ st e e' s, fin st = true → rel st e e' → contents e = contents e' → k e s = k' e' s
   | some (us,vs) => us.Nodup ∧ vs.Nodup ∧ us.length = vs.length ∧
-      ∀ e e' s, us.map e.word = vs.map e'.word → contents e = contents e' → k e s = k' e' s
+      (∀ e e' s, us.map e.word = vs.map e'.word → contents e = contents e' → k e s = k' e' s) ∧
+      ∀ e e' s, us.map e.word = vs.map e'.word → contents e = contents e' → o e s = o' e' s
 
 private theorem assign_arr : ∀ (js xs : List Nat) (e : Kernel.Env), (assign e js xs).arr = e.arr
   | [],_,_ | _::_,[],_ => rfl
@@ -1019,13 +1021,13 @@ theorem Read.get_lt {cd s ex} {v : Nat → Nat} (q : Read) : q.get cd s ex v < W
     | exact Nat.lt_of_lt_of_le (Nat.mod_lt _ (by decide)) (by decide)
 
 theorem Grow.copies_ok {σ : Type} {c : Pairing σ} {A B : Kernel.Env → Nat → Nat} {rel : σ → Kernel.Env → Kernel.Env → Prop} {P : Nat → Prop}
-    (l : c.Law A B rel P) (fin : σ → Bool) (cd : TxCall) (ex : Extra) : ∀ (p b : Grow) turn st (k k' : Tail) e e' s,
-    p.copies c fin b turn st = true → rel st e e' → contents e = contents e' → Goes rel fin k k' turn →
-    p.eval A cd ex k e s = b.eval B cd ex k' e' s := by
+    (l : c.Law A B rel P) (fin : σ → Bool) (cd : TxCall) (ex : Extra) : ∀ (p b : Grow) turn st (o o' k k' : Tail) e e' s,
+    p.copies c fin b turn st = true → rel st e e' → contents e = contents e' → Goes rel fin o o' k k' turn →
+    p.run A cd ex o k e s = b.run B cd ex o' k' e' s := by
   intro p
   induction p with
   | done n =>
-    intro b turn st k k' e e' s h r eq go
+    intro b turn st o o' k k' e e' s h r eq go
     unfold copies at h
     split at h
     · obtain ⟨a,h⟩ := Bool.and_eq_true_iff.mp h
@@ -1034,7 +1036,7 @@ theorem Grow.copies_ok {σ : Type} {c : Pairing σ} {A B : Kernel.Env → Nat �
       | some _ => cases a
     · cases h
   | read q j p ih =>
-    intro b turn st k k' e e' s h r eq go
+    intro b turn st o o' k k' e e' s h r eq go
     unfold copies at h
     split at h
     · dsimp only at h
@@ -1043,13 +1045,13 @@ theorem Grow.copies_ok {σ : Type} {c : Pairing σ} {A B : Kernel.Env → Nat �
       have r : rel st e e' := by rw [← now]; exact known _
       clear known
       simp only [Bool.and_eq_true,decide_eq_true_eq,Option.any_eq_true] at h
-      obtain ⟨⟨rfl,has⟩,st',o,h⟩ := h
-      simp only [Grow.eval]
+      obtain ⟨⟨rfl,has⟩,st',bo,h⟩ := h
+      simp only [Grow.run]
       rw [read_map (l.all r has)]
-      exact ih _ _ _ _ _ _ _ _ h (l.both r o (l.words (Read.get_lt q))) eq go
+      exact ih _ _ _ _ _ _ _ _ _ _ h (l.both r bo (l.words (Read.get_lt q))) eq go
     · cases h
   | look q j p ih =>
-    intro b turn st k k' e e' s h r eq go
+    intro b turn st o o' k k' e e' s h r eq go
     unfold copies at h
     split at h
     · dsimp only at h
@@ -1058,12 +1060,12 @@ theorem Grow.copies_ok {σ : Type} {c : Pairing σ} {A B : Kernel.Env → Nat �
       have r : rel st e e' := by rw [← now]; exact known _
       clear known
       simp only [Bool.and_eq_true,decide_eq_true_eq,Option.any_eq_true] at h
-      obtain ⟨⟨rfl,has⟩,st',o,h⟩ := h
-      simp only [Grow.eval]
-      exact look_map (l.all r has) fun n lt => ih _ _ _ _ _ _ _ _ h (l.both r o (l.words lt)) eq go
+      obtain ⟨⟨rfl,has⟩,st',bo,h⟩ := h
+      simp only [Grow.run]
+      exact look_map (l.all r has) fun n lt => ih _ _ _ _ _ _ _ _ _ _ h (l.both r bo (l.words lt)) eq go
     · cases h
   | require i d p ih =>
-    intro b turn st k k' e e' s h r eq go
+    intro b turn st o o' k k' e e' s h r eq go
     unfold copies at h
     split at h
     · dsimp only at h
@@ -1073,14 +1075,14 @@ theorem Grow.copies_ok {σ : Type} {c : Pairing σ} {A B : Kernel.Env → Nat �
       clear known
       simp only [Bool.and_eq_true,decide_eq_true_eq] at h
       obtain ⟨⟨⟨rfl,rfl⟩,has⟩,h⟩ := h
-      simp only [Grow.eval]
+      simp only [Grow.run]
       rw [l.has r has]
       split
       · rfl
-      · exact ih _ _ _ _ _ _ _ _ h r eq go
+      · exact ih _ _ _ _ _ _ _ _ _ _ h r eq go
     · cases h
   | fork i p q ihp ihq =>
-    intro b turn st k k' e e' s h r eq go
+    intro b turn st o o' k k' e e' s h r eq go
     unfold copies at h
     split at h
     · dsimp only at h
@@ -1090,14 +1092,14 @@ theorem Grow.copies_ok {σ : Type} {c : Pairing σ} {A B : Kernel.Env → Nat �
       clear known
       simp only [Bool.and_eq_true,decide_eq_true_eq] at h
       obtain ⟨⟨⟨rfl,has⟩,hp⟩,hq⟩ := h
-      simp only [Grow.eval]
+      simp only [Grow.run]
       rw [l.has r has]
       split
-      · exact ihq _ _ _ _ _ _ _ _ hq r eq go
-      · exact ihp _ _ _ _ _ _ _ _ hp r eq go
+      · exact ihq _ _ _ _ _ _ _ _ _ _ hq r eq go
+      · exact ihp _ _ _ _ _ _ _ _ _ _ hp r eq go
     · cases h
   | put x _ p ih =>
-    intro b turn st k k' e e' s h r eq go
+    intro b turn st o o' k k' e e' s h r eq go
     unfold copies at h
     split at h
     · dsimp only at h
@@ -1107,12 +1109,12 @@ theorem Grow.copies_ok {σ : Type} {c : Pairing σ} {A B : Kernel.Env → Nat �
       clear known
       simp only [Bool.and_eq_true,decide_eq_true_eq] at h
       obtain ⟨⟨rfl,has⟩,h⟩ := h
-      simp only [Grow.eval]
+      simp only [Grow.run]
       rw [l.has r has,eq]
-      exact ih _ _ _ _ _ _ _ _ h (l.fill _ _ r) rfl go
+      exact ih _ _ _ _ _ _ _ _ _ _ h (l.fill _ _ r) rfl go
     · cases h
   | bytes off len _ _ p ih | raw off len _ p ih =>
-    intro b turn st k k' e e' s h r eq go
+    intro b turn st o o' k k' e e' s h r eq go
     unfold copies at h
     split at h
     · dsimp only at h
@@ -1122,12 +1124,44 @@ theorem Grow.copies_ok {σ : Type} {c : Pairing σ} {A B : Kernel.Env → Nat �
       clear known
       simp only [Bool.and_eq_true,decide_eq_true_eq] at h
       obtain ⟨⟨⟨⟨rfl,rfl⟩,ho⟩,hl⟩,h⟩ := h
-      simp only [Grow.eval]
+      simp only [Grow.run]
       rw [l.has r ho,l.has r hl,eq]
-      exact ih _ _ _ _ _ _ _ _ h (l.fill _ _ r) rfl go
+      exact ih _ _ _ _ _ _ _ _ _ _ h (l.fill _ _ r) rfl go
+    · cases h
+  | part n x _ _ p ih =>
+    intro b turn st o o' k k' e e' s h r eq go
+    unfold copies at h
+    split at h
+    · dsimp only at h
+      have known := fun zs => l.wants [x] zs r
+      generalize now : c.wants [x] _ _ = st at h
+      have r : rel st e e' := by rw [← now]; exact known _
+      clear known
+      simp only [Bool.and_eq_true,decide_eq_true_eq] at h
+      obtain ⟨⟨⟨rfl,rfl⟩,has⟩,h⟩ := h
+      simp only [Grow.run]
+      rw [l.has r has,eq]
+      exact ih _ _ _ _ _ _ _ _ _ _ h (l.fill _ _ r) rfl go
+    · cases h
+  | reply full len _ _ p ih =>
+    intro b turn st o o' k k' e e' s h r eq go
+    unfold copies at h
+    split at h
+    · dsimp only at h
+      have known := fun zs => l.wants [len] zs r
+      generalize now : c.wants [len] _ _ = st at h
+      have r : rel st e e' := by rw [← now]; exact known _
+      clear known
+      simp only [Bool.and_eq_true,decide_eq_true_eq] at h
+      obtain ⟨⟨⟨rfl,rfl⟩,has⟩,h⟩ := h
+      simp only [Grow.run]
+      rw [l.has r has,eq]
+      split
+      · exact ih _ _ _ _ _ _ _ _ _ _ h (l.fill _ _ r) rfl go
+      · rfl
     · cases h
   | loop h _ _ p q ihp ihq =>
-    intro b turn st k k' e e' s ok r eq go
+    intro b turn st o o' k k' e e' s ok r eq go
     unfold copies at ok
     split at ok
     · rename_i h' _ _ p' q'
@@ -1137,42 +1171,51 @@ theorem Grow.copies_ok {σ : Type} {c : Pairing σ} {A B : Kernel.Env → Nat �
       have r : rel st e e' := by rw [← now]; exact known _
       clear known
       simp only [Bool.and_eq_true,decide_eq_true_eq,Option.any_eq_true] at ok
-      obtain ⟨⟨⟨⟨none_,hc,hx,nd,nd',len⟩,sc⟩,sx⟩,st',o,cp,cq⟩ := ok
+      obtain ⟨⟨⟨⟨none_,hc,hx,nd,nd',len⟩,sc⟩,sx⟩,st',bo,cp,cq⟩ := ok
       cases turn with
       | some _ => cases none_
       | none =>
-      obtain ⟨st1,o1,o2⟩ := Option.bind_eq_some_iff.mp o
+      obtain ⟨st1,o1,o2⟩ := Option.bind_eq_some_iff.mp bo
       have env (m ys bs) (le : m ≤ A e h.count) : rel st' (fill (h.env e m ys) bs) (fill (h'.env e' m ys) bs) :=
         l.fill _ _ (l.carry _ _ _ (l.both r o1 (l.count r sc le)) o2)
-      simp only [Grow.eval,Head.evalB]
+      simp only [Grow.run,Head.evalB]
       rw [hc,← l.has r sc,hx,map_same (l.all r sx),eq]
       generalize A e h.count = n at env
       suffices ∀ r ys bs s, r ≤ n → _ = _ from this n _ _ s (Nat.le_refl _)
       intro r
       induction r with
-      | zero => intro ys bs s _; exact ihq _ _ _ _ _ _ _ _ cq (env n ys bs (Nat.le_refl _)) rfl go
+      | zero => intro ys bs s _; exact ihq _ _ _ _ _ _ _ _ _ _ cq (env n ys bs (Nat.le_refl _)) rfl go
       | succ r ih =>
         intro ys bs s le
-        refine ihp _ _ _ _ _ _ _ _ cp (env _ ys bs (Nat.sub_le _ _)) rfl ⟨nd,nd',len,fun e e' s w same => ?_⟩
-        show grow _ _ n r _ _ s = grow _ _ n r _ _ s
-        rw [w,same]
-        exact ih _ _ s (by omega)
+        refine ihp _ _ _ _ _ _ _ _ _ _ cp (env _ ys bs (Nat.sub_le _ _)) rfl ⟨nd,nd',len,fun e e' s w same => ?_,fun e e' s w same => ?_⟩
+        · show grow _ _ n r _ _ s = grow _ _ n r _ _ s
+          rw [w,same]
+          exact ih _ _ s (by omega)
+        · dsimp only
+          rw [w,same]
+          exact ihq _ _ _ _ _ _ _ _ _ _ cq (env _ _ _ (Nat.sub_le _ _)) rfl go
     · cases ok
-  | next js ys =>
-    intro b turn st k k' e e' s h r eq go
+  | next js ys | leave js ys =>
+    intro b turn st o o' k k' e e' s h r eq go
     unfold copies at h
     split at h
-    · dsimp only at h
+    · rename_i qs _ _ _
+      dsimp only at h
       have known := fun zs => l.wants ys zs r
       generalize now : c.wants ys _ _ = st at h
       have r : rel st e e' := by rw [← now]; exact known _
       clear known
       simp only [Bool.and_eq_true,decide_eq_true_eq] at h
       obtain ⟨⟨rfl,rfl,rfl,len⟩,has⟩ := h
-      obtain ⟨nd,nd',same,go⟩ := go
-      simp only [Grow.eval]
-      refine go _ _ s ?_ (by rw [contents,contents,assign_arr,assign_arr]; exact eq)
-      rw [map_same (l.all r has),map_assign nd (by simpa using len.symm),map_assign nd' (by simp; omega)]
+      obtain ⟨nd,nd',same,go,past⟩ := go
+      simp only [Grow.run]
+      have words : js.map (assign e js (ys.map (A e))).word = qs.map (assign e' qs ((ys.map (c.at_ st)).map (B e'))).word := by
+        rw [map_same (l.all r has),map_assign nd (by simpa using len.symm),map_assign nd' (by simp; omega)]
+      have bytes : contents (assign e js (ys.map (A e))) = contents (assign e' qs ((ys.map (c.at_ st)).map (B e'))) := by
+        rw [contents,contents,assign_arr,assign_arr]; exact eq
+      first
+        | exact go _ _ s words bytes
+        | exact past _ _ s words bytes
     · cases h
 
 theorem Pairing.built_ok {σ : Type} {c : Pairing σ} {A B : Kernel.Env → Nat → Nat} {rel : σ → Kernel.Env → Kernel.Env → Prop} {P : Nat → Prop}
@@ -1181,7 +1224,7 @@ theorem Pairing.built_ok {σ : Type} {c : Pairing σ} {A B : Kernel.Env → Nat 
     (same : ∀ d st e e' s, fin st = true → rel st e e' → k d e s = k' d e' s) :
     b.eval A cd ex (o.eval A cd ex (fun e => x.bytes (A e) ++ contents e) fun d e2 => k d (refill e2 e.arr)) (fill e []) s =
       b'.eval B cd ex (o'.eval B cd ex (fun e => x'.bytes (B e) ++ contents e) fun d e2 => k' d (refill e2 e'.arr)) (fill e' []) s := by
-  refine b.copies_ok l _ cd ex _ _ _ _ _ _ _ s ok (l.fill _ _ r) rfl fun st e1 e1' s h r eq => ?_
+  refine b.copies_ok l _ cd ex _ _ _ _ _ _ _ _ _ s ok (l.fill _ _ r) rfl fun st e1 e1' s h r eq => ?_
   dsimp only at h
   have known := fun zs => l.wants (x.args ++ o.args) zs r
   generalize now : c.wants (x.args ++ o.args) _ _ = st at h
@@ -1200,6 +1243,7 @@ theorem Pairing.built_ok {σ : Type} {c : Pairing σ} {A B : Kernel.Env → Nat 
   have lead := lead fun y m => all y (List.mem_append_left _ m)
   have outs : ∀ y ∈ o.args, _ := fun y m => all y (List.mem_append_right _ m)
   split at h
+  · simp only [Out.eval]; rw [lead,eq]
   · simp only [Out.eval]; rw [lead,eq]
   · rename_i ts _
     simp only [Bool.and_eq_true,decide_eq_true_eq] at h

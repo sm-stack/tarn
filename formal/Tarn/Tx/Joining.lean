@@ -4,6 +4,7 @@
    step has a proof, and the reader checks the whole. No syntax here. -/
 import Lean
 import Tarn.Tx.Join
+import Tarn.Tx.Written
 
 namespace Tarn.Tx.Joining
 open Lean Meta Surface
@@ -77,9 +78,9 @@ private partial def sizes (names : List Nat) (e : Expr) : Nat × Nat :=
       | _ => k
     | .none =>
       if let .bvar i := e.getAppFn then (0,names.getD i 0)
-      else if e.isAppOf ``Link.leave || e.isAppOf ``Link.settle || e.getAppFn.isFVar then (0,0)
+      else if e.isAppOf ``Link.leave || e.isAppOf ``Link.settle || e.isAppOf ``Link.ended || e.getAppFn.isFVar then (0,0)
       else if e.isAppOfArity ``Link.asked 3 || e.isAppOfArity ``Link.made 4 then add (1,1) (sizes names e.appArg!)
-      else if e.isAppOfArity ``Link.loop 5 then add (1,1) (add (sizes names (e.getArg! 3)) (sizes names e.appArg!))
+      else if e.isAppOfArity ``Link.loop 5 || e.isAppOfArity ``Link.filled 5 then add (1,1) (add (sizes names (e.getArg! 3)) (sizes names e.appArg!))
       else if e.isLambda then sizes names e else (1,1)
 
 /-- How many steps a source without its joins has more. -/
@@ -254,7 +255,8 @@ def settles (lane : Expr → MetaM (Option Expr)) (e : Expr) : MetaM (Option (Ex
       if has b || !a.isLambda then return gone
       return some (mkAppN body.getAppFn (body.getAppArgs.set! 2 (← within a)),none)
     | .none =>
-      if body.isAppOfArity ``Link.asked 3 || body.isAppOfArity ``Link.made 4 || body.isAppOfArity ``Link.loop 5 then
+      if body.isAppOfArity ``Link.asked 3 || body.isAppOfArity ``Link.made 4 || body.isAppOfArity ``Link.loop 5 ||
+          body.isAppOfArity ``Link.filled 5 then
         last body.appArg!
       else return gone
 

@@ -1047,28 +1047,49 @@ since the rules of `feed` and of the relay have code that depends on them.
 
 [Buffer](Buffer.lean) has the checker's rules. Memory from `base` on holds the
 bytes, and the graph has a node for their end. Each step adds to the end: a word,
-bytes of the calldata with zeros after them, the bytes alone, or a loop that adds
-a word a turn. No other write reaches `base` until RETURN, LOG, KECCAK256
-or a call takes the bytes, with the words of `Lead` before them. The end is below
-2^241 before each step, which a guard on each length gives.
+the last bytes of a word, bytes of the calldata or of a reply with zeros after
+them, the bytes alone, or a loop that adds a word a turn. No other write reaches
+`base` until RETURN, REVERT, LOG, KECCAK256 or a call takes the bytes, with the
+words of `Lead` before them. The end is below 2^241 before each step, which a
+guard on each length gives.
 `Flow.built` is all of this as one step of a flow. A second loop within the first
 one and ways that meet while the buffer is open have no rule.
 
-**From the source.** [Reader](Reader.lean) splits what is hashed, logged, sent or
-returned into words, bytes of the calldata and at most one list that a loop
-wrote, and proves with [Written](Written.lean) that the steps write the same
-bytes. [Export](Export.lean) gives each step a line, `Open`, `Put`, `PutBytes`,
-`PutRaw` and one such as `ReturnBytes(64,2,0)` for what takes them, with the
-base, how many words lie below it and whether a selector goes first. A method
-can say all of [tests/dynamic](../../../tests/dynamic/README.md). It cannot do
-this, and [Test/Tx/Written](../../Test/Tx/Written.lean) has the message of each:
+**Pieces.** `bytesOf n x` for `n` below 32 is an MSTORE of the word shifted up,
+and the end moves by `n`. What the MSTORE writes behind the piece is overwritten
+or not taken. The bytes of a reply are a RETURNDATACOPY of all of it. The reply
+is that of the last call, and `replySize` has to be read and bounded first.
 
-- Write a literal byte that is no word, or a list that a call answered with.
-  `Tx.relay` returns a whole reply.
+**A loop that stops early.** A turn may `break` before it adds its word. It goes
+to a JUMPDEST at the start of what follows the loop, with the stack that the
+last turn leaves there. The graph has `Quit` for it, with a value for each
+carried word, and `Grow.leave` is the step that the checker takes. A word made
+between the head and that test from what the loop carries belongs to one of the
+two ways, so each side makes its own.
+
+**From the source.** [Reader](Reader.lean) splits what is hashed, logged, sent,
+returned or reverted with into words, pieces of them, bytes of the calldata or
+of a reply and at most one list that a loop wrote, and proves with
+[Written](Written.lean) that the steps write the same bytes.
+[Export](Export.lean) gives each step a line, `Open`, `Put`, `PutBytes`,
+`PutRaw`, `PutReply`, `PutReplyRaw` and one such as `ReturnBytes(64,2,0)` for
+what takes them, with the base, how many words lie below it and whether a
+selector goes first. A method can say all of
+[tests/dynamic](../../../tests/dynamic/README.md) and
+[tests/pieces](../../../tests/pieces/README.md). It cannot do this, and
+[Test/Tx/Written](../../Test/Tx/Written.lean) has the message of each:
+
+- Write a number that is no byte, or a list of a reply that `replyBytes` does
+  not cut to its length. `Tx.relay` returns a whole reply.
+- Put another tail of `encoded` behind the bytes of a reply.
 - Put anything between or behind a list that a loop wrote, but words before it.
-- Leave such a loop early, add to the list in some turns only, or add more than
-  one word. `if` chooses the word: both arms add one.
+- Add to the list in some turns only, or add more than one word. `if` chooses
+  the word: both arms add one. A turn that has added its word cannot `break`:
+  it keeps in a variable what the next turn looks at first.
 - Store, log or call before the list is handed over. Reads are fine.
+- Write a list in a side of an `if` that is no join, where both sides return.
+  They are checked as two methods, and what was tested before the `if` is not
+  known in them. `join_after = 0` makes a join of it.
 - Write a list whose length nothing bounds. The source says
   `Core.req (decide (n < 2^64)) []` before the loop, as Solidity's decoder does
   for an array of the call. The search says so, since only it knows the path.

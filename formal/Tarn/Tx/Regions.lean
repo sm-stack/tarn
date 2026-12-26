@@ -37,8 +37,9 @@ private theorem Same.carry : ∀ (js xs : List Nat) {e e'}, Same ids e e' → Sa
 def Grow.apart (ids : List Nat) : Grow → Bool
   | .loop h _ _ a p => h.js.all (!elem · ids) && a.apart ids && p.apart ids
   | .fork _ a b => a.apart ids && b.apart ids
-  | .read _ _ p | .look _ _ p | .require _ _ p | .put _ _ p | .bytes _ _ _ _ p | .raw _ _ _ p => p.apart ids
-  | .done _ | .next _ _ => true
+  | .read _ _ p | .look _ _ p | .require _ _ p | .put _ _ p | .bytes _ _ _ _ p | .raw _ _ _ p
+  | .part _ _ _ _ p | .reply _ _ _ _ p => p.apart ids
+  | .done _ | .next _ _ | .leave _ _ => true
 
 /-- No loop carries one of the words. -/
 def Flow.apart (ids : List Nat) : Flow → Bool
@@ -85,53 +86,67 @@ private theorem turns {h : Head} {e e' : Kernel.Env} (hv : ∀ {e e'}, Same ids 
       exact ih _ s
   exact go _ _ _
 
-private theorem Grow.quiet_eval (hv : ∀ {e e'}, Same ids e e' → v e' = v e) (ex : Extra) : ∀ (p : Grow) (k k' : Tail),
-    p.apart ids = true → (∀ e e' s, Same ids e e' → k e s = k' e' s) →
-    ∀ e e' s, Same ids e e' → p.eval v cd ex k e s = p.eval v cd ex k' e' s
-  | .done _,_,_,_,hk,_,_,_,he => hk _ _ _ he
-  | .read _ _ p,k,k',h,hk,e,e',s,he => by
-    simp only [Grow.eval,hv he]
-    exact quiet_eval hv ex p k k' h hk _ _ _ (he.bind _ _)
-  | .look _ _ p,k,k',h,hk,e,e',s,he => by
-    simp only [Grow.eval,hv he]
+private theorem Grow.quiet_run (hv : ∀ {e e'}, Same ids e e' → v e' = v e) (ex : Extra) : ∀ (p : Grow) (o o' k k' : Tail),
+    p.apart ids = true → (∀ e e' s, Same ids e e' → o e s = o' e' s) → (∀ e e' s, Same ids e e' → k e s = k' e' s) →
+    ∀ e e' s, Same ids e e' → p.run v cd ex o k e s = p.run v cd ex o' k' e' s
+  | .done _,_,_,_,_,_,ho,hk,_,_,_,he => hk _ _ _ he
+  | .read _ _ p,o,o',k,k',h,ho,hk,e,e',s,he => by
+    simp only [Grow.run,hv he]
+    exact quiet_run hv ex p o o' k k' h ho hk _ _ _ (he.bind _ _)
+  | .look _ _ p,o,o',k,k',h,ho,hk,e,e',s,he => by
+    simp only [Grow.run,hv he]
     congr 1
     funext n
-    exact quiet_eval hv ex p k k' h hk _ _ _ (he.bind _ _)
-  | .require _ _ p,k,k',h,hk,e,e',s,he => by
-    simp only [Grow.eval,hv he]
+    exact quiet_run hv ex p o o' k k' h ho hk _ _ _ (he.bind _ _)
+  | .require _ _ p,o,o',k,k',h,ho,hk,e,e',s,he => by
+    simp only [Grow.run,hv he]
     split
     · rfl
-    · exact quiet_eval hv ex p k k' h hk _ _ _ he
-  | .fork _ a b,k,k',h,hk,e,e',s,he => by
+    · exact quiet_run hv ex p o o' k k' h ho hk _ _ _ he
+  | .fork _ a b,o,o',k,k',h,ho,hk,e,e',s,he => by
     simp only [Grow.apart,Bool.and_eq_true] at h
-    simp only [Grow.eval,hv he]
+    simp only [Grow.run,hv he]
     split
-    · exact quiet_eval hv ex b k k' h.2 hk _ _ _ he
-    · exact quiet_eval hv ex a k k' h.1 hk _ _ _ he
-  | .put _ _ p,k,k',h,hk,e,e',s,he | .bytes _ _ _ _ p,k,k',h,hk,e,e',s,he | .raw _ _ _ p,k,k',h,hk,e,e',s,he => by
-    simp only [Grow.eval,hv he]
+    · exact quiet_run hv ex b o o' k k' h.2 ho hk _ _ _ he
+    · exact quiet_run hv ex a o o' k k' h.1 ho hk _ _ _ he
+  | .put _ _ p,o,o',k,k',h,ho,hk,e,e',s,he | .bytes _ _ _ _ p,o,o',k,k',h,ho,hk,e,e',s,he | .raw _ _ _ p,o,o',k,k',h,ho,hk,e,e',s,he
+  | .part _ _ _ _ p,o,o',k,k',h,ho,hk,e,e',s,he => by
+    simp only [Grow.run,hv he]
     rw [show contents e' = contents e by obtain ⟨f,rfl,_⟩ := he; rfl]
-    exact quiet_eval hv ex p k k' h hk _ _ _ (same_fill he _)
-  | .loop h _ _ a p,k,k',ok,hk,e,e',s,he => by
+    exact quiet_run hv ex p o o' k k' h ho hk _ _ _ (same_fill he _)
+  | .reply _ _ _ _ p,o,o',k,k',h,ho,hk,e,e',s,he => by
+    simp only [Grow.run,hv he]
+    rw [show contents e' = contents e by obtain ⟨f,rfl,_⟩ := he; rfl]
+    split
+    · exact quiet_run hv ex p o o' k k' h ho hk _ _ _ (same_fill he _)
+    · rfl
+  | .loop h _ _ a p,o,o',k,k',ok,ho,hk,e,e',s,he => by
     simp only [Grow.apart,Bool.and_eq_true] at ok
-    simp only [Grow.eval,Head.evalB,hv he]
+    simp only [Grow.run,Head.evalB,hv he]
     rw [show contents e' = contents e by obtain ⟨f,rfl,_⟩ := he; rfl]
+    have last (m ys bs s) := quiet_run hv ex p o o' k k' ok.2 ho hk _ _ s (same_fill (Same.carry h.js ys (he.bind h.i m)) bs)
+    have words {a b : Kernel.Env} (same : Same ids a b) : h.js.map a.word = h.js.map b.word := List.map_congr_left fun j m =>
+      (same.word (out (by simpa using List.all_eq_true.mp ok.1.1 j m))).symm
+    have bytes {a b : Kernel.Env} (same : Same ids a b) : contents b = contents a := by obtain ⟨f,rfl,_⟩ := same; rfl
     generalize v e h.count = n
     suffices ∀ r ys bs s, _ = _ from this n _ _ s
     intro r
     induction r with
-    | zero => intro ys bs s; exact quiet_eval hv ex p k k' ok.2 hk _ _ s (same_fill (Same.carry _ _ (he.bind _ _)) _)
+    | zero => intro ys bs s; exact last _ _ _ s
     | succ r ih =>
       intro ys bs s
-      refine quiet_eval hv ex a _ _ ok.1.2 (fun a b s same => ?_) _ _ s (same_fill (Same.carry _ _ (he.bind _ _)) _)
-      have words : h.js.map a.word = h.js.map b.word := List.map_congr_left fun j m =>
-        (same.word (out (by simpa using List.all_eq_true.mp ok.1.1 j m))).symm
-      show grow _ _ n r _ _ s = grow _ _ n r _ _ s
-      rw [words,show contents b = contents a by obtain ⟨f,rfl,_⟩ := same; rfl]
-      exact ih _ _ s
-  | .next _ _,_,_,_,hk,_,_,_,he => by
-    simp only [Grow.eval,hv he]
+      refine quiet_run hv ex a _ _ _ _ ok.1.2 (fun a b s same => ?_) (fun a b s same => ?_) _ _ s (same_fill (Same.carry _ _ (he.bind _ _)) _)
+      · rw [words same,bytes same]
+        exact last _ _ _ s
+      · show grow _ _ n r _ _ s = grow _ _ n r _ _ s
+        rw [words same,bytes same]
+        exact ih _ _ s
+  | .next _ _,_,_,_,_,_,ho,hk,_,_,_,he => by
+    simp only [Grow.run,hv he]
     exact hk _ _ _ (he.assign _ _)
+  | .leave _ _,_,_,_,_,_,ho,hk,_,_,_,he => by
+    simp only [Grow.run,hv he]
+    exact ho _ _ _ (he.assign _ _)
 
 /-- A flow does the same where words differ that no node reads. -/
 theorem quiet_eval (hv : ∀ {e e'}, Same ids e e' → v e' = v e) : ∀ (p : Flow) (ex : Extra) (k k' : Tail),
@@ -201,14 +216,14 @@ theorem quiet_eval (hv : ∀ {e e'}, Same ids e e' → v e' = v e) : ∀ (p : Fl
   | .built _ _ b l o p,ex,k,k',h,hk,e,e',s,he => by
     simp only [Flow.apart,Bool.and_eq_true] at h
     simp only [Flow.eval]
-    refine b.quiet_eval hv ex _ _ h.1 (fun a a' s same => ?_) _ _ s (same_fill he _)
+    refine b.quiet_run hv ex _ _ _ _ h.1 (fun _ _ _ _ => rfl) (fun a a' s same => ?_) _ _ s (same_fill he _)
     have on (d) {c c' s} (it : Same ids c c') : p.eval v cd {ex with ret := d} k (refill c e.arr) s =
         p.eval v cd {ex with ret := d} k' (refill c' e'.arr) s := by
       rw [show e'.arr = e.arr by obtain ⟨f,rfl,_⟩ := he; rfl]
       exact quiet_eval hv p _ k k' h.2 hk _ _ _ (same_refill it _)
     have bytes : contents a' = contents a := by obtain ⟨f,rfl,_⟩ := same; rfl
     cases o with
-    | ret => simp only [Out.eval,hv same]; rw [bytes]
+    | ret | revert => simp only [Out.eval,hv same]; rw [bytes]
     | log ts =>
       simp only [Out.eval,hv same]
       rw [bytes]
