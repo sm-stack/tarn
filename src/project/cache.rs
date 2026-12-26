@@ -104,7 +104,9 @@ pub(super) fn files(dir: &Path) -> Result<Vec<PathBuf>> {
 }
 
 // Pin layout witnesses to the same checker and generator as trial exports.
-// Project edits preserving the graph can still reuse the layout.
+// Project edits preserving the graph can still reuse the layout. A trial past
+// the limit on its work is kept as well, since the limit is in the key and the
+// work is the same on every machine. No other failure is.
 pub(super) fn layout(cmd: &mut Command, library: Option<&Key>) -> Result<Vec<u8>> {
     keep::started(cmd);
     let out = PathBuf::from(cmd.get_args().nth(2).unwrap());
@@ -131,7 +133,14 @@ pub(super) fn layout(cmd: &mut Command, library: Option<&Key>) -> Result<Vec<u8>
     for arg in args {
         key.add(arg.as_encoded_bytes());
     }
-    let parent = Path::new("cache/layout");
+    stored(Path::new("cache/layout"), &key, &out, || run(cmd))
+}
+
+/// The file that stands for a trial past its limit, with its diagnostic.
+const PAST: &str = "past";
+
+/// The files that `run` leaves in `out`, from the entry of `key` if it is there.
+fn stored(parent: &Path, key: &Key, out: &Path, run: impl FnOnce() -> Result<Vec<u8>>) -> Result<Vec<u8>> {
     let root = parent.join(key.digest());
     let stamp = root.join("digest");
     let data = root.join("data");
@@ -144,28 +153,46 @@ pub(super) fn layout(cmd: &mut Command, library: Option<&Key>) -> Result<Vec<u8>
         Ok(sum)
     };
     if digest(&data).is_ok_and(|sum| sum.matches(&stamp)) {
-        fs::create_dir_all(&out)?;
+        if let Ok(error) = fs::read_to_string(data.join(PAST)) {
+            keep::failed(out, &error);
+            return Err(error.into());
+        }
+        fs::create_dir_all(out)?;
         for file in files(&data)? {
             fs::copy(&file, out.join(file.file_name().unwrap()))?;
         }
         return Ok(vec![]);
     }
-    let log = run(cmd)?;
+    let save = |fill: &dyn Fn(&Path) -> Result<()>| -> Result<()> {
+        fs::create_dir_all(parent)?;
+        let tmp = tempfile::tempdir_in(parent)?;
+        let dir = tmp.path().join("data");
+        fs::create_dir(&dir)?;
+        fill(&dir)?;
+        digest(&dir)?.save(&tmp.path().join("digest"))?;
+        replace(tmp, &root)
+    };
+    let log = match run() {
+        Ok(log) => log,
+        Err(e) => {
+            if let Some(past) = optimize::past_limit(&e.to_string()) {
+                save(&|dir| Ok(fs::write(dir.join(PAST), &past)?))?;
+            }
+            return Err(e);
+        }
+    };
     if !["code.hex", "code-loop.hex", "code.obj", "code-loop.obj"]
         .iter()
         .any(|name| out.join(name).is_file())
     {
         return Ok(log);
     }
-    fs::create_dir_all(parent)?;
-    let tmp = tempfile::tempdir_in(parent)?;
-    let dir = tmp.path().join("data");
-    fs::create_dir(&dir)?;
-    for file in files(&out)? {
-        fs::copy(&file, dir.join(file.file_name().unwrap()))?;
-    }
-    digest(&dir)?.save(&tmp.path().join("digest"))?;
-    replace(tmp, &root)?;
+    save(&|dir| {
+        for file in files(out)? {
+            fs::copy(&file, dir.join(file.file_name().unwrap()))?;
+        }
+        Ok(())
+    })?;
     Ok(log)
 }
 
@@ -215,6 +242,35 @@ mod tests {
         assert!(!key(b"fast").matches(&stamp));
         fs::remove_file(dir.join("other")).unwrap();
         assert!(!key(b"fast").matches(&stamp));
+    }
+
+    #[test]
+    fn of_the_failures_only_one_past_the_limit_is_kept() {
+        // Arrange
+        let tmp = tempfile::tempdir().unwrap();
+        let ask = |parent: &str, rule: &str| {
+            let mut ran = false;
+            let error = stored(&tmp.path().join(parent), &Key::default(), &tmp.path().join("out"), || {
+                ran = true;
+                Err(format!("\"tarn\" failed\n{}\n", optimize::refusal("layout", rule, "after 7")).into())
+            }).unwrap_err().to_string();
+            (ran, error)
+        };
+
+        // Act
+        let (first, again) = (ask("a", crate::EFFORT), ask("a", crate::EFFORT));
+        let other = [ask("b", "objects"), ask("b", "objects")];
+
+        // Assert: it reads the same from the cache.
+        assert!(first.0 && !again.0);
+        assert!(optimize::past_limit(&again.1).is_some());
+        assert_eq!(optimize::past_limit(&first.1), optimize::past_limit(&again.1));
+        assert!(other[0].0 && other[1].0);
+
+        // A damaged entry is no answer.
+        let entry = fs::read_dir(tmp.path().join("a")).unwrap().next().unwrap().unwrap().path();
+        fs::write(entry.join("data").join(PAST), "changed").unwrap();
+        assert!(ask("a", crate::EFFORT).0);
     }
 
     #[test]
