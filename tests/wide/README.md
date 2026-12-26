@@ -54,61 +54,60 @@ of the first table are samples, one a second. For `Statements` at 32 methods
 `time -l` gives 3,347,922,944 bytes, which is 3,193 MB or 3.35 GB, where the
 samples had 3,174 MB.
 
-## A hybrid table
+## In the order of the build
 
-The same 32 methods with `hybrid 4` after the list, which asks for the first
-four in order and finds the other 28 by halves of their selectors. Gas of one
-call each in revm under Osaka, with 21,000 and the calldata and before
-refunds, in the order of the list. Both runtimes gave the same answer to each:
+From 14 methods on a build finds each by halves of the selectors, whatever the
+order of the list ([ask.rs](../../src/project/ask.rs)). Here that is 15 forks
+with leaves of two. Gas of one call each in revm under Osaka, with 21,000 and
+the calldata and before refunds, beside a code that asks in the order of the
+list. Both runtimes gave the same answer to each:
 
-| Method | Ends | In order | `hybrid 4` |
+| Method | Ends | In the order of the list | By halves |
 | --- | --- | ---: | ---: |
-| `supply` | ok | 23,255 | 23,255 |
-| `sharesOf` | ok | 23,499 | 23,499 |
-| `raiseCap` | ok | 28,509 | 28,509 |
-| `lowerFloor` | ok | 28,531 | 28,531 |
-| `transfer` | ok | 33,519 | 33,586 (+67) |
-| `approve` | ok | 28,477 | 28,524 (+47) |
-| `withdraw` | reverts | 33,382 | 33,406 (+24) |
-| `sum` | ok | 22,437 | 22,462 (+25) |
-| `creditOf` | ok | 23,653 | 23,633 (-20) |
-| `allowance` | ok | 23,896 | 23,874 (-22) |
-| `setFee` | reverts | 27,937 | 27,894 (-43) |
-| `spend` | reverts | 27,954 | 27,891 (-63) |
-| `mint` | ok | 35,774 | 35,688 (-86) |
-| `transferFrom` | ok | 34,244 | 34,154 (-90) |
-| `deposit` | ok | 25,314 | 25,183 (-131) |
-| `creditAll` | ok | 52,664 | 52,526 (-138) |
-| `votesOf` | ok | 23,829 | 23,655 (-174) |
-| `quota` | ok | 23,629 | 23,432 (-197) |
-| `raiseQuota` | ok | 32,284 | 32,083 (-201) |
-| `setDelay` | ok | 30,343 | 30,103 (-240) |
-| `vote` | ok | 30,593 | 30,331 (-262) |
-| `stake` | ok | 33,626 | 33,341 (-285) |
-| `pay` | reverts | 60,943 | 60,654 (-289) |
-| `voteAll` | ok | 54,976 | 54,653 (-323) |
-| `stakeOf` | ok | 24,005 | 23,673 (-332) |
-| `limits` | ok | 28,032 | 27,678 (-354) |
-| `setRate` | ok | 31,173 | 30,797 (-376) |
-| `refund` | ok | 30,353 | 29,937 (-416) |
-| `burn` | ok | 36,130 | 35,709 (-421) |
-| `unstake` | ok | 33,799 | 33,355 (-444) |
-| `ask` | reverts | 25,298 | 24,833 (-465) |
-| `count` | ok | 31,505 | 31,022 (-483) |
-| none, `0x00000001` | reverts | 21,765 | 21,279 (-486) |
-| none, `0x7fffffff` | reverts | 21,801 | 21,314 (-487) |
-| none, `0xffffffff` | reverts | 21,801 | 21,312 (-489) |
+| `supply` | ok | 23,255 | 23,347 (+92) |
+| `sharesOf` | ok | 23,727 | 23,793 (+66) |
+| `raiseCap` | ok | 28,509 | 28,555 (+46) |
+| `lowerFloor` | ok | 28,531 | 28,573 (+42) |
+| `transfer` | ok | 33,747 | 33,749 (+2) |
+| `approve` | ok | 28,705 | 28,708 (+3) |
+| `withdraw` | ok | 33,372 | 33,331 (-41) |
+| `sum` | ok | 22,910 | 22,910 |
+| `creditOf` | ok | 23,881 | 23,795 (-86) |
+| `allowance` | ok | 24,352 | 24,243 (-109) |
+| `setFee` | ok | 32,915 | 32,784 (-131) |
+| `spend` | reverts | 27,954 | 27,803 (-151) |
+| `mint` | ok | 36,002 | 35,828 (-174) |
+| `transferFrom` | ok | 39,500 | 39,322 (-178) |
+| `deposit` | ok | 28,114 | 27,895 (-219) |
+| `creditAll` | ok | 36,020 | 35,794 (-226) |
+| `votesOf` | ok | 24,057 | 23,813 (-244) |
+| `quota` | ok | 23,629 | 23,362 (-267) |
+| `raiseQuota` | ok | 32,284 | 31,979 (-305) |
+| `setDelay` | ok | 30,343 | 30,015 (-328) |
+| `vote` | ok | 30,821 | 30,483 (-338) |
+| `stake` | ok | 33,626 | 33,253 (-373) |
+| `pay` | ok | 63,674 | 63,298 (-376) |
+| `voteAll` | ok | 38,332 | 37,921 (-411) |
+| `stakeOf` | ok | 24,233 | 23,813 (-420) |
+| `limits` | ok | 28,032 | 27,590 (-442) |
+| `setRate` | ok | 31,173 | 30,710 (-463) |
+| `refund` | ok | 30,353 | 29,849 (-504) |
+| `burn` | ok | 36,358 | 35,849 (-509) |
+| `unstake` | ok | 33,799 | 33,267 (-532) |
+| `ask` | reverts | 25,026 | 24,473 (-553) |
+| `count` | ok | 31,961 | 31,392 (-569) |
+| none, `0x00000001` | reverts | 21,765 | 21,192 (-573) |
+| none, `0x7fffffff` | reverts | 21,801 | 21,226 (-575) |
+| none, `0xffffffff` | reverts | 21,801 | 21,224 (-577) |
 
-The first four cost what they did. The next four cost up to 67 more: in order
-they meet few tests, and the comparisons are more than those. From the ninth on
-each costs less, and a selector of no method saves the most, where 32 tests
-become a few. A method after the first four can lose by it, so those called
-most belong in the first `k`.
+The first six of the list pay up to 92 more: in order they meet few tests, and
+the comparisons are more than those. From the ninth on each costs less, and a
+selector of no method saves the most, where 32 tests become a few. A method
+that is called more than the others has a weight in `Tarn.toml` for that, and
+is asked for before the first comparison.
 
-The runtime grows from 3,372 to 3,477 bytes. Those 105 bytes cost 21,000 gas
-once under Osaka and 160,650 under Glamsterdam.
-
-`Statements` was built twice for each, in turn, with one thread: 58.3 s and
-50.4 s in order against 52.4 s and 52.1 s, with peaks of 3,315 and 3,348
-against 3,412 and 3,437 million bytes. [tests/hybrid](../hybrid/README.md) is
+The runtime grows from 3,372 to 3,537 bytes. Those 165 bytes cost 33,000 gas
+once under Osaka and 252,450 under Glamsterdam. Over calls spread evenly over
+the methods the mean call saves 241 gas, so they are paid back after 138 calls
+under Osaka and 1,050 under Glamsterdam. [tests/hybrid](../hybrid/README.md) is
 the smaller table that `make check` runs in revm.

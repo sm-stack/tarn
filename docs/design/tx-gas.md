@@ -34,94 +34,98 @@ that costs more is listed below the table, also one within the 16.
 `make check-tx` ends with it, and an optimization goes in only if it passes.
 Build the projects first.
 
+The order in which a table asks for its methods is outside that rule: the build
+[chooses it](../../formal/Tarn/Tx/DESIGN.md) for the whole table, and a method can
+[cost more](#what-the-order-of-the-table-costs) than in the order of the source.
+
 | Project | Path | Ends | Osaka | Glamsterdam |
 | --- | --- | --- | --- | --- |
-| erc20 | creation transaction | ok | 313041 | 1899309 |
-| erc20 | transfer, new holder | ok | 29267 | 124487 |
-| erc20 | transfer, old holder | ok | 12167 | 26567 |
-| erc20 | transfer, to the sender | ok | 7367 | 14567 |
-| erc20 | transfer, all of it | ok | 12167 | 26567 |
-| erc20 | transfer, too much | reverts | 2410 | 2410 |
-| erc20 | approve, new | ok | 24227 | 112147 |
-| erc20 | approve, again | ok | 7127 | 14227 |
-| erc20 | transferFrom, new holder | ok | 34516 | 136936 |
-| erc20 | transferFrom, old holder | ok | 17416 | 39016 |
-| erc20 | transferFrom, over the allowance | reverts | 2562 | 2562 |
-| erc20 | approve, infinite | ok | 7127 | 14227 |
-| erc20 | transferFrom, infinite | ok | 14487 | 28887 |
-| erc20 | transferFrom, infinite, too much | reverts | 4730 | 4730 |
-| erc20 | totalSupply | ok | 2203 | 2203 |
-| erc20 | balanceOf | ok | 2308 | 2308 |
+| erc20 | creation transaction | ok | 318665 | 1939519 |
+| erc20 | transfer, new holder | ok | 29259 | 124479 |
+| erc20 | transfer, old holder | ok | 12159 | 26559 |
+| erc20 | transfer, to the sender | ok | 7359 | 14559 |
+| erc20 | transfer, all of it | ok | 12159 | 26559 |
+| erc20 | transfer, too much | reverts | 2406 | 2406 |
+| erc20 | approve, new | ok | 24163 | 112083 |
+| erc20 | approve, again | ok | 7063 | 14163 |
+| erc20 | transferFrom, new holder | ok | 34451 | 136871 |
+| erc20 | transferFrom, old holder | ok | 17351 | 38951 |
+| erc20 | transferFrom, over the allowance | reverts | 2497 | 2497 |
+| erc20 | approve, infinite | ok | 7063 | 14163 |
+| erc20 | transferFrom, infinite | ok | 14422 | 28822 |
+| erc20 | transferFrom, infinite, too much | reverts | 4665 | 4665 |
+| erc20 | totalSupply | ok | 2226 | 2226 |
+| erc20 | balanceOf | ok | 2309 | 2309 |
 | erc20 | allowance | ok | 2409 | 2409 |
-| erc20 | name | ok | 260 | 260 |
-| erc20 | symbol | ok | 282 | 282 |
-| erc20 | decimals | ok | 276 | 276 |
-| erc20 | initialize, a second time | reverts | 2211 | 2211 |
-| erc20 | unknown selector | reverts | 239 | 239 |
-| erc20 | a byte short | reverts | 177 | 177 |
-| erc20 | value where none is taken | reverts | 177 | 177 |
-| erc20 | initialize | ok | 68282 | 332142 |
-| vault | creation transaction | ok | 253964 | 1584680 |
-| vault | deposit, first | ok | 49692 | 232832 |
-| vault | deposit, later | ok | 15492 | 36992 |
-| vault | deposit, the same words | ok | 12692 | 26992 |
-| vault | deposit, over the cap | reverts | 12581 | 26881 |
-| vault | deposit, a sum past 256 bits | reverts | 5329 | 12529 |
-| vault | setOwner | ok | 5228 | 12428 |
-| vault | setFee | ok | 6685 | 13885 |
-| vault | setPaused | ok | 5259 | 12459 |
-| vault | deposit, paused | reverts | 2338 | 2338 |
-| vault | setOwner, by another | reverts | 207 | 207 |
-| vault | setFee, by another | reverts | 233 | 233 |
-| vault | setPaused, by another | reverts | 229 | 229 |
-| vault | admin | ok | 107 | 107 |
-| vault | cap | ok | 123 | 123 |
-| vault | fields | ok | 6583 | 6583 |
-| vault | unknown selector | reverts | 176 | 176 |
-| vault | a byte short | reverts | 202 | 202 |
-| vault | value where none is taken | reverts | 202 | 202 |
-| permit | creation transaction | ok | 302251 | 1867105 |
-| permit | permit, expired | reverts | 279 | 279 |
-| permit | permit, another signer | reverts | 6040 | 6040 |
-| permit | permit | ok | 50072 | 226012 |
-| permit | permit, used | reverts | 6040 | 6040 |
-| permit | transferFrom, new holder | ok | 34496 | 136916 |
-| permit | transferFrom, old holder | ok | 17396 | 38996 |
-| permit | transferFrom, to the owner | ok | 12596 | 26996 |
-| permit | transferFrom, over the allowance | reverts | 2538 | 2538 |
-| permit | totalSupply | ok | 2187 | 2187 |
-| permit | balanceOf | ok | 2292 | 2292 |
+| erc20 | name | ok | 170 | 170 |
+| erc20 | symbol | ok | 169 | 169 |
+| erc20 | decimals | ok | 167 | 167 |
+| erc20 | initialize, a second time | reverts | 2255 | 2255 |
+| erc20 | unknown selector | reverts | 109 | 109 |
+| erc20 | a byte short | reverts | 173 | 173 |
+| erc20 | value where none is taken | reverts | 173 | 173 |
+| erc20 | initialize | ok | 68326 | 332186 |
+| vault | creation transaction | ok | 253748 | 1583134 |
+| vault | deposit, first | ok | 49626 | 232766 |
+| vault | deposit, later | ok | 15426 | 36926 |
+| vault | deposit, the same words | ok | 12626 | 26926 |
+| vault | deposit, over the cap | reverts | 12515 | 26815 |
+| vault | deposit, a sum past 256 bits | reverts | 5263 | 12463 |
+| vault | setOwner | ok | 5207 | 12407 |
+| vault | setFee | ok | 6638 | 13838 |
+| vault | setPaused | ok | 5234 | 12434 |
+| vault | deposit, paused | reverts | 2272 | 2272 |
+| vault | setOwner, by another | reverts | 186 | 186 |
+| vault | setFee, by another | reverts | 186 | 186 |
+| vault | setPaused, by another | reverts | 204 | 204 |
+| vault | admin | ok | 151 | 151 |
+| vault | cap | ok | 146 | 146 |
+| vault | fields | ok | 6562 | 6562 |
+| vault | unknown selector | reverts | 111 | 111 |
+| vault | a byte short | reverts | 136 | 136 |
+| vault | value where none is taken | reverts | 136 | 136 |
+| permit | creation transaction | ok | 306363 | 1896493 |
+| permit | permit, expired | reverts | 229 | 229 |
+| permit | permit, another signer | reverts | 5990 | 5990 |
+| permit | permit | ok | 50022 | 225962 |
+| permit | permit, used | reverts | 5990 | 5990 |
+| permit | transferFrom, new holder | ok | 34431 | 136851 |
+| permit | transferFrom, old holder | ok | 17331 | 38931 |
+| permit | transferFrom, to the owner | ok | 12531 | 26931 |
+| permit | transferFrom, over the allowance | reverts | 2473 | 2473 |
+| permit | totalSupply | ok | 2210 | 2210 |
+| permit | balanceOf | ok | 2315 | 2315 |
 | permit | allowance | ok | 2398 | 2398 |
-| permit | nonces | ok | 2336 | 2336 |
-| permit | DOMAIN_SEPARATOR | ok | 294 | 294 |
-| permit | unknown selector | reverts | 179 | 179 |
-| permit | a byte short | reverts | 244 | 244 |
-| permit | value where none is taken | reverts | 244 | 244 |
-| erc721 | creation transaction | ok | 204323 | 1284735 |
-| erc721 | mint, new holder | ok | 46550 | 222590 |
-| erc721 | mint, old holder | ok | 29450 | 124670 |
-| erc721 | mint, by another | reverts | 244 | 244 |
-| erc721 | mint, a second time | reverts | 2460 | 2460 |
-| erc721 | mint, to nobody | reverts | 264 | 264 |
-| erc721 | transferFrom, by the owner | ok | 36843 | 139263 |
-| erc721 | transferFrom, to the owner | ok | 12143 | 19343 |
-| erc721 | approve | ok | 26433 | 114353 |
-| erc721 | approve, by another | reverts | 2385 | 2385 |
-| erc721 | approve, no token | reverts | 2361 | 2361 |
-| erc721 | getApproved | ok | 4479 | 4479 |
-| erc721 | transferFrom, by another | reverts | 4653 | 4653 |
-| erc721 | transferFrom, approved | ok | 22543 | 51343 |
-| erc721 | transferFrom, not the owner | reverts | 2428 | 2428 |
-| erc721 | transferFrom, to nobody | reverts | 2448 | 2448 |
-| erc721 | transferFrom, no token | reverts | 2407 | 2407 |
-| erc721 | ownerOf | ok | 2298 | 2298 |
-| erc721 | ownerOf, no token | reverts | 2291 | 2291 |
-| erc721 | getApproved, no token | reverts | 2310 | 2310 |
-| erc721 | balanceOf | ok | 2286 | 2286 |
-| erc721 | balanceOf, nobody | reverts | 109 | 109 |
-| erc721 | unknown selector | reverts | 151 | 151 |
-| erc721 | a byte short | reverts | 201 | 201 |
-| erc721 | value where none is taken | reverts | 201 | 201 |
+| permit | nonces | ok | 2333 | 2333 |
+| permit | DOMAIN_SEPARATOR | ok | 251 | 251 |
+| permit | unknown selector | reverts | 114 | 114 |
+| permit | a byte short | reverts | 179 | 179 |
+| permit | value where none is taken | reverts | 179 | 179 |
+| erc721 | creation transaction | ok | 206039 | 1297091 |
+| erc721 | mint, new holder | ok | 46506 | 222546 |
+| erc721 | mint, old holder | ok | 29406 | 124626 |
+| erc721 | mint, by another | reverts | 200 | 200 |
+| erc721 | mint, a second time | reverts | 2416 | 2416 |
+| erc721 | mint, to nobody | reverts | 220 | 220 |
+| erc721 | transferFrom, by the owner | ok | 36818 | 139238 |
+| erc721 | transferFrom, to the owner | ok | 12118 | 19318 |
+| erc721 | approve | ok | 26412 | 114332 |
+| erc721 | approve, by another | reverts | 2364 | 2364 |
+| erc721 | approve, no token | reverts | 2340 | 2340 |
+| erc721 | getApproved | ok | 4458 | 4458 |
+| erc721 | transferFrom, by another | reverts | 4628 | 4628 |
+| erc721 | transferFrom, approved | ok | 22518 | 51318 |
+| erc721 | transferFrom, not the owner | reverts | 2403 | 2403 |
+| erc721 | transferFrom, to nobody | reverts | 2423 | 2423 |
+| erc721 | transferFrom, no token | reverts | 2382 | 2382 |
+| erc721 | ownerOf | ok | 2320 | 2320 |
+| erc721 | ownerOf, no token | reverts | 2313 | 2313 |
+| erc721 | getApproved, no token | reverts | 2289 | 2289 |
+| erc721 | balanceOf | ok | 2308 | 2308 |
+| erc721 | balanceOf, nobody | reverts | 131 | 131 |
+| erc721 | unknown selector | reverts | 108 | 108 |
+| erc721 | a byte short | reverts | 176 | 176 |
+| erc721 | value where none is taken | reverts | 176 | 176 |
 | router/vault | vault deposit, first | ok | 45971 | 222011 |
 | router/vault | vault deposit, new holder | ok | 28871 | 124091 |
 | router/vault | vault deposit, old holder | ok | 11771 | 26171 |
@@ -199,27 +203,27 @@ Build the projects first.
 | payouts | makeAll, 20 | ok | 1124868 | 6375288 |
 | payouts | makeAll, the second is taken | reverts | 16495408 | 16211449 |
 | payouts | unknown selector | reverts | 79 | 79 |
-| errors | deposit, new holder | ok | 24428 | 112448 |
-| errors | deposit, old holder | ok | 7328 | 14528 |
-| errors | withdraw | ok | 14196 | 23696 |
-| errors | withdraw, too much | reverts | 4473 | 4473 |
-| errors | withdrawPlain | ok | 14220 | 23720 |
-| errors | withdrawPlain, too much | reverts | 4467 | 4467 |
-| errors | sum, 1 | ok | 22569 | 110489 |
-| errors | sum, 3 | ok | 5699 | 12799 |
-| errors | sum, the second is over | reverts | 538 | 538 |
-| errors | range | ok | 298 | 298 |
-| errors | range, low is zero | reverts | 201 | 201 |
-| errors | range, below | reverts | 276 | 276 |
-| errors | range, above | reverts | 320 | 320 |
-| errors | close, by another | reverts | 2250 | 2250 |
-| errors | close | ok | 5150 | 12350 |
+| errors | deposit, new holder | ok | 24431 | 112451 |
+| errors | deposit, old holder | ok | 7331 | 14531 |
+| errors | withdraw | ok | 14197 | 23697 |
+| errors | withdraw, too much | reverts | 4474 | 4474 |
+| errors | withdrawPlain | ok | 14198 | 23698 |
+| errors | withdrawPlain, too much | reverts | 4445 | 4445 |
+| errors | sum, 1 | ok | 22547 | 110467 |
+| errors | sum, 3 | ok | 5681 | 12781 |
+| errors | sum, the second is over | reverts | 518 | 518 |
+| errors | range | ok | 254 | 254 |
+| errors | range, low is zero | reverts | 157 | 157 |
+| errors | range, below | reverts | 232 | 232 |
+| errors | range, above | reverts | 276 | 276 |
+| errors | close, by another | reverts | 2273 | 2273 |
+| errors | close | ok | 5173 | 12373 |
 | errors | deposit, closed | reverts | 2228 | 2228 |
-| errors | withdraw, closed | reverts | 2255 | 2255 |
-| errors | withdrawPlain, closed | reverts | 2264 | 2264 |
-| errors | unknown selector | reverts | 160 | 160 |
-| errors | a byte short | reverts | 109 | 109 |
-| errors | value where none is taken | reverts | 109 | 109 |
+| errors | withdraw, closed | reverts | 2256 | 2256 |
+| errors | withdrawPlain, closed | reverts | 2242 | 2242 |
+| errors | unknown selector | reverts | 111 | 111 |
+| errors | a byte short | reverts | 110 | 110 |
+| errors | value where none is taken | reverts | 110 | 110 |
 | deployer | creation transaction | ok | 162346 | 935614 |
 | deployer | operator | ok | 101 | 101 |
 | deployer | make, by the operator | ok | 83279 | 440665 |
@@ -233,64 +237,64 @@ Build the projects first.
 | deployer | unknown selector | reverts | 82 | 82 |
 | deployer | a byte short | reverts | 108 | 108 |
 | deployer | value where none is taken | reverts | 108 | 108 |
-| checked | average, nothing sold | reverts | 2409 | 2409 |
-| checked | mul | ok | 139 | 139 |
-| checked | mul, by zero | ok | 139 | 139 |
-| checked | mul, a product past 256 bits | reverts | 154 | 154 |
-| checked | div | ok | 132 | 132 |
-| checked | div, by zero | reverts | 136 | 136 |
+| checked | average, nothing sold | reverts | 2296 | 2296 |
+| checked | mul | ok | 184 | 184 |
+| checked | mul, by zero | ok | 184 | 184 |
+| checked | mul, a product past 256 bits | reverts | 199 | 199 |
+| checked | div | ok | 155 | 155 |
+| checked | div, by zero | reverts | 159 | 159 |
 | checked | mod | ok | 154 | 154 |
 | checked | mod, by zero | reverts | 158 | 158 |
-| checked | mix | ok | 322 | 322 |
-| checked | mix, by zero | reverts | 276 | 276 |
-| checked | literals | ok | 304 | 304 |
-| checked | product, 3 | ok | 733 | 733 |
-| checked | product, the second is over | reverts | 585 | 585 |
-| checked | rank, less | ok | 335 | 335 |
-| checked | rank, equal | ok | 340 | 340 |
-| checked | rank, greater | ok | 338 | 338 |
-| checked | within | ok | 2438 | 2438 |
-| checked | within, the owner | ok | 2438 | 2438 |
-| checked | sell, first | ok | 28370 | 116390 |
-| checked | sell, later | ok | 11270 | 18470 |
-| checked | sell, too many | reverts | 2438 | 2438 |
-| checked | sell, by another | reverts | 2396 | 2396 |
-| checked | average | ok | 2405 | 2405 |
-| checked | discount | ok | 2488 | 2488 |
-| checked | discount, over a hundred | reverts | 349 | 349 |
-| checked | unknown selector | reverts | 267 | 267 |
-| checked | a byte short | reverts | 68 | 68 |
-| checked | value where none is taken | reverts | 68 | 68 |
-| pool | creation transaction | ok | 790866 | 5429760 |
-| pool | swap, no shares yet | reverts | 2588 | 2588 |
-| pool | seed | ok | 75067 | 339927 |
-| pool | seed, a second time | reverts | 2544 | 2544 |
-| pool | swap, new price sums | ok | 63725 | 254965 |
-| pool | swap, later | ok | 29525 | 59125 |
-| pool | swap, in the same second | ok | 23925 | 39125 |
-| pool | swap, the other way | ok | 23925 | 39125 |
-| pool | swap, expired | reverts | 464 | 464 |
-| pool | swap, less than asked | reverts | 9723 | 9723 |
-| pool | swap, nothing out | reverts | 9722 | 9722 |
-| pool | mint, new holder | ok | 45754 | 148974 |
-| pool | mint, old holder | ok | 28654 | 51054 |
-| pool | mint, more than allowed | reverts | 9594 | 9594 |
-| pool | burn | ok | 28662 | 51062 |
-| pool | burn, less than asked | reverts | 14616 | 21816 |
-| pool | burn, too much | reverts | 11568 | 11568 |
-| pool | burn, all of it | ok | 28662 | 51062 |
-| pool | collect | ok | 11203 | 19203 |
-| pool | collect, nothing there | ok | 8403 | 9203 |
-| pool | collect, by another | reverts | 326 | 326 |
-| pool | setFee | ok | 6248 | 13448 |
-| pool | setFee, too high | reverts | 210 | 210 |
-| pool | setFee, by another | reverts | 199 | 199 |
-| pool | reserves | ok | 2263 | 2263 |
-| pool | sharesOf | ok | 2303 | 2303 |
-| pool | swap, the token refuses | reverts | 18767 | 33567 |
-| pool | unknown selector | reverts | 221 | 221 |
-| pool | a byte short | reverts | 195 | 195 |
-| pool | value where none is taken | reverts | 195 | 195 |
+| checked | mix | ok | 323 | 323 |
+| checked | mix, by zero | reverts | 277 | 277 |
+| checked | literals | ok | 262 | 262 |
+| checked | product, 3 | ok | 690 | 690 |
+| checked | product, the second is over | reverts | 542 | 542 |
+| checked | rank, less | ok | 269 | 269 |
+| checked | rank, equal | ok | 274 | 274 |
+| checked | rank, greater | ok | 272 | 272 |
+| checked | within | ok | 2369 | 2369 |
+| checked | within, the owner | ok | 2369 | 2369 |
+| checked | sell, first | ok | 28276 | 116296 |
+| checked | sell, later | ok | 11176 | 18376 |
+| checked | sell, too many | reverts | 2344 | 2344 |
+| checked | sell, by another | reverts | 2302 | 2302 |
+| checked | average | ok | 2292 | 2292 |
+| checked | discount | ok | 2336 | 2336 |
+| checked | discount, over a hundred | reverts | 197 | 197 |
+| checked | unknown selector | reverts | 115 | 115 |
+| checked | a byte short | reverts | 113 | 113 |
+| checked | value where none is taken | reverts | 113 | 113 |
+| pool | creation transaction | ok | 797138 | 5474608 |
+| pool | swap, no shares yet | reverts | 2585 | 2585 |
+| pool | seed | ok | 75025 | 339885 |
+| pool | seed, a second time | reverts | 2502 | 2502 |
+| pool | swap, new price sums | ok | 63719 | 254959 |
+| pool | swap, later | ok | 29519 | 59119 |
+| pool | swap, in the same second | ok | 23919 | 39119 |
+| pool | swap, the other way | ok | 23919 | 39119 |
+| pool | swap, expired | reverts | 461 | 461 |
+| pool | swap, less than asked | reverts | 9720 | 9720 |
+| pool | swap, nothing out | reverts | 9719 | 9719 |
+| pool | mint, new holder | ok | 45689 | 148909 |
+| pool | mint, old holder | ok | 28589 | 50989 |
+| pool | mint, more than allowed | reverts | 9529 | 9529 |
+| pool | burn | ok | 28594 | 50994 |
+| pool | burn, less than asked | reverts | 14548 | 21748 |
+| pool | burn, too much | reverts | 11500 | 11500 |
+| pool | burn, all of it | ok | 28594 | 50994 |
+| pool | collect | ok | 11117 | 19117 |
+| pool | collect, nothing there | ok | 8317 | 9117 |
+| pool | collect, by another | reverts | 240 | 240 |
+| pool | setFee | ok | 6267 | 13467 |
+| pool | setFee, too high | reverts | 229 | 229 |
+| pool | setFee, by another | reverts | 218 | 218 |
+| pool | reserves | ok | 2308 | 2308 |
+| pool | sharesOf | ok | 2325 | 2325 |
+| pool | swap, the token refuses | reverts | 18764 | 33564 |
+| pool | unknown selector | reverts | 135 | 135 |
+| pool | a byte short | reverts | 192 | 192 |
+| pool | value where none is taken | reverts | 192 | 192 |
 | market | supply, no market | reverts | 2696 | 2696 |
 | market | createMarket, first | ok | 47053 | 222993 |
 | market | createMarket, later | ok | 29953 | 125073 |
@@ -325,42 +329,42 @@ Build the projects first.
 | flash | unknown selector | reverts | 60 | 60 |
 | flash | a byte short | reverts | 279 | 279 |
 | flash | value where none is taken | reverts | 279 | 279 |
-| signed | add, int24 | ok | 241 | 241 |
-| signed | add, int256 | ok | 294 | 294 |
-| signed | add, int24, too large | reverts | 256 | 256 |
-| signed | add, int256, too large | reverts | 309 | 309 |
-| signed | sub, int24 | ok | 263 | 263 |
-| signed | sub, int256 | ok | 316 | 316 |
-| signed | sub, int24, too large | reverts | 278 | 278 |
-| signed | sub, int256, too large | reverts | 331 | 331 |
-| signed | mul, int24 | ok | 330 | 330 |
-| signed | mul, int256 | ok | 389 | 389 |
-| signed | mul, int24, too large | reverts | 345 | 345 |
-| signed | mul, int256, too large | reverts | 406 | 406 |
-| signed | div, int24 | ok | 326 | 326 |
-| signed | div, int256 | ok | 383 | 383 |
-| signed | div, int256, by zero | reverts | 343 | 343 |
-| signed | mod, int24 | ok | 295 | 295 |
-| signed | mod, int256 | ok | 361 | 361 |
-| signed | mod, int256, by zero | reverts | 365 | 365 |
-| signed | div, int256, the least by -1 | reverts | 390 | 390 |
-| signed | add, no int24 | reverts | 178 | 178 |
-| signed | toI24 | ok | 455 | 455 |
-| signed | toI24, too large | reverts | 447 | 447 |
-| signed | toU160 | ok | 465 | 465 |
-| signed | setTick, first | ok | 67229 | 331289 |
-| signed | setTick, later | ok | 10329 | 17529 |
-| signed | ticks | ok | 7098 | 7098 |
-| signed | owe, first | ok | 22782 | 110802 |
-| signed | owe, later | ok | 5682 | 12882 |
-| signed | move | ok | 2894 | 2894 |
-| signed | move, no range | reverts | 750 | 750 |
-| signed | store, first | ok | 67366 | 331226 |
-| signed | rate | ok | 9873 | 10273 |
-| signed | spacing | ok | 3501 | 3901 |
-| signed | unknown selector | reverts | 641 | 641 |
-| signed | a byte short | reverts | 563 | 563 |
-| signed | value where none is taken | reverts | 563 | 563 |
+| signed | add, int24 | ok | 308 | 308 |
+| signed | add, int256 | ok | 275 | 275 |
+| signed | add, int24, too large | reverts | 323 | 323 |
+| signed | add, int256, too large | reverts | 290 | 290 |
+| signed | sub, int24 | ok | 331 | 331 |
+| signed | sub, int256 | ok | 251 | 251 |
+| signed | sub, int24, too large | reverts | 346 | 346 |
+| signed | sub, int256, too large | reverts | 266 | 266 |
+| signed | mul, int24 | ok | 374 | 374 |
+| signed | mul, int256 | ok | 324 | 324 |
+| signed | mul, int24, too large | reverts | 389 | 389 |
+| signed | mul, int256, too large | reverts | 341 | 341 |
+| signed | div, int24 | ok | 329 | 329 |
+| signed | div, int256 | ok | 321 | 321 |
+| signed | div, int256, by zero | reverts | 281 | 281 |
+| signed | mod, int24 | ok | 275 | 275 |
+| signed | mod, int256 | ok | 252 | 252 |
+| signed | mod, int256, by zero | reverts | 256 | 256 |
+| signed | div, int256, the least by -1 | reverts | 328 | 328 |
+| signed | add, no int24 | reverts | 245 | 245 |
+| signed | toI24 | ok | 237 | 237 |
+| signed | toI24, too large | reverts | 229 | 229 |
+| signed | toU160 | ok | 247 | 247 |
+| signed | setTick, first | ok | 66954 | 331014 |
+| signed | setTick, later | ok | 10054 | 17254 |
+| signed | ticks | ok | 6808 | 6808 |
+| signed | owe, first | ok | 22454 | 110474 |
+| signed | owe, later | ok | 5354 | 12554 |
+| signed | move | ok | 2553 | 2553 |
+| signed | move, no range | reverts | 415 | 415 |
+| signed | store, first | ok | 66972 | 330832 |
+| signed | rate | ok | 9476 | 9876 |
+| signed | spacing | ok | 3082 | 3482 |
+| signed | unknown selector | reverts | 204 | 204 |
+| signed | a byte short | reverts | 235 | 235 |
+| signed | value where none is taken | reverts | 235 | 235 |
 | ticks | swap, locked | reverts | 2353 | 2353 |
 | ticks | initialize | ok | 22317 | 110337 |
 | ticks | mint, new ticks | ok | 113444 | 553544 |
@@ -470,28 +474,57 @@ Build the projects first.
 
 | Project | Runtime bytes | Deposit, Osaka | Deposit, Glamsterdam |
 | --- | --- | --- | --- |
-| erc20 | 878 | 175600 | 1343340 |
-| vault | 754 | 150800 | 1153620 |
-| permit | 928 | 185600 | 1419840 |
-| erc721 | 664 | 132800 | 1015920 |
+| erc20 | 904 | 180800 | 1383120 |
+| vault | 753 | 150600 | 1152090 |
+| permit | 947 | 189400 | 1448910 |
+| erc721 | 672 | 134400 | 1028160 |
 | router/vault | 658 | 131600 | 1006740 |
 | router/router | 593 | 118600 | 907290 |
 | factory/factory | 711 | 142200 | 1087830 |
 | factory/wallet | 171 | 34200 | 261630 |
 | batch | 421 | 84200 | 644130 |
 | payouts | 672 | 134400 | 1028160 |
-| errors | 726 | 145200 | 1110780 |
+| errors | 736 | 147200 | 1126080 |
 | deployer | 367 | 73400 | 561510 |
-| checked | 2020 | 404000 | 3090600 |
-| pool | 3209 | 641800 | 4909770 |
+| checked | 2047 | 409400 | 3131910 |
+| pool | 3238 | 647600 | 4954140 |
 | market | 1446 | 289200 | 2212380 |
 | flash | 632 | 126400 | 966960 |
-| signed | 2902 | 580400 | 4440060 |
+| signed | 2987 | 597400 | 4570110 |
 | ticks | 1906 | 381200 | 2916180 |
 | std | 927 | 185400 | 1418310 |
 | names | 1939 | 387800 | 2966670 |
 | region | 544 | 108800 | 832320 |
 | region, for gas | 1034 | 206800 | 1582020 |
+
+## What the order of the table costs
+
+Beside the same projects in the order of the source, 47 of the 431 rows above
+cost more, 149 less and 235 the same, under both forks:
+
+| Rows | More | Less | Same | Most more | Most less |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| calls that return | 24 | 76 | 139 | 68 | 419 |
+| calls that revert | 19 | 72 | 93 | 68 | 437 |
+| creations | 4 | 1 | 3 | below | below |
+
+`signed`, with a table of 26 methods, has the largest of each. A method that the
+source lists first waits for forks that it did not have, and one that it lists
+last no longer waits for all the others.
+
+A fork is 9.5 bytes, which a creation pays for once. These have
+`optimizer_runs = 2000`:
+
+| Creation of | Bytes | Osaka | Glamsterdam |
+| --- | ---: | ---: | ---: |
+| pool | +29 | +6,272 | +44,848 |
+| erc20 | +26 | +5,624 | +40,210 |
+| permit | +19 | +4,112 | +29,388 |
+| erc721 | +8 | +1,716 | +12,356 |
+| vault | -1 | -216 | -1,546 |
+
+Over 2,000 calls the 44,848 gas of `pool` are 22 a call. Of the projects whose
+creation has no row, `signed` has 85 bytes more, `checked` 27 and `errors` 10.
 
 ## What the stack costs
 
@@ -502,27 +535,27 @@ four projects and two views, under Osaka:
 
 | Project | Path | Gas | Fixed | The rest | SWAP, POP | DUP | PUSH | Memory | Jumps | Computing | SWAP, POP of the rest |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| erc20 | transfer, old holder | 12167 | 11756 | 411 | 21 | 51 | 96 | 21 | 81 | 141 | 5.1% |
-| erc20 | transferFrom, old holder | 17416 | 16756 | 660 | 28 | 84 | 142 | 33 | 121 | 252 | 4.2% |
-| vault | deposit, later | 15492 | 15000 | 492 | 18 | 66 | 143 | 6 | 150 | 109 | 3.7% |
-| vault | fields | 6583 | 6300 | 283 | 32 | 21 | 92 | 42 | 41 | 55 | 11.3% |
+| erc20 | transfer, old holder | 12159 | 11756 | 403 | 17 | 48 | 96 | 21 | 80 | 141 | 4.2% |
+| erc20 | transferFrom, old holder | 17351 | 16756 | 595 | 28 | 75 | 124 | 33 | 92 | 243 | 4.7% |
+| vault | deposit, later | 15426 | 15000 | 426 | 18 | 57 | 125 | 6 | 120 | 100 | 4.2% |
+| vault | fields | 6562 | 6300 | 262 | 32 | 18 | 86 | 42 | 32 | 52 | 12.2% |
 | payouts | payAll, 4 | 43886 | 42724 | 1162 | 85 | 240 | 275 | 18 | 256 | 288 | 7.3% |
 | payouts | payOne, told | 14678 | 14400 | 278 | 11 | 33 | 98 | 15 | 74 | 47 | 4.0% |
 | payouts | makeAll, 3 | 173123 | 172562 | 561 | 27 | 75 | 173 | 18 | 174 | 94 | 4.8% |
-| pool | swap, in the same second | 23925 | 22300 | 1625 | 151 | 336 | 353 | 51 | 310 | 424 | 9.3% |
-| pool | swap, later | 29525 | 27900 | 1625 | 151 | 336 | 353 | 51 | 310 | 424 | 9.3% |
-| pool | swap, new price sums | 63725 | 62100 | 1625 | 151 | 336 | 353 | 51 | 310 | 424 | 9.3% |
-| pool | mint, old holder | 28654 | 27300 | 1354 | 117 | 231 | 341 | 66 | 278 | 321 | 8.6% |
-| pool | burn | 28662 | 27400 | 1262 | 95 | 219 | 329 | 57 | 257 | 305 | 7.5% |
-| pool | seed | 75067 | 74100 | 967 | 59 | 126 | 287 | 63 | 227 | 205 | 6.1% |
-| pool | collect | 11203 | 10532 | 671 | 19 | 69 | 239 | 42 | 175 | 127 | 2.8% |
-| pool | reserves | 2263 | 2100 | 163 | 17 | 15 | 58 | 18 | 21 | 34 | 10.4% |
+| pool | swap, in the same second | 23919 | 22300 | 1619 | 149 | 333 | 353 | 51 | 309 | 424 | 9.2% |
+| pool | swap, later | 29519 | 27900 | 1619 | 149 | 333 | 353 | 51 | 309 | 424 | 9.2% |
+| pool | swap, new price sums | 63719 | 62100 | 1619 | 149 | 333 | 353 | 51 | 309 | 424 | 9.2% |
+| pool | mint, old holder | 28589 | 27300 | 1289 | 117 | 222 | 323 | 66 | 249 | 312 | 9.1% |
+| pool | burn | 28594 | 27400 | 1194 | 96 | 207 | 311 | 57 | 227 | 296 | 8.0% |
+| pool | seed | 75025 | 74100 | 925 | 59 | 120 | 275 | 63 | 209 | 199 | 6.4% |
+| pool | collect | 11117 | 10532 | 585 | 19 | 57 | 215 | 42 | 137 | 115 | 3.2% |
+| pool | reserves | 2308 | 2100 | 208 | 17 | 21 | 70 | 18 | 42 | 40 | 8.2% |
 
 The figures decide whether the layout needs a second layer that plans the
 stack across a whole method. It is worth its cost if SWAP and POP take more
 than 15% of the rest, or if no layout reaches a word. Neither holds. The
-largest share of all 239 paths that `--stack` prints is 12.1%, in `richest` of
-tests/ticks. The code of tests/pool has up to 22 words on the stack. The kept
+largest share of all 239 paths that `--stack` prints is 12.2%, in `fields` of
+tests/vault. The code of tests/pool has up to 22 words on the stack. The kept
 layouts reach each word they use and spill none to memory. One kind of
 candidate, which keeps local words in memory, does fail there for want of
 reach, and another is taken.

@@ -12,7 +12,7 @@ exists for the masks, the code suffix and the rules that check them.
 | 2 | `low` uint128, `high` uint128 |
 
 Deploy `out/Creation.hex` followed by four ABI words, `admin`, `owner`, `cap`
-and `paused`. The account then holds the 757-byte runtime and the words
+and `paused`. The account then holds the 753-byte runtime and the words
 `admin` and `cap`. The manifest says `immutables = 2`.
 
 ## What is proved
@@ -61,10 +61,10 @@ between them in the source.
 
 | Method | Calls | Tarn | solc | Difference |
 | --- | ---: | ---: | ---: | ---: |
-| `admin` | 24 | 21,185 | 21,360 | −175 |
-| `cap` | 24 | 21,195 | 21,291 | −96 |
-| `deposit` | 275 | 37,593 | 37,731 | −138 |
-| `fields` | 96 | 27,655 | 27,742 | −87 |
-| `setFee` | 853 | 27,888 | 27,938 | −50 |
-| `setOwner` | 845 | 26,666 | 26,667 | −1 |
-| `setPaused` | 902 | 24,747 | 24,759 | −12 |
+| `admin` | 24 | 21,223 | 21,360 | −137 |
+| `cap` | 24 | 21,218 | 21,291 | −73 |
+| `deposit` | 275 | 37,527 | 37,731 | −204 |
+| `fields` | 96 | 27,634 | 27,742 | −108 |
+| `setFee` | 853 | 27,841 | 27,938 | −97 |
+| `setOwner` | 845 | 26,645 | 26,667 | −22 |
+| `setPaused` | 902 | 24,722 | 24,759 | −37 |
