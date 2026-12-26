@@ -65,4 +65,4 @@ end Farm
 
 open Farm
 
-tx_dispatch dispatch [stake, leave, setRate]
+tx_dispatch dispatch [leave, setRate, stake]

@@ -1,9 +1,8 @@
-//! In what order the table of a stateful entry asks for its methods. The
-//! source gives them in some order, and that order says nothing of gas: the
-//! build finds a method of a large table by halves of the selectors, and with
-//! `[weights]` it asks for the heavy ones first. TxExport.lean puts the entry
-//! in this order and the kernel checks that it does the same (`Tx/Asking`), so
-//! nothing here is trusted.
+//! In what order the table of a stateful entry asks for its methods. A small
+//! table keeps that of the source. The build finds a method of a large one by
+//! halves of the selectors, and with `[weights]` it asks for the heavy ones
+//! first. TxExport.lean puts the entry in this order and the kernel checks
+//! that it does the same (`Tx/Asking`), so nothing here is trusted.
 //!
 //! The choice is by a model of the table alone, since a second build of a
 //! large contract would take minutes: a test costs 22 gas wherever it is, and
@@ -21,7 +20,8 @@ const FORK: u64 = 95;
 /// A leaf of at most so many methods is asked for one after another.
 const LEAF: usize = 3;
 
-/// Tables of so few methods stay as the source has them.
+/// Tables of so few methods stay as the source has them if no method has
+/// more weight than another.
 const SMALL: usize = 5;
 
 /// From so many methods on, halves whatever a byte costs. The order of a
@@ -63,8 +63,9 @@ fn one_by_one(methods: &[Method], rest: Ask) -> Ask {
 }
 
 /// Halves down to leaves. A leaf keeps the order that it is given. The pivot
-/// is past the last selector of the low half, where no method stands, so that
-/// an error is not put at one.
+/// is one past the last selector of the low half. Where the next selector is
+/// just that number the pivot is a selector too, of the least method of the
+/// high half: only what is below the pivot goes to the low one.
 fn halves(methods: &[Method]) -> Ask {
     if methods.len() <= LEAF {
         return one_by_one(methods, Ask::Miss);
@@ -94,12 +95,12 @@ fn price(ask: &Ask, methods: &[Method], before: u64) -> (u64, u128) {
 }
 
 /// The order for the methods with these selectors, or None for that of the
-/// source. Two methods with one selector keep it as well: the first is the
-/// one that runs.
+/// source, which stays where no other is cheaper. Two methods with one selector
+/// keep it as well: the first is the one that runs.
 pub fn order(selectors: &[u32], opt: &Options) -> Option<Ask> {
     let n = selectors.len();
     let twice = (1..n).any(|i| selectors[..i].contains(&selectors[i]));
-    if n <= SMALL || twice || selectors.contains(&u32::MAX) {
+    if n < 2 || twice || selectors.contains(&u32::MAX) {
         return None;
     }
     let by = Objective::gas(opt);
@@ -110,8 +111,11 @@ pub fn order(selectors: &[u32], opt: &Options) -> Option<Ask> {
     // The first `k` by weight and the others by halves. Equal weights give no
     // reason to ask for one before another.
     let equal = heavy[0].weight == heavy[n - 1].weight;
+    if equal && n <= SMALL {
+        return None;
+    }
     let split = |k: usize| one_by_one(&heavy[..k], halves(&heavy[k..]));
-    let halved: Vec<Ask> = (0..if equal { 1 } else { n - LEAF }).map(split).collect();
+    let halved: Vec<Ask> = (0..if equal { 1 } else { n.saturating_sub(LEAF) }).map(split).collect();
     let source = one_by_one(&methods, Ask::Miss);
     let calls: u64 = methods.iter().map(|m| m.weight).sum();
     // No byte is lost where only the order of the tests changes.
@@ -165,7 +169,7 @@ mod tests {
 
     #[test]
     fn every_method_is_found_on_its_own_way() {
-        for n in 6..=40 {
+        for n in 2..=40 {
             let selectors = selectors(n);
             let weights: Vec<(u32, u32)> = selectors.iter().enumerate().map(|(i, &s)| (s, [1, 90, 0, 7][i % 4])).collect();
             for opt in [by(200, 1530), by(1_000_000, 200), Options { small: true, ..by(200, 1530) }] {
@@ -180,12 +184,28 @@ mod tests {
     }
 
     #[test]
-    fn a_small_table_stays_as_it_is_written() {
+    fn a_small_table_of_equal_weights_stays_as_it_is_written() {
         for n in 0..=5 {
             let selectors = selectors(n);
-            let weights = selectors.iter().map(|&s| (s, s % 7)).collect::<Vec<_>>().leak();
+            let weights = selectors.iter().map(|&s| (s, 7)).collect::<Vec<_>>().leak();
             assert_eq!(order(&selectors, &by(1_000_000, 200)), None);
             assert_eq!(order(&selectors, &Options { weights, ..by(1_000_000, 200) }), None);
+        }
+    }
+
+    #[test]
+    fn a_small_table_follows_the_weights() {
+        for n in 2..=5 {
+            let selectors = selectors(n);
+            let last = n as usize - 1;
+            let heavy = |place: usize| &*vec![(selectors[place], 50)].leak();
+            for opt in [by(1, 1530), by(1_000_000, 200), Options { small: true, ..by(200, 1530) }] {
+                let ask = order(&selectors, &Options { weights: heavy(last), ..opt }).unwrap();
+
+                assert!(matches!(ask, Ask::First(m, _) if m == last), "{n} methods: {ask}");
+            }
+            // The source has it first already, and no byte is worth a fork.
+            assert_eq!(order(&selectors, &Options { weights: heavy(0), ..by(200, 1530) }), None);
         }
     }
 
@@ -248,7 +268,7 @@ mod tests {
     }
 
     #[test]
-    fn a_pivot_is_no_selector() {
+    fn a_pivot_may_be_the_least_selector_of_the_high_half() {
         assert_eq!(order(&[4, 3, 2, 1, 6, 5], &by(2000, 200)).unwrap().to_string(),
             "fork 4 first 1 first 2 first 3 miss first 0 first 4 first 5 miss");
     }
