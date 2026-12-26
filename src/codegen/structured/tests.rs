@@ -777,6 +777,29 @@ fn a_mix_of_schedules_makes_no_way_dearer() {
 }
 
 #[test]
+fn a_word_with_a_place_after_an_answer_is_not_held_through_it() {
+    // Arrange: both sides read x * x, one of them after an answer. The witness
+    // has the product before that answer, and in `late` after it.
+    let (low, words) = lowered_with_stops("W 0\nW 32\nU 1\neffect SLoad - 2\nwmul 1 1\neffect Return 3 4 3\neffect Return - 4\neffect Select - 0 5 6\nO 7\n", true);
+    let find = |wanted: fn(&LOp) -> bool| low.ops.iter().position(wanted).unwrap();
+    let product = find(|op| matches!(op, LOp::WMul(..)));
+    let answer = find(|op| matches!(op, LOp::Effect(crate::graph::Effect::SLoad, ..)));
+    let lay = |places: &crate::words::Places| emit_structured(&low, places, &Options::default(), 0);
+    let mut late = words.places.clone();
+    late.node.swap(product, answer);
+
+    // Act
+    let (built, refused) = (lay(&words.places), lay(&late));
+
+    // Assert
+    assert!(words.places.node[product] < words.places.node[answer]);
+    let input = [1u64, 9].map(|w| U256::from(w).to_be_bytes::<32>()).concat();
+    let ran = evmrun::World::new(&built.unwrap().linked()).call(&input);
+    assert_eq!(ran.output, [U256::from(81), U256::ZERO].map(|w| w.to_be_bytes::<32>()).concat());
+    assert!(refused.err().unwrap().to_string().contains("lies on the stack while effect"));
+}
+
+#[test]
 fn for_size_a_few_gas_buy_bytes_once() {
     // Arrange
     let with = |returns: &[u32], turns: &[u32], bytes: usize| {
