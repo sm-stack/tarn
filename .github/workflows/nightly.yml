@@ -44,7 +44,7 @@ jobs:
       - name: Install elan (pinned) and Lean toolchain
         run: |
           if ! command -v elan >/dev/null 2>&1; then
-            curl -sSf https://raw.githubusercontent.com/leanprover/elan/58e8d545e33641f66dbcbd22c4283109e71757be/elan-init.sh \
+            curl -sSf --retry 3 --retry-delay 5 https://raw.githubusercontent.com/leanprover/elan/58e8d545e33641f66dbcbd22c4283109e71757be/elan-init.sh \
               | sh -s -- -y --no-modify-path --default-toolchain none
           fi
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
@@ -59,6 +59,8 @@ jobs:
         run: /usr/bin/time -v make check-smoke
 
       - name: Verify tarn_git + tarn_rev end-to-end project build
+        # The library has to be a commit in the history of main.
+        if: github.ref == 'refs/heads/main'
         env:
           REPO_SHA: ${{ github.sha }}
         run: |
@@ -69,10 +71,6 @@ jobs:
           export TARN_STORE="$WORK/store"
           for name in gitproj gitproj2; do
             tarn init "$WORK/$name" --rev "$REPO_SHA"
-            sed -i.bak \
-              "s|^tarn_git = .*|tarn_git = \"file://$GITHUB_WORKSPACE\"|" \
-              "$WORK/$name/Tarn.toml"
-            rm -f "$WORK/$name/Tarn.toml.bak"
           done
           cd "$WORK/gitproj"
           tarn check
@@ -120,7 +118,7 @@ jobs:
       - name: Install elan (pinned) and Lean toolchain
         run: |
           if ! command -v elan >/dev/null 2>&1; then
-            curl -sSf https://raw.githubusercontent.com/leanprover/elan/58e8d545e33641f66dbcbd22c4283109e71757be/elan-init.sh \
+            curl -sSf --retry 3 --retry-delay 5 https://raw.githubusercontent.com/leanprover/elan/58e8d545e33641f66dbcbd22c4283109e71757be/elan-init.sh \
               | sh -s -- -y --no-modify-path --default-toolchain none
           fi
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
@@ -202,7 +200,7 @@ jobs:
       - name: Install elan (pinned) and Lean toolchain
         run: |
           if ! command -v elan >/dev/null 2>&1; then
-            curl -sSf https://raw.githubusercontent.com/leanprover/elan/58e8d545e33641f66dbcbd22c4283109e71757be/elan-init.sh \
+            curl -sSf --retry 3 --retry-delay 5 https://raw.githubusercontent.com/leanprover/elan/58e8d545e33641f66dbcbd22c4283109e71757be/elan-init.sh \
               | sh -s -- -y --no-modify-path --default-toolchain none
           fi
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
