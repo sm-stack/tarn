@@ -430,6 +430,94 @@ fn searches(bounded: bool) -> impl Iterator<Item = &'static str> {
         .chain(COMBINED.iter().copied())
 }
 
+/// Wide joins in a fixed order, with room for the deep operands of array loops.
+const BOUNDED_JOINS: &[&str] = &["--bounded-joins", "1", "--places", "32", "--deep-operands", "1"];
+/// No search over the shapes of the stack at a join.
+const FIXED_SHAPES: &[&str] = &["--shapes", "0"];
+
+/// How a trial searches for its layout, and what its graph gives it to try.
+/// A bounded one tries the combined options alone.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Scope {
+    bounded: bool,
+    /// Equal arms of straight code can be written once.
+    factor: bool,
+    /// A hash is fed by more simultaneous branches than DUP16 can reach. It
+    /// needs streamed stores even in the development layout.
+    wide_switch: bool,
+    /// Two frames of scalars or more, whose arguments can be ordered.
+    orders: bool,
+    /// The scalar map and the pointer edit of a product, each on its own.
+    /// Bounded split builds run these on their relocatable objects.
+    products: bool,
+}
+
+impl Scope {
+    const BOUNDED: Self = Self { bounded: true, factor: false, wide_switch: false, orders: false, products: false };
+
+    fn full(graph: &tarn::graph::Parsed, looped: bool, measured: bool, external_rom: bool, eligible: bool) -> Self {
+        let straight = !external_rom && !looped;
+        let factor = straight && tarn::simplify::can_factor(graph);
+        Self {
+            bounded: false,
+            factor,
+            wide_switch: factor && tarn::simplify::streams_switches(graph),
+            orders: measured && straight && !graph.graph.needs_regions(&graph.bodies) && graph.bodies.len() >= 2,
+            products: measured && eligible && std::iter::once(&graph.graph)
+                .chain(graph.bodies.iter().map(|b| &b.graph))
+                .flat_map(|g| &g.loops)
+                .filter(|lp| lp.count.is_some())
+                .any(|lp| graph.bodies[lp.body as usize].graph.nodes.iter()
+                    .any(|op| matches!(op, tarn::graph::FNode::WMul(..)))),
+        }
+    }
+
+    /// The trials in the order that decides ties.
+    fn trials(self, measured: bool) -> impl Iterator<Item = Trial> {
+        let only = |on: bool, flags: &'static [&'static str]| flags.iter().copied().filter(move |_| on);
+        searches(self.bounded)
+            .chain(only(self.products, &["--hot 1 --products 1", "--hot 1 --products 2"]))
+            .chain(only(self.factor, &[PACKED, FACTORED]))
+            .chain(only(self.orders, &["--hot 1 --cascade 1 --frame-order 1",
+                                       "--hot 1 --cascade 1 --frame-order 2",
+                                       "--hot 1 --cascade 1 --frame-order 3",
+                                       "--hot 1 --cascade 1 --frame-order 4"]))
+            .map(|base| (base, 0))
+            .chain((1..=8).filter(move |_| measured).map(|mode| ("", mode)))
+            .enumerate()
+            .map(move |(i, (base, mode))| Trial { scope: self, dev: i < DEV.len(), base, mode })
+    }
+
+    /// The width of the search. `wide` and `many_calls` are of the graph.
+    fn width(self, wide: bool, many_calls: bool, dev: bool, flags: &str) -> Vec<&'static str> {
+        let mut args = vec![];
+        if self.bounded {
+            args.extend(BOUNDED_JOINS);
+        }
+        if wide || self.bounded {
+            args.extend(FIXED_SHAPES);
+        }
+        // On wide graphs this is the wrapper beam. Selected loop
+        // bodies compete with a wider strict search in segment().
+        if (wide || many_calls || self.bounded) && !dev {
+            args.extend(["--beam", "3", "--moves", "3", "--swap", "6", "--again", "0"]);
+        } else if !dev && flags != "--hot 0" {
+            args.extend(["--beam", "6", "--moves", "4", "--swap", "6", "--again", "0"]);
+        }
+        args
+    }
+}
+
+/// One layout to try. `mode` is an edit of the cheapest seed, 0 for none.
+#[derive(Clone, Copy, Debug)]
+struct Trial {
+    scope: Scope,
+    /// It is built with --fast too, until one of these has a layout.
+    dev: bool,
+    base: &'static str,
+    mode: u32,
+}
+
 // Each table belongs to a single immutable export. Its source graph is
 // common to all keys. A rewrite certificate contains the complete rewritten
 // graphs and old-to-new node maps, including all bodies. Hash it by value
@@ -1324,7 +1412,7 @@ impl Project {
                 cmd.args(["--external-rom", "1"]);
             }
             if i >= DEV.len() || self.bounded_layout {
-                cmd.args(["--bounded-joins", "1", "--places", "32", "--deep-operands", "1", "--shapes", "0"]);
+                cmd.args(BOUNDED_JOINS).args(FIXED_SHAPES);
             }
             cache::layout(&mut cmd, library.as_ref())?;
             Candidate::read(out.join("code"), runs, &ExportPlan::Spec)
@@ -1489,41 +1577,25 @@ impl Project {
             let mut group = (u128::MAX, usize::MAX, 0);
             let mut motion = u128::MAX;
             let mut static_unroll = None;
-            let scalar_frames = measured && !self.build.external_rom && !self.bounded_layout
-                && loops.is_empty() && !graph.graph.needs_regions(&graph.bodies);
-            let factor = !self.bounded_layout && !self.build.external_rom && loops.is_empty() && tarn::simplify::can_factor(&graph);
-            // A hash fed by more simultaneous branches than DUP16 can
-            // reach needs streamed stores even in the development layout.
-            let wide_switch = factor && tarn::simplify::streams_switches(&graph);
-            let orders = scalar_frames && graph.bodies.len() >= 2;
             let mut normal = None;
             let mut packed = None;
-            // Compete the scalar map and the pointer edit independently.
-            // Bounded split builds run these on their relocatable objects.
-            let products = measured && !self.bounded_layout && inputs.eligible
-                && loops.iter().any(|lp| graph.bodies[lp.body as usize].graph.nodes.iter()
-                    .any(|op| matches!(op, tarn::graph::FNode::WMul(..))));
-            let mut trials = searches(self.bounded_layout)
-                .chain(["--hot 1 --products 1", "--hot 1 --products 2"].into_iter().filter(|_| products))
-                .chain([PACKED, FACTORED].into_iter().filter(|_| factor))
-                .chain(["--hot 1 --cascade 1 --frame-order 1",
-                        "--hot 1 --cascade 1 --frame-order 2",
-                        "--hot 1 --cascade 1 --frame-order 3",
-                        "--hot 1 --cascade 1 --frame-order 4"].into_iter().filter(|_| orders))
-                .map(|f| (f, 0))
-                .chain((1..=8).filter(|_| measured).map(|m| ("", m)))
-                .enumerate()
-                .peekable();
+            let scope = if self.bounded_layout {
+                Scope::BOUNDED
+            } else {
+                Scope::full(&graph, !loops.is_empty(), measured, self.build.external_rom, inputs.eligible)
+            };
+            let mut trials = scope.trials(measured).enumerate().peekable();
             // DEV decides whether to retry and the first structured layout
             // supplies profiling data. Freeze that profile before batching
             // the seed search, then freeze the seed for edits 1 through 6.
             // Edit 7 needs the measured results of edits 2, 3 and 4.
-            while let Some(&(first, (_, phase))) = trials.peek() {
+            while let Some(&(first, Trial { dev: developing, mode: phase, .. })) = trials.peek() {
                 let mut batch = vec![];
                 let mut pending = vec![];
-                while let Some(&(i, (base, mode))) = trials.peek() {
+                while let Some(&(i, trial)) = trials.peek() {
+                    let Trial { scope, dev, base, mode } = trial;
                     if i != first
-                        && (first < DEV.len()
+                        && (developing
                             || (phase == 0 && mode != 0)
                             // Only combined seeds with counted loops read
                             // the baseline profile. Wait at that boundary.
@@ -1535,13 +1607,13 @@ impl Project {
                     }
                     trials.next();
                     let mut flags = base.to_owned();
-                    if wide_switch && i == 0 {
+                    if scope.wide_switch && i == 0 {
                         flags = format!("{FACTORED} --beam 1 --moves 3 --swap 6 --again 0");
                     }
-                    if wide_switch && dev_built && i >= DEV.len() && mode == 0 && !base.contains("--factor") && !base.contains("--frame-order") {
+                    if scope.wide_switch && dev_built && !dev && mode == 0 && !base.contains("--factor") && !base.contains("--frame-order") {
                         continue;
                     }
-                    if factor && flags.contains("--frame-order") { flags.push_str(" --factor 1"); }
+                    if scope.factor && flags.contains("--frame-order") { flags.push_str(" --factor 1"); }
                     if mode == 8 {
                         let Some(extra) = static_unroll.take() else {
                             continue;
@@ -1600,7 +1672,6 @@ impl Project {
                         }
                     }
                     let flags = flags.as_str();
-                    let dev = i < DEV.len();
                     if (dev && dev_built) || (!dev && fast) {
                         continue;
                     }
@@ -1628,28 +1699,7 @@ impl Project {
                             cmd.arg("--hot-body").arg(body.to_string());
                         }
                     }
-                    if self.bounded_layout {
-                        // Keep wide joins deterministic and reserve room for deep
-                        // operands in array loops, including during development.
-                        cmd.args([
-                            "--bounded-joins",
-                            "1",
-                            "--places",
-                            "32",
-                            "--deep-operands",
-                            "1",
-                        ]);
-                    }
-                    if wide || self.bounded_layout {
-                        cmd.args(["--shapes", "0"]);
-                    }
-                    // On wide graphs this is the wrapper beam. Selected loop
-                    // bodies compete with a wider strict search in segment().
-                    if (wide || many_calls || self.bounded_layout) && !dev {
-                        cmd.args(["--beam", "3", "--moves", "3", "--swap", "6", "--again", "0"]);
-                    } else if !dev && flags != "--hot 0" {
-                        cmd.args(["--beam", "6", "--moves", "4", "--swap", "6", "--again", "0"]);
-                    }
+                    cmd.args(scope.width(wide, many_calls, dev, flags));
                     let args: Vec<_> = cmd.get_args().skip(3)
                         .map(|arg| arg.to_str().unwrap().to_owned()).collect();
                     let id = *representatives.entry(inputs.key(&args)).or_insert_with(|| {
@@ -1657,16 +1707,16 @@ impl Project {
                         i
                     });
                     skipped += usize::from(id != i);
-                    batch.push((i, base, mode, flags.to_owned(), id));
+                    batch.push((i, trial, flags.to_owned(), id));
                 }
                 // Replay every logical trial, including refusals, in input
                 // order. Its own flags still decide seed and cascade ties.
                 layouts.extend(parallel(self.opt_jobs, pending, |(i, out, command)| {
                     (i, (out, run_layout(command, layout_cache)))
                 }));
-                for (i, base, mode, flags, id) in batch {
+                for (i, trial, flags, id) in batch {
+                    let Trial { scope, dev, base, mode } = trial;
                     let (out, (elapsed, result)) = &layouts[&id];
-                    let dev = i < DEV.len();
                     let combined = mode != 0 || COMBINED.contains(&flags.as_str());
                     // A duplicate replays its representative without another attempt.
                     let log = match result {
@@ -1757,7 +1807,7 @@ impl Project {
                                 // reference failed, never guess a SWAP improvement.
                                 if flags == PACKED {
                                     packed = Some(frame_cost(&candidate.code, &workload)?);
-                                } else if flags == FACTORED || (orders && !factor && flags == CASCADE) {
+                                } else if flags == FACTORED || (scope.orders && !scope.factor && flags == CASCADE) {
                                     let cost = frame_cost(&candidate.code, &workload)?;
                                     if packed.as_ref().is_some_and(|p| !cost.no_slower_than(p)) {
                                         continue;
@@ -1861,7 +1911,7 @@ impl Project {
             let eligible = module == "Export"
                 && !fast
                 && !self.build.external_rom
-                && !self.bounded_layout
+                && !scope.bounded
                 && tarn::simplify::backend_supported(&graph)
                 && !fs::read_to_string("Export.graph")?
                     .lines()
@@ -1948,9 +1998,9 @@ impl Project {
                             "--again",
                             "0",
                         ]);
-                    if wide_switch || specialize { cmd.args(["--factor", "1"]); }
-                    if orders {
-                        cmd.args(["--frame-order", if wide_switch { "2" } else { "3" }]);
+                    if scope.wide_switch || specialize { cmd.args(["--factor", "1"]); }
+                    if scope.orders {
+                        cmd.args(["--frame-order", if scope.wide_switch { "2" } else { "3" }]);
                     }
                     if let Err(e) = cache::layout(&mut cmd, layout_cache) {
                         stats.skip("IR layout", e)?;
@@ -2573,6 +2623,33 @@ error: build failed"#;
             .chain(BOUNDED_SEARCH)
             .chain(COMBINED)
             .copied()));
+    }
+
+    #[test]
+    fn a_trial_carries_how_it_searches() {
+        // Arrange: loops without a product, which nothing optional is tried on.
+        let graph = tarn::graph::parse("B\nWV 0\nN 0\nB\nWV 0\nWL 0 0 0 0\nN 1\nW 4\nWL 1 0 0 0\nO 1\n");
+        let full = Scope::full(&graph, true, true, false, true);
+        let kinds = |scope: Scope, measured| scope.trials(measured).map(|t| (t.scope.bounded, t.dev, t.mode)).collect::<Vec<_>>();
+
+        // Act and Assert: each trial of a scope has it, and the edits come last.
+        for (scope, variants) in [(Scope::BOUNDED, BOUNDED_SEARCH.len()), (full, SEARCH.len() + 1)] {
+            let trials = kinds(scope, true);
+            assert_eq!(trials.len(), DEV.len() + variants + COMBINED.len() + 8, "{scope:?}");
+            assert!(trials.iter().enumerate().all(|(i, t)| t.0 == scope.bounded && t.1 == (i < DEV.len())));
+            assert!(trials.iter().map(|t| t.2).skip(trials.len() - 8).eq(1..=8));
+            assert_eq!(kinds(scope, false).len(), trials.len() - 8);
+        }
+
+        // A bounded trial is narrow on every graph, a full one on a wide graph.
+        let text = |scope: Scope, wide, dev| scope.width(wide, false, dev, "--hot 1").join(" ");
+        let fixed = "--bounded-joins 1 --places 32 --deep-operands 1 --shapes 0";
+        assert_eq!(text(Scope::BOUNDED, false, true), fixed);
+        assert_eq!(text(Scope::BOUNDED, false, false), format!("{fixed} --beam 3 --moves 3 --swap 6 --again 0"));
+        assert_eq!(text(full, false, true), "");
+        assert_eq!(text(full, false, false), "--beam 6 --moves 4 --swap 6 --again 0");
+        assert_eq!(text(full, true, false), "--shapes 0 --beam 3 --moves 3 --swap 6 --again 0");
+        assert!(full.width(false, false, false, "--hot 0").is_empty());
     }
 
     #[test]
