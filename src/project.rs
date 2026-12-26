@@ -20,6 +20,7 @@ mod inspect;
 mod interface;
 mod keep;
 mod lakefile;
+mod layout;
 mod liveness;
 mod objects;
 mod optimize;

@@ -2107,6 +2107,10 @@ to `rfl` there. `decide +kernel` compares the text byte by byte, and its memory
 grows faster than the text: 0.7 GB more for 405 bytes and 2.6 GB more for 810.
 With a struct the file has version 2 and lists for each field its slot in the
 struct, its first bit and its width. Without one it is version 1, as before.
+`tarn audit` compares the file with the layout of the source and prints its hash.
+It takes that line as it is above, and no other `include_str` in `Statements.lean`
+or a generated module. A `storage.lock.json` needs the theorem, and Main and what
+it imports then have one `storage!`.
 [tests/market](../tests/market/README.md) has the structs of Morpho Blue and a test
 that solc puts each field in the same place.
 

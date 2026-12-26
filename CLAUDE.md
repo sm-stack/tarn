@@ -379,7 +379,11 @@ A stateful audit removes the compiled modules of the project first, so that
 Lake compiles what was scanned (`objects.rs`). It keeps the generated modules
 and Statements, which it loads as data, type checks and replays. With
 `--ethlib`, where a module it compiles imports them, or where Lake finds one
-out of date, they go too and are compiled again. Before it builds, it follows
+out of date, they go too and are compiled again. Statements may read one file,
+`storage.lock.json`, in the theorem `layoutLocked`. The audit compares that file
+with the compiled layout, which has to be that of the one `storage!` in Main and
+what it imports (`layout.rs`). A lock without the theorem is refused. Before it
+builds, it follows
 the imports of what it will compile and refuses a module of any package but
 the project, the library and, with `--ethlib`, the bridge (`imports.rs`). A
 clone of the library under `.lake/packages` is compared with its commit and

@@ -6,6 +6,7 @@ mod source;
 
 use super::{tarn_command as tarn, LAKE};
 use evmrun::{create2_address, from_hex, keccak, to_hex, World, PROXY};
+use sha2::{Digest, Sha256};
 use std::{fs, path::Path, process::Command};
 
 #[test]
@@ -1325,6 +1326,87 @@ fn an_object_that_was_not_compiled_from_the_source_is_not_audited() {
 /// it compiles another that imports it.
 fn marks(marker: &Path) -> String {
     format!("\ninitialize IO.FS.writeFile {:?} \"ran\"\n", marker.display().to_string())
+}
+
+/// An audit compares `storage.lock.json` with the compiled layout, and the
+/// layout with the `storage!` of the source.
+#[test]
+fn an_audit_compares_the_lock_with_the_layout_of_the_source() {
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let main = format!("import Tarn.Tx.Dispatch\n{ENDS}namespace Safe\nopen Tarn Tarn.Tx\nstorage! Vault {{ owner : Address, open_ : Bool }}\nend Safe\n");
+    let locked = |name: &str| format!("theorem layoutLocked : {name}.layout = include_str \"../storage.lock.json\" := rfl\n");
+    let tmp = tx_statements(&main, "import Witness", ENDS_PROOF);
+    let root = tmp.path();
+    let formal = root.join("formal");
+    let (lock, statements, witness) = (root.join("storage.lock.json"), formal.join("Statements.lean"), formal.join("Witness.lean"));
+    let own = fs::read_to_string(&statements).unwrap();
+    let code = fs::read_to_string(&witness).unwrap();
+    let lean = |args: &[&str]| assert!(Command::new("lake").current_dir(&formal).args(args).status().unwrap().success());
+    lean(&["build", "+Main"]);
+    fs::write(formal.join(".lake/Lock.lean"), "import Main\n#eval IO.FS.writeFile \"../storage.lock.json\" Safe.Vault.layout\n").unwrap();
+    lean(&["env", "lean", ".lake/Lock.lean"]);
+    let text = fs::read_to_string(&lock).unwrap();
+    // In a namespace, as some projects have it.
+    fs::write(&statements, format!("{own}namespace Verified\n{}end Verified\n", locked("Safe.Vault"))).unwrap();
+    let object = || fs::metadata(formal.join(".lake/build/lib/lean/Statements.olean")).unwrap().modified().unwrap();
+    let refused = |expected: &str| {
+        let log = tarn(root, &["audit"], false);
+        assert!(log.contains(expected) && !log.contains("fresh Tx replay passed"), "{expected}\n{log}");
+    };
+
+    // The report names the layout, and Statements is not compiled again.
+    tarn(root, &["build", "--proof-only"], true);
+    let before = object();
+    let log = tarn(root, &["audit"], true);
+    assert!(log.contains(&format!("storage.lock.json is Safe.Vault.layout · SHA-256 {:x}", Sha256::digest(&text))), "{log}");
+    assert_eq!(object(), before);
+
+    // Another file after the build. A build compiles Statements with it.
+    for other in [text.replace("\"slot\": 0", "\"slot\": 1"), format!("{text}\n"), String::new()] {
+        fs::write(&lock, &other).unwrap();
+        refused("storage.lock.json is not Safe.Vault.layout, from byte");
+        assert_eq!(object(), before);
+    }
+    let log = tarn(root, &["build", "--proof-only"], false);
+    assert!(log.contains("Statements.lean") && log.contains("Not a definitional equality"), "{log}");
+    fs::write(&lock, &text).unwrap();
+    tarn(root, &["build", "--proof-only"], true);
+    fs::remove_file(&lock).unwrap();
+    refused("cannot read storage.lock.json");
+    fs::write(&lock, &text).unwrap();
+
+    // A layout that no `storage!` of the source declares.
+    let layout = format!("\ndef Other.layout : String := {}\n", serde_json::to_string(&text).unwrap());
+    fs::write(&statements, format!("{own}{}", locked("Other"))).unwrap();
+    fs::write(&witness, format!("{code}{layout}")).unwrap();
+    refused("Other.layout is not declared in Main or what it imports");
+    fs::write(&witness, &code).unwrap();
+    fs::write(formal.join("Main.lean"), format!("{main}{layout}")).unwrap();
+    refused("Other.layout is not of a `storage!`");
+
+    // A second storage, of the same name elsewhere, that nothing uses.
+    let second = "namespace Other\nopen Tarn Tarn.Tx\nstorage! Vault { owner : Address, open_ : Bool }\nend Other\n";
+    fs::write(formal.join("Main.lean"), format!("{main}{second}")).unwrap();
+    for name in ["Safe.Vault", "Other.Vault"] {
+        fs::write(&statements, format!("{own}{}", locked(name))).unwrap();
+        refused("storage.lock.json is of one `storage!`, and Main has 2: Safe.Vault.layout at Main.lean:6, Other.Vault.layout at Main.lean:");
+    }
+    fs::write(formal.join("Main.lean"), &main).unwrap();
+
+    // The lock without the theorem.
+    fs::write(&statements, &own).unwrap();
+    refused("Statements.lean does not say that it is the layout");
+
+    // Another file that a kept module reads, and no theorem for the name.
+    let reads = "def note := include_str \"../Tarn.toml\"\n";
+    fs::write(&statements, format!("{own}{}{reads}", locked("Safe.Vault"))).unwrap();
+    refused("an audit takes `include_str` once");
+    fs::write(&statements, format!("{own}{}", locked("Safe.Vault"))).unwrap();
+    fs::write(&witness, format!("{code}{reads}")).unwrap();
+    refused("a generated module has no `include_str`");
+    fs::write(&witness, &code).unwrap();
+    fs::write(&statements, format!("{own}/-\n{}-/\n", locked("Safe.Vault"))).unwrap();
+    refused("the compiled Statements has 0 theorems layoutLocked");
 }
 
 /// An audit keeps the objects of the generated modules, which it reads as data.

@@ -12,6 +12,7 @@ import Tarn.Tx.Tables
 import Lean.Data.Json
 import Lean.Util.CollectAxioms
 import Lean.Class
+import Lean.DeclarationRange
 
 open Lean
 
@@ -308,6 +309,43 @@ def claim (compiled : Environment) (main : Array ModuleIdx) (entry : Name)
     stop s!"unexpected constructor proof dependencies {deps}"
   IO.println s!"Created.bytecode Tx kernel type checked {deps.toList}"
 
+/-- Where the project declares each `X.layout` that is a text, as `storage!`
+    does: the name, the module and the first line and column. -/
+def layouts (env : Environment) (modules : Array ModuleIdx) : IO (Array Json) := do
+  let mut found := #[]
+  for i in modules do
+    let module := env.header.moduleNames[i.toNat]!
+    if [`Init, `Std, `Lean, `Tarn].contains module.getRoot then continue
+    let ranges := PersistentEnvExtension.getModuleEntries declRangeExt.toPersistentEnvExtension env i
+    for c in env.header.moduleData[i.toNat]!.constants do
+      let .defnInfo d := c | continue
+      unless d.name matches .str _ "layout" && d.type.isConstOf ``String do continue
+      let some (_,at_) := ranges.find? (·.1 == d.name) | stop s!"{d.name} has no place in a source"
+      found := found.push <| Json.mkObj [("name", toJson d.name.toString), ("module", toJson module.toString),
+        ("line", toJson at_.range.pos.line), ("column", toJson at_.range.pos.column)]
+  return found
+
+/-- What `layoutLocked` of Statements says of the storage of a contract: the
+    name of the layout and its text, with every layout that Main and what it
+    imports declare. Those modules were compiled from the sources that were
+    scanned. The caller compares the text with the file and reads the
+    declarations. -/
+def lock (env : Environment) (main : Array ModuleIdx) : IO Unit := do
+  let some i := env.getModuleIdx? `Statements | stop "Statements is not imported"
+  -- In any namespace, and once: the source reads one file.
+  let found := env.header.moduleData[i.toNat]!.constants.filterMap fun
+    | .thmInfo thm => if thm.name matches .str _ "layoutLocked" then some thm else none
+    | _ => none
+  let #[thm] := found | stop s!"the compiled Statements has {found.size} theorems layoutLocked, not one"
+  let wrong := "layoutLocked does not say that a layout is a text"
+  unless thm.levelParams.isEmpty && thm.type.isAppOfArity ``Eq 3 && (thm.type.getArg! 0).isConstOf ``String do stop wrong
+  let .const name [] := thm.type.getArg! 1 | stop wrong
+  let .lit (.strVal text) := thm.type.appArg! | stop wrong
+  let some d := definition? env main name | stop s!"{name} is not declared in Main or what it imports"
+  unless d.type.isConstOf ``String && d.value == .lit (.strVal text) do stop s!"layoutLocked has another text than {name}"
+  let report := Json.mkObj [("name", toJson name.toString), ("text", toJson text), ("declared", Json.arr (← layouts env main))]
+  IO.println s!"Tx layout {report.compress}"
+
 /-- The constants that the definitions of `roots` use, directly or not. A
     definition of Lean or of Tarn uses none of a project. -/
 def reached (env : Environment) (roots : List Name) : NameSet := Id.run do
@@ -473,9 +511,9 @@ def solidity (env : Environment) (modules : Array ModuleIdx) (entry : Name) (cre
   IO.println s!"Tx interface {report.compress}"
 
 /-- Report on `target` as Main gives it, reading Main from `root`. An export
-    also needs what `solidity` says. -/
+    also needs what `solidity` says, and with `locked` what `lock` does. -/
 def main (root target : Name) (claimed : Option (Nat × Nat × Nat × (Nat × Nat) × Option (Name × Nat × Nat)))
-    (exported := false) : IO Unit := do
+    (exported locked := false) : IO Unit := do
   let env ← load root
   let names (modules : Array ModuleIdx) := modules.map (env.header.moduleNames[·.toNat]!)
   imports `Tarn.Tx.Dispatch (← frontend env)
@@ -492,6 +530,7 @@ def main (root target : Name) (claimed : Option (Nat × Nat × Nat × (Nat × Na
     imports root (names within)
     claim env modules target length bytes immutables embedded creation
     if exported then solidity env modules target (creation.map (·.1))
+    if locked then lock env modules
   -- Last, since nothing above may depend on an instance of the project.
   Instances.check env
 
