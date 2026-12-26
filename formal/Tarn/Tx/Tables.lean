@@ -25,17 +25,5 @@ initialize tables : SimplePersistentEnvExtension (Name × Array Name) (Array (Na
 initialize doors : SimplePersistentEnvExtension (Name × Bool × Bool) (Array (Name × Bool × Bool)) ←
   registerSimplePersistentEnvExtension { addEntryFn := Array.push, addImportedFn := Array.flatten }
 
-/-- In what order a hybrid table is asked: the methods of a leaf one after
-    another, and at a fork those whose selector is below `pivot` or the rest. -/
-inductive Search where
-  | leaf (methods : Array Name)
-  | fork (pivot : Nat) (low high : Search)
-deriving Inhabited
-
-/-- The entries with a hybrid table, how many methods each asks for first and
-    how it finds the others. -/
-initialize searches : SimplePersistentEnvExtension (Name × Nat × Search) (Array (Name × Nat × Search)) ←
-  registerSimplePersistentEnvExtension { addEntryFn := Array.push, addImportedFn := Array.flatten }
-
 end External
 end Tarn.Tx
