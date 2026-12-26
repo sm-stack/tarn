@@ -25,6 +25,7 @@ import Test.SwarTest
 import Test.TxTest
 import Test.Tx.Buffer
 import Test.Tx.Cfg
+import Test.Tx.Chain
 import Test.Tx.Conditions
 import Test.Tx.Frontend
 import Test.Tx.Heads
