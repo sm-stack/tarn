@@ -38,12 +38,12 @@ Execution gas under Osaka, printed by the test. solc is 0.8.34 with `via_ir`, as
 | `extSloads`, no slots | 371 | 829 | 820 |
 | `extSloads`, 10 slots | 22,451 | 24,820 | 24,811 |
 | `extSloads`, 100 slots | 221,191 | 240,812 | 240,803 |
-| `getOwners`, 3 owners | 11,357 | 12,310 | 12,295 |
-| `getOwners`, 10 owners | 27,275 | 29,342 | 29,313 |
-| `balances`, 10 addresses | 2,773 | 5,286 | 5,277 |
+| `getOwners`, 3 owners | 11,356 | 12,310 | 12,295 |
+| `getOwners`, 10 owners | 27,274 | 29,342 | 29,313 |
+| `balances`, 10 addresses | 2,770 | 5,286 | 5,277 |
 | `announce`, 1 address | 2,086 | 2,133 | 2,130 |
 | `announce`, 10 addresses | **5,614** | 5,571 | 5,568 |
-| `ask`, twice 32 bytes | 3,705 | 3,960 | 3,945 |
+| `ask`, twice 32 bytes | 3,713 | 3,960 | 3,945 |
 | `twice`, twice 32 bytes | 847 | 1,609 | 1,588 |
 | `note`, 32 bytes | 1,991 | 2,046 | 2,040 |
 | `digest`, 32 bytes | 475 | 685 | 676 |

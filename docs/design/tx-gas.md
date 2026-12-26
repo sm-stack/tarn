@@ -502,26 +502,26 @@ The order in which a table asks for its methods is outside that rule: the build
 | region/bytes | value where none is taken | reverts | 90 | 90 |
 | dynamic | extSloads, 0 | ok | 371 | 371 |
 | dynamic | announce, 0 | ok | 1694 | 1694 |
-| dynamic | balances, 0 | ok | 413 | 413 |
+| dynamic | balances, 0 | ok | 410 | 410 |
 | dynamic | extSloads, 1 | ok | 2579 | 2579 |
 | dynamic | announce, 1 | ok | 2086 | 2086 |
-| dynamic | balances, 1 | ok | 649 | 649 |
+| dynamic | balances, 1 | ok | 646 | 646 |
 | dynamic | extSloads, 10 | ok | 22451 | 22451 |
 | dynamic | announce, 10 | ok | 5614 | 5614 |
-| dynamic | balances, 10 | ok | 2773 | 2773 |
+| dynamic | balances, 10 | ok | 2770 | 2770 |
 | dynamic | total, 10 | ok | 22194 | 22194 |
 | dynamic | fill, 2 | ok | 44627 | 220467 |
-| dynamic | getOwners, 3 of 3 | ok | 11357 | 11357 |
-| dynamic | getOwners, 3 of 5 | ok | 11583 | 11583 |
+| dynamic | getOwners, 3 of 3 | ok | 11356 | 11356 |
+| dynamic | getOwners, 3 of 5 | ok | 11582 | 11582 |
 | dynamic | getOwners, more than it says | reverts | 9099 | 9099 |
 | dynamic | note, 32 bytes | ok | 1991 | 1991 |
 | dynamic | digest, 32 bytes | ok | 475 | 475 |
 | dynamic | twice, 32 bytes each | ok | 847 | 847 |
-| dynamic | ask, 32 bytes each | ok | 3705 | 4205 |
+| dynamic | ask, 32 bytes each | ok | 3713 | 4213 |
 | dynamic | note, 1024 bytes | ok | 10115 | 10115 |
 | dynamic | digest, 1024 bytes | ok | 849 | 849 |
 | dynamic | twice, 1024 bytes each | ok | 1228 | 1228 |
-| dynamic | ask, 1024 bytes each | ok | 4086 | 4586 |
+| dynamic | ask, 1024 bytes each | ok | 4094 | 4594 |
 | dynamic | part, 50 of 100 bytes | ok | 611 | 611 |
 | dynamic | digestPart, 50 of 100 bytes | ok | 581 | 581 |
 | dynamic | wordOf, 100 bytes | ok | 520 | 520 |
