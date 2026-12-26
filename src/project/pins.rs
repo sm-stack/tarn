@@ -199,7 +199,7 @@ pub const TX: &[(&str, &str)] = &[
     ),
     (
         "Tx/Buffer",
-        "363766c54cc39dd5d3f6bb73af4983024f4942f7a716017aafcce13301315d5c",
+        "a941c22f7536daf5ea7a9c91b00d4baa2e20a285d36cdea80244aeb387550ff7",
     ),
     (
         "Tx/Flow",

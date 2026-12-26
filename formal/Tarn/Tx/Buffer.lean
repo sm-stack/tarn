@@ -203,9 +203,11 @@ theorem held_kept {g cd base stop e mem mem'} (same : ∀ k, base ≤ k → mem'
     Held g cd base stop e mem' :=
   ⟨h.1,(bytesAt_congr _ _ _ fun i _ => by rw [same _ (Nat.le_add_right _ _)]).trans h.2⟩
 
-/-- Open an empty buffer. What memory held before is forgotten. -/
+/-- Open an empty buffer. The words that memory holds are remembered where all
+    of them lie below it. -/
 def begin (g : Nodes) (base stop : Nat) (s : CState) : Option CState :=
-  cond (isNum (bare g) stop base && s.tags.all flat) (some {s with mem := []}) none
+  let mem := remember flat s.mem
+  cond (isNum (bare g) stop base && s.tags.all flat) (some {s with mem := cond (beneath base mem) mem []}) none
 
 theorem begin_ok {g w base stop code cd ex s t z k} (v : Valid g w) (gw : g.all wordy = true) (lw : w.low.all wordy = true)
     (h : begin g base stop s = some t) (next : Going g w base stop code cd ex t (Grown z fun _ => []) k) :
@@ -214,7 +216,11 @@ theorem begin_ok {g w base stop code cd ex s t z k} (v : Valid g w) (gw : g.all 
   obtain ⟨ok,h⟩ := of_cond h
   cases h
   obtain ⟨num,ts⟩ := Bool.and_eq_true_iff.mp ok
-  refine next _ own m ⟨e,hz,rfl⟩ he ⟨hm.1,flat_stack lw ts hm.2.1,memOk_nil' _⟩ ⟨?_,rfl⟩
+  refine next _ own m ⟨e,hz,rfl⟩ he ⟨hm.1,flat_stack lw ts hm.2.1,?_⟩ ⟨?_,rfl⟩
+  · dsimp only
+    cases beneath base (remember flat s.mem)
+    · exact memOk_nil' _
+    · exact remember_ok (fun t x f h => flat_ok lw f h) hm.2.2
   rw [fill_value gw]
   exact isNum_ok v.given num
 
