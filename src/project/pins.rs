@@ -207,7 +207,7 @@ pub const TX: &[(&str, &str)] = &[
     ),
     (
         "Tx/Loop",
-        "6c1462abbc79752f5e341b6b1b90fd39ff78694a3f8084186cdf480780d31258",
+        "fdc963ceefc10fd8cd335b5a0fad8f4fceffb8c1ae83ad218de7800ee856c54c",
     ),
     (
         "Tx/Countdown",

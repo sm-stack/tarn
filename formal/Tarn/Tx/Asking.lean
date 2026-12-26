@@ -67,6 +67,15 @@ def run (f : Moves) (m : Match) (i j : Nat) : Nat → Bool
 /-- The nodes that `f` moves are the same, and no two of them are one. -/
 def ok (f : Moves) (m : Match) : Bool := f.rises 0 0 && f.all fun (i,j,n) => f.run m i j n
 
+/-- What a buffer needs of it. All of `f` is known, so nothing is learned. -/
+def pairing (f : Moves) : Pairing Unit where
+  a := bare []
+  b := bare []
+  has _ x := (f.find x).isSome
+  at_ _ := f.at_
+  learn st _ _ := st
+  both st j q := cond (f.has [j] && Nat.beq q (f.at_ j)) (some st) none
+
 /-- All that `p` names is moved. `on` says whether something may follow. -/
 def covers (f : Moves) : Bool → Flow → Bool
   | on,.read q j p => f.has (j::q.args) && covers f on p
@@ -91,7 +100,7 @@ def covers (f : Moves) : Bool → Flow → Bool
   | _,.buffer _ xs | _,.finish xs | _,.deploy xs => f.has xs
   | _,.destroys x => f.has [x]
   | _,.relay _ => true
-  | _,.built .. => false
+  | on,.built _ _ s l o p => f.pairing.built (fun _ => covers f on p) s (s.map f.at_) l (l.map f.at_) o (o.map f.at_) ()
 
 end Asking.Moves
 
@@ -263,6 +272,24 @@ private theorem loop_moved (r : f.rises 0 0 = true) {v v' : Kernel.Env → Nat �
     rw [map_same (ab.has js)]
     exact ih _ s
 
+/-- The nodes that are moved are enough for the steps of a buffer. A word that
+    both flows bind can be any number. -/
+private theorem moves_law (r : f.rises 0 0 = true) {v v' : Kernel.Env → Nat → Nat}
+    (values : ∀ e e' : Kernel.Env, Agree f e.word e'.word → Agree f (v e) (v' e')) :
+    f.pairing.Law v v' (fun _ e e' => Agree f e.word e'.word) fun _ => True where
+  has h x := (values _ _ h).has (xs := [_]) (List.all_eq_true.mpr fun _ m => List.mem_singleton.mp m ▸ x) _ List.mem_cons_self
+  words _ := trivial
+  count _ _ _ := trivial
+  learn _ _ h := h
+  both {_ _ _ _ j q a} h o _ := by
+    change cond (f.has [j] && Nat.beq q (f.at_ j)) _ _ = _ at o
+    cases c : f.has [j] && Nat.beq q (f.at_ j) <;> rw [c] at o
+    · cases o
+    · obtain ⟨has,eq⟩ := Bool.and_eq_true_iff.mp c
+      cases Nat.eq_of_beq_eq_true eq
+      exact h.bind r has a
+  fill _ _ h := h
+
 /-- Steps that stand somewhere else do the same. -/
 private theorem moved_eval (ha : CtxOk g m.a) (hb : CtxOk g' m.b) (ok : f.ok m = true) : ∀ (p : Flow) (on : Bool) (ex : Extra) (k k' : Tail),
     f.covers on p = true → (on = true → ∀ e e' s, Agree f e.word e'.word → k e s = k' e' s) →
@@ -384,7 +411,10 @@ private theorem moved_eval (ha : CtxOk g m.a) (hb : CtxOk g' m.b) (ok : f.ok m =
     intro on ex k k' c _ e e' s h
     simp only [Tidying.Flow.map,Flow.eval]; rw [← (values _ _ h).has c x List.mem_cons_self]
   | relay ok => intro on ex k k' _ _ e e' s _; rfl
-  | built => intro on ex k k' c; cases c
+  | built b i s l o p ih =>
+    intro on ex k k' c same e e' s h
+    simp only [Tidying.Flow.map,Flow.eval]
+    exact Pairing.built_ok (moves_law r values) _ cd ex s c h fun d _ _ _ _ c h => ih on {ex with ret := d} k k' c same _ _ _ h
 
 end moves
 

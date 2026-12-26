@@ -360,9 +360,9 @@ private def Case.adds (c : Case) (tags : List Tag) (n : Kernel.Node) : Case :=
 #guard (region.adds placeTags (.num 5)).ok && (put.adds putTags (.num 5)).ok && (meet.adds tags (.const 5)).ok
 #guard [region.adds placeTags (.const 5),put.adds putTags (.const 5)].all fun c =>
   upper c.p.nodes c.w && c.refuses == [] && !sound c.p.nodes c.p.blocks && !c.p.starts (table c.is) && !c.ok
--- The hash of parts is a word, which `wordy` does not say, and a number can be too large.
+-- The hash of parts is a word, and a number can be too large.
 #guard let h := Kernel.Node.hash [0,1] [(0,52)]
-  isWord h && !wordy h && !isWord (.num W) && sound (places ++ [h]) region.p.blocks && !sound (places ++ [.num W]) region.p.blocks
+  wordy h && !wordy (.num W) && sound (places ++ [h]) region.p.blocks && !sound (places ++ [.num W]) region.p.blocks
 
 /-! What the caller has after a call. -/
 

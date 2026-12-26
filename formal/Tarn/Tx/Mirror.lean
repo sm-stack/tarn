@@ -49,6 +49,8 @@ inductive Track where
   | skip (rest : Track)
   /-- Both do the same. -/
   | step (rest : Track)
+  /-- Both hand on bytes of any length. -/
+  | fill (rest : Track)
   | fork (yes no : Track)
   /-- Both have a `branch`, after which `on` is known too. -/
   | meet (on : List (Nat × Nat)) (top tip : Nat) (yes no rest : Track)
@@ -102,6 +104,14 @@ def alone (x q : Nat) : Option Twin :=
     (some {st with to := st.to.put (x+1) x q, tip := q+1}) none
 
 end Twin
+
+def Match.mirrors (m : Match) : Pairing Twin where
+  a := m.a
+  b := m.b
+  has st x := (st.to.get x).isSome
+  at_ := Twin.at_
+  learn st x y := (Twin.run m x y 1 st).getD st
+  both st j q := st.both m j q
 
 /-- What is known after a `branch`, besides what was before it. -/
 structure Meet where
@@ -175,6 +185,10 @@ def mirror (m : Match) : Track → Twin → Option Meet → List Flow → Flow �
     | .method a => mirror m t st goal ks a b
     | _ => false
   | .step t,st,goal,ks,a,b => (st.along m a b).any fun (st,a,b) => mirror m t st goal ks a b
+  | .fill t,st,goal,ks,a,b => match a,b with
+    | .built _ _ s l o p,.built _ _ s' l' o' p' => allWords m.a m.a.nodes &&
+        m.mirrors.built (fun st => mirror m t st goal ks p p') s s' l l' o o' st
+    | _,_ => false
   | .fork t u,st,goal,ks,a,b => match a,b with
     | .choose i p q,.choose i' p' q' => st.like i i' && mirror m t st goal ks p p' && mirror m u st goal ks q q'
     | .choose i p q,.branch i' p' q' r => st.like i i' && r.deaf && mirror m t st goal (r::ks) p p' &&
@@ -380,11 +394,6 @@ private theorem boths_length : ∀ (js qs : List Nat) {st st' : Twin}, Twin.both
     obtain ⟨s,_,o2⟩ := Option.bind_eq_some_iff.mp o
     exact congrArg Nat.succ (boths_length js qs o2)
 
-private theorem read_lt {cd s ex} {v : Nat → Nat} (q : Read) : q.get cd s ex v < W := by
-  cases q <;> first
-    | exact Nat.mod_lt _ (by decide)
-    | exact Nat.lt_of_lt_of_le (Nat.mod_lt _ (by decide)) (by decide)
-
 private theorem assigned_lt : ∀ (js xs : List Nat) {e : Kernel.Env}, Bounded e → (∀ x ∈ xs, x < W) → Bounded (assign e js xs)
   | [],_,_,h,_ | _::_,[],_,h,_ => h
   | j::js,x::xs,_,h,w => assigned_lt js xs (h.bind j (w x List.mem_cons_self)) fun y m => w y (List.mem_cons_of_mem _ m)
@@ -414,7 +423,7 @@ private theorem along_ok {more} {st st' : Twin} {a b a' b' : Flow} {ex : Extra} 
     obtain ⟨rfl,has⟩ := ok
     simp only [Flow.eval]
     rw [read_map (f.has has)]
-    exact next ex.ret _ _ _ (he.bind _ (read_lt _)) (both_fits ha hb na nb f o _)
+    exact next ex.ret _ _ _ (he.bind _ (Read.get_lt _)) (both_fits ha hb na nb f o _)
   · obtain ⟨ok,h⟩ := go h
     cases h
     simp only [Bool.and_eq_true] at ok
@@ -497,6 +506,25 @@ private theorem along_ok {more} {st st' : Twin} {a b a' b' : Flow} {ex : Extra} 
     exact next ex.ret _ _ _ (he.bind _ (Nat.mod_lt _ pos)) (both_fits ha hb na nb f o _)
   · cases h
 
+include ha hb na nb in
+/-- What `mirror` knows is enough for the steps of a buffer. -/
+private theorem mirrors_law {more} (wa : g.all wordy = true) (wb : g'.all wordy = true) :
+    m.mirrors.Law (value g cd) (value g' cd) fun st e e' => st.Fits more (value g cd e) (value g' cd e') ∧ Bounded e' where
+  has h x := h.1.has (xs := [_]) (Bool.and_eq_true_iff.mpr ⟨x,rfl⟩) _ List.mem_cons_self
+  words lt := lt
+  count h x le := by
+    refine Nat.lt_of_le_of_lt le ?_
+    rw [h.1.has (xs := [_]) (Bool.and_eq_true_iff.mpr ⟨x,rfl⟩) _ List.mem_cons_self]
+    exact value_lt wb h.2 cd _
+  learn {st e e'} x y h := by
+    show Twin.Fits ((Twin.run m x y 1 st).getD st) _ _ _ ∧ _
+    cases o : Twin.run m x y 1 st with
+    | none => exact h
+    | some st' => exact ⟨h.1.run (graphs ha hb cd e e') 1 o,h.2⟩
+  both h o lt := ⟨both_fits ha hb na nb h.1 o _,h.2.bind _ lt⟩
+  fill {st e e'} a a' h := ⟨by
+    rw [funext (fill_value wa cd e a),funext (fill_value wb cd e' a')]; exact h.1,h.2⟩
+
 private theorem same_end {more} {st : Twin} {a b : Flow} {ex : Extra} {k k' : Tail} {e e' : Kernel.Env} {s : Own}
     (h : st.ends a b = true) (f : st.Fits more (value g cd e) (value g' cd e')) :
     a.eval (value g cd) cd ex k e s = b.eval (value g' cd) cd ex k' e' s := by
@@ -565,7 +593,7 @@ private def Reached (goal : Option Meet) (g g' : Nodes) (cd : TxCall) (k k' : Ta
     k e s = k' e' s
 
 include ha hb na nb in
-theorem mirror_ok (hw : g'.all isWord = true) : ∀ (t : Track) (st : Twin)
+theorem mirror_ok (hw : g'.all wordy = true) : ∀ (t : Track) (st : Twin)
     (goal : Option Meet) (more : List Images) (ks : List Flow) (a b : Flow) (ex : Extra) (k k' : Tail) (e e' : Kernel.Env) (s : Own),
     mirror m t st goal ks a b = true → st.Fits more (value g cd e) (value g' cd e') → Bounded e' → (∀ r ∈ ks, r.deaf = true) →
     Reached goal g g' cd k k' more →
@@ -602,7 +630,7 @@ theorem mirror_ok (hw : g'.all isWord = true) : ∀ (t : Track) (st : Twin)
     · obtain ⟨l,h⟩ := Bool.and_eq_true_iff.mp h
       obtain ⟨st',o,h⟩ := any_true h
       simp only [Flow.eval]
-      have lt := isWord_lt hw he cd
+      have lt := value_lt hw he cd
       rw [Nat.mod_eq_of_lt (lt _),← f.like l]
       exact ih _ _ _ _ _ _ _ _ _ _ _ _ h (alone_fits hb nb f (f.below l) o) (he.bind _ (by rw [f.like l]; exact lt _)) quiet ends
     · cases h
@@ -626,6 +654,17 @@ theorem mirror_ok (hw : g'.all isWord = true) : ∀ (t : Track) (st : Twin)
     refine along_ok ha hb na nb o f he fun d e e' s he f => ?_
     rw [← onto_ret d quiet]
     exact ih _ _ _ _ _ _ _ _ _ _ _ _ h f he quiet ends
+  | fill t ih =>
+    intro st goal more ks a b ex k k' e e' s h f he quiet ends
+    unfold mirror at h
+    split at h
+    · obtain ⟨wa,h⟩ := Bool.and_eq_true_iff.mp h
+      simp only [Flow.eval]
+      refine Pairing.built_ok (mirrors_law ha hb na nb (allWords_ok ha wa) hw (more := more)) _ cd ex s h ⟨f,he⟩
+        fun d st e e' s h r => ?_
+      rw [← onto_ret d quiet]
+      exact ih _ _ _ _ _ _ _ _ _ _ _ _ h r.1 r.2 quiet ends
+    · cases h
   | fork t u iht ihu =>
     intro st goal more ks a b ex k k' e e' s h f he quiet ends
     unfold mirror at h
@@ -707,7 +746,7 @@ end mirror
 
 /-- An entry whose steps are those of another. -/
 theorem mirror_same {a b : Entry} {m : Match} {t : Track} (ha : CtxOk a.nodes m.a) (hb : CtxOk b.nodes m.b)
-    (na : named 0 a.nodes = true) (nb : named 0 b.nodes = true) (words : b.nodes.all isWord = true)
+    (na : named 0 a.nodes = true) (nb : named 0 b.nodes = true) (words : b.nodes.all wordy = true)
     (ok : mirror m t {} none [] a.body b.body = true) : b.Same a := by
   intro image args
   funext cd s

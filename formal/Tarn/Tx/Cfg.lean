@@ -133,47 +133,7 @@ def Exit.targets : Exit → List Nat
 /-! ### Values are words
 
 A call binds the values of its arguments as they are, so they have to be
-words. `wordy` of `Loop` says so of each node but a hash of parts. -/
-
-/-- Nodes that leave a word whatever words they read. -/
-def isWord : Kernel.Node → Bool
-  | .hash _ _ => true
-  | n => wordy n
-
-private theorem nth_lt : ∀ {l : List Nat}, (∀ x ∈ l, x < W) → ∀ i, nth l i < W
-  | [], _, _ => Nat.zero_lt_succ _
-  | _::_, h, 0 => h _ (List.mem_cons_self ..)
-  | _::_, h, i+1 => nth_lt (fun x hx => h x (List.mem_cons_of_mem _ hx)) i
-
-private theorem eval_lt {e : Kernel.Env} (he : Bounded e) (cd : Call) : ∀ (g : Nodes) v av,
-    g.all isWord = true → (∀ x ∈ v, x < W) →
-    ∀ x ∈ (Kernel.evalFrom P cd Kernel.noLoops e g v av).1, x < W
-  | [], _, _, _, hv => hv
-  | nd::g, v, av, h, hv => by
-    obtain ⟨h1,h2⟩ := Bool.and_eq_true_iff.mp h
-    rw [Kernel.evalFrom]
-    refine eval_lt he cd g _ _ h2 fun x hx => ?_
-    rcases List.mem_append.mp hx with hx | hx
-    · exact hv x hx
-    · rw [List.mem_singleton.mp hx]
-      have pos : 0 < W := by decide
-      cases nd <;> simp only [isWord,wordy] at h1 <;> try contradiction
-      · exact cd.word_lt _
-      · exact cd.word_lt _
-      · exact Nat.mod_lt _ pos
-      · exact Nat.mod_lt _ pos
-      · exact Nat.mod_lt _ pos
-      · exact Nat.mod_lt _ pos
-      · exact Nat.blt_eq.mp h1
-      · refine Tarn.Op.eval_lt _ (by simpa using h1) fun y hy => ?_
-        obtain ⟨i,_,rfl⟩ := List.mem_map.mp hy
-        exact nth_lt hv i
-      · exact he _
-      · exact Nat.mod_lt _ pos
-
-theorem isWord_lt {g : Nodes} {e : Kernel.Env} (h : g.all isWord = true) (he : Bounded e) (cd : TxCall) (i : Nat) :
-    value g cd e i < W :=
-  nth_lt (eval_lt he cd.toCall g [] [] h (by simp)) i
+words. `wordy` of `Loop` says so of each node. -/
 
 /-- Whether a block calls a region. -/
 def Exit.calls : Exit → Bool
@@ -181,7 +141,7 @@ def Exit.calls : Exit → Bool
   | _ => false
 
 /-- What the calls of a program ask of its nodes, once for all of them. -/
-def sound (g : Nodes) (bs : List Block) : Bool := bs.all (!·.exit.calls) || g.all isWord
+def sound (g : Nodes) (bs : List Block) : Bool := bs.all (!·.exit.calls) || g.all wordy
 
 /-! ### A call of a region
 
@@ -414,12 +374,12 @@ private theorem args_lt {ps xs : List Nat} {v} {e : Kernel.Env} (he : Bounded e)
   obtain ⟨y,_,rfl⟩ := List.mem_map.mp hx
   exact Nat.mod_lt _ (by decide)
 
-private theorem bound_to {ps xs cd} {e : Kernel.Env} (sm : g.all isWord = true) (he : Bounded e) (nd : ps.Nodup)
+private theorem bound_to {ps xs cd} {e : Kernel.Env} (sm : g.all wordy = true) (he : Bounded e) (nd : ps.Nodup)
     (len : ps.length = xs.length) :
     ∀ p ∈ ps.zip xs, (assign e ps (handed (value g cd e) xs)).word p.1 = value g cd e p.2 := fun p m =>
   (assigned e ps _ nd (by simpa [handed] using len) (p.1,value g cd e p.2 % W)
     (by rw [handed,List.zip_map_right]; exact List.mem_map.mpr ⟨p,m,rfl⟩)).trans
-    (Nat.mod_eq_of_lt (isWord_lt sm he cd _))
+    (Nat.mod_eq_of_lt (value_lt sm he cd _))
 
 /-- What a call says of the environment of the region. -/
 private structure Bound (g : Nodes) (w : Witness) (f : Info) (ps xs fs : List Nat) : Prop where
@@ -428,7 +388,7 @@ private structure Bound (g : Nodes) (w : Witness) (f : Info) (ps xs fs : List Na
   low : ∀ {cd} {e : Kernel.Env}, Valid g w → Bounded e → Low g cd e fs →
     Low g cd (assign e ps (handed (value g cd e) xs)) f.low
 
-private theorem enters_facts {f : Info} {ps xs fs s} (sm : g.all isWord = true)
+private theorem enters_facts {f : Info} {ps xs fs s} (sm : g.all wordy = true)
     (h : enters g w code f ps xs fs s = true) : Bound g w f ps xs fs := by
   unfold enters at h
   split at h <;> try contradiction
@@ -447,7 +407,7 @@ private theorem enters_facts {f : Info} {ps xs fs s} (sm : g.all isWord = true)
 
 /-- CALL. What the region does for every caller, it does for this one: all
     parameters are bound at once, to what the arguments are here. -/
-theorem enters_ok {cd} {ex : Extra} {f : Info} {ps xs fs s z k} (v : Valid g w) (sm : g.all isWord = true)
+theorem enters_ok {cd} {ex : Extra} {f : Info} {ps xs fs s z k} (v : Valid g w) (sm : g.all wordy = true)
     (h : enters g w code f ps xs fs s = true)
     (next : Resume w.low code cd ex f.entry
       (fun e' => ∃ e, z e ∧ Bounded e ∧ e' = assign e ps (handed (value g cd e) xs)) k) :
@@ -574,7 +534,7 @@ theorem blocks_ok (v : Valid g w) (cd) : ∀ (bs : List Block), sound g bs = tru
           (leads_ok rest ih size hb st (fun h => (holds h).2.2) (fun h => (holds h).2.1) (fun h => (holds h).1)
             (fun _ h => h.1) (fun e h => learn_ok v.given 16 _ c _ (lo e h.1) (by simp [h.2])) hr hk)
       | call f r ps xs =>
-        have sm : g.all isWord = true := sd.elim (fun h => by have := h.1; rw [hx] at this; cases this) id
+        have sm : g.all wordy = true := sd.elim (fun h => by have := h.1; rw [hx] at this; cases this) id
         simp only [hx,Exit.ok,hs,Option.any_some,Option.any_eq_true,Bool.and_eq_true] at exit
         obtain ⟨j,hj,t,_,⟨⟨⟨⟨lt,quiet⟩,enter⟩,back⟩,on⟩,inner⟩ := exit
         have inner (h : i.goal.isSome = true) :

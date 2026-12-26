@@ -10,7 +10,9 @@
    A region starts at a step and has whole steps of one way, a `branch` with
    all of its arms among them. It ends where the last one goes on. Its
    parameters are the words and the hashes from before it. What else it reads
-   it computes again. A loop is in no region, and an entry with one has none. -/
+   it computes again. A loop is in no region, and an entry with one has none. Bytes of any
+   length are in none either, and their method keeps them as they are while
+   the others share. -/
 import Tarn.Tx.Mirror
 import Tarn.Tx.Tidying
 import Tarn.Tx.Parts
@@ -53,6 +55,11 @@ inductive Tree where
   | meet (lo hi i : Nat) (yes no : Tree) (at_ words : Nat) (rest : Tree)
   /-- Where an arm goes on after a `branch` that the source does not have. -/
   | hole
+  /-- Bytes of any length. The nodes up to `more` after `at_` are theirs, and so
+      is `closes`, the choice of their loop, which stands after the rest. -/
+  | bytes (lo at_ more : Nat) (closes : Option Nat) (f : Flow) (rest : Tree)
+  /-- They were the end. -/
+  | shut
   /-- A region with these arguments, in the place of the nodes in between. -/
   | call (lo hi : Nat) (args : List Nat) (rest : Tree)
   deriving Inhabited
@@ -65,6 +72,8 @@ def unmark : Tree → Tree
 
 /-- The flow alone. -/
 def flow : Tree → Flow
+  | .bytes _ _ _ _ f t => f.then_ t.flow
+  | .shut => .pass
   | .step _ _ _ f t => f.then_ t.flow
   | .last _ _ f => f
   | .mark t => .method t.flow
@@ -80,9 +89,9 @@ def first : Tree → Option Nat
 
 /-- Where its nodes start. -/
 def low : Tree → Nat
-  | .step lo .. | .last lo .. | .fork lo .. | .meet lo .. | .call lo .. => lo
+  | .step lo .. | .last lo .. | .fork lo .. | .meet lo .. | .call lo .. | .bytes lo .. => lo
   | .mark t => t.low
-  | .hole => 0
+  | .hole | .shut => 0
 
 /-- What follows the first `n` steps. -/
 def past : Nat → Tree → Tree
@@ -121,7 +130,13 @@ private partial def parse (src : Array Kernel.Node) : Flow → Parse Tree
     | .code _ _ js r => ahead js.length r
     | .method r => return .mark (← parse src r)
     | .loop .. | .next .. => throw "a loop"
-    | .built .. => throw "a buffer of any length"
+    | .built _ _ s _ o r => do
+      let k ← next
+      let mut last := k
+      for _ in [0:s.lines+1] do last ← next
+      let rest ← if o.ends then pure .shut else parse src r
+      let closes ← if s.loops then some <$> next else pure none
+      return .bytes lo k (last-k) closes (p.then_ .pass) rest
     | .choose i a b => do
       let hi := max lo (i+1)
       set hi
@@ -190,6 +205,16 @@ private def told (i : Nat) : Emit Nat := do
     let some x := x.toNat? | throw s!"line {i} has the operand {x}"
     moved x) (some i)
 
+/-- A line in the middle of others that go together. It follows the one that it
+    followed in the source. -/
+private def within_ (i : Nat) : Emit Unit := do
+  let some line := (← readThe Source).lines[i]? | discard <| told i
+  let "effect"::_::prev::_ := line.splitOn " " | throw s!"line {i} is no effect"
+  let some prev := prev.toNat? | throw s!"line {i} follows nothing"
+  let prev ← moved prev
+  modify ({· with last := some prev})
+  discard <| told i
+
 private def pure_ (i : Nat) : Emit Unit := do
   let some n := (← readThe Source).nodes[i]? | throw "a node is missing"
   if n matches .wvar _ then throw s!"word {i} is read where it is not bound"
@@ -236,6 +261,20 @@ private partial def emit (stands : Bool) : (n : Option Nat) → Tree → Emit (N
       let f ← renamed f
       let (e,p) ← next r
       return (e,f.then_ p)
+    | .bytes lo at_ more closes f r => do
+      unless stands do throw "bytes of any length in a region"
+      range lo at_
+      discard <| told at_
+      for i in [at_+1:at_+more+1] do
+        if (← readThe Source).nodes[i]? matches some (.wvar _) then within_ i else pure_ i
+      let f ← renamed f
+      let (e,p) ← next r
+      let some c := closes | return (e,f.then_ p)
+      within_ c
+      return (← moved c,f.then_ p)
+    | .shut => do
+      let some e := (← get).last | throw "nothing before an end"
+      return (e,.pass)
     | .last lo at_ f => do
       before lo at_ (reads f)
       let e ← told at_
@@ -295,7 +334,7 @@ private partial def copies (src : Array Kernel.Node) (a b : Tree) : Bool :=
     | .last x i p,.last y j q => nodes x i y j && Tidying.Flow.map f p == q
     | .fork x hx i s t _,.fork y hy j u v _ => nodes x hx y hy && f i == j && go s u && go t v
     | .meet x hx i s t _ m r,.meet y hy j u v _ n r' => nodes x hx y hy && f i == j && m == n && go s u && go t v && go r r'
-    | .hole,.hole => true
+    | .hole,.hole | .shut,.shut => true
     | _,_ => false
   go a b
 
@@ -305,6 +344,7 @@ private partial def pierce (src : Array Kernel.Node) (rest : Tree) (t : Tree) : 
     | .step lo i m f t => let (t,n) := pierce src rest t; (.step lo i m f t,n)
     | .meet lo hi i a b j m t => let (t,n) := pierce src rest t; (.meet lo hi i a b j m t,n)
     | .mark t => pierce src rest t
+    | .bytes lo i m c f t => let (t,n) := pierce src rest t; (.bytes lo i m c f t,n)
     | .fork lo hi i a b j =>
       let (a,m) := pierce src rest a
       let (b,n) := pierce src rest b
@@ -320,6 +360,7 @@ private def fails (t : Tree) : Bool :=
 /-- The marks inside a `choose` that is a `branch` now go: no method starts
     there. -/
 private def plain : Tree → Tree
+  | .bytes lo i m c f t => .bytes lo i m c f (plain t)
   | .step lo i m f t => .step lo i m f (plain t)
   | .meet lo hi i a b j m t => .meet lo hi i a b j m (plain t)
   | .fork lo hi i a b j => .fork lo hi i (plain a) (plain b) j
@@ -332,6 +373,7 @@ private partial def rejoin (src : Array Kernel.Node) (pick : Nat → Bool) : Tre
   | .step lo i m f t => .step lo i m f (rejoin src pick t)
   | .meet lo hi i a b j m t => .meet lo hi i a b j m (rejoin src pick t)
   | .mark t => .mark (rejoin src pick t)
+  | .bytes lo i m c f t => .bytes lo i m c f (rejoin src pick t)
   | .fork lo hi i a b j =>
     let one (rest other : Tree) (build : Tree → Tree) : Option Tree :=
       if !pick j || fails rest || !rest.flow.deaf then none else
@@ -349,7 +391,7 @@ private partial def rejoin (src : Array Kernel.Node) (pick : Nat → Bool) : Tre
 
 /-- The nodes of the `branch`es that `rejoin` made. -/
 private def madeIn : Tree → List Nat
-  | .step _ _ _ _ t | .mark t | .call _ _ _ t => madeIn t
+  | .step _ _ _ _ t | .mark t | .call _ _ _ t | .bytes _ _ _ _ _ t => madeIn t
   | .meet _ _ _ a b j _ t => (if a matches .hole then [j] else if b matches .hole then [j] else []) ++ madeIn a ++ madeIn b ++ madeIn t
   | .fork _ _ _ a b _ => madeIn a ++ madeIn b
   | _ => []
@@ -361,7 +403,7 @@ private def runs : Tree → (steps : Array Tree) → List (Array Tree)
   | t,xs => match t with
     | .step _ _ _ _ r | .meet _ _ _ _ _ _ _ r => runs r (xs.push t)
     | .fork _ _ _ a b _ => xs :: runs a #[] ++ runs b #[]
-    | .mark r => xs :: runs r #[]
+    | .mark r | .bytes _ _ _ _ _ r => xs :: runs r #[]
     | _ => [xs]
 
 /-- A step without its nodes. -/
@@ -442,7 +484,7 @@ structure Sites where
 /-- Each place with the steps from it on. -/
 private partial def places (starts : List Nat) : Tree → List Tree
   | t => (if t.first.any starts.contains then [t] else []) ++ match t with
-    | .step _ _ _ _ r | .meet _ _ _ _ _ _ _ r | .mark r => places starts r
+    | .step _ _ _ _ r | .meet _ _ _ _ _ _ _ r | .mark r | .bytes _ _ _ _ _ r => places starts r
     | .fork _ _ _ a b _ => places starts a ++ places starts b
     | _ => []
 
@@ -500,12 +542,12 @@ private def choose (src : Array Kernel.Node) (t : Tree) : Option Sites := Id.run
 /-- The nodes that are read outside of the places. -/
 private def readBy (src : Array Kernel.Node) (t : Tree) : Array Bool := Id.run do
   let rec go : Tree → List Nat
-    | .step _ _ _ f r => reads f ++ go r
+    | .step _ _ _ f r | .bytes _ _ _ _ f r => reads f ++ go r
     | .last _ _ f => reads f
     | .mark r => go r
     | .fork _ _ i a b _ => i :: go a ++ go b
     | .meet _ _ i a b _ _ r => i :: go a ++ go b ++ go r
-    | .hole => []
+    | .hole | .shut => []
     | .call _ _ xs r => xs ++ go r
   let mut live := Array.replicate src.size false
   for x in go t do live := live.setIfInBounds x true
@@ -521,6 +563,7 @@ private partial def withCalls (s : Sites) (args : List (Nat × List Nat)) : Tree
       | .step lo i m f r => .step lo i m f (withCalls s args r)
       | .meet lo hi i a b j m r => .meet lo hi i a b j m (withCalls s args r)
       | .mark r => .mark (withCalls s args r)
+      | .bytes lo i m c f r => .bytes lo i m c f (withCalls s args r)
       | .fork lo hi i a b j => .fork lo hi i (withCalls s args a) (withCalls s args b) j
       | t => t
 
@@ -674,6 +717,10 @@ private partial def track (m : Match) (orig : Array (Option Nat)) (base : Option
         let (top,tip) := (max st.top (max x z),max st.tip (max y w))
         let (v,n) ← track m orig base (Meet.twin ⟨on,top,tip⟩ st) ks r r'
         return (told_ ps (.meet on top tip t u v),n)
+    | .built _ _ s l o p,.built _ _ s' l' o' p' => do
+      let some st := m.mirrors.past s s' l l' o o' st | throw "a buffer reads other nodes"
+      let (t,n) ← if o.ends then pure (.stop,st.top,st.tip) else track m orig base st ks p p'
+      return (.fill t,n)
     | a,.alias y q b' =>
       if a matches .alias .. then match (wants m (reads a) (reads b) #[] st).bind fun (ps,st) => (st.along m a b).map (ps,·) with
         | some (ps,st,a,b) => do
@@ -727,15 +774,16 @@ def rejoined (a : Entry) (lines : Array String) (joins : List Nat) : Except Stri
   let src := a.nodes.toArray
   return some (← draw {nodes := src, lines} (rejoin src joins.contains (← treeOf a)))
 
-/-- The text of the effects that a simpler entry has. `draw` writes what is
-    before each. -/
+/-- The text of the effects that a simpler entry has. -/
 private def retold (r : Tidying.Result) (lines : Array String) : Except String (Array String) :=
+  let old := lines.map (·.splitOn " ")
+  let before := r.follows old
   if lines.isEmpty then return #[] else r.lines.mapM fun
     | none => return ""
     | some j => do
-      let "effect"::op::_::xs := (lines.getD j "").splitOn " " | throw s!"line {j} is no effect"
+      let "effect"::op::prev::xs := old.getD j [] | throw s!"line {j} is no effect"
       let xs := xs.map fun x => ((x.toNat?.bind fun x => r.moved.getD x none).map toString).getD "?"
-      return " ".intercalate ("effect"::op::"-"::xs)
+      return " ".intercalate ("effect"::op::before prev::xs)
 
 /-- The entries for a region that is known. Without `lines` they have no text. -/
 def make (a : Entry) (lines : Array String) (r : Regions) (tidied : Option Tidying.Result := none) : Except String Made := do
@@ -771,6 +819,7 @@ private def fenced (s : Sites) (t : Tree) : Bool × Flow :=
   | .step lo i m f r => let (x,p) := fenced s r; begun (.step lo i m f r) (x,f.then_ p)
   | .meet lo hi i a b j m r => let (x,p) := fenced s r; begun (.meet lo hi i a b j m r) (x,.branch i a.flow b.flow p)
   | .mark r => let (x,p) := fenced s r; (x,.method p)
+  | .bytes _ _ _ _ f r => let (x,p) := fenced s r; (x,f.then_ p)
   | .fork _ _ i a b _ =>
     let ((x,p),(y,q)) := (fenced s a,fenced s b)
     if x || y then (true,.choose i (.method p) (.method q)) else (false,.choose i p q)
@@ -813,7 +862,7 @@ partial def find (a : Entry) (lines : Array String) : Except String (Option Made
   go (every a) [] 8
 where
   all : Tree → List Nat
-    | .step _ _ _ _ r | .mark r => all r
+    | .step _ _ _ _ r | .mark r | .bytes _ _ _ _ _ r => all r
     | .fork _ _ _ a b _ => all a ++ all b
     | .meet _ _ _ a b k _ r => k :: all a ++ all b ++ all r
     | _ => []

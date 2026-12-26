@@ -30,7 +30,7 @@ private def says (t : Track) (a b : DAG.Entry) : Bool :=
   mirror ⟨bare a.nodes,bare b.nodes,.nil,.nil⟩ t {} none [] a.body b.body
 
 #guard says track apart shared
-#guard named 0 apart.nodes && named 0 shared.nodes && shared.nodes.all isWord
+#guard named 0 apart.nodes && named 0 shared.nodes && shared.nodes.all wordy
 
 /-- Every entry with one word of its flow or of its nodes changed is refused. -/
 private def nodesOff (a : DAG.Entry) : List DAG.Entry := (List.range a.nodes.length).map fun i =>
