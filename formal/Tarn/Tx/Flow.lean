@@ -442,7 +442,7 @@ def checkFrom (arms : Option (List Arm)) (g : Nodes) (w : Witness) (l : Layout) 
   | .loop h body rest, fs, s, goal => (l.next w code s).any fun t => (l.join t).any fun j =>
       headOk g w h body.binds t j && (body.still || (body.deaf && rest.deaf)) && (l.next w code j).any fun u =>
         (fork g w code u h.test).any fun (a,b) =>
-          checkFrom arms g w l code body [] a (some (turned w h j)) && checkFrom arms g w l code rest (kept g h.ids fs) b goal
+          checkFrom arms g w l code body (kept g h.ids fs) a (some (turned w h j)) && checkFrom arms g w l code rest (kept g h.ids fs) b goal
   | .next js ys, _, s, goal => goal.any fun j => (l.next w code s).any fun t => ends g w code t j js ys
   | .built base start b xs o p, fs, s, goal => builtOk g w l code base start b xs o fs s fun fs r => checkFrom arms g w l code p fs r goal
   -- A span leads to it only where the slot is not there yet.
@@ -656,8 +656,8 @@ theorem checkFrom_ok {arms g w l code} (v : Valid g w) (cd) (ex : Extra) (size :
     obtain ⟨t,hs,j,_,⟨ok,quiet⟩,u,hu,⟨a,b⟩,hf,hb,hr⟩ := c
     have quiet := (Bool.or_eq_true_iff.mp quiet).imp_right Bool.and_eq_true_iff.mp
     refine next_ok v hs (loop_ok v (R := fun d => body.still = true → d = ex.ret) ok rfl
-      (fun d z k ha hb => next_ok v hu (fork_to v hf ha hb)) (fun d hd z k back => ?_) (fun d hd => ?_) fun _ => rfl)
-    · have run := checkFrom_ok v cd {ex with ret := d} size known body [] a _ z k hb (fun _ _ => .nil) (by
+      (fun d z k ha hb => next_ok v hu (fork_to v hf ha hb)) (fun d hd z' from_ k back => ?_) (fun d hd => ?_) fun _ => rfl)
+    · have run := checkFrom_ok v cd {ex with ret := d} size known body _ a _ z' k hb (fun e he => lows lo e (from_ e he)) (by
         rintro d' _ ⟨⟩ st; exact back d' fun h => (st h).trans (hd h))
       have same : body.run g cd {ex with ret := d} k = body.run g cd ex k :=
         quiet.elim (fun h => by rw [hd h]) fun h => deaf_eval _ _ _ _ body k h.1
