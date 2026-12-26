@@ -1974,6 +1974,40 @@ write may revert here and not in Solidity: an offset has to be a multiple of 32,
 and the padding after the last byte has to be there.
 [tests/market](../tests/market/README.md) is the whole contract.
 
+#### Bytes and arrays that a method writes
+
+`encoded` lays out arguments as `abi.encode` does, any number of them `bytes`.
+Its result can be returned, logged, hashed or sent:
+
+```lean
+@[external "note(bytes data)()"]
+def note (data : CallBytes) : Tx (List Nat) := tarn_do
+  logBytes [NOTE] (encoded [.ofBytes (← data.bytes)])
+  return []
+
+@[external "extSloads(bytes32[] slots)(bytes32[])"]
+def extSloads (slots : CallArray Bytes32) : Tx (List Nat) := tarn_do
+  Core.req (decide (slots.len < 2^64)) []
+  let mut out : List Nat := []
+  for i in [0:slots.len] do
+    let slot ← slots.item i
+    let x ← readSlot slot.val
+    out := out ++ [x.val]
+  returnBytes (encoded [.ofWords out])
+```
+
+- `data.bytes` reverts for a length of 2^64 or more. `data.slice i n` is a part,
+  and `data.wordAt i` a word. Both revert where they reach past the end.
+- `hashBytes bs` is the hash of just these bytes, `logBytes topics bs` a log and
+  `returnBytes bs` the answer. The first topic is the hash of the event's
+  signature, which you write: `event!` takes no `bytes`.
+- A list grows by one word at the end of each turn. Bound its length before the
+  loop. The loop has no `break`, and nothing is stored or called until the list
+  is handed over. It comes last, with nothing but words before it.
+
+[tests/dynamic](../tests/dynamic/README.md) has more of these, `getOwners` of a
+Safe among them, and what they cost beside Solidity.
+
 ### Structs in storage
 
 `struct!` declares a struct that lies in storage, as the value of a mapping.
@@ -2052,8 +2086,8 @@ call sends no value and all the gas, and is checked as Solidity checks it:
   account must have code.
 - A `view` method is a STATICCALL and works in a `Query` too.
 
-An argument may be a struct of `abi_struct!`, and the last one may be a
-`CallBytes`. To go on after a call that failed, give two functions:
+An argument may be a struct of `abi_struct!`, and in a method that is no `view`
+any of them a `CallBytes`. To go on after a call that failed, give two functions:
 
 ```lean
   IERC20.transfer.tryCall token receiver amount
