@@ -15,18 +15,18 @@ tarn_path = "../.."
 bounded_layout = true
 optimizer_runs = 10000
 
-[[bench]]
+[[profile]]
 name = "swap2"
 calldata_file = "fixtures/swap2.bin"
 
-[[bench]]
+[[profile]]
 name = "withdraw2"
 calldata_file = "fixtures/withdraw2.bin"
 ```
 
 :::warning[Top-level field order]
 TOML assigns keys to the most recent table. Place all top-level project fields
-above the first `[build]`, `[[bench]]`, or `[[test]]` section.
+above the first `[build]`, `[[profile]]`, or `[[test]]` section.
 :::
 
 ## Project fields
@@ -48,13 +48,20 @@ Tarn. Projects migrating from v0.1.0-beta.1 should remove the old expanded
 statement digest from their manifest. Use `tarn audit --summary` to check the ABI
 routing table against your intended interface.
 
-## `[[bench]]` (profile-guided optimization)
+## `[[profile]]` (profile-guided optimization)
 
-`[[bench]]` entries supply the workload that `tarn build` uses to rank layouts
-in revm and that `tarn test --profile` breaks down by opcode and loop.
+`[[profile]]` entries supply the workload that `tarn build` uses to rank layouts
+in revm and that `tarn test --profile` breaks down by opcode and loop. Without
+them `tarn build` ranks by the `[[test]]` entries that return, and without
+either by its own gas estimate, with a warning.
+
+:::note[Earlier name]
+Releases up to `v0.1.0-beta.1` know this table as `[[bench]]` alone. Later
+versions accept that name with a deprecation notice, but not both in one file.
+:::
 
 ```toml
-[[bench]]
+[[profile]]
 name = "valid proof"
 calldata_file = "fixtures/proof.bin"
 weight = 4

@@ -63,7 +63,7 @@ call has a known CREATE2 destination. It rechecks the final runtime sizes.
 5. Run finalists against the workload. The bundle objective includes
    deployment gas plus `optimizer_runs` times weighted mean execution gas.
    The implementation compares totals without rounding that mean.
-   Explicit `[[bench]]` cases take priority. Otherwise use successful test
+   Explicit `[[profile]]` cases take priority. Otherwise use successful test
    cases, falling back to all tests if every case expects a revert.
    Without a workload, the graph estimate stands for one invocation.
 

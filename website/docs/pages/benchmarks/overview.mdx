@@ -49,7 +49,7 @@ against the upstream implementation it replaces.
 - **Execution gas only**: measured in revm and Forge under Osaka EVM rules,
   excluding transaction base and calldata charges.
 - **Profile-guided layouts**: `tarn build` optimizes against each project's
-  `[[bench]]` fixtures.
+  `[[profile]]` fixtures.
 - **Proof boundary**: `Verified.bytecode` proves gasless equivalence to the
   Lean entry (`[propext, Quot.sound]`). [Level 2 and Level 3 bridges](/verification/tcb-and-axioms)
   connect selected runtimes to independent specifications (and for

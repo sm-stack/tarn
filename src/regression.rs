@@ -58,7 +58,7 @@ fn fixture(dir: &Path, name: &str) {
         .unwrap();
     // Profile all correctness inputs, including negative cases, even for
     // examples that use a separate workload for optimized builds.
-    config.remove("bench");
+    config.remove("profile");
     config["tarn_path"] = root.to_str().unwrap().into();
     fs::write(dir.join("Tarn.toml"), toml::to_string(&config).unwrap()).unwrap();
 }
@@ -166,7 +166,7 @@ fn pgo_selection() {
         gas(&log, "Measured revm gas "),
         gas(&report, "two words · ") + gas(&report, "record · ")
     );
-    text+="\n[[bench]]\nname='hot'\nfn='pair'\nargs=[3,7]\nweight=9\n\n[[bench]]\nname='cold'\ncall='totals'\nargs=[7,3]\nreturns=[10,21]\n";
+    text+="\n[[profile]]\nname='hot'\nfn='pair'\nargs=[3,7]\nweight=9\n\n[[profile]]\nname='cold'\ncall='totals'\nargs=[7,3]\nreturns=[10,21]\n";
     fs::write(&path, text).unwrap();
     let log = build();
     let report = run(dir, &["test", "--profile"]);
@@ -343,9 +343,9 @@ fn entry_edit_reuses_satellite_proofs() {
         .unwrap()
         .parse::<toml::Table>()
         .unwrap();
-    let mut bench = config.remove("test").unwrap();
-    bench[0].as_table_mut().unwrap().remove("returns");
-    config.insert("bench".into(), bench);
+    let mut profile = config.remove("test").unwrap();
+    profile[0].as_table_mut().unwrap().remove("returns");
+    config.insert("profile".into(), profile);
     config.insert("proof_split_segments".into(), 1.into());
     fs::write(path, toml::to_string(&config).unwrap()).unwrap();
     let main = dir.join("src/Main.lean");

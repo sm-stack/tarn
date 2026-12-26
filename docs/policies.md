@@ -144,7 +144,7 @@ repository so once for each commit and keeps the answer in the library store.
 | --- | --- |
 | The Lean source | Yes. A comment or a lemma does not change the graph that is compiled. |
 | The revision of Tarn | Yes, also where no pin changes: the optimizer has none |
-| `optimizer_runs`, `bounded_layout`, `[build]`, `[[test]]` and `[[bench]]` | Yes, in a stateless project |
+| `optimizer_runs`, `bounded_layout`, `[build]`, `[[test]]` and `[[profile]]` | Yes, in a stateless project |
 | `optimizer_runs`, `fork`, `opt` and `join_after` | Yes, in a stateful project |
 | `--runs`, `--opt` and `--fast` | Yes, for that build. Write lasting settings into `Tarn.toml`. |
 | `-j` and `--opt-jobs` | Not meant to: ties are broken in a fixed order |

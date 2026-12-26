@@ -36,7 +36,7 @@ pub fn execution(data: &[u8], gas: u64) -> u64 {
 pub fn fixture(digest: &str) -> Result<Vec<u8>> {
     let config: toml::Value = toml::from_str(&read("Tarn.toml")?)?;
     pinned(
-        config["bench"][0]["calldata_file"]
+        config["profile"][0]["calldata_file"]
             .as_str()
             .ok_or("missing calldata_file")?,
         digest,

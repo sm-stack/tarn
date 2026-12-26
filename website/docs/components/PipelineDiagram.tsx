@@ -112,7 +112,7 @@ const stages: Stage[] = [
     ),
     points: [
       <>
-        <code>[[bench]]</code> and <code>[[test]]</code> inputs drive layout selection, measured in
+        <code>[[profile]]</code> and <code>[[test]]</code> inputs drive layout selection, measured in
         revm.
       </>,
       <>A beam search over stack layouts picks the DUP, SWAP and PUSH sequences.</>,

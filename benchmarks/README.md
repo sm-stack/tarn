@@ -190,7 +190,7 @@ tarn test --profile
 forge test -vv --gas-report
 ```
 
-Each `[[bench]]` points to a complete binary call via `calldata_file`.
+Each `[[profile]]` points to a complete binary call via `calldata_file`.
 `tarn build` uses these inputs for profile-guided layout selection and
 `tarn test --profile` measures the selected runtime. Foundry runs the functional
 and mutation tests in `test/`. Compare runtime hashes before using the

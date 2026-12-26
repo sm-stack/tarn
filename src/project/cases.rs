@@ -1,4 +1,4 @@
-//! The [[test]] and [[bench]] cases of a manifest: their inputs, what each
+//! The [[test]] and [[profile]] cases of a manifest: their inputs, what each
 //! expects and whose fault it is when a runtime answers something else.
 use super::*;
 use optimize::{TrialDiagnostic, TrialFailure};
@@ -118,8 +118,9 @@ pub(super) struct Case {
     #[serde(rename = "fn", alias = "call")]
     function: Option<String>,
     weight: Option<u64>,
+    /// Whether it is a [[profile]] case, which need not say what it returns.
     #[serde(skip)]
-    benchmark: bool,
+    profiled: bool,
     args: Option<Vec<Word>>,
     calldata_file: Option<PathBuf>,
     #[serde(skip)]
@@ -241,7 +242,7 @@ impl Case {
             return Err(format!("{}: choose either fn or selector", self.name).into());
         }
         if (self.returns.is_some() && self.revert.is_some())
-            || (!self.benchmark && self.returns.is_none() && self.revert.is_none())
+            || (!self.profiled && self.returns.is_none() && self.revert.is_none())
         {
             return Err(named("set exactly one of returns or revert".into()).into());
         }
@@ -260,7 +261,7 @@ impl Case {
         Ok(match (&self.returns, &self.revert) {
             (Some(xs), None) => Some(Answer { reverts: false, data: words(xs)? }),
             (None, Some(s)) => Some(Answer { reverts: true, data: bytes(s)? }),
-            (None, None) if self.benchmark => None,
+            (None, None) if self.profiled => None,
             _ => return Err("set exactly one of returns or revert".into()),
         })
     }
@@ -309,7 +310,7 @@ impl Case {
     pub(super) fn expect(&self, out: &evmrun::Outcome) -> Result<Option<Mismatch>> {
         let expected = match self.declared()? {
             Some(answer) => answer,
-            // A bench that declares nothing has to return, whatever it says.
+            // A profile that declares nothing has to return, whatever it says.
             None => self.oracle.clone().unwrap_or_else(|| Answer { reverts: false, data: out.output.clone() }),
         };
         Ok(Mismatch::of(expected, out))
@@ -354,7 +355,7 @@ impl Case {
                 if declared.reverts { "revert" } else { "returns" },
                 if source == answer { "" } else { ", and the runtime differs from both" })),
             (Ok(source), None) if source == answer => blame(TrialFailure::Workload, found.rule(), format!(
-                "{found}. The Lean source reverts here too: declare revert = \"0x{}\" for this bench or change its input",
+                "{found}. The Lean source reverts here too: declare revert = \"0x{}\" for this [[profile]] or change its input",
                 evmrun::to_hex(&source.data))),
             (Ok(source), _) => blame(TrialFailure::Miscompile, found.rule(), format!(
                 "{found}. The Lean source gives {source}")),
@@ -480,26 +481,26 @@ pub(super) fn resolve(cases: &mut [Case], abi: &[serde_json::Value]) -> Result<(
 impl Project {
     pub(super) fn validate_cases(&mut self) -> Result<()> {
         if self.test.iter().any(|c| c.weight.is_some()) {
-            return Err("weight belongs on [[bench]]".into());
+            return Err("weight belongs on [[profile]]".into());
         }
         let root = env::current_dir()?.canonicalize()?;
-        for case in self.test.iter_mut().chain(&mut self.bench) {
+        for case in self.test.iter_mut().chain(&mut self.profiled) {
             case.load(&root)?;
             case.entry.clone_from(&self.entry);
         }
         let mut total = 0u64;
-        for case in &mut self.bench {
-            case.benchmark = true;
+        for case in &mut self.profiled {
+            case.profiled = true;
             total = total
                 .checked_add(case.weight())
-                .ok_or("total benchmark weight overflow")?;
+                .ok_or("total [[profile]] weight overflow")?;
         }
-        self.test.iter().chain(&self.bench).try_for_each(Case::validate)
+        self.test.iter().chain(&self.profiled).try_for_each(Case::validate)
     }
 
-    /// In a benchmark-only project, check unlabelled inputs against
+    /// In a project with [[profile]] alone, check unlabelled inputs against
     /// Lean. The performance scorer alone only checks for a normal halt.
-    pub(super) fn benchmark_tests(&self) -> Result<Vec<Case>> {
+    pub(super) fn profile_tests(&self) -> Result<Vec<Case>> {
         let mut cases = self.workload("Export")?;
         let mut batch = String::new();
         let mut missing = Vec::new();
@@ -513,7 +514,7 @@ impl Project {
             if rows.len() != missing.len() { return Err("unexpected Lean result count".into()); }
             for (case, ((status, output), calls)) in missing.into_iter().zip(rows) {
                 if calls != 0 {
-                    return Err(format!("{} uses a precompile. Set returns or revert for this benchmark", case.name).into());
+                    return Err(format!("{} uses a precompile. Set returns or revert for this [[profile]]", case.name).into());
                 }
                 case.oracle = Some(Answer { reverts: status == "revert", data: output });
             }
@@ -521,9 +522,22 @@ impl Project {
         Ok(cases)
     }
 
+    /// A line on what ranks the layouts where no [[profile]] does.
+    pub(super) fn ranking(&self) -> Option<&'static str> {
+        if !self.profiled.is_empty() {
+            None
+        } else if self.test.is_empty() {
+            Some("warning: Tarn.toml has no [[profile]] and no [[test]]: layouts are ranked by modelled gas alone. Add a [[profile]] with a typical call")
+        } else if self.test.iter().all(|c| c.revert.is_some()) {
+            Some("Ranking layouts by the [[test]] cases, which all revert. A [[profile]] would say which calls count")
+        } else {
+            Some("Ranking layouts by the [[test]] cases that return. A [[profile]] would say which calls count, and how much")
+        }
+    }
+
     fn selected(&self) -> Vec<Case> {
-        if !self.bench.is_empty() {
-            return self.bench.clone();
+        if !self.profiled.is_empty() {
+            return self.profiled.clone();
         }
         let all_revert = self.test.iter().all(|c| c.revert.is_some());
         self.test
@@ -535,7 +549,7 @@ impl Project {
 
     /// Every function a case names is in the ABI, one that no trial prices too.
     pub(super) fn resolve_cases(&self, module: &str) -> Result<()> {
-        let mut cases = [self.test.clone(), self.bench.clone()].concat();
+        let mut cases = [self.test.clone(), self.profiled.clone()].concat();
         if cases.iter().any(|c| c.function.is_some()) {
             resolve(&mut cases, &deploy::abi_json(&self.abi(module)?))?;
         }
@@ -590,12 +604,12 @@ mod tests {
         ] {
             let path = format!("proof.{ext}");
             fs::write(root.join(&path), raw).unwrap();
-            for table in ["test", "bench"] {
+            for table in ["test", "profile"] {
                 let mut p: Project = toml::from_str(&format!(
                     "name='p'\n[[{table}]]\nname='case'\ncalldata_file='{path}'"
                 ))
                 .unwrap();
-                let case = p.test.iter_mut().chain(&mut p.bench).next().unwrap();
+                let case = p.test.iter_mut().chain(&mut p.profiled).next().unwrap();
                 case.load(&root).unwrap();
                 assert_eq!(case.input(&[], None).unwrap().1, expected);
             }
@@ -681,19 +695,19 @@ mod tests {
     }
 
     #[test]
-    fn a_bench_that_declares_nothing_is_held_to_the_first_answer() {
+    fn a_profile_that_declares_nothing_is_held_to_the_first_answer() {
         use TrialFailure::*;
-        let bench = || Case { benchmark: true, ..case("") };
+        let silent = || Case { profiled: true, ..case("") };
 
         // Two runtimes of one source cannot answer differently.
-        let first = bench();
+        let first = silent();
         assert_eq!(kind(&first, &ends(3, "f3")), None);
         assert_eq!(kind(&first.clone(), &ends(3, "f3")), None);
         assert_eq!(kind(&first.clone(), &ends(4, "f3")), Some(Miscompile));
 
         // Lean tells an input that reverts from a runtime that should not.
         for (reverts, expected) in [(true, Workload), (false, Miscompile)] {
-            let known = bench();
+            let known = silent();
             knows(&known, reverts, 3);
             assert_eq!(kind(&known, &ends(3, "fd")), Some(expected));
         }
@@ -730,13 +744,13 @@ mod tests {
         for (table, fields, why) in [
             ("test", "", "set exactly one of returns or revert"),
             ("test", "returns = []\nrevert = ''", "set exactly one of returns or revert"),
-            ("bench", "returns = []\nrevert = ''", "set exactly one of returns or revert"),
+            ("profile", "returns = []\nrevert = ''", "set exactly one of returns or revert"),
             ("test", "returns = ['2x']", "case: returns in Tarn.toml: "),
             ("test", "revert = '0x123'", "case: revert in Tarn.toml: "),
-            ("bench", "args = ['-1']", "case: args in Tarn.toml: "),
-            ("bench", "selector = '0x1234'", "expected a four-byte selector"),
-            ("bench", "selector = '0x12345678'\nfn = 'f'", "choose either fn or selector"),
-            ("bench", "value = '0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff'", "sender's balance"),
+            ("profile", "args = ['-1']", "case: args in Tarn.toml: "),
+            ("profile", "selector = '0x1234'", "expected a four-byte selector"),
+            ("profile", "selector = '0x12345678'\nfn = 'f'", "choose either fn or selector"),
+            ("profile", "value = '0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff'", "sender's balance"),
         ] {
             // Arrange
             let mut p: Project = toml::from_str(&format!("name='p'\n[[{table}]]\nname='case'\n{fields}")).unwrap();
@@ -748,8 +762,46 @@ mod tests {
             assert!(error.to_string().contains(why), "{fields}: {error}");
             assert_eq!(diag::report(&*error).1, Some(diag::Class::Config), "{fields}: {error}");
         }
-        let mut bench: Project = toml::from_str("name='p'\n[[bench]]\nname='case'").unwrap();
-        bench.validate_cases().unwrap();
+        let mut silent: Project = toml::from_str("name='p'\n[[profile]]\nname='case'").unwrap();
+        silent.validate_cases().unwrap();
+    }
+
+    #[test]
+    fn a_profile_ranks_under_its_old_name_too() {
+        // Arrange
+        let manifest = |tables: &[&str]| tables.iter().fold("name='p'\n[[test]]\nname='t'\nreturns=[1]\n".to_owned(),
+            |text, table| text + &format!("[[{table}]]\nname='hot'\nargs=[1]\nweight=7\n"));
+
+        // Act
+        let [new, old] = ["profile", "bench"].map(|table| {
+            let mut p = Project::parse(&manifest(&[table])).unwrap();
+            p.validate_cases().unwrap();
+            p
+        });
+        let Err(both) = Project::parse(&manifest(&["bench", "profile"])) else { panic!() };
+
+        // Assert: the same cases and weights, and a notice for the old name.
+        for p in [&new, &old] {
+            let [case] = &p.selected()[..] else { panic!() };
+            assert_eq!((case.name.as_str(), case.cost(10), case.profiled), ("hot", 70, true));
+            assert_eq!(p.ranking(), None);
+        }
+        assert!(!new.old_name && old.old_name);
+        assert!(both.to_string().starts_with("Tarn.toml has both [[bench]] and [[profile]]"), "{both}");
+        assert_eq!(diag::report(&*both).1, Some(diag::Class::Config));
+    }
+
+    #[test]
+    fn a_line_says_what_ranks_where_no_profile_does() {
+        for (cases, said) in [
+            ("", "warning: Tarn.toml has no [[profile]] and no [[test]]"),
+            ("[[test]]\nname='a'\nreturns=[]\n[[test]]\nname='b'\nrevert=''", "Ranking layouts by the [[test]] cases that return."),
+            ("[[test]]\nname='b'\nrevert=''", "Ranking layouts by the [[test]] cases, which all revert."),
+        ] {
+            let p = Project::parse(&format!("name='p'\n{cases}")).unwrap();
+            assert!(p.ranking().unwrap().starts_with(said), "{cases}");
+            assert_eq!(p.selected().is_empty(), said.starts_with("warning"), "{cases}");
+        }
     }
 
     #[test]
@@ -775,7 +827,7 @@ mod tests {
             .push(toml::from_str("name='ok'\nreturns=[]").unwrap());
         assert_eq!(p.selected().len(), 1);
         assert_eq!(p.selected()[0].name, "ok");
-        p.bench
+        p.profiled
             .push(toml::from_str("name='hot'\nfn='pair'\nweight=7").unwrap());
         p.validate_cases().unwrap();
         let mut cases = p.selected();

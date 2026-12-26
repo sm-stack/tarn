@@ -95,7 +95,7 @@ the [stateful tutorial](docs/user-guide.md#tutorial-your-first-stateful-contract
 It came after `v0.1.0-beta.1`, so build `tarn` from source.
 
 See the [Quickstart](https://sm-stack.github.io/tarn/getting-started/quickstart)
-and [User Guide](docs/user-guide.md) for `Tarn.Spec` proofs, `[[bench]]` PGO,
+and [User Guide](docs/user-guide.md) for `Tarn.Spec` proofs, `[[profile]]` PGO,
 and on-chain `tarn audit deployed.hex`.
 
 ## Verification, Scope & Limits

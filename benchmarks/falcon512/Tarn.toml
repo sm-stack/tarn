@@ -3,6 +3,6 @@ entry = "verify"
 tarn_path = "../.."
 bounded_layout = true
 
-[[bench]]
+[[profile]]
 name = "ETHFALCON KAT 16"
 calldata_file = "fixtures/kat16.bin"

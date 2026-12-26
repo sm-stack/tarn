@@ -59,7 +59,7 @@ const TEST: &str = "Usage: tarn test [--fuzz N] [--trace] [--allow-oversize]
        tarn test --profile [--disasm [frame]] [--allow-oversize]
        tarn test [--fuzz N] [--trace] [--allow-oversize] [-- <options of forge test>]
 
-Builds with --fast and runs the [[test]] cases in revm, or checks [[bench]] inputs against
+Builds with --fast and runs the [[test]] cases in revm, or checks [[profile]] inputs against
 Lean. A case that fails is run once more: where it reverted in the Lean source, through
 which functions and in which turn of a loop.
 

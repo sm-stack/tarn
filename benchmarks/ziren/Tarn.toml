@@ -40,6 +40,6 @@ frames = [
   "Whir.affine", "Whir.aggregate",
 ]
 
-[[bench]]
+[[profile]]
 name = "CompactShrink"
 calldata_file = "fixtures/compact-shrink.bin"
