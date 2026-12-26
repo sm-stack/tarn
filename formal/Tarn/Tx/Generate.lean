@@ -449,6 +449,7 @@ partial def grown (g : Nodes) (w : Witness) (code : List Nat) (l : Layout) (base
       let (xs,t) ← write s!"no plain copy of node {len} bytes to the buffer" .cdcopy [off,len] (putRaw g w code base stop stop' off len) s
       on xs p fs stop' t
     | .loop h at_ last body rest => do
+      unless elem h.count fs do throw "a loop that writes a list ends at a count the path knows nothing of: check it first, as in `Core.req (decide (n < 2^64)) []`"
       unless paced g h body.binds stop at_ last do throw s!"the end of the buffer in the loop of word {h.i}"
       headed g w code l h body.binds true s (fun j => do
         let (f,u) ← reach w code l j (some (w.atN h.test))

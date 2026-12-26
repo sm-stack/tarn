@@ -11,6 +11,15 @@ private structure Emission where
   nodes : Array Kernel.Node := #[]
   lines : Array String := #[]
   last : Option Nat := none
+  /-- The buffer that a loop has written: its base, the node that is that
+      number and the node where it ends. -/
+  buffer : Option (Nat × Nat × Nat) := none
+  /-- How many lines there were where the last buffer was opened. -/
+  since : Nat := 0
+  /-- The least base of each buffer, in order, and what each turned out to
+      need: a hash computed while one is open writes below it. -/
+  least : List Nat := []
+  needs : Array Nat := #[]
 
 private abbrev Emit := StateT Emission (Except String)
 
@@ -47,6 +56,11 @@ inductive Arms where
   | loop (pre : Ap) (slot : Nat) (body rest : Arms)
   /-- The words the next turn starts from. -/
   | next (body : Ap)
+  /-- Bytes returned or reverted with. The body ends in what `shape` says. -/
+  | bytes (ok : Bool) (shape : List Nat) (body : Ap)
+  /-- As `loop`, where each turn ends in one word more, which it adds to a
+      list, and `rest` hands the list over. -/
+  | grow (pre : Ap) (slot : Nat) (body rest : Arms)
   /-- `pre` ends in the test. Both sides can lead to `rest`, with `count`
       words in the variables from `slot` on. -/
   | join (pre : Ap) (slot count : Nat) (yes no rest : Arms)
@@ -59,8 +73,8 @@ word at a computed offset, a hash of parts of words, a call of unknown code
 with its kind and the form of its input, a creation with its salt or none
 and the form of its initcode, a question about one word with
 its kind, reads of a reply, a blob's hash, a copy of words of an account's
-code followed by a bind for each word, and a word of arithmetic that what
-follows names. -/
+code followed by a bind for each word, a word of arithmetic that what
+follows names, and bytes that are hashed, logged or sent. -/
 def argCount := 8
 def recoverCount := 9
 def readCount := 10
@@ -74,6 +88,14 @@ def copyCount := 17
 def codeWordCount := 18
 def createCount := 19
 def namedCount := 20
+/-- Who takes the bytes (0 a hash, 1 a log, 2 to 5 a call by its kind), how
+    many topics or operands that has, and the shape of the bytes: 1 for a
+    selector, how many words come before the first piece, how many pieces,
+    and for each 0 for a word, 1 for bytes of the calldata with zeros up to
+    whole words, 2 for those bytes alone and 3 for the list of a loop. Then
+    the topics or operands, the selector, the words, and one, three or no
+    operands of each piece. -/
+def bytesCount := 21
 
 private def codeRead (op : Effect) (xs : List E) : Option Nat :=
   match op,xs with
@@ -149,6 +171,116 @@ private def createOf (kind form : Nat) (xs : List Nat) : Option (String × (Nat 
     | _,_ => none
   return (s!"{name}({form})",.create value salt x)
 
+/-! ### Bytes in an open buffer
+
+A buffer is opened by a line of its own, and each write is one that names the
+node where the buffer ended. The nodes of the ends come between, since the
+rules compare them by their numbers. -/
+
+private def node (x : Kernel.Node) : Emit Nat := do appendLine x (← liftM (exportKernelNode x))
+
+/-- How far from 0 on the hashes write that the lines from `since` on need. -/
+private def scratch (nodes : Array Kernel.Node) (lines : Array String) (since : Nat) : Nat := Id.run do
+  let mut todo := (List.range (nodes.size - since)).map (· + since)
+  for i in [since:nodes.size] do
+    if let "effect"::_::_::xs := (lines.getD i "").splitOn " " then todo := xs.filterMap (·.toNat?) ++ todo
+  let mut seen : Array Bool := Array.replicate nodes.size false
+  let mut most := 0
+  for _ in [0:nodes.size + 1] do
+    let mut more := []
+    for i in todo do
+      if seen.getD i true then continue
+      seen := seen.setIfInBounds i true
+      match nodes[i]? with
+      | some (.op _ xs) => more := xs ++ more
+      | some (.read x) => more := x :: more
+      | some (.keccak xs) => most := max most (32 * xs.length); more := xs ++ more
+      | some (.hash xs _) => most := max most (32 * (xs.length + 1)); more := xs ++ more
+      | some (.hashOf ps) =>
+        most := max most (32 * (ps.length + 1))
+        for p in ps do if let .word x _ _ := p then more := x :: more
+      | _ => pure ()
+    if more.isEmpty then break
+    todo := more
+  return most
+
+/-- A buffer for bytes after `below` of a selector and words. -/
+private def openAt (below : Nat) : Emit (Nat × Nat) := do
+  let g ← get
+  let base := max below (g.least.getD g.needs.size 0)
+  modify fun g => {g with since := g.lines.size}
+  discard <| effect s!"Open({base})" []
+  return (base,← node (.num base))
+
+private def closed (base : Nat) : Emit Unit :=
+  modify fun g => {g with buffer := none, needs := g.needs.push (max base (scratch g.nodes g.lines g.since))}
+
+/-- The end after `len` bytes from `stop` on and the zeros that fill them. -/
+private def filledEnd (stop len : Nat) : Emit Nat := do
+  let sum ← node (.op .add [len,← node (.num 31)])
+  node (.op .add [stop,← node (.op .and [sum,← node (.num (W-32))])])
+
+private structure Built where
+  base : Nat
+  start : Nat
+  steps : Grow
+  lead : Lead
+  /-- What the line of who takes the bytes says of them, and its operands. -/
+  span : String
+  args : List Nat
+
+/-- Write bytes of a shape. -/
+private def built (shape xs : List Nat) : Emit Built := do
+  let typed::words::count::parts := shape | throw "bytes have a shape"
+  unless parts.length == count do throw "bytes have a shape"
+  let (sel,xs) ← match typed,xs with
+    | 0,xs => pure (none,xs)
+    | _,x::xs => pure (some x,xs)
+    | _,[] => throw "the bytes miss their selector"
+  let lead : Lead := ⟨sel,xs.take words⟩
+  let below := 32 * (words + if sel.isSome then 1 else 0)
+  let (base,start,steps,stop) ← match (← get).buffer with
+    | some (base,start,stop) =>
+      unless parts == [3] do throw "while a list grows and until it is handed over no other bytes can be written"
+      pure (base,start,Grow.done,stop)
+    | none => do
+      let (base,start) ← openAt below
+      let mut left := xs.drop words
+      let mut stop := start
+      let mut steps : Grow → Grow := id
+      for part in parts do
+        let old := stop
+        let before := steps
+        match part,left with
+        | 0,x::rest =>
+          stop ← node (.op .add [old,← node (.num 32)])
+          let now := stop
+          discard <| effect "Put" [old,x]
+          steps := fun p => before (.put x now p)
+          left := rest
+        | 1,off::len::rest =>
+          let last ← node (.op .add [old,len])
+          stop ← filledEnd old len
+          let now := stop
+          discard <| effect "PutBytes" [last,old,off,len]
+          steps := fun p => before (.bytes off len last now p)
+          left := rest
+        | 2,off::len::rest =>
+          stop ← node (.op .add [old,len])
+          let now := stop
+          discard <| effect "PutRaw" [old,off,len]
+          steps := fun p => before (.raw off len now p)
+          left := rest
+        | 3,_ => throw "the list of a loop is handed over right after it, and once"
+        | _,_ => throw "a piece misses its operands"
+      let all := steps
+      pure (base,start,fun size => all (.done size),stop)
+  let off := base - below + if sel.isSome then 28 else 0
+  let size ← if off == 0 then pure stop else node (.op .sub [stop,← node (.num off)])
+  return ⟨base,start,steps size,lead,s!"({base},{words},{if sel.isSome then 1 else 0})",size :: sel.toList ++ lead.xs⟩
+
+private def Built.flow (b : Built) (o : Out) (next : Flow) : Flow := .built b.base b.start b.steps b.lead o next
+
 private abbrev Exit := Trie Nat → List Nat → Emit (Nat × Flow)
 
 private instance : Inhabited Flow := ⟨.pass⟩
@@ -174,6 +306,28 @@ private partial def graph (done : Exit) (ctx : Trie Nat) : Ap → Emit (Nat × F
     if let some x := pureRead op xs then
       let j ← scalar ctx x
       return ← graph done (ctx.put (i+1) i j) rest
+    if let (.log,.num n :: .num kind :: .num ops :: .num typed :: .num words :: .num count :: xs) := (op,xs) then
+      if n == bytesCount then
+        let parts ← (xs.take count).mapM fun | .num p => pure p | _ => throw "bytes have a shape"
+        let ids ← (xs.drop count).mapM (scalar ctx)
+        let b ← built (typed::words::count::parts) (ids.drop ops)
+        let own := ids.take ops
+        let (j,o) ← match kind,own with
+          | 0,[] => do let j ← effect ("HashBytes" ++ b.span) b.args; pure (j,Out.hash j)
+          | 1,ts => do let j ← effect ("LogBytes" ++ b.span) (b.args ++ ts); pure (j,Out.log ts)
+          | k,ops => do
+            let some (name,_) := askOf (k-2) 0 ops | throw "invalid call operands"
+            let q ← match k,ops with
+              | 2,[a,x,g] => pure (Ask.call a x g)
+              | 3,[a,x,g] => pure (Ask.callcode a x g)
+              | 4,[a,g] => pure (Ask.delegate a g)
+              | 5,[a,g] => pure (Ask.static a g)
+              | _,_ => throw "invalid call operands"
+            let j ← effect ((name.splitOn "(").headD "" ++ "Bytes" ++ b.span) (ops ++ b.args)
+            pure (j,Out.ask q j)
+        closed b.base
+        let (r,p) ← graph done (ctx.put (i+1) i j) rest
+        return (r,b.flow o p)
     let (count, call, xs) ← match op,xs with
       | .log, .num n :: rest =>
         if n == askCount || n == createCount then match rest with
@@ -292,12 +446,55 @@ private def Flow.landing (js : List Nat) : Flow → Flow
   | .create a s x j p => .create a s x j (p.landing js)
   | .reply o j p => .reply o j (p.landing js)
   | .loop h body rest => .loop h body (rest.landing js)
+  | .built b i s l o p => .built b i s l o (p.landing js)
   | p => p
 
--- `turn` holds, inside a loop, its carried words and the next index. A
--- turn's arms end at the back edge, so none of them is a method. Nor is one
--- that ends at a join, `inner`.
-private def lowerArms (turn : Option (List Nat × Nat)) (inner : Bool) (env : Trie Nat) : Arms → Emit (Nat × Flow)
+/-- The bytes that come before the list which `p` hands over. -/
+private partial def beforeList : Ap → Option Nat
+  | .word _ (.effect .log (.num n :: .num _ :: .num _ :: .num typed :: .num words :: .num 1 :: .num 3 :: _)) rest =>
+    if n == bytesCount then some (32 * (words + typed)) else beforeList rest
+  | .word _ _ rest | .req _ _ _ _ rest => beforeList rest
+  | _ => none
+
+private def Arms.beforeList : Arms → Option Nat
+  | .bytes _ (typed::words::1::3::_) _ => some (32 * (words + typed))
+  | .bytes _ _ p | .leaf p | .deploy p | .relay _ p | .destroy p | .abort p | .next p | .pass p => DAG.beforeList p
+  | .sel p a b => DAG.beforeList p <|> a.beforeList <|> b.beforeList
+  | .loop p .. | .grow p .. | .join p .. => DAG.beforeList p
+
+private def openly : String := "while a loop writes a list, and until the list is handed over, a method can read, check and " ++
+  "choose the word that a turn adds"
+
+/-- An arm of a turn that adds a word, as steps of the buffer. The word is the
+    last of those the turn ends with. -/
+private def Flow.adds (last : Nat) : Flow → Except String Grow
+  | .read q j p => return .read q j (← p.adds last)
+  | .look q j p => return .look q j (← p.adds last)
+  | .require i d p => return .require i d (← p.adds last)
+  | .choose i a b => return .fork i (← a.adds last) (← b.adds last)
+  | .next js ys => match ys.getLast? with
+    | some x => return .put x last (.next js ys.dropLast)
+    | none => throw "a turn adds no word"
+  | _ => throw openly
+
+/-- What follows such a loop up to who takes the list. -/
+private def Flow.takes : Flow → Except String (Grow × Lead × Out × Flow)
+  | .read q j p => return (← p.takes).map (.read q j) id
+  | .look q j p => return (← p.takes).map (.look q j) id
+  | .require i d p => return (← p.takes).map (.require i d) id
+  | .built _ _ g l o p => return (g,l,o,p)
+  | _ => throw openly
+
+/-- The code of a `Panic` that `p` reverts with. -/
+private def Arms.panics : Arms → Option Nat
+  | .abort (.ret [.w (.num 0x4e487b71),.w (.num n)]) => if n < 256 then some n else none
+  | _ => none
+
+-- `turn` holds, inside a loop, its carried words, the next index and, where
+-- each turn adds a word to a list, where that goes. A turn's arms end at the
+-- back edge, so none of them is a method. Nor is one that ends at a join,
+-- `inner`.
+private def lowerArms (turn : Option (List Nat × Nat × Option Nat)) (inner : Bool) (env : Trie Nat) : Arms → Emit (Nat × Flow)
   | .leaf body => graph (fun _ xs => do
       let id ← effect "Return" xs
       return (id,.finish xs)) env body
@@ -316,18 +513,21 @@ private def lowerArms (turn : Option (List Nat × Nat)) (inner : Bool) (env : Tr
       let id ← effect "SelfDestruct" [to]
       return (id,.destroys to)) env body
   | .next body => graph (fun _ ys => do
-      let some (js,up) := turn | throw "a turn ends outside a loop"
+      let some (js,up,adds) := turn | throw "a turn ends outside a loop"
+      let all := ys
+      let ys ← match adds,ys.getLast? with
+        | some at_,some x => do discard <| effect "Put" [at_,x]; pure ys.dropLast
+        | _,_ => pure ys
       unless ys.length == js.length do throw "a turn ends with other words than it starts from"
       -- Named again, so that the layout can hold old and new at once.
       let zs ← (up :: ys).mapM fun y => effect "Carry" [y]
       let id ← effect "Next" zs
-      return (id,.next js ys)) env body
+      return (id,.next js all)) env body
   | .loop pre slot body rest => graph (fun ctx xs => do
       let some n := xs.getLast? | throw "a loop has a count"
       let inits := xs.dropLast
       let start ← appendLine (.num 0) (← liftM (exportKernelNode (.num 0)))
       let i ← effect "Carry" [start]
-      let node (x : Kernel.Node) : Emit Nat := do appendLine x (← liftM (exportKernelNode x))
       -- The next index comes before the words it must not depend on.
       let one ← node (.num 1)
       let up ← node (.op .add [i,one])
@@ -335,12 +535,42 @@ private def lowerArms (turn : Option (List Nat × Nat)) (inner : Bool) (env : Tr
       let head ← effect "Head" (i::js)
       let test ← node (.op .lt [i,n])
       let ctx := ((i::js).foldl (fun (t : Trie Nat × Nat) j => (t.1.put (t.2+1) t.2 j,t.2+1)) (ctx,slot)).1
-      let (a,y) ← lowerArms (some (js,up)) inner ctx body
+      let (a,y) ← lowerArms (some (js,up,none)) inner ctx body
       modify fun g => {g with last := some head}
       let (b,k) ← lowerArms turn inner ctx rest
       modify fun g => {g with last := some head}
       let id ← effect "Select" [test,a,b]
       return (id,.loop ⟨i,start,test,up,n,js,inits⟩ y k)) env pre
+  | .bytes ok shape body => graph (fun _ xs => do
+      let b ← built shape xs
+      let id ← effect ((if ok then "ReturnBytes" else "RevertBytes") ++ b.span) b.args
+      closed b.base
+      return (id,b.flow (if ok then .ret else .fail) .pass)) env body
+  | .grow pre slot body rest => graph (fun ctx xs => do
+      if turn.isSome then throw "a loop that writes a list is in no other loop"
+      let some n := xs.getLast? | throw "a loop has a count"
+      let inits := xs.dropLast
+      let some below := rest.beforeList | throw "a loop writes a list that nothing takes"
+      let (base,ground) ← openAt below
+      let start ← node (.num 0)
+      let i ← effect "Carry" [start]
+      let up ← node (.op .add [i,← node (.num 1)])
+      -- The places too: the end of a turn is where no carried word is read.
+      let far ← node (.op .shl [← node (.num 5),i])
+      let at_ ← node (.op .add [far,ground])
+      let last ← node (.op .add [at_,← node (.num 32)])
+      let js ← inits.mapM fun x => effect "Carry" [x]
+      let head ← effect "Head" (i::js)
+      let test ← node (.op .lt [i,n])
+      let ctx := ((i::js).foldl (fun (t : Trie Nat × Nat) j => (t.1.put (t.2+1) t.2 j,t.2+1)) (ctx,slot)).1
+      let (a,y) ← lowerArms (some (js,up,some at_)) inner ctx body
+      modify fun g => {g with last := some head, buffer := some (base,ground,at_)}
+      let (b,k) ← lowerArms turn inner ctx rest
+      modify fun g => {g with last := some head}
+      let id ← effect "Select" [test,a,b]
+      let turns ← y.adds last
+      let (g,l,o,next) ← k.takes
+      return (id,.built base ground (.loop ⟨i,start,test,up,n,js,inits⟩ at_ last turns g) l o next)) env pre
   | .pass body => graph (fun _ ys => do
       let id ← effect "Pass" ys
       return (id,.next [] ys)) env body
@@ -358,6 +588,12 @@ private def lowerArms (turn : Option (List Nat × Nat)) (inner : Bool) (env : Tr
       return (r,.branch x (y.landing js) (n.landing js) p)) env pre
   | .sel preludeAp yes no => graph (fun ctx xs => do
       let [x] := xs | throw "expected a selector predicate"
+      if (← get).buffer.isSome || turn.any (·.2.2.isSome) then
+        -- A panic while a list grows, or before it is handed over, is a check.
+        if let some n := no.panics then
+          discard <| effect s!"Panic({n})" [x]
+          let (r,p) ← lowerArms turn inner ctx yes
+          return (r,.require x (Surface.panicPayload n) p)
       let prev := (← get).last
       let (a,y) ← lowerArms turn inner ctx yes
       modify fun g => {g with last := prev}
@@ -374,7 +610,10 @@ private def lowerArms (turn : Option (List Nat × Nat)) (inner : Bool) (env : Tr
       return (id,.choose x (.method y) (if no.chooses then n else .method n))) env preludeAp
 
 def lowerMany (body : Arms) : Except String (Entry × Tarn.Graph) := do
-  let ((out,p),g) ← (lowerArms none false .nil body).run {}
+  let first ← (lowerArms none false .nil body).run {}
+  -- Once more where a hash would write over a buffer.
+  let ((out,p),g) ← if first.2.needs.isEmpty then pure first else
+    (lowerArms none false .nil body).run {least := first.2.needs.toList}
   return (⟨g.nodes.toList,p⟩,⟨P, [], g.lines.toList, [out], []⟩)
 
 /-- The aliases in a forwarded flow, and for each write in the order of
@@ -388,6 +627,7 @@ private def edits (c : Kernel.Ctx) (n : Nat) (l : Bool) : Flow → Array (Nat ×
   | .branch _ p q r => both (both (edits c n l p) (edits c n l q)) (edits c n l r)
   | .read _ _ p | .arg _ _ p | .require _ _ p | .method p | .recover _ _ p | .ask _ _ _ p
   | .look _ _ p | .code _ _ _ p | .create _ _ _ _ p | .reply _ _ p => edits c n l p
+  | .built _ _ _ _ o p => edits c n (l || o matches .log _) p
   | _ => (#[],#[])
 where
   both (x y : Array (Nat × Nat) × Array Bool) := (x.1 ++ y.1,x.2 ++ y.2)
@@ -396,14 +636,7 @@ where
     effect that is gone follows what was before it. -/
 private partial def retell (r : Tidying.Result) (g : Tarn.Graph) : Except String Tarn.Graph := do
   let old := g.nodes.toArray.map (·.splitOn " ")
-  let mut now : Array (Option Nat) := Array.replicate old.size none
-  for j in r.lines, i in [0:r.lines.size] do if let some j := j then now := now.setIfInBounds j (some i)
-  let rec before (p : String) : String := match p.toNat? with
-    | none => p
-    | some j => match now.getD j none,old[j]? with
-      | some i,_ => toString i
-      | none,some ("effect"::_::p::_) => before p
-      | _,_ => p
+  let before := r.follows old
   let move (x : String) : Except String String := do
     let some i := x.toNat?.bind fun x => r.moved.getD x none | throw s!"node {x} is gone"
     return toString i

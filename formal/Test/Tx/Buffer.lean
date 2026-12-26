@@ -562,13 +562,20 @@ refuses after true by "start" on (data 3) [40,8,7,6]
 refuses loads true by "fresh" on (data 33) [40,8]
 refuses looks true by "fresh" on (data 33) [] [40,8]
 
-/-! ### Where a buffer opens -/
+/-! ### Where a buffer opens, and what the search says -/
 
 -- What memory holds is still known where all of it is below the buffer.
 private def opens (mem : List Seg) := (begin tail.g 64 4 {cut 0 [] with mem}).map (·.mem)
 #guard opens [.word 32 (.lit 1)] == some [.word 32 (.lit 1)]
 #guard opens [.word 32 (.lit 1),.word 33 (.lit 2)] == some []
 #guard opens [.word 64 (.lit 2)] == some []
+
+/-- The loop where the guard says only what the count is not. -/
+private def loose : Case := {slots 5 true with g := (slots 5 true).g.set 2 (.op .eq [0,1]), code := (slots 5 true).code.set 11 0x14}
+private def said (c : Case) : Option String :=
+  match discover ⟨c.g,c.flow⟩ c.w c.code (layout []) none c.flow (cut 0 []) none with | .ok _ => none | .error why => some why
+#guard said (slots 5 true) == none
+#guard (said loose).any (·.startsWith "a loop that writes a list ends at a count the path knows nothing of")
 
 /-! ### Changed bytes under the certificate of the honest code -/
 

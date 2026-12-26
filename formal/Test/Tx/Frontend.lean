@@ -205,8 +205,10 @@ def more (who : Address) (x : CallBytes) : Tx (List Nat) := do
   succeed (← Tx.call who.val 0 (← gas) (input ++ wordsBytes [1]))
   return []
 
-/-- error: the input of a call is wordsBytes -/
-#guard_msgs (substring := true) in tx_dispatch after [more]
+/--
+error: what `Tx.forward` gives is the whole input of a call. `encoded` lays out any number of `bytes`
+-/
+#guard_msgs in tx_dispatch after [more]
 
 @[external "born(bytes)(uint256)"]
 def born (x : CallBytes) : Tx (List Nat) := do

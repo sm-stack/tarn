@@ -146,7 +146,7 @@ def last (xs : CallArray U256) : Tx U256 := do
   for i in [0:xs.len] do
     seen := [(← xs.item i).val]
   return Word256.ofNat (seen.headD 0)
-/-- error: a loop carries U256, Address, Bool, Bytes32 and signed values, not List Nat -/
+/-- error: each turn of a loop that writes a list adds one word to its end: `out := out ++ [x]` -/
 #guard_msgs in tx_dispatch lasts [last]
 
 end Signed
