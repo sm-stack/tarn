@@ -167,11 +167,11 @@ pub(super) fn is_open(error: &str, rule: &str) -> bool {
     diagnosed(error).is_some_and(|d| d.stage == "workload" && d.rule == rule)
 }
 
-/// Whether a trial ended at the limit on its work. `error` starts with the
-/// command that ran.
-fn ran_past(error: &str) -> bool {
+/// The diagnostic of a trial that ended at the limit on its work. `error` may
+/// start with the command that ran.
+pub(super) fn past_limit(error: &str) -> Option<String> {
     let d = classify_trial(error);
-    d.stage == "layout" && d.rule == crate::EFFORT
+    (d.kind == TrialFailure::Expected && d.stage == "layout" && d.rule == crate::EFFORT).then(|| d.wire())
 }
 
 pub(super) fn failing_input(error: &str) -> Option<String> {
@@ -1797,7 +1797,7 @@ impl Project {
                         return (i, (out, (Default::default(), Err("not tried".into()))));
                     }
                     let (elapsed, result) = run_layout(command, layout_cache);
-                    past.lock().unwrap()[n] = Some(result.as_ref().is_err_and(|e| ran_past(e)));
+                    past.lock().unwrap()[n] = Some(result.as_ref().is_err_and(|e| past_limit(e).is_some()));
                     (i, (out, (elapsed, result)))
                 }));
                 for (i, trial, flags, id) in batch {
@@ -1811,7 +1811,7 @@ impl Project {
                         Err(e) => {
                             if i == id {
                                 let name = if scope.bounded { "bounded" } else { "full" };
-                                let past = ran_past(e);
+                                let past = past_limit(e).is_some();
                                 *row = if past { *row + 1 } else { 0 };
                                 stats.skip(&if past { format!("{module} {name} [{flags}]") } else { "layout".into() }, spans::resolve(module, &self.entry, None, e))?;
                                 if *row >= GIVE_UP {
@@ -2730,7 +2730,7 @@ error: build failed"#;
     #[test]
     fn a_search_ends_after_a_row_of_trials_past_their_limit() {
         let (past, within) = (Some(true), Some(false));
-        let failed = |rule| ran_past(&format!("\"tarn\" \"__candidate\" failed\nopt switch=1\n{}\n", refusal("layout", rule, "no")));
+        let failed = |rule| past_limit(&format!("\"tarn\" \"__candidate\" failed\nopt switch=1\n{}\n", refusal("layout", rule, "no"))).is_some();
         assert!(failed(crate::EFFORT) && !failed("objects"));
 
         // Within one batch, and in a row that an earlier batch began.
