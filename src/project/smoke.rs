@@ -4807,8 +4807,8 @@ def check (cd : Call) : May (List Word) := kernel_do
     }
     assert_eq!(fs::read_to_string(trial.join("calldata.hex")).unwrap(), format!("{:064x}", 1));
 
-    // A bench that declares nothing and reverts.
-    manifest("[[bench]]\nname = \"silent\"\nargs = [10]\n");
+    // A profile that declares nothing and reverts.
+    manifest("[[profile]]\nname = \"silent\"\nargs = [10]\n");
     let log = tarn(dir, &["build", "--no-verify", "--opt-jobs", "1"], false);
     assert!(log.contains("workload error") && log.contains("The Lean source reverts here too"), "{log}");
 
@@ -5051,7 +5051,7 @@ open Tarn.Surface
 
 #[test]
 #[ignore = "requires Lake"]
-fn h3_calldata_files_for_tests_and_benchmarks() {
+fn h3_calldata_files_for_tests_and_profiles() {
     let temp = tempfile::tempdir().unwrap();
     tarn(temp.path(), &["init", "starter", "--local"], true);
     let dir = temp.path().join("starter");
@@ -5068,7 +5068,7 @@ fn h3_calldata_files_for_tests_and_benchmarks() {
             format!("0x{input}\n").into_bytes()
         };
         fs::write(dir.join(&path), data).unwrap();
-        for table in ["test", "bench"] {
+        for table in ["test", "profile"] {
             config += &format!(
                 "[[{table}]]\nname='{table}-{ext}'\ncalldata_file='{path}'\nreturns=[{}]\n",
                 x + 3
@@ -5082,7 +5082,7 @@ fn h3_calldata_files_for_tests_and_benchmarks() {
         "{tests}"
     );
     let build = tarn(&dir, &["build", "--no-verify"], true);
-    assert!(build.contains("2 weighted benchmarks"), "{build}");
+    assert!(build.contains("2 weighted profile cases"), "{build}");
     fs::write(dir.join("fixtures/add.bin"), [0; 4]).unwrap();
     let log = tarn(&dir, &["build", "--no-verify"], false);
     assert!(log.contains("expected return"), "{log}");
@@ -5092,6 +5092,42 @@ fn h3_calldata_files_for_tests_and_benchmarks() {
         log.contains("E012") && log.contains("calldata_file"),
         "{log}"
     );
+}
+
+#[test]
+#[ignore = "requires Lake"]
+fn a_build_says_what_ranks_its_layouts() {
+    // Arrange
+    let temp = tempfile::tempdir().unwrap();
+    tarn(temp.path(), &["init", "starter", "--local"], true);
+    let dir = temp.path().join("starter");
+    let path = dir.join("Tarn.toml");
+    let text = fs::read_to_string(&path).unwrap();
+    let (head, _) = text.split_at(text.find("[[test]]").unwrap());
+    let case = |table: &str| format!("[[{table}]]\nname = \"sum\"\nfn = \"add\"\nargs = [2, 3]\nreturns = [5]\n");
+    let build = |cases: &str, flags: &[&str], success| {
+        fs::write(&path, format!("{head}{cases}")).unwrap();
+        let log = tarn(&dir, &[&["build", "--no-verify", "--opt-jobs", "1"], flags].concat(), success);
+        (fs::read(dir.join(".tarn/out/starter.hex")).unwrap_or_default(), log)
+    };
+    let gas = |log: &str| log.lines().find(|l| l.contains("Measured revm gas")).unwrap().to_owned();
+    let [notice, warning, tests] = ["note: [[bench]] in Tarn.toml is deprecated", "warning: Tarn.toml has no [[profile]]", "Ranking layouts by the [[test]] cases"];
+    let said = |log: &str| [notice, warning, tests].map(|line| log.matches(line).count());
+
+    // Act
+    let (new, new_log) = build(&case("profile"), &[], true);
+    let (old, old_log) = build(&case("bench"), &[], true);
+    let (_, both) = build(&(case("bench") + &case("profile")), &[], false);
+    let (_, by_tests) = build(&case("test"), &[], true);
+    let (_, by_model) = build("", &[], true);
+    let (_, fast) = build("", &["--fast"], true);
+
+    // Assert
+    assert!(!new.is_empty() && new == old && gas(&new_log) == gas(&old_log), "{new_log}{old_log}");
+    assert!(both.contains("tarn: config error · ") && both.contains("has both [[bench]] and [[profile]]"), "{both}");
+    for (log, lines) in [(&new_log, [0, 0, 0]), (&old_log, [1, 0, 0]), (&by_tests, [0, 0, 1]), (&by_model, [0, 1, 0]), (&fast, [0, 0, 0])] {
+        assert_eq!(said(log), lines, "{log}");
+    }
 }
 
 #[test]
@@ -5111,6 +5147,7 @@ fn h3_static_split_without_workload() {
         root.display()
     )).unwrap();
     let log = tarn(dir, &["build", "--no-verify", "--opt-jobs", "2"], true);
+    assert!(log.contains("warning: Tarn.toml has no [[profile]] and no [[test]]: layouts are ranked by modelled gas"), "{log}");
     assert!(
         log.contains("Split static") && log.contains("Main + 1 satellites"),
         "{log}"

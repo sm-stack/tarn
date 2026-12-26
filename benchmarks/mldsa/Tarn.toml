@@ -9,10 +9,10 @@ bounded_layout = true
 # The measured kernel inlines commitment. A separate frame makes export memory-intensive.
 frames = []
 
-[[bench]]
+[[profile]]
 name = "Fireblocks KAT 11"
 calldata_file = "fixtures/kat11.bin"
 
-[[bench]]
+[[profile]]
 name = "Fireblocks KAT 43"
 calldata_file = "fixtures/kat43.bin"

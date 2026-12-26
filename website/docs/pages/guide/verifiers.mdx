@@ -84,7 +84,7 @@ selector, ABI offset or length.
 name = "verifier"
 entry = "verify"
 
-[[bench]]
+[[profile]]
 name = "valid proof"
 calldata_file = "fixtures/proof.bin"
 ```
@@ -121,7 +121,7 @@ split = "auto"
   Add `--rpc-url "$RPC_URL" --broadcast` for a real deployment.
 
 Mark cold stages `@[internal]`, and include representative `[[test]]` or
-`[[bench]]` cases: Tarn uses their call counts to rank the cuts.
+`[[profile]]` cases: Tarn uses their call counts to rank the cuts.
 
 ## Tuning a large build
 

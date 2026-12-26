@@ -6,12 +6,12 @@ optimizer_runs = 1000000
 [build]
 frames = ["leaf", "climb"]
 
-[[bench]]
+[[profile]]
 name = "leaf zero"
 calldata_file = ".upstream/inputs/0.bin"
 returns = [1]
 
-[[bench]]
+[[profile]]
 name = "last leaf"
 calldata_file = ".upstream/inputs/2.bin"
 returns = [1]

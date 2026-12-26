@@ -171,7 +171,7 @@ pub fn vectors() -> Result {
         let v = case(name);
         fs::write(format!(".tarn/{name}.bin"), hex(string(&v["data"])))?;
         profile += &format!(
-            "\n[[bench]]\nname = \"{name}\"\ncalldata_file = \"fixtures/{name}.bin\"\nreturns = [{}]\n",
+            "\n[[profile]]\nname = \"{name}\"\ncalldata_file = \"fixtures/{name}.bin\"\nreturns = [{}]\n",
             v["expected"]
         );
     }

@@ -238,7 +238,7 @@ name = "recorded add"
 calldata_file = "add.hex"
 returns = [5]
 
-[[bench]]
+[[profile]]
 name = "frequent add"
 calldata_file = "add.hex"
 weight = 4
@@ -248,9 +248,28 @@ returns = [5]
 The resolved path must stay inside the project. Use `.bin` for exact
 bytes or `.hex` for trimmed hex with an optional `0x` prefix. Other
 extensions use automatic detection. Omit `args`, `selector`, `fn` and
-`call`. The build cache includes the loaded bytes. Only benchmarks take
-a weight, which defaults to one. A benchmark without an expected answer
+`call`. The build cache includes the loaded bytes. Only a `[[profile]]` case
+takes a weight, which defaults to one. Without an expected answer it
 requires success but accepts any returned bytes.
+
+### Say which calls count
+
+A `[[profile]]` case is a call that stands for the use of the contract, and
+`weight` says how often it is made against the others. `tarn build` ranks
+layouts by the first of these that `Tarn.toml` has:
+
+| `Tarn.toml` has | Layouts are ranked by | `tarn build` says |
+| --- | --- | --- |
+| `[[profile]]` | their measured gas, weighted | nothing |
+| `[[test]]` alone | the measured gas of the tests that return, or of all where each reverts | one line |
+| neither | what the compiler estimates of size and gas | a warning |
+
+`tarn build --fast` runs no calls and says nothing. Tests are a fair start.
+Add a `[[profile]]` where some calls matter more than others, since a test of a
+rare path counts as much as one of the path that everyone takes.
+
+Releases up to `v0.1.0-beta.1` know the table as `[[bench]]` alone. That name
+still works, with a notice, but not beside `[[profile]]` in one file.
 
 ### Compare Lean and revm
 
@@ -923,18 +942,18 @@ on internal errors such as a rejected proof, even if another plan works.
 
 A wrong answer always fails the build, strict or not, and so does a layout
 that breaks a rule Tarn checks after each layout. When a runtime
-differs from a `[[test]]` or `[[bench]]`, Tarn asks Lean what the source
+differs from a `[[test]]` or `[[profile]]`, Tarn asks Lean what the source
 gives on that input. If `Tarn.toml` contradicts the source, the build ends
 in a workload error that names the field. If the runtime contradicts the
 source, it ends in a miscompile, even if another layout passes. Two layouts
-that answer differently are a miscompile too. This covers a bench that
+that answer differently are a miscompile too. This covers a profile that
 declares no result and an input on which the source calls a precompile,
 where Lean gives no answer, or takes longer than a minute. A call that runs
 out of gas only rules out its layout, also where a bug of the compiler made
 it loop: revm cannot tell that from an input that needs too much gas.
 
 Lean is asked at the first difference and not before. A runtime that gives
-what `Tarn.toml` declares, or a bench without a declared result whose
+what `Tarn.toml` declares, or a profile without a declared result whose
 layouts all agree, is not compared with Lean here. The proof at the end of
 `tarn build` compares the selected runtime with the source.
 
@@ -955,7 +974,7 @@ An error that Tarn can classify starts with its class:
 | usage | The command line. The only class with exit code 2, and it prints no label | |
 | config | `Tarn.toml`, the toolchain or the library | `E012`, `E013`, `E015`, `E018` |
 | source | The Lean source, or a limit it exceeds | `E001` to `E011`, `E014`, `E017`, `E019` |
-| workload | A test or bench that contradicts the source or needs too much gas | |
+| workload | A test or profile that contradicts the source or needs too much gas | |
 | miscompile | A runtime that contradicts the source | |
 | internal | A trial or proof that failed where it should not | `E016` |
 
@@ -977,7 +996,7 @@ value that nothing reads yet can be named at its first use. After 30 seconds
 the search stops, and the error names the function alone.
 
 `Tarn.toml` is checked before the first trial: the values of each test and
-bench, their files, the methods they name and `build.frames`.
+profile, their files, the methods they name and `build.frames`.
 
 `make lean` also builds `formal/.lake/build/bin/tarn-gen-worker`. Tarn
 uses the executable when present. Set `TARN_GEN_WORKER=1` to require it
@@ -1094,7 +1113,7 @@ and [a flag for development](#measure-code-over-the-size-limit) keeps the code i
 one piece. When `Tarn.toml` contains tests, Tarn runs each eligible candidate
 in revm. A wrong result, unexpected revert or halt disqualifies that
 candidate. Single-runtime competition minimizes weighted execution gas,
-breaking ties by runtime length. Explicit `[[bench]]` cases determine the
+breaking ties by runtime length. Explicit `[[profile]]` cases determine the
 workload. Otherwise Tarn uses tests expecting success, or all tests if
 every case expects a revert. `tarn test --profile` reports the measured workload. Fast builds skip this competition.
 

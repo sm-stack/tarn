@@ -142,7 +142,7 @@ pub(super) enum Class {
     Config,
     /// The Lean source, or a limit of the EVM or of Tarn that it exceeds.
     Source,
-    /// A test or bench that the source does not satisfy, or that needs more
+    /// A test or profile that the source does not satisfy, or that needs more
     /// gas than a transaction has.
     Workload,
     /// The runtime of a trial answers what the source does not.
@@ -462,6 +462,8 @@ impl<'a> Diag<'a> {
             "name must contain",
             "proof_split_segments",
             "weight belongs",
+            "[[profile]] weight overflow",
+            "has both [[bench]] and [[profile]]",
             "calldata_file",
             "either fn or selector",
             "expected a four-byte selector",

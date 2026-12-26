@@ -1233,6 +1233,9 @@ impl Project {
     }
 
     pub(super) fn build(&self, fast: bool, runs: u64, dir: &str) -> Result<Vec<u8>> {
+        if let Some(line) = self.ranking().filter(|_| !fast) {
+            eprintln!("{line}");
+        }
         let mut stats = Trials { strict: self.strict_trials, ..Default::default() };
         let result = self.build_cached(fast, runs, dir, &mut stats);
         eprintln!("{}", stats.summary());
@@ -2214,7 +2217,7 @@ impl Project {
             }
         );
         if cases > 0 {
-            let kind = if self.bench.is_empty() { "tests" } else { "weighted benchmarks" };
+            let kind = if self.profiled.is_empty() { "tests" } else { "weighted profile cases" };
             println!("  Measured revm gas {} total · {cases} {kind} · {passed} passing candidates", best.price);
         }
         println!("  .tarn/{dir}/{}.hex", self.name);

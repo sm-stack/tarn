@@ -28,6 +28,6 @@ frames = [
   "Airbender.internalRound", "Airbender.whir",
 ]
 
-[[bench]]
+[[profile]]
 name = "Registry proof"
 calldata_file = "fixtures/proof.bin"

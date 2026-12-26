@@ -59,7 +59,7 @@ revert = ""
 `tarn init` writes the commit of your release binary, or with `--local` an absolute
 `tarn_path` of your checkout in place of `tarn_git` and `tarn_rev`, and two starter
 `[[test]]` smoke checks so `tarn test` works immediately. For
-production contracts, add `[[bench]]` fixtures (`calldata_file = "fixtures/..."`)
+production contracts, add `[[profile]]` fixtures (`calldata_file = "fixtures/..."`)
 for profile-guided layout optimization and write full contract test suites in
 Foundry (`forge test`) below.
 
@@ -79,7 +79,7 @@ Each command stops at its first failure:
 | Command | What it checks |
 | --- | --- |
 | `tarn test` | Runs the `[[test]]` cases in revm on a fast build. |
-| `tarn build` | Searches layouts against your `[[bench]]` fixtures, selects the cheapest runtime, checks `Verified.bytecode`, confirms that two altered runtimes are rejected and writes the ABI and Solidity files. |
+| `tarn build` | Searches layouts against your `[[profile]]` fixtures, selects the cheapest runtime, checks `Verified.bytecode`, confirms that two altered runtimes are rejected and writes the ABI and Solidity files. |
 | `tarn audit` | Compares bytes against `Verified.code` and replays all modules with `leanchecker --fresh`. |
 
 While iterating, `tarn check` only elaborates the source, and `tarn build --fast`

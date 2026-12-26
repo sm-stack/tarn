@@ -135,7 +135,7 @@ theorem (`f.stdCore`) normalizing the elaborated term to Core. Reserve
 and library macros. It preserves source arithmetic and uses unchecked array
 operations.
 
-`calldata_file` in `[[test]]` and `[[bench]]` supplies complete input bytes
+`calldata_file` in `[[test]]` and `[[profile]]` supplies complete input bytes
 inside the project. Omit selectors, argument lists and function names.
 
 ### Trust Boundary
@@ -569,7 +569,7 @@ is committed: it pins revm, and the gas figures depend on it.
   `make check` and are skipped in smoke. So are the `ethlib_invariant` tests,
   which need the EthLib sources: `make check-ethlib` runs them. Smoke audits reuse the prebuilt
   library. Normal audits replay the import closure with `leanchecker --fresh`.
-- Project builds default to 200 optimizer runs. Weighted `[[bench]]` cases
+- Project builds default to 200 optimizer runs. Weighted `[[profile]]` cases
   drive selection when present. The dedicated examples below have their
   own comparison settings.
 

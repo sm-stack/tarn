@@ -101,8 +101,14 @@ struct Project {
     proof_split_segments: Option<usize>,
     #[serde(default)]
     test: Vec<Case>,
-    #[serde(default)]
-    bench: Vec<Case>,
+    /// The [[profile]] cases, which rank the layouts.
+    #[serde(default, rename = "profile")]
+    profiled: Vec<Case>,
+    /// The same by their name in earlier versions. `parse` moves them over.
+    bench: Option<Vec<Case>>,
+    /// Whether they came by that name.
+    #[serde(skip)]
+    old_name: bool,
     #[serde(default)]
     signatures: Vec<String>,
     #[serde(default)]
@@ -591,16 +597,16 @@ fn lean_entry(entry: &str, module: &str) -> Result<String> {
 }
 
 impl Project {
-    // Pricing may omit reverts, use only benchmarks, or be disabled
+    // Pricing may omit reverts, use only [[profile]], or be disabled
     // altogether for --fast. Strict mode still checks the manifest tests
     // without changing the workload used to rank candidates.
     fn strict_checks(&self, module: &str, priced: usize) -> Result<Vec<Case>> {
-        if !strict_candidates() || (self.bench.is_empty() && priced == self.test.len()) {
+        if !strict_candidates() || (self.profiled.is_empty() && priced == self.test.len()) {
             return Ok(Vec::new());
         }
         let mut checks = self.test.clone();
         if priced == 0 {
-            checks.extend_from_slice(&self.bench);
+            checks.extend_from_slice(&self.profiled);
         }
         cases::resolve(&mut checks, &deploy::abi_json(&self.abi(module)?))?;
         Ok(checks)
@@ -608,13 +614,20 @@ impl Project {
 
     /// The manifest, with a word on a key that earlier versions had.
     fn parse(config: &str) -> Result<Self> {
-        toml::from_str(config).map_err(|e| {
+        let mut p: Self = toml::from_str(config).map_err(|e: toml::de::Error| -> Box<dyn std::error::Error> {
             let text = e.to_string();
             match ["kernel_seconds", "max_heartbeats"].iter().find(|key| text.contains(&format!("unknown field `{key}`"))) {
                 Some(key) => format!("{key} is no setting any more: remove the line from Tarn.toml. Lean's limits count work now, not time, and need no setting").into(),
                 None => e.into(),
             }
-        })
+        })?;
+        if let Some(cases) = p.bench.take() {
+            if !p.profiled.is_empty() {
+                return Err("Tarn.toml has both [[bench]] and [[profile]]. They are one table: rename each [[bench]] to [[profile]]".into());
+            }
+            (p.profiled, p.old_name) = (cases, true);
+        }
+        Ok(p)
     }
 
     fn open() -> Result<Self> {
@@ -627,6 +640,9 @@ impl Project {
             format!("cannot read Tarn.toml ({e}). Run tarn init <dir> to start a project")
         })?;
         let mut p = Self::parse(&config)?;
+        if p.old_name {
+            eprintln!("note: [[bench]] in Tarn.toml is deprecated and now called [[profile]]: rename it, the fields are the same");
+        }
         p.validate_cases()?;
         if !valid_name(&p.name) {
             return Err("name must contain only letters, digits, - and _".into());
@@ -815,7 +831,7 @@ roots = {roots}
     }
 
     fn add_calldata(&self, key: &mut cache::Key) {
-        for data in self.test.iter().chain(&self.bench).filter_map(|c| c.calldata.as_ref()) {
+        for data in self.test.iter().chain(&self.profiled).filter_map(|c| c.calldata.as_ref()) {
             key.add(data);
         }
     }
@@ -1005,11 +1021,11 @@ impl Project {
         cases::resolve(&mut tests, &abi)?;
         let spans = fs::read_to_string(format!("test/{}.spans", self.name))?;
         if tests.is_empty() && fuzz.is_none() {
-            if self.bench.is_empty() {
+            if self.profiled.is_empty() {
                 return Err("add a [[test]] case to Tarn.toml".into());
             }
-            println!("Checking benchmark inputs against declared results or Lean");
-            tests = self.benchmark_tests()?;
+            println!("Checking [[profile]] inputs against declared results or Lean");
+            tests = self.profile_tests()?;
         }
         println!("Running {} tests in revm (execution gas)", tests.len());
         let bundle = split::Bundle::load("test", &code)?;

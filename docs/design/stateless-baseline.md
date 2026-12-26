@@ -168,7 +168,7 @@ The split was not removed from Airbender. Only the copies under [Proofs of the c
 | `frames` | ML-DSA-44 (`[]`) | same bytes | same | similar |
 | | leanXMSS-160 | fails: no layout | | |
 | | leanSPHINCS-160 | over 4,096 MB | | |
-| `[[bench]]` | leanXMSS-160, which has tests | same bytes | same | similar |
+| `[[bench]]`, now `[[profile]]` | leanXMSS-160, which has tests | same bytes | same | similar |
 | | Lighter | same bytes | same | similar |
 | | Broadcaster | 3,638 → 3,638 | 191,850 → 191,862 | similar |
 | | Curve | 2,272 → 2,277 | 35,626 → 35,695 | similar |
@@ -234,10 +234,10 @@ as well, and a pull request logs the peak of `tarn check` for each benchmark.
 
 1. **Limits (`U9a`).** Done, [below](#the-limit-of-the-kernel). What is left of them is
    `proof_split_segments`, which can follow from the size of the code.
-2. **Cases (`U9b`).** Calls that represent the use of a contract are information that no
-   analysis replaces: Falcon loses 2.1% and ML-DSA 1.6% without them.
-   Where `[[test]]` is present, a build already ranks by the tests that return.
-   What remains is a name that says so, and a warning when neither is present.
+2. **Cases (`U9b`).** Done. Calls that represent the use of a contract are information that
+   no analysis replaces: Falcon loses 2.1% and ML-DSA 1.6% without them. The table
+   is called `[[profile]]` now. A build says so where it ranks by the tests that return
+   and warns where it has neither. The ranking is the same as before.
 3. **Search (`U9c`).** Always try the bounded candidates, then the full search within a
    fixed count of trials, and rank both. Bounded alone would keep Nitro Jacobian
    0.8% dearer. The full search alone loses gas in five of the seven that finish

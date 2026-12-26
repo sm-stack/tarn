@@ -33,7 +33,7 @@ tarn doctor         # checks elan, Lean 4.36.0, Lake, Cargo, Foundry, Tarn lib
 tarn check          # fast elaboration + subset check (no bytecode or proof)
 tarn test           # fast build + [[test]] cases in revm (--fuzz N compares against Lean)
                     # a failed case names the error, each file:line:col and loop turn by itself (--trace: every case)
-tarn build          # layout search against [[bench]] or [[test]] fixtures, kernel proof + 2 tamper rejections,
+tarn build          # layout search against [[profile]] or [[test]] fixtures, kernel proof + 2 tamper rejections,
                     # then .tarn/out/{<name>.abi.json,I<Name>.sol,<Name>Deploy.sol} for Forge
 tarn test --profile # gas per call, opcode class, loop and frame of every contract (--disasm [frame] lists instructions)
 tarn audit --summary                 # ABI table, entry, safety notes, axioms (--expanded: the entry as macros left it)
@@ -90,10 +90,10 @@ def add (a b : U256) : Pure U256 := tarn_do
 
 Place all top-level keys (`name`, `entry`, `optimizer_runs`, `tarn_path` or
 `tarn_git`+`tarn_rev`, `theorems`, `bounded_layout`, `proof_split_segments`)
-**above** the first `[build]`, `[[test]]`, or `[[bench]]` table.
+**above** the first `[build]`, `[[test]]`, or `[[profile]]` table.
 
 - **Built-in revm tests (`[[test]]`)**: `tarn init` writes starter `[[test]]` cases (`fn`, `args`, `returns`, `revert`, or `calldata_file`) run by `tarn test` and `tarn test --fuzz N`.
-- **Profile-guided optimization (`[[bench]]`)**: use `[[bench]]` with `calldata_file = "fixtures/....bin"` (and optional `weight`) to drive `tarn build` layout selection and `tarn test --profile`.
+- **Profile-guided optimization (`[[profile]]`)**: use `[[profile]]` with `calldata_file = "fixtures/....bin"` (and optional `weight`) to drive `tarn build` layout selection and `tarn test --profile`. Without it a build ranks by `[[test]]`. Releases up to `v0.1.0-beta.1` call the table `[[bench]]`.
 - **Foundry tests**: run `tarn build` (writes `.tarn/out/I<Name>.sol` and `.tarn/out/<Name>Deploy.sol`) and test with `forge test` for full unit, differential, and fuzz suites.
 - For contracts exceeding 24,576 B (EIP-170), set `[build] split = "auto"` and mark cold stages `@[internal]`.
 

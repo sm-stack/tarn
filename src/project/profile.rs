@@ -302,7 +302,7 @@ impl Project {
 
     /// `disasm` asks for the instructions too: of one frame or of each that ran.
     pub(super) fn profile(&self, runs: u64, disasm: Option<Option<&str>>) -> Result<()> {
-        if self.test.is_empty() && self.bench.is_empty() && !Path::new("out/bundle.json").exists() {
+        if self.test.is_empty() && self.profiled.is_empty() && !Path::new("out/bundle.json").exists() {
             return Err("add a [[test]] case to Tarn.toml".into());
         }
         let base = Path::new("out").join(&self.name);
@@ -361,14 +361,14 @@ impl Project {
         let mut groups = [0u128; 6];
         let mut ops = BTreeMap::<&str, (u128, u128)>::new();
         let abi = serde_json::from_slice::<Vec<_>>(&fs::read(base.with_extension("abi.json"))?)?;
-        let mut cases = if self.bench.is_empty() {
+        let mut cases = if self.profiled.is_empty() {
             self.test.clone()
         } else {
-            self.bench.clone()
+            self.profiled.clone()
         };
         cases::resolve(&mut cases, &abi)?;
-        if !self.bench.is_empty() {
-            println!("Benchmarks · per-call gas, weighted totals");
+        if !self.profiled.is_empty() {
+            println!("Profile cases · per-call gas, weighted totals");
         }
         for case in &cases {
             let (out, trace) = match &bundle {
@@ -383,7 +383,7 @@ impl Project {
                 out.gas,
                 if out.reverted { "revert" } else { "return" },
                 cases::cause(&out, &spans),
-                if self.bench.is_empty() {
+                if self.profiled.is_empty() {
                     String::new()
                 } else {
                     format!(" × {}", case.weight())
