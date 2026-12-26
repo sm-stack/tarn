@@ -11,14 +11,14 @@ set_option maxRecDepth 16000
 
 -- A body that calls and gives a list of words is not read. `return []` goes
 -- after `guarded`.
-def listed : Tx (List Nat) :=
+def badListed : Tx (List Nat) :=
   ReentrancyGuard.guarded lock do
     SafeERC20.transfer 5 6 7
     return []
 
 /-- error: unsupported Tx primitive -/
 #guard_msgs (substring := true) in
-tx_dispatch readsListed [] fallback listed
+tx_dispatch readsListed [] fallback badListed
 
 namespace Verified
 
