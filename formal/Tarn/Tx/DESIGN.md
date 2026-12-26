@@ -933,6 +933,10 @@ the checker, in the machine or in a statement is new.
 - **Memory.** [Nothing](#memory-from-one-path-to-the-next) is known of it at
   the join. A side may hash, send or log bytes of any length, if it closes the
   buffer before the sides meet ([tests/sides](../../../tests/sides/README.md)).
+  Where a loop writes a list of the side the reader follows the graph past the
+  loop, through the reads and guards before the list is handed over
+  ([tests/refund](../../../tests/refund/README.md)). In a method without a join
+  it does not, and links the rest by its terms alone.
 
 In the graph the sides come first, each with `Pass` at its ends, then `Join`
 and a `Joined` for each word.
