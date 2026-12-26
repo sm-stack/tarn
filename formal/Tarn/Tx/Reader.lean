@@ -896,7 +896,7 @@ private partial def readArms (fault : IO.Ref (Array Nat)) (call : Expr) : ReadM 
   if t.isAppOfArity ``Tx.returnBytes 1 then
     let (shape,xs) ← bytesShape t.appArg!
     let xs ← items (← head #[] (natList xs.toList))
-    return mkApp3 (mkConst ``DAG.Arms.bytes) (mkConst ``Bool.true) (toExpr shape) (← block xs.toArray)
+    return mkApp2 (mkConst ``DAG.Arms.bytes) (toExpr shape) (← block xs.toArray)
   if t.isAppOf ``Link.leave then
     if let some type ← listed? (t.getArg! 0) then
       let a := t.appArg!

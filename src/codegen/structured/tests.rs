@@ -1145,7 +1145,7 @@ fn what_takes_a_buffer_gets_its_words_and_bytes() {
         let (out, trace) = world.profile(&[&[0; 12][..], evmrun::PROXY.as_slice(), &word(len), &bytes].concat());
         let mut taken = [&word(64)[..], &word(len), &bytes[..len]].concat();
         taken.resize(64 + len.div_ceil(32) * 32, 0);
-        let op = trace.steps.iter().map(|s| s.1).find(|op| matches!(op, 0xf1..=0xf4 | 0xfa | 0xfd));
+        let op = trace.steps.iter().map(|s| s.1).find(|op| matches!(op, 0xf1..=0xf4 | 0xfa));
         (op, out.reverted, out.output, taken)
     };
     let sent = |by: &str| format!("{by} 10 12 2 1\neffect Relay 16\neffect Bubble 16\neffect Select - 16 17 18\nO 19");
@@ -1153,7 +1153,6 @@ fn what_takes_a_buffer_gets_its_words_and_bytes() {
     // Act and Assert: with lengths around a word.
     for (effect, op) in [
         ("ReturnBytes(64,2,0) 15 10 2 1\nO 16".into(), 0xf3),
-        ("RevertBytes(64,2,0) 15 10 2 1\nO 16".into(), 0xfd),
         (sent("CallBytes(96,2,1) 15 0 13 11"), 0xf1),
         (sent("CallCodeBytes(96,2,1) 15 0 13 11"), 0xf2),
         (sent("DelegateBytes(96,2,1) 15 0 11"), 0xf4),
@@ -1161,8 +1160,8 @@ fn what_takes_a_buffer_gets_its_words_and_bytes() {
     ] {
         for len in [0, 1, 31, 32, 33, 64, 95] {
             let (ran, reverted, output, mut taken) = run(&effect, len);
-            if !matches!(op, 0xf3 | 0xfd) { taken.splice(0..0, [0x12, 0x34, 0x56, 0x78]); }
-            assert_eq!((ran, reverted, output), (Some(op), op == 0xfd, taken), "{effect} of {len} bytes");
+            if op != 0xf3 { taken.splice(0..0, [0x12, 0x34, 0x56, 0x78]); }
+            assert_eq!((ran, reverted, output), (Some(op), false, taken), "{effect} of {len} bytes");
         }
     }
 }

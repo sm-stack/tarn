@@ -76,7 +76,7 @@ pub enum Effect {
 
 /// What takes the bytes of a buffer.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum Taker { Hash, Log, Return, Revert, Call, CallCode, Delegate, Static }
+pub enum Taker { Hash, Log, Return, Call, CallCode, Delegate, Static }
 
 /// The words right below a buffer that go with it: `words` of them end at
 /// `base`, and below them is a selector where `typed`.
@@ -140,7 +140,7 @@ impl Effect {
     /// Whether an arm ends here with what it returns or reverts with.
     pub fn exits(self) -> bool {
         matches!(self, Effect::Return | Effect::Deploy | Effect::Relay | Effect::Bubble | Effect::Revert | Effect::SelfDestruct | Effect::Back
-            | Effect::Built(Taker::Return | Taker::Revert, _))
+            | Effect::Built(Taker::Return, _))
     }
 
     fn parse(s: &str, arity: usize) -> Self {
@@ -163,7 +163,7 @@ impl Effect {
             let &[base, words, typed @ (0 | 1)] = &numbers[..] else { panic!("invalid span {s}") };
             let span = Span { base, words: words.try_into().expect("words of a buffer"), typed: typed == 1 };
             let by = match by {
-                "Hash" => Taker::Hash, "Log" => Taker::Log, "Return" => Taker::Return, "Revert" => Taker::Revert,
+                "Hash" => Taker::Hash, "Log" => Taker::Log, "Return" => Taker::Return,
                 "Call" => Taker::Call, "CallCode" => Taker::CallCode, "Delegate" => Taker::Delegate, "Static" => Taker::Static,
                 _ => panic!("invalid effect {s}"),
             };

@@ -95,7 +95,6 @@ def outParts (size : Nat) (l : Lead) (near : Nat → Bool) (o : DAG.Out) : Named
   let lies := liesParts g w base stop s size l
   match o,s.tags with
   | .ret,.lit off :: len :: _ => ("opcode",decide (opcode code s.pc = some (ofStock .ret,s.pc+1))) :: lies off len
-  | .fail,.lit off :: len :: _ => ("opcode",decide (opcode code s.pc = some (ofStock .revert,s.pc+1))) :: lies off len
   | .log topics,.lit off :: len :: ts =>
     ("opcode",decide (opcode code s.pc = some (.log topics.length,s.pc+1))) :: lies off len ++ [("topics",operands g w ts topics)]
   | .hash j,.lit off :: len :: ts =>
@@ -245,7 +244,7 @@ def alone (d : Spans × Joins) : Bool × List String × Bool :=
     | .out,.done _ => match goes with
       | some s =>
         let (ps,_,t) := c.asks p fs stop s
-        (true,ps.refused,c.out matches .ret | .fail || t.any (c.leaves l))
+        (true,ps.refused,c.out matches .ret || t.any (c.leaves l))
       | none => (false,[],false)
     | .step _,.loop h at_ last body rest =>
       match goes.bind fun t => (l.join t).map (t,·) with
@@ -294,7 +293,7 @@ partial def follow (p : Grow) (fs : List Nat) (stop : Nat) (s : CState) : Except
 
   | .done size =>
     let op := match c.out with
-      | .ret => ofStock .ret | .fail => ofStock .revert | .log ts => .log ts.length | .hash _ => ofStock .keccak | .ask q _ => q.op
+      | .ret => ofStock .ret | .log ts => .log ts.length | .hash _ => ofStock .keccak | .ask q _ => q.op
     let nearly (t : CState) := if (c.asks p fs stop t).1.refused.length ≤ 1 then some (c.asks p fs stop t).2.2 else none
     let (xs,t) ← place c.w c.code l (some size) s!"nothing takes node {size}" (· == op) nearly s
     let some t := t.bind shut | return {spans := xs}
@@ -394,7 +393,7 @@ private def outs (base : Nat) (over : Bool) : List Case :=
   let sized := if over then P 32 ++ end_ base ++ [0x01] else end_ base
   let one (o : DAG.Out) (before after : List Nat) (goes : Flow := .finish []) : Case :=
     ⟨g,code_ base (lead ++ before ++ sized ++ [0x5f] ++ after),base,.bytes 5 1 11 10 (.done size),words,o,goes,.out⟩
-  [one .ret [] [0xf3],one .fail [] [0xfd],one (.log [5]) (P 32) [0xa1,0],
+  [one .ret [] [0xf3],one (.log [5]) (P 32) [0xa1,0],
    one (.hash 14) [] ([0x20,0x5f,0x52] ++ P 32 ++ ret) (.finish [14])]
 
 private def handed (i base : Nat) (over : Bool) : Case := (outs base over)[i]?.getD tail
@@ -532,7 +531,6 @@ holds slots 5 true on (data 3) [40,8,7,6]
 holds after false on (data 3) [40,8,7,6]
 holds handed 1 64 false on (data 33)
 holds handed 2 64 false on (data 33)
-holds handed 3 64 false on (data 33)
 holds sent 96 28 on (data 33)
 
 -- A write of a span in the buffer.
@@ -542,17 +540,15 @@ refuses twoWords 64 by "plus" on (data 33)
 refuses short by "padded" on (data 33)
 refuses stained 32 by "sumOf" on (data 33)
 refuses raw 1 by "sumOf" on (data 33)
--- How many bytes are handed over: RETURN, REVERT, LOG, KECCAK256 and CALL.
+-- How many bytes are handed over: RETURN, LOG, KECCAK256 and CALL.
 refuses handed 0 64 true by "less" on (data 33)
 refuses handed 1 64 true by "less" on (data 33)
 refuses handed 2 64 true by "less" on (data 33)
-refuses handed 3 64 true by "less" on (data 33)
 refuses sent 96 27 by "less" on (data 33)
 -- A word lies free between those of `Lead` and the buffer.
 refuses handed 0 96 false by "base" on (data 33)
 refuses handed 1 96 false by "base" on (data 33)
 refuses handed 2 96 false by "base" on (data 33)
-refuses handed 3 96 false by "base" on (data 33)
 refuses sent 128 28 by "base" on (data 33)
 -- Where a turn writes, how much, and from where.
 refuses slots 6 true by "place" on (data 3) [40,8,7,6]

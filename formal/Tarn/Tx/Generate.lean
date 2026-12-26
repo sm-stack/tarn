@@ -468,7 +468,6 @@ partial def grown (g : Nodes) (w : Witness) (code : List Nat) (l : Layout) (base
 /-- The instruction that takes the bytes of an open buffer. -/
 private def Out.op : Out → EVM.Instr
   | .ret => EVM.ofStock .ret
-  | .fail => EVM.ofStock .revert
   | .log ts => .log ts.length
   | .hash _ => EVM.ofStock .keccak
   | .ask q _ => q.op

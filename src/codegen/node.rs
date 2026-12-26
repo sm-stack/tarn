@@ -150,7 +150,6 @@ impl<'a> Builder<'a> {
             Hash => (0x20, 30),
             Log => (0xa0 + topics.len() as u8, 375 * (1 + topics.len() as u32)),
             Return => (0xf3, 0),
-            Revert => (0xfd, 0),
             Call => (0xf1, 100),
             CallCode => (0xf2, 100),
             Delegate => (0xf4, 100),

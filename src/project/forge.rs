@@ -8,7 +8,7 @@ use super::*;
 use serde_json::Value;
 use ruint::aliases::U256;
 use std::collections::HashMap;
-use tarn::graph::{Effect, FGraph, FNode, Parsed, Taker};
+use tarn::graph::{Effect, FGraph, FNode, Parsed};
 use tarn::pack::{Signature, Type};
 
 /// Run Forge in the project's directory. The caller is in `formal/`.
@@ -289,7 +289,6 @@ impl Source {
                 Effect::Panic(0x11) => test(backtrace::arithmetic(g, words[0]).map_or(Kind::Sub, |a| a.0), words[0]),
                 Effect::Panic(0x32) => test(Kind::Bounds, words[0]),
                 Effect::Panic(_) => test(Kind::Other, words[0]),
-                Effect::Built(Taker::Revert, _) => test(Kind::Other, cond),
                 Effect::Revert => test(self.kind(&words), cond),
                 Effect::Select | Effect::Join => {
                     let refuses = |id: u32| matches!(g.nodes[id as usize], FNode::Effect(Effect::Revert, ..));

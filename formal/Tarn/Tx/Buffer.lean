@@ -5,7 +5,7 @@
    of the graph, `stop`. Every write that the checker remembers lies below
    `base`, so a span that keeps to that cannot touch them. A rule here writes
    at `stop` and nowhere else past `base`, or hands the bytes over: to RETURN,
-   REVERT, a LOG, KECCAK256 or a call.
+   a LOG, KECCAK256 or a call.
 
    `Grow` is what a flow does while the buffer is open and `Out` who takes the
    bytes. There is one buffer at a time, and a loop fills it by one word in
@@ -736,11 +736,10 @@ theorem Lead.lies_ok {g w base stop size s l off len cd e m n} (v : Valid g w) (
     rw [vn,bytesAt_add,t,show off + (4 + 32 * xs.length) = base by omega,hmem]
     rfl
 
-/-- Who takes the bytes. RETURN and REVERT end the frame. The hash becomes
+/-- Who takes the bytes. RETURN ends the frame. The hash becomes
     word `j`, and so does the status of a call. -/
 inductive Out where
   | ret
-  | fail
   | log (topics : List Nat)
   | hash (j : Nat)
   | ask (q : Ask) (j : Nat)
@@ -750,7 +749,6 @@ def Out.eval (v : Kernel.Env → Nat → Nat) (cd : TxCall) (ex : Extra) (bs : K
     (k : List Nat → Tail) : Tail := fun e s =>
   match o with
   | .ret => output (bs e) s
-  | .fail => .reverts (bs e)
   | .log ts => if cd.static then .halts else k ex.ret e (s.emit ⟨ts.map (v e),bs e⟩)
   | .hash j => k ex.ret (bindWord e j (cd.chain.hash (bs e) % W)) s
   | .ask q j => q.eval cd (v e) s (bs e) fun d a s => k d (bindWord e j a) s
@@ -770,7 +768,6 @@ def Out.check (g : Nodes) (w : Witness) (code : List Nat) (base stop size : Nat)
   let lies := l.lies g w base stop size s
   match o,s.tags with
   | .ret,.lit off :: len :: _ => decide (opcode code s.pc = some (ofStock .ret,s.pc+1)) && lies off len
-  | .fail,.lit off :: len :: _ => decide (opcode code s.pc = some (ofStock .revert,s.pc+1)) && lies off len
   | .log topics,.lit off :: len :: ts =>
     decide (opcode code s.pc = some (.log topics.length,s.pc+1)) && lies off len && operands g w ts topics &&
       go ⟨s.pc+1,drop topics.length ts,s.mem⟩
@@ -809,17 +806,6 @@ theorem Out.check_ok {g w base stop size l near code cd} {ex : Extra} {s go o z}
       exact ⟨1,step_done (i := .ret) (out := .returns _) (hm.1.symm ▸ dec) (by simp only [execI,eq,whole,ite_true])⟩
     · rename_i part
       exact ⟨1,step_done (i := .ret) (out := .raw _) (hm.1.symm ▸ dec) (by simp only [execI,eq,part,ite_false])⟩
-  · rename_i off len ts tags
-    obtain ⟨dec,lies⟩ := Bool.and_eq_true_iff.mp h
-    replace dec := ex.fetch ((opcode_eq ..).symm.trans (of_decide_eq_true dec))
-    rw [tags] at stack
-    obtain ⟨o,_,eq,ho,s1⟩ := rel_cons stack
-    obtain ⟨n,_,rfl,hn,_⟩ := rel_cons s1
-    change o = off at ho
-    subst o
-    show From _ _ _ (.reverts (l.bytes (value g cd e) ++ contents e))
-    rw [From,← l.lies_ok v gw lies he hm hh hn]
-    exact ⟨1,step_done (i := .revert) (out := .reverts _) (hm.1.symm ▸ dec) (by simp only [execI,eq])⟩
   · rename_i topics off len ts tags
     simp only [Bool.and_eq_true,decide_eq_true_eq,opcode_eq] at h
     obtain ⟨⟨⟨dec,lies⟩,args⟩,on⟩ := h
