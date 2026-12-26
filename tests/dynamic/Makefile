@@ -12,7 +12,7 @@ check: regen baseline
 	cd ../.. && cargo test --offline --release -p evmrun --test dynamic -- --ignored
 
 baseline:
-	cd baseline && forge build --offline && FOUNDRY_PROFILE=most forge build --offline
+	cd baseline && forge build && FOUNDRY_PROFILE=most forge build
 
 regen:
 	$(TARN) build --runs $(RUNS)
