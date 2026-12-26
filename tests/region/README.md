@@ -23,6 +23,10 @@ again there, and its [Mutants.lean](pay/Mutants.lean) changes that field.
 [many](many) has 14 methods, so the build finds each by halves of the selectors.
 Four of them, which are not beside each other in that order, enter a region that
 itself calls a contract.
+[bytes](bytes) has two methods more, which write bytes of any length. No region
+goes into their buffers, and the one that the other methods share is kept. With a
+weight on `extSloads` the build asks for it first, and
+[Mutants.lean](bytes/Mutants.lean) changes what a method writes in that entry.
 
 The test in revm also builds for gas over limits made up there. Under 700 B
 only the build with the region fits, and is taken. With a million runs under
