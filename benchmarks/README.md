@@ -67,16 +67,15 @@ built with two versions of solc:
 
 | Osaka | Tarn | solc 0.8.19, 999,999 runs | solc 0.8.34, 200 runs |
 | --- | ---: | ---: | ---: |
-| supply | **72,669** | 77,531 | 78,811 |
-| borrow | **80,610** | 87,688 | 89,507 |
-| liquidate | **100,038** | 108,329 | 110,126 |
-| DOMAIN_SEPARATOR[^domain] | 354 | **281** | 282 |
-| creation transaction | **2,630,760** | 3,434,706 | 2,838,328 |
-| Runtime bytes | **11,807** | 15,569 | 12,746 |
+| supply | **72,739** | 77,531 | 78,811 |
+| borrow | **80,596** | 87,688 | 89,507 |
+| liquidate | **99,968** | 108,329 | 110,126 |
+| DOMAIN_SEPARATOR | **200** | 281 | 282 |
+| creation transaction | **2,630,928** | 3,434,706 | 2,838,328 |
+| Runtime bytes | **11,808** | 15,569 | 12,746 |
 
-[^domain]: The lowest is 279, of a third build that this table leaves out: solc
-    0.8.34 with 999,999 runs. The README of Morpho Blue has all three. In the
-    other rows that build is not the lowest.
+A third build of the original, solc 0.8.34 with 999,999 runs, is in the README
+of Morpho Blue. It is the lowest in none of these rows.
 
 [Uniswap v3](uniswap-v3/README.md), under GPL-2.0-or-later, has the math of a
 pool so far, 15 functions as methods of one contract, and two builds of the
@@ -85,12 +84,12 @@ Main.lean and that `mulDiv` is exact:
 
 | Osaka | Tarn | solc 0.8.34 | Tarn, method alone | solc, method alone |
 | --- | ---: | ---: | ---: | ---: |
-| mulDiv, of 512 bits | **444** | 818 | **411** | 522 |
-| getSqrtRatioAtTick, 0 | **1,007** | 1,049 | 864 | **797** |
-| getSqrtRatioAtTick, -200040 | **1,087** | 1,314 | **944** | 1,062 |
-| computeSwapStep, input ends, token0 | **2,330** | 3,006 | **1,992** | 2,886 |
-| addDelta, less | 572 | **486** | **253** | 300 |
-| Runtime bytes | 8,307 | **5,506** | | |
+| mulDiv, of 512 bits | **509** | 818 | **409** | 522 |
+| getSqrtRatioAtTick, 0 | **973** | 1,049 | 872 | **797** |
+| getSqrtRatioAtTick, -200040 | **1,013** | 1,314 | **912** | 1,062 |
+| computeSwapStep, input ends, token0 | **2,126** | 3,006 | **1,985** | 2,886 |
+| addDelta, less | **368** | 486 | **234** | 300 |
+| Runtime bytes | 8,256 | **5,506** | | |
 
 Of solc it is the lower of 200 and 800 runs. A method alone is without what the
 entry spends to find it, which depends on its place in the table.
