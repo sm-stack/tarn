@@ -314,11 +314,144 @@ def Init.map (f : Nat → Nat) : Init → Init
   | .plain x => .plain (x.map f)
   | .image xs => .image (xs.map f)
 
+def Lead.map (f : Nat → Nat) (l : Lead) : Lead := ⟨l.sel.map f,l.xs.map f⟩
+
+def Lead.args (l : Lead) : List Nat := l.sel.toList ++ l.xs
+
+def Out.args : Out → List Nat
+  | .ret | .fail | .hash _ => []
+  | .log ts => ts
+  | .ask q _ => q.args
+
+def Tidying.args : Kernel.Node → List Nat
+  | .op _ xs | .keccak xs | .hash xs _ => xs
+  | .read x => [x]
+  | _ => []
+
+/-! ### The steps of an open buffer
+
+Both flows take the same steps, over other nodes. This is all that is asked of
+them: the checker of the code goes by the ends of the buffer that the second
+one names. `follow` and `mirror` each have their own way to say what is known,
+and `Pairing` is what the steps need of it. -/
+
+/-- `at_` is the node of `b` for one of `a`, and `has` says that both are worth
+    the same. `learn` adds a node and its image if it can, and `both` binds a
+    word of each flow. -/
+structure Pairing (σ : Type) where
+  a : Ctx
+  b : Ctx
+  has : σ → Nat → Bool
+  at_ : σ → Nat → Nat
+  learn : σ → Nat → Nat → σ
+  both : σ → Nat → Nat → Option σ
+
+namespace Pairing
+variable {σ : Type} (c : Pairing σ)
+
+/-- Node `y` for node `x`, after what they read. -/
+def want : Nat → Nat → Nat → σ → σ
+  | 0,_,_,st => st
+  | n+1,x,y,st => cond (c.has st x && Nat.beq (c.at_ st x) y) st
+      (c.learn (match c.a.node x,c.b.node y with
+        | some p,some q => ((Tidying.args p).zip (Tidying.args q)).foldl (fun st z => want n z.1 z.2 st) st
+        | _,_ => st) x y)
+
+def wants (xs ys : List Nat) (st : σ) : σ := (xs.zip ys).foldl (fun st z => c.want 64 z.1 z.2 st) st
+
+def boths : List Nat → List Nat → σ → Option σ
+  | [],[],st => some st
+  | j::js,q::qs,st => (c.both st j q).bind (boths js qs)
+  | _,_,_ => none
+
+end Pairing
+
+/-- `turn` has the words that a turn of the loop around ends with, and `fin`
+    checks what follows the last step. -/
+def Grow.copies {σ : Type} (c : Pairing σ) (fin : σ → Bool) :
+    Grow → Grow → Option (List Nat × List Nat) → σ → Bool
+  | .done _,b,turn,st => match b with
+    | .done _ => turn.isNone && fin st
+    | _ => false
+  | .read q j p,b,turn,st => match b with
+    | .read q' j' p' =>
+      let st := c.wants q.args q'.args st
+      decide (q' = q.map (c.at_ st)) && q.args.all (c.has st) && (c.both st j j').any (copies c fin p p' turn)
+    | _ => false
+  | .look q j p,b,turn,st => match b with
+    | .look q' j' p' =>
+      let st := c.wants q.args q'.args st
+      decide (q' = q.map (c.at_ st)) && q.args.all (c.has st) && (c.both st j j').any (copies c fin p p' turn)
+    | _ => false
+  | .require i d p,b,turn,st => match b with
+    | .require i' d' p' =>
+      let st := c.wants [i] [i'] st
+      decide (i' = c.at_ st i ∧ d' = d) && c.has st i && copies c fin p p' turn st
+    | _ => false
+  | .fork i p q,b,turn,st => match b with
+    | .fork i' p' q' =>
+      let st := c.wants [i] [i'] st
+      decide (i' = c.at_ st i) && c.has st i && copies c fin p p' turn st && copies c fin q q' turn st
+    | _ => false
+  | .put x _ p,b,turn,st => match b with
+    | .put x' _ p' =>
+      let st := c.wants [x] [x'] st
+      decide (x' = c.at_ st x) && c.has st x && copies c fin p p' turn st
+    | _ => false
+  | .bytes off len _ _ p,b,turn,st => match b with
+    | .bytes off' len' _ _ p' =>
+      let st := c.wants [off,len] [off',len'] st
+      decide (off' = c.at_ st off ∧ len' = c.at_ st len) && c.has st off && c.has st len && copies c fin p p' turn st
+    | _ => false
+  | .raw off len _ p,b,turn,st => match b with
+    | .raw off' len' _ p' =>
+      let st := c.wants [off,len] [off',len'] st
+      decide (off' = c.at_ st off ∧ len' = c.at_ st len) && c.has st off && c.has st len && copies c fin p p' turn st
+    | _ => false
+  | .loop h _ _ p q,b,turn,st => match b with
+    | .loop h' _ _ p' q' =>
+      let st := c.wants (h.count::h.xs) (h'.count::h'.xs) st
+      turn.isNone && decide (h'.count = c.at_ st h.count ∧ h'.xs = h.xs.map (c.at_ st) ∧ h.js.Nodup ∧ h'.js.Nodup ∧
+        h.js.length = h'.js.length) && c.has st h.count && h.xs.all (c.has st) &&
+        ((c.both st h.i h'.i).bind (c.boths h.js h'.js)).any fun st =>
+          copies c fin p p' (some (h.js,h'.js)) st && copies c fin q q' none st
+    | _ => false
+  | .next js ys,b,turn,st => match b,turn with
+    | .next js' ys',some (us,vs) =>
+      let st := c.wants ys ys' st
+      decide (ys' = ys.map (c.at_ st) ∧ js = us ∧ js' = vs ∧ ys.length = js.length) && ys.all (c.has st)
+    | _,_ => false
+
+/-- The same with the words below the buffer and what takes the bytes. -/
+def Pairing.built {σ : Type} (c : Pairing σ) (fin : σ → Bool) (s s' : Grow) (l l' : Lead) (o o' : Out) (st : σ) : Bool :=
+  s.copies c (fun st =>
+    let st := c.wants (l.args ++ o.args) (l'.args ++ o'.args) st
+    decide (l' = l.map (c.at_ st)) && (l.args ++ o.args).all (c.has st) && match o,o' with
+      | .ret,.ret | .fail,.fail => true
+      | .log ts,.log ts' => decide (ts' = ts.map (c.at_ st)) && fin st
+      | .hash j,.hash j' => (c.both st j j').any fin
+      | .ask q j,.ask q' j' => decide (q' = q.map (c.at_ st)) && (c.both st j j').any fin
+      | _,_ => false) s' none st
+
+/-- The first `n` nodes leave words, none by an array. -/
+def allWords (c : Ctx) : Nat → Bool
+  | 0 => true
+  | n+1 => (match c.node n with | some x => wordy x | none => false) && allWords c n
+
+def Match.pairing (m : Match) : Pairing Seen where
+  a := m.a
+  b := m.b
+  has st x := bit st.done x && bit st.seen x
+  at_ _ x := m.at_ x
+  learn st x _ := m.visit x st
+  both st j q := cond (Nat.beq q (m.at_ j)) (m.both st (W-1) j) none
+
 /-! ### Side by side -/
 
 /-- For each step of the first entry: the nodes before it, from `lo` on and
     below `hi`, and whether the second leaves the step out. The `other` of a
-    `branch` has the words its arms name, then the other arm and the rest. -/
+    `branch` has the words its arms name, then the other arm and the rest. That
+    of a buffer has the nodes to look at again after it. -/
 inductive Plan where
   | done
   | step (lo hi : Nat) (skip : Bool) (next other : Plan)
@@ -468,7 +601,12 @@ def follow (m : Match) (js : Goal) : Flow → Plan → Seen → Flow → Bool
       m.like st i i' && follow m (.join on) p pl.next (m.know 16 true i st) p' &&
         follow m (.join on) q pl.other.next (m.know 16 false i st) q' && follow m js r pl.other.other on r'
     | _ => false
-  | .built .., _,_,_ => false
+  | .built _ _ s l o p,pl,st,b =>
+    let st := m.visits pl.size pl.lo st
+    match b with
+    | .built _ _ s' l' o' p' => allWords m.a m.a.nodes && allWords m.b m.b.nodes &&
+        m.pairing.built (fun st => follow m js p pl.next (m.visits pl.other.size pl.other.lo st) p') s s' l l' o o' st
+    | _ => false
   | .pass,_,st,b => match js,b with
     | .join on,.pass => on.under st
     | _,_ => false

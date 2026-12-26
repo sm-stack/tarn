@@ -18,6 +18,7 @@ private def trackExpr : Track → Expr
   | .back t => mkApp (mkConst ``Track.back) (trackExpr t)
   | .skip t => mkApp (mkConst ``Track.skip) (trackExpr t)
   | .step t => mkApp (mkConst ``Track.step) (trackExpr t)
+  | .fill t => mkApp (mkConst ``Track.fill) (trackExpr t)
   | .fork t u => mkApp2 (mkConst ``Track.fork) (trackExpr t) (trackExpr u)
   | .meet on top tip t u v => mkApp6 (mkConst ``Track.meet) (toExpr on) (toExpr top) (toExpr tip)
       (trackExpr t) (trackExpr u) (trackExpr v)
@@ -83,7 +84,7 @@ private partial def compare (read : Name) (a b : Known) (orig : Array (Option Na
   let proof ← go a.value.body (← `(($first).body)) (← `(($second).body)) (mkIdent (named "Track")) (← `({}))
   let na ← prove (named "From") (← `(named 0 ($first).nodes))
   let nb ← prove (named "Named") (← `(named 0 ($second).nodes))
-  let words ← prove (named "Words") (← `(($second).nodes.all isWord))
+  let words ← prove (named "Words") (← `(($second).nodes.all wordy))
   let alike ← `(mirror_same (a := $first) (b := $second) (m := $match_) $va $vb $na $nb $words $proof)
   let whole ← match a.same with
     | none => pure alike

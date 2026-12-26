@@ -185,8 +185,6 @@ def _root_.Tarn.Tx.DAG.Grow.map (f : Nat → Nat) : Grow → Grow
   | .loop h a l b p => .loop ⟨f h.i,f h.start,f h.test,f h.up,f h.count,h.js.map f,h.xs.map f⟩ (f a) (f l) (b.map f) (p.map f)
   | .next js ys => .next (js.map f) (ys.map f)
 
-def _root_.Tarn.Tx.DAG.Lead.map (f : Nat → Nat) (l : Lead) : Lead := ⟨l.sel.map f,l.xs.map f⟩
-
 def _root_.Tarn.Tx.DAG.Out.map (f : Nat → Nat) : Out → Out
   | .ret => .ret
   | .fail => .fail
@@ -232,11 +230,6 @@ private def names (at_ : Nat → Nat) : Flow → Option (Flow × Plan)
   | .pass => some (.pass,.done)
   | _ => none
 
-def args : Kernel.Node → List Nat
-  | .op _ xs | .keccak xs | .hash xs _ => xs
-  | .read x => [x]
-  | _ => []
-
 /-- The nodes that the steps of an open buffer name. -/
 def _root_.Tarn.Tx.DAG.Grow.names : Grow → List Nat
   | .done n => [n]
@@ -249,6 +242,45 @@ def _root_.Tarn.Tx.DAG.Grow.names : Grow → List Nat
   | .raw o n s p => o :: n :: s :: p.names
   | .loop h a l b p => h.i :: h.start :: h.test :: h.up :: h.count :: a :: l :: (h.js ++ h.xs ++ b.names ++ p.names)
   | .next js ys => js ++ ys
+
+/-- How many effects the text has for the steps, but for the choice that ends
+    a loop: it stands after all that follows the loop. -/
+def _root_.Tarn.Tx.DAG.Grow.lines : Grow → Nat
+  | .done _ => 0
+  | .read _ _ p | .look _ _ p | .require _ _ p | .put _ _ p | .bytes _ _ _ _ p | .raw _ _ _ p => p.lines+1
+  | .fork _ a b => a.lines + b.lines + 1
+  | .loop h _ _ a p => h.js.length + 2 + a.lines + p.lines
+  | .next _ ys => ys.length + 2
+
+def _root_.Tarn.Tx.DAG.Grow.loops : Grow → Bool
+  | .loop .. => true
+  | .read _ _ p | .look _ _ p | .require _ _ p | .put _ _ p | .bytes _ _ _ _ p | .raw _ _ _ p => p.loops
+  | _ => false
+
+def _root_.Tarn.Tx.DAG.Out.ends : Out → Bool
+  | .ret | .fail => true
+  | _ => false
+
+/-- What `copies` knows after the last step, on the first way to it. -/
+def _root_.Tarn.Tx.DAG.Grow.past {σ : Type} (c : Pairing σ) : Grow → Grow → σ → Option σ
+  | .done _,_,st => some st
+  | .read q j p,.read q' j' p',st => (c.both (c.wants q.args q'.args st) j j').bind (past c p p')
+  | .look q j p,.look q' j' p',st => (c.both (c.wants q.args q'.args st) j j').bind (past c p p')
+  | .require i _ p,.require i' _ p',st => past c p p' (c.wants [i] [i'] st)
+  | .fork i p q,.fork i' p' q',st => let st := c.wants [i] [i'] st; (past c p p' st).or (past c q q' st)
+  | .put x _ p,.put x' _ p',st => past c p p' (c.wants [x] [x'] st)
+  | .bytes off len _ _ p,.bytes off' len' _ _ p',st | .raw off len _ p,.raw off' len' _ p',st =>
+    past c p p' (c.wants [off,len] [off',len'] st)
+  | .loop h _ _ _ p,.loop h' _ _ _ p',st =>
+    ((c.both (c.wants (h.count::h.xs) (h'.count::h'.xs) st) h.i h'.i).bind (c.boths h.js h'.js)).bind (past c p p')
+  | _,_,_ => none
+
+/-- And after the instruction that takes the bytes. -/
+def _root_.Tarn.Tx.DAG.Pairing.past {σ : Type} (c : Pairing σ) (s s' : Grow) (l l' : Lead) (o o' : Out) (st : σ) : Option σ := do
+  let st := c.wants (l.args ++ o.args) (l'.args ++ o'.args) (← s.past c s' st)
+  match o,o' with
+  | .hash j,.hash j' | .ask _ j,.ask _ j' => c.both st j j'
+  | _,_ => return st
 
 /-- The nodes that a flow names, and the words only a read binds. -/
 def named : Flow → List Nat × List Nat
@@ -349,8 +381,32 @@ private partial def walk (c : Ctx) (n : Nat) : Flow → Path → Walk (Flow × P
         send j (m.at_ y)
         let some st := (← get).m.one p.st v j | throw s!"alias {j} is bound out of order"
         return ({p with st := {st with done := mark st.done j, same := (j,y)::st.same}},id,true)
-    -- What memory holds past a literal place is not followed here.
-    | .built .. => throw "a buffer of any length"
+    | .built base i s l o r => do
+      -- What is computed while the buffer is open stays as it is: its rules
+      -- go by the form of the nodes that say where it ends.
+      let (j,p) ← effect p
+      let hi := j
+      let copy (j : Nat) : Walk Unit := do
+        let w ← get
+        for k in [w.pos:j] do
+          let some n := w.src[k]? | throw "a node is missing"
+          let t ← push (rename (← get).m.at_ n)
+          send k t
+        discard <| line j
+        modify fun w => {w with pos := j+1, run := j}
+      copy j
+      for _ in [0:s.lines+1] do copy (← ahead)
+      let w ← get
+      let f := w.m.at_
+      let (s',l',o') := (s.map f,l.map f,o.map f)
+      let made := Flow.built base (f i) s' l' o'
+      if o.ends then
+        if s.loops then copy (← ahead)
+        return (made .pass,.step lo hi false .done .done)
+      let some st := w.m.pairing.past s s' l l' o o' p.st | throw "an open buffer is not followed"
+      let (r,pl) ← walk c n r {p with st := w.m.visits (w.pos-hi) hi st, live := p.live || o matches .log _}
+      if s.loops then copy (← ahead)
+      return (made r,.step lo hi false pl (.step hi w.pos false .done .done))
     | .method r => do
       let (b,pl) ← walk c n r p
       return (.method b,.step lo lo false pl .done)
@@ -474,6 +530,7 @@ private partial def drop (dead : Nat → Bool) : Flow → Plan → Flow × Plan
     | .code a off js r => on r (.code a off js)
     | .create a salt x j r => on r (.create a salt x j)
     | .reply off j r => on r (.reply off j)
+    | .built b i s l o r => on r (.built b i s l o)
     | b => (b,.step lo hi s p q)
   | b,.done => (b,.done)
 
@@ -511,6 +568,22 @@ structure Result where
   lines : Array (Option Nat)
   /-- The nodes that a fact was found by, with what they read. -/
   asked : List Nat
+
+/-- What the effect of each line follows now, where `old` is the text of the
+    source and `p` what it followed there. What followed an effect that is gone
+    follows what was before it. -/
+def Result.follows (r : Result) (old : Array (List String)) : String → String :=
+  let now := Id.run do
+    let mut now : Array (Option Nat) := Array.replicate old.size none
+    for j in r.lines, i in [0:r.lines.size] do if let some j := j then now := now.setIfInBounds j (some i)
+    return now
+  let rec before (n : Nat) (p : String) : String := match n,p.toNat? with
+    | n+1,some j => match now.getD j none,old[j]? with
+      | some i,_ => toString i
+      | none,some ("effect"::_::p::_) => before n p
+      | _,_ => p
+    | _,_ => p
+  before old.size
 
 def guess (a : Entry) (form : List Nat := []) (merged : Option (List Nat) := none) : Except String Result := do
   unless a.plain do throw "words have other numbers than their nodes"
@@ -559,6 +632,9 @@ def near (g : Nodes) (f : Flow) (fs : List Nat) : List Bool :=
   match f with
   | .ask q _ j p => (narrow c q.addr || fs.contains q.addr) :: near g p (kept g [j] fs)
   | .require i _ p => near g p (learn c 16 true i fs)
+  | .built _ _ _ _ o p => (match o with
+      | .ask q _ => [narrow c q.addr || fs.contains q.addr]
+      | _ => []) ++ near g p (kept g o.binds fs)
   | .choose i a b => near g a (learn c 16 true i fs) ++ near g b (learn c 16 false i fs)
   | .branch i a b p => near g a (learn c 16 true i fs) ++ near g b (learn c 16 false i fs) ++
       near g p (kept g (a.binds ++ b.binds) fs)
@@ -573,6 +649,7 @@ def near (g : Nodes) (f : Flow) (fs : List Nat) : List Bool :=
 
 def calls : Flow → List Nat
   | .ask q _ _ p => q.addr :: calls p
+  | .built _ _ _ _ o p => (match o with | .ask q _ => [q.addr] | _ => []) ++ calls p
   | .choose _ a b | .loop _ a b => calls a ++ calls b
   | .branch _ a b p => calls a ++ calls b ++ calls p
   | .read _ _ p | .write _ _ _ p | .log _ _ p | .require _ _ p | .method p | .arg _ _ p | .recover _ _ p
