@@ -778,6 +778,26 @@ impl FGraph {
         self.copied(false, false, true)
     }
 
+    /// The first effect of all sides of the fork `args`, with `before` as below.
+    fn first_of_sides(&self, args: &Parts, before: Option<u32>) -> u32 {
+        args.words()[1..].iter().map(|&end| self.first_effect(end, before)).min().expect("a fork has sides")
+    }
+
+    /// The first effect of the arm that ends in `end`, where `before` is the
+    /// last one before its fork. An arm that begins with a fork begins with
+    /// the first arm of that.
+    fn first_effect(&self, end: u32, before: Option<u32>) -> u32 {
+        let mut at = end;
+        while let FNode::Effect(op, args, prev) = &self.nodes[at as usize] {
+            at = match prev {
+                Some(prev) if Some(*prev) != before => *prev,
+                _ if matches!(op, Effect::Select | Effect::Join) => args.words()[1],
+                _ => break,
+            };
+        }
+        at
+    }
+
     fn copied(&self, share: bool, fold: bool, local: bool) -> (FGraph, Vec<u32>) {
         // Keep snapshot lengths at their own observation point until tidy
         // has followed each source through intervening pass-through loops.
@@ -795,22 +815,33 @@ impl FGraph {
         // At the end of a terminal arm, restore the set of available
         // expressions at its fork. In particular retain hashes computed
         // before a nested branch, never hoist sibling-only mapping keys.
+        // Beside each end stand the last effect before the fork and the first
+        // of all its sides.
         let mut resume = HashMap::new();
         if share {
             for node in &self.nodes {
                 match node {
-                    FNode::Effect(Effect::Select, args, prev) => { resume.insert(args.words()[1], *prev); }
+                    FNode::Effect(Effect::Select, args, prev) => { resume.insert(args.words()[1], (*prev, self.first_of_sides(args, *prev))); }
                     // Nor is what the other arm has there where they meet.
-                    FNode::Effect(Effect::Join, args, prev) => resume.extend(args.words()[1..].iter().map(|&end| (end, *prev))),
+                    FNode::Effect(Effect::Join, args, prev) => {
+                        let first = self.first_of_sides(args, *prev);
+                        resume.extend(args.words()[1..].iter().map(|&end| (end, (*prev, first))));
+                    }
                     _ => {}
                 }
             }
         }
         for node in &self.nodes {
-            if let Some(prev) = resume.get(&(to.len() as u32)) {
+            if let Some((prev, first)) = resume.get(&(to.len() as u32)) {
                 let limit = prev.map(|id| to[id as usize]);
+                // A shift, as that of the selector, is one for both arms only
+                // where it has a place before the first effect of either. Both
+                // read it, so it is computed before the fork, and no word on
+                // the stack may have a later place in the witness than an
+                // answer that comes on top of it (`fresh` in Tx/Graph.lean).
+                let first = to.get(*first as usize).copied().unwrap_or(out.nodes.len() as u32);
                 out.index.retain(|n, id| limit.is_some_and(|last| *id <= last)
-                    || matches!(n, FNode::Word(0) | FNode::Num(_) | FNode::ShrBy(..)));
+                    || matches!(n, FNode::Word(0) | FNode::Num(_)) || matches!(n, FNode::ShrBy(..)) && *id < first);
             }
             if local {
                 use FNode::*;
@@ -1048,6 +1079,79 @@ impl FGraph {
         let whole = self.nodes.iter().zip(&walk.first).all(|(node, &to)| to != u32::MAX || !matches!(node, Effect(..)));
         walk.out.faithful = true;
         (whole && walk.moved).then_some((walk.out, walk.first, walk.same))
+    }
+
+    /// An ordered frame with each word that is computed before a fork before the
+    /// effects of its arms as well, and where each node went. A word that both
+    /// arms read, or what follows them, is computed before the fork wherever it
+    /// stands among the nodes. The checker takes the place of a node for the
+    /// order in which it is made (`fresh` in Tx/Graph.lean). None where every
+    /// word has such a place, and of any other graph.
+    pub fn before_forks(&self) -> Option<(FGraph, Vec<u32>)> {
+        use FNode::*;
+        let n = self.nodes.len();
+        let last = self.nodes.iter().rposition(|node| matches!(node, Effect(..)))? as u32;
+        if self.has_arrays() || !self.loops.is_empty() { return None; }
+        // The arm of each effect, and of each arm its fork and how deep it is.
+        let mut arm = vec![usize::MAX; n];
+        let mut arms: Vec<(u32, usize)> = vec![(u32::MAX, 0)];
+        let mut todo = vec![(last, None, 0)];
+        while let Some((end, before, own)) = todo.pop() {
+            let mut at = Some(end);
+            while at != before {
+                let Effect(op, args, prev) = &self.nodes[at? as usize] else { return None };
+                arm[at? as usize] = own;
+                if matches!(op, self::Effect::Select | self::Effect::Join) {
+                    for &end in &args.words()[1..] {
+                        arms.push((at?, arms[own].1 + 1));
+                        todo.push((end, *prev, arms.len() - 1));
+                    }
+                }
+                at = *prev;
+            }
+        }
+        let up = |own: usize, arm: &[usize]| arm[arms[own].0 as usize];
+        // That of a word is the innermost with all that read it.
+        if self.nodes.iter().zip(&arm).any(|(node, &own)| matches!(node, Effect(..)) && own == usize::MAX) { return None; }
+        for id in (0..n).rev() {
+            let own = arm[id];
+            if own == usize::MAX { continue; }
+            let reads = if let Effect(_, args, _) = &self.nodes[id] { args.words() } else { self.nodes[id].reads() };
+            for x in reads.into_iter().map(|x| x as usize).filter(|&x| !matches!(self.nodes[x], Effect(..))) {
+                let (mut a, mut b) = (own, if arm[x] == usize::MAX { own } else { arm[x] });
+                while a != b {
+                    if arms[a].1 >= arms[b].1 { a = up(a, &arm) } else { b = up(b, &arm) }
+                }
+                arm[x] = a;
+            }
+        }
+        // Each goes before the first effect of the arms that it stands among.
+        let forks: Vec<(u32, u32)> = self.nodes.iter().enumerate().filter_map(|(id, node)| match node {
+            Effect(self::Effect::Select | self::Effect::Join, args, prev) => Some((self.first_of_sides(args, *prev), id as u32)),
+            _ => None,
+        }).collect();
+        let mut to: Vec<(u32, bool)> = (0..n as u32).map(|id| (id, true)).collect();
+        for (first, fork) in forks {
+            for id in first..fork {
+                let node = &self.nodes[id as usize];
+                if !matches!(node, Effect(..)) && arm[id as usize] == arm[fork as usize] { to[id as usize] = (first, false); }
+            }
+        }
+        if !to.iter().zip(&self.nodes).any(|(place, node)| !place.1 && !node.leaf()) { return None; }
+        let mut order: Vec<u32> = (0..n as u32).collect();
+        order.sort_by_key(|&id| (to[id as usize], id));
+        let mut went = vec![u32::MAX; n];
+        let mut out = FGraph { tables: self.tables.clone(), faithful: self.faithful, ..FGraph::over(self.modulus) };
+        for id in order {
+            let node = &self.nodes[id as usize];
+            let reads = if let Effect(_, args, prev) = node { args.words().into_iter().chain(*prev).collect() } else { node.reads() };
+            if reads.iter().any(|&x| went[x as usize] == u32::MAX) { return None; }
+            let node = node.reading(|x| went[x as usize]);
+            went[id as usize] = out.nodes.len() as u32;
+            out.index.insert(node, went[id as usize]);
+            out.nodes.push(node);
+        }
+        Some((out, went))
     }
 
     /// The parameters read as residues.
@@ -1872,6 +1976,73 @@ mod tests {
             // Act, Assert
             assert!(parse(text).graph.first_use().is_none(), "{text}");
         }
+    }
+
+    #[test]
+    fn a_shift_after_an_effect_is_not_one_for_both_sides() {
+        // Arrange: both sides of a fork shift one word. The first reads
+        // storage, and then `shifted` says where the shift stands.
+        let sides = |before: &str, after: &str, word: u32| format!("W 0\nW 32\nU 1\nU 80\n{before}effect SLoad - 2\n{after}\
+            effect SStore {} 2 {word}\neffect Return 6 {}\nshrby 3 1\neffect SStore - 2 8\neffect Return 9\neffect Select - 0 7 10\nO 11\n",
+            if before.is_empty() { 4 } else { 5 }, if before.is_empty() { 4 } else { 5 });
+        let shifts = |text: &str| parse(text).graph.shared().0.nodes.iter().filter(|node| matches!(node, FNode::ShrBy(..))).count();
+
+        // Assert: one shift if it has a place before the answer, else two.
+        assert_eq!(shifts(&sides("shrby 3 1\n", "", 4)), 1);
+        assert_eq!(shifts(&sides("", "shrby 3 1\n", 5)), 2);
+    }
+
+    #[test]
+    fn a_shift_of_the_second_side_is_not_one_with_what_follows_a_join() {
+        // Arrange: the first side stores a word. The second shifts one before
+        // its own first effect, and so does what follows both.
+        let sides = |before: &str, at: [u32; 8]| {
+            let [first, a, shift, b, join, joined, after, last] = at;
+            format!("W 0\nW 32\nU 1\nU 80\n{before}effect SStore - 2 1\neffect Pass {first} 1\n{}effect SStore - 2 {shift}\neffect Pass {b} 1\n\
+                effect Join - 0 {a} {join}\neffect Joined {joined}\nshrby 3 1\neffect Return {after} {last}\nO {}\n",
+                if before.is_empty() { "shrby 3 1\n" } else { "" }, last + 1)
+        };
+        let shifts = |text: &str| parse(text).graph.shared().0.nodes.iter().filter(|node| matches!(node, FNode::ShrBy(..))).count();
+
+        // Assert: the store of the first side is before the shift, so there are
+        // two. A shift before both sides is the only one.
+        assert_eq!(shifts(&sides("", [4, 5, 6, 7, 8, 9, 10, 11])), 2);
+        assert_eq!(shifts(&sides("shrby 3 1\n", [5, 6, 4, 7, 8, 9, 10, 11])), 1);
+    }
+
+    #[test]
+    fn a_side_that_begins_with_a_fork_begins_with_its_first_effect() {
+        // Arrange: the first side of a fork is a fork, whose first side reads
+        // storage and shifts a word after it. So does the other side.
+        let text = "W 0\nW 32\nU 1\nU 80\neffect SLoad - 2\nshrby 3 1\neffect Return 4 5\neffect Return - 0\neffect Select - 1 6 7\n\
+            shrby 3 1\neffect Return - 9\neffect Select - 0 8 10\nO 11\n";
+        let graph = parse(text).graph;
+
+        // Act
+        let shared = graph.shared().0;
+
+        // Assert
+        assert_eq!(graph.first_effect(8, None), 4);
+        assert_eq!(shared.nodes.iter().filter(|node| matches!(node, FNode::ShrBy(..))).count(), 2);
+    }
+
+    #[test]
+    fn a_word_that_both_sides_read_stands_before_their_effects() {
+        // Arrange: x * x stands after the answer of one side, and the other
+        // reads it too. In the second graph it stands before.
+        let after = "W 0\nW 32\nU 1\neffect SLoad - 2\nwmul 1 1\neffect Return 3 4 3\neffect Return - 4\neffect Select - 0 5 6\nO 7\n";
+        let before = "W 0\nW 32\nU 1\nwmul 1 1\neffect SLoad - 2\neffect Return 4 3 4\neffect Return - 3\neffect Select - 0 5 6\nO 7\n";
+        // A word that one side alone reads stays after its answer.
+        let own = "W 0\nW 32\nU 1\neffect SLoad - 2\nwmul 1 1\neffect Return 3 4 3\neffect Return - 1\neffect Select - 0 5 6\nO 7\n";
+
+        // Act
+        let (placed, went) = parse(after).graph.before_forks().expect("a word to move");
+
+        // Assert
+        assert_eq!(placed.nodes, parse(before).graph.nodes);
+        assert_eq!(went, [0, 1, 2, 4, 3, 5, 6, 7]);
+        assert!(parse(before).graph.before_forks().is_none());
+        assert!(parse(own).graph.before_forks().is_none());
     }
 
     #[test]

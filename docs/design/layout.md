@@ -79,6 +79,24 @@ This is a rule of the search and no proof. A way through an `if` between two
 values is priced by its dearer side, so the cheaper one can get dearer unseen.
 [tx-gas.md](tx-gas.md) is what holds each path to its figure.
 
+### The place of a word in the witness
+
+When an effect answers, the checker has to know that no word on the stack reads
+the answer. It knows this of the nodes before the effect in the witness, and of no
+others (`fresh` in [Graph.lean](../../formal/Tarn/Tx/Graph.lean)). A word that both
+sides of a fork read is computed before the fork, wherever it stands among the
+nodes. If it stands after an effect of one side, Lean refuses the code. Three
+things in the optimizer keep to this:
+
+- `FGraph::copied` gives both sides one shift only if it stands before the first
+  effect of either. Of the other nodes, only constants and the first word of the
+  calldata are shared by two sides without a place before the fork.
+- `FGraph::before_forks` moves each word that is computed before a fork to a place
+  before the effects of its sides. Both orders pass through it.
+- `check_fresh` in [stack.rs](../../src/codegen/structured/stack.rs) refuses a layout
+  that still breaks the rule. The search drops it with the reason and goes on with
+  the others.
+
 ## Scheduling constraints
 
 The scheduler considers runs of pure operations and, where enabled,

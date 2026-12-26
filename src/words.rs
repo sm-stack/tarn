@@ -184,6 +184,11 @@ impl Shared {
         }
         let roots: Vec<u32> = requires.iter().map(|(r, _, _)| *r).chain(outputs.iter().copied()).chain(ran.iter().map(|r| r.1)).chain(requires.iter().flat_map(|r| r.2.iter().copied())).collect();
         let (mut graph, mut to, mut went) = copy(source, &roots, 0, fold == AtOnce::Everywhere, &below);
+        if let Some((placed, moved)) = graph.before_forks() {
+            let through = |t: u32| if t == u32::MAX { t } else { moved[t as usize] };
+            (to, went) = (to.iter().map(|&t| through(t)).collect(), went.iter().map(|&r| through(r)).collect());
+            graph = placed;
+        }
         // A loop that fills a new array from the call's data is one node.
         if let Some((copied, moved)) = (arrays && share).then(|| arrays::copies_with(&graph, &copies, options.simplify)).flatten() {
             let through = |t: u32| if t == u32::MAX { t } else { moved[t as usize] };
@@ -235,6 +240,14 @@ impl Shared {
             }
             to = to.iter().map(|&t| if t == u32::MAX { t } else { through(t) }).collect();
             (graph, same) = (ordered, joined);
+        }
+        if let Some((placed, moved)) = graph.before_forks() {
+            let mut joined: Vec<u32> = (0..placed.nodes.len() as u32).collect();
+            for (id, &first) in same.iter().enumerate() {
+                crate::graph::join(&mut joined, moved[id], moved[first as usize]);
+            }
+            to = to.iter().map(|&t| if t == u32::MAX { t } else { moved[t as usize] }).collect();
+            (graph, same) = (placed, joined);
         }
         for id in 0..same.len() {
             same[id] = same[same[id] as usize];

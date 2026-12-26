@@ -264,9 +264,35 @@ impl<'a> Emitter<'a> {
         }
     }
 
+    /// Refuses `ops` where a word lies on the stack, or in a slot, while an
+    /// effect answers that has an earlier place in the witness, and is read
+    /// after that. The checker knows of the nodes before an answer that they do
+    /// not read it, and of no others (`fresh` in Tx/Graph.lean). It would refuse
+    /// the code after the search is done, and this one layout of it now.
+    fn check_fresh(&self, ops: &[Op], at: &LiveState, need: &[u32]) -> Result<(), LayoutError> {
+        let answer = |op: &Op| op.result.filter(|&r| matches!(self.low.ops.get(r as usize), Some(LOp::Effect(..))));
+        if !self.ordered || !ops.iter().any(|op| answer(op).is_some()) { return Ok(()); }
+        let place = |v: u32| self.position.get(v as usize).copied();
+        let leaf = |v: u32| matches!(self.low.ops.get(v as usize), None | Some(LOp::Num(_) | LOp::Const(_) | LOp::Word(_) | LOp::Input(_)));
+        let mut held: Vec<u32> = at.stack.iter().copied().chain(at.mem.iter().map(|m| m.0)).chain(at.parked.keys().copied())
+            .filter(|&v| !leaf(v)).collect();
+        let mut left = need.to_vec();
+        for op in ops {
+            op.values().for_each(|v| left[v as usize] = left[v as usize].saturating_sub(1));
+            if let Some(r) = answer(op) {
+                if let Some(&v) = held.iter().find(|&&v| left[v as usize] > 0 && place(v) > place(r)) {
+                    return Err(format!("word {:?} lies on the stack while effect {:?} answers, and the witness has it later", place(v), place(r)).into());
+                }
+            }
+            held.extend(op.result.iter().chain(&op.more).copied().filter(|&v| !leaf(v)));
+        }
+        Ok(())
+    }
+
     /// Only dominating segments may use the reserved parking window.
     /// Arm-local spills and back edges must restore the agreed layout.
     pub(super) fn segment(&mut self, ops: &[Op], at: &mut LiveState, need: &mut Vec<u32>, tidy: bool, spill_base: usize) -> Result<Vec<State>, LayoutError> {
+        self.check_fresh(ops, at, need)?;
         let opt = if self.in_body { &self.body_opt } else { self.opt };
         let mut stack = std::mem::take(&mut at.stack);
         let mut loaded;
