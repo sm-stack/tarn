@@ -565,7 +565,7 @@ pub(super) fn module_path(module: &str) -> PathBuf {
 
 // One Lean process checks Main and, when a runtime is supplied, the compiled
 // claim. Main's own checks come first in both the probe and the report.
-fn tx_probe(entry: &str, raw: bool, core: &Path, supplied: Option<Claim>) -> Result<String> {
+fn tx_probe(entry: &str, raw: bool, core: &Path, supplied: Option<Claim>, locked: bool) -> Result<String> {
     let mut modules = vec!["+Main"];
     let mut root = "Main";
     let mut claim = "none".to_owned();
@@ -581,7 +581,7 @@ fn tx_probe(entry: &str, raw: bool, core: &Path, supplied: Option<Claim>) -> Res
     }
     let report = tx::probe(
         &modules,
-        &format!("TxProbe.main `{root} \"{entry}\".toName {claim} {export}"),
+        &format!("TxProbe.main `{root} \"{entry}\".toName {claim} {export} {locked}"),
     )?;
     // A build can run a dependency's code and fetch it, so check and scan
     // what is there now.
@@ -609,7 +609,7 @@ fn tx_probe(entry: &str, raw: bool, core: &Path, supplied: Option<Claim>) -> Res
 // generated or imported.
 pub(super) fn tx_main(entry: &str, raw: bool, fresh: bool) -> Result<()> {
     let (core, _) = tx_sources(entry, &["Main"], fresh)?;
-    tx_probe(entry, raw, &core, None).map(|_| ())
+    tx_probe(entry, raw, &core, None, false).map(|_| ())
 }
 
 // Check the entry, the generated runtime, the compiled claim and fresh replay.
@@ -628,11 +628,18 @@ pub(super) fn tx(entry: &str, raw: bool, claimed: Claim, fresh: bool) -> Result<
         }
         compare(&c.prologue, &literal(&fs::read_to_string(module_path(&files[1]))?)?)?;
     }
+    let mut locked = None;
     if fresh {
+        // Statements may read the lock, and the generated modules no file.
+        locked = layout::stated(&fs::read_to_string("Statements.lean")?, Path::new(layout::LOCK))?;
+        for file in files.iter().map(|name| module_path(name)).filter(|path| path.exists()) {
+            layout::reads_nothing(&file, &fs::read_to_string(&file)?)?;
+        }
         let kept = [&["Statements".to_owned()], &files[..]].concat();
         objects::settle(&kept, &tx::apart(loaded, &kept)?)?;
     }
-    let report = tx_probe(entry, raw, &core, Some(claimed))?;
+    let report = tx_probe(entry, raw, &core, Some(claimed), locked.is_some())?;
+    let lock = locked.map(|name| layout::check(&name, &report)).transpose()?;
     let claim = report.lines().find(|s| s.starts_with("Verified.bytecode Tx kernel type checked "))
         .ok_or("missing Tx kernel type check")?;
     let created = report.lines().find(|s| s.starts_with("Created.bytecode Tx kernel type checked "));
@@ -652,6 +659,7 @@ pub(super) fn tx(entry: &str, raw: bool, claimed: Claim, fresh: bool) -> Result<
     }
     println!("  {claim}");
     created.iter().for_each(|line| println!("  {line}"));
+    lock.iter().for_each(|line| println!("  {line}"));
     if let Some(c) = creation {
         let initcode = [&c.prologue, supplied, embedded].concat();
         println!("  constructor {} B, initcode {} B · SHA-256 {:x}",

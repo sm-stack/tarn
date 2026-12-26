@@ -280,6 +280,8 @@ fn shared(e: Box<dyn std::error::Error>, sites: bool) -> Box<dyn std::error::Err
 /// that of the last build.
 const READ: &str = "join_after";
 const BUILT: &str = "join_after.built";
+/// There too: the lock that Statements was last compiled with.
+const LOCKED: &str = "storage.lock.json";
 /// There too: the digest of the source and the files of the last export.
 const EXPORTED: &str = ".lake/exported";
 
@@ -303,20 +305,30 @@ pub(super) fn apart(modules: Vec<String>, kept: &[String]) -> Result<Vec<String>
     Ok(modules.into_iter().filter(|name| !own.reaches(&[name], kept)).collect())
 }
 
-/// Lake does not know that Main reads `join_after`: after a change of the
-/// key Main is built again.
-fn renew(lake: &Path, key: &str) -> Result<()> {
-    let stamp = lake.join(READ);
+/// Lake does not know that Main reads `join_after`, nor that Statements reads
+/// the lock. After a change of the `key` in `stamp` the module is built again.
+fn renew(lake: &Path, stamp: &str, key: &str, module: &str) -> Result<()> {
+    let stamp = lake.join(stamp);
     if fs::read_to_string(&stamp).unwrap_or_default() == key {
         return Ok(());
     }
-    for file in ["Main.olean", "Main.trace"] {
-        let path = lake.join("build/lib/lean").join(file);
+    for end in ["olean", "trace"] {
+        let path = lake.join("build/lib/lean").join(format!("{module}.{end}"));
         if path.exists() {
             fs::remove_file(path)?;
         }
     }
     write_new(stamp, key)
+}
+
+/// The lock, if Statements reads it. Where there is none Lean says so, and not
+/// this.
+fn lock() -> Result<Option<String>> {
+    let path = Path::new("Statements.lean");
+    if !path.exists() || !layout::reads(&fs::read_to_string(path)?) {
+        return Ok(None);
+    }
+    Ok(Some(fs::read_to_string(layout::LOCK).unwrap_or_else(|_| "none".into())))
 }
 
 /// What to say below a proof that failed, if the witness was built here with
@@ -354,7 +366,13 @@ impl TxProject {
         if cmd == "audit" {
             self.recompile(look.as_ref(), target.is_some())?;
         }
-        renew(Path::new(".lake"), &self.join_key())?;
+        renew(Path::new(".lake"), READ, &self.join_key(), "Main")?;
+        // An audit compares the lock itself and goes by no stamp.
+        if cmd != "audit" {
+            if let Some(lock) = lock()? {
+                renew(Path::new(".lake"), LOCKED, &lock, "Statements")?;
+            }
+        }
         progress::announce(Path::new("."));
         let done = match (cmd, look, target) {
             ("check", ..) => self.check(),
@@ -480,6 +498,10 @@ impl TxProject {
         key.file(cache::manifest())?;
         for file in ["lakefile.toml", "lean-toolchain"] {
             key.file(file)?;
+        }
+        if let Some(lock) = lock()? {
+            key.add(layout::LOCK);
+            key.add(lock);
         }
         let made = ["Witness", "Creation"].map(|name| Path::new(".").join(audit::module_path(&self.module(name))));
         for path in imports::Own::read()?.reached(&["Main", "Statements"]).into_values() {
@@ -880,10 +902,28 @@ mod tests {
                 fs::write(built.join(file), "").unwrap();
             }
 
-            renew(tmp.path(), key).unwrap();
+            renew(tmp.path(), READ, key, "Main").unwrap();
 
             let kept = ["Main.olean", "Main.trace", "Witness.olean"].map(|file| built.join(file).exists());
             assert_eq!(kept, [!again, !again, true], "{key:?}");
+        }
+    }
+
+    #[test]
+    fn statements_is_compiled_again_after_a_change_of_the_lock() {
+        let tmp = tempfile::tempdir().unwrap();
+        let built = tmp.path().join("build/lib/lean");
+        fs::create_dir_all(&built).unwrap();
+        // Without a stamp nobody knows which lock the object has.
+        for (lock, again) in [("{}\n", true), ("{}\n", false), ("{ }\n", true), ("", true)] {
+            for file in ["Statements.olean", "Statements.trace", "Main.olean"] {
+                fs::write(built.join(file), "").unwrap();
+            }
+
+            renew(tmp.path(), LOCKED, lock, "Statements").unwrap();
+
+            let kept = ["Statements.olean", "Statements.trace", "Main.olean"].map(|file| built.join(file).exists());
+            assert_eq!(kept, [!again, !again, true], "{lock:?}");
         }
     }
 
