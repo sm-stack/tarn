@@ -161,6 +161,24 @@ fn the_words_of_all_slots_are_returned() {
     }
 }
 
+#[test]
+#[ignore = "requires the generated witness, run make -C tests/dynamic check"]
+fn the_balance_of_each_account_is_returned() {
+    // Arrange: every third account has nothing, and one is named twice.
+    let mut world = world(&[]);
+    let who: Vec<u64> = (100..110).chain([101]).collect();
+    let wei = |a: u64| if a % 3 == 0 { U256::ZERO } else { n(a) << 80 };
+    for &a in &who[..10] { world.fund(Address::from_word(n(a).into()), wei(a)); }
+
+    // Act and Assert
+    for count in [0, 1, 11] {
+        let named: Vec<U256> = who[..count].iter().map(|&a| n(a)).collect();
+        let held: Vec<U256> = who[..count].iter().map(|&a| wei(a)).collect();
+        assert_eq!(send(&mut world, &method("balances(address[])", &[Arg::Words(&named)])), Ok(abi(&[Arg::Words(&held)])));
+    }
+    assert_eq!(send(&mut world, &method("balances(address[])", &[Arg::Words(&[U256::MAX])])), Err(vec![]));
+}
+
 /// Where the owner after this one is.
 fn link(owner: u64) -> U256 {
     U256::from_be_bytes(keccak(&abi(&[Arg::Word(n(owner)), Arg::Word(U256::ZERO)])))
@@ -191,6 +209,8 @@ fn the_owners_come_in_the_order_of_their_list() {
     round.set_storage(TARGET, link(80), n(70));
     assert_eq!(send(&mut round, &method("getOwners()", &[])), Err(panic(0x32)));
     assert_eq!(send(&mut world(&[(n(1), n(3))]), &method("getOwners()", &[])), Err(panic(0x32)));
+    // Solidity panics with 0x41 here.
+    assert_eq!(send(&mut world(&[(n(1), n(1) << 64)]), &method("getOwners()", &[])), Err(vec![]));
 }
 
 #[test]
@@ -267,6 +287,8 @@ fn a_guard_gets_what_the_abi_says() {
     }
     world.deploy(GUARD, &[0]);
     assert_eq!(send(&mut world, &method("ask(address,bytes,bytes)", &[Arg::Word(word(GUARD)), Arg::Bytes(b"x", 0), Arg::Bytes(b"", 0)])), Ok(vec![]));
+    // An account without code is no guard.
+    assert_eq!(send(&mut world, &method("ask(address,bytes,bytes)", &[Arg::Word(word(SENDER)), Arg::Bytes(b"x", 0), Arg::Bytes(b"", 0)])), Err(vec![]));
 }
 
 /// Calls of each method that do not revert, by name.
@@ -286,6 +308,7 @@ fn calls() -> Vec<(String, Vec<u8>, World)> {
     for count in [0, 1, 10] {
         let who: Vec<U256> = (1..=count).map(n).collect();
         all.push((format!("announce, {count} addresses"), method("announce(address[])", &[Arg::Words(&who)]), none()));
+        all.push((format!("balances, {count} addresses"), method("balances(address[])", &[Arg::Words(&who)]), none()));
     }
     for (a, b) in [(0, 0), (1, 1), (32, 32), (320, 320), (1024, 1024)] {
         let (x, y) = (text(a), text(b));

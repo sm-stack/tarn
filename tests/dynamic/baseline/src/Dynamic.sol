@@ -45,6 +45,11 @@ contract Dynamic {
         }
     }
 
+    function balances(address[] calldata who) external view returns (uint256[] memory out) {
+        out = new uint256[](who.length);
+        for (uint256 i; i < who.length; ++i) out[i] = who[i].balance;
+    }
+
     function announce(address[] calldata who) external {
         emit Announced(who);
     }

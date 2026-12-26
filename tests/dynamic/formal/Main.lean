@@ -12,10 +12,13 @@ storage! Safe {
   ownerCount : U256
 }
 
+/-- The topics of the two events. `event!` takes no `bytes` and no array yet. -/
 abbrev ANNOUNCED : Nat := 0xdc6bc9ac0bff426ccbc189bf0fdaec2388796599a713b088831b99567bb431ec
 abbrev NOTE : Nat := 0x734e9c84e310847bb199e0aa093edd20dbba1bd5f9c17d2800fba7347e142693
-/-- The selector of `check(address,bytes,bytes)`. -/
-abbrev CHECK : Nat := 0x35a1a96c
+
+interface! IGuard {
+  "check(address,bytes,bytes)()" (who : Address) (a : CallBytes) (b : CallBytes) : Unit
+}
 
 /-- The sum of the storage words that the caller names. -/
 @[external "total(bytes32[] slots)(uint256)"]
@@ -49,7 +52,8 @@ def extSloads (slots : CallArray Bytes32) : Tx (List Nat) := tarn_do
 
 /-- The owners of a Safe from its linked list, which 1 starts and ends. A list
     that is too short is filled with zeros, and one that is too long panics as
-    Solidity's array does. -/
+    Solidity's array does. A count of 2^64 or more reverts with no data, where
+    `new address[](n)` panics with 0x41. -/
 @[external "getOwners()(address[])"]
 def getOwners : Tx (List Nat) := tarn_do
   let n ← Safe.ownerCount.get
@@ -63,6 +67,17 @@ def getOwners : Tx (List Nat) := tarn_do
       out := out ++ [cur.val]
       cur ← Safe.owners.get cur
   Core.req (cur = (1 : Address)) (Surface.panicPayload 0x32)
+  returnBytes (encoded [.ofWords out])
+
+/-- What each account holds, asked for while the list is written. -/
+@[external "balances(address[] who)(uint256[])"]
+def balances (who : CallArray Address) : Tx (List Nat) := tarn_do
+  Core.req (decide (who.len < 2^64)) []
+  let mut out : List Nat := []
+  for i in [0:who.len] do
+    let a ← who.item i
+    let x ← Tx.balance a.val
+    out := out ++ [x]
   returnBytes (encoded [.ofWords out])
 
 /-- `event Announced(address[] who)`. -/
@@ -109,11 +124,8 @@ def twice (a b : CallBytes) : Tx (List Nat) := tarn_do
 
 /-- `guard.check(address(this), a, b)`, with the guard's error if it fails. -/
 @[external "ask(address guard, bytes a, bytes b)()"]
-def ask (guard : Address) (a b : CallBytes) : Tx (List Nat) := tarn_do
-  let x ← a.bytes
-  let y ← b.bytes
-  let r ← Tx.call guard.val 0 (← gas) (bytesOf 4 CHECK ++ encoded [.word (← address), .ofBytes x, .ofBytes y])
-  succeed r
-  return []
+def ask (guard : Address) (a b : CallBytes) : Tx Unit := tarn_do
+  let self := Address.ofWord (← address)
+  IGuard.check guard self a b
 
-tx_dispatch dispatch [total, fill, extSloads, getOwners, announce, note, digest, digestPart, part, wordIn, twice, ask]
+tx_dispatch dispatch [total, fill, extSloads, getOwners, balances, announce, note, digest, digestPart, part, wordIn, twice, ask]
