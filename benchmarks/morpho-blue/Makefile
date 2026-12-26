@@ -64,9 +64,7 @@ reference: fetch
 	for runs in 200 999999; do "$(SVM)/0.8.34/solc-0.8.34" --base-path $(UP)/b1 $(FLAGS) --optimize-runs $$runs -o $(UP)/out/b1-$$runs $(UP)/b1/src/Morpho.sol || exit 1; done
 	"$(SVM)/0.8.34/solc-0.8.34" --optimize --metadata-hash none --no-cbor-metadata --bin-runtime --overwrite -o $(UP)/out/mocks reference/Mocks.sol
 
-# The original's own tests, on a copy: Morpho is made of CREATION, and what
-# reads storage through `extSloads` reads it by a cheat code. The one test of
-# `extSloads` itself has nothing to test and is left out.
+# The original's own tests, on a copy: Morpho is made of CREATION.
 SUITE := $(UP)/suite
 CREATION ?= out/Creation.hex
 
@@ -74,9 +72,9 @@ suite: reference
 	rm -rf $(SUITE)/src $(SUITE)/test && mkdir -p $(SUITE)/lib
 	cp -R $(UP)/b1/src $(UP)/main/test $(SUITE)/ && cp -R $(UP)/forge-std $(SUITE)/lib/
 	cp test/upstream/Made.sol $(SUITE)/src/ && cp test/upstream/suite.toml $(SUITE)/foundry.toml
-	cd $(SUITE) && for file in $$(grep -rl 'new Morpho(\|morpho\.extSloads(' src/libraries test); do \
-	  perl -0pi -e 's/new Morpho\(/Made.morpho(/g; s/morpho\.extSloads\(/Made.load(address(morpho), /g; s/(pragma solidity[^\n]*\n)/$$1import {Made} from "made\/Made.sol";\n/' $$file; done
-	cd $(SUITE) && CREATION=$(abspath $(CREATION)) forge test --no-match-test testExtSloads
+	cd $(SUITE) && for file in $$(grep -rl 'new Morpho(' test); do \
+	  perl -0pi -e 's/new Morpho\(/Made.morpho(/g; s/(pragma solidity[^\n]*\n)/$$1import {Made} from "made\/Made.sol";\n/' $$file; done
+	cd $(SUITE) && CREATION=$(abspath $(CREATION)) forge test
 
 compare: reference check
 	cd ../.. && cargo run --release -p evmrun --example morpho_bench -- --against benchmarks/morpho-blue/README.md
