@@ -64,7 +64,7 @@ pub(super) const CLAMP_BYTES: [u8; 14] = [
     0x91, 0x90, 0x92, 0x81, 0x81, 0x10, 0x90, 0x82, 0x03, 0x02, 0x90, 0x03, 0x91, 0x90,
 ];
 
-#[derive(Clone)]
+#[derive(Clone, Hash)]
 pub(super) struct Op {
     /// Required stack top, deepest first: value ids, or IMM|k for `imms[k]`.
     pub(super) req: Vec<u32>,
@@ -94,7 +94,7 @@ pub(super) struct Op {
 
 /// A scheduled tail either transfers control to a function or contains
 /// a fixed-width linker operand. The scheduler treats both as barriers.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum TailSite {
     Call(u32),
     Reloc {
@@ -104,7 +104,7 @@ pub(super) enum TailSite {
     },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum RelocKind {
     PackLow,
     CopyWords,

@@ -97,6 +97,24 @@ things in the optimizer keep to this:
   that still breaks the rule. The search drops it with the reason and goes on with
   the others.
 
+### What the search does not repeat
+
+Each arm of a dispatch gets the schedule that is cheapest for it, so the whole
+frame is laid out once for each schedule. Two things keep that short:
+
+- The schedules from `LOOPING` on are tried where the frame has a loop, be it in a
+  method, the fallback or `receive`. The widest of them is for the arms that have
+  one. An arm without a loop has it only up to 64 bytes, so that one method with a
+  loop does not make the others pay. `receive` is laid out with the dispatch and
+  has no schedule of its own. The 64 is measured on a table of 22 methods with one
+  loop. Against no such arm the search took 2% more CPU time with it, 25% more at
+  128 bytes and 33% more at 256, for 7, 21 and 26 bytes of code. tests/checked got
+  two bytes smaller at 64 and no smaller past it.
+- `run_with` in [beam.rs](../../src/codegen/beam.rs) keeps what it found for a run of
+  operations and the states it began with. The same run in another layout of the
+  frame takes it from there. Its work is counted again, so the limits of the
+  search, and with them the bytes, are the same as without it.
+
 ## Scheduling constraints
 
 The scheduler considers runs of pure operations and, where enabled,

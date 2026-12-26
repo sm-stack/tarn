@@ -1,4 +1,4 @@
-use super::beam::next_move;
+use super::beam::{next_move, run_anew};
 use super::stack::{arrangements_new, matches, swapped_up};
 use super::*;
 
@@ -28,6 +28,53 @@ fn hot_priority_keeps_the_modulus_and_prices_a_needed_copy() {
     assert_eq!(next_move(&[0, 2, 1], &op, &[1, 2, 1], &[]), 3);
     assert_eq!(next_move(&[1, 0, 2, 1], &op, &[1, 2, 1], &[]), 0);
     assert_eq!(next_move(&[0, 2, 1, 3], &op, &[1, 1, 1, 0], &[]), 0);
+}
+
+#[test]
+fn a_run_scheduled_again_has_the_same_states_and_counts_the_same_work() {
+    // Arrange: two operations on four words, the last of which is read later
+    // or not. `asks` is what a schedule of them gives, spends and leaves.
+    let ops = [reads(vec![0, 2], vec![]), reads(vec![1, 3], vec![])];
+    let asks = |later: u32, form: u8| {
+        let opt = Options { arm_forms: [form; ARMS], ..Options::default() };
+        let mut need = vec![1, 1, 1, 1 + later];
+        let start = State { stack: vec![3, 2, 1, 0], cost: 0, code: None, mem: Vec::new(), top: 0 };
+        let before = work_done();
+        let states = run_with(&ops, vec![start], &mut need, 9, &opt, false).unwrap();
+        let found: Vec<_> = states.iter().map(|s| (s.stack.clone(), s.cost, s.bytes())).collect();
+        (found, need, work_done() - before)
+    };
+
+    // Act
+    let (first, again, other_arms, later) = (asks(0, 0), asks(0, 0), asks(0, 3), asks(1, 0));
+
+    // Assert: a word that is read later is another question.
+    assert!(first.2 > 0 && first == again && first == other_arms);
+    assert_eq!(later.1, [0, 0, 0, 1]);
+    assert!(first.0 != later.0 && later.0.iter().all(|state| state.0.contains(&3)));
+}
+
+#[test]
+fn a_word_made_in_a_run_and_read_after_it_is_another_question() {
+    // Arrange: the first of two operations leaves word 4, and with `more` word 5
+    // above it. Neither operation reads them, so only `need` says who does.
+    let asks = |more: bool, later: [u32; 2]| {
+        let mut made = reads(vec![0, 2], vec![]);
+        (made.result, made.tail, made.more) = (Some(4), vec![0x01], if more { vec![5] } else { vec![] });
+        let ops = [made, reads(vec![1, 3], vec![])];
+        let mut need = vec![1, 1, 1, 1, later[0], later[1]];
+        let start = State { stack: vec![3, 2, 1, 0], cost: 0, code: None, mem: Vec::new(), top: 0 };
+        let states = run_with(&ops, vec![start.clone()], &mut need, 9, &Options::default(), false).unwrap();
+        let anew = run_anew(&ops, vec![start], &mut vec![1, 1, 1, 1, later[0], later[1]], 9, &Options::default(), false).unwrap();
+        [states, anew].map(|states| states.iter().map(|s| (s.stack.clone(), s.cost, s.bytes())).collect::<Vec<_>>())
+    };
+
+    // Act: the same operations and states each time, in one process.
+    let asked = [(false, [0, 0]), (false, [1, 0]), (true, [1, 0]), (true, [1, 1])].map(|(more, later)| asks(more, later));
+
+    // Assert: what is found is what a search of its own finds.
+    for [found, anew] in &asked { assert_eq!(found, anew); }
+    assert!(asked[0][0] != asked[1][0] && asked[2][0] != asked[3][0]);
 }
 
 #[test]

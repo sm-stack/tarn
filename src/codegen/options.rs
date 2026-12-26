@@ -342,6 +342,8 @@ pub const DROPS: u8 = 8;
 pub const EITHER: u8 = 16;
 pub const FORMS: usize = DROPS as usize;
 pub const LOOPING: u8 = 6;
+/// The last of them, whose search is by far the longest.
+pub const WIDEST: u8 = 7;
 /// How many arms can have a form of their own. A build says so where a frame
 /// has more.
 pub const ARMS: usize = 128;

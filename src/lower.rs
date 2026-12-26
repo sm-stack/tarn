@@ -147,13 +147,13 @@ pub enum LOp {
     Forward(u32, u32),
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum CostClass { O1, Dynamic, Call }
 
 /// Logical memory windows, not absolute byte offsets. ZERO is the
 /// out-of-bounds sentinel. NONE is the empty set. UNKNOWN is all of memory,
 /// spills included: the checker holds no word of it after such a write.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct MemDomain(u8);
 
 impl MemDomain {
@@ -175,7 +175,7 @@ impl std::ops::BitOr for MemDomain {
     fn bitor(self, rhs: Self) -> Self { Self(self.0 | rhs.0) }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct OpTraits {
     pub pure: bool,
     pub may_trap: bool,

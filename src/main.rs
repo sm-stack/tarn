@@ -851,6 +851,9 @@ struct Laid {
     kept: Option<(bool, bool)>,
 }
 
+/// The most bytes of an arm that has every schedule, with a loop or without.
+const SMALL_ARM: usize = 64;
+
 /// No call takes two methods of an ordered frame: each has the schedule that
 /// is cheapest for it of those by which none of its ways and turns gets
 /// dearer. The dispatch is laid out with `pressure` and without: what it
@@ -874,6 +877,9 @@ fn each_method(low: &lower::Lowered, words: &tarn::words::Words, built: &mut cod
     if built.methods.len() > codegen::ARMS {
         println!("  [{label}] {} arms, of which only the first {} have a schedule of their own", built.methods.len(), codegen::ARMS);
     }
+    // The widest schedule is for a loop. Of a large arm it takes longer than all
+    // the others together, so one without a loop does without it.
+    let widest: Vec<bool> = built.methods.iter().map(|m| !m.turns.is_empty() || m.size <= SMALL_ARM).collect();
     for (pressure, bare, dispatch) in [(true, false, "pressure"), (false, false, "plain"), (true, true, "bare pressure"), (false, true, "bare plain")] {
         if either && laid.kept.is_some_and(|kept| kept != (pressure, bare)) { continue; }
         let lay = |arm_forms: [u8; codegen::ARMS]| {
@@ -884,10 +890,11 @@ fn each_method(low: &lower::Lowered, words: &tarn::words::Words, built: &mut cod
         let own = if pressure { 5 } else { 1 };
         let forms: Vec<u8> = (0..if loops { codegen::FORMS as u8 } else { codegen::LOOPING }).filter(|&form| form != own)
             .flat_map(|form| [Some(form), loops.then_some(form + codegen::DROPS)]).flatten().collect();
+        let of = |k: usize, form: u8| if form % codegen::DROPS == codegen::WIDEST && !widest.get(k).is_some_and(|&has| has) { 0 } else { form };
         let kind = (pressure, bare, either);
         let known = laid.all.iter().position(|(known, _)| *known == kind).unwrap_or_else(|| {
             let more = forms.iter().map(|form| form + codegen::EITHER).filter(|_| either);
-            laid.all.push((kind, forms.iter().copied().chain(more).filter_map(|form| Some((form, lay([form; codegen::ARMS])?))).collect()));
+            laid.all.push((kind, forms.iter().copied().chain(more).filter_map(|form| Some((form, lay(std::array::from_fn(|k| of(k, form)))?))).collect()));
             laid.all.len() - 1
         });
         let all = &laid.all[known].1;
@@ -898,7 +905,7 @@ fn each_method(low: &lower::Lowered, words: &tarn::words::Words, built: &mut cod
             let mut mixed = [0u8; codegen::ARMS];
             for (k, form) in mixed.iter_mut().enumerate() {
                 let (Some(kept), Some(first)) = (built.methods.get(k), laid.methods.get(k)) else { break };
-                let fair = all.iter().filter_map(|(form, new)| new.methods.get(k).filter(|m| m.allowed(kept, first, &objective)).map(|m| {
+                let fair = all.iter().filter(|(form, _)| of(k, *form) == *form).filter_map(|(form, new)| new.methods.get(k).filter(|m| m.allowed(kept, first, &objective)).map(|m| {
                     let gas = m.expected(&objective).1;
                     let price = objective.total(m.size, calls, gas);
                     (if thrift { price } else { gas }, price, *form)
