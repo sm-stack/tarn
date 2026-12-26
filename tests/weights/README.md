@@ -11,19 +11,23 @@ max_regress = 40
 stake = 20
 ```
 
-`leave` and `setRate` then share the end of `accrue`, which writes the log, and
+The source lists `stake` last, and the build asks for it first: it puts the
+methods of a table with weights in the order that costs the calls the least. The
+kernel checks that the table then does the same.
+
+`leave` and `setRate` share the end of `accrue`, which writes the log, and
 `stake` keeps a copy of its own. Bytes, and the most gas over the first line that
 a call which returns pays, with 5,000 optimizer runs under Osaka:
 
 | Keys | Bytes | `stake` | `leave` | `setRate` |
 | --- | ---: | ---: | ---: | ---: |
-| neither | 599 | 0 | 0 | 0 |
-| `max_regress` | 575 | 0 | 0 | 0 |
-| both, as proved | 550 | 0 | 30 | 30 |
-| neither, under a limit of 500 B | 485 | 63 | 63 | 30 |
+| neither | 595 | 0 | 0 | 0 |
+| `max_regress` | 571 | 0 | 0 | 0 |
+| both, as proved | 547 | 0 | 27 | 27 |
+| neither, under a limit of 500 B | 484 | 54 | 54 | 54 |
 
 With `max_regress` alone only the jump to a revert is shared: were all three
-called alike, the bytes would not be worth 30 gas a call. The last line is what a
+called alike, the bytes would not be worth 27 gas a call. The last line is what a
 contract over the EIP-170 limit gets, with a limit made up for the test. Under
 400 B no layout fits, and the build is that of the first line.
 

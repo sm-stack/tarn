@@ -300,22 +300,27 @@ The reader tests one key for each method, the selector with bit 32 set for
 short calldata. `encodedCall` holds
 with either part, `route_empty` and `route_miss` say when they run.
 
-The order of the list says nothing of gas. The reader takes the table as it is
-written, and the build puts it in an order of its own:
+The reader takes the table as it is written, and the build may put it in another
+order:
 [`ask.rs`](../../../src/project/ask.rs) proposes one from the selectors and the
 weights, `arrange` in [Asking](Asking.lean) puts the entry and its graph in it,
 and the witness keeps it as `asks`. The rule has no key in `Tarn.toml`:
 
 | Methods | Order |
 | --- | --- |
-| up to 5 | that of the source |
-| 6 to 13 | the cheapest by `byte_gas * bytes + runs * gas` of the source's, that by weight and halves, by a model of 22 gas for a test and 9.5 bytes for a fork. With `opt = "size"` no fork is worth its bytes |
+| up to 5, of equal weight | that of the source |
+| up to 5 with `[weights]`, and 6 to 13 | the cheapest by `byte_gas * bytes + runs * gas` of the source's, that by weight and halves, by a model of 22 gas for a test and 9.5 bytes for a fork. With `opt = "size"` no fork is worth its bytes, and only the weights move a method |
 | from 14 | halves of the selectors down to leaves of three |
 
 With `[weights]` the heaviest methods come first, as many as the model gains by,
-and the others follow by halves. No build of the source's order is laid out
+and the others follow by halves. Moving a test costs no byte, so weights count
+for any number of methods. So the order of the list still says what a call pays
+in three places: a table that keeps it, where each method pays 22 gas for each
+one before it, methods of equal weight that are asked for one after another, and
+the up to three methods of a leaf. No build of the source's order is laid out
 beside the new one, so `max_regress` does not bound what a method may cost
-more than there: the first few of a list can cost up to 67 gas more.
+more than there. Of the calls in [the gas page](../../../docs/design/tx-gas.md#what-the-order-of-the-table-costs)
+the first few of a list cost up to 68 gas more.
 
 `Entry.Same` ties the entry in the new order, `asked`, to `read`, and everything
 after it (`fused`, `tidied`, regions, blocks) starts from `asked`. The proof is

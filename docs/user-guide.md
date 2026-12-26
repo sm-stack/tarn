@@ -1509,10 +1509,11 @@ its place.
   one for each block. The compiler tells you if their number is wrong.
 - The build decides in what order the code asks for your methods. From 14
   methods on it finds them by halves of their selectors, from 6 to 13 where the
-  gas over `optimizer_runs` calls is worth the bytes, and up to 5 it takes the
-  order of the list. The line `[dispatch]` of the build says what it did. To
+  gas over `optimizer_runs` calls is worth the bytes. Otherwise it takes the
+  order of the list, where a call pays 22 gas for each method before its own.
+  The line `[dispatch]` of the build says what it did if it took another. To
   have a method asked for first, give it a weight under `[weights]` in
-  `Tarn.toml`, which counts from 6 methods on. The theorem is the same.
+  `Tarn.toml`, whatever the number of methods. The theorem is the same.
 - `E019` marks source that the stateful reader does not take, and says what to
   write in its place. An error in a method that stands at `tx_dispatch` is at
   the method's name in the list.
@@ -1567,8 +1568,8 @@ each call of such a method. Within a method each way that returns counts alike.
 Weights choose between layouts and between places to share. By themselves they
 let no call cost more: that takes `max_regress` or a contract over the limit.
 The order in which the table asks for its methods is apart from that rule. It
-follows the weights from 6 methods on, and a method that is asked for later than
-in the list of the source pays 22 gas for each test before it.
+follows the weights, and a method that is asked for later than in the list of the
+source pays 22 gas for each test before it.
 [tests/weights](../tests/weights/README.md) shows what each of the two keys does.
 `[weights]` is a table, so it goes after the other keys.
 

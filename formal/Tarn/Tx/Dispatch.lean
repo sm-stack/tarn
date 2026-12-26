@@ -115,9 +115,11 @@ private def handler (id : Ident) (open_ : Bool) : CommandElabM Term := do
 syntax receiveDoor := &" receive " ident
 syntax fallbackDoor := &" fallback " ident
 
-/-- `tx_dispatch entry [f, g, ..]` is the entry with these methods. The order
-    says nothing of gas: the build asks for them in its own, which `Asking`
-    proves alike. `receive r` and `fallback h` come last. -/
+/-- `tx_dispatch entry [f, g, ..]` is the entry with these methods. The build
+    may ask for them in an order of its own, which `Asking` proves alike. It
+    keeps that of the list, where a later method pays for those before it, for
+    up to 5 methods of equal weight and for up to 13 if no other is cheaper.
+    `receive r` and `fallback h` come last. -/
 elab "tx_dispatch " id:ident " [" fs:ident,* "]" recv:(receiveDoor)? fall:(fallbackDoor)? : command => Read.withRoom do
   let methods ← fs.getElems.mapM buildMethod
   let doors : List Ident := (recv.map (⟨·.raw[1]⟩)).toList ++ (fall.map (⟨·.raw[1]⟩)).toList
