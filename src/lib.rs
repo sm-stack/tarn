@@ -5,6 +5,7 @@ pub mod arrays;
 pub mod bounds;
 pub mod codegen;
 pub mod copies;
+pub mod effort;
 pub mod field;
 pub mod graph;
 pub mod hint;

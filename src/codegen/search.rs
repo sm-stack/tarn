@@ -57,6 +57,7 @@ impl Search {
         step: usize,
         relax: bool,
     ) {
+        crate::effort::layout();
         let Self { words, nodes, seen } = self;
         let hash = |s: &[u32]| FxBuildHasher.hash_one(s);
         let next = nodes.len();

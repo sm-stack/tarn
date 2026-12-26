@@ -107,6 +107,7 @@ mod frame_plan;
 mod project;
 
 use tarn::codegen::{self, Fitted, Objective};
+use tarn::effort::{self, Effort};
 use tarn::graph::{parse, parse_contract, Parsed};
 use tarn::hint;
 use tarn::lift;
@@ -130,6 +131,10 @@ fn refuse_layout(rule: &str, detail: String) -> ! {
     }
     std::process::exit(1)
 }
+
+/// The rule of a trial that ran past its limit, and the file with its work.
+const EFFORT: &str = "effort";
+const WORK_FILE: &str = "work";
 
 fn is_candidate() -> bool {
     std::env::args().nth(1).as_deref() == Some("__candidate")
@@ -1834,7 +1839,7 @@ fn options(args: &[String]) -> Result<codegen::Options, String> {
         }
         let value = value.map_err(|_| format!("{} expects a nonnegative integer, not {:?}", pair[0], pair[1]))?;
         match pair[0].as_str() {
-            "--products" | "--factor" | "--share" | "--fold" | "--stop-only" | "--simplify" | "--stride-bounds" | "--word-bounds" | "--lanes" | "--lazy-mod" | "--reduce-words" | "--forward" | "--expand" | "--budget" => {}
+            "--products" | "--factor" | "--share" | "--fold" | "--stop-only" | "--simplify" | "--stride-bounds" | "--word-bounds" | "--lanes" | "--lazy-mod" | "--reduce-words" | "--forward" | "--expand" | "--budget" | "--most-layouts" | "--most-sums" => {}
             "--beam" => opt.beam = value,
             "--moves" => opt.max_moves = value,
             // A depth that is asked for is the only one tried.
@@ -1933,7 +1938,13 @@ fn main() {
             | "verify" | "inspect" | "export" | "ship" | "profile") => project::run(&args[1..]),
         Some("__candidate") if args.len() >= 4 => {
             report_broken();
-            lean(&args[2], &args[3], "code", &codegen::Options { project: true, ..options(&args[4..]) }, Copies { save_cost: true, ..sharing(&args[4..]) }, None, "called", &[], None, None)
+            let most = |name| flag(&args[4..], name).and_then(|n| n.parse().ok()).unwrap_or(u64::MAX);
+            effort::limit(Effort { layouts: most("--most-layouts"), sums: most("--most-sums") }, |done| {
+                refuse_layout(EFFORT, format!("past its limit after {} stack layouts and {} sums of bounds", done.layouts, done.sums))
+            });
+            lean(&args[2], &args[3], "code", &codegen::Options { project: true, ..options(&args[4..]) }, Copies { save_cost: true, ..sharing(&args[4..]) }, None, "called", &[], None, None);
+            // A file, since a layout from the cache has no log.
+            write(format!("{}/{WORK_FILE}", args[3]), effort::done().to_string());
         }
         // TxExport.lean asks with the selectors of a table, after `--`.
         Some("__ask") => {

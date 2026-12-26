@@ -147,6 +147,7 @@ pub(super) fn search(
     }
     seen.insert(net.as_slice().into());
     *left -= 1;
+    crate::effort::sum();
     let candidates = ctx.reducers.get(&key).map_or(&[][..], |v| v.as_slice());
     let reverse = ctx
         .hot
