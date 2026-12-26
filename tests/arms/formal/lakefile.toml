@@ -1,0 +1,10 @@
+name = "arms"
+defaultTargets = ["Statements"]
+
+[[require]]
+name = "tarn"
+path = "../../../formal"
+
+[[lean_lib]]
+name = "Statements"
+roots = ["Main", "Statements", "Witness"]

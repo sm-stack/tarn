@@ -574,6 +574,34 @@ fn names() -> Run {
     r
 }
 
+/// Payments on one side of an `if`, words that both sides compute, and a loop.
+fn arms() -> Run {
+    let mut r = Run::new("arms");
+    for w in &mut r.worlds {
+        w.deploy(OTHER, &from_hex("60015f5260205ff3"));
+    }
+    for (slot, value) in [(0, n(50) | n(70) << 128), (1, word(OTHER)), (2, word(OTHER)), (3, n(9) << 128)] {
+        r.set(n(slot), value);
+    }
+    let both = |x, y| encode("payBoth(address,uint256,uint256)", &[word(BOB), n(x), n(y)]);
+    let high = |x| encode("payHigh(address,uint256)", &[word(BOB), n(x)]);
+    r.ok("payBoth, first", ANN, 0, &both(6, 7));
+    r.ok("payBoth, later", ANN, 0, &both(6, 7));
+    r.ok("payBoth, the first alone", ANN, 0, &both(6, 0));
+    r.ok("payBoth, the second alone", ANN, 0, &both(0, 7));
+    r.ok("payBoth, neither", ANN, 0, &both(0, 0));
+    r.ok("payHigh, first", ANN, 0, &high(6));
+    r.ok("payHigh, later", ANN, 0, &high(6));
+    r.ok("payHigh, no payment", ANN, 0, &high(0));
+    r.ok("sum, 3", ANN, 0, &encode("sum(uint256)", &[n(3)]));
+    r.set(n(1), word(SINK));
+    r.ok("payHigh, the token says nothing", ANN, 0, &high(6));
+    r.set(n(1), word(DEAF));
+    r.fails("payBoth, the token fails", ANN, 0, &both(6, 7));
+    r.misses(&both(6, 7));
+    r
+}
+
 /// Pools that earn with time, for either build of tests/region. Each method
 /// runs where the time has gone on and again in the same block.
 fn region(project: &'static str) -> Run {
@@ -875,7 +903,7 @@ fn compare(old: &str, runs: &[Run]) -> Vec<String> {
 fn main() {
     let args: Vec<_> = std::env::args().skip(1).collect();
     let runs = [erc20(), vault(), permit(), erc721(), router(), factory(), batch(), payouts(), errors(), deployer(),
-        checked(), pool(), market(), flash(), signed(), ticks(), std(), names(),
+        checked(), pool(), market(), flash(), signed(), ticks(), std(), names(), arms(),
         region("region"), region("region, for gas")];
     match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         [] => {

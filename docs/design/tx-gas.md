@@ -445,6 +445,20 @@ The order in which a table asks for its methods is outside that rule: the build
 | names | unknown selector | reverts | 541 | 541 |
 | names | a byte short | reverts | 65 | 65 |
 | names | value where none is taken | reverts | 65 | 65 |
+| arms | payBoth, first | ok | 12591 | 20191 |
+| arms | payBoth, later | ok | 9791 | 10191 |
+| arms | payBoth, the first alone | ok | 9422 | 9822 |
+| arms | payBoth, the second alone | ok | 7419 | 7819 |
+| arms | payBoth, neither | ok | 4535 | 4535 |
+| arms | payHigh, first | ok | 29244 | 117564 |
+| arms | payHigh, later | ok | 9344 | 9644 |
+| arms | payHigh, no payment | ok | 4455 | 4355 |
+| arms | sum, 3 | ok | 649 | 649 |
+| arms | payHigh, the token says nothing | ok | 9255 | 9555 |
+| arms | payBoth, the token fails | reverts | 7072 | 7472 |
+| arms | unknown selector | reverts | 97 | 97 |
+| arms | a byte short | reverts | 104 | 104 |
+| arms | value where none is taken | reverts | 104 | 104 |
 | region | sync, later | ok | 53223 | 236363 |
 | region | sync, same block | ok | 2324 | 2324 |
 | region | save, later | ok | 38820 | 141140 |
@@ -494,6 +508,7 @@ The order in which a table asks for its methods is outside that rule: the build
 | ticks | 1906 | 381200 | 2916180 |
 | std | 927 | 185400 | 1418310 |
 | names | 1939 | 387800 | 2966670 |
+| arms | 919 | 183800 | 1406070 |
 | region | 544 | 108800 | 832320 |
 | region, for gas | 1034 | 206800 | 1582020 |
 
