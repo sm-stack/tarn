@@ -40,4 +40,11 @@ def cross (turns amount limit fee key : U256) : Tx (List Nat) := do
   Carried.words.set key paid
   return [left.val,paid.val,price.val,tick.val,growth.val,taken.val,liquidity.val,last.val]
 
-tx_dispatch dispatch [cross]
+/-- A hash of packed parts beside the loop. The check of a loop asks that every
+    node of the contract is a word, and this one is. -/
+@[external "keyed(address,uint256)(uint256)"]
+def keyed (owner : Address) (tick : U256) : Tx U256 := do
+  let key ← Core.hashPacked [(owner.val,12,20), (tick.val,29,3)]
+  Carried.words.get (Word256.ofNat key)
+
+tx_dispatch dispatch [cross, keyed]

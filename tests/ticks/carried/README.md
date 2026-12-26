@@ -15,6 +15,11 @@ have them in the upper slots of the stack, the last word of the loop before the
 others. After 1,024 ways without a head state that holds the build stops with
 an error that says so.
 
+`keyed` has a hash of packed parts, of which the check of a loop has to know
+that it is a word: it asks so of every node of the contract.
+[Negative](formal/Negative.lean) adds a node that may be none, and the loop is
+refused.
+
 `make -C .. carried` builds and proves this project, and
 [the test in revm](../../../evmrun/tests/ticks.rs) runs it beside the same loop
 in Rust.
