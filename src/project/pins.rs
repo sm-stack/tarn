@@ -291,7 +291,7 @@ pub const TX: &[(&str, &str)] = &[
     ),
     (
         "Tx/Reader",
-        "0c9ef0c9df2bbb2282d230084098a55fa7a20bcc7e822f8f5c8ac5ea129febe4",
+        "86ae60321da1e28c5fb9edac0deeac60830d1fa1a5b67ea46f22a29adf9bce59",
     ),
     (
         "Tx/Segments",

@@ -581,9 +581,13 @@ are checked U256 actions. Both arithmetic failures revert with the full
    demand-driven lookup agrees with the stock graph denotation. It looks
    in a trie, `f.read.graph`, that `f.read.valid` checks against the nodes.
    The kernel checks the equation independently of serialization.
-   Each method, and what is left of one after every 16 tests and calls, is
-   linked by a theorem of its own, stated with its part of `f.read`
-   ([below](#the-size-of-a-table)).
+   Each method, and what is left of one after a write, a log and every 16
+   tests and calls, is linked by a theorem of its own, stated with its part
+   of `f.read` ([below](#the-size-of-a-table)). After a write or a log it is
+   stated for any frame, and what the graph reads before a test is stepped
+   by a lemma. Else the kernel would look for the frame or for a word at the
+   end of each path, which doubles with each `if`
+   ([a test](../../Test/Tx/Chain.lean)).
 4. Scalar operands use `ecomp` and `exportKernelNode`. In the Rust
    [graph](../../../src/graph.rs), each ordered node carries a predecessor.
    The two sides of a branch inherit the same predecessor. Terminal return edges
