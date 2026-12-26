@@ -1,5 +1,6 @@
 # check      the build and its theorems, Spec.lean, then the storage lock. Fails
-#            where the build has no region or takes more bytes than below.
+#            where the build has no region, asks for the methods in the order of
+#            the source or takes more bytes than below.
 #            Needs no network. `make check-morpho` at the root runs it.
 # fetch      Morpho Blue at the revisions below, compared with
 #            reference/upstream.sha256. Needs the network once. Fails where
@@ -29,6 +30,7 @@ MOST := 12000
 check:
 	$(TARN) build
 	test -f out/Shared.region.graph
+	grep -q '^def asks' formal/Witness.lean
 	test $$(($$(tr -d '[:space:]' < out/Witness.hex | wc -c) / 2)) -le $(MOST)
 	cd formal && lake build +Spec
 	cd formal && lake env lean --run Export.lean > ../out/storage.lock.json
