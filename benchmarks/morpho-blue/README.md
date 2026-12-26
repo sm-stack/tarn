@@ -728,7 +728,7 @@ From the root run `make build lean` once, then here:
 make check      # Build, theorems, Spec.lean and the storage layout
 make compare    # The tables, compared with this page. Fetches the original once
 make suite      # The original's Foundry tests on the proved bytes
-make audit      # And `tarn audit`: 87 pins and a fresh replay of the proofs
+make audit      # And `tarn audit`: 88 pins and a fresh replay of the proofs
 ```
 
 `make compare` needs solc 0.8.19 and 0.8.34 where svm puts them. The figures

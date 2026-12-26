@@ -295,7 +295,10 @@ The default runtime is `out/Witness.hex`.
    imports `Proof/WordBounds` (64 lines over `Lang`): bounds of words, no definition. The gasless model begins after message setup. For
    calls of unknown code also read `delegate`, `callcode`, `codeSize`,
    `callData`, `forward` (with `packed` and `padding`), `replyBytes`, `replyAt`, `relay` and `succeed` in `Calls`,
-   `received` in `Actions`, `Query` in `Query` and `output` in `ImageDef`. For what is read of accounts and for
+   `received` in `Actions`, `Query` in `Query` and `output` in `ImageDef`. For bytes and
+   arrays of any length also read `View.need` in `Actions` and, in `Calls`,
+   `CallArray.bytes`, `slice` and `wordAt`, `encoded` with `Arg`, `returnBytes`,
+   `logBytes` and `hashBytes`. For what is read of accounts and for
    SELFDESTRUCT also read `withCode`, `codeWord`, `codeWords` and `destroy`
    in `Calls`. For creations also read `create` and `installed` there, `initLimit`
    in `Machine.lean` and `embed` in `ImageDef`: the bytes of an
