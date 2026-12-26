@@ -1,5 +1,6 @@
 # check      the build and its theorems, then the proof that `mulDiv` is exact
-#            and Spec.lean, which says it of the bytes. Needs no network.
+#            and Spec.lean, which says it of the bytes. Fails where the build
+#            asks for the methods in the order of the source. Needs no network.
 # fetch      the pool as deployed (B0: the package @uniswap/v3-core 1.0.1) and
 #            the source of the `0.8` branch (B1), compared with the hashes here
 #            and in reference/upstream.sha256. Needs the network once. Fails
@@ -32,6 +33,7 @@ RUNS := 200 625 800
 
 check:
 	$(TARN) build
+	grep -q '^def asks' formal/Witness.lean
 	cd formal && lake build +Spec
 
 fetch:
