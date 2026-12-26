@@ -4,6 +4,8 @@ import Tarn.Tx.Segments
 
 open Tarn.Tx
 
+theorem layoutLocked : Points.layout = include_str "../storage.lock.json" := rfl
+
 namespace Verified
 
 tx_segments dispatch code witness cuts states
