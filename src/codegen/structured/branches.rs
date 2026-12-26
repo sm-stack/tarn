@@ -7,7 +7,7 @@ impl<'a> Emitter<'a> {
     pub(super) fn return_tail(&mut self, id: usize) -> Option<u64> {
         use crate::graph::Effect::{Bubble, Built, Deploy, Relay, Return, Revert, SelfDestruct};
         use crate::graph::Taker;
-        let LOp::Effect(end @ (Return | Deploy | Relay | Bubble | Revert | SelfDestruct | Built(Taker::Return, _)), args, _) = self.low.ops[id] else { return None };
+        let LOp::Effect(end @ (Return | Deploy | Relay | Bubble | Revert | SelfDestruct | Built(Taker::Return | Taker::Revert, _)), args, _) = self.low.ops[id] else { return None };
         // The operation itself is the exit.
         if end == SelfDestruct {
             self.cut("END");
@@ -1000,7 +1000,7 @@ impl<'a> Emitter<'a> {
                 return self.pass(to, at, need, join, falls);
             }
             let cost = self.return_tail(last).ok_or("expected a terminal return")?;
-            if matches!(self.low.ops[last], LOp::Effect(crate::graph::Effect::Revert | crate::graph::Effect::Bubble, ..)) {
+            if matches!(self.low.ops[last], LOp::Effect(crate::graph::Effect::Revert | crate::graph::Effect::Bubble | crate::graph::Effect::Built(crate::graph::Taker::Revert, _), ..)) {
                 self.whole.reverts.push(join.costs.len());
             }
             join.costs.push(at.cost + cost as u32);

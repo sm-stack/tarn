@@ -150,6 +150,7 @@ impl<'a> Builder<'a> {
             Hash => (0x20, 30),
             Log => (0xa0 + topics.len() as u8, 375 * (1 + topics.len() as u32)),
             Return => (0xf3, 0),
+            Revert => (0xfd, 0),
             Call => (0xf1, 100),
             CallCode => (0xf2, 100),
             Delegate => (0xf4, 100),
@@ -428,6 +429,18 @@ impl<'a> Builder<'a> {
                     PutRaw => {
                         args.reverse();
                         self.emit(ops, &args, false, false, None, 0x37, 3, None);
+                    }
+                    // The same from the start of the reply: its offset is 0.
+                    PutReply | PutReplyRaw => {
+                        let full = op == PutReply;
+                        args.reverse();
+                        self.emit(ops, &args, false, false, None, 0, if full { 10 } else { 5 }, None);
+                        let op = ops.last_mut().unwrap();
+                        for at in if full { &[2, 1][..] } else { &[1] } {
+                            op.req.insert(*at, IMM | op.imms.len() as u32);
+                            op.imms.push(U256::ZERO);
+                        }
+                        op.tail = if full { vec![0x52, 0x3e] } else { vec![0x3e] };
                     }
                     Built(by, span) => self.take(id, ops, by, span, args),
                     // `return_tail` writes the exit.

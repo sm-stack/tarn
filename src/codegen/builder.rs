@@ -722,7 +722,7 @@ impl<'a> Builder<'a> {
             LOp::Effect(op @ Built(_, span), xs, _) =>
                 Some((span.start(), xs.words()[op.operands() + 1..][..span.stored()].to_vec())),
             // The bytes themselves lie above every word at a fixed place.
-            LOp::Effect(Put | PutBytes | PutRaw, ..) => Some((0, Vec::new())),
+            LOp::Effect(Put | PutBytes | PutRaw | PutReply | PutReplyRaw, ..) => Some((0, Vec::new())),
             LOp::Effect(Open(_), ..) => None,
             LOp::Effect(op, ..) if op.forgets() => None,
             LOp::Effect(op @ (Call(_) | CallCode(_) | Delegate(_) | Static(_) | Create(_) | Create2(_)), xs, _) =>

@@ -1167,6 +1167,34 @@ fn what_takes_a_buffer_gets_its_words_and_bytes() {
 }
 
 #[test]
+fn a_buffer_takes_the_bytes_of_a_reply_and_a_revert_takes_a_buffer() {
+    // Arrange: a callee in word 0 that returns the rest of its calldata. All
+    // of what it returns goes behind two words, with zeros up to a whole
+    // word or alone.
+    let run = |put: &str, stop: usize, effect: &str, len: usize| {
+        let text = format!("W 0\nU 40\nU 1f\nU {}e0\nU 60\nsize\nU ffff\n\
+            effect Static(Whole) - 0 6 5\neffect ReturnDataSize 7\nwadd 8 4\nwadd 8 2\nD 10 3\nwadd 11 4\n\
+            effect Open(96) 8\neffect {put}\nwsub {stop} 4\nwadd 15 1\neffect {effect}(96,2,0) 14 16 8 1\nO 17\n", "f".repeat(62));
+        let mut world = evmrun::World::new(&laid(&text).2.linked());
+        world.deploy(evmrun::PROXY, &[0x60, 32, 0x36, 0x03, 0x60, 32, 0x5f, 0x37, 0x60, 32, 0x36, 0x03, 0x5f, 0xf3]);
+        let bytes: Vec<u8> = (1..=100).collect();
+        let (out, _) = world.profile(&[&[0; 12][..], evmrun::PROXY.as_slice(), &bytes[..len]].concat());
+        (out.reverted, out.output, [&U256::from(len).to_be_bytes::<32>()[..], &U256::from(64).to_be_bytes::<32>(), &bytes[..len]].concat())
+    };
+
+    // Act and Assert: with lengths around a word.
+    for (effect, reverts) in [("ReturnBytes", false), ("RevertBytes", true)] {
+        for len in [0, 1, 31, 32, 33, 64, 95] {
+            let (reverted, output, taken) = run("PutReplyRaw 13 4 8", 9, effect, len);
+            assert_eq!((reverted, output), (reverts, taken), "{effect} of {len} bytes");
+            let (reverted, output, mut taken) = run("PutReply 13 9 4 8", 12, effect, len);
+            taken.resize(64 + len.next_multiple_of(32), 0);
+            assert_eq!((reverted, output), (reverts, taken), "{effect} of {len} bytes and zeros");
+        }
+    }
+}
+
+#[test]
 fn reads_of_an_account_keep_their_order_and_the_contract_can_end() {
     // Arrange: word 0 names an account with 7 wei and code. The balance is
     // read twice, around a store of the gas left.

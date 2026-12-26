@@ -54,7 +54,8 @@ pub enum Form {
 /// Open(base) starts bytes of any length at that offset, where nothing else is
 /// written until a Built takes them. Put writes a word at its first operand,
 /// where they end so far, PutBytes calldata with zeros up to a whole word,
-/// from the place of that word on, and PutRaw calldata alone.
+/// from the place of that word on, and PutRaw calldata alone. PutReply and
+/// PutReplyRaw do the same with the first bytes of the last reply.
 /// Panic(n) is Solidity's Panic with that number.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Effect {
@@ -71,12 +72,12 @@ pub enum Effect {
     Origin, GasPrice, BlockHash, Coinbase, Timestamp, Number, PrevRandao,
     GasLimit, ChainId, SelfBalance, BaseFee, BlobBaseFee, ReturnDataSize,
     Enter, Param(u8), Back,
-    Open(u16), Put, PutBytes, PutRaw, Built(Taker, Span),
+    Open(u16), Put, PutBytes, PutRaw, PutReply, PutReplyRaw, Built(Taker, Span),
 }
 
 /// What takes the bytes of a buffer.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum Taker { Hash, Log, Return, Call, CallCode, Delegate, Static }
+pub enum Taker { Hash, Log, Return, Revert, Call, CallCode, Delegate, Static }
 
 /// The words right below a buffer that go with it: `words` of them end at
 /// `base`, and below them is a selector where `typed`.
@@ -140,7 +141,7 @@ impl Effect {
     /// Whether an arm ends here with what it returns or reverts with.
     pub fn exits(self) -> bool {
         matches!(self, Effect::Return | Effect::Deploy | Effect::Relay | Effect::Bubble | Effect::Revert | Effect::SelfDestruct | Effect::Back
-            | Effect::Built(Taker::Return, _))
+            | Effect::Built(Taker::Return | Taker::Revert, _))
     }
 
     fn parse(s: &str, arity: usize) -> Self {
@@ -163,7 +164,7 @@ impl Effect {
             let &[base, words, typed @ (0 | 1)] = &numbers[..] else { panic!("invalid span {s}") };
             let span = Span { base, words: words.try_into().expect("words of a buffer"), typed: typed == 1 };
             let by = match by {
-                "Hash" => Taker::Hash, "Log" => Taker::Log, "Return" => Taker::Return,
+                "Hash" => Taker::Hash, "Log" => Taker::Log, "Return" => Taker::Return, "Revert" => Taker::Revert,
                 "Call" => Taker::Call, "CallCode" => Taker::CallCode, "Delegate" => Taker::Delegate, "Static" => Taker::Static,
                 _ => panic!("invalid effect {s}"),
             };
@@ -236,6 +237,7 @@ impl Effect {
             ("Log", 1..=5) => Log, ("Check", 1) => Check,
             ("Select", 3) => Select, ("Return", _) => Return, ("Deploy", _) => Deploy,
             ("Panic", 1) => Panic(0x11), ("Put", 2) => Put, ("PutBytes", 4) => PutBytes, ("PutRaw", 3) => PutRaw, ("Finish", 1) => Finish,
+            ("PutReply", 3) => PutReply, ("PutReplyRaw", 2) => PutReplyRaw,
             ("Carry", 1) => Carry, ("Head", 1..) => Head, ("Next", 1..) => Next(0),
             ("Join", 3) => Join, ("Joined", 0) => Joined, ("Pass", _) => Pass(0),
             ("Recover", 4) => Recover, ("Enter", _) => Enter, ("Back", 0) => Back,
