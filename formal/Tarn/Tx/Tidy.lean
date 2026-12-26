@@ -319,7 +319,7 @@ def Lead.map (f : Nat → Nat) (l : Lead) : Lead := ⟨l.sel.map f,l.xs.map f⟩
 def Lead.args (l : Lead) : List Nat := l.sel.toList ++ l.xs
 
 def Out.args : Out → List Nat
-  | .ret | .fail | .hash _ => []
+  | .ret | .hash _ => []
   | .log ts => ts
   | .ask q _ => q.args
 
@@ -427,7 +427,7 @@ def Pairing.built {σ : Type} (c : Pairing σ) (fin : σ → Bool) (s s' : Grow)
   s.copies c (fun st =>
     let st := c.wants (l.args ++ o.args) (l'.args ++ o'.args) st
     decide (l' = l.map (c.at_ st)) && (l.args ++ o.args).all (c.has st) && match o,o' with
-      | .ret,.ret | .fail,.fail => true
+      | .ret,.ret => true
       | .log ts,.log ts' => decide (ts' = ts.map (c.at_ st)) && fin st
       | .hash j,.hash j' => (c.both st j j').any fin
       | .ask q j,.ask q' j' => decide (q' = q.map (c.at_ st)) && (c.both st j j').any fin

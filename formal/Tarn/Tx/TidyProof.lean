@@ -1201,7 +1201,6 @@ theorem Pairing.built_ok {σ : Type} {c : Pairing σ} {A B : Kernel.Env → Nat 
   have outs : ∀ y ∈ o.args, _ := fun y m => all y (List.mem_append_right _ m)
   split at h
   · simp only [Out.eval]; rw [lead,eq]
-  · simp only [Out.eval]; rw [lead,eq]
   · rename_i ts _
     simp only [Bool.and_eq_true,decide_eq_true_eq] at h
     obtain ⟨rfl,h⟩ := h

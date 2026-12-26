@@ -208,7 +208,7 @@ theorem quiet_eval (hv : ∀ {e e'}, Same ids e e' → v e' = v e) : ∀ (p : Fl
       exact quiet_eval hv p _ k k' h.2 hk _ _ _ (same_refill it _)
     have bytes : contents a' = contents a := by obtain ⟨f,rfl,_⟩ := same; rfl
     cases o with
-    | ret | fail => simp only [Out.eval,hv same]; rw [bytes]
+    | ret => simp only [Out.eval,hv same]; rw [bytes]
     | log ts =>
       simp only [Out.eval,hv same]
       rw [bytes]

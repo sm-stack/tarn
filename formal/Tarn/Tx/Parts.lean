@@ -125,7 +125,7 @@ def Grow.leads (g : Nodes) (w : Witness) (code : List Nat) (base : Nat) (o : Way
 /-- The state after the instruction that takes the bytes. -/
 def Out.leads (g : Nodes) (w : Witness) (code : List Nat) (base stop size : Nat) (l : Lead) (near : Nat → Bool) (s : CState) :
     Out → Option CState
-  | .ret | .fail => none
+  | .ret => none
   | .log topics => some ⟨s.pc+1,drop (topics.length+2) s.tags,s.mem⟩
   | .hash j => let r := w.atN j; some ⟨s.pc+1,.is r :: drop 2 s.tags,remember (live r) s.mem⟩
   | .ask q j => dial g w code s.pc s.tags s.mem q j near (l.lies g w base stop size s)
@@ -175,7 +175,6 @@ theorem Out.check_mono {g w code base stop size l near s o} {go go' : CState →
   unfold Out.check at ok ⊢
   dsimp only at ok ⊢
   split at ok
-  · exact ok
   · exact ok
   · obtain ⟨a,b⟩ := Bool.and_eq_true_iff.mp ok; exact Bool.and_eq_true_iff.mpr ⟨a,h _ b⟩
   · obtain ⟨a,b⟩ := Bool.and_eq_true_iff.mp ok; exact Bool.and_eq_true_iff.mpr ⟨a,h _ b⟩

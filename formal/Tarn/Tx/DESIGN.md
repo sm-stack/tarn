@@ -1033,7 +1033,7 @@ since the rules of `feed` and of the relay have code that depends on them.
 [Buffer](Buffer.lean) has the checker's rules. Memory from `base` on holds the
 bytes, and the graph has a node for their end. Each step adds to the end: a word,
 bytes of the calldata with zeros after them, the bytes alone, or a loop that adds
-a word a turn. No other write reaches `base` until RETURN, REVERT, LOG, KECCAK256
+a word a turn. No other write reaches `base` until RETURN, LOG, KECCAK256
 or a call takes the bytes, with the words of `Lead` before them. The end is below
 2^241 before each step, which a guard on each length gives.
 `Flow.built` is all of this as one step of a flow. A second loop within the first
@@ -1070,7 +1070,7 @@ where its place could be one of theirs. A kernel that needs more words there
 than the stack reaches is not laid out.
 
 [Test/Tx/Buffer](../../Test/Tx/Buffer.lean) has the rules on codes written by
-hand, with a mutant for each check. No source reaches the REVERT of a buffer.
+hand, with a mutant for each check.
 
 ### Osaka costs
 

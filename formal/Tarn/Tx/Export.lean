@@ -56,8 +56,8 @@ inductive Arms where
   | loop (pre : Ap) (slot : Nat) (body rest : Arms)
   /-- The words the next turn starts from. -/
   | next (body : Ap)
-  /-- Bytes returned or reverted with. The body ends in what `shape` says. -/
-  | bytes (ok : Bool) (shape : List Nat) (body : Ap)
+  /-- Bytes returned. The body ends in what `shape` says. -/
+  | bytes (shape : List Nat) (body : Ap)
   /-- As `loop`, where each turn ends in one word more, which it adds to a
       list, and `rest` hands the list over. -/
   | grow (pre : Ap) (slot : Nat) (body rest : Arms)
@@ -457,8 +457,8 @@ private partial def beforeList : Ap → Option Nat
   | _ => none
 
 private def Arms.beforeList : Arms → Option Nat
-  | .bytes _ (typed::words::1::3::_) _ => some (32 * (words + typed))
-  | .bytes _ _ p | .leaf p | .deploy p | .relay _ p | .destroy p | .abort p | .next p | .pass p => DAG.beforeList p
+  | .bytes (typed::words::1::3::_) _ => some (32 * (words + typed))
+  | .bytes _ p | .leaf p | .deploy p | .relay _ p | .destroy p | .abort p | .next p | .pass p => DAG.beforeList p
   | .sel p a b => DAG.beforeList p <|> a.beforeList <|> b.beforeList
   | .loop p .. | .grow p .. | .join p .. => DAG.beforeList p
 
@@ -541,11 +541,11 @@ private def lowerArms (turn : Option (List Nat × Nat × Option Nat)) (inner : B
       modify fun g => {g with last := some head}
       let id ← effect "Select" [test,a,b]
       return (id,.loop ⟨i,start,test,up,n,js,inits⟩ y k)) env pre
-  | .bytes ok shape body => graph (fun _ xs => do
+  | .bytes shape body => graph (fun _ xs => do
       let b ← built shape xs
-      let id ← effect ((if ok then "ReturnBytes" else "RevertBytes") ++ b.span) b.args
+      let id ← effect ("ReturnBytes" ++ b.span) b.args
       closed b.base
-      return (id,b.flow (if ok then .ret else .fail) .pass)) env body
+      return (id,b.flow .ret .pass)) env body
   | .grow pre slot body rest => graph (fun ctx xs => do
       if turn.isSome then throw "a loop that writes a list is in no other loop"
       let some n := xs.getLast? | throw "a loop has a count"

@@ -187,7 +187,6 @@ def _root_.Tarn.Tx.DAG.Grow.map (f : Nat → Nat) : Grow → Grow
 
 def _root_.Tarn.Tx.DAG.Out.map (f : Nat → Nat) : Out → Out
   | .ret => .ret
-  | .fail => .fail
   | .log ts => .log (ts.map f)
   | .hash j => .hash (f j)
   | .ask q j => .ask (q.map f) (f j)
@@ -258,7 +257,7 @@ def _root_.Tarn.Tx.DAG.Grow.loops : Grow → Bool
   | _ => false
 
 def _root_.Tarn.Tx.DAG.Out.ends : Out → Bool
-  | .ret | .fail => true
+  | .ret => true
   | _ => false
 
 /-- What `copies` knows after the last step, on the first way to it. -/
@@ -306,7 +305,7 @@ def named : Flow → List Nat × List Nat
   | .next js ys => (js ++ ys,[])
   | .alias y j p => on [y,j] p
   | .built _ i s l o p => on (i :: s.names ++ l.sel.toList ++ l.xs ++ (match o with
-      | .ret | .fail => []
+      | .ret => []
       | .log ts => ts
       | .hash j => [j]
       | .ask q j => j :: q.args)) p
