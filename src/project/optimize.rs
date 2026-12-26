@@ -2,6 +2,7 @@ use super::*;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Condvar, Mutex};
+use tarn::effort::Effort;
 
 const TRIAL_PREFIX: &str = "TARN_TRIAL_DIAG:";
 
@@ -164,6 +165,13 @@ pub(super) fn is_bug(error: &str) -> bool {
 /// Whether a call of the workload failed by `rule`, with no one to blame yet.
 pub(super) fn is_open(error: &str, rule: &str) -> bool {
     diagnosed(error).is_some_and(|d| d.stage == "workload" && d.rule == rule)
+}
+
+/// Whether a trial ended at the limit on its work. `error` starts with the
+/// command that ran.
+fn ran_past(error: &str) -> bool {
+    let d = classify_trial(error);
+    d.stage == "layout" && d.rule == crate::EFFORT
 }
 
 pub(super) fn failing_input(error: &str) -> Option<String> {
@@ -430,6 +438,41 @@ fn searches(bounded: bool) -> impl Iterator<Item = &'static str> {
         .chain(COMBINED.iter().copied())
 }
 
+/// What a trial may do: so many times the work of the trial of the
+/// development that was laid out, and in any case the floor. The floor alone
+/// is for that trial, and for a build in which there is none.
+///
+/// The trials that win in this repository set the layouts: they do at most 9
+/// times those of their first trial where that did 16 million or more, and
+/// 110 million where it did less. The first trials set the sums: that of
+/// Broadcaster does 117 million, and no trial that wins over 12 million.
+/// A layout takes 20 to 250 ns and a sum 800, so a trial at the floor ends
+/// after 10 seconds to 4 minutes.
+const LAYOUT_TIMES: u64 = 32;
+const LAYOUT_FLOOR: u64 = 1 << 29;
+const SUM_TIMES: u64 = 4;
+const SUM_FLOOR: u64 = 1 << 28;
+
+fn most(first: Option<Effort>) -> Effort {
+    let first = first.unwrap_or(Effort { layouts: 0, sums: 0 });
+    Effort {
+        layouts: first.layouts.saturating_mul(LAYOUT_TIMES).max(LAYOUT_FLOOR),
+        sums: first.sums.saturating_mul(SUM_TIMES).max(SUM_FLOOR),
+    }
+}
+
+/// So many trials of one search in a row past their limit end that search.
+const GIVE_UP: usize = 3;
+
+/// Whether a search ends within `done`, its next trials in order, after `row`
+/// in a row past their limit. One that is not known yet counts as within it.
+fn gives_up(row: usize, done: &[Option<bool>]) -> bool {
+    done.iter().scan(row, |row, past| {
+        *row = if *past == Some(true) { *row + 1 } else { 0 };
+        Some(*row)
+    }).any(|row| row >= GIVE_UP)
+}
+
 /// Wide joins in a fixed order, with room for the deep operands of array loops.
 const BOUNDED_JOINS: &[&str] = &["--bounded-joins", "1", "--places", "32", "--deep-operands", "1"];
 /// No search over the shapes of the stack at a join.
@@ -516,6 +559,34 @@ struct Trial {
     dev: bool,
     base: &'static str,
     mode: u32,
+}
+
+/// What the trials of one search have found on one export.
+#[derive(Clone)]
+struct Found {
+    /// The cheapest measured settings, which the edits start from. Test
+    /// edits independently so that a costly layout cannot displace it.
+    seed: (u128, usize, &'static str),
+    group: (u128, usize, u32),
+    motion: u128,
+    static_unroll: Option<String>,
+    /// Whether a trial of the development was laid out.
+    dev_built: bool,
+    /// How many trials in a row ran past their limit up to now.
+    row: usize,
+}
+
+impl Found {
+    fn new() -> Self {
+        Self { seed: (u128::MAX, usize::MAX, COMBINED[2]), group: (u128::MAX, usize::MAX, 0), motion: u128::MAX, static_unroll: None, dev_built: false, row: 0 }
+    }
+}
+
+/// The best layouts of one search, with `--cascade 1` apart.
+#[derive(Default)]
+struct Kept {
+    best: Option<Candidate>,
+    cascade: Option<Candidate>,
 }
 
 // Each table belongs to a single immutable export. Its source graph is
@@ -1401,8 +1472,9 @@ impl Project {
         let library = (!self.no_cache).then(|| cache::Key::library(self)).transpose()?;
         let tmp = tempfile::tempdir_in(".")?;
         let workload = if fast { vec![] } else { self.workload("Export")? };
-        let flags: Vec<_> = DEV.iter().chain(SEARCH.iter().filter(|_| !fast)).chain([&CASCADE].into_iter().filter(|_| !fast)).collect();
-        let layout = |(i, flags): (usize, &&str)| {
+        let flags: Vec<_> = DEV.iter().map(|flags| (flags, false)).chain(DEV.iter().map(|flags| (flags, true)))
+            .chain(SEARCH.iter().chain([&CASCADE]).filter(|_| !fast).map(|flags| (flags, true))).collect();
+        let layout = |(i, (flags, bounded)): (usize, (&&str, bool))| {
             let out = tmp.path().join(format!("oversize-{i}"));
             let mut cmd = Command::new(own_exe()?);
             cmd.env("TARN_VERIFY_IR", "1").args(["__candidate", "Export.graph"]).arg(&out)
@@ -1411,7 +1483,7 @@ impl Project {
             if self.build.external_rom {
                 cmd.args(["--external-rom", "1"]);
             }
-            if i >= DEV.len() || self.bounded_layout {
+            if bounded {
                 cmd.args(BOUNDED_JOINS).args(FIXED_SHAPES);
             }
             cache::layout(&mut cmd, library.as_ref())?;
@@ -1508,8 +1580,8 @@ impl Project {
                 }
             }
         }
-        let mut best = None;
-        let mut cascade = None;
+        // By `Scope::bounded`.
+        let mut kept = [Kept::default(), Kept::default()];
         let workload = if fast { Vec::new() } else { self.workload("Export")? };
         let checks = self.strict_checks("Export", workload.len())?;
         let measured = !workload.is_empty();
@@ -1564,38 +1636,37 @@ impl Project {
             let mut layouts = HashMap::new();
             let mut prices = HashMap::new();
             let mut skipped = 0;
-            let mut dev_built = false;
             let mut baseline = None;
             let mut sample = None;
-            // Reuse the cheapest measured P1 settings for this form. Test
-            // edits independently so that a costly layout cannot displace it.
             let scalar = loops.is_empty()
                 && !graph.graph.has_arrays()
                 && names.is_empty()
                 && module == "Export";
-            let mut seed = (u128::MAX, usize::MAX, COMBINED[2]);
-            let mut group = (u128::MAX, usize::MAX, 0);
-            let mut motion = u128::MAX;
-            let mut static_unroll = None;
+            // By `Scope::bounded` too.
+            let mut found = [Found::new(), Found::new()];
+            // The work of the development's layout, by which others are limited.
+            let mut first_work = None;
             let mut normal = None;
             let mut packed = None;
-            let scope = if self.bounded_layout {
-                Scope::BOUNDED
-            } else {
-                Scope::full(&graph, !loops.is_empty(), measured, self.build.external_rom, inputs.eligible)
-            };
-            let mut trials = scope.trials(measured).enumerate().peekable();
+            // Neither search is better everywhere. The full one comes first and
+            // wins ties, as its trials do among themselves.
+            let full = Scope::full(&graph, !loops.is_empty(), measured, self.build.external_rom, inputs.eligible);
+            let mut trials = [full, Scope::BOUNDED].into_iter().flat_map(|scope| scope.trials(measured)).enumerate().peekable();
             // DEV decides whether to retry and the first structured layout
             // supplies profiling data. Freeze that profile before batching
             // the seed search, then freeze the seed for edits 1 through 6.
             // Edit 7 needs the measured results of edits 2, 3 and 4.
-            while let Some(&(first, Trial { dev: developing, mode: phase, .. })) = trials.peek() {
+            while let Some(&(first, Trial { scope: searching, dev: developing, mode: phase, .. })) = trials.peek() {
                 let mut batch = vec![];
                 let mut pending = vec![];
+                let limit = most(first_work);
+                // With --fast one layout is enough, by whichever search.
+                let enough = fast && found.iter().any(|found| found.dev_built);
+                let Found { seed, group, motion, static_unroll, dev_built, row } = &mut found[usize::from(searching.bounded)];
                 while let Some(&(i, trial)) = trials.peek() {
                     let Trial { scope, dev, base, mode } = trial;
                     if i != first
-                        && (developing
+                        && (developing || scope != searching
                             || (phase == 0 && mode != 0)
                             // Only combined seeds with counted loops read
                             // the baseline profile. Wait at that boundary.
@@ -1606,11 +1677,12 @@ impl Project {
                         break;
                     }
                     trials.next();
+                    if *row >= GIVE_UP { continue; }
                     let mut flags = base.to_owned();
                     if scope.wide_switch && i == 0 {
                         flags = format!("{FACTORED} --beam 1 --moves 3 --swap 6 --again 0");
                     }
-                    if scope.wide_switch && dev_built && !dev && mode == 0 && !base.contains("--factor") && !base.contains("--frame-order") {
+                    if scope.wide_switch && *dev_built && !dev && mode == 0 && !base.contains("--factor") && !base.contains("--frame-order") {
                         continue;
                     }
                     if scope.factor && flags.contains("--frame-order") { flags.push_str(" --factor 1"); }
@@ -1633,7 +1705,7 @@ impl Project {
                         // At most one extra layout. Only compose edits that
                         // individually saved gas on this form and seed.
                         let edit = if mode == 7 {
-                            if motion >= seed.0 || group.0 >= seed.0 {
+                            if *motion >= seed.0 || group.0 >= seed.0 {
                                 continue;
                             }
                             30 + group.2
@@ -1665,14 +1737,14 @@ impl Project {
                                     && !flags.contains("--static-entries")
                                     && exposes_stores(&graph, &expanded)
                                 {
-                                    static_unroll = Some(format!("{flags} --static-entries 1"));
+                                    *static_unroll = Some(format!("{flags} --static-entries 1"));
                                 }
                             }
                             _ => continue,
                         }
                     }
                     let flags = flags.as_str();
-                    if (dev && dev_built) || (!dev && fast) {
+                    if (dev && *dev_built) || (!dev && fast) || enough {
                         continue;
                     }
                     let combined = mode != 0 || COMBINED.contains(&flags);
@@ -1700,6 +1772,7 @@ impl Project {
                         }
                     }
                     cmd.args(scope.width(wide, many_calls, dev, flags));
+                    cmd.args(["--most-layouts", &limit.layouts.to_string(), "--most-sums", &limit.sums.to_string()]);
                     let args: Vec<_> = cmd.get_args().skip(3)
                         .map(|arg| arg.to_str().unwrap().to_owned()).collect();
                     let id = *representatives.entry(inputs.key(&args)).or_insert_with(|| {
@@ -1711,10 +1784,20 @@ impl Project {
                 }
                 // Replay every logical trial, including refusals, in input
                 // order. Its own flags still decide seed and cascade ties.
-                layouts.extend(parallel(self.opt_jobs, pending, |(i, out, command)| {
-                    (i, (out, run_layout(command, layout_cache)))
+                // One after a search has given up is not in the replay, so
+                // whether it still ran, beside others, changes nothing.
+                let past = Mutex::new(vec![None; pending.len()]);
+                let before = *row;
+                layouts.extend(parallel(self.opt_jobs, pending.into_iter().enumerate().collect(), |(n, (i, out, command))| {
+                    if gives_up(before, &past.lock().unwrap()[..n]) {
+                        return (i, (out, (Default::default(), Err("not tried".into()))));
+                    }
+                    let (elapsed, result) = run_layout(command, layout_cache);
+                    past.lock().unwrap()[n] = Some(result.as_ref().is_err_and(|e| ran_past(e)));
+                    (i, (out, (elapsed, result)))
                 }));
                 for (i, trial, flags, id) in batch {
+                    if *row >= GIVE_UP { continue; }
                     let Trial { scope, dev, base, mode } = trial;
                     let (out, (elapsed, result)) = &layouts[&id];
                     let combined = mode != 0 || COMBINED.contains(&flags.as_str());
@@ -1723,7 +1806,13 @@ impl Project {
                         Ok(log) => log,
                         Err(e) => {
                             if i == id {
-                                stats.skip("layout", spans::resolve(module, &self.entry, None, e))?;
+                                let name = if scope.bounded { "bounded" } else { "full" };
+                                let past = ran_past(e);
+                                *row = if past { *row + 1 } else { 0 };
+                                stats.skip(&if past { format!("{module} {name} [{flags}]") } else { "layout".into() }, spans::resolve(module, &self.entry, None, e))?;
+                                if *row >= GIVE_UP {
+                                    eprintln!("Ending the {name} search of {module}: {GIVE_UP} trials in a row ran past their limit");
+                                }
                             }
                             failed_module = module;
                             // Keep source diagnosis and stack hints free of JSON escaping.
@@ -1736,6 +1825,7 @@ impl Project {
                             continue;
                         }
                     };
+                    if i == id { *row = 0; }
                     if diag {
                         let mut counts = BTreeMap::new();
                         for line in String::from_utf8_lossy(log).lines().filter_map(|s| s.strip_prefix("opt switch=")) {
@@ -1753,7 +1843,7 @@ impl Project {
                             emitted = true;
                             refused = "not-measured-here";
                             oversized = Some(meta.len() as usize);
-                            dev_built |= dev;
+                            *dev_built |= dev;
                             continue;
                         }
                         if path.with_extension("hex").exists() {
@@ -1769,7 +1859,7 @@ impl Project {
                             if self.build.exceeds(&candidate.path, &candidate.code)? {
                                 refused = "size";
                                 oversized = Some(candidate.code.len());
-                                dev_built |= dev;
+                                *dev_built |= dev;
                                 continue;
                             }
                             if !(1..=limit).contains(&candidate.code.len()) {
@@ -1824,13 +1914,12 @@ impl Project {
                                 if mode == 0
                                     && (combined || (scalar && flags.starts_with("--hot 1")))
                                 {
-                                    seed = seed.min((candidate.price, candidate.code.len(), base));
+                                    *seed = (*seed).min((candidate.price, candidate.code.len(), base));
                                 }
                                 if matches!(mode, 2 | 4) {
-                                    group =
-                                        group.min((candidate.price, candidate.code.len(), mode));
+                                    *group = (*group).min((candidate.price, candidate.code.len(), mode));
                                 } else if mode == 3 {
-                                    motion = motion.min(candidate.price);
+                                    *motion = (*motion).min(candidate.price);
                                 }
                                 let score = &mut scores[usize::from(plan == ExportPlan::Refined)];
                                 let key = (candidate.price, candidate.code.len());
@@ -1878,13 +1967,13 @@ impl Project {
                                     sample = Some(s);
                                 }
                             }
-                            dev_built |= dev;
-                            // A combined trial may add options after cascade.
-                            if flags.contains("--cascade 1") {
-                                consider(&mut cascade, candidate);
-                            } else {
-                                consider(&mut best, candidate);
+                            *dev_built |= dev;
+                            if dev && first_work.is_none() {
+                                first_work = Some(fs::read_to_string(out.join(crate::WORK_FILE))?.parse()?);
                             }
+                            // A combined trial may add options after cascade.
+                            let kept = &mut kept[usize::from(scope.bounded)];
+                            consider(if flags.contains("--cascade 1") { &mut kept.cascade } else { &mut kept.best }, candidate);
                         }
                     }
                     // A successful subprocess can still report only refusals
@@ -1908,10 +1997,10 @@ impl Project {
             if trace {
                 eprintln!("{module} · {} distinct layouts · {skipped} duplicate codegens skipped · {} distinct measurements", layouts.len(), prices.len());
             }
+            let Kept { best, cascade } = &mut kept[0];
             let eligible = module == "Export"
                 && !fast
                 && !self.build.external_rom
-                && !scope.bounded
                 && tarn::simplify::backend_supported(&graph)
                 && !fs::read_to_string("Export.graph")?
                     .lines()
@@ -1998,9 +2087,9 @@ impl Project {
                             "--again",
                             "0",
                         ]);
-                    if scope.wide_switch || specialize { cmd.args(["--factor", "1"]); }
-                    if scope.orders {
-                        cmd.args(["--frame-order", if scope.wide_switch { "2" } else { "3" }]);
+                    if full.wide_switch || specialize { cmd.args(["--factor", "1"]); }
+                    if full.orders {
+                        cmd.args(["--frame-order", if full.wide_switch { "2" } else { "3" }]);
                     }
                     if let Err(e) = cache::layout(&mut cmd, layout_cache) {
                         stats.skip("IR layout", e)?;
@@ -2080,7 +2169,7 @@ impl Project {
                     if !refining && cascade.as_ref().is_none_or(|prev| candidate.rank() < prev.rank()) {
                         seed = sites.clone();
                     }
-                    consider(&mut cascade, candidate);
+                    consider(cascade, candidate);
                 }
             }
             if module == "Export" && auto_inline && (!backend || names.is_empty()) {
@@ -2118,8 +2207,10 @@ impl Project {
                 }
             }
         }
-        let cascade_path = cascade.as_ref().map(|c| c.path.clone());
-        if best.is_none() && cascade.is_none() && rejected.is_none() {
+        let cascades: Vec<_> = kept.iter().filter_map(|kept| Some(kept.cascade.as_ref()?.path.clone())).collect();
+        let [full, bounded] = kept.map(|kept| winner(kept.best, kept.cascade, measured));
+        let mut best = winner(full, bounded, measured);
+        if best.is_none() && rejected.is_none() {
             if let Some(size) = oversized {
                 self.build.allow_split(size)?;
                 let graph = crate::read_graph("Export.graph");
@@ -2172,7 +2263,7 @@ impl Project {
                 best = Some(candidate);
             }
         }
-        let best = winner(best, cascade, measured).ok_or_else(|| -> Box<dyn std::error::Error> {
+        let best = best.ok_or_else(|| -> Box<dyn std::error::Error> {
             if let Some(e) = rejected {
                 return diag::Failure::new(diag::Class::Workload, none_passed(&e)).into();
             }
@@ -2182,7 +2273,7 @@ impl Project {
             let reason = spans::diagnostic(failed_module, &self.entry, &failure);
             format!("no deployable layout (EIP-170 limit {CODE_LIMIT} B)\n{reason}").into()
         })?;
-        if cascade_path.as_ref() == Some(&best.path) {
+        if cascades.contains(&best.path) {
             println!("  Selected cascade (--cascade 1)");
         }
         if compete {
@@ -2606,23 +2697,46 @@ error: build failed"#;
     }
 
     #[test]
-    fn bounded_layout_is_opt_in_and_keeps_the_development_candidates() {
-        let manifest = "name = 'example'\nentry = 'entry'\n";
-        let default: Project = toml::from_str(manifest).unwrap();
-        assert!(!default.bounded_layout);
-        assert!(searches(default.bounded_layout).eq(DEV
+    fn both_searches_have_the_development_candidates() {
+        assert!(searches(false).eq(DEV
             .iter()
             .chain(SEARCH)
             .chain([&CASCADE])
             .chain(COMBINED)
             .copied()));
-        let bounded: Project = toml::from_str(&format!("{manifest}bounded_layout = true")).unwrap();
-        assert!(bounded.bounded_layout);
-        assert!(searches(bounded.bounded_layout).eq(DEV
+        assert!(searches(true).eq(DEV
             .iter()
             .chain(BOUNDED_SEARCH)
             .chain(COMBINED)
             .copied()));
+    }
+
+    #[test]
+    fn the_first_layout_limits_the_others_and_has_the_floor_itself() {
+        // Arrange
+        let floor = Effort { layouts: LAYOUT_FLOOR, sums: SUM_FLOOR };
+
+        // Act and Assert: no first layout, a small one, and one large in sums.
+        assert_eq!(most(None), floor);
+        assert_eq!(most(Some(Effort { layouts: 1000, sums: 1000 })), floor);
+        assert_eq!(most(Some(Effort { layouts: 1000, sums: SUM_FLOOR })), Effort { sums: SUM_TIMES * SUM_FLOOR, ..floor });
+        assert_eq!(most(Some(Effort::NONE)), Effort::NONE);
+    }
+
+    #[test]
+    fn a_search_ends_after_a_row_of_trials_past_their_limit() {
+        let (past, within) = (Some(true), Some(false));
+        let failed = |rule| ran_past(&format!("\"tarn\" \"__candidate\" failed\nopt switch=1\n{}\n", refusal("layout", rule, "no")));
+        assert!(failed(crate::EFFORT) && !failed("objects"));
+
+        // Within one batch, and in a row that an earlier batch began.
+        assert!(gives_up(0, &[past, past, past, within]));
+        assert!(gives_up(2, &[past]));
+
+        // One within its limit, or not known yet, ends the row.
+        assert!(!gives_up(2, &[within, past, past]));
+        assert!(!gives_up(0, &[past, past, None, past]));
+        assert!(!gives_up(2, &[]));
     }
 
     #[test]
