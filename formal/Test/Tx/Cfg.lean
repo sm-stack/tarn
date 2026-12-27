@@ -580,6 +580,22 @@ private def dialled (q : Flow) : Bool :=
 -- The turn of a loop ends in it, and nothing can stand after that.
 #guard !follows [⟨.next [] [],.stop⟩] ⟨nodes,.next [] []⟩
 
+/-! Bytes that end a call have a `pass` after them, and it never runs. So a
+table with a fallback has the same meaning with the fallback in each place
+where no method is meant, whatever bytes its methods end with. -/
+
+private def handed (o : DAG.Out) (p : Flow := .pass) : Flow := .built 64 1 (.done 1) ⟨none,[3,0]⟩ o p
+/-- One method, and a fallback for the other selectors. -/
+private def answered (arm : Flow) : Flow := .branch 0 (.method arm) .pass (.finish [3])
+
+#guard [DAG.Out.ret,.revert].all fun o => (handed o).splice (.finish [3]) = handed o &&
+  (answered (handed o)).opens && (answered (handed o)).opened = .choose 0 (.method (handed o)) (.finish [3])
+#guard (answered (handed (.log []) (.finish []))).opens
+-- After a log, a hash or a call the method would go on with the fallback.
+#guard [DAG.Out.log [],.hash 4,.ask (.call 2 4 1) 4].all fun o => (handed o).splice (.finish [3]) = handed o (.finish [3]) &&
+  !(answered (handed o)).opens
+#guard !(answered .pass).opens && !(answered (.choose 1 (handed .ret) .pass)).opens
+
 /-! Where a block starts at a mark, `marks` has its place. -/
 
 /-- A table of two methods, the first of which goes on in two ways. -/

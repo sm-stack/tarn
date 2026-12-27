@@ -19,7 +19,8 @@ def Flow.rest? : Flow → Option Flow
   | _ => none
 
 /-- `p` with `rest` where it goes on. An arm of a `branch` and a turn of a
-    loop end where they did. The marks on the way are left out. -/
+    loop end where they did, and nothing goes on after bytes that end the
+    call. The marks on the way are left out. -/
 def Flow.splice : Flow → Flow → Flow
   | .pass,rest => rest
   | .method p,rest => p.splice rest
@@ -38,7 +39,7 @@ def Flow.splice : Flow → Flow → Flow
   | .create a salt x j p,rest => .create a salt x j (p.splice rest)
   | .reply off j p,rest => .reply off j (p.splice rest)
   | .alias y j p,rest => .alias y j (p.splice rest)
-  | .built b i s l o p,rest => .built b i s l o (p.splice rest)
+  | .built b i s l o p,rest => .built b i s l o (cond o.ends .pass (p.splice rest))
   | p,_ => p
 
 /-- What stands in the place of a `pass` may follow. A block goes on with the
@@ -74,7 +75,7 @@ theorem splice_eval (v cd) (rest : Flow) (k : Tail) : ∀ (p : Flow) (ex : Extra
     simp only [Flow.splice,Flow.eval]
     funext e s
     congr 1; funext e1 s1
-    cases o <;> simp only [Out.eval,Out.still,Bool.true_or,Bool.false_or] at h ⊢
+    cases o <;> simp only [Out.eval,Out.ends,Out.still,Bool.true_or,Bool.false_or,Bool.cond_false] at h ⊢
     case ask =>
       have on (d) := (splice_eval v cd rest k p {ex with ret := d} h.2).trans
         (congrArg (p.eval v cd {ex with ret := d}) (deaf_eval v cd ex d rest k h.1))

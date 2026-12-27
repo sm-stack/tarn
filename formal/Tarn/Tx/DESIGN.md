@@ -383,8 +383,10 @@ arms have a declaration each.
 A `fallback` stands once. The table is a `branch` whose ways without a method
 are a `pass`, with the fallback after it. For the blocks `Entry.opened` gives
 each such way the fallback, over the same nodes, and the ways lead to one block
-by `goto`. Where the checker does not follow a new order the build says so in a
-line `[dispatch]` and takes that of the source.
+by `goto`. A method that returns bytes or reverts with them has a `pass` after
+them too. That one never runs, and `Flow.splice` puts nothing in its place. Where
+the checker does not follow a new order the build says so in a line `[dispatch]`
+and takes that of the source.
 
 `External.encodedCall_wp` and `encodedRoute_wp` in [Cases](Cases.lean) join
 `encodedCall` with a claim about the method: the runtime, called with the
