@@ -1069,6 +1069,8 @@ struct Emitter<'a> {
     joins: HashSet<usize>,
     met: Vec<meets::Open>,
     strays: Vec<(u32, bool)>,
+    /// The methods whose ways are among these, counted from the first.
+    adrift: Vec<usize>,
     /// The regions of an ordered frame that lead to a head or the end of a
     /// turn, where nothing dead may lie, and whether this is one.
     settling: HashSet<usize>,

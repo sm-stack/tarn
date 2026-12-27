@@ -64,15 +64,33 @@ impl Emitter<'_> {
         })
     }
 
+    /// Whether `region` does nothing but come to a join.
+    pub(super) fn passes(&self, region: usize) -> bool {
+        let mut own = (0..self.low.ops.len()).filter(|&id| self.region[id] == region && matches!(self.low.ops[id], LOp::Effect(..) | LOp::Ite(..)));
+        own.next().is_some_and(|id| matches!(self.low.ops[id], LOp::Effect(Pass(_), ..)))
+    }
+
     /// The branch `id`, after the operations `pending`, and its sides: where
     /// they meet.
     pub(super) fn lay_join(&mut self, id: usize, pending: Vec<Op>, at: LiveState, need: &mut Vec<u32>) -> Result<LiveState, LayoutError> {
-        let (label, turned) = (self.label(), self.whole.reverts.len());
+        let (label, arms) = (self.label(), self.spine.1);
+        let outer = std::mem::take(&mut self.whole.reverts);
         self.met.push(Open { id, join: Join { label, meet: None, after: Vec::new(), costs: Vec::new(), into: None }, came: Vec::new() });
         let mut ways = Join { label, meet: None, after: Vec::new(), costs: Vec::new(), into: None };
         self.fork(id, pending, at, need, &[], &mut ways, true)?;
         let Open { join, came, .. } = self.met.pop().expect("the join just opened");
-        let reverts = self.whole.reverts.split_off(turned);
+        let reverts = std::mem::replace(&mut self.whole.reverts, outer);
+        // A method that lies in a side has the ways that do not come here.
+        let first = self.strays.len();
+        let leaves = |i: &usize| !came.contains(i);
+        for k in arms..self.spine.1 {
+            let Some(m) = self.methods.get_mut(k) else { continue };
+            let own: Vec<usize> = (m.from.0..m.from.0 + m.returns.len()).filter(leaves).collect();
+            m.from.0 = first + (0..m.from.0).filter(leaves).count();
+            m.returns = own.iter().map(|&i| ways.costs[i]).collect();
+            m.reverts = (0..own.len()).filter(|&k| reverts.contains(&own[k])).collect();
+            self.adrift.push(k);
+        }
         self.strays.extend(ways.costs.iter().enumerate().filter(|(i, _)| !came.contains(i)).map(|(i, &cost)| (cost, reverts.contains(&i))));
         self.place(label);
         let mut at = join.meet.ok_or_else(|| LayoutError::JoinDivergence("no side comes to the join".into()))?;
@@ -119,6 +137,7 @@ impl Emitter<'_> {
 
     /// The ways out of the sides of joins, as ways of the side they lie in.
     pub(super) fn stray(&mut self, costs: &mut Vec<u32>) {
+        for k in std::mem::take(&mut self.adrift) { self.methods[k].from.0 += costs.len(); }
         for (cost, reverts) in std::mem::take(&mut self.strays) {
             if reverts { self.whole.reverts.push(costs.len()); }
             costs.push(cost);

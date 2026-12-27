@@ -2116,7 +2116,7 @@ fn leaving_preserves_both_spill_maps_for_the_continuing_arm() {
     low.ops = vec![LOp::Var(0), LOp::Var(1), LOp::Var(2), LOp::Ite(0, 1, 2)];
     let opt = Options { keep_spills: true, kept_from: 96, places: 15, ..Options::default() };
     let mut e = Emitter {
-        mended: &[], reloaded: Default::default(), heads: Default::default(), quits: Default::default(), sweeps: false, reads_in: Default::default(), read_at: Default::default(), exits: Default::default(), joins: Default::default(), met: vec![], strays: vec![],
+        mended: &[], reloaded: Default::default(), heads: Default::default(), quits: Default::default(), sweeps: false, reads_in: Default::default(), read_at: Default::default(), exits: Default::default(), joins: Default::default(), met: vec![], strays: vec![], adrift: vec![],
         low: &low, opt: &opt, body_opt: opt, functions: &BTreeMap::new(), inner: &[], numbers: &[],
         memory: 0, nested: vec![], keeps_p: false, sites: vec![], rets: vec![], calls: vec![],
         orient_turns: false, in_body: false, turn: true, focused: false, arrays: false, compact: false, ordered: false, direct_returns: false,
@@ -3677,6 +3677,54 @@ fn each_arm_of_a_dispatch_knows_its_selector_and_its_code() {
             let (_, trace) = evmrun::World::new(&built.linked()).profile(&input);
             assert_eq!(trace.steps.iter().any(|step| step.0 == entry), asked == k + 1, "{asked} at {entry}");
         }
+    }
+}
+
+#[test]
+fn a_method_before_a_fallback_has_a_schedule_of_its_own() {
+    // Arrange: a fork, two methods below it and one above. The second goes on
+    // to the fallback where its argument is zero, as any other selector does.
+    let (low, words) = lowered_with_stops("W 0\nU e0\nshrby 1 0\nW 4\nwadd 3 3\n\
+        U a\nE 2 5\neffect SStore - 5 3\neffect Return 7 4\n\
+        U b\nE 2 9\nwmul 4 3\neffect SStore - 9 11\neffect Return 12 11\neffect Pass -\neffect Select - 3 13 14\n\
+        U d\nE 2 16\neffect SStore - 16 4\neffect Return 18 3\neffect Pass -\neffect Pass -\n\
+        effect Select - 10 15 20\neffect Select - 6 8 22\neffect Select - 17 19 21\nU c\nS 2 25\neffect Join - 26 23 24\n\
+        U f\neffect SStore 27 28 3\neffect Return 29 28\nO 30\n", true);
+    let lay = |arm_forms| {
+        let options = Options { pressure: true, arm_forms, ..Options::default() };
+        emit_structured(&low, &words.places, &options, 0).unwrap()
+    };
+    let given = lay([0; ARMS]);
+    let place = given.methods.iter().position(|m| m.selector == Some(0xb)).unwrap();
+    let mut forms = [0; ARMS];
+    forms[place] = DROPS;
+
+    // Act
+    let mixed = lay(forms);
+
+    // Assert: what goes on to the fallback is no arm and no way of one.
+    let mut selectors: Vec<_> = given.methods.iter().map(|m| m.selector).collect();
+    selectors.sort_unstable();
+    assert_eq!(selectors, [Some(0xa), Some(0xb), Some(0xd)]);
+    for built in [&given, &mixed] {
+        assert_eq!(built.whole.returns.len(), 4);
+        for m in &built.methods {
+            assert_eq!(m.returns, [built.whole.returns[m.from.0]]);
+            let id = m.selector.unwrap();
+            let input = [&id.to_be_bytes()[..], &U256::from(7).to_be_bytes::<32>()].concat();
+            let (out, trace) = evmrun::World::new(&built.linked()).profile(&input);
+            let answer = match id { 0xa => 14, 0xb => 98, _ => 7u64 };
+            assert_eq!(out.output, U256::from(answer).to_be_bytes::<32>());
+            assert!(trace.steps.iter().any(|step| step.0 == m.entry.unwrap()));
+        }
+        for (id, x) in [(0xbu32, 0u64), (0xe, 7), (0x1, 7)] {
+            let input = [&id.to_be_bytes()[..], &U256::from(x).to_be_bytes::<32>()].concat();
+            let (out, _) = evmrun::World::new(&built.linked()).profile(&input);
+            assert_eq!(out.output, U256::from(0xf).to_be_bytes::<32>());
+        }
+    }
+    for (k, (a, b)) in given.methods.iter().zip(&mixed.methods).enumerate() {
+        assert!(k == place || (a.size, &a.returns) == (b.size, &b.returns));
     }
 }
 

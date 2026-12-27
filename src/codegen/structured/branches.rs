@@ -272,8 +272,23 @@ impl<'a> Emitter<'a> {
     /// before it does anything.
     fn dispatches(&self, at: usize) -> bool {
         (0..self.low.ops.len()).filter(|&id| self.region[id] == at)
-            .find_map(|id| if self.arms.contains_key(&id) { Some(!self.joins.contains(&id)) } else { matches!(self.low.ops[id], LOp::Effect(..)).then_some(false) })
+            .find_map(|id| if self.arms.contains_key(&id) { Some(!self.joins.contains(&id) || self.table(id)) } else { matches!(self.low.ops[id], LOp::Effect(..)).then_some(false) })
             .unwrap_or(false)
+    }
+
+    /// Whether the branch `id` tests the selector, or for calldata. Before a
+    /// fallback the ways of a table that are no method's meet. Of the branches
+    /// whose sides meet, only such a one is part of the dispatch.
+    fn table(&self, id: usize) -> bool {
+        let LOp::Ite(c, ..) = self.low.ops[id] else { return false };
+        let shifted = |v: u32| matches!(self.low.ops[v as usize], LOp::ShrBy(k, _) if matches!(self.low.ops[k as usize], LOp::Num(n) if n == U256::from(224)));
+        // With a fallback the word has bits above it where there are no four bytes.
+        let of = |v: u32| shifted(v) || matches!(self.low.ops[v as usize], LOp::Or(a, b) if shifted(a) || shifted(b));
+        match self.low.ops[c as usize] {
+            LOp::Size => true,
+            LOp::Lt(word, k) | LOp::Eq(word, k) | LOp::Xor(word, k) => of(word) && self.number(k) || of(k) && self.number(word),
+            _ => false,
+        }
     }
 
     /// Whether `c` tests that a word is below a constant, as a table does
@@ -385,20 +400,22 @@ impl<'a> Emitter<'a> {
 
         // A contract with a receive tests for calldata first. Its methods
         // are all where there is some.
-        let dispatch = self.direct_returns && self.spine.0.contains(&home) && !self.joins.contains(&id);
+        let dispatch = self.direct_returns && self.spine.0.contains(&home) && (!self.joins.contains(&id) || self.table(id));
         let (mut arm, mut last) = (None, None);
         if dispatch {
             let sized = matches!(self.low.ops[c as usize], LOp::Size);
             // Where the table splits, it goes on on both sides.
             let split = self.splits(c) && self.dispatches(taken);
             let on = !sized && self.dispatches(other);
+            let ends = !sized && !on && !self.passes(other);
             let (regions, arms) = &mut self.spine;
             regions.retain(|&region| region != home);
             let mut next = || { *arms += 1; Some(*arms - 1) };
             if !sized && !split { arm = next(); }
             // The last method has no test that branches: whoever asks for none
             // of them reverts there. What follows the last branch is its arm.
-            if !sized && !on { last = next(); }
+            // A way that goes on to the fallback is none.
+            if ends { last = next(); }
             if sized || split { regions.push(taken); }
             if on { regions.push(other); }
         }
