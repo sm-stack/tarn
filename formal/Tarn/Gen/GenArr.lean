@@ -1900,8 +1900,8 @@ def pendingAllocations (v : View) (s : CState) :=
 private def View.localHeap (v : View) : Bool :=
   v.body.isSome || (v.env matches .state _)
 
-def heapOpening (j : Job) (v : View) (s : CState) (finish : Nat) (seed : Option Nat) :
-    Except String (Nat × Nat × Nat × CState) := do
+def heapOpening (j : Job) (v : View) (s : CState) (finish : Nat) (seed : Option Nat)
+    (reserves : List (Nat × Nat × Nat)) : Except String (Nat × Nat × Nat × CState) := do
   let _ :: _ :: ts := WordCopy.args s.tags seed | throw "missing reserve operands"
   let cursor := liveCursor s.mem
   let anews := heapAllocations v.nodes
@@ -1909,8 +1909,12 @@ def heapOpening (j : Job) (v : View) (s : CState) (finish : Nat) (seed : Option 
   -- reservations use the static table of header/payload pairs.
   -- Local reservations start after the caller's regions. Identify
   -- them by operand and owner rather than a global allocation number.
-  let some (r,x) := (if v.localHeap then (pendingAllocations v s).find? fun (_,x) =>
-      exactIs j.μ v.c ((WordCopy.args s.tags seed).headD .any) x
+  -- Of several with one length it is the first, in the order of the source,
+  -- that no other place of the code reserves: that one is of another arm, or
+  -- a join before this place has dropped it.
+  let elsewhere := fun (r : Nat) => reserves.any fun (u,a,pc) => u == v.id && a == r && pc != s.pc
+  let some (r,x) := (if v.localHeap then (pendingAllocations v s).find? fun (r,x) =>
+      !elsewhere r && exactIs j.μ v.c ((WordCopy.args s.tags seed).headD .any) x
     else anews[cursor/2]?) | throw (atSite s!"no allocation; state: operands {stateText {s with tags := s.tags.take 2}}" (pc := s.pc))
   let u : CState := ⟨finish,.addr (cursor+1) :: ts,⟨.region (cursor+1) j.lo,0,.arr r,0⟩ :: s.mem⟩
   unless (v.localHeap || cursor%2 == 0) && WordCopy.openOk j.μ v.c cursor j.lo r x s u seed do
@@ -2480,7 +2484,8 @@ def walk (j : Job) (v : View) (facts : Facts) : Nat → Nat → List Nat → Lis
               return ← walk j v facts fuel n w l t nt ht pre
         else if let some x := anews[cnt]? then targets := (q,Tag.is x) :: targets
         let (s,name,h) ← payloadView j v s name h targets
-        let (r,x,cursor,t) ← lift (heapOpening j v s finish seed)
+        let (r,x,cursor,t) ← lift (heapOpening j v s finish seed (← get).reserves)
+        modify fun w => { w with reserves := (v.id,r,s.pc) :: w.reserves }
         let nn ← addState t
         let suffix := (seed.map fun e => s!" (some {e})").getD ""
         let claim := fun idx out => s!"WordCopy.openOk μ {v.name} {cursor} {j.lo} {r} {idx} {name} {out}{suffix}"
