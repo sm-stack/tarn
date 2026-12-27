@@ -1,0 +1,21 @@
+name = "arms"
+entry = "arms"
+tarn_path = "../../../.."
+
+[[test]]
+name = "small"
+fn = "arms"
+args = [2, 5]
+returns = [3]
+
+[[test]]
+name = "each arm of the first test"
+fn = "arms"
+args = [43691, 1048575]
+returns = [7]
+
+[[test]]
+name = "each arm of both"
+fn = "arms"
+args = [699050, 349525]
+returns = [699053]

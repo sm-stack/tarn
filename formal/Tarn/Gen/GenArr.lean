@@ -3282,6 +3282,21 @@ private def retireSuffix (j : Job) (hd initial : CState) (name proof : String) :
       stateR := (t,nt,s!"(WordCopy.retire_ok retire{q} {h} rfl (fun _ => rfl))")
   return stateR
 
+/-- An arm that opened a region of its own holds the state of the join under a
+    layout with that region. The join names it no more, so close it here: what
+    follows counts the layouts to close by the regions that are left. -/
+private def closeDropped (j : Job) (v : View) (arm joined : CState) (name h : String) : GenM String := do
+  unless j.heap && v.localHeap do return h
+  let mut proof := h
+  for k in [0:(liveCursor arm.mem - liveCursor joined.mem)/2] do
+    let base := liveCursor arm.mem - 2*(k+1)
+    unless WordCopy.retire base j.lo joined joined do
+      throw (trialError "GenArr" "retire" s!"a side of a branch leaves a pointer into its own region {base}" (segment := joined.pc) (expected := true))
+    let q ← fresh
+    addCheck s!"retire{q}" s!"WordCopy.retire {base} {j.lo} {name} {name}"
+    proof := s!"WordCopy.retire_ok retire{q} ({proof}) rfl (fun _ => rfl)"
+  return proof
+
 /-- The proof that the code from state `s`, named `name` and holding by
     the term `h`, does what the kernel says, written a rule at a time. -/
 partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) (plan : Plan) (s : CState) (name h : String) : GenM String :=
@@ -3554,9 +3569,11 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) (plan : Plan)
         passed := passed ++ [(x, true, s!"ok{n}")]
     -- At a plain join the two sides owe the same continuation. Avoid
     -- duplicating it recursively. Side-local bounds and guarded proofs
-    -- are still scoped inside the arms that supply them.
-    let shared (state term : String) : String × String :=
+    -- are still scoped inside the arms that supply them. Nor can they share
+    -- it where each arm opened a region: a layout has the size as that arm has it.
+    let shared (joined : CState) (state term : String) : String × String :=
       if j.share && passT.isEmpty && passE.isEmpty && rT.isEmpty && rE.isEmpty &&
+          !(j.heap && v.localHeap && liveCursor joined.mem > liveCursor atJ.mem) &&
           e.join.isNone && term.utf8ByteSize > 4096 then
         (s!"sharedJoin {hJ} {qT} {state} (fun _ j{i} =>\n  {term}) fun resume{i} =>\n  ",
           s!"resume{i} _ j{i}")
@@ -3613,7 +3630,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) (plan : Plan)
               | _ => tag}
             let (nb,hb) ← rebindLength v t bound nt s!"j{i}" x r
             let cont ← follow j v passed e (.turns b cnt sz (steps-setup-3) ws hd ord tr next) bound nb hb
-            let (bind,cont) := shared nt cont
+            let (bind,cont) := shared t nt cont
             let termT := termT.replace s!"@@T{i}@@" (passT ++ pt ++ cont)
             let termE := termE.replace s!"@@E{i}@@" (passE ++ pu ++ cont)
             return pre ++ bind ++ s!"{branch}{v.layoutArg hJ} {v.ok} {qT} fork{i} {hJ}\n  (fun c{i} _ h{i} =>\n  {termT})\n  (fun c{i} _ h{i} =>\n  {termE})"
@@ -3672,11 +3689,12 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) (plan : Plan)
       addMutant "areadOk where sides meet" "a side of a branch met without how its tests came out"
         (fun _ => text [] nT nameJ') (fun _ => areadOk j.μ v.c [] fuel endT joined)
       let restTerm ← follow j v passed e rest joined nameJ' s!"j{i}"
-      let (bind,restTerm) := shared nameJ' restTerm
-      let after (hEnd chk proof : String) : String :=
-        s!"(have j{i} := aread_regions {v.ok} {chk}{i} {proof} {hEnd};\n  {restTerm})"
-      let termT := termT.replace s!"@@T{i}@@" (passT ++ after hT "chT" pT)
-      let termE := termE.replace s!"@@E{i}@@" (passE ++ after hE "chE" pE)
+      let (bind,restTerm) := shared joined nameJ' restTerm
+      let after (arm : CState) (hEnd chk proof : String) : GenM String := do
+        let read ← closeDropped j v arm joined nameJ' s!"aread_regions {v.ok} {chk}{i} {proof} {hEnd}"
+        return s!"(have j{i} := {read};\n  {restTerm})"
+      let termT := termT.replace s!"@@T{i}@@" (passT ++ (← after endT hT "chT" pT))
+      let termE := termE.replace s!"@@E{i}@@" (passE ++ (← after endE hE "chE" pE))
       return pre ++ bind ++ s!"{branch}{v.layoutArg hJ} {v.ok} {qT} fork{i} {hJ}\n  (fun c{i} _ h{i} =>\n  {termT})\n  (fun c{i} _ h{i} =>\n  {termE})"
     let joined := plain
     unless achooseOk j.μ v.c cond true endT joined && achooseOk j.μ v.c cond false endE joined do
@@ -3689,11 +3707,12 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) (plan : Plan)
     addMutant "achooseOk" "a side joined as the other side of its test"
       (fun _ => s!"achooseOk μ {v.name} {cond} false {nT} {nameJ'}") (fun _ => achooseOk j.μ v.c cond false endT joined)
     let restTerm ← follow j v passed e rest joined nameJ' s!"j{i}"
-    let (bind,restTerm) := shared nameJ' restTerm
-    let after (hEnd chk : String) : String :=
-      s!"(have j{i} := achoose_to{v.layoutArg hEnd} {v.ok} c{i} {chk}{i} {hEnd};\n  {restTerm})"
-    let termT := termT.replace s!"@@T{i}@@" (passT ++ after hT "chT")
-    let termE := termE.replace s!"@@E{i}@@" (passE ++ after hE "chE")
+    let (bind,restTerm) := shared joined nameJ' restTerm
+    let after (arm : CState) (hEnd chk : String) : GenM String := do
+      let read ← closeDropped j v arm joined nameJ' s!"achoose_to{v.layoutArg hEnd} {v.ok} c{i} {chk}{i} {hEnd}"
+      return s!"(have j{i} := {read};\n  {restTerm})"
+    let termT := termT.replace s!"@@T{i}@@" (passT ++ (← after endT hT "chT"))
+    let termE := termE.replace s!"@@E{i}@@" (passE ++ (← after endE hE "chE"))
     return pre ++ bind ++ s!"{branch}{v.layoutArg hJ} {v.ok} {qT} fork{i} {hJ}\n  (fun c{i} _ h{i} =>\n  {termT})\n  (fun c{i} _ h{i} =>\n  {termE})"
   | .leave condP steps wit taken out rest, s, name, h => do
     let (atJ, nameJ, hJ, _, pre) ← j.walk v facts steps wit s name h
