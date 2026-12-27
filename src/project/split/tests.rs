@@ -759,19 +759,6 @@ fn starved() -> Bundle {
 }
 
 #[test]
-fn a_cut_that_a_failed_read_stopped_is_not_passed_over() {
-    // Arrange: only the type of the first says what it is.
-    let read = std::io::Error::other("no space left on device");
-    let gas = Box::<dyn std::error::Error>::from("OutOfGas");
-
-    // Act
-    let (stopped, refused) = (told(read), told(gas));
-
-    // Assert
-    assert!(ends(&stopped) && !ends(&refused), "{stopped}\n{refused}");
-}
-
-#[test]
 fn one_wrong_cut_fails_a_split_pilot() {
     // Arrange: only the first cut is wrong, and the next would hide it.
     let temp = tempfile::tempdir().unwrap();
@@ -779,7 +766,8 @@ fn one_wrong_cut_fails_a_split_pilot() {
     let cases = || [toml::from_str::<Case>("name = 'word'\nreturns = [7]").unwrap()];
     let search = |cuts: Vec<Bundle>, cases: &[Case]| {
         let mut failure = None;
-        let found = pilot(&path, cuts.into_iter(), cases.iter(), "entry", &mut failure);
+        let cuts = cuts.into_iter().map(|cut| (vec![0, 1], Ok(cut)));
+        let found = pilot(&path, cuts, cases.iter(), "entry", &mut failure);
         (found.map(|b| b.is_some()).map_err(|e| e.to_string()), failure)
     };
 
@@ -803,4 +791,115 @@ fn one_wrong_cut_fails_a_split_pilot() {
     assert!(why.contains("OutOfGas") && optimize::is_open(&why, "starved"), "{why}");
     assert!(cut_gas(&path, &starved(), &cases()).unwrap().is_err());
     assert!(cut_gas(&path, &relay(7), &cases()).unwrap().is_ok());
+}
+
+/// A Main that calls each of `frames` so many times and returns 7. A frame
+/// gives its word back.
+fn callers(frames: &[usize]) -> (Vec<u8>, Graph) {
+    let mut code = vec![];
+    let mut g = star(CODE_LIMIT, 1000);
+    g.edges.clear();
+    g.nodes.resize(1 + frames.len(), g.nodes[1].clone());
+    for (i, &calls) in frames.iter().enumerate() {
+        for _ in 0..calls {
+            push(&mut code, 42);
+            let resume = code.len() + 7;
+            push(&mut code, resume);
+            push(&mut code, 0);
+            g.edges.push(Edge { from: 0, to: i + 1, pc: code.len(), calls: 0, floor: 1, cases: vec![] });
+            code.extend([0x56, 0x5b, 0x50]);
+        }
+    }
+    code.extend(evmrun::from_hex("60075f5260205ff3"));
+    g.nodes[0].end = code.len();
+    for (i, f) in g.nodes.iter_mut().enumerate().skip(1) {
+        (f.id, f.name, f.start) = (i, format!("f{i}"), code.len());
+        code.extend([0x5b, 0x56]);
+        f.end = code.len();
+    }
+    for e in &g.edges {
+        patch(&mut code, e.pc - 2, g.nodes[e.to].start);
+    }
+    (code, g)
+}
+
+#[test]
+fn a_pilot_past_the_shortlist_is_checked_and_wins() {
+    // Arrange: the first two frames cannot leave Main, which the linker alone
+    // finds out. Without counts they seem the dearest to move.
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("code");
+    let cases = [toml::from_str::<Case>("name = 'word'\nreturns = [7]").unwrap()];
+    let (code, mut g) = callers(&[1, 1, 3]);
+    g.contracts = 2;
+    for e in g.edges.iter_mut().filter(|e| e.to < 3) {
+        g.nodes[e.to].landing = Some([0, 32, 1]);
+        e.floor = 8;
+    }
+    let cuts = g.search_counts(false).unwrap().best;
+    let mut failure = None;
+    let cuts = cuts.iter().map(|(_, cut)| (cut.clone(), g.link(&code, cut)));
+    let (cut, _) = pilot(&path, cuts, cases.iter(), "entry", &mut failure).unwrap().unwrap();
+    assert_eq!((&cut[..], &failure), (&[0, 0, 0, 1][..], &None));
+
+    // Act: each call ran once, so now the first two are the cheapest to move.
+    for e in &mut g.edges {
+        (e.calls, e.cases) = (1, vec![(0, 1)]);
+    }
+    let search = |pilot: Option<&[usize]>| {
+        let mut search = g.search_counts(true).unwrap();
+        search.offer(&g, cut.clone());
+        let mut tried = vec![];
+        let found = cheapest(&mut [(g.clone(), search)], pilot, true, |_, g, _, plan| {
+            tried.push(plan.to_vec());
+            let passed = g.passes(&path, &code, plan, &[], &cases)?;
+            Ok(passed.map(|(bundle, gas)| ((gas, gas, bundle.satellites.len()), (plan.to_vec(), bundle))))
+        });
+        (found.map(|((plan, bundle), _)| (plan, bundle)).map_err(|e| e.to_string()), tried)
+    };
+    let (lost, shortlist) = search(None);
+    let (found, tried) = search(Some(&cut));
+
+    // Assert: the shortlist alone has no cut that passes.
+    assert_eq!(shortlist.len(), TOP);
+    assert!(shortlist.iter().all(|plan| plan[1] + plan[2] > 0), "{shortlist:?}");
+    let why = lost.err().unwrap();
+    assert!(settled(&why) && why.contains("hash landing requires a local frame"), "{why}");
+    assert_eq!((&tried[..TOP], &tried[TOP..]), (&shortlist[..], std::slice::from_ref(&cut)));
+    let (plan, bundle) = found.unwrap();
+    assert_eq!((plan, bundle.satellites.len()), (cut, 1));
+    assert_eq!(bundle.satellites[0].functions, ["f3"]);
+}
+
+#[test]
+fn only_a_refusal_of_a_cut_lets_the_next_one_be_tried() {
+    let (code, g) = callers(&[1, 1]);
+    let search = |answers: Vec<Result<u128>>| {
+        let mut answers = answers.into_iter();
+        let mut tried = 0;
+        let found = cheapest(&mut [(g.clone(), g.search_counts(true).unwrap())], None, true, |_, _, _, plan| {
+            tried += 1;
+            let gas = answers.next().unwrap_or(Ok(100 - tried));
+            Ok(checked(gas)?.map(|gas| ((gas, gas, 1), plan.to_vec())))
+        });
+        (found.map(drop).map_err(|e| e.to_string()), tried)
+    };
+    let said = |kind| optimize::TrialDiagnostic::new(kind, "workload", "output", "said".into()).wire();
+    use optimize::TrialFailure::*;
+
+    let all = search(vec![]).1;
+    assert!(all > 1);
+    for kind in [Refused, Budget] {
+        assert_eq!(search(vec![Err(said(kind).into())]), (Ok(()), all), "{kind:?}");
+    }
+    for kind in [Environment, Internal, Workload, Broken, Miscompile] {
+        let (found, tried) = search(vec![Err(said(kind).into())]);
+        assert_eq!((optimize::diagnosed(&found.unwrap_err()).unwrap().kind(), tried), (kind, 1));
+    }
+    // An error with no type is one of the compiler, and a file that cannot be
+    // read says nothing of the cut.
+    assert_eq!(search(vec![Err("unsupported cross-frame jump".into())]).1, 1);
+    let (found, tried) = search(vec![fs::read("/no/such/file").map(|_| 0).map_err(Into::into)]);
+    assert!(optimize::unknown(&found.unwrap_err()) && tried == 1);
+    assert!(checked(g.link(&code, &[0, 0, 0])).unwrap().is_err_and(|why| settled(&why)));
 }

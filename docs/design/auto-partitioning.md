@@ -60,7 +60,15 @@ call has a known CREATE2 destination. It rechecks the final runtime sizes.
    array length. Re-run the search and consider the original candidates
    under the new costs. `tarn test --profile` warns about selected cuts that no
    manifest case exercised.
-5. Run finalists against the workload. The bundle objective includes
+5. Take the three cheapest cuts by estimate for each number of contracts,
+   and in any case the pilot. It ran already, and the counts can put it
+   behind three cuts that fail here. Each goes through the same steps:
+   linking, the scan for copies, the tests and the workload. A cut that one
+   of them refuses is passed over. A wrong answer, a broken invariant and a
+   step that did not finish end the search, since the cuts share their code
+   and the next may only not show it (`checked` and `cheapest` in
+   [split/mod.rs](../../src/project/split/mod.rs)).
+   The bundle objective includes
    deployment gas plus `optimizer_runs` times weighted mean execution gas.
    The implementation compares totals without rounding that mean.
    Explicit `[[profile]]` cases take priority. Otherwise use successful test
