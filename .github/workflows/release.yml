@@ -75,10 +75,18 @@ jobs:
       - name: Run full make check
         run: make check
 
-  morpho-blue:
-    name: Build and prove Morpho Blue
+  benchmarks:
+    name: Build and prove ${{ matrix.name }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Morpho Blue
+            goal: check-morpho
+          - name: Safe
+            goal: check-safe
     env:
       LEAN_NUM_THREADS: 2
       CARGO_BUILD_JOBS: 4
@@ -109,8 +117,8 @@ jobs:
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
           "$HOME/.elan/bin/elan" toolchain install "$(cat formal/lean-toolchain)"
 
-      - name: Build Morpho Blue and check its proofs
-        run: make check-morpho
+      - name: Build ${{ matrix.name }} and check its proofs
+        run: make ${{ matrix.goal }}
 
   build-binaries:
     name: Build tarn (${{ matrix.target }})
@@ -159,7 +167,7 @@ jobs:
 
   publish:
     name: Attest & Publish GitHub Release
-    needs: [verify, morpho-blue, build-binaries]
+    needs: [verify, benchmarks, build-binaries]
     runs-on: ubuntu-latest
     permissions:
       contents: write

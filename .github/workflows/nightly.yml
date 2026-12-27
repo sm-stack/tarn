@@ -148,9 +148,9 @@ jobs:
     name: Audit benchmark (${{ matrix.bench }})
     runs-on: ubuntu-latest
     # morpho-blue proves its table once and replays it, and then runs the
-    # original's tests and 120,078 random calls. The three listed after
-    # uniswap-v3 are split over two or three contracts or over 219 proof
-    # modules: about an hour each.
+    # original's tests and 120,078 random calls. safe searches for a layout for
+    # half an hour before its proof. The three listed after it are split over two
+    # or three contracts or over 219 proof modules: about an hour each.
     timeout-minutes: ${{ matrix.minutes || 90 }}
     strategy:
       fail-fast: false
@@ -161,11 +161,14 @@ jobs:
           - falcon512
           - morpho-blue
           - uniswap-v3
+          - safe
           - airbender
           - ziren
           - lean-sphincs-144
         include:
           - bench: morpho-blue
+            minutes: 180
+          - bench: safe
             minutes: 180
           - bench: airbender
             minutes: 150
@@ -212,7 +215,7 @@ jobs:
           make lean
 
       - name: Build, verify, audit, and Forge-test ${{ matrix.bench }}
-        if: matrix.bench != 'morpho-blue' && matrix.bench != 'uniswap-v3'
+        if: matrix.bench != 'morpho-blue' && matrix.bench != 'uniswap-v3' && matrix.bench != 'safe'
         working-directory: benchmarks/${{ matrix.bench }}
         run: |
           export PATH="$GITHUB_WORKSPACE/target/release:$PATH"
@@ -222,7 +225,7 @@ jobs:
           forge test -vv
 
       - name: Fetch both versions of solc
-        if: matrix.bench == 'morpho-blue'
+        if: matrix.bench == 'morpho-blue' || matrix.bench == 'safe'
         run: |
           while read -r version commit sha; do
             dir="$RUNNER_TEMP/svm/$version"
@@ -242,6 +245,13 @@ jobs:
         run: |
           make audit
           make suite SVM="$RUNNER_TEMP/svm"
+          make compare SVM="$RUNNER_TEMP/svm"
+
+      - name: Audit Safe and compare it with the original
+        if: matrix.bench == 'safe'
+        working-directory: benchmarks/safe
+        run: |
+          make audit
           make compare SVM="$RUNNER_TEMP/svm"
 
       # `check` and a fresh replay of its proofs. Neither `fetch` nor

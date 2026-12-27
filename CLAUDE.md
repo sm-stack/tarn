@@ -47,6 +47,7 @@ make check-ethlib-glamsterdam          # The same with --fork glamsterdam, on se
 make check-ethlib-mutants              # Changes to the code of tests/permit that the audit refuses, after check-ethlib
 make check-ethlib-morpho               # The audit of benchmarks/morpho-blue, 35 minutes, after check-bridge and check-morpho; -glamsterdam for the other fork
 make check-morpho                      # Build and proofs of benchmarks/morpho-blue alone, not part of check
+make check-safe                        # Build and proofs of benchmarks/safe alone, not part of check
 make -C tests/do check                 # Lean proofs, tamper rejection, EVM comparison and packaging
 make -C tests/do regen                 # Rebuild the proved artifact
 make -C tests/do proofs                # Rewrite only its Lean proof
