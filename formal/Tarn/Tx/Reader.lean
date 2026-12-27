@@ -16,19 +16,20 @@ register_option tarn.joins : Nat := {
   descr := "a method in which paths meet is compiled with one copy of what follows if two would repeat more steps than this"
 }
 
-/-- The key `join_after` of the project's `Tarn.toml`, in the directory above
-    the one of this file. The option goes before it. -/
+/-- The key `join_after` of the project's `Tarn.toml`. Only `tarn` reads the
+    manifest: before it starts Lake it leaves the number in `.lake/join_after`
+    beside this file, or nothing where there is no key. The option goes before
+    it. -/
 private def joinAfter : CommandElabM Nat := do
   let o ← getOptions
   if o.contains `tarn.joins then return tarn.joins.get o
-  try
-    let dir := (← IO.FS.realPath (← getFileName)).parent.getD "."
-    let lines ← IO.FS.lines (dir / ".." / "Tarn.toml")
-    let given := lines.findSome? fun l => match l.splitOn "=" with
-      | [k,v] => if k.trimAscii.toString == "join_after" then ((v.splitOn "#").headD "").trimAscii.toString.toNat? else none
-      | _ => none
-    return given.getD (tarn.joins.get o)
-  catch _ => return tarn.joins.get o
+  let path ← try IO.FS.realPath (← getFileName) catch _ => return tarn.joins.get o
+  let file := path.parent.getD "." / ".lake" / "join_after"
+  unless ← file.pathExists do return tarn.joins.get o
+  let key := (← IO.FS.readFile file).trimAscii.toString
+  if key.isEmpty then return tarn.joins.get o
+  let some n := key.toNat? | throwError "{file} holds no number. Any command of tarn writes it again after you remove it"
+  return n
 
 /-- Run `x` with room to read and check a large entry, and with more where the
     file asks for more. A limit of 0 is none. The options of the file are as

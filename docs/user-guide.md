@@ -1709,8 +1709,9 @@ With 0 every such `if` has one copy. That is less code for a few gas more at
 each `if` on the way: [tests/join](../tests/join/README.md#what-a-join-costs)
 has the figures. A larger number keeps more copies. The theorem is the
 same with any. After a change of the key run `tarn build` again: the witness
-of the last one may be of other code. `tarn` elaborates `Main` again by itself,
-and a plain `lake build` does not notice the key.
+of the last one may be of other code. `tarn` elaborates `Main` again by itself.
+A plain `lake build` and an editor take the number that the last command of
+`tarn` read, or 256 before the first.
 
 The result type of a method says what it may do:
 

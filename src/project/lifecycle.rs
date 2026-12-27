@@ -176,7 +176,8 @@ fn each_failed_forge_test_names_its_line() {
 }
 
 /// A method with an `if` before its end is laid out in one way with
-/// `join_after = 0` and in another without the key.
+/// `join_after = 0` and in another without the key. The comment after the key
+/// has an equals sign, by which Lean once missed the number that Rust read.
 #[test]
 fn a_change_of_join_after_asks_for_a_build() {
     let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
@@ -193,13 +194,24 @@ fn a_change_of_join_after_asks_for_a_build() {
     let twice = fs::read_to_string(project.join("out/Witness.hex")).unwrap();
     let manifest = fs::read_to_string(project.join("Tarn.toml")).unwrap();
 
-    fs::write(project.join("Tarn.toml"), format!("{manifest}join_after = 0\n")).unwrap();
+    fs::write(project.join("Tarn.toml"), format!("{manifest}join_after = 0 # threshold = always join\n")).unwrap();
     let refused = tarn(&project, &["build", "--proof-only"], false);
     tarn(&project, &["build", "--no-verify"], true);
     tarn(&project, &["build", "--proof-only"], true);
 
+    let code = || fs::read_to_string(project.join("out/Witness.hex")).unwrap();
+    let joined = code();
+    // The same from nothing, and then with the option beside the key.
+    fs::remove_dir_all(project.join("formal/.lake")).unwrap();
+    tarn(&project, &["build", "--no-verify"], true);
+    let clean = code();
+    let text = fs::read_to_string(&main).unwrap();
+    fs::write(&main, text.replace("\ntx_dispatch ", "\nset_option tarn.joins 256 in\ntx_dispatch ")).unwrap();
+    tarn(&project, &["build", "--no-verify"], true);
+
     assert!(refused.contains("another `join_after` than at the last build. Run `tarn build` again."), "{refused}");
-    assert_ne!(fs::read_to_string(project.join("out/Witness.hex")).unwrap(), twice);
+    assert_ne!(joined, twice);
+    assert_eq!((clean, code()), (joined, twice), "the key from nothing, and the option before it");
 }
 
 /// The tutorial of the guide as its reader follows it: each command as it
