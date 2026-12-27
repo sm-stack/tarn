@@ -529,9 +529,13 @@ two close. They hold for every change to what a contract can be written with:
 5. **No syntax with a hidden meaning.** What may revert, call, write or take a
    lock is visible where it is written. No modifier runs code around a
    method and no declaration adds a check that the method does not show.
-   A type of the ABI narrower than its Lean type is the one exception: at a
-   parameter, a field, an event and a single result a U256 that does not fit
-   reverts with no data, and the table of tx_dispatch shows the test.
+   What a type of the ABI asks beyond its Lean type is the one exception. At a
+   parameter, a field, an event, a call and a single result a U256 that does
+   not fit reverts with no data, and so does a `Bytes4` with more than its four
+   bytes in an event, a call or an answer. An event or a call with an array
+   reverts so for a length of 2^59 or more and for an element that is no
+   address. The table of tx_dispatch shows the tests of a parameter and a
+   result, and `tarn audit --expanded` all of them.
 
 ### Checking in the Kernel
 

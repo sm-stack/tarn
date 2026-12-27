@@ -24,8 +24,9 @@ are what Solidity's `abi.encode` gives is tested here and not proved.
 [The test in revm](../../evmrun/tests/encode.rs) runs the bytes with arrays and
 bytes of many lengths, with words that are no address, no `uint8` and no
 `bytes4`, and with callees that answer, revert, write in a STATICCALL or have no
-code. Beside them runs [the same contract in Solidity](baseline/src/Encode.sol),
-whose results and logs have to be the same.
+code. [The same contract in Solidity](baseline/src/Encode.sol) runs beside them
+for the 33 calls that succeed, whose results and logs have to be the same, and
+for calls that revert, whose data has to be the same. The gas is that of the 33.
 
 ## What it costs
 

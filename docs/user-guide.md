@@ -2095,7 +2095,9 @@ interface! ISignatureValidator {
   Each is read before the copy, in a loop. A `Query` has no loops, so a `view`
   method takes no array of addresses.
 - `Bytes4` is a `Bytes32` in Lean, with zeros behind the first four bytes. A
-  value or an answer with anything else there reverts with no data.
+  value or an answer with anything else there reverts with no data. It is a name
+  of these declarations alone: elsewhere `Bytes4` is `Tarn.Surface.Bytes4`, another
+  type, where that namespace is open.
 - None of them can be `indexed`, and an `error!` takes none.
 - An answer is one word. One that is `bytes` or an array has no form.
 

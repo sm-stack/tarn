@@ -278,3 +278,33 @@ fn solidity_does_the_same_for_more_gas() {
     println!("Bytes: {}, {} and {}", ours().len(), solc[0].len(), solc[1].len());
     assert_eq!(dearer, [""; 0]);
 }
+
+/// What reverts here reverts there, with the same data. No gas is compared.
+#[test]
+#[ignore = "requires the generated witness and forge, run make -C tests/encode check"]
+fn solidity_reverts_with_the_same() {
+    let to = || Arg::Word(who(CALLEE));
+    let (x, dirty, one) = (text(33), [n(1) << 160], answers(n(1), false));
+    let approved = || method(APPROVED, &[to(), Arg::Bytes(&x, 0), Arg::Bytes(&x, 0)]);
+    let calls = [
+        ("an owner that is no address", method(SETUP, &[Arg::Words(&dirty), Arg::Word(n(1)), Arg::Word(n(0)), Arg::Word(n(0))]), String::new()),
+        ("an operation of nine bits", method(EXECUTE, &[Arg::Word(n(5)), Arg::Word(n(6)), Arg::Bytes(&x, 0), Arg::Word(n(256)), Arg::Bytes(&x, 0)]), String::new()),
+        ("a kind of five bytes", method(BATCHED, &[Arg::Word(front(1) | n(1)), Arg::Words(&[]), Arg::Words(&[])]), String::new()),
+        ("a target that is no address", method(BATCH, &[to(), Arg::Words(&dirty), Arg::Words(&[]), Arg::Bytes(&x, 0)]), one.clone()),
+        ("a kind of nine bits", method(PAY, &[to(), Arg::Word(n(256)), Arg::Words(&[])]), one.clone()),
+        ("an answer of five bytes", approved(), answers(front(1) | n(1), false)),
+        ("no answer", approved(), "00".into()),
+        ("no code", approved(), String::new()),
+        ("a callee that reverts", approved(), ECHO.into()),
+        ("a bool of two", method(PAY, &[to(), Arg::Word(n(1)), Arg::Words(&[])]), answers(n(2), false)),
+    ];
+    for (name, data, callee) in calls {
+        let mut world = world(&callee);
+        let did = send(&mut world, &data);
+        assert!(did.is_err(), "{name}");
+        for runs in ["2000", "999999"] {
+            world.deploy(TARGET, &load_code(&format!("../tests/encode/baseline/out-r{runs}/Encode.sol/Encode.json")));
+            assert_eq!(send(&mut world, &data), did, "{name}");
+        }
+    }
+}
