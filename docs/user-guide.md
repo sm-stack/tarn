@@ -914,8 +914,9 @@ The report starts with what you grant when you use the theorem:
 | Row | What it says |
 | --- | --- |
 | `for every`, `premise` | What stands before the last arrow of the statement. One inside a definition is not opened |
+| `concludes` | The constant at the head of what is left. A definition such as `Tarn.Spec.OnSuccess` is marked as one and not opened: it may have premises of its own |
 | `code` | The code that a premise gives an account, such as a ROM, a satellite or the runtime with its immutables. Bytes written in the statement come with their SHA-256, to compare with the deployed ones |
-| `machine` | Whether the statement is about `Tarn.EVM`, the model that runs bytecode |
+| `machine` | Whether the statement reaches `Tarn.EVM.Runs`, a run of bytecode in the model. It says no more than that: read how the statement uses it |
 | `fork` | The fork of EthLib that a theorem of the bridge is at. One that only a definition under it names, such as the fork from which a rule holds, says so |
 | `price fork` | The price of a deployed byte that ranked the layouts. No theorem depends on it, and it is not the fork of the bridge |
 | `axioms` | All that the proof rests on, judged at the end of the report |

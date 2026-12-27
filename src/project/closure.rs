@@ -111,7 +111,8 @@ struct Binder {
 #[derive(Default, Deserialize)]
 struct Said {
     binders: Vec<Binder>,
-    head: Option<String>,
+    /// The constant at the head of the conclusion, and its kind.
+    head: Option<(String, String)>,
     names: bool,
 }
 
@@ -296,7 +297,12 @@ fn assumptions(report: &Report, price: &str) -> String {
     for b in &said.binders {
         row(if b.premise { "premise" } else { "for every" }, &format!("{} : {}", b.name, brief(&b.of, 160)));
     }
-    row("concludes", said.head.as_deref().unwrap_or("a term with no constant at its head"));
+    row("concludes", &match &said.head {
+        None => "a term with no constant at its head".into(),
+        Some((name, kind)) if matches!(kind.as_str(), "inductive" | "structure" | "class") => name.clone(),
+        // It may hold premises of its own.
+        Some((name, kind)) => format!("{name}, a definition ({kind}) that is not opened here. Read it"),
+    });
 
     let mut known = false;
     for b in said.binders.iter().filter(|b| b.names || b.opens.is_some()) {
@@ -320,9 +326,9 @@ fn assumptions(report: &Report, price: &str) -> String {
 
     let reached = |name: &str| report.closure.iter().any(|c| c.name == name);
     row("machine", if reached("Tarn.EVM.Runs") {
-        "Tarn.EVM, which has no gas and names no fork"
+        "reaches Tarn.EVM.Runs, a run of the model, which has no gas and names no fork"
     } else {
-        "not Tarn.EVM: the statement does not reach Tarn.EVM.Runs"
+        "does not reach Tarn.EVM.Runs: the statement is about no run of bytecode in the model"
     });
     for (fork, by) in &report.forks {
         let title = if fork == "fusaka" { " (Osaka)" } else { "" };
@@ -656,7 +662,7 @@ mod tests {
         let mut json = serde_json::json!({
             "claim": at("f", "theorem"), "statement": "", "modules": [], "closure": [at("Tarn.EVM.Runs", "def")],
             "axioms": [at("Classical.choice", "axiom"), at("own", "axiom"), at("Quot.sound", "axiom"), at("propext", "axiom")],
-            "said": { "head": "Tarn.EVM.Runs", "names": false, "binders": [
+            "said": { "head": ["Tarn.EVM.Runs", "def"], "names": false, "binders": [
                 binder("cd", false, false, None, serde_json::Value::Null),
                 binder("pin", true, true, None, serde_json::json!({ "hex": "a1", "at": "161",
                     "parts": [literal(3, "102"), { "text": "data", "bytes": null }] })),
@@ -673,12 +679,12 @@ mod tests {
         for line in [
             "  for every   cd : A B",
             "  premise     pin : A B",
-            "  concludes   Tarn.EVM.Runs",
+            "  concludes   Tarn.EVM.Runs, a definition (def) that is not opened here. Read it",
             &format!("  code        at 0x{:0>40}: bytesOf (3 bytes, SHA-256 {}) ++ data, by pin", "a1", hash(&[0, 1, 2])),
             &format!("  code        at cd.self: bytesOf (1 bytes, SHA-256 {}), by cut", hash(&[2])),
             "  code        odd says something else of codeAt than one code at one address. Read it",
             "  code        deep says something of codeAt in Setup. Read that definition",
-            "  machine     Tarn.EVM, which has no gas and names no fork",
+            "  machine     reaches Tarn.EVM.Runs, a run of the model, which has no gas and names no fork",
             "  fork        fusaka (Osaka) of EthLib, given by the statement itself",
             "  fork        glamsterdam of EthLib, named by Good, a definition under the statement",
             "  price fork  P",
@@ -691,10 +697,11 @@ mod tests {
             { "name": "fork", "type": FORK, "premise": false, "names": false, "opens": null, "code": null }] });
         (json["forks"], json["closure"], json["axioms"]) = (serde_json::json!([]), serde_json::json!([at(FORK, "inductive")]), serde_json::json!([]));
         let said = say(&json);
-        for part in ["the conclusion says something of codeAt", "not Tarn.EVM", "any of EthLib that the premises allow: fork", "  axioms      []\n"] {
+        for part in ["the conclusion says something of codeAt", "  machine     does not reach Tarn.EVM.Runs", "any of EthLib that the premises allow: fork", "  axioms      []\n"] {
             assert!(said.contains(part), "{part}\n{said}");
         }
-        json["said"] = serde_json::json!({ "head": "Eq", "names": false, "binders": [] });
+        json["said"] = serde_json::json!({ "head": ["Eq", "inductive"], "names": false, "binders": [] });
+        assert!(say(&json).lines().any(|l| l == "  concludes   Eq"));
         assert!(say(&json).contains("  code        no premise says") && say(&json).contains("none given, though"));
         json["closure"] = serde_json::json!([]);
         assert!(say(&json).contains("the statement reaches no fork of EthLib"));

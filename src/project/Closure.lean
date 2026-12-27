@@ -102,15 +102,47 @@ def resolve (claims : List (Name × List Name)) : CoreM (Environment × TheoremV
   | [] => throwError "no theorem of that name in {claims.map (·.1)}"
   | many => throwError "the name can stand for each of {many.map fun (_, m, c) => (m, c.name)}"
 
-/-- Whether `e` is `f` of `arity` arguments whose last or, for an operator,
-    fourth is an instance of Lean's own. With another one it may mean anything
-    and is shown as it is. -/
-def usual (env : Environment) (e : Expr) (f : Name) (arity : Nat) : Bool :=
-  e.isAppOfArity f arity && e.getAppArgs[min 3 (arity - 1)]!.getUsedConstants.all fun n =>
-    (env.getModuleIdxFor? n).any fun i => env.header.moduleNames[i.toNat]!.getRoot == `Init
+/-- What Lean's notation makes of a number, of `++` of lists and of `%` and `^`
+    of numbers. -/
+inductive Notation where
+  | number (n : Nat)
+  | append (l r : Expr)
+  | mod (l r : Expr)
+  | pow (l r : Expr)
 
-def number? (env : Environment) (e : Expr) : Option Nat :=
-  e.rawNatLit? <|> if usual env e ``OfNat.ofNat 3 then e.nat? else none
+/-- `e` as such a notation, if its instance is the very one that Lean has for
+    it. Any other, a variable included, may mean something else. -/
+def notation? (e : Expr) : Option Notation :=
+  let of (i : Expr) (f : Name) (arity : Nat) := i.isAppOfArity f arity
+  match e.consumeMData.getAppFnArgs with
+  | (``OfNat.ofNat, #[_, n, i]) => do
+    guard (of i ``instOfNatNat 1 && i.appArg! == n)
+    return .number (← n.rawNatLit?)
+  | (``HAppend.hAppend, #[_, _, _, i, l, r]) => do
+    guard (of i ``instHAppendOfAppend 2 && of i.appArg! ``List.instAppend 1)
+    return .append l r
+  | (``HMod.hMod, #[_, _, _, i, l, r]) => do
+    guard (of i ``instHMod 2 && i.appArg!.isConstOf ``Nat.instMod)
+    return .mod l r
+  | (``HPow.hPow, #[_, _, _, i, l, r]) => do
+    guard (of i ``instHPow 3 && of i.appArg! ``instPowNat 2 && i.appArg!.appArg!.isConstOf ``instNatPowNat)
+    return .pow l r
+  | _ => none
+
+/-- `e` as Lean prints it. With one of these four at another instance in it,
+    every argument is printed: the short form would leave the instance out. -/
+def term (e : Expr) : MetaM String := do
+  let other (s : Expr) := match s.getAppFnArgs with
+    | (``OfNat.ofNat, #[_, _, _]) | (``HAppend.hAppend, #[_, _, _, _, _, _])
+    | (``HMod.hMod, #[_, _, _, _, _, _]) | (``HPow.hPow, #[_, _, _, _, _, _]) => (notation? s).isNone
+    | _ => false
+  let whole := (e.find? other).isSome
+  withOptions (fun o => if whole then o.setBool `pp.explicit true else o) do return toString (← ppExpr e)
+
+def number? (e : Expr) : Option Nat :=
+  e.rawNatLit? <|> match notation? e with
+    | some (.number n) => some n
+    | _ => none
 
 /-- The bytes that `e` stands for, if it is `Tarn.bytesOf` of two literals or a
     constant defined as that. An irreducible one is opened too. -/
@@ -118,37 +150,39 @@ partial def bytes? (env : Environment) (e : Expr) : Option (Nat × Nat) :=
   match e.consumeMData with
   | .const n _ => (env.find? n).bind (·.value?) |>.bind (bytes? env)
   | e => if e.isAppOfArity `Tarn.bytesOf 2 then
-      return (← number? env e.appFn!.appArg!, ← number? env e.appArg!) else none
+      return (← number? e.appFn!.appArg!, ← number? e.appArg!) else none
 
 /-- The terms that `++` puts one after another. -/
-partial def pieces (env : Environment) (e : Expr) : List Expr :=
-  if usual env e ``HAppend.hAppend 6 then pieces env e.appFn!.appArg! ++ pieces env e.appArg! else [e]
+partial def pieces (e : Expr) : List Expr :=
+  match notation? e with
+  | some (.append l r) => pieces l ++ pieces r
+  | _ => [e]
 
 /-- An address as its source writes it. The notation of the package is not
     loaded, and `%` and `^` are what an address is made with. -/
-partial def address (env : Environment) (e : Expr) : MetaM String := do
-  let infix_ (op : String) := return s!"{← address env e.appFn!.appArg!} {op} {← address env e.appArg!}"
-  if usual env e ``HMod.hMod 6 then infix_ "%"
-  else if usual env e ``HPow.hPow 6 then infix_ "^"
-  else toString <$> ppExpr e
+partial def address (e : Expr) : MetaM String := do
+  match notation? e with
+  | some (.mod l r) => return s!"{← address l} % {← address r}"
+  | some (.pow l r) => return s!"{← address l} ^ {← address r}"
+  | _ => term e
 
 /-- `chain.codeAt addr = code`, as the address and the pieces of the code. -/
 def codeOf (env : Environment) (type : Expr) : MetaM (Option Json) := do
   let some (_, l, r) := type.consumeMData.eq? | return none
   unless l.isAppOfArity `Tarn.Chain.codeAt 2 do return none
-  let parts ← (pieces env r).mapM fun e => do
+  let parts ← (pieces r).mapM fun e => do
     let known := (bytes? env e).map fun (len, n) =>
       Json.mkObj [("length", toJson len), ("number", toJson (String.ofList (Nat.toDigits 16 n)))]
-    let text ← if e.isConst || known.isNone then toString <$> ppExpr e else pure "bytesOf"
+    let text ← if e.isConst || known.isNone then term e else pure "bytesOf"
     return Json.mkObj [("text", toJson text), ("bytes", toJson known)]
   let addr := l.appArg!
-  let hex := (number? env addr).map fun n => String.ofList (Nat.toDigits 16 n)
-  return Json.mkObj [("hex", toJson hex), ("at", toJson (← address env addr)), ("parts", toJson parts)]
+  let hex := (number? addr).map fun n => String.ofList (Nat.toDigits 16 n)
+  return Json.mkObj [("hex", toJson hex), ("at", toJson (← address addr)), ("parts", toJson parts)]
 
 /-- What stands before the last arrow of the statement, one entry a binder.
     `names` is whether a premise says `codeAt` itself, and `opens` the constant
     that does where only a definition under the premise says it. -/
-def binders (env : Environment) (type : Expr) : MetaM Json :=
+def binders (env : Environment) (classes : NameSet) (type : Expr) : MetaM Json :=
   forallTelescope type fun xs body => do
     let says (e : Expr) := e.getUsedConstants.contains `Tarn.Chain.codeAt
     let mut out := #[]
@@ -163,7 +197,7 @@ def binders (env : Environment) (type : Expr) : MetaM Json :=
       let code ← if premise then codeOf env decl.type else pure none
       out := out.push (Json.mkObj [("name", toJson (toString (← ppExpr x))), ("type", toJson (toString (← ppExpr decl.type))),
         ("premise", toJson premise), ("names", toJson names), ("opens", toJson opens), ("code", toJson code)])
-    let head := body.getAppFn.constName?.map shown
+    let head := (body.consumeMData.getAppFn.constName?.bind env.find?).map fun c => #[shown c.name, kind env classes c]
     return Json.mkObj [("binders", toJson out), ("head", toJson head), ("names", toJson (says body))]
 
 /-- The forks of EthLib that the statement names: what it, or a definition
@@ -229,7 +263,7 @@ def run (claims : List (Name × List Name)) : MetaM Unit := do
     modules := modules.push (Json.mkObj [("name", toJson m.toString), ("olean", toJson path.toString), ("core", toJson core)])
   let statement ← withEnv env <| withOptions (Std.Format.format.width.set · 100) do return toString (← ppExpr thm.type)
   let (said, at_) ← withEnv env <| withOptions (Std.Format.format.width.set · 100) do
-    return (← binders env thm.type, ← forks env thm.name thm.type)
+    return (← binders env classes thm.type, ← forks env thm.name thm.type)
   let rows (cs : Array (ConstantInfo × Name)) := cs.mapM fun (c, by_) => row env classes c by_
   let report := Json.mkObj [("claim", ← row env classes (.thmInfo thm) .anonymous), ("statement", toJson statement),
     ("said", said), ("forks", toJson (at_.map fun (fork, by_) => #[fork, by_])),
