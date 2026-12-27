@@ -228,12 +228,14 @@ fn added(a: &[(Key, i128)], b: &[(Key, i128)], mut each: impl FnMut(Key, i128) -
     }
 }
 
-/// A sum that was tried: its mark, and where its terms are in `Search::nets`.
+/// A sum that was tried: its mark, where its terms are in `Search::nets`, and
+/// how many bounds could still be added to it.
 #[derive(Clone, Copy)]
 struct Net {
     mark: u128,
     start: usize,
     end: usize,
+    depth: u32,
 }
 
 /// The search for known bounds that add up to one that is asked for. A sum is
@@ -252,19 +254,34 @@ pub(super) struct Search<'c, 'g> {
     nets: Terms,
     /// The sum that is being made.
     scratch: Terms,
+    /// A sum was dropped that more bounds could be added to than when it was
+    /// tried.
+    hidden: bool,
+    /// Whether such a sum is gone on from.
+    again: bool,
 }
 
 impl<'c, 'g> Search<'c, 'g> {
     pub(super) fn new(ctx: &'c Ctx<'g>, hyps: bool, late: bool) -> Self {
-        Search { ctx, hyps, late, left: ctx.budget, used: Vec::new(), seen: HashTable::new(), nets: Terms::new(), scratch: Terms::new() }
+        Search { ctx, hyps, late, left: ctx.budget, used: Vec::new(), seen: HashTable::new(), nets: Terms::new(), scratch: Terms::new(), hidden: false, again: false }
+    }
+
+    /// `run` once more, after one that did not show `goal`, where a long way to
+    /// a sum hid what a shorter one reaches. It has the work that is left. What
+    /// the first finds stays as it is, and costs no more.
+    pub(super) fn rerun(&mut self, goal: &Terms, depth: u32) -> bool {
+        self.again = true;
+        self.seen.clear();
+        self.nets.clear();
+        self.hidden && self.run(goal, depth)
     }
 
     /// Whether `goal` is shown by at most `depth` bounds, which go to `used`.
     pub(super) fn run(&mut self, goal: &Terms, depth: u32) -> bool {
         self.nets.extend_from_slice(goal);
         self.nets.iter().all(|(_, v)| *v <= 0) || {
-            let net = Net { mark: mark(&self.nets), start: 0, end: self.nets.len() };
-            depth > 0 && self.fresh(net) && self.step(net, depth)
+            let net = Net { mark: mark(&self.nets), start: 0, end: self.nets.len(), depth };
+            depth > 0 && self.fresh(net) && self.step(net)
         }
     }
 
@@ -277,8 +294,21 @@ impl<'c, 'g> Search<'c, 'g> {
         if !lost && self.left > 0 {
             let hash = |net: &Net| (net.mark >> 64) as u64 ^ net.mark as u64;
             let same = |old: &Net| old.mark == net.mark && self.nets[old.start..old.end] == *terms;
-            if let Entry::Vacant(place) = self.seen.entry(hash(&net), same, hash) {
-                place.insert(net);
+            let new = match self.seen.entry(hash(&net), same, hash) {
+                Entry::Vacant(place) => {
+                    place.insert(net);
+                    true
+                }
+                Entry::Occupied(mut old) => {
+                    let deeper = old.get().depth < net.depth;
+                    self.hidden |= deeper;
+                    if deeper && self.again {
+                        *old.get_mut() = net;
+                    }
+                    deeper && self.again
+                }
+            };
+            if new {
                 self.left -= 1;
                 crate::effort::sum();
                 return true;
@@ -290,7 +320,7 @@ impl<'c, 'g> Search<'c, 'g> {
 
     /// Goes on from a sum with a term above zero: each bound that lowers one
     /// of them is added in turn.
-    fn step(&mut self, net: Net, depth: u32) -> bool {
+    fn step(&mut self, net: Net) -> bool {
         let ctx = self.ctx;
         let terms = &self.nets[net.start..net.end];
         let above = terms.iter().filter(|(_, v)| *v > 0).count();
@@ -323,13 +353,13 @@ impl<'c, 'g> Search<'c, 'g> {
                 self.used.push(at);
                 return true;
             }
-            if depth == 1 || self.left == 0 {
+            if net.depth == 1 || self.left == 0 {
                 continue;
             }
             let Some(next) = self.add(net, d) else { continue };
             if self.fresh(next) {
                 self.used.push(at);
-                if self.step(next, depth - 1) {
+                if self.step(next) {
                     return true;
                 }
                 self.used.pop();
@@ -354,7 +384,7 @@ impl<'c, 'g> Search<'c, 'g> {
             self.nets.extend_from_slice(&sum);
         }
         self.scratch = sum;
-        fits.then(|| Net { mark: net.mark.wrapping_add(d.mark), start, end: self.nets.len() })
+        fits.then(|| Net { mark: net.mark.wrapping_add(d.mark), start, end: self.nets.len(), depth: net.depth - 1 })
     }
 
     /// Prefer a bound that reaches what is asked for in one or two steps.

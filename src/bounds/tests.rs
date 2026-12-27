@@ -36,13 +36,17 @@ fn inside(f: &crate::arrays::Flat, unit: usize) -> usize {
 }
 
 /// The search as it is meant, on whole sums and with no regard for time. It
-/// gives the bounds used, and counts the sums in `tried`.
+/// gives the bounds used, and has in `tried` each sum with how many bounds
+/// could still be added to it. A sum that comes back with more is gone on from
+/// where `again` says so.
 struct Plain<'c, 'g> {
     ctx: &'c Ctx<'g>,
     hyps: bool,
     late: bool,
     left: u32,
-    tried: Vec<Lin>,
+    tried: Vec<(Lin, u32)>,
+    again: bool,
+    hidden: bool,
 }
 
 impl Plain<'_, '_> {
@@ -62,11 +66,17 @@ impl Plain<'_, '_> {
         let hot = self.ctx.hot;
         let mut above = net.iter().filter(|(_, v)| **v > 0).map(|(k, _)| *k);
         let Some(key) = (if hot { above.next_back() } else { above.next() }) else { return Some(vec![]) };
-        if hot && net.keys().eq([&Key::ONE]) || depth == 0 || self.left == 0 || self.tried.contains(net) {
+        if hot && net.keys().eq([&Key::ONE]) || depth == 0 || self.left == 0 {
             return None;
         }
+        if let Some(most) = self.tried.iter().filter(|(sum, _)| sum == net).map(|t| t.1).max() {
+            self.hidden |= most < depth;
+            if most >= depth || !self.again {
+                return None;
+            }
+        }
         self.left -= 1;
-        self.tried.push(net.clone());
+        self.tried.push((net.clone(), depth));
         let of_sum = |at: usize| matches!(self.ctx.from[at], Some((Why::AddDown(..), _)));
         let meets = |at: usize| self.delta(at).iter().any(|(k, v)| *v > 0 && net.get(k).is_some_and(|x| *x < 0));
         let mut next = self.lowering(key);
@@ -116,10 +126,16 @@ fn the_search_finds_and_counts_what_a_plain_one_does() {
         seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
         (seed >> 33) % n
     };
-    let (mut found, mut spent) = (0, 0);
-    for round in 0..3000 {
+    let (mut found, mut spent, mut again) = (0, 0, 0);
+    for round in 0..4500 {
+        // Every third has single quantities alone, so that more than one way
+        // leads to a sum.
+        let single = round % 3 == 0;
         let side = |roll: &mut dyn FnMut(u64) -> u64| {
             let qty = |kind, x| [Qty::Node(x), Qty::Len(x), Qty::Ghost(x)][kind as usize];
+            if single {
+                return Side { k: 0, ts: vec![(Qty::Node(roll(9) as u32), 1)] };
+            }
             let mut side = Side::num(match roll(40) { 0 => i128::MAX as u128, k => k as u128 % 5 });
             for _ in 0..roll(3) {
                 side.ts.push((qty(roll(3), roll(3) as u32), 1 + roll(2)));
@@ -129,7 +145,7 @@ fn the_search_finds_and_counts_what_a_plain_one_does() {
         let mut ctx = Ctx::new(&g, None, &[]);
         ctx.hot = round % 2 == 0;
         ctx.budget = [8, 48, 256, 20_000][roll(4) as usize];
-        for x in 0..4 + roll(12) as u32 {
+        for x in 0..4 + roll(12) as u32 + if single { 8 } else { 0 } {
             let b = Bound::Le(side(&mut roll), side(&mut roll));
             let why = match roll(8) {
                 0 => { ctx.hyp(b); continue }
@@ -147,20 +163,78 @@ fn the_search_finds_and_counts_what_a_plain_one_does() {
         let (hyps, late, depth) = (roll(4) > 0, roll(2) == 0, 2 + roll(5) as u32);
 
         // Act
-        let mut plain = Plain { ctx: &ctx, hyps, late, left: ctx.budget, tried: vec![] };
-        let expected = plain.search(&goal, depth);
+        let mut plain = Plain { ctx: &ctx, hyps, late, left: ctx.budget, tried: vec![], again: false, hidden: false };
+        let first = plain.search(&goal, depth);
+        let mut sums = plain.tried.len();
+        let second = (first.is_none() && plain.hidden).then(|| {
+            plain.again = true;
+            plain.tried.clear();
+            let used = plain.search(&goal, depth);
+            sums += plain.tried.len();
+            used
+        }).flatten();
+        again += usize::from(second.is_some());
+        let expected = first.or(second);
         let before = crate::effort::done().sums;
         let mut search = Search::new(&ctx, hyps, late);
-        let got = search.run(&goal.into_iter().collect::<Terms>(), depth).then_some(search.used);
+        let goal: Terms = goal.into_iter().collect();
+        let got = (search.run(&goal, depth) || search.rerun(&goal, depth)).then_some(search.used);
 
         // Assert
         assert_eq!(got, expected, "round {round}");
-        assert_eq!(crate::effort::done().sums - before, plain.tried.len() as u64, "round {round}");
+        assert_eq!(crate::effort::done().sums - before, sums as u64, "round {round}");
         found += usize::from(got.is_some_and(|used| used.len() > 1));
         spent += usize::from(plain.left == 0);
     }
-    // The rounds reach a proof of several bounds, and the end of the budget.
-    assert!(found > 100 && spent > 100, "{found} {spent}");
+    // The rounds reach a proof of several bounds, the end of the budget and a
+    // proof that the first search hid.
+    assert!(found > 100 && spent > 100 && again > 0, "{found} {spent} {again}");
+}
+
+#[test]
+fn a_long_way_to_a_sum_does_not_hide_what_a_short_one_reaches() {
+    // Arrange: 0 is below 10 at once and through 1 to 7, and 10 below 12
+    // through 11. After the long way one more bound may be added, not two.
+    let g = parse("U 0\nO 0\n").graph;
+    let node = |x: u32| Side { k: 0, ts: vec![(Qty::Node(x), 1)] };
+    let long = [(0, 1), (1, 2), (2, 3), (3, 4), (4, 5), (5, 6), (6, 7), (7, 10)];
+    let short = [(0, 10)];
+    let rest = [(10, 11), (11, 12)];
+    for order in [[&long[..], &short, &rest], [&short, &long, &rest]] {
+        let mut ctx = Ctx::new(&g, None, &[]);
+        ctx.hot = false;
+        for &(l, r) in order.into_iter().flatten() {
+            ctx.add(Bound::Le(node(l), node(r)), Why::AddUp(0), vec![]);
+        }
+
+        // Act
+        let uses = ctx.prove(&node(0), &node(12));
+
+        // Assert: the three bounds of the short way, each once.
+        let used = uses.map(|uses| uses.iter().map(|&(at, n)| (ctx.known[at].clone(), n)).collect::<Vec<_>>());
+        let way = [(0, 10), (10, 11), (11, 12)].map(|(l, r)| (Bound::Le(node(l), node(r)), 1));
+        assert_eq!(used, Some(way.to_vec()), "{order:?}");
+    }
+}
+
+#[test]
+fn a_chain_of_any_length_is_followed_no_deeper_than_the_search_goes() {
+    // Arrange: each of 20,000 quantities is below the next.
+    let g = parse("U 0\nO 0\n").graph;
+    let node = |x: u32| Side { k: 0, ts: vec![(Qty::Node(x), 1)] };
+    for (hot, most) in [(false, 9), (true, 14)] {
+        let mut ctx = Ctx::new(&g, None, &[]);
+        ctx.hot = hot;
+        for x in 0..20_000 {
+            ctx.add(Bound::Le(node(x), node(x + 1)), Why::AddUp(0), vec![]);
+        }
+
+        // Act: `guided` is no part of it without what is given.
+        let reached = |to: u32| ctx.prove_using(&node(0), &node(to), false).map(|uses| uses.len() as u32);
+
+        // Assert
+        assert_eq!([reached(most), reached(most + 1), reached(20_000)], [Some(most), None, None]);
+    }
 }
 
 #[test]
