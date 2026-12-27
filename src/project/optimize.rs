@@ -446,8 +446,8 @@ fn searches(bounded: bool) -> impl Iterator<Item = &'static str> {
 /// times those of their first trial where that did 16 million or more, and
 /// 110 million where it did less. The first trials set the sums: that of
 /// Broadcaster does 117 million, and no trial that wins over 12 million.
-/// A layout takes 20 to 250 ns and a sum 800, so a trial at the floor ends
-/// after 10 seconds to 4 minutes.
+/// A layout takes 20 to 250 ns and a sum about 130, so a trial at the
+/// floor ends after 10 seconds to 3 minutes.
 const LAYOUT_TIMES: u64 = 32;
 const LAYOUT_FLOOR: u64 = 1 << 29;
 const SUM_TIMES: u64 = 4;

@@ -1,4 +1,4 @@
-use super::linear::adjust;
+use super::linear::{lin_add, Lin, Search, Terms};
 use super::*;
 use crate::graph::parse;
 
@@ -35,19 +35,132 @@ fn inside(f: &crate::arrays::Flat, unit: usize) -> usize {
         .count()
 }
 
+/// The search as it is meant, on whole sums and with no regard for time. It
+/// gives the bounds used, and counts the sums in `tried`.
+struct Plain<'c, 'g> {
+    ctx: &'c Ctx<'g>,
+    hyps: bool,
+    late: bool,
+    left: u32,
+    tried: Vec<Lin>,
+}
+
+impl Plain<'_, '_> {
+    fn delta(&self, at: usize) -> Lin {
+        let Bound::Le(l, r) = &self.ctx.known[at] else { return Lin::new() };
+        let mut d = Lin::new();
+        lin_add(&mut d, r, 1).and_then(|_| lin_add(&mut d, l, -1)).unwrap();
+        d.retain(|_, v| *v != 0);
+        d
+    }
+
+    fn lowering(&self, key: Key) -> Vec<usize> {
+        (0..self.ctx.known.len()).filter(|&at| self.delta(at).get(&key).is_some_and(|v| *v < 0)).collect()
+    }
+
+    fn search(&mut self, net: &Lin, depth: u32) -> Option<Vec<usize>> {
+        let hot = self.ctx.hot;
+        let mut above = net.iter().filter(|(_, v)| **v > 0).map(|(k, _)| *k);
+        let Some(key) = (if hot { above.next_back() } else { above.next() }) else { return Some(vec![]) };
+        if hot && net.keys().eq([&Key::ONE]) || depth == 0 || self.left == 0 || self.tried.contains(net) {
+            return None;
+        }
+        self.left -= 1;
+        self.tried.push(net.clone());
+        let of_sum = |at: usize| matches!(self.ctx.from[at], Some((Why::AddDown(..), _)));
+        let meets = |at: usize| self.delta(at).iter().any(|(k, v)| *v > 0 && net.get(k).is_some_and(|x| *x < 0));
+        let mut next = self.lowering(key);
+        if hot {
+            next.sort_by_cached_key(|&at| {
+                let d = self.delta(at);
+                let near = || d.keys().any(|k| *k != key && *k != Key::ONE && self.lowering(*k).into_iter().any(meets));
+                let rank = match (&self.ctx.from[at], &self.ctx.known[at]) {
+                    (Some((Why::Num(..) | Why::Pick(_, _, true) | Why::Strict(..) | Why::Below(..), _)), _) => 0,
+                    _ if meets(at) => 1,
+                    _ if near() => 2,
+                    (_, Bound::Le(_, r)) if matches!(r.ts.first(), Some((Qty::Node(_), _))) => 3,
+                    _ => 4,
+                };
+                (rank, d.values().filter(|v| **v > 0).count())
+            });
+            let back = net.iter().rev().filter(|(_, v)| **v < 0).filter_map(|(k, _)| self.ctx.expand.get(k).copied());
+            next.splice(0..0, back.filter(|&at| self.late || !of_sum(at)).take(1).collect::<Vec<_>>());
+        }
+        next.retain(|&at| (self.hyps || self.ctx.from[at].is_some()) && (self.late || !of_sum(at)));
+        for at in next {
+            if self.left == 0 && self.ctx.budget < 20_000 {
+                break;
+            }
+            let mut sum = net.clone();
+            if self.delta(at).into_iter().all(|(k, v)| {
+                let e = sum.entry(k).or_default();
+                e.checked_add(v).map(|x| *e = x).is_some()
+            }) {
+                sum.retain(|_, v| *v != 0);
+                if let Some(mut used) = self.search(&sum, depth - 1) {
+                    used.insert(0, at);
+                    return Some(used);
+                }
+            }
+        }
+        None
+    }
+}
+
 #[test]
-fn backtracking_restores_sorted_terms_at_arithmetic_limits() {
-    let x = Key::Q(Qty::Node(2));
-    let y = Key::Q(Qty::Node(1));
-    let mut net = vec![(Key::One, i128::MAX), (x, 2)];
-    let before = net.clone();
-    adjust(&mut net, y, i128::MIN, false).unwrap();
-    adjust(&mut net, x, -2, false).unwrap();
-    assert_eq!(net, [(Key::One, i128::MAX), (y, i128::MIN)]);
-    assert!(adjust(&mut net, Key::One, 1, false).is_none());
-    adjust(&mut net, y, i128::MIN, true).unwrap();
-    adjust(&mut net, x, -2, true).unwrap();
-    assert_eq!(net, before);
+fn the_search_finds_and_counts_what_a_plain_one_does() {
+    // Arrange: bounds between a few quantities, some near the largest number.
+    let g = parse("U 0\nO 0\n").graph;
+    let mut seed = 7u64;
+    let mut roll = |n: u64| {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (seed >> 33) % n
+    };
+    let (mut found, mut spent) = (0, 0);
+    for round in 0..3000 {
+        let side = |roll: &mut dyn FnMut(u64) -> u64| {
+            let qty = |kind, x| [Qty::Node(x), Qty::Len(x), Qty::Ghost(x)][kind as usize];
+            let mut side = Side::num(match roll(40) { 0 => i128::MAX as u128, k => k as u128 % 5 });
+            for _ in 0..roll(3) {
+                side.ts.push((qty(roll(3), roll(3) as u32), 1 + roll(2)));
+            }
+            side
+        };
+        let mut ctx = Ctx::new(&g, None, &[]);
+        ctx.hot = round % 2 == 0;
+        ctx.budget = [8, 48, 256, 20_000][roll(4) as usize];
+        for x in 0..4 + roll(12) as u32 {
+            let b = Bound::Le(side(&mut roll), side(&mut roll));
+            let why = match roll(8) {
+                0 => { ctx.hyp(b); continue }
+                1 => Why::AddDown(x % 3, vec![]),
+                2 => Why::Num(x % 3, roll(2) == 0),
+                3 => Why::Made(x % 3, roll(2) == 0),
+                4 => Why::Below(0),
+                _ => Why::AddUp(x % 3),
+            };
+            ctx.add(b, why, vec![]);
+        }
+        let mut goal = Lin::new();
+        lin_add(&mut goal, &side(&mut roll), 1).and_then(|_| lin_add(&mut goal, &side(&mut roll), -1)).unwrap();
+        goal.retain(|_, v| *v != 0);
+        let (hyps, late, depth) = (roll(4) > 0, roll(2) == 0, 2 + roll(5) as u32);
+
+        // Act
+        let mut plain = Plain { ctx: &ctx, hyps, late, left: ctx.budget, tried: vec![] };
+        let expected = plain.search(&goal, depth);
+        let before = crate::effort::done().sums;
+        let mut search = Search::new(&ctx, hyps, late);
+        let got = search.run(&goal.into_iter().collect::<Terms>(), depth).then_some(search.used);
+
+        // Assert
+        assert_eq!(got, expected, "round {round}");
+        assert_eq!(crate::effort::done().sums - before, plain.tried.len() as u64, "round {round}");
+        found += usize::from(got.is_some_and(|used| used.len() > 1));
+        spent += usize::from(plain.left == 0);
+    }
+    // The rounds reach a proof of several bounds, and the end of the budget.
+    assert!(found > 100 && spent > 100, "{found} {spent}");
 }
 
 #[test]

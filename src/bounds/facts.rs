@@ -1,8 +1,10 @@
-use super::linear::{lin_add, WORD};
-use super::{base, fixed_value, root, small, Bound, Ctx, Key, Lin, Qty, Side, Uses, Why};
+use super::linear::{Delta, WORD};
+use super::{base, fixed_value, root, small, Bound, Ctx, Key, Qty, Side, Uses, Why};
 use crate::graph::{FGraph, FNode};
 use ruint::aliases::U256;
+use rustc_hash::FxHashMap;
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 impl<'a> Ctx<'a> {
     pub(super) fn new(g: &'a FGraph, ctr: Option<u32>, hyps: &[Bound]) -> Ctx<'a> {
@@ -11,9 +13,9 @@ impl<'a> Ctx<'a> {
             ctr,
             known: Vec::new(),
             deltas: Vec::new(),
-            reduce: HashMap::new(),
-            expand: HashMap::new(),
-            reducers: HashMap::new(),
+            reduce: FxHashMap::default(),
+            expand: FxHashMap::default(),
+            reducers: FxHashMap::default(),
             late: false,
             hot: false,
             word_bounds: false,
@@ -29,30 +31,26 @@ impl<'a> Ctx<'a> {
         ctx
     }
 
-    fn record(&mut self, b: Bound) {
+    fn record(&mut self, b: Bound, why: Option<&Why>) {
         let at = self.known.len();
-        let mut delta = Lin::new();
-        if let Bound::Le(l, r) = &b {
-            if lin_add(&mut delta, r, 1)
-                .and_then(|_| lin_add(&mut delta, l, -1))
-                .is_some()
-            {
-                delta.retain(|_, v| *v != 0);
-                for (&key, &v) in &delta {
-                    if v < 0 {
-                        self.reducers.entry(key).or_default().push(at);
-                    }
-                }
-            }
+        let delta = Delta::new(&b, why);
+        for key in delta.lowers() {
+            self.reducers.entry(key).or_default().push(at);
         }
-        self.deltas.push(delta);
+        self.deltas.push(Rc::new(delta));
         self.index.insert(b.clone(), at);
         self.known.push(b);
     }
 
+    /// The bound at `at` is the one to replace `key` by, from above or below.
+    fn leads(&mut self, above: bool, key: Key, at: usize) {
+        let map = if above { &mut self.reduce } else { &mut self.expand };
+        map.insert(key, at);
+    }
+
     pub(super) fn hyp(&mut self, b: Bound) {
         if !self.index.contains_key(&b) {
-            self.record(b);
+            self.record(b, None);
             self.from.push(None);
         }
     }
@@ -61,7 +59,7 @@ impl<'a> Ctx<'a> {
         if let Some(&at) = self.index.get(&b) {
             return at;
         }
-        self.record(b);
+        self.record(b, Some(&why));
         if self.hot {
             let at = self.known.len() - 1;
             match why {
@@ -70,7 +68,7 @@ impl<'a> Ctx<'a> {
                 | Why::AddUp(x)
                 | Why::Num(x, true)
                 | Why::Pick(_, x, true) => {
-                    self.reduce.insert(Key::Q(Qty::Node(x)), at);
+                    self.leads(true, Key::of(Qty::Node(x)), at);
                 }
                 Why::MulDown(x, _)
                 | Why::SubDown(x, ..)
@@ -78,16 +76,9 @@ impl<'a> Ctx<'a> {
                 | Why::AddDown(x, _)
                 | Why::Num(x, false)
                 | Why::Pick(_, x, false) => {
-                    self.expand.insert(Key::Q(Qty::Node(x)), at);
+                    self.leads(false, Key::of(Qty::Node(x)), at);
                 }
-                Why::Made(x, up) => {
-                    let map = if up {
-                        &mut self.reduce
-                    } else {
-                        &mut self.expand
-                    };
-                    map.insert(Key::Q(Qty::Len(x)), at);
-                }
+                Why::Made(x, up) => self.leads(up, Key::of(Qty::Len(x)), at),
                 _ => {}
             }
         }
@@ -561,7 +552,7 @@ impl<'a> Ctx<'a> {
                                 vec![],
                             );
                             if self.hot {
-                                self.expand.insert(Key::Q(Qty::Len(x)), alias);
+                                self.leads(false, Key::of(Qty::Len(x)), alias);
                             }
                         } else if let FNode::ANew(n, _) = self.g.nodes[x as usize] {
                             self.add(

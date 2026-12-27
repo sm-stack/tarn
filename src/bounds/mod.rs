@@ -41,11 +41,13 @@ mod prove;
 mod tests;
 
 use finder::find_with;
-use linear::{Key, Lin};
+use linear::{Delta, Key};
 
 use crate::graph::{Body, FGraph, FNode, Requirement};
 use ruint::aliases::U256;
+use rustc_hash::FxHashMap;
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
 pub enum Qty {
@@ -235,10 +237,10 @@ struct Ctx<'a> {
     known: Vec<Bound>,
     // Cached once per premise. Only a negative coefficient can cancel
     // the next outstanding term. Keep insertion order for replay.
-    deltas: Vec<Lin>,
-    reduce: HashMap<Key, usize>,
-    expand: HashMap<Key, usize>,
-    reducers: HashMap<Key, Vec<usize>>,
+    deltas: Vec<Rc<Delta>>,
+    reduce: FxHashMap<Key, usize>,
+    expand: FxHashMap<Key, usize>,
+    reducers: FxHashMap<Key, Vec<usize>>,
     late: bool,
     hot: bool,
     word_bounds: bool,
