@@ -44,8 +44,8 @@ fn audit_rejects_hidden_tokens_and_shadow_declarations() {
 #[test]
 fn stateful_statement_files_are_scanned() {
     let hole = concat!("sor", "ry");
-    for stem in ["Actions", "External", "Calls", "Answers", "Run", "ImageDef", "Recover", "Query", "Signed", "Ghost"] {
-        let name = format!("Tx/{stem}.lean");
+    for &(stem, ..) in pins::TX.iter().filter(|p| p.2 == pins::Role::Statement) {
+        let name = format!("{stem}.lean");
         let good = fs::read_to_string(format!("formal/Tarn/{name}")).unwrap();
         source::library(&name, &good).unwrap();
         for (added, token) in [
@@ -104,8 +104,8 @@ fn prelude_frontend_extensions_are_pinned() {
         "{imports}{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    for &(name, _) in pins::TX {
-        assert!(!pins::all().any(|&(stem, _)| stem == name), "duplicate pin {name}");
+    for &(name, ..) in pins::TX {
+        assert!(!pins::all().any(|&(stem, ..)| stem == name), "duplicate pin {name}");
     }
     // Exercise both direct and transitive edges, including a module with only attributes.
     for expected in ["Surface/Forward", "Surface/Helpers"] {
@@ -123,7 +123,7 @@ fn prelude_frontend_extensions_are_pinned() {
         if ["Surface/Read/", "Proof/", "Gen/"]
             .iter()
             .any(|dir| name.starts_with(dir))
-            || pins::all().any(|&(stem, _)| stem == name)
+            || pins::all().any(|&(stem, ..)| stem == name)
         {
             continue;
         }
@@ -170,7 +170,7 @@ fn audit_rejects_each_modified_pin_in_another_checkout() {
     for dir in ["Surface", "Tx", "Proof"] {
         fs::create_dir_all(formal.join("Tarn").join(dir)).unwrap();
     }
-    for &(name, _) in pins::all() {
+    for &(name, ..) in pins::all() {
         let path = format!("Tarn/{name}.lean");
         fs::copy(Path::new("formal").join(&path), formal.join(path)).unwrap();
     }
@@ -180,7 +180,7 @@ fn audit_rejects_each_modified_pin_in_another_checkout() {
     tarn(root, &["init", "client", "--local"], true);
     let dir = root.join("client");
     fs::write(dir.join("Tarn.toml"), "name = 'client'\ntarn_path = '..'\n").unwrap();
-    for &(name, _) in pins::all() {
+    for &(name, ..) in pins::all() {
         let file = formal.join(format!("Tarn/{name}.lean"));
         let original = fs::read_to_string(&file).unwrap();
         fs::write(&file, format!("{original}\n-- altered\n")).unwrap();
@@ -347,7 +347,7 @@ fn audit_rejects_reserved_roots() {
 #[test]
 fn tx_frontend_extensions_are_pinned() {
     let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
-    for &(stem, _) in pins::all() {
+    for &(stem, ..) in pins::all() {
         let source = fs::read_to_string(format!("formal/Tarn/{stem}.lean")).unwrap();
         assert!(
             !source.contains(concat!("Tx", "Proto")),
@@ -378,7 +378,7 @@ fn tx_frontend_extensions_are_pinned() {
     assert!(!imports.lines().any(|name| name == "Tx/Timer"));
     for name in imports.lines() {
         // No proof-directory exemption. Check the entire transitive closure.
-        if pins::all().chain(pins::TX).any(|&(stem, _)| stem == name) {
+        if pins::all().chain(pins::TX).any(|&(stem, ..)| stem == name) {
             continue;
         }
         let path = format!("formal/Tarn/{name}.lean");

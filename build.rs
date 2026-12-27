@@ -7,7 +7,7 @@ mod pins;
 mod bridge_digest;
 
 fn main() {
-    for &(name, expected) in pins::all().chain(pins::TX) {
+    for &(name, expected, _) in pins::all().chain(pins::TX) {
         let path = format!("formal/Tarn/{name}.lean");
         println!("cargo:rerun-if-changed={path}");
         let hash = Sha256::digest(fs::read(&path).expect("read pinned Tarn source"));

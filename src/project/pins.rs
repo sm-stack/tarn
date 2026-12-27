@@ -1,368 +1,475 @@
 //! Reviewed files relative to formal/Tarn. Shared by the build and audit.
+use Role::*;
 
-pub const CORE: &[(&str, &str)] = &[
+/// What the audit does with the text of a pinned file besides its hash. A
+/// file that a statement or a Spec says something with is scanned, unless it
+/// defines elaborators, as Tx/Immutable and Tx/Constructor do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Role {
+    /// Scanned by `source::library`.
+    Statement,
+    /// Ordinary definitions and nothing else. Scanned by `source::unpinned`,
+    /// as an import without a pin is: no instance and no attribute.
+    Plain,
+    /// Elaborators and proof production. The hash is all it has.
+    HashOnly,
+}
+
+/// Name, SHA-256 and role. The lists of the build and the audit all come from
+/// here. The test of the roles in audit.rs also names each scanned file of Tx.
+pub type Pin = (&'static str, &'static str, Role);
+
+pub const CORE: &[Pin] = &[
     (
         "Lang",
         "7ab1e775b0ae2dc523ac8dfd69186f3d1917471c88dca171ae938a6fb04f2020",
+        Statement,
     ),
     (
         "Plain",
         "a05764acaf374f76e1338038bef023cf31a53783720ab44f64f7bc8b7eb26dbd",
+        Statement,
     ),
     (
         "Tx/Tree",
         "418eef4ff2fff0d9dcc98b9b3582ecd29a240e6b8de51dac81ffd4b179887875",
+        Statement,
     ),
     (
         "Machine",
         "4ffa4897bc0cc02c276f318411b09396534c352519b687e6af374fd9580eab6b",
+        Statement,
     ),
     (
         "Check",
         "44af97142eb43edb1f25cd621c3b0496d695b012b0a0915c80e275952476dd3b",
+        Statement,
     ),
     (
         "Core",
         "385f3b51434c044f15eec26e92759508576ce86c973f1c93a5b97bebc2c05112",
+        Statement,
     ),
     (
         "DynamicReturnDef",
         "f5f1cbb8d65d42d0fe596c8ff0f4f7bc18e59a0f6e16358b38c16cdf6f2661f6",
+        Statement,
     ),
     (
         "IR",
         "ce755626f5125cc20052302dc30dcbe65291c952d2b60ad8db96f7918144beaf",
+        Statement,
     ),
     (
         "Proof/WordBounds",
         "3969b1d2cb3fb4d0bb9cda849452a60e68bc4d04e8d42c914e3bf4b29bd1a141",
+        Statement,
     ),
 ];
 
 // These files implement the elaborators prohibited in user source.
-pub const SURFACE: &[(&str, &str)] = &[
+pub const SURFACE: &[Pin] = &[
     (
         "Prelude",
         "ec8f6d0aada304d9452cd057d59f03a96065d43feac22055bf2582ff3cc81de8",
+        HashOnly,
     ),
     (
         "Precompiles",
         "f7d6c234e36744d63ab2c06b51d50e19fd6e25c966a58bb8a7bcdc1ede85624e",
+        HashOnly,
     ),
     (
         "Surface/Pure",
         "a4c019948d813958bf844cf8185df20f68534453e814d7ddfdbf9fa2c4e0b9d3",
+        HashOnly,
     ),
     (
         "Surface/Types",
         "2fec4dd72a6deeb0f4c45dbb9ff427191092578e2078c52841aa9b2923063c95",
+        HashOnly,
     ),
     (
         "Surface/Checked",
         "c206cd66f4d43d2e0ac5773dbecaef887a462744ffdac32414f13f8fa92ec929",
+        HashOnly,
     ),
     (
         "Surface/Do",
         "3a165a1d6583635176e6b4ad7a1ffc5649ebe8b60c4deaf7c06615325331a1a9",
+        HashOnly,
     ),
     (
         "Surface/For",
         "4fb1b19ebf0be8be7e2d6355d95f4d07bccb45c34edede60fd679dd22ff8c907",
+        HashOnly,
     ),
     (
         "Surface/PreludeSpec",
         "2b727e8ef807c1d62c0e441eecddcb316f0569da1c0f114d51cb0e27f0680c02",
+        HashOnly,
     ),
     (
         "Surface/PreludeABI",
         "8d74e1186caa5335db360f3132d9d1ece47b8ddb5e5a7e8247dc055f35ac1ede",
+        HashOnly,
     ),
     (
         "Surface/SurfaceAbi",
         "1e911f7c2949824beb9f79dea871503c0aa4605db3aad0d19abea19e13eb9da2",
+        HashOnly,
     ),
     (
         "Surface/Cursor",
         "9cb103a9e4e313d51a7a685bc671434beedad02026c33261646ca1aaacc32183",
+        HashOnly,
     ),
     (
         "Surface/StdDo",
         "c57f9ab233412b1eda354fbe6d2f90afe9a78b28705883a0913b723e533b004b",
+        HashOnly,
     ),
     (
         "Surface/Dispatch",
         "8c538308fd13afc7040dd0425a7c01d91b15ffae70429bc3447d9a7f503e1f05",
+        HashOnly,
     ),
     (
         "SolidityABI",
         "c09206f41062816c04091e7eb2ca74967e9230b4f026cbe0b68dd2a7740f5424",
+        HashOnly,
     ),
     (
         "Surface/Forward",
         "394bf719d5921af2b7be40974bfbfea68a39aae520d0c0a7d8ad0c3bb0b871d3",
+        HashOnly,
     ),
     (
         "Surface/Packed",
         "6674c48cd540b324fb16ab20fb429b96d79661842f74709154b4a436aa95b26b",
+        HashOnly,
     ),
     (
         "Surface/Buffer",
         "99560d2d8130aa8d0061511ad63b4f0034b7b4699d1ca9a4411353ef70fcf82f",
+        HashOnly,
     ),
     (
         "Surface/Table",
         "ef027697c23a3f948cdf4ab2f5ec3f9f094d331930fc108e668421a86207a7fd",
+        HashOnly,
     ),
     (
         "Surface/Helpers",
         "1493a0b5f02633a8aad900c3ce7b91d0b365e48c40a0226f43b0714cfa604d2f",
+        HashOnly,
     ),
     (
         "Surface/ByteSwap",
         "11d2850b406c24438eff0e042f20e5a4d864dfe8e22dab81a16728a5ea4ce740",
+        HashOnly,
     ),
 ];
 
-pub fn all() -> impl Iterator<Item = &'static (&'static str, &'static str)> {
+pub fn all() -> impl Iterator<Item = &'static Pin> {
     CORE.iter().chain(SURFACE)
 }
 
 // Additional pins checked at build time and by audit --tx only.
-pub const TX: &[(&str, &str)] = &[
+pub const TX: &[Pin] = &[
     (
         "Kernel",
         "b4e2c89d262dc1dd0e113bbb3805632ecf82bf2124d5fabeae63fab0493107f5",
+        HashOnly,
     ),
     (
         "Surface/DoArr",
         "d13e2955a47505383807ad9632e70359412f5620d1a5b59198b83df68fa4e81f",
+        HashOnly,
     ),
     (
         "Tx/Run",
         "7f0ba5761d057d5defb5622671b813c463299357d60ef24b2a74dca886859e92",
+        Statement,
     ),
     (
         "Tx/Lift",
         "227541374a388e2a99faa893814e81ab179cdd443119a8763708ed5929aed1db",
+        HashOnly,
     ),
     (
         "Tx/Answers",
         "3347bf42d484ae8fd337f6dcd6a280c64a82077148a704ba2f92ece2ba244428",
+        Statement,
     ),
     (
         "Tx/Ghost",
         "987a2f7b4ef2ab78f7fceb590a42a7b29f031153d7b608e345e92c866a1517b3",
+        Statement,
     ),
     (
         "Tx/Tables",
         "f5fffd11f0f6212642b294a874a6e308b4b5d2ea244c972ca81e0091100dfb42",
+        HashOnly,
     ),
     (
         "Tx/Schema",
         "9217ada9b4cfd361f16ca29da1f069599165d03a8081c5439d720f4d292edc89",
+        HashOnly,
     ),
     (
         "Tx/ImageDef",
         "9b0ef0f91b7e520cb0e734a460355bd7e8d91a5f6128d1d9737093fd708701f3",
+        Statement,
     ),
     (
         "Tx/Image",
         "7c9986a5d86a39b62ccb99a8278c299e57fae1c330b89998000a75f41195e7c5",
+        HashOnly,
     ),
     (
         "Tx/Immutable",
         "358322a7ed8e29e96916178958dc25eba8d55e9bd03dd3c75c53ffa0d1923fd5",
+        HashOnly,
     ),
     (
         "Tx/Piece",
         "fc75258d17b037aa8e8c18a66a5b23561e3d34bd91c482fd242678a9c05c6a16",
+        HashOnly,
     ),
     (
         "Tx/Graph",
         "8c43ad5540c00430f59e27d02f58f50192cf73419afddb79c488a2103982d441",
+        HashOnly,
     ),
     (
         "Tx/Boundary",
         "c163c9abe96300e708b1dc89dd924df4a4b15c8d3db03b3e04258e381fe59f8b",
+        HashOnly,
     ),
     (
         "Tx/Copy",
         "d3e37be180c8086895b61f505de3a9ece00c99bd7c98a92708ffc03e5e8bc656",
+        HashOnly,
     ),
     (
         "Tx/Control",
         "f36fe840a757c46af61c6fc6cdd4ca3a47e73ff943071714dcb0fb95ad6446e3",
+        HashOnly,
     ),
     (
         "Tx/Counted",
         "2e07c4866419678ddec9ea0fd1c1cc657be14e1d29186fd8b1f52fb5be321edc",
+        HashOnly,
     ),
     (
         "Tx/Buffer",
         "e78779b7d7b150b89008e47fb72c4506df443abfa19f1f8f0de6202c7e44f4da",
+        HashOnly,
     ),
     (
         "Tx/Flow",
         "ca8d10a0b30c000f8cf2c4d25770bd239ad8d22e5672301072953ed5946fe5ee",
+        HashOnly,
     ),
     (
         "Tx/Loop",
         "06936c700f80947ecb3fabbeb9e9f0273779a0689dfe23997f8eb19e562c8512",
+        HashOnly,
     ),
     (
         "Tx/Countdown",
         "62495caf471cf45e2dc28fa05e0421658f0f703c273070807b3fb28a3bd79680",
+        HashOnly,
     ),
     (
         "Tx/Recover",
         "e25ed43d81e1caace7116bfb55c47c35dca57f62a8ede31122a68769e1d890b4",
+        Statement,
     ),
     (
         "Tx/Create",
         "5a66ebee7278ed22232959a3d90325df56f10ceef4242157f92d373b38da3700",
+        HashOnly,
     ),
     (
         "Tx/Open",
         "59a6cc6157fc0ea62b2dc9c91c6dbe20dfd3df73d04692399ede6c75d6ea91ed",
+        HashOnly,
     ),
     (
         "Tx/Code",
         "76d955d83d12e8219f8c5b4da12f213bbf447ad37c95c824770a92ce5cb8efbd",
+        HashOnly,
     ),
     (
         "Tx/Turns",
         "73154b4e361c5e7729afa452eb563d67fd96d0bd6f728147ae0f9e83a325a4ad",
+        HashOnly,
     ),
     (
         "Tx/Actions",
         "aa7b95a35c10056c6cd58a0630335e80a0368a38827b6570fc9bfe800a9ccd2c",
+        Statement,
     ),
     (
         "Tx/Signed",
         "7e4c99ffe92099aa373135a4bc675cef113176fa531835ba9548d93c60697eb5",
+        Statement,
     ),
     (
         "Tx/Calls",
         "56aa561ba276079476aa049df64f1814904a3d4880b894bda433e9fa3c61a6ca",
+        Statement,
     ),
     (
         "Tx/Query",
         "fcc9339b5b196773520e324b856aab521e654d1a9d699fc24bc8a6ca14b2eccf",
+        Statement,
     ),
     (
         "Tx/Reenter",
         "7adc2c78d6cdaa2fb083246563f38fcc528617b54a211844855e5d2748108f1c",
+        HashOnly,
     ),
     (
         "Tx/Export",
         "3285e8637187e5ed99e162ce3c437b2da2c83ec47497e737061726186bd3db3f",
+        HashOnly,
     ),
     (
         "Tx/External",
         "c1a308637fa7a989d9efdfe792d90f6d58f834e492bb36963dbfe9f104862f35",
+        Statement,
     ),
     (
         "Tx/Constructor",
         "53c25af7db3cb3e2d375ed6f544b2e14c220926288bfcca7655c11397012205d",
+        HashOnly,
     ),
     (
         "Tx/Field",
         "8eb8fb7d0fe76ea0df99dcb1d73f958f264fd059c59b1d2e7e0be54015194d88",
+        Plain,
     ),
     (
         "Tx/Std",
         "1a067b9d82d9a3f057fb83fd10e633c33165cc1fe588c3a6b02a07c5def5627b",
+        Plain,
     ),
     (
         "Tx/Std/Ownable",
         "2f638678059b5c1d182b16137b8c65f90bf90361b2ae3e0a05a802ccd1ab7df0",
+        Plain,
     ),
     (
         "Tx/Std/ReentrancyGuard",
         "b889d4b7ad15353f376ea782a6429a85b1cfb8be9400ae16447ed52f60669c8c",
+        Plain,
     ),
     (
         "Tx/Std/SafeERC20",
         "6896a6a46bcf4a99a8aa93753ad96f6a7237e63ef33ca0b7bc31ddec358ecda0",
+        Plain,
     ),
     (
         "Tx/Dispatch",
         "58a7c169b541532f7708ac9806686867f7ae530451054877613b843f784d279d",
+        HashOnly,
     ),
     (
         "Tx/Reader",
         "34cf79e2207681b8f0b78852beb57f124ace868c3d062b722840debec04342ce",
+        HashOnly,
     ),
     (
         "Tx/Segments",
         "c33273ae4d7c0235b94afd9ac038094439839eb387f62bdc359d6942eafdcd63",
+        HashOnly,
     ),
     (
         "KernelProps",
         "1cfad868ffd697725b0957658437ab0e74e68813c54d6a46d203919372bcbf00",
+        HashOnly,
     ),
     (
         "Proof/AbiDispatch",
         "47b99e16766c66bc5ecfe94d26d559b9f6707647e66fc54c1e00a71dbf4ddfd9",
+        HashOnly,
     ),
     (
         "Proof/Build",
         "227bbca29fa6d0ba8464f68cd1795476612bb00daaabf80303c07e941476e69d",
+        HashOnly,
     ),
     (
         "Proof/Facts",
         "a8453bca808cc56c94055615bda06b549ec49c99027559ad1f4044b11ca2f45b",
+        HashOnly,
     ),
     (
         "Proof/Frame",
         "0babe233e6631520ecf7a15c05a4f09b68922d28e0005d82fb3c35a2d40461b4",
+        HashOnly,
     ),
     (
         "Proof/Lower",
         "296980e2b96317f6968cee1fd8aa4ce84b7f5203a07e9fe63a4efb436ee62cee",
+        HashOnly,
     ),
     (
         "Proof/Sound",
         "17ede932ed492a57f275ed1267d7a1038f0249fd2b420437513db521c8320ccd",
+        HashOnly,
     ),
     (
         "Surface/ArrPlain",
         "aeeb89e629f4d9a282ac12df56adde1652ef95be664f5e009b466874bd59cb60",
+        HashOnly,
     ),
     (
         "Surface/Export",
         "f0868a436da0f45fc1012f37b1072961c7635de5f4c25a680897690595728f5e",
+        HashOnly,
     ),
     (
         "Surface/Read/Base",
         "c57cff76c3a6417f0101640f24a85abe0b73888c86634a171bd991079e1c9f2c",
+        HashOnly,
     ),
     (
         "Surface/Read/Driver",
         "e9d5f8b062b49728c005ffec7e371d3900f864236bd061bf99f4f7e5491f63c6",
+        HashOnly,
     ),
     (
         "Surface/Read/Link",
         "ad5077e376414875faef59f511eaaf54bf4cf39734a0223053faaaa1e0e6e81c",
+        HashOnly,
     ),
     (
         "Surface/Read/Program",
         "0e1d22089c1ea309a924ac3e254460fb1172a76104571fd96ae9151ce2ebb9db",
+        HashOnly,
     ),
     (
         "Surface/Read/Reify",
         "4abda8272f2b623c677b8836f097593551a95cc455b58a421f5526c72a0e4895",
+        HashOnly,
     ),
     (
         "Surface/Read/StdDo",
         "ce5850e814e3e28993e6624fefa7a671005dd38242dd8e29b5e94201a2a40768",
+        HashOnly,
     ),
     (
         "Surface/Read/Transform",
         "f08546b59ba3b697507b875f33d44ef2800d04511a13e04e35f58a2abd40bef1",
+        HashOnly,
     ),
     (
         "Tx/Normalize",
         "cc234bc84039f00ca5a5ca3387f88920130293999b62664c2074388217b3f7ea",
+        HashOnly,
     ),
 ];
