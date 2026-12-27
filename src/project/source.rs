@@ -430,9 +430,13 @@ impl Lexer<'_> {
         // so could an instance of the library that is not in force.
         let operator = matches!(token, "infix" | "infixl" | "infixr" | "prefix" | "postfix");
         let enabled = self.attribute && matches!(token, "instance" | "default_instance");
+        // These change how the rest of a source is read: they add tokens, or
+        // make code of comments (`doc.verso`).
+        let reads = token.ends_with("_parser")
+            || matches!(token, "binder_predicate" | "declare_simp_like_tactic" | "verso");
         let extends = self.library
             && matches!(token, "instance" | "attribute" | "simproc" | "unif_hint" | "default_instance");
-        if operator || enabled || extends || PROHIBITED.contains(&token) {
+        if operator || enabled || reads || extends || PROHIBITED.contains(&token) {
             return self.refuse(at, &format!("prohibited Lean token {token}"));
         }
         Ok(())

@@ -1170,6 +1170,15 @@ mod tests {
     }
 
     #[test]
+    fn a_source_does_not_change_how_it_is_read() {
+        for token in ["term_parser", "leading_parser", "binder_predicate", "declare_simp_like_tactic"] {
+            refuses(token, &format!("prohibited Lean token {token}"));
+        }
+        refuses("set_option doc.verso true", "prohibited Lean token verso");
+        accepts("def parser := 1\ndef parser_state := 2");
+    }
+
+    #[test]
     fn literal_includes_leading_zeroes_and_exact_size() {
         let prefix = "@[irreducible] def code : _root_.List _root_.Nat := _root_.Tarn.bytesOf ";
         assert_eq!(literal(&format!("{prefix}2 0x0001")).unwrap(), [0, 1]);
