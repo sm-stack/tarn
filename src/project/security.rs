@@ -2104,7 +2104,7 @@ fn the_compilers_claims_are_all_under_pins() {
             assert_eq!(off_the_pins(&log), [""; 0], "{project} {claim}");
             // As the guards in the file say, and the price as the build has it.
             assert_eq!(granted(&log, "axioms"), ["[propext, Quot.sound]"], "{log}");
-            assert!(granted(&log, "machine")[0].starts_with("Tarn.EVM, "), "{log}");
+            assert!(granted(&log, "machine")[0].starts_with("reaches Tarn.EVM.Runs, "), "{log}");
             assert!(granted(&log, "price fork")[0].starts_with("Glamsterdam, 1530 gas"), "{log}");
             if (project, claim) == ("erc721", "Verified") {
                 let code = from_hex(fs::read_to_string("tests/erc721/formal/Witness.hex").unwrap().trim());
@@ -2148,6 +2148,15 @@ theorem pinned (ch : Chain) (pin : ch.codeAt 0xa1 = bytesOf 2 0x6001) (data : Li
     (own : ch.codeAt (7 % 2^160) = code ++ data) : ch.codeAt 0xa1 = ch.codeAt 0xa1 ∧ data = data := ⟨rfl, rfl⟩
 instance first : HAppend (List Nat) (List Nat) (List Nat) := ⟨fun a _ => a⟩
 theorem odd (ch : Chain) (_ : ch.codeAt 5 = code ++ code) : ch = ch := rfl
+theorem oddNumber (ch : Chain) (_ : ch.codeAt (@OfNat.ofNat Nat (nat_lit 5) ⟨7⟩) = bytesOf 1 1) : ch = ch := rfl
+theorem oddMod (ch : Chain) (_ : ch.codeAt (@HMod.hMod Nat Nat Nat ⟨fun a _ => a⟩ 7 5) = bytesOf 1 1) : ch = ch := rfl
+theorem oddAppend (ch : Chain) (_ : ch.codeAt 5 = @HAppend.hAppend _ _ _ ⟨fun a _ => a⟩ code code) : ch = ch := rfl
+theorem givenNumber [seven : OfNat Nat (nat_lit 5)] (ch : Chain) (_ : ch.codeAt (@OfNat.ofNat Nat (nat_lit 5) seven) = bytesOf 1 1) :
+    ch = ch := rfl
+theorem givenPow [pow : HPow Nat Nat Nat] (ch : Chain) (_ : ch.codeAt (@HPow.hPow _ _ _ pow 2 5) = bytesOf 1 1) :
+    ch = ch := rfl
+theorem givenAppend [app : Append (List Nat)] (ch : Chain)
+    (_ : ch.codeAt 5 = @HAppend.hAppend _ _ _ (@instHAppendOfAppend _ app) code code) : ch = ch := rfl
 theorem hidden (ch : Chain) (quiet : Quiet ch) (none : ∀ a, ch.codeAt a = []) : 1 = 1 := rfl
 theorem osaka : Frame := rfl
 theorem late (p : Prop) (_ : Late) : p ∨ ¬p := Classical.em p
@@ -2169,6 +2178,18 @@ end Spec
     let log = inspect("odd");
     assert!(granted(&log, "code")[0].starts_with(&format!("at 0x{:0>40}: ", 5)) && !log.contains("(3 bytes"), "{log}");
     assert!(granted(&log, "code")[0].contains("first"), "{log}");
+    // Nor is one with an instance written in place or taken as an argument.
+    // The report prints the term with its instance.
+    for (name, whole) in [
+        ("oddNumber", "@OfNat.ofNat Nat"), ("oddMod", "@HMod.hMod Nat Nat Nat"), ("oddAppend", "@HAppend.hAppend"),
+        ("givenNumber", "seven"), ("givenPow", "pow"), ("givenAppend", "@instHAppendOfAppend (List Nat) app"),
+    ] {
+        let log = inspect(name);
+        let code = granted(&log, "code")[0];
+        assert!(code.contains(whole), "{name}: {code}");
+        let read = if name.ends_with("Append") { "3 bytes" } else { "at 0x" };
+        assert!(!code.contains(read), "{name}: {code}");
+    }
     let log = inspect("hidden");
     assert_eq!(granted(&log, "code"), [
         "quiet says something of codeAt in Spec.Quiet. Read that definition",
@@ -2182,6 +2203,13 @@ end Spec
     ] {
         let log = inspect(name);
         assert_eq!(granted(&log, "fork"), [fork], "{log}");
+        assert!(granted(&log, "machine")[0].starts_with("does not reach Tarn.EVM.Runs"), "{log}");
+        let concludes = match name {
+            "plain" => "LT.lt, a definition (projection) that is not opened here. Read it",
+            "late" => "Or",
+            _ => "Spec.Frame, a definition (def) that is not opened here. Read it",
+        };
+        assert_eq!(granted(&log, "concludes"), [concludes], "{log}");
         assert_eq!(granted(&log, "price fork"), ["none: there is no Tarn.toml here"]);
         assert!(name != "plain" || granted(&log, "code") == ["no premise says anything of codeAt"], "{log}");
     }
