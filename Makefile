@@ -312,8 +312,8 @@ report = echo "failed in $(1), the errors in $(2):"; \
 
 # What `tarn build` says where the proof of the cheapest layout was refused and
 # a dearer one is taken. No project of the queue may do so unseen: the
-# sources that are meant to, handed and guarded in tests/fixtures/control-arrays,
-# are built by tests of src/regression.rs. A strict build ends on a refusal that
+# source that is meant to, handed in tests/fixtures/control-arrays, is built by a
+# test of src/regression.rs. A strict build ends on a refusal that
 # no rule expects.
 not_cheapest := Not the cheapest layout
 

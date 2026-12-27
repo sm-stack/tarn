@@ -390,11 +390,10 @@ fn a_build_takes_the_cheapest_layout_that_has_a_proof() {
     assert_eq!(last, proved);
 }
 
-/// `GenArr` refuses the cheapest bundle of `guarded`, whose bytes answer each
-/// case as the source does. It proves the next one. If it proves both one day,
-/// expect no refusal here.
+/// A guard lands before an array whose first word stays on the stack. The mark of
+/// that read is for a later JUMPDEST than the guard's, in Main of a bundle too.
 #[test]
-fn a_bundle_without_a_proof_answers_right() {
+fn a_guard_before_an_array_is_not_taken_for_its_read() {
     let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
     // Arrange
     let tmp = tempfile::tempdir().unwrap();
@@ -405,17 +404,15 @@ fn a_bundle_without_a_proof_answers_right() {
     let log = ends(dir, &["build", "-j", "1"], &[], true);
     let costs = budget::load(&dir.join(".tarn/out/guarded")).unwrap();
 
-    // Assert
-    assert!(log.contains("No proof of this layout (unexpected) · CheckLayout/main") && log.contains(": invalid forwarded read"), "{log}");
-    assert!(log.contains("Not the cheapest layout · 7156 → 8224 gas, 427 → 580 B") && log.contains("2 tamper checks passed"), "{log}");
-    let [refused, proved] = &costs.plans[..] else { panic!("{costs:?}") };
-    assert_eq!((refused.proof, proved.proof, costs.taken), (costs::Proof::Refused, costs::Proof::Checked, 1));
+    // Assert: the cheapest bundle, with a proof of its own.
+    assert!(!log.contains("No proof of this layout") && log.contains("2 tamper checks passed"), "{log}");
+    assert!(log.contains("Selected bundle · 7156 gas"), "{log}");
+    let [plan] = &costs.plans[..] else { panic!("{costs:?}") };
+    assert_eq!((plan.proof, costs.taken), (costs::Proof::Checked, 0));
     // A call with another answer than the manifest declares is `Unmeasured`.
-    for plan in [refused, proved] {
-        let ran = |name: &str| &plan.cases[name].ran;
-        assert!(matches!(ran("test/small"), costs::Ran::Returned(_)) && matches!(ran("test/largest"), costs::Ran::Returned(_)), "{plan:?}");
-        assert!(matches!(ran("test/guard"), costs::Ran::Reverted(_)), "{plan:?}");
-    }
+    let ran = |name: &str| &plan.cases[name].ran;
+    assert!(matches!(ran("test/small"), costs::Ran::Returned(_)) && matches!(ran("test/largest"), costs::Ran::Returned(_)), "{plan:?}");
+    assert!(matches!(ran("test/guard"), costs::Ran::Reverted(_)), "{plan:?}");
 }
 
 /// One trial of many finds a bug of the compiler. The others would build.

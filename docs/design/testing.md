@@ -47,8 +47,8 @@ Each directory in the queue of `make check` is built with `TARN_STRICT_TRIALS=1`
 internal error in a trial or a refusal that a proof generator does not expect
 fails it. The queue also searches the log of each for `Not the cheapest layout`,
 since an expected refusal leads to a dearer layout in a strict build as well.
-The two sources that are meant to take one, `handed` and `guarded` in
-`tests/fixtures/control-arrays`, are built by tests of `src/regression.rs`.
+The source that is meant to take one, `handed` in `tests/fixtures/control-arrays`,
+is built by a test of `src/regression.rs`.
 
 Run an individual test after building the library.
 

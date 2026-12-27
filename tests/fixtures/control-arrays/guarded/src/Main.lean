@@ -2,9 +2,8 @@ import Tarn.Prelude
 open Tarn Tarn.Prelude
 
 /- A guard before an array in a project that is a bundle. The cheapest bundle
-   keeps the word of `a[0]` on the stack and has no proof: `GenArr` takes the
-   JUMPDEST where the guard lands for the one that marks this read. The bytes
-   are right, and the next bundle has a proof. -/
+   keeps the word of `a[0]` on the stack. `GenArr` marks that read at a JUMPDEST,
+   and the guard lands on one before it. -/
 
 @[internal] def f1 (x : Word) : Word := (x + 1) * (x + 7) + 1
 @[internal] def f2 (x : Word) : Word := (x + 2) * (x + 8) + 2
