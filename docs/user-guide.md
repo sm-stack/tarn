@@ -2397,8 +2397,8 @@ Record the runtime hash too, since the theorem names the code by reference.
 The extra source scan checks Lean files under `src/` and the nine core
 files for prohibited tokens such as `sorry`, `axiom`, `#eval` and `term_elab`,
 the terms inside `s!"{..}"` and other interpolated strings included. It also
-refuses what would change how a source is read, a parser attribute or the option
-`doc.verso` for example, and a string whose reading depends on the parser: bind
+refuses what would change how a source is read, a parser attribute, the option
+`doc.verso` or a header with `prelude` for example, and a string whose reading depends on the parser: bind
 the term with `let` first. A word right after `#` has to be a command of Lean or
 the library, so write `0#(w)` for a width `w`. A command or an attribute that runs
 code of the project while Lean compiles or imports it is refused as well:

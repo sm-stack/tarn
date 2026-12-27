@@ -989,10 +989,10 @@ fn attributes_commands_and_symbols_of_lean_are_sorted() {
         if kind == "token" {
             // A word is read whole. A quotation opens with a name in it.
             let begin = name.chars().next().unwrap();
-            if begin.is_alphabetic() && begin != 'Σ' || begin == '_' || name.starts_with("`(") {
+            if source::starts_word(begin) || name.starts_with("`(") {
                 continue;
             }
-            let word = name.strip_prefix('#').filter(|w| w.starts_with(|c: char| c.is_alphabetic()) && !w.ends_with('['));
+            let word = name.strip_prefix('#').filter(|w| w.starts_with(source::starts_word) && !w.ends_with('['));
             let known = match word {
                 Some(word) => source::HASHED.contains(&word) || scan(&format!("{name} x")).is_err(),
                 None => name.chars().count() == 1 || among(source::SYMBOLS, name) || among(LOCAL, name),
