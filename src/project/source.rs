@@ -46,13 +46,13 @@ pub fn unpinned(file: &Path, source: &str) -> Result<(), String> {
 
 fn check(file: &Path, source: &str, library: bool) -> Result<(), String> {
     let text = source.chars().collect();
-    Lexer { file, text, at: 0, library, last: Last::Start, attribute: false, message: false }.code(false)
+    Lexer { file, text, at: 0, library, last: Last::Start, list: 0, attribute: false, message: false }.code(false)
 }
 
 /// The tokens of Lean, Std and the library with more than one character that no
 /// word begins. The longest wins, as in Lean. A source adds none. `#'` is one
 /// in some namespaces.
-const SYMBOLS: &str = "#' != !~> #[ #v[ %[ && &&& *... *...* *...< *...= *> ++ ,* ,*,? ,+ ,+,? -> .( \
+pub(super) const SYMBOLS: &str = "#' != !~> #[ #v[ %[ && &&& *... *...* *...< *...= *> ++ ,* ,*,? ,+ ,+,? -> .( \
     .. ... ...* ...< ...= .{ // /\\ :: := :=~ :=ₐ :=ₛ :~ :ₐ :ₛ ;* <$> <&&> <&> <* \
     <*> <+: <- <-> <... <...* <...< <...= <:+ <:+: <;> <<< <= <=< <| <|> <||> \
     =/= =<< == => =?= =~ =ₐ =ₛ >= >=> >> >>= >>> @& @[ \\/ ]' ^^ ^^^ |* |> |>. || \
@@ -60,7 +60,7 @@ const SYMBOLS: &str = "#' != !~> #[ #v[ %[ && &&& *... *...* *...< *...= *> ++ ,
 
 /// The words that may touch a `#`: the commands of Lean, Std and the library
 /// that a source may have. A source declares none of its own.
-const HASHED: [&str; 26] = [
+pub(super) const HASHED: [&str; 26] = [
     "check",
     "check_assertions",
     "check_failure",
@@ -110,6 +110,7 @@ enum Last {
     Start,
     Hash,
     Dot,
+    Attribute,
     /// `s!`, `m!` or `f!`: a string after it is interpolated.
     Interpolates,
     /// Another word with `!`: a string after it may be.
@@ -126,7 +127,9 @@ struct Lexer<'a> {
     at: usize,
     library: bool,
     last: Last,
-    /// Between `attribute` and the bracket that closes its list.
+    /// The open brackets of `@[..]` or `attribute [..]`.
+    list: usize,
+    /// It is the list of `attribute`.
     attribute: bool,
     /// One of `MESSAGES` has occurred.
     message: bool,
@@ -215,7 +218,7 @@ impl Lexer<'_> {
                         return self.refuse(start, "a number runs into a word");
                     }
                 }
-                _ if self.symbol(inside.then_some(&mut braces))? => return Ok(()),
+                _ if self.symbol(last, inside.then_some(&mut braces))? => return Ok(()),
                 _ => {}
             }
         }
@@ -224,7 +227,7 @@ impl Lexer<'_> {
 
     /// A token that no word begins. Counts the `braces` in an interpolated
     /// string and says whether this one closes the term.
-    fn symbol(&mut self, braces: Option<&mut usize>) -> Result<bool, String> {
+    fn symbol(&mut self, last: Last, braces: Option<&mut usize>) -> Result<bool, String> {
         let longest = SYMBOLS.split_whitespace().filter(|s| self.follows(s)).max_by_key(|s| s.len());
         let single = self.text[self.at].to_string();
         let symbol = longest.unwrap_or(&single);
@@ -242,7 +245,13 @@ impl Lexer<'_> {
             _ if symbol.ends_with('.') => Last::Dot,
             _ => Last::Other,
         };
-        self.attribute &= !symbol.contains(']');
+        match symbol {
+            "@[" => (self.list, self.attribute) = (1, false),
+            "[" if last == Last::Attribute => (self.list, self.attribute) = (1, true),
+            _ if symbol.contains('[') && self.list > 0 => self.list += 1,
+            _ if symbol.contains(']') => self.list = self.list.saturating_sub(1),
+            _ => {}
+        }
         if symbol == "#" && self.peek(0).is_some_and(starts_word) {
             let word = self.take(continues_word);
             if !HASHED.contains(&&*word) {
@@ -370,10 +379,10 @@ impl Lexer<'_> {
                 Some('\\') => self.escape(interpolated)?,
                 Some('{') if interpolated => {
                     self.at += 1;
-                    let attribute = std::mem::replace(&mut self.attribute, false);
+                    let list = std::mem::take(&mut self.list);
                     self.last = Last::Start;
                     self.code(true)?;
-                    self.attribute = attribute;
+                    self.list = list;
                 }
                 Some('\n') | None => return self.refuse(start, "unterminated or multiline string"),
                 Some(_) => self.at += 1,
@@ -413,8 +422,13 @@ impl Lexer<'_> {
             }
             self.at += 1;
         }
-        let word: String = self.text[start..self.at].iter().collect();
+        let word: String = self.text[start..self.at].iter().filter(|c| !matches!(c, '«' | '»')).collect();
+        // An attribute is looked up by its whole name.
+        if self.list > 0 && attribute_runs(&word) || word == "sat.solver" {
+            self.refuse(start, &format!("prohibited Lean token {word}"))?;
+        }
         self.last = match word.as_str() {
+            "attribute" if !name => Last::Attribute,
             "s!" | "m!" | "f!" if !name && last != Last::Dot => Last::Interpolates,
             _ if word.ends_with('!') => Last::Bang,
             _ => Last::Other,
@@ -424,19 +438,18 @@ impl Lexer<'_> {
 
     fn allow(&mut self, at: usize, word: &str, last: Last) -> Result<(), String> {
         let token = if last == Last::Hash && word == "eval" { "#eval" } else { word };
-        self.attribute |= token == "attribute";
         self.message |= MESSAGES.contains(&token);
         // An operator of the project's own could stand for `+`, and
         // so could an instance of the library that is not in force.
         let operator = matches!(token, "infix" | "infixl" | "infixr" | "prefix" | "postfix");
-        let enabled = self.attribute && matches!(token, "instance" | "default_instance");
+        let enabled = self.list > 0 && self.attribute && matches!(token, "instance" | "default_instance");
         // These change how the rest of a source is read: they add tokens, or
         // make code of comments (`doc.verso`).
         let reads = token.ends_with("_parser")
             || matches!(token, "binder_predicate" | "declare_simp_like_tactic" | "verso");
         let extends = self.library
             && matches!(token, "instance" | "attribute" | "simproc" | "unif_hint" | "default_instance");
-        if operator || enabled || reads || extends || PROHIBITED.contains(&token) {
+        if operator || enabled || reads || extends || PROHIBITED.contains(&token) || RUNS.contains(&token) {
             return self.refuse(at, &format!("prohibited Lean token {token}"));
         }
         Ok(())
@@ -485,3 +498,94 @@ const PROHIBITED: [&str; 40] = [
     "combinator_formatter",
     "combinator_parenthesizer",
 ];
+
+/// Commands of Lean 4.36 that run code of the source, there or where the module
+/// is imported, or that expand to one that does. `simproc` and its kind run in
+/// `simp`. The option `sat.solver` names a program and is refused as well.
+const RUNS: [&str; 45] = [
+    "simproc",
+    "dsimproc",
+    "cbv_simproc",
+    "simproc_decl",
+    "dsimproc_decl",
+    "cbv_simproc_decl",
+    "simproc_pattern",
+    "cbv_simproc_pattern",
+    "builtin_simproc",
+    "builtin_dsimproc",
+    "builtin_cbv_simproc",
+    "builtin_simproc_decl",
+    "builtin_dsimproc_decl",
+    "builtin_cbv_simproc_decl",
+    "builtin_simproc_pattern",
+    "builtin_cbv_simproc_pattern",
+    "declare_uint_simprocs",
+    "declare_sint_simprocs",
+    "grind_propagator",
+    "builtin_grind_propagator",
+    "register_option",
+    "register_builtin_option",
+    "register_simp_attr",
+    "register_sym_simp_attr",
+    "register_grind_attr",
+    "register_label_attr",
+    "register_linter_set",
+    "register_parser_alias",
+    "register_error_explanation",
+    "elab_stx_quot",
+    "def_eval_config_item",
+    "derive_eval_expr_instance_using_meta_eval",
+    "set_library_suggestions",
+    "postprocess_traces",
+    "docs_to_verso",
+    "test_extern",
+    "idbg",
+    "show_panel_widgets",
+    "with_panel_widgets",
+    "declare_config_elab",
+    "declare_config_elab_legacy",
+    "declare_command_config_elab",
+    "declare_command_config_elab_legacy",
+    "declare_core_config_elab",
+    "declare_term_config_elab",
+];
+
+/// Attributes of Lean 4.36 that evaluate the declaration they are on. Many are
+/// ordinary names elsewhere, so only a list of attributes is held to this.
+/// `security::attributes_commands_and_symbols_of_lean_are_sorted` has the others.
+fn attribute_runs(name: &str) -> bool {
+    name.starts_with("builtin_") || name.starts_with("doc_") || name.starts_with("sevalproc")
+        || matches!(
+            name,
+            "init"
+                | "simprocAttr"
+                | "simprocBuiltinAttr"
+                | "cbvSimprocAttr"
+                | "cbvSimprocBuiltinAttr"
+                | "grindPropagatorBuiltinAttr"
+                | "cpass"
+                | "code_action_provider"
+                | "command_code_action"
+                | "hole_code_action"
+                | "server_rpc_method"
+                | "widget_module"
+                | "deferred_doc_check"
+                | "doElem_elab"
+                | "doElem_control_info"
+                | "inductive_elab"
+                | "grind_tactic"
+                | "sym_simproc"
+                | "sym_dsimproc"
+                | "sym_discharger"
+                | "try_tactic"
+                | "try_suggestion"
+                | "quot_precheck"
+                | "frameproc"
+                | "missing_docs_handler"
+                | "unused_variables_ignore_fn"
+                | "library_suggestions"
+                | "package_code_quality_check"
+                | "run_parser_attribute_hooks"
+                | "run_builtin_parser_attribute_hooks"
+        )
+}
