@@ -631,6 +631,14 @@ private def bytesHead (who : Nat) (own : Array Expr) (e k : Expr) : MetaM (Optio
   let (shape,xs) ← bytesShape e
   return marked DAG.bytesCount (#[mkRawNatLit who,mkRawNatLit own.size] ++ (shape.map mkRawNatLit).toArray ++ own.map scalarArg ++ xs) k
 
+/-- Bytes whose number the source fixes: the selector, the words, the pieces
+    behind them, and of each part its word, its first byte and how many. -/
+private def fixedBytes? (e : Expr) : MetaM (Option (Option Expr × List Expr × List Part × List (Expr × Nat × Nat))) := do
+  let (sel,xs,ps,_) ← layBytes none e
+  if sel.isNone && xs.isEmpty && ps.isEmpty then return none
+  let some cuts := ps.mapM fun p => p.fixed.map fun n => (p.args.back!,32-n,n) | return none
+  return some (sel,xs,ps,(sel.map (·,28,4)).toList ++ xs.map (·,0,32) ++ cuts)
+
 private def usesReply (e : Expr) : Bool := (e.find? (·.isConstOf ``DAG.latest)).isSome
 
 -- After another call the return buffer holds another reply.
@@ -867,7 +875,10 @@ private def txHead (e : Expr) : MetaM (Option ActionHead) := do
   if a.isAppOfArity ``Link.copied 2 then
     let small ← mkAppM ``LT.lt #[scalarArg a.appArg!,mkNatLit (2^64)]
     return some (.guard small (.lam `u (mkConst ``Unit) (k.beta #[mkApp2 (mkConst ``DAG.copied) (a.getArg! 0) a.appArg!]) .default))
-  if let some bs := hashed? a then return ← bytesHead 0 #[] bs k
+  if let some bs := hashed? a then
+    -- A hash of parts of words. No buffer opens for it.
+    let some (_,_,_,cuts) ← fixedBytes? bs | return ← bytesHead 0 #[] bs k
+    return marked DAG.hashCount (cuts.toArray.flatMap fun (w,start,n) => #[scalarArg w,mkRawNatLit start,mkRawNatLit n]) k
   if a.isAppOfArity ``Tx.logBytes 2 then
     let ts ← txWords (a.getArg! 0)
     unless ts.size ≤ 4 do throwError "LOG takes at most four topics"
@@ -1833,6 +1844,13 @@ private partial def linkAction (cd hash eq s src : Expr) (run : Option Track := 
     return mkAppN (mkConst ``Link.copies) #[cd,s,off,len,k,to,h]
   if let some bs := hashed? a then
     let (to,is) ← bytesProof cd bs
+    if let some (sel,xs,ps,cuts) ← fixedBytes? bs then
+      let ws := natList (cuts.map (·.1))
+      let cs := toExpr (cuts.map (·.2))
+      let same ← mkEqRefl (← mkAppM ``Option.some #[← mkAppM ``Prod.mk #[ws,cs]])
+      return ← continueWith (match sel with
+        | none => mkAppN (mkConst ``Link.hashes_fixed) #[cd,s,bs,natList xs,partList ps,is,ws,cs,same,k]
+        | some sel => mkAppN (mkConst ``Link.hashes_typed) #[cd,s,bs,sel,natList xs,partList ps,is,ws,cs,same,k])
     let h ← continueWith (mkAppN (mkConst ``Link.hashes) #[cd,s,bs,to,is,k])
     -- A run that is followed is past the hash already.
     if (copiesIn to).isEmpty then return h

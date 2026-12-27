@@ -1131,7 +1131,11 @@ two ways, so each side makes its own.
 **From the source.** [Reader](Reader.lean) splits what is hashed, logged, sent,
 returned or reverted with into words, pieces of them, bytes of the calldata or
 of a reply and at most one list that a loop wrote, and proves with
-[Written](Written.lean) that the steps write the same bytes.
+[Written](Written.lean) that the steps write the same bytes. A hash of words and
+pieces alone, as an EIP-712 struct hash or its digest, opens no buffer: it is a
+`hash` node with a part for each, whatever their number, and `hashes_fixed` says
+that it hashes the same bytes. So a list can grow around it and words may stay in
+memory across it.
 [Export](Export.lean) gives each step a line, `Open`, `Put`, `PutBytes`,
 `PutRaw`, `PutReply`, `PutReplyRaw` and one such as `ReturnBytes(64,2,0)` for
 what takes them, with the base, how many words lie below it and whether a

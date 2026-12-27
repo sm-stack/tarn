@@ -334,6 +334,74 @@ theorem within (d : List Nat) {l r : Run} (h : l = r) : l = if d.length % W ≤ 
 theorem hashes (cd : TxCall) (s : Own) {a b : List Nat} (is : a = b) (k : Nat → Entry) {r : Run}
     (h : k (cd.chain.hash b % W) cd s = r) : ((hashBytes a).toTx >>= k) cd s = r := by rw [is]; exact h
 
+/-! The hash of bytes whose number the source fixes is that of parts of words,
+a node of the graph. No buffer opens for it. -/
+
+/-- The word of such a part, its first byte and how many. -/
+def Bit.cut : Bit → Option (Nat × Nat × Nat)
+  | .word x => some (x,0,32)
+  | .part n x => if n ≤ 32 then some (x,32-n,n) else none
+  | _ => none
+
+def cuts : List Bit → Option (List Nat × List (Nat × Nat))
+  | [] => some ([],[])
+  | b::bs =>
+    match b.cut,cuts bs with
+    | some (x,c),some (xs,cs) => some (x::xs,c::cs)
+    | _,_ => none
+
+private theorem last_bytes (x : Nat) : ∀ m n, (bytesOf (n+m) x).drop m = bytesOf n x := by
+  have rev : ∀ n m x, (bytesRev (n+m) x).take n = bytesRev n x := by
+    intro n
+    induction n with
+    | zero => intros; rfl
+    | succ n ih => intro m x; rw [show n+1+m = (n+m)+1 by omega]; exact congrArg (x % 256 :: ·) (ih m (x/256))
+  intro m n
+  have len : (bytesRev (n+m) x).length = n+m := by simpa [bytesOf] using bytesOf_length (n+m) x
+  unfold bytesOf
+  rw [List.drop_reverse,len,Nat.add_sub_cancel,rev]
+
+private theorem cut_run (cd : TxCall) (b : Bit) {x f n} (h : b.cut = some (x,f,n)) :
+    ((wordBytes x).drop f).take n = b.run cd := by
+  cases b <;> simp only [Bit.cut] at h <;> try contradiction
+  · cases h
+    rw [List.drop_zero,wordBytes_eq,List.take_of_length_le (Nat.le_of_eq (bytesOf_length 32 _))]; rfl
+  · rename_i k y
+    split at h
+    · cases h
+      have := last_bytes x (32-n) n
+      rw [show n + (32-n) = 32 by omega] at this
+      rw [wordBytes_eq,this,List.take_of_length_le (Nat.le_of_eq (bytesOf_length n x))]; rfl
+    · contradiction
+
+private theorem cuts_flat (cd : TxCall) : ∀ (bs : List Bit) {xs cs}, cuts bs = some (xs,cs) → cutBytes xs cs = flat cd bs
+  | [],_,_,h => by cases h; rfl
+  | b::bs,xs,cs,h => by
+    rw [cuts] at h
+    split at h
+    · rename_i x c ys ds one rest
+      cases h
+      show ((wordBytes x).drop c.1).take c.2 ++ cutBytes ys ds = b.run cd ++ flat cd bs
+      rw [cut_run cd b one,cuts_flat cd bs rest]
+    · contradiction
+
+theorem hashes_fixed (cd : TxCall) (s : Own) {a : List Nat} (xs : List Nat) (bs : List Bit)
+    (is : a = wordsBytes xs ++ piled cd [] bs) {ws : List Nat} {cs : List (Nat × Nat)}
+    (cut : cuts (xs.map .word ++ bs) = some (ws,cs)) (k : Nat → Entry) {r : Run}
+    (h : k (cd.toCall.hashParts ws cs) cd s = r) : ((hashBytes a).toTx >>= k) cd s = r := by
+  unfold Call.hashParts at h
+  rw [cuts_flat cd _ cut,flat_append,← flat_words,← List.nil_append (flat cd bs),← piled_eq,← is] at h
+  exact h
+
+theorem hashes_typed (cd : TxCall) (s : Own) {a : List Nat} (sel : Nat) (xs : List Nat) (bs : List Bit)
+    (is : a = callData sel xs ++ piled cd [] bs) {ws : List Nat} {cs : List (Nat × Nat)}
+    (cut : cuts (.part 4 sel :: (xs.map .word ++ bs)) = some (ws,cs)) (k : Nat → Entry) {r : Run}
+    (h : k (cd.toCall.hashParts ws cs) cd s = r) : ((hashBytes a).toTx >>= k) cd s = r := by
+  unfold Call.hashParts at h
+  rw [cuts_flat cd _ cut,flat,flat_append,← flat_words,← List.nil_append (flat cd bs),← piled_eq,
+    ← List.append_assoc] at h
+  rw [is]; exact h
+
 theorem logs (cd : TxCall) (s : Own) (ts : List Nat) {a b : List Nat} (is : a = b) (k : Unit → Entry) {r : Run}
     (h : k () cd (s.emit ⟨ts,b⟩) = r) : (logBytes ts a >>= k) cd s = if cd.static then .halts else r := by
   rw [is]
