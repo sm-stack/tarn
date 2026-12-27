@@ -321,17 +321,17 @@ column are the steps [below](#what-follows-for-the-optimizer).
 | --- | --- | --- | --- | --- |
 | Airbender `Params.lean`, `store` | A framed function for one array update, called in three places | "Mark a completed update at the boundary of a counted loop" | builds, 28 bytes and 2,809 gas less | [Gone](#airbender-without-its-two-helpers) |
 | Airbender `Whir.lean`, `stageQuery` | A framed function for one update that reads the same array | the same order of a read and a write | builds, 261 bytes and 249 gas less | [Gone](#airbender-without-its-two-helpers) |
-| Ziren `Whir.lean`, `rounds` | `for _ in [0:(wlt r 4)]` for `if r < 4` | "so the query header is read before the in-place updates" | builds, 155 bytes and 428 gas **more** | `U9e`: the order of a read and a write |
+| Ziren `Whir.lean`, `rounds` | `for _ in [0:(wlt r 4)]` for `if r < 4` | "so the query header is read before the in-place updates" | builds, 83 bytes and 8,282 gas **more** | `U9e`, open: [part of the cost](#an-if-that-holds-a-loop) is gone |
 | Airbender `Whir.lean`, `climb` | A masked node bound before the loop | "Materialize the masked node before the loop bound" | not tried | `U9c`: the order of bindings decides what a loop captures, so it needs a candidate for each order |
 | Ziren `Air.lean`, `dot` | `count &&& 511` as a loop bound | the rewrite of `count-1-j` needs a bound | not tried | keep: it states a bound that the proof needs |
 | Ziren `Extension.lean`, `Whir.lean` | `Fold.*` and `mono*`, second copies of `E4.*` | a frame of its own in each contract of the partition | not tried | `U9d`: the partition copies a leaf by itself |
-| Ziren `Whir.lean`, `mono` | A loop of zero or one turn for the odd factor | shares the code after it | not tried | `U9e`: an `if` with a shared continuation |
+| Ziren `Whir.lean`, `mono` | A loop of zero or one turn for the odd factor | shares the code after it | builds, 99 bytes and 13,144 gas **more** | `U9e`, open: [another cause](#an-if-that-holds-a-loop) |
 | leanSPHINCS-160 `Main.lean`, `endpoint` | Sixteen nested continuations and an `if` chain | a switch whose cases share their tails | not tried | keep: a computed entry into an unrolled chain is the algorithm, and no step adds one |
 | leanSPHINCS-160 `Main.lean`, `wotsLeaf` | Twenty `pair` bindings by hand, two chains to a frame | one frame call for two chains | not tried | `U9d`: what goes into one frame |
 | ML-DSA `Keccak.lean` | Two rounds to a turn | three permutations share one loop | not tried | `U9c`: unrolling is a candidate of the search already |
 | Nitro `Field384.lean` | Flat argument lists and nested pairs | what a closed frame accepts | not tried | `U9d`: frames that take structures |
 
-"Not tried" means that no build without it was made. What becomes of those eight is
+"Not tried" means that no build without it was made. What becomes of those seven is
 read from the source and the design, not measured.
 
 ### Airbender without its two helpers
@@ -347,6 +347,30 @@ read from the source and the design, not measured.
 Built and proved in 627 s with a peak of 2,613 MB, audited in 318 s with 3,855 MB.
 Of the 54 Forge tests 40 cost less, 14 the same and none more. The bridge to ArkLib
 was not proved again for the new bytes.
+
+### An `if` that holds a loop
+
+The reader makes an `if` that changes an array a loop of one turn at most
+(`guardArms` in `Surface/ApPass.lean`). What the branch changes is the state of
+that loop. The words it reads were handed over beside the state, those that
+start in it too. So `dst`, `claim` and `digest` of `rounds` went in twice, and
+each loop inside held both. No order of a read and a write was the cause. Now
+such a word is read in the state, as an array was already.
+
+Raw call of Ziren with the search of today, built without a proof:
+
+| `rounds` | Gas | Runtime |
+| --- | ---: | ---: |
+| `for _ in [0:(wlt r 4)]`, as in the source | 9,482,853 | 48,690 B |
+| `if r < 4`, before | 9,518,523 | 48,613 B |
+| `if r < 4`, now | 9,491,135 | 48,773 B |
+
+The `if` still costs 8,282 gas more, so the source keeps its loop. In
+`tests/fixtures/control-arrays/carried`, a kernel of this shape, the call costs
+5,202 → 5,013 gas, and 4,999 with the loop.
+
+`mono` with an `if` costs 9,495,997 gas in 48,789 bytes. No word goes in twice
+there, and why it costs more was not looked into.
 
 ## What follows for the optimizer
 
@@ -365,9 +389,10 @@ as well, and a pull request logs the peak of `tarn check` for each benchmark.
    Jacobian 0.8% dearer. The full search alone loses gas in five of the seven that
    finish and did not finish in Ziren. What is left is the 6 gas that a shared sum
    costs Broadcaster.
-4. **Array order (`U9e`).** None of the three workarounds is needed to build or to prove
-   any more. Without its two Airbender gets 3,124 gas cheaper. That of Ziren still
-   saves 428 gas of 9.5 million, and that cost is the work left.
+4. **Array order (`U9e`).** Done for Airbender, which lost its two workarounds and
+   3,124 gas. Open for Ziren, which keeps its two loops, though it builds without
+   them: an `if` costs 0.09% more in `rounds`, where it cost 0.38%, and 0.14% in
+   `mono`. What is left of the first was not looked into, nor the cause of the second.
 5. **Frames (`U9d`).** The hand-written lists are needed: automatic frames cost up to 56%
    more gas or fail. This is the largest gap and comes last. `inline = "never"`
    is [gone](#builds-without-inline--never) from the five benchmarks that had it.

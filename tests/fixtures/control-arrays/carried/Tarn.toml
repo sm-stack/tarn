@@ -1,0 +1,8 @@
+name = "carried"
+tarn_path = "../../../.."
+
+[[test]]
+name = "five turns"
+fn = "carried"
+args = [5, 9]
+returns = [18947421]

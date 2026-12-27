@@ -99,6 +99,12 @@ example : Ap.schedule false [] 2 (choice update update) =
         (.loop (.op1 .iszero (.var 3)) [true] [.a 4] [.var 1] false []
           (.arr 2 (.aset 0 (.num 0) (.var 1)) (.ret [.w (.num 0), .a 2])) 5 (.ret [.a 5]))) := rfl
 
+-- A word the arm starts from is read in the state. Only the other is captured.
+private def grow : Ap := .word 2 (.of (.op2 .add (.var 0) (.var 1))) (.ret [.w (.var 2)])
+example : Ap.guardArms 2 (.join test grow (.ret [.w (.var 0)]) [false] 3 (.ret [.w (.var 3)])) =
+    .loop (Ap.Schedule.pos test) [false] [.w (.var 0)] [.var 1] false []
+      (.word 2 (.of (.op2 .add (.var 0) (.var 1))) (.ret [.w (.num 0), .w (.var 2)])) 3 (.ret [.w (.var 3)]) := rfl
+
 -- An arm that needs the enclosing countdown cannot run in a one-turn frame.
 private def clockStore : Ap := .arr 2 (.aset 0 .turns (.num 0)) (.ret [.a 2])
 example : Ap.guardArms 2 (choice clockStore (.ret [.a 0])) = choice clockStore (.ret [.a 0]) := rfl

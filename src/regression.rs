@@ -506,6 +506,25 @@ fn table_of_numerals_is_read_below_a_branch() {
     run(dir, &["build", "--proof-only", "-j", "1"]);
 }
 
+/// With `dst`, `claim` and `digest` handed over beside the state that they start,
+/// the call costs 5,202 gas. The same branch as a loop of one turn costs 4,999.
+#[test]
+fn a_branch_does_not_take_a_word_twice() {
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    // Arrange
+    let tmp = tempfile::tempdir().unwrap();
+    fixture(tmp.path(), "tests/fixtures/control-arrays/carried");
+
+    // Act
+    let log = run(tmp.path(), &["build", "-j", "1"]);
+    let report = run(tmp.path(), &["test", "--profile"]);
+
+    // Assert
+    assert!(log.contains("tamper checks passed"), "{log}");
+    let gas: u64 = report.split_once("five turns · ").unwrap().1.split_whitespace().next().unwrap().parse().unwrap();
+    assert!(gas <= 5013, "{gas} gas");
+}
+
 #[test]
 fn shared_word_selections_keep_masks_local() {
     let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
