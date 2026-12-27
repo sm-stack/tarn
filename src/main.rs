@@ -782,6 +782,23 @@ impl Kernel {
                 Err(why) => println!("  [{label}, {how}] swaps to any depth: {}", said(why)),
             }
         }
+        // An ordered frame that none of these lays out, by the schedule that keeps
+        // the fewest words at a time: where bytes go to a buffer, no word leaves
+        // the stack.
+        if ordered && best.is_none() {
+            for (at, &(copy, _)) in forms.iter().enumerate() {
+                let Some((low, words, _)) = &lowered[at] else { continue };
+                let trial = codegen::Options { pressure: true, remat: true, shapes: false, ..*opt };
+                let how = self.copies[copy].how;
+                match codegen::worked(|| codegen::emit_structured(low, &words.places, &trial, base)).0 {
+                    Ok(built) => {
+                        println!("  [{label}, {how}] with the fewest words at a time: {} B, modelled gas {}", built.linked().len(), built.gas);
+                        if best.as_ref().is_none_or(|(kept, _)| price(&built) < price(kept)) { best = Some((built, at)); }
+                    }
+                    Err(why) => println!("  [{label}, {how}] with the fewest words at a time: {}", said(why)),
+                }
+            }
+        }
         // The copy that is kept, once more with no copy of a last read:
         // of that copy alone, the search being three times the first's.
         if let Some((low, words, spent)) = best.as_ref().and_then(|(_, at)| lowered[*at].as_ref()) {

@@ -549,8 +549,9 @@ fn run_past(
         if best.is_empty() {
             // Preserve evicted values in their slots. Use the free suffix
             // for a deterministic permutation when even the operand set
-            // alone exceeds DUP16 (e.g. a wide internal call).
-            if opt.deep_operands && opt.places > 0 {
+            // alone exceeds DUP16 (e.g. a wide internal call). Not where the
+            // slots may hold bytes of a buffer.
+            if opt.deep_operands && opt.places > 0 && !loss.is_some_and(|at| ops[at].continues()) {
                 for state in &beam {
                     let mut imms = op.imms.clone();
                     let mut places = op.places.clone();

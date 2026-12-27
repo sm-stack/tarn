@@ -993,11 +993,15 @@ impl<'a> Builder<'a> {
             }
         }
         // Between the start of a buffer and what takes it no word is spilled:
-        // the slots may lie where its bytes go.
-        if self.open.contains(&id) {
-            for instruction in &mut ops[before..] {
+        // the slots may lie where its bytes go. Once some are written, none is
+        // even for a moment: it would go over them.
+        if let Some(&first) = self.open.get(&id) {
+            for (i, instruction) in ops[before..].iter_mut().enumerate() {
                 let traits = instruction.traits.get_or_insert(op.traits());
                 traits.writes = traits.writes | MemDomain::UNKNOWN;
+                if id > first || id == first && i > 0 {
+                    traits.reads = traits.reads | MemDomain::UNKNOWN;
+                }
             }
         }
         // The last instruction of such an effect is the one that writes.
