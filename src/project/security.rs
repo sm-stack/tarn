@@ -2102,7 +2102,105 @@ fn the_compilers_claims_are_all_under_pins() {
             assert!(closure_lines(&log, "Tarn.Machine", "pinned") > 0);
             assert!(closure_lines(&log, "Main", "project") > 0);
             assert_eq!(off_the_pins(&log), [""; 0], "{project} {claim}");
+            // As the guards in the file say, and the price as the build has it.
+            assert_eq!(granted(&log, "axioms"), ["[propext, Quot.sound]"], "{log}");
+            assert!(granted(&log, "machine")[0].starts_with("Tarn.EVM, "), "{log}");
+            assert!(granted(&log, "price fork")[0].starts_with("Glamsterdam, 1530 gas"), "{log}");
+            if (project, claim) == ("erc721", "Verified") {
+                let code = from_hex(fs::read_to_string("tests/erc721/formal/Witness.hex").unwrap().trim());
+                let installed = format!("Verified.code ({} bytes, SHA-256 {:x}) ++ ", code.len(), Sha256::digest(&code));
+                assert!(granted(&log, "code")[0].contains(&installed), "{log}");
+            }
         }
+    }
+}
+
+/// The rows of a claim's report with this head.
+fn granted<'a>(log: &'a str, head: &str) -> Vec<&'a str> {
+    let section = log.split_once("\nassumptions (").unwrap().1.split_once("\nclosure (").unwrap().0;
+    section.lines().filter_map(|l| l.strip_prefix("  ")?.strip_prefix(head)?.strip_prefix(' ')).map(str::trim_start).collect()
+}
+
+/// The summary against what Lean itself prints of each theorem, and against
+/// the bytes and forks that the source below writes.
+#[test]
+fn claim_assumptions_are_those_of_the_compiled_theorem() {
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let tmp = copied_library();
+    let client = tmp.path().join("client");
+    // A stand-in: the report looks for the name of the type.
+    fs::create_dir_all(client.join("EthLib/Base")).unwrap();
+    fs::write(client.join("EthLib/Base/Fork.lean"), "inductive EthLib.Base.Fork where\n  | fusaka\n  | glamsterdam\n\
+        def EthLib.Base.Fork.before (a b : EthLib.Base.Fork) : Bool := a.ctorIdx < b.ctorIdx\n").unwrap();
+    let lake = client.join("lakefile.toml");
+    fs::write(&lake, fs::read_to_string(&lake).unwrap() + "[[lean_lib]]\nname='EthLib'\nroots=['EthLib.Base.Fork']\n").unwrap();
+    fs::write(client.join("Spec.lean"), r#"import Tarn.Lang
+import EthLib.Base.Fork
+open Tarn EthLib.Base
+namespace Spec
+@[irreducible] def code : List Nat := bytesOf 3 0x0102
+def Quiet (ch : Chain) : Prop := ∀ a, ch.codeAt a = []
+def Frame (fork : Fork := .fusaka) : Prop := fork.before .glamsterdam = fork.before .glamsterdam
+abbrev Late : Prop := Frame .glamsterdam
+
+theorem plain (n : Nat) (_ : n < 3) : n < 4 := by omega
+theorem pinned (ch : Chain) (pin : ch.codeAt 0xa1 = bytesOf 2 0x6001) (data : List Nat)
+    (own : ch.codeAt (7 % 2^160) = code ++ data) : ch.codeAt 0xa1 = ch.codeAt 0xa1 ∧ data = data := ⟨rfl, rfl⟩
+instance first : HAppend (List Nat) (List Nat) (List Nat) := ⟨fun a _ => a⟩
+theorem odd (ch : Chain) (_ : ch.codeAt 5 = code ++ code) : ch = ch := rfl
+theorem hidden (ch : Chain) (quiet : Quiet ch) (none : ∀ a, ch.codeAt a = []) : 1 = 1 := rfl
+theorem osaka : Frame := rfl
+theorem late (p : Prop) (_ : Late) : p ∨ ¬p := Classical.em p
+theorem any (fork : Fork) : Frame fork := rfl
+end Spec
+"#).unwrap();
+    let inspect = |name: &str| tarn(&client, &["audit", "--claim", &format!("Spec.{name}")], true);
+    let hash = |code: &[u8]| format!("{:x}", Sha256::digest(code));
+
+    let log = inspect("pinned");
+    assert_eq!(granted(&log, "for every").len(), 2, "{log}");
+    assert_eq!(granted(&log, "premise").len(), 2, "{log}");
+    assert_eq!(granted(&log, "code"), [
+        format!("at 0x{:0>40}: bytesOf (2 bytes, SHA-256 {}), by pin", "a1", hash(&[0x60, 1])),
+        format!("at 7 % 2 ^ 160: Spec.code (3 bytes, SHA-256 {}) ++ data, by own", hash(&[0, 1, 2])),
+        "the conclusion says something of codeAt itself. Read it".into(),
+    ]);
+    // Another `++` than the one of lists is not read as one.
+    let log = inspect("odd");
+    assert!(granted(&log, "code")[0].starts_with(&format!("at 0x{:0>40}: ", 5)) && !log.contains("(3 bytes"), "{log}");
+    assert!(granted(&log, "code")[0].contains("first"), "{log}");
+    let log = inspect("hidden");
+    assert_eq!(granted(&log, "code"), [
+        "quiet says something of codeAt in Spec.Quiet. Read that definition",
+        "none says something else of codeAt than one code at one address. Read it",
+    ]);
+    for (name, fork) in [
+        ("plain", "none: the statement reaches no fork of EthLib"),
+        ("osaka", "fusaka (Osaka) of EthLib, given by the statement itself"),
+        ("late", "glamsterdam of EthLib, named by Spec.Late, a definition under the statement"),
+        ("any", "any of EthLib that the premises allow: fork"),
+    ] {
+        let log = inspect(name);
+        assert_eq!(granted(&log, "fork"), [fork], "{log}");
+        assert_eq!(granted(&log, "price fork"), ["none: there is no Tarn.toml here"]);
+        assert!(name != "plain" || granted(&log, "code") == ["no premise says anything of codeAt"], "{log}");
+    }
+
+    let names = ["plain", "pinned", "hidden", "osaka", "late", "any"];
+    let prints: String = names.iter().map(|n| format!("#print axioms Spec.{n}\n")).collect();
+    fs::write(client.join("Print.lean"), format!("import Spec\n{prints}")).unwrap();
+    let out = Command::new("lake").current_dir(&client).args(["env", "lean", "Print.lean"]).output().unwrap();
+    let printed = String::from_utf8(out.stdout).unwrap();
+    let sorted = |list: &str| {
+        let mut names: Vec<_> = list.trim_matches(['[', ']']).split(", ").filter(|n| !n.is_empty()).map(str::to_owned).collect();
+        names.sort();
+        names
+    };
+    for name in names {
+        let line = printed.lines().find(|l| l.starts_with(&format!("'Spec.{name}' "))).unwrap_or_else(|| panic!("{printed}"));
+        let theirs = line.split_once("depends on axioms: ").map_or("", |l| l.1);
+        let log = inspect(name);
+        assert_eq!(granted(&log, "axioms").iter().map(|l| sorted(l)).collect::<Vec<_>>(), [sorted(theirs)], "{log}");
     }
 }
 
