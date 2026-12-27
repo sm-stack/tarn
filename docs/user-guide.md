@@ -106,8 +106,9 @@ revert = ""
 
 Run the CLI beside the manifest. Tarn generates a Lake package, compiler
 graph, proof inputs and statements under `.tarn/`. No key of the manifest
-sets the limits of Lean. One that still has `kernel_seconds` or `max_heartbeats`
-is refused: remove the line. Omitting `entry` lets the CLI name the generated
+sets the limits of Lean or picks a search for layouts. One that still has
+`kernel_seconds`, `max_heartbeats` or `bounded_layout` is refused: remove the
+line. Omitting `entry` lets the CLI name the generated
 dispatcher `contract.entry`.
 
 ### Use Tarn from another repository
@@ -1126,17 +1127,15 @@ With no tests, `--runs 0` ranks by size alone. Builds with tests still
 rank the resulting layouts by measured gas. Multiple precompile calls
 use a narrower search to limit memory use.
 
-For large nested loops, set `bounded_layout = true` above the first
-`[[test]]` in `Tarn.toml`. This fixes the initial loop order, limits
-permutation searches at wide joins and enables spills for deep operands,
-including in fast builds. The scheduler restores loop order by following
-permutation cycles through the top stack slot. On long hot paths it also
-compares two instruction orders and tries spilling at the DUP16 limit.
-Release builds group optimizations into up to four trials per graph
-alongside the development layout. The additional combinations try
-literal pushes in loops and immediate array offsets. Bounded search
-can reduce build time or find a layout where the default fails. It may
-miss a cheaper layout. The same revm ranking and proof checks apply.
+A build searches for a layout in two ways and takes the cheapest by measured
+gas, whichever way found it. The full search is wide. The bounded one fixes the
+initial loop order, limits permutation searches at wide joins and spills deep
+operands. It can find a layout where the full one fails, or a cheaper one. With
+`--fast` it runs only if the full search has no layout.
+
+A layout that takes far more work than the first is ended and named in the
+output. The limit counts work and not time, so every machine builds the same
+bytes. After three in a row the build leaves the rest of that search out.
 
 After changing the source, run `tarn test`, then `tarn build`. Once the
 layout is selected, the build checks its bytes against the source.
@@ -1229,9 +1228,8 @@ the shape of the source:
   that is long by itself, `@[internal]`. A frame is compiled and proved once, and
   each call of it is one step in the proof of its caller. Pass a frame few words:
   each one stays on the stack.
-- **Keep the search small.** `bounded_layout = true` above limits what is tried for
-  large nested loops, and a `proof_split_segments` below 24 cuts the proof into
-  smaller files.
+- **Keep the proof files small.** A `proof_split_segments` below 24 cuts the proof
+  into more and smaller files.
 
 ## Deploy from Foundry
 

@@ -95,10 +95,6 @@ struct Project {
     tarn_git: Option<String>,
     tarn_rev: Option<String>,
     optimizer_runs: Option<u64>,
-    /// Read by no build: both searches are tried. The line is still allowed.
-    #[allow(dead_code)]
-    #[serde(default)]
-    bounded_layout: bool,
     #[serde(default)]
     build: split::Settings,
     proof_split_segments: Option<usize>,
@@ -619,8 +615,14 @@ impl Project {
     fn parse(config: &str) -> Result<Self> {
         let mut p: Self = toml::from_str(config).map_err(|e: toml::de::Error| -> Box<dyn std::error::Error> {
             let text = e.to_string();
-            match ["kernel_seconds", "max_heartbeats"].iter().find(|key| text.contains(&format!("unknown field `{key}`"))) {
-                Some(key) => format!("{key} is no setting any more: remove the line from Tarn.toml. Lean's limits count work now, not time, and need no setting").into(),
+            let limits = "Lean's limits count work now, not time, and need no setting";
+            let gone = [
+                ("kernel_seconds", limits),
+                ("max_heartbeats", limits),
+                ("bounded_layout", "Every build tries the bounded search of layouts beside the full one and takes the cheapest"),
+            ];
+            match gone.iter().find(|(key, _)| text.contains(&format!("unknown field `{key}`"))) {
+                Some((key, why)) => format!("{key} is no setting any more: remove the line from Tarn.toml. {why}").into(),
                 None => e.into(),
             }
         })?;

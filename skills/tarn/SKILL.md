@@ -89,7 +89,7 @@ def add (a b : U256) : Pure U256 := tarn_do
 ## `Tarn.toml` & Testing Conventions
 
 Place all top-level keys (`name`, `entry`, `optimizer_runs`, `tarn_path` or
-`tarn_git`+`tarn_rev`, `theorems`, `bounded_layout`, `proof_split_segments`)
+`tarn_git`+`tarn_rev`, `theorems`, `proof_split_segments`)
 **above** the first `[build]`, `[[test]]`, or `[[profile]]` table.
 
 - **Built-in revm tests (`[[test]]`)**: `tarn init` writes starter `[[test]]` cases (`fn`, `args`, `returns`, `revert`, or `calldata_file`) run by `tarn test` and `tarn test --fuzz N`.

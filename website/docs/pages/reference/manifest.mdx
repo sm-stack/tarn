@@ -12,7 +12,6 @@ generated. Unknown manifest fields are rejected.
 ```toml [Tarn.toml]
 name = "CurveStableSwap"
 tarn_path = "../.."
-bounded_layout = true
 optimizer_runs = 10000
 
 [[profile]]
@@ -40,7 +39,6 @@ above the first `[build]`, `[[profile]]`, or `[[test]]` section.
 | `tarn_git`, `tarn_rev` | string | The URL of the Tarn repository and a full commit SHA in the history of its `main` or of a release, in place of `tarn_path`. A release tag works too, and can be moved |
 | `theorems` | list | Public Lean theorem names checked and reported by `ship` and `audit` |
 | `signatures` | list | Client metadata and `fn` routing for a raw entry (does not enforce dispatch) |
-| `bounded_layout` | bool | Fixes initial loop order and narrows search for large nested loops |
 | `proof_split_segments` | integer | Splits Lean proof files sooner than the default 24 plan segments |
 
 The 29 [library pins](/verification/auditing#library-pins) are built into

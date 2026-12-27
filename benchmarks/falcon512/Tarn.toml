@@ -1,7 +1,6 @@
 name = "falcon512"
 entry = "verify"
 tarn_path = "../.."
-bounded_layout = true
 
 [[profile]]
 name = "ETHFALCON KAT 16"
