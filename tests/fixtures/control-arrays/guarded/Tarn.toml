@@ -1,0 +1,24 @@
+name = "guarded"
+entry = "guarded"
+tarn_path = "../../../.."
+
+# Room for the array and four frames in one contract, and two in the other.
+[build]
+inline = "never"
+max_proof_weight = 130
+max_contracts = 2
+
+[[test]]
+name = "small"
+args = [2, 0]
+returns = ["17674161413546262171564500091775587863823501663129419769939642163577928362422"]
+
+[[test]]
+name = "largest"
+args = ["115792089237316195423570985008687907853269984665640564039457584007913129639935", 8]
+returns = ["56402880334196897659517461254070782949999070201274116726012445157924911475297"]
+
+[[test]]
+name = "guard"
+args = [2, 7]
+revert = ""
