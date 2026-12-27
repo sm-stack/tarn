@@ -2115,7 +2115,11 @@ every use is checked.
 
 The search looks at instructions and not at helpers, so it also finds what no
 helper names, such as a common end. It misses a helper whose copies were laid
-out in different ways. For Morpho Blue the runtime goes from 15,889 to
+out in different ways. For a contract over the limit of a deployed code
+[unify.rs](../../../src/codegen/structured/unify.rs) goes first and lays out one
+body for such copies, where the helper is arithmetic on at most five words
+([tests/outline/depths](../../../tests/outline/depths/README.md)). The checker
+follows it as it does any other, and a call costs 60 gas at most. For Morpho Blue the runtime goes from 15,889 to
 10,473 B, and its dearest method pays 454 gas more. Its `accrueInterest`,
 inlined four times, still takes 2,432 B there, where one copy is about 1,116 B.
 [A region](#regions-in-a-project) is found in the source and takes such a

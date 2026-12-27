@@ -1,7 +1,7 @@
 //! The runtime of tests/outline, built for size, beside the build for gas:
 //! the same results, storage and logs in fewer bytes, and what each way that
-//! returns pays for it. The two of tests/outline/meet beside each other as
-//! well. Run by `make -C tests/outline check`.
+//! returns pays for it. The two of tests/outline/meet and of tests/outline/depths
+//! beside each other as well. Run by `make -C tests/outline check`.
 use evmrun::{keccak, load_code, Profile, World, TARGET};
 use revm::context::result::ExecutionResult;
 use revm::primitives::{address, hardfork::SpecId, Address, U256};
@@ -166,4 +166,41 @@ fn a_build_for_size_is_a_quarter_smaller() {
 
     println!("{small} B for {plain} B");
     assert!(4 * small < 3 * plain, "{small} B for {plain} B");
+}
+
+/// Every method of depths, whose one body stands for copies that found their
+/// words at other depths: each bit alone, none, all and some of them.
+#[test]
+#[ignore = "requires both builds, run make -C tests/outline check"]
+fn copies_at_other_depths_do_the_same_from_one_body() {
+    // Arrange
+    let codes = ["out/Gas.hex", "formal/Witness.hex"].map(|file| load_code(&format!("../tests/outline/depths/{file}")));
+    let held = |id: u64| U256::from_be_bytes(keccak(&[n(id).to_be_bytes::<32>(), n(1).to_be_bytes::<32>()].concat()));
+    let bits = (0..17).map(|k| n(1) << k).chain([n(0), n(0xffff), n(0xa5c3), n(0x5a3c)]);
+    let mut most = [i64::MIN; 3];
+    for bits in bits {
+        for x in [n(0), n(12_345), n(1) << 128, U256::MAX >> 1, U256::MAX] {
+            let calls = [
+                ("one(uint256,uint256)", vec![bits, x], 0),
+                ("keep(uint256,uint256,uint256)", vec![n(3), bits, x], 0),
+                ("move(uint256,uint256,uint256)", vec![n(5), n(3), bits], 0),
+            ];
+            for (k, call) in calls.iter().enumerate() {
+                // Act
+                let [plain, small] = codes.each_ref().map(|code| {
+                    let mut world = world(code, 0, false);
+                    for (slot, value) in [(n(0), n(1) << 40), (held(3), n(77)), (held(5), x)] { world.set_storage(TARGET, slot, value); }
+                    let (result, _) = send(&mut world, call);
+                    (result.is_success(), result.output().cloned(), world.storage(TARGET), result.tx_gas_used() as i64)
+                });
+
+                // Assert
+                assert_eq!((small.0, &small.1, &small.2), (plain.0, &plain.1, &plain.2), "{call:?}");
+                if small.0 { most[k] = most[k].max(small.3 - plain.3); }
+            }
+        }
+    }
+    println!("{} B for {} B, {most:?} gas more at most", codes[1].len(), codes[0].len());
+    assert!(!most.contains(&i64::MIN), "a method never returned: {most:?}");
+    assert!(5 * codes[1].len() < 3 * codes[0].len(), "{} B for {} B", codes[1].len(), codes[0].len());
 }

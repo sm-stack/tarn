@@ -15,7 +15,9 @@ mask such as 2^128 - 1 is computed in 6 bytes, and the PUSH takes 17: 11 gas
 more each time, which the test counts with the rest.
 [Negative.lean](formal/Negative.lean) changes the address a body goes back to,
 a JUMPDEST, what the layout says of a body and the words that it leaves.
-[meet](meet/README.md) has shared code in which two ways meet.
+[meet](meet/README.md) has shared code in which two ways meet, and
+[depths](depths/README.md) one body for copies that differ in their DUPs and
+SWAPs.
 
 ## What it costs
 
