@@ -3308,6 +3308,18 @@ fn a_layout_too_long_to_link_is_none_and_ends_no_search() {
 }
 
 #[test]
+#[should_panic(expected = "invalid layout, a bug of the compiler: link: invalid data relocation")]
+fn a_layout_with_a_place_outside_its_code_ends_the_search() {
+    // Arrange
+    let (low, words) = alike(6, 6);
+    let mut built = emit_structured(&low, &words.places, &Options { pressure: true, ..Options::default() }, 0).unwrap();
+    built.refs.push((built.code.len(), 0));
+
+    // Act: not one layout less.
+    let _ = reachable(&built);
+}
+
+#[test]
 fn a_frame_within_the_limit_is_as_it_was() {
     let (low, words) = alike(6, 6);
     let given = emit_structured(&low, &words.places, &Options { pressure: true, ..Options::default() }, 0).unwrap();
