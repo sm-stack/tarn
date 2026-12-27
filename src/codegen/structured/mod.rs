@@ -695,6 +695,19 @@ impl Structured {
             && self.total(objective) < old.total(objective)
     }
 
+    /// Whether this layout, in the graph's order, is kept beside `new`, the one
+    /// by first use: where no way through it is dearer. For size it is too
+    /// where it has fewer bytes once code is shared and its calls together
+    /// cost no more. One dearer way then does not make a larger code win that
+    /// is dearer on the others.
+    pub fn stays(&self, new: &Self, opt: &Options) -> bool {
+        let size = Objective::size(opt);
+        let objective = if opt.small { size } else { Objective { max_regress: 0, ..Objective::gas(opt) } };
+        let calls = Objective { turns: TURNS, shared: false, ..size.at(0) };
+        self.improves_ways(new, &new.whole, &objective)
+            || opt.small && opt.fit == 0 && self.total(&calls) <= new.total(&calls) && self.total(&size) < new.total(&size)
+    }
+
     /// With one unconditional, fixed-count loop compare the actual
     /// number of turns. In particular a pre-store need not pay off at
     /// zero turns, and an unrolled program has no back edge at all.
@@ -1382,7 +1395,15 @@ fn reach(low: &Lowered, skip: &[(usize, bool)]) -> Vec<bool> {
 /// array's end: nothing else is kept there. The words such a kernel
 /// hashes, whole or by parts, are stored from offset 32 on (`LOp::Hash`,
 /// `hash_of`); the hashes at a computed place are not laid out for one.
+/// A layout that is too long for its tables or jumps is none, so that the
+/// search goes on to the next.
 pub fn emit_structured(low: &Lowered, places: &Places, opt: &Options, base: usize) -> Result<Structured, String> {
+    let built = emit_unlinked(low, places, opt, base)?;
+    if !built.objects { try_link(built.code.clone(), &[(0, &built)])?; }
+    Ok(built)
+}
+
+fn emit_unlinked(low: &Lowered, places: &Places, opt: &Options, base: usize) -> Result<Structured, String> {
     if base > u16::MAX as usize { return Err("entry exceeds PUSH2".into()); }
     if opt.beam == 0 { return Err("empty scheduling beam".into()); }
     if [opt.kept_from, opt.rom_scratch, opt.array_base].into_iter().any(|addr| addr > u32::MAX as usize) {

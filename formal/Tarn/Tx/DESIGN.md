@@ -1921,7 +1921,9 @@ change in the optimizer, and none by default:
 - Of the layouts that were tried, the one that is smallest in the end is kept.
   Before anything is shared, no way that returns and no turn of a loop costs
   over 35 gas more than in the layout that gas alone would have
-  (`Structured::shrinks`). A way that reverts has no such limit.
+  (`Structured::improves_ways`). A way that reverts has no such limit. Between
+  the graph's order and that by first use the smaller one may also win where all
+  ways and turns together cost no more (`Structured::stays`).
 - An exit leaves dead words on the stack.
 - A mask of more than 40 bits, 2^n - 1, is computed in 6 bytes and 14 gas:
   PUSH0, NOT, PUSH1 n, SHL, NOT. A PUSH takes 21 bytes for the mask of an
@@ -1939,6 +1941,13 @@ A call costs 24 gas, and 3 for each SWAP that moves the address, 33 at most. A
 stretch that ends the call has no way back and costs 12 or 15. How many calls a
 method makes has no limit, and a turn of a loop or a way that reverts can make
 them too.
+
+The limit of a deployed code holds for both goals. `deposit` in
+[tx.rs](../../../src/project/tx.rs) counts what the account holds: the runtime
+with the initcode that it embeds, and the immutable words. A build for size
+over the limit, or with no layout, is made again for gas, which shares code
+until it fits (`within`). A layout that is too long for the offsets of its data
+counts as none, in either build.
 
 The stack is measured again in the finished code, along each use of a body
 (`depth::shared`). If that or the search for the witness fails, the build says

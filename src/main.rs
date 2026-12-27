@@ -635,7 +635,7 @@ impl Kernel {
     }
 
     /// The layout of the copies by first use, or `first`, that of the graph's
-    /// own order, where no way through it is dearer. The frame by first use is
+    /// own order, where that one is better (`stays`). The frame by first use is
     /// the one its source has without names, and a name may not cost gas. The
     /// two searches do not see each other: a copy that leads halfway can end
     /// behind. A frame that is the same in both orders is searched once.
@@ -643,8 +643,7 @@ impl Kernel {
         if !self.copies.iter().any(|copy| copy.first_use) { return first; }
         let Some((new, words)) = self.laid_out_of(true, opt, base, label) else { return first };
         let Some((named, _)) = &first else { return Some((new, words)) };
-        let objective = if opt.small { Objective::size(opt) } else { Objective { max_regress: 0, ..Objective::gas(opt) } };
-        let keep = named.improves_ways(&new, &new.whole, &objective);
+        let keep = named.stays(&new, opt);
         println!("  [{label}, by first use] {} B, modelled gas {}, and {} B and {} in the graph's order{}", new.linked().len(), new.gas, named.linked().len(), named.gas, if keep { ": kept" } else { "" });
         if keep { first } else { Some((new, words)) }
     }

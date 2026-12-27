@@ -277,6 +277,9 @@ pub(super) fn script(name: &str, lib: &str, modules: &[&str], step: &str) -> Res
     Ok(String::from_utf8(out)?)
 }
 
+/// What TxExport.lean says where the optimizer made no code.
+const NO_LAYOUT: &str = "the optimizer exited with";
+
 /// An error of the proof of a code that shares parts, and the build to try.
 fn shared(e: Box<dyn std::error::Error>, sites: bool) -> Box<dyn std::error::Error> {
     let said = e.to_string();
@@ -444,8 +447,7 @@ impl TxProject {
         match asked.goal {
             Goal::Size => args.extend(["--small".into(), "1".into()]),
             Goal::Gas => {
-                // What the account holds: the immutable words follow the code.
-                let limit = CODE_LIMIT.saturating_sub(32 * self.immutables).max(1);
+                let limit = CODE_LIMIT.saturating_sub(self.deposit(0)).max(1);
                 args.extend(["--fit".into(), limit.to_string()]);
                 if self.max_regress > 0 { args.extend(["--max-regress".into(), self.max_regress.to_string()]); }
             }
@@ -643,9 +645,19 @@ impl TxProject {
         Ok((report, bytes, init))
     }
 
-    /// Whether a chain deploys the runtime with its immutable words.
+    /// How many bytes the account holds: the runtime, which ends in the
+    /// initcode of its creations, and then the immutable words.
+    fn deposit(&self, runtime: usize) -> usize {
+        runtime + 32 * self.immutables
+    }
+
+    /// Whether a chain deploys a runtime of so many bytes.
+    fn fits(&self, runtime: usize) -> Result<()> {
+        if self.allow_oversize { Ok(()) } else { deployable(self.deposit(runtime)) }
+    }
+
     fn sized(&self, runtime: &[u8]) -> Result<()> {
-        if self.allow_oversize { Ok(()) } else { deployable(runtime.len() + 32 * self.immutables) }
+        self.fits(runtime.len())
     }
 
     /// Check the proof, then write the ABI, the interface and the deployment
@@ -668,7 +680,7 @@ impl TxProject {
         let (abi, arguments) = interface::abi(&report, init.is_some())?;
         let words = match &arguments { interface::Arguments::Typed(args) => args.len(), interface::Arguments::Raw => 0 };
         let long = |init: &[u8]| init.len() + 32 * words > 2 * CODE_LIMIT;
-        let init = if deployable(runtime.len() + 32 * self.immutables).is_err() {
+        let init = if deployable(self.deposit(runtime.len())).is_err() {
             None
         } else {
             Some(init.map_or_else(|| deploy::creation(&runtime, &[]), Ok)?)
@@ -705,6 +717,44 @@ impl TxProject {
         Ok(())
     }
 
+    /// Lean runs the optimizer between the graph and the certificate. Returns
+    /// the trace and the bytes of the runtime.
+    fn lay_out(&self, asked: Asked, weights: &[(u32, u32)]) -> Result<(String, usize)> {
+        let trace = run_command(
+            lake_command()
+                .args(["env", "lean", "--run", ".lake/TxExport.lean"])
+                .arg(own_exe()?)
+                .args(["lean", "../out/Witness.graph", "../out", "Witness"])
+                .arg("--verify-ir")
+                .args(self.objective(asked, weights)),
+        )?;
+        let tail = fs::read_to_string("../out/Embedded.hex")?;
+        Ok((String::from_utf8(trace)?, audit::input("../out/Witness.hex")?.len() + tail.trim().len() / 2))
+    }
+
+    /// The build that `lay` makes for the goal. The searches for the two goals
+    /// see different layouts, so one for size can end over the limit of a
+    /// deployed code, or with no layout, where the one for gas shares its way
+    /// under it: then that one is the build.
+    fn within(&self, asked: Asked, lay: impl Fn(Asked) -> Result<(String, usize)>) -> Result<(String, usize)> {
+        let first = lay(asked);
+        let (before, why) = match &first {
+            _ if asked.goal == Goal::Gas => return first,
+            Ok((trace, size)) => match self.fits(*size) {
+                Ok(()) => return first,
+                Err(why) => (trace.rsplit_once("blocks ").map_or(trace.as_str(), |(trace, _)| trace), why.to_string()),
+            },
+            Err(why) if why.to_string().contains(NO_LAYOUT) => ("", why.to_string()),
+            Err(_) => return first,
+        };
+        eprintln!("The build for size is not deployable: {why}\nBuilding for gas, which shares code until it fits.");
+        match lay(Asked { goal: Goal::Gas, ..asked }) {
+            Ok((trace, size)) if self.fits(size).is_ok() => Ok((format!("{before}  [size] {why}: this is the build for gas\n{trace}"), size)),
+            // Of two that do not fit the first says more: it was asked for.
+            _ => first,
+        }
+    }
+
     fn build(&self, asked: Asked) -> Result<()> {
         fs::create_dir_all("../out")?;
         // An export of the bytes that this build replaces.
@@ -716,30 +766,20 @@ impl TxProject {
             .replace("@ENTRY@", &self.entry)
             .replace("@NAMESPACE@", &self.inside("Witness", "Verified"));
         write_changed(".lake/TxExport.lean", &script)?;
-        // Lean runs the optimizer between the graph and the certificate.
-        let trace = run_command(
-            lake_command()
-                .args(["env", "lean", "--run", ".lake/TxExport.lean"])
-                .arg(own_exe()?)
-                .args(["lean", "../out/Witness.graph", "../out", "Witness"])
-                .arg("--verify-ir")
-                .args(self.objective(asked, &weights)),
-        )?;
+        let (trace, size) = self.within(asked, |asked| self.lay_out(asked, &weights))?;
         write_new("../out/Witness.trace", &trace)?;
-        let trace = String::from_utf8(trace)?;
         let (trace, blocks) = trace.trim_end().rsplit_once("\nblocks ").ok_or("the export gave no number of blocks")?;
         if methods.is_empty() && trace.contains("\n  [fit]   0x") {
             // The names are for the reader alone.
             methods = Self::methods().unwrap_or_default();
         }
         println!("{}", with_names(trace, &methods));
-        let tail = fs::read_to_string("../out/Embedded.hex")?;
-        let size = audit::input("../out/Witness.hex")?.len() + tail.trim().len() / 2;
-        if let (false, Err(e)) = (self.allow_oversize, deployable(size + 32 * self.immutables)) {
+        if let Err(e) = self.fits(size) {
             // No later step may take it for the last build.
             fs::remove_file("../out/Witness.hex")?;
             return Err(e);
         }
+        let tail = fs::read_to_string("../out/Embedded.hex")?;
         self.install("Witness", "../out/Witness.lean")?;
         if tail.is_empty() {
             fs::remove_file("../out/Embedded.hex")?;
@@ -847,6 +887,31 @@ mod tests {
         // A build for size shares all it can, and has its own regress.
         assert_eq!(args("opt = \"size\"", &[], &[]), "--runs 200 --byte-gas 1530 --small 1");
         assert_eq!(args("max_regress = 100", &["--opt", "size"], &[]), "--runs 200 --byte-gas 1530 --small 1");
+    }
+
+    #[test]
+    fn a_build_for_size_over_the_limit_gives_way_to_one_for_gas_that_fits() {
+        // What each of the two searches ends with: bytes, or no code.
+        let built = |lines: &str, size: std::result::Result<usize, &'static str>, gas: usize| {
+            let p = project(lines);
+            let lay = |asked: Asked| match (asked.goal, size) {
+                (Goal::Gas, _) => Ok(("gas\nblocks 2".to_string(), gas)),
+                (Goal::Size, Ok(size)) => Ok(("size\nblocks 1".to_string(), size)),
+                (Goal::Size, Err(why)) => Err(why.into()),
+            };
+            p.within(p.asked(&Default::default()), lay).map(|(trace, size)| (trace.lines().last().unwrap().to_owned(), size)).map_err(|e| e.to_string())
+        };
+        let (one, two) = ("blocks 1".to_string(), "blocks 2".to_string());
+
+        // The words after the code count: 24,352 B of code are the most here.
+        let seven = "opt = \"size\"\nimmutables = 7";
+        assert_eq!(built(seven, Ok(24352), 24000), Ok((one.clone(), 24352)));
+        assert_eq!(built(seven, Ok(24353), 24352), Ok((two.clone(), 24352)));
+        assert_eq!(built(seven, Ok(26257), 24353), Ok((one.clone(), 26257)), "neither fits, and `build` refuses it");
+        assert_eq!(built(seven, Err("uncaught exception: the optimizer exited with 1"), 24352), Ok((two, 24352)));
+        assert_eq!(built(seven, Err("error: Main.lean:7:0: unknown identifier"), 24352), Err("error: Main.lean:7:0: unknown identifier".into()));
+        // A build for gas is never made for size.
+        assert_eq!(built("", Ok(1), 30000).map(|b| b.1), Ok(30000));
     }
 
     #[test]
