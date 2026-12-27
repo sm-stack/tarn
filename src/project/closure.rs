@@ -132,7 +132,7 @@ fn read_lines(path: &Path) -> Result<usize> {
 
 fn pin(module: &str) -> Option<&'static str> {
     let rel = module.strip_prefix("Tarn.")?.replace('.', "/");
-    pins::all().chain(pins::TX).find(|&&(n, _)| n == rel).map(|&(_, hash)| hash)
+    pins::all().chain(pins::TX).find(|&&(n, ..)| n == rel).map(|&(_, hash, _)| hash)
 }
 
 fn owner(module: &str, package: &Path, project: &Path, text: &[u8]) -> Owner {

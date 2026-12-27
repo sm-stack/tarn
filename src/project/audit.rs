@@ -1,23 +1,11 @@
 //! Audit decoded runtime bytes. Neither an ABI, a span file, nor a hash
 //! reported by the compiler is evidence for the theorem's code literal.
+use super::pins::{Pin, Role};
 use super::source::scan;
 use super::*;
 use sha2::{Digest, Sha256};
 use std::io::Write;
 use std::process::Stdio;
-
-/// Files with a pin in `pins::TX` whose definitions a stateful statement or
-/// a Spec over one says something with. They are scanned as `pins::CORE` is.
-/// Tx/Immutable and Tx/Constructor define elaborators, so a pin is all they have.
-pub const TX_STATEMENT: &[&str] = &[
-    "Tx/Actions", "Tx/External", "Tx/Calls", "Tx/Answers", "Tx/Run", "Tx/ImageDef", "Tx/Recover", "Tx/Query",
-    "Tx/Signed", "Tx/Ghost",
-];
-
-/// Statement files that are ordinary definitions and nothing else. They are
-/// scanned as an import without a pin is: no instance and no attribute.
-pub const TX_PLAIN: &[&str] =
-    &["Tx/Field", "Tx/Std", "Tx/Std/Ownable", "Tx/Std/ReentrancyGuard", "Tx/Std/SafeERC20"];
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum Checker {
@@ -367,9 +355,9 @@ fn bytecode_axioms(report: &str) -> Result<&str> {
     }
 }
 
-fn library_hashes(core: &Path, extra: &'static [(&str, &str)]) -> Result<Vec<(String, String)>> {
+fn library_hashes(core: &Path, extra: &'static [Pin]) -> Result<Vec<(String, String)>> {
     let mut hashes = Vec::new();
-    for &(stem, expected) in pins::all().chain(extra) {
+    for &(stem, expected, role) in pins::all().chain(extra) {
         let name = format!("{stem}.lean");
         let source = fs::read(core.join(&name))?;
         let actual = format!("{:x}", Sha256::digest(&source));
@@ -379,11 +367,10 @@ fn library_hashes(core: &Path, extra: &'static [(&str, &str)]) -> Result<Vec<(St
             )
             .into());
         }
-        if pins::CORE.iter().any(|&(n, _)| n == stem) || TX_STATEMENT.contains(&stem) {
-            source::library(&name, std::str::from_utf8(&source)?)?;
-        }
-        if TX_PLAIN.contains(&stem) {
-            source::unpinned(Path::new(&name), std::str::from_utf8(&source)?)?;
+        match role {
+            Role::Statement => source::library(&name, std::str::from_utf8(&source)?)?,
+            Role::Plain => source::unpinned(Path::new(&name), std::str::from_utf8(&source)?)?,
+            Role::HashOnly => {}
         }
         hashes.push((name, actual));
     }
@@ -391,11 +378,11 @@ fn library_hashes(core: &Path, extra: &'static [(&str, &str)]) -> Result<Vec<(St
 }
 
 /// Each pinned file has to be what its module is compiled from.
-fn library_origins(core: &Path, extra: &'static [(&str, &str)]) -> Result<()> {
+fn library_origins(core: &Path, extra: &'static [Pin]) -> Result<()> {
     let core = core.canonicalize()?;
     lakefile::library(core.parent().ok_or("missing Tarn package root")?)?;
     let files = pins::all().chain(extra)
-        .map(|(stem, _)| (format!("Tarn.{}", stem.replace('/', ".")), core.join(format!("{stem}.lean"))));
+        .map(|(stem, ..)| (format!("Tarn.{}", stem.replace('/', ".")), core.join(format!("{stem}.lean"))));
     origin::check(Path::new("."), &files.collect::<Vec<_>>())
 }
 
@@ -474,7 +461,7 @@ fn imports(root: &str, text: &str, core: &Path, sources: &[PathBuf], frontend: b
             if path.canonicalize()? != path {
                 return Err(format!("unexpected Tarn source path for {name}").into());
             }
-            if frontend && !pins::all().chain(pins::TX).any(|&(n, _)| n == rel) {
+            if frontend && !pins::all().chain(pins::TX).any(|&(n, ..)| n == rel) {
                 source::unpinned(&path, &fs::read_to_string(&path)?)
                     .map_err(|e| format!("unpinned import {name}: {e}"))?;
             }
@@ -849,34 +836,57 @@ mod tests {
         assert!(bytecode_axioms(&format!("{ok}\n{ok}")).is_err());
     }
 
+    fn tx(role: Role) -> Vec<&'static str> {
+        pins::TX.iter().filter(|p| p.2 == role).map(|p| p.0).collect()
+    }
+
+    /// The names are written out here, so that a changed role is seen twice.
+    #[test]
+    fn each_role_has_the_files_it_is_meant_to_have() {
+        let sorted = |mut names: Vec<&'static str>| {
+            names.sort_unstable();
+            names
+        };
+        let statement = vec![
+            "Tx/Actions", "Tx/External", "Tx/Calls", "Tx/Answers", "Tx/Run", "Tx/ImageDef", "Tx/Recover", "Tx/Query",
+            "Tx/Signed", "Tx/Ghost",
+        ];
+        let plain = vec!["Tx/Field", "Tx/Std", "Tx/Std/Ownable", "Tx/Std/ReentrancyGuard", "Tx/Std/SafeERC20"];
+        assert_eq!(sorted(tx(Role::Statement)), sorted(statement));
+        assert_eq!(sorted(tx(Role::Plain)), sorted(plain));
+        assert!(pins::CORE.iter().all(|p| p.2 == Role::Statement));
+        assert!(pins::SURFACE.iter().all(|p| p.2 == Role::HashOnly));
+        let names = sorted(pins::all().chain(pins::TX).map(|p| p.0).collect());
+        assert!(names.windows(2).all(|w| w[0] != w[1]), "a file has two pins");
+    }
+
     /// The pin is of the edited file, as after an edit that updates both.
     #[test]
     fn a_token_in_a_stateful_statement_file_is_refused_under_its_own_pin() {
         let tmp = tempfile::tempdir().unwrap();
-        for &(stem, _) in pins::all() {
+        for &(stem, ..) in pins::all() {
             let to = tmp.path().join(format!("{stem}.lean"));
             fs::create_dir_all(to.parent().unwrap()).unwrap();
             fs::copy(format!("formal/Tarn/{stem}.lean"), to).unwrap();
         }
-        let audited = |stem: &'static str, text: &str| {
+        let audited = |stem: &'static str, role: Role, text: &str| {
             let to = tmp.path().join(format!("{stem}.lean"));
             fs::create_dir_all(to.parent().unwrap()).unwrap();
             fs::write(to, text).unwrap();
             let digest = format!("{:x}", Sha256::digest(text)).leak();
-            library_hashes(tmp.path(), vec![(stem, &*digest)].leak()).map(drop).map_err(|e| e.to_string())
+            library_hashes(tmp.path(), vec![(stem, &*digest, role)].leak()).map(drop).map_err(|e| e.to_string())
         };
-        for &stem in TX_STATEMENT.iter().chain(TX_PLAIN) {
-            assert!(pins::TX.iter().any(|&(name, _)| name == stem), "{stem} has no pin");
+        for &(stem, _, role) in pins::TX.iter().filter(|p| p.2 != Role::HashOnly) {
             let text = fs::read_to_string(format!("formal/Tarn/{stem}.lean")).unwrap();
-            audited(stem, &text).unwrap();
+            audited(stem, role, &text).unwrap();
             let hole = format!("{text}\ntheorem hole : False := by {}\n", concat!("sor", "ry"));
-            let error = audited(stem, &hole).unwrap_err();
+            let error = audited(stem, role, &hole).unwrap_err();
             assert!(error.contains(&format!("{stem}.lean:")) && error.contains("prohibited Lean token"), "{error}");
         }
-        for &stem in TX_PLAIN {
+        for stem in tx(Role::Plain) {
             let text = fs::read_to_string(format!("formal/Tarn/{stem}.lean")).unwrap();
             for token in ["instance", "attribute"] {
-                let error = audited(stem, &format!("{text}\n{token} x\n")).unwrap_err();
+                let error = audited(stem, Role::Plain, &format!("{text}\n{token} x\n")).unwrap_err();
                 assert!(error.contains(&format!("prohibited Lean token {token}")), "{error}");
             }
         }
@@ -887,7 +897,7 @@ mod tests {
     #[test]
     fn the_standard_modules_have_the_selectors_of_their_signatures() {
         let mut found = vec![];
-        for &stem in TX_PLAIN {
+        for stem in tx(Role::Plain) {
             let text = fs::read_to_string(format!("formal/Tarn/{stem}.lean")).unwrap();
             let value = |name: &str, kind: &str| {
                 let line = format!("abbrev {name} : {kind} := ");
@@ -910,7 +920,7 @@ mod tests {
         let commands = [
             "import", "open", "namespace", "end", "variable", "def", "abbrev", "structure", "tx_inline",
         ];
-        for &stem in TX_PLAIN {
+        for stem in tx(Role::Plain) {
             let text = fs::read_to_string(format!("formal/Tarn/{stem}.lean")).unwrap();
             let mut comment = false;
             for (at, line) in text.lines().enumerate() {
@@ -930,8 +940,8 @@ mod tests {
             let name = file.unwrap().path().file_stem().unwrap().to_str().unwrap().to_owned();
             let stem = format!("Tx/Std/{name}");
             let proofs = name.ends_with("Proof");
-            assert_eq!(TX_PLAIN.contains(&&*stem), !proofs, "{name}");
-            assert_eq!(pins::TX.iter().any(|&(pin, _)| pin == stem), !proofs, "{name}");
+            assert_eq!(tx(Role::Plain).contains(&&*stem), !proofs, "{name}");
+            assert_eq!(pins::TX.iter().any(|&(pin, ..)| pin == stem), !proofs, "{name}");
             source::unpinned(Path::new(&name), &read(&format!("Std/{name}"))).unwrap();
             assert!(read(if proofs { "StdProof" } else { "Std" }).contains(&format!("import Tarn.Tx.Std.{name}\n")), "{name}");
         }
