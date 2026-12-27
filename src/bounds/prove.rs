@@ -1,5 +1,5 @@
 use super::linear::{guided, lin_add, Lin, Search, Terms, WORD};
-use super::{fixed_value, root, small, Bound, Ctx, Qty, Side, Uses};
+use super::{fixed_value, memo, root, small, Bound, Ctx, Qty, Side, Uses};
 use crate::graph::FNode;
 use std::collections::BTreeMap;
 
@@ -33,15 +33,18 @@ impl<'a> Ctx<'a> {
             let mut search = Search::new(self, include_hyps, late);
             search.run(&goal, if self.hot { 14 } else { 9 }).then_some(search.used)
         };
-        let used = attempt(false).or_else(|| if self.late { attempt(true) } else { None })?;
-        let mut uses: Uses = Vec::new();
-        for at in used {
-            match uses.iter_mut().find(|u| u.0 == at) {
-                Some(u) => u.1 += 1,
-                None => uses.push((at, 1)),
+        let question = self.state.question(&goal, self.hot, include_hyps, self.budget);
+        memo::answer(question, || {
+            let used = attempt(false).or_else(|| if self.late { attempt(true) } else { None })?;
+            let mut uses: Uses = Vec::new();
+            for at in used {
+                match uses.iter_mut().find(|u| u.0 == at) {
+                    Some(u) => u.1 += 1,
+                    None => uses.push((at, 1)),
+                }
             }
-        }
-        Some(uses)
+            Some(uses)
+        })
     }
 
     // A previous exit can supply the bound verbatim. Avoid spending

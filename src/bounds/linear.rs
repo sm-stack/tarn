@@ -1,5 +1,7 @@
+use super::memo::digest_terms;
 use super::{Bound, Ctx, Qty, Side, Why};
 use hashbrown::{hash_table::Entry, HashTable};
+use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
 // Search sentinel above any literal admitted by small(). The checker
@@ -21,6 +23,10 @@ impl Key {
             Qty::Ghost(i) => (3, i),
         };
         Key(kind << 32 | u64::from(x))
+    }
+
+    pub(super) fn digest(self, sum: &mut Sha256) {
+        sum.update(self.0.to_le_bytes());
     }
 }
 
@@ -173,6 +179,12 @@ impl Delta {
     /// The keys that adding it lowers.
     pub(super) fn lowers(&self) -> impl Iterator<Item = Key> + '_ {
         self.terms.iter().filter(|(_, v)| *v < 0).map(|(k, _)| *k)
+    }
+
+    /// All that the search reads of it. The counts and the mark follow.
+    pub(super) fn digest(&self, sum: &mut Sha256) {
+        digest_terms(&self.terms, sum);
+        sum.update([u8::from(self.given), u8::from(self.lower), self.rank]);
     }
 
     fn of(&self, key: Key) -> i128 {

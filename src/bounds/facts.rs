@@ -16,6 +16,7 @@ impl<'a> Ctx<'a> {
             reduce: FxHashMap::default(),
             expand: FxHashMap::default(),
             reducers: FxHashMap::default(),
+            state: Default::default(),
             late: false,
             hot: false,
             word_bounds: false,
@@ -37,6 +38,7 @@ impl<'a> Ctx<'a> {
         for key in delta.lowers() {
             self.reducers.entry(key).or_default().push(at);
         }
+        self.state.known(&delta);
         self.deltas.push(Rc::new(delta));
         self.index.insert(b.clone(), at);
         self.known.push(b);
@@ -44,6 +46,7 @@ impl<'a> Ctx<'a> {
 
     /// The bound at `at` is the one to replace `key` by, from above or below.
     fn leads(&mut self, above: bool, key: Key, at: usize) {
+        self.state.leads(above, key, at);
         let map = if above { &mut self.reduce } else { &mut self.expand };
         map.insert(key, at);
     }

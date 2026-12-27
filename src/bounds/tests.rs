@@ -164,6 +164,37 @@ fn the_search_finds_and_counts_what_a_plain_one_does() {
 }
 
 #[test]
+fn an_answer_that_another_trial_left_has_the_same_work() {
+    // Arrange: each thread is a trial, with no answer of its own.
+    let dir = tempfile::tempdir().unwrap();
+    let trial = |dir: Option<&std::path::Path>| {
+        let dir = dir.map(Into::into);
+        std::thread::spawn(move || {
+            let p = parse(SHIFT);
+            let found = || memo::shared(dir.clone(), || find(&p.graph, &p.bodies, &p.requires)).lines;
+            let once = (found(), crate::effort::done().sums);
+            let twice = (found(), crate::effort::done().sums - once.1);
+            assert_eq!(once, twice);
+            once
+        }).join().unwrap()
+    };
+    let files = || std::fs::read_dir(dir.path()).unwrap().count();
+
+    // Act
+    let alone = trial(None);
+    let first = trial(Some(dir.path()));
+    let left = files();
+    let next = trial(Some(dir.path()));
+    std::fs::write(dir.path().join("broken"), "[").unwrap();
+    let beside = trial(Some(dir.path()));
+
+    // Assert: the second trial had nothing left to add.
+    assert!(alone.1 > 1000, "{}", alone.1);
+    assert_eq!((&first, &next, &beside), (&alone, &alone, &alone));
+    assert_eq!((left, files()), (1, 2));
+}
+
+#[test]
 fn satellite_entry_cannot_import_a_callers_length() {
     let free = |call: &str| {
         let p = parse(&format!(

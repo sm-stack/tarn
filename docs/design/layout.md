@@ -278,6 +278,15 @@ Three trials in a row past it end the search they belong to. `most` and
 machine, the number of jobs nor the cache changes the bytes. The cache keeps
 that a trial ran past its limit, and no other failure.
 
+Most sums are asked for again: by the passes over one kernel, by the variants of
+one trial and by the trials of one build. [memo.rs](../../src/bounds/memo.rs)
+keeps each answer with the sums that it took. A question is the list of bounds
+known and the sum that is asked for, without the graph, so two graphs that have
+a body in common share what is found of it. An answer that is given again counts
+as if it were found again, and a trial ends at the same sum. The processes of a
+build pass their answers on through files in its temporary directory. Which of
+them is there first changes the time and nothing else.
+
 With more than `BUNDLE_FRAMES` frames and an array, a project starts as a bundle
 of relocatable frames. Its ordinary layout can exhaust the stack before it says
 that the code is too large. `[build] split = "never"` turns that off.
