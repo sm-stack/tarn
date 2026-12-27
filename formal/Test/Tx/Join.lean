@@ -168,7 +168,7 @@ def much (x : U256) : Tx Unit := do
 /-- How many joins a table has. -/
 private def joins : DAG.Flow → Nat
   | .branch _ a b p => 1 + joins a + joins b + joins p
-  | .choose _ a b => joins a + joins b
+  | .choose _ a b | .loop _ a b => joins a + joins b
   | .method p | .require _ _ p | .read _ _ p | .arg _ _ p | .write _ _ _ p | .ask _ _ _ p | .reply _ _ p | .alias _ _ p
   | .built _ _ _ _ _ p => joins p
   | _ => 0
@@ -273,6 +273,20 @@ def marks (data : CallBytes) (x : U256) : Tx Unit := do
 set_option tarn.joins 0 in
 tx_dispatch marked [marks]
 #guard joins marked.specialized.read.body == 1
+
+/-- What both sides of an `if` give is tested against a word of the loop. -/
+@[external "climb(uint256[])(uint256)"]
+def climb (xs : CallArray U256) : Tx U256 := do
+  let mut last : U256 := 0
+  for i in [0:xs.len] do
+    let x ← xs.item i
+    let next ← if x = 0 then readSlot i else pure x
+    Core.req (next > last && next ≠ 7) (stringPayload "order")
+    last := next
+  return last
+set_option tarn.joins 0 in
+tx_dispatch climbs [climb]
+#guard joins climbs.specialized.read.body == 1
 
 /-! ### A list that a side writes -/
 
