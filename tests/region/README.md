@@ -32,6 +32,9 @@ weight on `extSloads` the build asks for it first, and
 with the sum. An entry with a loop has a region only over its limit of bytes, so
 the Makefile builds this one under 500 B, where no other build of it fits, and
 [Mutants.lean](loop/Mutants.lean) changes the loop of the entry.
+The test in revm runs that code beside the build for gas, 474 B and 620 B, with no
+element, one, two and seven. Every method pays for the region: `spread` 26 to 30
+gas however many turns it takes, `take` 40 to 46, and `sync` and `save` 45 to 49.
 
 The test in revm also builds for gas over limits made up there. Under 700 B
 only the build with the region fits, and is taken. With a million runs under

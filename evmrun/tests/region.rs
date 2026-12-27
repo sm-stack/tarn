@@ -8,7 +8,7 @@ mod build;
 use evmrun::{keccak, load_code, Profile, World, TARGET};
 use revm::context::result::ExecutionResult;
 use revm::primitives::{address, hardfork::SpecId, Address, U256};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 const USER: Address = address!("f39fd6e51aad88f6f4ce6ab8827279cfffb92266");
 const TIMESTAMP: u8 = 0x42;
@@ -16,6 +16,8 @@ const JUMP: u8 = 0x56;
 /// What a call of the region and the layout for it may cost a way that
 /// returns: the most of any below, which the README has one by one.
 const MORE_GAS: i64 = 110;
+/// The same for tests/region/loop.
+const LOOP_MORE_GAS: i64 = 49;
 
 fn n(x: u64) -> U256 {
     U256::from(x)
@@ -47,7 +49,9 @@ fn send(world: &mut World, name: &str, args: &[U256], value: u64) -> (ExecutionR
     world.transact(USER, n(value), &data)
 }
 
-fn calls() -> Vec<(&'static str, Vec<U256>, u64)> {
+type Call = (&'static str, Vec<U256>, u64);
+
+fn calls() -> Vec<Call> {
     vec![
         ("sync(uint256)", vec![n(7)], 0),
         ("sync(uint256)", vec![n(8)], 0),
@@ -62,19 +66,24 @@ fn calls() -> Vec<(&'static str, Vec<U256>, u64)> {
     ]
 }
 
-/// Both codes do the same on every call, on both forks. The most that one
-/// that returns pays for `small`.
+/// The two codes of tests/region, on its calls.
 fn compare(codes: [&[u8]; 2]) -> i64 {
-    let mut most = i64::MIN;
+    beside(codes, world, &calls()).into_values().max().unwrap()
+}
+
+/// Both codes do the same on every call, on both forks. By method, the most
+/// that a call which returns pays for `small`.
+fn beside(codes: [&[u8]; 2], world: fn(&[u8], SpecId, U256, U256) -> World, calls: &[Call]) -> BTreeMap<&'static str, i64> {
+    let mut most = BTreeMap::new();
     for fork in [SpecId::OSAKA, SpecId::AMSTERDAM] {
         // Before now, long before the sum fits, and after now.
         for (stamp, total) in [(n(0), n(1_000_000)), (n(0), U256::MAX), (U256::from(u64::MAX), n(1_000_000))] {
-            for (name, args, value) in calls() {
+            for (name, args, value) in calls {
                 // The second one of the same block finds the time as it is.
                 let [plain, small] = codes.map(|code| {
                     let mut world = world(code, fork, stamp, total);
-                    let first = send(&mut world, name, &args, value).0;
-                    let again = send(&mut world, name, &args, value).0;
+                    let first = send(&mut world, name, args, *value).0;
+                    let again = send(&mut world, name, args, *value).0;
                     ([first, again], world.storage(TARGET))
                 });
 
@@ -83,7 +92,8 @@ fn compare(codes: [&[u8]; 2]) -> i64 {
                     if new.is_success() {
                         let more = new.tx_gas_used() as i64 - old.tx_gas_used() as i64;
                         println!("{fork:?} {name} at {stamp}: {} gas, {more} more", new.tx_gas_used());
-                        most = most.max(more);
+                        let known = most.entry(*name).or_insert(more);
+                        *known = more.max(*known);
                     }
                 }
                 assert_eq!(small.1, plain.1, "{name} at {stamp}: the storage");
@@ -149,4 +159,46 @@ fn all_methods_enter_the_one_region() {
     });
 
     assert_eq!(shared, [(4, None), (1, Some(4))]);
+}
+
+/// Pool 7 of tests/region/loop, with 7, 8 and 9 to sum.
+fn book(code: &[u8], fork: SpecId, stamp: U256, total: U256) -> World {
+    let mut world = World::new(code).under(fork);
+    world.fund(USER, n(1) << 100);
+    for (slot, value) in [(at(n(7), n(0)), stamp), (at(n(7), n(2)), total), (at(n(8), n(2)), n(40)), (at(n(9), n(2)), n(2))] {
+        world.set_storage(TARGET, slot, value);
+    }
+    world
+}
+
+/// The code that `make loop` proves, where one method enters the region after
+/// its loop, beside the build for gas. A turn costs the same in both.
+#[test]
+#[ignore = "requires both builds, run make -C tests/region check"]
+fn a_method_with_a_loop_enters_the_region_after_it() {
+    let small = load_code("../tests/region/loop/out/Witness.hex");
+    let plain = build::lean("region/loop", "plain", "--runs 200").code;
+    let spread = |ids: &[u64]| [n(7), n(64), n(ids.len() as u64)].into_iter().chain(ids.iter().map(|id| n(*id))).collect::<Vec<_>>();
+    let calls = |lists: &[&[u64]]| -> Vec<Call> { lists.iter().map(|ids| ("spread(uint256,uint256[])", spread(ids), 0)).collect() };
+    let mut all = calls(&[&[], &[7], &[8, 9], &[7, 7], &[9, 8, 9, 8, 9, 8, 9]]);
+    // More elements than there are bytes for, and no list at all.
+    all.extend([("spread(uint256,uint256[])", vec![n(7), n(64), n(2), n(8)], 0), ("spread(uint256,uint256[])", vec![n(7)], 0)]);
+    all.extend([
+        ("sync(uint256)", vec![n(7)], 0),
+        ("sync(uint256)", vec![n(7)], 1),
+        ("save(uint256,uint256)", vec![n(7), n(50)], 0),
+        ("save(uint256,uint256)", vec![n(7), U256::MAX], 0),
+        ("take(uint256,uint256)", vec![n(7), n(100)], 0),
+        ("take(uint256,uint256)", vec![n(8), n(41)], 0),
+        ("none()", vec![], 0),
+    ]);
+
+    let pays = beside([&plain, &small], book, &all);
+    let turns = [[].as_slice(), &[8, 9]].map(|ids| beside([&plain, &small], book, &calls(&[ids])).into_values().max());
+
+    println!("{} B and {} B: {pays:?}", plain.len(), small.len());
+    assert!(small.len() <= 500 && plain.len() > 500);
+    assert_eq!(pays.len(), 4);
+    assert!(pays.values().all(|more| *more <= LOOP_MORE_GAS), "{pays:?}");
+    assert_eq!(turns[0], turns[1], "a turn costs more");
 }
