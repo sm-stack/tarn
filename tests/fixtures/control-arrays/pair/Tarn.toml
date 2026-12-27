@@ -1,0 +1,9 @@
+name = "pair"
+entry = "pair"
+tarn_path = "../../../.."
+
+[[test]]
+name = "even"
+fn = "pair"
+args = [2, 5]
+returns = [3]

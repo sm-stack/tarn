@@ -413,6 +413,30 @@ fn a_build_takes_the_cheapest_layout_that_has_a_proof() {
     assert_eq!(last, proved);
 }
 
+/// A limit that is known: of two arrays of one length in one turn, `GenArr` refuses
+/// the two cheapest layouts. The build takes the next and says what that costs.
+/// With a proof of a cheaper one this test fails, and its figures are to change.
+#[test]
+fn two_arrays_of_one_length_in_a_turn_take_the_third_layout() {
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    // Arrange
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    fixture(dir, "tests/fixtures/control-arrays/pair");
+
+    // Act
+    let log = ends(dir, &["build", "-j", "1"], &[], true);
+    let tests = run(dir, &["test", "--fuzz", "200"]);
+
+    // Assert
+    let refused = "GenArr/runF · src/Main.lean:8:4 in pair.entry: the checker refuses the instruction ADD";
+    assert_eq!(log.matches("Trying the next layout").count(), 2, "{log}");
+    assert_eq!(log.matches(refused).count(), 2, "{log}");
+    assert!(log.contains(" 0 internal errors · 2 unexpected proof refusals\n"), "{log}");
+    assert!(log.contains("Not the cheapest layout · 476 → 1076 gas, 169 → 196 B"), "{log}");
+    assert!(log.contains("2 tamper checks passed") && !tests.contains("failed"), "{log}{tests}");
+}
+
 /// A guard lands before an array whose first word stays on the stack. The mark of
 /// that read is for a later JUMPDEST than the guard's, in Main of a bundle too.
 #[test]
