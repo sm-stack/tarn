@@ -277,8 +277,16 @@ pub(super) fn script(name: &str, lib: &str, modules: &[&str], step: &str) -> Res
     Ok(String::from_utf8(out)?)
 }
 
-/// What TxExport.lean says where the optimizer made no code.
-const NO_LAYOUT: &str = "the optimizer exited with";
+/// What TxExport.lean says before the exit code of an optimizer that failed.
+const EXITED: &str = "the optimizer exited with ";
+
+/// Whether an export failed as the optimizer has no layout, which is its exit
+/// code 1. With any other, 101 of a panic say, it is a bug and not a build
+/// that another goal may replace.
+fn no_layout(said: &str) -> bool {
+    let mut codes = said.split(EXITED).skip(1).map(|rest| rest.split(|c: char| !c.is_ascii_digit()).next()).peekable();
+    codes.peek().is_some() && codes.all(|code| code == Some("1"))
+}
 
 /// An error of the proof of a code that shares parts, and the build to try.
 fn shared(e: Box<dyn std::error::Error>, sites: bool) -> Box<dyn std::error::Error> {
@@ -744,7 +752,7 @@ impl TxProject {
                 Ok(()) => return first,
                 Err(why) => (trace.rsplit_once("blocks ").map_or(trace.as_str(), |(trace, _)| trace), why.to_string()),
             },
-            Err(why) if why.to_string().contains(NO_LAYOUT) => ("", why.to_string()),
+            Err(why) if no_layout(&why.to_string()) => ("", why.to_string()),
             Err(_) => return first,
         };
         eprintln!("The build for size is not deployable: {why}\nBuilding for gas, which shares code until it fits.");
@@ -910,6 +918,10 @@ mod tests {
         assert_eq!(built(seven, Ok(26257), 24353), Ok((one.clone(), 26257)), "neither fits, and `build` refuses it");
         assert_eq!(built(seven, Err("uncaught exception: the optimizer exited with 1"), 24352), Ok((two, 24352)));
         assert_eq!(built(seven, Err("error: Main.lean:7:0: unknown identifier"), 24352), Err("error: Main.lean:7:0: unknown identifier".into()));
+        // A bug of the optimizer stays an error, also beside a missing layout.
+        for why in ["the optimizer exited with 101", "the optimizer exited with 10\n", "the optimizer exited with 134", "the optimizer exited with 101\nthe optimizer exited with 1"] {
+            assert_eq!(built(seven, Err(why), 24352), Err(why.into()));
+        }
         // A build for gas is never made for size.
         assert_eq!(built("", Ok(1), 30000).map(|b| b.1), Ok(30000));
     }

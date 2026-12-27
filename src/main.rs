@@ -253,14 +253,15 @@ fn graph_in(path: &str, text: &str) -> Result<Parsed, String> {
     Ok(parse(text))
 }
 
-/// End with what is wrong in Tarn's own work. A trial panics instead: the
-/// driver reads that as a bug, and exit code 1 as one layout less.
+/// End with what is wrong in Tarn's own work, with the exit code of a panic.
+/// A trial does panic. A driver reads either as a bug, and exit code 1 as one
+/// layout less.
 fn fail(why: impl Display) -> ! {
     if is_candidate() {
         panic!("{why}");
     }
     eprintln!("tarn: {why}");
-    std::process::exit(1)
+    std::process::exit(101)
 }
 
 /// What the Rust check says of code that was just made.

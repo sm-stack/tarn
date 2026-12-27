@@ -791,6 +791,10 @@ impl Structured {
     }
 }
 
+/// How `try_link` refuses a code that is too long for its tables. A shorter
+/// layout may do. What else it refuses is a bug of the layout.
+const TOO_LONG: &str = "table offset exceeds PUSH2";
+
 /// `code` with the tables of each part after it; a part is the offset its
 /// code starts at, and what was emitted there. The zeros the code ends in are
 /// left out: a CODECOPY past the end reads zeros.
@@ -798,7 +802,7 @@ pub fn try_link(mut code: Vec<u8>, parts: &[(usize, &Structured)]) -> Result<Vec
     let mut data: Vec<u8> = Vec::new();
     let mut patch = |start: usize, at: usize, offset: usize| -> Result<(), String> {
         let at = start.checked_add(at).ok_or("relocation site overflow")?;
-        let target = u16::try_from(code.len().saturating_add(offset)).map_err(|_| "table offset exceeds PUSH2")?;
+        let target = u16::try_from(code.len().saturating_add(offset)).map_err(|_| TOO_LONG)?;
         code.get_mut(at..at.saturating_add(2)).ok_or("invalid data relocation")?.copy_from_slice(&target.to_be_bytes());
         Ok(())
     };
@@ -823,6 +827,15 @@ pub fn try_link(mut code: Vec<u8>, parts: &[(usize, &Structured)]) -> Result<Vec
     while data.last() == Some(&0) { data.pop(); }
     code.extend(data);
     Ok(code)
+}
+
+/// Whether the tables of a layout can be reached. A place to fill in that is not
+/// in the code ends the process: another layout would hide the bug.
+fn reachable(built: &Structured) -> Result<(), String> {
+    match try_link(built.code.clone(), &[(0, built)]) {
+        Err(why) if why == TOO_LONG => Err(why),
+        linked => { crate::verify_ir::hold("link", linked.map(drop)); Ok(()) }
+    }
 }
 
 /// Compatibility boundary for the CLI dispatcher, which writes the bytes
@@ -1399,7 +1412,7 @@ fn reach(low: &Lowered, skip: &[(usize, bool)]) -> Vec<bool> {
 /// search goes on to the next.
 pub fn emit_structured(low: &Lowered, places: &Places, opt: &Options, base: usize) -> Result<Structured, String> {
     let built = emit_unlinked(low, places, opt, base)?;
-    if !built.objects { try_link(built.code.clone(), &[(0, &built)])?; }
+    if !built.objects { reachable(&built)?; }
     Ok(built)
 }
 
