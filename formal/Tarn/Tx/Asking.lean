@@ -1024,6 +1024,21 @@ def selectors (a : Entry) (first : Bool) (n : Nat) : Except String (List Nat) :=
     | _,_ => throw "the table has fewer methods"
   go n p
 
+/-- The method that a test of node `i` leads to, where it is in none yet. -/
+private def under (a : Entry) (i : Nat) (id : Option Nat) : Option Nat :=
+  id.orElse fun _ => (asksFor a.nodes.toArray i).toOption
+
+/-- Where the entry has a loop: the selector of each such method, or none where
+    no test of the table leads there. -/
+partial def looped (a : Entry) : List (Option Nat) := (go none a.body).eraseDups
+where
+  go (id : Option Nat) : Flow → List (Option Nat)
+    | .loop .. => [id]
+    | .choose i p q => go (under a i id) p ++ go id q
+    | .require i _ p => go (under a i id) p
+    | .branch _ p q r => go id p ++ go id q ++ go id r
+    | p => (p.rest?.map (go id)).getD []
+
 /-- The arms that have to be alike, with their nodes in lists. -/
 def Arranged.pairs (r : Arranged) (a : Entry) : Option (List (Flow × Flow)) :=
   r.tables.pairs ⟨bare a.nodes,bare r.entry.nodes,.nil,.nil⟩ a.body r.entry.body.opened

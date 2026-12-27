@@ -28,6 +28,11 @@ goes into their buffers, and the one that the other methods share is kept. With 
 weight on `extSloads` the build asks for it first, and
 [Mutants.lean](bytes/Mutants.lean) changes what a method writes in that entry.
 
+[loop](loop) has a method that sums words in a loop and then enters the region
+with the sum. An entry with a loop has a region only over its limit of bytes, so
+the Makefile builds this one under 500 B, where no other build of it fits, and
+[Mutants.lean](loop/Mutants.lean) changes the loop of the entry.
+
 The test in revm also builds for gas over limits made up there. Under 700 B
 only the build with the region fits, and is taken. With a million runs under
 1,100 B the one without fits too and costs less, and the region is left out.

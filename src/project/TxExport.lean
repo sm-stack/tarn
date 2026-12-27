@@ -38,11 +38,21 @@ def ordered (cmd : String) (options : List String) (source : Start) : IO (Option
     IO.println s!"  [dispatch] in the order of the source: {why}"
     return none
 
+/-- A selector as `tarn` finds it in the trace, to say the method. -/
+def named : Option Nat → String
+  | some id => "0x" ++ String.ofList (List.replicate (8-(Nat.toDigits 16 id).length) '0' ++ Nat.toDigits 16 id)
+  | none => "code of no method"
+
 /-- Take a build with a region in place of the one that is there, if it is
     better by the same objective and the checker follows it.
     `Witness.graph` and what else is of the source stay those of the source. -/
-def region (args : List String) (optimize : List String → IO Unit) (start : Start) : IO (Option Nat) := do
+def region (args : List String) (optimize : List String → IO Unit) (start : Start) (over : Bool) : IO (Option Nat) := do
   try
+    -- Under the limit an entry with a loop stays as it is.
+    let loops := (Tarn.Tx.DAG.Asking.looped start.entry).map named
+    if !over && !loops.isEmpty then
+      IO.println s!"  [region] none: a loop in {", ".intercalate loops}"
+      return none
     let made ← match Tarn.Tx.DAG.Sharing.find start.entry start.graph.nodes.toArray with
       | .ok (some made) => pure made
       | .ok none => IO.println "  [region] none: no steps that three places share"; return none
@@ -89,7 +99,7 @@ def main (args : List String) : IO Unit := do
     (← IO.getStdout).flush
     optimize args
     let over := ((← IO.FS.readFile "../out/Witness.price").splitOn "\n").contains "over 1"
-    let region := if image.isEmpty && (small || over) then region args optimize start else pure none
+    let region := if image.isEmpty && (small || over) then region args optimize start over else pure none
     let mut blocks ← region
     if blocks.isNone then
       try emit catch why =>

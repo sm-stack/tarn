@@ -7,7 +7,7 @@
    The second can have an `alias` for a parameter where the first has none. A
    `choose` of the first whose arms each go on with a copy of the rest can be a
    `branch` in the second, with the rest once. The rest is then followed from
-   each arm. No loop is followed. -/
+   each arm. A loop is the same loop in both. -/
 import Tarn.Tx.TidyProof
 import Tarn.Tx.Regions
 import Tarn.Tx.Parts
@@ -54,6 +54,8 @@ inductive Track where
   | fork (yes no : Track)
   /-- Both have a `branch`, after which `on` is known too. -/
   | meet (on : List (Nat × Nat)) (top tip : Nat) (yes no rest : Track)
+  /-- Both have a loop: one turn, and what follows the last. -/
+  | turns (turn rest : Track)
 
 namespace Twin
 
@@ -119,6 +121,12 @@ structure Meet where
   top : Nat
   tip : Nat
 
+/-- Where a stretch ends that is not the whole way: at the end of an arm of a
+    `branch`, or of a turn, with these words of both flows. -/
+inductive Aim where
+  | meet (w : Meet)
+  | turn (js js' : List Nat)
+
 /-- What `m` says holds where `st` does. -/
 def Twin.under (st : Twin) (m : Meet) : Bool :=
   Nat.ble st.top m.top && Nat.ble st.tip m.tip &&
@@ -164,10 +172,13 @@ def Twin.ends (st : Twin) : Flow → Flow → Bool
 
 /-- `b`, and then what `ks` has, does what `a` does. In an arm of a `branch` in
     both, `goal` is what has to be known at its end, and a `drop` belongs to a
-    `hold` of the arm. -/
-def mirror (m : Match) : Track → Twin → Option Meet → List Flow → Flow → Flow → Bool
+    `hold` of the arm. A turn of a loop is the same with the words that it ends
+    with. -/
+def mirror (m : Match) : Track → Twin → Option Aim → List Flow → Flow → Flow → Bool
   | .stop,st,goal,ks,a,b => match a,b,ks,goal with
-    | .pass,.pass,[],some g => st.under g
+    | .pass,.pass,[],some (.meet g) => st.under g
+    | .next js ys,.next js' ys',[],some (.turn is is') => decide (js = is ∧ js' = is' ∧ ys' = ys.map st.at_ ∧
+        ys.length = js.length ∧ js.length = js'.length ∧ js.Nodup ∧ js'.Nodup) && st.has ys
     | .pass,.pass,[],none => true
     | _,_,_,_ => st.ends a b
   | .see ps t,st,goal,ks,a,b => (Twin.see m ps st).any fun st => mirror m t st goal ks a b
@@ -195,8 +206,13 @@ def mirror (m : Match) : Track → Twin → Option Meet → List Flow → Flow �
         mirror m u st goal (r::ks) q q'
     | _,_ => false
   | .meet on top tip t u v,st,goal,ks,a,b => match a,b with
-    | .branch i p q r,.branch i' p' q' r' => st.like i i' && mirror m t {st with kept := []} (some ⟨on,top,tip⟩) [] p p' &&
-        mirror m u {st with kept := []} (some ⟨on,top,tip⟩) [] q q' && mirror m v (Meet.twin ⟨on,top,tip⟩ st) goal ks r r'
+    | .branch i p q r,.branch i' p' q' r' => st.like i i' && mirror m t {st with kept := []} (some (.meet ⟨on,top,tip⟩)) [] p p' &&
+        mirror m u {st with kept := []} (some (.meet ⟨on,top,tip⟩)) [] q q' && mirror m v (Meet.twin ⟨on,top,tip⟩ st) goal ks r r'
+    | _,_ => false
+  | .turns t u,st,goal,ks,a,b => match a,b with
+    | .loop h p q,.loop h' p' q' => st.like h.count h'.count && decide (h'.xs = h.xs.map st.at_) && st.has h.xs &&
+        ((st.both m h.i h'.i).bind (Twin.boths m h.js h'.js)).any fun st =>
+          mirror m t {st with kept := []} (some (.turn h.js h'.js)) [] p p' && mirror m u st goal ks q q'
     | _,_ => false
 
 /-! ### No run changes -/
@@ -394,6 +410,16 @@ private theorem boths_length : ∀ (js qs : List Nat) {st st' : Twin}, Twin.both
     obtain ⟨s,_,o2⟩ := Option.bind_eq_some_iff.mp o
     exact congrArg Nat.succ (boths_length js qs o2)
 
+include ha hb na nb in
+private theorem carried_fits {more} : ∀ (js qs xs : List Nat) {st st' : Twin} {e e' : Kernel.Env},
+    st.Fits more (value g cd e) (value g' cd e') → Bounded e' → Twin.boths m js qs st = some st' →
+    st'.Fits more (value g cd (carry e js xs)) (value g' cd (carry e' qs xs)) ∧ Bounded (carry e' qs xs)
+  | [],[],_,_,_,_,_,h,w,o => by cases o; exact ⟨h,w⟩
+  | [],_::_,_,_,_,_,_,_,_,o | _::_,[],_,_,_,_,_,_,_,o => by cases o
+  | j::js,q::qs,xs,st,_,e,e',h,w,o => by
+    obtain ⟨s,o1,o2⟩ := Option.bind_eq_some_iff.mp o
+    exact carried_fits js qs xs.tail (both_fits ha hb na nb h o1 (xs.headD 0 % W)) (w.bind q (Nat.mod_lt _ (by decide))) o2
+
 private theorem assigned_lt : ∀ (js xs : List Nat) {e : Kernel.Env}, Bounded e → (∀ x ∈ xs, x < W) → Bounded (assign e js xs)
   | [],_,_,h,_ | _::_,[],_,h,_ => h
   | j::js,x::xs,_,h,w => assigned_lt js xs (h.bind j (w x List.mem_cons_self)) fun y m => w y (List.mem_cons_of_mem _ m)
@@ -587,14 +613,17 @@ private theorem meet_fits {st from_ : Twin} {more : List Images} {w : Meet} {A B
   · have u := under t (inner t (List.mem_cons_of_mem _ mem))
     exact ⟨Nat.le_trans u.1 top,Nat.le_trans u.2 tip⟩
 
-/-- `goal` with what was known before its `branch`. -/
-private def Reached (goal : Option Meet) (g g' : Nodes) (cd : TxCall) (k k' : Tail) (more : List Images) : Prop :=
-  ∀ e e' s, Bounded e' → (∀ w, goal = some w → ∃ st : Twin, st.Fits more (value g cd e) (value g' cd e') ∧ st.under w = true) →
-    k e s = k' e' s
+/-- What `goal` asks for at the end, with what was known before it. -/
+private def Aim.Met (g g' : Nodes) (cd : TxCall) (more : List Images) (e e' : Kernel.Env) : Aim → Prop
+  | .meet w => ∃ st : Twin, st.Fits more (value g cd e) (value g' cd e') ∧ st.under w = true
+  | .turn js js' => js.map e.word = js'.map e'.word
+
+private def Reached (goal : Option Aim) (g g' : Nodes) (cd : TxCall) (k k' : Tail) (more : List Images) : Prop :=
+  ∀ e e' s, Bounded e' → (∀ w, goal = some w → w.Met g g' cd more e e') → k e s = k' e' s
 
 include ha hb na nb in
 theorem mirror_ok (hw : g'.all wordy = true) : ∀ (t : Track) (st : Twin)
-    (goal : Option Meet) (more : List Images) (ks : List Flow) (a b : Flow) (ex : Extra) (k k' : Tail) (e e' : Kernel.Env) (s : Own),
+    (goal : Option Aim) (more : List Images) (ks : List Flow) (a b : Flow) (ex : Extra) (k k' : Tail) (e e' : Kernel.Env) (s : Own),
     mirror m t st goal ks a b = true → st.Fits more (value g cd e) (value g' cd e') → Bounded e' → (∀ r ∈ ks, r.deaf = true) →
     Reached goal g g' cd k k' more →
     a.eval (value g cd) cd ex k e s = b.eval (value g' cd) cd ex (onto (value g' cd) cd ex k' ks) e' s := by
@@ -605,6 +634,15 @@ theorem mirror_ok (hw : g'.all wordy = true) : ∀ (t : Track) (st : Twin)
     unfold mirror at h
     split at h
     · exact ends e e' s he fun _ eq => by cases eq; exact ⟨st,f,h⟩
+    · simp only [Bool.and_eq_true,decide_eq_true_eq] at h
+      obtain ⟨⟨rfl,rfl,rfl,len,both,nd,nd'⟩,has⟩ := h
+      simp only [Flow.eval,onto]
+      have words (zs : List Nat) : ∀ y ∈ zs.map (value g' cd e'), y < W := fun y mem => by
+        obtain ⟨x,_,rfl⟩ := List.mem_map.mp mem; exact value_lt hw he cd x
+      refine ends _ _ s (assigned_lt _ _ he (words _)) fun _ eq => ?_
+      cases eq
+      show List.map _ _ = List.map _ _
+      rw [map_same (f.has has),map_assign nd (by simpa using len.symm),map_assign nd' (by simpa using (both.symm.trans len.symm))]
     · exact ends e e' s he fun _ eq => by cases eq
     · exact same_end h f
   | see ps t ih =>
@@ -695,7 +733,7 @@ theorem mirror_ok (hw : g'.all wordy = true) : ∀ (t : Track) (st : Twin)
       obtain ⟨⟨⟨l,hp⟩,hq⟩,hr⟩ := h
       simp only [Flow.eval]
       rw [f.like l]
-      have after : Reached (some ⟨on,top,tip⟩) g g' cd (r.eval (value g cd) cd ex k)
+      have after : Reached (some (.meet ⟨on,top,tip⟩)) g g' cd (r.eval (value g cd) cd ex k)
           (r'.eval (value g' cd) cd ex (onto (value g' cd) cd ex k' ks)) (st.toImages::(st.kept ++ more)) := by
         intro e e' s he h
         obtain ⟨st',f,u⟩ := h _ rfl
@@ -705,6 +743,30 @@ theorem mirror_ok (hw : g'.all wordy = true) : ∀ (t : Track) (st : Twin)
       split
       · exact ihu _ _ _ _ _ _ _ _ _ _ _ _ hq inside he (fun _ mem => by cases mem) after
       · exact iht _ _ _ _ _ _ _ _ _ _ _ _ hp inside he (fun _ mem => by cases mem) after
+    · cases h
+  | turns t u iht ihu =>
+    intro st goal more ks a b ex k k' e e' s h f he quiet ends
+    unfold mirror at h
+    split at h
+    · rename_i h1 p q h2 p' q'
+      simp only [Bool.and_eq_true,decide_eq_true_eq] at h
+      obtain ⟨⟨⟨count,xs⟩,has⟩,h⟩ := h
+      obtain ⟨st2,o,h⟩ := any_true h
+      obtain ⟨st1,o1,o2⟩ := Option.bind_eq_some_iff.mp o
+      obtain ⟨hp,hq⟩ := Bool.and_eq_true_iff.mp h
+      have env (x ys) (lt : x < W) : st2.Fits more (value g cd (h1.env e x ys)) (value g' cd (h2.env e' x ys)) ∧
+          Bounded (h2.env e' x ys) :=
+        carried_fits ha hb na nb _ _ ys (both_fits ha hb na nb f o1 x) (he.bind _ lt) o2
+      have top : value g cd e h1.count < W := by rw [f.like count]; exact value_lt hw he cd _
+      simp only [Flow.eval]
+      refine loop_same s (f.like count) (by rw [xs]; exact (map_same (f.has has)).symm)
+        (fun x ys K K' lt same s => ?_) fun ys s => ?_
+      · obtain ⟨f,he⟩ := env x ys (Nat.lt_trans lt top)
+        refine iht _ _ _ _ _ _ _ _ _ _ _ _ hp (f.again rfl) he (fun _ mem => by cases mem) fun e e' s _ eq => ?_
+        show K _ s = K' _ s
+        rw [show h1.js.map e.word = h2.js.map e'.word from eq _ rfl]; exact same _ s
+      · obtain ⟨f,he⟩ := env _ ys top
+        exact ihu _ _ _ _ _ _ _ _ _ _ _ _ hq f he quiet ends
     · cases h
 
 /-- What is known before both choose. -/

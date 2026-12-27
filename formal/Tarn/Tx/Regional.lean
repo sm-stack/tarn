@@ -22,6 +22,7 @@ private def trackExpr : Track → Expr
   | .fork t u => mkApp2 (mkConst ``Track.fork) (trackExpr t) (trackExpr u)
   | .meet on top tip t u v => mkApp6 (mkConst ``Track.meet) (toExpr on) (toExpr top) (toExpr tip)
       (trackExpr t) (trackExpr u) (trackExpr v)
+  | .turns t u => mkApp2 (mkConst ``Track.turns) (trackExpr t) (trackExpr u)
 
 /-- An entry by its name, with a proof that it does what another does. -/
 structure Known where

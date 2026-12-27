@@ -225,15 +225,22 @@ fn weighted(weights: &BTreeMap<String, u32>, methods: &[(String, u32)]) -> Resul
     Ok(found.into_iter().map(|(id, (_, weight))| (id, weight)).collect())
 }
 
+/// The lines of a trace that name methods by their selectors.
+const NAMING: [&str; 3] = ["  [fit]", "  [weights]", "  [region]"];
+
 /// A trace of the optimizer with the methods for the selectors that it names.
 fn with_names(trace: &str, methods: &[(String, u32)]) -> String {
-    let line = |line: &str| match line.split_once("0x").filter(|_| ["  [fit]", "  [weights]"].iter().any(|of| line.starts_with(of))) {
-        Some((before, rest)) => {
+    let line = |line: &str| {
+        if !NAMING.iter().any(|of| line.starts_with(of)) { return line.to_string(); }
+        let mut parts = line.split("0x");
+        let first = parts.next().unwrap_or_default().to_string();
+        parts.fold(first, |said, rest| {
             let id = rest.get(..8).and_then(|id| u32::from_str_radix(id, 16).ok());
-            let sig = id.and_then(|id| methods.iter().find(|m| m.1 == id));
-            sig.map_or(line.to_string(), |(sig, _)| format!("{before}{sig}{}", &rest[8..]))
-        }
-        None => line.to_string(),
+            match id.and_then(|id| methods.iter().find(|m| m.1 == id)) {
+                Some((sig, _)) => format!("{said}{sig}{}", &rest[8..]),
+                None => format!("{said}0x{rest}"),
+            }
+        })
     };
     trace.lines().map(line).collect::<Vec<_>>().join("\n")
 }
@@ -777,8 +784,8 @@ impl TxProject {
         let (trace, size) = self.within(asked, |asked| self.lay_out(asked, &weights))?;
         write_new("../out/Witness.trace", &trace)?;
         let (trace, blocks) = trace.trim_end().rsplit_once("\nblocks ").ok_or("the export gave no number of blocks")?;
-        if methods.is_empty() && trace.contains("\n  [fit]   0x") {
-            // The names are for the reader alone.
+        if methods.is_empty() && ["\n  [fit]   0x", "\n  [region] none: a loop in 0x"].iter().any(|of| trace.contains(of)) {
+            // The names are for the reader alone, and asking takes a second.
             methods = Self::methods().unwrap_or_default();
         }
         println!("{}", with_names(trace, &methods));
@@ -970,6 +977,9 @@ mod tests {
 
         assert_eq!(said, trace.replace("[fit]   0x69fe0e2d", "[fit]   setFee(uint256)"));
         assert_eq!(with_names(trace, &[]), trace);
+
+        let trace = "  [region] none: a loop in 0x69fe0e2d, 0x00000001, 0x69fe0e2d";
+        assert_eq!(with_names(trace, &methods), "  [region] none: a loop in setFee(uint256), 0x00000001, setFee(uint256)");
     }
 
     #[test]
