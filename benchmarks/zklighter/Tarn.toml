@@ -3,10 +3,6 @@ entry = "Verify"
 tarn_path = "../.."
 optimizer_runs = 1000
 
-[build]
-# The optional frame placement exceeds the kernel timeout for both keys.
-inline = "never"
-
 # Ethereum 0x35d09e1b30db7be11aa2fbfc058951ad2c1a1cc428beadee6e7faa83a8d2b4e3
 [[profile]]
 name = "Lighter batch 293213"

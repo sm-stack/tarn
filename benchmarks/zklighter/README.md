@@ -17,9 +17,7 @@ Forge's `lastCallGas` excludes base and calldata gas.
 Both implementations returned the same booleans on both proofs. No
 positive fixture is available for the GitHub key. Both batches informed
 layout selection for each key. The optimizer selected the cascade layout
-from eight passing candidates per key. The manifest sets `inline = "never"`
-to skip an optional frame placement that exceeded the 300-second Lean
-kernel limit for both keys.
+from eight passing candidates per key.
 
 The precompile helpers use `stringPayload` for standard errors. The modular
 exponentiation failure preserves the reference's unusual encoding, which

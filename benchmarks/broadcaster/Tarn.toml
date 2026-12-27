@@ -1,9 +1,8 @@
 name = "broadcaster"
 tarn_path = "../.."
 
-# Retain shared frames for the compact deployment. Remove this section to compete with inlining.
+# No layout is found without these frames.
 [build]
-inline = "never"
 frames = ["item", "fields", "compact"]
 
 [[profile]]
