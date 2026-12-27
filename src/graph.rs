@@ -642,6 +642,15 @@ pub struct FGraph {
     pub held: std::collections::BTreeMap<u32, Vec<(u32, bool)>>,
 }
 
+/// A copy of a whole array: `AIte(1, source, ANew(ALen(source), _))`.
+#[derive(Clone, Copy)]
+pub(crate) struct Snapshot {
+    pub source: u32,
+    pub length: u32,
+    /// The new array that the copy fills.
+    pub place: u32,
+}
+
 impl Default for FGraph {
     /// An empty graph with the modulus a kernel has when it names none.
     fn default() -> Self {
@@ -860,14 +869,33 @@ impl FGraph {
         at
     }
 
+    /// Ask for a copy of all of `source`. The true choice keeps what the array
+    /// is, and the other side gives the layout an allocation to copy it to.
+    pub(crate) fn take_snapshot(&mut self, source: u32) -> u32 {
+        // The length stays at the copy: an interned one can precede a loop
+        // that passes the array through, and tidy would then rename the source
+        // of the copy alone at that loop.
+        let length = self.nodes.len() as u32;
+        self.nodes.push(FNode::ALen(source));
+        let zero = self.node(FNode::Num(U256::ZERO));
+        let one = self.node(FNode::Num(U256::from(1)));
+        let place = self.node(FNode::ANew(length, zero));
+        self.node(FNode::AIte(one, source, place))
+    }
+
+    /// The copy that `take_snapshot` asks for, if this node is one. Every pass
+    /// that treats a copy apart from a choice asks here.
+    pub(crate) fn snapshot(&self, id: usize) -> Option<Snapshot> {
+        let FNode::AIte(c, source, place) = self.nodes[id] else { return None };
+        let FNode::ANew(length, _) = self.nodes[place as usize] else { return None };
+        (self.nodes[c as usize] == FNode::Num(U256::from(1)) && self.nodes[length as usize] == FNode::ALen(source))
+            .then_some(Snapshot { source, length, place })
+    }
+
     fn copied(&self, share: bool, fold: bool, local: bool) -> (FGraph, Vec<u32>) {
         // Keep snapshot lengths at their own observation point until tidy
         // has followed each source through intervening pass-through loops.
-        let lengths: std::collections::HashSet<_> = self.nodes.iter().filter_map(|node| {
-            let FNode::AIte(c, src, dst) = *node else { return None };
-            let FNode::ANew(n, _) = self.nodes[dst as usize] else { return None };
-            (self.nodes[c as usize] == FNode::Num(U256::from(1)) && self.nodes[n as usize] == FNode::ALen(src)).then_some(n as usize)
-        }).collect();
+        let lengths: std::collections::HashSet<_> = (0..self.nodes.len()).filter_map(|id| Some(self.snapshot(id)?.length as usize)).collect();
         let mut out = FGraph { tables: self.tables.clone(), faithful: !share, ..FGraph::over(self.modulus) };
         let step = |out: &mut FGraph, node: FNode| match if fold { out.one_step(node) } else { None } {
             Some(sum) => sum,
@@ -1896,6 +1924,32 @@ pub fn record(inputs: usize, kernel: impl FnOnce(&[Sym]) -> Vec<Sym>) -> (FGraph
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The analysis that finds which arrays need memory of their own and the
+    /// pass that lays them out have to agree on what a copy is.
+    #[test]
+    fn a_choice_is_a_copy_only_of_what_it_was_asked_of() {
+        let start = "U 3\nU 0\nanew 0 1\nanew 0 1\naset 2 1 0\nU 1\n";
+        let copies = |text: &str| {
+            let g = parse(&format!("{start}{text}O 1\n")).graph;
+            (0..g.nodes.len()).filter(|&id| g.snapshot(id).is_some()).count()
+        };
+        for (text, count) in [
+            ("alen 4\nanew 6 1\naite 5 4 7\n", 1),
+            // As long as another array, the other way round, or under a test.
+            ("alen 2\nanew 6 1\naite 5 4 7\n", 0),
+            ("alen 4\nanew 6 1\naite 5 7 4\n", 0),
+            ("alen 4\nanew 6 1\naite 6 4 7\n", 0),
+            ("aite 5 4 2\n", 0),
+        ] {
+            assert_eq!(copies(text), count, "{text}");
+        }
+        let mut g = parse(&format!("{start}alen 4\nO 6\n")).graph;
+        let id = g.take_snapshot(4);
+        let copy = g.snapshot(id as usize).unwrap();
+        assert_eq!((copy.source, copy.length), (4, 7), "its length is a node of its own");
+        assert!(matches!(g.nodes[copy.place as usize], FNode::ANew(7, _)));
+    }
 
     /// The copy a graph text is lowered from, and its outputs there.
     fn copy(text: &str) -> (Vec<FNode>, Vec<u32>) {

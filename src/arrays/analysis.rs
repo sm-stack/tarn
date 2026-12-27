@@ -56,12 +56,12 @@ pub(crate) fn stores_of(g: &FGraph, readers: &[Vec<usize>], body: Option<&Body>,
         FNode::AVar(j) => [Store::Param(j)].into(),
         FNode::ANew(..) => [Store::Node(id as u32)].into(),
         FNode::ASet(a, ..) | FNode::ACopy(a, _) => at(a),
-        FNode::AIte(c, x, y) => {
+        FNode::AIte(_, x, y) => {
             if x == y {
                 at(x)
-            } else if snapshots(g, c, x, y) {
-                at(y)
-            } else if materializes(g, readers, body, c, x, y)
+            } else if let Some(copy) = g.snapshot(id) {
+                at(copy.place)
+            } else if materializes(g, readers, body, id)
                 && body.is_none_or(|b| loop_update(b, below, readers, id).is_none())
             {
                 [Store::Node(id as u32)].into()
@@ -202,29 +202,21 @@ pub(super) fn conditional_store(
     }
 }
 
-/// The copy that `simplify::snapshot` asks for: always the first side, into
-/// a new array as long as it.
-fn snapshots(g: &FGraph, c: u32, x: u32, y: u32) -> bool {
-    g.nodes[c as usize] == FNode::Num(U256::ONE)
-        && matches!(g.nodes[y as usize], FNode::ANew(n, _) if g.nodes[n as usize] == FNode::ALen(x))
-}
-
 /// A conditional in-place store and a copy-on-write snapshot already
 /// have a destination. Other choices need a fresh header and payload.
 pub(super) fn materializes(
     g: &FGraph,
     readers: &[Vec<usize>],
     body: Option<&Body>,
-    c: u32,
-    x: u32,
-    y: u32,
+    id: usize,
 ) -> bool {
+    let FNode::AIte(_, x, y) = g.nodes[id] else { return false };
     x != y
         && read_back(g, readers, body, x as usize).is_none()
         && read_back(g, readers, body, y as usize).is_none()
         && !matches!(g.nodes[x as usize], FNode::ASet(a, ..) if a == y && conditional_store(g, readers, body, x as usize))
         && !matches!(g.nodes[y as usize], FNode::ASet(a, ..) if a == x && conditional_store(g, readers, body, y as usize))
-        && !snapshots(g, c, x, y)
+        && g.snapshot(id).is_none()
 }
 
 /// The parameter whose place each array node of a body has, where it has
@@ -267,9 +259,9 @@ pub(super) fn used(body: &Body, below: &[Use]) -> Use {
             FNode::AGet(a, _) | FNode::HashArr(a, ..) => {
                 mark(&mut reads, &stores[a as usize]);
             }
-            FNode::AIte(c, x, y) => {
+            FNode::AIte(_, x, y) => {
                 if root[x as usize] == root[y as usize]
-                    && (!materializes(g, &readers, Some(body), c, x, y)
+                    && (!materializes(g, &readers, Some(body), id)
                         || loop_update(body, below, &readers, id).is_some())
                 {
                     root[id] = root[x as usize];

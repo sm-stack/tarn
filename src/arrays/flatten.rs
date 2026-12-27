@@ -3,7 +3,7 @@ use super::analysis::{
 };
 use super::layout::Unit;
 use super::{allocation_bounds, Flat, Options, Site, Why};
-use crate::graph::{Body, FGraph, FNode, LoopSpec, Requirement};
+use crate::graph::{Body, FGraph, FNode, LoopSpec, Requirement, Snapshot};
 use crate::site::Site as Place;
 use ruint::aliases::U256;
 use std::cell::Cell;
@@ -73,7 +73,7 @@ fn laid(
             FNode::AIte(..) | FNode::HashData(..) | FNode::HashArr(..) => false,
             _ => true,
         });
-    let dynamic = dispatch_buffers || prefix_before_alloc || graph.nodes.iter().any(|node| matches!(*node, FNode::AIte(c, x, y) if materializes(graph, &readers, None, c, x, y)))
+    let dynamic = dispatch_buffers || prefix_before_alloc || (0..graph.nodes.len()).any(|id| materializes(graph, &readers, None, id))
         || nested_heap || filled;
     // After the final reservation, atomic scratch users can reuse the
     // same address. Chaining them through After would merge their guards.
@@ -436,16 +436,14 @@ fn laid(
                     if x == y {
                         u.same(id, x);
                         u.to[x as usize]
-                    } else if g.nodes[c as usize] == FNode::Num(U256::from(1))
-                        && matches!(g.nodes[y as usize], FNode::ANew(n, _) if g.nodes[n as usize] == FNode::ALen(x))
-                    {
-                        u.live(x, "a snapshot source")?;
-                        u.live(y, "a snapshot destination")?;
-                        u.write(y);
-                        u.root[id] = u.root[y as usize];
-                        let bytes = u.sized(x);
+                    } else if let Some(Snapshot { source, place, .. }) = g.snapshot(id) {
+                        u.live(source, "a snapshot source")?;
+                        u.live(place, "a snapshot destination")?;
+                        u.write(place);
+                        u.root[id] = u.root[place as usize];
+                        let bytes = u.sized(source);
                         u.made(
-                            FNode::MemCopy(u.to[x as usize], bytes, u.to[y as usize]),
+                            FNode::MemCopy(u.to[source as usize], bytes, u.to[place as usize]),
                             Why::Copy(id as u32),
                         )
                     } else if let Some((new, guard)) =
