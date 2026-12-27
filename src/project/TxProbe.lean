@@ -22,7 +22,8 @@ namespace TxProbe
 
 /-- What the checks below look for in the terms of a project. -/
 def known : List Name := [`Tarn.Tx.External.route, `Tarn.Tx.External.dispatch, `Tarn.Tx.External.method,
-  `Tarn.Tx.External.unpaid, `Tarn.ABI.dispatch, `Tarn.Tx.callData, `Tarn.Tx.logWords, `Tarn.Tx.View, `Tarn.Tx.Query,
+  `Tarn.Tx.External.unpaid, `Tarn.ABI.dispatch, `Tarn.Tx.callData, `Tarn.Tx.logWords, `Tarn.Tx.logBytes, `Tarn.Tx.encoded,
+  `Tarn.Tx.Arg.word, `Tarn.Tx.Arg.ofBytes, `Tarn.Tx.Arg.tail, `Tarn.CallArray.bytes, `Tarn.Tx.View, `Tarn.Tx.Query,
   `Tarn.Address, `Tarn.U256, `Tarn.Bytes32, `Tarn.IntN, `Tarn.Core.req]
 
 def stop {α : Type} (why : String) : IO α := throw (.userError why)
@@ -400,19 +401,31 @@ def structs (env : Environment) : Expr → List (Option Struct)
   | .lam _ t b _ | .forallE _ t b _ => struct? env t :: structs env b
   | _ => []
 
-/-- What an `emit` writes, after the tests that a narrow number fits. -/
+/-- What an `emit` writes, after the tests that a narrow number, the length of
+    an array and its addresses fit. The bytes of an argument stand there as
+    the argument that they are of. -/
 partial def logs (e : Expr) : Expr :=
-  if e.isAppOfArity ``Bind.bind 6 && (e.getArg! 4).isAppOf `Tarn.Core.req && e.appArg!.isLambda then
-    logs (e.appArg!.bindingBody!.instantiate1 (mkConst ``Unit.unit))
+  if e.isAppOfArity ``Bind.bind 6 && e.appArg!.isLambda then
+    let first := e.getArg! 4
+    let rest := e.appArg!.bindingBody!
+    if first.isAppOf `Tarn.Core.req || first.isAppOf ``ForIn.forIn then logs (rest.instantiate1 (mkConst ``Unit.unit))
+    else if first.isAppOf ``liftM && first.appArg!.isAppOfArity `Tarn.CallArray.bytes 1 then
+      logs (rest.instantiate1 first.appArg!.appArg!)
+    else e
   else e
 
 /-- Which parameters of an `emit` are topics: those under the topic list and
-    not under the data. Each has to have one word, or one for each member of
-    its struct, in the order declared. -/
+    not under the data. Each has to have one word or one tail, or a word for
+    each member of its struct, in the order declared. -/
 def indexed? (emit : Expr) (tuples : List (Option Struct)) : Option (List Bool) := do
   let n := emit.getNumHeadLambdas
   let body := logs emit.getLambdaBody
-  guard (body.isAppOfArity `Tarn.Tx.logWords 2)
+  guard (body.isAppOfArity `Tarn.Tx.logWords 2 || body.isAppOfArity `Tarn.Tx.logBytes 2)
+  let written ← if body.isAppOf `Tarn.Tx.logWords then some (elements body.appArg!) else do
+    guard (body.appArg!.isAppOfArity `Tarn.Tx.encoded 1)
+    let args := elements body.appArg!.appArg!
+    guard (args.all fun a => [`Tarn.Tx.Arg.word, `Tarn.Tx.Arg.ofBytes, `Tarn.Tx.Arg.tail].any (a.isAppOfArity · 1))
+    pure (args.map (·.appArg!))
   let position (e : Expr) := match (List.range n).filter fun i => e.hasLooseBVar (n-1-i) with
     | [i] => some i
     | _ => none
@@ -421,7 +434,7 @@ def indexed? (emit : Expr) (tuples : List (Option Struct)) : Option (List Bool) 
   let member (e : Expr) : Option String := do
     let some (.str _ field) := (← e.find? fun t => t.getAppNumArgs == 1 && t.appArg!.isBVar).getAppFn.constName? | none
     return field
-  let data ← (elements body.appArg!).mapM fun e => do
+  let data ← written.mapM fun e => do
     let i ← position e
     let field ← if (tuples[i]?.bind id).isSome then some <$> member e else some none
     return (i,field)

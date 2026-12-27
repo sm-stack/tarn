@@ -1403,8 +1403,28 @@ bytes of a call that failed, and reverts without data where the reply is
 shorter than a word or its word is no value of the type. An argument narrower
 than 256 bits is a `U256` in the source and is checked before the call. In
 `f.tryCall` the function for failure gets the bytes of a call that failed and
-nothing else. An answer of several words, a value, a dynamic argument that is
-not the last and a dynamic answer have no form here.
+nothing else. An answer of several words, a value and a dynamic answer have no
+form here. For the last one the bytes of a reply from a place that the reply
+names would have to be a definition of `Calls` and a step of `Buffer`.
+
+**Bytes and arrays.** An argument of any length is one of the calldata. `event!`
+then gives `logBytes` of `encoded`, and a stub the selector and `encoded`. One
+`bytes` that comes last in a call stays `Tx.forward`. A stub of a view never
+has that form. An array is copied as it lies in the calldata:
+
+```lean
+Core.req (decide (xs.len < 2^59)) []
+for i in [0:xs.len] do          -- for addresses alone
+  let _ ← xs.item i
+let words ← CallArray.bytes ⟨xs.off, wmul 32 xs.len⟩
+.. encoded [.., .tail (wordsBytes [xs.len] ++ words), ..]
+```
+
+`item` reverts for a word that is no address, so what is copied is what
+`abi.encode` gives, and [the tests](../../Test/Tx/Interface.lean) prove it of
+the words of an array. No buffer is open in the loop, so its turns are
+simplified, and any number of arrays may follow each other. The bound keeps
+`wmul` from wrapping around.
 
 ## ERC-20 runtime milestone
 

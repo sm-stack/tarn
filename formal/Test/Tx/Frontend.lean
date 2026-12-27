@@ -124,7 +124,7 @@ abi_struct! Order { maker : Address, amount : U256, id : Bytes32, open_ : Bool }
 /-- error: a struct has a member -/
 #guard_msgs in abi_struct! Nothing {}
 
-/-- error: an indexed parameter is a word and no struct -/
+/-- error: an indexed parameter is a word and no struct, no bytes and no array -/
 #guard_msgs in event! Placed (indexed order : Order)
 
 -- The signature is inferred, and a member is used as any argument is.
@@ -351,9 +351,6 @@ example (desk : Address) (id : Bytes32) : IDesk.price desk id = (do
 
 /-- error: the parameters and the answer are those of move(address)(), not of move(address)(bool) -/
 #guard_msgs in interface! INone { "move(address)(bool)" (to : Address) : Unit }
-
-/-- error: a view method takes no bytes -/
-#guard_msgs in interface! IView { "f(bytes)(uint256)" view (data : CallBytes) : U256 }
 
 /-- error: two parameters are called callee -/
 #guard_msgs in interface! ICallee { "f(address)()" (callee : Address) : Unit }

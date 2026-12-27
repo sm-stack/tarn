@@ -2033,7 +2033,8 @@ def extSloads (slots : CallArray Bytes32) : Tx (List Nat) := tarn_do
   and `data.wordAt i` a word. Both revert where they reach past the end.
 - `hashBytes bs` is the hash of just these bytes, `logBytes topics bs` a log and
   `returnBytes bs` the answer. The first topic is the hash of the event's
-  signature, which you write: `event!` takes no `bytes`.
+  signature. [`event!`](#bytes-and-arrays-of-an-event-or-a-call) writes a log
+  of arguments for you.
 - `throw bs` reverts with such bytes. It takes what `returnBytes` does.
 - A list grows by one word at the end of each turn. Bound its length before the
   loop. Nothing is stored or called until the list is handed over. It comes
@@ -2063,6 +2064,32 @@ def execute (to : Address) (data : CallBytes) : Tx (List Nat) := do
   Core.req (decide (n < 2^64)) []
   returnBytes (encoded [.word (boolWord r.1), .ofBytes (replyBytes r.2)])
 ```
+
+#### Bytes and arrays of an event or a call
+
+`event!` and `interface!` take a `CallBytes` and a `CallArray` of `Address`,
+`U256` or `Bytes32`, any number of them and anywhere among the words:
+
+```lean
+event! SafeSetup (indexed initiator : Address) (owners : CallArray Address) (threshold : U256)
+  (initializer : Address) (fallbackHandler : Address)
+
+interface! ISignatureValidator {
+  "isValidSignature(bytes,bytes)(bytes4)" view (data : CallBytes) (signature : CallBytes) : Bytes4
+}
+```
+
+- They are arguments of the method that logs or calls, and are copied from the
+  calldata. A list that a loop wrote goes through `logBytes` or `call`.
+- An address in an array that is none reverts with no data, as in Solidity.
+  Each is read before the copy, in a loop. A `Query` has no loops, so a `view`
+  method takes no array of addresses.
+- `Bytes4` is a `Bytes32` in Lean, with zeros behind the first four bytes. A
+  value or an answer with anything else there reverts with no data.
+- None of them can be `indexed`, and an `error!` takes none.
+- An answer is one word. One that is `bytes` or an array has no form.
+
+[tests/encode](../tests/encode/README.md) has the events and calls of a Safe.
 
 [tests/dynamic](../tests/dynamic/README.md) has more of these, `getOwners` of a
 Safe among them, and what they cost beside Solidity.
@@ -2153,8 +2180,9 @@ call sends no value and all the gas, and is checked as Solidity checks it:
   account must have code.
 - A `view` method is a STATICCALL and works in a `Query` too.
 
-An argument may be a struct of `abi_struct!`, and in a method that is no `view`
-any of them a `CallBytes`. To go on after a call that failed, give two functions:
+An argument may be a struct of `abi_struct!`, and
+[bytes or an array](#bytes-and-arrays-of-an-event-or-a-call) of the calldata.
+To go on after a call that failed, give two functions:
 
 ```lean
   IERC20.transfer.tryCall token receiver amount

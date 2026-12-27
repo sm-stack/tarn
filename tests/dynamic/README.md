@@ -55,4 +55,5 @@ A turn of `announce` costs 10 gas more than solc's, which is more than the rest
 of the call saves from the sixth address on. Nothing is simplified while a
 buffer is open, so each turn tests the index against the length twice and masks
 the address again after its test. The topics of `announce` and `note` are written
-by hand, since `event!` takes no `bytes` and no array.
+by hand. `event!` reads the addresses first and then copies them all, which
+[tests/encode](../encode/README.md) measures.

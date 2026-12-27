@@ -516,7 +516,7 @@ two close. They hold for every change to what a contract can be written with:
    | File under `formal/Tarn/` | Lines at most |
    | --- | ---: |
    | `Tx/Schema.lean` | 188 |
-   | `Tx/Interface.lean` | 369 |
+   | `Tx/Interface.lean` | 415 |
    | `Tx/Dispatch.lean` | 270 |
    | `Surface/StdDo.lean` | 345 |
    | `Surface/Forward.lean` | 140 |
