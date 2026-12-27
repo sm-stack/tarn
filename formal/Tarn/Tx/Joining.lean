@@ -166,7 +166,9 @@ private partial def spread (w : Ways) (e : Expr) : MetaM (Expr × Expr) := do
       else pure <| (← synthInstance? want).getD (e.getArg! 2)
     let (x,hx) ← spread w a
     let (y,hy) ← spread w b
-    return (← mkAppOptM ``_root_.ite #[none,p,i,x,y],← mkAppOptM ``Link.split_to #[none,none,p,e.getArg! 2,i,a,b,w.k,x,y,hx,hy])
+    -- Lean may infer the short name of the type, by which the reader knows no `if`.
+    let to ← whnfR (← inferType x)
+    return (← mkAppOptM ``_root_.ite #[to,p,i,x,y],← mkAppOptM ``Link.split_to #[none,none,p,e.getArg! 2,i,a,b,w.k,x,y,hx,hy])
   | .join a b =>
     let (a',ha) ← onEach a
     let .forallE n s _ _ ← whnfR (← inferType a) | throwError "expected a function, not {a}"
