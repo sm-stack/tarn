@@ -26,6 +26,13 @@ twice or with the arm of another, a pivot that sends a method to the half that
 does not have it, and a leaf or all of them without the fallback. `asked_same`
 takes none of them.
 
+[ends](ends/formal/Main.lean) has nine methods and a fallback that sends all of
+calldata on. The methods end in each way that there is: with no result, with a
+word, with bytes that a log, a return or a revert takes. In the flow that is
+checked bytes that end a call have a `pass` after them, as a call that no method
+takes has. That one never runs, and the fallback stands behind the other alone.
+Its [Negative.lean](ends/formal/Negative.lean) lets a method go on to the fallback.
+
 `make check` runs each method once in revm, `receive`, and selectors next to
 those of the table, with a handler and without
 ([test](../../evmrun/tests/hybrid.rs)). There the model that the build chooses

@@ -1,0 +1,4 @@
+kind = "tx"
+name = "ends"
+entry = "Ends.dispatch"
+optimizer_runs = 2000
