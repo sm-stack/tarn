@@ -453,6 +453,20 @@ def allWords (c : Ctx) : Nat → Bool
   | 0 => true
   | n+1 => (match c.node n with | some x => wordy x | none => false) && allWords c n
 
+/-- Whether some way writes bytes of any length. -/
+def Flow.buffered : Flow → Bool
+  | .built .. => true
+  | .choose _ a b | .loop _ a b => a.buffered || b.buffered
+  | .branch _ a b p => a.buffered || b.buffered || p.buffered
+  | .read _ _ p | .write _ _ _ p | .log _ _ p | .require _ _ p | .method p | .arg _ _ p | .recover _ _ p
+  | .ask _ _ _ p | .look _ _ p | .code _ _ _ p | .create _ _ _ _ p | .reply _ _ p | .alias _ _ p => p.buffered
+  | _ => false
+
+/-- What `follow` takes for granted at a buffer: that all nodes of both graphs
+    leave words. That is checked once for an entry `a` and not at each buffer. -/
+def Match.worded (m : Match) (a : Flow) : Bool :=
+  !a.buffered || allWords m.a m.a.nodes && allWords m.b m.b.nodes
+
 def Match.pairing (m : Match) : Pairing Seen where
   a := m.a
   b := m.b
@@ -619,7 +633,7 @@ def follow (m : Match) (js : Goal) : Flow → Plan → Seen → Flow → Bool
   | .built _ _ s l o p,pl,st,b =>
     let st := m.visits pl.size pl.lo st
     match b with
-    | .built _ _ s' l' o' p' => allWords m.a m.a.nodes && allWords m.b m.b.nodes &&
+    | .built _ _ s' l' o' p' =>
         m.pairing.built (fun st => follow m js p pl.next (m.visits pl.other.size pl.other.lo st) p') s s' l l' o o' st
     | _ => false
   | .pass,_,st,b => match js,b with
@@ -640,7 +654,7 @@ def Tidy.paired (t : Tidy) (a b : Entry) : Match :=
   ⟨bare a.nodes,bare b.nodes,sparse t.to,t.bits.foldl (fun t p => t.put (p.1+1) p.1 p.2) .nil⟩
 
 def tidyOk (a b : Entry) (t : Tidy) : Bool :=
-  a.plain && b.plain && follow (t.paired a b) (.turn [] []) a.body t.plan {} b.body
+  a.plain && b.plain && (t.paired a b).worded a.body && follow (t.paired a b) (.turn [] []) a.body t.plan {} b.body
 
 /-- `b` runs as `a` does, whatever follows the code. -/
 def Entry.Same (b a : Entry) : Prop := ∀ image args, b.runWith image args = a.runWith image args

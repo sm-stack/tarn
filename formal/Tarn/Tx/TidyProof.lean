@@ -1372,7 +1372,7 @@ private theorem Fits.under {st r : Seen} {A B : Nat → Nat} (h : Fits m st A B)
   · intro x hx; have := h.caps x (List.mem_of_mem_drop (caps ▸ hx)); exact ⟨by omega,this.2⟩
   · intro x hx; have := h.same x (List.mem_of_mem_drop (same ▸ hx)); exact ⟨by omega,by omega,this.2.2⟩
 
-theorem follow_ok : ∀ (p : Flow) (pl : Plan) (st : Seen) (b : Flow) (js : Goal) (ex : Extra)
+theorem follow_ok : ∀ (p : Flow), (p.buffered = true → ga.all wordy = true ∧ gb.all wordy = true) → ∀ (pl : Plan) (st : Seen) (b : Flow) (js : Goal) (ex : Extra)
     (k k' : Tail) (e e' : Kernel.Env) (s : Own), follow m js p pl st b = true →
     Fits m st (value ga cd e) (value gb cd e') → Ends ga gb m cd k k' js →
     p.run ga cd ex k e s = b.run gb cd ex k' e' s := by
@@ -1382,7 +1382,7 @@ theorem follow_ok : ∀ (p : Flow) (pl : Plan) (st : Seen) (b : Flow) (js : Goal
   unfold Flow.run
   induction p with
   | read q j p ih =>
-    intro pl st b js ex k k' e e' s h f ends
+    intro words pl st b js ex k k' e e' s h f ends
     have f := look pl.size pl.lo f
     unfold follow at h
     dsimp only at h
@@ -1395,14 +1395,14 @@ theorem follow_ok : ∀ (p : Flow) (pl : Plan) (st : Seen) (b : Flow) (js : Goal
         cases beq_iff.mp eq
         simp only [Flow.eval]
         rw [read_map (f.has has)]
-        exact ih _ _ _ _ _ _ _ _ _ _ h (both_ok ha hb hn hn' f o (read_width q)) ends
+        exact ih words _ _ _ _ _ _ _ _ _ _ h (both_ok ha hb hn hn' f o (read_width q)) ends
       · cases h
     · simp only [Bool.cond_true,Option.any_eq_true] at h
       obtain ⟨s',o,h⟩ := h
       simp only [Flow.eval]
-      exact ih _ _ _ _ _ _ _ _ _ _ h (one_ok ha hn f o (read_width q)).1 ends
+      exact ih words _ _ _ _ _ _ _ _ _ _ h (one_ok ha hn f o (read_width q)).1 ends
   | write t x y p ih =>
-    intro pl st b js ex k k' e e' s h f ends
+    intro words pl st b js ex k k' e e' s h f ends
     have f := look pl.size pl.lo f
     unfold follow at h
     dsimp only at h
@@ -1414,10 +1414,10 @@ theorem follow_ok : ∀ (p : Flow) (pl : Plan) (st : Seen) (b : Flow) (js : Goal
       simp only [Flow.eval]
       split
       · rfl
-      · rw [f.like hx,f.like hy]; exact ih _ _ _ _ _ _ _ _ _ _ h f ends
+      · rw [f.like hx,f.like hy]; exact ih words _ _ _ _ _ _ _ _ _ _ h f ends
     · cases h
   | log d ts p ih =>
-    intro pl st b js ex k k' e e' s h f ends
+    intro words pl st b js ex k k' e e' s h f ends
     have f := look pl.size pl.lo f
     unfold follow at h
     dsimp only at h
@@ -1428,10 +1428,10 @@ theorem follow_ok : ∀ (p : Flow) (pl : Plan) (st : Seen) (b : Flow) (js : Goal
       simp only [Flow.eval]
       split
       · rfl
-      · rw [map_same (f.has hd),map_same (f.has ht)]; exact ih _ _ _ _ _ _ _ _ _ _ h f ends
+      · rw [map_same (f.has hd),map_same (f.has ht)]; exact ih words _ _ _ _ _ _ _ _ _ _ h f ends
     · cases h
   | require i d p ih =>
-    intro pl st b js ex k k' e e' s h f ends
+    intro words pl st b js ex k k' e e' s h f ends
     have f := look pl.size pl.lo f
     have hg := graphs ha hb cd e e'
     unfold follow at h
@@ -1446,20 +1446,20 @@ theorem follow_ok : ∀ (p : Flow) (pl : Plan) (st : Seen) (b : Flow) (js : Goal
         rw [← f.like hi]
         split
         · rfl
-        · rename_i ne; exact ih _ _ _ _ _ _ _ _ _ _ h (f.know hg 16 true i ne) ends
+        · rename_i ne; exact ih words _ _ _ _ _ _ _ _ _ _ h (f.know hg 16 true i ne) ends
       · cases h
     · simp only [Bool.cond_true,Bool.and_eq_true] at h
       simp only [Flow.eval]
       rw [ite_eq_right (f.nonzero hg h.1)]
-      exact ih _ _ _ _ _ _ _ _ _ _ h.2 f ends
+      exact ih words _ _ _ _ _ _ _ _ _ _ h.2 f ends
   | revert x =>
-    intro pl st b js ex k k' e e' s h f ends
+    intro words pl st b js ex k k' e e' s h f ends
     have f := look pl.size pl.lo f
     simp only [follow,Bool.and_eq_true,decide_eq_true_eq] at h
     obtain ⟨rfl,has⟩ := h
     simp only [Flow.eval]; rw [input_map (f.has has)]
   | choose i p q ihp ihq =>
-    intro pl st b js ex k k' e e' s h f ends
+    intro words pl st b js ex k k' e e' s h f ends
     have f := look pl.size pl.lo f
     have hg := graphs ha hb cd e e'
     unfold follow at h
@@ -1471,45 +1471,44 @@ theorem follow_ok : ∀ (p : Flow) (pl : Plan) (st : Seen) (b : Flow) (js : Goal
       simp only [Flow.eval]
       rw [← f.like hi]
       split
-      · rename_i z; exact ihq _ _ _ _ _ _ _ _ _ _ hq (f.know hg 16 false i z) ends
-      · rename_i ne; exact ihp _ _ _ _ _ _ _ _ _ _ hp (f.know hg 16 true i ne) ends
+      · rename_i z; exact ihq (fun h => words (by simp [Flow.buffered,h])) _ _ _ _ _ _ _ _ _ _ hq (f.know hg 16 false i z) ends
+      · rename_i ne; exact ihp (fun h => words (by simp [Flow.buffered,h])) _ _ _ _ _ _ _ _ _ _ hp (f.know hg 16 true i ne) ends
     · cases h
   | method p ih =>
-    intro pl st b js ex k k' e e' s h f ends
+    intro words pl st b js ex k k' e e' s h f ends
     unfold follow at h
     split at h
-    · simp only [Flow.eval]; exact ih _ _ _ _ _ _ _ _ _ _ h f ends
+    · simp only [Flow.eval]; exact ih words _ _ _ _ _ _ _ _ _ _ h f ends
     · cases h
   | buffer dyn xs | finish xs | deploy xs =>
-    intro pl st b js ex k k' e e' s h f ends
+    intro words pl st b js ex k k' e e' s h f ends
     have f := look pl.size pl.lo f
     simp only [follow,Bool.and_eq_true,decide_eq_true_eq] at h
     obtain ⟨rfl,has⟩ := h
     simp only [Flow.eval]; rw [map_same (f.has has)]
   | destroys x =>
-    intro pl st b js ex k k' e e' s h f ends
+    intro words pl st b js ex k k' e e' s h f ends
     have f := look pl.size pl.lo f
     simp only [follow,Bool.and_eq_true,decide_eq_true_eq] at h
     obtain ⟨rfl,has⟩ := h
     simp only [Flow.eval]; rw [f.has has x List.mem_cons_self]
   | built base i b xs o p ih =>
-    intro pl st b js ex k k' e e' s h f ends
+    intro words pl st b js ex k k' e e' s h f ends
     have f := look pl.size pl.lo f
     unfold follow at h
     dsimp only at h
     split at h
-    · simp only [Bool.and_eq_true] at h
-      obtain ⟨⟨wa,wb⟩,h⟩ := h
+    · obtain ⟨wa,wb⟩ := words rfl
       simp only [Flow.eval]
-      exact Pairing.built_ok (Match.law ha hb hn hn' (allWords_ok ha wa) (allWords_ok hb wb)) _ cd ex s h f
-        fun d st e e' s h f => ih _ _ _ _ {ex with ret := d} _ _ _ _ s h (look _ _ f) ends
+      exact Pairing.built_ok (Match.law ha hb hn hn' wa wb) _ cd ex s h f
+        fun d st e e' s h f => ih (fun _ => ⟨wa,wb⟩) _ _ _ _ {ex with ret := d} _ _ _ _ s h (look _ _ f) ends
     · cases h
   | relay ok =>
-    intro pl st b js ex k k' e e' s h f ends
+    intro words pl st b js ex k k' e e' s h f ends
     simp only [follow,decide_eq_true_eq] at h
     subst h; rfl
   | arg i j p ih =>
-    intro pl st b js ex k k' e e' s h f ends
+    intro words pl st b js ex k k' e e' s h f ends
     have f := look pl.size pl.lo f
     unfold follow at h
     dsimp only at h
@@ -1518,10 +1517,10 @@ theorem follow_ok : ∀ (p : Flow) (pl : Plan) (st : Seen) (b : Flow) (js : Goal
       obtain ⟨⟨eq,eq'⟩,s',o,h⟩ := h
       cases beq_iff.mp eq; cases beq_iff.mp eq'
       simp only [Flow.eval]
-      exact ih _ _ _ _ _ _ _ _ _ _ h (both_ok ha hb hn hn' f o (within_word.mpr (loadWord_lt _ _))) ends
+      exact ih words _ _ _ _ _ _ _ _ _ _ h (both_ok ha hb hn hn' f o (within_word.mpr (loadWord_lt _ _))) ends
     · cases h
   | recover xs j p ih =>
-    intro pl st b js ex k k' e e' s h f ends
+    intro words pl st b js ex k k' e e' s h f ends
     have f := look pl.size pl.lo f
     unfold follow at h
     dsimp only at h
@@ -1531,10 +1530,10 @@ theorem follow_ok : ∀ (p : Flow) (pl : Plan) (st : Seen) (b : Flow) (js : Goal
       cases beq_iff.mp eq
       simp only [Flow.eval]
       rw [map_same (f.has has)]
-      exact recovered_same fun d a lt => ih _ _ _ _ _ _ _ _ _ _ h (both_ok ha hb hn hn' f o (within_word.mpr lt)) ends
+      exact recovered_same fun d a lt => ih words _ _ _ _ _ _ _ _ _ _ h (both_ok ha hb hn hn' f o (within_word.mpr lt)) ends
     · cases h
   | ask q x j p ih =>
-    intro pl st b js ex k k' e e' s h f ends
+    intro words pl st b js ex k k' e e' s h f ends
     have f := look pl.size pl.lo f
     unfold follow at h
     dsimp only at h
@@ -1544,11 +1543,11 @@ theorem follow_ok : ∀ (p : Flow) (pl : Plan) (st : Seen) (b : Flow) (js : Goal
       cases beq_iff.mp eq
       simp only [Flow.eval]
       rw [input_map (f.has hx)]
-      exact ask_map (f.has hq) fun d a s le => ih _ _ _ _ _ _ _ _ _ _ h
+      exact ask_map (f.has hq) fun d a s le => ih words _ _ _ _ _ _ _ _ _ _ h
         (both_ok ha hb hn hn' f o (within_pow (n := 1) (by omega))) ends
     · cases h
   | look q j p ih =>
-    intro pl st b js ex k k' e e' s h f ends
+    intro words pl st b js ex k k' e e' s h f ends
     have f := look pl.size pl.lo f
     unfold follow at h
     dsimp only at h
@@ -1557,10 +1556,10 @@ theorem follow_ok : ∀ (p : Flow) (pl : Plan) (st : Seen) (b : Flow) (js : Goal
       obtain ⟨⟨⟨rfl,has⟩,eq⟩,s',o,h⟩ := h
       cases beq_iff.mp eq
       simp only [Flow.eval]
-      exact look_map (f.has has) fun n lt => ih _ _ _ _ _ _ _ _ _ _ h (both_ok ha hb hn hn' f o (within_word.mpr lt)) ends
+      exact look_map (f.has has) fun n lt => ih words _ _ _ _ _ _ _ _ _ _ h (both_ok ha hb hn hn' f o (within_word.mpr lt)) ends
     · cases h
   | code x off ids p ih =>
-    intro pl st b js ex k k' e e' s h f ends
+    intro words pl st b js ex k k' e e' s h f ends
     have f := look pl.size pl.lo f
     unfold follow at h
     dsimp only at h
@@ -1572,10 +1571,10 @@ theorem follow_ok : ∀ (p : Flow) (pl : Plan) (st : Seen) (b : Flow) (js : Goal
       rw [← f.has has x (by simp),← f.has has off (by simp),List.length_map]
       congr 1
       funext bs
-      exact ih _ _ _ _ _ _ _ _ _ _ h (assign_ok ha hb hn hn' _ _ (pick_length _ _).symm (pick_word _ _) f o) ends
+      exact ih words _ _ _ _ _ _ _ _ _ _ h (assign_ok ha hb hn hn' _ _ (pick_length _ _).symm (pick_word _ _) f o) ends
     · cases h
   | create x salt init j p ih =>
-    intro pl st b js ex k k' e e' s h f ends
+    intro words pl st b js ex k k' e e' s h f ends
     have f := look pl.size pl.lo f
     unfold follow at h
     dsimp only at h
@@ -1589,10 +1588,10 @@ theorem follow_ok : ∀ (p : Flow) (pl : Plan) (st : Seen) (b : Flow) (js : Goal
         | none => rfl
         | some x => simp only [Option.map_some]; rw [f.has hs x (by simp)]
       rw [init_map (f.has hi),salts,← f.has hx x (by simp)]
-      exact creates_same fun d a s lt => ih _ _ _ _ _ _ _ _ _ _ h (both_ok ha hb hn hn' f o (within_pow lt)) ends
+      exact creates_same fun d a s lt => ih words _ _ _ _ _ _ _ _ _ _ h (both_ok ha hb hn hn' f o (within_pow lt)) ends
     · cases h
   | reply off j p ih =>
-    intro pl st b js ex k k' e e' s h f ends
+    intro words pl st b js ex k k' e e' s h f ends
     have f := look pl.size pl.lo f
     unfold follow at h
     dsimp only at h
@@ -1603,11 +1602,11 @@ theorem follow_ok : ∀ (p : Flow) (pl : Plan) (st : Seen) (b : Flow) (js : Goal
       simp only [Flow.eval]
       rw [← f.like l]
       split
-      · exact ih _ _ _ _ _ _ _ _ _ _ h (both_ok ha hb hn hn' f o (within_word.mpr (replyAt_lt _ _))) ends
+      · exact ih words _ _ _ _ _ _ _ _ _ _ h (both_ok ha hb hn hn' f o (within_word.mpr (replyAt_lt _ _))) ends
       · rfl
     · cases h
   | alias y j p ih =>
-    intro pl st b js ex k k' e e' s h f ends
+    intro words pl st b js ex k k' e e' s h f ends
     have f := look pl.size pl.lo f
     unfold follow at h
     dsimp only at h
@@ -1626,7 +1625,7 @@ theorem follow_ok : ∀ (p : Flow) (pl : Plan) (st : Seen) (b : Flow) (js : Goal
         rw [← f.like l,mod]
         have g := both_ok (a := value ga cd e y) ha hb hn hn' f o ry
         obtain ⟨le,top,node⟩ := both_top o
-        refine ih _ _ _ _ _ _ _ _ _ _ h (g.addSame (by omega) (by omega) ?_) ends
+        refine ih words _ _ _ _ _ _ _ _ _ _ h (g.addSame (by omega) (by omega) ?_) ends
         rw [value_bind (x := y) hn (by omega),show value ga cd (bindWord e j _) j = _ from
           Kernel.den_wvar _ _ _ _ _ (ctx_node ha node)]
         simp [bindWord_eq,put]
@@ -1639,7 +1638,7 @@ theorem follow_ok : ∀ (p : Flow) (pl : Plan) (st : Seen) (b : Flow) (js : Goal
       obtain ⟨tips,top⟩ := one_top o
       have le : _ ≤ j := one_le o
       have g := g.addSame (x := j) (y := y) (by omega) (by omega) (by rw [here,value_bind hn (by omega)])
-      refine ih _ _ _ _ _ _ _ _ _ _ h ?_ ends
+      refine ih words _ _ _ _ _ _ _ _ _ _ h ?_ ends
       cases ok : bit s'.done y && Nat.beq (m.at_ j) (m.at_ y)
       · exact g
       · obtain ⟨dy,eq⟩ := Bool.and_eq_true_iff.mp ok
@@ -1648,7 +1647,7 @@ theorem follow_ok : ∀ (p : Flow) (pl : Plan) (st : Seen) (b : Flow) (js : Goal
         exact g.settle (by show j < s'.top; omega) (by rw [eq]; exact tip) (by
           rw [here,eq,← vy,value_bind hn (by omega)])
   | loop h p q ihp ihq =>
-    intro pl st b js ex k k' e e' s c f ends
+    intro words pl st b js ex k k' e e' s c f ends
     have f := look pl.size pl.lo f
     unfold follow at c
     dsimp only at c
@@ -1680,7 +1679,7 @@ theorem follow_ok : ∀ (p : Flow) (pl : Plan) (st : Seen) (b : Flow) (js : Goal
       · rw [hcount]; exact f.has has _ List.mem_cons_self
       · rw [hxs]; exact (map_same fun x hx => f.has has x (List.mem_cons_of_mem _ hx)).symm
       · have g := look (h.test+1-h.i) h.i (env x ys (Nat.le_of_lt lt)).1
-        refine ihp _ _ _ _ _ _ _ _ _ _ cp (g.know (graphs ha hb cd _ _) 4 true h.test ?_) fun e e' s eq => ?_
+        refine ihp (fun h => words (by simp [Flow.buffered,h])) _ _ _ _ _ _ _ _ _ _ cp (g.know (graphs ha hb cd _ _) 4 true h.test ?_) fun e e' s eq => ?_
         · show value ga cd (h.env e x ys) h.test ≠ 0
           rw [tested x ys (Nat.le_of_lt lt),ite_eq_left lt]; decide
         · show K _ s = K' _ s
@@ -1690,7 +1689,7 @@ theorem follow_ok : ∀ (p : Flow) (pl : Plan) (st : Seen) (b : Flow) (js : Goal
         have g := g.know (graphs ha hb cd _ _) 4 false h.test (by
           show value ga cd (h.env e _ ys) h.test = 0
           rw [tested _ ys (Nat.le_refl _),ite_eq_right (Nat.lt_irrefl _)])
-        refine ihq _ _ _ _ _ _ _ _ _ _ cq ?_ ends
+        refine ihq (fun h => words (by simp [Flow.buffered,h])) _ _ _ _ _ _ _ _ _ _ cq ?_ ends
         cases sd : bit (m.know 4 false h.test (m.visits (h.test+1-h.i) h.i st2)).seen h.i &&
             bit (m.know 4 false h.test (m.visits (h.test+1-h.i) h.i st2)).seen h.count
         · exact g
@@ -1698,7 +1697,7 @@ theorem follow_ok : ∀ (p : Flow) (pl : Plan) (st : Seen) (b : Flow) (js : Goal
           exact g.addSame (g.seen _ si).1 (g.seen _ sc).1 (vi.trans vc.symm)
     · cases c
   | next js' ys =>
-    intro pl st b js ex k k' e e' s h f ends
+    intro words pl st b js ex k k' e e' s h f ends
     have f := look pl.size pl.lo f
     unfold follow at h
     dsimp only at h
@@ -1710,13 +1709,13 @@ theorem follow_ok : ∀ (p : Flow) (pl : Plan) (st : Seen) (b : Flow) (js : Goal
       rw [map_same (f.has has),map_assign nd (by simpa using len.symm),map_assign nd' (by simp; omega)]
     · cases h
   | pass =>
-    intro pl st b js ex k k' e e' s h f ends
+    intro words pl st b js ex k k' e e' s h f ends
     unfold follow at h
     split at h
     · exact ends _ _ s (f.under h)
     · cases h
   | branch i p q r ihp ihq ihr =>
-    intro pl st b js ex k k' e e' s h f ends
+    intro words pl st b js ex k k' e e' s h f ends
     have f := look pl.size pl.lo f
     unfold follow at h
     dsimp only at h
@@ -1725,25 +1724,30 @@ theorem follow_ok : ∀ (p : Flow) (pl : Plan) (st : Seen) (b : Flow) (js : Goal
       obtain ⟨⟨⟨l,hp⟩,hq⟩,hr⟩ := h
       have on : Ends ga gb m cd (r.eval (value ga cd) cd ex k) (Flow.eval (value gb cd) cd ex _ k')
           (.join (m.meet (m.visits pl.size pl.lo st) pl.other.size pl.other.lo)) :=
-        fun _ _ s f => ihr _ _ _ _ _ _ _ _ _ s hr f ends
+        fun _ _ s f => ihr (fun h => words (by simp [Flow.buffered,h])) _ _ _ _ _ _ _ _ _ s hr f ends
       simp only [Flow.eval]
       rw [← f.like l]
       split
       · rename_i z
-        exact ihq _ _ _ _ _ _ _ _ _ s hq (f.know (graphs ha hb cd _ _) 16 false i z) on
+        exact ihq (fun h => words (by simp [Flow.buffered,h])) _ _ _ _ _ _ _ _ _ s hq (f.know (graphs ha hb cd _ _) 16 false i z) on
       · rename_i z
-        exact ihp _ _ _ _ _ _ _ _ _ s hp (f.know (graphs ha hb cd _ _) 16 true i z) on
+        exact ihp (fun h => words (by simp [Flow.buffered,h])) _ _ _ _ _ _ _ _ _ s hp (f.know (graphs ha hb cd _ _) 16 true i z) on
     · cases h
 
 end run
+
+theorem worded_ok {g g' : Nodes} {m : Match} {p : Flow} (ha : CtxOk g m.a) (hb : CtxOk g' m.b) (h : m.worded p = true)
+    (some : p.buffered = true) : g.all wordy = true ∧ g'.all wordy = true := by
+  simp only [Match.worded,some,Bool.not_true,Bool.false_or,Bool.and_eq_true] at h
+  exact ⟨allWords_ok ha h.1,allWords_ok hb h.2⟩
 
 /-- What the second entry leaves out changes no run. -/
 theorem tidy_eval {a b : Entry} {t : Tidy} (h : tidyOk a b t = true) : b.Same a := by
   intro image args
   simp only [tidyOk,Entry.plain,Bool.and_eq_true] at h
-  obtain ⟨⟨⟨ga,na⟩,gb,nb⟩,f⟩ := h
+  obtain ⟨⟨⟨⟨ga,na⟩,gb,nb⟩,w⟩,f⟩ := h
   funext cd s
-  exact (follow_ok (m := t.paired a b) ⟨ga,rfl⟩ ⟨gb,rfl⟩ na nb _ _ _ _ _ _ _ _ _ _ _ f Fits.start fun _ _ _ _ => rfl).symm
+  exact (follow_ok (m := t.paired a b) ⟨ga,rfl⟩ ⟨gb,rfl⟩ na nb _ (worded_ok ⟨ga,rfl⟩ ⟨gb,rfl⟩ w) _ _ _ _ _ _ _ _ _ _ f Fits.start fun _ _ _ _ => rfl).symm
 
 /-- The entry that `fuse` leaves, and one that `tidyOk` accepts for it. -/
 theorem fused_same {a b : Entry} (h : b = a.fuse) : b.Same a := by subst h; exact fuse_eval a
@@ -1786,7 +1790,7 @@ theorem all_drop {l : List Bool} {lo : Nat} (n : Nat) (h : ((l.drop lo).take n).
 def Match.fits (m : Match) (a b : Entry) : Bool :=
   Kernel.graphOk a.nodes m.a.graph m.a.nodes && Kernel.graphOk b.nodes m.b.graph m.b.nodes &&
   tableOk m.a.table m.a.stop m.a.code 0 0 && tableOk m.b.table m.b.stop m.b.code 0 0 &&
-  DAG.named 0 a.nodes && DAG.named 0 b.nodes
+  DAG.named 0 a.nodes && DAG.named 0 b.nodes && m.worded a.body
 
 def Match.arms (m : Match) (t : Tidy) (a b : Entry) : List Bool := alongside m (.turn [] []) a.body t.plan {} b.body
 
@@ -1795,9 +1799,9 @@ theorem same_of {a b : Entry} (m : Match) (t : Tidy) (fits : m.fits a b = true)
   intro image args
   rw [List.drop_zero,Match.arms,alongside_all] at arms
   simp only [Match.fits,Bool.and_eq_true] at fits
-  obtain ⟨⟨⟨⟨⟨ga,gb⟩,ta⟩,tb⟩,na⟩,nb⟩ := fits
+  obtain ⟨⟨⟨⟨⟨⟨ga,gb⟩,ta⟩,tb⟩,na⟩,nb⟩,w⟩ := fits
   funext cd s
-  exact (follow_ok (m := m) ⟨ga,ta⟩ ⟨gb,tb⟩ na nb _ _ _ _ _ _ _ _ _ _ _ arms Fits.start fun _ _ _ _ => rfl).symm
+  exact (follow_ok (m := m) ⟨ga,ta⟩ ⟨gb,tb⟩ na nb _ (worded_ok ⟨ga,ta⟩ ⟨gb,tb⟩ w) _ _ _ _ _ _ _ _ _ _ arms Fits.start fun _ _ _ _ => rfl).symm
 
 /-- info: 'Tarn.Tx.DAG.same_of' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms same_of

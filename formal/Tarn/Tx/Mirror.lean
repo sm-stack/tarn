@@ -197,7 +197,7 @@ def mirror (m : Match) : Track → Twin → Option Aim → List Flow → Flow �
     | _ => false
   | .step t,st,goal,ks,a,b => (st.along m a b).any fun (st,a,b) => mirror m t st goal ks a b
   | .fill t,st,goal,ks,a,b => match a,b with
-    | .built _ _ s l o p,.built _ _ s' l' o' p' => allWords m.a m.a.nodes &&
+    | .built _ _ s l o p,.built _ _ s' l' o' p' =>
         m.mirrors.built (fun st => mirror m t st goal ks p p') s s' l l' o o' st
     | _,_ => false
   | .fork t u,st,goal,ks,a,b => match a,b with
@@ -622,7 +622,7 @@ private def Reached (goal : Option Aim) (g g' : Nodes) (cd : TxCall) (k k' : Tai
   ∀ e e' s, Bounded e' → (∀ w, goal = some w → w.Met g g' cd more e e') → k e s = k' e' s
 
 include ha hb na nb in
-theorem mirror_ok (hw : g'.all wordy = true) : ∀ (t : Track) (st : Twin)
+theorem mirror_ok (wa : g.all wordy = true) (hw : g'.all wordy = true) : ∀ (t : Track) (st : Twin)
     (goal : Option Aim) (more : List Images) (ks : List Flow) (a b : Flow) (ex : Extra) (k k' : Tail) (e e' : Kernel.Env) (s : Own),
     mirror m t st goal ks a b = true → st.Fits more (value g cd e) (value g' cd e') → Bounded e' → (∀ r ∈ ks, r.deaf = true) →
     Reached goal g g' cd k k' more →
@@ -696,9 +696,8 @@ theorem mirror_ok (hw : g'.all wordy = true) : ∀ (t : Track) (st : Twin)
     intro st goal more ks a b ex k k' e e' s h f he quiet ends
     unfold mirror at h
     split at h
-    · obtain ⟨wa,h⟩ := Bool.and_eq_true_iff.mp h
-      simp only [Flow.eval]
-      refine Pairing.built_ok (mirrors_law ha hb na nb (allWords_ok ha wa) hw (more := more)) _ cd ex s h ⟨f,he⟩
+    · simp only [Flow.eval]
+      refine Pairing.built_ok (mirrors_law ha hb na nb wa hw (more := more)) _ cd ex s h ⟨f,he⟩
         fun d st e e' s h r => ?_
       rw [← onto_ret d quiet]
       exact ih _ _ _ _ _ _ _ _ _ _ _ _ h r.1 r.2 quiet ends
@@ -808,12 +807,13 @@ end mirror
 
 /-- An entry whose steps are those of another. -/
 theorem mirror_same {a b : Entry} {m : Match} {t : Track} (ha : CtxOk a.nodes m.a) (hb : CtxOk b.nodes m.b)
-    (na : named 0 a.nodes = true) (nb : named 0 b.nodes = true) (words : b.nodes.all wordy = true)
+    (na : named 0 a.nodes = true) (nb : named 0 b.nodes = true) (from_ : a.nodes.all wordy = true)
+    (words : b.nodes.all wordy = true)
     (ok : mirror m t {} none [] a.body b.body = true) : b.Same a := by
   intro image args
   funext cd s
   unfold Entry.runWith Flow.run
-  exact (mirror_ok ha hb na nb words t {} none [] [] a.body b.body _ _ _ _ _ s ok
+  exact (mirror_ok ha hb na nb from_ words t {} none [] [] a.body b.body _ _ _ _ _ s ok
     ⟨fun t mem x y e => (by cases List.mem_singleton.mp mem; cases e),List.pairwise_singleton _ _⟩
     (fun _ => (by decide : 0 < W)) (fun _ mem => by cases mem) (fun _ _ _ _ _ => rfl)).symm
 

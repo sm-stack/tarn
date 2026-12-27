@@ -49,10 +49,11 @@ theorem fused_with {a : Entry} {p : Flow} {x : Graph} (v : x.Valid a.nodes) (hn 
 
 /-- `Match.fits` where both tries are checked already. -/
 theorem fits_of {a b : Entry} {x y : Graph} {to bits : Trie Nat} (hx : x.Valid a.nodes) (hy : y.Valid b.nodes)
-    (na : named 0 a.nodes = true) (nb : named 0 b.nodes = true) :
+    (na : named 0 a.nodes = true) (rest : (named 0 b.nodes && (Match.mk x.bare y.bare to bits).worded a.body) = true) :
     (Match.mk x.bare y.bare to bits).fits a b = true := by
-  simp only [Match.fits,Graph.bare,Bool.and_eq_true]
-  exact ⟨⟨⟨⟨⟨hx,hy⟩,by cases a.nodes <;> rfl⟩,by cases b.nodes <;> rfl⟩,na⟩,nb⟩
+  obtain ⟨nb,w⟩ := Bool.and_eq_true_iff.mp rest
+  simp only [Match.fits,Bool.and_eq_true]
+  exact ⟨⟨⟨⟨⟨⟨hx,hy⟩,by cases a.nodes <;> rfl⟩,by cases b.nodes <;> rfl⟩,na⟩,nb⟩,w⟩
 
 /-- What the second entry knows on one way of a `choose`. -/
 def Match.side (m : Match) (yes : Bool) : Flow → Plan → Seen → Seen
