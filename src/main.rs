@@ -1671,7 +1671,7 @@ fn share_code(built: &mut codegen::Structured, opt: &codegen::Options, region: O
     if opt.small && opt.fit == 0 {
         built.outline(&Objective::size(opt), region).map(|done| done.map_or(Fitted::AsItIs, Fitted::Shared))
     } else {
-        built.fit(&Objective::gas(opt), fit_limit(opt), region)
+        built.fit(&Objective::gas(opt), fit_limit(opt), opt.small, region)
     }
 }
 
