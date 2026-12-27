@@ -1,6 +1,7 @@
 //! The runtime of tests/pieces: pieces shorter than a word, what a call
-//! returned in the data of a return and of a revert, and a list whose loop
-//! stops early, also in tests/pieces/marked. Run by `make -C tests/pieces check`.
+//! returned in the data of a return and of a revert, a list whose loop stops
+//! early, also in tests/pieces/marked, and the loop of tests/pieces/crowded. Run
+//! by `make -C tests/pieces check`.
 use evmrun::{from_hex, keccak, load_code, World, TARGET};
 use revm::context::result::ExecutionResult;
 use revm::primitives::{address, Address, U256};
@@ -191,4 +192,52 @@ fn a_page_ends_where_the_list_or_the_page_does() {
     }
     // Who is in no list leads to 0, where the walk stops too.
     assert_eq!(page(n(77), 3), words(&[n(64), n(77), n(0)]));
+}
+
+/// Answers `yes` to the call whose data has this hash and 0 to any other.
+fn knows(asked: &[u8], yes: &[u8]) -> Vec<u8> {
+    [&from_hex("365f5f37365f207f")[..], &keccak(asked), &from_hex("147f"), yes, &from_hex("025f5260205ff3")].concat()
+}
+
+#[test]
+#[ignore = "requires the generated witness, run make -C tests/pieces check"]
+fn a_crowded_loop_asks_with_the_bytes_and_adds_up() {
+    let owners: Vec<Address> = (0..3).map(|i| Address::from_word((who(TO) + n(i)).into())).collect();
+    let salt = n(0x5a17) << 200;
+    for len in LENGTHS {
+        // Arrange: the first and the last show the hash, the second is asked.
+        let (bytes, part) = (data(len), data(len / 2 + 1));
+        let hash = keccak(&[bytes.clone(), words(&[salt])].concat());
+        let asked = [
+            from_hex("20c13b0b"),
+            words(&[salt, n(96), n(128 + len.next_multiple_of(32) as u64)]),
+            tail(&bytes),
+            tail(&part),
+        ].concat();
+        let shown = |owner: Address| [words(&[who(owner), U256::from_be_bytes(hash)]), vec![1]].concat();
+        let places = [shown(owners[0]), [words(&[who(owners[1]), n(195)]), vec![0]].concat(), shown(owners[2])].concat();
+        let sigs = [places, words(&[n(part.len() as u64)]), part.clone()].concat();
+        let args = |sigs: &[u8], count: u64, quorum: u64, most: u64| {
+            let first = tail(&bytes);
+            [words(&[n(192), n(192 + first.len() as u64), n(count), n(quorum), n(most), salt]), first, tail(sigs)].concat()
+        };
+        let mut world = running("crowded/formal", ECHOES);
+        world.deploy(owners[1], &knows(&asked, &hash));
+        for (owner, weight) in owners.iter().zip([5, 9, 7]) {
+            world.set_storage(TARGET, U256::from_be_bytes(keccak(&words(&[who(*owner), n(0)]))), n(weight));
+        }
+        let mut check = |args: &[u8]| call(&mut world, "check(bytes,bytes,uint256,uint256,uint256,bytes32)", args);
+
+        // Act and assert
+        for (count, sum, first) in [(0, 0, n(0)), (1, 5, who(owners[0])), (2, 14, who(owners[1])), (3, 21, who(owners[1]))] {
+            assert_eq!(output(&check(&args(&sigs, count, sum, 9))), words(&[n(sum), first]), "{len} {count}");
+            assert!(reverted(&check(&args(&sigs, count, sum + 1, 9))).is_empty(), "{len} {count}: the quorum");
+        }
+        assert!(reverted(&check(&args(&sigs, 3, 21, 8))).is_empty(), "{len}: the most that one has");
+        let mut other = sigs.clone();
+        *other.last_mut().unwrap() ^= 1;
+        assert!(reverted(&check(&args(&other, 3, 21, 9))).is_empty(), "{len}: other bytes for who is asked");
+        let twice = [shown(owners[0]), shown(owners[0])].concat();
+        assert!(reverted(&check(&args(&twice, 2, 10, 9))).is_empty(), "{len}: an owner twice");
+    }
 }
