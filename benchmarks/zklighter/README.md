@@ -28,6 +28,12 @@ modules** and a fresh `leanchecker --fresh AuditReplay` check. Each audit
 matched the runtime to `Verified.code`, reported only `[propext, Quot.sound]`
 and passed both tamper checks. All 12 shared Forge tests passed.
 
+The Ethereum key was built and audited while the manifest still had
+`inline = "never"`, and has not been built or verified since: the block explorer
+answers the download of its source with 403. The GitHub key kept its bytes
+without the setting. The two sources differ only in constants, so the same is
+expected of the Ethereum key and not measured.
+
 | Key | Runtime SHA-256 |
 |---|---|
 | Ethereum | `4a8056fa5d253eb78990f91290aa7bd32c0c4958f2f465840fecf29632992d2d` |
