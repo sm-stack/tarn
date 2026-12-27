@@ -63,7 +63,14 @@ pub(crate) fn layout() {
 }
 
 pub(crate) fn sum() {
-    count(|done| done.sums += 1);
+    sums(1);
+}
+
+/// So many sums at once, which a search did before. It ends where that search
+/// would have: one past the limit.
+pub(crate) fn sums(n: u64) {
+    let last = LIMIT.get().0.sums.saturating_add(1);
+    count(|done| done.sums = done.sums.saturating_add(n).min(last));
 }
 
 fn count(add: impl Fn(&mut Effort)) {
@@ -90,6 +97,20 @@ mod tests {
         assert!(Effort { layouts: 101, sums: 0 }.past(limit));
         assert!(Effort { layouts: 0, sums: 4 }.past(limit));
         assert!(!Effort { layouts: u64::MAX, sums: u64::MAX }.past(Effort::NONE));
+    }
+
+    #[test]
+    fn sums_at_once_end_where_they_would_one_by_one() {
+        // Arrange
+        limit(Effort { sums: 10, ..Effort::NONE }, |done| panic!("ended at {done}"));
+
+        // Act
+        sums(7);
+        sums(3);
+        let ended = std::panic::catch_unwind(|| sums(500)).unwrap_err();
+
+        // Assert
+        assert_eq!(ended.downcast_ref::<String>().unwrap(), "ended at 0 11");
     }
 
     #[test]

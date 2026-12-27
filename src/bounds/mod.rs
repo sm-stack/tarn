@@ -35,6 +35,7 @@ mod facts;
 mod finder;
 mod linear;
 mod loops;
+mod memo;
 mod paths;
 mod prove;
 #[cfg(test)]
@@ -42,6 +43,7 @@ mod tests;
 
 use finder::find_with;
 use linear::{Delta, Key};
+pub use memo::SHARED;
 
 use crate::graph::{Body, FGraph, FNode, Requirement};
 use ruint::aliases::U256;
@@ -241,6 +243,8 @@ struct Ctx<'a> {
     reduce: FxHashMap<Key, usize>,
     expand: FxHashMap<Key, usize>,
     reducers: FxHashMap<Key, Vec<usize>>,
+    /// All that the search reads of the bounds known.
+    state: memo::State,
     late: bool,
     hot: bool,
     word_bounds: bool,
@@ -324,6 +328,15 @@ pub(crate) fn find_with_stops(
 }
 
 pub(crate) fn find_options(
+    graph: &FGraph,
+    bodies: &[Body],
+    requires: &[Requirement],
+    options: crate::arrays::Options,
+) -> Found {
+    memo::shared(std::env::var_os(SHARED).map(Into::into), || find_in(graph, bodies, requires, options))
+}
+
+fn find_in(
     graph: &FGraph,
     bodies: &[Body],
     requires: &[Requirement],

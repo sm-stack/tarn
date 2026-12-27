@@ -110,6 +110,11 @@ pub(super) fn files(dir: &Path) -> Result<Vec<PathBuf>> {
 pub(super) fn layout(cmd: &mut Command, library: Option<&Key>) -> Result<Vec<u8>> {
     keep::started(cmd);
     let out = PathBuf::from(cmd.get_args().nth(2).unwrap());
+    // The trials of a build have their directories side by side. It is not in
+    // the key: what they tell each other changes no answer.
+    if let Some(build) = out.parent() {
+        cmd.env(tarn::bounds::SHARED, build.join("bounds"));
+    }
     let run = |cmd: &mut Command| run_command(cmd).inspect_err(|e| keep::failed(&out, &e.to_string()));
     let Some(library) = library else {
         let result = run(cmd);
