@@ -207,8 +207,10 @@ contract Actors {
 
     // How the answers of a call are compared. The two compilers differ in three
     // things, and there only one of them can be followed to the byte.
-    // EXACT: the answer, the logs and what storage holds afterwards.
-    // PAYS: the payment is of the gas that the call took, so its sum is left out.
+    // EXACT: the answer, the logs, and afterwards the storage and the ether of the
+    // Safe and the ether of the payee.
+    // PAYS: the payment is of the gas that the call took, so its sum and that
+    // ether are left out.
     // WRAPS: 0.7.6 wraps where 0.8 panics. As the original to the byte, which
     // goes on in one case.
     // PANIC: 0.7.6 has an invalid opcode where 0.8 panics. As 0.8.
@@ -379,7 +381,7 @@ contract Actors {
     /// of gas.
     function same(string memory name, address to, address from, uint256 value, bytes memory data, uint256 how) internal {
         vm.deal(from, from.balance + value);
-        bytes32[2][BUILDS] memory seen;
+        bytes32[3][BUILDS] memory seen;
         bool[BUILDS] memory went;
         uint256[BUILDS] memory used;
         uint256 bare = toStop(to, from, value, data);
@@ -394,7 +396,7 @@ contract Actors {
             used[k] = vm.lastCallGas().gasTotalUsed - bare;
             Log[] memory logs = vm.getRecordedLogs();
             (, bytes32[] memory writes) = vm.accesses(to);
-            seen[k] = [outcome(ok, ret, logs, how), stored(to, writes, how)];
+            seen[k] = [outcome(ok, ret, logs, how), stored(to, writes, how), ether_(to, how)];
             vm.revertToState(snap);
         }
         for (uint256 k; k < TARN; k++) {
@@ -407,6 +409,7 @@ contract Actors {
             }
             require(seen[k][0] == seen[TARN][0], string.concat("answer or logs: ", name, " beside build ", vm.toString(k)));
             require(seen[k][1] == seen[TARN][1], string.concat("storage: ", name, " beside build ", vm.toString(k)));
+            require(seen[k][2] == seen[TARN][2], string.concat("ether: ", name, " beside build ", vm.toString(k)));
         }
         if (bytes(name).length > 0) {
             rows = string.concat(rows, "| ", name, " |", cells(used), "\n");
@@ -447,6 +450,11 @@ contract Actors {
             return keccak256(abi.encode(ok, ret, kinds));
         }
         return keccak256(abi.encode(ok, ret, logs));
+    }
+
+    /// The ether of the Safe and of the payee.
+    function ether_(address a, uint256 how) private view returns (bytes32) {
+        return how == PAYS ? bytes32(0) : keccak256(abi.encode(a.balance, payee.balance));
     }
 
     /// What the slots hold that any build wrote, whichever wrote them how often.
