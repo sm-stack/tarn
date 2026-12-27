@@ -956,7 +956,7 @@ mod tests {
             Some((file, cap.trim_end_matches(" |").parse().unwrap()))
         }).collect();
         let files: Vec<&str> = caps.iter().map(|c| c.0).collect();
-        assert_eq!(files, ["Tx/Schema.lean", "Tx/Dispatch.lean", "Surface/StdDo.lean", "Surface/Forward.lean"]);
+        assert_eq!(files, ["Tx/Schema.lean", "Tx/Interface.lean", "Tx/Dispatch.lean", "Surface/StdDo.lean", "Surface/Forward.lean"]);
         for (file, cap) in caps {
             let lines = fs::read_to_string(format!("formal/Tarn/{file}")).unwrap().lines().count();
             assert!(lines <= cap, "{file} has {lines} lines, more than the {cap} of CLAUDE.md");

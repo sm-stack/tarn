@@ -316,10 +316,10 @@ The default runtime is `out/Witness.hex`.
    without code in `codeAt` asks for it. STOP ends a run with no words, and a run past the last byte
    is stuck. Opcodes without a rule are listed at the head of `Machine.lean`:
    CODESIZE, PC, MSIZE, INVALID and SLOTNUM, for the reasons in the Tx design.
-2. **Frontend.** Review `Schema`, `Dispatch`, `Tables`, `Reader` and `Segments`
-   with the shared frontend. Action types register through `Surface/Helpers`.
-   `struct!` (fields of a mapping's value) and `interface!` (stubs of calls)
-   in `Schema` define nothing but terms over the actions above. `At S` there is
+2. **Frontend.** Review `Schema`, `Interface`, `Dispatch`, `Tables`, `Reader` and
+   `Segments` with the shared frontend. Action types register through `Surface/Helpers`.
+   `struct!` (fields of a mapping's value) in `Schema` and `interface!` (stubs of
+   calls) in `Interface` define nothing but terms over the actions above. `At S` there is
    the slot where a struct starts, typed by the struct.
    `struct!` and `storage!` say where a field lies, as a `Field`, and `Field.lean`
    says what is done with it.
@@ -347,7 +347,7 @@ The default runtime is `out/Witness.hex`.
    Osaka or with `--fork glamsterdam`. `--invariant <Module.theorem>` also carries
    an invariant of a Spec (`Upholds` in `Tx/Spec/Upholds`) to every message of EthLib.
 
-Tx audit checks **88 pins** (29 stateless plus 59 additional). The
+Tx audit checks **89 pins** (29 stateless plus 60 additional). The
 additional pins include shared proof modules that introduce syntax or
 instances. Fifteen files of `Tx/` are also scanned for prohibited tokens, as
 said [above](#trust-boundary). The transitive `Tarn.Tx.Dispatch` guard has no proof-directory
@@ -515,7 +515,8 @@ two close. They hold for every change to what a contract can be written with:
 
    | File under `formal/Tarn/` | Lines at most |
    | --- | ---: |
-   | `Tx/Schema.lean` | 543 |
+   | `Tx/Schema.lean` | 188 |
+   | `Tx/Interface.lean` | 369 |
    | `Tx/Dispatch.lean` | 270 |
    | `Surface/StdDo.lean` | 345 |
    | `Surface/Forward.lean` | 140 |
