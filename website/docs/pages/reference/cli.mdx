@@ -86,7 +86,7 @@ runtimes to be refused. A refused proof leaves no Solidity export.
 | Flag | Effect |
 | --- | --- |
 | `--fast` | A small layout search for development, and no proof |
-| `--no-verify` | The whole search, and no proof |
+| `--no-verify` | The whole search, and no proof. Takes the cheapest layout, which may have no proof. |
 | `--proof-only` | Checks and exports the bytes of the last build. Compiles only if there are none. |
 | `--runs N` | Expected calls over the contract's life, for this build. The default is 200. |
 | `--allow-oversize` | [Development only](#code-over-the-size-limit): lets the runtime pass 24,576 B |

@@ -3703,21 +3703,68 @@ fn products(dir: &Path) -> std::collections::BTreeMap<String, Vec<u8>> {
         .collect()
 }
 
+/// A `PATH` whose `lake` is a script in `bin`: it does what `arm`, an arm of
+/// a `case` over its arguments, says, and else runs the real one.
+fn lake_that(bin: &Path, arm: &str) -> String {
+    use std::os::unix::fs::PermissionsExt;
+    let path = env::var("PATH").unwrap();
+    let lake = env::split_paths(&path).map(|dir| dir.join("lake")).find(|file| file.is_file()).unwrap();
+    let script = format!("#!/bin/sh\ncase \"$*\" in {arm} esac\nexec \"{}\" \"$@\"\n", lake.display());
+    fs::write(bin.join("lake"), script).unwrap();
+    fs::set_permissions(bin.join("lake"), fs::Permissions::from_mode(0o755)).unwrap();
+    format!("{}:{path}", bin.display())
+}
+
+/// A bundle without a proof leads to the next one, as one contract does. The
+/// generator is asked twice, in the search and for the proof, and here either
+/// refuses the first bundle that it is given.
+#[test]
+#[ignore = "requires Lake and the pinned Lean toolchain"]
+fn a_bundle_without_a_proof_leads_to_the_next() {
+    let refusal = r#"{"kind":"internal","stage":"GenArr","rule":"runF","node":null,"segment":null,"detail":"refused by the test"}"#;
+    for asked in ["CheckLayout.lean", " Gen.lean"] {
+        // Arrange
+        let (temp, bin) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let dir = temp.path();
+        fixture(dir, "tests/fixtures/control-arrays/bundle", |_| {});
+        let once = bin.path().join("once");
+        let arm = format!("*\"{asked}\") mkdir \"{}\" 2>/dev/null && echo 'error: TARN_TRIAL_DIAG:{refusal}' && exit 1;;", once.display());
+        let path = lake_that(bin.path(), &arm);
+        let build = |flags: &[&str], path: Option<&str>| {
+            let mut command = Command::new(env!("CARGO_BIN_EXE_tarn"));
+            command.current_dir(dir).env_remove("TARN_STRICT_TRIALS").env("TARN_GEN_WORKER", "0");
+            let out = command.envs(path.map(|p| ("PATH", p))).args(["build", "-j", "1", "--opt-jobs", "2"]).args(flags).output().unwrap();
+            let log = [out.stdout, out.stderr].map(|text| String::from_utf8(text).unwrap()).concat();
+            assert!(out.status.success(), "{log}");
+            (log, products(dir))
+        };
+        let (_, cheapest) = build(&["--no-verify", "--no-cache"], None);
+
+        // Act
+        let (log, taken) = build(&[], Some(&path));
+        let (again, same) = build(&["--proof-only"], None);
+        let audit = tarn(dir, &["audit", "-j", "1"], true);
+
+        // Assert
+        assert!(once.is_dir() && log.contains("No proof of this layout · GenArr/runF"), "{log}");
+        assert!(log.contains("Main + 1 satellites") && log.contains("2 tamper checks passed"), "{log}");
+        assert_ne!(taken["check.hex"], cheapest["check.hex"], "{asked}");
+        assert!(cheapest.contains_key("check.unverified") && !taken.contains_key("check.unverified"), "{asked}");
+        assert!(taken.contains_key("bundle.json") && again.contains("Verified check"), "{again}");
+        assert_eq!(same, taken, "{asked}");
+        assert!(audit.contains("kernel replay passed"), "{audit}");
+    }
+}
+
 /// A layout or an export that is killed is not refused: the build after it
 /// has all that the first finished, tries that one again and ends like a
 /// build in which nothing happened.
 #[test]
 #[ignore = "requires Lake and the pinned Lean toolchain"]
 fn a_search_that_was_stopped_goes_on_in_the_next_build() {
-    use std::os::unix::fs::PermissionsExt;
     // Arrange: a `lake` that is killed at the first export of a plan.
     let bin = tempfile::tempdir().unwrap();
-    let path = env::var("PATH").unwrap();
-    let lake = env::split_paths(&path).map(|dir| dir.join("lake")).find(|file| file.is_file()).unwrap();
-    let script = format!("#!/bin/sh\ncase \"$*\" in *cache/plans/*) kill -9 $$;; esac\nexec \"{}\" \"$@\"\n", lake.display());
-    fs::write(bin.path().join("lake"), script).unwrap();
-    fs::set_permissions(bin.path().join("lake"), fs::Permissions::from_mode(0o755)).unwrap();
-    let killing = format!("{}:{path}", bin.path().display());
+    let killing = lake_that(bin.path(), "*cache/plans/*) kill -9 $$;;");
     let (clean, manifest) = (tempfile::tempdir().unwrap(), format!(
         "name = \"array\"\nentry = \"add\"\ntarn_path = \"{}\"\n[[test]]\nname = \"three\"\nargs = [3, 5]\nselector = \"771602f7\"\nreturns = [7]\n",
         env!("CARGO_MANIFEST_DIR")));

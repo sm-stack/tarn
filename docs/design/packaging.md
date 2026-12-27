@@ -25,6 +25,7 @@ the corresponding Solidity caller.
 | `.tarn/out/<name>.creation.hex` | Creation transaction data |
 | JSON ABI | Selector, argument and result descriptions |
 | `.tarn/out/<name>.sol` | Standalone Solidity export for a single runtime |
+| `.tarn/out/<name>.unverified` | There while no proof of the bytes beside it was checked |
 | `.tarn/Statements.lean` | The final Lean statement |
 | `bundle.json` | Linked modules, routes, digests and addresses |
 | `.tarn/out/<Name>Codes.sol` | For a bundle or a runtime with a ROM, `verify` of every code hash that the theorem assumes |
@@ -37,9 +38,11 @@ of the frontend, since Lean copies into memory what a process maps twice. The
 library holds the bytes that were checked in memory. See
 [interface.rs](../../src/project/interface.rs).
 
-`tarn build` removes the last Solidity export and writes a new one once
-the proof of the winner is checked. With `--fast` or `--no-verify` there is
-none until `tarn build --proof-only`.
+`tarn build` makes a layout in a directory of its own (`.tarn/stage-*`) and
+moves it to `.tarn/out/` once its proof is checked. The output of the build
+before is removed ahead of the first proof, so a build that finds none leaves no
+output. With `--fast` or `--no-verify` the layout is moved without a proof, and
+there is a marker in place of the Solidity export until `tarn build --proof-only`.
 Preserve the manifest and sources needed to reconstruct the proof.
 
 ## Creation code

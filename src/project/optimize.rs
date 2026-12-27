@@ -4,6 +4,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Condvar, Mutex};
 use tarn::effort::Effort;
 
+mod ranking;
+use ranking::{merge, Layout, Ranking, Report};
+pub(super) use ranking::UNVERIFIED;
+
 const TRIAL_PREFIX: &str = "TARN_TRIAL_DIAG:";
 /// The rule of a proof on which the kernel did all the work it may.
 const KERNEL: &str = "kernel_timeout";
@@ -311,7 +315,7 @@ fn classify_trial(message: &str) -> TrialDiagnostic {
                 || line.contains("maxheartbeats exceeded") || line.trim() == "timeout"
             {
                 raw(TrialFailure::Budget, "timeout")
-            } else if line.contains("error:") && !line.ends_with("build failed") {
+            } else if line.contains("error:") && !line.ends_with("build failed") && !line.starts_with("error: lean exited with code ") {
                 return raw(TrialFailure::Internal, "error");
             } else {
                 continue;
@@ -324,8 +328,48 @@ fn classify_trial(message: &str) -> TrialDiagnostic {
     best.unwrap_or_else(|| raw(TrialFailure::Internal, "unclassified"))
 }
 
+/// The stages of the proof generators. Each answers of the one layout that it
+/// was given.
+const GENERATORS: &[&str] = &["Gen", "GenArr", "CheckLayout"];
+
+/// Why a layout has no proof, where the error says so: its generator ran to
+/// its end and found none, or Lean's kernel did all the work it may. A layout
+/// should have a proof, so the generator calls most of these internal. That
+/// is of the build, which `Trials::unproved` holds to it. An error of anything
+/// else, such as a generator that died or a kernel that refuses what was
+/// generated, is no answer about the layout.
+fn no_proof(error: &str) -> Option<TrialDiagnostic> {
+    let mut bug = false;
+    let lines = error.lines().filter(|line| !line.ends_with("error: proof generation failed"));
+    let text = reword_kinds(lines, |d| {
+        if d.kind == TrialFailure::Internal && GENERATORS.contains(&d.stage.as_str()) {
+            (d.kind, bug) = (TrialFailure::Refused, true);
+        }
+    });
+    let mut diag = classify_trial(&text);
+    if !diag.kind.settled() {
+        return None;
+    }
+    if bug {
+        diag.kind = TrialFailure::Internal;
+    }
+    Some(diag)
+}
+
+fn reword_kinds<'a>(lines: impl Iterator<Item = &'a str>, mut by: impl FnMut(&mut TrialDiagnostic)) -> String {
+    lines.map(|line| match TrialDiagnostic::parse(line) {
+        Some(Ok(mut d)) => {
+            by(&mut d);
+            d.wire()
+        }
+        _ => line.to_owned(),
+    }).collect::<Vec<_>>().join("\n")
+}
+
 #[derive(Default)]
 struct Trials {
+    /// Whether `report` has said what is below.
+    reported: bool,
     strict: bool,
     accepted: usize,
     expected: usize,
@@ -390,6 +434,22 @@ impl Trials {
         Ok(diag)
     }
 
+    /// Count a layout without a proof and give its error back. It is an error
+    /// of the build where it is no such answer, and in a strict build where
+    /// the generator does not expect it.
+    fn unproved(&mut self, error: Box<dyn std::error::Error>) -> Result<Box<dyn std::error::Error>> {
+        let strict = self.strict || strict_candidates();
+        let text = if error.is::<Unfinished>() || error.is::<std::io::Error>() { unfinished(&error) } else { error.to_string() };
+        match no_proof(&text) {
+            Some(diag) if diag.kind.settled() || !strict => {
+                self.expected_skip(&diag.location());
+                eprintln!("No proof of this layout · {diag}");
+                Ok(error)
+            }
+            _ => Err(error),
+        }
+    }
+
     // Acceptance means this stage produced a usable result. Price ranking
     // among successful alternatives is a separate decision.
     fn record<T, E: Into<Box<dyn std::error::Error>>>(
@@ -412,6 +472,14 @@ impl Trials {
     /// How many trials gave no answer that the next build could rely on.
     fn unanswered(&self) -> usize {
         self.internal + self.unfinished
+    }
+
+    /// Say once what the trials came to.
+    fn report(&mut self) {
+        if !std::mem::replace(&mut self.reported, true) {
+            eprintln!("{}", self.summary());
+            keep::report();
+        }
     }
 
     fn summary(&self) -> String {
@@ -681,11 +749,11 @@ impl Found {
     }
 }
 
-/// The best layouts of one search, with `--cascade 1` apart.
+/// The layouts of one search by `Candidate::rank`, with `--cascade 1` apart.
 #[derive(Default)]
 struct Kept {
-    best: Option<Candidate>,
-    cascade: Option<Candidate>,
+    best: Vec<Candidate>,
+    cascade: Vec<Candidate>,
 }
 
 // Each table belongs to a single immutable export. Its source graph is
@@ -958,6 +1026,13 @@ impl Candidate {
         (self.price, self.code.len(), self.plan == ExportPlan::Refined)
     }
 
+    // Preserve the strict model improvement rule for cascade. With measurements
+    // every layout competes on execution gas, then runtime size.
+    /// Whether it is taken before `other`, which comes first otherwise.
+    fn wins(&self, other: &Self, measured: bool) -> bool {
+        self.price < other.price || (measured && self.rank() < other.rank())
+    }
+
     fn publish(&self, dir: &str, name: &str) -> Result<()> {
         Self::publish_plan(&self.path, dir, name, &self.plan)?;
         write_new(Path::new(dir).join(name).with_extension("hex"), evmrun::to_hex(&self.code))?;
@@ -988,32 +1063,11 @@ impl Candidate {
     }
 }
 
-fn consider(best: &mut Option<Candidate>, c: Candidate) {
-    let size = c.code.len();
-    if (1..=CODE_LIMIT).contains(&size)
-        && best
-            .as_ref()
-            .is_none_or(|b| c.rank() < b.rank())
-    {
-        *best = Some(c);
-    }
-}
-
-// Preserve the strict model improvement rule for cascade. With measurements
-// every layout competes on execution gas, then runtime size.
-fn winner(
-    base: Option<Candidate>,
-    cascade: Option<Candidate>,
-    measured: bool,
-) -> Option<Candidate> {
-    match (base, cascade) {
-        (Some(b), Some(c))
-            if c.price < b.price
-                || (measured && c.rank() < b.rank()) =>
-        {
-            Some(c)
-        }
-        (b, c) => b.or(c),
+/// Put `c` in its place, after those of the same rank.
+fn consider(kept: &mut Vec<Candidate>, c: Candidate) {
+    if (1..=CODE_LIMIT).contains(&c.code.len()) {
+        let at = kept.partition_point(|b| b.rank() <= c.rank());
+        kept.insert(at, c);
     }
 }
 
@@ -1280,21 +1334,19 @@ fn split_layouts(graph: &tarn::graph::Parsed, p: &split::Partition, runs: u64, b
 }
 
 impl Project {
-    // Run the complete generator only for a potential winner. Its output
-    // names are fixed, so change directory inside the child process after
-    // imports. Never overwrite the user's proof modules during search.
     /// The refusal of a copy at byte `at` of the code at `path`.
     fn unknown_copy(&self, module: &str, path: &Path, at: usize) -> String {
         let why = tarn::site::Site::pc(at).mark(tarn::copies::refusal(at));
         spans::resolve(module, &self.entry, Some(path), &why)
     }
 
+    // Run the complete generator only for a potential winner, whose export is
+    // the current one. Its output names are fixed, so change directory inside
+    // the child process after imports. Never overwrite the user's proof
+    // modules during search.
     fn generate_partition(&self, trial: &SplitCandidate, tmp: &Path) -> Result<()> {
         let plan = ExportPlan::from_frames(trial.placement.clone());
         let module = plan.module();
-        if !trial.placement.is_empty() {
-            self.export(&plan)?;
-        }
         let staging = tempfile::tempdir_in(tmp)?;
         let dir = staging.path().to_str().ok_or("invalid trial directory")?;
         Candidate::publish_plan(&trial.path, dir, &self.name, &plan)?;
@@ -1320,10 +1372,9 @@ impl Project {
         mut best: split::Partition,
         fast: bool,
         path: PathBuf,
-        tmp: &Path,
+        tmp: tempfile::TempDir,
         runs: u64,
-        dir: &str,
-    ) -> Result<Vec<u8>> {
+    ) -> Result<Ranking> {
         // Relocatable objects are scheduled by gas alone. Price deployment
         // after linking, sharing codegen across runs.
         let base = Spec::new(most(Some(work(path.parent().ok_or("a layout without a directory")?)?)))
@@ -1336,7 +1387,7 @@ impl Project {
         let prior = best.hits.clone();
         let lean = LeanSlots(Mutex::new(self.jobs.min(2)), Condvar::new());
         let trial = |placement: &str, module: &str, spec: Spec| -> Result<SplitCandidate> {
-            let out = tempfile::tempdir_in(tmp)?.keep();
+            let out = tempfile::tempdir_in(tmp.path())?.keep();
             cache::layout(&Job::new(format!("{module}.graph"), &out, spec), layout_cache)?;
             let path = out.join("code");
             let objects = fs::read(path.with_extension("obj"))?;
@@ -1446,114 +1497,45 @@ impl Project {
         if self.workers.is_none() {
             lake(&["build", "+Tarn.Gen.GenBundle"])?;
         }
-        let initial_price = trials[0].partition.price;
-        loop {
-            let index = split_winner(&trials, runs, weight);
-            let chosen = trials.remove(index);
-            let proof = self.generate_partition(&chosen, tmp);
-            if let (Err(e), Some(out)) = (&proof, chosen.path.parent()) {
-                keep::failed(out, &e.to_string());
-            }
-            if index == 0 {
-                proof?;
-            } else if stats.record("bundle proof", proof)?.is_none() {
-                continue;
-            }
-            if !chosen.placement.is_empty() {
-                println!("  Selected inlining · {}", chosen.placement);
-            }
-            if chosen.partition.price < initial_price {
-                println!(
-                    "  Improved bundle · {initial_price} → {} gas",
-                    chosen.partition.price
-                );
-            }
-            println!(
-                "  Selected bundle · {} gas · {} deployment gas",
-                chosen.partition.price, chosen.partition.deploy
-            );
-            let plan = ExportPlan::from_frames(chosen.placement);
-            Candidate::publish_plan(&chosen.path, dir, &self.name, &plan)?;
-            return chosen.partition.bundle.publish(self, dir, plan.module());
+        let report = Report { initial: trials[0].partition.price, ..Default::default() };
+        let mut layouts = std::collections::VecDeque::new();
+        while !trials.is_empty() {
+            layouts.push_back(Layout::Split(trials.remove(split_winner(&trials, runs, weight))));
         }
+        Ok(Ranking { layouts, report, tmp })
     }
 
+    /// Build the cheapest layout into `dir`, with no proof of it.
     pub(super) fn build(&self, fast: bool, runs: u64, dir: &str) -> Result<Vec<u8>> {
+        self.building(fast, |stats| if dir == "out" {
+            self.build_out(fast, runs, false, stats)
+        } else {
+            self.build_aside(fast, runs, dir, stats)
+        })
+    }
+
+    /// Build into `out/` the cheapest layout that has a proof, and check it.
+    pub(super) fn build_proved(&self, fast: bool, runs: u64) -> Result<Vec<u8>> {
+        self.building(fast, |stats| self.build_out(fast, runs, true, stats))
+    }
+
+    fn building(&self, fast: bool, build: impl FnOnce(&mut Trials) -> Result<Vec<u8>>) -> Result<Vec<u8>> {
         if let Some(line) = self.ranking().filter(|_| !fast) {
             eprintln!("{line}");
         }
         let mut stats = Trials { strict: self.strict_trials, ..Default::default() };
-        let result = self.build_cached(fast, runs, dir, &mut stats);
-        eprintln!("{}", stats.summary());
-        keep::report();
+        let result = build(&mut stats);
+        stats.report();
         result
     }
 
-    fn build_cached(&self, fast: bool, runs: u64, dir: &str, stats: &mut Trials) -> Result<Vec<u8>> {
-        let start = std::time::Instant::now();
-        if self.no_cache || dir != "out" {
-            self.export(&ExportPlan::Spec)?;
-            return self.lay_out(fast, runs, dir, stats, start);
-        }
-        let mut key = cache::Key::project(self)?;
-        // A non-strict winner may have skipped a failing candidate.
-        let mut options = vec![fast as u8, strict_candidates() as u8, self.strict_trials as u8, self.keep_failed as u8];
-        options.extend(runs.to_le_bytes());
-        if self.allow_oversize {
-            options.push(1);
-        }
-        key.add(&options);
-        let stamp = Path::new("cache/build").join(key.digest());
-        let base = Path::new(dir).join(&self.name);
-        let products = || -> Result<cache::Key> {
-            let mut result = key.clone();
-            result.directory(Path::new(dir))?;
-            let plan = ExportPlan::load(&base)?;
-            for ext in ["lean", "source", "graph", "frames"] {
-                result.file(format!("{}.{ext}", plan.module()))?;
-            }
-            Ok(result)
-        };
-        let report = |how: &str, code: &[u8]| {
-            println!("Built {} ({how}, {} B) · .tarn/out/{}.hex", self.name, code.len(), self.name);
-            if env::var("TARN_OPT_DIAG").as_deref() == Ok("1") || env::var_os("TARN_BUILD_TRACE").is_some() {
-                profile::dispatch(&fs::read_to_string(base.with_extension("gas")).unwrap_or_default());
-            }
-        };
-        if products().is_ok_and(|sum| sum.matches(&stamp)) {
-            let code = bytes(fs::read_to_string(base.with_extension("hex"))?.trim())?;
-            report("cache hit", &code);
-            return Ok(code);
-        }
-        self.export(&ExportPlan::Spec)?;
-        let search = reuse::Search::of(self, &options)?;
-        let code = if let Some(code) = search.restore(self)? {
-            report("same graph, search reused", &code);
-            code
-        } else {
-            self.plans.lock().unwrap().clear();
-            let code = self.lay_out(fast, runs, dir, stats, start)?;
-            let plans = std::mem::take(&mut *self.plans.lock().unwrap());
-            match reuse::State::of(plans, stats.unanswered()) {
-                reuse::State::Complete(plans) => search.save(self, plans)?,
-                reuse::State::Partial(missing) => {
-                    eprintln!("Search not complete · {missing} without an answer, and this is the best of the others. The next build tries them again");
-                    return Ok(code);
-                }
-            }
-            code
-        };
-        products()?.save(&stamp)?;
-        Ok(code)
-    }
-
-    /// The layout to deploy or, where there is none and `--allow-oversize`
-    /// says so, one over the EIP-170 limit to look at.
-    fn lay_out(&self, fast: bool, runs: u64, dir: &str, stats: &mut Trials, start: std::time::Instant) -> Result<Vec<u8>> {
-        match self.compete(fast, runs, dir, stats, start) {
+    /// The layouts to deploy or, where there is none and `--allow-oversize`
+    /// says so, those over the EIP-170 limit to look at.
+    fn lay_out(&self, fast: bool, runs: u64, stats: &mut Trials, start: std::time::Instant) -> Result<Ranking> {
+        match self.compete(fast, runs, stats, start) {
             // A bug, a failed test or a mistake in the manifest stays one.
             Err(e) if self.allow_oversize && !e.is::<diag::Failure>() && fatal(&e.to_string()).is_none() => {
-                self.oversize(fast, runs, dir, stats, start, e)
+                self.oversize(fast, runs, stats, start, e)
             }
             done => done,
         }
@@ -1562,7 +1544,7 @@ impl Project {
     /// One runtime with every frame in it, by the ordinary flags of the search.
     /// It is never split, and `why` stands where it would fit the limit after
     /// all: then something else is wrong.
-    fn oversize(&self, fast: bool, runs: u64, dir: &str, stats: &mut Trials, start: std::time::Instant, why: Box<dyn std::error::Error>) -> Result<Vec<u8>> {
+    fn oversize(&self, fast: bool, runs: u64, stats: &mut Trials, start: std::time::Instant, why: Box<dyn std::error::Error>) -> Result<Ranking> {
         let library = (!self.no_cache).then(|| cache::Key::library(self)).transpose()?;
         let tmp = tempfile::tempdir_in(".")?;
         let workload = if fast { vec![] } else { self.workload("Export")? };
@@ -1580,7 +1562,7 @@ impl Project {
             cache::layout(&Job::new("Export.graph", &out, spec), library.as_ref())?;
             Candidate::read(out.join("code"), runs, &ExportPlan::Spec)
         };
-        let (mut best, mut last): (Option<Candidate>, _) = (None, String::new());
+        let (mut kept, mut last) = (Vec::<Candidate>::new(), String::new());
         let made = parallel(self.opt_jobs, flags.iter().copied().enumerate().collect(), |job| layout(job).map_err(told));
         for candidate in made {
             let Some(mut candidate) = stats.record("oversize layout", candidate.inspect_err(|e| last = plain(e)))? else { continue };
@@ -1593,18 +1575,18 @@ impl Project {
                     continue;
                 }
             }
-            if best.as_ref().is_none_or(|b| candidate.rank() < b.rank()) {
-                best = Some(candidate);
-            }
+            let at = kept.partition_point(|b| b.rank() <= candidate.rank());
+            kept.insert(at, candidate);
         }
-        let Some(best) = best else {
+        if kept.is_empty() {
             return Err(if last.is_empty() { why } else { format!("{why}\nWith --allow-oversize: {last}").into() });
         };
-        self.publish(best, fast, runs, dir, workload.len(), stats.accepted, start)
+        let report = Report { how: described(fast, runs, start), cases: workload, passed: stats.accepted, ..Default::default() };
+        Ok(Ranking { layouts: kept.into_iter().map(Layout::Whole).collect(), report, tmp })
     }
 
     // The plain export is made. It is part of the time since `start`.
-    fn compete(&self, fast: bool, runs: u64, dir: &str, stats: &mut Trials, start: std::time::Instant) -> Result<Vec<u8>> {
+    fn compete(&self, fast: bool, runs: u64, stats: &mut Trials, start: std::time::Instant) -> Result<Ranking> {
         // The last of the manifest that a trial would trip over.
         self.resolve_cases("Export").map_err(|e| diag::Failure::new(diag::Class::Config, e.to_string()))?;
         let library = (!self.no_cache).then(|| cache::Key::library(self)).transpose()?;
@@ -1647,7 +1629,7 @@ impl Project {
                 }
                 let partition = split::partition(&path, &objects, self, "Export", runs, auto_inline, None);
                 if let Some(bundle) = stats.record("bounded partition", partition)? {
-                    return self.choose_partition(stats, bundle, fast, path, tmp.path(), runs, dir);
+                    return self.choose_partition(stats, bundle, fast, path, tmp, runs);
                 }
                 if label == "bounded" || label == "linear" {
                     let pilot = split::pilot_hot(&path, &objects, self, runs);
@@ -2084,7 +2066,7 @@ impl Project {
                 let mut stream = None;
                 if auto_inline {
                     if let (Some(c), Some(profile)) =
-                        (cascade.as_ref().or(best.as_ref()), sample.as_ref())
+                        (cascade.first().or(best.first()), sample.as_ref())
                     {
                         if c.path.with_extension("plan").exists() {
                             let (ordinary, suffix) = backend_trials(c, &graph, profile, &workload, trace)?;
@@ -2110,7 +2092,7 @@ impl Project {
                     let refining = i >= plans.len();
                     let suffix;
                     let sites = if refining {
-                        let size = cascade.as_ref().or(best.as_ref()).map_or(0, |c| c.code.len());
+                        let size = cascade.first().or(best.first()).map_or(0, |c| c.code.len());
                         let Some(next) = stream.as_mut().and_then(|s| s.next(&seed, CODE_LIMIT.saturating_sub(size), linked)) else { break };
                         suffix = next;
                         &suffix
@@ -2218,7 +2200,7 @@ impl Project {
                         );
                     }
                     write_new(file, proof + &post)?;
-                    if !refining && cascade.as_ref().is_none_or(|prev| candidate.rank() < prev.rank()) {
+                    if !refining && cascade.first().is_none_or(|prev| candidate.rank() < prev.rank()) {
                         seed = sites.clone();
                     }
                     consider(cascade, candidate);
@@ -2259,10 +2241,10 @@ impl Project {
                 }
             }
         }
-        let cascades: Vec<_> = kept.iter().filter_map(|kept| Some(kept.cascade.as_ref()?.path.clone())).collect();
-        let [full, bounded] = kept.map(|kept| winner(kept.best, kept.cascade, measured));
-        let mut best = winner(full, bounded, measured);
-        if best.is_none() && rejected.is_none() {
+        let cascades = kept.iter().flat_map(|kept| &kept.cascade).map(|c| c.path.clone()).collect();
+        let [full, bounded] = kept.map(|kept| merge(kept.best, kept.cascade, measured));
+        let mut layouts = merge(full, bounded, measured);
+        if layouts.is_empty() && rejected.is_none() {
             if let Some(size) = oversized {
                 self.build.allow_split(size)?;
                 let graph = crate::read_graph("Export.graph");
@@ -2297,7 +2279,7 @@ impl Project {
                                 let d = classify_trial(&e.to_string());
                                 if d.stage == "workload" { d.wire() } else { d.detail }
                             })?;
-                    return self.choose_partition(stats, bundle, fast, path, tmp.path(), runs, dir);
+                    return self.choose_partition(stats, bundle, fast, path, tmp, runs);
                 };
                 if let Some(at) = candidate.unknown_copy()? {
                     return Err(self.unknown_copy("Export", &candidate.path, at).into());
@@ -2308,110 +2290,35 @@ impl Project {
                     candidate.measure(&workload)?;
                     measured_count += 1;
                 }
-                best = Some(candidate);
+                layouts.push(candidate);
             }
         }
-        let best = best.ok_or_else(|| -> Box<dyn std::error::Error> {
+        if layouts.is_empty() {
             if let Some(e) = rejected {
-                return diag::Failure::new(diag::Class::Workload, none_passed(&e)).into();
+                return Err(diag::Failure::new(diag::Class::Workload, none_passed(&e)).into());
             }
             if let Some(why) = unknown_copy {
-                return why.into();
+                return Err(why.into());
             }
             let reason = spans::diagnostic(failed_module, &self.entry, &failure);
-            format!("no deployable layout (EIP-170 limit {CODE_LIMIT} B)\n{reason}").into()
-        })?;
-        if cascades.contains(&best.path) {
-            println!("  Selected cascade (--cascade 1)");
+            return Err(format!("no deployable layout (EIP-170 limit {CODE_LIMIT} B)\n{reason}").into());
         }
-        if compete {
-            for (label, score) in ["spec", "library"].into_iter().zip(scores) {
-                if let Some((gas, bytes)) = score {
-                    println!("  {label} · {gas} revm gas · {bytes} B");
-                }
-            }
-            let selected = if best.plan == ExportPlan::Refined {
-                "library"
-            } else {
-                "spec"
-            };
-            println!("  Selected {selected}");
-        }
-        if diag || trace {
-            profile::dispatch(&fs::read_to_string(best.path.with_extension("gas")).unwrap_or_default());
-            if measured && !self.build.external_rom {
-                for case in &workload {
-                    if let Ok(out) = case.measure(&best.code, "", None) {
-                        eprintln!("opt selected case={} gas={}", case.name, out.gas);
-                    }
-                }
-            }
-        }
-        self.publish(best, fast, runs, dir, workload.len(), measured_count, start)
+        let report = Report {
+            how: described(fast, runs, start),
+            cases: workload,
+            passed: measured_count,
+            cascades,
+            scores: compete.then_some(scores),
+            initial: 0,
+        };
+        Ok(Ranking { layouts: layouts.into_iter().map(Layout::Whole).collect(), report, tmp })
     }
+}
 
-    /// Put the selected layout in `dir` and say what it is. `cases` of the
-    /// workload priced it against `passed` layouts.
-    #[allow(clippy::too_many_arguments)]
-    fn publish(&self, best: Candidate, fast: bool, runs: u64, dir: &str, cases: usize, passed: usize, start: std::time::Instant) -> Result<Vec<u8>> {
-        let module = best.plan.module();
-        let signatures = self.abi(module)?;
-        best.publish(dir, &self.name)?;
-        split::clear(dir, &self.name)?;
-        if dir == "out" {
-            let sol = Path::new(dir).join(&self.name).with_extension("sol");
-            if sol.exists() {
-                fs::remove_file(sol)?;
-            }
-            let rom = self.rom(dir)?;
-            let dependencies: Vec<_> = rom.iter().map(|r| r.code.as_slice()).collect();
-            self.artifacts(module, &best.code, &signatures, &dependencies)?;
-            if let Some(rom) = rom {
-                println!("  ROM {} B at 0x{}", rom.code.len(), rom.address());
-                if best.code.len() <= CODE_LIMIT {
-                    self.main_script(&best.code, Some(&rom))?;
-                }
-            }
-            if best.code.len() <= CODE_LIMIT {
-                println!(
-                    "  .tarn/out/{}.abi.json · .tarn/out/{}.creation.hex",
-                    self.name, self.name
-                );
-            }
-        }
-        spans::save(
-            &Path::new(dir).join(&self.name),
-            module,
-            &self.entry,
-            &best.code,
-        )?;
-        println!(
-            "Built {} ({}, {:.2?})",
-            self.name,
-            if fast {
-                "fast".into()
-            } else {
-                format!("{runs} runs")
-            },
-            start.elapsed()
-        );
-        println!(
-            "  Runtime {} · modelled gas {} (one turn per loop{})",
-            headroom(best.code.len()),
-            best.gas,
-            if self.build.external_rom {
-                ", warm ROM"
-            } else {
-                ""
-            }
-        );
-        if cases > 0 {
-            let kind = if self.profiled.is_empty() { "tests" } else { "weighted profile cases" };
-            println!("  Measured revm gas {} total · {cases} {kind} · {passed} passing candidates", best.price);
-        }
-        println!("  .tarn/{dir}/{}.hex", self.name);
-        Ok(best.code)
-    }
+/// The settings of a build and how long it took.
+fn described(fast: bool, runs: u64, start: std::time::Instant) -> String {
+    let how = if fast { "fast".into() } else { format!("{runs} runs") };
+    format!("{how}, {:.2?}", start.elapsed())
 }
 
 #[cfg(test)]
@@ -2520,6 +2427,7 @@ mod tests {
         for diagnostic in [
             KERNEL_LIMIT, "error: (kernel) deterministic timeout",
             &format!("{KERNEL_LIMIT}\nerror: build failed"),
+            &format!("{KERNEL_LIMIT}\nerror: Lean exited with code 1\nerror: build failed"),
         ] {
             assert!(classify_trial(diagnostic).splits(), "{diagnostic}");
         }
@@ -2547,8 +2455,43 @@ mod tests {
             "Application type mismatch", "Unknown identifier `x`", "checker rejection",
             "layout budget exceeded\nerror: (kernel) bad proof", "unknown diagnostic",
             "checker rejected layout budget proof", "invalid IR after rewrite",
+            "error: Lean exited with code 1\nerror: build failed",
         ] {
             assert_eq!(classify_trial(diagnostic).kind, TrialFailure::Internal, "{diagnostic}");
+        }
+    }
+
+    #[test]
+    fn a_proof_is_refused_by_its_generator_or_by_a_limit_alone() {
+        let said = |kind: &str, stage: &str| format!(r#"TARN_TRIAL_DIAG:{{"kind":"{kind}","stage":"{stage}","rule":"run","detail":"the checker refuses the instruction SUB"}}"#);
+        let (native, lean) = (
+            |line: &str| format!("proof generation failed\n{line}"),
+            |line: &str| format!("lake env lean Gen.lean failed\n{line}\nGen.lean:9:0: error: proof generation failed"),
+        );
+        let limit = "error: Artifact.lean:9:0: (kernel) deterministic timeout\nerror: Lean exited with code 1\nerror: build failed".to_owned();
+        // One that the generator does not expect ends a strict build alone.
+        for (error, strict) in [
+            (native(&said("internal", "GenArr")), false), (lean(&said("internal", "GenArr")), false),
+            (lean(&said("internal", "Gen")), false), (native(&said("internal", "CheckLayout")), false),
+            (native(&said("expected", "GenArr")), true), (limit, true),
+        ] {
+            for on in [false, true] {
+                let mut trials = Trials { strict: on, ..Default::default() };
+                let next = trials.unproved(error.clone().into());
+                assert_eq!(next.is_ok(), strict || !on, "{error}");
+                assert_eq!(next.unwrap_or_else(|e| e).to_string(), error);
+            }
+        }
+        // None of these is an answer about the layout.
+        let died: Box<dyn std::error::Error> = Unfinished("tarn-gen-worker was ended by signal 9".into()).into();
+        let errors = [
+            native(&said("internal", "GenWorker")), native(&said("miscompile", "GenArr")),
+            lean(&format!("Gen.lean:5:0: error: type mismatch\n{}", said("internal", "GenArr"))),
+            "error: Artifact.lean:9:0: (kernel) declaration type mismatch\nerror: build failed".into(),
+            "runtime changed during verification".into(), "Gen.lean:9:0: error: proof generation failed".into(),
+        ];
+        for error in errors.map(Into::into).into_iter().chain([died]) {
+            assert!(Trials::default().unproved(error).is_err());
         }
     }
 
@@ -2912,19 +2855,21 @@ error: build failed"#;
             c.measure(&cases)?;
             Ok::<_, Box<dyn std::error::Error>>(c)
         };
-        let mut best = None;
+        let mut best = vec![];
         // PUSH0 POP STOP costs 4. STOP with unreachable data costs 0.
         let slow = measured(&[0x5f, 0x50, 0], 1).unwrap();
         assert_eq!(slow.price, 4);
         consider(&mut best, slow);
         consider(&mut best, measured(&[0; 4], 9999).unwrap());
-        assert_eq!(best.as_ref().unwrap().price, 0);
+        assert_eq!(best[0].price, 0);
         let cascade = measured(&[0], 9999).unwrap();
-        assert_eq!(winner(best, Some(cascade), true).unwrap().code, [0]);
+        // The others stay behind it, for where it has no proof.
+        let all = merge(best, vec![cascade], true);
+        assert_eq!(all.iter().map(|c| c.code.len()).collect::<Vec<_>>(), [1, 4, 3]);
         let mut library = measured(&[0], 1).unwrap();
         library.plan = ExportPlan::Refined;
         let spec = measured(&[0], 9999).unwrap();
-        assert_eq!(winner(Some(library), Some(spec), true).unwrap().plan, ExportPlan::Spec);
+        assert_eq!(merge(vec![library], vec![spec], true)[0].plan, ExportPlan::Spec);
         // A second answer of the same source is a miscompile, not a skip.
         let error = measured(&[0x5f, 0x5f, 0xfd], 0).err().unwrap().to_string();
         assert_eq!(fatal(&error).unwrap().kind, TrialFailure::Miscompile, "{error}");
@@ -2939,19 +2884,17 @@ error: build failed"#;
             path: PathBuf::new(),
             plan: ExportPlan::Spec,
         };
-        let mut best = None;
-        consider(&mut best, make(CODE_LIMIT + 1, 1, 200));
-        assert!(best.is_none());
-        consider(&mut best, make(CODE_LIMIT, 100, 200));
-        consider(&mut best, make(CODE_LIMIT - 1, 102, 200));
-        assert_eq!(best.as_ref().unwrap().gas, 100);
-        let mut cascade = None;
-        consider(&mut cascade, make(CODE_LIMIT + 1, 1, 200));
-        consider(&mut cascade, make(CODE_LIMIT - 2, 102, 200));
-        let best = winner(best, cascade, false);
-        assert_eq!(best.as_ref().unwrap().gas, 100);
-        let mut cascade = None;
-        consider(&mut cascade, make(CODE_LIMIT - 3, 102, 200));
-        assert_eq!(winner(best, cascade, false).unwrap().gas, 102);
+        let gas = |all: &[Candidate]| all.iter().map(|c| c.gas).collect::<Vec<_>>();
+        let kept = |layouts: &[(usize, u64)]| {
+            let mut kept = vec![];
+            layouts.iter().for_each(|&(size, gas)| consider(&mut kept, make(size, gas, 200)));
+            kept
+        };
+        let best = || kept(&[(CODE_LIMIT + 1, 1), (CODE_LIMIT, 100), (CODE_LIMIT - 1, 102)]);
+        assert_eq!(gas(&best()), [100, 102]);
+        let cascade = kept(&[(CODE_LIMIT + 1, 1), (CODE_LIMIT - 2, 102)]);
+        assert_eq!(gas(&merge(best(), cascade, false)), [100, 102, 102]);
+        let cascade = kept(&[(CODE_LIMIT - 3, 102)]);
+        assert_eq!(gas(&merge(best(), cascade, false)), [102, 100, 102]);
     }
 }

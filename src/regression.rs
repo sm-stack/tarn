@@ -309,6 +309,44 @@ fn arrays_that_may_share_memory_and_an_unread_word() {
     }
 }
 
+/// `GenArr` refuses the cheapest layout of `handed` and proves the next one.
+/// If it proves both one day, this needs another source.
+#[test]
+fn a_build_takes_the_cheapest_layout_that_has_a_proof() {
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    // Arrange
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    fixture(dir, "tests/fixtures/control-arrays/handed");
+    let read = |ext: &str| fs::read_to_string(dir.join(format!(".tarn/out/handed.{ext}")));
+    let refused = "in contract.entry: the checker refuses the instruction MLOAD";
+
+    // Act
+    run(dir, &["build", "--no-verify", "-j", "1"]);
+    let cheapest = read("hex").unwrap();
+    let marked = read("unverified").is_ok();
+    let alone = fail(dir, &["build", "--proof-only", "-j", "1"], &[]);
+    let kept = read("hex").unwrap();
+    let strict = fail(dir, &["build", "-j", "1"], &[("TARN_STRICT_CANDIDATES", "1")]);
+    let after_strict = read("hex").is_ok();
+    let build = run(dir, &["build", "-j", "1"]);
+    let proved = read("hex").unwrap();
+    let unmarked = read("unverified").is_err();
+    let again = run(dir, &["build", "-j", "1"]);
+    let proof = run(dir, &["build", "--proof-only", "-j", "1"]);
+    let audit = run(dir, &["audit", "--test-reuse-lib", "-j", "1"]);
+    let last = read("hex").unwrap();
+    run(dir, &["test", "--fuzz", "200"]);
+
+    // Assert
+    assert!(marked && alone.contains(refused) && kept == cheapest, "{alone}");
+    assert!(strict.contains(refused) && !strict.contains("Trying the next layout") && !after_strict, "{strict}");
+    assert!(build.contains("Trying the next layout") && unmarked && proved != cheapest, "{build}");
+    assert!(again.contains("cache hit") && !again.contains("Trying the next layout"), "{again}");
+    assert!(proof.contains("2 tamper checks passed") && audit.contains("kernel replay passed"), "{proof}{audit}");
+    assert_eq!(last, proved);
+}
+
 /// One trial of many finds a bug of the compiler. The others would build.
 #[test]
 fn a_broken_layout_ends_a_default_build() {

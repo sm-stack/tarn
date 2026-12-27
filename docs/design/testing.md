@@ -123,6 +123,12 @@ of Main and looks for the function and the line.
 
 - `cached_build_and_proof_replay` distinguishes reused build products
   from a newly checked proof.
+- `a_build_takes_the_cheapest_layout_that_has_a_proof` builds `handed`, whose
+  cheapest layout `GenArr` refuses, and has the next one proved, taken again from
+  the cache and audited. `a_bundle_without_a_proof_leads_to_the_next` does it for
+  a bundle with a `lake` that refuses the first one.
+  `a_pilot_past_the_shortlist_is_checked_and_wins` is the same for the cuts of a
+  bundle, up to the workload.
 - `proof_shards_are_siblings` checks the dependency structure of generated
   modules. `scalar_chain_kernel_replay` checks replay through a long chain.
 - `bounded_continuation_proofs` exercises large continuations against

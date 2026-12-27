@@ -618,6 +618,22 @@ fn at_dispatch(root: &Path, at: &str) -> Option<String> {
     Some(format!("tx_dispatch reads `{name}` here, with the helpers it uses."))
 }
 
+/// `message` with its place in the source, by the spans of the build in `dir`.
+fn in_build(p: &super::Project, dir: &str, message: &str) -> Option<String> {
+    let site = super::spans::saved(p, dir, message)?;
+    Some(format!("{site} in {}: {message}", p.entry))
+}
+
+/// An error about the layout in `dir`, located before the layout is gone.
+pub(super) fn placed(p: &super::Project, dir: &Path, error: Box<dyn std::error::Error>) -> Box<dyn std::error::Error> {
+    let message = error.to_string();
+    let open = Diag::classify(&message).is_some_and(|d| d.wants_source() && !d.location.contains(':'));
+    match dir.to_str().filter(|_| open && !error.is::<Failure>() && !error.is::<super::Unfinished>()).and_then(|dir| in_build(p, dir, &message)) {
+        Some(located) => located.into(),
+        None => error,
+    }
+}
+
 // Most errors already have a more precise site from the reader or graph.
 // For refusals outside layout (including size checks), consult the matching
 // published runtime, then the current export's declaration positions.
@@ -642,8 +658,8 @@ pub(super) fn locate(
         return elaborated(&message).map_or(error, Into::into);
     }
     let dir = if cmd == "test" { "test" } else { "out" };
-    if let Some(site) = super::spans::saved(p, dir, &message) {
-        return format!("{site} in {}: {message}", p.entry).into();
+    if let Some(located) = in_build(p, dir, &message) {
+        return located.into();
     }
     let module = if cmd == "check" || message.contains("+DryRun") {
         "DryRun"

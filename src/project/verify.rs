@@ -172,21 +172,33 @@ fn prune_parts(names: &[String]) -> Result<()> {
     Ok(())
 }
 
+/// Whether a proof may depend on the file of a build, by its name. What only
+/// deploys or describes the bytes is not there before they have a proof.
+pub(super) fn proof_reads(name: &str) -> bool {
+    ![".sol", ".abi.json", ".creation.hex", ".spans", ".unverified"].iter().any(|ext| name.ends_with(ext))
+}
+
 impl Project {
     pub(super) fn proof_limit(&self) -> usize {
         self.proof_split_segments.unwrap_or(24).saturating_mul(2048).clamp(8192, 65536)
     }
 
+    /// Check the proof of the bytes in `out/`, or build where there are none.
     pub(super) fn verify(&self, runs: u64) -> Result<Vec<u8>> {
-        self.check_proof(runs, false)
+        let out = Path::new("out");
+        if out.join(&self.name).with_extension("hex").is_file() {
+            self.check_proof(false, out)
+        } else {
+            self.build_proved(false, runs)
+        }
     }
 
-    pub(super) fn check_proof(&self, runs: u64, audit: bool) -> Result<Vec<u8>> {
-        let base = format!("out/{}", self.name);
+    /// Generate the proof of the bytes in `dir` and have the kernel check it.
+    /// The proof modules are those of the project whichever `dir` it is.
+    pub(super) fn check_proof(&self, audit: bool, dir: &Path) -> Result<Vec<u8>> {
+        let dir = dir.to_str().ok_or("invalid build directory")?;
+        let base = format!("{dir}/{}", self.name);
         let has = |ext: &str| Path::new(&format!("{base}.{ext}")).is_file();
-        if !has("hex") {
-            self.build(false, runs, "out")?;
-        }
         let code = bytes(fs::read_to_string(format!("{base}.hex"))?.trim())?;
         let len = code.len();
         if len == 0 {
@@ -207,8 +219,8 @@ impl Project {
         } else {
             0
         };
-        let bundle = split::Bundle::load("out", &code)?;
-        let rom = self.rom("out")?;
+        let bundle = split::Bundle::load(dir, &code)?;
+        let rom = self.rom(dir)?;
         if rom.is_some() && (bundle.is_some() || !has("low")) {
             return Err("external ROM requires a single structured array program".into());
         }
@@ -291,10 +303,13 @@ impl Project {
         // source. Lake still checks its proof against the export of now.
         let mut inputs = reuse::settings(self)?;
         inputs.add(reuse::text()?);
-        inputs.file("Gen.lean")?;
-        for file in cache::files(Path::new("out"))? {
-            if file != Path::new(&format!("{base}.spans")) {
-                inputs.file(file)?;
+        // The proof is the same wherever the bytes lie.
+        inputs.add(gen.replace(&base, &self.name));
+        for file in cache::files(Path::new(dir))? {
+            let name = file.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            if proof_reads(name) {
+                inputs.add(name);
+                inputs.add(fs::read(file)?);
             }
         }
         inputs.file(
@@ -539,14 +554,18 @@ end Verified
         if ExportPlan::load(Path::new(&base))? != plan {
             return Err("export plan changed during verification".into());
         }
-        if self.rom("out")? != rom {
+        if self.rom(dir)? != rom {
             return Err("ROM changed during verification".into());
         }
-        if split::Bundle::load("out", &code)? != bundle {
+        if split::Bundle::load(dir, &code)? != bundle {
             return Err("bundle changed during verification".into());
         }
         if bytes(fs::read_to_string(format!("{base}.hex"))?.trim())? != code {
             return Err("runtime changed during verification".into());
+        }
+        let unverified = Path::new(&base).with_extension(optimize::UNVERIFIED);
+        if unverified.exists() {
+            fs::remove_file(unverified)?;
         }
         if audit {
             // Re-elaborate all checks even when Statements.olean is cached.
@@ -566,10 +585,10 @@ end Verified
             if ExportPlan::load(Path::new(&base))? != plan {
                 return Err("export plan changed during audit".into());
             }
-            if self.rom("out")? != rom {
+            if self.rom(dir)? != rom {
                 return Err("ROM changed during verification".into());
             }
-            if split::Bundle::load("out", &code)? != bundle {
+            if split::Bundle::load(dir, &code)? != bundle {
                 return Err("bundle changed during verification".into());
             }
             if bytes(fs::read_to_string(format!("{base}.hex"))?.trim())? != code {

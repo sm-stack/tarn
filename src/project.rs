@@ -1025,22 +1025,22 @@ impl Project {
         Ok(())
     }
 
-    /// Compile, then check the proof of the bytes and export them. The first
-    /// step alone is `unproved`, and `proof_only` the others.
+    /// Compile, check the proof of the bytes and export them. The first step
+    /// alone is `unproved`, and `proof_only` the others: it takes the bytes
+    /// that are there and no other layout in their place.
     fn make(&self, o: &cli::Options, runs: u64) -> Result<()> {
         // The export of the bytes before. It is no part of the build's cache.
         let export = Path::new("out").join(&self.name).with_extension("sol");
         if export.exists() {
             fs::remove_file(export)?;
         }
-        if !o.proof_only {
-            self.build(o.fast, runs, "out")?;
-        }
         if o.unproved() {
+            self.build(o.fast, runs, "out")?;
             println!("  {UNPROVED}");
             return Ok(());
         }
-        self.solidity(runs)
+        let code = if o.proof_only { self.verify(runs)? } else { self.build_proved(o.fast, runs)? };
+        self.solidity(&code)
     }
 
     /// Run every case. One that fails runs again, to say where it reverted,

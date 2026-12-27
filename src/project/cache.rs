@@ -21,13 +21,6 @@ impl Key {
         Ok(())
     }
 
-    pub fn directory(&mut self, dir: &Path) -> Result<()> {
-        for path in files(dir)? {
-            self.file(path)?;
-        }
-        Ok(())
-    }
-
     pub fn digest(&self) -> String {
         format!("{:x}", self.0.clone().finalize())
     }
@@ -209,7 +202,7 @@ mod tests {
         let key = |option: &[u8]| {
             let mut k = Key::default();
             k.add(option);
-            k.directory(&dir).unwrap();
+            for path in files(&dir).unwrap() { k.file(path).unwrap(); }
             k
         };
         let file = dir.join("data");

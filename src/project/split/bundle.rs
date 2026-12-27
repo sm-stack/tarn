@@ -48,29 +48,24 @@ impl Bundle {
             write_new(dst.with_extension("plan"), &m.plan)?;
         }
         spans::save(&base, module, &p.entry, &self.main.code)?;
-        if dir == "out" {
-            let sol = base.with_extension("sol");
-            if sol.exists() {
-                fs::remove_file(sol)?;
-            }
-            p.artifacts(module, &self.main.code, &p.abi(module)?, &dependencies)?;
-            self.script(&p.name)?;
-        }
         write_new(
             Path::new(dir).join("bundle.json"),
             serde_json::to_string_pretty(self)?,
         )?;
-        if dir == "out" {
-            println!(
-                "Built {} · {} B monolith → Main + {} satellites",
-                p.name,
-                self.monolithic_bytes,
-                self.satellites.len()
-            );
-            self.table();
-        }
         Ok(self.main.code.clone())
     }
+
+    /// Write what deploys the bundle in `out/`.
+    pub fn deployable(&self, p: &Project, module: &str, signatures: &[tarn::pack::Signature]) -> Result<()> {
+        p.artifacts(module, &self.main.code, signatures, &dependencies(&self.satellites))?;
+        self.script(&p.name)
+    }
+
+    pub fn announce(&self, name: &str) {
+        println!("Built {name} · {} B monolith → Main + {} satellites", self.monolithic_bytes, self.satellites.len());
+        self.table();
+    }
+
     pub fn load(dir: &str, code: &[u8]) -> Result<Option<Self>> {
         let file = Path::new(dir).join("bundle.json");
         if !file.exists() {
