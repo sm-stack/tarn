@@ -94,7 +94,7 @@ runtimes to be refused. A refused proof leaves no Solidity export.
 | `-j N` | Concurrent Lean jobs |
 | `--opt-jobs N` | Concurrent layout searches |
 | `--no-cache` | Compiles without Tarn's caches |
-| `--strict-trials` | Fails on an internal error in any optimization trial |
+| `--strict-trials` | Fails on an internal error in any optimization trial, and on a trial that was stopped from outside |
 | `--keep-failed` | Keeps refused trials under `.tarn/failed` too, up to eight a build. Miscompiles and internal errors are kept without it. |
 | `--verify-ir` | Runs the compiler's structural and semantic IR checks at each stage boundary. A development aid for the untrusted optimizer, not part of the proof. |
 

@@ -7,10 +7,41 @@ use super::*;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Mutex;
 
-/// What the exports other than the plain one gave, by plan.
-pub(super) type Plans = Mutex<BTreeMap<String, String>>;
+/// What an export other than the plain one gave. The next one would give it
+/// again, so a reader that was stopped or failed gave none of these.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, Deserialize)]
+pub(super) enum Outcome {
+    /// The digest of its files.
+    Made(String),
+    Refused,
+}
 
-const REFUSED: &str = "refused";
+/// The exports of a search other than the plain one, by plan. `None` is one
+/// that gave nothing.
+pub(super) type Plans = Mutex<BTreeMap<String, Option<Outcome>>>;
+
+/// How a search ended.
+#[derive(Debug, PartialEq)]
+pub(super) enum State {
+    /// Each trial has its answer: another search would end the same.
+    Complete(BTreeMap<String, Outcome>),
+    /// So many trials have none. What the others made stays in the cache, and
+    /// the search is not kept, so the next build makes up for them alone.
+    Partial(usize),
+}
+
+impl State {
+    /// Of a search in which `failed` trials gave no answer.
+    pub fn of(plans: BTreeMap<String, Option<Outcome>>, failed: usize) -> Self {
+        let missing = plans.values().filter(|made| made.is_none()).count();
+        if failed + missing > 0 {
+            // A plan without an answer is a trial that failed, except where
+            // only its files could not be read.
+            return Self::Partial(failed.max(missing));
+        }
+        Self::Complete(plans.into_iter().filter_map(|(plan, made)| Some((plan, made?))).collect())
+    }
+}
 
 /// The settings that a search or a proof generator reads. The library is in
 /// its own digest, and `theorems` are of the audit.
@@ -166,20 +197,21 @@ fn label(plan: &ExportPlan) -> String {
     format!("{} {}", plan.module(), plan.frames())
 }
 
-/// What an export of `plan` gave: the digest of its files, or a refusal.
-fn outcome(result: Result<String>) -> String {
-    result
-        .and_then(|module| {
-            let mut key = cache::Key::default();
-            add_export(&mut key, &module)?;
-            Ok(key.digest())
-        })
-        .unwrap_or_else(|_| REFUSED.into())
+/// What an export gave, by its module or the error it told.
+fn outcome(result: &std::result::Result<String, String>) -> Option<Outcome> {
+    let digest = |module: &str| -> Result<String> {
+        let mut key = cache::Key::default();
+        add_export(&mut key, module)?;
+        Ok(key.digest())
+    };
+    match result {
+        Ok(module) => digest(module).ok().map(Outcome::Made),
+        Err(error) => optimize::settled(error).then_some(Outcome::Refused),
+    }
 }
 
 /// Note what a search was given beside the plain export.
-pub(super) fn note(plans: &Plans, plan: &ExportPlan, result: &Result<String>) {
-    let result = result.as_ref().map(Clone::clone).map_err(|_| REFUSED.into());
+pub(super) fn note(plans: &Plans, plan: &ExportPlan, result: &std::result::Result<String, String>) {
     plans.lock().unwrap().insert(label(plan), outcome(result));
 }
 
@@ -192,7 +224,7 @@ pub(super) struct Search {
 #[derive(serde::Serialize, Deserialize)]
 struct Inputs {
     text: String,
-    plans: BTreeMap<String, String>,
+    plans: BTreeMap<String, Outcome>,
 }
 
 impl Search {
@@ -233,7 +265,7 @@ impl Search {
                 ExportPlan::Refined => p.export(&plan).map(String::from),
                 _ => p.plan_key().and_then(|key| p.trial_export(&plan, &key)),
             };
-            outcome(now) == *then
+            outcome(&now.map_err(optimize::told)).as_ref() == Some(then)
         })
     }
 
@@ -279,7 +311,7 @@ impl Search {
     }
 
     /// Keep what the search left in out/.
-    pub fn save(&self, p: &Project, plans: BTreeMap<String, String>) -> Result<()> {
+    pub fn save(&self, p: &Project, plans: BTreeMap<String, Outcome>) -> Result<()> {
         let parent = self.root.parent().unwrap();
         fs::create_dir_all(parent)?;
         let tmp = tempfile::tempdir_in(parent)?;
@@ -302,6 +334,45 @@ impl Search {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_an_answer_is_kept_of_an_export() {
+        // Arrange
+        let temp = tempfile::tempdir().unwrap();
+        let module = temp.path().join("Planned").to_str().unwrap().to_owned();
+        for ext in ["graph", "frames", "source"] {
+            fs::write(format!("{module}.{ext}"), ext).unwrap();
+        }
+        let failed = |error: Box<dyn std::error::Error>| outcome(&Err(optimize::told(error)));
+
+        // Act
+        let made = outcome(&Ok(module.clone()));
+        let again = outcome(&Ok(module.clone()));
+        fs::remove_file(format!("{module}.frames")).unwrap();
+        let unread = outcome(&Ok(module));
+
+        // Assert: a file that cannot be read is no refusal, and neither is a
+        // reader that was stopped or that found a bug.
+        assert!(matches!(made, Some(Outcome::Made(_))) && made == again);
+        assert_eq!(unread, None);
+        assert_eq!(failed(Unfinished("ended by signal 9".into()).into()), None);
+        assert_eq!(failed(fs::read("/no/such/file").unwrap_err().into()), None);
+        assert_eq!(failed("error: (kernel) declaration type mismatch".into()), None);
+        for refused in [optimize::refusal("export", "refine", "none"), "maximum number of heartbeats (400000) has been reached".into()] {
+            assert_eq!(failed(refused.into()), Some(Outcome::Refused));
+        }
+    }
+
+    #[test]
+    fn a_search_is_complete_when_every_trial_has_its_answer() {
+        let plans = |last: Option<Outcome>| BTreeMap::from([("a".to_owned(), Some(Outcome::Refused)), ("b".into(), last)]);
+        let made = || Outcome::Made("1".into());
+
+        assert_eq!(State::of(plans(Some(made())), 0), State::Complete([("a".into(), Outcome::Refused), ("b".into(), made())].into()));
+        assert_eq!(State::of(plans(Some(made())), 2), State::Partial(2));
+        assert_eq!(State::of(plans(None), 1), State::Partial(1));
+        assert_eq!(State::of(plans(None), 0), State::Partial(1));
+    }
 
     #[test]
     fn comments_and_blank_lines_are_no_part_of_the_text() {

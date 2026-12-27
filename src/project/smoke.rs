@@ -2,7 +2,7 @@
 //! Smoke workers own their project directories and import the prebuilt Lean library.
 use ruint::aliases::U256;
 use sha2::{Digest, Sha256};
-use std::{fs, path::Path, process::Command};
+use std::{env, fs, path::Path, process::Command};
 
 #[path = "../regression/budget.rs"]
 mod budget;
@@ -3701,6 +3701,72 @@ fn products(dir: &Path) -> std::collections::BTreeMap<String, Vec<u8>> {
         .map(|file| file.unwrap())
         .map(|file| (file.file_name().into_string().unwrap(), fs::read(file.path()).unwrap()))
         .collect()
+}
+
+/// A layout or an export that is killed is not refused: the build after it
+/// has all that the first finished, tries that one again and ends like a
+/// build in which nothing happened.
+#[test]
+#[ignore = "requires Lake and the pinned Lean toolchain"]
+fn a_search_that_was_stopped_goes_on_in_the_next_build() {
+    use std::os::unix::fs::PermissionsExt;
+    // Arrange: a `lake` that is killed at the first export of a plan.
+    let bin = tempfile::tempdir().unwrap();
+    let path = env::var("PATH").unwrap();
+    let lake = env::split_paths(&path).map(|dir| dir.join("lake")).find(|file| file.is_file()).unwrap();
+    let script = format!("#!/bin/sh\ncase \"$*\" in *cache/plans/*) kill -9 $$;; esac\nexec \"{}\" \"$@\"\n", lake.display());
+    fs::write(bin.path().join("lake"), script).unwrap();
+    fs::set_permissions(bin.path().join("lake"), fs::Permissions::from_mode(0o755)).unwrap();
+    let killing = format!("{}:{path}", bin.path().display());
+    let (clean, manifest) = (tempfile::tempdir().unwrap(), format!(
+        "name = \"array\"\nentry = \"add\"\ntarn_path = \"{}\"\n[[test]]\nname = \"three\"\nargs = [3, 5]\nselector = \"771602f7\"\nreturns = [7]\n",
+        env!("CARGO_MANIFEST_DIR")));
+    let project = |dir: &Path| {
+        fs::create_dir(dir.join("src")).unwrap();
+        fs::write(dir.join("src/Main.lean"), ARRAY).unwrap();
+        fs::write(dir.join("Tarn.toml"), &manifest).unwrap();
+    };
+    let build = |dir: &Path, vars: &[(&str, &str)]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_tarn")).current_dir(dir).env_remove("TARN_STRICT_TRIALS").envs(vars.iter().copied())
+            .args(["build", "--no-verify", "-j", "1", "--opt-jobs", "2"]).output().unwrap();
+        let log = [out.stdout, out.stderr].map(|text| String::from_utf8(text).unwrap()).concat();
+        (out.status.success(), log)
+    };
+    let kept = |dir: &Path, cache: &str| -> std::collections::BTreeMap<String, std::time::SystemTime> {
+        fs::read_dir(dir.join(".tarn/cache").join(cache)).map_or_else(|_| Default::default(), |found| found
+            .map(|e| e.unwrap().path().join("digest")).filter(|stamp| stamp.is_file())
+            .map(|stamp| (stamp.display().to_string(), stamp.metadata().unwrap().modified().unwrap())).collect())
+    };
+    project(clean.path());
+    assert!(build(clean.path(), &[]).0);
+    let expected = products(clean.path());
+
+    for (stopped, vars) in [("layout", ("TARN_FAULT", "killed --cascade")), ("plans", ("PATH", killing.as_str()))] {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        project(dir);
+
+        // Act
+        let (built, first) = build(dir, &[vars]);
+        let before = kept(dir, stopped);
+        let stamps = ["build", "search"].map(|cache| fs::read_dir(dir.join(".tarn/cache").join(cache)).map_or(0, Iterator::count));
+        let strict = build(dir, &[vars, ("TARN_STRICT_TRIALS", "1")]);
+        let (again, second) = build(dir, &[]);
+        let after = kept(dir, stopped);
+        let third = build(dir, &[]).1;
+
+        // Assert: nothing says that the first search is done.
+        assert!(built && first.contains("was ended by signal 9") && first.contains(" not finished"), "{first}");
+        assert!(first.contains("0 internal errors") && first.contains("Search not complete"), "{first}");
+        assert_eq!(stamps, [0, 0], "{stopped}");
+        // The second makes what is missing and nothing else.
+        assert!(again && !second.contains("not finished") && !second.contains("Search not complete"), "{second}");
+        assert!(after.len() > before.len() && before.iter().all(|(name, made)| after.get(name) == Some(made)), "{stopped}");
+        assert_eq!(products(dir), expected, "{stopped}");
+        assert!(third.contains("cache hit"), "{third}");
+        // A strict build does not take the best of the others.
+        assert!(!strict.0 && strict.1.contains("was ended by signal 9"), "{}", strict.1);
+    }
 }
 
 #[test]

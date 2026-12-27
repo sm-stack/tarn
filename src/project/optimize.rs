@@ -140,6 +140,11 @@ pub(super) fn strictly(error: String) -> String {
     if bug { broken(&error) } else { error }
 }
 
+/// Whether the next try would fail as this one did.
+pub(super) fn settled(error: &str) -> bool {
+    classify_trial(error).kind.settled()
+}
+
 /// Whether nothing was learned of what failed, so that no other may be taken
 /// in its place without a word.
 pub(super) fn unknown(error: &str) -> bool {
@@ -397,6 +402,11 @@ impl Trials {
                 Ok(None)
             }
         }
+    }
+
+    /// How many trials gave no answer that the next build could rely on.
+    fn unanswered(&self) -> usize {
+        self.internal + self.unfinished
     }
 
     fn summary(&self) -> String {
@@ -1518,7 +1528,14 @@ impl Project {
         } else {
             self.plans.lock().unwrap().clear();
             let code = self.lay_out(fast, runs, dir, stats, start)?;
-            search.save(self, std::mem::take(&mut self.plans.lock().unwrap()))?;
+            let plans = std::mem::take(&mut *self.plans.lock().unwrap());
+            match reuse::State::of(plans, stats.unanswered()) {
+                reuse::State::Complete(plans) => search.save(self, plans)?,
+                reuse::State::Partial(missing) => {
+                    eprintln!("Search not complete · {missing} without an answer, and this is the best of the others. The next build tries them again");
+                    return Ok(code);
+                }
+            }
             code
         };
         products()?.save(&stamp)?;
@@ -1660,7 +1677,7 @@ impl Project {
                     .lines()
                     .any(|line| line.split_whitespace().nth(1) == Some("impl")));
         if compete {
-            let refined = self.export(&ExportPlan::Refined).map(String::from);
+            let refined = self.export(&ExportPlan::Refined).map(String::from).map_err(told);
             reuse::note(&self.plans, &ExportPlan::Refined, &refined);
             if stats.record("library refinement", refined)?.is_some() {
                 forms.insert(0, ExportPlan::Refined);

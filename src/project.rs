@@ -881,9 +881,9 @@ roots = {roots}
     // A speculative placement only needs the reader's side files. Use
     // separate paths so different plans can be evaluated concurrently.
     fn trial_export(&self, plan: &ExportPlan, project: &cache::Key) -> Result<String> {
-        let result = self.export_aside(plan, project);
+        let result = self.export_aside(plan, project).map_err(optimize::told);
         reuse::note(&self.plans, plan, &result);
-        result
+        Ok(result?)
     }
 
     fn export_aside(&self, plan: &ExportPlan, project: &cache::Key) -> Result<String> {
