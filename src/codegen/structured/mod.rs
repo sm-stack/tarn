@@ -99,7 +99,7 @@ mod turns;
 mod meets;
 pub(super) use meets::{joined, joins};
 mod outline;
-pub use outline::{Fitted, Outlined, Paid};
+pub use outline::{Fitted, Least, Outlined, Paid};
 mod passes;
 mod region;
 pub use region::{Callee, Entered};

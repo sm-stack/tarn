@@ -1390,11 +1390,12 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
             Ok(Fitted::Shared(done)) => Some(done),
             // Layouts for size are the last resort: every method pays for one.
             Ok(Fitted::TooLarge(least)) if !opt.small => {
-                println!("  [fit] {least} B with all shared, over the limit of {limit} B: again from the layouts for size");
+                println!("  [fit] {} B with all shared, over the limit of {limit} B: again from the layouts for size", least.bytes);
                 return again(codegen::Options { small: true, over, ..*opt }, Some(&built.methods));
             }
             Ok(Fitted::TooLarge(least)) => {
-                println!("  [fit] {least} B at the least, over the limit of {limit} B: this is the build for gas");
+                println!("  [fit] {} B at the least, over the limit of {limit} B: this is the build for gas", least.bytes);
+                too_large_note(&built, before, &least).iter().for_each(|line| println!("  [fit] {line}"));
                 return again(codegen::Options { small: false, fit: 0, over, ..*opt }, None);
             }
             Err(why) => {
@@ -1768,13 +1769,13 @@ fn lean_region(path: &str, region: &str, outdir: &str, name: &str, opt: &codegen
     };
     let mut found = build(opt);
     if let (false, Fitted::TooLarge(least)) = (opt.small, &found.1) {
-        println!("  [region] {least} B with all shared, over the limit of {limit} B: again from the layouts for size");
+        println!("  [region] {} B with all shared, over the limit of {limit} B: again from the layouts for size", least.bytes);
         found = build(&codegen::Options { small: true, ..*opt });
     }
     let (built, done, parts) = found;
     let done = match done {
         Fitted::Shared(done) => done,
-        Fitted::TooLarge(least) => return println!("  [region] not kept: {least} B at the least, over the limit of {limit} B"),
+        Fitted::TooLarge(least) => return println!("  [region] not kept: {} B at the least, with {} bodies for {} calls, over the limit of {limit} B", least.bytes, least.bodies, least.calls),
         Fitted::AsItIs => refuse("a region that nothing enters"),
     };
     let new = Price::of(&built, &done.paid, true, &[]);
@@ -1795,6 +1796,18 @@ fn lean_region(path: &str, region: &str, outdir: &str, name: &str, opt: &codegen
         write(file(name, "facts"), words.facts);
         if let Some(proof) = proof { write(file(name, "rewrite"), proof); }
     }
+}
+
+/// What of a code that is over its limit with everything shared takes the
+/// bytes: each method before any is shared, and what is shared.
+fn too_large_note(built: &codegen::Structured, before: usize, least: &codegen::Least) -> Vec<String> {
+    let name = |id: Option<u32>| id.map_or("without a selector".into(), |id| format!("0x{id:08x}"));
+    let mut lines = vec![format!("{before} B before any code is shared, in the layouts for size. Of each method:")];
+    let mut methods: Vec<_> = built.methods.iter().collect();
+    methods.sort_by_key(|m| std::cmp::Reverse(m.size));
+    lines.extend(methods.iter().map(|m| format!("  {}: {} B", name(m.selector), m.size)));
+    lines.push(format!("{} bodies for {} calls take {} B less", least.bodies, least.calls, before.saturating_sub(least.bytes)));
+    lines
 }
 
 /// `fit_note` of a build with a region, whose ways are not those of the build

@@ -226,7 +226,7 @@ fn weighted(weights: &BTreeMap<String, u32>, methods: &[(String, u32)]) -> Resul
 }
 
 /// The lines of a trace that name methods by their selectors.
-const NAMING: [&str; 3] = ["  [fit]", "  [weights]", "  [region]"];
+const NAMING: [&str; 4] = ["  [fit]", "  [weights]", "  [region]", "  [proof]"];
 
 /// A trace of the optimizer with the methods for the selectors that it names.
 fn with_names(trace: &str, methods: &[(String, u32)]) -> String {

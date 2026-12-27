@@ -100,6 +100,8 @@ def main (args : List String) : IO Unit := do
     optimize args
     let over := ((← IO.FS.readFile "../out/Witness.price").splitOn "\n").contains "over 1"
     let region := if image.isEmpty && (small || over) then region args optimize start over else pure none
+    if !image.isEmpty && (small || over) then
+      IO.println "  [region] none: an embedded contract follows the code"
     let mut blocks ← region
     if blocks.isNone then
       try emit catch why =>
@@ -111,6 +113,8 @@ def main (args : List String) : IO Unit := do
         -- The region was compared with a code that is out now.
         blocks ← region
         if blocks.isNone then emit
+    let (steps,of) := Tarn.Tx.DAG.Asking.longest start.entry
+    IO.println s!"  [proof] {steps} steps in the largest declaration that follows the source{(of.map fun id => ", of " ++ named (some id)).getD ""}"
     -- The entry that `tx_segments` checks: `Tidying.find`'s, or what `fuse`
     -- leaves. tarn compares the number with the names in Statements.
     return blocks.getD start.entry.tidied.1.body.methods.length

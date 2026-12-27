@@ -16,6 +16,7 @@
 import Tarn.Tx.Fuse
 import Tarn.Tx.TidyProof
 import Tarn.Tx.Follows
+import Tarn.Tx.Parts
 import Tarn.Tx.Tidying
 import Tarn.Surface.Export
 
@@ -1038,6 +1039,19 @@ where
     | .require i _ p => go (under a i id) p
     | .branch _ p q r => go id p ++ go id q ++ go id r
     | p => (p.rest?.map (go id)).getD []
+
+/-- The most steps that one declaration of `Segments` follows, and the method
+    that they are of. It cuts at the `choose`s that lead a part of more than
+    `limit` steps, and the kernel keeps what it computes until one ends. -/
+partial def longest (a : Entry) (limit := 80) : Nat × Option Nat := go none a.fuse.body
+where
+  go (id : Option Nat) (p : Flow) : Nat × Option Nat := match p with
+    | .choose i x y =>
+      if p.steps ≤ limit then (p.steps,id) else
+        let (x,y) := (go (under a i id) x,go id y)
+        if x.1 < y.1 then y else x
+    | .method (.require i _ p) => (p.steps+1,under a i id)
+    | _ => (p.steps,id)
 
 /-- The arms that have to be alike, with their nodes in lists. -/
 def Arranged.pairs (r : Arranged) (a : Entry) : Option (List (Flow × Flow)) :=

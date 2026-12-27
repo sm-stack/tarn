@@ -220,9 +220,16 @@ pub enum Fitted {
     /// Nothing is shared: the code fits as it is.
     AsItIs,
     Shared(Outlined),
-    /// The bytes with everything shared, which are still too many. The code
-    /// is as it was.
-    TooLarge(usize),
+    /// Still too many bytes with everything shared. The code is as it was.
+    TooLarge(Least),
+}
+
+/// A code with everything shared that is over its limit.
+#[derive(Clone, Copy, Debug)]
+pub struct Least {
+    pub bytes: usize,
+    pub bodies: usize,
+    pub calls: usize,
 }
 
 impl Structured {
@@ -262,7 +269,7 @@ impl Structured {
     /// method something to pay. A `region` is there in any case.
     pub fn fit(&mut self, objective: &Objective, limit: usize, region: Option<Entered>) -> Result<Fitted, String> {
         let alone = self.linked().len();
-        if self.fixed(region) { return Ok(if limit > 0 && alone > limit { Fitted::TooLarge(alone) } else { Fitted::AsItIs }); }
+        if self.fixed(region) { return Ok(if limit > 0 && alone > limit { Fitted::TooLarge(Least { bytes: alone, bodies: 0, calls: 0 }) } else { Fitted::AsItIs }); }
         if region.is_none() && objective.max_regress == 0 && (limit == 0 || alone <= limit) { return Ok(Fitted::AsItIs); }
         let mut whole = self.program(region)?;
         let over = limit > 0 && self.linked_as(&whole) > limit;
@@ -286,8 +293,9 @@ impl Structured {
             (self.linked_as(&program) <= limit).then(|| (weights.iter().zip(&done.paid)
                 .map(|(&weight, paid)| u128::from(weight) * (u128::from(paid.gas) + u128::from(TURNS) * u128::from(paid.turn))).sum::<u128>(), byte_gas))
         };
-        let least = self.linked_as(&share(Objective::PRICELESS, None).0);
-        if least > limit { return Ok(Fitted::TooLarge(least)); }
+        let (all, done) = share(Objective::PRICELESS, None);
+        let least = Least { bytes: self.linked_as(&all), bodies: done.bodies, calls: done.calls };
+        if least.bytes > limit { return Ok(Fitted::TooLarge(least)); }
         let (mut low, mut high) = (0, 1);
         let mut best = fits(high);
         while best.is_none() {
