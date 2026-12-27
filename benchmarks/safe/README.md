@@ -159,11 +159,11 @@ for all the others. `fallback` pays for the whole table too.
 
 The build has a better order and does not take it. It would find a method by
 halves of the selectors, with 13 forks. The proof that another order means the
-same does not cover a table with a `fallback` where a method returns nothing.
-In the flow that is checked such a method ends as a call that no method takes
-does, before the fallback runs. The log says so in the line `[dispatch]`. Main.lean
-does not list its methods in another order for this: an order that changes gas
-is a defect of the compiler.
+same does not cover a table with a `fallback` where a method returns bytes or
+reverts with them. In the flow that is checked such an end has the mark of a call
+that no method takes, after which the fallback runs. The log says so in the line
+`[dispatch]`. Main.lean does not list its methods in another order for
+this: an order that changes gas is a defect of the compiler.
 
 ### The nonce
 
