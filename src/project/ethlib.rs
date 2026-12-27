@@ -15,7 +15,7 @@ use std::fmt::Write;
 mod invariant;
 mod labels;
 pub(super) use invariant::Invariant;
-use labels::Labels;
+use labels::{Labels, MOST};
 
 /// The commit whose sources the bridge is proved against, where they are and
 /// the script that fetches them.
@@ -693,6 +693,7 @@ fn summary(fork: Fork, name: &str, statement: &Statement, test: Option<&Test>, f
                 Some(labels) => {
                     let (count, dests) = labels.size();
                     line("Scan", &format!("{} holds, with {count} labels at {dests} JUMPDESTs", test.name));
+                    line("", &format!("the walk took {} words of at most {MOST}", labels.walked));
                     if labels.closed.is_empty() {
                         line("", "no run reaches a closed STATICCALL");
                     } else {
