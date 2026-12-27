@@ -811,6 +811,7 @@ pub(super) fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: 
         joins: b.joins.clone(),
         met: Vec::new(),
         strays: Vec::new(),
+        adrift: Vec::new(),
         settling: b.turns.iter().flat_map(|(&head, turn)| turn.ops.iter().copied().chain([head])).map(|id| region[id]).collect(),
         settles: false,
         compact: variant.compact && frame.is_none() && opt.array_base == 0,

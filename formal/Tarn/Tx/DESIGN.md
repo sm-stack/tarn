@@ -2080,7 +2080,9 @@ schedules, one with few moves before an operation and one with a wider search,
 and each is tried also with the words popped that the arm does not use. The
 cheapest for each arm are put together twice, by gas and bytes and then by gas
 alone, since a revert that two arms share is counted in the bytes of one. Where the contract has a
-`receive`, the arms are those behind the test for calldata. Where a table is
+`receive`, the arms are those behind the test for calldata. Before a `fallback`
+the ways that no method takes meet behind the table: a method has the ways that
+do not come there, and a leaf that only goes there is no arm. Where a table is
 split by a comparison the dispatch goes on on both sides, and the arms are
 numbered as they are laid out. The first 128 arms can have a schedule of their
 own (`ARMS`), and a build of more says so.
