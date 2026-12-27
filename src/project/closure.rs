@@ -123,6 +123,9 @@ struct Report {
     said: Said,
     /// Each fork of EthLib that the statement is at, and what says so.
     forks: Vec<(String, String)>,
+    /// The selectors of the methods in its tables that decode no argument of
+    /// those that the signature has.
+    undecoded: Vec<String>,
     modules: Vec<Module>,
     closure: Vec<Constant>,
     axioms: Vec<Constant>,
@@ -330,6 +333,11 @@ fn assumptions(report: &Report, price: &str) -> String {
     } else {
         "does not reach Tarn.EVM.Runs: the statement is about no run of bytecode in the model"
     });
+    // `invoked` is the handler applied to decoded arguments, in `encodedCall`.
+    if reached("Tarn.Tx.External.invoked") && !report.undecoded.is_empty() {
+        let methods: Vec<_> = report.undecoded.iter().map(|hex| format!("0x{hex:0>8}")).collect();
+        row("arguments", &format!("{}: none decoded. The statement says nothing of those that the signature has", methods.join(", ")));
+    }
     for (fork, by) in &report.forks {
         let title = if fork == "fusaka" { " (Osaka)" } else { "" };
         // A definition may be at a fork, or name one from which a rule holds.
@@ -674,7 +682,7 @@ mod tests {
                 binder("odd", true, true, None, serde_json::Value::Null),
                 binder("deep", true, false, Some("Setup"), serde_json::Value::Null),
             ] },
-            "forks": [["fusaka", "f"], ["glamsterdam", "Good"]],
+            "forks": [["fusaka", "f"], ["glamsterdam", "Good"]], "undecoded": ["1", "fb0f3ee1"],
         });
         let say = |json: &serde_json::Value| assumptions(&serde_json::from_value(json.clone()).unwrap(), "P");
         let hash = |code: &[u8]| format!("{:x}", Sha256::digest(code));
@@ -696,6 +704,10 @@ mod tests {
         ] {
             assert!(said.lines().any(|l| l == line), "{line}\n{said}");
         }
+
+        assert!(!said.contains("  arguments"), "{said}");
+        json["closure"] = serde_json::json!([at("Tarn.Tx.External.invoked", "def")]);
+        assert!(say(&json).lines().any(|l| l == "  arguments   0x00000001, 0xfb0f3ee1: none decoded. The statement says nothing of those that the signature has"));
 
         json["said"] = serde_json::json!({ "head": null, "names": true, "binders": [
             { "name": "fork", "type": FORK, "premise": false, "names": false, "opens": null, "code": null }] });
@@ -721,6 +733,7 @@ mod tests {
             statement: String::new(),
             said: Said::default(),
             forks: vec![],
+            undecoded: vec![],
             modules: vec![Module { name: "Init.Core".into(), olean: PathBuf::new(), core }],
             closure: vec![],
             axioms: vec![Constant { name: name.into(), kind: "axiom".into(), via: "f".into(), lines: None, module: 0 }],

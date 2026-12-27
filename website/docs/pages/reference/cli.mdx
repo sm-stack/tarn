@@ -133,7 +133,8 @@ the constructor's arguments.
 For a standard `@[external]` table, the build also generates
 [`Verified.encodedCall`](/verification/tarn-spec#canonical-calls-at-level-1)
 in `.tarn/Statements.lean`. It connects a canonical call to the selected
-handler and its return encoding.
+handler and its return encoding. It says nothing of the arguments of a stateful
+method that `tx_dispatch` lists as `raw f`, which reads its calldata itself.
 
 #### Code over the size limit
 

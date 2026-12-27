@@ -160,6 +160,7 @@ def abi (env : Environment) (modules : Array ModuleIdx) (target : Name) : IO Uni
   let mut registered := false
   let mut methods := 0
   let mut doors : Array String := #[]
+  let mut raw : Array String := #[]
   for (entry, handlers) in rows Tarn.Tx.External.tables env modules do
     -- A route names the entries for calldata that no method takes.
     let mut here : Array String := #[]
@@ -184,6 +185,9 @@ def abi (env : Environment) (modules : Array ModuleIdx) (target : Name) : IO Uni
       let some n ← pure (literal? (sel.getArg! 1))
         | stop s!"nonliteral selector {handler}"
       unless selectors.contains (sig,n) do selectors := selectors.push (sig,n)
+      -- The table decodes nothing of what the signature has.
+      let .ok (inputs,_) := Tarn.ABI.types sig | stop s!"invalid signature {sig}"
+      if (m.getArg! 2).isAppOf ``List.nil && !inputs.isEmpty && !raw.contains sig then raw := raw.push sig
       ms := ms.appArg!
     unless ms.isAppOf ``List.nil do stop s!"extra method in {entry}"
   let mut topics : Array (String × String) := #[]
@@ -218,7 +222,7 @@ def abi (env : Environment) (modules : Array ModuleIdx) (target : Name) : IO Uni
       break
     if let some (.defnInfo d) := env.find? n then
       pending := d.value.getUsedConstants.toList ++ pending
-  let report := Json.mkObj [("selectors", toJson selectors), ("doors", toJson doors), ("events", toJson topics), ("errors", toJson errors),
+  let report := Json.mkObj [("selectors", toJson selectors), ("raw", toJson raw), ("doors", toJson doors), ("events", toJson topics), ("errors", toJson errors),
     ("calls", toJson calls), ("methods", toJson methods), ("registered", toJson registered), ("uses_abi", toJson usesABI)]
   IO.println s!"Tx ABI {report.compress}"
 

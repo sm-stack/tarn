@@ -250,6 +250,33 @@ where
     | .mdata _ e | .proj _ _ e => go fork e
     | _ => return
 
+unsafe def routesOf (env : Environment) : Array (Name × String) :=
+  env.header.moduleData.flatMap fun m => match m.entries.find? (·.1 == `Tarn.ABI.routes) with
+    | some (_, entries) => unsafeCast entries
+    | none => #[]
+
+/-- Each `@[external]` function with its signature, as the modules carry them.
+    An import of the table that holds them would run an initializer of the
+    package here, so the entries are read as data. -/
+@[implemented_by routesOf] opaque routes (env : Environment) : Array (Name × String)
+
+/-- The selectors of the methods in a list that decode no argument though the
+    signature of the handler has some, as `tarn audit --summary` says it. Only
+    a list written out in a definition is looked at, as `tx_dispatch` leaves
+    it: a `Method` that a source defines by hand outside of one is not. -/
+def undecoded (routes : Array (Name × String)) : Expr → List String
+  | .app (.app (.app (.const ``List.cons _) _) m) rest =>
+    let own := do
+      guard (m.isAppOfArity `Tarn.Tx.External.method 4 && (m.getArg! 2).isAppOf ``List.nil)
+      let handlers := (m.getArg! 3).getUsedConstants
+      let signature := (← routes.find? fun (r : Name × String) => handlers.contains r.1).2
+      let given := (signature.toList.dropWhile (· != '(')).drop 1
+      guard (given.find? (fun (c : Char) => !c.isWhitespace) != some ')')
+      guard ((m.getArg! 0).isAppOfArity ``OfNat.ofNat 3)
+      return String.ofList (Nat.toDigits 16 (← ((m.getArg! 0).getArg! 1).rawNatLit?))
+    own.toList ++ undecoded routes rest
+  | _ => []
+
 def run (claims : List (Name × List Name)) : MetaM Unit := do
   let (env, thm) ← resolve claims
   let classes := classes env
@@ -265,8 +292,10 @@ def run (claims : List (Name × List Name)) : MetaM Unit := do
   let (said, at_) ← withEnv env <| withOptions (Std.Format.format.width.set · 100) do
     return (← binders env classes thm.type, ← forks env thm.name thm.type)
   let rows (cs : Array (ConstantInfo × Name)) := cs.mapM fun (c, by_) => row env classes c by_
+  let routes := routes env
   let report := Json.mkObj [("claim", ← row env classes (.thmInfo thm) .anonymous), ("statement", toJson statement),
     ("said", said), ("forks", toJson (at_.map fun (fork, by_) => #[fork, by_])),
+    ("undecoded", toJson (closure.toList.flatMap fun (c, _) => match c with | .defnInfo v => undecoded routes v.value | _ => [])),
     ("modules", toJson modules), ("closure", toJson (← rows closure)),
     ("axioms", toJson (← rows (proof.filter (·.1 matches .axiomInfo _))))]
   IO.println s!"Claim {report.compress}"
