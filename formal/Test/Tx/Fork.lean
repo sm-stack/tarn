@@ -1,7 +1,7 @@
 /- Which way a JUMPI goes, from the code alone. A test of ISZERO(x) may be
    made on it or on `x`, and one of an EQ on the XOR of the two words. What
    is said of its two ways changes with that. -/
-import Tarn.Tx.Control
+import Tarn.Tx.Generate
 
 namespace Test.Tx.Fork
 open Tarn.Tx.DAG Tarn.Kernel
@@ -40,5 +40,16 @@ example : test 4 2 = none ∧ test 5 2 = none ∧ test 2 3 = none := by decide +
 /- Nor the XOR with its operands in the other order. It is the same word, but
    the rule compares them in place and has nothing to say of it. -/
 example : test 6 2 = none := by decide +kernel
+
+/- An EQ has a second node, 3, with the operands in the other order, and it is
+   nearer to 4, the ISZERO of the first. A code that ends at the test of 4
+   has to name the first. -/
+private def twice : Nodes := [.wvar 0,.wvar 1,.op .eq [0,1],.op .eq [1,0],.op .iszero [2]]
+private def named (focus : Nat) : Option (List Tag) := do
+  let w : Witness := ⟨twice,[0,1,2,3,4],twice,[0,1,2,3,4],[],[]⟩
+  return (← (span w [0x14,0x60,0x05,0x57,0x00,0x5b] ⟨0,[.is 0,.is 1],[]⟩ none (some focus)).toOption).2.tags
+
+#guard named 4 == some [.lit 5,.is 2]
+#guard named 3 == some [.lit 5,.is 3]
 
 end Test.Tx.Fork

@@ -145,11 +145,16 @@ def span (w : Witness) (code : List Nat) (start : CState) (endPc : Option Nat) (
   let len := min (width bs.length bs) ((endPc.filter fun pc => pc == 0 || start.pc ≤ pc).getD code.length - start.pc)
   let c := context w.graph bs len
   -- Repeated calldata checks and mapping accesses can have identical
-  -- operands. Try the nodes nearest this source boundary first.
+  -- operands. Try the nodes nearest this source boundary first. What the
+  -- ISZERO there reads goes before them: `merge` can have it far below.
   let all := List.range w.low.length
   let order := match focus with
     | none => all
-    | some i => (all.take (i+1)).reverse ++ all.drop (i+1)
+    | some i =>
+      let near := (all.take (i+1)).reverse ++ all.drop (i+1)
+      match w.low[i]? with
+      | some (.op .iszero [x]) => i :: x :: near.filter fun j => j != i && j != x
+      | _ => near
   let mut s := {start with pc := 0}
   let mut ids := #[]
   let mut count := 0
