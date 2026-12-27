@@ -521,7 +521,9 @@ partial def discover (a : Entry) (w : Witness) (code : List Nat) (l : Layout) (r
       let some t := begin a.nodes base start s | throw s!"the buffer from byte {base} on at PC {s.pc}, {Gen.state s}"
       return ← grown a.nodes w code l base (fun fs stop size s => do
         let takes := o.check a.nodes w code base stop size xs (elem · fs)
-        let (f,t) ← place w code l (some (w.atN size)) s!"no {repr o} of node {size} bytes" (· == o.op)
+        -- The last of all the words it takes, not of the length alone, which can
+        -- stand for a constant from long before them.
+        let (f,t) ← place w code l ((size :: xs.sel.toList ++ xs.xs).map w.atN).max? s!"no {repr o} of node {size} bytes" (· == o.op)
           (fun t => if takes t fun _ => true then some t else none) s
         let some u := o.leads a.nodes w code base stop size xs (elem · fs) t | return {spans := f}
         let some u := shut u | throw s!"a word on the stack at PC {u.pc} is of the open buffer, {Gen.state u}"
