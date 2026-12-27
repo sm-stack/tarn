@@ -1432,6 +1432,24 @@ continuation for **every** answer. Use the frame relation at joins and
 an invariant with a decreasing bound at loop back edges. A restriction on
 answers belongs in a specification proof only.
 
+[Safe](../../../benchmarks/safe/README.md) has these places where its source says
+more than the original, or says it in another way, for want of a form:
+
+- **`&&` and `||` whose second side acts.** Lean runs `(← read)` of the second side
+  first. `andThen` and `orElse` are written out in its Main.lean.
+- **Bytes in memory as an argument of a stub.** `interface!` takes `bytes` of the
+  calldata alone, so `isValidSignature` is a `Tx.static` over `encoded` by hand.
+- **A `View` with a loop or an answer of any length.** `getOwners` and five more are
+  `Tx`, and so `nonpayable` in the ABI, although they write nothing.
+- **A table of 30 methods.** It needs `set_option maxRecDepth 64000`: 16,000, what
+  `Read.withRoom` gives, is too little.
+- **`return decide p` in a `View`** where `p` compares an address that was read. The
+  reader stops at the `Bool.rec` that is left of it, and reads
+  `if p then return true else return false`.
+- **A read that repeats over a buffer.** [Fuse](Fuse.lean) forgets all storage at
+  `.built`. Where the bytes go to a hash or a log nothing is written, and the
+  second read of `nonce` could go, for 100 gas in each `execTransaction`.
+
 ### Stubs of other contracts
 
 `interface!` in [Interface](Interface.lean) makes a definition for each method, and
