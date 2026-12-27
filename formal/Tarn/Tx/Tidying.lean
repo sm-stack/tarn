@@ -270,10 +270,6 @@ def _root_.Tarn.Tx.DAG.Grow.names : Grow → List Nat
   | .clear s p => s :: p.names
   | .relay _ => []
 
-def _root_.Tarn.Tx.DAG.Out.ends : Out → Bool
-  | .ret | .revert => true
-  | _ => false
-
 /-- Whether what takes the bytes follows, and not only ways out. -/
 def _root_.Tarn.Tx.DAG.Grow.goes : Grow → Bool
   | .done _ => true

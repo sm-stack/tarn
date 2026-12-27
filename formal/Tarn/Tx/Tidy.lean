@@ -16,6 +16,11 @@ import Tarn.Tx.Fuse
 namespace Tarn.Tx.DAG
 open Kernel
 
+/-- The bytes are the end of the call: what stands after them never runs. -/
+def Out.ends : Out → Bool
+  | .ret | .revert => true
+  | _ => false
+
 /-! ### What is known -/
 
 /-- Bit `n` of a set of nodes. -/
