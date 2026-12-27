@@ -2400,7 +2400,10 @@ the terms inside `s!"{..}"` and other interpolated strings included. It also
 refuses what would change how a source is read, a parser attribute or the option
 `doc.verso` for example, and a string whose reading depends on the parser: bind
 the term with `let` first. A word right after `#` has to be a command of Lean or
-the library, so write `0#(w)` for a width `w`.
+the library, so write `0#(w)` for a width `w`. A command or an attribute that runs
+code of the project while Lean compiles or imports it is refused as well:
+`simproc`, `register_option` and `@[init]` for example. `init` stays free as a
+name.
 For a stateful project it checks those under `formal/` and also the library's
 `Tx/Actions`, `Tx/External`, `Tx/Calls`, `Tx/Answers`, `Tx/Run`, `Tx/ImageDef`,
 `Tx/Recover`, `Tx/Query`, `Tx/Signed`, and `Tx/Ghost`, which only a Spec reads.

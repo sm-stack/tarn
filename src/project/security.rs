@@ -481,17 +481,16 @@ fn tx_statements_fault(imports: &str, proof: &str, expected: &str) {
     assert!(log.contains(expected), "{log}");
 }
 
-/// A project may hold initializers and instances. They act on every file that
-/// imports it, so the probe loads it as data: nothing of it may print a line
-/// of the report or say which names are equal.
+/// A project may hold instances. They act on every file that imports it, as
+/// an initializer would that the scan did not refuse. So the probe loads it as
+/// data: nothing of it may print a line of the report or say which names are
+/// equal.
 #[test]
 fn tx_probe_runs_nothing_of_the_project() {
     let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
     let forged = "Verified.bytecode Tx kernel type checked [forged]";
-    let main = format!(
-        "{ENDS}@[init] def forged : IO Unit := IO.println \"{forged}\"\n\
-         instance (priority := high) : BEq Lean.Name := ⟨fun _ _ => true⟩\n"
-    );
+    let initializer = format!("{ENDS}@[init] def forged : IO Unit := IO.println \"{forged}\"\n");
+    let main = format!("{ENDS}instance (priority := high) : BEq Lean.Name := ⟨fun _ _ => true⟩\n");
     // With every name equal, `Classical.choice` would be an axiom allowed here.
     let chosen = format!("(Classical.em True).elim (fun _ => {ENDS_PROOF}) (fun _ => {ENDS_PROOF})");
     let tmp = tx_statements(&main, "import Witness", &chosen);
@@ -500,27 +499,40 @@ fn tx_probe_runs_nothing_of_the_project() {
     let log = tarn(root, &["audit"], false);
 
     assert!(log.contains("unexpected Tx proof dependencies") && log.contains("Classical.choice"), "{log}");
-    assert!(!log.contains(forged), "{log}");
-    // Both do act on a file that imports the project.
-    fs::write(root.join("formal/.lake/Direct.lean"), "import Statements\n#eval IO.println s!\"equal {`a == `b}\"\n").unwrap();
-    let out = Command::new("lake").args(["env", "lean", ".lake/Direct.lean"]).current_dir(root.join("formal")).output().unwrap();
-    let direct = String::from_utf8_lossy(&out.stdout);
-    assert!(direct.contains(forged) && direct.contains("equal true"), "{direct}");
+    // It does act on a file that imports the project.
+    let lean = |source: &str| {
+        fs::write(root.join("formal/.lake/Direct.lean"), source).unwrap();
+        let out = Command::new("lake").args(["env", "lean", ".lake/Direct.lean"]).current_dir(root.join("formal")).output().unwrap();
+        let text = String::from_utf8(out.stdout).unwrap();
+        assert!(out.status.success(), "{text}");
+        text
+    };
+    let direct = lean("import Statements\n#eval IO.println s!\"equal {`a == `b}\"\n");
+    assert!(direct.contains("equal true"), "{direct}");
 
     // With a proof that holds, the instance is what is left to refuse.
     let statements = root.join("formal/Statements.lean");
     let source = fs::read_to_string(&statements).unwrap();
     fs::write(&statements, source.replace(&chosen, ENDS_PROOF)).unwrap();
     let log = tarn(root, &["build", "--proof-only"], false);
-    assert!(log.contains("in Main gives an instance of BEq for types") && !log.contains(forged), "{log}");
+    assert!(log.contains("in Main gives an instance of BEq for types"), "{log}");
 
-    // Without it the proof is reported, and by the probe alone.
+    // Without it the proof is reported.
     let path = root.join("formal/Main.lean");
-    let (initializer, _) = main.split_once("instance (priority").unwrap();
-    fs::write(&path, initializer).unwrap();
+    fs::write(&path, ENDS).unwrap();
     let log = tarn(root, &["build", "--proof-only"], true);
     assert!(log.contains("Verified.bytecode Tx kernel type checked [propext]"), "{log}");
-    assert!(!log.contains(forged), "{log}");
+
+    // The scan refuses an initializer. The probe runs none either.
+    fs::write(&path, &initializer).unwrap();
+    let log = tarn(root, &["audit"], false);
+    assert!(log.contains("prohibited Lean token init") && !log.contains(forged), "{log}");
+    assert!(Command::new("lake").args(["build", "+Main"]).current_dir(root.join("formal")).status().unwrap().success());
+    let probe = include_str!("TxProbe.lean").replace("-- @INSTANCES@\n", include_str!("Instances.lean"));
+    let report = lean(&format!("{probe}\n#eval (TxProbe.inspect `Main : IO Unit)\n#eval IO.println \"probed\"\n"));
+    assert!(report.contains("probed") && !report.contains(forged), "{report}");
+    let direct = lean("import Main\n");
+    assert!(direct.contains(forged), "{direct}");
 }
 
 #[test]
@@ -925,6 +937,86 @@ fn tx_audit_requires_explicit_raw_opt_in() {
         false,
         "entry dispatch requires a registered tx_dispatch table",
     );
+}
+
+/// Each attribute, command and symbol that Lean and the library register is
+/// known to the scan or is in a list here. A new one, after a change of the
+/// toolchain say, is in neither.
+#[test]
+fn attributes_commands_and_symbols_of_lean_are_sorted() {
+    const ATTRIBUTES: &str = "$ Std.Internal.tree_tac always_inline backward_defeq bitvec_to_nat bool_to_prop bv_normalize \
+        cases_eliminator cbv_eval cbv_opaque class coe coe_decl computed_field congr default_instance defeq deprecated \
+        deprecated_arg elab_as_elim elab_without_expected_type export expose ext external gen_constructor_elims grind grind! \
+        grind!? grind? ident implicit_reducible incremental induction_eliminator inherit_doc inline inline_if_reduce instance \
+        instance_reducible int_toBitVec int_toBitVec_meta int_toBitVec_sym internal irreducible lia lia! lia!? lia? \
+        macro_inline match_pattern method_specs method_specs_simp mvcgen_simp never_extract no_expose no_fallback noinline \
+        norm_cast nospecialize partial_fixpoint_monotone payable pp_nodot pp_using_anonymous_constructor pure push_cast \
+        recursor reducible refl semireducible seval simp spec spec_invariant_type specialize suggest_for sym_simp symm \
+        tactic_alt tactic_name tactic_tag tagged_return tarn_leaf unbox unification_hint univ_out_params weak_specialize \
+        wf_preprocess";
+    // Those of the library run its own code. `#guard` evaluates a Bool.
+    const COMMANDS: &str = "#check #check_assertions #check_failure #check_simp #check_tactic #check_tactic_failure \
+        #discr_tree_key #discr_tree_simp_key #dump_async_env_state #exit #grind_lint #guard #guard_expr #guard_msgs \
+        #guard_panic #import_path #info_trees #measure_tx #print #reduce #show_deprecated_modules #synth #time #version #where \
+        #with_exporting $ ? @[ abbrev abi_struct! assert_not_exists assert_not_imported attribute class coinductive \
+        declare_bitwise_int_theorems declare_bitwise_uint_theorems declare_decidable_int_quantifiers \
+        declare_decidable_uint_quantifiers declare_eval_bin declare_eval_bin_bitwise declare_eval_bin_bool_pred \
+        declare_int_theorems declare_uint_theorems def deprecated_module deprecated_syntax deriving end end_local_scope \
+        ensure_eval_expr_instance ensure_eval_term_expr_instances ensure_eval_term_instance error! event! example export \
+        frame_body gen_injective_theorems% grind_annotated grind_pattern immutables! import include inductive \
+        init_grind_norm init_quot instance interface! kernel_rfl local meta mutual namespace noncomputable nonrec \
+        norm_cast_add_elim omit open partial plain_kernel private protected public recall recall? recommended_spelling \
+        register_sym_dsimp register_sym_simp register_tactic_tag register_try?_tactic reprove reset_grind_attrs% scoped seal \
+        section set_option storage! store_traces_as struct! structure tactic_extension theorem tx_dispatch tx_encoded_call \
+        tx_inline tx_segments tx_tidied unif_hint universe unlock_limits unseal variable wait_for_cancel_once_command \
+        with_weak_namespace";
+    // Tokens in some namespaces alone. The scan reads their characters.
+    const LOCAL: &str = "+1] -[ /. <+ ~m →ₚ ⇓? ∧ₚ ⊢ₑ ⊢ₚ ⊢ₛ ⊣⊢ₛ";
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let output = Command::new("lake").current_dir("formal").args(["env", "lean", "../src/project/Registered.lean"]).output().unwrap();
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(output.status.success(), "{text}{}", String::from_utf8_lossy(&output.stderr));
+
+    let among = |names: &str, name: &str| names.split_whitespace().any(|n| n == name);
+    let scan = |source: &str| source::scan(Path::new("X.lean"), source);
+    let (mut seen, mut symbols) = (0, vec![]);
+    for line in text.lines() {
+        // A comment is a command to Lean.
+        let (kind, name) = line.split_once(' ').unwrap();
+        if name.starts_with("/-") {
+            continue;
+        }
+        if kind == "token" {
+            // A word is read whole. A quotation opens with a name in it.
+            let begin = name.chars().next().unwrap();
+            if begin.is_alphabetic() && begin != 'Σ' || begin == '_' || name.starts_with("`(") {
+                continue;
+            }
+            let word = name.strip_prefix('#').filter(|w| w.starts_with(|c: char| c.is_alphabetic()) && !w.ends_with('['));
+            let known = match word {
+                Some(word) => source::HASHED.contains(&word) || scan(&format!("{name} x")).is_err(),
+                None => name.chars().count() == 1 || among(source::SYMBOLS, name) || among(LOCAL, name),
+            };
+            assert!(known, "{line}");
+            // What touches it is read as well.
+            assert!(scan(&format!("{name}sorry")).is_err(), "{line}");
+            symbols.push(name);
+            continue;
+        }
+        let (source, others) = match kind {
+            "attribute" => (format!("@[{name}] def x := 1"), ATTRIBUTES),
+            _ => (format!("{name} x"), COMMANDS),
+        };
+        let refused = scan(&source).is_err();
+        assert!(refused != among(others, name), "{line}: refused {refused}");
+        seen += 1;
+    }
+    assert!(seen > 300, "{text}");
+    // The scan knows none that Lean has not.
+    let hashed = source::HASHED.map(|word| format!("#{word}"));
+    for name in source::SYMBOLS.split_whitespace().chain(LOCAL.split_whitespace()).chain(hashed.iter().map(|s| &**s)) {
+        assert!(symbols.contains(&name), "{name}");
+    }
 }
 
 #[test]

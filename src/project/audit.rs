@@ -1178,6 +1178,55 @@ mod tests {
         accepts("def parser := 1\ndef parser_state := 2");
     }
 
+    /// `init` and its kind are ordinary names outside a list of attributes.
+    #[test]
+    fn an_attribute_that_runs_its_declaration_is_refused_in_a_list_alone() {
+        for text in [
+            "@[init] def f := g",
+            "@[init g] opaque_ f",
+            "@[simp, init] def f := g",
+            "@[local init] def f := g",
+            "@[«init»] def f := g",
+            "@[/- a -/ init] def f := g",
+            "@[a [1], init] def f := g",
+            "attribute [init] f",
+            "attribute [local simp, init] f",
+            "attribute /- a -/ [\n init] f",
+        ] {
+            refuses(text, "prohibited Lean token init");
+        }
+        for name in ["builtin_init", "doc_role", "cpass", "simprocAttr", "unused_variables_ignore_fn"] {
+            refuses(&format!("@[{name}] def f := g"), &format!("prohibited Lean token {name}"));
+            accepts(&format!("def {name} := [{name}]"));
+        }
+        for text in [
+            "def init := xs.foldl (init := init) f",
+            "def f (init : List Nat) := [init, init]",
+            "@[simp] def init := [init]",
+            "@[external \"init(address)\"] def init := x",
+            "@[deprecated List.init] def f := [init]",
+            "attribute [simp] init\ndef f := [init]",
+            "def f := s!\"[init] {[init]}\"",
+            "def f := x.attribute [init]",
+        ] {
+            accepts(text);
+        }
+        refuses("attribute [simp [a], instance] f", "prohibited Lean token instance");
+        accepts("attribute [simp] f\ninstance : A := b");
+    }
+
+    #[test]
+    fn a_command_that_runs_code_is_refused() {
+        for token in ["simproc", "dsimproc_decl", "register_option", "register_simp_attr", "register_error_explanation",
+            "declare_config_elab", "postprocess_traces", "docs_to_verso", "idbg", "#widget"] {
+            refuses(&format!("{token} x"), &format!("prohibited Lean token {token}"));
+        }
+        refuses("simproc_pattern% x => y", "prohibited Lean token simproc_pattern");
+        refuses("set_option sat.solver \"a\"", "prohibited Lean token sat.solver");
+        refuses("set_option «sat».solver \"a\"", "prohibited Lean token sat.solver");
+        accepts("def register_name := declare_winner widget\n#guard f simprocs sat solver");
+    }
+
     #[test]
     fn literal_includes_leading_zeroes_and_exact_size() {
         let prefix = "@[irreducible] def code : _root_.List _root_.Nat := _root_.Tarn.bytesOf ";
