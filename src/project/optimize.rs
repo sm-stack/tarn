@@ -368,12 +368,15 @@ fn reword_kinds<'a>(lines: impl Iterator<Item = &'a str>, mut by: impl FnMut(&mu
 
 #[derive(Default)]
 struct Trials {
-    /// Whether `report` has said what is below.
-    reported: bool,
+    /// What `report` has said of the fields below.
+    reported: Option<String>,
     strict: bool,
     accepted: usize,
     expected: usize,
     internal: usize,
+    /// Layouts whose proof a generator refused without expecting to: a gap in
+    /// the proofs, and not a rule of theirs.
+    unproved: usize,
     /// Those that something outside them stopped.
     unfinished: usize,
     refusals: BTreeMap<String, usize>,
@@ -441,12 +444,18 @@ impl Trials {
         let strict = self.strict || strict_candidates();
         let text = if error.is::<Unfinished>() || error.is::<std::io::Error>() { unfinished(&error) } else { error.to_string() };
         match no_proof(&text) {
-            Some(diag) if diag.kind.settled() || !strict => {
+            Some(diag) if diag.kind.settled() => {
                 self.expected_skip(&diag.location());
-                eprintln!("No proof of this layout · {diag}");
+                eprintln!("No proof of this layout (expected) · {diag}");
                 Ok(error)
             }
-            _ => Err(error),
+            Some(diag) => {
+                self.unproved += 1;
+                *self.refusals.entry(diag.location()).or_default() += 1;
+                eprintln!("No proof of this layout (unexpected) · {diag}");
+                if strict { Err(error) } else { Ok(error) }
+            }
+            None => Err(error),
         }
     }
 
@@ -474,19 +483,24 @@ impl Trials {
         self.internal + self.unfinished
     }
 
-    /// Say once what the trials came to.
+    /// Say what the trials came to, and nothing where that was said.
     fn report(&mut self) {
-        if !std::mem::replace(&mut self.reported, true) {
-            eprintln!("{}", self.summary());
-            keep::report();
+        let summary = self.summary();
+        if self.reported.as_ref() != Some(&summary) {
+            eprintln!("{summary}");
+            self.reported = Some(summary);
         }
+        keep::report();
     }
 
     fn summary(&self) -> String {
         let mut text = format!(
             "Trials · {} attempted · {} accepted · {} expected skips · {} internal errors",
-            self.accepted + self.expected + self.internal + self.unfinished, self.accepted, self.expected, self.internal
+            self.accepted + self.expected + self.internal + self.unproved + self.unfinished, self.accepted, self.expected, self.internal
         );
+        if self.unproved > 0 {
+            text.push_str(&format!(" · {} unexpected proof refusals", self.unproved));
+        }
         if self.unfinished > 0 {
             text.push_str(&format!(" · {} not finished", self.unfinished));
         }
@@ -2480,6 +2494,11 @@ mod tests {
                 let next = trials.unproved(error.clone().into());
                 assert_eq!(next.is_ok(), strict || !on, "{error}");
                 assert_eq!(next.unwrap_or_else(|e| e).to_string(), error);
+                // The summary tells the two apart, in either mode.
+                assert_eq!((trials.expected, trials.unproved), (usize::from(strict), usize::from(!strict)), "{error}");
+                assert_eq!(trials.unanswered(), 0);
+                assert!(trials.summary().starts_with("Trials · 1 attempted · 0 accepted"));
+                assert_eq!(trials.summary().contains(" · 1 unexpected proof refusals\n"), !strict, "{error}");
             }
         }
         // None of these is an answer about the layout.

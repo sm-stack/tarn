@@ -43,6 +43,13 @@ and `CARGO_BUILD_JOBS=2` for the Cargo invocation.
 Set those variables in the parent shell to apply them to the prerequisite
 as well. The thread setting applies per process.
 
+Each directory in the queue of `make check` is built with `TARN_STRICT_TRIALS=1`, so an
+internal error in a trial or a refusal that a proof generator does not expect
+fails it. The queue also searches the log of each for `Not the cheapest layout`,
+since an expected refusal leads to a dearer layout in a strict build as well.
+The one source that is meant to take one, `control-arrays/handed`, is built by a
+test of `src/regression.rs`.
+
 Run an individual test after building the library.
 
 ```sh

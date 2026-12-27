@@ -1167,8 +1167,9 @@ bytes. After three in a row the build leaves the rest of that search out.
 After changing the source, run `tarn test`, then `tarn build`. Once the
 layout is selected, the build checks its bytes against the source. If the
 proof of that layout is refused, the build says why and tries the next one, so
-`.tarn/out/` has the cheapest layout **with a proof**. If none has one, the
-build fails with the first refusal and leaves no output.
+`.tarn/out/` has the cheapest layout **with a proof**. It then says
+`Not the cheapest layout` with the gas and the bytes of both. If none has one,
+the build fails with the first refusal and leaves no output.
 `--no-verify` stops before the proof, and `--fast` also skips the layout
 search. Both take the cheapest layout, which may have no proof, and write
 `.tarn/out/<name>.unverified` beside it.

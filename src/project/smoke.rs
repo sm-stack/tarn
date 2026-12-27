@@ -3746,7 +3746,8 @@ fn a_bundle_without_a_proof_leads_to_the_next() {
         let audit = tarn(dir, &["audit", "-j", "1"], true);
 
         // Assert
-        assert!(once.is_dir() && log.contains("No proof of this layout · GenArr/runF"), "{log}");
+        assert!(once.is_dir() && log.contains("No proof of this layout (unexpected) · GenArr/runF"), "{log}");
+        assert!(log.contains(" · 1 unexpected proof refusals\n") && log.contains("Not the cheapest layout · "), "{log}");
         assert!(log.contains("Main + 1 satellites") && log.contains("2 tamper checks passed"), "{log}");
         assert_ne!(taken["check.hex"], cheapest["check.hex"], "{asked}");
         assert!(cheapest.contains_key("check.unverified") && !taken.contains_key("check.unverified"), "{asked}");
