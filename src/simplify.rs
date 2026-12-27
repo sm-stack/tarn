@@ -430,15 +430,7 @@ fn snapshot(g: &mut FGraph, mut a: u32, detach_param: bool) -> Option<u32> {
             // introduce a heap dependency on the early-exit path.
             AVar(_) if !detach_param => return None,
             ALoop(..) | ASet(..) | ACopy(..) | AVar(..) => {
-                // Keep this observation at the copy site. An interned length
-                // can precede an intervening pass-through loop, so tidy
-                // would rename only the source of the copy at that loop.
-                let count = g.nodes.len() as u32;
-                g.nodes.push(ALen(original));
-                let zero = g.node(Num(U256::ZERO));
-                let one = g.node(Num(U256::from(1)));
-                let dest = g.node(ANew(count, zero));
-                return Some(g.node(AIte(one, original, dest)));
+                return Some(g.take_snapshot(original));
             }
             _ => return None,
         }
