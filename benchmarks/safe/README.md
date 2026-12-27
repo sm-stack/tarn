@@ -28,10 +28,10 @@ gas is in the figures. **Bold** is the lowest of a row. The builds are
 
 | Osaka | original | IR, 200 | IR, 999999 | legacy, 200 | legacy, 999999 | Tarn |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| execTransaction, one signature short, reverts | 9857 | 10354 | 10103 | 10467 | 10287 | **8968** |
-| execTransaction, signatures out of order, reverts | 18685 | 18823 | 18523 | 19078 | 18826 | **17445** |
-| execTransaction, a stranger signs, reverts | 20937 | 21032 | 20719 | 21281 | 21017 | **19635** |
-| execTransaction, before setup, reverts | 26724 | 27211 | 26960 | 27253 | 27073 | **25993** |
+| execTransaction, one signature short, reverts | 9857 | 10354 | 10103 | 10467 | 10287 | **9068** |
+| execTransaction, signatures out of order, reverts | 18685 | 18823 | 18523 | 19078 | 18826 | **17545** |
+| execTransaction, a stranger signs, reverts | 20937 | 21032 | 20719 | 21281 | 21017 | **19735** |
+| execTransaction, before setup, reverts | 26724 | 27211 | 26960 | 27253 | 27073 | **26093** |
 | checkSignatures, 2 | 13663 | 13576 | 13427 | 13547 | 13367 | **12885** |
 | checkNSignatures, 1 | 5282 | 5147 | 5029 | 5306 | 5174 | **4852** |
 | getTransactionHash | 2056 | 2597 | 2417 | 2423 | 2297 | **1353** |
@@ -75,15 +75,15 @@ gas is in the figures. **Bold** is the lowest of a row. The builds are
 | setup, an owner twice, reverts | 51518 | 52372 | 51997 | 51930 | 51495 | **50578** |
 | setup, delegatecall to no code, reverts | 161713 | 162401 | 161885 | 161720 | 161201 | **159723** |
 | setup, delegatecall that fails, reverts | 162093 | 162639 | 162121 | 162069 | 161548 | **159986** |
-| execTransaction, ether, 1 signature | 29704 | 29908 | 29596 | 30448 | 30208 | **27987** |
-| execTransaction, ether, 2 signatures | 34802 | 34807 | 34464 | 35413 | 35125 | **32867** |
-| execTransaction, ether, 3 signatures | 39278 | 39084 | 38710 | 39756 | 39420 | **37125** |
-| execTransaction, ether, 4 signatures | 43737 | 43343 | 42938 | 44082 | 43698 | **41365** |
-| execTransaction, ether, 5 signatures | 48232 | 47640 | 47204 | 48444 | 48012 | **45642** |
-| execTransaction, 2 by eth_sign | 35150 | 35302 | 34923 | 35911 | 35623 | **33021** |
-| execTransaction, the sender signs | 26419 | 26666 | 26342 | 27178 | 26926 | **24818** |
-| execTransaction, 2 hashes approved before | 33724 | 33741 | 33374 | 34339 | 34003 | **31945** |
-| execTransaction, a hash not approved, reverts | 17504 | 17646 | 17340 | 17878 | 17602 | **16440** |
+| execTransaction, ether, 1 signature | 29704 | 29908 | 29596 | 30448 | 30208 | **28087** |
+| execTransaction, ether, 2 signatures | 34802 | 34807 | 34464 | 35413 | 35125 | **32967** |
+| execTransaction, ether, 3 signatures | 39278 | 39084 | 38710 | 39756 | 39420 | **37225** |
+| execTransaction, ether, 4 signatures | 43737 | 43343 | 42938 | 44082 | 43698 | **41465** |
+| execTransaction, ether, 5 signatures | 48232 | 47640 | 47204 | 48444 | 48012 | **45742** |
+| execTransaction, 2 by eth_sign | 35150 | 35302 | 34923 | 35911 | 35623 | **33121** |
+| execTransaction, the sender signs | 26419 | 26666 | 26342 | 27178 | 26926 | **24918** |
+| execTransaction, 2 hashes approved before | 33724 | 33741 | 33374 | 34339 | 34003 | **32045** |
+| execTransaction, a hash not approved, reverts | 17504 | 17646 | 17340 | 17878 | 17602 | **16540** |
 | enableModule | 29527 | 29249 | 29179 | 29267 | 29192 | **28731** |
 | getModulesPaginated, none | 3226 | 3668 | 3528 | 3312 | 3216 | **2863** |
 | enableModule, a second time, reverts | 2851 | 2859 | 2801 | 2861 | 2801 | **2593** |
@@ -98,10 +98,10 @@ gas is in the figures. **Bold** is the lowest of a row. The builds are
 | execTransactionFromModule, the call fails | 7598 | 7507 | 7428 | 7628 | 7560 | **7125** |
 | execTransactionFromModule, no module, reverts | 3205 | 3242 | 3151 | 3287 | 3209 | **2807** |
 | execTransactionFromModuleReturnData | 64545 | 63927 | 63848 | 64178 | 64107 | **63385** |
-| execTransaction, a contract signs | 33619 | 33125 | 32745 | 33979 | 33685 | **30643** |
+| execTransaction, a contract signs | 33619 | 33125 | 32745 | 33979 | 33685 | **30743** |
 | checkSignatures, a contract signs | 12662 | 12072 | 11886 | 12295 | 12109 | **10933** |
 | checkSignatures, other data, reverts | 3835 | 4016 | 3914 | 3888 | 3792 | **3643** |
-| execTransaction, a contract refuses, reverts | 17414 | 17046 | 16727 | 17532 | 17298 | **15148** |
+| execTransaction, a contract refuses, reverts | 17414 | 17046 | 16727 | 17532 | 17298 | **15248** |
 | fallback, without a handler | 2363 | 2883 | 2883 | **2342** | **2342** | 2845 |
 | setFallbackHandler | 23687 | 24139 | 24100 | 23721 | **23685** | 23692 |
 | fallback, to a handler | 5427 | 5950 | 5950 | **5410** | **5410** | 5970 |
@@ -110,30 +110,30 @@ gas is in the figures. **Bold** is the lowest of a row. The builds are
 | setGuard | 26836 | 27162 | 27108 | 26831 | 26771 | **26668** |
 | setGuard, none | **3757** | 4108 | 4081 | 3801 | 3765 | 3809 |
 | setGuard, no guard, reverts | 3649 | 4006 | 3937 | 3657 | 3597 | **3479** |
-| execTransaction, a token transfer | 58772 | 58786 | 58443 | 59383 | 59095 | **56834** |
-| execTransaction, 1,000 bytes of data | 51985 | 52106 | 51763 | 52596 | 52308 | **50018** |
-| execTransaction, a delegatecall | 50918 | 50898 | 50555 | 51529 | 51241 | **48971** |
-| execTransaction, changeThreshold | 31819 | 31737 | 31391 | 32296 | 32008 | **29523** |
-| execTransaction, the call fails, reverts | 25959 | 26103 | 25745 | 26572 | 26284 | **24036** |
-| execTransaction, the call fails, with safeTxGas | 27429 | 27481 | 27138 | 28037 | 27749 | **25493** |
-| execTransaction, too little gas, reverts | 22224 | 22302 | 21977 | 22763 | 22475 | **20741** |
-| execTransaction, with value | 34820 | 34825 | 34482 | 35431 | 35143 | **32885** |
-| execTransaction, refund in ether | 35388 | 35362 | 34986 | 36049 | 35725 | **33075** |
-| execTransaction, refund at the price of the block | 35388 | 35362 | 34986 | 36049 | 35725 | **33075** |
-| execTransaction, refund to the origin | 35413 | 35390 | 35014 | 36074 | 35750 | **33111** |
-| execTransaction, a refund that fails, reverts | 36079 | 36177 | 35786 | 36741 | 36417 | **33890** |
-| execTransaction, refund in a token | 69381 | 69351 | 68951 | 70030 | 69688 | **66914** |
-| execTransaction, refund in a token without answer | 69352 | 69313 | 68913 | 70002 | 69660 | **66877** |
-| execTransaction, with a guard | 75296 | 75030 | 74594 | 75588 | 75207 | **72449** |
-| execTransaction, the guard refuses, reverts | 35706 | 35229 | 34862 | 35695 | 35344 | **33532** |
-| runtime bytes | 23579 | **10429** | 15358 | 12167 | 16624 | 16452 |
+| execTransaction, a token transfer | 58772 | 58786 | 58443 | 59383 | 59095 | **56934** |
+| execTransaction, 1,000 bytes of data | 51985 | 52106 | 51763 | 52596 | 52308 | **50118** |
+| execTransaction, a delegatecall | 50918 | 50898 | 50555 | 51529 | 51241 | **49071** |
+| execTransaction, changeThreshold | 31819 | 31737 | 31391 | 32296 | 32008 | **29623** |
+| execTransaction, the call fails, reverts | 25959 | 26103 | 25745 | 26572 | 26284 | **24136** |
+| execTransaction, the call fails, with safeTxGas | 27429 | 27481 | 27138 | 28037 | 27749 | **25593** |
+| execTransaction, too little gas, reverts | 22224 | 22302 | 21977 | 22763 | 22475 | **20841** |
+| execTransaction, with value | 34820 | 34825 | 34482 | 35431 | 35143 | **32985** |
+| execTransaction, refund in ether | 35388 | 35362 | 34986 | 36049 | 35725 | **33188** |
+| execTransaction, refund at the price of the block | 35388 | 35362 | 34986 | 36049 | 35725 | **33188** |
+| execTransaction, refund to the origin | 35413 | 35390 | 35014 | 36074 | 35750 | **33224** |
+| execTransaction, a refund that fails, reverts | 36079 | 36177 | 35786 | 36741 | 36417 | **33986** |
+| execTransaction, refund in a token | 69381 | 69351 | 68951 | 70030 | 69688 | **67020** |
+| execTransaction, refund in a token without answer | 69352 | 69313 | 68913 | 70002 | 69660 | **66983** |
+| execTransaction, with a guard | 75296 | 75030 | 74594 | 75588 | 75207 | **72546** |
+| execTransaction, the guard refuses, reverts | 35706 | 35229 | 34862 | 35695 | 35344 | **33632** |
+| runtime bytes | 23579 | **10429** | 15358 | 12167 | 16624 | 16461 |
 
 Of the 98 calls Tarn is the lowest on 80 and loses on 18. Beside the code that
 is deployed it is lower on 82.
 
 - Every way through `execTransaction` that returns costs less than all five
-  builds: from 2.8% less for a token transfer to 6.4% where a contract signs.
-  Five signatures cost 3.3% less and one 5.4%: the gain is in what is done once.
+  builds: from 2.6% less for a token transfer to 6.1% where a contract signs.
+  Five signatures cost 3.1% less and one 5.1%: the gain is in what is done once.
   From three signatures to five a signature costs Tarn 4,259 gas, and 4,247 in
   the cheapest build of solc.
 - `getTransactionHash` costs 34% less and `encodeTransactionData` 45%, and a page
@@ -158,11 +158,19 @@ does, before the fallback runs. The log says so in the line `[dispatch]`. Main.l
 does not list its methods in another order for this: an order that changes gas
 is a defect of the compiler.
 
+### The nonce
+
+`execTransaction` reads `nonce` for the hash and once more to add one, as the
+original does. The second read stays in the code, for 100 gas. The compiler takes
+out a read that repeats another, but forgets what it knows of the storage where
+bytes are put together in memory, and between these two are the bytes that are
+hashed.
+
 ### Size
 
-The runtime has 16,452 bytes, 8,124 below the limit of EIP-170. The original has
+The runtime has 16,461 bytes, 8,115 below the limit of EIP-170. The original has
 23,579 bytes, 997 below it. solc 0.8.34 via IR with 200 runs is the smallest,
-by 6,023 bytes. Tarn is built for gas (`opt = "gas"`, 200 runs).
+by 6,032 bytes. Tarn is built for gas (`opt = "gas"`, 200 runs).
 
 ## What is proved
 
@@ -235,5 +243,5 @@ its peak. The audit takes eight minutes and 3.9 GB.
 
 | Proved file, as text | SHA-256 |
 | --- | --- |
-| out/Witness.hex | `056d8f3c75ff4f19cc2ba476b805b5b67524150f811b9ea30f10e8a14d149e90` |
-| out/Creation.hex | `629505f2d277693cf827e038791977221a91d712281024ea694eaf16ff57c06f` |
+| out/Witness.hex | `b12ce399d66d7bba16e8f4f8a28bafb1744ed18990b406c138721a77f8b59591` |
+| out/Creation.hex | `ea3c5bdfa2bff92dc7f3926e3e8295483f9859ab80f697f9ae1d261117a049c7` |

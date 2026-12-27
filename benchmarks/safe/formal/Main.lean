@@ -66,10 +66,6 @@ interface! ISignatureValidator {
   "isValidSignature(bytes,bytes)(bytes4)" view (data : CallBytes) (signature : CallBytes) : Bytes4
 }
 
-interface! Token {
-  "transfer(address,uint256)(bool)" (receiver : Address) (amount : U256) : Bool
-}
-
 def sender : View Address := do return Address.ofWord (← View.caller)
 def this : View Address := do return Address.ofWord (← View.address)
 
@@ -489,9 +485,9 @@ def setup (_owners : CallArray Address) (_threshold : U256) (to : Address) (data
 def execTransaction (to : Address) (value : U256) (data : CallBytes) (operation safeTxGas baseGas gasPrice : U256)
     (gasToken refundReceiver : Address) (signatures : CallBytes) : Tx Bool := do
   isOperation operation
-  let nonce ← S.nonce.get
-  let txHashData ← transactionData to value data operation safeTxGas baseGas gasPrice gasToken refundReceiver nonce
-  S.nonce.set (Word256.ofNat (wadd nonce.val 1))
+  let txHashData ← transactionData to value data operation safeTxGas baseGas gasPrice gasToken refundReceiver
+    (← S.nonce.get)
+  S.nonce.set (Word256.ofNat (wadd (← S.nonce.get).val 1))
   let txHash : Bytes32 := Word256.ofNat (← hashBytes txHashData)
   checkSignatures_ txHash txHashData signatures
   let guard ← getGuard
