@@ -346,6 +346,29 @@ fn arrays_that_may_share_memory_and_an_unread_word() {
     }
 }
 
+/// Of the arrays of one length in the arms of a turn, `GenArr` once gave a region
+/// to one of another arm, and once left that of an arm open past its join.
+#[test]
+fn arrays_of_one_length_in_the_arms_of_a_turn() {
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    // Arrange
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    fixture(dir, "tests/fixtures/control-arrays/arms");
+
+    // Act
+    let log = ends(dir, &["build", "-j", "1"], &[], true);
+    let tests = run(dir, &["test", "--fuzz", "200"]);
+
+    // Assert: the cheapest layout has the proof.
+    assert!(!log.contains("No proof of this layout") && log.contains("2 tamper checks passed"), "{log}");
+    assert!(!tests.contains("failed"), "{tests}");
+    // The state of the join is held with one region less, and is the same state.
+    let proof = fs::read_to_string(dir.join(".tarn/Artifact.lean")).unwrap();
+    let mut closed = proof.lines().filter_map(|line| line.split_once(": WordCopy.retire ")?.1.split_once(" = true")).map(|(claim, _)| claim.split(' ').collect::<Vec<_>>());
+    assert!(closed.any(|c| c[2] == c[3]), "{proof}");
+}
+
 /// `GenArr` refuses the cheapest layout of `handed` and proves the next one.
 /// If it proves both one day, this needs another source.
 #[test]

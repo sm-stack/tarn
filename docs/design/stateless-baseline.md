@@ -366,11 +366,35 @@ gas and 263 bytes in place of 770 and 233. A length that the checker does not
 know there is the likely reason, not a confirmed one. The same bytes are refused
 without the change of literal arrays. No benchmark has this shape.
 
-A second refusal of the generator is gone. Where a guard comes before an array and
-the project is a bundle, `GenArr`, which writes the proof and is not trusted, took the
-JUMPDEST where the guard lands for the one that marks the read of a word on the
-stack (`invalid forwarded read`). `tests/fixtures/control-arrays/guarded` now gets its
-cheapest bundle, for 7,156 gas over its two calls that return in place of 8,224.
+Four faults of what writes the proof are gone, three of `GenArr` and the last of the
+kernel of words. None of it is trusted, the bytes were right in each, and no rule of
+a checker changed:
+
+- A guard before an array, in a bundle. The JUMPDEST where the guard lands was
+  taken for the one that marks the read of a word on the stack (`invalid forwarded
+  read`). `tests/fixtures/control-arrays/guarded` now gets its cheapest bundle, for
+  7,156 gas over its two calls that return in place of 8,224.
+- Arrays of one length in the arms of a turn. A region was given to the first array
+  with none, also where that one is of another arm, or had a region that a join
+  dropped since. Each array has one place in the code that reserves it, and one
+  that another place reserves is now passed over.
+- An array in an arm of a turn while another region is open. The join drops the
+  region of that arm, and the proof still held the state with it. So the end of the
+  turn closed one region too few. Lean refused the proof as an internal error
+  (`E016`), or took over 4,096 MB to find that two layouts differ. The region is now
+  closed at the join. `tests/fixtures/control-arrays/arms` has this fault and the one
+  before it.
+- A word that a turn of a counted loop leaves and no turn reads. The kernel of
+  words had lost its node, so the word after the loop had no name.
+
+With the second and the last, Nitro hinted without `inline` and `frames` has a proof:
+5,008 bytes, 12,578,477 gas, 2.2% less than without `inline` alone. It was built with
+`inline = "never"`, for the size and the gas of the build without: expanding calls
+beside no list passes 4,096 MB. It was not audited, and its Forge suite did not run.
+
+One small kernel is still out of reach. With two arrays of one length in one turn
+the read after the loop can be refused (`GenArr/runF`, ADD), and the build takes a
+dearer layout.
 
 Each step keeps the candidate of today's settings in its search, so that no case
 above gets dearer. leanSPHINCS-160 has 18 bytes left under EIP-170. A changed byte in
