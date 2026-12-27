@@ -1,6 +1,5 @@
 name = "broadcaster"
 tarn_path = "../.."
-bounded_layout = true
 
 # Retain shared frames for the compact deployment. Remove this section to compete with inlining.
 [build]

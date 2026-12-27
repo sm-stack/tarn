@@ -256,11 +256,31 @@ The decrement and next-state computations can move where dependencies
 allow. A result can take its name in its current slot without an extra
 round trip to the top.
 
-For large nested loops, `bounded_layout = true` limits the search.
-It can keep the initial order, restore permutations by cycles and
-allow spills near the DUP limit. It can also miss a cheaper order.
+A bounded search keeps the initial order, restores permutations by
+cycles and allows spills near the DUP limit. It can miss a cheaper order,
+and on large nested loops it can find one that the full search does not.
 Inspect completed iterations before attributing a profile change to
 the cost of a turn.
+
+## The two searches of a stateless build
+
+`Scope` in [optimize.rs](../../src/project/optimize.rs) says how the trials of
+a search differ. A build runs the full search and then the bounded one on every
+form of the source, and `Candidate::rank` picks among all of them: gas, then
+bytes. The full search wins ties. A sum over the cases decides, so one case can
+cost more than under the other search.
+
+A trial ends at a limit on its work, which [effort.rs](../../src/effort.rs)
+counts: stack layouts and sums of bounds. The limit is a multiple of what the
+first development layout did, and at least a floor, which that one has itself.
+Three trials in a row past it end the search they belong to. `most` and
+`gives_up` in optimize.rs own the numbers. They count work so that neither the
+machine, the number of jobs nor the cache changes the bytes. The cache keeps
+that a trial ran past its limit, and no other failure.
+
+With more than `BUNDLE_FRAMES` frames and an array, a project starts as a bundle
+of relocatable frames. Its ordinary layout can exhaust the stack before it says
+that the code is too large. `[build] split = "never"` turns that off.
 
 ## Hash and call placement
 

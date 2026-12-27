@@ -2447,8 +2447,7 @@ def contract (cd : Call) : May (List Word) := kernel_do
   requireErr! x < 10 && !(x == 5), 0x11223344
   return [x * 2]
 "#,
-        r#"bounded_layout = true
-[[test]]
+        r#"[[test]]
 name = "zero turns"
 selector = "00000000"
 args = [0,0]

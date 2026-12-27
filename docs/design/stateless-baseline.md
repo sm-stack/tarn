@@ -120,26 +120,27 @@ that of the build and of the audit.
 
 ## Settings chosen by hand
 
-| Project | Split | Search | Frames | Cases |
-| --- | --- | --- | --- | --- |
-| Curve | | `bounded_layout` | | 13 bench |
-| Broadcaster | | `bounded_layout` | 3, `inline = "never"` | 1 bench |
-| Falcon-512 | | `bounded_layout` | | 1 bench |
-| Nitro hinted | 16 | `bounded_layout` | 16, `inline = "never"` | 5 test |
-| Nitro Jacobian | 16 | `bounded_layout` | 16, `inline = "never"` | 5 test |
-| Lighter | | `bounded_layout` | `inline = "never"` | 2 bench |
-| leanXMSS-160 | | | 2 | 2 bench, 33 test |
-| ML-DSA-44 | 16 | `bounded_layout` | `[]` | 2 bench |
-| leanSPHINCS-160 | | | 7 | 2 bench |
-| leanSPHINCS-144 | | | 5 | 2 bench |
-| Ziren | 32 | `bounded_layout` | 88, `inline = "never"`, `split`, `max_contracts` 5 | 1 bench |
-| Airbender | 32 | `bounded_layout` | 47, `split`, `max_contracts` 5 | 1 bench |
+| Project | Split | Frames | Cases |
+| --- | --- | --- | --- |
+| Curve | | | 13 bench |
+| Broadcaster | | 3, `inline = "never"` | 1 bench |
+| Falcon-512 | | | 1 bench |
+| Nitro hinted | 16 | 16, `inline = "never"` | 5 test |
+| Nitro Jacobian | 16 | 16, `inline = "never"` | 5 test |
+| Lighter | | `inline = "never"` | 2 bench |
+| leanXMSS-160 | | 2 | 2 bench, 33 test |
+| ML-DSA-44 | 16 | `[]` | 2 bench |
+| leanSPHINCS-160 | | 7 | 2 bench |
+| leanSPHINCS-144 | | 5 | 2 bench |
+| Ziren | 32 | 88, `inline = "never"`, `split`, `max_contracts` 5 | 1 bench |
+| Airbender | 32 | 47, `split`, `max_contracts` 5 | 1 bench |
 
 "Split" is `proof_split_segments`. At the time of the figures every project but ML-DSA
 also set `kernel_seconds`, from 8 to 300, and five set `max_heartbeats`. Both keys
-are [gone](#the-limit-of-the-kernel). `optimizer_runs` is 10,000 in most, 1,000 in
-Lighter, 1,000,000 in leanXMSS and the default 200 in Broadcaster and Falcon. It
-says what a user wants, as solc's option does, and stays.
+are [gone](#the-limit-of-the-kernel). All but leanXMSS and the two leanSPHINCS had
+`bounded_layout` too, which is [gone](#the-two-searches) as well. `optimizer_runs`
+is 10,000 in most, 1,000 in Lighter, 1,000,000 in leanXMSS and the default 200 in
+Broadcaster and Falcon. It says what a user wants, as solc's option does, and stays.
 
 No project uses `opt`, `@[impl]`, `max_module_bytes`, `max_proof_weight` or
 `refine`. Falcon's external ROM is a Make target beside its default build.
@@ -152,7 +153,7 @@ The split was not removed from Airbender. Only the copies under [Proofs of the c
 | Setting removed | Project | Runtime | Gas | Build |
 | --- | --- | ---: | ---: | ---: |
 | Split, and the limits of that time | Curve, Nitro (both), Falcon, Broadcaster, Lighter, leanXMSS, leanSPHINCS-160, ML-DSA, Ziren | same bytes | same | similar |
-| `bounded_layout` | Curve | 2,272 → 2,280 | 35,626 → 35,704 | 13 → 31 s |
+| The bounded search | Curve | 2,272 → 2,280 | 35,626 → 35,704 | 13 → 31 s |
 | | Falcon-512 | 4,675 → 4,758 | 827,495 → 836,563 | 84 → 158 s |
 | | Broadcaster | 3,638 → 3,640 | 191,850 → 191,858 | 119 → 321 s |
 | | Lighter | 10,281 → 10,909 | 708,320 → 711,626 | 40 → 36 s |
@@ -195,13 +196,42 @@ With `frames = "auto"` and no `inline`, every build costs more gas or fails:
 | --- | --- | ---: | --- |
 | Nitro hinted without `inline` | proved in 82 s | 2,136 MB | 4,796 bytes, 12,859,968 |
 | Nitro hinted without `inline` and `frames` | **refused**: a loop of `contract.entry` has an MSTORE that `GenArr` does not prove | | 5,008 bytes, 12,578,477 |
-| Nitro Jacobian without `bounded_layout` | proved in 88 s | 2,137 MB | 4,813 bytes, 26,954,281 |
+| Nitro Jacobian with the full search | proved in 88 s | 2,137 MB | 4,813 bytes, 26,954,281 |
 | Airbender, no `store` or `stageQuery` ³ | proved in 390 s | 2,316 MB | 43,443 bytes, 3,054,527 |
 | Ziren with `if` | proved in 529 s | 2,409 MB | 48,388 bytes, 9,542,444 |
 
 ³ With `roots` bound below the `if`, which gives the bytes of today's source.
 
 None of these copies was audited or ran its Forge suite.
+
+### The two searches
+
+`bounded_layout` ran the bounded search in place of the full one. The table above
+has what each project loses or gains without it: neither search is better
+everywhere. Every build now runs [both](layout.md#the-two-searches-of-a-stateless-build)
+and takes the cheapest, so no project has to choose. Of the projects above only
+Nitro Jacobian has other bytes since, those of the full search. leanSPHINCS-144
+was not built for this.
+
+Without a cache a build takes longer. In seconds, with `--opt-jobs 2` and beside
+other work:
+
+| Project | One search | Both |
+| --- | ---: | ---: |
+| Curve | 3 | 11 |
+| Lighter | 3 | 5 |
+| ML-DSA-44 | 33 | 130 |
+| Falcon-512 | 61 | 159 |
+| Nitro hinted | 12 | 75 |
+| Nitro Jacobian | 52 | 204 |
+| Broadcaster | 92 | 262 |
+| leanXMSS-160 | 16 | 24 |
+| leanSPHINCS-160 | 62 | 66 |
+| Ziren | 234 | 246 |
+| Airbender | 463 | 442 |
+
+Ziren and Airbender start as a bundle by their number of frames, as they did with
+the key, and other searches run only where no bundle is found.
 
 ## Source written for the compiler
 
@@ -238,12 +268,12 @@ as well, and a pull request logs the peak of `tarn check` for each benchmark.
    no analysis replaces: Falcon loses 2.1% and ML-DSA 1.6% without them. The table
    is called `[[profile]]` now. A build says so where it ranks by the tests that return
    and warns where it has neither. The ranking is the same as before.
-3. **Search (`U9c`).** Always try the bounded candidates, then the full search within a
-   fixed count of trials, and rank both. Bounded alone would keep Nitro Jacobian
-   0.8% dearer. The full search alone loses gas in five of the seven that finish
-   and did not finish in Ziren. The same setting also starts the partition of a
-   project with more than 32 frames, which has to follow from the graph instead.
-   The 6 gas that a shared sum costs Broadcaster belong here as well.
+3. **Search (`U9c`).** Done, [above](#the-two-searches). Every build ranks the full search
+   and the bounded one together, each trial within a limit on its work, and the number
+   of frames starts the partition of a large project. Bounded alone would keep Nitro
+   Jacobian 0.8% dearer. The full search alone loses gas in five of the seven that
+   finish and did not finish in Ziren. What is left is the 6 gas that a shared sum
+   costs Broadcaster.
 4. **Array order (`U9e`).** None of the three workarounds is needed to build or to prove
    any more. Without its two Airbender gets 3,124 gas cheaper. That of Ziren still
    saves 428 gas of 9.5 million, and that cost is the work left.
