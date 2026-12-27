@@ -287,7 +287,11 @@ refused where the entry reads the array's first word (`GenArr/runF`, MLOAD). In
 `tests/fixtures/control-arrays/handed` the build then takes the next one, for 922
 gas and 263 bytes in place of 770 and 233. A length that the checker does not
 know there is the likely reason, not a confirmed one. The same bytes are refused
-without the change of literal arrays. No benchmark has this shape.
+without the change of literal arrays. No benchmark has this shape. A second gap
+is of the same kind: where a guard comes before an array and the project is a
+bundle, `CheckLayout` can refuse the read of a word whose store the layout left
+out (`invalid forwarded read`). None of the 77 projects meets it. In a chain of 33
+frames made for a test the next layout cost 6.5% more gas.
 
 Each step keeps the candidate of today's settings in its search, so that no case
 above gets dearer. leanSPHINCS-160 has 18 bytes left under EIP-170. A changed byte in

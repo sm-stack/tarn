@@ -173,9 +173,9 @@ fn prune_parts(names: &[String]) -> Result<()> {
 }
 
 /// Whether a proof may depend on the file of a build, by its name. What only
-/// deploys or describes the bytes is not there before they have a proof.
+/// deploys, describes or prices the bytes is no part of one.
 pub(super) fn proof_reads(name: &str) -> bool {
-    ![".sol", ".abi.json", ".creation.hex", ".spans", ".unverified"].iter().any(|ext| name.ends_with(ext))
+    ![".sol", ".abi.json", ".creation.hex", ".spans", ".unverified", ".costs.json"].iter().any(|ext| name.ends_with(ext))
 }
 
 impl Project {

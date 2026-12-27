@@ -6,8 +6,12 @@ use std::{collections::BTreeMap, fs, path::Path, process::Command};
 
 static LAKE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+#[path = "project/costs.rs"]
+mod costs;
 #[path = "regression/budget.rs"]
 mod budget;
+#[path = "regression/gate.rs"]
+mod gate;
 use budget::{limit, Budget};
 
 #[derive(Deserialize)]
@@ -93,8 +97,8 @@ fn gas_ratchet_and_foundry() {
         let dir = tmp.path();
         fixture(dir, &name);
         run(dir, &["build", "--fast", "--verify-ir", "-j", "1"]);
-        let profile = run(dir, &["test", "--profile"]);
-        budget::check(&name, &profile, expected);
+        budget::check(&name, &budget::load(&budget::base(dir)).unwrap(), expected);
+        run(dir, &["test", "--profile"]);
         if name == "tests/fixtures/mixed-returns" {
             fs::create_dir(dir.join("test")).unwrap();
             for file in ["test/Mixed.t.sol", "foundry.toml"] {
@@ -507,4 +511,83 @@ fn checked_multiply_does_not_leak_into_sibling_selector() {
     let (b, control) = panel("control");
     assert!(a.abs_diff(b) <= 20, "root costs {a} and {b}");
     assert!(guarded < 680 && control < 500, "sizes {guarded} and {control}");
+}
+
+/// A source with `n` frames and an array, a case that its profile leaves out
+/// and, with `cap`, one that needs a satellite.
+fn chain(dir: &Path, n: u64, cap: bool) {
+    let mut source = "import Tarn.Prelude\nopen Tarn Tarn.Prelude\n".to_owned();
+    let mut calls = String::new();
+    let apply = |i: u64, x: U256| (x.wrapping_add(U256::from(i))).wrapping_mul(x.wrapping_add(U256::from(i + n))).wrapping_add(U256::from(i));
+    let mut y = U256::from(5);
+    for i in 0..4 {
+        y = y.wrapping_mul(U256::from(3)).wrapping_add(U256::from(i));
+    }
+    for i in 1..=n {
+        source += &format!("@[internal] def f{i} (x : Word) : Word := (x + {i}) * (x + {}) + {i}\n", i + n);
+        calls += &format!("  y := f{i} y\n");
+        y = apply(i, y);
+    }
+    source += "def walk (cd : Call) : May (List Word) := kernel_do\n  let mut a := zeros 2\n  a[0] := cd 0\n  \
+        let mut y := a[0]!\n  for i in [0:4] do\n    y := y * 3 + i\n";
+    source += &(calls + "  return [y]\n");
+    let limits = if cap { "max_proof_weight = 400\nmax_contracts = 2\n" } else { "" };
+    let manifest = format!(
+        "name = \"walk\"\nentry = \"walk\"\ntarn_path = \"{}\"\n[build]\ninline = \"never\"\n{limits}[[profile]]\nname = \"hot\"\nargs = [2]\nweight = 9\n\
+         [[test]]\nname = \"outside\"\nargs = [5]\nreturns = [\"{y}\"]\n", env!("CARGO_MANIFEST_DIR"));
+    fs::create_dir_all(dir.join("src")).unwrap();
+    fs::write(dir.join("src/Main.lean"), source).unwrap();
+    fs::write(dir.join("Tarn.toml"), manifest).unwrap();
+}
+
+/// With 33 frames the search of a set starts as a bundle and ends there, with
+/// 32 it goes through every layout first. Both record what a case outside of
+/// the profile costs, and the gate reads it.
+#[test]
+fn the_costs_of_every_case_on_both_sides_of_the_frame_limit() {
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let build = |n: u64, cap: bool| {
+        // Arrange
+        let tmp = tempfile::tempdir().unwrap();
+        chain(tmp.path(), n, cap);
+        // Act
+        let log = ends(tmp.path(), &["build", "--no-verify", "-j", "1"], &[("TARN_BUILD_TRACE", "1")], true);
+        (log, budget::load(&tmp.path().join(".tarn/out/walk")).unwrap())
+    };
+    let runs = [build(32, true), build(33, true), build(33, false)];
+
+    // Assert
+    for ((log, plans), (searched, satellites)) in runs.iter().zip([(true, 1), (false, 1), (true, 0)]) {
+        let costs = &plans.plans[plans.taken];
+        assert_eq!(log.contains("Export · "), searched, "{log}");
+        assert_eq!((costs.satellites.len(), plans.uncalled.len()), (satellites, 0), "{log}");
+        let weights: Vec<_> = costs.cases.iter().map(|(id, call)| (id.as_str(), call.weight)).collect();
+        assert_eq!(weights, [("profile/hot", 9), ("test/outside", 0)]);
+        assert!(costs.cases.values().all(|call| matches!(call.ran, costs::Ran::Returned(gas) if gas > 0)), "{costs:?}");
+        assert!(costs.deploy.unwrap() > 200 * (costs.bytes + costs.satellites.iter().sum::<usize>()) as u64);
+    }
+    // One contract in place of two is dearer nowhere, two are on each path.
+    let [_, (_, two), (_, one)] = runs.map(|(log, mut plans)| (log, plans.plans.swap_remove(plans.taken)));
+    assert_eq!(gate::against(&one, &two), ["its bytes have no proof"]);
+    let why = gate::against(&two, &one);
+    assert_eq!(why.len(), 3, "{why:?}");
+    assert!(why[1].starts_with("profile/hot: ") && why[2].starts_with("test/outside: ") && why[2].contains(" gas (+"), "{why:?}");
+}
+
+/// The gate by hand, for a change that takes a setting away: the directories
+/// of two builds with their proofs, `TARN_BEFORE=<dir> TARN_AFTER=<dir>`.
+#[test]
+#[ignore = "compares two builds that TARN_BEFORE and TARN_AFTER name"]
+fn one_build_may_stand_for_another() {
+    let [before, after] = ["TARN_BEFORE", "TARN_AFTER"].map(|name| {
+        let dir = std::env::var(name).unwrap_or_else(|_| panic!("{name} names no project"));
+        budget::load(&budget::base(Path::new(&dir))).unwrap()
+    });
+    for (label, plans) in [("before", &before), ("after", &after)] {
+        let costs = &plans.plans[plans.taken];
+        println!("{label} · {} B · satellites {:?} · ROM {:?} · deployment gas {:?}", costs.bytes, costs.satellites, costs.rom, costs.deploy);
+        println!("  no case calls {:?}", plans.uncalled);
+    }
+    let why = gate::against(&after.plans[after.taken], &before.plans[before.taken]);
+    assert!(why.is_empty(), "{}", why.join("\n"));
 }

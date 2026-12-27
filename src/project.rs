@@ -8,6 +8,7 @@ mod cases;
 mod cli;
 mod clone;
 mod closure;
+mod costs;
 mod deploy;
 mod diag;
 mod doctor;

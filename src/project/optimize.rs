@@ -5,7 +5,9 @@ use std::sync::{Arc, Condvar, Mutex};
 use tarn::effort::Effort;
 
 mod ranking;
+mod record;
 use ranking::{merge, Layout, Ranking, Report};
+use record::Record;
 pub(super) use ranking::UNVERIFIED;
 
 const TRIAL_PREFIX: &str = "TARN_TRIAL_DIAG:";
@@ -1603,9 +1605,70 @@ impl Project {
     fn compete(&self, fast: bool, runs: u64, stats: &mut Trials, start: std::time::Instant) -> Result<Ranking> {
         // The last of the manifest that a trial would trip over.
         self.resolve_cases("Export").map_err(|e| diag::Failure::new(diag::Class::Config, e.to_string()))?;
+        self.compete_in(&self.plan(Form::Plain), fast, runs, stats, start)
+    }
+
+    /// Start as a bundle where the plain export of one set has many frames.
+    /// None where the ordinary search of that set has to run, since its object
+    /// fits or no cut was found.
+    fn bundle_first(&self, set: &ExportPlan, fast: bool, runs: u64, stats: &mut Trials, tmp: &Path) -> Result<Option<(split::Partition, PathBuf)>> {
+        let module = set.module();
+        let frames = fs::read_to_string(format!("{module}.frames"))?.lines().count();
+        let input = format!("{module}.graph");
+        if !self.build.can_split() || frames <= BUNDLE_FRAMES || !crate::read_graph(&input).graph.has_arrays() {
+            return Ok(None);
+        }
+        let library = (!self.no_cache).then(|| cache::Key::library(self)).transpose()?;
+        let auto_inline = !fast && self.build.auto_inline();
+        let mut seeds = vec![("bounded", "--simplify 0".to_owned())];
+        let mut limit = most(None);
+        while let Some((label, extra)) = seeds.pop() {
+            let out = tmp.join(label);
+            let spec = Spec::new(limit).and(&format!("--turns {MODEL_TURNS} {BOUNDED_OBJECTS} {extra}"));
+            let path = out.join("code");
+            let layout = cache::layout(&Job::new(&input, &out, spec), library.as_ref()).and_then(|_| {
+                path.with_extension("obj").exists().then_some(()).ok_or_else(|| refusal("layout", "objects", "no layout object").into())
+            });
+            if stats.record("bounded layout", layout)?.is_none() {
+                // Some loops need the non-branching turn layout.
+                if label == "bounded" {
+                    seeds.push(("linear", format!("{FAST} --turn-jumps 0 --places 32")));
+                }
+                continue;
+            }
+            limit = most(Some(work(&out)?));
+            let objects = fs::read(path.with_extension("obj"))?;
+            if !self.build.exceeds(&path, &objects)? {
+                break;
+            }
+            let partition = split::partition(&path, &objects, self, module, runs, auto_inline, None);
+            if let Some(bundle) = stats.record("bounded partition", partition)? {
+                return Ok(Some((bundle, path)));
+            }
+            if label == "bounded" || label == "linear" {
+                let pilot = split::pilot_hot(&path, &objects, self, runs);
+                if let Some(hot) = stats.record("split profile", pilot)? {
+                    if !hot.is_empty() {
+                        println!("  Profiling only · hot frames {hot:?}");
+                        let mut flags = format!("{INLINE_OBJECTS} --lanes 1 --deep-hot 1");
+                        for id in hot {
+                            flags.push_str(&format!(" --hot-frame {id}"));
+                        }
+                        seeds.push(("hot", flags));
+                    }
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    /// The layouts of one set of frames, that of the plain export `set`. A
+    /// bundle found first ends this search and says nothing of another set:
+    /// the count of frames is of this one alone.
+    fn compete_in(&self, set: &ExportPlan, fast: bool, runs: u64, stats: &mut Trials, start: std::time::Instant) -> Result<Ranking> {
         let library = (!self.no_cache).then(|| cache::Key::library(self)).transpose()?;
         let layout_cache = library.as_ref();
-        let mut forms = vec![self.plan(Form::Plain)];
+        let mut forms = vec![set.clone()];
         let names = fs::read_to_string("Export.frames")?;
         let diag = env::var("TARN_OPT_DIAG").as_deref() == Ok("1");
         let trace = env::var_os("TARN_BUILD_TRACE").is_some();
@@ -1616,49 +1679,8 @@ impl Project {
         let tmp = tempfile::tempdir_in(".")?;
         // Try relocatable frames first where there are many. Only take this
         // shortcut if the resulting object actually needs partitioning.
-        if self.build.can_split()
-            && names.lines().count() > BUNDLE_FRAMES
-            && crate::read_graph("Export.graph").graph.has_arrays()
-        {
-            let mut seeds = vec![("bounded", "--simplify 0".to_owned())];
-            let mut limit = most(None);
-            while let Some((label, extra)) = seeds.pop() {
-                let out = tmp.path().join(label);
-                let spec = Spec::new(limit).and(&format!("--turns {MODEL_TURNS} {BOUNDED_OBJECTS} {extra}"));
-                let path = out.join("code");
-                let layout = cache::layout(&Job::new("Export.graph", &out, spec), layout_cache).and_then(|_| {
-                    path.with_extension("obj").exists().then_some(()).ok_or_else(|| refusal("layout", "objects", "no layout object").into())
-                });
-                if stats.record("bounded layout", layout)?.is_none() {
-                    // Some loops need the non-branching turn layout.
-                    if label == "bounded" {
-                        seeds.push(("linear", format!("{FAST} --turn-jumps 0 --places 32")));
-                    }
-                    continue;
-                }
-                limit = most(Some(work(&out)?));
-                let objects = fs::read(path.with_extension("obj"))?;
-                if !self.build.exceeds(&path, &objects)? {
-                    break;
-                }
-                let partition = split::partition(&path, &objects, self, "Export", runs, auto_inline, None);
-                if let Some(bundle) = stats.record("bounded partition", partition)? {
-                    return self.choose_partition(stats, bundle, fast, path, tmp, runs);
-                }
-                if label == "bounded" || label == "linear" {
-                    let pilot = split::pilot_hot(&path, &objects, self, runs);
-                    if let Some(hot) = stats.record("split profile", pilot)? {
-                        if !hot.is_empty() {
-                            println!("  Profiling only · hot frames {hot:?}");
-                            let mut flags = format!("{INLINE_OBJECTS} --lanes 1 --deep-hot 1");
-                            for id in hot {
-                                flags.push_str(&format!(" --hot-frame {id}"));
-                            }
-                            seeds.push(("hot", flags));
-                        }
-                    }
-                }
-            }
+        if let Some((bundle, path)) = self.bundle_first(set, fast, runs, stats, tmp.path())? {
+            return self.choose_partition(stats, bundle, fast, path, tmp, runs);
         }
         // By `Scope::bounded`.
         let mut kept = [Kept::default(), Kept::default()];
@@ -1678,7 +1700,7 @@ impl Project {
                     .lines()
                     .any(|line| line.split_whitespace().nth(1) == Some("impl")));
         if compete {
-            let plan = self.plan(Form::Refined);
+            let plan = set.with(Form::Refined);
             let refined = self.export(&plan).map(String::from).map_err(told);
             reuse::note(&self.plans, &plan, &refined);
             if stats.record("library refinement", refined)?.is_some() {

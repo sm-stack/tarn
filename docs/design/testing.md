@@ -126,6 +126,39 @@ it out, and `TARN_BUILD_TRACE=1` prints the message as it came.
 `a_refused_witness_names_its_frame_and_line` edits the plan of a satellite and
 of Main and looks for the function and the line.
 
+## What a setting is worth
+
+The price of the workload ranks the layouts. It is a sum, so one case can get
+dearer while it falls, and a `[[test]]` beside a `[[profile]]` is in no sum. To
+take a setting out of a manifest asks for more: no case may cost more. A build
+leaves what that needs in `.tarn/out/<name>.costs.json`
+([costs.rs](../../src/project/costs.rs)): for the cheapest layout of each plan and
+for the one taken, the gas of every `[[test]]` and `[[profile]]`, the bytes of each
+contract, the gas of deployment and whether a proof was refused. It is written
+after the search and changes nothing that the search chose. The record is of the
+manifest that the build read. `--proof-only` does not run the cases again.
+
+[gate.rs](../../src/regression/gate.rs) compares two builds. It fails where
+
+- a case returned and costs any more, or reverted and costs over 16 more;
+- a case halted, answered wrongly or is missing in either build. It has no gas in
+  the record, and never a zero;
+- a case has another input under the same name, or there is no case at all;
+- the bytes of the later build have no proof.
+
+It says nothing of a path that no case takes. The methods that no case calls are
+under `uncalled`. Sizes, satellites and deployment are printed and not held to
+anything. Build both projects with their proofs, then
+
+```sh
+TARN_BEFORE=<dir> TARN_AFTER=<dir> cargo test --release --test regression -- \
+  --ignored --exact one_build_may_stand_for_another --nocapture
+```
+
+`gas_ratchet_and_foundry` holds its projects to `src/regression/gas.json` by the
+same record. `the_costs_of_every_case_on_both_sides_of_the_frame_limit` builds 32
+and 33 frames.
+
 ## Proof and cache regressions
 
 - `cached_build_and_proof_replay` distinguishes reused build products

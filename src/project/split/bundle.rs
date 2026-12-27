@@ -68,7 +68,16 @@ impl Bundle {
 
     /// The bytes of Main and of every satellite.
     pub fn bytes(&self) -> usize {
-        self.main.code.len() + self.satellites.iter().map(|m| m.code.len()).sum::<usize>()
+        self.main.code.len() + self.sizes().iter().sum::<usize>()
+    }
+
+    /// The bytes of each satellite.
+    pub fn sizes(&self) -> Vec<usize> {
+        self.satellites.iter().map(|m| m.code.len()).collect()
+    }
+
+    pub fn main(&self) -> &[u8] {
+        &self.main.code
     }
 
     pub fn load(dir: &str, code: &[u8]) -> Result<Option<Self>> {

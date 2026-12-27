@@ -4,18 +4,20 @@ use ruint::aliases::U256;
 use sha2::{Digest, Sha256};
 use std::{env, fs, path::Path, process::Command};
 
+#[path = "costs.rs"]
+mod costs;
 #[path = "../regression/budget.rs"]
 mod budget;
 mod lifecycle;
 mod security;
 
 // The fast-build ratchet in make test intentionally skips PGO.
-fn optimized_budget(name: &str, profile: &str) {
+fn optimized_budget(name: &str, dir: &Path) {
     let budgets: serde_json::Value =
         serde_json::from_str(include_str!("../regression/gas.json")).unwrap();
     budget::check(
         name,
-        profile,
+        &budget::load(&budget::base(dir)).unwrap(),
         serde_json::from_value(budgets["optimized"][name].clone()).unwrap(),
     );
 }
@@ -3417,7 +3419,8 @@ fn highlevel_frontend() {
         }
         if subdir != "refinement" {
             let name = format!("examples/highlevel/{subdir}");
-            optimized_budget(name.trim_end_matches('/'), &tarn(&dir, &["test", "--profile"], true));
+            optimized_budget(name.trim_end_matches('/'), &dir);
+            tarn(&dir, &["test", "--profile"], true);
         }
         // Refresh the proof when a previous run built different bytes.
         tarn(&dir, &["build", "--proof-only"], true);
@@ -3558,7 +3561,7 @@ fn highlevel_types() {
         assert!(audit.contains("Axioms [propext, Quot.sound]"), "{audit}");
         assert!(audit.contains("kernel replay passed"), "{audit}");
         if name == "pair" {
-            optimized_budget("tests/fixtures/typed-abi/pair", &profile);
+            optimized_budget("tests/fixtures/typed-abi/pair", dir);
         }
         match name {
             "standalone" => assert!(audit.contains("(next.asWords cd.toCall)"), "{audit}"),
@@ -4124,7 +4127,8 @@ fn highlevel_returns() {
     run(&["check"]);
     run(&["test", "--fuzz", "60"]);
     run(&["build", "--no-verify", "-j", "1"]);
-    optimized_budget("tests/fixtures/mixed-returns", &run(&["test", "--profile"]));
+    run(&["test", "--profile"]);
+    optimized_budget("tests/fixtures/mixed-returns", dir);
     let audit = run(&["audit"]);
     assert!(audit.contains("contract.entry.response cd"), "{audit}");
     assert!(audit
