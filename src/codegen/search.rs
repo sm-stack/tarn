@@ -28,9 +28,12 @@ pub(super) struct Search {
 
 impl Search {
     pub(super) fn reset(&mut self, start: &[u32]) {
-        // Do not repeatedly clear a rare deep search's oversized table.
+        // Do not repeatedly clear a rare deep search's oversized table. The
+        // buffers stay: to clear them costs nothing, and each one that is
+        // given back and grown again can stay in the allocator of macOS, some
+        // gigabytes in a build of many deep searches.
         if self.seen.capacity() > 16384 {
-            *self = Self::default();
+            self.seen = HashTable::default();
         }
         self.words.clear();
         self.nodes.clear();

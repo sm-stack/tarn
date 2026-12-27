@@ -141,7 +141,9 @@ The stack search represents a stack as an ordered list of value names.
 Several slots can hold the same value. Two identical stacks reached at
 different costs need only the best applicable continuation.
 
-The breadth-first search stores stacks in an append-only buffer.
+The breadth-first search stores stacks in an append-only buffer, which the next
+search uses again. A buffer that each deep search gave back and grew anew took
+a build of 1.3 GB to 4.2 GB, on macOS, with 40 MB of it in use.
 A hash table indexes states. Traversal order comes from the search,
 so table iteration cannot silently choose between tied programs.
 
