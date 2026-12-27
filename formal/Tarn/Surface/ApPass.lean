@@ -944,6 +944,10 @@ def wordId : E → Option Nat
   | .var i => some i
   | _ => none
 
+def seedWord : Val → Option Nat
+  | .w e => wordId e
+  | _ => none
+
 def locate (i : Nat) : List (Option Nat) → Nat → Option Nat
   | [], _ => none
   | a :: as, d => if a == some i then some d else locate i as (d+1)
@@ -962,6 +966,24 @@ theorem fromState (r s : Nat) (seed : List Val) (d i j : Nat)
       simp only [List.map_cons,arrayId,locate,beq_iff_eq,Option.some.injEq] at h
       split at h
       · subst k; cases h; exact Sum.inr.inj (List.cons.inj e).1
+      · exact ih _ (List.cons.inj e).2 h
+
+theorem fromStateWord (r s : Nat) (seed : List Val) (d i j : Nat)
+    (e : readSlots μ cd s (kinds seed) d x = results μ cd r seed y.1 y.2)
+    (h : locate i (seed.map seedWord) d = some j) : val x.1 j = val y.1 i := by
+  induction seed generalizing d with
+  | nil => contradiction
+  | cons v vs ih =>
+    cases v with
+    | a =>
+      simp [locate,seedWord] at h
+      exact ih _ (List.cons.inj e).2 h
+    | w u =>
+      simp only [List.map_cons,seedWord,locate,beq_iff_eq] at h
+      split at h
+      · rename_i he
+        have eq : u = .var i := by cases u <;> simp_all [wordId]
+        subst u; cases h; exact Sum.inl.inj (List.cons.inj e).1
       · exact ih _ (List.cons.inj e).2 h
 
 theorem fromWords (c : Trie Nat) (r i j : Nat) (es : List E) (d : Nat) (w : Trie Nat)
@@ -1005,17 +1027,21 @@ structure Arm where
   ca : List Nat
   body : Ap
 
+-- The arm runs once at most, so what starts in the state is read there. It
+-- is not handed over a second time.
 def arm (base : Nat) (ks : List Bool) (seed : List Val) (n : E) (p : Ap) : Arm :=
   let ws := words p
   let ars := Thin.reads p
   let roots := seed.map arrayId
-  let cw := ((List.range base).filter fun i => ws.contains (some i)).map E.var
+  let held := seed.map seedWord
+  let cw := ((List.range base).filter fun i => ws.contains (some i) && !held.contains (some i)).map E.var
   let ca := (List.range base).filter fun i => ars.contains i && !roots.contains (some i)
   ⟨base,seed,ks,if ks.isEmpty && cw.isEmpty then [n] else cw,ca,p⟩
 
 def Arm.map (l : Arm) : Map :=
   let k := l.ks.length
-  ⟨fun i => if i < l.base then locate i (l.cw.map wordId) k else none,
+  ⟨fun i => if i < l.base then locate i (l.seed.map seedWord) 0 <|>
+       locate i (l.cw.map wordId) k else none,
    fun i => if i < l.base then locate i (l.seed.map arrayId) 0 <|>
        locate i (l.ca.map some) (k+l.cw.length) else none, false⟩
 
@@ -1040,11 +1066,22 @@ theorem Arm.agree (l : Arm) {z : Frame} (r) (hk : kinds l.seed = l.ks)
     simp only [map] at e
     split at e
     · rename_i hi
-      obtain ⟨hj,he⟩ := fromWords μ cd x.1 r i j l.cw l.ks.length .nil e
-      have eq := (outside l.ks 0 (wordsOf _ v) (arrsOf _ v) cap j (.inr (by omega))).1
-      unfold bindS val
-      rw [eq, (hx i hi).1.symm]
-      exact he
+      have hz' : val z.1 i = val y.1 i := (hz.agree r).w i i (by simp [low,hi])
+      cases h : locate i (l.seed.map seedWord) 0 with
+      | some k =>
+        rw [h] at e
+        have ej : k = j := Option.some.inj e
+        subst k
+        apply Eq.trans _ hz'
+        apply fromStateWord μ cd r 1 l.seed 0 i j _ h
+        rw [hk,readState,← hk,tuplePack]
+      | none =>
+        rw [h] at e
+        obtain ⟨hj,he⟩ := fromWords μ cd x.1 r i j l.cw l.ks.length .nil e
+        have eq := (outside l.ks 0 (wordsOf _ v) (arrsOf _ v) cap j (.inr (by omega))).1
+        unfold bindS val
+        rw [eq, (hx i hi).1.symm]
+        exact he
     · contradiction
   · intro i j e
     simp only [map] at e

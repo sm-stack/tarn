@@ -21,7 +21,7 @@ the reader in [ApPass](../../formal/Tarn/Surface/ApPass.lean).
 | `Read.Program` | 194 | Frame ordering, slot erasure and term reifiers |
 | `Read.Link` | 1,052 | Equations for the source and retained helpers |
 | `Read.Driver` | 618 | Literal checks, commands and outcome theorems |
-| `ApPass` | 2,010 | Pure scheduling, capture thinning and proofs |
+| `ApPass` | 2,050 | Pure scheduling, capture thinning and proofs |
 
 On the DX-9B base, `Do.lean` had 2,585 lines and the six `Read/`
 modules had 5,236. DX-9C reduces them to 638 and 4,941 lines
@@ -369,6 +369,10 @@ back to the caller. `Ap.thin` removes unused array captures from wide
 loops and redirects reads in the turn. It leaves local slot numbers
 alone. If a write could overwrite the capture interval or a read would
 change meaning, it keeps the original layout.
+
+An `if` that changes an array becomes a loop of one turn at most (`guardArms`).
+What its state starts from, a word or an array, is read in the state and is no
+capture. That holds for one turn only: a loop of more has changed it by then.
 
 For an entry with a wide loop, the driver runs `Ap.thin` on `f.beforeThin`.
 The kernel checks
