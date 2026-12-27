@@ -30,8 +30,8 @@
 # check-morpho-code, check-morpho-proof  the same in two steps, for the job
 #         that skips the second where nothing it reads has changed, and for
 #         a pull request that does not touch the benchmark.
-# check-safe  the build and the proofs of benchmarks/safe, some 26 minutes. No
-#         job of CI runs it.
+# check-safe  the build and the proofs of benchmarks/safe, some 22 minutes. Of
+#         CI only the nightly and the release run it.
 # check-univ3, check-univ3-code, check-univ3-proof  the same three for
 #         benchmarks/uniswap-v3. They need no network: its `make compare`
 #         fetches the original.
