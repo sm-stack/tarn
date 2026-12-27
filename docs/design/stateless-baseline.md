@@ -122,16 +122,16 @@ that of the build and of the audit.
 | Project | Split | Frames | Cases |
 | --- | --- | --- | --- |
 | Curve | | | 13 bench |
-| Broadcaster | | 3, `inline = "never"` | 1 bench |
+| Broadcaster | | 3 | 1 bench |
 | Falcon-512 | | | 1 bench |
-| Nitro hinted | 16 | 16, `inline = "never"` | 5 test |
-| Nitro Jacobian | 16 | 16, `inline = "never"` | 5 test |
-| Lighter | | `inline = "never"` | 2 bench |
+| Nitro hinted | 16 | 16 | 5 test |
+| Nitro Jacobian | 16 | 16 | 5 test |
+| Lighter | | | 2 bench |
 | leanXMSS-160 | | 2 | 2 bench, 33 test |
 | ML-DSA-44 | 16 | `[]` | 2 bench |
 | leanSPHINCS-160 | | 7 | 2 bench |
 | leanSPHINCS-144 | | 5 | 2 bench |
-| Ziren | 32 | 88, `inline = "never"`, `split`, `max_contracts` 5 | 1 bench |
+| Ziren | 32 | 88, `split`, `max_contracts` 5 | 1 bench |
 | Airbender | 32 | 47, `split`, `max_contracts` 5 | 1 bench |
 
 "Split" is `proof_split_segments`. At the time of the figures every project but ML-DSA
@@ -203,6 +203,37 @@ With `frames = "auto"` and no `inline`, every build costs more gas or fails:
 
 None of these copies was audited or ran its Forge suite.
 
+### Builds without `inline = "never"`
+
+The five benchmarks that had the key do not have it any more. The optimizer then
+also tries to expand a frame at some of its calls. Measured with the search of
+today, `--opt-jobs 2` and no cache, and compared by the
+[gate over every case](testing.md#what-a-setting-is-worth):
+
+| Project | Runtime | Gas | Deployment | Build | Peak of the build |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Lighter, GitHub key | same bytes | same | same | 40 → 39 s | 1,872 → 1,872 MB |
+| Broadcaster | same bytes | same | same | 89 → 82 s | 1,942 → 2,140 MB |
+| Nitro hinted, five calls | 4,017 → 4,796 | 13,866,000 → **12,859,968** | 838,079 → 994,398 | 89 → 157 s | 1,909 → 2,041 MB |
+| Nitro Jacobian, five calls | 4,813 → 7,562 | 26,954,281 → **23,692,207** | 997,805 → 1,549,455 | 207 → 341 s | 1,943 → 2,094 MB |
+| Ziren, raw | 48,233 → 48,690 | 9,542,016 → **9,482,853** | 10,536,722 → 10,633,690 | 179 → 530 s | 2,821 → 3,750 MB |
+
+No call is dearer. What is lost is deployment gas, which the first call of either
+Nitro form and the second of Ziren pay back, and the time of the build. The
+Forge suite of Nitro shows the same for the paths that no case covers: of its 18
+tests one costs more, that of the deployment. Nitro Jacobian now uses 4.3% less
+execution gas than Base's Solidity, where it used 8.9% more.
+
+| Changed project | Proof | Audit | Forge |
+| --- | --- | --- | --- |
+| Nitro hinted | 92 s, 1,996 MB | 141 s, 3,389 MB | 18 of 18, both forms together |
+| Nitro Jacobian | 95 s, 2,002 MB | 142 s, 3,452 MB | |
+| Ziren | 680 s, 2,157 MB | 429 s, 3,455 MB | 5 of 5, and the 24 calls to reject |
+
+The Ethereum key of Lighter was not built, because its source could not be
+downloaded. Both keys have one source but for the constants, so the same is
+expected there and not measured.
+
 ### The two searches
 
 `bounded_layout` ran the bounded search in place of the full one. The table above
@@ -210,7 +241,8 @@ has what each project loses or gains without it: neither search is better
 everywhere. Every build now runs [both](layout.md#the-two-searches-of-a-stateless-build)
 and takes the cheapest, so no project has to choose. Of the projects above only
 Nitro Jacobian has other bytes since, those of the full search: 4,813 for 26,954,281
-gas, 8.9% over Base's Solidity. leanSPHINCS-144 was not built for this.
+gas, 8.9% over Base's Solidity. It [changed again](#builds-without-inline--never) without
+`inline = "never"`. leanSPHINCS-144 was not built for this.
 
 Without a cache a build takes longer. In seconds, with `--opt-jobs 2` and beside
 other work:
@@ -278,8 +310,7 @@ as well, and a pull request logs the peak of `tarn check` for each benchmark.
    saves 428 gas of 9.5 million, and that cost is the work left.
 5. **Frames (`U9d`).** The hand-written lists are needed: automatic frames cost up to 48%
    more gas or fail. This is the largest gap and comes last. `inline = "never"`
-   can go from Lighter, Broadcaster and Nitro hinted now, the last for 7.3% less
-   gas and 779 bytes more.
+   is [gone](#builds-without-inline--never) from the five benchmarks that had it.
 
 One defect belongs to no step. Where a loop of three turns hands an array from
 turn to turn and is laid out as three calls, the proof of the cheapest layout is

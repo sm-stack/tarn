@@ -13,11 +13,11 @@ sizes exclude creation code.
 | [leanSPHINCS-160](lean-sphincs-160/README.md) · `key0_0` | 79,193 | 24,558 B | Ten valid calls averaged 79,203.9 gas vs 90,019.8 for Solidity (−12.0%). Solidity rejected bad checksums more cheaply by exiting early. Only 18 B remain under EIP-170. | 190 | 12/12 |
 | [ML-DSA-44](mldsa/README.md) · `seed` | 1,116,021 kernel / 1,122,535 adapted | 19,831 B kernel | Tarn used less gas on 100/100 KATs, totaling 159,707,895 gas vs 172,581,722 for Fireblocks (−7.46%). | 38 | 15/15 |
 | [Lighter BLS12-381 PLONK](zklighter/README.md) · batches 293213 and 293211 | 354,160 | 10,281 B | Solidity used 357,074 gas (−0.82% for Tarn) and 8,073 B. | 55 per key | 12/12 |
-| [Ziren STARK](ziren/README.md) · `CompactShrink` | **9,542,016** raw / 9,845,147 Mode 3 | 48,233 B across 3 contracts | OPSuccinct used 10,580,055 gas raw (−9.81% for Tarn) and 10,790,610 in Mode 3 (−8.76%). | 257 | 5/5 |
+| [Ziren STARK](ziren/README.md) · `CompactShrink` | **9,482,853** raw / 9,785,984 Mode 3 | 48,690 B across 3 contracts | OPSuccinct used 10,580,055 gas raw (−10.37% for Tarn) and 10,790,610 in Mode 3 (−9.31%). | 256 | 5/5 |
 | [Airbender v3](airbender/README.md) · `ethproofs_soundcalc` | **3,218,268** wrapped / 3,056,007 raw | 43,734 B across 2 contracts (raw) | The wrapped call used 3,218,268 gas vs 3,656,477 for ZKsync’s published verifier (generated Yul via `solc --via-ir`, −11.98%). The raw figure (−16.42%) omits the adapter and first registry mark. | 153 | 54/54 |
 | [Curve StableSwap-NG Math](curve-stableswap/README.md) · 13 fixtures covering `get_D`, `get_y` and `get_y_D` on 2-, 3- and 4-coin pools plus `exp` | 35,626 total | 2,272 B | Solidity 0.8.30 (`--via-ir`) used 74,150 gas (−52.0% for Tarn) and 2,825 B. | 11 | 14/14 (5 × 512 = 2,560 fuzz runs) |
 | [leanXMSS-160](lean-xmss-160/README.md) · `key0_0` | 14,785 | 8,653 B | Tarn saved 24.70% against Geas (19,635 gas in 780 B). On six valid calls Tarn used 88,435 gas vs 117,872 (−24.97%). | 67 | 4/4 |
-| [Nitro P-384](nitro-p384/README.md) · 5 signatures | 13,866,000 hinted (~2.77M/sig) / 26,954,281 Jacobian (~5.39M/sig) | 4,017 B / 4,813 B | Hinted saved 43.97% vs Base Solidity (24,749,459). Jacobian is a separate hintless mechanism (2,580 B calldata, −98.15% vs hinted; no hintless baseline in Base). | 33 / 32 | 18/18 combined |
+| [Nitro P-384](nitro-p384/README.md) · 5 signatures | 12,859,968 hinted (~2.57M/sig) / 23,692,207 Jacobian (~4.74M/sig) | 4,796 B / 7,562 B | Hinted saved 48.04% vs Base Solidity (24,749,459) and Jacobian 4.27%. Jacobian is a separate hintless mechanism (2,580 B calldata, −98.15% vs hinted; no hintless baseline in Base). | 28 / 26 | 18/18 combined |
 
 The rows and digests of Broadcaster and of Airbender's Main are from before
 `8f5273ac`, which changed both. Since then Broadcaster has 3,638 bytes and uses
@@ -35,14 +35,14 @@ at the same size. See [the baseline](../docs/design/stateless-baseline.md#what-t
 | ML-DSA-44 | `c7b13e3fcfc064aec27bc38dcd0de1155e391f21e6764a163e86e139ea8df426` |
 | Lighter · Ethereum | `4a8056fa5d253eb78990f91290aa7bd32c0c4958f2f465840fecf29632992d2d` |
 | Lighter · GitHub | `c00a634b38445c4a175034123042348ab0d3fddda3d54f2a2a607aba4595bc7a` |
-| Ziren · Main | `9b6fce513e75ae96e7642c55dffca09f2a2804232ac6bd5cd1ce847d5be695e3` |
-| Ziren · sat_0 | `f5c9f580ba7b89193240235b8c98c93ae1fda169b4837b230ee68230a70add3e` |
+| Ziren · Main | `6b419c75c7259c23aabec7d6c7e6bed05d2d60c6b6e2ad48604e1109e4d1d84c` |
+| Ziren · sat_0 | `f2b2af06a7ebc6b2472da48b6112fff15cc9d2e527af49bd0022007ca13b76b8` |
 | Ziren · sat_1 | `bc1073ea37dbd807a75a5e61532bad2a6a4ed891dd90a1f6ab77f27887ab2540` |
 | Airbender · Main | `99135a2aefb6e6ca5086f92117b49d15e70a6128ff9d5a941c968c038d380495` |
 | Airbender · satellite | `5694fe1e3841d3e00b5d4f9885200a3555f0e5f141d73882c220a7188ba09419` |
 | leanXMSS-160 | `fd5127abd44d341169d37439ea311185cd3d609d4727441f5ab1eeb67a2b891c` |
-| Nitro P-384 · hinted | `dcf29960018f03a96d5eab70885f567f0be061b992f8e71936b072c98f740bc0` |
-| Nitro P-384 · Jacobian | `e690bb6627759dad377e9fa2a7049f10c9fc31d909a5ecce2003d0052c367092` |
+| Nitro P-384 · hinted | `2ad8725678eb366dc3b542319b67d6279882dcece51615c383dee547e7ef8b6f` |
+| Nitro P-384 · Jacobian | `4fa4272843a200c1e31f8f3936b740b9e77bea9900a7b76dc830c4735916817d` |
 
 </details>
 
@@ -136,12 +136,12 @@ require separate evidence.
   Both proofs pass with the Ethereum mainnet key and fail with the GitHub
   key, matching the corresponding Solidity builds.
 - **Ziren** compiles directly from the checked-in Lean source.
-  Both encodings use the same 206 KB proof. Tarn saved 1,038,039 gas raw
-  and 945,463 gas in Mode 3 against OPSuccinct. Mode 3 includes the 985 B
-  ZeroRuns Solidity wrapper, bringing the total to 49,218 B. The wrapper
+  Both encodings use the same 206 KB proof. Tarn saved 1,097,202 gas raw
+  and 1,004,626 gas in Mode 3 against OPSuccinct. Mode 3 includes the 985 B
+  ZeroRuns Solidity wrapper, bringing the total to 49,675 B. The wrapper
   lies outside the raw theorem. Including base and calldata charges, Anvil
-  receipts show 12,737,240 gas raw and 12,701,367 in Mode 3. Raw deployment
-  costs 10,536,722 gas for Tarn vs 144,547,894 for OPSuccinct, which
+  receipts show 12,678,077 gas raw and 12,642,204 in Mode 3. Raw deployment
+  costs 10,633,690 gas for Tarn vs 144,547,894 for OPSuccinct, which
   uses 48 satellites (658,679 B including the main contract).
 - **Airbender** has a [component bridge](airbender/bridge/README.md) for
   WHIR folding, claim batching and a weighted sumcheck round. The raw

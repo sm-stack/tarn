@@ -23,38 +23,38 @@ Mode 3 totals. The satellite count excludes the wrapper.
 | Implementation | Execution gas | Deploy gas | Runtime bytes | Satellites |
 |---|---:|---:|---:|---:|
 | OPSuccinct | 10,580,055 / 10,790,610 | 144,547,894 / 144,547,894 | 658,679 / 658,679 | 48 |
-| **Tarn** | **9,542,016 / 9,845,147** | **10,536,722 / 10,804,862** | **48,233 / 49,218** | **2** |
+| **Tarn** | **9,482,853 / 9,785,984** | **10,633,690 / 10,901,830** | **48,690 / 49,675** | **2** |
 
 The verifier uses `tarn_do` with literal loop bounds and named
 [workspace layouts](src/Params.lean).
 The [manifest](Tarn.toml) selects which functions share a frame.
-The strict build accepted all 17 trials.
+The build accepted all 49 trials.
 
 Compared with the [previous single-satellite measurement](https://github.com/sm-stack/tarn/blob/5dc8aa9/benchmarks/ziren/osaka.json),
-the two-satellite bundle adds 1,187 runtime bytes, 311,426 deployment gas
-and 33,848 execution gas in either encoding. The raw profile shows nine
-satellite calls, up from eight, and 30,225 more gas in the Copies category.
+the two-satellite bundle adds 1,644 runtime bytes and 408,394 deployment gas
+and saves 25,315 execution gas in either encoding. The raw profile shows nine
+satellite calls, up from eight, and 4,542 more gas in the Copies category.
 
-Against OPSuccinct, Tarn saves 1,038,039 gas (9.81%) raw and 945,463 gas (8.76%)
+Against OPSuccinct, Tarn saves 1,097,202 gas (10.37%) raw and 1,004,626 gas (9.31%)
 in Mode 3. Including base and calldata charges, the Anvil receipts show
-**12,737,240 gas raw** and **12,701,367 gas in Mode 3**. Both fit under
+**12,678,077 gas raw** and **12,642,204 gas in Mode 3**. Both fit under
 the Osaka cap.
 
 | Contract | Runtime bytes | Deploy gas | Runtime SHA-256 |
 |---|---:|---:|---|
-| Main | 21,667 | 4,732,488 | `9b6fce513e75ae96e7642c55dffca09f2a2804232ac6bd5cd1ce847d5be695e3` |
-| sat_0 | 9,858 | 2,154,669 | `f5c9f580ba7b89193240235b8c98c93ae1fda169b4837b230ee68230a70add3e` |
+| Main | 22,124 | 4,829,456 | `6b419c75c7259c23aabec7d6c7e6bed05d2d60c6b6e2ad48604e1109e4d1d84c` |
+| sat_0 | 9,858 | 2,154,669 | `f2b2af06a7ebc6b2472da48b6112fff15cc9d2e527af49bd0022007ca13b76b8` |
 | sat_1 | 16,708 | 3,649,565 | `bc1073ea37dbd807a75a5e61532bad2a6a4ed891dd90a1f6ab77f27887ab2540` |
-| ZeroRuns | 985 | 268,140 | `2d4ba7631a677041830ba003231845583a7269cef658f542d45d5f0820cc2449` |
+| ZeroRuns | 985 | 268,140 | `921b3907741a6153f77f945330699c6f0c8db3971f35a52a480b86339a160d1d` |
 
 All five Forge tests passed. The named gas logs matched the Anvil and
 revm measurements. The Rust harness confirmed 16 raw and eight compressed
 rejections. Native Lean replay also passed the parity and mutation checks.
 
-Verification and `leanchecker --fresh AuditReplay` passed for **257 proof
+Verification and `leanchecker --fresh AuditReplay` passed for **256 proof
 modules** with only `[propext, Quot.sound]`. The audit checked both satellite pins
 and both tamper tests. The audited theorem statement has SHA-256
-`9d8d4712026660f035a5fa0046932d60af5d26f67b92f6c86a36f10de92e7b9e`.
+`09c777b96cd3755974e45c76fc6e7846f97397561422f9596b70c80754991ae9`.
 
 The constructor checks each satellite code hash with `EXTCODEHASH`.
 The [Forge test](test/Ziren.t.sol) substitutes each satellite in turn
@@ -63,10 +63,10 @@ and checks that deployment fails.
 | Check | Wall time (s) |
 |---|---:|
 | `tarn test` | 87.61 |
-| `tarn build --no-verify --strict-trials -j 2 --opt-jobs 2` | 264.67 |
+| `tarn build --no-verify --opt-jobs 2` | 530 |
 | `tarn audit --summary` | 39.77 |
-| `tarn build --proof-only -j 2` | 547.32 |
-| `tarn audit -j 2` | 390.30 |
+| `tarn build --proof-only -j 1` | 680 |
+| `tarn audit -j 1` | 429 |
 | `tarn test --profile` | 0.13 |
 | `forge test -j 2 -vv` | 0.89 |
 | Anvil measurement | 1.98 |
@@ -75,6 +75,9 @@ and checks that deployment fails.
 Each command ran once on an Apple M4 Pro with 24 GiB RAM, Lean v4.36.0
 and the prebuilt compiler and library. Audit reused the generated files
 and replayed the import closure from scratch.
+The build, the proof and the audit ran beside other work, with peaks of 3,750,
+2,157 and 3,455 MB. The build took 179 s while the manifest kept every frame,
+for 59,163 more execution gas.
 
 ## Reproduce
 

@@ -9,7 +9,6 @@ frames = [
   "Field384.validLimbs", "Field384.power", "Field384.inverse", "Field384.scalarMul",
   "dbl", "secant", "differences", "mixed", "jointPoint", "slopeInputs", "joint", "shamir",
 ]
-inline = "never"
 
 [[test]]
 name = "ca1"

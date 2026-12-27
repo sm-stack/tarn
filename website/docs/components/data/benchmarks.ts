@@ -323,7 +323,7 @@ export const benchmarks: Benchmark[] = [
     measurements: [
       {
         label: 'Raw',
-        tarn: 9_542_016,
+        tarn: 9_482_853,
         baseline: {
           name: 'OPSuccinct',
           kind: 'Solidity',
@@ -332,11 +332,11 @@ export const benchmarks: Benchmark[] = [
             'https://github.com/ProjectZKM/OPSuccinct/tree/f7fcb145efb4602369ab3a2282e166612286e3f9/contracts/ziren-shrink-verifier',
           repoLabel: 'ProjectZKM/OPSuccinct',
         },
-        delta: '-9.81%',
+        delta: '-10.37%',
       },
       {
         label: 'Mode 3',
-        tarn: 9_845_147,
+        tarn: 9_785_984,
         baseline: {
           name: 'OPSuccinct',
           kind: 'Solidity',
@@ -345,14 +345,14 @@ export const benchmarks: Benchmark[] = [
             'https://github.com/ProjectZKM/OPSuccinct/tree/f7fcb145efb4602369ab3a2282e166612286e3f9/contracts/ziren-shrink-verifier',
           repoLabel: 'ProjectZKM/OPSuccinct',
         },
-        delta: '-8.76%',
+        delta: '-9.31%',
       },
     ],
-    runtime: '48,233 B (3 contracts) · 49,218 B in Mode 3 vs 658,679 B (49 contracts)',
-    proofModules: '257',
+    runtime: '48,690 B (3 contracts) · 49,675 B in Mode 3 vs 658,679 B (49 contracts)',
+    proofModules: '256',
     forge: '5/5',
     tradeoffs: ['The 985 B Mode 3 wrapper sits outside the raw theorem.'],
-    note: 'The raw call saves 1,038,039 gas. OPSuccinct uses 13.7× as much deployment gas (144.5M vs 10.5M).',
+    note: 'The raw call saves 1,097,202 gas. OPSuccinct uses 13.6× as much deployment gas (144.5M vs 10.6M).',
     href: '/benchmarks/zk-verifiers',
     source: `${repo}/ziren`,
   },
@@ -497,7 +497,7 @@ export const benchmarks: Benchmark[] = [
     measurements: [
       {
         label: 'Hinted (5 sigs)',
-        tarn: 13_866_000,
+        tarn: 12_859_968,
         baseline: {
           name: 'Base P384Verifier',
           kind: 'Solidity',
@@ -506,20 +506,20 @@ export const benchmarks: Benchmark[] = [
             'https://github.com/base/nitro-validator/blob/0ea0d12366b4fa44f9e07e4755f2ad36561cb674/src/P384Verifier.sol',
           repoLabel: 'base/nitro-validator',
         },
-        delta: '-43.97%',
+        delta: '-48.04%',
       },
       {
         label: 'Jacobian, hintless (5 sigs)',
-        tarn: 26_954_281,
+        tarn: 23_692_207,
       },
     ],
-    runtime: '4,017 B hinted · 4,813 B Jacobian',
-    proofModules: '33 hinted · 32 Jacobian',
+    runtime: '4,796 B hinted · 7,562 B Jacobian',
+    proofModules: '28 hinted · 26 Jacobian',
     forge: '18/18',
     tradeoffs: [
       'Hintless Jacobian is a separate mechanism (2,580 B calldata vs 139,732 B hinted, -98.15% calldata) with no hintless Solidity baseline in Base.',
     ],
-    note: 'Hinted Tarn cuts Base P384Verifier gas by 43.97%. Tarn also ships a hintless Jacobian verifier that eliminates off-chain inverse hints.',
+    note: 'Hinted Tarn cuts Base P384Verifier gas by 48.04%. Tarn also ships a hintless Jacobian verifier that eliminates off-chain inverse hints.',
     href: '/benchmarks/storage-and-ecdsa',
     source: `${repo}/nitro-p384`,
   },
