@@ -46,6 +46,7 @@ import Test.Tx.Fuse
 import Test.Tx.Ghost
 import Test.Tx.Std
 import Test.Tx.Tidy
+import Test.Tx.Vector
 import Test.Tx.Words
 import Test.Tx.Written
 import Test.TypesTest

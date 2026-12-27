@@ -1,8 +1,8 @@
 /- A field of storage as data, and what reads and writes it. `storage!` and
    `struct!` only say where a field lies and of what type it is: which slot,
    which bytes of it. What an access then means is said here, in ordinary
-   definitions, and so are the operations a contract builds from accesses.
-   `FieldProof` has what a write leaves. -/
+   definitions, and so are the operations a contract builds from accesses and
+   where an element of a vector lies. `FieldProof` has what a write leaves. -/
 import Tarn.Tx.Query
 import Tarn.Tx.Signed
 
@@ -97,4 +97,30 @@ def add (f : Field U256) (n : U256) : Tx Unit := f.update fun x => Checked.add x
 def sub (f : Field U256) (n : U256) : Tx Unit := f.update fun x => Checked.sub x n
 
 end Field
+
+/-- `len` elements one after another in storage, each of `stride` slots, the
+    first at slot `base`. The last one ends before slot 2^256. -/
+structure StorageVector where
+  base : Nat
+  len : Nat
+  stride : Nat
+  fits : 0 < stride ∧ base + len*stride ≤ W
+
+namespace StorageVector
+variable {α : Type}
+
+/-- Where element `i` starts: slot `base + i*stride`, which by `fits` is below
+    2^256. An index past the end reverts with Solidity's Panic(0x32), before
+    the slot of any element is read or written. -/
+def slot (v : StorageVector) (i : U256) : View Nat :=
+  if i.val < v.len then pure (wadd v.base (wmul i.val v.stride)) else throw (callData 0x4e487b71 [0x32])
+
+/-- Reads a field of element `i`. `f` has the field for the slot where an
+    element starts: the element itself, or one member of a struct. -/
+def get (v : StorageVector) (f : Nat → Field α) (i : U256) : View α := v.slot i >>= fun q => (f q).get
+
+/-- Writes `x` to that field and leaves what shares its slot. -/
+def set (v : StorageVector) (f : Nat → Field α) (i : U256) (x : α) : Tx Unit := (v.slot i).toTx >>= fun q => (f q).set x
+
+end StorageVector
 end Tarn.Tx
