@@ -23,6 +23,11 @@ def learn (c : Ctx) : Nat → Bool → Nat → List Nat → List Nat
           | true,_,some (.num m) => cond (Nat.ble m (2^160)) (p::fs) fs
           | false,some (.num m),_ => cond (Nat.blt m (2^160)) (q::fs) fs
           | _,_,_ => fs) fs
+    | some (.op .eq [p,q]) => cond (yes && Nat.blt p x && Nat.blt q x)
+        (match c.node p,c.node q with
+          | _,some (.num m) => cond (Nat.blt m (2^160)) (p::fs) fs
+          | some (.num m),_ => cond (Nat.blt m (2^160)) (q::fs) fs
+          | _,_ => fs) fs
     | _ => fs
 
 /-- The nodes that keep their values when words `ids` are bound. -/
@@ -112,6 +117,32 @@ theorem learn_ok (hc : CtxOk g (bare g)) : ∀ n yes x fs, Low g cd e fs →
         have small := Nat.blt_eq.mp small
         rw [eq] at h
         split at h <;> first | (simp at h; done) | omega
+      · exact l
+    · rename_i p q nd
+      cases ok : yes && Nat.blt p x && Nat.blt q x
+      · exact l
+      simp only [Bool.and_eq_true,Nat.blt_eq] at ok
+      obtain ⟨⟨rfl,lp⟩,lq⟩ := ok
+      have den : value g cd e x = if value g cd e p = value g cd e q then 1 else 0 :=
+        Kernel.den_op P cd.toCall Kernel.noLoops e g (ctx_node hc nd) (⟨lp,lq,trivial⟩ : allBelow _ [_,_])
+      have same : value g cd e p = value g cd e q := by
+        have ne := h.mp rfl
+        rw [den] at ne
+        exact Decidable.byContradiction fun no => ne (by simp [no])
+      dsimp only [cond]
+      split
+      · rename_i m nq
+        cases small : Nat.blt m (2^160)
+        · exact l
+        refine l.cons ?_
+        rw [same,show value g cd e q = m from Kernel.den_num _ _ _ _ _ (ctx_node hc nq)]
+        exact Nat.blt_eq.mp small
+      · rename_i m np _
+        cases small : Nat.blt m (2^160)
+        · exact l
+        refine l.cons ?_
+        rw [← same,show value g cd e p = m from Kernel.den_num _ _ _ _ _ (ctx_node hc np)]
+        exact Nat.blt_eq.mp small
       · exact l
     · exact l
 

@@ -77,3 +77,19 @@ fn a_call_that_fails_on_one_side_ends_the_method() {
     assert_eq!(output.as_ref(), word(n(5)));
     assert_eq!(world.storage(TARGET), BTreeMap::from([(n(2), n(77))]));
 }
+
+#[test]
+#[ignore = "requires the generated witness, run make -C tests/sides check"]
+fn only_64_bytes_are_hashed() {
+    for len in [0, 63, 64, 65, 96] {
+        let data: Vec<u8> = (0..len).map(|i| i as u8 ^ 0xa5).collect();
+        let mut world = world(KEEPS);
+        let input = [&keccak(b"mark(bytes)")[..4], &encode(&[], &data, &[])].concat();
+
+        let result = world.transact(SENDER, U256::ZERO, &input).0;
+
+        assert!(matches!(&result, ExecutionResult::Success { output, .. } if output.data().is_empty()), "{len}: {result:?}");
+        let hash = (len == 64).then(|| U256::from_be_slice(&keccak(&data)));
+        assert_eq!(world.storage(TARGET).get(&n(0)).copied(), hash, "{len}");
+    }
+}

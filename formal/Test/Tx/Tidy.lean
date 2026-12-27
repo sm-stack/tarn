@@ -371,6 +371,11 @@ example : facts two true 5 = [1,0] ∧ facts two false 5 = [] := by decide +kern
 -- Both sides of a disjunction that failed, neither of one that held.
 private def oneOf : Nodes := [.word 4,.num addr,.op .lt [1,0],.word 36,.op .lt [1,3],.op .or [2,4]]
 example : facts oneOf false 5 = [3,0] ∧ facts oneOf true 5 = [] := by decide +kernel
+-- A word that is a constant below 2^160, whichever comes first. The arm where
+-- it is not, a larger constant and another word say nothing.
+example : facts [.word 4,.num 64,.op .eq [0,1]] true 2 = [0] ∧ facts [.word 4,.num 64,.op .eq [1,0]] true 2 = [0] ∧
+    facts [.word 4,.num 64,.op .eq [0,1]] false 2 = [] ∧ facts [.word 4,.num (2^160),.op .eq [0,1]] true 2 = [] ∧
+    facts [.word 4,.word 36,.op .eq [0,1]] true 2 = [] := by decide +kernel
 -- A fact about a word goes when the word is bound again.
 example : kept [.word 4,.wvar 1,.op .add [0,1]] [1] [0,1,2] = [0] := by decide +kernel
 

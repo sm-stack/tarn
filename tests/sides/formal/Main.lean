@@ -26,6 +26,12 @@ def tell (to : Address) (data : CallBytes) (x : U256) : Tx (List Nat) := do
   sstore 1 x.val
   return [a.val]
 
-tx_dispatch dispatch [tell]
+/-- The hash of 64 bytes, and nothing for another number of them. The side that
+    hashes them knows how many they are, and the source bounds them nowhere else. -/
+@[external "mark(bytes)()"]
+def mark (data : CallBytes) : Tx Unit := do
+  if data.len = 64 then sstore 0 (← hashBytes (← data.bytes))
+
+tx_dispatch dispatch [tell, mark]
 
 end Sides
