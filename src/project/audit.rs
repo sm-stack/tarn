@@ -684,7 +684,7 @@ impl Project {
         let runs = self.optimizer_runs.unwrap_or(200);
         let runtime = format!("out/{}.hex", self.name);
         if !Path::new(&runtime).is_file() {
-            self.build(false, runs, "out")?;
+            self.build_proved(false, runs)?;
         }
         let rom = self.rom("out")?;
         match (&rom, supplied_rom) {
@@ -714,7 +714,7 @@ impl Project {
                 )
             })?;
         }
-        let code = self.check_proof(runs, true)?;
+        let code = self.check_proof(true, Path::new("out"))?;
         library_hashes(&core, &[])?;
         library_origins(&core, &[])?;
         if self.rom("out")? != rom {

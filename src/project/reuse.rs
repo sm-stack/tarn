@@ -269,8 +269,8 @@ impl Search {
         })
     }
 
-    /// Put the outcome in out/, with the winner's export and spans of now.
-    pub fn restore(&self, p: &Project) -> Result<Option<Vec<u8>>> {
+    /// Put the outcome in `to`, with the winner's export and spans of now.
+    pub fn restore(&self, p: &Project, to: &Path) -> Result<Option<Vec<u8>>> {
         let data = self.root.join("data");
         if !self.digest(&self.root).is_ok_and(|sum| sum.matches(self.root.join("digest"))) {
             return Ok(None);
@@ -289,36 +289,27 @@ impl Search {
                 p.stage_plan(&plan)?;
             }
         }
-        let out = Path::new("out");
-        fs::create_dir_all(out)?;
-        split::clear("out", &p.name)?;
-        for file in cache::files(out)? {
-            let name = file.file_name().unwrap().to_string_lossy().into_owned();
-            if name.strip_prefix(&p.name).is_some_and(|ext| ext.starts_with('.')) {
-                fs::remove_file(file)?;
-            }
-        }
         for file in cache::files(&data)? {
-            fs::copy(&file, out.join(file.file_name().unwrap()))?;
+            fs::copy(&file, to.join(file.file_name().unwrap()))?;
         }
-        let base = out.join(&p.name);
+        let base = to.join(&p.name);
         let code = bytes(fs::read_to_string(base.with_extension("hex"))?.trim())?;
         spans::save(&base, plan.module(), &p.entry, &code)?;
         if self.text != inputs.text {
-            self.save(p, inputs.plans)?;
+            self.save(p, inputs.plans, to)?;
         }
         Ok(Some(code))
     }
 
-    /// Keep what the search left in out/.
-    pub fn save(&self, p: &Project, plans: BTreeMap<String, Outcome>) -> Result<()> {
+    /// Keep the outcome that is in `from`.
+    pub fn save(&self, p: &Project, plans: BTreeMap<String, Outcome>, from: &Path) -> Result<()> {
         let parent = self.root.parent().unwrap();
         fs::create_dir_all(parent)?;
         let tmp = tempfile::tempdir_in(parent)?;
         let data = tmp.path().join("data");
         fs::create_dir(&data)?;
         let spans = format!("{}.spans", p.name);
-        for file in cache::files(Path::new("out"))? {
+        for file in cache::files(from)? {
             let name = file.file_name().unwrap();
             if name != spans.as_str() {
                 fs::copy(&file, data.join(name))?;

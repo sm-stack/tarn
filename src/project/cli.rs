@@ -35,7 +35,8 @@ Elaborates the entry and checks that Tarn supports it. Writes no bytecode and no
 const BUILD: &str = "Usage: tarn build [options]
 
 Compiles the entry, checks the theorem about the bytes in Lean's kernel and writes the
-ABI and the Solidity files. A refused proof leaves no Solidity export.
+ABI and the Solidity files. Takes the cheapest layout that has a proof, and leaves no
+output if none has.
 
   --fast             A small layout search for development, and no proof
   --no-verify        The whole search, and no proof

@@ -1,0 +1,8 @@
+name = "handed"
+tarn_path = "../../../.."
+
+[[test]]
+name = "a small word"
+fn = "handed"
+args = [7]
+returns = ["7", "7", "5"]

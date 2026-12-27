@@ -1049,6 +1049,9 @@ refusal, or the end of its budget. After one with an internal error or a
 trial that did not finish, the next build searches again. It takes what the
 others made from the cache, so only the missing trials run.
 
+Where the cheapest layout had no proof, the cache keeps it for `--no-verify` and
+the one that was taken for `tarn build`, which does not try the refused ones again.
+
 After an edit outside comments, Tarn also repeats every export that the
 search had read beside the plain one, for inlining and for the library's
 equations. If one of them differs, the search runs in full. The output is
@@ -1162,10 +1165,17 @@ output. The limit counts work and not time, so every machine builds the same
 bytes. After three in a row the build leaves the rest of that search out.
 
 After changing the source, run `tarn test`, then `tarn build`. Once the
-layout is selected, the build checks its bytes against the source.
-`--no-verify` stops before that, and `--fast` also skips the layout search.
+layout is selected, the build checks its bytes against the source. If the
+proof of that layout is refused, the build says why and tries the next one, so
+`.tarn/out/` has the cheapest layout **with a proof**. If none has one, the
+build fails with the first refusal and leaves no output.
+`--no-verify` stops before the proof, and `--fast` also skips the layout
+search. Both take the cheapest layout, which may have no proof, and write
+`.tarn/out/<name>.unverified` beside it.
 `tarn build --proof-only` starts there: it checks the **existing** output
-against the current source, and compiles only if the hex file is missing. Tarn
+against the current source, and compiles only if the hex file is missing. It
+never takes another layout: where it refuses the bytes of `--no-verify`, run
+`tarn build`. Tarn
 selects the straight-line witness, structured plan or array lowering proof and runs
 Lake on `.tarn/Statements.lean`. The theorem `Verified.bytecode` states
 `Tarn.EVM.Runs` for every call and every state of the account. For the

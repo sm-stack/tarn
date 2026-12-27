@@ -44,7 +44,7 @@ forge test -vv      # run full Solidity/Foundry unit, differential, and fuzz tes
                     # (kind = "tx": tarn test runs forge test and names the Lean line of a revert)
 ```
 
-- While iterating use `tarn build --fast` (small search, no proof) or `--no-verify` (whole search, no proof). `tarn build --proof-only` proves the bytes already built.
+- While iterating use `tarn build --fast` (small search, no proof) or `--no-verify` (whole search, no proof). `tarn build --proof-only` proves the bytes already built and never picks others. `tarn build` takes the cheapest layout that has a proof, so its bytes can differ from those of `--no-verify`.
 - `verify`, `inspect`, `export`, `ship` and `profile` are no longer commands. Each prints what to run in its place.
 - `--allow-oversize` (`build` and `test` only) lets a runtime pass 24,576 B to measure it. `tarn audit` and `tarn deploy` refuse such code: never propose it for a release.
 - Bound laptop resources:

@@ -161,18 +161,17 @@ impl Project {
         write_new(init, evmrun::to_hex(&creation(code, dependencies)?))
     }
 
-    /// Check the proof of the bytes under `out/` and write a contract that
-    /// deploys them, where one contract can and has an interface.
-    pub(super) fn solidity(&self, runs: u64) -> Result<()> {
-        let code = self.verify(runs)?;
-        if self.build.external_rom || split::Bundle::load("out", &code)?.is_some() {
+    /// Write a contract that deploys the proved `code` of `out/`, where one
+    /// contract can and has an interface.
+    pub(super) fn solidity(&self, code: &[u8]) -> Result<()> {
+        if self.build.external_rom || split::Bundle::load("out", code)?.is_some() {
             println!("  Deploy the bundle with .tarn/out/{}Deploy.sol or tarn deploy", foundry::contract_name(&self.name));
             return Ok(());
         }
         let base = Path::new("out").join(&self.name);
         let module = ExportPlan::load(&base)?.module();
         let signatures = self.abi(module)?;
-        self.artifacts(module, &code, &signatures, &[])?;
+        self.artifacts(module, code, &signatures, &[])?;
         if code.len() > CODE_LIMIT {
             println!("  {}", foundry::OVERSIZE);
             return Ok(());
@@ -194,8 +193,8 @@ impl Project {
                 sig.name
             ));
         }
-        let hex = evmrun::to_hex(&code);
-        let digest = Sha256::digest(&code);
+        let hex = evmrun::to_hex(code);
+        let digest = Sha256::digest(code);
         let sol = format!(
             r#"// SPDX-License-Identifier: UNLICENSED
 pragma solidity ^0.8.20;

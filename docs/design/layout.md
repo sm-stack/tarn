@@ -328,6 +328,15 @@ A passing candidate must keep its own graph, proof inputs and linked
 dependencies. Copying only the cheapest hex file can leave a stale
 plan or rewrite. Use `tarn build --proof-only` and `tarn audit` on the winner.
 
+The checker does not prove each layout that the workload passes. The search
+hands over all of them in order, single runtimes and bundles alike, and
+[ranking.rs](../../src/project/optimize/ranking.rs) takes the first with a proof.
+Layouts of the same bytes, graphs and witness are tried once. Only a refusal of
+this layout leads to the next: that of a proof generator, or a limit of the
+kernel. A generated proof that the kernel does not accept, a generator that
+crashes and a wrong answer in revm end the build, since they say that the
+compiler is wrong. With `--strict-trials` a refused proof ends it too.
+
 ## One objective for gas and bytes
 
 An ordered frame is compared by `Objective` in `src/codegen/objective.rs`:
