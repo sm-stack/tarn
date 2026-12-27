@@ -183,6 +183,8 @@ fn inline_dispatch_uses_entry_without_manifest_label() {
 #[derive(Deserialize)]
 pub(super) struct TxAbi {
     pub selectors: Vec<(String, u32)>,
+    /// The signatures of the methods that decode none of their arguments.
+    pub raw: Vec<String>,
     /// `receive()` and `fallback()`, where the table has them.
     pub doors: Vec<String>,
     pub events: Vec<(String, String)>,
@@ -234,10 +236,14 @@ pub(super) fn tx_abi(module: &str, text: &str) -> Result<TxAbi> {
     let report: TxAbi = tx_report(text, "Tx ABI ")?;
     println!("Selectors in {module}");
     for (sig, id) in &report.selectors {
-        println!("  {}", checked_selector(sig, *id)?);
+        let raw = if report.raw.contains(sig) { ", no argument decoded" } else { "" };
+        println!("  {}{raw}", checked_selector(sig, *id)?);
     }
     for door in &report.doors {
         println!("  {door}");
+    }
+    if !report.raw.is_empty() {
+        println!("  Verified.encodedCall says nothing of the arguments of a method that decodes none.");
     }
     println!("Events in {module}");
     for (sig, topic) in &report.events {

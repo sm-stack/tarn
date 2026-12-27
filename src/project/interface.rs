@@ -70,6 +70,7 @@ pub(super) enum Arguments {
 /// ones, so such a constructor is not in the ABI.
 pub(super) fn abi(text: &str, constructor: bool) -> Result<(Vec<Value>, Arguments)> {
     let report: Report = tx_report(text, "Tx interface ")?;
+    let listed: TxAbi = tx_report(text, "Tx ABI ")?;
     let mut abi = vec![];
     let arguments = match report.arguments {
         Some(args) if constructor => Arguments::Typed(args),
@@ -82,11 +83,12 @@ pub(super) fn abi(text: &str, constructor: bool) -> Result<(Vec<Value>, Argument
         abi.push(json!({"type":"constructor", "inputs":inputs, "stateMutability":"nonpayable"}));
     }
     for (sig, (id, (mutability, params))) in &report.functions {
+        let raw = listed.raw.contains(sig);
         let sig = Signature::parse(sig)?;
         if deploy::selector(&sig) != id.to_be_bytes() {
             return Err(format!("the table's selector 0x{id:08x} is not that of {}", sig.name).into());
         }
-        if sig.inputs.len() != params.len() {
+        if params.len() != if raw { 0 } else { sig.inputs.len() } {
             return Err(format!("method {} has other parameters than its handler", sig.name).into());
         }
         // Lean has no name for one that is written `_`.
@@ -94,7 +96,11 @@ pub(super) fn abi(text: &str, constructor: bool) -> Result<(Vec<Value>, Argument
             .map(|(p, (name, of))| parameter(&p.ty, if name.is_empty() { &p.name } else { name }, of))
             .collect::<Result<Vec<_>>>()?;
         let mut f = deploy::abi_json(&[sig]).remove(0);
-        f["inputs"] = json!(inputs);
+        // The handler of a raw method has no parameters: those of the
+        // signature stand as they are, with its names.
+        if !raw {
+            f["inputs"] = json!(inputs);
+        }
         f["stateMutability"] = json!(mutability);
         abi.push(f);
     }
@@ -129,7 +135,7 @@ pub(super) fn abi(text: &str, constructor: bool) -> Result<(Vec<Value>, Argument
             distinct.push(item);
         }
     }
-    check(&distinct, &tx_report(text, "Tx ABI ")?)?;
+    check(&distinct, &listed)?;
     declarable(&distinct)?;
     Ok((distinct, arguments))
 }
@@ -219,7 +225,7 @@ mod tests {
 
     fn report_of(interface: Value, methods: usize) -> String {
         let known = json!({
-            "selectors":[["transfer(address,uint256)(bool)", 0xa9059cbbu32]], "doors":["receive()"],
+            "selectors":[["transfer(address,uint256)(bool)", 0xa9059cbbu32]], "raw":[], "doors":["receive()"],
             "events":[["Transfer(address,address,uint256)", TOPIC]],
             "errors":[["ERC20InsufficientBalance(address,uint256,uint256)", 0xe450d38cu32]],
             "calls":[], "methods":methods, "registered":true, "uses_abi":false
@@ -271,6 +277,28 @@ mod tests {
         let error = |of: Value| super::abi(&known(put(of)), false).unwrap_err().to_string();
         assert!(error(Value::Null).contains("has no struct"));
         assert!(error(json!(["Pair", [["amount", "uint256"], ["who", "address"]]])).contains("struct Pair is not the (address,uint256)"));
+    }
+
+    #[test]
+    fn a_raw_method_has_the_parameters_of_its_signature() {
+        let sig = "fill((address payer,(uint256,address)[] payouts) order)(bool)";
+        let id = u32::from_be_bytes(deploy::selector(&Signature::parse(sig).unwrap()));
+        let of = |raw: Value, params: Value| {
+            let text = report(json!({"functions":[[sig, [id, ["payable", params]]]]}))
+                .replace("\"raw\":[]", &format!("\"raw\":{raw}"))
+                .replace("transfer(address,uint256)(bool)\",2835717307", &format!("{sig}\",{id}"));
+            abi(&text, false)
+        };
+
+        let (abi, _) = of(json!([sig]), json!([])).unwrap();
+
+        assert_eq!(abi[0]["inputs"], json!([{"name":"order", "type":"tuple", "components":[
+            {"name":"payer", "type":"address"},
+            {"name":"payouts", "type":"tuple[]", "components":[{"name":"field0", "type":"uint256"}, {"name":"field1", "type":"address"}]}]}]));
+        // Only the table says that a handler decodes nothing.
+        for (raw, params) in [(json!([]), json!([])), (json!([sig]), json!([["order", null]]))] {
+            assert!(of(raw, params).unwrap_err().to_string().contains("other parameters than its handler"));
+        }
     }
 
     #[test]
