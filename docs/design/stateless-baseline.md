@@ -218,11 +218,20 @@ today, `--opt-jobs 2` and no cache, and compared by the
 | Nitro Jacobian, five calls | 4,813 → 7,562 | 26,954,281 → **23,692,207** | 997,805 → 1,549,455 | 207 → 341 s | 1,943 → 2,094 MB |
 | Ziren, raw | 48,233 → 48,690 | 9,542,016 → **9,482,853** | 10,536,722 → 10,633,690 | 179 → 530 s | 2,821 → 3,750 MB |
 
-No call is dearer. What is lost is deployment gas, which the first call of either
-Nitro form and the second of Ziren pay back, and the time of the build. The
+No call is dearer. What is lost is the time of the build and deployment gas,
+which the first call of either Nitro form and the second of Ziren pay back at
+the 200 gas a byte of Osaka. At the 1,530 of Glamsterdam the added bytes cost
+1,191,870 gas in Nitro hinted, 4,205,970 in Jacobian and 699,210 in Ziren, which
+the 6th, the 7th and the 12th call pay back. The figures for Glamsterdam are
+computed from the bytes and the execution gas of Osaka, not measured. The
 Forge suite of Nitro shows the same for the paths that no case covers: of its 18
 tests one costs more, that of the deployment. Nitro Jacobian now uses 4.3% less
 execution gas than Base's Solidity, where it used 8.9% more.
+
+The nightly command, with `--strict-trials -j 2 --opt-jobs 2`, passes from scratch
+on both projects that it builds here: Broadcaster in 150 s with a peak of 2,275 MB,
+and Ziren three times, in 1,109 to 1,187 s with peaks of 3,611, 3,348 and 3,803 MB.
+The highest is 197 MB below 4,000. One `lean` makes most of it, 3,023 to 3,128 MB.
 
 | Changed project | Proof | Audit | Forge |
 | --- | --- | --- | --- |

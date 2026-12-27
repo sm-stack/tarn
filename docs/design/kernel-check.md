@@ -101,7 +101,8 @@ Check the exact axiom guard and both tamper cases.
 `Verified.copies` (one more for each satellite) evaluates `copiesKnown` over
 the whole code: one pass with a strict `match` at each step, and one theorem
 for each code, so that no check holds the terms of two. On the three codes of
-Ziren (48,233 bytes) that took 1,799 MB, against 2,685 MB in one theorem.
+Ziren, 48,233 bytes when this was measured, that took 1,799 MB, against
+2,685 MB in one theorem.
 
 A theorem that states `EVM.Runs` of a large entry goes under
 `seal Tarn.EVM.Runs in`. `Runs` matches on the run it is given, so the

@@ -51,6 +51,24 @@ All five Forge tests passed. The named gas logs matched the Anvil and
 revm measurements. The Rust harness confirmed 16 raw and eight compressed
 rejections. Native Lean replay also passed the parity and mutation checks.
 
+None of the 24 rejected calls costs more than with `inline = "never"`. Execution
+gas by revm, for the bytes before and after:
+
+| Rejected call | Before | After | Change |
+|---|---:|---:|---:|
+| Raw, one bit of `whir`, `path` or `last_path` | 9,542,002 | 9,482,839 | −59,163 |
+| Raw, `reduction` | 6,019,358 | 5,977,219 | −42,139 |
+| Raw, `last_root` | 4,224,597 | 4,182,458 | −42,139 |
+| Raw, `opening` | 4,224,585 | 4,182,446 | −42,139 |
+| Raw, `gkr` | 2,335,049 | 2,309,359 | −25,690 |
+| Mode 3, `last_root` | 4,527,434 | 4,485,295 | −42,139 |
+| Raw, `fraction` | 506,716 | 506,716 | 0 |
+| Raw, `digest` or `public_output` | 189,323 | 189,323 | 0 |
+| Raw, `noncanonical_field` | 183,326 | 183,326 | 0 |
+| Raw, `profile`, `header` or `mode`, `truncated`, `selector` | 206, 180, 148, 74 | 206, 180, 148, 74 | 0 |
+| Mode 3, `digest`, `profile`, `header`, `run` | 492,160, 303,043, 303,017, 102,576 | the same | 0 |
+| Mode 3, `mode`, `truncated`, `selector` | 400, 265, 63 | the same | 0 |
+
 Verification and `leanchecker --fresh AuditReplay` passed for **256 proof
 modules** with only `[propext, Quot.sound]`. The audit checked both satellite pins
 and both tamper tests. The audited theorem statement has SHA-256
@@ -78,6 +96,17 @@ and replayed the import closure from scratch.
 The build, the proof and the audit ran beside other work, with peaks of 3,750,
 2,157 and 3,455 MB. The build took 179 s while the manifest kept every frame,
 for 59,163 more execution gas.
+
+The nightly command below, `tarn build --strict-trials -j 2 --opt-jobs 2`, ran three
+times from scratch. No trial of the 49 was skipped or failed, and the bytes were
+the same each time. The peak is of all processes together, 508 to 544 s into the
+run, and one `lean` makes most of it:
+
+| Run | Wall time (s) | Peak (MB) | `lean` | `tarn` | `lake` |
+|---|---:|---:|---:|---:|---:|
+| 1 | 1,187 | 3,611 | 3,023 | 528 | 60 |
+| 2 | 1,109 | 3,348 | 3,089 | 208 | 51 |
+| 3 | 1,116 | 3,803 | 3,128 | 615 | 60 |
 
 ## Reproduce
 
