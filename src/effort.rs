@@ -9,7 +9,7 @@ use std::cell::Cell;
 
 /// Work of the two searches that can take long. A step of the second can
 /// take five times as long as one of the first, so each has a limit.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Effort {
     /// Stack layouts reached while operands and joins are arranged.
     pub layouts: u64,

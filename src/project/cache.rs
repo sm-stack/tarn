@@ -107,17 +107,11 @@ pub(super) fn files(dir: &Path) -> Result<Vec<PathBuf>> {
 // Project edits preserving the graph can still reuse the layout. A trial past
 // the limit on its work is kept as well, since the limit is in the key and the
 // work is the same on every machine. No other failure is.
-pub(super) fn layout(cmd: &mut Command, library: Option<&Key>) -> Result<Vec<u8>> {
-    keep::started(cmd);
-    let out = PathBuf::from(cmd.get_args().nth(2).unwrap());
-    // The trials of a build have their directories side by side. It is not in
-    // the key: what they tell each other changes no answer.
-    if let Some(build) = out.parent() {
-        cmd.env(tarn::bounds::SHARED, build.join("bounds"));
-    }
-    let run = |cmd: &mut Command| run_command(cmd).inspect_err(|e| keep::failed(&out, &e.to_string()));
+pub(super) fn layout(job: &Job, library: Option<&Key>) -> Result<Vec<u8>> {
+    keep::started(job);
+    let run = || run_command(&mut job.command()?).inspect_err(|e| keep::failed(&job.out, &e.to_string()));
     let Some(library) = library else {
-        let result = run(cmd);
+        let result = run();
         // A verifier failure is a compiler bug even when another candidate
         // can be laid out. Never silently treat it as a search refusal.
         if tarn::verify_ir::enabled() {
@@ -127,18 +121,7 @@ pub(super) fn layout(cmd: &mut Command, library: Option<&Key>) -> Result<Vec<u8>
         }
         return result;
     };
-    let mut args = cmd.get_args();
-    let command = args.next().unwrap();
-    debug_assert_eq!(command, "__candidate");
-    let graph = args.next().unwrap();
-    args.next();
-    let mut key = Key::compiler()?;
-    key.add(library.digest());
-    key.add(fs::read(graph)?);
-    for arg in args {
-        key.add(arg.as_encoded_bytes());
-    }
-    stored(Path::new("cache/layout"), &key, &out, || run(cmd))
+    stored(Path::new("cache/layout"), &job.key(library)?, &job.out, run)
 }
 
 /// The file that stands for a trial past its limit, with its diagnostic.

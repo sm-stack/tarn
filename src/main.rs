@@ -1940,7 +1940,8 @@ fn main() {
             | "verify" | "inspect" | "export" | "ship" | "profile") => project::run(&args[1..]),
         Some("__candidate") if args.len() >= 4 => {
             report_broken();
-            let most = |name| flag(&args[4..], name).and_then(|n| n.parse().ok()).unwrap_or(u64::MAX);
+            // One started by hand may leave them out.
+            let most = |name| flag(&args[4..], name).map_or(u64::MAX, |n| or_refuse(n.parse().map_err(|_| format!("{name} expects a number, got {n:?}"))));
             effort::limit(Effort { layouts: most("--most-layouts"), sums: most("--most-sums") }, |done| {
                 refuse_layout(EFFORT, format!("{PAST_LIMIT} {} stack layouts and {} sums of bounds", done.layouts, done.sums))
             });
