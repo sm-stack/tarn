@@ -7,8 +7,8 @@
 //! the builds that it compares. This count only goes up.
 use std::cell::Cell;
 
-/// Work of the two searches that can take long. A step of the second takes
-/// about thirty times as long as one of the first, so each has a limit.
+/// Work of the two searches that can take long. A step of the second can
+/// take five times as long as one of the first, so each has a limit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Effort {
     /// Stack layouts reached while operands and joins are arranged.

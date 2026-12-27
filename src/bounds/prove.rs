@@ -1,5 +1,5 @@
-use super::linear::{guided, lin_add, search, WORD};
-use super::{fixed_value, root, small, Bound, Ctx, Lin, Qty, Side, Uses};
+use super::linear::{guided, lin_add, Lin, Search, Terms, WORD};
+use super::{fixed_value, root, small, Bound, Ctx, Qty, Side, Uses};
 use crate::graph::FNode;
 use std::collections::BTreeMap;
 
@@ -23,43 +23,25 @@ impl<'a> Ctx<'a> {
         let mut net = Lin::new();
         lin_add(&mut net, l, 1)?;
         lin_add(&mut net, r, -1)?;
+        let goal: Terms = net.iter().filter(|(_, v)| **v != 0).map(|(&k, &v)| (k, v)).collect();
         // First with the reasons the checker has, then with all.
-        let budget = self.budget;
-        let (mut seen, mut left, mut used) = (rustc_hash::FxHashSet::default(), budget, Vec::new());
-        let mut attempt = |late: bool| {
-            seen.clear();
-            used.clear();
-            left = budget;
+        let attempt = |late: bool| {
+            let mut used = Vec::new();
             if !late && self.hot && include_hyps && guided(self, &net, &mut used) {
-                return true;
+                return Some(used);
             }
-            used.clear();
-            let mut terms = net
-                .iter()
-                .filter(|(_, v)| **v != 0)
-                .map(|(&k, &v)| (k, v))
-                .collect();
-            search(
-                self,
-                (include_hyps, late),
-                &mut terms,
-                if self.hot { 14 } else { 9 },
-                &mut seen,
-                &mut left,
-                &mut used,
-            )
+            let mut search = Search::new(self, include_hyps, late);
+            search.run(&goal, if self.hot { 14 } else { 9 }).then_some(search.used)
         };
-        let found = attempt(false) || self.late && attempt(true);
-        found.then(|| {
-            let mut uses: Uses = Vec::new();
-            for at in used {
-                match uses.iter_mut().find(|u| u.0 == at) {
-                    Some(u) => u.1 += 1,
-                    None => uses.push((at, 1)),
-                }
+        let used = attempt(false).or_else(|| if self.late { attempt(true) } else { None })?;
+        let mut uses: Uses = Vec::new();
+        for at in used {
+            match uses.iter_mut().find(|u| u.0 == at) {
+                Some(u) => u.1 += 1,
+                None => uses.push((at, 1)),
             }
-            uses
-        })
+        }
+        Some(uses)
     }
 
     // A previous exit can supply the bound verbatim. Avoid spending
