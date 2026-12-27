@@ -71,7 +71,7 @@ Compose your Level 2 theorem with [EthLib](https://github.com/ethereum/EthLib/tr
 - **[lean-sphincs-160](/verification/bridges#leansphincs-160)** (24,558 B): proves exact two-way output equality (`0` and `1`) for canonical calls (`frame_canonical_equiv`), strict `decodeCall` iff (`frame_acceptance_canonical`), and general acceptance (`frame_acceptance`) against upstream `ethereum/lean-sphincs` `Spec.verify`.
 - **[lean-xmss-160](/verification/bridges#leanxmss-160)** (8,653 B): proves that any successful EthLib frame returning `1` implies strict `SolidityABI.decodeCall` and upstream `ethereum/lean-xmss` `Spec.verify = true` (`frame_acceptance`).
 
-*(Scope caveats for both: theorems assume a successful frame `z.error = none`, start at post-setup frame execution `Osaka.Executes` rather than full transaction `processMessage`, and run via `make check-composition` outside CI. [Airbender](/verification/bridges#airbender--arklib) currently has a partial Level 2 component bridge to ArkLib. See [Verified Bridges](/verification/bridges) for full details and reproduction commands.)*
+*(Scope caveats for both: theorems assume a successful frame `z.error = none`, start at post-setup frame execution `Osaka.Executes` rather than full transaction `processMessage`, and run via `make check-composition` outside CI. [Airbender](/verification/bridges#airbender--arklib) has a partial Level 2 component bridge to ArkLib and an EthLib frame theorem that still names its Lean source. See [Verified Bridges](/verification/bridges) for full details and reproduction commands.)*
 
 ## Why the optimizer, checker, and lowering stay outside the TCB
 

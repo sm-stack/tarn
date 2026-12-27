@@ -1,0 +1,21 @@
+name = "airbenderEthLib"
+defaultTargets = ["Composition"]
+# Evaluating EthLib in the kernel can take all memory. Fail at 4 GB instead.
+weakLeanArgs = ["-M4096"]
+
+[[require]]
+name = "tarn"
+path = "../../../formal"
+
+[[require]]
+name = "osakaBridge"
+path = "../../../bridges/ethlib"
+
+[[require]]
+name = "contract"
+path = "../.tarn"
+
+[[lean_lib]]
+name = "Composition"
+roots = ["Guarded", "Satellite", "Composition", "Negative"]
+allowNonModules = true
