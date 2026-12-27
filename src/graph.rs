@@ -1199,6 +1199,7 @@ impl FGraph {
             fork: 0,
             moved: false,
             readers: vec![(0, 0); self.nodes.len()],
+            wide: self.wide_hashes(),
         };
         for (id, node) in self.nodes.iter().enumerate() {
             for x in if let Effect(_, args, _) = node { args.words() } else { node.reads() } {
@@ -1210,6 +1211,23 @@ impl FGraph {
         walk.out.faithful = true;
         let leaves = self.nodes.iter().any(|node| matches!(node, Effect(self::Effect::Quit(_), ..)));
         (whole && (walk.moved || leaves)).then_some((walk.out, walk.first, walk.same))
+    }
+
+    /// The hashes of three parts or more that each node is made of, with no
+    /// effect between. Empty where there is none.
+    fn wide_hashes(&self) -> Vec<BTreeSet<u32>> {
+        let wide = |node: &FNode| matches!(node, FNode::HashOf(parts) if parts.words().len() > 2);
+        if !self.nodes.iter().any(wide) { return Vec::new(); }
+        let mut of: Vec<BTreeSet<u32>> = Vec::with_capacity(self.nodes.len());
+        for (id, node) in self.nodes.iter().enumerate() {
+            let mut own = BTreeSet::new();
+            if !matches!(node, FNode::Effect(..)) {
+                node.reads().into_iter().for_each(|x| own.extend(&of[x as usize]));
+                if wide(node) { own.insert(id as u32); }
+            }
+            of.push(own);
+        }
+        of
     }
 
     /// An ordered frame with each word that is computed before a fork before the
@@ -1331,9 +1349,36 @@ struct FirstUse<'a> {
     moved: bool,
     /// How often each node is read, and by which node last.
     readers: Vec<(u32, u32)>,
+    /// See `FGraph::wide_hashes`.
+    wide: Vec<BTreeSet<u32>>,
 }
 
 impl FirstUse<'_> {
+    /// The wide hashes that every way from after `start` to `end` reads. One
+    /// that reverts or turns back to the head of a loop is no such way, and
+    /// where all are of that kind there is nothing to say.
+    fn hashed(&self, end: u32, start: Option<u32>) -> Option<BTreeSet<u32>> {
+        use Effect::*;
+        let mut all = BTreeSet::new();
+        let mut at = end;
+        loop {
+            let FNode::Effect(op, args, prev) = self.source.nodes[at as usize] else { return None };
+            let words = args.words();
+            let forks = matches!(op, Select | Join);
+            let own = if forks { &words[..1] } else { &words[..] };
+            own.iter().for_each(|&x| all.extend(&self.wide[x as usize]));
+            if forks {
+                let mut sides = words[1..].iter().filter_map(|&end| self.hashed(end, prev));
+                let first = sides.next()?;
+                all.extend(sides.fold(first, |a, b| &a & &b));
+            } else if matches!(op, Revert | Bubble | Next(_) | Quit(_) | Built(Taker::Revert, _)) {
+                return None;
+            }
+            if prev == start { return Some(all); }
+            at = prev?;
+        }
+    }
+
     /// The effects from the one after `start` to `end`, and what they need.
     fn arm(&mut self, end: u32, start: Option<u32>) -> Option<()> {
         let mut effects = Vec::new();
@@ -1343,7 +1388,14 @@ impl FirstUse<'_> {
             effects.push((at?, op, args, prev));
             at = prev;
         }
+        // A hash of many words is one word in place of them, so it is made where
+        // the source has it, if it is read whatever way the call goes.
+        let early = Some(()).filter(|_| !self.wide.is_empty()).and_then(|_| self.hashed(end, start)).unwrap_or_default();
         for (id, op, args, prev) in effects.into_iter().rev() {
+            let next = if matches!(op, Effect::Select | Effect::Join) { self.source.first_of_sides(&args, prev) } else { id };
+            let stands = |&k: &u32| k < next && (k..next).all(|k| !matches!(self.source.nodes[k as usize], FNode::Effect(..)));
+            let here: Vec<u32> = early.iter().copied().filter(stands).collect();
+            self.words(here);
             let words = args.words();
             if matches!(op, Effect::Select | Effect::Join) {
                 let (&test, ends) = words.split_first()?;
@@ -2108,6 +2160,25 @@ mod tests {
         let products: Vec<u32> = (0..first.nodes.len() as u32).filter(|&id| matches!(first.nodes[id as usize], FNode::WMul(..))).collect();
         assert_eq!(products.len(), 2);
         assert_eq!((to[1], same[products[1] as usize]), (products[0], products[0]));
+    }
+
+    #[test]
+    fn a_hash_of_many_words_stays_where_every_way_reads_it() {
+        // Arrange: a hash of three words before a write and a fork, and a
+        // product that has a name there too. Of the sides one reads the hash
+        // or both do, and a third way reverts.
+        let text = |other: &str| format!("W 4\nW 36\nhash 0:0:32 1:0:32 0:0:32\nwmul 0 1\nZ 0\neffect SStore - 1 1\neffect SStore 5 0 0\n\
+            effect Return 6 2 3\neffect {other}\neffect Select 6 4 7 8\nO\n");
+        let place = |other: &str| {
+            let (copy, to, _) = parse(&text(other)).graph.first_use().unwrap();
+            assert_eq!(copy.nodes.iter().filter(|n| matches!(n, FNode::HashOf(_))).count(), 1, "{other}");
+            (to[2] < to[5], to[3] < to[5])
+        };
+
+        // Act, Assert
+        assert_eq!(place("Return 6 2"), (true, false));
+        assert_eq!(place("Revert 6 0"), (true, false));
+        assert_eq!(place("Return 6 1"), (false, false));
     }
 
     #[test]
