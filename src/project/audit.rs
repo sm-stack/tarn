@@ -976,7 +976,7 @@ mod tests {
         check("-- sorry\n/- axiom /- sorry -/ -/\ndef sorryText := \"native_decide\"").unwrap();
         check("/- \" /- a -/\n -- /- b -/ -/\ndef x := '\"'").unwrap();
         assert!(check("/- unclosed").is_err());
-        check("def eval := 1\n#check eval\n#evaluate eval -- #eval").unwrap();
+        check("def eval := 1\n#check eval -- #eval").unwrap();
         assert!(check("#\n eval 1").is_err());
         for token in [
             "sorry",
@@ -1030,6 +1030,143 @@ mod tests {
             let e = check(&format!("/- note -/\nby {token}")).unwrap_err();
             assert!(e.to_string().contains("src/X.lean:2"));
         }
+    }
+
+    fn accepts(text: &str) {
+        scan(Path::new("X.lean"), text).unwrap_or_else(|e| panic!("{text}\n{e}"));
+    }
+
+    fn refuses(text: &str, why: &str) {
+        let error = scan(Path::new("X.lean"), text).expect_err(text).to_string();
+        assert!(error.contains(why), "{text}\n{error}");
+    }
+
+    #[test]
+    fn the_terms_of_an_interpolated_string_are_code() {
+        for word in ["s!", "m!", "f!"] {
+            for text in [
+                r#""plain sorry""#,
+                r#""{x} sorry {y}""#,
+                r#""\{sorry} {x}""#,
+                r#""{f "sorry"}""#,
+                r#""{f "}"} sorry""#,
+                r#""{({ a := 1 } : A)} sorry""#,
+                r#""{f '"'} sorry {f '}'}""#,
+                r#""{x /- } sorry -/} -- /- ""#,
+                r#""{s!"{x} sorry"} sorry""#,
+                "\"{f\n  x} sorry\"",
+            ] {
+                accepts(&format!("def t := {word}{text}\ndef u := 1"));
+            }
+            for text in [
+                r#""{sorry}""#,
+                r#""a {x} b {by sorry}""#,
+                r#""\\{sorry}""#,
+                r#""{f "}" sorry}""#,
+                r#""{({ a := sorry } : A)}""#,
+                r#""{f '"' sorry}""#,
+                r#""{x /- } -/ sorry}""#,
+                r#""{s!"{sorry}"}""#,
+                r#""{"{"}" sorry"#,
+                "\"{\n  sorry}\"",
+            ] {
+                refuses(&format!("def t := {word}{text}"), "prohibited Lean token sorry");
+                refuses(&format!("def t := {word} /- a -/ {text}"), "prohibited Lean token sorry");
+            }
+            refuses(&format!("def t := {word}\"{{x\""), "unterminated");
+            refuses(&format!("def t := {word}\"a\nb\""), "unterminated or multiline string");
+        }
+        refuses("def t := s!\"{x}\"\n\ndef u := s!\"{\n sorry}\"", "X.lean:4: prohibited");
+    }
+
+    /// Where the parser decides whether a string is interpolated.
+    #[test]
+    fn a_string_that_reads_in_two_ways_is_refused() {
+        for before in ["panic! ", "println! ", "throwError ", "throwErrorAt x ", "trace[a.b] ", "(a).s!", "a.s!", "`s!"] {
+            accepts(&format!("def t := {before}\"a sorry\""));
+            accepts(&format!("def t := {before}\"a {{x}} sorry\""));
+            refuses(&format!("def t := {before}\"{{sorry}}\""), "prohibited Lean token sorry");
+            refuses(&format!("def t := {before}\"{{f \"}}\"}}\""), "two ways");
+        }
+        accepts(r#"def t := f "{sorry}""#);
+    }
+
+    #[test]
+    fn a_raw_string_ends_at_its_own_hashes() {
+        for text in [
+            r###"r"\" ++ x"###,
+            r###"r"{sorry}""###,
+            r###"r#"a "sorry" \"#"###,
+            r###"r##"a "# sorry "##"###,
+            "r#\"a\n sorry -- /- \"#",
+            r###"s!"{r#"}" sorry"#}""###,
+        ] {
+            accepts(&format!("def t := {text}\ndef u := 1"));
+        }
+        for text in [
+            r###"r"\" sorry"###,
+            r###"r#"a"# sorry"###,
+            r###"r##"a "# b"## sorry"###,
+            r###"bar"a" sorry"###,
+            r###"s!"{r#"}"# sorry}""###,
+        ] {
+            refuses(&format!("def t := {text}"), "prohibited Lean token sorry");
+        }
+        refuses("def t := r#\"a\"", "unterminated raw string");
+        refuses("def t := (a).r\"a\"", "two ways");
+    }
+
+    /// Tokens after which a comment, a string or a word starts elsewhere than
+    /// a reader of single characters would think.
+    #[test]
+    fn tokens_are_cut_where_lean_cuts_them() {
+        for text in [
+            "def f (a' : A) := a'.b xs[0]'h '\\'' '\\\\' '\\x41' '\\u0041' 'λ' '-'",
+            "def n := 0xFF + 0b10 + 0o17 + 1_000 + 1.5e3 + 2e-3 + x.1.2",
+            "def «a \" b» := x₁ /\\ y \\/ z <-> w -- sorry",
+            "/-- a -/ def a := 1 /-! sorry -/",
+        ] {
+            accepts(text);
+        }
+        for text in [
+            "def f := '\\\"' sorry -- '\"'",
+            "def f := a'\"' \" sorry",
+            "def «\"» := sorry",
+            "def f := λsorry",
+            "def f := x <--y sorry",
+            "def f := x //- 1 sorry",
+            "def f := x <<<-- \"\n sorry",
+            "def f := x <=<-- /-\n sorry",
+            "def f := x =<<-- /-\n sorry",
+            "def f := x /\\- 1 sorry",
+            "/--/ \" -/ sorry",
+        ] {
+            refuses(text, "prohibited Lean token sorry");
+        }
+        accepts("evaluate");
+        accepts("eval");
+        accepts("def f := xs[i+1]'h + xs[i+1]'h' + xs[i+1]");
+        refuses("def f := xs[i+1]'-'", "a quote that can be read in two ways");
+        refuses("def n := 1sorry", "a number runs into a word");
+        refuses("def n := 0xg", "a number runs into a word");
+        refuses("def c := 'ab", "a quote that begins no character");
+        refuses("def s := \"\\q\"", "invalid escape");
+        refuses("def «a", "unterminated name");
+    }
+
+    #[test]
+    fn a_word_touches_a_symbol_from_a_closed_list_alone() {
+        accepts("#check x\n#print axioms x\n#guard_msgs(drop info) in\n#guard x\n#measure_tx x\ndef v := #v[1] ++ #[x] ~ m");
+        accepts("def f := a ~m b\ndef g := 5#8 + 0#(w)");
+        for word in ["eval", "eval!", "eval1", "checks", "print_x", "guards", "w", "V"] {
+            refuses(&format!("#{word} x"), &format!("prohibited Lean token #{word}"));
+        }
+        refuses("#check.r\"a\"", "two ways");
+        refuses("def f := x #'h'", "a quote that can be read in two ways");
+        accepts("def f := x #'h");
+        refuses("def f := 0#w", "prohibited Lean token #w");
+        refuses("def f := a ~mb", "prohibited Lean token ~m before a word");
+        accepts("def f := ~~~mask");
     }
 
     #[test]
