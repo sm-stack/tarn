@@ -1651,8 +1651,10 @@ A method with shared code in a loop has `, and 33 in each turn` behind its gas.
 `max_regress` is no limit here. If the contract does not fit with everything
 shared, the build starts again from the layouts of `opt = "size"`. What those
 cost a call is counted too, with `, 33 of it for the layout` behind the gas. If
-that is not enough either, the build gives the one for gas and says how far it
-got.
+that is not enough either, the build fails with E009. Above the error it says how
+far it got, the bytes of each method before any code is shared, and what is
+shared. A line with `[region] none` names the methods with a loop or says that
+another contract is embedded, where that is why there is no region.
 
 #### A contract that is to be small
 

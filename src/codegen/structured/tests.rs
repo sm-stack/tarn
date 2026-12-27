@@ -3339,7 +3339,7 @@ fn a_frame_within_the_limit_is_as_it_was() {
     assert!(built.linked().len() < size);
     let mut built = given.clone();
     let Ok(Fitted::TooLarge(least)) = built.fit(&plain, 50, None) else { panic!("50 bytes") };
-    assert!((51..size).contains(&least));
+    assert!((51..size).contains(&least.bytes) && least.bodies > 0 && least.calls > least.bodies);
     assert_eq!(built.linked(), given.linked());
 }
 
@@ -3492,7 +3492,7 @@ fn what_enters_a_region_shares_the_rest_until_it_fits() {
     let Ok(Fitted::TooLarge(least)) = never.fit(&objective, 100, Some((&region, callee))) else { panic!("100 bytes") };
 
     // Assert: a hot method pays nothing for it, a cold one what is said.
-    assert!(fitted.linked().len() <= limit && least > 100 && done.bodies > 0);
+    assert!(fitted.linked().len() <= limit && least.bytes > 100 && done.bodies > 0);
     assert_eq!((count_of(&fitted.linked(), 0x42), &never.code), (1, &given.code));
     for k in 1..=12 {
         let ((before, answer), (after, same)) = (called(&plain, k), called(&fitted, k));
