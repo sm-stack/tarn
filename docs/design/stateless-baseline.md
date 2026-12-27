@@ -319,8 +319,8 @@ column are the steps [below](#what-follows-for-the-optimizer).
 
 | Where | What was written | Why | Without it | What becomes of it |
 | --- | --- | --- | --- | --- |
-| Airbender `Params.lean`, `store` | A framed function for one array update, called in three places | "Mark a completed update at the boundary of a counted loop" | builds, 28 bytes and 2,809 gas less | `U9e`: delete it |
-| Airbender `Whir.lean`, `stageQuery` | A framed function for one update that reads the same array | the same order of a read and a write | builds, 261 bytes and 249 gas less | `U9e`: delete it |
+| Airbender `Params.lean`, `store` | A framed function for one array update, called in three places | "Mark a completed update at the boundary of a counted loop" | builds, 28 bytes and 2,809 gas less | [Gone](#airbender-without-its-two-helpers) |
+| Airbender `Whir.lean`, `stageQuery` | A framed function for one update that reads the same array | the same order of a read and a write | builds, 261 bytes and 249 gas less | [Gone](#airbender-without-its-two-helpers) |
 | Ziren `Whir.lean`, `rounds` | `for _ in [0:(wlt r 4)]` for `if r < 4` | "so the query header is read before the in-place updates" | builds, 155 bytes and 428 gas **more** | `U9e`: the order of a read and a write |
 | Airbender `Whir.lean`, `climb` | A masked node bound before the loop | "Materialize the masked node before the loop bound" | not tried | `U9c`: the order of bindings decides what a loop captures, so it needs a candidate for each order |
 | Ziren `Air.lean`, `dot` | `count &&& 511` as a loop bound | the rewrite of `count-1-j` needs a bound | not tried | keep: it states a bound that the proof needs |
@@ -333,6 +333,20 @@ column are the steps [below](#what-follows-for-the-optimizer).
 
 "Not tried" means that no build without it was made. What becomes of those eight is
 read from the source and the design, not measured.
+
+### Airbender without its two helpers
+
+`store` and `stageQuery` are deleted. Each update stands where it is made:
+
+| Airbender | With both | Without |
+| --- | ---: | ---: |
+| Raw call | 3,057,651 | 3,054,527 |
+| Wrapped call | 3,219,912 | 3,216,788 |
+| Runtime, raw | 43,734 B | 43,443 B |
+
+Built and proved in 627 s with a peak of 2,613 MB, audited in 318 s with 3,855 MB.
+Of the 54 Forge tests 40 cost less, 14 the same and none more. The bridge to ArkLib
+was not proved again for the new bytes.
 
 ## What follows for the optimizer
 

@@ -65,7 +65,7 @@ def foldRound (input : Array Nat)
       h ← Pure.keccakNat [d]
       let a := challenge h
       v := reduce (c0 + mul a (c1 + mul a c2))
-      s ← store s (folds j) a
+      s[folds j] := a
       for i in [0:(s[active] &&& 127)] do
         let k := powers (2*i)
         let x := s[k]

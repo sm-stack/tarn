@@ -171,7 +171,7 @@ def compress (input : Array Nat) : Pure (Array Nat) := Pure.withCall <| tarn_do
 
       for j in [0:k] do
         s[point k-j] := s[point k-j-1]
-      s ← store s (point 0) (challenge s[seed])
+      s[point 0] := challenge s[seed]
       s[seed] := keccakNat [s[seed]]
       for j in [0:10] do
         s[j] := interpolate s[point 0] s[2*j] s[2*j+1]

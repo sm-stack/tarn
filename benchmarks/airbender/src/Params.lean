@@ -31,14 +31,6 @@ buffer! Oracle [
 def beta := State.mem 7
 def delta := State.mem 8
 
--- Mark a completed update at the boundary of a counted loop.
-def store (s : Array Nat)
-    (i value : Nat) : Pure (Array Nat) := tarn_do
-  unchecked do
-    let mut output := s
-    output[i] := value
-    return output
-
 def mul (x y : Nat) := mulmod x y p
 
 def reduce (x : Nat) := wmod x p

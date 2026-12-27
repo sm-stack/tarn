@@ -17,10 +17,10 @@ it and authorize the reporting adapter. The test registry accepts every mark.
 
 ## Osaka results
 
-With the adapter and first registry mark, Tarn uses **3,218,268 gas vs
-3,656,477** for the published verifier (−11.98%, or 438,209 gas saved).
-Both paths report to the same registry. Wrapped deployment costs 1,587,924
-gas more. The raw verifier uses **3,056,007 gas** (−16.42% against the
+With the adapter and first registry mark, Tarn uses **3,216,788 gas vs
+3,656,477** for the published verifier (−12.02%, or 439,689 gas saved).
+Both paths report to the same registry. Wrapped deployment costs 1,525,597
+gas more. The raw verifier uses **3,054,527 gas** (−16.46% against the
 published path) because this measurement omits the adapter and registry
 mark. The optimizer chose the layout using the same single
 [109,268-byte proof](fixtures/proof.bin) used for measurement.
@@ -34,8 +34,8 @@ outside that theorem.
 | Path | Execution gas | Receipt gas | Deploy gas | Runtime bytes | Contracts |
 |---|---:|---:|---:|---:|---:|
 | Published verifier + setup | 3,656,477 | 5,416,633 | 8,115,905 | 37,055 | 2 |
-| **Tarn wrapped** | **3,218,268** | **4,978,424** | **9,703,829** | **44,324** | **3** |
-| **Tarn raw** | **3,056,007** | **4,816,163** | **9,514,391** | **43,734** | **2** |
+| **Tarn wrapped** | **3,216,788** | **4,976,944** | **9,641,502** | **44,033** | **3** |
+| **Tarn raw** | **3,054,527** | **4,814,683** | **9,452,040** | **43,443** | **2** |
 
 The adapter and first registry mark add 162,261 execution gas.
 
@@ -50,9 +50,9 @@ adapter use creation transactions. Tarn uses the CREATE2 proxy at
 |---|---:|---:|
 | GkrWhirVerifier | 20,389 | 4,466,877 |
 | Setup | 16,666 | 3,649,028 |
-| Tarn Main | 21,581 | 4,713,072 |
+| Tarn Main | 21,290 | 4,650,721 |
 | Tarn satellite | 22,153 | 4,801,319 |
-| AirbenderAdapter | 590 | 189,438 |
+| AirbenderAdapter | 590 | 189,462 |
 
 [The Rust measurement](../../tools/bench/src/airbender.rs) subtracts 1,760,156 base and calldata gas from
 each Anvil receipt and checks the result against the Osaka revm profile.
@@ -70,15 +70,15 @@ and `POP`. The `JUMP` row excludes conditional jumps and destinations.
 
 | Operation | Gas |
 |---|---:|
-| Stack shuffling | 1,001,549 |
-| Pushes | 517,013 |
-| `MUL` | 208,825 |
-| `MLOAD` | 74,379 |
-| `MSTORE` | 51,464 |
-| `JUMP` | 68,000 |
+| Stack shuffling | 1,001,051 |
+| Pushes | 516,740 |
+| `MUL` | 208,800 |
+| `MLOAD` | 74,406 |
+| `MSTORE` | 51,491 |
+| `JUMP` | 67,552 |
 
 The current build expands the pair decoder at its four call sites.
-The raw call executes 8,500 unconditional jumps and 41,765 multiplications.
+The raw call executes 8,444 unconditional jumps and 41,760 multiplications.
 The table shows selected operations. Total gas includes memory expansion.
 
 ## Verifier
@@ -136,7 +136,9 @@ The [ArkLib bridge](bridge/README.md) proves field correspondence with
 `ZMod p`, scalar WHIR folding, 14-column linear claim batching, equality
 weights and a quadratic sumcheck round. Under the satellite pin,
 `AirBridge.bytecode_with_arklib_batch` expresses the raw program's result
-using ArkLib's combined claim value in the actual handoff.
+using ArkLib's combined claim value in the actual handoff. The bridge was last
+built against the runtime of 43,734 B, before `store` and `stageQuery` were
+deleted, and has to be built again for the 43,443 B of today.
 
 The Keccak Fiat-Shamir transcript, Merkle cap wire format and RISC-V
 circuit wiring remain at the Airbender spec layer. ArkLib's protocol
@@ -146,22 +148,22 @@ for the bridge build, theorem inventory and axiom reports.
 
 ## Verification results
 
-The strict build accepted all 33 trials. All 153 proof modules passed
+The build accepted all 33 trials. All 153 proof modules passed
 verification and fresh kernel replay.
 The automatic split has no explicit proof weight cap. Main has weight
-12,656 and the satellite has weight 1,519. The full manifest includes
+12,502 and the satellite has weight 1,519. The full manifest includes
 145 Main modules and eight satellite modules.
 
-`tarn audit -j 2` checked the compiled type of `Verified.bytecode`,
-matched the 21,581-byte Main runtime and the 22,153-byte satellite pin,
+`tarn audit -j 1` checked the compiled type of `Verified.bytecode`,
+matched the 21,290-byte Main runtime and the 22,153-byte satellite pin,
 and ran `leanchecker --fresh AuditReplay`. Both tamper checks passed.
 The only axioms are `[propext, Quot.sound]`. All 54 Forge tests passed.
 
 | Audited item | SHA-256 |
 |---|---|
-| Main runtime | `99135a2aefb6e6ca5086f92117b49d15e70a6128ff9d5a941c968c038d380495` |
-| Satellite runtime | `5694fe1e3841d3e00b5d4f9885200a3555f0e5f141d73882c220a7188ba09419` |
-| Theorem statement | `18cae61fdfb801752fb6cf49dcb1e590e332dd645c12d6e0a3cfb04aa5a582d0` |
+| Main runtime | `16cbd244c94cc6fe3ad67786c95e327d61fa4387700d5c5c7e2e453cdbbea575` |
+| Satellite runtime | `9e1f235502e5189ba4d21de0359c41f649a72f3aa38b8671bdb3602a8fb21146` |
+| Theorem statement | `4462582e46c1b617a8895e575dddeab45899e3d9c8e20aa631c2e7f47551ed54` |
 
 | Original benchmark run | Wall time (s) |
 |---|---:|

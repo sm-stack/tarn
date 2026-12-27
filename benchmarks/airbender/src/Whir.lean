@@ -155,13 +155,6 @@ def drawBlock (input : Array Nat)
       s[draws (8*i)+j] := (w >>> (224-32*j)) &&& 0xffffffff
     return s
 
-def stageQuery (s : Array Nat)
-    (append alpha : Nat) : Pure (Array Nat) := tarn_do
-  unchecked do
-    let mut output := s
-    output[choose append (powers (2*output[active])+1) highLane] := alpha
-    return output
-
 def queries (input : Array Nat)
     (round n : Nat) : Pure (Array Nat) := tarn_do
   unchecked do
@@ -172,7 +165,7 @@ def queries (input : Array Nat)
     let q := counts[round]
     let bits := widths[round]
     let (d, pass) ← work s[seed] s[cursor] difficulties[round]
-    s ← store s cursor (s[cursor]+8)
+    s[cursor] := s[cursor]+8
     s[valid] := s[valid] &&& pass
     let mut h := d
     -- Skip the first 32 bits and read crossing windows in little-endian order.
@@ -185,7 +178,7 @@ def queries (input : Array Nat)
     let append := wlt round 4
     -- On the last round there are no more weights. Redirect the two
     -- scratch writes past the live state so the basis remains intact.
-    s ← stageQuery s append alpha
+    s[choose append (powers (2*s[active])+1) highLane] := alpha
     let mut size := s[active]+append
     let mut v := s[claim] + append*mul alpha s[delin]
     for j in [0:(q &&& 31)] do

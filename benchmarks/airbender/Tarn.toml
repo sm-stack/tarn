@@ -8,12 +8,12 @@ proof_split_segments = 32
 split = "auto"
 max_contracts = 5
 frames = [
-  "Airbender.store", "Airbender.drawBlock", "Airbender.initialPath",
+  "Airbender.drawBlock", "Airbender.initialPath",
   "Airbender.startGkr", "Airbender.circuit",
   "Airbender.layer1", "Airbender.layer2", "Airbender.layer3", "Airbender.layer4",
   "Airbender.physical",
   "Airbender.frontierNode", "Airbender.hashInitial", "Airbender.oddTranscript",
-  "Airbender.evenTranscript", "Airbender.stageQuery", "Airbender.initialSeed",
+  "Airbender.evenTranscript", "Airbender.initialSeed",
   "Airbender.work", "Airbender.boundaries",
   "Airbender.upper", "Airbender.vectors", "Airbender.checkBase", "Airbender.termWord",
   "Airbender.memoryRows", "Airbender.baseCache", "Airbender.virtuals", "Airbender.relations",
