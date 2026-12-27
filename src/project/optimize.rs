@@ -5,12 +5,22 @@ use std::sync::{Arc, Condvar, Mutex};
 use tarn::effort::Effort;
 
 const TRIAL_PREFIX: &str = "TARN_TRIAL_DIAG:";
+/// The rule of a proof on which the kernel did all the work it may.
+const KERNEL: &str = "kernel_timeout";
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum TrialFailure {
-    Expected,
-    KernelTimeout,
+    /// There is no such layout or proof: the source or the options do not
+    /// allow it, or it is over a limit of the EVM.
+    #[serde(rename = "expected")]
+    Refused,
+    /// It takes more work than Tarn or Lean gives it. That is counted and not
+    /// timed, so it does on every machine and at every try.
+    Budget,
+    /// It did not run to its end, through nothing of its own (`Unfinished`).
+    Environment,
+    /// A pass, the reader or a prover failed where it should not.
     Internal,
     /// The manifest contradicts the source: no layout can satisfy it.
     Workload,
@@ -21,6 +31,11 @@ pub(super) enum TrialFailure {
 }
 
 impl TrialFailure {
+    /// Whether the trial has its answer, which the next one would give again.
+    fn settled(self) -> bool {
+        matches!(self, Self::Refused | Self::Budget)
+    }
+
     /// Whether it ends a build, strict or not. Another layout that passes
     /// would only hide it.
     fn fatal(self) -> bool {
@@ -69,6 +84,11 @@ impl TrialDiagnostic {
         Some(serde_json::from_str(payload))
     }
 
+    /// Whether Lean's kernel ran out of work, which half of a plan may not.
+    fn splits(&self) -> bool {
+        self.kind == TrialFailure::Budget && self.rule == KERNEL
+    }
+
     fn location(&self) -> String {
         let mut place = format!("{}/{}", self.stage, self.rule);
         if let Some(pc) = self.segment {
@@ -90,7 +110,40 @@ impl std::fmt::Display for TrialDiagnostic {
 
 // Use the same wire format for in-process split trials and __candidate.
 pub(crate) fn refusal(stage: &str, rule: &str, detail: impl std::fmt::Display) -> String {
-    TrialDiagnostic::new(TrialFailure::Expected, stage, rule, detail.to_string()).wire()
+    TrialDiagnostic::new(TrialFailure::Refused, stage, rule, detail.to_string()).wire()
+}
+
+/// The line of a trial that did all the work it may.
+pub(crate) fn exhausted(rule: &str, detail: impl std::fmt::Display) -> String {
+    TrialDiagnostic::new(TrialFailure::Budget, "layout", rule, detail.to_string()).wire()
+}
+
+/// The line of a trial that something outside it stopped.
+pub(crate) fn unfinished(detail: impl std::fmt::Display) -> String {
+    TrialDiagnostic::new(TrialFailure::Environment, "system", "unfinished", detail.to_string()).wire()
+}
+
+/// An error as the text in which it crosses threads. Its type is lost there,
+/// so what the type says goes into a diagnostic.
+pub(super) fn told(error: impl Into<Box<dyn std::error::Error>>) -> String {
+    let error = error.into();
+    if error.is::<Unfinished>() || error.is::<std::io::Error>() {
+        return unfinished(error);
+    }
+    error.to_string()
+}
+
+/// With TARN_STRICT_CANDIDATES a layout that fails in any other way than by a
+/// refusal is a bug that ends the build.
+pub(super) fn strictly(error: String) -> String {
+    let bug = strict_candidates() && classify_trial(&error).kind == TrialFailure::Internal;
+    if bug { broken(&error) } else { error }
+}
+
+/// Whether nothing was learned of what failed, so that no other may be taken
+/// in its place without a word.
+pub(super) fn unknown(error: &str) -> bool {
+    classify_trial(error).kind == TrialFailure::Environment
 }
 
 /// The line of a trial whose own check found a bug of the compiler.
@@ -171,7 +224,7 @@ pub(super) fn is_open(error: &str, rule: &str) -> bool {
 /// start with the command that ran.
 pub(super) fn past_limit(error: &str) -> Option<String> {
     let d = classify_trial(error);
-    (d.kind == TrialFailure::Expected && d.stage == "layout" && d.rule == crate::EFFORT).then(|| d.wire())
+    (d.kind == TrialFailure::Budget && d.rule == crate::EFFORT).then(|| d.wire())
 }
 
 pub(super) fn failing_input(error: &str) -> Option<String> {
@@ -186,6 +239,7 @@ pub(super) fn surface(error: Box<dyn std::error::Error>) -> Box<dyn std::error::
         Some(d) if d.kind == TrialFailure::Miscompile => bug(diag::Class::Miscompile, d),
         Some(d) if d.kind == TrialFailure::Broken => bug(diag::Class::Internal, d),
         Some(d) if d.stage == "workload" => diag::Failure::new(diag::Class::Workload, d.detail).into(),
+        Some(d) if d.kind == TrialFailure::Environment => d.detail.into(),
         // Every refusal is resolved where it is made. What has a marker left
         // was made without sources.
         _ if error.to_string().contains(TRIAL_PREFIX) || tarn::site::marked(&error.to_string()) => {
@@ -207,8 +261,9 @@ fn none_passed(last: &str) -> String {
     format!("no candidate passed the configured tests{why}\n{}", plain(last))
 }
 
-// A retry is safe only for a kernel timeout. An independent error takes
-// precedence over all refusals, regardless of subprocess output order.
+// Splitting a plan is safe only where the kernel ran out of work. An
+// independent error takes precedence over all refusals, regardless of
+// subprocess output order.
 fn classify_trial(message: &str) -> TrialDiagnostic {
     let raw = |kind, rule: &str| TrialDiagnostic::new(kind, "lean", rule, message.to_owned());
     if let Some(d) = fatal(message) {
@@ -226,30 +281,33 @@ fn classify_trial(message: &str) -> TrialDiagnostic {
             // from prose, or inspect the free text inside a JSON detail.
             let line = line.to_ascii_lowercase();
             if line.contains("type mismatch") || line.contains("panicked at")
-                || line.contains("stack overflow") || line.contains("out of memory")
+                || line.contains("stack overflow")
                 || line.contains("segmentation fault") || line.contains("unknown identifier")
             {
                 return raw(TrialFailure::Internal, "error");
             }
-            if line.contains("lean's kernel did not finish an equation in ")
-                || ["(kernel) time budget exceeded", "(kernel) time limit exceeded",
-                    "(kernel) timeout", "(kernel) timed out"].iter().any(|s| line.contains(s))
+            if ["out of memory", "memory allocation of ", "cannot allocate memory", "no space left on device",
+                "too many open files", "resource temporarily unavailable"].iter().any(|s| line.contains(s))
             {
-                raw(TrialFailure::KernelTimeout, "kernel_timeout")
+                raw(TrialFailure::Environment, "system")
+            } else if line.contains("lean's kernel did not finish an equation in ")
+                || line.contains("(kernel) deterministic timeout")
+            {
+                raw(TrialFailure::Budget, KERNEL)
             } else if line.contains("(kernel)") {
                 return raw(TrialFailure::Internal, "kernel");
             } else if line.contains("maximum number of heartbeats")
                 || line.contains("timeout at ") || line.contains("deterministic timeout")
                 || line.contains("maxheartbeats exceeded") || line.trim() == "timeout"
             {
-                raw(TrialFailure::Expected, "timeout")
+                raw(TrialFailure::Budget, "timeout")
             } else if line.contains("error:") && !line.ends_with("build failed") {
                 return raw(TrialFailure::Internal, "error");
             } else {
                 continue;
             }
         };
-        if best.as_ref().is_none_or(|prior| diag.kind > prior.kind) {
+        if best.as_ref().is_none_or(|prior| (diag.kind, diag.splits()) > (prior.kind, prior.splits())) {
             best = Some(diag);
         }
     }
@@ -262,6 +320,8 @@ struct Trials {
     accepted: usize,
     expected: usize,
     internal: usize,
+    /// Those that something outside them stopped.
+    unfinished: usize,
     refusals: BTreeMap<String, usize>,
 }
 
@@ -285,36 +345,44 @@ impl Trials {
     /// misses a test, although want of gas is no error of the compiler's.
     fn unmeasured(&mut self, stage: &str, err: &str) -> Result<()> {
         let diag = classify_trial(err);
-        if self.strict && !diag.kind.fatal() {
+        if self.strict && diag.kind.settled() {
             return self.internal_error(stage, diag);
         }
         self.skip(stage, err).map(drop)
     }
 
-    /// Count a failed trial. A fatal one is an error in either mode.
-    fn skip(&mut self, stage: &str, err: impl std::fmt::Display) -> Result<TrialFailure> {
-        let diag = classify_trial(&err.to_string());
-        let failure = diag.kind;
-        match failure {
-            TrialFailure::Expected | TrialFailure::KernelTimeout => {
+    /// Count a failed trial. A fatal one is an error in either mode, and a
+    /// strict build takes none that did not finish.
+    fn skip(&mut self, stage: &str, err: impl Into<Box<dyn std::error::Error>>) -> Result<TrialDiagnostic> {
+        let diag = classify_trial(&told(err));
+        match diag.kind {
+            TrialFailure::Refused | TrialFailure::Budget => {
                 self.expected_skip(&diag.location());
                 eprintln!("Skipping {stage} (expected) · {diag}");
             }
+            TrialFailure::Environment => {
+                *self.refusals.entry(diag.location()).or_default() += 1;
+                self.unfinished += 1;
+                if self.strict || strict_candidates() {
+                    return Err(within(stage, &diag.wire()).into());
+                }
+                eprintln!("Not finished · {stage} · {diag}");
+            }
             TrialFailure::Internal => {
                 *self.refusals.entry(diag.location()).or_default() += 1;
-                self.internal_error(stage, diag)?;
+                self.internal_error(stage, &diag)?;
             }
             TrialFailure::Workload | TrialFailure::Broken | TrialFailure::Miscompile => {
                 *self.refusals.entry(diag.location()).or_default() += 1;
                 return Err(within(stage, &diag.wire()).into());
             }
         }
-        Ok(failure)
+        Ok(diag)
     }
 
     // Acceptance means this stage produced a usable result. Price ranking
     // among successful alternatives is a separate decision.
-    fn record<T, E: std::fmt::Display>(
+    fn record<T, E: Into<Box<dyn std::error::Error>>>(
         &mut self,
         stage: &str,
         result: std::result::Result<T, E>,
@@ -334,8 +402,11 @@ impl Trials {
     fn summary(&self) -> String {
         let mut text = format!(
             "Trials · {} attempted · {} accepted · {} expected skips · {} internal errors",
-            self.accepted + self.expected + self.internal, self.accepted, self.expected, self.internal
+            self.accepted + self.expected + self.internal + self.unfinished, self.accepted, self.expected, self.internal
         );
+        if self.unfinished > 0 {
+            text.push_str(&format!(" · {} not finished", self.unfinished));
+        }
         for (place, count) in &self.refusals {
             text.push_str(&format!("\n  {place} · {count}"));
         }
@@ -686,7 +757,7 @@ fn run_layout(
     cache: Option<&cache::Key>,
 ) -> (std::time::Duration, std::result::Result<Vec<u8>, String>) {
     let clock = std::time::Instant::now();
-    let result = cache::layout(job, cache).map_err(|e| e.to_string());
+    let result = cache::layout(job, cache).map_err(told);
     (clock.elapsed(), result)
 }
 
@@ -825,7 +896,7 @@ impl Candidate {
         let rom = Rom::load(&self.path)?;
         let key = (self.code.clone(), rom.as_ref().map(|r| r.code.clone()));
         let price = prices.entry(key).or_insert_with(|| {
-            self.execution_price(cases, rom.as_ref()).map_err(|e| e.to_string())
+            self.execution_price(cases, rom.as_ref()).map_err(told)
         });
         self.price = price.as_ref().copied().map_err(Clone::clone)?;
         Ok(())
@@ -1040,7 +1111,7 @@ impl InlineTrials {
         while !pending.is_empty() {
             pending.retain(|p| !p.is_empty() && self.tried.insert(p.clone()));
             let results = parallel(jobs, std::mem::take(&mut pending), |plan| {
-                let result = inline(&plan).map_err(|e| e.to_string());
+                let result = inline(&plan).map_err(told);
                 (plan, result)
             });
             for (plan, result) in results {
@@ -1051,9 +1122,7 @@ impl InlineTrials {
                         accepted.push(candidate);
                     }
                     Err(err) => {
-                        if stats.skip(label, err)? != TrialFailure::KernelTimeout
-                            || self.splits == MAX_SPLITS
-                        {
+                        if !stats.skip(label, err)?.splits() || self.splits == MAX_SPLITS {
                             continue;
                         }
                         if let Some(halves) = split_inline_plan(&plan) {
@@ -1341,7 +1410,7 @@ impl Project {
                 );
                 let results = parallel(self.opt_jobs, layouts, |spec| {
                     let flags = spec.to_string();
-                    (flags, trial(placement, module, spec).map_err(|e| e.to_string()))
+                    (flags, trial(placement, module, spec).map_err(told))
                 });
                 for (flags, result) in results {
                     if let Some((_, edit)) = flags.split_once("--expand ") {
@@ -1490,7 +1559,7 @@ impl Project {
             Candidate::read(out.join("code"), runs, &ExportPlan::Spec)
         };
         let (mut best, mut last): (Option<Candidate>, _) = (None, String::new());
-        let made = parallel(self.opt_jobs, flags.iter().copied().enumerate().collect(), |job| layout(job).map_err(|e| e.to_string()));
+        let made = parallel(self.opt_jobs, flags.iter().copied().enumerate().collect(), |job| layout(job).map_err(told));
         for candidate in made {
             let Some(mut candidate) = stats.record("oversize layout", candidate.inspect_err(|e| last = plain(e)))? else { continue };
             if candidate.code.len() <= CODE_LIMIT || candidate.unknown_copy()?.is_some() {
@@ -2427,21 +2496,31 @@ mod tests {
     #[test]
     fn trial_failures_separate_refusals_from_compiler_errors() {
         for diagnostic in [
-            KERNEL_LIMIT, "(kernel) time budget exceeded", "(kernel) time limit exceeded",
-            "(kernel) timeout", "(kernel) timed out",
+            KERNEL_LIMIT, "error: (kernel) deterministic timeout",
             &format!("{KERNEL_LIMIT}\nerror: build failed"),
         ] {
-            assert_eq!(classify_trial(diagnostic).kind, TrialFailure::KernelTimeout, "{diagnostic}");
+            assert!(classify_trial(diagnostic).splits(), "{diagnostic}");
+        }
+        for diagnostic in ["timeout at safe.whnf", "maximum number of heartbeats (400000) has been reached", &exhausted(crate::EFFORT, "after 7")] {
+            let found = classify_trial(diagnostic);
+            assert!(found.kind == TrialFailure::Budget && !found.splits(), "{diagnostic}");
         }
         for diagnostic in [
-            "timeout at safe.whnf",
-            "maximum number of heartbeats (400000) has been reached",
+            "out of memory", "INTERNAL PANIC: out of memory", "memory allocation of 1048576 bytes failed",
+            "error: No space left on device (os error 28)", &unfinished("ended by signal 9\nerror: type mismatch"),
+        ] {
+            assert_eq!(classify_trial(diagnostic).kind, TrialFailure::Environment, "{diagnostic}");
+            assert!(!is_bug(diagnostic) && fatal(diagnostic).is_none());
+        }
+        for diagnostic in [
             &refusal("split", "frame", "atomic frame x exceeds module budget"),
             &refusal("layout", "schedule", "no form of the kernel could be laid out"),
         ] {
-            assert_eq!(classify_trial(diagnostic).kind, TrialFailure::Expected, "{diagnostic}");
+            assert_eq!(classify_trial(diagnostic).kind, TrialFailure::Refused, "{diagnostic}");
         }
         for diagnostic in [
+            // A limit on time is another one at each try.
+            "(kernel) time limit exceeded", "(kernel) interrupted",
             "error: (kernel) invalid declaration", "declaration type mismatch",
             "Application type mismatch", "Unknown identifier `x`", "checker rejection",
             "layout budget exceeded\nerror: (kernel) bad proof", "unknown diagnostic",
@@ -2466,7 +2545,7 @@ error: build failed"#;
         let msg = refusal("split", "budget", "timeout at safe.whnf\nerror: type mismatch");
         assert_eq!(msg.lines().count(), 1);
         for _ in 0..2 {
-            assert_eq!(trials.skip("layout", &msg).unwrap(), TrialFailure::Expected);
+            assert_eq!(trials.skip("layout", msg.as_str()).unwrap().kind, TrialFailure::Refused);
         }
         assert!(trials.summary().contains("split/budget · 2"));
     }
@@ -2487,24 +2566,50 @@ error: build failed"#;
 
     #[test]
     fn mixed_trial_messages_prioritize_errors_then_kernel_retries() {
-        let timeout = r#"TARN_TRIAL_DIAG:{"kind":"kernel_timeout","stage":"Gen","rule":"equation","node":null,"segment":null,"detail":"limit"}"#;
+        let timeout = r#"TARN_TRIAL_DIAG:{"kind":"budget","stage":"Gen","rule":"kernel_timeout","node":null,"segment":null,"detail":"limit"}"#;
         let expected = refusal("layout", "size", "too large");
         let internal = r#"TARN_TRIAL_DIAG:{"kind":"internal","stage":"Gen","rule":"check","detail":"timeout"}"#;
         for (a, b, kind) in [
-            (timeout, expected.as_str(), TrialFailure::KernelTimeout),
-            (KERNEL_LIMIT, &expected, TrialFailure::KernelTimeout),
+            (timeout, expected.as_str(), TrialFailure::Budget),
+            (KERNEL_LIMIT, &expected, TrialFailure::Budget),
+            (KERNEL_LIMIT, "maximum number of heartbeats", TrialFailure::Budget),
             (internal, timeout, TrialFailure::Internal),
             (internal, &expected, TrialFailure::Internal),
             ("error: (kernel) bad proof", &expected, TrialFailure::Internal),
             ("TARN_TRIAL_DIAG:bad", timeout, TrialFailure::Internal),
             ("stack overflow", timeout, TrialFailure::Internal),
-            ("out of memory", &expected, TrialFailure::Internal),
+            ("out of memory", &expected, TrialFailure::Environment),
+            ("out of memory", timeout, TrialFailure::Environment),
+            ("out of memory", "type mismatch", TrialFailure::Internal),
         ] {
             for log in [format!("{a}\n{b}"), format!("{b}\n{a}")] {
-                assert_eq!(classify_trial(&log).kind, kind, "{log}");
+                let found = classify_trial(&log);
+                assert_eq!((found.kind, found.splits()), (kind, kind == TrialFailure::Budget), "{log}");
             }
         }
-        assert_eq!(classify_trial("error: maxHeartbeats exceeded").kind, TrialFailure::Expected);
+        assert_eq!(classify_trial("error: maxHeartbeats exceeded").kind, TrialFailure::Budget);
+    }
+
+    #[test]
+    fn a_strict_build_takes_no_trial_that_something_stopped() {
+        for strict in [false, true] {
+            // Arrange: what a type says and what a text does.
+            let mut trials = Trials { strict, ..Default::default() };
+            let missing = || fs::read("/no/such/file").map_err(Box::<dyn std::error::Error>::from);
+
+            // Act
+            let read = trials.record("test", missing());
+            let killed = trials.record("test", Err::<(), _>(Unfinished("ended by signal 9".into())));
+
+            // Assert
+            assert_eq!((trials.expected, trials.internal, trials.unfinished), (0, 0, 2));
+            assert!(trials.summary().starts_with(
+                "Trials · 2 attempted · 0 accepted · 0 expected skips · 0 internal errors · 2 not finished\n  system/unfinished · 2"));
+            assert_eq!((read.is_err(), killed.is_err()), (strict, strict));
+            if let Err(e) = killed {
+                assert_eq!(surface(e).to_string(), "test: ended by signal 9");
+            }
+        }
     }
 
     #[test]
@@ -2689,7 +2794,7 @@ error: build failed"#;
     #[test]
     fn a_search_ends_after_a_row_of_trials_past_their_limit() {
         let (past, within) = (Some(true), Some(false));
-        let failed = |rule| past_limit(&format!("\"tarn\" \"__candidate\" failed\nopt switch=1\n{}\n", refusal("layout", rule, "no"))).is_some();
+        let failed = |rule| past_limit(&format!("\"tarn\" \"__candidate\" failed\nopt switch=1\n{}\n", if rule == crate::EFFORT { exhausted(rule, "no") } else { refusal("layout", rule, "no") })).is_some();
         assert!(failed(crate::EFFORT) && !failed("objects"));
 
         // Within one batch, and in a row that an earlier batch began.

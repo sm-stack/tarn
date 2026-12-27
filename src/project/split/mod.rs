@@ -19,7 +19,7 @@ mod tests;
 
 use tarn::pack::init_code;
 use evmrun::{create2_address, keccak, to_hex, PROXY};
-use optimize::{fatal, plain, within};
+use optimize::{fatal, plain, told, unknown, within};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -478,11 +478,19 @@ pub(super) fn pilot_hot(path: &Path, code: &[u8], p: &Project, runs: u64) -> Res
         let bundle = g.link(code, &plan)?;
         match g.profile(&bundle, &cases) {
             Ok(gas) => return Ok(g.hot_frames(&g.ranked(&gas))),
-            Err(e) if fatal(&e.to_string()).is_some() => return Err(bundle.failed(path, e)),
-            Err(_) => {}
+            Err(e) => {
+                let e = told(e);
+                if ends(&e) { return Err(bundle.failed(path, e.into())); }
+            }
         }
     }
     Ok(vec![])
+}
+
+/// Whether the search of a cut ends with this error, whatever the next would
+/// do: a wrong answer, or something that stopped the call.
+fn ends(error: &str) -> bool {
+    fatal(error).is_some() || unknown(error)
 }
 
 /// The first cut that passes every case. One that runs out of gas is passed
@@ -499,11 +507,12 @@ fn pilot<'a>(
         for case in cases.clone() {
             let entry = failure.is_none().then_some(entry);
             if let Err(e) = bundle.run_with_entry(case, entry) {
-                if fatal(&e.to_string()).is_some() {
-                    return Err(bundle.failed(path, e));
+                let e = told(e);
+                if ends(&e) {
+                    return Err(bundle.failed(path, e.into()));
                 }
-                if strict_candidates() { panic!("split pilot failed in revm: {}", plain(&e.to_string())); }
-                failure.get_or_insert_with(|| within("no pilot passed the workload", &e.to_string()));
+                if strict_candidates() { panic!("split pilot failed in revm: {}", plain(&e)); }
+                failure.get_or_insert_with(|| within("no pilot passed the workload", &e));
                 continue 'cuts;
             }
         }
@@ -519,8 +528,10 @@ fn cut_gas(path: &Path, bundle: &Bundle, workload: &[Case]) -> Result<std::resul
     for case in workload {
         match bundle.measure(case) {
             Ok(used) => gas = gas.checked_add(case.cost(used)).ok_or("weighted gas overflow")?,
-            Err(e) if fatal(&e.to_string()).is_some() => return Err(bundle.failed(path, e)),
-            Err(e) => return Ok(Err(plain(&e.to_string()))),
+            Err(e) => {
+                let e = told(e);
+                return if ends(&e) { Err(bundle.failed(path, e.into())) } else { Ok(Err(plain(&e))) };
+            }
         }
     }
     Ok(Ok(gas))

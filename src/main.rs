@@ -125,7 +125,7 @@ use std::time::Instant;
 // process speaks the trial diagnostic protocol.
 fn refuse_layout(rule: &str, detail: String) -> ! {
     if is_candidate() {
-        eprintln!("{}", project::refusal("layout", rule, detail));
+        eprintln!("{}", if rule == EFFORT { project::exhausted(rule, detail) } else { project::refusal("layout", rule, detail) });
     } else {
         eprintln!("{}", site::plain(&detail));
     }
@@ -195,23 +195,42 @@ fn or_refuse<T, E: Display>(result: Result<T, E>) -> T {
     result.unwrap_or_else(|why| refuse(why))
 }
 
+/// End a trial that a file stopped, which tells nothing of the layout.
+fn stop(why: String) -> ! {
+    eprintln!("{}", project::unfinished(why));
+    std::process::exit(1)
+}
+
+fn on_disk<T>(result: std::io::Result<T>, doing: &str, path: &Path) -> T {
+    result.unwrap_or_else(|why| {
+        let why = format!("cannot {doing} {}: {why}", path.display());
+        if is_candidate() { stop(why) } else { refuse(why) }
+    })
+}
+
+fn remove(path: &str) {
+    if Path::new(path).exists() {
+        on_disk(std::fs::remove_file(path), "remove", path.as_ref());
+    }
+}
+
 fn try_read(path: &str) -> Result<String, String> {
     std::fs::read_to_string(path).map_err(|why| format!("cannot read {path}: {why}"))
 }
 
 fn read(path: &str) -> String {
-    or_refuse(try_read(path))
+    on_disk(std::fs::read_to_string(path), "read", path.as_ref())
 }
 
 fn make_dir(path: &str) {
-    or_refuse(std::fs::create_dir_all(path).map_err(|why| format!("cannot create {path}: {why}")))
+    on_disk(std::fs::create_dir_all(path), "create", path.as_ref())
 }
 
 /// Write an output, in a directory that may not exist yet.
 fn write(path: impl AsRef<Path>, data: impl AsRef<[u8]>) {
     let path = path.as_ref();
     let made = path.parent().map_or(Ok(()), std::fs::create_dir_all);
-    or_refuse(made.and_then(|()| std::fs::write(path, data)).map_err(|why| format!("cannot write {}: {why}", path.display())))
+    on_disk(made.and_then(|()| std::fs::write(path, data)), "write", path)
 }
 
 fn read_hex(path: &str) -> Vec<u8> {
@@ -224,11 +243,14 @@ fn read_hex(path: &str) -> Vec<u8> {
 }
 
 fn try_graph(path: &str) -> Result<Parsed, String> {
-    let text = try_read(path)?;
+    graph_in(path, &try_read(path)?)
+}
+
+fn graph_in(path: &str, text: &str) -> Result<Parsed, String> {
     if text.starts_with("X ") {
         return Err(format!("{path} is a contract of several functions, which only `tarn lean` compiles"));
     }
-    Ok(parse(&text))
+    Ok(parse(text))
 }
 
 /// End with what is wrong in Tarn's own work. A trial panics instead: the
@@ -248,7 +270,8 @@ fn checked<T>(step: &str, result: Result<T, String>) -> T {
 
 /// A graph that Tarn wrote itself.
 fn read_graph(path: &str) -> Parsed {
-    try_graph(path).unwrap_or_else(|why| fail(why))
+    let text = try_read(path).unwrap_or_else(|why| if is_candidate() { stop(why) } else { fail(why) });
+    graph_in(path, &text).unwrap_or_else(|why| fail(why))
 }
 
 /// A graph named on the command line.
@@ -455,7 +478,7 @@ impl Kernel {
 
     fn try_of(source: Parsed, Copies { share, fold, stops, simplify, satellites, specialize, hot, word_bounds, stride_bounds, forward, .. }: Copies) -> Result<Kernel, String> {
         if cfg!(test) || tarn::verify_ir::enabled() {
-            tarn::verify_ir::parsed(&source).expect("invalid IR before sharing");
+            tarn::verify_ir::hold("sharing", tarn::verify_ir::parsed(&source));
         }
         let arrays = tarn::graph::has_payloads(&source.requires, &source.bodies) || source.graph.needs_regions(&source.bodies);
         let (share, fold) = (share || arrays, fold && !arrays);
@@ -1108,9 +1131,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
     make_dir(outdir);
     let sidecar = format!("{outdir}/{name}.rewrite");
     // A later build with no rewrite must not pick up an old certificate.
-    if std::path::Path::new(&sidecar).exists() {
-        or_refuse(std::fs::remove_file(&sidecar).map_err(|why| format!("cannot remove {sidecar}: {why}")));
-    }
+    remove(&sidecar);
     let single = functions.is_empty() && placed.is_none() && forms.is_empty() && hint.is_none();
     let share = Copies { simplify: share.simplify && single, ..share };
     if !functions.is_empty() {
@@ -1367,8 +1388,8 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
         let sites = format!("{outdir}/{name}.sites");
         if let Some(done) = outlined {
             write(sites, done.sites);
-        } else if Path::new(&sites).exists() {
-            or_refuse(std::fs::remove_file(&sites).map_err(|e| format!("{sites}: {e}")));
+        } else {
+            remove(&sites);
         }
         if !built.external_rom.is_empty() {
             write(format!("{outdir}/{name}.rom.hex"), to_hex(&built.external_rom));
@@ -1687,8 +1708,7 @@ fn lean_region(path: &str, region: &str, outdir: &str, name: &str, opt: &codegen
     let file = |name: &str, ext: &str| format!("{outdir}/{name}.{ext}");
     for (name, ext) in ["hex", "sites", "gas", "plan", "lean"].map(|ext| (name, ext)).into_iter()
         .chain([name, &below].into_iter().flat_map(|name| ["low", "ir", "facts", "rewrite"].map(|ext| (name, ext)))) {
-        let stale = file(name, ext);
-        if Path::new(&stale).exists() { or_refuse(std::fs::remove_file(&stale).map_err(|why| format!("cannot remove {stale}: {why}"))); }
+        remove(&file(name, ext));
     }
     let lay = |path: &str, name: &str, opt: &codegen::Options| {
         let source = given_graph(path);

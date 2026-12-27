@@ -1720,7 +1720,7 @@ pub fn parse(text: &str) -> Parsed {
     inputs.sort();
     let parsed = Parsed { graph, outputs, inputs, position, bodies, requires, ran };
     if crate::verify_ir::enabled() {
-        crate::verify_ir::parsed(&parsed).expect("invalid IR after parsing");
+        crate::verify_ir::hold("parsing", crate::verify_ir::parsed(&parsed));
     }
     parsed
 }

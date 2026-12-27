@@ -23,7 +23,7 @@ pub const BROKEN: &str = "invalid layout, a bug of the compiler: ";
 
 /// Ends with a check that only a bug of a pass fails. No trial may go on
 /// after it: another layout would hide the bug.
-pub(crate) fn hold(rule: &str, check: Check) {
+pub fn hold(rule: &str, check: Check) {
     let check = if faulted(rule) { Err("TARN_FAULT asks for it".into()) } else { check };
     if let Err(why) = check {
         panic!("{BROKEN}{rule}: {why}");
@@ -40,8 +40,8 @@ fn faulted(rule: &str) -> bool {
 /// A proposed layout may be impossible for this stack or ABI. Once
 /// placed, a violated IR invariant is a compiler error in strict mode.
 pub(crate) fn candidate(check: Check) -> Check {
-    if let Err(why) = &check {
-        assert!(!strict_candidates(), "invalid IR after layout: {why}");
+    if strict_candidates() {
+        hold("layout", check.clone());
     }
     check
 }

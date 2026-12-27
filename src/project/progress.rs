@@ -171,7 +171,7 @@ fn own_notes(errors: &str) -> String {
 pub(super) fn lake_build(targets: &[&str]) -> Result<String> {
     let mut cmd = lake_command();
     cmd.arg("build").args(targets).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
-    let mut child = cmd.spawn().map_err(|e| format!("cannot run {cmd:?}: {e}"))?;
+    let mut child = cmd.spawn().map_err(|e| Unfinished(format!("cannot run {cmd:?}: {e}")))?;
     let mut stderr = child.stderr.take().ok_or("lake has no standard error")?;
     // Read apart, or a full pipe would stop Lake.
     let errors = std::thread::spawn(move || {
@@ -203,11 +203,12 @@ pub(super) fn lake_build(targets: &[&str]) -> Result<String> {
     }
     let errors = errors.join().map_err(|_| "cannot read the errors of lake")??;
     let log = String::from_utf8_lossy(&log);
-    if child.wait()?.success() {
+    let status = child.wait()?;
+    if status.success() {
         return Ok(log.into_owned());
     }
     let text = own_lines(&log) + &own_notes(&String::from_utf8_lossy(&errors));
-    Err(format!("{cmd:?} failed\n{}", text.trim_end()).into())
+    Err(ended(&format!("{cmd:?}"), status, text.trim_end()))
 }
 
 #[cfg(test)]
