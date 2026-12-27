@@ -392,9 +392,18 @@ With the second and the last, Nitro hinted without `inline` and `frames` has a p
 `inline = "never"`, for the size and the gas of the build without: expanding calls
 beside no list passes 4,096 MB. It was not audited, and its Forge suite did not run.
 
-One small kernel is still out of reach. With two arrays of one length in one turn
-the read after the loop can be refused (`GenArr/runF`, ADD), and the build takes a
-dearer layout.
+One shape is still out of reach, two arrays of one length in one turn. In
+`tests/fixtures/control-arrays/pair` the read after the loop is refused
+(`GenArr/runF`, ADD) in the two cheapest layouts, and the build takes the third:
+
+| `pair(2, 5)` | Gas | Runtime | Proof |
+| --- | ---: | ---: | --- |
+| Cheapest layout | 476 | 169 B | refused |
+| Second | 481 | 171 B | refused |
+| Taken | **1,076** | 196 B | proved |
+
+So the call costs 600 gas more than it has to. A test of `src/regression.rs` holds
+these figures until the generator proves a cheaper one.
 
 Each step keeps the candidate of today's settings in its search, so that no case
 above gets dearer. leanSPHINCS-160 has 18 bytes left under EIP-170. A changed byte in
