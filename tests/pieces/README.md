@@ -15,6 +15,7 @@ does.
 | `getModulesPaginated` | a list whose loop stops early, with a word that is known after it |
 | `marked` in [marked](marked) | such a loop in one side of an `if` and pieces that the other side logs |
 | `check` in [crowded](crowded) | a loop with more words than a DUP reaches, and a call in it whose data has any length |
+| `four`, `order`, `pressed` in [words](words) | hashes of 4 and 12 words, a digest of 66 bytes, and 18 words that are read again after a hash |
 
 `bytesOf n x` is the last `n` bytes of a word. It may stand between other
 pieces, so what follows need not start at a whole word. `replyBytes r` is what a
@@ -39,11 +40,15 @@ are tried first. While bytes of any length are put together no word leaves the
 stack for memory, where it could lie under them. What is left is the schedule that
 keeps the fewest words at a time, and `make check` asks the log for it.
 
+A hash of bytes whose number the source fixes is no buffer: it is a node of the
+graph, and words may stay in memory across it. `words` has those, and `pressed`
+has no layout without that.
+
 [Statements.lean](formal/Statements.lean) proves the runtime for calldata of
 any length and every answer of the accounts called. That the bytes are what
 Solidity's `abi.encode` gives is tested and not proved.
-[Negative.lean](formal/Negative.lean) and [that of marked](marked/formal/Negative.lean)
-have changes of one place in the runtime or in what is claimed of it, and the
-check refuses them. `make check` also runs the three runtimes in revm
+[Negative.lean](formal/Negative.lean) and those of [marked](marked/formal/Negative.lean)
+and [words](words/formal/Negative.lean) have changes of one place in the runtime or in what is claimed of it, and the
+check refuses them. `make check` also runs the four runtimes in revm
 ([test](../../evmrun/tests/pieces.rs)). What no rule covers is in
 [Test/Tx/Written](../../formal/Test/Tx/Written.lean), with the message of each.

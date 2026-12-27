@@ -1,7 +1,7 @@
 //! The runtime of tests/pieces: pieces shorter than a word, what a call
 //! returned in the data of a return and of a revert, a list whose loop stops
-//! early, also in tests/pieces/marked, and the loop of tests/pieces/crowded. Run
-//! by `make -C tests/pieces check`.
+//! early, also in tests/pieces/marked, the loop of tests/pieces/crowded and the
+//! hashes of tests/pieces/words. Run by `make -C tests/pieces check`.
 use evmrun::{from_hex, keccak, load_code, World, TARGET};
 use revm::context::result::ExecutionResult;
 use revm::primitives::{address, Address, U256};
@@ -192,6 +192,64 @@ fn a_page_ends_where_the_list_or_the_page_does() {
     }
     // Who is in no list leads to 0, where the walk stops too.
     assert_eq!(page(n(77), 3), words(&[n(64), n(77), n(0)]));
+}
+
+const FOUR: &str = "four(uint256,uint256,uint256)";
+const ORDER: &str = "order(address,address,uint256,uint256,uint256,uint256,uint256,uint256,uint256,uint256)";
+
+/// A word with each byte of its own.
+fn mixed(i: u64) -> U256 {
+    U256::from_be_bytes(keccak(&words(&[n(i)])))
+}
+
+#[test]
+#[ignore = "requires the generated witness, run make -C tests/pieces check"]
+fn four_words_are_hashed_to_a_slot() {
+    let (a, b, c) = (mixed(1), mixed(2), mixed(3));
+    let slot = |nonce: u64| U256::from_be_bytes(keccak(&words(&[a, b, n(nonce), c])));
+    let mut world = running("words/formal", ECHOES);
+    world.set_storage(TARGET, n(0), n(7));
+    world.set_storage(TARGET, slot(7), n(99));
+
+    let result = call(&mut world, FOUR, &words(&[a, b, c]));
+
+    assert_eq!(output(&result), words(&[n(99)]));
+    assert_eq!(world.storage(TARGET)[&n(0)], n(8));
+    assert_eq!(world.storage(TARGET)[&slot(7)], c);
+}
+
+#[test]
+#[ignore = "requires the generated witness, run make -C tests/pieces check"]
+fn an_order_of_twelve_words_has_its_digest() {
+    let kind = "OrderComponents(address offerer,address zone,OfferItem[] offer,ConsiderationItem[] consideration,uint8 orderType,uint256 startTime,uint256 endTime,bytes32 zoneHash,uint256 salt,bytes32 conduitKey,uint256 counter)ConsiderationItem(uint8 itemType,address token,uint256 identifierOrCriteria,uint256 startAmount,uint256 endAmount,address recipient)OfferItem(uint8 itemType,address token,uint256 identifierOrCriteria,uint256 startAmount,uint256 endAmount)";
+    let (counter, domain) = (mixed(20), mixed(21));
+    let args: Vec<U256> = [who(SENDER), who(TO)].into_iter().chain((0..8).map(mixed)).collect();
+    let mut world = running("words/formal", ECHOES);
+    world.set_storage(TARGET, who(SENDER), counter);
+    world.set_storage(TARGET, n(1), domain);
+
+    let result = call(&mut world, ORDER, &words(&args));
+
+    let order = keccak(&[keccak(kind.as_bytes()).to_vec(), words(&args), words(&[counter])].concat());
+    assert_eq!(output(&result), keccak(&[vec![0x19, 0x01], words(&[domain]), order.to_vec()].concat()));
+}
+
+#[test]
+#[ignore = "requires the generated witness, run make -C tests/pieces check"]
+fn more_words_than_the_stack_has_outlive_a_hash() {
+    for from in [n(100), U256::MAX - n(4)] {
+        let w: Vec<U256> = (0..18).map(mixed).collect();
+        let mut world = running("words/formal", ECHOES);
+        w.iter().enumerate().for_each(|(i, &x)| world.set_storage(TARGET, from.wrapping_add(n(i as u64)), x));
+
+        let result = call(&mut world, "pressed(uint256)", &words(&[from]));
+
+        let sums: Vec<U256> = (0..12).map(|i| w[i] ^ w[i + 6]).collect();
+        let hash = U256::from_be_bytes(keccak(&words(&sums)));
+        let out = w[1..].iter().fold(hash ^ w[0], |out, &x| out.wrapping_mul(n(3)).wrapping_add(x));
+        assert_eq!(output(&result), words(&[hash, out]));
+        assert_eq!(world.storage(TARGET).get(&from).copied().unwrap_or(n(0)), n(0));
+    }
 }
 
 /// Answers `yes` to the call whose data has this hash and 0 to any other.
