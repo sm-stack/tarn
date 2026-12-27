@@ -24,18 +24,25 @@ impl<'a> Ctx<'a> {
         lin_add(&mut net, l, 1)?;
         lin_add(&mut net, r, -1)?;
         let goal: Terms = net.iter().filter(|(_, v)| **v != 0).map(|(&k, &v)| (k, v)).collect();
-        // First with the reasons the checker has, then with all.
-        let attempt = |late: bool| {
+        // First with the reasons the checker has, then with all. What neither
+        // shows is looked for again where a long way hid a shorter one.
+        let search = || {
             let mut used = Vec::new();
-            if !late && self.hot && include_hyps && guided(self, &net, &mut used) {
+            if self.hot && include_hyps && guided(self, &net, &mut used) {
                 return Some(used);
             }
-            let mut search = Search::new(self, include_hyps, late);
-            search.run(&goal, if self.hot { 14 } else { 9 }).then_some(search.used)
+            let depth = if self.hot { 14 } else { 9 };
+            let mut tries = vec![Search::new(self, include_hyps, false)];
+            if self.late {
+                tries.push(Search::new(self, include_hyps, true));
+            }
+            let found = tries.iter_mut().position(|s| s.run(&goal, depth))
+                .or_else(|| tries.iter_mut().position(|s| s.rerun(&goal, depth)))?;
+            Some(std::mem::take(&mut tries[found].used))
         };
         let question = self.state.question(&goal, self.hot, include_hyps, self.budget);
         memo::answer(question, || {
-            let used = attempt(false).or_else(|| if self.late { attempt(true) } else { None })?;
+            let used = search()?;
             let mut uses: Uses = Vec::new();
             for at in used {
                 match uses.iter_mut().find(|u| u.0 == at) {
