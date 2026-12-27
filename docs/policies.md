@@ -28,8 +28,9 @@ types, they encode, and the call is shorter than 2^256 bytes. In a stateless
 project the call carries no value. In a stateful one it keeps the value it has,
 and the method has to accept it.
 
-`Verified.encodedCall` says nothing of other calldata. The decoder has a defined
-answer there too, and `Verified.bytecode` proves that the runtime gives it:
+`Verified.encodedCall` says nothing of other calldata, nor of the arguments of a
+method that a stateful table has as `raw`. The decoder has a defined answer for
+other calldata too, and `Verified.bytecode` proves that the runtime gives it:
 
 | Calldata | The runtime | Canonical |
 | --- | --- | --- |

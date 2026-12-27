@@ -312,6 +312,19 @@ The reader tests one key for each method, the selector with bit 32 set for
 short calldata. `encodedCall` holds
 with either part, `route_empty` and `route_miss` say when they run.
 
+`raw f` in the list is a method that reads its calldata itself. The signature
+gives the selector, with any types that Solidity has, and the table has
+`method selector payable [] f`: it decodes no argument, so `f` takes none and
+its own tests decide what is refused and with which bytes. The four bytes of the
+selector and the value of a method without `@[payable]` are still the table's to
+test. It is for a method that Solidity writes past its decoder too. The handler
+of another method takes what the signature has, and a method without arguments
+has no use for the word: both are errors. `Verified.bytecode` holds for every
+calldata as for any method. `encodedCall` has no argument to speak of there: its
+call is the selector alone. `tarn audit --summary` marks each raw method, and
+`--claim` lists for `encodedCall` the selectors that decode nothing.
+[tests/raw](../../../tests/raw/README.md) has two of them.
+
 The reader takes the table as it is written, and the build may put it in another
 order:
 [`ask.rs`](../../../src/project/ask.rs) proposes one from the selectors and the

@@ -2045,6 +2045,29 @@ write may revert here and not in Solidity: an offset has to be a multiple of 32,
 and the padding after the last byte has to be there.
 [tests/market](../tests/market/README.md) is the whole contract.
 
+#### A method that reads its calldata itself
+
+A struct with a list or with `bytes` in it has no type yet. `raw` in the list of
+`tx_dispatch` is for a method that reads such an argument from the calldata, as
+some Solidity contracts do past the decoder. The signature gives the selector
+and the ABI, and the method takes no argument:
+
+```lean
+@[external "fill((address,uint256,(uint256,address)[],bytes) order)(bool)", payable]
+def fill : Tx (List Nat) := do
+  let offset ← argument 0x04
+  Core.req (decide (offset.val = 0x20)) BadOffset
+  ..
+
+tx_dispatch dispatch [raw fill, paid]
+```
+
+Nothing of the arguments is tested for you: not that they are there, not an
+offset or a length, not the high bits of an address. A word past the end of the
+calldata reads as zero. `Verified.bytecode` holds for every calldata, and
+`Verified.encodedCall` says nothing of the arguments of `fill`.
+[tests/raw](../tests/raw/README.md) is the whole contract.
+
 #### Bytes and arrays that a method writes
 
 `encoded` lays out arguments as `abi.encode` does, any number of them `bytes`.
