@@ -146,5 +146,8 @@ notices. The Solidity is fetched at a pinned commit and not committed.
 Business Source License turned into GPL-2.0-or-later on 2023-04-01, and is
 under that licence too. Its FullMath is under MIT, as the original is. The
 Solidity and the published bytecode are fetched and not committed.
+`benchmarks/safe` is a port of Safe v1.4.1 and so is under LGPL-3.0-only. Its
+LICENSE has the notices. The Solidity and the published bytecode are in the npm
+package of its authors, which is fetched and not committed.
 Check benchmark-specific licenses and the EthLib pin independently.
 Keep the repository private unless publication is explicitly authorized.
