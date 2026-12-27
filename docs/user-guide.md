@@ -1677,7 +1677,9 @@ build for gas:
   times one method does. A helper can end up in several parts, each entered by
   itself, where its copies were not laid out alike.
 - Up to 35 gas once on a way that returns, and in each turn of a loop. That is
-  for the layout, which is chosen by its bytes before anything is shared.
+  for the layout, which is chosen by its bytes before anything is shared. Of
+  two orders of the source's words the smaller one may cost a way more than
+  that, if all ways together cost no more.
 - 11 gas each time that it uses a mask of more than 40 bits, such as
   2^160 - 1 for an address. The code computes it in 6 bytes where a PUSH takes
   21. Nothing limits how many times one method does.
@@ -1685,6 +1687,10 @@ build for gas:
 - A way through a region has none of these limits: what the method still needs
   after it is computed again. In tests/region that is up to 104 gas, and in
   [Morpho Blue](../benchmarks/morpho-blue/README.md) most ways got cheaper.
+
+If the code is over the limit of a deployed contract in the end, the build is
+the one for gas, which shares code until it fits, and `[size]` in the output
+says so. Only where neither fits is the contract refused.
 
 A turn of a loop can enter shared code or use a mask too, and then pays for it
 every time.

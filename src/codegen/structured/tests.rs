@@ -3262,6 +3262,52 @@ fn a_frame_over_the_limit_shares_the_code_of_cold_methods_alone() {
 }
 
 #[test]
+fn for_size_the_smaller_of_two_orders_stays_where_each_has_a_dearer_way() {
+    // Arrange: one method of the smaller one costs a little more than a way
+    // may, and in `dear` so much that all of its calls together do too.
+    let laid = |steps| {
+        let (low, words) = alike(6, steps);
+        emit_structured(&low, &words.places, &Options { pressure: true, ..Options::default() }, 0).unwrap()
+    };
+    let (small, large) = (laid(6), laid(12));
+    let way = (0..small.whole.returns.len()).find(|k| !small.whole.reverts.contains(k)).unwrap();
+    let with = |more: u32| {
+        let mut built = small.clone();
+        built.whole.returns[way] = large.whole.returns[way] + more;
+        built
+    };
+    let (some, dear) = (with(SIZE_GAS + 1), with(100_000));
+    let gas = Options::default();
+    let size = Options { small: true, ..gas };
+    let fit = Options { fit: 100, ..size };
+
+    // Act
+    let stays = [size, fit, gas].map(|opt| [some.stays(&large, &opt), dear.stays(&large, &opt), large.stays(&some, &opt)]);
+
+    // Assert: a build for gas, or one that shares only to fit, takes neither
+    // in place of the other.
+    assert_eq!(stays, [[true, false, false], [false; 3], [false; 3]]);
+}
+
+#[test]
+fn a_layout_too_long_to_link_is_none_and_ends_no_search() {
+    // Arrange: the code is short enough, and the word that it reads lies 255
+    // words after its end.
+    let text = alike_text(60, 105, "").replacen("W 32", "effect CodeArg(255) -", 1);
+    let (low, words) = lowered_with_stops(&text, true);
+    let opt = Options { pressure: true, ..Options::default() };
+    let long = emit_unlinked(&low, &words.places, &opt, 0).unwrap();
+    let end = long.code.len();
+    assert!(end <= usize::from(u16::MAX) && end + 32 * 255 > usize::from(u16::MAX), "{end}");
+
+    // Act
+    let built = emit_structured(&low, &words.places, &opt, 0);
+
+    // Assert: before, the first use of its bytes ended the process.
+    assert_eq!(built.err().as_deref(), Some("table offset exceeds PUSH2"));
+}
+
+#[test]
 fn a_frame_within_the_limit_is_as_it_was() {
     let (low, words) = alike(6, 6);
     let given = emit_structured(&low, &words.places, &Options { pressure: true, ..Options::default() }, 0).unwrap();

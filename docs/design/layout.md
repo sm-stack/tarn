@@ -73,7 +73,8 @@ build pays for a third search. For Morpho Blue that is the
 In one search the copy that leads after the first stage decides which one the
 later stages work on, and that cost `tests/deployer` 41 bytes. The frame by first
 use is the reference, as the one that its source has without names. The graph's
-own order replaces it only where no way through costs more.
+own order replaces it only where no way through costs more, or for size where it
+has fewer bytes and all ways together cost no more.
 
 This is a rule of the search and no proof. A way through an `if` between two
 values is priced by its dearer side, so the cheaper one can get dearer unseen.
