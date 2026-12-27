@@ -20,7 +20,7 @@ const ARITIES: &str = "7777777777ce7ffb77777777777777777777777777777777777777777
 /// Bounds for a code that puts one constant on another in a loop: the words of
 /// a stack in the EVM, and the known words of all stacks together.
 const DEEP: usize = 1024;
-const MOST: usize = 1 << 22;
+pub(super) const MOST: usize = 1 << 22;
 
 /// Why no table fits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -65,6 +65,9 @@ pub(super) struct Labels {
     pub copies: Vec<usize>,
     /// Each CREATE and CREATE2.
     pub makes: Vec<usize>,
+    /// The words that count against `MOST`: one for each stack that the walk
+    /// met, and those known on it.
+    pub walked: usize,
 }
 
 /// A word on the stack: its value if known, and where on the stack at the
@@ -329,7 +332,7 @@ impl Labels {
             }
         }
         let [closed, copies, makes] = walk.reached.map(|pcs| pcs.into_iter().collect());
-        Ok(Self { at, closed, copies, makes })
+        Ok(Self { at, closed, copies, makes, walked: words })
     }
 
     /// The table as a term of Lean, a literal that the kernel reads at once.
@@ -419,7 +422,7 @@ mod tests {
         let labels = Labels::of(&ROUTINE).unwrap();
 
         assert_eq!(labels.at, BTreeMap::from([(5, five(0)), (7, five(1)), (23, five(1))]));
-        assert_eq!((labels.closed.as_slice(), labels.size()), (&[16][..], (3, 3)));
+        assert_eq!((labels.closed.as_slice(), labels.size(), labels.walked), (&[16][..], (3, 3), 16));
         assert_eq!(labels.term().split_whitespace().collect::<Vec<_>>().join(" "),
             ".node none (.node none (.node none (.node (some [([some 5],false)]) .nil (.node (some [([some 5],false)]) .nil .nil)) .nil) (.node (some [([],false)]) .nil .nil)) .nil");
     }
