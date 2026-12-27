@@ -287,11 +287,19 @@ refused where the entry reads the array's first word (`GenArr/runF`, MLOAD). In
 `tests/fixtures/control-arrays/handed` the build then takes the next one, for 922
 gas and 263 bytes in place of 770 and 233. A length that the checker does not
 know there is the likely reason, not a confirmed one. The same bytes are refused
-without the change of literal arrays. No benchmark has this shape. A second gap
-is of the same kind: where a guard comes before an array and the project is a
-bundle, `CheckLayout` can refuse the read of a word whose store the layout left
-out (`invalid forwarded read`). None of the 77 projects meets it. In a chain of 33
-frames made for a test the next layout cost 6.5% more gas.
+without the change of literal arrays. No benchmark has this shape.
+
+A second refusal is of the generator as well. Where a guard comes before an array
+and the project is a bundle, `CheckLayout` can refuse the read of a word whose
+store the layout left out (`invalid forwarded read`). None of the 77 projects
+meets it. `tests/fixtures/control-arrays/guarded` does: the build takes the next
+bundle, for 8,224 gas over its two calls that return in place of 7,156 (14.9%).
+The refused bytes are right: they give what the manifest declares on all three
+cases, and agree with the proved bundle on 10,000 random calls, 572 of which
+revert. The checker is not at fault either. `GenArr`, which writes the proof and is
+not trusted, takes the JUMPDEST where the guard lands for the one that marks the
+read. With a trial edit of `GenArr` that asks `forwardOk` before it stops at a
+JUMPDEST, these same bytes have a proof. The edit is not made here.
 
 Each step keeps the candidate of today's settings in its search, so that no case
 above gets dearer. leanSPHINCS-160 has 18 bytes left under EIP-170. A changed byte in

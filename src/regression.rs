@@ -362,6 +362,34 @@ fn a_build_takes_the_cheapest_layout_that_has_a_proof() {
     assert_eq!(last, proved);
 }
 
+/// `GenArr` refuses the cheapest bundle of `guarded`, whose bytes answer each
+/// case as the source does. It proves the next one. If it proves both one day,
+/// expect no refusal here.
+#[test]
+fn a_bundle_without_a_proof_answers_right() {
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    // Arrange
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    fixture(dir, "tests/fixtures/control-arrays/guarded");
+
+    // Act
+    let log = ends(dir, &["build", "-j", "1"], &[], true);
+    let costs = budget::load(&dir.join(".tarn/out/guarded")).unwrap();
+
+    // Assert
+    assert!(log.contains("No proof of this layout (unexpected) · CheckLayout/main") && log.contains(": invalid forwarded read"), "{log}");
+    assert!(log.contains("Not the cheapest layout · 7156 → 8224 gas, 427 → 580 B") && log.contains("2 tamper checks passed"), "{log}");
+    let [refused, proved] = &costs.plans[..] else { panic!("{costs:?}") };
+    assert_eq!((refused.proof, proved.proof, costs.taken), (costs::Proof::Refused, costs::Proof::Checked, 1));
+    // A call with another answer than the manifest declares is `Unmeasured`.
+    for plan in [refused, proved] {
+        let ran = |name: &str| &plan.cases[name].ran;
+        assert!(matches!(ran("test/small"), costs::Ran::Returned(_)) && matches!(ran("test/largest"), costs::Ran::Returned(_)), "{plan:?}");
+        assert!(matches!(ran("test/guard"), costs::Ran::Reverted(_)), "{plan:?}");
+    }
+}
+
 /// One trial of many finds a bug of the compiler. The others would build.
 #[test]
 fn a_broken_layout_ends_a_default_build() {
