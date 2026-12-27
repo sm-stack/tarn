@@ -276,7 +276,7 @@ export const benchmarks: Benchmark[] = [
     measurements: [
       {
         label: 'Wrapped call',
-        tarn: 3_218_268,
+        tarn: 3_216_788,
         baseline: {
           name: 'ZKsync Airbender',
           kind: 'Generated Yul',
@@ -285,11 +285,11 @@ export const benchmarks: Benchmark[] = [
             'https://github.com/matter-labs/zksync-airbender/tree/cd299028a91b37fbe9f875de0986bae94c0990a1/verifier_evm',
           repoLabel: 'matter-labs/zksync-airbender',
         },
-        delta: '-11.98%',
+        delta: '-12.02%',
       },
       {
         label: 'Raw call',
-        tarn: 3_056_007,
+        tarn: 3_054_527,
         baseline: {
           name: 'ZKsync Airbender',
           kind: 'Generated Yul',
@@ -298,17 +298,17 @@ export const benchmarks: Benchmark[] = [
             'https://github.com/matter-labs/zksync-airbender/tree/cd299028a91b37fbe9f875de0986bae94c0990a1/verifier_evm',
           repoLabel: 'matter-labs/zksync-airbender',
         },
-        delta: '-16.42%',
+        delta: '-16.46%',
       },
     ],
-    runtime: '43,734 B (2 contracts) · 44,324 B wrapped',
+    runtime: '43,443 B (2 contracts) · 44,033 B wrapped',
     proofModules: '153',
     forge: '54/54',
     tradeoffs: [
-      'Wrapped -11.98% is the like-for-like figure. Raw -16.42% omits the 590 B registry adapter and first mark.',
+      'Wrapped -12.02% is the like-for-like figure. Raw -16.46% omits the 590 B registry adapter and first mark.',
       'The adapter sits outside the raw theorem.',
     ],
-    note: 'Beats ZKsync published verifier (GkrWhirVerifier.sol: generated inline Yul in assembly ("memory-safe"), solc 0.8.38 --via-ir, 1 run) by 438,209 gas on the wrapped call.',
+    note: 'Beats ZKsync published verifier (GkrWhirVerifier.sol: generated inline Yul in assembly ("memory-safe"), solc 0.8.38 --via-ir, 1 run) by 439,689 gas on the wrapped call.',
     href: '/benchmarks/zk-verifiers',
     source: `${repo}/airbender`,
   },

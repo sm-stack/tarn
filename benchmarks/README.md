@@ -14,15 +14,14 @@ sizes exclude creation code.
 | [ML-DSA-44](mldsa/README.md) · `seed` | 1,116,021 kernel / 1,122,535 adapted | 19,831 B kernel | Tarn used less gas on 100/100 KATs, totaling 159,707,895 gas vs 172,581,722 for Fireblocks (−7.46%). | 38 | 15/15 |
 | [Lighter BLS12-381 PLONK](zklighter/README.md) · batches 293213 and 293211 | 354,160 | 10,281 B | Solidity used 357,074 gas (−0.82% for Tarn) and 8,073 B. | 55 per key | 12/12 |
 | [Ziren STARK](ziren/README.md) · `CompactShrink` | **9,482,853** raw / 9,785,984 Mode 3 | 48,690 B across 3 contracts | OPSuccinct used 10,580,055 gas raw (−10.37% for Tarn) and 10,790,610 in Mode 3 (−9.31%). | 256 | 5/5 |
-| [Airbender v3](airbender/README.md) · `ethproofs_soundcalc` | **3,218,268** wrapped / 3,056,007 raw | 43,734 B across 2 contracts (raw) | The wrapped call used 3,218,268 gas vs 3,656,477 for ZKsync’s published verifier (generated Yul via `solc --via-ir`, −11.98%). The raw figure (−16.42%) omits the adapter and first registry mark. | 153 | 54/54 |
+| [Airbender v3](airbender/README.md) · `ethproofs_soundcalc` | **3,216,788** wrapped / 3,054,527 raw | 43,443 B across 2 contracts (raw) | The wrapped call used 3,216,788 gas vs 3,656,477 for ZKsync’s published verifier (generated Yul via `solc --via-ir`, −12.02%). The raw figure (−16.46%) omits the adapter and first registry mark. | 153 | 54/54 |
 | [Curve StableSwap-NG Math](curve-stableswap/README.md) · 13 fixtures covering `get_D`, `get_y` and `get_y_D` on 2-, 3- and 4-coin pools plus `exp` | 35,626 total | 2,272 B | Solidity 0.8.30 (`--via-ir`) used 74,150 gas (−52.0% for Tarn) and 2,825 B. | 11 | 14/14 (5 × 512 = 2,560 fuzz runs) |
 | [leanXMSS-160](lean-xmss-160/README.md) · `key0_0` | 14,785 | 8,653 B | Tarn saved 24.70% against Geas (19,635 gas in 780 B). On six valid calls Tarn used 88,435 gas vs 117,872 (−24.97%). | 67 | 4/4 |
 | [Nitro P-384](nitro-p384/README.md) · 5 signatures | 12,859,968 hinted (~2.57M/sig) / 23,692,207 Jacobian (~4.74M/sig) | 4,796 B / 7,562 B | Hinted saved 48.04% vs Base Solidity (24,749,459) and Jacobian 4.27%. Jacobian is a separate hintless mechanism (2,580 B calldata, −98.15% vs hinted; no hintless baseline in Base). | 28 / 26 | 18/18 combined |
 
-The rows and digests of Broadcaster and of Airbender's Main are from before
-`8f5273ac`, which changed both. Since then Broadcaster has 3,638 bytes and uses
-191,850 gas on slot 2, and Airbender uses 3,219,912 gas wrapped and 3,057,651 raw
-at the same size. See [the baseline](../docs/design/stateless-baseline.md#what-the-readmes-say-otherwise).
+The row and digest of Broadcaster are from before `8f5273ac`, which changed it.
+Since then it has 3,638 bytes and uses 191,850 gas on slot 2. See
+[the baseline](../docs/design/stateless-baseline.md#what-the-readmes-say-otherwise).
 
 <details>
 <summary>Audited runtime SHA-256 digests</summary>
@@ -38,8 +37,8 @@ at the same size. See [the baseline](../docs/design/stateless-baseline.md#what-t
 | Ziren · Main | `6b419c75c7259c23aabec7d6c7e6bed05d2d60c6b6e2ad48604e1109e4d1d84c` |
 | Ziren · sat_0 | `f2b2af06a7ebc6b2472da48b6112fff15cc9d2e527af49bd0022007ca13b76b8` |
 | Ziren · sat_1 | `bc1073ea37dbd807a75a5e61532bad2a6a4ed891dd90a1f6ab77f27887ab2540` |
-| Airbender · Main | `99135a2aefb6e6ca5086f92117b49d15e70a6128ff9d5a941c968c038d380495` |
-| Airbender · satellite | `5694fe1e3841d3e00b5d4f9885200a3555f0e5f141d73882c220a7188ba09419` |
+| Airbender · Main | `16cbd244c94cc6fe3ad67786c95e327d61fa4387700d5c5c7e2e453cdbbea575` |
+| Airbender · satellite | `9e1f235502e5189ba4d21de0359c41f649a72f3aa38b8671bdb3602a8fb21146` |
 | leanXMSS-160 | `fd5127abd44d341169d37439ea311185cd3d609d4727441f5ab1eeb67a2b891c` |
 | Nitro P-384 · hinted | `2ad8725678eb366dc3b542319b67d6279882dcece51615c383dee547e7ef8b6f` |
 | Nitro P-384 · Jacobian | `4fa4272843a200c1e31f8f3936b740b9e77bea9900a7b76dc830c4735916817d` |
@@ -168,7 +167,7 @@ require separate evidence.
   WHIR folding, claim batching and a weighted sumcheck round. The raw
   bytecode theorem retains the satellite pin. The benchmark uses one
   109,268 B registry proof. The wrapped call includes
-  the 590 B `IVerificationRegistry` adapter (44,324 B total runtime) and
+  the 590 B `IVerificationRegistry` adapter (44,033 B total runtime) and
   the first registry mark. Both sit outside the raw theorem.
 - **Curve StableSwap-NG Math** uses 40.1–55.7% less gas in Tarn than in
   Solidity across the nine pool calls (33,990 vs 71,782 gas). The four `exp`
