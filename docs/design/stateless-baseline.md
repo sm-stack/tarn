@@ -234,6 +234,43 @@ The Ethereum key of Lighter was not built, because its source could not be
 downloaded. Both keys have one source but for the constants, so the same is
 expected there and not measured.
 
+### Other sets of frames, measured again
+
+The same search, without `inline`, with the frames of the source's own
+`@[internal]` alone (`frames = []`) or with those that `frames = "auto"` finds:
+
+| Project | Hand-written list | `[]` | `"auto"` |
+| --- | ---: | --- | --- |
+| Curve | 35,626 | no list | over 4,096 MB |
+| Lighter | 708,320 | no list | over 4,096 MB |
+| Falcon-512 | 827,495 | no list | same bytes, it finds no frame |
+| ML-DSA-44 | 2,775,135 | its list is `[]` | over 4,096 MB |
+| Broadcaster | 191,850 | fails: no deployable layout | fails: `rootAt` returns a `Bytes32`, which the equation of its frame does not take |
+| Nitro hinted | 12,859,968 | 12,578,477, but none of its 12 layouts has a proof ⁴ | 20,081,358 |
+| Nitro Jacobian | 23,692,207 | over 4,096 MB | 33,946,780 |
+| leanXMSS-160 | 29,477 | fails: a jump past PUSH2 | 43,687 |
+| leanSPHINCS-160 | 158,469 | fails: `simp` runs out of steps in the reader | over 4,096 MB |
+| Ziren | 9,482,853 | over 4,096 MB | fails: every layout passes the limit on its work |
+| Airbender | 3,057,651 | over 4,096 MB | 3,147,708 |
+
+⁴ Built with `inline = "never"`: expanding calls beside no list passes 4,096 MB.
+Each layout is refused at an MSTORE of the loop of 62 turns in `precompute`
+(`GenArr/runF`).
+
+Where a list exists and both sides build, `"auto"` costs more in every case: 3% on
+Airbender, 56% on Nitro hinted, 43% on Nitro Jacobian and 48% on leanXMSS, where
+the 23 calls with a wrong signature cost 73 gas more each. It marks the small
+helpers under the loops too: 38 frames against 16 by hand in Nitro Jacobian, 6
+against 2 in leanXMSS.
+
+The memory is that of one `lean`, which reads the source into the graph, so
+`--opt-jobs` does not change it. In Curve the kernel uses it up while it checks
+what the reader made of the frames that were found. Which frame it is was not
+looked for. leanSPHINCS-144 was not built.
+
+So a set of frames can fail as a whole, in the reader, in the search or in every
+proof, and one that competes has to be dropped as a whole then.
+
 ### The two searches
 
 `bounded_layout` ran the bounded search in place of the full one. The table above
@@ -308,7 +345,7 @@ as well, and a pull request logs the peak of `tarn check` for each benchmark.
 4. **Array order (`U9e`).** None of the three workarounds is needed to build or to prove
    any more. Without its two Airbender gets 3,124 gas cheaper. That of Ziren still
    saves 428 gas of 9.5 million, and that cost is the work left.
-5. **Frames (`U9d`).** The hand-written lists are needed: automatic frames cost up to 48%
+5. **Frames (`U9d`).** The hand-written lists are needed: automatic frames cost up to 56%
    more gas or fail. This is the largest gap and comes last. `inline = "never"`
    is [gone](#builds-without-inline--never) from the five benchmarks that had it.
 
