@@ -272,6 +272,15 @@ impl Case {
     pub(super) fn cost(&self, gas: u64) -> u128 {
         u128::from(gas) * u128::from(self.weight())
     }
+    /// What tells its call from another of the same name.
+    pub(super) fn digest(&self) -> Result<String> {
+        let (_, data) = self.input(&[], None)?;
+        let mut key = cache::Key::default();
+        key.add(data);
+        key.add(self.value.as_ref().map(Word::value).transpose()?.unwrap_or_default().to_be_bytes::<32>());
+        Ok(key.digest())
+    }
+
     pub(super) fn route(&self) -> Result<(Vec<u8>, usize)> {
         if let Some(data) = &self.calldata {
             let prefix = if data.len() % 32 == 4 { 4 } else { 0 };
@@ -549,6 +558,26 @@ impl Project {
             .filter(|c| all_revert || c.revert.is_none())
             .cloned()
             .collect()
+    }
+
+    /// Every case by an id of its own, with its share in the price: 0 where
+    /// `selected` leaves it out.
+    pub(super) fn weighed(&self, module: &str) -> Result<Vec<(String, u64, Case)>> {
+        let mut cases = [self.test.clone(), self.profiled.clone()].concat();
+        if cases.iter().any(|c| c.function.is_some()) {
+            resolve(&mut cases, &deploy::abi_json(&self.abi(module)?))?;
+        }
+        let all_revert = self.test.iter().all(|c| c.revert.is_some());
+        let mut ids = std::collections::BTreeMap::new();
+        Ok(cases.into_iter().map(|case| {
+            let priced = case.profiled || (self.profiled.is_empty() && (all_revert || case.revert.is_none()));
+            let mut id = format!("{}/{}", if case.profiled { "profile" } else { "test" }, case.name);
+            let before = ids.entry(id.clone()).and_modify(|n| *n += 1).or_insert(1);
+            if *before > 1 {
+                id = format!("{id} #{before}");
+            }
+            (id, if priced { case.weight() } else { 0 }, case)
+        }).collect())
     }
 
     /// Every function a case names is in the ABI, one that no trial prices too.

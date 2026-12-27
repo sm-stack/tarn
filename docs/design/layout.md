@@ -289,7 +289,9 @@ them is there first changes the time and nothing else.
 
 With more than `BUNDLE_FRAMES` frames and an array, a project starts as a bundle
 of relocatable frames. Its ordinary layout can exhaust the stack before it says
-that the code is too large. `[build] split = "never"` turns that off.
+that the code is too large. `[build] split = "never"` turns that off. The frames
+are those of one [set](reader.md#shared-definitions), and a bundle found this way
+ends the search of that set alone.
 
 ## Hash and call placement
 

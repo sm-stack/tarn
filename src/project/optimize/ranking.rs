@@ -20,6 +20,13 @@ impl Layout {
         }
     }
 
+    pub fn plan(&self) -> &ExportPlan {
+        match self {
+            Self::Whole(c) => &c.plan,
+            Self::Split(c) => &c.plan,
+        }
+    }
+
     /// Where its trial left it.
     fn trial(&self) -> Option<&Path> {
         match self {
@@ -264,6 +271,7 @@ impl Project {
         let mut kind = 0;
         let mut without_generator = BTreeSet::new();
         let cheapest = layouts.front().map(Layout::cost);
+        let mut record = Record::of(self, &layouts)?;
         for (at, layout) in layouts.into_iter().enumerate() {
             let stage = self.stage()?;
             let code = self.place(&layout, stage.path())?;
@@ -271,12 +279,15 @@ impl Project {
             if !attempts.tried.insert(files.clone()) {
                 // The cache had it, and its proof was refused above.
                 kind |= usize::from(!without_generator.contains(&files));
+                record.refused(at);
                 continue;
             }
             if !self.generates(&layout, tmp.path(), &mut attempts, stats)? {
                 without_generator.insert(files);
+                record.refused(at);
                 continue;
             }
+            record.save(at, &layout, &stage.path().join(&self.name))?;
             if kind == 0 {
                 self.announce(&layout, &report, "out");
             } else {
@@ -306,6 +317,7 @@ impl Project {
                 return Ok(code);
             }
             kind = 1;
+            record.refused(at);
         }
         Err(attempts.failed())
     }

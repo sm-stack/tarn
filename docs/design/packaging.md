@@ -27,6 +27,7 @@ the corresponding Solidity caller.
 | `.tarn/out/<name>.sol` | Standalone Solidity export for a single runtime |
 | `.tarn/out/<name>.export.json` | The export that the bytes are of: its [plan](reader.md#shared-definitions), its frames and the digest of its graph |
 | `.tarn/out/<name>.unverified` | There while no proof of the bytes beside it was checked |
+| `.tarn/out/<name>.costs.json` | What every case of the manifest [costs under each plan](testing.md#what-a-setting-is-worth) of the build |
 | `.tarn/Statements.lean` | The final Lean statement |
 | `bundle.json` | Linked modules, routes, digests and addresses |
 | `.tarn/out/<Name>Codes.sol` | For a bundle or a runtime with a ROM, `verify` of every code hash that the theorem assumes |
