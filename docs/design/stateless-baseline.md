@@ -282,11 +282,12 @@ as well, and a pull request logs the peak of `tarn check` for each benchmark.
    gas and 779 bytes more.
 
 One defect belongs to no step. Where a loop of three turns hands an array from
-turn to turn and is laid out as three calls, the build keeps the layout and the
-proof is refused where the entry reads the array's first word (`GenArr/runF`,
-MLOAD). A length that the checker does not know there is the likely reason, not
-a confirmed one. The same bytes are refused without the change of literal arrays.
-No benchmark has this shape.
+turn to turn and is laid out as three calls, the proof of the cheapest layout is
+refused where the entry reads the array's first word (`GenArr/runF`, MLOAD). In
+`tests/fixtures/control-arrays/handed` the build then takes the next one, for 922
+gas and 263 bytes in place of 770 and 233. A length that the checker does not
+know there is the likely reason, not a confirmed one. The same bytes are refused
+without the change of literal arrays. No benchmark has this shape.
 
 Each step keeps the candidate of today's settings in its search, so that no case
 above gets dearer. leanSPHINCS-160 has 18 bytes left under EIP-170. A changed byte in

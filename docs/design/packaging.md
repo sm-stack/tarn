@@ -42,7 +42,11 @@ library holds the bytes that were checked in memory. See
 moves it to `.tarn/out/` once its proof is checked. The output of the build
 before is removed ahead of the first proof, so a build that finds none leaves no
 output. With `--fast` or `--no-verify` the layout is moved without a proof, and
-there is a marker in place of the Solidity export until `tarn build --proof-only`.
+`<name>.unverified` stays beside it until `tarn build --proof-only` has checked
+one. For a single runtime the Solidity export `<name>.sol` is missing until then.
+What deploys a bundle or a runtime with a ROM (creation code, `<Name>Codes.sol`
+and the script) is written with or without a proof, so there the marker alone
+says that nothing was proved.
 Preserve the manifest and sources needed to reconstruct the proof.
 
 ## Creation code

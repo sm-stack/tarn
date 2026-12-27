@@ -305,6 +305,12 @@ report = echo "failed in $(1), the errors in $(2):"; \
   grep -nE "FAILED|timed out|did not finish|error(\\[|:)|No such file|[Kk]illed|\\*\\*\\* " $(2) | cut -c1-400 | tail -40; \
   echo "the end of $(2):"; tail -80 $(2)
 
+# What `tarn build` says where the proof of the cheapest layout was refused and
+# a dearer one is taken. No project of the queue may do so unseen: the source
+# that is meant to, tests/fixtures/control-arrays/handed, is built by a test of
+# src/regression.rs. A strict build ends on a refusal that no rule expects.
+not_cheapest := Not the cheapest layout
+
 # One directory's check, or one goal of this file, into its log. Its make
 # is given one job, so that what it lists runs in the order written.
 # Recursive make still runs under -n, while mkdir does not. Print the
@@ -317,7 +323,8 @@ ifneq ($(dry_run),)
 else
 	@mkdir -p target/check
 	@echo "$*: check started"
-	@$(MAKE) -j1 $(queued) > target/check/$(subst /,-,$*).log 2>&1 \
+	@TARN_STRICT_TRIALS=1 $(MAKE) -j1 $(queued) > target/check/$(subst /,-,$*).log 2>&1 \
+	  && ! grep -n "$(not_cheapest)" target/check/$(subst /,-,$*).log \
 	  || { $(call report,$*,target/check/$(subst /,-,$*).log); exit 1; }
 	@echo "$*: check passed"
 endif

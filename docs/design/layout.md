@@ -335,7 +335,12 @@ Layouts of the same bytes, graphs and witness are tried once. Only a refusal of
 this layout leads to the next: that of a proof generator, or a limit of the
 kernel. A generated proof that the kernel does not accept, a generator that
 crashes and a wrong answer in revm end the build, since they say that the
-compiler is wrong. With `--strict-trials` a refused proof ends it too.
+compiler is wrong. A refusal that the generator does not expect (`internal`) is
+a gap in the proofs: it is counted apart, as `unexpected proof refusals`, and
+under `--strict-trials` it ends the build. An `expected` one and a limit of the
+kernel lead to the next layout under `--strict-trials` as well. A build that
+ends with another than the cheapest says `Not the cheapest layout` with both
+prices and sizes, and `make check` fails on that line.
 
 ## One objective for gas and bytes
 

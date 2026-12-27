@@ -66,6 +66,11 @@ impl Bundle {
         self.table();
     }
 
+    /// The bytes of Main and of every satellite.
+    pub fn bytes(&self) -> usize {
+        self.main.code.len() + self.satellites.iter().map(|m| m.code.len()).sum::<usize>()
+    }
+
     pub fn load(dir: &str, code: &[u8]) -> Result<Option<Self>> {
         let file = Path::new(dir).join("bundle.json");
         if !file.exists() {

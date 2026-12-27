@@ -12,6 +12,14 @@ pub(super) enum Layout {
 }
 
 impl Layout {
+    /// What the build says of its price, and the bytes of all its runtimes.
+    fn cost(&self) -> (u128, usize) {
+        match self {
+            Self::Whole(c) => (if c.price > 0 { c.price } else { c.gas.into() }, c.code.len()),
+            Self::Split(c) => (c.partition.price, c.partition.bundle.bytes()),
+        }
+    }
+
     /// Where its trial left it.
     fn trial(&self) -> Option<&Path> {
         match self {
@@ -75,6 +83,12 @@ impl Attempts {
             n => format!("{why}\nThe other {} layouts of the search have no proof either", n - 1).into(),
         }
     }
+}
+
+/// How much dearer the layout taken is than the cheapest, which had no proof.
+/// `make check` looks for the first words of it.
+fn dearer((gas, bytes): (u128, usize), (more, larger): (u128, usize)) -> String {
+    format!("Not the cheapest layout · {gas} → {more} gas, {bytes} → {larger} B")
 }
 
 /// Merge two lists in the order in which `winner` takes from them.
@@ -205,7 +219,12 @@ impl Project {
                 let out = Path::new("out");
                 let code = self.reused("cache hit", out)?;
                 attempts.tried.insert(files(out)?);
-                if self.holds(out, prove, None, &mut attempts, stats)? {
+                let held = self.holds(out, prove, None, &mut attempts, stats);
+                if !matches!(held, Ok(true)) {
+                    // Bytes without a proof do not stay, whatever ends the build.
+                    self.clear_out()?;
+                }
+                if held? {
                     return Ok(code);
                 }
                 break;
@@ -245,7 +264,8 @@ impl Project {
         };
         let mut kind = 0;
         let mut without_generator = BTreeSet::new();
-        for layout in layouts {
+        let cheapest = layouts.front().map(Layout::cost);
+        for (at, layout) in layouts.into_iter().enumerate() {
             let stage = self.stage()?;
             let code = self.place(&layout, stage.path())?;
             let files = files(stage.path())?;
@@ -276,6 +296,9 @@ impl Project {
                     keep(1)?;
                     self.announce(&layout, &report, "out");
                 }
+                if let Some(cheapest) = cheapest.filter(|_| at > 0) {
+                    println!("  {}", dearer(cheapest, layout.cost()));
+                }
                 self.promote(stage.path(), &code, prove)?;
                 if let Some((kept, _)) = &kept {
                     let key = kept[kind].0;
@@ -294,11 +317,15 @@ impl Project {
         self.export(&ExportPlan::Spec)?;
         let Ranking { layouts, report, tmp } = self.lay_out(fast, runs, stats, start)?;
         let mut attempts = Attempts::default();
-        for layout in layouts {
+        let cheapest = layouts.front().map(Layout::cost);
+        for (at, layout) in layouts.into_iter().enumerate() {
             let code = self.place(&layout, Path::new(dir))?;
             attempts.tried.insert(files(Path::new(dir))?);
             if self.generates(&layout, tmp.path(), &mut attempts, stats)? {
                 self.announce(&layout, &report, dir);
+                if let Some(cheapest) = cheapest.filter(|_| at > 0) {
+                    println!("  {}", dearer(cheapest, layout.cost()));
+                }
                 return Ok(code);
             }
         }

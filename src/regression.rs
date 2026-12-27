@@ -33,6 +33,12 @@ fn run(dir: &Path, args: &[&str]) -> String {
 
 /// What a command says that has to fail, in the default mode of trials.
 fn fail(dir: &Path, args: &[&str], envs: &[(&str, &str)]) -> String {
+    ends(dir, args, envs, false)
+}
+
+/// What a command says that has to pass or to fail. Of the variables that
+/// set the mode of trials it sees those of `envs` alone.
+fn ends(dir: &Path, args: &[&str], envs: &[(&str, &str)], well: bool) -> String {
     let result = Command::new(env!("CARGO_BIN_EXE_tarn"))
         .current_dir(dir)
         .args(args)
@@ -43,7 +49,7 @@ fn fail(dir: &Path, args: &[&str], envs: &[(&str, &str)]) -> String {
         .output()
         .unwrap();
     let log = format!("{}{}", String::from_utf8_lossy(&result.stdout), String::from_utf8_lossy(&result.stderr));
-    assert!(!result.status.success(), "{dir:?} {args:?}\n{log}");
+    assert_eq!(result.status.success(), well, "{dir:?} {args:?}\n{log}");
     log
 }
 
@@ -320,6 +326,8 @@ fn a_build_takes_the_cheapest_layout_that_has_a_proof() {
     fixture(dir, "tests/fixtures/control-arrays/handed");
     let read = |ext: &str| fs::read_to_string(dir.join(format!(".tarn/out/handed.{ext}")));
     let refused = "in contract.entry: the checker refuses the instruction MLOAD";
+    let run = |dir: &Path, args: &[&str]| ends(dir, args, &[], true);
+    let strictly = [("TARN_STRICT_CANDIDATES", "1")];
 
     // Act
     run(dir, &["build", "--no-verify", "-j", "1"]);
@@ -327,7 +335,8 @@ fn a_build_takes_the_cheapest_layout_that_has_a_proof() {
     let marked = read("unverified").is_ok();
     let alone = fail(dir, &["build", "--proof-only", "-j", "1"], &[]);
     let kept = read("hex").unwrap();
-    let strict = fail(dir, &["build", "-j", "1"], &[("TARN_STRICT_CANDIDATES", "1")]);
+    ends(dir, &["build", "--no-verify", "-j", "1"], &strictly, true);
+    let strict = fail(dir, &["build", "-j", "1"], &strictly);
     let after_strict = read("hex").is_ok();
     let build = run(dir, &["build", "-j", "1"]);
     let proved = read("hex").unwrap();
@@ -340,8 +349,10 @@ fn a_build_takes_the_cheapest_layout_that_has_a_proof() {
 
     // Assert
     assert!(marked && alone.contains(refused) && kept == cheapest, "{alone}");
-    assert!(strict.contains(refused) && !strict.contains("Trying the next layout") && !after_strict, "{strict}");
+    assert!(strict.contains("cache hit") && strict.contains(refused) && !strict.contains("Trying the next layout") && !after_strict, "{strict}");
     assert!(build.contains("Trying the next layout") && unmarked && proved != cheapest, "{build}");
+    assert!(build.contains("Not the cheapest layout · 770 → 922 gas, 233 → 263 B"), "{build}");
+    assert!(build.contains(" · 1 unexpected proof refusals\n") && build.contains(" 0 internal errors"), "{build}");
     assert!(again.contains("cache hit") && !again.contains("Trying the next layout"), "{again}");
     assert!(proof.contains("2 tamper checks passed") && audit.contains("kernel replay passed"), "{proof}{audit}");
     assert_eq!(last, proved);
