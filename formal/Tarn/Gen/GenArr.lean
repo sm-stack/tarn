@@ -1352,6 +1352,19 @@ def pluginCut {α : Type} (detect : Ctx → Nat → List Nat → Option α) (μ 
       | .next t u => pluginCut detect μ c F n (i+1) t u
       | _ => none
 
+/-- `pluginCut` for a rule that also reads the stack and the memory of the
+    state it starts from. -/
+def stateCut {α : Type} (detect : Ctx → CState → List Nat → Option α) (μ : Nat) (c : Ctx) (F : List (Nat × Nat)) :
+    Nat → Nat → CState → List Nat → Option (Nat × α)
+  | 0, _, _, _ => none
+  | n+1, i, s, w =>
+    match detect c s w with
+    | some z => some (i,z)
+    | none =>
+      match fstep μ c F s w with
+      | .next t u => stateCut detect μ c F n (i+1) t u
+      | _ => none
+
 def View.hasTables (v : View) : Bool := v.nodes.any fun n => n matches .alit _
 
 def copySite? (c : Ctx) (pc : Nat) (w : List Nat) : Option (Nat × Option Nat) := do
@@ -2335,16 +2348,17 @@ def walk (j : Job) (v : View) (facts : Facts) : Nat → Nat → List Nat → Lis
     if n = 0 then pure (s, name, h, w, pre)
     else do
       let forwarded := if l.contains "the forwarded read" then
-        pluginCut (fun c pc ws => do
+        stateCut (fun c s ws => do
           guard (l[w.length - ws.length]? == some "the forwarded read")
-          let some (.jumpdest,len) := c.instr pc | none
+          let some (.jumpdest,len) := c.instr s.pc | none
           let r :: _ := ws | none
           let some (.aget a x) := c.node r | none
+          -- A guard may land here too, before the read that the step is for.
+          guard (Simplify.forwardOk j.μ c r x a s ⟨s.pc+len,.is r :: s.tags.tail,s.mem⟩)
           return (r,a,x,len)) j.μ v.c ((j.givens v facts.pairs).map (·.1)) (min n 400) 0 s w
         else none
       if let some (0,r,a,x,len) := forwarded then
         let t : CState := ⟨s.pc+len,.is r :: s.tags.tail,s.mem⟩
-        unless Simplify.forwardOk j.μ v.c r x a s t do throw (atSite "invalid forwarded read" (node := r) (pc := s.pc))
         let some (_,cert) := (j.givens v facts.pairs).find? (·.1 == (x,a))
           | throw (atSite "missing bound for a forwarded read" (node := r) (pc := s.pc))
         let (whys,uses) ← lift (mergeCerts (v.nodes.length + 1) v.bounds [cert])
