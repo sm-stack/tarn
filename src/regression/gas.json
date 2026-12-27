@@ -161,9 +161,9 @@
       }
     },
     "examples/highlevel/baby": {
-      "bytes": 955,
+      "bytes": 1393,
       "gas": {
-        "four nonzero lanes and a padded tail": 51197
+        "four nonzero lanes and a padded tail": 50994
       }
     }
   }
