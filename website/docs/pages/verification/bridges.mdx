@@ -13,12 +13,14 @@ Two of them (`leanSPHINCS-160` and `leanXMSS-160`) compose all the way to **Leve
 EVM execution + Tarn's standalone 148-line
 [`SolidityABI.lean`](https://github.com/sm-stack/tarn/blob/main/formal/Tarn/SolidityABI.lean),
 with **0 `Tarn.*` or `Verified.*` constants** in the final theorem statements).
+Airbender reaches EthLib execution too, but its theorem ends at the Lean source of the verifier
+and not at an upstream specification.
 
 | Bridge | Runtime | Level 2 (Tarn EVM -> Upstream Spec) | Level 3 (EthLib + `SolidityABI` -> Upstream Spec) |
 | --- | ---: | --- | --- |
 | **[leanSPHINCS-160](#leansphincs-160)** | 24,558 B | Exact canonical equivalence + general return-of-1 acceptance + Mathlib security theorems | Two-way `frame_canonical_equiv` (`0` and `1`), `frame_acceptance_canonical`, and general `frame_acceptance` |
 | **[leanXMSS-160](#leanxmss-160)** | 8,653 B | Exact canonical equivalence + general return-of-1 acceptance | `frame_acceptance` (returning `1` implies strict `SolidityABI.decodeCall` + `Spec.verify = true`) |
-| **[Airbender & ArkLib](#airbender--arklib)** | 43,443 B | Field, WHIR folding/batching, and sumcheck identities linked to ArkLib | Not yet composed at Level 3 |
+| **[Airbender & ArkLib](#airbender--arklib)** | 43,443 B | Field, WHIR folding/batching, and sumcheck identities linked to ArkLib | Partial: `frame_result` ties a successful EthLib frame to the Lean source, not to an upstream spec |
 
 ## `leanSPHINCS-160`
 
@@ -79,5 +81,10 @@ program.
 
 **Scope limits**: `AirBridge.bytecode_with_arklib_batch` is a partial Level 2 component proof. It
 retains the satellite code pin and leaves the Keccak Fiat-Shamir transcript, Merkle cap encoding,
-RISC-V circuit wiring, and the 590 B wrapped registry adapter outside the ArkLib theorem. See
+RISC-V circuit wiring, and the 590 B wrapped registry adapter outside the ArkLib theorem.
+
+**In EthLib**: [`AirFrame.frame_result`](https://github.com/sm-stack/tarn/tree/main/benchmarks/airbender/ethlib)
+proves that an Osaka frame of EthLib that runs the raw verifier and ends without an error returned
+the words of the Lean function `verify`. It assumes the satellite's code at each call. It is
+separate from the ArkLib theorem, says nothing of a frame that fails, and runs outside CI. See
 [ZK Verifiers](/benchmarks/zk-verifiers) for Osaka gas measurements.

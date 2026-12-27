@@ -145,6 +145,16 @@ soundness results retain their own hypotheses. End-to-end soundness of
 the deployed verifier remains open. See the [verification record](bridge/Verification.md)
 for the bridge build, theorem inventory and axiom reports.
 
+## Level 3 EthLib execution
+
+[`AirFrame.frame_result`](ethlib/README.md) carries the result to EthLib at
+Osaka: a frame that runs the raw Main and ends without an error returned the
+words that `verify` computes on its calldata, with EthLib's Keccak-256 for the
+hash. The satellite's code at each call is a premise. The statement names the
+Lean source and no upstream specification, so it is no claim about the
+protocol. It is a package of its own, beside the ArkLib bridge, and CI does
+not run it.
+
 ## Verification results
 
 The build accepted all 33 trials. All 153 proof modules passed
