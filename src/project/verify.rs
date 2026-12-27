@@ -208,8 +208,12 @@ impl Project {
         if !self.allow_oversize {
             deployable(len)?;
         }
-        let plan = ExportPlan::load(Path::new(&base))?;
-        let module = self.export(&plan)?;
+        // The frames are those of the bytes, whatever the manifest says now.
+        let record = plan::Record::load(Path::new(&base))?;
+        let module = self.export(&record.plan)?;
+        if plan::Record::of(&record.plan, module)? != record {
+            eprintln!("note: the source gives another graph than the one of these bytes. If the proof is refused, run tarn build");
+        }
         let threshold = self.proof_split_segments.unwrap_or(24);
         let segments = if has("plan") {
             fs::read_to_string(format!("{base}.plan"))?
@@ -551,7 +555,7 @@ end Verified
         for (stamp, key) in pending {
             key.save(&stamp)?;
         }
-        if ExportPlan::load(Path::new(&base))? != plan {
+        if plan::Record::load(Path::new(&base))? != record {
             return Err("export plan changed during verification".into());
         }
         if self.rom(dir)? != rom {
@@ -582,7 +586,7 @@ end Verified
                 self.jobs,
                 &self.theorems,
             )?;
-            if ExportPlan::load(Path::new(&base))? != plan {
+            if plan::Record::load(Path::new(&base))? != record {
                 return Err("export plan changed during audit".into());
             }
             if self.rom(dir)? != rom {

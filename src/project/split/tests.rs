@@ -631,7 +631,7 @@ fn scalar_boundary_cost_matches_revm_for_repeated_calls() {
 fn automatic_frames_require_opt_in_and_respect_explicit_lists() {
     let policy = |text| {
         let s = toml::from_str::<Settings>(text).unwrap();
-        serde_json::to_string(&s.frames).unwrap()
+        s.frame_set().json()
     };
     assert_eq!(policy(""), "[]");
     assert_eq!(policy("split = 'never'"), "[]");

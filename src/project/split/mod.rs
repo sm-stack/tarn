@@ -53,25 +53,13 @@ pub(super) struct FramePolicy {
 }
 
 impl FramePolicy {
-    fn names(&self) -> Option<&[String]> {
+    fn set(&self) -> FrameSet {
         match &self.frames {
-            Some(Frames::Names(names)) => Some(names),
-            Some(Frames::Auto(_)) => None,
-            None if self.split == Some(Mode::Auto) => None,
-            None => Some(&[]),
+            Some(Frames::Names(names)) => FrameSet::of(Some(names)),
+            Some(Frames::Auto(_)) => FrameSet::Discover,
+            None if self.split == Some(Mode::Auto) => FrameSet::Discover,
+            None => FrameSet::Source,
         }
-    }
-
-    pub(super) fn iter(&self) -> std::slice::Iter<'_, String> {
-        self.names().unwrap_or_default().iter()
-    }
-}
-
-// Export.lean receives either a list of checked names or JSON null
-// for discovery. Never splice unchecked manifest text into Lean.
-impl Serialize for FramePolicy {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
-        self.names().serialize(serializer)
     }
 }
 
@@ -79,7 +67,7 @@ impl Serialize for FramePolicy {
 #[serde(deny_unknown_fields)]
 pub(super) struct Settings {
     #[serde(flatten)]
-    pub(super) frames: FramePolicy,
+    frames: FramePolicy,
     #[serde(default)]
     pub(super) refine: bool,
     #[serde(default)]
@@ -92,6 +80,9 @@ pub(super) struct Settings {
 }
 
 impl Settings {
+    pub fn frame_set(&self) -> FrameSet {
+        self.frames.set()
+    }
     pub fn auto_inline(&self) -> bool {
         self.inline == Mode::Auto
     }

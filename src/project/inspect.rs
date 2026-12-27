@@ -92,7 +92,7 @@ fn safety_notes(sites: &str) -> String {
 
 impl Project {
     pub(super) fn inspect(&self, expanded: bool) -> Result<()> {
-        let module = self.export(&ExportPlan::Spec)?;
+        let module = self.export(&self.plan(Form::Plain))?;
         let entry = self.lean_entry(module)?;
         // Follow the original entry, including user-defined route handlers.
         // Printing only the dispatcher can hide the whole method behind a name.

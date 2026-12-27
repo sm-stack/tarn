@@ -193,10 +193,6 @@ fn add_export(key: &mut cache::Key, module: &str) -> Result<()> {
     Ok(())
 }
 
-fn label(plan: &ExportPlan) -> String {
-    format!("{} {}", plan.module(), plan.frames())
-}
-
 /// What an export gave, by its module or the error it told.
 fn outcome(result: &std::result::Result<String, String>) -> Option<Outcome> {
     let digest = |module: &str| -> Result<String> {
@@ -212,7 +208,7 @@ fn outcome(result: &std::result::Result<String, String>) -> Option<Outcome> {
 
 /// Note what a search was given beside the plain export.
 pub(super) fn note(plans: &Plans, plan: &ExportPlan, result: &std::result::Result<String, String>) {
-    plans.lock().unwrap().insert(label(plan), outcome(result));
+    plans.lock().unwrap().insert(plan.label(), outcome(result));
 }
 
 pub(super) struct Search {
@@ -253,16 +249,12 @@ impl Search {
     /// equation makes of the source.
     fn stands(&self, p: &Project, inputs: &Inputs, winner: &ExportPlan) -> bool {
         inputs.plans.iter().all(|(name, then)| {
-            if self.text == inputs.text && *name != label(winner) {
+            if self.text == inputs.text && *name != winner.label() {
                 return true;
             }
-            let plan = match name.split_once(' ') {
-                Some(("Refined", _)) => ExportPlan::Refined,
-                Some((_, frames)) => ExportPlan::Inline(frames.into()),
-                None => return false,
-            };
-            let now = match &plan {
-                ExportPlan::Refined => p.export(&plan).map(String::from),
+            let Ok(plan) = ExportPlan::parse(name) else { return false };
+            let now = match plan.form {
+                Form::Refined => p.export(&plan).map(String::from),
                 _ => p.plan_key().and_then(|key| p.trial_export(&plan, &key)),
             };
             outcome(&now.map_err(optimize::told)).as_ref() == Some(then)
@@ -277,12 +269,13 @@ impl Search {
         }
         let inputs: Inputs = serde_json::from_slice(&fs::read(self.root.join("inputs"))?)?;
         let plan = ExportPlan::load(&data.join(&p.name))?;
-        if plan != ExportPlan::Spec && !inputs.plans.contains_key(&label(&plan))
+        let other = plan != p.plan(Form::Plain);
+        if other && !inputs.plans.contains_key(&plan.label())
             || !self.stands(p, &inputs, &plan)
         {
             return Ok(None);
         }
-        if matches!(plan, ExportPlan::Inline(_)) {
+        if other && plan.form != Form::Refined {
             if data.join("bundle.json").is_file() {
                 p.export(&plan)?;
             } else {

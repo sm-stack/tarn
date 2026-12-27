@@ -29,6 +29,7 @@ mod origin;
 pub(crate) use ask::order;
 pub(crate) use optimize::{broken, exhausted, refusal, unfinished};
 mod pins;
+mod plan;
 mod profile;
 mod progress;
 mod reuse;
@@ -46,6 +47,7 @@ use tarn::pack::CODE_LIMIT;
 use tarn::verify_ir::strict_candidates;
 use cases::Case;
 use job::{Job, Spec};
+use plan::{ExportPlan, Form, FrameSet};
 use rom::Rom;
 use serde::Deserialize;
 use std::{
@@ -116,62 +118,12 @@ struct Project {
     theorems: Vec<String>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
-enum ExportPlan {
-    Check,
-    Spec,
-    Inline(String),
-    Refined,
-}
-
-impl ExportPlan {
-    fn module(&self) -> &'static str {
-        match self {
-            Self::Check => "DryRun",
-            Self::Spec => "Export",
-            Self::Inline(_) => "Planned",
-            Self::Refined => "Refined",
-        }
-    }
-
-    fn frames(&self) -> &str {
-        match self {
-            Self::Inline(names) => names,
-            _ => "",
-        }
-    }
-
-    fn from_frames(frames: String) -> Self {
-        if frames.is_empty() {
-            Self::Spec
-        } else {
-            Self::Inline(frames)
-        }
-    }
-
-    fn load(base: &Path) -> Result<Self> {
-        let frames = fs::read_to_string(base.with_extension("frames"))?;
-        let marker = base.with_extension("refinement");
-        if marker.try_exists()? {
-            if !frames.is_empty() || fs::read_to_string(marker)? != "library-v1\n" {
-                return Err("invalid refinement plan. Run tarn build".into());
-            }
-            Ok(Self::Refined)
-        } else {
-            Ok(Self::from_frames(frames))
-        }
-    }
-
-    fn save(&self, base: &Path) -> Result<()> {
-        write_new(base.with_extension("frames"), self.frames())?;
-        let marker = base.with_extension("refinement");
-        if self == &Self::Refined {
-            write_new(marker, "library-v1\n")?;
-        } else if marker.try_exists()? {
-            fs::remove_file(marker)?;
-        }
-        Ok(())
-    }
+/// Whether Lean reads `name` as a name and nothing else.
+fn lean_name(name: &str) -> bool {
+    name.split('.').all(|s| {
+        s.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+            && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '\'')
+    })
 }
 
 fn export_offset() -> usize {
@@ -678,12 +630,7 @@ impl Project {
         if !valid_name(&p.name) {
             return Err("name must contain only letters, digits, - and _".into());
         }
-        let lean_name = |name: &str| name.split('.').all(|s| {
-            s.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
-                && s.chars()
-                    .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '\'')
-        });
-        if p.build.frames.iter().any(|f| !lean_name(f)) {
+        if !p.build.frame_set().names().iter().all(|f| lean_name(f)) {
             return Err("build.frames must contain Lean names, e.g. Contract.add".into());
         }
         if p.theorems.iter().any(|name| !lean_name(name)) {
@@ -776,16 +723,21 @@ roots = {roots}
         lean_entry(&self.entry, module)
     }
 
+    /// An export in this form with the frames that the manifest asks for.
+    fn plan(&self, form: Form) -> ExportPlan {
+        ExportPlan { set: self.build.frame_set(), arrays: self.build.project_arrays(), form }
+    }
+
     fn export_source(&self, plan: &ExportPlan, module: &str) -> Result<(String, usize, String)> {
         // Keep the cold build to one Lean invocation. Remap diagnostics
         // for the embedded source back to the file the user edits.
         // Older pinned libraries need no refinement support for a plain export.
-        let (library, prepare) = match plan {
-            ExportPlan::Refined => ("import Tarn.Surface.Library", "Tarn.Library.refineEntry f"),
+        let (library, prepare) = match plan.form {
+            Form::Refined => ("import Tarn.Surface.Library", "Tarn.Library.refineEntry f"),
             _ => ("", "pure true"),
         };
         let template = include_str!("project/Export.lean");
-        let check = plan == &ExportPlan::Check;
+        let check = plan.form == Form::Check;
         let (reader, output) = template.split_once("-- @OUTPUT@").unwrap();
         let template = if check {
             reader.replace("@CHECK@", "set_option tarn.checkOnly true")
@@ -809,7 +761,7 @@ roots = {roots}
                 r#"IO.FS.writeFile "@MODULE@.kernel.json" (Lean.toJson $kernel).compress"#
             } else { "pure ()" })
             .replace("@CODEC@", if native { "import Tarn.Gen.KernelJson" } else { "" })
-            .replace("@PROJECT_ARRAYS@", if self.build.project_arrays() {
+            .replace("@PROJECT_ARRAYS@", if plan.arrays {
                 "set_option tarn.projectArrays true"
             } else {
                 ""
@@ -820,16 +772,16 @@ roots = {roots}
             .replace("@MODULE@", module)
             .replace(
                 "@OUTLINE@",
-                if plan.frames().starts_with('+') {
+                if matches!(plan.form, Form::Outline(_)) {
                     include_str!("project/Outline.lean")
                 } else {
                     ""
                 },
             )
-            .replace("@PLAN@", &serde_json::to_string(plan.frames())?)
+            .replace("@PLAN@", &serde_json::to_string(plan.form.placement())?)
             .replace("@LIBRARY@", library)
             .replace("@PREPARE@", prepare)
-            .replace("@FRAMES@", &serde_json::to_string(&self.build.frames)?)
+            .replace("@FRAMES@", &plan.set.json())
             .replace("@MAIN@", &main);
         Ok((src, offset, main))
     }
@@ -887,9 +839,7 @@ roots = {roots}
     }
 
     fn export_aside(&self, plan: &ExportPlan, project: &cache::Key) -> Result<String> {
-        let mut key = project.clone();
-        key.add(plan.frames());
-        let dir = Path::new("cache/plans").join(key.digest());
+        let (mut key, dir) = plan.aside(project);
         let module = format!("{}/Planned", dir.display());
         let (src, _, _) = self.export_source(plan, &module)?;
         key.add(&src);
@@ -919,21 +869,22 @@ roots = {roots}
     }
 
     // Single-contract competition has at most one inline form. Publish
-    // its side files for diagnostics, leaving Lake to compile Planned only
+    // its side files for diagnostics, leaving Lake to compile the module only
     // if verify needs to import it.
     fn stage_plan(&self, plan: &ExportPlan) -> Result<()> {
+        let module = plan.module();
         let trial = self.trial_export(plan, &self.plan_key()?)?;
-        let (src, _, _) = self.export_source(plan, "Planned")?;
-        write_changed("Planned.lean", &src)?;
+        let (src, _, _) = self.export_source(plan, module)?;
+        write_changed(&format!("{module}.lean"), &src)?;
         for ext in ["graph", "frames", "source"] {
-            fs::copy(format!("{trial}.{ext}"), format!("Planned.{ext}"))?;
+            fs::copy(format!("{trial}.{ext}"), format!("{module}.{ext}"))?;
         }
         Ok(())
     }
 
     fn export(&self, plan: &ExportPlan) -> Result<&'static str> {
         let module = plan.module();
-        let check = plan == &ExportPlan::Check;
+        let check = plan.form == Form::Check;
         let (src, offset, main) = self.export_source(plan, module)?;
         let file = format!("{module}.lean");
         write_changed(&file, &src)?;
@@ -999,7 +950,7 @@ roots = {roots}
         } else if !stamp.exists() {
             current?.save(&stamp)?;
         }
-        if plan == &ExportPlan::Refined && fs::metadata("Refined.graph")?.len() == 0 {
+        if plan.form == Form::Refined && fs::metadata("Refined.graph")?.len() == 0 {
             return Err(refusal("export", "refine", "no applicable library equations").into());
         }
         Ok(module)
@@ -1020,7 +971,7 @@ fn hex_digits(s: &str) -> Result<Vec<u8>> {
 impl Project {
     fn check(&self) -> Result<()> {
         let started = std::time::Instant::now();
-        self.export(&ExportPlan::Check)?;
+        self.export(&self.plan(Form::Check))?;
         println!("Checked {} ({:.2?})", self.name, started.elapsed());
         Ok(())
     }

@@ -577,7 +577,7 @@ impl Request {
         // Main is no module of its own. A verified project has it in the
         // export that Statements imports.
         if self.name.starts_with("Main.") {
-            p.export(&ExportPlan::Spec)?;
+            p.export(&p.plan(Form::Plain))?;
         } else if self.name.starts_with("Statements.") && !Path::new("Statements.lean").is_file() {
             return Err("there is no compiler claim yet. Run tarn build first".into());
         }
