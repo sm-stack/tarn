@@ -134,7 +134,9 @@ take a setting out of a manifest asks for more: no case may cost more. A build
 leaves what that needs in `.tarn/out/<name>.costs.json`
 ([costs.rs](../../src/project/costs.rs)): for the cheapest layout of each plan and
 for the one taken, the gas of every `[[test]]` and `[[profile]]`, the bytes of each
-contract, the gas of deployment and whether a proof was refused. It is written
+contract, the gas of deployment and whether a proof was refused. Under
+`discarded` is a [set of frames](reader.md#a-set-that-no-one-asked-for) that was
+tried beside the manifest's, and why it was not taken. The record is written
 after the search and changes nothing that the search chose. The record is of the
 manifest that the build read. `--proof-only` does not run the cases again.
 

@@ -6,11 +6,14 @@ use tarn::effort::Effort;
 
 mod ranking;
 mod record;
+mod sets;
 use ranking::{merge, Layout, Ranking, Report};
 use record::Record;
 pub(super) use ranking::UNVERIFIED;
 
 const TRIAL_PREFIX: &str = "TARN_TRIAL_DIAG:";
+/// The rule of a process that took all the memory it may.
+const MEMORY: &str = "memory";
 /// The rule of a proof on which the kernel did all the work it may.
 const KERNEL: &str = "kernel_timeout";
 
@@ -122,6 +125,11 @@ pub(crate) fn refusal(stage: &str, rule: &str, detail: impl std::fmt::Display) -
 /// The line of a trial that did all the work it may.
 pub(crate) fn exhausted(rule: &str, detail: impl std::fmt::Display) -> String {
     TrialDiagnostic::new(TrialFailure::Budget, "layout", rule, detail.to_string()).wire()
+}
+
+/// The line of a process that was ended at `most` MB.
+pub(crate) fn over_memory(most: usize) -> String {
+    TrialDiagnostic::new(TrialFailure::Budget, "frames", MEMORY, format!("a process takes over {most} MB with these frames")).wire()
 }
 
 /// The line of a trial that something outside it stopped.
@@ -302,7 +310,10 @@ fn classify_trial(message: &str) -> TrialDiagnostic {
             {
                 return raw(TrialFailure::Internal, "error");
             }
-            if ["out of memory", "memory allocation of ", "cannot allocate memory", "no space left on device",
+            // Lean gives this at the cap of its `-M` alone.
+            if line.contains("excessive memory consumption detected") {
+                raw(TrialFailure::Budget, MEMORY)
+            } else if ["out of memory", "memory allocation of ", "cannot allocate memory", "no space left on device",
                 "too many open files", "resource temporarily unavailable"].iter().any(|s| line.contains(s))
             {
                 raw(TrialFailure::Environment, "system")
@@ -1366,7 +1377,7 @@ impl Project {
         let dir = staging.path().to_str().ok_or("invalid trial directory")?;
         Candidate::publish_plan(&trial.path, dir, &self.name, &trial.plan)?;
         trial.partition.bundle.publish(self, dir, module)?;
-        worker::Request {
+        let request = worker::Request {
             module,
             entry: &self.lean_entry(module)?,
             base: &self.name,
@@ -1376,8 +1387,9 @@ impl Project {
             split: true,
             tree: false,
             rom: None,
-        }
-        .trial(self.workers.as_ref(), Path::new("."), staging.path())
+        };
+        let run = || request.trial(self.workers.as_ref(), Path::new("."), staging.path());
+        if trial.plan.rival { capacity::within(RIVAL_MB, run) } else { run() }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1389,6 +1401,7 @@ impl Project {
         path: PathBuf,
         tmp: tempfile::TempDir,
         runs: u64,
+        (plain, main): (&ExportPlan, &str),
     ) -> Result<Ranking> {
         // Relocatable objects are scheduled by gas alone. Price deployment
         // after linking, sharing codegen across runs.
@@ -1400,7 +1413,7 @@ impl Project {
         let layout_cache = (!self.no_cache).then_some(&library);
         let project = self.plan_key()?;
         let prior = best.hits.clone();
-        let lean = LeanSlots(Mutex::new(self.jobs.min(2)), Condvar::new());
+        let lean = LeanSlots(Mutex::new(if plain.rival { 1 } else { self.jobs.min(2) }), Condvar::new());
         let trial = |plan: &ExportPlan, module: &str, spec: Spec| -> Result<SplitCandidate> {
             let out = tempfile::tempdir_in(tmp.path())?.keep();
             cache::layout(&Job::new(format!("{module}.graph"), &out, spec), layout_cache)?;
@@ -1415,7 +1428,6 @@ impl Project {
                 module: module.to_owned(),
             })
         };
-        let plain = self.plan(Form::Plain);
         let inline = |placement: &str| -> Result<SplitCandidate> {
             let plan = plain.with(Form::placed(placement));
             let module = {
@@ -1435,7 +1447,7 @@ impl Project {
             partition: best,
             path,
             plan: plain.clone(),
-            module: "Export".into(),
+            module: main.into(),
         }];
         let mut search = InlineTrials::default();
         let mut accepted = String::new();
@@ -1605,14 +1617,13 @@ impl Project {
     fn compete(&self, fast: bool, runs: u64, stats: &mut Trials, start: std::time::Instant) -> Result<Ranking> {
         // The last of the manifest that a trial would trip over.
         self.resolve_cases("Export").map_err(|e| diag::Failure::new(diag::Class::Config, e.to_string()))?;
-        self.compete_in(&self.plan(Form::Plain), fast, runs, stats, start)
+        self.compete_in(&self.plan(Form::Plain), "Export", fast, runs, stats, start)
     }
 
     /// Start as a bundle where the plain export of one set has many frames.
     /// None where the ordinary search of that set has to run, since its object
     /// fits or no cut was found.
-    fn bundle_first(&self, set: &ExportPlan, fast: bool, runs: u64, stats: &mut Trials, tmp: &Path) -> Result<Option<(split::Partition, PathBuf)>> {
-        let module = set.module();
+    fn bundle_first(&self, module: &str, fast: bool, runs: u64, stats: &mut Trials, tmp: &Path) -> Result<Option<(split::Partition, PathBuf)>> {
         let frames = fs::read_to_string(format!("{module}.frames"))?.lines().count();
         let input = format!("{module}.graph");
         if !self.build.can_split() || frames <= BUNDLE_FRAMES || !crate::read_graph(&input).graph.has_arrays() {
@@ -1646,7 +1657,7 @@ impl Project {
                 return Ok(Some((bundle, path)));
             }
             if label == "bounded" || label == "linear" {
-                let pilot = split::pilot_hot(&path, &objects, self, runs);
+                let pilot = split::pilot_hot(&path, &objects, self, module, runs);
                 if let Some(hot) = stats.record("split profile", pilot)? {
                     if !hot.is_empty() {
                         println!("  Profiling only · hot frames {hot:?}");
@@ -1662,14 +1673,15 @@ impl Project {
         Ok(None)
     }
 
-    /// The layouts of one set of frames, that of the plain export `set`. A
+    /// The layouts of one set of frames, that of the plain export `set`, whose
+    /// files are at `main`. A
     /// bundle found first ends this search and says nothing of another set:
     /// the count of frames is of this one alone.
-    fn compete_in(&self, set: &ExportPlan, fast: bool, runs: u64, stats: &mut Trials, start: std::time::Instant) -> Result<Ranking> {
+    fn compete_in(&self, set: &ExportPlan, main: &str, fast: bool, runs: u64, stats: &mut Trials, start: std::time::Instant) -> Result<Ranking> {
         let library = (!self.no_cache).then(|| cache::Key::library(self)).transpose()?;
         let layout_cache = library.as_ref();
-        let mut forms = vec![set.clone()];
-        let names = fs::read_to_string("Export.frames")?;
+        let mut forms = vec![(set.clone(), main.to_owned())];
+        let names = fs::read_to_string(format!("{main}.frames"))?;
         let diag = env::var("TARN_OPT_DIAG").as_deref() == Ok("1");
         let trace = env::var_os("TARN_BUILD_TRACE").is_some();
         let auto_inline = !fast && self.build.auto_inline();
@@ -1679,8 +1691,8 @@ impl Project {
         let tmp = tempfile::tempdir_in(".")?;
         // Try relocatable frames first where there are many. Only take this
         // shortcut if the resulting object actually needs partitioning.
-        if let Some((bundle, path)) = self.bundle_first(set, fast, runs, stats, tmp.path())? {
-            return self.choose_partition(stats, bundle, fast, path, tmp, runs);
+        if let Some((bundle, path)) = self.bundle_first(main, fast, runs, stats, tmp.path())? {
+            return self.choose_partition(stats, bundle, fast, path, tmp, runs, (set, main));
         }
         // By `Scope::bounded`.
         let mut kept = [Kept::default(), Kept::default()];
@@ -1692,11 +1704,12 @@ impl Project {
         let mut oversized = None;
         let mut failure = String::new();
         let mut unknown_copy = None;
-        let mut failed_module = "Export";
+        let mut failed_module = main.to_owned();
         // Run the original forms first, retaining them on exact ties.
         let compete = measured
+            && !set.rival
             && (self.build.refine
-                || fs::read_to_string("Export.source")?
+                || fs::read_to_string(format!("{main}.source"))?
                     .lines()
                     .any(|line| line.split_whitespace().nth(1) == Some("impl")));
         if compete {
@@ -1704,13 +1717,14 @@ impl Project {
             let refined = self.export(&plan).map(String::from).map_err(told);
             reuse::note(&self.plans, &plan, &refined);
             if stats.record("library refinement", refined)?.is_some() {
-                forms.insert(0, plan);
+                let module = plan.module().to_owned();
+                forms.insert(0, (plan, module));
             }
         }
         let mut scores = [None, None];
         let mut export_work = None;
-        while let Some(plan) = forms.pop() {
-            let module = plan.module();
+        while let Some((plan, module)) = forms.pop() {
+            let (module, shown) = (&module[..], plan.module());
             // Permuting multiple wide loop states can dominate every
             // search. Use the backend's fixed source ordering in that case.
             let graph = crate::read_graph(&format!("{module}.graph"));
@@ -1745,7 +1759,7 @@ impl Project {
             let scalar = loops.is_empty()
                 && !graph.graph.has_arrays()
                 && names.is_empty()
-                && module == "Export";
+                && module == main;
             // By `Scope::bounded` too.
             let mut found = [Found::new(), Found::new()];
             // The work of the development's layout, by which others are limited.
@@ -1855,7 +1869,7 @@ impl Project {
                     if mode == 0 && combined && scalar {
                         continue;
                     }
-                    let out = tmp.path().join(format!("{module}-{i}"));
+                    let out = tmp.path().join(format!("{shown}-{i}"));
                     let mut spec = Spec::new(limit).and(&format!("--runs {runs} --turns {MODEL_TURNS} {flags}"));
                     if self.build.external_rom {
                         spec = spec.and("--external-rom 1");
@@ -1900,12 +1914,12 @@ impl Project {
                                 let name = if scope.bounded { "bounded" } else { "full" };
                                 let past = past_limit(e).is_some();
                                 *row = if past { *row + 1 } else { 0 };
-                                stats.skip(&if past { format!("{module} {name} [{flags}]") } else { "layout".into() }, spans::resolve(module, &self.entry, None, e))?;
+                                stats.skip(&if past { format!("{shown} {name} [{flags}]") } else { "layout".into() }, spans::resolve(module, &self.entry, None, e))?;
                                 if *row >= GIVE_UP {
-                                    eprintln!("Ending the {name} search of {module}: {GIVE_UP} trials in a row ran past their limit");
+                                    eprintln!("Ending the {name} search of {shown}: {GIVE_UP} trials in a row ran past their limit");
                                 }
                             }
-                            failed_module = module;
+                            failed_module = module.to_owned();
                             // Keep source diagnosis and stack hints free of JSON escaping.
                             failure = e.lines().map(|line| {
                                 match TrialDiagnostic::parse(line) {
@@ -1955,7 +1969,7 @@ impl Project {
                             }
                             if !(1..=limit).contains(&candidate.code.len()) {
                                 refused = "size";
-                                failed_module = module;
+                                failed_module = module.to_owned();
                                 failure = format!(
                                     "invalid runtime size ({} bytes)",
                                     candidate.code.len()
@@ -1972,11 +1986,11 @@ impl Project {
                                 if let Err(e) = candidate.measure_once(&workload, &mut prices) {
                                     let e = e.to_string();
                                     if (i == id && !failed) || fatal(&e).is_some() {
-                                        stats.unmeasured(&format!("optimizer candidate {module} [{flags}]"), &e)?;
+                                        stats.unmeasured(&format!("optimizer candidate {shown} [{flags}]"), &e)?;
                                         failed = true;
                                     }
                                     if strict_candidates() {
-                                        return Err(format!("optimizer candidate {module} [{flags}] failed: {}", plain(&e)).into());
+                                        return Err(format!("optimizer candidate {shown} [{flags}] failed: {}", plain(&e)).into());
                                     }
                                     rejected = Some(e);
                                     continue;
@@ -2032,7 +2046,7 @@ impl Project {
                                         })
                                         .unwrap_or_default();
                                 eprintln!(
-                                    "{module}-{i} {:?} · {} B · price {} · inside {inside} · {flags}",
+                                    "{shown}-{i} {:?} · {} B · price {} · inside {inside} · {flags}",
                                     elapsed,
                                     candidate.code.len(),
                                     candidate.price
@@ -2061,7 +2075,7 @@ impl Project {
                             *dev_built |= dev;
                             if dev && first_work.is_none() {
                                 first_work = Some(work(out)?);
-                                if module == "Export" { export_work = first_work; }
+                                if module == main { export_work = first_work; }
                             }
                             // A combined trial may add options after cascade.
                             let kept = &mut kept[usize::from(scope.bounded)];
@@ -2081,20 +2095,20 @@ impl Project {
                         }
                     }
                     if !emitted {
-                        failed_module = module;
+                        failed_module = module.to_owned();
                         failure = String::from_utf8_lossy(log).into_owned();
                     }
                 }
             }
             if trace {
-                eprintln!("{module} · {} distinct layouts · {skipped} duplicate codegens skipped · {} distinct measurements", layouts.len(), prices.len());
+                eprintln!("{shown} · {} distinct layouts · {skipped} duplicate codegens skipped · {} distinct measurements", layouts.len(), prices.len());
             }
             let Kept { best, cascade } = &mut kept[0];
-            let eligible = module == "Export"
+            let eligible = module == main
                 && !fast
                 && !self.build.external_rom
                 && tarn::simplify::backend_supported(&graph)
-                && !fs::read_to_string("Export.graph")?
+                && !fs::read_to_string(format!("{main}.graph"))?
                     .lines()
                     .any(|s| s.starts_with("DYNAMIC_RETURN") || s.starts_with("PAIR_RETURN"));
             let backend = eligible && sample.is_some();
@@ -2243,12 +2257,12 @@ impl Project {
                     consider(cascade, candidate);
                 }
             }
-            if module == "Export" && auto_inline && (!backend || names.is_empty()) {
+            if module == main && auto_inline && (!backend || names.is_empty()) {
                 // The expanded form competes first. With no explicit frames,
                 // try sharing repeated local arithmetic in a second export.
                 let budget = INLINE_LIMIT.saturating_sub(baseline.unwrap_or(INLINE_LIMIT));
                 let placed = if names.is_empty() {
-                    crate::frame_plan::outline(&fs::read_to_string("Export.source")?)
+                    crate::frame_plan::outline(&fs::read_to_string(format!("{main}.source"))?)
                 } else {
                     let mut frames: Vec<_> = names.split_whitespace().collect();
                     if graph.graph.has_arrays() {
@@ -2268,11 +2282,17 @@ impl Project {
                         eprintln!("Frame budget {budget} B · {placed}");
                     }
                     let plan = plan.with(Form::placed(&placed));
-                    if stats.record("frame placement", self.stage_plan(&plan))?.is_some() {
+                    // Another set leaves the files of the manifest's alone.
+                    let placed = if set.rival {
+                        self.plan_key().and_then(|key| self.trial_export(&plan, &key))
+                    } else {
+                        self.stage_plan(&plan).map(|()| plan.module().to_owned())
+                    };
+                    if let Some(module) = stats.record("frame placement", placed)? {
                         if !matches!(plan.form, Form::Outline(_))
-                            || !fs::read_to_string("Planned.frames")?.is_empty()
+                            || !fs::read_to_string(format!("{module}.frames"))?.is_empty()
                         {
-                            forms.push(plan);
+                            forms.push((plan, module));
                         }
                     }
                 }
@@ -2284,7 +2304,7 @@ impl Project {
         if layouts.is_empty() && rejected.is_none() {
             if let Some(size) = oversized {
                 self.build.allow_split(size)?;
-                let graph = crate::read_graph("Export.graph");
+                let graph = crate::read_graph(&format!("{main}.graph"));
                 // Modexp consumes six packed operands plus the scratch pointer.
                 let pre = std::iter::once(&graph.graph)
                     .chain(graph.bodies.iter().map(|b| &b.graph))
@@ -2297,29 +2317,29 @@ impl Project {
                     let mut spec = Spec::new(most(export_work)).and(DEV[1]).and("--simplify 0 --land 0");
                     if pre { spec = spec.and("--moves 7"); }
                     if objects { spec = spec.and("--objects 1"); }
-                    cache::layout(&Job::new("Export.graph", &out, spec), layout_cache)?;
+                    cache::layout(&Job::new(format!("{main}.graph"), &out, spec), layout_cache)?;
                     Ok(out.join("code"))
                 };
                 let path = emit(false)?;
                 let candidate = if path.with_extension("obj").exists() {
                     None
                 } else {
-                    let c = Candidate::read(path, runs, &self.plan(Form::Plain))?;
+                    let c = Candidate::read(path, runs, set)?;
                     (!self.build.exceeds(&c.path, &c.code)?).then_some(c)
                 };
                 let Some(mut candidate) = candidate else {
                     let path = emit(true)?;
                     let objects = fs::read(path.with_extension("obj"))?;
                     let bundle =
-                        split::partition(&path, &objects, self, "Export", runs, auto_inline, None)
+                        split::partition(&path, &objects, self, main, runs, auto_inline, None)
                             .map_err(|e| {
                                 let d = classify_trial(&e.to_string());
                                 if d.stage == "workload" { d.wire() } else { d.detail }
                             })?;
-                    return self.choose_partition(stats, bundle, fast, path, tmp, runs);
+                    return self.choose_partition(stats, bundle, fast, path, tmp, runs, (set, main));
                 };
                 if let Some(at) = candidate.unknown_copy()? {
-                    return Err(self.unknown_copy("Export", &candidate.path, at).into());
+                    return Err(self.unknown_copy(main, &candidate.path, at).into());
                 }
                 // Disabling inlining can itself bring the frame layout under budget.
                 candidate.check_unpriced(&checks)?;
@@ -2337,8 +2357,11 @@ impl Project {
             if let Some(why) = unknown_copy {
                 return Err(why.into());
             }
-            let reason = spans::diagnostic(failed_module, &self.entry, &failure);
-            return Err(format!("no deployable layout (EIP-170 limit {CODE_LIMIT} B)\n{reason}").into());
+            let reason = spans::diagnostic(&failed_module, &self.entry, &failure);
+            let none = format!("no deployable layout (EIP-170 limit {CODE_LIMIT} B)\n{reason}");
+            // Of a set that no one asked for that is an answer, unless a trial
+            // of it gave none.
+            return Err(if set.rival && stats.unanswered() == 0 { refusal("layout", "none", none) } else { none }.into());
         }
         let report = Report {
             how: described(fast, runs, start),

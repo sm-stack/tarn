@@ -4,6 +4,7 @@ mod audit;
 mod backtrace;
 mod bridge_digest;
 mod cache;
+mod capacity;
 mod cases;
 mod cli;
 mod clone;
@@ -126,6 +127,10 @@ fn lean_name(name: &str) -> bool {
             && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '\'')
     })
 }
+
+/// The memory in MB that a process may take to read a set of frames that the
+/// manifest did not ask for, and to prove it.
+const RIVAL_MB: usize = 3500;
 
 fn export_offset() -> usize {
     include_str!("project/Export.lean").lines().position(|l| l == "@MAIN@").unwrap()
@@ -444,9 +449,14 @@ fn own_exe() -> Result<PathBuf> {
 }
 
 fn run_command(cmd: &mut Command) -> Result<Vec<u8>> {
-    let out = cmd
-        .output()
-        .map_err(|e| Unfinished(format!("cannot run {cmd:?}: {e}")))?;
+    let cannot = |cmd: &Command, e: std::io::Error| Unfinished(format!("cannot run {cmd:?}: {e}"));
+    let out = if capacity::set() {
+        use std::process::Stdio;
+        let child = cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| cannot(cmd, e))?;
+        capacity::watched(child.id(), || child.wait_with_output())?.map_err(|e| cannot(cmd, e))?
+    } else {
+        cmd.output().map_err(|e| cannot(cmd, e))?
+    };
     if !out.status.success() {
         let said = [&out.stdout, &out.stderr].map(|text| String::from_utf8_lossy(text)).concat();
         return Err(ended(&format!("{cmd:?}"), out.status, &said));
@@ -726,7 +736,7 @@ roots = {roots}
 
     /// An export in this form with the frames that the manifest asks for.
     fn plan(&self, form: Form) -> ExportPlan {
-        ExportPlan { set: self.build.frame_set(), arrays: self.build.project_arrays(), form }
+        ExportPlan { set: self.build.frame_set(), arrays: self.build.project_arrays(), form, rival: false }
     }
 
     fn export_source(&self, plan: &ExportPlan, module: &str) -> Result<(String, usize, String)> {
@@ -856,14 +866,18 @@ roots = {roots}
             fs::create_dir_all(&dir)?;
             let file = format!("{module}.lean");
             write_changed(&file, &src)?;
-            lake(&[
-                "env",
-                "lean",
-                "-Dweak.tarn.projectSites=true",
-                "-DmaxRecDepth=65536",
-                &format!("-DmaxHeartbeats={MAX_HEARTBEATS}"),
-                &file,
-            ])?;
+            let beats = format!("-DmaxHeartbeats={MAX_HEARTBEATS}");
+            let args = ["-Dweak.tarn.projectSites=true", "-DmaxRecDepth=65536", &beats, &file];
+            if plan.rival {
+                // Lean holds itself to `-M` in its kernel alone, and there only
+                // from time to time. So it is watched as well.
+                let path = env::join_paths(origin::search_path(Path::new("."), "LEAN_PATH")?)?;
+                let mut lean = Command::new("lean");
+                lean.env("LEAN_PATH", path).args(["-M", &RIVAL_MB.to_string()]).args(args);
+                capacity::within(RIVAL_MB, || run_command(&mut lean))?;
+            } else {
+                lake(&[&["env", "lean"][..], &args].concat())?;
+            }
             products()?.save(&stamp)?;
         }
         Ok(module)

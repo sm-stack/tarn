@@ -90,6 +90,10 @@ pub(super) struct ExportPlan {
     /// words and its writes, so that a satellite is passed words alone.
     pub arrays: bool,
     pub form: Form,
+    /// A set that the manifest did not ask for (`optimize/sets.rs`). Lean reads
+    /// it under a cap on its memory.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub rival: bool,
 }
 
 impl ExportPlan {
@@ -234,7 +238,7 @@ mod tests {
     fn frames_alone_tell_two_plans_apart() {
         // Arrange: the same text to inline under each set.
         let sets = [FrameSet::Source, FrameSet::Discover, explicit(&["f"]), explicit(&["f", "g"])];
-        let plans = |form: Form| sets.clone().map(|set| ExportPlan { set, arrays: false, form: form.clone() });
+        let plans = |form: Form| sets.clone().map(|set| ExportPlan { set, arrays: false, form: form.clone(), rival: false });
         let project = cache::Key::default();
 
         for form in [Form::Plain, Form::Inline("f".into())] {

@@ -380,7 +380,8 @@ fn a_build_takes_the_cheapest_layout_that_has_a_proof() {
 
     // Assert
     assert!(marked && alone.contains(refused) && kept == cheapest, "{alone}");
-    assert!(strict.contains("cache hit") && strict.contains(refused) && !strict.contains("Trying the next layout") && !after_strict, "{strict}");
+    // The search is not run again, and its export is what other frames need.
+    assert!(strict.contains("search reused") && strict.contains(refused) && !strict.contains("Trying the next layout") && !after_strict, "{strict}");
     assert!(build.contains("Trying the next layout") && unmarked && proved != cheapest, "{build}");
     assert!(build.contains("Not the cheapest layout · 770 → 922 gas, 233 → 263 B"), "{build}");
     assert!(build.contains(" · 1 unexpected proof refusals\n") && build.contains(" 0 internal errors"), "{build}");
@@ -627,6 +628,92 @@ fn the_costs_of_every_case_on_both_sides_of_the_frame_limit() {
     let why = gate::against(&two, &one);
     assert_eq!(why.len(), 3, "{why:?}");
     assert!(why[1].starts_with("profile/hot: ") && why[2].starts_with("test/outside: ") && why[2].contains(" gas (+"), "{why:?}");
+}
+
+/// Where a manifest leaves the frames open, a second set is tried after the
+/// first has its proof. `twice` drops its helper and wins with a proof. `pick`
+/// would keep one and costs its case more, so no proof is asked. That of `walk`
+/// is cheaper and its proof is refused: a default build has the first set again,
+/// and a strict one ends.
+#[test]
+fn another_set_of_frames_wins_with_a_proof_or_is_lost_alone() {
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    for (name, proof, why) in [
+        ("twice", costs::Proof::Checked, None),
+        ("pick", costs::Proof::Untried, Some("profile/pick: ")),
+        // A generator that has this proof makes `walk` a second `twice`.
+        ("walk", costs::Proof::Refused, Some("Gen/followTree")),
+    ] {
+        let strict = &["build", "--strict-trials", "-j", "1"][..];
+        let args = if name == "walk" { &["build", "-j", "1"][..] } else { strict };
+        // Arrange: as it is, since `fixture` changes what a project leaves open.
+        let tmp = tempfile::tempdir().unwrap();
+        let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/frame-sets").join(name);
+        fs::create_dir_all(tmp.path().join("src")).unwrap();
+        fs::copy(from.join("src/Main.lean"), tmp.path().join("src/Main.lean")).unwrap();
+        let manifest = fs::read_to_string(from.join("Tarn.toml")).unwrap().replace("../../../..", env!("CARGO_MANIFEST_DIR"));
+        fs::write(tmp.path().join("Tarn.toml"), &manifest).unwrap();
+        let out = tmp.path().join(".tarn/out").join(name);
+
+        // Act: a set that costs more is no error of a strict build either.
+        let first = ends(tmp.path(), args, &[], true);
+        let plans = budget::load(&out).unwrap();
+        let bytes = fs::read(out.with_extension("hex")).unwrap();
+        let again = ends(tmp.path(), args, &[], true);
+
+        // Assert
+        assert_eq!(first.contains("Took other frames"), why.is_none(), "{first}");
+        assert_eq!(plans.taken > 0, why.is_none(), "{plans:?}");
+        assert_eq!(plans.plans[plans.taken].proof, costs::Proof::Checked);
+        assert_eq!(plans.plans.last().unwrap().proof, proof, "{plans:?}");
+        assert_eq!(plans.discarded.len(), why.iter().count());
+        for (lost, why) in plans.discarded.iter().zip(why) {
+            assert!(lost.why.contains(why), "{}", lost.why);
+        }
+        if why.is_none() {
+            assert_eq!(gate::against(&plans.plans[plans.taken], &plans.plans[0]), [""; 0]);
+        }
+        assert!(again.contains("(cache hit") && !again.contains("ther frames"), "{again}");
+        assert_eq!(fs::read(out.with_extension("hex")).unwrap(), bytes);
+
+        // A proof that the generator should have ends a strict build, whatever
+        // the default one has kept, and leaves nothing to deploy.
+        if proof == costs::Proof::Refused {
+            let ended = ends(tmp.path(), strict, &[], false);
+            assert!(ended.contains("Trying other frames") && ended.contains("a turn reverts on a path"), "{ended}");
+            assert!(!out.with_extension("hex").exists());
+        }
+    }
+}
+
+/// A frame that no case runs looks free, so the other set could make a method
+/// that no case calls dearer and no one would see it.
+#[test]
+fn a_method_without_a_case_keeps_the_frames_asked_for() {
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    // Arrange: `twice`, which takes the other set, with one more method.
+    let tmp = tempfile::tempdir().unwrap();
+    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/frame-sets/twice");
+    fs::create_dir_all(tmp.path().join("src")).unwrap();
+    let source = fs::read_to_string(from.join("src/Main.lean")).unwrap();
+    let rare = "\n@[external] def rare (seed limit : U256) : Pure U256 := tarn_do\n  return ← step seed 5 limit\n";
+    fs::write(tmp.path().join("src/Main.lean"), source + rare).unwrap();
+    let manifest = fs::read_to_string(from.join("Tarn.toml")).unwrap().replace("../../../..", env!("CARGO_MANIFEST_DIR"));
+    let out = tmp.path().join(".tarn/out/twice");
+    let build = |cases: &str| {
+        fs::write(tmp.path().join("Tarn.toml"), format!("{manifest}{cases}")).unwrap();
+        let log = ends(tmp.path(), &["build", "--strict-trials", "-j", "1"], &[], true);
+        (log, budget::load(&out).unwrap())
+    };
+
+    // Act
+    let (unseen, first) = build("");
+    let (seen, second) = build("\n[[profile]]\nname = \"rare\"\nfn = \"rare\"\nargs = [3, 1000]\n");
+
+    // Assert
+    assert_eq!((first.uncalled, first.taken, first.plans.len()), (vec!["rare".to_owned()], 0, 1));
+    assert!(unseen.contains("Other frames not tried · no case calls rare"), "{unseen}");
+    assert!(second.uncalled.is_empty() && seen.contains("Trying other frames"), "{seen}");
 }
 
 /// The gate by hand, for a change that takes a setting away: the directories

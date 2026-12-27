@@ -5,6 +5,7 @@ use sha2::{Digest, Sha256};
 use std::{env, fs, path::Path, process::Command};
 
 #[path = "costs.rs"]
+#[allow(dead_code)] // The build compares, and this only reads.
 mod costs;
 #[path = "../regression/budget.rs"]
 mod budget;

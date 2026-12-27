@@ -211,6 +211,7 @@ pub(super) fn note(plans: &Plans, plan: &ExportPlan, result: &std::result::Resul
     plans.lock().unwrap().insert(plan.label(), outcome(result));
 }
 
+#[derive(Clone)]
 pub(super) struct Search {
     key: cache::Key,
     text: String,
@@ -261,8 +262,9 @@ impl Search {
         })
     }
 
-    /// Put the outcome in `to`, with the winner's export and spans of now.
-    pub fn restore(&self, p: &Project, to: &Path) -> Result<Option<Vec<u8>>> {
+    /// Put the outcome in `to`, with the winner's export and spans of now, and
+    /// give the exports that the search was given.
+    pub fn restore(&self, p: &Project, to: &Path) -> Result<Option<BTreeMap<String, Outcome>>> {
         let data = self.root.join("data");
         if !self.digest(&self.root).is_ok_and(|sum| sum.matches(self.root.join("digest"))) {
             return Ok(None);
@@ -289,9 +291,9 @@ impl Search {
         let code = bytes(fs::read_to_string(base.with_extension("hex"))?.trim())?;
         spans::save(&base, plan.module(), &p.entry, &code)?;
         if self.text != inputs.text {
-            self.save(p, inputs.plans, to)?;
+            self.save(p, inputs.plans.clone(), to)?;
         }
-        Ok(Some(code))
+        Ok(Some(inputs.plans))
     }
 
     /// Keep the outcome that is in `from`.

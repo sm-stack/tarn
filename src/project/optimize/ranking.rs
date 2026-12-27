@@ -2,6 +2,7 @@
 //! is checked the cheapest that has one. A layout is made in a directory of
 //! its own, and only one that is taken goes to `out/`. Nothing here prices a
 //! layout or proves one.
+use super::sets::Held;
 use super::*;
 use std::collections::{BTreeSet, VecDeque};
 
@@ -63,6 +64,10 @@ pub(super) struct Report {
 /// The file beside the bytes in `out/` that says they have no proof yet.
 pub(in crate::project) const UNVERIFIED: &str = "unverified";
 
+/// The outcome of a build that tried another set of frames, beside that of the
+/// cheapest layout and of the cheapest with a proof.
+const RACED: usize = 2;
+
 /// What a build has tried: each layout by its files, and why the first of
 /// those without a proof has none.
 #[derive(Default)]
@@ -115,6 +120,14 @@ pub(super) fn merge(a: Vec<Candidate>, b: Vec<Candidate>, measured: bool) -> Vec
     }
 }
 
+/// Copy the files of a layout from one directory to another.
+pub(super) fn files_to(from: &Path, to: &Path) -> Result<()> {
+    for file in cache::files(from)? {
+        fs::copy(&file, to.join(file.file_name().unwrap()))?;
+    }
+    Ok(())
+}
+
 /// The digest of what a proof of the layout in `dir` may read.
 fn files(dir: &Path) -> Result<String> {
     let mut key = cache::Key::default();
@@ -130,12 +143,12 @@ fn files(dir: &Path) -> Result<String> {
 
 impl Project {
     /// A directory for one layout, in which nothing else is.
-    fn stage(&self) -> Result<tempfile::TempDir> {
+    pub(super) fn stage(&self) -> Result<tempfile::TempDir> {
         Ok(tempfile::Builder::new().prefix("stage-").tempdir_in(".")?)
     }
 
     /// Put the bytes and the witness of `layout` in `dir`.
-    fn place(&self, layout: &Layout, dir: &Path) -> Result<Vec<u8>> {
+    pub(super) fn place(&self, layout: &Layout, dir: &Path) -> Result<Vec<u8>> {
         let dir = dir.to_str().ok_or("invalid trial directory")?;
         match layout {
             Layout::Whole(c) => {
@@ -172,7 +185,7 @@ impl Project {
     }
 
     /// Make the layout in `stage` that of `out/`, with what deploys it.
-    fn promote(&self, stage: &Path, code: &[u8], proved: bool) -> Result<()> {
+    pub(super) fn promote(&self, stage: &Path, code: &[u8], proved: bool) -> Result<()> {
         self.clear_out()?;
         let base = Path::new("out").join(&self.name);
         if !proved {
@@ -196,8 +209,35 @@ impl Project {
     }
 
     /// Build into `out/`, by the cache where it has the outcome. With `prove`
-    /// only a layout that has a proof gets there.
+    /// only a layout that has a proof gets there. Where the manifest leaves the
+    /// frames open, another set of them is tried after that.
     pub(super) fn build_out(&self, fast: bool, runs: u64, prove: bool, stats: &mut Trials) -> Result<Vec<u8>> {
+        let races = self.races(fast, prove);
+        let mut held = None;
+        let code = self.build_set(fast, runs, prove, races, stats, &mut held)?;
+        let Some((mut held, key)) = held else { return Ok(code) };
+        // What ends the build here leaves no bytes, as any other error does.
+        let (won, plans) = match self.race(runs, &mut held) {
+            Ok(raced) => raced,
+            Err(e) => {
+                self.clear_out()?;
+                return Err(e);
+            }
+        };
+        if let (Some((search, key)), Some(plans)) = (key, plans) {
+            search.save(self, plans, held.dir.path())?;
+            self.products(&key)?.save(&stamp(&key))?;
+        }
+        Ok(won.unwrap_or(code))
+    }
+
+    /// The layout of the manifest's set of frames, or with `races` the outcome
+    /// of a build that also tried another, where the cache has it. Without it
+    /// `held` gets what the other set runs against, and what keeps the outcome.
+    fn build_set(
+        &self, fast: bool, runs: u64, prove: bool, races: bool, stats: &mut Trials,
+        held: &mut Option<(Held, Option<(reuse::Search, cache::Key)>)>,
+    ) -> Result<Vec<u8>> {
         let start = std::time::Instant::now();
         // A non-strict winner may have skipped a failing candidate.
         let mut options = vec![fast as u8, strict_candidates() as u8, self.strict_trials as u8, self.keep_failed as u8];
@@ -206,9 +246,10 @@ impl Project {
             options.push(1);
         }
         // Two outcomes are kept: the cheapest layout, and the one taken where
-        // that had no proof. A build that proves nothing takes the first.
-        let options = [options.clone(), [&options[..], b"proved"].concat()];
-        let kinds: &[usize] = if prove { &[1, 0] } else { &[0] };
+        // that had no proof. A build that proves nothing takes the first. The
+        // third is that of a build that tries another set of frames.
+        let options = [options.clone(), [&options[..], b"proved"].concat(), [&options[..], b"frames"].concat()];
+        let kinds: &[usize] = if races { &[RACED, 1, 0] } else if prove { &[1, 0] } else { &[0] };
         let keys = if self.no_cache {
             None
         } else {
@@ -220,7 +261,7 @@ impl Project {
             }))
         };
         let mut attempts = Attempts::default();
-        for key in kinds.iter().filter_map(|&kind| Some(&keys.as_ref()?[kind])) {
+        for key in kinds.iter().filter(|&&kind| !races || kind == RACED).filter_map(|&kind| Some(&keys.as_ref()?[kind])) {
             if self.products(key).is_ok_and(|sum| sum.matches(stamp(key))) {
                 let out = Path::new("out");
                 let code = self.reused("cache hit", out)?;
@@ -239,18 +280,23 @@ impl Project {
         self.export(&self.plan(Form::Plain))?;
         let kept = match &keys {
             Some(keys) => {
-                let [cheapest, proved] = options.each_ref().map(|options| reuse::Search::of(self, options));
-                Some([(&keys[0], cheapest?), (&keys[1], proved?)])
+                let [cheapest, proved, raced] = options.each_ref().map(|options| reuse::Search::of(self, options));
+                Some([(&keys[0], cheapest?), (&keys[1], proved?), (&keys[RACED], raced?)])
             }
             None => None,
         };
-        for (key, search) in kinds.iter().filter_map(|&kind| Some(&kept.as_ref()?[kind])) {
+        let raced = kept.as_ref().map(|kept| (kept[RACED].1.clone(), kept[RACED].0.clone()));
+        for (kind, (key, search)) in kinds.iter().filter_map(|&kind| Some((kind, &kept.as_ref()?[kind]))) {
             let stage = self.stage()?;
-            if search.restore(self, stage.path())?.is_none() || !attempts.tried.insert(files(stage.path())?) {
+            let Some(plans) = search.restore(self, stage.path())? else { continue };
+            if !attempts.tried.insert(files(stage.path())?) {
                 continue;
             }
             let code = self.reused("same graph, search reused", stage.path())?;
             if self.holds(stage.path(), prove, None, &mut attempts, stats)? {
+                if races && kind != RACED {
+                    *held = Some((Held::of(self, stage.path(), Some(plans))?, raced));
+                }
                 self.promote(stage.path(), &code, prove)?;
                 self.products(key)?.save(&stamp(key))?;
                 return Ok(code);
@@ -269,6 +315,7 @@ impl Project {
             }
         };
         let mut kind = 0;
+        let whole = kept.as_ref().map(|(_, plans)| plans.clone());
         let mut without_generator = BTreeSet::new();
         let cheapest = layouts.front().map(Layout::cost);
         let mut record = Record::of(self, &layouts)?;
@@ -308,6 +355,9 @@ impl Project {
                 }
                 if let Some(cheapest) = cheapest.filter(|_| at > 0) {
                     println!("  {}", dearer(cheapest, layout.cost()));
+                }
+                if races {
+                    *held = Some((Held::of(self, stage.path(), whole)?, raced));
                 }
                 self.promote(stage.path(), &code, prove)?;
                 if let Some((kept, _)) = &kept {
@@ -401,7 +451,7 @@ impl Project {
     }
 
     /// Say which layout is taken, unless its proof is refused after this.
-    fn announce(&self, layout: &Layout, report: &Report, dir: &str) {
+    pub(super) fn announce(&self, layout: &Layout, report: &Report, dir: &str) {
         match layout {
             Layout::Whole(c) => self.announce_whole(c, report, dir),
             Layout::Split(c) => {

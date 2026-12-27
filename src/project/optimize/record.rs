@@ -45,11 +45,12 @@ impl Record {
         let taken = self.rows.keys().position(|&row| row == at).unwrap();
         let mut rows: Vec<_> = self.rows.values().cloned().collect();
         rows[taken].proof = Proof::Marked;
-        let plans = Plans { version: VERSION, taken, uncalled: self.uncalled.clone(), plans: rows };
+        let plans = Plans { version: VERSION, taken, uncalled: self.uncalled.clone(), plans: rows, discarded: vec![] };
         write_new(base.with_extension("costs.json"), serde_json::to_string_pretty(&plans)? + "\n")
     }
 
-    fn measure(&self, layout: &Layout) -> Result<Costs> {
+    /// What each case costs in this layout.
+    pub fn measure(&self, layout: &Layout) -> Result<Costs> {
         let (code, rom, bundle) = match layout {
             Layout::Whole(c) => (&c.code[..], Rom::load(&c.path)?, None),
             Layout::Split(c) => (c.partition.bundle.main(), None, Some(&c.partition.bundle)),

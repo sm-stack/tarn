@@ -95,6 +95,75 @@ fn reuse(nodes: &[FNode]) -> usize {
         .max(usize::from(supported))
 }
 
+/// The bytes of a body before it is laid out: a word for each constant and
+/// four for any other operation.
+fn text(nodes: &[FNode]) -> usize {
+    nodes
+        .iter()
+        .map(|op| match op {
+            FNode::Num(n) | FNode::Const(n) => 1 + n.byte_len(),
+            FNode::WVar(_) => 0,
+            _ => 4,
+        })
+        .sum::<usize>()
+        .max(1)
+}
+
+/// Two jumps, two destinations and two PUSH2s, plus a possible stack move for
+/// each result and repeated parameter.
+fn overhead(results: usize, fanout: usize) -> u64 {
+    24 + 3 * (results + fanout.saturating_sub(1)) as u64
+}
+
+/// How often each body runs in one call, by `turns` turns of each loop.
+fn static_calls(graph: &Parsed, turns: u64) -> Vec<u64> {
+    let mut calls = vec![0u64; graph.bodies.len()];
+    // A body calls only those before it.
+    for i in (0..=graph.bodies.len()).rev() {
+        let (g, runs) = graph.bodies.get(i).map_or((&graph.graph, 1), |b| (&b.graph, calls[i]));
+        for lp in &g.loops {
+            let each = if lp.count.is_some() { runs.saturating_mul(turns.max(1)) } else { runs };
+            let to = &mut calls[lp.body as usize];
+            *to = to.saturating_add(each);
+        }
+    }
+    calls
+}
+
+/// At how many places each body is called.
+pub fn sites(graph: &Parsed) -> Vec<usize> {
+    let mut sites = vec![0; graph.bodies.len()];
+    for g in graph.bodies.iter().map(|b| &b.graph).chain([&graph.graph]) {
+        for lp in g.loops.iter().filter(|lp| lp.count.is_none()) {
+            sites[lp.body as usize] += 1;
+        }
+    }
+    sites
+}
+
+/// Of the frames `names` by body, those that are worth their calls: what the
+/// calls cost is no more than what the bytes of the other copies would, at
+/// `byte` gas each spread over `runs` calls of the contract. `measured` has the
+/// calls of each body in a workload of so much weight. Without it each loop
+/// takes `turns` turns. A frame with a loop or an array stays: it is there for
+/// the stack or the memory and not for its bytes.
+pub fn priced<'a>(graph: &Parsed, names: &[&'a str], measured: Option<(&BTreeMap<usize, u64>, u64)>, turns: u64, byte: u64, runs: u64) -> Vec<&'a str> {
+    let sites = sites(graph);
+    let fixed = static_calls(graph, turns);
+    let worth = |j: usize| {
+        let body = &graph.bodies[j];
+        if body.graph.has_arrays() || !body.anext.is_empty() || body.graph.loops.iter().any(|lp| lp.count.is_some()) {
+            return true;
+        }
+        let (calls, weight) = measured.map_or((fixed[j], 1), |(calls, weight)| (calls.get(&j).copied().unwrap_or(0), weight.max(1)));
+        let each = overhead(body.next.len(), reuse(&body.graph.nodes));
+        let spent = u128::from(calls) * u128::from(each) * u128::from(runs);
+        let saved = sites[j].saturating_sub(1) as u128 * text(&body.graph.nodes) as u128 * u128::from(byte) * u128::from(weight);
+        spent <= saved
+    };
+    names.iter().enumerate().filter(|&(j, name)| *name != "-" && j < graph.bodies.len() && worth(j)).map(|(_, name)| *name).collect()
+}
+
 // Bound the additional source nodes even when most operations disappear
 // during lowering. Account for callees duplicated by an expanded parent.
 const MAX_FRONTEND_EXTRA_NODES: usize = 2048;
@@ -136,15 +205,7 @@ pub fn guided(
     let mut sizes = Vec::<Option<(usize, usize)>>::new();
     for (j, body) in graph.bodies.iter().enumerate() {
         let nodes = &body.graph.nodes;
-        let bytes = nodes
-            .iter()
-            .map(|op| match op {
-                FNode::Num(n) | FNode::Const(n) => 1 + n.byte_len(),
-                FNode::WVar(_) => 0,
-                _ => 4,
-            })
-            .sum::<usize>()
-            .max(1);
+        let bytes = text(nodes);
         let safe = !body.graph.has_arrays()
             && !body.next.is_empty()
             && body.anext.is_empty()
@@ -182,9 +243,7 @@ pub fn guided(
         if hits == 0 {
             continue;
         }
-        // Two jumps, two destinations and two PUSH2s, plus a possible
-        // stack move for each result and repeated parameter.
-        let saved = 24 + 3 * (body.next.len() + fanout.saturating_sub(1)) as u64;
+        let saved = overhead(body.next.len(), fanout);
         // A measured all-sites expansion also removes the shared leaf.
         // Still charge every copy against the proof budget below.
         let removed = usize::from(calls.is_some() && body.graph.loops.is_empty());
@@ -293,6 +352,27 @@ mod tests {
         let g = tarn::graph::parse("B\nWV 0\nwmul 0 0\nwadd 1 0\nN 2\nW 4\nwcall 0 0 0\nO 1\n");
         assert_eq!(plan(&g, &["poly"], 4, 1), "");
         assert_eq!(guided(&g, &["poly"], 4, 1, Some(&BTreeMap::from([(0, 2)])), &[]), "poly");
+    }
+
+    #[test]
+    fn a_frame_stays_where_its_bytes_pay_for_its_calls() {
+        // Arrange: a square at two places, one of them in a loop, and a body
+        // with a loop of its own that is called once.
+        let g = tarn::graph::parse("B\nWV 0\nwmul 0 0\nN 1\nB\nWV 0\nwcall 0 0 0\nN 1\nB\nWV 0\nU 3\nWL 1 1 0 0\nN 2\nW 4\nwcall 0 0 0\nwcall 2 0 1\nO 2\n");
+        let names = ["square", "-", "walk"];
+        let calls = |n| BTreeMap::from([(0, n), (2, 1)]);
+
+        // Act: 30 gas a call against 4 bytes at 200 gas over the runs.
+        let by = |n, weight, runs| priced(&g, &names, Some((&calls(n), weight)), 8, 200, runs);
+        let fixed = |runs| priced(&g, &names, None, 8, 200, runs);
+
+        // Assert
+        assert_eq!(static_calls(&g, 8), [9, 8, 1]);
+        assert_eq!(sites(&g), [2, 0, 1]);
+        assert_eq!((by(1, 1, 26), by(1, 1, 27)), (vec!["square", "walk"], vec!["walk"]));
+        assert_eq!((by(9, 9, 26), by(9, 1, 26)), (vec!["square", "walk"], vec!["walk"]));
+        assert_eq!((fixed(2), fixed(3)), (vec!["square", "walk"], vec!["walk"]));
+        assert_eq!(by(0, 1, 1_000_000), ["square", "walk"]);
     }
 
     #[test]

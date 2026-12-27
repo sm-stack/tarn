@@ -57,6 +57,14 @@ pub struct Costs {
     pub proof: Proof,
 }
 
+/// A set of frames that was tried beside that of the manifest, and why the
+/// build did not take it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Discarded {
+    pub plan: serde_json::Value,
+    pub why: String,
+}
+
 pub const VERSION: u32 = 1;
 
 /// What a build keeps in `out/<name>.costs.json`.
@@ -68,4 +76,51 @@ pub struct Plans {
     /// The methods of the ABI that no case calls. Nothing is known of them.
     pub uncalled: Vec<String>,
     pub plans: Vec<Costs>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub discarded: Vec<Discarded>,
+}
+
+/// What a way that reverts may cost more, as for a stateful project.
+const REVERT_SLACK: u64 = 16;
+
+/// The cases that keep `after` from the place of `before`: one that costs more,
+/// was not measured in both or is another call. Empty where there is none.
+pub fn dearer(after: &Costs, before: &Costs) -> Vec<String> {
+    let mut why = Vec::new();
+    if before.cases.is_empty() {
+        why.push("no case says what a call cost before".into());
+    }
+    for name in after.cases.keys().filter(|&name| !before.cases.contains_key(name)) {
+        why.push(format!("{name}: not a case before"));
+    }
+    for (name, old) in &before.cases {
+        let Some(new) = after.cases.get(name) else {
+            why.push(format!("{name}: no case any more"));
+            continue;
+        };
+        if new.input != old.input {
+            why.push(format!("{name}: another call than before"));
+            continue;
+        }
+        let (from, to, slack) = match (&old.ran, &new.ran) {
+            (Ran::Returned(from), Ran::Returned(to)) => (from, to, 0),
+            (Ran::Reverted(from), Ran::Reverted(to)) => (from, to, REVERT_SLACK),
+            (Ran::Unmeasured(e), _) => {
+                why.push(format!("{name}: not measured before · {e}"));
+                continue;
+            }
+            (_, Ran::Unmeasured(e)) => {
+                why.push(format!("{name}: not measured · {e}"));
+                continue;
+            }
+            _ => {
+                why.push(format!("{name}: one returns and the other reverts"));
+                continue;
+            }
+        };
+        if *to > from.saturating_add(slack) {
+            why.push(format!("{name}: {from} → {to} gas (+{})", to - from));
+        }
+    }
+    why
 }
