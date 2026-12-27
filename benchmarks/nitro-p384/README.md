@@ -34,6 +34,8 @@ Foundry 1.7.1 ran all 18 tests with the Osaka EVM and solc 0.8.34, optimizer ena
 
 CREATE gas is the harness's `gas()` difference around the opcode with creation code already in memory. It includes initialization, code deposit and local measurement overhead. Runtime size comes from the deployed contract. Both Tarn builds passed all five revm tests, inspection, verification and fresh kernel replay. Each audit matched every runtime byte to `Verified.code`, reported only `[propext, Quot.sound]` and passed both tamper checks.
 
+Against the build with `inline = "never"`, hinted has 779 bytes more and Jacobian 2,749. Under Osaka the first call pays for them. At the 1,530 gas a byte of Glamsterdam they cost 1,191,870 and 4,205,970 gas, which the 6th and the 7th call pay back. Those two counts are computed from the execution gas of Osaka, not measured.
+
 | Audited runtime | SHA-256 |
 | --- | --- |
 | Hinted | `2ad8725678eb366dc3b542319b67d6279882dcece51615c383dee547e7ef8b6f` |
