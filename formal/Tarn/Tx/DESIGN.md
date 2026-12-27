@@ -1714,8 +1714,19 @@ theorems it had.
   several (`Read.addValid`, `lists_next`). Each has the list from where the one
   before it stopped as a definition, `valid0.rest` and so on, and none goes
   through the nodes before.
-- **`tidied`.** `follow_fork` checks each side of a `choose` by itself, down to
-  80 steps.
+- **`tidied`.** `follow` goes in parts of about 80 steps (`Match.split`), each a
+  theorem `tidyCheck<i>`. A part up to a cut is the check of those steps with
+  `pass` after them, whose goal is what is known there (`Goal.join`,
+  `tidyAt<i>`), and the next one starts from that. `Match.Follows` is what a part
+  shows, and `follows_cut`, `follows_fork`, `follows_meet` and `follows_turns` put
+  them together: a cut, a `choose`, a `branch` with what follows it, and a loop.
+  They rest on the lemmas that `follow_ok` rests on, and `follow` is as it was.
+  The last reply is no part of what is known, so no cut stands between a call and
+  what reads its reply.
+- **An entry with a region.** `mirror` goes in the same parts, by `mirror_past`,
+  `mirror_fork`, `mirror_open`, `mirror_meet` and `mirror_turns`. There the state
+  after a part is computed and compared. A buffer of bytes and what follows it on
+  the way are one part.
 - **The facts** go 96 at a time: each is checked in a frame of all words.
 - **The bytes.** The code is a number, and cutting byte `n` out of it costs with
   the length of both. `codeList` has the bytes written out and `codeListed`
@@ -1727,7 +1738,8 @@ no proof needs that. One too deep for the compiler stays without code, and
 
 `set_option tarn.parts n` checks an entry of any size this way, in parts of `n`
 instructions and without code. [tests/join](../../../tests/join/Parts.lean)
-uses it for every kind of part.
+uses it for every kind of part but those of a region, which
+[tests/region/loop](../../../tests/region/loop/Parts.lean) has.
 
 #### Replay in an audit
 
@@ -1810,7 +1822,7 @@ What the commands define beside the theorems, in the namespace they stand in:
 
 | Command | Names |
 | --- | --- |
-| `tx_segments` | `fused`, `fuses`, `tidied`, `tidies`, `tidy`, `tidyMatch`, `tidyFits`, `tidyCheck<i>`, `upperCheck`, `tries`, `rewriteCheck<i>`, `factsCheck<i>`, `pairsCheck<i>`, `srcGraph`, `midGraph`, `lowGraph`, `idsIndex`, `<block>Block`, `<block>Info`, `<block>Check`, `program`, `program.at<k>Block` and so on, `infos`, `blocksFollow`, `blocksCheck<k>`, `blocksStart`, `checked`, `imageSize`, `bytecode`, and for a [large entry](#a-large-entry) `fusedNamed`, `tidiedGraph`, `tidiedValid`, `codeList`, `codeListed`, `<block>At`, `<block>Part<i>` and `<block>At<i>`. In another order than that of the source also `asked`, `askedMatch`, `askedTables`, `askedArms`, `askedOpens`, `askedTable`, `askedMoves<i>`, `askedCheck<i>`, `askedSame`, `sourceSame`, and with a `fallback` `opened` and `openedSame` |
+| `tx_segments` | `fused`, `fuses`, `tidied`, `tidies`, `tidy`, `tidyMatch`, `tidyFits`, `tidyCheck<i>`, `upperCheck`, `tries`, `rewriteCheck<i>`, `factsCheck<i>`, `pairsCheck<i>`, `srcGraph`, `midGraph`, `lowGraph`, `idsIndex`, `<block>Block`, `<block>Info`, `<block>Check`, `program`, `program.at<k>Block` and so on, `infos`, `blocksFollow`, `blocksCheck<k>`, `blocksStart`, `checked`, `imageSize`, `bytecode`, and for a [large entry](#a-large-entry) `fusedNamed`, `tidyAt<i>`, `tidiedGraph`, `tidiedValid`, `codeList`, `codeListed`, `<block>At`, `<block>Part<i>` and `<block>At<i>`. In another order than that of the source also `asked`, `askedMatch`, `askedTables`, `askedArms`, `askedOpens`, `askedTable`, `askedMoves<i>`, `askedCheck<i>`, `askedSame`, `sourceSame`, and with a `fallback` `opened` and `openedSame` |
 | `tx_encoded_call` | `layoutsOK`, `encodedCall` |
 | `tx_dispatch d` | `d`, and below it `methods`, `distinct`, `<method>.same`, `link.<method>`, `specialized`, `ap`, `read`, `stdCore`, `run_eq` |
 

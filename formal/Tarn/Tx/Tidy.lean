@@ -501,6 +501,18 @@ inductive Goal where
   | turn (js js' : List Nat)
   | join (st : Seen)
 
+/-- What `follow` asks of the heads of two loops. -/
+def Match.heads (m : Match) (st : Seen) (h h' : Head) : Bool :=
+  decide (h'.i = m.at_ h.i ∧ h'.js = h.js.map m.at_ ∧ h'.xs = h.xs.map m.at_ ∧ h'.count = m.at_ h.count ∧
+    h.i ∉ h.js ∧ h.js.Nodup ∧ h'.js.Nodup ∧ h.js.length = h.xs.length ∧
+    m.a.node h.test = some (.op .lt [h.i,h.count])) &&
+  st.has (h.count::h.xs) && bit st.seen h.count && Nat.blt h.i h.test && Nat.blt h.count h.test
+
+/-- What is known in a turn, or after the last one. -/
+def Match.turn (m : Match) (yes : Bool) (h : Head) (st : Seen) : Seen :=
+  let st := m.know 4 yes h.test st
+  cond (!yes && bit st.seen h.i && bit st.seen h.count) {st with same := (h.i,h.count)::st.same} st
+
 /-- `b` does what `a` does up to `js`. -/
 def follow (m : Match) (js : Goal) : Flow → Plan → Seen → Flow → Bool
   | .read q j p,pl,st,b =>
@@ -606,15 +618,10 @@ def follow (m : Match) (js : Goal) : Flow → Plan → Seen → Flow → Bool
     let st := m.visits pl.size pl.lo st
     match b with
     | .loop h' p' q' =>
-      decide (h'.i = m.at_ h.i ∧ h'.js = h.js.map m.at_ ∧ h'.xs = h.xs.map m.at_ ∧ h'.count = m.at_ h.count ∧
-        h.i ∉ h.js ∧ h.js.Nodup ∧ h'.js.Nodup ∧ h.js.length = h.xs.length ∧
-        m.a.node h.test = some (.op .lt [h.i,h.count])) &&
-      st.has (h.count::h.xs) && bit st.seen h.count && Nat.blt h.i h.test && Nat.blt h.count h.test &&
-      (m.both st (ones (m.reach st h.count)) h.i).any fun st => (m.boths h.js st).any fun st =>
+      m.heads st h h' &&
+        (m.both st (ones (m.reach st h.count)) h.i).any fun st => (m.boths h.js st).any fun st =>
         let st := m.visits (h.test+1-h.i) h.i st
-        follow m (.turn h.js h'.js) p pl.next (m.know 4 true h.test st) p' &&
-        follow m js q pl.other (let st := m.know 4 false h.test st
-          cond (bit st.seen h.i && bit st.seen h.count) {st with same := (h.i,h.count)::st.same} st) q'
+        follow m (.turn h.js h'.js) p pl.next (m.turn true h st) p' && follow m js q pl.other (m.turn false h st) q'
     | _ => false
   | .next js' ys,pl,st,b =>
     let st := m.visits pl.size pl.lo st

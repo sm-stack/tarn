@@ -69,9 +69,9 @@ theorem fits_of {a b : Entry} {x y : Graph} {to bits : Trie Nat} (hx : x.Valid a
   simp only [Match.fits,Bool.and_eq_true]
   exact ⟨⟨⟨⟨⟨⟨hx,hy⟩,by cases a.nodes <;> rfl⟩,by cases b.nodes <;> rfl⟩,na⟩,nb⟩,w⟩
 
-/-- What the second entry knows on one way of a `choose`. -/
+/-- What the second entry knows on one way of a `choose` or a `branch`. -/
 def Match.side (m : Match) (yes : Bool) : Flow → Plan → Seen → Seen
-  | .choose i _ _,pl,st => m.know 16 yes i (m.visits pl.size pl.lo st)
+  | .choose i _ _,pl,st | .branch i _ _ _,pl,st => m.know 16 yes i (m.visits pl.size pl.lo st)
   | _,_,st => st
 
 def Plan.side (yes : Bool) (pl : Plan) : Plan := cond yes pl.next pl.other
@@ -89,18 +89,243 @@ def Flow.onto (yes : Bool) : Flow → Flow
   | .choose _ a b => cond yes a b
   | p => p
 
-theorem follow_fork {m : Match} {js : Goal} {p : Flow} {pl : Plan} {st : Seen} {b : Flow} (h : m.forks st pl p b = true)
-    (yes : follow m js (p.onto true) (pl.side true) (m.side true p pl st) (b.onto true) = true)
-    (no : follow m js (p.onto false) (pl.side false) (m.side false p pl st) (b.onto false) = true) :
-    follow m js p pl st b = true := by
-  cases p <;> try cases h
-  cases b <;> try cases h
-  simp only [follow,Bool.and_eq_true]
-  exact ⟨⟨h,yes⟩,no⟩
+def Flow.arm (yes : Bool) : Flow → Flow
+  | .branch _ a b _ => cond yes a b
+  | p => p
 
-theorem same_follow {a b : Entry} (m : Match) (t : Tidy) (fits : m.fits a b = true)
-    (h : follow m (.turn [] []) a.body t.plan {} b.body = true) : b.Same a :=
-  same_of m t fits (by rw [List.drop_zero,Match.arms,alongside_all]; exact h)
+/-! ### `follow` in parts
+
+`Follows` is what `follow` shows, by itself for a stretch of a way. A stretch
+ends in `pass` with what is known there as its goal (`Goal.join`), and what
+comes after starts from that. A choice, a loop and a `branch` go on in parts of
+their own. -/
+
+/-- What `follow` shows of `p` and `q` in the entries `a` and `b`. -/
+def Match.Follows (m : Match) (a b : Entry) (js : Goal) (p : Flow) (st : Seen) (q : Flow) : Prop :=
+  CtxOk a.nodes m.a → CtxOk b.nodes m.b → DAG.named 0 a.nodes = true → DAG.named 0 b.nodes = true →
+    (p.buffered = true → a.nodes.all wordy = true ∧ b.nodes.all wordy = true) → ∀ cd, Matched a.nodes b.nodes m cd js p st q
+
+/-- The first `n` steps, up to an end or a `choose`. -/
+def Flow.take : Flow → Nat → Flow
+  | _,0 => .pass
+  | .read q j p,n+1 => .read q j (p.take n)
+  | .write t x y p,n+1 => .write t x y (p.take n)
+  | .log d ts p,n+1 => .log d ts (p.take n)
+  | .branch i a b p,n+1 => .branch i a b (p.take n)
+  | .require i d p,n+1 => .require i d (p.take n)
+  | .method p,n+1 => .method (p.take n)
+  | .arg i j p,n+1 => .arg i j (p.take n)
+  | .recover xs j p,n+1 => .recover xs j (p.take n)
+  | .ask q x j p,n+1 => .ask q x j (p.take n)
+  | .look q j p,n+1 => .look q j (p.take n)
+  | .code a off js p,n+1 => .code a off js (p.take n)
+  | .create a salt x j p,n+1 => .create a salt x j (p.take n)
+  | .reply off j p,n+1 => .reply off j (p.take n)
+  | .loop h a p,n+1 => .loop h a (p.take n)
+  | .alias y j p,n+1 => .alias y j (p.take n)
+  | .built base start b l o p,n+1 => .built base start b l o (p.take n)
+  | _,_ => .pass
+
+/-- What `take` leaves. -/
+def Flow.drop : Flow → Nat → Flow
+  | p,0 => p
+  | .read _ _ p,n+1 | .write _ _ _ p,n+1 | .log _ _ p,n+1 | .branch _ _ _ p,n+1 | .require _ _ p,n+1 | .method p,n+1
+  | .arg _ _ p,n+1 | .recover _ _ p,n+1 | .ask _ _ _ p,n+1 | .look _ _ p,n+1 | .code _ _ _ p,n+1 | .create _ _ _ _ p,n+1
+  | .reply _ _ p,n+1 | .loop _ _ p,n+1 | .alias _ _ p,n+1 | .built _ _ _ _ _ p,n+1 => p.drop n
+  | p,_ => p
+
+/-- The plan of what `Flow.drop` leaves. -/
+def Plan.drop : Flow → Nat → Plan → Plan
+  | _,0,pl => pl
+  | .branch _ _ _ p,n+1,pl => drop p n pl.other.other
+  | .loop _ _ p,n+1,pl => drop p n pl.other
+  | .read _ _ p,n+1,pl | .write _ _ _ p,n+1,pl | .log _ _ p,n+1,pl | .require _ _ p,n+1,pl | .method p,n+1,pl
+  | .arg _ _ p,n+1,pl | .recover _ _ p,n+1,pl | .ask _ _ _ p,n+1,pl | .look _ _ p,n+1,pl | .code _ _ _ p,n+1,pl
+  | .create _ _ _ _ p,n+1,pl | .reply _ _ p,n+1,pl | .alias _ _ p,n+1,pl | .built _ _ _ _ _ p,n+1,pl => drop p n pl.next
+  | _,_,pl => pl
+
+/-- The return buffer is no part of `Seen`, so either the steps before a cut
+    leave it alone or those after it do not read it. -/
+theorem take_eval (v cd) : ∀ (p : Flow) (n : Nat) (ex : Extra) (k : Tail), ((p.take n).still || (p.drop n).deaf) = true →
+    (p.take n).eval v cd ex ((p.drop n).eval v cd ex k) = p.eval v cd ex k := by
+  intro p
+  induction p with
+  | read _ _ p ih | write _ _ _ p ih | log _ _ p ih | require _ _ p ih | method p ih | arg _ _ p ih | look _ _ p ih | code _ _ _ p ih
+  | reply _ _ p ih | alias _ _ p ih =>
+    intro n ex k h
+    cases n with
+    | zero => rfl
+    | succ n => simp only [Flow.take,Flow.drop,Flow.eval] at h ⊢; rw [ih n ex k h]
+  | branch i a b p _ _ ih =>
+    intro n ex k h
+    cases n with
+    | zero => rfl
+    | succ n =>
+      simp only [Flow.take,Flow.drop,Flow.eval] at h ⊢
+      rw [ih n ex k (by simp only [Flow.still,Bool.or_eq_true,Bool.and_eq_true] at h ⊢; exact h.imp (·.2) id)]
+  | loop hd a p _ ih =>
+    intro n ex k h
+    cases n with
+    | zero => rfl
+    | succ n =>
+      simp only [Flow.take,Flow.drop,Flow.eval] at h ⊢
+      rw [ih n ex k (by simp only [Flow.still,Bool.or_eq_true,Bool.and_eq_true] at h ⊢; exact h.imp (·.2) id)]
+  | recover _ _ p ih | ask _ _ _ p ih | create _ _ _ _ p ih =>
+    intro n ex k h
+    cases n with
+    | zero => rfl
+    | succ n =>
+      simp only [Flow.take,Flow.drop,Flow.still,Bool.false_or,Flow.eval] at h ⊢
+      have go (d : List Nat) : (p.take n).eval v cd {ex with ret := d} ((p.drop n).eval v cd ex k) = p.eval v cd {ex with ret := d} k := by
+        rw [← deaf_eval v cd ex d _ k h]; exact ih n _ k (by rw [h,Bool.or_true])
+      simp only [go]
+  | built base start b l o p ih =>
+    intro n ex k h
+    cases n with
+    | zero => rfl
+    | succ n =>
+      simp only [Flow.take,Flow.drop,Flow.eval] at h ⊢
+      cases o with
+      | ask q j =>
+        simp only [Flow.still,Out.still,Bool.false_and,Bool.false_or] at h
+        have go (d : List Nat) : (p.take n).eval v cd {ex with ret := d} ((p.drop n).eval v cd ex k) = p.eval v cd {ex with ret := d} k := by
+          rw [← deaf_eval v cd ex d _ k h]; exact ih n _ k (by rw [h,Bool.or_true])
+        simp only [go]
+      | ret | revert => rfl
+      | log | hash =>
+        have go := ih n ex k (by simpa only [Flow.still,Out.still,Bool.true_and] using h)
+        funext e s
+        congr 1; funext e s
+        simp only [Out.eval,go]
+  | _ => intro n ex k _; cases n <;> rfl
+
+theorem drop_buffered : ∀ {p : Flow} {n : Nat}, (p.drop n).buffered = true → p.buffered = true := by
+  intro p
+  induction p with
+  | read _ _ p ih | write _ _ _ p ih | log _ _ p ih | require _ _ p ih | method p ih | arg _ _ p ih | look _ _ p ih | code _ _ _ p ih
+  | reply _ _ p ih | alias _ _ p ih | recover _ _ p ih | ask _ _ _ p ih | create _ _ _ _ p ih =>
+    intro n h; cases n with
+    | zero => exact h
+    | succ n => exact ih (n := n) h
+  | branch _ _ _ p _ _ ih | loop _ _ p _ ih =>
+    intro n h; cases n with
+    | zero => exact h
+    | succ n => simp only [Flow.buffered,ih (n := n) h,Bool.or_true]
+  | built => intro n _; rfl
+  | _ => intro n h; cases n <;> exact h
+
+theorem take_buffered : ∀ {p : Flow} {n : Nat}, (p.take n).buffered = true → p.buffered = true := by
+  intro p
+  induction p with
+  | read _ _ p ih | write _ _ _ p ih | log _ _ p ih | require _ _ p ih | method p ih | arg _ _ p ih | look _ _ p ih | code _ _ _ p ih
+  | reply _ _ p ih | alias _ _ p ih | recover _ _ p ih | ask _ _ _ p ih | create _ _ _ _ p ih =>
+    intro n h; cases n with
+    | zero => cases h
+    | succ n => exact ih (n := n) h
+  | branch _ _ _ p _ _ ih | loop _ _ p _ ih =>
+    intro n h; cases n with
+    | zero => cases h
+    | succ n =>
+      simp only [Flow.take,Flow.buffered,Bool.or_eq_true] at h ⊢
+      exact h.imp id (ih (n := n))
+  | built => intro n _; rfl
+  | _ => intro n h; cases n <;> cases h
+
+/-- `follow` up to where `n.1` steps of the first and `n.2` of the second end, and
+    `on` is known there. -/
+def Match.cuts (m : Match) (n : Nat × Nat) (p : Flow) (pl : Plan) (st : Seen) (q : Flow) (on : Seen) : Bool :=
+  ((p.take n.1).still && (q.take n.2).still || (p.drop n.1).deaf && (q.drop n.2).deaf) &&
+    follow m (.join on) (p.take n.1) pl st (q.take n.2)
+
+/-- Both flows are a `branch` on one word. -/
+def Match.parts (m : Match) (pl : Plan) (st : Seen) : Flow → Flow → Bool
+  | .branch i _ _ _,.branch i' _ _ _ => m.like (m.visits pl.size pl.lo st) i i'
+  | _,_ => false
+
+/-- What is known where the arms of a `branch` meet. -/
+def Match.met (m : Match) (pl : Plan) (st : Seen) : Seen := m.meet (m.visits pl.size pl.lo st) pl.other.size pl.other.lo
+
+/-- Both flows are a loop, and `t` is known in it before the test, or more. -/
+def Match.rounds (m : Match) (pl : Plan) (st : Seen) (t : Seen) : Flow → Flow → Bool
+  | .loop h _ _,.loop h' _ _ =>
+    let st := m.visits pl.size pl.lo st
+    m.heads st h h' && (m.both st (ones (m.reach st h.count)) h.i).any fun st => (m.boths h.js st).any fun st =>
+      t.under (m.visits (h.test+1-h.i) h.i st)
+  | _,_ => false
+
+/-- What is known in a turn of the loop `p`, or after the last. -/
+def Match.within (m : Match) (yes : Bool) (t : Seen) : Flow → Seen
+  | .loop h _ _ => m.turn yes h t
+  | _ => t
+
+/-- The end of a turn of both loops. -/
+def Flow.ends : Flow → Flow → Goal
+  | .loop h _ _,.loop h' _ _ => .turn h.js h'.js
+  | _,_ => .turn [] []
+
+/-- The body of a loop. -/
+def Flow.inside : Flow → Flow
+  | .loop _ p _ => p
+  | p => p
+
+section follows
+variable {a b : Entry} {m : Match} {js : Goal} {p : Flow} {pl : Plan} {st : Seen} {q : Flow}
+
+theorem follows_of (h : follow m js p pl st q = true) : m.Follows a b js p st q :=
+  fun ha hb hn hn' words _ _ _ _ _ _ _ f ends => follow_ok ha hb hn hn' p words pl st q js _ _ _ _ _ _ h f ends
+
+theorem follows_cut {on : Seen} (n : Nat × Nat) (h : m.cuts n p pl st q on = true)
+    (rest : m.Follows a b js (p.drop n.1) on (q.drop n.2)) : m.Follows a b js p st q := by
+  intro ha hb hn hn' words cd ex k k' e e' s f ends
+  obtain ⟨quiet,h⟩ := Bool.and_eq_true_iff.mp h
+  have quiet : ((p.take n.1).still || (p.drop n.1).deaf) = true ∧ ((q.take n.2).still || (q.drop n.2).deaf) = true := by
+    simp only [Bool.or_eq_true,Bool.and_eq_true] at quiet ⊢
+    exact ⟨quiet.imp (·.1) (·.1),quiet.imp (·.2) (·.2)⟩
+  rw [← take_eval _ cd p n.1 ex k quiet.1,← take_eval _ cd q n.2 ex k' quiet.2]
+  exact follow_ok ha hb hn hn' _ (fun h => words (take_buffered h)) pl st _ (.join on) ex _ _ e e' s h f fun _ _ s f =>
+    rest ha hb hn hn' (fun h => words (drop_buffered h)) cd ex k k' _ _ s f ends
+
+theorem follows_fork (h : m.forks st pl p q = true) (yes : m.Follows a b js (p.onto true) (m.side true p pl st) (q.onto true))
+    (no : m.Follows a b js (p.onto false) (m.side false p pl st) (q.onto false)) : m.Follows a b js p st q := by
+  cases p <;> try cases h
+  cases q <;> try cases h
+  intro ha hb hn hn' words cd ex k k' e e' s f ends
+  exact choose_matched ha hb h (yes ha hb hn hn' (fun h => words (by simp only [Flow.buffered]; exact Bool.or_eq_true_iff.mpr (.inl h))) cd)
+    (no ha hb hn hn' (fun h => words (by simp only [Flow.buffered]; exact Bool.or_eq_true_iff.mpr (.inr h))) cd)
+    ex k k' e e' s (f.visits (graphs ha hb cd e e') _ _) ends
+
+theorem follows_meet (h : m.parts pl st p q = true)
+    (yes : m.Follows a b (.join (m.met pl st)) (p.arm true) (m.side true p pl st) (q.arm true))
+    (no : m.Follows a b (.join (m.met pl st)) (p.arm false) (m.side false p pl st) (q.arm false))
+    (rest : m.Follows a b js (p.onto true) (m.met pl st) (q.onto true)) : m.Follows a b js p st q := by
+  cases p <;> try cases h
+  cases q <;> try cases h
+  intro ha hb hn hn' words cd ex k k' e e' s f ends
+  simp only [Flow.buffered,Bool.or_eq_true] at words
+  exact branch_matched ha hb h (yes ha hb hn hn' (fun h => words (.inl (.inl h))) cd) (no ha hb hn hn' (fun h => words (.inl (.inr h))) cd)
+    (rest ha hb hn hn' (fun h => words (.inr h)) cd) ex k k' e e' s (f.visits (graphs ha hb cd e e') _ _) ends
+
+theorem follows_turns {t : Seen} (h : m.rounds pl st t p q = true)
+    (turn : m.Follows a b (p.ends q) p.inside (m.within true t p) q.inside)
+    (rest : m.Follows a b js (p.onto true) (m.within false t p) (q.onto true)) : m.Follows a b js p st q := by
+  cases p <;> try cases h
+  cases q <;> try cases h
+  intro ha hb hn hn' words cd ex k k' e e' s f ends
+  simp only [Flow.buffered,Bool.or_eq_true] at words
+  simp only [Match.rounds,Bool.and_eq_true,Option.any_eq_true] at h
+  obtain ⟨heads,st1,o1,st2,o2,u⟩ := h
+  exact loop_matched ha hb hn hn' heads o1 o2 (fun _ _ h => h.under u) (turn ha hb hn hn' (fun h => words (.inl h)) cd)
+    (rest ha hb hn hn' (fun h => words (.inr h)) cd) ex k k' e e' s (f.visits (graphs ha hb cd e e') _ _) ends
+
+end follows
+
+theorem same_follow {a b : Entry} (m : Match) (_ : Tidy) (fits : m.fits a b = true)
+    (h : m.Follows a b (.turn [] []) a.body {} b.body) : b.Same a := by
+  intro image args
+  simp only [Match.fits,Bool.and_eq_true] at fits
+  obtain ⟨⟨⟨⟨⟨⟨ga,gb⟩,ta⟩,tb⟩,na⟩,nb⟩,w⟩ := fits
+  funext cd s
+  exact (h ⟨ga,ta⟩ ⟨gb,tb⟩ na nb (worded_ok ⟨ga,ta⟩ ⟨gb,tb⟩ w) cd _ _ _ _ _ s Fits.start fun _ _ _ _ => rfl).symm
 
 /-! ### An arm
 
@@ -318,10 +543,6 @@ def forked (p : Flow) (fs : List Nat) (s : CState) (x y : Spot) : Bool :=
       learn (bare g) 16 true i fs = x.1 ∧ learn (bare g) 16 false i fs = y.1)
   | _ => false
 
-def Flow.arm (yes : Bool) : Flow → Flow
-  | .branch _ a b _ => cond yes a b
-  | p => p
-
 /-- The arms of a `branch` and what follows where they meet, each to be
     checked by itself. -/
 def meets (p : Flow) (fs : List Nat) (s : CState) (x y z : Spot) : Bool :=
@@ -470,8 +691,128 @@ partial def Found.of (most : Nat) (arms : List Arm) (g : Nodes) (w : Witness) (l
   | .method q => if checkFrom arms g w l code p fs s goal then some ⟨4+q.steps/4,4+q.steps/4,.whole⟩ else none
   | _ => if checkFrom arms g w l code p fs s goal then some ⟨own,own,.whole⟩ else none
 
+/-! ### Where to cut `follow`
+
+As above, nothing here is proved. A cut is taken only where `Match.cuts` holds,
+so an entry that `follow` accepts as a whole is accepted in parts too. -/
+
+/-- The parts of `follow`: whole, up to a cut and from there on, or the ways
+    and the rest of a `choose`, a `branch` or a loop. -/
+inductive Split where
+  | whole
+  | cut (n : Nat × Nat) (on : Seen) (rest : Split)
+  | fork (yes no : Split)
+  | meet (yes no rest : Split)
+  | turns (t : Seen) (turn rest : Split)
+  deriving Inhabited
+
+namespace Match
+variable (m : Match)
+
+/-- What is known in a loop before its test. -/
+def round (pl : Plan) (st : Seen) : Flow → Option Seen
+  | .loop h _ _ =>
+    let st := m.visits pl.size pl.lo st
+    ((m.both st (ones (m.reach st h.count)) h.i).bind (m.boths h.js)).map (m.visits (h.test+1-h.i) h.i)
+  | _ => none
+
+/-- The bits from `lo` on that `new` finds in a stretch of `n`. It tells whether
+    a mask of nodes has some, so a stretch without any is asked for once. -/
+partial def found (new : Nat → Nat → Bool) (lo n s : Nat) : Nat :=
+  if n == 0 || !new lo n then s else if n == 1 then mark s lo else
+    found new (lo+n/2) (n-n/2) (found new lo (n/2) s)
+
+/-- The least number from `lo` on, below `hi`, for which `holds`. -/
+partial def lowest (holds : Nat → Bool) (lo hi : Nat) : Nat :=
+  if hi ≤ lo then lo else let mid := (lo+hi)/2
+    if holds mid then lowest holds lo mid else lowest holds (mid+1) hi
+
+/-- What is known after a buffer. `copies` says only whether something holds
+    wherever it ends, so this asks for the nodes that it learns. -/
+def after (pl : Plan) (st : Seen) : Flow → Flow → Option Seen
+  | .built _ _ s l o _,.built _ _ s' l' o' _ =>
+    let holds (f : Seen → Bool) := m.pairing.built (fun st => f (m.visits pl.other.size pl.other.lo st)) s s' l l' o o' st
+    let more (f : Seen → Nat) :=
+      let known := f st
+      let new (lo n : Nat) := cond (Nat.beq n 1) (!bit known lo && holds fun st => bit (f st) lo)
+        (!holds fun st => Nat.beq (Nat.land (Nat.shiftRight (f st) lo) (2^n-1)) (Nat.land (Nat.shiftRight known lo) (2^n-1)))
+      found new 0 m.a.nodes known
+    cond (holds fun _ => true) (some {st with
+      seen := more (·.seen), done := more (·.done)
+      top := lowest (fun x => holds fun st => Nat.ble st.top x) st.top m.a.nodes
+      tip := lowest (fun x => holds fun st => Nat.ble st.tip x) st.tip m.b.nodes}) none
+  | _,_ => none
+
+/-- What is known after the first step, as `follow` has it. -/
+def past (pl : Plan) (st : Seen) (p q : Flow) : Option Seen :=
+  let was := st
+  let st := m.visits pl.size pl.lo st
+  let bound (v j : Nat) := cond pl.skip (m.one st v j) (m.both st v j)
+  match p with
+  | .read r j _ => bound r.width j
+  | .write .. | .log .. => some st
+  | .method _ => some was
+  | .require i _ _ => some (cond pl.skip st (m.know 16 true i st))
+  | .arg _ j _ | .recover _ j _ | .look _ j _ | .reply _ j _ => m.both st (W-1) j
+  | .ask _ _ j _ => m.both st 1 j
+  | .create _ _ _ j _ => m.both st (2^160-1) j
+  | .code _ _ js _ => m.boths js st
+  | .alias y j _ => (bound (m.reach st y) j).map fun s =>
+    let s := {s with same := (j,y)::s.same}
+    cond (pl.skip && bit s.done y && Nat.beq (m.at_ j) (m.at_ y)) {s with done := mark s.done j} s
+  | .branch .. => some (m.met pl was)
+  | .loop .. => (m.round pl was p).map fun t => m.within false t p
+  | .built .. => m.after pl st p q
+  | _ => none
+
+/-- Where `follow` can stop, the steps of the first flow before each, and what
+    it knows there. -/
+structure Stop where
+  steps : Nat
+  n : Nat × Nat
+  on : Seen
+
+/-- The stops within `limit` steps, or the first one after them. A step of more
+    than `limit` ends the way, and so does one with two ways on. -/
+partial def stops (limit : Nat) (p : Flow) (pl : Plan) (st : Seen) (q : Flow) : List Stop :=
+  let good (x : Stop) := m.cuts x.n p pl st q x.on
+  let rec go (at_ : Stop) (p' : Flow) (pl' : Plan) (q' : Flow) (found : List Stop) : List Stop :=
+    let next := p'.drop 1
+    let own := p'.steps - next.steps
+    if limit < own then found else match p' with
+    | .choose .. => found
+    | _ => match m.past pl' at_.on p' q' with
+      | none => found
+      | some on =>
+        let x : Stop := ⟨at_.steps+own,(at_.n.1+1,cond pl'.skip at_.n.2 (at_.n.2+1)),on⟩
+        if limit < x.steps && !found.isEmpty then found else
+        let found := if good x then x::found else found
+        go x next (Plan.drop p' 1 pl') (cond pl'.skip q' (q'.drop 1)) found
+  go ⟨0,(0,0),st⟩ p pl q []
+
+/-- The parts of a check that holds, each of about `limit` steps. -/
+partial def split (limit : Nat) (p : Flow) (pl : Plan) (st : Seen) (q : Flow) : Split :=
+  if p.steps ≤ limit then .whole else match p,q with
+  | .choose _ x y,.choose _ x' y' =>
+    .fork (split limit x (pl.side true) (m.side true p pl st) x') (split limit y (pl.side false) (m.side false p pl st) y')
+  | _,_ => match m.stops limit p pl st q with
+    | x::_ => .cut x.n x.on (split limit (p.drop x.n.1) (Plan.drop p x.n.1 pl) x.on (q.drop x.n.2))
+    | [] => match p,q with
+      | .branch _ x y r,.branch _ x' y' r' =>
+        .meet (split limit x pl.next (m.side true p pl st) x') (split limit y pl.other.next (m.side false p pl st) y')
+          (split limit r pl.other.other (m.met pl st) r')
+      | .loop _ x r,.loop _ x' r' => match m.round pl st p with
+        | some t => .turns t (split limit x pl.next (m.within true t p) x') (split limit r pl.other (m.within false t p) r')
+        | none => .whole
+      | _,_ => .whole
+
+end Match
+
 /-- A claim of a code is one of the same bytes written another way. -/
 theorem at_code {b c : List Nat} (h : b = c) {P : List Nat → Prop} (claim : P b) : P c := h ▸ claim
+
+/-- info: 'Tarn.Tx.DAG.same_follow' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms same_follow
 
 /-- info: 'Tarn.Tx.DAG.walked_ok' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms walked_ok
