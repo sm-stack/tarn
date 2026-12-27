@@ -63,7 +63,8 @@ pub(super) struct TxProject {
     #[serde(default)]
     fork: Fork,
     /// Where paths meet, how many steps may be written twice in a method
-    /// before what follows is compiled once. `tx_dispatch` reads the key.
+    /// before what follows is compiled once. `tx_dispatch` reads the number
+    /// where `renew` leaves it, and never the manifest.
     join_after: Option<u32>,
     #[serde(default)]
     raw_entry: bool,
@@ -283,8 +284,8 @@ fn shared(e: Box<dyn std::error::Error>, sites: bool) -> Box<dyn std::error::Err
     format!("{said}\nThe code has shared parts (opt = \"size\", max_regress, or a code that was over the EIP-170 limit). If its own proof fails and not yours, 'tarn build --opt gas' without max_regress makes a code without them, if it is within the limit.").into()
 }
 
-/// Under `.lake`: the `join_after` that Main was last elaborated with, and
-/// that of the last build.
+/// Under `.lake`: the `join_after` that `tx_dispatch` takes, which Main was last
+/// elaborated with, and that of the last build.
 const READ: &str = "join_after";
 const BUILT: &str = "join_after.built";
 /// There too: the lock that Statements was last compiled with.
@@ -312,8 +313,9 @@ pub(super) fn apart(modules: Vec<String>, kept: &[String]) -> Result<Vec<String>
     Ok(modules.into_iter().filter(|name| !own.reaches(&[name], kept)).collect())
 }
 
-/// Lake does not know that Main reads `join_after`, nor that Statements reads
-/// the lock. After a change of the `key` in `stamp` the module is built again.
+/// Leave the `key` in `stamp`. Lake does not know that `tx_dispatch` reads
+/// `join_after` there, nor that Statements reads the lock. After a change of
+/// the key the module is built again.
 fn renew(lake: &Path, stamp: &str, key: &str, module: &str) -> Result<()> {
     let stamp = lake.join(stamp);
     if fs::read_to_string(&stamp).unwrap_or_default() == key {
@@ -373,7 +375,7 @@ impl TxProject {
         if cmd == "audit" {
             self.recompile(look.as_ref(), target.is_some())?;
         }
-        renew(Path::new(".lake"), READ, &self.join_key(), "Main")?;
+        self.renew()?;
         // An audit compares the lock itself and goes by no stamp.
         if cmd != "audit" {
             if let Some(lock) = lock()? {
@@ -461,6 +463,11 @@ impl TxProject {
     /// The flags of a build over what the manifest says.
     fn asked(&self, o: &cli::Options) -> Asked {
         Asked { runs: o.runs.or(self.optimizer_runs).unwrap_or(DEFAULT_RUNS), goal: o.opt.unwrap_or(self.opt) }
+    }
+
+    /// Before Lake compiles Main. Called in `formal/`.
+    pub(super) fn renew(&self) -> Result<()> {
+        renew(Path::new(".lake"), READ, &self.join_key(), "Main")
     }
 
     /// The key as a stamp has it. Without the key it is empty.

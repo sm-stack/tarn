@@ -962,7 +962,9 @@ the checker, in the machine or in a statement is new.
   has the key. `Joining.copied` counts them: the size of the source with its
   joins written out, less its own. The largest of the older projects repeats
   176. Below the limit the method is read as before, to the same terms.
-  `set_option tarn.joins n in` before `tx_dispatch` goes before the key.
+  `set_option tarn.joins n in` before `tx_dispatch` goes before the key. Lean
+  does not read the manifest: `tarn` leaves the number that it read in
+  `formal/.lake/join_after` before it starts Lake.
 - **What meets.** The words that a loop can carry too, by the same `Lane`: a
   `U256`, `Address`, `Bool`, `Bytes32`, signed word or tuple of them. Where
   the sides leave anything else, what follows is repeated.

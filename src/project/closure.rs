@@ -567,6 +567,7 @@ impl Request {
             } else {
                 objects::clear(Path::new("."), &[])?;
             }
+            project.renew()?;
             return self.run(Path::new(".."), None, &project.price(), true);
         }
         if !["Tarn.toml", "tarn.toml"].iter().any(|p| Path::new(p).is_file()) {
