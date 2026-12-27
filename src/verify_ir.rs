@@ -231,9 +231,17 @@ pub fn graph(
     Ok(())
 }
 
+/// Laid out, an array is an address. An array node that is left would be lowered
+/// as a word of its own.
 // JoinLen's owner is in the unflattened graph, unlike its three operands.
 pub(crate) fn regions(source: &FGraph, flat: &FGraph) -> Check {
+    if let Some(l) = flat.loops.iter().position(|l| !l.ainit.is_empty()) {
+        return Err(format!("loop {l}: takes an array after the arrays were laid out"));
+    }
     for (i, node) in flat.nodes.iter().enumerate() {
+        if is_array(*node) || matches!(node, FNode::AGet(..) | FNode::ALen(_)) {
+            return Err(format!("node {i}: {node:?} after the arrays were laid out"));
+        }
         if let FNode::JoinLen(_, _, _, owner) = *node {
             if !matches!(source.nodes.get(owner as usize), Some(FNode::AIte(..))) {
                 return Err(format!("node {i}: invalid array join region {owner}"));
@@ -372,6 +380,25 @@ pub fn lowered(low: &Lowered) -> Check {
     unit(low, 0, false, &mut HashMap::new())
 }
 
+/// A read or a store that is laid with no test of its index may run only where
+/// other tests show the index (`FGraph::held`). The layout holds it to the tests
+/// that are lowered beside it, so none may be lost on the way there.
+pub(crate) fn held(g: &FGraph, bodies: &[Body], low: &Lowered) -> Check {
+    for (&node, tests) in &g.held {
+        let Some(id) = low.at(node) else { continue };
+        let kept = low.held.get(&id).ok_or_else(|| format!("op {id}: the access of node {node} has lost its tests"))?;
+        for &(test, nonzero) in tests {
+            if !low.at(test).is_some_and(|t| kept.contains(&(t, nonzero))) {
+                return Err(format!("op {id}: the access of node {node} has lost its test {test}"));
+            }
+        }
+    }
+    for l in &low.loops {
+        if let Some(body) = bodies.get(l.number as usize) { held(&body.graph, bodies, &l.body)?; }
+    }
+    Ok(())
+}
+
 /// A physical call is guarded by the union of its live projections.
 /// Require a projection at its execution site. In particular, projections
 /// of separate choices on the same test must first be grouped. Checking
@@ -484,6 +511,46 @@ mod tests {
         p.bodies[0].next.clear();
         assert!(parsed(&p).unwrap_err().contains("arity"));
     }
+    /// A read held to the test that its index is below the length.
+    fn guarded_read() -> (Parsed, crate::arrays::Flat, Lowered) {
+        let p = crate::graph::parse("W 0\nU 100000000\nS 0 1\nU 0\nanew 0 3\nW 20\nS 5 0\naget 4 5\nW 40\nE 7 8\nD 6 9\nT 10 8 3\nO 11\nQ 2\n");
+        let flat = crate::arrays::flatten(&p.graph, &p.bodies, &p.requires).unwrap();
+        let choices = crate::lower::Choices { jumps: true, regions: true };
+        let low = crate::lower::lower_structured_with(&flat.graph, &[flat.to[11]], &flat.bodies, &[(flat.to[2], vec![], vec![])], choices);
+        (p, flat, low)
+    }
+
+    #[test]
+    fn no_array_is_left_once_they_are_laid_out() {
+        let (p, flat, _) = guarded_read();
+        regions(&p.graph, &flat.graph).unwrap();
+        for node in [FNode::ANew(0, 0), FNode::ALen(0), FNode::AGet(0, 0)] {
+            let mut g = flat.graph.clone();
+            g.nodes.push(node);
+            assert!(regions(&p.graph, &g).unwrap_err().contains("after the arrays were laid out"), "{node:?}");
+        }
+        let mut g = flat.graph.clone();
+        g.loops.push(crate::graph::LoopSpec { body: 0, count: None, init: vec![], ainit: vec![0] });
+        assert!(regions(&p.graph, &g).unwrap_err().contains("takes an array"));
+    }
+
+    #[test]
+    fn a_held_access_keeps_each_of_its_tests() {
+        let (_, flat, low) = guarded_read();
+        held(&flat.graph, &flat.bodies, &low).unwrap();
+        assert_eq!(low.held.len(), 1);
+        let after = |change: fn(&mut Vec<(u32, bool)>)| {
+            let mut low = low.clone();
+            low.held.values_mut().for_each(change);
+            held(&flat.graph, &flat.bodies, &low).unwrap_err()
+        };
+        assert!(after(|tests| tests.clear()).contains("lost its test"));
+        assert!(after(|tests| tests[0].1 = false).contains("lost its test"));
+        let mut bare = low.clone();
+        bare.held.clear();
+        assert!(held(&flat.graph, &flat.bodies, &bare).unwrap_err().contains("lost its tests"));
+    }
+
     #[test]
     fn a_reduction_with_no_residue_is_refused() {
         for (text, clean) in [("W 0\nW 32\nwadd 0 1\nO 2\n", true), ("I 0\nI 32\nA 0 1\nO 2\n", false)] {

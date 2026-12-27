@@ -955,6 +955,7 @@ pub fn words(source: &FGraph, outputs: &[u32], bodies: &[Body], requires: &[Requ
     let join = |numbers: &mut dyn Iterator<Item = u32>| numbers.map(|n| n.to_string()).collect::<Vec<_>>().join(" ");
     let (mut graph, mut facts, mut notes) = (String::new(), String::new(), Vec::new());
     crate::verify_ir::lowered(low)?;
+    crate::verify_ir::held(&shared.graph, &shared.bodies, low)?;
     let numbers = Numbering::default().of(low);
     let mut written = 0;
     let inside = inner(low, &numbers, bodies, shared, &mut written, &mut graph, &mut facts, &mut notes)?;
