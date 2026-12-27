@@ -469,3 +469,26 @@ fn a_word_read_after_memory_is_forgotten_is_not_spilled_before() {
     let why = String::from(lost.err().expect("no layout"));
     assert!(why.contains("17 of them are read again after a call or a copy"), "{why}");
 }
+
+#[test]
+fn no_word_is_moved_through_memory_that_holds_bytes_of_a_buffer() {
+    // Arrange: 20 words, all read again, and an operation that reads the
+    // lowest. It writes to a buffer, as the first or after others.
+    let run = |continues: bool| {
+        let mut op = reads(vec![0], vec![]);
+        let mut traits = crate::lower::LOp::Size.traits();
+        traits.writes = MemDomain::UNKNOWN;
+        if continues { traits.reads = MemDomain::UNKNOWN; }
+        op.traits = Some(traits);
+        let start = State { stack: (0..20).collect(), cost: 0, code: None, mem: Vec::new(), top: 0 };
+        let opt = Options { places: 16, deep_operands: true, ..Options::default() };
+        run_with(&[op], vec![start], &mut vec![2; 20], u32::MAX, &opt, false)
+    };
+
+    // Act
+    let (first, later) = (run(false), run(true));
+
+    // Assert
+    assert!(first.is_ok_and(|states| states.iter().all(|state| state.bytes().contains(&0x52))));
+    assert!(matches!(later, Err(LayoutError::StackDepth(_))));
+}

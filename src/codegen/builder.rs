@@ -41,8 +41,9 @@ pub(super) struct Builder<'a> {
     /// The arms of a branch begin with none of it, but in an ordered frame
     /// they know what was known before it, and a head what no turn changes.
     pub(super) held: HashMap<usize, Vec<Option<(u32, u8)>>>,
-    /// The operations from the start of a buffer to what takes its bytes.
-    pub(super) open: HashSet<usize>,
+    /// The operations from the start of a buffer to what takes its bytes, each
+    /// with the one that writes the first of them.
+    pub(super) open: HashMap<usize, usize>,
     /// The region of each operation, where the kernel branches.
     pub(crate) regions: Vec<usize>,
     /// Nothing is taken to be in memory already: where an operation may run
@@ -99,19 +100,22 @@ pub(crate) struct Turns {
     pub steady: u32,
 }
 
-/// All operations between an `Open` and a `Built` that follows it. They are
-/// in the order of their effects.
-fn opened(low: &Lowered) -> HashSet<usize> {
+/// All operations between an `Open` and a `Built` that follows it, and for each
+/// the first that writes bytes of any length: none where only the words of the
+/// `Built` are written. They are in the order of their effects.
+fn opened(low: &Lowered) -> HashMap<usize, usize> {
     use crate::graph::Effect::{Built, Open};
-    let mut open = HashSet::new();
+    let mut open = HashMap::new();
     for (end, op) in low.ops.iter().enumerate() {
         let LOp::Effect(Built(..), _, mut before) = *op else { continue };
+        let mut first = usize::MAX;
         while let Some(id) = before {
             let LOp::Effect(op, _, prev) = low.ops[id as usize] else { break };
             if matches!(op, Open(_)) {
-                open.extend(id as usize..=end);
+                open.extend((id as usize..=end).map(|id| (id, first)));
                 break;
             }
+            first = id as usize;
             before = prev;
         }
     }

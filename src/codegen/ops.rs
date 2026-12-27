@@ -140,6 +140,12 @@ impl Op {
         self.traits.is_some_and(|t| t.writes.intersects(crate::lower::MemDomain::UNKNOWN))
     }
 
+    /// Whether it takes or continues bytes of any length that are in memory
+    /// already.
+    pub(super) fn continues(&self) -> bool {
+        self.traits.is_some_and(|t| t.reads.intersects(crate::lower::MemDomain::UNKNOWN))
+    }
+
     pub(super) fn relocate(&mut self, kind: RelocKind, start: usize, len: usize) {
         self.call = Some(TailSite::Reloc {
             kind,
