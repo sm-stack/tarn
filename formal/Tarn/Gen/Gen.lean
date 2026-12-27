@@ -2298,6 +2298,8 @@ structure Written where
   ends : List (String × CState) := []
   /-- Successful invocation proofs in scope at each arm's end. -/
   armRuns : List (String × List (Nat × String)) := []
+  /-- The unit, the array and the pc where the code reserves its region. -/
+  reserves : List (Nat × Nat × Nat) := []
   /-- In a function: the writes its pieces added, which its region is to hold. -/
   wrote : List Seg := []
   /-- What a loop's exit forgets of memory is put aside over the loop
