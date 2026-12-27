@@ -1960,6 +1960,9 @@ fn main() {
             | "verify" | "inspect" | "export" | "ship" | "profile") => project::run(&args[1..]),
         Some("__candidate") if args.len() >= 4 => {
             report_broken();
+            if tarn::verify_ir::faulted("killed") {
+                let _ = std::process::Command::new("kill").args(["-9", &std::process::id().to_string()]).status();
+            }
             // One started by hand may leave them out.
             let most = |name| flag(&args[4..], name).map_or(u64::MAX, |n| or_refuse(n.parse().map_err(|_| format!("{name} expects a number, got {n:?}"))));
             effort::limit(Effort { layouts: most("--most-layouts"), sums: most("--most-sums") }, |done| {

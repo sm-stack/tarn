@@ -52,7 +52,7 @@ Stateless projects only:
   --opt-jobs N       Concurrent layout searches (default the CPUs, up to eight)
   --no-cache         Compile without Tarn's caches
   --verify-ir        Check the compiler's own IR at each stage
-  --strict-trials    Fail on an internal error in any optimization trial
+  --strict-trials    Fail on an internal error in any trial, or on one that was stopped
   --keep-failed      Keep refused trials under .tarn/failed, up to eight";
 
 const TEST: &str = "Usage: tarn test [--fuzz N] [--trace] [--allow-oversize]

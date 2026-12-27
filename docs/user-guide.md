@@ -951,9 +951,14 @@ and the size, price and elapsed time of each passing candidate.
 
 The trial summary counts attempted and accepted optimization stages,
 expected skips and internal compiler errors. An accepted trial can still
-lose on price. Time limits and layout budgets can cause expected skips.
+lose on price. A limit on counted work, of the layout search or of Lean,
+is an expected skip: every machine reaches it at the same place. A trial
+that something outside it stopped, such as a kill for want of memory or a
+full disk, is `not finished`. The build then takes the best of the others
+and says that its search is not complete.
 Use `tarn build --strict-trials` or set `TARN_STRICT_TRIALS=1` to fail
-on internal errors such as a rejected proof, even if another plan works.
+on such a trial and on internal errors such as a rejected proof, even if
+another plan works.
 
 A wrong answer always fails the build, strict or not, and so does a layout
 that breaks a rule Tarn checks after each layout. When a runtime
@@ -1038,6 +1043,11 @@ the worker binary or the Lean library invalidate cached trials.
   (`same graph, search reused`). A comment, a blank line, a lemma and a
   field of `Tarn.toml` that names a theorem are such edits. The spans in
   `.tarn/out` are written again, so that reports name the lines of now.
+
+A search is kept only if each trial has its answer: a layout or proof, a
+refusal, or the end of its budget. After one with an internal error or a
+trial that did not finish, the next build searches again. It takes what the
+others made from the cache, so only the missing trials run.
 
 After an edit outside comments, Tarn also repeats every export that the
 search had read beside the plain one, for inlining and for the library's

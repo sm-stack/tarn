@@ -31,8 +31,9 @@ pub fn hold(rule: &str, check: Check) {
 }
 
 /// `TARN_FAULT="<rule> <flag>"` fails the check in the trials that have the
-/// flag, to test that the build ends. It can only refuse a layout.
-fn faulted(rule: &str) -> bool {
+/// flag, to test that the build ends. The rule "killed" kills the trial. It
+/// can only take a layout away.
+pub fn faulted(rule: &str) -> bool {
     let Ok(fault) = std::env::var("TARN_FAULT") else { return false };
     fault.split_once(' ').is_some_and(|(r, flag)| r == rule && std::env::args().any(|a| a == flag))
 }

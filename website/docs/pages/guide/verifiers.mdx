@@ -128,7 +128,7 @@ Mark cold stages `@[internal]`, and include representative `[[test]]` or
 | Setting | Effect |
 | --- | --- |
 | `proof_split_segments = 8` | Splits Lean proof files sooner than the default 24 plan segments |
-| `tarn build --strict-trials` | Fails on an internal error in any optimization trial |
+| `tarn build --strict-trials` | Fails on an internal error in any optimization trial, and on a trial that was stopped from outside |
 | `TARN_BUILD_TRACE=1` | Prints profile counts, the inline plan and each passing candidate |
 
 The [ZK verifier benchmarks](/benchmarks/zk-verifiers) show two bundles
