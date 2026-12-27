@@ -311,6 +311,12 @@ theorem met [Carried σ] (cd : TxCall) (s : Own)
 theorem shared {α : Type} (x : Tx σ) (k : σ → Tx α) (b : (σ → Tx α) → Tx α)
     (h : ∀ j, (∀ a, k a = j a) → (x >>= k) = b j) : (x >>= k) = joined k b := h k fun _ => rfl
 
+/-- `shared` where the paths lead to `k` by a word: a `Nat` has no bound of its
+    own, and a join carries only what has one. -/
+theorem shared_word {α : Type} (x : Tx Nat) (k : Nat → Tx α) (b : (U256 → Tx α) → Tx α)
+    (h : ∀ j, (∀ w : U256, k w.val = j w) → (x >>= k) = b j) : (x >>= k) = joined (fun w : U256 => k w.val) b :=
+  h (fun w => k w.val) fun _ => rfl
+
 /-- `i` decides the test as the source has it and `j` as it reads now. The
     kernel would count the constants of the test down to see that they agree. -/
 theorem split_to {α β : Type} (p : Prop) (i j : Decidable p) {a b : Tx α} {k : α → Tx β} {a' b' : Tx β}
