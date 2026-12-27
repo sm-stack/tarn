@@ -337,14 +337,14 @@ impl Project {
         let model = fs::read_to_string(base.with_extension("gas")).unwrap_or_default();
         dispatch(&model);
         let plan = fs::read_to_string(base.with_extension("plan")).unwrap_or_default();
-        let placement = fs::read_to_string(base.with_extension("frames"))?;
+        let export = ExportPlan::load(&base)?;
         let sites = metadata(&spans, "turn");
         let mut loops = if let Some(b) = &bundle {
             b.profile_deployment()?;
             // The model's turn PCs belong to the original uncut layout.
             vec![]
         } else {
-            budget(code.len(), &spans, &plan, &placement);
+            budget(code.len(), &spans, &plan, export.form.placement());
             loops(&plan, &model)
         };
         let mut contracts = {
@@ -354,8 +354,7 @@ impl Project {
             };
             Contracts::new(all, self.frames(&base, &spans, bundle.as_ref())?)
         };
-        let module = ExportPlan::load(&base).map_or("Export", |plan| plan.module());
-        add_masked(&mut contracts, &spans::masked(&spans, module, &self.entry));
+        add_masked(&mut contracts, &spans::masked(&spans, export.module(), &self.entry));
         let mut spent = vec![Spent::default(); contracts.frames.len()];
         let mut ran = Offsets::new();
         let mut groups = [0u128; 6];

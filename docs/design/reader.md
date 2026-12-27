@@ -172,6 +172,19 @@ definitions. An empty list keeps source annotations without discovery.
 `frames = "auto"` requests discovery. An explicitly selected automatic
 split also requests discovery when the list is omitted.
 
+[plan.rs](../../src/project/plan.rs) keeps the three apart as `Source`,
+`Discover` and `Explicit`. A plan of an export is one of them, whether a
+function over an array is cut down to one of words, and what is inlined,
+outlined or refined. All of it names the directory of a trial and the
+trial in a kept search, so two sets of frames with the same calls to inline
+share neither. The template reads `null` as `Discover` and `[]` as `Source`.
+
+`.tarn/out/<name>.export.json` records the plan of the bytes, the frames that
+the reader gave, whose order is their ids, and the digest of the graph.
+`--proof-only` and `tarn audit` export by this record and not by the manifest,
+which may ask for other frames by then. If the source gives another graph than
+the recorded one, they say so and go on to the proof, which decides.
+
 The [export template](../../src/project/Export.lean) applies these
 settings before reification. Distinguish the source declaration from
 a particular placement selected by the optimizer.

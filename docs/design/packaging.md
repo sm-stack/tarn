@@ -25,6 +25,7 @@ the corresponding Solidity caller.
 | `.tarn/out/<name>.creation.hex` | Creation transaction data |
 | JSON ABI | Selector, argument and result descriptions |
 | `.tarn/out/<name>.sol` | Standalone Solidity export for a single runtime |
+| `.tarn/out/<name>.export.json` | The export that the bytes are of: its [plan](reader.md#shared-definitions), its frames and the digest of its graph |
 | `.tarn/out/<name>.unverified` | There while no proof of the bytes beside it was checked |
 | `.tarn/Statements.lean` | The final Lean statement |
 | `bundle.json` | Linked modules, routes, digests and addresses |

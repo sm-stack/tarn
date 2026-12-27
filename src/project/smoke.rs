@@ -1916,9 +1916,8 @@ revert = ""
         let base = dir.join(".tarn/out").join(name);
         assert!(base.with_extension(proof).exists());
         if name == "array" {
-            let frames = fs::read_to_string(base.with_extension("frames")).unwrap();
             // The measured placement prices all calls of a frame together.
-            assert_eq!(frames, "squarePlus");
+            assert_eq!(form(&dir, name)["inline"], "squarePlus");
             let graph = fs::read_to_string(dir.join(".tarn/Planned.graph")).unwrap();
             assert!(!graph.contains("wcall"));
         }
@@ -2376,8 +2375,7 @@ returns = [428717762, 643076643, 1071794405, 1500512167]
             // The Ap turn emits a constant zero stop flag before its single multiply.
             assert!(graph.starts_with("B\nWV 0\nWV 1\nU 0\nwmul 0 1\nN 3 1\n"));
         }
-        let marker = dir.join(format!(".tarn/out/{name}.refinement"));
-        assert_eq!(marker.exists(), refined);
+        assert_eq!(form(dir, name) == "refined", refined);
         let verify = tarn(dir, &["build", "--proof-only"], true);
         assert!(
             verify.contains("∀ cd own, Tarn.EVM.Runs cd own Verified.code (Tarn.EVM.ended own (Tarn.Outcome.of (contract cd.toCall)))")
@@ -2392,10 +2390,10 @@ returns = [428717762, 643076643, 1071794405, 1500512167]
         );
         if name == "bits" {
             assert!(tarn(dir, &["audit", "0xfe"], false).contains("runtime mismatch"));
-            fs::write(&marker, "unexpected").unwrap();
-            assert!(tarn(dir, &["build", "--proof-only"], false).contains("invalid refinement plan"));
+            fs::write(dir.join(format!(".tarn/out/{name}.export.json")), "unexpected").unwrap();
+            assert!(tarn(dir, &["build", "--proof-only"], false).contains("no record of the export"));
             let fast = tarn(dir, &["build", "--fast"], true);
-            assert!(!marker.exists() && !fast.contains("Selected library"));
+            assert!(form(dir, name) == "plain" && !fast.contains("Selected library"));
         }
     }
 }
@@ -3136,7 +3134,8 @@ returns = [{answer}]
             .unwrap()
             .parse()
             .unwrap();
-        let plan = fs::read_to_string(dir.join(".tarn/out/demo.frames")).unwrap();
+        let form = form(dir, "demo");
+        let plan = ["inline", "outline"].iter().find_map(|how| form[how].as_str()).unwrap_or("").to_owned();
         (gas, plan)
     };
     let hot = r#"import Tarn.Prelude
@@ -3411,10 +3410,10 @@ fn highlevel_frontend() {
         if subdir == "baby" {
             // Arbitrary calldata has no field or scalar range guarantees.
             assert!(build.contains("no applicable library equations"), "{build}");
-            assert!(!dir.join(".tarn/out/baby.refinement").exists());
+            assert_ne!(form(&dir, "baby"), "refined");
         }
         if subdir == "refinement" {
-            assert!(dir.join(".tarn/out/binary.refinement").exists(), "{build}");
+            assert_eq!(form(&dir, "binary"), "refined", "{build}");
         }
         if subdir != "refinement" {
             let name = format!("examples/highlevel/{subdir}");
@@ -3565,7 +3564,7 @@ fn highlevel_types() {
             "standalone" => assert!(audit.contains("(next.asWords cd.toCall)"), "{audit}"),
             "fast" | "guarded" => {
                 assert!(build.contains("Selected library"), "{build}");
-                assert!(dir.join(format!(".tarn/out/{name}.refinement")).exists());
+                assert_eq!(form(dir, name), "refined");
                 if name == "fast" {
                     assert!(audit.contains("[target (cd.toCall 4) (cd.toCall 36)]"), "{audit}");
                     assert!(
@@ -3576,7 +3575,7 @@ fn highlevel_types() {
             }
             "missing" => {
                 assert!(build.contains("no applicable library equations"), "{build}");
-                assert!(!dir.join(".tarn/out/missing.refinement").exists());
+                assert_ne!(form(dir, name), "refined");
             }
             _ => (),
         }
@@ -3656,8 +3655,8 @@ fn cached_build_and_proof_replay() {
 fn a_reused_search_restores_every_kind_of_winner() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     for (project, wins, module) in [
-        ("examples/highlevel/refinement", "refinement", "Refined"),
-        ("tests/fixtures/split-pgo", "bundle.json", "Planned"),
+        ("examples/highlevel/refinement", None, "Refined"),
+        ("tests/fixtures/split-pgo", Some("bundle.json"), "Planned"),
     ] {
         // Arrange
         let temp = tempfile::tempdir().unwrap();
@@ -3673,7 +3672,8 @@ fn a_reused_search_restores_every_kind_of_winner() {
         fs::write(dir.join("Tarn.toml"), toml::to_string(&manifest).unwrap()).unwrap();
         assert!(!tarn(dir, &["build", "--no-verify", "-j", "1"], true).contains("search reused"));
         let first = products(dir);
-        assert!(first.keys().any(|name| name.ends_with(wins)), "{project}");
+        assert!(wins.is_none_or(|file| first.contains_key(file)), "{project}");
+        assert_eq!(form(dir, manifest["name"].as_str().unwrap()) == "refined", module == "Refined");
         let source = dir.join("src/Main.lean");
         for (edit, moves) in [("-- one more line\n{}", true), ("{}\ntheorem oneMore : 1 = 1 := rfl\n", false)] {
             // Act
@@ -3692,6 +3692,49 @@ fn a_reused_search_restores_every_kind_of_winner() {
         }
         assert!(tarn(dir, &["build", "--proof-only", "-j", "1"], true).contains("Verified"));
     }
+}
+
+/// The bytes keep the frames that they were built with. A manifest that asks
+/// for others changes the next build, and no proof of these bytes.
+#[test]
+#[ignore = "requires Lake and the pinned Lean toolchain"]
+fn a_proof_takes_the_frames_of_the_bytes() {
+    // Arrange
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    fs::create_dir(dir.join("src")).unwrap();
+    fs::write(dir.join("src/Main.lean"), ARRAY.replace("@[internal] ", "")).unwrap();
+    let ask = |frames: &str| fs::write(dir.join("Tarn.toml"), format!(
+        "name = \"array\"\nentry = \"add\"\ntarn_path = \"{}\"\n[build]\ninline = \"never\"\n{frames}\n[[test]]\nname = \"three\"\nargs = [3, 5]\nselector = \"771602f7\"\nreturns = [7]\n",
+        env!("CARGO_MANIFEST_DIR"))).unwrap();
+    let graph = || fs::read(dir.join(".tarn/Export.graph")).unwrap();
+    ask("frames = [\"squarePlus\"]");
+    tarn(dir, &["build", "--no-verify", "-j", "1"], true);
+    let (built, kept) = (products(dir), graph());
+
+    for other in ["frames = []", ""] {
+        // Act: `check` or another command may have left the other export.
+        ask(other);
+        tarn(dir, &["audit", "--summary"], true);
+        let asked = graph();
+        let proof = tarn(dir, &["build", "--proof-only", "-j", "1"], true);
+
+        // Assert
+        assert_ne!(asked, kept, "{other}");
+        assert!(proof.contains("Verified array") && !proof.contains("another graph"), "{proof}");
+        assert_eq!(graph(), kept, "{other}");
+        assert_eq!(products(dir)["array.hex"], built["array.hex"], "{other}");
+    }
+    assert!(tarn(dir, &["audit", "-j", "1"], true).contains("kernel replay passed"));
+    // The next build takes the frames of now.
+    tarn(dir, &["build", "--no-verify", "-j", "1"], true);
+    assert_ne!(products(dir)["array.export.json"], built["array.export.json"]);
+}
+
+/// How the export was made that the bytes of `name` are of.
+fn form(dir: &Path, name: &str) -> serde_json::Value {
+    let record = fs::read(dir.join(format!(".tarn/out/{name}.export.json"))).unwrap();
+    serde_json::from_slice::<serde_json::Value>(&record).unwrap()["plan"]["form"].take()
 }
 
 /// The files of a project's out/ by name.
@@ -3840,7 +3883,7 @@ fn a_comment_edit_reuses_the_search() {
     };
     assert!(!build(ARRAY, &[]));
     // The winner is an export of its own, in one contract.
-    assert_eq!(fs::read_to_string(dir.join(".tarn/out/array.frames")).unwrap(), "squarePlus");
+    assert_eq!(form(dir, "array")["inline"], "squarePlus");
     let line = |out: &std::collections::BTreeMap<String, Vec<u8>>| {
         let spans = String::from_utf8(out["array.spans"].clone()).unwrap();
         let (_, tail) = spans.split_once("src/Main.lean:").expect("a span");

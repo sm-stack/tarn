@@ -1176,7 +1176,8 @@ search. Both take the cheapest layout, which may have no proof, and write
 `tarn build --proof-only` starts there: it checks the **existing** output
 against the current source, and compiles only if the hex file is missing. It
 never takes another layout: where it refuses the bytes of `--no-verify`, run
-`tarn build`. Tarn
+`tarn build`. It also keeps the frames and the inlining of that build, so an
+edit of `frames` in `Tarn.toml` counts from the next `tarn build` on. Tarn
 selects the straight-line witness, structured plan or array lowering proof and runs
 Lake on `.tarn/Statements.lean`. The theorem `Verified.bytecode` states
 `Tarn.EVM.Runs` for every call and every state of the account. For the

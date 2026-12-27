@@ -138,12 +138,11 @@ impl Project {
                 Ok(c.code.clone())
             }
             Layout::Split(c) => {
-                let plan = ExportPlan::from_frames(c.placement.clone());
-                if plan != ExportPlan::Spec {
-                    self.export(&plan)?;
+                if c.plan != self.plan(Form::Plain) {
+                    self.export(&c.plan)?;
                 }
-                Candidate::publish_plan(&c.path, dir, &self.name, &plan)?;
-                c.partition.bundle.publish(self, dir, plan.module())
+                Candidate::publish_plan(&c.path, dir, &self.name, &c.plan)?;
+                c.partition.bundle.publish(self, dir, c.plan.module())
             }
         }
     }
@@ -230,7 +229,7 @@ impl Project {
                 break;
             }
         }
-        self.export(&ExportPlan::Spec)?;
+        self.export(&self.plan(Form::Plain))?;
         let kept = match &keys {
             Some(keys) => {
                 let [cheapest, proved] = options.each_ref().map(|options| reuse::Search::of(self, options));
@@ -314,7 +313,7 @@ impl Project {
     /// Build into `dir`, for a run of the tests. No proof is checked.
     pub(super) fn build_aside(&self, fast: bool, runs: u64, dir: &str, stats: &mut Trials) -> Result<Vec<u8>> {
         let start = std::time::Instant::now();
-        self.export(&ExportPlan::Spec)?;
+        self.export(&self.plan(Form::Plain))?;
         let Ranking { layouts, report, tmp } = self.lay_out(fast, runs, stats, start)?;
         let mut attempts = Attempts::default();
         let cheapest = layouts.front().map(Layout::cost);
@@ -394,8 +393,8 @@ impl Project {
         match layout {
             Layout::Whole(c) => self.announce_whole(c, report, dir),
             Layout::Split(c) => {
-                if !c.placement.is_empty() {
-                    println!("  Selected inlining · {}", c.placement);
+                if c.plan.form != Form::Plain {
+                    println!("  Selected inlining · {}", c.plan.form.placement());
                 }
                 let price = c.partition.price;
                 if price < report.initial {
@@ -420,7 +419,7 @@ impl Project {
                     println!("  {label} · {gas} revm gas · {bytes} B");
                 }
             }
-            println!("  Selected {}", if c.plan == ExportPlan::Refined { "library" } else { "spec" });
+            println!("  Selected {}", if c.plan.form == Form::Refined { "library" } else { "spec" });
         }
         if tracing() {
             profile::dispatch(&fs::read_to_string(c.path.with_extension("gas")).unwrap_or_default());

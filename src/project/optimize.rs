@@ -1037,7 +1037,7 @@ impl Candidate {
 
     // On an exact tie retain an ordinary export, including across cascades.
     fn rank(&self) -> (u128, usize, bool) {
-        (self.price, self.code.len(), self.plan == ExportPlan::Refined)
+        (self.price, self.code.len(), self.plan.form == Form::Refined)
     }
 
     // Preserve the strict model improvement rule for cascade. With measurements
@@ -1073,7 +1073,7 @@ impl Candidate {
         } else if creation.exists() {
             fs::remove_file(creation)?;
         }
-        plan.save(&dst)
+        plan::Record::of(plan, plan.module())?.save(&dst)
     }
 }
 
@@ -1244,7 +1244,7 @@ impl Drop for LeanJob<'_> {
 struct SplitCandidate {
     partition: split::Partition,
     path: PathBuf,
-    placement: String,
+    plan: ExportPlan,
     module: String,
 }
 
@@ -1359,11 +1359,10 @@ impl Project {
     // the child process after imports. Never overwrite the user's proof
     // modules during search.
     fn generate_partition(&self, trial: &SplitCandidate, tmp: &Path) -> Result<()> {
-        let plan = ExportPlan::from_frames(trial.placement.clone());
-        let module = plan.module();
+        let module = trial.plan.module();
         let staging = tempfile::tempdir_in(tmp)?;
         let dir = staging.path().to_str().ok_or("invalid trial directory")?;
-        Candidate::publish_plan(&trial.path, dir, &self.name, &plan)?;
+        Candidate::publish_plan(&trial.path, dir, &self.name, &trial.plan)?;
         trial.partition.bundle.publish(self, dir, module)?;
         worker::Request {
             module,
@@ -1400,7 +1399,7 @@ impl Project {
         let project = self.plan_key()?;
         let prior = best.hits.clone();
         let lean = LeanSlots(Mutex::new(self.jobs.min(2)), Condvar::new());
-        let trial = |placement: &str, module: &str, spec: Spec| -> Result<SplitCandidate> {
+        let trial = |plan: &ExportPlan, module: &str, spec: Spec| -> Result<SplitCandidate> {
             let out = tempfile::tempdir_in(tmp.path())?.keep();
             cache::layout(&Job::new(format!("{module}.graph"), &out, spec), layout_cache)?;
             let path = out.join("code");
@@ -1410,16 +1409,18 @@ impl Project {
             Ok(SplitCandidate {
                 partition,
                 path,
-                placement: placement.to_owned(),
+                plan: plan.clone(),
                 module: module.to_owned(),
             })
         };
+        let plain = self.plan(Form::Plain);
         let inline = |placement: &str| -> Result<SplitCandidate> {
+            let plan = plain.with(Form::placed(placement));
             let module = {
                 let _job = lean.acquire();
-                self.trial_export(&ExportPlan::Inline(placement.to_owned()), &project)?
+                self.trial_export(&plan, &project)?
             };
-            trial(placement, &module, base.clone().and("--simplify 0"))
+            trial(&plan, &module, base.clone().and("--simplify 0"))
         };
         let joint = best.joint.take();
         let mut plans = std::mem::take(&mut best.plans);
@@ -1431,7 +1432,7 @@ impl Project {
         let mut trials = vec![SplitCandidate {
             partition: best,
             path,
-            placement: String::new(),
+            plan: plain.clone(),
             module: "Export".into(),
         }];
         let mut search = InlineTrials::default();
@@ -1444,9 +1445,9 @@ impl Project {
                 _ => ("Per-caller rollback", vec![rollback.plan()]),
             };
             for candidate in search.run(stats, self.opt_jobs, pending, label, &inline)? {
-                let plan = &candidate.placement;
+                let plan = candidate.plan.form.placement();
                 if plan.split(',').count() > accepted.split_terminator(',').count() {
-                    accepted = plan.clone();
+                    accepted = plan.to_owned();
                 }
                 rollback.record(plan, &candidate.partition.exclusive);
                 trials.push(candidate);
@@ -1478,7 +1479,6 @@ impl Project {
                 if !cases.is_empty() && seed.partition.hot.is_empty() {
                     continue;
                 }
-                let placement = &seed.placement;
                 let module = &seed.module;
                 let graph = crate::read_graph(&format!("{module}.graph"));
                 let layouts = split_layouts(&graph, &seed.partition, runs, &base);
@@ -1490,7 +1490,7 @@ impl Project {
                 );
                 let results = parallel(self.opt_jobs, layouts, |spec| {
                     let flags = spec.to_string();
-                    (flags, trial(placement, module, spec).map_err(told))
+                    (flags, trial(&seed.plan, module, spec).map_err(told))
                 });
                 for (flags, result) in results {
                     if let Some((_, edit)) = flags.split_once("--expand ") {
@@ -1574,7 +1574,7 @@ impl Project {
                 spec = spec.with(BOUNDED_JOINS.iter().chain(FIXED_SHAPES).copied());
             }
             cache::layout(&Job::new("Export.graph", &out, spec), library.as_ref())?;
-            Candidate::read(out.join("code"), runs, &ExportPlan::Spec)
+            Candidate::read(out.join("code"), runs, &self.plan(Form::Plain))
         };
         let (mut kept, mut last) = (Vec::<Candidate>::new(), String::new());
         let made = parallel(self.opt_jobs, flags.iter().copied().enumerate().collect(), |job| layout(job).map_err(told));
@@ -1605,7 +1605,7 @@ impl Project {
         self.resolve_cases("Export").map_err(|e| diag::Failure::new(diag::Class::Config, e.to_string()))?;
         let library = (!self.no_cache).then(|| cache::Key::library(self)).transpose()?;
         let layout_cache = library.as_ref();
-        let mut forms = vec![ExportPlan::Spec];
+        let mut forms = vec![self.plan(Form::Plain)];
         let names = fs::read_to_string("Export.frames")?;
         let diag = env::var("TARN_OPT_DIAG").as_deref() == Ok("1");
         let trace = env::var_os("TARN_BUILD_TRACE").is_some();
@@ -1678,10 +1678,11 @@ impl Project {
                     .lines()
                     .any(|line| line.split_whitespace().nth(1) == Some("impl")));
         if compete {
-            let refined = self.export(&ExportPlan::Refined).map(String::from).map_err(told);
-            reuse::note(&self.plans, &ExportPlan::Refined, &refined);
+            let plan = self.plan(Form::Refined);
+            let refined = self.export(&plan).map(String::from).map_err(told);
+            reuse::note(&self.plans, &plan, &refined);
             if stats.record("library refinement", refined)?.is_some() {
-                forms.insert(0, ExportPlan::Refined);
+                forms.insert(0, plan);
             }
         }
         let mut scores = [None, None];
@@ -1989,7 +1990,7 @@ impl Project {
                                 } else if mode == 3 {
                                     *motion = (*motion).min(candidate.price);
                                 }
-                                let score = &mut scores[usize::from(plan == ExportPlan::Refined)];
+                                let score = &mut scores[usize::from(plan.form == Form::Refined)];
                                 let key = (candidate.price, candidate.code.len());
                                 *score = Some(score.map_or(key, |prev| key.min(prev)));
                                 measured_count += 1;
@@ -2224,7 +2225,7 @@ impl Project {
                 // The expanded form competes first. With no explicit frames,
                 // try sharing repeated local arithmetic in a second export.
                 let budget = INLINE_LIMIT.saturating_sub(baseline.unwrap_or(INLINE_LIMIT));
-                let plan = if names.is_empty() {
+                let placed = if names.is_empty() {
                     crate::frame_plan::outline(&fs::read_to_string("Export.source")?)
                 } else {
                     let mut frames: Vec<_> = names.split_whitespace().collect();
@@ -2240,13 +2241,13 @@ impl Project {
                         sample.as_ref().map_or(&[], |s| s.cascade.as_slice()),
                     )
                 };
-                if !plan.is_empty() {
+                if !placed.is_empty() {
                     if trace {
-                        eprintln!("Frame budget {budget} B · {plan}");
+                        eprintln!("Frame budget {budget} B · {placed}");
                     }
-                    let plan = ExportPlan::Inline(plan);
+                    let plan = plan.with(Form::placed(&placed));
                     if stats.record("frame placement", self.stage_plan(&plan))?.is_some() {
-                        if !plan.frames().starts_with('+')
+                        if !matches!(plan.form, Form::Outline(_))
                             || !fs::read_to_string("Planned.frames")?.is_empty()
                         {
                             forms.push(plan);
@@ -2281,7 +2282,7 @@ impl Project {
                 let candidate = if path.with_extension("obj").exists() {
                     None
                 } else {
-                    let c = Candidate::read(path, runs, &ExportPlan::Spec)?;
+                    let c = Candidate::read(path, runs, &self.plan(Form::Plain))?;
                     (!self.build.exceeds(&c.path, &c.code)?).then_some(c)
                 };
                 let Some(mut candidate) = candidate else {
@@ -2819,19 +2820,9 @@ error: build failed"#;
     }
 
     #[test]
-    fn refinement_is_opt_in_and_cannot_conflict_with_inlining() {
-        use ExportPlan::*;
+    fn refinement_is_opt_in() {
         let default: Project = toml::from_str("name = 'example'").unwrap();
         assert!(!default.build.refine);
-        let temp = tempfile::tempdir().unwrap();
-        let base = temp.path().join("example");
-        for plan in [Spec, Refined, Inline("foo".into()), Refined, Spec] {
-            plan.save(&base).unwrap();
-            assert_eq!(ExportPlan::load(&base).unwrap(), plan);
-        }
-        Refined.save(&base).unwrap();
-        fs::write(base.with_extension("frames"), "foo").unwrap();
-        assert!(ExportPlan::load(&base).is_err());
     }
 
     #[test]
@@ -2869,7 +2860,7 @@ error: build failed"#;
                 gas: 0,
                 price,
                 path: PathBuf::new(),
-                plan: ExportPlan::Spec,
+                plan: toml::from_str::<Project>("name = 'example'").unwrap().plan(Form::Plain),
             };
             c.measure(&cases)?;
             Ok::<_, Box<dyn std::error::Error>>(c)
@@ -2886,9 +2877,9 @@ error: build failed"#;
         let all = merge(best, vec![cascade], true);
         assert_eq!(all.iter().map(|c| c.code.len()).collect::<Vec<_>>(), [1, 4, 3]);
         let mut library = measured(&[0], 1).unwrap();
-        library.plan = ExportPlan::Refined;
+        library.plan.form = Form::Refined;
         let spec = measured(&[0], 9999).unwrap();
-        assert_eq!(merge(vec![library], vec![spec], true)[0].plan, ExportPlan::Spec);
+        assert_eq!(merge(vec![library], vec![spec], true)[0].plan.form, Form::Plain);
         // A second answer of the same source is a miscompile, not a skip.
         let error = measured(&[0x5f, 0x5f, 0xfd], 0).err().unwrap().to_string();
         assert_eq!(fatal(&error).unwrap().kind, TrialFailure::Miscompile, "{error}");
@@ -2901,7 +2892,7 @@ error: build failed"#;
             gas,
             price: crate::cost(gas, size, &tarn::codegen::Options { runs, ..Default::default() }),
             path: PathBuf::new(),
-            plan: ExportPlan::Spec,
+            plan: toml::from_str::<Project>("name = 'example'").unwrap().plan(Form::Plain),
         };
         let gas = |all: &[Candidate]| all.iter().map(|c| c.gas).collect::<Vec<_>>();
         let kept = |layouts: &[(usize, u64)]| {

@@ -136,6 +136,10 @@ of Main and looks for the function and the line.
   a bundle with a `lake` that refuses the first one.
   `a_pilot_past_the_shortlist_is_checked_and_wins` is the same for the cuts of a
   bundle, up to the workload.
+- `a_proof_takes_the_frames_of_the_bytes` edits `frames` in the manifest after a
+  build and has the same bytes proved and audited. The tests of
+  [plan.rs](../../src/project/plan.rs) read each plan back from its record and
+  hold `[]` apart from a list that is missing.
 - `proof_shards_are_siblings` checks the dependency structure of generated
   modules. `scalar_chain_kernel_replay` checks replay through a long chain.
 - `bounded_continuation_proofs` exercises large continuations against
