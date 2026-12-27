@@ -107,10 +107,10 @@ private def reads (j : Nat) : Flow := .read .retSize j (.finish [j])
 /-- What one does the other does. -/
 theorem same : shared.Same apart :=
   mirror_same (m := ⟨bare apart.nodes,bare shared.nodes,.nil,.nil⟩) (t := track) (bare_ok _) (bare_ok _)
-    (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)
+    (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)
 theorem again : once.Same (copied rest) :=
   mirror_same (m := ⟨bare (copied rest).nodes,bare once.nodes,.nil,.nil⟩) (t := rejoin) (bare_ok _) (bare_ok _)
-    (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)
+    (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)
 
 /-- The first two again, each side of the `choose` checked by itself. -/
 private def alike : Match := ⟨bare apart.nodes,bare shared.nodes,.nil,.nil⟩

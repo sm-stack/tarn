@@ -288,6 +288,17 @@ set_option tarn.joins 0 in
 tx_dispatch climbs [climb]
 #guard joins climbs.specialized.read.body == 1
 
+/-- What the search makes of the entry `a`, taken for it with node `n` more. A
+    buffer rests on all nodes of an entry, which `tidyOk` asks about once. -/
+private def with_ (a : DAG.Entry) (n : Kernel.Node) : Bool := match DAG.Tidying.find a with
+  | .ok r => DAG.tidyOk ⟨a.nodes ++ [n],a.body⟩ r.entry r.tidy
+  | .error _ => false
+-- A number that is no word, an ADD of one word and an array.
+#guard with_ marked.specialized.read (.num (W-1)) &&
+  [.num W,.op .add [0],.alen 0].all fun n => !with_ marked.specialized.read n
+-- With no buffer no other node matters.
+#guard with_ neither.specialized.read (.num W)
+
 /-! ### A list that a side writes -/
 
 /-- The gas and a guard come between the loop and the hash. The side may also

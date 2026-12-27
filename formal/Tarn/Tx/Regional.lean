@@ -85,8 +85,9 @@ private partial def compare (read : Name) (a b : Known) (orig : Array (Option Na
   let proof ← go a.value.body (← `(($first).body)) (← `(($second).body)) (mkIdent (named "Track")) (← `({}))
   let na ← prove (named "From") (← `(named 0 ($first).nodes))
   let nb ← prove (named "Named") (← `(named 0 ($second).nodes))
+  let all ← prove (named "All") (← `(($first).nodes.all wordy))
   let words ← prove (named "Words") (← `(($second).nodes.all wordy))
-  let alike ← `(mirror_same (a := $first) (b := $second) (m := $match_) $va $vb $na $nb $words $proof)
+  let alike ← `(mirror_same (a := $first) (b := $second) (m := $match_) $va $vb $na $nb $all $words $proof)
   let whole ← match a.same with
     | none => pure alike
     | some before => `(fun image args => ($alike image args).trans ($before image args))
