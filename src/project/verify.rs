@@ -429,15 +429,12 @@ impl Project {
         let copied = each(&|i| format!("copies{i}"));
         let given = each(&|i| names[i].clone());
         // A ROM cannot run, so there the scan of its own bytes is not needed.
-        let (rom_proof, passes) = match rom {
-            Some(_) => (include_str!("RomProof.lean"), String::new()),
-            None => ("", passes),
-        };
+        let passes = if rom.is_some() { String::new() } else { passes };
         let held = (0..accounts.len())
             .map(|i| format!(" (held _ {}(.head _){})", "(.tail _ ".repeat(i), ")".repeat(i)))
             .collect::<String>();
         let lift = if rom.is_some() {
-            format!("Rom.runs (F := fun cd => {outcome}) (by decide +kernel) copies stock cd pinRom own")
+            format!("_root_.Tarn.EVM.runs_of_rom (F := fun cd => {outcome}) (by decide +kernel) copies stock cd pinRom own")
         } else {
             format!("_root_.Tarn.EVM.runs_of_pins (F := fun cd => {outcome}) pinned copies {copied}\n    (fun cd held => stock cd{held}) cd {given} own")
         };
@@ -516,7 +513,7 @@ theorem stock (cd : _root_.Tarn.Call){pins} : _root_.Tarn.{claim} cd code {value
 /-- The accounts whose code the theorem assumes. -/
 noncomputable def pinned : _root_.Tarn.EVM.Pins := [{accounts}]
 
-{rom_proof}-- Each code copies no other account. Data of a table can look like such a
+-- Each code copies no other account. Data of a table can look like such a
 -- copy, and then this fails: put the table in a ROM of its own.
 theorem copies : _root_.Tarn.EVM.copiesKnown pinned.has code = true := by decide +kernel
 {passes}

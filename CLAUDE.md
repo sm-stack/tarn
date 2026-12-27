@@ -460,7 +460,7 @@ handler output. The EthLib layer retains its own assumptions.
   data leads to a 0x3c through opcodes that all have a stock rule.
   `src/copies.rs` is the same scan: the build drops such a layout with `E018`.
   Put such a table in a ROM, which starts with STOP, never runs and so needs
-  no scan (`src/project/RomProof.lean`). `seal Tarn.EVM.Runs in` goes before a theorem that states
+  no scan (`runs_of_rom` in `Proof/Machine.lean`). `seal Tarn.EVM.Runs in` goes before a theorem that states
   `Runs` of a large entry: the elaborator else runs the entry.
 
 - The hash is a parameter: `Chain` in `Lang.lean`. Which bytes a hash of
