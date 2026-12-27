@@ -136,9 +136,8 @@ The [ArkLib bridge](bridge/README.md) proves field correspondence with
 `ZMod p`, scalar WHIR folding, 14-column linear claim batching, equality
 weights and a quadratic sumcheck round. Under the satellite pin,
 `AirBridge.bytecode_with_arklib_batch` expresses the raw program's result
-using ArkLib's combined claim value in the actual handoff. The bridge was last
-built against the runtime of 43,734 B, before `store` and `stageQuery` were
-deleted, and has to be built again for the 43,443 B of today.
+using ArkLib's combined claim value in the actual handoff. It is built and
+checked against the 43,443 B of this page.
 
 The Keccak Fiat-Shamir transcript, Merkle cap wire format and RISC-V
 circuit wiring remain at the Airbender spec layer. ArkLib's protocol

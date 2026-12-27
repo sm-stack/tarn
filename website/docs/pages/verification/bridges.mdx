@@ -18,7 +18,7 @@ with **0 `Tarn.*` or `Verified.*` constants** in the final theorem statements).
 | --- | ---: | --- | --- |
 | **[leanSPHINCS-160](#leansphincs-160)** | 24,558 B | Exact canonical equivalence + general return-of-1 acceptance + Mathlib security theorems | Two-way `frame_canonical_equiv` (`0` and `1`), `frame_acceptance_canonical`, and general `frame_acceptance` |
 | **[leanXMSS-160](#leanxmss-160)** | 8,653 B | Exact canonical equivalence + general return-of-1 acceptance | `frame_acceptance` (returning `1` implies strict `SolidityABI.decodeCall` + `Spec.verify = true`) |
-| **[Airbender & ArkLib](#airbender--arklib)** | 43,443 B (last built against 43,734 B) | Field, WHIR folding/batching, and sumcheck identities linked to ArkLib | Not yet composed at Level 3 |
+| **[Airbender & ArkLib](#airbender--arklib)** | 43,443 B | Field, WHIR folding/batching, and sumcheck identities linked to ArkLib | Not yet composed at Level 3 |
 
 ## `leanSPHINCS-160`
 
@@ -63,12 +63,11 @@ make -C benchmarks/lean-xmss-160 check-composition
 ## `Airbender & ArkLib`
 
 The [component bridge](https://github.com/sm-stack/tarn/tree/main/benchmarks/airbender/bridge)
-connects the raw Airbender v3 STARK verifier to
-[ArkLib](https://github.com/Verified-zkEVM/ArkLib/tree/08dd9464aa25b80202f875de0986bae94c0990a1/ArkLib/ProofSystem).
+connects the raw Airbender v3 STARK verifier (43,443 B across 2 contracts) to
+[ArkLib](https://github.com/Verified-zkEVM/ArkLib/tree/08dd9464aa25b80202f3877103676d59f24aa013/ArkLib/ProofSystem).
 Its strongest execution theorem (`AirBridge.bytecode_with_arklib_batch`) replaces the 14-column
 handoff loop with ArkLib's linear claim combination while preserving the result of the compiled
-program. The bridge was last built against 43,734 B across 2 contracts. The verifier has 43,443 B
-now, and the bridge has to be built again for it.
+program.
 
 | Component | Checked identity |
 | --- | --- |

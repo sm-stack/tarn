@@ -73,8 +73,10 @@ tarn audit -j 2
 cd bridge
 lake exe cache get
 lake build
+lake env leanchecker Bridge
 ```
 
+Lake and one `lean` together take more than 4.3 GB of resident memory here.
 Build the contract before invoking Lake in this directory. The manifest
 uses `../.tarn` for the generated `Statements` module, proof parts and
 Airbender source imports. The guards in [Bridge](Bridge.lean) check the

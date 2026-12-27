@@ -346,7 +346,7 @@ read from the source and the design, not measured.
 
 Built and proved in 627 s with a peak of 2,613 MB, audited in 318 s with 3,855 MB.
 Of the 54 Forge tests 40 cost less, 14 the same and none more. The bridge to ArkLib
-was not proved again for the new bytes.
+is built against the new bytes, with no change to its sources.
 
 ### An `if` that holds a loop
 
