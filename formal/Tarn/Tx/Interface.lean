@@ -143,8 +143,10 @@ private def paramName (x : Syntax) (before : Array Ident) : CommandElabM Ident :
   if before.any (·.getId == name) then throwErrorAt x "two parameters are called {name}"
   return mkIdentFrom x name
 
-/-- The test that `x`, a U256, fits an unsigned type narrower than that. -/
+/-- The test that `x`, a U256, fits an unsigned type narrower than that, or
+    that `x`, a Bytes32, has nothing behind the bytes of a `bytes4`. -/
 private def fits? (sol : String) (x : Term) : CommandElabM (Option Term) := do
+  if sol == "bytes4" then return some (← `(decide (wand ($x).val $(quote (2^224-1)) = 0)))
   let some bits := unsignedBits? sol | return none
   if bits == 256 then return none
   some <$> `(decide (($x).val ≤ $(quote (2^bits-1))))
@@ -153,8 +155,11 @@ private def fits? (sol : String) (x : Term) : CommandElabM (Option Term) := do
     signature, its type in Lean, its words and the tests that its narrow
     numbers fit. A struct is a tuple, and has a word for each member. Without
     `narrow` the caller has no place for a test, and takes no U8 to U248. -/
-private def wordsOf (x : Ident) (type : Ident) (narrow := false) : CommandElabM (String × Term × Array Term × Array Term) := do
+private def wordsOf (x : Ident) (type : Term) (narrow := false) : CommandElabM (String × Term × Array Term × Array Term) := do
+  unless type.raw.isIdent do throwErrorAt type "expected the name of a type, CallArray Address, CallArray U256 or CallArray Bytes32"
+  let type : Ident := ⟨type.raw⟩
   let env ← getEnv
+  if narrow && type.getId == `Bytes4 then return ("bytes4",← `(Bytes32),#[← `(($x).val)],(← fits? "bytes4" x).toArray)
   let named ← liftCoreM <| try some <$> realizeGlobalConstNoOverload type catch _ => pure none
   if let some (name,members) := named.bind fun n => (structs.getState env).find? (·.1 == n) then
     let parts ← members.mapM fun (field,ty) => return (ty,← `($(mkIdent (`_root_ ++ name ++ .mkSimple field)) $x))
@@ -168,31 +173,65 @@ private def wordsOf (x : Ident) (type : Ident) (narrow := false) : CommandElabM 
   let type ← if narrow then leafType f.sol else scalarType f.sol
   return (f.sol,type,#[← fieldWord f.sol x],(← fits? f.sol x).toArray)
 
--- Solidity static event fields. The signature follows declaration order,
+/-- A parameter of any length, which is an argument of the method: its type in
+    the signature, what `encoded` takes of it, and what goes before that. An
+    array is copied from the calldata as it lies there. So its length is
+    bounded, and each address is read once, which reverts for a word that is
+    none. Every word is a U256 and a Bytes32. -/
+private def tailOf? (x : Ident) (type : Term) : CommandElabM (Option (String × Term × (Term → CommandElabM Term))) := do
+  match type with
+  | `($t:ident) =>
+    unless t.getId == `CallBytes do return none
+    return some ("bytes",← `(Arg.ofBytes $x),fun rest => `(liftM (CallArray.bytes $x) >>= fun $x => $rest))
+  | `(CallArray $t:ident) =>
+    let some sol := [(`Address,"address"),(`U256,"uint256"),(`Bytes32,"bytes32")].lookup t.getId
+      | throwErrorAt t "an array to write is one of Address, U256 or Bytes32"
+    let words := mkIdent (← liftCoreM <| MonadQuotation.addMacroScope x.getId)
+    let copy (rest : Term) : CommandElabM Term :=
+      `(liftM (CallArray.bytes ⟨($x).off,wmul 32 ($x).len⟩) >>= fun $words => $rest)
+    return some (sol ++ "[]",← `(Arg.tail (wordsBytes [($x).len] ++ $words)),fun rest => do
+      let rest ← copy rest
+      let rest ← if sol != "address" then pure rest else
+        `(forIn [0:($x).len] () (fun i _ => liftM (CallArray.item $x i) >>= fun _ => pure (ForInStep.yield ())) >>= fun _ => $rest)
+      `(Core.req (decide (($x).len < $(quote (2^59)))) [] >>= fun _ => $rest))
+  | _ => return none
+
+-- Solidity event fields. The signature follows declaration order,
 -- while indexed and non-indexed words form two separate ordered streams.
 -- A U8 to a U248 that does not fit reverts with empty data, as in storage.
-elab "event! " id:ident args:("(" (&"indexed")? (ident <|> &"from" <|> &"to") " : " ident ")")+ : command => do
+-- Words alone are `logWords`, which `logWords_eq` says is the same.
+elab "event! " id:ident args:("(" (&"indexed")? (ident <|> &"from" <|> &"to") " : " term ")")+ : command => do
   let mut types := #[]
   let mut params := #[]
   let mut names := #[]
   let mut topics := #[]
   let mut data := #[]
+  let mut parts : Array Term := #[]
+  let mut tails := #[]
   let mut legacy := true
   let mut bounds := #[]
   for arg in args, i in [:args.size] do
     let indexed := !arg.raw[1].isNone
     let x ← paramName arg.raw[2] names
-    let (sol,type,vs,fit) ← wordsOf x ⟨arg.raw[4]⟩ (narrow := true)
+    let type : Term := ⟨arg.raw[4]⟩
+    let tail ← tailOf? x type
+    let (sol,type,vs,fit) ← if let some (sol,part,first) := tail then
+        parts := parts.push part
+        tails := tails.push first
+        pure (sol,type,#[],#[])
+      else wordsOf x type (narrow := true)
     bounds := bounds ++ fit
-    -- Solidity puts the hash of a struct there.
-    if indexed && sol.startsWith "(" then throwErrorAt arg "an indexed parameter is a word and no struct"
+    -- Solidity puts the hash of a struct there, and of bytes or an array.
+    if indexed && (tail.isSome || sol.startsWith "(") then throwErrorAt arg "an indexed parameter is a word and no struct, no bytes and no array"
     types := types.push sol
     params := params.push type
     names := names.push x
-    if indexed then topics := topics ++ vs else data := data ++ vs
+    if indexed then topics := topics ++ vs else
+      data := data ++ vs
+      parts := parts ++ (← vs.mapM fun w => `(Arg.word $w))
     legacy := legacy && (if i+1 == args.size then !indexed && sol == "uint256"
                          else indexed && sol == "address")
-  unless topics.size ≤ 3 && data.size ≤ 7 do throwErrorAt id "expected ≤3 indexed and ≤7 data words"
+  unless topics.size ≤ 3 && (data.size ≤ 7 || !tails.isEmpty) do throwErrorAt id "expected ≤3 indexed and ≤7 data words"
   let sig := id.getId.getString! ++ "(" ++ String.intercalate "," types.toList ++ ")"
   let digest := ABI.keccak256 (sig.toUTF8.data.toList.map UInt8.toNat)
   let topic := mkIdent (id.getId ++ `topic)
@@ -203,7 +242,9 @@ elab "event! " id:ident args:("(" (&"indexed")? (ident <|> &"from" <|> &"to") " 
   -- A parameter can have the name of the event, which would hide the topic.
   let topic := mkIdent (`_root_ ++ topicName)
   let ts := #[(topic : Term)] ++ topics
-  let body ← bounds.foldrM (fun b (body : Term) => `(Core.req $b [] >>= fun _ => $body)) (← `(logWords [$ts,*] [$data,*]))
+  let body ← if tails.isEmpty then `(logWords [$ts,*] [$data,*]) else `(logBytes [$ts,*] (encoded [$parts,*]))
+  let body ← tails.foldrM (fun first body => first body) body
+  let body ← bounds.foldrM (fun b (body : Term) => `(Core.req $b [] >>= fun _ => $body)) body
   elabCommand (← `(def $send $[($names : $params)]* : Tx Unit := $body))
   expose send
   if legacy then
@@ -246,6 +287,7 @@ private def decoded (ty : String) (w : Ident) : CommandElabM Term := do
   match ty with
   | "uint256" => `(pure $w)
   | "bytes32" => `(pure (⟨($w).val,($w).bound⟩ : Bytes32))
+  | "bytes4" => `(Core.req $((← fits? ty w).get!) [] >>= fun _ => pure (⟨($w).val,($w).bound⟩ : Bytes32))
   | "bool" => within 1 (← `(decide (($w).val = 1)))
   | "address" => within (2^160-1) (← `(Address.ofWord ($w).val))
   | "int256" => `(pure (⟨($w).val,($w).bound⟩ : I256))
@@ -265,7 +307,7 @@ private def decoded (ty : String) (w : Ident) : CommandElabM Term := do
     with is not caught. An answer that is too short or no value of its type
     reverts with empty data. A method without an answer asks first whether
     the account has code. -/
-private def stub (ns : Ident) (sig : TSyntax `str) (view : Bool) (params : Array (Syntax × Ident)) (ret : Ident) :
+private def stub (ns : Ident) (sig : TSyntax `str) (view : Bool) (params : Array (Syntax × Term)) (ret : Ident) :
     CommandElabM Unit := do
   let own := #[mkIdent `callee,mkIdent `ok,mkIdent `fail]
   let mut names : Array Ident := #[]
@@ -273,15 +315,16 @@ private def stub (ns : Ident) (sig : TSyntax `str) (view : Bool) (params : Array
   let mut types := #[]
   let mut words : Array Term := #[]
   let mut bounds := #[]
-  let mut tails : Array Ident := #[]
+  let mut tails := #[]
   let mut parts : Array Term := #[]
   for (x,type) in params do
     let x ← paramName x (own ++ names)
-    if type.getId == `CallBytes then
-      tails := tails.push x
-      parts := parts.push (← `(Arg.ofBytes $x))
-      types := types.push "bytes"
-      kinds := kinds.push (← `(CallBytes))
+    if let some (sol,part,first) ← tailOf? x type then
+      if view && sol == "address[]" then throwErrorAt type "a view method takes no array of addresses: a Query has no loop to test them"
+      tails := tails.push (sol,x,first)
+      parts := parts.push part
+      types := types.push sol
+      kinds := kinds.push type
     else
       let (sol,kind,ws,fit) ← wordsOf x type (narrow := true)
       types := types.push sol
@@ -294,7 +337,10 @@ private def stub (ns : Ident) (sig : TSyntax `str) (view : Bool) (params : Array
   let env ← getEnv
   if let some r := named.filter fun n => (structs.getState env).any (·.1 == n) || (records.getState env).any (·.1 == n) then
     throwErrorAt ret "a method answers with one word or with Unit, not with {r}"
-  let out ← if ret.getId == `Unit then pure none else some <$> field ret
+  let out ← match ret.getId with
+    | `Unit => pure none
+    | `Bytes4 => pure (some ⟨"bytes4","bytes32",4,[],none⟩)
+    | _ => some <$> field ret
   let text := sig.getString
   let name := (text.takeWhile (· != '(')).toString
   let inputs := name ++ "(" ++ String.intercalate "," types.toList ++ ")"
@@ -321,17 +367,17 @@ private def stub (ns : Ident) (sig : TSyntax `str) (view : Bool) (params : Array
     if out.isNone then
       body ← `($(step query ``Query.codeSize ``codeSize) ($(mkIdent `callee)).val >>= fun size =>
         Core.req (decide (size ≠ 0)) [] >>= fun _ => $body)
-    -- One `bytes` at the end is `Tx.forward`, which `forward_eq` says is the same.
+    -- One `bytes` at the end of a call is `Tx.forward`, which `forward_eq` says is the same.
     body ← if tails.isEmpty then `((fun input => $body) (callData $sel [$words,*]))
-      else if tails.size == 1 && tails.back? == names.back? then `(Tx.forward $sel [$words,*] $(tails[0]!) >>= fun input => $body)
-      else do tails.foldrM (fun b (body : Term) => `(liftM (CallArray.bytes $b) >>= fun $b => $body)) (← `((fun input => $body) (bytesOf 4 $sel ++ encoded [$parts,*])))
+      else if let (false,#[("bytes",x,_)],true) := (view,tails,tails.back?.map (·.2.1) == names.back?) then
+        `(Tx.forward $sel [$words,*] $x >>= fun input => $body)
+      else do tails.foldrM (fun (_,_,first) body => first body) (← `((fun input => $body) (bytesOf 4 $sel ++ encoded [$parts,*])))
     bounds.foldrM (fun b (body : Term) => `(Core.req $b [] >>= fun _ => $body)) body
   let answer (query : Bool) (data : Term) : CommandElabM Term := do
     let some f := out | `(pure ())
     let w := mkIdent `w
     `($(step query ``Query.replySize ``replySize) $data >>= fun size => Core.req (decide (32 ≤ size)) [] >>= fun _ =>
       $(step query ``Query.replyWord ``replyWord) $data 0 >>= fun $w => $(← decoded f.sol w))
-  if view && !tails.isEmpty then throwErrorAt sig "a view method takes no bytes"
   let callee := mkIdent `callee
   let direct ← sent view (← `($(step view ``Query.succeed ``succeed) r >>= fun _ => $(← answer view (← `(r.2)))))
   let result ← if view then `(Query $kind) else `(Tx $kind)
@@ -348,11 +394,11 @@ private def stub (ns : Ident) (sig : TSyntax `str) (view : Bool) (params : Array
 
 /-- Methods of a contract that is called, each with its signature, its
     parameters and its answer: `"balanceOf(address)(uint256)" view (who :
-    Address) : U256`. The selector is computed. `CallBytes`
-    sends bytes of the calldata on, and `Unit` is no answer. -/
-elab "interface! " ns:ident " {" methods:(str (&" view")? ("(" (ident <|> &"from" <|> &"to") " : " ident ")")* " : " ident)* "}" : command => do
+    Address) : U256`. The selector is computed. `CallBytes` and `CallArray`
+    send bytes and an array of the calldata on, and `Unit` is no answer. -/
+elab "interface! " ns:ident " {" methods:(str (&" view")? ("(" (ident <|> &"from" <|> &"to") " : " term ")")* " : " ident)* "}" : command => do
   for m in methods do
-    let params := m.raw[2].getArgs.map fun p => (p[1],(⟨p[3]⟩ : Ident))
+    let params := m.raw[2].getArgs.map fun p => (p[1],(⟨p[3]⟩ : Term))
     stub ns ⟨m.raw[0]⟩ (!m.raw[1].isNone) params ⟨m.raw[4]⟩
 
 -- A single dynamic string has a fixed offset, byte length and padded body.

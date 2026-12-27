@@ -12,7 +12,7 @@ storage! Safe {
   ownerCount : U256
 }
 
-/-- The topics of the two events. `event!` takes no `bytes` and no array yet. -/
+/-- The topics of the two events, logged by hand. tests/encode has them by `event!`. -/
 abbrev ANNOUNCED : Nat := 0xdc6bc9ac0bff426ccbc189bf0fdaec2388796599a713b088831b99567bb431ec
 abbrev NOTE : Nat := 0x734e9c84e310847bb199e0aa093edd20dbba1bd5f9c17d2800fba7347e142693
 
