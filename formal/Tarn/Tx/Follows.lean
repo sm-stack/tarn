@@ -11,6 +11,13 @@ import Tarn.Tx.Tidy
 
 namespace Tarn.Tx.DAG
 
+/-- What follows a step that has one way on. -/
+def Flow.rest? : Flow → Option Flow
+  | .branch _ _ _ p | .read _ _ p | .write _ _ _ p | .log _ _ p | .require _ _ p | .method p | .arg _ _ p | .recover _ _ p
+  | .ask _ _ _ p | .look _ _ p | .code _ _ _ p | .create _ _ _ _ p | .reply _ _ p | .loop _ _ p | .alias _ _ p
+  | .built _ _ _ _ _ p => some p
+  | _ => none
+
 /-- `p` with `rest` where it goes on. An arm of a `branch` and a turn of a
     loop end where they did. The marks on the way are left out. -/
 def Flow.splice : Flow → Flow → Flow

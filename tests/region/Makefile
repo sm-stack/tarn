@@ -3,13 +3,14 @@
 #         which calls a contract after its region, the build and Mutants. For
 #         many, where halves of the selectors find what enters it, and bytes,
 #         whose other methods write a buffer, the build. For bytes Mutants too.
+#         For loop, where a method has one, a build under a limit made up here.
 # audit   check, then `tarn audit` of each.
 RUNS ?= 200
 TARN := ../../target/release/tarn
 
-.PHONY: check regen pay many bytes audit
+.PHONY: check regen pay many bytes loop audit
 
-check: regen pay many bytes
+check: regen pay many bytes loop
 	cd formal && lake build +Negative
 	cd formal && lake env lean ../Mutants.lean
 	cd ../.. && cargo test --offline --release -p evmrun --test region -- --ignored
@@ -37,6 +38,19 @@ bytes:
 	test -f bytes/out/Shared.region.graph
 	grep -q '^def asks' bytes/formal/Witness.lean
 	cd bytes/formal && lake env lean ../Mutants.lean
+
+# Within the limit an entry with a loop has no region, and the build says why.
+# Under 500 B, which no other build of it meets, the script that `tarn build`
+# leaves finds one.
+FITTED = cd loop/formal && lake env lean --run .lake/TxExport.lean $(abspath $(TARN)) lean ../out/Witness.graph ../out Witness --verify-ir --runs $(RUNS) --byte-gas 1530
+
+loop:
+	cd loop && ../$(TARN) build --runs $(RUNS) --opt size --no-verify
+	grep -q "region. none: a loop in 0x" loop/out/Witness.trace
+	$(FITTED) --fit 500
+	test -f loop/out/Shared.region.graph
+	cp loop/out/Witness.lean loop/formal/Witness.lean
+	cd loop/formal && lake build +Statements && lake env lean ../Mutants.lean
 
 audit: check
 	$(TARN) audit --summary

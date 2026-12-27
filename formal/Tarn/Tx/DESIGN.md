@@ -2353,13 +2353,17 @@ before it. What else it reads it computes again.
 What it takes:
 
 - One region in an entry, around a `branch`, that at least three places share.
-- No loop anywhere in the entry, and no embedded contract after its code.
+- No loop in the region and no call of it in a loop. `mirror` follows a loop
+  beside the same loop: the words before it and at the end of a turn, one turn,
+  and what comes after. An entry with a loop has this candidate only over the
+  limit. Otherwise the build names the methods with one and stays as it was.
+- No embedded contract after the code of the entry.
 - At most one call of it on each way.
 - At most 16 arguments, the words that it is given.
 
 What is left for phase U4c, and what its absence costs:
 
-- Several regions, and an entry with loops.
+- Several regions, a loop in one, and a call of one in a loop.
 - What is known of the bits of a word, across a call. A block starts with
   nothing known of them, so an address that a test before the call showed to be
   below 2^160 is masked again where a later call needs it. `Regions.forms` has
@@ -2376,7 +2380,8 @@ What is left for phase U4c, and what its absence costs:
 
 [tests/region](../../../tests/region/README.md) has four methods that enter a
 region at three depths. Its Negative file changes the code, the calls, the
-entry and what the witness says of the region.
+entry and what the witness says of the region. In
+[loop](../../../tests/region/README.md) a method enters it after a loop.
 
 See [above](#loops-that-carry-words) for the loops of the reader.
 [Countdown](Countdown.lean) supports one top-level countdown loop of

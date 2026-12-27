@@ -916,7 +916,7 @@ theorem pick_length {f : Nat → Nat} : ∀ n i, (pick f n i).length = n
   | 0,_ => rfl
   | n+1,i => congrArg Nat.succ (pick_length n (i+1))
 
-private theorem map_assign {e : Kernel.Env} {js xs : List Nat} (nd : js.Nodup) (len : js.length = xs.length) :
+theorem map_assign {e : Kernel.Env} {js xs : List Nat} (nd : js.Nodup) (len : js.length = xs.length) :
     js.map (assign e js xs).word = xs := by
   refine List.ext_getElem (by simpa using len) fun i h h' => ?_
   rw [List.getElem_map]
@@ -1328,7 +1328,7 @@ private theorem assign_ok : ∀ js xs {st st' : Seen} {e e'}, js.length = xs.len
     exact assign_ok js xs (Nat.succ.inj l) (fun y hy => w y (List.mem_cons_of_mem _ hy)) first o2
 
 omit ha hb hn hn' in
-private theorem loop_same {h h' : Head} {e e' : Kernel.Env} {body body' : Tail → Tail} {rest rest' : Tail} (s : Own)
+theorem loop_same {h h' : Head} {e e' : Kernel.Env} {body body' : Tail → Tail} {rest rest' : Tail} (s : Own)
     (count : value ga cd e h.count = value gb cd e' h'.count) (init : h.xs.map (value ga cd e) = h'.xs.map (value gb cd e'))
     (turn : ∀ i ys (k k' : List Nat → Own → Run), i < value ga cd e h.count → (∀ ys s, k ys s = k' ys s) → ∀ s,
       body (fun e => k (h.js.map e.word)) (h.env e i ys) s = body' (fun e => k' (h'.js.map e.word)) (h'.env e' i ys) s)
