@@ -639,7 +639,7 @@ pub(super) fn tx(entry: &str, raw: bool, claimed: Claim, fresh: bool) -> Result<
         return Ok(report);
     }
     eprintln!("Replaying every proof in a fresh kernel. This may take a minute or more.");
-    lake(&["env", "leanchecker", "--fresh", "Statements"])?;
+    replay::every(&report)?;
     let hashes = library_hashes(&core, pins::TX)?;
     for (name, digest) in &hashes {
         println!("  {name} SHA-256 {digest}");

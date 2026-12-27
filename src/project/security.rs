@@ -528,7 +528,8 @@ fn tx_probe_runs_nothing_of_the_project() {
     let log = tarn(root, &["audit"], false);
     assert!(log.contains("prohibited Lean token init") && !log.contains(forged), "{log}");
     assert!(Command::new("lake").args(["build", "+Main"]).current_dir(root.join("formal")).status().unwrap().success());
-    let probe = include_str!("TxProbe.lean").replace("-- @INSTANCES@\n", include_str!("Instances.lean"));
+    let probe = include_str!("TxProbe.lean").replace("-- @INSTANCES@\n", include_str!("Instances.lean"))
+        .replace("-- @APART@\n", include_str!("Apart.lean"));
     let report = lean(&format!("{probe}\n#eval (TxProbe.inspect `Main : IO Unit)\n#eval IO.println \"probed\"\n"));
     assert!(report.contains("probed") && !report.contains(forged), "{report}");
     let direct = lean("import Main\n");
@@ -835,6 +836,53 @@ fn audit_takes_a_context_of_its_own_call_alone() {
                 "{source}\n{}", said[i]),
         }
     }
+}
+
+/// An object may say of a type what the kernel would not. One replay of all
+/// takes the type that the kernel makes, and a module by itself the one that
+/// its import has, so the audit asks for the first where the two differ.
+#[test]
+fn a_type_that_the_kernel_makes_otherwise_is_replayed_with_all() {
+    // Arrange: types of every kind, and two objects that lie about one.
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    fs::copy("formal/lean-toolchain", dir.join("lean-toolchain")).unwrap();
+    let run = |program: &str, args: &[&str]| {
+        let out = Command::new(program).args(args).current_dir(dir).env("LEAN_PATH", dir).output().unwrap();
+        (out.status.success(), String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr))
+    };
+    let compile = |name: &str, source: &str| {
+        fs::write(dir.join(format!("{name}.lean")), source).unwrap();
+        let (built, log) = run("lean", &["-o", &format!("{name}.olean"), &format!("{name}.lean")]);
+        assert!(built, "{log}");
+    };
+    compile("Honest", "inductive Loop | mk (next : Nat → Loop)\ninductive Two | a | b\ninductive Tree (α : Type) | node (x : α) (all : List (Tree α))\n\
+        structure Pair (α : Type u) (β : Type v) where\n  one : α\n  two : β\n\
+        inductive Vec (α : Type) : Nat → Type | nil : Vec α 0 | cons (x : α) (xs : Vec α n) : Vec α (n+1)\n\
+        mutual\ninductive Even : Nat → Prop | zero : Even 0 | next : Odd n → Even (n+1)\n\
+        inductive Odd : Nat → Prop | next : Even n → Odd (n+1)\nend\n\
+        class Named (α : Type) where name : α → String\nunsafe inductive Bad | mk (f : Bad → Nat)\n");
+    let change = |name: &str, constant: &str| compile("Change", &format!("import Lean\nopen Lean\n#eval show IO Unit from do\n  \
+        let (data,_) ← readModuleData \"Honest.olean\"\n  \
+        saveModuleData \"{name}.olean\" `{name} {{ data with constants := data.constants.map fun c => match c with\n    \
+        | .inductInfo t => if t.name == `Loop then {constant} else c\n    | c => c }}\n"));
+    change("Flag", ".inductInfo { t with isRec := false }");
+    change("Quot", ".quotInfo { t.toConstantVal with kind := .type }");
+    // Where Loop is not recursive the kernel takes it for a structure.
+    for name in ["Honest", "Flag"] { compile(&format!("Over{name}"), &format!("import {name}\ntheorem fine : 1 + 1 = 2 := rfl\n")); }
+
+    // Act
+    fs::write(dir.join("Ask.lean"), format!("import Lean\n{}\nopen Lean\n#eval show IO Unit from do\n  \
+        for m in [`Honest, `Flag, `Quot] do\n    let env ← importModules #[{{ module := m }}] {{}}\n    \
+        IO.println ((Apart.why env (Array.range env.header.moduleNames.size)).getD \"apart\")\n", include_str!("Apart.lean"))).unwrap();
+    let (asked, said) = run("lean", &["Ask.lean"]);
+
+    // Assert
+    assert!(asked, "{said}");
+    assert_eq!(said.lines().collect::<Vec<_>>(), ["apart", "the kernel makes another Loop than Flag has", "Quot has a constant of Quot, Loop"]);
+    // leanchecker alone says nothing of it.
+    let (taken, log) = run("leanchecker", &["Flag"]);
+    assert!(taken, "{log}");
 }
 
 /// The printed terms are those of the macros, and what this contract does.
@@ -1412,6 +1460,41 @@ fn an_object_that_was_not_compiled_from_the_source_is_not_audited() {
     plant();
     let log = tarn(&formal, &["audit", "--tx", "dispatch", "0x5f5ff3", "--raw-entry"], false);
     assert!(log.contains("Statements.lean") && !log.contains("fresh Tx replay passed"), "{log}");
+}
+
+/// An audit keeps the generated modules and Statements and replays each in a
+/// process of its own. A proof in one of them that the kernel never saw is
+/// refused there, though Lake and the probe take the object.
+#[test]
+fn a_proof_that_the_kernel_did_not_check_is_refused_in_each_kept_module() {
+    // Arrange
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let tmp = tx_statements(ENDS, "import Witness", ENDS_PROOF);
+    let root = tmp.path();
+    let formal = root.join("formal");
+    fs::write(formal.join("Witness.lean"), format!("{}\ntheorem Verified.small : 1 < 2 := by decide\n",
+        fs::read_to_string(formal.join("Witness.lean")).unwrap())).unwrap();
+    tarn(root, &["build", "--proof-only"], true);
+    let object = |module: &str| formal.join(format!(".lake/build/lib/lean/{module}.olean"));
+    for (module, theorem) in [("Witness", "Verified.small"), ("Statements", "Verified.bytecode")] {
+        let honest = fs::read(object(module)).unwrap();
+        // The same statement, for another reason.
+        fs::write(formal.join(".lake/Forge.lean"), format!("import Lean\nopen Lean\n#eval show IO Unit from do\n  \
+            let (data,_) ← readModuleData {path:?}\n  \
+            saveModuleData {path:?} `{module} {{ data with constants := data.constants.map fun c => match c with\n    \
+            | .thmInfo t => if t.name == `{theorem} then .thmInfo {{ t with value := mkConst ``True.intro }} else c\n    | c => c }}\n",
+            path = object(module).display().to_string())).unwrap();
+        let out = Command::new("lake").args(["env", "lean", ".lake/Forge.lean"]).current_dir(&formal).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
+        assert_ne!(fs::read(object(module)).unwrap(), honest);
+
+        // Act
+        let log = tarn(root, &["audit"], false);
+
+        // Assert
+        assert!(log.contains(&format!("leanchecker found a problem in {module}")) && !log.contains("fresh Tx replay passed"), "{log}");
+        fs::write(object(module), honest).unwrap();
+    }
 }
 
 /// An initializer that says that it ran. Lean runs one of a module as soon as

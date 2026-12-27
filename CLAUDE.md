@@ -356,7 +356,10 @@ instances. Fifteen files of `Tx/` are also scanned for prohibited tokens, as
 said [above](#trust-boundary). The transitive `Tarn.Tx.Dispatch` guard has no proof-directory
 exception. Audit scans all project Lean sources under `formal/` outside
 Lake's build directory, enforces reserved module roots, compares the
-runtime to the kernel theorem and runs fresh replay of Statements.
+runtime to the kernel theorem and replays every proof below Statements: Main
+with its imports in a fresh kernel, then each other module in a process of its
+own (`replay.rs`). Where a compiled file could make that weaker than one fresh
+replay of all, it runs that one.
 Audit also checks the actual imports of Main against the scanned project,
 the toolchain's Init, Std and Lean modules, and the selected Tarn checkout.
 With `--ethlib` it checks those of the module it writes and of the Spec that
