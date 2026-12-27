@@ -76,6 +76,13 @@ pub(super) struct TxProject {
     allow_oversize: bool,
 }
 
+impl TxProject {
+    /// What a deployed byte costs where layouts are compared.
+    pub(super) fn price(&self) -> String {
+        closure::price(&format!("{:?}", self.fork), self.fork.byte_gas(), "`fork` of Tarn.toml")
+    }
+}
+
 pub(super) fn manifest() -> Result<Option<TxProject>> {
     let Some(path) = ["Tarn.toml", "tarn.toml"]
         .into_iter()

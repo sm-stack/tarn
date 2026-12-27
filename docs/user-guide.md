@@ -909,6 +909,19 @@ toolchain other than the library's. `lean-toolchain` has to name the pinned
 Lean for every claim. It replays no proof, which a plain
 `tarn audit` does for the theorems listed in `Tarn.toml`.
 
+The report starts with what you grant when you use the theorem:
+
+| Row | What it says |
+| --- | --- |
+| `for every`, `premise` | What stands before the last arrow of the statement. One inside a definition is not opened |
+| `code` | The code that a premise gives an account, such as a ROM, a satellite or the runtime with its immutables. Bytes written in the statement come with their SHA-256, to compare with the deployed ones |
+| `machine` | Whether the statement is about `Tarn.EVM`, the model that runs bytecode |
+| `fork` | The fork of EthLib that a theorem of the bridge is at. One that only a definition under it names, such as the fork from which a rule holds, says so |
+| `price fork` | The price of a deployed byte that ranked the layouts. No theorem depends on it, and it is not the fork of the bridge |
+| `axioms` | All that the proof rests on, judged at the end of the report |
+
+All rows but `price fork` are read from the compiled theorem.
+
 The **Safety notes (unchecked & wrapping)** section points to source
 locations for `unchecked do`, wrapping `Word` uses, wrapping operators and
 unchecked reads.

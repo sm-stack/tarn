@@ -1,12 +1,16 @@
 //! `audit --claim`: what a theorem says and what its proof rests on.
 //!
-//! The first section is for a person. It lists every definition that the
+//! The first section sums up what a reader has to grant: the premises, the
+//! code they give an account, the fork and the axioms. All but the price of a
+//! byte is read from the compiled theorem and not from a source or a manifest.
+//!
+//! The second one is for a person too. It lists every definition that the
 //! statement reaches, so that none can hide behind another, and marks those
-//! that no pin covers. The second one is judged: an axiom outside the allowed
+//! that no pin covers. The last one is judged: an axiom outside the allowed
 //! set is an error. Under a compiler claim or `--strict-axioms` so is a pinned
 //! module that was edited, wherever it is imported, a definition of the
 //! library in the statement that no pin covers, and another toolchain than the
-//! library's. Neither section replays a proof, as a plain `audit` does.
+//! library's. No section replays a proof, as a plain `audit` does.
 use super::{doctor::PIN, *};
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeSet, fmt::Write};
@@ -15,6 +19,8 @@ const USAGE: &str = "expected audit --claim <Module.theorem> [--strict-axioms]";
 
 const STRICT: &[&str] = &["propext", "Quot.sound"];
 const CHOICE: &str = "Classical.choice";
+/// The type of a fork in EthLib.
+const FORK: &str = "EthLib.Base.Fork";
 
 pub(super) struct Request {
     name: String,
@@ -64,10 +70,58 @@ struct Module {
     core: bool,
 }
 
+/// Bytes that the statement writes as a number, `Tarn.bytesOf length number`.
+#[derive(Deserialize)]
+struct Literal {
+    length: usize,
+    /// In hexadecimal.
+    number: String,
+}
+
+#[derive(Deserialize)]
+struct Piece {
+    text: String,
+    bytes: Option<Literal>,
+}
+
+/// A premise `chain.codeAt addr = code`.
+#[derive(Deserialize)]
+struct Code {
+    /// The address, if it is a number.
+    hex: Option<String>,
+    at: String,
+    /// What `++` puts together.
+    parts: Vec<Piece>,
+}
+
+#[derive(Deserialize)]
+struct Binder {
+    name: String,
+    #[serde(rename = "type")]
+    of: String,
+    premise: bool,
+    /// Whether the type says `codeAt` itself.
+    names: bool,
+    /// The definition under a premise that says it instead.
+    opens: Option<String>,
+    code: Option<Code>,
+}
+
+/// The statement up to its last arrow, and what it concludes.
+#[derive(Default, Deserialize)]
+struct Said {
+    binders: Vec<Binder>,
+    head: Option<String>,
+    names: bool,
+}
+
 #[derive(Deserialize)]
 struct Report {
     claim: Constant,
     statement: String,
+    said: Said,
+    /// Each fork of EthLib that the statement is at, and what says so.
+    forks: Vec<(String, String)>,
     modules: Vec<Module>,
     closure: Vec<Constant>,
     axioms: Vec<Constant>,
@@ -211,6 +265,87 @@ fn wrapped(out: &mut String, indent: &str, names: impl Iterator<Item = String>) 
     }
 }
 
+/// The line on the price of a byte. No theorem has a price in it.
+pub(super) fn price(fork: &str, gas: u64, from: &str) -> String {
+    format!("{fork}, {gas} gas for a deployed byte ({from}). It ranks layouts and is no part of the claim")
+}
+
+impl Piece {
+    fn shown(&self) -> String {
+        let Some(Literal { length, number }) = &self.bytes else { return self.text.clone() };
+        // As `bytesOf` does: the low bytes of the number, zeros in front.
+        let digits = format!("{number:0>width$}", width = 2 * length);
+        let code = bytes(&digits[digits.len() - 2 * length..]).expect("hexadecimal digits");
+        format!("{} ({length} bytes, SHA-256 {:x})", self.text, Sha256::digest(code))
+    }
+}
+
+/// One line of at most `most` characters.
+fn brief(text: &str, most: usize) -> String {
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    match line.char_indices().nth(most) {
+        Some((at, _)) => format!("{} ... ({} characters)", &line[..at], line.chars().count()),
+        None => line,
+    }
+}
+
+fn assumptions(report: &Report, price: &str) -> String {
+    let mut out = String::from("assumptions (what a reader grants, from the type of the compiled theorem)\n");
+    let mut row = |head: &str, text: &str| writeln!(out, "  {head:<11} {text}").unwrap();
+    let said = &report.said;
+    for b in &said.binders {
+        row(if b.premise { "premise" } else { "for every" }, &format!("{} : {}", b.name, brief(&b.of, 160)));
+    }
+    row("concludes", said.head.as_deref().unwrap_or("a term with no constant at its head"));
+
+    let mut known = false;
+    for b in said.binders.iter().filter(|b| b.names || b.opens.is_some()) {
+        known = true;
+        let text = match (&b.code, &b.opens) {
+            (Some(c), _) => {
+                let at = c.hex.as_ref().map_or_else(|| c.at.clone(), |hex| format!("0x{hex:0>40}"));
+                let parts: Vec<_> = c.parts.iter().map(Piece::shown).collect();
+                format!("at {at}: {}, by {}", parts.join(" ++ "), b.name)
+            }
+            (None, Some(by)) => format!("{} says something of codeAt in {by}. Read that definition", b.name),
+            (None, None) => format!("{} says something else of codeAt than one code at one address. Read it", b.name),
+        };
+        row("code", &text);
+    }
+    if said.names {
+        row("code", "the conclusion says something of codeAt itself. Read it");
+    } else if !known {
+        row("code", "no premise says anything of codeAt");
+    }
+
+    let reached = |name: &str| report.closure.iter().any(|c| c.name == name);
+    row("machine", if reached("Tarn.EVM.Runs") {
+        "Tarn.EVM, which has no gas and names no fork"
+    } else {
+        "not Tarn.EVM: the statement does not reach Tarn.EVM.Runs"
+    });
+    for (fork, by) in &report.forks {
+        let title = if fork == "fusaka" { " (Osaka)" } else { "" };
+        // A definition may be at a fork, or name one from which a rule holds.
+        let whose = if *by == report.claim.name { "given by the statement itself".into() } else { format!("named by {by}, a definition under the statement") };
+        row("fork", &format!("{fork}{title} of EthLib, {whose}"));
+    }
+    let any: Vec<_> = said.binders.iter().filter(|b| b.of == FORK).map(|b| &*b.name).collect();
+    if !any.is_empty() {
+        row("fork", &format!("any of EthLib that the premises allow: {}", any.join(", ")));
+    } else if report.forks.is_empty() {
+        row("fork", if reached(FORK) { "none given, though the statement reaches the forks of EthLib" } else { "none: the statement reaches no fork of EthLib" });
+    }
+    row("price fork", price);
+
+    let order = |c: &&Constant| STRICT.iter().chain([&CHOICE]).position(|n| *n == c.name).unwrap_or(usize::MAX);
+    let mut names: Vec<_> = report.axioms.iter().collect();
+    names.sort_by_key(order);
+    row("axioms", &format!("[{}]", names.iter().map(|c| &*c.name).collect::<Vec<_>>().join(", ")));
+    out.push_str("  A premise inside a definition is not listed here. The closure has every definition.\n");
+    out
+}
+
 fn closure(report: &Report, sources: &[Option<Source>], main: Option<&Embedded>) -> String {
     let mut out = String::from("closure (what the statement says: its type, every definition and instance under it, no proof)\n");
     for line in report.statement.lines() {
@@ -331,9 +466,10 @@ fn axioms(report: &Report, strict: bool) -> (String, Option<String>) {
 
 impl Request {
     /// In a Lake package. `root` is where shown paths start and `main` the
-    /// embedded Main of a stateless project. `cleared` is whether Lake had to
-    /// compile the modules of the project again.
-    fn run(&self, root: &Path, main: Option<&Embedded>, cleared: bool) -> Result<()> {
+    /// embedded Main of a stateless project. `price` is the line on the price
+    /// of a byte. `cleared` is whether Lake had to compile the modules of the
+    /// project again.
+    fn run(&self, root: &Path, main: Option<&Embedded>, price: &str, cleared: bool) -> Result<()> {
         let root = root.canonicalize()?;
         // elan takes the nearest one, and fetches and runs what it names.
         let here = env::current_dir()?;
@@ -390,6 +526,7 @@ impl Request {
         }
         let at = sources[report.claim.module].as_ref().map_or("Lean".into(), |s| place(&report.claim, s, main));
         println!("Claim {}  {at}\n{active}\n", report.claim.name);
+        println!("{}", assumptions(&report, price));
         println!("{}", closure(&report, &sources, main));
         let (section, edited) = imported(&report, &sources);
         println!("{section}");
@@ -424,10 +561,10 @@ impl Request {
             } else {
                 objects::clear(Path::new("."), &[])?;
             }
-            return self.run(Path::new(".."), None, true);
+            return self.run(Path::new(".."), None, &project.price(), true);
         }
         if !["Tarn.toml", "tarn.toml"].iter().any(|p| Path::new(p).is_file()) {
-            return self.run(Path::new("."), None, false);
+            return self.run(Path::new("."), None, "none: there is no Tarn.toml here", false);
         }
         let p = Project::open()?;
         p.ensure_formal()?;
@@ -439,7 +576,8 @@ impl Request {
             return Err("there is no compiler claim yet. Run tarn build first".into());
         }
         let main = Embedded { module: "Export", offset: export_offset(), lines: read_lines(Path::new("../src/Main.lean"))? };
-        self.run(Path::new(".."), Some(&main), false)
+        let price = price("Osaka", tarn::codegen::OSAKA_BYTE, "of every stateless project");
+        self.run(Path::new(".."), Some(&main), &price, false)
     }
 }
 
@@ -509,6 +647,59 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_assumptions_say_each_premise_code_fork_and_axiom() {
+        let at = |name: &str, kind: &str| serde_json::json!({ "name": name, "kind": kind, "via": "f", "lines": null, "module": 0 });
+        let binder = |name: &str, premise: bool, names: bool, opens: Option<&str>, code: serde_json::Value| serde_json::json!(
+            { "name": name, "type": "A\n  B", "premise": premise, "names": names, "opens": opens, "code": code });
+        let literal = |length: usize, number: &str| serde_json::json!({ "text": "bytesOf", "bytes": { "length": length, "number": number } });
+        let mut json = serde_json::json!({
+            "claim": at("f", "theorem"), "statement": "", "modules": [], "closure": [at("Tarn.EVM.Runs", "def")],
+            "axioms": [at("Classical.choice", "axiom"), at("own", "axiom"), at("Quot.sound", "axiom"), at("propext", "axiom")],
+            "said": { "head": "Tarn.EVM.Runs", "names": false, "binders": [
+                binder("cd", false, false, None, serde_json::Value::Null),
+                binder("pin", true, true, None, serde_json::json!({ "hex": "a1", "at": "161",
+                    "parts": [literal(3, "102"), { "text": "data", "bytes": null }] })),
+                binder("cut", true, true, None, serde_json::json!({ "hex": null, "at": "cd.self", "parts": [literal(1, "102")] })),
+                binder("odd", true, true, None, serde_json::Value::Null),
+                binder("deep", true, false, Some("Setup"), serde_json::Value::Null),
+            ] },
+            "forks": [["fusaka", "f"], ["glamsterdam", "Good"]],
+        });
+        let say = |json: &serde_json::Value| assumptions(&serde_json::from_value(json.clone()).unwrap(), "P");
+        let hash = |code: &[u8]| format!("{:x}", Sha256::digest(code));
+
+        let said = say(&json);
+        for line in [
+            "  for every   cd : A B",
+            "  premise     pin : A B",
+            "  concludes   Tarn.EVM.Runs",
+            &format!("  code        at 0x{:0>40}: bytesOf (3 bytes, SHA-256 {}) ++ data, by pin", "a1", hash(&[0, 1, 2])),
+            &format!("  code        at cd.self: bytesOf (1 bytes, SHA-256 {}), by cut", hash(&[2])),
+            "  code        odd says something else of codeAt than one code at one address. Read it",
+            "  code        deep says something of codeAt in Setup. Read that definition",
+            "  machine     Tarn.EVM, which has no gas and names no fork",
+            "  fork        fusaka (Osaka) of EthLib, given by the statement itself",
+            "  fork        glamsterdam of EthLib, named by Good, a definition under the statement",
+            "  price fork  P",
+            "  axioms      [propext, Quot.sound, Classical.choice, own]",
+        ] {
+            assert!(said.lines().any(|l| l == line), "{line}\n{said}");
+        }
+
+        json["said"] = serde_json::json!({ "head": null, "names": true, "binders": [
+            { "name": "fork", "type": FORK, "premise": false, "names": false, "opens": null, "code": null }] });
+        (json["forks"], json["closure"], json["axioms"]) = (serde_json::json!([]), serde_json::json!([at(FORK, "inductive")]), serde_json::json!([]));
+        let said = say(&json);
+        for part in ["the conclusion says something of codeAt", "not Tarn.EVM", "any of EthLib that the premises allow: fork", "  axioms      []\n"] {
+            assert!(said.contains(part), "{part}\n{said}");
+        }
+        json["said"] = serde_json::json!({ "head": "Eq", "names": false, "binders": [] });
+        assert!(say(&json).contains("  code        no premise says") && say(&json).contains("none given, though"));
+        json["closure"] = serde_json::json!([]);
+        assert!(say(&json).contains("the statement reaches no fork of EthLib"));
+    }
+
     // Lean 4.36 gives each `native_decide` an axiom of its own and has none of
     // the older names, so the allowed set decides and not a list of bad ones.
     // An allowed name counts only for the toolchain's own axiom.
@@ -517,6 +708,8 @@ mod tests {
         let report = |name: &str, core| Report {
             claim: Constant { name: "f".into(), kind: "theorem".into(), via: String::new(), lines: None, module: 0 },
             statement: String::new(),
+            said: Said::default(),
+            forks: vec![],
             modules: vec![Module { name: "Init.Core".into(), olean: PathBuf::new(), core }],
             closure: vec![],
             axioms: vec![Constant { name: name.into(), kind: "axiom".into(), via: "f".into(), lines: None, module: 0 }],

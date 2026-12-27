@@ -102,6 +102,120 @@ def resolve (claims : List (Name × List Name)) : CoreM (Environment × TheoremV
   | [] => throwError "no theorem of that name in {claims.map (·.1)}"
   | many => throwError "the name can stand for each of {many.map fun (_, m, c) => (m, c.name)}"
 
+/-- Whether `e` is `f` of `arity` arguments whose last or, for an operator,
+    fourth is an instance of Lean's own. With another one it may mean anything
+    and is shown as it is. -/
+def usual (env : Environment) (e : Expr) (f : Name) (arity : Nat) : Bool :=
+  e.isAppOfArity f arity && e.getAppArgs[min 3 (arity - 1)]!.getUsedConstants.all fun n =>
+    (env.getModuleIdxFor? n).any fun i => env.header.moduleNames[i.toNat]!.getRoot == `Init
+
+def number? (env : Environment) (e : Expr) : Option Nat :=
+  e.rawNatLit? <|> if usual env e ``OfNat.ofNat 3 then e.nat? else none
+
+/-- The bytes that `e` stands for, if it is `Tarn.bytesOf` of two literals or a
+    constant defined as that. An irreducible one is opened too. -/
+partial def bytes? (env : Environment) (e : Expr) : Option (Nat × Nat) :=
+  match e.consumeMData with
+  | .const n _ => (env.find? n).bind (·.value?) |>.bind (bytes? env)
+  | e => if e.isAppOfArity `Tarn.bytesOf 2 then
+      return (← number? env e.appFn!.appArg!, ← number? env e.appArg!) else none
+
+/-- The terms that `++` puts one after another. -/
+partial def pieces (env : Environment) (e : Expr) : List Expr :=
+  if usual env e ``HAppend.hAppend 6 then pieces env e.appFn!.appArg! ++ pieces env e.appArg! else [e]
+
+/-- An address as its source writes it. The notation of the package is not
+    loaded, and `%` and `^` are what an address is made with. -/
+partial def address (env : Environment) (e : Expr) : MetaM String := do
+  let infix_ (op : String) := return s!"{← address env e.appFn!.appArg!} {op} {← address env e.appArg!}"
+  if usual env e ``HMod.hMod 6 then infix_ "%"
+  else if usual env e ``HPow.hPow 6 then infix_ "^"
+  else toString <$> ppExpr e
+
+/-- `chain.codeAt addr = code`, as the address and the pieces of the code. -/
+def codeOf (env : Environment) (type : Expr) : MetaM (Option Json) := do
+  let some (_, l, r) := type.consumeMData.eq? | return none
+  unless l.isAppOfArity `Tarn.Chain.codeAt 2 do return none
+  let parts ← (pieces env r).mapM fun e => do
+    let known := (bytes? env e).map fun (len, n) =>
+      Json.mkObj [("length", toJson len), ("number", toJson (String.ofList (Nat.toDigits 16 n)))]
+    let text ← if e.isConst || known.isNone then toString <$> ppExpr e else pure "bytesOf"
+    return Json.mkObj [("text", toJson text), ("bytes", toJson known)]
+  let addr := l.appArg!
+  let hex := (number? env addr).map fun n => String.ofList (Nat.toDigits 16 n)
+  return Json.mkObj [("hex", toJson hex), ("at", toJson (← address env addr)), ("parts", toJson parts)]
+
+/-- What stands before the last arrow of the statement, one entry a binder.
+    `names` is whether a premise says `codeAt` itself, and `opens` the constant
+    that does where only a definition under the premise says it. -/
+def binders (env : Environment) (type : Expr) : MetaM Json :=
+  forallTelescope type fun xs body => do
+    let says (e : Expr) := e.getUsedConstants.contains `Tarn.Chain.codeAt
+    let mut out := #[]
+    for x in xs do
+      let decl ← x.fvarId!.getDecl
+      let premise ← isProp decl.type
+      let names := says decl.type
+      let mut opens := none
+      if premise && !names then
+        let under ← walk env reads decl.userName decl.type.getUsedConstants
+        opens := (under.find? fun (c, _) => c.name == `Tarn.Chain.codeAt).map fun (_, by_) => shown by_
+      let code ← if premise then codeOf env decl.type else pure none
+      out := out.push (Json.mkObj [("name", toJson (toString (← ppExpr x))), ("type", toJson (toString (← ppExpr decl.type))),
+        ("premise", toJson premise), ("names", toJson names), ("opens", toJson opens), ("code", toJson code)])
+    let head := body.getAppFn.constName?.map shown
+    return Json.mkObj [("binders", toJson out), ("head", toJson head), ("names", toJson (says body))]
+
+/-- The forks of EthLib that the statement names: what it, or a definition
+    outside of EthLib under it, gives a parameter of type `Fork`. A comparison
+    of two forks is a constant of the file that defines them and does not
+    count. Each comes with where it was found first, the statement before all
+    others. -/
+partial def forks (env : Environment) (root : Name) (type : Expr) : MetaM (Array (String × String)) := do
+  let fork := `EthLib.Base.Fork
+  unless env.contains fork do return #[]
+  let outside (n : Name) := match env.getModuleIdxFor? n with
+    | some i => ![`EthLib, `Init, `Std, `Lean].contains env.header.moduleNames[i.toNat]!.getRoot
+    | none => false
+  let next (c : ConstantInfo) := if outside c.name then reads c else #[]
+  let under ← walk env next root type.getUsedConstants
+  let mut found := #[]
+  let exprs := under.foldl (init := #[(root, type)]) fun all (c, _) =>
+    if outside c.name then
+      let value := match c with | .thmInfo _ => none | c => c.value? (allowOpaque := true)
+      (all.push (c.name, c.type)) ++ (value.map ((c.name, ·))).toArray
+    else all
+  for (at_, e) in exprs do
+    let ((_, args), _) ← (go fork e).run #[] |>.run {}
+    for a in args do
+      let a ← whnf a
+      let text := match a.constName? with
+        | some n => if n.getPrefix == fork then n.getString! else n.toString
+        | none => toString a
+      unless found.any (·.1 == text) do found := found.push (text, shown at_)
+  return found
+where
+  /-- The closed arguments of type `fork` in `e`, each subterm looked at once. -/
+  go (fork : Name) (e : Expr) : StateT (Array Expr) (StateT ExprSet MetaM) Unit := do
+    if (← getThe ExprSet).contains e then return
+    modifyThe ExprSet (·.insert e)
+    match e with
+    | .app .. =>
+      let env ← getEnv
+      let c? := e.getAppFn.constName?.bind env.find?
+      if let some c := c?.filter fun c => env.getModuleIdxFor? c.name != env.getModuleIdxFor? fork then
+        let mut type := c.type
+        for a in e.getAppArgs do
+          let .forallE _ d b _ := type | break
+          if d.consumeTypeAnnotations.isConstOf fork && !a.hasLooseBVars then modify (·.push a)
+          type := b
+      go fork e.getAppFn
+      for a in e.getAppArgs do go fork a
+    | .lam _ d b _ | .forallE _ d b _ => go fork d; go fork b
+    | .letE _ t v b _ => go fork t; go fork v; go fork b
+    | .mdata _ e | .proj _ _ e => go fork e
+    | _ => return
+
 def run (claims : List (Name × List Name)) : MetaM Unit := do
   let (env, thm) ← resolve claims
   let classes := classes env
@@ -114,8 +228,11 @@ def run (claims : List (Name × List Name)) : MetaM Unit := do
     let core := [`Init, `Std, `Lean].contains m.getRoot && path == modToFilePath lib m "olean"
     modules := modules.push (Json.mkObj [("name", toJson m.toString), ("olean", toJson path.toString), ("core", toJson core)])
   let statement ← withEnv env <| withOptions (Std.Format.format.width.set · 100) do return toString (← ppExpr thm.type)
+  let (said, at_) ← withEnv env <| withOptions (Std.Format.format.width.set · 100) do
+    return (← binders env thm.type, ← forks env thm.name thm.type)
   let rows (cs : Array (ConstantInfo × Name)) := cs.mapM fun (c, by_) => row env classes c by_
   let report := Json.mkObj [("claim", ← row env classes (.thmInfo thm) .anonymous), ("statement", toJson statement),
+    ("said", said), ("forks", toJson (at_.map fun (fork, by_) => #[fork, by_])),
     ("modules", toJson modules), ("closure", toJson (← rows closure)),
     ("axioms", toJson (← rows (proof.filter (·.1 matches .axiomInfo _))))]
   IO.println s!"Claim {report.compress}"
