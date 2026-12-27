@@ -1288,7 +1288,23 @@ theorem Here.on {code : List Nat} {m m' : Tarn.Machine} {i : Tarn.Instr} {n : Na
 /-- The accounts that a chain knows, by the word that names them. -/
 def knows (ch : Chain) (v : Nat) : Bool := !(ch.codeAt (v % 2^160)).isEmpty
 
-theorem served_of_copies (ch : Chain) (sat : ∀ a, copiesKnown (knows ch) (ch.codeAt a) = true) :
+/-- STOP has no stock rule, so code that starts with it takes no step. -/
+theorem served_of_stop {code : List Nat} (first : code.headD 0 = 0) (cd : Call) :
+    ∀ n, Served cd code n ⟨0,[],fun _ => 0⟩
+  | 0 => trivial
+  | n+1 => by
+    have none_ : Tarn.decode (Tarn.drop 0 code) = none := by
+      cases code with
+      | nil => rfl
+      | cons op rest => cases first; rfl
+    refine ⟨fun _ d => (nomatch none_.symm.trans d),?_⟩
+    unfold Tarn.step
+    rw [none_]
+    trivial
+
+/-- The pass over a code, or its first byte, says that a call of it is `Served`. -/
+theorem served_of_copies (ch : Chain)
+    (sat : ∀ a, copiesKnown (knows ch) (ch.codeAt a) = true ∨ (ch.codeAt a).headD 0 = 0) :
     ∀ (n : Nat) (cd : Call) (code : List Nat) (m : Tarn.Machine), cd.chain = ch →
     copiesKnown (knows ch) code = true → Here (knows ch) code m → Served cd code n m
   | 0, _, _, _, _, _, _ => trivial
@@ -1322,10 +1338,12 @@ theorem served_of_copies (ch : Chain) (sat : ∀ a, copiesKnown (knows ch) (ch.c
         · rename_i i l d
           obtain ⟨⟨a,rfl⟩,same⟩ := invokes s
           obtain ⟨rfl,back⟩ := calls_back s
-          refine ⟨served_of_copies ch sat n input _ _ (same.trans chain) (by rw [chain]; exact sat a)
-            ⟨false,by rw [chain]; exact sat a,nofun⟩,fun out _ => ?_⟩
-          exact served_of_copies ch sat n cd code (k out) chain ok
-            (here.on ok d (.inr ⟨back out,nofun,nofun,nofun,nofun⟩))
+          refine ⟨?_,fun out _ => served_of_copies ch sat n cd code (k out) chain ok
+            (here.on ok d (.inr ⟨back out,nofun,nofun,nofun,nofun⟩))⟩
+          rw [chain]
+          rcases sat a with scan | first
+          · exact served_of_copies ch sat n input _ _ (same.trans chain) scan ⟨false,scan,nofun⟩
+          · exact served_of_stop first input n
         · cases s
 
 /-- `Action.Moves` for the stock machine. -/
@@ -1442,8 +1460,8 @@ theorem Pins.found (l : Pins) (a : Nat) : l.codeAt a = [] ∨ (a,l.codeAt a) ∈
     each, since the kernel keeps what it computes in one. On the chain of the bundle alone the run is `Served`,
     and both machines keep it on the chain of the call. A stock run has one
     outcome, so what `F` reads of the chain does not matter. -/
-theorem runs_of_pins {code : List Nat} {F : Call → Outcome} (l : Pins)
-    (root : copiesKnown l.has code = true) (sats : ∀ p ∈ l, copiesKnown l.has p.2 = true)
+theorem runs_of_bundle {code : List Nat} {F : Call → Outcome} (l : Pins)
+    (root : copiesKnown l.has code = true) (sats : ∀ p ∈ l, copiesKnown l.has p.2 = true ∨ p.2.headD 0 = 0)
     (stock : ∀ cd : Call, (∀ p ∈ l, cd.chain.codeAt p.1 = p.2) → Tarn.Runs cd code (F cd))
     (cd : TxCall) (pins : ∀ p ∈ l, cd.chain.codeAt p.1 = p.2) (own : Own) :
     Runs cd own code (ended own (F cd.toCall)) := by
@@ -1462,9 +1480,9 @@ theorem runs_of_pins {code : List Nat} {F : Call → Outcome} (l : Pins)
     have e : q.1 = p.1 := Nat.eq_of_beq_eq_true (List.find?_some (p := fun q : Nat × List Nat => q.1 == p.1) f)
     rw [Pins.codeAt,f]
     exact (pins q (List.mem_of_find?_eq_some f)).symm.trans ((congrArg _ e).trans (pins p mem))
-  have sat (a : Nat) : copiesKnown (knows (l.on cd.chain)) (l.codeAt a) = true := by
+  have sat (a : Nat) : copiesKnown (knows (l.on cd.chain)) (l.codeAt a) = true ∨ (l.codeAt a).headD 0 = 0 := by
     rcases l.found a with none | mem
-    · rw [none]; rfl
+    · rw [none]; exact .inr rfl
     · exact sats _ mem
   have served (n : Nat) : Served (onChain cd (l.on cd.chain)).toCall code n ⟨0,[],fun _ => 0⟩ :=
     served_of_copies _ sat n _ code _ rfl root ⟨false,root,nofun⟩
@@ -1475,6 +1493,24 @@ theorem runs_of_pins {code : List Nat} {F : Call → Outcome} (l : Pins)
   have run := lift_runs small own served
   rw [once] at run
   exact run.mono ext (by cases F cd.toCall <;> trivial)
+
+/-- `runs_of_bundle` for satellites, which run. -/
+theorem runs_of_pins {code : List Nat} {F : Call → Outcome} (l : Pins)
+    (root : copiesKnown l.has code = true) (sats : ∀ p ∈ l, copiesKnown l.has p.2 = true)
+    (stock : ∀ cd : Call, (∀ p ∈ l, cd.chain.codeAt p.1 = p.2) → Tarn.Runs cd code (F cd))
+    (cd : TxCall) (pins : ∀ p ∈ l, cd.chain.codeAt p.1 = p.2) (own : Own) :
+    Runs cd own code (ended own (F cd.toCall)) :=
+  runs_of_bundle l root (fun p mem => .inl (sats p mem)) stock cd pins own
+
+/-- `runs_of_bundle` for one ROM. Its first byte is STOP, so its bytes need no
+    pass: data there may look like an EXTCODECOPY. -/
+theorem runs_of_rom {code rom : List Nat} {addr : Nat} {F : Call → Outcome} (first : rom.headD 0 = 0)
+    (root : copiesKnown (Pins.has [(addr,rom)]) code = true)
+    (stock : ∀ cd : Call, cd.chain.codeAt addr = rom → Tarn.Runs cd code (F cd))
+    (cd : TxCall) (pin : cd.chain.codeAt addr = rom) (own : Own) :
+    Runs cd own code (ended own (F cd.toCall)) :=
+  runs_of_bundle [(addr,rom)] root (List.forall_mem_singleton.mpr (.inr first))
+    (fun cd held => stock cd (held _ (.head _))) cd (List.forall_mem_singleton.mpr pin) own
 
 /-- The same for a code that names no account. -/
 theorem runs_of_stock {code : List Nat} {F : Call → Outcome} (root : copiesKnown (fun _ => false) code = true)
