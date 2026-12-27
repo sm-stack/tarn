@@ -189,7 +189,11 @@ It outlives a call that sends words, and still what is read after one goes to
 memory only where the stack has no arrangement for it: a load each costs more
 than the moves. [beam.rs](../../src/codegen/beam.rs)
 leaves on the stack what is read after the next effect that forgets. A layout
-that fails for it says how many words those are. Spills lie above
+that fails for it says how many words those are. While bytes of any length are
+put into a buffer no word leaves the stack, not even for a moment: a slot may
+lie under them. A frame that no schedule lays out so is tried once more with the
+one that keeps the fewest words at a time
+([tests/pieces/crowded](../../tests/pieces/README.md)). Spills lie above
 `Lowered::windows`, the words that effects store or read from offset 0, so
 that no input or error is overwritten between its words.
 
