@@ -282,6 +282,12 @@ Lean stops at its recursion limit. A helper that returns its word in `Tx`,
   `maxHeartbeats` 4,000,000 or what the file has, if that is more. The last
   three also turn `Elab.async` off. The options of the file are as before when
   the command ends, so a theorem of its own that needs room sets its own.
+- **Steps.** One run of simp has 1,000,000 (`maxSteps`), and no option of a file
+  changes that. Each method has a run of its own, and the table one in which a
+  method that was opened is an opaque `?arm xs`: its rules take one argument
+  after another, and with the bodies in place each went through all of them.
+  A last run for each method then puts the arguments in. So the limit is one
+  on a method and not on the table ([Arms](../../Test/Tx/Arms.lean)).
 - **Places.** `tx_dispatch` puts an error in a method at its name in the list.
   An error at column 0 of the command is one of the whole table.
 

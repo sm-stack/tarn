@@ -2564,17 +2564,31 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
       return (← plainTests r.expr,← r.getProof)
     for n in handlers do rules ← rules.addDeclToUnfold n
     let opened ← Simp.mkContext config (simpTheorems := #[rules])
+    let blamed {α : Type} (h : Name) (x : MetaM α) : MetaM α := try x catch e =>
+      match at_ h with
+      | some s => throwErrorAt s e.toMessageData
+      | none => throw e
+    -- The arms that were opened. The table's rules take one argument of a
+    -- method after another, and each time simp goes through all below it. So
+    -- they see `?arm xs`, with the variables of the arm, for what it opens to.
+    let (outer,insts) := (← getLCtx,← getLocalInstances)
+    let arms ← IO.mkRef (#[] : Array (Expr × Name × Expr))
     let arm (e : Expr) : Simp.SimpM Simp.Step := do
       let some h := handlerOf handlers e | return .continue
-      let r ← try run e opened catch e =>
-        match at_ h with
-        | some s => throwErrorAt s e.toMessageData
-        | none => throw e
+      let r ← blamed h (run e opened)
       let value ← plainTests r.expr
       let base := name ++ Name.mkSimple h.getString! ++ `same
       -- `specialized.same` is the whole table's.
       let own ← if base == name ++ `specialized ++ `same then unused base else free base
-      return .done {expr := value,proof? := some (← hoist own (← mkEq e value) (← r.getProof))}
+      let is ← hoist own (← mkEq e value) (← r.getProof)
+      let xs := (← (collectFVars {} (← instantiateMVars value)).addDependencies).fvarSet.toList.toArray.filter (!outer.contains ·)
+      let xs := (← getLCtx).sortFVarsByContextOrder xs |>.map mkFVar
+      let whole ← mkLambdaFVars xs value
+      let type ← inferType whole
+      let hole ← withLCtx outer insts <| mkFreshExprMVar type .syntheticOpaque
+      arms.modify (·.push (hole,h,whole))
+      let e' := mkAppN hole xs
+      return .done {expr := e',proof? := some (← mkExpectedTypeHint is (← mkEq e e'))}
     -- An arm is taken as the table's rules leave it, before its arguments
     -- are rewritten: what is read is then what one pass over all gives.
     let pre (e : Expr) : Simp.SimpM Simp.Step := do
@@ -2582,7 +2596,21 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
       | .continue none => base.pre e
       | step => return step
     let (r,_) ← Simp.main info.value closed (methods := {base with pre, post})
-    return (← plainTests r.expr,← r.getProof)
+    -- Then each arm once with the arguments that the table gives it, and a
+    -- count of steps of its own.
+    let arms ← arms.get
+    let given (e : Expr) : Simp.SimpM Simp.Step := do
+      let some (_,h,whole) := arms.find? (·.1 == e.getAppFn) | return .continue
+      let (r,_) ← blamed h (Simp.main (whole.beta e.getAppArgs) closed (methods := {base with post}))
+      return .done {expr := r.expr,proof? := some (← mkExpectedTypeHint (← r.getProof) (← mkEq e r.expr))}
+    let fill (e : Expr) : Simp.SimpM Simp.Step := do
+      match ← given e with
+      | .continue none => base.pre e
+      | step => return step
+    let (filled,_) ← Simp.main r.expr closed (methods := {base with pre := fill, post})
+    let r ← r.mkEqTrans filled
+    for (hole,_,whole) in arms do hole.mvarId!.assign whole
+    return (← plainTests (← instantiateMVars r.expr),← instantiateMVars (← r.getProof))
   let spec := name ++ `specialized
   liftCoreM <| addDecl (.defnDecl {info with name := spec, value})
   liftTermElabM <| Read.checkEquation (spec ++ `same) (mkConst name) (mkConst spec) proof
