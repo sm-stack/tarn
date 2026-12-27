@@ -582,7 +582,10 @@ impl Request {
         } else if self.name.starts_with("Statements.") && !Path::new("Statements.lean").is_file() {
             return Err("there is no compiler claim yet. Run tarn build first".into());
         }
-        let main = Embedded { module: "Export", offset: export_offset(), lines: read_lines(Path::new("../src/Main.lean"))? };
+        // The claim is of the export that the bytes are of.
+        let base = Path::new("out").join(&p.name);
+        let module = ExportPlan::load(&base).ok().filter(|_| !self.name.starts_with("Main.")).map_or("Export", |plan| plan.module());
+        let main = Embedded { module, offset: export_offset(), lines: read_lines(Path::new("../src/Main.lean"))? };
         let price = price("Osaka", tarn::codegen::OSAKA_BYTE, "of every stateless project");
         self.run(Path::new(".."), Some(&main), &price, false)
     }

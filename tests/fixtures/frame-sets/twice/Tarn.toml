@@ -1,0 +1,18 @@
+name = "twice"
+entry = "contract"
+tarn_path = "../../../.."
+optimizer_runs = 100000
+
+[build]
+frames = "auto"
+
+[[profile]]
+name = "twice"
+fn = "twice"
+args = [3, 1000]
+
+[[profile]]
+name = "overflow"
+fn = "twice"
+args = ["0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff", 1000]
+revert = "0x4e487b710000000000000000000000000000000000000000000000000000000000000011"

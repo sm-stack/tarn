@@ -55,15 +55,6 @@ impl Worker {
             _ => Err("invalid tarn-gen-worker reply".into()),
         }
     }
-
-    // Both Darwin and Linux report RSS in KiB. Retire on a failed sample too.
-    fn rss_kib(&self) -> Option<u64> {
-        let out = Command::new("ps")
-            .args(["-o", "rss=", "-p", &self.child.id().to_string()])
-            .output()
-            .ok()?;
-        std::str::from_utf8(&out.stdout).ok()?.trim().parse().ok()
-    }
 }
 
 impl Pool {
@@ -133,13 +124,22 @@ impl Pool {
                     slot = Some(Worker::start(&self.binary)?);
                 }
                 let worker = slot.as_mut().unwrap();
-                match worker.exchange(&line) {
+                let pid = worker.child.id();
+                let reply = match capacity::watched(pid, || worker.exchange(&line)) {
+                    Ok(reply) => reply,
+                    Err(over) => {
+                        slot = None;
+                        return Err(over);
+                    }
+                };
+                match reply {
                     Ok(reply) => {
-                        let rss = worker.rss_kib();
+                        // Retire on a failed sample too.
+                        let rss = capacity::rss_kib(pid);
                         if env::var_os("TARN_BUILD_TRACE").is_some() {
                             eprintln!(
                                 "tarn-gen-worker pid={} {:?} rss={rss:?} KiB",
-                                worker.child.id(),
+                                pid,
                                 start.elapsed()
                             );
                         }

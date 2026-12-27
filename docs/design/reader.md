@@ -179,6 +179,54 @@ outlined or refined. All of it names the directory of a trial and the
 trial in a kept search, so two sets of frames with the same calls to inline
 share neither. The template reads `null` as `Discover` and `[]` as `Source`.
 
+### A set that no one asked for
+
+Discovery sees sizes and callers and no gas, so it also marks small helpers under
+a loop. Where the manifest has no list (`frames` is absent or `"auto"`), a build
+that proves tries one more set, after its own has a layout with a proof
+([sets.rs](../../src/project/optimize/sets.rs)). `frame_plan::priced` keeps a
+frame that discovery found where
+
+    calls x overhead <= (sites - 1) x bytes x 200 / runs
+
+The calls are those of the workload on one layout of the discovered set, or by a
+fixed number of turns where it has none. A frame with a loop or an array stays:
+it is there for the stack and not for its bytes. So may one with a single caller
+be, which saves no bytes at all: where the set has no layout, those are put back
+and it is searched once more.
+
+A method that no case calls has no cost to compare, and a frame that no case runs
+looks free. So where `costs.json` has a method under `uncalled` no other set is
+tried. A way through a method that no case takes is not seen.
+
+The set is taken only with a proof, where no case costs more (one that reverts
+may cost 16 gas more) and gas and deployment together do not either. Up to four
+layouts are asked for a proof, and none after two that fail at one rule and
+node. A list is an answer, an empty one too: nothing runs beside it. The same
+holds for `--fast`, `--no-verify`, `--allow-oversize`, `inline = "never"` and a
+project with no case.
+
+Whatever fails in the set loses that set alone: its export, its search or its
+proof. `costs.json` has the reason under `discarded`, and the outcome is kept, so
+the next build of the same source does not try again. An error that no limit and
+no rule gave is no such answer: the next build tries again, and `--strict-trials`
+ends with it, as with a proof that the generator should have. So does a set that
+something outside stopped. A runtime with a wrong answer and a failed check of
+the compiler's own end every build. One that ends here leaves no bytes.
+
+One `lean` at a time reads such a set. It is ended at 3,500 MB, which is an
+answer as well, and so is each process that generates or checks its proof
+([capacity.rs](../../src/project/capacity.rs)). `-M` alone does not hold an
+export there: the kernel looks at times and the elaborator never, and one was at
+4,026 MB when it stopped. The search reads the graph where the export left it, so
+the files of the manifest's set stay as they are. Those of a set that is cheaper
+become `Export` for its proof. Where that is refused, the first export and its
+proof are made again. Equations of the library (`Refined`) are not tried in the
+other set.
+
+A manifest whose own set has no layout or no proof fails as before, also where
+another set would do.
+
 `.tarn/out/<name>.export.json` records the plan of the bytes, the frames that
 the reader gave, whose order is their ids, and the digest of the graph.
 `--proof-only` and `tarn audit` export by this record and not by the manifest,

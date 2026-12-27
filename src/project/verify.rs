@@ -298,11 +298,11 @@ impl Project {
             gen
         };
         write_changed("Gen.lean", &gen)?;
+        let mut library = vec!["build".to_owned(), format!("+{lib}")];
         if has("rewrite") && fs::read_to_string(format!("{base}.rewrite"))?.starts_with("EDIT ") {
-            lake(&["build", &format!("+{lib}"), "+Tarn.Proof.PrefixMul"])?;
-        } else {
-            lake(&["build", &format!("+{lib}")])?;
+            library.push("+Tarn.Proof.PrefixMul".into());
         }
+        capacity::without(|| lake(&library.iter().map(String::as_str).collect::<Vec<_>>()))?;
         // The generator reads the kernel, and no comment or position of its
         // source. Lake still checks its proof against the export of now.
         let mut inputs = reuse::settings(self)?;

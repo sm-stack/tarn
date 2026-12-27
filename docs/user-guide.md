@@ -852,6 +852,13 @@ The optimizer may still inline a frame. Set `inline = "never"` in the
 same section to keep the shared layout. An explicit list replaces discovery.
 Use `frames = []` to rely on source annotations alone.
 
+With `frames = "auto"`, or with no `frames` at all, `tarn build` also tries the
+discovered helpers without those whose calls cost more than their bytes save. It
+takes them only with a proof and where none of your cases gets dearer. It does
+not try where a method has no case at all. A list, an empty one too
+(`frames = []`), turns that off. `--no-verify` and `--fast` never try, so where
+the other frames win their bytes are not those of `tarn build`.
+
 ## Profile gas and code size
 
 Run `tarn build` followed by `tarn test --profile`. The profiler executes
@@ -2393,7 +2400,8 @@ split = "auto"
 ```
 
 Writing `split = "auto"` enables `frames = "auto"` when you omit `frames`.
-Projects that omit both settings retain their existing frame selection.
+Projects that omit both settings keep the frames of their source, unless a
+proved build finds [cheaper ones](#share-helpers-across-call-sites).
 With no `max_contracts`, the planner tries increasing contract counts,
 starting at two, and stops when another contract no longer improves the
 score. The search allows up to eight contracts, or twelve when

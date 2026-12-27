@@ -83,6 +83,11 @@ impl Settings {
     pub fn frame_set(&self) -> FrameSet {
         self.frames.set()
     }
+    /// Whether the manifest leaves the frames open. A list that is empty is
+    /// one all the same.
+    pub fn open_frames(&self) -> bool {
+        !matches!(self.frames.frames, Some(Frames::Names(_)))
+    }
     pub fn auto_inline(&self) -> bool {
         self.inline == Mode::Auto
     }
@@ -336,7 +341,7 @@ pub(super) struct Partition {
 
 // Compare weighted totals without rounding the mean execution cost.
 // With no samples the graph estimate represents a single invocation.
-fn objective(deploy: u64, gas: u128, runs: u64, weight: u128) -> u128 {
+pub(super) fn objective(deploy: u64, gas: u128, runs: u64, weight: u128) -> u128 {
     gas.saturating_mul(runs.into())
         .saturating_add(u128::from(deploy).saturating_mul(weight.max(1)))
 }
@@ -436,13 +441,13 @@ impl Graph {
 // A cold layout may be too large to profile under a tight cap. Only
 // return scheduling hints from this temporary in-memory pilot. Every
 // candidate still goes through partition() with the manifest's cap.
-pub(super) fn pilot_hot(path: &Path, code: &[u8], p: &Project, runs: u64) -> Result<Vec<usize>> {
+pub(super) fn pilot_hot(path: &Path, code: &[u8], p: &Project, module: &str, runs: u64) -> Result<Vec<usize>> {
     let cases = p.workload("Export")?;
     if cases.is_empty() || p.build.contracts(runs) >= 12 {
         return Ok(vec![]);
     }
-    let graph = crate::read_graph("Export.graph");
-    let names = fs::read_to_string("Export.frames")?;
+    let graph = crate::read_graph(&format!("{module}.graph"));
+    let names = fs::read_to_string(format!("{module}.frames"))?;
     let mut g = frames(path, code, &names, &p.build, &graph, runs)?;
     g.contracts = 12;
     for (_, plan) in g.search()?.best {

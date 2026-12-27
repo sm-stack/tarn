@@ -1,0 +1,11 @@
+name = "walk"
+entry = "contract"
+tarn_path = "../../../.."
+
+[build]
+frames = "auto"
+
+[[profile]]
+name = "walk"
+fn = "walk"
+args = [3, 1000]

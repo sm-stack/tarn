@@ -2,10 +2,7 @@
 //! that ranks the layouts does not say so: a sum can fall while one of its
 //! cases rises, and a case outside of the workload is in no sum. A case that
 //! was not measured fails here and is never taken for a zero.
-use crate::costs::{Costs, Proof, Ran};
-
-/// What a way that reverts may cost more, as for a stateful project.
-const REVERT_SLACK: u64 = 16;
+use crate::costs::{dearer, Costs, Proof};
 
 /// Why the build `after` may not replace `before`, or nothing where it may: it
 /// has a proof, and every case was measured in both and costs no more. The size
@@ -15,48 +12,14 @@ pub fn against(after: &Costs, before: &Costs) -> Vec<String> {
     if after.proof != Proof::Checked {
         why.push("its bytes have no proof".to_owned());
     }
-    if before.cases.is_empty() {
-        why.push("no case says what a call cost before".into());
-    }
-    for name in after.cases.keys().filter(|&name| !before.cases.contains_key(name)) {
-        why.push(format!("{name}: not a case before"));
-    }
-    for (name, old) in &before.cases {
-        let Some(new) = after.cases.get(name) else {
-            why.push(format!("{name}: no case any more"));
-            continue;
-        };
-        if new.input != old.input {
-            why.push(format!("{name}: another call than before"));
-            continue;
-        }
-        let (from, to, slack) = match (&old.ran, &new.ran) {
-            (Ran::Returned(from), Ran::Returned(to)) => (from, to, 0),
-            (Ran::Reverted(from), Ran::Reverted(to)) => (from, to, REVERT_SLACK),
-            (Ran::Unmeasured(e), _) => {
-                why.push(format!("{name}: not measured before · {e}"));
-                continue;
-            }
-            (_, Ran::Unmeasured(e)) => {
-                why.push(format!("{name}: not measured · {e}"));
-                continue;
-            }
-            _ => {
-                why.push(format!("{name}: one returns and the other reverts"));
-                continue;
-            }
-        };
-        if *to > from.saturating_add(slack) {
-            why.push(format!("{name}: {from} → {to} gas (+{})", to - from));
-        }
-    }
+    why.extend(dearer(after, before));
     why
 }
 
 mod tests {
     use super::*;
     use crate::budget::{self, load};
-    use crate::costs::{Call, Plans, VERSION};
+    use crate::costs::{Call, Plans, Ran, VERSION};
     use std::{fs, panic::catch_unwind};
 
     fn costs(cases: &[(&str, Ran)]) -> Costs {
@@ -108,7 +71,7 @@ mod tests {
         assert_eq!(against(&costs(&[]), &costs(&[])), ["no case says what a call cost before"]);
         // The budgets of `gas.json` are held to the same.
         let within = |costs: &Costs| {
-            let plans = Plans { version: VERSION, taken: 0, uncalled: vec![], plans: vec![costs.clone()] };
+            let plans = Plans { version: VERSION, taken: 0, uncalled: vec![], plans: vec![costs.clone()], discarded: vec![] };
             let budget = serde_json::from_str(r#"{ "bytes": 100, "gas": { "a": 100, "b": 100 } }"#).unwrap();
             catch_unwind(move || budget::check("x", &plans, budget)).is_ok()
         };
@@ -122,7 +85,7 @@ mod tests {
         let base = temp.path().join("x");
         let marked = Costs { proof: Proof::Marked, ..costs(&[("a", Ran::Returned(7))]) };
         let write = |version, taken| {
-            let plans = Plans { version, taken, uncalled: vec![], plans: vec![marked.clone()] };
+            let plans = Plans { version, taken, uncalled: vec![], plans: vec![marked.clone()], discarded: vec![] };
             fs::write(base.with_extension("costs.json"), serde_json::to_string(&plans).unwrap()).unwrap();
         };
 

@@ -1,0 +1,8 @@
+name = "pick"
+entry = "contract"
+tarn_path = "../../../.."
+
+[[profile]]
+name = "pick"
+fn = "pick"
+args = [9, 4]

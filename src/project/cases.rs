@@ -548,7 +548,7 @@ impl Project {
         }
     }
 
-    fn selected(&self) -> Vec<Case> {
+    pub(super) fn selected(&self) -> Vec<Case> {
         if !self.profiled.is_empty() {
             return self.profiled.clone();
         }
