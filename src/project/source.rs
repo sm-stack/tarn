@@ -107,8 +107,8 @@ const MESSAGES: [&str; 11] = [
 /// What stands before a token, as far as it says how to read the next one.
 #[derive(Clone, Copy, PartialEq)]
 enum Last {
+    /// Nothing, or `module` alone.
     Start,
-    Hash,
     Dot,
     Attribute,
     /// `s!`, `m!` or `f!`: a string after it is interpolated.
@@ -136,7 +136,7 @@ struct Lexer<'a> {
 }
 
 /// `isIdFirst` of Lean. `λ`, `Π` and `Σ` are tokens of their own.
-fn starts_word(c: char) -> bool {
+pub(super) fn starts_word(c: char) -> bool {
     c.is_ascii_alphabetic()
         || c == '_'
         || matches!(c, 'α'..='ω' | 'Α'..='Ω') && !matches!(c, 'λ' | 'Π' | 'Σ')
@@ -241,12 +241,11 @@ impl Lexer<'_> {
         let start = self.at;
         self.at += symbol.chars().count();
         self.last = match symbol {
-            "#" => Last::Hash,
             _ if symbol.ends_with('.') => Last::Dot,
             _ => Last::Other,
         };
         match symbol {
-            "@[" => (self.list, self.attribute) = (1, false),
+            "@[" if self.list == 0 => (self.list, self.attribute) = (1, false),
             "[" if last == Last::Attribute => (self.list, self.attribute) = (1, true),
             _ if symbol.contains('[') && self.list > 0 => self.list += 1,
             _ if symbol.contains(']') => self.list = self.list.saturating_sub(1),
@@ -380,7 +379,7 @@ impl Lexer<'_> {
                 Some('{') if interpolated => {
                     self.at += 1;
                     let list = std::mem::take(&mut self.list);
-                    self.last = Last::Start;
+                    self.last = Last::Other;
                     self.code(true)?;
                     self.list = list;
                 }
@@ -429,6 +428,7 @@ impl Lexer<'_> {
         }
         self.last = match word.as_str() {
             "attribute" if !name => Last::Attribute,
+            "module" if last == Last::Start => Last::Start,
             "s!" | "m!" | "f!" if !name && last != Last::Dot => Last::Interpolates,
             _ if word.ends_with('!') => Last::Bang,
             _ => Last::Other,
@@ -436,9 +436,10 @@ impl Lexer<'_> {
         Ok(true)
     }
 
-    fn allow(&mut self, at: usize, word: &str, last: Last) -> Result<(), String> {
-        let token = if last == Last::Hash && word == "eval" { "#eval" } else { word };
+    fn allow(&mut self, at: usize, token: &str, last: Last) -> Result<(), String> {
         self.message |= MESSAGES.contains(&token);
+        // The scan assumes the tokens of Init. Past the header it is a name.
+        let bare = last == Last::Start && token == "prelude";
         // An operator of the project's own could stand for `+`, and
         // so could an instance of the library that is not in force.
         let operator = matches!(token, "infix" | "infixl" | "infixr" | "prefix" | "postfix");
@@ -449,14 +450,14 @@ impl Lexer<'_> {
             || matches!(token, "binder_predicate" | "declare_simp_like_tactic" | "verso");
         let extends = self.library
             && matches!(token, "instance" | "attribute" | "simproc" | "unif_hint" | "default_instance");
-        if operator || enabled || reads || extends || PROHIBITED.contains(&token) || RUNS.contains(&token) {
+        if bare || operator || enabled || reads || extends || PROHIBITED.contains(&token) || RUNS.contains(&token) {
             return self.refuse(at, &format!("prohibited Lean token {token}"));
         }
         Ok(())
     }
 }
 
-const PROHIBITED: [&str; 40] = [
+const PROHIBITED: [&str; 39] = [
     "sorry",
     "sorryAx",
     "admit",
@@ -483,7 +484,6 @@ const PROHIBITED: [&str; 40] = [
     "builtin_initialize",
     "run_tac",
     "command_elab",
-    "#eval",
     "term_elab",
     "tactic",
     "declare_syntax_cat",

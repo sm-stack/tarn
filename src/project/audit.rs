@@ -977,7 +977,10 @@ mod tests {
         check("/- \" /- a -/\n -- /- b -/ -/\ndef x := '\"'").unwrap();
         assert!(check("/- unclosed").is_err());
         check("def eval := 1\n#check eval -- #eval").unwrap();
-        assert!(check("#\n eval 1").is_err());
+        // Apart from a word, `#` begins no command of Lean.
+        check("#\n eval 1").unwrap();
+        check("#   eval 1").unwrap();
+        assert!(check("#eval 1").is_err());
         for token in [
             "sorry",
             "axiom",
@@ -1004,7 +1007,6 @@ mod tests {
         }
         for token in [
             "#eval",
-            "#   eval",
             "term_elab",
             "tactic",
             "declare_syntax_cat",
@@ -1178,6 +1180,16 @@ mod tests {
         accepts("def parser := 1\ndef parser_state := 2");
     }
 
+    /// The scan assumes the tokens of Init. Only a header can leave them out.
+    #[test]
+    fn a_source_has_init() {
+        for text in ["prelude\nimport Init.Core", "/- a -/ prelude", "module\n-- a\nprelude\nimport Init.Core"] {
+            refuses(text, "prohibited Lean token prelude");
+        }
+        accepts("import Tarn.Prelude\ndef prelude := 1\ndef f := s!\"{prelude}\"");
+        accepts("module\nimport Tarn.Prelude\ndef module := prelude");
+    }
+
     /// `init` and its kind are ordinary names outside a list of attributes.
     #[test]
     fn an_attribute_that_runs_its_declaration_is_refused_in_a_list_alone() {
@@ -1189,6 +1201,7 @@ mod tests {
             "@[«init»] def f := g",
             "@[/- a -/ init] def f := g",
             "@[a [1], init] def f := g",
+            "@[a @[b], init] def f := g",
             "attribute [init] f",
             "attribute [local simp, init] f",
             "attribute /- a -/ [\n init] f",
