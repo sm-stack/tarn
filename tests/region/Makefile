@@ -4,7 +4,7 @@
 #         many, where halves of the selectors find what enters it, and bytes,
 #         whose other methods write a buffer, the build. For bytes Mutants too.
 #         For loop, where a method has one, a build under a limit made up here,
-#         which revm runs beside one for gas.
+#         which revm runs beside one for gas, and its witness in parts.
 # audit   check, then `tarn audit` of each.
 RUNS ?= 200
 TARN := ../../target/release/tarn
@@ -54,6 +54,7 @@ loop:
 	test -f loop/out/Shared.region.graph
 	cp loop/out/Witness.lean loop/formal/Witness.lean
 	cd loop/formal && lake build +Statements && lake env lean ../Mutants.lean
+	cd loop/formal && lake env lean ../Parts.lean
 
 audit: check
 	$(TARN) audit --summary

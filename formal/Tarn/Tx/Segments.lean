@@ -6,6 +6,7 @@ import Tarn.Tx.TidyProof
 import Tarn.Tx.Parts
 import Tarn.Tx.Follows
 import Tarn.Tx.Regional
+import Tarn.Tx.Following
 import Lean
 
 namespace Tarn.Tx.DAG
@@ -139,27 +140,6 @@ structure CheckedEntry where
   /-- Its nodes as a trie and that it holds them, for a large one. -/
   graph : Option (Name × Name) := none
 
-/-- That `tidied` does what `fused` does: a declaration for each side of a
-    `choose` that has more than a `portion`. -/
-private partial def followed (m t fused tidied : Ident) (p : Flow) : CommandElabM Term := do
-  let count ← IO.mkRef 0
-  let limit := (← forced).getD portion
-  let check (type : Term) : CommandElabM Term := do
-    let i ← count.modifyGet fun i => (i,i+1)
-    let name := mkIdent (.mkSimple s!"tidyCheck{i}")
-    elabCommand (← `(theorem $name : $type = true := by decide +kernel))
-    return name
-  let rec go (p : Flow) (a pl st b : Term) : CommandElabM Term := do
-    match p with
-    | .choose _ x y =>
-      if p.steps ≤ limit then return ← check (← `(follow $m (.turn [] []) $a $pl $st $b))
-      let test ← check (← `(($m).forks $st $pl $a $b))
-      let side (p : Flow) (yes : Term) := do
-        go p (← `(($a).onto $yes)) (← `(($pl).side $yes)) (← `(($m).side $yes $a $pl $st)) (← `(($b).onto $yes))
-      `(follow_fork $test $(← side x (← `(true))) $(← side y (← `(false))))
-    | _ => check (← `(follow $m (.turn [] []) $a $pl $st $b))
-  go p (← `(($fused).body)) (← `(($t).plan)) (← `({})) (← `(($tidied).body))
-
 /-- The entry that is checked in place of `read`, and that it runs as `read`
     does. `fused` is what `fuse` leaves. `tidied` is the simpler one that is
     compared with it, where there is one. For a region, `value`
@@ -207,7 +187,7 @@ def addEntry (read : Ident) (value : Option Entry := none) (forms : List Nat := 
     let ctx (x : Name) := mkApp (mkConst ``Graph.bare) (mkConst x)
     discard <| addLiteral both (mkConst ``Match)
       (mkApp4 (mkConst ``Match.mk) (ctx (origin ++ `graph)) (ctx (here ++ `tidiedGraph)) (toExpr m.to) (toExpr m.bits))
-    let proof ← followed both tidy fused tidied body
+    let proof ← followed both tidy fused tidied m r.tidy ⟨a.nodes,body⟩ r.entry ((← forced).getD portion)
     let fits := mkIdent `tidyFits
     elabCommand (← `(theorem $fits : ($both).fits $fused $tidied = true :=
       fits_of (a := $fused) (b := $tidied) $valid $valid' $names (by decide +kernel)))

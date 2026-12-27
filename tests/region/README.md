@@ -31,7 +31,9 @@ weight on `extSloads` the build asks for it first, and
 [loop](loop) has a method that sums words in a loop and then enters the region
 with the sum. An entry with a loop has a region only over its limit of bytes, so
 the Makefile builds this one under 500 B, where no other build of it fits, and
-[Mutants.lean](loop/Mutants.lean) changes the loop of the entry.
+[Mutants.lean](loop/Mutants.lean) changes the loop of the entry. [Parts.lean](loop/Parts.lean)
+has the entry with the region checked in parts, as a large one is, and another state
+at each cut refused.
 The test in revm runs that code beside the build for gas, 474 B and 620 B, with no
 element, one, two and seven. Every method pays for the region: `spread` 26 to 30
 gas however many turns it takes, `take` 40 to 46, and `sync` and `save` 45 to 49.

@@ -787,10 +787,10 @@ def Match.splits (m : Match) (t : Track) (st : Twin) (a b : Flow) : Bool := matc
   | _,_ => false
 
 /-- The two sides of a `choose` in both, checked apart. -/
-theorem mirror_fork {t : Track} {st : Twin} {a b : Flow} (first : m.splits t st a b = true)
-    (yes : mirror m (t.side true) (m.next t st) none [] (a.onto true) (b.onto true) = true)
-    (no : mirror m (t.side false) (m.next t st) none [] (a.onto false) (b.onto false) = true) :
-    mirror m t st none [] a b = true := by
+theorem mirror_fork {t : Track} {st : Twin} {goal : Option Aim} {ks : List Flow} {a b : Flow} (first : m.splits t st a b = true)
+    (yes : mirror m (t.side true) (m.next t st) goal ks (a.onto true) (b.onto true) = true)
+    (no : mirror m (t.side false) (m.next t st) goal ks (a.onto false) (b.onto false) = true) :
+    mirror m t st goal ks a b = true := by
   unfold Match.splits at first
   split at first
   · split at first
@@ -801,6 +801,168 @@ theorem mirror_fork {t : Track} {st : Twin} {a b : Flow} (first : m.splits t st 
       simp only [mirror,o,Option.any_some,Bool.and_eq_true]
       exact ⟨⟨l,yes⟩,no⟩
     · cases first
+  · cases first
+
+/-! ### `mirror` in parts
+
+A way is cut after any number of steps with one way on, and what is known there
+is written down. A `choose`, a `branch` and a loop go on in parts of their own. -/
+
+/-- What `n` steps with one way on leave of a track. -/
+def Track.past : Track → Nat → Track
+  | t,0 => t
+  | .see _ t,n+1 | .hold t,n+1 | .drop t,n+1 | .param _ t,n+1 | .back t,n+1 | .skip t,n+1 | .step t,n+1 => t.past n
+  | t,_ => t
+
+/-- What they leave of both flows, and of what follows the arms around. -/
+def Track.lead : Track → Nat → List Flow → Flow → Flow → List Flow × Flow × Flow
+  | .see _ t,n+1,ks,a,b | .hold t,n+1,ks,a,b | .drop t,n+1,ks,a,b => t.lead n ks a b
+  | .param _ t,n+1,ks,a,b => t.lead n ks a (b.drop 1)
+  | .back t,n+1,ks,a,_ => t.lead n ks.tail a (ks.headD .pass)
+  | .skip t,n+1,ks,a,b => t.lead n ks (a.drop 1) b
+  | .step t,n+1,ks,a,b => t.lead n ks (a.drop 1) (b.drop 1)
+  | _,_,ks,a,b => (ks,a,b)
+
+/-- What is known after them, if both flows take them alike. -/
+def Match.paces (m : Match) : Track → Nat → Twin → List Flow → Flow → Flow → Option Twin
+  | _,0,st,_,_,_ => some st
+  | .see ps t,n+1,st,ks,a,b => (Twin.see m ps st).bind fun st => m.paces t n st ks a b
+  | .hold t,n+1,st,ks,a,b => m.paces t n {st with kept := st.toImages::st.kept} ks a b
+  | .drop t,n+1,st,ks,a,b => match st.kept with
+    | k::kept => m.paces t n ⟨k,kept⟩ ks a b
+    | [] => none
+  | .param x t,n+1,st,ks,a,b => match b with
+    | .alias y q b => cond (st.like x y) ((st.alone m x q).bind fun st => m.paces t n st ks a b) none
+    | _ => none
+  | .back t,n+1,st,ks,a,b => match b,ks with
+    | .pass,r::ks => m.paces t n st ks a r
+    | _,_ => none
+  | .skip t,n+1,st,ks,a,b => match a with
+    | .method a => m.paces t n st ks a b
+    | _ => none
+  | .step t,n+1,st,ks,a,b => (st.along m a b).bind fun (st,a,b) => m.paces t n st ks a b
+  | _,_,_,_,_,_ => none
+
+private theorem drop_zero (p : Flow) : p.drop 0 = p := by cases p <;> rfl
+
+private theorem along_drop {m : Match} {st st' : Twin} {a b a' b' : Flow} (h : st.along m a b = some (st',a',b')) :
+    a' = a.drop 1 ∧ b' = b.drop 1 := by
+  unfold Twin.along at h
+  split at h
+  all_goals first
+    | (cases h; simp only [Flow.drop,drop_zero,and_self]; done)
+    | (obtain ⟨_,h⟩ := of_cond h
+       first
+         | (cases h; simp only [Flow.drop,drop_zero,and_self]; done)
+         | (obtain ⟨_,_,h⟩ := Option.map_eq_some_iff.mp h; cases h; simp only [Flow.drop,drop_zero,and_self]; done))
+    | cases h
+
+theorem mirror_past {m : Match} {goal : Option Aim} (n : Nat) {st' : Twin} : ∀ {t : Track} {st : Twin} {ks : List Flow} {a b : Flow},
+    m.paces t n st ks a b = some st' →
+    mirror m (t.past n) st' goal (t.lead n ks a b).1 (t.lead n ks a b).2.1 (t.lead n ks a b).2.2 = true →
+    mirror m t st goal ks a b = true := by
+  induction n with
+  | zero => intro t st ks a b h rest; cases t <;> (cases h; exact rest)
+  | succ n ih =>
+    intro t st ks a b h rest
+    cases t with
+    | see ps t =>
+      obtain ⟨s,o,h⟩ := Option.bind_eq_some_iff.mp h
+      simp only [mirror,o,Option.any_some]; exact ih h rest
+    | hold t => exact ih (t := t) h rest
+    | drop t =>
+      unfold Match.paces at h
+      unfold mirror
+      split at h
+      · exact ih h rest
+      · cases h
+    | param x t =>
+      unfold Match.paces at h
+      split at h
+      · obtain ⟨l,h⟩ := of_cond h
+        obtain ⟨s,o,h⟩ := Option.bind_eq_some_iff.mp h
+        simp only [mirror,l,o,Option.any_some,Bool.true_and]; simp only [Track.past,Track.lead,Flow.drop,drop_zero] at rest; exact ih h rest
+      · cases h
+    | back t =>
+      unfold Match.paces at h
+      split at h
+      · exact ih (t := t) h rest
+      · cases h
+    | skip t =>
+      unfold Match.paces at h
+      split at h
+      · simp only [Track.past,Track.lead,Flow.drop,drop_zero] at rest; exact ih (t := t) h rest
+      · cases h
+    | step t =>
+      obtain ⟨⟨s,a',b'⟩,o,h⟩ := Option.bind_eq_some_iff.mp h
+      obtain ⟨rfl,rfl⟩ := along_drop o
+      simp only [mirror,o,Option.any_some]; exact ih h rest
+    | _ => cases h
+
+/-- What a track says of an arm or a turn, and of what follows. -/
+def Track.arm (yes : Bool) : Track → Track
+  | .meet _ _ _ t u _ => cond yes t u
+  | .turns t _ => t
+  | t => t
+
+def Track.after : Track → Track
+  | .meet _ _ _ _ _ v => v
+  | .turns _ u => u
+  | t => t
+
+def Track.mark : Track → Meet
+  | .meet on top tip .. => ⟨on,top,tip⟩
+  | _ => ⟨[],0,0⟩
+
+/-- Both have a `branch` here. -/
+def Match.joins (t : Track) (st : Twin) (a b : Flow) : Bool := match t,a,b with
+  | .meet ..,.branch i _ _ _,.branch j _ _ _ => st.like i j
+  | _,_,_ => false
+
+theorem mirror_meet {t : Track} {st : Twin} {goal : Option Aim} {ks : List Flow} {a b : Flow} (first : Match.joins t st a b = true)
+    (yes : mirror m (t.arm true) {st with kept := []} (some (.meet t.mark)) [] (a.arm true) (b.arm true) = true)
+    (no : mirror m (t.arm false) {st with kept := []} (some (.meet t.mark)) [] (a.arm false) (b.arm false) = true)
+    (rest : mirror m t.after (t.mark.twin st) goal ks (a.onto true) (b.onto true) = true) : mirror m t st goal ks a b = true := by
+  unfold Match.joins at first
+  split at first
+  · simp only [mirror,Bool.and_eq_true]; exact ⟨⟨⟨first,yes⟩,no⟩,rest⟩
+  · cases first
+
+/-- What is known in a loop of both. -/
+def Match.entered (m : Match) (t : Track) (st : Twin) (a b : Flow) : Option Twin := match t,a,b with
+  | .turns _ _,.loop h _ _,.loop h' _ _ => cond (st.like h.count h'.count && decide (h'.xs = h.xs.map st.at_) && st.has h.xs)
+      ((st.both m h.i h'.i).bind (Twin.boths m h.js h'.js)) none
+  | _,_,_ => none
+
+def Flow.aim : Flow → Flow → Aim
+  | .loop h _ _,.loop h' _ _ => .turn h.js h'.js
+  | _,_ => .turn [] []
+
+theorem mirror_turns {t : Track} {st st' : Twin} {goal : Option Aim} {ks : List Flow} {a b : Flow} (first : m.entered t st a b = some st')
+    (turn : mirror m (t.arm true) {st' with kept := []} (some (a.aim b)) [] a.inside b.inside = true)
+    (rest : mirror m t.after st' goal ks (a.onto true) (b.onto true) = true) : mirror m t st goal ks a b = true := by
+  unfold Match.entered at first
+  split at first
+  · obtain ⟨c,first⟩ := of_cond first
+    simp only [mirror,Bool.and_eq_true] at c ⊢
+    refine ⟨c,?_⟩
+    rw [first,Option.any_some,Bool.and_eq_true]
+    exact ⟨turn,rest⟩
+  · cases first
+
+/-- The first chooses, and the second has a `branch` with the rest of both
+    ways once. -/
+def Match.opens (t : Track) (st : Twin) (a b : Flow) : Bool := match t,a,b with
+  | .fork _ _,.choose i _ _,.branch j _ _ r => st.like i j && r.deaf
+  | _,_,_ => false
+
+theorem mirror_open {t : Track} {st : Twin} {goal : Option Aim} {ks : List Flow} {a b : Flow} (first : Match.opens t st a b = true)
+    (yes : mirror m (t.side true) st goal (b.onto true::ks) (a.onto true) (b.arm true) = true)
+    (no : mirror m (t.side false) st goal (b.onto true::ks) (a.onto false) (b.arm false) = true) : mirror m t st goal ks a b = true := by
+  unfold Match.opens at first
+  split at first
+  · obtain ⟨l,d⟩ := Bool.and_eq_true_iff.mp first
+    simp only [mirror,Bool.and_eq_true]; exact ⟨⟨⟨l,d⟩,yes⟩,no⟩
   · cases first
 
 end mirror

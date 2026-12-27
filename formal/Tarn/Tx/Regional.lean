@@ -31,13 +31,13 @@ structure Known where
   same : Option Term := none
 
 /-- Define `name` in this namespace, written out and without code. -/
-private def literal (name : Name) (type x : Expr) : CommandElabM Unit := do
+def literal (name : Name) (type x : Expr) : CommandElabM Unit := do
   let name := (← getCurrNamespace) ++ name
   liftTermElabM <| addDecl <|
     .defnDecl {name, levelParams := [], type, value := ShareCommon.shareCommon x, hints := .regular 0, safety := .safe}
   modifyEnv (addNoncomputable · name)
 
-private def prove (name : Name) (type : Term) : CommandElabM Term := do
+def prove (name : Name) (type : Term) : CommandElabM Term := do
   elabCommand (← `(theorem $(mkIdent name) : $type = true := by decide +kernel))
   return mkIdent name
 
@@ -58,8 +58,26 @@ private def lookup (a : Name) : CommandElabM (Term × Term) := do
     return (← `(Graph.bare $(mkCIdent (a ++ `graph))),← `(⟨$(mkCIdent (a ++ `valid)),rfl⟩))
   return (← `(bare ($(mkCIdent a)).nodes),← `(bare_ok _))
 
+private def twinExpr (st : Twin) : Expr :=
+  let images (k : Images) := mkAppN (mkConst ``Images.mk) #[toExpr k.to,toExpr k.top,toExpr k.tip]
+  let kept := st.kept.foldr (fun k t => mkApp3 (mkConst ``List.cons [0]) (mkConst ``Images) (images k) t)
+    (mkApp (mkConst ``List.nil [0]) (mkConst ``Images))
+  mkApp2 (mkConst ``Twin.mk) (images st.toImages) kept
+
+/-- How many steps with one way on a declaration takes, and what is known after
+    them: those of `limit` steps of the first flow, or one. -/
+private partial def paced (m : Match) (limit : Nat) (t : Track) (st : Twin) (ks : List Flow) (a b : Flow) : Nat × Twin :=
+  let rec go (n : Nat) (t : Track) (st : Twin) (ks : List Flow) (p b : Flow) : Nat × Twin :=
+    match m.paces t 1 st ks p b with
+    | none => (n,st)
+    | some st' =>
+      let (ks',p',b') := t.lead 1 ks p b
+      if n != 0 && limit < a.steps - p'.steps then (n,st) else go (n+1) (t.past 1) st' ks' p' b'
+  go 0 t st ks a b
+
 /-- `<b>Same`, that `b` does what `read` does, where `a` does: a declaration
-    for each side of a `choose` that has more than `limit` steps. -/
+    for each part of about `limit` steps, and `<b>At<i>` for what is known at a
+    cut. -/
 private partial def compare (read : Name) (a b : Known) (orig : Array (Option Nat)) (base : Option Nat) (limit : Nat) : CommandElabM Known := do
   let .str _ kind := b.name | throwError "no name for an entry"
   let named (what : String) : Name := .mkSimple (kind ++ what)
@@ -70,19 +88,59 @@ private partial def compare (read : Name) (a b : Known) (orig : Array (Option Na
   let ((ga,va),(gb,vb)) := (← lookup a.name,← lookup b.name)
   let (match_,first,second) := (mkIdent (named "Match"),mkCIdent a.name,mkCIdent b.name)
   elabCommand (← `(noncomputable def $match_ : Match := ⟨$ga,$gb,.nil,.nil⟩))
-  let count ← IO.mkRef 0
-  let rec go (p : Flow) (a b t st : Term) : CommandElabM Term := do
-    let check (type : Term) : CommandElabM Term := do
-      prove (named s!"Check{← count.modifyGet fun i => (i,i+1)}") type
-    match p with
-    | .choose _ x y =>
-      if p.steps ≤ limit then return ← check (← `(mirror $match_ $t $st none [] $a $b))
-      let splits ← check (← `(($match_).splits $t $st $a $b))
-      let side (p : Flow) (yes : Term) := do
-        go p (← `(($a).onto $yes)) (← `(($b).onto $yes)) (← `(($t).side $yes)) (← `(($match_).next $t $st))
-      `(mirror_fork $splits $(← side x (← `(true))) $(← side y (← `(false))))
-    | _ => check (← `(mirror $match_ $t $st none [] $a $b))
-  let proof ← go a.value.body (← `(($first).body)) (← `(($second).body)) (mkIdent (named "Track")) (← `({}))
+  let (count,cuts) := (← IO.mkRef 0,← IO.mkRef 0)
+  let m : Match := ⟨bare a.value.nodes,bare b.value.nodes,.nil,.nil⟩
+  let next (r : IO.Ref Nat) (what : String) : CommandElabM Name := return named s!"{what}{← r.modifyGet fun i => (i,i+1)}"
+  let check (type : Term) : CommandElabM Term := do prove (← next count "Check") type
+  -- Where a part leads is computed, so the next one need not go there again.
+  let leads (from_ : Term) (st : Twin) : CommandElabM (Term × Term) := do
+    let (at_,by_) := (← next cuts "At",← next count "Check")
+    literal at_ (mkConst ``Twin) (twinExpr st)
+    let (at_,by_) := (mkIdent at_,mkIdent by_)
+    elabCommand (← `(kernel_rfl $by_ : $from_ = some $at_))
+    return (at_,by_)
+  -- What is followed, and the terms for it.
+  let rec go (track : Track) (know : Twin) (more : List Flow) (p q : Flow) (t st goal ks a b : Term) : CommandElabM Term := do
+    let whole := do check (← `(mirror $match_ $t $st $goal $ks $a $b))
+    if p.steps ≤ limit then return ← whole
+    let side (yes : Bool) (q : Flow) (more : List Flow) (ks b : Term) := do
+      let y : Term := if yes then mkCIdent ``true else mkCIdent ``false
+      go (track.side yes) (m.next track know) more (p.onto yes) q (← `(($t).side $y)) (← `(($match_).next $t $st)) goal ks (← `(($a).onto $y)) b
+    let apart (yes : Bool) (know : Twin) (p q : Flow) (st goal a b : Term) := do
+      let y : Term := if yes then mkCIdent ``true else mkCIdent ``false
+      go (track.arm yes) {know with kept := []} [] p q (← `(($t).arm $y)) (← `({($st : Twin) with kept := []})) goal (← `([])) a b
+    if m.splits track know p q then
+      let first ← check (← `(($match_).splits $t $st $a $b))
+      return ← `(mirror_fork $first $(← side true (q.onto true) more ks (← `(($b).onto true)))
+        $(← side false (q.onto false) more ks (← `(($b).onto false))))
+    if Match.opens track know p q then
+      let first ← check (← `(Match.opens $t $st $a $b))
+      let (more,ks) := (q.onto true::more,← `(($b).onto true::$ks))
+      return ← `(mirror_open $first $(← side true (q.arm true) more ks (← `(($b).arm true)))
+        $(← side false (q.arm false) more ks (← `(($b).arm false))))
+    let rest (know : Twin) (st : Term) := do
+      go track.after know more (p.onto true) (q.onto true) (← `(($t).after)) st goal ks (← `(($a).onto true)) (← `(($b).onto true))
+    if Match.joins track know p q then
+      let first ← check (← `(Match.joins $t $st $a $b))
+      let met ← `(some (.meet ($t).mark))
+      return ← `(mirror_meet $first $(← apart true know (p.arm true) (q.arm true) st met (← `(($a).arm true)) (← `(($b).arm true)))
+        $(← apart false know (p.arm false) (q.arm false) st met (← `(($a).arm false)) (← `(($b).arm false)))
+        $(← rest (track.mark.twin know) (← `((($t).mark).twin $st))))
+    if let some inside := m.entered track know p q then
+      let (st,first) ← leads (← `(($match_).entered $t $st $a $b)) inside
+      return ← `(mirror_turns $first $(← apart true inside p.inside q.inside st (← `(some (($a).aim $b))) (← `(($a).inside)) (← `(($b).inside)))
+        $(← rest inside st))
+    let (n,know) := paced m limit track know more p q
+    if n == 0 then return ← whole
+    let (more,p,q) := track.lead n more p q
+    let (st',first) ← leads (← `(($match_).paces $t $(quote n) $st $ks $a $b)) know
+    -- By a name: the next part has it three times over, and the ones after that nine and more.
+    let on := mkIdent (← next cuts "On")
+    elabCommand (← `(noncomputable def $on := ($t).lead $(quote n) $ks $a $b))
+    `(mirror_past $(quote n) $first
+      $(← go (track.past n) know more p q (← `(($t).past $(quote n))) st' goal (← `(($on).1)) (← `(($on).2.1)) (← `(($on).2.2))))
+  let proof ← go track {} [] a.value.body b.value.body (mkIdent (named "Track")) (← `({})) (← `(none)) (← `([]))
+    (← `(($first).body)) (← `(($second).body))
   let na ← prove (named "From") (← `(named 0 ($first).nodes))
   let nb ← prove (named "Named") (← `(named 0 ($second).nodes))
   let all ← prove (named "All") (← `(($first).nodes.all wordy))

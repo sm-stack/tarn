@@ -1282,7 +1282,7 @@ section run
 variable {ga gb : Nodes} {m : Match} {cd : TxCall}
 
 /-- Tails that do the same wherever a flow goes on. -/
-private def Ends (ga gb : Nodes) (m : Match) (cd : TxCall) (k k' : Tail) : Goal → Prop
+def Goal.Met (ga gb : Nodes) (m : Match) (cd : TxCall) (k k' : Tail) : Goal → Prop
   | .turn js js' => ∀ e e' s, js.map e.word = js'.map e'.word → k e s = k' e' s
   | .join st => ∀ e e' s, Fits m st (value ga cd e) (value gb cd e') → k e s = k' e' s
 
@@ -1359,7 +1359,7 @@ private theorem inside_bit {a m x : Nat} (h : inside a m = true) (b : bit a x = 
   exact b.2
 
 omit hn hn' hb ha in
-private theorem Fits.under {st r : Seen} {A B : Nat → Nat} (h : Fits m st A B) (u : r.under st = true) : Fits m r A B := by
+theorem Fits.under {st r : Seen} {A B : Nat → Nat} (h : Fits m st A B) (u : r.under st = true) : Fits m r A B := by
   simp only [Seen.under,Bool.and_eq_true,decide_eq_true_eq] at u
   obtain ⟨⟨⟨⟨seen,done⟩,top⟩,tip⟩,yes,no,caps,same⟩ := u
   have top := Nat.ble_eq.mp top
@@ -1372,9 +1372,98 @@ private theorem Fits.under {st r : Seen} {A B : Nat → Nat} (h : Fits m st A B)
   · intro x hx; have := h.caps x (List.mem_of_mem_drop (caps ▸ hx)); exact ⟨by omega,this.2⟩
   · intro x hx; have := h.same x (List.mem_of_mem_drop (same ▸ hx)); exact ⟨by omega,by omega,this.2.2⟩
 
+/-! ### Steps that part
+
+What `follow` finds of the sides of a step is enough for the step. `follow_ok`
+rests on this, and so does a check of each side by itself (`Parts`). -/
+
+omit ha hb hn hn' in
+/-- What `follow` shows of two flows, where `st` is known. -/
+def Matched (ga gb : Nodes) (m : Match) (cd : TxCall) (js : Goal) (p : Flow) (st : Seen) (q : Flow) : Prop :=
+  ∀ ex k k' e e' s, Fits m st (value ga cd e) (value gb cd e') → js.Met ga gb m cd k k' →
+    p.eval (value ga cd) cd ex k e s = q.eval (value gb cd) cd ex k' e' s
+
+omit hn hn' in
+theorem choose_matched {js : Goal} {st : Seen} {i i' : Nat} {p q p' q' : Flow} (l : m.like st i i' = true)
+    (hp : Matched ga gb m cd js p (m.know 16 true i st) p') (hq : Matched ga gb m cd js q (m.know 16 false i st) q') :
+    Matched ga gb m cd js (.choose i p q) st (.choose i' p' q') := by
+  intro ex k k' e e' s f ends
+  have hg := graphs ha hb cd e e'
+  simp only [Flow.eval]
+  rw [← f.like l]
+  split
+  · rename_i z; exact hq _ _ _ _ _ s (f.know hg 16 false i z) ends
+  · rename_i z; exact hp _ _ _ _ _ s (f.know hg 16 true i z) ends
+
+omit hn hn' in
+theorem branch_matched {js : Goal} {st on : Seen} {i i' : Nat} {p q r p' q' r' : Flow} (l : m.like st i i' = true)
+    (hp : Matched ga gb m cd (.join on) p (m.know 16 true i st) p') (hq : Matched ga gb m cd (.join on) q (m.know 16 false i st) q')
+    (hr : Matched ga gb m cd js r on r') : Matched ga gb m cd js (.branch i p q r) st (.branch i' p' q' r') := by
+  intro ex k k' e e' s f ends
+  have hg := graphs ha hb cd e e'
+  simp only [Flow.eval]
+  rw [← f.like l]
+  split
+  · rename_i z; exact hq _ _ _ _ _ s (f.know hg 16 false i z) fun _ _ s f => hr _ _ _ _ _ s f ends
+  · rename_i z; exact hp _ _ _ _ _ s (f.know hg 16 true i z) fun _ _ s f => hr _ _ _ _ _ s f ends
+
+theorem loop_matched {js : Goal} {st st1 st2 t : Seen} {h h' : Head} {p q p' q' : Flow} (c : m.heads st h h' = true)
+    (o1 : m.both st (ones (m.reach st h.count)) h.i = some st1) (o2 : m.boths h.js st1 = some st2)
+    (known : ∀ A B, Fits m (m.visits (h.test+1-h.i) h.i st2) A B → Fits m t A B)
+    (hp : Matched ga gb m cd (.turn h.js h'.js) p (m.turn true h t) p') (hq : Matched ga gb m cd js q (m.turn false h t) q') :
+    Matched ga gb m cd js (.loop h p q) st (.loop h' p' q') := by
+  intro ex k k' e e' s f ends
+  simp only [Match.heads,Bool.and_eq_true,decide_eq_true_eq] at c
+  obtain ⟨⟨⟨⟨⟨hi,hjs,hxs,hcount,out,nd,nd',len,test⟩,has⟩,sc⟩,li⟩,lc⟩ := c
+  have look {st : Seen} {e e'} (n i) (h : Fits m st (value ga cd e) (value gb cd e')) :=
+    h.visits (graphs ha hb cd e e') n i
+  have env (x ys) (le : x ≤ value ga cd e h.count) :
+      Fits m st2 (value ga cd (h.env e x ys)) (value gb cd (h'.env e' x ys)) ∧
+      value ga cd (h.env e x ys) h.i = x ∧ value ga cd (h.env e x ys) h.count = value ga cd e h.count := by
+    obtain ⟨tc,_,_⟩ := f.seen _ sc
+    obtain ⟨le',top,node⟩ := both_top o1
+    have g := both_ok (a := x) ha hb hn hn' f o1 (within_ones (Nat.le_trans le (f.reach sc).le))
+    obtain ⟨g,keep⟩ := carry_ok ha hb hn hn' h.js ys g o2
+    unfold Head.env
+    rw [hi,hjs]
+    refine ⟨g,?_,?_⟩
+    · rw [keep _ (by omega),show value ga cd (bindWord e h.i x) h.i = _ from Kernel.den_wvar _ _ _ _ _ (ctx_node ha node)]
+      simp [bindWord_eq,put]
+    · rw [keep _ (by omega),value_bind hn (by omega)]
+  have tested (x ys) (le : x ≤ value ga cd e h.count) :
+      value ga cd (h.env e x ys) h.test = if x < value ga cd e h.count then 1 else 0 := by
+    obtain ⟨_,vi,vc⟩ := env x ys le
+    rw [(graphs ha hb cd (h.env e x ys) (h'.env e' x ys)).op test (below2 li lc)]
+    show (if value ga cd (h.env e x ys) h.i < value ga cd (h.env e x ys) h.count then 1 else 0) = _
+    rw [vi,vc]
+  simp only [Flow.eval]
+  refine loop_same s ?_ ?_ (fun x ys K K' lt same s => ?_) fun ys s => ?_
+  · rw [hcount]; exact f.has has _ List.mem_cons_self
+  · rw [hxs]; exact (map_same fun x hx => f.has has x (List.mem_cons_of_mem _ hx)).symm
+  · have g := known _ _ (look (h.test+1-h.i) h.i (env x ys (Nat.le_of_lt lt)).1)
+    refine hp _ _ _ _ _ s (g.know (graphs ha hb cd _ _) 4 true h.test ?_) fun e e' s eq => ?_
+    · show value ga cd (h.env e x ys) h.test ≠ 0
+      rw [tested x ys (Nat.le_of_lt lt),ite_eq_left lt]; decide
+    · show K _ s = K' _ s
+      rw [show h.js.map e.word = h'.js.map e'.word from eq]; exact same _ s
+  · obtain ⟨g,vi,vc⟩ := env (value ga cd e h.count) ys (Nat.le_refl _)
+    have g := known _ _ (look (h.test+1-h.i) h.i g)
+    have g := g.know (graphs ha hb cd _ _) 4 false h.test (by
+      show value ga cd (h.env e _ ys) h.test = 0
+      rw [tested _ ys (Nat.le_refl _),ite_eq_right (Nat.lt_irrefl _)])
+    refine hq _ _ _ _ _ s ?_ ends
+    unfold Match.turn
+    dsimp only
+    rw [Bool.not_false,Bool.true_and]
+    cases sd : bit (m.know 4 false h.test t).seen h.i &&
+        bit (m.know 4 false h.test t).seen h.count
+    · exact g
+    · obtain ⟨si,sc⟩ := Bool.and_eq_true_iff.mp sd
+      exact g.addSame (g.seen _ si).1 (g.seen _ sc).1 (vi.trans vc.symm)
+
 theorem follow_ok : ∀ (p : Flow), (p.buffered = true → ga.all wordy = true ∧ gb.all wordy = true) → ∀ (pl : Plan) (st : Seen) (b : Flow) (js : Goal) (ex : Extra)
     (k k' : Tail) (e e' : Kernel.Env) (s : Own), follow m js p pl st b = true →
-    Fits m st (value ga cd e) (value gb cd e') → Ends ga gb m cd k k' js →
+    Fits m st (value ga cd e) (value gb cd e') → js.Met ga gb m cd k k' →
     p.run ga cd ex k e s = b.run gb cd ex k' e' s := by
   have look {st : Seen} {e e'} (n i) (h : Fits m st (value ga cd e) (value gb cd e')) :=
     h.visits (graphs ha hb cd e e') n i
@@ -1461,18 +1550,14 @@ theorem follow_ok : ∀ (p : Flow), (p.buffered = true → ga.all wordy = true �
   | choose i p q ihp ihq =>
     intro words pl st b js ex k k' e e' s h f ends
     have f := look pl.size pl.lo f
-    have hg := graphs ha hb cd e e'
     unfold follow at h
     dsimp only at h
     split at h
     · rename_i i' p' q'
       simp only [Bool.and_eq_true] at h
       obtain ⟨⟨hi,hp⟩,hq⟩ := h
-      simp only [Flow.eval]
-      rw [← f.like hi]
-      split
-      · rename_i z; exact ihq (fun h => words (by simp [Flow.buffered,h])) _ _ _ _ _ _ _ _ _ _ hq (f.know hg 16 false i z) ends
-      · rename_i ne; exact ihp (fun h => words (by simp [Flow.buffered,h])) _ _ _ _ _ _ _ _ _ _ hp (f.know hg 16 true i ne) ends
+      exact choose_matched ha hb hi (fun _ _ _ _ _ _ => ihp (fun h => words (by simp [Flow.buffered,h])) _ _ _ _ _ _ _ _ _ _ hp)
+        (fun _ _ _ _ _ _ => ihq (fun h => words (by simp [Flow.buffered,h])) _ _ _ _ _ _ _ _ _ _ hq) _ _ _ _ _ s f ends
     · cases h
   | method p ih =>
     intro words pl st b js ex k k' e e' s h f ends
@@ -1653,48 +1738,10 @@ theorem follow_ok : ∀ (p : Flow), (p.buffered = true → ga.all wordy = true �
     dsimp only at c
     split at c
     · rename_i h' p' q'
-      simp only [Bool.and_eq_true,decide_eq_true_eq,Option.any_eq_true] at c
-      obtain ⟨⟨⟨⟨⟨⟨hi,hjs,hxs,hcount,out,nd,nd',len,test⟩,has⟩,sc⟩,li⟩,lc⟩,st1,o1,st2,o2,cp,cq⟩ := c
-      have env (x ys) (le : x ≤ value ga cd e h.count) :
-          Fits m st2 (value ga cd (h.env e x ys)) (value gb cd (h'.env e' x ys)) ∧
-          value ga cd (h.env e x ys) h.i = x ∧ value ga cd (h.env e x ys) h.count = value ga cd e h.count := by
-        obtain ⟨tc,_,_⟩ := f.seen _ sc
-        obtain ⟨le',top,node⟩ := both_top o1
-        have g := both_ok (a := x) ha hb hn hn' f o1 (within_ones (Nat.le_trans le (f.reach sc).le))
-        obtain ⟨g,keep⟩ := carry_ok ha hb hn hn' h.js ys g o2
-        unfold Head.env
-        rw [hi,hjs]
-        refine ⟨g,?_,?_⟩
-        · rw [keep _ (by omega),show value ga cd (bindWord e h.i x) h.i = _ from Kernel.den_wvar _ _ _ _ _ (ctx_node ha node)]
-          simp [bindWord_eq,put]
-        · rw [keep _ (by omega),value_bind hn (by omega)]
-      have tested (x ys) (le : x ≤ value ga cd e h.count) :
-          value ga cd (h.env e x ys) h.test = if x < value ga cd e h.count then 1 else 0 := by
-        obtain ⟨_,vi,vc⟩ := env x ys le
-        rw [(graphs ha hb cd (h.env e x ys) (h'.env e' x ys)).op test (below2 li lc)]
-        show (if value ga cd (h.env e x ys) h.i < value ga cd (h.env e x ys) h.count then 1 else 0) = _
-        rw [vi,vc]
-      simp only [Flow.eval]
-      refine loop_same s ?_ ?_ (fun x ys K K' lt same s => ?_) fun ys s => ?_
-      · rw [hcount]; exact f.has has _ List.mem_cons_self
-      · rw [hxs]; exact (map_same fun x hx => f.has has x (List.mem_cons_of_mem _ hx)).symm
-      · have g := look (h.test+1-h.i) h.i (env x ys (Nat.le_of_lt lt)).1
-        refine ihp (fun h => words (by simp [Flow.buffered,h])) _ _ _ _ _ _ _ _ _ _ cp (g.know (graphs ha hb cd _ _) 4 true h.test ?_) fun e e' s eq => ?_
-        · show value ga cd (h.env e x ys) h.test ≠ 0
-          rw [tested x ys (Nat.le_of_lt lt),ite_eq_left lt]; decide
-        · show K _ s = K' _ s
-          rw [show h.js.map e.word = h'.js.map e'.word from eq]; exact same _ s
-      · obtain ⟨g,vi,vc⟩ := env (value ga cd e h.count) ys (Nat.le_refl _)
-        have g := look (h.test+1-h.i) h.i g
-        have g := g.know (graphs ha hb cd _ _) 4 false h.test (by
-          show value ga cd (h.env e _ ys) h.test = 0
-          rw [tested _ ys (Nat.le_refl _),ite_eq_right (Nat.lt_irrefl _)])
-        refine ihq (fun h => words (by simp [Flow.buffered,h])) _ _ _ _ _ _ _ _ _ _ cq ?_ ends
-        cases sd : bit (m.know 4 false h.test (m.visits (h.test+1-h.i) h.i st2)).seen h.i &&
-            bit (m.know 4 false h.test (m.visits (h.test+1-h.i) h.i st2)).seen h.count
-        · exact g
-        · obtain ⟨si,sc⟩ := Bool.and_eq_true_iff.mp sd
-          exact g.addSame (g.seen _ si).1 (g.seen _ sc).1 (vi.trans vc.symm)
+      simp only [Bool.and_eq_true,Option.any_eq_true] at c
+      obtain ⟨heads,st1,o1,st2,o2,cp,cq⟩ := c
+      exact loop_matched ha hb hn hn' heads o1 o2 (fun _ _ h => h) (fun _ _ _ _ _ _ => ihp (fun h => words (by simp [Flow.buffered,h])) _ _ _ _ _ _ _ _ _ _ cp)
+        (fun _ _ _ _ _ _ => ihq (fun h => words (by simp [Flow.buffered,h])) _ _ _ _ _ _ _ _ _ _ cq) _ _ _ _ _ s f ends
     · cases c
   | next js' ys =>
     intro words pl st b js ex k k' e e' s h f ends
@@ -1722,16 +1769,9 @@ theorem follow_ok : ∀ (p : Flow), (p.buffered = true → ga.all wordy = true �
     split at h
     · simp only [Bool.and_eq_true] at h
       obtain ⟨⟨⟨l,hp⟩,hq⟩,hr⟩ := h
-      have on : Ends ga gb m cd (r.eval (value ga cd) cd ex k) (Flow.eval (value gb cd) cd ex _ k')
-          (.join (m.meet (m.visits pl.size pl.lo st) pl.other.size pl.other.lo)) :=
-        fun _ _ s f => ihr (fun h => words (by simp [Flow.buffered,h])) _ _ _ _ _ _ _ _ _ s hr f ends
-      simp only [Flow.eval]
-      rw [← f.like l]
-      split
-      · rename_i z
-        exact ihq (fun h => words (by simp [Flow.buffered,h])) _ _ _ _ _ _ _ _ _ s hq (f.know (graphs ha hb cd _ _) 16 false i z) on
-      · rename_i z
-        exact ihp (fun h => words (by simp [Flow.buffered,h])) _ _ _ _ _ _ _ _ _ s hp (f.know (graphs ha hb cd _ _) 16 true i z) on
+      exact branch_matched ha hb l (fun _ _ _ _ _ _ => ihp (fun h => words (by simp [Flow.buffered,h])) _ _ _ _ _ _ _ _ _ _ hp)
+        (fun _ _ _ _ _ _ => ihq (fun h => words (by simp [Flow.buffered,h])) _ _ _ _ _ _ _ _ _ _ hq)
+        (fun _ _ _ _ _ _ => ihr (fun h => words (by simp [Flow.buffered,h])) _ _ _ _ _ _ _ _ _ _ hr) _ _ _ _ _ s f ends
     · cases h
 
 end run
