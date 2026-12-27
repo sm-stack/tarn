@@ -45,118 +45,439 @@ pub fn unpinned(file: &Path, source: &str) -> Result<(), String> {
 }
 
 fn check(file: &Path, source: &str, library: bool) -> Result<(), String> {
-    let mut depth = 0;
-    let mut after_hash = false;
-    // Between `attribute` and the bracket that closes its list.
-    let mut attribute = false;
-    for (line, text) in source.lines().enumerate() {
-        let mut quoted = false;
-        let mut chars = text.chars().peekable();
-        while let Some(ch) = chars.next() {
-            if quoted {
-                match ch {
-                    '\\' => {
-                        chars.next();
+    let text = source.chars().collect();
+    Lexer { file, text, at: 0, library, last: Last::Start, attribute: false, message: false }.code(false)
+}
+
+/// The tokens of Lean, Std and the library with more than one character that no
+/// word begins. The longest wins, as in Lean. A source adds none. `#'` is one
+/// in some namespaces.
+const SYMBOLS: &str = "#' != !~> #[ #v[ %[ && &&& *... *...* *...< *...= *> ++ ,* ,*,? ,+ ,+,? -> .( \
+    .. ... ...* ...< ...= .{ // /\\ :: := :=~ :=ₐ :=ₛ :~ :ₐ :ₛ ;* <$> <&&> <&> <* \
+    <*> <+: <- <-> <... <...* <...< <...= <:+ <:+: <;> <<< <= <=< <| <|> <||> \
+    =/= =<< == => =?= =~ =ₐ =ₛ >= >=> >> >>= >>> @& @[ \\/ ]' ^^ ^^^ |* |> |>. || \
+    ||| ~> ~~~ ×' Σ' ⁻¹ →ₑ ∧ₑ ⊕'";
+
+/// The words that may touch a `#`: the commands of Lean, Std and the library
+/// that a source may have. A source declares none of its own.
+const HASHED: [&str; 26] = [
+    "check",
+    "check_assertions",
+    "check_failure",
+    "check_simp",
+    "check_tactic",
+    "check_tactic_failure",
+    "discr_tree_key",
+    "discr_tree_simp_key",
+    "dump_async_env_state",
+    "exit",
+    "grind_lint",
+    "guard",
+    "guard_expr",
+    "guard_msgs",
+    "guard_panic",
+    "import_path",
+    "info_trees",
+    "measure_tx",
+    "print",
+    "reduce",
+    "show_deprecated_modules",
+    "synth",
+    "time",
+    "version",
+    "where",
+    "with_exporting",
+];
+
+/// Keywords with a message that is interpolated and may come after arguments.
+const MESSAGES: [&str; 11] = [
+    "throwError",
+    "throwErrorAt",
+    "throwNamedError",
+    "throwNamedErrorAt",
+    "logNamedError",
+    "logNamedErrorAt",
+    "logNamedWarning",
+    "logNamedWarningAt",
+    "dbg_trace",
+    "trace",
+    "trace_goal",
+];
+
+/// What stands before a token, as far as it says how to read the next one.
+#[derive(Clone, Copy, PartialEq)]
+enum Last {
+    Start,
+    Hash,
+    Dot,
+    /// `s!`, `m!` or `f!`: a string after it is interpolated.
+    Interpolates,
+    /// Another word with `!`: a string after it may be.
+    Bang,
+    Other,
+}
+
+/// Reads a source the way the lexer of Lean 4.36 does (`tokenFn` in
+/// `Lean/Parser/Basic.lean`), without its parser. Where the parser decides how
+/// a text is read, both ways have to agree, or the text is refused.
+struct Lexer<'a> {
+    file: &'a Path,
+    text: Vec<char>,
+    at: usize,
+    library: bool,
+    last: Last,
+    /// Between `attribute` and the bracket that closes its list.
+    attribute: bool,
+    /// One of `MESSAGES` has occurred.
+    message: bool,
+}
+
+/// `isIdFirst` of Lean. `λ`, `Π` and `Σ` are tokens of their own.
+fn starts_word(c: char) -> bool {
+    c.is_ascii_alphabetic()
+        || c == '_'
+        || matches!(c, 'α'..='ω' | 'Α'..='Ω') && !matches!(c, 'λ' | 'Π' | 'Σ')
+        || matches!(c, 'ϊ'..='ϻ' | '\u{1f00}'..='\u{1ffe}' | '\u{2100}'..='\u{214f}' | '\u{1d49c}'..='\u{1d59f}')
+        || matches!(c, 'À'..='ÿ' | 'Ā'..='ſ') && !matches!(c, '×' | '÷')
+}
+
+/// `isIdRest` of Lean.
+fn continues_word(c: char) -> bool {
+    starts_word(c)
+        || c.is_ascii_digit()
+        || matches!(c, '\'' | '!' | '?')
+        || matches!(c, '\u{2080}'..='\u{2089}' | '\u{2090}'..='\u{209c}' | '\u{1d62}'..='\u{1d6a}' | '\u{2c7c}')
+}
+
+fn numeral(word: &str) -> bool {
+    let digits = |s: &str, radix| s.contains(|c: char| c != '_') && s.chars().all(|c| c == '_' || c.is_digit(radix));
+    match word.get(..2) {
+        Some("0x" | "0X") => digits(&word[2..], 16),
+        Some("0b" | "0B") => digits(&word[2..], 2),
+        Some("0o" | "0O") => digits(&word[2..], 8),
+        _ => match word.split_once(['e', 'E']) {
+            Some((mantissa, exponent)) => digits(mantissa, 10) && digits(exponent, 10),
+            None => digits(word, 10),
+        },
+    }
+}
+
+impl Lexer<'_> {
+    fn peek(&self, ahead: usize) -> Option<char> {
+        self.text.get(self.at + ahead).copied()
+    }
+
+    fn follows(&self, text: &str) -> bool {
+        text.chars().enumerate().all(|(i, c)| self.peek(i) == Some(c))
+    }
+
+    fn take(&mut self, accepts: impl Fn(char) -> bool) -> String {
+        let from = self.at;
+        while self.peek(0).is_some_and(&accepts) {
+            self.at += 1;
+        }
+        self.text[from..self.at].iter().collect()
+    }
+
+    fn refuse(&self, at: usize, what: &str) -> Result<(), String> {
+        let line = 1 + self.text[..at].iter().filter(|&&c| c == '\n').count();
+        Err(format!("{}:{line}: {what}", self.file.display()))
+    }
+
+    /// Everything to the end or, `inside` an interpolated string, to the brace
+    /// that closes the term.
+    fn code(&mut self, inside: bool) -> Result<(), String> {
+        let (from, mut braces) = (self.at, 0usize);
+        while let Some(c) = self.peek(0) {
+            if c.is_whitespace() {
+                self.at += 1;
+                continue;
+            } else if self.follows("--") {
+                self.take(|c| c != '\n');
+                continue;
+            } else if self.follows("/-") {
+                self.comment()?;
+                continue;
+            } else if self.raw_string()? || self.word()? {
+                continue;
+            }
+            let last = std::mem::replace(&mut self.last, Last::Other);
+            match c {
+                '"' => self.string(last)?,
+                '\'' => self.character()?,
+                '0'..='9' => {
+                    let start = self.at;
+                    let word = self.take(|c| c == '_' || c.is_alphanumeric());
+                    let signed = word.strip_suffix(['e', 'E']).is_some_and(numeral)
+                        && matches!(self.peek(0), Some('+' | '-'))
+                        && self.peek(1).is_some_and(|c| c.is_ascii_digit());
+                    if !signed && !numeral(&word) {
+                        return self.refuse(start, "a number runs into a word");
                     }
-                    '"' => quoted = false,
-                    _ => {}
                 }
-            } else if ch == '/' && chars.next_if_eq(&'-').is_some() {
-                depth += 1;
-            } else if depth > 0 {
-                if ch == '-' && chars.next_if_eq(&'/').is_some() {
-                    depth -= 1;
-                }
-            } else if ch == '-' && chars.next_if_eq(&'-').is_some() {
-                break;
-            } else if ch == '\'' && chars.clone().take(2).eq(['"', '\'']) {
-                after_hash = false;
-                chars.nth(1); // the character literal '"'
-            } else if ch == '"' {
-                after_hash = false;
-                quoted = true;
-            } else if ch.is_alphanumeric() || ch == '_' {
-                let mut token = ch.to_string();
-                while let Some(c) =
-                    chars.next_if(|c| c.is_alphanumeric() || matches!(c, '_' | '\''))
-                {
-                    token.push(c);
-                }
-                if after_hash && token == "eval" {
-                    token.insert(0, '#');
-                }
-                after_hash = false;
-                attribute |= token == "attribute";
-                // An operator of the project's own could stand for `+`, and
-                // so could an instance of the library that is not in force.
-                let operator = matches!(token.as_str(), "infix" | "infixl" | "infixr" | "prefix" | "postfix");
-                let enabled = attribute && matches!(token.as_str(), "instance" | "default_instance");
-                if operator || enabled || matches!(
-                    token.as_str(),
-                    "sorry" | "sorryAx" | "admit" | "axiom" | "native_decide" | "unsafe"
-                ) || matches!(
-                    token.as_str(),
-                    "macro_rules"
-                        | "macro"
-                        | "elab"
-                        | "elab_rules"
-                        | "notation"
-                        | "syntax"
-                        | "run_cmd"
-                        | "run_meta"
-                        | "run_elab"
-                        | "by_elab"
-                        | SKIP_KERNEL_TC
-                        | "ofReduceBool"
-                        | IMPLEMENTED_BY
-                        | "extern"
-                        | "opaque"
-                        | "csimp"
-                        | "initialize"
-                        | "builtin_initialize"
-                        | "run_tac"
-                        | "command_elab"
-                        | "#eval"
-                        | "term_elab"
-                        | "tactic"
-                        | "declare_syntax_cat"
-                        | "syntax_cat"
-                        | "local_macro"
-                        | "delab"
-                        | "app_delab"
-                        | "app_unexpander"
-                        | "formatter"
-                        | "parenthesizer"
-                        | "category_parenthesizer"
-                        | "combinator_formatter"
-                        | "combinator_parenthesizer"
-                ) || library
-                    && matches!(
-                        token.as_str(),
-                        "instance" | "attribute" | "simproc" | "unif_hint" | "default_instance"
-                    )
-                {
-                    return Err(format!(
-                        "{}:{}: prohibited Lean token {token}",
-                        file.display(),
-                        line + 1
-                    ));
-                }
-            } else if !ch.is_whitespace() {
-                after_hash = ch == '#';
-                attribute &= ch != ']';
+                _ if self.symbol(inside.then_some(&mut braces))? => return Ok(()),
+                _ => {}
             }
         }
-        if quoted {
-            return Err(format!(
-                "{}:{}: unterminated or multiline string",
-                file.display(),
-                line + 1
-            ));
+        if inside { self.refuse(from, "unterminated term in a string") } else { Ok(()) }
+    }
+
+    /// A token that no word begins. Counts the `braces` in an interpolated
+    /// string and says whether this one closes the term.
+    fn symbol(&mut self, braces: Option<&mut usize>) -> Result<bool, String> {
+        let longest = SYMBOLS.split_whitespace().filter(|s| self.follows(s)).max_by_key(|s| s.len());
+        let single = self.text[self.at].to_string();
+        let symbol = longest.unwrap_or(&single);
+        // Tokens in some namespaces alone.
+        if self.follows("+1]'") && self.literal(3) || symbol == "#'" && (self.peek(2) == Some('\\') || self.peek(3) == Some('\'')) {
+            self.refuse(self.at, "a quote that can be read in two ways")?;
         }
+        if symbol == "~" && self.peek(1) == Some('m') && self.peek(2).is_some_and(|c| c == '.' || continues_word(c)) {
+            self.refuse(self.at, "prohibited Lean token ~m before a word")?;
+        }
+        let start = self.at;
+        self.at += symbol.chars().count();
+        self.last = match symbol {
+            "#" => Last::Hash,
+            _ if symbol.ends_with('.') => Last::Dot,
+            _ => Last::Other,
+        };
+        self.attribute &= !symbol.contains(']');
+        if symbol == "#" && self.peek(0).is_some_and(starts_word) {
+            let word = self.take(continues_word);
+            if !HASHED.contains(&&*word) {
+                self.refuse(start, &format!("prohibited Lean token #{word}"))?;
+            }
+            self.last = Last::Other;
+        }
+        let Some(braces) = braces else { return Ok(false) };
+        if symbol == "}" && *braces == 0 {
+            return Ok(true);
+        }
+        *braces += symbol.matches('{').count();
+        *braces -= symbol.matches('}').count();
+        Ok(false)
     }
-    if depth != 0 {
-        return Err(format!("{}: unterminated block comment", file.display()));
+
+    /// A block comment. In `/--` and `/-!` the third character is part of the
+    /// token, so that `/--/` is open.
+    fn comment(&mut self) -> Result<(), String> {
+        self.at += if matches!(self.peek(2), Some('-' | '!')) { 3 } else { 2 };
+        let mut depth = 1;
+        while depth > 0 {
+            if self.follows("-/") {
+                depth -= 1;
+                self.at += 2;
+            } else if self.follows("/-") {
+                depth += 1;
+                self.at += 2;
+            } else if self.peek(0).is_some() {
+                self.at += 1;
+            } else {
+                return Err(format!("{}: unterminated block comment", self.file.display()));
+            }
+        }
+        Ok(())
     }
-    Ok(())
+
+    /// `r"..."` or `r#"..."#`, with any number of `#` and no escapes.
+    fn raw_string(&mut self) -> Result<bool, String> {
+        let start = self.at;
+        if self.peek(0) != Some('r') {
+            return Ok(false);
+        }
+        self.at += 1;
+        let close = format!("\"{}", self.take(|c| c == '#'));
+        if self.peek(0) != Some('"') {
+            self.at = start;
+            return Ok(false);
+        }
+        if self.last == Last::Dot {
+            // A field `r` and a string, or a raw string.
+            self.refuse(start, "a string that can be read in two ways")?;
+        }
+        self.at += 1;
+        while !self.follows(&close) {
+            if self.peek(0).is_none() {
+                self.refuse(start, "unterminated raw string")?;
+            }
+            self.at += 1;
+        }
+        self.at += close.chars().count();
+        self.last = Last::Other;
+        Ok(true)
+    }
+
+    /// Whether the quote `ahead` could begin a character literal that is more
+    /// than the end of a name such as `h'`.
+    fn literal(&self, ahead: usize) -> bool {
+        let word = |i| self.peek(ahead + i).is_some_and(continues_word);
+        self.peek(ahead + 1) == Some('\\') || self.peek(ahead + 2) == Some('\'') && (!word(1) || word(3))
+    }
+
+    fn character(&mut self) -> Result<(), String> {
+        let start = self.at;
+        self.at += 1;
+        match self.peek(0) {
+            Some('\\') => self.escape(false)?,
+            Some('\'') | None => {}
+            Some(_) => self.at += 1,
+        }
+        if self.at == start + 1 || self.peek(0) != Some('\'') {
+            return self.refuse(start, "a quote that begins no character");
+        }
+        self.at += 1;
+        Ok(())
+    }
+
+    fn escape(&mut self, interpolated: bool) -> Result<(), String> {
+        let hex = |n: usize| (2..2 + n).all(|i| self.peek(i).is_some_and(|c| c.is_ascii_hexdigit()));
+        self.at += match self.peek(1) {
+            Some('\\' | '"' | '\'' | 'r' | 'n' | 't') => 2,
+            Some('{') if interpolated => 2,
+            Some('x') if hex(2) => 4,
+            Some('u') if hex(4) => 6,
+            Some('\n') | None => return self.refuse(self.at, "unterminated or multiline string"),
+            Some(_) => return self.refuse(self.at, "invalid escape in a string"),
+        };
+        Ok(())
+    }
+
+    fn string(&mut self, last: Last) -> Result<(), String> {
+        let start = self.at;
+        if last == Last::Interpolates {
+            return self.quoted(true);
+        }
+        self.quoted(false)?;
+        if last == Last::Bang || self.message {
+            let end = std::mem::replace(&mut self.at, start);
+            // `\{` is an escape in one reading only.
+            self.quoted(true)?;
+            if self.at != end {
+                return self.refuse(start, "a string that can be read in two ways");
+            }
+        }
+        Ok(())
+    }
+
+    /// A string on one line. The terms of an interpolated one are code.
+    fn quoted(&mut self, interpolated: bool) -> Result<(), String> {
+        let start = self.at;
+        self.at += 1;
+        loop {
+            match self.peek(0) {
+                Some('"') => break,
+                Some('\\') => self.escape(interpolated)?,
+                Some('{') if interpolated => {
+                    self.at += 1;
+                    let attribute = std::mem::replace(&mut self.attribute, false);
+                    self.last = Last::Start;
+                    self.code(true)?;
+                    self.attribute = attribute;
+                }
+                Some('\n') | None => return self.refuse(start, "unterminated or multiline string"),
+                Some(_) => self.at += 1,
+            }
+        }
+        self.at += 1;
+        self.last = Last::Other;
+        Ok(())
+    }
+
+    /// An identifier with its dots, a keyword or a quoted name.
+    fn word(&mut self) -> Result<bool, String> {
+        let begins = |c: Option<char>| c.is_some_and(|c| starts_word(c) || c == '«');
+        let name = self.peek(0) == Some('`') && begins(self.peek(1));
+        if !name && !begins(self.peek(0)) {
+            return Ok(false);
+        }
+        self.at += usize::from(name);
+        let (start, last) = (self.at, self.last);
+        loop {
+            let from = self.at;
+            if self.peek(0) == Some('«') {
+                let text = self.take(|c| c != '»');
+                if self.peek(0).is_none() {
+                    self.refuse(from, "unterminated name")?;
+                }
+                self.at += 1;
+                for part in text.split(|c: char| !c.is_alphanumeric() && c != '_' && c != '\'') {
+                    self.allow(from, part, Last::Other)?;
+                }
+            } else {
+                let part = self.take(continues_word);
+                self.allow(from, part.split(['!', '?']).next().unwrap_or(""), last)?;
+            }
+            if self.peek(0) != Some('.') || !begins(self.peek(1)) {
+                break;
+            }
+            self.at += 1;
+        }
+        let word: String = self.text[start..self.at].iter().collect();
+        self.last = match word.as_str() {
+            "s!" | "m!" | "f!" if !name && last != Last::Dot => Last::Interpolates,
+            _ if word.ends_with('!') => Last::Bang,
+            _ => Last::Other,
+        };
+        Ok(true)
+    }
+
+    fn allow(&mut self, at: usize, word: &str, last: Last) -> Result<(), String> {
+        let token = if last == Last::Hash && word == "eval" { "#eval" } else { word };
+        self.attribute |= token == "attribute";
+        self.message |= MESSAGES.contains(&token);
+        // An operator of the project's own could stand for `+`, and
+        // so could an instance of the library that is not in force.
+        let operator = matches!(token, "infix" | "infixl" | "infixr" | "prefix" | "postfix");
+        let enabled = self.attribute && matches!(token, "instance" | "default_instance");
+        let extends = self.library
+            && matches!(token, "instance" | "attribute" | "simproc" | "unif_hint" | "default_instance");
+        if operator || enabled || extends || PROHIBITED.contains(&token) {
+            return self.refuse(at, &format!("prohibited Lean token {token}"));
+        }
+        Ok(())
+    }
 }
+
+const PROHIBITED: [&str; 40] = [
+    "sorry",
+    "sorryAx",
+    "admit",
+    "axiom",
+    "native_decide",
+    "unsafe",
+    "macro_rules",
+    "macro",
+    "elab",
+    "elab_rules",
+    "notation",
+    "syntax",
+    "run_cmd",
+    "run_meta",
+    "run_elab",
+    "by_elab",
+    SKIP_KERNEL_TC,
+    "ofReduceBool",
+    IMPLEMENTED_BY,
+    "extern",
+    "opaque",
+    "csimp",
+    "initialize",
+    "builtin_initialize",
+    "run_tac",
+    "command_elab",
+    "#eval",
+    "term_elab",
+    "tactic",
+    "declare_syntax_cat",
+    "syntax_cat",
+    "local_macro",
+    "delab",
+    "app_delab",
+    "app_unexpander",
+    "formatter",
+    "parenthesizer",
+    "category_parenthesizer",
+    "combinator_formatter",
+    "combinator_parenthesizer",
+];

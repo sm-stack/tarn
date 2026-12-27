@@ -2395,7 +2395,11 @@ covers the UTF-8 theorem header from `theorem bytecode` up to, excluding, ` := b
 Record the runtime hash too, since the theorem names the code by reference.
 
 The extra source scan checks Lean files under `src/` and the nine core
-files for prohibited tokens such as `sorry`, `axiom`, `#eval` and `term_elab`.
+files for prohibited tokens such as `sorry`, `axiom`, `#eval` and `term_elab`,
+the terms inside `s!"{..}"` and other interpolated strings included. It also
+refuses a string whose reading depends on the parser: bind the term with `let`
+first. A word right after `#` has to be a command of Lean or
+the library, so write `0#(w)` for a width `w`.
 For a stateful project it checks those under `formal/` and also the library's
 `Tx/Actions`, `Tx/External`, `Tx/Calls`, `Tx/Answers`, `Tx/Run`, `Tx/ImageDef`,
 `Tx/Recover`, `Tx/Query`, `Tx/Signed`, and `Tx/Ghost`, which only a Spec reads.
