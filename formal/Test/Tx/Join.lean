@@ -96,6 +96,23 @@ private def turns (js : List Nat) (rest : Grow) : Flow :=
 -- And one way of a fork is enough to be refused.
 #guard lands (hashes (.fork 2 (.done 4) (.done 5)) 10) && !lands (hashes (.fork 2 (.done 4) (.next [] [])) 10)
 
+/-! ### A hash whose length stands for an earlier constant
+
+The word at 0 picks a byte of 7, and the hash is of that byte and the word. A
+BYTE of a constant is also one of a few values by its operand, which no word of
+the source is. Node 1 is the length and where the buffer starts, so a search
+from there meets that operand first. -/
+
+private def picked : DAG.Entry :=
+  ⟨[.word 0,.num 64,.num 7,.op .byte [0,2],.wvar 4],.built 64 1 (.done 1) ⟨none,[3,0]⟩ (.hash 4) (.finish [4])⟩
+private def pickedWitness : Witness :=
+  ⟨picked.nodes,List.range 5,picked.nodes,List.range 5,
+    [node 0 (.word 0),node 1 (.lit 64),node 2 (.lit 7),.node ⟨3,.is 3,[0,2]⟩,node 4 (.is 4)],List.range 5⟩
+private def picks := [0x60,7,0x5f,0x35,0x1a,0x5f,0x52,0x5f,0x35,0x60,32,0x52,0x60,64,0x5f,0x20,0x5f,0x52,0x60,32,0x5f,0xf3]
+#guard match discover picked pickedWitness picks (layout []) none picked.body (cut 0 []) none with
+  | .ok d => accepts picked pickedWitness (layout d.spans d.joins) picks
+  | .error _ => false
+
 end Test.Tx.Join
 
 /-! ### What reads and links, with a join for each `if` and with none -/
