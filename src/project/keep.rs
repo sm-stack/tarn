@@ -23,14 +23,10 @@ pub(super) fn all(on: bool) {
     ALL.store(on, Relaxed);
 }
 
-/// Remember what `tarn __candidate <graph> <out> <flags>` was asked.
-pub(super) fn started(cmd: &Command) {
-    let mut args = cmd.get_args().skip(1);
-    if let (Some(graph), Some(out)) = (args.next(), args.next()) {
-        let flags = args.map(|a| a.to_string_lossy().into_owned()).collect();
-        let mut runs = STARTED.lock().unwrap_or_else(|e| e.into_inner());
-        runs.get_or_insert_default().insert(out.into(), (graph.into(), flags));
-    }
+/// Remember what a trial was asked.
+pub(super) fn started(job: &Job) {
+    let mut runs = STARTED.lock().unwrap_or_else(|e| e.into_inner());
+    runs.get_or_insert_default().insert(job.out.clone(), (job.graph.clone(), job.spec.args()));
 }
 
 /// Keep the layout in `out` that failed with `error`, where it counts as a

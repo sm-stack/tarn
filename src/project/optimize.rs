@@ -462,6 +462,11 @@ fn most(first: Option<Effort>) -> Effort {
     }
 }
 
+/// The work of the layout in `out`.
+fn work(out: &Path) -> Result<Effort> {
+    Ok(fs::read_to_string(out.join(crate::WORK_FILE))?.parse()?)
+}
+
 /// So many trials of one search in a row past their limit end that search.
 const GIVE_UP: usize = 3;
 
@@ -606,6 +611,7 @@ struct LayoutKey {
     options: tarn::codegen::Options,
     copies: crate::Copies,
     rewrite: Arc<[String]>,
+    limit: Effort,
 }
 
 struct LayoutInputs<'a> {
@@ -628,7 +634,8 @@ impl<'a> LayoutInputs<'a> {
         }
     }
 
-    fn key(&mut self, args: &[String]) -> LayoutKey {
+    fn key(&mut self, spec: &Spec) -> LayoutKey {
+        let args = &spec.args();
         let mut options = crate::options(args).expect("the options of a trial");
         let mut copies = crate::sharing(args);
         let mut rewrite = Arc::default();
@@ -670,16 +677,16 @@ impl<'a> LayoutInputs<'a> {
             options.fuse_count = false;
             options.literal_turns = false;
         }
-        LayoutKey { options, copies, rewrite }
+        LayoutKey { options, copies, rewrite, limit: spec.limit() }
     }
 }
 
 fn run_layout(
-    mut cmd: Command,
+    job: &Job,
     cache: Option<&cache::Key>,
 ) -> (std::time::Duration, std::result::Result<Vec<u8>, String>) {
     let clock = std::time::Instant::now();
-    let result = cache::layout(&mut cmd, cache).map_err(|e| e.to_string());
+    let result = cache::layout(job, cache).map_err(|e| e.to_string());
     (clock.elapsed(), result)
 }
 
@@ -1110,23 +1117,19 @@ fn split_winner(trials: &[SplitCandidate], runs: u64, weight: u128) -> usize {
 // scratch cursor of a leaf can prevent a profitable cut.
 const WIDE_OBJECTS: &str = "--beam 6 --moves 4 --places 32 --lanes 1 --deep-hot 1";
 
-fn split_layouts(graph: &tarn::graph::Parsed, p: &split::Partition, runs: u64) -> Vec<String> {
+fn split_layouts(graph: &tarn::graph::Parsed, p: &split::Partition, runs: u64, base: &Spec) -> Vec<Spec> {
     let units = || std::iter::once(&graph.graph).chain(graph.bodies.iter().map(|b| &b.graph));
     let counted = units().any(|g| g.loops.iter().any(|l| l.count.is_some()));
     let mut inputs = LayoutInputs::new(graph, counted);
     let mut unique = std::collections::HashSet::new();
     let mut trials = vec![];
     let mut add = |options: &str, hot: &[usize]| {
-        let mut flags = format!("{BOUNDED_OBJECTS} {INLINE_OBJECTS} {options}");
+        let mut spec = base.clone().and(options);
         for id in hot {
-            flags.push_str(&format!(" --hot-frame {id}"));
+            spec = spec.and(&format!("--hot-frame {id}"));
         }
-        let args = flags
-            .split_whitespace()
-            .map(str::to_owned)
-            .collect::<Vec<_>>();
-        if unique.insert(inputs.key(&args)) {
-            trials.push(flags);
+        if unique.insert(inputs.key(&spec)) {
+            trials.push(spec);
         }
     };
     let hot = &p.hot;
@@ -1237,6 +1240,10 @@ impl Project {
         runs: u64,
         dir: &str,
     ) -> Result<Vec<u8>> {
+        // Relocatable objects are scheduled by gas alone. Price deployment
+        // after linking, sharing codegen across runs.
+        let base = Spec::new(most(Some(work(path.parent().ok_or("a layout without a directory")?)?)))
+            .and(&format!("--turns {MODEL_TURNS} {BOUNDED_OBJECTS} {INLINE_OBJECTS}"));
         let cases = self.workload("Export")?;
         let weight = cases.iter().map(|case| u128::from(case.weight())).sum();
         let library = cache::Key::library(self)?;
@@ -1244,17 +1251,9 @@ impl Project {
         let project = self.plan_key()?;
         let prior = best.hits.clone();
         let lean = LeanSlots(Mutex::new(self.jobs.min(2)), Condvar::new());
-        let trial = |placement: &str, module: &str, flags: &str| -> Result<SplitCandidate> {
+        let trial = |placement: &str, module: &str, spec: Spec| -> Result<SplitCandidate> {
             let out = tempfile::tempdir_in(tmp)?.keep();
-            let mut cmd = Command::new(own_exe()?);
-            cmd.env("TARN_VERIFY_IR", "1")
-                .args(["__candidate", &format!("{module}.graph")])
-                .arg(&out)
-                // Relocatable objects are scheduled by gas alone. Price
-                // deployment after linking, sharing codegen across runs.
-                .args(["--turns", &MODEL_TURNS.to_string()])
-                .args(flags.split_whitespace());
-            cache::layout(&mut cmd, layout_cache)?;
+            cache::layout(&Job::new(format!("{module}.graph"), &out, spec), layout_cache)?;
             let path = out.join("code");
             let objects = fs::read(path.with_extension("obj"))?;
             let partition =
@@ -1271,11 +1270,7 @@ impl Project {
                 let _job = lean.acquire();
                 self.trial_export(&ExportPlan::Inline(placement.to_owned()), &project)?
             };
-            trial(
-                placement,
-                &module,
-                &format!("{BOUNDED_OBJECTS} {INLINE_OBJECTS} --simplify 0"),
-            )
+            trial(placement, &module, base.clone().and("--simplify 0"))
         };
         let joint = best.joint.take();
         let mut plans = std::mem::take(&mut best.plans);
@@ -1337,16 +1332,16 @@ impl Project {
                 let placement = &seed.placement;
                 let module = &seed.module;
                 let graph = crate::read_graph(&format!("{module}.graph"));
-                let layouts = split_layouts(&graph, &seed.partition, runs);
+                let layouts = split_layouts(&graph, &seed.partition, runs, &base);
                 println!(
                     "  Split {} · {} distinct layouts · hot frames {:?}",
                     if cases.is_empty() { "static" } else { "PGO" },
                     layouts.len(),
                     seed.partition.hot
                 );
-                let results = parallel(self.opt_jobs, layouts, |flags| {
-                    let result = trial(placement, module, &flags).map_err(|e| e.to_string());
-                    (flags, result)
+                let results = parallel(self.opt_jobs, layouts, |spec| {
+                    let flags = spec.to_string();
+                    (flags, trial(placement, module, spec).map_err(|e| e.to_string()))
                 });
                 for (flags, result) in results {
                     if let Some((_, edit)) = flags.split_once("--expand ") {
@@ -1484,17 +1479,14 @@ impl Project {
             .chain(SEARCH.iter().chain([&CASCADE]).filter(|_| !fast).map(|flags| (flags, true))).collect();
         let layout = |(i, (flags, bounded)): (usize, (&&str, bool))| {
             let out = tmp.path().join(format!("oversize-{i}"));
-            let mut cmd = Command::new(own_exe()?);
-            cmd.env("TARN_VERIFY_IR", "1").args(["__candidate", "Export.graph"]).arg(&out)
-                .args(["--runs", &runs.to_string(), "--turns", &MODEL_TURNS.to_string(), "--allow-oversize", "1"])
-                .args(flags.split_whitespace());
+            let mut spec = Spec::new(most(None)).and(&format!("--runs {runs} --turns {MODEL_TURNS} --allow-oversize 1 {flags}"));
             if self.build.external_rom {
-                cmd.args(["--external-rom", "1"]);
+                spec = spec.and("--external-rom 1");
             }
             if bounded {
-                cmd.args(BOUNDED_JOINS).args(FIXED_SHAPES);
+                spec = spec.with(BOUNDED_JOINS.iter().chain(FIXED_SHAPES).copied());
             }
-            cache::layout(&mut cmd, library.as_ref())?;
+            cache::layout(&Job::new("Export.graph", &out, spec), library.as_ref())?;
             Candidate::read(out.join("code"), runs, &ExportPlan::Spec)
         };
         let (mut best, mut last): (Option<Candidate>, _) = (None, String::new());
@@ -1542,17 +1534,12 @@ impl Project {
             && crate::read_graph("Export.graph").graph.has_arrays()
         {
             let mut seeds = vec![("bounded", "--simplify 0".to_owned())];
+            let mut limit = most(None);
             while let Some((label, extra)) = seeds.pop() {
                 let out = tmp.path().join(label);
-                let mut cmd = Command::new(own_exe()?);
-                cmd.env("TARN_VERIFY_IR", "1")
-                    .args(["__candidate", "Export.graph"])
-                    .arg(&out)
-                    .args(["--turns", &MODEL_TURNS.to_string()])
-                    .args(BOUNDED_OBJECTS.split_whitespace())
-                    .args(extra.split_whitespace());
+                let spec = Spec::new(limit).and(&format!("--turns {MODEL_TURNS} {BOUNDED_OBJECTS} {extra}"));
                 let path = out.join("code");
-                let layout = cache::layout(&mut cmd, layout_cache).and_then(|_| {
+                let layout = cache::layout(&Job::new("Export.graph", &out, spec), layout_cache).and_then(|_| {
                     path.with_extension("obj").exists().then_some(()).ok_or_else(|| refusal("layout", "objects", "no layout object").into())
                 });
                 if stats.record("bounded layout", layout)?.is_none() {
@@ -1562,6 +1549,7 @@ impl Project {
                     }
                     continue;
                 }
+                limit = most(Some(work(&out)?));
                 let objects = fs::read(path.with_extension("obj"))?;
                 if !self.build.exceeds(&path, &objects)? {
                     break;
@@ -1610,6 +1598,7 @@ impl Project {
             }
         }
         let mut scores = [None, None];
+        let mut export_work = None;
         while let Some(plan) = forms.pop() {
             let module = plan.module();
             // Permuting multiple wide loop states can dominate every
@@ -1757,31 +1746,18 @@ impl Project {
                         continue;
                     }
                     let out = tmp.path().join(format!("{module}-{i}"));
-                    let mut cmd = Command::new(own_exe()?);
-                    cmd.env("TARN_VERIFY_IR", "1").arg("__candidate")
-                        .arg(format!("{module}.graph"))
-                        .arg(&out)
-                        .args([
-                            "--runs",
-                            &runs.to_string(),
-                            "--turns",
-                            &MODEL_TURNS.to_string(),
-                        ])
-                        .args(flags.split_whitespace());
+                    let mut spec = Spec::new(limit).and(&format!("--runs {runs} --turns {MODEL_TURNS} {flags}"));
                     if self.build.external_rom {
-                        cmd.args(["--external-rom", "1"]);
+                        spec = spec.and("--external-rom 1");
                     }
                     if combined {
                         for body in hot_bodies(&graph, sample.as_ref().filter(|_| measured)) {
-                            cmd.arg("--hot-body").arg(body.to_string());
+                            spec = spec.and(&format!("--hot-body {body}"));
                         }
                     }
-                    cmd.args(scope.width(wide, many_calls, dev, flags));
-                    cmd.args(["--most-layouts", &limit.layouts.to_string(), "--most-sums", &limit.sums.to_string()]);
-                    let args: Vec<_> = cmd.get_args().skip(3)
-                        .map(|arg| arg.to_str().unwrap().to_owned()).collect();
-                    let id = *representatives.entry(inputs.key(&args)).or_insert_with(|| {
-                        pending.push((i, out, cmd));
+                    spec = spec.with(scope.width(wide, many_calls, dev, flags));
+                    let id = *representatives.entry(inputs.key(&spec)).or_insert_with(|| {
+                        pending.push((i, Job::new(format!("{module}.graph"), out, spec)));
                         i
                     });
                     skipped += usize::from(id != i);
@@ -1793,13 +1769,13 @@ impl Project {
                 // whether it still ran, beside others, changes nothing.
                 let past = Mutex::new(vec![None; pending.len()]);
                 let before = *row;
-                layouts.extend(parallel(self.opt_jobs, pending.into_iter().enumerate().collect(), |(n, (i, out, command))| {
+                layouts.extend(parallel(self.opt_jobs, pending.into_iter().enumerate().collect(), |(n, (i, job))| {
                     if gives_up(before, &past.lock().unwrap()[..n]) {
-                        return (i, (out, (Default::default(), Err("not tried".into()))));
+                        return (i, (job.out, (Default::default(), Err("not tried".into()))));
                     }
-                    let (elapsed, result) = run_layout(command, layout_cache);
+                    let (elapsed, result) = run_layout(&job, layout_cache);
                     past.lock().unwrap()[n] = Some(result.as_ref().is_err_and(|e| past_limit(e).is_some()));
-                    (i, (out, (elapsed, result)))
+                    (i, (job.out, (elapsed, result)))
                 }));
                 for (i, trial, flags, id) in batch {
                     if *row >= GIVE_UP { continue; }
@@ -1974,7 +1950,8 @@ impl Project {
                             }
                             *dev_built |= dev;
                             if dev && first_work.is_none() {
-                                first_work = Some(fs::read_to_string(out.join(crate::WORK_FILE))?.parse()?);
+                                first_work = Some(work(out)?);
+                                if module == "Export" { export_work = first_work; }
                             }
                             // A combined trial may add options after cascade.
                             let kept = &mut kept[usize::from(scope.bounded)];
@@ -2069,34 +2046,13 @@ impl Project {
                     let input = tmp.path().join(format!("inline-{i}.graph"));
                     let out = tmp.path().join(format!("inline-{i}"));
                     write_new(&input, text)?;
-                    let mut cmd = Command::new(own_exe()?);
-                    cmd.env("TARN_VERIFY_IR", "1")
-                        .arg("__candidate")
-                        .arg(&input)
-                        .arg(&out)
-                        .args([
-                            "--runs",
-                            &runs.to_string(),
-                            "--turns",
-                            &MODEL_TURNS.to_string(),
-                            "--hot",
-                            "1",
-                            "--cascade",
-                            "1",
-                            "--beam",
-                            "3",
-                            "--moves",
-                            "3",
-                            "--swap",
-                            "6",
-                            "--again",
-                            "0",
-                        ]);
-                    if full.wide_switch || specialize { cmd.args(["--factor", "1"]); }
+                    let mut spec = Spec::new(most(first_work)).and(&format!(
+                        "--runs {runs} --turns {MODEL_TURNS} --hot 1 --cascade 1 --beam 3 --moves 3 --swap 6 --again 0"));
+                    if full.wide_switch || specialize { spec = spec.and("--factor 1"); }
                     if full.orders {
-                        cmd.args(["--frame-order", if full.wide_switch { "2" } else { "3" }]);
+                        spec = spec.and(if full.wide_switch { "--frame-order 2" } else { "--frame-order 3" });
                     }
-                    if let Err(e) = cache::layout(&mut cmd, layout_cache) {
+                    if let Err(e) = cache::layout(&Job::new(input, &out, spec), layout_cache) {
                         stats.skip("IR layout", e)?;
                         miss("layout-failed");
                         continue;
@@ -2228,14 +2184,10 @@ impl Project {
                 // when a proof budget forced a cut below the protocol limit.
                 let emit = |objects: bool| -> Result<PathBuf> {
                     let out = tmp.path().join(if objects { "objects" } else { "frames" });
-                    let mut cmd = Command::new(own_exe()?);
-                    cmd.env("TARN_VERIFY_IR", "1").args(["__candidate", "Export.graph"])
-                        .arg(&out)
-                        .args(DEV[1].split_whitespace())
-                        .args(["--simplify", "0", "--land", "0"]);
-                    if pre { cmd.args(["--moves", "7"]); }
-                    if objects { cmd.args(["--objects", "1"]); }
-                    cache::layout(&mut cmd, layout_cache)?;
+                    let mut spec = Spec::new(most(export_work)).and(DEV[1]).and("--simplify 0 --land 0");
+                    if pre { spec = spec.and("--moves 7"); }
+                    if objects { spec = spec.and("--objects 1"); }
+                    cache::layout(&Job::new("Export.graph", &out, spec), layout_cache)?;
                     Ok(out.join("code"))
                 };
                 let path = emit(false)?;
@@ -2630,14 +2582,16 @@ error: build failed"#;
         assert_eq!(opt.hot_frames, std::array::from_fn(Some));
         let graph = tarn::graph::parse("W 4\nU 1\nwadd 0 1\nO 2\n");
         let mut inputs = LayoutInputs::new(&graph, false);
-        assert!(inputs.key(&args) != inputs.key(&args[..args.len() - 2]));
+        let spec = |n: usize| Spec::new(most(None)).with(args[..n].iter().map(String::as_str));
+        assert!(inputs.key(&spec(args.len())) != inputs.key(&spec(args.len() - 2)));
     }
 
     #[test]
     fn duplicate_layouts_compare_ir_and_effective_options() {
         let graph = tarn::graph::parse("W 4\nU 1\nwadd 0 1\nO 2\n");
         let mut inputs = LayoutInputs::new(&graph, false);
-        let mut key = |s: &str| inputs.key(&s.split_whitespace().map(str::to_owned).collect::<Vec<_>>());
+        let floor = most(None);
+        let mut key = |s: &str| inputs.key(&Spec::new(floor).and(s));
         let hot = key("--hot 1");
         assert!(hot == key("--hot 1 --stride-bounds 1 --lanes 1 --lazy-mod 1"));
         assert!(hot == key("--hot 1 --align-turns 1 --fuse-count 1"));
@@ -2646,9 +2600,13 @@ error: build failed"#;
         }
         let graph = tarn::graph::parse("B\nAV 0\nU 1\naset 0 1 1\nAN 2\nN\nU 4\nU 0\nanew 0 1\nXL 0 0 a 0 | 2\naget 3 1\nO 4\n");
         let mut inputs = LayoutInputs::new(&graph, true);
-        let plain = inputs.key(&[]);
+        let plain = inputs.key(&Spec::new(floor));
         for flag in ["--stride-bounds", "--word-bounds", "--align-turns", "--keep-spills", "--static-entries"] {
-            assert!(plain != inputs.key(&[flag.into(), "1".into()]), "{flag}");
+            assert!(plain != inputs.key(&Spec::new(floor).and(&format!("{flag} 1"))), "{flag}");
+        }
+        // Another limit can end one of two trials that are the same else.
+        for limit in [Effort { layouts: 1, ..floor }, Effort { sums: 1, ..floor }] {
+            assert!(plain != inputs.key(&Spec::new(limit)), "{limit:?}");
         }
     }
 
@@ -2656,8 +2614,8 @@ error: build failed"#;
     fn different_rewrite_certificates_are_distinct() {
         let graph = tarn::graph::parse("W 0\nW 32\nU ff\nD 0 2\nD 1 2\nU 61\nwmulmod 3 4 5\nwmulmod 4 4 5\nwaddmod 6 7 5\nO 8\n");
         let mut inputs = LayoutInputs::new(&graph, false);
-        let plain = inputs.key(&[]);
-        let delayed = inputs.key(&["--lazy-mod".into(), "1".into()]);
+        let plain = inputs.key(&Spec::new(most(None)));
+        let delayed = inputs.key(&Spec::new(most(None)).and("--lazy-mod 1"));
         assert!(plain != delayed);
     }
 

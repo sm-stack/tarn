@@ -18,6 +18,7 @@ mod foundry;
 mod imports;
 mod inspect;
 mod interface;
+mod job;
 mod keep;
 mod lakefile;
 mod layout;
@@ -44,6 +45,7 @@ mod worker;
 use tarn::pack::CODE_LIMIT;
 use tarn::verify_ir::strict_candidates;
 use cases::Case;
+use job::{Job, Spec};
 use rom::Rom;
 use serde::Deserialize;
 use std::{
