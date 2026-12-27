@@ -33,7 +33,7 @@ use crate::hint;
 use crate::lower::{LOp, Lowered, Numbering, Numbers};
 use crate::site::{self, Site};
 use ruint::aliases::U256;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// Where numbers added to a word one after another are added at once
 /// (`FGraph::at_once`): in the bodies of loops and functions, or in the
@@ -157,9 +157,13 @@ impl Shared {
         // were is what the bodies and the kernel after it are tidied by.
         let mut below: Vec<Vec<bool>> = Vec::new();
         let (mut copies, mut body_to) = (Vec::new(), Vec::new());
-        for body in bodies {
+        let counted: HashSet<u32> = bodies.iter().map(|b| &b.graph).chain([source]).flat_map(|g| &g.loops).filter(|l| arrays && l.count.is_some()).map(|l| l.body).collect();
+        for (b, body) in bodies.iter().enumerate() {
+            // A word that a turn leaves and no turn reads. What the loop leaves
+            // of it is named by this node, so it stays.
+            let left = body.graph.nodes.iter().enumerate().filter(|&(i, n)| matches!(*n, FNode::WVar(j) if counted.contains(&(b as u32)) && body.next.get(j as usize).is_some_and(|&x| x as usize != i))).map(|(i, _)| i as u32);
             // What a turn asks and its stop are kept as what it leaves is.
-            let roots: Vec<u32> = body.requires.iter().map(|(r, _, _)| *r).chain(body.stop).chain(body.next.iter().copied()).chain(body.anext.iter().copied()).chain(body.ran.iter().map(|r| r.1)).chain(body.requires.iter().flat_map(|r| r.2.iter().copied())).collect();
+            let roots: Vec<u32> = body.requires.iter().map(|(r, _, _)| *r).chain(body.stop).chain(body.next.iter().copied()).chain(body.anext.iter().copied()).chain(body.ran.iter().map(|r| r.1)).chain(body.requires.iter().flat_map(|r| r.2.iter().copied())).chain(left).collect();
             // A turn that keeps arrays asks on a side of a test, where the
             // source asks: its nodes stay in the source's order.
             let asked = if body.anext.is_empty() && body.ran.is_empty() { body.requires.len() } else { 0 };
@@ -1187,6 +1191,25 @@ mod tests {
         let to = &copy.body_to[0];
         assert!(to[4] < to[5]);
         assert_eq!(copy.bodies[0].requires, [(to[5], vec![1], vec![])]);
+    }
+
+    #[test]
+    fn a_word_that_a_turn_leaves_and_no_turn_reads_keeps_its_node() {
+        // Arrange: a turn leaves its second word in the first, that it does not
+        // read, and chooses between two arrays, so that its nodes are tidied.
+        let body = "B\nWV 0\nWV 1\nAV 0\nU 0\nS 1 3\nZ 4\naset 2 3 1\naite 5 2 6\naget 7 3\nAN 7\nN 1 8\n";
+        let top = |left: &str| format!("{body}U 3\nU 0\nU 1\nanew 2 1\nW 4\nXL 0 0 w {left} 1 4 | 3\nO 5\n");
+        for left in ["0", "1"] {
+            let source = crate::graph::parse(&top(left));
+
+            // Act
+            let shared = Shared::of(&source.graph, &source.outputs, &source.bodies, &source.requires, true, AtOnce::Nowhere).unwrap();
+
+            // Assert: what the loop leaves is named by the words of a turn.
+            for j in [0, 1] {
+                assert!(shared.bodies[0].graph.nodes.contains(&FNode::WVar(j)), "{left} {j}");
+            }
+        }
     }
 }
 
