@@ -1,12 +1,12 @@
-# check   the build, the theorems and Negative, those of marked too, the build of
-#         crowded, and the three runtimes in revm.
+# check   the build, the theorems and Negative, those of marked and words too, the
+#         build of crowded, and the four runtimes in revm.
 # audit   check, then `tarn audit` of each.
 RUNS ?= 200
 TARN := ../../target/release/tarn
 
-.PHONY: check regen marked crowded audit
+.PHONY: check regen marked words crowded audit
 
-check: regen marked crowded
+check: regen marked words crowded
 	cd formal && lake build +Negative
 	cd ../.. && cargo test --offline --release -p evmrun --test pieces -- --ignored
 
@@ -16,6 +16,10 @@ regen:
 marked:
 	cd marked && ../$(TARN) build --runs $(RUNS)
 	cd marked/formal && lake build +Negative
+
+words:
+	cd words && ../$(TARN) build --runs $(RUNS)
+	cd words/formal && lake build +Negative
 
 # The words of its loop leave the stack in no schedule but the one that keeps the
 # fewest, so a build without that schedule has no layout.
@@ -27,4 +31,5 @@ audit: check
 	$(TARN) audit --summary
 	$(TARN) audit
 	cd marked && ../$(TARN) audit
+	cd words && ../$(TARN) audit
 	cd crowded && ../$(TARN) audit

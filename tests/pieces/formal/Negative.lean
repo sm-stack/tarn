@@ -18,11 +18,12 @@ private def stood := stands tidied.nodes witness cuts code infos
 
 -- The first word of the two goes to where the two bytes end.
 private def second := [0x60,0x04,0x35,0x60,0x42,0x52]
--- The length in front of them, and that of the hash.
+-- The length in front of them, and that of the hash, which starts at the 30th
+-- byte.
 private def length_ := [0x60,0x42,0x60,0x20,0x52]
-private def hashed := [0x60,0x42,0x5f,0x20]
+private def hashed := [0x60,0x42,0x60,0x1e,0x20]
 -- The caller, 12 bytes up, and the 20 bytes that this adds.
-private def caller_ := [0x60,0x60,0x1b,0x83,0x52]
+private def caller_ := [0x60,0x60,0x1b,0x85,0x52]
 private def twenty := [0x60,0x14,0x01]
 
 theorem originalPieces :
@@ -37,18 +38,18 @@ theorem rejectPlace :
 /-- 65 bytes or 96 in place of 66. -/
 theorem rejectLength :
     (refused encodeBlock encodeInfo length_ [0x60,0x60,0x60,0x20,0x52] &&
-     refused digestBlock digestInfo hashed [0x60,0x41,0x5f,0x20] &&
-     refused digestBlock digestInfo hashed [0x60,0x60,0x5f,0x20]) = true := by decide +kernel
+     refused digestBlock digestInfo hashed [0x60,0x41,0x60,0x1e,0x20] &&
+     refused digestBlock digestInfo hashed [0x60,0x60,0x60,0x1e,0x20]) = true := by decide +kernel
 /-- Another part of the caller's word, and 19 bytes or 32 of it. -/
 theorem rejectCaller :
-    (refused fallback1Block fallback1Info caller_ [0x60,0x58,0x1b,0x83,0x52] &&
+    (refused fallback1Block fallback1Info caller_ [0x60,0x58,0x1b,0x85,0x52] &&
      refused fallback1Block fallback1Info twenty [0x60,0x13,0x01] &&
      refused fallback1Block fallback1Info twenty [0x60,0x20,0x01]) = true := by decide +kernel
 
 /-! ### The bytes of a reply -/
 
 -- The size of the reply below 2^64.
-private def few := [0x3d,0x8c,0x81,0x10,0x61]
+private def few := [0x3d,0x8b,0x81,0x10,0x61]
 -- A zero where they end, and RETURNDATACOPY from 0 on to byte 0x60.
 private def replied := [0x5f,0x60,0x60,0x5f,0x84,0x93,0x52,0x3e]
 -- The same without a zero, to byte 0x40.
@@ -60,7 +61,7 @@ theorem originalReplies :
   decide +kernel
 
 /-- The test of the size the other way round. -/
-theorem rejectFew : refused executeBlock executeInfo few [0x3d,0x8c,0x81,0x11,0x61] = true := by decide +kernel
+theorem rejectFew : refused executeBlock executeInfo few [0x3d,0x8b,0x81,0x11,0x61] = true := by decide +kernel
 /-- Bytes of the calldata, to another place, from another one of the reply. -/
 theorem rejectReplied :
     (refused executeBlock executeInfo replied [0x5f,0x60,0x60,0x5f,0x84,0x93,0x52,0x37] &&
@@ -86,31 +87,31 @@ theorem rejectPassed :
 /-! ### The way out of a loop -/
 
 -- The next module and the last one take their places, and the turn leaves.
-private def leaves := [0x85,0x16,0x92,0x90,0x60,0xdb,0x56]
+private def leaves := [0x92,0x85,0x16,0x92,0x91,0x60,0xfa,0x56]
 -- Whether the next one is 1.
-private def over := [0x60,0x01,0x81,0x14,0x60,0xa7,0x57]
+private def over := [0x60,0x01,0x81,0x14,0x61,0x02,0x2c,0x57]
 
 theorem originalWayOut : [leaves,over].all (stood pageBlock pageInfo) = true := by decide +kernel
 
 /-- The two in each other's place, back to the head of the loop, and to
     behind the JUMPDEST. -/
 theorem rejectLeaves :
-    (refused pageBlock pageInfo leaves [0x85,0x16,0x92,0x5b,0x60,0xdb,0x56] &&
-     refused pageBlock pageInfo leaves [0x85,0x16,0x92,0x90,0x60,0xcc,0x56] &&
-     refused pageBlock pageInfo leaves [0x85,0x16,0x92,0x90,0x60,0xdc,0x56]) = true := by decide +kernel
+    (refused pageBlock pageInfo leaves [0x92,0x85,0x16,0x92,0x5b,0x60,0xfa,0x56] &&
+     refused pageBlock pageInfo leaves [0x92,0x85,0x16,0x92,0x91,0x60,0xeb,0x56] &&
+     refused pageBlock pageInfo leaves [0x92,0x85,0x16,0x92,0x91,0x60,0xfb,0x56]) = true := by decide +kernel
 /-- The end of the list is 2, or anything else. -/
 theorem rejectOver :
-    (refused pageBlock pageInfo over [0x60,0x02,0x81,0x14,0x60,0xa7,0x57] &&
-     refused pageBlock pageInfo over [0x60,0x01,0x81,0x18,0x60,0xa7,0x57]) = true := by decide +kernel
+    (refused pageBlock pageInfo over [0x60,0x02,0x81,0x14,0x61,0x02,0x2c,0x57] &&
+     refused pageBlock pageInfo over [0x60,0x01,0x81,0x18,0x61,0x02,0x2c,0x57]) = true := by decide +kernel
 
 /-! ### What the state after a loop says of a turn
 
 The code and the flow stay, and a node of the low graph gets another place. The
-layout and the states name each node by its new one. Node 161 is the slot that
-a turn reads. The index and the two words that the loop carries are 142, 146
-and 147, and what follows the loop reads them. -/
+layout and the states name each node by its new one. Node 157 is the slot that
+a turn reads. The index and the two words that the loop carries are 137, 142
+and 143, and what follows the loop reads them. -/
 
-private def moved (to r : Nat) : Nat := if r = 161 then to else if to ≤ r ∧ r < 161 then r+1 else r
+private def moved (to r : Nat) : Nat := if r = 157 then to else if to ≤ r ∧ r < 157 then r+1 else r
 private def tag (f : Nat → Nat) : Tag → Tag | .is r => .is (f r) | t => t
 private def state (f : Nat → Nat) (s : CState) : CState :=
   {s with tags := s.tags.map (tag f), mem := s.mem.map fun m => {m with tag := tag f m.tag}}
@@ -123,16 +124,16 @@ private def list : Flow → Option (Head × Nat × Nat × Grow)
   | .built _ _ (.loop h at_ last body _) _ _ _ => some (h,at_,last,body)
   | _ => none
 
-/-- The first way out of a turn of `getModulesPaginated`, with node 161 at
+/-- The first way out of a turn of `getModulesPaginated`, with node 157 at
     place `to`. `free` stands in for what `settles` says. -/
 private def leavesAt (to : Nat) (free : Option Bool) : Bool :=
   let f := moved to
-  let low := witness.low.take to ++ (witness.low.drop 161).take 1 ++ (witness.low.drop to).take (161-to) ++ witness.low.drop 162
+  let low := witness.low.take to ++ (witness.low.drop 157).take 1 ++ (witness.low.drop to).take (157-to) ++ witness.low.drop 158
   let w := {witness with low := low.map (Tidying.rename f), ids := witness.ids.map f}
   let l := {cuts with spans := each (fun s => {s with witness := s.witness.map f}) cuts.spans, joins := each (state f) cuts.joins}
   let g := tidied.nodes
   let o := l.way w code 96
-  (list pageBlock.body).any fun (h,at_,last,body) => (l.joins.get 204).any fun j =>
+  (list pageBlock.body).any fun (h,at_,last,body) => (l.joins.get 235).any fun j =>
     (o.go j).any fun u => (fork g w code u h.test).any fun (a,b) =>
       match body with
       | .fork i out _ => (o.go a).any fun t => (fork g w code t i).any fun (x,_) =>
@@ -141,12 +142,12 @@ private def leavesAt (to : Nat) (free : Option Bool) : Bool :=
       | _ => false
 
 /-- Where it was, and right behind the words that the loop carries. -/
-theorem originalPast : (leavesAt 161 none && leavesAt 148 none) = true := by decide +kernel
+theorem originalPast : (leavesAt 157 none && leavesAt 144 none) = true := by decide +kernel
 
 /-- One place earlier a word that the loop carries comes after it, so the state
     after the loop may depend on what the last turn read. `settles` is false,
     and nothing else refuses it. -/
-theorem rejectPast : (!leavesAt 147 none && leavesAt 147 (some true)) = true := by decide +kernel
+theorem rejectPast : (!leavesAt 143 none && leavesAt 143 (some true)) = true := by decide +kernel
 
 /-! ### The words of a loop as bytes -/
 
