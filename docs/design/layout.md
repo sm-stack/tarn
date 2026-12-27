@@ -437,6 +437,20 @@ stretch goes before a shorter one, and one that takes too many SWAPs is dropped
 without a try at a part of it. The checker follows the result through `sites`
 as it does for `opt = "size"`, and needs no rule for it.
 
+Copies of one helper find its arguments at other depths of the stack, so their
+DUPs and SWAPs differ and no stretch repeats. For a frame over its limit
+`unify.rs` groups stretches by what they compute: the instructions that are no
+moves, each with the words that it takes, where the words found on the stack go
+by the order of their first use. It lays one body out over a stack of the
+arguments alone, and searches for the cheapest moves before and behind each
+call. Such a body takes instructions that read nothing but the stack, with jumps
+forward and tests that end the call, at most 5 words, and leaves 2 at most. A
+call pays at most 60 gas over the dearest way through its copy, and a copy that
+was laid out badly can make that nothing. `fit` looks for the price twice, with
+such bodies and without, and takes the result whose calls pay less, without on a
+tie. The first try, on the layouts for gas, is over the limit by the copies that
+are alike alone. A frame within its limit and `opt = "size"` never come here.
+
 A [region](../../formal/Tarn/Tx/DESIGN.md#regions-in-a-project) comes with
 another graph, so it is a build of its own (`lean_region`): the same options, the
 same sharing over the result, and the same price. `<name>.price` has what the

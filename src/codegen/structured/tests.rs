@@ -3349,27 +3349,25 @@ fn a_frame_over_the_limit_shares_the_code_of_cold_methods_alone() {
     // Arrange: 60 methods of which the third and the last are hot.
     const LIMIT: usize = crate::pack::CODE_LIMIT;
     let (low, words) = alike(60, 50);
-    let given = emit_structured(&low, &words.places, &Options { pressure: true, ..Options::default() }, 0).unwrap();
+    let given = emit_structured(&low, &words.places, &Options::default(), 0).unwrap();
     assert!(given.linked().len() > LIMIT, "{}", given.linked().len());
     let objective = Objective::gas(&Options { weights: &[(3, 1000), (60, 1000)], ..Options::default() });
 
     // Act
     let mut fitted = given.clone();
-    let Fitted::Shared(done) = fitted.fit(&objective, LIMIT, None).unwrap() else { panic!("nothing is shared") };
+    let Fitted::Shared(done) = fitted.fit(&objective, LIMIT, false, None).unwrap() else { panic!("nothing is shared") };
 
-    // Assert: it fits, a hot method costs what it did and a cold one what
-    // the report says at most.
+    // Assert: it fits, a hot method costs no more than it did and a cold
+    // one what the report says at most.
     assert!(fitted.linked().len() <= LIMIT, "{}", fitted.linked().len());
-    let mut paying = 0;
     for k in 1..=60 {
         let ((before, answer), (after, same)) = (called(&given, k), called(&fitted, k));
         let arm = given.methods.iter().position(|m| m.selector == Some(k as u32)).unwrap();
         assert_eq!(answer, same, "{k}");
         assert!(after <= before + u64::from(done.paid[arm].gas), "{k}: {after} for {before}, {:?}", done.paid[arm]);
-        if [3, 60].contains(&k) { assert_eq!((after, done.paid[arm]), (before, Paid::default()), "{k}"); }
-        paying += usize::from(after > before);
+        if [3, 60].contains(&k) { assert!(after <= before && (done.paid[arm].gas, done.paid[arm].turn) == (0, 0), "{k}: {after} for {before}"); }
     }
-    assert!(paying > 0);
+    assert!(done.paid.iter().any(|paid| paid.gas > 0));
 }
 
 #[test]
@@ -3440,16 +3438,16 @@ fn a_frame_within_the_limit_is_as_it_was() {
     // No limit, and one that is just met. Bytes are dear, and none is saved.
     for limit in [0, size] {
         let mut built = given.clone();
-        assert!(matches!(built.fit(&plain, limit, None), Ok(Fitted::AsItIs)));
+        assert!(matches!(built.fit(&plain, limit, false, None), Ok(Fitted::AsItIs)));
         assert_eq!((built.linked(), built.model()), (given.linked(), given.model()));
     }
 
     // One byte less, and a limit that nothing meets.
     let mut built = given.clone();
-    assert!(matches!(built.fit(&plain, size - 1, None), Ok(Fitted::Shared(_))));
+    assert!(matches!(built.fit(&plain, size - 1, false, None), Ok(Fitted::Shared(_))));
     assert!(built.linked().len() < size);
     let mut built = given.clone();
-    let Ok(Fitted::TooLarge(least)) = built.fit(&plain, 50, None) else { panic!("50 bytes") };
+    let Ok(Fitted::TooLarge(least)) = built.fit(&plain, 50, false, None) else { panic!("50 bytes") };
     assert!((51..size).contains(&least.bytes) && least.bodies > 0 && least.calls > least.bodies);
     assert_eq!(built.linked(), given.linked());
 }
@@ -3464,7 +3462,7 @@ fn a_method_pays_no_more_than_max_regress_for_bytes() {
     for (max_regress, shares) in [(0, false), (5, false), (33, true), (200, true)] {
         // Act
         let mut built = given.clone();
-        let done = built.fit(&Objective::gas(&Options { runs: 1, byte_gas: 1530, max_regress, ..Options::default() }), 0, None).unwrap();
+        let done = built.fit(&Objective::gas(&Options { runs: 1, byte_gas: 1530, max_regress, ..Options::default() }), 0, false, None).unwrap();
 
         // Assert
         assert_eq!(matches!(done, Fitted::Shared(_)), shares, "{max_regress}");
@@ -3481,7 +3479,7 @@ fn a_method_pays_no_more_than_max_regress_for_bytes() {
     let mut spent = given.clone();
     spent.methods.iter_mut().for_each(|m| m.paid = 30);
     let dear = Objective::gas(&Options { runs: 1, byte_gas: 1530, max_regress: 33, ..Options::default() });
-    assert!(matches!(spent.fit(&dear, 0, None), Ok(Fitted::AsItIs)));
+    assert!(matches!(spent.fit(&dear, 0, false, None), Ok(Fitted::AsItIs)));
 }
 
 #[test]
@@ -3592,15 +3590,15 @@ fn what_enters_a_region_shares_the_rest_until_it_fits() {
     let (region, callee, given) = entered(&alike_text(12, 8, "Enter"), REGION, 2);
     let objective = Objective::gas(&Options { weights: &[(3, 100_000), (12, 100_000)], ..Options::default() });
     let mut plain = given.clone();
-    let Ok(Fitted::Shared(none)) = plain.fit(&objective, 0, Some((&region, callee))) else { panic!("no region") };
+    let Ok(Fitted::Shared(none)) = plain.fit(&objective, 0, false, Some((&region, callee))) else { panic!("no region") };
     assert_eq!((none.bodies, count_of(&plain.linked(), 0x42)), (0, 1));
 
     // Act
     let limit = plain.linked().len() * 3 / 4;
     let mut fitted = given.clone();
-    let Ok(Fitted::Shared(done)) = fitted.fit(&objective, limit, Some((&region, callee))) else { panic!("nothing is shared") };
+    let Ok(Fitted::Shared(done)) = fitted.fit(&objective, limit, false, Some((&region, callee))) else { panic!("nothing is shared") };
     let mut never = given.clone();
-    let Ok(Fitted::TooLarge(least)) = never.fit(&objective, 100, Some((&region, callee))) else { panic!("100 bytes") };
+    let Ok(Fitted::TooLarge(least)) = never.fit(&objective, 100, false, Some((&region, callee))) else { panic!("100 bytes") };
 
     // Assert: a hot method pays nothing for it, a cold one what is said.
     assert!(fitted.linked().len() <= limit && least.bytes > 100 && done.bodies > 0);

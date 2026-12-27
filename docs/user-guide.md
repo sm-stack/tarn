@@ -1655,6 +1655,10 @@ in all of them, whatever their weights. It is taken where it fits and the other
 does not, or where both fit and it costs less by the same measure. The build
 then says `[region] kept`.
 
+Arithmetic that several methods inline, such as a price from a tick, is shared
+too where each has its arguments elsewhere on the stack. That is tried only over
+the limit, and taken only if the calls pay less with it.
+
 A method with shared code in a loop has `, and 33 in each turn` behind its gas.
 `max_regress` is no limit here. If the contract does not fit with everything
 shared, the build starts again from the layouts of `opt = "size"`. What those

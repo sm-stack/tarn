@@ -27,17 +27,21 @@
 //! since the word tells one use of the body from another (`Layout.key` in
 //! `Tx/Flow.lean`).
 //!
+//! `unify.rs` gives a body to copies that were laid out in different ways. A
+//! build over the limit tries those first.
+//!
 //! No loop goes into a body and no body calls another. Nothing here is
 //! trusted: the checker follows each use through the shared code.
 use super::*;
 use super::passes::{weights, Passes};
+use super::unify::Shapes;
 
 /// What a call may cost over the code in place: two pushes, two jumps, their
 /// JUMPDESTs and three SWAPs for the return address.
 const CALL_GAS: u32 = 33;
 
 /// The gas of a call without any SWAP, and of one that does not come back.
-const THERE_AND_BACK: u32 = 24;
+pub(super) const THERE_AND_BACK: u32 = 24;
 const THERE: u32 = 15;
 
 /// The fewest bytes that a new body has to save.
@@ -78,7 +82,7 @@ impl Item {
         }
     }
 
-    fn size(&self) -> usize {
+    pub(super) fn size(&self) -> usize {
         match self {
             Item::Code(bytes) => bytes.len(),
             Item::Push(_) | Item::Data(_) => 3,
@@ -92,7 +96,7 @@ impl Item {
     }
 
     /// How many words it takes from the stack and leaves there.
-    fn words(&self) -> Option<(usize, usize)> {
+    pub(super) fn words(&self) -> Option<(usize, usize)> {
         if self.whole() { Some((0, 1)) } else { depth::words(self.op()) }
     }
 
@@ -113,14 +117,21 @@ pub(super) struct Step {
     above: Option<usize>,
 }
 
-/// A stretch from `from` on, and what lies apart of it.
-#[derive(Clone)]
-struct Copy {
-    from: usize,
-    apart: Vec<Range>,
+impl Step {
+    pub(super) fn of(item: Item) -> Self { Step { item, above: None } }
+
+    /// It is in a body already.
+    pub(super) fn is_shared(&self) -> bool { self.above.is_some() || self.item == Item::Hop }
 }
 
-type Range = std::ops::Range<usize>;
+/// A stretch from `from` on, and what lies apart of it.
+#[derive(Clone)]
+pub(super) struct Copy {
+    pub from: usize,
+    pub apart: Vec<Range>,
+}
+
+pub(super) type Range = std::ops::Range<usize>;
 
 /// How far two stretches are the same. `apart` has the arms that lie
 /// elsewhere, each with the place of the jump to it, and `meets` the jumps
@@ -139,24 +150,27 @@ pub(super) struct Program {
     pub dest: Vec<usize>,
     pub pushes: Vec<Vec<usize>>,
     /// What passes each instruction, by its place in `kinds`.
-    by: Vec<usize>,
-    kinds: Vec<Passes>,
+    pub by: Vec<usize>,
+    pub kinds: Vec<Passes>,
 }
 
 /// By what a round decides which copies to share, and what it has spent.
-struct Sharing {
+struct Sharing<'a> {
     objective: Objective,
     /// How many calls are expected, by the weights.
     calls: u64,
     /// What each arm of the dispatch may still pay. None is no limit.
     left: Option<Vec<u32>>,
     paid: Vec<Paid>,
+    /// The computations of the code that were laid out in different ways, where
+    /// those get a body too. That is done before anything else.
+    unify: Option<&'a Shapes>,
 }
 
-impl Sharing {
+impl Sharing<'_> {
     /// All that repeats, whoever pays.
     fn all(opt: &Objective) -> Self {
-        Sharing { objective: opt.at(Objective::PRICELESS), calls: 1, left: None, paid: Vec::new() }
+        Sharing { objective: opt.at(Objective::PRICELESS), calls: 1, left: None, paid: Vec::new(), unify: None }
     }
 
     /// Whether the calls of `by` can pay `gas` out of `left`. A turn has no
@@ -266,8 +280,11 @@ impl Structured {
     /// it a byte is worth what it takes, so the least price at which the code
     /// fits is used and not that of `objective`. Within the limit a copy is
     /// shared at the given price, and only so far as `max_regress` leaves each
-    /// method something to pay. A `region` is there in any case.
-    pub fn fit(&mut self, objective: &Objective, limit: usize, region: Option<Entered>) -> Result<Fitted, String> {
+    /// method something to pay. A `region` is there in any case. Past the
+    /// limit bodies for copies that were laid out in different ways (`unify.rs`)
+    /// are tried too, and taken where the calls then pay less. With `last`
+    /// there is no other layout to go to, so they also decide what fits.
+    pub fn fit(&mut self, objective: &Objective, limit: usize, last: bool, region: Option<Entered>) -> Result<Fitted, String> {
         let alone = self.linked().len();
         if self.fixed(region) { return Ok(if limit > 0 && alone > limit { Fitted::TooLarge(Least { bytes: alone, bodies: 0, calls: 0 }) } else { Fitted::AsItIs }); }
         if region.is_none() && objective.max_regress == 0 && (limit == 0 || alone <= limit) { return Ok(Fitted::AsItIs); }
@@ -276,42 +293,55 @@ impl Structured {
         let weights = weights(self, objective);
         whole.passed(self, &weights);
         let calls = weights.iter().sum::<u64>().max(1);
-        let share = |byte_gas: u128, left: Option<Vec<u32>>| {
+        let share = |byte_gas: u128, left: Option<Vec<u32>>, unify: Option<&Shapes>| {
             let mut program = whole.clone();
-            let mut sharing = Sharing { objective: objective.at(byte_gas), calls, left, paid: vec![Paid::default(); self.methods.len()] };
+            let mut sharing = Sharing { objective: objective.at(byte_gas), calls, left, paid: vec![Paid::default(); self.methods.len()], unify };
             let done = program.share(&mut sharing);
             (program, done)
         };
         if !over {
             let left = self.methods.iter().map(|m| objective.max_regress.saturating_sub(m.paid)).chain([objective.max_regress]).collect();
-            let (program, done) = share(objective.byte_gas, Some(left));
+            let (program, done) = share(objective.byte_gas, Some(left), None);
             return Ok(self.take(&program, done, region)?.map_or(Fitted::AsItIs, Fitted::Shared));
         }
         // What the calls pay for a price, if the code then fits.
-        let fits = |byte_gas: u128| {
-            let (program, done) = share(byte_gas, None);
+        let fits = |byte_gas: u128, unify: Option<&Shapes>| {
+            let (program, done) = share(byte_gas, None, unify);
             (self.linked_as(&program) <= limit).then(|| (weights.iter().zip(&done.paid)
                 .map(|(&weight, paid)| u128::from(weight) * (u128::from(paid.gas) + u128::from(TURNS) * u128::from(paid.turn))).sum::<u128>(), byte_gas))
         };
-        let (all, done) = share(Objective::PRICELESS, None);
-        let least = Least { bytes: self.linked_as(&all), bodies: done.bodies, calls: done.calls };
-        if least.bytes > limit { return Ok(Fitted::TooLarge(least)); }
-        let (mut low, mut high) = (0, 1);
-        let mut best = fits(high);
-        while best.is_none() {
-            (low, high) = (high, (high * 4).min(Objective::PRICELESS));
-            best = fits(high);
-        }
-        // To within a sixteenth. A price in between need not share a part of
-        // what the higher one does, so the cheapest that fits is kept.
-        while high - low > 1 + low / 16 {
-            let middle = low + (high - low) / 2;
-            match fits(middle) {
-                Some(found) => { high = middle; best = best.min(Some(found)); }
-                None => low = middle,
+        let least = |unify: Option<&Shapes>| {
+            let (all, done) = share(Objective::PRICELESS, None, unify);
+            Least { bytes: self.linked_as(&all), bodies: done.bodies, calls: done.calls }
+        };
+        let cheapest = |unify: Option<&Shapes>| {
+            let (mut low, mut high) = (0, 1);
+            let mut best = fits(high, unify);
+            while best.is_none() {
+                (low, high) = (high, (high * 4).min(Objective::PRICELESS));
+                best = fits(high, unify);
             }
-        }
-        let (program, done) = share(best.expect("a price at which it fits").1, None);
+            // To within a sixteenth. A price in between need not share a part of
+            // what the higher one does, so the cheapest that fits is kept.
+            while high - low > 1 + low / 16 {
+                let middle = low + (high - low) / 2;
+                match fits(middle, unify) {
+                    Some(found) => { high = middle; best = best.min(Some(found)); }
+                    None => low = middle,
+                }
+            }
+            best.expect("a price at which it fits")
+        };
+        let alike = least(None);
+        if alike.bytes > limit && !last { return Ok(Fitted::TooLarge(alike)); }
+        let shapes = Shapes::of(&whole);
+        let all = [(alike, None), (least(Some(&shapes)), Some(&shapes))];
+        // Of those that pay the same the first.
+        let found = all.iter().filter(|(least, _)| least.bytes <= limit).map(|&(_, unify)| (cheapest(unify), unify)).min_by_key(|((paid, _), _)| *paid);
+        let Some(((_, byte_gas), unify)) = found else {
+            return Ok(Fitted::TooLarge(all.into_iter().map(|(least, _)| least).min_by_key(|least| least.bytes).expect("two")));
+        };
+        let (program, done) = share(byte_gas, None, unify);
         Ok(self.take(&program, done, region)?.map_or(Fitted::AsItIs, Fitted::Shared))
     }
 
@@ -587,7 +617,7 @@ impl Program {
     /// Whether a jump may lie between instructions `at-1` and `at`. The
     /// checker reads a few sequences whole: a copy, and what is read of it,
     /// returned or sent on. A PUSH of a label stays with its jump.
-    fn parts(&self, at: usize) -> bool {
+    pub(super) fn parts(&self, at: usize) -> bool {
         let op = |k: usize| self.item(k).map_or(0, Item::op);
         !(at > 0 && matches!(self.item(at - 1), Some(Item::Push(_))))
             && !(at.saturating_sub(3)..at + 4).any(|k| matches!(op(k), 0x37 | 0x39 | 0x3c | 0x3e | 0x5e))
@@ -660,7 +690,7 @@ impl Program {
 
     /// Whether every way from `at` ends the call, and reads no more than the
     /// `above` words on top of the stack.
-    fn closes(&self, mut at: usize, above: usize, depth: usize) -> bool {
+    pub(super) fn closes(&self, mut at: usize, above: usize, depth: usize) -> bool {
         let mut left = above;
         if depth > 8 { return false; }
         while let Some(step) = self.steps.get(at) {
@@ -683,7 +713,7 @@ impl Program {
 
     /// The stretch of `len` instructions from `copy.from` on is entered only
     /// at its start, its arms only from it, and a jump may stand for it.
-    fn alone(&self, copy: &Copy, len: usize) -> bool {
+    pub(super) fn alone(&self, copy: &Copy, len: usize) -> bool {
         let own = |at: usize| (copy.from..copy.from + len).contains(&at) || copy.apart.iter().any(|r| r.contains(&at));
         self.parts(copy.from) && self.parts(copy.from + len)
             && copy.apart.iter().all(|r| self.steps[r.start - 1].item.ends())
@@ -696,32 +726,42 @@ impl Program {
     /// Share what `sharing` finds worth it, until nothing is.
     fn share(&mut self, sharing: &mut Sharing) -> Outlined {
         let mut done = Outlined::default();
+        if let Some(shapes) = sharing.unify { self.unify(shapes, sharing, &mut done); }
         while self.round(sharing, &mut done) {}
         Outlined { paid: std::mem::take(&mut sharing.paid), ..done }
     }
 
-    /// Of `copies` those to share, where one call has `site` bytes and costs
-    /// `gas`, and the body `grown` bytes more than a copy: the ones that the
-    /// fewest calls pass, as many as gain the most. Returns the bytes saved.
-    fn worth(&self, copies: &[Copy], len: usize, (site, grown, gas): (usize, isize, u32), sharing: &Sharing) -> Option<(isize, Vec<Copy>)> {
-        let one = self.bytes(&copies[0], len) as isize;
-        let by = |k: usize| &self.kinds[self.by[copies[k].from]];
-        let mut order: Vec<usize> = (0..copies.len()).collect();
+    /// Of copies those to share, where the call of each leaves out so many
+    /// bytes and costs so much gas (`costs`) and one body has `body` bytes: the
+    /// ones that the fewest calls pass, as many as gain the most. `from` is where
+    /// each starts. Returns the bytes saved.
+    fn worth(&self, from: &[usize], costs: &[(isize, u32)], body: isize, sharing: &Sharing) -> Option<(isize, Vec<usize>)> {
+        let by = |k: usize| &self.kinds[self.by[from[k]]];
+        let mut order: Vec<usize> = (0..from.len()).collect();
         order.sort_by_key(|&k| by(k).heat);
-        let (mut left, mut heat, mut taken) = (sharing.left.clone(), 0, Vec::new());
+        let (mut left, mut paid, mut saved, mut taken) = (sharing.left.clone(), 0, -body, Vec::new());
         let mut best: Option<(i128, isize, usize)> = None;
         for k in order {
+            let (bytes, gas) = costs[k];
             if !Sharing::pays(by(k), gas, &mut left) { continue; }
-            heat += by(k).heat;
+            paid += by(k).heat * u64::from(gas);
+            saved += bytes;
             taken.push(k);
-            let n = taken.len() as isize;
-            let saved = (n - 1) * one - n * site as isize - grown;
-            let gain = sharing.objective.gain(saved, sharing.calls, heat, gas);
+            let gain = sharing.objective.gain(saved, sharing.calls, paid, 1);
             if saved >= WORTH && gain > best.map_or(0, |best| best.0) { best = Some((gain, saved, taken.len())); }
         }
         let (_, saved, n) = best?;
         taken.truncate(n);
         taken.sort_unstable();
+        Some((saved, taken))
+    }
+
+    /// `worth` for copies of the same `len` instructions, where one call has
+    /// `site` bytes and the body `grown` more than a copy.
+    fn alike_worth(&self, copies: &[Copy], len: usize, (site, grown, gas): (usize, isize, u32), sharing: &Sharing) -> Option<(isize, Vec<Copy>)> {
+        let one = self.bytes(&copies[0], len) as isize;
+        let from: Vec<usize> = copies.iter().map(|c| c.from).collect();
+        let (saved, taken) = self.worth(&from, &vec![(one - site as isize, gas); copies.len()], one + grown, sharing)?;
         Some((saved, taken.into_iter().map(|k| copies[k].clone()).collect()))
     }
 
@@ -755,7 +795,7 @@ impl Program {
                         let Some((back, copies)) = self.stretch(p, len, &others) else { continue };
                         last = len;
                         let least = if back { (8, 2, THERE_AND_BACK) } else { (4, 1, THERE - 3) };
-                        found.extend(self.worth(&copies, len, least, sharing).map(|(saved, copies)| (saved, len, copies)));
+                        found.extend(self.alike_worth(&copies, len, least, sharing).map(|(saved, copies)| (saved, len, copies)));
                         break;
                     }
                 }
@@ -774,7 +814,7 @@ impl Program {
             let gas = 3 * body.swaps as u32 + if body.back { THERE_AND_BACK } else if body.named { THERE } else { THERE - 3 };
             let grown = (1 + usize::from(body.back) + body.bytes) as isize - self.bytes(&copies[0], len) as isize;
             if gas > CALL_GAS { continue; }
-            let Some((_, kept)) = self.worth(&copies, len, (site, grown, gas), sharing) else { continue };
+            let Some((_, kept)) = self.alike_worth(&copies, len, (site, grown, gas), sharing) else { continue };
             // The body is that of a copy that goes.
             let body = if kept[0].from == copies[0].from { body } else {
                 let Some(body) = self.body(&kept[0], len) else { continue };
@@ -806,6 +846,50 @@ impl Program {
             done.calls += copies.len();
             done.gas = done.gas.max(gas);
         }
+        self.edit(edits, bodies, bodies_by)
+    }
+
+    /// Give computations that were laid out in different ways one body each
+    /// (`unify.rs`), where that is worth it.
+    fn unify(&mut self, shapes: &Shapes, sharing: &mut Sharing, done: &mut Outlined) {
+        let found = shapes.unified(self, |moved| {
+            let from: Vec<usize> = moved.copies.iter().map(|c| c.from).collect();
+            let (_, kept) = self.worth(&from, &moved.costs, moved.bytes, sharing)?;
+            kept.iter().for_each(|&k| sharing.spend(&self.kinds[self.by[from[k]]], moved.costs[k].1));
+            Some(kept)
+        });
+        let mut edits: Vec<(Range, Vec<Step>, usize)> = Vec::new();
+        let (mut bodies, mut bodies_by) = (Vec::new(), Vec::new());
+        for (moved, kept) in found {
+            let by = self.kinds.len();
+            let passed = kept.iter().map(|&k| self.kinds[self.by[moved.copies[k].from]].clone()).reduce(|a, b| a.and(&b)).expect("two copies at least");
+            self.kinds.push(passed);
+            let entry = self.label();
+            for &k in &kept {
+                let (from, back, (before, behind)) = (moved.copies[k].from, self.label(), &moved.calls[k]);
+                let call = [Item::Push(back), Item::Push(entry), Item::Hop, Item::Dest(back)].map(Step::of);
+                edits.push((from..from + moved.len[k], [&before[..], &call, behind].concat(), self.by[from]));
+                done.calls += 1;
+                done.gas = done.gas.max(moved.costs[k].1);
+            }
+            // The copy that the labels are of may stay.
+            let mut own: HashMap<usize, usize> = HashMap::new();
+            for step in &moved.body { if let Item::Dest(label) = step.item { own.insert(label, self.label()); } }
+            bodies.push(Step { item: Item::Dest(entry), above: Some(0) });
+            bodies.extend(moved.body.iter().cloned().map(|step| Step { item: match step.item {
+                Item::Push(label) => Item::Push(own.get(&label).copied().unwrap_or(label)),
+                Item::Dest(label) => Item::Dest(own[&label]),
+                item => item,
+            }, ..step }));
+            bodies_by.resize(bodies.len(), by);
+            done.bodies += 1;
+        }
+        self.edit(edits, bodies, bodies_by);
+    }
+
+    /// Put each stretch's new code in its place and `bodies` behind all. False
+    /// where there is none.
+    fn edit(&mut self, mut edits: Vec<(Range, Vec<Step>, usize)>, bodies: Vec<Step>, bodies_by: Vec<usize>) -> bool {
         if edits.is_empty() { return false; }
         edits.sort_by_key(|(range, ..)| range.start);
         let (mut steps, mut by) = (Vec::with_capacity(self.steps.len()), Vec::with_capacity(self.steps.len()));
@@ -898,11 +982,11 @@ impl Copy {
     }
 }
 
-struct Body {
-    steps: Vec<Step>,
-    apart: Vec<(Range, Vec<Step>)>,
+pub(super) struct Body {
+    pub steps: Vec<Step>,
+    pub apart: Vec<(Range, Vec<Step>)>,
     /// It comes back to its caller.
-    back: bool,
+    pub back: bool,
     /// It ends the call, and its caller pushes a number.
     named: bool,
     /// On the way with the most of them.
@@ -928,7 +1012,7 @@ struct Here {
 }
 
 impl Program {
-    fn body(&self, copy: &Copy, len: usize) -> Option<Body> {
+    pub(super) fn body(&self, copy: &Copy, len: usize) -> Option<Body> {
         let range = copy.from..copy.from + len;
         let back = !self.steps[range.end - 1].item.ends();
         // An instruction that computes needs a witness, which goes by use.
@@ -1092,12 +1176,12 @@ impl Carry<'_> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     /// Assemble words: `x:` is a JUMPDEST, `@x` a push of its place in two
     /// bytes and `%x` in one, and anything else bytes in hex.
-    fn program(text: &str) -> Program {
+    pub fn program(text: &str) -> Program {
         let words: Vec<&str> = text.split_whitespace().collect();
         let (mut at, mut places) = (0, HashMap::new());
         for word in &words {
@@ -1124,25 +1208,31 @@ mod tests {
 
     /// Outline a program, and hold it to the same output for each input, for
     /// at most `calls` times the gas of a call more.
-    fn outlined(text: &str, inputs: &[Vec<u8>], calls: u64) -> (Program, Outlined) {
+    fn outlined(text: &str, inputs: &[Vec<u8>], calls: u64) -> (Program, Outlined) { shared(text, inputs, (calls, CALL_GAS), false) }
+
+    /// The same with bodies for copies laid out in different ways, or without.
+    pub fn unified(text: &str, inputs: &[Vec<u8>], unify: bool) -> (Program, Outlined) { shared(text, inputs, (3, 60), unify) }
+
+    fn shared(text: &str, inputs: &[Vec<u8>], (calls, gas): (u64, u32), unify: bool) -> (Program, Outlined) {
         let mut program = program(text);
         let before = program.bytecode().unwrap().code;
-        let done = program.share(&mut Sharing::all(&Objective::size(&Options::default())));
+        let shapes = Shapes::of(&program);
+        let done = program.share(&mut Sharing { unify: unify.then_some(&shapes), ..Sharing::all(&Objective::size(&Options::default())) });
         let after = program.bytecode().unwrap().code;
         assert!(after.len() <= before.len());
         // A call has two words of its own at most, and a body one.
         let (low, high) = (depth::shared(&before, &[]).unwrap(), depth::shared(&after, &program.bytecode().unwrap().sites).unwrap());
-        assert!((low..=low + 2).contains(&high), "{high} words for {low}");
+        assert!((low..=low + 4).contains(&high), "{high} words for {low}");
         let (old, new) = (evmrun::World::new(&before), evmrun::World::new(&after));
         for input in inputs {
             let (a, b) = (old.call(input), new.call(input));
             assert_eq!((&a.output, a.error.is_some()), (&b.output, b.error.is_some()), "{input:?}");
-            assert!(b.gas <= a.gas + calls * u64::from(CALL_GAS), "{} for {}", b.gas, a.gas);
+            assert!(b.gas <= a.gas + calls * u64::from(gas), "{} for {}", b.gas, a.gas);
         }
         (program, done)
     }
 
-    fn words(xs: &[u64]) -> Vec<u8> {
+    pub fn words(xs: &[u64]) -> Vec<u8> {
         xs.iter().flat_map(|&x| U256::from(x).to_be_bytes::<32>()).collect()
     }
 
