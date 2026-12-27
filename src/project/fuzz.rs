@@ -264,11 +264,11 @@ pub(super) fn oracle(entry: &str, batch: String, limit: Option<Duration>) -> Res
     write_changed("Fuzz.lean", &include_str!("Fuzz.lean").replace("@ENTRY@", &lean_entry(entry, "Export")?))?;
     write_new("fuzz.inputs", batch)?;
     let out = within_limit(lean()?.arg("Fuzz.lean"), limit)
-        .map_err(|e| format!("cannot run lean Fuzz.lean: {e}"))?
-        .ok_or_else(|| format!("it took longer than {} s", limit.unwrap_or_default().as_secs()))?;
+        .map_err(|e| Unfinished(format!("cannot run lean Fuzz.lean: {e}")))?
+        .ok_or_else(|| Unfinished(format!("it took longer than {} s", limit.unwrap_or_default().as_secs())))?;
     let log = String::from_utf8(out.stdout)?;
     if !out.status.success() {
-        return Err(format!("lean Fuzz.lean failed\n{log}{}", String::from_utf8_lossy(&out.stderr)).into());
+        return Err(ended("lean Fuzz.lean", out.status, &(log + &String::from_utf8_lossy(&out.stderr))));
     }
     let (mut results, mut need) = (vec![], 0);
     for line in log.lines() {

@@ -339,12 +339,12 @@ impl Case {
             return Ok(());
         };
         // Neither of these is known to be a bug, so neither is kept by default.
-        let open = |rule, verdict: String| {
+        let open = |kind, rule, verdict: String| {
             let detail = format!("{verdict}{detail}");
-            Err(TrialDiagnostic::new(TrialFailure::Expected, "workload", rule, detail).calling(data).wire().into())
+            Err(TrialDiagnostic::new(kind, "workload", rule, detail).calling(data).wire().into())
         };
         if near && world.profile(data).1.starved {
-            return open(STARVED, found.to_string());
+            return open(TrialFailure::Refused, STARVED, found.to_string());
         }
         if matches!(found, Mismatch::Halt { .. }) {
             return blame(TrialFailure::Miscompile, found.rule(), format!("{found}, as no source ends"));
@@ -362,7 +362,11 @@ impl Case {
             (Err(why), _) => match self.first.get_or_init(|| answer.clone()) {
                 first if first != &answer => blame(TrialFailure::Miscompile, "candidates", format!(
                     "{found}, but another runtime of the same source gave {first}")),
-                _ => open(UNDECIDED, format!("{found}. Lean gives no answer to compare with: {why}")),
+                _ => {
+                    // Lean may answer the next time it is asked.
+                    let kind = if optimize::unknown(&why) { TrialFailure::Environment } else { TrialFailure::Refused };
+                    open(kind, UNDECIDED, format!("{found}. Lean gives no answer to compare with: {}", optimize::plain(&why)))
+                }
             },
         }
     }
@@ -373,7 +377,7 @@ impl Case {
                 return Err("no project".into());
             }
             println!("  Asking Lean what the source gives on '{}'", self.name);
-            let rows = fuzz::oracle(&self.entry, self.line().map_err(|e| e.to_string())?, Some(ORACLE_LIMIT)).map_err(|e| e.to_string())?;
+            let rows = fuzz::oracle(&self.entry, self.line().map_err(|e| e.to_string())?, Some(ORACLE_LIMIT)).map_err(optimize::told)?;
             match rows.as_slice() {
                 [((status, data), 0)] => Ok(Answer { reverts: *status == "revert", data: data.clone() }),
                 [_] => Err("it asks a precompile, which Lean does not run".into()),
@@ -722,7 +726,7 @@ mod tests {
         let found = [ends(4, "f3"), ends(4, "f3"), ends(3, "f3")].map(|code| kind(&test, &code));
 
         // Assert: the right one gives the wrong one away.
-        assert_eq!(found, [Some(TrialFailure::Expected), Some(TrialFailure::Expected), Some(TrialFailure::Miscompile)]);
+        assert_eq!(found, [Some(TrialFailure::Refused), Some(TrialFailure::Refused), Some(TrialFailure::Miscompile)]);
     }
 
     #[test]
@@ -730,7 +734,7 @@ mod tests {
         let test = case("returns = [3]");
         knows(&test, false, 3);
         // An endless loop, and a caller that reverts where one starves.
-        assert_eq!(kind(&test, &evmrun::from_hex("5b5f56")), Some(TrialFailure::Expected));
+        assert_eq!(kind(&test, &evmrun::from_hex("5b5f56")), Some(TrialFailure::Refused));
         let mut world = evmrun::World::new(&evmrun::from_hex("5f5f5f5f610bad5afa600f575f5ffd5b00"));
         let callee = evmrun::from_hex("5b5f56");
         world.deploy(evmrun::from_hex("0000000000000000000000000000000000000bad")[..].try_into().unwrap(), &callee);

@@ -1322,7 +1322,7 @@ pub fn lower(g: &FGraph, outputs: &[u32], looped: Option<&Period>, shifts: bool)
         }
         if !improved {
             if crate::verify_ir::enabled() {
-                crate::verify_ir::lowered(&best).expect("invalid IR after lowering");
+                crate::verify_ir::hold("lowering", crate::verify_ir::lowered(&best));
             }
             return best;
         }
@@ -1350,7 +1350,7 @@ pub fn lower_structured_with(
     g: &FGraph, outputs: &[u32], bodies: &[Body], requires: &[Requirement], choices: Choices,
 ) -> Lowered {
     if crate::verify_ir::enabled() {
-        crate::verify_ir::graph(g, outputs, bodies, requires).expect("invalid IR before structured lowering");
+        crate::verify_ir::hold("structured input", crate::verify_ir::graph(g, outputs, bodies, requires));
     }
     // The functions are this kernel's own.
     FUNCTIONS.with(|known| known.borrow_mut().clear());
@@ -1398,7 +1398,7 @@ pub fn lower_structured_with(
     }
     best.refresh_effects();
     if crate::verify_ir::enabled() {
-        crate::verify_ir::lowered(&best).expect("invalid IR after structured lowering");
+        crate::verify_ir::hold("structured lowering", crate::verify_ir::lowered(&best));
     }
     crate::verify_ir::hold("residue", crate::verify_ir::unreduced(g, bodies, &best));
     best

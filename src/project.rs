@@ -27,7 +27,7 @@ mod objects;
 mod optimize;
 mod origin;
 pub(crate) use ask::order;
-pub(crate) use optimize::{broken, refusal};
+pub(crate) use optimize::{broken, exhausted, refusal, unfinished};
 mod pins;
 mod profile;
 mod progress;
@@ -394,7 +394,7 @@ fn write_changed(path: &str, data: &str) -> Result<bool> {
 /// Write a file and the directory it goes to, and name the file on failure.
 fn write_new(path: impl AsRef<Path>, data: impl AsRef<[u8]>) -> Result<()> {
     let path = path.as_ref();
-    let failed = |e| format!("cannot write {}: {e}", path.display());
+    let failed = |e| Unfinished(format!("cannot write {}: {e}", path.display()));
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir).map_err(failed)?;
     }
@@ -425,21 +425,59 @@ fn a_report_says_how_far_a_code_is_from_the_limit() {
     assert!(deployable(CODE_LIMIT + 1).unwrap_err().to_string().contains("exceeds EIP-170"));
 }
 
-// Exit 1 is an ordinary layout refusal. Panic exits 101, and an
-// abort or signal has no exit code. Preserve verifier diagnostics even
-// when the candidate reports one through the ordinary error path.
-fn fatal_candidate(code: Option<i32>, stderr: &str, strict: bool, verify: bool) -> bool {
-    (strict || verify) && stderr.contains("invalid IR ") || strict && code != Some(1)
+/// What did not run to its end: a process that could not start or that was
+/// ended from outside, or a file that could not be written. It says nothing
+/// of the source or of the compiler, and the next try may pass.
+#[derive(Debug)]
+struct Unfinished(String);
+
+impl std::fmt::Display for Unfinished {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Unfinished {}
+
+/// The signal by which a process was ended from outside, as its parent, a
+/// shell or Lake says it. A crash is a signal too, but the process's own doing.
+fn stopped(status: std::process::ExitStatus, said: &str) -> Option<i32> {
+    use std::os::unix::process::ExitStatusExt;
+    const HUP: i32 = 1;
+    const INT: i32 = 2;
+    const QUIT: i32 = 3;
+    const KILL: i32 = 9;
+    const TERM: i32 = 15;
+    const XCPU: i32 = 24;
+    // A command can have 129 as an exit code of its own.
+    let told = |code: i32| Some(code - 128).filter(|signal| [INT, KILL, TERM].contains(signal));
+    let lean = |line: &str| told(line.split_once("Lean exited with code ")?.1.trim().parse().ok()?);
+    status.signal().filter(|signal| [HUP, INT, QUIT, KILL, TERM, XCPU].contains(signal))
+        .or_else(|| told(status.code()?))
+        .or_else(|| said.lines().find_map(lean))
+}
+
+/// Why `what` did not succeed, with all it said.
+fn ended(what: &str, status: std::process::ExitStatus, said: &str) -> Box<dyn std::error::Error> {
+    match stopped(status, said) {
+        Some(signal) => Unfinished(format!("{what} was ended by signal {signal}\n{said}")).into(),
+        None => format!("{what} failed\n{said}").into(),
+    }
 }
 
 #[test]
-fn strict_candidate_failure_classification() {
-    assert!(!fatal_candidate(Some(1), "stack too deep", true, true));
-    assert!(fatal_candidate(Some(1), "invalid IR after placement", true, false));
-    assert!(fatal_candidate(Some(1), "invalid IR after placement", false, true));
-    assert!(fatal_candidate(Some(101), "panicked", true, false));
-    assert!(fatal_candidate(None, "", true, false));
-    assert!(!fatal_candidate(Some(101), "panicked", false, false));
+fn a_process_ended_from_outside_is_unfinished_and_a_crash_is_not() {
+    let run = |script: &str| run_command(Command::new("sh").args(["-c", script])).unwrap_err();
+    for script in ["kill -9 $$", "kill -15 $$", "exit 137", "echo 'error: Lean exited with code 137'; exit 1"] {
+        let error = run(script);
+        assert!(error.is::<Unfinished>() && error.to_string().contains("was ended by signal "), "{script}: {error}");
+    }
+    for script in ["exit 1", "exit 2", "exit 101", "exit 129", "kill -6 $$", "kill -11 $$", "echo 'error: Lean exited with code 1'; exit 1"] {
+        let error = run(script);
+        assert!(!error.is::<Unfinished>() && error.to_string().contains(" failed\n"), "{script}: {error}");
+    }
+    let error = run_command(&mut Command::new("/no/such/command")).unwrap_err();
+    assert!(error.is::<Unfinished>() && error.to_string().starts_with("cannot run \"/no/such/command\""), "{error}");
 }
 
 /// The binary that is running, to start again or to hash. A build may
@@ -455,24 +493,10 @@ fn own_exe() -> Result<PathBuf> {
 fn run_command(cmd: &mut Command) -> Result<Vec<u8>> {
     let out = cmd
         .output()
-        .map_err(|e| format!("cannot run {cmd:?}: {e}"))?;
+        .map_err(|e| Unfinished(format!("cannot run {cmd:?}: {e}")))?;
     if !out.status.success() {
-        if cmd.get_args().next() == Some("__candidate".as_ref()) {
-            let stderr = String::from_utf8_lossy(&out.stderr);
-            if fatal_candidate(out.status.code(), &stderr, strict_candidates(), tarn::verify_ir::enabled()) {
-                if let Some(out) = cmd.get_args().nth(2) {
-                    keep::failed(Path::new(out), &stderr);
-                    keep::report();
-                }
-                panic!("optimizer candidate failed ({}) {cmd:?}\n{stderr}", out.status);
-            }
-        }
-        return Err(format!(
-            "{cmd:?} failed\n{}{}",
-            String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr)
-        )
-        .into());
+        let said = [&out.stdout, &out.stderr].map(|text| String::from_utf8_lossy(text)).concat();
+        return Err(ended(&format!("{cmd:?}"), out.status, &said));
     }
     Ok(out.stdout)
 }

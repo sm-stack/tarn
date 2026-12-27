@@ -109,18 +109,12 @@ pub(super) fn files(dir: &Path) -> Result<Vec<PathBuf>> {
 // work is the same on every machine. No other failure is.
 pub(super) fn layout(job: &Job, library: Option<&Key>) -> Result<Vec<u8>> {
     keep::started(job);
-    let run = || run_command(&mut job.command()?).inspect_err(|e| keep::failed(&job.out, &e.to_string()));
-    let Some(library) = library else {
-        let result = run();
-        // A verifier failure is a compiler bug even when another candidate
-        // can be laid out. Never silently treat it as a search refusal.
-        if tarn::verify_ir::enabled() {
-            if let Err(e) = &result {
-                assert!(!e.to_string().contains("invalid IR "), "{e}");
-            }
-        }
-        return result;
-    };
+    let run = || run_command(&mut job.command()?).map_err(|e| {
+        let error = optimize::strictly(optimize::told(e));
+        keep::failed(&job.out, &error);
+        error.into()
+    });
+    let Some(library) = library else { return run() };
     stored(Path::new("cache/layout"), &job.key(library)?, &job.out, run)
 }
 
@@ -240,7 +234,8 @@ mod tests {
             let mut ran = false;
             let error = stored(&tmp.path().join(parent), &Key::default(), &tmp.path().join("out"), || {
                 ran = true;
-                Err(format!("\"tarn\" failed\n{}\n", optimize::refusal("layout", rule, "after 7")).into())
+                let line = if rule == crate::EFFORT { optimize::exhausted(rule, "after 7") } else { optimize::refusal("layout", rule, "after 7") };
+                Err(format!("\"tarn\" failed\n{line}\n").into())
             }).unwrap_err().to_string();
             (ran, error)
         };

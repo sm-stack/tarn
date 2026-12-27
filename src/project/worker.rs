@@ -45,7 +45,8 @@ impl Worker {
             .write_all(line)?;
         let mut reply = String::new();
         if self.output.read_line(&mut reply)? == 0 {
-            return Err("tarn-gen-worker closed its output".into());
+            // It has ended, since it closes its output at no other time.
+            return Err(ended("tarn-gen-worker", self.child.wait()?, "it closed its output"));
         }
         let reply: Value = serde_json::from_str(&reply)?;
         match reply["ok"].as_bool() {
@@ -188,7 +189,7 @@ impl Request<'_> {
     /// An error of the generator, with its places in the sources.
     fn located(&self, work: &Path, cwd: &Path, error: Box<dyn std::error::Error>) -> Box<dyn std::error::Error> {
         let module = work.join(self.module);
-        spans::resolve(&module.to_string_lossy(), self.entry, Some(&cwd.join(self.base)), &error.to_string()).into()
+        spans::resolve(&module.to_string_lossy(), self.entry, Some(&cwd.join(self.base)), &optimize::told(error)).into()
     }
 
     fn request(&self, pool: &Pool, work: &Path, cwd: &Path) -> Result<()> {

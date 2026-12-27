@@ -759,6 +759,19 @@ fn starved() -> Bundle {
 }
 
 #[test]
+fn a_cut_that_a_failed_read_stopped_is_not_passed_over() {
+    // Arrange: only the type of the first says what it is.
+    let read = std::io::Error::other("no space left on device");
+    let gas = Box::<dyn std::error::Error>::from("OutOfGas");
+
+    // Act
+    let (stopped, refused) = (told(read), told(gas));
+
+    // Assert
+    assert!(ends(&stopped) && !ends(&refused), "{stopped}\n{refused}");
+}
+
+#[test]
 fn one_wrong_cut_fails_a_split_pilot() {
     // Arrange: only the first cut is wrong, and the next would hide it.
     let temp = tempfile::tempdir().unwrap();
