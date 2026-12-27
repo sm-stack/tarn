@@ -19,7 +19,7 @@ mod tests;
 
 use tarn::pack::init_code;
 use evmrun::{create2_address, keccak, to_hex, PROXY};
-use optimize::{fatal, plain, told, unknown, within};
+use optimize::{broken, fatal, in_workload, plain, settled, strictly, told, within};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -412,9 +412,7 @@ impl Graph {
     fn profile(&self, bundle: &Bundle, cases: &[Case]) -> Result<Vec<u64>> {
         let mut gas = vec![0u64; self.nodes.len()];
         for case in cases {
-            let trace = bundle.run(case).inspect_err(|e| {
-                if strict_candidates() && fatal(&e.to_string()).is_none() { panic!("split profile failed in revm: {}", plain(&e.to_string())); }
-            })?.1;
+            let trace = bundle.run(case)?.1;
             for (i, m) in std::iter::once(&bundle.main)
                 .chain(&bundle.satellites)
                 .enumerate()
@@ -475,66 +473,152 @@ pub(super) fn pilot_hot(path: &Path, code: &[u8], p: &Project, runs: u64) -> Res
     let mut g = frames(path, code, &names, &p.build, &graph, runs)?;
     g.contracts = 12;
     for (_, plan) in g.search()?.best {
-        let bundle = g.link(code, &plan)?;
-        match g.profile(&bundle, &cases) {
-            Ok(gas) => return Ok(g.hot_frames(&g.ranked(&gas))),
-            Err(e) => {
-                let e = told(e);
-                if ends(&e) { return Err(bundle.failed(path, e.into())); }
-            }
+        let Ok(bundle) = checked(g.link(code, &plan))? else { continue };
+        if let Ok(gas) = checked(g.profile(&bundle, &cases)).map_err(|e| bundle.failed(path, e))? {
+            return Ok(g.hot_frames(&g.ranked(&gas)));
         }
     }
     Ok(vec![])
 }
 
-/// Whether the search of a cut ends with this error, whatever the next would
-/// do: a wrong answer, or something that stopped the call.
-fn ends(error: &str) -> bool {
-    fatal(error).is_some() || unknown(error)
+/// What a step made of a cut, or why this one cannot be taken.
+type Checked<T> = std::result::Result<T, String>;
+
+/// Each step of a cut ends here: linking, the copies, the tests and the
+/// workload. Only a refusal of this very cut lets the next one be tried. A
+/// wrong answer, a broken invariant and a step that did not finish end the
+/// search: the cuts share their code, and the next may only not show it. A
+/// strict build takes no cut that misses a case either.
+fn checked<T>(result: Result<T>) -> Result<Checked<T>> {
+    let error = match result {
+        Ok(value) => return Ok(Ok(value)),
+        Err(e) => told(e),
+    };
+    if strict_candidates() && in_workload(&error) && fatal(&error).is_none() {
+        return Err(broken(&format!("a cut failed in revm: {}", plain(&error))).into());
+    }
+    if settled(&error) { Ok(Err(error)) } else { Err(strictly(error).into()) }
 }
 
-/// The first cut that passes every case. One that runs out of gas is passed
-/// over, and `failure` has the first such, while a wrong answer ends the
-/// search: the cuts share their code, and the next may only not show it.
+/// The first cut that links and passes every case, with its plan. `failure`
+/// has why the first of the others did not pass.
 fn pilot<'a>(
     path: &Path,
-    cuts: impl Iterator<Item = Bundle>,
+    cuts: impl Iterator<Item = (Vec<usize>, Result<Bundle>)>,
     cases: impl Iterator<Item = &'a Case> + Clone,
     entry: &str,
     failure: &mut Option<String>,
-) -> Result<Option<Bundle>> {
-    'cuts: for bundle in cuts {
+) -> Result<Option<(Vec<usize>, Bundle)>> {
+    'cuts: for (cut, bundle) in cuts {
+        let Ok(bundle) = checked(bundle)? else { continue };
         for case in cases.clone() {
             let entry = failure.is_none().then_some(entry);
-            if let Err(e) = bundle.run_with_entry(case, entry) {
-                let e = told(e);
-                if ends(&e) {
-                    return Err(bundle.failed(path, e.into()));
-                }
-                if strict_candidates() { panic!("split pilot failed in revm: {}", plain(&e)); }
+            if let Err(e) = checked(bundle.run_with_entry(case, entry)).map_err(|e| bundle.failed(path, e))? {
                 failure.get_or_insert_with(|| within("no pilot passed the workload", &e));
                 continue 'cuts;
             }
         }
-        return Ok(Some(bundle));
+        return Ok(Some((cut, bundle)));
     }
     Ok(None)
 }
 
-/// The weighted gas of a cut, or why it is passed over. A wrong answer is an
-/// error of the whole search, as in `pilot`.
-fn cut_gas(path: &Path, bundle: &Bundle, workload: &[Case]) -> Result<std::result::Result<u128, String>> {
+/// The weighted gas of a cut.
+fn cut_gas(path: &Path, bundle: &Bundle, workload: &[Case]) -> Result<Checked<u128>> {
     let mut gas = 0u128;
     for case in workload {
-        match bundle.measure(case) {
+        match checked(bundle.measure(case)).map_err(|e| bundle.failed(path, e))? {
             Ok(used) => gas = gas.checked_add(case.cost(used)).ok_or("weighted gas overflow")?,
-            Err(e) => {
-                let e = told(e);
-                return if ends(&e) { Err(bundle.failed(path, e.into())) } else { Ok(Err(plain(&e))) };
-            }
+            Err(why) => return Ok(Err(why)),
         }
     }
     Ok(Ok(gas))
+}
+
+impl Graph {
+    /// A cut of `code` through every step up to its proof, with the gas of
+    /// the workload.
+    fn passes(&self, path: &Path, code: &[u8], cut: &[usize], checks: &[Case], workload: &[Case]) -> Result<Checked<(Bundle, u128)>> {
+        let bundle = match checked(self.link(code, cut))? {
+            Ok(bundle) => bundle,
+            Err(why) => return Ok(Err(why)),
+        };
+        if let Some(why) = bundle.unknown_copy()? {
+            return Ok(Err(refusal("partition", "copies", why)));
+        }
+        if let Err(why) = cut_gas(path, &bundle, checks)? {
+            return Ok(Err(why));
+        }
+        Ok(cut_gas(path, &bundle, workload)?.map(|gas| (bundle, gas)))
+    }
+}
+
+/// The objective, the gas and the number of satellites: the least wins, and
+/// the first of equal ones.
+type Rank = (u128, u128, usize);
+
+/// The cheapest cut that `check` lets pass, and which of `variants` it is of.
+/// Each search has its shortlist for each number of contracts, by estimates.
+/// `pilot` is a cut of the first variant that ran already. The estimates may
+/// have put it past the shortlist, so it is checked in any case.
+fn cheapest<T>(
+    variants: &mut [(Graph, Search)],
+    pilot: Option<&[usize]>,
+    automatic: bool,
+    mut check: impl FnMut(usize, &Graph, u128, &[usize]) -> Result<Checked<(Rank, T)>>,
+) -> Result<(T, usize)> {
+    let mut winner: Option<(Rank, T, usize)> = None;
+    let mut refused = None;
+    let mut pilot = pilot;
+    let limit = variants[0].0.contracts.min(variants[0].0.nodes.len());
+    let mut offer = |winner: &mut Option<(Rank, T, usize)>, kind: usize, g: &Graph, estimate: u128, cut: &[usize]| -> Result<()> {
+        match check(kind, g, estimate, cut)? {
+            Ok((rank, made)) => {
+                if winner.as_ref().is_none_or(|(best, ..)| rank < *best) {
+                    *winner = Some((rank, made, kind));
+                }
+            }
+            Err(why) => {
+                println!("  Cut estimate {estimate} rejected · {}", plain(&why));
+                refused = Some(why);
+            }
+        }
+        Ok(())
+    };
+    // Try sharing and replication at the same budget before deciding
+    // whether the next contract recovered its deployment cost.
+    for count in if automatic { 2..=limit } else { limit..=limit } {
+        let previous = winner.as_ref().map(|(rank, ..)| *rank);
+        for (kind, (g, search)) in variants.iter_mut().enumerate() {
+            let cuts = search.take(count);
+            if automatic && count < limit && g.nodes.len() > 14 {
+                for (_, plan) in &cuts {
+                    search.grow(g, plan, count);
+                }
+            }
+            for ((estimate, _), plan) in cuts {
+                if plan.iter().all(|&bin| bin == 0) {
+                    continue;
+                }
+                pilot = pilot.filter(|cut| kind != 0 || *cut != plan.as_slice());
+                offer(&mut winner, kind, g, estimate, &plan)?;
+            }
+        }
+        // Infeasible budgets before the first successful cut are not a plateau.
+        if let (Some((old, ..)), Some(((new, ..), ..))) = (previous, &winner) {
+            if *new >= old {
+                break;
+            }
+        }
+    }
+    if let Some(cut) = pilot {
+        let g = &variants[0].0;
+        offer(&mut winner, 0, g, g.score(cut).0, cut)?;
+    }
+    match winner {
+        Some((_, made, kind)) => Ok((made, kind)),
+        None => Err(refused.unwrap_or_else(|| "no candidate partition".into()).into()),
+    }
 }
 
 pub(super) fn partition(
@@ -574,12 +658,13 @@ pub(super) fn partition(
         Err(_) if g.replicate_leaves() => g.search_counts(pilot_counts)?,
         Err(e) => return Err(e),
     };
+    let mut proven = None;
     if !workload.is_empty() {
         // A failing test may reject every layout before the test loop can
         // run. Keep the first case failure and its trace for that path.
         let mut failure = None;
         let mut first = |g: &Graph, search: &Search| {
-            let cuts = search.best.iter().filter_map(|(_, cut)| g.link(code, cut).ok());
+            let cuts = search.best.iter().map(|(_, cut)| (cut.clone(), g.link(code, cut)));
             pilot(path, cuts, workload.iter().chain(&checks), &p.entry, &mut failure)
         };
         let mut picked = first(&g, &search)?;
@@ -587,7 +672,7 @@ pub(super) fn partition(
             search = g.search()?;
             picked = first(&g, &search)?;
         }
-        let pilot = picked
+        let (cut, pilot) = picked
             .ok_or_else(|| failure.unwrap_or_else(|| "no pilot passed the workload".into()))?;
         let mut counts = BTreeMap::<usize, (u64, Vec<(usize, u64)>)>::new();
         let mut lengths = BTreeMap::new();
@@ -627,6 +712,7 @@ pub(super) fn partition(
         for (i, n) in lengths {
             g.nodes[i].array_words = n;
         }
+        proven = Some(cut);
         let initial = search;
         search = g.search_counts(automatic).unwrap_or_default();
         for (_, plan) in initial.best {
@@ -649,11 +735,7 @@ pub(super) fn partition(
             }
         );
     }
-    let mut winner = None;
-    let mut refused = None;
     let weight = workload.iter().map(|case| u128::from(case.weight())).sum();
-    // Try sharing and replication at the same budget before deciding
-    // whether the next contract recovered its deployment cost.
     let mut variants = vec![(g, search)];
     if !workload.is_empty() {
         let mut replica = variants[0].0.clone();
@@ -663,86 +745,43 @@ pub(super) fn partition(
             }
         }
     }
-    let limit = variants[0].0.contracts.min(variants[0].0.nodes.len());
-    let budgets = if automatic { 2..=limit } else { limit..=limit };
-    for count in budgets {
-        let previous = winner.as_ref().map(|(rank, _)| *rank);
-        for (kind, (g, search)) in variants.iter_mut().enumerate() {
-            let replicate = kind != 0;
-            let cuts = search.take(count);
-            if automatic && count < limit && g.nodes.len() > 14 {
-                for (_, plan) in &cuts {
-                    search.grow(g, plan, count);
-                }
-            }
-            for ((estimate, _), plan) in cuts {
-                if plan.iter().all(|&bin| bin == 0) {
-                    continue;
-                }
-                let mut bundle = g.link(code, &plan)?;
-                if let Some(why) = bundle.unknown_copy()? {
-                    refused = Some(why);
-                    continue;
-                }
-                if let Err(e) = cut_gas(path, &bundle, &checks)? {
-                    panic!("split candidate {plan:?} failed in revm: {e}");
-                }
-                // With no samples, price the remaining frame transitions as well
-                // as the cut. Otherwise every legal expansion would tie at zero.
-                let mut gas = if workload.is_empty() {
-                    estimate
-                        + g.edges
-                            .iter()
-                            .map(|e| {
-                                let f = &g.nodes[e.to];
-                                u128::from(e.floor) * (24 + 3 * (f.inputs + f.outputs)) as u128
-                            })
-                            .sum::<u128>()
-                } else {
-                    0
-                };
-                match cut_gas(path, &bundle, &workload)? {
-                    Ok(used) => gas += used,
-                    Err(e) => {
-                        if strict_candidates() { panic!("split candidate {plan:?} failed in revm: {e}"); }
-                        eprintln!("  Cut estimate {estimate} rejected · {e}");
-                        continue;
-                    }
-                }
-                if !workload.is_empty() {
-                    println!(
-                        "  Cut estimate {estimate} · revm {gas} gas · {} contracts{}",
-                        1 + bundle.satellites.len(),
-                        if replicate { " · leaf replication" } else { "" }
-                    );
-                    for e in &g.edges {
-                        if e.calls == 0 && plan[e.from] != plan[e.to] && !g.nodes[e.to].replicate {
-                            bundle.warnings.push(format!(
-                                "unexecuted cut {} → {} (site {}, static floor {})",
-                                g.nodes[e.from].name, g.nodes[e.to].name, e.pc, e.floor
-                            ));
-                        }
-                    }
-                }
-                let (_, deploy) = bundle.deployment_gas()?;
-                let rank = (objective(deploy, gas, runs, weight), gas, bundle.satellites.len());
-                if winner.as_ref().is_none_or(|(best, _)| rank < *best) {
-                    winner = Some((rank, (bundle, deploy, kind)));
+    let ((bundle, gas, deploy), kind) = cheapest(&mut variants, proven.as_deref(), automatic, |kind, g, estimate, plan| {
+        let (mut bundle, mut gas) = match g.passes(path, code, plan, &checks, &workload)? {
+            Ok(passed) => passed,
+            Err(why) => return Ok(Err(why)),
+        };
+        if workload.is_empty() {
+            // With no samples, price the remaining frame transitions as well
+            // as the cut. Otherwise every legal expansion would tie at zero.
+            gas = estimate
+                + g.edges
+                    .iter()
+                    .map(|e| {
+                        let f = &g.nodes[e.to];
+                        u128::from(e.floor) * (24 + 3 * (f.inputs + f.outputs)) as u128
+                    })
+                    .sum::<u128>();
+        } else {
+            println!(
+                "  Cut estimate {estimate} · revm {gas} gas · {} contracts{}",
+                1 + bundle.satellites.len(),
+                if kind != 0 { " · leaf replication" } else { "" }
+            );
+            for e in &g.edges {
+                if e.calls == 0 && plan[e.from] != plan[e.to] && !g.nodes[e.to].replicate {
+                    bundle.warnings.push(format!(
+                        "unexecuted cut {} → {} (site {}, static floor {})",
+                        g.nodes[e.from].name, g.nodes[e.to].name, e.pc, e.floor
+                    ));
                 }
             }
         }
-        // Infeasible budgets before the first successful cut are not a plateau.
-        if let (Some((old, ..)), Some(((new, ..), _))) = (previous, &winner) {
-            if *new >= old {
-                break;
-            }
-        }
-    }
-    let ((_, price, _), (bundle, deploy, kind)) = winner.ok_or_else(|| match refused {
-        Some(why) => refusal("partition", "copies", why),
-        None => "no candidate partition".into(),
+        let (_, deploy) = bundle.deployment_gas()?;
+        let rank = (objective(deploy, gas, runs, weight), gas, bundle.satellites.len());
+        Ok(Ok((rank, (bundle, gas, deploy))))
     })?;
     let (g, _) = variants.swap_remove(kind);
+    let price = gas;
     let gas = g.profile(&bundle, &workload)?;
     let ranked = g.ranked(&gas);
     let hot = g.hot_frames(&ranked);

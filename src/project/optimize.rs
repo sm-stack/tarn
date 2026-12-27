@@ -225,6 +225,11 @@ pub(super) fn is_open(error: &str, rule: &str) -> bool {
     diagnosed(error).is_some_and(|d| d.stage == "workload" && d.rule == rule)
 }
 
+/// Whether a runtime was made and a call of the workload failed on it.
+pub(super) fn in_workload(error: &str) -> bool {
+    diagnosed(error).is_some_and(|d| d.stage == "workload")
+}
+
 /// The diagnostic of a trial that ended at the limit on its work. `error` may
 /// start with the command that ran.
 pub(super) fn past_limit(error: &str) -> Option<String> {
