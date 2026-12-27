@@ -671,7 +671,9 @@ state the theorem in full. Its premises:
 
 The audit proves this at Osaka for the runtime of 11,791 bytes, `extSloads`
 among its methods, in the order of the build and with the region. Its table has
-739 labels at 460 places. At Glamsterdam it was last run on 11,944 bytes, the
+739 labels at 460 places. The walk that finds as many in the 11,759 bytes for
+Glamsterdam takes 6,216 words of at most 4,194,304 (0.148%), so no pass is needed
+before it. At Glamsterdam the audit was last run on 11,944 bytes, the
 source without `extSloads` in the order of the build before [a name had a
 place](#before-and-after-a-name-had-a-place), and proved it of those. No CI job
 runs these two audits.
