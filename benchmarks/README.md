@@ -100,6 +100,8 @@ chain, from solc 0.7.6 without the optimizer:
 
 Beside these and two more builds of solc it is the lowest on 80 of 98 calls. The
 18 others are short and pay for a table that is asked one method after another.
+Tarn wraps where solc 0.7.6 does and the builds of 0.8.34 check their arithmetic, so
+a part of the gain on those is checks that it does not make.
 
 [Uniswap v3](uniswap-v3/README.md), under GPL-2.0-or-later, has the math of a
 pool so far, 15 functions as methods of one contract, and two builds of the

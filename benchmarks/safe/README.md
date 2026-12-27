@@ -131,6 +131,13 @@ gas is in the figures. **Bold** is the lowest of a row. The builds are
 Of the 98 calls Tarn is the lowest on 80 and loses on 18. Beside the code that
 is deployed it is lower on 82.
 
+**No column has the arithmetic of the deployed code and an optimizer.** Tarn wraps
+where solc 0.7.6 does. The four builds of solc 0.8.34 check each `+`, `-` and `*`
+of the same source and revert where it overflows, and pay for that. The original
+wraps, but was compiled without the optimizer. So a part of what Tarn gains on
+the builds of 0.8.34 is checks that it does not make. How much is not measured:
+no solc 0.7.6 with its optimizer is in the table.
+
 - Every way through `execTransaction` that returns costs less than all five
   builds: from 2.6% less for a token transfer to 6.1% where a contract signs.
   Five signatures cost 3.1% less and one 5.1%: the gain is in what is done once.
@@ -226,9 +233,14 @@ What the language has no form for is written in another way:
   words, 2^59 words of `getStorageAt`, and calldata or a reply of 2^64 bytes.
 - `getOwners`, `getModulesPaginated`, `getStorageAt`, `checkSignatures`,
   `checkNSignatures` and `encodeTransactionData` are `nonpayable` in the ABI and
-  `view` in the original. They write nothing. The type that says so has no
-  loops and does not return bytes yet. The selectors are the same, but Solidity
+  `view` in the original. That they write nothing was seen by reading their
+  source and is no theorem here. The type that says so has no loops and does not
+  return bytes yet. The selectors are the same, but Solidity
   that imports the interface makes a CALL and not a STATICCALL.
+
+`tx_dispatch` stands under `set_option maxRecDepth 64000`. The reader gives itself a
+depth of 16,000, and with that it stops at this table of 30 methods. This is a
+limit of Lean's elaborator: no theorem names it and the kernel does not see it.
 
 ## Reproduce
 
@@ -238,8 +250,10 @@ and that of the code with the one on chain, and needs solc 0.8.34. `make compare
 then runs all builds and fails where a figure here is another. `make audit`
 is `tarn audit`.
 
-The build takes 26 minutes, most of it the search for a layout, with 4.3 GB at
-its peak. The audit takes eight minutes and 3.9 GB.
+The build takes 22 minutes, 14 of them the search for a layout. The search has
+1.4 GB at its peak and the check of the proof 3.9 GB, 4.0 GB with all that runs
+beside it. The audit takes eight minutes. Its peak is the fresh replay of the
+proof: 3.9, 4.1 and 4.1 GB in three runs.
 
 | Proved file, as text | SHA-256 |
 | --- | --- |
