@@ -84,8 +84,7 @@ it is 9 bytes and 6 gas dearer. The search can compute a cheap word again
 was not looked into. In Airbender the graphs were not compared, so there the
 mechanism is an inference.
 
-The READMEs of ML-DSA (19,843 bytes) and of Nitro (Jacobian, 4,896 bytes)
-are older than the overview, which is right.
+The README of ML-DSA (19,843 bytes) is older than the overview, which is right.
 
 ### Literal arrays below a branch
 
@@ -210,8 +209,8 @@ None of these copies was audited or ran its Forge suite.
 has what each project loses or gains without it: neither search is better
 everywhere. Every build now runs [both](layout.md#the-two-searches-of-a-stateless-build)
 and takes the cheapest, so no project has to choose. Of the projects above only
-Nitro Jacobian has other bytes since, those of the full search. leanSPHINCS-144
-was not built for this.
+Nitro Jacobian has other bytes since, those of the full search: 4,813 for 26,954,281
+gas, 8.9% over Base's Solidity. leanSPHINCS-144 was not built for this.
 
 Without a cache a build takes longer. In seconds, with `--opt-jobs 2` and beside
 other work:
