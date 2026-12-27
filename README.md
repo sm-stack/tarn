@@ -49,7 +49,7 @@ runtime sizes exclude creation code.
 | [Lighter PLONK](benchmarks/zklighter/README.md) | ZK (PLONK) | **354,160** | Lighter Solidity (357,074 · 95.2% precompile-bound) | **-0.82%** | 10,281 B |
 | [Curve StableSwap-NG](benchmarks/curve-stableswap/README.md) | DeFi | **35,626** | `solc 0.8.30 --via-ir` (74,150 across 13 fixtures) | **-52.0%** | 2,272 B |
 | [Broadcaster](benchmarks/broadcaster/README.md) | Storage Proof | **191,844** | Open Intents Solidity (796,502, mainnet slot 2) | **-75.9% (4.15×)** | 3,629 B |
-| [Nitro P-384](benchmarks/nitro-p384/README.md) | ECDSA | **13,866,000** | Base Solidity hinted (24,749,459, 5 sigs) · hintless Jacobian: 27,172,430 (-98.15% calldata) | **-43.97%** | 4,017 B / 4,894 B |
+| [Nitro P-384](benchmarks/nitro-p384/README.md) | ECDSA | **13,866,000** | Base Solidity hinted (24,749,459, 5 sigs) · hintless Jacobian: 26,954,281 (-98.15% calldata) | **-43.97%** | 4,017 B / 4,813 B |
 
 Beside these, a stateful [ERC-20](benchmarks/erc20/README.md) with the behaviour
 of OpenZeppelin's takes 12,111 gas for a transfer to a holder, where

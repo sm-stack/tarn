@@ -17,7 +17,7 @@ sizes exclude creation code.
 | [Airbender v3](airbender/README.md) · `ethproofs_soundcalc` | **3,218,268** wrapped / 3,056,007 raw | 43,734 B across 2 contracts (raw) | The wrapped call used 3,218,268 gas vs 3,656,477 for ZKsync’s published verifier (generated Yul via `solc --via-ir`, −11.98%). The raw figure (−16.42%) omits the adapter and first registry mark. | 153 | 54/54 |
 | [Curve StableSwap-NG Math](curve-stableswap/README.md) · 13 fixtures covering `get_D`, `get_y` and `get_y_D` on 2-, 3- and 4-coin pools plus `exp` | 35,626 total | 2,272 B | Solidity 0.8.30 (`--via-ir`) used 74,150 gas (−52.0% for Tarn) and 2,825 B. | 11 | 14/14 (5 × 512 = 2,560 fuzz runs) |
 | [leanXMSS-160](lean-xmss-160/README.md) · `key0_0` | 14,785 | 8,653 B | Tarn saved 24.70% against Geas (19,635 gas in 780 B). On six valid calls Tarn used 88,435 gas vs 117,872 (−24.97%). | 67 | 4/4 |
-| [Nitro P-384](nitro-p384/README.md) · 5 signatures | 13,866,000 hinted (~2.77M/sig) / 27,172,430 Jacobian (~5.43M/sig) | 4,017 B / 4,894 B | Hinted saved 43.97% vs Base Solidity (24,749,459). Jacobian is a separate hintless mechanism (2,580 B calldata, −98.15% vs hinted; no hintless baseline in Base). | 33 / 32 | 18/18 combined |
+| [Nitro P-384](nitro-p384/README.md) · 5 signatures | 13,866,000 hinted (~2.77M/sig) / 26,954,281 Jacobian (~5.39M/sig) | 4,017 B / 4,813 B | Hinted saved 43.97% vs Base Solidity (24,749,459). Jacobian is a separate hintless mechanism (2,580 B calldata, −98.15% vs hinted; no hintless baseline in Base). | 33 / 32 | 18/18 combined |
 
 The rows and digests of Broadcaster and of Airbender's Main are from before
 `8f5273ac`, which changed both. Since then Broadcaster has 3,638 bytes and uses
@@ -42,7 +42,7 @@ at the same size. See [the baseline](../docs/design/stateless-baseline.md#what-t
 | Airbender · satellite | `5694fe1e3841d3e00b5d4f9885200a3555f0e5f141d73882c220a7188ba09419` |
 | leanXMSS-160 | `fd5127abd44d341169d37439ea311185cd3d609d4727441f5ab1eeb67a2b891c` |
 | Nitro P-384 · hinted | `dcf29960018f03a96d5eab70885f567f0be061b992f8e71936b072c98f740bc0` |
-| Nitro P-384 · Jacobian | `d2f4d8bc53ff60d6e5e5578bc0376e660763aefe02070b7aa1eebb98a54fd27f` |
+| Nitro P-384 · Jacobian | `e690bb6627759dad377e9fa2a7049f10c9fc31d909a5ecce2003d0052c367092` |
 
 </details>
 

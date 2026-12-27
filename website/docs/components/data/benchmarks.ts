@@ -510,10 +510,10 @@ export const benchmarks: Benchmark[] = [
       },
       {
         label: 'Jacobian, hintless (5 sigs)',
-        tarn: 27_172_430,
+        tarn: 26_954_281,
       },
     ],
-    runtime: '4,017 B hinted · 4,894 B Jacobian',
+    runtime: '4,017 B hinted · 4,813 B Jacobian',
     proofModules: '33 hinted · 32 Jacobian',
     forge: '18/18',
     tradeoffs: [
