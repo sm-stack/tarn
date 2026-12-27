@@ -379,7 +379,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Dispatch",
-        "58a7c169b541532f7708ac9806686867f7ae530451054877613b843f784d279d",
+        "e8b05eaca48a5d3f4a3189d91735d7d1cc0b5835a21af5cd3b9d6001d6df3312",
         HashOnly,
     ),
     (

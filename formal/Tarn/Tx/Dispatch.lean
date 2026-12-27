@@ -52,12 +52,18 @@ private def resultWord? (type : Expr) (x : Ident) : CommandElabM (Option (String
   unless type.isAppOf ``IntN do return none
   return some (s!"int{← liftTermElabM <| ABI.intWidth type}",← `(($x).val))
 
-private def buildMethod (id : Ident) : CommandElabM (Name × Term) := do
+/-- A method that reads its calldata itself: the signature gives the selector
+    and no argument is decoded, so the handler takes none. -/
+syntax rawMethod := &"raw " ident
+
+private def buildMethod (id : Ident) (raw : Bool) : CommandElabM (Name × Term) := do
   let n ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo id
   let some (_,sig) := (ABI.routes.getState (← getEnv)).find? (·.1 == n)
     | throwErrorAt id "expected @[external]"
   let .ok (sel,_,_) := ABI.route sig | throwErrorAt id "invalid signature"
   let .ok (ins,outs) := ABI.types sig | throwErrorAt id "invalid types"
+  if raw && ins.isEmpty then throwErrorAt id "raw is for a method whose signature has arguments"
+  let ins := if raw then #[] else ins
   let t := (← getConstInfo n).type
   let result := t.getForallBody
   unless isAction result && t.getNumHeadForalls == ins.size do
@@ -119,9 +125,11 @@ syntax fallbackDoor := &" fallback " ident
     may ask for them in an order of its own, which `Asking` proves alike. It
     keeps that of the list, where a later method pays for those before it, for
     up to 5 methods of equal weight and for up to 13 if no other is cheaper.
-    `receive r` and `fallback h` come last. -/
-elab "tx_dispatch " id:ident " [" fs:ident,* "]" recv:(receiveDoor)? fall:(fallbackDoor)? : command => Read.withRoom do
-  let methods ← fs.getElems.mapM buildMethod
+    `raw f` is a method that decodes nothing. `receive r` and `fallback h` come
+    last. -/
+elab "tx_dispatch " id:ident " [" ms:(atomic(rawMethod) <|> ident),* "]" recv:(receiveDoor)? fall:(fallbackDoor)? : command => Read.withRoom do
+  let fs : Array Ident := ms.getElems.map fun m => ⟨if m.raw.isIdent then m else m.raw[1]⟩
+  let methods ← (ms.getElems.zip fs).mapM fun (m,f) => buildMethod f (!m.raw.isIdent)
   let doors : List Ident := (recv.map (⟨·.raw[1]⟩)).toList ++ (fall.map (⟨·.raw[1]⟩)).toList
   if methods.isEmpty && doors.isEmpty then throwErrorAt id "an entry has a method, receive or fallback"
   let selectors ← liftTermElabM <| methods.mapM fun (_,m) => do
@@ -145,7 +153,7 @@ elab "tx_dispatch " id:ident " [" fs:ident,* "]" recv:(receiveDoor)? fall:(fallb
   let handlers ← doors.toArray.mapM fun (x : Ident) => return (← liftCoreM <| realizeGlobalConstNoOverloadWithInfo x,x.raw)
   Read.specializeTx name #[name ++ `methods,``list,``small,``narrow,``cut,``misplaced,``misplacedBytes,``unpaid,``quiet,``routeKey]
     #[``route_none,``route_some,``tree_nil,``tree_cons,``cons,``nil,``paid,``word,``addr,``flag,``digest,``byte,``words,``addrs,``bytes,``External.int,``External.uint,``empty]
-    (methods.zipWith (fun m f => (m.1,f.raw)) fs.getElems ++ handlers) (first := #[``int256])
+    (methods.zipWith (fun m f => (m.1,f.raw)) fs ++ handlers) (first := #[``int256])
   let sub (n : Name) := mkIdent (`_root_ ++ name ++ n)
   let distinct := sub `distinct
   elabCommand (← `(theorem $distinct : ABI.Distinct $table :=
@@ -153,7 +161,7 @@ elab "tx_dispatch " id:ident " [" fs:ident,* "]" recv:(receiveDoor)? fall:(fallb
   let link := name ++ `link
   let last (n : Name) := link ++ Name.mkSimple n.getString!
   let mut parts := #[]
-  for s in selectors, m in methods, f in fs.getElems do parts := parts.push ⟨s,last m.1,f⟩
+  for s in selectors, m in methods, f in fs do parts := parts.push ⟨s,last m.1,f⟩
   if let some x := recv then parts := parts.push ⟨0,link ++ `receive,x.raw[1]⟩
   Read.readEntry (sub `specialized) link parts
   unless (← get).messages.hasErrors do
@@ -178,7 +186,7 @@ private def flattened (table : Ident) (n : Name) (at_ : Nat) : CommandElabM Unit
   let ins ← match ABI.types sig with
     | .ok (ins,_) => pure ins
     | .error e => throwErrorAt table "the signature {sig} of {n} has no types: {e}"
-  unless ins.any (·.startsWith "(") do return
+  unless ins.any (·.startsWith "(") && (← getConstInfo n).type.isForall do return
   let typeOf (ty : String) : CommandElabM Term := do
     match ty with
     | "uint256" => `(SolidityABI.AbiType.uint256)
