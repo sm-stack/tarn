@@ -324,7 +324,8 @@ The default runtime is `out/Witness.hex`.
    calls) in `Interface` define nothing but terms over the actions above. `At S` there is
    the slot where a struct starts, typed by the struct.
    `struct!` and `storage!` say where a field lies, as a `Field`, and `Field.lean`
-   says what is done with it.
+   says what is done with it. `raw f` in the list of `tx_dispatch` is a method
+   with no parameters in the table: it reads its calldata itself.
    Rust recomputes the selectors of methods, of each `error!`, of each stub of
    `interface!` and payload of `Tx/Std`, and event topic0 from the elaborated
    signatures.
@@ -519,7 +520,7 @@ two close. They hold for every change to what a contract can be written with:
    | --- | ---: |
    | `Tx/Schema.lean` | 237 |
    | `Tx/Interface.lean` | 415 |
-   | `Tx/Dispatch.lean` | 270 |
+   | `Tx/Dispatch.lean` | 278 |
    | `Surface/StdDo.lean` | 345 |
    | `Surface/Forward.lean` | 140 |
 

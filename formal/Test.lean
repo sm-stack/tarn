@@ -38,6 +38,7 @@ import Test.Tx.Memory
 import Test.Tx.Mirror
 import Test.Tx.Parts
 import Test.Tx.Questions
+import Test.Tx.Raw
 import Test.Tx.Rules
 import Test.Tx.Signed
 import Test.Tx.Spec
