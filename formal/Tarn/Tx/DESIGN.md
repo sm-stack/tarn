@@ -801,7 +801,7 @@ struct, from taking its place. `Morpho.market.fee.get id` is `at id` and then
 `getAt`. No definition of the
 machine or of the actions is new, and no value of a whole struct exists: its
 name is a type without members. A mapping, an array or a struct as a field, and
-a struct outside of a mapping, are refused by the macro.
+a struct outside of a mapping or a vector, are refused by the macro.
 
 Solidity adds the slot to the hash modulo 2^256, and `wadd` does. Two slots
 of one struct differ without a hypothesis: `offset_same`, `offset_first` and
@@ -816,6 +816,42 @@ slot in the struct, its first bit and its width in bits. A storage without
 structs has the text of version 1, byte for byte. The lock of a mapping
 to a struct would not change in version 1 when a field moves
 ([Negative](../../../tests/market/formal/Negative.lean)).
+
+#### Vectors of fixed length
+
+`weights : Vector U256 8` defines `Vault.weights`, a `StorageVector` of
+[Field](Field.lean): the first slot, the length and the slots of an element, with
+a proof that the last element ends before slot 2^256. All else is in three
+ordinary definitions there. `slot v i` is `base + i*stride`, or Panic(0x32) if `i`
+is not below the length, and `get` and `set` read and write a `Field` at
+that slot. The macro gives them the field: that of the element, or for a
+struct the one that `struct!` made of each member. So a member has the shift and
+the masks that it has in a mapping, and no rule of the machine, the reader or the
+checker is new. The [tests](../../Test/Tx/Vector.lean) state by `rfl` what each
+name is without the macro and without `Field`.
+
+The revert is written as `callData 0x4e487b71 [0x32]`, which the reader takes in a
+View as it takes an error of `error!`. `StorageVector.outside_eq` says that these
+are the bytes of `panicPayload 0x32`.
+
+Slots of a vector are numbers and no hashes, so claims about them need no
+hypothesis. [FieldProof](FieldProof.lean) has `start_eq` and `member_eq`, the words
+do not wrap, and `apart`, two elements share no slot.
+[Rules](Rules.lean) has `wp_vectorSlot`, with which `tx_wp` splits an access
+into its two cases. [tests/vector](../../../tests/vector/formal/Spec.lean) proves
+with them that a write leaves every slot of the account but those of its element.
+
+An element is a word of more than 16 bytes or a struct, so that it starts a slot in
+Solidity as well. Narrower ones share slots there, and their offset would depend on
+the index, which a `Cell` does not have. The lock is version 3 where there is a
+vector, with `length` and `stride` in its entry. Without them a longer vector
+at the end would leave the lock as it was
+([Negative](../../../tests/vector/formal/Negative.lean)). The text of any other
+storage is what it was.
+
+An index that is the counter of a loop and nothing else keeps a multiplication by
+1 in the code where the stride is 1: the optimizer drops it only for a word that
+it sees is one.
 
 The [vault fixture](../../../tests/vault/README.md) uses both features.
 [Spec](../../../tests/vault/formal/Spec.lean) proves for each setter that the

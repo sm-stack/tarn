@@ -22,7 +22,8 @@ def generated (env : Environment) (c : Name) : Bool :=
   let field (n : Name) := known.contains (n ++ `get) || known.contains (n ++ `getAt)
   match c with
   | .str p "of" => field p
-  | .str _ s => [`get,`set,`getAt,`setAt,`at].contains (.mkSimple s) && known.contains c || field c
+  | .str _ s => [`get,`set,`getAt,`setAt,`at].contains (.mkSimple s) && known.contains c || field c ||
+    (env.find? c).any (·.type.isConstOf ``StorageVector)
   | _ => false
 
 open Lean Meta in

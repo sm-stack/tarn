@@ -2121,7 +2121,8 @@ of a linked list.
 
 ### Structs in storage
 
-`struct!` declares a struct that lies in storage, as the value of a mapping.
+`struct!` declares a struct that lies in storage, as the value of a mapping or
+the element of [an array](#arrays-of-fixed-length-in-storage).
 Its fields are `Bool`, `Address`, `Bytes32`, `U8` to `U256` and `I8` to `I256`,
 packed as Solidity packs them:
 
@@ -2168,13 +2169,59 @@ in `Statements.lean`: a declaration that moves a field then fails to build. Keep
 to `rfl` there. `decide +kernel` compares the text byte by byte, and its memory
 grows faster than the text: 0.7 GB more for 405 bytes and 2.6 GB more for 810.
 With a struct the file has version 2 and lists for each field its slot in the
-struct, its first bit and its width. Without one it is version 1, as before.
+struct, its first bit and its width. With an array it has version 3
+and for each its `length` and its `stride`, the slots from one element to the
+next. Without either it is version 1, as before.
 `tarn audit` compares the file with the layout of the source and prints its hash.
 It takes that line as it is above, and no other `include_str` in `Statements.lean`
 or a generated module. A `storage.lock.json` needs the theorem, and Main and what
 it imports then have one `storage!`.
 [tests/market](../tests/market/README.md) has the structs of Morpho Blue and a test
 that solc puts each field in the same place.
+
+### Arrays of fixed length in storage
+
+`Vector T n` in `storage!` is Solidity's `T[n]`: `n` elements one after another,
+each a word or a struct of `struct!`. The length is a number:
+
+```lean
+struct! Observation {
+  blockTimestamp : U32,
+  tickCumulative : I56,
+  secondsPerLiquidityCumulativeX128 : U160,
+  initialized : Bool
+}
+
+storage! Pool {
+  index : U16,
+  observations : Vector Observation 65535,
+  weights : Vector U256 8
+}
+```
+
+| Write | For |
+| --- | --- |
+| `Pool.weights.get i`, `Pool.weights.set i x` | One element. `i` is a `U256` |
+| `Pool.observations.blockTimestamp.get i`, `.set i x` | One field of an element |
+| `let o ← Pool.observations.at i`, then `Observation.initialized.getAt o` and `.setAt o x` | Several fields of one element: the index is tested once |
+| `Pool.weights.len`, `.base`, `.stride` | The numbers of the declaration |
+
+An index past the end reverts with `Panic(0x32)`, as in Solidity. A getter that
+solc makes of a public array reverts with no data there. As in Solidity an array
+starts a slot, and so does what follows it.
+
+What these names mean is in [Field.lean](../formal/Tarn/Tx/Field.lean), under
+`StorageVector`: element `i` starts at slot `base + i*stride`. For a Spec
+`tx_storage` and `tx_wp` lead to that slot and to the two cases of the test, and
+`StorageVector.apart` says that two elements share none.
+
+Solidity puts several numbers of 16 bytes or less into one slot of an array.
+`Vector` refuses those: a `struct!` with one such field has a slot for each, in
+Solidity too. A `Vector` in a mapping, in a struct or in another `Vector` is
+refused as well, and so is an array whose length changes.
+
+[tests/vector](../tests/vector/README.md) has the ring of observations of Uniswap
+V3 and what each access costs beside Solidity.
 
 ### Calls of other contracts
 

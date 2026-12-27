@@ -286,11 +286,12 @@ The default runtime is `out/Witness.hex`.
    `Tree`, `Run`, `Actions` (including `boolWord`, and
    `fieldOf` and `withField` for fields that share a slot, and `Element` and
    `CallArray.item` for arrays), `Field` (what a getter or a setter of a
-   declared field does) and `External`. A source that uses `Tarn.Tx.Std` also
-   reads those of its modules that it calls. A source that compares two `Address`
-   also uses the `DecidableEq` of `Schema`, and one with `+`, `-`, `*`, `/` or `%`
-   the `May` operators of `Surface/Checked`. With signed words also read `Signed`:
-   the casts, `ofInt`, `neg` and the field of a storage word. For ecrecover also read
+   declared field does, and where an element of a `Vector` lies) and `External`.
+   A source that uses `Tarn.Tx.Std` also reads those of its modules that it
+   calls. A source that compares two `Address` also uses the `DecidableEq` of
+   `Schema`, and one with `+`, `-`, `*`, `/` or `%` the `May` operators of
+   `Surface/Checked`. With signed words also read `Signed`: the casts, `ofInt`,
+   `neg` and the field of a storage word. For ecrecover also read
    `Tx.recover` in `Recover`: its answer is a parameter of the model. With
    immutables also read `ownData` and `View.immutable` in `Immutable`: the
    theorem assumes that the account's code is the runtime and then the words. For a constructor also read `Constructor` and, in `ImageDef`,
@@ -515,7 +516,7 @@ two close. They hold for every change to what a contract can be written with:
 
    | File under `formal/Tarn/` | Lines at most |
    | --- | ---: |
-   | `Tx/Schema.lean` | 188 |
+   | `Tx/Schema.lean` | 237 |
    | `Tx/Interface.lean` | 415 |
    | `Tx/Dispatch.lean` | 270 |
    | `Surface/StdDo.lean` | 345 |

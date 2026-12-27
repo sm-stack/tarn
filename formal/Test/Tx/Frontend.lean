@@ -256,7 +256,7 @@ example (base : Nat) : (Loan.assets base, Loan.shares base, Loan.rate base, Loan
 /-- error: give the struct a field -/
 #guard_msgs in struct! Empty_ {}
 
-/-- error: declare the struct Frontend.Loan inside a Mapping, as in Mapping Bytes32 Frontend.Loan -/
+/-- error: declare the struct Frontend.Loan inside a Mapping or a Vector, as in Mapping Bytes32 Frontend.Loan -/
 #guard_msgs in storage! Direct { loan : Loan }
 
 /-- error: declare Frontend.Order with struct! to keep it in storage: abi_struct! is for arguments, events and errors -/

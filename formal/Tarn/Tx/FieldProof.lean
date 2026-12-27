@@ -152,4 +152,44 @@ theorem bool_beside (f : Field Bool) (h : f.codec = Codec.bool) (own : f.cell.sh
   exact congrArg (fun x => decide (x = 1)) (Cell.beside_bits _ c s v lt at_)
 
 end Field
+
+namespace StorageVector
+variable (v : StorageVector)
+
+/-- Every slot of an element is a slot of the vector, counted without a wrap. -/
+theorem within {i k : Nat} (h : i < v.len) (hk : k < v.stride) :
+    v.base + i*v.stride + k < v.base + v.len*v.stride := by
+  have : (i+1)*v.stride ≤ v.len*v.stride := Nat.mul_le_mul_right _ h
+  rw [Nat.succ_mul] at this
+  omega
+
+/-- The words of `slot` are the numbers they look like. -/
+theorem start_eq {i : Nat} (h : i < v.len) : wadd v.base (wmul i v.stride) = v.base + i*v.stride := by
+  have lt := v.within h v.fits.1
+  have le := v.fits.2
+  unfold W at le
+  unfold wadd wmul
+  rw [Nat.mod_eq_of_lt (a := i*v.stride) (by omega),Nat.mod_eq_of_lt (by omega)]
+
+/-- And so is the slot of a member, `k` slots behind the start of a struct. -/
+theorem member_eq {i k : Nat} (h : i < v.len) (hk : k < v.stride) :
+    wadd (v.base + i*v.stride) k = v.base + i*v.stride + k := by
+  have lt := v.within h hk
+  have le := v.fits.2
+  unfold W at le
+  exact Nat.mod_eq_of_lt (by omega)
+
+/-- Two elements share no slot. -/
+theorem apart {i j k l : Nat} (ne : i ≠ j) (hk : k < v.stride) (hl : l < v.stride) :
+    v.base + i*v.stride + k ≠ v.base + j*v.stride + l := by
+  rcases Nat.lt_or_gt_of_ne ne with h | h
+  all_goals
+    have := Nat.mul_le_mul_right v.stride (Nat.succ_le_of_lt h)
+    rw [Nat.succ_mul] at this
+    omega
+
+/-- The data of a revert for an index past the end is Panic(0x32). -/
+theorem outside_eq : callData 0x4e487b71 [0x32] = panicPayload 0x32 := by decide +kernel
+
+end StorageVector
 end Tarn.Tx

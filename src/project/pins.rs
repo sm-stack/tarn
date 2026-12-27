@@ -219,7 +219,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Schema",
-        "715c6550a8674d2ff94b39bb84f11b92d0b13fc84b8a8ad2fe6fbf0eea5ad5e2",
+        "8669aae71583c37851da6043be0d0f78ac9b82918164a6d646af3a545343b60b",
         HashOnly,
     ),
     (
@@ -354,7 +354,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Field",
-        "8eb8fb7d0fe76ea0df99dcb1d73f958f264fd059c59b1d2e7e0be54015194d88",
+        "6c3e1f486cded5a7bc09c9f22f1232685b0d116ca208aba59ef110f52846dbf2",
         Plain,
     ),
     (

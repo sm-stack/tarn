@@ -13,6 +13,7 @@ import Tarn.Tx.Recover
 import Tarn.Tx.Immutable
 import Tarn.Tx.Link
 import Tarn.Tx.Schema
+import Tarn.Tx.FieldProof
 
 namespace Tarn.Tx
 open Surface
@@ -137,6 +138,23 @@ theorem wp_immutable {code ws : List Nat} (own : cd.chain.codeAt (cd.self % 2^16
     change RunWith.pure (⟨wordAt (ownData n cd) i,_⟩ : U256) s = _
     simp only [immutable_word size own h]
   rw [Tx.bind_apply,e]; rfl
+
+/-- Where an element of a vector in storage starts, in numbers. With it `tx_wp`
+    reads `S.xs.get i` and the like as an access to that slot. -/
+@[tx_wp] theorem wp_vectorSlot {v : StorageVector} {i : U256} {k : Nat → Tx (List Nat)} :
+    wp allowed (((v.slot i).toTx >>= k) cd s) post ↔
+      (i.val < v.len → wp allowed (k (v.base + i.val*v.stride) cd s) post) ∧
+      (v.len ≤ i.val → post (.reverts (panicPayload 0x32))) := by
+  unfold StorageVector.slot
+  split
+  · rename_i h
+    simp only [h,true_implies,Nat.not_le_of_lt h,false_implies,and_true]
+    rw [← v.start_eq h]; rfl
+  · rename_i h
+    simp only [h,false_implies,Nat.le_of_not_lt h,true_implies,true_and]
+    rw [← StorageVector.outside_eq]; rfl
+
+attribute [tx_wp] StorageVector.get StorageVector.set
 
 /-- An array element. An index past the end reverts with empty data, and so
     does a word that is no address. -/
