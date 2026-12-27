@@ -54,12 +54,12 @@ Baseline: [ProjectZKM/OPSuccinct](https://github.com/ProjectZKM/OPSuccinct/tree/
 | Implementation | Execution gas (raw / Mode 3) | Deploy gas (raw / Mode 3) | Runtime | Satellites |
 | --- | ---: | ---: | ---: | ---: |
 | OPSuccinct (Solidity) | 10,580,055 / 10,790,610 | 144,547,894 / 144,547,894 | 658,679 B | 48 |
-| **Tarn** | **9,542,016 / 9,845,147** | **10,536,722 / 10,804,862** | **48,233 / 49,218 B** | **2** |
+| **Tarn** | **9,482,853 / 9,785,984** | **10,633,690 / 10,901,830** | **48,690 / 49,675 B** | **2** |
 
-- Tarn saves **1,038,039 gas (9.81%)** raw and **945,463 gas (8.76%)** in Mode 3.
-  OPSuccinct uses **13.7×** as much gas to deploy as the raw Tarn bundle.
-- [Audit hashes and timings](https://github.com/sm-stack/tarn/tree/main/benchmarks/ziren#osaka-results) cover 257 proof modules. All 5 Forge tests and 24 rejection checks passed.
-- The two-satellite build uses 33,848 more execution gas per encoding than the
+- Tarn saves **1,097,202 gas (10.37%)** raw and **1,004,626 gas (9.31%)** in Mode 3.
+  OPSuccinct uses **13.6×** as much gas to deploy as the raw Tarn bundle.
+- [Audit hashes and timings](https://github.com/sm-stack/tarn/tree/main/benchmarks/ziren#osaka-results) cover 256 proof modules. All 5 Forge tests and 24 rejection checks passed.
+- The two-satellite build uses 25,315 less execution gas per encoding than the
   previous single-satellite build.
 
 ## Lighter BLS12-381 PLONK (vs. Solidity)

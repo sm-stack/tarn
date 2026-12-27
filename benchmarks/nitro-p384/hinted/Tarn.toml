@@ -9,7 +9,6 @@ frames = [
   "Field384.validLimbs", "Field384.power", "Field384.scalarMul",
   "nextHint", "finish", "finite", "affine", "precompute", "windowIndex", "walk", "doubleScalar", "divide",
 ]
-inline = "never"
 
 [[test]]
 name = "ca1"

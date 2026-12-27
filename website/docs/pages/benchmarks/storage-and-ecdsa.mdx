@@ -42,14 +42,14 @@ Upstream: [base/nitro-validator](https://github.com/base/nitro-validator/blob/0e
 | Implementation | Mechanism | Execution gas (5 sigs) | Calldata | Runtime |
 | --- | --- | ---: | ---: | ---: |
 | Base `P384Verifier.sol` | Hinted (Solidity) | 24,749,459 | 139,732 B | 7,671 B |
-| **Tarn hinted** | Hinted (Verified Lean 4) | **13,866,000 (-43.97%)** | 139,732 B | 4,017 B |
-| **Tarn Jacobian** | Hintless (new mechanism) | **26,954,281** | **2,580 B (-98.15%)** | 4,813 B |
+| **Tarn hinted** | Hinted (Verified Lean 4) | **12,859,968 (-48.04%)** | 139,732 B | 4,796 B |
+| **Tarn Jacobian** | Hintless (new mechanism) | **23,692,207 (-4.27%)** | **2,580 B (-98.15%)** | 7,562 B |
 
-- **Hinted (like-for-like)**: Tarn saves **43.97%** execution gas against Base's
-  hinted Solidity verifier in nearly half the runtime size.
+- **Hinted (like-for-like)**: Tarn saves **48.04%** execution gas against Base's
+  hinted Solidity verifier in 63% of the runtime size.
 - **Jacobian (hintless)**: a separate mechanism that removes off-chain inverse
-  hints and cuts calldata by **98.15%** (Base has no hintless Jacobian baseline
-  to compare against).
+  hints and cuts calldata by **98.15%**, for 4.27% less execution gas than Base's
+  hinted verifier (Base has no hintless one).
 
 Sources:
 [broadcaster](https://github.com/sm-stack/tarn/tree/main/benchmarks/broadcaster) ·

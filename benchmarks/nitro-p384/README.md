@@ -13,22 +13,22 @@ function verifyP384SignatureWithHints(
 
 ## Osaka measurements
 
-Across the five signatures, **hinted used 43.97% less execution gas than Base** with the same calldata (13,866,000 vs 24,749,459). **Jacobian** is a separate hintless mechanism (no hintless baseline in Base): it runs in 26,954,281 execution gas while eliminating off-chain inverse hints and cutting total calldata by 98.15% (2,580 B vs 139,732 B). The cost tradeoff depends on how the calling application pays for data.
+Across the five signatures, **hinted used 48.04% less execution gas than Base** with the same calldata (12,859,968 vs 24,749,459). **Jacobian** is a separate hintless mechanism (no hintless baseline in Base): it runs in 23,692,207 execution gas, 4.27% less than Base, while eliminating off-chain inverse hints and cutting total calldata by 98.15% (2,580 B vs 139,732 B). The cost tradeoff depends on how the calling application pays for data.
 
 | Fixture | Base gas | Hinted gas | Jacobian gas | Hint bytes for Base and hinted | Base and hinted calldata bytes | Jacobian calldata bytes |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| ca1 | 4,953,922 | 2,775,792 | 5,427,825 | 27,456 | 27,972 | 516 |
-| ca2 | 4,950,756 | 2,772,552 | 5,276,589 | 27,408 | 27,940 | 516 |
-| ca3 | 4,944,283 | 2,772,552 | 5,419,423 | 27,408 | 27,940 | 516 |
-| leaf | 4,962,119 | 2,779,032 | 5,520,247 | 27,504 | 28,036 | 516 |
-| cose | 4,938,379 | 2,766,072 | 5,310,197 | 27,312 | 27,844 | 516 |
-| **Total** | **24,749,459** | **13,866,000** | **26,954,281** | **137,088** | **139,732** | **2,580** |
+| ca1 | 4,953,922 | 2,574,300 | 4,771,481 | 27,456 | 27,972 | 516 |
+| ca2 | 4,950,756 | 2,571,417 | 4,636,319 | 27,408 | 27,940 | 516 |
+| ca3 | 4,944,283 | 2,571,417 | 4,763,972 | 27,408 | 27,940 | 516 |
+| leaf | 4,962,119 | 2,577,183 | 4,854,080 | 27,504 | 28,036 | 516 |
+| cose | 4,938,379 | 2,565,651 | 4,666,355 | 27,312 | 27,844 | 516 |
+| **Total** | **24,749,459** | **12,859,968** | **23,692,207** | **137,088** | **139,732** | **2,580** |
 
 | Implementation | Runtime bytes | CREATE gas | Tarn proof modules |
 | --- | ---: | ---: | ---: |
 | Base Solidity | 7,671 | 1,568,307 | — |
-| Tarn hinted | 4,017 | 836,479 | 33 |
-| Tarn Jacobian | 4,813 | 995,892 | 32 |
+| Tarn hinted | 4,796 | 992,485 | 28 |
+| Tarn Jacobian | 7,562 | 1,546,445 | 26 |
 
 Foundry 1.7.1 ran all 18 tests with the Osaka EVM and solc 0.8.34, optimizer enabled at 10,000 runs. The MODEXP test confirms the EIP-7883 minimum charge with a call that fails at 499 gas and succeeds at 500. The execution figures come from `vm.lastCallGas().gasTotalUsed` immediately after each verifier's `STATICCALL`. They exclude transaction overhead, transaction calldata charges and the caller's work. Calldata includes the selector, ABI offsets, lengths and padding. Jacobian's fourth argument has zero payload bytes.
 
@@ -36,8 +36,8 @@ CREATE gas is the harness's `gas()` difference around the opcode with creation c
 
 | Audited runtime | SHA-256 |
 | --- | --- |
-| Hinted | `dcf29960018f03a96d5eab70885f567f0be061b992f8e71936b072c98f740bc0` |
-| Jacobian | `e690bb6627759dad377e9fa2a7049f10c9fc31d909a5ecce2003d0052c367092` |
+| Hinted | `2ad8725678eb366dc3b542319b67d6279882dcece51615c383dee547e7ef8b6f` |
+| Jacobian | `4fa4272843a200c1e31f8f3936b740b9e77bea9900a7b76dc830c4735916817d` |
 | Layout regression (713 B, 11 proof modules) | `1c7cb561c643a91d277924b4f9c0090f32d7b44ee5559dc6df1a17dcbad05ad4` |
 
 ## What the implementations check
