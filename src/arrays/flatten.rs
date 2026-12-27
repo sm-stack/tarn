@@ -198,8 +198,7 @@ fn laid(
         let heap = body.map_or(dynamic, |_| uses[unit - 1].heap);
         let extras = arrays + u32::from(carries) + u32::from(heap && !call);
         let n = g.nodes.len();
-        let mut flat = FGraph::over(g.modulus);
-        flat.tables = g.tables.clone();
+        let flat = g.empty();
         let mut fixed = HashMap::new();
         if !dynamic && unit == 0 {
             let mut start = 0usize;

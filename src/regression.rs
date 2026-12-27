@@ -188,6 +188,33 @@ fn pgo_selection() {
     assert!(run(dir, &["test"]).contains("3 passed"));
 }
 
+/// With one node for each calldata word, `weigh` costs 1,389 gas and `heapstress`
+/// 5,640 over its two calls.
+#[test]
+fn an_array_leaves_the_calldata_of_the_rest_where_it_is() {
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    for (name, most) in [
+        ("tests/fixtures/control-arrays/unrelated", &[("weigh", 1103), ("pick", 808)][..]),
+        ("tests/fixtures/control-arrays/heapstress", &[("Total gas", 4352)][..]),
+    ] {
+        // Arrange
+        let tmp = tempfile::tempdir().unwrap();
+        fixture(tmp.path(), name);
+
+        // Act
+        let log = run(tmp.path(), &["build", "-j", "1"]);
+        let report = run(tmp.path(), &["test", "--profile"]);
+
+        // Assert
+        assert!(log.contains("tamper checks passed"), "{log}");
+        for &(case, most) in most {
+            let label = if case.starts_with("Total") { format!("{case} ") } else { format!("  {case} · ") };
+            let gas: u64 = report.split_once(&label).unwrap().1.split_whitespace().next().unwrap().parse().unwrap();
+            assert!(gas <= most, "{name} {case}: {gas} gas over {most}");
+        }
+    }
+}
+
 #[test]
 fn computed_returns_and_shared_records() {
     let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());

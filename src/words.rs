@@ -219,6 +219,22 @@ impl Shared {
         Ok(flat)
     }
 
+    /// The shared copy of a kernel that keeps arrays, but with each calldata
+    /// word as often as the source reads it, where it is not a place in memory
+    /// (`FGraph::words_apart`). The proof follows memory by its nodes, so all
+    /// else that is equal has to be one.
+    pub fn words_apart(source: &FGraph, outputs: &[u32], bodies: &[Body], requires: &[Requirement], options: arrays::Options, ran: &[(usize, u32, Option<u32>)]) -> Result<Shared, String> {
+        let bodies: Vec<Body> = bodies.iter().map(|body| Body { graph: body.graph.words_apart(), ..body.clone() }).collect();
+        Self::with_required(&source.words_apart(), outputs, &bodies, requires, true, AtOnce::Nowhere, options, ran)
+    }
+
+    /// The most calldata reads that a function of this copy has over `other`.
+    pub fn more_reads(&self, other: &Shared) -> usize {
+        let reads = |graph: &FGraph| graph.nodes.iter().filter(|node| matches!(node, FNode::Word(_))).count();
+        let more = |(a, b): (&FGraph, &FGraph)| reads(a).saturating_sub(reads(b));
+        self.bodies.iter().zip(&other.bodies).map(|(a, b)| (&a.graph, &b.graph)).chain([(&self.graph, &other.graph)]).map(more).max().unwrap_or(0)
+    }
+
     /// An ordered frame with each word computed where it is first needed
     /// (`FGraph::first_use`), and with `share` its constants folded too. None
     /// of any other kernel. Several nodes of the copy can be one node of the
