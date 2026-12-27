@@ -1,0 +1,19 @@
+Licence of benchmarks/safe
+
+SPDX-License-Identifier: LGPL-3.0-only
+
+The rest of the repository is under MIT or Apache-2.0. This directory is not:
+formal/Main.lean is a port of contracts/Safe.sol of Safe v1.4.1 and of the
+contracts that it inherits from, which are under LGPL-3.0-only, and so are the
+files that go with it. All files of this directory that the repository tracks
+are under LGPL-3.0-only, unless a file names another licence at its head. The
+bytecode that `tarn build` makes from formal/Main.lean is a work based on it.
+
+Safe v1.4.1
+  https://github.com/safe-global/safe-smart-account, commit
+  bf943f80fec5ac647159d26161446ac5d716a294
+  Authors named in the sources: Stefan George, Richard Meissner,
+  Gnosis Developers
+
+The text of the LGPL-3.0 is in reference/LICENSE.upstream, as the original
+repository has it.

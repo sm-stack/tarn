@@ -30,6 +30,8 @@
 # check-morpho-code, check-morpho-proof  the same in two steps, for the job
 #         that skips the second where nothing it reads has changed, and for
 #         a pull request that does not touch the benchmark.
+# check-safe  the build and the proofs of benchmarks/safe, some 26 minutes. No
+#         job of CI runs it.
 # check-univ3, check-univ3-code, check-univ3-proof  the same three for
 #         benchmarks/uniswap-v3. They need no network: its `make compare`
 #         fetches the original.
@@ -106,7 +108,7 @@ RERUN_JOBS ?= 4
 export LEAN_NUM_THREADS ?= 2
 
 .PHONY: test-units test-project test-programs prepare-queue check-queue check-shard-tx-a check-shard-tx-b \
-  check-shard-stateless check-shard-fixtures check-shards list-shards check-tx-gas check-morpho-code check-morpho-proof \
+  check-shard-stateless check-shard-fixtures check-shards list-shards check-tx-gas check-morpho-code check-morpho-proof check-safe \
   check-univ3-code check-univ3-proof
 .PHONY: build test check-tx check-smoke check-abi check-tutorial check-bridge check-ethlib check-ethlib-glamsterdam check-ethlib-shared check-ethlib-mutants check-ethlib-morpho check-ethlib-morpho-glamsterdam check-morpho check-univ3 lean opcodes prepare rules check rerun $(addprefix check@,$(ALL) $(GOALS)) $(addprefix rerun@,$(ALL))
 
@@ -287,6 +289,9 @@ check-morpho-code: build lean
 check-morpho-proof:
 	cd benchmarks/morpho-blue && ../../target/release/tarn build --proof-only
 	cd benchmarks/morpho-blue/formal && lake build +Spec
+
+check-safe: build lean
+	$(MAKE) -C benchmarks/safe check
 
 check-univ3: build lean
 	$(MAKE) -C benchmarks/uniswap-v3 check

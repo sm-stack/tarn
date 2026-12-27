@@ -82,6 +82,25 @@ built with two versions of solc:
 A third build of the original, solc 0.8.34 with 999,999 runs, is in the README
 of Morpho Blue. It is the lowest in none of these rows.
 
+[Safe v1.4.1](safe/README.md), under LGPL-3.0-only, is the singleton behind each
+Safe with all its methods. It is proved that the bytecode computes Main.lean.
+Gas is that of a call through the original proxy, less that of the same
+transaction where the singleton is only STOP. The original is the code on
+chain, from solc 0.7.6 without the optimizer:
+
+| Osaka | Tarn | original | solc 0.8.34 via IR, 200 runs | the same, 999,999 runs |
+| --- | ---: | ---: | ---: | ---: |
+| execTransaction, ether, 2 signatures | **32,867** | 34,802 | 34,807 | 34,464 |
+| execTransaction, a contract signs | **30,643** | 33,619 | 33,125 | 32,745 |
+| getTransactionHash | **1,353** | 2,056 | 2,597 | 2,417 |
+| setup, 3 owners, threshold 2 | **160,691** | 162,438 | 163,580 | 162,989 |
+| nonce | 2,700 | **2,354** | 2,586 | 2,583 |
+| fallback, to a handler | 5,970 | **5,427** | 5,950 | 5,950 |
+| Runtime bytes | 16,452 | 23,579 | **10,429** | 15,358 |
+
+Beside these and two more builds of solc it is the lowest on 80 of 98 calls. The
+18 others are short and pay for a table that is asked one method after another.
+
 [Uniswap v3](uniswap-v3/README.md), under GPL-2.0-or-later, has the math of a
 pool so far, 15 functions as methods of one contract, and two builds of the
 original pool to measure against. It is proved that the bytecode computes

@@ -1,0 +1,239 @@
+# Safe v1.4.1 beside the original
+
+All 30 methods, `receive` and `fallback` of the singleton of
+[Safe v1.4.1](https://github.com/safe-global/safe-smart-account/tree/v1.4.1),
+under LGPL-3.0-only. The licence is that of the original and not of this
+repository: see [LICENSE](LICENSE).
+
+[Main.lean](formal/Main.lean) is the contract in Lean, with the storage, the
+checks, their order, the arithmetic, the calls, the events and the revert
+strings of the original. The compiler proves that the bytecode computes that
+source. Nothing is proved here about the source itself: see
+[what is proved](#what-is-proved).
+
+## Results
+
+Gas of one call through the original `SafeProxy`, less that of the same
+transaction where the singleton is only STOP. It is what a receipt says, so
+refunds are off it. The callees are the same mocks for every build, and their
+gas is in the figures. **Bold** is the lowest of a row. The builds are
+
+- the original: the code at `0x41675C099F32341bf84BFc5382aF534df5C7461a`, solc
+  0.7.6 without the optimizer. It is taken from the npm package of its authors
+  and has the hash of the code on chain.
+- solc 0.8.34 via IR with 200 and with 999,999 runs. The original source has no
+  layout there, "stack too deep", since its assembly does not say that it is
+  memory-safe. This is a copy that says so and is otherwise the same.
+- solc 0.8.34 without the IR, from the source as it is, with the same runs.
+
+| Osaka | original | IR, 200 | IR, 999999 | legacy, 200 | legacy, 999999 | Tarn |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| execTransaction, one signature short, reverts | 9857 | 10354 | 10103 | 10467 | 10287 | **8968** |
+| execTransaction, signatures out of order, reverts | 18685 | 18823 | 18523 | 19078 | 18826 | **17445** |
+| execTransaction, a stranger signs, reverts | 20937 | 21032 | 20719 | 21281 | 21017 | **19635** |
+| execTransaction, before setup, reverts | 26724 | 27211 | 26960 | 27253 | 27073 | **25993** |
+| checkSignatures, 2 | 13663 | 13576 | 13427 | 13547 | 13367 | **12885** |
+| checkNSignatures, 1 | 5282 | 5147 | 5029 | 5306 | 5174 | **4852** |
+| getTransactionHash | 2056 | 2597 | 2417 | 2423 | 2297 | **1353** |
+| encodeTransactionData | 2437 | 2821 | 2641 | 2493 | 2364 | **1311** |
+| domainSeparator | 528 | 1013 | 995 | 454 | **442** | 595 |
+| getChainId | 296 | 237 | **234** | 250 | 250 | 489 |
+| nonce | 2354 | 2586 | 2583 | **2343** | **2343** | 2700 |
+| VERSION | 724 | 1097 | 1073 | 554 | **545** | 702 |
+| signedMessages | 2534 | 2494 | **2491** | 2506 | 2506 | 2796 |
+| approvedHashes | **2631** | 2740 | 2710 | 2672 | 2660 | 2897 |
+| getStorageAt, 5 words | 12176 | 11840 | 11786 | 11795 | 11780 | **11469** |
+| simulateAndRevert, reverts | **26920** | 27284 | 27227 | 27025 | 26971 | 26966 |
+| addOwnerWithThreshold | 36718 | 36322 | 36247 | 36516 | 36417 | **35736** |
+| addOwnerWithThreshold, a new threshold | 41037 | 40413 | 40338 | 40707 | 40608 | **39727** |
+| addOwnerWithThreshold, by a stranger, reverts | 481 | 349 | 322 | 524 | 500 | **218** |
+| addOwnerWithThreshold, an owner, reverts | 2880 | 2736 | 2675 | 2910 | 2817 | **2453** |
+| removeOwner | 14984 | 15376 | 15273 | 14978 | 14877 | **14007** |
+| removeOwner, a new threshold | 19303 | 19472 | 19369 | 19169 | 19068 | **17995** |
+| removeOwner, threshold over the owners, reverts | 2693 | 3228 | 3193 | 2894 | 2837 | **2401** |
+| removeOwner, wrong place in the list, reverts | 5038 | 5592 | 5515 | 5190 | 5118 | **4623** |
+| swapOwner | 31482 | 31684 | 31540 | 31306 | 31147 | **30138** |
+| changeThreshold | 8730 | 8637 | 8634 | 8596 | 8596 | **8369** |
+| changeThreshold, over the owners, reverts | 2648 | 2651 | 2633 | 2650 | 2617 | **2393** |
+| approveHash | 26377 | 26500 | 26482 | 26256 | **26244** | 26509 |
+| approveHash, by a stranger, reverts | 2683 | 2860 | 2827 | 2615 | **2591** | 2821 |
+| getOwners, 3 | 12415 | 12758 | 12554 | 12523 | 12379 | **11433** |
+| getOwners, 10 | 29720 | 30238 | 29747 | 30227 | 29831 | **27316** |
+| isOwner | 2654 | 2548 | 2509 | 2654 | 2618 | **2460** |
+| getThreshold | 2405 | 2784 | 2781 | 2383 | 2383 | **2304** |
+| setup, 1 owner | 116258 | 116784 | 116427 | 116554 | 116221 | **115197** |
+| setup, 3 owners, threshold 2 | 162438 | 163580 | 162989 | 163012 | 162409 | **160691** |
+| setup, 3 owners and a fallback handler | 184629 | 185764 | 185161 | 185181 | 184566 | **182819** |
+| setup, 10 owners | 343217 | 346507 | 345085 | 344741 | 343181 | **339004** |
+| setup, with a delegatecall | 211140 | 212091 | 211486 | 211598 | 210981 | **209143** |
+| setup, pays ether | 187797 | 188876 | 188237 | 188481 | 187830 | **185627** |
+| setup, pays a token | 219641 | 220678 | 220015 | 220313 | 219644 | **217305** |
+| setup, a second time, reverts | **3280** | 4030 | 3847 | 3727 | 3619 | 3289 |
+| setup, threshold over the owners, reverts | **3309** | 4076 | 3893 | 3777 | 3648 | 3317 |
+| setup, threshold 0, reverts | **3335** | 4128 | 3945 | 3782 | 3674 | 3339 |
+| setup, an owner twice in a row, reverts | 28435 | 29321 | 29033 | 28924 | 28612 | **27993** |
+| setup, an owner twice, reverts | 51518 | 52372 | 51997 | 51930 | 51495 | **50578** |
+| setup, delegatecall to no code, reverts | 161713 | 162401 | 161885 | 161720 | 161201 | **159723** |
+| setup, delegatecall that fails, reverts | 162093 | 162639 | 162121 | 162069 | 161548 | **159986** |
+| execTransaction, ether, 1 signature | 29704 | 29908 | 29596 | 30448 | 30208 | **27987** |
+| execTransaction, ether, 2 signatures | 34802 | 34807 | 34464 | 35413 | 35125 | **32867** |
+| execTransaction, ether, 3 signatures | 39278 | 39084 | 38710 | 39756 | 39420 | **37125** |
+| execTransaction, ether, 4 signatures | 43737 | 43343 | 42938 | 44082 | 43698 | **41365** |
+| execTransaction, ether, 5 signatures | 48232 | 47640 | 47204 | 48444 | 48012 | **45642** |
+| execTransaction, 2 by eth_sign | 35150 | 35302 | 34923 | 35911 | 35623 | **33021** |
+| execTransaction, the sender signs | 26419 | 26666 | 26342 | 27178 | 26926 | **24818** |
+| execTransaction, 2 hashes approved before | 33724 | 33741 | 33374 | 34339 | 34003 | **31945** |
+| execTransaction, a hash not approved, reverts | 17504 | 17646 | 17340 | 17878 | 17602 | **16440** |
+| enableModule | 29527 | 29249 | 29179 | 29267 | 29192 | **28731** |
+| getModulesPaginated, none | 3226 | 3668 | 3528 | 3312 | 3216 | **2863** |
+| enableModule, a second time, reverts | 2851 | 2859 | 2801 | 2861 | 2801 | **2593** |
+| disableModule | 7683 | 7831 | 7729 | 7553 | 7466 | **6882** |
+| disableModule, wrong place in the list, reverts | 2905 | 3223 | 3145 | 2994 | 2922 | **2641** |
+| isModuleEnabled | 2699 | 2548 | **2502** | 2705 | 2669 | 2592 |
+| getModulesPaginated, all 6 | 18521 | 19179 | 18793 | 19021 | 18637 | **16645** |
+| getModulesPaginated, 3 of 6 | 10905 | 11568 | 11288 | 11264 | 11024 | **9678** |
+| getModulesPaginated, from no module, reverts | 2830 | 3079 | 3003 | 2842 | 2782 | **2690** |
+| execTransactionFromModule | 63693 | 63591 | 63512 | 63723 | 63655 | **63211** |
+| execTransactionFromModule, a delegatecall | 30693 | 30574 | 30495 | 30723 | 30655 | **30208** |
+| execTransactionFromModule, the call fails | 7598 | 7507 | 7428 | 7628 | 7560 | **7125** |
+| execTransactionFromModule, no module, reverts | 3205 | 3242 | 3151 | 3287 | 3209 | **2807** |
+| execTransactionFromModuleReturnData | 64545 | 63927 | 63848 | 64178 | 64107 | **63385** |
+| execTransaction, a contract signs | 33619 | 33125 | 32745 | 33979 | 33685 | **30643** |
+| checkSignatures, a contract signs | 12662 | 12072 | 11886 | 12295 | 12109 | **10933** |
+| checkSignatures, other data, reverts | 3835 | 4016 | 3914 | 3888 | 3792 | **3643** |
+| execTransaction, a contract refuses, reverts | 17414 | 17046 | 16727 | 17532 | 17298 | **15148** |
+| fallback, without a handler | 2363 | 2883 | 2883 | **2342** | **2342** | 2845 |
+| setFallbackHandler | 23687 | 24139 | 24100 | 23721 | **23685** | 23692 |
+| fallback, to a handler | 5427 | 5950 | 5950 | **5410** | **5410** | 5970 |
+| fallback, the handler fails, reverts | 5429 | 5933 | 5933 | **5410** | **5410** | 5951 |
+| receive | 1504 | 1474 | 1474 | 1491 | 1491 | **1419** |
+| setGuard | 26836 | 27162 | 27108 | 26831 | 26771 | **26668** |
+| setGuard, none | **3757** | 4108 | 4081 | 3801 | 3765 | 3809 |
+| setGuard, no guard, reverts | 3649 | 4006 | 3937 | 3657 | 3597 | **3479** |
+| execTransaction, a token transfer | 58772 | 58786 | 58443 | 59383 | 59095 | **56834** |
+| execTransaction, 1,000 bytes of data | 51985 | 52106 | 51763 | 52596 | 52308 | **50018** |
+| execTransaction, a delegatecall | 50918 | 50898 | 50555 | 51529 | 51241 | **48971** |
+| execTransaction, changeThreshold | 31819 | 31737 | 31391 | 32296 | 32008 | **29523** |
+| execTransaction, the call fails, reverts | 25959 | 26103 | 25745 | 26572 | 26284 | **24036** |
+| execTransaction, the call fails, with safeTxGas | 27429 | 27481 | 27138 | 28037 | 27749 | **25493** |
+| execTransaction, too little gas, reverts | 22224 | 22302 | 21977 | 22763 | 22475 | **20741** |
+| execTransaction, with value | 34820 | 34825 | 34482 | 35431 | 35143 | **32885** |
+| execTransaction, refund in ether | 35388 | 35362 | 34986 | 36049 | 35725 | **33075** |
+| execTransaction, refund at the price of the block | 35388 | 35362 | 34986 | 36049 | 35725 | **33075** |
+| execTransaction, refund to the origin | 35413 | 35390 | 35014 | 36074 | 35750 | **33111** |
+| execTransaction, a refund that fails, reverts | 36079 | 36177 | 35786 | 36741 | 36417 | **33890** |
+| execTransaction, refund in a token | 69381 | 69351 | 68951 | 70030 | 69688 | **66914** |
+| execTransaction, refund in a token without answer | 69352 | 69313 | 68913 | 70002 | 69660 | **66877** |
+| execTransaction, with a guard | 75296 | 75030 | 74594 | 75588 | 75207 | **72449** |
+| execTransaction, the guard refuses, reverts | 35706 | 35229 | 34862 | 35695 | 35344 | **33532** |
+| runtime bytes | 23579 | **10429** | 15358 | 12167 | 16624 | 16452 |
+
+Of the 98 calls Tarn is the lowest on 80 and loses on 18. Beside the code that
+is deployed it is lower on 82.
+
+- Every way through `execTransaction` that returns costs less than all five
+  builds: from 2.8% less for a token transfer to 6.4% where a contract signs.
+  Five signatures cost 3.3% less and one 5.4%: the gain is in what is done once.
+  From three signatures to five a signature costs Tarn 4,259 gas, and 4,247 in
+  the cheapest build of solc.
+- `getTransactionHash` costs 34% less and `encodeTransactionData` 45%, and a page
+  of modules 10% to 11%.
+- `setup` gains 1%: it is storage.
+- The 18 rows that lose are short methods, the ways of `setup` that revert
+  before they write, and what goes to `fallback`. All of them pay for
+  [the order of the table](#the-order-of-the-table).
+
+### The order of the table
+
+The entry asks for the 30 methods one after another, in the order of the
+source, for 22 gas each: `nonce` stands 18 places after `getThreshold`, and the
+two reads of one slot differ by 396 gas. `execTransaction` is the last and pays
+for all the others. `fallback` pays for the whole table too.
+
+The build has a better order and does not take it. It would find a method by
+halves of the selectors, with 13 forks. The proof that another order means the
+same does not cover a table with a `fallback` where a method returns nothing.
+In the flow that is checked such a method ends as a call that no method takes
+does, before the fallback runs. The log says so in the line `[dispatch]`. Main.lean
+does not list its methods in another order for this: an order that changes gas
+is a defect of the compiler.
+
+### Size
+
+The runtime has 16,452 bytes, 8,124 below the limit of EIP-170. The original has
+23,579 bytes, 997 below it. solc 0.8.34 via IR with 200 runs is the smallest,
+by 6,023 bytes. Tarn is built for gas (`opt = "gas"`, 200 runs).
+
+## What is proved
+
+[Statements.lean](formal/Statements.lean) has four theorems, checked by the
+kernel and dependent on `propext` and `Quot.sound` alone:
+
+- `Verified.bytecode`: for every call and every state of the account, the
+  runtime does what `Safe.dispatch` of Main.lean says.
+- `Verified.encodedCall`: a call with the encoding of a method's arguments runs
+  that method.
+- `Created.bytecode`: the same of the constructor, which returns that runtime.
+- `layoutLocked`: the storage has the layout of
+  [storage.lock.json](storage.lock.json), which is that of the original.
+
+Not proved:
+
+- that Main.lean is the Safe of the Solidity source. That is compared, in 98
+  named calls, about as many without a row and two fuzz tests of 200 runs each.
+- any property of a Safe, such as that no transaction runs without `threshold`
+  signatures. There is no Spec here.
+- Keccak-256 and ecrecover, which are parameters of the model, and gas, whose
+  values are answers that the model leaves open. `SafeProxy` is outside.
+
+## What differs from the original
+
+Nothing in Main.lean computes a slot, leaves out a check or changes an algorithm
+for the sake of gas or of the compiler. These are the differences.
+
+Where solc 0.7.6 and 0.8 differ, this follows the code that is deployed for
+arithmetic, and 0.8 for panics and decoding:
+
+- Arithmetic wraps where the original's does, and `SafeMath` reverts with no
+  data.
+- What is an invalid opcode in 0.7.6, and takes all gas, is a `Panic` as in 0.8.
+- An address, an enum or a `bytes4` with bits that it cannot have reverts, as in
+  0.8. The original cuts the address and lets some of the others through.
+
+What the language has no form for is written in another way:
+
+- `getOwners` is a `for` over `ownerCount` and not a `while`. The state of the
+  list decides both, and a list longer than the array panics in both.
+- `getModulesPaginated` keeps the last module in a variable. The original reads
+  it back from the array that it writes.
+- A method cannot call another method of the table. So `changeThreshold`,
+  `checkSignatures`, `checkNSignatures` and what the two calls from modules share
+  are functions beside the methods.
+- Lean reads both sides of `&&` and `||` first. Where the second reads storage,
+  `andThen` and `orElse` of Main.lean keep the order of Solidity.
+- `isValidSignature` is a static call over the encoding of its arguments,
+  written out: a stub of `interface!` takes bytes of the calldata and not bytes
+  in memory.
+- Lengths that no transaction can pay for revert: a page or a list of 2^64
+  words, 2^59 words of `getStorageAt`, and calldata or a reply of 2^64 bytes.
+- `getOwners`, `getModulesPaginated`, `getStorageAt`, `checkSignatures`,
+  `checkNSignatures` and `encodeTransactionData` are `nonpayable` in the ABI and
+  `view` in the original. They write nothing. The type that says so has no
+  loops and does not return bytes yet. The selectors are the same, but Solidity
+  that imports the interface makes a CALL and not a STATICCALL.
+
+## Reproduce
+
+`make check` builds, proves and compares the storage with its lock. It needs no
+network. `make reference` fetches the package of the authors, compares its hash
+and that of the code with the one on chain, and needs solc 0.8.34. `make compare`
+then runs all builds and fails where a figure here is another. `make audit`
+is `tarn audit`.
+
+The build takes 26 minutes, most of it the search for a layout, with 4.3 GB at
+its peak. The audit takes eight minutes and 3.9 GB.
+
+| Proved file, as text | SHA-256 |
+| --- | --- |
+| out/Witness.hex | `056d8f3c75ff4f19cc2ba476b805b5b67524150f811b9ea30f10e8a14d149e90` |
+| out/Creation.hex | `629505f2d277693cf827e038791977221a91d712281024ea694eaf16ff57c06f` |
