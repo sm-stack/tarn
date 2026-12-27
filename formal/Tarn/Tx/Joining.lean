@@ -191,12 +191,43 @@ private partial def spread (w : Ways) (e : Expr) : MetaM (Expr × Expr) := do
       return (← mkLambdaFVars #[x] b,← mkLambdaFVars #[x] h)
     return (← mkAppM ``Bind.bind #[e,g],← mkAppOptM ``Link.last_to #[none,none,e,w.k,g,h])
 
+/-- The number `a` as a word, where it is a literal below 2^256 or the value of
+    a word already. -/
+private def asWord (a : Expr) : MetaM (Option Expr) := do
+  let a ← instantiateMVars a.consumeMData
+  let word := mkConst ``Domain.uint
+  if a.isAppOfArity ``Word256.val 2 then
+    return some (mkApp3 (mkConst ``Word256.mk) word a (mkApp2 (mkConst ``Word256.bound) (a.getArg! 0) a.appArg!))
+  let some n := a.nat? <|> a.rawNatLit? | return none
+  unless n < 2^256 do return none
+  let bound := (← inferType (mkApp (mkConst ``Word256.mk) word)).bindingBody!.bindingDomain!
+  return some (mkApp3 (mkConst ``Word256.mk) word a (← mkDecideProof (bound.instantiate1 a)))
+
+/-- `spreads` for a `Nat`. The ends that `asWord` knows lead to the join, and
+    each of the others runs what follows on its own. -/
+private def spreadsNat (x k r : Expr) : MetaM (Expr × Expr) := do
+  let u := mkApp (mkConst ``Word256) (mkConst ``Domain.uint)
+  let by_ ← withLocalDeclD `w u fun w => do
+    mkLambdaFVars #[w] (k.beta #[mkApp2 (mkConst ``Word256.val) (mkConst ``Domain.uint) w])
+  withLocalDeclD `j (.forallE `w u r .default) fun j => do
+    let is ← withLocalDeclD `w u fun w => do
+      mkForallFVars #[w] (← mkEq (.app k (mkApp2 (mkConst ``Word256.val) (mkConst ``Domain.uint) w)) (.app j w))
+    withLocalDeclD `is is fun h => do
+      let after (a : Expr) : MetaM (Expr × Expr) := do
+        let some w ← asWord a | return (k.beta #[a],← mkEqRefl (k.beta #[a]))
+        return (.app j w,← mkExpectedTypeHint (.app h w) (← mkEq (.app k a) (.app j w)))
+      let (b,hb) ← spread {k,after} x
+      let arms ← mkLambdaFVars #[j] b
+      let h ← mkLambdaFVars #[j,h] hb
+      return (← mkAppM ``Link.joined #[by_,arms],← mkAppOptM ``Link.shared_word #[none,x,k,arms,h])
+
 /-- `e >>= k` in an entry, where paths through `e` meet. -/
 def spreads (e : Expr) : MetaM (Option (Expr × Expr)) := withDefault do
   unless e.isAppOfArity ``Bind.bind 6 && forks (e.getArg! 4) do return none
   unless ← isEntry (← inferType e) do return none
   let (x,k) := ((e.getArg! 4).consumeMData,e.appArg!)
   let .forallE _ d r _ ← whnfR (← inferType k) | return none
+  if !slight k && (← whnfR d).isConstOf ``Nat then return some (← spreadsNat x k r)
   if slight k || !(← carried d) then
     if x.isAppOf ``_root_.ite then return none
     return some (← spread {k,after := fun a => return (k.beta #[a],← mkEqRefl (k.beta #[a]))} x)

@@ -187,6 +187,84 @@ tx_dispatch both [little, much]
 #guard joins one.specialized.read.body == 1 && joins alone.specialized.read.body == 0
 #guard joins both.specialized.read.body == 2
 
+/-! An `if` that gives a `Nat` meets again as one that gives a U256 does, by
+    each end that is a literal or the value of a word. -/
+
+def number (x : U256) : Tx Nat := do
+  if x < 3 then if x = 1 then return 11 else return 22
+  else if x = 3 then return 33 else return x.val
+def value (x : U256) : Tx U256 := do
+  if x < 3 then if x = 1 then return 11 else return 22
+  else if x = 3 then return 33 else return x
+/-- One end is the value of a word that was just read. The other is a number of
+    which nothing is known, so what follows runs there on its own. -/
+def loose (x : U256) : Tx Nat := do
+  if x < 3 then if x = 1 then return 11 else return 22
+  else if x = 3 then return (← readSlot 9).val else gas
+
+@[external "numbers(uint256)"]
+def numbers (x : U256) : Tx Unit := do
+  let n ← number x
+  sstore 0 n
+  sstore n x.val
+@[external "values(uint256)"]
+def values (x : U256) : Tx Unit := do
+  let n ← value x
+  sstore 0 n.val
+  sstore n.val x.val
+@[external "looses(uint256)"]
+def looses (x : U256) : Tx Unit := do
+  let n ← loose x
+  sstore 0 n
+  sstore 1 x.val
+
+/-- How many writes a table has. -/
+private def writes : DAG.Flow → Nat
+  | .branch _ a b p => writes a + writes b + writes p
+  | .choose _ a b => writes a + writes b
+  | .write _ _ _ p => 1 + writes p
+  | .built _ _ _ _ _ p => writes p
+  | .method p | .require _ _ p | .read _ _ p | .look _ _ p | .arg _ _ p | .alias _ _ p => writes p
+  | _ => 0
+set_option tarn.joins 0 in
+tx_dispatch natural [numbers]
+set_option tarn.joins 0 in
+tx_dispatch valued [values]
+set_option tarn.joins 0 in
+tx_dispatch mixed [looses]
+#guard writes natural.specialized.read.body == 2 && joins natural.specialized.read.body == joins valued.specialized.read.body
+#guard writes valued.specialized.read.body == 2
+#guard writes mixed.specialized.read.body == 4
+/-- info: 'Test.Tx.Joined.mixed.stdCore' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms mixed.stdCore
+
+/-! Where no end is a literal or the value of a word, nothing leads to a join.
+    Then none is left behind, and the table is that of what follows written out
+    at each end. -/
+
+def unknown (x : U256) : Tx Nat := do
+  if x < 3 then if x = 1 then gas else hashBytes (wordsBytes [x.val])
+  else if x = 3 then hashBytes (wordsBytes [7,x.val]) else gas
+@[external "unknowns(uint256)"]
+def unknowns (x : U256) : Tx Unit := do
+  let n ← unknown x
+  sstore 0 n
+  sstore 1 x.val
+@[external "unknowns(uint256)"]
+def writtenOut (x : U256) : Tx Unit := do
+  let rest (n : Nat) : Tx Unit := do
+    sstore 0 n
+    sstore 1 x.val
+  if x < 3 then if x = 1 then rest (← gas) else rest (← hashBytes (wordsBytes [x.val]))
+  else if x = 3 then rest (← hashBytes (wordsBytes [7,x.val])) else rest (← gas)
+set_option tarn.joins 0 in
+tx_dispatch unknowing [unknowns]
+set_option tarn.joins 0 in
+tx_dispatch writtenTable [writtenOut]
+#guard joins unknowing.specialized.read.body == 0 && writes unknowing.specialized.read.body == 8
+#guard unknowing.specialized.read.nodes == writtenTable.specialized.read.nodes
+#guard unknowing.specialized.read.body == writtenTable.specialized.read.body
+
 /-- One side hashes bytes of any length. -/
 @[external "marks(bytes,uint256)"]
 def marks (data : CallBytes) (x : U256) : Tx Unit := do

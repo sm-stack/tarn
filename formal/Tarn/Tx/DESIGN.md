@@ -966,8 +966,12 @@ the checker, in the machine or in a statement is new.
   does not read the manifest: `tarn` leaves the number that it read in
   `formal/.lake/join_after` before it starts Lake.
 - **What meets.** The words that a loop can carry too, by the same `Lane`: a
-  `U256`, `Address`, `Bool`, `Bytes32`, signed word or tuple of them. Where
-  the sides leave anything else, what follows is repeated.
+  `U256`, `Address`, `Bool`, `Bytes32`, signed word or tuple of them. A `Nat` has
+  no bound of its own, so each side of it is looked at: one that ends in a
+  literal or in the value of a word leads to the join as a `U256`, and what
+  follows is repeated for any other, such as the result of `hashBytes` or `gas`.
+  Where the sides leave anything else, a tuple with a `Nat` too, what follows is
+  repeated.
 - **Which sides.** Both have to go on. A side whose every way reverts or
   returns is an arm with a way out, and the other is no join.
 - **Replies.** After a side with a call no earlier reply is there. If what
