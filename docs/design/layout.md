@@ -42,6 +42,31 @@ keeping on the stack or in a reserved memory slot.
 The cost of an instruction includes the necessary operand arrangement.
 Counting arithmetic instructions alone misses this difference.
 
+A kernel that keeps arrays has one more copy to choose from. Its proof follows
+memory by the nodes that name an array, an index or a length, so equal nodes are
+one in it, in the methods without arrays too. A calldata word names nothing there
+unless a length, an index, the number of turns or a test of size is made of it.
+`Shared::words_apart` has the others as often as the source reads them, so a
+method can read its arguments again and need not hold them on the stack. Sums at
+once stay off in such a kernel, since `RefineArr.lean` has no rule for them.
+The copy is made only where a function reads two words or more again. One more
+read frees one place on the stack: that paid in no kernel here, and it had every
+layout searched twice.
+
+In `tests/fixtures/control-arrays/unrelated`, `weigh` has no array and `pick` has
+one. Execution gas at 200 runs, each build with its proof:
+
+| | `weigh` | `pick` | Runtime |
+| --- | ---: | ---: | ---: |
+| `inline = "never"`, as in the fixture | 1,389 to 1,103 | 806 to **808** | 718 to 553 B |
+| without it | 830 to 816 | 717 to 715 | 592 to 589 B |
+| `inline = "never"`, 10,000 runs | 1,389 to 1,103 | 806 to 806 | 718 to 584 B |
+
+The 2 gas are one mask in `pick`: `PUSH0 NOT` for `PUSH32`, 5 gas for 3 and 31
+bytes less, which are 31 gas a call at 200 runs. To set words apart in the
+methods without arrays alone would not save them. `pick` reads each word once, so
+its nodes are the same in both copies, and each method is a frame of its own here.
+
 ### A name is no place
 
 A stateful source can name a word that only one side of a later fork reads, or

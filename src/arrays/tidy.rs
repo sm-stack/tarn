@@ -20,8 +20,7 @@ pub fn tidy(
     roots: &[u32],
     below: &[Vec<bool>],
 ) -> Option<(FGraph, Vec<u32>, Vec<u32>)> {
-    let mut out = FGraph::over(g.modulus);
-    out.tables = g.tables.clone();
+    let mut out = g.empty();
     let mut to: Vec<u32> = Vec::with_capacity(g.nodes.len());
     // What an array of `out` is read as from here on, and the arrays a
     // loop took and leaves as they were: the loop and the place.

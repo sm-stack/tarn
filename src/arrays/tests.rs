@@ -1016,3 +1016,31 @@ fn a_window_is_clamped_unless_its_end_is_known_to_be_inside() {
     assert_eq!(hash(&text(5, 3)), (Some(true), 0));
     assert_eq!(hash(&text(8, 7)), (Some(true), 0));
 }
+
+#[test]
+fn a_calldata_word_read_twice_stays_two_nodes_and_all_else_is_shared() {
+    use crate::words::{AtOnce, Shared};
+
+    // Arrange: a[1] := w4, then w4 + a[1], with the 4 of each a node.
+    let twice = "U 0\nU 3\nanew 1 0\nW 4\nU 1\naset 2 4 3\nW 4\nU 1\naget 5 7\nwadd 6 8\nO 9\n";
+    let once = "U 0\nU 3\nanew 1 0\nW 4\nU 1\naset 2 4 3\nU 1\naget 5 6\nwadd 3 7\nO 8\n";
+    let options = Options { forward: false, simplify: true, satellites: false, specialize: false, word_bounds: false, stride_bounds: false, hot: true, stops: true, split_reads: false };
+    let count = |s: &Shared, node: FNode| s.graph.nodes.iter().filter(|n| **n == node).count();
+    let one = U256::from(1);
+    // The word is the index, and then a part of it.
+    let index = twice.replace("aget 5 7", "aget 5 6");
+    let part = twice.replace("aget 5 7\nwadd 6 8\nO 9", "wadd 6 7\naget 5 8\nwadd 6 9\nO 10");
+    for (text, words) in [(twice, 2), (once, 1), (&index, 1), (&part, 1)] {
+        let p = parse(text);
+
+        // Act
+        let shared = Shared::with_required(&p.graph, &p.outputs, &p.bodies, &p.requires, true, AtOnce::Nowhere, options, &p.ran).unwrap();
+        let apart = Shared::words_apart(&p.graph, &p.outputs, &p.bodies, &p.requires, options, &p.ran).unwrap();
+        let reads = |s: &Shared| (count(s, FNode::Word(4)), s.low.as_ref().unwrap().graph.nodes.iter().filter(|n| **n == FNode::Num(one)).count());
+
+        // Assert
+        assert_eq!(reads(&shared), (1, 1));
+        assert_eq!(reads(&apart), (words, 1));
+        assert_eq!(apart.more_reads(&shared), words - 1);
+    }
+}

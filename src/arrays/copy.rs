@@ -75,8 +75,7 @@ pub(crate) fn copies_with(g: &FGraph, bodies: &[Body], fixed: bool) -> Option<(F
     if found.is_empty() {
         return None;
     }
-    let mut out = FGraph::over(g.modulus);
-    out.tables = g.tables.clone();
+    let mut out = g.empty();
     let mut to: Vec<u32> = Vec::with_capacity(g.nodes.len());
     for (id, node) in g.nodes.iter().enumerate() {
         let t = |x: u32| to[x as usize];

@@ -484,8 +484,9 @@ impl Kernel {
         let arrays = tarn::graph::has_payloads(&source.requires, &source.bodies) || source.graph.needs_regions(&source.bodies);
         let (share, fold) = (share || arrays, fold && !arrays);
         let local_words = share && hot && !arrays;
+        let options = |share: bool, split_reads: bool| tarn::arrays::Options { stops, simplify, satellites, specialize, split_reads, hot: hot && (share || local_words), word_bounds, stride_bounds, forward };
         let copy_with = |share: bool, fold: AtOnce, split_reads: bool| {
-            Shared::with_required(&source.graph, &source.outputs, &source.bodies, &source.requires, share, fold, tarn::arrays::Options { stops, simplify, satellites, specialize, split_reads, hot: hot && (share || local_words), word_bounds, stride_bounds, forward }, &source.ran)
+            Shared::with_required(&source.graph, &source.outputs, &source.bodies, &source.requires, share, fold, options(share, split_reads), &source.ran)
         };
         let copy = |share, fold| copy_with(share, fold, false);
         let mut copies = vec![Copy { how: if share { "shared" } else { "as written" }, share, at_once: false, hinted: false, first_use: false, shared: copy(share, AtOnce::Nowhere)? }];
@@ -495,6 +496,16 @@ impl Kernel {
         let changed = differs(&copies[0].shared, &source.graph.nodes, &source.bodies);
         if share && changed && !arrays {
             copies.push(Copy { how: if local_words { "local words" } else { "as written" }, share: false, at_once: false, hinted: false, first_use: false, shared: copy(false, AtOnce::Nowhere)? });
+        }
+        // One array anywhere has all of the kernel shared, and a method with
+        // none pays for it where its arguments then stay on the stack.
+        if arrays {
+            let shared = Shared::words_apart(&source.graph, &source.outputs, &source.bodies, &source.requires, options(true, false), &source.ran).ok();
+            // One more read frees one place on the stack, which paid for no
+            // kernel here and has each layout searched twice.
+            if let Some(shared) = shared.filter(|s| s.more_reads(&copies[0].shared) > 1) {
+                copies.push(Copy { how: "shared but for calldata words", share: true, at_once: false, hinted: false, first_use: false, shared });
+            }
         }
         let plain = copies.len();
         // An ordered frame once more with each word where it is first read,

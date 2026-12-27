@@ -628,6 +628,9 @@ pub struct FGraph {
     pub nodes: Vec<FNode>,
     index: HashMap<FNode, u32>,
     faithful: bool,
+    /// The offsets whose calldata words stay as many nodes in each copy as
+    /// they are here, also where all else is shared (`words_apart`). In order.
+    apart: Vec<u32>,
     /// The loops `Loop` nodes name.
     pub loops: Vec<LoopSpec>,
     /// The tables of constants named by Pick and ALit.
@@ -675,13 +678,48 @@ fn magnitude(x: U256) -> U256 {
 impl FGraph {
     /// An empty graph of the modulus `modulus`.
     pub fn over(modulus: U256) -> Self {
-        FGraph { nodes: Vec::new(), index: HashMap::new(), faithful: false, loops: Vec::new(), tables: Vec::new(), modulus, held: Default::default() }
+        FGraph { nodes: Vec::new(), index: HashMap::new(), faithful: false, apart: Vec::new(), loops: Vec::new(), tables: Vec::new(), modulus, held: Default::default() }
+    }
+
+    /// An empty graph for a copy of this one: with its modulus and tables.
+    pub(crate) fn empty(&self) -> Self {
+        FGraph { tables: self.tables.clone(), apart: self.apart.clone(), ..FGraph::over(self.modulus) }
+    }
+
+    /// This graph, whose copies have a calldata word as often as it is read
+    /// here. A word that a length, an index, the number of turns or a test of
+    /// size is made of is still one node: the bounds of an access and the proof
+    /// of its memory know those by their nodes.
+    pub fn words_apart(&self) -> Self {
+        use FNode::*;
+        let mut one: Vec<u32> = self.loops.iter().filter_map(|l| l.count).collect();
+        for node in &self.nodes {
+            match *node {
+                ASet(_, i, _) | AGet(_, i) => one.push(i),
+                ANew(n, _) => one.push(n),
+                Lt(..) | SLt(..) | Slice(..) | Pre(..) | HashData(..) | HashArr(..) | ACopy(..) => one.extend(node.reads()),
+                _ => {}
+            }
+        }
+        let mut placed = vec![false; self.nodes.len()];
+        while let Some(id) = one.pop() {
+            if !std::mem::replace(&mut placed[id as usize], true) {
+                one.extend(self.reads(id));
+            }
+        }
+        let offsets = |placed_too: bool| self.nodes.iter().zip(&placed).filter(move |(_, &p)| p || !placed_too)
+            .filter_map(|(node, _)| if let Word(o) = node { Some(*o) } else { None });
+        let shared: std::collections::HashSet<u32> = offsets(true).collect();
+        let mut apart: Vec<u32> = offsets(false).filter(|o| !shared.contains(o)).collect();
+        apart.sort_unstable();
+        apart.dedup();
+        FGraph { apart, ..self.clone() }
     }
 
     fn intern(&mut self, node: FNode) -> u32 {
         // A new array is a place of its own, though another of its
         // length is the same array: the two are written apart.
-        if self.faithful || matches!(node, FNode::ANew(..) | FNode::Effect(..)) {
+        if self.faithful || matches!(node, FNode::ANew(..) | FNode::Effect(..)) || matches!(node, FNode::Word(o) if self.apart.binary_search(&o).is_ok()) {
             self.nodes.push(node);
             return self.nodes.len() as u32 - 1;
         }
@@ -896,7 +934,7 @@ impl FGraph {
         // Keep snapshot lengths at their own observation point until tidy
         // has followed each source through intervening pass-through loops.
         let lengths: std::collections::HashSet<_> = (0..self.nodes.len()).filter_map(|id| Some(self.snapshot(id)?.length as usize)).collect();
-        let mut out = FGraph { tables: self.tables.clone(), faithful: !share, ..FGraph::over(self.modulus) };
+        let mut out = FGraph { faithful: !share, ..self.empty() };
         let step = |out: &mut FGraph, node: FNode| match if fold { out.one_step(node) } else { None } {
             Some(sum) => sum,
             None => out.node(node),
@@ -1115,7 +1153,7 @@ impl FGraph {
         for (at, &id) in sequence.iter().enumerate() {
             to[id as usize] = at as u32;
         }
-        let mut out = FGraph { tables: self.tables.clone(), ..FGraph::over(self.modulus) };
+        let mut out = self.empty();
         out.loops = self
             .loops
             .iter()
@@ -1234,7 +1272,7 @@ impl FGraph {
         let mut order: Vec<u32> = (0..n as u32).collect();
         order.sort_by_key(|&id| (to[id as usize], id));
         let mut went = vec![u32::MAX; n];
-        let mut out = FGraph { tables: self.tables.clone(), faithful: self.faithful, ..FGraph::over(self.modulus) };
+        let mut out = FGraph { faithful: self.faithful, ..self.empty() };
         for id in order {
             let node = &self.nodes[id as usize];
             let reads = if let Effect(_, args, prev) = node { args.words().into_iter().chain(*prev).collect() } else { node.reads() };
