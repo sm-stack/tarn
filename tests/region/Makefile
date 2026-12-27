@@ -3,7 +3,8 @@
 #         which calls a contract after its region, the build and Mutants. For
 #         many, where halves of the selectors find what enters it, and bytes,
 #         whose other methods write a buffer, the build. For bytes Mutants too.
-#         For loop, where a method has one, a build under a limit made up here.
+#         For loop, where a method has one, a build under a limit made up here,
+#         which revm runs beside one for gas.
 # audit   check, then `tarn audit` of each.
 RUNS ?= 200
 TARN := ../../target/release/tarn
