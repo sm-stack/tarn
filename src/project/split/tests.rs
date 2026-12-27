@@ -1,5 +1,15 @@
 use super::*;
-use super::{expansion::reserve, graph::indirect_reads, search::{MAX_VISITS,TOP}, stubs::array_stub};
+use super::{expansion::reserve, graph::indirect_reads, search::{MAX_VISITS,TOP}};
+
+fn push(code: &mut Vec<u8>, v: usize) {
+    code.push(0x61);
+    code.extend(u16::try_from(v).unwrap().to_be_bytes());
+}
+
+/// A frame that takes an array and gives it back.
+fn transform(id: usize) -> Frame {
+    Frame { id, transform: true, lo: Some(0), inputs: 1, ..Frame::default() }
+}
 
 #[test]
 fn array_stub_round_trips_payload() {
@@ -15,7 +25,7 @@ fn array_stub_round_trips_payload() {
         push(&mut code, ret + 4);
         code.extend([0x56, 0x5b, 0x36, 0x5f, 0xf3]);
         assert_eq!(code.len(), ret + 4);
-        array_stub(&mut code, 1, PROXY.as_slice()).unwrap();
+        stub(&mut code, &transform(1), PROXY.as_slice()).unwrap();
         let mut world = evmrun::World::new(&code);
         // Echo the payload following the two header words.
         world.deploy(PROXY, &evmrun::from_hex("6020356020028060405f375ff3"));
@@ -723,9 +733,13 @@ fn scalar_frame_headers_preserve_hash_landing_and_caller_bound() {
 fn invalid_stub_offsets_and_widths_are_rejected() {
     let addr = PROXY.as_slice();
     let mut code = vec![0; 65535];
-    assert!(array_stub(&mut code, 0, addr).is_err());
-    assert!(array_stub(&mut vec![], 65536, addr).is_err());
-    assert!(array_stub(&mut vec![], 0, &addr[..19]).is_err());
+    // The PC past the call, and an id that is no PC.
+    let said = |code: &mut Vec<u8>, f: &Frame| stub(code, f, addr).unwrap_err().to_string();
+    assert!(said(&mut code, &transform(7)).contains("in the stub of frame 7 exceeds PUSH2"));
+    assert!(said(&mut vec![], &transform(65536)).contains("65536 in the stub of frame 65536 exceeds PUSH2"));
+    let bare = Frame { lo: None, ..transform(3) };
+    assert!(said(&mut vec![], &bare).contains("frame 3 takes an array and has no region"));
+    assert!(stub(&mut vec![], &transform(0), &addr[..19]).is_err());
     assert!(!patch(&mut code, usize::MAX, 1));
     assert!(!patch(&mut code, 0, 65536));
     for frame in [
@@ -902,4 +916,35 @@ fn only_a_refusal_of_a_cut_lets_the_next_one_be_tried() {
     let (found, tried) = search(vec![fs::read("/no/such/file").map(|_| 0).map_err(Into::into)]);
     assert!(optimize::unknown(&found.unwrap_err()) && tried == 1);
     assert!(checked(g.link(&code, &[0, 0, 0])).unwrap().is_err_and(|why| settled(&why)));
+}
+
+/// The search drops a partition by these lengths before anything is linked,
+/// and `GenBundle` counts on where the jumps are.
+#[test]
+fn a_frame_is_counted_as_it_is_written() {
+    let mut kinds = vec![transform(0)];
+    for (inputs, outputs) in [(1, 0), (1, 1), (2, 3), (16, 16)] {
+        kinds.push(Frame { inputs, outputs, ..Frame::default() });
+        for slice_words in [0, 5] {
+            kinds.push(Frame { inputs, outputs, slice_words, lo: Some(64), ..Frame::default() });
+        }
+    }
+    for f in &kinds {
+        // Act
+        let (mut code, mut satellite) = (vec![], vec![]);
+        let pc = stub(&mut code, f, PROXY.as_slice()).unwrap();
+        let routes = dispatcher(&mut satellite, &[f, f]);
+
+        // Assert
+        let [(first, body), (second, _)] = routes[..] else { panic!("{routes:?}") };
+        assert_eq!((code.len(), satellite.len()), (f.stub(), 2 * f.wrapper() + 3));
+        assert_eq!((code[pc], code[pc + 4], code[pc + 8]), (0xfa, 0x57, 0x5b));
+        if f.lo.is_none() { assert_eq!(code[pc + 9 + 5 * f.outputs], 0x56); }
+        for (i, target) in [first, second].into_iter().enumerate() {
+            assert_eq!((satellite[10 * i + 9], satellite[target]), (0x57, 0x5b));
+            assert_eq!(satellite[10 * i + 7..10 * i + 9], (target as u16).to_be_bytes());
+        }
+        let resume = u16::from_be_bytes([satellite[body - 3], satellite[body - 2]]);
+        assert_eq!((satellite[body + 2], satellite[usize::from(resume)]), (0x56, 0x5b));
+    }
 }

@@ -24,66 +24,15 @@ impl Graph {
                 .map(|e| e.to)
                 .collect();
             if bin != 0 {
-                for &i in &remote {
-                    m.code.extend([0x5f, 0x35]);
-                    push(&mut m.code, self.nodes[i].id);
-                    m.code.push(0x14);
-                    push(&mut m.code, 0);
-                    m.code.push(0x57);
-                }
-                m.code.extend([0x5f, 0x5f, 0xfd]);
-                for (row, &i) in remote.iter().enumerate() {
-                    let f = &self.nodes[i];
-                    let target = m.code.len();
-                    patch(&mut m.code, 10 * row + 7, target);
+                let frames: Vec<_> = remote.iter().map(|&i| &self.nodes[i]).collect();
+                for (&i, (target, body)) in remote.iter().zip(dispatcher(&mut m.code, &frames)) {
                     m.routes.push(Route {
-                        id: f.id,
+                        id: self.nodes[i].id,
                         target,
                         stub: None,
                         callers: vec![],
                     });
-                    m.code.push(0x5b);
-                    if f.transform {
-                        let lo = f.lo.unwrap();
-                        m.code.extend([
-                            0x64, 1, 0, 0, 0, 0, 0x60, 32, 0x35, 0x06, 0x80, 0x60, 32, 0x02, 0x80,
-                            0x60, 64,
-                        ]);
-                        push(&mut m.code, lo);
-                        m.code.push(0x37);
-                        push(&mut m.code, lo);
-                        m.code.extend([0x01, 0x90]);
-                        push(&mut m.code, lo);
-                        let resume = m.code.len() + 7;
-                        assert_eq!(resume - target, ARRAY_ENTER);
-                        push(&mut m.code, resume);
-                        fixups.push((m.code.len() + 1, i));
-                        push(&mut m.code, 0);
-                        m.code
-                            .extend([0x56, 0x5b, 0x90, 0x60, 32, 0x02, 0x90, 0xf3]);
-                        continue;
-                    }
-                    if let Some(lo) = f.lo {
-                        push(&mut m.code, lo);
-                    }
-                    let words = f.inputs - usize::from(f.lo.is_some());
-                    for j in (1..=words).rev() {
-                        push(&mut m.code, 32 * j);
-                        m.code.push(0x35);
-                    }
-                    let resume = m.code.len() + 7;
-                    push(&mut m.code, resume);
-                    fixups.push((m.code.len() + 1, i));
-                    push(&mut m.code, 0);
-                    m.code.extend([0x56, 0x5b, 0x5f]);
-                    for j in 0..f.outputs {
-                        m.code.push(0x90);
-                        push(&mut m.code, 32 * j);
-                        m.code.push(0x52)
-                    }
-                    push(&mut m.code, 32 * f.outputs);
-                    m.code.extend([0x5f, 0xf3]);
-                    debug_assert_eq!(m.code.len() - target + 10, f.wrapper());
+                    fixups.push((body, i));
                 }
             }
             for (i, f) in self.nodes.iter().enumerate() {
@@ -128,7 +77,6 @@ impl Graph {
                         } else {
                             route.callers.push((bin - 1, pc))
                         }
-                        debug_assert_eq!(m.code.len() - start, f.stub());
                         m.plan +=
                             &format!("FN {} {start} {} {}\nRET 0 :\n", f.id, f.inputs, f.outputs);
                     }

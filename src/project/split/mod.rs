@@ -8,7 +8,7 @@ mod graph;
 pub(super) use graph::array_names;
 use graph::{Relocations, frames};
 mod stubs;
-use stubs::{push, patch, SCRATCH, ARRAY_ENTER, ARRAY_STUB, stub};
+use stubs::{dispatcher, patch, stub, SCRATCH};
 mod link;
 mod expansion;
 
@@ -184,24 +184,6 @@ struct Frame {
 impl Frame {
     fn bytes(&self) -> usize {
         self.end - self.start + self.data.iter().map(|(_, d)| d.len()).sum::<usize>()
-    }
-    fn wrapper(&self) -> usize {
-        if self.transform {
-            return 10 + ARRAY_ENTER + 7;
-        }
-        25 + 4 * self.inputs + 5 * self.outputs - usize::from(self.lo.is_some())
-    }
-    fn stub(&self) -> usize {
-        if self.transform {
-            return ARRAY_STUB;
-        }
-        if self.lo.is_some() {
-            return 48
-                + 7 * self.inputs
-                + 8 * self.outputs
-                + 12 * usize::from(self.slice_words != 0);
-        }
-        55 + 5 * (self.inputs + self.outputs)
     }
 }
 #[derive(Clone)]
