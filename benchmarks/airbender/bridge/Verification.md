@@ -1,20 +1,27 @@
 # Airbender verification record
 
-This run used Lean 4.36.0 and two threads per Lean process. Times are
-wall seconds on a shared laptop. The final Lake build used cached
-dependencies and previously compiled modules.
+This run is against the runtime of 43,443 B. It used Lean 4.36.0, one Lean
+process at a time with one thread, and a limit of 4,096 MB on the resident
+memory of each command with its children. Times are wall seconds on a shared
+laptop.
 
-| Command | Seconds |
-| --- | ---: |
-| `tarn check` | 5.020 |
-| `tarn test` | 38.734 |
-| `tarn build --no-verify --strict-trials -j 2 --opt-jobs 2` | 737.857 |
-| `tarn build --proof-only -j 2` | 381.842 |
-| `tarn audit -j 2` | 327.601 |
-| `tarn test --profile` | 0.048 |
-| `forge test -j 2 -vv` | 1.293 |
-| `lake build` | 12.823 |
-| `lake env leanchecker Bridge` | 27.375 |
+| Command | Seconds | Peak, MB |
+| --- | ---: | ---: |
+| `tarn build --no-cache -j 1 --opt-jobs 2` | 781 | 2,379 |
+| `tarn audit -j 1` | 318 | 3,855 |
+| `lake exe cache get` | 34 | 850 |
+| `lake build`, stopped at the limit | 1,039 | 4,197 |
+| `lean` on each of the other six modules | 3 to 6 | 3,699 |
+| `leanchecker` on each of the nine modules | 17 to 33 | 3,220 |
+
+`lake build` compiled the packages, `Ark`, `Prime` and `Arithmetic` and then
+passed the limit: Lake holds about 760 MB beside a `lean` of 3.5 GB. The six
+modules left were compiled by the same `lean` without Lake, over the
+`LEAN_PATH` of `lake env`. So `lake build` was not seen to finish in this run.
+Most of what `lean` holds is mapped `.olean` files: for `Round`, the last sample
+of its footprint was 454 MB beside 3,572 MB of resident memory. `leanchecker`
+ran without `--fresh`: it replays the nine modules and not what they import. The
+audit ran before the change was rebased, on the same bytes and statement.
 
 All 33 optimization trials, 153 proof modules, two tamper checks and
 54 Forge tests passed. See the [audited runtimes](../README.md) and the
