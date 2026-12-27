@@ -17,6 +17,7 @@ import Lean.DeclarationRange
 open Lean
 
 -- @INSTANCES@
+-- @APART@
 
 namespace TxProbe
 
@@ -117,6 +118,19 @@ def imports (root : Name) (within : Array Name) : IO Unit := do
 
 /-- Report where the modules are that `root` reaches, and load none of them. -/
 def reach (root : Name) : IO Unit := do imports root (← order root)
+
+/-- The modules that `root` reaches and Main does not, in the order of their
+    import, each with its object, or why they have to be replayed as one. -/
+def replays (env : Environment) (within main : Array ModuleIdx) : IO Unit := do
+  if let some why := Apart.why env within then
+    IO.println s!"Tx replay as one: {why}"
+    return
+  let mut rest : Array (String × String) := #[]
+  for i in within do
+    unless main.contains i do
+      let n := env.header.moduleNames[i.toNat]!
+      rest := rest.push (n.toString, (← IO.FS.realPath (← findOLean n)).toString)
+  IO.println s!"Tx replay {(toJson rest).compress}"
 
 /-- The input of a call, as a source may build it: what the name of a method
     of another contract, or of a payload, puts its selector into. -/
@@ -545,6 +559,7 @@ def main (root target : Name) (claimed : Option (Nat × Nat × Nat × (Nat × Na
   abi env modules target
   if let some (length,bytes,immutables,embedded,creation) := claimed then
     imports root (names within)
+    replays env within modules
     claim env modules target length bytes immutables embedded creation
     if exported then solidity env modules target (creation.map (·.1))
     if locked then lock env modules

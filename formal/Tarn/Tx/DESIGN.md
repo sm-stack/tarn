@@ -28,7 +28,7 @@ import the witnesses of several projects, as the bridge does. `Statements`
 still has to define `Verified.code` and prove `Verified.bytecode`.
 `tarn build --proof-only` checks the claim and `tarn audit --summary [module]` prints
 selectors and event topics. `tarn audit [file|0xHEX]` additionally runs
-fresh replay. The standalone `--tx` audit and inspection forms still work
+[fresh replay](#replay-in-an-audit). The standalone `--tx` audit and inspection forms still work
 inside the Lake package.
 
 By default the manifest entry must be registered by `tx_dispatch`.
@@ -1662,6 +1662,42 @@ no proof needs that. One too deep for the compiler stays without code, and
 `set_option tarn.parts n` checks an entry of any size this way, in parts of `n`
 instructions and without code. [tests/join](../../../tests/join/Parts.lean)
 uses it for every kind of part.
+
+#### Replay in an audit
+
+`leanchecker --fresh Statements` holds every constant twice, as it was loaded
+and as the kernel makes it, and what the kernel keeps of the largest proofs on
+top. [replay.rs](../../../src/project/replay.rs) runs `--fresh Main`, which goes
+over the library and the source, and then `leanchecker` for each module that
+Statements reaches and Main does not, one process each, in the order of their
+imports. Such a process takes its imports as the objects have them. Four things
+make that say what one replay of all would:
+
+- **Nothing is left out.** The list is the closure of Statements less that of
+  Main, from the environment that the probe loaded. It ends in Statements.
+- **What is not compared.** A replay makes an inductive type from its
+  constructors and compares those and the recursors, but not flags such as
+  `isRec`, which decide whether the kernel takes a type for a structure. It never
+  compares a constant of `Quot`. [Apart.lean](../../../src/project/Apart.lean)
+  has the kernel make each type once more and compares all of it, and refuses
+  such a constant outside of the toolchain.
+- **What is read instead.** `leanchecker X` takes `X.olean.private` whenever the
+  file exists, and an import only if `X.olean` says so. It also takes every module
+  below `X`. A module with either is not replayed by itself.
+- **The same files.** The objects of the project and the library have the same
+  SHA-256 before the first process and after the last, or the audit fails.
+
+If the second or the third does not hold there is one `leanchecker --fresh
+Statements`, and the audit says why. The toolchain is taken as it is, since
+`leanchecker` and the kernel come from it.
+
+| At most, in one process | `--fresh Statements` | By modules |
+| --- | ---: | ---: |
+| [tests/dynamic](../../../tests/dynamic) | 2,538 MB, 103 s | 2,148 MB, 116 s |
+| Morpho Blue at 11,759 bytes | 3,387 MB, 872 s | 3,053 MB, 1,015 s with the rest of the audit |
+
+What is left is the replay of Statements, which has the largest proofs, so a
+contract whose single proofs are too large gains nothing here.
 
 Morpho Blue at 15,889 bytes takes 2.5 GB in `leanchecker --fresh`, and its
 largest declaration 0.9 GB. Before, single arms took 3.2 GB.

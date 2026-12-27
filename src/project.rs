@@ -34,6 +34,7 @@ mod pins;
 mod plan;
 mod profile;
 mod progress;
+mod replay;
 mod reuse;
 mod revert;
 mod rom;

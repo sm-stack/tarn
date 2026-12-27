@@ -263,6 +263,7 @@ pub(super) fn probe(modules: &[&str], step: &str) -> Result<String> {
 
 fn lib() -> String {
     include_str!("TxProbe.lean").replace("-- @INSTANCES@\n", include_str!("Instances.lean"))
+        .replace("-- @APART@\n", include_str!("Apart.lean"))
 }
 
 /// The file that runs one step of TxProbe.lean.
