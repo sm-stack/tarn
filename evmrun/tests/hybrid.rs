@@ -190,3 +190,92 @@ fn the_model_of_the_table_is_what_a_call_pays() {
         assert_eq!(asked, told, "{signature}");
     }
 }
+
+const ENDS: [&str; 9] = [
+    "setHandler(address)", "put(uint256,uint256)", "clear(uint256)", "note(uint256)", "sum()",
+    "tell(uint256,bytes)", "echo(bytes)", "ask(address,bytes)", "refuse(bytes)",
+];
+
+/// A length, the bytes and zeros up to a whole word.
+fn tail(bytes: &[u8]) -> Vec<u8> {
+    let mut out = [&words(&[n(bytes.len() as u64)]), bytes].concat();
+    out.resize(32 + bytes.len().next_multiple_of(32), 0);
+    out
+}
+
+fn words(xs: &[U256]) -> Vec<u8> {
+    xs.iter().flat_map(|x| x.to_be_bytes::<32>()).collect()
+}
+
+/// The runtime of tests/hybrid/ends, with a handler that returns what it is sent
+/// and one that reverts with it.
+fn ends() -> (World, Address, Address) {
+    let mut world = World::new(&load_code("../tests/hybrid/ends/formal/Witness.hex"));
+    world.fund(ANN, n(1000));
+    let (echoes, refuses) = (Address::repeat_byte(0xaa), Address::repeat_byte(0xbb));
+    world.deploy(echoes, &[0x36, 0x5f, 0x5f, 0x37, 0x36, 0x5f, 0xf3]);
+    world.deploy(refuses, &[0x36, 0x5f, 0x5f, 0x37, 0x36, 0x5f, 0xfd]);
+    (world, echoes, refuses)
+}
+
+#[test]
+#[ignore = "requires the generated witness, run make -C tests/hybrid check"]
+fn no_end_of_a_method_goes_on_to_the_fallback() {
+    // Arrange: a handler that would answer if the fallback ran after a method.
+    let (mut world, echoes, refuses) = ends();
+    let method = |signature: &str, args: &[u8]| [&selector(signature).to_be_bytes()[..], args].concat();
+    let mut send = |value, data: &[u8]| send(&mut world, ANN, value, data);
+    assert_eq!(send(0, &method(ENDS[0], &words(&[word(echoes)]))), Ok(vec![]));
+
+    // Act and assert: no result, and a word.
+    for (signature, args, answer) in [
+        (ENDS[1], vec![n(3), n(7)], vec![]),
+        (ENDS[3], vec![n(3)], words(&[n(7)])),
+        (ENDS[2], vec![n(3)], vec![]),
+        (ENDS[2], vec![n(3)], vec![]),
+        (ENDS[3], vec![n(3)], words(&[n(0)])),
+        (ENDS[4], vec![], words(&[n(0)])),
+    ] {
+        assert_eq!(send(0, &method(signature, &words(&args))), Ok(answer), "{signature}");
+        assert_eq!(send(1, &method(signature, &words(&args))), Err(vec![]), "{signature} with value");
+    }
+
+    // Bytes in a log, returned and in a revert.
+    for len in [0, 1, 31, 32, 33, 200] {
+        let bytes: Vec<u8> = (0..len).map(|i| i as u8 ^ 0xa5).collect();
+        let one = [words(&[n(32)]), tail(&bytes)].concat();
+        let two = |first| [words(&[first, n(64)]), tail(&bytes)].concat();
+        assert_eq!(send(0, &method(ENDS[5], &two(n(9)))), Ok(vec![]), "{len}");
+        assert_eq!(send(0, &method(ENDS[6], &one)), Ok(one.clone()), "{len}");
+        assert_eq!(send(0, &method(ENDS[7], &two(word(echoes)))), Ok(one.clone()), "{len}");
+        assert_eq!(send(0, &method(ENDS[7], &two(word(refuses)))), Err([words(&[n(len)]), bytes.clone()].concat()), "{len}");
+        assert_eq!(send(0, &method(ENDS[8], &one)), Err([words(&[n(0x7e)]), bytes].concat()), "{len}");
+    }
+
+    // `receive`, and only for empty calldata.
+    assert_eq!(send(5, &[]), Ok(vec![]));
+    assert_eq!(send(0, &method(ENDS[4], &[])), Ok(words(&[n(1)])));
+}
+
+#[test]
+#[ignore = "requires the generated witness, run make -C tests/hybrid check"]
+fn what_no_method_with_bytes_takes_goes_to_the_handler() {
+    // Arrange
+    let (mut world, echoes, refuses) = ends();
+    let known = ENDS.map(selector);
+    let near = known.iter().flat_map(|&s| [s.wrapping_sub(1), s.wrapping_add(1), s ^ 1 << 31, s ^ 1 << 8]);
+    let mut unknown: Vec<Vec<u8>> = near.chain([0, 1, u32::MAX]).filter(|s| !known.contains(s))
+        .map(|selector| encode(selector, &[n(1); 3])).collect();
+    unknown.extend([vec![0], vec![0xa9, 0x05, 0x9c]]);
+    for (handler, fails) in [(echoes, false), (refuses, true)] {
+        world.set_storage(TARGET, n(0), word(handler));
+        for data in &unknown {
+            // Act
+            let got = send(&mut world, ANN, 0, data);
+
+            // Assert
+            let answer = [&data[..], &[0xff]].concat();
+            assert_eq!(got, if fails { Err(answer) } else { Ok(answer) }, "{data:02x?}");
+        }
+    }
+}
