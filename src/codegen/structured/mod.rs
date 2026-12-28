@@ -1048,6 +1048,13 @@ struct Emitter<'a> {
     compact: bool,
     ordered: bool,
     direct_returns: bool,
+    /// The operation laid out last, and where a word can wait at each one while
+    /// a buffer is open (`Builder::asides`).
+    here: usize,
+    asides: HashMap<usize, Vec<usize>>,
+    /// The operation before a buffer that a loop writes first, with the head of
+    /// the loop (`Builder::eves`).
+    eves: HashMap<usize, usize>,
     /// The heads of ordered loops laid out so far (`turns.rs`).
     heads: HashMap<usize, turns::Turn>,
     /// The ways out of their turns, each with what it keeps beside the words

@@ -1008,6 +1008,85 @@ fn a_turn_that_reads_more_words_than_a_swap_reaches_goes_through_memory_there_al
 }
 
 #[test]
+fn no_word_goes_over_a_buffer_before_the_loop_that_writes_it() {
+    // Arrange: 18 words of storage and, from byte `base` on, a list that a loop
+    // writes: each word of the call plus the third of them. In front of the list
+    // go so many words as fit below it. The 18 words are stored after the log.
+    let code = |base: usize| {
+        let mut text = vec!["W 0".to_string(), "U 0".into(), "U 1".into(), "U 20".into(), format!("U {base:x}")];
+        let mut line = |new: String| { text.push(new); text.len() - 1 };
+        let mut last = "-".to_string();
+        let kept: Vec<usize> = (0..18).map(|k| {
+            let slot = line(format!("U {:x}", k + 1));
+            let word = line(format!("effect SLoad {last} {slot}"));
+            last = word.to_string();
+            word
+        }).collect();
+        let noted = line("U 63".into());
+        let store = line(format!("effect SStore {last} {noted} 2"));
+        let open = line(format!("effect Open({base}) {store}"));
+        let index = line(format!("effect Carry {open} 1"));
+        let stop = line(format!("effect Carry {index} 4"));
+        let head = line(format!("effect Head {stop} {index} {stop}"));
+        let test = line(format!("S {index} 0"));
+        let next = line(format!("wadd {index} 2"));
+        let (at, over) = (line(format!("wmul 3 {index}")), line(format!("wadd {stop} 3")));
+        let place = line(format!("wadd {at} 3"));
+        let read = line(format!("read {place}"));
+        let word = line(format!("wadd {read} {}", kept[2]));
+        let put = line(format!("effect Put {head} {stop} {word}"));
+        let given = line(format!("effect Carry {put} {next}"));
+        let end = line(format!("effect Carry {given} {over}"));
+        let turn = line(format!("effect Next {end} {given} {end}"));
+        let lead: String = kept[..base / 32].iter().map(|v| format!(" {v}")).collect();
+        let mut last = line(format!("effect LogBytes({base},{},0) {head} {stop}{lead}", base / 32));
+        for (k, v) in kept.iter().enumerate() {
+            let slot = line(format!("U {:x}", k + 0x20));
+            last = line(format!("effect SStore {last} {slot} {v}"));
+        }
+        let end = line(format!("effect Return {last} {}", kept[0]));
+        let all = line(format!("effect Select {head} {test} {turn} {end}"));
+        line(format!("O {all}"));
+        let (_, _, built) = laid(&(text.join("\n") + "\n"));
+        assert!(built.notes.iter().any(|note| note.contains("through memory")), "{:?}", built.notes);
+        built.linked()
+    };
+    let stored = |k: u64| U256::from(1000 + 7 * k);
+
+    for base in [0usize, 0x20, 0xc0] {
+        // Act: the places in memory of the code from the store before the
+        // buffer to the loop, and the log for lists of several lengths.
+        let code = code(base);
+        let (mut at, mut store, mut head, mut offset, mut places) = (0, None, None, None, Vec::new());
+        while head.is_none() {
+            match code[at] {
+                0x55 => store = Some(at),
+                0x5b if store.is_some() => head = Some(at),
+                0x52 if store.is_some() => places.push(offset.unwrap()),
+                _ => {}
+            }
+            let width = usize::from(code[at].saturating_sub(0x5f)) * usize::from(code[at] <= 0x7f);
+            offset = (0x5f..=0x7f).contains(&code[at]).then(|| U256::from_be_slice(&code[at + 1..=at + width]).to::<usize>());
+            at += 1 + width;
+        }
+
+        // Assert
+        assert!(places.iter().all(|place| place + 32 <= base), "{places:?} below {base}");
+        for count in [0u64, 1, 5] {
+            let mut world = evmrun::World::new(&code);
+            for k in 0..18 { world.set_storage(evmrun::TARGET, U256::from(k + 1), stored(k)); }
+            let input: Vec<u8> = std::iter::once(count).chain((0..count).map(|i| i + 40)).flat_map(|w| U256::from(w).to_be_bytes::<32>()).collect();
+            let (out, _) = world.transact(Default::default(), U256::ZERO, &input);
+            let list = (0..count).map(|i| U256::from(i + 40) + stored(2));
+            let expected: Vec<u8> = (0..base as u64 / 32).map(stored).chain(list).flat_map(|w| w.to_be_bytes::<32>()).collect();
+            assert!(out.is_success(), "{out:?}");
+            assert_eq!(out.logs()[0].data.data.as_ref(), expected, "{count} from {base}");
+            assert!((0..18).all(|k| world.storage(evmrun::TARGET)[&U256::from(k + 0x20)] == stored(k)));
+        }
+    }
+}
+
+#[test]
 fn a_word_that_a_loop_in_one_side_loads_again_is_there_after_the_join() {
     // Arrange: 18 products and a word of the call. One side of a branch adds
     // them all to a sum in a loop, the other passes 5. What follows the join
@@ -1966,7 +2045,7 @@ fn a_deep_word_comes_up_past_a_few_words_in_memory() {
     target.swap(2, 3);
 
     // Act
-    let (cost, bytes, slots) = dug_out(&start, &target, 0x80).unwrap();
+    let (cost, bytes, slots) = dug_out(&start, &target, |i| Some(0x80 + 32 * i)).unwrap();
 
     // Assert: what the moves do, and only the words above a SWAP's reach in memory.
     let (mut stack, mut memory, mut at, mut gas) = (start.clone(), HashMap::new(), 0, 0);
@@ -1987,8 +2066,8 @@ fn a_deep_word_comes_up_past_a_few_words_in_memory() {
     assert_eq!((&stack, gas), (&target, cost));
     assert_eq!((memory.len(), slots), (5, 5));
     // A word twice, or one that is not there.
-    assert!(dug_out(&start, &[1, 1], 0).is_none());
-    assert!(dug_out(&start, &[25], 0).is_none());
+    assert!(dug_out(&start, &[1, 1], |i| Some(32 * i)).is_none());
+    assert!(dug_out(&start, &[25], |i| Some(32 * i)).is_none());
 }
 
 #[test]
@@ -2145,6 +2224,7 @@ fn leaving_preserves_both_spill_maps_for_the_continuing_arm() {
     low.ops = vec![LOp::Var(0), LOp::Var(1), LOp::Var(2), LOp::Ite(0, 1, 2)];
     let opt = Options { keep_spills: true, kept_from: 96, places: 15, ..Options::default() };
     let mut e = Emitter {
+        here: usize::MAX, asides: HashMap::new(), eves: HashMap::new(),
         mended: &[], reloaded: Default::default(), heads: Default::default(), quits: Default::default(), sweeps: false, reads_in: Default::default(), read_at: Default::default(), exits: Default::default(), joins: Default::default(), met: vec![], strays: vec![], adrift: vec![],
         low: &low, opt: &opt, body_opt: opt, functions: &BTreeMap::new(), inner: &[], numbers: &[],
         memory: 0, nested: vec![], keeps_p: false, sites: vec![], rets: vec![], calls: vec![],
