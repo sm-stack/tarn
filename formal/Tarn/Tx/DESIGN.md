@@ -2094,6 +2094,13 @@ read the index or a carried word: `loop_ok` gives a turn an environment that
 differs from the one before the loop in those words alone. A turn that adds a
 word to a list starts with nothing.
 
+Of the length of bytes, or the count of a loop that writes a list, the checker
+takes what a test said and not what a mask says. `x & 0xffffffff < 2^64` always
+holds, so nothing but the checker needs that test. `lengths` in Tidying says of
+each length whether the checker has seen a test of it, in the entry as it was
+and in the simpler one. Where only the first has it, `find` runs again and keeps
+the first test on the way ([tests/witness](../../../tests/witness/README.md)).
+
 ### Each rule, its mutant and its users
 
 This table is of Phase 11d and stays as it was then. *Refused* is what the

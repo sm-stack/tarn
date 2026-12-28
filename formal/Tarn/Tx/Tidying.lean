@@ -19,6 +19,9 @@ private structure Work where
   uses : Array Nat
   /-- Nodes that keep their form. -/
   form : List Nat
+  /-- Lengths and counts of which a test has to say that they are below 2^160,
+      whatever else is known of them. -/
+  sized : List Nat
   /-- Nodes that are one with an equal node before them, or all. -/
   merged : Option (List Nat)
   /-- Nodes that a fact was found by. -/
@@ -38,6 +41,8 @@ private structure Path where
   st : Seen := {}
   table : List (Kernel.Node × Nat × Nat) := []
   live : Bool := false
+  /-- Nodes that a test on this way left below 2^160. -/
+  low : List Nat := []
 
 private abbrev Walk := StateT Work (Except String)
 
@@ -373,6 +378,15 @@ private def before (src : Array Kernel.Node) (lo hi : Nat) (fs : List Flow) : Na
   for k in [0:hi-lo] do if live.getD (hi-1-k) false then return hi-k
   return lo
 
+/-- The nodes that the checker knows to be below 2^160 once a buffer is full,
+    where `fs` are those before it. Of a `fork` it has what either way says. -/
+def _root_.Tarn.Tx.DAG.Grow.low (c : Ctx) : Grow → List Nat → List Nat
+  | .require i _ p,fs => p.low c (learn c 16 true i fs)
+  | .fork i a b,fs => b.low c (learn c 16 false i (a.low c (learn c 16 true i fs)))
+  | .read _ _ p,fs | .look _ _ p,fs | .put _ _ p,fs | .bytes _ _ _ _ p,fs | .raw _ _ _ p,fs | .part _ _ _ _ p,fs
+  | .reply _ _ _ _ p,fs | .clear _ p,fs | .loop _ _ _ _ p,fs | .built _ _ _ _ _ p,fs | .take _ _ _ p,fs => p.low c fs
+  | .next .. ,fs | .leave ..,fs | .done _,fs | .relay _,fs => fs
+
 private partial def walk (c : Ctx) (n : Nat) : Flow → Path → Walk (Flow × Plan)
   | f,p => do
     let lo := (← get).pos
@@ -410,11 +424,14 @@ private partial def walk (c : Ctx) (n : Nat) : Flow → Path → Walk (Flow × P
     | .log d ts r => writes (fun f => .log (d.map f) (ts.map f)) r
     | .require i d r => one (rest := r) fun j p => do
         let m := (← get).m
-        if m.nonzero p.st i then
+        let low := learn c 16 true i p.low
+        -- The checker of the code learns a length from its test alone.
+        let said := (← get).sized.any fun x => low.any (twin c 16 x) && !p.low.any (twin c 16 x)
+        if m.nonzero p.st i && !said then
           told i p.st
           return (p,id,true)
         discard <| line j
-        return ({p with st := m.know 16 true i p.st},.require (m.at_ i) d,false)
+        return ({p with st := m.know 16 true i p.st, low},.require (m.at_ i) d,false)
     | .alias y k r => do
       if (← ahead) != k then
         let (j,_) ← effect p
@@ -451,7 +468,8 @@ private partial def walk (c : Ctx) (n : Nat) : Flow → Path → Walk (Flow × P
         for _ in [0:s.loops] do copy (← ahead)
         return (made .pass,.step lo hi false .done .done)
       let some st := w.m.pairing.past s s' l l' o o' p.st | throw "an open buffer is not followed"
-      let (r,pl) ← walk c n r {p with st := w.m.visits (w.pos-hi) hi st, live := p.live || o matches .log _}
+      let live := p.live || o matches .log _
+      let (r,pl) ← walk c n r {p with st := w.m.visits (w.pos-hi) hi st, live, low := s.low c p.low}
       for _ in [0:s.loops] do copy (← ahead)
       return (made r,.step lo hi false pl (.step hi w.pos false .done .done))
     | .method r => do
@@ -462,8 +480,8 @@ private partial def walk (c : Ctx) (n : Nat) : Flow → Path → Walk (Flow × P
       let p ← upTo (before (← get).src (← get).pos (← ahead) [b]) [] p
       let m := (← get).m
       let hi := (← get).pos
-      let (a,pa) ← walk c n a {p with st := m.know 16 true i p.st}
-      let (b,pb) ← walk c n b {p with st := (← get).m.know 16 false i p.st}
+      let (a,pa) ← walk c n a {p with st := m.know 16 true i p.st, low := learn c 16 true i p.low}
+      let (b,pb) ← walk c n b {p with st := (← get).m.know 16 false i p.st, low := learn c 16 false i p.low}
       let (j,_) ← effect p
       discard <| line j
       return (.choose (m.at_ i) a b,.step lo hi false pa pb)
@@ -536,8 +554,8 @@ private partial def walk (c : Ctx) (n : Nat) : Flow → Path → Walk (Flow × P
       let p ← upTo (before (← get).src (← get).pos (← ahead) [b,r]) [] p
       let m := (← get).m
       let hi := (← get).pos
-      let (a,pa) ← walk c n a {p with st := m.know 16 true i p.st}
-      let (b,pb) ← walk c n b {p with st := (← get).m.know 16 false i p.st}
+      let (a,pa) ← walk c n a {p with st := m.know 16 true i p.st, low := learn c 16 true i p.low}
+      let (b,pb) ← walk c n b {p with st := (← get).m.know 16 false i p.st, low := learn c 16 false i p.low}
       let j ← ahead
       unless j == (← get).pos do throw "a join has no line"
       discard <| line j
@@ -638,13 +656,28 @@ def Result.follows (r : Result) (old : Array (List String)) : String → String 
     | _,_ => p
   before old.size
 
-def guess (a : Entry) (form : List Nat := []) (merged : Option (List Nat) := none) : Except String Result := do
+/-- Nodes `xs` and what they read. -/
+private def within (src : Array Kernel.Node) (xs : List Nat) : List Nat := Id.run do
+  let mut some_ := Array.replicate src.size false
+  for x in xs do some_ := some_.setIfInBounds x true
+  for k in [0:src.size] do
+    let i := src.size-1-k
+    if some_.getD i false then for x in args (src.getD i (.num 0)) do some_ := some_.setIfInBounds x true
+  return (List.range src.size).filter (some_.getD · false)
+
+def guess (a : Entry) (form : List Nat := []) (merged : Option (List Nat) := none) (sized : List Nat := []) : Except String Result := do
   unless a.plain do throw "words have other numbers than their nodes"
   let c := bare a.nodes
   let n := a.nodes.length
   let first := forward c n [] a.body
   let src := a.nodes.toArray
-  let start : Work := {m := ⟨c,⟨.nil,0,.nil,0,[],[]⟩,.nil,.nil⟩, src, uses := counted src a.fuse.body, form, merged}
+  -- The source has a node for each place where it says a length. That and its
+  -- test have to read one, and the test keeps its form.
+  let is x := sized.any (twin c 16 x)
+  let all := if sized.isEmpty then [] else List.range n
+  let merged := merged.map (within src (all.filter is) ++ ·)
+  let form := form ++ all.filter fun x => (learn c 16 true x []).any is || (learn c 16 false x []).any is
+  let start : Work := {m := ⟨c,⟨.nil,0,.nil,0,[],[]⟩,.nil,.nil⟩, src, uses := counted src a.fuse.body, form, sized, merged}
   let ((b,plan),w) ← (walk c n first {}).run start
   -- What nothing reads goes, from the last node to the first. An arm reads
   -- what it names for the join only if something reads the word of the join.
@@ -678,13 +711,7 @@ def guess (a : Entry) (form : List Nat := []) (merged : Option (List Nat) := non
       lines := lines.push (w.lines.getD i none)
   let (b,plan) := drop (fun j => !live.getD j false) b plan
   let to := (List.range n).map fun i => (w.m.to.get i).bind fun t => moved.getD t none
-  let mut asked := Array.replicate n false
-  for x in w.asked do asked := asked.setIfInBounds x true
-  for k in [0:n] do
-    let i := n-1-k
-    if asked.getD i false then for x in args (src.getD i (.num 0)) do asked := asked.setIfInBounds x true
-  let found := (List.range n).filter (asked.getD · false)
-  return ⟨⟨nodes.toList,Flow.map f b⟩,⟨to,w.bits.toList,plan⟩,to.toArray,lines,found⟩
+  return ⟨⟨nodes.toList,Flow.map f b⟩,⟨to,w.bits.toList,plan⟩,to.toArray,lines,within src w.asked⟩
 
 def _root_.Tarn.Tx.DAG.Out.near (c : Ctx) (fs : List Nat) : Out → List Bool
   | .ask q _ => [narrow c q.addr || fs.contains q.addr]
@@ -744,20 +771,55 @@ def calls : Flow → List Nat
   | .look _ _ p | .code _ _ _ p | .create _ _ _ _ p | .reply _ _ p | .alias _ _ p => calls p
   | _ => []
 
+/-- `lengths` while a buffer is open. -/
+def _root_.Tarn.Tx.DAG.Grow.lengths (g : Nodes) (same : Nat → Nat → Bool) : Grow → List Nat → List (Nat × Bool)
+  | .read _ j p,fs | .look _ j p,fs => p.lengths g same (kept g [j] fs)
+  | .require i _ p,fs => p.lengths g same (learn (bare g) 16 true i fs)
+  | .fork i a b,fs => a.lengths g same (learn (bare g) 16 true i fs) ++ b.lengths g same (learn (bare g) 16 false i fs)
+  | .bytes _ x _ _ p,fs | .raw _ x _ p,fs | .reply _ x _ _ p,fs => (x,fs.any (same x)) :: p.lengths g same fs
+  | .put _ _ p,fs | .part _ _ _ _ p,fs | .clear _ p,fs => p.lengths g same fs
+  | .loop h _ _ a p,fs => (h.count,fs.any (same h.count)) :: a.lengths g same [] ++ p.lengths g same (kept g h.ids fs)
+  | .built _ _ b _ o p,fs => b.lengths g same fs ++ p.lengths g same (kept g (b.binds ++ o.binds) fs)
+  | .take _ _ o p,fs => p.lengths g same (kept g o.binds fs)
+  | .next .. ,_ | .leave ..,_ | .done _,_ | .relay _,_ => []
+
+/-- The length of all bytes that are copied and the count of each loop that
+    writes a list, with whether the checker of the code has seen a test that
+    leaves it below 2^160. Not even a mask says that to it. A `method` mark
+    is in no block, so what was known goes on past it. -/
+def lengths (g : Nodes) (same : Nat → Nat → Bool) : Flow → List Nat → List (Nat × Bool)
+  | .ask _ x j p,fs => (match x with | .tail _ _ _ n _ _ => [(n,fs.any (same n))] | _ => []) ++ lengths g same p (kept g [j] fs)
+  | .require i _ p,fs => lengths g same p (learn (bare g) 16 true i fs)
+  | .built _ _ s _ o p,fs => s.lengths g same fs ++ lengths g same p (kept g (s.binds ++ o.binds) (s.low (bare g) fs))
+  | .choose i a b,fs => lengths g same a (learn (bare g) 16 true i fs) ++ lengths g same b (learn (bare g) 16 false i fs)
+  | .branch i a b p,fs => lengths g same a (learn (bare g) 16 true i fs) ++ lengths g same b (learn (bare g) 16 false i fs) ++
+      lengths g same p (kept g (a.binds ++ b.binds) fs)
+  | .loop h a b,fs => lengths g same a (kept g h.ids fs) ++ lengths g same b (kept g h.ids fs)
+  | .method p,fs | .write _ _ _ p,fs | .log _ _ p,fs => lengths g same p fs
+  | .code _ _ js p,fs => lengths g same p (kept g js fs)
+  | .read _ j p,fs | .create _ _ _ j p,fs | .arg _ j p,fs | .recover _ j p,fs | .look _ j p,fs | .reply _ j p,fs
+  | .alias _ j p,fs => lengths g same p (kept g [j] fs)
+  | _,_ => []
+
 /-- The simpler entry for `a`. The nodes `fixed` keep their form as well. -/
 def find (a : Entry) (fixed : List Nat := []) : Except String Result := do
   let wide (r : Result) := ((calls a.body).zip (near r.entry.nodes r.entry.body [])).filterMap fun (x,ok) =>
     if ok then none else some x
+  -- Those that a test bounds in `a` and none in the simpler entry.
+  let said := lengths a.nodes (twin (bare a.nodes) 16) a.body []
+  let short (r : Result) := (said.zip (lengths r.entry.nodes (· == ·) r.entry.body [])).filterMap
+    fun ((x,was),(_,ok)) => if was && !ok then some x else none
   -- Equal nodes are one at first, so that a test is found again. Then only
   -- those that led to something are, and the optimizer decides on the others.
   let first ← guess a
   let mut form := fixed ++ wide first
-  let mut r ← guess a form first.asked
+  let mut sized := short first
+  let mut r ← guess a form first.asked sized
   for _ in [0:3] do
-    let more := wide r
-    if more.all form.contains then break
-    form := more ++ form
-    r ← guess a form first.asked
+    let (more,longer) := (wide r,short r)
+    if more.all form.contains && longer.all sized.contains then break
+    (form,sized) := (more ++ form,longer ++ sized)
+    r ← guess a form first.asked sized
   unless tidyOk a.fuse r.entry r.tidy do throw "the simpler entry does not pass"
   return r
 
