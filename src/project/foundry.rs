@@ -188,13 +188,13 @@ fn cheats(name: &str) -> String {
 /// Deploys a dependency at the address that the code of Main has for it.
 const INSTALL: &str = r#"    address constant PROXY = 0x4e59b44847b379578588920cA78FbF26c0B4956C;
 
-    function install(bytes memory init, bytes32 expected) private returns (address at) {
-        at = address(uint160(uint256(keccak256(abi.encodePacked(hex"ff", PROXY, bytes32(0), keccak256(init))))));
-        if (at.code.length == 0) {
+    function install(bytes memory init, bytes32 expected) private returns (address place) {
+        place = address(uint160(uint256(keccak256(abi.encodePacked(hex"ff", PROXY, bytes32(0), keccak256(init))))));
+        if (place.code.length == 0) {
             (bool ok,) = PROXY.call(abi.encodePacked(bytes32(0), init));
             require(ok, "Tarn CREATE2 failed");
         }
-        require(at.codehash == expected, "Tarn runtime mismatch");
+        require(place.codehash == expected, "Tarn runtime mismatch");
     }
 "#;
 
