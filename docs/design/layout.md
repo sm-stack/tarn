@@ -457,6 +457,20 @@ the same way with only the copies that are alike, and only then without any shar
 code. A region does the same by itself. A proof that the kernel refuses later ends
 the build.
 
+Measured with Morpho Blue for gas, 200 runs, under a limit of 12,900 B made up for
+it, where the build with a region is kept. 7 of its 41 bodies are of this kind:
+
+| | Bytes | Over the build for gas by the model, the 28 methods in all |
+| --- | ---: | ---: |
+| With them | 12,892 | 4,568 gas |
+| `--unify 0` | 12,891 | 5,043 gas |
+
+13 methods pay less, 14 the same and `liquidate` 10 gas more. The smallest code
+is hardly smaller, 11,830 B for 11,847. Under 12,500 B `fit` goes to the layouts
+for size and takes 12,444 B without such a body, whose methods pay 3,645 gas: it
+does not look there as long as the layouts for gas fit. `Statements` of the first
+row was proved in 654 s with 3.5 GB at the peak.
+
 A [region](../../formal/Tarn/Tx/DESIGN.md#regions-in-a-project) comes with
 another graph, so it is a build of its own (`lean_region`): the same options, the
 same sharing over the result, and the same price. `<name>.price` has what the
