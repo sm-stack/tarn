@@ -20,16 +20,30 @@ theorem holds_join {t : Trie Kernel.Node} : ∀ (g : Nodes) (lo n : Nat),
     rw [List.drop_succ_cons,← Nat.add_assoc,Nat.add_right_comm] at h'
     exact ⟨h.1,holds_join g (lo+1) n h.2 h'⟩
 
-/-- `holds_join` for a part that starts at `lo`. -/
-theorem holds_drop {t : Trie Kernel.Node} {g : Nodes} {lo : Nat} (n : Nat)
-    (h : t.holds ((g.drop lo).take n) lo = true) (rest : t.holds (g.drop (lo+n)) (lo+n) = true) :
-    t.holds (g.drop lo) lo = true :=
-  holds_join _ lo n h (by rwa [List.drop_drop])
+/-- From `lo` on `t` holds the nodes `g`, and the last is before `hi`. -/
+def Lists (t : Trie Kernel.Node) (g : Nodes) (lo hi : Nat) : Prop := t.holds g lo = true ∧ lo + g.length = hi
 
-theorem graph_of {g : Nodes} {x : Graph} (h : x.nodes.holds (g.drop 0) 0 = true) (size : g.length = x.size) :
-    x.Valid g := by
-  rw [List.drop_zero] at h
-  simp [Graph.Valid,Kernel.graphOk,h,size]
+theorem lists_last {t : Trie Kernel.Node} {g : Nodes} {lo hi : Nat}
+    (h : (t.holds g lo && Nat.beq (lo + g.length) hi) = true) : Lists t g lo hi := by
+  rw [Bool.and_eq_true] at h
+  exact ⟨h.1,Nat.eq_of_beq_eq_true h.2⟩
+
+/-- `n` nodes of `g` and then `rest`. No part goes through the nodes of
+    another: each names what the one before it left. -/
+theorem lists_next {t : Trie Kernel.Node} {g rest : Nodes} {lo hi : Nat} (n : Nat)
+    (next : g.drop n = rest) (h : t.holds (g.take n) lo = true)
+    (more : Nat.blt (lo+n) hi = true) (after : Lists t rest (lo+n) hi) : Lists t g lo hi := by
+  subst next
+  refine ⟨holds_join g lo n h after.1,?_⟩
+  have size := after.2
+  have more := Nat.blt_eq.mp more
+  rw [List.length_drop] at size
+  omega
+
+theorem graph_of {g : Nodes} {x : Graph} (h : Lists x.nodes g 0 x.size) : x.Valid g := by
+  have size := h.2
+  rw [Nat.zero_add] at size
+  simp [Graph.Valid,Kernel.graphOk,h.1,size]
 
 /-! ### What `fuse` and `tidied` leave -/
 

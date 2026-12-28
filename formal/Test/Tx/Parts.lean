@@ -3,6 +3,7 @@
    Artifacts in parts are those of the larger projects, tests/pool among them. -/
 import Tarn.Tx.Generate
 import Tarn.Tx.Parts
+import Tarn.Tx.Reader
 
 namespace Test.Tx.Parts
 open Tarn.Tx Tarn.Tx.DAG Tarn.Kernel
@@ -75,7 +76,48 @@ private def asks (rest : Flow) : Flow := .branch 0 (.ask (.static 1 2) (.words [
 /-! ### A trie in parts -/
 
 private def trie : Graph := ⟨index nodes,4⟩
-example : trie.Valid nodes := graph_of (holds_drop 2 (by decide +kernel) (by decide +kernel)) rfl
+example : trie.Valid nodes := graph_of (lists_next 2 rfl (by decide +kernel) rfl (lists_last (by decide +kernel)))
 #guard !(index [Node.word 0,.num 5,.num 7,.num 3]).holds ((nodes.drop 2).take 2) 2
+
+/-- `n` nodes that differ. -/
+private def many (n : Nat) : Nodes := (List.range n).map fun i => if i % 3 == 0 then .const i else .add (i-1) (i/2)
+
+open Lean Elab Command in
+/-- `Read.addValid` for `many n`, and a graph that has `edit` of them. -/
+private def looksUp (name : Name) (n : Nat) (edit : Nodes → Nodes := id) (size := n) : CommandElabM Unit := liftTermElabM do
+  let name := `Parts ++ name
+  let literal (part : Name) (type value : Expr) :=
+    addDecl (.defnDecl {name := name ++ part, levelParams := [], type, value, hints := .regular 0, safety := .safe})
+  literal `nodes (toTypeExpr (List Tarn.Kernel.Node)) (toExpr (α := List Tarn.Kernel.Node) (many n))
+  literal `graph (mkConst ``Graph) (mkApp2 (mkConst ``Graph.mk) (toExpr (index (edit (many n)))) (mkRawNatLit size))
+  Tarn.Read.addValid (name ++ `valid) (mkConst (name ++ `nodes)) (mkConst (name ++ `graph)) n
+
+-- Three parts, the last with two nodes, and two that are full.
+run_cmd looksUp `three 2050
+run_cmd looksUp `two 2048
+
+example : Parts.three.graph.Valid Parts.three.nodes := Parts.three.valid
+/-- info: 'Parts.three.valid' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Parts.three.valid
+
+-- A node that is another one in the first, a middle and the last part, one that
+-- is missing at the end, and a size that is not the list's. Each is refused in the
+-- part that has it.
+/-- Parts.first.graph.nodes.holds (List.take 1024 Parts.first.nodes) 0 = true -/
+#guard_msgs (substring := true) in run_cmd looksUp `first 2050 (·.set 5 (.const 7))
+/-- Parts.middle.graph.nodes.holds (List.take 1024 Parts.middle.valid0.rest) 1024 = true -/
+#guard_msgs (substring := true) in run_cmd looksUp `middle 2050 (·.set 1024 (.const 7))
+/-- Parts.last.graph.nodes.holds Parts.last.valid1.rest 2048 && (2048 + Parts.last.valid1.rest.length).beq 2050) -/
+#guard_msgs (substring := true) in run_cmd looksUp `last 2050 (·.set 2049 (.const 7))
+/-- Parts.short.graph.nodes.holds Parts.short.valid1.rest 2048 && (2048 + Parts.short.valid1.rest.length).beq 2050) -/
+#guard_msgs (substring := true) in run_cmd looksUp `short 2050 (·.take 2049)
+/-- Parts.size.graph.nodes.holds Parts.size.valid1.rest 2048 && (2048 + Parts.size.valid1.rest.length).beq 2051) -/
+#guard_msgs (substring := true) in run_cmd looksUp `size 2050 (size := 2051)
+/-- Parts.less.graph.nodes.holds Parts.less.valid1.rest 2048 && (2048 + Parts.less.valid1.rest.length).beq 2000) -/
+#guard_msgs (substring := true) in run_cmd looksUp `less 2050 (size := 2000)
+
+run_cmd
+  for name in [`first,`middle,`last,`short,`size,`less] do
+    if (← Lean.getEnv).contains (`Parts ++ name ++ `valid) then throwError "{name} is refused"
 
 end Test.Tx.Parts

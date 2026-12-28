@@ -1688,7 +1688,9 @@ theorems it had.
 - **The graph.** The reader has checked the trie of `dispatch.read` as
   `read.valid`. `fuses` and `tidyFits` use that theorem, and `tidiedValid` for
   the nodes of `tidied`. Past 1,024 nodes such a theorem is put together from
-  several (`Read.addValid`, `holds_drop`).
+  several (`Read.addValid`, `lists_next`). Each has the list from where the one
+  before it stopped as a definition, `valid0.rest` and so on, and none goes
+  through the nodes before.
 - **`tidied`.** `follow_fork` checks each side of a `choose` by itself, down to
   80 steps.
 - **The facts** go 96 at a time: each is checked in a frame of all words.
