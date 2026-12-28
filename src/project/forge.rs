@@ -59,6 +59,7 @@ fn explain(project: &str, entry: &str, own: &[String]) -> Result<String> {
     let out = forge(&args).stderr(std::process::Stdio::null()).output()?;
     let report: Value = serde_json::from_slice(&out.stdout).map_err(|_| "forge gave no trace. A test that does not compile has none")?;
     let runtime = audit::input("../out/Witness.hex")?;
+    let facets: Vec<_> = facets::read()?.unwrap_or_default().into_iter().map(|(address, _)| address).collect();
     let mut lines = vec![];
     let mut source = None;
     for (suite, results) in report.as_object().into_iter().flatten() {
@@ -66,16 +67,18 @@ fn explain(project: &str, entry: &str, own: &[String]) -> Result<String> {
             if result["status"] != "Failure" {
                 continue;
             }
-            let calls = failed(result, &runtime);
+            let calls = failed(result, &runtime, &facets);
             if calls.is_empty() {
                 continue;
             }
             if source.is_none() {
                 source = Some(Source::load(project, entry)?);
             }
+            let source = source.as_mut().unwrap();
             lines.push(format!("  {test} of {suite}"));
             for call in calls {
-                lines.extend(source.as_ref().unwrap().says(&call).into_iter().map(|line| format!("    {line}")));
+                source.turn(call.facet)?;
+                lines.extend(source.says(&call).into_iter().map(|line| format!("    {line}")));
             }
         }
     }
@@ -96,11 +99,14 @@ struct Failed {
     steps: Vec<(usize, u64)>,
     /// The account whose revert it passes on.
     passes: Option<String>,
+    /// The facet that the router sent the call to. The steps are its own then.
+    facet: Option<usize>,
 }
 
 /// The last call of `runtime` that failed in a test, and before it those of
-/// the runtime below whose revert it passes on.
-fn failed(result: &Value, runtime: &[u8]) -> Vec<Failed> {
+/// the runtime below whose revert it passes on. `facets` are the accounts whose
+/// code it runs as its own.
+fn failed(result: &Value, runtime: &[u8], facets: &[String]) -> Vec<Failed> {
     let mut own = vec![];
     let mut last = vec![];
     for trace in result["traces"].as_array().into_iter().flatten() {
@@ -115,8 +121,16 @@ fn failed(result: &Value, runtime: &[u8]) -> Vec<Failed> {
             let t = &arena[i]["trace"];
             t["success"] == false && !t["kind"].as_str().is_some_and(|k| k.starts_with("CREATE")) && own.contains(&address(&arena[i]))
         };
+        // What ran for call `i`: itself or, last of all, a facet.
+        let ran = |i: usize| {
+            let last = arena[i]["children"].as_array().and_then(|c| c.last()?.as_u64()).map(|c| c as usize).filter(|&c| c < arena.len());
+            let facet = last.filter(|&c| arena[c]["trace"]["kind"] == "DELEGATECALL")
+                .and_then(|c| Some((c, facets.iter().position(|f| f.eq_ignore_ascii_case(&address(&arena[c])))?)));
+            facet.map_or((i, None), |(c, facet)| (c, Some(facet)))
+        };
         // Children come after what calls them.
         let below = |i: usize| {
+            let i = ran(i).0;
             let t = &arena[i]["trace"];
             arena[i]["children"].as_array().and_then(|c| c.last()?.as_u64()).map(|c| c as usize)
                 .filter(|&c| c < arena.len() && arena[c]["trace"]["success"] == false && bytes(&arena[c]["trace"]["output"]) == bytes(&t["output"]) && !bytes(&t["output"]).is_empty())
@@ -128,13 +142,15 @@ fn failed(result: &Value, runtime: &[u8]) -> Vec<Failed> {
         loop {
             let t = &arena[at]["trace"];
             let next = below(at);
+            let (ran, facet) = ran(at);
             last.insert(0, Failed {
                 data: bytes(&t["data"]),
                 value: t["value"].as_str().and_then(|v| v.parse().ok()).unwrap_or_default(),
                 output: bytes(&t["output"]),
                 status: t["status"].as_str().unwrap_or_default().into(),
-                steps: t["steps"].as_array().into_iter().flatten().filter_map(|s| Some((s["pc"].as_u64()? as usize, s["op"].as_u64()?))).collect(),
+                steps: arena[ran]["trace"]["steps"].as_array().into_iter().flatten().filter_map(|s| Some((s["pc"].as_u64()? as usize, s["op"].as_u64()?))).collect(),
                 passes: next.map(|c| address(&arena[c])),
+                facet,
             });
             match next.filter(|&c| failed(c)) {
                 Some(c) => at = c,
@@ -222,17 +238,22 @@ impl Source {
             }
         }
         let doors = rows.lines().filter_map(|line| line.strip_prefix("door ")?.split_once(' ')).map(|(door, f)| (door.into(), f.into())).collect();
-        let (gas, plan) = (read("Witness.gas")?, read("Witness.plan")?);
+        let mut source = Self { text, graph: tarn::graph::parse(""), guards: HashMap::new(), forks: HashMap::new(), abi, doors };
+        source.turn(None)?;
+        Ok(source)
+    }
+
+    /// Read the jumps of the runtime or, where that is a router, of a facet.
+    fn turn(&mut self, facet: Option<usize>) -> Result<()> {
+        let name = facet.map_or("Witness".into(), |i| format!("Facet{i}"));
+        let read = |end: &str| fs::read_to_string(format!("../out/{name}.{end}")).map_err(|e| format!("out/{name}.{end}: {e}"));
+        let (gas, plan) = (read("gas")?, read("plan")?);
         let refused = jumps(&gas, "fail", &plan, "REFUSE").into_iter().map(|(pc, node)| (pc, (node, true)));
         let kept = jumps(&gas, "revert", &plan, "REQUIRE").into_iter().map(|(pc, node)| (pc, (node, false)));
-        Ok(Self {
-            text,
-            graph: tarn::graph::parse(&unnumbered(&read("Witness.ir")?)),
-            guards: refused.chain(kept).collect(),
-            forks: jumps(&gas, "side", &plan, "FORK"),
-            abi,
-            doors,
-        })
+        self.graph = tarn::graph::parse(&unnumbered(&read("ir")?));
+        self.guards = refused.chain(kept).collect();
+        self.forks = jumps(&gas, "side", &plan, "FORK");
+        Ok(())
     }
 
     /// What can revert in the method `selector`, in the order of the source.
@@ -367,7 +388,11 @@ impl Source {
             return vec![format!("{name} halted: {}", call.status)];
         }
         let mut lines = vec![format!("{name} → revert with {}", self.text.says(&call.output))];
-        let end = call.steps.last().map_or(String::new(), |s| format!(", REVERT pc={:#x}", s.0));
+        let end = call.steps.last().map_or(String::new(), |s| match call.facet {
+            // One with no data ends elsewhere: `EVM.mark`.
+            Some(i) => format!(", Facet{i} pc={:#x}", s.0),
+            None => format!(", REVERT pc={:#x}", s.0),
+        });
         let runtime = format!("runtime: {}{end}", if call.output.is_empty() { "no data".into() } else { format!("0x{}", evmrun::to_hex(&call.output)) });
         let sig = route.map(|(_, (_, sig))| sig);
         let refused = if call.output.is_empty() && (sig.is_some() || ran.is_none()) {
@@ -641,7 +666,7 @@ mod tests {
 
     fn calls(arena: Vec<Value>) -> Vec<(Vec<u8>, Option<String>)> {
         let result = json!({"traces": [["Execution", {"arena": arena}]]});
-        failed(&result, &[0x60, 0x01]).into_iter().map(|call| (call.output, call.passes)).collect()
+        failed(&result, &[0x60, 0x01], &["f0".into(), "F1".into()]).into_iter().map(|call| (call.output, call.passes)).collect()
     }
 
     #[test]
@@ -660,5 +685,26 @@ mod tests {
         // Or what the same runtime did in another account, the inner one first.
         assert_eq!(calls(vec![test(&[1, 2, 3]), made("a"), made("c"), frame("a", "CALL", false, "0xcc", &[4]), frame("c", "CALL", false, "0xcc", &[])]),
             [(vec![0xcc], None), (vec![0xcc], Some("c".into()))]);
+    }
+
+    /// The router fails after its facet: where it does is in the facet, and
+    /// what a facet passes on is of the account below that.
+    #[test]
+    fn a_call_that_the_router_sent_on_failed_in_its_facet() {
+        let sent = |ok, output, to: &[usize]| {
+            let mut facet = frame("f1", "DELEGATECALL", ok, output, to);
+            facet["trace"]["steps"] = json!([{"pc": 3, "op": 0x57}]);
+            facet
+        };
+        let found = |output, facet: Value, more: Vec<Value>| {
+            let arena = [vec![frame("test", "CALL", false, "0x", &[1, 2]), frame("a", "CREATE", true, "0x6001ff", &[]), frame("a", "CALL", false, output, &[3]), facet], more].concat();
+            let calls = failed(&json!({"traces": [["Execution", {"arena": arena}]]}), &[0x60, 0x01], &["f0".into(), "F1".into()]);
+            calls.into_iter().map(|c| (c.output, c.facet, c.steps[0].0, c.passes)).collect::<Vec<_>>()
+        };
+
+        assert_eq!(found("0xaa", sent(false, "0xaa", &[]), vec![]), [(vec![0xaa], Some(1), 3, None)]);
+        // A facet returns a byte where the contract reverts with no data.
+        assert_eq!(found("0x", sent(true, "0x00", &[]), vec![]), [(vec![], Some(1), 3, None)]);
+        assert_eq!(found("0xbb", sent(false, "0xbb", &[4]), vec![frame("b", "CALL", false, "0xbb", &[])]), [(vec![0xbb], Some(1), 3, Some("b".into()))]);
     }
 }
