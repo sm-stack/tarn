@@ -76,11 +76,11 @@ struct Rival {
 }
 
 impl Project {
-    /// Whether another set may be tried: the manifest names none and lets the
-    /// build place calls, and there are calls to price by.
+    /// Whether another set may be tried: the manifest names none and
+    /// there are calls to price by.
     pub(super) fn races(&self, fast: bool, prove: bool) -> bool {
-        prove && !fast && !self.allow_oversize && self.build.auto_inline()
-            && self.build.open_frames() && !self.selected().is_empty()
+        prove && !fast && !self.allow_oversize && self.build.open_frames()
+            && !self.selected().is_empty()
     }
 
     /// Try the other set, now that `out/` has a layout with a proof. Gives the
@@ -445,7 +445,6 @@ mod tests {
             ("[build]\nframes = []", false),
             ("[build]\nframes = ['f']", false),
             ("[build]\nsplit = 'auto'\nframes = ['f']", false),
-            ("[build]\ninline = 'never'", false),
         ] {
             let case = "\n[[test]]\nname = 'a'\nargs = [1]\nreturns = [1]";
             let project: Project = toml::from_str(&format!("name = 'example'\n{build}{case}")).unwrap();

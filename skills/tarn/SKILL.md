@@ -98,7 +98,7 @@ Place all top-level keys (`name`, `entry`, `optimizer_runs`, `tarn_path` or
 - **Built-in revm tests (`[[test]]`)**: `tarn init` writes starter `[[test]]` cases (`fn`, `args`, `returns`, `revert`, or `calldata_file`) run by `tarn test` and `tarn test --fuzz N`.
 - **Profile-guided optimization (`[[profile]]`)**: use `[[profile]]` with `calldata_file = "fixtures/....bin"` (and optional `weight`) to drive `tarn build` layout selection and `tarn test --profile`. Without it a build ranks by `[[test]]`. Releases up to `v0.1.0-beta.1` call the table `[[bench]]`.
 - **Foundry tests**: run `tarn build` (writes `.tarn/out/I<Name>.sol` and `.tarn/out/<Name>Deploy.sol`) and test with `forge test` for full unit, differential, and fuzz suites.
-- **Frames**: start without `frames` and `inline`. `tarn build` then also tries the helpers it discovers and takes them only with a proof and where no case gets dearer, so give each method a case. An explicit `frames` list, `[]` too, turns that off: write one where no layout is found or measurements favour it. Do not add `inline = "never"` for gas: it only keeps the optimizer from expanding a frame.
+- **Frames**: start without `frames`. `tarn build` then also tries the helpers it discovers and takes them only with a proof and where no case gets dearer, so give each method a case. An explicit `frames` list, `[]` too, turns that off: write one where no layout is found or measurements favour it. The optimizer expands a frame at a call where that is cheaper; no key turns that off, and a manifest that still has `inline` is refused: remove the line.
 - For contracts exceeding 24,576 B (EIP-170), set `[build] split = "auto"` and mark cold stages `@[internal]`.
 
 ## Do Not

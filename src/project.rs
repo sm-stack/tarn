@@ -609,6 +609,7 @@ impl Project {
                 ("kernel_seconds", limits),
                 ("max_heartbeats", limits),
                 ("bounded_layout", "Every build tries the bounded search of layouts beside the full one and takes the cheapest"),
+                ("inline", "Every build but a --fast one tries to expand frames at their calls and does so where that is cheaper"),
             ];
             match gone.iter().find(|(key, _)| text.contains(&format!("unknown field `{key}`"))) {
                 Some((key, why)) => format!("{key} is no setting any more: remove the line from Tarn.toml. {why}").into(),

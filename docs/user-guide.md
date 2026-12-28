@@ -106,10 +106,10 @@ revert = ""
 
 Run the CLI beside the manifest. Tarn generates a Lake package, compiler
 graph, proof inputs and statements under `.tarn/`. No key of the manifest
-sets the limits of Lean or picks a search for layouts. One that still has
-`kernel_seconds`, `max_heartbeats` or `bounded_layout` is refused: remove the
-line. Omitting `entry` lets the CLI name the generated
-dispatcher `contract.entry`.
+sets the limits of Lean, picks a search for layouts or keeps a frame from being
+expanded. One that still has `kernel_seconds`, `max_heartbeats`,
+`bounded_layout` or `inline` is refused: remove the line. Omitting `entry` lets
+the CLI name the generated dispatcher `contract.entry`.
 
 ### Use Tarn from another repository
 
@@ -848,8 +848,8 @@ frames = ["Sphincs.wots", "Sphincs.forest"]
 ```
 
 This has the same effect as marking each helper with `@[internal]`.
-The optimizer may still inline a frame. Set `inline = "never"` in the
-same section to keep the shared layout. An explicit list replaces discovery.
+The optimizer may still expand a frame at some of its calls where that is
+cheaper. `tarn build --fast` never does. An explicit list replaces discovery.
 Use `frames = []` to rely on source annotations alone.
 
 With `frames = "auto"`, or with no `frames` at all, `tarn build` also tries the
@@ -1139,8 +1139,7 @@ For projects without explicit frames, the optimizer can also share a
 repeated arithmetic helper defined in `src/Main.lean`. For split array
 projects it can inline a leaf in one caller while keeping it shared
 elsewhere. `tarn test --profile` reports gas by linked frame, including
-dispatch and call stubs. Set `inline = "never"` under `[build]` to disable
-the alternative source placements.
+dispatch and call stubs. `tarn build --fast` leaves these alternatives out.
 
 Single-contract candidates must be nonempty and fit the EIP-170 limit of
 24,576 bytes. If none fits, Tarn tries [partitioning](#build-and-deploy-a-bundle),

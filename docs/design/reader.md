@@ -203,8 +203,7 @@ The set is taken only with a proof, where no case costs more (one that reverts
 may cost 16 gas more) and gas and deployment together do not either. Up to four
 layouts are asked for a proof, and none after two that fail at one rule and
 node. A list is an answer, an empty one too: nothing runs beside it. The same
-holds for `--fast`, `--no-verify`, `--allow-oversize`, `inline = "never"` and a
-project with no case.
+holds for `--fast`, `--no-verify`, `--allow-oversize` and a project with no case.
 
 Whatever fails in the set loses that set alone: its export, its search or its
 proof. `costs.json` has the reason under `discarded`, and the outcome is kept, so
