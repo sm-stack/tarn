@@ -6,22 +6,24 @@
    but the vault writes the vault's storage. Whether the token moves the
    balances it says it moved is not covered. -/
 import Statements
-import Tarn.Tx.Rules
-import Tarn.Tx.Frame
 import Tarn.Tx.Reenter
+import Tarn.Tx.Spec.Auto
 
 namespace VaultSpec
 open Tarn hiding dispatch
 open Tarn.Tx
 
-/-! ### Words of the storage -/
+/-! ### What the storage says -/
 
-def managed (s : Own) : Nat := s.slot Vault.managed % W
-def supply (s : Own) : Nat := s.slot Vault.supply % W
+def managed (s : Own) : Nat := (Vault.managed.field.value s).val
+def supply (s : Own) : Nat := (Vault.supply.field.value s).val
 def key (cd : TxCall) (who : Nat) : Nat := hashPair cd who 3
-def sharesAt (cd : TxCall) (s : Own) (who : Nat) : Nat := s.slot (key cd who) % W
-def cap (s : Own) : Nat := Vault.cap.of (s.slot 2 % W)
-def isPaused (s : Own) : Prop := Vault.paused.of (s.slot 2 % W) = 1
+def sharesAt (cd : TxCall) (s : Own) (who : Nat) : Nat := ((Vault.shares.field (key cd who)).value s).val
+def cap (s : Own) : Nat := (Vault.cap.field.value s).val
+def isPaused (s : Own) : Prop := Vault.paused.field.value s = true
+
+/-- `key` is the slot of `shares`. -/
+theorem key_slot (cd : TxCall) (who : Nat) : key cd who = Tx.slot (Vault.shares who) cd := rfl
 
 /-- No two accounts share a slot, and none has a slot of the other fields.
     The model leaves the hash open, so this says of it what Solidity's storage
@@ -29,6 +31,12 @@ def isPaused (s : Own) : Prop := Vault.paused.of (s.slot 2 % W) = 1
 structure Apart (cd : TxCall) : Prop where
   accounts : ∀ a b, a < 2^160 → b < 2^160 → key cd a = key cd b → a = b
   fields : ∀ a, a < 2^160 → 2 < key cd a
+
+theorem Apart.slots {cd : TxCall} (h : Apart cd) {who : Nat} (w : who < 2^160) :
+    [0, 1, 2, key cd who].Pairwise (· ≠ ·) := by
+  have := h.fields who w
+  simp only [tx_apart]
+  tx_close
 
 /-- No call of the token is on its way. -/
 def Open (s : Own) : Prop := s.temp LOCK % W = 0
@@ -88,19 +96,6 @@ structure Called (s t : Own) : Prop where
   closed : Open t
   logs : ∃ added, t.logs = s.logs ++ added
 
-private theorem wp_codeSize {allowed : Allowed} {cd : TxCall} {s : Own} {a : Nat} {k : Nat → Tx (List Nat)}
-    {post : Resolved → Prop} : Run.wp allowed ((codeSize a >>= k) cd s) post ↔
-      ∀ n : Nat, allowed (.codeSize (a % 2^160)) s n → Run.wp allowed (k (n % W) cd s) post := Iff.rfl
-
-private theorem wp_replyWord {allowed : Allowed} {cd : TxCall} {s : Own} {d : List Nat} {off : Nat}
-    {k : U256 → Tx (List Nat)} {post : Resolved → Prop} :
-    Run.wp allowed ((replyWord d off >>= k) cd s) post ↔
-      (off + 32 ≤ d.length → Run.wp allowed (k ⟨replyAt d off,replyAt_lt _ _⟩ cd s) post) ∧
-      (¬ off + 32 ≤ d.length → post .halts) := by
-  rw [Tx.bind_apply]
-  unfold replyWord
-  split <;> simp only [*, forall_const, false_implies, true_and, and_true, not_true_eq_false, not_false_eq_true] <;> rfl
-
 /-- One call of the token, before any continuation. A refusal, however the
     token puts it, undoes the whole call of the vault. -/
 theorem callAsset_wp {cd : TxCall} {s : Own} {asset owner : Address} (own : Deployed cd asset owner)
@@ -114,7 +109,7 @@ theorem callAsset_wp {cd : TxCall} {s : Own} {asset owner : Address} (own : Depl
   have same := token_keeps (by rfl) re
   have left : Called s (((s.tstore LOCK 1).afterCall st added).tstore LOCK 0) :=
     ⟨same.slot,rfl,added,rfl⟩
-  simp only [wp_codeSize, wp_replyWord, live, halts, reverts, goes live _ left, tx_wp]
+  simp only [live, goes live _ left, tx_wp]
 
 /-! ### Deposits, redemptions and rewards -/
 
@@ -161,74 +156,37 @@ structure Rewarded (cd : TxCall) (s : Own) (assets : Nat) (owner : Address) (t :
 
 /-- A deposit that returns did all of this and nothing else, whatever the
     token answered or called. -/
-theorem deposit_result (cd : TxCall) (s : Own) (assets : U256) (receiver asset owner : Address)
-    (own : Deployed cd asset owner) (apart : Apart cd) :
-    Run.wp (Reentered dispatch) ((deposit assets receiver >>= fun x => pure [x.val]) cd s) fun
-      | .returns out t => ∃ n, out = [n] ∧ Deposited cd s assets.val receiver n t
-      | .raw .. | .destroys .. => False
-      | .reverts _ | .halts => True := by
-  have small : key cd receiver.val < W := Nat.mod_lt _ (by decide)
-  have low := apart.fields _ receiver.bound
-  have k0 : key cd receiver.val ≠ 0 ∧ 0 ≠ key cd receiver.val := ⟨by omega,by omega⟩
-  have k1 : key cd receiver.val ≠ 1 ∧ 1 ≠ key cd receiver.val := ⟨by omega,by omega⟩
-  unfold key at small k0 k1
-  simp +contextual only [deposit, whenOpen, OFFSET, Vault.managed.get, Vault.managed.set, Vault.supply.get,
-    Vault.supply.set, Vault.shares.get, Vault.shares.set, Vault.cap.get, Vault.paused.get, Deposit.emit,
-    k0, k1, tx_wp, tx_frame]
-  intro free running _ _ _ _ made s0 fits _ s1 s2
+theorem deposit_result (assets : U256) (receiver asset owner : Address) :
+    Tx.OnSuccess (Reentered dispatch) (fun cd _ => Deployed cd asset owner ∧ Apart cd) (deposit assets receiver)
+      fun cd s out t => Deposited cd s assets.val receiver out.val t := by
+  intro cd s ⟨own,apart⟩
+  have slots := apart.slots receiver.bound
+  tx_spec [-callAsset, OFFSET, key]
   refine callAsset_wp own trivial (fun _ => trivial) fun live t done => ?_
-  obtain ⟨added,logs⟩ := done.logs
-  simp only [live, tx_wp]
-  refine ⟨_,rfl,⟨free,running,fits,rfl,made,?_,?_,?_,fun k lt out => ?_,done.closed,added,?_⟩⟩
-  · exact (done.slot 0 (by decide)).trans (by simp +contextual only [k0, s0, managed, tx_frame])
-  · exact (done.slot 1 (by decide)).trans (by simp +contextual only [k1, s1, supply, tx_frame])
-  · exact (done.slot _ small).trans (by simp only [s2, sharesAt, key, tx_frame])
-  · simp only [key, tx_frame] at out
-    simp +contextual only [done.slot, lt, out, tx_frame]
-  · simp only [logs, tx_frame]
+  obtain ⟨slot,closed,added,logs⟩ := done
+  tx_spec
+  constructor <;> tx_spec [Open, isPaused, managed, supply, cap, sharesAt, key]
 
-theorem redeem_result (cd : TxCall) (s : Own) (shares : U256) (receiver asset owner : Address)
-    (own : Deployed cd asset owner) (apart : Apart cd) :
-    Run.wp (Reentered dispatch) ((redeem shares receiver >>= fun x => pure [x.val]) cd s) fun
-      | .returns out t => ∃ n, out = [n] ∧ Redeemed cd s shares.val receiver n t
-      | .raw .. | .destroys .. => False
-      | .reverts _ | .halts => True := by
-  have small : key cd cd.sender < W := Nat.mod_lt _ (by decide)
-  have low := apart.fields _ (sender_lt cd)
-  have k0 : key cd cd.sender ≠ 0 ∧ 0 ≠ key cd cd.sender := ⟨by omega,by omega⟩
-  have k1 : key cd cd.sender ≠ 1 ∧ 1 ≠ key cd cd.sender := ⟨by omega,by omega⟩
-  unfold key at small k0 k1
-  simp +contextual only [redeem, whenOpen, OFFSET, Vault.managed.get, Vault.managed.set, Vault.supply.get,
-    Vault.supply.set, Vault.shares.get, Vault.shares.set, Redeem.emit, tx_wp, tx_frame]
-  intro free _ held _ _ _ made _ _ s1 s0
+theorem redeem_result (shares : U256) (receiver asset owner : Address) :
+    Tx.OnSuccess (Reentered dispatch) (fun cd _ => Deployed cd asset owner ∧ Apart cd) (redeem shares receiver)
+      fun cd s out t => Redeemed cd s shares.val receiver out.val t := by
+  intro cd s ⟨own,apart⟩
+  have slots := apart.slots (sender_lt cd)
+  tx_spec [-callAsset, OFFSET, key]
   refine callAsset_wp own trivial (fun _ => trivial) fun live t done => ?_
-  obtain ⟨added,logs⟩ := done.logs
-  simp only [live, tx_wp]
-  refine ⟨_,rfl,⟨free,⟨held,s1,s0⟩,rfl,made,?_,?_,?_,fun k lt out => ?_,done.closed,added,?_⟩⟩
-  · exact (done.slot 0 (by decide)).trans (by simp only [managed, tx_frame])
-  · exact (done.slot 1 (by decide)).trans (by simp only [supply, tx_frame])
-  · exact (done.slot _ small).trans (by simp only [k0, k1, sharesAt, key, tx_frame])
-  · simp only [key, tx_frame] at out
-    simp +contextual only [done.slot, lt, out, tx_frame]
-  · simp only [logs, tx_frame]
+  obtain ⟨slot,closed,added,logs⟩ := done
+  tx_spec
+  constructor <;> tx_spec [Open, isPaused, managed, supply, cap, sharesAt, key]
 
-theorem distribute_result (cd : TxCall) (s : Own) (assets : U256) (asset owner : Address)
-    (own : Deployed cd asset owner) :
-    Run.wp (Reentered dispatch) (distribute assets cd s) fun
-      | .returns out t => out = [] ∧ Rewarded cd s assets.val owner t
-      | .raw .. | .destroys .. => False
-      | .reverts _ | .halts => True := by
-  simp +contextual only [distribute, whenOpen, onlyOwner, Config.owner, Run.wp_immutable own, Vault.managed.get,
-    Vault.managed.set, Vault.supply.get, Vault.cap.get, Distributed.emit, tx_wp, tx_frame]
-  intro free who held s0 fits _
+theorem distribute_result (assets : U256) (asset owner : Address) :
+    Tx.OnSuccess (Reentered dispatch) (fun cd _ => Deployed cd asset owner) (distribute assets)
+      fun cd s out t => out = [] ∧ Rewarded cd s assets.val owner t := by
+  intro cd s own
+  tx_spec [-callAsset]
   refine callAsset_wp own trivial (fun _ => trivial) fun live t done => ?_
-  obtain ⟨added,logs⟩ := done.logs
-  simp only [live, tx_wp]
-  refine ⟨free,?_,held,fits,?_,fun k lt out => ?_,done.closed,added,?_⟩
-  · rw [← address_val (sender_lt cd), who]
-  · exact (done.slot 0 (by decide)).trans (by simp only [s0, managed, tx_frame])
-  · simp +contextual only [done.slot, lt, out, tx_frame]
-  · simp only [logs, tx_frame]
+  obtain ⟨slot,closed,added,logs⟩ := done
+  tx_spec
+  constructor <;> tx_spec [Open, managed, supply, cap]
 
 /-! ### What a share is worth -/
 
@@ -315,7 +273,7 @@ private theorem holds {cd : TxCall} (apart : Apart cd) {s t : Own} {who : Nat} (
     ∀ a, a < 2^160 → a ≠ who → sharesAt cd t a = sharesAt cd s a := by
   intro a lt ne
   have low := apart.fields a lt
-  refine rest _ (Nat.mod_lt _ (by decide)) ?_
+  refine rest (key cd a) (Nat.mod_lt _ (by decide)) ?_
   simp only [List.mem_cons, List.not_mem_nil, or_false, not_or]
   exact ⟨by omega,by omega,fun e => ne (apart.accounts a who lt w e)⟩
 
@@ -340,7 +298,7 @@ theorem reward_sound {cd s assets owner t} (apart : Apart cd) (h : Rewarded cd s
   rw [show supply t = supply s from h.others 1 (by decide) (by decide), sound.backed]
   refine (total_same fun a lt => ?_).symm
   have := apart.fields a lt
-  exact h.others _ (Nat.mod_lt _ (by decide)) (by omega)
+  exact h.others (key cd a) (Nat.mod_lt _ (by decide)) (by omega)
 
 /-- A vault that was just created is sound. -/
 theorem fresh_sound {cd : TxCall} {s : Own} (apart : Apart cd) (empty : ∀ k, k < W → k ≠ 2 → s.slot k % W = 0) :
@@ -354,7 +312,7 @@ theorem fresh_sound {cd : TxCall} {s : Own} (apart : Apart cd) (empty : ∀ k, k
   rw [none, ← zero (2^160)]
   refine (total_same fun a lt => ?_).symm
   have := apart.fields a lt
-  exact empty _ (Nat.mod_lt _ (by decide)) (by omega)
+  exact empty (key cd a) (Nat.mod_lt _ (by decide)) (by omega)
 
 /-- What one account holds is part of the supply. -/
 theorem held_le {cd : TxCall} {s : Own} (sound : Sound cd s) {who : Nat} (lt : who < 2^160) :
@@ -380,12 +338,7 @@ theorem deposit_paid (cd : TxCall) (s : Own) (assets : U256) (receiver asset own
       ((deposit assets receiver >>= fun x => pure [x.val]) cd s) fun
       | .reverts _ | .halts => True
       | _ => False := by
-  simp +contextual only [deposit, whenOpen, OFFSET, callAsset, Config.asset, Run.wp_immutable own, Accepted,
-    Vault.managed.get, Vault.managed.set, Vault.supply.get, Vault.supply.set, Vault.shares.get, Vault.shares.set,
-    Vault.cap.get, Vault.paused.get, Deposit.emit, wp_replyWord, tx_wp, tx_frame]
-  intros
-  rename_i no _ _
-  exact fun one => no.2 (congrArg Word256.val one)
+  tx_spec [OFFSET, Accepted]
 
 /-- Shares are never burned for nothing: unless the token accepts the transfer
     of their assets to `receiver`, the redemption reverts. -/
@@ -396,12 +349,7 @@ theorem redeem_paid (cd : TxCall) (s : Own) (shares : U256) (receiver asset owne
       ((redeem shares receiver >>= fun x => pure [x.val]) cd s) fun
       | .reverts _ | .halts => True
       | _ => False := by
-  simp +contextual only [redeem, whenOpen, OFFSET, callAsset, Config.asset, Run.wp_immutable own, Accepted,
-    managed, supply, Vault.managed.get, Vault.managed.set, Vault.supply.get, Vault.supply.set, Vault.shares.get,
-    Vault.shares.set, Redeem.emit, wp_replyWord, tx_wp, tx_frame]
-  intros
-  rename_i no _ _
-  exact fun one => no.2 (congrArg Word256.val one)
+  tx_spec [OFFSET, Accepted, managed, supply]
 
 /-- A token that does what it is asked: a call of it returns the word 1. It may
     call the vault meanwhile. -/
@@ -413,14 +361,12 @@ def Pays : Allowed := fun q s a => Reentered dispatch q s a ∧ match q, a with
 /-- Nothing that the owner does keeps a holder from leaving. In a sound state
     a holder gets out what `redeem_result` says for any part of its shares
     that is worth a unit, paused or not, whatever the cap is. -/
-theorem redeem_open (cd : TxCall) (s : Own) (shares : U256) (receiver asset owner : Address)
-    (own : Deployed cd asset owner) (sound : Sound cd s) (small : managed s < 2^120)
-    (free : Open s) (live : cd.static = false) (to : receiver ≠ 0)
-    (holds : shares.val ≤ sharesAt cd s cd.sender)
-    (worth : supply s + 1000 ≤ shares.val * (managed s + 1)) :
-    Run.wp Pays ((redeem shares receiver >>= fun x => pure [x.val]) cd s) fun
-      | .returns .. => True
-      | _ => False := by
+theorem redeem_open (shares : U256) (receiver asset owner : Address) (to : receiver ≠ 0) :
+    Tx.Succeeds Pays (fun cd s => Deployed cd asset owner ∧ Sound cd s ∧ managed s < 2^120 ∧ Open s ∧
+        cd.static = false ∧ shares.val ≤ sharesAt cd s cd.sender ∧
+        supply s + 1000 ≤ shares.val * (managed s + 1))
+      (redeem shares receiver) fun _ _ _ _ => True := by
+  intro cd s ⟨own,sound,small,free,live,holds,worth⟩
   have all : shares.val ≤ supply s := Nat.le_trans holds (held_le sound (sender_lt cd))
   have price := sound.priced
   have a0 : managed s + 1 < W := by have : 2^120 + 1 < W := by decide
@@ -433,26 +379,19 @@ theorem redeem_open (cd : TxCall) (s : Own) (shares : U256) (receiver asset owne
   have a4 : shares.val * (managed s + 1) / (supply s + 1000) ≤ managed s :=
     Nat.le_of_lt_succ ((Nat.div_lt_iff_lt_mul (by omega)).mpr
       (by rw [Nat.mul_comm]; exact Nat.mul_lt_mul_of_pos_left (by omega) (Nat.succ_pos _)))
-  unfold Open at free
-  simp only [managed, supply, sharesAt, key] at a0 a1 a2 a3 a4 all holds
-  simp +contextual only [redeem, whenOpen, OFFSET, callAsset, Config.asset, Run.wp_immutable own, Pays,
-    Vault.managed.get, Vault.managed.set, Vault.supply.get, Vault.supply.set, Vault.shares.get, Vault.shares.set,
-    Redeem.emit, wp_replyWord, free, live, to, a0, a1, a2, a4, all, holds, tx_wp, tx_frame]
-  exact ⟨fun _ _ _ _ => ⟨fun _ _ _ _ _ no => no rfl,fun no => no a3⟩,fun no => no holds⟩
+  tx_spec [OFFSET, Open, Pays, managed, supply, sharesAt, key]
 
 /-- A cap has 120 bits. -/
 theorem cap_lt (s : Own) : cap s < 2^120 := field_lt (by decide)
 
 /-- Nor is a deposit refused without a reason: one that is worth a share, by
     anyone, goes in while deposits are open and it stays under the cap. -/
-theorem deposit_open (cd : TxCall) (s : Own) (assets : U256) (receiver asset owner : Address)
-    (own : Deployed cd asset owner) (apart : Apart cd) (sound : Sound cd s)
-    (free : Open s) (running : ¬ isPaused s) (live : cd.static = false) (to : receiver ≠ 0)
-    (capped : managed s + assets.val ≤ cap s)
-    (worth : managed s + 1 ≤ assets.val * (supply s + 1000)) :
-    Run.wp Pays ((deposit assets receiver >>= fun x => pure [x.val]) cd s) fun
-      | .returns .. => True
-      | _ => False := by
+theorem deposit_open (assets : U256) (receiver asset owner : Address) (to : receiver ≠ 0) :
+    Tx.Succeeds Pays (fun cd s => Deployed cd asset owner ∧ Apart cd ∧ Sound cd s ∧ Open s ∧ ¬ isPaused s ∧
+        cd.static = false ∧ managed s + assets.val ≤ cap s ∧ managed s + 1 ≤ assets.val * (supply s + 1000))
+      (deposit assets receiver) fun _ _ _ _ => True := by
+  intro cd s ⟨own,apart,sound,free,running,live,capped,worth⟩
+  have slots := apart.slots receiver.bound
   have small := cap_lt s
   have price := sound.priced
   have held := held_le sound receiver.bound
@@ -468,58 +407,36 @@ theorem deposit_open (cd : TxCall) (s : Own) (assets : U256) (receiver asset own
   have a6 : managed s + assets.val < W := by omega
   have a7 : supply s + assets.val * (supply s + 1000) / (managed s + 1) < W := by omega
   have a8 : sharesAt cd s receiver.val + assets.val * (supply s + 1000) / (managed s + 1) < W := by omega
-  have low := apart.fields _ receiver.bound
-  have k0 : key cd receiver.val ≠ 0 := by omega
-  have k1 : key cd receiver.val ≠ 1 := by omega
-  unfold Open at free
-  unfold isPaused at running
-  simp only [managed, supply, sharesAt, key, cap] at a0 a1 a3 a5 a6 a7 a8 k0 k1 capped
-  simp +contextual only [deposit, whenOpen, OFFSET, callAsset, Config.asset, Run.wp_immutable own, Pays,
-    Vault.managed.get, Vault.managed.set, Vault.supply.get, Vault.supply.set, Vault.shares.get, Vault.shares.set,
-    Vault.cap.get, Vault.paused.get, Deposit.emit, wp_replyWord, free, running, live, to, k0, k1, a0, a1, a5, a6, a7,
-    a8, tx_wp, tx_frame]
-  exact fun _ _ _ => ⟨fun _ _ => ⟨fun _ _ _ _ _ no => no rfl,fun no => no capped⟩,fun no => no a3⟩
+  tx_spec [OFFSET, Open, isPaused, Pays, managed, supply, cap, sharesAt, key]
 
 /-- The same of a reward by the owner, once somebody holds shares. -/
-theorem distribute_open (cd : TxCall) (s : Own) (assets : U256) (asset owner : Address)
-    (own : Deployed cd asset owner) (free : Open s) (live : cd.static = false) (byOwner : cd.sender = owner.val)
-    (held : 0 < supply s) (capped : managed s + assets.val ≤ cap s) :
-    Run.wp Pays (distribute assets cd s) fun
-      | .returns .. => True
-      | _ => False := by
+theorem distribute_open (assets : U256) (asset owner : Address) :
+    Tx.Succeeds Pays (fun cd s => Deployed cd asset owner ∧ Open s ∧ cd.static = false ∧ cd.sender = owner.val ∧
+        0 < supply s ∧ managed s + assets.val ≤ cap s)
+      (distribute assets) fun _ _ _ _ => True := by
+  intro cd s ⟨own,free,live,byOwner,held,capped⟩
   have small := cap_lt s
   have fits : managed s + assets.val < W := by have : 2^120 < W := by decide
                                                omega
-  unfold Open at free
-  have same : Address.ofWord cd.sender = owner := by
-    rw [byOwner]; exact address_same owner
-  simp only [managed, supply, cap] at held capped fits
-  simp +contextual only [distribute, whenOpen, onlyOwner, Config.owner, callAsset, Config.asset, Run.wp_immutable own,
-    Pays, Vault.managed.get, Vault.managed.set, Vault.supply.get, Vault.cap.get, Distributed.emit, wp_replyWord,
-    free, live, same, fits, tx_wp, tx_frame]
-  exact ⟨fun _ _ => ⟨fun _ _ _ _ _ no => no rfl,fun no => no capped⟩,fun no => no held⟩
+  tx_spec [Open, Pays, managed, supply, cap]
 
 /-! ### The owner -/
 
 /-- Nobody else sets the cap, pauses deposits or adds a reward. -/
-theorem owner_only (allowed : Allowed) (cd : TxCall) (s : Own) (asset owner : Address)
-    (own : Deployed cd asset owner) (free : Open s) (other : cd.sender ≠ owner.val) :
-    let refused := fun x => x = Resolved.reverts (NotOwner (Address.ofWord cd.sender))
-    (∀ c, Run.wp allowed (setCap c cd s) refused) ∧ (∀ on, Run.wp allowed (setPaused on cd s) refused) ∧
-    ∀ n, Run.wp allowed (distribute n cd s) refused := by
-  have ne : ¬ Address.ofWord cd.sender = owner := fun e => other (by rw [← e, address_val (sender_lt cd)])
-  unfold Open at free
-  simp only [setCap, setPaused, distribute, whenOpen, onlyOwner, Config.owner, Run.wp_immutable own, free, ne,
-    tx_wp, tx_frame]
+theorem owner_only (allowed : Allowed) (asset owner : Address) :
+    let other := fun cd s => Deployed cd asset owner ∧ Open s ∧ cd.sender ≠ owner.val
+    let refused := fun (cd : TxCall) (_ : Own) => NotOwner (Address.ofWord cd.sender)
+    (∀ c, Tx.RevertsWith allowed other (setCap c) refused) ∧
+    (∀ on, Tx.RevertsWith allowed other (setPaused on) refused) ∧
+    ∀ n, Tx.RevertsWith allowed other (distribute n) refused := by
+  refine ⟨fun _ => ?_,fun _ => ?_,fun _ => ?_⟩ <;> tx_spec [Open]
 
 /-- The two settings change slot 2 and nothing that a holder owns. -/
-theorem settings_keep (cd : TxCall) (s : Own) :
-    let kept := Leaves fun t => ∀ k, k ≠ 2 → t.slot k = s.slot k
-    (∀ c asset owner, Deployed cd asset owner → Run.wp (fun _ _ _ => True) (setCap c cd s) kept) ∧
-    (∀ on asset owner, Deployed cd asset owner → Run.wp (fun _ _ _ => True) (setPaused on cd s) kept) := by
-  refine ⟨fun c asset owner own => ?_,fun on asset owner own => ?_⟩ <;>
-  simp +contextual only [setCap, setPaused, whenOpen, onlyOwner, Config.owner, Run.wp_immutable own, Vault.cap.set,
-    Vault.paused.set, CapSet.emit, PausedSet.emit, tx_wp, tx_frame]
+theorem settings_keep (asset owner : Address) :
+    let kept := fun (_ : TxCall) (s : Own) (_ : List Nat) (t : Own) => ∀ k, k ≠ 2 → t.slot k = s.slot k
+    (∀ c, Tx.OnSuccess .any (fun cd _ => Deployed cd asset owner) (setCap c) kept) ∧
+    ∀ on, Tx.OnSuccess .any (fun cd _ => Deployed cd asset owner) (setPaused on) kept := by
+  refine ⟨fun _ => ?_,fun _ => ?_⟩ <;> tx_spec
 
 /-! ### Of the deployed code -/
 
@@ -535,33 +452,31 @@ structure CallOf (cd : TxCall) (selector : Nat) : Prop where
 theorem runtime_deposit (cd : TxCall) (s : Own) (asset owner : Address) (own : Deployed cd asset owner)
     (apart : Apart cd) (h : CallOf cd 0x6e553f65) :
     ∃ r, Runs cd s (Verified.code ++ wordsBytes [asset.val, owner.val]) r ∧ r.wp (Reentered dispatch) fun
-      | .returns out t => ∃ n, out = [n] ∧ Deposited cd s (cd.toCall 4) (Address.ofWord (cd.toCall 36)) n t
-      | .raw .. | .destroys .. => False
-      | .reverts _ | .halts => True := by
-  refine ⟨_,Verified.bytecode _ rfl cd s own,?_⟩
-  rw [show dispatch cd s = _ from External.dispatch_hit (m := dispatch.methods[7]) dispatch.distinct
-    (List.getElem_mem _) h.selected (.inr h.free) h.size
-    (f := deposit (Word256.read cd.toCall 4) (Address.ofWord (cd.toCall 36)) >>= fun x => pure [x.val]) (by
-      change (Prelude.checkedAddress (cd.toCall 36)).bind _ = _
-      rw [External.checked_address h.address]
-      rfl)]
-  exact deposit_result cd s _ _ asset owner own apart
+      | .returns out t => ∃ n : U256, out = [n.val] ∧
+          Deposited cd s (cd.toCall 4) (Address.ofWord (cd.toCall 36)) n.val t
+      | .reverts _ | .halts => True
+      | .raw .. | .destroys .. => False :=
+  (deposit_result (Word256.read cd.toCall 4) (Address.ofWord (cd.toCall 36)) asset owner).runs (fun n => [n.val])
+    (Verified.bytecode _ rfl cd s own) (External.dispatch_hit (m := dispatch.methods[7]) dispatch.distinct
+      (List.getElem_mem _) h.selected (.inr h.free) h.size (by
+        change (Prelude.checkedAddress (cd.toCall 36)).bind _ = _
+        rw [External.checked_address h.address]
+        rfl)) ⟨own,apart⟩
 
 /-- The code of the account, called with `redeem(uint256,address)`. -/
 theorem runtime_redeem (cd : TxCall) (s : Own) (asset owner : Address) (own : Deployed cd asset owner)
     (apart : Apart cd) (h : CallOf cd 0x7bde82f2) :
     ∃ r, Runs cd s (Verified.code ++ wordsBytes [asset.val, owner.val]) r ∧ r.wp (Reentered dispatch) fun
-      | .returns out t => ∃ n, out = [n] ∧ Redeemed cd s (cd.toCall 4) (Address.ofWord (cd.toCall 36)) n t
-      | .raw .. | .destroys .. => False
-      | .reverts _ | .halts => True := by
-  refine ⟨_,Verified.bytecode _ rfl cd s own,?_⟩
-  rw [show dispatch cd s = _ from External.dispatch_hit (m := dispatch.methods[8]) dispatch.distinct
-    (List.getElem_mem _) h.selected (.inr h.free) h.size
-    (f := redeem (Word256.read cd.toCall 4) (Address.ofWord (cd.toCall 36)) >>= fun x => pure [x.val]) (by
-      change (Prelude.checkedAddress (cd.toCall 36)).bind _ = _
-      rw [External.checked_address h.address]
-      rfl)]
-  exact redeem_result cd s _ _ asset owner own apart
+      | .returns out t => ∃ n : U256, out = [n.val] ∧
+          Redeemed cd s (cd.toCall 4) (Address.ofWord (cd.toCall 36)) n.val t
+      | .reverts _ | .halts => True
+      | .raw .. | .destroys .. => False :=
+  (redeem_result (Word256.read cd.toCall 4) (Address.ofWord (cd.toCall 36)) asset owner).runs (fun n => [n.val])
+    (Verified.bytecode _ rfl cd s own) (External.dispatch_hit (m := dispatch.methods[8]) dispatch.distinct
+      (List.getElem_mem _) h.selected (.inr h.free) h.size (by
+        change (Prelude.checkedAddress (cd.toCall 36)).bind _ = _
+        rw [External.checked_address h.address]
+        rfl)) ⟨own,apart⟩
 
 private theorem codeBytes : ∀ b ∈ Verified.code, b < 256 := by decide +kernel
 
@@ -595,7 +510,7 @@ theorem runtime_create (cd : TxCall) (s : Own) (asset owner : Address) (limit : 
       rfl
     rw [eq]
     exact returned_deploy codeBytes _ _ _
-  · simp only [cap, set, ll, tx_frame]
+  · simp only [cap, set, ll, tx_field, tx_frame]
 
 /-! No other axiom in any of it. -/
 
