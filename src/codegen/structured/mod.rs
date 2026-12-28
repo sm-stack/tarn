@@ -90,7 +90,7 @@ use peephole::{stage_calls, cascade_arms};
 mod dispatch;
 mod moves;
 pub(super) use moves::restore_order;
-use moves::{finish_spills, cycle_order, turned, pinned, early_literals, compact_moves, instructions, revert_gas, stop_alone};
+use moves::{dug_out, finish_spills, cycle_order, turned, pinned, early_literals, compact_moves, instructions, revert_gas, stop_alone};
 mod stack;
 mod guards;
 mod loops;
@@ -1053,6 +1053,10 @@ struct Emitter<'a> {
     /// The ways out of their turns, each with what it keeps beside the words
     /// of the head, and where what follows each such loop starts.
     quits: BTreeMap<usize, Vec<u32>>,
+    /// The options and each of `forms`, for a stretch that goes through memory.
+    mended: &'a [Options],
+    /// The words of the call that `Options::mends` has loaded at each read.
+    reloaded: HashSet<u32>,
     /// Whether `Options::sweep` is for what is laid out now.
     sweeps: bool,
     /// Which operations read each word of an ordered frame (`turns::readers`).
@@ -1429,21 +1433,35 @@ thread_local! {
 }
 
 /// The layout again with `Options::sweep`, for the arms alone that have none
-/// without it, and for the whole frame where that is not enough. With it, what
-/// was laid out so.
-fn swept(opt: &Options, emit: impl Fn(&Options) -> Result<Structured, LayoutError>) -> Result<(Structured, String), LayoutError> {
-    let mut arms = 0u128;
-    while let Some(k) = IN_ARM.take().filter(|&k| k < crate::codegen::ARMS && arms >> k & 1 == 0) {
-        arms |= 1 << k;
-        match emit(&Options { sweep_arms: arms, ..*opt }) {
-            Err(LayoutError::StackDepth(_) | LayoutError::JoinDivergence(_)) => {}
-            done => return done.map(|built| {
-                let arms: Vec<String> = (0..crate::codegen::ARMS).filter(|k| arms >> k & 1 != 0).map(|k| k.to_string()).collect();
-                (built, format!("in arm {}", arms.join(", ")))
-            }),
-        }
+/// without it, and for the whole frame where that is not enough. Then the same
+/// with `Options::mends`, for an `ordered` frame, in a search as narrow as that
+/// with every word through memory. With it, what was laid out so.
+fn swept(opt: &Options, ordered: bool, emit: impl Fn(&Options) -> Result<Structured, LayoutError>) -> Result<(Structured, String), LayoutError> {
+    fn failed<T>(built: &Result<T, LayoutError>) -> bool {
+        matches!(built, Err(LayoutError::StackDepth(_) | LayoutError::JoinDivergence(_)))
     }
-    emit(&Options { sweep: true, ..*opt }).map(|built| (built, "in the whole frame".into()))
+    let mut arms = 0u128;
+    let mut whole = Err(LayoutError::StackDepth("nothing tried".into()));
+    for mends in [false, true].into_iter().take(1 + usize::from(ordered)) {
+        let opt = &if mends { Options { beam: opt.beam.min(3), shapes: false, ..*opt } } else { *opt };
+        let how = if mends { ", the deepest words through memory" } else { "" };
+        let mut again = mends && arms != 0;
+        loop {
+            if !again {
+                let Some(k) = IN_ARM.take().filter(|&k| k < crate::codegen::ARMS && arms >> k & 1 == 0) else { break };
+                arms |= 1 << k;
+            }
+            again = false;
+            IN_ARM.set(None);
+            let built = emit(&Options { sweep_arms: arms, mends, ..*opt });
+            if failed(&built) { continue; }
+            let arms: Vec<String> = (0..crate::codegen::ARMS).filter(|k| arms >> k & 1 != 0).map(|k| k.to_string()).collect();
+            return built.map(|built| (built, format!("in arm {}{how}", arms.join(", "))));
+        }
+        whole = emit(&Options { sweep: true, mends, ..*opt }).map(|built| (built, format!("in the whole frame{how}")));
+        if !failed(&whole) { break; }
+    }
+    whole
 }
 
 fn emit_unlinked(low: &Lowered, places: &Places, opt: &Options, base: usize) -> Result<Structured, String> {
@@ -1482,7 +1500,7 @@ fn emit_unlinked(low: &Lowered, places: &Places, opt: &Options, base: usize) -> 
             // An explicit initial limit is just another candidate. The
             // recovery trials also enable deep operands and bounded joins.
             if !arrays && opt.places == 0 {
-                if let Ok((mut built, place)) = swept(opt, emit) {
+                if let Ok((mut built, place)) = swept(opt, any_op(low, &|op| matches!(op, LOp::Effect(..))), emit) {
                     built.notes.push(format!("dead words dropped early {place} after {why}"));
                     return Ok(built);
                 }

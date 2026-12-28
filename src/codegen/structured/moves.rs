@@ -42,6 +42,55 @@ pub(super) fn finish_spills(state: &mut State, stack: &mut Vec<u32>, bytes: &mut
     Ok(())
 }
 
+/// The moves from `start` to `target`, with only so many words off the top in
+/// memory, at slots from `base`, that a SWAP reaches the deepest word out of
+/// place. The rest is put in place by SWAPs, and those words come back in the
+/// order of `target`. With the moves, what they cost and how many slots.
+/// None where `target` has a word twice or one that `start` does not have.
+pub(super) fn dug_out(start: &[u32], target: &[u32], base: usize) -> Option<(u32, Vec<u8>, usize)> {
+    let within = |words: &[u32], v: u32| words.iter().position(|&x| x == v);
+    if target.iter().enumerate().any(|(i, &v)| v & IMM != 0 || target[..i].contains(&v) || !start.contains(&v)) { return None; }
+    let keep = start.iter().zip(target).take_while(|(x, y)| x == y).count();
+    let (mut stack, mut aside) = (start.to_vec(), Vec::<u32>::new());
+    let (mut bytes, mut cost) = (Vec::new(), 0);
+    let access = |slot: usize, code: u8, bytes: &mut Vec<u8>| {
+        let push = push_bytes(U256::from(MemoryMap::slot(base, slot)));
+        let gas = if push[0] == 0x5f { 5 } else { 6 };
+        bytes.extend(push);
+        bytes.push(code);
+        gas
+    };
+    // Takes the word on top away: nothing asks for it, or it waits in memory.
+    let clear = |stack: &mut Vec<u32>, aside: &mut Vec<u32>, bytes: &mut Vec<u8>| {
+        let v = stack.pop().expect("a word on top");
+        if !target.contains(&v) || stack.contains(&v) || aside.contains(&v) {
+            bytes.push(0x50);
+            return 2;
+        }
+        aside.push(v);
+        access(aside.len() - 1, 0x52, bytes)
+    };
+    for (to, &v) in target.iter().enumerate().skip(keep) {
+        while stack.len() > to + 17 { cost += clear(&mut stack, &mut aside, &mut bytes); }
+        if stack.get(to) == Some(&v) { continue; }
+        if within(&stack[to..], v).is_none() {
+            if stack.len() == to + 17 { cost += clear(&mut stack, &mut aside, &mut bytes); }
+            cost += access(within(&aside, v)?, 0x51, &mut bytes);
+            stack.push(v);
+        }
+        let at = to + within(&stack[to..], v)?;
+        for at in [at, to] {
+            let top = stack.len() - 1;
+            if at == top { continue; }
+            stack.swap(at, top);
+            bytes.push(0x8f + (top - at) as u8);
+            cost += 3;
+        }
+    }
+    while stack.len() > target.len() { stack.pop(); bytes.push(0x50); cost += 2; }
+    (stack == target).then_some((cost, bytes, aside.len()))
+}
+
 /// After reloading live slots in a turn, its permutation can exceed
 /// the bounded search. Put each slot in place via the top of the stack.
 pub(in crate::codegen) fn restore_order(stack: &[u32], target: &[u32]) -> Option<(Vec<u32>, u32, Vec<u8>)> {

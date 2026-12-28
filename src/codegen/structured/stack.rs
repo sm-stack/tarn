@@ -1,5 +1,12 @@
 use super::*;
 
+/// The highest stack that `Options::mends` is for. Above it most of the code
+/// would only move words. That comes first by a schedule that does not keep the
+/// words few, and `Options::pressure` is then the one to try.
+fn mended(opt: &Options) -> usize {
+    17 * if opt.pressure { 3 } else { 2 }
+}
+
 impl<'a> Emitter<'a> {
     pub(super) fn label(&mut self) -> usize {
         self.labels.push(usize::MAX);
@@ -289,9 +296,33 @@ impl<'a> Emitter<'a> {
         Ok(())
     }
 
+    /// What `find` gives, and where the stack of `height` words has no
+    /// arrangement for it, what it gives by way of memory (`Options::mends`).
+    fn or_by_memory<T>(&mut self, height: usize, find: impl Fn(&mut Self) -> Result<T, LayoutError>) -> Result<T, LayoutError> {
+        let found = find(self);
+        if !self.opt.mends || self.local || height > mended(self.opt) || !matches!(found, Err(LayoutError::StackDepth(_))) { return found; }
+        let form = self.forms.iter().position(|form| std::ptr::eq(form, self.opt)).map_or(0, |i| i + 1);
+        let opt = std::mem::replace(&mut self.opt, &self.mended[form]);
+        self.local = true;
+        let found = find(self);
+        (self.opt, self.local) = (opt, false);
+        found
+    }
+
     /// Only dominating segments may use the reserved parking window.
     /// Arm-local spills and back edges must restore the agreed layout.
     pub(super) fn segment(&mut self, ops: &[Op], at: &mut LiveState, need: &mut Vec<u32>, tidy: bool, spill_base: usize) -> Result<Vec<State>, LayoutError> {
+        let (from, all) = (at.clone(), need.clone());
+        let (beam, left, ahead) = self.or_by_memory(at.stack.len(), |e| {
+            let (mut at, mut need) = (from.clone(), all.clone());
+            let beam = e.stretch(ops, &mut at, &mut need, tidy, spill_base)?;
+            Ok((beam, at, need))
+        })?;
+        (*at, *need) = (left, ahead);
+        Ok(beam)
+    }
+
+    fn stretch(&mut self, ops: &[Op], at: &mut LiveState, need: &mut Vec<u32>, tidy: bool, spill_base: usize) -> Result<Vec<State>, LayoutError> {
         self.check_fresh(ops, at, need)?;
         if self.sweeps {
             let here = ops.iter().flat_map(|op| op.values().chain(op.result)).filter(|&v| (v as usize) < self.read_at.len()).max().unwrap_or(0);
@@ -335,7 +366,7 @@ impl<'a> Emitter<'a> {
             // The prefix below every operand is already parked. Evicting
             // and restoring it on every branch would cost two memory
             // operations per live slot even for a one-word test.
-            let limit = if opt.max_moves < 4 { stack.len() } else { self.under };
+            let limit = if opt.max_moves < 4 || opt.mends { stack.len() } else { self.under };
             let n = stack.iter().take(limit).take_while(|&&v|
                 !ops.iter().any(|op| op.values().any(|x| x == v))).count();
             stack.drain(..n).collect::<Vec<_>>()
@@ -544,6 +575,7 @@ impl<'a> Emitter<'a> {
         if ops.is_empty() {
             return self.settle(at, need, done, toward);
         }
+        let (from, all) = (at.clone(), need.clone());
         let beam = self.segment(ops, &mut at, need, false, self.opt.kept_from)?;
         // The cheapest before goes first and stays unless another is cheaper there.
         let first = beam.iter().min_by_key(|s| s.cost).ok_or_else(|| LayoutError::StackDepth("empty segment schedule".into()))?;
@@ -578,6 +610,11 @@ impl<'a> Emitter<'a> {
                     self.mem_top = self.mem_top.max(state.stack.len() as u16);
                 }
             }
+        }
+        if best.is_none() && self.opt.mends && !self.local {
+            *need = all;
+            let at = self.run(ops, from, need)?;
+            return self.settle(at, need, done, toward);
         }
         let (cost, state, stack, moves) = best.ok_or_else(|| LayoutError::StackDepth("no swaps and pops reach the required stack after a segment".into()))?;
         (at.mem, self.mem_top) = (state.mem.clone(), self.mem_top.max(state.top));
@@ -653,23 +690,29 @@ impl<'a> Emitter<'a> {
 
     /// Swaps and pops from `at` to a layout `done` accepts.
     pub(super) fn settle(&mut self, at: LiveState, need: &[u32], done: impl Fn(&[u32]) -> bool, toward: Option<&[u32]>) -> Result<LiveState, LayoutError> {
-        let (stack, cost, bytes) = self.dropping_first(&at.stack, need, &done, toward).or_else(|| {
-            if self.opt.places == 0 || !at.mem.is_empty() { return None; }
-            let target = toward.map(Vec::from).unwrap_or_else(|| at.stack.iter().enumerate()
-                .filter_map(|(i,&v)| (v & IMM == 0 && need[v as usize] > 0 && !at.stack[..i].contains(&v)).then_some(v)).collect());
-            if !done(&target) { return None; }
-            let (cost, bytes) = self.restack(&at.stack, target.iter().copied(), &[], &[])?;
-            self.mem_top = self.mem_top.max(at.stack.len() as u16);
-            Some((target, cost, bytes))
-        }).or_else(|| {
-            // The search has a limit. The layout may still be one permutation away.
-            turned(&at.stack, need, toward?).filter(|(stack, ..)| done(stack))
-        }).ok_or_else(|| LayoutError::StackDepth(format!("no swaps and pops reach the required layout from {} slots (local {}, body {}, target {:?})", at.stack.len(), self.local, self.in_body, toward.map(|v| v.len()))))?;
+        let (stack, cost, bytes) = self.or_by_memory(at.stack.len(), |e| e.way(&at, need, &done, toward))?;
         self.steps += instructions(&bytes);
         self.code.extend(bytes);
         let next = LiveState { stack, cost: at.cost + cost, ..at };
         next.debug_assert_invariants();
         Ok(next)
+    }
+
+    fn way(&mut self, at: &LiveState, need: &[u32], done: &dyn Fn(&[u32]) -> bool, toward: Option<&[u32]>) -> Result<(Vec<u32>, u32, Vec<u8>), LayoutError> {
+        self.dropping_first(&at.stack, need, &done, toward).or_else(|| {
+            if self.opt.places == 0 || !at.mem.is_empty() { return None; }
+            let target = toward.map(Vec::from).unwrap_or_else(|| at.stack.iter().enumerate()
+                .filter_map(|(i,&v)| (v & IMM == 0 && need[v as usize] > 0 && !at.stack[..i].contains(&v)).then_some(v)).collect());
+            if !done(&target) { return None; }
+            let whole = self.restack(&at.stack, target.iter().copied(), &[], &[]).map(|(cost, bytes)| (cost, bytes, at.stack.len()));
+            let part = if self.opt.mends { dug_out(&at.stack, &target, self.opt.kept_from) } else { None };
+            let (cost, bytes, slots) = whole.into_iter().chain(part).min_by_key(|(cost, bytes, _)| (*cost, bytes.len()))?;
+            self.mem_top = self.mem_top.max(slots as u16);
+            Some((target, cost, bytes))
+        }).or_else(|| {
+            // The search has a limit. The layout may still be one permutation away.
+            turned(&at.stack, need, toward?).filter(|(stack, ..)| done(stack))
+        }).ok_or_else(|| LayoutError::StackDepth(format!("no swaps and pops reach the required layout from {} slots (local {}, body {}, target {:?})", at.stack.len(), self.local, self.in_body, toward.map(|v| v.len()))))
     }
 
     /// `settle`; but where arrays are kept, the length of one no test
@@ -684,7 +727,7 @@ impl<'a> Emitter<'a> {
     /// dropped toward it (`cleared_toward`), and the cheaper of the two
     /// is kept.
     pub(super) fn dropping_first(&self, start: &[u32], need: &[u32], done: &impl Fn(&[u32]) -> bool, toward: Option<&[u32]>) -> Option<(Vec<u32>, u32, Vec<u8>)> {
-        let bounded = self.opt.bounded_joins && start.len() > 7;
+        let bounded = self.opt.bounded_joins && start.len() > 7 || self.opt.mends && start.len() > 17;
         if self.local || bounded {
             let (clean, spent, mut code) = cleared(start, need);
             if done(&clean) { return Some((clean, spent, code)); }
