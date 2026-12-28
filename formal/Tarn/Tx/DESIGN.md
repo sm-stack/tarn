@@ -100,7 +100,7 @@ frame's ancestor lookup and `View.selfbalance` includes incoming value.
 | Errors | `error!` with `throw` or `require!`, claimed by `RevertsWhen` and its payload | `error!` with `throw` or `Core.req`, claimed in `post`, which ranges over `Resolved`: `reverts`, `halts`, `raw` and `destroys` |
 | Assumed of the world | Hash, precompiles and `codeAt` in `cd.chain` | The same, the `allowed` answers and any `Pairwise` slots in the statement |
 | Axioms of a user's claim | `Classical.choice` comes in with `Std.WP` | None beyond `[propext, Quot.sound]` without `Triples` |
-| Audit | `tarn audit`, 29 pins | `tarn audit`, 89 pins, and the import closure of Main |
+| Audit | `tarn audit`, 29 pins | `tarn audit`, 90 pins, and the import closure of Main |
 | Reading list | `tarn audit --claim Main.f`, `Spec.f` or `Statements.Verified.bytecode` | `tarn audit --claim Spec.f`, `Statements.Verified.bytecode` or `Statements.Created.bytecode` |
 
 ### What a claim says and rests on
@@ -636,14 +636,14 @@ are checked U256 actions. Both arithmetic failures revert with the full
 6. From the fixture's Lake package, `tarn audit --tx dispatch Witness.hex --raw-entry`
    checks the literal and compiled runtime, kernel type, transitive proof
    dependencies and fresh replay. It reports the 29 stateless pins and
-   60 additional SHA-256 pins for the kernel language, checked
+   61 additional SHA-256 pins for the kernel language, checked
    surface, stateful semantics and simulation proofs. The reviewed
    [pins](../../../src/project/pins.rs) are independent of the project
    being audited. The files that a statement reads, `Tx/Actions`,
    `Tx/External`, `Tx/Calls`, `Tx/Answers`, `Tx/Run`, `Tx/ImageDef`,
    `Tx/Recover`, `Tx/Query`, `Tx/Signed`, and `Tx/Ghost`, which only a Spec
-   reads, are scanned for prohibited tokens too, and `Tx/Field` and `Tx/Std`
-   for syntax, instances and attributes besides.
+   reads, are scanned for prohibited tokens too, and `Tx/Field`, `Tx/Place` and
+   `Tx/Std` for syntax, instances and attributes besides.
    `Tx/Immutable` and `Tx/Constructor` contain `elab` and are pinned only. The dispatch closure requires pins even for proof
    modules defining instances or local macros. Audit scans every project
    Lean module outside .lake, rejects reserved roots and checks selectors,
@@ -1065,8 +1065,47 @@ struct among its arguments taken apart.
 `event!` and `error!` take a struct where a word is not indexed, and write its
 members. A `U8` to `U248` member is a `U256`, so a value that the source made is
 tested where an event or a call of `interface!` writes it. An `error!` is a list
-of words and has no place for a test: it takes no such member. A member that is dynamic, a struct or an array is refused by the
-macro, and so is a signature whose tuple has other members than the struct.
+of words and has no place for a test: it takes no such member. A signature whose
+tuple has other members than the struct is refused.
+
+### Structs with lists and lists of structs
+
+A struct with another member, `bytes`, a list or a struct, is a `Place`:
+`abi_struct! Order { maker : Address, items : CallArray Item, note : CallBytes }`
+defines `Order.abi`, the list of the types of its members, `Order` as
+`Place (.tuple Order.abi)`, and for each member a function that reads it:
+
+    def Order.items (p : Order) : View (Places Item.abi) := Place.member p 1
+
+[Place](Place.lean) is what these mean, in ordinary definitions with no syntax.
+A place is a byte of the calldata and, for a list and for bytes, a length.
+`member k` and `item i` go to a part, through the decoder of `External` where the
+head has an offset. A struct of words has `Item.id.getAt` as well, for a place
+of one inside another type. A parameter of the table is `Scalar.tuple Order.abi`
+or `Scalar.array (.tuple Order.abi)`.
+
+- Decoding is lazy. `tx_dispatch` tests the offset of the argument and that the
+  head of its struct, or the heads of all elements, lie in the calldata. A part
+  is tested when the method reads it, and what no method reads is not looked
+  at. solc tests the same when a `calldata` struct is used, and the whole value
+  when it is copied to memory.
+- An offset is a multiple of 32 past the head that it stands in. solc takes
+  others. An index past the end reverts with no data, where Solidity has
+  `Panic(0x32)`.
+- `string`, an array of fixed length and an array of arrays are no members, and
+  an event, an error and a call of `interface!` take no place.
+
+`Core.callWord` reads a place with a base that the source computed, so the
+reader has no rule for places. [PlaceProof](PlaceProof.lean) gives it the
+decoder as equations, one combined test for each offset.
+
+`Verified.encodedCall` has the place of an argument in the call that Solidity
+encodes. What lies there is in [AbiPlace](../Proof/AbiPlace.lean), for a Spec:
+`Place.given` says that each such argument is the place of the value that was
+encoded, `member_ok` and `item_ok` go from a value to its parts, and
+`address_ok`, `uint_ok` and the others to the word that was encoded. Nothing is
+said there of other calldata, in which parts may overlap.
+[tests/places](../../../tests/places/README.md) has each kind of member.
 
 ### Bytes in a callback
 
