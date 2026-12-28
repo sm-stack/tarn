@@ -344,6 +344,9 @@ mod tests {
         assert_eq!(failed(Unfinished("ended by signal 9".into()).into()), None);
         assert_eq!(failed(fs::read("/no/such/file").unwrap_err().into()), None);
         assert_eq!(failed("error: (kernel) declaration type mismatch".into()), None);
+        // So is a limit on memory, whoever found it.
+        assert_eq!(failed(optimize::over_memory(3500).into()), None);
+        assert_eq!(failed("error: (kernel) excessive memory consumption detected at 'x'".into()), None);
         for refused in [optimize::refusal("export", "refine", "none"), "maximum number of heartbeats (400000) has been reached".into()] {
             assert_eq!(failed(refused.into()), Some(Outcome::Refused));
         }

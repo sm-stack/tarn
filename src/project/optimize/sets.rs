@@ -215,7 +215,7 @@ impl Project {
                 Ok(ranking) => break ranking,
                 Err(e) => {
                     let error = told(e);
-                    if sets.is_empty() || !settled(&error) {
+                    if sets.is_empty() || !expected(&error) {
                         return Err(error.into());
                     }
                     let why = reason(&error);
@@ -322,10 +322,11 @@ impl Project {
 }
 
 /// Say that the other set is lost by `error`, which is no answer of it unless a
-/// limit or a rule gave it. A strict build ends with any other.
+/// limit on work or a rule gave it. A strict build ends with any other but the
+/// limit on memory.
 fn lost(stats: &mut Trials, error: &str) -> Result<()> {
     stats.skip("other frames", error)?;
-    if strict_candidates() && !settled(error) {
+    if strict_candidates() && !expected(error) {
         return Err(error.into());
     }
     Ok(())
@@ -421,8 +422,8 @@ mod tests {
         });
 
         // Assert
-        assert_eq!(after(false), [Some(true), Some(true), Some(false), Some(false), Some(false), None]);
-        assert_eq!(after(true), [Some(true), Some(true), None, None, None, None]);
+        assert_eq!(after(false), [Some(true), Some(false), Some(false), Some(false), Some(false), None]);
+        assert_eq!(after(true), [Some(true), Some(false), None, None, None, None]);
     }
 
     #[test]
