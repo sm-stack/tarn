@@ -357,7 +357,7 @@ private def land (g : Nodes) (w : Witness) (code : List Nat) (l : Layout) (s : C
 /-- A loop from `s` on, where `turn` goes through a turn from a head state and
     gives the state after the loop, and `rest` goes on from there. While a
     buffer is open a head state says nothing of the bytes in it. -/
-def headed (g : Nodes) (w : Witness) (code : List Nat) (l : Layout) (h : Head) (binds : List Nat) (built : Bool) (s : CState)
+partial def headed (g : Nodes) (w : Witness) (code : List Nat) (l : Layout) (h : Head) (binds : List Nat) (built : Bool) (s : CState)
     (turn : CState → Except String (Discovery × CState)) (rest : CState → Except String Discovery) : Except String Discovery := do
   -- A guard right before the loop ends at a JUMPDEST of its own.
   let dest pc := opcode code pc == some (.jumpdest,pc+1)
@@ -390,7 +390,11 @@ def headed (g : Nodes) (w : Witness) (code : List Nat) (l : Layout) (h : Head) (
           return {next with spans := (l.key s,b)::inner.spans ++ next.spans, joins := (l.key t,j)::inner.joins ++ next.joins}
     if (Heads.next states).isSome then
       failed := s!"no head state for the loop at PC {t.pc} among the first {Heads.limit}, the last one: {failed}"
-  throw failed
+  -- A guard that ends in shared code goes back from there first.
+  let some (xs,u) := cross w code l s none | throw failed
+  if u.pc == s.pc then throw failed
+  let next ← headed g w code l h binds built u turn rest
+  return {next with spans := xs ++ next.spans}
 
 /-- The first instruction from `s` on that `op` takes and `rule` allows. A
     span goes through other writes of memory, so each is tried. -/
@@ -551,7 +555,9 @@ partial def discover (a : Entry) (w : Witness) (code : List Nat) (l : Layout) (r
         let (f,t) ← reach w code l s (args.map w.atN).max?
         let .lit _ :: .lit back :: tags := t.tags | throw s!"no call at PC {t.pc}, {Gen.state t}"
         let u : CState := ⟨back,tags.drop params,[]⟩
-        let next ← discover a w code l role (past (params+steps) p) u goal turn
+        let after := past (params+steps) p
+        let bound := p.binds.take (p.binds.length - after.binds.length)
+        let next ← discover a w code l role after u goal turn (kept a.nodes bound fs)
         return {next with spans := f ++ next.spans, calls := (t,u) :: next.calls}
     let onward (xs : Spans) (u : CState) := do
       let next ← discover a w code l role p u goal turn fs true
@@ -597,7 +603,9 @@ partial def discover (a : Entry) (w : Witness) (code : List Nat) (l : Layout) (r
     let rest ← match p with
       | .built .. => throw "a buffer of any length is not handled here"
       | .method p => do
-        let inner ← discover a w code l role p s goal turn
+        -- `checkFrom` forgets `fs` here, and a block has no marks: where what
+        -- follows needs one of them, `carve` makes one block of both parts.
+        let inner ← discover a w code l role p s goal turn fs
         return {inner with methods := s :: inner.methods}
       | .require i data p => do
         let some (u,v) := fork a.nodes w code t i | throw s!"guard {i} at PC {t.pc}, {Gen.state t}"
@@ -949,26 +957,33 @@ private structure Depth where
   info : Info
 
 /-- The blocks of the callers from `s` on, with `n` blocks after them. Each
-    starts with nothing known of memory. -/
+    starts with nothing known of memory. Of `fs`, the nodes known to be below
+    2^160, a block says that it needs those that a block after it does. Where it
+    is not proved by them it says all. -/
 private partial def carveCalls (made : Sharing.Split) (a : Entry) (w : Witness) (code : List Nat) (l : Layout)
-    (depths : List Depth) (p : Flow) (s : CState) (n : Nat) (deaf : Bool) : Except String (List (Exit × Info)) := do
-  let holds (b : Flow) (out : Option CState) : Bool :=
-    (!deaf || b.deaf) && checkFrom none a.nodes w l code b [] s out
+    (depths : List Depth) (p : Flow) (s : CState) (n : Nat) (deaf : Bool) (fs : List Nat := []) :
+    Except String (List (Exit × Info)) := do
+  let holds (b : Flow) (out : Option CState) (later : List (List (Exit × Info))) : Option (List Nat) := do
+    _root_.guard (!deaf || b.deaf)
+    let needed := later.flatMap fun xs => (xs.head?.map (·.2.low)).getD []
+    [fs.filter (elem · needed),fs].find? fun low => checkFrom none a.nodes w l code b low s out
   let all : Except String (List (Exit × Info)) := do
-    unless holds (p.splice .pass) none do throw s!"the block at PC {s.pc} is not proved by itself"
-    return [(.stop,{entry := s, deaf})]
+    let some low := holds (p.splice .pass) none [] | throw s!"the block at PC {s.pc} is not proved by itself"
+    return [(.stop,{entry := s, low, deaf})]
   let some (b,q) := p.until made.cuts | all
   let cuts : Except String (List (Exit × Info)) := do
     let some t := ended a w code l b [] s | throw s!"the block at PC {s.pc} has no end"
-    unless holds b (some t) do throw s!"the block at PC {s.pc} is not proved by itself"
+    let proved (later : List (List (Exit × Info))) : Except String (List Nat) :=
+      (holds b (some t) later).elim (.error s!"the block at PC {s.pc} is not proved by itself") .ok
     let deaf' := deaf || !b.still
+    let known := b.learnt a.nodes fs
     match q with
     | .choose i x y => do
       let some (u,v) := fork a.nodes w code t i | throw s!"condition {i} at PC {t.pc}"
-      let no ← carveCalls made a w code l depths y v n deaf'
-      let yes ← carveCalls made a w code l depths x u (n+no.length) deaf'
+      let no ← carveCalls made a w code l depths y v n deaf' (learn (bare a.nodes) 16 false i known)
+      let yes ← carveCalls made a w code l depths x u (n+no.length) deaf' (learn (bare a.nodes) 16 true i known)
       let at_ := n + no.length
-      return (.branch i (at_+yes.length-1) (at_-1),{entry := s, out := some t, deaf}) :: yes ++ no
+      return (.branch i (at_+yes.length-1) (at_-1),{entry := s, out := some t, low := ← proved [yes,no], deaf}) :: yes ++ no
     | q => do
       let .lit _ :: .lit back :: tags := t.tags | throw s!"no call at PC {t.pc}"
       let kept := tags.drop made.params
@@ -978,8 +993,10 @@ private partial def carveCalls (made : Sharing.Split) (a : Entry) (w : Witness) 
       let some held := (Tag.lit back :: kept).mapM (heldBy a w) | throw s!"a word on the stack at PC {t.pc} is no node"
       let info := (depths[k]?.map (·.info)).getD {entry := s}
       let rest ← carveCalls made a w code l depths (made.after q) ⟨back,kept,[]⟩ n (deaf' || !info.still)
+        (DAG.kept a.nodes (info.params ++ info.binds) known)
       let xs := held.headD 0 :: args ++ held.drop 1
-      return (.call (depths.length-1-k) (n+rest.length-1) info.params xs,{entry := s, out := some t, deaf}) :: rest
+      return (.call (depths.length-1-k) (n+rest.length-1) info.params xs,
+        {entry := s, out := some t, low := ← proved [rest], deaf}) :: rest
   if Sharing.calls made.base p then cuts else match cuts with
     | .ok xs => return xs
     | .error _ => all

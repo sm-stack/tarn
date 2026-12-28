@@ -2445,7 +2445,10 @@ region or goes back from one. A label is the number of blocks after it and an
 exit names only later blocks, so the meaning is a recursion on the list.
 `Program.accepts` checks each block by itself with `checkFrom` and an `Info`
 that is proposed for its label, and `Program.verified` gives `Runs`. A stretch
-of blocks is one `decide +kernel`, and `stretch_join` joins two.
+of blocks is one `decide +kernel`, and `stretch_join` joins two. What a block
+knows to be below 2^160 at its start is `Info.low`. An exit has to show it: from
+the test of a branch, from what the block knew itself, or from the tests that its
+body starts with (`Flow.learnt`), as those of the arguments of a method.
 `Program.verifiedWith` is for a code with an image or immutable words after it.
 
 [Follows](Follows.lean) ties a program to the entry of a source. `follows` puts
@@ -2600,10 +2603,10 @@ What it takes:
 What is left for phase U4c, and what its absence costs:
 
 - Several regions, a loop in one, and a call of one in a loop.
-- What is known of the bits of a word, across a call. A block starts with
-  nothing known of them, so an address that a test before the call showed to be
-  below 2^160 is masked again where a later call needs it. `Regions.forms` has
-  those.
+- The mask of an address across a call. `Info.low` can say after the call what
+  a test before it showed, as it does of the length of `bytes`, but `Sharing`
+  does not go by it yet: an address is masked again where a later call needs it.
+  `Regions.forms` has those.
 - A word that a side of the `branch` read from storage, handed to what follows
   where the sides meet. In the source each side has a copy of the rest, which
   uses the word. The one copy in the region reads the slot again.
