@@ -849,7 +849,9 @@ frames = ["Sphincs.wots", "Sphincs.forest"]
 
 This has the same effect as marking each helper with `@[internal]`.
 The optimizer may still expand a frame at some of its calls where that is
-cheaper. `tarn build --fast` never does. An explicit list replaces discovery.
+cheaper. These trials take longer the more frames there are. To keep every frame,
+run `tarn build --fast`, which tries none, and then `tarn build --proof-only`,
+which proves those bytes. An explicit list replaces discovery.
 Use `frames = []` to rely on source annotations alone.
 
 With `frames = "auto"`, or with no `frames` at all, `tarn build` also tries the
