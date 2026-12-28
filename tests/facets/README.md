@@ -1,0 +1,21 @@
+# A router and its facets
+
+A small contract with a method of each kind that a split has to tell apart: one
+that stores and logs, one that reads an immutable word, one that reverts with an
+error, one that stores and then reverts with no data, one that asks another
+contract, one that reverts with whatever a call answered, two selectors with one
+body, one that ends in SELFDESTRUCT and one that returns whatever a call answered.
+[The design](../../formal/Tarn/Tx/DESIGN.md#a-router-and-its-facets) says how
+such a contract is cut and proved.
+
+`make check` builds it as one code, and then with `TARN_SPLIT_LIMIT=520`, a limit
+that no chain has, which makes it a router with two facets. `close` and `peek`
+may not leave the router, and `balanceOf` and `shares` are laid out once.
+[Statements.lean](formal/Statements.lean) has the theorem of all three codes and
+that the constructor deploys the router.
+
+[Negative.lean](formal/Negative.lean) has cuts that are wrong, each of them
+refused. [The test in revm](../../evmrun/tests/facets.rs) deploys the facets where
+the build says and runs the split contract beside the one code, under Osaka and
+Glamsterdam, each call also in a static frame. It compares results, logs, storage
+and balances, and prints what each method pays for the split.
