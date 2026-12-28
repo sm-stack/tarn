@@ -364,7 +364,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Bundle",
-        "55a6f71a3825c59ff6bbfb92be014bf236ca917ea22d7d6629c5256027d08572",
+        "b4ada09454cc811a6a829b46e1a40f03d35aee3e1f0bdde7326c15717e8d65ba",
         Statement,
     ),
     (
