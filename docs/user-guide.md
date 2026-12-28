@@ -961,13 +961,18 @@ and the size, price and elapsed time of each passing candidate.
 The trial summary counts attempted and accepted optimization stages,
 expected skips and internal compiler errors. An accepted trial can still
 lose on price. A limit on counted work, of the layout search or of Lean,
-is an expected skip: every machine reaches it at the same place. A trial
-that something outside it stopped, such as a kill for want of memory or a
-full disk, is `not finished`. The build then takes the best of the others
-and says that its search is not complete.
+is an expected skip: every machine reaches it at the same place. So is a
+trial that takes more memory than `--trial-memory` allows, but that is no
+answer to keep: the next build tries it again. A trial
+that something outside it stopped, such as a kill by the system for want of
+memory or a full disk, is `not finished`. After a trial of these last two
+kinds the build takes the best of the others and says that its search is not
+complete.
+
 Use `tarn build --strict-trials` or set `TARN_STRICT_TRIALS=1` to fail
-on such a trial and on internal errors such as a rejected proof, even if
-another plan works.
+on a trial that is `not finished` and on internal errors such as a rejected
+proof, even if another plan works. A strict build goes on after an expected
+skip, one over `--trial-memory` included.
 
 A wrong answer always fails the build, strict or not, and so does a layout
 that breaks a rule Tarn checks after each layout. When a runtime
@@ -1259,10 +1264,26 @@ one job for every 8 GiB of RAM, and gives Lean two threads:
 | --- | --- |
 | `-j N` or `CHECK_JOBS` | RAM / 8 GiB, from 1 to 8 and at most the CPUs. 2 where the RAM is unknown |
 | `LEAN_NUM_THREADS` | 2, or 1 with one CPU |
+| `--trial-memory MB` or `TARN_TRIAL_MEMORY_MB` | 3500, for each process of a trial with frames expanded or shared, or with a set of frames that the manifest did not ask for |
+
+A trial over its limit is lost and the build goes on without it, which can cost
+gas. The log then says `a process takes over 3500 MB with these frames`, and each
+build tries again until none is lost, which takes its time each time. A higher limit
+ends that. So does a list in `frames` if the lost trial is of another set of frames,
+since no other set is tried then. On a machine with 32 or 64 GB, raise the limit to
+keep such a trial, and `-j` to prove more at once:
+
+```bash
+tarn build --trial-memory 10000 -j 4
+```
+
+The option comes before the variable. The limit is for each process and not for the
+build, and it is no key of `Tarn.toml`: it belongs to the machine. It does not bound
+the proof of the frames that the manifest asks for.
 
 If a build swaps, run `LEAN_NUM_THREADS=1 tarn build -j 1`. `--opt-jobs N` bounds
 the layout searches, which take the CPUs up to eight. A stateful project has no
-`-j`, and `LEAN_NUM_THREADS` bounds its proofs. If memory still runs out, change
+`-j` and no `--trial-memory`, and `LEAN_NUM_THREADS` bounds its proofs. If memory still runs out, change
 the shape of the source:
 
 - **Do not unroll a large loop in the source.** A `for` is proved once for all its

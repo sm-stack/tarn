@@ -149,6 +149,7 @@ repository so once for each commit and keeps the answer in the library store.
 | `optimizer_runs`, `fork`, `opt` and `join_after` | Yes, in a stateful project |
 | `--runs`, `--opt` and `--fast` | Yes, for that build. Write lasting settings into `Tarn.toml`. |
 | `-j` and `--opt-jobs` | Not meant to: ties are broken in a fixed order |
+| `--trial-memory` and `TARN_TRIAL_MEMORY_MB` | Yes, where a trial needs more memory than that. The build then says `Search not complete`. |
 
 No key sets how long Lean may take. A stateless build drops a layout when an
 equation passes the kernel's limit. The limit counts work, not time, so a slow

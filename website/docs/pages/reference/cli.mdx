@@ -93,6 +93,7 @@ runtimes to be refused. A refused proof leaves no Solidity export.
 | `--opt gas\|size` | The least gas or the fewest bytes, for this build. Only with `kind = "tx"`, where the `opt` key of `Tarn.toml` sets the default. |
 | `-j N` | Concurrent Lean jobs |
 | `--opt-jobs N` | Concurrent layout searches |
+| `--trial-memory MB` | [Memory for each process of an optimization trial](#memory-of-a-trial). The default is 3500. |
 | `--no-cache` | Compiles without Tarn's caches |
 | `--strict-trials` | Fails on an internal error in any optimization trial, and on a trial that was stopped from outside |
 | `--keep-failed` | Keeps refused trials under `.tarn/failed` too, up to eight a build. Miscompiles and internal errors are kept without it. |
@@ -135,6 +136,26 @@ For a standard `@[external]` table, the build also generates
 in `.tarn/Statements.lean`. It connects a canonical call to the selected
 handler and its return encoding. It says nothing of the arguments of a stateful
 method that `tx_dispatch` lists as `raw f`, which reads its calldata itself.
+
+#### Memory of a trial
+
+Tarn also tries your contract with its frames expanded, shared or chosen
+differently. Reading or proving such a trial can take several GB, so Tarn ends a
+process of one at 3,500 MB and goes on without that trial. That fits a laptop with
+16 GB, and can cost gas. A build with `--strict-trials` goes on too. The next build
+tries the trial again and takes that time again, until the limit is high enough. If
+the trial is of another set of frames, a `frames` list in `Tarn.toml` avoids it.
+
+With 32 or 64 GB, raise the limit to keep large trials, and `-j` to prove more
+parts at once:
+
+```bash
+tarn build --trial-memory 10000 -j 4
+```
+
+`TARN_TRIAL_MEMORY_MB` sets the same for every build, and the option comes
+before it. Neither is a key of `Tarn.toml`, and a project with `kind = "tx"` has no
+such trials. The limit is for each process, so leave room for all of them.
 
 #### Code over the size limit
 
@@ -251,6 +272,7 @@ tarn deploy 41 --rpc-url "$RPC_URL" --broadcast -- --account deployer
 | `CHECK_JOBS` | Concurrent Lean jobs, as `-j`. The default is one for every 8 GiB of RAM, from 1 to 8 and at most the CPUs. |
 | `LEAN_NUM_THREADS` | Threads of each Lean process. The default is 2, or 1 with one CPU. |
 | `CARGO_BUILD_JOBS`, `RAYON_NUM_THREADS` | Bound Rust's parallelism |
+| `TARN_TRIAL_MEMORY_MB` | Same as `--trial-memory`, which comes before it |
 | `TARN_BUILD_TRACE=1` | Prints profile counts, the inline plan and each passing candidate |
 | `TARN_STRICT_TRIALS=1` | Same as `--strict-trials` |
 | `TARN_KEEP_FAILED=1` | Same as `--keep-failed` |
