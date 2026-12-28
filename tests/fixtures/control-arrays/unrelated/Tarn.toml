@@ -1,9 +1,6 @@
 name = "unrelated"
 tarn_path = "../../../.."
 
-[build]
-inline = "never"
-
 [[test]]
 name = "weigh"
 selector = "d34d594b"

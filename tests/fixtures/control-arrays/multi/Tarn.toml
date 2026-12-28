@@ -2,7 +2,6 @@ name = "multi"
 entry = "multi"
 tarn_path = "../../../.."
 [build]
-inline = "never"
 max_proof_weight = 200
 max_contracts = 2
 [[test]]

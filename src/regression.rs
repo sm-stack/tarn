@@ -188,14 +188,14 @@ fn pgo_selection() {
     assert!(run(dir, &["test"]).contains("3 passed"));
 }
 
-/// With one node for each calldata word, `weigh` costs 1,389 gas and `heapstress`
-/// 5,640 over its two calls.
+/// With one node for each calldata word, `weigh` costs 830 gas and `heapstress`
+/// 3,404 over its two calls.
 #[test]
 fn an_array_leaves_the_calldata_of_the_rest_where_it_is() {
     let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
     for (name, most) in [
-        ("tests/fixtures/control-arrays/unrelated", &[("weigh", 1103), ("pick", 808)][..]),
-        ("tests/fixtures/control-arrays/heapstress", &[("Total gas", 4352)][..]),
+        ("tests/fixtures/control-arrays/unrelated", &[("weigh", 816), ("pick", 715)][..]),
+        ("tests/fixtures/control-arrays/heapstress", &[("Total gas", 2618)][..]),
     ] {
         // Arrange
         let tmp = tempfile::tempdir().unwrap();
@@ -652,7 +652,7 @@ fn chain(dir: &Path, n: u64, cap: bool) {
     source += &(calls + "  return [y]\n");
     let limits = if cap { "max_proof_weight = 400\nmax_contracts = 2\n" } else { "" };
     let manifest = format!(
-        "name = \"walk\"\nentry = \"walk\"\ntarn_path = \"{}\"\n[build]\ninline = \"never\"\n{limits}[[profile]]\nname = \"hot\"\nargs = [2]\nweight = 9\n\
+        "name = \"walk\"\nentry = \"walk\"\ntarn_path = \"{}\"\n[build]\n{limits}[[profile]]\nname = \"hot\"\nargs = [2]\nweight = 9\n\
          [[test]]\nname = \"outside\"\nargs = [5]\nreturns = [\"{y}\"]\n", env!("CARGO_MANIFEST_DIR"));
     fs::create_dir_all(dir.join("src")).unwrap();
     fs::write(dir.join("src/Main.lean"), source).unwrap();
@@ -669,8 +669,8 @@ fn the_costs_of_every_case_on_both_sides_of_the_frame_limit() {
         // Arrange
         let tmp = tempfile::tempdir().unwrap();
         chain(tmp.path(), n, cap);
-        // Act
-        let log = ends(tmp.path(), &["build", "--no-verify", "-j", "1"], &[("TARN_BUILD_TRACE", "1")], true);
+        // Act: a fast build does not try to expand each of the frames.
+        let log = ends(tmp.path(), &["build", "--fast", "-j", "1"], &[("TARN_BUILD_TRACE", "1")], true);
         (log, budget::load(&tmp.path().join(".tarn/out/walk")).unwrap())
     };
     let runs = [build(32, true), build(33, true), build(33, false)];

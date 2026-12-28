@@ -4,7 +4,6 @@ tarn_path = "../../../.."
 
 # Room for the array and four frames in one contract, and two in the other.
 [build]
-inline = "never"
 max_proof_weight = 130
 max_contracts = 2
 

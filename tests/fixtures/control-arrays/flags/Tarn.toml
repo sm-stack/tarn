@@ -2,9 +2,6 @@ name = "flags"
 entry = "flags"
 tarn_path = "../../../.."
 
-[build]
-inline = "never"
-
 [[test]]
 name = "increment twice"
 args = [5]
