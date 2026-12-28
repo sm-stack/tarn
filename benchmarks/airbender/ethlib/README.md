@@ -25,13 +25,23 @@ succeeds. Hashes are EthLib's Keccak-256 and not a parameter.
 
 - `eth`: the frame ran in EthLib, from any state and with any gas.
 - `code`: the frame runs these bytes. `satellite` names the 22,153 bytes of
-  the satellite.
+  the satellite. Their digests are [below](#the-two-runtimes).
 - `hosted.code`: at each call that Main makes, the account
   `0xb565f1bda372a69158b97e2d0445f839daf52786` has the satellite's code. This
   is asked at the calls and not derived from the state at the start.
 - `hosted.map`: the transaction does not map that address to a precompile.
 - `success`: the frame ended without an error. No bound on gas is asked, since
   Main reverts where a call of the satellite fails.
+
+## The two runtimes
+
+| Runtime | In the theorem | Bytes | SHA-256 |
+|---|---|---:|---|
+| Raw Main | `Verified.code` | 21,290 | `16cbd244c94cc6fe3ad67786c95e327d61fa4387700d5c5c7e2e453cdbbea575` |
+| Satellite | `ArtifactSat0.code` | 22,153 | `9e1f235502e5189ba4d21de0359c41f649a72f3aa38b8671bdb3602a8fb21146` |
+
+The digests are of the raw bytes in `.tarn/out/airbender.hex` and
+`.tarn/out/sat_0.hex`. The theorem names the bytes, not the digests.
 
 ## What it does not say
 
@@ -73,14 +83,13 @@ From the repository root, one Lean process at a time:
 export LEAN_NUM_THREADS=1
 bridges/ethlib/fetch.sh
 (cd benchmarks/airbender && tarn build)
-cd benchmarks/airbender/ethlib
-lake build Composition
-for m in Guarded Satellite Composition Negative; do lake env leanchecker $m; done
+make -C benchmarks/airbender check-composition
 ```
 
-`leanchecker` replays these four modules and takes their imports as compiled.
-`tarn audit` replays the contract's own proof. Neither `make check` nor CI
-runs this package.
+The target runs `lake build Composition` and then `leanchecker` on `Guarded`,
+`Satellite`, `Composition` and `Negative`. `leanchecker` replays these four
+modules and takes their imports as compiled. `tarn audit` replays the
+contract's own proof. Neither `make check` nor CI runs this package.
 
 | Step, with the imports already built | Wall time | Peak RSS |
 |---|---:|---:|
