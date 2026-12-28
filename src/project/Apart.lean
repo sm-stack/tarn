@@ -1,24 +1,116 @@
-/- Whether the modules of a project can be replayed one after the other, each
-   in a process of its own. TxProbe.lean asks it before `replay.rs` does so. It
-   reads the environment that the probe has and adds nothing to it. -/
+/- Whether the modules of a project can be replayed at all, and one after the
+   other, each in a process of its own. TxProbe.lean asks it before `replay.rs`
+   does so. It reads the environment that the probe has and adds nothing to it. -/
 namespace Apart
 open Lean
 
-/-- Why a module over `modules` cannot be replayed by itself, if so. The kernel
-    then takes their constants as the objects have them, where one replay of
-    all takes what it made itself. The two are the same but for what a replay
-    leaves out: it does not compare a constant of `Quot`, nor what an inductive
-    type says of itself beside its constructors. So the kernel makes each type
-    once more here, under another name. An unsafe one it lets nothing safe use. -/
-def why (env : Environment) (modules : Array ModuleIdx) : Option String := Id.run do
+def toolchain (env : Environment) (i : ModuleIdx) : Bool :=
+  [`Init, `Std, `Lean].contains env.header.moduleNames[i.toNat]!.getRoot
+
+/-- The modules that `root` reaches, `root` last, in the order in which Lean
+    loads them for it. -/
+partial def order (env : Environment) (root : Name) : Array ModuleIdx :=
+  (visit root (Array.replicate env.header.moduleNames.size false, #[])).2
+where
+  visit (n : Name) (s : Array Bool × Array ModuleIdx) : Array Bool × Array ModuleIdx := Id.run do
+    let some i := env.getModuleIdx? n | return s
+    if s.1[i.toNat]! then return s
+    let mut s := (s.1.set! i.toNat true, s.2)
+    for j in env.header.moduleData[i.toNat]!.imports do s := visit j.module s
+    return (s.1, s.2.push i)
+
+/-- What is wrong with the names in one of `modules`, if anything. An object
+    lists them beside its constants, and Lean finds a constant by the name in
+    that list. The compiler takes the list from the constants. Where the two
+    differ no replay says what was checked, so this is no reason for another
+    one: the audit ends. -/
+def misnamed (env : Environment) (modules : Array ModuleIdx) : Option String := Id.run do
+  for i in modules do
+    if toolchain env i then continue
+    let module := env.header.moduleNames[i.toNat]!
+    let data := env.header.moduleData[i.toNat]!
+    unless data.constNames.size == data.constants.size do
+      return s!"{module} has {data.constNames.size} names for {data.constants.size} constants"
+    for n in data.constNames, c in data.constants do
+      unless n == c.name do return s!"{module} has {c.name} under the name {n}"
+  return none
+
+/-- `collectAxioms` asks for a monad that has an environment. -/
+def axiomsOf (env : Environment) (n : Name) : Array Name :=
+  let m : MonadEnv (StateM Environment) := { getEnv := get, modifyEnv := modify }
+  Id.run (StateT.run' (@collectAxioms _ _ m n) env)
+
+/-- The modules below `main` with a proof that a replay of `main` does not look
+    at, or why there has to be one replay for all that `root` reaches. Lean
+    lets two modules prove one theorem, as they do for equations that it makes
+    on demand, and an import of both has the proof of the one that it loads
+    last. In another order that may be another one, so each such module is
+    replayed by itself too. That does not look at a theorem that an import has
+    already, which none of these may have, nor any module after `main`.
+    The axioms of a claim are those of the proofs that `root` loads. Another
+    proof may have others, and then one replay has to say which is taken. -/
+def twice (env : Environment) (main root : Name) : Except String (Array ModuleIdx) := do
+  let name (i : ModuleIdx) := env.header.moduleNames[i.toNat]!
+  let data (i : ModuleIdx) := env.header.moduleData[i.toNat]!
+  let first := order env main
+  let below := first.foldl (init := Array.replicate env.header.moduleNames.size false) fun s i => s.set! i.toNat true
+  let all := order env root
+  let mut seen : Std.HashMap Name ConstantInfo := {}
+  let mut other : NameSet := {}
+  for i in first do
+    if toolchain env i then continue
+    for c in (data i).constants do
+      match seen[c.name]? with
+      | some d => unless d == c do other := other.insert c.name
+      | none => seen := seen.insert c.name c
+  let mut after : NameSet := {}
+  for i in all do
+    if below[i.toNat]! || toolchain env i then continue
+    for n in (data i).constNames do
+      if seen.contains n || after.contains n then throw s!"{name i} has {n} again"
+      after := after.insert n
+  for i in all do
+    unless toolchain env i do continue
+    for n in (data i).constNames, c in (data i).constants do
+      if after.contains n then throw s!"{name i} has {n} as well"
+      if seen[n]?.any (· != c) then other := other.insert n
+  let mut last : NameMap ModuleIdx := {}
+  let mut found : Array ModuleIdx := #[]
+  for i in first.reverse do
+    for n in (data i).constNames, c in (data i).constants do
+      unless other.contains n do continue
+      let .thmInfo t := c | throw s!"{name i} has another {n}, which is no theorem"
+      for m in t.value.getUsedConstants do
+        for a in axiomsOf env m do
+          unless a == `propext || a == `Quot.sound do throw s!"a proof of {n} in {name i} rests on {a}"
+      if (last.find? n).isNone then last := last.insert n i
+      else unless found.contains i || toolchain env i do found := found.push i
+  for i in found do
+    let own := (data i).constNames.foldl (init := ({} : NameSet)) fun s n => if other.contains n then s.insert n else s
+    for j in order env (name i) do
+      if i != j && (data j).constNames.any own.contains then throw s!"{name i} has a name of {name j} again"
+  return found
+
+/-- Why a module that `root` reaches cannot be replayed by itself, if so. The kernel then takes the constants below one as the
+    objects have them, where one replay of all takes what it made itself. The
+    two are the same but for what a replay leaves out: it does not look at a
+    second proof (`twice`), at a constant that says it is unsafe, at one of
+    `Quot`, nor at what an inductive type says of itself beside its
+    constructors. So the kernel makes each type once more here, under another
+    name. An unsafe one it lets nothing safe use, but a safe type may not have
+    an unsafe constructor or recursor. -/
+def why (env : Environment) (root : Name) : Option String := Id.run do
+  let modules := order env root
   let kernel := env.toKernelEnv
   for i in modules do
+    if toolchain env i then continue
     let module := env.header.moduleNames[i.toNat]!
-    if [`Init, `Std, `Lean].contains module.getRoot then continue
     for c in env.header.moduleData[i.toNat]!.constants do
       if c matches .quotInfo _ then return s!"{module} has a constant of Quot, {c.name}"
       let .inductInfo t := c | continue
       if t.isUnsafe then continue
+      for n in (t.name ++ `rec) :: t.ctors do
+        unless (env.find? n).any (!·.isUnsafe) do return s!"{module} has no safe {n}"
       let types := t.all.filterMap fun n => match env.find? n with | some (.inductInfo u) => some u | _ => none
       let own := types.flatMap fun u => u.name :: u.ctors
       let other (n : Name) := `Apart.again ++ n
