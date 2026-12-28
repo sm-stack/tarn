@@ -1859,6 +1859,11 @@ that a loop needs at once lies on the stack: with about a dozen of these
 variables, arguments and values read before the loop, `tarn build` finds no
 layout (`no stack arrangement within reach`) or takes minutes.
 
+A loop may stand in the turn of another, and a `break` leaves the one it is
+written in: [tests/nested](../tests/nested/README.md) searches checkpoints for each
+of several times. A loop in the turn of one that writes a list is refused, and so
+is `return` inside a loop.
+
 Definitions of the same file that a method uses need no mark. For a helper from
 another module write `tx_inline <helper>` before `tx_dispatch`. A helper that
 reverts, loops or writes is a `Tx`, and one that calls itself has to become a
