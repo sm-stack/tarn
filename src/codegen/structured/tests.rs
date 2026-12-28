@@ -1376,6 +1376,35 @@ fn a_turn_leaves_its_loop_with_the_words_that_what_follows_reads() {
 }
 
 #[test]
+fn a_loop_in_a_turn_is_left_for_what_follows_it_there() {
+    // Arrange: for each i below word 0 the sum of the j below word 32 up to
+    // word 64, and i. The inner loop has a word that says whether a turn left,
+    // which nothing reads, and its rest stands once.
+    let text = "W 0\nW 32\nW 64\nU 0\nU 1\neffect Carry - 3\nwadd 5 4\neffect Carry 5 3\neffect Head 7 5 7\nS 5 0\n\
+        effect Carry 8 3\nwadd 10 4\neffect Carry 10 3\neffect Carry 12 7\neffect Head 13 10 13\nS 10 1\nE 10 2\n\
+        effect Carry 14 4\neffect Carry 17 4\neffect Carry 18 13\neffect Quit 19 19\n\
+        wadd 13 10\neffect Carry 14 11\neffect Carry 22 3\neffect Carry 23 21\neffect Next 24 22 24\neffect Select 14 16 20 25\n\
+        wadd 13 5\neffect Carry 14 6\neffect Carry 28 27\neffect Next 29 28 29\neffect Select 14 15 26 30\n\
+        effect Return 8 7\neffect Select 8 9 31 32\nO 33\n";
+    let expected = |n: u64, m: u64, x: u64| (0..n).map(|i| (0..m).take_while(|&j| j != x).sum::<u64>() + i).sum::<u64>();
+
+    // Act
+    let (low, _, built) = laid(text);
+    let code = built.linked();
+
+    // Assert: the named words that say it are in the graph, and the code has
+    // no byte for them.
+    assert_eq!(turns::unread(&low).len(), 4);
+    assert!(!code.windows(2).any(|w| w == [0x5f, 0x50]), "a zero is pushed to be dropped");
+    let world = evmrun::World::new(&code);
+    let word = |x: u64| U256::from(x).to_be_bytes::<32>();
+    for (n, m, x) in [(0, 5, 2), (1, 0, 0), (1, 5, 9), (3, 5, 2), (3, 5, 0), (4, 6, 5), (4, 6, 6)] {
+        let (out, _) = world.profile(&[word(n), word(m), word(x)].concat());
+        assert_eq!((out.reverted, out.output), (false, word(expected(n, m, x)).to_vec()), "{n} by {m} up to {x}");
+    }
+}
+
+#[test]
 fn what_takes_a_buffer_gets_its_words_and_bytes() {
     // Arrange: a callee in word 0, a length in word 32 and bytes from 64 on,
     // with others after them. In front of the bytes go two words, and a

@@ -29,6 +29,13 @@ pub(super) struct Exit {
     cost: u32,
 }
 
+/// The index of the loop of `Head` and the words it carries, of those that `plan`
+/// has it keep. The words of a loop around it are effects from before its index.
+fn own(low: &Lowered, first: &Parts) -> Vec<u32> {
+    let words = first.words();
+    words.iter().copied().filter(|&v| v >= words[0] && matches!(low.ops[v as usize], LOp::Effect(Carry, ..))).collect()
+}
+
 /// Name each turn's head, and have the head and the turn read what the loop
 /// or the code after it reads of what was there before: such a value is
 /// then computed once, ahead of the loop, and kept through every turn.
@@ -105,7 +112,7 @@ pub(super) fn plan(low: &mut Lowered) {
 pub(super) fn behind_heads(low: &Lowered, region: &[usize], mut order: Vec<usize>) -> Vec<usize> {
     for head in 0..low.ops.len() {
         let LOp::Effect(Head, first, _) = low.ops[head] else { continue };
-        let mut varies: HashSet<u32> = first.words().into_iter().filter(|&v| matches!(low.ops[v as usize], LOp::Effect(Carry, ..))).collect();
+        let mut varies: HashSet<u32> = own(low, &first).into_iter().collect();
         let mut late = Vec::new();
         for id in 0..head {
             if !matches!(low.ops[id], LOp::Effect(..)) && low.ops[id].reads(false).iter().any(|(v, _)| varies.contains(v)) {
@@ -144,7 +151,7 @@ pub(super) fn memory(low: &Lowered, region: &[usize], arms: &HashMap<usize, (usi
             false => (other, taken),
         };
         // The index and what is carried are effects before the head.
-        let carried = first.words().into_iter().filter(|&v| matches!(low.ops[v as usize], LOp::Effect(Carry, ..))).min();
+        let carried = own(low, &first).into_iter().min();
         let mut ops: Vec<usize> = (0..n).filter(|&id| within(id, turn)).collect();
         // The test runs once more than the turns do.
         ops.extend((head + 1..fork).filter(|&id| region[id] == region[head]));
@@ -169,6 +176,29 @@ pub(super) fn reads(low: &Lowered, turns: &HashMap<usize, Turns>) -> HashMap<usi
     turns.iter().map(|(&head, turn)| (head, turn.ops.iter().flat_map(|&id| read_by(low, id)).collect())).collect()
 }
 
+/// The words named for a loop or for the end of a turn that neither it nor
+/// anything else reads: the one that says whether a turn leaves has a node for
+/// the proof, and the code goes to another place instead.
+pub(super) fn unread(low: &Lowered) -> Vec<usize> {
+    let mut named = BTreeSet::new();
+    for op in &low.ops {
+        let LOp::Effect(Head | Next(_) | Quit(_), _, mut prev) = *op else { continue };
+        while let Some(id) = prev {
+            let LOp::Effect(Carry, _, before) = low.ops[id as usize] else { break };
+            named.insert(id as usize);
+            prev = before;
+        }
+    }
+    if named.is_empty() { return Vec::new(); }
+    for op in &low.ops {
+        match op {
+            LOp::Effect(_, xs, _) => xs.words().into_iter().for_each(|v| { named.remove(&(v as usize)); }),
+            op => op.reads(false).into_iter().for_each(|(v, _)| { named.remove(&(v as usize)); }),
+        }
+    }
+    named.into_iter().collect()
+}
+
 /// The operations that read each word, in order.
 pub(super) fn readers(low: &Lowered) -> Vec<Vec<u32>> {
     let mut found = vec![Vec::new(); low.ops.len()];
@@ -185,11 +215,11 @@ pub(super) fn quits(low: &Lowered, region: &[usize], turns: &HashMap<usize, Turn
     let mut found = BTreeMap::new();
     for (id, op) in low.ops.iter().enumerate() {
         let LOp::Effect(Quit(head), ..) = *op else { continue };
-        let LOp::Effect(Head, first, _) = low.ops[head as usize] else { return Err("a way out of no loop".into()) };
+        let LOp::Effect(Head, from, _) = low.ops[head as usize] else { return Err("a way out of no loop".into()) };
         let turn = turns.get(&(head as usize)).ok_or("a way out of a loop with no turn")?;
-        let first = first.words();
-        let count = first.iter().filter(|&&v| matches!(low.ops[v as usize], LOp::Effect(Carry, ..))).count();
-        let mut varies: HashSet<u32> = first[1..count].iter().copied().collect();
+        let first = from.words();
+        let carried = own(low, &from);
+        let mut varies: HashSet<u32> = carried[1..].iter().copied().collect();
         for (v, op) in low.ops.iter().enumerate() {
             if !matches!(op, LOp::Effect(..)) && op.reads(false).iter().any(|(x, _)| varies.contains(x)) { varies.insert(v as u32); }
         }
@@ -235,7 +265,7 @@ pub(super) fn reload(low: &Lowered, order: &[usize], region: &[usize], arms: &Ha
         LOp::Ite(c, ..) => Some(vec![c]),
         LOp::Effect(Next(head) | Quit(head), xs, _) => {
             let LOp::Effect(_, first, _) = low.ops[head as usize] else { return None };
-            let count = first.words().iter().filter(|&&v| matches!(low.ops[v as usize], LOp::Effect(Carry, ..))).count();
+            let count = own(low, &first).len();
             Some(xs.words()[..count].to_vec())
         }
         _ => None,
@@ -369,10 +399,13 @@ impl Emitter<'_> {
     /// places, and what lies below stays where it is. Of each kind the one
     /// that the fewest operations read is the deepest.
     fn steady_below(&self, head: usize, stack: &[u32]) -> Vec<u32> {
-        let carried = |v: u32| matches!(self.low.ops.get(v as usize), Some(LOp::Effect(Carry, ..)));
+        let carried = match self.low.ops[head] {
+            LOp::Effect(Head, first, _) => own(self.low, &first),
+            _ => Vec::new(),
+        };
         let reads = |v: u32| self.read_at.get(v as usize).map_or(0, |at| at.iter().filter(|&&by| by as usize > head).count());
         let mut order = stack.to_vec();
-        order.sort_by_key(|&v| (carried(v), reads(v)));
+        order.sort_by_key(|&v| (carried.contains(&v), reads(v)));
         order
     }
 
