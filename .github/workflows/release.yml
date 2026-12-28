@@ -108,7 +108,7 @@ jobs:
             formal/.lake/build
           key: ${{ steps.lean-cache.outputs.cache-primary-key }}
 
-  # `make check` in the six parts of ci.yml. The Makefile says which directory
+  # `make check` in the seven parts of ci.yml. The Makefile says which directory
   # is in which shard, and `check-shards` above that none is left out.
   verify:
     name: "Verify tag: ${{ matrix.name }}"
@@ -121,8 +121,10 @@ jobs:
         include:
           - name: unit, differential & regression tests
             goals: lean test-units
-          - name: project tests
-            goals: lean test-project
+          - name: project tests (part A)
+            goals: lean test-project-a
+          - name: project tests (part B)
+            goals: lean test-project-b
           - name: stateful projects & their Solidity export
             goals: check-shard-tx-a
           - name: the other stateful projects

@@ -24,7 +24,7 @@ env:
   CARGO_BUILD_JOBS: 4
   RAYON_NUM_THREADS: 4
 
-# What `make check` runs, in six jobs after one that builds what they share.
+# What `make check` runs, in seven jobs after one that builds what they share.
 # The Makefile says which directory is in which (`make list-shards`). A pull
 # request runs the jobs that its files can change. A push to main and a run by
 # hand skip nothing, and `ci-ok` fails if they did.
@@ -68,7 +68,7 @@ jobs:
             # Without --no-renames a file that moved shows only its new name.
             changed=$(git diff --name-only --no-renames "$BASE_SHA"...HEAD)
             while IFS= read -r file; do
-              # A file that no line knows runs all six.
+              # A file that no line knows runs them all.
               jobs=$shards
               dir=$(cut -d/ -f1,2 <<< "$file")
               listed=$(awk -v dir="$dir" '$2 == dir { print $1 }' <<< "$lists")
@@ -201,8 +201,9 @@ jobs:
           make lean
           /usr/bin/time -v make test-units
 
-  rust-b:
-    name: "Rust: project tests"
+  # The project suite in two jobs, both on the output `rust_b`.
+  rust-b1:
+    name: "Rust: project tests (part A)"
     needs: [changes, build-lean]
     if: needs.changes.outputs.rust_b == 'true'
     runs-on: ubuntu-latest
@@ -214,10 +215,28 @@ jobs:
       - *foundry
       - *lean-cache
       - *elan
-      - name: Run the project suite
+      - name: Run part A of the project suite
         run: |
           make lean
-          /usr/bin/time -v make test-project
+          /usr/bin/time -v make test-project-a
+
+  rust-b2:
+    name: "Rust: project tests (part B)"
+    needs: [changes, build-lean]
+    if: needs.changes.outputs.rust_b == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - *checkout
+      - *rust
+      - *rust-cache
+      - *foundry
+      - *lean-cache
+      - *elan
+      - name: Run part B of the project suite
+        run: |
+          make lean
+          /usr/bin/time -v make test-project-b
 
   tx-a:
     name: "Check: stateful projects & their Solidity export"
@@ -485,7 +504,7 @@ jobs:
   ci-ok:
     name: CI OK
     if: always()
-    needs: [changes, build-lean, rust-a, rust-b, tx-a, tx-b, tx-gas, stateless, fixtures, morpho-check, univ3-check, website-and-skills]
+    needs: [changes, build-lean, rust-a, rust-b1, rust-b2, tx-a, tx-b, tx-gas, stateless, fixtures, morpho-check, univ3-check, website-and-skills]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
