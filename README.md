@@ -48,7 +48,7 @@ runtime sizes exclude creation code.
 | [Ziren STARK](benchmarks/ziren/README.md) | ZK (STARK) | **9,482,853** | OPSuccinct Solidity (10,580,055 raw · 13.6× smaller deploy) | **-10.37%** | 48,690 B (3) |
 | [Lighter PLONK](benchmarks/zklighter/README.md) | ZK (PLONK) | **354,160** | Lighter Solidity (357,074 · 95.2% precompile-bound) | **-0.82%** | 10,281 B |
 | [Curve StableSwap-NG](benchmarks/curve-stableswap/README.md) | DeFi | **35,626** | `solc 0.8.30 --via-ir` (74,150 across 13 fixtures) | **-52.0%** | 2,272 B |
-| [Broadcaster](benchmarks/broadcaster/README.md) | Storage Proof | **191,844** | Open Intents Solidity (796,502, mainnet slot 2) | **-75.9% (4.15×)** | 3,629 B |
+| [Broadcaster](benchmarks/broadcaster/README.md) | Storage Proof | **191,850** | Open Intents Solidity (796,502, mainnet slot 2) | **-75.9% (4.15×)** | 3,638 B |
 | [Nitro P-384](benchmarks/nitro-p384/README.md) | ECDSA | **12,859,968** | Base Solidity hinted (24,749,459, 5 sigs) · hintless Jacobian: 23,692,207 (-98.15% calldata) | **-48.04%** | 4,796 B / 7,562 B |
 
 Beside these, a stateful [ERC-20](benchmarks/erc20/README.md) with the behaviour

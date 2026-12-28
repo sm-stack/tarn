@@ -7,7 +7,7 @@ sizes exclude creation code.
 
 | Benchmark and fixtures | Execution gas | Verified runtime | Comparison | Proof modules | Forge |
 | --- | ---: | ---: | --- | ---: | ---: |
-| [Broadcaster](broadcaster/README.md) · mainnet slot 2 | 191,844 | 3,629 B | Solidity used 796,502 gas (4.15× as much, a 75.9% saving for Tarn). Slot 5 used 191,425 gas in Tarn. | 35 | 3/3 |
+| [Broadcaster](broadcaster/README.md) · mainnet slot 2 | 191,850 | 3,638 B | Solidity used 796,502 gas (4.15× as much, a 75.9% saving for Tarn). Slot 5 used 191,431 gas in Tarn. | 35 | 3/3 |
 | [Falcon-512](falcon512/README.md) · ETHFALCON 100 KATs / KAT 16 | 829,083 mean / 827,495 KAT 16 | 4,675 B | ZKNOX `ZKNOX_ethfalcon.sol` (Solidity + hand-tuned Yul, `solc 0.8.25`, 10k runs, Osaka) used 1,337,449 mean (−38.01% for Tarn) and 1,335,452 on KAT 16 (−38.04%) in 7,136 B. Tarn uses packed calldata and decompresses `s2` on-chain; ZKNOX uses Solidity ABI with pre-decompressed `s2`. | 10 | 3/3 |
 | [leanSPHINCS-144](lean-sphincs-144/README.md) · `key0_0` | 70,642 | 21,690 B | 13.7% below official Solidity (81,822) and 39 gas below hand-tuned ZeroDev (70,681). The `kat` fixture used 70,629 gas. | 219 | 4/4 |
 | [leanSPHINCS-160](lean-sphincs-160/README.md) · `key0_0` | 79,193 | 24,558 B | Ten valid calls averaged 79,203.9 gas vs 90,019.8 for Solidity (−12.0%). Solidity rejected bad checksums more cheaply by exiting early. Only 18 B remain under EIP-170. | 190 | 12/12 |
@@ -19,16 +19,13 @@ sizes exclude creation code.
 | [leanXMSS-160](lean-xmss-160/README.md) · `key0_0` | 14,785 | 8,653 B | Tarn saved 24.70% against Geas (19,635 gas in 780 B). On six valid calls Tarn used 88,435 gas vs 117,872 (−24.97%). | 67 | 4/4 |
 | [Nitro P-384](nitro-p384/README.md) · 5 signatures | 12,859,968 hinted (~2.57M/sig) / 23,692,207 Jacobian (~4.74M/sig) | 4,796 B / 7,562 B | Hinted saved 48.04% vs Base Solidity (24,749,459) and Jacobian 4.27%. Jacobian is a separate hintless mechanism (2,580 B calldata, −98.15% vs hinted; no hintless baseline in Base). | 28 / 26 | 18/18 combined |
 
-The row and digest of Broadcaster are from before `8f5273ac`, which changed it.
-Since then it has 3,638 bytes and uses 191,850 gas on slot 2. See
-[the baseline](../docs/design/stateless-baseline.md#what-the-readmes-say-otherwise).
 
 <details>
 <summary>Audited runtime SHA-256 digests</summary>
 
 | Decoded runtime | SHA-256 |
 | --- | --- |
-| Broadcaster | `97030fb1322f7750aa3372b465751e82ecf829ab07315d7fd6cab26f97842fb7` |
+| Broadcaster | `1a18247531f9cef8ed4aa7b996260a6e40d8af988813916ceb0f3eae6303505b` |
 | Falcon-512 | `0ecae535863f9047f147294eea6d81c971cded1e2af1acf41ba186e3bbbd74c1` |
 | Curve StableSwap-NG Math | `e9d5c34a8d87c8f89ca399ba9774816eb1d9098500137ed3beecc932f6ae821a` |
 | ML-DSA-44 | `c7b13e3fcfc064aec27bc38dcd0de1155e391f21e6764a163e86e139ea8df426` |
@@ -63,7 +60,7 @@ transaction to a code that is only STOP, with 200 optimizer runs and no solc met
 Its README has every method, Glamsterdam, 2,000 runs, the proved properties and
 the licences of the three references.
 
-[Morpho Blue](morpho-blue/README.md) is the lending market with 27 of its 28
+[Morpho Blue](morpho-blue/README.md) is the lending market with all of its 28
 methods, under GPL-2.0-or-later. Two things are proved: that the bytecode
 computes Main.lean, and that the totals of a market never owe more than was
 supplied. Gas is counted as above, with that of the callees. The original is
@@ -71,12 +68,12 @@ built with two versions of solc:
 
 | Osaka | Tarn | solc 0.8.19, 999,999 runs | solc 0.8.34, 200 runs |
 | --- | ---: | ---: | ---: |
-| supply | **72,739** | 77,531 | 78,811 |
-| borrow | **80,596** | 87,688 | 89,507 |
-| liquidate | **99,968** | 108,329 | 110,126 |
+| supply | **72,713** | 77,531 | 78,811 |
+| borrow | **80,812** | 87,688 | 89,507 |
+| liquidate | **99,898** | 108,329 | 110,126 |
 | DOMAIN_SEPARATOR | **200** | 281 | 282 |
-| creation transaction | **2,630,928** | 3,434,706 | 2,838,328 |
-| Runtime bytes | **11,808** | 15,569 | 12,746 |
+| creation transaction | **2,626,966** | 3,434,706 | 2,838,328 |
+| Runtime bytes | **11,791** | 15,569 | 12,746 |
 
 A third build of the original, solc 0.8.34 with 999,999 runs, is in the README
 of Morpho Blue. It is the lowest in none of these rows.

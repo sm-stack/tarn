@@ -453,7 +453,7 @@ export const benchmarks: Benchmark[] = [
     measurements: [
       {
         label: 'Mainnet slot 2',
-        tarn: 191_844,
+        tarn: 191_850,
         baseline: {
           name: 'Broadcaster',
           kind: 'Solidity',
@@ -465,7 +465,7 @@ export const benchmarks: Benchmark[] = [
       },
       {
         label: 'Mainnet slot 5',
-        tarn: 191_425,
+        tarn: 191_431,
         baseline: {
           name: 'Broadcaster',
           kind: 'Solidity',
@@ -476,7 +476,7 @@ export const benchmarks: Benchmark[] = [
         delta: '-75.4%',
       },
     ],
-    runtime: '3,629 B',
+    runtime: '3,638 B',
     proofModules: '35',
     forge: '3/3 · 45 vectors',
     tradeoffs: [

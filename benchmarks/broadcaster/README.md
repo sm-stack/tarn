@@ -4,20 +4,20 @@
 
 The verifier checks a block header and two Merkle Patricia trie proofs
 against a trusted block hash. The caller must establish block finality.
-The verified runtime occupies **3,629 bytes**. On [mainnet slot 2](mainnet.json)
+The verified runtime occupies **3,638 bytes**. On [mainnet slot 2](mainnet.json)
 the [Solidity wrapper](Reference.sol) used 4.15× as much execution gas.
 
 | Input | Result | Tarn execution gas | Solidity execution gas | Tarn transaction gas |
 | --- | ---: | ---: | ---: | ---: |
-| Slot 2 | 18 | **191,844** | 796,502 | 331,900 |
-| Slot 5 | 0 | **191,425** | 777,481 | 333,649 |
+| Slot 2 | 18 | **191,850** | 796,502 | 331,906 |
+| Slot 5 | 0 | **191,431** | 777,481 | 333,655 |
 
 Verification passed for **35 proof modules**. The audit matched the runtime
 to `Verified.code`, checked both tamper cases and passed fresh kernel replay
 (`leanchecker --fresh AuditReplay`). The expanded `contract.entry` and the
 proof use `[propext, Quot.sound]`.
 
-Runtime SHA-256 is `97030fb1322f7750aa3372b465751e82ecf829ab07315d7fd6cab26f97842fb7`.
+Runtime SHA-256 is `1a18247531f9cef8ed4aa7b996260a6e40d8af988813916ceb0f3eae6303505b`.
 
 [Forge](test/Broadcaster.t.sol) passed all three tests, including a wrong
 header hash that reverted with `WrongHeader`. Its slot 2 execution log
