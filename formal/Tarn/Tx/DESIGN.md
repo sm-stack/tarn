@@ -1708,11 +1708,12 @@ writes such a file, and a replay goes by the same list.
 
 | At most, in one process | `--fresh Statements` | By modules |
 | --- | ---: | ---: |
-| [tests/dynamic](../../../tests/dynamic) | 2,260 MB, 197 s | 1,931 MB, 173 s |
+| [tests/dynamic](../../../tests/dynamic) | 2,260 MB, 197 s | 1,928 MB, 212 s with the rest of the audit |
 | Morpho Blue at 11,759 bytes | 3,387 MB, 872 s | 3,053 MB, 1,015 s with the rest of the audit |
 
-The first row was measured one after the other on a busy machine, so its times
-compare with each other alone. The second is from before `ArrPlain` and
+The whole audit by modules takes slightly longer than `--fresh Statements`
+alone. In the first row the replays by themselves took 173 s, on a busy machine.
+The second row is from before `ArrPlain` and
 `AbiDispatch` were replayed too, which takes 5 s and at most 1,108 MB.
 
 What is left is the replay of Statements, which has the largest proofs, so a
