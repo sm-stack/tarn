@@ -396,6 +396,14 @@ example : facts oneOf false 5 = [3,0] ∧ facts oneOf true 5 = [] := by decide +
 example : facts [.word 4,.num 64,.op .eq [0,1]] true 2 = [0] ∧ facts [.word 4,.num 64,.op .eq [1,0]] true 2 = [0] ∧
     facts [.word 4,.num 64,.op .eq [0,1]] false 2 = [] ∧ facts [.word 4,.num (2^160),.op .eq [0,1]] true 2 = [] ∧
     facts [.word 4,.word 36,.op .eq [0,1]] true 2 = [] := by decide +kernel
+-- A length that a mask bounds keeps one test, since the checker of the code
+-- learns it from nothing else. Where no bytes are copied both tests go.
+private def masked : Nodes :=
+  [.word 4,.num 0xffffffff,.op .and [0,1],.num (2^64),.op .lt [2,3],.wvar 5,.num 0xffffffff,.op .and [0,6],
+   .op .lt [7,3],.wvar 9,.wvar 10,.num 128,.op .add [11,2],.wvar 13,.wvar 14,.wvar 15]
+private def copied : Flow := .built 128 11 (.raw 0 2 12 (.done 2)) {} (.log []) (.finish [])
+#guard checks masked (.require 4 [] (.require 8 [] copied)) = some 1
+#guard checks (masked.take 11) (.require 4 [] (.require 8 [] (.finish [2]))) = some 0
 -- A fact about a word goes when the word is bound again.
 example : kept [.word 4,.wvar 1,.op .add [0,1]] [1] [0,1,2] = [0] := by decide +kernel
 
