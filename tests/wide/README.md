@@ -111,3 +111,6 @@ once under Osaka and 252,450 under Glamsterdam. Over calls spread evenly over
 the methods the mean call saves 241 gas, so they are paid back after 138 calls
 under Osaka and 1,050 under Glamsterdam. [tests/hybrid](../hybrid/README.md) is
 the smaller table that `make check` runs in revm.
+
+These figures are from before a method tested that its array has fewer than 2^64
+elements, which either order pays alike. The runtime has 3,574 bytes with it.
