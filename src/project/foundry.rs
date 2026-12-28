@@ -83,22 +83,30 @@ impl Interface {
         Ok(all.join(", "))
     }
 
-    /// Declare the struct of `param`, once. The caller has compared structs
-    /// that have one name.
+    /// Declare the struct of `param`, once, after those of its members. `name`
+    /// ends in `[]` for an array of them. The caller has compared structs that
+    /// have one name.
     fn declare(&mut self, name: &str, param: &Value) -> Result<()> {
-        let head = format!("    struct {name} {{ ");
+        let head = format!("    struct {} {{ ", name.trim_end_matches("[]"));
         if self.structs.contains(&head) {
             return Ok(());
         }
         let members = param["components"].as_array().ok_or("missing tuple components")?;
         let names: Vec<_> = members.iter().map(|m| m["name"].as_str().unwrap_or_default()).collect();
         let named = names.iter().all(|name| usable(name));
-        self.structs += &head;
+        let mut text = head;
         for (i, member) in members.iter().enumerate() {
-            let ty = member["type"].as_str().ok_or("missing ABI type")?;
+            let ty = match structure(member) {
+                Some(name) => {
+                    self.declare(name, member)?;
+                    name
+                }
+                None => member["type"].as_str().ok_or("missing ABI type")?,
+            };
             let name = if named { names[i].to_string() } else { format!("field{i}") };
-            self.structs += &format!("{ty} {name}; ");
+            text += &format!("{ty} {name}; ");
         }
+        self.structs += &text;
         self.structs += "}\n";
         Ok(())
     }
@@ -322,7 +330,7 @@ const RESERVED: &str = "abi abstract address after alias anonymous apply as asse
     throw true try tx type typedef typeof ufixed uint unchecked unicode using var view virtual weeks \
     while years";
 
-/// The struct of a parameter, where the ABI names one.
+/// The struct of a parameter, where the ABI names one, with `[]` for an array.
 fn structure(param: &Value) -> Option<&str> {
     param["internalType"].as_str()?.strip_prefix("struct ")
 }
@@ -540,6 +548,23 @@ mod tests {
         // A name that Solidity refuses, and all members are numbered.
         let s = Interface::default().render("Example", &items("days")).unwrap();
         assert!(s.contains("struct Pair { address field0; uint256 field1; }"), "{s}");
+    }
+
+    #[test]
+    fn a_struct_comes_after_those_within_it() {
+        let item = |name: &str, list: &str| serde_json::json!({"type":format!("tuple{list}"), "name":name,
+            "internalType":format!("struct Item{list}"), "components":[{"type":"uint256", "name":"id"}]});
+        let order = |list: &str| serde_json::json!({"type":format!("tuple{list}"), "name":"order", "internalType":format!("struct Order{list}"),
+            "components":[item("items", "[]"), item("fee", ""), {"type":"bytes", "name":"note"}]});
+        let method = |name: &str, list: &str| serde_json::json!(
+            {"type":"function", "name":name, "stateMutability":"view", "inputs":[order(list)], "outputs":[]});
+
+        let s = Interface::default().render("Example", &[method("all", "[]"), method("one", "")]).unwrap();
+
+        let structs = "    struct Item { uint256 id; }\n    struct Order { Item[] items; Item fee; bytes note; }\n";
+        assert_eq!((s.matches(structs).count(), s.matches("struct ").count()), (1, 2), "{s}");
+        assert!(s.contains("function all(Order[] calldata order) external view;"), "{s}");
+        assert!(s.contains("function one(Order calldata order) external view;"), "{s}");
     }
 
     #[test]
