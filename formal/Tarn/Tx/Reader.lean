@@ -632,11 +632,12 @@ private def bytesHead (who : Nat) (own : Array Expr) (e k : Expr) : MetaM (Optio
   return marked DAG.bytesCount (#[mkRawNatLit who,mkRawNatLit own.size] ++ (shape.map mkRawNatLit).toArray ++ own.map scalarArg ++ xs) k
 
 /-- Bytes whose number the source fixes: the selector, the words, the pieces
-    behind them, and of each part its word, its first byte and how many. -/
+    behind them, and of each part its word, its first byte and how many. None
+    where a piece has over 32 bytes, which no part of one word is. -/
 private def fixedBytes? (e : Expr) : MetaM (Option (Option Expr × List Expr × List Part × List (Expr × Nat × Nat))) := do
   let (sel,xs,ps,_) ← layBytes none e
   if sel.isNone && xs.isEmpty && ps.isEmpty then return none
-  let some cuts := ps.mapM fun p => p.fixed.map fun n => (p.args.back!,32-n,n) | return none
+  let some cuts := ps.mapM fun p => (p.fixed.filter (· ≤ 32)).map fun n => (p.args.back!,32-n,n) | return none
   return some (sel,xs,ps,(sel.map (·,28,4)).toList ++ xs.map (·,0,32) ++ cuts)
 
 private def usesReply (e : Expr) : Bool := (e.find? (·.isConstOf ``DAG.latest)).isSome

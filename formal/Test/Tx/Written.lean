@@ -26,6 +26,22 @@ error: bytes are made of words, bytes of the calldata or of a reply and the list
 -/
 #guard_msgs in tx_dispatch bigLogs [bigLog]
 
+-- 33 bytes are no part of a word.
+@[external "wide(uint256)(uint256)"]
+def wide (x : U256) : Tx (List Nat) := tarn_do
+  return [← hashBytes (bytesOf 33 x.val)]
+/--
+error: bytes are made of words, bytes of the calldata or of a reply and the list that a loop wrote, not bytesOf 33
+-/
+#guard_msgs (substring := true) in tx_dispatch wides [wide]
+
+-- `hashBytes` takes any number of words.
+@[external "eight(uint256)(uint256)"]
+def eight (x : U256) : Tx (List Nat) := tarn_do
+  return [← Core.hashPacked [(x.val,0,32), (1,0,32), (2,0,32), (3,0,32), (4,0,32), (5,0,32), (6,0,32), (7,0,32)]]
+/-- error: a hash takes at most seven parts -/
+#guard_msgs in tx_dispatch eights [eight]
+
 @[external "reply(bytes)(bytes)"]
 def reply (x : CallBytes) : Tx (List Nat) := tarn_do
   let r ← Tx.call 5 0 (← gas) (encoded [.ofBytes (← x.bytes)])

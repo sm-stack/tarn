@@ -384,7 +384,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Reader",
-        "a27505a48c9ffd655cb2d196322c1fc2469f5853b959e817f56281534306fa67",
+        "fda605965b7c55221e13d844a521b150255defc7c706f792681d219dabe9a2c8",
         HashOnly,
     ),
     (
