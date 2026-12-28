@@ -120,8 +120,9 @@ private def portions (sizes : List Nat) (portion := portion) : List Nat :=
 private def stretch := 512
 
 /-- The same for the facts of a large entry. One is checked in a frame of
-    all words before it. -/
-private def factStretch := 96
+    all words before it, and what the kernel keeps of a stretch grows faster
+    than its length: 96 facts can take 2.6 GB where four times 24 take 0.9. -/
+private def factStretch := 24
 
 /-- An entry of more nodes than a `stretch` is checked in smaller parts, so
     that no declaration holds much more than another. -/

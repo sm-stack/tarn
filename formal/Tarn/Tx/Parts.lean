@@ -597,7 +597,7 @@ declaration goes with how many instructions it runs. -/
 
 /-- How many instructions one declaration of a large entry runs, unless a
     single step has more. -/
-def most := 180
+def most := 90
 
 /-- The check of a flow from a place: whole, along a way up to `x` and from
     there on, or each way of a `choose`, or the arms of a `branch` and what
