@@ -1975,7 +1975,8 @@ ticks of a pool in a loop.
 ### Structs and bytes
 
 `abi_struct!` declares a Solidity struct. Its members are `Address`, `Bool`,
-`Bytes32`, `U8` to `U256` and `I8` to `I256`:
+`Bytes32`, `U8` to `U256` and `I8` to `I256`. For lists, `bytes` and structs in a
+struct see [below](#structs-with-lists-and-lists-of-structs).
 
 ```lean
 abi_struct! MarketParams {
@@ -2046,12 +2047,55 @@ write may revert here and not in Solidity: an offset has to be a multiple of 32,
 and the padding after the last byte has to be there.
 [tests/market](../tests/market/README.md) is the whole contract.
 
+#### Structs with lists and lists of structs
+
+A member of `abi_struct!` may also be a `CallBytes`, another `abi_struct!`, or a
+`CallArray` of `Address`, `U256`, `Bytes32` or of an `abi_struct!`. A method does
+not get such a struct as a value but as a `Place`, where it lies in the calldata,
+and reads the members that it needs:
+
+```lean
+abi_struct! Item { token : Address, amount : U256 }
+abi_struct! Order { maker : Address, items : CallArray Item, signature : CallBytes }
+
+@[external "total((address,(address,uint256)[],bytes)[])(uint256)"]
+def total (orders : Places Order.abi) : Tx U256 := tarn_do
+  let mut sum : U256 := 0
+  for i in [0:orders.count] do
+    let order : Order ← orders.item i
+    let items ← order.items
+    for j in [0:items.count] do
+      let amount ← Item.amount.getAt (← items.item j)
+      sum ← sum + amount
+  return sum
+```
+
+| Write | For |
+| --- | --- |
+| `(order : Order)` | A struct with such a member, as an argument |
+| `(orders : Places Order.abi)` | An array of structs, `Order[]` |
+| `let maker ← order.maker` | A member. Each read tests the word that it reads |
+| `let order : Order ← orders.item i` | An element. Write the type, or `order.maker` finds no member |
+| `Item.amount.getAt item` | A member of a struct of words that lies in another type |
+| `orders.count` | The length of an array |
+
+The signature has to be written. The exported interface has your names for the
+structs and their members.
+
+A part is tested when it is read. That the whole head of a struct and the heads
+of all elements of an array are there is tested first, and what the method never
+reads may be anything. As for every argument an offset has to be a multiple of
+32. An index past the end reverts with no data. `string`, arrays of fixed length
+and arrays of arrays have no type here, and `event!`, `error!` and `interface!`
+take no struct with such a member.
+[tests/places](../tests/places/README.md) is a whole contract.
+
 #### A method that reads its calldata itself
 
-A struct with a list or with `bytes` in it has no type yet. `raw` in the list of
-`tx_dispatch` is for a method that reads such an argument from the calldata, as
-some Solidity contracts do past the decoder. The signature gives the selector
-and the ABI, and the method takes no argument:
+`raw` in the list of `tx_dispatch` is for a method that reads its arguments from
+the calldata, as some Solidity contracts do past the decoder: to refuse an
+encoding with an error of its own, or for a type that there is none for. The
+signature gives the selector and the ABI, and the method takes no argument:
 
 ```lean
 @[external "fill((address,uint256,(uint256,address)[],bytes) order)(bool)", payable]
@@ -2292,7 +2336,7 @@ call sends no value and all the gas, and is checked as Solidity checks it:
   account must have code.
 - A `view` method is a STATICCALL and works in a `Query` too.
 
-An argument may be a struct of `abi_struct!`, and
+An argument may be a struct of `abi_struct!` whose members are words, and
 [bytes or an array](#bytes-and-arrays-of-an-event-or-a-call) of the calldata.
 To go on after a call that failed, give two functions:
 
