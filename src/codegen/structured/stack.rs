@@ -293,7 +293,12 @@ impl<'a> Emitter<'a> {
     /// Arm-local spills and back edges must restore the agreed layout.
     pub(super) fn segment(&mut self, ops: &[Op], at: &mut LiveState, need: &mut Vec<u32>, tidy: bool, spill_base: usize) -> Result<Vec<State>, LayoutError> {
         self.check_fresh(ops, at, need)?;
-        let opt = if self.in_body { &self.body_opt } else { self.opt };
+        if self.sweeps {
+            let here = ops.iter().flat_map(|op| op.values().chain(op.result)).filter(|&v| (v as usize) < self.read_at.len()).max().unwrap_or(0);
+            let next = |v: u32| self.read_at.get(v as usize).map(|at| at.iter().copied().find(|&id| id > here).unwrap_or(0));
+            crate::codegen::beam::look_ahead(at.stack.iter().filter_map(|&v| Some((v, next(v)?))).collect());
+        }
+        let opt = &Options { sweep: self.sweeps, ..if self.in_body { self.body_opt } else { *self.opt } };
         let mut stack = std::mem::take(&mut at.stack);
         let mut loaded;
         let ops = if self.pool.is_empty() && (at.parked.is_empty() || self.in_body) { ops } else {
@@ -494,7 +499,24 @@ impl<'a> Emitter<'a> {
             at.parked.retain(|&v,_| need[v as usize] != 0);
             base = at.parked.values().fold(self.park_from, |p, &q| p.max(MemoryMap::slot(q, 1)));
         }
-        let beam = self.segment(ops, &mut at, need, tidy, base)?;
+        let before = self.sweeps.then(|| (at.clone(), need.clone()));
+        let mut beam = self.segment(ops, &mut at, need, tidy, base)?;
+        if let Some((from, all)) = before {
+            // A dead word that no SWAP reaches stays there to the end.
+            let sunk = |s: &State, need: &[u32]| (0..s.stack.len().saturating_sub(17)).any(|i|
+                s.stack[i] & IMM == 0 && (need[s.stack[i] as usize] == 0 || s.stack[..i].contains(&s.stack[i])));
+            if beam.iter().all(|s| sunk(s, need)) {
+                let (stack, cost, bytes) = cleared(&from.stack, &all);
+                let (mut clean, mut left) = (LiveState { cost: from.cost + cost, stack, ..from }, all);
+                let swept = if cost > 0 { self.segment(ops, &mut clean, &mut left, tidy, base).ok() } else { None };
+                let swept: Vec<State> = swept.into_iter().flatten().filter(|s| !sunk(s, &left)).collect();
+                if !swept.is_empty() {
+                    self.steps += instructions(&bytes);
+                    self.code.extend(bytes);
+                    (beam, at, *need) = (swept, clean, left);
+                }
+            }
+        }
         let owed = |s: &State| if self.settles { crate::codegen::beam::debt(&s.stack, need, &[]) } else { 0 };
         let best = beam.iter().min_by_key(|s| s.cost + owed(s)).ok_or_else(|| LayoutError::StackDepth("empty segment schedule".into()))?;
         if base < self.opt.kept_from {
@@ -639,6 +661,9 @@ impl<'a> Emitter<'a> {
             let (cost, bytes) = self.restack(&at.stack, target.iter().copied(), &[], &[])?;
             self.mem_top = self.mem_top.max(at.stack.len() as u16);
             Some((target, cost, bytes))
+        }).or_else(|| {
+            // The search has a limit. The layout may still be one permutation away.
+            turned(&at.stack, need, toward?).filter(|(stack, ..)| done(stack))
         }).ok_or_else(|| LayoutError::StackDepth(format!("no swaps and pops reach the required layout from {} slots (local {}, body {}, target {:?})", at.stack.len(), self.local, self.in_body, toward.map(|v| v.len()))))?;
         self.steps += instructions(&bytes);
         self.code.extend(bytes);

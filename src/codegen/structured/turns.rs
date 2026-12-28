@@ -154,6 +154,30 @@ pub(super) fn memory(low: &Lowered, region: &[usize], arms: &HashMap<usize, (usi
     found
 }
 
+/// What operation `id` reads, beside what a loop keeps.
+fn read_by(low: &Lowered, id: usize) -> Vec<u32> {
+    match low.ops[id] {
+        LOp::Effect(Head | Next(_) | Quit(_), ..) => Vec::new(),
+        LOp::Effect(_, xs, _) => xs.words(),
+        LOp::Ite(c, ..) => vec![c],
+        ref op => op.reads(false).into_iter().map(|(v, _)| v).collect(),
+    }
+}
+
+/// The words that the turns of each loop read, beside what they keep.
+pub(super) fn reads(low: &Lowered, turns: &HashMap<usize, Turns>) -> HashMap<usize, HashSet<u32>> {
+    turns.iter().map(|(&head, turn)| (head, turn.ops.iter().flat_map(|&id| read_by(low, id)).collect())).collect()
+}
+
+/// The operations that read each word, in order.
+pub(super) fn readers(low: &Lowered) -> Vec<Vec<u32>> {
+    let mut found = vec![Vec::new(); low.ops.len()];
+    for id in 0..low.ops.len() {
+        for v in read_by(low, id) { found[v as usize].push(id as u32); }
+    }
+    found
+}
+
 /// For each `Quit`, after `plan`, the words made between the head of its loop
 /// and the fork that the code after the loop reads. They lie on the stack
 /// there, so none may be made of a word that the way out has another value for.
@@ -186,6 +210,9 @@ pub(super) fn quits(low: &Lowered, region: &[usize], turns: &HashMap<usize, Turn
     }
     Ok(found)
 }
+
+/// How many words a turn may well have above those of its head.
+const ROOM: usize = 8;
 
 impl Emitter<'_> {
     /// What `Head`, `Next` and `Quit` keep, for the count of the reads ahead.
@@ -251,11 +278,32 @@ impl Emitter<'_> {
         let kept = self.kept(id);
         let first = pending.iter().rposition(|op| !(op.req.iter().all(|&v| v & IMM != 0) && op.result.is_some_and(|v| kept.contains(&v)))).map_or(0, |i| i + 1);
         let last = pending.split_off(first);
+        // From the head on some lie too deep for a SWAP.
+        let at = if self.sweeps { self.lift_read(id, at) } else { at };
         let at = self.run_with(&std::mem::replace(pending, last), at, need, false, false)?;
         let left = need.to_vec();
         let mut seen = HashSet::new();
         if !at.stack.iter().any(|&v| left[v as usize] == 0 || !seen.insert(v)) { return Ok(at); }
         self.settle(at, &left, |stack| stack.iter().all(|&v| left[v as usize] > 0 && stack.iter().filter(|&&s| s == v).count() == 1), None)
+    }
+
+    /// The deepest words that a turn of `head` reads, each in the place of a
+    /// word above that no turn does.
+    fn lift_read(&mut self, head: usize, mut at: LiveState) -> LiveState {
+        let Some(read) = self.reads_in.get(&head) else { return at };
+        let top = at.stack.len().saturating_sub(1);
+        let mut bytes = Vec::new();
+        for low in top.saturating_sub(16)..(top + ROOM).saturating_sub(16).min(top) {
+            if !read.contains(&at.stack[low]) { continue; }
+            let Some(to) = (low + 1..=top).rev().find(|&i| !read.contains(&at.stack[i])) else { break };
+            let deep = |i: usize| (i < top).then(|| 0x8f + (top - i) as u8);
+            bytes.extend([deep(to), deep(low), deep(to)].into_iter().flatten());
+            at.stack.swap(low, to);
+        }
+        at.cost += 3 * bytes.len() as u32;
+        self.steps += bytes.len();
+        self.code.extend(bytes);
+        at
     }
 
     /// Where every turn starts: one copy of each word live there.
@@ -270,6 +318,7 @@ impl Emitter<'_> {
         }
         at.mem.clear();
         at.parked.clear();
+        if self.sweeps { at = self.lift_read(id, at); }
         let label = self.label();
         self.cut("SEG");
         self.place(label);

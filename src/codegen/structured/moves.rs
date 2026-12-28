@@ -84,6 +84,14 @@ pub(super) fn cycle_order(start: &[u32], target: &[u32]) -> Option<(Vec<u32>, u3
     (stack == target).then_some((stack, 3 * bytes.len() as u32, bytes))
 }
 
+/// `start` with no dead word, and its words then turned into `target`.
+pub(super) fn turned(start: &[u32], need: &[u32], target: &[u32]) -> Option<(Vec<u32>, u32, Vec<u8>)> {
+    let (clean, spent, mut code) = cleared(start, need);
+    let (stack, cost, bytes) = cycle_order(&clean, target)?;
+    code.extend(bytes);
+    Some((stack, spent + cost, code))
+}
+
 /// Name the largest repeated literal in one straight stretch. The extra
 /// scheduler value has no graph witness: PUSH and DUP both produce the
 /// same literal tag. Keep the ordinary schedule as a fallback, including

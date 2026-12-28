@@ -286,6 +286,7 @@ impl<'a> Emitter<'a> {
     fn own_form(&mut self, k: usize, start: LiveState, need: &[u32]) -> Result<LiveState, LayoutError> {
         let form = self.opt.arm_forms.get(k).copied().unwrap_or(0);
         let either = if form & crate::codegen::EITHER != 0 { crate::codegen::FORMS } else { 0 };
+        self.sweeps |= k < crate::codegen::ARMS && self.opt.sweep_arms >> k & 1 != 0;
         if form != 0 { self.opt = &self.forms[usize::from(form % crate::codegen::DROPS) + either]; }
         if form & crate::codegen::DROPS == 0 { return Ok(start); }
         // A loop's head has no dead word. On top one costs a POP.
@@ -486,10 +487,12 @@ impl<'a> Emitter<'a> {
                 start.cost += 1;
             }
         }
-        let (start_at, turned, opt) = (self.code.len(), self.whole.turns.len(), self.opt);
+        let (start_at, turned, opt) = (self.code.len(), self.whole.turns.len(), (self.opt, self.sweeps));
+        if last.is_some() { super::IN_ARM.set(last); }
         if let Some(k) = last { start = self.own_form(k, start, &need_other)?; }
         self.side(other, start, &mut need_other, Vec::new(), ends(self, false), join, apart && falls)?;
-        self.opt = opt;
+        (self.opt, self.sweeps) = opt;
+        if last.is_some() { super::IN_ARM.set(None); }
         if let Some(k) = last {
             // It has no JUMPDEST. The code before it is not moved any more.
             let entry = self.label();
@@ -585,11 +588,13 @@ impl<'a> Emitter<'a> {
                 start.path.push((c, true));
             }
             // An arm of the dispatch may have a schedule of its own.
-            let opt = self.opt;
+            let opt = (self.opt, self.sweeps);
+            if arm.is_some() { super::IN_ARM.set(arm); }
             if let Some(k) = arm { start = self.own_form(k, start, &need_taken)?; }
             let (start_at, turned) = (self.code.len(), self.whole.turns.len());
             self.side(taken, start, &mut need_taken, Vec::new(), ends(self, true), join, !apart && falls)?;
-            self.opt = opt;
+            (self.opt, self.sweeps) = opt;
+            if arm.is_some() { super::IN_ARM.set(None); }
             if self.direct_returns { self.share_revert(to_taken); }
             if let Some(k) = arm { self.method(k, self.selector(c, None), to_taken, start_at, turned, between, &join.costs); }
             let mut steps_taken = self.trace.pop().expect("the side's steps");
