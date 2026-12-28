@@ -118,8 +118,8 @@ def known : List Lean.Name := [``Tarn.Tx.External.route, ``Tarn.Tx.External.disp
 
 abi_struct! Order { maker : Address, amount : U256, id : Bytes32, open_ : Bool }
 
-/-- error: a member of abi_struct! is Address, Bool, Bytes32, U8 through U256 or I8 through I256, not CallArray U256. A tuple with a dynamic member is not supported -/
-#guard_msgs (whitespace := lax) in abi_struct! Batch { maker : Address, amounts : CallArray U256 }
+/-- error: a member of abi_struct! is Address, Bool, Bytes32, U8 through U256, I8 through I256, CallBytes, an abi_struct! or a CallArray of Address, U256, Bytes32 or an abi_struct!, not CallArray Bool -/
+#guard_msgs (whitespace := lax) in abi_struct! Batch { maker : Address, flags : CallArray Bool }
 
 /-- error: a struct has a member -/
 #guard_msgs in abi_struct! Nothing {}

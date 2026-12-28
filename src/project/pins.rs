@@ -214,7 +214,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Interface",
-        "db4d2854c80fb107795a3817d1225683f5e70c7b96411497614c7cc81c08b825",
+        "85b8e3ceb51a515fe6afc4e781b3be3cd4f5d87200fa3cb1fb55fd507bfc2443",
         HashOnly,
     ),
     (
@@ -384,7 +384,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Dispatch",
-        "e8b05eaca48a5d3f4a3189d91735d7d1cc0b5835a21af5cd3b9d6001d6df3312",
+        "ea4ce0ae820a9891fef73db9e79129f88799b0ec4314f9691f8986e982b78dd3",
         HashOnly,
     ),
     (

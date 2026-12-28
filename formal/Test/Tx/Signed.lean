@@ -57,8 +57,8 @@ def odd (x : I256) : Tx Unit := do
 
 abi_struct! Signature { v : U8, r : Bytes32, s : Bytes32 }
 
-/-- error: a member of abi_struct! is Address, Bool, Bytes32, U8 through U256 or I8 through I256, not U12. A tuple with a dynamic member is not supported -/
-#guard_msgs in abi_struct! Odd { v : U12 }
+/-- error: a member of abi_struct! is Address, Bool, Bytes32, U8 through U256, I8 through I256, CallBytes, an abi_struct! or a CallArray of Address, U256, Bytes32 or an abi_struct!, not U12 -/
+#guard_msgs (whitespace := lax) in abi_struct! Odd { v : U12 }
 
 /-- error: Signed.Signature has a U8 to a U248, which an error cannot test. Give the error its members as U256 -/
 #guard_msgs in error! Invalid (signature : Signature)
