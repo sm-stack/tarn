@@ -14,6 +14,7 @@ mod deploy;
 mod diag;
 mod doctor;
 mod ethlib;
+pub(crate) mod facets;
 mod forge;
 mod fuzz;
 mod foundry;
