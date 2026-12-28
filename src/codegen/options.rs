@@ -134,6 +134,12 @@ pub struct Options {
     /// The arms of a dispatch that `sweep` is for, a bit for each. The others
     /// keep the layout that they have without it.
     pub sweep_arms: u128,
+    /// Set where `sweep` was not enough for a frame with a loop that keeps more
+    /// words than a SWAP reaches (`turns::crowded`). A stretch that no DUP and
+    /// SWAP lays out goes through memory (`by_memory`), and that one alone. The
+    /// loop loads a word of the call at each read (`turns::reload`), and the words
+    /// that its turns carry lie on top at its head (`Emitter::steady_below`).
+    pub mends: bool,
     /// How long the stack may be before an operation where the scheduler
     /// sends values to memory as it lays the code out (`evict`): 0 where it
     /// sends none. Set by the layout of a kernel the stack cannot hold.
@@ -232,6 +238,7 @@ impl Default for Options {
             by_need: false,
             sweep: false,
             sweep_arms: 0,
+            mends: false,
             places: 0,
             turn_jumps: false,
             kept_from: 0,
@@ -367,6 +374,11 @@ pub const ARMS: usize = 128;
 pub fn form(opt: &Options, form: u8) -> Options {
     let either = opt.either || form & EITHER != 0;
     Options { either, ..forms(opt)[usize::from(form % DROPS)] }
+}
+
+/// The options of a stretch that goes through memory (`Options::mends`).
+pub(super) fn by_memory(opt: &Options) -> Options {
+    Options { places: 16, deep_operands: true, bounded_joins: true, ..*opt }
 }
 
 /// Each form of an arm, and after them each with `EITHER`.

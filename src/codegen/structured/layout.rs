@@ -253,6 +253,9 @@ pub(super) fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: 
     b.regions = region.clone();
     if direct_returns { b.turns = turns::memory(low, &region, &arms); }
     let quits = turns::quits(low, &region, &b.turns)?;
+    if opt.mends && !turns::crowded(low) {
+        return Err(LayoutError::StackDepth("no loop keeps more words than a SWAP reaches".into()));
+    }
     if variant.together && (variant.late || variant.ways) {
         return Err("the choices of one test as one branch are laid out in the order as written, with no jump by a table".into());
     }
@@ -753,6 +756,7 @@ pub(super) fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: 
         }
         loops.push(LoopIds { ops, state, out, after, ctr, ctr2, spent, loaded, moved, pre, literals });
     }
+    let reloaded = if opt.mends { turns::reload(low, &order, &region, &arms, &mut ops, &mut prologue, &mut values) } else { HashSet::new() };
     position.resize(values as usize, 0);
 
     // Allocate witness IDs after every real and synthetic stack value.
@@ -769,8 +773,10 @@ pub(super) fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: 
         }
     }
     let forms = crate::codegen::options::arm_options(opt);
+    let mended: Vec<Options> = std::iter::once(opt).chain(forms.iter()).map(crate::codegen::options::by_memory).collect();
     let mut e = Emitter {
         forms: &forms,
+        mended: &mended,
         spine: (vec![0], 0),
         methods: Vec::new(),
         whole: Method::default(),
@@ -797,6 +803,7 @@ pub(super) fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: 
         direct_returns,
         heads: HashMap::new(),
         quits,
+        reloaded,
         sweeps: opt.sweep,
         read_at: if opt.sweep || opt.sweep_arms != 0 { turns::readers(low) } else { Vec::new() },
         reads_in: if opt.sweep || opt.sweep_arms != 0 { turns::reads(low, &b.turns) } else { HashMap::new() },
@@ -1145,11 +1152,11 @@ pub(super) fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: 
         .collect();
     e.methods.iter_mut().filter_map(|m| m.entry.as_mut()).for_each(|at| *at = e.labels[*at] - e.base);
     verify_ir::candidate(map.verify(e.mem_top as usize, memory_top))?;
-    if opt.places > 0 {
+    if opt.places > 0 || opt.mends {
         memory_top = memory_top.max(e.inner_end);
         if e.mem_top > 0 { memory_top = memory_top.max(MemoryMap::slot(opt.kept_from, e.mem_top as usize)); }
     }
-    let table_end = if opt.places > 0 && (e.mem_top > 0 || e.inner_end > 0) { table_end.max(memory_top) } else { table_end };
+    let table_end = if (opt.places > 0 || opt.mends) && (e.mem_top > 0 || e.inner_end > 0) { table_end.max(memory_top) } else { table_end };
     // Include the pool even if there were no transient spills. park()
     // records the actual occupied prefix of the reserved window.
     let caller_end = if opt.project {

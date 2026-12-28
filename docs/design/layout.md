@@ -206,6 +206,27 @@ read last, and before a loop the words that its turns read come up over those
 that only the code after it reads. Only the arms of the dispatch that failed are
 laid out so. The exchanges cost gas in an arm that has a layout without them.
 
+A loop may keep more words than a SWAP reaches (`turns::crowded`). A turn that
+reads them all then has no arrangement in any order, and every word through
+memory at each stretch and join costs most of the code. `Options::mends` is
+tried before that:
+
+- Only a stretch or an exchange without an arrangement goes through memory
+  (`Emitter::or_by_memory`). `dug_out` stores just the words above the reach of
+  a SWAP and puts the rest in place by SWAPs.
+- A turn loads a word of the call at each read (`turns::reload`): 3 gas more
+  than a DUP at most, for one place on the stack through every turn. A word that a
+  branch tests or a turn carries on stays.
+- At the head the words that no turn changes lie below those that it carries
+  (`Emitter::steady_below`), so a turn ends with the lower ones in place.
+
+A stack of over 34 words is not treated so, or 51 with `Options::pressure`.
+There most of the code would only move words, and a schedule that keeps fewer
+words is the better one. A frame without such a loop is laid out as before: a
+later schedule may leave all its words on the stack, and a layout through memory
+would be taken in its place. [tests/join/turns](../../tests/join/README.md) has a
+loop of this kind.
+
 ## Spills and scratch
 
 A spill stores a value for later reload. Scratch needed just to

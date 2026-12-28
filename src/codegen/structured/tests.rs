@@ -956,6 +956,106 @@ fn a_turn_reads_words_that_lay_under_those_of_what_follows() {
 }
 
 #[test]
+fn a_turn_that_reads_more_words_than_a_swap_reaches_goes_through_memory_there_alone() {
+    // Arrange: 14 products before a loop that carries six words. A turn adds
+    // two products, the carried word after it and a word of the call to each.
+    let mut text = vec!["W 0".to_string(), "W 32".into(), "W 64".into(), "U 0".into()];
+    let mut line = |new: String| { text.push(new); text.len() - 1 };
+    let made: Vec<usize> = (0..14).map(|k| { let by = line(format!("U {:x}", k + 2)); line(format!("wmul 1 {by}")) }).collect();
+    let index = line("effect Carry - 3".into());
+    let mut carried = vec![index];
+    for k in 0..6 { carried.push(line(format!("effect Carry {} {}", carried[k], made[k]))); }
+    let names = |of: &[usize]| of.iter().map(usize::to_string).collect::<Vec<_>>().join(" ");
+    let head = line(format!("effect Head {} {}", carried[6], names(&carried)));
+    let test = line(format!("S {index} 0"));
+    let one = line("U 1".into());
+    let mut given = vec![line(format!("wadd {index} {one}"))];
+    for k in 0..6 {
+        let with = [made[k], made[k + 8], carried[(k + 1) % 6 + 1], 2];
+        given.push(with.iter().fold(carried[k + 1], |sum, v| line(format!("wadd {sum} {v}"))));
+    }
+    let mut next: Vec<usize> = Vec::new();
+    for v in given { next.push(line(format!("effect Carry {} {v}", next.last().unwrap_or(&head)))); }
+    let turn = line(format!("effect Next {} {}", next[6], names(&next)));
+    let mut last = head;
+    for (k, v) in carried[1..].iter().chain(&made).enumerate() {
+        let slot = line(format!("U {:x}", k + 1));
+        last = line(format!("effect SStore {last} {slot} {v}"));
+    }
+    let end = line(format!("effect Return {last} {}", carried[1]));
+    let all = line(format!("effect Select {head} {test} {turn} {end}"));
+    line(format!("O {all}"));
+    let (low, words) = lowered_with_stops(&(text.join("\n") + "\n"), true);
+    let lay = |places| emit_structured(&low, &words.places, &Options { places, ..Options::default() }, 0).unwrap();
+
+    // Act: as it is laid out, and with every word through memory.
+    let (built, everywhere) = (lay(0), lay(16));
+    let mut world = evmrun::World::new(&built.linked());
+    let input = [3u64, 7, 11].map(|w| U256::from(w).to_be_bytes::<32>()).concat();
+    let (out, trace) = world.transact(Default::default(), U256::ZERO, &input);
+
+    // Assert
+    let p: Vec<u64> = (0..14).map(|k| 7 * (k + 2)).collect();
+    let mut x = p[..6].to_vec();
+    for _ in 0..3 { x = (0..6).map(|k| x[k] + p[k] + p[k + 8] + x[(k + 1) % 6] + 11).collect(); }
+    assert_eq!(out.output().unwrap().as_ref(), U256::from(x[0]).to_be_bytes::<32>());
+    assert_eq!(world.storage(evmrun::TARGET), (1..).map(U256::from).zip(x.iter().chain(&p).map(|&v| U256::from(v))).collect());
+    assert!(built.notes.iter().any(|note| note.contains("through memory")), "{:?}", built.notes);
+    // A word of the call is loaded again where a turn reads it.
+    assert!(trace.ops["CALLDATALOAD"].1 > 3 * 6, "{:?}", trace.ops);
+    assert!(built.code.len() * 4 < everywhere.code.len() * 3 && built.gas < everywhere.gas,
+        "{} B and {} gas, {} B and {}", built.code.len(), built.gas, everywhere.code.len(), everywhere.gas);
+}
+
+#[test]
+fn a_word_that_a_loop_in_one_side_loads_again_is_there_after_the_join() {
+    // Arrange: 18 products and a word of the call. One side of a branch adds
+    // them all to a sum in a loop, the other passes 5. What follows the join
+    // stores the products and returns the sum and the word added.
+    let mut text = vec!["W 0".to_string(), "W 32".into(), "W 64".into(), "U 0".into(), "U 5".into()];
+    let mut line = |new: String| { text.push(new); text.len() - 1 };
+    let made: Vec<usize> = (0..18).map(|k| { let by = line(format!("U {:x}", k + 2)); line(format!("wmul 1 {by}")) }).collect();
+    let index = line("effect Carry - 3".into());
+    let sum = line(format!("effect Carry {index} 3"));
+    let head = line(format!("effect Head {sum} {index} {sum}"));
+    let test = line(format!("S {index} 0"));
+    let one = line("U 1".into());
+    let next = line(format!("wadd {index} {one}"));
+    let more = made.iter().chain([&2]).fold(sum, |sum, v| line(format!("wadd {sum} {v}")));
+    let given = line(format!("effect Carry {head} {next}"));
+    let last = line(format!("effect Carry {given} {more}"));
+    let turn = line(format!("effect Next {last} {given} {last}"));
+    let left = line(format!("effect Pass {head} {sum}"));
+    let side = line(format!("effect Select {head} {test} {turn} {left}"));
+    let other = line("effect Pass - 4".into());
+    let join = line(format!("effect Join - 0 {side} {other}"));
+    let met = line(format!("effect Joined {join}"));
+    let mut last = met;
+    for (k, v) in made.iter().enumerate() {
+        let slot = line(format!("U {:x}", k + 1));
+        last = line(format!("effect SStore {last} {slot} {v}"));
+    }
+    let all = line(format!("wadd {met} 2"));
+    let end = line(format!("effect Return {last} {all}"));
+    line(format!("O {end}"));
+
+    // Act
+    let (_, _, built) = laid(&(text.join("\n") + "\n"));
+
+    // Assert: through the loop, and past it.
+    assert!(built.notes.iter().any(|note| note.contains("through memory")), "{:?}", built.notes);
+    let products: Vec<u64> = (0..18).map(|k| 7 * (k + 2)).collect();
+    for turns in [0u64, 1, 3] {
+        let mut world = evmrun::World::new(&built.linked());
+        let input = [turns, 7, 11].map(|w| U256::from(w).to_be_bytes::<32>()).concat();
+        let (out, _) = world.transact(Default::default(), U256::ZERO, &input);
+        let sum = if turns == 0 { 5 } else { turns * (products.iter().sum::<u64>() + 11) };
+        assert_eq!(out.output().unwrap().as_ref(), U256::from(sum + 11).to_be_bytes::<32>(), "{turns}");
+        assert_eq!(world.storage(evmrun::TARGET), (1..).map(U256::from).zip(products.iter().map(|&v| U256::from(v))).collect());
+    }
+}
+
+#[test]
 fn an_arm_with_a_layout_keeps_it_where_another_has_none() {
     // Arrange: two methods that are the loop above, with so many words of
     // storage each for the products.
@@ -1794,6 +1894,39 @@ fn reloaded_turn_words_can_be_reordered_only_with_reachable_swaps() {
 }
 
 #[test]
+fn a_deep_word_comes_up_past_a_few_words_in_memory() {
+    // Arrange: 24 words whose deepest two change places, and one that nothing asks for.
+    let start: Vec<u32> = (0..25).collect();
+    let mut target: Vec<u32> = (0..24).collect();
+    target.swap(2, 3);
+
+    // Act
+    let (cost, bytes, slots) = dug_out(&start, &target, 0x80).unwrap();
+
+    // Assert: what the moves do, and only the words above a SWAP's reach in memory.
+    let (mut stack, mut memory, mut at, mut gas) = (start.clone(), HashMap::new(), 0, 0);
+    let mut pushed = None;
+    while at < bytes.len() {
+        gas += 3;
+        match bytes[at] {
+            0x50 => { stack.pop(); gas -= 1; }
+            0x60 => { at += 1; pushed = Some(bytes[at]); }
+            0x61 => { at += 2; pushed = Some(u8::try_from(u16::from_be_bytes([bytes[at - 1], bytes[at]]) / 32).unwrap()); }
+            0x52 => { memory.insert(pushed.take().unwrap(), stack.pop().unwrap()); }
+            0x51 => stack.push(memory[&pushed.take().unwrap()]),
+            op @ 0x90..=0x9f => { let top = stack.len() - 1; stack.swap(top, top - (op - 0x8f) as usize); }
+            op => panic!("{op:#x}"),
+        }
+        at += 1;
+    }
+    assert_eq!((&stack, gas), (&target, cost));
+    assert_eq!((memory.len(), slots), (5, 5));
+    // A word twice, or one that is not there.
+    assert!(dug_out(&start, &[1, 1], 0).is_none());
+    assert!(dug_out(&start, &[25], 0).is_none());
+}
+
+#[test]
 fn cycles_place_reachable_words_and_refuse_invalid_targets() {
     let mut start: Vec<_> = (0..6).collect();
     let mut goals = vec![];
@@ -1947,7 +2080,7 @@ fn leaving_preserves_both_spill_maps_for_the_continuing_arm() {
     low.ops = vec![LOp::Var(0), LOp::Var(1), LOp::Var(2), LOp::Ite(0, 1, 2)];
     let opt = Options { keep_spills: true, kept_from: 96, places: 15, ..Options::default() };
     let mut e = Emitter {
-        heads: Default::default(), quits: Default::default(), sweeps: false, reads_in: Default::default(), read_at: Default::default(), exits: Default::default(), joins: Default::default(), met: vec![], strays: vec![],
+        mended: &[], reloaded: Default::default(), heads: Default::default(), quits: Default::default(), sweeps: false, reads_in: Default::default(), read_at: Default::default(), exits: Default::default(), joins: Default::default(), met: vec![], strays: vec![],
         low: &low, opt: &opt, body_opt: opt, functions: &BTreeMap::new(), inner: &[], numbers: &[],
         memory: 0, nested: vec![], keeps_p: false, sites: vec![], rets: vec![], calls: vec![],
         orient_turns: false, in_body: false, turn: true, focused: false, arrays: false, compact: false, ordered: false, direct_returns: false,

@@ -211,6 +211,64 @@ pub(super) fn quits(low: &Lowered, region: &[usize], turns: &HashMap<usize, Turn
     Ok(found)
 }
 
+/// Whether a loop keeps more words than a SWAP reaches. A turn then moves words
+/// through memory in any order of the stack. Without such a loop a schedule that
+/// leaves them all on the stack may still be found, and it costs a call less.
+pub(super) fn crowded(low: &Lowered) -> bool {
+    low.ops.iter().any(|op| matches!(op, LOp::Effect(Head, xs, _)
+        if xs.words().into_iter().filter(|&v| !matches!(low.ops[v as usize], LOp::Num(_) | LOp::Const(_))).collect::<HashSet<_>>().len() > 16))
+}
+
+/// Whether `v` is a word of the call.
+fn input(low: &Lowered, v: u32) -> bool {
+    matches!(low.ops[v as usize], LOp::Input(_) | LOp::Word(_))
+}
+
+/// Has each word of the call that the head of a loop keeps loaded for each
+/// operation that reads it from there on, and gives those words. A load costs
+/// a call 3 gas more than a DUP, and its slot is free through every turn.
+pub(super) fn reload(low: &Lowered, order: &[usize], region: &[usize], arms: &HashMap<usize, (usize, usize)>, ops: &mut [Vec<Op>], prologue: &mut Vec<Op>, values: &mut u32) -> HashSet<u32> {
+    let above: HashMap<usize, usize> = arms.iter().flat_map(|(&id, &(a, b))| [(a, region[id]), (b, region[id])]).collect();
+    // What a turn or a way out gives a carried word comes from the stack, and
+    // so does the test of a branch.
+    let given: HashSet<u32> = low.ops.iter().filter_map(|op| match *op {
+        LOp::Ite(c, ..) => Some(vec![c]),
+        LOp::Effect(Next(head) | Quit(head), xs, _) => {
+            let LOp::Effect(_, first, _) = low.ops[head as usize] else { return None };
+            let count = first.words().iter().filter(|&&v| matches!(low.ops[v as usize], LOp::Effect(Carry, ..))).count();
+            Some(xs.words()[..count].to_vec())
+        }
+        _ => None,
+    }).flatten().collect();
+    let mut found = HashSet::new();
+    for (at, &head) in order.iter().enumerate() {
+        let LOp::Effect(Head, first, _) = low.ops[head] else { continue };
+        let words: BTreeSet<u32> = first.words().into_iter().filter(|&v| input(low, v) && !given.contains(&v)).collect();
+        for &id in &order[at..] {
+            let within = std::iter::successors(Some(region[id]), |r| above.get(r).copied()).any(|r| r == region[head]);
+            if !within { continue; }
+            for op in std::mem::take(&mut ops[id]) {
+                let mut op = op;
+                for &v in &words {
+                    if op.result == Some(v) || !op.req.contains(&v) { continue; }
+                    let (LOp::Input(offset) | LOp::Word(offset)) = low.ops[v as usize] else { unreachable!() };
+                    ops[id].push(Op { req: vec![IMM], imms: vec![U256::from(offset)], commutes: false, result: Some(*values), tail: vec![0x35], gas: 3, wit: None, places: vec![], more: vec![], traits: None, call: None });
+                    op.req.iter_mut().filter(|x| **x == v).for_each(|x| *x = *values);
+                    *values += 1;
+                }
+                ops[id].push(op);
+            }
+        }
+        found.extend(words);
+    }
+    // What nothing reads any more is not loaded before the loop.
+    let read: HashSet<u32> = ops.iter().flatten().chain(prologue.iter()).flat_map(|op| op.values().collect::<Vec<_>>())
+        .chain(low.ops.iter().filter_map(|op| match *op { LOp::Ite(c, ..) => Some(c), _ => None })).collect();
+    let idle = |op: &Op| op.tail == [0x35] && op.result.is_some_and(|v| found.contains(&v) && !read.contains(&v));
+    ops.iter_mut().chain([prologue]).for_each(|ops| ops.retain(|op| !idle(op)));
+    found
+}
+
 /// How many words a turn may well have above those of its head.
 const ROOM: usize = 8;
 
@@ -219,7 +277,7 @@ impl Emitter<'_> {
     pub(super) fn kept(&self, id: usize) -> Vec<u32> {
         match self.low.ops[id] {
             LOp::Effect(Head | Next(_) | Quit(_), xs, _) => xs.words().into_iter().chain(self.quits.get(&id).into_iter().flatten().copied())
-                .filter(|v| !self.number(*v) || self.pins.contains(v)).collect(),
+                .filter(|v| (!self.number(*v) || self.pins.contains(v)) && !self.reloaded.contains(v)).collect(),
             _ => Vec::new(),
         }
     }
@@ -306,6 +364,18 @@ impl Emitter<'_> {
         at
     }
 
+    /// The words at `head` with those below that every turn leaves as they are,
+    /// and on top those that it carries: a turn ends with the words in their
+    /// places, and what lies below stays where it is. Of each kind the one
+    /// that the fewest operations read is the deepest.
+    fn steady_below(&self, head: usize, stack: &[u32]) -> Vec<u32> {
+        let carried = |v: u32| matches!(self.low.ops.get(v as usize), Some(LOp::Effect(Carry, ..)));
+        let reads = |v: u32| self.read_at.get(v as usize).map_or(0, |at| at.iter().filter(|&&by| by as usize > head).count());
+        let mut order = stack.to_vec();
+        order.sort_by_key(|&v| (carried(v), reads(v)));
+        order
+    }
+
     /// Where every turn starts: one copy of each word live there.
     pub(super) fn head(&mut self, id: usize, at: LiveState, need: &mut [u32]) -> Result<LiveState, LayoutError> {
         let kept = self.kept(id);
@@ -318,7 +388,10 @@ impl Emitter<'_> {
         }
         at.mem.clear();
         at.parked.clear();
-        if self.sweeps { at = self.lift_read(id, at); }
+        if self.opt.mends && at.stack.len() > 16 {
+            let target = self.steady_below(id, &at.stack);
+            at = self.settle(at, &after, |stack| stack == target, Some(&target))?;
+        } else if self.sweeps { at = self.lift_read(id, at); }
         let label = self.label();
         self.cut("SEG");
         self.place(label);
