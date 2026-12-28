@@ -30,7 +30,7 @@ example : fused (.read (.slot 0) 4 (.write false 1 4 (.write true 0 1 (.log [4] 
 example : fused (.read (.slot 0) 4 (.choose 4 (.read (.slot 0) 5 (.finish [5])) (.finish [4]))) =
     .read (.slot 0) 4 (.choose 4 (.alias 4 5 (.finish [5])) (.finish [4])) := by decide +kernel
 
-private def loop (body rest : Flow) : Flow := .loop ⟨9,0,3,8,1,[10],[4]⟩ body rest
+private def loop (body rest : Flow) : Flow := .loop ⟨9,0,3,8,1,[10],[4],false⟩ body rest
 
 -- What stands between two reads of slot 5 and may change it, or ends what is known.
 example : ([(.write false 3 1),(.create 1 none (.plain (.words [])) 6),

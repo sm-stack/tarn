@@ -369,7 +369,8 @@ def headed (g : Nodes) (w : Witness) (code : List Nat) (l : Layout) (h : Head) (
     failed := s!"no head state at PC {t.pc}, {Gen.state t}"
     let known := steadyWords (w.low.takeWhile (avoids (h.ids ++ binds))).length t.mem
     let known := if built then remember flat known else known
-    let mut states := heads g w t.tags (h.ids.zip (h.start::h.xs))
+    -- The word that says whether a turn leaves is read by nothing in the code.
+    let mut states := heads g w t.tags ((h.ids.zip (h.start::h.xs)).filter fun x => h.flag != some x.1)
     for _ in [:Heads.limit] do
       let some (tags,more) := Heads.next states | break
       states := more
@@ -539,7 +540,7 @@ partial def grown (g : Nodes) (w : Witness) (code : List Nat) (l : Layout) (base
       on [] p fs stop' {s with mem := remember flat s.mem}
 
 partial def discover (a : Entry) (w : Witness) (code : List Nat) (l : Layout) (role : Option Role) :
-    Flow → CState → Option CState → (turn : Option CState := none) → (fs : List Nat := []) → (entered : Bool := false) →
+    Flow → CState → Option CState → (turn : Option (CState × Option (Nat × CState)) := none) → (fs : List Nat := []) → (entered : Bool := false) →
       Except String Discovery
   | p,s,goal,turn,fs,entered => do
     if let some (.caller base params steps) := role then
@@ -689,7 +690,7 @@ partial def discover (a : Entry) (w : Witness) (code : List Nat) (l : Layout) (r
         return ← headed a.nodes w code l h body.binds false s (fun j => do
           let (f,u) ← reach w code l j (some (w.atN h.test))
           let some (x,y) := fork a.nodes w code u h.test | throw s!"loop test at PC {u.pc}, {Gen.state u}"
-          let inner ← discover a w code l role body x none (some (turned w h j)) (kept a.nodes h.ids fs)
+          let inner ← discover a w code l role body x none (some (turned w h j,h.flag.map (·,y))) (kept a.nodes h.ids fs)
           return ({inner with spans := f ++ inner.spans},y)) fun y =>
             discover a w code l role rest y goal turn (kept a.nodes h.ids fs)
       | .alias y j p => do
@@ -714,10 +715,13 @@ partial def discover (a : Entry) (w : Witness) (code : List Nat) (l : Layout) (r
           pc := q
         throw failed
       | .next js ys => do
-        let some j := turn | throw "a turn ends outside a loop"
+        let some (j,past) := turn | throw "a turn ends outside a loop"
+        let j := match past with
+          | some (_,b) => cond (isNum c (ys.headD 0) 1) b j
+          | none => j
         let (held,lost) := j.mem.partition fun s => memSub [s] t.mem
         unless ends a.nodes w code t {j with mem := held} js ys do
-          throw s!"end of a turn at PC {t.pc}, {Gen.state t}, head {Gen.state j}"
+          throw s!"end of a turn at PC {t.pc}, {Gen.state t}, goes on at {Gen.state j}"
         pure {lost}
       | .buffer dyn xs => do
         unless counted a.nodes w code t dyn xs do throw s!"buffer at PC {t.pc}"

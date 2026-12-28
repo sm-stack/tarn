@@ -60,12 +60,12 @@ replies. A read of the reply there is refused whatever the code is. -/
 
 theorem rejectStaleJoin {arms g w l code c a b p s goal} (calls : (a.still && b.still) = false)
     (reads : p.deaf = false) : checkWith arms g w l code (.branch c a b p) s goal = false := by
-  simp [checkWith,checkFrom,calls,reads]
+  simp [checkWith,checkFrom,checkIn,calls,reads]
 
 theorem rejectStaleLoop {arms g w l code h body rest s goal} (calls : body.still = false)
     (reads : (body.deaf && rest.deaf) = false) :
     checkWith arms g w l code (.loop h body rest) s goal = false := by
-  simp [checkWith,checkFrom,calls,reads]
+  simp [checkWith,checkFrom,checkIn,calls,reads]
 
 private def staleAt : Flow → Bool
   | .ask _ _ _ (.branch _ a b p) => !(a.still && b.still) && !p.deaf
@@ -75,7 +75,7 @@ example : staleAt (entry staleSize).body = true := by decide +kernel
 -- All three reads of a reply count, on any path before the next call.
 example : [Flow.read .retSize 0 (.finish []), .reply 0 0 (.finish []), .relay true, .relay false,
     .write false 0 0 (.choose 0 (.finish []) (.relay false)), .branch 0 .pass (.reply 0 0 .pass) (.finish []),
-    .loop ⟨0,0,0,0,0,[],[]⟩ (.reply 0 0 .pass) (.finish [])].all (!·.deaf) = true := by decide +kernel
+    .loop ⟨0,0,0,0,0,[],[],false⟩ (.reply 0 0 .pass) (.finish [])].all (!·.deaf) = true := by decide +kernel
 example : (Flow.ask (.static 0 0) (.words []) 0 (.reply 0 0 (.finish []))).deaf = true := by decide +kernel
 -- And every instruction that leaves a reply, a creation and ecrecover too.
 example : [Flow.ask (.static 0 0) (.words []) 0 .pass, .recover [] 0 .pass, .create 0 none (.image []) 0 .pass,

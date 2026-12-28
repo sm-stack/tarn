@@ -73,8 +73,8 @@ private theorem turns {h : Head} {e e' : Kernel.Env} (hv : ∀ {e e'}, Same ids 
   unfold Head.eval
   rw [hv he]
   generalize v e h.count = n
-  have go : ∀ r ys s, iterate (fun m ys k => body (fun e => k (h.js.map e.word)) (h.env e m ys))
-      (fun ys => rest (h.env e n ys)) n r ys s = iterate (fun m ys k => body (fun e => k (h.js.map e.word)) (h.env e' m ys))
+  have go : ∀ r ys s, iterate (fun m ys k => body (h.back (fun ys => rest (h.env e m ys)) k) (h.env e m ys))
+      (fun ys => rest (h.env e n ys)) n r ys s = iterate (fun m ys k => body (h.back (fun ys => rest' (h.env e' m ys)) k) (h.env e' m ys))
       (fun ys => rest' (h.env e' n ys)) n r ys s := by
     intro r
     induction r with
@@ -84,8 +84,7 @@ private theorem turns {h : Head} {e e' : Kernel.Env} (hv : ∀ {e e'}, Same ids 
       refine turn _ _ (fun a b s same => ?_) _ _ s (Same.carry _ _ (he.bind _ _))
       have : h.js.map a.word = h.js.map b.word := List.map_congr_left fun j m =>
         (same.word (out (by simpa using List.all_eq_true.mp js j m))).symm
-      rw [this]
-      exact ih _ s
+      exact Head.back_same rfl this (fun _ ys => last _ _ s (Same.carry _ _ (he.bind _ _))) (fun ys => ih ys s)
   exact go _ _ _
 
 private theorem quiet_out (hv : ∀ {e e'}, Same ids e e' → v e' = v e) (ex : Extra) (f : Lead) (o : Out) {k k' : List Nat → Tail}

@@ -108,6 +108,33 @@ theorem turned [Carried σ] (cd : TxCall) (s : Own) (n : Nat) (init : σ)
     rw [loopFrom,DAG.iterate,← hb,Carried.law]
     exact congrArg (fun k => turn _ a k cd s) (funext fun b => funext (ih b))
 
+/-- The same where a turn goes on by `out` once it leaves, as `Link.filled` has
+    it. The graph's loop carries a word before the others that says so, zero
+    or one, which the source knows nothing of. What follows the loop is there
+    once, however many turns leave and whatever loop this one is in. -/
+theorem quitted [Carried σ] (cd : TxCall) (s : Own) (n : Nat) (init : σ)
+    (turn : Nat → σ → (σ → Own → Run) → (σ → Own → Run) → Entry) (rest : σ → Entry)
+    {B : Nat → List Nat → (List Nat → Own → Run) → Own → Run} {R : Nat → List Nat → Own → Run}
+    (hb : ∀ i ys k s, turn i (Carried.make ys.tail) (fun b => k (0::Carried.words b)) (fun b => k (1::Carried.words b)) cd s = B i ys k s)
+    (hr : ∀ i ys s, rest (Carried.make ys.tail) cd s = R i ys s) :
+    loop n init (fun i a next => turn i a next fun b => rest b cd) rest cd s =
+      DAG.iterate (fun i ys k => B i ys fun zs => cond (!Nat.beq (zs.headD 0) 0) (R i zs) (k zs)) (R n) n n
+        (0::Carried.words init) s := by
+  unfold loop
+  suffices ∀ r a z s, loopFrom n (fun i a next => turn i a next fun b => rest b cd) rest cd r a s =
+      DAG.iterate (fun i ys k => B i ys fun zs => cond (!Nat.beq (zs.headD 0) 0) (R i zs) (k zs)) (R n) n r
+        (z::Carried.words a) s from this n init 0 s
+  intro r
+  induction r with
+  | zero => intro a z s; rw [loopFrom,DAG.iterate,← hr,List.tail_cons,Carried.law]
+  | succ r ih =>
+    intro a z s
+    have on : loopFrom n (fun i a next => turn i a next fun b => rest b cd) rest cd r = _ := funext fun b => funext (ih b 0)
+    have out : (fun b => rest b cd) = fun b => R (n - min (r+1) n) (1::Carried.words b) := funext fun b => funext fun s =>
+      (congrArg (fun x => rest x cd s) (Carried.law b).symm).trans (hr _ (1::Carried.words b) s)
+    rw [loopFrom,DAG.iterate,← hb,List.tail_cons,Carried.law,on,out]
+    rfl
+
 /-! ### Other types than U256
 
 A loop that carries an address, a flag, a digest or a signed word is one that

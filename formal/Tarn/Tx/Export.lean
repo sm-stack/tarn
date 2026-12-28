@@ -68,7 +68,7 @@ inductive Arms where
       ones for the list, if the loop has one: how many, and whether the list
       starts again with them. -/
   | next (list : Option (Bool × Nat)) (body : Ap)
-  /-- The same for the words that such a loop is left with from inside a turn. -/
+  /-- The same for the words that a loop is left with from inside a turn. -/
   | quit (list : Bool × Nat) (body : Ap)
   /-- Bytes returned. The body ends in what `shape` says. -/
   | bytes (shape : List Nat) (body : Ap)
@@ -599,6 +599,14 @@ private def Arms.steady : Arms → Bool
   | .sel _ a b => a.steady && b.steady
   | _ => true
 
+/-- Whether a turn leaves its loop for what follows it. A loop in the turn has
+    turns of its own. -/
+private def Arms.quits : Arms → Bool
+  | .quit .. => true
+  | .sel _ a b => a.quits || b.quits
+  | .loop _ _ _ p | .grow _ _ _ p | .join _ _ _ _ _ p => p.quits
+  | _ => false
+
 /-- Whether the loop of these turns carries where its list ends. -/
 def Arms.carries (turn : Arms) : Bool := !(turn.handings.isEmpty && turn.steady)
 
@@ -646,11 +654,13 @@ private def Arms.panics : Arms → Option Nat
 
 /-- What a turn has of the loop around: the words it carries, the next index
     and, where turns write a list, whether the first of those words is where
-    the list ends. -/
+    the list ends. Where turns that write none can leave, the first word says
+    whether one did, and `quits` are the nodes of zero and one. -/
 private structure Around where
   js : List Nat
   up : Nat
   carries : Option Bool := none
+  quits : Option (Nat × Nat) := none
 
 /-- Bring the list to what a turn leaves, `xs` behind what it was or alone.
     Gives the words of the loop with the new end before them. -/
@@ -708,13 +718,25 @@ private def lowerArms (turn : Option Around) (inner apart : Bool) (env : Trie Na
           discard <| effect "Put" [r.stop,x]
           ys := ys.dropLast
         | _,_,_ => throw "a turn has no list to add to"
-      unless ys.length == t.js.length do throw "a turn ends with other words than it starts from"
-      -- Named again, so that the layout can hold old and new at once.
-      let zs ← (t.up :: ys).mapM fun y => effect "Carry" [y]
-      let id ← effect "Next" zs
+      if let some (stays,_) := t.quits then all := stays::all
+      unless (if t.quits.isSome then all else ys).length == t.js.length do throw "a turn ends with other words than it starts from"
+      -- Named again, so that the layout can hold old and new at once. The
+      -- word that says whether the turn leaves has a line, which nothing reads:
+      -- the code goes to another place for it.
+      let up ← effect "Carry" [t.up]
+      if let some (stays,_) := t.quits then discard <| effect "Carry" [stays]
+      let zs ← ys.mapM fun y => effect "Carry" [y]
+      let id ← effect "Next" (up::zs)
       return (id,on (.next t.js all))) env body
   | .quit list body => graph apart (fun _ ys => do
-      let some ⟨js,_,some carries⟩ := turn | throw "a turn leaves outside a loop that writes a list"
+      let some ⟨js,_,carries,quits⟩ := turn | throw "a turn leaves outside a loop"
+      if let some (_,out) := quits then
+        unless ys.length + 1 == js.length do throw "a loop is left with other words than it carries"
+        -- As many lines as `next` has. The first two are read by nothing.
+        for _ in [0:2] do discard <| effect "Carry" [out]
+        let id ← effect "Quit" (← ys.mapM fun y => effect "Carry" [y])
+        return (id,.next js (out::ys))
+      let some carries := carries | throw "a turn leaves a loop that has no way out"
       let (ys,steps) ← if carries then left list ys else pure (ys,id)
       unless ys.length == js.length do throw "a loop is left with other words than it carries"
       let zs ← ys.mapM fun y => effect "Carry" [y]
@@ -729,17 +751,19 @@ private def lowerArms (turn : Option Around) (inner apart : Bool) (env : Trie Na
       -- The next index comes before the words it must not depend on.
       let one ← node (.num 1)
       let up ← node (.op .add [i,one])
+      let quits := body.quits
+      let gone ← if quits then pure [← effect "Carry" [start]] else pure []
       let js ← inits.mapM fun x => effect "Carry" [x]
       let head ← effect "Head" (i::js)
       let test ← node (.op .lt [i,n])
       let ctx := ((i::js).foldl (fun (t : Trie Nat × Nat) j => (t.1.put (t.2+1) t.2 j,t.2+1)) (ctx,slot)).1
       if (← get).list.isSome then throw openly
-      let (a,y) ← lowerArms (some ⟨js,up,none⟩) inner false ctx body
+      let (a,y) ← lowerArms (some ⟨gone ++ js,up,none,if quits then some (start,one) else none⟩) inner false ctx body
       modify fun g => {g with last := some head}
       let (b,k) ← lowerArms turn inner false ctx rest
       modify fun g => {g with last := some head}
       let id ← effect "Select" [test,a,b]
-      return (id,.loop ⟨i,start,test,up,n,js,inits⟩ y k)) env pre
+      return (id,.loop ⟨i,start,test,up,n,gone ++ js,gone.map (fun _ => start) ++ inits,quits⟩ y k)) env pre
   | .bytes shape body => graph apart (fun _ xs => do
       let b ← built apart shape xs
       let id ← b.line "Return"
@@ -774,7 +798,7 @@ private def lowerArms (turn : Option Around) (inner apart : Bool) (env : Trie Na
       let ctx := ((i::own).foldl (fun (t : Trie Nat × Nat) j => (t.1.put (t.2+1) t.2 j,t.2+1)) (ctx,slot)).1
       let there : Emission → Emission := ({· with list := some ⟨base,ground,at_,[]⟩})
       modify there
-      let (a,y) ← lowerArms (some ⟨js,up,some carries⟩) inner true ctx body
+      let (a,y) ← lowerArms (some {js, up, carries}) inner true ctx body
       modify fun g => there {g with last := some head}
       let (b,k) ← lowerArms turn inner after.isEmpty ctx rest
       if after.isEmpty then closed base
@@ -785,7 +809,7 @@ private def lowerArms (turn : Option Around) (inner apart : Bool) (env : Trie Na
       let (g,end_) ← k.steps asides none
       let (l,o,next) := end_.getD ({},.ret,.pass)
       let pace := if carries then .bytes (turns.adds 0) else .words last
-      return (id,.built base ground (.loop ⟨i,start,test,up,n,js,inits⟩ at_ pace turns g) l o next)) env pre
+      return (id,.built base ground (.loop {i, start, test, up, count := n, js, xs := inits} at_ pace turns g) l o next)) env pre
   | .pass body => graph apart (fun _ ys => do
       let id ← effect "Pass" ys
       return (id,.next [] ys)) env body

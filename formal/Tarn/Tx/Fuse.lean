@@ -472,19 +472,21 @@ private theorem Below.env (hn : named 0 g = true) {m e e'} (h : Below g cd m e e
 /-- Loops whose turns and ends agree wherever `I` holds, and keep it. -/
 private theorem turns_same {v : Kernel.Env → Nat → Nat} {h : Head} {body body' : Tail → Tail} {rest rest' : Tail}
     {e : Kernel.Env} (I : Own → Prop)
-    (turn : ∀ m ys (k k' : List Nat → Own → Run), (∀ ys s, I s → k ys s = k' ys s) → ∀ s, I s →
-      body (fun e' => k (h.js.map e'.word)) (h.env e m ys) s = body' (fun e' => k' (h.js.map e'.word)) (h.env e m ys) s)
-    (fin : ∀ ys s, I s → rest (h.env e (v e h.count) ys) s = rest' (h.env e (v e h.count) ys) s)
+    (turn : ∀ m ys (k k' : Tail), (∀ e s, I s → k e s = k' e s) → ∀ s, I s →
+      body k (h.env e m ys) s = body' k' (h.env e m ys) s)
+    (fin : ∀ m ys s, I s → rest (h.env e m ys) s = rest' (h.env e m ys) s)
     (s : Own) (hs : I s) : h.eval v body rest e s = h.eval v body' rest' e s := by
   unfold Head.eval
-  suffices ∀ r ys s, I s → iterate (fun m ys k => body (fun e' => k (h.js.map e'.word)) (h.env e m ys))
+  suffices ∀ r ys s, I s → iterate (fun m ys k => body (h.back (fun ys => rest (h.env e m ys)) k) (h.env e m ys))
       (fun ys => rest (h.env e (v e h.count) ys)) (v e h.count) r ys s =
-      iterate (fun m ys k => body' (fun e' => k (h.js.map e'.word)) (h.env e m ys))
+      iterate (fun m ys k => body' (h.back (fun ys => rest' (h.env e m ys)) k) (h.env e m ys))
       (fun ys => rest' (h.env e (v e h.count) ys)) (v e h.count) r ys s from this _ _ s hs
   intro r
   induction r with
-  | zero => exact fin
-  | succ r ih => intro ys s hs; exact turn _ ys _ _ ih s hs
+  | zero => exact fin _
+  | succ r ih =>
+    intro ys s hs
+    exact turn _ ys _ _ (fun _ s hs => Head.back_same rfl rfl (fun _ ys => fin _ ys s hs) (fun ys => ih ys s hs)) s hs
 
 private theorem Below.holds {m e e'} (h : Below g cd m e e') {ks : Known} (low : ∀ k ∈ ks, k.2.1 < m ∧ k.2.2 < m)
     (s : Own) : Holds g cd e' s ks ↔ Holds g cd e s ks := by
@@ -549,7 +551,7 @@ private theorem spares_eval (hc : CtxOk g c) (hn : named 0 g = true) {m : Nat} {
     simp only [Flow.eval]
     exact turns_same (fun s => Holds g cd e0 s ks)
       (fun i ys _ _ eq s hs => iha ex _ _ (fun r h => (ok r h).1.2) (fun _ s _ hs => eq _ s hs) _ s (env i ys) hs)
-      (fun ys s hs => ihp ex k k' (fun r h => (ok r h).2) same _ s (env _ ys) hs) s hs
+      (fun i ys s hs => ihp ex k k' (fun r h => (ok r h).2) same _ s (env i ys) hs) s hs
   | next js ys =>
     intro ex k k' ok same e s be hs
     simp only [Flow.eval]
@@ -591,7 +593,7 @@ private theorem loop_eval (hc : CtxOk g c) (hn : named 0 g = true) {h : Head} {a
     have low := fun k mem => (inside k mem).2.1
     have env (i ys) := Below.env (cd := cd) (e := e) hn (fun _ _ => rfl) ids i ys
     refine turns_same (fun s => Holds g cd e s (r :: ts)) (fun i ys _ _ same s hs => ?_)
-      (fun ys s hs => hr _ s (((env _ ys).holds low s).mpr hs)) s fun k mem => hs k (inside k mem).1
+      (fun i ys s hs => hr _ s (((env i ys).holds low s).mpr hs)) s fun k mem => hs k (inside k mem).1
     refine (ha _ _ s (((env i ys).holds low s).mpr hs)).trans ?_
     exact spares_eval hc hn low List.mem_cons_self a ex _ _ (fun k mem => (inside k mem).2.2)
       (fun _ s _ hs => same _ s hs) _ s (env i ys) hs

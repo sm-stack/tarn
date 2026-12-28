@@ -212,7 +212,7 @@ private def arms (i j : Nat) : Flow := .choose i (.require j [] (.finish [0])) (
 private def turns : Nodes :=
   [.num 0,.word 4,.num 1,.wvar 3,.wvar 4,.op .add [3,2],.wvar 6,.op .lt [3,1],.op .lt [5,1],
    .wvar 9,.wvar 10,.wvar 11,.wvar 12,.wvar 13,.wvar 14]
-private def loop (p q : Flow) : Flow := .loop ⟨3,0,7,5,1,[4],[0]⟩ p q
+private def loop (p q : Flow) : Flow := .loop ⟨3,0,7,5,1,[4],[0],false⟩ p q
 private def walk (i : Nat) : Flow := loop (.require i [] (.next [4] [5])) (.finish [4])
 #guard checks turns (walk 7) = some 0
 #guard checks turns (walk 8) = some 1
@@ -238,7 +238,7 @@ private def asCount (turn : Bool) : Bool := (tidied (stored turn)).any fun (b,t)
 private def bounded (bits : Nat) : DAG.Entry :=
   ⟨[.num 0,.word 4,.num bits,.op .and [1,2],.num 1,.wvar 5,.op .add [5,4],.wvar 7,.op .lt [5,3],
     .num m64,.op .and [5,9],.wvar 11,.wvar 12,.wvar 13,.wvar 14,.wvar 15],
-   .loop ⟨5,0,8,6,3,[],[]⟩ (.write false 0 10 (.next [] [])) (.finish [])⟩
+   .loop ⟨5,0,8,6,3,[],[],false⟩ (.write false 0 10 (.next [] [])) (.finish [])⟩
 #guard only (bounded m64) [bounded (2^65-1),bounded (2^256-1)]
 
 -- What does not hold cannot be left out: a sum that may wrap, a test under

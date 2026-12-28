@@ -37,16 +37,56 @@ structure Head where
   count : Nat
   js : List Nat
   xs : List Nat
+  /-- Whether a turn can leave the loop. The first carried word then says so. -/
+  quits : Bool := false
   deriving Repr, DecidableEq
 
 def Head.ids (h : Head) := h.i :: h.js
+
+/-- The word that is not zero after a turn that leaves. -/
+def Head.flag (h : Head) : Option Nat := cond h.quits h.js.head? none
+
+def Head.left (h : Head) (e : Kernel.Env) : Bool :=
+  match h.flag with
+  | none => false
+  | some f => !Nat.beq (e.word f) 0
+
+/-- What the end of a turn leads to: `out` where it leaves, and else `on`. -/
+def Head.back (h : Head) (out on : List Nat → Own → Run) : Tail := fun e =>
+  cond (h.left e) (out (h.js.map e.word)) (on (h.js.map e.word))
 
 /-- The environment of turn `m`, and of what follows the last one. -/
 def Head.env (h : Head) (e : Kernel.Env) (m : Nat) (ys : List Nat) := carry (bindWord e h.i m) h.js ys
 
 def Head.eval (h : Head) (v : Kernel.Env → Nat → Nat) (body : Tail → Tail) (rest : Tail) : Tail := fun e =>
-  iterate (fun m ys k => body (fun e' => k (h.js.map e'.word)) (h.env e m ys))
-    (fun ys => rest (h.env e (v e h.count) ys)) (v e h.count) (v e h.count) (h.xs.map (v e))
+  iterate (fun m ys k s => body (h.back (fun ys => rest (h.env e m ys)) k) (h.env e m ys) s)
+    (fun ys s => rest (h.env e (v e h.count) ys) s) (v e h.count) (v e h.count) (h.xs.map (v e))
+
+theorem Head.left_same {h h' : Head} {e e' : Kernel.Env} (q : h.quits = h'.quits) (js : h.js.map e.word = h'.js.map e'.word) :
+    h.left e = h'.left e' := by
+  unfold Head.left Head.flag
+  rw [q]
+  cases h'.quits
+  · rfl
+  · cases a : h.js <;> cases b : h'.js <;> rw [a,b] at js
+    · rfl
+    · cases js
+    · cases js
+    · exact congrArg (fun x => !Nat.beq x 0) (List.cons.inj js).1
+
+/-- Two loops end their turns alike where what follows them is alike. -/
+theorem Head.back_same {h h' : Head} {e e' : Kernel.Env} {o o' k k' : List Nat → Own → Run} (q : h.quits = h'.quits)
+    (js : h.js.map e.word = h'.js.map e'.word) {s : Own} (ho : h.quits = true → ∀ ys, o ys s = o' ys s) (hk : ∀ ys, k ys s = k' ys s) :
+    h.back o k e s = h'.back o' k' e' s := by
+  unfold Head.back
+  rw [Head.left_same q js,js]
+  cases l : h'.left e'
+  · exact hk _
+  · refine ho ?_ _
+    rw [q]
+    cases r : h'.quits
+    · unfold Head.left Head.flag at l; rw [r] at l; cases l
+    · rfl
 
 /-! ### Environments -/
 
@@ -121,6 +161,14 @@ theorem not_mem {k : Nat} : ∀ {ids : List Nat}, (!elem k ids) = true → k ∉
       rcases List.mem_cons.mp m with rfl | m
       · exact ne rfl
       · exact not_mem h m
+
+theorem elem_in {x : Nat} : ∀ {xs : List Nat}, elem x xs = true → x ∈ xs
+  | [],h => by cases h
+  | y::ys,h => by
+    unfold elem at h
+    split at h
+    · subst x; exact List.mem_cons_self ..
+    · exact List.mem_cons_of_mem _ (elem_in h)
 
 private theorem sameNode {nd ids e e'} (s : Same ids e e') (h : avoids ids nd = true)
     (cd : Call) (v av) :
@@ -337,16 +385,43 @@ theorem zip_map {f : Nat → Nat} {j} : ∀ {l : List Nat}, j ∈ l → (j,f j) 
 
 theorem add_one {m : Nat} (h : m+1 < W) : Tarn.Op.add.eval [m,1] = m+1 := Nat.mod_eq_of_lt h
 
+/-- State `b`, right after a loop, says nothing of what a turn binds but for the
+    words `js` that it carries: a turn that leaves comes to it too. -/
+def unbound (w : Witness) (js ids : List Nat) (b : CState) : Bool :=
+  let n := (w.low.takeWhile (avoids (ids.filter (!elem · js)))).length
+  b.tags.all (lasting n) && keeps n b.mem b.mem
+
+private theorem lasting_stack {g : Nodes} {n ids cd e e'} (free : (g.take n).all (avoids ids) = true) (s : Same ids e e') :
+    ∀ {ts st}, ts.all (lasting n) = true → Stack g cd e ts st → Stack g cd e' ts st
+  | [],[],_,_ => trivial
+  | [],_::_,_,h => by cases h
+  | _::_,[],_,h => by cases h
+  | t::_,_::_,f,h => by
+    obtain ⟨a,b⟩ := Bool.and_eq_true_iff.mp f
+    refine ⟨?_,lasting_stack free s b h.2⟩
+    have hx := h.1
+    cases t <;> simp only [lasting] at a <;> try contradiction
+    · exact hx
+    · exact ⟨hx.1.trans (steady free (Nat.blt_eq.mp a) s).symm,hx.2⟩
+    · exact hx
+
+private theorem unbound_ok {w : Witness} {js ids b cd e e' m} (h : unbound w js ids b = true)
+    (s : Same (ids.filter (!elem · js)) e e') (hm : At w.low cd e b m) : At w.low cd e' b m := by
+  obtain ⟨tags,mem⟩ := Bool.and_eq_true_iff.mp h
+  exact ⟨hm.1,lasting_stack (taken _ _) s tags hm.2.1,keeps_again mem (taken _ _) s hm.2.2⟩
+
 /-- `turn` and `last` are what the checks of the two sides give, `test`
     what the check from the head to the branch gives. `R` is what is known of
-    the return buffer at the head: a turn may leave another one. -/
+    the return buffer at the head: a turn may leave another one. A turn goes
+    back to the head or, where it leaves, on to `b`. -/
 theorem loop_ok {g w code cd} {ex : Extra} {h : Head} {ids s t back a b z} {body : Tail → Tail} {rest : Tail}
     {R : List Nat → Prop} (v : Valid g w) (ok : headOk g w h ids s t = true) (eq : back = turned w h t)
     (test : ∀ d (z : Kernel.Env → Prop) k,
       Resume w.low code cd {ex with ret := d} a (fun e => z e ∧ value g cd e h.test ≠ 0) k →
       Resume w.low code cd {ex with ret := d} b (fun e => z e ∧ value g cd e h.test = 0) k →
       Resume w.low code cd {ex with ret := d} t z k)
-    (turn : ∀ d, R d → ∀ z', (∀ e, z' e → Reach h.ids z e) → ∀ k, (∀ d, R d → Resume w.low code cd {ex with ret := d} back (Reach ids z') k) →
+    (turn : ∀ d, R d → ∀ z', (∀ e, z' e → Reach h.ids z e) → ∀ k, (∀ d, R d → Resume w.low code cd {ex with ret := d} back (fun e => Reach ids z' e ∧ h.left e = false) k) →
+      (unbound w h.js ids b = true → ∀ d, R d → Resume w.low code cd {ex with ret := d} b (fun e => Reach ids z' e ∧ h.left e = true) k) →
       Resume w.low code cd {ex with ret := d} a z' (body k))
     (last : ∀ d, R d → Resume w.low code cd {ex with ret := d} b (Reach h.ids z) rest) (first : R ex.ret) :
     Resume w.low code cd ex s z (h.eval (value g cd) body rest) := by
@@ -375,7 +450,7 @@ theorem loop_ok {g w code cd} {ex : Extra} {h : Head} {ids s t back a b z} {body
     rw [count,node (by simp [Head.ids]),index]
     rfl
   let T : Nat → List Nat → (List Nat → Own → Run) → Own → Run :=
-    fun m ys k => body (fun e' => k (h.js.map e'.word)) (h.env e m ys)
+    fun m ys k => body (h.back (fun ys => rest (h.env e m ys)) k) (h.env e m ys)
   let F : List Nat → Own → Run := fun ys => rest (h.env e N ys)
   have main : ∀ r, r ≤ N → ∀ ys d, R d → Resume w.low code cd {ex with ret := d} t
       (fun e' => e' = h.env e (N - min r N) ys) (fun _ => iterate T F N r ys) := by
@@ -395,8 +470,35 @@ theorem loop_ok {g w code cd} {ex : Extra} {h : Head} {ids s t back a b z} {body
       have nxt : N - min r N = N - (r+1) + 1 := by rw [Nat.min_eq_left (by omega)]; omega
       refine test d _ _ ?_ ?_
       · rintro e' s' m' ⟨rfl,_⟩ he' hm'
-        refine turn d hd (fun x => x = h.env e (N - min (r+1) N) ys) (fun _ hx => ⟨e,hz,hx ▸ envSame _ ys⟩) _ ?_ _ _ _ rfl he' hm'
-        rintro d1 hd1 e1 s1 m1 ⟨_,rfl,same⟩ h1 hm1
+        refine turn d hd (fun x => x = h.env e (N - min (r+1) N) ys) (fun _ hx => ⟨e,hz,hx ▸ envSame _ ys⟩) _ ?_ ?_ _ _ _ rfl he' hm'
+        rotate_left
+        · rintro free' d1 hd1 e1 s1 m1 ⟨⟨_,rfl,same⟩,gone⟩ h1 hm1
+          show From _ _ _ ((cond (h.left e1) _ _ : Own → Run) s1)
+          rw [gone]
+          generalize N - min (r+1) N = M at same cur ⊢
+          have iAt : e1.word h.i = M := by rw [same.word (not_mem out)]; exact index _ _
+          have e1Same : Same (h.ids ++ ids) e e1 :=
+            (envSame _ ys).trans same (fun j hj => List.mem_append_left _ hj) (fun j hj => List.mem_append_right _ hj)
+          -- The words as `rest` has them, for those of the turn itself.
+          have there : Same (ids.filter (!elem · h.js)) e1 (h.env e M (h.js.map e1.word)) := by
+            obtain ⟨f,eq,_⟩ := e1Same.symm.trans ((envSame M (h.js.map e1.word)).trans (.refl [] _)
+              (fun j hj => List.mem_append_left ids hj) (by simp)) (fun _ h => h) (fun _ h => h)
+            refine ⟨f,eq,fun j hj => ?_⟩
+            rw [show f j = (h.env e M (h.js.map e1.word)).word j from (congrArg (fun x : Kernel.Env => x.word j) eq).symm]
+            by_cases i : j = h.i
+            · subst i; rw [iAt]; exact index _ _
+            by_cases js : j ∈ h.js
+            · exact (carried (bindWord e h.i M) h.js (h.js.map e1.word) njs (by simp) (j,e1.word j) (zip_map js)).trans (Nat.mod_eq_of_lt (h1 _))
+            · have no : j ∉ h.ids := fun m => (List.mem_cons.mp m).elim i js
+              have no' : j ∉ ids := fun m => hj (List.mem_filter.mpr ⟨m,by
+                cases k : elem j h.js
+                · rfl
+                · exact absurd (elem_in k) js⟩)
+              exact ((envSame _ _).word no).trans (((same.word no').trans ((envSame _ ys).word no)).symm)
+          exact last d1 hd1 _ s1 m1 ⟨e,hz,envSame _ _⟩ (envLt (by omega) _) (unbound_ok free' there hm1)
+        rintro d1 hd1 e1 s1 m1 ⟨⟨_,rfl,same⟩,stays⟩ h1 hm1
+        show From _ _ _ ((cond (h.left e1) _ _ : Own → Run) s1)
+        rw [stays]
         refine ih (by omega) (h.js.map e1.word) d1 hd1 _ _ m1 rfl (envLt (by omega) _) ?_
         have all : Same (h.ids ++ ids) e1 (h.env e (N - min r N) (h.js.map e1.word)) := by
           refine (same.symm.trans (envSame _ ys).symm (zs := h.ids ++ ids) ?_ ?_).trans (envSame _ _) ?_ ?_
@@ -447,8 +549,15 @@ def ends (g : Nodes) (w : Witness) (code : List Nat) (s t : CState) (js ys : Lis
     slots g w (w.low.takeWhile (avoids js)).length js ys ts t.tags
   | _ => false
 
-theorem ends_ok {g w code cd} {ex : Extra} {s t js ys z k} (v : Valid g w)
-    (h : ends g w code s t js ys = true) (next : Resume w.low code cd ex t (Reach js z) k) :
+theorem ends_names {g w code s t js ys} (h : ends g w code s t js ys = true) : js.Nodup ∧ js.length = ys.length := by
+  simp only [ends] at h
+  split at h <;> try contradiction
+  simp only [Bool.and_eq_true,decide_eq_true_eq] at h
+  exact ⟨h.1.1.1.2.2.2.1,h.1.1.1.2.2.2.2⟩
+
+/-- What follows starts from the words that the turn ends with. -/
+theorem ends_at {g w code cd} {ex : Extra} {s t js ys z k} (v : Valid g w)
+    (h : ends g w code s t js ys = true) (next : Resume w.low code cd ex t (fun e' => ∃ e, z e ∧ Bounded e ∧ e' = assign e js (ys.map (value g cd e))) k) :
     Resume w.low code cd ex s z fun e => k (assign e js (ys.map (value g cd e))) := by
   intro e own m hz he hm
   simp only [ends,opcode_eq] at h
@@ -467,11 +576,16 @@ theorem ends_ok {g w code cd} {ex : Extra} {s t js ys z k} (v : Valid g w)
   have lt : Bounded (assign e js (ys.map (value g cd e))) := assign_lt _ _ he fun x hx => by
     obtain ⟨y,_,rfl⟩ := List.mem_map.mp hx
     exact value_lt words he cd y
-  refine onward ?_ (next _ own ⟨d,r,m.mem⟩ ⟨e,hz,same⟩ lt ⟨tt.symm,?_,keeps_ok known (taken _ _) same hm.2.2⟩)
+  refine onward ?_ (next _ own ⟨d,r,m.mem⟩ ⟨e,hz,he,rfl⟩ lt ⟨tt.symm,?_,keeps_ok known (taken _ _) same hm.2.2⟩)
   · exact step_next (hm.1.symm ▸ dec) (by simp [execI,eq,dest])
   · refine slots_ok v he lt (taken _ _) same (fun p hp => ?_) ok hs
     refine assigned e js _ nd (by simpa using len) (p.1,value g cd e p.2) ?_
     rw [List.zip_map_right]
     exact List.mem_map.mpr ⟨p,hp,rfl⟩
+
+theorem ends_ok {g w code cd} {ex : Extra} {s t js ys z k} (v : Valid g w)
+    (h : ends g w code s t js ys = true) (next : Resume w.low code cd ex t (Reach js z) k) :
+    Resume w.low code cd ex s z fun e => k (assign e js (ys.map (value g cd e))) :=
+  ends_at v h (next.mono fun _ ⟨e,hz,_,eq⟩ => ⟨e,hz,eq ▸ same_assign e js _⟩)
 
 end Tarn.Tx.DAG

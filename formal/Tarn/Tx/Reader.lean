@@ -842,7 +842,19 @@ private partial def added (list e : Expr) : MetaM (List Expr × Option Expr) := 
   if e' == e then throwError "a turn adds words to the end of its list, `out := out ++ [x]`, or starts it again: `out := []`"
   added list e'
 
-/-- Stands for what follows a loop that writes a list, inside of it. -/
+open Link in
+/-- `Link.quitted` for the loop by its name. With the count of a source that
+    is a number the kernel would run the turns to compare the two. -/
+private theorem left_early {σ : Type} [Carried σ] (cd : TxCall) (s : Own) (n : Nat) (init : σ)
+    (turn : Nat → σ → (σ → Own → Run) → (σ → Own → Run) → Entry) (rest : σ → Entry)
+    {B : Nat → List Nat → (List Nat → Own → Run) → Own → Run} {R : Nat → List Nat → Own → Run}
+    (hb : ∀ i ys k s, turn i (Carried.make ys.tail) (fun b => k (0::Carried.words b)) (fun b => k (1::Carried.words b)) cd s = B i ys k s)
+    (hr : ∀ i ys s, rest (Carried.make ys.tail) cd s = R i ys s) :
+    filled n init turn rest cd s =
+      DAG.iterate (fun i ys k => B i ys fun zs => cond (!Nat.beq (zs.headD 0) 0) (R i zs) (k zs)) (R n) n n
+        (0::Carried.words init) s := quitted cd s n init turn rest hb hr
+
+/-- Stands for what follows a loop, inside of it. -/
 private def outside {σ : Type} (_ : σ) (_ : Own) : Run := .halts
 
 /-- Whether a loop has a list among its variables. -/
@@ -851,12 +863,25 @@ private partial def hasList (type : Expr) : MetaM Bool := do
   if type.isAppOfArity ``Prod 2 then return (← hasList (type.getArg! 0)) || (← hasList type.appArg!)
   return type.isAppOf ``List
 
-/-- A counted loop that writes a list and has a `break`, in its own form. The
+/-- Whether `e` goes on with the rest of a turn: a loop in it is in another. -/
+private def enclosed (e : Expr) : MetaM Bool := do
+  for x in (collectFVars {} (← instantiateMVars e)).fvarIds do
+    if let .forallE _ _ to _ := (← instantiateMVars (← x.getType)) then
+      if to.hasLooseBVars then continue
+      if ← isDefEqGuarded to (← mkArrow (mkConst ``Own) (mkConst ``Run)) then return true
+  return false
+
+/-- Whether a turn has a `break` of its own. Those of a loop in it leave that one. -/
+private def breaks (turn : Expr) : Bool := (turn.findExt? fun e =>
+  if e.isConstOf ``ForInStep.done then .found else if e.isAppOfArity ``ForIn.forIn 8 then .done else .visit).isSome
+
+/-- A counted loop that has a `break` and writes a list or is in another loop,
+    in its own form: what follows it is there once, outside of its turns. The
     rest are `Link.range`'s. -/
 private def leaves (e : Expr) : MetaM (Option Simp.Result) := do
   unless e.isAppOfArity ``Bind.bind 6 && (e.getArg! 4).isAppOfArity ``ForIn.forIn 8 && (← Joining.isEntry (← inferType e)) do return none
   let #[_,_,_,_,state,range,init,f] := (e.getArg! 4).getAppArgs | return none
-  unless (f.find? (·.isConstOf ``ForInStep.done)).isSome && (← hasList state) do return none
+  unless breaks f && ((← hasList state) || (← enclosed e)) do return none
   unless range.isAppOfArity ``Std.Legacy.Range.mk 4 && (range.getArg! 0).nat? == some 0 && (range.getArg! 2).nat? == some 1 do return none
   let h := mkAppN (mkConst ``Link.range_filled) #[state,range.getArg! 1,range.appArg!,init,f,e.appArg!]
   let some (_,_,to) := (← inferType h).eq? | throwError "expected an equation"
@@ -1062,6 +1087,7 @@ private partial def readArms (fault : IO.Ref (Array Nat)) (call : Expr) : ReadM 
         else mkApp2 (mkConst ``DAG.Arms.next) (toExpr (some list)) ap
   if t.isAppOf ``Link.leave then
     let xs ← items (← head #[] (← mkListLit (mkConst ``Nat) (← stateWords (t.getArg! 0) t.appArg!).toList))
+    if (t.getArg! 1).isAppOf ``outside then return mkApp2 (mkConst ``DAG.Arms.quit) (toExpr (false,0)) (← block xs.toArray)
     return mkApp2 (mkConst ``DAG.Arms.next) (toExpr (none : Option (Bool × Nat))) (← block xs.toArray)
   if t.isAppOfArity ``landed 2 then
     let xs ← items (← head #[] (← mkListLit (mkConst ``Nat) (← stateWords (t.getArg! 0) t.appArg!).toList))
@@ -1807,28 +1833,35 @@ private partial def linkAction (cd hash eq : Expr) (lists : Lists) (s src : Expr
       return ← if carries then heapedLoop words n init turn rest breaks base else grownLoop words n init turn rest breaks
     let inst ← synthInstance (← mkAppM ``Carried #[type])
     let list := toTypeExpr (List Nat)
-    let make (ys : Expr) := mkApp3 (mkConst ``Carried.make) type inst ys
+    -- With a `break` the graph's first word says whether the turn leaves.
+    let quits := e.isAppOf ``Link.filled
+    let make (ys : Expr) := mkApp3 (mkConst ``Carried.make) type inst
+      (if quits then mkApp2 (mkConst ``List.tail [0]) (mkConst ``Nat) ys else ys)
     let own := mkConst ``Own
     let nat := mkConst ``Nat
     let looped ← Track.here run ``DAG.Flow.loop
     let run ← mkArrow list (← mkArrow own (mkConst ``Run))
     let (B,hb) ← withLocalDeclD `i (mkConst ``Nat) fun i => withLocalDeclD `ys list fun ys =>
       withLocalDeclD `k run fun k => withLocalDeclD `s own fun s => do
-        let next ← withLocalDeclD `b type fun b =>
-          mkLambdaFVars #[b] (mkApp k (mkApp3 (mkConst ``Carried.words) type inst b))
+        let to (left : Option Nat) := withLocalDeclD `b type fun b => do
+          let words := mkApp3 (mkConst ``Carried.words) type inst b
+          let words := left.elim words fun n => mkApp3 (mkConst ``List.cons [0]) (mkConst ``Nat) (mkRawNatLit n) words
+          mkLambdaFVars #[b] (mkApp k words)
+        let ways ← if quits then pure #[← to (some 0),← to (some 1)] else pure #[← to none]
         let on := looped.map fun (t,all) =>
           let words := mkApp4 (mkConst ``List.map [0,0]) nat nat (mkApp (mkConst ``Kernel.Env.word) (.bvar 0)) (mkApp (mkConst ``DAG.Head.js) all[6]!)
           let next := .lam `e (mkConst ``Kernel.Env) (.app k words) .default
           {t with run := goOn (all.set! 3 next) all[7]! (mkApp4 (mkConst ``DAG.Head.env) all[6]! all[4]! i ys) s}
-        let h ← linkAction cd hash eq lists s (turn.beta #[i,make ys,next]) on
+        let h ← linkAction cd hash eq lists s (turn.beta (#[i,make ys] ++ ways)) on
         return (← mkLambdaFVars #[i,ys,k,s] (← inferType h).appArg!,← mkLambdaFVars #[i,ys,k,s] h)
-    let (R,hr) ← withLocalDeclD `ys list fun ys => withLocalDeclD `s own fun s => do
+    let (R,hr) ← withLocalDeclD `i nat fun i => withLocalDeclD `ys list fun ys => withLocalDeclD `s own fun s => do
+      let at_ := if quits then #[i] else #[]
       let on := looped.map fun (t,all) =>
-        let count := (mkApp2 all[0]! all[4]! (mkApp (mkConst ``DAG.Head.count) all[6]!)).headBeta
+        let count := if quits then i else (mkApp2 all[0]! all[4]! (mkApp (mkConst ``DAG.Head.count) all[6]!)).headBeta
         {t with run := goOn all all[8]! (mkApp4 (mkConst ``DAG.Head.env) all[6]! all[4]! count ys) s}
       let h ← linkAction cd hash eq lists s (rest.beta #[make ys]) on
-      return (← mkLambdaFVars #[ys,s] (← inferType h).appArg!,← mkLambdaFVars #[ys,s] h)
-    return mkAppN (mkConst ``Link.turned) #[type,inst,cd,s,n,init,turn,rest,B,R,hb,hr]
+      return (← mkLambdaFVars (at_ ++ #[ys,s]) (← inferType h).appArg!,← mkLambdaFVars (at_ ++ #[ys,s]) h)
+    return mkAppN (mkConst (if quits then ``left_early else ``Link.turned)) #[type,inst,cd,s,n,init,turn,rest,B,R,hb,hr]
   if e.isAppOfArity ``Link.joined 4 then
     let #[type,_,after,arms] := e.getAppArgs | throwError "expected two paths that meet"
     let some (t,all) ← Track.here run ``DAG.Flow.branch | throwError "no rule for paths that meet here"
