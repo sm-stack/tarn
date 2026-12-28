@@ -51,8 +51,8 @@ All five Forge tests passed. The named gas logs matched the Anvil and
 revm measurements. The Rust harness confirmed 16 raw and eight compressed
 rejections. Native Lean replay also passed the parity and mutation checks.
 
-None of the 24 rejected calls costs more than with `inline = "never"`. Execution
-gas by revm, for the bytes before and after:
+None of the 24 rejected calls costs more than in the build before, which
+expanded no frame. Execution gas by revm, for the bytes before and after:
 
 | Rejected call | Before | After | Change |
 |---|---:|---:|---:|
