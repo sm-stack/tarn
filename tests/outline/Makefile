@@ -30,14 +30,20 @@ meet:
 	cd meet/formal && lake build +Negative
 
 # The limit is made up here, so the script that `tarn build` leaves is run by
-# hand. Only with one body for all three copies does the code fit. A body that
-# the checker does not follow leaves no sites.
+# hand. The code fits only with one body for all three copies. With an optimizer
+# that says something wrong of that body the build has to end without it, which
+# is the build for gas here.
+FIT = cd depths/formal && TARN=$(abspath $(TARN)) lake env lean --run .lake/TxExport.lean $(1) lean ../out/Witness.graph ../out Witness --verify-ir --runs $(RUNS) --byte-gas 1530 --fit $(2)
+
 depths:
 	cd depths && ../$(TARN) build --runs $(RUNS) --opt gas --no-verify
 	cp depths/out/Witness.hex depths/out/Gas.hex
-	cd depths/formal && lake env lean --run .lake/TxExport.lean $(abspath $(TARN)) lean ../out/Witness.graph ../out Witness --verify-ir --runs $(RUNS) --byte-gas 1530 --fit 1100 > ../out/fit.log
+	$(call FIT,$(abspath depths/unfollowed.sh),1100) > ../out/unfollowed.log
+	grep -q "without bodies for copies laid out in different ways. The checker did not follow" depths/out/unfollowed.log
+	test ! -f depths/out/Witness.unified && cmp depths/out/Witness.hex depths/out/Gas.hex
+	$(call FIT,$(abspath $(TARN)),1100) > ../out/fit.log
 	grep -q "over the limit of 1100 B. What a call that returns pays at most" depths/out/fit.log
-	test -f depths/out/Witness.sites
+	test -f depths/out/Witness.unified
 	cp depths/out/Witness.lean depths/formal/Witness.lean
 	cp depths/out/Witness.hex depths/formal/Witness.hex
 	cd depths/formal && lake build +Statements

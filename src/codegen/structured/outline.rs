@@ -218,6 +218,8 @@ struct Bytes {
 #[derive(Default, Debug)]
 pub struct Outlined {
     pub bodies: usize,
+    /// Those of them for copies that were laid out in different ways.
+    pub unified: usize,
     pub calls: usize,
     /// Of one call, at most.
     pub gas: u32,
@@ -226,6 +228,17 @@ pub struct Outlined {
     pub sites: String,
     /// By the arms of the dispatch, where `fit` counted it.
     pub paid: Vec<Paid>,
+}
+
+/// Whether `fit` may give copies that were laid out in different ways one body
+/// (`unify.rs`). It does so past the limit alone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unify {
+    Never,
+    /// Where the code fits without them too and the calls then pay less.
+    Cheaper,
+    /// The same, and where nothing else fits: there is no other layout to go to.
+    Last,
 }
 
 /// What `fit` came to.
@@ -281,10 +294,9 @@ impl Structured {
     /// fits is used and not that of `objective`. Within the limit a copy is
     /// shared at the given price, and only so far as `max_regress` leaves each
     /// method something to pay. A `region` is there in any case. Past the
-    /// limit bodies for copies that were laid out in different ways (`unify.rs`)
-    /// are tried too, and taken where the calls then pay less. With `last`
-    /// there is no other layout to go to, so they also decide what fits.
-    pub fn fit(&mut self, objective: &Objective, limit: usize, last: bool, region: Option<Entered>) -> Result<Fitted, String> {
+    /// limit `others` says whether copies that were laid out in different ways
+    /// get a body too.
+    pub fn fit(&mut self, objective: &Objective, limit: usize, others: Unify, region: Option<Entered>) -> Result<Fitted, String> {
         let alone = self.linked().len();
         if self.fixed(region) { return Ok(if limit > 0 && alone > limit { Fitted::TooLarge(Least { bytes: alone, bodies: 0, calls: 0 }) } else { Fitted::AsItIs }); }
         if region.is_none() && objective.max_regress == 0 && (limit == 0 || alone <= limit) { return Ok(Fitted::AsItIs); }
@@ -333,16 +345,28 @@ impl Structured {
             best.expect("a price at which it fits")
         };
         let alike = least(None);
-        if alike.bytes > limit && !last { return Ok(Fitted::TooLarge(alike)); }
+        if others == Unify::Never || others == Unify::Cheaper && alike.bytes > limit {
+            if alike.bytes > limit { return Ok(Fitted::TooLarge(alike)); }
+            let (program, done) = share(cheapest(None).1, None, None);
+            return Ok(self.take(&program, done, region)?.map_or(Fitted::AsItIs, Fitted::Shared));
+        }
         let shapes = Shapes::of(&whole);
         let all = [(alike, None), (least(Some(&shapes)), Some(&shapes))];
-        // Of those that pay the same the first.
-        let found = all.iter().filter(|(least, _)| least.bytes <= limit).map(|&(_, unify)| (cheapest(unify), unify)).min_by_key(|((paid, _), _)| *paid);
-        let Some(((_, byte_gas), unify)) = found else {
-            return Ok(Fitted::TooLarge(all.into_iter().map(|(least, _)| least).min_by_key(|least| least.bytes).expect("two")));
-        };
-        let (program, done) = share(byte_gas, None, unify);
-        Ok(self.take(&program, done, region)?.map_or(Fitted::AsItIs, Fitted::Shared))
+        // The cheapest first, and of those that pay the same the one without.
+        let mut found: Vec<_> = all.iter().filter(|(least, _)| least.bytes <= limit).map(|&(_, unify)| (cheapest(unify), unify)).collect();
+        found.sort_by_key(|((paid, _), _)| *paid);
+        let made: Vec<_> = found.into_iter().map(|((_, byte_gas), unify)| share(byte_gas, None, unify)).collect();
+        let mut failed = None;
+        for (program, done) in made {
+            match self.take(&program, done, region) {
+                Ok(done) => return Ok(done.map_or(Fitted::AsItIs, Fitted::Shared)),
+                Err(why) => { failed.get_or_insert(why); }
+            }
+        }
+        match failed {
+            Some(why) => Err(why),
+            None => Ok(Fitted::TooLarge(all.into_iter().map(|(least, _)| least).min_by_key(|least| least.bytes).expect("two"))),
+        }
     }
 
     /// Nothing in it can move: a table of jump targets would have to as well.
@@ -883,6 +907,7 @@ impl Program {
             }, ..step }));
             bodies_by.resize(bodies.len(), by);
             done.bodies += 1;
+            done.unified += 1;
         }
         self.edit(edits, bodies, bodies_by);
     }

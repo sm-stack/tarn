@@ -106,7 +106,7 @@
 mod frame_plan;
 mod project;
 
-use tarn::codegen::{self, Fitted, Objective};
+use tarn::codegen::{self, Fitted, Objective, Unify};
 use tarn::effort::{self, Effort};
 use tarn::graph::{parse, parse_contract, Parsed};
 use tarn::hint;
@@ -1410,19 +1410,14 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
             println!("  [weights] no method is asked for by 0x{id:08x}");
         }
         if let Some(done) = &outlined {
-            println!("  [outline] {} bodies for {} calls, at most {} gas each", done.bodies, done.calls, done.gas);
+            println!("  {}", outline_note(done));
             fit_note(&built, done, before, limit, gas, opt.small).iter().for_each(|line| println!("  [fit] {line}"));
         }
         if ordered {
             let paid = outlined.as_ref().map_or(&[][..], |done| &done.paid);
             write(format!("{outdir}/{name}.price"), Price::of(&built, paid, over, gas.unwrap_or(&built.methods)).text());
         }
-        let sites = format!("{outdir}/{name}.sites");
-        if let Some(done) = outlined {
-            write(sites, done.sites);
-        } else {
-            remove(&sites);
-        }
+        write_sites(outdir, name, outlined.as_ref());
         if !built.external_rom.is_empty() {
             write(format!("{outdir}/{name}.rom.hex"), to_hex(&built.external_rom));
         }
@@ -1671,7 +1666,28 @@ fn share_code(built: &mut codegen::Structured, opt: &codegen::Options, region: O
     if opt.small && opt.fit == 0 {
         built.outline(&Objective::size(opt), region).map(|done| done.map_or(Fitted::AsItIs, Fitted::Shared))
     } else {
-        built.fit(&Objective::gas(opt), fit_limit(opt), opt.small, region)
+        let others = match opt { _ if !opt.unify => Unify::Never, _ if opt.small => Unify::Last, _ => Unify::Cheaper };
+        built.fit(&Objective::gas(opt), fit_limit(opt), others, region)
+    }
+}
+
+fn outline_note(done: &codegen::Outlined) -> String {
+    let of_them = if done.unified > 0 { format!(", {} of them for copies laid out in different ways", done.unified) } else { String::new() };
+    format!("[outline] {} bodies{of_them} for {} calls, at most {} gas each", done.bodies, done.calls, done.gas)
+}
+
+/// `<name>.sites` beside a code that shares parts, for the checker, and
+/// `<name>.unified` where `unify.rs` made one of them: TxExport.lean builds
+/// again without those if the checker does not follow the code.
+fn write_sites(outdir: &str, name: &str, done: Option<&codegen::Outlined>) {
+    let file = |ext: &str| format!("{outdir}/{name}.{ext}");
+    match done {
+        Some(done) => write(file("sites"), &done.sites),
+        None => remove(&file("sites")),
+    }
+    match done.map_or(0, |done| done.unified) {
+        0 => remove(&file("unified")),
+        n => write(file("unified"), format!("{n}\n")),
     }
 }
 
@@ -1738,7 +1754,7 @@ fn lean_region(path: &str, region: &str, outdir: &str, name: &str, opt: &codegen
     let old = Price::read(&read(beside)).unwrap_or_else(|| refuse(&format!("{beside} is no price of a build")));
     let below = format!("{name}.region");
     let file = |name: &str, ext: &str| format!("{outdir}/{name}.{ext}");
-    for (name, ext) in ["hex", "sites", "gas", "plan", "lean"].map(|ext| (name, ext)).into_iter()
+    for (name, ext) in ["hex", "sites", "unified", "gas", "plan", "lean"].map(|ext| (name, ext)).into_iter()
         .chain([name, &below].into_iter().flat_map(|name| ["low", "ir", "facts", "rewrite"].map(|ext| (name, ext)))) {
         remove(&file(name, ext));
     }
@@ -1785,10 +1801,10 @@ fn lean_region(path: &str, region: &str, outdir: &str, name: &str, opt: &codegen
     let kept = new.beats(&old, &if limit == 0 { Objective::size(opt) } else { Objective::gas(opt) }, limit);
     println!("  [region] {}: {} B, {} B without it", if kept { "kept" } else { "not kept" }, new.bytes, old.bytes);
     if !kept { return; }
-    println!("  [outline] {} bodies for {} calls, at most {} gas each", done.bodies, done.calls, done.gas);
+    println!("  {}", outline_note(&done));
     if limit > 0 { region_note(&new, &old, limit).iter().for_each(|line| println!("  [fit] {line}")); }
     let code = built.linked();
-    write(file(name, "sites"), done.sites);
+    write_sites(outdir, name, Some(&done));
     write(file(name, "hex"), to_hex(&code));
     write(file(name, "gas"), built.model());
     write(file(name, "plan"), built.plan.join("\n") + "\n");
@@ -1918,6 +1934,7 @@ fn options(args: &[String]) -> Result<codegen::Options, String> {
             "--byte-gas" => opt.byte_gas = value as u64,
             "--small" => opt.small = value != 0,
             "--fit" => opt.fit = value,
+            "--unify" => opt.unify = value != 0,
             "--max-regress" => opt.max_regress = u32::try_from(value).map_err(|_| format!("--max-regress is too large: {value}"))?,
             "--hot" => opt.hot = value != 0,
             "--fuse-count" => opt.fuse_count = value != 0,
