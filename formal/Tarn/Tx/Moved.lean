@@ -80,7 +80,9 @@ private theorem Lead.long {l : Lead} (h : l.xs.isEmpty = false) (v : Nat → Nat
   cases xs with
   | nil => cases h
   | cons x xs =>
-    cases sel <;> simp only [Lead.bytes,callData,List.length_append,wordsBytes_length,List.length_map,List.length_cons] <;> omega
+    -- An audit replays by module where no two make the same equation.
+    have is (s ws) : callData s ws = bytesOf 4 s ++ wordsBytes ws := rfl
+    cases sel <;> simp only [Lead.bytes,is,List.length_append,wordsBytes_length,List.length_map,List.length_cons] <;> omega
 
 private theorem Out.fine {v cd} {ex : Extra} {l : Lead} {k : List Nat → Tail} (o : Out) (t : o.tame l = true)
     (h : ∀ d e s, Fine (k d e s)) (e : Kernel.Env) (s : Own) : Fine (o.eval v cd ex (fun e => l.bytes (v e) ++ contents e) k e s) := by

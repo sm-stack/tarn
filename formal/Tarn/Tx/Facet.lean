@@ -11,6 +11,7 @@ import Tarn.Tx.Calls
 import Tarn.Tx.Logs
 import Tarn.Proof.Machine
 import Tarn.Tx.Image
+import Tarn.Tx.Open
 
 namespace Tarn.EVM
 open Tx
