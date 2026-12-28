@@ -521,7 +521,7 @@ private theorem learnt_ok (v : Valid g w) (cd) (ex : Extra) (size : ex.image.len
   induction p with
   | require i data p ih =>
     intro fs s goal z k h lo hk
-    simp only [checkFrom,Option.any_eq_true,Bool.and_eq_true] at h
+    simp only [checkFrom,checkIn,Option.any_eq_true,Bool.and_eq_true] at h
     obtain ⟨t,hs,⟨u,r⟩,hf,⟨f,hv,hf'⟩,hp⟩ := h
     exact next_ok v hs (fork_ok v hf (ih _ u goal _ k hp
         (fun e h => learn_ok v.given 16 _ i fs (lo e h.1) (by simp [h.2]))
