@@ -272,6 +272,13 @@ impl From<&str> for Unshared {
     }
 }
 
+impl From<depth::Unfit> for Unshared {
+    fn from(why: depth::Unfit) -> Self {
+        let (depth::Unfit::Overflow(why) | depth::Unfit::Broken(why)) = why;
+        Self::Broken(why)
+    }
+}
+
 /// A code with everything shared that is over its limit.
 #[derive(Clone, Copy, Debug)]
 pub struct Least {
@@ -385,14 +392,15 @@ impl Structured {
 
     /// Take the first of `made` that can be used. A body for copies laid out in
     /// different ways has its words in an order of its own, so a stack that was
-    /// at its limit can be over it: such a code gives way. Any other that fails
-    /// is a bug, since its copies were in place just before.
+    /// at its limit can be over it: such a code gives way. Any other failure is a
+    /// bug, and so is that one without such a body: its copies were in place
+    /// just before.
     fn first(&mut self, made: Vec<(Program, Outlined)>, region: Option<Entered>) -> Result<Option<Fitted>, Unshared> {
         for (program, done) in made {
             let unified = done.unified > 0;
             match self.take(&program, done, region) {
                 Ok(done) => return Ok(Some(done.map_or(Fitted::AsItIs, Fitted::Shared))),
-                Err(_) if unified => {}
+                Err(depth::Unfit::Overflow(_)) if unified => {}
                 Err(why) => return Err(why.into()),
             }
         }
@@ -405,7 +413,7 @@ impl Structured {
     }
 
     /// Take `program` in place of the code, where it shares anything.
-    fn take(&mut self, program: &Program, done: Outlined, region: Option<Entered>) -> Result<Option<Outlined>, String> {
+    fn take(&mut self, program: &Program, done: Outlined, region: Option<Entered>) -> Result<Option<Outlined>, depth::Unfit> {
         if done.bodies == 0 && region.is_none() { return Ok(None); }
         let mut new = self.clone();
         let sites = new.replace(program)?;
@@ -413,7 +421,7 @@ impl Structured {
         Ok(Some(Outlined { sites, ..done }))
     }
 
-    fn replace(&mut self, program: &Program) -> Result<String, String> {
+    fn replace(&mut self, program: &Program) -> Result<String, depth::Unfit> {
         let mut sites = program.write(self)?;
         narrow(self, &mut sites);
         for r in &self.relocs {
@@ -1325,29 +1333,39 @@ pub(super) mod tests {
         let most = 1000 + 1024 - deep(1000).0.unwrap();
         let (before, after) = deep(most);
         assert_eq!(before, Ok(1024));
-        assert!(after.unwrap_err().contains("exceeds 1024"));
+        assert!(matches!(after, Err(depth::Unfit::Overflow(why)) if why.contains("exceeds 1024")));
     }
 
     #[test]
-    fn a_code_with_bodies_for_other_layouts_gives_way_and_any_other_is_a_bug() {
-        // Arrange: a code that takes a word from an empty stack, and a good one.
+    fn a_code_with_bodies_for_other_layouts_gives_way_past_the_stack_limit_alone() {
+        // Arrange: a good code, one that goes past the limit of the stack and
+        // one that takes a word from an empty stack.
         let (low, words) = super::super::tests::alike(3, 4);
         let given = emit_structured(&low, &words.places, &Options::default(), 0).unwrap();
         let good = given.program(None).unwrap();
-        let mut bad = good.clone();
-        bad.steps.insert(0, Step::of(Item::Code(vec![0x50])));
+        let after = |op: u8, times: usize| {
+            let mut program = good.clone();
+            program.steps.splice(0..0, (0..times).map(|_| Step::of(Item::Code(vec![op]))));
+            program
+        };
+        let (deep, bad) = (after(0x5f, 1025), after(0x50, 1));
         let first = |made: &[(&Program, usize)]| {
             let made = made.iter().map(|&(program, unified)| (program.clone(), Outlined { bodies: 1, unified, ..Outlined::default() })).collect();
             let mut built = given.clone();
             let found = built.first(made, None);
             (found, built.code == given.code)
         };
+        let broken = |made: &[(&Program, usize)], said: &str| matches!(first(made), (Err(Unshared::Broken(why)), true) if why.contains(said));
 
         // Act and assert: with an error, or no code, it stays as it was.
-        assert!(matches!(first(&[(&bad, 1)]), (Ok(None), true)));
-        assert!(matches!(first(&[(&bad, 0)]), (Err(Unshared::Broken(_)), true)));
-        assert!(matches!(first(&[(&bad, 1), (&bad, 0)]), (Err(Unshared::Broken(_)), true)));
-        assert!(matches!(first(&[(&bad, 1), (&good, 0)]).0, Ok(Some(Fitted::Shared(done))) if done.unified == 0));
+        assert!(matches!(first(&[(&deep, 1)]), (Ok(None), true)));
+        assert!(matches!(first(&[(&deep, 1), (&good, 0)]).0, Ok(Some(Fitted::Shared(done))) if done.unified == 0));
+        assert!(broken(&[(&deep, 0)], "exceeds 1024"));
+        assert!(broken(&[(&deep, 1), (&deep, 0)], "exceeds 1024"));
+        // Any other failure is a bug, whatever the code has and whatever follows.
+        assert!(broken(&[(&bad, 0)], "stack underflow"));
+        assert!(broken(&[(&bad, 1)], "stack underflow"));
+        assert!(broken(&[(&bad, 1), (&good, 0)], "stack underflow"));
     }
 
     #[test]
@@ -1360,7 +1378,7 @@ pub(super) mod tests {
         for (at, byte, said) in [(1, 6, "no JUMPDEST for the jump at pc 9"), (3, 7, "no JUMPDEST for the jump at pc 4"), (8, 0x50, "no JUMPDEST"), (0, 0x5b, "stack underflow")] {
             let mut code = code;
             code[at] = byte;
-            assert!(depth::shared(&code, &sites).unwrap_err().contains(said), "{at}");
+            assert!(matches!(depth::shared(&code, &sites), Err(depth::Unfit::Broken(why)) if why.contains(said)), "{at}");
         }
     }
 

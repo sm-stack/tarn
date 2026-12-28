@@ -104,10 +104,31 @@ pub(super) fn frame(
     })
 }
 
+/// Why `shared` gives no peak.
+#[derive(Debug, PartialEq)]
+pub(super) enum Unfit {
+    /// The stack goes past its limit of 1,024 words.
+    Overflow(String),
+    /// The code does not do what it was made to do.
+    Broken(String),
+}
+
+impl From<String> for Unfit {
+    fn from(why: String) -> Self {
+        Self::Broken(why)
+    }
+}
+
+impl From<&str> for Unfit {
+    fn from(why: &str) -> Self {
+        Self::Broken(why.into())
+    }
+}
+
 /// The peak of finished code that shares parts (`outline`). A body is entered
 /// from several heights, so a place in it is told apart by its return address,
 /// which `sites` finds on the stack. A jump goes to the literal on top.
-pub(super) fn shared(code: &[u8], sites: &[(usize, usize)]) -> Result<usize, String> {
+pub(super) fn shared(code: &[u8], sites: &[(usize, usize)]) -> Result<usize, Unfit> {
     let sites: HashMap<usize, usize> = sites.iter().copied().collect();
     let mut seen: HashMap<(usize, Option<usize>), usize> = HashMap::new();
     let mut todo = vec![(0, Vec::<Option<usize>>::new())];
@@ -138,7 +159,7 @@ pub(super) fn shared(code: &[u8], sites: &[(usize, usize)]) -> Result<usize, Str
                 *stack.last_mut().expect("the word pushed") = Some(bytes.iter().fold(0, |n, &b| n << 8 | usize::from(b)));
             }
             peak = peak.max(stack.len());
-            if peak > 1024 { return Err(format!("EVM stack depth {peak} exceeds 1024 at pc {pc}")); }
+            if peak > 1024 { return Err(Unfit::Overflow(format!("EVM stack depth {peak} exceeds 1024 at pc {pc}"))); }
             if matches!(op, 0x56 | 0x57) {
                 let target = top.filter(|&to| code.get(to) == Some(&0x5b)).ok_or_else(|| format!("no JUMPDEST for the jump at pc {pc}"))?;
                 todo.push((target, stack.clone()));
