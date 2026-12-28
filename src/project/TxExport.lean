@@ -8,7 +8,7 @@ open scoped Tarn.Tx.DAG
 /-- What a build with a region has beside `Witness`: `Shared` is its code and
     what calls the region, and `Shared.region` the region. -/
 def beside : List String :=
-  (["hex","lean","gas","plan","sites"] ++ ["graph","low","ir","facts","rewrite"].flatMap fun x => [x,"region." ++ x]).map ("../out/Shared." ++ ·)
+  (["hex","lean","gas","plan","sites","unified"] ++ ["graph","low","ir","facts","rewrite"].flatMap fun x => [x,"region." ++ x]).map ("../out/Shared." ++ ·)
 
 def drop (files : List String) : IO Unit := do
   for file in files do if ← System.FilePath.pathExists file then IO.FS.removeFile file
@@ -45,9 +45,12 @@ def named : Option Nat → String
 
 /-- Take a build with a region in place of the one that is there, if it is
     better by the same objective and the checker follows it.
-    `Witness.graph` and what else is of the source stay those of the source. -/
-def region (args : List String) (optimize : List String → IO Unit) (start : Start) (over : Bool) : IO (Option Nat) := do
-  try
+    `Witness.graph` and what else is of the source stay those of the source.
+    Where the checker does not follow a body for copies laid out in different
+    ways, the build is made `again` without them. -/
+partial def region (args : List String) (optimize : List String → IO Unit) (start : Start) (over : Bool)
+    (again : Bool := false) : IO (Option Nat) := do
+  let result ← try
     -- Under the limit an entry with a loop stays as it is.
     let loops := (Tarn.Tx.DAG.Asking.looped start.entry).map named
     if !over && !loops.isEmpty then
@@ -65,13 +68,21 @@ def region (args : List String) (optimize : List String → IO Unit) (start : St
     | _ => throw (IO.userError "expected a graph, a directory and a name")
     unless ← System.FilePath.pathExists "../out/Shared.hex" do drop beside; return none
     Tarn.Tx.DAG.emitRegion "Shared" made (ns := "@NAMESPACE@") (more := start.asks)
-    for x in ["hex","lean","gas","plan","sites"] do IO.FS.rename s!"../out/Shared.{x}" s!"../out/Witness.{x}"
+    drop ["../out/Witness.unified"]
+    for x in ["hex","lean","gas","plan","sites","unified"] do
+      if x != "unified" || (← System.FilePath.pathExists "../out/Shared.unified") then
+        IO.FS.rename s!"../out/Shared.{x}" s!"../out/Witness.{x}"
     return some made.split.entry.body.methods.length
-  catch why =>
-    IO.println s!"  [region] not used: {why}"
+  catch why => pure why
+  let unified ← System.FilePath.pathExists "../out/Shared.unified"
+  drop beside
+  if unified && !again then
+    IO.println s!"  [region] again without bodies for copies laid out in different ways. The checker did not follow the code: {result}"
     (← IO.getStdout).flush
-    drop beside
-    return none
+    return ← region (args ++ ["--unify","0"]) optimize start over true
+  IO.println s!"  [region] not used: {result}"
+  (← IO.getStdout).flush
+  return none
 
 def main (args : List String) : IO Unit := do
   let cmd :: args := args | throw (IO.userError "expected the optimizer command")
@@ -99,20 +110,28 @@ def main (args : List String) : IO Unit := do
     (← IO.getStdout).flush
     optimize args
     let over := ((← IO.FS.readFile "../out/Witness.price").splitOn "\n").contains "over 1"
-    let region := if image.isEmpty && (small || over) then region args optimize start over else pure none
+    let region (args : List String) := if image.isEmpty && (small || over) then region args optimize start over else pure none
     if !image.isEmpty && (small || over) then
       IO.println "  [region] none: an embedded contract follows the code"
-    let mut blocks ← region
-    if blocks.isNone then
-      try emit catch why =>
-        -- The optimizer writes the sites where it shared code.
-        unless ← System.FilePath.pathExists "../out/Witness.sites" do throw why
-        IO.println s!"  [outline] not used, this is the build for gas. The checker did not follow the shared code: {why}"
-        (← IO.getStdout).flush
-        optimize (args ++ ["--small","0","--fit","0","--max-regress","0"])
-        -- The region was compared with a code that is out now.
-        blocks ← region
-        if blocks.isNone then emit
+    let mut blocks ← region args
+    let mut args := args
+    let mut done := false
+    -- What the checker does not follow is left out: first the bodies for
+    -- copies laid out in different ways, then all that is shared. The
+    -- optimizer writes a file where it made such code.
+    for (made,more,what) in [("unified",["--unify","0"],"without bodies for copies laid out in different ways"),
+        ("sites",["--small","0","--fit","0","--max-regress","0"],"not used, this is the build for gas")] do
+      if blocks.isSome || !(← System.FilePath.pathExists s!"../out/Witness.{made}") then continue
+      let failed ← try emit; pure none catch why => pure (some why)
+      let some why := failed | done := true
+                               break
+      IO.println s!"  [outline] {what}. The checker did not follow the shared code: {why}"
+      (← IO.getStdout).flush
+      optimize (args ++ more)
+      if made == "unified" then args := args ++ more
+      -- The region was compared with a code that is out now.
+      blocks ← region args
+    unless done || blocks.isSome do emit
     let (steps,of) := Tarn.Tx.DAG.Asking.longest start.entry
     IO.println s!"  [proof] {steps} steps in the largest declaration that follows the source{(of.map fun id => ", of " ++ named (some id)).getD ""}"
     -- The entry that `tx_segments` checks: `Tidying.find`'s, or what `fuse`

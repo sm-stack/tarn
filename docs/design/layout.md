@@ -451,6 +451,12 @@ such bodies and without, and takes the result whose calls pay less, without on a
 tie. The first try, on the layouts for gas, is over the limit by the copies that
 are alike alone. A frame within its limit and `opt = "size"` never come here.
 
+`<name>.unified` says that a code has such a body. If the checker does not follow
+that code while the witness is made, TxExport.lean builds again with `--unify 0`,
+the same way with only the copies that are alike, and only then without any shared
+code. A region does the same by itself. A proof that the kernel refuses later ends
+the build.
+
 A [region](../../formal/Tarn/Tx/DESIGN.md#regions-in-a-project) comes with
 another graph, so it is a build of its own (`lean_region`): the same options, the
 same sharing over the result, and the same price. `<name>.price` has what the
