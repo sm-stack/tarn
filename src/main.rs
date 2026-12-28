@@ -1388,7 +1388,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
         let again = |opt: codegen::Options, gas: Option<&[codegen::Method]>| lean(path, outdir, name, &opt, share, placed, first, forms, hint, gas);
         let (before, limit) = (built.linked().len(), fit_limit(opt));
         let over = opt.over || ordered && limit > 0 && before > limit;
-        let outlined = match if ordered { share_code(&mut built, opt, None) } else { Ok(Fitted::AsItIs) } {
+        let mut outlined = match if ordered { share_code(&mut built, opt, None) } else { Ok(Fitted::AsItIs) } {
             Ok(Fitted::AsItIs) => None,
             Ok(Fitted::Shared(done)) => Some(done),
             // Layouts for size are the last resort: every method pays for one.
@@ -1409,6 +1409,10 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
         if let Some(done) = &outlined {
             println!("  {}", outline_note(done));
             fit_note(&built, done, before, limit, gas, opt.small).iter().for_each(|line| println!("  [fit] {line}"));
+        }
+        if opt.marked {
+            let sites = built.leave_room(outlined.as_ref().map_or("", |done| &done.sites)).unwrap_or_else(|why| fail(format!("a bug in tarn: {why}")));
+            if let Some(done) = &mut outlined { done.sites = sites; }
         }
         if ordered {
             let paid = outlined.as_ref().map_or(&[][..], |done| &done.paid);
@@ -1941,6 +1945,7 @@ fn options(args: &[String]) -> Result<codegen::Options, String> {
             "--small" => opt.small = value != 0,
             "--fit" => opt.fit = value,
             "--unify" => opt.unify = value != 0,
+            "--marked" => opt.marked = value != 0,
             "--max-regress" => opt.max_regress = u32::try_from(value).map_err(|_| format!("--max-regress is too large: {value}"))?,
             "--hot" => opt.hot = value != 0,
             "--fuse-count" => opt.fuse_count = value != 0,

@@ -112,6 +112,7 @@ use frames::{gather, strip_frames};
 mod rom;
 use rom::{place_rom, link_rom};
 mod narrow;
+mod marked;
 use narrow::{narrow, narrowed};
 mod variants;
 use variants::{emit_arrays, emit_whole};
