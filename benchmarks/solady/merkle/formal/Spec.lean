@@ -14,11 +14,12 @@ open Tarn.Tx
 def node (hash : List Nat → Nat) (a b : Nat) : Nat :=
   hash (bytesOf 32 (min a b) ++ bytesOf 32 (max a b)) % W
 
-/-- The words of a proof in the calldata. -/
+/-- The words of the calldata where the decoder found the proof: as many as its
+    length, from its first element on. -/
 def siblings (cd : TxCall) (proof : CallArray Bytes32) : List Nat :=
   (List.range proof.len).map fun i => cd.toCall.word (wadd proof.off (wmul 32 i))
 
-/-- The root that they lead to. -/
+/-- The hash folded over these words, from the leaf on. -/
 def rootOf (cd : TxCall) (proof : CallArray Bytes32) (leaf : Bytes32) : Nat :=
   (siblings cd proof).foldl (node cd.chain.hash) leaf.val
 
@@ -124,8 +125,10 @@ abbrev decoded (vs : List SolidityABI.AbiValue) :=
   ABI.decodeArgs [External.param .words,External.param .digest,External.param .digest] vs
 
 /-- The runtime, called with an encoding `vs` of the three arguments and with no
-    value, returns 1 if the proof leads from the leaf to the root and else 0.
-    Both methods. -/
+    value, returns 1 if the fold over the words of the calldata where the decoder
+    puts the proof ends at the root and else 0. Both methods. That these words
+    are the ones that `vs` has is `Tarn.ABI.Canonical.layout`, and is not said
+    here again. -/
 theorem runtime {vs : List SolidityABI.AbiValue} (i : Nat) (hi : i < dispatch.methods.length)
     (canonical : ABI.Canonical dispatch.methods[i] vs) (cd : TxCall) (s : Own) (free : cd.value = 0) :
     let proof : CallArray Bytes32 := External.list (decoded vs).1

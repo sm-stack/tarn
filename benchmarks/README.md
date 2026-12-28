@@ -118,29 +118,35 @@ Of solc it is the lower of 200 and 800 runs. A method alone is without what the
 entry spends to find it, which depends on its place in the table.
 
 [Solady](solady/README.md), under MIT, is four of its stateless libraries as
-contracts: `FixedPointMathLib`, `LibBit`, `MerkleProofLib` and `DateTimeLib`,
-32 functions. It is proved that the bytecode computes each Main.lean, and of 22
-methods what the bytes return, such as that `sqrt` and `fullMulDiv` are exact
-and that a date survives the way to its timestamp and back. solc is the lowest of
-four builds of the original, with Solady's own settings and via IR, all with
-1,000 runs:
+contracts, 31 methods: 10 of `FixedPointMathLib`, 11 of `LibBit`, 2 of
+`MerkleProofLib` and 8 of `DateTimeLib`. It is proved that the bytecode computes
+each Main.lean, and of 21 methods what the bytes return, such as that `sqrt` and
+`fullMulDiv` are exact and that a date survives the way to its timestamp and back.
+solc is the lowest of four builds of the original, with Solady's own settings and
+via IR, all with 1,000 runs:
 
 | Osaka | Tarn | solc | Tarn, method alone | solc, method alone |
 | --- | ---: | ---: | ---: | ---: |
-| mulWad | **177** | 455 | **100** | 167 |
-| fullMulDiv, of 512 bits | **537** | 759 | **437** | 551 |
-| sqrt | **336** | 363 | **217** | 243 |
-| lnWad | **491** | 533 | **384** | 435 |
-| rpow, exponent 512 | 1,908 | **1,670** | 1,808 | **1,528** |
+| mulWad | **133** | 438 | **100** | 167 |
+| fullMulDiv, of 512 bits | **602** | 759 | **437** | 551 |
+| sqrt | 445 | **363** | **217** | 243 |
+| lnWad | 534 | **533** | **391** | 435 |
+| rpow, exponent 512 | 2,017 | **1,670** | 1,808 | **1,528** |
 | popCount | 272 | **252** | **147** | 170 |
+| verify, 10 levels | **1,799** | 2,473 | **1,766** | 2,391 |
 | verifyCalldata, 1 level | **440** | 508 | **388** | 405 |
 | verifyCalldata, 32 levels | 5,155 | **4,352** | 5,103 | **4,249** |
 | timestampToDate | **419** | 606 | **314** | 412 |
-| Runtime bytes, FixedPointMathLib | 2,193 | **1,970** | | |
+| Runtime bytes, FixedPointMathLib | 2,049 | **1,847** | | |
 | Runtime bytes, the three others together | **2,078** | 2,619 | | |
 
-It is lower in 53 of 61 rows there. The others are `rpow` with a long exponent,
-`popCount`, whose entry costs more, and `verifyCalldata` from 4 levels on.
+Of the 31 methods it is lower in every row of 25 as called and of 29 with the
+method alone, which is 45 and 50 of 59 rows. Four of those rows have the same gas
+as another, since the call takes the same path. `rpow` with a long exponent and
+`verifyCalldata` with a long proof lose by themselves, and `sqrt`, `lnWad`,
+`popCount` and an `expWad` that overflows by the entry alone. Most of what
+`verify` gains is that the original copies its proof from calldata to memory and
+Tarn does not: `verifyCalldata` is the row without that copy.
 
 ## How to read the results
 
