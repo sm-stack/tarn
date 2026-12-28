@@ -2494,7 +2494,10 @@ It is one candidate beside the build without a region, and the same
 [objective](../../../docs/design/layout.md#one-objective-for-gas-and-bytes)
 chooses. The files of the build without are kept if the region loses, or if the
 checker does not follow it. A build prints which it was: `[region] kept`,
-`not kept`, `none` with the reason, or `not used` where something failed.
+`not kept`, `none` with the reason, or `not used` where the optimizer has no
+layout or the checker does not follow it.
+[Any other failure](../../../docs/design/layout.md#a-code-in-place-of-another)
+ends the build.
 
 The program that the code is checked against has other nodes than `read`, since
 the places of a region share theirs. Four entries stand between them, and each

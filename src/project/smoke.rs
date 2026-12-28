@@ -9,6 +9,7 @@ use std::{env, fs, path::Path, process::Command};
 mod costs;
 #[path = "../regression/budget.rs"]
 mod budget;
+mod faults;
 mod lifecycle;
 mod security;
 
@@ -39,6 +40,13 @@ fn tarn(dir: &Path, args: &[&str], success: bool) -> String {
         return tarn_command(dir, &args, success);
     }
     tarn_command(dir, args, success)
+}
+
+/// Lake in the package `dir` with the flag that `tarn` gives it.
+fn lake(dir: &Path) -> Command {
+    let mut cmd = Command::new("lake");
+    cmd.arg("--keep-toolchain").current_dir(dir);
+    cmd
 }
 
 fn tarn_command(dir: &Path, args: &[&str], success: bool) -> String {
