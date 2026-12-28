@@ -409,6 +409,25 @@ impl Emitter<'_> {
         order
     }
 
+    /// The words live before a buffer in the order that the loop at `head` wants,
+    /// where more lie out of a SWAP's reach than can wait below the buffer. From
+    /// its start on no other memory is free.
+    pub(super) fn settle_ahead(&mut self, head: usize, at: LiveState, need: &[u32]) -> LiveState {
+        let free = self.asides.get(&head).map_or(0, Vec::len);
+        let LOp::Effect(Head, first, _) = self.low.ops[head] else { return at };
+        if at.stack.len() + own(self.low, &first).len() <= 17 + free { return at; }
+        let mut target: Vec<u32> = Vec::new();
+        for &v in &at.stack {
+            if v & IMM == 0 && need[v as usize] > 0 && !target.contains(&v) { target.push(v); }
+        }
+        // What nothing reads from the head on is dropped before it: from the top.
+        let kept = self.kept(head);
+        let later = |v: &u32| kept.contains(v) || self.read_at.get(*v as usize).is_some_and(|at| at.iter().any(|&by| by as usize > head));
+        let (stays, goes): (Vec<u32>, Vec<u32>) = target.into_iter().partition(later);
+        let target = [self.steady_below(head, &stays), goes].concat();
+        self.settle(at.clone(), need, |stack| stack == target, Some(&target)).unwrap_or(at)
+    }
+
     /// Where every turn starts: one copy of each word live there.
     pub(super) fn head(&mut self, id: usize, at: LiveState, need: &mut [u32]) -> Result<LiveState, LayoutError> {
         let kept = self.kept(id);
@@ -422,7 +441,18 @@ impl Emitter<'_> {
         at.mem.clear();
         at.parked.clear();
         if self.opt.mends && at.stack.len() > 16 {
-            let target = self.steady_below(id, &at.stack);
+            let target = match self.asides.get(&id) {
+                None => self.steady_below(id, &at.stack),
+                // Below what the moves reach with the slots there are, each
+                // word stays where it is.
+                Some(free) => {
+                    let deep = at.stack.len().saturating_sub(17);
+                    (deep.saturating_sub(free.len())..=deep)
+                        .map(|low| [&at.stack[..low], &self.steady_below(id, &at.stack[low..])].concat())
+                        .find(|target| dug_out(&at.stack, target, |i| free.get(i).copied()).is_some())
+                        .unwrap_or_else(|| at.stack.clone())
+                }
+            };
             at = self.settle(at, &after, |stack| stack == target, Some(&target))?;
         } else if self.sweeps { at = self.lift_read(id, at); }
         let label = self.label();

@@ -227,6 +227,15 @@ later schedule may leave all its words on the stack, and a layout through memory
 would be taken in its place. [tests/join/turns](../../tests/join/README.md) has a
 loop of this kind.
 
+No word waits above the start of a buffer while it is open: it would go over the
+bytes, and the checker allows no memory there that it remembers (`hold` in
+Buffer). `Builder::asides` says which words below the buffer hold nothing that
+is read later, and `dug_out` takes those alone. Where they are too few, the
+words are put in the order of the loop right before the operation that comes
+before the buffer (`Emitter::settle_ahead`), when memory is still free. At the
+head only what a SWAP and those slots reach then moves.
+[tests/witness](../../tests/witness/README.md) has such a list.
+
 ## Spills and scratch
 
 A spill stores a value for later reload. Scratch needed just to

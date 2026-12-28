@@ -275,6 +275,11 @@ impl<'a> Builder<'a> {
                 self.feed_stores(k, false, ops)?;
             }
         }
+        if let Some(buffer) = self.open.get(&id) {
+            let words = self.held.values().flat_map(|held| held.iter().take(buffer.base).enumerate())
+                .filter(|(_, byte)| byte.is_some()).map(|(at, _)| at / 32);
+            self.under.entry(buffer.start).or_default().extend(words);
+        }
         let before = ops.len();
         match self.low.ops[id] {
             // A branch or a loop is not one instruction: `structured` lays it out.
@@ -1025,7 +1030,7 @@ impl<'a> Builder<'a> {
         // Between the start of a buffer and what takes it no word is spilled:
         // the slots may lie where its bytes go. Once some are written, none is
         // even for a moment: it would go over them.
-        if let Some(&first) = self.open.get(&id) {
+        if let Some(&super::builder::Buffer { first, .. }) = self.open.get(&id) {
             for (i, instruction) in ops[before..].iter_mut().enumerate() {
                 let traits = instruction.traits.get_or_insert(op.traits());
                 traits.writes = traits.writes | MemDomain::UNKNOWN;

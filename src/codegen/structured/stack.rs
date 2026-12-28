@@ -596,7 +596,7 @@ impl<'a> Emitter<'a> {
                 best = Some((state.cost + cost, state, stack, bytes));
             }
         }
-        if best.is_none() && self.opt.places > 0 {
+        if best.is_none() && self.opt.places > 0 && !self.asides.contains_key(&self.here) {
             if let Some(target) = toward.filter(|t| done(t)) {
                 for state in &beam {
                     if !state.mem.is_empty() { continue; }
@@ -704,8 +704,13 @@ impl<'a> Emitter<'a> {
             let target = toward.map(Vec::from).unwrap_or_else(|| at.stack.iter().enumerate()
                 .filter_map(|(i,&v)| (v & IMM == 0 && need[v as usize] > 0 && !at.stack[..i].contains(&v)).then_some(v)).collect());
             if !done(&target) { return None; }
+            if let Some(free) = self.asides.get(&self.here) {
+                let (cost, bytes, slots) = self.opt.mends.then(|| dug_out(&at.stack, &target, |i| free.get(i).copied()))??;
+                self.inner_end = self.inner_end.max(free[..slots].last().map_or(0, |last| last + 32));
+                return Some((target, cost, bytes));
+            }
             let whole = self.restack(&at.stack, target.iter().copied(), &[], &[]).map(|(cost, bytes)| (cost, bytes, at.stack.len()));
-            let part = if self.opt.mends { dug_out(&at.stack, &target, self.opt.kept_from) } else { None };
+            let part = if self.opt.mends { dug_out(&at.stack, &target, |i| Some(MemoryMap::slot(self.opt.kept_from, i))) } else { None };
             let (cost, bytes, slots) = whole.into_iter().chain(part).min_by_key(|(cost, bytes, _)| (*cost, bytes.len()))?;
             self.mem_top = self.mem_top.max(slots as u16);
             Some((target, cost, bytes))

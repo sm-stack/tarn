@@ -3,7 +3,7 @@ use super::structured::joins;
 use crate::graph::Parts;
 use crate::lower::{window, LOp, Lowered, MemDomain};
 use ruint::aliases::U256;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// Turns lowered nodes into stack operations. Ids past the lowered nodes name
 /// p, the loop's table pointer, and that pointer after its increment.
@@ -42,8 +42,11 @@ pub(super) struct Builder<'a> {
     /// they know what was known before it, and a head what no turn changes.
     pub(super) held: HashMap<usize, Vec<Option<(u32, u8)>>>,
     /// The operations from the start of a buffer to what takes its bytes, each
-    /// with the one that writes the first of them.
-    pub(super) open: HashMap<usize, usize>,
+    /// with the buffer.
+    pub(super) open: HashMap<usize, Buffer>,
+    /// The words of memory below each buffer that hold something while it is
+    /// open (`held`), by the operation that opens it.
+    pub(super) under: HashMap<usize, BTreeSet<usize>>,
     /// The region of each operation, where the kernel branches.
     pub(crate) regions: Vec<usize>,
     /// Nothing is taken to be in memory already: where an operation may run
@@ -100,10 +103,20 @@ pub(crate) struct Turns {
     pub steady: u32,
 }
 
-/// All operations between an `Open` and what takes its bytes after it, and for
-/// each the first that writes bytes of any length: none where only the words of a
-/// `Built` are written. They are in the order of their effects.
-fn opened(low: &Lowered) -> HashMap<usize, usize> {
+/// Bytes of any length in memory from `base` on: the operation that opens
+/// them, the one that takes them, and the first that writes some, none where only
+/// the words of a `Built` are written.
+#[derive(Clone, Copy)]
+pub(super) struct Buffer {
+    pub start: usize,
+    pub base: usize,
+    pub first: usize,
+    pub end: usize,
+}
+
+/// All operations between an `Open` and what takes its bytes after it. They are
+/// in the order of their effects.
+fn opened(low: &Lowered) -> HashMap<usize, Buffer> {
     use crate::graph::Effect::{Built, Open, Over};
     let mut open = HashMap::new();
     for (end, op) in low.ops.iter().enumerate() {
@@ -111,8 +124,9 @@ fn opened(low: &Lowered) -> HashMap<usize, usize> {
         let mut first = usize::MAX;
         while let Some(id) = before {
             let LOp::Effect(op, _, prev) = low.ops[id as usize] else { break };
-            if matches!(op, Open(_)) {
-                open.extend((id as usize..=end).map(|id| (id, first)));
+            if let Open(base) = op {
+                let buffer = Buffer { start: id as usize, base: base.into(), first, end };
+                open.extend((id as usize..=end).map(|id| (id, buffer)));
                 break;
             }
             first = id as usize;
@@ -169,6 +183,7 @@ impl<'a> Builder<'a> {
             ahead,
             held: HashMap::new(),
             open: opened(low),
+            under: HashMap::new(),
             regions: Vec::new(),
             forgetful: false,
             turns: HashMap::new(),
@@ -739,6 +754,30 @@ impl<'a> Builder<'a> {
             _ if self.low.ops[id].traits().writes == crate::lower::MemDomain::NONE => Some((0, Vec::new())),
             _ => None,
         }
+    }
+
+    /// Where a word can wait for a moment at each operation while a buffer is
+    /// open: below it, in no word of memory that something reads later. A word
+    /// above its start would go over its bytes, and the checker allows none there.
+    pub(super) fn asides(&self) -> HashMap<usize, Vec<usize>> {
+        self.open.iter().filter(|(&id, buffer)| id != buffer.end).map(|(&id, buffer)| {
+            let held = self.under.get(&buffer.start);
+            let free = (0..buffer.base / 32).filter(|word| held.is_none_or(|held| !held.contains(word)));
+            (id, free.map(|word| 32 * word).collect())
+        }).collect()
+    }
+
+    /// The operation right before each buffer whose first loop is in the same
+    /// region, with the head of that loop.
+    pub(super) fn eves(&self) -> HashMap<usize, usize> {
+        let region = |id: usize| self.regions.get(id);
+        self.open.values().filter_map(|buffer| {
+            let LOp::Effect(_, _, Some(eve)) = self.low.ops[buffer.start] else { return None };
+            let head = (buffer.start..buffer.end).find(|&id| matches!(self.low.ops[id], LOp::Effect(crate::graph::Effect::Head, ..)))?;
+            let same = region(eve as usize) == region(buffer.start) && region(head) == region(buffer.start);
+            let starts = (buffer.start + 1..head).all(|id| !matches!(self.low.ops[id], LOp::Effect(op, ..) if op != crate::graph::Effect::Carry));
+            (same && starts).then_some((eve as usize, head))
+        }).collect()
     }
 
     /// Memory at the head of a loop: what was there and no turn stores

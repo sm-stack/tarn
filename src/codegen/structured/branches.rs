@@ -114,6 +114,11 @@ impl<'a> Emitter<'a> {
             }
             if !matches!(self.low.ops[id], LOp::Ite(..)) {
                 self.held_here(id, &at)?;
+                if let Some(&head) = self.eves.get(&id) {
+                    at = self.run_with(&std::mem::take(&mut pending), at, need, false, false)?;
+                    at = self.settle_ahead(head, at, need);
+                }
+                self.here = id;
                 pending.extend(self.ops[id].iter().cloned());
                 use crate::graph::Effect::{Check, Head, Panic, Refuse};
                 if let LOp::Effect(Head, ..) = self.low.ops[id] {
