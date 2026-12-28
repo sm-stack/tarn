@@ -1670,7 +1670,7 @@ and as the kernel makes it, and what the kernel keeps of the largest proofs on
 top. [replay.rs](../../../src/project/replay.rs) runs `--fresh Main`, which goes
 over the library and the source, and then `leanchecker` for each module that
 Statements reaches and Main does not, one process each, in the order of their
-imports. Such a process takes its imports as the objects have them. Four things
+imports. Such a process takes its imports as the objects have them. Five things
 make that say what one replay of all would:
 
 - **Nothing is left out.** The list is the closure of Statements less that of
@@ -1679,22 +1679,41 @@ make that say what one replay of all would:
   constructors and compares those and the recursors, but not flags such as
   `isRec`, which decide whether the kernel takes a type for a structure. It never
   compares a constant of `Quot`. [Apart.lean](../../../src/project/Apart.lean)
-  has the kernel make each type once more and compares all of it, and refuses
-  such a constant outside of the toolchain.
+  has the kernel make each type once more and compares all of it, and finds
+  such a constant outside of the toolchain. A replay skips what says that it is
+  unsafe, so a safe type may have no such constructor or recursor.
+- **What is proved twice.** Lean lets two modules prove one theorem, as they do
+  for equations that it makes on demand, and an import of both has the proof
+  that it loads last. A replay skips a theorem that an import has. So no module
+  after Main may have a name again. Below Main the library has 40 such names,
+  three of them with different proofs. `--fresh Main` looks at the last one, and
+  a module after it may load another. The modules with the others, `ArrPlain` and
+  `AbiDispatch`, are therefore replayed by themselves too. None of these proofs
+  may rest on more than `propext` and `Quot.sound`, since the axioms of the claim
+  are read from one of them.
 - **What is read instead.** `leanchecker X` takes `X.olean.private` whenever the
   file exists, and an import only if `X.olean` says so. It also takes every module
   below `X`. A module with either is not replayed by itself.
-- **The same files.** The objects of the project and the library have the same
-  SHA-256 before the first process and after the last, or the audit fails.
+- **The same files.** The objects of the project and the library are hashed after
+  Lake built them and before the probe reads them. After the last process there
+  have to be the same files with the same SHA-256, or the audit fails.
 
-If the second or the third does not hold there is one `leanchecker --fresh
-Statements`, and the audit says why. The toolchain is taken as it is, since
-`leanchecker` and the kernel come from it.
+If one of the second to the fourth does not hold there is one `leanchecker
+--fresh Statements`, and the audit says why. The toolchain is taken as it is,
+since `leanchecker` and the kernel come from it.
+
+An object also lists the names of its constants, and Lean finds a constant by
+that list. If the two differ, the audit ends before any replay: no compiler
+writes such a file, and a replay goes by the same list.
 
 | At most, in one process | `--fresh Statements` | By modules |
 | --- | ---: | ---: |
-| [tests/dynamic](../../../tests/dynamic) | 2,538 MB, 103 s | 2,148 MB, 116 s |
+| [tests/dynamic](../../../tests/dynamic) | 2,260 MB, 197 s | 1,931 MB, 173 s |
 | Morpho Blue at 11,759 bytes | 3,387 MB, 872 s | 3,053 MB, 1,015 s with the rest of the audit |
+
+The first row was measured one after the other on a busy machine, so its times
+compare with each other alone. The second is from before `ArrPlain` and
+`AbiDispatch` were replayed too, which takes 5 s and at most 1,108 MB.
 
 What is left is the replay of Statements, which has the largest proofs, so a
 contract whose single proofs are too large gains nothing here.

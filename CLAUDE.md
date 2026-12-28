@@ -356,10 +356,26 @@ instances. Fifteen files of `Tx/` are also scanned for prohibited tokens, as
 said [above](#trust-boundary). The transitive `Tarn.Tx.Dispatch` guard has no proof-directory
 exception. Audit scans all project Lean sources under `formal/` outside
 Lake's build directory, enforces reserved module roots, compares the
-runtime to the kernel theorem and replays every proof below Statements: Main
-with its imports in a fresh kernel, then each other module in a process of its
-own (`replay.rs`). Where a compiled file could make that weaker than one fresh
-replay of all, it runs that one.
+runtime to the kernel theorem and replays every proof below Statements
+(`replay.rs`): `leanchecker --fresh Main`, then each module that Main does not
+reach in a process of its own, over its imports as they were compiled. What
+such a process does not look at is checked beside it:
+
+- `Apart.lean` has the kernel make every inductive type again and compares it.
+  It finds a constant of `Quot`, an unsafe constructor or recursor of a safe
+  type and a name that a module after Main has again. Where two modules below
+  Main prove one theorem, as Lean lets them, the one whose proof the first
+  replay leaves out is replayed by itself too.
+- `alone` finds a file or a directory that `leanchecker` would read beside the
+  object of a module.
+- `Seal` has the SHA-256 of each object of the project and the library from
+  before the probe reads it. After the last process there have to be the same
+  files with the same hashes, or the audit fails.
+
+If one of the first two finds something, there is one `leanchecker --fresh
+Statements`, and the audit prints why. An object whose list of names is not that
+of its constants is refused without a replay, since none can be relied on there.
+The toolchain's own modules are taken as they are.
 Audit also checks the actual imports of Main against the scanned project,
 the toolchain's Init, Std and Lean modules, and the selected Tarn checkout.
 With `--ethlib` it checks those of the module it writes and of the Spec that
@@ -404,7 +420,9 @@ What an audit still trusts:
   `--ethlib` those of the bridge and of EthLib beside it. The report names the
   library;
 - Lean's reader of object files, for the modules that it keeps. They come with
-  the project and are read before their proofs are replayed;
+  the project and are read before their proofs are replayed. The hashes say that
+  a file was the same before and after, and not that nobody changed it in
+  between and back;
 - the objects in `.tarn` of a stateless project: remove `.tarn` from a tree that
   others built before you audit it. Those of the library store are held to
   their seal alone;
