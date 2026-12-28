@@ -83,6 +83,9 @@ pub struct Options {
     /// body too (`unify.rs`). A build whose checker does not follow such a body
     /// starts again without.
     pub unify: bool,
+    /// Leave three zeros after each REVERT, for the mark of a facet
+    /// (`marked.rs`).
+    pub marked: bool,
     /// The frame was over that limit before a build that starts again.
     pub over: bool,
     /// Computed values a straight-line kernel keeps in memory: 0 for as few
@@ -224,6 +227,7 @@ impl Default for Options {
             max_regress: 0,
             fit: 0,
             unify: true,
+            marked: false,
             over: false,
             spill: 0,
             wide: true,

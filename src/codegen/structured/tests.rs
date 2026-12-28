@@ -3975,3 +3975,40 @@ fn what_is_no_region_is_refused() {
 }
 
 const CARRIES_AND_RETURNS: &str = "W 0\nU 7\nwadd 0 1\neffect SStore - 1 2\neffect Return 3 0\nO 4\n";
+
+#[test]
+fn a_facet_has_room_after_each_revert_and_costs_what_it_did() {
+    // Arrange: where word 0 is 7 an error with word 1. Else the call returns
+    // word 1 if that is 0, and reverts with no data.
+    let (_, _, built) = laid("W 0\nW 32\nU 7\nE 0 2\nZ 1\nU 11223344\neffect Return - 1\neffect Revert - 5 1\neffect Revert -\n\
+        effect Select - 4 6 8\neffect Select - 3 7 9\nO 10\n");
+    let mut marked = built.clone();
+
+    // Act
+    let sites = marked.leave_room("").unwrap();
+
+    // Assert: three zeros after each, and nothing else.
+    assert_eq!(sites, "");
+    let (before, after) = (built.linked(), marked.linked());
+    let reverts = |code: &[u8]| instructions(code).into_iter().filter(|&(_, op)| op == 0xfd).map(|(at, _)| at).collect::<Vec<_>>();
+    assert!(reverts(&before).len() >= 2, "{before:02x?}");
+    assert_eq!(after.len(), before.len() + 3 * reverts(&before).len());
+    assert!(reverts(&after).iter().all(|&at| after[at + 1..at + 4] == [0; 3]), "{after:02x?}");
+    let error = [&[0x11, 0x22, 0x33, 0x44][..], &U256::from(5).to_be_bytes::<32>()].concat();
+    for (words, expected) in [([7, 5], (true, error)), ([1, 0], (false, vec![0; 32])), ([1, 9], (true, vec![]))] {
+        let input: Vec<u8> = words.iter().flat_map(|&w| U256::from(w).to_be_bytes::<32>()).collect();
+        let [old, new] = [&before, &after].map(|code| evmrun::World::new(code).call(&input));
+        assert_eq!((old.reverted, &old.output, old.gas), (new.reverted, &new.output, new.gas), "{words:?}");
+        assert_eq!((new.reverted, new.output), expected, "{words:?}");
+    }
+}
+
+/// Where each instruction of a code is.
+fn instructions(code: &[u8]) -> Vec<(usize, u8)> {
+    let (mut at, mut ops) = (0, Vec::new());
+    while at < code.len() {
+        ops.push((at, code[at]));
+        at += if (0x60..=0x7f).contains(&code[at]) { code[at] as usize - 0x5e } else { 1 };
+    }
+    ops
+}

@@ -114,7 +114,7 @@ const REGION: usize = 1 << 20;
 #[derive(Clone, PartialEq, Debug)]
 pub(super) struct Step {
     pub item: Item,
-    above: Option<usize>,
+    pub above: Option<usize>,
 }
 
 impl Step {
@@ -421,7 +421,7 @@ impl Structured {
         Ok(Some(Outlined { sites, ..done }))
     }
 
-    fn replace(&mut self, program: &Program) -> Result<String, depth::Unfit> {
+    pub(super) fn replace(&mut self, program: &Program) -> Result<String, depth::Unfit> {
         let mut sites = program.write(self)?;
         narrow(self, &mut sites);
         for r in &self.relocs {
@@ -456,7 +456,7 @@ fn short(target: usize) -> Result<[u8; 2], &'static str> {
 }
 
 impl Program {
-    fn read(built: &Structured) -> Result<Self, String> {
+    pub(super) fn read(built: &Structured) -> Result<Self, String> {
         let whole = built.relocs.iter().filter(|r| r.kind == RelocKind::Recover).map(|r| r.at).collect();
         let data = built.refs.iter().map(|&(at, offset)| (at, Site::Ref(offset)))
             .chain(built.rom.iter().enumerate().flat_map(|(k, (_, sites))| sites.iter().map(move |&at| (at, Site::Rom(k)))))
@@ -661,7 +661,7 @@ impl Program {
         Ok(out)
     }
 
-    fn index(&mut self) {
+    pub(super) fn index(&mut self) {
         self.pushes = vec![Vec::new(); self.dest.len()];
         for (at, step) in self.steps.iter().enumerate() {
             match step.item {

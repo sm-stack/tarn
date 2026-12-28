@@ -228,7 +228,7 @@ impl Effect {
             ("CodeSize", 1) => CodeSize, ("ReplyWord", 1) => ReplyWord,
             ("Gas", 0) => Gas, ("Balance", 1) => Balance, ("CodeHash", 1) => CodeHash,
             ("BlobHash", 1) => BlobHash, ("SelfDestruct", 1) => SelfDestruct,
-            ("Relay", 0) => Relay, ("Bubble", 0) => Bubble, ("Revert", 1..) => Revert,
+            ("Relay", 0) => Relay, ("Bubble", 0) => Bubble, ("Revert", _) => Revert,
             ("Origin", 0) => Origin,
             ("GasPrice", 0) => GasPrice,
             ("BlockHash", 1) => BlockHash,

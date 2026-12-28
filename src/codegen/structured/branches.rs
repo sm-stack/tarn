@@ -26,6 +26,12 @@ impl<'a> Emitter<'a> {
             return Some(13);
         }
         let mut bytes = args.words().len() * 32;
+        if end == Revert && bytes == 0 {
+            self.code.extend([0x5f, 0x5f, 0xfd]);
+            self.steps += 3;
+            self.cut("END");
+            return Some(4);
+        }
         if end == Revert {
             // The selector is the last four bytes of the first word.
             self.code.extend(push_bytes(U256::from(bytes - 28)));
