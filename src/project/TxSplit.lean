@@ -155,7 +155,7 @@ def main (args : List String) : IO Unit := do
         ["Main","Tarn.Tx.Split","Tarn.Tx.Segments"] ++
       Split.sourceText (pre ++ name) f.cut ⟨none,none⟩ ++ witness ++ s!"\nnamespace {pre ++ name}\n" ++
       Split.codeText (pre ++ name) (pre ++ name) f.cut ++
-      Split.takesText f.cut f.held source first (form.image.getD "[]") base words f.code f.runtime ++ s!"end {pre ++ name}\n")
+      Split.takesText f.cut f.held source first (form.image.getD "[]") base words f.code f.runtime ++ s!"/-- Where the router looks for it. -/\ndef address : Nat := {Split.address f.address}\nend {pre ++ name}\n")
     IO.println s!"  [facets] {name} at {Split.address f.address}, {f.runtime.length} B: {", ".intercalate (f.takes.map fun s => Split.hexOf 4 s)}"
   IO.FS.writeFile "../out/Bundled.lean" (head "The code of the router, and that it and its facets do what the source says."
       (["Main",pre ++ "Router","@WITNESS@"] ++ (List.range facets.size).map (s!"{pre}Facet{·}") ++ ["Tarn.Tx.Segments"]) ++

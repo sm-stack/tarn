@@ -2770,7 +2770,11 @@ again until its length stays the same.
 
 [tests/facets](../../../tests/facets/README.md) is such a contract under a limit
 made up for it. `tarn audit`, the Solidity export, `tarn test` and `tarn deploy`
-refuse a contract with facets so far.
+refuse a contract with facets so far. `tarn build` checks the proofs, and does not
+yet read what `Bundled.bytecode` states or compare the codes in `out/Facet*.hex`
+with those that it speaks of. That is for the audit, once it takes such a
+contract. Until then `Statements.lean` has to write the theorem out, as that of
+tests/facets does.
 
 See [above](#loops-that-carry-words) for the loops of the reader.
 [Countdown](Countdown.lean) supports one top-level countdown loop of
