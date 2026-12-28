@@ -305,7 +305,6 @@ private def with_ (a : DAG.Entry) (n : Kernel.Node) : Bool := match DAG.Tidying.
     end the method. -/
 @[external "listed(uint256[],uint256)(uint256)"]
 def listed (xs : CallArray U256) (x : U256) : Tx (List Nat) := do
-  Core.req (decide (xs.len < 2^64)) []
   let mut a := x
   if x < 9 then
     let mut out : List Nat := []
@@ -325,7 +324,6 @@ def listed (xs : CallArray U256) (x : U256) : Tx (List Nat) := do
 /-- The list comes before the `if`. -/
 @[external "ahead(uint256[],uint256)(uint256)"]
 def ahead (xs : CallArray U256) (x : U256) : Tx (List Nat) := do
-  Core.req (decide (xs.len < 2^64)) []
   let mut out : List Nat := []
   for i in [0:xs.len] do
     let y ← xs.item i

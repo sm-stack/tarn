@@ -54,7 +54,6 @@ def digest (data : CallBytes) : Tx (List Nat) := tarn_do
 
 @[external "extSloads(bytes32[])(bytes32[])"]
 def extSloads (slots : CallArray Bytes32) : Tx (List Nat) := tarn_do
-  Core.req (decide (slots.len < 2^64)) []
   let mut out : List Nat := []
   for i in [0:slots.len] do
     let slot ← slots.item i

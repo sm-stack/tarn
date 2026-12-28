@@ -73,7 +73,6 @@ def early (x : CallBytes) : Tx (List Nat) := tarn_do
 -- The place of the second tail would be the length of the bytes before it.
 @[external "behind(bytes32[],bytes)(bytes32[],bytes)"]
 def behind (slots : CallArray Bytes32) (x : CallBytes) : Tx (List Nat) := tarn_do
-  Core.req (decide (slots.len < 2^64)) []
   let y ← x.bytes
   let mut out : List Nat := []
   for i in [0:slots.len] do
@@ -87,7 +86,6 @@ error: the list that a loop wrote comes right after words, and once
 
 @[external "stop(bytes32[])(bytes32[])"]
 def stop (slots : CallArray Bytes32) : Tx (List Nat) := tarn_do
-  Core.req (decide (slots.len < 2^64)) []
   let mut out : List Nat := []
   for i in [0:slots.len] do
     let s ← slots.item i
@@ -101,7 +99,6 @@ error: how many words a list has is known after a loop in which each turn adds o
 
 @[external "odd(bytes32[])(bytes32[])"]
 def odd (slots : CallArray Bytes32) : Tx (List Nat) := tarn_do
-  Core.req (decide (slots.len < 2^64)) []
   let mut out : List Nat := []
   for i in [0:slots.len] do
     let s ← slots.item i
@@ -114,7 +111,6 @@ error: how many words a list has is known after a loop in which each turn adds o
 
 @[external "store(bytes32[])(bytes32[])"]
 def store (slots : CallArray Bytes32) : Tx (List Nat) := tarn_do
-  Core.req (decide (slots.len < 2^64)) []
   let mut out : List Nat := []
   for i in [0:slots.len] do
     let s ← slots.item i

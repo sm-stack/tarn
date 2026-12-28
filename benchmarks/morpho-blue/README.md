@@ -516,12 +516,9 @@ compiler. That is what this table is for.
 - `make check` compares the storage layout with
   [storage.lock.json](storage.lock.json).
 
-`extSloads` begins with a test of `slots.len < 2^64`, which the original leaves
-to solc's decoder. Tarn's compares the length with the words left in the
-calldata, `len <= (size - start) / 32`, and has no such test, so the source has
-it until the decoder does. Of offsets and padding Tarn's decoder is the stricter
-of the two: an offset that is no multiple of 32, or `bytes` whose padding to
-whole words is cut off, reverts here and not in the original
+Both decoders refuse an array or `bytes` of 2^64 elements or more. Of offsets and
+padding Tarn's is the stricter: an offset that is no multiple of 32, or `bytes`
+whose padding to whole words is cut off, reverts here and not in the original
 ([External.lean](../../formal/Tarn/Tx/External.lean)). The calldata of a standard
 encoder has neither.
 
