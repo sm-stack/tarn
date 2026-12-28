@@ -1,9 +1,6 @@
 name = "unread"
 tarn_path = "../../../.."
 
-[build]
-inline = "never"
-
 [[test]]
 name = "a word above the modulus"
 fn = "unread"

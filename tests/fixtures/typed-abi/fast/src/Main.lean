@@ -4,12 +4,14 @@ open Tarn
 @[internal] def mix (x : Nat) :=
   wxor (wmul x 17) (wshr 8 x)
 
-def target (x y : Nat) := wexp (wadd (mix x) (mix y)) 2
+-- Two EXP cost more than the frames of `mix`, which the original is built without.
+def target (x y : Nat) := wexp (wexp (wadd (mix x) (mix y)) 2) 2
 
-def fastSquare (x y : Nat) :=
+def fastFourth (x y : Nat) :=
   let n := wadd (mix x) (mix y)
-  wmul n n
+  let square := wmul n n
+  wmul square square
 
-@[impl target fastSquare]
-theorem square_eq (x y : Nat) : target x y = fastSquare x y := by
-  simp only [target, fastSquare, wexp, wmul, Nat.pow_two]
+@[impl target fastFourth]
+theorem fourth_eq (x y : Nat) : target x y = fastFourth x y := by
+  simp only [target, fastFourth, wexp, wmul, Nat.pow_two]

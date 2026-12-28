@@ -1,9 +1,6 @@
 name = "aliased"
 tarn_path = "../../../.."
 
-[build]
-inline = "never"
-
 [[test]]
 name = "the entry both hold"
 fn = "aliased"

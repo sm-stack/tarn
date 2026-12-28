@@ -2,7 +2,6 @@ name = "consumer"
 entry = "consumer"
 tarn_path = "../../../.."
 [build]
-inline = "never"
 max_proof_weight = 170
 max_contracts = 2
 [[test]]

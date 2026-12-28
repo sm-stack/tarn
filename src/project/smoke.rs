@@ -3106,7 +3106,7 @@ fn automatic_frame_placement() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     fs::create_dir(dir.join("src")).unwrap();
-    let run = |source: &str, settings: &str, answer: u64| {
+    let run = |source: &str, settings: &str, flags: &[&str], answer: u64| {
         fs::write(dir.join("src/Main.lean"), source).unwrap();
         fs::write(
             dir.join("tarn.toml"),
@@ -3126,7 +3126,7 @@ returns = [{answer}]
             ),
         )
         .unwrap();
-        tarn(dir, &["build", "--no-verify"], true);
+        tarn(dir, &[&["build", "--no-verify"], flags].concat(), true);
         let log = tarn(dir, &["test", "--profile"], true);
         let gas: u64 = log
             .split_once("Total gas ")
@@ -3154,12 +3154,13 @@ def demo (cd : Call) : May (List Word) := kernel_do
   return [a[3]!]
 "#;
     let answer = 2046574268768245;
-    let (baseline, plan) = run(hot, "inline = \"never\"", answer);
+    // A fast build keeps the frame.
+    let (kept, plan) = run(hot, "", &["--fast"], answer);
     assert!(plan.is_empty());
-    let (plain, _) = run(&hot.replace("@[internal] ", ""), "", answer);
-    let (auto, plan) = run(hot, "", answer);
+    let (plain, _) = run(&hot.replace("@[internal] ", ""), "", &[], answer);
+    let (auto, plan) = run(hot, "", &[], answer);
     assert_eq!(plan, "step");
-    assert!(auto < baseline && auto <= plain);
+    assert!(auto < kept && auto <= plain);
     assert!(tarn(dir, &["build", "--proof-only"], true).contains("[propext, Quot.sound]"));
 
     let repeated = r#"import Tarn.Prelude
@@ -3173,9 +3174,9 @@ def step (x : Word) : Word :=
 def demo (cd : Call) : May (List Word) := kernel_do
   return [step (cd 4) + step (cd 36) + step (cd 68) + step (cd 100)]
 "#;
-    let (expanded, plan) = run(repeated, "", 79300);
+    let (expanded, plan) = run(repeated, "", &[], 79300);
     assert!(plan.is_empty());
-    let (shared, plan) = run(repeated, "max_module_bytes = 120", 79300);
+    let (shared, plan) = run(repeated, "max_module_bytes = 120", &[], 79300);
     assert_eq!(plan, "+step");
     assert!(expanded < shared);
     assert!(tarn(dir, &["build", "--proof-only"], true).contains("[propext, Quot.sound]"));
@@ -3239,7 +3240,6 @@ def add (a b : Word) : May Word := kernel_do
     text.truncate(text.find("[[test]]").unwrap());
     text.push_str(&format!(
         r#"[build]
-inline = "never"
 max_module_bytes = 640
 max_contracts = 3
 [[test]]
@@ -3379,7 +3379,6 @@ def check (cd : Call) : May (List Nat) := kernel_do
 entry = "check"
 tarn_path = "{}"
 [build]
-inline = "never"
 max_proof_weight = 65
 max_contracts = 3
 [[test]]
@@ -3709,12 +3708,14 @@ fn a_proof_takes_the_frames_of_the_bytes() {
     fs::create_dir(dir.join("src")).unwrap();
     fs::write(dir.join("src/Main.lean"), ARRAY.replace("@[internal] ", "")).unwrap();
     let ask = |frames: &str| fs::write(dir.join("Tarn.toml"), format!(
-        "name = \"array\"\nentry = \"add\"\ntarn_path = \"{}\"\n[build]\ninline = \"never\"\n{frames}\n[[test]]\nname = \"three\"\nargs = [3, 5]\nselector = \"771602f7\"\nreturns = [7]\n",
+        "name = \"array\"\nentry = \"add\"\ntarn_path = \"{}\"\n[build]\n{frames}\n[[test]]\nname = \"three\"\nargs = [3, 5]\nselector = \"771602f7\"\nreturns = [7]\n",
         env!("CARGO_MANIFEST_DIR"))).unwrap();
     let graph = || fs::read(dir.join(".tarn/Export.graph")).unwrap();
+    // A fast build does not expand the frame.
     ask("frames = [\"squarePlus\"]");
-    tarn(dir, &["build", "--no-verify", "-j", "1"], true);
+    tarn(dir, &["build", "--fast", "-j", "1"], true);
     let (built, kept) = (products(dir), graph());
+    assert_eq!(form(dir, "array"), "plain");
 
     for other in ["frames = []", ""] {
         // Act: `check` or another command may have left the other export.
@@ -3971,8 +3972,6 @@ fn scalar_chain_kernel_replay() {
             r#"name = "chain"
 tarn_path = "{}"
 entry = "demo"
-[build]
-inline = "never"
 "#,
             env!("CARGO_MANIFEST_DIR")
         ),
@@ -5147,8 +5146,6 @@ def demo (cd : Call) : May (List Word) := kernel_do
 entry = "demo"
 tarn_path = "{}"
 optimizer_runs = 10000
-[build]
-inline = "never"
 "#,
             env!("CARGO_MANIFEST_DIR")
         ),

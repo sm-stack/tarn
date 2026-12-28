@@ -91,9 +91,7 @@ fn check(seed: u64) {
         format!(
             r#"name = "stress"
 tarn_path = "{}"
-{}[build]
-inline = "never"
-"#,
+{}"#,
             env!("CARGO_MANIFEST_DIR"),
             if seed % 4 == 3 || (seed % 3 == 1 && flags.contains("--expand")) {
                 "proof_split_segments = 4\n"
