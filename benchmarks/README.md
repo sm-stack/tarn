@@ -117,6 +117,31 @@ Main.lean and that `mulDiv` is exact:
 Of solc it is the lower of 200 and 800 runs. A method alone is without what the
 entry spends to find it, which depends on its place in the table.
 
+[Solady](solady/README.md), under MIT, is four of its stateless libraries as
+contracts: `FixedPointMathLib`, `LibBit`, `MerkleProofLib` and `DateTimeLib`,
+32 functions. It is proved that the bytecode computes each Main.lean, and of 22
+methods what the bytes return, such as that `sqrt` and `fullMulDiv` are exact
+and that a date survives the way to its timestamp and back. solc is the lowest of
+four builds of the original, with Solady's own settings and via IR, all with
+1,000 runs:
+
+| Osaka | Tarn | solc | Tarn, method alone | solc, method alone |
+| --- | ---: | ---: | ---: | ---: |
+| mulWad | **177** | 455 | **100** | 167 |
+| fullMulDiv, of 512 bits | **537** | 759 | **437** | 551 |
+| sqrt | **336** | 363 | **217** | 243 |
+| lnWad | **491** | 533 | **384** | 435 |
+| rpow, exponent 512 | 1,908 | **1,670** | 1,808 | **1,528** |
+| popCount | 272 | **252** | **147** | 170 |
+| verifyCalldata, 1 level | **440** | 508 | **388** | 405 |
+| verifyCalldata, 32 levels | 5,155 | **4,352** | 5,103 | **4,249** |
+| timestampToDate | **419** | 606 | **314** | 412 |
+| Runtime bytes, FixedPointMathLib | 2,193 | **1,970** | | |
+| Runtime bytes, the three others together | **2,078** | 2,619 | | |
+
+It is lower in 53 of 61 rows there. The others are `rpow` with a long exponent,
+`popCount`, whose entry costs more, and `verifyCalldata` from 4 levels on.
+
 ## How to read the results
 
 Each project uses its own call format and meter. The optimizer can use the

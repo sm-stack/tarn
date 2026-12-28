@@ -1,0 +1,22 @@
+# Tarn writes the proved bytecode of each library into its out/, and Foundry
+# has directories of its own.
+[profile.default]
+src = "reference/none"
+test = "test"
+out = "forge-out"
+cache_path = "forge-cache"
+libs = []
+solc = "0.8.34"
+fs_permissions = [
+  { access = "read", path = "reference/upstream/out" },
+  { access = "read", path = "fixed-point/out" },
+  { access = "read", path = "bit/out" },
+  { access = "read", path = "merkle/out" },
+  { access = "read", path = "date-time/out" },
+]
+# The EVM that Tarn's model describes.
+evm_version = "osaka"
+
+[profile.default.fuzz]
+runs = 5000
+seed = "0x18"
