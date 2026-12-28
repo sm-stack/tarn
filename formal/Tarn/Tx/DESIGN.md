@@ -1949,6 +1949,9 @@ Where [arms meet](#paths-that-meet) what was known before the test is known
 again, and each word that the arms name is a whole word. What an arm found out
 ends there. At its `pass` the walk checks that it knows no less than what the
 rest starts from (`Seen.under`), so the rest is walked once.
+A word of the join that nothing reads goes: the second entry has no node for it,
+and its arms do not name it. The optimizer keeps such a word on no stack, so the
+check of the code could not find it there ([tests/unread](../../../tests/unread/README.md)).
 
 A `branch` written with [Build](Build.lean) has no line for the join in its
 graph, and such an entry is left as `fuse` leaves it. The trace of the build
@@ -2008,6 +2011,7 @@ constructors were tried. A rule with no user there is held by its tests alone.
 | SHL, SHR by zero | the same with 1 | deployer, errors, pool, vault |
 | EQ of a flag with 1 | `flag 3 1`, `flag 1 0`, `flag 3 2` | 10 projects |
 | A read whose word is written over | `halves (low+2^128)` | vault |
+| A word of a join that nothing reads | `unread` and `pair` with the word read, and left out of one arm | unread |
 | **Tidy: tests on the way** | | |
 | A test that held holds | `arms 2 3`, `lengths` without its first test | batch, errors, payouts |
 | A test that failed fails | `arms 3 2`, `needed ways` | errors |

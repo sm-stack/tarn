@@ -512,12 +512,16 @@ private partial def walk (c : Ctx) (n : Nat) : Flow → Path → Walk (Flow × P
       return (.branch (m.at_ i) (Flow.map real a) (Flow.map real b) r,
         .step lo hi false pa (.step (j+1) (j+1+words) false pb pr))
 
-/-- Leaves out the reads whose word nothing uses. -/
+/-- Leaves out the reads whose word nothing uses, and the names of such a
+    word of a join. -/
 private partial def drop (dead : Nat → Bool) : Flow → Plan → Flow × Plan
   | b,.step lo hi true p q => let (b,p) := drop dead b p; (b,.step lo hi true p q)
   | .read q j r,.step lo hi false p o =>
     let (r,p) := drop dead r p
     if dead j then (r,.step lo hi true p o) else (.read q j r,.step lo hi false p o)
+  | .alias y j r,.step lo hi false p o =>
+    let (r,p) := drop dead r p
+    if dead j then (r,.step lo hi true p o) else (.alias y j r,.step lo hi false p o)
   | .choose i a b,.step lo hi s p q =>
     let (a,p) := drop dead a p; let (b,q) := drop dead b q; (.choose i a b,.step lo hi s p q)
   | .loop h a b,.step lo hi s p q =>
@@ -543,15 +547,17 @@ private partial def drop (dead : Nat → Bool) : Flow → Plan → Flow × Plan
     | b => (b,.step lo hi s p q)
   | b,.done => (b,.done)
 
+/-- The words that are another name for a node, each with that node. -/
+private def aliases : Flow → List (Nat × Nat)
+  | .alias y j p => (j,y) :: aliases p
+  | .choose _ a b | .loop _ a b => aliases a ++ aliases b
+  | .branch _ a b p => aliases a ++ aliases b ++ aliases p
+  | .read _ _ p | .write _ _ _ p | .log _ _ p | .require _ _ p | .method p | .arg _ _ p | .recover _ _ p
+  | .ask _ _ _ p | .look _ _ p | .code _ _ _ p | .create _ _ _ _ p | .reply _ _ p | .built _ _ _ _ _ p => aliases p
+  | _ => []
+
 /-- For each node how often it is read. Another name counts for the word. -/
 private def counted (g : Array Kernel.Node) (p : Flow) : Array Nat := Id.run do
-  let rec aliases : Flow → List (Nat × Nat)
-    | .alias y j p => (j,y) :: aliases p
-    | .choose _ a b | .loop _ a b => aliases a ++ aliases b
-    | .branch _ a b p => aliases a ++ aliases b ++ aliases p
-    | .read _ _ p | .write _ _ _ p | .log _ _ p | .require _ _ p | .method p | .arg _ _ p | .recover _ _ p
-    | .ask _ _ _ p | .look _ _ p | .code _ _ _ p | .create _ _ _ _ p | .reply _ _ p | .built _ _ _ _ _ p => aliases p
-    | _ => []
   -- What more than one arm names is a word of its own.
   let all := aliases p
   let mut arms := Array.replicate g.size 0
@@ -602,16 +608,24 @@ def guess (a : Entry) (form : List Nat := []) (merged : Option (List Nat) := non
   let src := a.nodes.toArray
   let start : Work := {m := ⟨c,⟨.nil,0,.nil,0,[],[]⟩,.nil,.nil⟩, src, uses := counted src a.fuse.body, form, merged}
   let ((b,plan),w) ← (walk c n first {}).run start
-  -- What nothing reads goes, from the last node to the first.
+  -- What nothing reads goes, from the last node to the first. An arm reads
+  -- what it names for the join only if something reads the word of the join.
   let (names,reads) := named b
-  let mut live := Array.replicate w.nodes.size false
-  for x in names ++ w.held do live := live.setIfInBounds x true
+  let joined := aliases b
+  let mut of := Array.replicate w.nodes.size []
+  let mut count := Array.replicate w.nodes.size 0
+  for x in names do count := count.modify x (· + 1)
+  for (j,y) in joined do
+    of := of.modify j (y :: ·)
+    count := (count.modify j (· - 1)).modify y (· - 1)
+  let mut live := count.map (· != 0)
+  for x in w.held do live := live.setIfInBounds x true
   for i in [0:w.nodes.size] do
-    if w.lines[i]?.join.isSome && !reads.contains i then live := live.setIfInBounds i true
+    if w.lines[i]?.join.isSome && !reads.contains i && (of.getD i []).isEmpty then live := live.setIfInBounds i true
   for k in [0:w.nodes.size] do
     let i := w.nodes.size-1-k
     if live.getD i false then
-      for x in args (w.nodes.getD i (.num 0)) do live := live.setIfInBounds x true
+      for x in of.getD i [] ++ args (w.nodes.getD i (.num 0)) do live := live.setIfInBounds x true
   let mut next := 0
   let mut moved := #[]
   for i in [0:w.nodes.size] do
