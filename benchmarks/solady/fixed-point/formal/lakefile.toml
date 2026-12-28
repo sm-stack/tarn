@@ -1,0 +1,10 @@
+name = "solady_fixedpoint"
+defaultTargets = ["Statements"]
+
+[[require]]
+name = "tarn"
+path = "../../../../formal"
+
+[[lean_lib]]
+name = "Statements"
+roots = ["Main", "Statements", "Witness", "Words", "Roots", "RootsProof", "QuotientProof", "Encoded", "Spec"]

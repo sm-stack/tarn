@@ -35,6 +35,9 @@
 # check-univ3, check-univ3-code, check-univ3-proof  the same three for
 #         benchmarks/uniswap-v3. They need no network: its `make compare`
 #         fetches the original.
+# check-solady  the builds and the proofs of the four contracts of
+#         benchmarks/solady, two minutes. Not part of check: CI has a job of
+#         its own for it.
 # check-tx-gas  the comparison at the end of check-tx alone. Every stateful
 #         project has to be built.
 # check-queue  check without running the Rust tests: it only builds them.
@@ -112,7 +115,7 @@ export LEAN_NUM_THREADS ?= 2
 
 .PHONY: test-units test-project test-project-a test-project-b test-programs prepare-queue check-queue check-shard-tx-a check-shard-tx-b \
   check-shard-stateless check-shard-fixtures check-shards list-shards check-tx-gas check-morpho-code check-morpho-proof check-safe \
-  check-univ3-code check-univ3-proof
+  check-univ3-code check-univ3-proof check-solady
 .PHONY: build test check-tx check-smoke check-abi check-tutorial check-bridge check-ethlib check-ethlib-glamsterdam check-ethlib-shared check-ethlib-mutants check-ethlib-morpho check-ethlib-morpho-glamsterdam check-morpho check-univ3 lean opcodes prepare rules check rerun $(addprefix check@,$(ALL) $(GOALS)) $(addprefix rerun@,$(ALL))
 
 build:
@@ -315,6 +318,9 @@ check-univ3-code: build lean
 check-univ3-proof:
 	cd benchmarks/uniswap-v3 && ../../target/release/tarn build --proof-only
 	cd benchmarks/uniswap-v3/formal && lake build +Spec
+
+check-solady: build lean
+	$(MAKE) -C benchmarks/solady check
 
 # What a failed log says: a panic with what follows it, the other lines
 # that name an error, then the end. Tests that expect errors print some too.
