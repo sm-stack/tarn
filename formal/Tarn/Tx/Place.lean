@@ -3,10 +3,10 @@
    decoded as a whole: a method takes a `Place` of one, and each part is
    checked when it is read. Bytes that nothing reads are not checked.
 
-   Every place is whole: the head of its struct, or the heads of all elements
-   of its array, lie in the calldata. An offset is one as for an argument, a
-   multiple of 32 past the head that it stands in. What is no such place, or a
-   word that is no value of its type, reverts with no data. -/
+   `struct`, `array`, `member` and `item` return whole places, the last two from
+   a whole one: all heads of the struct or array lie in the calldata. The type
+   does not say so. An offset is a multiple of 32 past the head that it is in.
+   What is no such place, or no value of its type, reverts with no data. -/
 import Tarn.Tx.Calls
 import Tarn.Tx.Signed
 import Tarn.Surface.Dispatch

@@ -1094,6 +1094,8 @@ or `Scalar.array (.tuple Order.abi)`.
   `Panic(0x32)`.
 - `string`, an array of fixed length and an array of arrays are no members, and
   an event, an error and a call of `interface!` take no place.
+- A struct of words alone that has another such struct in it is no argument of
+  its own yet: `tx_dispatch` refuses it. In a list or a struct with a list it is.
 
 `Core.callWord` reads a place with a base that the source computed, so the
 reader has no rule for places. [PlaceProof](PlaceProof.lean) gives it the
