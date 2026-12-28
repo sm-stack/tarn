@@ -7,7 +7,7 @@ transaction or a limit, whichever is less. The others have bytes and lists
 beside a loop or an `if`:
 
 - `stamp` hashes the same bytes of the calldata before a loop and in each turn.
-  That they are fewer than 2^64 is tested once, before the loop. `checkFrom` in
+  That they are fewer than 2^64 is tested once, by the decoder. `checkFrom` in
   [Flow.lean](../../formal/Tarn/Tx/Flow.lean) gives a turn what was known before
   the loop, less what may depend on the index or a carried word.
 - `refund` reads GAS and GASPRICE as words with `Word256.ofNat`, takes them in

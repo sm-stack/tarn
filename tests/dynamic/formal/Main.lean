@@ -42,7 +42,6 @@ def fill (slots : CallArray Bytes32) (x : U256) : Tx (List Nat) := tarn_do
     same lengths. -/
 @[external "extSloads(bytes32[] slots)(bytes32[])"]
 def extSloads (slots : CallArray Bytes32) : Tx (List Nat) := tarn_do
-  Core.req (decide (slots.len < 2^64)) []
   let mut out : List Nat := []
   for i in [0:slots.len] do
     let slot ← slots.item i
@@ -72,7 +71,6 @@ def getOwners : Tx (List Nat) := tarn_do
 /-- What each account holds, asked for while the list is written. -/
 @[external "balances(address[] who)(uint256[])"]
 def balances (who : CallArray Address) : Tx (List Nat) := tarn_do
-  Core.req (decide (who.len < 2^64)) []
   let mut out : List Nat := []
   for i in [0:who.len] do
     let a ← who.item i
@@ -83,7 +81,6 @@ def balances (who : CallArray Address) : Tx (List Nat) := tarn_do
 /-- `event Announced(address[] who)`. -/
 @[external "announce(address[] who)()"]
 def announce (who : CallArray Address) : Tx (List Nat) := tarn_do
-  Core.req (decide (who.len < 2^64)) []
   let mut out : List Nat := []
   for i in [0:who.len] do
     let a ← who.item i

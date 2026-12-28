@@ -9,7 +9,7 @@ open Tarn.Tx
 namespace Refund
 
 /-- The hash of the same bytes before a loop and in each turn. That they are
-    fewer than 2^64 is tested once, before the loop. -/
+    fewer than 2^64 is tested once, by the decoder. -/
 @[external "stamp(bytes,uint256)()"]
 def stamp (data : CallBytes) (n : U256) : Tx (List Nat) := do
   sstore 0 (← hashBytes (← data.bytes))
@@ -42,7 +42,6 @@ def left (x y : U256) : Tx (List Nat) := do
     sent. What follows is the same for both. -/
 @[external "close(address,uint256[],uint256)(uint256)"]
 def close (to : Address) (xs : CallArray U256) (x : U256) : Tx (List Nat) := do
-  Core.req (decide (xs.len < 2^64)) []
   let mut a := x
   if x < 9 then
     let mut out : List Nat := []

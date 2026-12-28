@@ -2157,7 +2157,6 @@ def note (data : CallBytes) : Tx (List Nat) := tarn_do
 
 @[external "extSloads(bytes32[] slots)(bytes32[])"]
 def extSloads (slots : CallArray Bytes32) : Tx (List Nat) := tarn_do
-  Core.req (decide (slots.len < 2^64)) []
   let mut out : List Nat := []
   for i in [0:slots.len] do
     let slot ← slots.item i
@@ -2176,8 +2175,11 @@ def extSloads (slots : CallArray Bytes32) : Tx (List Nat) := tarn_do
 - `throw bs` reverts with such bytes. It takes what `returnBytes` does.
 - A list grows at its end, by any number of words that the source writes out:
   `out := out ++ [a, b]`. A turn may add none, start anew with `out := []` or
-  `break` after it added some. Bound the number of turns before the loop. Only
-  words come before the list, and words or bytes may follow it.
+  `break` after it added some. Only words come before the list, and words or
+  bytes may follow it.
+- As many turns as an argument has elements are fine: an array or `bytes` of
+  2^64 elements or more reverts before the method runs. Bound any other count
+  before the loop, as in `Core.req (decide (n < 2^64)) []`.
 - While the list grows a turn may hash, log and call, and a list can go to
   several logs and calls. Nothing is stored, and no other loop starts, until it
   is handed over for the last time.
