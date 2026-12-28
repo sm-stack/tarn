@@ -147,7 +147,10 @@ pub fn plan(methods: &[Method], weight: impl Fn(u32) -> u64, whole: usize, tried
     // A tenth is left for what the guess does not see.
     let room = (limit - limit / 10).saturating_sub(STUB);
     let mut facets: Vec<(usize, Vec<u32>)> = Vec::new();
-    for of in &order[..gone] {
+    // By their selectors, so that one test of the router can tell facets apart.
+    order.truncate(gone);
+    order.sort_by_key(|of| of.iter().map(|m| m.selector).min());
+    for of in &order {
         let size = bytes(of);
         let selectors = of.iter().map(|m| m.selector);
         match facets.last_mut() {
@@ -199,6 +202,7 @@ mod tests {
         assert_eq!(next(0, 4001), [vec![1, 3]]);
         assert_eq!(next(1, 3001), [vec![1, 3]], "one more than the last time");
         assert_eq!(next(1, 3000), [[1]], "a router that fits keeps the rest");
+        assert_eq!(plan(&all, |id| 9 - u64::from(id), 4000, Tried { gone: 0, size: 5000 }, 3000).unwrap(), [vec![2, 3]], "in the order of their selectors");
     }
 
     #[test]

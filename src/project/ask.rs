@@ -137,6 +137,131 @@ pub fn order(selectors: &[u32], opt: &Options) -> Option<Ask> {
     candidates.into_iter().min_by_key(total).filter(|ask| *ask != source)
 }
 
+/// Gas and bytes of one more selector for the arm of a test: DUP, PUSH4, EQ
+/// and OR.
+const MORE: (u64, u64) = (12, 8);
+
+/// Bytes of a test and the start of its arm.
+const FIRST: u64 = 12;
+
+/// Bytes of the arm that sends a call on to a facet.
+const FORWARD: u64 = 66;
+
+/// A method of a table that a split has.
+#[derive(Clone, Debug)]
+pub struct Shared {
+    place: usize,
+    selector: u32,
+    weight: u64,
+    /// Methods with one arm can share it where they follow each other.
+    arm: String,
+    /// What the arm has, about.
+    bytes: u64,
+}
+
+impl Shared {
+    /// As TxSplit.lean writes it: `<place>:<selector>:<arm>:<bytes>`, where
+    /// `facet<i>` is the arm that sends the call on.
+    pub fn read(said: &str, weight: impl Fn(u32) -> u64) -> Result<Shared, String> {
+        let of = || {
+            let [place, selector, arm, bytes] = said.split(':').collect::<Vec<_>>().try_into().ok()?;
+            let selector = selector.parse().ok()?;
+            let bytes = if arm.starts_with("facet") { FORWARD } else { bytes.parse().ok()? };
+            Some(Shared { place: place.parse().ok()?, selector, weight: weight(selector), arm: arm.to_owned(), bytes })
+        };
+        of().ok_or_else(|| format!("a method: {said}"))
+    }
+}
+
+/// The price of tenths of a byte and gas.
+type Price<'a> = &'a dyn Fn(u64, u128) -> u128;
+
+/// These one after another, and what that costs. Those with one arm have one
+/// test, and a test goes first that finds the most weight for its gas.
+fn chain(methods: &[&Shared], price: Price) -> (u128, Vec<usize>) {
+    let mut arms: Vec<Vec<&Shared>> = Vec::new();
+    for &m in methods {
+        match arms.iter_mut().find(|of| of[0].arm == m.arm) {
+            Some(of) => of.push(m),
+            None => arms.push(vec![m]),
+        }
+    }
+    let gas = |of: &[&Shared]| TEST + MORE.0 * (of.len() as u64 - 1);
+    let weight = |of: &[&Shared]| of.iter().map(|m| m.weight).sum::<u64>();
+    arms.sort_by(|a, b| (weight(b) * gas(a)).cmp(&(weight(a) * gas(b))));
+    let (mut before, mut cost) = (0, 0);
+    for of in &arms {
+        before += gas(of);
+        let bytes = FIRST + MORE.1 * (of.len() as u64 - 1) + of[0].bytes;
+        cost += price(10 * bytes, u128::from(before) * u128::from(weight(of)));
+    }
+    (cost, arms.concat().iter().map(|m| m.place).collect())
+}
+
+/// The cheapest table of these, in the order of their selectors: in a chain
+/// or behind a fork, whose sides are the cheapest of their own. All that a
+/// side costs is its own but for the fork's test.
+fn cheapest(sorted: &[&Shared], fork: u64, price: Price) -> (u128, Ask) {
+    let n = sorted.len();
+    let mut best: Vec<Vec<(u128, Option<usize>)>> = vec![vec![(0, None); n + 1]; n + 1];
+    for size in 1..=n {
+        for from in 0..=n - size {
+            let to = from + size;
+            let weight: u64 = sorted[from..to].iter().map(|m| m.weight).sum();
+            let test = price(fork, u128::from(TEST) * u128::from(weight));
+            // The first of equals has the sides that are most alike.
+            let mid = from + size / 2;
+            let mut places: Vec<_> = (from + 1..to).collect();
+            places.sort_by_key(|at| at.abs_diff(mid));
+            let forks = places.into_iter().map(|at| (test + best[from][at].0 + best[at][to].0, Some(at)));
+            best[from][to] = [(chain(&sorted[from..to], price).0, None)].into_iter().chain(forks).min_by_key(|x| x.0).expect("a chain");
+        }
+    }
+    fn tree(best: &[Vec<(u128, Option<usize>)>], sorted: &[&Shared], from: usize, to: usize, price: Price) -> Ask {
+        match best[from][to].1 {
+            Some(at) => Ask::Fork(sorted[at - 1].selector + 1, Box::new(tree(best, sorted, from, at, price)), Box::new(tree(best, sorted, at, to, price))),
+            None => chain(&sorted[from..to], price).1.into_iter().rev().fold(Ask::Miss, |rest, m| Ask::First(m, Box::new(rest))),
+        }
+    }
+    (best[0][n].0, tree(&best, sorted, 0, n, price))
+}
+
+/// The order for the table of a router or of a facet. An arm that stands on
+/// both sides of a fork is there twice, so its bytes count. `forks` is false
+/// where a fallback follows the methods.
+pub fn route(methods: &[Shared], forks: bool, opt: &Options) -> Ask {
+    let by = Objective::gas(opt);
+    let calls: u64 = methods.iter().map(|m| m.weight).sum();
+    let price = |tenths: u64, gas: u128| if opt.small { (u128::from(tenths) << 64) + gas } else { by.total(tenths as usize, calls, 10 * gas) };
+    let mut sorted: Vec<&Shared> = methods.iter().collect();
+    sorted.sort_by_key(|m| m.selector);
+    let twice = sorted.windows(2).any(|two| two[0].selector == two[1].selector);
+    if !forks || twice || methods.iter().any(|m| m.selector == u32::MAX) {
+        return chain(&methods.iter().collect::<Vec<_>>(), &price).1.into_iter().rev().fold(Ask::Miss, |rest, m| Ask::First(m, Box::new(rest)));
+    }
+    // As for a table that nothing left.
+    let fork = if methods.len() >= LARGE && !opt.small { 0 } else { FORK };
+    let mut heavy = sorted.clone();
+    heavy.sort_by_key(|m| Reverse(m.weight));
+    let equal = heavy.first().map(|m| m.weight) == heavy.last().map(|m| m.weight);
+    let mut best = cheapest(&sorted, fork, &price);
+    // The heaviest before any fork, whose test they do not pay.
+    let mut before = 0;
+    let mut cost = 0;
+    for k in 1..if equal { 1 } else { heavy.len() } {
+        let m = heavy[k - 1];
+        before += TEST;
+        cost += price(10 * (FIRST + m.bytes), u128::from(before) * u128::from(m.weight));
+        let rest: Vec<_> = sorted.iter().copied().filter(|x| heavy[k..].iter().any(|y| y.place == x.place)).collect();
+        let later = price(0, u128::from(before) * rest.iter().map(|m| u128::from(m.weight)).sum::<u128>());
+        let (more, ask) = cheapest(&rest, fork, &price);
+        if cost + later + more < best.0 {
+            best = (cost + later + more, heavy[..k].iter().rev().fold(ask, |rest, m| Ask::First(m.place, Box::new(rest))));
+        }
+    }
+    best.1
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -165,6 +290,64 @@ mod tests {
                 (forks + 1, met)
             }
         }
+    }
+
+    /// Methods as TxSplit.lean writes them, all with the weight 1.
+    fn shared(said: &[String]) -> Vec<Shared> {
+        said.iter().map(|said| Shared::read(said, |_| 1).unwrap()).collect()
+    }
+
+    /// How often a table asks for each arm that sends a call on.
+    fn forwards(ask: &Ask, methods: &[Shared], last: &str) -> usize {
+        match ask {
+            Ask::Miss => 0,
+            Ask::First(m, rest) => {
+                let arm = &methods.iter().find(|x| x.place == *m).unwrap().arm;
+                usize::from(arm.starts_with("facet") && arm != last) + forwards(rest, methods, arm)
+            }
+            Ask::Fork(_, low, high) => forwards(low, methods, "") + forwards(high, methods, ""),
+        }
+    }
+
+    #[test]
+    fn a_router_tells_its_facets_apart_and_has_one_arm_for_each() {
+        // Arrange: every other method left, those with small selectors to one
+        // facet and the others to a second.
+        let all = selectors(24);
+        let arm = |i: usize, s: u32| if i % 2 == 0 { i.to_string() } else { format!("facet{}", u32::from(s > u32::MAX / 2)) };
+        let methods = shared(&all.iter().enumerate().map(|(i, &s)| format!("{i}:{s}:{}:500", arm(i, s))).collect::<Vec<_>>());
+
+        // Act
+        let [forked, chained] = [true, false].map(|forks| route(&methods, forks, &by(200, 1530)));
+
+        // Assert: a way to each method, and no second copy of what a facet's
+        // calls run through.
+        for (i, &s) in all.iter().enumerate() {
+            assert!(way(&forked, s).1.contains(&i), "{i} in {forked}");
+        }
+        assert_eq!(forwards(&forked, &methods, ""), 2, "{forked}");
+        assert!(all.iter().map(|&s| way(&forked, s).1.len()).max().unwrap() < 24, "{forked}");
+        assert_eq!(way(&chained, 0).0, 0);
+        assert_eq!(forwards(&chained, &methods, ""), 2, "{chained}");
+    }
+
+    #[test]
+    fn a_split_table_forks_where_its_calls_pay_for_the_bytes() {
+        let said: Vec<_> = selectors(8).iter().enumerate().map(|(i, s)| format!("{i}:{s}:{i}:100")).collect();
+        let forks = |opt: &Options| way(&route(&shared(&said), true, opt), 1).0;
+
+        assert!(forks(&by(100_000, 1530)) > 0);
+        assert_eq!(forks(&by(1, 1530)), 0);
+        assert_eq!(forks(&Options { small: true, ..by(100_000, 1530) }), 0);
+    }
+
+    #[test]
+    fn a_split_table_asks_for_a_heavy_method_first() {
+        let all = selectors(20);
+        let methods: Vec<_> = all.iter().enumerate()
+            .map(|(i, s)| Shared::read(&format!("{i}:{s}:{i}:100"), |id| if id == all[13] { 900 } else { 1 }).unwrap()).collect();
+        assert!(matches!(route(&methods, true, &by(200, 1530)), Ask::First(13, _)));
+        assert!(Shared::read("1:2:3", |_| 1).is_err());
     }
 
     #[test]

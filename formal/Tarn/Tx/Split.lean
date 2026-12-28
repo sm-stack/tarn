@@ -155,11 +155,16 @@ def asks (c : Ctx) (k : Nat) : Nat → Nat → Option (List Nat)
         ((asks c k n a).bind fun s => (asks c k n b).map (s ++ ·)) none
     | _ => (tests .eq c k x).map ([·])
 
-/-- `rows` for a table that a split has: `n` tests of at most `most` + 1
-    selectors each, with the arm of a test beside each of them. -/
+/-- `rows` for a table that a split has: ways of at most `n` tests, of at most
+    `most` + 1 selectors each, with the arm of a test beside each of them. A
+    test against a pivot has the selectors below it on one side and the others
+    on the other one, and what no side has reverts. -/
 def shares (c : Ctx) (k most : Nat) : Nat → Flow → Option (List (Nat × Flow) × Flow)
   | n,.method p => shares c k most n p
-  | n+1,.choose i a p => (asks c k most i).bind fun s => (shares c k most n p).map fun (rs,q) => (s.map (·,a) ++ rs,q)
+  | n+1,.choose i a p => match asks c k most i with
+    | some s => (shares c k most n p).map fun (rs,q) => (s.map (·,a) ++ rs,q)
+    | none => (tests .lt c k i).bind fun v => (shares c k most n a).bind fun (rs,q) => (shares c k most n p).bind fun (rs',q') =>
+        cond (rs.all (Nat.blt ·.1 v) && rs'.all (Nat.ble v ·.1) && decide (q = fails) && decide (q' = fails)) (some (rs ++ rs',fails)) none
   | _+1,.require i [] p => (asks c k most i).map fun s => (s.map (·,p),fails)
   | 0,p => some ([],p)
   | _,_ => none
@@ -197,26 +202,44 @@ private theorem look_none {s : Nat} {a : Flow} {rs : List (Nat × Flow)} : ∀ {
   | [],_ => rfl
   | x::_,h => (look_next fun (eq : s = x) => h (eq ▸ List.mem_cons_self)).trans (look_none fun m => h (List.mem_cons_of_mem _ m))
 
+private theorem look_out {s : Nat} : ∀ {rs : List (Nat × Flow)}, (∀ x ∈ rs, s ≠ x.1) → rs.lookup s = none
+  | [],_ => rfl
+  | x::_,h => (look_next (h x List.mem_cons_self)).trans (look_out fun y m => h y (List.mem_cons_of_mem _ m))
+
 /-- What such a table does: the first arm with the selector. -/
 theorem shares_eval (hc : CtxOk g c) {k most : Nat} {t : Tail} : ∀ (p : Flow) (n : Nat) {rs q}, shares c k most n p = some (rs,q) →
     p.eval (value g cd) cd ex t e s = ((rs.lookup (value g cd e k)).getD q).eval (value g cd) cd ex t e s := by
   intro p
   induction p with
   | method p ih => intro n rs q h; unfold shares at h; exact ih n h
-  | choose i a b _ ih =>
+  | choose i a b iha ih =>
     intro n rs q h
     cases n with
     | zero => cases h; rfl
     | succ n =>
       unfold shares at h
-      obtain ⟨ss,t,h⟩ := Option.bind_eq_some_iff.mp h
-      obtain ⟨⟨rs',q'⟩,h,eq⟩ := Option.map_eq_some_iff.mp h
-      cases eq
       simp only [Flow.eval]
-      by_cases z : value g cd e i = 0
-      · rw [ite_eq_left z,ih n h,look_none ((asks_ok hc _ t).mp z)]
-      · rw [ite_eq_right z,look_all (Decidable.byContradiction fun no => z ((asks_ok hc _ t).mpr no))]
-        rfl
+      split at h
+      · rename_i ss t
+        obtain ⟨⟨rs',q'⟩,h,eq⟩ := Option.map_eq_some_iff.mp h
+        cases eq
+        by_cases z : value g cd e i = 0
+        · rw [ite_eq_left z,ih n h,look_none ((asks_ok hc _ t).mp z)]
+        · rw [ite_eq_right z,look_all (Decidable.byContradiction fun no => z ((asks_ok hc _ t).mpr no))]
+          rfl
+      · obtain ⟨v,t,h⟩ := Option.bind_eq_some_iff.mp h
+        obtain ⟨⟨low,q₁⟩,ha,h⟩ := Option.bind_eq_some_iff.mp h
+        obtain ⟨⟨high,q₂⟩,hb,h⟩ := Option.bind_eq_some_iff.mp h
+        obtain ⟨sides,h⟩ := cond_some h
+        cases h
+        simp only [Bool.and_eq_true,decide_eq_true_eq] at sides
+        obtain ⟨⟨⟨below,above⟩,rfl⟩,rfl⟩ := sides
+        rw [List.lookup_append]
+        by_cases z : value g cd e i = 0
+        · rw [ite_eq_left z,ih n hb,look_out (rs := low) fun x m eq =>
+            absurd (eq ▸ (lt_test hc t).mp z) (Nat.not_le.mpr (Nat.blt_eq.mp (List.all_eq_true.mp below x m))),Option.none_or]
+        · rw [ite_eq_right z,iha n ha,look_out (rs := high) fun x m eq =>
+            z ((lt_test hc t).mpr (Nat.le_trans (Nat.ble_eq.mp (List.all_eq_true.mp above x m)) (Nat.le_of_eq eq.symm))),Option.or_none]
   | require i d p _ =>
     intro n rs q h
     cases n with

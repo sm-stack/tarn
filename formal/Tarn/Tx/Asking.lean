@@ -582,7 +582,7 @@ theorem eq_test (hc : CtxOk g c) {k x v} (h : tests .eq c k x = some v) :
   unfold weq
   split <;> simp_all
 
-private theorem lt_test (hc : CtxOk g c) {k x v} (h : tests .lt c k x = some v) :
+theorem lt_test (hc : CtxOk g c) {k x v} (h : tests .lt c k x = some v) :
     value g cd e x = 0 ↔ v ≤ value g cd e k := by
   rw [tests_ok hc h]
   show wlt _ _ = 0 ↔ _
@@ -843,6 +843,11 @@ def Asks.describe (t : Asks) : String :=
   | k,0 => s!"{k} methods by weight, one after another"
   | 0,n => s!"by halves of the selectors, {n} forks"
   | k,n => s!"the {k} heaviest methods first, the others by halves of the selectors, {n} forks"
+
+/-- The methods that are asked for one after another, and what follows them. -/
+def Asks.chain : Asks → List Nat × Asks
+  | .first m rest => let (ms,t) := rest.chain; (m::ms,t)
+  | t => ([],t)
 
 /-- What `tarn` answers: an order, or none for that of the source. -/
 def Asks.read (said : String) : Except String (Option Asks) := do

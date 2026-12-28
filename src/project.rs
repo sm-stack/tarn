@@ -29,7 +29,7 @@ mod liveness;
 mod objects;
 mod optimize;
 mod origin;
-pub(crate) use ask::order;
+pub(crate) use ask::{order, route, Shared};
 pub(crate) use optimize::{broken, exhausted, refusal, unfinished};
 mod pins;
 mod plan;

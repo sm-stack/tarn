@@ -80,15 +80,25 @@ private def held (o : Split.Held) : List Pair := (o.pairs Bundled.Facet0.beside 
 private def carriedBy (base words : Nat) (o : Split.Held := Bundled.Facet0.held) : Bool :=
   !(held o).isEmpty && carried Bundled.Facet0.beside base words (held o) 0 Bundled.Facet0.moves0
 
-theorem originalFacet : carriedBy 447 2 = true := by decide +kernel
+theorem originalFacet : carriedBy 436 2 = true := by decide +kernel
 
 /-- An immutable word that is read a byte or a word further on, and one where
     the router has none. -/
-theorem rejectWords : carriedBy 448 2 = false ∧ carriedBy 479 2 = false ∧ carriedBy 447 0 = false := by decide +kernel
+theorem rejectWords : carriedBy 437 2 = false ∧ carriedBy 468 2 = false ∧ carriedBy 436 0 = false := by decide +kernel
 
 /-- Selectors that it is said to take: one more, and one of another arm. -/
-theorem rejectTakes : carriedBy 447 2 {Bundled.Facet0.held with takes := 0 :: Bundled.Facet0.held.takes} = false ∧
-    carriedBy 447 2 {Bundled.Facet0.held with takes := Bundled.Facet0.held.takes.reverse} = false := by decide +kernel
+theorem rejectTakes : carriedBy 436 2 {Bundled.Facet0.held with takes := 0 :: Bundled.Facet0.held.takes} = false ∧
+    carriedBy 436 2 {Bundled.Facet0.held with takes := Bundled.Facet0.held.takes.reverse} = false := by decide +kernel
+
+/-- The body with the first fork changed: its sides in each other's place, and
+    the methods below the pivot alone. -/
+private def forked (f : Nat → Flow → Flow → Flow) : List Pair :=
+  (Bundled.Facet0.held.pairs Bundled.Facet0.beside Bundled.Facet0.table (match facet.body with
+    | .choose i a b => f i a b
+    | p => p)).getD []
+
+theorem rejectFork : (forked .choose).length = 6 ∧ forked (fun i a b => .choose i b a) = [] ∧ forked (fun _ a _ => a) = [] ∧
+    forked (fun i a _ => .choose i a a) = [] := by decide +kernel
 
 /-- `peek` of the source with another end in place of the reply that it
     returns, and the same steps in a facet that has all nodes of the source. -/
@@ -102,7 +112,7 @@ private def ending (e : Flow) : Flow → Flow
 
 private def sentOff (e : Flow) : Bool :=
   let p := ending e (arms.getD 9 .pass)
-  carried ⟨bare source.nodes,bare source.nodes,.nil,.nil⟩ 447 2 [(0,p,p)] 0 [[(0,0,source.nodes.length)]]
+  carried ⟨bare source.nodes,bare source.nodes,.nil,.nil⟩ 436 2 [(0,p,p)] 0 [[(0,0,source.nodes.length)]]
 
 /-- An arm that no facet can have is refused for its end alone: with a revert
     there it is taken, and with all of a reply or SELFDESTRUCT it is not. -/
@@ -118,8 +128,8 @@ theorem rejectMarks : EVM.marks Bundled.Facet0.code 0 0 = true ∧ EVM.marks [0x
     EVM.marks [0x39] 0 0 = false ∧ EVM.marks [0x60,0xfd,0] 0 0 = true := by decide +kernel
 
 /-- The deployed code is the proved one with its marks and nothing else. -/
-theorem rejectRuntime : EVM.mark 1 123 Bundled.Facet0.code 0 0 = Bundled.Facet0.runtime ∧
-    Bundled.Facet0.code ≠ Bundled.Facet0.runtime ∧ EVM.mark 1 122 Bundled.Facet0.code 0 0 ≠ Bundled.Facet0.runtime := by decide +kernel
+theorem rejectRuntime : EVM.mark 1 131 Bundled.Facet0.code 0 0 = Bundled.Facet0.runtime ∧
+    Bundled.Facet0.code ≠ Bundled.Facet0.runtime ∧ EVM.mark 1 130 Bundled.Facet0.code 0 0 ≠ Bundled.Facet0.runtime := by decide +kernel
 
 end
 end Facets
