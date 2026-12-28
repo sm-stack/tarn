@@ -92,8 +92,8 @@ structure Info where
   /-- In a region, nothing from here until it goes back writes the return
       buffer. -/
   still : Bool := false
-  /-- Nodes below 2^160 at the entry. They come from the tests of branches:
-      what a body learns by itself does not pass its exit. -/
+  /-- Nodes below 2^160 at the entry. They come from the tests of branches and
+      from those that a body starts with (`Flow.learnt`). -/
   low : List Nat := []
   /-- Nothing from here on reads the return buffer from before. -/
   deaf : Bool := false
@@ -129,6 +129,13 @@ def Exit.targets : Exit → List Nat
   | .goto t => [t]
   | .branch _ a b => [a,b]
   | .call f r _ _ => [f,r]
+
+/-- The nodes known to be below 2^160 after a body: those of `fs` and what the
+    tests that it starts with say, less those that read a word it binds later.
+    What it learns after its first step of another kind does not pass its exit. -/
+def Flow.learnt (g : Nodes) : Flow → List Nat → List Nat
+  | .require i _ p,fs => p.learnt g (learn (bare g) 16 true i fs)
+  | p,fs => kept g p.binds fs
 
 /-! ### Values are words
 
@@ -225,7 +232,7 @@ def Exit.ok (g : Nodes) (w : Witness) (code : List Nat) (info : Trie Info) (n : 
 def blockOk (g : Nodes) (w : Witness) (l : Layout) (code : List Nat) (info : Trie Info) (n : Nat) (b : Block) : Bool :=
   (info.get n).any fun i =>
     checkFrom none g w (i.layout l) code b.body i.low i.entry i.out &&
-    Exit.ok g w code info n i b.body.still (kept g b.body.binds i.low) b.exit &&
+    Exit.ok g w code info n i b.body.still (b.body.learnt g i.low) b.exit &&
     ((!i.deaf || (b.body.deaf && b.exit.targets.all fun t => (info.get t).any (·.deaf))) && i.holds b.body)
 
 /-- Blocks that stand next to each other, the first with label `n-1`. This is
@@ -269,7 +276,7 @@ theorem stretch_cons {b : Block} {bs n} (h : blockOk g w l code info n b = true)
     may be in the parts of `Parts`, which lose nothing where they meet. -/
 theorem block_of {b : Block} {n i} (at_ : info.get n = some i)
     (body : checkFrom none g w (i.layout l) code b.body i.low i.entry i.out = true)
-    (exit : Exit.ok g w code info n i b.body.still (kept g b.body.binds i.low) b.exit = true)
+    (exit : Exit.ok g w code info n i b.body.still (b.body.learnt g i.low) b.exit = true)
     (quiet : ((!i.deaf || (b.body.deaf && b.exit.targets.all fun t => (info.get t).any (·.deaf))) &&
       i.holds b.body) = true) :
     blockOk g w l code info n b = true := by
@@ -496,6 +503,32 @@ private theorem leads_ok {cd bs} (ok : stretchOk g w l code info bs bs.length = 
     (Bool.or_eq_true_iff.mp quiet).elim (fun h => by rw [hd h]) (deaf_from _ cd ex d bs ok t j k hj)
   rwa [same] at run
 
+/-- `checkFrom_ok` with what `learnt` says of the state after the body. -/
+private theorem learnt_ok (v : Valid g w) (cd) (ex : Extra) (size : ex.image.length = l.image) :
+    ∀ (p : Flow) fs s goal (z : Kernel.Env → Prop) k, checkFrom none g w l code p fs s goal = true →
+      (∀ e, z e → Low g cd e fs) →
+      (∀ d t, goal = some t → (p.still = true → d = ex.ret) →
+        Resume w.low code cd {ex with ret := d} t (fun e => Reach p.binds z e ∧ Low g cd e (p.learnt g fs)) k) →
+      Resume w.low code cd ex s z (p.run g cd ex k) := by
+  intro p
+  have rest (q : Flow) (fs s goal) (z : Kernel.Env → Prop) (k) (h : checkFrom none g w l code q fs s goal = true)
+      (lo : ∀ e, z e → Low g cd e fs)
+      (hk : ∀ d t, goal = some t → (q.still = true → d = ex.ret) →
+        Resume w.low code cd {ex with ret := d} t (fun e => Reach q.binds z e ∧ Low g cd e (kept g q.binds fs)) k) :
+      Resume w.low code cd ex s z (q.run g cd ex k) :=
+    checkFrom_ok v cd ex size (by simp) q fs s goal z k h lo fun d t ht st => (hk d t ht st).mono fun e r =>
+      ⟨r,let ⟨a,ha,s⟩ := r; kept_ok (lo a ha) s⟩
+  induction p with
+  | require i data p ih =>
+    intro fs s goal z k h lo hk
+    simp only [checkFrom,Option.any_eq_true,Bool.and_eq_true] at h
+    obtain ⟨t,hs,⟨u,r⟩,hf,⟨f,hv,hf'⟩,hp⟩ := h
+    exact next_ok v hs (fork_ok v hf (ih _ u goal _ k hp
+        (fun e h => learn_ok v.given 16 _ i fs (lo e h.1) (by simp [h.2]))
+        fun d t ht st => (hk d t ht st).mono fun e r => ⟨let ⟨a,ha,s⟩ := r.1; ⟨a,ha.1,s⟩,r.2⟩)
+      (next_ok v hv (reverts_ok v hf' cd ex _)))
+  | _ => exact fun fs s goal z k h lo hk => rest _ fs s goal z k h lo hk
+
 theorem blocks_ok (v : Valid g w) (cd) : ∀ (bs : List Block), sound g bs = true →
     stretchOk g w l code info bs bs.length = true →
     ∀ n i, n < bs.length → info.get n = some i → Follows g w l code cd bs n i
@@ -515,24 +548,24 @@ theorem blocks_ok (v : Valid g w) (cd) : ∀ (bs : List Block), sound g bs = tru
           i.link ∉ i.binds ∧ (∀ x ∈ b.body.binds, x ∈ i.binds) ∧ (i.still = true → b.body.still = true) := by
         rw [Info.holds,Option.isNone_eq_false_iff.mpr h,Bool.false_or,Bool.and_eq_true,Bool.and_eq_true] at holds
         exact ⟨fun m => by simp [elem_iff.mpr m] at holds,all_mem holds.1.2,fun q => by simpa [q] using holds.2⟩
-      refine checkFrom_ok v cd ex (size.trans (by unfold Info.layout; split <;> rfl)) (by simp) b.body i.low i.entry i.out z _
+      refine learnt_ok v cd ex (size.trans (by unfold Info.layout; split <;> rfl)) b.body i.low i.entry i.out z _
         body low fun d s hs st => ?_
-      have lo (e) (r : Reach b.body.binds z e) : Low g cd e (kept g b.body.binds i.low) :=
-        let ⟨a,ha,s⟩ := r; kept_ok (low a ha) s
+      let Z' : Kernel.Env → Prop := fun e => Reach b.body.binds z e ∧ Low g cd e (b.body.learnt g i.low)
+      have lo (e) (r : Z' e) : Low g cd e (b.body.learnt g i.low) := r.2
       cases hx : b.exit with
       | stop => rw [hx,Exit.ok,hs] at exit; cases exit
       | goto t =>
         simp only [hx,Exit.ok,hs,Option.any_some] at exit
         exact leads_ok rest ih size exit st (fun h => (holds h).2.2) (fun h => (holds h).2.1) (fun h => (holds h).1)
-          (fun _ h => h) lo hr hk
+          (fun _ h => h.1) lo hr hk
       | branch c a b =>
         simp only [hx,Exit.ok,hs,Option.any_some,Option.any_eq_true,Bool.and_eq_true] at exit
         obtain ⟨⟨x,y⟩,hf,ha,hb⟩ := exit
         exact fork_ok v hf
           (leads_ok rest ih size ha st (fun h => (holds h).2.2) (fun h => (holds h).2.1) (fun h => (holds h).1)
-            (fun _ h => h.1) (fun e h => learn_ok v.given 16 _ c _ (lo e h.1) (by simp [h.2])) hr hk)
+            (fun _ h => h.1.1) (fun e h => learn_ok v.given 16 _ c _ (lo e h.1) (by simp [h.2])) hr hk)
           (leads_ok rest ih size hb st (fun h => (holds h).2.2) (fun h => (holds h).2.1) (fun h => (holds h).1)
-            (fun _ h => h.1) (fun e h => learn_ok v.given 16 _ c _ (lo e h.1) (by simp [h.2])) hr hk)
+            (fun _ h => h.1.1) (fun e h => learn_ok v.given 16 _ c _ (lo e h.1) (by simp [h.2])) hr hk)
       | call f r ps xs =>
         have sm : g.all wordy = true := sd.elim (fun h => by have := h.1; rw [hx] at this; cases this) id
         simp only [hx,Exit.ok,hs,Option.any_some,Option.any_eq_true,Bool.and_eq_true] at exit
@@ -548,7 +581,7 @@ theorem blocks_ok (v : Valid g w) (cd) : ∀ (bs : List Block), sound g bs = tru
         have link := Nat.eq_of_beq_eq_true link
         -- The environments of the region, each with the one before its call.
         let Z : Kernel.Env → Prop := fun e' =>
-          ∃ e, Reach b.body.binds z e ∧ Bounded e ∧ e' = assign e ps (handed (value g cd e) xs)
+          ∃ e, Z' e ∧ Bounded e ∧ e' = assign e ps (handed (value g cd e) xs)
         have both {a u : Kernel.Env} (s : Same j.binds (assign a ps (handed (value g cd a) xs)) u) : Same (ps ++ j.binds) a u :=
           (same_assign a ps _).trans s (fun _ h => List.mem_append_left _ h) (fun _ h => List.mem_append_right _ h)
         refine enters_ok v sm enter ?_
@@ -570,7 +603,7 @@ theorem blocks_ok (v : Valid g w) (cd) : ∀ (bs : List Block), sound g bs = tru
               (by
                 rintro e ⟨_,⟨a,ha,_,rfl⟩,s⟩
                 exact reach_reach (fun _ h => List.mem_append_left _ h) (fun _ h => List.mem_append_right _ h) e
-                  ⟨a,ha,both s⟩)
+                  ⟨a,ha.1,both s⟩)
               (by
                 rintro e ⟨_,⟨a,ha,_,rfl⟩,s⟩
                 exact kept_ok (lo a ha) (both s))
@@ -588,8 +621,8 @@ theorem blocks_ok (v : Valid g w) (cd) : ∀ (bs : List Block), sound g bs = tru
         obtain ⟨t,ht,exit⟩ := exit
         have some_ : i.goal.isSome = true := by rw [ht]; rfl
         obtain ⟨out,all,quiet⟩ := holds some_
-        refine backs_ok v exit (hr some_).1 (fun e h => ?_) ((hk d t ht fun q => st (quiet q)).mono (reach_more all))
-        obtain ⟨a,ha,s⟩ := h
+        refine backs_ok v exit (hr some_).1 (fun e h => ?_) ((hk d t ht fun q => st (quiet q)).mono fun e h => reach_more all e h.1)
+        obtain ⟨a,ha,s⟩ := h.1
         exact (s.word fun m => out (all _ m)).trans ((hr some_).2 a ha)
     · rename_i ne
       exact ih n i (Nat.lt_of_le_of_ne (Nat.le_of_lt_succ lt) ne) hi ex k ρ z size low hr hk

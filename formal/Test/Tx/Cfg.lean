@@ -485,8 +485,21 @@ private def bounded (known yes no : List Nat) := case ⟨bounds,[
 -- More is said than is known: on the other way, of another node, of a new word.
 #guard !(bounded [0] [0] [0]).ok && !(bounded [0,2] [0] []).ok && !(bounded [0] [0,5] []).ok
 
-/-- What a body learns by itself does not pass its exit: the caller is an
-    address, and only the block that reads it knows. -/
+/-- What the tests at the start of a body say passes its exit, less what it
+    binds later. -/
+private def tested (low : List Nat) := case ⟨bounds,[
+    ⟨.require 2 [] (.read .gasprice 5 .pass),.goto 0⟩,
+    ⟨.ask (.call 0 4 3) (.words []) 6 (.finish [6]),.stop⟩]⟩ [.word 0,.lit (2^160),.is 2,.lit 5,.lit 0,.is 5,.is 6] [
+    {entry := cut 0 [], out := some (cut 34 [.is 5])},
+    {entry := cut 34 [.is 5], low}]
+  ([0x74,1] ++ List.replicate 20 0 ++ [0x5f,0x35,0x10] ++ [0x60,31,0x57] ++ [0x5f,0x5f,0xfd] ++ [0x5b,0x3a,0x5b] ++
+    [0x5f,0x5f,0x5f,0x5f,0x5f,0x5f,0x35,0x60,5,0xf1] ++ ret)
+#guard (tested [0]).ok && !(tested []).ok
+-- More is said than the test does: of its bound, or of the word that comes after it.
+#guard !(tested [0,1]).ok && !(tested [0,5]).ok
+
+/-- What a body learns later does not pass its exit: the caller is an address,
+    and only the block that reads it knows. -/
 private def caller (low : List Nat) := case ⟨calls,[
     ⟨.read .caller 3 .pass,.goto 0⟩,
     ⟨.ask (.call 3 4 1) (.words []) 5 (.finish [5]),.stop⟩]⟩ callTags [
