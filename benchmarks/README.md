@@ -86,17 +86,16 @@ chain, from solc 0.7.6 without the optimizer:
 
 | Osaka | Tarn | original | solc 0.8.34 via IR, 200 runs | the same, 999,999 runs |
 | --- | ---: | ---: | ---: | ---: |
-| execTransaction, ether, 2 signatures | **32,943** | 34,802 | 34,807 | 34,464 |
-| execTransaction, a contract signs | **30,665** | 33,619 | 33,125 | 32,745 |
-| getTransactionHash | **1,336** | 2,056 | 2,597 | 2,417 |
-| setup, 3 owners, threshold 2 | **160,725** | 162,438 | 163,580 | 162,989 |
-| nonce | 2,700 | **2,354** | 2,586 | 2,583 |
-| fallback, to a handler | 5,970 | **5,427** | 5,950 | 5,950 |
-| Runtime bytes | 16,255 | 23,579 | **10,429** | 15,358 |
+| execTransaction, ether, 2 signatures | **32,417** | 34,802 | 34,807 | 34,464 |
+| execTransaction, a contract signs | **30,139** | 33,619 | 33,125 | 32,745 |
+| getTransactionHash | **1,002** | 2,056 | 2,597 | 2,417 |
+| setup, 3 owners, threshold 2 | **160,216** | 162,438 | 163,580 | 162,989 |
+| nonce | **2,306** | 2,354 | 2,586 | 2,583 |
+| fallback, to a handler | 5,458 | **5,427** | 5,950 | 5,950 |
+| Runtime bytes | 16,446 | 23,579 | **10,429** | 15,358 |
 
-Beside these and two more builds of solc it is the lowest on 81 of 98 calls and
-ties on one. The 16 others are short and pay for a table that is asked one method
-after another.
+Beside these and two more builds of solc it is the lowest on 96 of 98 calls. The
+two others go through `fallback` to a handler and cost up to 48 gas more.
 Tarn wraps where solc 0.7.6 does and the builds of 0.8.34 check their arithmetic, so
 a part of the gain on those is checks that it does not make.
 
