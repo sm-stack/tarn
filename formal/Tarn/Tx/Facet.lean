@@ -203,11 +203,11 @@ theorem unmarked_cons {b : Nat} {d : List Nat} (short : d.length + 1 < W) (bytes
   rw [n,ite_eq_left (by simp only [List.length_cons]; omega),List.drop_one,List.tail_cons,List.take_length,
     bytes_same bytes]
 
-private theorem replyBytes_same {d : List Nat} (short : d.length < W) (bytes : ∀ b ∈ d, b < 256) :
+theorem replyBytes_same {d : List Nat} (short : d.length < W) (bytes : ∀ b ∈ d, b < 256) :
     replyBytes d = d := by
   rw [replyBytes,Nat.mod_eq_of_lt short,List.take_length,bytes_same bytes]
 
-private theorem heard {own s : Own} (h : own.logs <+: s.logs) :
+theorem heard {own s : Own} (h : own.logs <+: s.logs) :
     own.afterCall s.store (s.logs.drop own.logs.length) = s := by
   obtain ⟨more,e⟩ := h
   obtain ⟨st,logs⟩ := s

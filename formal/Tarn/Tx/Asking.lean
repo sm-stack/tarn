@@ -105,13 +105,37 @@ def covers (f : Moves) : Bool → Flow → Bool
 
 end Asking.Moves
 
+/-- `p` with other steps for each read of a word after the code. -/
+def Flow.swap (sw : Nat → Nat → Flow → Flow) : Flow → Flow
+  | .arg i j p => sw i j (swap sw p)
+  | .read q j p => .read q j (swap sw p)
+  | .write t x y p => .write t x y (swap sw p)
+  | .log d ts p => .log d ts (swap sw p)
+  | .branch i a b p => .branch i (swap sw a) (swap sw b) (swap sw p)
+  | .require i d p => .require i d (swap sw p)
+  | .choose i a b => .choose i (swap sw a) (swap sw b)
+  | .method p => .method (swap sw p)
+  | .recover xs j p => .recover xs j (swap sw p)
+  | .ask q x j p => .ask q x j (swap sw p)
+  | .look q j p => .look q j (swap sw p)
+  | .code a off js p => .code a off js (swap sw p)
+  | .create a salt x j p => .create a salt x j (swap sw p)
+  | .reply off j p => .reply off j (swap sw p)
+  | .alias y j p => .alias y j (swap sw p)
+  | .loop h a p => .loop h (swap sw a) (swap sw p)
+  | .built b i s l o p => .built b i s l o (swap sw p)
+  | p => p
+
+theorem Flow.swap_arg (p : Flow) : p.swap .arg = p := by
+  induction p <;> simp_all only [Flow.swap]
+
 /-- Two entries that hold the same values, as far as `f` goes. -/
-private def Agree (f : Moves) (A B : Nat → Nat) : Prop := ∀ x y, f.find x = some y → A x = B y
+def Agree (f : Moves) (A B : Nat → Nat) : Prop := ∀ x y, f.find x = some y → A x = B y
 
 section moves
 variable {f : Moves} {A B : Nat → Nat}
 
-private theorem Agree.like (h : Agree f A B) {x y} (e : f.like x y = true) : A x = B y := by
+theorem Agree.like (h : Agree f A B) {x y} (e : f.like x y = true) : A x = B y := by
   unfold Moves.like at e
   split at e
   · rename_i z eq; exact Nat.eq_of_beq_eq_true e ▸ h x z eq
@@ -181,7 +205,7 @@ private theorem find_inj {x x' y} : ∀ {ms : Moves} {lo to}, ms.rises lo to = t
 
 variable {m : Match} {g g' : Nodes} {cd : TxCall}
 
-private theorem agree_values (ha : CtxOk g m.a) (hb : CtxOk g' m.b) (ok : f.ok m = true) {e e' : Kernel.Env}
+theorem agree_values (ha : CtxOk g m.a) (hb : CtxOk g' m.b) (ok : f.ok m = true) {e e' : Kernel.Env}
     (h : Agree f e.word e'.word) : Agree f (value g cd e) (value g' cd e') := by
   have hg := graphs ha hb cd e e'
   intro x
@@ -289,11 +313,20 @@ private theorem moves_law (r : f.rises 0 0 = true) {v v' : Kernel.Env → Nat �
       exact h.bind r has a
   fill _ _ h := h
 
+/-- That the steps of `sw` bind the word that they stand for. They can change
+    others that no moved node is. -/
+def Swaps (f : Moves) (sw : Nat → Nat → Flow → Flow) (v' : Kernel.Env → Nat → Nat) (cd : TxCall) (image args : List Nat) : Prop :=
+  ∀ i j ret (A : Nat → Nat) (e' : Kernel.Env) s q k', f.has [j] = true → Agree f A e'.word → ∃ e'' : Kernel.Env, Agree f A e''.word ∧
+    (sw i (f.at_ j) q).eval v' cd ⟨ret,image,args⟩ k' e' s =
+      q.eval v' cd ⟨ret,image,args⟩ k' (bindWord e'' (f.at_ j) (wordAt args i)) s
+
 /-- Steps that stand somewhere else do the same. -/
-private theorem moved_eval (ha : CtxOk g m.a) (hb : CtxOk g' m.b) (ok : f.ok m = true) : ∀ (p : Flow) (on : Bool) (ex : Extra) (k k' : Tail),
+theorem swapped_eval {sw : Nat → Nat → Flow → Flow} {image args : List Nat} (ha : CtxOk g m.a) (hb : CtxOk g' m.b) (ok : f.ok m = true)
+    (law : Swaps f sw (value g' cd) cd image args) : ∀ (p : Flow) (on : Bool) (ret : List Nat) (k k' : Tail),
     f.covers on p = true → (on = true → ∀ e e' s, Agree f e.word e'.word → k e s = k' e' s) →
     ∀ e e' s, Agree f e.word e'.word →
-      p.eval (value g cd) cd ex k e s = (Tidying.Flow.map f.at_ p).eval (value g' cd) cd ex k' e' s := by
+      p.eval (value g cd) cd ⟨ret,image,args⟩ k e s =
+        ((Tidying.Flow.map f.at_ p).swap sw).eval (value g' cd) cd ⟨ret,image,args⟩ k' e' s := by
   have r := (Bool.and_eq_true_iff.mp ok).1
   have values (e e' : Kernel.Env) (h : Agree f e.word e'.word) : Agree f (value g cd e) (value g' cd e') := agree_values ha hb ok h
   intro p
@@ -301,64 +334,67 @@ private theorem moved_eval (ha : CtxOk g m.a) (hb : CtxOk g' m.b) (ok : f.ok m =
   | read q j p ih =>
     intro on ex k k' c same e e' s h
     simp only [Moves.covers,Bool.and_eq_true] at c
-    simp only [Tidying.Flow.map,Flow.eval]
+    simp only [Tidying.Flow.map,Flow.swap,Flow.eval]
     rw [read_map ((values _ _ h).has (has_cons c.1).2)]
     exact ih _ _ _ _ c.2 same _ _ _ (h.bind r (has_cons c.1).1 _)
   | write t x y p ih =>
     intro on ex k k' c same e e' s h
     simp only [Moves.covers,Bool.and_eq_true] at c
     have v := (values _ _ h).has c.1
-    simp only [Tidying.Flow.map,Flow.eval]
+    simp only [Tidying.Flow.map,Flow.swap,Flow.eval]
     rw [← v x (by simp),← v y (by simp),ih _ _ _ _ c.2 same _ _ _ h]
   | log d ts p ih =>
     intro on ex k k' c same e e' s h
     simp only [Moves.covers,Bool.and_eq_true] at c
-    simp only [Tidying.Flow.map,Flow.eval]
+    simp only [Tidying.Flow.map,Flow.swap,Flow.eval]
     rw [map_same ((values _ _ h).has c.1.1),map_same ((values _ _ h).has c.1.2),ih _ _ _ _ c.2 same _ _ _ h]
   | branch i a b p iha ihb ihp =>
     intro on ex k k' c same e e' s h
     simp only [Moves.covers,Bool.and_eq_true] at c
-    simp only [Tidying.Flow.map,Flow.eval]
+    simp only [Tidying.Flow.map,Flow.swap,Flow.eval]
     have rest := fun (_ : true = true) => ihp on ex k k' c.2 same
     rw [← (values _ _ h).has c.1.1.1 i List.mem_cons_self,iha _ _ _ _ c.1.1.2 rest _ _ _ h,ihb _ _ _ _ c.1.2 rest _ _ _ h]
   | require i d p ih =>
     intro on ex k k' c same e e' s h
     simp only [Moves.covers,Bool.and_eq_true] at c
-    simp only [Tidying.Flow.map,Flow.eval]
+    simp only [Tidying.Flow.map,Flow.swap,Flow.eval]
     rw [← (values _ _ h).has c.1 i List.mem_cons_self,ih _ _ _ _ c.2 same _ _ _ h]
   | choose i a b iha ihb =>
     intro on ex k k' c same e e' s h
     simp only [Moves.covers,Bool.and_eq_true] at c
-    simp only [Tidying.Flow.map,Flow.eval]
+    simp only [Tidying.Flow.map,Flow.swap,Flow.eval]
     rw [← (values _ _ h).has c.1.1 i List.mem_cons_self,iha _ _ _ _ c.1.2 same _ _ _ h,ihb _ _ _ _ c.2 same _ _ _ h]
   | method p ih => intro on ex k k' c same e e' s h; exact ih _ _ _ _ c same _ _ _ h
   | arg i j p ih =>
     intro on ex k k' c same e e' s h
     simp only [Moves.covers,Bool.and_eq_true] at c
-    exact ih _ _ _ _ c.2 same _ _ _ (h.bind r c.1 _)
+    simp only [Tidying.Flow.map,Flow.swap,Flow.eval]
+    obtain ⟨e2,h2,eq⟩ := law i j ex e.word e' s ((Tidying.Flow.map f.at_ p).swap sw) k' c.1 h
+    rw [eq]
+    exact ih _ _ _ _ c.2 same _ _ _ (h2.bind (e' := e2) r c.1 _)
   | recover xs j p ih =>
     intro on ex k k' c same e e' s h
     simp only [Moves.covers,Bool.and_eq_true] at c
-    simp only [Tidying.Flow.map,Flow.eval]
+    simp only [Tidying.Flow.map,Flow.swap,Flow.eval]
     rw [map_same ((values _ _ h).has (has_cons c.1).2)]
     exact recovered_same fun d a _ => ih _ _ _ _ c.2 same _ _ _ (h.bind r (has_cons c.1).1 _)
   | ask q x j p ih =>
     intro on ex k k' c same e e' s h
     simp only [Moves.covers,Bool.and_eq_true] at c
-    simp only [Tidying.Flow.map,Flow.eval]
+    simp only [Tidying.Flow.map,Flow.swap,Flow.eval]
     rw [input_map ((values _ _ h).has c.1.2)]
     exact ask_map ((values _ _ h).has (has_cons c.1.1).2) fun d a s _ => ih _ _ _ _ c.2 same _ _ _ (h.bind r (has_cons c.1.1).1 _)
   | look q j p ih =>
     intro on ex k k' c same e e' s h
     simp only [Moves.covers,Bool.and_eq_true] at c
-    simp only [Tidying.Flow.map,Flow.eval]
+    simp only [Tidying.Flow.map,Flow.swap,Flow.eval]
     exact look_map ((values _ _ h).has (has_cons c.1).2) fun n _ => ih _ _ _ _ c.2 same _ _ _ (h.bind r (has_cons c.1).1 _)
   | code a off js p ih =>
     intro on ex k k' c same e e' s h
     simp only [Moves.covers,Bool.and_eq_true] at c
     obtain ⟨hx,rest⟩ := has_cons c.1
     obtain ⟨ho,hj⟩ := has_cons rest
-    simp only [Tidying.Flow.map,Flow.eval,List.length_map]
+    simp only [Tidying.Flow.map,Flow.swap,Flow.eval,List.length_map]
     rw [← (values _ _ h).has hx a List.mem_cons_self,← (values _ _ h).has ho off List.mem_cons_self]
     congr 1
     funext bs
@@ -372,48 +408,56 @@ private theorem moved_eval (ha : CtxOk g m.a) (hb : CtxOk g' m.b) (ok : f.ok m =
       cases salt with
       | none => rfl
       | some x => simp only [Option.map_some]; rw [(values _ _ h).has hs x (by simp)]
-    simp only [Tidying.Flow.map,Flow.eval]
+    simp only [Tidying.Flow.map,Flow.swap,Flow.eval]
     rw [init_map ((values _ _ h).has c.1.2),salts,← (values _ _ h).has hx a List.mem_cons_self]
     exact creates_same fun d a s _ => ih _ _ _ _ c.2 same _ _ _ (h.bind r hj _)
   | reply off j p ih =>
     intro on ex k k' c same e e' s h
     simp only [Moves.covers,Bool.and_eq_true] at c
     obtain ⟨ho,hj⟩ := has_cons c.1
-    simp only [Tidying.Flow.map,Flow.eval]
+    simp only [Tidying.Flow.map,Flow.swap,Flow.eval]
     rw [← (values _ _ h).has ho off List.mem_cons_self,ih _ _ _ _ c.2 same _ _ _ (h.bind r hj _)]
   | «alias» y j p ih =>
     intro on ex k k' c same e e' s h
     simp only [Moves.covers,Bool.and_eq_true] at c
     obtain ⟨hy,hj⟩ := has_cons c.1
-    simp only [Tidying.Flow.map,Flow.eval]
+    simp only [Tidying.Flow.map,Flow.swap,Flow.eval]
     rw [← (values _ _ h).has hy y List.mem_cons_self,ih _ _ _ _ c.2 same _ _ _ (h.bind r hj _)]
   | loop h a p iha ihp =>
     intro on ex k k' c same e e' s he
     simp only [Moves.covers,Bool.and_eq_true] at c
-    simp only [Tidying.Flow.map,Flow.eval]
+    simp only [Tidying.Flow.map,Flow.swap,Flow.eval]
     exact loop_moved r values c.1.1.1 c.1.1.2 (fun k k' same => iha _ _ k k' c.1.2 fun _ => same)
       (ihp _ _ _ _ c.2 same) he s
   | next js ys =>
     intro on ex k k' c same e e' s h
     simp only [Moves.covers,Bool.and_eq_true] at c
-    simp only [Tidying.Flow.map,Flow.eval]
+    simp only [Tidying.Flow.map,Flow.swap,Flow.eval]
     rw [map_same ((values _ _ h).has c.2)]
     exact same c.1.1 _ _ _ (h.assign r js _ c.1.2)
   | pass => intro on ex k k' c same e e' s h; exact same c _ _ _ h
   | revert x =>
     intro on ex k k' c _ e e' s h
-    simp only [Tidying.Flow.map,Flow.eval]; rw [input_map ((values _ _ h).has c)]
+    simp only [Tidying.Flow.map,Flow.swap,Flow.eval]; rw [input_map ((values _ _ h).has c)]
   | buffer _ xs | finish xs | deploy xs =>
     intro on ex k k' c _ e e' s h
-    simp only [Tidying.Flow.map,Flow.eval]; rw [map_same ((values _ _ h).has c)]
+    simp only [Tidying.Flow.map,Flow.swap,Flow.eval]; rw [map_same ((values _ _ h).has c)]
   | destroys x =>
     intro on ex k k' c _ e e' s h
-    simp only [Tidying.Flow.map,Flow.eval]; rw [← (values _ _ h).has c x List.mem_cons_self]
+    simp only [Tidying.Flow.map,Flow.swap,Flow.eval]; rw [← (values _ _ h).has c x List.mem_cons_self]
   | relay ok => intro on ex k k' _ _ e e' s _; rfl
   | built b i s l o p ih =>
     intro on ex k k' c same e e' s h
-    simp only [Tidying.Flow.map,Flow.eval]
-    exact Pairing.built_ok (moves_law r values) _ cd ex s c h fun d _ _ _ _ c h => ih on {ex with ret := d} k k' c same _ _ _ h
+    simp only [Tidying.Flow.map,Flow.swap,Flow.eval]
+    exact Pairing.built_ok (moves_law r values) _ cd ⟨ex,image,args⟩ s c h fun d _ _ _ _ c h => ih on d k k' c same _ _ _ h
+
+private theorem moved_eval (ha : CtxOk g m.a) (hb : CtxOk g' m.b) (ok : f.ok m = true) (p : Flow) (on : Bool) (ex : Extra) (k k' : Tail)
+    (c : f.covers on p = true) (same : on = true → ∀ e e' s, Agree f e.word e'.word → k e s = k' e' s) (e e' : Kernel.Env) (s : Own)
+    (h : Agree f e.word e'.word) :
+    p.eval (value g cd) cd ex k e s = (Tidying.Flow.map f.at_ p).eval (value g' cd) cd ex k' e' s := by
+  have := swapped_eval (cd := cd) (sw := .arg) (image := ex.image) (args := ex.args) ha hb ok
+    (fun _ _ _ _ e' _ _ _ _ h => ⟨e',h,rfl⟩) p on ex.ret k k' c same e e' s h
+  rwa [Flow.swap_arg] at this
 
 end moves
 
@@ -511,7 +555,7 @@ private theorem ruled_ok {q : Nat} {ts : List Told} (h : ∀ t ∈ ts, Told.hold
   | below p => simp only [Told.holds,Nat.ble_eq] at t' r; omega
   | from_ p => simp only [Told.holds,Nat.blt_eq] at t' r; omega
 
-private theorem number_ok (hc : CtxOk g c) {x v} (h : number c x = some v) : value g cd e x = v := by
+theorem number_ok (hc : CtxOk g c) {x v} (h : number c x = some v) : value g cd e x = v := by
   unfold number at h
   split at h
   · rename_i eq; cases h; exact Kernel.den_num _ _ _ _ _ (ctx_node hc eq)
@@ -531,7 +575,7 @@ private theorem tests_ok (hc : CtxOk g c) {o k x v} (h : tests o c k x = some v)
       rw [twin_ok hc e 8 a k t,number_ok hc h]
   · cases h
 
-private theorem eq_test (hc : CtxOk g c) {k x v} (h : tests .eq c k x = some v) :
+theorem eq_test (hc : CtxOk g c) {k x v} (h : tests .eq c k x = some v) :
     value g cd e x = 0 ↔ value g cd e k ≠ v := by
   rw [tests_ok hc h]
   show weq _ _ = 0 ↔ _
@@ -546,7 +590,7 @@ private theorem lt_test (hc : CtxOk g c) {k x v} (h : tests .lt c k x = some v) 
   split <;> simp_all <;> omega
 
 /-- What a table of the source does: the first arm with the selector. -/
-private theorem rows_eval (hc : CtxOk g c) {k : Nat} {t : Tail} : ∀ (p : Flow) (n : Nat) {rs q}, rows c k n p = some (rs,q) →
+theorem rows_eval (hc : CtxOk g c) {k : Nat} {t : Tail} : ∀ (p : Flow) (n : Nat) {rs q}, rows c k n p = some (rs,q) →
     p.eval (value g cd) cd ex t e s = ((rs.lookup (value g cd e k)).getD q).eval (value g cd) cd ex t e s := by
   intro p
   induction p with
@@ -683,7 +727,7 @@ private theorem picks_eval (hc : CtxOk g' c) {v : Kernel.Env → Nat → Nat} {k
     · cases h
     · exact last all h hold arms
 
-private theorem same_alike (ha : CtxOk g m.a) (hb : CtxOk g' m.b) {x : Flow × Flow} {f : Moves} (h : same m f x = true)
+theorem same_alike (ha : CtxOk g m.a) (hb : CtxOk g' m.b) {x : Flow × Flow} {f : Moves} (h : same m f x = true)
     (zero : ∀ x y, e.word x = e.word y) (t : Tail) :
     Alike (value g cd) (value g' cd) cd ex t e s x := by
   intro t'
@@ -840,25 +884,25 @@ structure Arranged where
 
 /-- A part of a table: its selector, where its arm starts and ends, and the
     arm. -/
-private structure Row where
+structure Row where
   selector : Nat
   body : Nat
   stop : Nat
   arm : Flow
 
-private structure Laid where
+structure Laid where
   nodes : Array Kernel.Node := #[]
   lines : Array String := #[]
   /-- The moves of each arm so far. The fallback has none yet. -/
   moves : Array (Option Moves) := #[]
 
-private abbrev Lay := StateT Laid (Except String)
+abbrev Lay := StateT Laid (Except String)
 
-private def marked : Flow → Flow × Bool
+def marked : Flow → Flow × Bool
   | .method p => (p,true)
   | p => (p,false)
 
-private def test? : Flow → Option Nat
+def test? : Flow → Option Nat
   | .method p => test? p
   | .choose i .. | .require i .. => some i
   | _ => none
@@ -867,7 +911,7 @@ variable (nodes : Array Kernel.Node) (lines : Array String)
 
 /-- The lines `start` to `stop` again. What stood after no effect of them
     stands after `prev`. -/
-private def copy (front : Moves) (start stop : Nat) (prev : String := "-") : Lay Moves := do
+def copy (front : Moves) (start stop : Nat) (prev : String := "-") : Lay Moves := do
   let here := (← get).nodes.size
   let f := front ++ [(start,here,stop+1-start)]
   let move (x : Nat) : Except String Nat := match f.find x with
@@ -897,7 +941,7 @@ private def copy (front : Moves) (start stop : Nat) (prev : String := "-") : Lay
     modify fun s => {s with nodes := s.nodes.push n, lines := s.lines.push line}
   return f
 
-private def effect (op prev : String) (xs : List Nat) : Lay Nat := do
+def effect (op prev : String) (xs : List Nat) : Lay Nat := do
   let i := (← get).nodes.size
   modify fun s => {s with
     nodes := s.nodes.push (.wvar i)
@@ -905,13 +949,13 @@ private def effect (op prev : String) (xs : List Nat) : Lay Nat := do
   return i
 
 /-- What the line `Select` at `out` leads to. -/
-private def select (out : Nat) : Except String (Nat × Nat × Nat) := do
+def select (out : Nat) : Except String (Nat × Nat × Nat) := do
   let ["effect","Select",_,x,a,b] := (lines.getD out "").splitOn " " | throw s!"line {out} is no choice"
   let (some x,some a,some b) := (x.toNat?,a.toNat?,b.toNat?) | throw s!"line {out} is no choice"
   return (x,a,b)
 
 /-- The key against a number, by nodes of their own. -/
-private def compare (o : Tarn.Op) (key v : Nat) : Lay Nat := do
+def compare (o : Tarn.Op) (key v : Nat) : Lay Nat := do
   let i := (← get).nodes.size
   for n in [Kernel.Node.num v,.op o [key,i]] do
     let line ← liftM (exportKernelNode n)
@@ -926,7 +970,7 @@ private def asksFor (i : Nat) : Except String Nat := do
 
 /-- The first `n` parts of a table that starts at `start` and ends at `out`,
     and what is after them. -/
-private def rowsOf : Nat → (start out : Nat) → Flow → Except String (List Row × Nat × Nat × Flow)
+def rowsOf : Nat → (start out : Nat) → Flow → Except String (List Row × Nat × Nat × Flow)
   | 0,start,out,p => .ok ([],start,out,p)
   | 1,_,out,.method (.require i [] p) => do
     unless (lines.getD (i+1) "").startsWith "effect Check " do throw s!"line {i+1} is no check"
