@@ -1,0 +1,3 @@
+kind = "tx"
+name = "stacked"
+entry = "Stacked.dispatch"

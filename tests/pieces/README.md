@@ -26,9 +26,8 @@ let n ← replySize r.2
 Core.req (decide (n < 2^64)) []
 ```
 
-A turn of a loop that writes a list may `break` before it adds its word. A turn
-that has added one ends there: what tells it to stop goes into a variable, and
-the next turn looks at it first.
+A turn of the loops here adds one word or leaves with `break` before it does.
+[tests/stacked](../stacked/README.md) has turns that add more, or none.
 
 The project builds with the default settings. `marked` is one of its own, with
 `join_after = 0` in its [Tarn.toml](marked/Tarn.toml). That makes a join of each
