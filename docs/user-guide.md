@@ -1713,10 +1713,14 @@ their own that the runtime calls with DELEGATECALL, so they read and write the
 same storage and see the same caller. No key asks for this:
 
 ```text
-  [facets] Facet0 at 0x5f6c…, 391 B: 0x55b775ea, 0x6014cddf, 0xa035b1fe, 0x70a08231, 0xce7c2ac2, 0x01681a62
-  [facets] Facet1 at 0xeda9…, 198 B: 0xb6b55f25
-  [facets] the router, 447 B: 3 of 10 methods
+  [facets] Facet0 at 0xbf23…, 399 B, with a fork: 0x01681a62, 0x55b775ea, 0x6014cddf, 0x70a08231, 0xce7c2ac2, 0xa035b1fe
+  [facets] Facet1 at 0x7b84…, 198 B: 0xb6b55f25
+  [facets] the router, 436 B: 3 of 10 methods
 ```
+
+A fork is a test of the selector against a number between two methods. With
+enough of them the runtime and the facets find theirs by halves, as a contract
+of one code does.
 
 The build proves in `Bundled/Theorem.lean` that the runtime and the facets
 together do what the source says, given that each facet has been deployed at its

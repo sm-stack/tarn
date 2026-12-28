@@ -2753,6 +2753,17 @@ selector tests (`shares_eval`). Two methods with the same steps have one arm in
 their facet or in the router in the same way. This is done in a build that is
 split and in no other.
 
+Both tables can fork at a pivot. `shares` takes a fork whose sides hold only
+selectors below the pivot and only others, and where each side reverts with no
+data for a selector that it lacks. So a router with a fallback has no fork.
+`route` in [ask.rs](../../../src/project/ask.rs) proposes the order: the cheapest
+by `byte_gas * bytes + runs * gas` of all trees of forks over the sorted selectors,
+after any number of the heaviest methods. An arm on both sides of a fork is there
+twice, which that price counts. From 14 methods on the forks themselves count no
+bytes, as in a table that is not split. The methods that leave go to the facets in
+the order of their selectors, so that a fork can tell two facets apart with one
+arm for each.
+
 The theorem has these premises, and says nothing of a call without them:
 
 - `cd.Padded`, as [above](#frozen-v2-frame-interface) for `RunsBundle`.

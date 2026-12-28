@@ -145,11 +145,13 @@ private def sharing (rs : List Row) (put : Row → Lay Flow) : Lay Flow := do
     modify fun s => {s with moves := s.moves.push (some f)}
   return p
 
-/-- A table with an arm for each group. One that asks for more selectors than
-    one has an `or` of their tests. -/
+/-- A table with an arm for each group, and `more` after them or else what
+    the source does with any other selector. One that asks for more selectors
+    than one has an `or` of their tests. -/
 private def groupTable (nodes : Array Kernel.Node) (lines : Array String) (put : List Row → String → Lay Flow) (front : Moves) (key : Nat)
-    (miss : Row) : List (List Row) → Lay (Flow × Nat)
+    (miss : Row) (more : Option (Lay (Flow × Nat))) : List (List Row) → Lay (Flow × Nat)
   | [] => do
+    if let some more := more then return ← more
     let f ← Asking.copy nodes lines front miss.body miss.stop
     modify fun s => {s with moves := s.moves.push (some f)}
     return (Tidying.Flow.map f.at_ miss.arm,(← get).nodes.size-1)
@@ -158,18 +160,50 @@ private def groupTable (nodes : Array Kernel.Node) (lines : Array String) (put :
     let some first := tests[0]? | throw "an empty group"
     let t ← (tests.toList.drop 1).foldlM (fun a b => line (.op .or [a,b])) first
     -- An error is a way out of the arm that it is in.
-    let ends := rest.isEmpty && miss.arm == fails
+    let ends := rest.isEmpty && more.isNone && miss.arm == fails
     let prev ← if ends then toString <$> effect "Check" "-" [t] else pure "-"
     let arm ← put ms prev
     let a := (← get).nodes.size-1
     if ends then return (.method (.require t [] arm),a)
-    let (p,b) ← groupTable nodes lines put front key miss rest
+    let (p,b) ← groupTable nodes lines put front key miss more rest
     return (.choose t (.method arm) p,← effect "Select" "-" [t,a,b])
 
+/-- A table in the order `asks`, whose methods `groups` puts together. A
+    fallback stands once, so a table with one has no fork. -/
+private partial def treeTable (nodes : Array Kernel.Node) (lines : Array String) (put : List Row → String → Lay Flow) (front : Moves) (key : Nat)
+    (miss : Row) (groups : List Nat → List (List Row)) (asks : Asks) : Lay (Flow × Nat) := do
+  let (ms,rest) := asks.chain
+  let more : Option (Lay (Flow × Nat)) := match rest with
+    | .fork pivot low high => some do
+      unless miss.arm == fails do throw "a fork in a table with a fallback"
+      let t ← compare .lt key pivot
+      let (p,a) ← treeTable nodes lines put front key miss groups low
+      let (q,b) ← treeTable nodes lines put front key miss groups high
+      return (.choose t p q,← effect "Select" "-" [t,a,b])
+    | _ => none
+  groupTable nodes lines put front key miss more (groups ms)
+
+/-- The selectors as `treeTable` asks for them. -/
+private partial def asked (groups : List Nat → List (List Row)) (asks : Asks) : List Nat :=
+  let (ms,rest) := asks.chain
+  (groups ms).flatten.map (·.selector) ++ match rest with
+    | .fork _ low high => asked groups low ++ asked groups high
+    | _ => []
+
+/-- How many tests a way of such a table has at most, and just as many
+    where a fallback follows them. -/
+private def ways (groups : List Nat → List (List Row)) (asks : Asks) : Nat :=
+  let (ms,rest) := asks.chain
+  if rest matches .fork .. then asks.order.length else (groups ms).length
+
+/-- Whether something but a revert with no data follows the methods. -/
+def fallback (a : Entry) (g : Tarn.Graph) (first : Bool) (n : Nat) : Except String Bool :=
+  return (← opened a g first n).miss.arm != fails
+
 /-- The router: `to` gives the account of the facet that has a method, by its
-    place in the source. The table has those that stay in the order `order`,
-    and then an arm for each facet. -/
-def router (a : Entry) (g : Tarn.Graph) (first : Bool) (n : Nat) (order : List Nat) (to : Nat → Option Nat) : Except String (Cut × Routed) := do
+    place in the source. The table has the order `asks`, where the methods of
+    one facet that follow each other share an arm. -/
+def router (a : Entry) (g : Tarn.Graph) (first : Bool) (n : Nat) (asks : Asks) (to : Nat → Option Nat) : Except String (Cut × Routed) := do
   let (nodes,lines) := (a.nodes.toArray,g.nodes.toArray)
   let t ← opened a g first n
   let run : Lay (Flow × Routed) := do
@@ -184,7 +218,7 @@ def router (a : Entry) (g : Tarn.Graph) (first : Bool) (n : Nat) (order : List N
       | none,none => (t.rows[x]?).any fun x => (t.rows[y]?).any (twins nodes lines x)
       | some x,some y => x == y
       | _,_ => false
-    let groups := grouped alike (order.filter (to · |>.isNone)) ++ grouped alike (order.filter (to · |>.isSome))
+    let groups (ms : List Nat) := (grouped alike ms).map (·.filterMap (t.rows[·]?))
     let put (ms : List Row) (prev : String) : Lay Flow :=
       match ms.head?.bind fun r => (t.rows.findIdx? (·.selector == r.selector)).bind to with
       | some addr => do
@@ -192,14 +226,14 @@ def router (a : Entry) (g : Tarn.Graph) (first : Bool) (n : Nat) (order : List N
         modify fun s => {s with moves := s.moves ++ (ms.map fun _ => (none : Option Moves)).toArray}
         return p
       | none => sharing ms fun r => again nodes lines front r prev
-    let (p,b) ← groupTable nodes lines put front (front.at_ t.key) t.miss (groups.map (·.filterMap (t.rows[·]?)))
+    let (p,b) ← treeTable nodes lines put front (front.at_ t.key) t.miss groups asks
     let miss := ((← get).moves.back?.bind id).getD []
     let p ← match door with
       | none => pure p
       | some (i,_,r,a) => do
         discard <| effect "Select" "-" [i,a,b]
         pure (Flow.choose i (.method r) p)
-    return (p,⟨n,groups.length,t.key,front.at_ t.key,front,door.map (·.2.1),miss⟩)
+    return (p,⟨n,ways groups asks,t.key,front.at_ t.key,front,door.map (·.2.1),miss⟩)
   let ((p,o),s) ← run.run {}
   return (⟨⟨s.nodes.toList,p⟩,{g with nodes := s.lines.toList, outs := [s.lines.size-1]},s.moves.toList.take n⟩,o)
 
@@ -249,10 +283,10 @@ where
         modify fun s => {s with nodes := s.nodes.push (.wvar own), lines := s.lines.push text}
       | n => discard <| line (Tidying.rename f.at_ n)
 
-/-- A facet of the methods `takes`, by their places in the source. `base` is
+/-- A facet of the methods in `asks`, by their places in the source. `base` is
     the length of the router's code and `words` how many immutable words
     follow it. -/
-def facet (a : Entry) (g : Tarn.Graph) (first : Bool) (n : Nat) (takes : List Nat) (base words : Nat) : Except String (Cut × Held) := do
+def facet (a : Entry) (g : Tarn.Graph) (first : Bool) (n : Nat) (asks : Asks) (base words : Nat) : Except String (Cut × Held) := do
   let (nodes,lines) := (a.nodes.toArray,g.nodes.toArray)
   let t ← opened a g first n
   let run : Lay (Flow × Held) := do
@@ -261,12 +295,12 @@ def facet (a : Entry) (g : Tarn.Graph) (first : Bool) (n : Nat) (takes : List Na
       | some (i,_) => Asking.copy nodes lines [] 0 i
     let front ← Asking.copy nodes lines front t.start t.key
     let alike (x y : Nat) := (t.rows[x]?).any fun x => (t.rows[y]?).any (twins nodes lines x)
-    let groups := (grouped alike takes).map (·.filterMap (t.rows[·]?))
+    let groups (ms : List Nat) := (grouped alike ms).map (·.filterMap (t.rows[·]?))
     let put (rs : List Row) (prev : String) := sharing rs fun r => copyFar nodes lines front r prev base words
-    let (p,_) ← groupTable nodes lines put front (front.at_ t.key) {t.miss with arm := fails} groups
-    return (p,⟨n,groups.length,t.key,front.at_ t.key,(groups.flatten).map (·.selector),front⟩)
+    let (p,_) ← treeTable nodes lines put front (front.at_ t.key) {t.miss with arm := fails} groups asks
+    return (p,⟨n,ways groups asks,t.key,front.at_ t.key,asked groups asks,front⟩)
   let ((p,o),s) ← run.run {}
-  return (⟨⟨s.nodes.toList,p⟩,{g with nodes := s.lines.toList, outs := [s.lines.size-1]},s.moves.toList.take takes.length⟩,o)
+  return (⟨⟨s.nodes.toList,p⟩,{g with nodes := s.lines.toList, outs := [s.lines.size-1]},s.moves.toList.take asks.order.length⟩,o)
 
 /-- What `split_ok` checks of a router, for a build to say before any proof
     what is wrong. `to` are the facets with their selectors. -/

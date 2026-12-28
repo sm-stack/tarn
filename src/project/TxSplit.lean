@@ -119,8 +119,20 @@ def lay (cmd : String) (options : List String) (name : String) (cut : Split.Cut)
   ended out.exitCode s!", asked for {name}: {out.stderr}"
   codeOf name
 
+/-- For the output, where a table has any. -/
+def forks (t : Asking.Asks) : String :=
+  let rec go : Asking.Asks → Nat
+    | .miss => 0
+    | .first _ rest => go rest
+    | .fork _ low high => 1 + go low + go high
+  match go t with
+  | 0 => ""
+  | 1 => ", with a fork"
+  | n => s!", with {n} forks"
+
 structure Facet where
   takes : List Nat
+  asks : Asking.Asks
   cut : Split.Cut
   held : Split.Held
   code : List Nat
@@ -147,14 +159,20 @@ def run (args : List String) : IO Unit := do
     else options) ++ ["--marked","1"]
   -- Stand-ins for the addresses, of twenty bytes like most of them.
   let stand (i : Nat) := 0x9f3c1b7ad25e8846f0137c9be45d2a6183cf57ae + i
-  -- What is called most is asked for first.
-  let weight (m : Split.Known) : Nat := ((options.filterMap fun x => match x.splitOn "=" with
-    | [id,n] => if Split.hexOf 4 m.selector == id then n.toNat? else none
-    | _ => none).head?).getD 1
-  let order := ((List.range n).mergeSort fun a b => ((methods[b]?).map weight).getD 0 ≤ ((methods[a]?).map weight).getD 0)
-  let place (m : Nat) := (methods[m]?).map (·.selector)
-  let router (to : List (Nat × List Nat)) := Split.router entry graph first n order fun m =>
-    ((place m).bind fun s => to.find? (·.2.contains s)).map (·.1)
+  let falls ← IO.ofExcept (Split.fallback entry graph first n)
+  let steps := max 1 ((methods.filter fun m => m.like == m.selector).map (·.steps)).sum
+  -- In what order a table asks for these, each with the arm it shares.
+  let route (forks : Bool) (arm : Split.Known → Option String) : IO Asking.Asks := do
+    let said := (methods.zipIdx).filterMap fun (m,i) => (arm m).map fun a => s!"{i}:{m.selector}:{a}:{m.steps*size/steps}"
+    let some t ← IO.ofExcept (Asking.Asks.read (← ask cmd (["__route",toString forks] ++ options ++ ["--"] ++ said)))
+      | throw (.userError "no order")
+    return t
+  let router (to : List (Nat × List Nat)) := do
+    let asks ← route (!falls) fun m => some (match to.findIdx? (·.2.contains m.selector) with
+      | some i => s!"facet{i}"
+      | none => toString m.like)
+    let r ← IO.ofExcept (Split.router entry graph first n asks fun m => ((methods[m]?).bind fun m => to.find? (·.2.contains m.selector)).map (·.1))
+    return (asks,r)
   let mut (gone,size) := (0,size)
   let mut takes : List (List Nat) := []
   let mut found := false
@@ -162,14 +180,14 @@ def run (args : List String) : IO Unit := do
     let plan ← ask cmd (["__split",whole,toString gone,toString size,toString room] ++ options ++ ["--"] ++ said)
     takes := (plan.splitOn "\n").map fun line => (line.splitOn " ").filterMap String.toNat?
     gone := (takes.map (·.length)).sum
-    let (cut,_) ← IO.ofExcept (router (takes.mapIdx fun i xs => (stand i,xs)))
+    let (_,cut,_) ← router (takes.mapIdx fun i xs => (stand i,xs))
     size := (← lay cmd mine "Witness" cut).length
     if size ≤ room then
       found := true
       break
   unless found do throw (.userError "no router within the limit")
   let mut facets : Array Facet := #[]
-  let mut last : Option (Split.Cut × Split.Routed) := none
+  let mut last : Option (Asking.Asks × Split.Cut × Split.Routed) := none
   -- The length of the router is in each facet, and so in its address.
   for _ in [0:4] do
     let base := size + image.length
@@ -178,11 +196,12 @@ def run (args : List String) : IO Unit := do
     while !todo.isEmpty do
       let xs :: rest := todo | break
       let name := s!"Facet{facets.size}"
-      let places := order.filter fun m => (place m).any xs.contains
-      let (cut,held) ← IO.ofExcept (Split.facet entry graph first n places base words)
+      let asks ← route true fun m => if xs.contains m.selector then some (toString m.like) else none
+      let (cut,held) ← IO.ofExcept (Split.facet entry graph first n asks base words)
       let code ← lay cmd theirs name cut
       if limit < code.length + 12 then
         if xs.length < 2 then throw (.userError s!"a facet of one method has {code.length} B, and a code may have {limit}")
+        let xs := xs.mergeSort
         todo := xs.take (xs.length/2) :: xs.drop (xs.length/2) :: rest
         continue
       unless Tarn.EVM.marks code 0 0 do throw (.userError s!"no place for the marks of {name}")
@@ -191,16 +210,16 @@ def run (args : List String) : IO Unit := do
       let said ← ask cmd ["__create2",s!"../out/{name}.runtime.hex"]
       let [address,hash] := (said.splitOn " ").map fun x => (Tarn.Kernel.Gen.fromHex ((x.drop 2).toString.toLower)).foldl (256 * · + ·) 0
         | throw (.userError s!"an address and a hash: {said}")
-      facets := facets.push {takes := held.takes, cut, held, code, runtime, address, hash}
+      facets := facets.push {takes := held.takes, asks, cut, held, code, runtime, address, hash}
       todo := rest
     takes := facets.toList.map (·.takes)
-    let (cut,routed) ← IO.ofExcept (router (facets.toList.map fun f => (f.address,f.takes)))
+    let (asks,cut,routed) ← router (facets.toList.map fun f => (f.address,f.takes))
     let now := (← lay cmd mine "Witness" cut).length
     if now == size then
-      last := some (cut,routed)
+      last := some (asks,cut,routed)
       break
     size := now
-  let some (cut,routed) := last | throw (.userError "the length of the router does not settle with the addresses of its facets")
+  let some (asks,cut,routed) := last | throw (.userError "the length of the router does not settle with the addresses of its facets")
   if room < size then throw (.userError s!"the router has {size} B with the addresses of its facets, and may have {room}")
   let base := size + image.length
   let to := facets.toList.map fun f => (f.address,f.takes)
@@ -222,7 +241,7 @@ def run (args : List String) : IO Unit := do
       Split.sourceText (pre ++ name) f.cut ⟨none,none⟩ ++ witness ++ s!"\nnamespace {pre ++ name}\n" ++
       Split.codeText (pre ++ name) (pre ++ name) f.cut ++
       Split.takesText f.cut f.held source first (form.image.getD "[]") base words f.code f.runtime ++ s!"/-- Where the router looks for it. -/\ndef address : Nat := {Split.address f.address}\nend {pre ++ name}\n")
-    IO.println s!"  [facets] {name} at {Split.address f.address}, {f.runtime.length} B: {", ".intercalate (f.takes.map fun s => Split.hexOf 4 s)}"
+    IO.println s!"  [facets] {name} at {Split.address f.address}, {f.runtime.length} B{forks f.asks}: {", ".intercalate (f.takes.map fun s => Split.hexOf 4 s)}"
   -- One module with nothing in it but imports: an audit replays each of the
   -- others in a process of its own, which takes all below its name along.
   let made := construct_of% "@CREATE@"
@@ -234,7 +253,7 @@ def run (args : List String) : IO Unit := do
   if let some (body,opened,types,result) := made then
     IO.FS.writeFile "../out/Constructor.lean" (plain "The constructor of the router, which wants each facet to be there first." ["Main","Tarn.Tx.Constructor"] ++
       "open Tarn.Tx\n\n" ++ guardText "@SPACE@" body opened types result (facets.toList.map fun f => (f.address,f.hash)))
-  IO.println s!"  [facets] the router, {size} B: {n - gone} of {n} methods"
+  IO.println s!"  [facets] the router, {size} B: {n - gone} of {n} methods{forks asks}"
   for f in facets, i in [0:facets.size] do
     IO.FS.writeFile s!"../out/Facet{i}.hex" (hex f.runtime)
     IO.FS.removeFile s!"../out/Facet{i}.runtime.hex"

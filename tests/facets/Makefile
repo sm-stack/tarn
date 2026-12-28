@@ -3,7 +3,7 @@
 #         wrong each time, both side by side in revm, and the exported library
 #         under Foundry.
 # audit   check, then `tarn audit` of all three codes.
-RUNS ?= 2000
+RUNS ?= 5000
 TARN := ../../target/release/tarn
 # The code has 716 B and two immutable words. No chain has such a limit.
 LIMIT := 520
@@ -24,12 +24,14 @@ audit: check
 	tail -n 9 out/audit.log
 
 # A method that has to stay in the router is in no facet. One body with two
-# selectors is in one facet, once.
+# selectors is in one facet, once. With so many runs a fork is worth its bytes
+# in the facet of six methods.
 regen:
 	$(TARN) build --runs $(RUNS) --no-verify
 	test ! -f out/facets.json
 	cp out/Witness.hex out/One.hex
 	TARN_SPLIT_LIMIT=$(LIMIT) $(TARN) build --runs $(RUNS) > out/split.log
-	grep -q "^  .facets. the router, 447 B: 3 of 10 methods" out/split.log
+	grep -q "^  .facets. the router, 436 B: 3 of 10 methods" out/split.log
 	! grep "^facet\|\[facets\] Facet" out/split.log | grep -q "0xc74073a1\|0xacefafae"
+	grep -q "Facet0 at .* B, with a fork: " out/split.log
 	test -f out/FacetsDeploy.sol

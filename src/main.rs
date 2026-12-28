@@ -2061,6 +2061,14 @@ fn main() {
                 println!("{}", takes.iter().map(u32::to_string).collect::<Vec<_>>().join(" "));
             }
         }
+        // Asked by TxSplit.lean for the order of the table of a router or a facet.
+        Some("__route") => {
+            let at = args.iter().position(|arg| arg == "--").unwrap_or_else(|| refuse("expected methods after --"));
+            let opt = options(&args[3..at]);
+            let by = codegen::Objective::gas(&opt);
+            let methods: Vec<_> = or_refuse(args[at + 1..].iter().map(|said| project::Shared::read(said, |id| by.weight(Some(id)))).collect::<Result<_, _>>());
+            println!("{}", project::route(&methods, args[2] == "true", &opt));
+        }
         // Where the proxy deploys a code, and the hash that the account has then.
         Some("__create2") => {
             let code = read_hex(&args[2]);

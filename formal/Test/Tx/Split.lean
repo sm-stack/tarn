@@ -2,7 +2,7 @@
    contract, and what is refused of them, are tests/facets.
 
    1. A code with marks runs as before, but for a revert with no data.
-   2. A test of several selectors, and what is none.
+   2. A test of several selectors, a fork between them, and what is none.
    3. The arms that no facet can have.
    4. The mark of the last method of a table. -/
 import Tarn.Tx.Splitting
@@ -58,6 +58,22 @@ theorem asks_of : Split.asks (bare nodes) 0 3 5 = some [7,8] ∧ Split.asks (bar
 
 theorem shares_of : (Split.shares (bare nodes) 0 3 2 (.choose 5 arm (.method (.require 7 [] arm)))).map
     (fun (rs,q) => (rs.map (·.1),q)) = some ([7,8,9],Asking.fails) := by decide +kernel
+
+/-- The table 7, 8 below the pivot 9 and 9 from it on, where node 1 has the
+    pivot and `low` and `high` are the sides. -/
+private def forked (pivot : Nat) (low high : Flow) : Option (List Nat × Flow) :=
+  (Split.shares (bare ([.word 0,.num pivot,.op .lt [0,1]] ++ [.num 7,.op .eq [0,3],.num 8,.op .eq [0,5],.op .or [4,6],.num 9,.op .eq [0,8]])) 0 3 3
+    (.choose 2 low high)).map fun (rs,q) => (rs.map (·.1),q)
+
+private def only (i : Nat) : Flow := .method (.require i [] arm)
+
+theorem fork_of : forked 9 (only 7) (only 9) = some ([7,8,9],Asking.fails) ∧
+    forked 9 (.choose 4 arm (only 6)) (only 9) = some ([7,8,9],Asking.fails) := by decide +kernel
+
+/-- A method on the side where no call for it comes, sides the wrong way
+    round, and a side that ends in something else for the other selectors. -/
+theorem fork_refused : forked 8 (only 7) (only 9) = none ∧ forked 10 (only 7) (only 9) = none ∧ forked 9 (only 9) (only 7) = none ∧
+    forked 9 (.choose 4 arm (.choose 6 arm arm)) (only 9) = none ∧ forked 9 (only 7) (.choose 9 arm (.choose 9 arm arm)) = none := by decide +kernel
 
 /-! ### 3. What no facet can have -/
 
