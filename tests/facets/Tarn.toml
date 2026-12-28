@@ -1,0 +1,11 @@
+kind = "tx"
+name = "facets"
+entry = "Facets.dispatch"
+constructor = "Facets.create"
+immutables = 2
+optimizer_runs = 2000
+
+# The build moves the methods with the lowest weights first.
+[weights]
+total = 90
+deposit = 50
