@@ -170,47 +170,48 @@ fn library(name: &str, main: &[u8], dependencies: &[&[u8]]) -> Result<String> {
 "#
         );
     } else {
-        // Runtime addresses are pinned to the canonical deterministic deployer.
-        // On a blank Forge chain install the same proxy as evmrun.
-        let proxy = evmrun::PROXY_CODE;
-        src += &format!(
-            r#"interface I{name}Vm {{
-    function etch(address target, bytes calldata code) external;
-}}
-
-library {name}Deploy {{
-    address constant PROXY = 0x4e59b44847b379578588920cA78FbF26c0B4956C;
-
-    function install(bytes memory init, bytes32 expected) private returns (address at) {{
-        at = address(uint160(uint256(keccak256(abi.encodePacked(hex"ff", PROXY, bytes32(0), keccak256(init))))));
-        if (at.code.length == 0) {{
-            (bool ok,) = PROXY.call(abi.encodePacked(bytes32(0), init));
-            require(ok, "Tarn CREATE2 failed");
-        }}
-        require(at.codehash == expected, "Tarn runtime mismatch");
-    }}
-
-    function deploy() internal returns (I{name}) {{
-        bytes memory proxy = hex"{proxy}";
-        if (PROXY.code.length == 0) {{
-            I{name}Vm(address(uint160(uint256(keccak256("hevm cheat code"))))).etch(PROXY, proxy);
-        }}
-        require(PROXY.codehash == keccak256(proxy), "unexpected CREATE2 proxy");
-"#
-        );
-        let install = |code: &[u8], pins: &[&[u8]]| -> Result<String> {
-            Ok(format!(
-                "install(hex\"{}\", hex\"{}\")",
-                to_hex(&creation(code, pins)?),
-                to_hex(&keccak(code))
-            ))
-        };
+        src += &format!("{}\n\nlibrary {name}Deploy {{\n{}\n    function deploy() internal returns (I{name}) {{\n{}", cheats(name), INSTALL, proxied(name));
         for code in dependencies {
             src += &format!("        {};\n", install(code, &[])?);
         }
         src += &format!("        return I{name}({});\n    }}\n}}\n", install(main, dependencies)?);
     }
     Ok(src)
+}
+
+/// What puts code on the proxy's account where a chain has none. Only a test
+/// or a simulation has the account that it calls.
+fn cheats(name: &str) -> String {
+    format!("interface I{name}Vm {{\n    function etch(address target, bytes calldata code) external;\n}}")
+}
+
+/// Deploys a dependency at the address that the code of Main has for it.
+const INSTALL: &str = r#"    address constant PROXY = 0x4e59b44847b379578588920cA78FbF26c0B4956C;
+
+    function install(bytes memory init, bytes32 expected) private returns (address at) {
+        at = address(uint160(uint256(keccak256(abi.encodePacked(hex"ff", PROXY, bytes32(0), keccak256(init))))));
+        if (at.code.length == 0) {
+            (bool ok,) = PROXY.call(abi.encodePacked(bytes32(0), init));
+            require(ok, "Tarn CREATE2 failed");
+        }
+        require(at.codehash == expected, "Tarn runtime mismatch");
+    }
+"#;
+
+/// Runtime addresses are pinned to the canonical deterministic deployer. On a
+/// blank Forge chain install the same proxy as evmrun.
+fn proxied(name: &str) -> String {
+    format!(r#"        bytes memory proxy = hex"{proxy}";
+        if (PROXY.code.length == 0) {{
+            I{name}Vm(address(uint160(uint256(keccak256("hevm cheat code"))))).etch(PROXY, proxy);
+        }}
+        require(PROXY.codehash == keccak256(proxy), "unexpected CREATE2 proxy");
+"#, proxy = evmrun::PROXY_CODE)
+}
+
+/// The call that installs `code`, whose creation looks for `pins` first.
+fn install(code: &[u8], pins: &[&[u8]]) -> Result<String> {
+    Ok(format!("install(hex\"{}\", hex\"{}\")", to_hex(&creation(code, pins)?), to_hex(&keccak(code))))
 }
 
 /// The file with a check of every code that the theorem about a bundle
@@ -365,8 +366,9 @@ fn parameters(names: &[&str]) -> Vec<String> {
 }
 
 /// A library that creates the contract from `init`, the creation code before
-/// any arguments.
-fn tx_library(name: &str, init: &[u8], arguments: &Arguments) -> String {
+/// any arguments. The `facets` that it calls are deployed first, those that the
+/// chain does not have yet: `init` reverts where one is missing.
+fn tx_library(name: &str, init: &[u8], facets: &[&[u8]], arguments: &Arguments) -> Result<String> {
     let (declared, passed) = match arguments {
         Arguments::Raw => ("bytes memory args".into(), "args".into()),
         Arguments::Typed(args) if args.is_empty() => (String::new(), "\"\"".into()),
@@ -381,14 +383,19 @@ fn tx_library(name: &str, init: &[u8], arguments: &Arguments) -> String {
     } else {
         ""
     };
+    let (vm, installs, first) = if facets.is_empty() { Default::default() } else {
+        let calls = facets.iter().map(|code| Ok(format!("        {};\n", install(code, &[])?))).collect::<Result<String>>()?;
+        (cheats(name) + "\n\n", format!("{INSTALL}\n    /// Each facet, unless the chain has it. Anyone may deploy them, once.\n    function tarnFacets() internal {{\n{}{calls}    }}\n\n", proxied(name)),
+            "        tarnFacets();\n")
+    };
     // An address has to be payable to become a contract with a payable
     // receive or fallback.
-    format!(
+    Ok(format!(
         r#"{HEADER}import {{I{name}}} from "./I{name}.sol";
 
-library {name}Deploy {{
-{note}    function deploy({declared}) internal returns (I{name}) {{
-        return tarnCreate({passed});
+{vm}library {name}Deploy {{
+{installs}{note}    function deploy({declared}) internal returns (I{name}) {{
+{first}        return tarnCreate({passed});
     }}
 
     function tarnCreate(bytes memory args) private returns (I{name}) {{
@@ -403,7 +410,7 @@ library {name}Deploy {{
 }}
 "#,
         init = to_hex(init)
-    )
+    ))
 }
 
 /// The files that `tarn build` writes for a Tx project once it is proved.
@@ -426,11 +433,11 @@ pub(super) fn tx_remove(project: &str, dir: &Path) -> Result<()> {
 
 /// Write all the files or, after an error, none. Without creation code there
 /// is no library to deploy it.
-pub(super) fn tx_emit(project: &str, dir: &Path, abi: &[Value], init: Option<&[u8]>, arguments: &Arguments) -> Result<Vec<String>> {
+pub(super) fn tx_emit(project: &str, dir: &Path, abi: &[Value], init: Option<&[u8]>, facets: &[&[u8]], arguments: &Arguments) -> Result<Vec<String>> {
     let name = contract_name(project);
     // Render all before the first is written.
     let mut texts = vec![serde_json::to_string_pretty(abi)? + "\n", Interface::default().render(&name, abi)?];
-    texts.extend(init.map(|init| tx_library(&name, init, arguments)));
+    texts.extend(init.map(|init| tx_library(&name, init, facets, arguments)).transpose()?);
     let files: Vec<_> = tx_files(project).into_iter().take(texts.len()).collect();
     for (file, text) in files.iter().zip(texts) {
         if let Err(e) = write_new(dir.join(file), text) {
@@ -482,6 +489,23 @@ mod tests {
             assert!(s.contains(&line), "{line} in\n{s}");
         }
         assert!(!s.contains("calls"), "{s}");
+    }
+
+    /// The facets go first, each with its own hash, and a contract without any
+    /// has nothing of them in its library.
+    #[test]
+    fn the_library_of_a_router_installs_its_facets_before_it() {
+        let (one, two): (&[u8], &[u8]) = (&[0x01, 0x00], &[0x02, 0x00]);
+        let arguments = Arguments::Typed(vec![("uint256".into(), "cap".into())]);
+
+        let s = tx_library("Desk", &[0x5f, 0xf3], &[one, two], &arguments).unwrap();
+        let alone = tx_library("Desk", &[0x5f, 0xf3], &[], &arguments).unwrap();
+
+        let call = |code: &[u8]| format!("install(hex\"{}\", hex\"{}\");", to_hex(&creation(code, &[]).unwrap()), to_hex(&keccak(code)));
+        let order = [call(one), call(two), "function deploy(uint256 cap)".into(), "tarnFacets();\n        return tarnCreate(abi.encode(cap));".into()];
+        let places: Vec<_> = order.iter().map(|text| s.find(text.as_str()).unwrap_or_else(|| panic!("{text} in\n{s}"))).collect();
+        assert!(places.is_sorted(), "{s}");
+        assert!(!alone.contains("PROXY") && !alone.contains("tarnFacets") && !alone.contains("etch"), "{alone}");
     }
 
     #[test]
@@ -583,13 +607,13 @@ mod tests {
             // Nothing can be written over a directory.
             fs::create_dir(dir.path().join(&blocked)).unwrap();
 
-            let error = tx_emit("example", dir.path(), &[], Some(&[0xf3]), &raw).unwrap_err().to_string();
+            let error = tx_emit("example", dir.path(), &[], Some(&[0xf3]), &[], &raw).unwrap_err().to_string();
 
             assert!(error.contains(&blocked), "{error}");
             assert!(tx_files("example").iter().all(|f| !dir.path().join(f).is_file()), "{blocked}");
         }
         let dir = tempfile::tempdir().unwrap();
-        tx_emit("example", dir.path(), &[], Some(&[0xf3]), &raw).unwrap();
+        tx_emit("example", dir.path(), &[], Some(&[0xf3]), &[], &raw).unwrap();
         assert!(tx_files("example").iter().all(|f| dir.path().join(f).is_file()));
     }
 
@@ -597,7 +621,7 @@ mod tests {
     fn a_stateful_export_without_creation_code_deploys_nothing() {
         let dir = tempfile::tempdir().unwrap();
 
-        let files = tx_emit("example", dir.path(), &[], None, &Arguments::Raw).unwrap();
+        let files = tx_emit("example", dir.path(), &[], None, &[], &Arguments::Raw).unwrap();
 
         assert_eq!(files, ["Example.abi.json", "IExample.sol"]);
         assert!(!dir.path().join("ExampleDeploy.sol").exists());
@@ -618,7 +642,7 @@ mod tests {
             (typed(&[]), "deploy()", "(\"\")"),
             (Arguments::Raw, "deploy(bytes memory args)", "(args)"),
         ] {
-            let s = tx_library("Example", &[0x5f, 0xf3], &arguments);
+            let s = tx_library("Example", &[0x5f, 0xf3], &[], &arguments).unwrap();
             assert!(s.contains(&format!("function {signature} internal")), "{s}");
             assert!(s.contains(&format!("return tarnCreate{passed};")) && s.contains("hex\"5ff3\""), "{s}");
         }

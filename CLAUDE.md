@@ -262,7 +262,11 @@ methods with the lowest weights first. There and for size a build with a region
 (steps of the source that three places share) is compared with the one without
 by the same objective, and `[region]` in the output says which was kept. One that is
 over the limit after that too becomes a router and facets (`facets.rs`), with a
-`[facets]` line for each. `TARN_SPLIT_LIMIT` lowers the limit in a test. The Lake package in `formal/` supplies
+`[facets]` line for each. `TARN_SPLIT_LIMIT` lowers the limit in a test. The
+theorem of such a bundle is in `Bundled/Theorem.lean`. `Bundled/Constructor.lean` has
+`Bundled.create`, the constructor of Main after a test of each facet's code hash,
+and `Statements.lean` states `tx_deploys` of it. `Bundled.lean` imports both and
+has nothing else, so that each is replayed by itself. The Lake package in `formal/` supplies
 `Main.lean` and `Statements.lean`. Reserve `Witness.lean`, `Witness.hex` and
 `Creation.lean` for generation, and `Bundled.lean` with `Bundled/` where the contract
 is split. With `namespace = "Safe"` they are
@@ -362,6 +366,7 @@ The default runtime is `out/Witness.hex`.
    `tarn audit --ethlib` writes such a refinement for any Tx project, at
    Osaka or with `--fork glamsterdam`. `--invariant <Module.theorem>` also carries
    an invariant of a Spec (`Upholds` in `Tx/Spec/Upholds`) to every message of EthLib.
+   It refuses a router and its facets.
 
 Tx audit checks **92 pins** (29 stateless plus 63 additional). The
 additional pins include shared proof modules that introduce syntax or

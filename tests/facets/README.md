@@ -11,11 +11,15 @@ such a contract is cut and proved.
 `make check` builds it as one code, and then with `TARN_SPLIT_LIMIT=520`, a limit
 that no chain has, which makes it a router with two facets. `close` and `peek`
 may not leave the router, and `balanceOf` and `shares` are laid out once.
-[Statements.lean](formal/Statements.lean) has the theorem of all three codes and
-that the constructor deploys the router.
+[Statements.lean](formal/Statements.lean) has the theorem of all three codes, that
+the constructor deploys the router and that it looks for both facets before.
+[The Foundry test](test/Facets.t.sol) runs on the exported library, by `tarn test`,
+and `make audit` replays every proof. What an audit refuses is in
+[bundled.rs](../../src/project/bundled.rs).
 
 [Negative.lean](formal/Negative.lean) has cuts that are wrong, each of them
 refused. [The test in revm](../../evmrun/tests/facets.rs) deploys the facets where
 the build says and runs the split contract beside the one code, under Osaka and
 Glamsterdam, each call also in a static frame. It compares results, logs, storage
-and balances, and prints what each method pays for the split.
+and balances, and prints what each method pays for the split. It also creates the
+router with its constructor: that reverts until both facets are there.

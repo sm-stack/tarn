@@ -1718,13 +1718,38 @@ same storage and see the same caller. No key asks for this:
   [facets] the router, 447 B: 3 of 10 methods
 ```
 
-The build proves in `Bundled.lean` that the runtime and the facets together do
-what the source says, given that each facet has been deployed at its address. A
+The build proves in `Bundled/Theorem.lean` that the runtime and the facets
+together do what the source says, given that each facet has been deployed at its
+address. Statements has to import `Bundled`, and the library in
+`formal/lakefile.toml` needs it as a root. A
 call of a method that moved pays about 2,900 gas more, 2,600 of it for the first
 use of an address in a transaction. A method that can end in SELFDESTRUCT or
-that returns all of a reply stays in the runtime. There is no Solidity
-export, audit or deployment of such a contract yet, so `tarn build` leaves the
-codes in `out/` and those commands say so.
+that returns all of a reply stays in the runtime.
+
+A call of an address without code succeeds and does nothing. So the facets come
+first, and the constructor looks for them. The build writes `Bundled.create`: your
+constructor, with a test before its body that the code of each facet has the hash
+it should. It reverts if one is missing. State it in Statements in place of your own:
+
+```lean
+import Main
+import Bundled
+import Creation
+import Tarn.Tx.Constructor
+
+namespace Created
+tx_deploys Bundled.create Verified.code code witness cuts
+end Created
+```
+
+`tarn test`, `tarn deploy` and the Solidity export need nothing else. `deploy(..)`
+of the library puts each facet that the chain does not have yet at its address,
+through the usual CREATE2 deployer, and then creates the contract. Contracts
+with the same code share their facets. `tarn audit` reads all of the codes in
+`out/`, compares the theorem and the constructor with what they have to say, and
+replays every proof. `tarn audit --ethlib` refuses such a contract: its bridge has
+no rule for the call of a facet yet. If you deploy by hand, send the facets first.
+`out/facets.json` has the address of each.
 
 #### A contract that is to be small
 

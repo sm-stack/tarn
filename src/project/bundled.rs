@@ -1,0 +1,120 @@
+//! What `tarn audit` refuses of a contract that is a router and facets: code of
+//! a facet that is not the proved one, a theorem with a premise more, and a
+//! constructor that looks for other code. tests/facets has what it takes.
+use super::{tarn_command, LAKE};
+use std::{fs, path::Path, process::Command};
+
+/// `tarn` with a limit that tests/facets is over.
+fn tarn(dir: &Path, args: &[&str], success: bool) -> String {
+    let out = Command::new(env!("CARGO_BIN_EXE_tarn")).current_dir(dir).args(args).env("TARN_SPLIT_LIMIT", "520").output().unwrap();
+    let log = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert_eq!(out.status.success(), success, "{args:?}\n{log}");
+    log
+}
+
+/// tests/facets in a directory of its own.
+fn project() -> tempfile::TempDir {
+    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/facets");
+    let tmp = tempfile::tempdir().unwrap();
+    fs::create_dir(tmp.path().join("formal")).unwrap();
+    for file in ["Tarn.toml", "formal/Main.lean", "formal/Statements.lean", "formal/lean-toolchain"] {
+        fs::copy(from.join(file), tmp.path().join(file)).unwrap();
+    }
+    let library = format!("path = {:?}", Path::new(env!("CARGO_MANIFEST_DIR")).join("formal"));
+    let lakefile = fs::read_to_string(from.join("formal/lakefile.toml")).unwrap();
+    let moved = lakefile.replace("path = \"../../../formal\"", &library);
+    assert_ne!(lakefile, moved);
+    fs::write(tmp.path().join("formal/lakefile.toml"), moved).unwrap();
+    tmp
+}
+
+/// A text of the project with `from` for `to` wherever it stands, until the
+/// next one is changed.
+struct Changed(Vec<(std::path::PathBuf, String)>);
+
+impl Changed {
+    fn of(root: &Path, edits: &[(&str, &str, &str)]) -> Self {
+        Self(edits.iter().map(|&(file, from, to)| {
+            let path = root.join(file);
+            let text = fs::read_to_string(&path).unwrap();
+            assert!(text.contains(from), "{file} has no {from}");
+            fs::write(&path, text.replace(from, to)).unwrap();
+            (path, text)
+        }).collect())
+    }
+}
+
+impl Drop for Changed {
+    fn drop(&mut self) {
+        for (path, text) in self.0.drain(..).rev() { fs::write(path, text).unwrap(); }
+    }
+}
+
+fn address(code: &[u8]) -> String {
+    let init = tarn::pack::init_code(code).unwrap();
+    format!("0x{}", evmrun::to_hex(evmrun::create2_address(evmrun::PROXY, &[0; 32], &init).as_slice()))
+}
+
+#[test]
+fn an_audit_of_a_router_refuses_other_codes_premises_and_constructors() {
+    // Arrange
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let tmp = project();
+    let root = tmp.path();
+    let log = tarn(root, &["build"], true);
+    assert!(log.contains("Bundled.bytecode Tx kernel type checked [propext, Quot.sound]")
+        && log.contains("Created.bytecode Tx kernel type checked [propext, Quot.sound]"), "{log}");
+    let hex = |file: &str| fs::read_to_string(root.join("out").join(file)).unwrap().trim().to_owned();
+    let (facet, router, creation) = (hex("Facet0.hex"), hex("Witness.hex"), hex("Creation.hex"));
+    let flipped = |hex: &str, at: usize| {
+        let mut code = evmrun::from_hex(hex);
+        code[at] ^= 1;
+        evmrun::to_hex(&code)
+    };
+    // Both ways to the theorem: for an export, and for an audit.
+    let refused = |edits: &[(&str, &str, &str)], why: &str| {
+        let _changed = Changed::of(root, edits);
+        for args in [&["build", "--proof-only"][..], &["audit"]] {
+            let log = tarn(root, args, false);
+            assert!(log.contains(why) && !log.contains("fresh Tx replay passed") && !log.contains("Exported"), "{args:?}: no {why} in\n{log}");
+        }
+    };
+
+    // Act and assert: one file alone.
+    let other = flipped(&facet, 40);
+    let (at, elsewhere) = (address(&evmrun::from_hex(&facet)), address(&evmrun::from_hex(&other)));
+    refused(&[("out/Facet0.hex", &facet, &other)], &format!("the code of facet 0 belongs at {elsewhere}, and the build has it at {at}"));
+    refused(&[("out/facets.json", &at, &elsewhere)], &format!("the code of facet 0 belongs at {at}"));
+    refused(&[("out/Creation.hex", &creation, &flipped(&creation, 0))], "runtime mismatch at byte 0");
+    // Files that agree with each other, but not with what was proved.
+    refused(&[("out/Facet0.hex", &facet, &other), ("out/facets.json", &at, &elsewhere)], "facet 0: runtime mismatch at byte 40");
+    let bad = flipped(&router, 0);
+    refused(&[("out/Creation.hex", &router, &bad), ("out/Witness.hex", &router, &bad)], "runtime mismatch at byte 0");
+    // One facet for both.
+    let second = address(&evmrun::from_hex(&hex("Facet1.hex")));
+    refused(&[("out/Facet1.hex", &hex("Facet1.hex"), &facet), ("out/facets.json", &second, &at)], &format!("two facets at {at}"));
+
+    // A premise more. The proof passes, and Statements does not say it again.
+    let theorem = fs::read_to_string(root.join("formal/Bundled/Theorem.lean")).unwrap();
+    let from = theorem.find("theorem bytecode ").unwrap();
+    let premise = theorem[from..].replacen("(real : cd.Padded)", "(real : cd.Padded) (_free : cd.value = 0)", 1);
+    let split = fs::read_to_string(root.join("formal/Statements.lean")).unwrap();
+    let hand = &split[split.find("theorem split ").unwrap()..split.find("/-- No two of the premises").unwrap()];
+    let printed = &split[split.find("/-- info: 'split'").unwrap()..split.find("namespace Created").unwrap()];
+    refused(&[("formal/Bundled/Theorem.lean", &theorem[from..], &premise), ("formal/Statements.lean", hand, "def unread := 0 "), ("formal/Statements.lean", printed, "")],
+        "compiled theorem of the router and its facets has the wrong kernel type");
+
+    // A constructor that takes other code at the address of a facet, with a
+    // prologue that is proved to do so.
+    let hash = evmrun::to_hex(&evmrun::keccak(&evmrun::from_hex(&facet)));
+    let wrong = flipped(&hash, 31);
+    refused(&[("formal/Bundled/Constructor.lean", &hash, &wrong), ("formal/Creation.lean", &hash, &wrong), ("out/Creation.hex", &hash, &wrong), ("formal/Statements.lean", &hash, &wrong)],
+        "Bundled.create is not the constructor of Main after a test of each facet");
+
+    // What it was still passes, and no bridge knows a router.
+    tarn(root, &["build", "--proof-only"], true);
+    let log = tarn(root, &["audit", "--ethlib"], false);
+    assert!(log.contains("--ethlib does not take a contract that is a router and facets"), "{log}");
+    tarn_command(root, &["build", "--no-verify"], true);
+    assert!(!root.join("out/facets.json").exists() && !root.join("formal/Bundled.lean").exists(), "one code again");
+}

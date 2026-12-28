@@ -126,6 +126,8 @@ def replays (env : Environment) (root : Name) (within main : Array ModuleIdx) : 
     | some why, _ | _, .error why => IO.println s!"Tx replay as one: {why}"; return
   let mut rest : Array (String × String) := #[]
   for i in again ++ within.filter (!main.contains ·) do
+    -- One that only imports others has nothing to replay.
+    if env.header.moduleData[i.toNat]!.constants.isEmpty then continue
     let n := env.header.moduleNames[i.toNat]!
     rest := rest.push (n.toString, (← IO.FS.realPath (← findOLean n)).toString)
   IO.println s!"Tx replay {(toJson rest).compress}"
@@ -253,20 +255,96 @@ def imageOf (env : Environment) (entry : Name) : Option Expr := do
   guard (rhs.isAppOfArity `Tarn.Tx.DAG.Entry.runWith 3 || rhs.isAppOfArity `Tarn.Tx.DAG.Entry.runBoth 3)
   return rhs.getArg! 1
 
+/-- The codes that a router calls: the namespace of their theorem and, for each
+    facet, its address, the hash of its code, and the length and bytes of it. -/
+abbrev Bundle := Name × List (Nat × Nat × Nat × Nat)
+
+/-- The body of a constructor and the types and the names of its arguments,
+    where `create` is what `tx_constructor` writes: it refuses value, takes the
+    words in order, passes them to one function and deploys the image. Nothing
+    for any other. -/
+def shape? (env : Environment) (create : DefinitionVal) : Option (Name × Array (String × String)) := do
+  let .lam _ _ (.lam _ _ body _) _ := create.value | none
+  guard (body.isAppOfArity `Tarn.Tx.Constructor.unpaid 1)
+  let mut e := body.appArg!
+  let mut types := #[]
+  repeat
+    let some type := [(`Tarn.Tx.Constructor.word, "uint256"), (`Tarn.Tx.Constructor.addr, "address"),
+      (`Tarn.Tx.Constructor.flag, "bool")].lookup e.getAppFn.constName | break
+    guard (e.getAppNumArgs == 3 && e.getArg! 0 == .bvar types.size && (e.getArg! 1).nat? == some types.size)
+    let .lam _ _ rest _ := e.appArg! | none
+    types := types.push type
+    e := rest
+  let n := types.size
+  guard (e.isAppOfArity ``Bind.bind 6)
+  let call := e.getArg! 4
+  let .const construct _ := call.getAppFn | none
+  guard (call.getAppArgs == (Array.range n).map fun i => .bvar (n-1-i))
+  -- The continuation is `deploy image`, or `fun _ => deploy image []`.
+  let image (e : Expr) (i : Nat) := e.getAppFn.isConstOf `Tarn.Tx.deploy && e.getArg! 0 == .bvar i
+  match e.appArg! with
+  | .lam _ _ b _ => guard (b.getAppNumArgs == 2 && image b (n+2) && b.appArg!.isAppOf ``List.nil)
+  | f => guard (f.getAppNumArgs == 1 && image f (n+1))
+  let mut type := (← env.find? construct).type
+  let mut names := #[]
+  while type.isForall do
+    names := names.push (match type.bindingName!.eraseMacroScopes with | .str _ s => s | _ => "")
+    type := type.bindingBody!
+  guard (names.size == n)
+  return (construct, types.zip names)
+
+def arguments? (env : Environment) (create : DefinitionVal) : Option (Array (String × String)) :=
+  (shape? env create).map (·.2)
+
+/-- The constructor `create` of Main, which `tx_constructor` wrote, with a test
+    before its body for each of `pins`, an address and the hash of its code:
+    EXTCODEHASH of the address is that hash, or it reverts with no data. -/
+def guarded (env : Environment) (create : DefinitionVal) (pins : List (Nat × Nat)) : Option Expr := do
+  let (construct, _) ← shape? env create
+  -- `callValue >>= fun v => req (decide (v = 0)) [] >>= fun _ => k`: the
+  -- monad and the test as the library has them.
+  let .defnInfo unpaid ← env.find? `Tarn.Tx.Constructor.unpaid | none
+  let first := unpaid.value.getLambdaBody
+  guard (first.isAppOfArity ``Bind.bind 6 && first.appArg!.isLambda)
+  let second := first.appArg!.bindingBody!
+  guard (second.isAppOfArity ``Bind.bind 6)
+  let req := second.getArg! 4
+  guard (req.isAppOf `Tarn.Core.req)
+  let at_ ← req.getAppArgs.findIdx? (·.isAppOfArity ``Decidable.decide 2)
+  let nat := mkConst ``Nat
+  let bind (α β x f : Expr) := mkAppN first.getAppFn #[first.getArg! 0, first.getArg! 1, α, β, x, f]
+  let test (β : Expr) (rest : Expr) : Nat × Nat → Expr := fun (address, hash) =>
+    let is := mkApp3 (mkConst ``Eq [1]) nat (.bvar 0) (mkRawNatLit hash)
+    let is := mkApp2 (mkConst ``Decidable.decide) is (mkApp2 (mkConst ``instDecidableEqNat) (.bvar 0) (mkRawNatLit hash))
+    let checked := mkAppN req.getAppFn (req.getAppArgs.set! at_ is)
+    bind nat β (mkApp (mkConst `Tarn.Tx.codeHash) (mkRawNatLit address)) <|
+      .lam `h nat (bind (mkConst ``Unit) β checked (.lam `u (mkConst ``Unit) (rest.liftLooseBVars 0 2) .default)) .default
+  let rec body (type : Expr) (n : Nat) : Option Expr := do
+    if let .forallE x t b i := type then return .lam x t (← body b (n+1)) i
+    guard (type.isAppOfArity `Tarn.Tx.Tx 1)
+    let call := mkAppN (mkConst construct) ((Array.range n).map fun i => .bvar (n-1-i))
+    return pins.foldr (fun pin rest => test type.appArg! rest pin) call
+  let guarded ← body (← env.find? construct).type 0
+  return create.value.replace fun e => if e.isConstOf construct then some guarded else none
+
 /-- Check the compiled claim against `entry` of Main and the supplied bytes.
-    `embedded` is the length and the bytes of what follows the checked code. -/
+    `embedded` is the length and the bytes of what follows the checked code. Of
+    a `bundle` the code is the router's, and the claim says what it does with
+    its facets. -/
 def claim (compiled : Environment) (main : Array ModuleIdx) (entry : Name)
-    (length bytes immutables : Nat) (embedded : Nat × Nat) (creation : Option (Name × Nat × Nat)) : IO Unit := do
+    (length bytes immutables : Nat) (embedded : Nat × Nat) (creation : Option (Name × Nat × Nat)) (bundle : Option Bundle) : IO Unit := do
   let some fn := definition? compiled main entry
     | stop "expected a Tx definition from Main"
   let txType := mkApp (mkConst `Tarn.Tx.Tx) (mkApp (mkConst `List [0]) (mkConst `Nat))
   unless fn.levelParams.isEmpty && Lean.Kernel.isDefEqGuarded compiled {} fn.type txType do
     stop "expected a single Tx entry returning a list of words"
-  let some (.thmInfo thm) := compiled.find? `Verified.bytecode
-    | stop "missing compiled Verified.bytecode"
+  let claimed := (bundle.map (·.1 ++ `bytecode)).getD `Verified.bytecode
+  let some (.thmInfo thm) := compiled.find? claimed
+    | stop s!"missing compiled {claimed}"
   let equal := Lean.Kernel.isDefEqGuarded compiled {}
   let code := mkApp2 (mkConst `Tarn.bytesOf) (mkRawNatLit length) (mkRawNatLit bytes)
-  unless equal (mkConst `Verified.code) code do stop "different compiled Tx runtime"
+  -- The type below has the bytes of a router, whatever its module calls them.
+  unless bundle.isSome || equal (mkConst `Verified.code) code do stop "different compiled Tx runtime"
   let words := mkApp (mkConst `List [0]) (mkConst `Nat)
   let append (xs ys : Expr) := mkApp3 (mkConst `List.append [0]) (mkConst `Nat) xs ys
   let image := imageOf compiled entry
@@ -286,25 +364,38 @@ def claim (compiled : Environment) (main : Array ModuleIdx) (entry : Name)
   let runs (cd pre codes run : Expr) := mkApp4 (mkConst `Tarn.Tx.Runs) cd pre codes run
   let call := mkConst `Tarn.Tx.TxCall
   let own := mkConst `Tarn.Tx.Own
-  let expected := if immutables == 0 then
+  let codeIs (cd at_ code : Expr) :=
+    let chain := mkApp (mkConst `Tarn.Call.chain) (mkApp (mkConst `Tarn.Tx.TxCall.toCall) cd)
+    equation words (mkApp2 (mkConst `Tarn.Chain.codeAt) chain at_) code
+  -- Calldata as a real call has it, the router with its words, and each facet.
+  let split (facets : List (Nat × Nat × Nat × Nat)) (data : Option Expr) := all `cd call fun cd => all `pre own fun pre =>
+    all `real (mkApp (mkConst `Tarn.Tx.TxCall.Padded) cd) fun _ =>
+      let installed := (data.map (append runtime)).getD runtime
+      let result := mkApp4 (mkConst `Tarn.EVM.RunsBundle) cd pre installed (mkApp2 (mkConst entry) cd pre)
+      let known := facets.zipIdx.foldr (init := result) fun ((at_, _, length, bytes), i) rest =>
+        all (.mkSimple s!"at{i}") (codeIs cd (mkRawNatLit at_) (mkApp2 (mkConst `Tarn.bytesOf) (mkRawNatLit length) (mkRawNatLit bytes))) fun _ => rest
+      if data.isNone then known else
+        all `own (codeIs cd (mkApp2 (mkConst `Nat.mod) (mkApp (mkConst `Tarn.Tx.TxCall.self) cd) (mkRawNatLit (2^160))) installed) fun _ => known
+  let sized (data : Expr) := equation (mkConst `Nat) (mkApp2 (mkConst `List.length [0]) (mkConst `Nat) data) (mkRawNatLit (32*immutables))
+  let expected := if let some (_, facets) := bundle then
+      if immutables == 0 then split facets none else all `data words fun data => all `size (sized data) fun _ => split facets data
+    else if immutables == 0 then
       all `cd call fun cd => all `pre own fun pre => runs cd pre runtime (mkApp2 (mkConst entry) cd pre)
     else
       -- The account's own code is the checked bytes, any image and its words.
       all `data words fun data =>
-      all `size (equation (mkConst `Nat) (mkApp2 (mkConst `List.length [0]) (mkConst `Nat) data)
-        (mkRawNatLit (32*immutables))) fun _ =>
+      all `size (sized data) fun _ =>
       all `cd call fun cd => all `pre own fun pre =>
         let self := mkApp2 (mkConst `Nat.mod) (mkApp (mkConst `Tarn.Tx.TxCall.self) cd) (mkRawNatLit (2^160))
-        let chain := mkApp (mkConst `Tarn.Call.chain) (mkApp (mkConst `Tarn.Tx.TxCall.toCall) cd)
         let installed := append runtime data
-        all `own (equation words (mkApp2 (mkConst `Tarn.Chain.codeAt) chain self) installed) fun _ =>
+        all `own (codeIs cd self installed) fun _ =>
           runs cd pre installed (mkApp2 (mkConst entry) cd pre)
   unless thm.levelParams.isEmpty && equal thm.type expected do
-    stop "compiled Tx theorem has the wrong kernel type"
-  let deps := Apart.axiomsOf compiled `Verified.bytecode
+    stop s!"compiled {if bundle.isSome then "theorem of the router and its facets" else "Tx theorem"} has the wrong kernel type"
+  let deps := Apart.axiomsOf compiled claimed
   unless deps.all (fun n => n == `propext || n == `Quot.sound) do
     stop s!"unexpected Tx proof dependencies {deps}"
-  IO.println s!"Verified.bytecode Tx kernel type checked {deps.toList}"
+  IO.println s!"{claimed} Tx kernel type checked {deps.toList}"
   IO.println s!"Tx statement {(Json.mkObj [("image", toJson tail), ("immutables", toJson immutables)]).compress}"
   let some (create,size,prologue) := creation | return
   -- The runtime's own bytes stand between the prologue and any arguments.
@@ -313,6 +404,14 @@ def claim (compiled : Environment) (main : Array ModuleIdx) (entry : Name)
   let createType := all `image words fun _ => all `args words fun _ => txType
   unless fn.levelParams.isEmpty && equal fn.type createType do
     stop "expected a constructor over its image and arguments"
+  let create ← match bundle with
+    | none => pure create
+    | some (space, facets) => do
+      let some guarded := guarded compiled fn (facets.map fun (at_, hash, _) => (at_, hash))
+        | stop "the constructor of a router has to come from tx_constructor"
+      unless (compiled.find? (space ++ `create)).any (·.levelParams.isEmpty) && equal (mkConst (space ++ `create)) guarded do
+        stop s!"{space ++ `create} is not the constructor of Main after a test of each facet"
+      pure (space ++ `create)
   let some (.thmInfo thm) := compiled.find? `Created.bytecode
     | stop "missing compiled Created.bytecode"
   let init := mkApp2 (mkConst `Tarn.bytesOf) (mkRawNatLit size) (mkRawNatLit prologue)
@@ -519,38 +618,6 @@ def indexed? (emit : Expr) (tuples : List (Option Struct)) : Option (List Bool) 
     | none => [(i,none)])
   return flags
 
-/-- The types and the names of a constructor's arguments, where `create` is
-    what `tx_constructor` writes: it refuses value, takes the words in order,
-    passes them to one function and deploys the image. Nothing for any other. -/
-def arguments? (env : Environment) (create : DefinitionVal) : Option (Array (String × String)) := do
-  let .lam _ _ (.lam _ _ body _) _ := create.value | none
-  guard (body.isAppOfArity `Tarn.Tx.Constructor.unpaid 1)
-  let mut e := body.appArg!
-  let mut types := #[]
-  repeat
-    let some type := [(`Tarn.Tx.Constructor.word, "uint256"), (`Tarn.Tx.Constructor.addr, "address"),
-      (`Tarn.Tx.Constructor.flag, "bool")].lookup e.getAppFn.constName | break
-    guard (e.getAppNumArgs == 3 && e.getArg! 0 == .bvar types.size && (e.getArg! 1).nat? == some types.size)
-    let .lam _ _ rest _ := e.appArg! | none
-    types := types.push type
-    e := rest
-  let n := types.size
-  guard (e.isAppOfArity ``Bind.bind 6)
-  let call := e.getArg! 4
-  let .const construct _ := call.getAppFn | none
-  guard (call.getAppArgs == (Array.range n).map fun i => .bvar (n-1-i))
-  -- The continuation is `deploy image`, or `fun _ => deploy image []`.
-  let image (e : Expr) (i : Nat) := e.getAppFn.isConstOf `Tarn.Tx.deploy && e.getArg! 0 == .bvar i
-  match e.appArg! with
-  | .lam _ _ b _ => guard (b.getAppNumArgs == 2 && image b (n+2) && b.appArg!.isAppOf ``List.nil)
-  | f => guard (f.getAppNumArgs == 1 && image f (n+1))
-  let mut type := (← env.find? construct).type
-  let mut names := #[]
-  while type.isForall do
-    names := names.push (match type.bindingName!.eraseMacroScopes with | .str _ s => s | _ => "")
-    type := type.bindingBody!
-  guard (names.size == n)
-  return types.zip names
 
 /-- What a Solidity interface of `entry` declares beyond the report of `abi`:
     the methods of its own table with their mutability, the events and errors
@@ -606,7 +673,7 @@ def solidity (env : Environment) (modules : Array ModuleIdx) (entry : Name) (cre
 
 /-- Report on `target` as Main gives it, reading Main from `root`. An export
     also needs what `solidity` says, and with `locked` what `lock` does. -/
-def main (root target : Name) (claimed : Option (Nat × Nat × Nat × (Nat × Nat) × Option (Name × Nat × Nat)))
+def main (root target : Name) (claimed : Option (Nat × Nat × Nat × (Nat × Nat) × Option (Name × Nat × Nat) × Option Bundle))
     (exported locked := false) : IO Unit := do
   let env ← load root
   let names (modules : Array ModuleIdx) := modules.map (env.header.moduleNames[·.toNat]!)
@@ -614,16 +681,16 @@ def main (root target : Name) (claimed : Option (Nat × Nat × Nat × (Nat × Na
   let within ← closure env root
   -- Kernel expressions refer to declarations by name. Require the actual
   -- entry and model imports before interpreting those names in Statements.
-  if claimed.isSome then
-    for n in [`Main, `Tarn.Tx.Run, `Tarn.Tx.Tree, `Tarn.Lang, `Tarn.Machine] do
+  if let some (_,_,_,_,_,bundle) := claimed then
+    for n in [`Main, `Tarn.Tx.Run, `Tarn.Tx.Tree, `Tarn.Lang, `Tarn.Machine] ++ (if bundle.isSome then [`Tarn.Tx.Bundle] else []) do
       unless (env.getModuleIdx? n).any within.contains do stop s!"Statements must import {n}"
   let modules ← closure env `Main
   imports `Main (names modules)
   abi env modules target
-  if let some (length,bytes,immutables,embedded,creation) := claimed then
+  if let some (length,bytes,immutables,embedded,creation,bundle) := claimed then
     imports root (names within)
     replays env root within modules
-    claim env modules target length bytes immutables embedded creation
+    claim env modules target length bytes immutables embedded creation bundle
     if exported then solidity env modules target (creation.map (·.1))
     if locked then lock env modules
   -- Last, since nothing above may depend on an instance of the project.

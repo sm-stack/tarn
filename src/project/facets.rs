@@ -19,8 +19,6 @@ pub const STUB: usize = 12;
 /// The facets of the last build, if it had to make any.
 pub const BUILT: &str = "../out/facets.json";
 
-pub const ALONE: &str = "There is no Solidity export, audit or deployment of a contract with facets yet.";
-
 /// What a deployed code may have. A test gives less, so that a small contract
 /// is over it.
 pub fn limit() -> usize {
@@ -43,9 +41,24 @@ pub fn built() -> bool {
     Path::new(BUILT).exists()
 }
 
-/// For what takes the runtime alone for the contract.
-pub fn refuse() -> Result<()> {
-    if built() { Err(format!("the last build is a router and facets. {ALONE}").into()) } else { Ok(()) }
+/// For `--ethlib`, which knows a theorem about one code. `found` is whether the
+/// last build has more.
+pub fn refuse(found: bool) -> Result<()> {
+    if found {
+        return Err("--ethlib does not take a contract that is a router and facets: the bridge has no rule for a router's DELEGATECALL yet. 'tarn audit' without --ethlib checks and replays the proof of all its codes".into());
+    }
+    Ok(())
+}
+
+/// The facets that the last build says it has, if it had to make any: the
+/// address of each and its code.
+pub fn read() -> Result<Option<Vec<(String, Vec<u8>)>>> {
+    if !built() { return Ok(None); }
+    let list: Vec<Facet> = serde_json::from_str(&fs::read_to_string(BUILT)?).map_err(|e| format!("{BUILT}: {e}"))?;
+    list.into_iter().enumerate().map(|(i, facet)| {
+        if facet.code != format!("Facet{i}.hex") { return Err(format!("{BUILT} names {} for facet {i}", facet.code).into()); }
+        Ok((facet.address, super::audit::input(&format!("../out/{}", facet.code))?))
+    }).collect::<Result<_>>().map(Some)
 }
 
 /// Forget the facets of the build before, whose modules are in the module
@@ -162,6 +175,13 @@ pub fn method(said: &str) -> std::result::Result<Method, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_refinement_for_ethlib_is_refused_for_a_router() {
+        assert!(refuse(false).is_ok());
+        let why = refuse(true).unwrap_err().to_string();
+        assert!(why.contains("--ethlib does not take a contract that is a router and facets") && why.contains("'tarn audit' without --ethlib"), "{why}");
+    }
 
     fn methods(steps: &[usize]) -> Vec<Method> {
         steps.iter().enumerate().map(|(i, &steps)| Method { selector: i as u32, steps, like: i as u32, stays: None }).collect()

@@ -5,7 +5,11 @@
    `tarn` says which methods leave (`facets.rs`). A facet lies at the address
    that CREATE2 gives its code, and that code reads the immutable words after
    the router's. So the router comes first with other addresses of the same
-   length, then the facets, and then the router with theirs. -/
+   length, then the facets, and then the router with theirs.
+
+   A call of an account without code succeeds and does nothing. So the router
+   is made by a constructor that asks each facet for the hash of its code before
+   it does what the constructor of the source does. -/
 import Main
 import Tarn.Tx.Splitting
 import Tarn.Tx.Segments
@@ -25,6 +29,63 @@ open Lean Elab Term in
 elab "words_of% " f:ident : term => do
   let name ← realizeGlobalConstNoOverloadWithInfo f
   return toExpr (← runWords (name ++ `stdCore))
+
+open Lean Meta in
+/-- `body` and the definitions of the project that it uses, which the reader
+    opens by themselves in the module that has them and nowhere else. -/
+def opened (body : Name) : MetaM (List Name) := do
+  let env ← getEnv
+  let known := Tarn.Tx.accessors.getState env
+  let mut (pending,seen,found) := ([body],({body} : NameSet),#[])
+  while !pending.isEmpty do
+    let c := pending.head!
+    pending := pending.tail!
+    let .defnInfo info ← getConstInfo c | continue
+    let some i := env.getModuleIdxFor? c | continue
+    if [`Init,`Std,`Lean,`Tarn].contains env.header.moduleNames[i.toNat]!.getRoot then continue
+    if c.isInternalDetail || (← isInstance c) || (← isProjectionFn c) || (← isMatcher c) || isAuxRecursor env c || isNoConfusion env c ||
+      info.type.getForallBody.isSort || (← isRecursiveDefinition c) then continue
+    if isPrivateName c then throwError "the constructor of a contract with facets is read in another module, where the private {c} has no name"
+    unless known.contains c do found := found.push c
+    for d in info.value.getUsedConstants do
+      unless seen.contains d do (seen,pending) := (seen.insert d,d :: pending)
+  return found.toList
+
+open Lean Meta Elab Term in
+/-- The body that `tx_constructor` gave the constructor, what the reader has to
+    open for it, the types of its arguments and that of its result. `none` if the
+    project has no constructor. -/
+elab "construct_of% " s:str : term => do
+  if s.getString.isEmpty then return toExpr (none : Option (String × List String × List String × String))
+  let name ← realizeGlobalConstNoOverloadWithInfo (mkIdent s.getString.toName)
+  let wrong {α} : TermElabM α := throwError "the constructor {name} of a contract with facets has to come from tx_constructor"
+  let .defnInfo d ← getConstInfo name | wrong
+  -- `unpaid`, then each word, then the body and the deployment.
+  let mut e := d.value.getLambdaBody
+  unless e.isAppOfArity ``Tarn.Tx.Constructor.unpaid 1 do wrong
+  e := e.appArg!
+  while [``Tarn.Tx.Constructor.word,``Tarn.Tx.Constructor.addr,``Tarn.Tx.Constructor.flag].any (e.isAppOfArity · 3) do
+    e := e.appArg!.getLambdaBody
+  unless e.isAppOfArity ``Bind.bind 6 do wrong
+  let .const body _ := (e.getArg! 4).getAppFn | wrong
+  let (types,result) ← forallTelescope (← getConstInfo body).type fun xs r => do
+    let types ← xs.toList.mapM fun x => do
+      let t ← inferType x
+      if ← isDefEq t (mkConst ``Tarn.U256) then return "Tarn.U256"
+      if ← isDefEq t (mkConst ``Tarn.Address) then return "Tarn.Address"
+      return "Bool"
+    return (types,if ← isDefEq r.appArg! (mkConst ``Unit) then "Unit" else "(List Nat)")
+  return toExpr (some (s!"_root_.{body}",(← opened body).map (s!"_root_.{·}"),types,result))
+
+/-- That constructor with a test of each facet before its body. `pins` has the
+    address of each and the hash of its code. -/
+def guardText (space body : String) (opened types : List String) (result : String) (pins : List (Nat × Nat)) : String :=
+  let args := types.mapIdx fun i t => (s!"a{i}",t)
+  let tests := pins.map fun (at_,hash) =>
+    s!"  codeHash {Split.address at_} >>= fun h =>\n  Tarn.Core.req (decide (h = {Split.hexOf 32 hash})) [] >>= fun _ =>\n"
+  s!"namespace {space}\n\n/-- What the constructor of the source does, if each facet has its code. The\n    numbers are `EXTCODEHASH` of each address: `tarn audit` hashes the codes. -/\n" ++
+  s!"def construct{String.join (args.map fun (a,t) => s!" ({a} : {t})")} : Tx {result} :=\n{String.join tests}  {" ".intercalate (body :: args.map (·.1))}\n\n" ++
+  String.join (opened.map (s!"tx_inline {·}\n")) ++ s!"tx_constructor create := construct\n\nend {space}\n"
 
 def source := "_root_.@ENTRY@"
 
@@ -65,6 +126,7 @@ structure Facet where
   code : List Nat
   runtime : List Nat
   address : Nat
+  hash : Nat
 
 def run (args : List String) : IO Unit := do
   let cmd :: whole :: room :: limit :: options := args | throw (.userError "expected the optimizer command, two sizes and a limit")
@@ -127,8 +189,9 @@ def run (args : List String) : IO Unit := do
       let runtime := Tarn.EVM.mark (code.length/256) (code.length%256) code 0 0
       IO.FS.writeFile s!"../out/{name}.runtime.hex" (hex runtime)
       let said ← ask cmd ["__create2",s!"../out/{name}.runtime.hex"]
-      let address := (Tarn.Kernel.Gen.fromHex ((said.drop 2).toString.toLower)).foldl (256 * · + ·) 0
-      facets := facets.push {takes := held.takes, cut, held, code, runtime, address}
+      let [address,hash] := (said.splitOn " ").map fun x => (Tarn.Kernel.Gen.fromHex ((x.drop 2).toString.toLower)).foldl (256 * · + ·) 0
+        | throw (.userError s!"an address and a hash: {said}")
+      facets := facets.push {takes := held.takes, cut, held, code, runtime, address, hash}
       todo := rest
     takes := facets.toList.map (·.takes)
     let (cut,routed) ← IO.ofExcept (router (facets.toList.map fun f => (f.address,f.takes)))
@@ -143,8 +206,9 @@ def run (args : List String) : IO Unit := do
   let to := facets.toList.map fun f => (f.address,f.takes)
   IO.ofExcept (cut.routes routed entry to)
   let opens := "open Tarn hiding dispatch\nopen Tarn.Tx Tarn.Tx.DAG\nopen Tarn.EVM (Runs RunsBundle)\n\n"
-  let head (what : String) (imports : List String) :=
-    s!"/- Generated by tarn build. Do not edit.\n   {what} -/\n" ++ String.join (imports.map fun x => s!"import {x}\n") ++ opens
+  let plain (what : String) (imports : List String) :=
+    s!"/- Generated by tarn build. Do not edit.\n   {what} -/\n" ++ String.join (imports.map fun x => s!"import {x}\n")
+  let head (what : String) (imports : List String) := plain what imports ++ opens
   emitEntry "Witness" "Witness" cut.entry image.length "@NAMESPACE@"
   IO.FS.writeFile "../out/Router.lean" (head "What the router does, in the terms of the reader." ["Main","Tarn.Tx.Split"] ++
     Split.sourceText (pre ++ "Router") cut form)
@@ -159,9 +223,17 @@ def run (args : List String) : IO Unit := do
       Split.codeText (pre ++ name) (pre ++ name) f.cut ++
       Split.takesText f.cut f.held source first (form.image.getD "[]") base words f.code f.runtime ++ s!"/-- Where the router looks for it. -/\ndef address : Nat := {Split.address f.address}\nend {pre ++ name}\n")
     IO.println s!"  [facets] {name} at {Split.address f.address}, {f.runtime.length} B: {", ".intercalate (f.takes.map fun s => Split.hexOf 4 s)}"
-  IO.FS.writeFile "../out/Bundled.lean" (head "The code of the router, and that it and its facets do what the source says."
+  -- One module with nothing in it but imports: an audit replays each of the
+  -- others in a process of its own, which takes all below its name along.
+  let made := construct_of% "@CREATE@"
+  IO.FS.writeFile "../out/Bundled.lean" (plain "All of the router and its facets."
+    (s!"{pre}Theorem" :: if made.isSome then [s!"{pre}Constructor"] else []))
+  IO.FS.writeFile "../out/Theorem.lean" (head "The code of the router, and that it and its facets do what the source says."
       (["Main",pre ++ "Router","@WITNESS@"] ++ (List.range facets.size).map (s!"{pre}Facet{·}") ++ ["Tarn.Tx.Segments"]) ++
     Split.bundleText "@SPACE@" "@NAMESPACE@" cut routed source form base (facets.toList.mapIdx fun i f => (s!"{pre}Facet{i}",f.address,f.takes)))
+  if let some (body,opened,types,result) := made then
+    IO.FS.writeFile "../out/Constructor.lean" (plain "The constructor of the router, which wants each facet to be there first." ["Main","Tarn.Tx.Constructor"] ++
+      "open Tarn.Tx\n\n" ++ guardText "@SPACE@" body opened types result (facets.toList.map fun f => (f.address,f.hash)))
   IO.println s!"  [facets] the router, {size} B: {n - gone} of {n} methods"
   for f in facets, i in [0:facets.size] do
     IO.FS.writeFile s!"../out/Facet{i}.hex" (hex f.runtime)

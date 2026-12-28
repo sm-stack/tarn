@@ -9,6 +9,7 @@ use std::{env, fs, path::Path, process::Command};
 mod costs;
 #[path = "../regression/budget.rs"]
 mod budget;
+mod bundled;
 mod faults;
 mod lifecycle;
 mod security;

@@ -98,6 +98,11 @@ impl Own {
         self.files.contains_key(name)
     }
 
+    /// The module `name` and those whose names begin with it.
+    pub(super) fn under(&self, name: &str) -> Vec<String> {
+        self.files.keys().filter(|own| own.strip_prefix(name).is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))).cloned().collect()
+    }
+
     pub(super) fn reaches(&self, roots: &[&str], modules: &[String]) -> bool {
         self.reached(roots).keys().any(|name| modules.iter().any(|module| module == name))
     }

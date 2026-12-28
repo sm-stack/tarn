@@ -155,6 +155,34 @@ fn a_router_with_facets_does_what_the_one_code_does() {
     assert!(returns >= 20 && reverts >= 16, "{returns} {reverts}");
 }
 
+/// Without a facet the router would answer for its methods with nothing and
+/// success. So its constructor reverts until each is there, and no other code
+/// at the address counts.
+#[test]
+#[ignore = "needs the builds of make -C tests/facets"]
+fn the_constructor_reverts_until_each_facet_has_its_code() {
+    let init = [load_code(&out("Creation.hex")), words()].concat();
+    for fork in [SpecId::OSAKA, SpecId::AMSTERDAM] {
+        // Arrange
+        let mut world = world(&[0], false, fork);
+        let make = |world: &mut World| world.transact_to(TxKind::Create, OWNER, n(0), &init).0;
+        let refused = |world: &mut World| matches!(make(world), ExecutionResult::Revert { output, .. } if output.is_empty());
+
+        // Act and assert: none, all but the last, and the last with other code.
+        assert!(refused(&mut world), "{fork:?}: no facet");
+        let facets = facets();
+        let (last, first) = facets.split_last().unwrap();
+        for (at, code) in first {
+            assert_eq!(world.create(&[0; 32], &init_code(code)).unwrap().at, *at);
+            assert!(refused(&mut world), "{fork:?}: a facet is missing");
+        }
+        world.deploy(last.0, &[&last.1[..], &[0]].concat());
+        assert!(refused(&mut world), "{fork:?}: another code at the address of a facet");
+        world.deploy(last.0, &last.1);
+        assert!(matches!(make(&mut world), ExecutionResult::Success { .. }), "{fork:?}");
+    }
+}
+
 /// The constructor deploys the router with its words, and the facets read
 /// them there.
 #[test]
