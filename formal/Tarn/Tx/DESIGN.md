@@ -503,8 +503,10 @@ A callee that halts answers no data, as one that reverts with none, and only a
 static frame lets a source tell where a halt comes from. So a facet puts a byte
 before the data of each revert and the router takes it off (`facet_runs` in
 [Facet](Facet.lean)). The theorem needs `TxCall.Padded`: calldata of bytes, zero
-past its end, since the router's copy has no other. SELFDESTRUCT in a facet, and a
-router that goes on after a facet failed, have no closed reading.
+past its end, since the router's copy has no other. SELFDESTRUCT in a
+facet has no closed reading, and neither has a router that goes on after any
+failed reply. A facet that runs out of gas or past the depth gives one too, which
+its tree does not show, so the frame then fails and never ends in another way.
 [Test/Tx/Bundle](../../Test/Tx/Bundle.lean) has both sides, and revm runs its lines.
 The bridge to EthLib does not read `RunsBundle`.
 

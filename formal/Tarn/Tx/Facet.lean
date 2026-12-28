@@ -45,7 +45,7 @@ theorem Enters.asks {cd : TxCall} {code : List Nat} {m : State} {r : Run} {n add
     (∃ f, r = .ask (.delegate addr gas input) s f ∧ ∀ a, Enters cd code (k a) (f a)) ∨
     (gas = W - 1 ∧ Precompile.ofAddr addr = none ∧ cd.chain.codeAt addr ≠ [] ∧ ∃ callee f,
       Enters (cd.delegated input) (cd.chain.codeAt addr) (start s) callee ∧
-      (∀ a, Enters cd code (k a) (f a)) ∧ callee.Graft s f r) := by
+      (∀ a, Enters cd code (k a) (f a)) ∧ (∀ d, (f (.failed d)).Fails) ∧ callee.Graft s f r) := by
   have same {j x} (g : segment cd code j m = some x) : x = .ask (.delegate addr gas input) s k := by
     have h := segment_more n j cd code _ _ e
     have g := segment_more j n cd code _ _ g
@@ -54,8 +54,8 @@ theorem Enters.asks {cd : TxCall} {code : List Nat} {m : State} {r : Run} {n add
   cases h with
   | done _ g => cases same g
   | ask _ _ g next => cases same g; exact .inl ⟨_,rfl,next⟩
-  | enter _ _ g plain known runs next graft =>
-    cases same g; exact .inr ⟨rfl,plain,known,_,_,runs,next,graft⟩
+  | enter _ _ g plain known runs next fails graft =>
+    cases same g; exact .inr ⟨rfl,plain,known,_,_,runs,next,fails,graft⟩
 
 /-! ### What a frame can end with -/
 
@@ -179,6 +179,11 @@ def handed (own : Own) : Reply → Run
   | .failed d => unmarked d
   | .ok d st added => output (replyBytes d) (own.afterCall st added)
 
+/-- It fails after every failed reply, out of gas or past the depth too. -/
+theorem handed_fails (own : Own) (d : List Nat) : (handed own (.failed d)).Fails := by
+  simp only [handed,unmarked]
+  split <;> trivial
+
 private theorem bytes_same {d : List Nat} (h : ∀ b ∈ d, b < 256) : d.map (· % 256) = d :=
   (List.map_congr_left fun b m => Nat.mod_eq_of_lt (h b m)).trans (List.map_id d)
 
@@ -230,9 +235,9 @@ theorem graft_marked {own : Own} {byte : Nat} : ∀ {t : Run} {ls : List Log}, o
     simp only [Run.marked,Run.Graft,handed]
     rw [heard (before.trans logs),replyBytes_same short bytes,output,ite_eq_right odd]
   | .reverts d, _, _, _, ⟨short,bytes⟩, _ =>
-    ⟨(unmarked_cons short fun b m => bytes b (.tail _ m)).symm,trivial⟩
+    (unmarked_cons short fun b m => bytes b (.tail _ m)).symm
   | .destroys .., _, _, stays, _, _ => stays.elim
-  | .halts, _, _, _, _, _ => ⟨unmarked_nil.symm,trivial⟩
+  | .halts, _, _, _, _, _ => unmarked_nil.symm
   | .ask _ _ k, _, before, stays, shaped, logs =>
     ⟨k,rfl,fun a => graft_marked (before.trans logs.1) (stays a) (shaped a) (logs.2 a)⟩
 
@@ -246,7 +251,7 @@ theorem facet_runs {cd : TxCall} {pre : Own} {router facet : List Nat} {addr byt
     (runs : Runs cd pre facet (source.marked byte)) (stays : source.Stays) :
     RunsBundle cd pre router source := by
   obtain ⟨n,k,h,next⟩ := enters
-  refine .enter n k h plain (held ▸ code) (callee := source.marked byte) ?_ (fun a => (next a).enters) ?_
+  refine .enter n k h plain (held ▸ code) (callee := source.marked byte) ?_ (fun a => (next a).enters) (handed_fails pre) ?_
   · rw [delegated_self real,held]; exact EVM.From.enters runs
   · exact graft_marked (List.prefix_refl _) stays (EVM.From.shaped (m := start pre) (List.forall_mem_nil _) runs)
       (From.keepsLogs runs _ (List.prefix_refl _))

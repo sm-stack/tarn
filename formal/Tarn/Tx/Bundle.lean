@@ -11,10 +11,13 @@
    a question. So does a closed one if the tree has it as a question.
 
    As for a closed STATICCALL, a callee that runs out of gas and the limit of
-   1024 calls are outside the model. A DELEGATECALL has no closed reading where
-   - the callee ends in SELFDESTRUCT: no tree says what its caller does next;
-   - the callee fails and the caller does not. The chain then undid what the
-     callee asked for, which the tree of one frame has no way to say.
+   1024 calls are outside the model. No tree of the callee shows them, so the
+   caller has to fail after every failed reply, one that the callee's tree has
+   or not: where the model does not follow the chain, the frame fails. A
+   DELEGATECALL has no closed reading where
+   - the caller goes on after a failed reply. The chain then also undid what
+     the callee asked for, which the tree of one frame has no way to say;
+   - the callee ends in SELFDESTRUCT: no tree says what its caller does next.
 
    Definitions only: the proofs are in Facet. -/
 import Tarn.Machine
@@ -38,13 +41,13 @@ def Run.Fails : Run → Prop
 
 /-- `whole` is the callee's tree with the caller's `next` at its ends. The
     callee starts with the caller's account in state `own` and hands it back as
-    it leaves it. If it fails, the caller goes on with `own`. A callee that
-    halts took all of its gas along and answers no data. -/
+    it leaves it. A callee that halts took all of its gas along and answers no
+    data. -/
 def Run.Graft (own : Own) (next : Reply → Run) : (callee whole : Run) → Prop
   | .pure ws s, r => r = next (.ok (ws.flatMap wordBytes) s.store (s.logs.drop own.logs.length))
   | .raw d s, r => r = next (.ok d s.store (s.logs.drop own.logs.length))
-  | .reverts d, r => r = next (.failed d) ∧ r.Fails
-  | .halts, r => r = next (.failed []) ∧ r.Fails
+  | .reverts d, r => r = next (.failed d)
+  | .halts, r => r = next (.failed [])
   | .destroys .., _ => False
   | .ask q s k, r => ∃ k', r = .ask q s k' ∧ ∀ a, Graft own next (k a) (k' a)
 
@@ -63,7 +66,7 @@ inductive Enters : TxCall → List Nat → State → Run → Prop
       (h : segment cd code fuel m = some (.ask (.delegate addr (W - 1) input) s k))
       (plain : Precompile.ofAddr addr = none) (known : cd.chain.codeAt addr ≠ [])
       (runs : Enters (cd.delegated input) (cd.chain.codeAt addr) (start s) callee)
-      (next : ∀ a, Enters cd code (k a) (f a))
+      (next : ∀ a, Enters cd code (k a) (f a)) (fails : ∀ d, (f (.failed d)).Fails)
       (graft : callee.Graft s f r) : Enters cd code m r
 
 /-- `Runs` for a contract with facets: called as `cd` with its account in

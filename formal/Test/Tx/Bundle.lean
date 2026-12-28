@@ -36,40 +36,67 @@ def rows (text : String) : List (List String) :=
   ((text.splitOn "\n").filter fun l => l ≠ "" && !l.startsWith "#").map (·.splitOn " ")
 
 def block : BlockCtx := ⟨0,0,1,0,0,0,0,0xabc,0,0,fun _ => 0,fun _ => 0,0⟩
+/-- 0x4000 returns its CALLER. A call that is not static brings 7 wei. -/
 def call (static : Bool) (facet : List Nat) : TxCall where
   data := fun i => if static then 0 else [1,2,3].getD i 0
   size := if static then 0 else 3
-  value := 0
-  chain := { hash := fun _ => 0, precompile := fun _ _ => none, codeAt := fun a => if a = 0x3000 then facet else [] }
+  value := if static then 0 else 7
+  chain := { hash := fun _ => 0, precompile := fun _ _ => none, codeAt := fun a =>
+    if a = 0x3000 then facet else if a = 0x4000 then hex "335f5260205ff3" else [] }
   caller := if static then 0x1000 else 0xabc
   static := static
   self := 0x2000
   blockCtx := block
 
-/-- What `Enters` says of a router and a facet that asks nothing, computed. -/
-def outcome (cd : TxCall) : Option (String × List Nat) := do
-  let .ask (.delegate a g i) s k ← segment cd router 100 (start EVM.blank) | none
-  if a ≠ 0x3000 ∨ g ≠ W-1 then none
-  let .done r ← segment (cd.delegated i) (cd.chain.codeAt a) 100 (start s) | none
-  let reply ← match r with
-    | .pure ws s' => some (.ok (ws.flatMap wordBytes) s'.store (s'.logs.drop s.logs.length))
-    | .raw d s' => some (.ok d s'.store (s'.logs.drop s.logs.length))
-    | .reverts d => some (.failed d)
-    | .halts => some (.failed [])
-    | _ => none
-  match ← segment cd router 100 (k reply) with
-  | .done (.pure ws _) => some ("return",ws.flatMap wordBytes)
-  | .done (.raw d _) => some ("return",d)
-  | .done (.reverts d) => some ("revert",d)
-  | .done .halts => some ("halt",[])
+/-- Hands the call on as `router` does, and returns its own slot 0 after it. -/
+def reader : List Nat := hex "5f5f365f6130005f19f46010575f5ffd5b5f545f5260205ff3"
+
+def reply (own : Own) : Run → Option Reply
+  | .pure ws s => some (.ok (ws.flatMap wordBytes) s.store (s.logs.drop own.logs.length))
+  | .raw d s => some (.ok d s.store (s.logs.drop own.logs.length))
+  | .reverts d => some (.failed d)
+  | .halts => some (.failed [])
   | _ => none
+
+/-- How a frame ends, computed as `Enters` has it. A CALL is a question, and
+    here the code at its address answers it. -/
+def drive : Nat → TxCall → List Nat → EVM.State → Option Run
+  | 0, _, _, _ => none
+  | n+1, cd, code, m => match segment cd code 100 m with
+    | some (.done r) => some r
+    | some (.ask (.delegate a g i) s k) =>
+      if g ≠ W-1 ∨ cd.chain.codeAt a = [] then none else
+      ((drive n (cd.delegated i) (cd.chain.codeAt a) (start s)).bind (reply s)).bind fun r => drive n cd code (k r)
+    | some (.ask (.call a v _ i) s k) =>
+      let child := { cd.delegated i with caller := cd.self, self := a, value := v }
+      match (drive n child (cd.chain.codeAt a) (start EVM.blank)).bind (reply EVM.blank) with
+      | some (.ok d _ _) => drive n cd code (k (.ok d s.store []))
+      | _ => none
+    | _ => none
+
+/-- The ending, its bytes, and the topics and data of its logs. -/
+def seen (cd : TxCall) (code : List Nat) : Option (String × List Nat × List (List Nat × List Nat)) :=
+  let logs (s : Own) := s.logs.map fun l => (l.topics,l.data)
+  match drive 9 cd code (start ⟨⟨fun _ => 0,fun _ => 0,cd.value⟩,[]⟩) with
+  | some (.pure ws s) => some ("return",ws.flatMap wordBytes,logs s)
+  | some (.raw d s) => some ("return",d,logs s)
+  | some (.reverts d) => some ("revert",d,[])
+  | some .halts => some ("halt",[],[])
+  | _ => none
+
+def field (s : String) : List Nat := if s == "-" then [] else hex s
+/-- A log of one topic, which the router's account emits. -/
+def log (s : String) : List (List Nat × List Nat) := match s.splitOn "/" with
+  | ["2000",topic,data] => [([beNat (hex topic) 0],hex data)]
+  | _ => []
 
 def lines : List (List String) := rows (include_str "../../../evmrun/tests/machine/delegated.txt")
 
-#guard lines.length = 17
+#guard lines.length = 23
 #guard lines.all fun
-  | [_,frame,facet,ending,bytes] =>
-    outcome (call (frame == "static") (hex facet)) == some (ending,if bytes == "-" then [] else hex bytes)
+  | [_,frame,facet,ending,bytes,logged] =>
+    seen (call (frame == "static") (hex facet)) (if frame == "reads" then reader else router) ==
+      some (ending,field bytes,log logged)
   | _ => false
 
 end Revm
@@ -205,7 +232,7 @@ theorem only {cd : TxCall} {pre : Own} {r out : Run} (real : cd.Padded) (h : Run
     (∃ f, r = .ask (.delegate 0x3000 (W-1) (bytesAt cd.data 0 cd.size)) pre f) ∨ out.Graft pre (handed pre) r := by
   obtain ⟨_,ends⟩ := ends
   obtain ⟨_,k,e,next⟩ := router_runs real pre
-  rcases h.asks e with ⟨f,h,_⟩ | ⟨_,_,_,callee,f,runs,after,graft⟩
+  rcases h.asks e with ⟨f,h,_⟩ | ⟨_,_,_,callee,f,runs,after,_,graft⟩
   · exact .inl ⟨f,h⟩
   · rw [delegated_self real] at runs
     have same : f = handed pre := funext fun a => by
@@ -241,19 +268,19 @@ theorem refusal_reverts {cd : TxCall} (real : cd.Padded) (held : cd.chain.codeAt
 /-- Neither passes for the other, in a static frame or not. -/
 theorem refusal_is_no_halt {cd : TxCall} (real : cd.Padded) (held : cd.chain.codeAt 0x3000 = refuses) (pre : Own) :
     ¬ RunsBundle cd pre router .halts := fun h => by
-  rcases only (out := .reverts [1]) real h ⟨7,held ▸ rfl⟩ with ⟨_,h⟩ | ⟨h,_⟩
+  rcases only (out := .reverts [1]) real h ⟨7,held ▸ rfl⟩ with ⟨_,h⟩ | h
   · cases h
   · exact nomatch h.trans (unmarked_cons (by decide) nofun)
 theorem halt_is_no_refusal {cd : TxCall} (real : cd.Padded) (static : cd.static = true)
     (held : cd.chain.codeAt 0x3000 = writes) (pre : Own) : ¬ RunsBundle cd pre router (.reverts []) := fun h => by
-  rcases only (out := .halts) real h (held ▸ writes_halts static pre) with ⟨_,h⟩ | ⟨h,_⟩
+  rcases only (out := .halts) real h (held ▸ writes_halts static pre) with ⟨_,h⟩ | h
   · cases h
   · exact nomatch h.trans unmarked_nil
 
 /-- The mutant: a facet without the byte. Its revert comes out as a halt. -/
 theorem bare_is_no_refusal {cd : TxCall} (real : cd.Padded) (held : cd.chain.codeAt 0x3000 = bare) (pre : Own) :
     ¬ RunsBundle cd pre router (.reverts []) := fun h => by
-  rcases only (out := .reverts []) real h ⟨3,held ▸ rfl⟩ with ⟨_,h⟩ | ⟨h,_⟩
+  rcases only (out := .reverts []) real h ⟨3,held ▸ rfl⟩ with ⟨_,h⟩ | h
   · cases h
   · exact nomatch h.trans unmarked_nil
 
@@ -301,20 +328,31 @@ theorem destroyed {cd : TxCall} (real : cd.Padded) (static : cd.static = false)
     onward (m' := ⟨1,[cd.sender],fun _ => 0,pre,[]⟩) rfl ⟨1,by rw [segment,end_]; rfl⟩
   exact (only real h (held ▸ run)).resolve_right id
 
-/-- A caller that stops well after its facet failed: no closed tree. -/
-theorem goes_on {cd : TxCall} (held : cd.chain.codeAt 0x3000 = bare) (pre : Own) {r : Run}
-    (h : RunsBundle cd pre [0x5f,0x5f,0x5f,0x5f,0x61,0x30,0,0x5f,0x19,0xf4,0x00] r) :
+/-- DELEGATECALL of the facet and STOP: the success flag is not read. -/
+def ignores : List Nat := [0x5f,0x5f,0x5f,0x5f,0x61,0x30,0,0x5f,0x19,0xf4,0x00]
+
+/-- A caller that stops well after a failed reply has no closed tree, whatever
+    code the facet has: the facet may run out of gas, or not run at all. -/
+theorem goes_on (cd : TxCall) (pre : Own) {r : Run} (h : RunsBundle cd pre ignores r) :
     ∃ i f, r = .ask (.delegate 0x3000 (W-1) i) pre f := by
-  rcases h.asks (n := 8) rfl with ⟨f,h,_⟩ | ⟨_,_,_,callee,f,runs,after,graft⟩
+  rcases h.asks (n := 8) rfl with ⟨f,h,_⟩ | ⟨_,_,_,_,f,_,after,fails,_⟩
   · exact ⟨_,f,h⟩
-  · have runs : Enters _ (cd.chain.codeAt 0x3000) _ callee := runs
-    rw [held] at runs
-    have out := runs.ends (n := 3) (out := .reverts []) rfl
-    subst out
-    obtain ⟨rfl,fails⟩ := graft
-    have went := (after (.failed [])).ends (n := 1) (out := .pure [] pre) rfl
+  · have went := (after (.failed [])).ends (n := 1) (out := .pure [] pre) rfl
+    have fails := fails []
     rw [went] at fails
     exact fails.elim
+
+/-- The mutant: before a facet whose own tree succeeds, the router stops well
+    in the model. It would on the chain too if the facet had failed. -/
+theorem ignored_success {cd : TxCall} (static : cd.static = false) (held : cd.chain.codeAt 0x3000 = writes)
+    (pre : Own) : Runs cd pre (cd.chain.codeAt 0x3000) (.pure [] (pre.sstore 0 0)) ∧
+      ¬ RunsBundle cd pre ignores (.pure [] (pre.sstore 0 0)) := by
+  refine ⟨?_,fun h => by obtain ⟨_,_,h⟩ := goes_on cd pre h; cases h⟩
+  rw [held]
+  have write : EVM.step cd writes ⟨2,[0,0],fun _ => 0,pre,[]⟩ =
+      if cd.static then .exit (.done .halts) else .next ⟨3,[],fun _ => 0,pre.sstore 0 0,[]⟩ := rfl
+  rw [static] at write
+  exact onward rfl (onward (m' := ⟨2,[0,0],fun _ => 0,pre,[]⟩) rfl (onward write ⟨1,rfl⟩))
 
 /-! ### Axioms -/
 

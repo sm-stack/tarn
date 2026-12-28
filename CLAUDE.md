@@ -482,6 +482,10 @@ handler output. The EthLib layer retains its own assumptions.
   bundles require the stated `cd.chain.codeAt` equalities on each call.
   Main checks the hashes at deployment only. Do not add restrictions on
   calldata to make a proof pass. Each byte is read modulo 256 by `bytesAt`.
+  A theorem of a router and its facets (`RunsBundle`) is the one exception: it
+  assumes `cd.Padded`, calldata of bytes that is zero past its end, as every
+  real call has it. The router's copy is all that a facet reads. No theorem of
+  a single code takes that premise.
 
 - Each code of a bundle has a `copiesKnown` theorem in `Statements.lean`: an
   EXTCODECOPY in reach names a pinned account, since on any other the machine
