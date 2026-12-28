@@ -1149,8 +1149,9 @@ fn hinted(kernel: &Kernel, path: &str, name: &str, opt: &codegen::Options, share
 /// the checker needs: the kernel of words the code was laid out from, the
 /// fact each of its nodes stands for in the source, and the witness: per
 /// arithmetic instruction, in execution order, the node of that kernel it
-/// makes.
-fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Copies, placed: Option<&str>, first: &str, forms: &[(String, String)], hint: Option<&str>, gas: Option<&[codegen::Method]>) {
+/// makes. False, with nothing written, where a build for gas (`gas`) asked for
+/// the layouts for size and they are over the limit too.
+fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Copies, placed: Option<&str>, first: &str, forms: &[(String, String)], hint: Option<&str>, gas: Option<&[codegen::Method]>) -> bool {
     let text = read(path);
     let functions = parse_contract(&text);
     let pair_return = text.lines().any(|l| l == "PAIR_RETURN");
@@ -1166,7 +1167,8 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
     let single = functions.is_empty() && placed.is_none() && forms.is_empty() && hint.is_none();
     let share = Copies { simplify: share.simplify && single, ..share };
     if !functions.is_empty() {
-        return lean_contract(functions, outdir, name, opt, share);
+        lean_contract(functions, outdir, name, opt, share);
+        return true;
     }
     // Two forms of one kernel: with its functions called, and with each
     // written in place where it is called. Both are laid out, and the
@@ -1206,7 +1208,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
         write(format!("{outdir}/{name}.ir"), lowered.graph);
         write(format!("{outdir}/{name}.facts"), lowered.facts);
         write(format!("{outdir}/{name}.plan"), built.plan.join("\n") + "\n");
-        return;
+        return true;
     }
     if let Some(placed) = placed {
         let price = |built: &Option<(codegen::Structured, tarn::words::Words)>| built.as_ref().map(|(built, _)| cost(built.gas, built.linked().len(), opt));
@@ -1243,7 +1245,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
         write(format!("{outdir}/{name}.ir"), lowered.graph);
         write(format!("{outdir}/{name}.facts"), lowered.facts);
         write(format!("{outdir}/{name}.plan"), built.plan.join("\n") + "\n");
-        return;
+        return true;
     }
     let mut source = given_graph(path);
     let ordered = source.graph.nodes.iter().any(|n| matches!(n, tarn::graph::FNode::Effect(..)));
@@ -1386,7 +1388,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
         // Layouts are compared as they are: the copies that are left are of
         // the best one.
         let again = |opt: codegen::Options, gas: Option<&[codegen::Method]>| lean(path, outdir, name, &opt, share, placed, first, forms, hint, gas);
-        let (before, limit) = (built.linked().len(), fit_limit(opt));
+        let (before, mut limit) = (built.linked().len(), fit_limit(opt));
         let over = opt.over || ordered && limit > 0 && before > limit;
         let mut outlined = match if ordered { share_code(&mut built, opt, None) } else { Ok(Fitted::AsItIs) } {
             Ok(Fitted::AsItIs) => None,
@@ -1394,12 +1396,23 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
             // Layouts for size are the last resort: every method pays for one.
             Ok(Fitted::TooLarge(least)) if !opt.small => {
                 println!("  [fit] {} B with all shared, over the limit of {limit} B: again from the layouts for size", least.bytes);
-                return again(codegen::Options { small: true, over, ..*opt }, Some(&built.methods));
+                let rewrite = std::path::Path::new(&sidecar).exists().then(|| read(&sidecar));
+                if again(codegen::Options { small: true, over, ..*opt }, Some(&built.methods)) { return true; }
+                // No search knows the limit, so one without it would only
+                // give this layout again.
+                match rewrite { Some(text) => write(&sidecar, text), None => remove(&sidecar) }
+                limit = 0;
+                match share_code(&mut built, &codegen::Options { fit: 0, ..*opt }, None) {
+                    Ok(Fitted::Shared(done)) => Some(done),
+                    Ok(_) => None,
+                    Err(why) => unshared(why),
+                }
             }
             Ok(Fitted::TooLarge(least)) => {
                 println!("  [fit] {} B at the least, over the limit of {limit} B: this is the build for gas", least.bytes);
                 too_large_note(&built, before, &least).iter().for_each(|line| println!("  [fit] {line}"));
-                return again(codegen::Options { small: false, fit: 0, over, ..*opt }, None);
+                // A build for gas asked for this one and still has its layout.
+                return gas.is_none() && again(codegen::Options { small: false, fit: 0, over, ..*opt }, None);
             }
             Err(why) => unshared(why),
         };
@@ -1435,7 +1448,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
                     ("plan", built.plan.join("\n") + "\n"), ("gas", built.model())] {
                 write(format!("{outdir}/{name}.{ext}"), text);
             }
-            return;
+            return true;
         }
         if opt.hot && !opt.allow_oversize && code.len() > tarn::pack::CODE_LIMIT {
             refuse_layout("EIP-170", format!("hot layout exceeds EIP-170 ({} bytes)", code.len()))
@@ -1481,6 +1494,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
         write(format!("{outdir}/{}.{}", build.file, build.guide.0), build.guide.1);
         write(format!("{outdir}/{}.gas", build.file), build.model);
     }
+    true
 }
 
 /// The kernel as a stack fragment, with a Yul object around it.
@@ -2092,7 +2106,7 @@ fn main() {
             let beside = flag(&args[5..], "--beside").unwrap_or_else(|| refuse("--region needs --beside, the price of the build without it"));
             lean_region(&args[2], flag(&args[5..], "--region").expect("the region"), &args[3], &args[4], &options(&args[5..]), sharing(&args[5..]), beside)
         }
-        Some("lean") => lean(&args[2], &args[3], &args[4], &options(&args[5..]), sharing(&args[5..]), placed(&args[5..]), first_form(&args[5..]), &or_refuse(forms(&args[5..])), hint_graph(&args[5..]), None),
+        Some("lean") => _ = lean(&args[2], &args[3], &args[4], &options(&args[5..]), sharing(&args[5..]), placed(&args[5..]), first_form(&args[5..]), &or_refuse(forms(&args[5..])), hint_graph(&args[5..]), None),
         Some("evm") => evm(&args[2], &args[3], &args[4], &options(&args[5..])),
         Some("fragment") => fragment(&args[2], &args[3], &args[4], &options(&args[5..])),
         Some("mutants") => mutants(&args[2], &args[3], count(4), &args[5]),
