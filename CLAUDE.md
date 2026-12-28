@@ -260,9 +260,12 @@ its `if`s before what follows is compiled once, 256 by default) in `Tarn.toml`.
 A build for gas over the EIP-170 limit shares code until it fits, that of the
 methods with the lowest weights first. There and for size a build with a region
 (steps of the source that three places share) is compared with the one without
-by the same objective, and `[region]` in the output says which was kept. The Lake package in `formal/` supplies
+by the same objective, and `[region]` in the output says which was kept. One that is
+over the limit after that too becomes a router and facets (`facets.rs`), with a
+`[facets]` line for each. `TARN_SPLIT_LIMIT` lowers the limit in a test. The Lake package in `formal/` supplies
 `Main.lean` and `Statements.lean`. Reserve `Witness.lean`, `Witness.hex` and
-`Creation.lean` for generation. With `namespace = "Safe"` they are
+`Creation.lean` for generation, and `Bundled.lean` with `Bundled/` where the contract
+is split. With `namespace = "Safe"` they are
 `Safe/Witness.lean` and `Safe/Creation.lean`, so that one module can import
 the witnesses of several projects.
 `tarn init --tx <dir>` writes such a project with a Foundry test, whose output
@@ -340,6 +343,7 @@ The default runtime is `out/Witness.hex`.
    `Boundary`, `Copy`, `Control`, `Counted`, `Loop`, `Turns`, `Join`, `Joining`, `Countdown`, `Recover`, `Open`, `Code`, `Create`, `Narrow`, `Flow`, `Fuse`,
    `Tidy`, `TidyProof`, `Tidying`, `Parts`, `Cfg`, `Follows`,
    `Regions`, `Mirror`, `Sharing`, `Asking`, `Regional`, `Following`, `Resume`, `Facet`,
+   `Marking`, `Moved`, `Split`, `Splitting`,
    `Export`, `Generate`,
    normalization and the Rust optimizer produce or check witnesses. `Inverse`,
    `Cases`, `Reenter`, `Questions` and `Patch` serve the Spec and Negative files of projects,

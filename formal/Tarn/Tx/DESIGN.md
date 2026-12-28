@@ -502,13 +502,15 @@ asks. `Machine.lean`, `Runs` and their proofs are as they were, since a rule in
 `execute` would take the question away from every theorem that has one, for a gas
 operand that a GAS or the source computes: [Open](Open.lean) proves it for all.
 A callee that halts answers no data, as one that reverts with none, and only a
-static frame lets a source tell where a halt comes from. So a facet puts a byte
-before the data of each revert and the router takes it off (`facet_runs` in
-[Facet](Facet.lean)). The theorem needs `TxCall.Padded`: calldata of bytes, zero
-past its end, since the router's copy has no other. SELFDESTRUCT in a
-facet has no closed reading, and neither has a router that goes on after any
-failed reply. A facet that runs out of gas or past the depth gives one too, which
-its tree does not show, so the frame then fails and never ends in another way.
+static frame lets a source tell where a halt comes from. So a facet that reverts
+with no data has to say so, and the router reads it. [Facet](Facet.lean) proves
+that for a byte before the data of each revert (`facet_runs`), and
+[Marking](Marking.lean) for the form that a [build](#a-router-and-its-facets)
+uses (`facet_told`). The theorem needs `TxCall.Padded`: calldata of bytes, zero
+past its end, since the router's copy has no other. SELFDESTRUCT in a facet has
+no closed reading, and neither has a router that goes on after any failed reply.
+A facet that runs out of gas or past the depth gives one too, which its tree
+does not show, so the frame then fails and never ends in another way.
 [Test/Tx/Bundle](../../Test/Tx/Bundle.lean) has both sides, and revm runs its lines.
 The bridge to EthLib does not read `RunsBundle`.
 
@@ -2703,6 +2705,72 @@ What is left for phase U4c, and what its absence costs:
 region at three depths. Its Negative file changes the code, the calls, the
 entry and what the witness says of the region. In
 [loop](../../../tests/region/README.md) a method enters it after a loop.
+
+#### A router and its facets
+
+A build for gas that is over the limit of bytes however much it shares becomes
+several codes. The router keeps the table and the methods that are called most.
+For a method that left, it copies the calldata into the memory, makes a
+DELEGATECALL of a facet and ends as that call did. Nothing asks for a split and
+nothing else about a build makes one. [facets.rs](../../../src/project/facets.rs)
+picks the methods, lowest weight first and the longest of one weight first, and
+[TxSplit.lean](../../../src/project/TxSplit.lean) lays the codes out and writes
+the modules that prove them. Both are untrusted.
+
+`Bundled.bytecode` says what all of it does: `RunsBundle` of the router's code
+and the source as it was written. It is put together from these parts:
+
+- [Splitting](Splitting.lean) writes the tables of the router and the facets
+  out of the lowered entry. `lake` then checks each as it checks any entry,
+  with segments of its own.
+- `takes_ok` in [Split](Split.lean) says of a facet that it does, for each of its
+  selectors, what the source does. `split_ok` joins the router to its facets with
+  `facet_told`.
+- A facet that would revert with no data returns one byte instead, and the router
+  then reverts with no data, which undoes all that the facet did. Any other
+  revert goes through the router as it is, also one with all that a call
+  answered. A byte added to the data would have no room there: nothing in the
+  statement bounds what a foreign call answers.
+- [Marking](Marking.lean) puts that into the code. A facet is proved with three
+  zeros after each REVERT. `Runs.mark` turns the four bytes into a jump to a stub
+  of 12 bytes after the code, which reverts, or returns the byte where there is
+  no data. No other instruction moves, so nothing is checked twice. A facet has
+  at most 65,525 bytes before the stub and no CODECOPY.
+- [Moved](Moved.lean) lets a method read the immutable words in a facet. They
+  are after the code of the router, and in the source `ownData` reads them of
+  the account. A facet runs as that account, so it reads them with EXTCODECOPY
+  of ADDRESS. Words of its own would change with the constructor's arguments,
+  and with them the address that CREATE2 gives the facet.
+
+A method stays in the router if it may end in SELFDESTRUCT, if it returns all of a
+reply, which can be one byte, if it reads the image of a child after the code,
+or if the reader has steps after its end. `Flow.tame` and `Flow.free` are the
+tests. `split_ok` needs the first of them for each method that leaves, so no
+choice of `facets.rs` can put a SELFDESTRUCT into a facet.
+
+All methods in one facet have one arm of the router, behind the `or` of their
+selector tests (`shares_eval`). Two methods with the same steps have one arm in
+their facet or in the router in the same way. This is done in a build that is
+split and in no other.
+
+The theorem has these premises, and says nothing of a call without them:
+
+- `cd.Padded`, as [above](#frozen-v2-frame-interface) for `RunsBundle`.
+- `codeAt` has the code of each facet at its address. With a facet that is not
+  there, the router's DELEGATECALL would succeed and do nothing. Deploying them
+  first is up to who deploys.
+- `codeAt` of the account that runs is the router's code with its words, where
+  the contract has immutable words. Without them the router may run behind a
+  proxy.
+
+A facet lies at the address that CREATE2 gives its code from the usual deployer
+with the salt 0. That code has the length of the router in it, and the router the
+addresses of its facets. The build lays the router out with stand-ins first, and
+again until its length stays the same.
+
+[tests/facets](../../../tests/facets/README.md) is such a contract under a limit
+made up for it. `tarn audit`, the Solidity export, `tarn test` and `tarn deploy`
+refuse a contract with facets so far.
 
 See [above](#loops-that-carry-words) for the loops of the reader.
 [Countdown](Countdown.lean) supports one top-level countdown loop of
