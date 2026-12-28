@@ -98,6 +98,7 @@ deploy, or start with `tarn init <dir> --rev <commit>`.
 | `optimizer_runs`, `fork`, `opt`, `join_after` | Yes, in a stateful project |
 | `--runs`, `--opt`, `--fast` | Yes, for that build |
 | `-j`, `--opt-jobs` | Not meant to |
+| `--trial-memory`, `TARN_TRIAL_MEMORY_MB` | Yes, where a trial needs more memory than that |
 
 A layout is dropped when an equation passes the limit of Lean's kernel. The
 limit counts work, not time, so a slow or crowded machine keeps the same
