@@ -43,6 +43,9 @@
 #         check runs.
 # test-units, test-project  test in two parts: the suite of whole projects,
 #         and all others.
+# test-project-a, -b  test-project in two halves of about the same time, for
+#         the jobs of CI. The second skips what the first names, so that each
+#         test is in one of them.
 # check-shards  that each entry of the queue is in one shard and no more.
 #         Builds nothing. `list-shards` prints them for the path filter of CI.
 # rerun   every graph laid out again by the optimizer as it is, each by
@@ -107,7 +110,7 @@ RERUN_JOBS ?= 4
 # the threads of each are held to this.
 export LEAN_NUM_THREADS ?= 2
 
-.PHONY: test-units test-project test-programs prepare-queue check-queue check-shard-tx-a check-shard-tx-b \
+.PHONY: test-units test-project test-project-a test-project-b test-programs prepare-queue check-queue check-shard-tx-a check-shard-tx-b \
   check-shard-stateless check-shard-fixtures check-shards list-shards check-tx-gas check-morpho-code check-morpho-proof check-safe \
   check-univ3-code check-univ3-proof
 .PHONY: build test check-tx check-smoke check-abi check-tutorial check-bridge check-ethlib check-ethlib-glamsterdam check-ethlib-shared check-ethlib-mutants check-ethlib-morpho check-ethlib-morpho-glamsterdam check-morpho check-univ3 lean opcodes prepare rules check rerun $(addprefix check@,$(ALL) $(GOALS)) $(addprefix rerun@,$(ALL))
@@ -125,6 +128,16 @@ test-units:
 
 test-project:
 	cargo test --release --workspace --test project
+
+# Most of these tests wait for one lock, so two runners halve the time and
+# more threads do not. Compare the two jobs in CI before you move a name.
+PROJECT_A := security::a lifecycle::
+
+test-project-a:
+	cargo test --release --workspace --test project -- $(PROJECT_A)
+
+test-project-b:
+	cargo test --release --workspace --test project -- $(addprefix --skip ,$(PROJECT_A))
 
 test-programs:
 	cargo test --release --workspace --no-run
