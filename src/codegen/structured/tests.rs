@@ -1005,7 +1005,7 @@ fn an_arm_with_a_layout_keeps_it_where_another_has_none() {
     // Assert
     let second = |built: &Structured| (built.methods[1].size, built.methods[1].returns.clone());
     assert!(alone.notes.is_empty(), "{:?}", alone.notes);
-    assert!(beside.notes.iter().any(|note| note.starts_with("dead words dropped early")), "{:?}", beside.notes);
+    assert!(beside.notes.iter().any(|note| note.starts_with("dead words dropped early in arm ")), "{:?}", beside.notes);
     assert_eq!(second(&alone), second(&beside));
     assert_ne!(second(&alone), second(&whole));
 }
