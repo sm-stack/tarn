@@ -887,6 +887,7 @@ pub(super) fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: 
     for op in prologue.iter().chain(&e.lead).chain(&tail) {
         op.values().for_each(|v| need[v as usize] += 1);
     }
+    turns::unread(low).into_iter().for_each(|id| e.ops[id].clear());
     e.reads(0, &mut need)?;
     if let Some(id) = minus {
         need[id as usize] += 1;
