@@ -225,8 +225,8 @@ jobs:
           /usr/bin/time -v tarn audit --no-cache -j 2
           forge test -vv
 
-      - name: Fetch both versions of solc
-        if: matrix.bench == 'morpho-blue' || matrix.bench == 'safe'
+      - name: Fetch the versions of solc
+        if: matrix.bench == 'morpho-blue' || matrix.bench == 'safe' || matrix.bench == 'solady'
         run: |
           while read -r version commit sha; do
             dir="$RUNNER_TEMP/svm/$version"
@@ -238,6 +238,7 @@ jobs:
           done <<'EOF'
           0.8.19 7dd6d404 7a5c1d3dc9a8eba62bb2ec37192c9178ae5fe8a54a56e5573fd3c9c17cd9eb48
           0.8.34 80d5c536 d40adc6f9fdbb22a97d32a02fa05688bf2ee7886affc48c9851b0afd4a726b39
+          0.8.36 8a079791 c8d35afdddc3cd2743ee88b8f25e0fecd16e2bdd5f2120f37e52cd9cc45ae0e6
           EOF
 
       - name: Audit Morpho Blue, run the original's tests and compare
@@ -262,8 +263,9 @@ jobs:
         working-directory: benchmarks/uniswap-v3
         run: make audit
 
-      # The same for each of its four contracts.
-      - name: Audit the libraries of Solady
+      - name: Audit the libraries of Solady and compare them with the original
         if: matrix.bench == 'solady'
         working-directory: benchmarks/solady
-        run: make audit
+        run: |
+          make audit
+          make compare SVM="$RUNNER_TEMP/svm"
