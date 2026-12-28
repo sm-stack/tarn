@@ -2456,10 +2456,21 @@ private def asUint (type v : Expr) : MetaM (Option (Expr × (Expr → Expr))) :=
   let turn (a b v : Expr) := mkApp3 (mkConst ``Word256.mk) b (mkApp2 (mkConst ``Word256.val) a v) (mkApp2 (mkConst ``Word256.bound) a v)
   return some (turn d uint v,turn uint d)
 
+initialize registerTraceClass `Tarn.reader
+
+/-- What normalizing one method took, for `trace.Tarn.reader`. -/
+private structure Effort where
+  steps : Nat := 0
+  /-- Words that may have a name and were written out at each use all the
+      same: the rest of the method has no type without their value. -/
+  lost : Array Name := #[]
+  /-- Whether the method was read once more without joins. -/
+  again : Bool := false
+
 /-- `let x := v; b` in an action as `kept v >>= fun x => b`, if `x` is a word
     that may get a name, and why. Another word than a U256 goes through one.
     None leaves the `let` to simp, which writes it out. -/
-private def keeps (e : Expr) : MetaM (Option (Expr × Expr)) := withDefault do
+private def keeps (effort : IO.Ref Effort) (e : Expr) : MetaM (Option (Expr × Expr)) := withDefault do
   let .letE n type v b _ := e | return none
   if !b.hasLooseBVar 0 || isPlain v || type.isForall then return none
   let some (put,get) ← asUint type v | return none
@@ -2467,7 +2478,9 @@ private def keeps (e : Expr) : MetaM (Option (Expr × Expr)) := withDefault do
   withLocalDeclD n u fun w => do
     let x := get w
     let body ← withProofs (b.instantiate1 x) (some (← withProofs v)) (some x)
-    unless ← hasType body do return none
+    unless ← hasType body do
+      effort.modify fun s => {s with lost := s.lost.push n.eraseMacroScopes}
+      return none
     let .app m β ← inferType body | return none
     let rules := [(``Tx,``kept_tx),(``View,``kept_in_view),(``Query,``kept_in_query),(``Except,``kept_in_may),(``May,``kept_in_may),
       (``Surface.Pure,``kept_in_pure)]
@@ -2479,14 +2492,15 @@ private def keeps (e : Expr) : MetaM (Option (Expr × Expr)) := withDefault do
 /-- The first of a row of lets that has a name to keep, with those before it
     filled in, as simp does with a whole row at once. `joins` also looks for
     what several paths lead to. -/
-private partial def keepsIn (joins : IO.Ref Bool) (joining : Bool) (e : Expr) : MetaM (Option (Expr × Option Expr)) := do
+private partial def keepsIn (effort : IO.Ref Effort) (joins : IO.Ref Bool) (joining : Bool) (e : Expr) :
+    MetaM (Option (Expr × Option Expr)) := do
   let .letE n type v b _ := e | return none
-  if let some (e,h) ← keeps e then return some (e,some h)
+  if let some (e,h) ← keeps effort e then return some (e,some h)
   if joining then
     if let some e ← Joining.named.found n type v b then
       joins.set true
       return some (e,none)
-  keepsIn joins joining (b.instantiate1 v).headBeta
+  keepsIn effort joins joining (b.instantiate1 v).headBeta
 
 /-- The U256 `x` as a number with its bound, as `Link.named` is read, and why.
     `Word256.ofNat` of a word is one only with the bound that simp finds. -/
@@ -2584,7 +2598,10 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
     let config : Simp.Config := {maxSteps := 1000000}
     let closed ← Simp.mkContext config (simpTheorems := #[rules])
     let base := Simp.mkDefaultMethodsCore #[]
+    let effort ← IO.mkRef ({} : Effort)
     let post (e : Expr) : Simp.SimpM Simp.Step := do
+      let steps := (← get).numSteps
+      effort.modify ({· with steps})
       if let some (e,h,done) ← settled e then
         let r : Simp.Result := {expr := e,proof? := some h}
         return if done then .done r else .visit r
@@ -2603,7 +2620,7 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
     let met ← IO.mkRef false
     let early ← IO.mkRef false
     let named (joining : Bool) (e : Expr) : Simp.SimpM Simp.Step := do
-      let some (e,proof?) ← keepsIn met joining e | base.pre e
+      let some (e,proof?) ← keepsIn effort met joining e | base.pre e
       return .visit {expr := e,proof?}
     let joining (e : Expr) : Simp.SimpM Simp.Step := do
       if let some r ← leaves e then return .visit r
@@ -2628,15 +2645,23 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
       if let some (e,h) ← Joining.settles lane? e then return .visit {expr := e,proof? := h}
       post e
     -- As one path after another where that repeats little.
-    let run (e : Expr) (ctx : Simp.Context) : MetaM Simp.Result := do
+    let run (method : Name) (e : Expr) (ctx : Simp.Context) : MetaM Simp.Result := do
       met.set false
       early.set false
+      effort.set {}
       let (r,_) ← Simp.main e ctx (methods := {base with pre := named true, post := joining})
       let (some_,early) := (← met.get,← early.get)
-      if some_ && Joining.copied r.expr > most || !some_ && !early then return r
-      return (← Simp.main e ctx (methods := {base with pre := named false, post})).1
+      let r ← if some_ && Joining.copied r.expr > most || !some_ && !early then pure r else
+        effort.set {again := true}
+        pure (← Simp.main e ctx (methods := {base with pre := named false, post})).1
+      if ← isTracingEnabledFor `Tarn.reader then
+        let s ← effort.get
+        let nodes ← (ShareCommon.shareCommon' r.expr).numObjs
+        let lost := if s.lost.isEmpty then m!"" else m!", lets written out: {s.lost.size} {s.lost.toList.eraseDups}"
+        trace[Tarn.reader] "{method}: {s.steps} steps, {nodes} nodes{if s.again then ", read again without joins" else ""}{lost}"
+      return r
     if handlers.isEmpty then
-      let r ← run info.value closed
+      let r ← run name info.value closed
       return (← plainTests r.expr,← r.getProof)
     for n in handlers do rules ← rules.addDeclToUnfold n
     let opened ← Simp.mkContext config (simpTheorems := #[rules])
@@ -2651,7 +2676,7 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
     let arms ← IO.mkRef (#[] : Array (Expr × Name × Expr))
     let arm (e : Expr) : Simp.SimpM Simp.Step := do
       let some h := handlerOf handlers e | return .continue
-      let r ← blamed h (run e opened)
+      let r ← blamed h (run h e opened)
       let value ← plainTests r.expr
       let base := name ++ Name.mkSimple h.getString! ++ `same
       -- `specialized.same` is the whole table's.
