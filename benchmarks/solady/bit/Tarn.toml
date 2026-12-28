@@ -1,0 +1,4 @@
+kind = "tx"
+name = "libbit"
+entry = "dispatch"
+optimizer_runs = 1000
