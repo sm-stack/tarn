@@ -37,7 +37,7 @@ above the first `[build]`, `[[profile]]`, or `[[test]]` section.
 | `optimizer_runs` | integer | Expected calls per deployment, balancing runtime size vs execution gas (default 200) |
 | `tarn_path` | path | Local Tarn repository root |
 | `tarn_git`, `tarn_rev` | string | The URL of the Tarn repository and a full commit SHA in the history of its `main` or of a release, in place of `tarn_path`. A release tag works too, and can be moved |
-| `theorems` | list | Public Lean theorem names checked and reported by `ship` and `audit` |
+| `theorems` | list | Public Lean theorem names that `tarn audit` checks and reports with their axioms |
 | `signatures` | list | Client metadata and `fn` routing for a raw entry (does not enforce dispatch) |
 | `proof_split_segments` | integer | Splits Lean proof files sooner than the default 24 plan segments |
 
