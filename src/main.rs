@@ -976,7 +976,10 @@ fn each_method(low: &lower::Lowered, words: &tarn::words::Words, built: &mut cod
             let take = new.improves_ways(built, &laid.whole, &objective);
             let said: String = mixed.iter().take(new.methods.len()).map(|form| format!(" {form}")).collect();
             println!("  [{label}, each method by its own schedule after a {dispatch} dispatch:{said}] {} B, modelled gas {}{}", new.linked().len(), new.gas, if take { ", kept" } else { "" });
-            if take { (*built, laid.kept) = (new, Some((pressure, bare))); }
+            if take {
+                new.notes.iter().for_each(|note| println!("  [{label}] {note}"));
+                (*built, laid.kept) = (new, Some((pressure, bare)));
+            }
         }
     }
 }

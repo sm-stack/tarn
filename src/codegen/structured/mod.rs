@@ -1428,17 +1428,21 @@ thread_local! {
 }
 
 /// The layout again with `Options::sweep`, for the arms alone that have none
-/// without it, and for the whole frame where that is not enough.
-fn swept(opt: &Options, emit: impl Fn(&Options) -> Result<Structured, LayoutError>) -> Result<Structured, LayoutError> {
+/// without it, and for the whole frame where that is not enough. With it, what
+/// was laid out so.
+fn swept(opt: &Options, emit: impl Fn(&Options) -> Result<Structured, LayoutError>) -> Result<(Structured, String), LayoutError> {
     let mut arms = 0u128;
     while let Some(k) = IN_ARM.take().filter(|&k| k < crate::codegen::ARMS && arms >> k & 1 == 0) {
         arms |= 1 << k;
         match emit(&Options { sweep_arms: arms, ..*opt }) {
             Err(LayoutError::StackDepth(_) | LayoutError::JoinDivergence(_)) => {}
-            done => return done,
+            done => return done.map(|built| {
+                let arms: Vec<String> = (0..crate::codegen::ARMS).filter(|k| arms >> k & 1 != 0).map(|k| k.to_string()).collect();
+                (built, format!("in arm {}", arms.join(", ")))
+            }),
         }
     }
-    emit(&Options { sweep: true, ..*opt })
+    emit(&Options { sweep: true, ..*opt }).map(|built| (built, "in the whole frame".into()))
 }
 
 fn emit_unlinked(low: &Lowered, places: &Places, opt: &Options, base: usize) -> Result<Structured, String> {
@@ -1477,8 +1481,8 @@ fn emit_unlinked(low: &Lowered, places: &Places, opt: &Options, base: usize) -> 
             // An explicit initial limit is just another candidate. The
             // recovery trials also enable deep operands and bounded joins.
             if !arrays && opt.places == 0 {
-                if let Ok(mut built) = swept(opt, emit) {
-                    built.notes.push(format!("dead words dropped early after {why}"));
+                if let Ok((mut built, place)) = swept(opt, emit) {
+                    built.notes.push(format!("dead words dropped early {place} after {why}"));
                     return Ok(built);
                 }
             }
