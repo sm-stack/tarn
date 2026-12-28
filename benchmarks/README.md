@@ -68,12 +68,12 @@ built with two versions of solc:
 
 | Osaka | Tarn | solc 0.8.19, 999,999 runs | solc 0.8.34, 200 runs |
 | --- | ---: | ---: | ---: |
-| supply | **72,713** | 77,531 | 78,811 |
-| borrow | **80,812** | 87,688 | 89,507 |
-| liquidate | **99,898** | 108,329 | 110,126 |
+| supply | **72,765** | 77,531 | 78,811 |
+| borrow | **80,644** | 87,688 | 89,507 |
+| liquidate | **99,883** | 108,329 | 110,126 |
 | DOMAIN_SEPARATOR | **200** | 281 | 282 |
-| creation transaction | **2,626,966** | 3,434,706 | 2,838,328 |
-| Runtime bytes | **11,791** | 15,569 | 12,746 |
+| creation transaction | **2,582,190** | 3,434,706 | 2,838,328 |
+| Runtime bytes | **11,583** | 15,569 | 12,746 |
 
 A third build of the original, solc 0.8.34 with 999,999 runs, is in the README
 of Morpho Blue. It is the lowest in none of these rows.
