@@ -1700,7 +1700,7 @@ that [Parts](Parts.lean) puts together. No rule is added, `checkFrom`,
 `follow` and `Graph.Valid` are what is proved, and a smaller entry has the
 theorems it had.
 
-- **A block.** A part runs about 180 instructions (`most`). `walked` goes along
+- **A block.** A part runs about 90 instructions (`most`). `walked` goes along
   the flow to a place, a state with the nodes known to be narrow, and
   `walked_ok` says that the check may go on from there in another theorem.
   `forked` and `meets` give the two ways of a `choose`, and the arms and the
@@ -1727,7 +1727,9 @@ theorems it had.
   `mirror_fork`, `mirror_open`, `mirror_meet` and `mirror_turns`. There the state
   after a part is computed and compared. A buffer of bytes and what follows it on
   the way are one part.
-- **The facts** go 96 at a time: each is checked in a frame of all words.
+- **The facts** go 24 at a time: each is checked in a frame of all words. In a pool
+  of 10,532 nodes one group of 96 took 2.6 GB beside what Lean maps, and four of 24
+  took 0.9 GB in 9 s.
 - **The bytes.** The code is a number, and cutting byte `n` out of it costs with
   the length of both. `codeList` has the bytes written out and `codeListed`
   says that they are the code's. `bytecode` still names the code.
