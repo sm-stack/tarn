@@ -454,6 +454,9 @@ def Grow.copies {σ : Type} (c : Pairing σ) (fin : σ → Bool) :
   | .take l _ o p,b,turn,st => match b with
     | .take l' _ o' p' => c.hands (copies c fin p p' turn) l.lead l'.lead o o' st
     | _ => false
+  | .relay ok,b,_,_ => match b with
+    | .relay ok' => decide (ok' = ok)
+    | _ => false
   | .clear _ p,b,turn,st => match b with
     | .clear _ p' => copies c fin p p' turn st
     | _ => false

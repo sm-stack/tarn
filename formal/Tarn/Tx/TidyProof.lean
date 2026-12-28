@@ -1258,6 +1258,12 @@ theorem Grow.copies_ok {σ : Type} {c : Pairing σ} {A B : Kernel.Env → Nat �
     · simp only [Grow.run]
       exact ih _ ex _ _ _ _ _ _ _ _ _ s h (l.fill _ _ r) rfl go
     · cases h
+  | relay ok =>
+    intro b turn st o o' k k' e e' s h r eq go
+    unfold copies at h
+    split at h
+    · cases of_decide_eq_true h; rfl
+    · cases h
   | next js ys | leave js ys =>
     intro b turn st o o' k k' e e' s h r eq go
     unfold copies at h

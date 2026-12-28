@@ -150,7 +150,7 @@ private partial def parse (src : Array Kernel.Node) : Flow → Parse Tree
     | .built _ _ s _ o r => do
       let k ← next
       let mut last := k
-      for _ in [0:s.lines+1] do last ← next
+      for _ in [0:s.lines + cond s.goes 1 0] do last ← next
       let rest ← if o.ends then pure .shut else parse src r
       let closes ← (List.range s.loops).mapM fun _ => next
       return .bytes lo k (last-k) closes (p.then_ .pass) rest
@@ -750,7 +750,7 @@ private partial def track (m : Match) (orig : Array (Option Nat)) (base : Option
         let (v,n) ← track m orig base (Meet.twin ⟨on,top,tip⟩ st) ks r r'
         return (told_ ps (.meet on top tip t u v),n)
     | .built _ _ s l o p,.built _ _ s' l' o' p' => do
-      let some st := m.mirrors.past s s' l l' o o' st | throw "a buffer reads other nodes"
+      let some st := (m.mirrors.past s s' l l' o o' st).or (cond o.ends (some st) none) | throw "a buffer reads other nodes"
       let (t,n) ← if o.ends then pure (.stop,st.top,st.tip) else track m orig base st ks p p'
       return (.fill t,n)
     | .loop h p q,.loop h' p' q' => match wants m (reads a) (reads b) #[] st with

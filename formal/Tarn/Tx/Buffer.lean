@@ -1911,6 +1911,8 @@ inductive Grow where
   | take (front : Front) (size : Nat) (out : Out) (next : Grow)
   /-- The region is empty again and ends at node `stop`, where it starts. -/
   | clear (stop : Nat) (next : Grow)
+  /-- Ends the frame with all bytes of the last reply. -/
+  | relay (ok : Bool)
   deriving Repr, DecidableEq
 
 /-- `o` is what follows the loop around, and `k` the end of a turn or, in no
@@ -1935,6 +1937,7 @@ def Grow.run (v : Kernel.Env → Nat → Nat) (cd : TxCall) (ex : Extra) : Grow 
       (out.eval v cd ex (fun e => f.lead.bytes (v e) ++ contents e) fun d e2 => run v cd {ex with ret := d} p o k (refill e2 e.arr)) (fill e [])
   | .take f _ out p,o,k => out.eval v cd ex (fun e => f.lead.bytes (v e) ++ contents e) fun d => run v cd {ex with ret := d} p o k
   | .clear _ p,o,k => fun e => run v cd ex p o k (fill e [])
+  | .relay ok,_,_ => fun _ s => if ok then output (replyBytes ex.ret) s else .reverts (replyBytes ex.ret)
 
 /-- In no loop. -/
 def Grow.eval (v : Kernel.Env → Nat → Nat) (cd : TxCall) (ex : Extra) (p : Grow) (k : Tail) : Tail :=
@@ -1947,7 +1950,7 @@ def Grow.binds : Grow → List Nat
   | .fork _ a b => a.binds ++ b.binds
   | .loop h _ _ _ rest => h.ids ++ rest.binds
   | .next js _ | .leave js _ => js
-  | .done _ => []
+  | .done _ | .relay _ => []
   | .built _ _ b _ out p => b.binds ++ out.binds ++ p.binds
   | .take _ _ out p => out.binds ++ p.binds
   | .clear _ p => p.binds
@@ -1959,11 +1962,11 @@ def Grow.still : Grow → Bool
   | .fork _ a b | .loop _ _ _ a b => a.still && b.still
   | .built _ _ b _ out p => b.still && out.still && p.still
   | .take _ _ out p => out.still && p.still
-  | .next _ _ | .leave _ _ | .done _ => true
+  | .next _ _ | .leave _ _ | .done _ | .relay _ => true
 
 /-- It reads nothing of the last reply that it finds. -/
 def Grow.deaf : Grow → Bool
-  | .read .retSize _ _ | .reply _ _ _ _ _ => false
+  | .read .retSize _ _ | .reply _ _ _ _ _ | .relay _ => false
   | .read _ _ p | .look _ _ p | .require _ _ p | .put _ _ p | .bytes _ _ _ _ p | .raw _ _ _ p | .part _ _ _ _ p | .clear _ p => p.deaf
   | .fork _ a b => a.deaf && b.deaf
   | .loop _ _ _ body rest => body.deaf && rest.deaf
@@ -2009,7 +2012,7 @@ private theorem Grow.deaf_run (v cd) (ex : Extra) (d : List Nat) : ∀ (p : Grow
     simp only [Grow.deaf,Bool.and_eq_true] at h
     simp only [Grow.run]
     rw [deaf_run v cd ex d p o k h.2,funext fun o => funext fun k => deaf_run v cd ex d a o k h.1]
-  | .reply _ _ _ _ _,_,_,h => by cases h
+  | .reply _ _ _ _ _,_,_,h | .relay _,_,_,h => by cases h
   | .next _ _,_,_,_ | .leave _ _,_,_,_ | .done _,_,_,_ => rfl
 
 theorem Grow.deaf_eval (v cd) (ex : Extra) (d : List Nat) (p : Grow) (k : Tail) (h : p.deaf = true) :
@@ -2092,14 +2095,15 @@ def Grow.check (g : Nodes) (w : Witness) (code : List Nat) (base : Nat) (o : Way
   | .built start room b f out p,fin,up,fs,stop,B,s,turn =>
       let ids := b.binds ++ out.binds
       Nat.ble B (2^241) && Nat.ble room (2^32) && (b.still || !out.still || p.deaf) && up.calm g ids && (g.take (stop+1)).all (avoids ids) &&
-      beyond (bare g) start stop (32*room) && (o.go s).any fun t => t.tags.all flat &&
+      beyond (bare g) start stop (32*room) && s.tags.all flat &&
         check g w code base o b (fun fs' stop' size t => f.hand g w code base o.go (some (stop,room)) stop' size (elem · fs') out
             (check g w code base o p fin up (kept g out.binds fs') stop B · turn) t)
-          ⟨some (stop,room),B+32*room⟩ fs start (B+32*room) {t with mem := remember flat t.mem} none
+          ⟨some (stop,room),B+32*room⟩ fs start (B+32*room) {s with mem := remember flat s.mem} none
   | .take f size out p,fin,up,fs,stop,B,s,turn => up.calm g out.binds && (g.take (stop+1)).all (avoids out.binds) && (o.go s).any
       (f.hand g w code base o.go up.over stop size (elem · fs) out (check g w code base o p fin up (kept g out.binds fs) stop B · turn))
   | .clear stop' p,fin,up,fs,_,_,s,turn => up.starts g base stop' && s.tags.all flat &&
       check g w code base o p fin up fs stop' up.most {s with mem := remember flat s.mem} turn
+  | .relay ok,_,_,_,_,_,s,_ => (o.go s).any (relays code · ok)
 
 /-- What the check knows of an environment. `t0` bytes are held back for the
     turns that are left. -/
@@ -2383,6 +2387,10 @@ private theorem Grow.run_ok {g w code o cd} (v : Valid g w) (gw : g.all wordy = 
       (reachB_self _ e ⟨a,ha,s⟩ (by obtain ⟨f,rfl,_⟩ := s; exact one)),?_⟩
     obtain ⟨f,rfl,_⟩ := s
     exact Nat.lt_of_lt_of_le len room
+  | .relay ok,ex,fin,gr,up,fs,stop,B,t0,s,turn,z,out,k,hb,h,fit,ends => by
+    simp only [Grow.check,Option.any_eq_true] at h
+    obtain ⟨t,ht,h⟩ := h
+    exact way.go hb ht (relays_ok h).going
   | .clear stop' p,ex,fin,gr,up,fs,stop,B,t0,s,turn,z,out,k,hb,h,fit,ends => by
     simp only [Grow.check,Bool.and_eq_true] at h
     obtain ⟨⟨starts,ts⟩,h⟩ := h
@@ -2422,11 +2430,11 @@ private theorem Grow.run_ok {g w code o cd} (v : Valid g w) (gw : g.all wordy = 
       obtain ⟨f,rfl,_⟩ := s
       rfl
   | .built start n b f o' p,ex,fin,gr,up,fs,stop,B,t0,s,turn,z,out,k,hb,h,fit,ends => by
-    simp only [Grow.check,Bool.and_eq_true,Option.any_eq_true] at h
-    obtain ⟨⟨⟨⟨⟨⟨room,few⟩,quiet⟩,calm⟩,free⟩,hstart⟩,t,ht,ts,h⟩ := h
+    simp only [Grow.check,Bool.and_eq_true] at h
+    obtain ⟨⟨⟨⟨⟨⟨⟨room,few⟩,quiet⟩,calm⟩,free⟩,hstart⟩,ts⟩,h⟩ := h
     have few := Nat.le_of_ble_eq_true few
     have room := Nat.le_of_ble_eq_true room
-    refine way.go hb ht fun e own m hz he hm hh => ?_
+    intro e own m hz he hm hh
     subst hb
     obtain ⟨low,len,most,fits,one⟩ := fit e hz
     have big : 2^241 + 2^37 < W := by decide
