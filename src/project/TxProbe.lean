@@ -188,7 +188,7 @@ def abi (env : Environment) (modules : Array ModuleIdx) (target : Name) : IO Uni
       registered := true
       methods := handlers.size
     let some d := definition? env modules (entry ++ `methods) | stop s!"missing table {entry}"
-    let mut ms := d.value
+    let mut ms := Instances.written d.value
     for handler in handlers do
       let some (_, sig) := routes.find? (·.1 == handler) | stop s!"missing route {handler}"
       unless ms.isAppOfArity ``List.cons 3 do stop s!"missing method {handler}"
@@ -202,7 +202,7 @@ def abi (env : Environment) (modules : Array ModuleIdx) (target : Name) : IO Uni
       -- The table decodes nothing of what the signature has.
       let .ok (inputs,_) := Tarn.ABI.types sig | stop s!"invalid signature {sig}"
       if (m.getArg! 2).isAppOf ``List.nil && !inputs.isEmpty && !raw.contains sig then raw := raw.push sig
-      ms := ms.appArg!
+      ms := Instances.written ms.appArg!
     unless ms.isAppOf ``List.nil do stop s!"extra method in {entry}"
   let mut topics : Array (String × String) := #[]
   for (signature, name) in rows Tarn.Tx.events env modules do
@@ -478,7 +478,8 @@ def reached (env : Environment) (roots : List Name) : NameSet := Id.run do
       pending := d.value.getUsedConstants.toList ++ pending
   return seen
 
-def elements : Expr → List Expr
+partial def elements (list : Expr) : List Expr :=
+  match Instances.written list with
   | .app (.app (.app (.const ``List.cons _) _) x) rest => x :: elements rest
   | _ => []
 

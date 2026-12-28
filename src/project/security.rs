@@ -579,6 +579,32 @@ run_cmd modifyEnv fun env => External.tables.addEntry env (`dispatch, #[``supply
     );
 }
 
+/// Lean writes a list of more than 32 elements with `have`.
+#[test]
+fn tx_audit_reads_every_method_of_a_long_table() {
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let names: Vec<String> = (0..70).map(|i| format!("take{i}")).collect();
+    let methods: String = names.iter().map(|f| format!("@[external \"{f}(uint256)(uint256)\"] def {f} (x : Tarn.U256) : View Tarn.U256 := pure x\n")).collect();
+    let main = format!("import Tarn.Tx.Dispatch\nopen Tarn hiding dispatch\nopen Tarn.Tx\n{methods}tx_dispatch dispatch [{}]\n", names.join(", "));
+    let tmp = tx_project(&main, "", false);
+
+    let summary = tarn(tmp.path(), &["audit", "--summary"], true);
+    // One of the last with the selector of another function.
+    let selector = |f: &str| u32::from_be_bytes(evmrun::keccak(format!("{f}(uint256)").as_bytes())[..4].try_into().unwrap());
+    let rows: Vec<String> = names.iter().map(|f| {
+        let n = selector(if f == "take65" { "other" } else { f });
+        format!("External.method {n} false [.word] (fun _ => pure [1])")
+    }).collect();
+    let table = format!("def dispatch.methods : List External.Method := [{}]\nrun_cmd modifyEnv fun env => External.tables.addEntry env (`dispatch, #[{}])\n",
+        rows.join(",\n  "), names.iter().map(|f| format!("``{f}")).collect::<Vec<_>>().join(", "));
+    fs::write(tmp.path().join("dependency/Fault.lean"), format!("import Tarn.Tx.Dispatch\nopen Lean Tarn.Tx\n{methods}{table}")).unwrap();
+    fs::write(tmp.path().join("formal/Main.lean"), "import Fault\n").unwrap();
+    let log = tarn(tmp.path(), &["build", "--proof-only"], false);
+
+    assert!(names.iter().all(|f| summary.contains(&format!("{f}(uint256)"))), "{summary}");
+    assert!(log.contains("selector mismatch for take65"), "{log}");
+}
+
 #[test]
 fn tx_audit_rejects_tampered_topic() {
     tx_registry_fault(
