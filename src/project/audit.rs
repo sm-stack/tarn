@@ -592,7 +592,8 @@ impl Bundle {
     /// The modules, each after those it imports. A build of all at once would
     /// have several of the proofs in memory.
     pub(super) fn modules(&self) -> Vec<String> {
-        let parts = (0..self.facets.len()).map(|i| self.facet(i)).chain([format!("{}.Router", self.space), format!("{}.Theorem", self.space)]);
+        let facets = (0..self.facets.len()).flat_map(|i| ["Code", "Runs", ""].map(|part| self.facet(i) + part));
+        let parts = facets.chain(["Router", "RouterRuns", "Theorem"].map(|part| format!("{}.{part}", self.space)));
         parts.chain(self.guarded.then(|| format!("{}.Constructor", self.space))).chain([self.space.clone()]).collect()
     }
 
@@ -923,7 +924,10 @@ mod tests {
         let why = |named: &[(String, &Vec<u8>)]| make(named).err().unwrap().to_string();
 
         let bundle = make(&[(at(&one).to_uppercase().replace("0X", "0x"), &one), (at(&two), &two)]).unwrap();
-        assert_eq!(bundle.modules(), ["Bundled.Facet0", "Bundled.Facet1", "Bundled.Router", "Bundled.Theorem", "Bundled.Constructor", "Bundled"]);
+        assert_eq!(bundle.modules(), [
+            "Bundled.Facet0Code", "Bundled.Facet0Runs", "Bundled.Facet0", "Bundled.Facet1Code", "Bundled.Facet1Runs", "Bundled.Facet1",
+            "Bundled.Router", "Bundled.RouterRuns", "Bundled.Theorem", "Bundled.Constructor", "Bundled",
+        ]);
         assert!(bundle.term().unwrap().contains(&format!("({}, 0x{}, 3, 0x05f5ffd)", at(&one), evmrun::to_hex(&evmrun::keccak(&one)))));
         assert!(why(&[(at(&two), &one)]).contains("the code of facet 0 belongs at"));
         assert!(why(&[(at(&one), &one), (at(&one), &one)]).starts_with("two facets at 0x"));

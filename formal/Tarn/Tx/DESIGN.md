@@ -2722,7 +2722,14 @@ and the source as it was written. It is put together from these parts:
 
 - [Splitting](Splitting.lean) writes the tables of the router and the facets
   out of the lowered entry. `lake` then checks each as it checks any entry,
-  with segments of its own.
+  with segments of its own. It also writes each table as the trie `graph` with
+  `valid`, as the reader does for a source: without the two `tx_segments` checks
+  an entry of any size in one piece.
+- Each large proof has a module of its own, since Lean keeps what a module
+  declares until its end. `Facet<i>Code` has what the facet does and its code,
+  `Facet<i>Runs` that the code does so and `Facet<i>` that it takes its methods.
+  `Router`, `RouterRuns` and `Theorem` are the same three for the router, whose
+  code is in `Witness`. They are compiled one after another.
 - `takes_ok` in [Split](Split.lean) says of a facet that it does, for each of its
   selectors, what the source does. `split_ok` joins the router to its facets with
   `facet_told`.
@@ -2808,7 +2815,8 @@ single code:
 
 `tarn audit --ethlib` refuses a router, since the bridge has no rule for its
 DELEGATECALL. [tests/facets](../../../tests/facets/README.md) is such a contract
-under a limit made up for it.
+under a limit made up for it, and [tests/desk](../../../tests/desk/README.md) one
+that is over the real limit.
 
 See [above](#loops-that-carry-words) for the loops of the reader.
 [Countdown](Countdown.lean) supports one top-level countdown loop of

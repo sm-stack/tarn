@@ -360,8 +360,44 @@ private partial def flowText (name : String) (p : Flow) (deep : Nat := 0) (most 
 def hexOf (size n : Nat) : String :=
   "0x" ++ String.join ((List.range (2*size)).reverse.map fun k => String.ofList [Nat.digitChar (n / 16^k % 16)])
 
+/-- How many nodes a list of `entryText` has, and how many of those lists one
+    declaration looks up in the trie. -/
+private def most := 128
+private def lists := 8
+
+/-- A trie, with each part `deep` steps down in a definition of its own. -/
+private partial def trieText (name : String) (deep : Nat) : Trie Kernel.Node → Text String
+  | .nil => return ".nil"
+  | .node v l r => do
+    let value := match v with
+      | none => "none"
+      | some n => s!"(some ({Gen.node n}))"
+    let text := s!"(.node {value} {← trieText name (deep-1) l} {← trieText name (deep-1) r})"
+    unless deep == 1 do return text
+    let id := s!"{name}{(← get).size}"
+    modify (·.push s!"def {id} : Trie Kernel.Node := {text}\n")
+    return id
+
+/-- The nodes of the entry `<name>` as the trie `<name>.graph` and that it holds
+    them, `<name>.valid`, as the reader makes both of a source. `tx_segments`
+    checks a large entry in parts only where it finds these. -/
+private def graphText (name : String) (a : Entry) : String := Id.run do
+  let (size,stretch) := (a.nodes.length,most*lists)
+  let (trie,defs) := (trieText s!"{name}.trie" 6 (index a.nodes)).run #[]
+  let mut out := String.join defs.toList ++ s!"def {name}.graph : Tarn.Tx.DAG.Graph := ⟨{trie},{size}⟩\n"
+  let last := (size - 1) / stretch
+  let rest (i : Nat) := s!"{name}Nodes{i*lists}"
+  let holds := s!"{name}.graph.nodes.holds"
+  out := out ++ s!"theorem {name}.last : ({holds} {rest last} {last*stretch} && Nat.beq ({last*stretch} + {rest last}.length) {name}.graph.size) = true := by decide +kernel\n"
+  let mut proof := s!"(lists_last {name}.last)"
+  for i in (List.range last).reverse do
+    out := out ++ s!"kernel_rfl {name}.next{i} : {rest i}.drop {stretch} = {rest (i+1)}\n" ++
+      s!"theorem {name}.part{i} : {holds} ({rest i}.take {stretch}) {i*stretch} = true := by decide +kernel\n"
+    proof := s!"(lists_next {stretch} {name}.next{i} {name}.part{i} (by decide +kernel) {proof})"
+  return out ++ s!"theorem {name}.valid : {name}.graph.Valid {name}.nodes := graph_of (x := {name}.graph) (g := {rest 0}) {proof}\n"
+
 /-- An entry as `<name>`, with its nodes in lists of `most`. -/
-def entryText (name : String) (a : Entry) (most := 128) : String := Id.run do
+def entryText (name : String) (a : Entry) : String := Id.run do
   let nodes := a.nodes.toArray
   let count := (nodes.size + most - 1) / most
   let mut out := ""
@@ -389,14 +425,14 @@ def Form.run : Form → String → String
 
 /-- The entry as the source `<space>.source`, which reads what it runs as. -/
 def sourceText (space : String) (r : Cut) (f : Form) : String :=
-  s!"namespace {space}\n{limits}{entryText "source.read" r.entry}@[irreducible] def source : Tx (List Nat) := {f.run "source.read"}\n" ++
+  s!"namespace {space}\n{limits}{entryText "source.read" r.entry}{graphText "source.read" r.entry}@[irreducible] def source : Tx (List Nat) := {f.run "source.read"}\n" ++
   s!"theorem source.stdCore : source = {f.run "source.read"} := by unfold source; rfl\nend {space}\n"
 
 /-- The code of that source, a block at a time. `code` is the namespace of the
     witness. -/
-def codeText (space code : String) (r : Cut) : String :=
+def runsText (space code : String) (r : Cut) : String :=
   let blocks := (List.range r.entry.tidied.1.body.methods.length).map fun i => s!"part{i}"
-  s!"tx_segments {space}.source {code}.code {code}.witness {code}.cuts {code}.states [{", ".intercalate blocks}]\n"
+  s!"namespace {space}\n{limits}tx_segments {space}.source {code}.code {code}.witness {code}.cuts {code}.states [{", ".intercalate blocks}]\nend {space}\n"
 
 /-- That `size` arms are right, about 80 steps in a declaration. `check` is a
     test of the arms from one on, for a list of what stands beside them. -/
@@ -413,25 +449,26 @@ private def checksText (size : Nat) (steps : List Nat) (rows : List String) (typ
     (lo,sum,now,i) := (k,0,#[],i+1)
   return (out,proof)
 
-private def matchText (source : String) : String :=
-  s!"noncomputable def beside : Match := ⟨bare {source}.read.nodes,bare source.read.nodes,.nil,.nil⟩\n"
+private def matchText (read : String) : String :=
+  s!"noncomputable def beside : Match := ⟨{read}.graph.bare,source.read.graph.bare,.nil,.nil⟩\n"
 
 /-- That the deployed code `runtime` of a facet, which is the proved `code` with
-    its marks, takes its methods. -/
-def takesText (r : Cut) (o : Held) (source : String) (first : Bool) (image : String) (base words : Nat) (code marked : List Nat) :
+    its marks, takes its methods. `read` is the entry of the source under the
+    name with `graph` and `valid` below it. -/
+def takesText (r : Cut) (o : Held) (source read : String) (first : Bool) (image : String) (base words : Nat) (code marked : List Nat) :
     String :=
   let steps := (r.entry.body.methods.map Flow.steps)
   let steps := r.moves.zipIdx.map fun (_,i) => (steps[i]?).getD 80
   let rows := r.moves.map fun f => toString (f.getD [])
   let (checks,proof) := checksText r.moves.length steps rows "Asking.Moves" "Split.carried_none" "Split.carried_more" fun lo fs =>
     s!"Split.carried beside {base} {words} ((held.pairs beside table source.read.body).getD []) {lo} {fs}"
-  matchText source ++
+  limits ++ matchText read ++
   s!"def held : Split.Held := ⟨{o.methods},{o.arms},{o.key},{o.key'},{o.takes},{o.front}⟩\n" ++
   s!"noncomputable def table : Flow := (Split.table {first} {source}.read.body).getD .pass\n" ++ checks ++
   s!"@[irreducible] def runtime : List Nat := Tarn.bytesOf {marked.length} {hexOf marked.length (marked.foldl (256 * · + ·) 0)}\n" ++
   s!"theorem isMarked : runtime = EVM.mark {code.length/256} {code.length%256} code 0 0 := by decide +kernel\n" ++
   s!"theorem takes : ∀ s ∈ held.takes, Split.Takes {source}.read {first} held.key {image} {base} {words} (EVM.mark {code.length/256} {code.length%256} code 0 0) s :=\n" ++
-  s!"  Split.takes_ok (m := beside) (a := {source}.read) (b := source.read) (src := source) (code := code) (k := {r.moves.length}) (bare_ok _) (bare_ok _) (show Split.table {first} {source}.read.body = some table by decide +kernel)\n" ++
+  s!"  Split.takes_ok (m := beside) (a := {source}.read) (b := source.read) (src := source) (code := code) (k := {r.moves.length}) ⟨{read}.valid,rfl⟩ ⟨source.read.valid,rfl⟩ (show Split.table {first} {source}.read.body = some table by decide +kernel)\n" ++
   s!"    (by decide +kernel) {proof} source.stdCore bytecode (by decide +kernel) (by decide +kernel) (by decide) (by decide)\n"
 
 def address (n : Nat) : String := hexOf 20 n
@@ -440,7 +477,7 @@ def address (n : Nat) : String := hexOf 20 n
     namespace, its account and its selectors, and `base` the length of the
     router's code with its image. The theorem is in the namespace `space`,
     and the witness in `code`. -/
-def bundleText (space code : String) (r : Cut) (o : Routed) (source : String) (f : Form) (base : Nat) (facets : List (String × Nat × List Nat)) : String :=
+def bundleText (space code : String) (r : Cut) (o : Routed) (source read : String) (f : Form) (base : Nat) (facets : List (String × Nat × List Nat)) : String :=
   let router := space ++ ".Router"
   let steps := (r.moves.map fun | none => 10 | some f => (f.map (·.2.2)).sum / 4)
   let rows := r.moves.map fun | none => "none" | some f => s!"some {f}"
@@ -459,7 +496,7 @@ def bundleText (space code : String) (r : Cut) (o : Routed) (source : String) (f
   let runs := if f.words.isSome then s!"({router}.bytecode data size cd pre own)" else s!"({router}.bytecode cd pre)"
   let ready := facets.zipIdx.map fun ((ns,_,_),i) =>
     s!"  · rw [front]; exact Split.ready_ok (by decide +kernel) (by decide +kernel) at{i} {ns}.isMarked {ns}.takes\n"
-  s!"namespace {router}\n{limits}{codeText router code r}{matchText source}" ++
+  s!"namespace {router}\n{limits}{matchText read}" ++
   s!"def routed : Split.Routed := ⟨{o.methods},{o.arms},{o.key},{o.key'},{o.front},{door},{o.miss}⟩\n" ++
   s!"def to : List (Nat × List Nat) := [{", ".intercalate to}]\n" ++ checks ++ s!"end {router}\n\nnamespace {space}\n" ++
   s!"/-- The contract is the router, called with facets that hold these codes. -/\n" ++
@@ -467,7 +504,7 @@ def bundleText (space code : String) (r : Cut) (o : Routed) (source : String) (f
   s!" RunsBundle cd pre ({whole}) ({source} cd pre) := by\n" ++
   s!"  have front : ({front}).length = {base} := by decide +kernel\n" ++
   s!"  refine Split.{rule} (m := {router}.beside) (b := {router}.source.read) (o := {router}.routed) (to := {router}.to) (k := {r.moves.length})\n" ++
-  s!"    (bare_ok _) (bare_ok _) (by decide +kernel) {proof.replace " check" s!" {router}.check"} (by decide +kernel) {source}.stdCore {router}.source.stdCore" ++
+  s!"    ⟨{read}.valid,rfl⟩ ⟨{router}.source.read.valid,rfl⟩ (by decide +kernel) {proof.replace " check" s!" {router}.check"} (by decide +kernel) {source}.stdCore {router}.source.stdCore" ++
   s!" {if f.words.isSome then "size real own" else "real"} ?_ {runs}\n" ++
   s!"  intro t mem\n  simp only [{router}.to,List.mem_cons,List.not_mem_nil,or_false] at mem\n" ++
   s!"  {if facets.length == 1 then "obtain rfl := mem" else s!"rcases mem with {" | ".intercalate (facets.map fun _ => "rfl")}"}\n" ++
