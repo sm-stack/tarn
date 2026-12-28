@@ -3309,7 +3309,7 @@ fn frame_reads_have_osaka_stack_effects() {
 /// A dispatch of `methods` by the words 1, 2, .. to code that is the same but
 /// for a number of its own, `steps` sums and products long, and that stores
 /// what it computes and returns it with the word it began from.
-fn alike(methods: usize, steps: usize) -> (Lowered, crate::words::Words) {
+pub(super) fn alike(methods: usize, steps: usize) -> (Lowered, crate::words::Words) {
     lowered_with_stops(&alike_text(methods, steps, ""), true)
 }
 
@@ -3638,9 +3638,14 @@ fn what_is_no_region_is_refused() {
     assert!(plain.outline(&size, Some((&region, callee))).unwrap().is_none());
     assert!(built.outline(&size, None).unwrap().is_none());
     // A frame of another code where the region should stand.
-    assert!(plain.callee(2).is_err());
-    assert!(built.outline(&size, Some((&plain, callee))).is_err());
+    assert!(matches!(plain.callee(2), Err(Unshared::Region("a region that never goes back"))));
+    assert!(matches!(built.outline(&size, Some((&plain, callee))), Err(Unshared::Region(_))));
     assert_eq!(built.code, before);
+    // Code that does not read back is no region of another form, but a bug.
+    built.code.pop();
+    let end = built.code.len();
+    built.jumps.push(end);
+    assert!(matches!(built.outline(&size, Some((&region, callee))), Err(Unshared::Broken(_))));
 }
 
 const CARRIES_AND_RETURNS: &str = "W 0\nU 7\nwadd 0 1\neffect SStore - 1 2\neffect Return 3 0\nO 4\n";

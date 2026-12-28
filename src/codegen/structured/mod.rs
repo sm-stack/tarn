@@ -99,7 +99,7 @@ mod turns;
 mod meets;
 pub(super) use meets::{joined, joins};
 mod outline;
-pub use outline::{Fitted, Least, Outlined, Paid, Unify};
+pub use outline::{Fitted, Least, Outlined, Paid, Unify, Unshared};
 mod unify;
 mod passes;
 mod region;

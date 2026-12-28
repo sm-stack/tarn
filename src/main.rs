@@ -1401,10 +1401,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
                 too_large_note(&built, before, &least).iter().for_each(|line| println!("  [fit] {line}"));
                 return again(codegen::Options { small: false, fit: 0, over, ..*opt }, None);
             }
-            Err(why) => {
-                println!("  [outline] not used, this is the build for gas: {why}");
-                return again(codegen::Options { small: false, fit: 0, max_regress: 0, over, ..*opt }, None);
-            }
+            Err(why) => unshared(why),
         };
         for id in opt.weights.iter().map(|w| w.0).filter(|id| ordered && !built.methods.iter().any(|m| m.selector == Some(*id))) {
             println!("  [weights] no method is asked for by 0x{id:08x}");
@@ -1662,7 +1659,7 @@ fn fit_limit(opt: &codegen::Options) -> usize {
 
 /// Share what a finished ordered frame repeats, as far as the goal asks for it,
 /// with the `region` that it enters.
-fn share_code(built: &mut codegen::Structured, opt: &codegen::Options, region: Option<codegen::Entered>) -> Result<Fitted, String> {
+fn share_code(built: &mut codegen::Structured, opt: &codegen::Options, region: Option<codegen::Entered>) -> Result<Fitted, codegen::Unshared> {
     if opt.small && opt.fit == 0 {
         built.outline(&Objective::size(opt), region).map(|done| done.map_or(Fitted::AsItIs, Fitted::Shared))
     } else {
@@ -1688,6 +1685,15 @@ fn write_sites(outdir: &str, name: &str, done: Option<&codegen::Outlined>) {
     match done.map_or(0, |done| done.unified) {
         0 => remove(&file("unified")),
         n => write(file("unified"), format!("{n}\n")),
+    }
+}
+
+/// End a build with a region, which the one without can stand in for, or end
+/// with a bug: code that was just laid out has to read back.
+fn unshared(why: codegen::Unshared) -> ! {
+    match why {
+        codegen::Unshared::Region(why) => refuse_layout("region", why.into()),
+        codegen::Unshared::Broken(why) => fail(format!("a bug in tarn: the code does not read back where it is shared: {why}")),
     }
 }
 
@@ -1780,10 +1786,10 @@ fn lean_region(path: &str, region: &str, outdir: &str, name: &str, opt: &codegen
     let limit = fit_limit(opt);
     let build = |opt: &codegen::Options| {
         let (shared, words, proof, args) = lay(region, &below, opt);
-        let callee = or_refuse(shared.callee(args));
+        let callee = shared.callee(args).unwrap_or_else(|why| unshared(why));
         let (mut built, lowered, rewrite, _) = lay(path, name, &codegen::Options { region: Some(callee), ..*opt });
         println!("  [region] {} B with {args} arguments, entered by {} B, at most {} gas and {} words", shared.code.len(), built.code.len(), callee.gas, callee.peak);
-        let done = or_refuse(share_code(&mut built, opt, Some((&shared, callee))));
+        let done = share_code(&mut built, opt, Some((&shared, callee))).unwrap_or_else(|why| unshared(why));
         (built, done, [(name, lowered, rewrite), (below.as_str(), words, proof)])
     };
     let mut found = build(opt);
@@ -1795,7 +1801,7 @@ fn lean_region(path: &str, region: &str, outdir: &str, name: &str, opt: &codegen
     let done = match done {
         Fitted::Shared(done) => done,
         Fitted::TooLarge(least) => return println!("  [region] not kept: {} B at the least, with {} bodies for {} calls, over the limit of {limit} B", least.bytes, least.bodies, least.calls),
-        Fitted::AsItIs => refuse("a region that nothing enters"),
+        Fitted::AsItIs => unshared(codegen::Unshared::Region("a region that nothing enters")),
     };
     let new = Price::of(&built, &done.paid, true, &[]);
     let kept = new.beats(&old, &if limit == 0 { Objective::size(opt) } else { Objective::gas(opt) }, limit);

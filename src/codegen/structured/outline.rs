@@ -251,6 +251,27 @@ pub enum Fitted {
     TooLarge(Least),
 }
 
+/// Why code was not shared.
+#[derive(Debug)]
+pub enum Unshared {
+    /// The code of the region has a form that no place can enter.
+    Region(&'static str),
+    /// The code that was laid out does not read back, or not as what it is.
+    Broken(String),
+}
+
+impl From<String> for Unshared {
+    fn from(why: String) -> Self {
+        Self::Broken(why)
+    }
+}
+
+impl From<&str> for Unshared {
+    fn from(why: &str) -> Self {
+        Self::Broken(why.into())
+    }
+}
+
 /// A code with everything shared that is over its limit.
 #[derive(Clone, Copy, Debug)]
 pub struct Least {
@@ -263,25 +284,25 @@ impl Structured {
     /// Put the code of the region that this enters after it, if there is one,
     /// and share what the code holds more than once. None where it stays as it
     /// was. With an error it does too.
-    pub fn outline(&mut self, objective: &Objective, region: Option<Entered>) -> Result<Option<Outlined>, String> {
+    pub fn outline(&mut self, objective: &Objective, region: Option<Entered>) -> Result<Option<Outlined>, Unshared> {
         if self.fixed(region) { return Ok(None); }
         let mut program = self.program(region)?;
         let done = program.share(&mut Sharing::all(objective));
-        self.take(&program, done, region)
+        Ok(self.take(&program, done, region)?)
     }
 
     /// What a caller has to know of this code, the frame of a region.
-    pub fn callee(&self, args: usize) -> Result<Callee, String> {
+    pub fn callee(&self, args: usize) -> Result<Callee, Unshared> {
         let (_, peak) = Program::read(self)?.follow(args)?;
-        Ok(Callee { args, peak, gas: u32::try_from(self.gas).map_err(|_| "a region costs too much")? })
+        Ok(Callee { args, peak, gas: u32::try_from(self.gas).map_err(|_| Unshared::Region("a region costs too much"))? })
     }
 
     /// The code, with that of the region that it enters after it.
-    fn program(&self, region: Option<Entered>) -> Result<Program, String> {
+    fn program(&self, region: Option<Entered>) -> Result<Program, Unshared> {
         let mut program = Program::read(self)?;
         if let Some((region, callee)) = region {
             if !region.calls.is_empty() || !region.refs.is_empty() || !region.rom.is_empty() || region.relocs.iter().any(|r| r.kind != RelocKind::Recover) {
-                return Err("a region has a call or data of its own".into());
+                return Err(Unshared::Region("a region has a call or data of its own"));
             }
             program.enter(Program::read(region)?, callee.args)?;
         }
@@ -296,7 +317,7 @@ impl Structured {
     /// method something to pay. A `region` is there in any case. Past the
     /// limit `others` says whether copies that were laid out in different ways
     /// get a body too.
-    pub fn fit(&mut self, objective: &Objective, limit: usize, others: Unify, region: Option<Entered>) -> Result<Fitted, String> {
+    pub fn fit(&mut self, objective: &Objective, limit: usize, others: Unify, region: Option<Entered>) -> Result<Fitted, Unshared> {
         let alone = self.linked().len();
         if self.fixed(region) { return Ok(if limit > 0 && alone > limit { Fitted::TooLarge(Least { bytes: alone, bodies: 0, calls: 0 }) } else { Fitted::AsItIs }); }
         if region.is_none() && objective.max_regress == 0 && (limit == 0 || alone <= limit) { return Ok(Fitted::AsItIs); }
@@ -356,17 +377,26 @@ impl Structured {
         let mut found: Vec<_> = all.iter().filter(|(least, _)| least.bytes <= limit).map(|&(_, unify)| (cheapest(unify), unify)).collect();
         found.sort_by_key(|((paid, _), _)| *paid);
         let made: Vec<_> = found.into_iter().map(|((_, byte_gas), unify)| share(byte_gas, None, unify)).collect();
-        let mut failed = None;
+        // Without a code to try, the fewest bytes say how far it is off. With
+        // one that cannot be used, those without its bodies do.
+        let least = if made.is_empty() { all.iter().map(|(least, _)| *least).min_by_key(|least| least.bytes).expect("two") } else { alike };
+        Ok(self.first(made, region)?.unwrap_or(Fitted::TooLarge(least)))
+    }
+
+    /// Take the first of `made` that can be used. A body for copies laid out in
+    /// different ways has its words in an order of its own, so a stack that was
+    /// at its limit can be over it: such a code gives way. Any other that fails
+    /// is a bug, since its copies were in place just before.
+    fn first(&mut self, made: Vec<(Program, Outlined)>, region: Option<Entered>) -> Result<Option<Fitted>, Unshared> {
         for (program, done) in made {
+            let unified = done.unified > 0;
             match self.take(&program, done, region) {
-                Ok(done) => return Ok(done.map_or(Fitted::AsItIs, Fitted::Shared)),
-                Err(why) => { failed.get_or_insert(why); }
+                Ok(done) => return Ok(Some(done.map_or(Fitted::AsItIs, Fitted::Shared))),
+                Err(_) if unified => {}
+                Err(why) => return Err(why.into()),
             }
         }
-        match failed {
-            Some(why) => Err(why),
-            None => Ok(Fitted::TooLarge(all.into_iter().map(|(least, _)| least).min_by_key(|least| least.bytes).expect("two"))),
-        }
+        Ok(None)
     }
 
     /// Nothing in it can move: a table of jump targets would have to as well.
@@ -498,7 +528,7 @@ impl Program {
     /// Follow the frame of a region with `args` arguments. For each instruction
     /// from which it can still go back, how many words lie above the return
     /// address there, and the most words on the stack.
-    fn follow(&self, args: usize) -> Result<(Vec<Option<usize>>, usize), String> {
+    fn follow(&self, args: usize) -> Result<(Vec<Option<usize>>, usize), Unshared> {
         #[derive(Clone, Copy, PartialEq)]
         enum Word { Any, Back, Label(usize) }
         let mut above: Vec<Option<usize>> = vec![None; self.steps.len()];
@@ -537,7 +567,7 @@ impl Program {
                             todo.push((self.dest[label], stack.clone()));
                         }
                         Some(Word::Back) if step.item.op() == 0x56 && stack.is_empty() => returns[at] = true,
-                        _ => return Err("a region jumps to no label".into()),
+                        _ => return Err(Unshared::Region("a region jumps to no label")),
                     }
                 }
                 if step.item.ends() { break; }
@@ -550,15 +580,15 @@ impl Program {
             if more.is_empty() { break; }
             more.into_iter().for_each(|a| returns[a] = true);
         }
-        if returns.first() != Some(&true) { return Err("a region that never goes back".into()); }
+        if returns.first() != Some(&true) { return Err(Unshared::Region("a region that never goes back")); }
         if mixed.iter().any(|&at| returns[at]) || above.iter().zip(&returns).any(|(above, back)| *back && *above == Some(REGION)) {
-            return Err("a region has its return address at two depths, or nowhere".into());
+            return Err(Unshared::Region("a region has its return address at two depths, or nowhere"));
         }
         Ok((above.into_iter().zip(returns).map(|(above, back)| above.filter(|_| back)).collect(), peak))
     }
 
     /// Append the frame of a region and have each `Enter` jump there.
-    fn enter(&mut self, mut region: Program, args: usize) -> Result<(), String> {
+    fn enter(&mut self, mut region: Program, args: usize) -> Result<(), Unshared> {
         let (above, _) = region.follow(args)?;
         let labels = self.dest.len();
         if region.steps.first().map(|step| &step.item) == Some(&Item::Code(vec![0x5b])) {
@@ -1296,6 +1326,28 @@ pub(super) mod tests {
         let (before, after) = deep(most);
         assert_eq!(before, Ok(1024));
         assert!(after.unwrap_err().contains("exceeds 1024"));
+    }
+
+    #[test]
+    fn a_code_with_bodies_for_other_layouts_gives_way_and_any_other_is_a_bug() {
+        // Arrange: a code that takes a word from an empty stack, and a good one.
+        let (low, words) = super::super::tests::alike(3, 4);
+        let given = emit_structured(&low, &words.places, &Options::default(), 0).unwrap();
+        let good = given.program(None).unwrap();
+        let mut bad = good.clone();
+        bad.steps.insert(0, Step::of(Item::Code(vec![0x50])));
+        let first = |made: &[(&Program, usize)]| {
+            let made = made.iter().map(|&(program, unified)| (program.clone(), Outlined { bodies: 1, unified, ..Outlined::default() })).collect();
+            let mut built = given.clone();
+            let found = built.first(made, None);
+            (found, built.code == given.code)
+        };
+
+        // Act and assert: with an error, or no code, it stays as it was.
+        assert!(matches!(first(&[(&bad, 1)]), (Ok(None), true)));
+        assert!(matches!(first(&[(&bad, 0)]), (Err(Unshared::Broken(_)), true)));
+        assert!(matches!(first(&[(&bad, 1), (&bad, 0)]), (Err(Unshared::Broken(_)), true)));
+        assert!(matches!(first(&[(&bad, 1), (&good, 0)]).0, Ok(Some(Fitted::Shared(done))) if done.unified == 0));
     }
 
     #[test]
