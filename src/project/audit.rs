@@ -851,7 +851,7 @@ mod tests {
         };
         let statement = vec![
             "Tx/Actions", "Tx/External", "Tx/Calls", "Tx/Answers", "Tx/Run", "Tx/ImageDef", "Tx/Recover", "Tx/Query",
-            "Tx/Signed", "Tx/Ghost", "Tx/Bundle",
+            "Tx/Signed", "Tx/Claims", "Tx/Ghost", "Tx/Bundle",
         ];
         let plain = vec!["Tx/Field", "Tx/Place", "Tx/Std", "Tx/Std/Ownable", "Tx/Std/ReentrancyGuard", "Tx/Std/SafeERC20"];
         assert_eq!(sorted(tx(Role::Statement)), sorted(statement));

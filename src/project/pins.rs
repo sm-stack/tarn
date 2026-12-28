@@ -203,6 +203,11 @@ pub const TX: &[Pin] = &[
         Statement,
     ),
     (
+        "Tx/Claims",
+        "b56351f8755f3827335766bff05709b6ebcc1cec5f880d7b28e91128b1bad842",
+        Statement,
+    ),
+    (
         "Tx/Ghost",
         "987a2f7b4ef2ab78f7fceb590a42a7b29f031153d7b608e345e92c866a1517b3",
         Statement,

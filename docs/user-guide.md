@@ -2639,8 +2639,8 @@ code of the project while Lean compiles or imports it is refused as well:
 name.
 For a stateful project it checks those under `formal/` and also the library's
 `Tx/Actions`, `Tx/External`, `Tx/Calls`, `Tx/Answers`, `Tx/Run`, `Tx/ImageDef`,
-`Tx/Recover`, `Tx/Query`, `Tx/Signed`, `Tx/Bundle`, and `Tx/Ghost`, which only a
-Spec reads.
+`Tx/Recover`, `Tx/Query`, `Tx/Signed`, `Tx/Bundle`, and the two that only a Spec
+reads, `Tx/Claims` and `Tx/Ghost`.
 `Tx/Immutable` and `Tx/Constructor` define
 elaborators and have only their pins.
 This lexical check is separate from the transitive axiom check. The audit
