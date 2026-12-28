@@ -58,14 +58,16 @@ one. Execution gas at 200 runs, each build with its proof:
 
 | | `weigh` | `pick` | Runtime |
 | --- | ---: | ---: | ---: |
-| `inline = "never"`, as in the fixture | 1,389 to 1,103 | 806 to **808** | 718 to 553 B |
-| without it | 830 to 816 | 717 to 715 | 592 to 589 B |
-| `inline = "never"`, 10,000 runs | 1,389 to 1,103 | 806 to 806 | 718 to 584 B |
+| as in the fixture | 830 to 816 | 717 to 715 | 592 to 589 B |
+| every frame kept | 1,389 to 1,103 | 806 to **808** | 718 to 553 B |
+| every frame kept, 10,000 runs | 1,389 to 1,103 | 806 to 806 | 718 to 584 B |
 
-The 2 gas are one mask in `pick`: `PUSH0 NOT` for `PUSH32`, 5 gas for 3 and 31
-bytes less, which are 31 gas a call at 200 runs. To set words apart in the
-methods without arrays alone would not save them. `pick` reads each word once, so
-its nodes are the same in both copies, and each method is a frame of its own here.
+The builds that kept every frame had `inline = "never"` in the manifest, a key
+that is gone. Their 2 gas are one mask in `pick`: `PUSH0 NOT` for `PUSH32`, 5 gas
+for 3 and 31 bytes less, which are 31 gas a call at 200 runs. To set words apart
+in the methods without arrays alone would not save them. `pick` reads each word
+once, so its nodes are the same in both copies, and each method was a frame of
+its own there.
 
 ### A name is no place
 

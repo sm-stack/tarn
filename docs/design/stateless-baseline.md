@@ -205,8 +205,10 @@ None of these copies was audited or ran its Forge suite.
 ### Builds without `inline = "never"`
 
 The five benchmarks that had the key do not have it any more. The optimizer then
-also tries to expand a frame at some of its calls. Measured with the search of
-today, `--opt-jobs 2` and no cache, and compared by the
+also tries to expand a frame at some of its calls. No call was dearer without the
+key, so it is gone from the manifest too: one that has it is refused, and `--fast`
+alone expands no frame. Measured with the search of that time, `--opt-jobs 2` and
+no cache, and compared by the
 [gate over every case](testing.md#what-a-setting-is-worth):
 
 | Project | Runtime | Gas | Deployment | Build | Peak of the build |
