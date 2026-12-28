@@ -281,7 +281,9 @@ only a bug of a pass fails. `TARN_FAULT="<rule> <flag>"` fails one in the
 layouts that are given the flag. `src/regression.rs` shows with it that a
 default build ends there although other layouts pass. The rule `killed`
 kills the layout instead, and `src/project/smoke.rs` shows with it that the
-next build makes up for the missing trial. It can only take a layout away.
+next build makes up for the missing trial. `TARN_FAULT="trial-memory <MB>"` lowers the
+memory that a trial may take to read the source, and `src/regression.rs` shows with
+it that the build goes on without the trial. Each can only take a layout away.
 
 ## Cost model and measurements
 

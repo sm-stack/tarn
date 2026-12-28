@@ -90,8 +90,8 @@ pub(super) struct ExportPlan {
     /// words and its writes, so that a satellite is passed words alone.
     pub arrays: bool,
     pub form: Form,
-    /// A set that the manifest did not ask for (`optimize/sets.rs`). Lean reads
-    /// it under a cap on its memory.
+    /// A set that the manifest did not ask for (`optimize/sets.rs`). Its proof
+    /// has a cap on its memory, as every trial of an export has.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub rival: bool,
 }

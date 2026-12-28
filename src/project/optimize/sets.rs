@@ -253,7 +253,7 @@ impl Project {
                 self.check_proof(false, stage.path())?;
                 Ok(Some(code))
             };
-            match capacity::within(RIVAL_MB, &mut proof) {
+            match capacity::within(TRIAL_MB, &mut proof) {
                 Ok(Some(code)) => {
                     self.announce(layout, &report, "out");
                     return Ok(Raced::Won(stage, code));

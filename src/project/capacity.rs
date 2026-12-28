@@ -18,8 +18,11 @@ pub(super) fn set() -> bool {
 }
 
 /// Do `work`, where no process that this thread starts may hold over `most` MB.
+/// `TARN_FAULT="trial-memory <MB>"` asks for less, to test what a build does then.
 pub(super) fn within<T>(most: usize, work: impl FnOnce() -> T) -> T {
-    with(Some(most), work)
+    let fault = env::var("TARN_FAULT").ok();
+    let less = fault.and_then(|fault| fault.strip_prefix("trial-memory ")?.parse().ok());
+    with(Some(less.map_or(most, |less: usize| less.min(most))), work)
 }
 
 /// Do `work` with no limit: what others need too, and may have built before.

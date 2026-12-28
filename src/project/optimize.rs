@@ -1389,7 +1389,7 @@ impl Project {
             rom: None,
         };
         let run = || request.trial(self.workers.as_ref(), Path::new("."), staging.path());
-        if trial.plan.rival { capacity::within(RIVAL_MB, run) } else { run() }
+        if trial.plan.rival { capacity::within(TRIAL_MB, run) } else { run() }
     }
 
     #[allow(clippy::too_many_arguments)]
