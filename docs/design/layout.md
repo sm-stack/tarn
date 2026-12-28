@@ -403,7 +403,7 @@ no layout or does not fit. How the first try ended decides:
 | a panic, a crash, or a check of its own that failed | any other | fails, as an internal error |
 | a signal from outside | 130, 137, 143 | fails, as not finished |
 | the reader has no other order or no region | none was run | takes the other code |
-| the checker does not follow the code | 0 | takes the other code |
+| the checker does not follow the code | 0 | takes the other code, and fails under `--strict-trials` |
 
 In `TxExport.lean` a refusal is a `userError` and nothing else is, so that no
 `catch` takes a full disk or a missing file for one. An order that `tarn __ask`
@@ -481,8 +481,8 @@ over its limit. Shared copies that are alike and fail so are a bug.
 `<name>.unified` says that a code has such a body. If the checker does not follow
 that code while the witness is made, TxExport.lean builds again with `--unify 0`,
 the same way with only the copies that are alike, and only then without any shared
-code. A region does the same by itself. A proof that the kernel refuses later ends
-the build.
+code. A region does the same by itself. A strict build ends there. A proof that the
+kernel refuses later ends any build.
 
 Measured with Morpho Blue for gas, 200 runs, under a limit of 12,900 B made up for
 it, where the build with a region is kept. 7 of its 41 bodies are of this kind:

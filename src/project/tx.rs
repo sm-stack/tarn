@@ -75,6 +75,9 @@ pub(super) struct TxProject {
     /// `build` sets it.
     #[serde(skip)]
     allow_oversize: bool,
+    /// `--strict-trials`. The scripts read TARN_STRICT_TRIALS themselves.
+    #[serde(skip)]
+    strict: bool,
 }
 
 impl TxProject {
@@ -321,7 +324,10 @@ fn no_layout(e: &(dyn std::error::Error + 'static)) -> bool {
 /// an optimizer that was stopped from outside is `Unfinished`, and any other
 /// but a refusal (1) or a file that failed (2) is a bug of Tarn. A `panic!` of
 /// Lean goes on with a default value unless it is told to abort.
-fn optimized(command: &mut Command) -> Result<Vec<u8>> {
+fn optimized(command: &mut Command, strict: bool) -> Result<Vec<u8>> {
+    if strict {
+        command.env(STRICT, "1");
+    }
     run_command(command.env("LEAN_ABORT_ON_PANIC", "1")).map_err(|e| {
         let said = e.to_string();
         match exit_code(&said) {
@@ -418,14 +424,15 @@ impl TxProject {
             return Err(cli::misuse(cmd, "--profile is for stateless projects. For the gas of a stateful one run tarn test -- --gas-report"));
         }
         let deployment = if cmd == "deploy" { Some(forge::Deployment::parse(args)?) } else { None };
-        if o.jobs.is_some() || o.opt_jobs.is_some() || o.trial_memory.is_some() || o.no_cache || o.strict_trials || o.keep_failed || o.checker.is_some() || o.reuse_lib {
-            return Err(cli::misuse(cmd, "a stateful (kind = \"tx\") project has no -j, --opt-jobs, --trial-memory, --no-cache, --strict-trials, --keep-failed or --checker. LEAN_NUM_THREADS bounds its proofs"));
+        if o.jobs.is_some() || o.opt_jobs.is_some() || o.trial_memory.is_some() || o.no_cache || o.keep_failed || o.checker.is_some() || o.reuse_lib {
+            return Err(cli::misuse(cmd, "a stateful (kind = \"tx\") project has no -j, --opt-jobs, --trial-memory, --no-cache, --keep-failed or --checker. LEAN_NUM_THREADS bounds its proofs"));
         }
         if o.words.len() > 1 {
             return Err(cli::misuse(cmd, "a stateful project has one runtime and no ROM"));
         }
         let supplied = o.words.first().map(|path| audit::input(path)).transpose()?;
         self.allow_oversize = o.allow_oversize;
+        self.strict = o.strict_trials;
         env::set_current_dir("formal").map_err(|e| format!("cannot enter formal/, the Lake package of the project: {e}"))?;
         lakefile::check(Path::new("."))?;
         if cmd == "audit" {
@@ -780,6 +787,7 @@ impl TxProject {
                 .args(["lean", "../out/Witness.graph", "../out", "Witness"])
                 .arg("--verify-ir")
                 .args(self.objective(asked, weights)),
+            self.strict,
         )?;
         let tail = fs::read_to_string("../out/Embedded.hex")?;
         Ok((String::from_utf8(trace)?, audit::input("../out/Witness.hex")?.len() + tail.trim().len() / 2))
@@ -872,6 +880,7 @@ impl TxProject {
                 .arg(own_exe()?)
                 .args(["lean", "../out/Prologue.graph", "../out", "Prologue"])
                 .args(["--verify-ir", "--runs", "1", "--image", &runtime.len().to_string()]),
+            self.strict,
         )?;
         write_new("../out/Prologue.trace", &trace)?;
         print!("{}", String::from_utf8(trace)?);
@@ -1006,8 +1015,8 @@ mod tests {
 
     #[test]
     fn an_export_says_whose_error_ended_it() {
-        let run = |script: &str| optimized(Command::new("sh").args(["-c", script]));
-        let ended = |code: u32| run(&format!("echo '[region] not used: the optimizer exited with 1'; echo 'uncaught exception: the optimizer exited with {code}' >&2; exit 1")).unwrap_err();
+        let run = |script: &str, strict| optimized(Command::new("sh").args(["-c", script]), strict);
+        let ended = |code: u32| run(&format!("echo '[region] not used: the optimizer exited with 1'; echo 'uncaught exception: the optimizer exited with {code}' >&2; exit 1"), false).unwrap_err();
 
         // A refusal, and a file that the disk had no room for.
         assert!(no_layout(&*ended(1)) && !no_layout(&*ended(2)));
@@ -1022,9 +1031,12 @@ mod tests {
             assert!(ended(code).is::<Unfinished>() && !no_layout(&*ended(code)), "{code}");
         }
         // The checker, after a layout that another stood in for.
-        let checker = run("echo 'the optimizer exited with 1'; echo 'uncaught exception: jump at PC 7'; exit 1").unwrap_err();
+        let checker = run("echo 'the optimizer exited with 1'; echo 'uncaught exception: jump at PC 7'; exit 1", false).unwrap_err();
         assert!(!checker.is::<diag::Failure>() && !no_layout(&*checker));
-        assert_eq!(run("echo $LEAN_ABORT_ON_PANIC").unwrap(), b"1\n");
+        // What the scripts are told.
+        let told = |strict| String::from_utf8(run("echo $LEAN_ABORT_ON_PANIC $TARN_STRICT_TRIALS", strict).unwrap()).unwrap();
+        assert_eq!(told(true), "1 1\n");
+        assert!(told(false).starts_with('1'));
     }
 
     #[test]

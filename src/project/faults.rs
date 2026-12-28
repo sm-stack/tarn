@@ -86,7 +86,7 @@ fn built(tmp: &Path) -> std::path::PathBuf {
     fs::write(project.join("formal/Main.lean"), MAIN).unwrap();
     fs::remove_file(project.join("formal/Statements.lean")).unwrap();
     fs::write(project.join("Tarn.toml"), MANIFEST).unwrap();
-    let log = tarn(&project, &["build", "--no-verify"], true);
+    let log = tarn(&project, &["build", "--no-verify", "--strict-trials"], true);
     assert!(log.contains("[dispatch] 4 methods by weight") && log.contains("[region] kept"), "{log}");
     let script = project.join("optimizer");
     fs::write(&script, OPTIMIZER).unwrap();
@@ -150,4 +150,29 @@ fn only_a_refusal_of_the_optimizer_gives_way_to_another_code() {
     // An order that nobody can read is none that was refused.
     let (ends, said) = small("order", "echo nonsense; exit 0");
     assert!(!ends && said.contains("uncaught exception: ") && said.contains("nonsense"), "{said}");
+}
+
+#[test]
+#[ignore = "requires Lake"]
+fn a_code_that_the_checker_does_not_follow_gives_way_unless_the_build_is_strict() {
+    // Arrange: a witness that says nothing.
+    let _guard = lake_guard();
+    let tmp = tempfile::tempdir().unwrap();
+    let project = built(tmp.path());
+    let spoiled = "echo nonsense > ../out/Witness.ir";
+
+    for (what, goal, vars, line) in [
+        ("the region", "1", [("AT", "region"), ("SPOILS", "echo nonsense > ../out/Shared.ir"), ("NO_REGION", "")], "[region] not used: "),
+        ("the region", "1", [("AT", "region"), ("SPOILS", "echo nonsense > ../out/Shared.ir; echo 1 > ../out/Shared.unified"), ("NO_REGION", "")], "[region] again without bodies "),
+        ("the shared code", "1", [("AT", "lean1"), ("SPOILS", spoiled), ("NO_REGION", "1")], "[outline] not used, this is the build for gas. "),
+        ("the order of the methods", "0", [("AT", "lean1"), ("SPOILS", spoiled), ("NO_REGION", "")], "[dispatch] in the order of the source, the other one was not followed: "),
+    ] {
+        // Act
+        let (ends, said) = export(&project, &["--small", goal], &vars);
+        let (strictly, why) = export(&project, &["--small", goal], &[&vars[..], &[("TARN_STRICT_TRIALS", "1")]].concat());
+
+        // Assert
+        assert!(ends && said.contains(line), "{what}: {said}");
+        assert!(!strictly && why.contains(&format!("uncaught exception: the checker did not follow {what}")), "{what}: {why}");
+    }
 }
