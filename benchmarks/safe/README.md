@@ -28,108 +28,109 @@ gas is in the figures. **Bold** is the lowest of a row. The builds are
 
 | Osaka | original | IR, 200 | IR, 999999 | legacy, 200 | legacy, 999999 | Tarn |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| execTransaction, one signature short, reverts | 9857 | 10354 | 10103 | 10467 | 10287 | **8631** |
-| execTransaction, signatures out of order, reverts | 18685 | 18823 | 18523 | 19078 | 18826 | **17533** |
-| execTransaction, a stranger signs, reverts | 20937 | 21032 | 20719 | 21281 | 21017 | **19723** |
-| execTransaction, before setup, reverts | 26724 | 27211 | 26960 | 27253 | 27073 | **25650** |
-| checkSignatures, 2 | 13663 | 13576 | 13427 | 13547 | 13367 | **12909** |
-| checkNSignatures, 1 | 5282 | 5147 | 5029 | 5306 | 5174 | **4876** |
-| getTransactionHash | 2056 | 2597 | 2417 | 2423 | 2297 | **1336** |
-| encodeTransactionData | 2437 | 2821 | 2641 | 2493 | 2364 | **1329** |
-| domainSeparator | 528 | 1013 | 995 | 454 | **442** | 595 |
-| getChainId | 296 | 237 | **234** | 250 | 250 | 489 |
-| nonce | 2354 | 2586 | 2583 | **2343** | **2343** | 2700 |
-| VERSION | 724 | 1097 | 1073 | 554 | **545** | 702 |
-| signedMessages | 2534 | 2494 | **2491** | 2506 | 2506 | 2796 |
-| approvedHashes | **2631** | 2740 | 2710 | 2672 | 2660 | 2897 |
-| getStorageAt, 5 words | 12176 | 11840 | 11786 | 11795 | 11780 | **11467** |
-| simulateAndRevert, reverts | **26920** | 27284 | 27227 | 27025 | 26971 | 26966 |
-| addOwnerWithThreshold | 36718 | 36322 | 36247 | 36516 | 36417 | **35741** |
-| addOwnerWithThreshold, a new threshold | 41037 | 40413 | 40338 | 40707 | 40608 | **39729** |
-| addOwnerWithThreshold, by a stranger, reverts | 481 | 349 | 322 | 524 | 500 | **218** |
-| addOwnerWithThreshold, an owner, reverts | 2880 | 2736 | 2675 | 2910 | 2817 | **2451** |
-| removeOwner | 14984 | 15376 | 15273 | 14978 | 14877 | **14008** |
-| removeOwner, a new threshold | 19303 | 19472 | 19369 | 19169 | 19068 | **17996** |
-| removeOwner, threshold over the owners, reverts | 2693 | 3228 | 3193 | 2894 | 2837 | **2400** |
-| removeOwner, wrong place in the list, reverts | 5038 | 5592 | 5515 | 5190 | 5118 | **4622** |
-| swapOwner | 31482 | 31684 | 31540 | 31306 | 31147 | **30134** |
-| changeThreshold | 8730 | 8637 | 8634 | 8596 | 8596 | **8372** |
-| changeThreshold, over the owners, reverts | 2648 | 2651 | 2633 | 2650 | 2617 | **2396** |
-| approveHash | 26377 | 26500 | 26482 | 26256 | **26244** | 26507 |
-| approveHash, by a stranger, reverts | 2683 | 2860 | 2827 | 2615 | **2591** | 2821 |
-| getOwners, 3 | 12415 | 12758 | 12554 | 12523 | 12379 | **11433** |
-| getOwners, 10 | 29720 | 30238 | 29747 | 30227 | 29831 | **27316** |
-| isOwner | 2654 | 2548 | 2509 | 2654 | 2618 | **2460** |
-| getThreshold | 2405 | 2784 | 2781 | 2383 | 2383 | **2304** |
-| setup, 1 owner | 116258 | 116784 | 116427 | 116554 | 116221 | **115231** |
-| setup, 3 owners, threshold 2 | 162438 | 163580 | 162989 | 163012 | 162409 | **160725** |
-| setup, 3 owners and a fallback handler | 184629 | 185764 | 185161 | 185181 | 184566 | **182853** |
-| setup, 10 owners | 343217 | 346507 | 345085 | 344741 | 343181 | **339038** |
-| setup, with a delegatecall | 211140 | 212091 | 211486 | 211598 | 210981 | **209174** |
-| setup, pays ether | 187797 | 188876 | 188237 | 188481 | 187830 | **185671** |
-| setup, pays a token | 219641 | 220678 | 220015 | 220313 | 219644 | **217336** |
-| setup, a second time, reverts | **3280** | 4030 | 3847 | 3727 | 3619 | 3281 |
-| setup, threshold over the owners, reverts | **3309** | 4076 | 3893 | 3777 | 3648 | **3309** |
-| setup, threshold 0, reverts | 3335 | 4128 | 3945 | 3782 | 3674 | **3331** |
-| setup, an owner twice in a row, reverts | 28435 | 29321 | 29033 | 28924 | 28612 | **28008** |
-| setup, an owner twice, reverts | 51518 | 52372 | 51997 | 51930 | 51495 | **50593** |
-| setup, delegatecall to no code, reverts | 161713 | 162401 | 161885 | 161720 | 161201 | **159746** |
-| setup, delegatecall that fails, reverts | 162093 | 162639 | 162121 | 162069 | 161548 | **160009** |
-| execTransaction, ether, 1 signature | 29704 | 29908 | 29596 | 30448 | 30208 | **28081** |
-| execTransaction, ether, 2 signatures | 34802 | 34807 | 34464 | 35413 | 35125 | **32943** |
-| execTransaction, ether, 3 signatures | 39278 | 39084 | 38710 | 39756 | 39420 | **37183** |
-| execTransaction, ether, 4 signatures | 43737 | 43343 | 42938 | 44082 | 43698 | **41405** |
-| execTransaction, ether, 5 signatures | 48232 | 47640 | 47204 | 48444 | 48012 | **45664** |
-| execTransaction, 2 by eth_sign | 35150 | 35302 | 34923 | 35911 | 35623 | **33097** |
-| execTransaction, the sender signs | 26419 | 26666 | 26342 | 27178 | 26926 | **24912** |
-| execTransaction, 2 hashes approved before | 33724 | 33741 | 33374 | 34339 | 34003 | **32021** |
-| execTransaction, a hash not approved, reverts | 17504 | 17646 | 17340 | 17878 | 17602 | **16528** |
-| enableModule | 29527 | 29249 | 29179 | 29267 | 29192 | **28731** |
-| getModulesPaginated, none | 3226 | 3668 | 3528 | 3312 | 3216 | **2863** |
-| enableModule, a second time, reverts | 2851 | 2859 | 2801 | 2861 | 2801 | **2591** |
-| disableModule | 7683 | 7831 | 7729 | 7553 | 7466 | **6880** |
-| disableModule, wrong place in the list, reverts | 2905 | 3223 | 3145 | 2994 | 2922 | **2639** |
-| isModuleEnabled | 2699 | 2548 | **2502** | 2705 | 2669 | 2592 |
-| getModulesPaginated, all 6 | 18521 | 19179 | 18793 | 19021 | 18637 | **16645** |
-| getModulesPaginated, 3 of 6 | 10905 | 11568 | 11288 | 11264 | 11024 | **9678** |
-| getModulesPaginated, from no module, reverts | 2830 | 3079 | 3003 | 2842 | 2782 | **2690** |
-| execTransactionFromModule | 63693 | 63591 | 63512 | 63723 | 63655 | **63209** |
-| execTransactionFromModule, a delegatecall | 30693 | 30574 | 30495 | 30723 | 30655 | **30206** |
-| execTransactionFromModule, the call fails | 7598 | 7507 | 7428 | 7628 | 7560 | **7123** |
-| execTransactionFromModule, no module, reverts | 3205 | 3242 | 3151 | 3287 | 3209 | **2807** |
-| execTransactionFromModuleReturnData | 64545 | 63927 | 63848 | 64178 | 64107 | **63383** |
-| execTransaction, a contract signs | 33619 | 33125 | 32745 | 33979 | 33685 | **30665** |
-| checkSignatures, a contract signs | 12662 | 12072 | 11886 | 12295 | 12109 | **10958** |
-| checkSignatures, other data, reverts | 3835 | 4016 | 3914 | 3888 | 3792 | **3659** |
-| execTransaction, a contract refuses, reverts | 17414 | 17046 | 16727 | 17532 | 17298 | **15182** |
-| fallback, without a handler | 2363 | 2883 | 2883 | **2342** | **2342** | 2845 |
-| setFallbackHandler | 23687 | 24139 | 24100 | 23721 | **23685** | 23692 |
-| fallback, to a handler | 5427 | 5950 | 5950 | **5410** | **5410** | 5970 |
-| fallback, the handler fails, reverts | 5429 | 5933 | 5933 | **5410** | **5410** | 5951 |
+| execTransaction, one signature short, reverts | 9857 | 10354 | 10103 | 10467 | 10287 | **8105** |
+| execTransaction, signatures out of order, reverts | 18685 | 18823 | 18523 | 19078 | 18826 | **17007** |
+| execTransaction, a stranger signs, reverts | 20937 | 21032 | 20719 | 21281 | 21017 | **19197** |
+| execTransaction, before setup, reverts | 26724 | 27211 | 26960 | 27253 | 27073 | **25124** |
+| checkSignatures, 2 | 13663 | 13576 | 13427 | 13547 | 13367 | **12443** |
+| checkNSignatures, 1 | 5282 | 5147 | 5029 | 5306 | 5174 | **4390** |
+| getTransactionHash | 2056 | 2597 | 2417 | 2423 | 2297 | **1002** |
+| encodeTransactionData | 2437 | 2821 | 2641 | 2493 | 2364 | **1017** |
+| domainSeparator | 528 | 1013 | 995 | 454 | 442 | **305** |
+| getChainId | 296 | 237 | 234 | 250 | 250 | **223** |
+| nonce | 2354 | 2586 | 2583 | 2343 | 2343 | **2306** |
+| VERSION | 724 | 1097 | 1073 | 554 | 545 | **257** |
+| signedMessages | 2534 | 2494 | 2491 | 2506 | 2506 | **2399** |
+| approvedHashes | 2631 | 2740 | 2710 | 2672 | 2660 | **2459** |
+| getStorageAt, 5 words | 12176 | 11840 | 11786 | 11795 | 11780 | **11228** |
+| simulateAndRevert, reverts | 26920 | 27284 | 27227 | 27025 | 26971 | **26682** |
+| addOwnerWithThreshold | 36718 | 36322 | 36247 | 36516 | 36417 | **35810** |
+| addOwnerWithThreshold, a new threshold | 41037 | 40413 | 40338 | 40707 | 40608 | **39798** |
+| addOwnerWithThreshold, by a stranger, reverts | 481 | 349 | 322 | 524 | 500 | **287** |
+| addOwnerWithThreshold, an owner, reverts | 2880 | 2736 | 2675 | 2910 | 2817 | **2520** |
+| removeOwner | 14984 | 15376 | 15273 | 14978 | 14877 | **14074** |
+| removeOwner, a new threshold | 19303 | 19472 | 19369 | 19169 | 19068 | **18062** |
+| removeOwner, threshold over the owners, reverts | 2693 | 3228 | 3193 | 2894 | 2837 | **2466** |
+| removeOwner, wrong place in the list, reverts | 5038 | 5592 | 5515 | 5190 | 5118 | **4688** |
+| swapOwner | 31482 | 31684 | 31540 | 31306 | 31147 | **30180** |
+| changeThreshold | 8730 | 8637 | 8634 | 8596 | 8596 | **8396** |
+| changeThreshold, over the owners, reverts | 2648 | 2651 | 2633 | 2650 | 2617 | **2420** |
+| approveHash | 26377 | 26500 | 26482 | 26256 | 26244 | **26153** |
+| approveHash, by a stranger, reverts | 2683 | 2860 | 2827 | 2615 | 2591 | **2467** |
+| getOwners, 3 | 12415 | 12758 | 12554 | 12523 | 12379 | **11390** |
+| getOwners, 10 | 29720 | 30238 | 29747 | 30227 | 29831 | **27273** |
+| isOwner | 2654 | 2548 | 2509 | 2654 | 2618 | **2441** |
+| getThreshold | 2405 | 2784 | 2781 | 2383 | 2383 | **2305** |
+| setup, 1 owner | 116258 | 116784 | 116427 | 116554 | 116221 | **114722** |
+| setup, 3 owners, threshold 2 | 162438 | 163580 | 162989 | 163012 | 162409 | **160216** |
+| setup, 3 owners and a fallback handler | 184629 | 185764 | 185161 | 185181 | 184566 | **182344** |
+| setup, 10 owners | 343217 | 346507 | 345085 | 344741 | 343181 | **338529** |
+| setup, with a delegatecall | 211140 | 212091 | 211486 | 211598 | 210981 | **208665** |
+| setup, pays ether | 187797 | 188876 | 188237 | 188481 | 187830 | **185162** |
+| setup, pays a token | 219641 | 220678 | 220015 | 220313 | 219644 | **216827** |
+| setup, a second time, reverts | 3280 | 4030 | 3847 | 3727 | 3619 | **2772** |
+| setup, threshold over the owners, reverts | 3309 | 4076 | 3893 | 3777 | 3648 | **2800** |
+| setup, threshold 0, reverts | 3335 | 4128 | 3945 | 3782 | 3674 | **2822** |
+| setup, an owner twice in a row, reverts | 28435 | 29321 | 29033 | 28924 | 28612 | **27499** |
+| setup, an owner twice, reverts | 51518 | 52372 | 51997 | 51930 | 51495 | **50084** |
+| setup, delegatecall to no code, reverts | 161713 | 162401 | 161885 | 161720 | 161201 | **159237** |
+| setup, delegatecall that fails, reverts | 162093 | 162639 | 162121 | 162069 | 161548 | **159500** |
+| execTransaction, ether, 1 signature | 29704 | 29908 | 29596 | 30448 | 30208 | **27555** |
+| execTransaction, ether, 2 signatures | 34802 | 34807 | 34464 | 35413 | 35125 | **32417** |
+| execTransaction, ether, 3 signatures | 39278 | 39084 | 38710 | 39756 | 39420 | **36657** |
+| execTransaction, ether, 4 signatures | 43737 | 43343 | 42938 | 44082 | 43698 | **40879** |
+| execTransaction, ether, 5 signatures | 48232 | 47640 | 47204 | 48444 | 48012 | **45138** |
+| execTransaction, 2 by eth_sign | 35150 | 35302 | 34923 | 35911 | 35623 | **32571** |
+| execTransaction, the sender signs | 26419 | 26666 | 26342 | 27178 | 26926 | **24386** |
+| execTransaction, 2 hashes approved before | 33724 | 33741 | 33374 | 34339 | 34003 | **31495** |
+| execTransaction, a hash not approved, reverts | 17504 | 17646 | 17340 | 17878 | 17602 | **16002** |
+| enableModule | 29527 | 29249 | 29179 | 29267 | 29192 | **28685** |
+| getModulesPaginated, none | 3226 | 3668 | 3528 | 3312 | 3216 | **2689** |
+| enableModule, a second time, reverts | 2851 | 2859 | 2801 | 2861 | 2801 | **2545** |
+| disableModule | 7683 | 7831 | 7729 | 7553 | 7466 | **6793** |
+| disableModule, wrong place in the list, reverts | 2905 | 3223 | 3145 | 2994 | 2922 | **2552** |
+| isModuleEnabled | 2699 | 2548 | 2502 | 2705 | 2669 | **2441** |
+| getModulesPaginated, all 6 | 18521 | 19179 | 18793 | 19021 | 18637 | **16471** |
+| getModulesPaginated, 3 of 6 | 10905 | 11568 | 11288 | 11264 | 11024 | **9504** |
+| getModulesPaginated, from no module, reverts | 2830 | 3079 | 3003 | 2842 | 2782 | **2516** |
+| execTransactionFromModule | 63693 | 63591 | 63512 | 63723 | 63655 | **63101** |
+| execTransactionFromModule, a delegatecall | 30693 | 30574 | 30495 | 30723 | 30655 | **30098** |
+| execTransactionFromModule, the call fails | 7598 | 7507 | 7428 | 7628 | 7560 | **7015** |
+| execTransactionFromModule, no module, reverts | 3205 | 3242 | 3151 | 3287 | 3209 | **2699** |
+| execTransactionFromModuleReturnData | 64545 | 63927 | 63848 | 64178 | 64107 | **63270** |
+| execTransaction, a contract signs | 33619 | 33125 | 32745 | 33979 | 33685 | **30139** |
+| checkSignatures, a contract signs | 12662 | 12072 | 11886 | 12295 | 12109 | **10492** |
+| checkSignatures, other data, reverts | 3835 | 4016 | 3914 | 3888 | 3792 | **3193** |
+| execTransaction, a contract refuses, reverts | 17414 | 17046 | 16727 | 17532 | 17298 | **14656** |
+| fallback, without a handler | 2363 | 2883 | 2883 | 2342 | 2342 | **2333** |
+| setFallbackHandler | 23687 | 24139 | 24100 | 23721 | 23685 | **23495** |
+| fallback, to a handler | 5427 | 5950 | 5950 | **5410** | **5410** | 5458 |
+| fallback, the handler fails, reverts | 5429 | 5933 | 5933 | **5410** | **5410** | 5439 |
 | receive | 1504 | 1474 | 1474 | 1491 | 1491 | **1419** |
-| setGuard | 26836 | 27162 | 27108 | 26831 | 26771 | **26668** |
-| setGuard, none | **3757** | 4108 | 4081 | 3801 | 3765 | 3809 |
-| setGuard, no guard, reverts | 3649 | 4006 | 3937 | 3657 | 3597 | **3477** |
-| execTransaction, a token transfer | 58772 | 58786 | 58443 | 59383 | 59095 | **56910** |
-| execTransaction, 1,000 bytes of data | 51985 | 52106 | 51763 | 52596 | 52308 | **50094** |
-| execTransaction, a delegatecall | 50918 | 50898 | 50555 | 51529 | 51241 | **49050** |
-| execTransaction, changeThreshold | 31819 | 31737 | 31391 | 32296 | 32008 | **29602** |
-| execTransaction, the call fails, reverts | 25959 | 26103 | 25745 | 26572 | 26284 | **24112** |
-| execTransaction, the call fails, with safeTxGas | 27429 | 27481 | 27138 | 28037 | 27749 | **25569** |
-| execTransaction, too little gas, reverts | 22224 | 22302 | 21977 | 22763 | 22475 | **20820** |
-| execTransaction, with value | 34820 | 34825 | 34482 | 35431 | 35143 | **32961** |
-| execTransaction, refund in ether | 35388 | 35362 | 34986 | 36049 | 35725 | **33140** |
-| execTransaction, refund at the price of the block | 35388 | 35362 | 34986 | 36049 | 35725 | **33140** |
-| execTransaction, refund to the origin | 35413 | 35390 | 35014 | 36074 | 35750 | **33176** |
-| execTransaction, a refund that fails, reverts | 36079 | 36177 | 35786 | 36741 | 36417 | **33955** |
-| execTransaction, refund in a token | 69381 | 69351 | 68951 | 70030 | 69688 | **66986** |
-| execTransaction, refund in a token without answer | 69352 | 69313 | 68913 | 70002 | 69660 | **66949** |
-| execTransaction, with a guard | 75296 | 75030 | 74594 | 75588 | 75207 | **72503** |
-| execTransaction, the guard refuses, reverts | 35706 | 35229 | 34862 | 35695 | 35344 | **33595** |
-| runtime bytes | 23579 | **10429** | 15358 | 12167 | 16624 | 16255 |
+| setGuard | 26836 | 27162 | 27108 | 26831 | 26771 | **26468** |
+| setGuard, none | 3757 | 4108 | 4081 | 3801 | 3765 | **3609** |
+| setGuard, no guard, reverts | 3649 | 4006 | 3937 | 3657 | 3597 | **3277** |
+| execTransaction, a token transfer | 58772 | 58786 | 58443 | 59383 | 59095 | **56384** |
+| execTransaction, 1,000 bytes of data | 51985 | 52106 | 51763 | 52596 | 52308 | **49568** |
+| execTransaction, a delegatecall | 50918 | 50898 | 50555 | 51529 | 51241 | **48524** |
+| execTransaction, changeThreshold | 31819 | 31737 | 31391 | 32296 | 32008 | **29100** |
+| execTransaction, the call fails, reverts | 25959 | 26103 | 25745 | 26572 | 26284 | **23586** |
+| execTransaction, the call fails, with safeTxGas | 27429 | 27481 | 27138 | 28037 | 27749 | **25043** |
+| execTransaction, too little gas, reverts | 22224 | 22302 | 21977 | 22763 | 22475 | **20294** |
+| execTransaction, with value | 34820 | 34825 | 34482 | 35431 | 35143 | **32435** |
+| execTransaction, refund in ether | 35388 | 35362 | 34986 | 36049 | 35725 | **32614** |
+| execTransaction, refund at the price of the block | 35388 | 35362 | 34986 | 36049 | 35725 | **32614** |
+| execTransaction, refund to the origin | 35413 | 35390 | 35014 | 36074 | 35750 | **32650** |
+| execTransaction, a refund that fails, reverts | 36079 | 36177 | 35786 | 36741 | 36417 | **33429** |
+| execTransaction, refund in a token | 69381 | 69351 | 68951 | 70030 | 69688 | **66460** |
+| execTransaction, refund in a token without answer | 69352 | 69313 | 68913 | 70002 | 69660 | **66423** |
+| execTransaction, with a guard | 75296 | 75030 | 74594 | 75588 | 75207 | **71977** |
+| execTransaction, the guard refuses, reverts | 35706 | 35229 | 34862 | 35695 | 35344 | **33069** |
+| runtime bytes | 23579 | **10429** | 15358 | 12167 | 16624 | 16446 |
 
-Of the 98 calls Tarn is the lowest on 81, ties on one and loses on 16. Beside
-the code that is deployed it is lower on 83.
+Of the 98 calls Tarn is the lowest on 96 and loses on two, both of which go
+through `fallback` to a handler. Beside the code that is deployed it is lower on
+the same 96.
 
 **No column has the arithmetic of the deployed code and an optimizer.** Tarn wraps
 where solc 0.7.6 does. The four builds of solc 0.8.34 check each `+`, `-` and `*`
@@ -139,31 +140,41 @@ the builds of 0.8.34 is checks that it does not make. How much is not measured:
 no solc 0.7.6 with its optimizer is in the table.
 
 - Every way through `execTransaction` that returns costs less than all five
-  builds: from 2.6% less for a token transfer to 6.4% where a contract signs.
-  Five signatures cost 3.3% less and one 5.1%: the gain is in what is done once.
+  builds: from 3.5% less for a token transfer to 8.0% where a contract signs.
+  Five signatures cost 4.4% less and one 6.9%: the gain is in what is done once.
   The fourth and the fifth signature together cost Tarn 8,481 gas, and 8,494 in
   the cheapest build of solc.
-- `getTransactionHash` costs 35% less and `encodeTransactionData` 44%, and a page
-  of modules 10% to 11%.
+- `getTransactionHash` costs 51% less and `encodeTransactionData` 57%, and a page
+  of modules 11% to 16%.
 - `setup` gains 1%: it is storage.
-- The 16 rows that lose are short methods, a second `setup`, which reverts
-  before it writes, and what goes to `fallback`. All of them pay for
-  [the order of the table](#the-order-of-the-table).
+- The two rows that lose are `fallback` with a handler, by 48 gas where the
+  handler answers and by 29 where it fails, beside solc 0.8.34 without the IR.
+  Beside the deployed code it is 31 and 10. Without a handler `fallback` is the
+  lowest, by 9.
 
 ### The order of the table
 
-The entry asks for the 30 methods one after another, in the order of the
-source, for 22 gas each: `nonce` stands 18 places after `getThreshold`, and the
-two reads of one slot differ by 396 gas. `execTransaction` is the last and pays
-for all the others. `fallback` pays for the whole table too.
+The build finds a method by halves of the selectors, with 13 forks and at most
+three methods in a leaf. In the order of the source a call would pay 22 gas for
+each method before its own, and `execTransaction` is the last of 30. A call that
+no method takes goes through the forks and one leaf to `fallback`.
 
-The build has a better order and does not take it. It would find a method by
-halves of the selectors, with 13 forks. The proof that another order means the
-same does not cover a table with a `fallback` where a method returns bytes or
-reverts with them. In the flow that is checked such an end has the mark of a call
-that no method takes, after which the fallback runs. The log says so in the line
-`[dispatch]`. Main.lean does not list its methods in another order for
-this: an order that changes gas is a defect of the compiler.
+An earlier build kept the order of the source. Beside that one, of 16,255 bytes:
+
+| | in the order of the source | by halves |
+| --- | ---: | ---: |
+| execTransaction, ether, 2 signatures | 32943 | **32417** |
+| nonce | 2700 | **2306** |
+| fallback, to a handler | 5970 | **5458** |
+| getThreshold | **2304** | 2305 |
+| changeThreshold | **8372** | 8396 |
+| swapOwner | **30134** | 30180 |
+| removeOwner | **14008** | 14074 |
+| addOwnerWithThreshold | **35741** | 35810 |
+
+Those five methods stand at the head of the list. Their 12 rows above cost 1 to
+69 gas more than they did, and each is still the lowest of its row. `receive`
+costs the same and the other 85 rows cost less, by 19 to 526 gas.
 
 ### The nonce
 
@@ -175,9 +186,9 @@ hashed.
 
 ### Size
 
-The runtime has 16,255 bytes, 8,321 below the limit of EIP-170. The original has
+The runtime has 16,446 bytes, 8,130 below the limit of EIP-170. The original has
 23,579 bytes, 997 below it. solc 0.8.34 via IR with 200 runs is the smallest,
-by 5,826 bytes. Tarn is built for gas (`opt = "gas"`, 200 runs).
+by 6,017 bytes. Tarn is built for gas (`opt = "gas"`, 200 runs).
 
 ## What is proved
 
@@ -250,13 +261,11 @@ and that of the code with the one on chain, and needs solc 0.8.34. `make compare
 then runs all builds and fails where a figure here is another. `make audit`
 is `tarn audit`.
 
-The build took 35 minutes on a machine with much other work, 23 of them before
-the check of the proof. That check has 3.9 GB at its peak, 4.0 GB with all that
-runs beside it. The audit was last measured for an earlier code, of 16,461
-bytes: eight minutes, and 3.9, 4.1 and 4.1 GB in three runs, at the fresh replay
-of the proof.
+`make record`, the build with its proof, took 23 minutes with one thread of Lean,
+16 of them in the search for a layout. It has 3.4 GB at its peak, 3.6 GB with all
+that runs beside it. The audit of this code took seven minutes and 3.2 GB.
 
 | Proved file, as text | SHA-256 |
 | --- | --- |
-| out/Witness.hex | `269c34295bead9de791f481dbf17a204da7bb1ae0ad59ffdfd67842a7ee01ef4` |
-| out/Creation.hex | `1db7af5e93d3f0413aa5f8ac3c7f4962da12eaf1fc5da800f71df2f4fc8b5fd7` |
+| out/Witness.hex | `ea674c8d9d02a328c03d7de33dbfae8b958c07e2f3652565bfd4b84a3b8dfdf9` |
+| out/Creation.hex | `2bb52fe9a118906fe8ddc4f15742dc4a2b159c540933f4b7db4d7025c0192d46` |
