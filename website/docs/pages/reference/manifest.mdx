@@ -1,6 +1,6 @@
 ---
 title: Tarn.toml Manifest
-description: Every field of a Tarn project manifest, from the entry point to profiling benches and build settings.
+description: Every field of a Tarn project manifest, from the entry point to profiling cases and build settings.
 showAskAi: false
 ---
 
@@ -89,6 +89,14 @@ or `fn`/`selector` + `args` + `returns`/`revert`) for lightweight built-in
 | `max_module_bytes` | integer | Per-module byte cap (at most 24,576) |
 | `max_proof_weight` | integer | Proof budget per module in decoded instructions |
 | `external_rom` | bool | Moves packed literal tables to an `EXTCODECOPY` data contract |
+
+With `frames = "auto"` or no `frames` at all, `tarn build` also tries the helpers it
+discovers, without those whose calls cost more than their bytes save. It takes them
+only with a proof and where none of your cases gets dearer, and does not try where a
+method has no case. A list, `[]` too, turns that off.
+
+Leave `inline` out unless you want a fixed layout: `"never"` keeps the search from
+trying to expand a frame where that is cheaper.
 
 Writing `split = "auto"` enables `frames = "auto"` when `frames` is omitted.
 `external_rom` requires a single main runtime without satellites.

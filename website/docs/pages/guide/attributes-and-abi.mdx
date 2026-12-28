@@ -119,8 +119,10 @@ each helper `@[internal]`.
 frames = ["Sphincs.wots", "Sphincs.forest"]
 ```
 
-The optimizer may still inline a frame. Set `inline = "never"` to keep the
-shared layout. See the [`Tarn.toml` Manifest](/reference/manifest).
+The optimizer may still inline a frame where that is cheaper. Set
+`inline = "never"` only to keep a fixed shared layout. Without a list
+`tarn build` compares the discovered helpers with your own annotations. See the
+[`Tarn.toml` Manifest](/reference/manifest#build).
 
 ## Check what was generated
 
