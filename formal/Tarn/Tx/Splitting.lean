@@ -419,7 +419,7 @@ def bundleText (space code : String) (r : Cut) (o : Routed) (source : String) (f
   let whole := if f.words.isSome then front ++ " ++ data" else front
   let data := match f.words with | none => "" | some n => s!"(data : List Nat) (size : data.length = 32*{n}) "
   let own := if f.words.isSome then s!"    (own : cd.chain.codeAt (cd.self % 2^160) = {whole})\n" else ""
-  let known := facets.zipIdx.map fun ((ns,addr,_),i) => s!"    (at{i} : cd.chain.codeAt {address addr} = {ns}.runtime)\n"
+  let known := facets.zipIdx.map fun ((ns,_,_),i) => s!"    (at{i} : cd.chain.codeAt {ns}.address = {ns}.runtime)\n"
   let rule := match f with
     | ⟨none,none⟩ => "split_plain" | ⟨none,some _⟩ => "split_data" | ⟨some _,none⟩ => "split_image" | ⟨some _,some _⟩ => "split_both"
   let runs := if f.words.isSome then s!"({router}.bytecode data size cd pre own)" else s!"({router}.bytecode cd pre)"

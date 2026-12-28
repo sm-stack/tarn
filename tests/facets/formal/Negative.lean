@@ -90,6 +90,25 @@ theorem rejectWords : carriedBy 448 2 = false ∧ carriedBy 479 2 = false ∧ ca
 theorem rejectTakes : carriedBy 447 2 {Bundled.Facet0.held with takes := 0 :: Bundled.Facet0.held.takes} = false ∧
     carriedBy 447 2 {Bundled.Facet0.held with takes := Bundled.Facet0.held.takes.reverse} = false := by decide +kernel
 
+/-- `peek` of the source with another end in place of the reply that it
+    returns, and the same steps in a facet that has all nodes of the source. -/
+private def ending (e : Flow) : Flow → Flow
+  | .method p => .method (ending e p)
+  | .require i d p => .require i d (ending e p)
+  | .ask q x st p => .ask q x st (ending e p)
+  | .choose i a b => .choose i (ending e a) (ending e b)
+  | .relay true => e
+  | p => p
+
+private def sentOff (e : Flow) : Bool :=
+  let p := ending e (arms.getD 9 .pass)
+  carried ⟨bare source.nodes,bare source.nodes,.nil,.nil⟩ 447 2 [(0,p,p)] 0 [[(0,0,source.nodes.length)]]
+
+/-- An arm that no facet can have is refused for its end alone: with a revert
+    there it is taken, and with all of a reply or SELFDESTRUCT it is not. -/
+theorem rejectEnd : sentOff (.relay false) = true ∧ sentOff (.relay true) = false ∧ sentOff (.destroys 0) = false := by
+  decide +kernel
+
 /-! ### The marks -/
 
 /-- Each REVERT needs its room, and CODECOPY would read the marks. The byte
