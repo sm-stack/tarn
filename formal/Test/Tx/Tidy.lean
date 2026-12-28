@@ -314,6 +314,26 @@ private def met : DAG.Entry := ⟨meets,meet 0 1 (.finish [8])⟩
 #guard spoilt met fun b t => match t.plan with
   | .step lo hi s p (.step l h s' q o) => some (b,{t with plan := .step lo hi s p (.step l (h-1) s' q o)})
   | _ => none
+-- A word that nothing reads after the join goes from both arms, whether the
+-- word beside it that is read comes before it or after it.
+private def pair (p : Flow) : DAG.Entry :=
+  ⟨[.word 4,.word 36,.op .lt [0,1],.wvar 3,.wvar 4,.wvar 5,.wvar 6,.wvar 7,.op .add [6,0],.op .add [7,0],.wvar 10],
+   .branch 2 (.alias 0 6 (.alias 1 7 .pass)) (.alias 1 6 (.alias 0 7 .pass)) p⟩
+private def unread : DAG.Entry := ⟨meets,meet 0 1 (.finish [0])⟩
+#guard (tidied unread).any (·.1.body matches .branch _ .pass .pass (.finish [0]))
+#guard [8,9].all fun x => (tidied (pair (.finish [x]))).any (·.1.body matches
+  .branch _ (.alias _ j .pass) (.alias _ k .pass) (.finish [_]))
+#guard (tidied (pair (.finish [8,9]))).any (·.1.body matches .branch _ (.alias _ _ (.alias ..)) (.alias _ _ (.alias ..)) _)
+-- The same proposal is wrong where the word is read. It has no node then, and
+-- `at_` says 0 for it, which is what the second entry returns here.
+#guard only unread [met]
+#guard only (pair (.finish [8])) [pair (.finish [9]),pair (.finish [8,9])]
+#guard only (pair (.finish [9])) [pair (.finish [8]),pair (.finish [8,9])]
+-- Only one arm leaves it out.
+#guard spoilt met fun b t => match b.body,t.plan with
+  | .branch i (.alias _ _ p) q r,.step lo hi s (.step l h _ p' o) o' =>
+    some (⟨b.nodes,.branch i p q r⟩,{t with plan := .step lo hi s (.step l h true p' o) o'})
+  | _,_ => none
 -- A write of an arm stays.
 #guard spoilt ⟨[.word 4,.word 36,.op .lt [0,1],.wvar 3,.wvar 4,.wvar 5,.wvar 6,.wvar 7,.wvar 8],
     .branch 2 (.write false 0 1 (.alias 0 7 .pass)) (.alias 1 7 .pass) (.finish [7])⟩ fun b t => match b.body with

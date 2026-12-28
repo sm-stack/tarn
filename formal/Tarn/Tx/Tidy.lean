@@ -257,10 +257,21 @@ def marks : Nat → Nat → Nat → Nat
   | 0,_,s => s
   | n+1,i,s => marks n (i+1) (mark s i)
 
+/-- Those of `n` words from `i` on that the second entry has too, and the
+    first of its nodes after them, or `t`. -/
+def Match.kept (m : Match) : Nat → Nat → Nat → Nat → Nat × Nat
+  | 0,_,s,t => (s,t)
+  | n+1,i,s,t => match m.to.get i with
+    | some x => kept m n (i+1) (mark s i) (x+1)
+    | none => kept m n (i+1) s t
+
 /-- What is known where the arms of a `branch` meet: what `st` says from
-    before the test, and `n` words from `lo` on that every arm names. -/
+    before the test, and `n` words from `lo` on that every arm names. The
+    second entry can leave out one that nothing reads after. Then only the
+    first has it, and no fact of the second is about it. -/
 def Match.meet (m : Match) (st : Seen) (n lo : Nat) : Seen :=
-  {st with seen := marks n lo st.seen, done := marks n lo st.done, top := lo+n, tip := m.at_ (lo+n-1)+1}
+  let k := m.kept n lo st.done (m.at_ (lo-1)+1)
+  {st with seen := marks n lo st.seen, done := k.1, top := lo+n, tip := k.2}
 
 /-- All of `r` is known where `st` is. -/
 def Seen.under (r st : Seen) : Bool :=
