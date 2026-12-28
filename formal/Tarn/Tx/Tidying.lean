@@ -203,6 +203,7 @@ def _root_.Tarn.Tx.DAG.Grow.map (f : Nat → Nat) : Grow → Grow
   | .built i n b l o p => .built (f i) n (b.map f) (l.map f) (o.map f) (p.map f)
   | .take l n o p => .take (l.map f) (f n) (o.map f) (p.map f)
   | .clear s p => .clear (f s) (p.map f)
+  | .relay ok => .relay ok
 
 /-- Nodes and words with other numbers. -/
 def Flow.map (f : Nat → Nat) : Flow → Flow
@@ -267,32 +268,44 @@ def _root_.Tarn.Tx.DAG.Grow.names : Grow → List Nat
   | .built i _ b l o p => i :: (b.names ++ l.names ++ o.names ++ p.names)
   | .take l n o p => n :: (l.names ++ o.names ++ p.names)
   | .clear s p => s :: p.names
+  | .relay _ => []
 
-/-- How many loops the steps have but for those in a turn or an arm. The choice
-    that ends such a loop stands after all that follows it. -/
+def _root_.Tarn.Tx.DAG.Out.ends : Out → Bool
+  | .ret | .revert => true
+  | _ => false
+
+/-- Whether what takes the bytes follows, and not only ways out. -/
+def _root_.Tarn.Tx.DAG.Grow.goes : Grow → Bool
+  | .done _ => true
+  | .next .. | .leave .. | .relay _ => false
+  | .read _ _ p | .look _ _ p | .require _ _ p | .put _ _ p | .bytes _ _ _ _ p | .raw _ _ _ p
+  | .part _ _ _ _ p | .reply _ _ _ _ p | .clear _ p | .loop _ _ _ _ p => p.goes
+  | .fork _ a b => a.goes || b.goes
+  | .built _ _ _ _ o p | .take _ _ o p => !o.ends && p.goes
+
+/-- How many loops and tests the steps have but for those in a turn or on a way
+    out. The choice that ends each stands after all that follows it. -/
 def _root_.Tarn.Tx.DAG.Grow.loops : Grow → Nat
   | .loop _ _ _ _ p => p.loops+1
   | .read _ _ p | .look _ _ p | .require _ _ p | .put _ _ p | .bytes _ _ _ _ p | .raw _ _ _ p
   | .part _ _ _ _ p | .reply _ _ _ _ p | .take _ _ _ p | .clear _ p => p.loops
   | .built _ _ b _ _ p => b.loops + p.loops
-  | .fork .. | .next .. | .leave .. | .done _ => 0
+  | .fork _ a b => cond a.goes (a.loops+1) (cond b.goes (b.loops+1) 0)
+  | .next .. | .leave .. | .done _ | .relay _ => 0
 
 /-- How many effects the text has for the steps, but for those choices. -/
 def _root_.Tarn.Tx.DAG.Grow.lines : Grow → Nat
   | .done _ => 0
+  | .relay _ => 1
   | .read _ _ p | .look _ _ p | .require _ _ p | .put _ _ p | .bytes _ _ _ _ p | .raw _ _ _ p
   | .part _ _ _ _ p | .reply _ _ _ _ p => p.lines+1
-  | .fork _ a b => a.lines + a.loops + b.lines + b.loops + 1
+  | .fork _ a b => a.lines + cond a.goes 0 a.loops + b.lines + cond b.goes 0 b.loops + cond (a.goes || b.goes) 0 1
   | .loop h _ _ a p => h.js.length + 2 + a.lines + a.loops + p.lines
   | .next _ ys => ys.length + 2
   | .leave _ ys => ys.length + 1
   | .built _ _ b l _ p => b.lines + l.places.length + 1 + p.lines
   | .take l _ _ p => l.places.length + 1 + p.lines
   | .clear _ p => p.lines
-
-def _root_.Tarn.Tx.DAG.Out.ends : Out → Bool
-  | .ret | .revert => true
-  | _ => false
 
 /-- What `hands` knows after the instruction that takes the bytes. -/
 def _root_.Tarn.Tx.DAG.Pairing.after {σ : Type} (c : Pairing σ) (l l' : Lead) (o o' : Out) (st : σ) : Option σ :=
@@ -314,8 +327,9 @@ def _root_.Tarn.Tx.DAG.Grow.past {σ : Type} (c : Pairing σ) : Grow → Grow �
     past c p p' (c.wants [off,len] [off',len'] st)
   | .loop h _ _ _ p,.loop h' _ _ _ p',st =>
     ((c.both (c.wants (h.count::h.xs) (h'.count::h'.xs) st) h.i h'.i).bind (c.boths h.js h'.js)).bind (past c p p')
-  | .built _ _ b l o p,.built _ _ b' l' o' p',st => ((past c b b' st).bind (c.after l.lead l'.lead o o')).bind (past c p p')
-  | .take l _ o p,.take l' _ o' p',st => (c.after l.lead l'.lead o o' st).bind (past c p p')
+  | .built _ _ b l o p,.built _ _ b' l' o' p',st =>
+    cond o.ends none (((past c b b' st).bind (c.after l.lead l'.lead o o')).bind (past c p p'))
+  | .take l _ o p,.take l' _ o' p',st => cond o.ends none ((c.after l.lead l'.lead o o' st).bind (past c p p'))
   | .clear _ p,.clear _ p',st => past c p p' st
   | _,_,_ => none
 
@@ -432,7 +446,7 @@ private partial def walk (c : Ctx) (n : Nat) : Flow → Path → Walk (Flow × P
         discard <| line j
         modify fun w => {w with pos := j+1, run := j}
       copy j
-      for _ in [0:s.lines+1] do copy (← ahead)
+      for _ in [0:s.lines + cond s.goes 1 0] do copy (← ahead)
       let w ← get
       let f := w.m.at_
       let (s',l',o') := (s.map f,l.map f,o.map f)
@@ -695,7 +709,7 @@ def _root_.Tarn.Tx.DAG.Grow.near (g : Nodes) : Grow → List Nat → List Bool
     let after := kept g b.binds fs
     b.near g fs ++ o.near (bare g) after ++ p.near g (kept g o.binds after)
   | .take _ _ o p,fs => o.near (bare g) fs ++ p.near g (kept g o.binds fs)
-  | .next .. ,_ | .leave ..,_ | .done _,_ => []
+  | .next .. ,_ | .leave ..,_ | .done _,_ | .relay _,_ => []
 
 def _root_.Tarn.Tx.DAG.Grow.calls : Grow → List Nat
   | .read _ _ p | .look _ _ p | .require _ _ p | .put _ _ p | .bytes _ _ _ _ p | .raw _ _ _ p | .part _ _ _ _ p
@@ -703,7 +717,7 @@ def _root_.Tarn.Tx.DAG.Grow.calls : Grow → List Nat
   | .fork _ a b | .loop _ _ _ a b => a.calls ++ b.calls
   | .built _ _ b _ o p => b.calls ++ o.calls ++ p.calls
   | .take _ _ o p => o.calls ++ p.calls
-  | .next .. | .leave .. | .done _ => []
+  | .next .. | .leave .. | .done _ | .relay _ => []
 
 /-- For the address of each call whether the checker of the code sees that
     it is below 2^160. -/

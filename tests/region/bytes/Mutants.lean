@@ -44,6 +44,7 @@ private def steps (f : Grow → Grow) : Grow → Grow
   | .built i n b l o p => f (.built i n (steps f b) l o (steps f p))
   | .take l n o p => f (.take l n o (steps f p))
   | .clear s p => f (.clear s (steps f p))
+  | .relay ok => f (.relay ok)
 
 private def refused (f : Grow → Lead → Out → Grow × Lead × Out) : Bool :=
   let b : DAG.Entry := ⟨asked.nodes,buffers f asked.body⟩

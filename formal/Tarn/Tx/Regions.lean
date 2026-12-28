@@ -41,7 +41,7 @@ def Grow.apart (ids : List Nat) : Grow → Bool
   | .part _ _ _ _ p | .reply _ _ _ _ p => p.apart ids
   | .built _ _ b _ _ p => b.apart ids && p.apart ids
   | .take _ _ _ p | .clear _ p => p.apart ids
-  | .done _ | .next _ _ | .leave _ _ => true
+  | .done _ | .next _ _ | .leave _ _ | .relay _ => true
 
 /-- No loop carries one of the words. -/
 def Flow.apart (ids : List Nat) : Flow → Bool
@@ -173,6 +173,7 @@ private theorem Grow.quiet_run (hv : ∀ {e e'}, Same ids e e' → v e' = v e) (
   | .take f _ u p,o,o',k,k',h,ho,hk,e,e',s,he =>
     quiet_out hv ex f.lead u he fun d a a' s same => quiet_run hv _ p o o' k k' h ho hk _ _ _ same
   | .clear _ p,o,o',k,k',h,ho,hk,e,e',s,he => quiet_run hv ex p o o' k k' h ho hk _ _ _ (same_fill he _)
+  | .relay _,_,_,_,_,_,_,_,_,_,_,_ => rfl
   | .next _ _,_,_,_,_,_,ho,hk,_,_,_,he => by
     simp only [Grow.run,hv he]
     exact hk _ _ _ (he.assign _ _)

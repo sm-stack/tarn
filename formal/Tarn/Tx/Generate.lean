@@ -478,7 +478,9 @@ partial def grown (g : Nodes) (w : Witness) (code : List Nat) (l : Layout) (base
       let some (u,v) := fork g w code t i | throw s!"condition {i} at PC {t.pc}, {Gen.state t}"
       let yes ← on xs a (learn c 16 true i fs) stop u
       let no ← on [] b (learn c 16 false i fs) stop v
-      return {no with spans := yes.spans ++ no.spans, joins := yes.joins ++ no.joins, lost := yes.lost ++ no.lost}
+      -- What follows the last hand-over is in one of the two.
+      return {no with spans := yes.spans ++ no.spans, joins := yes.joins ++ no.joins, lost := yes.lost ++ no.lost,
+                      methods := yes.methods ++ no.methods, calls := yes.calls ++ no.calls}
     | .put x stop' p => do
       let (xs,t) ← write s!"no write of node {x} to the buffer" .mstore [x,stop] (putWord g w code base stop stop' x) s
       on xs p fs stop' t
@@ -514,17 +516,19 @@ partial def grown (g : Nodes) (w : Witness) (code : List Nat) (l : Layout) (base
       back "way out of a loop" q.past q.at_ js ys
     | .built start room b f out p => do
       unless beyond c start stop (32*room) do throw s!"bytes at node {start} do not start behind those that are open"
-      let (xs,t) ← reach w code l s
-      unless t.tags.all flat do throw s!"a word on the stack at PC {t.pc} is of the open buffer, {Gen.state t}"
-      let inner ← grown g w code l base (fun fs' stop' size s => do
+      unless s.tags.all flat do throw s!"a word on the stack at PC {s.pc} is of the open buffer, {Gen.state s}"
+      grown g w code l base (fun fs' stop' size s => do
         let (ys,u) ← passed g w code l base (some (stop,room)) f stop' size fs' out s
         let some u := u | return {spans := ys}
-        on ys p (kept g out.binds fs') stop u) (some (stop,room)) b fs start {t with mem := remember flat t.mem} none
-      return {inner with spans := xs ++ inner.spans}
+        on ys p (kept g out.binds fs') stop u) (some (stop,room)) b fs start {s with mem := remember flat s.mem} none
     | .take f size out p => do
       let (xs,u) ← passed g w code l base over f stop size fs out s
       let some u := u | return {spans := xs}
       on xs p (kept g out.binds fs) stop u
+    | .relay ok => do
+      let (xs,t) ← reach w code l s
+      unless relays code t ok do throw s!"relay at PC {t.pc}"
+      return {spans := xs}
     | .clear stop' p => do
       unless Stand.starts ⟨over,0⟩ g base stop' do throw s!"node {stop'} is not where the bytes start"
       on [] p fs stop' {s with mem := remember flat s.mem}

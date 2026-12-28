@@ -385,7 +385,7 @@ def Grow.leads (g : Nodes) (w : Witness) (code : List Nat) (base : Nat) (o : Way
   | .take f size out p,fin,up,fs,stop,s => ((o.go s).bind (f.leads g w code base o.go up stop size (elem · fs) out)).bind
       (leads g w code base o p fin up (kept g out.binds fs) stop)
   | .clear stop' p,fin,up,fs,_,s => leads g w code base o p fin up fs stop' {s with mem := remember flat s.mem}
-  | .next _ _,_,_,_,_,_ | .leave _ _,_,_,_,_,_ => none
+  | .next _ _,_,_,_,_,_ | .leave _ _,_,_,_,_,_ | .relay _,_,_,_,_,_ => none
 
 variable (arms : Option (List Arm)) (g : Nodes) (w : Witness) (l : Layout) (code : List Nat)
 
@@ -484,8 +484,8 @@ theorem Grow.check_mono {g w code base o} : ∀ (p : Grow) {fin fin' : List Nat 
       ⟨u.1,u.2.1,ihb h _ _ _ _ _ _ u.2.2⟩⟩⟩⟩⟩
   | built start n b f out p ihb ihp =>
     intro _ _ h up fs stop B s turn c
-    simp only [Grow.check,Option.any_eq_true,Bool.and_eq_true] at c ⊢
-    exact ⟨c.1,c.2.imp fun _ x => ⟨x.1,x.2.1,ihb (fun _ _ _ _ c => Front.hand_mono (fun _ c => ihp h _ _ _ _ _ _ c) c) _ _ _ _ _ _ x.2.2⟩⟩
+    simp only [Grow.check,Bool.and_eq_true] at c ⊢
+    exact ⟨c.1,ihb (fun _ _ _ _ c => Front.hand_mono (fun _ c => ihp h _ _ _ _ _ _ c) c) _ _ _ _ _ _ c.2⟩
   | take f size out p ih =>
     intro _ _ h up fs stop B s turn c
     simp only [Grow.check,Option.any_eq_true,Bool.and_eq_true] at c ⊢
@@ -494,7 +494,7 @@ theorem Grow.check_mono {g w code base o} : ∀ (p : Grow) {fin fin' : List Nat 
     intro _ _ h up fs _ B s turn c
     simp only [Grow.check,Bool.and_eq_true] at c ⊢
     exact ⟨c.1,ih h _ _ _ _ _ _ c.2⟩
-  | next js ys | leave js ys => intro _ _ _ up fs stop B s turn c; exact c
+  | next js ys | leave js ys | relay ok => intro _ _ _ up fs stop B s turn c; exact c
 
 theorem builtOk_mono {g w l code base start b xs o fs s} {go go' : List Nat → CState → Bool}
     (h : ∀ fs r, go fs r = true → go' fs r = true) (ok : builtOk g w l code base start b xs o fs s go = true) :

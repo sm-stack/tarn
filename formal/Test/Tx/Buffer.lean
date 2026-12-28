@@ -234,6 +234,8 @@ def stride (l : Layout) (stop : Nat) (fs : List Nat) (s : CState) : Grow → Opt
   | .part n x y stop' p => ((c.way l).go s).bind fun t => (putPart c.g c.w c.code c.base stop stop' n x y t).map (p,fs,stop',·)
   | .read q j p => ((c.way l).go s).bind fun t => (loadB c.g c.w stop c.code t q j).map (p,kept c.g [j] fs,stop,·)
   | .look q j p => ((c.way l).go s).bind fun t => (lookB c.g c.w stop c.code t q j).map (p,kept c.g [j] fs,stop,·)
+  | .take f size (.log ts) p => ((c.way l).go s).bind fun t =>
+    ((DAG.Out.log ts).leads c.g c.w c.code (atLit (f.lead.lies c.g c.w c.base stop size t)) (elem · fs) t).bind fun u => (shut u).map (p,fs,stop,·)
   | .require i data p => ((c.way l).go s).bind fun t => (DAG.fork c.g c.w c.code t i).bind fun (a,b) =>
     cond ((c.way l).bad b data) (some (p,learn (bare c.g) 16 true i fs,stop,a)) none
   | _ => none
@@ -243,10 +245,12 @@ def walk (l : Layout) : Nat → Grow × List Nat × Nat × CState → Option (Gr
   | n+1,(p,fs,stop,s) => (c.stride l stop fs s p).bind (walk l n)
 
 def length : Grow → Nat
-  | .read _ _ p | .look _ _ p | .require _ _ p | .put _ _ p | .bytes _ _ _ _ p | .raw _ _ _ p | .part _ _ _ _ p | .loop _ _ _ _ p => length p + 1
+  | .read _ _ p | .look _ _ p | .require _ _ p | .put _ _ p | .bytes _ _ _ _ p | .raw _ _ _ p | .part _ _ _ _ p | .loop _ _ _ _ p
+  | .take _ _ _ p => length p + 1
   | _ => 0
 def next : Grow → Grow
-  | .read _ _ p | .look _ _ p | .require _ _ p | .put _ _ p | .bytes _ _ _ _ p | .raw _ _ _ p | .part _ _ _ _ p | .loop _ _ _ _ p => p
+  | .read _ _ p | .look _ _ p | .require _ _ p | .put _ _ p | .bytes _ _ _ _ p | .raw _ _ _ p | .part _ _ _ _ p | .loop _ _ _ _ p
+  | .take _ _ _ p => p
   | p => p
 
 /-- What the rule at the place asks, and what it would leave: the end of the
@@ -290,18 +294,21 @@ def alone (d : Spans × Joins) : Bool × List String × Bool :=
         let (ps,_,t) := c.asks p fs stop s
         (true,ps.refused,c.out matches .ret | .revert || t.any (c.leaves l))
       | none => (false,[],false)
-    | .step _,.loop h at_ (.words last) body rest =>
+    | .step _,.loop h at_ pace body rest =>
       match goes.bind fun t => (l.join t).map (t,·) with
       | none => (false,[],false)
       | some (t,j) =>
         let o := c.way l
-        let size := c.base + 1 + 2^165
-        (true,Named.refused <| [("head",headOk c.g c.w h body.binds t j)] ++ pacedParts c.g stop h body.binds at_ last ++
+        let size := c.base + 1 + 2^160*pace.room
+        let ends := match pace with
+          | .words last => pacedParts c.g stop h body.binds at_ last
+          | .bytes _ => [("carried",pace.holds c.g h body.binds stop at_)]
+        (true,Named.refused <| [("head",headOk c.g c.w h body.binds t j)] ++ ends ++
             [("flat",j.tags.all flat),("stays",decide (remember flat j.mem = j.mem)),("count",elem h.count fs)],
           (o.go j).any fun u => (DAG.fork c.g c.w c.code u h.test).any fun (a,b) =>
             body.check c.g c.w c.code c.base o (fun _ _ _ _ => false) ⟨none,size⟩ [] at_ size a
-              (some ⟨last,size+32,turned c.w h j,at_,b,settles c.w h.js body.binds b⟩) &&
-            rest.check c.g c.w c.code c.base o (c.takes l) ⟨none,c.base+1⟩ (kept c.g h.ids fs) at_ (size+32) b none)
+              (some ⟨pace.last at_,size+pace.room,turned c.w h j,at_,b,settles c.w h.js body.binds b⟩) &&
+            rest.check c.g c.w c.code c.base o (c.takes l) ⟨none,c.base+1⟩ (kept c.g h.ids fs) at_ (size+pace.room) b none)
     | .step _,p => match goes with
       | some s =>
         let (ps,stop',t) := c.asks p fs stop s
@@ -323,6 +330,10 @@ partial def follow (p : Grow) (fs : List Nat) (stop : Nat) (s : CState) : Except
   | .raw .. => go (← to (ofStock .cdcopy)) fs
   | .read q j _ => go (← to q.op) (kept c.g [j] fs)
   | .look q j _ => go (← to q.op) (kept c.g [j] fs)
+  | .take f size o _ => do
+    let taken (t : CState) := (o.leads c.g c.w c.code (atLit (f.lead.lies c.g c.w c.base stop size t)) (elem · fs) t).bind shut
+    let (xs,t) ← place c.w c.code l (some size) s!"nothing for {repr p}" (fun i => i matches .log _) taken s
+    go (xs,stop,t) fs
   | .require i _ p =>
     let (b,t) ← span c.w c.code s none (some i)
     let some (u,v) := DAG.fork c.g c.w c.code t i | throw s!"guard {i} at PC {t.pc}, {Gen.state t}"
@@ -361,6 +372,11 @@ def find : Except String (Spans × Joins) := do
   let e ← c.follow c.steps (learn (bare c.g) 16 true 3 []) 4 u
   return ((0,b) :: (v.pc,d) :: e.spans,e.joins)
 
+/-- What the generator itself finds. -/
+def search : Except String (Spans × Joins) := do
+  let d ← discover ⟨c.g,c.flow⟩ c.w c.code (layout []) none c.flow (cut 0 []) none
+  return (d.spans,d.joins)
+
 def holds (d : Spans × Joins) : Bool := check c.g c.w (layout d.1 d.2) c.code c.flow (cut 0 []) none
 
 /-! What the code does and what the flow says, with some answers. -/
@@ -374,7 +390,7 @@ partial def machine (cd : TxCall) (code : List Nat) (m : EVM.State) : Run :=
   | none => .halts
 
 /-- What is seen of a run: the end, the logs and each question. The `n`-th
-    answer about an account's code is `sizes[n]`. -/
+    answer about an account's code is `sizes[n]`, and a call returns 3 bytes. -/
 partial def seen (sizes : List Nat) : Run → List (String × List Nat)
   | .pure ws s => ("return",wordsBytes ws) :: s.logs.map fun l => (s!"log {l.topics}",l.data)
   | .raw d s => ("return",d) :: s.logs.map fun l => (s!"log {l.topics}",l.data)
@@ -384,7 +400,7 @@ partial def seen (sizes : List Nat) : Run → List (String × List Nat)
   | .ask q s f => match q with
     | .gas => seen sizes (f (100000 : Nat))
     | .codeSize _ => seen (sizes.drop 1) (f (sizes.headD 0 : Nat))
-    | .call a v _ d => (s!"call {a} {v}",d) :: seen sizes (f (Reply.ok [] s.store []))
+    | .call a v _ d => (s!"call {a} {v}",d) :: seen sizes (f (Reply.ok [1,2,3] s.store []))
     | _ => [("another question",[])]
 
 def call (data : List Nat) : TxCall where
@@ -751,6 +767,135 @@ denies stops.stopping (.next [21] [22]) of stops on (data 3) [40,0,7,6]
 -- A guard reverts with a byte that the code does not give, and asks the opposite.
 denies .read (.slot 12) 13 (.require 15 [1] (.raw 5 13 16 (.done 16))) of loads false on (data 33) [2^64]
 denies .read (.slot 12) 13 (.require 14 [] (.raw 5 13 16 (.done 16))) of loads false on (data 33) [40]
+
+/-! ### An end that is carried, and a region on another
+
+The certificate is what the search finds for a flow that is true of the code.
+Another flow of the same code, or the same bytes with one changed, is refused
+under it, and what refuses it is stated beside it. -/
+
+/-- The search finds a certificate, and the code does what the flow says. -/
+syntax "found " term " on " term:max+ : command
+syntax "bars " term " by " term " under " term " on " term:max+ : command
+macro_rules
+  | `(found $c on $xs*) => `(
+    example : Case.holds $c (found% Case.search $c) = true := by decide +kernel
+    #guard Case.agrees $c $xs*)
+  | `(bars $c by $why under $d on $xs*) => `(
+    example : $why = false := by decide +kernel
+    example : Case.holds $c (found% Case.search $d) = false := by decide +kernel
+    #guard !Case.agrees $c $xs*)
+
+/-- The storage words 0, 1 and on, as many as word 0 says. The end is node 16,
+    from word `first` on, and `gives` leaves the next one above the old one. -/
+private def carried (first : Nat) (gives : List Nat) (init : Nat) (turn : Grow) : Case where
+  g := nodes 64 [.wvar 13,.num 1,.op .add [13,14],.wvar 16,.op .lt [13,1],.wvar 18,.op .add [16,5],.num 96]
+  code := front ++ P first ++ [0x5f,0x5b] ++ len ++ [0x81,0x10] ++ P 43 ++ [0x57] ++ lead ++ [0x50,0x5f,0xf3] ++
+    [0x5b,0x80,0x54,0x82,0x52] ++ P 1 ++ [0x01,0x90,0x80] ++ P 32 ++ [0x01] ++ gives ++ [0x92,0x90,0x50,0x90,0x50] ++ P 23 ++ [0x56]
+  base := 64
+  steps := .loop ⟨13,12,17,15,1,[16],[init]⟩ 16 (.bytes 32) (.read (.slot 13) 18 turn) (.done 16)
+  lead := words
+  at_ := .step 0
+
+/-- The word goes to the end, which moves by 32. -/
+private def moves : Case := carried 64 [0x80] 4 (.put 18 19 (.next [16] [19]))
+/-- Each turn starts where the region does. -/
+private def resets : Case := carried 64 (P 64) 4 (.put 18 19 (.clear 4 (.next [16] [4])))
+
+found moves on (data 0) [40,8,7,6]
+found moves on (data 3) [40,8,7,6]
+found resets on (data 3) [40,8,7,6]
+-- The carried word starts a word behind the end of the region.
+refuses carried 96 [0x80] 20 (.put 18 19 (.next [16] [19])) by "carried" on (data 3) [40,8,7,6]
+-- The end is node 15, which is no word of the loop. What the flow does names no
+-- end, so it agrees with the code, and the check of the end alone refuses it.
+example : (paired [16] [4] 16 4,paired [16] [4] 15 4) = (true,false) := by decide +kernel
+example : Case.holds {moves with steps := .loop ⟨13,12,17,15,1,[16],[4]⟩ 15 (.bytes 32) (.read (.slot 13) 18 (.put 18 19 (.next [16] [19]))) (.done 16)}
+    (found% Case.search moves) = false := by decide +kernel
+-- A turn leaves the end from before its word.
+bars {edit moves 56 0x81 with steps := (carried 64 [] 4 (.put 18 19 (.next [16] [16]))).steps} by paired [16] [16] 16 19
+  under moves on (data 3) [40,8,7,6]
+-- A turn leaves the start of the region, with its word still in the list.
+bars {resets with steps := (carried 64 [] 4 (.put 18 19 (.next [16] [4]))).steps} by paired [16] [4] 16 19
+  under resets on (data 3) [40,8,7,6]
+
+/-- A turn calls account 0xaa with no bytes and adds the size of the last reply
+    to the list, which it reads after the call or, with `late`, before it. -/
+private def counting (late : Bool) : Case := {moves with
+  g := nodes 64 [.wvar 13,.num 1,.op .add [13,14],.wvar 16,.op .lt [13,1],.wvar 18,.op .add [16,5],.num 0xaa,.op .sub [16,16],
+    .op .sub [19,19],.wvar 23,.wvar 24]
+  code :=
+    let size := [0x3d,0x82,0x52]
+    let call (to : List Nat) := [0x5f,0x5f,0x83] ++ to ++ [0x80,0x80,0x03,0x90,0x5f] ++ P 0xaa ++ [0x5a,0xf1,0x50]
+    front ++ P 64 ++ [0x5f,0x5b] ++ len ++ [0x81,0x10] ++ P 43 ++ [0x57] ++ lead ++ [0x50,0x5f,0xf3,0x5b] ++
+      (if late then size ++ call (P 32 ++ [0x01]) else call [] ++ size) ++
+      P 1 ++ [0x01,0x90] ++ P 32 ++ [0x01,0x90] ++ P 23 ++ [0x56]
+  steps :=
+    let size (p : Grow) : Grow := .read .retSize 18 (.put 18 19 p)
+    let call (at_ n : Nat) (p : Grow) : Grow := .look .gas 23 (.built at_ 0 (.done n) {off := at_} (.ask (.call 20 12 23) 24) p)
+    let turn := if late then size (call 19 22 (.next [16] [19])) else call 16 21 (size (.next [16] [19]))
+    .loop ⟨13,12,17,15,1,[16],[4]⟩ 16 (.bytes 32) turn (.done 16)}
+private def body : Grow → Grow
+  | .loop _ _ _ b _ => b
+  | p => p
+
+found counting false on (data 3)
+-- What a turn reads first is the size of the reply of the turn before it.
+bars counting true by (body (counting true).steps).deaf under counting true on (data 3)
+
+private def put (x to : Nat) := P x ++ P to ++ [0x52]
+private def from_ (start stop : Nat) := P start ++ P stop ++ [0x03] ++ P start
+private def logs (start stop : Nat) := from_ start stop ++ [0xa0]
+
+/-- 32, 31 and 170 as nodes 5, 6 and 15. The bytes 96, 128 and 160 are nodes 13,
+    14 and 19, and between them lie as many as 16, 17, 18 and 20 say. -/
+private def regions (body : List Nat) (steps : Grow) : Case where
+  g := nodes 64 [.num 96,.num 128,.num 0xaa,.op .sub [13,4],.op .sub [14,4],.op .sub [14,13],.num 160,.op .sub [19,13]]
+  code := front ++ body
+  base := 64
+  steps := steps
+private def first (p : Grow) : Grow := .put 5 13 p
+private def log_ : DAG.Out := .log []
+
+/-- 32 is returned, and a log has 170 and 31, the first put before the second. -/
+private def above : Case := regions (put 32 64 ++ put 31 128 ++ put 170 96 ++ logs 96 160 ++ from_ 64 96 ++ [0xf3])
+  (first (.built 14 1 (.put 6 19 (.done 20)) ⟨{xs := [15]},[13],13⟩ log_ (.done 16)))
+/-- 32 is logged, and 32 and 31 are returned. -/
+private def taken (size stop : Nat) : Case := regions (put 32 64 ++ logs 64 96 ++ put 31 96 ++ from_ 64 stop ++ [0xf3])
+  (first (.take {} 16 log_ (.put 6 14 (.done size))))
+/-- Another word in place of 32, logged and returned. -/
+private def again (x n : Nat) : Case := regions (put 32 64 ++ put x 64 ++ logs 64 96 ++ from_ 64 96 ++ [0xf3])
+  (first (.clear 4 (.put n 13 (.take {} 16 log_ (.done 16)))))
+/-- Two words, and then another one alone. -/
+private def anew : Case := regions (put 32 64 ++ put 31 96 ++ put 170 64 ++ logs 64 96 ++ from_ 64 96 ++ [0xf3])
+  (first (.put 6 14 (.clear 4 (.put 15 13 (.take {} 16 log_ (.done 16))))))
+/-- A write below both regions while the upper one is open. -/
+private def beside : Case := regions (put 32 64 ++ [0x5f,0x60,0,0x52] ++ put 31 96 ++ logs 96 128 ++ from_ 64 96 ++ [0xf3])
+  (first (.built 13 0 (.put 6 14 (.done 18)) {off := 13} log_ (.done 16)))
+/-- The whole reply, of which there is none yet. -/
+private def replies (ok : Bool) : Case := regions (put 32 64 ++ [0x3d,0x5f,0x5f,0x3e,0x3d,0x5f,0xf3]) (first (.relay ok))
+
+found above on (data 3)
+found taken 17 128 on (data 3)
+found again 31 6 on (data 3)
+found anew on (data 3)
+found beside on (data 3)
+found replies true on (data 3)
+-- The upper region starts where the lower one does, which has a word.
+bars {again 31 6 with steps := first (.built 4 0 (.put 6 13 (.done 16)) {off := 4} log_ (.done 16))}
+  by beyond (bare (again 31 6).g) 4 13 0 under again 31 6 on (data 3)
+-- It starts at the end, and the word before it has no room of its own.
+bars {again 170 15 with steps := first (.built 13 0 (.done 16) ⟨{xs := [15]},[4],4⟩ log_ (.done 16))}
+  by beyond (bare (again 170 15).g) 4 13 0 under again 170 15 on (data 3)
+-- The lower region is written while the upper one is open.
+bars edit beside 27 64 by beneath 64 [.word 64 (.lit 0)] under beside on (data 3)
+-- More was put since the first hand-over, and the second has its size.
+refuses taken 16 96 by "less" on (data 3)
+-- What starts anew is the upper region and not the lower one.
+bars {anew with steps := first (.built 13 0 (.put 6 14 (.clear 4 (.put 15 13 (.done 16)))) {off := 4} log_ (.done 16))}
+  by Stand.starts ⟨some (13,0),0⟩ anew.g 64 4 under anew on (data 3)
+-- A reply is returned, and the flow reverts with it.
+bars replies false by relays (replies true).code ⟨25,[],[]⟩ false under replies true on (data 3)
 
 /-! ### A length that is known before a loop
 
