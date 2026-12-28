@@ -43,17 +43,38 @@ fn bits(g: &FGraph, seen: &[U256], node: FNode) -> U256 {
     }
 }
 
+/// Simplify.bits with the fuel of Simplify.clear and Simplify.fits. It has
+/// no bound for the word of an effect, which `bits` takes for 256 bits.
+fn proved_bits(g: &FGraph, x: u32, fuel: usize) -> Option<U256> {
+    let next = fuel.checked_sub(1)?;
+    let at = |a| proved_bits(g, a, next);
+    match g.nodes[x as usize] {
+        And(a, b) => match (at(a), at(b)) {
+            (Some(m), Some(n)) => Some(m & n),
+            (m, n) => m.or(n).or_else(|| literal(g, b)).or_else(|| literal(g, a)),
+        },
+        Or(a, b) | Xor(a, b) | Ite(_, a, b) => Some(at(a)? | at(b)?),
+        ShlBy(s, a) => Some(at(a).unwrap_or(U256::MAX) << shift(g, s)?),
+        ShrBy(s, a) => Some(at(a)? >> shift(g, s)?),
+        _ => checked_bits(g, x, 1),
+    }
+}
+
 /// Select (x >> offset) & mask. Descend an OR only if one input
-/// contributes no selected bits. A left shift can discard high bits:
-/// retain the truncation in mask, including for an unmasked outer SHR.
+/// contributes no selected bits, and drop the mask only if it changes
+/// none, both by bounds that the kernel has too. A left shift can discard
+/// high bits: retain the truncation in mask, including for an unmasked
+/// outer SHR.
 fn slice(g: &mut FGraph, seen: &[U256], mut x: u32, mut offset: usize, mut mask: U256) -> Option<u32> {
     let mut unpacked = false;
     loop {
         mask &= U256::MAX >> offset;
         let hits = |i: u32| (seen[i as usize] >> offset) & mask;
+        let clear = |i: u32| hits(i).is_zero()
+            && proved_bits(g, i, 8).is_some_and(|b| ((b >> offset) & mask).is_zero());
         match g.nodes[x as usize] {
             Or(a, b) => {
-                x = if hits(a).is_zero() { b } else if hits(b).is_zero() { a } else { break };
+                x = if clear(a) { b } else if clear(b) { a } else { break };
                 unpacked = true;
             }
             ShlBy(s, a) => {
@@ -84,7 +105,8 @@ fn slice(g: &mut FGraph, seen: &[U256], mut x: u32, mut offset: usize, mut mask:
         let s = g.node(Num(U256::from(offset)));
         g.node(ShrBy(s, x))
     };
-    if ((seen[x as usize] >> offset) & !mask).is_zero() {
+    if ((seen[x as usize] >> offset) & !mask).is_zero()
+        && proved_bits(g, x, 8).is_some_and(|b| ((b >> offset) & !mask).is_zero()) {
         Some(value)
     } else {
         let m = g.node(Num(mask));
@@ -317,13 +339,14 @@ fn step(g: &mut FGraph, counter: Option<u32>, seen: &[U256], node: FNode, index:
         Shr(0, x) | WShl(0, x) => Some(x),
         ShlBy(s, x) if is(s, 0) && small(x) => Some(x),
         ShrBy(s, x) if is(s, 0) => Some(x),
-        ShrBy(s, x) if unpack => slice(g, seen, x, shift(g, s)?, U256::MAX),
+        ShrBy(s, x) if unpack && proved_bits(g, x, 8).is_some() => slice(g, seen, x, shift(g, s)?, U256::MAX),
         And(a, b) => {
             if let Some(w) = product_test(g, a, b) { return Some(w); }
             if !unpack { return None; }
             let (x, m) = if let Some(m) = literal(g, b) { (a, m) } else { (b, literal(g, a)?) };
-            if (seen[x as usize] & !m).is_zero() || (algebra.lanes && upper(g, x, 12)
-                .is_some_and(|n| m.trailing_ones() >= n.bit_len().max(1))) {
+            let narrow = upper(g, x, 12).is_some_and(|n| m.trailing_ones() >= n.bit_len().max(1));
+            if (narrow && algebra.lanes) || ((seen[x as usize] & !m).is_zero()
+                && (narrow || proved_bits(g, x, 8).is_some_and(|b| (b & !m).is_zero()))) {
                 Some(x)
             } else { slice(g, seen, x, 0, m) }
         }
@@ -1686,6 +1709,50 @@ mod tests {
         assert_eq!(b.next, [2]);
         assert_eq!(b.requires, [(2, vec![0xff], vec![])]);
         assert_eq!(b.stop, Some(3));
+    }
+
+    /// The kernel has no bound for the word of an SLOAD, so a mask that
+    /// changes nothing on 256 bits has to stay there.
+    #[test]
+    fn unpacking_keeps_the_masks_that_the_kernel_needs_for_the_word_of_an_effect() {
+        let field = |bits: usize| -> U256 { (U256::ONE << bits) - U256::ONE };
+        for (loaded, bounded) in [(WVar(0), false), (Word(0), true)] {
+            let mut g = FGraph::default();
+            let old = g.node(loaded);
+            let num = |g: &mut FGraph, n| g.node(Num(n));
+            let (k56, k200, k216) = (num(&mut g, U256::from(56)), num(&mut g, U256::from(200)), num(&mut g, U256::from(216)));
+            // A field above the one that is replaced.
+            let keep = num(&mut g, !(field(160) << 56usize));
+            let kept = g.node(And(old, keep));
+            let (y, m) = (g.node(Word(32)), num(&mut g, field(160)));
+            let new = g.node(And(y, m));
+            let new = g.node(ShlBy(k56, new));
+            let pack = g.node(Or(kept, new));
+            let above = g.node(ShrBy(k216, pack));
+            // A field above one that takes the upper bits of another word.
+            let keep = num(&mut g, !field(56));
+            let kept = g.node(And(y, keep));
+            let low = g.node(ShrBy(k200, old));
+            let pack = g.node(Or(kept, low));
+            let next = g.node(ShrBy(k56, pack));
+            let m = num(&mut g, field(144));
+            let next = g.node(And(next, m));
+
+            let to = unit(&mut g, &[above, next], true, false, Algebra::default());
+
+            let (above, next) = (g.nodes[to[above as usize] as usize], g.nodes[to[next as usize] as usize]);
+            let And(next, _) = next else { panic!("{next:?}") };
+            let ShrBy(_, from) = g.nodes[next as usize] else { panic!("{next:?}") };
+            if bounded {
+                assert_eq!(above, ShrBy(to[k216 as usize], to[old as usize]));
+                assert_eq!(from, to[y as usize]);
+            } else {
+                let And(value, m) = above else { panic!("{above:?}") };
+                assert_eq!(g.nodes[value as usize], ShrBy(to[k216 as usize], to[old as usize]));
+                assert_eq!(literal(&g, m), Some(field(40)));
+                assert_eq!(from, to[pack as usize]);
+            }
+        }
     }
 
     #[test]
