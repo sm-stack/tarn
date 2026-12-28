@@ -33,6 +33,41 @@ pub(super) struct State {
 }
 
 impl State {
+    /// The state with no copy left on its stack that nothing reads, of those
+    /// that a SWAP reaches.
+    fn swept(mut self, need: &[u32]) -> State {
+        let (stack, cost, bytes) = cleared(&self.stack, need);
+        if !bytes.is_empty() {
+            self.cost += cost;
+            self.code = Some(Rc::new(Chunk { moves: bytes.len(), prev: self.code.take(), bytes, wit: None, call: None }));
+        }
+        self.stack = stack;
+        self
+    }
+
+    /// The state with `v`, which lies too deep for operation `i`, in the place
+    /// of the word above it that is read last or not at all from there on, and
+    /// that word where `v` was. A word made on the way came to lie so deep in
+    /// place of another: then it is the deepest word that is read before `i`.
+    /// None where a SWAP does not reach it, or no word above it is read later.
+    fn raised(&self, v: u32, i: usize, plan: &[Op]) -> Option<State> {
+        let top = self.stack.len().checked_sub(1)?;
+        let first = |x: u32, from: usize| plan[from..].iter().position(|op| op.values().any(|y| y == x)).map_or(plan.len(), |n| from + n);
+        let (v, i) = if self.stack.contains(&v) { (v, i) } else {
+            self.stack.iter().map(|&x| (x, first(x, 0))).find(|&(_, read)| read < i)?
+        };
+        let at = self.stack.iter().position(|&x| x == v).filter(|at| top - at <= 16)?;
+        let next = |x: u32| (first(x, i), AHEAD.with(|ahead| ahead.borrow().get(&x).copied().unwrap_or(0)));
+        let to = (at + 1..=top).filter(|&i| self.stack[i] & IMM == 0 && next(self.stack[i]).0 > next(v).0).max_by_key(|&i| (next(self.stack[i]), i))?;
+        let mut state = self.clone();
+        state.stack.swap(at, to);
+        let deep = |i: usize| (i < top).then(|| 0x8f + (top - i) as u8);
+        let bytes: Vec<u8> = deep(to).into_iter().chain(deep(at)).chain(deep(to)).collect();
+        state.cost += 3 * bytes.len() as u32;
+        state.code = Some(Rc::new(Chunk { moves: bytes.len(), prev: state.code.take(), bytes, wit: None, call: None }));
+        Some(state)
+    }
+
     pub(super) fn byte_len(&self) -> usize {
         let mut len = 0;
         let mut cursor = self.code.as_deref();
@@ -182,6 +217,17 @@ pub(super) fn run(
 }
 
 thread_local! {
+    /// Where the frame reads each word on the stack next, past the stretch that
+    /// is scheduled, of a frame that says so: the number of the operation.
+    static AHEAD: RefCell<HashMap<u32, u32>> = RefCell::default();
+}
+
+/// Sets `AHEAD` for the stretches that follow.
+pub(super) fn look_ahead(words: HashMap<u32, u32>) {
+    AHEAD.with(|ahead| *ahead.borrow_mut() = words);
+}
+
+thread_local! {
     /// The runs of operations that were scheduled, each with the states it
     /// ended in and the work that took, and how large they are together. The
     /// layouts of one frame differ in a few arms, and every other arm asks for
@@ -190,7 +236,7 @@ thread_local! {
     static FOUND: RefCell<(HashMap<(u64, u64), Found>, usize)> = RefCell::default();
 }
 
-type Found = (Vec<State>, u64);
+type Found = (Result<Vec<State>, LayoutError>, u64);
 
 /// How many operations, each of every state it ended in, `FOUND` holds before
 /// it is emptied.
@@ -199,13 +245,14 @@ const FOUND_LIMIT: usize = 4_000_000;
 /// All that the search of `ops` from `beam` depends on, as two hashes. Which
 /// form another arm has is no part of it, nor what the layout does later.
 fn asked(ops: &[Op], beam: &[State], need: &[u32], p: u32, opt: &Options, tidy: bool) -> (u64, u64) {
-    let opt = Options { arm_forms: [0; super::ARMS], bare: false, trim: false, ..*opt };
+    let opt = Options { arm_forms: [0; super::ARMS], sweep_arms: 0, bare: false, trim: false, ..*opt };
     let held = beam.iter().flat_map(|s| s.stack.iter().copied().chain(s.mem.iter().map(|m| m.0)));
     let made = ops.iter().flat_map(|op| op.result.iter().chain(&op.more).copied());
     let left: Vec<u32> = ops.iter().flat_map(Op::values).chain(held).chain(made).filter(|v| v & IMM == 0).map(|v| need[v as usize]).collect();
+    let ahead: Vec<Option<u32>> = if opt.sweep { AHEAD.with(|ahead| beam.iter().flat_map(|s| &s.stack).map(|v| ahead.borrow().get(v).copied()).collect()) } else { Vec::new() };
     let hash = |seed: u64| {
         let mut to = DefaultHasher::new();
-        (seed, p, tidy, need.len(), need.get(p as usize), &opt, ops, &left).hash(&mut to);
+        (seed, p, tidy, need.len(), need.get(p as usize), &opt, ops, &left, &ahead).hash(&mut to);
         beam.iter().for_each(|s| (&s.stack, s.cost, &s.mem, s.top).hash(&mut to));
         to.finish()
     };
@@ -228,25 +275,49 @@ pub(super) fn run_with(
     // A limit counts from the work done before, which is no part of the question.
     let key = (ops.len() > 1 && opt.limit == u64::MAX && beam.iter().all(|s| s.code.is_none()))
         .then(|| asked(ops, &beam, need, p, opt, tidy));
-    if let Some((states, spent)) = key.and_then(|key| FOUND.with(|found| found.borrow().0.get(&key).cloned())) {
+    if let Some((found, spent)) = key.and_then(|key| FOUND.with(|found| found.borrow().0.get(&key).cloned())) {
         WORK.with(|work| work.set(work.get() + spent));
-        ops.iter().flat_map(Op::values).for_each(|v| need[v as usize] -= 1);
-        return Ok(states);
+        if found.is_ok() { ops.iter().flat_map(Op::values).for_each(|v| need[v as usize] -= 1); }
+        return found;
     }
     let before = work_done();
-    let states = run_anew(ops, beam, need, p, opt, tidy)?;
+    let found = if opt.sweep && !opt.pressure { run_swept(ops, beam, need, p, opt, tidy) } else { run_anew(ops, beam, need, p, opt, tidy) };
     if let Some(key) = key {
-        FOUND.with(|found| {
-            let (runs, size) = &mut *found.borrow_mut();
+        FOUND.with(|runs| {
+            let (runs, size) = &mut *runs.borrow_mut();
             if *size > FOUND_LIMIT {
                 runs.clear();
                 *size = 0;
             }
-            *size += ops.len() * states.len();
-            runs.insert(key, (states.clone(), work_done() - before));
+            *size += ops.len() * found.as_ref().map_or(1, Vec::len);
+            runs.insert(key, (found.clone(), work_done() - before));
         });
     }
-    Ok(states)
+    found
+}
+
+/// How many words of a stretch that has no layout may change places first.
+const EXCHANGES: usize = 6;
+
+/// With `Options::sweep`, a stretch where a word lies too deep is laid out from
+/// a stack with no dead word. Then, as often as that takes, the word that is
+/// too deep has the place of one that is read later.
+fn run_swept(ops: &[Op], beam: Vec<State>, need: &mut Vec<u32>, p: u32, opt: &Options, tidy: bool) -> Result<Vec<State>, LayoutError> {
+    let all = need.clone();
+    let found = run_with(ops, beam.clone(), need, p, &Options { sweep: false, ..*opt }, tidy);
+    if !matches!(found, Err(LayoutError::StackDepth(_))) { return found; }
+    let mut from: Vec<State> = beam.into_iter().map(|state| state.swept(&all)).collect();
+    for _ in 0..EXCHANGES {
+        let (mut left, mut stuck) = (all.clone(), None);
+        if let Ok(states) = run_past(ops, from.clone(), &mut left, p, opt, tidy, true, &mut stuck) {
+            *need = left;
+            return Ok(states);
+        }
+        let raised = stuck.and_then(|(at, v)| from.iter().map(|state| state.raised(v, at, ops)).collect());
+        let Some(raised) = raised else { break };
+        from = raised;
+    }
+    found
 }
 
 /// The search itself.
@@ -260,7 +331,7 @@ pub(super) fn run_anew(
 ) -> Result<Vec<State>, LayoutError> {
     if opt.places > 0 && ops.iter().any(Op::calls_out) {
         let mut left = need.clone();
-        match run_past(ops, beam.clone(), &mut left, p, opt, tidy, false) {
+        match run_past(ops, beam.clone(), &mut left, p, opt, tidy, false, &mut None) {
             Err(LayoutError::StackDepth(_)) => {}
             done => {
                 *need = left;
@@ -268,10 +339,12 @@ pub(super) fn run_anew(
             }
         }
     }
-    run_past(ops, beam, need, p, opt, tidy, true)
+    run_past(ops, beam, need, p, opt, tidy, true, &mut None)
 }
 
-/// `across`: words may be in memory during a call.
+/// `across`: words may be in memory during a call. `stuck` is the operation
+/// that had no arrangement and the deepest word that it reads.
+#[allow(clippy::too_many_arguments)]
 fn run_past(
     ops: &[Op],
     mut beam: Vec<State>,
@@ -280,6 +353,7 @@ fn run_past(
     opt: &Options,
     tidy: bool,
     across: bool,
+    stuck: &mut Option<(usize, u32)>,
 ) -> Result<Vec<State>, LayoutError> {
     if opt.beam == 0 || beam.is_empty() {
         return Err("empty scheduling beam".into());
@@ -611,6 +685,7 @@ fn run_past(
                     .rposition(|&s| s == v)
                     .map(|at| stack.len() - at)
             };
+            *stuck = op.values().filter_map(|v| Some((depth(v)?, v))).max().map(|(_, v)| (i, v));
             let reads = match op.values().map(depth).collect::<Option<Vec<usize>>>() {
                 None => format!(
                     "it reads a value that is not among the {} on the stack",

@@ -198,6 +198,14 @@ A search can fail within its budget even when some valid ordering
 exists. A wider search can expose cheaper arrangements and increase
 build cost. Keep gas and search time as separate measurements.
 
+A frame whose stack has no arrangement, or does not reach the layout of a join,
+is laid out again before any word goes to memory (`Options::sweep`). There a
+stretch starts with no dead word where one would sink below the reach of a
+SWAP. A word that lies too deep changes places with the word above it that is
+read last, and before a loop the words that its turns read come up over those
+that only the code after it reads. Only the arms of the dispatch that failed are
+laid out so. The exchanges cost gas in an arm that has a layout without them.
+
 ## Spills and scratch
 
 A spill stores a value for later reload. Scratch needed just to

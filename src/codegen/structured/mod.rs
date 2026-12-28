@@ -90,7 +90,7 @@ use peephole::{stage_calls, cascade_arms};
 mod dispatch;
 mod moves;
 pub(super) use moves::restore_order;
-use moves::{finish_spills, cycle_order, pinned, early_literals, compact_moves, instructions, revert_gas, stop_alone};
+use moves::{finish_spills, cycle_order, turned, pinned, early_literals, compact_moves, instructions, revert_gas, stop_alone};
 mod stack;
 mod guards;
 mod loops;
@@ -1052,6 +1052,12 @@ struct Emitter<'a> {
     /// The ways out of their turns, each with what it keeps beside the words
     /// of the head, and where what follows each such loop starts.
     quits: BTreeMap<usize, Vec<u32>>,
+    /// Whether `Options::sweep` is for what is laid out now.
+    sweeps: bool,
+    /// Which operations read each word of an ordered frame (`turns::readers`).
+    read_at: Vec<Vec<u32>>,
+    /// What the turns of each such loop read (`turns::reads`).
+    reads_in: HashMap<usize, HashSet<u32>>,
     exits: HashMap<usize, turns::Exit>,
     /// The branches whose sides meet, those being laid out, and the ways out
     /// of their sides, each with whether it reverts (`meets.rs`).
@@ -1416,6 +1422,25 @@ pub fn emit_structured(low: &Lowered, places: &Places, opt: &Options, base: usiz
     Ok(built)
 }
 
+thread_local! {
+    /// The arm of the dispatch that is laid out. A layout that fails leaves it.
+    static IN_ARM: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
+/// The layout again with `Options::sweep`, for the arms alone that have none
+/// without it, and for the whole frame where that is not enough.
+fn swept(opt: &Options, emit: impl Fn(&Options) -> Result<Structured, LayoutError>) -> Result<Structured, LayoutError> {
+    let mut arms = 0u128;
+    while let Some(k) = IN_ARM.take().filter(|&k| k < crate::codegen::ARMS && arms >> k & 1 == 0) {
+        arms |= 1 << k;
+        match emit(&Options { sweep_arms: arms, ..*opt }) {
+            Err(LayoutError::StackDepth(_) | LayoutError::JoinDivergence(_)) => {}
+            done => return done,
+        }
+    }
+    emit(&Options { sweep: true, ..*opt })
+}
+
 fn emit_unlinked(low: &Lowered, places: &Places, opt: &Options, base: usize) -> Result<Structured, String> {
     if base > u16::MAX as usize { return Err("entry exceeds PUSH2".into()); }
     if opt.beam == 0 { return Err("empty scheduling beam".into()); }
@@ -1431,6 +1456,7 @@ fn emit_unlinked(low: &Lowered, places: &Places, opt: &Options, base: usize) -> 
     let build_one = |low: &Lowered, opt: &Options| {
         let emit = |options: &Options| if arrays { emit_arrays(low, places, options, base) }
             else { emit_whole(low, places, options, base) };
+        IN_ARM.set(None);
         emit(opt).or_else(|why| {
             if !matches!(why, LayoutError::StackDepth(_) | LayoutError::JoinDivergence(_)) {
                 return Err(why);
@@ -1450,6 +1476,12 @@ fn emit_unlinked(low: &Lowered, places: &Places, opt: &Options, base: usize) -> 
             });
             // An explicit initial limit is just another candidate. The
             // recovery trials also enable deep operands and bounded joins.
+            if !arrays && opt.places == 0 {
+                if let Ok(mut built) = swept(opt, emit) {
+                    built.notes.push(format!("dead words dropped early after {why}"));
+                    return Ok(built);
+                }
+            }
             let mut best = None;
             for n in [15, 16, 32, 12] {
                 if n == opt.places && opt.deep_operands && opt.bounded_joins && !opt.shapes && opt.beam <= 3 { continue; }

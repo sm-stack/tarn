@@ -471,6 +471,37 @@ fn a_word_read_after_memory_is_forgotten_is_not_spilled_before() {
 }
 
 #[test]
+fn a_word_that_is_too_deep_has_the_place_of_one_that_is_read_later() {
+    // Arrange: two loads that stay on the stack, and then a word past DUP16. It
+    // lies under words that are read later, or over a dead one.
+    let load = |id: u32, from: u64| Op { result: Some(id), tail: vec![0x35], ..reads(vec![IMM], vec![U256::from(from)]) };
+    let store = |v: u32, at: u64| Op { tail: vec![0x52], ..reads(vec![v, IMM], vec![U256::from(at)]) };
+    let plan = [load(20, 4), store(20, 0), load(21, 36), store(21, 32), store(1, 64)];
+    let run = |stack: Vec<u32>, dead: Option<u32>, sweep: bool| {
+        let mut need = vec![1; 22];
+        plan.iter().flat_map(Op::values).for_each(|v| need[v as usize] += 1);
+        if let Some(v) = dead { need[v as usize] = 0; }
+        let start = State { stack, cost: 0, code: None, mem: Vec::new(), top: 0 };
+        run_with(&plan, vec![start], &mut need, u32::MAX, &Options { sweep, ..Options::default() }, false)
+    };
+    let deep: Vec<u32> = (1..17).collect();
+    let over: Vec<u32> = (0..17).collect();
+
+    // Act
+    let (given, raised) = (run(deep.clone(), None, false), run(deep, None, true));
+    let (kept, swept) = (run(over.clone(), Some(0), false), run(over, Some(0), true));
+
+    // Assert: every word that is read later is still there, once, and no other.
+    assert!(given.is_err() && kept.is_err());
+    let all: Vec<u32> = (1..17).chain([20, 21]).collect();
+    for state in raised.unwrap().into_iter().chain(swept.unwrap()) {
+        let mut held = state.stack.clone();
+        held.sort_unstable();
+        assert_eq!((held, state.mem.len()), (all.clone(), 0));
+    }
+}
+
+#[test]
 fn no_word_is_moved_through_memory_that_holds_bytes_of_a_buffer() {
     // Arrange: 20 words, all read again, and an operation that reads the
     // lowest. It writes to a buffer, as the first or after others.

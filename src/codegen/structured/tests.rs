@@ -899,6 +899,117 @@ fn a_turn_carries_its_words_and_keeps_what_was_there() {
     assert_eq!(built.whole.returns.len(), 2);
 }
 
+#[test]
+fn a_long_stack_is_turned_into_the_layout_of_a_join_without_a_search() {
+    // Arrange: 12 words in another order, too many for the search, and a dead one.
+    let start = [6, 1, 3, 4, 12, 5, 7, 8, 9, 2, 10, 11, 0];
+    let target = [4, 2, 3, 1, 5, 7, 8, 0, 6, 10, 11, 9];
+    let need: Vec<u32> = (0..13).map(|v| u32::from(v != 12)).collect();
+
+    // Act
+    let (stack, cost, code) = turned(&start, &need, &target).unwrap();
+
+    // Assert
+    assert_eq!(stack, target);
+    assert!(code.iter().all(|&op| op == 0x50 || (0x90..=0x9f).contains(&op)));
+    assert_eq!(cost, code.iter().map(|&op| if op == 0x50 { 2 } else { 3 }).sum::<u32>());
+    assert!(turned(&start[..11], &need, &target).is_none());
+}
+
+#[test]
+fn a_turn_reads_words_that_lay_under_those_of_what_follows() {
+    // Arrange: 14 products before a loop. A turn adds the first two, which lie
+    // deepest, to a sum, and what follows the loop stores all of them.
+    let mut text = vec!["W 0".to_string(), "W 32".into(), "U 0".into()];
+    let mut line = |new: String| { text.push(new); text.len() - 1 };
+    let made: Vec<usize> = (0..14).map(|k| { let by = line(format!("U {:x}", k + 2)); line(format!("wmul 1 {by}")) }).collect();
+    let index = line("effect Carry - 2".into());
+    let sum = line(format!("effect Carry {index} 2"));
+    let head = line(format!("effect Head {sum} {index} {sum}"));
+    let test = line(format!("S {index} 0"));
+    let more = made[..2].iter().fold(sum, |sum, v| line(format!("wadd {sum} {v}")));
+    let one = line("U 1".into());
+    let next = line(format!("wadd {index} {one}"));
+    let index = line(format!("effect Carry {head} {next}"));
+    let more = line(format!("effect Carry {index} {more}"));
+    let turn = line(format!("effect Next {more} {index} {more}"));
+    let mut last = head;
+    for (k, v) in made.iter().enumerate() {
+        let slot = line(format!("U {:x}", k + 1));
+        last = line(format!("effect SStore {last} {slot} {v}"));
+    }
+    let end = line(format!("effect Return {last} {sum}"));
+    let all = line(format!("effect Select {head} {test} {turn} {end}"));
+    line(format!("O {all}"));
+
+    // Act
+    let (_, _, built) = laid(&(text.join("\n") + "\n"));
+    let mut world = evmrun::World::new(&built.linked());
+    let input = [3u64, 7].map(|w| U256::from(w).to_be_bytes::<32>()).concat();
+    let (out, trace) = world.transact(Default::default(), U256::ZERO, &input);
+
+    // Assert: the one store in memory is that of the answer.
+    assert_eq!(out.output().unwrap().as_ref(), U256::from(3 * 7 * 5).to_be_bytes::<32>());
+    assert_eq!(world.storage(evmrun::TARGET), (0..14u64).map(|k| (U256::from(k + 1), U256::from(7 * (k + 2)))).collect());
+    assert_eq!(trace.ops["MSTORE"].1, 1);
+    assert!(built.notes.iter().any(|note| note.starts_with("dead words dropped early")), "{:?}", built.notes);
+}
+
+#[test]
+fn an_arm_with_a_layout_keeps_it_where_another_has_none() {
+    // Arrange: two methods that are the loop above, with so many words of
+    // storage each for the products.
+    let arms = |products: [usize; 2]| {
+        let mut text = vec!["W 0".to_string(), "W 32".into(), "U 0".into(), "effect Return - 1".into()];
+        let mut line = |new: String| { text.push(new); text.len() - 1 };
+        let mut rest = 3;
+        for (k, n) in products.into_iter().enumerate().rev() {
+            let mut made: Vec<usize> = Vec::new();
+            for i in 0..n {
+                let slot = line(format!("U {:x}", i + 20));
+                made.push(line(format!("effect SLoad {} {slot}", made.last().map_or("-".into(), usize::to_string))));
+            }
+            let index = line(format!("effect Carry {} 2", made[n - 1]));
+            let sum = line(format!("effect Carry {index} 2"));
+            let head = line(format!("effect Head {sum} {index} {sum}"));
+            let end = line("U 3".into());
+            let test = line(format!("S {index} {end}"));
+            let more = made[..2].iter().fold(sum, |sum, v| line(format!("wadd {sum} {v}")));
+            let one = line("U 1".into());
+            let next = line(format!("wadd {index} {one}"));
+            let index = line(format!("effect Carry {head} {next}"));
+            let more = line(format!("effect Carry {index} {more}"));
+            let turn = line(format!("effect Next {more} {index} {more}"));
+            let mut last = head;
+            for (i, v) in made.iter().enumerate() {
+                let slot = line(format!("U {:x}", i + 1));
+                last = line(format!("effect SStore {last} {slot} {v}"));
+            }
+            let end = line(format!("effect Return {last} {sum}"));
+            let all = line(format!("effect Select {head} {test} {turn} {end}"));
+            let number = line(format!("U {:x}", k + 1));
+            let asked = line(format!("S 0 {number}"));
+            rest = line(format!("effect Select - {asked} {all} {rest}"));
+        }
+        line(format!("O {rest}"));
+        lowered_with_stops(&(text.join("\n") + "\n"), true)
+    };
+    let lay = |(low, words): &(Lowered, crate::words::Words), sweep| {
+        emit_structured(low, &words.places, &Options { sweep, ..Options::default() }, 0).unwrap()
+    };
+    let (shallow, deep) = (arms([10, 10]), arms([15, 10]));
+
+    // Act
+    let (alone, beside, whole) = (lay(&shallow, false), lay(&deep, false), lay(&shallow, true));
+
+    // Assert
+    let second = |built: &Structured| (built.methods[1].size, built.methods[1].returns.clone());
+    assert!(alone.notes.is_empty(), "{:?}", alone.notes);
+    assert!(beside.notes.iter().any(|note| note.starts_with("dead words dropped early")), "{:?}", beside.notes);
+    assert_eq!(second(&alone), second(&beside));
+    assert_ne!(second(&alone), second(&whole));
+}
+
 /// The words in, what comes back, and how often each opcode ran.
 fn traced(built: &Structured, words: &[u64]) -> (evmrun::Outcome, HashMap<&'static str, usize>) {
     let input = words.iter().flat_map(|&w| U256::from(w).to_be_bytes::<32>()).collect::<Vec<_>>();
@@ -1836,7 +1947,7 @@ fn leaving_preserves_both_spill_maps_for_the_continuing_arm() {
     low.ops = vec![LOp::Var(0), LOp::Var(1), LOp::Var(2), LOp::Ite(0, 1, 2)];
     let opt = Options { keep_spills: true, kept_from: 96, places: 15, ..Options::default() };
     let mut e = Emitter {
-        heads: Default::default(), quits: Default::default(), exits: Default::default(), joins: Default::default(), met: vec![], strays: vec![],
+        heads: Default::default(), quits: Default::default(), sweeps: false, reads_in: Default::default(), read_at: Default::default(), exits: Default::default(), joins: Default::default(), met: vec![], strays: vec![],
         low: &low, opt: &opt, body_opt: opt, functions: &BTreeMap::new(), inner: &[], numbers: &[],
         memory: 0, nested: vec![], keeps_p: false, sites: vec![], rets: vec![], calls: vec![],
         orient_turns: false, in_body: false, turn: true, focused: false, arrays: false, compact: false, ordered: false, direct_returns: false,

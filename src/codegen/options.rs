@@ -122,6 +122,14 @@ pub struct Options {
     /// branch that fails in the order as written is tried with each
     /// operation where the first that reads it needs it (`needed_order`).
     pub by_need: bool,
+    /// The attempt after one where the stack had no arrangement or did not
+    /// reach the layout of a join: dead words are dropped before a stretch that
+    /// would leave them below the reach of a SWAP, and a word that lies too
+    /// deep has the place of one that is read later.
+    pub sweep: bool,
+    /// The arms of a dispatch that `sweep` is for, a bit for each. The others
+    /// keep the layout that they have without it.
+    pub sweep_arms: u128,
     /// How long the stack may be before an operation where the scheduler
     /// sends values to memory as it lays the code out (`evict`): 0 where it
     /// sends none. Set by the layout of a kernel the stack cannot hold.
@@ -217,6 +225,8 @@ impl Default for Options {
             period: 1,
             deep_entry: false,
             by_need: false,
+            sweep: false,
+            sweep_arms: 0,
             places: 0,
             turn_jumps: false,
             kept_from: 0,
