@@ -20,6 +20,13 @@ example : ∀ (cd : TxCall) (pre : Own), Runs cd pre Verified.code (dispatch cd 
 
 end Parted
 
+-- One step at a time a way has the most cuts, and no statement has all before it
+-- written out.
+namespace Single
+set_option tarn.parts 1 in
+tx_segments dispatch Verified.code Verified.witness Verified.cuts Verified.states
+end Single
+
 /-! ### `follow` in parts
 
 The simpler entry alone, in parts of six steps: up to a cut, both sides of a
@@ -77,6 +84,8 @@ def Changed.code : List Nat := Verified.code.set 1 (Verified.code.getD 1 0 + 1)
 
 run_cmd
   let env ← getEnv
+  for (n,c) in env.constants.map₂.toList do
+    if n.getRoot == `Single && c.isTheorem && c.type.sizeWithoutSharing > 20000 then throwError "{n} is of {c.type.sizeWithoutSharing} terms"
   let mine := env.constants.map₂.toList.filter fun (n,_) => n.getRoot == `Parted
   let using_ (mine : List (Name × ConstantInfo)) (lemma_ : Name) := mine.any fun (_,c) => c.value? (allowOpaque := true) |>.any (·.getUsedConstants.contains lemma_)
   for part in [``DAG.walked_ok,``DAG.forked_ok,``DAG.meets_ok,``DAG.follows_of,``DAG.follows_fork,``DAG.fused_with,``DAG.fits_of,``DAG.at_code] do
