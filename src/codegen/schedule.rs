@@ -278,6 +278,60 @@ mod tests {
     }
 
     #[test]
+    fn a_load_keeps_its_side_of_every_store_where_words_lie_too_deep() {
+        // Arrange: 16 words on the stack, each its own number, and one that is
+        // loaded and stays, so that no DUP reaches the deepest one after it.
+        // Memory has 0x40 at 0 and 0x60 at 32.
+        let imm = |id: Option<u32>, req: Vec<u32>, at: usize, tail: u8| Op {
+            req, imms: vec![at.try_into().unwrap()], commutes: false, result: id, tail: vec![tail], wit: None, ..op(0, &[])
+        };
+        let load = |id: u32, at: usize| imm(Some(id), vec![IMM], at, 0x51);
+        let store = |v: u32, at: usize| imm(None, vec![v, IMM], at, 0x52);
+        let plans = [
+            vec![store(2, 0), load(20, 0), store(20, 64), store(1, 96)],
+            vec![load(20, 0), store(20, 64), store(1, 0)],
+            vec![load(20, 0), store(20, 64), store(1, 16)],
+            vec![load(20, 0), store(20, 64), load(21, 32), store(21, 0), store(1, 128)],
+        ];
+        for plan in plans {
+            // The memory as the plan says, one operation after another.
+            let mut memory = vec![0u8; 192];
+            (memory[31], memory[63]) = (0x40, 0x60);
+            let mut loaded = HashMap::new();
+            for op in &plan {
+                let at: usize = op.imms[0].try_into().unwrap();
+                match op.result {
+                    Some(id) => { loaded.insert(id, memory[at..at + 32].to_vec()); }
+                    None => {
+                        let v = op.req[0];
+                        let word = loaded.get(&v).cloned().unwrap_or_else(|| [vec![0; 31], vec![v as u8]].concat());
+                        memory[at..at + 32].copy_from_slice(&word);
+                    }
+                }
+            }
+            for read_schedule in [false, true] {
+                let mut need = vec![1; 22];
+                plan.iter().flat_map(Op::values).for_each(|v| need[v as usize] += 1);
+                let start = State { stack: (1..17).collect(), cost: 0, code: None, mem: Vec::new(), top: 0 };
+                let opt = Options { read_schedule, sweep: true, ..Options::default() };
+
+                // Act
+                let states = schedule(&plan, vec![start], &mut need, u32::MAX, &opt, false).unwrap();
+
+                // Assert
+                for state in states {
+                    let mut code = vec![0x60, 0x40, 0x5f, 0x52, 0x60, 0x60, 0x60, 0x20, 0x52];
+                    code.extend((1..17).flat_map(|v| [0x60, v]));
+                    code.extend(state.bytes());
+                    code.extend([0x60, 192, 0x5f, 0xf3]);
+                    let out = evmrun::World::new(&code).call(&[]);
+                    assert_eq!(out.output, memory);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn rematerialize_a_small_push_but_never_a_read() {
         let mut ops = vec![op(0, &[]), op(1, &[IMM]), op(2, &[0, 1])];
         ops[0].tail = vec![0x60, 7];
