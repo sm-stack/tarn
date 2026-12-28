@@ -100,14 +100,14 @@ pub(crate) struct Turns {
     pub steady: u32,
 }
 
-/// All operations between an `Open` and a `Built` that follows it, and for each
-/// the first that writes bytes of any length: none where only the words of the
+/// All operations between an `Open` and what takes its bytes after it, and for
+/// each the first that writes bytes of any length: none where only the words of a
 /// `Built` are written. They are in the order of their effects.
 fn opened(low: &Lowered) -> HashMap<usize, usize> {
-    use crate::graph::Effect::{Built, Open};
+    use crate::graph::Effect::{Built, Open, Over};
     let mut open = HashMap::new();
     for (end, op) in low.ops.iter().enumerate() {
-        let LOp::Effect(Built(..), _, mut before) = *op else { continue };
+        let LOp::Effect(Built(..) | Over(_), _, mut before) = *op else { continue };
         let mut first = usize::MAX;
         while let Some(id) = before {
             let LOp::Effect(op, _, prev) = low.ops[id as usize] else { break };
@@ -726,7 +726,7 @@ impl<'a> Builder<'a> {
             LOp::Effect(op @ Built(_, span), xs, _) =>
                 Some((span.start(), xs.words()[op.operands() + 1..][..span.stored()].to_vec())),
             // The bytes themselves lie above every word at a fixed place.
-            LOp::Effect(Put | PutBytes | PutRaw | PutReply | PutReplyRaw, ..) => Some((0, Vec::new())),
+            LOp::Effect(Put | PutBytes | PutRaw | PutReply | PutReplyRaw | Over(_), ..) => Some((0, Vec::new())),
             LOp::Effect(Open(_), ..) => None,
             LOp::Effect(op, ..) if op.forgets() => None,
             LOp::Effect(op @ (Call(_) | CallCode(_) | Delegate(_) | Static(_) | Create(_) | Create2(_)), xs, _) =>

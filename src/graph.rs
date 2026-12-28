@@ -57,7 +57,10 @@ pub enum Form {
 /// written until a Built takes them. Put writes a word at its first operand,
 /// where they end so far, PutBytes calldata with zeros up to a whole word,
 /// from the place of that word on, and PutRaw calldata alone. PutReply and
-/// PutReplyRaw do the same with the first bytes of the last reply.
+/// PutReplyRaw do the same with the first bytes of the last reply. A Built can
+/// also hand over what lies there and leave it, so that more is put behind it.
+/// Over takes bytes that were put past those: it names where they start and how
+/// many they are, and the words before them are Puts like the others.
 /// Panic(n) is Solidity's Panic with that number.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Effect {
@@ -74,7 +77,7 @@ pub enum Effect {
     Origin, GasPrice, BlockHash, Coinbase, Timestamp, Number, PrevRandao,
     GasLimit, ChainId, SelfBalance, BaseFee, BlobBaseFee, ReturnDataSize,
     Enter, Param(u8), Back,
-    Open(u16), Put, PutBytes, PutRaw, PutReply, PutReplyRaw, Built(Taker, Span),
+    Open(u16), Put, PutBytes, PutRaw, PutReply, PutReplyRaw, Built(Taker, Span), Over(Taker),
 }
 
 /// What takes the bytes of a buffer.
@@ -111,8 +114,8 @@ impl Effect {
             Call(_) | CallCode(_) => 3,
             Delegate(_) | Static(_) | Create2(_) => 2,
             Create(_) => 1,
-            Built(Taker::Call | Taker::CallCode, _) => 3,
-            Built(Taker::Delegate | Taker::Static, _) => 2,
+            Built(Taker::Call | Taker::CallCode, _) | Over(Taker::Call | Taker::CallCode) => 3,
+            Built(Taker::Delegate | Taker::Static, _) | Over(Taker::Delegate | Taker::Static) => 2,
             _ => 0,
         }
     }
@@ -143,7 +146,7 @@ impl Effect {
     /// Whether an arm ends here with what it returns or reverts with.
     pub fn exits(self) -> bool {
         matches!(self, Effect::Return | Effect::Deploy | Effect::Relay | Effect::Bubble | Effect::Revert | Effect::SelfDestruct | Effect::Back
-            | Effect::Built(Taker::Return | Taker::Revert, _))
+            | Effect::Built(Taker::Return | Taker::Revert, _) | Effect::Over(Taker::Return | Taker::Revert))
     }
 
     fn parse(s: &str, arity: usize) -> Self {
@@ -161,15 +164,21 @@ impl Effect {
             assert_eq!(arity, 0);
             return Open(base.parse().ok().filter(|n: &u16| n.is_multiple_of(32)).expect("offset of a buffer"));
         }
+        let taker = |by: &str| match by {
+            "Hash" => Taker::Hash, "Log" => Taker::Log, "Return" => Taker::Return, "Revert" => Taker::Revert,
+            "Call" => Taker::Call, "CallCode" => Taker::CallCode, "Delegate" => Taker::Delegate, "Static" => Taker::Static,
+            _ => panic!("invalid effect {s}"),
+        };
+        if let Some(by) = s.strip_suffix("Over").map(taker) {
+            let more = arity.checked_sub(Over(by).operands() + 2).expect("where bytes start and how many they are");
+            assert!(more <= if by == Taker::Log { 4 } else { 0 });
+            return Over(by);
+        }
         if let Some((by, span)) = s.strip_suffix(')').and_then(|s| s.split_once("Bytes(")).filter(|(by, _)| *by != "Put") {
             let numbers: Vec<u16> = span.split(',').map(|n| n.parse().expect("span of a buffer")).collect();
             let &[base, words, typed @ (0 | 1)] = &numbers[..] else { panic!("invalid span {s}") };
             let span = Span { base, words: words.try_into().expect("words of a buffer"), typed: typed == 1 };
-            let by = match by {
-                "Hash" => Taker::Hash, "Log" => Taker::Log, "Return" => Taker::Return, "Revert" => Taker::Revert,
-                "Call" => Taker::Call, "CallCode" => Taker::CallCode, "Delegate" => Taker::Delegate, "Static" => Taker::Static,
-                _ => panic!("invalid effect {s}"),
-            };
+            let by = taker(by);
             let op = Built(by, span);
             assert!(32 * span.stored() <= usize::from(base), "words below offset 0");
             let more = arity.checked_sub(op.operands() + 1 + span.stored()).expect("operands of a buffer");
@@ -1371,7 +1380,7 @@ impl FirstUse<'_> {
                 let mut sides = words[1..].iter().filter_map(|&end| self.hashed(end, prev));
                 let first = sides.next()?;
                 all.extend(sides.fold(first, |a, b| &a & &b));
-            } else if matches!(op, Revert | Bubble | Next(_) | Quit(_) | Built(Taker::Revert, _)) {
+            } else if matches!(op, Revert | Bubble | Next(_) | Quit(_) | Built(Taker::Revert, _) | Over(Taker::Revert)) {
                 return None;
             }
             if prev == start { return Some(all); }
@@ -2078,6 +2087,21 @@ mod tests {
         let span = parsed.graph.nodes.iter().find_map(|n| match n { FNode::Effect(Effect::Built(Taker::Hash, span), ..) => Some(*span), _ => None }).unwrap();
         assert_eq!((span.stored(), span.start(), span.first()), (3, 0, 28));
         for op in bad {
+            assert!(std::panic::catch_unwind(|| parse(&text(op))).is_err(), "{op}");
+        }
+    }
+
+    #[test]
+    fn bytes_past_a_buffer_have_a_place_and_a_length() {
+        // Arrange
+        let text = |op: &str| format!("W 4\neffect Open(96) -\neffect {op}\neffect Return 2\nO 3\n");
+
+        // Act and Assert
+        for op in ["HashOver 1 0 0", "LogOver 1 0 0", "LogOver 1 0 0 0 0 0 0", "CallOver 1 0 0 0 0 0", "StaticOver 1 0 0 0 0"] {
+            let parsed = parse(&text(op));
+            assert!(parsed.graph.nodes.iter().any(|n| matches!(n, FNode::Effect(Effect::Over(_), ..))), "{op}");
+        }
+        for op in ["HashOver 1 0", "HashOver 1 0 0 0", "LogOver 1 0 0 0 0 0 0 0", "CallOver 1 0 0 0 0", "KeepOver 1 0 0"] {
             assert!(std::panic::catch_unwind(|| parse(&text(op))).is_err(), "{op}");
         }
     }
