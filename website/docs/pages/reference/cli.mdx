@@ -95,11 +95,11 @@ runtimes to be refused. A refused proof leaves no Solidity export.
 | `--opt-jobs N` | Concurrent layout searches |
 | `--trial-memory MB` | [Memory for each process of an optimization trial](#memory-of-a-trial). The default is 3500. |
 | `--no-cache` | Compiles without Tarn's caches |
-| `--strict-trials` | Fails on an internal error in any optimization trial, and on a trial that was stopped from outside |
+| `--strict-trials` | Fails on an internal error in any optimization trial, and on a trial that was stopped from outside. With `kind = "tx"` a build always does, and with the flag also on code that the checker does not follow. |
 | `--keep-failed` | Keeps refused trials under `.tarn/failed` too, up to eight a build. Miscompiles and internal errors are kept without it. |
 | `--verify-ir` | Runs the compiler's structural and semantic IR checks at each stage boundary. A development aid for the untrusted optimizer, not part of the proof. |
 
-A project with `kind = "tx"` takes the first six.
+A project with `kind = "tx"` takes the first six and `--strict-trials`.
 
 With `[[test]]` or `[[profile]]` cases in the manifest, Tarn runs each eligible candidate in
 revm and ranks by measured, weighted execution gas, breaking ties by

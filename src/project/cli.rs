@@ -44,6 +44,9 @@ output if none has.
   --runs N           Expected calls over the contract's life, for this build
   --allow-oversize   Development only: let the runtime pass the EIP-170 limit of 24,576 B.
                      No chain deploys such code, and tarn audit and tarn deploy refuse it
+  --strict-trials    Fail on an internal error in any trial, or on one that was stopped. A
+                     stateful build always does, and with this fails on code that the
+                     checker does not follow
 
 Stateful projects only:
   --opt gas|size     The least gas or the fewest bytes, for this build
@@ -55,7 +58,6 @@ Stateless projects only:
                      TARN_TRIAL_MEMORY_MB, or 3500). Past it the build goes on without the trial
   --no-cache         Compile without Tarn's caches
   --verify-ir        Check the compiler's own IR at each stage
-  --strict-trials    Fail on an internal error in any trial, or on one that was stopped
   --keep-failed      Keep refused trials under .tarn/failed, up to eight";
 
 const TEST: &str = "Usage: tarn test [--fuzz N] [--trace] [--allow-oversize]

@@ -978,6 +978,7 @@ A stateful project tries fewer codes: one with another order of its methods,
 one with a region and, for size, one for gas. Tarn takes the next where the
 optimizer has no layout or the checker does not follow the code, and the trace
 says so. An internal error or a stopped process ends the build, strict or not.
+A strict build ends as well where the checker does not follow the code.
 
 A wrong answer always fails the build, strict or not, and so does a layout
 that breaks a rule Tarn checks after each layout. When a runtime

@@ -1098,6 +1098,9 @@ impl Project {
     }
 }
 
+/// The variable that does what `--strict-trials` does. TxExport.lean reads it.
+const STRICT: &str = "TARN_STRICT_TRIALS";
+
 /// The last line of a build that stops before the proof.
 const UNPROVED: &str = "Not proved. 'tarn build --proof-only' checks these bytes";
 
@@ -1189,7 +1192,7 @@ fn execute(args: &[String]) -> Result<()> {
     p.allow_oversize = o.allow_oversize;
     p.keep_failed = o.keep_failed || env::var("TARN_KEEP_FAILED").as_deref() == Ok("1");
     keep::all(p.keep_failed);
-    p.strict_trials = o.strict_trials || env::var("TARN_STRICT_TRIALS").as_deref() == Ok("1");
+    p.strict_trials = o.strict_trials || env::var(STRICT).as_deref() == Ok("1");
     let runs = o.runs.or(p.optimizer_runs).unwrap_or(DEFAULT_RUNS);
     match (cmd, &look) {
         ("check", _) => p.check(),

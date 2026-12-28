@@ -45,7 +45,9 @@ as well. The thread setting applies per process.
 
 Each directory in the queue of `make check` is built with `TARN_STRICT_TRIALS=1`, so an
 internal error in a trial or a refusal that a proof generator does not expect
-fails it. The queue also searches the log of each for `Not the cheapest layout`,
+fails it. In a stateful project that is code which the checker does not follow.
+`src/project/faults.rs` has an optimizer fail at each call of such a build.
+The queue also searches the log of each for `Not the cheapest layout`,
 since an expected refusal leads to a dearer layout in a strict build as well.
 The source that is meant to take one, `handed` in `tests/fixtures/control-arrays`,
 is built by a test of `src/regression.rs`.

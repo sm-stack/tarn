@@ -25,9 +25,12 @@ def ended (code : UInt32) (said := "") : IO Unit := do
   unless code == 0 do throw (.otherError code s!"the optimizer exited with {code}{said}")
 
 /-- What `why` says if it is a refusal, so that another code can stand in. Any
-    other error goes on and ends the build. -/
-def refusal (why : IO.Error) : IO String := do
+    other error goes on and ends the build. In a strict build so does a code
+    that the checker did not follow, `what`, since the optimizer made it. -/
+def refusal (strict : Bool) (what : String) (why : IO.Error) : IO String := do
   let .userError said := why | throw why
+  if strict && said != noLayout then
+    throw (.otherError 1 s!"the checker did not follow {what}, and a strict build takes no other code: {said}")
   return said
 
 /-- What a build starts from: the entry, its graph and what the witness says
@@ -55,7 +58,8 @@ def ordered (cmd : String) (options : List String) (source : Start) : IO (Option
     IO.println s!"  [dispatch] {t.describe}"
     return some {entry := r.entry, graph := r.graph, asks := s!"def asks : Asking.Asks := {t.render}\n"}
   catch why =>
-    IO.println s!"  [dispatch] in the order of the source: {← refusal why}"
+    -- What the reader has no other order for has no code yet.
+    IO.println s!"  [dispatch] in the order of the source: {← refusal false "" why}"
     return none
 
 /-- A selector as `tarn` finds it in the trace, to say the method. -/
@@ -68,7 +72,7 @@ def named : Option Nat → String
     `Witness.graph` and what else is of the source stay those of the source.
     Where the checker does not follow a body for copies laid out in different
     ways, the build is made `again` without them. -/
-partial def region (args : List String) (optimize : List String → IO Unit) (start : Start) (over : Bool)
+partial def region (strict : Bool) (args : List String) (optimize : List String → IO Unit) (start : Start) (over : Bool)
     (again : Bool := false) : IO (Option Nat) := do
   let result ← try
     -- Under the limit an entry with a loop stays as it is.
@@ -93,13 +97,13 @@ partial def region (args : List String) (optimize : List String → IO Unit) (st
       if x != "unified" || (← System.FilePath.pathExists "../out/Shared.unified") then
         IO.FS.rename s!"../out/Shared.{x}" s!"../out/Witness.{x}"
     return some made.split.entry.body.methods.length
-  catch why => refusal why
+  catch why => refusal strict "the region" why
   let unified ← System.FilePath.pathExists "../out/Shared.unified"
   drop beside
   if unified && !again then
     IO.println s!"  [region] again without bodies for copies laid out in different ways. The checker did not follow the code: {result}"
     (← IO.getStdout).flush
-    return ← region (args ++ ["--unify","0"]) optimize start over true
+    return ← region strict (args ++ ["--unify","0"]) optimize start over true
   IO.println s!"  [region] not used: {result}"
   (← IO.getStdout).flush
   return none
@@ -113,6 +117,7 @@ def main (args : List String) : IO Unit := do
   IO.FS.writeFile "../out/Embedded.hex" (String.join (image.map digits))
   -- The child prints the trace on this process's output.
   let optimize (args : List String) := do ended (← (← IO.Process.spawn { cmd, args := args.toArray }).wait)
+  let strict := (← IO.getEnv "TARN_STRICT_TRIALS") == some "1"
   let (entry,graph) ← IO.ofExcept (Tarn.Tx.DAG.lowerMany _root_.@ENTRY@.ap)
   let source : Start := {entry, graph}
   -- Code is shared whatever a call pays for size, or over the limit of a
@@ -128,7 +133,7 @@ def main (args : List String) : IO Unit := do
     (← IO.getStdout).flush
     optimize args
     let over := ((← IO.FS.readFile "../out/Witness.price").splitOn "\n").contains "over 1"
-    let region (args : List String) := if image.isEmpty && (small || over) then region args optimize start over else pure none
+    let region (args : List String) := if image.isEmpty && (small || over) then region strict args optimize start over else pure none
     if !image.isEmpty && (small || over) then
       IO.println "  [region] none: an embedded contract follows the code"
     let mut blocks ← region args
@@ -143,7 +148,7 @@ def main (args : List String) : IO Unit := do
       let failed ← try emit; pure none catch why => pure (some why)
       let some why := failed | done := true
                                break
-      let said ← refusal why
+      let said ← refusal strict "the shared code" why
       IO.println s!"  [outline] {what}. The checker did not follow the shared code: {said}"
       (← IO.getStdout).flush
       optimize (args ++ more)
@@ -160,7 +165,7 @@ def main (args : List String) : IO Unit := do
     | none => build source
     | some start =>
       try build start catch why =>
-        let said ← refusal why
+        let said ← refusal strict "the order of the methods" why
         IO.println s!"  [dispatch] in the order of the source, the other one was not followed: {said}"
         build source
   IO.println s!"blocks {blocks}"
