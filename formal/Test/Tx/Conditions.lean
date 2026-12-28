@@ -131,6 +131,24 @@ def implies (x y : U256) : Tx (List Nat) := tarn_do
 #guard_msgs (substring := true) in
 tx_dispatch arrow [implies]
 
+/-! ### What the reader says of each method -/
+
+/-- `y` has no name in what follows: the proof is of its value. -/
+@[external "lost(uint256,uint256)(uint256)"]
+def lost (x _ : U256) : Tx U256 := do
+  let y : U256 := Word256.ofNat (wxor x.val 3)
+  let z : { n : U256 // n = Word256.ofNat (wxor x.val (1 + 2)) } := ⟨y,rfl⟩
+  Book.a.set z.1
+  return ← y + z.1
+
+/-- lets written out: 1 [y] -/
+#guard_msgs (substring := true) in
+set_option trace.Tarn.reader true in
+tx_dispatch traced [plain, lost]
+
+#guard_msgs in
+tx_dispatch untraced [plain, lost]
+
 /-- For `Test.Tx.Frontend`: a helper of another file. -/
 def next (x : U256) : Tx U256 := tarn_do
   let y ← x + (1 : U256)

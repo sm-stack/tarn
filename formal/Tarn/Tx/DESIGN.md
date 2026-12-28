@@ -253,6 +253,15 @@ constant or what `Word256.ofNat` cut. So a gas limit can be
 bounds from the terms alone, so an `if` between a sum of numbers and another one
 is refused.
 
+### What reading a method took
+
+`set_option trace.Tarn.reader true in` before `tx_dispatch` prints a line for each
+method: the steps of simp, the nodes of the term that is left, whether it
+was read again without joins, and each `let` of a word that was written out at
+its uses because what follows has no type with a name in its place. Such a
+`let` makes the term longer, and the time to read it. The count of nodes is of the
+Lean term with equal parts taken once, and not of the graph.
+
 ### Words that a `let` names
 
 In an action, `let x := v` of a `U256`, a word below another bound or an `IntN`
