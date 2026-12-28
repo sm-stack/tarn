@@ -169,15 +169,18 @@ fn a_build_for_size_is_a_quarter_smaller() {
 }
 
 /// Every method of depths, whose one body stands for copies that found their
-/// words at other depths: each bit alone, none, all and some of them.
+/// words at other depths: each bit alone, none, all and some of them. Beside
+/// the build for gas and the one that shares only what is alike.
 #[test]
 #[ignore = "requires both builds, run make -C tests/outline check"]
 fn copies_at_other_depths_do_the_same_from_one_body() {
     // Arrange
-    let codes = ["out/Gas.hex", "formal/Witness.hex"].map(|file| load_code(&format!("../tests/outline/depths/{file}")));
+    let codes = ["out/Gas.hex", "out/Alike.hex", "formal/Witness.hex"].map(|file| load_code(&format!("../tests/outline/depths/{file}")));
     let held = |id: u64| U256::from_be_bytes(keccak(&[n(id).to_be_bytes::<32>(), n(1).to_be_bytes::<32>()].concat()));
     let bits = (0..17).map(|k| n(1) << k).chain([n(0), n(0xffff), n(0xa5c3), n(0x5a3c)]);
-    let mut most = [i64::MIN; 3];
+    // The most that a call of each method pays with the one body over the
+    // build for gas, and over what is alike alone.
+    let mut most = [[i64::MIN; 3]; 2];
     for bits in bits {
         for x in [n(0), n(12_345), n(1) << 128, U256::MAX >> 1, U256::MAX] {
             let calls = [
@@ -187,7 +190,7 @@ fn copies_at_other_depths_do_the_same_from_one_body() {
             ];
             for (k, call) in calls.iter().enumerate() {
                 // Act
-                let [plain, small] = codes.each_ref().map(|code| {
+                let [plain, alike, one] = codes.each_ref().map(|code| {
                     let mut world = world(code, 0, false);
                     for (slot, value) in [(n(0), n(1) << 40), (held(3), n(77)), (held(5), x)] { world.set_storage(TARGET, slot, value); }
                     let (result, _) = send(&mut world, call);
@@ -195,12 +198,18 @@ fn copies_at_other_depths_do_the_same_from_one_body() {
                 });
 
                 // Assert
-                assert_eq!((small.0, &small.1, &small.2), (plain.0, &plain.1, &plain.2), "{call:?}");
-                if small.0 { most[k] = most[k].max(small.3 - plain.3); }
+                for (old, most) in [&plain, &alike].into_iter().zip(&mut most) {
+                    assert_eq!((one.0, &one.1, &one.2), (old.0, &old.1, &old.2), "{call:?}");
+                    if one.0 { most[k] = most[k].max(one.3 - old.3); }
+                }
             }
         }
     }
-    println!("{} B for {} B, {most:?} gas more at most", codes[1].len(), codes[0].len());
-    assert!(!most.contains(&i64::MIN), "a method never returned: {most:?}");
-    assert!(5 * codes[1].len() < 3 * codes[0].len(), "{} B for {} B", codes[1].len(), codes[0].len());
+    let [plain, alike, one] = codes.each_ref().map(|code| code.len());
+    println!("{one} B for {plain} B and {alike} B, {most:?} gas more at most");
+    assert!(!most[0].contains(&i64::MIN), "a method never returned: {most:?}");
+    assert!(5 * one < 3 * plain && 3 * one < 2 * alike, "{one} B for {plain} B and {alike} B");
+    // No call is dearer than in the build for gas. Each has one copy, for which
+    // `unify.rs` lets it pay 60 gas.
+    assert!(most[0].iter().all(|&more| more <= 0) && most[1].iter().all(|&more| more <= 60), "{most:?}");
 }

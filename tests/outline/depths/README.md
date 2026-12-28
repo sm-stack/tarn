@@ -10,10 +10,19 @@ two words to the top and calls it.
 
 This is tried only for a contract over its limit of bytes. No real limit is as
 low as this contract, so `make depths` in the directory above makes one up: 1,100 B.
-It proves the result, with the same checker as for any other shared code.
-[The test in revm](../../../evmrun/tests/outline.rs) runs it beside the build
-for gas.
+It proves the result, with the same checker as for any other shared code. With
+[unfollowed.sh](unfollowed.sh) for the optimizer the checker refuses that body,
+and the build has to end without it.
+[The test in revm](../../../evmrun/tests/outline.rs) runs the proved code beside
+the build for gas and the one that shares only what is alike.
 
-Measured with `evmrun` under Osaka, 200 optimizer runs: 1,024 B, where the build
-for gas has 1,708 B and the same limit without `unify.rs` ends at 1,544 B, over
-it. No call in that test costs more than in the build for gas.
+Measured with `evmrun` under Osaka, 200 optimizer runs:
+
+| | Bytes | Gas of the proved code over it, at most |
+| --- | ---: | ---: |
+| The build for gas | 1,708 | 0 |
+| Only what is alike, under 1,550 B | 1,544 | 47 |
+| One body for all three | 1,024 | |
+
+So the body saves bytes and no gas beside the second row. That one cannot be had
+under 1,100 B.
