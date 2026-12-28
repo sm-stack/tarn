@@ -174,8 +174,15 @@ def ofCall (f : Expr) : Expr :=
       then some (mkFVar field) else none
   | _ => f
 
+/-- A list as it was written. In a literal of more than 32 elements Lean names
+    the later ones by `have` first. -/
+partial def written : Expr → Expr
+  | e@(.letE _ _ v b _) => if b.hasLooseBVar 0 then written (b.instantiate1 v) else e
+  | e => e
+
 /-- The same for the handler of each method that a table lists. -/
 partial def ofTable (e : Expr) : Expr :=
+  let e := written e
   match e.getAppFnArgs with
   | (`List.cons,#[type,method,rest]) =>
     let method := match method.getAppFnArgs with

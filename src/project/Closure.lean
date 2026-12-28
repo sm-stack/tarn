@@ -263,8 +263,10 @@ unsafe def routesOf (env : Environment) : Array (Name × String) :=
 /-- The selectors of the methods in a list that decode no argument though the
     signature of the handler has some, as `tarn audit --summary` says it. Only
     a list written out in a definition is looked at, as `tx_dispatch` leaves
-    it: a `Method` that a source defines by hand outside of one is not. -/
-def undecoded (routes : Array (Name × String)) : Expr → List String
+    it: a `Method` that a source defines by hand outside of one is not. In a
+    list of more than 32 Lean names the later ones by `have` first. -/
+partial def undecoded (routes : Array (Name × String)) : Expr → List String
+  | .letE _ _ v b _ => undecoded routes (b.instantiate1 v)
   | .app (.app (.app (.const ``List.cons _) _) m) rest =>
     let own := do
       guard (m.isAppOfArity `Tarn.Tx.External.method 4 && (m.getArg! 2).isAppOf ``List.nil)
