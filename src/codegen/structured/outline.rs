@@ -1245,9 +1245,10 @@ pub(super) mod tests {
         let done = program.share(&mut Sharing { unify: unify.then_some(&shapes), ..Sharing::all(&Objective::size(&Options::default())) });
         let after = program.bytecode().unwrap().code;
         assert!(after.len() <= before.len());
-        // A call has two words of its own at most, and a body one.
+        // A call has two words of its own at most, and a body one. One of
+        // `unify.rs` is laid out anew, and so are the moves around its calls.
         let (low, high) = (depth::shared(&before, &[]).unwrap(), depth::shared(&after, &program.bytecode().unwrap().sites).unwrap());
-        assert!((low..=low + 4).contains(&high), "{high} words for {low}");
+        assert!((low..=low + if done.unified > 0 { 4 } else { 2 }).contains(&high), "{high} words for {low}");
         let (old, new) = (evmrun::World::new(&before), evmrun::World::new(&after));
         for input in inputs {
             let (a, b) = (old.call(input), new.call(input));
