@@ -26,6 +26,7 @@ import Test.SwarTest
 import Test.TxTest
 import Test.Tx.Arms
 import Test.Tx.Buffer
+import Test.Tx.Bundle
 import Test.Tx.Cfg
 import Test.Tx.Chain
 import Test.Tx.Conditions

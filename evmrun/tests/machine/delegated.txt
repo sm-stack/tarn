@@ -1,0 +1,24 @@
+# A closed DELEGATECALL on revm and in formal/Tarn/Tx/Bundle.lean: a name, the
+# frame of the router, the code of the facet, how the router's frame ends and
+# its bytes. The router is at 0x2000 and the facet at 0x3000. `call` is a
+# transaction from 0xabc with the data 010203, `static` a STATICCALL with no
+# data from the code at 0x1000. The router takes the first byte off what the
+# facet reverts with, and halts where there is none.
+# Both sides read this file: see evmrun/tests/machine.rs.
+address call 305f5260205ff3 return 0000000000000000000000000000000000000000000000000000000000002000
+caller call 335f5260205ff3 return 0000000000000000000000000000000000000000000000000000000000000abc
+calldata call 60035f5f3760035ff3 return 010203
+calldata-past-the-end call 5f355f5260205ff3 return 0102030000000000000000000000000000000000000000000000000000000000
+calldatasize call 365f5260205ff3 return 0000000000000000000000000000000000000000000000000000000000000003
+returndatasize-at-first call 3d5f5260205ff3 return 0000000000000000000000000000000000000000000000000000000000000000
+its-own-code call 60075f5f3960075ff3 return 60075f5f396007
+storage call 602a5f555f545f5260205ff3 return 000000000000000000000000000000000000000000000000000000000000002a
+stop call 00 return -
+revert-with-data call 6201aabb5f526003601dfd revert aabb
+revert-with-the-byte-alone call 60015f5360015ffd revert -
+revert-without-the-byte call 5f5ffd halt -
+halt call 60015f5f3e halt -
+caller static 335f5260205ff3 return 0000000000000000000000000000000000000000000000000000000000001000
+revert-with-the-byte-alone static 60015f5360015ffd revert -
+write static 5f5f55 halt -
+transient-write static 5f5f5d halt -
