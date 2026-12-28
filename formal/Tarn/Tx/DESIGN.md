@@ -2757,8 +2757,8 @@ The theorem has these premises, and says nothing of a call without them:
 
 - `cd.Padded`, as [above](#frozen-v2-frame-interface) for `RunsBundle`.
 - `codeAt` has the code of each facet at its address. With a facet that is not
-  there, the router's DELEGATECALL would succeed and do nothing. Deploying them
-  first is up to who deploys.
+  there, the router's DELEGATECALL would succeed and do nothing. The constructor
+  below refuses to make such a router.
 - `codeAt` of the account that runs is the router's code with its words, where
   the contract has immutable words. Without them the router may run behind a
   proxy.
@@ -2768,13 +2768,36 @@ with the salt 0. That code has the length of the router in it, and the router th
 addresses of its facets. The build lays the router out with stand-ins first, and
 again until its length stays the same.
 
-[tests/facets](../../../tests/facets/README.md) is such a contract under a limit
-made up for it. `tarn audit`, the Solidity export, `tarn test` and `tarn deploy`
-refuse a contract with facets so far. `tarn build` checks the proofs, and does not
-yet read what `Bundled.bytecode` states or compare the codes in `out/Facet*.hex`
-with those that it speaks of. That is for the audit, once it takes such a
-contract. Until then `Statements.lean` has to write the theorem out, as that of
-tests/facets does.
+The constructor is `Bundled.create` in the generated `Bundled/Constructor.lean`,
+which `tx_constructor` makes of the body that Main has with a test before it for
+each facet: `codeHash` of its address is the hash of its code, or it reverts.
+`Created.bytecode` is about that constructor. A code that is there stays: since
+EIP-6780 an account loses its code only in the transaction that made it. The hash is a
+number in the theorem, since Keccak-256 is a parameter of the model. That it is
+the hash of the facet's code is for `tarn audit` to compute. A project without a
+constructor has creation code with the same tests, which no theorem speaks of, as
+the creation code of a single code without a constructor.
+
+`tarn audit` and every export take a router with these checks, beside those of a
+single code:
+
+- The type of `Bundled.bytecode` is the one above, with the bytes in
+  `out/Witness.hex` and `out/Facet*.hex` in place of the names. A premise more is
+  another type. `Statements.lean` need not say the theorem again.
+- The address of each facet is what CREATE2 gives those bytes, and no two are
+  the same. Two codes at one address would be a premise that nothing meets.
+- `Bundled.create` is the constructor of Main with those tests and no other
+  change. The probe builds that term from the one of Main and the kernel compares
+  the two.
+- Every module below Statements is replayed, each in a process of its own. For
+  that `Bundled.lean` has imports and nothing else: a replay of a module takes all
+  whose names begin with its name along. A module that makes an equation that
+  another has already would put all of them into one process, which the test of
+  tests/facets looks for.
+
+`tarn audit --ethlib` refuses a router, since the bridge has no rule for its
+DELEGATECALL. [tests/facets](../../../tests/facets/README.md) is such a contract
+under a limit made up for it.
 
 See [above](#loops-that-carry-words) for the loops of the reader.
 [Countdown](Countdown.lean) supports one top-level countdown loop of

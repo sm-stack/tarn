@@ -1,0 +1,4 @@
+# Foundry, whose outputs stay apart from those of Tarn in out/.
+forge-out/
+forge-cache/
+broadcast/

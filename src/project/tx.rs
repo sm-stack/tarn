@@ -366,8 +366,8 @@ const EXPORTED: &str = ".lake/exported";
 /// An object without a source is none of them. Called in `formal/`.
 pub(super) fn kept(namespace: Option<&str>, roots: &[&str]) -> Result<Vec<String>> {
     let within = |name: &str| namespace.map_or(name.to_owned(), |space| format!("{space}.{name}"));
-    let kept = vec!["Statements".to_owned(), within("Witness"), within("Creation")];
     let own = imports::Own::read()?;
+    let kept = [vec!["Statements".to_owned(), within("Witness"), within("Creation")], own.under(&within("Bundled"))].concat();
     if own.reaches(roots, &kept) {
         return Ok(vec![]);
     }
@@ -603,7 +603,8 @@ impl TxProject {
             }
         }
         let out = Path::new("../out");
-        for file in ["Witness.hex", "Creation.hex"].map(String::from).iter().chain(&foundry::tx_files(&self.name)) {
+        let facets: Vec<_> = facets::read()?.unwrap_or_default().iter().enumerate().map(|(i, _)| format!("Facet{i}.hex")).chain(["facets.json".into()]).collect();
+        for file in ["Witness.hex", "Creation.hex"].map(String::from).iter().chain(&foundry::tx_files(&self.name)).chain(&facets) {
             let path = out.join(file);
             source.add(file);
             source.add(if path.exists() { fs::read(path)? } else { vec![] });
@@ -623,7 +624,6 @@ impl TxProject {
             println!("Building {} first: out/ is not what this tarn built from the present source.", self.name);
             self.make(&Default::default())?;
         }
-        facets::refuse()?;
         self.sized(&audit::input("../out/Witness.hex")?)?;
         let mut args = vec![];
         if o.trace {
@@ -642,7 +642,6 @@ impl TxProject {
         if !self.current()? {
             return Err("out/ is not what this tarn built from the present source. Run 'tarn build', and deploy what it made".into());
         }
-        facets::refuse()?;
         self.sized(&audit::input("../out/Witness.hex")?)?;
         self.export()?;
         forge::deploy(&foundry::contract_name(&self.name), deployment, own)
@@ -651,6 +650,7 @@ impl TxProject {
     /// The audit, then its theorem on frames of EthLib.
     fn refine(&self, supplied: Option<Vec<u8>>, target: ethlib::Target, invariant: Option<&ethlib::Invariant>) -> Result<()> {
         // What needs no proof is refused before one, which takes longer.
+        facets::refuse(facets::built())?;
         let built = Path::new("../out/Witness.hex").exists().then(|| audit::input("../out/Witness.hex")).transpose()?;
         built.as_ref().map_or(Ok(()), |bytes| self.sized(bytes))?;
         let sources = ethlib::Sources::find()?;
@@ -665,10 +665,12 @@ impl TxProject {
             ethlib::scan(target, code, &tail, self.immutables)?;
         }
         let (report, bytes, _) = self.prove(supplied, true, false)?;
+        // Where there was no build before.
+        facets::refuse(facets::built())?;
         let creation = self.creation(&bytes)?;
         let (code, tail) = self.parts(&bytes)?;
         let files = [self.module("Witness"), self.module("Creation")];
-        let claim = audit::Claim { code, embedded: &tail, immutables: self.immutables, creation: creation.as_ref(), files: &files, export: false };
+        let claim = audit::Claim { code, embedded: &tail, immutables: self.immutables, creation: creation.as_ref(), files: &files, bundle: None, export: false };
         ethlib::audit(&sources, target, invariant, &self.name, &self.entry, &claim, &report)
     }
 
@@ -693,7 +695,6 @@ impl TxProject {
     /// none. Returns the probe's report and the bytes that it speaks of: the
     /// runtime and, with a constructor, the creation code before arguments.
     fn prove(&self, supplied: Option<Vec<u8>>, fresh: bool, export: bool) -> Result<(String, Vec<u8>, Option<Vec<u8>>)> {
-        facets::refuse()?;
         let created = self.constructor.is_some() && !Path::new("../out/Creation.hex").exists();
         if created || !Path::new("../out/Witness.hex").exists() {
             audit::tx_main(&self.entry, self.raw_entry, fresh)?;
@@ -709,10 +710,16 @@ impl TxProject {
         let creation = self.creation(&bytes)?;
         let (code, tail) = self.parts(&bytes)?;
         let files = [self.module("Witness"), self.module("Creation")];
-        let claim = audit::Claim { code, embedded: &tail, immutables: self.immutables, creation: creation.as_ref(), files: &files, export };
+        let bundle = self.bundle()?;
+        let claim = audit::Claim { code, embedded: &tail, immutables: self.immutables, creation: creation.as_ref(), files: &files, bundle: bundle.as_ref(), export };
         let report = audit::tx(&self.entry, self.raw_entry, claim, fresh)?;
         let init = creation.map(|c| [&c.prologue[..], &bytes].concat());
         Ok((report, bytes, init))
+    }
+
+    /// The facets of the last build, if it is a router with some.
+    fn bundle(&self) -> Result<Option<audit::Bundle>> {
+        facets::read()?.map(|named| audit::Bundle::new(self.module("Bundled"), named, self.constructor.is_some())).transpose()
     }
 
     /// How many bytes the account holds: the runtime, which ends in the
@@ -734,7 +741,8 @@ impl TxProject {
     /// library for the bytes that were just checked, never for what a file
     /// holds afterwards.
     fn export(&self) -> Result<()> {
-        if facets::built() { return self.prove_bundle(); }
+        let bundle = self.bundle()?;
+        let facets: Vec<&[u8]> = bundle.iter().flat_map(|b| b.facets.iter().map(Vec::as_slice)).collect();
         let without = if self.raw_entry {
             Some("a raw_entry has no ABI")
         } else if self.immutables > 0 && self.constructor.is_none() {
@@ -754,13 +762,13 @@ impl TxProject {
         let init = if deployable(self.deposit(runtime.len())).is_err() {
             None
         } else {
-            Some(init.map_or_else(|| deploy::creation(&runtime, &[]), Ok)?)
+            Some(init.map_or_else(|| deploy::creation(&runtime, &facets), Ok)?)
         };
         if init.as_deref().is_some_and(long) && !self.allow_oversize {
             return Err(format!("the creation code exceeds the EIP-3860 limit of {} B", 2 * CODE_LIMIT).into());
         }
         let init = init.filter(|init| !long(init));
-        let files = foundry::tx_emit(&self.name, Path::new("../out"), &abi, init.as_deref(), &arguments)?;
+        let files = foundry::tx_emit(&self.name, Path::new("../out"), &abi, init.as_deref(), &facets, &arguments)?;
         println!("Exported out/{}", files.join(", out/"));
         if init.is_none() {
             println!("{}", foundry::OVERSIZE);
@@ -870,7 +878,7 @@ impl TxProject {
         println!("{} built out/Witness.hex", self.name);
         write_new(Path::new(".lake").join(BUILT), self.join_key())?;
         if let Some(name) = &self.constructor {
-            self.create(name)?;
+            self.create(name, "Main")?;
         }
         // Last, below the traces, since it asks for an edit.
         let statements = fs::read_to_string("Statements.lean").unwrap_or_default();
@@ -902,7 +910,8 @@ impl TxProject {
             .replace("@ENTRY@", &self.entry)
             .replace("@NAMESPACE@", &self.inside("Witness", "Verified"))
             .replace("@WITNESS@", &self.module("Witness"))
-            .replace("@SPACE@", &bundled);
+            .replace("@SPACE@", &bundled)
+            .replace("@CREATE@", self.constructor.as_deref().unwrap_or_default());
         write_changed(".lake/TxSplit.lean", &script)?;
         let said = optimized(
             lake_command()
@@ -922,7 +931,9 @@ impl TxProject {
         for name in ["Witness", "Bundled"] {
             self.install(name, &format!("../out/{name}.lean"))?;
         }
-        self.install("Bundled.Router", "../out/Router.lean")?;
+        for name in ["Router", "Theorem"].into_iter().chain(self.constructor.as_ref().map(|_| "Constructor")) {
+            self.install(&format!("Bundled.{name}"), &format!("../out/{name}.lean"))?;
+        }
         for i in 0..facets.len() {
             self.install(&format!("Bundled.Facet{i}"), &format!("../out/Facet{i}.lean"))?;
         }
@@ -936,36 +947,26 @@ impl TxProject {
         write_new(facets::BUILT, serde_json::to_string_pretty(&facets)?)?;
         println!("{} built out/Witness.hex and {} facets", self.name, facets.len());
         write_new(Path::new(".lake").join(BUILT), self.join_key())?;
-        if let Some(name) = &self.constructor {
-            self.create(name)?;
+        if self.constructor.is_some() {
+            let module = format!("{bundled}.Constructor");
+            progress::lake_build(&[&format!("+{module}")])?;
+            self.create(&format!("{bundled}.create"), &module)?;
         }
         if !fs::read_to_string("Statements.lean").unwrap_or_default().contains("Bundled") {
-            println!("The code is a router and facets now. formal/Statements.lean has to import {bundled} and state {bundled}.bytecode, and the library of formal/lakefile.toml needs the root {bundled}.");
+            println!("The code is a router and facets now. formal/Statements.lean has to import {bundled} and state {bundled}.bytecode, and the library of formal/lakefile.toml needs the root {bundled}. With a constructor, tx_deploys takes {bundled}.create, which looks for the facets first.");
         }
-        Ok(())
-    }
-
-    /// Check the proof of a router and its facets, a module at a time since
-    /// each can take gigabytes.
-    fn prove_bundle(&self) -> Result<()> {
-        let facets: Vec<facets::Facet> = serde_json::from_str(&fs::read_to_string(facets::BUILT)?)?;
-        let names = (0..facets.len()).map(|i| format!("Bundled.Facet{i}")).chain(["Bundled".to_owned()]);
-        for name in names {
-            progress::lake_build(&[&format!("+{}", self.module(&name))])?;
-        }
-        progress::lake_build(&["+Statements"])?;
-        println!("Proved {}: the router and its {} facets do what the source says", self.name, facets.len());
-        println!("{}", facets::ALONE);
         Ok(())
     }
 
     /// Lay out the prologue for the runtime just built. It runs once and no
     /// byte of it is deposited, so size decides. Creation.hex is what a
     /// creation transaction carries before the ABI words of the arguments.
-    fn create(&self, name: &str) -> Result<()> {
+    /// `module` has the constructor `name`.
+    fn create(&self, name: &str, module: &str) -> Result<()> {
         let runtime = audit::input("../out/Witness.hex")?;
         let script = include_str!("TxCreate.lean")
             .replace("@CREATE@", name)
+            .replace("@MODULE@", module)
             .replace("@NAMESPACE@", &self.inside("Creation", "Created"));
         write_changed(".lake/TxCreate.lean", &script)?;
         let trace = optimized(

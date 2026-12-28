@@ -2061,8 +2061,11 @@ fn main() {
                 println!("{}", takes.iter().map(u32::to_string).collect::<Vec<_>>().join(" "));
             }
         }
-        // Where the proxy deploys a code.
-        Some("__create2") => println!("{}", evmrun::create2_address(evmrun::PROXY, &[0; 32], &or_refuse(pack::init_code(&read_hex(&args[2]))))),
+        // Where the proxy deploys a code, and the hash that the account has then.
+        Some("__create2") => {
+            let code = read_hex(&args[2]);
+            println!("{} 0x{}", evmrun::create2_address(evmrun::PROXY, &[0; 32], &or_refuse(pack::init_code(&code))), evmrun::to_hex(&evmrun::keccak(&code)));
+        }
         Some("cascade-plan") => {
             let plan = read(&args[2]);
             let size = read_hex(&args[3]).len();

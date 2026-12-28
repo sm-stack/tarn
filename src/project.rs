@@ -1144,7 +1144,7 @@ fn execute(args: &[String]) -> Result<()> {
         lakefile::check(Path::new("."))?;
         objects::clear(Path::new("."), &tx::kept(None, &["Main"])?)?;
         clone::renew(Path::new("."), false)?;
-        return audit::tx(entry, raw, audit::Claim { code: &supplied, embedded: &[], immutables: 0, creation: None, files: &["Witness".into(), "Creation".into()], export: false }, true).map(drop);
+        return audit::tx(entry, raw, audit::Claim { code: &supplied, embedded: &[], immutables: 0, creation: None, bundle: None, files: &["Witness".into(), "Creation".into()], export: false }, true).map(drop);
     }
     match (cmd, rest) {
         ("init", _) => return create(rest),

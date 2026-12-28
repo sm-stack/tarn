@@ -1,6 +1,7 @@
 /- Export a constructor's graph, lay it out with the command in the arguments
-   for a runtime of the given length and emit its certificate. -/
-import Main
+   for a runtime of the given length and emit its certificate. The module is
+   Main, or that of the constructor that looks for the facets first. -/
+import @MODULE@
 import Tarn.Tx.Generate
 open scoped Tarn.Tx.DAG
 
