@@ -215,13 +215,14 @@ the compiler's own end every build. One that ends here leaves no bytes.
 
 One `lean` at a time reads such a set. It is ended at 3,500 MB, which is an
 answer as well, and so is each process that generates or checks its proof
-([capacity.rs](../../src/project/capacity.rs)). `-M` alone does not hold an
-export there: the kernel looks at times and the elaborator never, and one was at
-4,026 MB when it stopped. The search reads the graph where the export left it, so
-the files of the manifest's set stay as they are. Those of a set that is cheaper
-become `Export` for its proof. Where that is refused, the first export and its
-proof are made again. Equations of the library (`Refined`) are not tried in the
-other set.
+([capacity.rs](../../src/project/capacity.rs)). An export with frames expanded or
+shared is held to the same, in any set: past it that trial is lost and the build
+goes on with the frames as they are. `-M` alone does not hold an export there:
+the kernel looks at times and the elaborator never, and one was at 4,026 MB when
+it stopped. The search reads the graph where the export left it, so the files of
+the manifest's set stay as they are. Those of a set that is cheaper become
+`Export` for its proof. Where that is refused, the first export and its proof are
+made again. Equations of the library (`Refined`) are not tried in the other set.
 
 A manifest whose own set has no layout or no proof fails as before, also where
 another set would do.

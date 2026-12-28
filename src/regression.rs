@@ -462,6 +462,32 @@ fn a_guard_before_an_array_is_not_taken_for_its_read() {
     assert!(matches!(ran("test/guard"), costs::Ran::Reverted(_)), "{plan:?}");
 }
 
+/// Reading a source with its frames expanded may take more memory than a trial
+/// may have. That loses the trial alone, in one contract and in a bundle.
+#[test]
+fn an_expansion_over_its_memory_leaves_the_frames_as_they_are() {
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    for (project, entry) in [("control-arrays/heapstress", "heapstress"), ("split-pgo", "splitLoop")] {
+        // Arrange
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        fixture(dir, &format!("tests/fixtures/{project}"));
+
+        // Act: no `lean` runs in a megabyte.
+        let args = ["build", "--no-verify", "--strict-trials", "-j", "1"];
+        let log = ends(dir, &args, &[("TARN_FAULT", "trial-memory 1")], true);
+        let tests = run(dir, &["test"]);
+
+        // Assert
+        assert!(log.contains("(expected) · frames/memory · a process takes over 1 MB"), "{log}");
+        assert!(log.contains(" 0 internal errors") && !log.contains("not finished"), "{log}");
+        let record = fs::read(dir.join(format!(".tarn/out/{entry}.export.json"))).unwrap();
+        let record: serde_json::Value = serde_json::from_slice(&record).unwrap();
+        assert_eq!(record["plan"]["form"], "plain", "{log}");
+        assert!(!tests.contains("failed"), "{tests}");
+    }
+}
+
 /// One trial of many finds a bug of the compiler. The others would build.
 #[test]
 fn a_broken_layout_ends_a_default_build() {

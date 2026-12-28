@@ -219,6 +219,14 @@ no cache, and compared by the
 | Nitro Jacobian, five calls | 4,813 → 7,562 | 26,954,281 → **23,692,207** | 997,805 → 1,549,455 | 207 → 341 s | 1,943 → 2,094 MB |
 | Ziren, raw | 48,233 → 48,690 | 9,542,016 → **9,482,853** | 10,536,722 → 10,633,690 | 179 → 530 s | 2,821 → 3,750 MB |
 
+Reading the source with its frames expanded can take more memory than a machine
+has. In Nitro hinted with `frames = []` one `lean` was at 4,026 MB when a limit of
+4,096 on the whole build ended it. Each such trial is now ended at 3,500 MB
+([capacity.rs](../../src/project/capacity.rs)) and the build goes on without it: that
+one ends with the 5,008 bytes and 12,578,477 gas of the frames as they are. The
+largest that stays is one of Ziren, at 3,031 MB, and no trial of the projects above
+is lost.
+
 No call is dearer. What is lost is the time of the build and deployment gas,
 which the first call of either Nitro form and the second of Ziren pay back at
 the 200 gas a byte of Osaka. At the 1,530 of Glamsterdam the added bytes cost
@@ -263,9 +271,9 @@ The same search, without `inline`, with the frames of the source's own
 | Ziren | 9,482,853 | over 4,096 MB | fails: every layout passes the limit on its work |
 | Airbender | 3,057,651 | over 4,096 MB | 3,147,708 |
 
-⁴ Built with `inline = "never"`: expanding calls beside no list passes 4,096 MB.
-Each layout is refused at an MSTORE of the loop of 62 turns in `precompute`
-(`GenArr/runF`).
+⁴ Built with `inline = "never"`: expanding calls beside no list passed 4,096 MB.
+[That trial is dropped now](#builds-without-inline--never). Each layout was
+refused at an MSTORE of the loop of 62 turns in `precompute` (`GenArr/runF`).
 
 Where a list exists and both sides build, `"auto"` costs more in every case: 3% on
 Airbender, 56% on Nitro hinted, 43% on Nitro Jacobian and 48% on leanXMSS, where
@@ -430,7 +438,9 @@ a checker changed:
 With the second and the last, Nitro hinted without `inline` and `frames` has a proof:
 5,008 bytes, 12,578,477 gas, 2.2% less than without `inline` alone. It was built with
 `inline = "never"`, for the size and the gas of the build without: expanding calls
-beside no list passes 4,096 MB. It was not audited, and its Forge suite did not run.
+beside no list passed 4,096 MB. Without the key it has the same size and gas, since
+[that trial is dropped](#builds-without-inline--never). It was not audited, and its
+Forge suite did not run.
 
 One shape is still out of reach, two arrays of one length in one turn. In
 `tests/fixtures/control-arrays/pair` the read after the loop is refused

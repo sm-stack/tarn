@@ -128,9 +128,10 @@ fn lean_name(name: &str) -> bool {
     })
 }
 
-/// The memory in MB that a process may take to read a set of frames that the
-/// manifest did not ask for, and to prove it.
-const RIVAL_MB: usize = 3500;
+/// The memory in MB that a process may take to read the source for a trial
+/// that the build can do without: with frames expanded or shared, or with a set
+/// of them that the manifest did not ask for, which it may take to prove too.
+const TRIAL_MB: usize = 3500;
 
 fn export_offset() -> usize {
     include_str!("project/Export.lean").lines().position(|l| l == "@MAIN@").unwrap()
@@ -844,6 +845,7 @@ roots = {roots}
 
     // A speculative placement only needs the reader's side files. Use
     // separate paths so different plans can be evaluated concurrently.
+    // Each is held to a cap on its memory, past which it is no trial.
     fn trial_export(&self, plan: &ExportPlan, project: &cache::Key) -> Result<String> {
         let result = self.export_aside(plan, project).map_err(optimize::told);
         reuse::note(&self.plans, plan, &result);
@@ -868,17 +870,18 @@ roots = {roots}
             let file = format!("{module}.lean");
             write_changed(&file, &src)?;
             let beats = format!("-DmaxHeartbeats={MAX_HEARTBEATS}");
-            let args = ["-Dweak.tarn.projectSites=true", "-DmaxRecDepth=65536", &beats, &file];
-            if plan.rival {
-                // Lean holds itself to `-M` in its kernel alone, and there only
-                // from time to time. So it is watched as well.
-                let path = env::join_paths(origin::search_path(Path::new("."), "LEAN_PATH")?)?;
-                let mut lean = Command::new("lean");
-                lean.env("LEAN_PATH", path).args(["-M", &RIVAL_MB.to_string()]).args(args);
-                capacity::within(RIVAL_MB, || run_command(&mut lean))?;
-            } else {
-                lake(&[&["env", "lean"][..], &args].concat())?;
-            }
+            // Lean holds itself to `-M` in its kernel alone, and there only
+            // from time to time. So it is watched as well.
+            let most = TRIAL_MB.to_string();
+            let args = ["-M", &most, "-Dweak.tarn.projectSites=true", "-DmaxRecDepth=65536", &beats, &file];
+            capacity::within(TRIAL_MB, || -> Result<()> {
+                if plan.rival {
+                    let path = env::join_paths(origin::search_path(Path::new("."), "LEAN_PATH")?)?;
+                    run_command(Command::new("lean").env("LEAN_PATH", path).args(args)).map(drop)
+                } else {
+                    lake(&[&["env", "lean"][..], &args].concat())
+                }
+            })?;
             products()?.save(&stamp)?;
         }
         Ok(module)
