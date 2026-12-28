@@ -346,9 +346,10 @@ The default runtime is `out/Witness.hex`.
    and so do `Proof/AbiPlace` (what a `Place` reads of a call that Solidity
    encodes), `FieldProof`, `StdProof` with `Std/*Proof`, `Rules`, `Frame`, `Triples`,
    `RuleSets` and the modules under `Tx/Spec/` (invariants through calls, sums over
-   accounts): prove a claim about a source with `simp only [f, tx_storage, tx_wp, tx_frame]` and keep a `Pairwise` hypothesis
-   over mapping slots in its statement. State a final claim as `Run.wp allowed ..`,
-   never as a `Triple`. The
+   accounts, and in `Auto` the tactic `tx_spec` and the lemmas `.runs`). State what a method
+   does with the claims of `Claims` and prove it `by tx_spec [..]`, with the
+   definitions of the Spec in brackets. Keep a `Pairwise` condition over mapping slots in the statement. A claim of
+   another shape is `Run.wp allowed ..`, never a `Triple`. The
    public claim names the source directly. `Token`, `Vault` and `Deploy` of
    `bridges/ethlib/examples` are separate Osaka refinements. Matching,
    Separation and Enabled remain hypotheses, along with funding for the exact

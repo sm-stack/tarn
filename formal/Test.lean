@@ -29,6 +29,7 @@ import Test.Tx.Buffer
 import Test.Tx.Bundle
 import Test.Tx.Cfg
 import Test.Tx.Chain
+import Test.Tx.Claims
 import Test.Tx.Conditions
 import Test.Tx.Frontend
 import Test.Tx.Heads
