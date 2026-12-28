@@ -2638,8 +2638,17 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
 /-- How many nodes of a graph one declaration looks up in its trie. -/
 private def lookups := 1024
 
+/-- What follows the first `n` of the list `xs`, as it is written there. -/
+private def behind : Nat → Expr → MetaM Expr
+  | 0,xs => return xs
+  | n+1,xs => do
+    let xs ← if xs.isAppOfArity ``List.cons 3 then pure xs else whnfD xs
+    unless xs.isAppOfArity ``List.cons 3 do throwError "expected the nodes of a graph"
+    behind n xs.appArg!
+
 /-- Prove `name`: the trie `graph` is of `nodes`, `size` of them. More than
-    `lookups` are looked up in several declarations. -/
+    `lookups` are looked up in several declarations. What one of them leaves
+    is a definition, so that the next starts there and not at the first node. -/
 def addValid (name : Name) (nodes graph : Expr) (size : Nat) : MetaM Unit := do
   let add (name : Name) (type is : Expr) : MetaM Unit := do
     let value ← mkExpectedTypeHint (← mkEqRefl (mkConst ``Bool.true)) (← mkEq is (mkConst ``Bool.true))
@@ -2650,16 +2659,34 @@ def addValid (name : Name) (nodes graph : Expr) (size : Nat) : MetaM Unit := do
     return ← add name type (mkApp3 (mkConst ``Kernel.graphOk) nodes trie (mkApp (mkConst ``DAG.Graph.size) graph))
   let part (i : Nat) := name.appendAfter (toString i)
   let count := (size + lookups - 1) / lookups
-  for i in [0:count] do
-    let rest ← mkAppM ``List.drop #[mkNatLit (i*lookups),nodes]
-    let xs ← if i+1 == count then pure rest else mkAppM ``List.take #[mkNatLit lookups,rest]
-    let is ← mkAppM ``Trie.holds #[trie,xs,mkNatLit (i*lookups)]
-    add (part i) (← mkEq is (mkConst ``Bool.true)) is
-  let mut all := mkConst (part (count-1))
-  for i in (List.range (count-1)).reverse do
-    all ← mkAppOptM ``DAG.holds_drop #[trie,nodes,mkNatLit (i*lookups),mkNatLit lookups,mkConst (part i),all]
-  let length ← mkDecideProof (← mkEq (← mkAppM ``List.length #[nodes]) (mkApp (mkConst ``DAG.Graph.size) graph))
-  let value ← mkAppOptM ``DAG.graph_of #[nodes,graph,all,length]
+  let some hi := (← whnfD (mkApp (mkConst ``DAG.Graph.size) graph)).rawNatLit? | throwError "expected the size of a graph"
+  let hi := mkRawNatLit hi
+  let list := toTypeExpr (List Kernel.Node)
+  let on := mkConst ``Bool.true
+  let holds (xs : Expr) (i : Nat) : MetaM Expr := mkAppM ``Trie.holds #[trie,xs,mkRawNatLit (i*lookups)]
+  let mut xs := nodes
+  let mut steps := #[]
+  for i in [0:count-1] do
+    let rest := (part i).str "rest"
+    addDecl (.defnDecl {name := rest, levelParams := [], type := list, value := ← behind lookups xs,
+                        hints := .regular 0, safety := .safe})
+    let n := mkRawNatLit lookups
+    let after ← mkAppM ``List.drop #[n,xs]
+    let next := (part i).str "next"
+    if let some e ← addWithin (.thmDecl {name := next, levelParams := [], type := ← mkEq after (mkConst rest),
+                                         value := mkApp2 (mkConst ``Eq.refl [1]) list (mkConst rest)}) then throw e
+    let is ← holds (← mkAppM ``List.take #[n,xs]) i
+    add (part i) (← mkEq is on) is
+    let more := mkApp2 (mkConst ``Eq.refl [1]) (mkConst ``Bool) on
+    steps := steps.push (mkAppN (mkConst ``DAG.lists_next) #[trie,xs,mkConst rest,mkRawNatLit (i*lookups),hi,n,
+      mkConst next,mkConst (part i),more])
+    xs := mkConst rest
+  let last := (count-1)*lookups
+  let length ← mkAppM ``HAdd.hAdd #[mkRawNatLit last,← mkAppM ``List.length #[xs]]
+  let is ← mkAppM ``Bool.and #[← holds xs (count-1),← mkAppM ``Nat.beq #[length,hi]]
+  add (part (count-1)) (← mkEq is on) is
+  let all := steps.foldr mkApp (mkAppN (mkConst ``DAG.lists_last) #[trie,xs,mkRawNatLit last,hi,mkConst (part (count-1))])
+  let value := mkApp3 (mkConst ``DAG.graph_of) nodes graph all
   if let some e ← addWithin (.thmDecl {name, levelParams := [], type, value}) then throw e
 
 /-- The nodes of `read` as a trie, and that it holds them. -/
