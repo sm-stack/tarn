@@ -100,7 +100,7 @@ runtimes to be refused. A refused proof leaves no Solidity export.
 
 A project with `kind = "tx"` takes the first six.
 
-With tests or benches in the manifest, Tarn runs each eligible candidate in
+With `[[test]]` or `[[profile]]` cases in the manifest, Tarn runs each eligible candidate in
 revm and ranks by measured, weighted execution gas, breaking ties by
 runtime length. A candidate that runs out of gas is disqualified. A wrong
 result fails the build, with or without `--strict-trials`: as a workload
@@ -122,6 +122,8 @@ Outputs, for a project named `sum`:
 | `.tarn/out/ISum.sol` | Solidity interface |
 | `.tarn/out/SumDeploy.sol` | Library that deploys the runtime |
 | `.tarn/out/sum.sol` | Standalone deployment contract with the theorem and SHA-256. Written only once the proof is checked. |
+| `.tarn/out/sum.export.json` | The set of frames and the form of the layout that the build took |
+| `.tarn/out/sum.costs.json` | Gas of each case and the bytes under each plan compared, and why another set of frames was dropped. No theorem reads it. |
 | `.tarn/Statements.lean` | Generated proof statement |
 
 In a project with `kind = "tx"` the proof comes before every export: `<Name>.abi.json`,

@@ -1,6 +1,6 @@
 ---
 name: tarn
-description: Write, compile, verify, audit, and prove functional specs for stateless EVM smart contracts in Lean 4 using Tarn (`tarn_do`, `Tarn.Prelude`, `Tarn.Spec`, `Tarn.toml`, `tarn test`, Foundry `forge test`, and the `tarn` CLI). Use whenever a task involves authoring Tarn contracts, optimizing EVM gas via Tarn layouts, diagnosing `tarn` build/verify/audit issues, or proving contract specifications with `Tarn.Spec`.
+description: Write, compile, verify, audit, and prove functional specs for EVM smart contracts in Lean 4 using Tarn, mainly stateless ones (`tarn_do`, `Tarn.Prelude`, `Tarn.Spec`, `Tarn.toml`, `tarn test`, Foundry `forge test`, and the `tarn` CLI). Use whenever a task involves authoring Tarn contracts, optimizing EVM gas via Tarn layouts, diagnosing `tarn` build/verify/audit issues, or proving contract specifications with `Tarn.Spec`.
 ---
 
 # Tarn — Verified Lean 4 to EVM Compiler
@@ -38,13 +38,16 @@ tarn build          # layout search against [[profile]] or [[test]] fixtures, ke
 tarn test --profile # gas per call, opcode class, loop and frame of every contract (--disasm [frame] lists instructions)
 tarn audit --summary                 # ABI table, entry, safety notes, axioms (--expanded: the entry as macros left it)
 tarn audit --claim Main.my_spec      # what a theorem says (definitions reached) and its axioms, fails on others
-tarn audit          # compares bytes, verifies axioms, replays with leanchecker --fresh (--checker leap|both adds leap-kernel)
+                    # (--strict-axioms refuses Classical.choice too; these forms replay no proof)
+tarn audit          # checks the library's pins, scans the sources, compares bytes, replays with leanchecker --fresh
+                    # (--checker leap|both adds leap-kernel; pass deployed.hex to check on-chain code)
 tarn deploy         # CREATE2 deployment script in Forge, a simulation without --rpc-url and --broadcast
 forge test -vv      # run full Solidity/Foundry unit, differential, and fuzz tests
                     # (kind = "tx": tarn test runs forge test and names the Lean line of a revert)
 ```
 
 - While iterating use `tarn build --fast` (small search, no proof) or `--no-verify` (whole search, no proof). `tarn build --proof-only` proves the bytes already built and never picks others. `tarn build` takes the cheapest layout that has a proof, so its bytes can differ from those of `--no-verify`.
+- Beside the runtime a build writes `.tarn/out/<name>.export.json` (the frames and form it took) and `<name>.costs.json` (gas of each case and bytes under each plan it compared, and why another set of frames was dropped). Read them, never edit them.
 - `verify`, `inspect`, `export`, `ship` and `profile` are no longer commands. Each prints what to run in its place.
 - `--allow-oversize` (`build` and `test` only) lets a runtime pass 24,576 B to measure it. `tarn audit` and `tarn deploy` refuse such code: never propose it for a release.
 - Bound laptop resources:
@@ -95,6 +98,7 @@ Place all top-level keys (`name`, `entry`, `optimizer_runs`, `tarn_path` or
 - **Built-in revm tests (`[[test]]`)**: `tarn init` writes starter `[[test]]` cases (`fn`, `args`, `returns`, `revert`, or `calldata_file`) run by `tarn test` and `tarn test --fuzz N`.
 - **Profile-guided optimization (`[[profile]]`)**: use `[[profile]]` with `calldata_file = "fixtures/....bin"` (and optional `weight`) to drive `tarn build` layout selection and `tarn test --profile`. Without it a build ranks by `[[test]]`. Releases up to `v0.1.0-beta.1` call the table `[[bench]]`.
 - **Foundry tests**: run `tarn build` (writes `.tarn/out/I<Name>.sol` and `.tarn/out/<Name>Deploy.sol`) and test with `forge test` for full unit, differential, and fuzz suites.
+- **Frames**: start without `frames` and `inline`. `tarn build` then also tries the helpers it discovers and takes them only with a proof and where no case gets dearer, so give each method a case. An explicit `frames` list, `[]` too, turns that off: write one where no layout is found or measurements favour it. Do not add `inline = "never"` for gas: it only keeps the optimizer from expanding a frame.
 - For contracts exceeding 24,576 B (EIP-170), set `[build] split = "auto"` and mark cold stages `@[internal]`.
 
 ## Do Not
@@ -107,8 +111,15 @@ Place all top-level keys (`name`, `entry`, `optimizer_runs`, `tarn_path` or
 
 ## Current Scope & Trust Boundary
 
-- **Two kinds of project**: this skill covers stateless `Pure` ones. For storage, events, `msg.sender` or external calls create a stateful one with `tarn init --tx <dir> --local` (after `v0.1.0-beta.1`, so build `tarn` from source) and follow the [stateful tutorial](https://github.com/sm-stack/tarn/blob/main/docs/user-guide.md#tutorial-your-first-stateful-contract). `import Tarn.Tx.Std` has `Ownable`, `ReentrancyGuard` and `SafeERC20` as plain functions over your own fields, and `tarn audit --expanded [name]` prints what `storage!`, `struct!` and `interface!` defined. Hegota EIP-8141 Frame transactions are on the roadmap.
+- **Two kinds of project**: this skill covers stateless `Pure` ones. For storage, events, `msg.sender` or external calls create a stateful one with `tarn init --tx <dir> --local` (after `v0.1.0-beta.1`, so build `tarn` from source) and follow the [stateful tutorial](https://github.com/sm-stack/tarn/blob/main/docs/user-guide.md#tutorial-your-first-stateful-contract). `storage!` declares fields, mappings and fixed arrays (`Vector U256 8`, read and written with `.get i` and `.set i x`, `Panic(0x32)` past the end), `struct!` a mapping's value, `event!` a log, `error!` a custom error and `interface!` the methods of a contract that you call. `import Tarn.Tx.Std` has `Ownable`, `ReentrancyGuard` and `SafeERC20` as plain functions over your own fields, and `tarn audit --expanded [name]` prints what the macros defined. `tarn audit --ethlib` (`--fork osaka|glamsterdam`, `--invariant <Module.theorem>`) carries the theorem to frames of Ethereum's EthLib. Hegota EIP-8141 Frame transactions are on the roadmap.
 - **Gasless model**: `Machine.lean` omits gas accounting, physical memory limits, and the 1,024-word stack limit; hashes and precompiles are abstract `Chain` parameters verified against revm/Forge.
+
+## Worked Examples
+
+In [benchmarks](https://github.com/sm-stack/tarn/tree/main/benchmarks), each README with its measured gas, sizes and what is not proved:
+- One contract: `curve-stableswap` (checked AMM math), `falcon512` (packed calldata), `broadcaster` (RLP and trie proofs).
+- Over EIP-170: `airbender` (Main and one satellite, 43,443 B) and `ziren` (Main and two).
+- Stateful: `erc20`, `morpho-blue` (callbacks and a Spec with invariants) and `safe` (Safe v1.4.1: signatures, modules, delegatecall, no Spec).
 
 ## Deeper References
 
