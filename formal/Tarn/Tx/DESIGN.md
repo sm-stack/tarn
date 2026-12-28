@@ -1134,6 +1134,8 @@ or `Scalar.array (.tuple Order.abi)`.
   is tested when the method reads it, and what no method reads is not looked
   at. solc tests the same when a `calldata` struct is used, and the whole value
   when it is copied to memory.
+- A list or `bytes` of 2^64 elements or more reverts where it is found, as an
+  argument does.
 - An offset is a multiple of 32 past the head that it stands in. solc takes
   others. An index past the end reverts with no data, where Solidity has
   `Panic(0x32)`.
@@ -1150,8 +1152,10 @@ decoder as equations, one combined test for each offset.
 encodes. What lies there is in [AbiPlace](../Proof/AbiPlace.lean), for a Spec:
 `Place.given` says that each such argument is the place of the value that was
 encoded, `member_ok` and `item_ok` go from a value to its parts, and
-`address_ok`, `uint_ok` and the others to the word that was encoded. Nothing is
-said there of other calldata, in which parts may overlap.
+`address_ok`, `uint_ok` and the others to the word that was encoded. `member_ok`,
+`item_ok` and `array_ok` ask for calldata below 2^64 bytes, which bounds every
+length in it. Nothing is said there of other calldata, in which parts may
+overlap.
 [tests/places](../../../tests/places/README.md) has each kind of member.
 
 ### Bytes in a callback
@@ -1166,11 +1170,21 @@ The decoder is that of the stateless side and stricter than solc's: the offset
 is a multiple of 32 past the head, and the calldata has the padding up to whole
 words. solc takes other offsets, and calldata that ends with the last byte.
 
-`forward` reverts for a length of 2^64 or more, as solc's decoder does. Without
-that bound the sums of the length would have to be taken modulo 2^256. No call
-on a chain is that long, but the theorem speaks of every `cd`. The bound is a
-test on the way to the call, so the checker knows the length as
-[Narrow](Narrow.lean) knows an address.
+A length of 2^64 or more reverts before the method runs, for `bytes` and for
+arrays, as in solc's decoder. `External.sized` says so in the handler, where the
+argument becomes a view, so `Verified.encodedCall` shows it as well. A Spec about
+the table takes it off with `Run.wp_of_list`. Without that bound the sums of the
+length would have to be taken modulo 2^256. No call on a chain is that long: the
+test of the room already refuses such a length there. But the theorem speaks of
+every `cd`.
+
+The bound is a test on the way to the method, so the checker knows the length as
+[Narrow](Narrow.lean) knows an address. `forward`, `CallArray.bytes` and `slice`
+have the test too, for a view that comes from elsewhere, and Tidy leaves out one
+that is known to hold. The checker forgets it at a mark, as after a call that
+succeeded. A length that is used behind one keeps both parts in one block, which
+has no marks (`carve` in [Generate](Generate.lean)), and no second test in the
+code. Behind a region the next block says in `Info.low` that it needs it.
 
 `feed` in [Open](Open.lean) fixes two instructions before the call: MSTORE of a
 zero where the bytes will end, then CALLDATACOPY of them to right after the
@@ -1269,9 +1283,10 @@ method can say all of
 - Write a list in a side of an `if` that is no join, where both sides return.
   They are checked as two methods, and what was tested before the `if` is not
   known in them. `join_after = 0` makes a join of it.
-- Write a list whose length nothing bounds. The source says
-  `Core.req (decide (n < 2^64)) []` before the loop, as Solidity's decoder does
-  for an array of the call. The search says so, since only it knows the path.
+- Write a list whose length nothing bounds. For an array of the call the decoder
+  does. For a count from storage or a reply the source says
+  `Core.req (decide (n < 2^64)) []` before the loop. The search asks for it,
+  since only it knows the path.
 
 **Beside the rest of the contract.** Tidy copies the steps of a buffer as they
 are and what comes before and after them as always, so an index that a turn tests

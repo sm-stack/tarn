@@ -94,10 +94,9 @@ private def buildMethod (id : Ident) (raw : Bool) : CommandElabM (Name × Term) 
     for ty in members do
       let mut x ← `(($rest).1)
       params := params.push (← scalar id ty type)
-      if placed ty then
-        places := places.push (← if ty.endsWith "]" then `(Place.array $x) else `(Place.struct $x))
+      if placed ty || ty.endsWith "[]" || ty == "bytes" then
+        places := places.push (← if !placed ty then `(sized $x) else if ty.endsWith "]" then `(Place.array $x) else `(Place.struct $x))
         x := mkIdent (.mkSimple s!"place{places.size}")
-      else if ty.endsWith "[]" || ty == "bytes" then x ← `(list $x)
       if ty == "uint8" then x ← `(small $x)
       else if (unsignedBits? ty).any (· < 256) then x ← `(narrow (by decide) $x)
       taken := taken.push x
@@ -122,6 +121,7 @@ private def buildMethod (id : Ident) (raw : Bool) : CommandElabM (Name × Term) 
     app ← `(quiet $app)
   else unless ← liftTermElabM <| isDefEq value (toTypeExpr (List Nat)) do
     throwErrorAt id "a method returns Unit, one word of the ABI or a List Nat with a word for each result, not {value}"
+  -- Outside of all else: the reader opens a method with what it does with the result.
   for whole in places.reverse, i in [0:places.size] do
     app ← `(View.toTx $whole >>= fun $(mkIdent (.mkSimple s!"place{places.size-i}")) => $app)
   return (n, ← `(method $(quote sel) $(quote pay) [$params,*] (fun $xs => $app)))
@@ -169,8 +169,8 @@ elab "tx_dispatch " id:ident " [" ms:(atomic(rawMethod) <|> ident),* "]" recv:(r
   modifyEnv fun env => tables.addEntry env (name, methods.map Prod.fst)
   modifyEnv fun env => External.doors.addEntry env (name, recv.isSome, fall.isSome)
   let handlers ← doors.toArray.mapM fun (x : Ident) => return (← liftCoreM <| realizeGlobalConstNoOverloadWithInfo x,x.raw)
-  Read.specializeTx name #[name ++ `methods,``list,``small,``narrow,``cut,``misplaced,``misplacedBytes,``unpaid,``quiet,``routeKey,
-      ``dynamic,``dynamic.any,``memberType,``Place.fits,``Place.struct,``Place.array,``Place.part,``Place.member,``Place.item,``Place.list.uint256,``Place.list.bytes32,``Place.list.address,``Place.bytes,
+  Read.specializeTx name #[name ++ `methods,``list,``sized,``small,``narrow,``cut,``misplaced,``misplacedBytes,``unpaid,``quiet,``routeKey,
+      ``dynamic,``dynamic.any,``memberType,``Place.fits,``Place.sized,``Place.struct,``Place.array,``Place.part,``Place.member,``Place.item,``Place.list.uint256,``Place.list.bytes32,``Place.list.address,``Place.bytes,
       ``Place.uint256,``Place.bytes32,``Place.address,``Place.bool,``Place.uint,``Place.int]
     #[``Place.pointer_eq,``Place.elements_eq,``Place.blob_eq,``External.tuple,``External.places,``route_none,``route_some,``tree_nil,``tree_cons,``cons,``nil,``paid,``word,``addr,``flag,``digest,``byte,``words,``addrs,``bytes,``External.int,``External.uint,``empty]
     (methods.zipWith (fun m f => (m.1,f.raw)) fs ++ handlers) (first := #[``int256])

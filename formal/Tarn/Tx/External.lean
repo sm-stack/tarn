@@ -67,6 +67,11 @@ def narrow {bits : Nat} (fits : 2^bits ≤ 2^256) (x : Fp (2^bits)) : U256 := �
 /-- The decoded view of an array. -/
 def list {α : Type} (x : Nat × Nat) : CallArray α := ⟨x.1,x.2⟩
 
+/-- The same for a method: an array or `bytes` with a length of 2^64 or more
+    reverts with no data, as Solidity's decoder has it. -/
+def sized {α : Type} (x : Nat × Nat) : View (CallArray α) :=
+  View.need (decide (x.2 < 2^64)) >>= fun _ => pure (list x)
+
 abbrev method (sel : BitVec 32) (pay : Bool) (ps : List Scalar)
     (k : ABI.ParamsType (ps.map param) → Entry) : Method :=
   ⟨sel, ps.map param, fun _ xs => .ok (k xs), pay⟩

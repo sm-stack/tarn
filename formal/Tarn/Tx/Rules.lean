@@ -156,6 +156,19 @@ theorem wp_immutable {code ws : List Nat} (own : cd.chain.codeAt (cd.self % 2^16
 
 attribute [tx_wp] StorageVector.get StorageVector.set
 
+/-- An array or `bytes` as a method of the table takes it. -/
+@[tx_wp] theorem wp_sized {x : Nat × Nat} {k : CallArray α → Tx (List Nat)} :
+    wp allowed (((External.sized x).toTx >>= k) cd s) post ↔
+      (x.2 < 2^64 → wp allowed (k (External.list x) cd s) post) ∧ (2^64 ≤ x.2 → post (.reverts [])) := by
+  unfold External.sized
+  rw [View.bind_eq,View.need_eq]
+  rw [wp_bind,wp_req,decide_eq_true_eq,decide_eq_false_iff_not,Nat.not_lt]; rfl
+
+/-- So a claim that a revert satisfies has to be shown of the array alone. -/
+theorem wp_of_list {x : Nat × Nat} {k : CallArray α → Tx (List Nat)} (reverts : post (.reverts []))
+    (h : wp allowed (k (External.list x) cd s) post) : wp allowed (((External.sized x).toTx >>= k) cd s) post :=
+  wp_sized.mpr ⟨fun _ => h,fun _ => reverts⟩
+
 /-- An array element. An index past the end reverts with empty data, and so
     does a word that is no address. -/
 @[tx_wp] theorem wp_itemWord {xs : CallArray U256} {i : Nat} {k : U256 → Tx (List Nat)} :

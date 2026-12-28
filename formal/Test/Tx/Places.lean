@@ -66,7 +66,11 @@ example : table.methods = [
 
 /-! ### What is refused -/
 
--- An index past the end, and a type that `Place` does not read.
+-- A length of 2^64 or more, an index past the end and a type that `Place` does
+-- not read.
+example (t : AbiType) (x : Nat × Nat) (h : ¬ x.2 < 2^64) (cd own) :
+    (Place.sized x : View (Place t)) cd own = .error [] := by
+  unfold Place.sized View.need; rw [decide_eq_false h]; rfl
 example (p : Place (.dynArray .address)) (i : Nat) (h : ¬ i < p.count) (cd own) : p.item i cd own = .error [] := by
   unfold Place.item View.need; rw [decide_eq_false h]; rfl
 example (base slot words cd own) : Place.part base slot words .string cd own = .error [] := rfl
@@ -91,19 +95,19 @@ theorem total_eq {α : Type} {m : ABI.MethodOf α} (params : m.params = [.tuple 
     {vs legs : List AbiValue} {maker fees note fee tick kind salt token open_ : AbiValue} {amount : Nat} {i : U256}
     (ok : ABI.Canonical m [.seq vs,.num i.val]) (order : vs = [maker,.seq legs,fees,note,fee,tick,kind,salt])
     (leg : legs[i.val]? = some (.seq [token,.num amount,open_]))
-    {cd : TxCall} (own : Own) (chain : Chain) (e : cd.toCall = m.input chain [.seq vs,.num i.val]) :
+    {cd : TxCall} (own : Own) (chain : Chain) (short : dataSize cd.toCall < 2^64) (e : cd.toCall = m.input chain [.seq vs,.num i.val]) :
     ∃ x, (Place.struct (ts := Order.abi) 68 >>= fun o => total o i) cd own = .ok x ∧ x.val = amount := by
   have h := Place.given ok chain 0 e
   rw [params] at h
   have h := h.1
   change Place.Holds cd (.tuple Order.abi) (.seq vs) ⟨68,0⟩ at h
   subst order
-  obtain ⟨_,p,a,read,h1⟩ := Place.member_ok (own := own) (k := 1) h (by decide) rfl
+  obtain ⟨_,p,a,read,h1⟩ := Place.member_ok (own := own) (k := 1) h (by decide) short rfl
   cases a
   obtain ⟨inside,_⟩ := List.getElem?_eq_some_iff.mp leg
-  obtain ⟨_,q,a,item,h2⟩ := Place.item_ok (own := own) h1 inside rfl
+  obtain ⟨_,q,a,item,h2⟩ := Place.item_ok (own := own) h1 inside short rfl
   cases leg.symm.trans a
-  obtain ⟨_,r,a,amount_,h3⟩ := Place.member_ok (own := own) (k := 1) h2 (by decide) rfl
+  obtain ⟨_,r,a,amount_,h3⟩ := Place.member_ok (own := own) (k := 1) h2 (by decide) short rfl
   cases a
   obtain ⟨x,lt,a,word⟩ := Place.uint256_ok (own := own) h3
   cases a

@@ -569,8 +569,10 @@ two close. They hold for every change to what a contract can be written with:
    What a type of the ABI asks beyond its Lean type is the one exception. At a
    parameter, a field, an event, a call and a single result a U256 that does
    not fit reverts with no data, and so does a `Bytes4` with more than its four
-   bytes in an event, a call or an answer. An event or a call with an array
-   reverts so for a length of 2^59 or more and for an element that is no
+   bytes in an event, a call or an answer. A parameter that is an array
+   or `bytes`, or has one inside, reverts so for a length of 2^64 or more, before
+   the method runs or where it reads the one inside. An event or a call with an
+   array reverts so for a length of 2^59 or more and for an element that is no
    address. The table of tx_dispatch shows the tests of a parameter and a
    result, and `tarn audit --expanded` all of them.
 

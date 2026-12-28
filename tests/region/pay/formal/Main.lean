@@ -1,7 +1,8 @@
 /- What a method knows of a word and needs again after a region. Each has the
    address of a callee, which the ABI has shown to be below 2^160, and calls it
-   once `touch` is through. A block starts with nothing known of the bits, so
-   the call has to mask the address again. -/
+   once `touch` is through. The call masks the address again. `tell` sends bytes
+   on as well, whose length has no such mask: the test before the region says
+   what the call has to know of it. -/
 import Tarn.Tx.Dispatch
 
 open Tarn hiding dispatch
@@ -19,6 +20,7 @@ event! Touched (indexed id : U256) (time : U256)
 
 interface! IHook {
   "moved(uint256,uint256)()" (id : U256) (x : U256) : Unit
+  "told(uint256,bytes)()" (id : U256) (data : CallBytes) : Unit
 }
 
 def clock (now : Nat) : U256 := ⟨wand now 0xffffffffffffffff,Nat.lt_of_le_of_lt Nat.and_le_right (by decide)⟩
@@ -54,8 +56,13 @@ def take (id x : U256) (hook : Address) : Tx U256 := tarn_do
   IHook.moved hook id x
   return left
 
+@[external "tell(uint256,address,bytes)"]
+def tell (id : U256) (hook : Address) (data : CallBytes) : Tx Unit := tarn_do
+  touch id (Address.ofWord (← caller))
+  IHook.told hook id data
+
 end Pay
 
 open Pay
 
-tx_dispatch dispatch [sync, save, take]
+tx_dispatch dispatch [sync, save, take, tell]

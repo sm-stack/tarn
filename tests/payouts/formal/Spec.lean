@@ -134,7 +134,7 @@ theorem books_last (n : Nat) (cd : TxCall) (s : Own) (before : Booked n s) :
   · trivial
   simp only [dispatch.methods, List.mem_cons, List.not_mem_nil, or_false] at mem
   rcases mem with rfl | rfl | rfl
-  · change Run.wp _ ((payAll _ _ >>= fun total => pure [total.val]) cd s) _
+  · refine Run.wp_of_list trivial (Run.wp_of_list trivial ?_)
     refine Run.wp_mono (fun _ _ _ ok => ok) (fun r h => ?_) (payAll_booked cd s n _ _ before)
     cases r <;> first | trivial | exact Nat.le_trans (Nat.le_add_right ..) h.2.2.1 | exact h.elim
   · exact payOne_booked cd s n xs.1 xs.2.1 xs.2.2.1 before
@@ -170,7 +170,7 @@ theorem runtime_payAll (cd : TxCall) (s : Own) (n : Nat) (before : Booked n s) (
     ∃ r, Runs sent s (Verified.code ++ Child.code) r ∧
       Run.wp (Preserves (Booked n)) r (PaidAll sent s n (External.list xs.1) (External.list xs.2.1)) :=
   External.encodedCall_wp dispatch.distinct (List.getElem_mem _) ok cd s (.inl rfl) (Verified.bytecode _ s)
-    (payAll_booked _ s n _ _ before)
+    (Run.wp_of_list trivial (Run.wp_of_list trivial (payAll_booked _ s n _ _ before)))
 
 theorem runtime_makeAll (P : Nat → Nat → List Nat → Nat → Prop) (cd : TxCall) (s : Own) (free : cd.value = 0)
     (vs : List SolidityABI.AbiValue) (ok : ABI.Canonical dispatch.methods[2] vs) :
@@ -195,7 +195,7 @@ theorem runtime_reentered (cd : TxCall) (s : Own) (n : Nat) (before : Booked n s
         Run.wp (Reentered dispatch) r (PaidAll sent s n (External.list xs.1) (External.list xs.2.1)) :=
   ⟨⟨_,Verified.bytecode cd s,books_reentered n cd s before⟩,fun vs ok =>
     External.encodedCall_wp dispatch.distinct (List.getElem_mem _) ok cd s (.inl rfl) (Verified.bytecode _ s)
-      (payAll_reentered _ s n _ _ before)⟩
+      (Run.wp_of_list trivial (Run.wp_of_list trivial (payAll_reentered _ s n _ _ before)))⟩
 
 /-- info: 'PayoutsSpec.runtime_payAll' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms runtime_payAll

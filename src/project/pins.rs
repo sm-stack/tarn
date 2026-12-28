@@ -349,7 +349,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/External",
-        "840ef0f546547f90b1a3dbd9e8efaa859dd14413b01166ca795ccd9a93c14bde",
+        "76f3bd9f286e35c512c89c7684c285580df06e3f0406b0ac7ae434339281639c",
         Statement,
     ),
     (
@@ -364,7 +364,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Place",
-        "9c3f757735964e32d70f8c60062e3431acb2ea18b57dd31743f522c8a7a60d78",
+        "93a238112c3c43cb1db21bb13053fb7932e591f3c5f2df0818c68e0781bbb38b",
         Plain,
     ),
     (
@@ -394,7 +394,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Dispatch",
-        "a48910fe38774173808fa64ca24d50713855ee195a9fb8ab9980245f0a284bff",
+        "d9b9afbb102406994cae0b688287d3032ae8d1d348ad9ccbe8e1d68a4567ed2c",
         HashOnly,
     ),
     (

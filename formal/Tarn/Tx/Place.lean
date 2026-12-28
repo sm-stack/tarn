@@ -71,15 +71,19 @@ def struct (start : Nat) : View (Place (.tuple ts)) :=
   liftM (Core.callSize : Surface.Pure Nat) >>= fun size =>
   View.need (decide (32 * headsWords ts ≤ wsub size start)) >>= fun _ => pure ⟨start,0⟩
 
+/-- The place of an array or of `bytes` that the decoder found. A length of
+    2^64 or more reverts, as for `External.sized`. -/
+def sized (x : Nat × Nat) : View (Place t) := View.need (decide (x.2 < 2^64)) >>= fun _ => pure ⟨x.1,x.2⟩
+
 /-- An array that the decoder of a method found. That asks for one word of
     each element, and structs without a dynamic member have more. -/
 def array (x : Nat × Nat) : View (Place (.dynArray t)) :=
-  if dynamic t then pure ⟨x.1,x.2⟩ else fits x.1 x.2 (headWords t) >>= fun _ => pure ⟨x.1,x.2⟩
+  if dynamic t then sized x else fits x.1 x.2 (headWords t) >>= fun _ => sized x
 
 /-- The value that word `slot` of a head stands for or leads to. -/
 def part (base slot words : Nat) : (t : AbiType) → View (Place t)
-  | .bytes => blob base slot words >>= fun x => pure ⟨x.1,x.2⟩
-  | .dynArray t => elements (headWords t) base slot words >>= fun x => pure ⟨x.1,x.2⟩
+  | .bytes => blob base slot words >>= sized
+  | .dynArray t => elements (headWords t) base slot words >>= sized
   | .tuple ts =>
     if dynamic.any ts then pointer base slot words >>= struct else pure ⟨wadd base (wmul 32 slot),0⟩
   | t => if dynamic t then throw [] else pure ⟨wadd base (wmul 32 slot),0⟩
