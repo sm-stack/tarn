@@ -57,9 +57,9 @@ example : table.methods.map (·.params) = [[.tuple Order.abi 1 true,.uint256],[.
 -- A handler has the place of its argument, whole, before it runs.
 example : table.methods = [
     External.method 0x270d519d false [.tuple Order.abi,.word] fun xs =>
-      ((Place.struct xs.1).toTx >>= fun order => (total order xs.2.1).toTx) >>= fun x => pure [x.val],
+      (Place.struct xs.1).toTx >>= fun order => (total order xs.2.1).toTx >>= fun x => pure [x.val],
     External.method 0x2c0b2997 false [.array (.tuple Leg.abi)] fun xs =>
-      ((Place.array xs.1).toTx >>= fun legs => (first legs).toTx) >>= fun x => pure [x.val]] := rfl
+      (Place.array xs.1).toTx >>= fun legs => (first legs).toTx >>= fun x => pure [x.val]] := rfl
 
 /-- info: 'PlacesTest.table.stdCore' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms table.stdCore
