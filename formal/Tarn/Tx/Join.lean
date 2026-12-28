@@ -23,6 +23,9 @@ def Grow.lands (lo hi : Nat) : Grow → Bool
   | .require _ _ p | .put _ _ p | .bytes _ _ _ _ p | .raw _ _ _ p | .part _ _ _ _ p | .reply _ _ _ _ p => p.lands lo hi
   | .fork _ a b => a.lands lo hi && b.lands lo hi
   | .loop h _ _ _ rest => h.ids.all inside && rest.lands lo hi
+  | .built _ _ b _ o p => b.lands lo hi && o.binds.all inside && p.lands lo hi
+  | .take _ _ o p => o.binds.all inside && p.lands lo hi
+  | .clear _ p => p.lands lo hi
   | .next _ _ | .leave _ _ => false
 where
   inside (j : Nat) := Nat.ble lo j && Nat.blt j hi
@@ -62,7 +65,24 @@ private theorem lands_carry : ∀ ids xs e, ids.all (Flow.lands.inside lo hi) = 
     simp only [List.all_cons,Bool.and_eq_true] at ok
     exact lands_carry js xs.tail _ ok.2 (step _ j _ ok.1 h)
 
-private theorem grow_lands (v cd) (ex : Extra) (o : Tail) (full : ∀ e bs, z e → z (fill e bs)) : ∀ (p : Grow) (k k' : Tail) (e s),
+private theorem out_lands (v cd) (ex : Extra) (bs : Kernel.Env → List Nat) {o : Out} {k k' : List Nat → Tail} {e s} (he : z e)
+    (h : o.binds.all (Flow.lands.inside lo hi) = true) (hk : ∀ d e s, (match o with | .ret | .revert => false | _ => true) = true → z e → k d e s = k' d e s) :
+    o.eval v cd ex bs k e s = o.eval v cd ex bs k' e s := by
+  cases o with
+  | ret | revert => rfl
+  | log ts =>
+    simp only [Out.eval]
+    split
+    · rfl
+    · exact hk _ _ _ rfl he
+  | hash j => exact hk _ _ _ rfl (step _ _ _ (by simpa [Out.binds] using h) he)
+  | ask q j =>
+    simp only [Out.eval]
+    congr 1
+    funext d x s
+    exact hk _ _ _ rfl (step _ _ _ (by simpa [Out.binds] using h) he)
+
+private theorem grow_lands (v cd) (ex : Extra) (o : Tail) (full : ∀ e a, z e → z (refill e a)) : ∀ (p : Grow) (k k' : Tail) (e s),
     p.lands lo hi = true → z e → (∀ e s, z e → k e s = k' e s) → p.run v cd ex o k e s = p.run v cd ex o k' e s
   | .done _,_,_,e,s,_,he,hk => hk e s he
   | .read _ _ p,k,k',e,s,h,he,hk => by
@@ -98,6 +118,16 @@ private theorem grow_lands (v cd) (ex : Extra) (o : Tail) (full : ∀ e bs, z e 
     have last (m ys bs) : p.run v cd ex o k (fill (l.env e m ys) bs) = p.run v cd ex o k' (fill (l.env e m ys) bs) := funext fun s =>
       grow_lands v cd ex o full p k k' _ s h.2 (full _ _ (lands_carry step l.js ys _ h.1.2 (step _ _ _ h.1.1 he))) hk
     simp only [Grow.run,Head.evalB,last]
+  | .built _ _ b f o' p,k,k',e,s,h,he,hk => by
+    simp only [Grow.lands,Bool.and_eq_true] at h
+    simp only [Grow.run]
+    exact grow_lands v cd ex _ full b _ _ _ s h.1.1 (full _ _ he) fun a s ha => out_lands step v cd ex _ ha h.1.2 fun d a s _ ha =>
+      grow_lands v cd {ex with ret := d} o full p k k' _ s h.2 (full _ _ ha) hk
+  | .take f _ o' p,k,k',e,s,h,he,hk => by
+    simp only [Grow.lands,Bool.and_eq_true] at h
+    simp only [Grow.run]
+    exact out_lands step v cd ex _ he h.1 fun d a s _ ha => grow_lands v cd {ex with ret := d} o full p k k' _ s h.2 ha hk
+  | .clear _ p,k,k',e,s,h,he,hk => grow_lands v cd ex o full p k k' _ s h (full _ _ he) hk
   | .next _ _,_,_,_,_,h,_,_ | .leave _ _,_,_,_,_,h,_,_ => by cases h
 
 /-- Two ways to go on that agree wherever `p` can lead are the same after it. -/
@@ -194,21 +224,8 @@ theorem lands_eval (v cd) : ∀ (p : Flow) (ex : Extra) (js got : List Nat) (k k
     -- The bytes come and go, so the ghost of `e` is put back before `z`.
     refine grow_lands (z := fun a => z (refill a e.arr)) (fun a j x hj ha => step _ j x hj ha) v cd ex _ (fun _ _ ha => ha)
       b _ _ _ s h.1.1 he fun a s ha => ?_
-    have on (lp : p.lands lo hi js [] = true) (d a s) (ha : z (refill a e.arr)) :=
-      lands_eval v cd p {ex with ret := d} js [] k k' (refill a e.arr) s lp ha nofun hk
-    cases o with
-    | ret | revert => rfl
-    | log ts =>
-      simp only [Out.eval]
-      split
-      · rfl
-      · exact on h.2 _ a _ ha
-    | hash j => exact on h.2 _ (bindWord a j _) _ (step _ _ _ (by simpa [Out.binds] using h.1.2) ha)
-    | ask q j =>
-      simp only [Out.eval]
-      congr 1
-      funext d x s
-      exact on h.2 _ (bindWord a j _) _ (step _ _ _ (by simpa [Out.binds] using h.1.2) ha)
+    refine out_lands (z := fun a => z (refill a e.arr)) (fun a j x hj ha => step _ j x hj ha) v cd ex _ ha h.1.2 fun d a s go ha => ?_
+    exact lands_eval v cd p {ex with ret := d} js [] k k' (refill a e.arr) s (by cases o <;> first | exact h.2 | cases go) ha nofun hk
   | .revert _,_,_,_,_,_,_,_,_,_,_,_ | .buffer _ _,_,_,_,_,_,_,_,_,_,_,_ | .finish _,_,_,_,_,_,_,_,_,_,_,_
   | .deploy _,_,_,_,_,_,_,_,_,_,_,_ | .destroys _,_,_,_,_,_,_,_,_,_,_,_ | .relay _,_,_,_,_,_,_,_,_,_,_,_ => rfl
 end

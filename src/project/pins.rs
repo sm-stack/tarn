@@ -269,12 +269,12 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Buffer",
-        "e78779b7d7b150b89008e47fb72c4506df443abfa19f1f8f0de6202c7e44f4da",
+        "797ee6e844e596ed8cd27bd42b2d307de3ccdfa5b765bb6d88620e589c553fca",
         HashOnly,
     ),
     (
         "Tx/Flow",
-        "ca8d10a0b30c000f8cf2c4d25770bd239ad8d22e5672301072953ed5946fe5ee",
+        "f225ebd2221c26bd30ecef02ca3a5fc844ee246b0b64e581d2ee16ad3a5aaac3",
         HashOnly,
     ),
     (
@@ -299,7 +299,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Open",
-        "59a6cc6157fc0ea62b2dc9c91c6dbe20dfd3df73d04692399ede6c75d6ea91ed",
+        "242196374b5083b304741a23ec4512488165af032b8643d323543b8580d5e861",
         HashOnly,
     ),
     (
@@ -339,7 +339,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Export",
-        "3285e8637187e5ed99e162ce3c437b2da2c83ec47497e737061726186bd3db3f",
+        "c60055d9e50db9fd7b89243273cf4eb16a15dd1ca3dbb89a7937cb3878921de9",
         HashOnly,
     ),
     (
@@ -389,7 +389,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Reader",
-        "98d09819de624ef0687bcebe323903930d83d96e33988a66ba0f0a030346a576",
+        "b99087ebca50e4a4c07b8b0eeee653d73f251e1e61e8b241c639f6b1b7049435",
         HashOnly,
     ),
     (

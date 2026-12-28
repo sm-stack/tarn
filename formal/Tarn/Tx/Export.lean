@@ -628,7 +628,7 @@ private def lowerArms (turn : Option (List Nat × Nat × Option Nat)) (inner : B
       let id ← effect "Select" [test,a,b]
       let turns ← y.adds last
       let (g,l,o,next) ← k.takes
-      return (id,.built base ground (.loop ⟨i,start,test,up,n,js,inits⟩ at_ last turns g) l o next)) env pre
+      return (id,.built base ground (.loop ⟨i,start,test,up,n,js,inits⟩ at_ (.words last) turns g) l o next)) env pre
   | .pass body => graph (fun _ ys => do
       let id ← effect "Pass" ys
       return (id,.next [] ys)) env body

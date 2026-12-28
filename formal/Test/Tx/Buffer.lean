@@ -124,18 +124,26 @@ theorem lies_parts (size l off len) : Lead.lies g w base stop size s l off len =
   unfold Lead.lies liesParts Named.holds
   cases l.sel <;> simp [Bool.and_assoc]
 
+def atParts (size : Nat) (l : Lead) (off len : Tag) : Named :=
+  match off with
+  | .lit off => liesParts g w base stop s size l off len
+  | _ => [("stack",false)]
+
+theorem at_parts (size l off len) : atLit (Lead.lies g w base stop size s l) off len = (atParts g w base stop s size l off len).holds := by
+  cases off <;> first | exact lies_parts .. | rfl
+
 def outParts (size : Nat) (l : Lead) (near : Nat → Bool) (o : DAG.Out) : Named :=
-  let lies := liesParts g w base stop s size l
+  let lies := atParts g w base stop s size l
   match o,s.tags with
-  | .ret,.lit off :: len :: _ => ("opcode",decide (opcode code s.pc = some (ofStock .ret,s.pc+1))) :: lies off len
-  | .revert,.lit off :: len :: _ => ("opcode",decide (opcode code s.pc = some (ofStock .revert,s.pc+1))) :: lies off len
-  | .log topics,.lit off :: len :: ts =>
+  | .ret,off :: len :: _ => ("opcode",decide (opcode code s.pc = some (ofStock .ret,s.pc+1))) :: lies off len
+  | .revert,off :: len :: _ => ("opcode",decide (opcode code s.pc = some (ofStock .revert,s.pc+1))) :: lies off len
+  | .log topics,off :: len :: ts =>
     ("opcode",decide (opcode code s.pc = some (.log topics.length,s.pc+1))) :: lies off len ++ [("topics",operands g w ts topics)]
-  | .hash j,.lit off :: len :: ts =>
+  | .hash j,off :: len :: ts =>
     ("opcode",decide (opcode code s.pc = some (ofStock .keccak,s.pc+1))) :: lies off len ++
       [("word",decide ((bare w.low).node (w.atN j) = some (.wvar j))),("fresh",fresh w.low j (w.atN j) ts)]
   | .ask q j,ts => match drop q.args.length ts with
-    | .lit off :: len :: .lit _ :: .lit 0 :: us =>
+    | off :: len :: .lit _ :: .lit 0 :: us =>
       [("opcode",decide (opcode code s.pc = some (q.op,s.pc+1))),("operands",operands g w ts q.args),
        ("address",narrow (bare w.low) (w.atN q.addr) || near q.addr),("gas",q.gasOk (bare w.low) w)] ++ lies off len ++
       [("word",decide ((bare w.low).node (w.atN j) = some (.wvar j))),("fresh",fresh w.low j (w.atN j) us)]
@@ -143,7 +151,7 @@ def outParts (size : Nat) (l : Lead) (near : Nat → Bool) (o : DAG.Out) : Named
   | _,_ => [("stack",false)]
 
 theorem out_parts (size l near o) :
-    DAG.Out.check g w code base stop size l near s (fun _ => true) o = (outParts g w code base stop s size l near o).holds := by
+    DAG.Out.check g w code (atLit (l.lies g w base stop size s)) near s (fun _ => true) o = (outParts g w code base stop s size l near o).holds := by
   obtain ⟨pc,tags,mem⟩ := s
   cases o with
   | ask q j =>
@@ -151,7 +159,7 @@ theorem out_parts (size l near o) :
     dsimp only
     split
     · rename_i h
-      simp only [h,lies_parts]
+      simp only [h,at_parts]
       split <;> simp_all [Named.holds]
     · rename_i no
       split
@@ -159,7 +167,7 @@ theorem out_parts (size l near o) :
       · rfl
   | _ =>
     rcases tags with _ | ⟨t,_ | ⟨len,ts⟩⟩ <;> try rfl
-    all_goals cases t <;> first | rfl | simp [DAG.Out.check,outParts,Named.holds,lies_parts,Bool.and_assoc]
+    all_goals simp [DAG.Out.check,outParts,Named.holds,at_parts,Bool.and_assoc]
 
 def pacedParts (h : Head) (body : List Nat) (at_ last : Nat) : Named :=
   [("place",match (bare g).node at_ with
@@ -254,7 +262,7 @@ def asks (p : Grow) (fs : List Nat) (stop : Nat) (s : CState) : Named × Nat × 
   | .look q j _ => let r := look c.g c.w c.code s q j; (boundParts c.g stop j r,stop,r)
   | .done size => (outParts c.g c.w c.code c.base stop s size c.lead (elem · fs) c.out,stop,match c.out with
     | .ask q j => let r := c.w.atN j; some ⟨s.pc+1,.is r :: drop (q.args.length+4) s.tags,remember (live r) s.mem⟩
-    | o => o.leads c.g c.w c.code c.base stop size {} (fun _ => false) s)
+    | o => o.leads c.g c.w c.code (fun _ _ => false) (fun _ => false) s)
   | _ => ([],stop,none)
 
 def opened (l : Layout) : Option (List Nat × CState) :=
@@ -263,7 +271,7 @@ def opened (l : Layout) : Option (List Nat × CState) :=
 
 def leaves (l : Layout) (s : CState) : Bool := (shut s).any (checkFrom none c.g c.w l c.code c.goes [] · none)
 def takes (l : Layout) (fs : List Nat) (stop size : Nat) (s : CState) : Bool :=
-  c.out.check c.g c.w c.code c.base stop size c.lead (elem · fs) s (c.leaves l)
+  c.out.check c.g c.w c.code (atLit (c.lead.lies c.g c.w c.base stop size s)) (elem · fs) s (c.leaves l)
 
 /-- The checks before the place, what fails there and the checks after it. -/
 def alone (d : Spans × Joins) : Bool × List String × Bool :=
@@ -282,7 +290,7 @@ def alone (d : Spans × Joins) : Bool × List String × Bool :=
         let (ps,_,t) := c.asks p fs stop s
         (true,ps.refused,c.out matches .ret | .revert || t.any (c.leaves l))
       | none => (false,[],false)
-    | .step _,.loop h at_ last body rest =>
+    | .step _,.loop h at_ (.words last) body rest =>
       match goes.bind fun t => (l.join t).map (t,·) with
       | none => (false,[],false)
       | some (t,j) =>
@@ -291,13 +299,13 @@ def alone (d : Spans × Joins) : Bool × List String × Bool :=
         (true,Named.refused <| [("head",headOk c.g c.w h body.binds t j)] ++ pacedParts c.g stop h body.binds at_ last ++
             [("flat",j.tags.all flat),("stays",decide (remember flat j.mem = j.mem)),("count",elem h.count fs)],
           (o.go j).any fun u => (DAG.fork c.g c.w c.code u h.test).any fun (a,b) =>
-            body.check c.g c.w c.code c.base o (c.takes l) [] at_ size a
-              (some ⟨last,turned c.w h j,at_,b,settles c.w h.js body.binds b⟩) &&
-            rest.check c.g c.w c.code c.base o (c.takes l) (kept c.g h.ids fs) at_ size b none)
+            body.check c.g c.w c.code c.base o (fun _ _ _ _ => false) ⟨none,size⟩ [] at_ size a
+              (some ⟨last,size+32,turned c.w h j,at_,b,settles c.w h.js body.binds b⟩) &&
+            rest.check c.g c.w c.code c.base o (c.takes l) ⟨none,c.base+1⟩ (kept c.g h.ids fs) at_ (size+32) b none)
     | .step _,p => match goes with
       | some s =>
         let (ps,stop',t) := c.asks p fs stop s
-        (true,ps.refused,t.any fun t => (next p).check c.g c.w c.code c.base (c.way l) (c.takes l) fs stop' (c.base+1) t none)
+        (true,ps.refused,t.any fun t => (next p).check c.g c.w c.code c.base (c.way l) (c.takes l) ⟨none,c.base+1⟩ fs stop' (c.base+1) t none)
       | none => (false,[],false)
     | _,_ => (false,[],false)
 
@@ -327,12 +335,12 @@ partial def follow (p : Grow) (fs : List Nat) (stop : Nat) (s : CState) : Except
     let yes ← follow a (learn (bare c.g) 16 true i fs) stop u
     let no ← follow b (learn (bare c.g) 16 false i fs) stop v
     return {no with spans := (s.pc,r) :: yes.spans ++ no.spans}
-  | .loop h at_ last body rest =>
+  | .loop h at_ pace body rest =>
     headed c.g c.w c.code l h body.binds true s (fun j => do
       let (b,u) ← span c.w c.code j none (some h.test)
       let some (x,y) := DAG.fork c.g c.w c.code u h.test | throw s!"loop test at PC {u.pc}, {Gen.state u}"
-      let d ← grown c.g c.w c.code l c.base (fun _ _ _ _ => throw "the bytes end in a turn") body [] at_ x
-        (some ⟨last,turned c.w h j,at_,y,settles c.w h.js body.binds y⟩)
+      let d ← grown c.g c.w c.code l c.base (fun _ _ _ _ => throw "the bytes end in a turn") none body [] at_ x
+        (some ⟨pace.last at_,0,turned c.w h j,at_,y,settles c.w h.js body.binds y⟩)
       return ({d with spans := (j.pc,b) :: d.spans},y)) fun y => follow rest (kept c.g h.ids fs) at_ y
 
   | .done size =>
@@ -547,7 +555,7 @@ private def slots (by_ : Nat) (puts : Bool) : Case where
     front ++ [0x5f,0x5b] ++ len ++ [0x81,0x10] ++ P (29+after.length) ++ [0x57] ++ after ++ [0x5b] ++
       (if puts then [0x80,0x54] ++ P 64 ++ [0x82] ++ P by_ ++ [0x1b,0x01,0x52] else []) ++ P 1 ++ [0x90,0x01] ++ P 21 ++ [0x56]
   base := 64
-  steps := .loop ⟨14,12,15,20,1,[],[]⟩ 17 (if puts then 18 else 17)
+  steps := .loop ⟨14,12,15,20,1,[],[]⟩ 17 (.words (if puts then 18 else 17))
     (if puts then .read (.slot 14) 21 (.put 21 18 (.next [] [])) else .next [] []) (.done 17)
   lead := words
   at_ := .step 0
@@ -567,7 +575,7 @@ private def stops : Case where
   lead := {xs := [21,1]}
   at_ := .step 0
 where
-  stopping (way : Grow) : Grow := .loop ⟨14,12,15,20,1,[21],[19]⟩ 17 18
+  stopping (way : Grow) : Grow := .loop ⟨14,12,15,20,1,[21],[19]⟩ 17 (.words 18)
     (.read (.slot 14) 22 (.fork 22 (.put 22 18 (.next [21] [22])) way)) (.done 17)
 
 /-- Bytes as many as word 14 says and then the storage words. With `anew` the
@@ -581,7 +589,7 @@ private def after (anew : Bool) : Case where
     before ++ [0x5b] ++ len ++ [0x81,0x10] ++ P (before.length+8+last.length) ++ [0x57] ++ last ++ [0x5b,0x80,0x54,0x82] ++ P 64 ++
       [0x01,0x82] ++ P 5 ++ [0x1b,0x01,0x52] ++ P 1 ++ [0x90,0x01] ++ P before.length ++ [0x56]
   base := 64
-  steps := .read (.slot 12) 14 (.require 16 [] (.raw 5 14 17 (.loop ⟨18,12,19,24,1,if anew then [14] else [],if anew then [5] else []⟩ 21 22
+  steps := .read (.slot 12) 14 (.require 16 [] (.raw 5 14 17 (.loop ⟨18,12,19,24,1,if anew then [14] else [],if anew then [5] else []⟩ 21 (.words 22)
     (.read (.slot 18) 25 (.put 25 22 (.next [] []))) (.done 21))))
   lead := words
   at_ := .step 3

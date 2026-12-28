@@ -144,7 +144,7 @@ def Flow.still : Flow → Bool
   | .branch _ a b p => a.still && b.still && p.still
   | .choose _ a b => a.still && b.still
   | .loop _ body rest => body.still && rest.still
-  | .built _ _ _ _ o p => o.still && p.still
+  | .built _ _ b _ o p => b.still && o.still && p.still
   | _ => true
 
 theorem deaf_eval (v cd) (ex : Extra) (d : List Nat) : ∀ (p : Flow) (k : Tail), p.deaf = true →
@@ -393,7 +393,8 @@ def builtOk (g : Nodes) (w : Witness) (l : Layout) (code : List Nat) (base start
     (fs : List Nat) (s : CState) (go : List Nat → CState → Bool) : Bool :=
   g.all wordy && w.low.all wordy && (begin g base start s).any fun t =>
     b.check g w code base (l.way w code base) (fun fs stop size t =>
-      o.check g w code base stop size xs (elem · fs) t fun r => (shut r).any (go (kept g o.binds fs))) fs start (base+1) t none
+      o.check g w code (atLit (xs.lies g w base stop size t)) (elem · fs) t fun r => (shut r).any (go (kept g o.binds fs)))
+      ⟨none,base+1⟩ fs start (base+1) t none
 
 /-- `fs` are nodes below 2^160 on the way here. Only a call looks at them,
     for its address and for the length of bytes it sends on. -/
@@ -444,7 +445,8 @@ def checkFrom (arms : Option (List Arm)) (g : Nodes) (w : Witness) (l : Layout) 
         (fork g w code u h.test).any fun (a,b) =>
           checkFrom arms g w l code body (kept g h.ids fs) a (some (turned w h j)) && checkFrom arms g w l code rest (kept g h.ids fs) b goal
   | .next js ys, _, s, goal => goal.any fun j => (l.next w code s).any fun t => ends g w code t j js ys
-  | .built base start b xs o p, fs, s, goal => builtOk g w l code base start b xs o fs s fun fs r => checkFrom arms g w l code p fs r goal
+  | .built base start b xs o p, fs, s, goal => (b.still || !o.still || p.deaf) &&
+      builtOk g w l code base start b xs o fs s fun fs r => checkFrom arms g w l code p fs r goal
   -- A span leads to it only where the slot is not there yet.
   | .alias y j p, fs, s, goal => (rename g w s y j).any (checkFrom arms g w l code p (kept g [j] fs) · goal) ||
     (l.next w code s).any fun t => (rename g w t y j).any (checkFrom arms g w l code p (kept g [j] fs) · goal)
@@ -470,9 +472,10 @@ theorem next_ok {g w l code s t k cd ex z} (v : Valid g w)
       · cases h; exact next
     exact fun e own m hz he hm => advance_ok (x := w.graph) (g := w.low) v.low.graph hb _ hm (fun _ => on e own _ hz he)
 
-theorem way_ok {g w} {l : Layout} {code base cd} {ex : Extra} (v : Valid g w) : Way.Ok (l.way w code base) g w base code cd ex where
-  go {s t stop z k} h next := by
-    change Layout.below l w code base hops s = some t at h
+theorem way_ok {g w} {l : Layout} {code base cd} (v : Valid g w) : Way.Ok (l.way w code base) g w base code cd where
+  go {ex gr s t stop z k} hb h next := by
+    subst hb
+    change Layout.below l w code gr.lit hops s = some t at h
     generalize hops = n at h
     induction n generalizing s with
     | zero => cases h
@@ -485,7 +488,7 @@ theorem way_ok {g w} {l : Layout} {code base cd} {ex : Extra} (v : Valid g w) : 
         · cases h; exact next
         · rename_i hu; exact hop_open hu (ih h)
       · cases h; exact next
-  bad {s data z} h := by
+  bad {ex s data z} h := by
     obtain ⟨r,hr,h⟩ := Option.any_eq_true _ _ |>.mp h
     exact next_ok v hr (reverts_ok v h cd ex z)
 
@@ -684,22 +687,37 @@ theorem checkFrom_ok {arms g w l code} (v : Valid g w) (cd) (ex : Extra) (size :
 
   | .built base start b xs o p,fs,s,goal,z,k,h,lo,hk => by
     simp only [checkFrom,builtOk,Option.any_eq_true,Bool.and_eq_true] at h
-    obtain ⟨⟨gw,lw⟩,t,ht,h⟩ := h
+    obtain ⟨quiet,⟨gw,lw⟩,t,ht,h⟩ := h
     intro e own m hz he hm
     refine begin_ok v gw lw ht (z := (e = ·)) (k := b.eval (value g cd) cd ex _) ?_ e own m rfl he hm
-    refine Grow.check_ok v gw lw (way_ok v) b fs start (base+1) t none _ _ h ?_ (fun _ fs' stop n t z' hf le => ?_) nofun
+    refine Grow.check_ok v gw lw (way_ok v) b fs start (base+1) t _ _ h ?_ fun d0 hd fs' stop n t z' hf le => ?_
     · rintro _ ⟨_,rfl,rfl⟩
       exact ⟨low_fill gw (lo e hz),Nat.lt_succ_self _,rfl⟩
-    refine Out.check_ok v gw hf (fun e hz _ m => (le e hz).1 _ (elem_mem m)) fun d r hr st => ?_
-    obtain ⟨u,hu,hp⟩ := Option.any_eq_true _ _ |>.mp hr
-    refine shut_ok lw hu (z' := fun e => Reach (b.binds ++ o.binds) z e ∧ Low g cd e (kept g o.binds fs')) ?_
-      (checkFrom_ok v cd {ex with ret := d} size known p _ u goal _ k hp (fun _ h => h.2) fun d' t ht st' =>
-        (hk d' t ht fun h => (st' (Bool.and_eq_true_iff.mp h).2).trans (st (Bool.and_eq_true_iff.mp h).1)).mono fun e r =>
-          reach_reach (fun _ h => List.mem_append_left _ h) (fun _ h => List.mem_append_right _ h) e (reach_le (fun _ h => h.1) e r))
-    rintro e2 ⟨a,ha,s⟩
-    obtain ⟨low,_,bs,⟨_,rfl,rfl⟩,s'⟩ := le a ha
-    exact ⟨⟨e,hz,(same_refill s' e.arr).trans (same_refill s e.arr) (fun _ h => List.mem_append_left _ h)
-      fun _ h => List.mem_append_right _ h⟩,low_fill gw (kept_ok low s)⟩
+    rw [← Out.eval_ret _ cd ex d0 _ o (fun d e2 => p.eval (value g cd) cd {ex with ret := d} k (refill e2 e.arr)) _ (fun st => ?_) fun _ => rfl]
+    · intro e1 own1 m1 h1 he1 hm1 hh
+      obtain ⟨⟨low,_⟩,_,bs,⟨_,rfl,rfl⟩,s'⟩ := le e1 h1
+      refine Out.check_ok (ex := {ex with ret := d0}) v hf (fun _ m => low _ (elem_mem m)) he1 hm1 (fun off len a n lies ho hn => ?_)
+        fun d r hr st e2 own2 m2 s he2 hm2 _ => ?_
+      · cases off <;> try contradiction
+        cases ho
+        exact Lead.lies_ok (gr := .first base) v gw lies he1 hm1 rfl hh hn
+      obtain ⟨u,hu,hp⟩ := Option.any_eq_true _ _ |>.mp hr
+      refine shut_ok (z := (e2 = ·)) (a := e.arr) lw hu (z' := fun e => Reach (b.binds ++ o.binds) z e ∧ Low g cd e (kept g o.binds fs')) ?_
+        (checkFrom_ok v cd {ex with ret := d} size known p _ u goal _ k hp (fun _ h => h.2) fun d' t ht st' =>
+          (hk d' t ht fun h => by
+            obtain ⟨h,h3⟩ := Bool.and_eq_true_iff.mp h
+            obtain ⟨h1,h2⟩ := Bool.and_eq_true_iff.mp h
+            exact ((st' h3).trans (st h2)).trans (hd h1)).mono fun e r =>
+            reach_reach (fun _ h => List.mem_append_left _ h) (fun _ h => List.mem_append_right _ h) e (reach_le (fun _ h => h.1) e r))
+        e2 own2 m2 rfl he2 hm2
+      rintro _ rfl
+      exact ⟨⟨e,hz,(same_refill s' e.arr).trans (same_refill s e.arr) (fun _ h => List.mem_append_left _ h)
+        fun _ h => List.mem_append_right _ h⟩,low_fill gw (kept_ok low s)⟩
+    · funext e2
+      simp only [st,Bool.not_true,Bool.or_false,Bool.or_eq_true] at quiet
+      rcases quiet with q | q
+      · rw [hd q]
+      · rw [deaf_eval _ _ _ _ p k q,deaf_eval _ _ _ _ p k q]
 
 theorem checkWith_ok {arms g w l code} (v : Valid g w) (cd) (ex : Extra) (size : ex.image.length = l.image)
     (known : ∀ as, arms = some as → ∀ a ∈ as, ∀ d z k,

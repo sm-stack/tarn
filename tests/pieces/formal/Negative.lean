@@ -119,9 +119,9 @@ private def each {α : Type} (f : α → α) : Tarn.Trie α → Tarn.Trie α
   | .nil => .nil
   | .node v l r => .node (v.map f) (each f l) (each f r)
 
-private def list : Flow → Option (Head × Nat × Nat × Grow)
+private def list : Flow → Option (Head × Nat × Pace × Grow)
   | .require _ _ p | .read _ _ p => list p
-  | .built _ _ (.loop h at_ last body _) _ _ _ => some (h,at_,last,body)
+  | .built _ _ (.loop h at_ pace body _) _ _ _ => some (h,at_,pace,body)
   | _ => none
 
 /-- The first way out of a turn of `getModulesPaginated`, with node 157 at
@@ -133,12 +133,12 @@ private def leavesAt (to : Nat) (free : Option Bool) : Bool :=
   let l := {cuts with spans := each (fun s => {s with witness := s.witness.map f}) cuts.spans, joins := each (state f) cuts.joins}
   let g := tidied.nodes
   let o := l.way w code 96
-  (list pageBlock.body).any fun (h,at_,last,body) => (l.joins.get 235).any fun j =>
+  (list pageBlock.body).any fun (h,at_,pace,body) => (l.joins.get 235).any fun j =>
     (o.go j).any fun u => (fork g w code u h.test).any fun (a,b) =>
       match body with
       | .fork i out _ => (o.go a).any fun t => (fork g w code t i).any fun (x,_) =>
-        out.check g w code 96 o (fun _ _ _ _ => false) [] at_ (2^170) x
-          (some ⟨last,turned w h j,at_,b,free.getD (settles w h.js body.binds b)⟩)
+        out.check g w code 96 o (fun _ _ _ _ => false) ⟨none,2^170⟩ [] at_ (2^170) x
+          (some ⟨pace.last at_,2^170,turned w h j,at_,b,free.getD (settles w h.js body.binds b)⟩)
       | _ => false
 
 /-- Where it was, and right behind the words that the loop carries. -/

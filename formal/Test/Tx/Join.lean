@@ -90,7 +90,7 @@ private def lands (p : Flow) : Bool := p.lands 10 20 [] []
 /-- A word a turn. What the turn itself binds, 30 here, is gone when it ends, so
     it may be any word, and only the turn may end with `next`. -/
 private def turns (js : List Nat) (rest : Grow) : Flow :=
-  hashes (.loop ⟨10,1,2,3,4,js,js⟩ 5 6 (.read (.slot 7) 30 (.put 30 8 (.next js js))) rest) 12
+  hashes (.loop ⟨10,1,2,3,4,js,js⟩ 5 (.words 6) (.read (.slot 7) 30 (.put 30 8 (.next js js))) rest) 12
 #guard lands (turns [11] (.done 6))
 #guard !lands (turns [9] (.done 6)) && !lands (turns [11] (.next [] [])) && !lands (turns [11] (.read (.slot 7) 20 (.done 6)))
 -- And one way of a fork is enough to be refused.
