@@ -971,7 +971,26 @@ follows the loop.
 
 Every other word on the stack at the head is the same in every turn, and so
 is what the head says of [memory](#memory-from-one-path-to-the-next). The
-reader takes a step of one. No fixture has one loop inside another.
+reader takes a step of one.
+
+**A loop in a turn.** A loop may stand in the turn of another, at any depth, and
+takes the same rule there: the words of the loop around it are words that no
+turn of it binds. With a `break` it cannot be read as above, where each way out
+has a copy of what follows: that is the rest of the turn around it, whose end is
+not at hand. So its turns say whether they leave. The first word that such a
+loop carries is a flag, `Head.quits` says that there is one, and `Flow.next` with
+it at zero is the way back to the head. With another value `checkIn` asks for the
+state where the test of the loop leads after the last turn, and what follows
+stands there once. `unbound` asks that this state names no word that a turn
+binds but those the loop carries: after a `break` such a word is of the turn that
+left, and after the last turn of none. `Link.quitted` in [Turns](Turns.lean) is the
+loop in that form. No instruction is made for the flag: `turns::unread` drops
+its nodes, and the code jumps.
+
+[tests/nested](../../../tests/nested/README.md) has two and three loops in one
+another, a binary search in a turn among them. A loop in the turn of one that
+writes a list and a `return` from a loop are refused where they are read
+([Nested](../../Test/Tx/Nested.lean)).
 
 A loop carries words. For an `Address`, `Bool`, `Bytes32` or signed variable the
 reader changes the loop first: a `Lane` in [Turns](Turns.lean) has a word for
@@ -2442,7 +2461,9 @@ What is refused, in [Test/Tx/Memory](../../Test/Tx/Memory.lean) unless named:
 | Memory after a call | a word that the input went over, whole or by one byte, `called`; any word after a `whole`, a `tail` or an image, `left` |
 | The XOR for an EQ | the XOR of other words or of the same two in the other order, SUB, an EQ for the XOR, in [Test/Tx/Fork](../../Test/Tx/Fork.lean) |
 
-A loop in a loop and words that go from one arm to the other are not covered.
+What is refused of a loop in a loop is in the Negative file of
+[tests/nested](../../../tests/nested/formal/Negative.lean). Words that go from one arm
+to the other are not covered.
 
 ### Joins, loops and results
 
