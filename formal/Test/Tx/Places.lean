@@ -1,6 +1,8 @@
 /- Places of nested ABI types: what `abi_struct!` and `tx_dispatch` write for
-   them without the macros, what is refused. -/
+   them without the macros, what is refused, and what a method reads of a call
+   that Solidity encodes. -/
 import Tarn.Tx.Dispatch
+import Tarn.Proof.AbiPlace
 
 namespace PlacesTest
 open Tarn hiding dispatch
@@ -81,5 +83,34 @@ def wrong (orders : Places Order.abi) : Tx Unit := Core.req (orders.count ≠ 0)
 def unknown (order : Order) : Tx Unit := Core.req (order.at_ ≠ 0) []
 /-- error: the signature has (string,uint256), and Order is no place of one -/
 #guard_msgs in tx_dispatch unknowns [unknown]
+
+/-! ### A call as Solidity encodes it -/
+
+/-- `total` of an order gives the amount of leg `i`. -/
+theorem total_eq {α : Type} {m : ABI.MethodOf α} (params : m.params = [.tuple Order.abi 1 true,.uint256])
+    {vs legs : List AbiValue} {maker fees note fee tick kind salt token open_ : AbiValue} {amount : Nat} {i : U256}
+    (ok : ABI.Canonical m [.seq vs,.num i.val]) (order : vs = [maker,.seq legs,fees,note,fee,tick,kind,salt])
+    (leg : legs[i.val]? = some (.seq [token,.num amount,open_]))
+    {cd : TxCall} (own : Own) (chain : Chain) (e : cd.toCall = m.input chain [.seq vs,.num i.val]) :
+    ∃ x, (Place.struct (ts := Order.abi) 68 >>= fun o => total o i) cd own = .ok x ∧ x.val = amount := by
+  have h := Place.given ok chain 0 e
+  rw [params] at h
+  have h := h.1
+  change Place.Holds cd (.tuple Order.abi) (.seq vs) ⟨68,0⟩ at h
+  subst order
+  obtain ⟨_,p,a,read,h1⟩ := Place.member_ok (own := own) (k := 1) h (by decide) rfl
+  cases a
+  obtain ⟨inside,_⟩ := List.getElem?_eq_some_iff.mp leg
+  obtain ⟨_,q,a,item,h2⟩ := Place.item_ok (own := own) h1 inside rfl
+  cases leg.symm.trans a
+  obtain ⟨_,r,a,amount_,h3⟩ := Place.member_ok (own := own) (k := 1) h2 (by decide) rfl
+  cases a
+  obtain ⟨x,lt,a,word⟩ := Place.uint256_ok (own := own) h3
+  cases a
+  refine ⟨⟨amount,lt⟩,(Place.bind_ok (Place.struct_ok h)).trans ?_,rfl⟩
+  exact (Place.bind_ok read).trans ((Place.bind_ok item).trans ((Place.bind_ok amount_).trans word))
+
+/-- info: 'PlacesTest.total_eq' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms total_eq
 
 end PlacesTest
