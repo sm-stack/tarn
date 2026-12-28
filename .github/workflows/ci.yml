@@ -45,6 +45,7 @@ jobs:
       morpho_proof: ${{ steps.filter.outputs.morpho_proof }}
       univ3: ${{ steps.filter.outputs.univ3 }}
       univ3_proof: ${{ steps.filter.outputs.univ3_proof }}
+      solady: ${{ steps.filter.outputs.solady }}
       website: ${{ steps.filter.outputs.website }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -59,7 +60,7 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           shards="rust_a rust_b tx_a tx_b stateless fixtures"
-          large="morpho morpho_proof univ3 univ3_proof"
+          large="morpho morpho_proof univ3 univ3_proof solady"
           want=" "
           if [ "$EVENT_NAME" != "pull_request" ]; then
             want=" $shards $large website "
@@ -88,7 +89,7 @@ jobs:
                 examples/vault/*) jobs="${listed:-$shards} fixtures" ;;
                 examples/*|benchmarks/erc20/*) jobs=${listed:-$shards} ;;
                 # Each has a job of its own.
-                benchmarks/morpho-blue/*|benchmarks/uniswap-v3/*) jobs= ;;
+                benchmarks/morpho-blue/*|benchmarks/uniswap-v3/*|benchmarks/solady/*) jobs= ;;
                 # `tarn check` of each, and the Rust tests that read some.
                 benchmarks/*) jobs="stateless rust_a rust_b" ;;
               esac
@@ -100,15 +101,18 @@ jobs:
             # What lays out a large table compiles both of them. Only a change
             # of the benchmark itself proves it here: the proofs of Morpho Blue
             # alone take longer than any other job. A push to main runs both,
-            # and nightly.yml audits both.
+            # and nightly.yml audits both. Those of Solady are four small tables.
             if grep -qE '^(formal/Tarn/Tx/|src/codegen|src/project/[Tt]x|Makefile$|\.github/workflows/ci\.yml$)' <<< "$changed"; then
-              want="${want}morpho univ3 "
+              want="${want}morpho univ3 solady "
             fi
             if grep -q '^benchmarks/morpho-blue/' <<< "$changed"; then
               want="${want}morpho morpho_proof "
             fi
             if grep -q '^benchmarks/uniswap-v3/' <<< "$changed"; then
               want="${want}univ3 univ3_proof "
+            fi
+            if grep -q '^benchmarks/solady/' <<< "$changed"; then
+              want="${want}solady "
             fi
           fi
           shared=false
@@ -462,6 +466,22 @@ jobs:
       - *bench-proof
       - *bench-remember
 
+  # Four small contracts: each is built and proved in one step. The comparison
+  # with the original needs the network and is `make compare` there.
+  solady-check:
+    name: Solady libraries build & proofs
+    needs: [changes, build-lean]
+    if: needs.changes.outputs.solady == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - *checkout
+      - *rust
+      - *rust-cache
+      - *lean-cache
+      - *elan
+      - run: /usr/bin/time -v make check-solady
+
   website-and-skills:
     name: Website build & skill validation
     needs: changes
@@ -504,7 +524,7 @@ jobs:
   ci-ok:
     name: CI OK
     if: always()
-    needs: [changes, build-lean, rust-a, rust-b1, rust-b2, tx-a, tx-b, tx-gas, stateless, fixtures, morpho-check, univ3-check, website-and-skills]
+    needs: [changes, build-lean, rust-a, rust-b1, rust-b2, tx-a, tx-b, tx-gas, stateless, fixtures, morpho-check, univ3-check, solady-check, website-and-skills]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

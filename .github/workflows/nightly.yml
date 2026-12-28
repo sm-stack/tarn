@@ -162,6 +162,7 @@ jobs:
           - morpho-blue
           - uniswap-v3
           - safe
+          - solady
           - airbender
           - ziren
           - lean-sphincs-144
@@ -215,7 +216,7 @@ jobs:
           make lean
 
       - name: Build, verify, audit, and Forge-test ${{ matrix.bench }}
-        if: matrix.bench != 'morpho-blue' && matrix.bench != 'uniswap-v3' && matrix.bench != 'safe'
+        if: matrix.bench != 'morpho-blue' && matrix.bench != 'uniswap-v3' && matrix.bench != 'safe' && matrix.bench != 'solady'
         working-directory: benchmarks/${{ matrix.bench }}
         run: |
           export PATH="$GITHUB_WORKSPACE/target/release:$PATH"
@@ -259,4 +260,10 @@ jobs:
       - name: Audit the Uniswap v3 math
         if: matrix.bench == 'uniswap-v3'
         working-directory: benchmarks/uniswap-v3
+        run: make audit
+
+      # The same for each of its four contracts.
+      - name: Audit the libraries of Solady
+        if: matrix.bench == 'solady'
+        working-directory: benchmarks/solady
         run: make audit
