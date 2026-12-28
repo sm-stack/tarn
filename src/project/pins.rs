@@ -344,7 +344,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/External",
-        "c1a308637fa7a989d9efdfe792d90f6d58f834e492bb36963dbfe9f104862f35",
+        "840ef0f546547f90b1a3dbd9e8efaa859dd14413b01166ca795ccd9a93c14bde",
         Statement,
     ),
     (
@@ -355,6 +355,11 @@ pub const TX: &[Pin] = &[
     (
         "Tx/Field",
         "6c3e1f486cded5a7bc09c9f22f1232685b0d116ca208aba59ef110f52846dbf2",
+        Plain,
+    ),
+    (
+        "Tx/Place",
+        "eb4deb79b26f602bf8699bf5291c447e0ec2fbd09957b0564535ea49cd614594",
         Plain,
     ),
     (
