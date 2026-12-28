@@ -100,7 +100,7 @@ frame's ancestor lookup and `View.selfbalance` includes incoming value.
 | Errors | `error!` with `throw` or `require!`, claimed by `RevertsWhen` and its payload | `error!` with `throw` or `Core.req`, claimed in `post`, which ranges over `Resolved`: `reverts`, `halts`, `raw` and `destroys` |
 | Assumed of the world | Hash, precompiles and `codeAt` in `cd.chain` | The same, the `allowed` answers and any `Pairwise` slots in the statement |
 | Axioms of a user's claim | `Classical.choice` comes in with `Std.WP` | None beyond `[propext, Quot.sound]` without `Triples` |
-| Audit | `tarn audit`, 29 pins | `tarn audit`, 90 pins, and the import closure of Main |
+| Audit | `tarn audit`, 29 pins | `tarn audit`, 91 pins, and the import closure of Main |
 | Reading list | `tarn audit --claim Main.f`, `Spec.f` or `Statements.Verified.bytecode` | `tarn audit --claim Spec.f`, `Statements.Verified.bytecode` or `Statements.Created.bytecode` |
 
 ### What a claim says and rests on
@@ -490,6 +490,24 @@ the code of the target runs as this account. CALLCODE sends its value to the
 account itself, so a static frame allows it. EXTCODESIZE (0x3b) asks for a
 number, taken modulo `W`. The bridge ties each answer to the callee's own run.
 
+[Bundle](Bundle.lean) reads one DELEGATECALL as closed, for a contract whose code
+lies at a router and its facets. The gas operand is `W - 1`, `codeAt` has code
+there and the address is no precompile. `RunsBundle` is `Runs` with this reading
+beside the open one: the tree is then the callee's, with the caller's
+continuation at its ends (`Run.Graft`). The callee has the account, the caller,
+the value and the static flag of its caller, so what it asks is what the frame
+asks. `Machine.lean`, `Runs` and their proofs are as they were, since a rule in
+`execute` would take the question away from every theorem that has one, for a gas
+operand that a GAS or the source computes: [Open](Open.lean) proves it for all.
+A callee that halts answers no data, as one that reverts with none, and only a
+static frame lets a source tell where a halt comes from. So a facet puts a byte
+before the data of each revert and the router takes it off (`facet_runs` in
+[Facet](Facet.lean)). The theorem needs `TxCall.Padded`: calldata of bytes, zero
+past its end, since the router's copy has no other. SELFDESTRUCT in a facet, and a
+router that goes on after a facet failed, have no closed reading.
+[Test/Tx/Bundle](../../Test/Tx/Bundle.lean) has both sides, and revm runs its lines.
+The bridge to EthLib does not read `RunsBundle`.
+
 CREATE (0xf0) and CREATE2 (0xf5) halt in a static frame, and with more than
 49,152 bytes of initcode (EIP-3860). Otherwise they ask `create value salt
 init`, where CREATE has no salt. `ok addr` pushes the address and empties the
@@ -659,12 +677,12 @@ are checked U256 actions. Both arithmetic failures revert with the full
 6. From the fixture's Lake package, `tarn audit --tx dispatch Witness.hex --raw-entry`
    checks the literal and compiled runtime, kernel type, transitive proof
    dependencies and fresh replay. It reports the 29 stateless pins and
-   61 additional SHA-256 pins for the kernel language, checked
+   62 additional SHA-256 pins for the kernel language, checked
    surface, stateful semantics and simulation proofs. The reviewed
    [pins](../../../src/project/pins.rs) are independent of the project
    being audited. The files that a statement reads, `Tx/Actions`,
    `Tx/External`, `Tx/Calls`, `Tx/Answers`, `Tx/Run`, `Tx/ImageDef`,
-   `Tx/Recover`, `Tx/Query`, `Tx/Signed`, and `Tx/Ghost`, which only a Spec
+   `Tx/Recover`, `Tx/Query`, `Tx/Signed`, `Tx/Bundle`, and `Tx/Ghost`, which only a Spec
    reads, are scanned for prohibited tokens too, and `Tx/Field`, `Tx/Place` and
    `Tx/Std` for syntax, instances and attributes besides.
    `Tx/Immutable` and `Tx/Constructor` contain `elab` and are pinned only. The dispatch closure requires pins even for proof
