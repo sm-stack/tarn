@@ -1219,7 +1219,7 @@ business rules separately.
 
 For `@[external]`, inspect the generated entry and the handlers
 it calls. Compare selectors, decoding checks and return encoding with the
-intended ABI. The [two layers of the specification](../README.md#how-it-is-trusted)
+intended ABI. The [two layers of the specification](../CLAUDE.md#trust-boundary)
 include the core semantics and the surface definitions used by the entry.
 The macros and elaborators in [Forward.lean](../formal/Tarn/Surface/Forward.lean)
 and [StdDo.lean](../formal/Tarn/Surface/StdDo.lean) sit outside the Core Semantic TCB. Review their output with

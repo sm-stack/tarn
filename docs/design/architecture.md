@@ -129,11 +129,12 @@ fixture origin and benchmark scope.
 
 ## Third-party code
 
-Preserve the [source credits](../../examples/README.md#third-party-source-credits)
-and license files when updating the Solady and OpenZeppelin Merkle
-baselines, yieldspace-tv fixed-point code, leanVM vectors and leanSPHINCS
-test statements. The deterministic deployment proxy bytes in
-`evmrun` come from Arachnid's deterministic-deployment-proxy (Unlicense).
+Preserve the credit of the yieldspace-tv constants in the
+[fixtures](../../tests/fixtures/README.md) and the
+[licence of leanSPHINCS](../../tests/hash/baseline/LICENSE-leanSPHINCS)
+beside the test statements that come from it. The deterministic deployment
+proxy bytes in `evmrun` come from Arachnid's deterministic-deployment-proxy
+(Unlicense).
 `benchmarks/erc20` compares with OpenZeppelin Contracts (MIT), Solmate
 (AGPL-3.0-only) and Solady (MIT). Their sources are fetched at pinned commits
 and not committed. The wrapper that extends Solmate's token is AGPL-3.0-only:
