@@ -1414,6 +1414,42 @@ fn what_takes_a_buffer_gets_its_words_and_bytes() {
 }
 
 #[test]
+fn bytes_past_those_of_a_buffer_are_taken_from_where_they_start() {
+    // Arrange: a callee in word 0, a length in word 32 and that many bytes in a
+    // buffer. Two words go past them and are taken alone. The callee returns
+    // what it is sent.
+    let run = |effect: &str, len: usize| {
+        let text = format!("W 0\nW 32\nU 40\nU 1f\nU {}e0\nU 20\nwadd 1 3\nD 6 4\nwadd 2 1\nwadd 2 7\nwadd 9 5\nU ffff\nU 12345678\nU 3\n\
+            effect Open(64) -\neffect PutBytes 14 8 2 2 1\neffect Put 15 9 13\neffect Put 16 10 12\neffect {effect}\n", "f".repeat(62));
+        let mut world = evmrun::World::new(&laid(&text).2.linked());
+        world.deploy(evmrun::PROXY, &[0x36, 0x5f, 0x5f, 0x37, 0x36, 0x5f, 0xf3]);
+        world.fund(evmrun::TARGET, U256::from(9));
+        let bytes: Vec<u8> = (1..=100).collect();
+        let (out, trace) = world.profile(&[&[0; 12][..], evmrun::PROXY.as_slice(), &U256::from(len).to_be_bytes::<32>(), &bytes].concat());
+        let op = trace.steps.iter().map(|s| s.1).find(|op| matches!(op, 0x20 | 0xa0..=0xa4 | 0xf1..=0xf4 | 0xfa | 0xfd));
+        (op, out.reverted, out.output)
+    };
+    let taken = [U256::from(3), U256::from(0x12345678)].map(|x| x.to_be_bytes::<32>()).concat();
+    let sent = |by: &str| format!("{by} 9 2\neffect Relay 18\neffect Bubble 18\neffect Select - 18 19 20\nO 21");
+
+    // Act and Assert: with lengths around a word.
+    for (effect, op, output) in [
+        ("ReturnOver 17 9 2\nO 18".into(), 0xf3, taken.clone()),
+        ("RevertOver 17 9 2\nO 18".into(), 0xfd, taken.clone()),
+        ("HashOver 17 9 2\neffect Return 18 18\nO 19".into(), 0x20, evmrun::keccak(&taken).to_vec()),
+        ("LogOver 17 9 2 13 12\neffect Return 18 13\nO 19".into(), 0xa2, taken[..32].to_vec()),
+        (sent("CallOver 17 0 13 11"), 0xf1, taken.clone()),
+        (sent("CallCodeOver 17 0 13 11"), 0xf2, taken.clone()),
+        (sent("DelegateOver 17 0 11"), 0xf4, taken.clone()),
+        (sent("StaticOver 17 0 11"), 0xfa, taken.clone()),
+    ] {
+        for len in [0, 1, 31, 32, 33, 64, 95] {
+            assert_eq!(run(&effect, len), (Some(op), op == 0xfd, output.clone()), "{effect} past {len} bytes");
+        }
+    }
+}
+
+#[test]
 fn a_buffer_takes_the_bytes_of_a_reply_and_a_revert_takes_a_buffer() {
     // Arrange: a callee in word 0 that returns the rest of its calldata. All
     // of what it returns goes behind two words, with zeros up to a whole

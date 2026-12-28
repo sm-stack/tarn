@@ -7,6 +7,21 @@ use super::{
 use crate::lower::{LOp, MemDomain};
 use ruint::aliases::U256;
 
+/// The opcode that takes bytes of the memory, and its gas without its operands.
+fn taking(by: crate::graph::Taker, topics: usize) -> (u8, u32) {
+    use crate::graph::Taker::*;
+    match by {
+        Hash => (0x20, 30),
+        Log => (0xa0 + topics as u8, 375 * (1 + topics as u32)),
+        Return => (0xf3, 0),
+        Revert => (0xfd, 0),
+        Call => (0xf1, 100),
+        CallCode => (0xf2, 100),
+        Delegate => (0xf4, 100),
+        Static => (0xfa, 100),
+    }
+}
+
 impl<'a> Builder<'a> {
     // PureCall.wideProgram starts with [scratch, offset, length]. Clear the
     // entire output with CODECOPY from beyond the runtime before STATICCALL.
@@ -146,16 +161,7 @@ impl<'a> Builder<'a> {
         args.extend(topics.iter().rev());
         let sends = matches!(by, Call | CallCode | Delegate | Static);
         args.insert(if sends { 0 } else { args.len() }, input[0]);
-        let (opcode, gas) = match by {
-            Hash => (0x20, 30),
-            Log => (0xa0 + topics.len() as u8, 375 * (1 + topics.len() as u32)),
-            Return => (0xf3, 0),
-            Revert => (0xfd, 0),
-            Call => (0xf1, 100),
-            CallCode => (0xf2, 100),
-            Delegate => (0xf4, 100),
-            Static => (0xfa, 100),
-        };
+        let (opcode, gas) = taking(by, topics.len());
         let result = (sends || by == Hash).then_some(id as u32);
         if !sends {
             self.emit(ops, &args, false, false, result, opcode, gas, Some(U256::from(span.first())));
@@ -167,6 +173,29 @@ impl<'a> Builder<'a> {
             op.req.insert(at, IMM | op.imms.len() as u32);
             op.imms.push(U256::from(value));
             op.gas += 3 - u32::from(value == 0);
+        }
+    }
+
+    /// The same for bytes past those of the buffer. Where they start is an
+    /// operand, and their words are there already.
+    fn take_over(&mut self, id: usize, ops: &mut Vec<Op>, by: crate::graph::Taker, mut args: Vec<u32>) {
+        use crate::graph::{Effect, Taker::*};
+        let input = args.split_off(Effect::Over(by).operands());
+        let &[offset, size, ref topics @ ..] = &input[..] else { unreachable!() };
+        if args.len() == 3 {
+            args.swap(0, 1);
+        }
+        let sends = matches!(by, Call | CallCode | Delegate | Static);
+        let args: Vec<u32> = if sends { [&[size, offset], &args[..]].concat() } else { topics.iter().rev().copied().chain([size, offset]).collect() };
+        let (opcode, gas) = taking(by, topics.len());
+        self.emit(ops, &args, false, false, (sends || by == Hash).then_some(id as u32), opcode, gas, None);
+        if sends {
+            let op = ops.last_mut().unwrap();
+            for _ in 0..2 {
+                op.req.insert(0, IMM | op.imms.len() as u32);
+                op.imms.push(U256::ZERO);
+                op.gas += 2;
+            }
         }
     }
 
@@ -443,6 +472,7 @@ impl<'a> Builder<'a> {
                         op.tail = if full { vec![0x52, 0x3e] } else { vec![0x3e] };
                     }
                     Built(by, span) => self.take(id, ops, by, span, args),
+                    Over(by) => self.take_over(id, ops, by, args),
                     // `return_tail` writes the exit.
                     Relay | Bubble => {}
                     // The emitter settles the stack there (`structured/turns.rs`).
