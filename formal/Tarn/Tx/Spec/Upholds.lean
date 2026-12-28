@@ -62,8 +62,9 @@ macro_rules
   | `(tactic| tx_plain [$fs,*]) => `(tactic| tx_plain [$fs,*] using True.intro)
   | `(tactic| tx_plain [$fs,*] using $hs,*) => do
     let (fs,hs) := (fs.getElems,hs.getElems)
+    let opens ← if fs.isEmpty then `(tactic| skip) else `(tactic| unfold $fs*)
     `(tactic| (
-      unfold $fs*
+      $opens:tactic
       repeat' first
         $[| with_reducible exact $hs]*
         | with_reducible refine Tx.Asks.bind ?_ fun _ => ?_

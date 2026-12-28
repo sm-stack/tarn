@@ -93,9 +93,9 @@ frame's ancestor lookup and `View.selfbalance` includes incoming value.
 | Source | `Pure α`: a `Call` to a value or a revert | `View α` and `Tx α`: a `TxCall` and an `Own` to a `Run` |
 | Semantics | [Machine](../Machine.lean): `Runs cd own code (ended own out)`, where `out : Outcome` | The same `Runs cd pre code run`, where `run` is a tree that goes on at each `ask` for every answer |
 | Compiler theorem | `Verified.bytecode`, for every `cd` and `own`, and `Verified.encodedCall` | `Verified.bytecode`, for every `cd` and `pre`, `Created.bytecode` for a constructor, and `tx_encoded_call` |
-| Claim of a user | `OnSuccess`, `Succeeds`, `Refines`, `RefinesTotal` of [Spec](../Spec.lean) | `Run.wp allowed run post` of [Answers](Answers.lean) |
-| Its proof | `vcgen` with the `@[spec]` rules of [CoreSpec](../CoreSpec.lean) | `simp only [f, tx_wp, tx_frame]`, see [Claims about a source](#claims-about-a-source) |
-| From source to code | `Succeeds.runs`, `OnSuccess.returns` | `External.encodedCall_wp` |
+| Claim of a user | `OnSuccess`, `Succeeds`, `Refines`, `RefinesTotal` of [Spec](../Spec.lean) | `Tx.OnSuccess`, `Tx.Succeeds`, `Tx.Reverts`, `Tx.RevertsWith`, `Tx.Keeps` of [Claims](Claims.lean), or `Run.wp allowed run post` of [Answers](Answers.lean) |
+| Its proof | `vcgen` with the `@[spec]` rules of [CoreSpec](../CoreSpec.lean) | `tx_spec`, or `simp only [f, tx_wp, tx_frame]`, see [Claims about a source](#claims-about-a-source) |
+| From source to code | `Succeeds.runs`, `OnSuccess.returns` | `Tx.Succeeds.runs`, `Tx.OnSuccess.runs`, `External.encodedCall_wp` |
 | Loops | `vcgen invariants` with a predicate of index, state and call, `forLoop_spec` | `Run.wp_forIn` with an invariant `I` and an exit predicate `Q`, where `I` has to survive answers |
 | Errors | `error!` with `throw` or `require!`, claimed by `RevertsWhen` and its payload | `error!` with `throw` or `Core.req`, claimed in `post`, which ranges over `Resolved`: `reverts`, `halts`, `raw` and `destroys` |
 | Assumed of the world | Hash, precompiles and `codeAt` in `cd.chain` | The same, the `allowed` answers and any `Pairwise` slots in the statement |
@@ -1462,6 +1462,9 @@ arithmetic has to be named.
 
 | Module | What it gives |
 | --- | --- |
+| [Claims](Claims.lean) | `Tx.Succeeds`, `Tx.OnSuccess`, `Tx.Reverts`, `Tx.RevertsWith` and `Tx.Keeps`, what a Spec says of a method |
+| [Spec/Auto](Spec/Auto.lean), `tx_spec` | Proves such a claim, and `.runs` turns it into one of the bytecode |
+| [Spec/Encoded](Spec/Encoded.lean) | The method that a call runs whose data is Solidity's encoding of words, addresses and flags |
 | [Rules](Rules.lean), `tx_wp` | `Run.wp` of each action followed by any continuation, for every `allowed` and every postcondition over `Resolved` |
 | [Frame](Frame.lean), `tx_frame` | What a slot, a transient word, the logs or a packed field reads after writes and answers |
 | [Frame](Frame.lean), `tx_apart` | Inequalities out of `[k₁, k₂, …].Pairwise (· ≠ ·)` |
@@ -1475,7 +1478,43 @@ arithmetic has to be named.
 | [Spec/Apart](Spec/Apart.lean), [Spec/Backed](Spec/Backed.lean) | Slots of a finite list of accounts, and a total that is the sum of what they hold |
 | [Triples](Triples.lean), `@[spec]` | The rules of `Rules` as `Std.WP` triples for `vcgen`, an experiment |
 
-**State a final claim as `Run.wp allowed ..` and never as a `Triple`.** The
+A claim of `Claims` takes what other contracts may answer, a condition on the
+call and the state before it, the method, and what holds of its result and the
+state after it:
+
+```lean
+theorem transfer_succeeds (dst : Address) (amount : U256) :
+    Tx.Succeeds .any (fun cd s => cd.static = false ∧ amount.val ≤ held cd s cd.sender ∧ ..) (transfer dst amount)
+      fun cd s out t => .. := by
+  tx_spec [held]
+```
+
+Each unfolds to `ends`, which follows the tree of the run. They say less than
+their names may suggest in three places, and [Test/Tx/Claims](../../Test/Tx/Claims.lean)
+has a theorem of each:
+
+- A method that always reverts has every `Tx.OnSuccess` and `Tx.Keeps`. State
+  `Tx.Succeeds` beside them.
+- `allowed` and the condition are hypotheses. Where no answer or no call meets
+  them, every claim holds.
+- A write in a static frame halts, which is no revert: `Tx.Reverts` is false of
+  it. That the frame is not static, that no ether is sent and that slots are
+  apart is never assumed silently.
+
+`tx_spec [names]` takes the conditions apart into `given_1`, `given_2` and so
+on, opens the method and what it calls in the source, and rewrites with the sets
+below. The names are definitions of the Spec and rules of its own. `-g` keeps a
+part of the method closed, for a rule about it, and the goal that is left goes on
+from there, as `callAsset` does in the
+[vault](../../../examples/vault/formal/Spec.lean). At its end it refuses an `omega`
+or `simp` whose proof takes `Classical.choice`. `Tx.slot (Vault.shares who) cd` names the slot of a mapping,
+and `(Vault.shares.field slot).value s` the word in it. No pin covers `Auto`, so
+`tarn audit --claim --strict-axioms` refuses a statement that reads it. Such a
+statement names the hash, with an equation by `rfl` beside it: `key_slot` in the
+vault.
+
+**State a claim of another shape as `Run.wp allowed ..` and never as a
+`Triple`.** The
 allowed answers of a `Triple` come from an instance that its statement does
 not show. Use one inside a proof and leave it by `runTriple`. No Spec of a
 project uses `Triples` yet, and questions and loops have no triple.

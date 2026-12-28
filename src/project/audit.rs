@@ -816,7 +816,8 @@ mod tests {
         };
         let foreign = Path::new("/checkout/fault");
 
-        for (name, at) in [("Bridge.Upheld", &bridge), ("EthLib.Base", &bridge), ("Tarn.Tx.Spec.Upholds", &library)] {
+        for (name, at) in [("Bridge.Upheld", &bridge), ("EthLib.Base", &bridge), ("Tarn.Tx.Spec.Upholds", &library),
+            ("Tarn.Tx.Spec.Auto", &library)] {
             assert_eq!(refusal(name, at, false), "");
             assert!(refusal(name, foreign, false).starts_with(&format!("unexpected import path for {name}")));
         }
@@ -825,8 +826,10 @@ mod tests {
         assert_eq!(files[1], ("EthLib".to_owned(), bridge.join(".upstream/EthLib.lean")));
         assert_eq!(refusal("Fault", foreign, false), "unscanned external import Fault in Bridge");
         assert_eq!(refusal("BridgeExtra", &bridge, false), "unscanned external import BridgeExtra in Bridge");
-        // What the statements rest on may not have the tactic that a Spec uses.
-        assert!(refusal("Tarn.Tx.Spec.Upholds", &library, true).starts_with("unpinned import Tarn.Tx.Spec.Upholds"));
+        // What the statements rest on may not have the tactics that a Spec uses.
+        for name in ["Tarn.Tx.Spec.Upholds", "Tarn.Tx.Spec.Auto"] {
+            assert!(refusal(name, &library, true).starts_with(&format!("unpinned import {name}")));
+        }
     }
 
     #[test]
