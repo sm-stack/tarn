@@ -2174,13 +2174,17 @@ def extSloads (slots : CallArray Bytes32) : Tx (List Nat) := tarn_do
   of arguments for you. `Core.hashPacked` takes seven parts at most, and
   `hashBytes (wordsBytes [a, b])` any number of words.
 - `throw bs` reverts with such bytes. It takes what `returnBytes` does.
-- A list grows by one word at the end of each turn. Bound its length before the
-  loop. Nothing is stored or called until the list is handed over. It comes
-  last, with nothing but words before it.
-- A turn may `break` before it adds its word, and not after. Keep in a variable
-  what tells the loop to stop, and look at it first in the next turn.
+- A list grows at its end, by any number of words that the source writes out:
+  `out := out ++ [a, b]`. A turn may add none, start anew with `out := []` or
+  `break` after it added some. Bound the number of turns before the loop. Only
+  words come before the list, and words or bytes may follow it.
+- While the list grows a turn may hash, log and call, and a list can go to
+  several logs and calls. Nothing is stored, and no other loop starts, until it
+  is handed over for the last time.
 - `.ofBytes (wordsBytes out)` returns the list as `bytes` where `.ofWords out`
-  returns it as an array.
+  returns it as an array. In `encoded` it is the last tail, and each turn has to
+  add one word. Count the words in a variable where that does not hold, and
+  return `wordsBytes [32, count.val] ++ wordsBytes out`.
 
 Bytes are joined with `++`, and a piece can be shorter than a word. `bytesOf n x`
 is the last `n` bytes of a word, here the two that EIP-712 puts first:
@@ -2234,7 +2238,8 @@ interface! ISignatureValidator {
 [tests/dynamic](../tests/dynamic/README.md) has more of these, `getOwners` of a
 Safe among them, and what they cost beside Solidity.
 [tests/pieces](../tests/pieces/README.md) has the pieces, the replies and a page
-of a linked list.
+of a linked list, and [tests/stacked](../tests/stacked/README.md) the lists that
+are open while a turn does other things.
 
 ### Structs in storage
 

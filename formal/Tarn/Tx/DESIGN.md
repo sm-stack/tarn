@@ -1173,12 +1173,29 @@ since the rules of `feed` and of the relay have code that depends on them.
 [Buffer](Buffer.lean) has the checker's rules. Memory from `base` on holds the
 bytes, and the graph has a node for their end. Each step adds to the end: a word,
 the last bytes of a word, bytes of the calldata or of a reply with zeros after
-them, the bytes alone, or a loop that adds a word a turn. No other write reaches
+them, the bytes alone, or a loop whose turns add some. No other write reaches
 `base` until RETURN, REVERT, LOG, KECCAK256 or a call takes the bytes, with the
 words of `Lead` before them. The end is below 2^241 before each step, which a
 guard on each length gives.
 `Flow.built` is all of this as one step of a flow. A second loop within the first
 one and ways that meet while the buffer is open have no rule.
+
+**Where a loop ends the list.** `Pace` is how the checker knows. With `words`
+each turn adds one word, and the end is `32 * i` past the start: a node of the
+index. With `bytes n` the loop carries the end, a turn adds at most `n` bytes, and
+each way through a turn has to leave the end that it made. A turn may start the
+list anew: `Grow.clear` empties the region, and its end is then the start.
+
+**A region on another.** What a turn hashes, sends, logs or ends with is put
+together in a region of its own, `Grow.built`, that starts where the open one
+ends, with room before it for the words of its `Front`. While it is open nothing
+under it is written, and `Ground` says so: from `lit` to `keep` memory is as it
+was. When it is taken the one below is on top again. `Grow.take` hands over all
+of a region and leaves it open for more. `Grow.relay` ends the frame with the
+last reply, which needs nothing of a region.
+A call in a turn changes what RETURNDATASIZE says in the next one. So a loop
+with one is refused unless nothing in it, and nothing after it, reads the reply
+of a call before its own (`Grow.still`, `Grow.deaf`).
 
 **Pieces.** `bytesOf n x` for `n` below 32 is an MSTORE of the word shifted up,
 and the end moves by `n`. What the MSTORE writes behind the piece is overwritten
@@ -1194,7 +1211,7 @@ two ways, so each side makes its own.
 
 **From the source.** [Reader](Reader.lean) splits what is hashed, logged, sent,
 returned or reverted with into words, pieces of them, bytes of the calldata or
-of a reply and at most one list that a loop wrote, and proves with
+of a reply and at most one list that loops wrote, and proves with
 [Written](Written.lean) that the steps write the same bytes. A hash of words and
 pieces alone, as an EIP-712 struct hash or its digest, opens no buffer: it is a
 `hash` node with a part for each, whatever their number, and `hashes_fixed` says
@@ -1205,19 +1222,28 @@ bytes are read. `Core.hashPacked` with over seven parts is refused with `E019`:
 [Export](Export.lean) gives each step a line, `Open`, `Put`, `PutBytes`,
 `PutRaw`, `PutReply`, `PutReplyRaw` and one such as `ReturnBytes(64,2,0)` for
 what takes them, with the base, how many words lie below it and whether a
-selector goes first. A method can say all of
-[tests/dynamic](../../../tests/dynamic/README.md) and
-[tests/pieces](../../../tests/pieces/README.md). It cannot do this, and
+selector goes first. That line stands again for each time a list is handed over.
+What takes a region on another is one such as `HashOver`: its operands say where
+the bytes start and how many they are, and its words are `Put` like the rest. A
+method can say all of
+[tests/dynamic](../../../tests/dynamic/README.md),
+[tests/pieces](../../../tests/pieces/README.md) and
+[tests/stacked](../../../tests/stacked/README.md). It cannot do this, and
 [Test/Tx/Written](../../Test/Tx/Written.lean) has the message of each:
 
 - Write a number that is no byte, or a list of a reply that `replyBytes` does
   not cut to its length. `Tx.relay` returns a whole reply.
 - Put another tail of `encoded` behind the bytes of a reply.
-- Put anything between or behind a list that a loop wrote, but words before it.
-- Add to the list in some turns only, or add more than one word. `if` chooses
-  the word: both arms add one. A turn that has added its word cannot `break`:
-  it keeps in a variable what the next turn looks at first.
-- Store, log or call before the list is handed over. Reads are fine.
+- Put anything but words before a list that a loop wrote, or a tail of `encoded`
+  behind it.
+- Ask for the length of a list where turns add different numbers of words, as
+  `encoded [.ofWords out]` does. The loop counts them in a variable.
+- Store, read a word of a reply or start another loop before the list is handed
+  over for the last time. A list in a turn of another loop, and two lists that
+  grow in one turn, are refused too.
+- Hand a list over with other bytes behind it and then with fewer. Those bytes
+  lie there, and no step takes the end back.
+- Return words on a side way while the list is open. `returnBytes` does it.
 - Write a list in a side of an `if` that is no join, where both sides return.
   They are checked as two methods, and what was tested before the `if` is not
   known in them. `join_after = 0` makes a join of it.
