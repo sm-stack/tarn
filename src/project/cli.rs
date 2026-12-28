@@ -51,6 +51,8 @@ Stateful projects only:
 Stateless projects only:
   -j N               Concurrent Lean jobs (default CHECK_JOBS, or one for every 8 GiB of RAM)
   --opt-jobs N       Concurrent layout searches (default the CPUs, up to eight)
+  --trial-memory MB  Memory for each process of a trial with other frames (default
+                     TARN_TRIAL_MEMORY_MB, or 3500). Past it the build goes on without the trial
   --no-cache         Compile without Tarn's caches
   --verify-ir        Check the compiler's own IR at each stage
   --strict-trials    Fail on an internal error in any trial, or on one that was stopped
@@ -240,6 +242,7 @@ pub(super) struct Options {
     pub(super) opt: Option<tx::Goal>,
     pub(super) jobs: Option<usize>,
     pub(super) opt_jobs: Option<usize>,
+    pub(super) trial_memory: Option<usize>,
     pub(super) checker: Option<audit::Checker>,
     pub(super) fuzz: Option<usize>,
     pub(super) trace: bool,
@@ -277,6 +280,11 @@ impl Options {
                 ("build" | "audit", "--no-cache") => std::mem::replace(&mut o.no_cache, true),
                 ("build" | "audit", "-j") => o.jobs.replace(positive(args.next())?).is_some(),
                 ("build" | "audit", "--opt-jobs") => o.opt_jobs.replace(positive(args.next())?).is_some(),
+                ("build", "--trial-memory") => {
+                    let most = args.next().and_then(capacity::megabytes)
+                        .ok_or_else(|| misuse(cmd, "--trial-memory expects a positive number of megabytes"))?;
+                    o.trial_memory.replace(most).is_some()
+                }
                 ("audit", "--checker") => {
                     let name = args.next().unwrap_or_default();
                     let checker = audit::Checker::parse(name).map_err(|e| misuse(cmd, e))?;
@@ -420,6 +428,7 @@ mod tests {
         let o = parse("build --no-verify --runs 7 -j 2 --opt-jobs 3 --allow-oversize").unwrap();
         assert!(o.unproved() && o.allow_oversize && !o.fast);
         assert_eq!((o.runs, o.jobs, o.opt_jobs), (Some(7), Some(2), Some(3)));
+        assert_eq!(parse("build --trial-memory 8000 --proof-only").unwrap().trial_memory, Some(8000));
         let o = parse("test --profile --disasm Main").unwrap();
         assert_eq!((o.profile, o.disasm), (true, Some(Some("Main".into()))));
         assert_eq!(parse("test --disasm --profile").unwrap().disasm, Some(None));
@@ -433,6 +442,9 @@ mod tests {
             ("build --proof-only --runs 3", "exclude"), ("build -j 0", "-j expects a positive"),
             ("build --opt fast", "--opt expects"), ("build --opt", "--opt expects"),
             ("build --opt gas --opt size", "duplicate --opt"), ("build --proof-only --opt gas", "exclude"),
+            ("build --trial-memory", "--trial-memory expects a positive"), ("build --trial-memory 0", "--trial-memory expects a positive"),
+            ("build --trial-memory 8GB", "--trial-memory expects a positive"), ("build --trial-memory -1", "--trial-memory expects a positive"),
+            ("build --trial-memory 1 --trial-memory 2", "duplicate --trial-memory"), ("audit --trial-memory 1", "no option --trial-memory"),
             ("audit --opt size", "no option --opt"),
             ("test --fast", "no option --fast"), ("test --fuzz 0", "--fuzz expects a positive"),
             ("test --disasm", "--disasm is for"), ("test --profile --fuzz 2", "exclude"),

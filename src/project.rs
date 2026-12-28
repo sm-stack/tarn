@@ -77,6 +77,9 @@ struct Project {
     jobs: usize,
     #[serde(skip)]
     opt_jobs: usize,
+    /// In MB, for each process of a trial that a build can do without.
+    #[serde(skip)]
+    trial_memory: usize,
     #[serde(skip)]
     no_cache: bool,
     #[serde(skip)]
@@ -128,11 +131,6 @@ fn lean_name(name: &str) -> bool {
             && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '\'')
     })
 }
-
-/// The memory in MB that a process may take to read the source for a trial
-/// that the build can do without: with frames expanded or shared, or with a set
-/// of them that the manifest did not ask for, which it may take to prove too.
-const TRIAL_MB: usize = 3500;
 
 fn export_offset() -> usize {
     include_str!("project/Export.lean").lines().position(|l| l == "@MAIN@").unwrap()
@@ -873,9 +871,9 @@ roots = {roots}
             let beats = format!("-DmaxHeartbeats={MAX_HEARTBEATS}");
             // Lean holds itself to `-M` in its kernel alone, and there only
             // from time to time. So it is watched as well.
-            let most = TRIAL_MB.to_string();
+            let most = self.trial_memory.to_string();
             let args = ["-M", &most, "-Dweak.tarn.projectSites=true", "-DmaxRecDepth=65536", &beats, &file];
-            capacity::within(TRIAL_MB, || -> Result<()> {
+            capacity::within(self.trial_memory, || -> Result<()> {
                 if plan.rival {
                     let path = env::join_paths(origin::search_path(Path::new("."), "LEAN_PATH")?)?;
                     run_command(Command::new("lean").env("LEAN_PATH", path).args(args)).map(drop)
@@ -1168,6 +1166,7 @@ fn execute(args: &[String]) -> Result<()> {
     if o.opt.is_some() {
         return Err(cli::misuse(cmd, "--opt is for stateful projects (kind = \"tx\" in Tarn.toml)"));
     }
+    let trial_memory = capacity::trial(o.trial_memory, env::var_os(capacity::VARIABLE).as_deref())?;
     // Read before the project is opened, which may build the library.
     let mut supplied = o.words.iter().map(|arg| audit::input(arg)).collect::<Result<Vec<_>>>()?.into_iter();
     let mut p = Project::open()?;
@@ -1180,6 +1179,7 @@ fn execute(args: &[String]) -> Result<()> {
         .unwrap_or_else(|| auto_jobs(cpus(), host_ram_bytes()))
         .max(1);
     p.opt_jobs = o.opt_jobs.unwrap_or_else(|| cpus().min(8));
+    p.trial_memory = trial_memory;
     if matches!(cmd, "build" | "test") {
         p.workers = worker::Pool::discover(&p)?;
     }
