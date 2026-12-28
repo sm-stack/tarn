@@ -3,15 +3,17 @@
 //! loaded and as the kernel makes it, with all that the kernel keeps of the
 //! largest proofs on top. Here Main goes that way, with everything it imports.
 //! Each module after it is replayed in a process of its own over what was
-//! replayed before, in the order of the imports.
+//! replayed before, in the order of the imports, and so is one below Main with
+//! a proof that the first replay leaves out.
 //!
 //! That says as much as one replay does if a later process finds what an
 //! earlier one checked. The probe rules out what a replay does not compare
-//! (`Apart.lean`), `alone` what it could read in place of a module, and the
-//! objects have to be the same before the first process and after the last.
-//! Where one of these does not hold, one replay goes over all.
+//! (`Apart.lean`), and `alone` what it could read in place of a module. Where
+//! one of these does not hold, one replay goes over all. Either way the objects
+//! have to be the same before the probe and after the last process (`Seal`).
 use super::*;
 use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
 
 /// What `leanchecker` would replay other than the object that an import loads:
 /// it takes a part beside the object whether that says it has one or not, and
@@ -20,7 +22,7 @@ fn alone(object: &Path) -> bool {
     !object.with_extension("").is_dir() && ["olean.server", "olean.private"].iter().all(|part| !object.with_extension(part).exists())
 }
 
-/// The modules after Main, or why there is one replay for all.
+/// The modules to replay after Main, or why there is one replay for all.
 fn rest(report: &str) -> Result<std::result::Result<Vec<String>, String>> {
     let said = report.lines().find_map(|line| line.strip_prefix("Tx replay ")).ok_or("the probe did not say what to replay")?;
     if let Some(why) = said.strip_prefix("as one: ") {
@@ -36,11 +38,50 @@ fn rest(report: &str) -> Result<std::result::Result<Vec<String>, String>> {
     Ok(Ok(modules.into_iter().map(|(name, _)| name).collect()))
 }
 
-/// The objects of all modules that are not the toolchain's, and their hash.
-fn sealed(report: &str) -> Result<Vec<(PathBuf, String)>> {
-    let line = report.lines().find_map(|line| line.strip_prefix("Tx imports Statements ")).ok_or("missing Statements import closure")?;
-    let modules: Vec<(String, PathBuf)> = serde_json::from_str(line)?;
-    let parts = modules.iter().flat_map(|(_, object)| ["olean", "olean.server", "olean.private"].map(|part| object.with_extension(part)));
+/// The objects of modules that are not the toolchain's, and what was in each
+/// file of theirs before the probe read it.
+pub(super) struct Seal {
+    objects: Vec<PathBuf>,
+    parts: BTreeMap<PathBuf, String>,
+}
+
+impl Seal {
+    /// Of the `modules` of the project here and of the Tarn package `library`,
+    /// after they were built.
+    pub(super) fn of(modules: &[String], library: &Path) -> Result<Self> {
+        let (here, library) = (env::current_dir()?, library.canonicalize()?);
+        let object = |name: &String| {
+            let package = if name.split('.').next() == Some("Tarn") { &library } else { &here };
+            package.join(".lake/build/lib/lean").join(format!("{}.olean", name.replace('.', "/")))
+        };
+        Self::new(modules.iter().map(object).collect())
+    }
+
+    fn new(objects: Vec<PathBuf>) -> Result<Self> {
+        Ok(Self { parts: hashes(&objects)?, objects })
+    }
+
+    /// Whether these are all the objects that the probe loaded below Statements.
+    fn covers(&self, report: &str) -> Result<()> {
+        let line = report.lines().find_map(|line| line.strip_prefix("Tx imports Statements ")).ok_or("missing Statements import closure")?;
+        let modules: Vec<(String, PathBuf)> = serde_json::from_str(line)?;
+        match modules.iter().find(|(_, object)| !self.parts.contains_key(object)) {
+            Some((name, _)) => Err(format!("{name} was loaded, and the imports of the sources do not lead to it. Remove .lake/build and run the audit again").into()),
+            None => Ok(()),
+        }
+    }
+
+    fn holds(&self) -> Result<()> {
+        if hashes(&self.objects)? != self.parts {
+            return Err("a compiled module changed during the audit. Run it again with nothing else building here".into());
+        }
+        Ok(())
+    }
+}
+
+/// The SHA-256 of each file that the `objects` have.
+fn hashes(objects: &[PathBuf]) -> Result<BTreeMap<PathBuf, String>> {
+    let parts = objects.iter().flat_map(|object| ["olean", "olean.server", "olean.private"].map(|part| object.with_extension(part)));
     parts.filter(|path| path.exists()).map(|path| {
         let mut hash = Sha256::new();
         std::io::copy(&mut fs::File::open(&path)?, &mut hash)?;
@@ -49,45 +90,49 @@ fn sealed(report: &str) -> Result<Vec<(PathBuf, String)>> {
 }
 
 /// Run `check` for `leanchecker`'s arguments of each process in turn.
-fn each(report: &str, mut check: impl FnMut(&[&str]) -> Result<()>) -> Result<()> {
-    let modules = match rest(report)? {
-        Ok(modules) => modules,
+fn each(report: &str, seal: &Seal, mut check: impl FnMut(&[&str]) -> Result<()>) -> Result<()> {
+    seal.covers(report)?;
+    match rest(report)? {
+        Ok(modules) => {
+            check(&["--fresh", "Main"])?;
+            for module in &modules {
+                check(&[module])?;
+            }
+        }
         Err(why) => {
             eprintln!("In one process, since {why}.");
-            return check(&["--fresh", "Statements"]);
+            check(&["--fresh", "Statements"])?;
         }
-    };
-    let before = sealed(report)?;
-    check(&["--fresh", "Main"])?;
-    for module in &modules {
-        check(&[module])?;
     }
-    if sealed(report)? != before {
-        return Err("a compiled module changed while the proofs were replayed. Run the audit again with nothing else building here".into());
-    }
-    Ok(())
+    seal.holds()
 }
 
-/// Replay what the probe of Statements reported.
-pub(super) fn every(report: &str) -> Result<()> {
-    each(report, |args| lake(&[&["env", "leanchecker"], args].concat()))
+/// Replay what the probe of Statements reported, over the objects of `seal`.
+pub(super) fn every(report: &str, seal: &Seal) -> Result<()> {
+    each(report, seal, |args| lake(&[&["env", "leanchecker"], args].concat()))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    const MODULES: [&str; 3] = ["Main", "Witness", "Statements"];
+
     /// A project of Main, Witness and Statements, and what the probe says of it.
     fn project(dir: &Path) -> String {
         let object = |name: &str| dir.join(format!("{name}.olean"));
         let said = |names: &[&str]| serde_json::to_string(&names.iter().map(|n| (n, object(n))).collect::<Vec<_>>()).unwrap();
-        for name in ["Main", "Witness", "Statements"] { fs::write(object(name), name).unwrap(); }
-        format!("Tx imports Statements {}\nTx replay {}\n", said(&["Main", "Witness", "Statements"]), said(&["Witness", "Statements"]))
+        for name in MODULES { fs::write(object(name), name).unwrap(); }
+        format!("Tx imports Statements {}\nTx replay {}\n", said(&MODULES), said(&MODULES[1..]))
     }
 
-    fn run(report: &str, mut then: impl FnMut(&str)) -> (Vec<String>, Result<()>) {
+    fn seal(dir: &Path, modules: &[&str]) -> Seal {
+        Seal::new(modules.iter().map(|name| dir.join(format!("{name}.olean"))).collect()).unwrap()
+    }
+
+    fn run(report: &str, seal: &Seal, mut then: impl FnMut(&str)) -> (Vec<String>, Result<()>) {
         let mut ran = vec![];
-        let result = each(report, |args| {
+        let result = each(report, seal, |args| {
             ran.push(args.join(" "));
             then(args[args.len() - 1]);
             Ok(())
@@ -100,21 +145,43 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let report = project(tmp.path());
 
-        let (ran, result) = run(&report, |_| ());
+        let (ran, result) = run(&report, &seal(tmp.path(), &MODULES), |_| ());
 
         result.unwrap();
         assert_eq!(ran, ["--fresh Main", "Witness", "Statements"]);
     }
 
+    /// The hashes are those from before the probe: what it read has to be what
+    /// is replayed, by modules and at once.
     #[test]
-    fn an_object_that_changes_in_between_is_refused() {
+    fn an_object_that_changes_after_the_seal_is_refused() {
+        for at_once in [false, true] {
+            for (file, during) in [("Main.olean", true), ("Main.olean", false), ("Statements.olean.private", true)] {
+                // Arrange
+                let tmp = tempfile::tempdir().unwrap();
+                let mut report = project(tmp.path());
+                if at_once { report = report.replace("Tx replay [", "Tx replay as one: ["); }
+                let seal = seal(tmp.path(), &MODULES);
+                let change = || fs::write(tmp.path().join(file), "other").unwrap();
+
+                // Act: the probe is over, or the last process is about to end.
+                if !during { change() }
+                let (_, result) = run(&report, &seal, |module| if during && module == "Statements" { change() });
+
+                // Assert
+                assert!(result.unwrap_err().to_string().contains("changed during the audit"), "{file} {during} {at_once}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_loaded_module_without_a_hash_is_refused() {
         let tmp = tempfile::tempdir().unwrap();
         let report = project(tmp.path());
 
-        // Main was replayed, and Statements finds another.
-        let (_, result) = run(&report, |module| if module == "Witness" { fs::write(tmp.path().join("Main.olean"), "other").unwrap() });
+        let (ran, result) = run(&report, &seal(tmp.path(), &["Main", "Statements"]), |_| ());
 
-        assert!(result.unwrap_err().to_string().contains("changed while"));
+        assert!(result.unwrap_err().to_string().contains("Witness was loaded") && ran.is_empty());
     }
 
     #[test]
@@ -126,19 +193,25 @@ mod tests {
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             fs::write(path, "").unwrap();
 
-            let (ran, result) = run(&report, |_| ());
+            let (ran, result) = run(&report, &seal(tmp.path(), &MODULES), |_| ());
 
             result.unwrap();
             assert_eq!(ran, ["--fresh Statements"], "{beside}");
         }
-        let (ran, _) = run("Tx replay as one: the kernel makes another T than Main has\n", |_| ());
+        let tmp = tempfile::tempdir().unwrap();
+        let report = project(tmp.path()).replace("Tx replay [", "Tx replay as one: the kernel makes another T than Main has [");
+        let (ran, _) = run(&report, &seal(tmp.path(), &MODULES), |_| ());
         assert_eq!(ran, ["--fresh Statements"]);
     }
 
     #[test]
     fn a_report_without_the_modules_is_an_error() {
-        for report in ["", "Tx replay []\n", "Tx replay [[\"Witness\",\"/w.olean\"]]\n"] {
-            let (ran, result) = run(report, |_| ());
+        let tmp = tempfile::tempdir().unwrap();
+        let whole = project(tmp.path());
+        let imports = whole.lines().next().unwrap();
+        for replay in ["", "Tx replay []\n", "Tx replay [[\"Witness\",\"/w.olean\"]]\n"] {
+            let report = &format!("{imports}\n{replay}");
+            let (ran, result) = run(report, &seal(tmp.path(), &MODULES), |_| ());
 
             assert!(result.is_err() && ran.is_empty(), "{report}");
         }
@@ -149,7 +222,8 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let mut ran = 0;
 
-        let result = each(&project(tmp.path()), |args| { ran += 1; if args == ["Witness"] { Err("no".into()) } else { Ok(()) } });
+        let report = project(tmp.path());
+        let result = each(&report, &seal(tmp.path(), &MODULES), |args| { ran += 1; if args == ["Witness"] { Err("no".into()) } else { Ok(()) } });
 
         assert!(result.is_err());
         assert_eq!(ran, 2);

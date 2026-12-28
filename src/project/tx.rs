@@ -258,7 +258,15 @@ fn block_names(statements: &str, entry: &str, blocks: usize) -> Option<String> {
 /// Build `modules` and run one step of TxProbe.lean on them, in one Lean
 /// process that imports nothing of the project itself.
 pub(super) fn probe(modules: &[&str], step: &str) -> Result<String> {
-    script("TxProbe.lean", &lib(), &[&["+Tarn.Tx.Dispatch"], modules].concat(), step)
+    probe_after(modules, step, || Ok(())).map(|(report, ())| report)
+}
+
+/// As `probe`, with `between` after the build and before Lean loads what it
+/// built.
+pub(super) fn probe_after<T>(modules: &[&str], step: &str, between: impl FnOnce() -> Result<T>) -> Result<(String, T)> {
+    built(&[&["+Tarn.Tx.Dispatch"], modules].concat())?;
+    let first = between()?;
+    Ok((run_step("TxProbe.lean", &lib(), step)?, first))
 }
 
 fn lib() -> String {
@@ -277,8 +285,16 @@ fn stepped(lib: &str, step: &str) -> String {
 
 /// Builds `modules`, then runs `step` after the Lean source `lib`.
 pub(super) fn script(name: &str, lib: &str, modules: &[&str], step: &str) -> Result<String> {
+    built(modules)?;
+    run_step(name, lib, step)
+}
+
+fn built(modules: &[&str]) -> Result<()> {
     progress::lake_build(modules)?;
-    origin::check_own(modules.iter().map(|m| m.trim_start_matches('+')).filter(|m| !m.starts_with("Tarn.")))?;
+    origin::check_own(modules.iter().map(|m| m.trim_start_matches('+')).filter(|m| !m.starts_with("Tarn.")))
+}
+
+fn run_step(name: &str, lib: &str, step: &str) -> Result<String> {
     let path = format!(".lake/{name}");
     write_changed(&path, &stepped(lib, step))?;
     let out = run_command(lake_command().args(["env", "lean", &path]))?;
