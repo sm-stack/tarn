@@ -359,7 +359,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Place",
-        "eb4deb79b26f602bf8699bf5291c447e0ec2fbd09957b0564535ea49cd614594",
+        "9c3f757735964e32d70f8c60062e3431acb2ea18b57dd31743f522c8a7a60d78",
         Plain,
     ),
     (
