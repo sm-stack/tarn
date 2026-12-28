@@ -107,8 +107,6 @@ private def buildMethod (id : Ident) (raw : Bool) : CommandElabM (Name × Term) 
       | none => `($app $taken*)
   if result.isAppOf ``View then app ← `(View.toTx $app)
   if result.isAppOf ``Query then app ← `(Query.toTx $app)
-  for whole in places.reverse, i in [0:places.size] do
-    app ← `(View.toTx $whole >>= fun $(mkIdent (.mkSimple s!"place{places.size-i}")) => $app)
   let value := result.appArg!
   let given := "(" ++ String.intercalate "," outs.toList ++ ")"
   let x := mkIdent `x
@@ -124,6 +122,8 @@ private def buildMethod (id : Ident) (raw : Bool) : CommandElabM (Name × Term) 
     app ← `(quiet $app)
   else unless ← liftTermElabM <| isDefEq value (toTypeExpr (List Nat)) do
     throwErrorAt id "a method returns Unit, one word of the ABI or a List Nat with a word for each result, not {value}"
+  for whole in places.reverse, i in [0:places.size] do
+    app ← `(View.toTx $whole >>= fun $(mkIdent (.mkSimple s!"place{places.size-i}")) => $app)
   return (n, ← `(method $(quote sel) $(quote pay) [$params,*] (fun $xs => $app)))
 
 -- A receive or fallback handler. Only a fallback may lack `payable`.
