@@ -43,8 +43,10 @@ above the first `[build]`, `[[profile]]`, or `[[test]]` section.
 
 The 29 [library pins](/verification/auditing#library-pins) are built into
 Tarn. Projects migrating from v0.1.0-beta.1 should remove the old expanded
-statement digest from their manifest. Use `tarn audit --summary` to check the ABI
-routing table against your intended interface.
+statement digest and the `inline` key of `[build]` from their manifest: every
+build but a `--fast` one tries to expand frames and does so where that is
+cheaper. Use `tarn audit --summary` to check the ABI routing table against your
+intended interface.
 
 ## `[[profile]]` (profile-guided optimization)
 
@@ -83,7 +85,6 @@ or `fn`/`selector` + `args` + `returns`/`revert`) for lightweight built-in
 | Field | Values | Meaning |
 | --- | --- | --- |
 | `frames` | `"auto"`, list of names, `[]` | Helpers kept as shared frames (`[]` relies on `@[internal]` alone) |
-| `inline` | `"auto"`, `"never"` | Controls whether the optimizer may inline frames |
 | `split` | `"auto"`, `"never"` | Controls splitting large contracts across pinned satellites |
 | `max_contracts` | integer | Upper bound on contracts in a bundle, including Main |
 | `max_module_bytes` | integer | Per-module byte cap (at most 24,576) |
@@ -94,9 +95,6 @@ With `frames = "auto"` or no `frames` at all, `tarn build` also tries the helper
 discovers, without those whose calls cost more than their bytes save. It takes them
 only with a proof and where none of your cases gets dearer, and does not try where a
 method has no case. A list, `[]` too, turns that off.
-
-Leave `inline` out unless you want a fixed layout: `"never"` keeps the search from
-trying to expand a frame where that is cheaper.
 
 Writing `split = "auto"` enables `frames = "auto"` when `frames` is omitted.
 `external_rom` requires a single main runtime without satellites.

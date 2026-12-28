@@ -1630,7 +1630,6 @@ impl Project {
             return Ok(None);
         }
         let library = (!self.no_cache).then(|| cache::Key::library(self)).transpose()?;
-        let auto_inline = !fast && self.build.auto_inline();
         let mut seeds = vec![("bounded", "--simplify 0".to_owned())];
         let mut limit = most(None);
         while let Some((label, extra)) = seeds.pop() {
@@ -1652,7 +1651,7 @@ impl Project {
             if !self.build.exceeds(&path, &objects)? {
                 break;
             }
-            let partition = split::partition(&path, &objects, self, module, runs, auto_inline, None);
+            let partition = split::partition(&path, &objects, self, module, runs, !fast, None);
             if let Some(bundle) = stats.record("bounded partition", partition)? {
                 return Ok(Some((bundle, path)));
             }
@@ -1684,7 +1683,6 @@ impl Project {
         let names = fs::read_to_string(format!("{main}.frames"))?;
         let diag = env::var("TARN_OPT_DIAG").as_deref() == Ok("1");
         let trace = env::var_os("TARN_BUILD_TRACE").is_some();
-        let auto_inline = !fast && self.build.auto_inline();
 
         // Low-level compilation may exit on a layout failure. Run each
         // search independently and retain the complete winning proof input.
@@ -2115,15 +2113,13 @@ impl Project {
             if eligible {
                 let mut plans = vec![vec![]];
                 let mut stream = None;
-                if auto_inline {
-                    if let (Some(c), Some(profile)) =
-                        (cascade.first().or(best.first()), sample.as_ref())
-                    {
-                        if c.path.with_extension("plan").exists() {
-                            let (ordinary, suffix) = backend_trials(c, &graph, profile, &workload, trace)?;
-                            plans.extend(ordinary);
-                            stream = suffix;
-                        }
+                if let (Some(c), Some(profile)) =
+                    (cascade.first().or(best.first()), sample.as_ref())
+                {
+                    if c.path.with_extension("plan").exists() {
+                        let (ordinary, suffix) = backend_trials(c, &graph, profile, &workload, trace)?;
+                        plans.extend(ordinary);
+                        stream = suffix;
                     }
                 }
                 // Probe a single site before growing the set. A loss larger
@@ -2257,7 +2253,7 @@ impl Project {
                     consider(cascade, candidate);
                 }
             }
-            if module == main && auto_inline && (!backend || names.is_empty()) {
+            if module == main && !fast && (!backend || names.is_empty()) {
                 // The expanded form competes first. With no explicit frames,
                 // try sharing repeated local arithmetic in a second export.
                 let budget = INLINE_LIMIT.saturating_sub(baseline.unwrap_or(INLINE_LIMIT));
@@ -2331,7 +2327,7 @@ impl Project {
                     let path = emit(true)?;
                     let objects = fs::read(path.with_extension("obj"))?;
                     let bundle =
-                        split::partition(&path, &objects, self, main, runs, auto_inline, None)
+                        split::partition(&path, &objects, self, main, runs, !fast, None)
                             .map_err(|e| {
                                 let d = classify_trial(&e.to_string());
                                 if d.stage == "workload" { d.wire() } else { d.detail }

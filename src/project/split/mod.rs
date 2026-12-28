@@ -23,10 +23,9 @@ use optimize::{broken, fatal, in_workload, plain, settled, strictly, told, withi
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
-#[derive(Default, Deserialize, PartialEq)]
+#[derive(Deserialize, PartialEq)]
 #[serde(rename_all = "lowercase")]
 enum Mode {
-    #[default]
     Auto,
     Never,
 }
@@ -72,8 +71,6 @@ pub(super) struct Settings {
     pub(super) refine: bool,
     #[serde(default)]
     pub(super) external_rom: bool,
-    #[serde(default)]
-    inline: Mode,
     max_module_bytes: Option<usize>,
     max_proof_weight: Option<usize>,
     max_contracts: Option<usize>,
@@ -87,9 +84,6 @@ impl Settings {
     /// one all the same.
     pub fn open_frames(&self) -> bool {
         !matches!(self.frames.frames, Some(Frames::Names(_)))
-    }
-    pub fn auto_inline(&self) -> bool {
-        self.inline == Mode::Auto
     }
     pub fn can_split(&self) -> bool {
         self.frames.split != Some(Mode::Never) && !self.external_rom

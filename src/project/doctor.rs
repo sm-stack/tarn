@@ -253,8 +253,11 @@ mod tests {
 
     #[test]
     fn a_key_of_earlier_versions_is_refused_by_name() {
-        for line in ["kernel_seconds = 30", "max_heartbeats = 30", "bounded_layout = true", "bounded_layout = false"] {
-            let key = line.split(' ').next().unwrap();
+        for line in [
+            "kernel_seconds = 30", "max_heartbeats = 30", "bounded_layout = true", "bounded_layout = false",
+            "[build]\ninline = 'never'", "[build]\ninline = 'auto'",
+        ] {
+            let key = line.trim_start_matches("[build]\n").split(' ').next().unwrap();
             let Err(e) = Project::parse(&format!("name = 'sum'\n{line}")) else { panic!("{line}") };
             assert!(e.to_string().starts_with(&format!("{key} is no setting any more: remove the line")), "{e}");
         }

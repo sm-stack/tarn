@@ -213,11 +213,6 @@ fn placement_expands_across_bins_up_to_the_contract_budget() {
         .unwrap()
         .validate()
         .is_err());
-    assert!(Settings::default().auto_inline());
-    assert!(!toml::from_str::<Settings>("inline = \"never\"")
-        .unwrap()
-        .auto_inline());
-    assert!(toml::from_str::<Settings>("inline = \"sometimes\"").is_err());
 }
 
 #[test]
