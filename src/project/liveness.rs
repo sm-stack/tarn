@@ -11,7 +11,9 @@ const COMMANDS: [&str; 16] = [
 ];
 
 /// What a claim is made with that a contract which always reverts satisfies.
-const PARTIAL: [&str; 6] = ["OnSuccess", "Refines", "wp", "Preserves", "Leaves", "Locked"];
+const PARTIAL: [&str; 10] = [
+    "OnSuccess", "Refines", "wp", "Preserves", "Leaves", "Locked", "Keeps", "Upholds", "Reverts", "RevertsWith",
+];
 
 /// How a run ends that is neither a revert nor a halt.
 const SUCCESSES: [&str; 3] = [".pure", ".raw", ".destroys"];
@@ -27,7 +29,7 @@ pub(super) fn warn() {
 fn message() -> &'static str {
     "warning: formal/Spec.lean says what a call that succeeds has done, and never that one succeeds.\n  \
      A contract that always reverts satisfies such claims. For each method, add a theorem that a call\n  \
-     under stated conditions returns: `Succeeds P x Q`, or `∃ t, method cd s = .pure out t`."
+     under stated conditions returns: `Tx.Succeeds allowed P x Q`, or `∃ t, method cd s = .pure out t`."
 }
 
 /// Names, symbols and brackets, without comments and literals.
@@ -175,8 +177,9 @@ fn succeeds(ts: &[String], names: &[String]) -> bool {
     let has = |word: &str| ts.iter().any(|t| t == word);
     let either = has("∨") && ts.iter().any(|t| t.ends_with(".reverts"));
     limits_reverts(ts) || ts.iter().enumerate().any(|(i, t)| {
+        let denied = i > 0 && ts[i - 1] == "¬";
         let pure = SUCCESSES.iter().any(|end| t.ends_with(end)) && !either && (i == 0 || !["|", "≠"].contains(&ts[i - 1].as_str()));
-        (pure || names.iter().any(|n| last(t) == n)) && !assumed(ts, i)
+        (pure || !denied && names.iter().any(|n| last(t) == n)) && !assumed(ts, i)
     })
 }
 
@@ -226,6 +229,12 @@ mod tests {
         for spec in [
             "theorem f_ok : OnSuccess P f Q := by simp",
             "theorem f_ok : Refines P f spec := by simp",
+            "theorem f_ok : Tx.OnSuccess .any P f fun cd s out t => out = [1] := by tx_spec",
+            "theorem f_ok : Tx.Keeps I P f := by tx_spec",
+            "theorem f_ok : Upholds ok I dispatch := by simp",
+            "theorem f_ok : Tx.Reverts .any P f := by tx_spec",
+            "theorem f_ok (n : U256) : Tx.RevertsWith .any P (f n) fun _ _ => Denied n := by tx_spec",
+            "theorem f_ok : Tx.OnSuccess .any P f Q := by tx_spec\ntheorem no : ¬ Tx.Succeeds .any P f Q := by simp",
             "theorem f_ok (h : f cd s = .pure out t) : t = s := by cases h",
             "theorem f_ok : ∀ t, f cd s = .pure out t → t = s := by simp",
             "theorem f_ok : Run.wp allowed (f cd s) fun\n  | .returns out t => t = s\n  | .raw .. | .destroys .. => False\n  | .reverts _ | .halts => True := by simp",
@@ -263,6 +272,8 @@ mod tests {
         for live in [
             "theorem live : Succeeds P f Q := by simp",
             "theorem live : RefinesTotal P f spec := by simp",
+            "theorem live (n : U256) : Tx.Succeeds .any (fun cd s => cd.static = false) (f n) fun _ s out t => t = s := by tx_spec",
+            "def Live := Tx.Succeeds .any P f Q\ntheorem live : Live := by tx_spec",
             "theorem live (h : Ready cd s) : ∃ t, f cd s = .pure [1] t ∧ ∀ q, q ≠ 0 → t.slot q = s.slot q := by simp",
             "theorem live : f cd s = .pure out t ↔ Ready cd s := by simp",
             "theorem live : let sent := input cd\n  Runs sent s code (.pure [1] s) := by simp",
