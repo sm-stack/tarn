@@ -1361,23 +1361,25 @@ private theorem assign_ok : ∀ js xs {st st' : Seen} {e e'}, js.length = xs.len
 
 omit ha hb hn hn' in
 theorem loop_same {h h' : Head} {e e' : Kernel.Env} {body body' : Tail → Tail} {rest rest' : Tail} (s : Own)
-    (count : value ga cd e h.count = value gb cd e' h'.count) (init : h.xs.map (value ga cd e) = h'.xs.map (value gb cd e'))
-    (turn : ∀ i ys (k k' : List Nat → Own → Run), i < value ga cd e h.count → (∀ ys s, k ys s = k' ys s) → ∀ s,
-      body (fun e => k (h.js.map e.word)) (h.env e i ys) s = body' (fun e => k' (h'.js.map e.word)) (h'.env e' i ys) s)
-    (last : ∀ ys s, rest (h.env e (value ga cd e h.count) ys) s = rest' (h'.env e' (value ga cd e h.count) ys) s) :
+    (count : value ga cd e h.count = value gb cd e' h'.count) (init : h.xs.map (value ga cd e) = h'.xs.map (value gb cd e')) (quits : h.quits = h'.quits)
+    (turn : ∀ i ys (k k' : Tail), i < value ga cd e h.count →
+      (∀ e e' s, h.js.map e.word = h'.js.map e'.word → k e s = k' e' s) → ∀ s,
+      body k (h.env e i ys) s = body' k' (h'.env e' i ys) s)
+    (last : ∀ i ys s, i ≤ value ga cd e h.count → (h.quits = true ∨ i = value ga cd e h.count) → rest (h.env e i ys) s = rest' (h'.env e' i ys) s) :
     h.eval (value ga cd) body rest e s = h'.eval (value gb cd) body' rest' e' s := by
   unfold Head.eval
   rw [← count,← init]
   generalize value ga cd e h.count = n at turn last
-  suffices ∀ r ys s, r ≤ n → iterate (fun m ys k => body (fun e => k (h.js.map e.word)) (h.env e m ys))
-      (fun ys => rest (h.env e n ys)) n r ys s = iterate (fun m ys k => body' (fun e => k (h'.js.map e.word)) (h'.env e' m ys))
+  suffices ∀ r ys s, r ≤ n → iterate (fun m ys k => body (h.back (fun ys => rest (h.env e m ys)) k) (h.env e m ys))
+      (fun ys => rest (h.env e n ys)) n r ys s = iterate (fun m ys k => body' (h'.back (fun ys => rest' (h'.env e' m ys)) k) (h'.env e' m ys))
       (fun ys => rest' (h'.env e' n ys)) n r ys s from this _ _ _ (Nat.le_refl _)
   intro r
   induction r with
-  | zero => intro ys s _; exact last ys s
+  | zero => intro ys s _; exact last _ ys s (Nat.le_refl _) (.inr rfl)
   | succ r ih =>
     intro ys s le
-    exact turn _ ys _ _ (by omega) (fun ys s => ih ys s (by omega)) s
+    refine turn _ ys _ _ (by omega) (fun a b s js => ?_) s
+    exact Head.back_same quits js (fun q ys => last _ ys s (by omega) (.inl q)) fun ys => ih ys s (by omega)
 
 omit hn hn' hb ha in
 private theorem Fits.has {st : Seen} {A B : Nat → Nat} (h : Fits m st A B) {xs} (e : st.has xs = true) :
@@ -1446,7 +1448,7 @@ theorem loop_matched {js : Goal} {st st1 st2 t : Seen} {h h' : Head} {p q p' q' 
     Matched ga gb m cd js (.loop h p q) st (.loop h' p' q') := by
   intro ex k k' e e' s f ends
   simp only [Match.heads,Bool.and_eq_true,decide_eq_true_eq] at c
-  obtain ⟨⟨⟨⟨⟨hi,hjs,hxs,hcount,out,nd,nd',len,test⟩,has⟩,sc⟩,li⟩,lc⟩ := c
+  obtain ⟨⟨⟨⟨⟨hi,hjs,hxs,hcount,hq',out,nd,nd',len,test⟩,has⟩,sc⟩,li⟩,lc⟩ := c
   have look {st : Seen} {e e'} (n i) (h : Fits m st (value ga cd e) (value gb cd e')) :=
     h.visits (graphs ha hb cd e e') n i
   have env (x ys) (le : x ≤ value ga cd e h.count) :
@@ -1469,24 +1471,27 @@ theorem loop_matched {js : Goal} {st st1 st2 t : Seen} {h h' : Head} {p q p' q' 
     show (if value ga cd (h.env e x ys) h.i < value ga cd (h.env e x ys) h.count then 1 else 0) = _
     rw [vi,vc]
   simp only [Flow.eval]
-  refine loop_same s ?_ ?_ (fun x ys K K' lt same s => ?_) fun ys s => ?_
+  refine loop_same s ?_ ?_ hq'.symm (fun x ys K K' lt same s => ?_) fun x ys s le out => ?_
   · rw [hcount]; exact f.has has _ List.mem_cons_self
   · rw [hxs]; exact (map_same fun x hx => f.has has x (List.mem_cons_of_mem _ hx)).symm
   · have g := known _ _ (look (h.test+1-h.i) h.i (env x ys (Nat.le_of_lt lt)).1)
     refine hp _ _ _ _ _ s (g.know (graphs ha hb cd _ _) 4 true h.test ?_) fun e e' s eq => ?_
     · show value ga cd (h.env e x ys) h.test ≠ 0
       rw [tested x ys (Nat.le_of_lt lt),ite_eq_left lt]; decide
-    · show K _ s = K' _ s
-      rw [show h.js.map e.word = h'.js.map e'.word from eq]; exact same _ s
-  · obtain ⟨g,vi,vc⟩ := env (value ga cd e h.count) ys (Nat.le_refl _)
+    · exact same _ _ s eq
+  · obtain ⟨g,vi,vc⟩ := env x ys le
     have g := known _ _ (look (h.test+1-h.i) h.i g)
+    refine hq _ _ _ _ _ s ?_ ends
+    unfold Match.turn
+    cases q : h.quits
+    case true => exact g
+    obtain rfl := out.resolve_left (by rw [q]; nofun)
     have g := g.know (graphs ha hb cd _ _) 4 false h.test (by
       show value ga cd (h.env e _ ys) h.test = 0
       rw [tested _ ys (Nat.le_refl _),ite_eq_right (Nat.lt_irrefl _)])
-    refine hq _ _ _ _ _ s ?_ ends
-    unfold Match.turn
     dsimp only
-    rw [Bool.not_false,Bool.true_and]
+    rw [Bool.and_false,Bool.not_false,Bool.true_and]
+    show Fits m (cond (_ && _) _ _) _ _
     cases sd : bit (m.know 4 false h.test t).seen h.i &&
         bit (m.know 4 false h.test t).seen h.count
     · exact g

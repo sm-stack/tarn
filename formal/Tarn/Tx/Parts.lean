@@ -416,7 +416,9 @@ def strides (goal : Option CState) (yes : Bool) : Flow → List Nat → CState �
   | .loop h body rest,fs,s => ((l.next w code s).bind fun t => (l.join t).bind fun j =>
       cond (headOk g w h body.binds t j && (body.still || (body.deaf && rest.deaf)))
         ((l.next w code j).bind fun u => (fork g w code u h.test).bind fun x =>
-          cond (checkFrom arms g w l code body (kept g h.ids fs) x.1 (some (turned w h j))) (some (kept g h.ids fs,x.2)) none) none).toList
+          cond ((h.flag.isNone || unbound w h.js body.binds x.2) &&
+              checkIn arms g w l code body (kept g h.ids fs) x.1 (some (turned w h j)) (h.flag.map (·,x.2)))
+            (some (kept g h.ids fs,x.2)) none) none).toList
   | .alias y j _,fs,s =>
     ((rename g w s y j) ++ (l.next w code s).toList.flatMap fun t => rename g w t y j).map fun t => (kept g [j] fs,t)
   | .built base start b xs o p,fs,s =>
@@ -515,25 +517,28 @@ theorem strides_ok {goal yes} : ∀ {p : Flow} {fs s x}, x ∈ strides arms g w 
     obtain ⟨⟨u,v⟩,hf,h⟩ := Option.bind_eq_some_iff.mp (one h)
     obtain ⟨t,hs,hf⟩ := Option.bind_eq_some_iff.mp hf
     obtain ⟨hr,rfl⟩ := ends h
-    simp only [checkFrom,hs,hf,Option.any_some,hr,Bool.true_and]
+    simp only [checkFrom,checkIn,hs,hf,Option.any_some,hr,Bool.true_and]
     exact next
   | choose i a b =>
     obtain ⟨⟨u,v⟩,hf,h⟩ := Option.bind_eq_some_iff.mp (one h)
     obtain ⟨t,hs,hf⟩ := Option.bind_eq_some_iff.mp hf
     cases yes
     · obtain ⟨ha,rfl⟩ := ends h
-      simp only [checkFrom,hs,hf,Option.any_some,ha,Bool.true_and]
+      unfold checkFrom at ha
+      simp only [checkFrom,checkIn,hs,hf,Option.any_some,ha,Bool.true_and]
       exact next
     · obtain ⟨hb,rfl⟩ := ends h
-      simp only [checkFrom,hs,hf,Option.any_some,hb,Bool.and_true]
+      unfold checkFrom at hb
+      simp only [checkFrom,checkIn,hs,hf,Option.any_some,hb,Bool.and_true]
       exact next
   | branch i a b p =>
     obtain ⟨t,hs,h⟩ := Option.bind_eq_some_iff.mp (one h)
     obtain ⟨⟨u,v⟩,hf,h⟩ := Option.bind_eq_some_iff.mp h
     obtain ⟨j,hj,h⟩ := Option.bind_eq_some_iff.mp h
     obtain ⟨ok,rfl⟩ := ends h
+    unfold checkFrom at ok
     simp only [Bool.and_eq_true] at ok
-    simp only [checkFrom,hs,hf,hj,Option.any_some,ok.1.1,ok.1.2,ok.2,Bool.true_and]
+    simp only [checkFrom,checkIn,hs,hf,hj,Option.any_some,ok.1.1,ok.1.2,ok.2,Bool.true_and]
     exact next
   | loop h' body rest =>
     obtain ⟨t,hs,h⟩ := Option.bind_eq_some_iff.mp (one h)
@@ -543,24 +548,25 @@ theorem strides_ok {goal yes} : ∀ {p : Flow} {fs s x}, x ∈ strides arms g w 
     obtain ⟨u,hu,h⟩ := Option.bind_eq_some_iff.mp h
     obtain ⟨⟨a,b⟩,hf,h⟩ := Option.bind_eq_some_iff.mp h
     obtain ⟨hb,rfl⟩ := ends h
-    simp only [checkFrom,hs,hj,hu,hf,Option.any_some,ok,hb,Bool.true_and]
+    obtain ⟨free,hb⟩ := Bool.and_eq_true_iff.mp hb
+    simp only [checkFrom,checkIn,hs,hj,hu,hf,Option.any_some,ok,free,hb,Bool.true_and]
     exact next
   | alias y j p =>
     obtain ⟨t,mem,rfl⟩ := List.mem_map.mp h
-    simp only [checkFrom,Bool.or_eq_true,List.any_eq_true,Option.any_eq_true]
+    simp only [checkFrom,checkIn,Bool.or_eq_true,List.any_eq_true,Option.any_eq_true]
     rcases List.mem_append.mp mem with mem | mem
     · exact .inl ⟨t,mem,next⟩
     · obtain ⟨u,hu,mem⟩ := List.mem_flatMap.mp mem
       exact .inr ⟨u,one hu,t,mem,next⟩
   | built base start b xs o p =>
     obtain ⟨_,ok⟩ := List.mem_filter.mp h
-    simp only [checkFrom,Bool.and_eq_true] at ok ⊢
+    simp only [checkFrom,checkIn,Bool.and_eq_true] at ok ⊢
     refine ⟨ok.1,builtOk_mono (fun fs r eq => ?_) ok.2⟩
     cases of_decide_eq_true eq
     exact next
   | read | write | log | arg | recover | ask | create | look | code | reply =>
     obtain ⟨t,ht,rfl⟩ := Option.map_eq_some_iff.mp (one h)
-    simp only [checkFrom,ht,Option.any_some]
+    simp only [checkFrom,checkIn,ht,Option.any_some]
     exact next
   | _ => cases h
 
@@ -605,7 +611,7 @@ theorem meets_ok {goal} {p : Flow} {fs s} {x y z : Spot} (h : meets g w l code p
   obtain ⟨u,hf,hj⟩ := Option.bind_eq_some_iff.mp hf
   obtain ⟨j,hj,eq⟩ := Option.map_eq_some_iff.mp hj
   cases eq
-  simp only [checkFrom,hs,hf,hj,hx,hy,hz,Option.any_some,Bool.and_eq_true]
+  simp only [checkFrom,checkIn,hs,hf,hj,hx,hy,hz,Option.any_some,Bool.and_eq_true]
   exact ⟨ok,⟨yes,no⟩,rest⟩
 
 /-- The steps lead to `x`, and the check goes on from there. -/
@@ -626,7 +632,7 @@ theorem forked_ok {goal} {p : Flow} {fs s} {x y : Spot} (h : forked g w l code p
   cases p <;> try cases h
   obtain ⟨hf,hx,hy⟩ := of_decide_eq_true h
   obtain ⟨t,hs,hf⟩ := Option.bind_eq_some_iff.mp hf
-  simp only [checkFrom,hs,hf,hx,hy,Option.any_some,Bool.and_eq_true]
+  simp only [checkFrom,checkIn,hs,hf,hx,hy,Option.any_some,Bool.and_eq_true]
   exact ⟨yes,no⟩
 
 /-! ### Where to cut
@@ -688,19 +694,21 @@ def Layout.length (l : Layout) (w : Witness) (code : List Nat) : Nat → CState 
     | some b => b.steps + ((advance w.graph code s b).bind fun t =>
         if l.sites.get t.pc == some 0 then (hop code t).map (l.length w code n) else none).getD 0
 
-/-- Find the parts of a check that holds, each of `most` instructions. -/
+/-- Find the parts of a check that holds, each of `most` instructions. In a
+    turn that can leave its loop `past` is as in `checkIn`. Such a turn is one
+    part, and what this finds of it is only what it costs. -/
 partial def Found.of (most : Nat) (arms : List Arm) (g : Nodes) (w : Witness) (l : Layout) (code : List Nat) (goal : Option CState)
-    (p : Flow) (fs : List Nat) (s : CState) : Option Found := do
+    (p : Flow) (fs : List Nat) (s : CState) (past : Option (Nat × CState) := none) : Option Found := do
   let span := l.length w code hops
   let own := 2 + span s
   let on (beside : Nat) := (strides arms g w l code goal true p fs s).firstM fun x =>
-    (Found.of most arms g w l code goal (p.onto true) x.1 x.2).map (·.before true (own+beside) x most)
+    (Found.of most arms g w l code goal (p.onto true) x.1 x.2 past).map (·.before true (own+beside) x most)
   match p with
   | .choose i a b =>
     let (u,v) ← (l.next w code s).bind (DAG.fork g w code · i)
     let (x,y) := ((learn (bare g) 16 true i fs,u),(learn (bare g) 16 false i fs,v))
-    let c ← Found.of most arms g w l code goal a x.1 x.2
-    let d ← Found.of most arms g w l code goal b y.1 y.2
+    let c ← Found.of most arms g w l code goal a x.1 x.2 past
+    let d ← Found.of most arms g w l code goal b y.1 y.2 past
     let beside (c : Found) := match c.parts with
       | .whole => own + c.cost ≤ most
       | _ => false
@@ -715,20 +723,20 @@ partial def Found.of (most : Nat) (arms : List Arm) (g : Nodes) (w : Witness) (l
     let d ← Found.of most arms g w l code (some j) b (learn (bare g) 16 false i fs) v
     if own + c.total + d.total ≤ most then return ← on (c.total+d.total)
     let rest := (kept g (a.binds ++ b.binds) fs,j)
-    let e ← Found.of most arms g w l code goal (p.onto true) rest.1 j
+    let e ← Found.of most arms g w l code goal (p.onto true) rest.1 j past
     return ⟨own,own+c.total+d.total+e.total,.meet (learn (bare g) 16 true i fs,u) (learn (bare g) 16 false i fs,v) rest
       c.parts d.parts e.parts⟩
   | .loop h body _ =>
     let t ← l.next w code s
     let j ← l.join t
     let u ← l.next w code j
-    let (a,_) ← DAG.fork g w code u h.test
-    on (span j + (← Found.of most arms g w l code (some (turned w h j)) body (kept g h.ids fs) a).total)
+    let (a,b) ← DAG.fork g w code u h.test
+    on (span j + (← Found.of most arms g w l code (some (turned w h j)) body (kept g h.ids fs) a (h.flag.map (·,b))).total)
   | .require .. | .read .. | .write .. | .log .. | .arg .. | .recover .. | .ask .. | .look .. | .create .. | .code ..
   | .reply .. | .alias .. => on 0
   | .built _ _ _ _ (.log _) _ | .built _ _ _ _ (.hash _) _ | .built _ _ _ _ (.ask _ _) _ => on 0
-  | .method q => if checkFrom arms g w l code p fs s goal then some ⟨4+q.steps/4,4+q.steps/4,.whole⟩ else none
-  | _ => if checkFrom arms g w l code p fs s goal then some ⟨own,own,.whole⟩ else none
+  | .method q => if checkIn arms g w l code p fs s goal past then some ⟨4+q.steps/4,4+q.steps/4,.whole⟩ else none
+  | _ => if checkIn arms g w l code p fs s goal past then some ⟨own,own,.whole⟩ else none
 
 /-! ### Where to cut `follow`
 

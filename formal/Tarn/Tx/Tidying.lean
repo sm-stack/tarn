@@ -197,7 +197,7 @@ def _root_.Tarn.Tx.DAG.Grow.map (f : Nat → Nat) : Grow → Grow
   | .raw o n s p => .raw (f o) (f n) (f s) (p.map f)
   | .part n x y s p => .part n (f x) (f y) (f s) (p.map f)
   | .reply full n l s p => .reply full (f n) (f l) (f s) (p.map f)
-  | .loop h a l b p => .loop ⟨f h.i,f h.start,f h.test,f h.up,f h.count,h.js.map f,h.xs.map f⟩ (f a) (l.map f) (b.map f) (p.map f)
+  | .loop h a l b p => .loop ⟨f h.i,f h.start,f h.test,f h.up,f h.count,h.js.map f,h.xs.map f,h.quits⟩ (f a) (l.map f) (b.map f) (p.map f)
   | .next js ys => .next (js.map f) (ys.map f)
   | .leave js ys => .leave (js.map f) (ys.map f)
   | .built i n b l o p => .built (f i) n (b.map f) (l.map f) (o.map f) (p.map f)
@@ -228,7 +228,7 @@ def Flow.map (f : Nat → Nat) : Flow → Flow
   | .destroys x => .destroys (f x)
   | .reply off j p => .reply (f off) (f j) (Flow.map f p)
   | .relay ok => .relay ok
-  | .loop h a b => .loop ⟨f h.i,f h.start,f h.test,f h.up,f h.count,h.js.map f,h.xs.map f⟩ (Flow.map f a) (Flow.map f b)
+  | .loop h a b => .loop ⟨f h.i,f h.start,f h.test,f h.up,f h.count,h.js.map f,h.xs.map f,h.quits⟩ (Flow.map f a) (Flow.map f b)
   | .next js ys => .next (js.map f) (ys.map f)
   | .alias y j p => .alias (f y) (f j) (Flow.map f p)
   | .built b i s l o p => .built b (f i) (s.map f) (l.map f) (o.map f) (Flow.map f p)
@@ -505,7 +505,7 @@ private partial def walk (c : Ctx) (n : Nat) : Flow → Path → Walk (Flow × P
       let w ← get
       p := {p with st := w.m.visits (h.test+1-h.i) h.i p.st}
       let hi := i
-      let h' : Head := ⟨w.m.at_ h.i,w.m.at_ h.start,w.m.at_ h.test,w.m.at_ h.up,count,h.js.map w.m.at_,xs⟩
+      let h' : Head := ⟨w.m.at_ h.i,w.m.at_ h.start,w.m.at_ h.test,w.m.at_ h.up,count,h.js.map w.m.at_,xs,h.quits⟩
       let (a,pa) ← walk c n a {p with st := w.m.know 4 true h.test p.st}
       let m := (← get).m
       let st := m.know 4 false h.test p.st

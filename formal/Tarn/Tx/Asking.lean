@@ -254,14 +254,14 @@ private theorem loop_moved (r : f.rises 0 0 = true) {v v' : Kernel.Env → Nat �
     (fin : ∀ e e' s, Agree f e.word e'.word → rest e s = rest' e' s)
     {e e' : Kernel.Env} (he : Agree f e.word e'.word) (s : Own) :
     h.eval v body rest e s =
-      Head.eval ⟨f.at_ h.i,start,test,up,f.at_ h.count,h.js.map f.at_,h.xs.map f.at_⟩ v' body' rest' e' s := by
+      Head.eval ⟨f.at_ h.i,start,test,up,f.at_ h.count,h.js.map f.at_,h.xs.map f.at_,h.quits⟩ v' body' rest' e' s := by
   obtain ⟨one,more⟩ := has_cons hi
   obtain ⟨two,js⟩ := has_cons more
   have now := values e e' he
   unfold Head.eval
   rw [map_same (now.has hx),← now.has two _ List.mem_cons_self]
   have env (i ys) := (he.bind r one i).carry r h.js ys js
-  suffices ∀ n ys s, iterate (fun m ys k => body (fun e' => k (h.js.map e'.word)) (h.env e m ys))
+  suffices ∀ n ys s, iterate (fun m ys k => body (h.back (fun ys => rest (h.env e m ys)) k) (h.env e m ys))
       (fun ys => rest (h.env e (v e h.count) ys)) (v e h.count) n ys s = _ from this _ _ s
   intro n
   induction n with
@@ -269,9 +269,7 @@ private theorem loop_moved (r : f.rises 0 0 = true) {v v' : Kernel.Env → Nat �
   | succ n ih =>
     intro ys s
     refine turn _ _ (fun a b s ab => ?_) _ _ s (env _ ys)
-    dsimp only
-    rw [map_same (ab.has js)]
-    exact ih _ s
+    exact Head.back_same (h := h) (h' := ⟨f.at_ h.i,start,test,up,f.at_ h.count,h.js.map f.at_,h.xs.map f.at_,h.quits⟩) rfl (map_same (ab.has js)).symm (fun _ ys => fin _ _ s (env _ ys)) fun ys => ih ys s
 
 /-- The nodes that are moved are enough for the steps of a buffer. A word that
     both flows bind can be any number. -/

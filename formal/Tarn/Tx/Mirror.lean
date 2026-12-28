@@ -210,7 +210,7 @@ def mirror (m : Match) : Track → Twin → Option Aim → List Flow → Flow �
         mirror m u {st with kept := []} (some (.meet ⟨on,top,tip⟩)) [] q q' && mirror m v (Meet.twin ⟨on,top,tip⟩ st) goal ks r r'
     | _,_ => false
   | .turns t u,st,goal,ks,a,b => match a,b with
-    | .loop h p q,.loop h' p' q' => st.like h.count h'.count && decide (h'.xs = h.xs.map st.at_) && st.has h.xs &&
+    | .loop h p q,.loop h' p' q' => st.like h.count h'.count && decide (h'.xs = h.xs.map st.at_) && decide (h.quits = h'.quits) && st.has h.xs &&
         ((st.both m h.i h'.i).bind (Twin.boths m h.js h'.js)).any fun st =>
           mirror m t {st with kept := []} (some (.turn h.js h'.js)) [] p p' && mirror m u st goal ks q q'
     | _,_ => false
@@ -749,7 +749,7 @@ theorem mirror_ok (wa : g.all wordy = true) (hw : g'.all wordy = true) : ∀ (t 
     split at h
     · rename_i h1 p q h2 p' q'
       simp only [Bool.and_eq_true,decide_eq_true_eq] at h
-      obtain ⟨⟨⟨count,xs⟩,has⟩,h⟩ := h
+      obtain ⟨⟨⟨⟨count,xs⟩,quits⟩,has⟩,h⟩ := h
       obtain ⟨st2,o,h⟩ := any_true h
       obtain ⟨st1,o1,o2⟩ := Option.bind_eq_some_iff.mp o
       obtain ⟨hp,hq⟩ := Bool.and_eq_true_iff.mp h
@@ -758,13 +758,12 @@ theorem mirror_ok (wa : g.all wordy = true) (hw : g'.all wordy = true) : ∀ (t 
         carried_fits ha hb na nb _ _ ys (both_fits ha hb na nb f o1 x) (he.bind _ lt) o2
       have top : value g cd e h1.count < W := by rw [f.like count]; exact value_lt hw he cd _
       simp only [Flow.eval]
-      refine loop_same s (f.like count) (by rw [xs]; exact (map_same (f.has has)).symm)
-        (fun x ys K K' lt same s => ?_) fun ys s => ?_
+      refine loop_same s (f.like count) (by rw [xs]; exact (map_same (f.has has)).symm) quits
+        (fun x ys K K' lt same s => ?_) fun x ys s le _ => ?_
       · obtain ⟨f,he⟩ := env x ys (Nat.lt_trans lt top)
         refine iht _ _ _ _ _ _ _ _ _ _ _ _ hp (f.again rfl) he (fun _ mem => by cases mem) fun e e' s _ eq => ?_
-        show K _ s = K' _ s
-        rw [show h1.js.map e.word = h2.js.map e'.word from eq _ rfl]; exact same _ s
-      · obtain ⟨f,he⟩ := env _ ys top
+        exact same _ _ s (eq _ rfl)
+      · obtain ⟨f,he⟩ := env x ys (Nat.lt_of_le_of_lt le top)
         exact ihu _ _ _ _ _ _ _ _ _ _ _ _ hq f he quiet ends
     · cases h
 
@@ -930,7 +929,7 @@ theorem mirror_meet {t : Track} {st : Twin} {goal : Option Aim} {ks : List Flow}
 
 /-- What is known in a loop of both. -/
 def Match.entered (m : Match) (t : Track) (st : Twin) (a b : Flow) : Option Twin := match t,a,b with
-  | .turns _ _,.loop h _ _,.loop h' _ _ => cond (st.like h.count h'.count && decide (h'.xs = h.xs.map st.at_) && st.has h.xs)
+  | .turns _ _,.loop h _ _,.loop h' _ _ => cond (st.like h.count h'.count && decide (h'.xs = h.xs.map st.at_) && decide (h.quits = h'.quits) && st.has h.xs)
       ((st.both m h.i h'.i).bind (Twin.boths m h.js h'.js)) none
   | _,_,_ => none
 

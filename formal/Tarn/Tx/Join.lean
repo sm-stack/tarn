@@ -205,20 +205,20 @@ theorem lands_eval (v cd) : ∀ (p : Flow) (ex : Extra) (js got : List Nat) (k k
   | .loop l body rest,ex,js,_,k,k',e,s,h,he,_,hk => by
     simp only [Flow.lands,Bool.and_eq_true] at h
     simp only [Flow.eval,Head.eval]
-    suffices ∀ n r xs s, iterate (fun m ys k => body.eval v cd ex (fun e' => k (l.js.map e'.word)) (l.env e m ys))
+    suffices ∀ n r xs s, iterate (fun m ys K => body.eval v cd ex (l.back (fun ys => rest.eval v cd ex k (l.env e m ys)) K) (l.env e m ys))
         (fun ys => rest.eval v cd ex k (l.env e (v e l.count) ys)) n r xs s =
-      iterate (fun m ys k => body.eval v cd ex (fun e' => k (l.js.map e'.word)) (l.env e m ys))
+      iterate (fun m ys K => body.eval v cd ex (l.back (fun ys => rest.eval v cd ex k' (l.env e m ys)) K) (l.env e m ys))
         (fun ys => rest.eval v cd ex k' (l.env e (v e l.count) ys)) n r xs s from this _ _ _ s
     intro n r
     simp only [Head.ids,List.all_cons,Bool.and_eq_true] at h
+    have last (m xs s) := lands_eval v cd rest ex js [] k k' _ s h.2 (lands_carry step l.js xs _ h.1.2 (step _ l.i m h.1.1 he)) nofun hk
     induction r with
-    | zero =>
-      intro xs s
-      exact lands_eval v cd rest ex js [] k k' _ s h.2 (lands_carry step l.js xs _ h.1.2 (step _ _ _ h.1.1 he)) nofun hk
+    | zero => intro xs s; exact last _ xs s
     | succ r ih =>
       intro xs s
       simp only [iterate]
-      exact congrArg (fun k => body.eval v cd ex (fun e' => k (l.js.map e'.word)) _ s) (funext fun ys => funext (ih ys))
+      exact congrArg (fun k => body.eval v cd ex k _ s) (funext fun _ => funext fun s =>
+        Head.back_same rfl rfl (fun _ ys => last _ ys s) (fun ys => ih ys s))
   | .built base start b l o p,ex,js,_,k,k',e,s,h,he,_,hk => by
     simp only [Flow.lands,Bool.and_eq_true] at h
     simp only [Flow.eval]

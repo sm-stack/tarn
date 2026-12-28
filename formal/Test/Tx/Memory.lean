@@ -64,7 +64,7 @@ example : forked [] 0 0 = false := by decide +kernel
 `for i in [0:n]` logs `x`, and `x` is returned. The code stores `x` once. -/
 
 private def nodes : Nodes := [.num 0,.num 1,.word 0,.word 32,.wvar 4,.op .lt [4,2],.op .add [4,1]]
-private def head : Head := ⟨4,0,5,6,2,[],[]⟩
+private def head : Head := ⟨4,0,5,6,2,[],[],false⟩
 
 private def loop_ (before turn : List Nat) : List Nat :=
   let h := before.length+3

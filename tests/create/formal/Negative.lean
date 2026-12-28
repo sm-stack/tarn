@@ -129,7 +129,7 @@ theorem rejectBinding : changed renamed childBlock childInfo = true := by decide
     before the next call, whatever the code is. -/
 theorem rejectJoined {arms g w l code c a salt x j p b n r s goal} :
     checkWith arms g w l code (.branch c (.create a salt x j p) b (.read .retSize n r)) s goal = false := by
-  simp [checkWith,checkFrom,Flow.still,Flow.deaf]
+  simp [checkWith,checkFrom,checkIn,Flow.still,Flow.deaf]
 
 end Verified
 

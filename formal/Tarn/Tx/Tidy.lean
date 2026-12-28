@@ -535,13 +535,15 @@ inductive Goal where
 
 /-- What `follow` asks of the heads of two loops. -/
 def Match.heads (m : Match) (st : Seen) (h h' : Head) : Bool :=
-  decide (h'.i = m.at_ h.i ∧ h'.js = h.js.map m.at_ ∧ h'.xs = h.xs.map m.at_ ∧ h'.count = m.at_ h.count ∧
+  decide (h'.i = m.at_ h.i ∧ h'.js = h.js.map m.at_ ∧ h'.xs = h.xs.map m.at_ ∧ h'.count = m.at_ h.count ∧ h'.quits = h.quits ∧
     h.i ∉ h.js ∧ h.js.Nodup ∧ h'.js.Nodup ∧ h.js.length = h.xs.length ∧
     m.a.node h.test = some (.op .lt [h.i,h.count])) &&
   st.has (h.count::h.xs) && bit st.seen h.count && Nat.blt h.i h.test && Nat.blt h.count h.test
 
-/-- What is known in a turn, or after the last one. -/
+/-- What is known in a turn, or after the last one. A turn that leaves says
+    nothing of the count. -/
 def Match.turn (m : Match) (yes : Bool) (h : Head) (st : Seen) : Seen :=
+  cond (!yes && h.quits) st <|
   let st := m.know 4 yes h.test st
   cond (!yes && bit st.seen h.i && bit st.seen h.count) {st with same := (h.i,h.count)::st.same} st
 

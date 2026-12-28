@@ -571,7 +571,7 @@ private def slots (by_ : Nat) (puts : Bool) : Case where
     front ++ [0x5f,0x5b] ++ len ++ [0x81,0x10] ++ P (29+after.length) ++ [0x57] ++ after ++ [0x5b] ++
       (if puts then [0x80,0x54] ++ P 64 ++ [0x82] ++ P by_ ++ [0x1b,0x01,0x52] else []) ++ P 1 ++ [0x90,0x01] ++ P 21 ++ [0x56]
   base := 64
-  steps := .loop ⟨14,12,15,20,1,[],[]⟩ 17 (.words (if puts then 18 else 17))
+  steps := .loop ⟨14,12,15,20,1,[],[],false⟩ 17 (.words (if puts then 18 else 17))
     (if puts then .read (.slot 14) 21 (.put 21 18 (.next [] [])) else .next [] []) (.done 17)
   lead := words
   at_ := .step 0
@@ -591,7 +591,7 @@ private def stops : Case where
   lead := {xs := [21,1]}
   at_ := .step 0
 where
-  stopping (way : Grow) : Grow := .loop ⟨14,12,15,20,1,[21],[19]⟩ 17 (.words 18)
+  stopping (way : Grow) : Grow := .loop ⟨14,12,15,20,1,[21],[19],false⟩ 17 (.words 18)
     (.read (.slot 14) 22 (.fork 22 (.put 22 18 (.next [21] [22])) way)) (.done 17)
 
 /-- Bytes as many as word 14 says and then the storage words. With `anew` the
@@ -605,7 +605,7 @@ private def after (anew : Bool) : Case where
     before ++ [0x5b] ++ len ++ [0x81,0x10] ++ P (before.length+8+last.length) ++ [0x57] ++ last ++ [0x5b,0x80,0x54,0x82] ++ P 64 ++
       [0x01,0x82] ++ P 5 ++ [0x1b,0x01,0x52] ++ P 1 ++ [0x90,0x01] ++ P before.length ++ [0x56]
   base := 64
-  steps := .read (.slot 12) 14 (.require 16 [] (.raw 5 14 17 (.loop ⟨18,12,19,24,1,if anew then [14] else [],if anew then [5] else []⟩ 21 (.words 22)
+  steps := .read (.slot 12) 14 (.require 16 [] (.raw 5 14 17 (.loop ⟨18,12,19,24,1,if anew then [14] else [],if anew then [5] else [],false⟩ 21 (.words 22)
     (.read (.slot 18) 25 (.put 25 22 (.next [] []))) (.done 21))))
   lead := words
   at_ := .step 3
@@ -793,7 +793,7 @@ private def carried (first : Nat) (gives : List Nat) (init : Nat) (turn : Grow) 
   code := front ++ P first ++ [0x5f,0x5b] ++ len ++ [0x81,0x10] ++ P 43 ++ [0x57] ++ lead ++ [0x50,0x5f,0xf3] ++
     [0x5b,0x80,0x54,0x82,0x52] ++ P 1 ++ [0x01,0x90,0x80] ++ P 32 ++ [0x01] ++ gives ++ [0x92,0x90,0x50,0x90,0x50] ++ P 23 ++ [0x56]
   base := 64
-  steps := .loop ⟨13,12,17,15,1,[16],[init]⟩ 16 (.bytes 32) (.read (.slot 13) 18 turn) (.done 16)
+  steps := .loop ⟨13,12,17,15,1,[16],[init],false⟩ 16 (.bytes 32) (.read (.slot 13) 18 turn) (.done 16)
   lead := words
   at_ := .step 0
 
@@ -810,7 +810,7 @@ refuses carried 96 [0x80] 20 (.put 18 19 (.next [16] [19])) by "carried" on (dat
 -- The end is node 15, which is no word of the loop. What the flow does names no
 -- end, so it agrees with the code, and the check of the end alone refuses it.
 example : (paired [16] [4] 16 4,paired [16] [4] 15 4) = (true,false) := by decide +kernel
-example : Case.holds {moves with steps := .loop ⟨13,12,17,15,1,[16],[4]⟩ 15 (.bytes 32) (.read (.slot 13) 18 (.put 18 19 (.next [16] [19]))) (.done 16)}
+example : Case.holds {moves with steps := .loop ⟨13,12,17,15,1,[16],[4],false⟩ 15 (.bytes 32) (.read (.slot 13) 18 (.put 18 19 (.next [16] [19]))) (.done 16)}
     (found% Case.search moves) = false := by decide +kernel
 -- A turn leaves the end from before its word.
 bars {edit moves 56 0x81 with steps := (carried 64 [] 4 (.put 18 19 (.next [16] [16]))).steps} by paired [16] [16] 16 19
@@ -834,7 +834,7 @@ private def counting (late : Bool) : Case := {moves with
     let size (p : Grow) : Grow := .read .retSize 18 (.put 18 19 p)
     let call (at_ n : Nat) (p : Grow) : Grow := .look .gas 23 (.built at_ 0 (.done n) {off := at_} (.ask (.call 20 12 23) 24) p)
     let turn := if late then size (call 19 22 (.next [16] [19])) else call 16 21 (size (.next [16] [19]))
-    .loop ⟨13,12,17,15,1,[16],[4]⟩ 16 (.bytes 32) turn (.done 16)}
+    .loop ⟨13,12,17,15,1,[16],[4],false⟩ 16 (.bytes 32) turn (.done 16)}
 private def body : Grow → Grow
   | .loop _ _ _ b _ => b
   | p => p
@@ -926,7 +926,7 @@ private def flow (c : Turns) : Flow := .loop c.head c.body (.finish [])
 /-- The spans that the search finds where a turn knows `fs`. -/
 private def find (c : Turns) (fs : List Nat) : Except String (Spans × Joins) := do
   let search (p : Flow) (x : CState) (turn : Option CState) (fs : List Nat) :=
-    discover ⟨turnNodes,c.flow⟩ turnWitness c.code (layout []) none p x none turn fs
+    discover ⟨turnNodes,c.flow⟩ turnWitness c.code (layout []) none p x none (turn.map (·,none)) fs
   let d ← headed turnNodes turnWitness c.code (layout []) c.head c.body.binds false (cut 0 []) (fun j => do
     let (b,u) ← span turnWitness c.code j none (some c.head.test)
     let some (x,y) := DAG.fork turnNodes turnWitness c.code u c.head.test | throw "no test"
@@ -945,10 +945,10 @@ private def turn (c : Turns) (d : Spans × Joins) (fs : List Nat) : Bool :=
 end Turns
 
 /-- As many bytes as word 0 says. -/
-private def same : Turns := ⟨[0x5f],len,[0x81,0x55],⟨13,12,14,16,1,[],[]⟩,
+private def same : Turns := ⟨[0x5f],len,[0x81,0x55],⟨13,12,14,16,1,[],[],false⟩,
   .built 64 4 (.raw 5 1 11 (.done 11)) words (.hash 19) (.write false 13 19 (.next [] []))⟩
 /-- As many as word 0 says in the first turn, and then as the last hash says. -/
-private def grows : Turns := ⟨len ++ [0x5f],[0x81],[0x80,0x82,0x55,0x91,0x50],⟨13,12,14,16,1,[17],[1]⟩,
+private def grows : Turns := ⟨len ++ [0x5f],[0x81],[0x80,0x82,0x55,0x91,0x50],⟨13,12,14,16,1,[17],[1],false⟩,
   .built 64 4 (.raw 5 17 18 (.done 18)) words (.hash 19) (.write false 13 19 (.next [17] [19]))⟩
 
 example : same.passes (found% same.find [1]) [1] = true := by decide +kernel
