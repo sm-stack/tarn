@@ -460,6 +460,8 @@ partial def grown (g : Nodes) (w : Witness) (code : List Nat) (l : Layout) (base
       return {next with spans := xs ++ next.spans}
     let to (i : Nat) := reach w code l s (some (w.atN i))
     let write (what : String) (op : Tarn.Instr) (ids : List Nat) := place (α := CState) w code l (ids.map w.atN).max? what (· == EVM.ofStock op)
+    let known (len : Nat) : Except String Unit := do
+      unless elem len fs do throw s!"node {len} says how many bytes to copy, and no test before the copy leaves it below 2^64"
     let back (what : String) (head : CState) (goal : Nat) (js ys : List Nat) : Except String Discovery := do
       unless goal == stop || paired js ys goal stop do throw s!"{what} with other bytes than node {goal} says"
       let (xs,t) ← reach w code l s
@@ -495,15 +497,18 @@ partial def grown (g : Nodes) (w : Witness) (code : List Nat) (l : Layout) (base
       let (xs,t) ← write s!"no write of node {x} to the buffer" .mstore [x,stop] (putWord g w code base stop stop' x) s
       on xs p fs stop' t
     | .bytes off len last stop' p => do
+      known len
       let (xs,t) ← write s!"no copy of node {len} bytes to the buffer" .mstore [off,len,last] (putBytes g w code base stop stop' off len last) s
       on xs p fs stop' t
     | .raw off len stop' p => do
+      known len
       let (xs,t) ← write s!"no plain copy of node {len} bytes to the buffer" .cdcopy [off,len] (putRaw g w code base stop stop' off len) s
       on xs p fs stop' t
     | .part n x y stop' p => do
       let (xs,t) ← write s!"no write of {n} bytes of node {x} to the buffer" .mstore [y,stop] (putPart g w code base stop stop' n x y) s
       on xs p fs stop' t
     | .reply full len last stop' p => do
+      known len
       let what := s!"no copy of node {len} bytes of the reply to the buffer"
       let put := putReply g w code base stop stop' full len last
       let (xs,t) ← if full then write what .mstore [len,last] put s
@@ -646,21 +651,24 @@ partial def discover (a : Entry) (w : Witness) (code : List Nat) (l : Layout) (r
         let (first,left) ← if one.exit.isSome then pure (first,one) else pure (!first,← arm (!first) none)
         let some j := left.exit | throw "missing join"
         let mut failed := ""
+        let mut later := ""
         for (j,again) in (j,false)::left.others.map (·,true) do
-          let found : Except String Discovery := do
+          let arms : Except String (Discovery × Discovery) := do
             -- A way inside the arm may have to leave the words as `j` has them.
-            let left ← if again then arm first (some j) else pure left
-            let right ← arm (!first) (some j)
-            let tail ← discover a w code l role p j goal turn (kept a.nodes (y.binds ++ n.binds) fs)
-            let (yes,no) := cond first (left,right) (right,left)
-            pure {tail with spans := left.spans ++ right.spans ++ tail.spans,
-                            methods := yes.methods ++ no.methods ++ tail.methods,
-                            joins := (l.key t,j)::(left.joins ++ right.joins ++ tail.joins),
-                            lost := left.lost ++ right.lost ++ tail.lost}
-          match found with
-          | .ok d => return {d with spans := (l.key s,b)::d.spans}
+            return (← if again then arm first (some j) else pure left,← arm (!first) (some j))
+          match arms with
           | .error e => failed := if failed.isEmpty then e else failed
-        throw failed
+          | .ok (left,right) =>
+            match discover a w code l role p j goal turn (kept a.nodes (y.binds ++ n.binds) fs) with
+            | .error e => later := if later.isEmpty then e else later
+            | .ok tail =>
+              let (yes,no) := cond first (left,right) (right,left)
+              return {tail with spans := (l.key s,b)::left.spans ++ right.spans ++ tail.spans,
+                                methods := yes.methods ++ no.methods ++ tail.methods,
+                                joins := (l.key t,j)::(left.joins ++ right.joins ++ tail.joins),
+                                lost := left.lost ++ right.lost ++ tail.lost}
+        -- Where both arms come to a join, what fails is behind it.
+        throw (if later.isEmpty then failed else later)
       | .pass => do
         let at_ := goal.map (·.pc)
         if let (some (.region link),.is r :: _) := (role,t.tags) then
