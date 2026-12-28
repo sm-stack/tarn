@@ -214,3 +214,55 @@ fn a_signed_word_leaves_both_sides() {
         }
     }
 }
+
+/// `walk` of tests/join/turns as its source has it, with the eight words that
+/// its turns carry in `x`. `None` is a revert.
+fn walk(a: U256, b: U256, p: &[U256; 14], x: &mut [U256; 8], s: &mut Slots) -> Answer {
+    for i in 0..3 {
+        if x[0] < p[0] { x[0] = x[0].checked_add(p[1])? } else { x[1] = x[1].checked_add(p[2])? }
+        if x[1] < a { x[2] = x[2].checked_add(p[3])? } else { x[3] = x[3].checked_add(p[4])? }
+        if x[2] < p[5] { x[4] = x[4].checked_add(b)? } else { x[5] = x[5].checked_add(p[6])? }
+        if x[3] < p[7] { x[6] = x[6].checked_add(p[8])? } else { x[7] = x[7].checked_add(p[9])? }
+        if x[4] < p[10] { x[1] = x[1].checked_add(x[5])? } else { x[0] = x[0].checked_add(a)? }
+        if x[5] < p[11] { x[2] = x[2].checked_add(p[12])? } else { x[3] = x[3].checked_add(x[6])? }
+        if x[6] < p[13] { x[7] = x[7].checked_add(p[1])? } else { x[4] = x[4].checked_add(p[3])? }
+        if x[7] < b { x[5] = x[5].checked_add(p[0])? } else { x[6] = x[6].checked_add(x[1])? }
+        s.insert(n(i), x[5]);
+    }
+    s.extend((14..).map(n).zip(*x));
+    Some(vec![x[0], x[7]])
+}
+
+/// A loop with more words than a SWAP reaches: each of its sides runs, and what
+/// went through memory comes back as it was.
+#[test]
+#[ignore = "requires the generated witness, run make -C tests/join check"]
+fn a_turn_reads_more_words_than_a_swap_reaches() {
+    let code = load_code("../tests/join/turns/out/Witness.hex");
+    // Words that differ, from a seed: small ones take every side, and a large
+    // one in some cases overflows a sum.
+    let mut seed = 7u64;
+    let mut next = || {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        seed >> 33
+    };
+    let (mut returned, mut reverted) = (0, 0);
+    for case in 0..400 {
+        let mut words: [U256; 24] = std::array::from_fn(|_| n(next() % 60));
+        if case % 8 == 0 { words[2 + next() as usize % 22] = U256::MAX - n(next() % 40); }
+        let slots: Slots = (0..).map(n).zip(words[2..].iter().copied()).collect();
+        let mut world = World::new(&code);
+        slots.iter().for_each(|(&slot, &word)| world.set_storage(TARGET, slot, word));
+
+        let answer = send(&mut world, "walk(uint256,uint256)", &words[..2]);
+
+        let mut after = slots.clone();
+        let (p, mut x) = (words[2..16].try_into().unwrap(), words[16..].try_into().unwrap());
+        let expected = walk(words[0], words[1], p, &mut x, &mut after);
+        if expected.is_none() { after = slots; }
+        after.retain(|_, word| !word.is_zero());
+        assert_eq!((answer, world.storage(TARGET)), (expected.clone(), after), "{case} {words:?}");
+        *if expected.is_some() { &mut returned } else { &mut reverted } += 1;
+    }
+    assert!(returned > 300 && reverted > 20, "{returned} {reverted}");
+}

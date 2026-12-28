@@ -23,9 +23,10 @@ Without the key it is 256, and none of these methods is large enough.
 
 [The test in revm](../../evmrun/tests/join.rs) runs six of them beside the same
 methods in Rust, on 144 pairs of words each, and compares the result and all of
-storage. [Negative.lean](formal/Negative.lean) changes what an arm does last
-and what the witness says of the join. [Parts.lean](Parts.lean) checks the same
-witness in parts, as one of a [large entry](../../formal/Tarn/Tx/DESIGN.md#a-large-entry).
+storage. It runs `turns` on 400 calls in the same way.
+[Negative.lean](formal/Negative.lean) changes what an arm does last and what the
+witness says of the join. [Parts.lean](Parts.lean) checks the same witness in
+parts, as one of a [large entry](../../formal/Tarn/Tx/DESIGN.md#a-large-entry).
 
 The claim itself goes over three modules: First and Second make a part each and
 Statements the rest. That is a test of the library, and `tarn audit` replays the
@@ -47,6 +48,20 @@ a method and both flags of `minus`. The runtime has 934 B and 1,096 B.
 | `around` | 12, 46, 52 | five `if`s on the way |
 | `side` | -9, 12 | |
 | `minus` | -7, 4 | |
+
+## More words than a SWAP reaches
+
+`walk` in [turns](turns/formal/Main.lean) has a loop with eight `if`s one after
+another. It keeps 25 words, and a turn reads each of them. A SWAP reaches 17, so
+no order of the stack is enough. Only the stretches between two jumps that need
+it store a few words and load them again. The two words of the call are loaded
+where they are read, and the words that a turn changes lie on top
+([layout](../../docs/design/layout.md#stack-search)).
+
+With all of the words in memory at each of the joins the runtime had 1,347 B. It
+has 873 B. On 2,802 calls with random words in storage, each call that returns
+costs 763 to 2,971 gas less. Of 198 that revert for an overflow 38 cost more, by up
+to 159 gas.
 
 **Limits.** The words that meet are of the types a loop can carry. Where what
 follows reads a reply from before a side with a call, it is repeated for each
