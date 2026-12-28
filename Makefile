@@ -84,13 +84,13 @@ LONGEST  := test tests/pool tests/ticks examples/highlevel check-tutorial tests/
 QUEUE    := $(filter $(ALL) $(GOALS),$(LONGEST)) $(filter-out $(LONGEST),$(GOALS) $(ALL))
 
 # What tests/foundry exports, and so has to be checked before it.
-FOUNDRY_READS := $(addprefix tests/,erc20 errors calls vault deployer factory market flash signed ticks)
+FOUNDRY_READS := $(addprefix tests/,erc20 errors calls vault deployer factory market flash signed ticks places)
 # The queue in four parts, for CI. Written out, so that a new directory fails
 # `check-shards` until someone says where it runs. One that needs another's
 # check goes beside it: tests/do reads tests/control.
 SHARD_TX_A      := $(FOUNDRY_READS) tests/foundry
 SHARD_TX_B      := tests/pool tests/wide tests/tx tests/phaseb tests/batch tests/erc721 tests/permit \
-  tests/router tests/evm tests/create tests/payouts tests/checked tests/hybrid tests/join tests/names tests/arms tests/sides tests/refund tests/pieces tests/raw tests/places tests/outline tests/region tests/weights tests/std tests/dynamic tests/encode tests/vector
+  tests/router tests/evm tests/create tests/payouts tests/checked tests/hybrid tests/join tests/names tests/arms tests/sides tests/refund tests/pieces tests/raw tests/outline tests/region tests/weights tests/std tests/dynamic tests/encode tests/vector
 SHARD_STATELESS := tests/array tests/control tests/do tests/hash tests/straight tests/meaning \
   examples/clz examples/rom examples/vault check-abi benchmarks/erc20
 SHARD_FIXTURES  := examples/highlevel check-tutorial
