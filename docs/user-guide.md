@@ -2096,7 +2096,8 @@ def extSloads (slots : CallArray Bytes32) : Tx (List Nat) := tarn_do
 - `hashBytes bs` is the hash of just these bytes, `logBytes topics bs` a log and
   `returnBytes bs` the answer. The first topic is the hash of the event's
   signature. [`event!`](#bytes-and-arrays-of-an-event-or-a-call) writes a log
-  of arguments for you.
+  of arguments for you. `Core.hashPacked` takes seven parts at most, and
+  `hashBytes (wordsBytes [a, b])` any number of words.
 - `throw bs` reverts with such bytes. It takes what `returnBytes` does.
 - A list grows by one word at the end of each turn. Bound its length before the
   loop. Nothing is stored or called until the list is handed over. It comes
