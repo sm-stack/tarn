@@ -1,7 +1,7 @@
 /- Sources that write bytes in a way that no buffer has a rule for: each is
    refused where it is read, with the reason. The loop whose count nothing
    bounds is refused by the search (Test/Tx/Buffer). What compiles is in
-   tests/dynamic and tests/pieces. -/
+   tests/dynamic, tests/pieces and tests/stacked. -/
 import Tarn.Tx.Dispatch
 
 namespace Test.Tx.Written
@@ -81,7 +81,7 @@ def behind (slots : CallArray Bytes32) (x : CallBytes) : Tx (List Nat) := tarn_d
     out := out ++ [s.val]
   returnBytes (encoded [.ofBytes y, .ofWords out])
 /--
-error: the list that a loop wrote comes right after words, and nothing follows it
+error: the list that a loop wrote comes right after words, and once
 -/
 #guard_msgs in tx_dispatch behinds [behind]
 
@@ -95,7 +95,7 @@ def stop (slots : CallArray Bytes32) : Tx (List Nat) := tarn_do
     if s.val = 0 then break
   returnBytes (encoded [.ofWords out])
 /--
-error: a turn that has added its word to the list ends there. Keep what tells it to stop in a variable and `break` first in the next turn
+error: how many words a list has is known after a loop in which each turn adds one and a turn that leaves adds none. Count them in a variable, and write `wordsBytes [32, count] ++ wordsBytes out` in place of `encoded [.ofWords out]`
 -/
 #guard_msgs in tx_dispatch stops [stop]
 
@@ -108,7 +108,7 @@ def odd (slots : CallArray Bytes32) : Tx (List Nat) := tarn_do
     if s.val ≠ 0 then out := out ++ [s.val]
   returnBytes (encoded [.ofWords out])
 /--
-error: a turn of a loop that writes a list adds a word or leaves the loop: `break` where there is none to add
+error: how many words a list has is known after a loop in which each turn adds one and a turn that leaves adds none. Count them in a variable, and write `wordsBytes [32, count] ++ wordsBytes out` in place of `encoded [.ofWords out]`
 -/
 #guard_msgs in tx_dispatch odds [odd]
 
@@ -122,8 +122,89 @@ def store (slots : CallArray Bytes32) : Tx (List Nat) := tarn_do
     out := out ++ [s.val]
   returnBytes (encoded [.ofWords out])
 /--
-error: while a loop writes a list, and until the list is handed over, a method can read, check and choose the word that a turn adds
+error: while a loop writes a list, and until the list is handed over for the last time, a method can read, check, choose, hash, log, call and end. It writes no storage, reads no word of a reply, and no other loop starts
 -/
 #guard_msgs in tx_dispatch stores [store]
+
+@[external "word(bytes32[],address)()"]
+def word_ (slots : CallArray Bytes32) (to : Address) : Tx Unit := do
+  Core.req (decide (slots.len < 2^59)) []
+  let mut out : List Nat := []
+  for i in [0:slots.len] do
+    let s ← slots.item i
+    let r ← Tx.call to.val 0 (← gas) (wordsBytes [s.val])
+    out := out ++ [(← replyWord r.2 0).val, i]
+  logBytes [1] (wordsBytes out)
+/--
+error: while a loop writes a list, and until the list is handed over for the last time, a method can read, check, choose, hash, log, call and end. It writes no storage, reads no word of a reply, and no other loop starts
+-/
+#guard_msgs in tx_dispatch words_ [word_]
+
+-- The reply of the call before the loop is gone in the second turn.
+@[external "gone(bytes32[],address)()"]
+def gone (slots : CallArray Bytes32) (to : Address) : Tx Unit := do
+  Core.req (decide (slots.len < 2^59)) []
+  let first ← Tx.call to.val 0 (← gas) (wordsBytes [1])
+  let mut out : List Nat := []
+  for i in [0:slots.len] do
+    let s ← slots.item i
+    let n ← replySize first.2
+    let r ← Tx.call to.val 0 (← gas) (wordsBytes [s.val])
+    succeed r
+    out := out ++ [n, i]
+  logBytes [1] (wordsBytes out)
+/--
+error: a reply from before a loop is read in it or after it, and the loop makes a call
+-/
+#guard_msgs in tx_dispatch gones [gone]
+
+@[external "two(bytes32[])()"]
+def two (slots : CallArray Bytes32) : Tx Unit := do
+  Core.req (decide (slots.len < 2^59)) []
+  let mut out : List Nat := []
+  let mut other : List Nat := []
+  for i in [0:slots.len] do
+    let s ← slots.item i
+    out := out ++ [s.val, i]
+    other := other ++ [i, i]
+  logBytes [1] (wordsBytes out)
+  logBytes [1] (wordsBytes other)
+/--
+error: a loop writes one list
+-/
+#guard_msgs in tx_dispatch twos [two]
+
+-- The list with something behind it, and then without.
+@[external "less(bytes32[])()"]
+def less (slots : CallArray Bytes32) : Tx Unit := do
+  Core.req (decide (slots.len < 2^59)) []
+  let mut out : List Nat := []
+  for i in [0:slots.len] do
+    let s ← slots.item i
+    out := out ++ [s.val, i]
+  logBytes [1] (wordsBytes out ++ wordsBytes [3, 4])
+  logBytes [1] (wordsBytes out)
+/--
+error: a list was handed over with other bytes behind it before. Those lie there: hand it over with nothing behind it first
+-/
+#guard_msgs in tx_dispatch lesses [less]
+
+-- A list in each turn of another loop.
+@[external "inner(bytes32[])()"]
+def inner (slots : CallArray Bytes32) : Tx Unit := do
+  Core.req (decide (slots.len < 2^59)) []
+  let mut sum : U256 := 0
+  for i in [0:slots.len] do
+    let mut out : List Nat := []
+    for j in [0:slots.len] do
+      let s ← slots.item j
+      out := out ++ [s.val, i]
+    let h ← hashBytes (wordsBytes out)
+    sum := Word256.ofNat (wadd sum.val h)
+  logBytes [1] (wordsBytes [sum.val])
+/--
+error: a loop that writes a list is in no other loop
+-/
+#guard_msgs in tx_dispatch inners [inner]
 
 end Test.Tx.Written

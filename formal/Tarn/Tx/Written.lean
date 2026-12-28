@@ -12,6 +12,8 @@ while it grows and for all of it. The equation it proves names none of these. -/
 def DAG.copied (_ _ : Nat) : List Nat := []
 def DAG.growing : List Nat := []
 def DAG.listed (_ : Nat) : List Nat := []
+/-- All of a list whose number of words only the run says. -/
+def DAG.heaped : List Nat := []
 
 /-- The first `n` bytes of the reply `d`, where a source took the length of
     all of it as `n`. -/
@@ -62,6 +64,13 @@ theorem put_word (w : Nat) (is : r = flat cd bs) : bytesOf 32 w ++ r = flat cd (
 theorem put_words (ws : List Nat) (is : r = flat cd bs) : wordsBytes ws ++ r = flat cd (ws.map .word ++ bs) := by
   rw [is,flat_words cd,flat_append]
 theorem put_held (ws : List Nat) (is : r = flat cd bs) : wordsBytes ws ++ r = flat cd (.held ws :: bs) := by rw [is]; rfl
+theorem put_split (a b : List Nat) {x : List Nat} (h : (wordsBytes a ++ wordsBytes b) ++ r = x) : wordsBytes (a ++ b) ++ r = x := by
+  rw [← h]
+  clear h
+  congr 1
+  induction a with
+  | nil => rfl
+  | cons w a ih => exact (congrArg (bytesOf 32 w ++ ·) ih).trans (List.append_assoc ..).symm
 theorem put_before (w : Nat) (ws : List Nat) {b : List Bit} (is : wordsBytes ws ++ r = flat cd b) :
     wordsBytes (w::ws) ++ r = flat cd (.word w :: b) := by
   show (bytesOf 32 w ++ wordsBytes ws) ++ r = bytesOf 32 w ++ flat cd b
@@ -296,14 +305,14 @@ theorem lead_typed (cd : TxCall) (sel : Nat) (xs : List Nat) (bs : List Bit) {a 
     (is : a = flat cd (xs.map .word ++ bs)) : bytesOf 4 sel ++ a = callData sel xs ++ piled cd [] bs := by
   rw [lead cd xs bs is,← List.append_assoc]; rfl
 
-/-- The same with all that a loop has written. -/
-theorem lead_held (cd : TxCall) (xs ws : List Nat) {a bs : List Nat} (held : bs = wordsBytes ws)
-    (is : a = flat cd (xs.map .word ++ [.held ws])) : a = wordsBytes xs ++ bs := by
-  rw [is,flat_append,← flat_words,held]; exact congrArg (_ ++ ·) (List.append_nil _)
+/-- The same with all that a loop has written, and what comes behind it. -/
+theorem lead_held (cd : TxCall) (xs ws : List Nat) (more : List Bit) {a bs : List Nat} (held : bs = wordsBytes ws)
+    (is : a = flat cd (xs.map .word ++ .held ws :: more)) : a = wordsBytes xs ++ piled cd bs more := by
+  rw [is,flat_append,← flat_words,held,piled_eq]; rfl
 
-theorem lead_typed_held (cd : TxCall) (sel : Nat) (xs ws : List Nat) {a bs : List Nat} (held : bs = wordsBytes ws)
-    (is : a = flat cd (xs.map .word ++ [.held ws])) : bytesOf 4 sel ++ a = callData sel xs ++ bs := by
-  rw [lead_held cd xs ws held is,← List.append_assoc]; rfl
+theorem lead_typed_held (cd : TxCall) (sel : Nat) (xs ws : List Nat) (more : List Bit) {a bs : List Nat} (held : bs = wordsBytes ws)
+    (is : a = flat cd (xs.map .word ++ .held ws :: more)) : bytesOf 4 sel ++ a = callData sel xs ++ piled cd bs more := by
+  rw [lead_held cd xs ws more held is,← List.append_assoc]; rfl
 
 /-- `CallArray.bytes`, after which its length is known to be small. -/
 def copied (off len : Nat) : Tx (List Nat) :=
@@ -537,6 +546,68 @@ theorem broken [Carried τ] (cd : TxCall) (s : Own) (n : Nat) (init : τ)
       (fun a x s => ih a (ws ++ [x]) _ s (by rw [one_more,is]) (by rw [List.length_append,List.length_singleton]; omega))
       (fun a s => by rw [← hr _ _ ws bs is here,Carried.law]),Carried.law]
 
+/-! Where turns add other numbers of words than one, or start the list again,
+the loop of the graph also carries where the bytes end: a word before the
+others, which the source knows nothing of. -/
+
+/-- The bytes `bs` and then the words, one after another. -/
+def pushed (bs : List Nat) (xs : List Nat) : List Nat := xs.foldl (fun bs x => bs ++ bytesOf 32 x) bs
+
+private theorem pushed_eq : ∀ (xs ws : List Nat), pushed (wordsBytes ws) xs = wordsBytes (ws ++ xs)
+  | [],ws => by rw [List.append_nil]; rfl
+  | x::xs,ws => by
+    show pushed (wordsBytes ws ++ bytesOf 32 x) xs = _
+    rw [← one_more,pushed_eq xs,List.append_assoc]; rfl
+
+/-- What the end of a turn leads to: the list with `xs` behind it, or `xs`
+    alone. The word `z` may be any. -/
+def Leads [Carried τ] (ws bs : List Nat) (next : τ × List Nat → Own → Run) (k : List Nat → List Nat → Own → Run) : Prop :=
+  (∀ a z xs s, next (a,ws ++ xs) s = k (z :: Carried.words a) (pushed bs xs) s) ∧
+    ∀ a z xs s, next (a,xs) s = k (z :: Carried.words a) (pushed [] xs) s
+
+theorem Leads.on [Carried τ] {ws bs : List Nat} {next : τ × List Nat → Own → Run} {k : List Nat → List Nat → Own → Run}
+    (h : Leads ws bs next k) (a : τ) (z : Nat) (xs : List Nat) (s : Own) {l : List Nat} (is : l = ws ++ xs) :
+    next (a,l) s = k (z :: Carried.words a) (pushed bs xs) s := by rw [is]; exact h.1 a z xs s
+
+theorem Leads.anew [Carried τ] {ws bs : List Nat} {next : τ × List Nat → Own → Run} {k : List Nat → List Nat → Own → Run}
+    (h : Leads ws bs next k) (a : τ) (z : Nat) (xs : List Nat) (s : Own) {l : List Nat} (is : l = xs) :
+    next (a,l) s = k (z :: Carried.words a) (pushed [] xs) s := by rw [is]; exact h.2 a z xs s
+
+theorem heaped [Carried τ] (cd : TxCall) (s : Own) (n : Nat) (init : τ) (z : Nat)
+    (turn : Nat → τ × List Nat → (τ × List Nat → Own → Run) → (τ × List Nat → Own → Run) → Entry) (rest : τ × List Nat → Entry)
+    {B : Nat → List Nat → List Nat → (List Nat → List Nat → Own → Run) → (List Nat → List Nat → Own → Run) → Own → Run}
+    {R : Nat → List Nat → List Nat → Own → Run}
+    (hb : ∀ i ys ws bs (next out : τ × List Nat → Own → Run) (k o : List Nat → List Nat → Own → Run), bs = wordsBytes ws →
+      Leads ws bs next k → Leads ws bs out o → ∀ s, turn i (Carried.make ys.tail,ws) next out cd s = B i ys bs k o s)
+    (hr : ∀ i ys ws bs, bs = wordsBytes ws → ∀ s, rest (Carried.make ys.tail,ws) cd s = R i ys bs s) :
+    filled n (init,[]) turn rest cd s =
+      DAG.grow (fun i ys bs k => B i ys bs k (R i)) (R n) n n (z :: Carried.words init) [] s := by
+  unfold filled loop
+  have leads {ws bs : List Nat} (is : bs = wordsBytes ws) {next : τ × List Nat → Own → Run} {k : List Nat → List Nat → Own → Run}
+      (h : ∀ a z ws s, next (a,ws) s = k (z :: Carried.words a) (wordsBytes ws) s) : Leads ws bs next k :=
+    ⟨fun a z xs s => by rw [is,pushed_eq]; exact h ..,fun a z xs s => by
+      rw [show ([] : List Nat) = wordsBytes [] from rfl,pushed_eq]; exact h ..⟩
+  suffices ∀ r a z ws s,
+      loopFrom n (fun i a next => turn i a next fun b => rest b cd) rest cd r (a,ws) s =
+        DAG.grow (fun i ys bs k => B i ys bs k (R i)) (R n) n r (z :: Carried.words a) (wordsBytes ws) s from this n init z [] s
+  intro r
+  induction r with
+  | zero => intro a z ws s; rw [loopFrom,DAG.grow,← hr n _ ws _ rfl,List.tail_cons,Carried.law]
+  | succ r ih =>
+    intro a z ws s
+    rw [loopFrom,DAG.grow,← hb _ _ ws _ (loopFrom n _ rest cd r) (fun b => rest b cd) _ _ rfl (leads rfl ih)
+      (leads rfl fun a z ws s => by rw [← hr _ _ ws _ rfl,List.tail_cons,Carried.law]),List.tail_cons,Carried.law]
+
+/-! Words alone, handed over while another region is open: the graph has them
+before the bytes of a region of their own, which has none. -/
+
+theorem aborts_over (cd : TxCall) (s : Own) (sel : Nat) (xs : List Nat) :
+    (abort sel xs : Entry) cd s = .reverts (callData sel xs ++ []) := by rw [List.append_nil]; rfl
+
+theorem logged_over (cd : TxCall) (s : Own) (ts : List Nat) (d : U256) (k : Unit → Entry) {r : Run}
+    (h : k () cd (s.emit ⟨ts,wordsBytes [d.val] ++ []⟩) = r) : (logWord ts d >>= k) cd s = if cd.static then .halts else r :=
+  logged cd s ts d k (by rw [← h,List.append_nil])
+
 /-- Solidity's panic, which a source names by its number. -/
 theorem panic_req {β : Type} (b : Bool) (code : Nat) (k : Unit → Tx β) :
     (Core.req b (panicPayload code) >>= k) = if b then k () else abort 0x4e487b71 [code] := by
@@ -553,6 +624,8 @@ end Tarn.Tx
 #guard_msgs in #print axioms Tarn.Tx.Link.grown
 /-- info: 'Tarn.Tx.Link.broken' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Tarn.Tx.Link.broken
+/-- info: 'Tarn.Tx.Link.heaped' depends on axioms: [propext] -/
+#guard_msgs in #print axioms Tarn.Tx.Link.heaped
 /-- info: 'Tarn.Tx.Link.range_filled' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Tarn.Tx.Link.range_filled
 /-- info: 'Tarn.Tx.Link.of_known' depends on axioms: [propext, Quot.sound] -/
