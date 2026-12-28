@@ -2,8 +2,8 @@
 //! the build can do without. Past it the process is ended with all that it
 //! started, and the build goes on without the work. That is no answer to keep,
 //! unlike a limit on steps, which are counted: what a process holds is sampled,
-//! and another machine may have more. Each process is held to it by itself: how
-//! many run at once is the machine's.
+//! and the limit is the user's to raise. Each process is held to it by itself:
+//! how many run at once is the machine's.
 use super::*;
 use std::cell::Cell;
 use std::sync::mpsc::{channel, RecvTimeoutError};
@@ -12,6 +12,29 @@ use std::time::Duration;
 thread_local! {
     /// In MB.
     static MOST: Cell<Option<usize>> = const { Cell::new(None) };
+}
+
+/// The memory in MB that a process may take to read the source for a trial
+/// that the build can do without: with frames expanded or shared, or with a set
+/// of them that the manifest did not ask for, which it may take to prove too.
+/// Below the 4 GB that one Lean job of a proof takes.
+pub(super) const TRIAL_MB: usize = 3500;
+
+/// The variable that sets it, after `--trial-memory` and before `TRIAL_MB`.
+pub(super) const VARIABLE: &str = "TARN_TRIAL_MEMORY_MB";
+
+/// A limit as a person writes it. Lean reads its own `-M` as an `int`.
+pub(super) fn megabytes(text: &str) -> Option<usize> {
+    text.parse::<i32>().ok().filter(|&n| n > 0).map(|n| n as usize)
+}
+
+/// The limit for the trials of this command: what its option asks for, or what
+/// is in `VARIABLE`, or `TRIAL_MB`. The variable is not read where the option is
+/// given.
+pub(super) fn trial(asked: Option<usize>, variable: Option<&std::ffi::OsStr>) -> Result<usize> {
+    let Some(text) = variable.filter(|_| asked.is_none()) else { return Ok(asked.unwrap_or(TRIAL_MB)) };
+    text.to_str().and_then(megabytes)
+        .ok_or_else(|| usage(format!("{VARIABLE} expects a positive number of megabytes, not {text:?}. Unset it for the default of {TRIAL_MB}")))
 }
 
 pub(super) fn set() -> bool {
@@ -86,6 +109,21 @@ pub(super) fn watched<T>(root: u32, wait: impl FnOnce() -> T) -> Result<T> {
         (waited, watch.join().unwrap_or(false))
     });
     if over { Err(optimize::over_memory(most).into()) } else { Ok(waited) }
+}
+
+#[test]
+fn the_option_comes_before_the_variable_and_that_before_the_default() {
+    let limit = |asked, variable: Option<&str>| trial(asked, variable.map(std::ffi::OsStr::new)).map_err(|e| e.to_string());
+
+    assert_eq!(limit(None, None), Ok(3500));
+    assert_eq!(limit(None, Some("8000")), Ok(8000));
+    for variable in [None, Some("8000"), Some("0"), Some("much")] {
+        assert_eq!(limit(Some(12000), variable), Ok(12000), "{variable:?}");
+    }
+    for wrong in ["0", "-1", "", "8GB", "3.5", "2147483648"] {
+        let error = limit(None, Some(wrong)).unwrap_err();
+        assert!(error.contains(&format!("TARN_TRIAL_MEMORY_MB expects a positive number of megabytes, not {wrong:?}")), "{error}");
+    }
 }
 
 #[test]

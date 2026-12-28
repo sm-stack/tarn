@@ -139,7 +139,7 @@ pub(crate) fn exhausted(rule: &str, detail: impl std::fmt::Display) -> String {
 /// The line of a process that was ended at `most` MB.
 pub(crate) fn over_memory(most: usize) -> String {
     TrialDiagnostic::new(TrialFailure::Memory, "frames", MEMORY,
-        format!("a process takes over {most} MB with these frames")).wire()
+        format!("a process takes over {most} MB with these frames. tarn build --trial-memory gives it more")).wire()
 }
 
 /// The line of a trial that something outside it stopped.
@@ -1418,7 +1418,7 @@ impl Project {
             rom: None,
         };
         let run = || request.trial(self.workers.as_ref(), Path::new("."), staging.path());
-        if trial.plan.rival { capacity::within(TRIAL_MB, run) } else { run() }
+        if trial.plan.rival { capacity::within(self.trial_memory, run) } else { run() }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2666,7 +2666,7 @@ error: build failed"#;
                 assert!(expected(&error) && !settled(&error), "{error}");
             }
         }
-
+        assert!(over_memory(3500).contains("--trial-memory"));
         let refused = refusal("layout", "none", "no");
         assert!(expected(&refused) && settled(&refused) && !expected(&unfinished("ended by signal 9")));
     }

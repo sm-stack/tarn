@@ -397,8 +397,8 @@ impl TxProject {
             return Err(cli::misuse(cmd, "--profile is for stateless projects. For the gas of a stateful one run tarn test -- --gas-report"));
         }
         let deployment = if cmd == "deploy" { Some(forge::Deployment::parse(args)?) } else { None };
-        if o.jobs.is_some() || o.opt_jobs.is_some() || o.no_cache || o.strict_trials || o.keep_failed || o.checker.is_some() || o.reuse_lib {
-            return Err(cli::misuse(cmd, "a stateful (kind = \"tx\") project has no -j, --opt-jobs, --no-cache, --strict-trials, --keep-failed or --checker. LEAN_NUM_THREADS bounds its proofs"));
+        if o.jobs.is_some() || o.opt_jobs.is_some() || o.trial_memory.is_some() || o.no_cache || o.strict_trials || o.keep_failed || o.checker.is_some() || o.reuse_lib {
+            return Err(cli::misuse(cmd, "a stateful (kind = \"tx\") project has no -j, --opt-jobs, --trial-memory, --no-cache, --strict-trials, --keep-failed or --checker. LEAN_NUM_THREADS bounds its proofs"));
         }
         if o.words.len() > 1 {
             return Err(cli::misuse(cmd, "a stateful project has one runtime and no ROM"));

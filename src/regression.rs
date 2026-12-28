@@ -49,6 +49,7 @@ fn ends(dir: &Path, args: &[&str], envs: &[(&str, &str)], well: bool) -> String 
         .env_remove("TARN_STRICT_TRIALS")
         .env_remove("TARN_STRICT_CANDIDATES")
         .env_remove("TARN_VERIFY_IR")
+        .env_remove("TARN_TRIAL_MEMORY_MB")
         .envs(envs.iter().copied())
         .output()
         .unwrap();
@@ -500,6 +501,42 @@ fn an_expansion_over_its_memory_leaves_the_frames_as_they_are() {
     }
 }
 
+/// The same limit as a user sets it. A build that lost no trial has the answer
+/// for every limit, so a lower one afterwards takes it.
+#[test]
+fn a_higher_trial_memory_finds_what_a_lower_one_lost() {
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    // Arrange
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    fixture(dir, "tests/fixtures/control-arrays/heapstress");
+    let variable = |most| [("TARN_TRIAL_MEMORY_MB", most)];
+    let build = |more: &[&str], envs: &[(&str, &str)]| {
+        let args = [&["build", "--no-verify", "--strict-trials", "-j", "1"], more].concat();
+        let log = ends(dir, &args, envs, true);
+        (form(dir, "heapstress"), log)
+    };
+    let hex = || fs::read(dir.join(".tarn/out/heapstress.hex")).unwrap();
+
+    // Act: the option comes before the variable.
+    let wrong = fail(dir, &["build", "--no-verify"], &variable("0"));
+    let (low, low_log) = build(&[], &variable("1"));
+    let (lower, lower_log) = build(&["--trial-memory", "1"], &variable("3500"));
+    let (high, high_log) = build(&["--trial-memory", "3500"], &variable("1"));
+    let best = hex();
+    let (kept, kept_log) = build(&["--trial-memory", "1"], &[]);
+
+    // Assert
+    assert!(wrong.contains("TARN_TRIAL_MEMORY_MB expects a positive number of megabytes"), "{wrong}");
+    for (form, log) in [(low, low_log), (lower, lower_log)] {
+        assert!(form == "plain" && log.contains("a process takes over 1 MB") && log.contains("--trial-memory"), "{log}");
+    }
+    assert!(high != "plain" && !high_log.contains("frames/memory"), "{high_log}");
+    assert!(kept == high && hex() == best && kept_log.contains("cache hit"), "{kept_log}");
+    let tests = run(dir, &["test"]);
+    assert!(!tests.contains("failed"), "{tests}");
+}
+
 /// One trial of many finds a bug of the compiler. The others would build.
 #[test]
 fn a_broken_layout_ends_a_default_build() {
@@ -785,6 +822,33 @@ fn another_set_of_frames_wins_with_a_proof_or_is_lost_alone() {
             assert!(!out.with_extension("hex").exists());
         }
     }
+}
+
+/// The other set may be lost to its memory as well, in a strict build too.
+/// The next build tries it again and takes it with a proof.
+#[test]
+fn another_set_of_frames_over_its_memory_is_tried_again() {
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    // Arrange: as it is, since `fixture` changes what a project leaves open.
+    let tmp = tempfile::tempdir().unwrap();
+    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/frame-sets/twice");
+    fs::create_dir_all(tmp.path().join("src")).unwrap();
+    fs::copy(from.join("src/Main.lean"), tmp.path().join("src/Main.lean")).unwrap();
+    let manifest = fs::read_to_string(from.join("Tarn.toml")).unwrap().replace("../../../..", env!("CARGO_MANIFEST_DIR"));
+    fs::write(tmp.path().join("Tarn.toml"), manifest).unwrap();
+    let args = ["build", "--strict-trials", "-j", "1"];
+
+    // Act
+    let low = ends(tmp.path(), &args, &[("TARN_STRICT_CANDIDATES", "1"), ("TARN_TRIAL_MEMORY_MB", "1")], true);
+    let lost = budget::load(&tmp.path().join(".tarn/out/twice")).unwrap();
+    let high = ends(tmp.path(), &args, &[], true);
+    let won = budget::load(&tmp.path().join(".tarn/out/twice")).unwrap();
+
+    // Assert
+    assert!(low.contains("Skipping other frames (expected) · frames/memory") && low.contains("Other frames have no answer yet"), "{low}");
+    assert!(lost.taken == 0 && lost.discarded.iter().any(|set| set.why.contains("a process takes over 1 MB")), "{lost:?}");
+    assert!(high.contains("Took other frames") && !high.contains("frames/memory"), "{high}");
+    assert!(won.taken > 0 && won.plans[won.taken].proof == costs::Proof::Checked, "{won:?}");
 }
 
 /// A frame that no case runs looks free, so the other set could make a method
