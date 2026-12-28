@@ -2,25 +2,25 @@
 
 [Lean source](src/Main.lean) · [Manifest](Tarn.toml) · [All benchmarks](../README.md)
 
-The verified kernel occupies **19,843 bytes** in one contract. The seed
-call costs **1,131,367 gas** through the [483-byte adapter](TarnVerifier.sol).
+The verified kernel occupies **19,831 bytes** in one contract. The seed
+call costs **1,122,535 gas** through the [483-byte adapter](TarnVerifier.sol).
 Tarn used less gas than Fireblocks on all 100 known-answer calls, saving
-11,990,627 gas in total (6.95%).
+12,873,827 gas in total (7.46%).
 
 | Forge execution gas | Tarn | Fireblocks |
 | --- | ---: | ---: |
-| Seed including adapter | 1,131,367 | 1,217,945 |
-| KATs 0–24 | 31,310,434 | 33,696,923 |
-| KATs 25–49 | 37,206,005 | 39,997,393 |
-| KATs 50–74 | 43,094,729 | 46,294,257 |
-| KATs 75–99 | 48,979,927 | 52,593,149 |
-| **100 calls including adapter** | **160,591,095** | **172,581,722** |
+| Seed including adapter | 1,122,535 | 1,217,945 |
+| KATs 0–24 | 31,089,634 | 33,696,923 |
+| KATs 25–49 | 36,985,205 | 39,997,393 |
+| KATs 50–74 | 42,873,929 | 46,294,257 |
+| KATs 75–99 | 48,759,127 | 52,593,149 |
+| **100 calls including adapter** | **159,707,895** | **172,581,722** |
 
-Without the adapter, the Forge seed call uses **1,124,853 gas**. In revm,
-[KAT 11](fixtures/kat11.bin) uses 1,241,907 gas and
-[KAT 43](fixtures/kat43.bin) uses 1,550,892 gas.
+Without the adapter, the Forge seed call uses **1,116,021 gas**. In revm,
+[KAT 11](fixtures/kat11.bin) uses 1,233,075 gas and
+[KAT 43](fixtures/kat43.bin) uses 1,542,060 gas.
 
-Runtime SHA-256 is `7a0d3c7c0beabc64c0d91c1968172a676a498506812fc86f32609ae962532a49`.
+Runtime SHA-256 is `c7b13e3fcfc064aec27bc38dcd0de1155e391f21e6764a163e86e139ea8df426`.
 
 All imperative functions use `tarn_do`.
 SHAKE uses `ByteSwap.reverse256`. Both the Keccak round constants and

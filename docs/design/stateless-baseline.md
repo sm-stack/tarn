@@ -62,13 +62,13 @@ failed for want of `jacobian.creation.hex` (0 passed, 2 failed), and with both
 built 18 of 18 pass. leanSPHINCS-144 has no output to test. All other suites
 passed.
 
-### What the READMEs say otherwise
+### What a helper with a name changed
 
-`8f5273ac` changed the bytes of two projects, and their READMEs give the figures
-from before. Built at its parent `03f7c8de` and at the commit, for Airbender with
-the change [below](#literal-arrays-below-a-branch) and nothing else:
+`8f5273ac` changed the bytes of two projects. Built at its parent `03f7c8de` and
+at the commit, for Airbender with the change
+[below](#literal-arrays-below-a-branch) and nothing else:
 
-| Project | Parent, as in the README | Since | Gas |
+| Project | Parent | Since | Gas |
 | --- | --- | --- | ---: |
 | Broadcaster, slot 2 | 3,629 B, `97030fb1` | 3,638 B, `1a182475` | 191,844 → 191,850 |
 | Airbender, raw | 43,734 B, Main `99135a2a` | 43,734 B, Main `6e5763a5` | 3,056,007 → 3,057,651 |
@@ -84,7 +84,6 @@ it is 9 bytes and 6 gas dearer. The search can compute a cheap word again
 was not looked into. In Airbender the graphs were not compared, so there the
 mechanism is an inference.
 
-The README of ML-DSA (19,843 bytes) is older than the overview, which is right.
 
 ### Literal arrays below a branch
 
