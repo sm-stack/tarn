@@ -36,32 +36,32 @@ built for 2,000 runs.
 
 | Call | Tarn | solc, 2,000 runs | solc, 999,999 runs |
 | --- | ---: | ---: | ---: |
-| setup, 0 owners | 2,915 | 3,071 | 3,044 |
-| batched, twice 0 words | 2,875 | 3,119 | 3,116 |
-| quote, twice 0 words | 3,428 | 3,757 | 3,724 |
-| batch, twice 0 words and 32 bytes | 3,844 | 4,147 | 4,108 |
-| pay, 0 addresses | 3,290 | 3,746 | 3,716 |
-| setup, 3 owners | 3,950 | 4,253 | 4,190 |
-| batched, twice 3 words | 4,696 | 5,087 | 5,048 |
-| quote, twice 3 words | 3,464 | 3,793 | 3,760 |
-| batch, twice 3 words and 32 bytes | 4,129 | 4,579 | 4,504 |
-| pay, 3 addresses | 3,557 | 4,160 | 4,094 |
-| setup, 10 owners | 6,365 | 7,011 | 6,864 |
-| batched, twice 10 words | 8,946 | 9,680 | 9,557 |
-| quote, twice 10 words | 3,549 | 3,878 | 3,845 |
-| batch, twice 10 words and 32 bytes | 4,795 | 5,589 | 5,430 |
-| pay, 10 addresses | 4,180 | 5,126 | 4,976 |
-| execute, twice 0 bytes | 3,325 | 3,613 | 3,580 |
+| setup, 0 owners | 2,938 | 3,071 | 3,044 |
+| batched, twice 0 words | 2,924 | 3,119 | 3,116 |
+| quote, twice 0 words | 3,477 | 3,757 | 3,724 |
+| batch, twice 0 words and 32 bytes | 3,878 | 4,147 | 4,108 |
+| pay, 0 addresses | 3,304 | 3,746 | 3,716 |
+| setup, 3 owners | 3,973 | 4,253 | 4,190 |
+| batched, twice 3 words | 4,745 | 5,087 | 5,048 |
+| quote, twice 3 words | 3,513 | 3,793 | 3,760 |
+| batch, twice 3 words and 32 bytes | 4,163 | 4,579 | 4,504 |
+| pay, 3 addresses | 3,571 | 4,160 | 4,094 |
+| setup, 10 owners | 6,388 | 7,011 | 6,864 |
+| batched, twice 10 words | 8,995 | 9,680 | 9,557 |
+| quote, twice 10 words | 3,598 | 3,878 | 3,845 |
+| batch, twice 10 words and 32 bytes | 4,829 | 5,589 | 5,430 |
+| pay, 10 addresses | 4,194 | 5,126 | 4,976 |
+| execute, twice 0 bytes | 3,340 | 3,613 | 3,580 |
 | approved, twice 0 bytes | 3,467 | 3,895 | 3,856 |
 | noted, 0 bytes | 3,410 | 4,165 | 4,126 |
-| execute, twice 32 bytes | 3,849 | 4,137 | 4,104 |
+| execute, twice 32 bytes | 3,864 | 4,137 | 4,104 |
 | approved, twice 32 bytes | 3,479 | 3,907 | 3,868 |
 | noted, 32 bytes | 3,419 | 4,174 | 4,135 |
-| execute, twice 1,024 bytes | 20,103 | 20,392 | 20,359 |
+| execute, twice 1,024 bytes | 20,118 | 20,392 | 20,359 |
 | approved, twice 1,024 bytes | 3,860 | 4,289 | 4,250 |
 | noted, 1,024 bytes | 3,700 | 4,456 | 4,417 |
-| knows | 2,936 | 3,415 | 3,385 |
+| knows | 2,939 | 3,415 | 3,385 |
 
-The runtimes have 2,711, 2,970 and 3,563 bytes. The test prints more lengths, and
+The runtimes have 2,798, 2,970 and 3,563 bytes. The test prints more lengths, and
 fails if a call costs as much as with solc. One more owner in `setup` costs 345
 gas here and 394 and 382 there, of which the log takes 256 for its bytes.

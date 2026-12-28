@@ -45,7 +45,7 @@ less the gas up to and with the jump to the method (`make entry`). The lowest
 there is of the build with the least gas in that column.
 
 Of the 31 methods Tarn is lower in every row of 25 as called, and of 29 with the
-method alone. That is 45 and 50 of 59 rows. Four rows have the same gas as the
+method alone. That is 44 and 48 of 59 rows. Four rows have the same gas as the
 one above them, since the call takes the same path: `sqrt` of 256 bits, `expWad`
 and `lnWad` below 1 and `rpow` with exponent 1. The rows Tarn loses are in the
 tables and [below](#where-tarn-loses).
@@ -101,20 +101,20 @@ tables and [below](#where-tarn-loses).
 
 | Osaka | Tarn | upstream | osaka | ir | ir-clz | Against the lowest | Tarn, method alone | Lowest, method alone | Method alone |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| verify, 0 levels | **270** | 678 | 672 | 470 | 470 | -42.6% | **237** | 388 | -38.9% |
-| verify, 1 level | **424** | 924 | 917 | 718 | 718 | -40.9% | **391** | 636 | -38.5% |
-| verify, 2 levels | **577** | 1139 | 1131 | 913 | 913 | -36.8% | **544** | 831 | -34.5% |
-| verify, 3 levels | **730** | 1354 | 1345 | 1108 | 1108 | -34.1% | **697** | 1026 | -32.1% |
-| verify, 4 levels | **883** | 1569 | 1559 | 1303 | 1303 | -32.2% | **850** | 1221 | -30.4% |
-| verify, 10 levels | **1799** | 2859 | 2843 | 2473 | 2473 | -27.3% | **1766** | 2391 | -26.1% |
-| verify, 32 levels | **5139** | 7591 | 7553 | 6765 | 6765 | -24.0% | **5106** | 6683 | -23.6% |
-| verifyCalldata, 0 levels | **286** | 565 | 558 | 348 | 348 | -17.8% | **234** | 245 | -4.5% |
-| verifyCalldata, 1 level | **440** | 709 | 701 | 508 | 508 | -13.4% | **388** | 405 | -4.2% |
-| verifyCalldata, 2 levels | **593** | 831 | 822 | 632 | 632 | -6.2% | 541 | **529** | +2.3% |
-| verifyCalldata, 3 levels | **746** | 953 | 943 | 756 | 756 | -1.3% | 694 | **653** | +6.3% |
-| verifyCalldata, 4 levels | 899 | 1075 | 1064 | 880 | 880 | +2.2% | 847 | **777** | +9.0% |
-| verifyCalldata, 10 levels | 1815 | 1807 | 1790 | 1624 | 1624 | +11.8% | 1763 | **1521** | +15.9% |
-| verifyCalldata, 32 levels | 5155 | 4491 | 4452 | 4352 | 4352 | +18.5% | 5103 | **4249** | +20.1% |
+| verify, 0 levels | **293** | 678 | 672 | 470 | 470 | -37.7% | **260** | 388 | -33.0% |
+| verify, 1 level | **447** | 924 | 917 | 718 | 718 | -37.7% | **414** | 636 | -34.9% |
+| verify, 2 levels | **600** | 1139 | 1131 | 913 | 913 | -34.3% | **567** | 831 | -31.8% |
+| verify, 3 levels | **753** | 1354 | 1345 | 1108 | 1108 | -32.0% | **720** | 1026 | -29.8% |
+| verify, 4 levels | **906** | 1569 | 1559 | 1303 | 1303 | -30.5% | **873** | 1221 | -28.5% |
+| verify, 10 levels | **1822** | 2859 | 2843 | 2473 | 2473 | -26.3% | **1789** | 2391 | -25.2% |
+| verify, 32 levels | **5162** | 7591 | 7553 | 6765 | 6765 | -23.7% | **5129** | 6683 | -23.3% |
+| verifyCalldata, 0 levels | **309** | 565 | 558 | 348 | 348 | -11.2% | 257 | **245** | +4.9% |
+| verifyCalldata, 1 level | **463** | 709 | 701 | 508 | 508 | -8.9% | 411 | **405** | +1.5% |
+| verifyCalldata, 2 levels | **616** | 831 | 822 | 632 | 632 | -2.5% | 564 | **529** | +6.6% |
+| verifyCalldata, 3 levels | 769 | 953 | 943 | 756 | 756 | +1.7% | 717 | **653** | +9.8% |
+| verifyCalldata, 4 levels | 922 | 1075 | 1064 | 880 | 880 | +4.8% | 870 | **777** | +12.0% |
+| verifyCalldata, 10 levels | 1838 | 1807 | 1790 | 1624 | 1624 | +13.2% | 1786 | **1521** | +17.4% |
+| verifyCalldata, 32 levels | 5178 | 4491 | 4452 | 4352 | 4352 | +19.0% | 5126 | **4249** | +20.6% |
 
 ### DateTimeLib
 
@@ -147,8 +147,9 @@ ir-clz is the same as ir here.
 - `rpow` with a long exponent, +7.1% to +20.8% as called and +4.0% to +18.3% by
   itself. A turn of its loop takes 23 gas more with a product and 43 more
   without.
-- `verifyCalldata` from 4 levels on as called, +2.2% at 4 and +18.5% at 32, and
-  from 2 levels on with the method alone. A level takes 30.8 gas more than in
+- `verifyCalldata` from 3 levels on as called, +1.7% at 3 and +19.0% at 32, and
+  in every row with the method alone. Of a call 23 gas are the test that the
+  proof has fewer than 2^64 words. A level takes 30.8 gas more than in
   the best build. The compiler keeps the index and multiplies it anew in each
   turn, tests the end at the head of the loop and hashes a pair behind a
   branch. The original counts a pointer up, tests at the foot and finds the
@@ -171,7 +172,7 @@ rows.
 - `verify` takes its proof in memory in the original, and solc copies it there
   first. Tarn's reads the calldata, since only calldata that no
   encoder writes [shows the difference](#what-is-checked-by-running), and is the
-  same function as its `verifyCalldata`. So the 24% to 43% is mostly that
+  same function as its `verifyCalldata`. So the 24% to 38% is mostly that
   copy. `verifyCalldata` is the row that compares the two loops.
 - `reverseBytes` and `reverseBits` hide their first mask from solc behind
   `x == 0` in the original, which saves about 200 bytes and costs gas. The Lean
@@ -190,7 +191,7 @@ since that path has only a check in Rust and no theorem.
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | FixedPointMathLib | 2,049 | 2,319 | 2,065 | 2,058 | **1,847** | +10.9% |
 | LibBit | **974** | 2,100 | 1,258 | 1,857 | 1,338 | -22.6% |
-| MerkleProofLib | **310** | 686 | 662 | 496 | 496 | -37.5% |
+| MerkleProofLib | **347** | 686 | 662 | 496 | 496 | -30.0% |
 | DateTimeLib | **794** | 1,204 | 1,177 | 865 | 865 | -8.2% |
 
 What the bytes cost under Glamsterdam at 1,530 gas each. This is computed from
@@ -200,7 +201,7 @@ the sizes and not measured, and is without the rest of a creation:
 | --- | ---: | ---: | ---: |
 | FixedPointMathLib | 3,134,970 | **2,825,910** | +309,060 |
 | LibBit | **1,490,220** | 1,924,740 | -434,520 |
-| MerkleProofLib | **474,300** | 758,880 | -284,580 |
+| MerkleProofLib | **530,910** | 758,880 | -227,970 |
 | DateTimeLib | **1,214,820** | 1,323,450 | -108,630 |
 
 FixedPointMathLib is larger than one of the four builds. All of Tarn's are builds
@@ -212,7 +213,7 @@ The figures are of these codes, which `make check` compares with what it built:
 | --- | --- |
 | fixed-point | `34b6c5043172dad1105123f312a245af1f46ee850b1fc22f7d0ba94be6cd2837` |
 | bit | `9079933ac0b73d8919d983e4c36d8a0f74159f8f6942dbcfff3b2052a3ebd1f8` |
-| merkle | `2388487fe94ad4c85c5ca4654e07a312cd78d2797ec76b36ab4399d8b681f228` |
+| merkle | `0f65537f27cba0f705637db8f9a36b54754588194fe53ccb04a3c741ba952280` |
 | date-time | `0f1e10b08aa2f05d2c7d93b06d879dbd96189d2640d12c578e8191abb577e20a` |
 
 ## What is checked by running
@@ -273,7 +274,7 @@ axioms, and the storage stays as it was:
 | `fls`, `clz`, `ffs` | The highest bit, the zeros above it and the lowest bit, and 256 for the word 0 |
 | `popCount`, `isPo2` | How many bits are set, and 1 for the powers of 2 alone |
 | `commonBitPrefix` | `x` cut below the lowest place from which on the two words agree |
-| `Merkle.runtime` | Both methods return 1 if the hash, folded from the leaf over the words of the calldata where the decoder finds the proof, ends at the root, and else 0. Each pair is hashed with the lower word first. That these words are the elements of the encoded array is `Canonical.layout` of the library, and is not said again here |
+| `Merkle.runtime` | For a proof of fewer than 2^64 words both methods return 1 if the hash, folded from the leaf over the words of the calldata where the decoder finds the proof, ends at the root, and else 0. Each pair is hashed with the lower word first. That these words are the elements of the encoded array is `Canonical.layout` of the library, and is not said again here |
 | `date_round_trip` | `timestampToDate` gives back the date of `dateToTimestamp`, at any second of its day |
 | `time_round_trip` | Each time up to the last one of the range has a date, and that gives the start of its day |
 | `isLeapYear`, `daysInMonth`, `weekday` | The Gregorian rule, the days of a month or 0, and 1 for Monday to 7 for Sunday |

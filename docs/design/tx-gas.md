@@ -39,6 +39,8 @@ Build the projects first.
 The order in which a table asks for its methods is outside that rule: the build
 [chooses it](../../formal/Tarn/Tx/DESIGN.md) for the whole table, and a method can
 [cost more](#what-the-order-of-the-table-costs) than in the order of the source.
+So is a test that a method has more than it had, as [that of a
+length](#what-the-bound-of-a-length-costs).
 
 | Project | Path | Ends | Osaka | Glamsterdam |
 | --- | --- | --- | --- | --- |
@@ -177,22 +179,22 @@ The order in which a table asks for its methods is outside that rule: the build
 | factory/factory | wallet close, by another | reverts | 2298 | 2298 |
 | factory/factory | wallet close | ok | 9893 | 10293 |
 | factory/factory | wallet, unknown selector | reverts | 125 | 125 |
-| batch | creation transaction | ok | 192640 | 1083094 |
-| batch | batchTransfer, none | ok | 2762 | 2762 |
-| batch | batchTransfer, 1, new holder | ok | 29656 | 124876 |
-| batch | batchTransfer, 1, old holder | ok | 12556 | 26956 |
-| batch | batchTransfer, 4, old holder | ok | 19138 | 33538 |
-| batch | batchTransfer, 20, old holder | ok | 54242 | 68642 |
-| batch | batchTransfer, over the balance | reverts | 9666 | 16866 |
-| batch | batchTransfer, two lengths | reverts | 414 | 414 |
+| batch | creation transaction | ok | 200882 | 1143212 |
+| batch | batchTransfer, none | ok | 2808 | 2808 |
+| batch | batchTransfer, 1, new holder | ok | 29702 | 124922 |
+| batch | batchTransfer, 1, old holder | ok | 12602 | 27002 |
+| batch | batchTransfer, 4, old holder | ok | 19184 | 33584 |
+| batch | batchTransfer, 20, old holder | ok | 54288 | 68688 |
+| batch | batchTransfer, over the balance | reverts | 9712 | 16912 |
+| batch | batchTransfer, two lengths | reverts | 460 | 460 |
 | batch | balanceOf | ok | 2280 | 2280 |
 | batch | totalSupply | ok | 2175 | 2175 |
 | batch | unknown selector | reverts | 79 | 79 |
-| payouts | payAll, none | ok | 2646 | 2646 |
-| payouts | payAll, 1 | ok | 33406 | 124126 |
-| payouts | payAll, 4 | ok | 43886 | 61086 |
-| payouts | payAll, the second refuses | reverts | 20713 | 26113 |
-| payouts | payAll, two lengths | reverts | 371 | 371 |
+| payouts | payAll, none | ok | 2695 | 2695 |
+| payouts | payAll, 1 | ok | 33455 | 124175 |
+| payouts | payAll, 4 | ok | 43935 | 61135 |
+| payouts | payAll, the second refuses | reverts | 20762 | 26162 |
+| payouts | payAll, two lengths | reverts | 425 | 425 |
 | payouts | payOne | ok | 14514 | 24414 |
 | payouts | payOne, told | ok | 14678 | 24578 |
 | payouts | payOne, told in vain, first | ok | 36849 | 134769 |
@@ -211,9 +213,9 @@ The order in which a table asks for its methods is outside that rule: the build
 | errors | withdraw, too much | reverts | 4474 | 4474 |
 | errors | withdrawPlain | ok | 14198 | 23698 |
 | errors | withdrawPlain, too much | reverts | 4445 | 4445 |
-| errors | sum, 1 | ok | 22547 | 110467 |
-| errors | sum, 3 | ok | 5681 | 12781 |
-| errors | sum, the second is over | reverts | 518 | 518 |
+| errors | sum, 1 | ok | 22570 | 110490 |
+| errors | sum, 3 | ok | 5704 | 12804 |
+| errors | sum, the second is over | reverts | 541 | 541 |
 | errors | range | ok | 254 | 254 |
 | errors | range, low is zero | reverts | 157 | 157 |
 | errors | range, below | reverts | 232 | 232 |
@@ -250,8 +252,8 @@ The order in which a table asks for its methods is outside that rule: the build
 | checked | mix | ok | 323 | 323 |
 | checked | mix, by zero | reverts | 277 | 277 |
 | checked | literals | ok | 262 | 262 |
-| checked | product, 3 | ok | 690 | 690 |
-| checked | product, the second is over | reverts | 542 | 542 |
+| checked | product, 3 | ok | 713 | 713 |
+| checked | product, the second is over | reverts | 565 | 565 |
 | checked | rank, less | ok | 269 | 269 |
 | checked | rank, equal | ok | 274 | 274 |
 | checked | rank, greater | ok | 272 | 272 |
@@ -297,17 +299,17 @@ The order in which a table asks for its methods is outside that rule: the build
 | pool | unknown selector | reverts | 135 | 135 |
 | pool | a byte short | reverts | 192 | 192 |
 | pool | value where none is taken | reverts | 192 | 192 |
-| market | supply, no market | reverts | 2696 | 2696 |
+| market | supply, no market | reverts | 2719 | 2719 |
 | market | createMarket, first | ok | 47053 | 222993 |
 | market | createMarket, later | ok | 29953 | 125073 |
 | market | createMarket, a second time | reverts | 2536 | 2536 |
-| market | supply, first | ok | 49726 | 225766 |
-| market | supply, later | ok | 15526 | 29926 |
+| market | supply, first | ok | 49749 | 225789 |
+| market | supply, later | ok | 15549 | 29949 |
 | market | supply, 32 bytes sent on | ok | 18509 | 33409 |
 | market | supply, 1000 bytes sent on | ok | 18697 | 33597 |
 | market | supply, the supplier refuses | reverts | 18528 | 33428 |
 | market | supply, the supplier has no code | reverts | 15657 | 30157 |
-| market | supply, past 128 bits | reverts | 10108 | 17308 |
+| market | supply, past 128 bits | reverts | 10131 | 17331 |
 | market | supplyCollateral, first | ok | 24842 | 112862 |
 | market | supplyCollateral, later | ok | 7742 | 14942 |
 | market | supplyCollateral, no market | reverts | 2547 | 2547 |
@@ -326,8 +328,8 @@ The order in which a table asks for its methods is outside that rule: the build
 | flash | flashLoan, 1000 bytes | ok | 6484 | 7284 |
 | flash | flashLoan, not accepted | reverts | 5995 | 6795 |
 | flash | flashLoan, the borrower refuses | reverts | 5939 | 6739 |
-| flash | flashLoan, the token refuses | reverts | 3025 | 3425 |
-| flash | flashLoan, a token without code | reverts | 3019 | 3419 |
+| flash | flashLoan, the token refuses | reverts | 3048 | 3448 |
+| flash | flashLoan, a token without code | reverts | 3042 | 3442 |
 | flash | unknown selector | reverts | 60 | 60 |
 | flash | a byte short | reverts | 279 | 279 |
 | flash | value where none is taken | reverts | 279 | 279 |
@@ -367,24 +369,24 @@ The order in which a table asks for its methods is outside that rule: the build
 | signed | unknown selector | reverts | 204 | 204 |
 | signed | a byte short | reverts | 235 | 235 |
 | signed | value where none is taken | reverts | 235 | 235 |
-| ticks | swap, locked | reverts | 2353 | 2353 |
-| ticks | initialize | ok | 22317 | 110337 |
-| ticks | mint, new ticks | ok | 113444 | 553544 |
-| ticks | mint, old ticks | ok | 22344 | 43944 |
-| ticks | mint, no multiple of the spacing | reverts | 340 | 340 |
-| ticks | swap, no tick | ok | 9577 | 9577 |
-| ticks | swap, one tick, a new account | ok | 34689 | 129909 |
-| ticks | swap, back | ok | 17589 | 31989 |
-| ticks | swap, four ticks, one initialized | ok | 58712 | 80312 |
-| ticks | swap, nothing | reverts | 227 | 227 |
-| ticks | settle, no bytes | ok | 8509 | 16209 |
-| ticks | settle, 32 bytes sent on | ok | 8515 | 16215 |
-| ticks | settle, more than is owed | reverts | 2565 | 2565 |
-| ticks | richest of 1 | ok | 2742 | 2742 |
-| ticks | richest of 10 | ok | 23406 | 23406 |
-| ticks | unknown selector | reverts | 173 | 173 |
-| ticks | a byte short | reverts | 215 | 215 |
-| ticks | value where none is taken | reverts | 215 | 215 |
+| ticks | swap, locked | reverts | 2356 | 2356 |
+| ticks | initialize | ok | 22318 | 110338 |
+| ticks | mint, new ticks | ok | 113448 | 553548 |
+| ticks | mint, old ticks | ok | 22348 | 43948 |
+| ticks | mint, no multiple of the spacing | reverts | 344 | 344 |
+| ticks | swap, no tick | ok | 9585 | 9585 |
+| ticks | swap, one tick, a new account | ok | 34697 | 129917 |
+| ticks | swap, back | ok | 17597 | 31997 |
+| ticks | swap, four ticks, one initialized | ok | 58720 | 80320 |
+| ticks | swap, nothing | reverts | 230 | 230 |
+| ticks | settle, no bytes | ok | 8512 | 16212 |
+| ticks | settle, 32 bytes sent on | ok | 8518 | 16218 |
+| ticks | settle, more than is owed | reverts | 2591 | 2591 |
+| ticks | richest of 1 | ok | 2768 | 2768 |
+| ticks | richest of 10 | ok | 23432 | 23432 |
+| ticks | unknown selector | reverts | 176 | 176 |
+| ticks | a byte short | reverts | 218 | 218 |
+| ticks | value where none is taken | reverts | 218 | 218 |
 | std | creation transaction | ok | 302034 | 1865658 |
 | std | deposit, first | ok | 51892 | 228332 |
 | std | deposit, later | ok | 17692 | 32492 |
@@ -501,32 +503,32 @@ The order in which a table asks for its methods is outside that rule: the build
 | region/bytes | a byte short | reverts | 90 | 90 |
 | region/bytes | value where none is taken | reverts | 90 | 90 |
 | dynamic | extSloads, 0 | ok | 371 | 371 |
-| dynamic | announce, 0 | ok | 1694 | 1694 |
-| dynamic | balances, 0 | ok | 410 | 410 |
+| dynamic | announce, 0 | ok | 1701 | 1701 |
+| dynamic | balances, 0 | ok | 413 | 413 |
 | dynamic | extSloads, 1 | ok | 2579 | 2579 |
-| dynamic | announce, 1 | ok | 2086 | 2086 |
-| dynamic | balances, 1 | ok | 646 | 646 |
+| dynamic | announce, 1 | ok | 2093 | 2093 |
+| dynamic | balances, 1 | ok | 649 | 649 |
 | dynamic | extSloads, 10 | ok | 22451 | 22451 |
-| dynamic | announce, 10 | ok | 5614 | 5614 |
-| dynamic | balances, 10 | ok | 2770 | 2770 |
-| dynamic | total, 10 | ok | 22194 | 22194 |
-| dynamic | fill, 2 | ok | 44627 | 220467 |
-| dynamic | getOwners, 3 of 3 | ok | 11356 | 11356 |
-| dynamic | getOwners, 3 of 5 | ok | 11582 | 11582 |
+| dynamic | announce, 10 | ok | 5621 | 5621 |
+| dynamic | balances, 10 | ok | 2773 | 2773 |
+| dynamic | total, 10 | ok | 22219 | 22219 |
+| dynamic | fill, 2 | ok | 44652 | 220492 |
+| dynamic | getOwners, 3 of 3 | ok | 11357 | 11357 |
+| dynamic | getOwners, 3 of 5 | ok | 11583 | 11583 |
 | dynamic | getOwners, more than it says | reverts | 9099 | 9099 |
-| dynamic | note, 32 bytes | ok | 1991 | 1991 |
-| dynamic | digest, 32 bytes | ok | 475 | 475 |
+| dynamic | note, 32 bytes | ok | 1990 | 1990 |
+| dynamic | digest, 32 bytes | ok | 474 | 474 |
 | dynamic | twice, 32 bytes each | ok | 847 | 847 |
 | dynamic | ask, 32 bytes each | ok | 3713 | 4213 |
-| dynamic | note, 1024 bytes | ok | 10115 | 10115 |
-| dynamic | digest, 1024 bytes | ok | 849 | 849 |
+| dynamic | note, 1024 bytes | ok | 10114 | 10114 |
+| dynamic | digest, 1024 bytes | ok | 848 | 848 |
 | dynamic | twice, 1024 bytes each | ok | 1228 | 1228 |
 | dynamic | ask, 1024 bytes each | ok | 4094 | 4594 |
-| dynamic | part, 50 of 100 bytes | ok | 611 | 611 |
-| dynamic | digestPart, 50 of 100 bytes | ok | 581 | 581 |
-| dynamic | wordOf, 100 bytes | ok | 520 | 520 |
-| dynamic | wordOf, past the end | reverts | 506 | 506 |
-| dynamic | announce, a word that is no address | reverts | 476 | 476 |
+| dynamic | part, 50 of 100 bytes | ok | 634 | 634 |
+| dynamic | digestPart, 50 of 100 bytes | ok | 604 | 604 |
+| dynamic | wordOf, 100 bytes | ok | 543 | 543 |
+| dynamic | wordOf, past the end | reverts | 529 | 529 |
+| dynamic | announce, a word that is no address | reverts | 483 | 483 |
 | dynamic | unknown selector | reverts | 311 | 311 |
 | dynamic | a byte short | reverts | 274 | 274 |
 | dynamic | value where none is taken | reverts | 274 | 274 |
@@ -541,23 +543,23 @@ The order in which a table asks for its methods is outside that rule: the build
 | router/router | 593 | 118600 | 907290 |
 | factory/factory | 711 | 142200 | 1087830 |
 | factory/wallet | 171 | 34200 | 261630 |
-| batch | 421 | 84200 | 644130 |
-| payouts | 672 | 134400 | 1028160 |
-| errors | 736 | 147200 | 1126080 |
+| batch | 460 | 92000 | 703800 |
+| payouts | 710 | 142000 | 1086300 |
+| errors | 757 | 151400 | 1158210 |
 | deployer | 367 | 73400 | 561510 |
-| checked | 2047 | 409400 | 3131910 |
+| checked | 2063 | 412600 | 3156390 |
 | pool | 3238 | 647600 | 4954140 |
 | market | 1446 | 289200 | 2212380 |
-| flash | 632 | 126400 | 966960 |
+| flash | 630 | 126000 | 963900 |
 | signed | 2987 | 597400 | 4570110 |
-| ticks | 1906 | 381200 | 2916180 |
+| ticks | 1920 | 384000 | 2937600 |
 | std | 927 | 185400 | 1418310 |
 | names | 1939 | 387800 | 2966670 |
 | arms | 919 | 183800 | 1406070 |
 | region | 544 | 108800 | 832320 |
 | region, for gas | 1034 | 206800 | 1582020 |
 | region/bytes | 540 | 108000 | 826200 |
-| dynamic | 2194 | 438800 | 3356820 |
+| dynamic | 2252 | 450400 | 3445560 |
 
 ## What the order of the table costs
 
@@ -589,6 +591,27 @@ A fork is 9.5 bytes, which a creation pays for once. These have
 Over 2,000 calls the 44,848 gas of `pool` are 22 a call. Of the projects whose
 creation has no row, `signed` has 85 bytes more, `checked` 27 and `errors` 10.
 
+## What the bound of a length costs
+
+An array or `bytes` of 2^64 elements or more reverts before the method runs, as in
+solc's decoder. Beside the same projects without that test 57 of the 488 rows
+cost more, 4 cost 1 less and the others the same, under either fork:
+
+| Project | Rows that cost more | More | Of them reverts |
+| --- | ---: | ---: | ---: |
+| batch, the calls | 7 | 46 | 2 |
+| payouts | 5 | 49 to 54 | 2 |
+| errors | 3 | 23 | 1 |
+| checked | 2 | 23 | 1 |
+| market | 4 | 23 | 2 |
+| flash | 2 | 23 | 2 |
+| ticks | 18 | 1 to 26 | 7 |
+| dynamic | 15 | 1 to 25 | 2 |
+
+The other row is the creation of `batch`, 39 bytes longer: 8,242 gas more under
+Osaka and 60,118 under Glamsterdam. An array costs 23 gas where nothing tested its
+length before. `batch` and `payouts` take two.
+
 ## What the stack costs
 
 `--stack` splits a call that succeeds in two. *Fixed* is storage, logs, calls,
@@ -602,7 +625,7 @@ four projects and two views, under Osaka:
 | erc20 | transferFrom, old holder | 17351 | 16756 | 595 | 28 | 75 | 124 | 33 | 92 | 243 | 4.7% |
 | vault | deposit, later | 15426 | 15000 | 426 | 18 | 57 | 125 | 6 | 120 | 100 | 4.2% |
 | vault | fields | 6562 | 6300 | 262 | 32 | 18 | 86 | 42 | 32 | 52 | 12.2% |
-| payouts | payAll, 4 | 43886 | 42724 | 1162 | 85 | 240 | 275 | 18 | 256 | 288 | 7.3% |
+| payouts | payAll, 4 | 43935 | 42724 | 1211 | 88 | 246 | 287 | 18 | 278 | 294 | 7.3% |
 | payouts | payOne, told | 14678 | 14400 | 278 | 11 | 33 | 98 | 15 | 74 | 47 | 4.0% |
 | payouts | makeAll, 3 | 173123 | 172562 | 561 | 27 | 75 | 173 | 18 | 174 | 94 | 4.8% |
 | pool | swap, in the same second | 23919 | 22300 | 1619 | 149 | 333 | 353 | 51 | 309 | 424 | 9.2% |

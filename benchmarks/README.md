@@ -68,12 +68,12 @@ built with two versions of solc:
 
 | Osaka | Tarn | solc 0.8.19, 999,999 runs | solc 0.8.34, 200 runs |
 | --- | ---: | ---: | ---: |
-| supply | **72,765** | 77,531 | 78,811 |
+| supply | **72,812** | 77,531 | 78,811 |
 | borrow | **80,644** | 87,688 | 89,507 |
-| liquidate | **99,883** | 108,329 | 110,126 |
+| liquidate | **99,933** | 108,329 | 110,126 |
 | DOMAIN_SEPARATOR | **200** | 281 | 282 |
-| creation transaction | **2,582,190** | 3,434,706 | 2,838,328 |
-| Runtime bytes | **11,583** | 15,569 | 12,746 |
+| creation transaction | **2,580,172** | 3,434,706 | 2,838,328 |
+| Runtime bytes | **11,572** | 15,569 | 12,746 |
 
 A third build of the original, solc 0.8.34 with 999,999 runs, is in the README
 of Morpho Blue. It is the lowest in none of these rows.
@@ -86,13 +86,13 @@ chain, from solc 0.7.6 without the optimizer:
 
 | Osaka | Tarn | original | solc 0.8.34 via IR, 200 runs | the same, 999,999 runs |
 | --- | ---: | ---: | ---: | ---: |
-| execTransaction, ether, 2 signatures | **32,417** | 34,802 | 34,807 | 34,464 |
-| execTransaction, a contract signs | **30,139** | 33,619 | 33,125 | 32,745 |
+| execTransaction, ether, 2 signatures | **32,440** | 34,802 | 34,807 | 34,464 |
+| execTransaction, a contract signs | **30,162** | 33,619 | 33,125 | 32,745 |
 | getTransactionHash | **1,002** | 2,056 | 2,597 | 2,417 |
-| setup, 3 owners, threshold 2 | **160,216** | 162,438 | 163,580 | 162,989 |
+| setup, 3 owners, threshold 2 | **160,262** | 162,438 | 163,580 | 162,989 |
 | nonce | **2,306** | 2,354 | 2,586 | 2,583 |
 | fallback, to a handler | 5,458 | **5,427** | 5,950 | 5,950 |
-| Runtime bytes | 16,446 | 23,579 | **10,429** | 15,358 |
+| Runtime bytes | 16,466 | 23,579 | **10,429** | 15,358 |
 
 Beside these and two more builds of solc it is the lowest on 96 of 98 calls. The
 two others go through `fallback` to a handler and cost up to 48 gas more.
@@ -132,20 +132,21 @@ via IR, all with 1,000 runs:
 | lnWad | 534 | **533** | **391** | 435 |
 | rpow, exponent 512 | 2,017 | **1,670** | 1,808 | **1,528** |
 | popCount | 272 | **252** | **147** | 170 |
-| verify, 10 levels | **1,799** | 2,473 | **1,766** | 2,391 |
-| verifyCalldata, 1 level | **440** | 508 | **388** | 405 |
-| verifyCalldata, 32 levels | 5,155 | **4,352** | 5,103 | **4,249** |
+| verify, 10 levels | **1,822** | 2,473 | **1,789** | 2,391 |
+| verifyCalldata, 1 level | **463** | 508 | 411 | **405** |
+| verifyCalldata, 32 levels | 5,178 | **4,352** | 5,126 | **4,249** |
 | timestampToDate | **419** | 606 | **314** | 412 |
 | Runtime bytes, FixedPointMathLib | 2,049 | **1,847** | | |
-| Runtime bytes, the three others together | **2,078** | 2,619 | | |
+| Runtime bytes, the three others together | **2,115** | 2,619 | | |
 
 Of the 31 methods it is lower in every row of 25 as called and of 29 with the
-method alone, which is 45 and 50 of 59 rows. Four of those rows have the same gas
+method alone, which is 44 and 48 of 59 rows. Four of those rows have the same gas
 as another, since the call takes the same path. `rpow` with a long exponent and
-`verifyCalldata` with a long proof lose by themselves, and `sqrt`, `lnWad`,
-`popCount` and an `expWad` that overflows by the entry alone. Most of what
-`verify` gains is that the original copies its proof from calldata to memory and
-Tarn does not: `verifyCalldata` is the row without that copy.
+`verifyCalldata` lose by themselves, the second from 3 levels on as called too,
+and `sqrt`, `lnWad`, `popCount` and an `expWad` that overflows by the entry
+alone. Most of what `verify` gains is that the original copies its proof from
+calldata to memory and Tarn does not: `verifyCalldata` is the row without that
+copy.
 
 ## How to read the results
 

@@ -44,13 +44,13 @@ Execution gas under Osaka, printed by the test. solc is 0.8.34 with `via_ir`, as
 | weights, past the end | 162 | 344 | 335 |
 | shift | 10,297 | 10,515 | 10,512 |
 | shift, more than there is | 2,317 | 2,543 | 2,534 |
-| fill, 1 word | 22,554 | 22,707 | 22,704 |
-| fill, 8 words | 178,185 | 178,625 | 178,622 |
+| fill, 1 word | 22,577 | 22,707 | 22,704 |
+| fill, 8 words | 178,208 | 178,625 | 178,622 |
 | guardians | 2,280 | 2,517 | 2,514 |
 | appoint | 22,301 | 22,394 | 22,391 |
 | vote | 27,439 | 27,523 | 27,517 |
 | checkpoints | 4,449 | 4,633 | 4,630 |
 | mark | 66,538 | 66,646 | 66,640 |
 
-The runtimes have 1,819, 1,725 and 2,255 bytes: ours is the larger one beside
+The runtimes have 1,837, 1,725 and 2,255 bytes: ours is the larger one beside
 solc for 2,000 runs. The test fails if a call costs as much as with solc.
