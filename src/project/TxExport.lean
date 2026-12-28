@@ -13,6 +13,23 @@ def beside : List String :=
 def drop (files : List String) : IO Unit := do
   for file in files do if ← System.FilePath.pathExists file then IO.FS.removeFile file
 
+/-- That the optimizer has no layout, which is its exit code 1. -/
+def noLayout := "the optimizer exited with 1"
+
+/-- Take the exit code of the optimizer. Of all errors here only a refusal is
+    a `userError`: that of a layout, and those of the reader and the checker.
+    With another code the optimizer found a bug of its own, crashed or was
+    stopped, and then nothing is known of the layout. -/
+def ended (code : UInt32) (said := "") : IO Unit := do
+  if code == 1 && said.isEmpty then throw (.userError noLayout)
+  unless code == 0 do throw (.otherError code s!"the optimizer exited with {code}{said}")
+
+/-- What `why` says if it is a refusal, so that another code can stand in. Any
+    other error goes on and ends the build. -/
+def refusal (why : IO.Error) : IO String := do
+  let .userError said := why | throw why
+  return said
+
 /-- What a build starts from: the entry, its graph and what the witness says
     of the order that it asks for the methods in. -/
 structure Start where
@@ -28,14 +45,17 @@ def ordered (cmd : String) (options : List String) (source : Start) : IO (Option
   try
     let sels ← IO.ofExcept (Tarn.Tx.DAG.Asking.selectors source.entry first n)
     let out ← IO.Process.output {cmd, args := (["__ask"] ++ options ++ ["--"] ++ sels.map toString).toArray}
-    unless out.exitCode == 0 do throw (IO.userError out.stderr)
-    let some t ← IO.ofExcept (Tarn.Tx.DAG.Asking.Asks.read out.stdout) | return none
+    ended out.exitCode s!", asked for the order of the methods: {out.stderr}"
+    let t ← match Tarn.Tx.DAG.Asking.Asks.read out.stdout with
+      | .ok (some t) => pure t
+      | .ok none => return none
+      | .error why => throw (.protocolError 1 s!"the order of the methods is not read: {why}")
     let r ← IO.ofExcept (Tarn.Tx.DAG.Asking.arrange source.entry source.graph first n t)
     IO.ofExcept (r.holds source.entry)
     IO.println s!"  [dispatch] {t.describe}"
     return some {entry := r.entry, graph := r.graph, asks := s!"def asks : Asking.Asks := {t.render}\n"}
   catch why =>
-    IO.println s!"  [dispatch] in the order of the source: {why}"
+    IO.println s!"  [dispatch] in the order of the source: {← refusal why}"
     return none
 
 /-- A selector as `tarn` finds it in the trace, to say the method. -/
@@ -65,7 +85,7 @@ partial def region (args : List String) (optimize : List String → IO Unit) (st
     match args with
     | cmd :: _ :: out :: _ :: options =>
       optimize ([cmd,"../out/Shared.graph",out,"Shared"] ++ options ++ ["--region","../out/Shared.region.graph","--beside","../out/Witness.price"])
-    | _ => throw (IO.userError "expected a graph, a directory and a name")
+    | _ => throw (.otherError 1 "expected a graph, a directory and a name")
     unless ← System.FilePath.pathExists "../out/Shared.hex" do drop beside; return none
     Tarn.Tx.DAG.emitRegion "Shared" made (ns := "@NAMESPACE@") (more := start.asks)
     drop ["../out/Witness.unified"]
@@ -73,7 +93,7 @@ partial def region (args : List String) (optimize : List String → IO Unit) (st
       if x != "unified" || (← System.FilePath.pathExists "../out/Shared.unified") then
         IO.FS.rename s!"../out/Shared.{x}" s!"../out/Witness.{x}"
     return some made.split.entry.body.methods.length
-  catch why => pure why
+  catch why => refusal why
   let unified ← System.FilePath.pathExists "../out/Shared.unified"
   drop beside
   if unified && !again then
@@ -92,9 +112,7 @@ def main (args : List String) : IO Unit := do
   let digits (n : Nat) := String.ofList [Nat.digitChar (n / 16 % 16),Nat.digitChar (n % 16)]
   IO.FS.writeFile "../out/Embedded.hex" (String.join (image.map digits))
   -- The child prints the trace on this process's output.
-  let optimize (args : List String) := do
-    let code ← (← IO.Process.spawn { cmd, args := args.toArray }).wait
-    unless code == 0 do throw (IO.userError s!"the optimizer exited with {code}")
+  let optimize (args : List String) := do ended (← (← IO.Process.spawn { cmd, args := args.toArray }).wait)
   let (entry,graph) ← IO.ofExcept (Tarn.Tx.DAG.lowerMany _root_.@ENTRY@.ap)
   let source : Start := {entry, graph}
   -- Code is shared whatever a call pays for size, or over the limit of a
@@ -125,7 +143,8 @@ def main (args : List String) : IO Unit := do
       let failed ← try emit; pure none catch why => pure (some why)
       let some why := failed | done := true
                                break
-      IO.println s!"  [outline] {what}. The checker did not follow the shared code: {why}"
+      let said ← refusal why
+      IO.println s!"  [outline] {what}. The checker did not follow the shared code: {said}"
       (← IO.getStdout).flush
       optimize (args ++ more)
       if made == "unified" then args := args ++ more
@@ -141,6 +160,7 @@ def main (args : List String) : IO Unit := do
     | none => build source
     | some start =>
       try build start catch why =>
-        IO.println s!"  [dispatch] in the order of the source, the other one was not followed: {why}"
+        let said ← refusal why
+        IO.println s!"  [dispatch] in the order of the source, the other one was not followed: {said}"
         build source
   IO.println s!"blocks {blocks}"

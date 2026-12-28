@@ -301,15 +301,36 @@ fn run_step(name: &str, lib: &str, step: &str) -> Result<String> {
     Ok(String::from_utf8(out)?)
 }
 
-/// What TxExport.lean says before the exit code of an optimizer that failed.
-const EXITED: &str = "the optimizer exited with ";
+/// What TxExport.lean and TxCreate.lean say before the exit code of an
+/// optimizer that failed, where that ended them.
+const EXITED: &str = "uncaught exception: the optimizer exited with ";
+
+/// The exit code of the optimizer that ended an export, if one did. The trace
+/// before it may tell of others, which another code stood in for.
+fn exit_code(said: &str) -> Option<u32> {
+    said.rsplit_once(EXITED)?.1.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()
+}
 
 /// Whether an export failed as the optimizer has no layout, which is its exit
-/// code 1. With any other, 101 of a panic say, it is a bug and not a build
-/// that another goal may replace.
-fn no_layout(said: &str) -> bool {
-    let mut codes = said.split(EXITED).skip(1).map(|rest| rest.split(|c: char| !c.is_ascii_digit()).next()).peekable();
-    codes.peek().is_some() && codes.all(|code| code == Some("1"))
+/// code 1. Only that may another goal replace.
+fn no_layout(e: &(dyn std::error::Error + 'static)) -> bool {
+    !e.is::<Unfinished>() && !e.is::<diag::Failure>() && exit_code(&e.to_string()) == Some(1)
+}
+
+/// Run a script that starts the optimizer. Its error says whose it is: that of
+/// an optimizer that was stopped from outside is `Unfinished`, and any other
+/// but a refusal (1) or a file that failed (2) is a bug of Tarn. A `panic!` of
+/// Lean goes on with a default value unless it is told to abort.
+fn optimized(command: &mut Command) -> Result<Vec<u8>> {
+    run_command(command.env("LEAN_ABORT_ON_PANIC", "1")).map_err(|e| {
+        let said = e.to_string();
+        match exit_code(&said) {
+            _ if e.is::<Unfinished>() => e,
+            None | Some(1 | 2) => e,
+            Some(130 | 137 | 143) => Unfinished(said).into(),
+            Some(_) => diag::Failure::new(diag::Class::Internal, format!("{}\n  This is a bug of Tarn and not of your source. Please report it.", said.trim_end())).into(),
+        }
+    })
 }
 
 /// An error of the proof of a code that shares parts, and the build to try.
@@ -752,7 +773,7 @@ impl TxProject {
     /// Lean runs the optimizer between the graph and the certificate. Returns
     /// the trace and the bytes of the runtime.
     fn lay_out(&self, asked: Asked, weights: &[(u32, u32)]) -> Result<(String, usize)> {
-        let trace = run_command(
+        let trace = optimized(
             lake_command()
                 .args(["env", "lean", "--run", ".lake/TxExport.lean"])
                 .arg(own_exe()?)
@@ -776,14 +797,17 @@ impl TxProject {
                 Ok(()) => return first,
                 Err(why) => (trace.rsplit_once("blocks ").map_or(trace.as_str(), |(trace, _)| trace), why.to_string()),
             },
-            Err(why) if no_layout(&why.to_string()) => ("", why.to_string()),
+            Err(why) if no_layout(&**why) => ("", why.to_string()),
             Err(_) => return first,
         };
         eprintln!("The build for size is not deployable: {why}\nBuilding for gas, which shares code until it fits.");
         match lay(Asked { goal: Goal::Gas, ..asked }) {
             Ok((trace, size)) if self.fits(size).is_ok() => Ok((format!("{before}  [size] {why}: this is the build for gas\n{trace}"), size)),
             // Of two that do not fit the first says more: it was asked for.
-            _ => first,
+            Ok(_) => first,
+            Err(why) if no_layout(&*why) => first,
+            // A search that ended otherwise says nothing of what there is.
+            Err(why) => Err(why),
         }
     }
 
@@ -842,7 +866,7 @@ impl TxProject {
             .replace("@CREATE@", name)
             .replace("@NAMESPACE@", &self.inside("Creation", "Created"));
         write_changed(".lake/TxCreate.lean", &script)?;
-        let trace = run_command(
+        let trace = optimized(
             lake_command()
                 .args(["env", "lean", "--run", ".lake/TxCreate.lean", &runtime.len().to_string()])
                 .arg(own_exe()?)
@@ -924,28 +948,41 @@ mod tests {
     #[test]
     fn a_build_for_size_over_the_limit_gives_way_to_one_for_gas_that_fits() {
         // What each of the two searches ends with: bytes, or no code.
-        let built = |lines: &str, size: std::result::Result<usize, &'static str>, gas: usize| {
+        type Search = std::result::Result<usize, &'static str>;
+        let both = |lines: &str, size: Search, gas: Search| {
             let p = project(lines);
-            let lay = |asked: Asked| match (asked.goal, size) {
-                (Goal::Gas, _) => Ok(("gas\nblocks 2".to_string(), gas)),
-                (Goal::Size, Ok(size)) => Ok(("size\nblocks 1".to_string(), size)),
-                (Goal::Size, Err(why)) => Err(why.into()),
+            let lay = |asked: Asked| {
+                let (trace, ended) = if asked.goal == Goal::Gas { ("gas\nblocks 2", gas) } else { ("size\nblocks 1", size) };
+                ended.map(|size| (trace.to_string(), size)).map_err(Into::into)
             };
             p.within(p.asked(&Default::default()), lay).map(|(trace, size)| (trace.lines().last().unwrap().to_owned(), size)).map_err(|e| e.to_string())
         };
+        let built = |lines: &str, size: Search, gas: usize| both(lines, size, Ok(gas));
         let (one, two) = ("blocks 1".to_string(), "blocks 2".to_string());
+        let none = "uncaught exception: the optimizer exited with 1";
 
         // The words after the code count: 24,352 B of code are the most here.
         let seven = "opt = \"size\"\nimmutables = 7";
         assert_eq!(built(seven, Ok(24352), 24000), Ok((one.clone(), 24352)));
         assert_eq!(built(seven, Ok(24353), 24352), Ok((two.clone(), 24352)));
         assert_eq!(built(seven, Ok(26257), 24353), Ok((one.clone(), 26257)), "neither fits, and `build` refuses it");
-        assert_eq!(built(seven, Err("uncaught exception: the optimizer exited with 1"), 24352), Ok((two, 24352)));
+        assert_eq!(built(seven, Err(none), 24352), Ok((two, 24352)));
         assert_eq!(built(seven, Err("error: Main.lean:7:0: unknown identifier"), 24352), Err("error: Main.lean:7:0: unknown identifier".into()));
         // A bug of the optimizer stays an error, also beside a missing layout.
-        for why in ["the optimizer exited with 101", "the optimizer exited with 10\n", "the optimizer exited with 134", "the optimizer exited with 101\nthe optimizer exited with 1"] {
+        for why in [
+            "uncaught exception: the optimizer exited with 101 (error code: 101)",
+            "uncaught exception: the optimizer exited with 10\n",
+            "uncaught exception: the optimizer exited with 134",
+            // The trace has a layout that was refused, and the checker the last.
+            "  [dispatch] in the order of the source, the other one was not followed: the optimizer exited with 1\nuncaught exception: jump at PC 7",
+        ] {
             assert_eq!(built(seven, Err(why), 24352), Err(why.into()));
+            assert_eq!(both(seven, Ok(24353), Err(why)), Err(why.into()), "a search for gas that failed is not one that found less");
+            assert_eq!(both(seven, Err(none), Err(why)), Err(why.into()));
         }
+        // Where the search for gas has no layout either, the first counts.
+        assert_eq!(both(seven, Ok(24353), Err(none)), Ok((one, 24353)));
+        assert_eq!(both(seven, Err(none), Err(none)), Err(none.into()));
         // A build for gas is never made for size.
         assert_eq!(built("", Ok(1), 30000).map(|b| b.1), Ok(30000));
     }
@@ -965,6 +1002,29 @@ mod tests {
         for lines in ["max_regress = -1", "[weights]\nswap = -1", "[weights]\nswap = 1.5", "[weights]\nswap = \"2\""] {
             assert!(toml::from_str::<TxProject>(&format!("kind = \"tx\"\nname = \"a\"\nentry = \"main\"\n{lines}")).is_err(), "{lines}");
         }
+    }
+
+    #[test]
+    fn an_export_says_whose_error_ended_it() {
+        let run = |script: &str| optimized(Command::new("sh").args(["-c", script]));
+        let ended = |code: u32| run(&format!("echo '[region] not used: the optimizer exited with 1'; echo 'uncaught exception: the optimizer exited with {code}' >&2; exit 1")).unwrap_err();
+
+        // A refusal, and a file that the disk had no room for.
+        assert!(no_layout(&*ended(1)) && !no_layout(&*ended(2)));
+        for code in [1, 2] {
+            assert!(!ended(code).is::<diag::Failure>() && !ended(code).is::<Unfinished>(), "{code}");
+        }
+        for code in [101, 134, 139] {
+            let (text, class) = diag::report(&*ended(code));
+            assert!(class == Some(diag::Class::Internal) && text.contains("This is a bug of Tarn") && !no_layout(&*ended(code)), "{text}");
+        }
+        for code in [130, 137, 143] {
+            assert!(ended(code).is::<Unfinished>() && !no_layout(&*ended(code)), "{code}");
+        }
+        // The checker, after a layout that another stood in for.
+        let checker = run("echo 'the optimizer exited with 1'; echo 'uncaught exception: jump at PC 7'; exit 1").unwrap_err();
+        assert!(!checker.is::<diag::Failure>() && !no_layout(&*checker));
+        assert_eq!(run("echo $LEAN_ABORT_ON_PANIC").unwrap(), b"1\n");
     }
 
     #[test]

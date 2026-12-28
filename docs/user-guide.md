@@ -974,6 +974,11 @@ on a trial that is `not finished` and on internal errors such as a rejected
 proof, even if another plan works. A strict build goes on after an expected
 skip, one over `--trial-memory` included.
 
+A stateful project tries fewer codes: one with another order of its methods,
+one with a region and, for size, one for gas. Tarn takes the next where the
+optimizer has no layout or the checker does not follow the code, and the trace
+says so. An internal error or a stopped process ends the build, strict or not.
+
 A wrong answer always fails the build, strict or not, and so does a layout
 that breaks a rule Tarn checks after each layout. When a runtime
 differs from a `[[test]]` or `[[profile]]`, Tarn asks Lean what the source

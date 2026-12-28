@@ -386,6 +386,30 @@ kernel lead to the next layout under `--strict-trials` as well. A build that
 ends with another than the cheapest says `Not the cheapest layout` with both
 prices and sizes, and `make check` fails on that line.
 
+### A code in place of another
+
+A stateful build has no such search. `TxExport.lean` runs the optimizer for one
+code at a time and takes another in four places: the order of the source for
+that of `tarn __ask`, the code without a region for the one with it, the code
+without a body for copies laid out in different ways for one that has such a
+body, with a region or not, and the build for gas for one that shares code.
+`src/project/tx.rs` adds a fifth, the search for gas after one for size that has
+no layout or does not fit. How the first try ended decides:
+
+| It ended with | Exit code of the optimizer | The build |
+| --- | --- | --- |
+| no layout, or a region of a form that nothing can enter | 1 | takes the other code |
+| a file that could not be read or written | 2 | fails |
+| a panic, a crash, or a check of its own that failed | any other | fails, as an internal error |
+| a signal from outside | 130, 137, 143 | fails, as not finished |
+| the reader has no other order or no region | none was run | takes the other code |
+| the checker does not follow the code | 0 | takes the other code |
+
+In `TxExport.lean` a refusal is a `userError` and nothing else is, so that no
+`catch` takes a full disk or a missing file for one. An order that `tarn __ask`
+does not give is never a refusal. Lean runs with `LEAN_ABORT_ON_PANIC=1`: a
+`panic!` would else go on with a default value and its message would be lost.
+
 ## One objective for gas and bytes
 
 An ordered frame is compared by `Objective` in `src/codegen/objective.rs`:
