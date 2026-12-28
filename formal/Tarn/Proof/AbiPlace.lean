@@ -361,7 +361,7 @@ private theorem headSize_replicate (n : Nat) (c : SolidityABI.Codec) : headSize 
 private theorem part_ok {cd : TxCall} {own : Own} {base slot words : Nat} {t c v b}
     (hc : codec t = some c) (hp : c.put v = some b) (reads : readable t = true)
     (inside : c.dynamic = true → slot < words ∧ base + 32*words ≤ dataSize cd.toCall)
-    (l : Leads cd.toCall c b base slot words) :
+    (short : dataSize cd.toCall < 2^64) (l : Leads cd.toCall c b base slot words) :
     ∃ p, part base slot words t cd own = .ok p ∧ Holds cd t v p := by
   have small := size_lt cd.toCall
   unfold Leads at l
@@ -409,7 +409,7 @@ private theorem part_ok {cd : TxCall} {own : Own} {base slot words : Nat} {t c v
       have tail := tail_ok (own := own) (cap := fun n => wmul n 32) small ptr slot_ read ok (by omega) count (by
         have e : wdiv (dataSize cd.toCall - (base+rel+32)) 32 = (dataSize cd.toCall - (base+rel+32))/32 := rfl
         rw [e,mul (by omega)]; omega)
-      exact bind_ok (x := blob base slot words) tail
+      exact (bind_ok (x := blob base slot words) tail).trans (bind_ok (need_ok (by omega)))
     | dynArray t =>
       simp only [codec,Option.map_eq_some_iff] at hc
       obtain ⟨c,hc,rfl⟩ := hc
@@ -435,7 +435,8 @@ private theorem part_ok {cd : TxCall} {own : Own} {base slot words : Nat} {t c v
         unfold wdiv
         rw [ite_eq_right (by omega : ¬ headWords t = 0),Nat.div_div_eq_div_mul,each]
         exact (Nat.le_div_iff_mul_le pos).mpr (by omega))
-      exact bind_ok (x := elements (headWords t) base slot words) tail
+      have few : vs.length ≤ vs.length * c.width := Nat.le_mul_of_pos_right _ pos
+      exact (bind_ok (x := elements (headWords t) base slot words) tail).trans (bind_ok (need_ok (by omega)))
     | tuple ts =>
       simp only [codec,Option.ite_none_left_eq_some,Option.map_eq_some_iff] at hc
       obtain ⟨_,cs,hc,rfl⟩ := hc
@@ -484,9 +485,12 @@ private theorem leads {cd : TxCall} {cs vs h t base k c} (g : ∀ c ∈ cs, Good
     have := (good.put p).2 (by simpa using d)
     exact ⟨l,by omega⟩
 
-/-- Member `k` of the place of a struct is the place of its member `k`. -/
+/-- Member `k` of the place of a struct is the place of its member `k`. Of
+    2^64 bytes of calldata or more, which no transaction can pay for, this and
+    the next say nothing: a length may be too large there. -/
 theorem member_ok {cd : TxCall} {own : Own} {ts : List AbiType} {vs : List AbiValue} {p : Place (.tuple ts)} {k : Nat}
-    (h : Holds cd (.tuple ts) (.seq vs) p) (lt : k < ts.length) (reads : readable (memberType ts k) = true) :
+    (h : Holds cd (.tuple ts) (.seq vs) p) (lt : k < ts.length) (short : dataSize cd.toCall < 2^64)
+    (reads : readable (memberType ts k) = true) :
     ∃ v q, vs[k]? = some v ∧ p.member k cd own = .ok q ∧ Holds cd (memberType ts k) v q := by
   obtain ⟨_,b,start,hc,hp,here,room,rfl⟩ := h
   simp only [codec,Option.ite_none_left_eq_some,Option.map_eq_some_iff] at hc
@@ -501,12 +505,13 @@ theorem member_ok {cd : TxCall} {own : Own} {ts : List AbiType} {vs : List AbiVa
   have last := slot_lt good at_
   have pos := (codec_good ht).positive
   rw [List.length_append,(write_good good w).1] at room
-  obtain ⟨q,e,holds⟩ := part_ok (own := own) ht put reads (fun _ => ⟨by omega,by omega⟩) l
+  obtain ⟨q,e,holds⟩ := part_ok (own := own) ht put reads (fun _ => ⟨by omega,by omega⟩) short l
   exact ⟨v,q,a,e,holds⟩
 
 /-- Element `i` of the place of an array is the place of its element `i`. -/
 theorem item_ok {cd : TxCall} {own : Own} {t : AbiType} {vs : List AbiValue} {p : Place (.dynArray t)} {i : Nat}
-    (h : Holds cd (.dynArray t) (.seq vs) p) (lt : i < vs.length) (reads : readable t = true) :
+    (h : Holds cd (.dynArray t) (.seq vs) p) (lt : i < vs.length) (short : dataSize cd.toCall < 2^64)
+    (reads : readable t = true) :
     ∃ v q, vs[i]? = some v ∧ p.item i cd own = .ok q ∧ Holds cd t v q := by
   obtain ⟨_,b,start,hc,hp,here,room,rfl⟩ := h
   simp only [codec,Option.map_eq_some_iff] at hc
@@ -532,7 +537,7 @@ theorem item_ok {cd : TxCall} {own : Own} {t : AbiType} {vs : List AbiValue} {p 
   have one : c.dynamic = true → headWords t = 1 := fun d => by have := g.apart d; omega
   have index : wmul i (headWords t) = i * headWords t := mul (by omega)
   obtain ⟨q,e,holds⟩ := part_ok (own := own) hc put reads
-    (fun d => ⟨by rw [one d,Nat.mul_one]; exact lt,by rw [g.apart d] at total; omega⟩) l
+    (fun d => ⟨by rw [one d,Nat.mul_one]; exact lt,by rw [g.apart d] at total; omega⟩) short l
   refine ⟨v,q,a,?_,holds⟩
   rw [← index] at e
   exact (bind_ok (need_ok lt)).trans e
@@ -659,8 +664,8 @@ theorem struct_ok {cd : TxCall} {own : Own} {ts : List AbiType} {v : AbiValue} {
 
 /-- The place of an array is what `array` makes of its first element and its
     length. -/
-theorem array_ok {cd : TxCall} {own : Own} {t : AbiType} {v : AbiValue} {start n : Nat} (h : Holds cd (.dynArray t) v ⟨start,n⟩) :
-    array (start,n) cd own = .ok (⟨start,n⟩ : Place (.dynArray t)) := by
+theorem array_ok {cd : TxCall} {own : Own} {t : AbiType} {v : AbiValue} {start n : Nat} (h : Holds cd (.dynArray t) v ⟨start,n⟩)
+    (short : dataSize cd.toCall < 2^64) : array (start,n) cd own = .ok (⟨start,n⟩ : Place (.dynArray t)) := by
   obtain ⟨_,b,start,hc,hp,here,room,e⟩ := h
   cases e
   simp only [codec,Option.map_eq_some_iff] at hc
@@ -676,11 +681,13 @@ theorem array_ok {cd : TxCall} {own : Own} {t : AbiType} {v : AbiValue} {start n
   have pos := g.positive
   have size : (liftM (Core.callSize : Surface.Pure Nat) : View Nat) cd own = .ok (dataSize cd.toCall) := by
     unfold Core.callSize; rfl
+  have few : vs.length ≤ vs.length * c.width := Nat.le_mul_of_pos_right _ pos
+  have sized : sized (start+32,vs.length) cd own = .ok (⟨start+32,vs.length⟩ : Place (.dynArray t)) := bind_ok (need_ok (by omega))
   unfold array
   split
-  · rfl
+  · exact sized
   unfold fits
-  refine (bind_ok ((bind_ok size).trans (need_ok ?_))).trans rfl
+  refine (bind_ok ((bind_ok size).trans (need_ok ?_))).trans sized
   change vs.length ≤ wdiv (wsub _ (start+32)) (32 * headWords t)
   rw [each,sub (size_lt _) (by omega),wdiv,ite_eq_right (by omega)]
   exact (Nat.le_div_iff_mul_le pos).mpr (by omega)

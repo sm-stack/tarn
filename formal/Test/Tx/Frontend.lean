@@ -180,6 +180,20 @@ tx_dispatch bytesTable [both]
 /-- info: 'Frontend.bytesTable.stdCore' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms bytesTable.stdCore
 
+-- A method gets no array and no bytes of 2^64 elements or more. Its table says so.
+example {α : Type} (x : Nat × Nat) (cd : TxCall) (s : Own) :
+    (External.sized x : View (CallArray α)) cd s = if x.2 < 2^64 then .ok ⟨x.1,x.2⟩ else .error [] := by
+  unfold External.sized View.need
+  by_cases h : x.2 < 2^64 <;> simp only [h,decide_true,decide_false,ite_true,ite_false] <;> rfl
+
+@[external "size(bytes,address[])(uint256)"]
+def size (x : CallBytes) (who : CallArray Address) : View (List Nat) := pure [wadd x.len who.len]
+
+tx_dispatch sizes [size]
+
+example : sizes.methods = [External.method 0xc33ed81c false [.bytes,.addrs] fun xs =>
+    (External.sized xs.1).toTx >>= fun x => (External.sized xs.2.1).toTx >>= fun who => (size x who).toTx] := rfl
+
 example (cd : TxCall) (s : Own) (b : CallBytes) (short : b.len < 2^64) :
     Tx.forward 1 [7] b cd s =
       .pure (callData 1 [7,64,b.len] ++ bytesAt cd.data b.off b.len ++ Tx.padding b.len) s := by

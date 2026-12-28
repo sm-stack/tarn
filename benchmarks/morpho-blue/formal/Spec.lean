@@ -620,7 +620,8 @@ theorem call_keeps (ap : w.Apart) (c : Clean w cd) (i : Sound w s) :
   refine External.dispatch_all (P := (Run.wp _ · _)) (fun _ => trivial) ?_
   simp only [dispatch.methods, List.forall_mem_cons]
   refine ⟨?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,nofun⟩ <;> intro _ xs dec
-  · change Run.wp _ ((supply _ _ _ _ _) cd s) _
+  · refine Run.wp_of_list trivial ?_
+    change Run.wp _ ((supply _ _ _ _ _) cd s) _
     rw [market_args dec]
     exact Does.whole (market.supply _ _ _ _) i
   · change Run.wp _ ((withdraw _ _ _ _ _) cd s) _
@@ -629,19 +630,22 @@ theorem call_keeps (ap : w.Apart) (c : Clean w cd) (i : Sound w s) :
   · change Run.wp _ ((borrow _ _ _ _ _) cd s) _
     rw [market_args dec]
     exact Does.whole (market.borrow _ _ _ _) i
-  · change Run.wp _ ((repay _ _ _ _ _) cd s) _
+  · refine Run.wp_of_list trivial ?_
+    change Run.wp _ ((repay _ _ _ _ _) cd s) _
     rw [market_args dec]
     exact Does.whole (market.repay _ _ _ _) i
-  · change Run.wp _ ((External.quiet (supplyCollateral _ _ _ _)) cd s) _
+  · refine Run.wp_of_list trivial ?_
+    change Run.wp _ ((External.quiet (supplyCollateral _ _ _ _)) cd s) _
     rw [market_args dec]
     exact Does.silent (market.supplyCollateral _ _ _) i
   · change Run.wp _ ((External.quiet (withdrawCollateral _ _ _ _)) cd s) _
     rw [market_args dec]
     exact Does.silent (market.withdrawCollateral _ _ _) i
-  · change Run.wp _ ((liquidate _ _ _ _ _) cd s) _
+  · refine Run.wp_of_list trivial ?_
+    change Run.wp _ ((liquidate _ _ _ _ _) cd s) _
     rw [market_args dec]
     exact Does.whole (market.liquidate _ _ _ _) i
-  · exact Does.silent (market.flashLoan _ _ _) i
+  · exact Run.wp_of_list trivial (Does.silent (market.flashLoan _ _ _) i)
   · change Run.wp _ ((External.quiet (accrueInterest _)) cd s) _
     rw [market_args dec]
     exact Does.silent (market.accrueInterest) i
@@ -2427,7 +2431,8 @@ theorem call_effects (closed : Closed I cd) (low : Low I cd) {s : Own} (i : I s)
   refine External.dispatch_all (P := (Run.wp _ · _)) (fun _ => trivial) ?_
   simp only [dispatch.methods, List.forall_mem_cons]
   refine ⟨?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,nofun⟩ <;> intro sel xs dec
-  · change Run.wp _ ((supply _ _ _ _ _) cd s) _
+  · refine Run.wp_of_list trivial ?_
+    change Run.wp _ ((supply _ _ _ _ _) cd s) _
     rw [market_args dec]
     exact (supply_does closed low (to (market_rest dec).word_eq.2.word_eq.2.address_eq.1
       (by unfold accountOf; rw [sel]; rfl))).run i
@@ -2439,11 +2444,13 @@ theorem call_effects (closed : Closed I cd) (low : Low I cd) {s : Own} (i : I s)
     rw [market_args dec]
     exact (borrow_does closed low (to (market_rest dec).word_eq.2.word_eq.2.address_eq.1
       (by unfold accountOf; rw [sel]; rfl))).run i
-  · change Run.wp _ ((repay _ _ _ _ _) cd s) _
+  · refine Run.wp_of_list trivial ?_
+    change Run.wp _ ((repay _ _ _ _ _) cd s) _
     rw [market_args dec]
     exact (repay_does closed low (to (market_rest dec).word_eq.2.word_eq.2.address_eq.1
       (by unfold accountOf; rw [sel]; rfl))).run i
-  · change Run.wp _ ((External.quiet (supplyCollateral _ _ _ _)) cd s) _
+  · refine Run.wp_of_list trivial ?_
+    change Run.wp _ ((External.quiet (supplyCollateral _ _ _ _)) cd s) _
     rw [market_args dec]
     exact (supplyCollateral_does closed (to (market_rest dec).word_eq.2.address_eq.1
       (by unfold accountOf; rw [sel]; rfl))).quiet i
@@ -2451,11 +2458,12 @@ theorem call_effects (closed : Closed I cd) (low : Low I cd) {s : Own} (i : I s)
     rw [market_args dec]
     exact (withdrawCollateral_does closed low (to (market_rest dec).word_eq.2.address_eq.1
       (by unfold accountOf; rw [sel]; rfl))).quiet i
-  · change Run.wp _ ((liquidate _ _ _ _ _) cd s) _
+  · refine Run.wp_of_list trivial ?_
+    change Run.wp _ ((liquidate _ _ _ _ _) cd s) _
     rw [market_args dec]
     exact (liquidate_does closed low (to (market_rest dec).address_eq.1
       (by unfold accountOf; rw [sel]; rfl)) sel).run i
-  · exact (flashLoan_does closed).quiet i
+  · exact Run.wp_of_list trivial ((flashLoan_does closed).quiet i)
   · change Run.wp _ ((External.quiet (accrueInterest _)) cd s) _
     rw [market_args dec]
     exact (accrueInterest_does closed low).quiet i
@@ -3134,17 +3142,20 @@ theorem dispatch_plain (cd : TxCall) (s : Own) :
   have quiet {x : Tx Unit} (h : x.Plain) :
       Run.allAsks (fun q _ => q.sharesStorage = false) (External.quiet x cd s) :=
     Tx.Asks.ofRun (h.bind fun _ => .pure _) cd s
+  -- The length of an array or of `bytes` is tested before the method runs.
+  have sized {α} {v : View α} {k : α → Tx (List Nat)} (h : ∀ a, (k a).Plain) :
+      Run.allAsks (fun q _ => q.sharesStorage = false) ((v.toTx >>= k) cd s) := loud ((Tx.Plain.reads _).bind h)
   refine External.dispatch_all (P := fun r => r.allAsks _) (fun _ => trivial) ?_
   simp only [dispatch.methods, List.forall_mem_cons]
   refine ⟨?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,nofun⟩ <;> intro _ xs _
-  · exact loud supply_plain
+  · exact sized fun _ => supply_plain
   · exact loud withdraw_plain
   · exact loud borrow_plain
-  · exact loud repay_plain
-  · exact quiet supplyCollateral_plain
+  · exact sized fun _ => repay_plain
+  · exact sized fun _ => supplyCollateral_plain.bind fun _ => .pure _
   · exact quiet withdrawCollateral_plain
-  · exact loud liquidate_plain
-  · exact quiet flashLoan_plain
+  · exact sized fun _ => liquidate_plain
+  · exact sized fun _ => flashLoan_plain.bind fun _ => .pure _
   · exact quiet accrueInterest_plain
   · exact quiet createMarket_plain
   · exact quiet setFee_plain

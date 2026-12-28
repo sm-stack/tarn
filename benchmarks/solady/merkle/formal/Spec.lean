@@ -119,18 +119,26 @@ theorem selectors : dispatch.methods.map (·.selector) = [0x5a9a49c7,0x7ffe9d8c]
 
 private theorem answer (b : Bool) : boolWord b = if b then 1 else 0 := by cases b <;> rfl
 
+/-- An array of fewer than 2^64 words is the one that the method gets. -/
+private theorem taken {α β} {x : Nat × Nat} (k : CallArray α → Tx β) (short : x.2 < 2^64) (cd : TxCall) (s : Own) :
+    ((External.sized x).toTx >>= k) cd s = k (External.list x) cd s := by
+  show ((View.need (decide (x.2 < 2^64)) >>= fun _ => pure (External.list x)).toTx >>= k) cd s = _
+  rw [decide_eq_true short]
+  rfl
+
 /-- A proof, a root and a leaf as the ABI decoder of the table has them: of the
     proof, where its words lie and how many there are. -/
 abbrev decoded (vs : List SolidityABI.AbiValue) :=
   ABI.decodeArgs [External.param .words,External.param .digest,External.param .digest] vs
 
-/-- The runtime, called with an encoding `vs` of the three arguments and with no
-    value, returns 1 if the fold over the words of the calldata where the decoder
-    puts the proof ends at the root and else 0. Both methods. That these words
-    are the ones that `vs` has is `Tarn.ABI.Canonical.layout`, and is not said
-    here again. -/
+/-- The runtime, called with an encoding `vs` of the three arguments, a proof of
+    fewer than 2^64 words and no value, returns 1 if the fold over the words of
+    the calldata where the decoder puts the proof ends at the root and else 0.
+    Both methods. That these words are the ones that `vs` has is
+    `Tarn.ABI.Canonical.layout`, and is not said here again. -/
 theorem runtime {vs : List SolidityABI.AbiValue} (i : Nat) (hi : i < dispatch.methods.length)
-    (canonical : ABI.Canonical dispatch.methods[i] vs) (cd : TxCall) (s : Own) (free : cd.value = 0) :
+    (canonical : ABI.Canonical dispatch.methods[i] vs) (short : (decoded vs).1.2 < 2^64)
+    (cd : TxCall) (s : Own) (free : cd.value = 0) :
     let proof : CallArray Bytes32 := External.list (decoded vs).1
     let root : Bytes32 := (decoded vs).2.1
     let leaf : Bytes32 := (decoded vs).2.2.1
@@ -141,6 +149,7 @@ theorem runtime {vs : List SolidityABI.AbiValue} (i : Nat) (hi : i < dispatch.me
   match i, hi with
   | 0, _ | 1, _ =>
     refine Eq.mp (congrArg (EVM.Runs _ s Verified.code) ?_) run
+    refine (taken (fun p => verify p root leaf >>= fun b => pure [boolWord b]) short _ s).trans ?_
     show Run.bind (verify proof root leaf _ s) _ = _
     rw [verify_exact]
     show RunWith.pure [boolWord _] s = _

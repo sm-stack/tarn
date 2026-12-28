@@ -18,8 +18,9 @@ arguments and the depth of a call, a step of the region, the nodes that two
 entries have in common, and has a method read a word of the region afterwards.
 [Mutants.lean](Mutants.lean) changes what the generator says of the region, one
 field at a time, and names the reason for which each is refused. [pay](pay) has
-three methods that call an address after the region, which has to be masked
-again there, and its [Mutants.lean](pay/Mutants.lean) changes that field.
+four methods that call an address after the region, which is masked again there.
+One sends bytes on, whose length was tested before the region. Its
+[Mutants.lean](pay/Mutants.lean) changes what the witness says of both.
 [many](many) has 14 methods, so the build finds each by halves of the selectors.
 Four of them, which are not beside each other in that order, enter a region that
 itself calls a contract.
