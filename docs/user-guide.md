@@ -1476,23 +1476,32 @@ write. The commonest is `let new ← old + 1`: give the literal its type, as in
 ```lean
 /- What the counter promises, proved of Main.lean. -/
 import Statements
-import Tarn.Tx.Rules
-import Tarn.Tx.Frame
+import Tarn.Tx.Spec.Auto
 
 open Tarn hiding dispatch
 open Tarn.Tx
 
+/-- The count that is stored. -/
+def stored (s : Own) : Nat := (Counter.value.field.value s).val
+
 /-- An `increase` that returns added exactly `amount`, and the count is still
     at most 100. -/
-theorem increase_result (cd : TxCall) (s : Own) (amount : U256) :
-    let old := s.slot Counter.value % W
-    Run.wp (fun _ _ _ => True) ((increase amount >>= fun new => pure [new.val]) cd s) fun
-      | .returns out t =>
-        out = [old + amount.val] ∧ t.slot Counter.value % W = old + amount.val ∧ old + amount.val ≤ 100
-      | .reverts _ | .halts => True
-      | _ => False := by
-  simp +contextual only [increase, Incremented.emit, tx_storage, tx_wp, tx_frame]
-  exact fun _ most _ => most
+theorem increase_result (amount : U256) :
+    Tx.OnSuccess .any (fun _ _ => True) (increase amount) fun _ s new t =>
+      new.val = stored s + amount.val ∧ stored t = new.val ∧ new.val ≤ 100 := by
+  tx_spec [stored]
+
+/-- Up to 100 it returns. -/
+theorem increase_returns (amount : U256) :
+    Tx.Succeeds .any (fun cd s => cd.static = false ∧ stored s + amount.val ≤ 100) (increase amount)
+      fun _ _ _ _ => True := by
+  tx_spec [stored]
+
+/-- Past 100 it reverts, and the error has the count so far. -/
+theorem increase_limit (amount : U256) :
+    Tx.RevertsWith .any (fun _ s => 100 < stored s + amount.val ∧ stored s + amount.val < W) (increase amount)
+      fun _ s => LimitReached (Counter.value.field.value s) := by
+  tx_spec [stored]
 
 /-- info: 'increase_result' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms increase_result
@@ -1508,25 +1517,28 @@ roots = ["Main", "Statements", "Witness", "Creation", "Spec"]
 tarn audit --claim Spec.increase_result
 ```
 
-This checks the proof and lists what the theorem says and rests on. Read the
-theorem from its middle. `cd` is any call and `s` any state before it.
-`Run.wp` says what holds of each way that `increase` can end:
+This checks the proof and lists what the theorem says and rests on. Each claim
+names, in this order, what other contracts may answer, the calls it is about,
+the method and what holds afterwards:
 
-- `.returns out t`: it returned the words `out` and left the state `t`. The
-  three claims after it are the new count, that it is stored, and the limit.
-- `.reverts` or `.halts`: nothing is claimed. A counter that always reverts
-  would pass too, so the Foundry test is still worth having.
-- Anything else, such as a SELFDESTRUCT, never happens.
+- `.any` lets other contracts answer whatever they like. The counter calls none.
+- `fun cd s => ..` is a condition on the call `cd` and the state `s` before it.
+  `cd.static = false` is one because a STATICCALL cannot write.
+- `fun cd s new t => ..` is about the result `new` and the state `t` after it.
 
-`fun _ _ _ => True` lets other contracts answer whatever they like. The counter
-calls none. `W` is 2^256. In the `simp` list `tx_storage` opens the getters and
-setters, and `tx_wp` and `tx_frame` step through the method for you.
+`Tx.OnSuccess` says what a call that returns has done, and nothing of one that
+reverts. A counter that always reverts would pass too, so `Tx.Succeeds` stands
+beside it: under its conditions the call does return. `Tx.RevertsWith` names the
+exact error. `W` is 2^256, and a sum past that reverts with a panic instead.
+
+`tx_spec` steps through the method for you. In brackets it gets the definitions
+of the Spec, here `stored`. What it cannot close it leaves as a goal about
+numbers. `tx_spec?` prints the steps it took.
 
 `tarn build` does not build `Spec.lean`, so run the last command, or
 `(cd formal && lake build +Spec)`, when you change either file. If the proof
 breaks after you edit `increase`, first ask whether the theorem is still true,
-then name every helper and event that the method now uses in the `simp only` list,
-and delete the line `exact ..` to see in the error what is left to prove.
+then read in the error what is left to prove.
 
 ### 5. Read a vault
 
@@ -2449,12 +2461,12 @@ emit IErc20.Transfer(alice, bob, 400);
 
 #### Say that a call succeeds
 
-A theorem such as `transfer .. = .pure out t → ..`, an `OnSuccess` or a
+A theorem such as `transfer .. = .pure out t → ..`, a `Tx.OnSuccess` or a
 `Run.wp` whose `.reverts _` arm is `True` says what a call that succeeds has
 done. A contract that always reverts satisfies it. `tarn audit`, also with
 `--summary`, warns when `formal/Spec.lean` has only such claims. For each
 method, add a theorem that a call under stated conditions returns:
-`Succeeds P x Q`, `∃ t, transfer .. = .pure [1] t`, or a `Run.wp` whose
+`Tx.Succeeds allowed P x Q`, `∃ t, transfer .. = .pure [1] t`, or a `Run.wp` whose
 `.reverts` arm says when it may revert. The warning reads the text of that one
 file, changes no exit code and does not check that every method has such a theorem.
 
