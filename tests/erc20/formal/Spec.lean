@@ -1,8 +1,7 @@
 /- Functional claims about the source of Verified.bytecode. No global
    assumption on Keccak, the initial balances or the rest of storage. -/
 import Statements
-import Tarn.Tx.Rules
-import Tarn.Tx.Frame
+import Tarn.Tx.Spec.Auto
 
 namespace TokenSpec
 open Tarn hiding dispatch
@@ -111,20 +110,73 @@ private theorem move_conservation (cd : TxCall) (s : Own) (a b n : Nat)
     simp only [tx_frame, fits] <;> omega
 
 /-- What a transfer changes, when the slots that it touches differ. The hash is
-    a parameter of the model, so that they do is a hypothesis. -/
-theorem move_apart (cd : TxCall) (s t : Own) (out : List Nat) (a b : Address) (n : U256)
-    (apart : [Ledger.totalSupply, key cd a.val, key cd b.val].Pairwise (· ≠ ·))
-    (ok : moveTokens a b n cd s = .pure out t) :
-    balance cd t a.val = balance cd s a.val - n.val ∧ balance cd t b.val = balance cd s b.val + n.val ∧
-    t.slot Ledger.totalSupply = s.slot Ledger.totalSupply ∧
-    ∀ q, q ∉ [key cd a.val, key cd b.val] → t.slot q = s.slot q := by
-  obtain ⟨⟨_, funds, fits⟩, _, rfl⟩ := (move_result cd s t out a b n).mp ok
-  simp only [tx_apart] at apart
-  simp +contextual only [moved, TokenSpec.balance, debit, apart, tx_frame] at funds fits ⊢
-  exact Nat.mod_eq_of_lt fits
+    a parameter of the model, so that they do is a condition. -/
+theorem move_apart (a b : Address) (n : U256) :
+    Tx.OnSuccess .any (fun cd _ => [Ledger.totalSupply, key cd a.val, key cd b.val].Pairwise (· ≠ ·)) (moveTokens a b n)
+      fun cd s out t => out = [1] ∧
+        balance cd t a.val = balance cd s a.val - n.val ∧ balance cd t b.val = balance cd s b.val + n.val ∧
+        t.slot Ledger.totalSupply = s.slot Ledger.totalSupply ∧
+        ∀ q, q ∉ [key cd a.val, key cd b.val] → t.slot q = s.slot q := by
+  tx_spec [key, TokenSpec.balance]
 
 /-- info: 'TokenSpec.move_apart' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms move_apart
+
+/-! ### Transfers by the caller
+
+The slots of the supply and of the two accounts are apart in each of these but
+`transfer_short`, which needs nothing of the hash. -/
+
+def Apart (dst : Address) (cd : TxCall) : Prop :=
+  [Ledger.totalSupply, key cd cd.sender, key cd dst.val].Pairwise (· ≠ ·)
+
+/-- A transfer that returns moved exactly `amount`. -/
+theorem transfer_moves (dst : Address) (amount : U256) :
+    Tx.OnSuccess .any (fun cd _ => Apart dst cd) (transfer dst amount) fun cd s out t => out = [1] ∧
+      balance cd t cd.sender = balance cd s cd.sender - amount.val ∧
+      balance cd t dst.val = balance cd s dst.val + amount.val := by
+  tx_spec [Apart, key, TokenSpec.balance]
+
+/-- One that the balances allow returns. -/
+theorem transfer_succeeds (dst : Address) (amount : U256) :
+    Tx.Succeeds .any (fun cd s => Apart dst cd ∧ cd.static = false ∧ amount.val ≤ balance cd s cd.sender ∧
+        balance cd s dst.val + amount.val < W)
+      (transfer dst amount) fun cd s out t => out = [1] ∧
+        balance cd t cd.sender = balance cd s cd.sender - amount.val ∧
+        balance cd t dst.val = balance cd s dst.val + amount.val := by
+  tx_spec [Apart, key, TokenSpec.balance]
+
+/-- Nobody sends more than they hold. -/
+theorem transfer_short (dst : Address) (amount : U256) :
+    Tx.RevertsWith .any (fun cd s => balance cd s cd.sender < amount.val) (transfer dst amount)
+      fun _ _ => Surface.panicPayload 0x11 := by
+  tx_spec [key, TokenSpec.balance]
+
+/-- Nor more than the receiver's balance can hold. -/
+theorem transfer_overflow (dst : Address) (amount : U256) :
+    Tx.RevertsWith .any (fun cd s => Apart dst cd ∧ cd.static = false ∧ amount.val ≤ balance cd s cd.sender ∧
+        W ≤ balance cd s dst.val + amount.val)
+      (transfer dst amount) fun _ _ => Surface.panicPayload 0x11 := by
+  tx_spec [Apart, key, TokenSpec.balance]
+
+/-- The supply stays what it is. -/
+theorem transfer_keeps (dst : Address) (amount : U256) (n : Nat) :
+    Tx.Keeps (·.slot Ledger.totalSupply = n) (fun cd _ => Apart dst cd) (transfer dst amount) := by
+  tx_spec [Apart, key]
+
+/-- The same of the runtime, called with `transfer(dst,amount)` in Solidity's
+    encoding. -/
+theorem runtime_transfer_encoded (dst : Address) (amount : U256) (cd : TxCall) (s : Own) (free : cd.value = 0)
+    (live : cd.static = false) (apart : Apart dst cd) (funds : amount.val ≤ balance cd s cd.sender)
+    (fits : balance cd s dst.val + amount.val < W) :
+    let input := External.input dispatch.methods[4] [.num dst.val, .num amount.val] cd
+    ∃ r, Runs input s Verified.code r ∧ r.wp .any fun
+      | .returns out t => out = [1] ∧ balance cd t cd.sender = balance cd s cd.sender - amount.val ∧
+          balance cd t dst.val = balance cd s dst.val + amount.val
+      | _ => False :=
+  (transfer_succeeds dst amount).runsWords (Verified.bytecode _ s)
+    (External.encoded_hit dispatch.distinct (List.getElem_mem _) [.address dst,.word amount] (.inr free) rfl
+      (ABI.Arg.decode [.address dst,.word amount]) rfl) ⟨apart,live,funds,fits⟩
 
 theorem conservation (cd : TxCall) (s t : Own) (out : List Nat)
     (_different : cd.sender ≠ cd.toCall 4) (safe : Separation cd)
@@ -512,4 +564,22 @@ theorem runtime_created_once (first second : TxCall) (s later : Own) (owner : Ad
 
 /-- info: 'TokenSpec.totalSupply_encoded' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms totalSupply_encoded
+
+/-- info: 'TokenSpec.transfer_moves' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms transfer_moves
+
+/-- info: 'TokenSpec.transfer_succeeds' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms transfer_succeeds
+
+/-- info: 'TokenSpec.transfer_short' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms transfer_short
+
+/-- info: 'TokenSpec.transfer_overflow' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms transfer_overflow
+
+/-- info: 'TokenSpec.transfer_keeps' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms transfer_keeps
+
+/-- info: 'TokenSpec.runtime_transfer_encoded' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms runtime_transfer_encoded
 end TokenSpec

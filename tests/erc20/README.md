@@ -125,6 +125,12 @@ slots. This local statement assumes the two distinct accounts' slots
 differ from each other and from slot 0. `self_balance` needs no hash
 assumption. No global Keccak property enters compilation.
 
+The claims about `transfer` itself read without the machine: `transfer_moves` says
+what one that returns has done, `transfer_succeeds` when it does return,
+`transfer_short` and `transfer_overflow` with which bytes it reverts, and
+`transfer_keeps` that the supply stays. Each is proved `by tx_spec`.
+`runtime_transfer_encoded` carries `transfer_succeeds` to the bytecode.
+
 `approve_succeeds` characterizes the nonpayable ABI and static guard.
 `runtime_approve` gives the exact allowance cell, Approval log and frame
 outside that cell. `spend_result` characterizes a valid nonstatic
