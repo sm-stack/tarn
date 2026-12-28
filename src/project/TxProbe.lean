@@ -412,10 +412,67 @@ def struct? (env : Environment) (type : Expr) : Option Struct := do
   guard !found.isEmpty
   return (match name with | .str _ s => s | _ => "",found)
 
-/-- The struct of each parameter of `f` that has one. -/
-def structs (env : Environment) : Expr → List (Option Struct)
-  | .lam _ t b _ | .forallE _ t b _ => struct? env t :: structs env b
+/-- The types of the parameters of `f`. -/
+def types : Expr → List Expr
+  | .lam _ t b _ | .forallE _ t b _ => t :: types b
   | _ => []
+
+/-- The struct of each parameter of `f` that has one. -/
+def structs (env : Environment) (f : Expr) : List (Option Struct) := (types f).map (struct? env)
+
+/-- The struct whose members are the tuple `ty` of `AbiType`, with `[]` for an
+    array of them. -/
+def tuple? (ty : Expr) : Option (Name × String) := do
+  let list := ty.isAppOfArity `SolidityABI.AbiType.dynArray 1
+  let ty := if list then ty.appArg! else ty
+  guard (ty.isAppOfArity `SolidityABI.AbiType.tuple 1)
+  let .str name "abi" ← ty.appArg!.constName? | none
+  return (name,if list then "[]" else "")
+
+/-- The same for the type of a parameter that is a place. -/
+def place? (env : Environment) (type : Expr) : Option (Name × String) := do
+  let type := match type.constName?.bind env.find? with | some (.defnInfo d) => d.value | _ => type
+  if type.isAppOfArity `Tarn.Tx.Places 1 then
+    let .str name "abi" ← type.appArg!.constName? | none
+    return (name,"[]")
+  guard (type.isAppOfArity `Tarn.Tx.Place 1)
+  tuple? type.appArg!
+
+/-- A type of a member as a signature has it. That of a struct is `struct` and
+    its name in Lean. -/
+partial def typeText? (ty : Expr) : Option String := do
+  if let some (of, suffix) := tuple? ty then return s!"struct {of}{suffix}"
+  let .const (.str `SolidityABI.AbiType kind) _ := ty.getAppFn | none
+  match kind with
+  | "dynArray" => return s!"{← typeText? ty.appArg!}[]"
+  | "uint" | "int" => return s!"{kind}{← literal? ty.appArg!}"
+  | "fixedBytes" => return s!"bytes{← literal? ty.appArg!}"
+  | _ => guard ty.isConst; return kind
+
+/-- The struct called `name`, and those that its members are of. The name of
+    member `k` is that of the first definition under `name` that reads the
+    place of member `k` and nothing else. -/
+partial def placed (env : Environment) (modules : Array ModuleIdx) (name : Name) : Option (List (Name × Struct)) := do
+  let types := elements (← definition? env modules (name ++ `abi)).value
+  let at_ ← env.getModuleIdxFor? (name ++ `abi)
+  let ranges := PersistentEnvExtension.getModuleEntries declRangeExt.toPersistentEnvExtension env at_
+  let reads : List (Nat × Nat × String) := env.header.moduleData[at_.toNat]!.constants.toList.filterMap fun c => do
+    let .defnInfo d := c | none
+    let .str of member := (match d.name with | .str n "getAt" => n | n => n) | none
+    guard (of == name)
+    let .lam _ _ body _ := d.value | none
+    let read := if body.isAppOfArity ``Bind.bind 6 then body.getArg! 4 else body
+    guard (read.isAppOfArity `Tarn.Tx.Place.member 3 && (read.getArg! 1).isBVar)
+    return (← literal? read.appArg!, (← ranges.find? (·.1 == d.name)).2.range.pos.line, member)
+  let mut inner := []
+  let mut found := []
+  for ty in types, k in [0:types.length] do
+    let all := reads.filter (·.1 == k)
+    let first ← (all.map (·.2.1)).min?
+    let (_, _, member) ← all.find? (·.2.1 == first)
+    if let some (of, _) := tuple? ty then inner := inner ++ (← placed env modules of)
+    found := found ++ [(member, ← typeText? ty)]
+  return (name, (match name with | .str _ s => s | _ => "", found)) :: inner
 
 /-- What an `emit` writes, after the tests that a narrow number, the length of
     an array and its addresses fit. The bytes of an argument stand there as
@@ -504,6 +561,7 @@ def solidity (env : Environment) (modules : Array ModuleIdx) (entry : Name) (cre
   let some d := definition? env modules entry | stop s!"unknown entry {entry}"
   let some table := definition? env modules (entry ++ `methods) | stop s!"missing table {entry}"
   let mut functions : Array (String × Nat × String × List (String × Option Struct)) := #[]
+  let mut places : List (Name × Struct) := []
   for handler in handlers, m in elements table.value do
     let some (_, sig) := (rows Tarn.ABI.routes env modules).find? (·.1 == handler) | stop s!"missing route {handler}"
     let some sel ← pure (literal? ((m.getArg! 0).getArg! 1)) | stop s!"nonliteral selector {handler}"
@@ -515,7 +573,13 @@ def solidity (env : Environment) (modules : Array ModuleIdx) (entry : Name) (cre
       | ``true => pure "payable"
       | ``false => pure (if result.isAppOf `Tarn.Tx.View || result.isAppOf `Tarn.Tx.Query then "view" else "nonpayable")
       | _ => stop s!"invalid method {handler}"
-    functions := functions.push (sig, sel, mutability, (parameters h.type).zip (structs env h.type))
+    let mut tuples := []
+    for type in types h.type, of in structs env h.type do
+      let some (name, suffix) := place? env type | tuples := tuples ++ [of]
+      let some all := placed env modules name | stop s!"cannot tell the members of {name} in {handler}"
+      places := places ++ all.filter fun p => !places.any (·.1 == p.1)
+      tuples := tuples ++ [all.head?.map fun (_, short, members) => (short ++ suffix, members)]
+    functions := functions.push (sig, sel, mutability, (parameters h.type).zip tuples)
   let mut doors : Array (String × String) := #[]
   if d.value.isAppOfArity `Tarn.Tx.External.route 3 then
     if (d.value.getArg! 1).isAppOf ``Option.some then doors := doors.push ("receive", "payable")
@@ -536,6 +600,7 @@ def solidity (env : Environment) (modules : Array ModuleIdx) (entry : Name) (cre
     return some (sig, (parameters d.value).zip (structs env d.value))
   let constructor := do arguments? env (← definition? env modules (← create))
   let report := Json.mkObj [("functions", toJson functions), ("doors", toJson doors), ("events", toJson events),
+    ("places", toJson (places.map fun (name, of) => (name.toString, of))),
     ("errors", toJson errors), ("arguments", toJson constructor)]
   IO.println s!"Tx interface {report.compress}"
 

@@ -20,33 +20,53 @@ struct Report {
     events: Vec<(String, Vec<(String, (bool, Option<Struct>))>)>,
     /// Signature, and each parameter's name and its struct.
     errors: Vec<(String, Vec<(String, Option<Struct>)>)>,
+    /// The structs that a method takes as a place, by their names in Lean, and
+    /// those in them.
+    #[serde(default)]
+    places: Places,
     /// Types and names, or nothing for a constructor of any other shape.
     arguments: Option<Vec<(String, String)>>,
 }
 
-/// The name of a struct, and the name and type of each member.
+/// The name of a struct, and the name and type of each member. The name ends
+/// in `[]` for an array of them, and the type of a member of `Places` is
+/// `struct` and a name there if it is a struct again.
 type Struct = (String, Vec<(String, String)>);
+type Places = Vec<(String, Struct)>;
 
 /// A parameter in the JSON ABI. A tuple of a signature has the members that
 /// the struct in Lean has, in its order. A `uint8` to a `uint248` is a U256 in
 /// Lean, so its width comes from the signature, as that of an argument does.
-fn parameter(ty: &Type, name: &str, of: &Option<Struct>) -> Result<Value> {
+fn parameter(ty: &Type, name: &str, of: &Option<Struct>, places: &Places) -> Result<Value> {
+    let text = ty.text();
+    let (base, suffix) = match ty {
+        Type::Array(inner, None) => (&**inner, "[]"),
+        _ => (ty, ""),
+    };
     let Some((tuple, members)) = of else {
-        if matches!(ty, Type::Tuple(_)) {
-            return Err(format!("the tuple {} has no struct", ty.text()).into());
+        if text.starts_with('(') {
+            return Err(format!("the tuple {text} has no struct").into());
         }
-        return Ok(json!({"name":name, "type":ty.text()}));
+        return Ok(json!({"name":name, "type":text}));
     };
-    let types = match ty {
-        Type::Tuple(types) => types.iter().map(|p| p.ty.text()).collect(),
-        _ => vec![],
+    let wrong = || format!("struct {tuple} is not the {text} of its signature");
+    let types = match base {
+        Type::Tuple(types) if types.len() == members.len() && tuple.ends_with("[]") != suffix.is_empty() => types,
+        _ => return Err(wrong().into()),
     };
-    let same = |lean: &str, sol: &str| lean == sol || lean == "uint256" && sol.starts_with("uint") && !sol.ends_with(']');
-    if types.len() != members.len() || !members.iter().zip(&types).all(|((_, lean), sol)| same(lean, sol)) {
-        return Err(format!("struct {tuple} is not the {} of its signature", ty.text()).into());
-    }
-    let members: Vec<_> = members.iter().zip(&types).map(|((name, _), ty)| json!({"name":name, "type":ty})).collect();
-    Ok(json!({"name":name, "type":"tuple", "internalType":format!("struct {tuple}"), "components":members}))
+    let members = members.iter().zip(types).map(|((name, lean), p)| {
+        let sol = p.ty.text();
+        if let Some(inner) = lean.strip_prefix("struct ") {
+            let (of, suffix) = inner.strip_suffix("[]").map_or((inner, ""), |of| (of, "[]"));
+            let (_, (short, members)) = places.iter().find(|(name, _)| name == of).ok_or_else(wrong)?;
+            return parameter(&p.ty, name, &Some((format!("{short}{suffix}"), members.clone())), places);
+        }
+        if lean == &sol || lean == "uint256" && sol.starts_with("uint") && !sol.ends_with(']') {
+            return Ok(json!({"name":name, "type":sol}));
+        }
+        Err(wrong().into())
+    }).collect::<Result<Vec<_>>>()?;
+    Ok(json!({"name":name, "type":format!("tuple{suffix}"), "internalType":format!("struct {tuple}"), "components":members}))
 }
 
 /// The type of a JSON parameter as a signature has it.
@@ -93,7 +113,7 @@ pub(super) fn abi(text: &str, constructor: bool) -> Result<(Vec<Value>, Argument
         }
         // Lean has no name for one that is written `_`.
         let inputs = sig.inputs.iter().zip(params)
-            .map(|(p, (name, of))| parameter(&p.ty, if name.is_empty() { &p.name } else { name }, of))
+            .map(|(p, (name, of))| parameter(&p.ty, if name.is_empty() { &p.name } else { name }, of, &report.places))
             .collect::<Result<Vec<_>>>()?;
         let mut f = deploy::abi_json(&[sig]).remove(0);
         // The handler of a raw method has no parameters: those of the
@@ -113,7 +133,7 @@ pub(super) fn abi(text: &str, constructor: bool) -> Result<(Vec<Value>, Argument
             return Err(format!("event {} has other parameters than its emit", sig.name).into());
         }
         let inputs = sig.inputs.iter().zip(params).map(|(p, (name, (indexed, of)))| {
-            let mut input = parameter(&p.ty, name, of)?;
+            let mut input = parameter(&p.ty, name, of, &vec![])?;
             input["indexed"] = json!(indexed);
             Ok(input)
         }).collect::<Result<Vec<_>>>()?;
@@ -125,7 +145,7 @@ pub(super) fn abi(text: &str, constructor: bool) -> Result<(Vec<Value>, Argument
             return Err(format!("error {} has other parameters than its definition", sig.name).into());
         }
         let inputs = sig.inputs.iter().zip(names)
-            .map(|(p, (name, of))| parameter(&p.ty, name, of)).collect::<Result<Vec<_>>>()?;
+            .map(|(p, (name, of))| parameter(&p.ty, name, of, &vec![])).collect::<Result<Vec<_>>>()?;
         abi.push(json!({"type":"error", "name":sig.name, "inputs":inputs}));
     }
     // Two namespaces may each declare the same event.
@@ -186,18 +206,24 @@ fn check(abi: &[Value], report: &TxAbi) -> Result<()> {
 fn declarable(abi: &[Value]) -> Result<()> {
     let types = |item: &Value| item["inputs"].as_array().into_iter().flatten()
         .map(|p| canonical(p).unwrap_or_default()).collect::<Vec<_>>();
-    let mut structs: Vec<&Value> = vec![];
-    for param in abi.iter().flat_map(|item| item["inputs"].as_array().into_iter().flatten()) {
+    let mut structs: Vec<(&str, &Value)> = vec![];
+    fn members<'a>(of: &'a Value, key: &str) -> Vec<&'a Value> {
+        of[key].as_array().into_iter().flatten().collect()
+    }
+    let mut rest: Vec<&Value> = abi.iter().flat_map(|item| members(item, "inputs")).collect();
+    while let Some(param) = rest.pop() {
+        rest.extend(members(param, "components"));
         let Some(name) = param["internalType"].as_str().and_then(|ty| ty.strip_prefix("struct ")) else { continue };
+        let name = name.trim_end_matches("[]");
         if abi.iter().any(|item| item["name"] == name) {
             return Err(format!("a Solidity interface cannot declare {name} as a struct and as {}",
                 abi.iter().find(|item| item["name"] == name).map_or("", |item| item["type"].as_str().unwrap_or_default())).into());
         }
-        match structs.iter().find(|p| p["internalType"] == param["internalType"]) {
-            Some(p) if p["components"] != param["components"] =>
+        match structs.iter().find(|(known, _)| *known == name) {
+            Some((_, p)) if p["components"] != param["components"] =>
                 return Err(format!("a Solidity interface cannot declare two structs {name}").into()),
             Some(_) => {}
-            None => structs.push(param),
+            None => structs.push((name, param)),
         }
     }
     for (i, a) in abi.iter().enumerate() {
@@ -306,10 +332,32 @@ mod tests {
         let sig = Signature::parse("sign((uint8,uint256))()").unwrap();
         let of = |second: &str| Some(("Signature".to_string(), vec![("v".to_string(), "uint256".to_string()), ("r".to_string(), second.to_string())]));
 
-        let param = parameter(&sig.inputs[0].ty, "s", &of("uint256")).unwrap();
+        let param = parameter(&sig.inputs[0].ty, "s", &of("uint256"), &vec![]).unwrap();
 
         assert_eq!(param["components"][0], json!({"name":"v", "type":"uint8"}));
-        assert!(parameter(&sig.inputs[0].ty, "s", &of("bytes32")).is_err());
+        assert!(parameter(&sig.inputs[0].ty, "s", &of("bytes32"), &vec![]).is_err());
+    }
+
+    #[test]
+    fn a_place_has_the_structs_within_it() {
+        let sig = Signature::parse("fill((address,(uint8,uint256)[],bytes)[])()").unwrap();
+        let of = |name: &str, items: &str| Some((name.to_string(), vec![("maker".to_string(), "address".to_string()),
+            ("items".to_string(), items.to_string()), ("note".to_string(), "bytes".to_string())]));
+        let places = vec![("Shop.Item".to_string(), ("Item".to_string(),
+            vec![("kind".to_string(), "uint8".to_string()), ("id".to_string(), "uint256".to_string())]))];
+        let of = |name: &str, items: &str| parameter(&sig.inputs[0].ty, "orders", &of(name, items), &places);
+
+        let param = of("Order[]", "struct Shop.Item[]").unwrap();
+
+        assert_eq!(param, json!({"name":"orders", "type":"tuple[]", "internalType":"struct Order[]", "components":[
+            {"name":"maker", "type":"address"},
+            {"name":"items", "type":"tuple[]", "internalType":"struct Item[]",
+             "components":[{"name":"kind", "type":"uint8"}, {"name":"id", "type":"uint256"}]},
+            {"name":"note", "type":"bytes"}]}));
+        assert!(of("Order", "struct Shop.Item[]").is_err());
+        assert!(of("Order[]", "struct Shop.Item").is_err());
+        assert!(of("Order[]", "struct Shop.Other[]").is_err());
+        assert!(of("Order[]", "bytes").is_err());
     }
 
     #[test]
@@ -320,6 +368,10 @@ mod tests {
         assert!(declarable(&[item("put", "who"), item("take", "who")]).is_ok());
         assert!(declarable(&[item("put", "who"), item("take", "to")]).is_err());
         assert!(declarable(&[item("Pair", "who")]).is_err());
+        let within = |member: &str| json!({"type":"function", "name":"all", "inputs":[
+            {"type":"tuple[]", "internalType":"struct Outer[]", "components":item("", member)["inputs"]}]});
+        assert!(declarable(&[item("put", "who"), within("who")]).is_ok());
+        assert!(declarable(&[item("put", "who"), within("to")]).is_err());
     }
 
     #[test]
