@@ -450,6 +450,9 @@ was laid out badly can make that nothing. `fit` looks for the price twice, with
 such bodies and without, and takes the result whose calls pay less, without on a
 tie. The first try, on the layouts for gas, is over the limit by the copies that
 are alike alone. A frame within its limit and `opt = "size"` never come here.
+Such a body has its words in an order of its own, so a stack near 1,024 words can
+go past it. `fit` leaves that code out, and without another the frame counts as
+over its limit. Shared copies that are alike and fail so are a bug.
 
 `<name>.unified` says that a code has such a body. If the checker does not follow
 that code while the witness is made, TxExport.lean builds again with `--unify 0`,
