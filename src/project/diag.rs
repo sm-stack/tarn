@@ -94,7 +94,7 @@ const TX_HINTS: &[(&str, &[&str], &str)] = &[
     ("E019", &["ambiguous identifier"], "The library has this name too. Give yours another, or write `_root_.<name>` here."),
     ("E019", &[".match_"], "Write the match as if and else on words."),
     ("E019", &["unsupported Tx primitive"], "If this is a helper of another file, write `tx_inline <helper>` before tx_dispatch. If not, no rule reads it: use the storage, call and event actions of Tarn.Tx."),
-    ("E019", &["tests two numbers with", "a condition compares words", "no rule for the condition", "unsupported pure helper"], "Write the test in place, and compare two U256 or two Address: `old < 100`. A test is =, ≠, <, ≤, > or ≥, and !, && and || join tests."),
+    ("E019", &["tests two numbers with", "a condition compares words", "no rule for the condition", "unsupported pure helper"], "Write the test in place, and compare two U256, two Address or two Bool: `old < 100`. A test is =, ≠, <, ≤, > or ≥, and !, && and || join tests."),
     ("E019", &["try is unsupported", "no rule for a handler"], "Leave out try and catch, since a revert undoes the whole call. To go on after an external call that failed, use Tx.tryCall."),
     ("E019", &["a loop carries U256"], "Declare each `let mut` that a loop updates as one of these types, with the type written: `let mut any : Bool := false`."),
     ("E019", &["expected a read, got", "expected a state update, got", "unsupported ordered link", "expected a terminal return"], "Write the body in tarn_do, one action to a line: bind each read with `let x ← ..` and end each path in return or throw. What it throws is `[]` or an error of error!, as in `throw (MyError old)`."),

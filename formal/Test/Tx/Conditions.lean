@@ -66,15 +66,61 @@ tx_dispatch dispatch [differ, refuse, join, pick, typed]
 /-- info: 'Conditions.dispatch.stdCore' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms dispatch.stdCore
 
+/-! ### Tests of flags
+
+What these compute is run in tests/flags. -/
+
 @[external "same(uint256,uint256)(uint256)"]
 def same (x y : U256) : Tx (List Nat) := tarn_do
   let p ← Book.paused.get
   Core.req (p == decide (x.val = y.val)) []
+  Core.req (p ≠ decide (x < y) ∧ (true = p)) []
+  if p = (x ≠ 0 && y != 3) then return [x.val]
+  return [y.val]
+
+@[external "chosen(uint256,uint256)(uint256)"]
+def chosen (x y : U256) : Tx (List Nat) := tarn_do
+  let p ← Book.paused.get
+  Core.req (if p then x < y else y < x) []
+  Core.req (!(if x < 9 then p else y != 3) || y == 7) []
+  if (if p then x < 5 else (if y < 5 then p else !p)) ∧ x ≠ 2 then return [x.val]
+  return [y.val]
+
+/-- What is decided is no node of the graph. -/
+@[external "decided(uint256,uint256)(uint256)"]
+def decided (x y : U256) : Tx (List Nat) := tarn_do
+  Core.req true []
+  Core.req (false || x ≠ 0) []
+  if (true == false) ∨ x = 3 ∧ True then Core.req (y ≠ 4 && !true) []
+  if !false then return [x.val] else return [y.val]
+
+tx_dispatch flags [same, chosen, decided]
+
+/-- info: 'Conditions.flags.stdCore' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms flags.stdCore
+
+@[external "plain(uint256,uint256)(uint256)"]
+def plain (x _ : U256) : Tx (List Nat) := tarn_do
+  Core.req (x ≠ 0) []
+  if x = 3 then throw []
+  return [x.val]
+
+tx_dispatch decidedAlone [decided]
+tx_dispatch plainAlone [plain]
+
+-- The two differ in the selector alone.
+example : decidedAlone.read.body = plainAlone.read.body := rfl
+example : decidedAlone.read.nodes.length = plainAlone.read.nodes.length := rfl
+
+@[external "taken(uint256,uint256)(uint256)"]
+def taken (x y : U256) : Tx (List Nat) := tarn_do
+  let p ← Book.paused.get
+  Core.req (match p with | true => decide (x < y) | false => decide (y < x)) []
   return [x.val]
 
 /-- error: a condition compares words, or joins such tests with `!`, `||` and `&&`, not -/
 #guard_msgs (substring := true) in
-tx_dispatch flags [same]
+tx_dispatch cases_ [taken]
 
 @[external "implies(uint256,uint256)(uint256)"]
 def implies (x y : U256) : Tx (List Nat) := tarn_do

@@ -172,8 +172,22 @@ elaborated topic with Rust Keccak of its signature. Omit `Api` for `Main`.
 `Core.req` and `if` take comparisons with `<`, `≤`, `>`, `≥`, `=`
 and `≠` of two `U256`, two `Address` or two words, joined by `¬`, `∨` and `∧`, or by `!`, `||` and `&&` as flags. The
 graph tests one word for the whole condition, so both sides of an `∨` are
-evaluated. [Link](Link.lean) has one rule for all of them, `Test.words`. Any
-other condition is refused by name.
+evaluated. [Link](Link.lean) has one rule for all of them, `Test.words`.
+A condition also takes:
+
+- two flags that are compared with `==`, `!=`, `=` or `≠`, as EQ of two words
+  of 0 or 1 (`flag_same` in [SignedLink](SignedLink.lean)). A comparison with
+  `true` or `false` is the other flag or its negation, with no EQ;
+- one of two flags or of two tests that an `if` picks, also below `!`, `||` and
+  `&&` (`flag_pick`, `test_pick`). It is the choice of
+  [below](#values-chosen-by-an-if), so both sides are computed;
+- what is decided before the call, as `true` in a helper that one caller gives a
+  constant. It leaves no node: `Core.req true` is nothing, and `Core.req false`
+  is the revert (`req_on`, `req_off`).
+
+Any other condition, such as a `match` on a flag, is refused by name.
+[tests/flags](../../../tests/flags/README.md) runs each of these, also in one
+turn of a loop.
 
 `old < limit` on two `U256` is `old.val < limit.val` by definition, and
 `old = limit` by `Word256.eqVal`: equations in `Link` that the normalization

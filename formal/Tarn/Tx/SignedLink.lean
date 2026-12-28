@@ -115,6 +115,36 @@ theorem flag_if (a b : Bool) :
   rw [mixed_eq p (flag_lt a) (flag_lt b)]; split <;> cases a <;> cases b <;> simp [boolWord]
 end
 
+/-! ### Tests of flags
+
+Two flags are compared as words. One of two flags is a test where a condition
+has it. The value of such a choice stays with `flag_ite`. -/
+
+theorem flag_beq (a b : Bool) : (a == b) = decide (a = b) := by cases a <;> cases b <;> rfl
+theorem flag_bne (a b : Bool) : (a != b) = decide (¬ a = b) := by cases a <;> cases b <;> rfl
+/-- The instance is of what `b` was before it was rewritten. -/
+theorem flag_held (b : Bool) {_ : Decidable (b = true)} : decide (b = true) = b := by cases b <;> simp
+theorem flag_apart (a b : Bool) : (a ≠ b) = ¬ a = b := rfl
+theorem flag_same (a b : Bool) : (a = b) = (boolWord a = boolWord b) := by cases a <;> cases b <;> simp [boolWord]
+theorem flag_off (a : Bool) : (a = false) = ((!a) = true) := by cases a <;> simp
+theorem off_flag (a : Bool) : (false = a) = ((!a) = true) := by cases a <;> simp
+theorem on_flag (a : Bool) : (true = a) = (a = true) := by cases a <;> simp
+
+section
+variable (p : Prop) {_ : Decidable p}
+
+theorem flag_pick (a b : Bool) :
+    (if p then a else b) = decide (mixed (boolWord (decide p)) (boolWord a) (boolWord b) ≠ 0) := by
+  rw [mixed_eq p (flag_lt a) (flag_lt b)]; split <;> cases a <;> cases b <;> simp [boolWord]
+theorem test_pick (a b : Prop) [Decidable a] [Decidable b] :
+    (if p then a else b) = (mixed (boolWord (decide p)) (boolWord (decide a)) (boolWord (decide b)) ≠ 0) := by
+  rw [← flag_if]; split <;> simp
+end
+
+/-- What a decided flag requires. -/
+theorem req_on (e : List Nat) : (Core.req true e : Tx Unit) = pure () := by unfold Core.req; rfl
+theorem req_off (e : List Nat) : (Core.req false e : Tx Unit) = throw e := by unfold Core.req; rfl
+
 /-! ### Words -/
 
 theorem int_lt (a b : IntN n) : (a < b) = (sltW a.val b.val ≠ 0) := rfl

@@ -2012,6 +2012,56 @@ private def chosen (e : Expr) : MetaM (Option Simp.Result) := do
   let some (_,_,to) := (← inferType proof).eq? | return none
   return some {expr := to,proof? := some proof}
 
+/-- A flag of a condition with each `if p then a else b` in it as a test of a
+    word, and why. None where it has none. A flag that is stored or returned
+    is a word already, by `Link.flag_ite`. -/
+private partial def flagPicks (b : Expr) : MetaM (Option (Expr × Expr)) := do
+  let b := b.consumeMData
+  if b.isAppOfArity ``_root_.ite 5 then
+    let h := mkAppN (mkConst ``Link.flag_pick) #[b.getArg! 1,b.getArg! 2,b.getArg! 3,b.appArg!]
+    let some (_,_,to) := (← inferType h).eq? | return none
+    return some (to,h)
+  if b.isAppOfArity ``Bool.not 1 then
+    let some (a,h) ← flagPicks b.appArg! | return none
+    return some (.app b.appFn! a,← mkCongrArg b.appFn! h)
+  unless b.isAppOfArity ``Bool.or 2 || b.isAppOfArity ``Bool.and 2 do return none
+  let (x,y) := (b.getArg! 0,b.appArg!)
+  match ← flagPicks x,← flagPicks y with
+  | none,none => return none
+  | some (x,h),none => return some (mkApp2 b.getAppFn x y,← mkCongrFun (← mkCongrArg b.getAppFn h) y)
+  | none,some (y,h) => return some (mkApp2 b.getAppFn x y,← mkCongrArg b.appFn! h)
+  | some (x,h),some (y,g) => return some (mkApp2 b.getAppFn x y,← mkCongr (← mkCongrArg b.getAppFn h) g)
+
+/-- A test of flags as one of words. `b = true` stays, which is how an `if`
+    asks for the flag `b`, and the other tests with a constant become it. -/
+private def flagTests (e : Expr) : MetaM (Option Simp.Result) := do
+  let by_ (h : Expr) : MetaM (Option Simp.Result) := do
+    let some (_,_,to) := (← inferType h).eq? | return none
+    return some {expr := to,proof? := some h}
+  let bool := mkConst ``Bool
+  if e.isAppOfArity ``Eq 3 && e.getArg! 0 == bool then
+    let (a,b) := (e.getArg! 1,e.appArg!)
+    if b.isConstOf ``Bool.true then
+      -- An `if` alone has its rule, `Link.flag_if`.
+      if a.isAppOf ``_root_.ite then return none
+      let some (a,h) ← flagPicks a | return none
+      return some {expr := .app (.app e.appFn!.appFn! a) b,proof? := some (← mkCongrFun (← mkCongrArg e.appFn!.appFn! h) b)}
+    if a.isConstOf ``Bool.true then return ← by_ (mkApp (mkConst ``Link.on_flag) b)
+    if b.isConstOf ``Bool.false then return ← by_ (mkApp (mkConst ``Link.flag_off) a)
+    if a.isConstOf ``Bool.false then return ← by_ (mkApp (mkConst ``Link.off_flag) b)
+    return ← by_ (mkApp2 (mkConst ``Link.flag_same) a b)
+  if e.isAppOfArity ``Ne 3 && e.getArg! 0 == bool then return ← by_ (mkApp2 (mkConst ``Link.flag_apart) (e.getArg! 1) e.appArg!)
+  if e.isAppOfArity ``_root_.ite 5 && (e.getArg! 0).isProp then
+    let decided (p : Expr) : MetaM (Option Expr) := return (← synthInstance? (mkApp (mkConst ``Decidable) p))
+    let (a,b) := (e.getArg! 3,e.appArg!)
+    let some i ← decided a | return none
+    let some j ← decided b | return none
+    return ← by_ (mkAppN (mkConst ``Link.test_pick) #[e.getArg! 1,e.getArg! 2,a,b,i,j])
+  if e.isAppOfArity ``Core.req 4 then
+    let some (b,h) ← flagPicks e.appFn!.appArg! | return none
+    return some {expr := .app (.app e.appFn!.appFn! b) e.appArg!,proof? := some (← mkCongrFun (← mkCongrArg e.appFn!.appFn! h) e.appArg!)}
+  return none
+
 /-- A word whose bound is proved from its operands. The proof that simp leaves
     has the source in it, and with it that of every word the source names. -/
 private def refitted (e : Expr) : Option Expr := do
@@ -2513,6 +2563,11 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
         ``Link.word_lt,``Link.word_le,``Link.word_eq,``Link.word_ne,``Link.word_beq,``Link.word_bne,
         ``Link.bool_eq,``Link.bool_ne,``Link.bool_lt,``Link.bool_le,``Link.bool_not,``Link.bool_and,``Link.bool_or,
         ``Link.flag_neg,``Link.flag_both,``Link.flag_either,``Link.word_ite,``Link.int_ite,``Link.addr_ite,``Link.flag_ite,``Link.flag_if,
+        ``Link.flag_beq,``Link.flag_bne,``Link.flag_held,
+        -- A flag that is decided, on its own or in a larger test.
+        ``Link.req_on,``Link.req_off,``decide_true,``decide_false,``Bool.not_true,``Bool.not_false,
+        ``Bool.true_and,``Bool.and_true,``Bool.false_and,``Bool.and_false,``Bool.true_or,``Bool.or_true,``Bool.false_or,``Bool.or_false,
+        ``not_true_eq_false,``not_false_eq_true,``true_and,``and_true,``false_and,``and_false,``true_or,``or_true,``false_or,``or_false,
         ``Link.int_lt,``Link.int_le,``Link.int_eq,``Link.int_ne,``Link.int_beq,``Link.int_bne,``Link.int_ofWord,``Link.int_sar,``Link.int_field,
         ``Link.addr_lt,``Link.addr_le,``Link.addr_eq,``Link.addr_ne,``Link.addr_beq,``Link.addr_bne,``Link.nat_beq,``Link.nat_bne,
         ``decide_eq_true_eq,``Link.range,``Link.settled,``Link.stopped,``Link.ended_on,``Link.ended_out,
@@ -2538,6 +2593,7 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
       if let some r ← signed e then return .visit r
       if let some r ← message e then return .visit r
       if let some r ← chosen e then return .visit r
+      if let some r ← flagTests e then return .visit r
       if let some r ← picked e then return .visit r
       if let some r ← leaves e then return .visit r
       if let some r ← recoded e then return .visit r
