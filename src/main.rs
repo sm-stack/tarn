@@ -2050,6 +2050,19 @@ fn main() {
             let selectors: Vec<u32> = or_refuse(args[at + 1..].iter().map(|s| s.parse()).collect::<Result<_, _>>().map_err(|e| format!("a selector: {e}")));
             println!("{}", project::order(&selectors, &options(&args[2..at])).map_or("source".into(), |ask| ask.to_string()));
         }
+        // Asked by TxSplit.lean for the facets of the next layout: a line each.
+        Some("__split") => {
+            let at = args.iter().position(|arg| arg == "--").unwrap_or_else(|| refuse("expected methods after --"));
+            let methods: Vec<_> = or_refuse(args[at + 1..].iter().map(|said| project::facets::method(said)).collect::<Result<_, _>>());
+            let opt = options(&args[6..at]);
+            let by = codegen::Objective::gas(&opt);
+            let tried = project::facets::Tried { gone: count(3), size: count(4) };
+            for takes in or_refuse(project::facets::plan(&methods, |id| by.weight(Some(id)), count(2), tried, count(5))) {
+                println!("{}", takes.iter().map(u32::to_string).collect::<Vec<_>>().join(" "));
+            }
+        }
+        // Where the proxy deploys a code.
+        Some("__create2") => println!("{}", evmrun::create2_address(evmrun::PROXY, &[0; 32], &or_refuse(pack::init_code(&read_hex(&args[2]))))),
         Some("cascade-plan") => {
             let plan = read(&args[2]);
             let size = read_hex(&args[3]).len();

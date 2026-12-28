@@ -27,6 +27,7 @@ import Test.TxTest
 import Test.Tx.Arms
 import Test.Tx.Buffer
 import Test.Tx.Bundle
+import Test.Tx.Split
 import Test.Tx.Cfg
 import Test.Tx.Chain
 import Test.Tx.Claims

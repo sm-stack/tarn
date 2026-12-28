@@ -320,6 +320,12 @@ fn no_layout(e: &(dyn std::error::Error + 'static)) -> bool {
     !e.is::<Unfinished>() && !e.is::<diag::Failure>() && exit_code(&e.to_string()) == Some(1)
 }
 
+/// Whether there is no split of a code, which is what the script says itself.
+/// Any other end of it is a bug or an interruption.
+fn no_split(e: &(dyn std::error::Error + 'static)) -> bool {
+    !e.is::<Unfinished>() && !e.is::<diag::Failure>()
+}
+
 /// Run a script that starts the optimizer. Its error says whose it is: that of
 /// an optimizer that was stopped from outside is `Unfinished`, and any other
 /// but a refusal (1) or a file that failed (2) is a bug of Tarn. A `panic!` of
@@ -507,7 +513,7 @@ impl TxProject {
         match asked.goal {
             Goal::Size => args.extend(["--small".into(), "1".into()]),
             Goal::Gas => {
-                let limit = CODE_LIMIT.saturating_sub(self.deposit(0)).max(1);
+                let limit = facets::limit().saturating_sub(self.deposit(0)).max(1);
                 args.extend(["--fit".into(), limit.to_string()]);
                 if self.max_regress > 0 { args.extend(["--max-regress".into(), self.max_regress.to_string()]); }
             }
@@ -580,8 +586,9 @@ impl TxProject {
             key.add(lock);
         }
         let made = ["Witness", "Creation"].map(|name| Path::new(".").join(audit::module_path(&self.module(name))));
+        let bundled = Path::new(".").join(audit::module_path(&self.module("Bundled")));
         for path in imports::Own::read()?.reached(&["Main", "Statements"]).into_values() {
-            if !made.contains(path) {
+            if !made.contains(path) && *path != bundled && !path.starts_with(bundled.with_extension("")) {
                 key.file(path)?;
             }
         }
@@ -616,6 +623,7 @@ impl TxProject {
             println!("Building {} first: out/ is not what this tarn built from the present source.", self.name);
             self.make(&Default::default())?;
         }
+        facets::refuse()?;
         self.sized(&audit::input("../out/Witness.hex")?)?;
         let mut args = vec![];
         if o.trace {
@@ -634,6 +642,7 @@ impl TxProject {
         if !self.current()? {
             return Err("out/ is not what this tarn built from the present source. Run 'tarn build', and deploy what it made".into());
         }
+        facets::refuse()?;
         self.sized(&audit::input("../out/Witness.hex")?)?;
         self.export()?;
         forge::deploy(&foundry::contract_name(&self.name), deployment, own)
@@ -684,6 +693,7 @@ impl TxProject {
     /// none. Returns the probe's report and the bytes that it speaks of: the
     /// runtime and, with a constructor, the creation code before arguments.
     fn prove(&self, supplied: Option<Vec<u8>>, fresh: bool, export: bool) -> Result<(String, Vec<u8>, Option<Vec<u8>>)> {
+        facets::refuse()?;
         let created = self.constructor.is_some() && !Path::new("../out/Creation.hex").exists();
         if created || !Path::new("../out/Witness.hex").exists() {
             audit::tx_main(&self.entry, self.raw_entry, fresh)?;
@@ -724,6 +734,7 @@ impl TxProject {
     /// library for the bytes that were just checked, never for what a file
     /// holds afterwards.
     fn export(&self) -> Result<()> {
+        if facets::built() { return self.prove_bundle(); }
         let without = if self.raw_entry {
             Some("a raw_entry has no ABI")
         } else if self.immutables > 0 && self.constructor.is_none() {
@@ -830,8 +841,12 @@ impl TxProject {
             .replace("@ENTRY@", &self.entry)
             .replace("@NAMESPACE@", &self.inside("Witness", "Verified"));
         write_changed(".lake/TxExport.lean", &script)?;
+        facets::remove(&self.module("Bundled"))?;
         let (trace, size) = self.within(asked, |asked| self.lay_out(asked, &weights))?;
         write_new("../out/Witness.trace", &trace)?;
+        if self.deposit(size) > facets::limit() && !self.allow_oversize {
+            return self.cut(asked, &weights, &trace, size);
+        }
         let (trace, blocks) = trace.trim_end().rsplit_once("\nblocks ").ok_or("the export gave no number of blocks")?;
         if methods.is_empty() && ["\n  [fit]   0x", "\n  [region] none: a loop in 0x"].iter().any(|of| trace.contains(of)) {
             // The names are for the reader alone, and asking takes a second.
@@ -862,6 +877,76 @@ impl TxProject {
         if let Some(said) = block_names(&statements, &self.entry, blocks.parse()?) {
             println!("{said}");
         }
+        Ok(())
+    }
+
+    /// The router and the facets of a code that is over the limit however much
+    /// it shares. `trace` is of that code, which has `size` bytes.
+    fn cut(&self, asked: Asked, weights: &[(u32, u32)], trace: &str, size: usize) -> Result<()> {
+        let methods = Self::methods().unwrap_or_default();
+        println!("{}", with_names(trace.trim_end().rsplit_once("\nblocks ").map_or(trace, |(trace, _)| trace), &methods));
+        let tail = fs::read_to_string("../out/Embedded.hex")?;
+        let image = tail.trim().len() / 2;
+        // No later step may take it for the last build.
+        fs::remove_file("../out/Witness.hex")?;
+        let bundled = self.module("Bundled");
+        progress::lake_build(&["+Tarn.Tx.Splitting"])?;
+        let script = include_str!("TxSplit.lean")
+            .replace("@ENTRY@", &self.entry)
+            .replace("@NAMESPACE@", &self.inside("Witness", "Verified"))
+            .replace("@WITNESS@", &self.module("Witness"))
+            .replace("@SPACE@", &bundled);
+        write_changed(".lake/TxSplit.lean", &script)?;
+        let limit = facets::limit();
+        let room = limit.saturating_sub(self.deposit(image));
+        let said = optimized(
+            lake_command()
+                .args(["env", "lean", "--run", ".lake/TxSplit.lean"])
+                .arg(own_exe()?)
+                .args([size - image, room, limit].map(|n| n.to_string()))
+                .args(self.objective(asked, weights)),
+            self.strict,
+        ).map_err(|why| if no_split(&*why) { format!("the runtime has {} B, and a code may have {limit}. No split into facets: {why}", self.deposit(size)).into() } else { why })?;
+        let said = String::from_utf8(said)?;
+        let (trace, facets) = facets::Facet::read(&said)?;
+        println!("{}", with_names(&trace, &methods));
+        for name in ["Witness", "Bundled"] {
+            self.install(name, &format!("../out/{name}.lean"))?;
+        }
+        self.install("Bundled.Router", "../out/Router.lean")?;
+        for i in 0..facets.len() {
+            self.install(&format!("Bundled.Facet{i}"), &format!("../out/Facet{i}.lean"))?;
+        }
+        if tail.is_empty() {
+            fs::remove_file("../out/Embedded.hex")?;
+        } else {
+            let code = fs::read_to_string("../out/Witness.hex")?;
+            write_changed("../out/Witness.hex", &format!("{}{tail}", code.trim()))?;
+        }
+        write_changed("Witness.hex", &fs::read_to_string("../out/Witness.hex")?)?;
+        write_new(facets::BUILT, serde_json::to_string_pretty(&facets)?)?;
+        println!("{} built out/Witness.hex and {} facets", self.name, facets.len());
+        write_new(Path::new(".lake").join(BUILT), self.join_key())?;
+        if let Some(name) = &self.constructor {
+            self.create(name)?;
+        }
+        if !fs::read_to_string("Statements.lean").unwrap_or_default().contains("Bundled") {
+            println!("The code is a router and facets now. formal/Statements.lean has to import {bundled} and state {bundled}.bytecode, and the library of formal/lakefile.toml needs the root {bundled}.");
+        }
+        Ok(())
+    }
+
+    /// Check the proof of a router and its facets, a module at a time since
+    /// each can take gigabytes.
+    fn prove_bundle(&self) -> Result<()> {
+        let facets: Vec<facets::Facet> = serde_json::from_str(&fs::read_to_string(facets::BUILT)?)?;
+        let names = (0..facets.len()).map(|i| format!("Bundled.Facet{i}")).chain(["Bundled".to_owned()]);
+        for name in names {
+            progress::lake_build(&[&format!("+{}", self.module(&name))])?;
+        }
+        progress::lake_build(&["+Statements"])?;
+        println!("Proved {}: the router and its {} facets do what the source says", self.name, facets.len());
+        println!("{}", facets::ALONE);
         Ok(())
     }
 
