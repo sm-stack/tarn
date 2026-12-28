@@ -158,6 +158,24 @@ theorem increase_other_error :
   simp only [increase, holding, Incremented.emit, tx_storage, tx_wp, tx_frame] at this
   exact absurd ((this.1 (by decide)).2 (by decide)) (by decide)
 
+/-- A storage write in a static frame halts, which is no revert. -/
+theorem static_write_never_reverts : ¬ Tx.Reverts .any (fun cd _ => cd.static = true) (increase 1) := by
+  intro h
+  have := RunWith.ends_iff.mp (h {call with static := true} (holding 0) rfl)
+  simp only [increase, holding, Incremented.emit, tx_storage, tx_wp, tx_frame] at this
+  exact absurd (this (by decide)) (by decide)
+
+/-- A method that returns bytes that are no whole words has no `OnSuccess`,
+    which speaks of a value. -/
+theorem raw_no_success (Q : TxCall → Own → List Nat → Own → Prop) :
+    ¬ Tx.OnSuccess .any (fun _ _ => True) (returnBytes [1]) Q :=
+  fun h => h call (holding 0) trivial
+
+/-- Nor has one that ends with SELFDESTRUCT. -/
+theorem destroy_no_success (Q : TxCall → Own → Unit → Own → Prop) :
+    ¬ Tx.OnSuccess .any (fun cd _ => cd.static = false) (Tx.destroy 7) Q :=
+  fun h => h call (holding 0) rfl
+
 /-! ### What a claim leaves open -/
 
 /-- `OnSuccess` of a method that never returns holds, whatever it says. Prove
@@ -241,6 +259,12 @@ example : Tx.OnSuccess .any (fun _ _ => True) (pure ⟨1⟩ : Tx Odd) fun _ _ _ 
 #guard_msgs in #print axioms increase_can_fail
 /-- info: 'Test.Claims.increase_other_error' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms increase_other_error
+/-- info: 'Test.Claims.static_write_never_reverts' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms static_write_never_reverts
+/-- info: 'Test.Claims.raw_no_success' depends on axioms: [propext] -/
+#guard_msgs in #print axioms raw_no_success
+/-- info: 'Test.Claims.destroy_no_success' depends on axioms: [propext] -/
+#guard_msgs in #print axioms destroy_no_success
 /-- info: 'Test.Claims.trap_always_reverts' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms trap_always_reverts
 /-- info: 'Test.Claims.trap_no_answer' depends on axioms: [propext, Quot.sound] -/
