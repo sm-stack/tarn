@@ -13,20 +13,24 @@ initialize payable : TagAttribute ← registerTagAttribute `payable "accept valu
   let r := (← getConstInfo n).type.getForallBody
   unless isAction r do throwError "@[payable] requires a Tx, View or Query method"
 
+/-- Whether a handler takes the place of an argument of type `ty`: of a struct
+    with a dynamic part, and of an array of structs. -/
+private def placed (ty : String) : Bool := ty.startsWith "(" && (ABI.layout ty matches .ok (_,true))
+
 /-- The words that an argument of ABI type `ty` has in the head, and what makes
     a struct of them. A static tuple lies in the head as its members do, so
     the table has a scalar for each (`encodeCall_flat`). -/
 private def tuple? (id : Ident) (ty : String) (type : Expr) : CommandElabM (Array String × Option Ident) := do
-  unless ty.startsWith "(" && ty.endsWith ")" do return (#[ty],none)
+  unless ty.startsWith "(" && !placed ty do return (#[ty],none)
   let some (name,members) := (structs.getState (← getEnv)).find? (type.isConstOf ·.1)
     | throwErrorAt id "the argument of ABI type {ty} is a struct of `abi_struct!`, not {type}"
-  let types := members.map Prod.snd
-  let own := "(" ++ String.intercalate "," types.toList ++ ")"
+  let own := tupleType members
   unless ty == own do throwErrorAt id "the signature has {ty} where {.ofConstName name} is {own}"
-  return (types,some (mkIdent (`_root_ ++ name ++ `mk)))
+  return (members.map Prod.snd,some (mkIdent (`_root_ ++ name ++ `mk)))
 
-/-- The parameter of the table for a word, a flag, an array or bytes. -/
-private def scalar (id : Syntax) (ty : String) : CommandElabM Term := match ty with
+/-- The parameter of the table for an argument of ABI type `ty` that a handler
+    takes as a `type`: a word, a flag, an array, bytes or a place. -/
+private def scalar (id : Syntax) (ty : String) (type : Expr) : CommandElabM Term := match ty with
   | "uint256" => `(Scalar.word)
   | "address" => `(Scalar.addr)
   | "bool" => `(Scalar.flag)
@@ -39,7 +43,14 @@ private def scalar (id : Syntax) (ty : String) : CommandElabM Term := match ty w
     | some bits => `(Scalar.int $(quote bits))
     | none => match unsignedBits? ty with
       | some bits => `(Scalar.uint $(quote bits))
-      | none => throwErrorAt id "unsupported Tx argument {ty}"
+      | none => do
+        unless placed ty do throwErrorAt id "unsupported Tx argument {ty}"
+        for (name,members) in structs.getState (← getEnv) do
+          let abi := mkIdent (`_root_ ++ name ++ `abi)
+          let (own,place,param) ← if ty.endsWith "[]" then pure ("[]",← `(Places $abi),← `(Scalar.array (.tuple $abi)))
+            else pure ("",← `(Place (.tuple $abi)),← `(Scalar.tuple $abi))
+          if ty == tupleType members ++ own && (← liftTermElabM do isDefEq (← Term.elabType place) type) then return param
+        throwErrorAt id "the signature has {ty}, and {type} is no place of one"
 
 /-- The type of the ABI of a result that is one word, and that word. -/
 private def resultWord? (type : Expr) (x : Ident) : CommandElabM (Option (String × Term)) := do
@@ -74,14 +85,19 @@ private def buildMethod (id : Ident) (raw : Bool) : CommandElabM (Name × Term) 
   let mut rest : Term := xs
   let mut app : Term := id
   let mut next := t
+  let mut places := #[]
   for ty in ins do
-    let (members,make?) ← tuple? id ty next.bindingDomain!
+    let type := next.bindingDomain!
+    let (members,make?) ← tuple? id ty type
     next := next.bindingBody!
     let mut taken := #[]
     for ty in members do
       let mut x ← `(($rest).1)
-      params := params.push (← scalar id ty)
-      if ty.endsWith "[]" || ty == "bytes" then x ← `(list $x)
+      params := params.push (← scalar id ty type)
+      if placed ty then
+        places := places.push (← if ty.endsWith "]" then `(Place.array $x) else `(Place.struct $x))
+        x := mkIdent (.mkSimple s!"place{places.size}")
+      else if ty.endsWith "[]" || ty == "bytes" then x ← `(list $x)
       if ty == "uint8" then x ← `(small $x)
       else if (unsignedBits? ty).any (· < 256) then x ← `(narrow (by decide) $x)
       taken := taken.push x
@@ -91,6 +107,8 @@ private def buildMethod (id : Ident) (raw : Bool) : CommandElabM (Name × Term) 
       | none => `($app $taken*)
   if result.isAppOf ``View then app ← `(View.toTx $app)
   if result.isAppOf ``Query then app ← `(Query.toTx $app)
+  for whole in places.reverse, i in [0:places.size] do
+    app ← `(View.toTx $whole >>= fun $(mkIdent (.mkSimple s!"place{places.size-i}")) => $app)
   let value := result.appArg!
   let given := "(" ++ String.intercalate "," outs.toList ++ ")"
   let x := mkIdent `x
@@ -151,8 +169,10 @@ elab "tx_dispatch " id:ident " [" ms:(atomic(rawMethod) <|> ident),* "]" recv:(r
   modifyEnv fun env => tables.addEntry env (name, methods.map Prod.fst)
   modifyEnv fun env => External.doors.addEntry env (name, recv.isSome, fall.isSome)
   let handlers ← doors.toArray.mapM fun (x : Ident) => return (← liftCoreM <| realizeGlobalConstNoOverloadWithInfo x,x.raw)
-  Read.specializeTx name #[name ++ `methods,``list,``small,``narrow,``cut,``misplaced,``misplacedBytes,``unpaid,``quiet,``routeKey]
-    #[``route_none,``route_some,``tree_nil,``tree_cons,``cons,``nil,``paid,``word,``addr,``flag,``digest,``byte,``words,``addrs,``bytes,``External.int,``External.uint,``empty]
+  Read.specializeTx name #[name ++ `methods,``list,``small,``narrow,``cut,``misplaced,``misplacedBytes,``unpaid,``quiet,``routeKey,
+      ``dynamic,``dynamic.any,``memberType,``Place.fits,``Place.struct,``Place.array,``Place.part,``Place.member,``Place.item,``Place.list.uint256,``Place.list.bytes32,``Place.list.address,``Place.bytes,
+      ``Place.uint256,``Place.bytes32,``Place.address,``Place.bool,``Place.uint,``Place.int]
+    #[``Place.pointer_eq,``Place.elements_eq,``Place.blob_eq,``External.tuple,``External.places,``route_none,``route_some,``tree_nil,``tree_cons,``cons,``nil,``paid,``word,``addr,``flag,``digest,``byte,``words,``addrs,``bytes,``External.int,``External.uint,``empty]
     (methods.zipWith (fun m f => (m.1,f.raw)) fs ++ handlers) (first := #[``int256])
   let sub (n : Name) := mkIdent (`_root_ ++ name ++ n)
   let distinct := sub `distinct
@@ -186,15 +206,16 @@ private def flattened (table : Ident) (n : Name) (at_ : Nat) : CommandElabM Unit
   let ins ← match ABI.types sig with
     | .ok (ins,_) => pure ins
     | .error e => throwErrorAt table "the signature {sig} of {n} has no types: {e}"
-  unless ins.any (·.startsWith "(") && (← getConstInfo n).type.isForall do return
-  let typeOf (ty : String) : CommandElabM Term := do
+  let flat (ty : String) := ty.startsWith "(" && !placed ty
+  unless ins.any flat && (← getConstInfo n).type.isForall do return
+  let typeOf (type : Expr) (ty : String) : CommandElabM Term := do
     match ty with
     | "uint256" => `(SolidityABI.AbiType.uint256)
     | "address" => `(SolidityABI.AbiType.address)
     | "bool" => `(SolidityABI.AbiType.bool)
     | "bytes32" => `(SolidityABI.AbiType.bytes32)
     | "bytes" => `(SolidityABI.AbiType.bytes)
-    | _ => `(ABI.AbiParam.toAbiType (param $(← scalar table ty)))
+    | _ => `(ABI.AbiParam.toAbiType (param $(← scalar table ty type)))
   let value := mkCIdent ``SolidityABI.AbiValue
   -- For each argument its name, its types and whether they are a struct's.
   let mut args : Array (Ident × Array Term × Bool) := #[]
@@ -202,9 +223,9 @@ private def flattened (table : Ident) (n : Name) (at_ : Nat) : CommandElabM Unit
   for ty in ins do
     let base := next.bindingName!.eraseMacroScopes.toString
     let name := if args.any (·.1.getId.toString == base) then s!"{base}{args.size}" else base
-    let struct := ty.startsWith "("
+    let struct := flat ty
     let types := if struct then (((ty.drop 1).dropEnd 1).toString.splitOn ",").toArray else #[ty]
-    args := args.push (mkIdent (.mkSimple name),← types.mapM typeOf,struct)
+    args := args.push (mkIdent (.mkSimple name),← types.mapM (typeOf next.bindingDomain!),struct)
     next := next.bindingBody!
   let size (x : Ident) := mkIdent (x.getId.appendAfter "_length")
   let binders ← args.mapM fun (x,_,struct) => if struct then

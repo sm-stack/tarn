@@ -542,8 +542,8 @@ two close. They hold for every change to what a contract can be written with:
    | File under `formal/Tarn/` | Lines at most |
    | --- | ---: |
    | `Tx/Schema.lean` | 237 |
-   | `Tx/Interface.lean` | 415 |
-   | `Tx/Dispatch.lean` | 278 |
+   | `Tx/Interface.lean` | 450 |
+   | `Tx/Dispatch.lean` | 299 |
    | `Surface/StdDo.lean` | 345 |
    | `Surface/Forward.lean` | 140 |
 

@@ -2,6 +2,7 @@
    names, structs of the ABI, events, errors and the methods of a contract
    that is called. Each declaration gives terms over the actions, and
    `Schema` declares storage with the same types. -/
+import Tarn.Tx.Place
 import Tarn.Tx.Query
 import Tarn.Tx.Signed
 import Tarn.Tx.Tables
@@ -16,6 +17,13 @@ initialize accessors : SimplePersistentEnvExtension Name (Array Name) ←
 /-- Each struct of `abi_struct!`, with the name and the ABI type of its fields. -/
 initialize structs : SimplePersistentEnvExtension (Name × Array (String × String)) (Array (Name × Array (String × String))) ←
   registerSimplePersistentEnvExtension { addEntryFn := Array.push, addImportedFn := Array.flatten }
+
+/-- Whether each member is one word, so that the struct has no place. -/
+def flat (members : Array (String × String)) : Bool :=
+  members.all fun (_,ty) => ty != "bytes" && !ty.endsWith "]" && !ty.endsWith ")"
+
+def tupleType (members : Array (String × String)) : String :=
+  "(" ++ String.intercalate "," (members.map Prod.snd).toList ++ ")"
 
 /-- A field of a `struct!`: its name, its type in Lean and in Solidity, and
     where it lies from the first slot on. `size` and `offset` are bytes. -/
@@ -70,24 +78,50 @@ def Interface.leafType (leaf : String) : CommandElabM Term :=
 
 open Interface
 
-/-- A struct of the ABI whose members are all static: a tuple in a signature.
-    A method takes it as a word for each member, checked as an argument of that
-    type is, and an event or an error writes it the same way. A U8 to a U248
-    is a U256 that is tested wherever the struct is read or written. -/
+/-- A member of `abi_struct!`: its type in a signature and as `Place` has it,
+    what reads it if it is no place again, and the type that it is read as. -/
+private def memberOf (type : Term) : CommandElabM (String × Term × Option Name × Term) := do
+  let (t,list) := match type with | `(CallArray $t:ident) => (t.raw,true) | t => (t.raw,false)
+  let env ← getEnv
+  let named ← liftCoreM <| try some <$> realizeGlobalConstNoOverload t catch _ => pure none
+  if let some (name,members) := named.bind fun n => (structs.getState env).find? (·.1 == n) then
+    let (ty,abi) := (tupleType members,mkIdent (`_root_ ++ name ++ `abi))
+    if list then return (ty ++ "[]",← `(.dynArray (.tuple $abi)),none,← `(Places $abi))
+    return (ty,← `(.tuple $abi),none,← if flat members then `(Place (.tuple $abi)) else pure ⟨t⟩)
+  let word := if t.getId == `CallBytes then "bytes" else (wordType? t.getId).getD ""
+  let (kind,abi) ← match word,unsignedBits? word,ABI.signedBits? word with
+    | "bytes32",_,_ => pure (word,← `(.fixedBytes 32))
+    | _,some bits,_ => pure (if bits == 256 then word else "uint",← `(.uint $(quote bits)))
+    | _,_,some bits => pure ("int",← `(.int $(quote bits)))
+    | _,_,_ => pure (word,← `(.$(mkIdent (.mkSimple word))))
+  let read := ``Place ++ (if list then `list else .anonymous) ++ .mkSimple kind
+  unless env.contains read do throwErrorAt type "a member of abi_struct! is Address, Bool, Bytes32, U8 through U256, I8 through I256, CallBytes, an abi_struct! or a CallArray of Address, U256, Bytes32 or an abi_struct!, not {type}"
+  if list then return (word ++ "[]",← `(.dynArray $abi),some read,type)
+  return (word,abi,some read,← if word == "bytes" then pure type else leafType word)
+
+/-- A struct of the ABI, a tuple in a signature. If all members are words, a
+    method takes it as a word for each, checked as an argument of that type
+    is, and an event or an error writes it the same way. A U8 to a U248 is a
+    U256 that is tested wherever the struct is read or written.
+
+    With another member it is a `Place`: `Order.offer o` reads one member of
+    `o : Order`, and `Places Order.abi` is an array of them. Such a part of a
+    struct of words is a `Place (.tuple Item.abi)`, read by `Item.id.getAt p`. -/
 elab "abi_struct! " id:ident " {" fields:(ident " : " term),* "}" : command => do
-  let mut names : Array Ident := #[]
-  let mut types := #[]
-  let mut members := #[]
-  for pair in fields.getElems do
-    let name : Ident := ⟨pair.raw[0]⟩
-    let type : Term := ⟨pair.raw[2]⟩
-    let some ty := wordType? type.raw.getId
-      | throwErrorAt type "a member of abi_struct! is Address, Bool, Bytes32, U8 through U256 or I8 through I256, not {type}. A tuple with a dynamic member is not supported"
-    names := names.push name
-    types := types.push (← leafType ty)
-    members := members.push (name.getId.toString,ty)
-  if members.isEmpty then throwErrorAt id "a struct has a member"
-  elabCommand (← `(structure $id where $[$names:ident : $types]*))
+  let parts ← fields.getElems.mapM fun pair => return ((⟨pair.raw[0]⟩ : Ident),← memberOf ⟨pair.raw[2]⟩)
+  if parts.isEmpty then throwErrorAt id "a struct has a member"
+  let members := parts.map fun (name,ty,_) => (name.getId.toString,ty)
+  let words := flat members
+  let abi := mkIdent (id.getId ++ `abi)
+  let (names,own,types) := (parts.map (·.1),parts.map (·.2.2.1),parts.map (·.2.2.2.2))
+  let place ← if words then `(Place (.tuple $abi)) else pure id
+  elabCommand (← `(abbrev $abi : List SolidityABI.AbiType := [$own,*]))
+  elabCommand (← if words then `(structure $id where $[$names:ident : $types]*) else `(abbrev $id := Place (.tuple $abi)))
+  for (name,_,_,read,type) in parts, k in [0:parts.size] do
+    let get := mkIdentFrom name (id.getId ++ name.getId ++ if words then `getAt else .anonymous)
+    let part ← `(Place.member p $(quote k))
+    elabCommand (← `(def $get (p : $place) : View $type := $(← read.elim (pure part) fun f => `($part >>= $(mkCIdent f)))))
+    expose get
   let name ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo id
   modifyEnv fun env => structs.addEntry env (name,members)
 
@@ -162,11 +196,12 @@ private def wordsOf (x : Ident) (type : Term) (narrow := false) : CommandElabM (
   if narrow && type.getId == `Bytes4 then return ("bytes4",← `(Bytes32),#[← `(($x).val)],(← fits? "bytes4" x).toArray)
   let named ← liftCoreM <| try some <$> realizeGlobalConstNoOverload type catch _ => pure none
   if let some (name,members) := named.bind fun n => (structs.getState env).find? (·.1 == n) then
+    unless flat members do throwErrorAt type "{name} is a place in the calldata, which an event, an error and a call do not write"
     let parts ← members.mapM fun (field,ty) => return (ty,← `($(mkIdent (`_root_ ++ name ++ .mkSimple field)) $x))
     let bounds ← parts.filterMapM fun (ty,x) => fits? ty x
     if !narrow && !bounds.isEmpty then
       throwErrorAt type "{name} has a U8 to a U248, which an error cannot test. Give the error its members as U256"
-    return ("(" ++ String.intercalate "," (members.map Prod.snd).toList ++ ")",type,← parts.mapM fun (ty,x) => fieldWord ty x,bounds)
+    return (tupleType members,type,← parts.mapM fun (ty,x) => fieldWord ty x,bounds)
   let f ← field type
   if let some r := f.record then
     throwErrorAt type "declare {r} with abi_struct! to use it here: struct! is for storage"
