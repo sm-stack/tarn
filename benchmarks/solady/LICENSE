@@ -36,9 +36,6 @@ What the original credits in the functions ported here:
 - `fullMulDiv`, `expWad` and `lnWad`: Remco Bloemen, MIT
   (https://2π.com/21/muldiv, https://2π.com/22/exp-ln)
 - FixedPointMathLib: Solmate, from which it is modified
-- `cbrt`: bout3fiddy and pcaversaccio, whose snekmate is under AGPLv3, and
-  duncancmt (0x-settler). Solady publishes its version under MIT, and that
-  version is what is ported.
 - LibBit: Sean Eron Anderson's Bit Twiddling Hacks
 - MerkleProofLib: Solmate and OpenZeppelin
 - DateTimeLib: BokkyPooBah's DateTime Library, and Howard Hinnant's algorithms

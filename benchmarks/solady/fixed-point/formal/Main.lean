@@ -1,8 +1,8 @@
 -- SPDX-License-Identifier: MIT
 /- FixedPointMathLib.sol of Solady: numbers with 18 decimals, quotients of a
-   product of 512 bits, roots, `exp` and `ln`. Where the library has two
-   versions, `sqrt`, `cbrt` and `lnWad` are those of src/utils/clz, which take
-   the size of a word from CLZ (EIP-7939, Osaka). Constants, order and rounding
+   product of 512 bits, the square root, `exp` and `ln`. Where the library has two
+   versions, `sqrt` and `lnWad` are those of src/utils/clz, which take the size
+   of a word from CLZ (EIP-7939, Osaka). Constants, order and rounding
    are the original's, so the results are the same to the bit. -/
 import Words
 import Tarn.Tx.Dispatch
@@ -92,7 +92,7 @@ def fullMulDivUp (x y d : U256) : Tx U256 := do
   if z = 0 then throw FullMulDivFailed
   return z
 
-/-! ### Roots -/
+/-! ### The square root -/
 
 /-- A step of Newton's method for the square root. -/
 def nearer (x z : U256) : U256 := shr 1 (add z (div x z))
@@ -108,22 +108,6 @@ def sqrt (x : U256) : Tx U256 := do
   let z := nearer x z
   let z := nearer x z
   return sub z (lt (div x z) z)
-
-/-- A step of Newton's method for the cube root. -/
-def nearer3 (x z : U256) : U256 := div (add (add (div x (mul z z)) z) z) 3
-
-/-- The cube root, rounded down. The original has its seed and its steps from
-    snekmate and from 0x-settler: see LICENSE. -/
-@[external "cbrt(uint256)(uint256)"]
-def cbrt (x : U256) : Tx U256 := do
-  let b := sub 257 (clz x)
-  let z := shr 7 (shl (div b 3) (add 90 (mul 26 (mod b 3))))
-  let z := nearer3 x z
-  let z := nearer3 x z
-  let z := nearer3 x z
-  let z := nearer3 x z
-  let z := nearer3 x z
-  return sub z (lt (div x (mul z z)) z)
 
 /-! ### Powers and logarithms
 
@@ -218,4 +202,4 @@ end Solady
 
 open Solady
 
-tx_dispatch dispatch [mulWad, mulWadUp, divWad, divWadUp, expWad, lnWad, fullMulDiv, fullMulDivUp, rpow, sqrt, cbrt]
+tx_dispatch dispatch [mulWad, mulWadUp, divWad, divWadUp, expWad, lnWad, fullMulDiv, fullMulDivUp, rpow, sqrt]

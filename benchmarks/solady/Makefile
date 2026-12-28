@@ -81,7 +81,7 @@ compare: reference
 	forge test -vv
 
 # The other theorems of each Spec.lean are of the same form.
-CLAIMS_fixed-point := Spec.Spec.sqrt Spec.Spec.cbrt Spec.Spec.fullMulDiv Spec.Spec.mulWad
+CLAIMS_fixed-point := Spec.Spec.sqrt Spec.Spec.fullMulDiv Spec.Spec.mulWad
 CLAIMS_bit := Spec.Spec.popCount Spec.Spec.fls
 CLAIMS_merkle := Spec.Merkle.runtime
 CLAIMS_date-time := Spec.Spec.date_round_trip Spec.Spec.time_round_trip
@@ -99,7 +99,7 @@ $(LIBS:%=audit-%): audit-%: check-%
 EVMRUN := ../../target/release/evmrun
 METHODS_fixed-point := mulWad(uint256,uint256) mulWadUp(uint256,uint256) divWad(uint256,uint256) \
   divWadUp(uint256,uint256) fullMulDiv(uint256,uint256,uint256) fullMulDivUp(uint256,uint256,uint256) \
-  sqrt(uint256) cbrt(uint256) expWad(int256) lnWad(int256) rpow(uint256,uint256,uint256)
+  sqrt(uint256) expWad(int256) lnWad(int256) rpow(uint256,uint256,uint256)
 METHODS_bit := fls(uint256) clz(uint256) ffs(uint256) popCount(uint256) countZeroBytes(uint256) isPo2(uint256) \
   reverseBits(uint256) reverseBytes(uint256) commonBitPrefix(uint256,uint256) \
   commonNibblePrefix(uint256,uint256) commonBytePrefix(uint256,uint256)

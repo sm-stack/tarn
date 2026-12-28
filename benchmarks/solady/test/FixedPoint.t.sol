@@ -11,7 +11,6 @@ contract FixedPointTest is Beside {
     string constant FULL = "fullMulDiv(uint256,uint256,uint256)";
     string constant FULL_UP = "fullMulDivUp(uint256,uint256,uint256)";
     string constant SQRT = "sqrt(uint256)";
-    string constant CBRT = "cbrt(uint256)";
     string constant EXP = "expWad(int256)";
     string constant LN = "lnWad(int256)";
     string constant RPOW = "rpow(uint256,uint256,uint256)";
@@ -38,7 +37,6 @@ contract FixedPointTest is Beside {
 
     function one(uint256 x) external view {
         same(SQRT, abi.encode(x));
-        same(CBRT, abi.encode(x));
         same(EXP, abi.encode(x));
         same(LN, abi.encode(x));
     }
@@ -72,19 +70,15 @@ contract FixedPointTest is Beside {
     function testFuzz_roots(uint256 x) public view {
         this.one(x);
         this.one(sized(x));
-        // Squares and cubes, and what is next to them.
+        // Squares and what is next to them.
         uint256 r = uint128(x);
-        uint256 c = (x >> 128) % 48740834812604276470692694;
         unchecked {
             for (uint256 off = 0; off < 3; off++) {
                 same(SQRT, abi.encode(r * r + off - 1));
-                same(CBRT, abi.encode(c * c * c + off - 1));
             }
         }
         (, bytes memory out) = same(SQRT, abi.encode(r * r));
         require(abi.decode(out, (uint256)) == r, "not the root of a square");
-        (, out) = same(CBRT, abi.encode(c * c * c));
-        require(abi.decode(out, (uint256)) == c, "not the root of a cube");
     }
 
     /// `exp` where it is neither 0 nor too large, and `ln` of each size.
@@ -166,8 +160,6 @@ contract FixedPointTest is Beside {
         row("fullMulDivUp, of 512 bits", FULL_UP, abi.encode(uint256(3) << 200, uint256(7) << 180, (uint256(5) << 150) + 1));
         row("sqrt", SQRT, abi.encode(2e18));
         row("sqrt, of 256 bits", SQRT, abi.encode(MAX));
-        row("cbrt", CBRT, abi.encode(2e18));
-        row("cbrt, of 256 bits", CBRT, abi.encode(MAX));
         row("expWad", EXP, abi.encode(int256(1e18)));
         row("expWad, below 1", EXP, abi.encode(int256(-1e18)));
         row("expWad, 0", EXP, abi.encode(EXP_MIN));

@@ -34,10 +34,6 @@ contract FixedPoint {
         return Lib.sqrt(x);
     }
 
-    function cbrt(uint256 x) external pure returns (uint256) {
-        return Lib.cbrt(x);
-    }
-
     function expWad(int256 x) external pure returns (int256) {
         return Lib.expWad(x);
     }

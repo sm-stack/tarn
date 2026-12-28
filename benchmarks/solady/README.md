@@ -10,12 +10,14 @@ The original is pinned at `213c210e269b143b8e5728ac823aa71dbad2719d`.
 
 | Contract | Functions | Claims about the bytes |
 | --- | --- | --- |
-| [fixed-point](fixed-point/formal/Main.lean) | `mulWad`, `mulWadUp`, `divWad`, `divWadUp`, `fullMulDiv`, `fullMulDivUp`, `sqrt`, `cbrt`, `expWad`, `lnWad`, `rpow` | [Spec.lean](fixed-point/formal/Spec.lean): the first eight are exact |
+| [fixed-point](fixed-point/formal/Main.lean) | `mulWad`, `mulWadUp`, `divWad`, `divWadUp`, `fullMulDiv`, `fullMulDivUp`, `sqrt`, `expWad`, `lnWad`, `rpow` | [Spec.lean](fixed-point/formal/Spec.lean): the first seven are exact |
 | [bit](bit/formal/Main.lean) | `fls`, `clz`, `ffs`, `popCount`, `countZeroBytes`, `isPo2`, `reverseBits`, `reverseBytes`, `commonBitPrefix`, `commonNibblePrefix`, `commonBytePrefix` | [Spec.lean](bit/formal/Spec.lean): six of the eleven |
 | [merkle](merkle/formal/Main.lean) | `verify`, `verifyCalldata` | [Spec.lean](merkle/formal/Spec.lean): both |
 | [date-time](date-time/formal/Main.lean) | `dateToEpochDay`, `epochDayToDate`, `dateToTimestamp`, `timestampToDate`, `isLeapYear`, `daysInMonth`, `weekday`, `isSupportedDate` | [Spec.lean](date-time/formal/Spec.lean): both round trips and the last four |
 
-`rpow` is in FixedPointMathLib in the original too, not in LibBit.
+`rpow` is in FixedPointMathLib in the original too, not in LibBit. The other
+functions of the four libraries, such as `cbrt`, `log2` or those of `bytes` in
+memory, are not here.
 
 ## Four builds of the original
 
@@ -42,41 +44,42 @@ which is the order of a table and says nothing of the function: the same calls,
 less the gas up to and with the jump to the method (`make entry`). The lowest
 there is of the build with the least gas in that column.
 
-Tarn is lower in 53 of 61 rows as called and in 52 with the method alone. The
-rows it loses are in the tables and [below](#where-tarn-loses).
+Of the 31 methods Tarn is lower in every row of 25 as called, and of 29 with the
+method alone. That is 45 and 50 of 59 rows. Four rows have the same gas as the
+one above them, since the call takes the same path: `sqrt` of 256 bits, `expWad`
+and `lnWad` below 1 and `rpow` with exponent 1. The rows Tarn loses are in the
+tables and [below](#where-tarn-loses).
 
 ### FixedPointMathLib
 
 | Osaka | Tarn | upstream | osaka | ir | ir-clz | Against the lowest | Tarn, method alone | Lowest, method alone | Method alone |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| mulWad | **177** | 461 | 455 | 460 | 460 | -61.1% | **100** | 167 | -40.1% |
-| mulWad, too large, reverts | **183** | 398 | 391 | 454 | 454 | -53.2% | **106** | 161 | -34.2% |
-| mulWadUp | **203** | 484 | 480 | 421 | 421 | -51.8% | **125** | 191 | -34.6% |
-| divWad | **177** | 462 | 457 | 331 | 331 | -46.5% | **99** | 167 | -40.7% |
-| divWad by 0, reverts | **164** | 374 | 368 | 306 | 306 | -46.4% | **86** | 142 | -39.4% |
-| divWadUp | **223** | 443 | 438 | 439 | 439 | -49.1% | **124** | 187 | -33.7% |
-| fullMulDiv, of 256 bits | **222** | 485 | 480 | 441 | 441 | -49.7% | **122** | 233 | -47.6% |
-| fullMulDiv, of 512 bits | **537** | 832 | 824 | 759 | 759 | -29.2% | **437** | 551 | -20.7% |
-| fullMulDiv, too large, reverts | **282** | 498 | 490 | 514 | 514 | -42.4% | **182** | 306 | -40.5% |
-| fullMulDivUp, of 256 bits | **297** | 572 | 566 | 479 | 479 | -38.0% | **157** | 293 | -46.4% |
-| fullMulDivUp, of 512 bits | **603** | 919 | 910 | 797 | 797 | -24.3% | **463** | 611 | -24.2% |
-| sqrt | **336** | 617 | 487 | 484 | 363 | -7.4% | **217** | 243 | -10.7% |
-| sqrt, of 256 bits | **336** | 617 | 487 | 484 | 363 | -7.4% | **217** | 243 | -10.7% |
-| cbrt | **433** | 825 | 617 | 804 | 620 | -29.8% | **315** | 346 | -9.0% |
-| cbrt, of 256 bits | **433** | 825 | 617 | 804 | 620 | -29.8% | **315** | 346 | -9.0% |
-| expWad | **451** | 726 | 721 | 528 | 528 | -14.6% | **372** | 452 | -17.7% |
-| expWad, below 1 | **451** | 726 | 721 | 528 | 528 | -14.6% | **372** | 452 | -17.7% |
-| expWad, 0 | **152** | 366 | 362 | 212 | 212 | -28.3% | **73** | 136 | -46.3% |
-| expWad, too large, reverts | **177** | 323 | 318 | 214 | 214 | -17.3% | **98** | 138 | -29.0% |
-| lnWad | **491** | 858 | 725 | 669 | 533 | -7.9% | **384** | 435 | -11.7% |
-| lnWad, below 1 | **491** | 858 | 725 | 669 | 533 | -7.9% | **384** | 435 | -11.7% |
-| lnWad of 0, reverts | **171** | 427 | 313 | 303 | 189 | -9.5% | **64** | 91 | -29.7% |
-| rpow, exponent 0 | **265** | 536 | 531 | 394 | 394 | -32.7% | **165** | 252 | -34.5% |
-| rpow, exponent 1 | **265** | 536 | 531 | 394 | 394 | -32.7% | **165** | 252 | -34.5% |
-| rpow, exponent 255 | 2022 | 2153 | 2148 | 1990 | 1990 | +1.6% | 1922 | **1848** | +4.0% |
-| rpow, exponent 256 | 1734 | 1796 | 1791 | 1539 | 1539 | +12.7% | 1634 | **1397** | +17.0% |
-| rpow, exponent 511 | 2273 | 2384 | 2379 | 2218 | 2218 | +2.5% | 2173 | **2076** | +4.7% |
-| rpow, exponent 512 | 1908 | 1943 | 1938 | 1670 | 1670 | +14.3% | 1808 | **1528** | +18.3% |
+| mulWad | **133** | 461 | 455 | 438 | 438 | -69.6% | **100** | 167 | -40.1% |
+| mulWad, too large, reverts | **139** | 398 | 391 | 432 | 432 | -64.5% | **106** | 161 | -34.2% |
+| mulWadUp | **180** | 439 | 435 | 421 | 421 | -57.2% | **125** | 191 | -34.6% |
+| divWad | **176** | 462 | 457 | 331 | 331 | -46.8% | **99** | 167 | -40.7% |
+| divWad by 0, reverts | **163** | 374 | 368 | 306 | 306 | -46.7% | **86** | 142 | -39.4% |
+| divWadUp | **223** | 465 | 460 | 439 | 439 | -49.2% | **124** | 187 | -33.7% |
+| fullMulDiv, of 256 bits | **287** | 485 | 480 | 441 | 441 | -34.9% | **122** | 233 | -47.6% |
+| fullMulDiv, of 512 bits | **602** | 832 | 824 | 759 | 759 | -20.7% | **437** | 551 | -20.7% |
+| fullMulDiv, too large, reverts | **347** | 498 | 490 | 514 | 514 | -29.2% | **182** | 306 | -40.5% |
+| fullMulDivUp, of 256 bits | **363** | 572 | 566 | 479 | 479 | -24.2% | **176** | 293 | -39.9% |
+| fullMulDivUp, of 512 bits | **666** | 919 | 910 | 797 | 797 | -16.4% | **479** | 611 | -21.6% |
+| sqrt | 445 | 617 | 487 | 484 | 363 | +22.6% | **217** | 243 | -10.7% |
+| sqrt, of 256 bits | 445 | 617 | 487 | 484 | 363 | +22.6% | **217** | 243 | -10.7% |
+| expWad | **493** | 726 | 721 | 528 | 528 | -6.6% | **372** | 452 | -17.7% |
+| expWad, below 1 | **493** | 726 | 721 | 528 | 528 | -6.6% | **372** | 452 | -17.7% |
+| expWad, 0 | **194** | 366 | 362 | 212 | 212 | -8.5% | **73** | 136 | -46.3% |
+| expWad, too large, reverts | 219 | 323 | 318 | 214 | 214 | +2.3% | **98** | 138 | -29.0% |
+| lnWad | 534 | 858 | 725 | 669 | 533 | +0.2% | **391** | 435 | -10.1% |
+| lnWad, below 1 | 534 | 858 | 725 | 669 | 533 | +0.2% | **391** | 435 | -10.1% |
+| lnWad of 0, reverts | 214 | 427 | 313 | 303 | 189 | +13.2% | **71** | 91 | -22.0% |
+| rpow, exponent 0 | **374** | 536 | 531 | 394 | 394 | -5.1% | **165** | 252 | -34.5% |
+| rpow, exponent 1 | **374** | 536 | 531 | 394 | 394 | -5.1% | **165** | 252 | -34.5% |
+| rpow, exponent 255 | 2131 | 2153 | 2148 | 1990 | 1990 | +7.1% | 1922 | **1848** | +4.0% |
+| rpow, exponent 256 | 1843 | 1796 | 1791 | 1539 | 1539 | +19.8% | 1634 | **1397** | +17.0% |
+| rpow, exponent 511 | 2382 | 2384 | 2379 | 2218 | 2218 | +7.4% | 2173 | **2076** | +4.7% |
+| rpow, exponent 512 | 2017 | 1943 | 1938 | 1670 | 1670 | +20.8% | 1808 | **1528** | +18.3% |
 
 ### LibBit
 
@@ -141,23 +144,34 @@ ir-clz is the same as ir here.
 
 ### Where Tarn loses
 
-- `rpow` with a long exponent, +1.6% to +14.3%. A turn of its loop takes 23 gas
-  more with a product and 43 more without. The gain at exponents 0 and 1 is what
-  is before the loop.
+- `rpow` with a long exponent, +7.1% to +20.8% as called and +4.0% to +18.3% by
+  itself. A turn of its loop takes 23 gas more with a product and 43 more
+  without.
 - `verifyCalldata` from 4 levels on as called, +2.2% at 4 and +18.5% at 32, and
   from 2 levels on with the method alone. A level takes 30.8 gas more than in
   the best build. The compiler keeps the index and multiplies it anew in each
   turn, tests the end at the head of the loop and hashes a pair behind a
   branch. The original counts a pointer up, tests at the foot and finds the
   place of each word by arithmetic.
-- `popCount` as called, +7.9%. By itself it takes 147 gas for 170. The entry of
-  the ir build finds it for 82 gas and Tarn's for 125.
+- By the entry alone, `popCount` (+7.9% as called), `sqrt` (+22.6%), `lnWad`
+  (+0.2%, and +13.2% where it reverts) and `expWad` that is too large (+2.3%).
+  By itself each takes less: -13.5%, -10.7%, -10.1%, -22.0% and -29.0%.
+
+The entry of FixedPointMathLib asks for its 10 methods one after another in the
+order of the source, 22 gas each, so `sqrt` is found last, for 228 gas. The best
+build finds it for 120. This is what the compiler chooses at 1,000 runs: by its
+model a search by halves would save 37 gas of the mean call and cost 29 bytes
+more, which at 1,530 gas a byte is 44 gas a call. From 11 methods on it takes the
+halves. Over the ten methods the entry takes 132 gas on the mean, and 150 to 175
+in the original's builds. Neither the order nor the runs were set to better these
+rows.
 
 ### What a gain is not
 
 - `verify` takes its proof in memory in the original, and solc copies it there
-  first. Tarn's reads the calldata, since nobody can see the difference, and is
-  the same function as its `verifyCalldata`. So the 24% to 43% is mostly that
+  first. Tarn's reads the calldata, since only calldata that no
+  encoder writes [shows the difference](#what-is-checked-by-running), and is the
+  same function as its `verifyCalldata`. So the 24% to 43% is mostly that
   copy. `verifyCalldata` is the row that compares the two loops.
 - `reverseBytes` and `reverseBits` hide their first mask from solc behind
   `x == 0` in the original, which saves about 200 bytes and costs gas. The Lean
@@ -174,7 +188,7 @@ since that path has only a check in Rust and no theorem.
 
 | Runtime bytes | Tarn | upstream | osaka | ir | ir-clz | Against the smallest |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| FixedPointMathLib | 2,193 | 2,539 | 2,188 | 2,271 | **1,970** | +11.3% |
+| FixedPointMathLib | 2,049 | 2,319 | 2,065 | 2,058 | **1,847** | +10.9% |
 | LibBit | **974** | 2,100 | 1,258 | 1,857 | 1,338 | -22.6% |
 | MerkleProofLib | **310** | 686 | 662 | 496 | 496 | -37.5% |
 | DateTimeLib | **794** | 1,204 | 1,177 | 865 | 865 | -8.2% |
@@ -184,19 +198,19 @@ the sizes and not measured, and is without the rest of a creation:
 
 | Gas for the code | Tarn | Smallest build of the original | Difference |
 | --- | ---: | ---: | ---: |
-| FixedPointMathLib | 3,355,290 | **3,014,100** | +341,190 |
+| FixedPointMathLib | 3,134,970 | **2,825,910** | +309,060 |
 | LibBit | **1,490,220** | 1,924,740 | -434,520 |
 | MerkleProofLib | **474,300** | 758,880 | -284,580 |
 | DateTimeLib | **1,214,820** | 1,323,450 | -108,630 |
 
-FixedPointMathLib is larger than two of the four builds. These are all builds for gas: one
-with `opt = "size"` was not measured.
+FixedPointMathLib is larger than one of the four builds. All of Tarn's are builds
+for gas: one with `opt = "size"` was not measured.
 
 The figures are of these codes, which `make check` compares with what it built:
 
 | Code | SHA-256 of `out/Witness.hex` |
 | --- | --- |
-| fixed-point | `b621a2d88e05743618f39eb7ad42725fb12763aad52c3d77139892c4205717f2` |
+| fixed-point | `34b6c5043172dad1105123f312a245af1f46ee850b1fc22f7d0ba94be6cd2837` |
 | bit | `9079933ac0b73d8919d983e4c36d8a0f74159f8f6942dbcfff3b2052a3ebd1f8` |
 | merkle | `2388487fe94ad4c85c5ca4654e07a312cd78d2797ec76b36ab4399d8b681f228` |
 | date-time | `0f1e10b08aa2f05d2c7d93b06d879dbd96189d2640d12c578e8191abb577e20a` |
@@ -207,10 +221,10 @@ The figures are of these codes, which `make check` compares with what it built:
 builds of the original, and asks for the same end and the same bytes, revert
 data included:
 
-- Eleven fuzz tests of 5,000 runs each with a fixed seed, over all 32 methods.
+- Eleven fuzz tests of 5,000 runs each with a fixed seed, over all 31 methods.
   They also cut words to random sizes, since random words alone are nearly all
   of 250 bits, and take products next to 2^256, quotients that fit by one,
-  squares and cubes with their neighbours, real dates, and proofs with one bit
+  squares with their neighbours, real dates, and proofs with one bit
   or more of the root, the leaf or a sibling changed.
 - Chosen edges: 18 words in every place of the products, the quotients and
   `rpow`, every bit by itself, both ends of `expWad`, the end of February in
@@ -256,11 +270,10 @@ axioms, and the storage stays as it was:
 | `divWad`, `divWadUp` | `x * 10^18 / y` rounded down or up if `y` is not 0 and `x * 10^18` is below 2^256. If not, `DivWadFailed` |
 | `fullMulDiv`, `fullMulDivUp` | `x * y / d` of the whole product, rounded down or up, if `d` is not 0 and that is below 2^256. If not, `FullMulDivFailed` |
 | `sqrt` | An `r` with `r^2 <= x < (r + 1)^2`, for every word |
-| `cbrt` | An `r` with `r^3 <= x < (r + 1)^3`, for every word |
 | `fls`, `clz`, `ffs` | The highest bit, the zeros above it and the lowest bit, and 256 for the word 0 |
 | `popCount`, `isPo2` | How many bits are set, and 1 for the powers of 2 alone |
 | `commonBitPrefix` | `x` cut below the lowest place from which on the two words agree |
-| `Merkle.runtime` | 1 if the hashes lead from the leaf over the proof to the root and else 0, for both methods |
+| `Merkle.runtime` | Both methods return 1 if the hash, folded from the leaf over the words of the calldata where the decoder finds the proof, ends at the root, and else 0. Each pair is hashed with the lower word first. That these words are the elements of the encoded array is `Canonical.layout` of the library, and is not said again here |
 | `date_round_trip` | `timestampToDate` gives back the date of `dateToTimestamp`, at any second of its day |
 | `time_round_trip` | Each time up to the last one of the range has a date, and that gives the start of its day |
 | `isLeapYear`, `daysInMonth`, `weekday` | The Gregorian rule, the days of a month or 0, and 1 for Monday to 7 for Sunday |
@@ -294,12 +307,15 @@ One process at a time, with `LEAN_NUM_THREADS=1`, on an Apple Silicon Mac with
 other work on it. The memory is the peak of the largest process and that of all
 together.
 
-| Contract | `tarn build` with its proof | Peak memory | `make audit` of it alone, with two fresh replays | Peak memory |
+| Contract | `make check` of it alone | Peak memory | `make audit` of it alone, with two fresh replays | Peak memory |
 | --- | ---: | ---: | ---: | ---: |
-| fixed-point | 47 s | 1,831 / 1,891 MB | 431 s | 2,194 / 2,255 MB |
-| bit | 19 s | 2,186 / 2,247 MB | 250 s | 2,286 / 2,333 MB |
-| merkle | 7 s | 1,905 / 1,978 MB | 202 s | 1,842 / 1,902 MB |
-| date-time | 18 s | 2,145 / 2,203 MB | 256 s | 2,583 / 2,659 MB |
+| fixed-point | 115 s | 1,848 / 1,920 MB | 471 s | 2,124 / 2,185 MB |
+| bit | 52 s | 2,161 / 2,224 MB | 250 s | 2,286 / 2,333 MB |
+| merkle | 28 s | 1,826 / 1,879 MB | 308 s | 2,052 / 2,112 MB |
+| date-time | 53 s | 2,501 / 2,554 MB | 256 s | 2,583 / 2,659 MB |
+
+The audits of bit and date-time were taken on an earlier version of the library.
+Their code is the same to the byte.
 
 ## How the source differs from the Solidity
 
@@ -318,7 +334,6 @@ The steps, the constants and the rounding are the original's. These differ:
 | What | Where | Why |
 | --- | --- | --- |
 | Each operation of Words.lean is in `tx_inline` | [Words.lean](fixed-point/formal/Words.lean) | The reader takes no operators on words that a project defines. Without the attribute it says "cannot read the number 2^256", which does not name the cause |
-| `rpow` is not the last of the table | [Main.lean](fixed-point/formal/Main.lean) | The build stops at the end with "the table has fewer methods". The methods have the order of the original's file, which avoids it |
 | Words.lean and Encoded.lean are copies in three projects | [Makefile](Makefile) | A project reads only its own directory. `make copies` compares them |
 
 ### What Tarn cannot do yet
@@ -328,7 +343,8 @@ Met on the way and left as it is, with no change of the compiler:
 1. A loop whose count is computed from a value that the loop also carries, with
    a branch in its turn, stops with "no head state at PC". That was `rpow` with
    `256 - clz(y)` turns.
-2. `rpow` as the last method of the table, as above.
+2. Where a table is found by halves and `rpow` is its last method, the build stops
+   with "the table has fewer methods".
 3. Loops over calldata have no counted pointer and no test at the foot, and the
    pair of a Merkle tree is hashed behind a branch. These are what
    `verifyCalldata` loses.
@@ -367,5 +383,5 @@ ours and call the original's libraries.
 
 The proof that `fullMulDiv` is exact has its number theory from
 [FullMathProof.lean](../uniswap-v3/formal/FullMathProof.lean) of this
-repository, which is under MIT. Whom the original credits, for `cbrt` authors
-whose own library is under AGPLv3, is in [LICENSE](LICENSE).
+repository, which is under MIT. Whom the original credits is in
+[LICENSE](LICENSE).

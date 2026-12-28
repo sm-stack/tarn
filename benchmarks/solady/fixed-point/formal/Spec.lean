@@ -23,7 +23,7 @@ abbrev method (i : Nat) (h : i < dispatch.methods.length := by decide) : Externa
 /-- `cast sig` prints the same. -/
 theorem selectors : dispatch.methods.map (·.selector) =
     [0xfb4e5e87,0xae9768a8,0x82d8725a,0xbd252d06,0x40816fae,0x620ef2b4,
-    0xa8ceabdb,0x8e6ff39a,0x67b870af,0x677342ce,0xf42c56c2] := rfl
+    0xa8ceabdb,0x8e6ff39a,0x67b870af,0x677342ce] := rfl
 
 /-- The call of a method with these words, and no value. -/
 abbrev asked (m : External.Method) (xs : List U256) (cd : TxCall) : TxCall := External.input m (xs.map fun x => .num x.val) cd
@@ -114,17 +114,6 @@ theorem sqrt (x : U256) (cd : TxCall) (s : Own) (free : cd.value = 0) :
   rw [run]
   rfl
 
-/-- The cube root rounded down, for every word. -/
-theorem cbrt (x : U256) (cd : TxCall) (s : Own) (free : cd.value = 0) :
-    ∃ r, EVM.Runs (asked (method 10) [x] cd) s Verified.code (.returns [r] s) ∧ r * r * r ≤ x.val ∧ x.val < (r + 1) * (r + 1) * (r + 1) := by
-  obtain ⟨r,run,eq⟩ := cbrt_exact x
-  refine ⟨r.val,lift (List.getElem_mem _) rfl (Nat.le_of_ble_eq_true rfl) free ?_,eq⟩
-  show External.run ((method 10).handler _ (ABI.decodeArgs [.uint256] [.num x.val])) _ s = _
-  rw [Encoded.one]
-  show ((Solady.cbrt x >>= fun q => pure [q.val] : Tx (List Nat)) _ s) = _
-  rw [run]
-  rfl
-
 /-! ### Where `expWad` and `lnWad` revert, in the source -/
 
 theorem expWad_small (x : I256) (low : x ≤ .ofInt (-41446531673892822313)) : expWad x = pure 0 := ite_eq_left low
@@ -161,9 +150,6 @@ theorem lnWad_returns (x : I256) (pos : 0 < x) : ∃ r, lnWad x = pure r := ⟨_
 
 /-- info: 'Spec.sqrt' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Spec.sqrt
-
-/-- info: 'Spec.cbrt' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms Spec.cbrt
 
 /-- info: 'Spec.expWad_small' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Spec.expWad_small
