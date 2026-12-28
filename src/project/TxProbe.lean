@@ -29,10 +29,6 @@ def known : List Name := [`Tarn.Tx.External.route, `Tarn.Tx.External.dispatch, `
 
 def stop {α : Type} (why : String) : IO α := throw (.userError why)
 
-/-- `collectAxioms` asks for a monad that has an environment. -/
-def axiomsOf (env : Environment) (n : Name) : Array Name :=
-  let m : MonadEnv (StateM Environment) := { getEnv := get, modifyEnv := modify }
-  Id.run (StateT.run' (@collectAxioms _ _ m n) env)
 
 def literal? (e : Expr) : Option Nat := e.rawNatLit? <|> e.nat?
 
@@ -119,17 +115,19 @@ def imports (root : Name) (within : Array Name) : IO Unit := do
 /-- Report where the modules are that `root` reaches, and load none of them. -/
 def reach (root : Name) : IO Unit := do imports root (← order root)
 
-/-- The modules that `root` reaches and Main does not, in the order of their
-    import, each with its object, or why they have to be replayed as one. -/
-def replays (env : Environment) (within main : Array ModuleIdx) : IO Unit := do
-  if let some why := Apart.why env within then
-    IO.println s!"Tx replay as one: {why}"
-    return
+/-- The modules to replay after Main, each with its object: those with a proof
+    that this leaves out, and those that `root` reaches and Main does not, in
+    the order of their import. Or why they have to be replayed as one. -/
+def replays (env : Environment) (root : Name) (within main : Array ModuleIdx) : IO Unit := do
+  if let some why := Apart.misnamed env within then
+    stop s!"{why}. The compiler writes no such file: remove the .lake/build that it is in and run this again"
+  let again ← match Apart.why env root, Apart.twice env `Main root with
+    | none, .ok again => pure again
+    | some why, _ | _, .error why => IO.println s!"Tx replay as one: {why}"; return
   let mut rest : Array (String × String) := #[]
-  for i in within do
-    unless main.contains i do
-      let n := env.header.moduleNames[i.toNat]!
-      rest := rest.push (n.toString, (← IO.FS.realPath (← findOLean n)).toString)
+  for i in again ++ within.filter (!main.contains ·) do
+    let n := env.header.moduleNames[i.toNat]!
+    rest := rest.push (n.toString, (← IO.FS.realPath (← findOLean n)).toString)
   IO.println s!"Tx replay {(toJson rest).compress}"
 
 /-- The input of a call, as a source may build it: what the name of a method
@@ -303,7 +301,7 @@ def claim (compiled : Environment) (main : Array ModuleIdx) (entry : Name)
           runs cd pre installed (mkApp2 (mkConst entry) cd pre)
   unless thm.levelParams.isEmpty && equal thm.type expected do
     stop "compiled Tx theorem has the wrong kernel type"
-  let deps := axiomsOf compiled `Verified.bytecode
+  let deps := Apart.axiomsOf compiled `Verified.bytecode
   unless deps.all (fun n => n == `propext || n == `Quot.sound) do
     stop s!"unexpected Tx proof dependencies {deps}"
   IO.println s!"Verified.bytecode Tx kernel type checked {deps.toList}"
@@ -323,7 +321,7 @@ def claim (compiled : Environment) (main : Array ModuleIdx) (entry : Name)
     runs cd pre (append init (append runtime args)) (mkApp4 (mkConst create) runtime args cd pre)
   unless thm.levelParams.isEmpty && equal thm.type expected do
     stop "compiled Tx constructor theorem has the wrong kernel type"
-  let deps := axiomsOf compiled `Created.bytecode
+  let deps := Apart.axiomsOf compiled `Created.bytecode
   unless deps.all (fun n => n == `propext || n == `Quot.sound) do
     stop s!"unexpected constructor proof dependencies {deps}"
   IO.println s!"Created.bytecode Tx kernel type checked {deps.toList}"
@@ -559,7 +557,7 @@ def main (root target : Name) (claimed : Option (Nat × Nat × Nat × (Nat × Na
   abi env modules target
   if let some (length,bytes,immutables,embedded,creation) := claimed then
     imports root (names within)
-    replays env within modules
+    replays env root within modules
     claim env modules target length bytes immutables embedded creation
     if exported then solidity env modules target (creation.map (·.1))
     if locked then lock env modules

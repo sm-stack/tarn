@@ -441,6 +441,11 @@ fn tx_registry_fault(dependency: &str, expected: &str) {
     assert!(log.contains(expected), "{log}");
 }
 
+/// TxProbe.lean as `tx.rs` puts it together.
+fn probe() -> String {
+    include_str!("TxProbe.lean").replace("-- @INSTANCES@\n", include_str!("Instances.lean")).replace("-- @APART@\n", include_str!("Apart.lean"))
+}
+
 /// The entry of `tx_statements`, and a proof that its runtime does what it says.
 const ENDS: &str = "import Tarn.Tx.Reader\ndef dispatch : Tarn.Tx.Tx (List Nat) := pure []\n";
 const ENDS_PROOF: &str = "by
@@ -528,8 +533,7 @@ fn tx_probe_runs_nothing_of_the_project() {
     let log = tarn(root, &["audit"], false);
     assert!(log.contains("prohibited Lean token init") && !log.contains(forged), "{log}");
     assert!(Command::new("lake").args(["build", "+Main"]).current_dir(root.join("formal")).status().unwrap().success());
-    let probe = include_str!("TxProbe.lean").replace("-- @INSTANCES@\n", include_str!("Instances.lean"))
-        .replace("-- @APART@\n", include_str!("Apart.lean"));
+    let probe = probe();
     let report = lean(&format!("{probe}\n#eval (TxProbe.inspect `Main : IO Unit)\n#eval IO.println \"probed\"\n"));
     assert!(report.contains("probed") && !report.contains(forged), "{report}");
     let direct = lean("import Main\n");
@@ -838,12 +842,13 @@ fn audit_takes_a_context_of_its_own_call_alone() {
     }
 }
 
-/// An object may say of a type what the kernel would not. One replay of all
-/// takes the type that the kernel makes, and a module by itself the one that
-/// its import has, so the audit asks for the first where the two differ.
+/// An object may say of a type what the kernel would not, or prove a theorem
+/// again. One replay of all takes what the kernel makes, and a module by itself
+/// what its import has, so the audit asks for the first where the two may
+/// differ. One whose names are not those of its constants is not replayed.
 #[test]
-fn a_type_that_the_kernel_makes_otherwise_is_replayed_with_all() {
-    // Arrange: types of every kind, and two objects that lie about one.
+fn an_object_that_a_replay_by_modules_would_take_is_found() {
+    // Arrange: types of every kind, and objects that lie about one constant.
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
     fs::copy("formal/lean-toolchain", dir.join("lean-toolchain")).unwrap();
@@ -861,28 +866,66 @@ fn a_type_that_the_kernel_makes_otherwise_is_replayed_with_all() {
         inductive Vec (α : Type) : Nat → Type | nil : Vec α 0 | cons (x : α) (xs : Vec α n) : Vec α (n+1)\n\
         mutual\ninductive Even : Nat → Prop | zero : Even 0 | next : Odd n → Even (n+1)\n\
         inductive Odd : Nat → Prop | next : Even n → Odd (n+1)\nend\n\
-        class Named (α : Type) where name : α → String\nunsafe inductive Bad | mk (f : Bad → Nat)\n");
-    let change = |name: &str, constant: &str| compile("Change", &format!("import Lean\nopen Lean\n#eval show IO Unit from do\n  \
-        let (data,_) ← readModuleData \"Honest.olean\"\n  \
-        saveModuleData \"{name}.olean\" `{name} {{ data with constants := data.constants.map fun c => match c with\n    \
-        | .inductInfo t => if t.name == `Loop then {constant} else c\n    | c => c }}\n"));
-    change("Flag", ".inductInfo { t with isRec := false }");
-    change("Quot", ".quotInfo { t.toConstantVal with kind := .type }");
+        class Named (α : Type) where name : α → String\nunsafe inductive Bad | mk (f : Bad → Nat)\n\
+        theorem small : 1 < 2 := by decide\n");
+    compile("Later", "import Honest\ntheorem other : 1 < 2 := small\n");
+    compile("Sum", "import Honest\ntheorem other (n m : Nat) : n + m = m + n := Nat.add_comm n m\n");
+    let write = |from: &str, name: &str, fields: &str| compile("Change", &format!("import Lean\nopen Lean\n#eval show IO Unit from do\n  \
+        let (data,_) ← readModuleData \"{from}.olean\"\n  \
+        saveModuleData \"{name}.olean\" `{name} {{ data with {fields} }}\n"));
+    let change = |name: &str, kind: &str, constant: &str, to: &str| write("Honest", name, &format!("constants := data.constants.map fun c => match c with\n    \
+        | .{kind} t => if t.name == `{constant} then {to} else c\n    | c => c"));
+    change("Flag", "inductInfo", "Loop", ".inductInfo { t with isRec := false }");
+    change("Quot", "inductInfo", "Loop", ".quotInfo { t.toConstantVal with kind := .type }");
+    change("Maker", "ctorInfo", "Pair.mk", ".ctorInfo { t with isUnsafe := true }");
+    write("Honest", "Names", "constNames := data.constNames.map fun n => if n == `small then `large else n");
+    write("Honest", "Fewer", "constNames := data.constNames.pop");
+    // Two proofs of one theorem, as Lean writes them, in the order of the
+    // import that is replayed first and in the other.
+    compile("Left", "import Honest\ntheorem both : 1 < 2 := small\n");
+    compile("Right", "import Honest\ntheorem both : 1 < 2 := by decide\n");
+    compile("Both", "import Left\nimport Right\n");
+    compile("Same", "import Both\ntheorem most : 1 < 2 := both\n");
+    compile("Turned", "import Right\nimport Both\ntheorem most : 1 < 2 := both\n");
+    compile("Unproved", "import Honest\ntheorem both : 1 < 2 := sorry\n");
+    compile("Hidden", "import Unproved\nimport Both\n");
+    // The name of a theorem that it imports, or that the toolchain has.
+    for (from, name, theorem) in [("Later", "Again", "small"), ("Sum", "Core", "Nat.add_comm")] {
+        write(from, name, &format!("constNames := #[`{theorem}], constants := data.constants.map fun c => match c with\n    \
+            | .thmInfo t => .thmInfo {{ t with name := `{theorem}, all := [`{theorem}], value := mkConst ``True.intro }}\n    | c => c"));
+    }
     // Where Loop is not recursive the kernel takes it for a structure.
     for name in ["Honest", "Flag"] { compile(&format!("Over{name}"), &format!("import {name}\ntheorem fine : 1 + 1 = 2 := rfl\n")); }
 
     // Act
-    fs::write(dir.join("Ask.lean"), format!("import Lean\n{}\nopen Lean\n#eval show IO Unit from do\n  \
-        for m in [`Honest, `Flag, `Quot] do\n    let env ← importModules #[{{ module := m }}] {{}}\n    \
-        IO.println ((Apart.why env (Array.range env.header.moduleNames.size)).getD \"apart\")\n", include_str!("Apart.lean"))).unwrap();
-    let (asked, said) = run("lean", &["Ask.lean"]);
+    // One process for each, since a second import copies what the first has.
+    let ask = |first: &str, module: &str| {
+        fs::write(dir.join("Ask.lean"), format!("import Lean\n{}\nopen Lean\n#eval show IO Unit from do\n  \
+            let env ← importModules #[{{ module := `{module} }}] {{}}\n  \
+            let said := (Apart.misnamed env (Apart.order env `{module})).map (\"refused: \" ++ ·) <|> Apart.why env `{module}\n  \
+            IO.println <| said.getD <| match Apart.twice env `{first} `{module} with\n    \
+            | .ok again => s!\"apart {{again.map (env.header.moduleNames[·.toNat]!)}}\"\n    | .error why => why\n", include_str!("Apart.lean"))).unwrap();
+        let (asked, said) = run("lean", &["Ask.lean"]);
+        assert!(asked, "{said}");
+        said.trim_end().to_owned()
+    };
 
     // Assert
-    assert!(asked, "{said}");
-    assert_eq!(said.lines().collect::<Vec<_>>(), ["apart", "the kernel makes another Loop than Flag has", "Quot has a constant of Quot, Loop"]);
-    // leanchecker alone says nothing of it.
-    let (taken, log) = run("leanchecker", &["Flag"]);
-    assert!(taken, "{log}");
+    for (first, module, expected) in [
+        ("Honest", "Later", "apart #[]"), ("Both", "Same", "apart #[Left]"), ("Both", "Turned", "apart #[Left]"),
+        ("Init", "Flag", "the kernel makes another Loop than Flag has"), ("Init", "Quot", "Quot has a constant of Quot, Loop"),
+        ("Init", "Maker", "Maker has no safe Pair.mk"), ("Honest", "Again", "Again has small again"),
+        ("Honest", "Core", "Init.Data.Nat.Basic has Nat.add_comm as well"), ("Left", "Both", "Right has both again"),
+        ("Hidden", "Hidden", "a proof of both in Unproved rests on sorryAx"), ("Init", "Names", "refused: Names has small under the name large"),
+    ] {
+        assert_eq!(ask(first, module), expected, "{module}");
+    }
+    assert!(ask("Init", "Fewer").starts_with("refused: Fewer has "));
+    // leanchecker alone says nothing of them.
+    for module in ["Flag", "Maker", "Again", "Core", "Names"] {
+        let (taken, log) = run("leanchecker", &[module]);
+        assert!(taken, "{log}");
+    }
 }
 
 /// The printed terms are those of the macros, and what this contract does.
@@ -1464,7 +1507,8 @@ fn an_object_that_was_not_compiled_from_the_source_is_not_audited() {
 
 /// An audit keeps the generated modules and Statements and replays each in a
 /// process of its own. A proof in one of them that the kernel never saw is
-/// refused there, though Lake and the probe take the object.
+/// refused, though Lake takes the object: in that process, in the one replay
+/// for all where the module by itself would pass, or before any of them.
 #[test]
 fn a_proof_that_the_kernel_did_not_check_is_refused_in_each_kept_module() {
     // Arrange
@@ -1476,13 +1520,23 @@ fn a_proof_that_the_kernel_did_not_check_is_refused_in_each_kept_module() {
         fs::read_to_string(formal.join("Witness.lean")).unwrap())).unwrap();
     tarn(root, &["build", "--proof-only"], true);
     let object = |module: &str| formal.join(format!(".lake/build/lib/lean/{module}.olean"));
-    for (module, theorem) in [("Witness", "Verified.small"), ("Statements", "Verified.bytecode")] {
+    // The same statement, for another reason.
+    let unproved = |theorem: &str| format!("constants := data.constants.map fun c => match c with\n    \
+        | .thmInfo t => if t.name == `{theorem} then .thmInfo {{ t with value := mkConst ``True.intro }} else c\n    | c => c");
+    // `Verified.small` of Witness once more.
+    let again = "constNames := data.constNames.push `Verified.small, constants := data.constants.push (.thmInfo {\n    \
+        name := `Verified.small, levelParams := [], value := mkConst ``True.intro\n    \
+        type := mkApp4 (mkConst ``LT.lt [0]) (mkConst ``Nat) (mkConst ``instLTNat) (toExpr 1) (toExpr 2) })";
+    let misnamed = "constNames := data.constNames.map fun n => if n == `Verified.small then `Verified.other else n";
+    for (module, fields, expected) in [
+        ("Witness", &*unproved("Verified.small"), &["leanchecker found a problem in Witness"][..]),
+        ("Statements", &unproved("Verified.bytecode"), &["leanchecker found a problem in Statements"]),
+        ("Statements", again, &["In one process, since Statements has Verified.small again", "while replaying declaration 'Verified.small'"]),
+        ("Witness", misnamed, &["Witness has Verified.small under the name Verified.other"]),
+    ] {
         let honest = fs::read(object(module)).unwrap();
-        // The same statement, for another reason.
         fs::write(formal.join(".lake/Forge.lean"), format!("import Lean\nopen Lean\n#eval show IO Unit from do\n  \
-            let (data,_) ← readModuleData {path:?}\n  \
-            saveModuleData {path:?} `{module} {{ data with constants := data.constants.map fun c => match c with\n    \
-            | .thmInfo t => if t.name == `{theorem} then .thmInfo {{ t with value := mkConst ``True.intro }} else c\n    | c => c }}\n",
+            let (data,_) ← readModuleData {path:?}\n  saveModuleData {path:?} `{module} {{ data with {fields} }}\n",
             path = object(module).display().to_string())).unwrap();
         let out = Command::new("lake").args(["env", "lean", ".lake/Forge.lean"]).current_dir(&formal).output().unwrap();
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
@@ -1492,7 +1546,8 @@ fn a_proof_that_the_kernel_did_not_check_is_refused_in_each_kept_module() {
         let log = tarn(root, &["audit"], false);
 
         // Assert
-        assert!(log.contains(&format!("leanchecker found a problem in {module}")) && !log.contains("fresh Tx replay passed"), "{log}");
+        assert!(expected.iter().all(|text| log.contains(text)) && !log.contains("fresh Tx replay passed"), "{log}");
+        assert_eq!(log.contains("Replaying every proof"), fields != misnamed, "{log}");
         fs::write(object(module), honest).unwrap();
     }
 }
@@ -2583,8 +2638,7 @@ fn tx_export_requires_a_proof_of_the_exact_bytes() {
     }
 
     // Only the shape that `tx_constructor` writes has typed arguments.
-    let lib = include_str!("TxProbe.lean").replace("-- @INSTANCES@\n", include_str!("Instances.lean"));
-    let probe = format!("{lib}\n{}", r#"
+    let probe = format!("{}\n{}", probe(), r#"
 #eval show IO Unit from do
   let env ← TxProbe.load `Main
   for n in [`create, `skipped, `swapped, `paid, `bare] do
@@ -2800,8 +2854,7 @@ fn an_embedded_name_cannot_add_a_premise() {
     assert!(log.contains("needs a name that Lean reads without «»"), "{log}");
     assert!(!root.join("out/ethlib").exists());
     // Lean escapes neither a name with a dagger nor one that starts with #.
-    let lib = include_str!("TxProbe.lean").replace("-- @INSTANCES@\n", include_str!("Instances.lean"));
-    let probe = format!("{lib}\n{}", r##"
+    let probe = format!("{}\n{}", probe(), r##"
 #eval show IO Unit from do
   for n in [`Child.code, `é, `«a b», `«a.b», `«a-b», `«a) (b✝», `«#a) (b», `«?a) (b», .str .anonymous "a» («b"] do
     IO.println (toJson (TxProbe.plain? n)).compress
