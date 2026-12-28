@@ -213,9 +213,11 @@ ends with it, as with a proof that the generator should have. So does a set that
 something outside stopped. A runtime with a wrong answer and a failed check of
 the compiler's own end every build. One that ends here leaves no bytes.
 
-One `lean` at a time reads such a set. It is ended at 3,500 MB, which is an
-answer as well, and so is each process that generates or checks its proof
-([capacity.rs](../../src/project/capacity.rs)). An export with frames expanded or
+One `lean` at a time reads such a set. It is ended at 3,500 MB, and so is each
+process that generates or checks its proof
+([capacity.rs](../../src/project/capacity.rs)). That is no answer to keep, since
+the memory is sampled and another machine may have more: the build goes on, a
+strict one too, and the next one tries again. An export with frames expanded or
 shared is held to the same, in any set: past it that trial is lost and the build
 goes on with the frames as they are. `-M` alone does not hold an export there:
 the kernel looks at times and the elaborator never, and one was at 4,026 MB when

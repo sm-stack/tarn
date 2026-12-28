@@ -27,6 +27,10 @@ pub(super) enum TrialFailure {
     /// It takes more work than Tarn or Lean gives it. That is counted and not
     /// timed, so it does on every machine and at every try.
     Budget,
+    /// It takes more memory than this build gives a trial (`capacity.rs`). The
+    /// build goes on as after a budget. The next one may give it more or
+    /// find it to take less, so it tries again.
+    Memory,
     /// It did not run to its end, through nothing of its own (`Unfinished`).
     Environment,
     /// A pass, the reader or a prover failed where it should not.
@@ -43,6 +47,11 @@ impl TrialFailure {
     /// Whether the trial has its answer, which the next one would give again.
     fn settled(self) -> bool {
         matches!(self, Self::Refused | Self::Budget)
+    }
+
+    /// Whether the build goes on without it, strict or not.
+    fn expected(self) -> bool {
+        self.settled() || self == Self::Memory
     }
 
     /// Whether it ends a build, strict or not. Another layout that passes
@@ -129,7 +138,8 @@ pub(crate) fn exhausted(rule: &str, detail: impl std::fmt::Display) -> String {
 
 /// The line of a process that was ended at `most` MB.
 pub(crate) fn over_memory(most: usize) -> String {
-    TrialDiagnostic::new(TrialFailure::Budget, "frames", MEMORY, format!("a process takes over {most} MB with these frames")).wire()
+    TrialDiagnostic::new(TrialFailure::Memory, "frames", MEMORY,
+        format!("a process takes over {most} MB with these frames")).wire()
 }
 
 /// The line of a trial that something outside it stopped.
@@ -157,6 +167,12 @@ pub(super) fn strictly(error: String) -> String {
 /// Whether the next try would fail as this one did.
 pub(super) fn settled(error: &str) -> bool {
     classify_trial(error).kind.settled()
+}
+
+/// Whether a build goes on without what failed, although the next try may not
+/// fail.
+pub(super) fn expected(error: &str) -> bool {
+    classify_trial(error).kind.expected()
 }
 
 /// Whether nothing was learned of what failed, so that no other may be taken
@@ -312,7 +328,7 @@ fn classify_trial(message: &str) -> TrialDiagnostic {
             }
             // Lean gives this at the cap of its `-M` alone.
             if line.contains("excessive memory consumption detected") {
-                raw(TrialFailure::Budget, MEMORY)
+                raw(TrialFailure::Memory, MEMORY)
             } else if ["out of memory", "memory allocation of ", "cannot allocate memory", "no space left on device",
                 "too many open files", "resource temporarily unavailable"].iter().any(|s| line.contains(s))
             {
@@ -346,11 +362,11 @@ fn classify_trial(message: &str) -> TrialDiagnostic {
 const GENERATORS: &[&str] = &["Gen", "GenArr", "CheckLayout"];
 
 /// Why a layout has no proof, where the error says so: its generator ran to
-/// its end and found none, or Lean's kernel did all the work it may. A layout
-/// should have a proof, so the generator calls most of these internal. That
-/// is of the build, which `Trials::unproved` holds to it. An error of anything
-/// else, such as a generator that died or a kernel that refuses what was
-/// generated, is no answer about the layout.
+/// its end and found none, or Lean did all the work or took all the memory
+/// that it may. A layout should have a proof, so the generator calls most of
+/// these internal. That is of the build, which `Trials::unproved` holds to it.
+/// An error of anything else, such as a generator that died or a kernel that
+/// refuses what was generated, is no answer about the layout.
 fn no_proof(error: &str) -> Option<TrialDiagnostic> {
     let mut bug = false;
     let lines = error.lines().filter(|line| !line.ends_with("error: proof generation failed"));
@@ -360,7 +376,7 @@ fn no_proof(error: &str) -> Option<TrialDiagnostic> {
         }
     });
     let mut diag = classify_trial(&text);
-    if !diag.kind.settled() {
+    if !diag.kind.expected() {
         return None;
     }
     if bug {
@@ -392,6 +408,8 @@ struct Trials {
     unproved: usize,
     /// Those that something outside them stopped.
     unfinished: usize,
+    /// Those of the expected that took too much memory.
+    over: usize,
     refusals: BTreeMap<String, usize>,
 }
 
@@ -399,6 +417,12 @@ impl Trials {
     fn expected_skip(&mut self, location: &str) {
         self.expected += 1;
         *self.refusals.entry(location.into()).or_default() += 1;
+    }
+
+    /// The same for one with its diagnosis.
+    fn without(&mut self, diag: &TrialDiagnostic) {
+        self.over += usize::from(diag.kind == TrialFailure::Memory);
+        self.expected_skip(&diag.location());
     }
 
     fn internal_error(&mut self, stage: &str, err: impl std::fmt::Display) -> Result<()> {
@@ -426,8 +450,8 @@ impl Trials {
     fn skip(&mut self, stage: &str, err: impl Into<Box<dyn std::error::Error>>) -> Result<TrialDiagnostic> {
         let diag = classify_trial(&told(err));
         match diag.kind {
-            TrialFailure::Refused | TrialFailure::Budget => {
-                self.expected_skip(&diag.location());
+            TrialFailure::Refused | TrialFailure::Budget | TrialFailure::Memory => {
+                self.without(&diag);
                 eprintln!("Skipping {stage} (expected) · {diag}");
             }
             TrialFailure::Environment => {
@@ -457,8 +481,8 @@ impl Trials {
         let strict = self.strict || strict_candidates();
         let text = if error.is::<Unfinished>() || error.is::<std::io::Error>() { unfinished(&error) } else { error.to_string() };
         match no_proof(&text) {
-            Some(diag) if diag.kind.settled() => {
-                self.expected_skip(&diag.location());
+            Some(diag) if diag.kind.expected() => {
+                self.without(&diag);
                 eprintln!("No proof of this layout (expected) · {diag}");
                 Ok(error)
             }
@@ -493,6 +517,11 @@ impl Trials {
 
     /// How many trials gave no answer that the next build could rely on.
     fn unanswered(&self) -> usize {
+        self.failed() + self.over
+    }
+
+    /// How many of them failed in a way that no limit or rule explains.
+    fn failed(&self) -> usize {
         self.internal + self.unfinished
     }
 
@@ -2355,9 +2384,9 @@ impl Project {
             }
             let reason = spans::diagnostic(&failed_module, &self.entry, &failure);
             let none = format!("no deployable layout (EIP-170 limit {CODE_LIMIT} B)\n{reason}");
-            // Of a set that no one asked for that is an answer, unless a trial
-            // of it gave none.
-            return Err(if set.rival && stats.unanswered() == 0 { refusal("layout", "none", none) } else { none }.into());
+            // Of a set that no one asked for that is no error, unless a trial
+            // of it failed.
+            return Err(if set.rival && stats.failed() == 0 { refusal("layout", "none", none) } else { none }.into());
         }
         let report = Report {
             how: described(fast, runs, start),
@@ -2607,6 +2636,9 @@ error: build failed"#;
             ("out of memory", &expected, TrialFailure::Environment),
             ("out of memory", timeout, TrialFailure::Environment),
             ("out of memory", "type mismatch", TrialFailure::Internal),
+            ("(kernel) excessive memory consumption detected", &expected, TrialFailure::Memory),
+            ("(kernel) excessive memory consumption detected", timeout, TrialFailure::Memory),
+            ("(kernel) excessive memory consumption detected", "out of memory", TrialFailure::Environment),
         ] {
             for log in [format!("{a}\n{b}"), format!("{b}\n{a}")] {
                 let found = classify_trial(&log);
@@ -2614,6 +2646,29 @@ error: build failed"#;
             }
         }
         assert_eq!(classify_trial("error: maxHeartbeats exceeded").kind, TrialFailure::Budget);
+    }
+
+    #[test]
+    fn a_trial_over_its_memory_is_skipped_and_never_counts_as_an_answer() {
+        // Arrange: what the watch says, and what Lean's kernel says of itself.
+        for error in [over_memory(3500), "error: (kernel) excessive memory consumption detected at 'x'".to_owned()] {
+            for strict in [false, true] {
+                let mut trials = Trials { strict, ..Default::default() };
+
+                // Act
+                let read = trials.skip("frames", error.clone()).map(|diag| diag.kind);
+                let proved = trials.unproved(error.clone().into());
+
+                // Assert: no build fails for it, and none keeps it.
+                assert_eq!(read.unwrap(), TrialFailure::Memory);
+                assert_eq!(proved.unwrap().to_string(), error);
+                assert_eq!((trials.expected, trials.failed(), trials.unproved, trials.unanswered()), (2, 0, 0, 2));
+                assert!(expected(&error) && !settled(&error), "{error}");
+            }
+        }
+
+        let refused = refusal("layout", "none", "no");
+        assert!(expected(&refused) && settled(&refused) && !expected(&unfinished("ended by signal 9")));
     }
 
     #[test]

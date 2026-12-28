@@ -283,7 +283,8 @@ default build ends there although other layouts pass. The rule `killed`
 kills the layout instead, and `src/project/smoke.rs` shows with it that the
 next build makes up for the missing trial. `TARN_FAULT="trial-memory <MB>"` lowers the
 memory that a trial may take to read the source, and `src/regression.rs` shows with
-it that the build goes on without the trial. Each can only take a layout away.
+it that the build goes on without the trial and that the next one tries it again.
+Each can only take a layout away.
 
 ## Cost model and measurements
 

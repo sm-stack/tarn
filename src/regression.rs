@@ -462,8 +462,16 @@ fn a_guard_before_an_array_is_not_taken_for_its_read() {
     assert!(matches!(ran("test/guard"), costs::Ran::Reverted(_)), "{plan:?}");
 }
 
+/// What the last build of `entry` took.
+fn form(dir: &Path, entry: &str) -> serde_json::Value {
+    let record = fs::read(dir.join(format!(".tarn/out/{entry}.export.json"))).unwrap();
+    let record: serde_json::Value = serde_json::from_slice(&record).unwrap();
+    record["plan"]["form"].clone()
+}
+
 /// Reading a source with its frames expanded may take more memory than a trial
-/// may have. That loses the trial alone, in one contract and in a bundle.
+/// may have. That loses the trial alone, in one contract and in a bundle, and
+/// for that build alone.
 #[test]
 fn an_expansion_over_its_memory_leaves_the_frames_as_they_are() {
     let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
@@ -475,16 +483,20 @@ fn an_expansion_over_its_memory_leaves_the_frames_as_they_are() {
 
         // Act: no `lean` runs in a megabyte.
         let args = ["build", "--no-verify", "--strict-trials", "-j", "1"];
-        let log = ends(dir, &args, &[("TARN_FAULT", "trial-memory 1")], true);
-        let tests = run(dir, &["test"]);
+        let little = [("TARN_FAULT", "trial-memory 1")];
+        let log = ends(dir, &args, &little, true);
+        let tests = ends(dir, &["test"], &little, true);
+        let without = form(dir, entry);
+        let again = ends(dir, &args, &[], true);
 
         // Assert
         assert!(log.contains("(expected) · frames/memory · a process takes over 1 MB"), "{log}");
         assert!(log.contains(" 0 internal errors") && !log.contains("not finished"), "{log}");
-        let record = fs::read(dir.join(format!(".tarn/out/{entry}.export.json"))).unwrap();
-        let record: serde_json::Value = serde_json::from_slice(&record).unwrap();
-        assert_eq!(record["plan"]["form"], "plain", "{log}");
+        assert_eq!(without, "plain", "{log}");
         assert!(!tests.contains("failed"), "{tests}");
+        assert!(log.contains("Search not complete"), "{log}");
+        assert!(!again.contains("frames/memory") && !again.contains("Search not complete"), "{again}");
+        assert_ne!(form(dir, entry), "plain", "{again}");
     }
 }
 

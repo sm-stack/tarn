@@ -1,8 +1,9 @@
 //! A limit on the memory of the processes that a thread starts, for work that
 //! the build can do without. Past it the process is ended with all that it
-//! started, and that is an answer of the work, as past a limit on its steps.
-//! Each process is held to it by itself: how many run at once is the machine's
-//! and must not change the answer.
+//! started, and the build goes on without the work. That is no answer to keep,
+//! unlike a limit on steps, which are counted: what a process holds is sampled,
+//! and another machine may have more. Each process is held to it by itself: how
+//! many run at once is the machine's.
 use super::*;
 use std::cell::Cell;
 use std::sync::mpsc::{channel, RecvTimeoutError};
@@ -107,7 +108,7 @@ fn a_process_over_its_memory_is_ended_with_all_it_started() {
 
     // Assert
     let inner: u32 = fs::read_to_string(&file).unwrap().trim().parse().unwrap();
-    assert!(start.elapsed().as_secs() < 10 && optimize::settled(&over) && over.contains("over 0 MB"), "{over}");
+    assert!(start.elapsed().as_secs() < 10 && !optimize::settled(&over) && over.contains("over 0 MB"), "{over}");
     assert!(tree(inner).is_empty() && !set());
     assert!(within(1, || without(|| run_command(&mut Command::new("true"))).is_ok() && set()));
     assert_eq!(run("echo said", 1000), Ok(b"said\n".to_vec()));
