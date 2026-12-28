@@ -11,8 +11,11 @@ set_option maxRecDepth 16000
 
 namespace Verified
 
-private def refused := refuses tidied.nodes witness cuts code infos
-private def stood := stands tidied.nodes witness cuts code infos
+/-- error: a module imported here has stated bytecode already -/
+#guard_msgs in tx_segments dispatch code witness cuts states
+
+private noncomputable def refused := refuses tidied.nodes witness cuts code infos
+private noncomputable def stood := stands tidied.nodes witness cuts code infos
 
 /-- The joins of an arm: where the JUMPI is, and the state both sides leave. -/
 private def meets (b : Block) (i : Info) : List (Nat × CState) :=
@@ -48,7 +51,7 @@ theorem rejectKey : refused markBlock markInfo leaves [0x60,0x00,0x55,0x61,0x03,
 /-! ### What the join says -/
 
 /-- The code as it is, with another state where the paths of the block meet. -/
-private def refusedAt (b : Block) (i : Info) (f : CState → CState) : Bool :=
+private noncomputable def refusedAt (b : Block) (i : Info) (f : CState → CState) : Bool :=
   match meets b i with
   | [(n,j)] => !blockHolds tidied.nodes witness {cuts with joins := cuts.joins.put (n+1) n (f j)} code infos b i
   | _ => false

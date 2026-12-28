@@ -1743,6 +1743,25 @@ instructions and without code. [tests/join](../../../tests/join/Parts.lean)
 uses it for every kind of part but those of a region, which
 [tests/region/loop](../../../tests/region/loop/Parts.lean) has.
 
+**Over several modules.** Lean keeps what each declaration of a module leaves, so
+a very large entry passes any limit in one module even where no check does.
+`set_option tarn.checks n in tx_segments ..` ends after `n` theorems and states no
+claim. A module that imports that one runs the same line and goes on, since
+`tx_segments` makes no declaration that is there already (`Resume`). `Statements`
+is the last, has the line without the option and states the claim.
+
+This is internal to the library and its tests. An author of a contract writes no
+such module and no `tarn.checks`: how a proof is divided is no part of a source.
+That `tarn build` writes the modules and chooses where each ends is still to be
+done, and until then a contract whose proof needs them has no support.
+
+A declaration of an earlier module is not trusted for its name. Each use states
+what it needs, so one of another type or value is refused
+([tests/join](../../../tests/join/Resumed.lean)). Each module finds the
+entry and its parts again, a fixed cost, but not those of a block that is there.
+An audit compiles these modules anew, with `Statements`, and
+[replays each](#replay-in-an-audit) by itself.
+
 #### Replay in an audit
 
 `leanchecker --fresh Statements` holds every constant twice, as it was loaded
@@ -1796,8 +1815,9 @@ alone. In the first row the replays by themselves took 173 s, on a busy machine.
 The second row is from before `ArrPlain` and
 `AbiDispatch` were replayed too, which takes 5 s and at most 1,108 MB.
 
-What is left is the replay of Statements, which has the largest proofs, so a
-contract whose single proofs are too large gains nothing here.
+What is left is the replay of the module with the largest proofs. A contract whose
+single proofs are too large gains nothing here, and one with too many gains only
+where they are in several modules.
 
 Morpho Blue at 15,889 bytes takes 2.5 GB in `leanchecker --fresh`, and its
 largest declaration 0.9 GB. Before, single arms took 3.2 GB.

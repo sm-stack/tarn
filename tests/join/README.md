@@ -27,6 +27,11 @@ storage. [Negative.lean](formal/Negative.lean) changes what an arm does last
 and what the witness says of the join. [Parts.lean](Parts.lean) checks the same
 witness in parts, as one of a [large entry](../../formal/Tarn/Tx/DESIGN.md#a-large-entry).
 
+The claim itself goes over three modules: First and Second make a part each and
+Statements the rest. That is a test of the library, and `tarn audit` replays the
+three one by one. A contract has no such modules. [Resumed.lean](Resumed.lean)
+has what is refused of an earlier one.
+
 ## What a join costs
 
 The gas of a call here and with the key left out, where the optimizer has what

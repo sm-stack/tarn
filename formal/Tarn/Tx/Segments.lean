@@ -7,10 +7,14 @@ import Tarn.Tx.Parts
 import Tarn.Tx.Follows
 import Tarn.Tx.Regional
 import Tarn.Tx.Following
+import Tarn.Tx.Resume
 import Lean
 
 namespace Tarn.Tx.DAG
-open Lean Elab Command
+open Lean Elab
+open Command hiding elabCommand
+-- A declaration that a module imported has made is not made again.
+open Resume renaming run → elabCommand
 
 theorem segmented {a : Entry} {src code m} (eq : src = a.run) (does : Does code m a) (size : m = 0)
     (cd pre) : Runs cd pre code (src cd pre) := by
@@ -73,6 +77,11 @@ register_option tarn.parts : Nat := {
   descr := "check an entry of any size as a large one, in parts of this many instructions and without code, to test that path"
 }
 
+register_option tarn.checks : Nat := {
+  defValue := 0
+  descr := "end `tx_segments` after this many theorems and without its claim, for a module that imports this one to go on. 0 is no end"
+}
+
 /-- What `tarn.parts` asks for, if it is set. -/
 private def forced : CommandElabM (Option Nat) := do
   let n := tarn.parts.get (← getOptions)
@@ -84,6 +93,7 @@ private def forced : CommandElabM (Option Nat) := do
     has some. -/
 private def addLiteral (id : Ident) (type x : Expr) (run := false) : CommandElabM Bool := do
   let name := (← getCurrNamespace) ++ id.getId
+  if (← getEnv).contains name then return !isNoncomputable (← getEnv) name
   let value := ShareCommon.shareCommon x
   let decl := .defnDecl {name, levelParams := [], type, value, hints := .regular 0, safety := .safe}
   liftTermElabM <| addDecl decl
@@ -181,7 +191,7 @@ def addEntry (read : Ident) (value : Option Entry := none) (forms : List Nat := 
     let (graph',valid') := (mkIdent `tidiedGraph,mkIdent `tidiedValid)
     let nodes := r.entry.nodes
     discard <| addLiteral graph' (mkConst ``Graph) (toExpr (Graph.mk (index nodes) nodes.length))
-    liftTermElabM <| Read.addValid (here ++ `tidiedValid) (mkApp (mkConst ``Entry.nodes) (mkConst (here ++ `tidied)))
+    Resume.once `tidiedValid <| liftTermElabM <| Read.addValid (here ++ `tidiedValid) (mkApp (mkConst ``Entry.nodes) (mkConst (here ++ `tidied)))
       (mkConst (here ++ `tidiedGraph)) nodes.length
     let both := mkIdent `tidyMatch
     let m := r.tidy.paired a r.entry
@@ -275,7 +285,7 @@ private def addUpper (entry : CheckedEntry) (w : Ident) (witness : Witness) : Co
   let holds (name : Name) (side graph : Name) (size : Nat) : CommandElabM Term := do
     let here ← getCurrNamespace
     let w ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo w
-    liftTermElabM <| Read.addValid (here ++ name) (mkApp (mkConst side) (mkConst w))
+    Resume.once name <| liftTermElabM <| Read.addValid (here ++ name) (mkApp (mkConst side) (mkConst w))
       (mkApp (mkConst graph) (mkConst (here ++ `tries))) size
     return mkIdent name
   let middle ← holds `midGraph ``Witness.mid ``Tries.mid t.mid.size
@@ -469,17 +479,24 @@ private def addBlocks (entry : CheckedEntry) (w l code : Ident) (labels : Array 
   elabCommand (← `(theorem $follow : $whole $names $(entry.name) = true := by decide +kernel))
   let g ← `(($(entry.name)).nodes)
   let layout ← liftTermElabM do unsafe Term.evalTerm Layout (mkConst ``Layout) l
-  let found := blocks.map fun (b,i) =>
+  -- Looked into in turn, so that a module that goes on has no work with those that are there.
+  let found := blocks.toArray.map fun (b,i) => Thunk.mk fun _ =>
     if large then Found.of most [] entry.value.nodes witness (i.layout layout) bytes i.out b.body i.low i.entry else none
-  let costs := if large then found.map (·.elim (most+1) (Found.alone · most)) else blocks.map (·.1.body.steps)
+  let cost (k : Nat) := if large then ((found[k]?).bind (·.get)).elim (most+1) (Found.alone · most) else ((blocks[k]?).map (·.1.body.steps)).getD 0
   let check (k : Nat) : CommandElabM Term :=
     `(blockOk $g $w $l $code $infos $(quote (n-1-k)) $(named k "Block"))
   let mut k := 0
-  for size in portions costs (if large then most else portion) do
+  while k < n do
+    unless ← Resume.missing (named k "Check").getId do
+      k := k+1
+      continue
+    let mut (size,sum) := (1,cost k)
+    while k+size < n && sum + cost (k+size) ≤ (if large then most else portion) do
+      (size,sum) := (size+1,sum+cost (k+size))
     let ids := (List.range size).map (k + ·)
     if size == 1 then
       let proof := named k "Check"
-      let parts : Part := ((found[k]?.join).map Found.parts).getD .whole
+      let parts : Part := ((found[k]?.bind (·.get)).map Found.parts).getD .whole
       match parts with
       | .whole => elabCommand (← `(theorem $proof : $(← check k) = true := by decide +kernel))
       | x =>
@@ -516,6 +533,7 @@ private def addBlocks (entry : CheckedEntry) (w l code : Ident) (labels : Array 
 /-- `bytecode`, from a proof that `code`, the bytes of `account`, does what
     the entry of `src` says. -/
 private def addClaims (src : Name) (source account l : Ident) (large : Bool) (does : Term) : CommandElabM Unit := do
+  if ← Resume.partly then Resume.stop
   let bytecode := mkIdent `bytecode
   let eq := mkIdent (`_root_ ++ src ++ `stdCore)
   -- What is stated names the code itself.
@@ -559,7 +577,8 @@ syntax nameList := " [" ident,* "]"
     as one. With `asks` in the witness the methods are asked for in that order,
     by `Regional`'s `asked`, and with `regions` the entry is its `shared`. The
     names are in the order of the source for either. -/
-elab "tx_segments " source:ident runtime:ident w:ident l:ident states:ident names:(nameList)? : command => Read.withRoom (serial := true) do
+elab "tx_segments " source:ident runtime:ident w:ident l:ident states:ident names:(nameList)? : command => Read.withRoom (serial := true) <| Resume.upTo do
+  unless ← Resume.missing `bytecode do throwErrorAt source "a module imported here has stated bytecode already"
   let src ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo source
   let beside := (← liftCoreM <| realizeGlobalConstNoOverloadWithInfo w).getPrefix
   let read := src ++ `read
