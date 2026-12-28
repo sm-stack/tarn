@@ -30,6 +30,16 @@ elab "words_of% " f:ident : term => do
   let name ← realizeGlobalConstNoOverloadWithInfo f
   return toExpr (← runWords (name ++ `stdCore))
 
+open Lean Elab Term in
+/-- The entry with the trie of the nodes of a source: what the reader read, which
+    may be a definition that the entry of the source only names. -/
+elab "read_of% " f:ident : term => do
+  let name := (← realizeGlobalConstNoOverloadWithInfo f) ++ `read
+  let .defnInfo d ← getConstInfo name | throwError "expected {name}"
+  let read := if let .const c _ := d.value then c else name
+  discard <| getConstInfo (read ++ `valid)
+  return toExpr s!"_root_.{read}"
+
 open Lean Meta in
 /-- `body` and the definitions of the project that it uses, which the reader
     opens by themselves in the module that has them and nowhere else. -/
@@ -149,6 +159,7 @@ def run (args : List String) : IO Unit := do
   let image := embedded_image% _root_.@ENTRY@
   let form : Split.Form := ⟨(image_name% _root_.@ENTRY@).map ("_root_." ++ ·),words_of% _root_.@ENTRY@⟩
   let words := form.words.getD 0
+  let read := read_of% _root_.@ENTRY@
   let (entry,graph) ← IO.ofExcept (lowerMany _root_.@ENTRY@.ap)
   let methods ← IO.ofExcept (Split.methods entry graph first n)
   let said := methods.map fun m => s!"{m.selector}:{m.steps}:{m.like}:{m.stays.getD ""}"
@@ -231,25 +242,30 @@ def run (args : List String) : IO Unit := do
   emitEntry "Witness" "Witness" cut.entry image.length "@NAMESPACE@"
   IO.FS.writeFile "../out/Router.lean" (head "What the router does, in the terms of the reader." ["Main","Tarn.Tx.Split"] ++
     Split.sourceText (pre ++ "Router") cut form)
+  IO.FS.writeFile "../out/RouterRuns.lean" (head "That the code of the router does what the router does." [pre ++ "Router","@WITNESS@","Tarn.Tx.Segments"] ++
+    Split.runsText (pre ++ "Router") "@NAMESPACE@" cut)
   for f in facets, i in [0:facets.size] do
     let name := s!"Facet{i}"
     IO.ofExcept (f.cut.serves f.held entry first base words)
     emitEntry name name f.cut.entry 0 (pre ++ name)
     let witness := (← IO.FS.readFile s!"../out/{name}.lean").splitOn "\n" |>.filter (!·.startsWith "import ") |> "\n".intercalate
-    IO.FS.writeFile s!"../out/{name}.lean" (head "A facet: what it does, its code, and that it takes its methods from the router."
-        ["Main","Tarn.Tx.Split","Tarn.Tx.Segments"] ++
-      Split.sourceText (pre ++ name) f.cut ⟨none,none⟩ ++ witness ++ s!"\nnamespace {pre ++ name}\n" ++
-      Split.codeText (pre ++ name) (pre ++ name) f.cut ++
-      Split.takesText f.cut f.held source first (form.image.getD "[]") base words f.code f.runtime ++ s!"/-- Where the router looks for it. -/\ndef address : Nat := {Split.address f.address}\nend {pre ++ name}\n")
+    -- Three modules, so that no process has two of the large proofs in memory.
+    IO.FS.writeFile s!"../out/{name}Code.lean" (head "A facet: what it does, and its code." ["Main","Tarn.Tx.Split"] ++
+      Split.sourceText (pre ++ name) f.cut ⟨none,none⟩ ++ witness ++ "\n")
+    IO.FS.writeFile s!"../out/{name}Runs.lean" (head "That the code of a facet does what the facet does." [s!"{pre}{name}Code","Tarn.Tx.Segments"] ++
+      Split.runsText (pre ++ name) (pre ++ name) f.cut)
+    IO.FS.writeFile s!"../out/{name}.lean" (head "That a facet takes its methods from the router." ["Main",s!"{pre}{name}Runs","Tarn.Tx.Split"] ++
+      s!"namespace {pre ++ name}\n" ++
+      Split.takesText f.cut f.held source read first (form.image.getD "[]") base words f.code f.runtime ++ s!"/-- Where the router looks for it. -/\ndef address : Nat := {Split.address f.address}\nend {pre ++ name}\n")
     IO.println s!"  [facets] {name} at {Split.address f.address}, {f.runtime.length} B{forks f.asks}: {", ".intercalate (f.takes.map fun s => Split.hexOf 4 s)}"
   -- One module with nothing in it but imports: an audit replays each of the
   -- others in a process of its own, which takes all below its name along.
   let made := construct_of% "@CREATE@"
   IO.FS.writeFile "../out/Bundled.lean" (plain "All of the router and its facets."
     (s!"{pre}Theorem" :: if made.isSome then [s!"{pre}Constructor"] else []))
-  IO.FS.writeFile "../out/Theorem.lean" (head "The code of the router, and that it and its facets do what the source says."
-      (["Main",pre ++ "Router","@WITNESS@"] ++ (List.range facets.size).map (s!"{pre}Facet{·}") ++ ["Tarn.Tx.Segments"]) ++
-    Split.bundleText "@SPACE@" "@NAMESPACE@" cut routed source form base (facets.toList.mapIdx fun i f => (s!"{pre}Facet{i}",f.address,f.takes)))
+  IO.FS.writeFile "../out/Theorem.lean" (head "That the router and its facets do what the source says."
+      (["Main",pre ++ "RouterRuns"] ++ (List.range facets.size).map (s!"{pre}Facet{·}")) ++
+    Split.bundleText "@SPACE@" "@NAMESPACE@" cut routed source read form base (facets.toList.mapIdx fun i f => (s!"{pre}Facet{i}",f.address,f.takes)))
   if let some (body,opened,types,result) := made then
     IO.FS.writeFile "../out/Constructor.lean" (plain "The constructor of the router, which wants each facet to be there first." ["Main","Tarn.Tx.Constructor"] ++
       "open Tarn.Tx\n\n" ++ guardText "@SPACE@" body opened types result (facets.toList.map fun f => (f.address,f.hash)))

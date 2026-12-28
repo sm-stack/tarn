@@ -931,11 +931,13 @@ impl TxProject {
         for name in ["Witness", "Bundled"] {
             self.install(name, &format!("../out/{name}.lean"))?;
         }
-        for name in ["Router", "Theorem"].into_iter().chain(self.constructor.as_ref().map(|_| "Constructor")) {
+        for name in ["Router", "RouterRuns", "Theorem"].into_iter().chain(self.constructor.as_ref().map(|_| "Constructor")) {
             self.install(&format!("Bundled.{name}"), &format!("../out/{name}.lean"))?;
         }
         for i in 0..facets.len() {
-            self.install(&format!("Bundled.Facet{i}"), &format!("../out/Facet{i}.lean"))?;
+            for part in ["Code", "Runs", ""] {
+                self.install(&format!("Bundled.Facet{i}{part}"), &format!("../out/Facet{i}{part}.lean"))?;
+            }
         }
         if tail.is_empty() {
             fs::remove_file("../out/Embedded.hex")?;
