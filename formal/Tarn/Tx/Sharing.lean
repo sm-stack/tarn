@@ -57,8 +57,8 @@ inductive Tree where
   /-- Where an arm goes on after a `branch` that the source does not have. -/
   | hole
   /-- Bytes of any length. The nodes up to `more` after `at_` are theirs, and so
-      is `closes`, the choice of their loop, which stands after the rest. -/
-  | bytes (lo at_ more : Nat) (closes : Option Nat) (f : Flow) (rest : Tree)
+      are `closes`, the choices of their loops, which stand after the rest. -/
+  | bytes (lo at_ more : Nat) (closes : List Nat) (f : Flow) (rest : Tree)
   /-- They were the end. -/
   | shut
   /-- A loop with the effect of its head, a turn and what follows the last one.
@@ -152,7 +152,7 @@ private partial def parse (src : Array Kernel.Node) : Flow → Parse Tree
       let mut last := k
       for _ in [0:s.lines+1] do last ← next
       let rest ← if o.ends then pure .shut else parse src r
-      let closes ← if s.loops then some <$> next else pure none
+      let closes ← (List.range s.loops).mapM fun _ => next
       return .bytes lo k (last-k) closes (p.then_ .pass) rest
     | .choose i a b => do
       let hi := max lo (i+1)
@@ -289,9 +289,8 @@ private partial def emit (stands : Bool) : (n : Option Nat) → Tree → Emit (N
         if (← readThe Source).nodes[i]? matches some (.wvar _) then within_ i else pure_ i
       let f ← renamed f
       let (e,p) ← next r
-      let some c := closes | return (e,f.then_ p)
-      within_ c
-      return (← moved c,f.then_ p)
+      closes.forM within_
+      return (← (closes.getLast?.map moved).getD (pure e),f.then_ p)
     | .loop lo head h a b at_ => do
       unless stands do throw "a loop in a region"
       let through (lo hi : Nat) : Emit Unit := do for i in [lo:hi] do

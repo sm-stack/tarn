@@ -406,22 +406,55 @@ partial def place {α : Type} (w : Witness) (code : List Nat) (l : Layout) (focu
   let (ys,x) ← place w code l focus what op rule u
   return (xs ++ ys,x)
 
+/-- The instruction that takes the bytes of an open buffer. -/
+private def Out.op : Out → EVM.Instr
+  | .ret => EVM.ofStock .ret
+  | .revert => EVM.ofStock .revert
+  | .log ts => .log ts.length
+  | .hash _ => EVM.ofStock .keccak
+  | .ask q _ => q.op
+
+/-- From `s` to where `o` takes the region that ends at node `stop`, and the
+    state after it unless the run ends there. -/
+private def passed (g : Nodes) (w : Witness) (code : List Nat) (l : Layout) (base : Nat) (over : Option (Nat × Nat)) (f : Front)
+    (stop size : Nat) (fs : List Nat) (o : Out) (s : CState) : Except String (Spans × Option CState) := do
+  let takes (ids : List Nat) (lies : CState → Tag → Tag → Bool) (s : CState) : Except String (Spans × Option CState) := do
+    -- The last of all the words it takes, not of the length alone, which can
+    -- stand for a constant from long before them.
+    let (xs,t) ← place w code l (ids.map w.atN).max? s!"no {repr o} of node {size} bytes" (· == o.op)
+      (fun t => if o.check g w code (lies t) (elem · fs) t fun _ => true then some t else none) s
+    let some u := o.leads g w code (lies t) (elem · fs) t | return (xs,none)
+    let some u := shut u | throw s!"a word on the stack at PC {u.pc} is of the open buffer, {Gen.state u}"
+    return (xs,some u)
+  if over.isNone then return ← takes (size::f.lead.words) (fun t => atLit (f.lead.lies g w base stop size t)) s
+  let mut s := s
+  let mut spans := []
+  for (x,p) in (f.lead.words.zip f.places).reverse do
+    let (xs,t) ← place (α := CState) w code l ([x,p].map w.atN).max? s!"no write of node {x} before the bytes" (· == EVM.ofStock .mstore)
+      (putFront g w code base p x) s
+    spans := spans ++ xs
+    s := t
+  let (xs,u) ← takes [f.off,size] (fun _ a l => operands g w [a,l] [f.off,size]) s
+  return (spans ++ xs,u)
+
 /-- `discover` while a buffer is open from `base` on, where `stop` is the node
-    of its end. `fin` goes on from the state in which the bytes are complete. -/
+    of its end and `over` what it lies on. `fin` goes on from the state in which
+    the bytes are complete. -/
 partial def grown (g : Nodes) (w : Witness) (code : List Nat) (l : Layout) (base : Nat)
-    (fin : List Nat → Nat → Nat → CState → Except String Discovery) :
+    (fin : List Nat → Nat → Nat → CState → Except String Discovery) (over : Option (Nat × Nat)) :
     Grow → List Nat → Nat → CState → Option Turn → Except String Discovery
   | p,fs,stop,s,turn => do
     let c := bare g
     let on (xs : Spans) (p : Grow) (fs : List Nat) (stop : Nat) (s : CState) := do
-      let next ← grown g w code l base fin p fs stop s turn
+      let next ← grown g w code l base fin over p fs stop s turn
       return {next with spans := xs ++ next.spans}
     let to (i : Nat) := reach w code l s (some (w.atN i))
     let write (what : String) (op : Tarn.Instr) (ids : List Nat) := place (α := CState) w code l (ids.map w.atN).max? what (· == EVM.ofStock op)
-    let back (what : String) (head : CState) (js ys : List Nat) : Except String Discovery := do
+    let back (what : String) (head : CState) (goal : Nat) (js ys : List Nat) : Except String Discovery := do
+      unless goal == stop || paired js ys goal stop do throw s!"{what} with other bytes than node {goal} says"
       let (xs,t) ← reach w code l s
       let (held,lost) := head.mem.partition fun s => memSub [s] t.mem
-      unless endsB g w stop code t {head with mem := held} js ys do
+      unless endsB g w stop goal code t {head with mem := held} js ys do
         throw s!"{what} at PC {t.pc}, {Gen.state t}, head {Gen.state head}"
       return {spans := xs, lost}
     match p with
@@ -464,31 +497,37 @@ partial def grown (g : Nodes) (w : Witness) (code : List Nat) (l : Layout) (base
       let (xs,t) ← if full then write what .mstore [len,last] put s
         else place (α := CState) w code l ([len].map w.atN).max? what (· == EVM.Instr.retcopy) put s
       on xs p fs stop' t
-    | .loop h at_ last body rest => do
+    | .loop h at_ pace body rest => do
       unless elem h.count fs do throw "a loop that writes a list ends at a count the path knows nothing of: check it first, as in `Core.req (decide (n < 2^64)) []`"
-      unless paced g h body.binds stop at_ last do throw s!"the end of the buffer in the loop of word {h.i}"
+      unless pace.holds g h body.binds stop at_ do throw s!"the end of the buffer in the loop of word {h.i}"
       headed g w code l h body.binds true s (fun j => do
         let (f,u) ← reach w code l j (some (w.atN h.test))
         let some (x,y) := fork g w code u h.test | throw s!"loop test at PC {u.pc}, {Gen.state u}"
-        let inner ← grown g w code l base fin body [] at_ x (some ⟨last,turned w h j,at_,y,settles w h.js body.binds y⟩)
+        let inner ← grown g w code l base fin over body [] at_ x (some ⟨pace.last at_,0,turned w h j,at_,y,settles w h.js body.binds y⟩)
         return ({inner with spans := f ++ inner.spans},y)) fun y => on [] rest (kept g h.ids fs) at_ y
     | .next js ys => do
       let some q := turn | throw "a turn ends outside a loop"
-      unless stop == q.last do throw "a turn adds something else than a word"
-      back "end of a turn" q.head js ys
+      back "end of a turn" q.head q.last js ys
     | .leave js ys => do
       let some q := turn | throw "a turn leaves outside a loop"
-      unless stop == q.at_ do throw "a turn that leaves the loop adds a word"
       unless q.free do throw s!"the state after the loop goes by a word of a turn, {Gen.state q.past}"
-      back "way out of a loop" q.past js ys
-
-/-- The instruction that takes the bytes of an open buffer. -/
-private def Out.op : Out → EVM.Instr
-  | .ret => EVM.ofStock .ret
-  | .revert => EVM.ofStock .revert
-  | .log ts => .log ts.length
-  | .hash _ => EVM.ofStock .keccak
-  | .ask q _ => q.op
+      back "way out of a loop" q.past q.at_ js ys
+    | .built start room b f out p => do
+      unless beyond c start stop (32*room) do throw s!"bytes at node {start} do not start behind those that are open"
+      let (xs,t) ← reach w code l s
+      unless t.tags.all flat do throw s!"a word on the stack at PC {t.pc} is of the open buffer, {Gen.state t}"
+      let inner ← grown g w code l base (fun fs' stop' size s => do
+        let (ys,u) ← passed g w code l base (some (stop,room)) f stop' size fs' out s
+        let some u := u | return {spans := ys}
+        on ys p (kept g out.binds fs') stop u) (some (stop,room)) b fs start {t with mem := remember flat t.mem} none
+      return {inner with spans := xs ++ inner.spans}
+    | .take f size out p => do
+      let (xs,u) ← passed g w code l base over f stop size fs out s
+      let some u := u | return {spans := xs}
+      on xs p (kept g out.binds fs) stop u
+    | .clear stop' p => do
+      unless Stand.starts ⟨over,0⟩ g base stop' do throw s!"node {stop'} is not where the bytes start"
+      on [] p fs stop' {s with mem := remember flat s.mem}
 
 partial def discover (a : Entry) (w : Witness) (code : List Nat) (l : Layout) (role : Option Role) :
     Flow → CState → Option CState → (turn : Option CState := none) → (fs : List Nat := []) → (entered : Bool := false) →
@@ -520,15 +559,10 @@ partial def discover (a : Entry) (w : Witness) (code : List Nat) (l : Layout) (r
     if let .built base start b xs o p := p then
       let some t := begin a.nodes base start s | throw s!"the buffer from byte {base} on at PC {s.pc}, {Gen.state s}"
       return ← grown a.nodes w code l base (fun fs stop size s => do
-        let takes := o.check a.nodes w code base stop size xs (elem · fs)
-        -- The last of all the words it takes, not of the length alone, which can
-        -- stand for a constant from long before them.
-        let (f,t) ← place w code l ((size :: xs.sel.toList ++ xs.xs).map w.atN).max? s!"no {repr o} of node {size} bytes" (· == o.op)
-          (fun t => if takes t fun _ => true then some t else none) s
-        let some u := o.leads a.nodes w code base stop size xs (elem · fs) t | return {spans := f}
-        let some u := shut u | throw s!"a word on the stack at PC {u.pc} is of the open buffer, {Gen.state u}"
+        let (f,u) ← passed a.nodes w code l base none {lead := xs} stop size fs o s
+        let some u := u | return {spans := f}
         let next ← discover a w code l role p u goal turn (kept a.nodes o.binds fs)
-        return {next with spans := f ++ next.spans}) b fs start t none
+        return {next with spans := f ++ next.spans}) none b fs start t none
     let c := bare a.nodes
     let stop (what : String) (p : Nat → Bool) : Except String (Option Nat) := do
       let some pc := seek code p code.length s.pc | throw s!"no {what} after PC {s.pc}"

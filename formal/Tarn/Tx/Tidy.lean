@@ -377,6 +377,17 @@ def boths : List Nat → List Nat → σ → Option σ
 
 end Pairing
 
+/-- The same words before the bytes, and the same instruction takes them. `fin`
+    checks what follows. -/
+def Pairing.hands {σ : Type} (c : Pairing σ) (fin : σ → Bool) (l l' : Lead) (o o' : Out) (st : σ) : Bool :=
+  let st := c.wants (l.args ++ o.args) (l'.args ++ o'.args) st
+  decide (l' = l.map (c.at_ st)) && (l.args ++ o.args).all (c.has st) && match o,o' with
+    | .ret,.ret | .revert,.revert => true
+    | .log ts,.log ts' => decide (ts' = ts.map (c.at_ st)) && fin st
+    | .hash j,.hash j' => (c.both st j j').any fin
+    | .ask q j,.ask q' j' => decide (q' = q.map (c.at_ st)) && (c.both st j j').any fin
+    | _,_ => false
+
 /-- `turn` has the words that a turn of the loop around ends with, and `fin`
     checks what follows the last step. -/
 def Grow.copies {σ : Type} (c : Pairing σ) (fin : σ → Bool) :
@@ -432,10 +443,19 @@ def Grow.copies {σ : Type} (c : Pairing σ) (fin : σ → Bool) :
   | .loop h _ _ p q,b,turn,st => match b with
     | .loop h' _ _ p' q' =>
       let st := c.wants (h.count::h.xs) (h'.count::h'.xs) st
-      turn.isNone && decide (h'.count = c.at_ st h.count ∧ h'.xs = h.xs.map (c.at_ st) ∧ h.js.Nodup ∧ h'.js.Nodup ∧
+      decide (h'.count = c.at_ st h.count ∧ h'.xs = h.xs.map (c.at_ st) ∧ h.js.Nodup ∧ h'.js.Nodup ∧
         h.js.length = h'.js.length) && c.has st h.count && h.xs.all (c.has st) &&
         ((c.both st h.i h'.i).bind (c.boths h.js h'.js)).any fun st =>
-          copies c fin p p' (some (h.js,h'.js)) st && copies c fin q q' none st
+          copies c fin p p' (some (h.js,h'.js)) st && copies c fin q q' turn st
+    | _ => false
+  | .built _ _ p l o q,b,turn,st => match b with
+    | .built _ _ p' l' o' q' => copies c (c.hands (copies c fin q q' turn) l.lead l'.lead o o') p p' none st
+    | _ => false
+  | .take l _ o p,b,turn,st => match b with
+    | .take l' _ o' p' => c.hands (copies c fin p p' turn) l.lead l'.lead o o' st
+    | _ => false
+  | .clear _ p,b,turn,st => match b with
+    | .clear _ p' => copies c fin p p' turn st
     | _ => false
   | .next js ys,b,turn,st => match b,turn with
     | .next js' ys',some (us,vs) =>
@@ -450,14 +470,7 @@ def Grow.copies {σ : Type} (c : Pairing σ) (fin : σ → Bool) :
 
 /-- The same with the words below the buffer and what takes the bytes. -/
 def Pairing.built {σ : Type} (c : Pairing σ) (fin : σ → Bool) (s s' : Grow) (l l' : Lead) (o o' : Out) (st : σ) : Bool :=
-  s.copies c (fun st =>
-    let st := c.wants (l.args ++ o.args) (l'.args ++ o'.args) st
-    decide (l' = l.map (c.at_ st)) && (l.args ++ o.args).all (c.has st) && match o,o' with
-      | .ret,.ret | .revert,.revert => true
-      | .log ts,.log ts' => decide (ts' = ts.map (c.at_ st)) && fin st
-      | .hash j,.hash j' => (c.both st j j').any fin
-      | .ask q j,.ask q' j' => decide (q' = q.map (c.at_ st)) && (c.both st j j').any fin
-      | _,_ => false) s' none st
+  s.copies c (c.hands fin l l' o o') s' none st
 
 /-- The first `n` nodes leave words, none by an array. -/
 def allWords (c : Ctx) : Nat → Bool

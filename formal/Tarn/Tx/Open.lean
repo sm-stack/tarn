@@ -156,12 +156,17 @@ def feed (g : Nodes) (w : Witness) (code : List Nat) (s : CState) (near : Nat �
     else none
   | _ => none
 
+/-- What asks for an offset that is a number. -/
+def atLit (lies : Nat → Tag → Bool) : Tag → Tag → Bool
+  | .lit off, len => lies off len
+  | _, _ => false
+
 /-- The call instruction at `pc`, for an input that `lies` in memory. The call
     has an empty output window, so `mem` is known after it as before. -/
 def dial (g : Nodes) (w : Witness) (code : List Nat) (pc : Nat) (tags : List Tag) (mem : List Seg) (q : Ask)
-    (j : Nat) (near : Nat → Bool) (lies : Nat → Tag → Bool) : Option CState :=
+    (j : Nat) (near : Nat → Bool) (lies : Tag → Tag → Bool) : Option CState :=
   match drop q.args.length tags with
-  | .lit off :: len :: .lit _ :: .lit 0 :: ts =>
+  | off :: len :: .lit _ :: .lit 0 :: ts =>
     let r := w.atN j
     if (opcode code pc = some (q.op,pc+1) ∧ operands g w tags q.args = true ∧
         (narrow (bare w.low) (w.atN q.addr) || near q.addr) = true ∧ q.gasOk (bare w.low) w = true) ∧
@@ -178,8 +183,8 @@ def ask (g : Nodes) (w : Witness) (code : List Nat) (s : CState) (q : Ask) (x : 
     (near : Nat → Bool := fun _ => false) : Option CState :=
   match x with
   | .tail sel xs off len stop size => (feed g w code s near sel xs off len stop size).bind fun ts =>
-    dial g w code (s.pc+2) ts [] q j near fun at_ n => Nat.beq at_ 28 && operands g w [n] [size]
-  | _ => (x.copied code s.pc).bind fun pc => dial g w code pc s.tags (x.keeps s) q j near (x.lies g w s)
+    dial g w code (s.pc+2) ts [] q j near <| atLit fun at_ n => Nat.beq at_ 28 && operands g w [n] [size]
+  | _ => (x.copied code s.pc).bind fun pc => dial g w code pc s.tags (x.keeps s) q j near (atLit (x.lies g w s))
 
 /-- What a bound word leaves on the stack. -/
 theorem bound {g w cd e j a ts st} (v : Valid g w) (ha : a < W)
@@ -523,14 +528,17 @@ theorem asks_ok {code cd} {ex : Extra} {pc : Nat} {q : Ask} {v : Nat → Nat} {o
       List.cons_append,List.nil_append,ite_eq_right near,ne_eq,far,not_false_eq_true,ite_true]; rfl,fun r => ?_⟩
     exact (state (boolWord r.1) own r.2).symm ▸ (next r.2 (boolWord r.1) own (by unfold boolWord; split <;> decide))
 
-/-- The call, for a stack and an input that code from `m` on leaves. -/
+/-- The call, for a stack and an input that code from `m` on leaves. Of the
+    memory at the call `M` is said, and after it still. -/
 theorem dial_ok {z g w code cd} {ex : Extra} {pc tags known q j t near lies} {input : List Nat} {k : List Nat → Tail}
-    {e own m st} (v : Valid g w) (h : dial g w code pc tags known q j near lies = some t)
+    {e own m st} {M : (Nat → Nat) → Prop} (v : Valid g w) (h : dial g w code pc tags known q j near lies = some t)
     (small : ∀ i, near i = true → value g cd e i < 2^160)
-    (next : ∀ d, Resume w.low code cd {ex with ret := d} t (Reach [j] z) (k d))
+    (next : ∀ d e' own m, Reach [j] z e' → Bounded e' → At w.low cd e' t m → M m.mem →
+      From cd (ex.full code) (frame m own d) (k d e' own))
     (hz : z e) (he : Bounded e) (hs : Stack w.low cd e tags st)
-    (go : ∀ off len n, lies off len = true → TagOk P cd.toCall Kernel.noLoops e w.low len n →
-      ∃ mem, bytesAt mem off n = input ∧ Holding w.low cd e known mem ∧ ∀ r,
+    (go : ∀ off len a n, lies off len = true → TagOk P cd.toCall Kernel.noLoops e w.low off a →
+      TagOk P cd.toCall Kernel.noLoops e w.low len n →
+      ∃ mem, bytesAt mem a n = input ∧ Holding w.low cd e known mem ∧ M mem ∧ ∀ r,
         From cd (ex.full code) (frame ⟨pc,st,mem⟩ own ex.ret) r → From cd (ex.full code) (frame m own ex.ret) r) :
     From cd (ex.full code) (frame m own ex.ret)
       (q.eval cd (value g cd e) own input fun d a s => k d (bindWord e j a) s) := by
@@ -549,9 +557,8 @@ theorem dial_ok {z g w code cd} {ex : Extra} {pc tags known q j t near lies} {in
   obtain ⟨n,_,rfl,hn,h2⟩ := rel_cons h1
   obtain ⟨x',_,rfl,_,h3⟩ := rel_cons h2
   obtain ⟨y,r,rfl,hy,h4⟩ := rel_cons h3
-  change o' = off at ho
   change y = 0 at hy
-  subst o' y
+  subst y
   have addr : q.addr < g.length := by
     have lt := allBelowB_sound _ (Bool.and_eq_true_iff.mp args).1
     cases q <;> exact lt.2.1
@@ -576,12 +583,12 @@ theorem dial_ok {z g w code cd} {ex : Extra} {pc tags known q j t near lies} {in
     rw [Kernel.den_num _ _ _ _ _ (ctx_node v.low nd)]
     rintro rfl
     exact ne (by decide)
-  obtain ⟨mem,same,held,go⟩ := go _ _ _ lies hn
+  obtain ⟨mem,same,held,said,go⟩ := go _ _ _ _ lies ho hn
   refine go _ ?_
   rw [eq,← same]
   refine asks_ok dec near far fun d a own lt => ?_
   have lt : a < W := Nat.lt_trans lt (by decide)
-  exact next d _ _ _ (reach_bind hz j _) (bounded he lt) ⟨rfl,bound v lt node fr h4,rebind_mem fr a held⟩
+  exact next d _ _ _ (reach_bind hz j _) (bounded he lt) ⟨rfl,bound v lt node fr h4,rebind_mem fr a held⟩ said
 
 theorem ask_ok {z g w code cd} {ex : Extra} {s q x j t near} {k : List Nat → Tail} (v : Valid g w)
     (h : ask g w code s q x j near = some t)
@@ -590,14 +597,20 @@ theorem ask_ok {z g w code cd} {ex : Extra} {s q x j t near} {k : List Nat → T
     Resume w.low code cd ex s z fun e own =>
       q.eval cd (value g cd e) own (x.bytes cd.toCall (value g cd e)) fun d a s => k d (bindWord e j a) s := by
   intro e own m hz he hm
-  have plain {pc} (copied : x.copied code s.pc = some pc) (h : dial g w code pc s.tags (x.keeps s) q j near (x.lies g w s) = some t) :=
-    dial_ok (m := m) (own := own) v h (small e hz) next hz he hm.2.1
-      fun off len n lies hn => input_ok (own := own) v he hm hn copied lies
+  have next := fun d e' own m hz he hm (_ : True) => next d e' own m hz he hm
+  have plain {pc} (copied : x.copied code s.pc = some pc) (h : dial g w code pc s.tags (x.keeps s) q j near (atLit (x.lies g w s)) = some t) :=
+    dial_ok (M := fun _ => True) (m := m) (own := own) v h (small e hz) next hz he hm.2.1 fun off len a n lies ho hn => by
+      cases off <;> try contradiction
+      cases ho
+      obtain ⟨mem,same,held,go⟩ := input_ok (own := own) v he hm hn copied lies
+      exact ⟨mem,same,held,trivial,go⟩
   cases x with
   | tail sel xs off len stop size =>
     obtain ⟨ts,fed,h⟩ := Option.bind_eq_some_iff.mp h
     obtain ⟨st,mem,hs,bytes,back⟩ := feed_ok (ex := ex) (own := own) v he hm (small e hz len) fed
-    refine dial_ok v h (small e hz) next hz he hs fun off' len' n lies hn => ⟨mem,?_,memOk_nil' _,back⟩
+    refine dial_ok (M := fun _ => True) v h (small e hz) next hz he hs fun off' len' a n lies ho hn => ⟨mem,?_,memOk_nil' _,trivial,back⟩
+    cases off' <;> try contradiction
+    cases ho
     obtain ⟨at_,args⟩ := Bool.and_eq_true_iff.mp lies
     cases Nat.eq_of_beq_eq_true at_
     obtain ⟨_,vals,_⟩ := pop v args he (st := [n]) ⟨hn,trivial⟩

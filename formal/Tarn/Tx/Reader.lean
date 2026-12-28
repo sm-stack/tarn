@@ -1126,9 +1126,11 @@ deriving instance ToExpr for DAG.Ask
 deriving instance ToExpr for DAG.Input
 deriving instance ToExpr for DAG.Init
 deriving instance ToExpr for DAG.Look
-deriving instance ToExpr for DAG.Grow
 deriving instance ToExpr for DAG.Lead
 deriving instance ToExpr for DAG.Out
+deriving instance ToExpr for DAG.Front
+deriving instance ToExpr for DAG.Pace
+deriving instance ToExpr for DAG.Grow
 deriving instance ToExpr for DAG.Flow
 deriving instance ToExpr for DAG.Entry
 deriving instance ToExpr for Trie
