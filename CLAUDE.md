@@ -225,7 +225,7 @@ audit also scans project sources and the nine core, IR and checker files (`Lang`
 `Check`) for prohibited tokens. The audit of a stateful project scans
 `Tx/{Actions,External,Calls,Answers,Run,ImageDef,Recover,Query,Signed,Ghost}` as well,
 where the one `run_cmd` of `Actions` and of `Query` may stand exactly as it
-is. `Tx/Field`, `Tx/Std` and the modules under `Tx/Std/` are scanned as strictly
+is. `Tx/Field`, `Tx/Place`, `Tx/Std` and the modules under `Tx/Std/` are scanned as strictly
 as an unpinned module: they may define no syntax, instance or attribute.
 Only a Spec imports `Ghost`. `Tx/Immutable` and `Tx/Constructor` are hash-pinned only, because they
 contain `elab`.
@@ -288,6 +288,8 @@ The default runtime is `out/Witness.hex`.
    `fieldOf` and `withField` for fields that share a slot, and `Element` and
    `CallArray.item` for arrays), `Field` (what a getter or a setter of a
    declared field does, and where an element of a `Vector` lies) and `External`.
+   A source with a struct that has a list, `bytes` or a struct in it also uses
+   `Place`: where such a value lies in the calldata and what reads its parts.
    A source that uses `Tarn.Tx.Std` also reads those of its modules that it
    calls. A source that compares two `Address` also uses the `DecidableEq` of
    `Schema`, and one with `+`, `-`, `*`, `/` or `%` the `May` operators of
@@ -350,9 +352,9 @@ The default runtime is `out/Witness.hex`.
    Osaka or with `--fork glamsterdam`. `--invariant <Module.theorem>` also carries
    an invariant of a Spec (`Upholds` in `Tx/Spec/Upholds`) to every message of EthLib.
 
-Tx audit checks **89 pins** (29 stateless plus 60 additional). The
+Tx audit checks **90 pins** (29 stateless plus 61 additional). The
 additional pins include shared proof modules that introduce syntax or
-instances. Fifteen files of `Tx/` are also scanned for prohibited tokens, as
+instances. Sixteen files of `Tx/` are also scanned for prohibited tokens, as
 said [above](#trust-boundary). The transitive `Tarn.Tx.Dispatch` guard has no proof-directory
 exception. Audit scans all project Lean sources under `formal/` outside
 Lake's build directory, enforces reserved module roots, compares the
@@ -507,7 +509,7 @@ handler output. The EthLib layer retains its own assumptions.
 - Report every edit to `Lang.lean`, `Plain.lean`, `Machine.lean`, `Tx/Tree.lean`,
   `Core.lean`, `DynamicReturnDef.lean`, `IR.lean` or
   `Tx/{Actions,External,Calls,Answers,Run,ImageDef,Recover,Query,Signed,Ghost,Immutable,Constructor}.lean`,
-  `Tx/{Field,Std}.lean` or `Tx/Std/{Ownable,ReentrancyGuard,SafeERC20}.lean`
+  `Tx/{Field,Place,Std}.lean` or `Tx/Std/{Ownable,ReentrancyGuard,SafeERC20}.lean`
   as a change to what is trusted. Fail
   on unmodelled behavior.
 - Never weaken `Check.lean` to make an artifact pass. Fix the optimizer or

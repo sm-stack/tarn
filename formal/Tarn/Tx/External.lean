@@ -31,11 +31,15 @@ def invoked (m : Method) (vs : List SolidityABI.AbiValue) (cd : TxCall) : Entry 
 -- words or addresses and `bytes` as views of the calldata. The decoder
 -- checks where one lies and its length. `CallArray.item` checks elements.
 -- It is stricter than Solidity: an offset that is no multiple of 32, or
--- `bytes` whose padding to whole words is cut off, reverts.
+-- `bytes` whose padding to whole words is cut off, reverts. Of a struct with
+-- a dynamic member and of an array of structs the handler gets the place, and
+-- `Tx/Place` says what is checked where a part of one is read.
 inductive Scalar where
   | word | addr | flag | digest | byte | words | addrs | bytes
   | int (bits : Nat)
   | uint (bits : Nat)
+  | tuple (ts : List SolidityABI.AbiType)
+  | array (t : SolidityABI.AbiType)
 
 def param : Scalar → ABI.AbiParam
   | .word => .uint256
@@ -51,6 +55,9 @@ def param : Scalar → ABI.AbiParam
   | .int bits => .int bits
   -- A uint8 to a uint248: a word that is too large reverts, as for .byte.
   | .uint bits => @ABI.AbiParam.field (2^bits) ⟨Nat.ne_of_gt (Nat.two_pow_pos bits)⟩
+  -- One word of the head, the offset. `layoutsOK` refuses a static tuple here.
+  | .tuple ts => .tuple ts 1 true
+  | .array t => .tail (some t) false
 
 def small (x : Fp 256) : U256 := ⟨x.val,Nat.lt_trans x.bound (by decide)⟩
 

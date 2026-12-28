@@ -853,7 +853,7 @@ mod tests {
             "Tx/Actions", "Tx/External", "Tx/Calls", "Tx/Answers", "Tx/Run", "Tx/ImageDef", "Tx/Recover", "Tx/Query",
             "Tx/Signed", "Tx/Ghost",
         ];
-        let plain = vec!["Tx/Field", "Tx/Std", "Tx/Std/Ownable", "Tx/Std/ReentrancyGuard", "Tx/Std/SafeERC20"];
+        let plain = vec!["Tx/Field", "Tx/Place", "Tx/Std", "Tx/Std/Ownable", "Tx/Std/ReentrancyGuard", "Tx/Std/SafeERC20"];
         assert_eq!(sorted(tx(Role::Statement)), sorted(statement));
         assert_eq!(sorted(tx(Role::Plain)), sorted(plain));
         assert!(pins::CORE.iter().all(|p| p.2 == Role::Statement));

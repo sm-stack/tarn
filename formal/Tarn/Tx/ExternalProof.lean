@@ -1,6 +1,7 @@
 import Tarn.Tx.Run
 import Tarn.Machine
 import Tarn.Tx.External
+import Tarn.Tx.PlaceProof
 import Tarn.Proof.AbiDispatch
 import Tarn.Proof.AbiTuple
 
@@ -143,6 +144,13 @@ private theorem readTail_eq (cd : Call) (w i : Nat) (z : Bool) :
   · exact (ite_eq_right (not_not_intro g)).symm
   · exact (congrArg (fun x => Except.ok (wadd (wadd 4 rel) 32,x)) small).trans (ite_eq_left g).symm
 
+private theorem readPointer_eq (cd : Call) (w i : Nat) :
+    let rel := Prelude.argWord cd i
+    Prelude.abiPointer cd 4 i w = if Place.astray (dataSize cd) rel 4 i w = 0 then .ok (wadd 4 rel) else .error [] := by
+  unfold Prelude.abiPointer
+  rw [Place.pointer_with]
+  rfl
+
 private theorem scalar_error {cd : Call} {w i p α} {k : (param p).Value → May α}
     (h : ∀ x, k x = .error []) : ABI.readParam cd w i (param p) k = .error [] := by
   cases p <;> simp only [param,ABI.readParam]
@@ -158,6 +166,9 @@ private theorem scalar_error {cd : Call} {w i p α} {k : (param p).Value → May
       repeat' split
       all_goals first | rfl | exact h _
     · exact h _
+  case tuple =>
+    rw [readPointer_eq]
+    split <;> first | rfl | exact h _
   all_goals
     rw [readTail_eq]
     split <;> first | rfl | exact h _
@@ -181,6 +192,13 @@ private theorem overlap_error (cd : Call) (w : Nat) {α} : ∀ (ps : List Scalar
           rintro ⟨_,_,_,far,_⟩
           exact far (by unfold wdiv; simp; omega)
         cases p <;> simp only [param,ABI.AbiParam.dynamic,Bool.false_and,Bool.false_eq_true] at d
+        case tuple =>
+          show (Prelude.abiPointer cd 4 i w).bind _ = _
+          have no : Place.astray (dataSize cd) (Prelude.argWord cd i) 4 i w ≠ 0 := by
+            have near : Prelude.argWord cd i / 32 < w := by omega
+            simp [Place.astray,bad_zero,wlt,wdiv,near]
+          rw [readPointer_eq,ite_eq_right no]
+          rfl
         all_goals
           show (ABI.readTail cd w i _ false).bind _ = _
           rw [readTail_eq,ite_eq_right (no _)]
@@ -469,6 +487,25 @@ theorem bytes (bad w i ps k) : args bad w i (.bytes :: ps) k =
       Core.callWord (wadd 4 rel) >>= fun len =>
       args (wor bad (misplacedBytes n rel len w i)) w (i+1) ps fun xs => k ((wadd (wadd 4 rel) 32,len),xs)) :=
   array .bytes none rfl ..
+
+theorem places (t bad w i ps k) : args bad w i (.array t :: ps) k =
+    (Core.callSize >>= fun n => Core.callWord (wadd 4 (wmul 32 i)) >>= fun rel =>
+      Core.callWord (wadd 4 rel) >>= fun len =>
+      args (wor bad (misplaced n rel len w i)) w (i+1) ps fun xs => k ((wadd (wadd 4 rel) 32,len),xs)) :=
+  array (.array t) (some t) rfl ..
+
+theorem tuple (ts bad w i ps k) : args bad w i (.tuple ts :: ps) k =
+    (Core.callSize >>= fun n => Core.callWord (wadd 4 (wmul 32 i)) >>= fun rel =>
+      args (wor bad (Place.astray n rel 4 i w)) w (i+1) ps fun xs => k (wadd 4 rel,xs)) := by
+  funext cd s
+  rw [getSize,getArg]
+  change (if bad = 0 then run ((Prelude.abiPointer cd.toCall 4 i w).bind (fun y => ABI.readParams cd.toCall w
+    (ps.map param) (i+1) fun xs => .ok (k (y,xs)))) cd else fun _ => .reverts []) s = _
+  rw [readPointer_eq]
+  unfold args
+  simp only [bad_zero]
+  by_cases h : bad = 0 <;> by_cases a : Place.astray (dataSize cd.toCall) (Prelude.argWord cd.toCall i) 4 i w = 0 <;>
+    simp only [h,a,ite_true,ite_false,true_and,false_and] <;> rfl
 
 /-! ### `receive` and `fallback` -/
 
