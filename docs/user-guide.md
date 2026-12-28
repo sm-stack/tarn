@@ -1707,6 +1707,25 @@ far it got, the bytes of each method before any code is shared, and what is
 shared. A line with `[region] none` names the methods with a loop or says that
 another contract is embedded, where that is why there is no region.
 
+If the runtime is over the limit after all of that, the build moves methods out
+of it, those with the lowest weights first. They go into facets, contracts of
+their own that the runtime calls with DELEGATECALL, so they read and write the
+same storage and see the same caller. No key asks for this:
+
+```text
+  [facets] Facet0 at 0x5f6c…, 391 B: 0x55b775ea, 0x6014cddf, 0xa035b1fe, 0x70a08231, 0xce7c2ac2, 0x01681a62
+  [facets] Facet1 at 0xeda9…, 198 B: 0xb6b55f25
+  [facets] the router, 447 B: 3 of 10 methods
+```
+
+The build proves in `Bundled.lean` that the runtime and the facets together do
+what the source says, given that each facet has been deployed at its address. A
+call of a method that moved pays about 2,900 gas more, 2,600 of it for the first
+use of an address in a transaction. A method that can end in SELFDESTRUCT or
+that returns all of a reply stays in the runtime. There is no Solidity
+export, audit or deployment of such a contract yet, so `tarn build` leaves the
+codes in `out/` and those commands say so.
+
 #### A contract that is to be small
 
 A contract that is deployed often and called rarely can ask for the fewest bytes
