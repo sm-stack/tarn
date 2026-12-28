@@ -29,15 +29,19 @@ meet:
 	test -f meet/out/Shared.region.graph
 	cd meet/formal && lake build +Negative
 
-# The limit is made up here, so the script that `tarn build` leaves is run by
-# hand. The code fits only with one body for all three copies. With an optimizer
-# that says something wrong of that body the build has to end without it, which
-# is the build for gas here.
+# The limits are made up here, so the script that `tarn build` leaves is run by
+# hand. Under 1,550 B it is enough to share what is alike. Under 1,100 B the
+# code fits only with one body for all three copies. With an optimizer that
+# says something wrong of that body the build has to end without it, which is
+# the build for gas here.
 FIT = cd depths/formal && TARN=$(abspath $(TARN)) lake env lean --run .lake/TxExport.lean $(1) lean ../out/Witness.graph ../out Witness --verify-ir --runs $(RUNS) --byte-gas 1530 --fit $(2)
 
 depths:
 	cd depths && ../$(TARN) build --runs $(RUNS) --opt gas --no-verify
 	cp depths/out/Witness.hex depths/out/Gas.hex
+	$(call FIT,$(abspath $(TARN)),1550) > ../out/alike.log
+	test -f depths/out/Witness.sites && test ! -f depths/out/Witness.unified
+	cp depths/out/Witness.hex depths/out/Alike.hex
 	$(call FIT,$(abspath depths/unfollowed.sh),1100) > ../out/unfollowed.log
 	grep -q "without bodies for copies laid out in different ways. The checker did not follow" depths/out/unfollowed.log
 	test ! -f depths/out/Witness.unified && cmp depths/out/Witness.hex depths/out/Gas.hex
