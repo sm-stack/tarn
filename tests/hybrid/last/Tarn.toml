@@ -1,0 +1,4 @@
+kind = "tx"
+name = "last"
+entry = "Last.dispatch"
+optimizer_runs = 2000

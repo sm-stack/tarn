@@ -279,3 +279,38 @@ fn what_no_method_with_bytes_takes_goes_to_the_handler() {
         }
     }
 }
+
+#[test]
+#[ignore = "requires the generated witness, run make -C tests/hybrid check"]
+fn a_last_method_of_several_ways_is_found_by_halves() {
+    // Arrange
+    let mut world = World::new(&load_code("../tests/hybrid/last/formal/Witness.hex"));
+    let known = ["base()", "setBase(uint256)", "note(uint256)", "put(uint256,uint256)", "either(uint256)", "twice(uint256)", "power(uint256,uint256)"].map(selector);
+    let power = |x: U256, k: U256| (known[6], vec![x, k], Ok(words(&[x.wrapping_pow(k)])));
+    let one = |x: U256| Ok(words(&[x]));
+
+    // Every way of the last method, and every other method.
+    let mut calls = vec![
+        (known[1], vec![n(70)], Ok(vec![])),
+        (known[0], vec![], one(n(70))),
+        (known[3], vec![n(3), n(8)], Ok(vec![])),
+        (known[2], vec![n(3)], one(n(8))),
+        (known[4], vec![n(3)], one(n(3))),
+        (known[4], vec![n(4)], one(n(70))),
+        (known[5], vec![n(21)], one(n(42))),
+        (known[6], vec![n(2)], Err(vec![])),
+    ];
+    for x in [n(0), n(1), n(2), n(3), n(10), U256::MAX, U256::MAX - n(1), n(1) << 255] {
+        calls.extend([n(0), n(1), n(2), n(5), n(255), n(256), U256::MAX].map(|k| power(x, k)));
+    }
+    // A selector of no method, next to each of the table.
+    let near = known.iter().flat_map(|&s| [s.wrapping_sub(1), s.wrapping_add(1), s ^ 1 << 31]);
+    calls.extend(near.chain([0, u32::MAX]).filter(|s| !known.contains(s)).map(|s| (s, vec![n(1); 3], Err(vec![]))));
+    for (selector, args, answer) in calls {
+        // Act
+        let got = send(&mut world, ANN, 0, &encode(selector, &args));
+
+        // Assert
+        assert_eq!(got, answer, "{selector:08x} {args:?}");
+    }
+}

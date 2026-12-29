@@ -33,6 +33,12 @@ checked bytes that end a call have a `pass` after them, as a call that no method
 takes has. That one never runs, and the fallback stands behind the other alone.
 Its [Negative.lean](ends/formal/Negative.lean) lets a method go on to the fallback.
 
+[last](last/formal/Main.lean) has seven methods and no fallback, and the last of
+them goes several ways: an `if` with a return, and a loop with a `break` and an
+`if` in its turn. The build finds it by halves as the others. Its
+[Negative.lean](last/formal/Negative.lean) turns the ways of that method around
+and leaves the method out.
+
 `make check` runs each method once in revm, `receive`, and selectors next to
 those of the table, with a handler and without
 ([test](../../evmrun/tests/hybrid.rs)). There the model that the build chooses
