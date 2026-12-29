@@ -24,7 +24,8 @@ and is gone when the turn ends. So it has to be hashed, logged or sent before.
 [Statements.lean](formal/Statements.lean) proves the runtime for calldata of any
 length and every answer of the accounts called. It says nothing of gas.
 [Negative.lean](formal/Negative.lean) has changes of one place in the runtime,
-which the check refuses. `make check` also runs the runtime in revm
-([test](../../evmrun/tests/lists.rs)) against bytes put together there. What no
-rule covers is in [Test/Tx/Written](../../formal/Test/Tx/Written.lean), with the
+which the check refuses, and [Parts.lean](Parts.lean) checks the witness as that
+of a large entry is, with each list in parts. `make check` also runs the runtime
+in revm ([test](../../evmrun/tests/lists.rs)) against bytes put together there.
+What no rule covers is in [Test/Tx/Written](../../formal/Test/Tx/Written.lean), with the
 message of each.

@@ -1,7 +1,6 @@
 /- The witness of `tests/nested`, checked in parts as that of a large entry is.
-   A loop is one step of the method that has it, with all of its turns, so that
-   the parts end before the outermost loop and after it. `make check` runs this
-   file. -/
+   A turn of a loop is in parts too, and so is one of a loop inside of it, with
+   its way out. `make check` runs this file. -/
 import Main
 import Witness
 import Tarn.Tx.Segments
@@ -36,7 +35,7 @@ run_cmd
   let env ← getEnv
   let using_ (root part : Name) := env.constants.map₂.toList.any fun (n,c) => n.getRoot == root &&
     (c.value? (allowOpaque := true)).any (·.getUsedConstants.contains part)
-  for (root,part) in [(`Parted,``DAG.walked_ok),(`Parted,``DAG.forked_ok),(`Cut,``DAG.follows_cut),(`Cut,``DAG.follows_turns)] do
+  for (root,part) in [(`Parted,``DAG.walked_ok),(`Parted,``DAG.forked_ok),(`Parted,``DAG.turns_ok),(`Cut,``DAG.follows_cut),(`Cut,``DAG.follows_turns)] do
     unless using_ root part do throwError "no part of {root} uses {part}"
   let refused (code : Name) : CommandElabM Bool := do
     let kept := (← get).messages
