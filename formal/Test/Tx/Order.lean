@@ -1,0 +1,98 @@
+/- Tables whose last method goes two ways, by an `if` or in a loop, in another
+   order than the source's. Such a method has no mark of its own in the flow,
+   since each of its ways has one. The others are here to compare. What
+   compiles is in tests/hybrid. -/
+import Tarn.Tx.Dispatch
+import Tarn.Tx.Asking
+
+open Tarn hiding dispatch
+open Tarn.Tx
+
+storage! OrderTest { held : Mapping U256 U256 }
+
+namespace Test.Tx.Order
+open Tarn.Tx.DAG Tarn.Tx.DAG.Asking
+
+@[external "held(uint256)(uint256)"]
+def held (at_ : U256) : Tx U256 := OrderTest.held.get at_
+
+@[external "put(uint256,uint256)()"]
+def put (at_ value : U256) : Tx Unit := OrderTest.held.set at_ value
+
+/-- Two ways that both return. -/
+@[external "either(uint256)(uint256)"]
+def either (x : U256) : Tx U256 := do
+  if x < 9 then OrderTest.held.get x else return x
+
+/-- A loop with a way out and an `if` before it. -/
+@[external "walk(uint256,uint256)(uint256)"]
+def walk (x n : U256) : Tx U256 := tarn_do
+  if x = 0 then return n
+  let mut x := x
+  for i in [0:n.val] do
+    if x = (Word256.ofNat i : U256) then break
+    x ← OrderTest.held.get x
+  return x
+
+/-- A loop and one way after it. -/
+@[external "turns(uint256,uint256)(uint256)"]
+def turns (x n : U256) : Tx U256 := tarn_do
+  let mut x := x
+  for _ in [0:n.val] do
+    x ← OrderTest.held.get x
+  return x
+
+/-- A check, which is no way of its own. -/
+@[external "checked(uint256)(uint256)"]
+def checked (x : U256) : Tx U256 := do
+  Core.req (decide (x.val < 9)) []
+  OrderTest.held.get x
+
+tx_dispatch ofEither [held, put, either]
+tx_dispatch ofWalk [held, put, walk]
+tx_dispatch ofTurns [held, put, turns]
+tx_dispatch ofChecked [held, put, checked]
+-- The same method with others after it.
+tx_dispatch inside [held, either, put]
+
+/-- The arms of the table in the order `t`, each of which `same` takes. -/
+private def arms (body : Arms) (t : Asks) : Except String Nat := do
+  let (a,g) ← lowerMany body
+  let r ← arrange a g false 3 t
+  r.holds a
+  return r.moves.length
+
+/-- The last one first, and halves with it in either. -/
+private def orders (sels : List Nat) : List Asks :=
+  let above (m : Nat) := (List.range 3).filter fun i => sels.getD m 0 ≤ sels.getD i 0
+  let below (m : Nat) := (List.range 3).filter fun i => sels.getD i 0 < sels.getD m 0
+  let all (ms : List Nat) := ms.foldr .first .miss
+  all [2,1,0] :: ([0,1,2].filter fun m => !(below m).isEmpty).map fun m => .fork (sels.getD m 0) (all (below m)) (all (above m))
+
+private def taken (body : Arms) : Bool := match lowerMany body with
+  | .error _ => false
+  | .ok (a,_) => match selectors a false 3 with
+    | .error _ => false
+    | .ok sels => (orders sels).length == 3 && (orders sels).all fun t => (arms body t).toOption.isSome
+
+#guard taken ofEither.ap
+#guard taken ofWalk.ap
+#guard taken ofTurns.ap
+#guard taken ofChecked.ap
+#guard taken inside.ap
+
+/-- How many blocks there are to name in the source and in another order. -/
+private def names (body : Arms) : Option (Nat × Nat) := do
+  let (a,g) ← (lowerMany body).toOption
+  let r ← (arrange a g false 3 (.first 2 (.first 1 (.first 0 .miss)))).toOption
+  return (a.body.methods.length,r.entry.body.methods.length)
+#guard names ofEither.ap == some (4,5)
+#guard names ofTurns.ap == some (3,3)
+#guard names inside.ap == some (5,5)
+
+/-- An order without the last method is refused, and so is a table of more. -/
+private def says (x : Except String Nat) : String := match x with | .ok n => toString n | .error e => e
+#guard says (arms ofEither.ap (.first 1 (.first 0 .miss))) == "the order is not of the same methods"
+#guard says (arms ofWalk.ap (.first 1 (.first 0 .miss))) == "the order is not of the same methods"
+
+end Test.Tx.Order
