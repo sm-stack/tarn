@@ -1,6 +1,6 @@
 # The Solidity export of stateful projects
 
-`make check` runs `tarn build --proof-only` in twelve projects, copies what it wrote to
+`make check` runs `tarn build --proof-only` in thirteen projects, copies what it wrote to
 `out/src` and uses it as any Foundry project would.
 
 | Project | What the test covers |
@@ -17,6 +17,7 @@
 | [calls](../calls/README.md) | `receive`, `fallback`, a `Query` as `view` |
 | [places](../places/README.md) | Structs with lists, `bytes` and structs in them and lists of those, as solc encodes them |
 | [zones](../zones/README.md) | Structs and lists in each other as arguments of a call, in an event and in an answer, each beside what solc encodes |
+| [replies](../replies/README.md) | Structs and lists in the answer of a call, from solc and read as solc reads them, and replies that both refuse |
 
 It also builds one stateless bundle,
 [satellite-loop](../fixtures/satellite-loop), and deploys it from its export.
@@ -24,7 +25,7 @@ It also builds one stateless bundle,
 satellite's code or moves it to another address, and `TableSumsCodes.verify`
 refuses each with the exact data of `CodeMismatch`. To run this part
 alone, `make bundle` and then
-`forge test --match-path test/Codes.t.sol --skip Export.t.sol --skip Signed.t.sol --skip Places.t.sol --skip Zones.t.sol`.
+`forge test --match-path test/Codes.t.sol --skip Export.t.sol --skip Signed.t.sol --skip Places.t.sol --skip Zones.t.sol --skip Replies.t.sol`.
 
 [evmrun/tests/foundry.rs](../../evmrun/tests/foundry.rs) then holds each JSON
 ABI to the one that solc gives for the interface. That an export needs a proof
