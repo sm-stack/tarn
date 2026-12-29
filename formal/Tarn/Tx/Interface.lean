@@ -99,6 +99,12 @@ private def memberOf (type : Term) : CommandElabM (String × Term × Option Name
   if list then return (word ++ "[]",← `(.dynArray $abi),some read,type)
   return (word,abi,some read,← if word == "bytes" then pure type else leafType word)
 
+/-- The same of a reply, where what is no word stays a place. -/
+private def repliedAs (abi : Term) (read : Option Name) (type : Term) : CommandElabM (Term × (Term → CommandElabM Term)) := do
+  if let some (.str ``Place kind) := read then
+    if kind != "bytes" then return (type,fun p => `($p >>= $(mkCIdent (``ReplyPlace ++ .mkSimple kind))))
+  return (← `(ReplyPlace $abi),pure)
+
 /-- A struct of the ABI, a tuple in a signature. If all members are words, a
     method takes it as a word for each, checked as an argument of that type
     is, and an event or an error writes it the same way. A U8 to a U248 is a
@@ -106,7 +112,9 @@ private def memberOf (type : Term) : CommandElabM (String × Term × Option Name
 
     With another member it is a `Place`: `Order.offer o` reads one member of
     `o : Order`, and `Places Order.abi` is an array of them. Such a part of a
-    struct of words is a `Place (.tuple Item.abi)`, read by `Item.id.getAt p`. -/
+    struct of words is a `Place (.tuple Item.abi)`, read by `Item.id.getAt p`.
+
+    Of a struct in a reply `Item.id.ofReply p` reads a member, for any struct. -/
 elab "abi_struct! " id:ident " {" fields:(ident " : " term),* "}" : command => do
   let parts ← fields.getElems.mapM fun pair => return ((⟨pair.raw[0]⟩ : Ident),← memberOf ⟨pair.raw[2]⟩)
   if parts.isEmpty then throwErrorAt id "a struct has a member"
@@ -117,10 +125,14 @@ elab "abi_struct! " id:ident " {" fields:(ident " : " term),* "}" : command => d
   let place ← if words then `(Place (.tuple $abi)) else pure id
   elabCommand (← `(abbrev $abi : List SolidityABI.AbiType := [$own,*]))
   elabCommand (← if words then `(structure $id where $[$names:ident : $types]*) else `(abbrev $id := Place (.tuple $abi)))
-  for (name,_,_,read,type) in parts, k in [0:parts.size] do
+  for (name,_,own,read,type) in parts, k in [0:parts.size] do
     let get := mkIdentFrom name (id.getId ++ name.getId ++ if words then `getAt else .anonymous)
     let part ← `(Place.member p $(quote k))
     elabCommand (← `(def $get (p : $place) : View $type := $(← read.elim (pure part) fun f => `($part >>= $(mkCIdent f)))))
+    expose get
+    let (type,read) ← repliedAs own read type
+    let get := mkIdentFrom name (id.getId ++ name.getId ++ `ofReply)
+    elabCommand (← `(def $get (p : ReplyPlace (.tuple $abi)) : Tx $type := $(← read (← `(ReplyPlace.member p $(quote k))))))
     expose get
   let name ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo id
   modifyEnv fun env => structs.addEntry env (name,members)
@@ -386,9 +398,25 @@ private def decoded (ty : String) (w : Ident) : CommandElabM Term := do
     `fail data` there, as `try` does, and what `ok` or the decoder reverts
     with is not caught. An answer that is too short or no value of its type
     reverts with empty data. A method without an answer asks first whether
-    the account has code. -/
-private def stub (ns : Ident) (sig : TSyntax `str) (view : Bool) (params : Array (Syntax × Term)) (ret : Ident) :
+    the account has code.
+
+    Of an answer of several values, or of one that is no word, each word is
+    decoded at once, and a struct, an array and `bytes` are a `ReplyPlace`. A
+    `view` method with such an answer is a `Tx`: a `Query` reads one word. -/
+private def stub (ns : Ident) (sig : TSyntax `str) (view : Bool) (params : Array (Syntax × Term)) (rets : Array Term) :
     CommandElabM Unit := do
+  let ret : Ident := ⟨rets[0]!.raw⟩
+  let single := rets.size == 1 && ret.raw.isIdent
+  let named ← liftCoreM <| try some <$> realizeGlobalConstNoOverload ret catch _ => pure none
+  let env ← getEnv
+  if let some r := named.filter fun n => single && (records.getState env).any (·.1 == n) then
+    throwErrorAt ret "declare {r} with abi_struct! to have it as an answer: struct! is for storage"
+  let placed := !single || ret.getId == `CallBytes || named.any fun n => (structs.getState env).any (·.1 == n)
+  -- The types of an answer that is read by its places, and what gives each value.
+  let answers ← if !placed then pure #[] else rets.mapM fun t => do
+    let (sol,abi,read,type) ← memberOf t
+    return (sol,abi,← repliedAs abi read type)
+  let query := view && !placed
   let own := #[mkIdent `callee,mkIdent `ok,mkIdent `fail]
   let mut names : Array Ident := #[]
   let mut kinds : Array Term := #[]
@@ -400,7 +428,7 @@ private def stub (ns : Ident) (sig : TSyntax `str) (view : Bool) (params : Array
   for (x,type) in params do
     let x ← paramName x (own ++ names)
     if let some (sol,kind,l) ← tailOf? x type then
-      if view && l.loops then throwErrorAt type "a view method takes no array with an address or a narrow number: a Query has no loop to test them"
+      if query && l.loops then throwErrorAt type "a view method takes no array with an address or a narrow number: a Query has no loop to test them"
       tails := tails.push (sol,x,l.first)
       parts := parts ++ l.parts
       types := types.push sol
@@ -413,18 +441,14 @@ private def stub (ns : Ident) (sig : TSyntax `str) (view : Bool) (params : Array
       parts := parts ++ (← ws.mapM fun w => `(Arg.word $w))
       bounds := bounds ++ fit
     names := names.push x
-  let named ← liftCoreM <| try some <$> realizeGlobalConstNoOverload ret catch _ => pure none
-  let env ← getEnv
-  if let some r := named.filter fun n => (structs.getState env).any (·.1 == n) || (records.getState env).any (·.1 == n) then
-    throwErrorAt ret "a method answers with one word or with Unit, not with {r}"
-  let out ← match ret.getId with
+  let out ← if placed then pure none else match ret.getId with
     | `Unit => pure none
     | `Bytes4 => pure (some ⟨"bytes4","bytes32",4,[],none⟩)
     | _ => some <$> field ret
   let text := sig.getString
   let name := (text.takeWhile (· != '(')).toString
   let inputs := name ++ "(" ++ String.intercalate "," types.toList ++ ")"
-  let whole := inputs ++ "(" ++ ((out.map (·.sol)).getD "") ++ ")"
+  let whole := inputs ++ "(" ++ ((out.map (·.sol)).getD (String.intercalate "," (answers.map (·.1)).toList)) ++ ")"
   if name.isEmpty || text != whole then
     throwErrorAt sig "the parameters and the answer are those of {whole}, not of {text}"
   let method := mkIdentFrom sig (ns.getId ++ .mkSimple name)
@@ -434,7 +458,7 @@ private def stub (ns : Ident) (sig : TSyntax `str) (view : Bool) (params : Array
   -- For the check in Rust, which hashes the text again.
   elabCommand (← `(abbrev $(mkIdent (method.getId ++ `signature)) : String := $(quote inputs)))
   let sel := mkIdent (`_root_ ++ (← liftCoreM <| realizeGlobalConstNoOverloadWithInfo selector))
-  let kind ← match out with
+  let kind ← if let some (_,_,last,_) := answers.back? then answers.pop.foldrM (fun (_,_,t,_) (all : Term) => `($t × $all)) last else match out with
     | none => `(Unit)
     | some f => leafType f.leaf
   -- The same steps in `Query` and in `Tx`.
@@ -444,7 +468,7 @@ private def stub (ns : Ident) (sig : TSyntax `str) (view : Bool) (params : Array
     let mut body ← if view then
         `($(step query ``Query.static ``static) ($(mkIdent `callee)).val (W - 2) input >>= fun r => $go)
       else `(gas >>= fun left => call ($(mkIdent `callee)).val 0 left input >>= fun r => $go)
-    if out.isNone then
+    if out.isNone && !placed then
       body ← `($(step query ``Query.codeSize ``codeSize) ($(mkIdent `callee)).val >>= fun size =>
         Core.req (decide (size ≠ 0)) [] >>= fun _ => $body)
     -- One `bytes` at the end of a call is `Tx.forward`, which `forward_eq` says is the same.
@@ -454,13 +478,20 @@ private def stub (ns : Ident) (sig : TSyntax `str) (view : Bool) (params : Array
       else do tails.foldrM (fun (_,_,first) body => first body) (← `((fun input => $body) (bytesOf 4 $sel ++ encoded [$parts,*])))
     bounds.foldrM (fun b (body : Term) => `(Core.req $b [] >>= fun _ => $body)) body
   let answer (query : Bool) (data : Term) : CommandElabM Term := do
+    if placed then
+      let xs := (Array.range answers.size).map fun k => mkIdent (.mkSimple s!"value{k}")
+      let mut body ← `(pure ($(xs[0]!),$(xs[1:].toArray),*))
+      if xs.size == 1 then body ← `(pure $(xs[0]!))
+      for k in (List.range answers.size).reverse do
+        body ← `($(← answers[k]!.2.2.2 (← `(ReplyPlace.member whole $(quote k)))) >>= fun $(xs[k]!) => $body)
+      return ← `(ReplyPlace.answer (ts := [$(answers.map (·.2.1)),*]) $data >>= fun whole => $body)
     let some f := out | `(pure ())
     let w := mkIdent `w
     `($(step query ``Query.replySize ``replySize) $data >>= fun size => Core.req (decide (32 ≤ size)) [] >>= fun _ =>
       $(step query ``Query.replyWord ``replyWord) $data 0 >>= fun $w => $(← decoded f.sol w))
   let callee := mkIdent `callee
-  let direct ← sent view (← `($(step view ``Query.succeed ``succeed) r >>= fun _ => $(← answer view (← `(r.2)))))
-  let result ← if view then `(Query $kind) else `(Tx $kind)
+  let direct ← sent query (← `($(step query ``Query.succeed ``succeed) r >>= fun _ => $(← answer query (← `(r.2)))))
+  let result ← if query then `(Query $kind) else `(Tx $kind)
   elabCommand (← `(def $method ($callee : Address) $[($names : $kinds)]* : $result := $direct))
   expose method
   let tried := mkIdent (method.getId ++ `tryCall)
@@ -476,11 +507,13 @@ private def stub (ns : Ident) (sig : TSyntax `str) (view : Bool) (params : Array
     parameters and its answer: `"balanceOf(address)(uint256)" view (who :
     Address) : U256`. The selector is computed. `CallBytes`, a
     `CallArray` and an `abi_struct!` with one of these send what lies in the
-    calldata on, and `Unit` is no answer. -/
-elab "interface! " ns:ident " {" methods:(str (&" view")? ("(" (ident <|> &"from" <|> &"to") " : " term ")")* " : " ident)* "}" : command => do
+    calldata on, and `Unit` is no answer. Several values are `A × B`, where
+    an array stands in parentheses. -/
+elab "interface! " ns:ident " {" methods:(str (&" view")? ("(" (ident <|> &"from" <|> &"to") " : " term ")")* " : " sepBy1(ident <|> ("(" term ")")," × "))* "}" : command => do
   for m in methods do
     let params := m.raw[2].getArgs.map fun p => (p[1],(⟨p[3]⟩ : Term))
-    stub ns ⟨m.raw[0]⟩ (!m.raw[1].isNone) params ⟨m.raw[4]⟩
+    let rets := m.raw[4].getSepArgs.map fun r => (⟨if r.isIdent then r else r[1]⟩ : Term)
+    stub ns ⟨m.raw[0]⟩ (!m.raw[1].isNone) params rets
 
 -- A single dynamic string has a fixed offset, byte length and padded body.
 elab "abiString! " s:str : term => do

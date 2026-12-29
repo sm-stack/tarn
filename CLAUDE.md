@@ -311,7 +311,8 @@ The default runtime is `out/Witness.hex`.
    `CallArray.item` for arrays), `Field` (what a getter or a setter of a
    declared field does, and where an element of a `Vector` lies) and `External`.
    A source with a struct that has a list, `bytes` or a struct in it also uses
-   `Place`: where such a value lies in the calldata and what reads its parts.
+   `Place`: where such a value lies in the calldata and what reads its parts. So
+   does one that calls a method whose answer is no word, for `ReplyPlace`.
    A source that uses `Tarn.Tx.Std` also reads those of its modules that it
    calls. A source that compares two `Address` also uses the `DecidableEq` of
    `Schema`, and one with `+`, `-`, `*`, `/` or `%` the `May` operators of
@@ -576,7 +577,7 @@ two close. They hold for every change to what a contract can be written with:
    | File under `formal/Tarn/` | Lines at most |
    | --- | ---: |
    | `Tx/Schema.lean` | 237 |
-   | `Tx/Interface.lean` | 496 |
+   | `Tx/Interface.lean` | 529 |
    | `Tx/Dispatch.lean` | 299 |
    | `Surface/StdDo.lean` | 345 |
    | `Surface/Forward.lean` | 140 |
@@ -596,7 +597,10 @@ two close. They hold for every change to what a contract can be written with:
    or `bytes`, or has one inside, reverts so for a length of 2^64 or more, before
    the method runs or where it reads the one inside. An event or a call with an
    array reverts so for a length of 2^59 or more and for a word of an element
-   or of a struct that is no value of its type. The table of tx_dispatch shows the
+   or of a struct that is no value of its type. An answer with several values, or
+   with one that is no word, reverts so right after the call if it is too short or
+   if a word among the values is none of its type. What a list, a struct or `bytes`
+   in it asks is where the source reads it. The table of tx_dispatch shows the
    tests of a parameter and a result, and `tarn audit --expanded` all of them.
 
 ### Checking in the Kernel

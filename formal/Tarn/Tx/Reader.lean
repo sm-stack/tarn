@@ -4,6 +4,7 @@ import Tarn.Tx.SignedLink
 import Tarn.Tx.Immutable
 import Tarn.Tx.Turns
 import Tarn.Tx.Written
+import Tarn.Tx.Place
 import Tarn.Tx.Joining
 import Tarn.Tx.Export
 import Tarn.Tx.Parts
@@ -3132,6 +3133,11 @@ private def settled (e : Expr) : Simp.SimpM (Option (Expr × Expr × Bool)) := d
   let rest := mkLambda n .default u (b.instantiate1 (get (.bvar 0)))
   return some (← mkAppM ``Bind.bind #[word,rest],h,type == u)
 
+/-- What reads a place in a reply. Each is made of the actions of `Calls`. -/
+private def replied : Array Name := #[``dynamic,``dynamic.any,``memberType,``ReplyPlace.answer,``ReplyPlace.pointer,``ReplyPlace.elements,
+  ``ReplyPlace.part,``ReplyPlace.member,``ReplyPlace.item,``ReplyPlace.uint256,``ReplyPlace.bytes32,``ReplyPlace.address,``ReplyPlace.bool,
+  ``ReplyPlace.uint,``ReplyPlace.int,``ReplyPlace.wordAt]
+
 /-- Normalize typed actions before reification. External tables supply the
     decoder equations in addition to the common source rules. The table is
     normalized with its `handlers` closed. A rule in `first` goes before one
@@ -3184,7 +3190,7 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
         ``List.cons_append,``List.nil_append,``List.length_cons,``List.length_nil,
         ``Tx.bind_assoc,``Tx.pure_bind,``eq_self,``ite_true,``ite_false,``Bool.false_eq_true] do
       rules ← rules.addConst n
-    for n in (accessors.getState (← getEnv)) ++ decls ++
+    for n in (accessors.getState (← getEnv)) ++ decls ++ replied ++
         #[``Tx.tryCall,``Tx.tryCreate,``Tx.forward,``Link.product,``Link.quotient,``Link.remainder,``CallArray.item,``CallArray.slice,``CallArray.wordAt,``Element.read,``instElementU256,``instElementBytes32,``instElementAddress,``signExtend] ++ casts do
       rules ← rules.addDeclToUnfold n
     let config : Simp.Config := {maxSteps := 1000000}

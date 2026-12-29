@@ -370,8 +370,20 @@ example (desk : Address) (id : Bytes32) : IDesk.price desk id = (do
 /-- error: two parameters are called callee -/
 #guard_msgs in interface! ICallee { "f(address)()" (callee : Address) : Unit }
 
-/-- error: a method answers with one word or with Unit, not with Frontend.Order -/
-#guard_msgs in interface! IStruct { "f()((address,uint256,bytes32,bool))" : Order }
+/-- error: the parameters and the answer are those of f()((address,uint256,bytes32,bool)), not of f()(uint256) -/
+#guard_msgs in interface! IStruct { "f()(uint256)" : Order }
+
+/-! ### A place in a reply that another call replaced -/
+
+interface! IShelf { "order(uint256)((address,uint256,bytes32,bool))" view (id : U256) : Order }
+
+@[external "stale(address)(uint256)"]
+def stale (shelf : Address) : Tx U256 := do
+  let first ← IShelf.order shelf ⟨1,by decide⟩
+  let _ ← IShelf.order shelf ⟨2,by decide⟩
+  Order.amount.ofReply first
+/-- error: a reply is read after another call replaced it -/
+#guard_msgs in tx_dispatch stales [stale]
 
 /-! ### A struct in a call that Solidity encodes -/
 
