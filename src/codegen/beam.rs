@@ -192,7 +192,7 @@ fn evict(
 }
 
 /// Estimated future cost of what is on the stack: copies nothing will read.
-pub(super) fn debt(stack: &[u32], need: &[u32], soon: &[u32]) -> u32 {
+pub(super) fn debt(stack: &[u32], need: &[u32], soon: &[u32], idle: bool) -> u32 {
     let mut debt = 0;
     // Scan short stacks in place. Keep deep stacks linear in their length.
     let mut left = FxHashMap::default();
@@ -207,7 +207,7 @@ pub(super) fn debt(stack: &[u32], need: &[u32], soon: &[u32]) -> u32 {
             *remaining = remaining.saturating_sub(1);
             dead
         };
-        if dead { debt += if depth == 0 { 2 } else { 5 }; }
+        if dead { debt += if idle { 0 } else if depth == 0 { 2 } else { 5 }; }
     }
     for &v in soon {
         if stack.contains(&v) && !stack.iter().rev().take(16).any(|&s| s == v) {
@@ -756,7 +756,7 @@ fn run_past(
             .into_values()
             .map(|s| {
                 let moves = next.map_or(0, |op| next_move(&s.stack, op, need, &s.mem));
-                (s.cost + debt(&s.stack, need, &soon) + moves, s)
+                (s.cost + debt(&s.stack, need, &soon, opt.idle) + moves, s)
             })
             .collect();
         ranked.sort_by(|a, b| {

@@ -50,9 +50,9 @@ impl Schedule {
     pub fn options(&self, initial: &Options, asked: &Options) -> Option<Options> {
         match self {
             Self::Original => None,
-            Self::One { pass, form, trim } if *form < 2 * codegen::EITHER =>
+            Self::One { pass, form, trim } if *form < 2 * codegen::IDLE =>
                 Some(Options { shapes: false, trim: *trim, ..codegen::form(&pass.options(initial, asked), *form) }),
-            Self::Arms { pass, pressure, bare, sink, trim, forms } if forms.iter().all(|&f| f < 2 * codegen::EITHER) =>
+            Self::Arms { pass, pressure, bare, sink, trim, forms } if forms.iter().all(|&f| f < 2 * codegen::IDLE) =>
                 Some(Options { pressure: *pressure, bare: *bare, sink: *sink, shapes: false, trim: *trim,
                     arm_forms: forms.as_slice().try_into().ok()?, ..pass.options(initial, asked) }),
             _ => None,
@@ -132,5 +132,26 @@ mod tests {
             }).collect();
             assert_eq!(prices, [(200, 0), (1530, 0), (1530, 17)]);
         }
+    }
+
+    #[test]
+    fn the_last_round_is_replayed_as_it_was_kept() {
+        // Arrange: constants below the forks, and an arm that leaves dead words.
+        let initial = Options::default();
+        let form = codegen::EITHER + codegen::IDLE + codegen::DROPS + 1;
+        let mut opt = Options { sink: true, trim: true, ..initial };
+        opt.arm_forms[1] = form;
+        WRITE.set(Some(Table::new()));
+        let kept = Kept { winner: Schedule::arms(&opt), gas: None, early: Some(Schedule::one(&initial, form, true)) };
+        WRITE.set(None);
+
+        // Act
+        let read: Kept = serde_json::from_slice(&serde_json::to_vec(&kept).unwrap()).unwrap();
+        let late = read.winner.options(&initial, &initial).unwrap();
+        let early = read.early.unwrap().options(&initial, &initial).unwrap();
+
+        // Assert
+        assert!(late.sink && late.trim && late.arm_forms == opt.arm_forms);
+        assert!(early.idle && early.either && !early.sink);
     }
 }

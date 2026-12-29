@@ -1,6 +1,6 @@
 use super::*;
 use super::{variants::focus_loops, peephole::pad_step};
-use crate::codegen::{ARMS, DROPS};
+use crate::codegen::{ARMS, DROPS, EITHER, IDLE};
 
 #[test]
 fn direct_turns_require_boolean_counts() {
@@ -4351,4 +4351,46 @@ fn a_wide_constant_is_pushed_below_the_forks_that_lead_to_its_readers() {
         assert_eq!(pushes(&given, k).1, pushes(&free, k).1);
         assert!(called(&sunk, k as usize).0 < called(&given, k as usize).0);
     }
+}
+
+#[test]
+fn a_method_leaves_the_number_it_was_asked_by_where_it_lies() {
+    // Arrange: two methods that do not read the number, after a dispatch that
+    // keeps it for the next test.
+    let mut text = vec!["W 0".to_string(), "effect Return - 0".into()];
+    let mut line = |new: String| { text.push(new); text.len() - 1 };
+    let mut rest = 1;
+    for k in [2, 1] {
+        let word = line(format!("W {}", 32 * k));
+        let mut value = line(format!("wmul {word} {word}"));
+        for _ in 0..3 {
+            let sum = line(format!("wadd {value} {word}"));
+            value = line(format!("wmul {sum} {value}"));
+        }
+        let store = line(format!("effect SStore - {word} {value}"));
+        let end = line(format!("effect Return {store} {value}"));
+        let id = line(format!("U {k}"));
+        let asked = line(format!("E 0 {id}"));
+        rest = line(format!("effect Select - {asked} {end} {rest}"));
+    }
+    line(format!("O {rest}"));
+    let (low, words) = lowered_with_stops(&(text.join("\n") + "\n"), true);
+    let lay = |form| {
+        // One stack is kept, as if a long method had crowded out the others.
+        let options = Options { beam: 1, arm_forms: [form; ARMS], ..Options::default() };
+        emit_structured(&low, &words.places, &options, 0).unwrap()
+    };
+
+    // Act
+    let (given, idle) = (lay(EITHER), lay(EITHER + IDLE));
+
+    // Assert
+    let popped = |built: &Structured| built.methods[0].entry.map(|at| built.code[at + 1] == 0x50);
+    assert_eq!((popped(&given), popped(&idle)), (Some(true), Some(false)));
+    let run = |built: &Structured| {
+        let input = [1u64, 7, 9].map(|w| U256::from(w).to_be_bytes::<32>()).concat();
+        evmrun::World::new(&built.linked()).call(&input)
+    };
+    let (before, after) = (run(&given), run(&idle));
+    assert_eq!((before.output, before.gas), (after.output, after.gas + 2));
 }

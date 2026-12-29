@@ -152,6 +152,10 @@ storage or without. Each of these is one more schedule beside those that were
 there, and a mix of them is taken only where no way that returns gets dearer
 (`improves_ways`).
 
+- **A dead word stays** (`Options::idle`). The search ranks a stack by what it
+  takes to drop its dead words, and so pops the selector at the start of a method
+  that does not read it. No frame that ends has to drop one. The two schedules
+  with `IDLE` leave that price out.
 - **A constant below the forks** (`Options::sink`,
   [sink.rs](../../src/codegen/structured/sink.rs)). A wide constant that is read
   twice lies on the stack. Pushed at the entry it costs every call 3 gas. Here it
@@ -161,8 +165,8 @@ there, and a mix of them is taken only where no way that returns gets dearer
   PUSH32 save 600 at most. So a constant with readers on both sides of the first
   fork stays at the entry.
 
-The last one is tried after the others (`Round::Late`), from the best mix without
-it, so its bytes buy no way that is dearer than there. A copy of the graph is
+The last two are tried after the others (`Round::Late`), from the best mix without
+them, so their bytes buy no way that is dearer than there. A copy of the graph is
 chosen by its frame before that round (`Structured::early`). A way that gets
 cheaper in one copy alone would else refuse the other one, which is better on the
 rest.

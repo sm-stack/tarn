@@ -1034,7 +1034,7 @@ enum Round {
     Own,
     /// With `EITHER`.
     Either,
-    /// With the constants below the forks.
+    /// With `IDLE`, and with the constants below the forks.
     Late,
 }
 
@@ -1074,7 +1074,7 @@ fn each_method(analysis: &codegen::Analysis, words: &tarn::words::Words, built: 
         let forms: Vec<u8> = match round {
             Round::Own => (0..codegen::LOOPING).collect(),
             Round::Either => (0..codegen::LOOPING).chain((0..codegen::LOOPING).map(|form| form + codegen::EITHER)).collect(),
-            Round::Late => Vec::new(),
+            Round::Late => vec![codegen::EITHER + codegen::IDLE],
         };
         let trials: Vec<_> = forms.iter().map(|&form| codegen::Options { shapes: false, trim: either, ..codegen::form(opt, form) }).collect();
         for (form, new) in forms.into_iter().zip(analysis.uniform(&words.places, &trials, base)) {
@@ -1094,7 +1094,9 @@ fn each_method(analysis: &codegen::Analysis, words: &tarn::words::Words, built: 
     let widest: Vec<bool> = built.methods.iter().map(|m| !m.turns.is_empty() || m.size <= SMALL_ARM).collect();
     let constants = codegen::keeps_constants(low);
     let dispatches = [(true, false, false, "pressure"), (false, false, false, "plain"), (true, true, false, "bare pressure"), (false, true, false, "bare plain"), (true, false, true, "sunk pressure"), (false, false, true, "sunk plain")];
-    for (pressure, bare, sink, dispatch) in dispatches.into_iter().filter(|dispatch| dispatch.2 == late) {
+    let rounds = [false, true].into_iter().filter(|&idle| late || !idle).flat_map(|idle| dispatches.map(|dispatch| (idle, dispatch)))
+        .filter(|&(idle, (_, _, sink, _))| idle || sink == late);
+    for (idle, (pressure, bare, sink, dispatch)) in rounds {
         // Constants go below the forks after the dispatch that is best without,
         // and with every form: one arm that gets dearer there refuses them all.
         if sink && !(constants && laid.kept.is_none_or(|kept| kept.0 == pressure)) { continue; }
@@ -1107,7 +1109,7 @@ fn each_method(analysis: &codegen::Analysis, words: &tarn::words::Words, built: 
         let of = |k: usize, form: u8| if form % codegen::DROPS == codegen::WIDEST && !widest.get(k).is_some_and(|&has| has) { 0 } else { form };
         let kind = (pressure, bare, sink, either);
         let known = laid.all.iter().position(|(known, _)| *known == kind).unwrap_or_else(|| {
-            let more = forms.iter().map(|form| form + codegen::EITHER).filter(|_| either);
+            let more = forms.iter().map(|form| form + codegen::EITHER).chain([0, 6 - own].map(|form| form + codegen::EITHER + codegen::IDLE)).filter(|_| either);
             let forms: Vec<_> = forms.iter().copied().chain(more).collect();
             let trials: Vec<_> = forms.iter().map(|&form| trial(std::array::from_fn(|k| of(k, form)))).collect();
             let built = analysis.uniform(&words.places, &trials, base);
@@ -1122,7 +1124,7 @@ fn each_method(analysis: &codegen::Analysis, words: &tarn::words::Words, built: 
             let mut mixed = [0u8; codegen::ARMS];
             for (k, form) in mixed.iter_mut().enumerate() {
                 let (Some(kept), Some(first)) = (built.methods.get(k), laid.methods.get(k)) else { break };
-                let fair = all.iter().filter(|(form, ..)| of(k, *form) == *form).filter_map(|(form, new, _)| new.methods.get(k).filter(|m| m.allowed(kept, first, &objective)).map(|m| {
+                let fair = all.iter().filter(|(form, ..)| of(k, *form) == *form && (idle || form & codegen::IDLE == 0)).filter_map(|(form, new, _)| new.methods.get(k).filter(|m| m.allowed(kept, first, &objective)).map(|m| {
                     let gas = m.expected(&objective).1;
                     let price = objective.total(m.size, calls, gas);
                     (if thrift { price } else { gas }, price, *form)

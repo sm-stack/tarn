@@ -560,7 +560,7 @@ impl<'a> Emitter<'a> {
                 }
             }
         }
-        let owed = |s: &State| if self.settles { crate::codegen::beam::debt(&s.stack, need, &[]) } else { 0 };
+        let owed = |s: &State| if self.settles { crate::codegen::beam::debt(&s.stack, need, &[], false) } else { 0 };
         let best = beam.iter().min_by_key(|s| s.cost + owed(s)).ok_or_else(|| LayoutError::StackDepth("empty segment schedule".into()))?;
         if base < self.opt.kept_from {
             for &(v, slot) in &best.mem {

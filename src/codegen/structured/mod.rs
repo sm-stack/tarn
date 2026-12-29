@@ -1169,8 +1169,8 @@ struct Emitter<'a> {
     methods: Vec<Method>,
     /// See `Structured::whole`.
     whole: Method,
-    /// What `Options::arm_forms` names: each form, and each with `EITHER`.
-    forms: &'a [Options; 2 * crate::codegen::FORMS],
+    /// What `Options::arm_forms` names: each form, and each with `EITHER` and `IDLE`.
+    forms: &'a [Options; 4 * crate::codegen::FORMS],
     /// The regions the dispatch has come to, and how many arms it has left.
     spine: (Vec<usize>, usize),
     /// The operations whose word must be nonzero, each with the data to revert
