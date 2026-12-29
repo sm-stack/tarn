@@ -1,0 +1,11 @@
+kind = "tx"
+name = "split"
+entry = "Split.dispatch"
+constructor = "Split.create"
+immutables = 1
+
+# The method that reads a table is called least, and stays in the router.
+[weights]
+letter = 1
+mix = 2
+fold = 3

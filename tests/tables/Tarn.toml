@@ -1,0 +1,5 @@
+kind = "tx"
+name = "tables"
+entry = "Tables.dispatch"
+constructor = "Tables.create"
+immutables = 1

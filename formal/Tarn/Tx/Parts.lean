@@ -358,7 +358,7 @@ def Front.leads (g : Nodes) (w : Witness) (code : List Nat) (base : Nat) (go : C
 def Grow.leads (g : Nodes) (w : Witness) (code : List Nat) (base : Nat) (o : Way) :
     Grow → (List Nat → Stop → Nat → CState → Option Spot) → Option (Nat × Nat) → List Nat → Stop → CState → Option Spot
   | .done size,fin,_,fs,stop,s => (o.go s).bind (fin fs stop size)
-  | .read q j p,fin,up,fs,stop,s => ((o.go s).bind fun t => loadB g w stop code t q j).bind
+  | .read q j p,fin,up,fs,stop,s => ((o.go s).bind fun t => loadB g w stop code base fs t q j).bind
       (leads g w code base o p fin up (kept g [j] fs) stop)
   | .look q j p,fin,up,fs,stop,s => ((o.go s).bind fun t => lookB g w stop code t q j).bind
       (leads g w code base o p fin up (kept g [j] fs) stop)
@@ -402,7 +402,7 @@ def strides (goal : Option CState) (yes : Bool) : Flow → List Nat → CState �
       cond yes
         (cond (checkFrom arms g w l code b (learn (bare g) 16 false i fs) x.2 goal) (some (learn (bare g) 16 true i fs,x.1)) none)
         (cond (checkFrom arms g w l code a (learn (bare g) 16 true i fs) x.1 goal) (some (learn (bare g) 16 false i fs,x.2)) none)).toList
-  | .read q j _,fs,s => (((l.next w code s).bind fun t => load g w code t q j).map fun t =>
+  | .read q j _,fs,s => (((l.next w code s).bind fun t => reads g w code t fs q j).map fun t =>
       (cond q.narrow (address (bare g) j (kept g [j] fs)) (kept g [j] fs),t)).toList
   | .write temp x y _,fs,s => (((l.next w code s).bind fun t => store g w code t temp x y).map fun t => (fs,t)).toList
   | .log d ts _,fs,s => (((l.next w code s).bind fun t => record g w code t d ts).map fun t => (fs,t)).toList

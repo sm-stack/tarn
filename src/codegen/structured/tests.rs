@@ -4078,3 +4078,28 @@ fn instructions(code: &[u8]) -> Vec<(usize, u8)> {
     }
     ops
 }
+
+#[test]
+fn tables_lie_whole_between_the_code_and_what_follows_it() {
+    // Arrange: a word after the image is read as well as a table that ends in
+    // zeros and one of bytes, which two reads share.
+    let (low, words) = lowered_with_stops("W 0\nW 32\neffect CodeArg(0) -\neffect Data(500,0,3000,0,0) 2 0\n\
+        effect Data(65,66,67,0) 3 1\neffect Data(65,66,67,0) 4 0\neffect Return 5 2 3 4 5\nO 6\n", true);
+    let image: Vec<u8> = (1..=35).collect();
+    let options = Options { image: image.len(), ..Options::default() };
+    let arg = U256::MAX - U256::from(5);
+
+    // Act
+    let code = emit_structured(&low, &words.places, &options, 0).unwrap().linked();
+    let whole = [&code[..], &image, &arg.to_be_bytes::<32>()].concat();
+
+    // Assert
+    let tables = [&[1, 0xf4, 0, 0, 0x0b, 0xb8, 0, 0, 0, 0][..], &[65, 66, 67, 0]].concat();
+    assert!(code.ends_with(&tables), "{code:?}");
+    for (i, j, want) in [(0u64, 3u64, [500u64, 0, 65]), (2, 1, [3000, 66, 67]), (3, 0, [0, 65, 0])] {
+        let input = [i, j].map(|w| U256::from(w).to_be_bytes::<32>()).concat();
+        let out = evmrun::World::new(&whole).transact(Default::default(), U256::ZERO, &input).0;
+        let [a, b, c] = want.map(|w| U256::from(w).to_be_bytes::<32>());
+        assert_eq!(out.output().unwrap().as_ref(), [arg.to_be_bytes::<32>(), a, b, c].concat());
+    }
+}

@@ -23,12 +23,22 @@ structure Known where
   stays : Option String
 deriving Inhabited, Repr
 
+/-- Whether a buffer that is written reads a table. -/
+private def Grow.tables : Grow → Bool
+  | .read (.data ..) _ _ => true
+  | .fork _ a b | .loop _ _ _ a b => tables a || tables b
+  | .built _ _ _ b _ _ p => tables b || tables p
+  | .require _ _ p | .read _ _ p | .look _ _ p | .put _ _ p | .under _ _ p | .bytes _ _ _ _ p | .raw _ _ _ p | .part _ _ _ _ p
+  | .reply _ _ _ _ p | .clear _ p | .take _ _ _ p => tables p
+  | .done _ | .next _ _ | .leave _ _ | .relay _ => false
+
 /-- Why no facet can have this arm. -/
 def staysFor (p : Flow) : Option String :=
   let q := p.swap fun _ _ q => q
   if !p.hands true then some "it goes on after its end"
   else if !p.tame then some (if (ends p) then "it can end in SELFDESTRUCT" else "it can return a reply of any length")
   else if !q.free then some "it reads what follows the router's code"
+  else if tables p then some "it reads a table of constants, which lies in the router's code"
   else none
 where
   ends : Flow → Bool
@@ -38,6 +48,15 @@ where
     | .built _ _ _ _ _ p => ends p
     | .read _ _ p | .write _ _ _ p | .log _ _ p | .method p | .arg _ _ p | .recover _ _ p | .ask _ _ _ p | .look _ _ p
     | .code _ _ _ p | .create _ _ _ _ p | .reply _ _ p | .alias _ _ p | .require _ _ p => ends p
+    | _ => false
+  -- `EVM.marks` takes no CODECOPY: a facet's code is proved before its stub is in it.
+  tables : Flow → Bool
+    | .read (.data ..) _ _ => true
+    | .branch _ a b p => tables a || tables b || tables p
+    | .choose _ a b | .loop _ a b => tables a || tables b
+    | .built _ _ b _ _ p => Grow.tables b || tables p
+    | .read _ _ p | .write _ _ _ p | .log _ _ p | .method p | .arg _ _ p | .recover _ _ p | .ask _ _ _ p | .look _ _ p
+    | .code _ _ _ p | .create _ _ _ _ p | .reply _ _ p | .alias _ _ p | .require _ _ p => tables p
     | _ => false
 
 /-- The parts of an entry's table. -/

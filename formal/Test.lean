@@ -25,6 +25,7 @@ import Test.SurfaceSafetyTest
 import Test.SwarTest
 import Test.TxTest
 import Test.Tx.Arms
+import Test.Tx.Bits
 import Test.Tx.Buffer
 import Test.Tx.Bundle
 import Test.Tx.Split
@@ -32,6 +33,7 @@ import Test.Tx.Cfg
 import Test.Tx.Chain
 import Test.Tx.Claims
 import Test.Tx.Conditions
+import Test.Tx.Data
 import Test.Tx.Frontend
 import Test.Tx.Heads
 import Test.Tx.Interface

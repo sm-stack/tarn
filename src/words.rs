@@ -589,7 +589,7 @@ fn nodes(low: &Lowered, size: u32, numbers: &Numbers, regions: bool, again: bool
             LOp::Mod(a) => format!("wmod {} {size}", n(a)),
             LOp::Neg(a) => format!("wsub {size} {}", n(a)),
             LOp::Ite(c, x, y) | LOp::Select(c, x, y) | LOp::Sel(c, x, y) => format!("T {} {} {}", n(c), n(x), n(y)),
-            LOp::Effect(op, xs, prev) => format!("effect {op:?} {} {}",
+            LOp::Effect(op, xs, prev) => format!("effect {} {} {}", op.line(&low.tables),
                 prev.map_or("-".into(), |i| n(i).to_string()),
                 xs.words().iter().map(|&x| n(x).to_string()).collect::<Vec<_>>().join(" ")),
             LOp::HashOf(parts) | LOp::HashPair(parts, ..) => {

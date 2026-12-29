@@ -107,7 +107,8 @@ with its kind and the form of its input, a creation with its salt or none
 and the form of its initcode, a question about one word with
 its kind, reads of a reply, a blob's hash, a copy of words of an account's
 code followed by a bind for each word, a word of arithmetic that what
-follows names, and bytes that are hashed, logged or sent. -/
+follows names, bytes that are hashed, logged or sent, and an entry of a
+table of constants. -/
 def argCount := 8
 def recoverCount := 9
 def readCount := 10
@@ -132,6 +133,8 @@ def namedCount := 20
     words, and the operands of each piece: a word or a length, for the
     calldata where it starts too, and for a list none. -/
 def bytesCount := 21
+/-- The index, then every entry. -/
+def tableCount := 22
 
 private def codeRead (op : Effect) (xs : List E) : Option Nat :=
   match op,xs with
@@ -215,13 +218,16 @@ rules compare them by their numbers. -/
 
 private def node (x : Kernel.Node) : Emit Nat := do appendLine x (← liftM (exportKernelNode x))
 
-/-- How far from 0 on the hashes write that the lines from `since` on need. -/
+/-- How far from 0 on the hashes write, and the reads of tables, that the lines
+    from `since` on need. -/
 private def scratch (nodes : Array Kernel.Node) (lines : Array String) (since : Nat) : Nat := Id.run do
   let mut todo := (List.range (nodes.size - since)).map (· + since)
-  for i in [since:nodes.size] do
-    if let "effect"::_::_::xs := (lines.getD i "").splitOn " " then todo := xs.filterMap (·.toNat?) ++ todo
-  let mut seen : Array Bool := Array.replicate nodes.size false
   let mut most := 0
+  for i in [since:nodes.size] do
+    if let "effect"::op::_::xs := (lines.getD i "").splitOn " " then
+      todo := xs.filterMap (·.toNat?) ++ todo
+      if op.startsWith "Data(" then most := max most 32
+  let mut seen : Array Bool := Array.replicate nodes.size false
   for _ in [0:nodes.size + 1] do
     let mut more := []
     for i in todo do
@@ -476,6 +482,13 @@ private partial def graph (stays : Nat → Bool) (done : Exit) (ctx : Trie Nat) 
     if let some x := pureRead op xs then
       let j ← scalar ctx x
       return ← graph stays done (ctx.put (i+1) i j) rest
+    if let (.log,.num n :: at_ :: entries) := (op,xs) then
+      if n == tableCount then
+        let entries ← entries.mapM fun | .num x => pure x | _ => throw "a table has an entry that is no number"
+        let k ← scalar ctx at_
+        let j ← effect (dataName entries) [k]
+        let (r,p) ← graph stays done (ctx.put (i+1) i j) rest
+        return (r,.read (.data entries k) j p)
     if let (.log,.num n :: .num kind :: .num ops :: .num typed :: .num words :: .num count :: xs) := (op,xs) then
       if n == bytesCount then
         let parts ← (xs.take count).mapM fun | .num p => pure p | _ => throw "bytes have a shape"

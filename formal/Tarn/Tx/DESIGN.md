@@ -754,7 +754,8 @@ proof costs the same for any runtime size. [Copy](Copy.lean) has two rules.
 `arg` accepts exactly PUSH1 32, PUSH2 offset, PUSH0, CODECOPY, PUSH0, MLOAD
 at the offset of argument `i` past the image. `installs` accepts the copy of
 the whole image to memory 0 and the RETURN of it with the words stored after
-it. No other CODECOPY passes in an ordered entry.
+it. The one other CODECOPY of a constructor is that of
+[a table](#tables-of-constants).
 
 The model returns `pure` words for a multiple of 32 bytes and `raw` bytes
 otherwise. `returnedBytes` in [ImageDef](ImageDef.lean) reads both, and `returned_deploy`
@@ -800,6 +801,61 @@ into the word the constructor returned.
 `tarn build` requires this form exactly when the manifest has `immutables`.
 `tarn audit` takes the runtime alone, or a deployed code whose last `32*n`
 bytes it prints as words. It cannot tell whether they are the intended ones.
+
+### Tables of constants
+
+`table!` of [Surface/Table](../Surface/Table.lean) and `Core.tableGet` are those of a
+stateless contract. The contract imports `Tarn.Surface.Table`:
+
+```lean
+table! alphabet : Array Nat :=
+  ("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/".toList.map Char.toNat).toArray
+
+@[external "letter(uint256)(uint256)"]
+def letter (x : U256) : Tx U256 := do
+  return .ofNat (← Core.tableGet alphabet (x &&& 63).val)
+```
+
+An index past the end is a Panic(0x32), as in the source. The reader proves the
+test away where the index is masked by less than the length (`mask_lt`), and one
+that is known is no read. The theorem names the table of the source, and nothing
+is assumed of an account: the entries are bytes of the code that it is about.
+
+A table lies once behind the code, before the image and the words of
+`immutables!`, however many methods read it. All entries have one width, the
+fewest bytes that hold the largest, rounded up to 1, 2, 4, 8, 16 or 32. Zeros at
+the end of it stay. A read costs 28 gas where an entry is a byte or a word
+and 34 for the widths between. What moves the index on the stack, the test of it
+and the first use of the memory come on top. A read writes to the first word of
+memory, below a buffer that is open.
+
+In the graph a read is `Data(65,66,..)` with every entry, and in the lowered copy
+`Read.data`. [Data](Data.lean) has the rule. `dataAt` fixes the instructions, a
+CODECOPY of 32 bytes to 0 at the index times the width, and asks for these:
+
+- The code has the bytes of every entry from there on (`lies`). The checker reads
+  the whole table for each place of the code that reads it.
+- The index is below the length: it is a number, an AND with one, or a test on
+  the way here says so (`indexed`, with the facts of
+  [Narrow](#what-is-known-on-the-way)).
+- The table ends inside the checked code, so that nothing which follows the
+  runtime can be read as an entry.
+
+This is what it does not do:
+
+- An index that is small for another reason, `x >>> 250` say, keeps its test.
+- A table in a facet. [A method that reads one stays in the
+  router](#a-router-and-its-facets).
+- An array that is not known when the contract is compiled, or one with no
+  entries. The reader says so.
+- `[build] external_rom` of a stateless project, which puts tables into an account
+  of their own.
+- A region of a build for size whose steps read a table. The build goes on without
+  that region.
+
+[tests/tables](../../../tests/tables/README.md) has tables of one, two and 32
+bytes, read alone, in a loop, before a hash and while a list is written, and in a
+constructor. Its Negative file changes an entry, the place, the width and the test.
 
 ### Packed storage
 
@@ -1509,7 +1565,7 @@ Runs cd pre (code ++ child) (dispatch cd pre)
 - The initcode is written right before the instruction, from memory 0 on. For
   `embed` the words are stored where the child ends, and one CODECOPY brings
   the child. The rule fixes its three operands: the size of the child, the end
-  of the checked code and 0. No other CODECOPY passes there.
+  of the checked code and 0.
 - What follows is checked for every answer. Memory is known after it as after
   [a call](#memory-from-one-path-to-the-next): an initcode of words stays, and
   after an `embed` nothing does. No effect or read crosses it.
@@ -2836,9 +2892,9 @@ and the source as it was written. It is put together from these parts:
   and with them the address that CREATE2 gives the facet.
 
 A method stays in the router if it may end in SELFDESTRUCT, if it returns all of a
-reply, which can be one byte, if it reads the image of a child after the code,
-or if the reader has steps after its end. `Flow.tame` and `Flow.free` are the
-tests. `split_ok` needs the first of them for each method that leaves, so no
+reply, which can be one byte, if it reads the image of a child after the code or
+[a table](#tables-of-constants), or if the reader has steps after its end.
+`Flow.tame`, `Flow.free` and `Flow.tables` are the tests. `split_ok` needs the first of them for each method that leaves, so no
 choice of `facets.rs` can put a SELFDESTRUCT into a facet.
 
 All methods in one facet have one arm of the router, behind the `or` of their

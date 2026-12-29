@@ -2342,6 +2342,34 @@ are open while a turn does other things,
 [tests/pair](../tests/pair/README.md) the loops whose turns write two lists and
 [tests/lists](../tests/lists/README.md) those with other loops in their turns.
 
+### Tables of constants in a stateful contract
+
+A contract with `Tx` reads a `table!` with `Core.tableGet`. Import
+`Tarn.Surface.Table`:
+
+```lean
+import Tarn.Surface.Table
+
+table! alphabet : Array Nat :=
+  ("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/".toList.map Char.toNat).toArray
+
+@[external "letter(uint256)(uint256)"]
+def letter (x : U256) : Tx U256 := do
+  return .ofNat (← Core.tableGet alphabet (x &&& 63).val)
+```
+
+The build puts the table behind the code, each entry as wide as the largest one
+needs, and a read is one CODECOPY. An index past the end reverts with
+Panic(0x32). A mask by less than the length, as here, needs no test. A comment
+before `table!` starts with `--`, since the command takes no doc comment.
+
+The table is part of the code that the theorem is about. Tarn puts it into no other
+account, so `external_rom` is for stateless projects. In a contract over the limit
+of bytes, a method that reads a table stays in the router, and so does the table.
+
+[tests/tables](../tests/tables/README.md) has tables of three widths, read in a
+loop, before a hash, while a list is written and in a constructor.
+
 ### Structs in storage
 
 `struct!` declares a struct that lies in storage, as the value of a mapping or

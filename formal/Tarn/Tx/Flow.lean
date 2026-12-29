@@ -411,7 +411,7 @@ def checkIn (arms : Option (List Arm)) (g : Nodes) (w : Witness) (l : Layout) (c
       (fork g w code t i).any fun (u,v) =>
         checkIn arms g w l code a (learn (bare g) 16 true i fs) u goal past && checkIn arms g w l code b (learn (bare g) 16 false i fs) v goal past
   | .method p, _, s, goal, past => methodOk arms p s goal fun _ => checkIn arms g w l code p [] s goal past
-  | .read q j p, fs, s, goal, past => ((l.next w code s).bind fun t => load g w code t q j).any (checkIn arms g w l code p (cond q.narrow (address (bare g) j (kept g [j] fs)) (kept g [j] fs)) · goal past)
+  | .read q j p, fs, s, goal, past => ((l.next w code s).bind fun t => reads g w code t fs q j).any (checkIn arms g w l code p (cond q.narrow (address (bare g) j (kept g [j] fs)) (kept g [j] fs)) · goal past)
   | .write temp x y p, fs, s, goal, past =>
     ((l.next w code s).bind fun t => store g w code t temp x y).any (checkIn arms g w l code p fs · goal past)
   | .log d ts p, fs, s, goal, past =>
@@ -563,7 +563,7 @@ theorem checkIn_ok {arms g w l code} (v : Valid g w) (cd) (ex : Extra) (size : e
   | .read q j p,fs,s,goal,past,z,k,h,lo,hk => by
     simp only [checkIn,Option.any_eq_true,Option.bind_eq_some_iff] at h
     obtain ⟨u,⟨t,hs,ht⟩,hp⟩ := h
-    exact next_ok v hs (load_ok v ht (checkIn_ok v cd ex size known p _ u goal past _ k hp (fun e h => by
+    exact next_ok v hs (reads_ok v ht lo (checkIn_ok v cd ex size known p _ u goal past _ k hp (fun e h => by
       have l := lows lo e h.1
       cases n : q.narrow
       · exact l

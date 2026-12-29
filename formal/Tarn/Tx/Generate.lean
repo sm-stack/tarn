@@ -437,13 +437,12 @@ partial def headed (g : Nodes) (w : Witness) (code : List Nat) (l : Layout) (h :
   let next ← headed g w code l h binds built u turn rest
   return {next with spans := xs ++ next.spans}
 
-/-- The first instruction from `s` on that `op` takes and `rule` allows. A
+/-- The first PC from `s` on at which `is` holds and that `rule` allows. A
     span goes through other writes of memory, so each is tried. -/
-partial def place {α : Type} (w : Witness) (code : List Nat) (l : Layout) (focus : Option Nat) (what : String)
-    (op : EVM.Instr → Bool) (rule : CState → Option α) (s : CState) : Except String (Spans × α) := do
+partial def placeAt {α : Type} (w : Witness) (code : List Nat) (l : Layout) (focus : Option Nat) (what : String)
+    (is : Nat → Bool) (rule : CState → Option α) (s : CState) : Except String (Spans × α) := do
   let bs := drop s.pc code
   let last := s.pc + width bs.length bs
-  let is pc := (opcode code pc).any (op ·.1)
   let mut pc := s.pc
   for _ in [:code.length] do
     let some q := seek code is code.length pc | break
@@ -453,8 +452,13 @@ partial def place {α : Type} (w : Witness) (code : List Nat) (l : Layout) (focu
     let some (_,r) := opcode code q | break
     pc := r
   let some (xs,u) := cross w code l s none | throw s!"{what} from PC {s.pc} on, {Gen.state s}"
-  let (ys,x) ← place w code l focus what op rule u
+  let (ys,x) ← placeAt w code l focus what is rule u
   return (xs ++ ys,x)
+
+/-- The same for an instruction. -/
+def place {α : Type} (w : Witness) (code : List Nat) (l : Layout) (focus : Option Nat) (what : String)
+    (op : EVM.Instr → Bool) : (CState → Option α) → CState → Except String (Spans × α) :=
+  placeAt w code l focus what fun pc => (opcode code pc).any (op ·.1)
 
 /-- The instruction that takes the bytes of an open buffer. -/
 private def Out.op : Out → EVM.Instr
@@ -537,9 +541,12 @@ partial def grown (g : Nodes) (w : Witness) (code : List Nat) (l : Layout) (base
       return {spans := xs, lost}
     match p with
     | .done size => fin fs stop size s
+    | .read q@(.data _ i) j p => do
+      let (xs,u) ← placeAt w code l (some (w.atN i)) "read of a table" (dataStart code) (loadB g w stop code base fs · q j) s
+      on xs p (kept g [j] fs) stop u
     | .read q j p => do
       let (xs,t) ← reach w code l s
-      let some u := loadB g w stop code t q j | throw s!"read {repr q} at PC {t.pc} with a buffer open"
+      let some u := loadB g w stop code base fs t q j | throw s!"read {repr q} at PC {t.pc} with a buffer open"
       on xs p (kept g [j] fs) stop u
     | .look q j p => do
       let (xs,t) ← reach w code l s (q.args.head?.map w.atN)
@@ -663,6 +670,10 @@ partial def discover (a : Entry) (w : Witness) (code : List Nat) (l : Layout) (r
         let some u := u | return {spans := f}
         let next ← discover a w code l role p u goal turn (kept a.nodes o.binds fs)
         return {next with spans := f ++ next.spans}) none b fs start t none
+    if let .read q@(.data _ i) j p := p then
+      let (f,u) ← placeAt w code l (some (w.atN i)) "read of a table" (dataStart code) (reads a.nodes w code · fs q j) s
+      let next ← discover a w code l role p u goal turn (kept a.nodes [j] fs)
+      return {next with spans := f ++ next.spans}
     let c := bare a.nodes
     let stop (what : String) (p : Nat → Bool) : Except String (Option Nat) := do
       let some pc := seek code p code.length s.pc | throw s!"no {what} after PC {s.pc}"
@@ -671,7 +682,7 @@ partial def discover (a : Entry) (w : Witness) (code : List Nat) (l : Layout) (r
     -- is not asked: its head state is a guess too, and mostly a wrong one.
     let takes (t : CState) : Bool := match p with
       | .require i .. | .choose i .. | .branch i .. => (fork a.nodes w code t i).isSome
-      | .read q j _ => (load a.nodes w code t q j).isSome
+      | .read q j _ => (reads a.nodes w code t fs q j).isSome
       | .write temp x y _ => (store a.nodes w code t temp x y).isSome
       | .log d ts _ => (record a.nodes w code t d ts).isSome
       | .look q j _ => (look a.nodes w code t q j).isSome
@@ -726,7 +737,7 @@ partial def discover (a : Entry) (w : Witness) (code : List Nat) (l : Layout) (r
               exit := yes.exit <|> no.exit, others := yes.others ++ no.others,
               methods := yes.methods ++ no.methods, calls := yes.calls ++ no.calls}
       | .read q j p => do
-        let some u := load a.nodes w code t q j | throw s!"read {repr q} at PC {t.pc}"
+        let some u := reads a.nodes w code t fs q j | throw s!"read {repr q} at PC {t.pc}"
         discover a w code l role p u goal turn (cond q.narrow (address c j (kept a.nodes [j] fs)) (kept a.nodes [j] fs))
       | .write temp x y p => do
         let some u := store a.nodes w code t temp x y | throw s!"write at PC {t.pc}"
