@@ -51,6 +51,7 @@ abstract contract Stateful {
         bytes32 logs;
         uint256 here;
         uint256 sender;
+        bytes32 beside;
         bytes32[] slots;
         bytes32[] values;
     }
@@ -69,6 +70,37 @@ abstract contract Stateful {
         vm.etch(NOTHING, hex"00");
     }
 
+    /// The same where the constructor writes into the code: each account code is what
+    /// the creation code of its build leaves for these arguments.
+    function installCreated(string memory project, string memory wrapper, bytes memory args) internal {
+        string[4] memory files = creations(project, wrapper);
+        for (uint256 i = 0; i < CODES; i++) {
+            codes[i] = make(files[i], args).code;
+        }
+        vm.etch(HERE, codes[0]);
+        vm.etch(NOTHING, hex"00");
+    }
+
+    function creations(string memory project, string memory wrapper) private pure returns (string[4] memory) {
+        return [
+            string.concat(project, "/out/Creation.hex"),
+            string.concat("reference/upstream/out/upstream/", wrapper, ".bin"),
+            string.concat("reference/upstream/out/osaka/", wrapper, ".bin"),
+            string.concat("reference/upstream/out/ir/", wrapper, ".bin")
+        ];
+    }
+
+    function make(string memory file, bytes memory args) private returns (address at) {
+        bytes memory creation = bytes.concat(code(file), args);
+        assembly {
+            at := create(0, add(creation, 32), mload(creation))
+        }
+        require(at != address(0), string.concat(file, ": no contract"));
+    }
+
+    /// What else a call may change, for a test of a contract that calls others.
+    function beside() internal view virtual returns (bytes32) {}
+
     function code(string memory file) internal view returns (bytes memory) {
         return vm.parseBytes(string.concat("0x", vm.readFile(file)));
     }
@@ -76,22 +108,12 @@ abstract contract Stateful {
     /// The four codes of a constructor, each with these arguments, leave the same
     /// storage and the runtime that `install` has.
     function creates(string memory project, string memory wrapper, bytes memory args, bytes32[] memory slots) internal {
-        string[4] memory files = [
-            string.concat(project, "/out/Creation.hex"),
-            string.concat("reference/upstream/out/upstream/", wrapper, ".bin"),
-            string.concat("reference/upstream/out/osaka/", wrapper, ".bin"),
-            string.concat("reference/upstream/out/ir/", wrapper, ".bin")
-        ];
+        string[4] memory files = creations(project, wrapper);
         bytes32[4] memory logs;
         address[4] memory made;
         for (uint256 i = 0; i < CODES; i++) {
-            bytes memory creation = bytes.concat(code(files[i]), args);
-            address at;
             vm.recordLogs();
-            assembly {
-                at := create(0, add(creation, 32), mload(creation))
-            }
-            require(at != address(0), string.concat(files[i], ": no contract"));
+            address at = make(files[i], args);
             Log[] memory seen = vm.getRecordedLogs();
             for (uint256 j = 0; j < seen.length; j++) {
                 seen[j].emitter = address(0);
@@ -130,6 +152,7 @@ abstract contract Stateful {
                 require(keccak256(end.out) == keccak256(ours.out), string.concat(name, ": another answer"));
                 require(end.logs == ours.logs, string.concat(name, ": other logs"));
                 require(end.here == ours.here && end.sender == ours.sender, string.concat(name, ": other balances"));
+                require(end.beside == ours.beside, string.concat(name, ": another contract differs"));
                 for (uint256 j = 0; j < ours.slots.length; j++) {
                     require(
                         vm.load(HERE, ours.slots[j]) == ours.values[j], string.concat(name, ": a slot has another word")
@@ -165,6 +188,7 @@ abstract contract Stateful {
         end.logs = keccak256(abi.encode(vm.getRecordedLogs()));
         end.here = HERE.balance;
         end.sender = sender.balance;
+        end.beside = beside();
         end.values = new bytes32[](end.slots.length);
         for (uint256 i = 0; i < end.slots.length; i++) {
             end.values[i] = vm.load(HERE, end.slots[i]);
@@ -187,17 +211,10 @@ abstract contract Stateful {
             for (uint256 i = 0; i < n; i++) {
                 part[i] = all[i];
             }
-            uint256 before = vm.snapshotState();
-            sameCall(sender, 0, method, part);
-            vm.revertToState(before);
+            this.tried(sender, 0, method, part);
         }
-        uint256 state = vm.snapshotState();
-        sameCall(sender, 0, method, bytes.concat(all, hex"c0ffee"));
-        vm.revertToState(state);
-        state = vm.snapshotState();
-        vm.deal(sender, 1);
-        sameCall(sender, 1, method, all);
-        vm.revertToState(state);
+        this.tried(sender, 0, method, bytes.concat(all, hex"c0ffee"));
+        this.tried(sender, 1, method, all);
         (bool ok, bytes memory out) = fixedCall(0, sender, all);
         for (uint256 i = 1; i < CODES; i++) {
             (bool other, bytes memory wanted) = fixedCall(i, sender, all);
@@ -205,11 +222,24 @@ abstract contract Stateful {
         }
     }
 
+    /// One call that is taken back. External, since its memory is free after it.
+    function tried(address sender, uint256 value, string memory method, bytes memory input) external {
+        uint256 before = vm.snapshotState();
+        if (value != 0) vm.deal(sender, value);
+        sameCall(sender, value, method, input);
+        vm.revertToState(before);
+    }
+
     function fixedCall(uint256 which, address sender, bytes memory input) private returns (bool, bytes memory) {
         vm.etch(HERE, codes[which]);
         vm.prank(sender);
         // A write takes all the gas of a static frame.
         return HERE.staticcall{gas: 200_000}(input);
+    }
+
+    /// Only one of the codes, for what they do differently.
+    function wear(uint256 which) internal {
+        vm.etch(HERE, codes[which]);
     }
 
     /// It reverts with the selector of this error and nothing else.
