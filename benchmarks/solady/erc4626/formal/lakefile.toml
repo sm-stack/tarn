@@ -1,0 +1,10 @@
+name = "solady_erc4626"
+defaultTargets = ["Statements"]
+
+[[require]]
+name = "tarn"
+path = "../../../../formal"
+
+[[lean_lib]]
+name = "Statements"
+roots = ["Main", "Words", "Token", "TokenSpec", "Nested", "WideProof", "QuotientProof", "VaultSpec", "Statements", "Witness", "Creation", "Spec"]

@@ -177,15 +177,20 @@ alone. Most of what `verify` and the methods of LibSort gain is that the origina
 copies its array from calldata to memory and Tarn does not: `verifyCalldata` is
 the row without that copy.
 
-Four more are [contracts with storage](solady/STATEFUL.md): `Ownable`,
-`OwnableRoles`, `ERC20` with EIP-2612 and `WETH`. Tarn is lower in 69 of 78 rows
-as called and in 74 of 77 with the method alone, and its code is 9 to 23% smaller
-than the smallest build of the original. The nine rows that lose as called do so by
-5 to 23 gas: five of WETH, three of Ownable and one of OwnableRoles.
+An eighth, `sha2` of `EfficientHashLib`, costs 3 to 126 gas more in each of its seven
+rows than the original that reads the calldata.
+
+Six more are [contracts with storage](solady/STATEFUL.md): `Ownable`,
+`OwnableRoles`, `ERC20` with EIP-2612, `WETH`, `ERC721` and `ERC4626`. Tarn is lower in
+131 of 144 rows as called and in 139 of 143 with the method alone. The code of the first
+four is 9 to 23% smaller than the smallest build of the original, that of `ERC721` 63%
+larger and that of `ERC4626` 131% larger. The 13 rows that lose as called do so by
+5 to 98 gas, the most of them `totalAssets` of the vault.
 Proved are, among others, that nobody but the owner can give a role or the
 ownership away, that after any call of ERC20 the supply is still the sum of the
-balances, and that WETH holds the ether for its whole supply through any
-reentrancy.
+balances, that WETH holds the ether for its whole supply through any
+reentrancy, that nobody takes a token of ERC721 or a share of the vault without leave,
+and that the vault rounds in its own favour in all four ways in and out.
 
 ## How to read the results
 

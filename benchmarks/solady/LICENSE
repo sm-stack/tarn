@@ -2,9 +2,10 @@ Licence of benchmarks/solady
 
 SPDX-License-Identifier: MIT
 
-The Lean under */formal/ is a port of seven libraries and four contracts of Solady, and all files
-of this directory that the repository tracks are under the licence of the
-original. The Solidity is fetched by `make fetch` and not tracked.
+The Lean under */formal/ and sha2/ is a port of seven libraries, six stateful
+contracts and the SHA2-256 helpers (sha2) of Solady, fourteen projects in all, and
+all files of this directory that the repository tracks are under the licence of
+the original. The Solidity is fetched by `make fetch` and not tracked.
 
 Solady
 https://github.com/Vectorized/solady

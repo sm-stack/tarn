@@ -38,7 +38,11 @@ abstract contract Beside {
     }
 
     function install(string memory project, string memory wrapper) internal {
-        vm.etch(TARN, code(string.concat(project, "/out/Witness.hex")));
+        installFile(string.concat(project, "/out/Witness.hex"), wrapper);
+    }
+
+    function installFile(string memory runtime, string memory wrapper) internal {
+        vm.etch(TARN, code(runtime));
         for (uint256 i = 0; i < 4; i++) {
             vm.etch(original(i), code(string.concat("reference/upstream/out/", builds()[i], "/", wrapper, ".bin-runtime")));
         }

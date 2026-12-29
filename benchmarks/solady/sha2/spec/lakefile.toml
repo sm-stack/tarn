@@ -1,0 +1,16 @@
+# The proofs of Spec.lean, over the package that `tarn build` writes to
+# .tarn. They are apart from src/, which has the contract alone.
+name = "solady_sha2"
+defaultTargets = ["Spec"]
+
+[[require]]
+name = "tarn"
+path = "../../../../formal"
+
+[[require]]
+name = "contract"
+path = "../.tarn"
+
+[[lean_lib]]
+name = "Spec"
+roots = ["Given", "Spec"]

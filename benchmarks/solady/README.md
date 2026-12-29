@@ -7,8 +7,12 @@ function of the original's library is one external method, and a Solidity
 contract with the same methods over the original's libraries stands beside it.
 The licence is MIT, that of the original: see [LICENSE](LICENSE).
 
-Four contracts with storage, `Ownable`, `OwnableRoles`, `ERC20` and `WETH`, are here
-as well. [STATEFUL.md](STATEFUL.md) is about them, and this page about the libraries.
+The SHA2-256 helpers of `EfficientHashLib` are an eighth contract, [sha2](sha2/src/Main.lean),
+built as one without storage. [What it does](#sha2) is in a section of its own.
+
+Six contracts with storage, `Ownable`, `OwnableRoles`, `ERC20`, `WETH`, `ERC721` and
+`ERC4626`, are here as well. [STATEFUL.md](STATEFUL.md) is about them, and this page about
+the libraries.
 
 The original is pinned at `213c210e269b143b8e5728ac823aa71dbad2719d`.
 
@@ -29,7 +33,7 @@ memory, are not here. Of the last three these are left out:
 - `ECDSA`: `emptySignature`, which makes an argument for a call inside of
   Solidity.
 - `EfficientHashLib`: `malloc`, `set` and `free`, which are about the memory of
-  a caller in Solidity, and `sha2`. The overloads of `uint256` are the same
+  a caller in Solidity. `sha2` is [below](#sha2). The overloads of `uint256` are the same
   functions as those of `bytes32`.
 - `LibSort`: `sort` and what else changes or groups an array (`insertionSort`,
   `groupSum`, `hasDuplicate`, `copy`, `clean`), since a loop of Tarn carries no
@@ -375,6 +379,7 @@ The figures are of these codes, which `make check` compares with what it built:
 | ecdsa | `2d31c952591c6ee8140521484111ffe14752cde1e79d2c83302716ef160dbae6` |
 | hash | `d682cc362e9be67eae2e6c7fb288f51f7259442f6079ad00e3f3a68f05e1f00f` |
 | sort | `228a43aec855462b4d8e7faf2364b0b0be88e58be684e5840a9d854b408a2c51` |
+| sha2, of `.tarn/out/sha2.hex` | `9777e60b03b837ce03c2e26f2bcb60e4a7be3b8cd663eaa74b7b7fe20df121e0` |
 
 ## What is checked by running
 
@@ -505,6 +510,74 @@ What this does not cover:
   other `Verified.bytecode` says that the bytes do what the source does.
 - Gas is outside the model.
 
+## sha2
+
+`sha2(bytes32)`, `sha2(bytes)`, `sha2(bytes,uint256)` and `sha2(bytes,uint256,uint256)`: the
+SHA2-256 of a word, of all bytes, of those from `start` on and of those from `start` up to
+`end`, by the precompile at address 2. It is a project without storage, so its audit has the
+29 pins of such a one and none of the stateful library.
+
+The original has the last three twice, for bytes in memory and in the calldata. The
+calldata of a call is all that a contract has, so here is one of each. **Beside the
+original that reads the calldata Tarn is higher in all seven rows**, by 3 to 126 gas:
+
+| Osaka | Tarn | upstream | osaka | ir | Against the lowest |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| sha2(bytes32) | 372 | 517 | 511 | 369 | +0.8% |
+| sha2(bytes), none | 669 | 782 | 775 | 577 | +15.9% |
+| sha2(bytes), 3 bytes | 687 | 797 | 790 | 592 | +16.0% |
+| sha2(bytes), 256 bytes | 813 | 923 | 916 | 718 | +13.2% |
+| sha2(bytes,uint256), 100 of 256 bytes | 825 | 969 | 961 | 732 | +12.7% |
+| sha2(bytes,uint256,uint256), 100 of 256 bytes | 848 | 981 | 972 | 726 | +16.8% |
+| sha2(bytes,uint256,uint256), an empty part | 783 | 912 | 903 | 657 | +19.2% |
+
+Beside the one that reads the memory, where solc copies the bytes first, it is lower in
+six of the seven:
+
+| Osaka | Tarn | upstream | osaka | ir | Against the lowest |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| sha2(bytes32) | 372 | 517 | 511 | 369 | +0.8% |
+| sha2(bytes), none | **669** | 887 | 881 | 706 | -5.2% |
+| sha2(bytes), 3 bytes | **687** | 905 | 899 | 724 | -5.1% |
+| sha2(bytes), 256 bytes | **813** | 1031 | 1025 | 850 | -4.4% |
+| sha2(bytes,uint256), 100 of 256 bytes | **825** | 1098 | 1091 | 885 | -6.8% |
+| sha2(bytes,uint256,uint256), 100 of 256 bytes | **848** | 1110 | 1102 | 882 | -3.9% |
+| sha2(bytes,uint256,uint256), an empty part | **783** | 1062 | 1054 | 834 | -6.1% |
+
+ir-clz is the same as ir. There is no column for the method alone, since the entry here
+does a part of the methods' work before it finds one. The runtime has 644 bytes, and the
+builds of the original that reads the calldata have 746, 716 and 479, so it is 34.4%
+larger than the smallest.
+Tarn asks for the padding of `bytes` too, which solc does not, and each method has its own
+call of the precompile. How much of the difference each of these is was not measured.
+
+`Spec.lean` in [sha2/spec](sha2/spec/Spec.lean) has four theorems, all about the deployed
+bytes (`Tarn.EVM.Runs`) with the axioms `[propext, Quot.sound]`:
+
+| Theorem | Says |
+| --- | --- |
+| `sha2_word`, `sha2_all` | The word that the precompile answers for exactly the 32 bytes of the word, or for all the bytes |
+| `sha2_from`, `sha2_part` | The same for the bytes from `start` on, or up to `end`, both cut to the length, and for none where `end` is no higher than `start` |
+
+They are about calldata as Solidity encodes it, with less than 2^64 bytes in the last two.
+What the precompile answers is a parameter of the model. So nothing is proved of SHA2-256
+itself: seven answers of FIPS 180-4 and of `shasum` are in [Tarn.toml](sha2/Tarn.toml), and
+the tests compare with `sha256` of Solidity. Where the precompile fails, which on a real
+chain is only for want of gas, this reverts with no data and the original ends with
+INVALID.
+
+6 tests, 3 of them of 5,000 runs: the word, bytes of up to 255 with any part of them,
+every length around a block of 64 bytes, calldata cut off anywhere, and offsets and
+lengths that no encoder writes. In the last Tarn may refuse what solc takes and never
+gives another answer.
+
+Two things that Tarn does not do yet showed here:
+
+- One call of the precompile that all methods share is placed where their ways
+  part. With all seven methods of the original in one table a call of one ran
+  the calls of others too, so the ones for memory and calldata are not both here.
+- `bytes` without their padding are refused, as [above](#what-is-checked-by-running).
+
 ## Time and memory
 
 One process at a time, with `LEAN_NUM_THREADS=1`, on an Apple Silicon Mac with
@@ -520,6 +593,7 @@ together.
 | ecdsa | 63 s | 1,963 / 2,050 MB | 502 s | 2,211 / 2,272 MB |
 | hash | 72 s | 1,968 / 2,061 MB | 424 s | 2,219 / 2,283 MB |
 | sort | 202 s | 2,366 / 2,737 MB | 723 s | 2,482 / 2,735 MB |
+| sha2 | 95 s | 1,834 / 1,938 MB | 191 s | 2,512 / 2,730 MB |
 
 The audits of bit and date-time were taken on an earlier version of the library.
 Their code is the same to the byte. Most of the time of sort is the search of the
@@ -556,7 +630,7 @@ The steps, the constants and the rounding are the original's. These differ:
 | --- | --- | --- |
 | Each operation of Words.lean is in `tx_inline` | [Words.lean](fixed-point/formal/Words.lean) | The reader takes no operators on words that a project defines. Without the attribute it says "cannot read the number 2^256", which does not name the cause |
 | `difference`, `intersection` and `union` test the length of both arrays together against 2^64 first | [sort](sort/formal/Main.lean) | The build asks for a bound of the bytes that a loop writes, and the decoder tests each array alone. On a real chain no array is that long |
-| Words.lean, Encoded.lean and Given.lean are copies in three projects | [Makefile](Makefile) | A project reads only its own directory. `make copies` compares them |
+| Words.lean, Encoded.lean and Given.lean are copies in several projects | [Makefile](Makefile) | A project reads only its own directory. `make copies` compares them |
 
 ### What Tarn cannot do yet
 
@@ -587,7 +661,7 @@ Met on the way and left as it is, with no change of the compiler:
 From the root run `make build lean` once, then here:
 
 ```sh
-make check      # Builds, theorems and Spec.lean of all eleven. No network
+make check      # Builds, theorems and Spec.lean of all fourteen. No network
 make fetch      # The libraries of Solady, compared with the hashes here
 make reference  # The four builds of the original, and their sizes
 make compare    # Tarn beside them: edges, fuzzed inputs and the gas tables
@@ -601,7 +675,7 @@ make audit      # `tarn audit`, the main claims and a fresh replay of the proofs
 ## License and attribution
 
 No source or test of the original is in this repository. `make fetch` downloads
-the 14 files of [upstream.sha256](reference/upstream.sha256), compares each and
+the 17 files of [upstream.sha256](reference/upstream.sha256), compares each and
 puts it where git ignores it. The contracts of [reference/src](reference/src)
 are ours and call the original's libraries or inherit its contracts.
 
