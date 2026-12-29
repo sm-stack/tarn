@@ -71,6 +71,9 @@ pub enum Effect {
     /// Word `i` of what follows the code and its image, and a return of
     /// the image with every operand after it. `Options::image` is its size.
     CodeArg(u16), Deploy,
+    /// Entry `x` of a table of constants, by its place in `FGraph::tables`. A
+    /// line of a graph has the entries themselves (`Effect::line`).
+    Data(u32),
     /// `Check`, or `Panic` where it has a number, of a word that must be zero.
     /// Only the layout of a frame has it (`codegen/structured/polarity.rs`).
     Refuse(Option<u8>),
@@ -147,6 +150,14 @@ impl Effect {
     pub fn exits(self) -> bool {
         matches!(self, Effect::Return | Effect::Deploy | Effect::Relay | Effect::Bubble | Effect::Revert | Effect::SelfDestruct | Effect::Back
             | Effect::Built(Taker::Return | Taker::Revert, _) | Effect::Over(Taker::Return | Taker::Revert))
+    }
+
+    /// How a line of a graph names it.
+    pub fn line(self, tables: &[Vec<U256>]) -> String {
+        match self {
+            Effect::Data(t) => format!("Data({})", tables[t as usize].iter().map(U256::to_string).collect::<Vec<_>>().join(",")),
+            _ => format!("{self:?}"),
+        }
     }
 
     fn parse(s: &str, arity: usize) -> Self {
@@ -688,6 +699,13 @@ impl FGraph {
     /// An empty graph of the modulus `modulus`.
     pub fn over(modulus: U256) -> Self {
         FGraph { nodes: Vec::new(), index: HashMap::new(), faithful: false, apart: Vec::new(), loops: Vec::new(), tables: Vec::new(), modulus, held: Default::default() }
+    }
+
+    /// The place of `table` among the tables, where it is put if it is new.
+    fn table(&mut self, table: Vec<U256>) -> u32 {
+        let at = self.tables.iter().position(|other| *other == table).unwrap_or(self.tables.len());
+        if at == self.tables.len() { self.tables.push(table); }
+        at as u32
     }
 
     /// An empty graph for a copy of this one: with its modulus and tables.
@@ -1750,12 +1768,8 @@ pub fn parse(text: &str) -> Parsed {
             "aite" => graph.node(FNode::AIte(at(0), at(1), at(2))),
             "alit" => {
                 assert!(u32::try_from(args.len()).is_ok(), "literal array length");
-                let words = args.iter().map(|x| crate::field::hex(x)).collect();
-                let t = graph.tables.iter().position(|xs| xs == &words).unwrap_or_else(|| {
-                    graph.tables.push(words);
-                    graph.tables.len() - 1
-                });
-                graph.node(FNode::ALit(t as u32))
+                let t = graph.table(args.iter().map(|x| crate::field::hex(x)).collect());
+                graph.node(FNode::ALit(t))
             }
             "aget" => graph.node(FNode::AGet(at(0), at(1))),
             "alen" => graph.node(FNode::ALen(at(0))),
@@ -1780,7 +1794,16 @@ pub fn parse(text: &str) -> Parsed {
             "effect" => {
                 let xs: Vec<_> = (2..args.len()).map(at).collect();
                 let prev = (args[1] != "-").then(|| at(1));
-                graph.node(FNode::Effect(Effect::parse(args[0], xs.len()), Parts::new(&xs, &vec![(0, 32); xs.len()]), prev))
+                let op = match args[0].strip_prefix("Data(").and_then(|list| list.strip_suffix(')')) {
+                    Some(list) => {
+                        assert_eq!(xs.len(), 1, "a table is read at one index");
+                        assert!(list.split(',').all(|n| !n.is_empty()), "an entry with no digits");
+                        let table: Vec<U256> = list.split(',').map(|n| n.parse().expect("entry of a table")).collect();
+                        Effect::Data(graph.table(table))
+                    }
+                    None => Effect::parse(args[0], xs.len()),
+                };
+                graph.node(FNode::Effect(op, Parts::new(&xs, &vec![(0, 32); xs.len()]), prev))
             }
             "keccak" => {
                 assert!(args.len() <= 4, "a hash of more than four words");
@@ -1965,7 +1988,7 @@ impl FGraph {
                 }
                 FNode::WVar(j) => format!("WV {j}\n"),
                 FNode::Read(a) => format!("read {a}\n"),
-                FNode::Effect(op, xs, prev) => format!("effect {op:?} {} {}\n",
+                FNode::Effect(op, xs, prev) => format!("effect {} {} {}\n", op.line(&self.tables),
                     prev.map_or("-".into(), |i| i.to_string()),
                     xs.words().iter().map(u32::to_string).collect::<Vec<_>>().join(" ")),
                 FNode::Size => "size\n".to_string(),
@@ -2093,6 +2116,27 @@ mod tests {
         assert_eq!((span.stored(), span.start(), span.first()), (3, 0, 28));
         for op in bad {
             assert!(std::panic::catch_unwind(|| parse(&text(op))).is_err(), "{op}");
+        }
+    }
+
+    #[test]
+    fn a_table_is_kept_once_and_its_lines_have_the_entries() {
+        // Arrange: two reads of one table and one of another, whose last entry
+        // is the largest word.
+        let read = "effect Data(7,0,9)";
+        let most = format!("effect Data(1,{})", U256::MAX);
+        let text = format!("W 4\n{read} - 0\n{read} 1 1\n{most} 2 0\neffect Return 3 3\nO 4\n");
+        let bad = ["Data() - 0", "Data(1,x) - 0", "Data(1,2) - 0 0", "Data(1,2) -"];
+
+        // Act
+        let graph = parse(&text).graph;
+
+        // Assert
+        assert_eq!(graph.tables, [vec![U256::from(7), U256::ZERO, U256::from(9)], vec![U256::ONE, U256::MAX]]);
+        let lines: Vec<_> = graph.nodes.iter().filter_map(|n| match n { FNode::Effect(op, ..) => Some(op.line(&graph.tables)), _ => None }).collect();
+        assert_eq!(lines[..3], [&read[7..], &read[7..], &most[7..]]);
+        for op in bad {
+            assert!(std::panic::catch_unwind(|| parse(&format!("W 4\neffect {op}\nO 1\n"))).is_err(), "{op}");
         }
     }
 

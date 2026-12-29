@@ -212,6 +212,16 @@ private def testProof (p t step : Expr) : MetaM Expr :=
 private def marked (n : Nat) (args : Array Expr) (k : Expr) : Option ActionHead :=
   some (.bind ``Effect.log (#[mkRawNatLit n] ++ args) k)
 
+/-- The entries of a table of constants, a list that is written out or one that
+    comes to that. -/
+private partial def entries (e : Expr) (found : Array Expr := #[]) : MetaM (Array Expr) := do
+  let e ← withTransparency .all (whnf e)
+  if e.isAppOf ``List.nil then return found
+  unless e.isAppOf ``List.cons do throwError "a table of constants has its entries written out, as `table!` does"
+  let x ← withTransparency .all (whnf e.appFn!.appArg!)
+  let some n := x.rawNatLit? | throwError "a table of constants has an entry that is no number"
+  entries e.appArg! (found.push (mkRawNatLit n))
+
 private partial def hashArgs (e : Expr) : MetaM (Array Expr) := do
   let e ← whnfR e
   if e.isAppOf ``List.nil then return #[]
@@ -1009,6 +1019,7 @@ private def txHead (e : Expr) : MetaM (Option ActionHead) := do
   for (name,kind) in [(``Tx.balance,1),(``Tx.codeSize,2),(``Tx.codeHash,3)] do
     if a.isAppOfArity name 1 then return marked DAG.lookCount #[mkRawNatLit kind,scalarArg a.appArg!] k
   if a.isAppOfArity ``Tx.blobhash 1 then return marked DAG.blobCount #[scalarArg a.appArg!] k
+  if a.isAppOfArity ``Link.entry 2 then return marked DAG.tableCount (#[scalarArg a.appArg!] ++ (← entries (a.getArg! 0))) k
   if a.isAppOfArity ``Tx.codeWords 3 then return some (← copyHead (a.getArg! 0) (a.getArg! 1) (a.getArg! 2) k)
   if a.isAppOfArity ``DAG.codeWord 1 then return marked DAG.codeWordCount #[a.appArg!] k
   if a.isAppOfArity ``Tx.replySize 1 then
@@ -2623,6 +2634,41 @@ private def folded (e : Expr) : MetaM (Option Simp.Result) := do
   let some (_,_,rhs) := (← inferType proof).eq? | return none
   return some {expr := rhs,proof? := some proof}
 
+/-- The number that a closed term comes to. -/
+private def closed? (e : Expr) : MetaM (Option Nat) := do
+  if e.hasFVar || e.hasMVar || e.hasLooseBVars then return none
+  return (← ofExceptKernelException (Lean.Kernel.whnf (← getEnv) {} e)).rawNatLit?
+
+/-- An entry of a table of constants as a test of the index and a read. A
+    mask on the index is its test, and an entry that is known is no read. -/
+private def tabled (e : Expr) : MetaM (Option Simp.Result) := do
+  unless e.isAppOfArity ``Core.tableGet 4 && (e.getArg! 0).isConstOf ``Tx do return none
+  -- Simp may come here before the operators of a word are those of numbers.
+  let (t,i) := (e.appFn!.appArg!,e.appArg!.consumeMData)
+  let i := if !i.isAppOfArity ``Word256.val 2 then i else
+    let x := i.appArg!
+    if x.isAppOfArity ``Word256.mk 3 then x.appFn!.appArg!
+    else if x.isAppOfArity ``HAnd.hAnd 6 then mkApp2 (mkConst ``wand) (.app i.appFn! x.appFn!.appArg!) (.app i.appFn! x.appArg!)
+    else i
+  if t.hasFVar || t.hasMVar || t.hasLooseBVars then throwError "a table is a constant of the contract, a `table!`"
+  let found ← entries (mkApp2 (mkConst ``Array.toList [0]) (mkConst ``Nat) t)
+  if found.isEmpty then throwError "a table of constants has no entry"
+  let xs := natList found.toList
+  let is ← mkExpectedTypeHint (← mkEqRefl t) (← mkEq t (mkApp2 (mkConst ``List.toArray [0]) (mkConst ``Nat) xs))
+  let yes := mkApp2 (mkConst ``Eq.refl [1]) (mkConst ``Bool) (mkConst ``true)
+  let n := mkRawNatLit found.size
+  let known (rule : Expr) : MetaM (Option Simp.Result) := do
+    let some (_,_,rhs) := (← instantiateMVars (← inferType rule)).eq? | throwError "expected an equation"
+    return some {expr := rhs,proof? := some rule}
+  if let some k ← closed? i then
+    if let some x := found[k]? then
+      return ← known (mkAppN (mkConst ``Link.table_at) #[t,xs,i,x,is,yes,← mkEqRefl (← mkAppM ``Option.some #[x])])
+  if i.isAppOfArity ``wand 2 then
+    if let some k ← closed? i.appArg! then
+      if k < found.size then
+        return ← known (mkAppN (mkConst ``Link.table_in) #[t,xs,i,is,yes,mkAppN (mkConst ``Link.mask_lt) #[i.appFn!.appArg!,i.appArg!,n,yes]])
+  known (mkAppN (mkConst ``Link.table_eq) #[t,xs,mkNatLit found.size,i,is,yes,← mkEqRefl (mkNatLit found.size)])
+
 /-- A checked product, quotient or remainder as a test and a word. A literal
     other than zero is the operand to divide by, and needs no test. -/
 private def arithmetic (e : Expr) : MetaM (Option Simp.Result) := do
@@ -2825,6 +2871,8 @@ private def helpers (roots : Array Name) (at_ : Name → Option Syntax) : MetaM 
         let some (.defnInfo info) := env.find? d | continue
         if d.isInternalDetail || (← isInstance d) || (← isProjectionFn d) || (← isMatcher d) ||
           isAuxRecursor env d || isNoConfusion env d || info.type.getForallBody.isSort then continue
+        -- A table stays a name until an entry is read.
+        if info.type == mkApp (mkConst ``Array [0]) (mkConst ``Nat) then continue
         if ← isRecursiveDefinition d then
           let r := info.type.getForallBody
           unless [``Tx,``View,``Query].any r.isAppOf do continue
@@ -3054,7 +3102,7 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
         ``View.origin_eq,``View.gasprice_eq,``View.blockhash_eq,``View.coinbase_eq,
         ``View.timestamp_eq,``View.number_eq,``View.prevrandao_eq,``View.gaslimit_eq,
         ``View.chainid_eq,``View.selfbalance_eq,``View.basefee_eq,``View.blobbasefee_eq,``View.immutable_eq,``View.blobhash_eq,
-        ``Query.bind_eq,``Query.pure_eq,``Query.lift_eq,``Query.throw_eq,``Query.req_eq,``Query.word_eq,
+        ``Query.bind_eq,``Query.pure_eq,``Query.lift_eq,``Query.throw_eq,``Query.table_eq,``Query.req_eq,``Query.word_eq,
         ``Query.size_eq,``Query.value_eq,``Query.view_eq,``Query.static_eq,``Query.codeSize_eq,
         ``Query.hash_eq,``Query.gas_eq,``Query.balance_eq,``Query.codeHash_eq,``Query.codeWords_eq,
         ``Query.replySize_eq,``Query.replyWord_eq,``Query.bubble_eq,``Query.succeed_eq,
@@ -3096,6 +3144,7 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
         return if done then .done r else .visit r
       if let some r ← folded e then return .visit r
       if let some r ← arithmetic e then return .visit r
+      if let some r ← tabled e then return .visit r
       if let some r ← signed e then return .visit r
       if let some r ← message e then return .visit r
       if let some r ← chosen e then return .visit r
@@ -3355,7 +3404,7 @@ def readEntry (f : Syntax) (link : Option Name := none) (doors : Array Door := #
   unless create || info.type.isAppOf ``Tx do throwUnsupportedSyntax
   let used := info.value.getUsedConstants
   let wrappers := accessors.getState (← getEnv)
-  let source ← if used.any wrappers.contains || [``View.toTx,``Query.toTx,``liftM,``ForIn.forIn,
+  let source ← if used.any wrappers.contains || [``View.toTx,``Query.toTx,``liftM,``ForIn.forIn,``Core.tableGet,
       ``Tx.call,``Tx.callcode,``Tx.delegate,``Tx.static,``Tx.create].any used.contains then do
     specializeTx name #[] #[]
     pure (name ++ `specialized)

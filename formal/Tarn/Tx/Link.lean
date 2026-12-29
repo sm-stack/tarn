@@ -962,6 +962,9 @@ theorem Query.size_eq : (Core.callSize : Query Nat).toTx = Core.callSize := by u
 theorem Query.value_eq : (Core.callValue : Query Nat).toTx = Core.callValue := by unfold Core.callValue; rfl
 theorem Query.hash_eq (ps : List (Nat × Nat × Nat)) :
     (Core.hashPacked ps : Query Nat).toTx = Core.hashPacked ps := by unfold Core.hashPacked; rfl
+theorem Query.table_eq (t : Array Nat) (i : Nat) : (Core.tableGet t i : Query Nat).toTx = Core.tableGet t i := by
+  unfold Core.tableGet Surface.Checked.get
+  split <;> rfl
 theorem Query.throw_eq (e : List Nat) : (throw e : Query α).toTx = throw e := rfl
 theorem Query.view_eq (x : View α) : (liftM x : Query α).toTx = x.toTx := by
   funext cd s

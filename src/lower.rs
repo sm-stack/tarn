@@ -1615,7 +1615,7 @@ impl Lowered {
                     LogWords(n) | CodeCopy(n) => 32 * n as usize,
                     // Nothing lies above a buffer, and the words of its bytes are below.
                     Open(base) if !under => usize::from(base),
-                    Log | CodeArg(_) | ReplyWord => 32,
+                    Log | CodeArg(_) | ReplyWord | Data(_) => 32,
                     _ => 0,
                 }
             }

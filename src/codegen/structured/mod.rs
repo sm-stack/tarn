@@ -110,7 +110,7 @@ mod exits;
 mod frames;
 use frames::{gather, strip_frames};
 mod rom;
-use rom::{place_rom, link_rom};
+use rom::{append_tables, place_rom, link_rom};
 mod narrow;
 mod marked;
 use narrow::{narrow, narrowed};
@@ -224,6 +224,8 @@ pub struct Structured {
     pub plan: Plan,
     /// The tables, to place after all the code of the contract.
     pub data: Vec<u8>,
+    /// Whether all of `data` has to be there, zeros at its end too.
+    exact: bool,
     /// Places in `code` holding a two-byte code offset of a table, and the
     /// table's offset in `data`.
     pub refs: Vec<(usize, usize)>,
@@ -814,7 +816,8 @@ const TOO_LONG: &str = "table offset exceeds PUSH2";
 
 /// `code` with the tables of each part after it; a part is the offset its
 /// code starts at, and what was emitted there. The zeros the code ends in are
-/// left out: a CODECOPY past the end reads zeros.
+/// left out: a CODECOPY past the end reads zeros. Not so where more follows the
+/// code (`Structured::exact`).
 pub fn try_link(mut code: Vec<u8>, parts: &[(usize, &Structured)]) -> Result<Vec<u8>, String> {
     let mut data: Vec<u8> = Vec::new();
     let mut patch = |start: usize, at: usize, offset: usize| -> Result<(), String> {
@@ -841,7 +844,9 @@ pub fn try_link(mut code: Vec<u8>, parts: &[(usize, &Structured)]) -> Result<Vec
             for &at in sites { patch(start, at, *offset)?; }
         }
     }
-    while data.last() == Some(&0) { data.pop(); }
+    if !parts.iter().any(|(_, part)| part.exact) {
+        while data.last() == Some(&0) { data.pop(); }
+    }
     code.extend(data);
     Ok(code)
 }
@@ -1553,9 +1558,9 @@ fn emit_unlinked(low: &Lowered, places: &Places, opt: &Options, base: usize) -> 
     };
     if !arrays {
         let mut built = build_one(low, opt).map_err(|e| e.to_string())?;
-        // Only an ordered frame reads its own code without a table, or calls
-        // ecrecover.
-        if built.relocs.iter().any(|site| matches!(site.kind, RelocKind::CodeEnd(_) | RelocKind::Recover)) {
+        // Only an ordered frame reads its own code or calls ecrecover.
+        if built.relocs.iter().any(|site| matches!(site.kind, RelocKind::CodeEnd(_) | RelocKind::RomTable(_) | RelocKind::Recover)) {
+            append_tables(&mut built, &low.tables)?;
             link_rom(&mut built, Vec::new(), base, false)?;
         }
         return Ok(built);

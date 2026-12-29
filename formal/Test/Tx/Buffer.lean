@@ -95,9 +95,12 @@ theorem reply_parts (full len last stop') :
 def boundParts (j : Nat) (rule : Option CState) : Named :=
   [("fresh",(stop : Stop).calm g [j]),("closed",rule.isSome)]
 
-theorem load_parts (q j) : (loadB g w stop code s q j).isSome = (boundParts g stop j (load g w code s q j)).holds := by
-  unfold loadB boundParts Named.holds
-  cases (stop : Stop).calm g [j] <;> simp
+def readParts (fs : List Nat) (q : Read) (j : Nat) : Named :=
+  boundParts g stop j (reads g w code s fs q j) ++ [("below",q.single || Nat.ble 32 base)]
+
+theorem load_parts (fs q j) : (loadB g w stop code base fs s q j).isSome = (readParts g w code base stop s fs q j).holds := by
+  unfold loadB readParts boundParts Named.holds
+  cases (stop : Stop).calm g [j] <;> cases (q.single || Nat.ble 32 base) <;> simp
 
 theorem look_parts (q j) : (lookB g w stop code s q j).isSome = (boundParts g stop j (look g w code s q j)).holds := by
   unfold lookB boundParts Named.holds
@@ -232,7 +235,7 @@ def stride (l : Layout) (stop : Nat) (fs : List Nat) (s : CState) : Grow → Opt
     (putBytes c.g c.w c.code c.base stop stop' off len last t).map (p,fs,stop',·)
   | .raw off len stop' p => ((c.way l).go s).bind fun t => (putRaw c.g c.w c.code c.base stop stop' off len t).map (p,fs,stop',·)
   | .part n x y stop' p => ((c.way l).go s).bind fun t => (putPart c.g c.w c.code c.base stop stop' n x y t).map (p,fs,stop',·)
-  | .read q j p => ((c.way l).go s).bind fun t => (loadB c.g c.w stop c.code t q j).map (p,kept c.g [j] fs,stop,·)
+  | .read q j p => ((c.way l).go s).bind fun t => (loadB c.g c.w stop c.code c.base fs t q j).map (p,kept c.g [j] fs,stop,·)
   | .look q j p => ((c.way l).go s).bind fun t => (lookB c.g c.w stop c.code t q j).map (p,kept c.g [j] fs,stop,·)
   | .take f size (.log ts) p => ((c.way l).go s).bind fun t =>
     ((DAG.Out.log ts).leads c.g c.w c.code (atLit (f.lead.lies c.g c.w c.base stop size t)) (elem · fs) t).bind fun u => (shut u).map (p,fs,stop,·)
@@ -262,7 +265,7 @@ def asks (p : Grow) (fs : List Nat) (stop : Nat) (s : CState) : Named × Nat × 
   | .bytes off len last stop' _ => (bytesParts c.g c.w c.code c.base stop s off len last stop',stop',some ⟨s.pc+2,drop 5 s.tags,kept⟩)
   | .raw off len stop' _ => (rawParts c.g c.w c.code c.base stop s off len stop',stop',some ⟨s.pc+1,drop 3 s.tags,kept⟩)
   | .part n x y stop' _ => (partParts c.g c.w c.code c.base stop s n x y stop',stop',some ⟨s.pc+1,drop 2 s.tags,kept⟩)
-  | .read q j _ => let r := load c.g c.w c.code s q j; (boundParts c.g stop j r,stop,r)
+  | .read q j _ => (readParts c.g c.w c.code c.base stop s fs q j,stop,reads c.g c.w c.code s fs q j)
   | .look q j _ => let r := look c.g c.w c.code s q j; (boundParts c.g stop j r,stop,r)
   | .done size => (outParts c.g c.w c.code c.base stop s size c.lead (elem · fs) c.out,stop,match c.out with
     | .ask q j => let r := c.w.atN j; some ⟨s.pc+1,.is r :: drop (q.args.length+4) s.tags,remember (live r) s.mem⟩

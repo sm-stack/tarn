@@ -36,6 +36,7 @@ def read (q : Read) : Build Nat :=
     | .number => "Number" | .prevrandao => "PrevRandao" | .gaslimit => "GasLimit"
     | .chainid => "ChainId" | .selfbalance => "SelfBalance" | .basefee => "BaseFee"
     | .blobbasefee => "BlobBaseFee" | .retSize => "ReturnDataSize"
+    | .data xs _ => dataName xs
   effect op q.args (.read q ·)
 
 def write (key val : Nat) (temp := false) : Build Unit :=

@@ -12,6 +12,8 @@ inductive Read where
   | slot (key : Nat) | temp (key : Nat) | blockhash (number : Nat) | blobhash (i : Nat)
   | caller | address | origin | gasprice | coinbase | timestamp | number
   | prevrandao | gaslimit | chainid | selfbalance | basefee | blobbasefee | retSize
+  /-- Entry `i` of a table of constants (`Data`). -/
+  | data (xs : List Nat) (i : Nat)
   deriving Repr, DecidableEq
 
 def Read.op : Read → EVM.Instr
@@ -21,9 +23,15 @@ def Read.op : Read → EVM.Instr
   | .prevrandao => .prevrandao | .gaslimit => .gaslimit | .chainid => .chainid
   | .selfbalance => .selfbalance | .basefee => .basefee | .blobbasefee => .blobbasefee
   | .retSize => .retsize
+  | .data .. => .codecopy
+
+/-- One instruction does it. -/
+def Read.single : Read → Bool
+  | .data .. => false
+  | _ => true
 
 def Read.args : Read → List Nat
-  | .slot k | .temp k | .blockhash k | .blobhash k => [k]
+  | .slot k | .temp k | .blockhash k | .blobhash k | .data _ k => [k]
   | _ => []
 
 def Read.get (cd : TxCall) (s : Own) (ex : Extra) (v : Nat → Nat) : Read → Nat
@@ -45,6 +53,7 @@ def Read.get (cd : TxCall) (s : Own) (ex : Extra) (v : Nat → Nat) : Read → N
   | .basefee => cd.blockCtx.basefee % W
   | .blobbasefee => cd.blockCtx.blobbasefee % W
   | .retSize => ex.ret.length % W
+  | .data xs i => xs.getD (v i) 0 % W
 
 /-- The machine gives an address. -/
 def Read.narrow : Read → Bool
@@ -74,7 +83,7 @@ def load (g : Nodes) (w : Witness) (code : List Nat) (s : CState) (q : Read) (j 
     Option CState :=
   let r := w.atN j
   let ts := drop q.args.length s.tags
-  if opcode code s.pc = some (q.op,s.pc+1) ∧ operands g w s.tags q.args = true ∧
+  if q.single = true ∧ opcode code s.pc = some (q.op,s.pc+1) ∧ operands g w s.tags q.args = true ∧
       (bare w.low).node r = some (.wvar j) ∧ fresh w.low j r ts = true then
     some ⟨s.pc+1,.is r :: ts,remember (live r) s.mem⟩
   else none
@@ -101,7 +110,7 @@ theorem load_ok {z g w code cd ex s q j t k} (v : Valid g w)
   split at h <;> try contradiction
   rename_i ok
   cases h
-  obtain ⟨dec,args,node,fr⟩ := ok
+  obtain ⟨one,dec,args,node,fr⟩ := ok
   replace dec := ex.fetch dec
   obtain ⟨rest,eq,hs⟩ := pop v args he hm.2.1
   let a := q.get cd own ex (value g cd e)
@@ -123,7 +132,7 @@ theorem load_ok {z g w code cd ex s q j t k} (v : Valid g w)
     obtain ⟨pc,st,mem⟩ := m
     simp only at eq
     subst st
-    cases q <;> first | rfl | exact congrArg (fun a => EVM.Action.next ⟨_,a :: rest,mem,own,ex.ret⟩) (Nat.mod_mod _ _).symm
+    cases q <;> first | rfl | exact congrArg (fun a => EVM.Action.next ⟨_,a :: rest,mem,own,ex.ret⟩) (Nat.mod_mod _ _).symm | exact nomatch one
   · rw [Kernel.den_wvar _ _ _ _ _ (ctx_node v.low node)]
     simp [a,bindWord_eq,put]
 

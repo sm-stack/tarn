@@ -153,7 +153,7 @@ pub fn graph(
                 match node {
                     Hash(k, _) if k > 4 => return Err("hash arity exceeds four".into()),
                     HashOf(p) | Pre(_, _, _, p, _) => parts(p)?,
-                    ALit(t) | Rom(t, ..) | Pick(t, ..) => index(t, g.tables.len(), "table")?,
+                    ALit(t) | Rom(t, ..) | Pick(t, ..) | Effect(crate::graph::Effect::Data(t), ..) => index(t, g.tables.len(), "table")?,
                     HashArr(_, _, _, w) if !(1..=32).contains(&w) => {
                         return Err("invalid hash width".into())
                     }
@@ -305,7 +305,7 @@ pub fn lowered(low: &Lowered) -> Check {
                     return Err(format!("op {i}: invalid hash pair"))
                 }
                 HashOf(p) | HashPair(p, ..) | Pre(_, _, _, p, _) => parts(p)?,
-                Pick(t, _) | Rom(t, ..) => index(t, g.tables.len(), "lowered table")?,
+                Pick(t, _) | Rom(t, ..) | Effect(crate::graph::Effect::Data(t), ..) => index(t, g.tables.len(), "lowered table")?,
                 Var(j) => index(j, args, "lowered parameter")?,
                 Turns if !counted => return Err(format!("op {i}: counter outside loop")),
                 PackLow(_, _, _, w) if !(1..=32).contains(&w) => {

@@ -441,6 +441,29 @@ impl<'a> Builder<'a> {
                         op.imms.push(U256::from(32));
                         op.tail = vec![0x3e, 0x5f, 0x51];
                     }
+                    // The bytes of the entry go to 0, with what lies behind
+                    // them, and are read back at once.
+                    Data(t) => {
+                        let table = self.low.tables.get(t as usize).ok_or("missing table")?;
+                        let width = rom_width(table);
+                        let (mut tail, mut gas) = (Vec::new(), 22);
+                        if width > 1 {
+                            tail.extend([0x60, width.ilog2() as u8, 0x1b]);
+                            gas += 6;
+                        }
+                        let site = tail.len();
+                        tail.extend([0x61, 0, 0, 0x01, 0x5f, 0x39, 0x5f, 0x51]);
+                        if width < 32 {
+                            tail.extend([0x60, (256 - width * 8) as u8, 0x1c]);
+                            gas += 6;
+                        }
+                        self.emit(ops, &args, false, false, r, 0, gas, None);
+                        let op = ops.last_mut().unwrap();
+                        op.req.insert(0, IMM | op.imms.len() as u32);
+                        op.imms.push(U256::from(32));
+                        op.tail = tail;
+                        op.relocate(RelocKind::RomTable(t as usize), site, 3);
+                    }
                     // What was at its place or above is lost.
                     Open(base) => {
                         let region = self.regions.get(id).copied().unwrap_or(0);
@@ -509,6 +532,9 @@ impl<'a> Builder<'a> {
                 let region = self.regions.get(id).copied().unwrap_or(0);
                 if op.forgets() {
                     self.held.remove(&region);
+                }
+                if let (Data(_), Some(held)) = (op, self.held.get_mut(&region)) {
+                    held.iter_mut().take(32).for_each(|byte| *byte = None);
                 }
                 if let Some(at) = op.result_at() {
                     let held = self.held.entry(region).or_default();

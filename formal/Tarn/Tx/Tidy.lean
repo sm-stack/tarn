@@ -298,6 +298,7 @@ def Read.map (f : Nat → Nat) : Read → Read
   | .temp k => .temp (f k)
   | .blockhash k => .blockhash (f k)
   | .blobhash k => .blobhash (f k)
+  | .data xs k => .data xs (f k)
   | q => q
 
 /-- The bits a read can give. -/

@@ -741,6 +741,47 @@ theorem panic_req {β : Type} (b : Bool) (code : Nat) (k : Unit → Tx β) :
     exact panic_eq code
   · rfl
 
+/-! A table of constants. The test of the index is one of its own. -/
+
+/-- Entry `i` of `xs`, and zero past the last. -/
+def entry (xs : List Nat) (i : Nat) : Tx Nat := fun _ s => .pure (xs.getD i 0 % W) s
+
+theorem table_in {t : Array Nat} {xs : List Nat} {i : Nat} (is : t = xs.toArray) (small : xs.all (Nat.blt · W) = true) (lt : i < xs.length) :
+    (Core.tableGet t i : Tx Nat) = entry xs i := by
+  subst is
+  have get : xs.toArray[i]! = xs.getD i 0 := by simp [List.getD_eq_getElem?_getD,lt]
+  unfold Core.tableGet Surface.Checked.get
+  rw [ite_eq_left (show i < xs.toArray.size by simpa using lt),get]
+  have fits : xs.getD i 0 < W := by
+    rw [Kernel.getD_of_lt _ lt]; exact Nat.blt_eq.mp (List.all_eq_true.mp small _ (List.getElem_mem lt))
+  funext cd s
+  show RunWith.pure _ s = RunWith.pure _ s
+  rw [Nat.mod_eq_of_lt fits]
+
+theorem table_eq {t : Array Nat} {xs : List Nat} (n i : Nat) (is : t = xs.toArray) (small : xs.all (Nat.blt · W) = true) (len : xs.length = n) :
+    (Core.tableGet t i : Tx Nat) = (Core.req (decide (i < n)) (panicPayload 0x32) >>= fun _ => entry xs i) := by
+  subst len
+  by_cases lt : i < xs.length
+  · rw [table_in is small lt,decide_eq_true lt]; unfold Core.req; rfl
+  · subst is
+    rw [decide_eq_false lt]
+    unfold Core.tableGet Surface.Checked.get Core.req
+    rw [ite_eq_right (by simpa using lt)]; rfl
+
+/-- An entry that is known is no read. -/
+theorem table_at {t : Array Nat} {xs : List Nat} {i : Nat} (x : Nat) (is : t = xs.toArray) (small : xs.all (Nat.blt · W) = true)
+    (at_ : xs[i]? = some x) : (Core.tableGet t i : Tx Nat) = pure x := by
+  obtain ⟨lt,rfl⟩ := List.getElem?_eq_some_iff.mp at_
+  rw [table_in is small lt]
+  funext cd s
+  show RunWith.pure (xs.getD i 0 % W) s = _
+  rw [Kernel.getD_of_lt _ lt,Nat.mod_eq_of_lt (Nat.blt_eq.mp (List.all_eq_true.mp small _ (List.getElem_mem lt)))]
+  rfl
+
+/-- A mask is a test. -/
+theorem mask_lt {a m n : Nat} (h : Nat.blt m n = true) : wand a m < n :=
+  Nat.lt_of_le_of_lt Nat.and_le_right (Nat.blt_eq.mp h)
+
 end Link
 end Tarn.Tx
 
