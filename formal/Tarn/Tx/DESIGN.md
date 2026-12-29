@@ -1997,8 +1997,13 @@ theorems it had.
   `forked` and `meets` give the two ways of a `choose`, and the arms and the
   join of a `branch`, a theorem each. `Found.of` looks for the places. Nothing
   trusts them: the kernel compares each with where the steps lead. Where it
-  finds none, the block is checked whole and fails there. The body of a loop is
-  one part however long it is, and so is a single step.
+  finds none, the block is checked whole and fails there. A single step is one
+  part however long it is.
+- **A loop.** `turns` gives the start of a turn, what follows the loop and the
+  state at the head with the next index, and `turns_ok` takes the two checks from
+  there. In a turn each part has what `checkIn` has as `past`, the word that says
+  that a turn leaves and the state after the loop. In `swap` of Uniswap V3 one turn
+  took more than 4 GB before.
 - **The graph.** The reader has checked the trie of `dispatch.read` as
   `read.valid`. `fuses` and `tidyFits` use that theorem, and `tidiedValid` for
   the nodes of `tidied`. Past 1,024 nodes such a theorem is put together from
@@ -2031,7 +2036,8 @@ no proof needs that. One too deep for the compiler stays without code, and
 
 `set_option tarn.parts n` checks an entry of any size this way, in parts of `n`
 instructions and without code. [tests/join](../../../tests/join/Parts.lean)
-uses it for every kind of part but those of a region, which
+uses it for every kind of part but those of a loop, which
+[tests/nested](../../../tests/nested/Parts.lean) has, and those of a region, which
 [tests/region/loop](../../../tests/region/loop/Parts.lean) has.
 
 **Over several modules.** Lean keeps what each declaration of a module leaves, so

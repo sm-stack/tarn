@@ -339,26 +339,31 @@ private def addParts (name : Name) (a : Shared) (p fs s goal : Term) (found : Pa
     discard <| addLiteral id (mkConst ``Spot) (toExpr x)
     return id
   let (g,w,l,code) := (← `(($(a.entry)).nodes),a.witness,a.layout,a.code)
-  let rec go (p fs s goal : Term) : Part → CommandElabM Term
-    | .whole => do part (← `(checkFrom none $g $w $l $code $p $fs $s $goal))
+  let rec go (p fs s goal past : Term) : Part → CommandElabM Term
+    | .whole => do part (← `(checkIn none $g $w $l $code $p $fs $s $goal $past))
     | .walk ds x rest => do
       let at_ ← spot x
       let way : Term ← ds.foldrM (fun d t => do `($(if d then mkCIdent ``true else mkCIdent ``false) :: $t)) (← `([]))
-      let first ← part (← `(walked none $g $w $l $code $goal $way $p $fs $s $at_))
-      `(walked_ok $first $(← go (← `(($p).past $way)) (← `(($at_).1)) (← `(($at_).2)) goal rest))
+      let first ← part (← `(walked none $g $w $l $code $goal $past $way $p $fs $s $at_))
+      `(walked_ok $first $(← go (← `(($p).past $way)) (← `(($at_).1)) (← `(($at_).2)) goal past rest))
     | .fork x y yes no => do
       let (u,v) := (← spot x,← spot y)
       let first ← part (← `(forked $g $w $l $code $p $fs $s $u $v))
-      `(forked_ok $first $(← go (← `(($p).onto true)) (← `(($u).1)) (← `(($u).2)) goal yes)
-        $(← go (← `(($p).onto false)) (← `(($v).1)) (← `(($v).2)) goal no))
+      `(forked_ok $first $(← go (← `(($p).onto true)) (← `(($u).1)) (← `(($u).2)) goal past yes)
+        $(← go (← `(($p).onto false)) (← `(($v).1)) (← `(($v).2)) goal past no))
     | .meet x y z yes no rest => do
       let (u,v,j) := (← spot x,← spot y,← spot z)
       let first ← part (← `(meets $g $w $l $code $p $fs $s $u $v $j))
-      let meet ← `(some ($j).2)
-      `(meets_ok $first $(← go (← `(($p).arm true)) (← `(($u).1)) (← `(($u).2)) meet yes)
-        $(← go (← `(($p).arm false)) (← `(($v).1)) (← `(($v).2)) meet no)
-        $(← go (← `(($p).onto true)) (← `(($j).1)) (← `(($j).2)) goal rest))
-  go p fs s goal found
+      let (meet,none_) := (← `(some ($j).2),← `(none))
+      `(meets_ok $first $(← go (← `(($p).arm true)) (← `(($u).1)) (← `(($u).2)) meet none_ yes)
+        $(← go (← `(($p).arm false)) (← `(($v).1)) (← `(($v).2)) meet none_ no)
+        $(← go (← `(($p).onto true)) (← `(($j).1)) (← `(($j).2)) goal past rest))
+    | .turn x y back turn rest => do
+      let (u,v,z) := (← spot x,← spot y,← spot ([],back))
+      let first ← part (← `(turns $g $w $l $code $p $fs $s $u $v ($z).2))
+      `(turns_ok $first $(← go (← `(($p).inside)) (← `(($u).1)) (← `(($u).2)) (← `(some ($z).2)) (← `(($p).leaves ($v).2)) turn)
+        $(← go (← `(($p).onto true)) (← `(($v).1)) (← `(($v).2)) goal past rest))
+  go p fs s goal (← `(none)) found
 
 /-- The arms inside the method `m`, in the order of `Flow.methods`. -/
 private def innerNames (m : String) (p : Flow) : List String :=

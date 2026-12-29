@@ -395,13 +395,13 @@ def Grow.leads (g : Nodes) (w : Witness) (code : List Nat) (base : Nat) (o : Way
 
 variable (arms : Option (List Arm)) (g : Nodes) (w : Witness) (l : Layout) (code : List Nat)
 
-def strides (goal : Option CState) (yes : Bool) : Flow → List Nat → CState → List Spot
+def strides (goal : Option CState) (past : Option (Nat × CState)) (yes : Bool) : Flow → List Nat → CState → List Spot
   | .require i data _,fs,s => (((l.next w code s).bind fun t => fork g w code t i).bind fun x =>
       cond ((l.next w code x.2).any fun r => reverts w code r data) (some (learn (bare g) 16 true i fs,x.1)) none).toList
   | .choose i a b,fs,s => (((l.next w code s).bind fun t => fork g w code t i).bind fun x =>
       cond yes
-        (cond (checkFrom arms g w l code b (learn (bare g) 16 false i fs) x.2 goal) (some (learn (bare g) 16 true i fs,x.1)) none)
-        (cond (checkFrom arms g w l code a (learn (bare g) 16 true i fs) x.1 goal) (some (learn (bare g) 16 false i fs,x.2)) none)).toList
+        (cond (checkIn arms g w l code b (learn (bare g) 16 false i fs) x.2 goal past) (some (learn (bare g) 16 true i fs,x.1)) none)
+        (cond (checkIn arms g w l code a (learn (bare g) 16 true i fs) x.1 goal past) (some (learn (bare g) 16 false i fs,x.2)) none)).toList
   | .read q j _,fs,s => (((l.next w code s).bind fun t => reads g w code t fs q j).map fun t =>
       (cond q.narrow (address (bare g) j (kept g [j] fs)) (kept g [j] fs),t)).toList
   | .write temp x y _,fs,s => (((l.next w code s).bind fun t => store g w code t temp x y).map fun t => (fs,t)).toList
@@ -520,8 +520,8 @@ theorem builtOk_mono {g w l code base start b xs o fs s} {go go' : List Nat → 
   obtain ⟨u,hu,c⟩ := Option.any_eq_true _ _ |>.mp c
   exact Option.any_eq_true _ _ |>.mpr ⟨u,hu,h _ _ c⟩
 
-theorem strides_ok {goal yes} : ∀ {p : Flow} {fs s x}, x ∈ strides arms g w l code goal yes p fs s →
-    checkFrom arms g w l code (p.onto yes) x.1 x.2 goal = true → checkFrom arms g w l code p fs s goal = true := by
+theorem strides_ok {goal past yes} : ∀ {p : Flow} {fs s x}, x ∈ strides arms g w l code goal past yes p fs s →
+    checkIn arms g w l code (p.onto yes) x.1 x.2 goal past = true → checkIn arms g w l code p fs s goal past = true := by
   have one {α} {o : Option α} {x : α} (h : x ∈ o.toList) : o = some x := Option.mem_toList.mp h
   have ends {α} {b : Bool} {x y : α} (h : cond b (some x) none = some y) : b = true ∧ x = y := by
     cases b <;> cases h; exact ⟨rfl,rfl⟩
@@ -531,19 +531,17 @@ theorem strides_ok {goal yes} : ∀ {p : Flow} {fs s x}, x ∈ strides arms g w 
     obtain ⟨⟨u,v⟩,hf,h⟩ := Option.bind_eq_some_iff.mp (one h)
     obtain ⟨t,hs,hf⟩ := Option.bind_eq_some_iff.mp hf
     obtain ⟨hr,rfl⟩ := ends h
-    simp only [checkFrom,checkIn,hs,hf,Option.any_some,hr,Bool.true_and]
+    simp only [checkIn,hs,hf,Option.any_some,hr,Bool.true_and]
     exact next
   | choose i a b =>
     obtain ⟨⟨u,v⟩,hf,h⟩ := Option.bind_eq_some_iff.mp (one h)
     obtain ⟨t,hs,hf⟩ := Option.bind_eq_some_iff.mp hf
     cases yes
     · obtain ⟨ha,rfl⟩ := ends h
-      unfold checkFrom at ha
-      simp only [checkFrom,checkIn,hs,hf,Option.any_some,ha,Bool.true_and]
+      simp only [checkIn,hs,hf,Option.any_some,ha,Bool.true_and]
       exact next
     · obtain ⟨hb,rfl⟩ := ends h
-      unfold checkFrom at hb
-      simp only [checkFrom,checkIn,hs,hf,Option.any_some,hb,Bool.and_true]
+      simp only [checkIn,hs,hf,Option.any_some,hb,Bool.and_true]
       exact next
   | branch i a b p =>
     obtain ⟨t,hs,h⟩ := Option.bind_eq_some_iff.mp (one h)
@@ -552,7 +550,7 @@ theorem strides_ok {goal yes} : ∀ {p : Flow} {fs s x}, x ∈ strides arms g w 
     obtain ⟨ok,rfl⟩ := ends h
     unfold checkFrom at ok
     simp only [Bool.and_eq_true] at ok
-    simp only [checkFrom,checkIn,hs,hf,hj,Option.any_some,ok.1.1,ok.1.2,ok.2,Bool.true_and]
+    simp only [checkIn,hs,hf,hj,Option.any_some,ok.1.1,ok.1.2,ok.2,Bool.true_and]
     exact next
   | loop h' body rest =>
     obtain ⟨t,hs,h⟩ := Option.bind_eq_some_iff.mp (one h)
@@ -563,24 +561,24 @@ theorem strides_ok {goal yes} : ∀ {p : Flow} {fs s x}, x ∈ strides arms g w 
     obtain ⟨⟨a,b⟩,hf,h⟩ := Option.bind_eq_some_iff.mp h
     obtain ⟨hb,rfl⟩ := ends h
     obtain ⟨free,hb⟩ := Bool.and_eq_true_iff.mp hb
-    simp only [checkFrom,checkIn,hs,hj,hu,hf,Option.any_some,ok,free,hb,Bool.true_and]
+    simp only [checkIn,hs,hj,hu,hf,Option.any_some,ok,free,hb,Bool.true_and]
     exact next
   | alias y j p =>
     obtain ⟨t,mem,rfl⟩ := List.mem_map.mp h
-    simp only [checkFrom,checkIn,Bool.or_eq_true,List.any_eq_true,Option.any_eq_true]
+    simp only [checkIn,Bool.or_eq_true,List.any_eq_true,Option.any_eq_true]
     rcases List.mem_append.mp mem with mem | mem
     · exact .inl ⟨t,mem,next⟩
     · obtain ⟨u,hu,mem⟩ := List.mem_flatMap.mp mem
       exact .inr ⟨u,one hu,t,mem,next⟩
   | built base start b xs o p =>
     obtain ⟨_,ok⟩ := List.mem_filter.mp h
-    simp only [checkFrom,checkIn,Bool.and_eq_true] at ok ⊢
+    simp only [checkIn,Bool.and_eq_true] at ok ⊢
     refine ⟨ok.1,builtOk_mono (fun fs r eq => ?_) ok.2⟩
     cases of_decide_eq_true eq
     exact next
   | read | write | log | arg | recover | ask | create | look | code | reply =>
     obtain ⟨t,ht,rfl⟩ := Option.map_eq_some_iff.mp (one h)
-    simp only [checkFrom,checkIn,ht,Option.any_some]
+    simp only [checkIn,ht,Option.any_some]
     exact next
   | _ => cases h
 
@@ -588,12 +586,12 @@ variable (arms g w l code)
 
 /-- Where the steps `ds` can lead. It is one place but where a word has two
     slots. -/
-def walks (goal : Option CState) : List Bool → Flow → List Nat → CState → List Spot
+def walks (goal : Option CState) (past : Option (Nat × CState)) : List Bool → Flow → List Nat → CState → List Spot
   | [],_,fs,s => [(fs,s)]
-  | d::ds,p,fs,s => (strides arms g w l code goal d p fs s).flatMap fun x => walks goal ds (p.onto d) x.1 x.2
+  | d::ds,p,fs,s => (strides arms g w l code goal past d p fs s).flatMap fun x => walks goal past ds (p.onto d) x.1 x.2
 
-def walked (goal : Option CState) (ds : List Bool) (p : Flow) (fs : List Nat) (s : CState) (x : Spot) : Bool :=
-  (walks arms g w l code goal ds p fs s).any fun y => decide (y = x)
+def walked (goal : Option CState) (past : Option (Nat × CState)) (ds : List Bool) (p : Flow) (fs : List Nat) (s : CState) (x : Spot) : Bool :=
+  (walks arms g w l code goal past ds p fs s).any fun y => decide (y = x)
 
 /-- The two ways of a `choose`, each to be checked by itself. -/
 def forked (p : Flow) (fs : List Nat) (s : CState) (x y : Spot) : Bool :=
@@ -612,12 +610,46 @@ def meets (p : Flow) (fs : List Nat) (s : CState) (x y z : Spot) : Bool :=
     ((a.still && b.still) || p.deaf)
   | _ => false
 
+/-- What `checkIn` gets as `past` in a turn of the loop `p`, which ends in `b`. -/
+def Flow.leaves (p : Flow) (b : CState) : Option (Nat × CState) :=
+  match p with
+  | .loop h _ _ => h.flag.map (·,b)
+  | _ => none
+
+/-- A turn of a loop, which goes from `x` to `back`, and what follows the loop
+    from `y` on, each to be checked by itself. -/
+def turns (p : Flow) (fs : List Nat) (s : CState) (x y : Spot) (back : CState) : Bool :=
+  match p with
+  | .loop h body rest => (body.still || (body.deaf && rest.deaf)) && (h.flag.isNone || unbound w h.js body.binds y.2) &&
+      decide (kept g h.ids fs = x.1 ∧ kept g h.ids fs = y.1) && (l.next w code s).any fun t => (l.join t).any fun j =>
+        headOk g w h body.binds t j && decide (turned w h j = back ∧ (l.next w code j).bind (fork g w code · h.test) = some (x.2,y.2))
+  | _ => false
+
 variable {arms g w l code}
 
-theorem meets_ok {goal} {p : Flow} {fs s} {x y z : Spot} (h : meets g w l code p fs s x y z = true)
+theorem turns_ok {goal past} {p : Flow} {fs s} {x y : Spot} {back} (h : turns g w l code p fs s x y back = true)
+    (turn : checkIn arms g w l code p.inside x.1 x.2 (some back) (p.leaves y.2) = true)
+    (rest : checkIn arms g w l code (p.onto true) y.1 y.2 goal past = true) : checkIn arms g w l code p fs s goal past = true := by
+  cases p <;> try cases h
+  obtain ⟨h,go⟩ := Bool.and_eq_true_iff.mp h
+  obtain ⟨h,known⟩ := Bool.and_eq_true_iff.mp h
+  obtain ⟨still,free⟩ := Bool.and_eq_true_iff.mp h
+  obtain ⟨hx,hy⟩ := of_decide_eq_true known
+  obtain ⟨t,hs,go⟩ := Option.any_eq_true _ _ |>.mp go
+  obtain ⟨j,hj,go⟩ := Option.any_eq_true _ _ |>.mp go
+  obtain ⟨head,go⟩ := Bool.and_eq_true_iff.mp go
+  obtain ⟨eq,go⟩ := of_decide_eq_true go
+  obtain ⟨u,hu,hf⟩ := Option.bind_eq_some_iff.mp go
+  subst eq
+  rw [← hx] at turn
+  rw [← hy] at rest
+  simp only [checkIn,hs,hj,hu,hf,Option.any_some,Bool.and_eq_true]
+  exact ⟨⟨head,still⟩,⟨free,turn⟩,rest⟩
+
+theorem meets_ok {goal past} {p : Flow} {fs s} {x y z : Spot} (h : meets g w l code p fs s x y z = true)
     (yes : checkFrom arms g w l code (p.arm true) x.1 x.2 (some z.2) = true)
     (no : checkFrom arms g w l code (p.arm false) y.1 y.2 (some z.2) = true)
-    (rest : checkFrom arms g w l code (p.onto true) z.1 z.2 goal = true) : checkFrom arms g w l code p fs s goal = true := by
+    (rest : checkIn arms g w l code (p.onto true) z.1 z.2 goal past = true) : checkIn arms g w l code p fs s goal past = true := by
   cases p <;> try cases h
   obtain ⟨h,ok⟩ := Bool.and_eq_true_iff.mp h
   obtain ⟨hf,hx,hy,hz⟩ := of_decide_eq_true h
@@ -625,12 +657,12 @@ theorem meets_ok {goal} {p : Flow} {fs s} {x y z : Spot} (h : meets g w l code p
   obtain ⟨u,hf,hj⟩ := Option.bind_eq_some_iff.mp hf
   obtain ⟨j,hj,eq⟩ := Option.map_eq_some_iff.mp hj
   cases eq
-  simp only [checkFrom,checkIn,hs,hf,hj,hx,hy,hz,Option.any_some,Bool.and_eq_true]
+  simp only [checkIn,hs,hf,hj,hx,hy,hz,Option.any_some,Bool.and_eq_true]
   exact ⟨ok,⟨yes,no⟩,rest⟩
 
 /-- The steps lead to `x`, and the check goes on from there. -/
-theorem walked_ok {goal} {ds : List Bool} {p : Flow} {fs s} {x : Spot} (h : walked arms g w l code goal ds p fs s x = true)
-    (rest : checkFrom arms g w l code (p.past ds) x.1 x.2 goal = true) : checkFrom arms g w l code p fs s goal = true := by
+theorem walked_ok {goal past} {ds : List Bool} {p : Flow} {fs s} {x : Spot} (h : walked arms g w l code goal past ds p fs s x = true)
+    (rest : checkIn arms g w l code (p.past ds) x.1 x.2 goal past = true) : checkIn arms g w l code p fs s goal past = true := by
   obtain ⟨y,mem,eq⟩ := List.any_eq_true.mp h
   cases of_decide_eq_true eq
   clear h eq
@@ -640,13 +672,13 @@ theorem walked_ok {goal} {ds : List Bool} {p : Flow} {fs s} {x : Spot} (h : walk
     obtain ⟨z,hz,mem⟩ := List.mem_flatMap.mp mem
     exact strides_ok hz (ih rest mem)
 
-theorem forked_ok {goal} {p : Flow} {fs s} {x y : Spot} (h : forked g w l code p fs s x y = true)
-    (yes : checkFrom arms g w l code (p.onto true) x.1 x.2 goal = true)
-    (no : checkFrom arms g w l code (p.onto false) y.1 y.2 goal = true) : checkFrom arms g w l code p fs s goal = true := by
+theorem forked_ok {goal past} {p : Flow} {fs s} {x y : Spot} (h : forked g w l code p fs s x y = true)
+    (yes : checkIn arms g w l code (p.onto true) x.1 x.2 goal past = true)
+    (no : checkIn arms g w l code (p.onto false) y.1 y.2 goal past = true) : checkIn arms g w l code p fs s goal past = true := by
   cases p <;> try cases h
   obtain ⟨hf,hx,hy⟩ := of_decide_eq_true h
   obtain ⟨t,hs,hf⟩ := Option.bind_eq_some_iff.mp hf
-  simp only [checkFrom,checkIn,hs,hf,hx,hy,Option.any_some,Bool.and_eq_true]
+  simp only [checkIn,hs,hf,hx,hy,Option.any_some,Bool.and_eq_true]
   exact ⟨yes,no⟩
 
 /-! ### Where to cut
@@ -660,12 +692,13 @@ def most := 90
 
 /-- The check of a flow from a place: whole, along a way up to `x` and from
     there on, or each way of a `choose`, or the arms of a `branch` and what
-    follows them. -/
+    follows them, or a turn of a loop and what follows the loop. -/
 inductive Part where
   | whole
   | walk (ds : List Bool) (x : Spot) (rest : Part)
   | fork (x y : Spot) (yes no : Part)
   | meet (x y z : Spot) (yes no rest : Part)
+  | turn (x y : Spot) (back : CState) (turn rest : Part)
 
 /-- The parts of a check, what the first of them costs and what all do. -/
 structure Found where
@@ -708,14 +741,13 @@ def Layout.length (l : Layout) (w : Witness) (code : List Nat) : Nat → CState 
     | some b => b.steps + ((advance w.graph code s b).bind fun t =>
         if l.sites.get t.pc == some 0 then (hop code t).map (l.length w code n) else none).getD 0
 
-/-- Find the parts of a check that holds, each of `most` instructions. In a
-    turn that can leave its loop `past` is as in `checkIn`. Such a turn is one
-    part, and what this finds of it is only what it costs. -/
+/-- Find the parts of a check that holds, each of `most` instructions. `past`
+    is as in `checkIn`. -/
 partial def Found.of (most : Nat) (arms : List Arm) (g : Nodes) (w : Witness) (l : Layout) (code : List Nat) (goal : Option CState)
     (p : Flow) (fs : List Nat) (s : CState) (past : Option (Nat × CState) := none) : Option Found := do
   let span := l.length w code hops
   let own := 2 + span s
-  let on (beside : Nat) := (strides arms g w l code goal true p fs s).firstM fun x =>
+  let on (beside : Nat) := (strides arms g w l code goal past true p fs s).firstM fun x =>
     (Found.of most arms g w l code goal (p.onto true) x.1 x.2 past).map (·.before true (own+beside) x most)
   match p with
   | .choose i a b =>
@@ -740,12 +772,16 @@ partial def Found.of (most : Nat) (arms : List Arm) (g : Nodes) (w : Witness) (l
     let e ← Found.of most arms g w l code goal (p.onto true) rest.1 j past
     return ⟨own,own+c.total+d.total+e.total,.meet (learn (bare g) 16 true i fs,u) (learn (bare g) 16 false i fs,v) rest
       c.parts d.parts e.parts⟩
-  | .loop h body _ =>
+  | .loop h body rest =>
     let t ← l.next w code s
     let j ← l.join t
     let u ← l.next w code j
     let (a,b) ← DAG.fork g w code u h.test
-    on (span j + (← Found.of most arms g w l code (some (turned w h j)) body (kept g h.ids fs) a (h.flag.map (·,b))).total)
+    let (fs,back) := (kept g h.ids fs,turned w h j)
+    let c ← Found.of most arms g w l code (some back) body fs a (p.leaves b)
+    if own + span j + c.total ≤ most then return ← on (span j + c.total)
+    let e ← Found.of most arms g w l code goal rest fs b past
+    return ⟨own+span j,own+span j+c.total+e.total,.turn (fs,a) (fs,b) back c.parts e.parts⟩
   | .require .. | .read .. | .write .. | .log .. | .arg .. | .recover .. | .ask .. | .look .. | .create .. | .code ..
   | .reply .. | .alias .. => on 0
   | .built _ _ _ _ (.log _) _ | .built _ _ _ _ (.hash _) _ | .built _ _ _ _ (.ask _ _) _ => on 0
@@ -883,5 +919,8 @@ theorem at_code {b c : List Nat} (h : b = c) {P : List Nat → Prop} (claim : P 
 
 /-- info: 'Tarn.Tx.DAG.forked_ok' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms forked_ok
+
+/-- info: 'Tarn.Tx.DAG.turns_ok' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms turns_ok
 
 end Tarn.Tx.DAG

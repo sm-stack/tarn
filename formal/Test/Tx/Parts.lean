@@ -1,5 +1,5 @@
 /- Where a check in parts goes on from, in codes written by hand: the places
-   that `walked`, `forked` and `meets` take, and others that they refuse.
+   that `walked`, `forked`, `meets` and `turns` take, and others that they refuse.
    Artifacts in parts are those of the larger projects, tests/pool among them. -/
 import Tarn.Tx.Generate
 import Tarn.Tx.Parts
@@ -47,12 +47,12 @@ private def takes (code : List Nat) (x y : Spot) : Bool := forked nodes witness 
 #guard (ways (twoCode 7)).any fun (x,y) => !forked nodes witness (cuts two (twoCode 7)) (twoCode 7) (.finish [1]) [] start x y
 
 /-- One way is gone along, and the other is checked beside it. -/
-private def along (code : List Nat) (x : Spot) : Bool := walked none nodes witness (cuts two (twoCode 7)) code none [true] two [] start x
+private def along (code : List Nat) (x : Spot) : Bool := walked none nodes witness (cuts two (twoCode 7)) code none none [true] two [] start x
 
 #guard (ways (twoCode 7)).any fun (x,_) => along (twoCode 7) x && (others x).all (!along (twoCode 7) ·)
 #guard (ways (twoCode 7)).any fun (x,y) => !along (twoCode 7) y && !along (twoCode 8) x
 -- There is no step after the last one.
-#guard (ways (twoCode 7)).any fun (x,_) => !walked none nodes witness (cuts two (twoCode 7)) (twoCode 7) none [true,true] two [] start x
+#guard (ways (twoCode 7)).any fun (x,_) => !walked none nodes witness (cuts two (twoCode 7)) (twoCode 7) none none [true,true] two [] start x
 
 /-! ### Two ways that meet -/
 
@@ -72,6 +72,42 @@ private def meet (p : Flow) (x y z : Spot) : Bool := meets nodes witness metCuts
 -- What a call in an arm answers is not known where the arms meet.
 private def asks (rest : Flow) : Flow := .branch 0 (.ask (.static 1 2) (.words []) 3 .pass) .pass rest
 #guard places.any fun (x,y,z) => meet (asks (.finish [1])) x y z && !meet (asks (.relay true)) x y z
+
+/-! ### A turn of a loop
+
+`for i in [0:n]` logs `x`, and `x` is returned. With `quits` a turn may leave,
+and then word 7 says so. -/
+
+private def turning : Nodes := [.num 0,.num 1,.word 0,.word 32,.wvar 4,.op .lt [4,2],.op .add [4,1],.wvar 7]
+private def turnWitness : Witness := ⟨turning,List.range 8,turning,List.range 8,
+  [node 0 (.lit 0),node 1 (.lit 1),node 2 (.word 0),node 3 (.word 32)] ++ (List.range 4).map fun i => node (i+4) (.is (i+4)),List.range 8⟩
+private def head (quits : Bool) : Head := ⟨4,0,5,6,2,cond quits [7] [],cond quits [0] [],quits⟩
+private def turnCode : List Nat := [0x60,0x20,0x35,0x5f,0x52,0x5f,0x35,0x5f] ++ [0x5b,0x81,0x81,0x10,0x60,19,0x57] ++ [0x60,0x20,0x5f,0xf3] ++
+  [0x5b,0x60,0x20,0x5f,0xa0,0x60,0x01,0x01,0x60,8,0x56]
+private def loop (rest : Flow := .finish [3]) : Flow := .loop (head false) (.log [3] [] (.next [] [])) rest
+private def turnCuts : Layout := cuts' (loop (.finish [3]))
+where cuts' (p : Flow) := match discover ⟨turning,p⟩ turnWitness turnCode (layout []) none p (cut 0 []) none with
+  | .ok d => layout d.spans d.joins
+  | .error _ => layout []
+/-- The start of a turn, what follows the loop, and the end of a turn. -/
+private def turn : Option (Spot × Spot × CState) := do
+  let t ← turnCuts.next turnWitness turnCode start
+  let j ← turnCuts.join t
+  let (a,b) ← (turnCuts.next turnWitness turnCode j).bind (fork turning turnWitness turnCode · 5)
+  return (([],a),([],b),turned turnWitness (head false) j)
+private def takesTurn (p : Flow) (x y : Spot) (back : CState) : Bool := turns turning turnWitness turnCuts turnCode p [] start x y back
+
+#guard checkFrom none turning turnWitness turnCuts turnCode (loop) [] start none
+#guard turn.any fun (x,y,z) => takesTurn (loop) x y z
+#guard turn.any fun (x,y,z) => !takesTurn (loop) y x z && (others x).all (!takesTurn (loop) · y z) && (others y).all (!takesTurn (loop) x · z)
+-- A turn ends with the next index at the head, and not with the same one.
+#guard turn.any fun (x,y,z) => (others ([],z)).take 2 |>.all fun u => !takesTurn (loop) x y u.2
+#guard turn.any fun (x,y,_) => ((turnCuts.next turnWitness turnCode start).bind turnCuts.join).any fun j => !takesTurn (loop) x y j
+-- What a call in a turn answers is not known after it, and only a loop has turns.
+#guard turn.any fun (x,y,z) => !takesTurn (.loop (head false) (.ask (.static 1 2) (.words []) 3 (.next [] [])) (.relay true)) x y z &&
+  !takesTurn (.finish [3]) x y z
+-- Only a turn that can leave goes on to what follows the loop.
+#guard ((loop).leaves start).isNone && (Flow.loop (head true) .pass .pass).leaves start == some (7,start)
 
 /-! ### A trie in parts -/
 

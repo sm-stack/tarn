@@ -1006,7 +1006,7 @@ private partial def ended (a : Entry) (w : Witness) (code : List Nat) (l : Layou
     Option CState :=
   match p with
   | .pass => (l.next w code s).map fun t => cut t.pc t.tags
-  | _ => (strides none a.nodes w l code none true p fs s).firstM fun x => ended a w code l (p.onto true) x.1 x.2
+  | _ => (strides none a.nodes w l code none none true p fs s).firstM fun x => ended a w code l (p.onto true) x.1 x.2
 
 /-- The blocks of `p` from `s` on, with `n` blocks after them: one that ends at
     the first `choose` between methods, those of its two ways and those of a
