@@ -135,9 +135,11 @@ private def retries := 64
 -- Try a witness only on an operation that consumes one. crun independently
 -- replays the entire span with the resulting list. Two nodes can say the same
 -- of a word, as `a ^ b` and `b ^ a` do, and only one of them leads on. So where
--- no node fits, the last choice that had another way is taken again.
+-- no node fits, the last choice that had another way is taken again. It is too
+-- where the end is not one that `takes` admits: what follows a span reads a word
+-- by one name. If no choice leads to such an end, the first one stays.
 def span (w : Witness) (code : List Nat) (start : CState) (endPc : Option Nat) (focus : Option Nat := none)
-    (counts : Bool := false) :
+    (counts : Bool := false) (takes : CState → Bool := fun _ => true) :
     Except String (Span × CState) := do
   let bs := drop start.pc code
   -- An end that lies behind the start is reached by a JUMP. An end at 0 is
@@ -170,24 +172,33 @@ def span (w : Witness) (code : List Nat) (start : CState) (endPc : Option Nat) (
   let mut choices : List (CState × Array Nat × Nat × List Nat) := []
   let mut left := retries
   let mut why := none
+  let mut first := none
   for _ in [:len*(retries+1)] do
-    if s.pc == len then break
-    if counts && (drop s.pc bs).take 2 == [0x5f,0x51] then break
+    let ended := s.pc == len || counts && (drop s.pc bs).take 2 == [0x5f,0x51]
+    if ended then
+      if takes {s with pc := start.pc+s.pc} then
+        first := none
+        break
+      first := first <|> some (s,ids,count)
     -- Most instructions leave a witness where it is, whichever it is.
-    let idle := cstep P c s [0] matches .next _ [_]
+    let idle := ended || cstep P c s [0] matches .next _ [_]
     let mut found := if idle then none else guess s order
     if found.isNone then
-      if let .next t _ := cstep P c s [] then
-        (s,count) := (t,count+1)
-        continue
-      why := why <|> some s!"no witness at PC {start.pc+s.pc}, {Gen.state s}, focus {focus}"
+      if !ended then
+        if let .next t _ := cstep P c s [] then
+          (s,count) := (t,count+1)
+          continue
+        why := why <|> some s!"no witness at PC {start.pc+s.pc}, {Gen.state s}, focus {focus}"
       while found.isNone && left > 0 do
         let (s',ids',count',rest)::more := choices | break
         (s,ids,count,choices,left) := (s',ids',count',more,left-1)
         found := guess s rest
-    let some (js,t,rest) := found | throw (why.getD "no witness")
+    let some (js,t,rest) := found |
+      if first.isSome then break
+      throw (why.getD "no witness")
     choices := (s,ids,count,rest)::choices
     (s,ids,count) := (t,ids ++ js,count+1)
+  if let some end_ := first then (s,ids,count) := end_
   let b := Span.mk count ids.toList
   let some t := advance w.graph code start b | throw s!"span replay failed at PC {start.pc}"
   return (b,t)
@@ -588,24 +599,41 @@ partial def discover (a : Entry) (w : Witness) (code : List Nat) (l : Layout) (r
     let stop (what : String) (p : Nat → Bool) : Except String (Option Nat) := do
       let some pc := seek code p code.length s.pc | throw s!"no {what} after PC {s.pc}"
       return some pc
+    -- Whether what is next reads its words from this state. The end of a turn
+    -- is not asked: its head state is a guess too, and mostly a wrong one.
+    let takes (t : CState) : Bool := match p with
+      | .require i .. | .choose i .. | .branch i .. => (fork a.nodes w code t i).isSome
+      | .read q j _ => (load a.nodes w code t q j).isSome
+      | .write temp x y _ => (store a.nodes w code t temp x y).isSome
+      | .log d ts _ => (record a.nodes w code t d ts).isSome
+      | .look q j _ => (look a.nodes w code t q j).isSome
+      | .code i off js _ => (codeCopy a.nodes w code t i off js).isSome
+      | .reply i j _ => (copy a.nodes w code t i j).isSome
+      | .recover xs j _ => (recover a.nodes w code t xs j).isSome
+      | .ask q x j _ => (ask a.nodes w code t q x j (elem · fs)).isSome
+      | .create v salt x j _ => (make a.nodes w code l.image t v salt x j).isSome
+      | .revert x => raises a.nodes w code t x
+      | .destroys i => destroys a.nodes w code t i
+      | .finish xs => finish a.nodes w code t xs || (jump t).isSome
+      | _ => true
     let (b,t) ← match p with
       | .method .. | .loop .. | .alias .. | .built .. => pure (⟨0,[]⟩,s)
       | .recover .. =>
         let start pc := (recoverCode (pc+23)).all fun (k,i,n) => opcode code (pc+k) == some (EVM.ofStock i,pc+n)
-        span w code s (← stop "call of ecrecover" start)
+        span w code s (← stop "call of ecrecover" start) (takes := takes)
       | .ask q x .. =>
         let start pc := match x with
           | .tail .. => opcode code pc == some (EVM.ofStock .mstore,pc+1) &&
             opcode code (pc+1) == some (EVM.ofStock .cdcopy,pc+2) && opcode code (pc+2) == some (q.op,pc+3)
           | _ => (x.copied code pc).any fun pc => opcode code pc == some (q.op,pc+1)
         -- The last of its operands: two calls may take turned sums.
-        span w code s (← stop "call" start) ((q.args ++ x.args).map w.atN).max?
+        span w code s (← stop "call" start) ((q.args ++ x.args).map w.atN).max? (takes := takes)
       | .create _ salt x .. =>
         let start pc := (x.start code pc).any fun pc => opcode code pc == some (createOp salt,pc+1)
-        span w code s (← stop "creation" start) ((focusId p).map w.atN)
+        span w code s (← stop "creation" start) ((focusId p).map w.atN) (takes := takes)
 
       | _ => span w code s (if p matches .pass then goal.map (·.pc) else none) ((focusId p).map w.atN)
-              (goal.isNone && p matches .buffer ..)
+              (goal.isNone && p matches .buffer ..) takes
     let rest ← match p with
       | .built .. => throw "a buffer of any length is not handled here"
       | .method p => do
