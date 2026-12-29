@@ -294,8 +294,9 @@ a PUSH of an offset above 255 a byte. In [crowded](../../tests/pieces/README.md)
 that has one keeps it.
 
 [tests/pieces/kept](../../tests/pieces/README.md) has a loop of this kind. A
-constructor has no second run: one that keeps more words than the stack has over a
-buffer is not laid out.
+constructor has no second run, and neither has a contract that is split into a
+router and facets: one that keeps more words than the stack has over a buffer is
+not laid out.
 
 Array payloads must begin above the scratch used by the chosen code.
 [variants.rs](../../src/codegen/structured/variants.rs) probes demand,
