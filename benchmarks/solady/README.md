@@ -68,10 +68,10 @@ of these have the same gas as the one above them, since the call takes the same
 path: `sqrt` of 256 bits, `expWad` and `lnWad` below 1 and `rpow` with exponent
 1.
 
-Of the 46 methods of the last three it is lower in every row of 43 as called,
-and of all with the method alone: 99 and all of 103 rows. The tables leave out 11
-of these, LibSort with 2 elements and one more with none. The rows Tarn loses are
-in the tables and [below](#where-tarn-loses).
+Of the 46 methods of the last three it is lower in each of the 103 rows, as
+called and with the method alone. The tables leave out 11 of these, LibSort with
+2 elements and one more with none. The rows Tarn loses are in the tables and
+[below](#where-tarn-loses).
 
 ### FixedPointMathLib
 
@@ -156,38 +156,38 @@ in the tables and [below](#where-tarn-loses).
 
 | Osaka | Tarn | upstream | osaka | ir | ir-clz | Against the lowest | Tarn, method alone | Lowest, method alone | Method alone |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| recover, 65 bytes | **3571** | 4063 | 4052 | 3830 | 3830 | -6.7% | **3523** | 3732 | -5.6% |
-| recover, 64 bytes | **3586** | 4064 | 4054 | 3834 | 3834 | -6.4% | **3538** | 3736 | -5.2% |
-| recover, 63 bytes, reverts | **305** | 752 | 744 | 598 | 598 | -48.9% | **257** | 500 | -48.6% |
-| recoverCalldata, 65 bytes | **3593** | 3927 | 3915 | 3901 | 3901 | -7.8% | **3523** | 3561 | -1.0% |
-| recoverCalldata, 64 bytes | **3608** | 3952 | 3941 | 3926 | 3926 | -8.0% | **3538** | 3586 | -1.3% |
-| recover of r and vs | **3392** | 3687 | 3678 | 3644 | 3644 | -6.9% | **3300** | 3370 | -2.0% |
-| recover of v, r and s | **3411** | 3715 | 3705 | 3676 | 3676 | -7.2% | **3297** | 3380 | -2.4% |
-| recover of v, r and s, no signer, reverts | **3408** | 3603 | 3593 | 3641 | 3641 | -5.1% | **3294** | 3345 | -1.5% |
-| tryRecover, 65 bytes | **3642** | 4055 | 4044 | 4072 | 4072 | -9.9% | **3506** | 3754 | -6.6% |
-| tryRecover, 64 bytes | **3657** | 4056 | 4046 | 4076 | 4076 | -9.6% | **3521** | 3758 | -6.3% |
-| tryRecover, 63 bytes | **391** | 837 | 830 | 849 | 849 | -52.8% | **255** | 531 | -51.9% |
-| tryRecoverCalldata, 65 bytes | **3664** | 3923 | 3911 | 3763 | 3763 | -2.6% | **3506** | 3577 | -1.9% |
-| tryRecoverCalldata, 64 bytes | **3679** | 3948 | 3937 | 3788 | 3788 | -2.8% | **3521** | 3602 | -2.2% |
-| tryRecover of r and vs | **3463** | 3642 | 3633 | 3498 | 3498 | -1.0% | **3283** | 3356 | -2.1% |
-| tryRecover of v, r and s | **3484** | 3760 | 3750 | 3486 | 3486 | -0.0% | **3282** | 3366 | -2.4% |
-| tryRecover of v, r and s, no signer | **3484** | 3760 | 3750 | 3486 | 3486 | -0.0% | **3282** | 3366 | -2.4% |
-| toEthSignedMessageHash of a word | 347 | 450 | 446 | 346 | 346 | +0.2% | **123** | 138 | -10.8% |
-| toEthSignedMessageHash, 5 bytes | **596** | 894 | 885 | 832 | 832 | -28.3% | **350** | 602 | -41.8% |
-| toEthSignedMessageHash, 50 bytes | **682** | 977 | 968 | 929 | 929 | -26.5% | **436** | 699 | -37.6% |
-| toEthSignedMessageHash, 500 bytes | **913** | 1210 | 1201 | 1176 | 1176 | -22.3% | **667** | 946 | -29.4% |
-| toEthSignedMessageHash, 5000 bytes | **2712** | 3018 | 3009 | 2998 | 2998 | -9.5% | **2466** | 2768 | -10.9% |
-| toEthSignedMessageHash, 50000 bytes | **24372** | 24712 | 24703 | 24706 | 24706 | -1.3% | **24126** | 24476 | -1.4% |
-| toEthSignedMessageHash, 500000 bytes | **665296** | 665916 | 665907 | 665924 | 665924 | -0.0% | **665050** | 665694 | -0.0% |
-| canonicalHash, 65 bytes | **672** | 913 | 904 | 686 | 686 | -2.0% | **404** | 610 | -33.7% |
-| canonicalHash, 65 bytes, the higher s | **685** | 940 | 931 | 719 | 719 | -4.7% | **417** | 643 | -35.1% |
-| canonicalHash, 64 bytes | **691** | 945 | 936 | 730 | 730 | -5.3% | **423** | 654 | -35.3% |
-| canonicalHash, 63 bytes | **598** | 972 | 963 | 752 | 752 | -20.4% | **330** | 676 | -51.1% |
-| canonicalHashCalldata, 65 bytes | **694** | 831 | 821 | 799 | 799 | -13.1% | **404** | 440 | -8.1% |
-| canonicalHashCalldata, 64 bytes | **713** | 869 | 859 | 849 | 849 | -16.0% | **423** | 490 | -13.6% |
-| canonicalHash of r and vs | 479 | 494 | 490 | 445 | 445 | +7.6% | **167** | 193 | -13.4% |
-| canonicalHash of v, r and s | 518 | 598 | 590 | 392 | 392 | +32.1% | **172** | 228 | -24.5% |
-| canonicalHash of v, r and s, the higher s | 527 | 629 | 621 | 433 | 433 | +21.7% | **181** | 269 | -32.7% |
+| recover, 65 bytes | **3617** | 4063 | 4052 | 3830 | 3830 | -5.5% | **3523** | 3732 | -5.6% |
+| recover, 64 bytes | **3632** | 4064 | 4054 | 3834 | 3834 | -5.2% | **3538** | 3736 | -5.2% |
+| recover, 63 bytes, reverts | **351** | 752 | 744 | 598 | 598 | -41.3% | **257** | 500 | -48.6% |
+| recoverCalldata, 65 bytes | **3637** | 3927 | 3915 | 3901 | 3901 | -6.7% | **3523** | 3561 | -1.0% |
+| recoverCalldata, 64 bytes | **3652** | 3952 | 3941 | 3926 | 3926 | -6.9% | **3538** | 3586 | -1.3% |
+| recover of r and vs | **3393** | 3687 | 3678 | 3644 | 3644 | -6.8% | **3300** | 3370 | -2.0% |
+| recover of v, r and s | **3412** | 3715 | 3705 | 3676 | 3676 | -7.1% | **3297** | 3380 | -2.4% |
+| recover of v, r and s, no signer, reverts | **3409** | 3603 | 3593 | 3641 | 3641 | -5.1% | **3294** | 3345 | -1.5% |
+| tryRecover, 65 bytes | **3639** | 4055 | 4044 | 4072 | 4072 | -10.0% | **3505** | 3754 | -6.6% |
+| tryRecover, 64 bytes | **3651** | 4056 | 4046 | 4076 | 4076 | -9.7% | **3517** | 3758 | -6.4% |
+| tryRecover, 63 bytes | **388** | 837 | 830 | 849 | 849 | -53.2% | **254** | 531 | -52.1% |
+| tryRecoverCalldata, 65 bytes | **3621** | 3923 | 3911 | 3763 | 3763 | -3.7% | **3506** | 3577 | -1.9% |
+| tryRecoverCalldata, 64 bytes | **3636** | 3948 | 3937 | 3788 | 3788 | -4.0% | **3521** | 3602 | -2.2% |
+| tryRecover of r and vs | **3399** | 3642 | 3633 | 3498 | 3498 | -2.8% | **3283** | 3356 | -2.1% |
+| tryRecover of v, r and s | **3398** | 3760 | 3750 | 3486 | 3486 | -2.5% | **3282** | 3366 | -2.4% |
+| tryRecover of v, r and s, no signer | **3398** | 3760 | 3750 | 3486 | 3486 | -2.5% | **3282** | 3366 | -2.4% |
+| toEthSignedMessageHash of a word | **256** | 450 | 446 | 346 | 346 | -26.0% | **122** | 138 | -11.5% |
+| toEthSignedMessageHash, 5 bytes | **465** | 894 | 885 | 832 | 832 | -44.1% | **350** | 602 | -41.8% |
+| toEthSignedMessageHash, 50 bytes | **551** | 977 | 968 | 929 | 929 | -40.6% | **436** | 699 | -37.6% |
+| toEthSignedMessageHash, 500 bytes | **782** | 1210 | 1201 | 1176 | 1176 | -33.5% | **667** | 946 | -29.4% |
+| toEthSignedMessageHash, 5000 bytes | **2581** | 3018 | 3009 | 2998 | 2998 | -13.9% | **2466** | 2768 | -10.9% |
+| toEthSignedMessageHash, 50000 bytes | **24241** | 24712 | 24703 | 24706 | 24706 | -1.8% | **24126** | 24476 | -1.4% |
+| toEthSignedMessageHash, 500000 bytes | **665165** | 665916 | 665907 | 665924 | 665924 | -0.1% | **665050** | 665694 | -0.0% |
+| canonicalHash, 65 bytes | **536** | 913 | 904 | 686 | 686 | -21.8% | **401** | 610 | -34.2% |
+| canonicalHash, 65 bytes, the higher s | **549** | 940 | 931 | 719 | 719 | -23.6% | **414** | 643 | -35.6% |
+| canonicalHash, 64 bytes | **555** | 945 | 936 | 730 | 730 | -23.9% | **420** | 654 | -35.7% |
+| canonicalHash, 63 bytes | **462** | 972 | 963 | 752 | 752 | -38.5% | **327** | 676 | -51.6% |
+| canonicalHashCalldata, 65 bytes | **534** | 831 | 821 | 799 | 799 | -33.1% | **401** | 440 | -8.8% |
+| canonicalHashCalldata, 64 bytes | **553** | 869 | 859 | 849 | 849 | -34.8% | **420** | 490 | -14.2% |
+| canonicalHash of r and vs | **298** | 494 | 490 | 445 | 445 | -33.0% | **164** | 193 | -15.0% |
+| canonicalHash of v, r and s | **322** | 598 | 590 | 392 | 392 | -17.8% | **172** | 228 | -24.5% |
+| canonicalHash of v, r and s, the higher s | **331** | 629 | 621 | 433 | 433 | -23.5% | **181** | 269 | -32.7% |
 
 Most of `recover` is the call of the precompile, 3,000 gas for its work.
 
@@ -289,13 +289,6 @@ ir-clz is the same as ir here.
   turn, tests the end at the head of the loop and hashes a pair behind a
   branch. The original counts a pointer up, tests at the foot and finds the
   place of each word by arithmetic.
-- `canonicalHash` of `v`, `r` and `s` (+32.1%, and +21.7% with the higher `s`),
-  that of `r` and `vs` (+7.6%) and `toEthSignedMessageHash` of a word (+0.2%, 1
-  gas), all by the entry alone: by themselves they take 10.8% to 32.7% less. The
-  table of ecdsa has 14 methods and is still asked one after another, since its
-  search by halves was [refused](#what-tarn-cannot-do-yet). These are its last two
-  methods and the ninth. By the entries of a build with that search all four would
-  be lower than the original, which is computed and not measured.
 - By the entry alone, `popCount` (+7.9% as called), `sqrt` (+22.6%), `lnWad`
   (+0.2%, and +13.2% where it reverts) and `expWad` that is too large (+2.3%).
   By itself each takes less: -13.5%, -10.7%, -10.1%, -22.0% and -29.0%.
@@ -304,10 +297,10 @@ The entry of FixedPointMathLib asks for its 10 methods one after another in the
 order of the source, 22 gas each, so `sqrt` is found last, for 228 gas. The best
 build finds it for 120. This is what the compiler chooses at 1,000 runs: by its
 model a search by halves would save 37 gas of the mean call and cost 29 bytes
-more, which at 1,530 gas a byte is 44 gas a call. From 11 methods on it takes
-the halves where it can. Over the ten methods the entry takes 132 gas on the
-mean, and 150 to 175 in the original's builds. Neither the order nor the runs
-were set to better these rows.
+more, which at 1,530 gas a byte is 44 gas a call. From 11 methods on it takes the
+halves. Over the ten methods the entry takes 132 gas on the mean, and 150 to 175
+in the original's builds. Neither the order nor the runs were set to better these
+rows.
 
 ### What a gain is not
 
@@ -347,7 +340,7 @@ since that path has only a check in Rust and no theorem.
 | LibBit | **974** | 2,100 | 1,258 | 1,857 | 1,338 | -22.6% |
 | MerkleProofLib | **347** | 686 | 662 | 496 | 496 | -30.0% |
 | DateTimeLib | **794** | 1,204 | 1,177 | 865 | 865 | -8.2% |
-| ECDSA | 3,142 | 2,966 | 2,854 | **2,383** | **2,383** | +31.9% |
+| ECDSA | 3,188 | 2,966 | 2,854 | **2,383** | **2,383** | +33.8% |
 | EfficientHashLib | **2,431** | 3,782, less two | 3,662, less two | 2,594 | 2,594 | -6.3% |
 | LibSort | 2,354 | 1,910 | 1,876 | **1,782** | **1,782** | +32.1% |
 
@@ -360,7 +353,7 @@ the sizes and not measured, and is without the rest of a creation:
 | LibBit | **1,490,220** | 1,924,740 | -434,520 |
 | MerkleProofLib | **530,910** | 758,880 | -227,970 |
 | DateTimeLib | **1,214,820** | 1,323,450 | -108,630 |
-| ECDSA | 4,807,260 | **3,645,990** | +1,161,270 |
+| ECDSA | 4,877,640 | **3,645,990** | +1,231,650 |
 | EfficientHashLib | **3,719,430** | 3,968,820 | -249,390 |
 | LibSort | 3,601,620 | **2,726,460** | +875,160 |
 
@@ -376,7 +369,7 @@ The figures are of these codes, which `make check` compares with what it built:
 | bit | `9079933ac0b73d8919d983e4c36d8a0f74159f8f6942dbcfff3b2052a3ebd1f8` |
 | merkle | `0f65537f27cba0f705637db8f9a36b54754588194fe53ccb04a3c741ba952280` |
 | date-time | `0f1e10b08aa2f05d2c7d93b06d879dbd96189d2640d12c578e8191abb577e20a` |
-| ecdsa | `fb9f45ea177668e968b30f93530c0cdf4adef8037f02f1abede733326cc993f4` |
+| ecdsa | `2d31c952591c6ee8140521484111ffe14752cde1e79d2c83302716ef160dbae6` |
 | hash | `d682cc362e9be67eae2e6c7fb288f51f7259442f6079ad00e3f3a68f05e1f00f` |
 | sort | `228a43aec855462b4d8e7faf2364b0b0be88e58be684e5840a9d854b408a2c51` |
 
@@ -521,7 +514,7 @@ together.
 | bit | 52 s | 2,161 / 2,224 MB | 250 s | 2,286 / 2,333 MB |
 | merkle | 28 s | 1,826 / 1,879 MB | 308 s | 2,052 / 2,112 MB |
 | date-time | 53 s | 2,501 / 2,554 MB | 256 s | 2,583 / 2,659 MB |
-| ecdsa | 64 s | 2,119 / 2,218 MB | 554 s | 2,205 / 2,264 MB |
+| ecdsa | 63 s | 1,963 / 2,050 MB | 502 s | 2,211 / 2,272 MB |
 | hash | 72 s | 1,968 / 2,061 MB | 424 s | 2,219 / 2,283 MB |
 | sort | 202 s | 2,366 / 2,737 MB | 723 s | 2,482 / 2,735 MB |
 
@@ -569,26 +562,21 @@ Met on the way and left as it is, with no change of the compiler:
 1. A loop whose count is computed from a value that the loop also carries, with
    a branch in its turn, stops with "no head state at PC". That was `rpow` with
    `256 - clz(y)` turns.
-2. A search by halves is refused with "the table has fewer methods" where the last
-   method of the table has an `if` or a loop, and the build keeps the order of the
-   source. It was so with `rpow` last, and is for ecdsa. With its last two methods
-   exchanged ecdsa has the search, and its entry takes 121 gas on the mean and not
-   192, and 150 at most and not 346. The order here is not changed for that.
-3. Loops over calldata have no counted pointer and no test at the foot, and the
+2. Loops over calldata have no counted pointer and no test at the foot, and the
    pair of a Merkle tree is hashed behind a branch. These are what
    `verifyCalldata` loses.
-4. `verifyMultiProof` and `verifyMultiProofCalldata` are not here. They take
+3. `verifyMultiProof` and `verifyMultiProofCalldata` are not here. They take
    `bool[]`, which the decoder has no form for ("unsupported Tx argument
    bool[]"), and need a queue in memory that a loop carries ("a loop carries
    U256, Address, Bool, Bytes32 and signed values, not Array Nat").
-5. `let` in a pure helper is copied to each use, so a helper that names a value
+4. `let` in a pure helper is copied to each use, so a helper that names a value
    has to be in `Tx`.
-6. There is no `while`.
-7. A length that is a formula of other values, such as `(first < end) * (end -
+5. There is no `while`.
+6. A length that is a formula of other values, such as `(first < end) * (end -
    first)`, can be refused where bytes are hashed. The bound of 2^64 is then
    known for one of two equal nodes and asked of the other ("invalid certificate
    for Witness").
-8. Offsets of arrays that solc takes and Tarn refuses, as in
+7. Offsets of arrays that solc takes and Tarn refuses, as in
    [the table above](#what-is-checked-by-running).
 
 ## Reproduce
