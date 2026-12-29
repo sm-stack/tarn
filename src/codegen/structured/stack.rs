@@ -372,7 +372,7 @@ impl<'a> Emitter<'a> {
             stack.drain(..n).collect::<Vec<_>>()
         } else { Vec::new() };
         let top = if spill_base < self.opt.kept_from { 0 } else { self.mem_top };
-        let start = State { stack, cost: 0, code: None, mem: std::mem::take(&mut at.mem), top };
+        let start = State { stack, cost: 0, code: None, mem: std::mem::take(&mut at.mem), top, below: 0 };
         let mut beam = if tidy && self.local && self.opt.places > 0 && !self.in_body {
             let mut remaining = need.clone();
             let entry = ops.last().filter(|o| o.tail.is_empty() && o.result.is_none()
@@ -400,7 +400,7 @@ impl<'a> Emitter<'a> {
                         let (cost, bytes) = self.restack(&full, stack.iter().chain(&op.req).copied(), &op.imms, &op.places)?;
                         loads.extend(bytes);
                         Some(State { stack, cost: state.cost + cost, code: Some(Rc::new(Chunk { moves: loads.len(), prev: state.code, bytes: loads, wit: None, call: None })),
-                            mem: Vec::new(), top: state.top.max(u16::try_from(full.len()).ok()?) })
+                            mem: Vec::new(), top: state.top.max(u16::try_from(full.len()).ok()?), below: state.below })
                     }).collect();
                     if candidates.is_empty() { return Err(e); }
                     candidates
@@ -482,7 +482,7 @@ impl<'a> Emitter<'a> {
             }
             beam
         };
-        if opt.places > 0 && (self.local || !self.low.loops.is_empty()) {
+        if opt.places > 0 && (self.local || !self.low.loops.is_empty() || !self.leads.is_empty()) {
             // A branch's last pseudo-op consumes its test in the model.
             // JUMPI has yet to consume it on the machine. Keep that word
             // on top, above every reload.
@@ -562,6 +562,7 @@ impl<'a> Emitter<'a> {
         } else {
             (at.mem, self.mem_top) = (best.mem.clone(), best.top);
         }
+        self.keep_below(ops, best.below);
         let saved = self.append(best);
         let next = LiveState { stack: best.stack.clone(), cost: at.cost + best.cost - saved, ..at };
         next.debug_assert_invariants();
@@ -618,10 +619,29 @@ impl<'a> Emitter<'a> {
         }
         let (cost, state, stack, moves) = best.ok_or_else(|| LayoutError::StackDepth("no swaps and pops reach the required stack after a segment".into()))?;
         (at.mem, self.mem_top) = (state.mem.clone(), self.mem_top.max(state.top));
+        self.keep_below(ops, state.below);
         let cost = cost - self.append_to(state, &moves);
         let next = LiveState { stack, cost: at.cost + cost, ..at };
         next.debug_assert_invariants();
         Ok(next)
+    }
+
+    /// The buffer that `start` opens has to start at `base` or higher.
+    fn raise(&mut self, start: usize, base: usize) {
+        let least = self.least.entry(start).or_insert(0);
+        *least = base.max(*least);
+    }
+
+    /// Notes that the first `below` places held words over a buffer of `ops`. Where
+    /// one opens, all that this path has kept so far has to lie below it.
+    fn keep_below(&mut self, ops: &[Op], below: u16) {
+        if below == 0 { return; }
+        for (buffer, opens) in ops.iter().filter_map(|op| op.traits).flat_map(|t| [(t.buffer, false), (t.opens, true)]) {
+            let Some(start) = buffer.map(|buffer| buffer.start as usize) else { continue };
+            let lead = self.leads.get(&start).map_or(0, |lead| lead.1);
+            let places = if opens { self.crossed.insert(start); self.mem_top } else { below };
+            self.raise(start, MemoryMap::slot(self.opt.kept_from, usize::from(places)) + lead);
+        }
     }
 
     // Freeze the common prefix and construct a reachable suffix using
@@ -706,7 +726,9 @@ impl<'a> Emitter<'a> {
             if !done(&target) { return None; }
             if let Some(free) = self.asides.get(&self.here) {
                 let (cost, bytes, slots) = self.opt.mends.then(|| dug_out(&at.stack, &target, |i| free.get(i).copied()))??;
-                self.inner_end = self.inner_end.max(free[..slots].last().map_or(0, |last| last + 32));
+                let end = free[..slots].last().map_or(0, |last| last + 32);
+                self.inner_end = self.inner_end.max(end);
+                if let Some(&(start, _)) = self.leads.get(&self.here) { self.raise(start, end); }
                 return Some((target, cost, bytes));
             }
             let whole = self.restack(&at.stack, target.iter().copied(), &[], &[]).map(|(cost, bytes)| (cost, bytes, at.stack.len()));

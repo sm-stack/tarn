@@ -766,7 +766,7 @@ impl<'a> Emitter<'a> {
         // visible stack. Its jump sequence must not leave any spills.
         let resident = Options { places: 0, ..*opt };
         let cheapest = |ops: &[Op], need: &mut Vec<u32>| -> Result<State, LayoutError> {
-            let start = || vec![State { stack: at.stack.clone(), cost: 0, code: None, mem: vec![], top: 0 }];
+            let start = || vec![State { stack: at.stack.clone(), cost: 0, code: None, mem: vec![], top: 0, below: 0 }];
             let mut left = need.clone();
             let beam = match schedule_segment(ops, start(), &mut left, self.p, &resident, false) {
                 Ok(beam) => { *need = left; beam }

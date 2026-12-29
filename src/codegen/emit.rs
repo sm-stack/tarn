@@ -74,6 +74,7 @@ pub fn emit_fragment(low: &Lowered, inputs: &[u32], opt: &Options) -> Result<Emi
             code: None,
             mem: vec![],
             top: 0,
+            below: 0,
         }],
         &mut need,
         b.p,
@@ -170,6 +171,7 @@ pub fn emit(low: &Lowered, looped: Option<&Period>, opt: &Options) -> Result<Emi
                     code: None,
                     mem: vec![],
                     top: 0,
+                    below: 0,
                 }],
                 &mut need,
                 b.p,
@@ -304,6 +306,7 @@ pub fn emit(low: &Lowered, looped: Option<&Period>, opt: &Options) -> Result<Emi
             code: None,
             mem: vec![],
             top: 0,
+            below: 0,
         }],
         &mut need,
         b.p,
@@ -380,6 +383,7 @@ pub fn emit(low: &Lowered, looped: Option<&Period>, opt: &Options) -> Result<Emi
                 code: None,
                 mem: vec![],
                 top: 0,
+                below: 0,
             }],
             &mut need_after,
             b.p,
@@ -475,6 +479,7 @@ pub fn emit(low: &Lowered, looped: Option<&Period>, opt: &Options) -> Result<Emi
         })),
         mem: vec![],
         top: 0,
+        below: 0,
     };
     let mut need = count_reads(&[&suffix], b.values());
     let beam = run(&suffix, vec![state], &mut need, b.p, opt)?;

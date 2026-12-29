@@ -151,6 +151,9 @@ pub struct Options {
     pub turn_jumps: bool,
     /// Where in memory the first of those values goes.
     pub kept_from: usize,
+    /// Such a value may have a place that a buffer leaves no room for. The
+    /// layout then says where the buffer has to start (`Structured::under`).
+    pub under: bool,
     /// How deep a swap goes where values are sent to memory: 16, the
     /// deepest there is, unless a measurement asks for less.
     pub reach: usize,
@@ -246,6 +249,7 @@ impl Default for Options {
             places: 0,
             turn_jumps: false,
             kept_from: 0,
+            under: false,
             reach: 16,
             shapes: true,
             array_base: 0,

@@ -276,7 +276,7 @@ impl<'a> Builder<'a> {
             }
         }
         if let Some(buffer) = self.open.get(&id) {
-            let words = self.held.values().flat_map(|held| held.iter().take(buffer.base).enumerate())
+            let words = self.held.values().flat_map(|held| held.iter().take(if self.free { usize::MAX } else { buffer.base }).enumerate())
                 .filter(|(_, byte)| byte.is_some()).map(|(at, _)| at / 32);
             self.under.entry(buffer.start).or_default().extend(words);
         }
@@ -1027,16 +1027,21 @@ impl<'a> Builder<'a> {
                 instruction.traits = Some(op.traits());
             }
         }
-        // Between the start of a buffer and what takes it no word is spilled:
-        // the slots may lie where its bytes go. Once some are written, none is
-        // even for a moment: it would go over them.
-        if let Some(&super::builder::Buffer { first, .. }) = self.open.get(&id) {
+        // Between the start of a buffer and what takes it a word that is kept
+        // in memory lies below it: its bytes may go anywhere above.
+        if let Some(&super::builder::Buffer { start, first, places, .. }) = self.open.get(&id) {
             for (i, instruction) in ops[before..].iter_mut().enumerate() {
+                let filled = id > first || id == first && i > 0;
+                instruction.traits.get_or_insert(op.traits()).buffer = Some(crate::lower::Beneath { start: start as u32, places, filled });
+            }
+        }
+        // It has no instruction of its own at its start.
+        if let Some(&super::builder::Buffer { start, places, .. }) = self.eve.get(&id) {
+            let buffer = Some(crate::lower::Beneath { start: start as u32, places, filled: false });
+            let effect = matches!(op, LOp::Effect(..));
+            for instruction in ops[before..].iter_mut().rev().take(if effect { 1 } else { usize::MAX }) {
                 let traits = instruction.traits.get_or_insert(op.traits());
-                traits.writes = traits.writes | MemDomain::UNKNOWN;
-                if id > first || id == first && i > 0 {
-                    traits.reads = traits.reads | MemDomain::UNKNOWN;
-                }
+                if effect { traits.opens = buffer; } else { traits.buffer = buffer; }
             }
         }
         // The last instruction of such an effect is the one that writes.

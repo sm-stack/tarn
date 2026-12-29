@@ -38,7 +38,7 @@ fn a_run_scheduled_again_has_the_same_states_and_counts_the_same_work() {
     let asks = |later: u32, form: u8| {
         let opt = Options { arm_forms: [form; ARMS], ..Options::default() };
         let mut need = vec![1, 1, 1, 1 + later];
-        let start = State { stack: vec![3, 2, 1, 0], cost: 0, code: None, mem: Vec::new(), top: 0 };
+        let start = State { stack: vec![3, 2, 1, 0], cost: 0, code: None, mem: Vec::new(), top: 0, below: 0 };
         let before = work_done();
         let states = run_with(&ops, vec![start], &mut need, 9, &opt, false).unwrap();
         let found: Vec<_> = states.iter().map(|s| (s.stack.clone(), s.cost, s.bytes())).collect();
@@ -63,7 +63,7 @@ fn a_word_made_in_a_run_and_read_after_it_is_another_question() {
         (made.result, made.tail, made.more) = (Some(4), vec![0x01], if more { vec![5] } else { vec![] });
         let ops = [made, reads(vec![1, 3], vec![])];
         let mut need = vec![1, 1, 1, 1, later[0], later[1]];
-        let start = State { stack: vec![3, 2, 1, 0], cost: 0, code: None, mem: Vec::new(), top: 0 };
+        let start = State { stack: vec![3, 2, 1, 0], cost: 0, code: None, mem: Vec::new(), top: 0, below: 0 };
         let states = run_with(&ops, vec![start.clone()], &mut need, 9, &Options::default(), false).unwrap();
         let anew = run_anew(&ops, vec![start], &mut vec![1, 1, 1, 1, later[0], later[1]], 9, &Options::default(), false).unwrap();
         [states, anew].map(|states| states.iter().map(|s| (s.stack.clone(), s.cost, s.bytes())).collect::<Vec<_>>())
@@ -189,6 +189,7 @@ fn comparisons_absorb_a_swap_but_never_push_data() {
             code: None,
             mem: vec![],
             top: 0,
+            below: 0,
         };
         let states = run_with(
             &[op.clone()],
@@ -218,6 +219,7 @@ fn wide_entry_can_evict_non_operands_when_copies_bury_a_live_value() {
         code: None,
         mem: vec![],
         top: 0,
+        below: 0,
     };
     let mut need = vec![1; 13];
     need[0] += 1;
@@ -270,6 +272,7 @@ fn a_last_argument_at_dup16_can_survive_two_pushes() {
         code: None,
         mem: vec![],
         top: 0,
+        below: 0,
     };
     let mut need = vec![1; 16];
     need[0] += 1;
@@ -456,7 +459,7 @@ fn a_word_read_after_memory_is_forgotten_is_not_spilled_before() {
             traits.writes = MemDomain::UNKNOWN;
             last.traits = Some(traits);
         }
-        let start = State { stack: (0..18).collect(), cost: 0, code: None, mem: Vec::new(), top: 0 };
+        let start = State { stack: (0..18).collect(), cost: 0, code: None, mem: Vec::new(), top: 0, below: 0 };
         let opt = Options { places: 16, ..Options::default() };
         run_with(&[reads(vec![0], vec![]), last], vec![start], &mut vec![1; 18], u32::MAX, &opt, false)
     };
@@ -481,7 +484,7 @@ fn a_word_that_is_too_deep_has_the_place_of_one_that_is_read_later() {
         let mut need = vec![1; 22];
         plan.iter().flat_map(Op::values).for_each(|v| need[v as usize] += 1);
         if let Some(v) = dead { need[v as usize] = 0; }
-        let start = State { stack, cost: 0, code: None, mem: Vec::new(), top: 0 };
+        let start = State { stack, cost: 0, code: None, mem: Vec::new(), top: 0, below: 0 };
         run_with(&plan, vec![start], &mut need, u32::MAX, &Options { sweep, ..Options::default() }, false)
     };
     let deep: Vec<u32> = (1..17).collect();
@@ -502,24 +505,49 @@ fn a_word_that_is_too_deep_has_the_place_of_one_that_is_read_later() {
 }
 
 #[test]
-fn no_word_is_moved_through_memory_that_holds_bytes_of_a_buffer() {
+fn words_are_moved_below_the_bytes_of_a_buffer_or_not_at_all() {
     // Arrange: 20 words, all read again, and an operation that reads the
     // lowest. It writes to a buffer, as the first or after others.
-    let run = |continues: bool| {
+    let run = |filled: bool, places: u16| {
         let mut op = reads(vec![0], vec![]);
         let mut traits = crate::lower::LOp::Size.traits();
-        traits.writes = MemDomain::UNKNOWN;
-        if continues { traits.reads = MemDomain::UNKNOWN; }
+        traits.buffer = Some(crate::lower::Beneath { start: 0, places, filled });
         op.traits = Some(traits);
-        let start = State { stack: (0..20).collect(), cost: 0, code: None, mem: Vec::new(), top: 0 };
-        let opt = Options { places: 16, deep_operands: true, ..Options::default() };
+        let start = State { stack: (0..20).collect(), cost: 0, code: None, mem: Vec::new(), top: 0, below: 0 };
+        let opt = Options { places: 16, deep_operands: true, kept_from: 64, ..Options::default() };
         run_with(&[op], vec![start], &mut vec![2; 20], u32::MAX, &opt, false)
     };
 
     // Act
-    let (first, later) = (run(false), run(true));
+    let (first, later, room, tight) = (run(false, 0), run(true, 0), run(true, 20), run(true, 1));
 
-    // Assert
-    assert!(first.is_ok_and(|states| states.iter().all(|state| state.bytes().contains(&0x52))));
+    // Assert: above the buffer only while it is empty, and below it only with
+    // room for all that waits there.
+    assert!(first.is_ok_and(|states| states.iter().all(|state| state.below == 0 && state.bytes().contains(&0x52))));
     assert!(matches!(later, Err(LayoutError::StackDepth(_))));
+    assert!(room.is_ok_and(|states| states.iter().all(|state| (1..=20).contains(&state.below) && state.top == state.below)));
+    assert!(tight.is_err());
+}
+
+#[test]
+fn a_word_that_is_read_once_a_buffer_opens_has_a_place_below_it() {
+    // Arrange: 20 words that are read later, and an operation that reads the
+    // fourth from the bottom. A buffer opens right after it.
+    let run = |places: Option<u16>| {
+        let mut op = reads(vec![3], vec![]);
+        let mut traits = crate::lower::LOp::Size.traits();
+        traits.opens = places.map(|places| crate::lower::Beneath { start: 0, places, filled: false });
+        op.traits = Some(traits);
+        let start = State { stack: (0..20).collect(), cost: 0, code: None, mem: Vec::new(), top: 0, below: 0 };
+        let opt = Options { places: 16, ..Options::default() };
+        run_with(&[op], vec![start], &mut vec![2; 20], u32::MAX, &opt, false)
+    };
+
+    // Act
+    let (none, tight, room) = (run(None), run(Some(0)), run(Some(8)));
+
+    // Assert: without room all are back on the stack before it opens.
+    assert!(none.is_ok_and(|states| states.iter().all(|state| state.top > 0 && state.below == 0)));
+    assert!(tight.is_ok_and(|states| states.iter().all(|state| state.mem.is_empty() && state.below == 0)));
+    assert!(room.is_ok_and(|states| states.iter().all(|state| (1..=8).contains(&state.below))));
 }

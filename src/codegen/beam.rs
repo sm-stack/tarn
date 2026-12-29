@@ -30,9 +30,32 @@ pub(super) struct State {
     pub(super) mem: Vec<(u32, u16)>,
     /// How many places this path has used at once, at most.
     pub(super) top: u16,
+    /// Those of them, counted from the first, that hold words while a buffer is
+    /// open or as it opens.
+    pub(super) below: u16,
+}
+
+/// Where a value may be kept in memory until it is read for the last time.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kept {
+    Anywhere,
+    /// At one of the first so many places: those are below a buffer.
+    Below(u16),
+    /// Nowhere: an instruction forgets memory before.
+    Nowhere,
 }
 
 impl State {
+    /// The lowest place that a value kept so can have.
+    fn free_place(&self, kept: Kept) -> Option<u16> {
+        let mut places = match kept {
+            Kept::Anywhere => 0..u16::MAX,
+            Kept::Below(n) => 0..n,
+            Kept::Nowhere => return None,
+        };
+        places.find(|place| self.mem.iter().all(|&(_, taken)| taken != *place))
+    }
+
     /// The state with no copy left on its stack that nothing reads, of those
     /// that a SWAP reaches.
     fn swept(mut self, need: &[u32]) -> State {
@@ -107,14 +130,14 @@ impl State {
 /// can of the slots a SWAP reaches that `op` does not read, until it is
 /// not: a copy nothing reads is dropped, and else the value whose next
 /// read (`next`) is furthest ahead is stored at the lowest place free.
-/// So what the operations soon read stays within a DUP's reach. A value
-/// that is `kept` past an instruction that forgets memory stays.
+/// So what the operations soon read stays within a DUP's reach. `kept` says
+/// where a value can lie, by what runs before its last read.
 fn evict(
     mut state: State,
     op: &Op,
     need: &[u32],
     next: &dyn Fn(u32) -> usize,
-    kept: &dyn Fn(u32) -> bool,
+    kept: &dyn Fn(u32) -> Kept,
     opt: &Options,
 ) -> Result<State, LayoutError> {
     let (mut cost, mut bytes) = (0, Vec::new());
@@ -130,7 +153,7 @@ fn evict(
             .map(|depth| len - 1 - depth)
             .filter(|&at| free(at));
         let gone = reach.clone().find(|&at| dead(at));
-        let Some(at) = gone.or_else(|| reach.filter(|&at| !kept(state.stack[at])).max_by_key(|&at| (next(state.stack[at]), at))) else {
+        let Some(at) = gone.or_else(|| reach.filter(|&at| state.free_place(kept(state.stack[at])).is_some()).max_by_key(|&at| (next(state.stack[at]), at))) else {
             break;
         };
         if at < len - 1 {
@@ -144,8 +167,7 @@ fn evict(
             cost += 2;
             continue;
         }
-        let place = (0..u16::MAX)
-            .find(|place| state.mem.iter().all(|&(_, taken)| taken != *place))
+        let place = state.free_place(kept(v))
             .ok_or_else(|| LayoutError::StackDepth("spill slot limit exceeded".into()))?;
         let push = push_bytes(U256::from(MemoryMap::slot(opt.kept_from, place as usize)));
         cost += if push[0] == 0x5f { 5 } else { 6 };
@@ -154,6 +176,7 @@ fn evict(
         state.mem.push((v, place));
         state.mem.sort();
         state.top = state.top.max(place + 1);
+        if kept(v) != Kept::Anywhere { state.below = state.below.max(place + 1); }
     }
     if !bytes.is_empty() {
         state.cost += cost;
@@ -253,7 +276,7 @@ fn asked(ops: &[Op], beam: &[State], need: &[u32], p: u32, opt: &Options, tidy: 
     let hash = |seed: u64| {
         let mut to = DefaultHasher::new();
         (seed, p, tidy, need.len(), need.get(p as usize), &opt, ops, &left, &ahead).hash(&mut to);
-        beam.iter().for_each(|s| (&s.stack, s.cost, &s.mem, s.top).hash(&mut to));
+        beam.iter().for_each(|s| (&s.stack, s.cost, &s.mem, s.top, s.below).hash(&mut to));
         to.finish()
     };
     (hash(0), hash(1))
@@ -377,10 +400,13 @@ fn run_past(
                 .for_each(|v| reads.entry(v).or_default().push(i));
         }
     }
-    // The instructions no word is spilled over.
-    let losses: Vec<usize> = (0..ops.len())
-        .filter(|&i| opt.places > 0 && (ops[i].forgets() || !across && ops[i].calls_out()))
-        .collect();
+    // The instructions no word is spilled over, and those where a buffer is
+    // open with the places that it leaves.
+    let losses: Vec<(usize, u16)> = ops.iter().enumerate().filter(|_| opt.places > 0)
+        .filter_map(|(i, op)| match op.buffers().map(|buffer| buffer.places).min() {
+            _ if op.forgets() || !across && op.calls_out() => Some((i, 0)),
+            places => Some((i, places?)),
+        }).collect();
     for (i, op) in ops.iter().enumerate() {
         if WORK.with(|work| work.get()) > opt.limit {
             return Err(LayoutError::BudgetExceeded(
@@ -400,14 +426,22 @@ fn run_past(
         {
             dup_ok[p as usize] = true;
         }
-        // Whether `v` is read again after the next of them. `need` counts
-        // the reads from here on, those past this segment too.
-        let loss = losses.iter().copied().find(|&at| at >= i);
+        // Which of them `v` is read after. `need` counts the reads from here
+        // on, those past this segment too.
+        let losses = &losses[losses.partition_point(|&(at, _)| at < i)..];
         let kept = |v: u32| {
-            loss.is_some_and(|loss| {
-                let here = |at: &&usize| (i..=loss).contains(*at);
-                need[v as usize] as usize > reads.get(&v).map_or(0, |at| at.iter().filter(here).count())
-            })
+            if losses.is_empty() { return Kept::Anywhere; }
+            let here = reads.get(&v).map_or(&[][..], |at| &at[at.partition_point(|&at| at < i)..]);
+            let last = if need[v as usize] as usize > here.len() { usize::MAX } else { here.last().copied().unwrap_or(0) };
+            let mut kept = Kept::Anywhere;
+            for &(_, places) in losses.iter().take_while(|&&(at, _)| at < last) {
+                kept = match kept {
+                    _ if places == 0 => return Kept::Nowhere,
+                    Kept::Below(n) => Kept::Below(n.min(places)),
+                    _ => Kept::Below(places),
+                };
+            }
+            kept
         };
         let soon: Vec<u32> = ops
             .get(i + 1)
@@ -480,6 +514,7 @@ fn run_past(
                     code,
                     mem: key.1,
                     top: from.top,
+                    below: from.below,
                 },
             );
         };
@@ -623,9 +658,10 @@ fn run_past(
         if best.is_empty() {
             // Preserve evicted values in their slots. Use the free suffix
             // for a deterministic permutation when even the operand set
-            // alone exceeds DUP16 (e.g. a wide internal call). Not where the
-            // slots may hold bytes of a buffer.
-            if opt.deep_operands && opt.places > 0 && !loss.is_some_and(|at| ops[at].continues()) {
+            // alone exceeds DUP16 (e.g. a wide internal call). Over a buffer
+            // with bytes the slots are those below it.
+            if opt.deep_operands && opt.places > 0 {
+                let over = op.buffer().filter(|buffer| buffer.filled);
                 for state in &beam {
                     let mut imms = op.imms.clone();
                     let mut places = op.places.clone();
@@ -652,12 +688,9 @@ fn run_past(
                             target.push(v);
                         }
                     }
-                    let first = state
-                        .mem
-                        .iter()
-                        .map(|&(_, i)| i as usize + 1)
-                        .max()
-                        .unwrap_or(0);
+                    let first = state.mem.iter().map(|&(_, i)| i as usize + 1).max().unwrap_or(0);
+                    let end = first + state.stack.len();
+                    if over.is_some_and(|buffer| end > usize::from(buffer.places)) { continue; }
                     let base = MemoryMap::slot(opt.kept_from, first);
                     let Some((cost, mut bytes)) =
                         MemoryMap::restack(base, &state.stack, &target, &imms, &places)
@@ -665,10 +698,9 @@ fn run_past(
                         continue;
                     };
                     let mut from = state.clone();
-                    from.top = from.top.max(
-                        u16::try_from(first + state.stack.len())
-                            .map_err(|_| "restack exceeds spill slot limit")?,
-                    );
+                    let end = u16::try_from(end).map_err(|_| "restack exceeds spill slot limit")?;
+                    from.top = from.top.max(end);
+                    if over.is_some() { from.below = from.below.max(end); }
                     stack.extend(op.result);
                     stack.extend(&op.more);
                     bytes.extend_from_slice(&op.tail);
@@ -702,7 +734,7 @@ fn run_past(
                 .filter(|v| !stack.contains(v) && !beam[0].mem.iter().any(|x| x.0 == *v))
                 .collect();
             let held = (0..stack.len())
-                .filter(|&at| stack[at] & IMM == 0 && !stack[..at].contains(&stack[at]) && kept(stack[at]))
+                .filter(|&at| stack[at] & IMM == 0 && !stack[..at].contains(&stack[at]) && kept(stack[at]) == Kept::Nowhere)
                 .count();
             let past = if held == 0 { String::new() } else {
                 format!("; {held} of them are read again after a call or a copy, which no word kept in memory outlives")

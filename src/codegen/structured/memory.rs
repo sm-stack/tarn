@@ -56,7 +56,11 @@ impl MemoryMap {
         let start = Self::hash_start(opt.array_base);
         let hash = start..Self::slot(start, low.scratch_without(fed));
         let rom = opt.rom_scratch..Self::slot(opt.rom_scratch, usize::from(opt.rom_scratch != 0));
-        let windows = Self::aligned(low.windows(opt.image));
+        // Where a buffer leaves room for the words that are kept they lie below it.
+        // The checker knows none once a buffer opens below one of them.
+        let under = Self::aligned(low.windows(opt.image, true));
+        let end = outputs.max(hash.end).max(rom.end).max(under);
+        let windows = if super::super::builder::has_room(low, opt, end) { under } else { Self::aligned(low.windows(opt.image, false)) };
         let base = outputs.max(hash.end).max(rom.end).max(windows);
         Self {
             outputs,

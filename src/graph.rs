@@ -1853,6 +1853,11 @@ pub fn parse(text: &str) -> Parsed {
 }
 
 impl FGraph {
+    /// How many buffers of bytes of any length it opens.
+    pub fn opens(&self) -> usize {
+        self.nodes.iter().filter(|node| matches!(node, FNode::Effect(Effect::Open(_), ..))).count()
+    }
+
     /// The text form `parse` reads.
     pub fn to_text(&self, outputs: &[u32]) -> String {
         let mut text = String::new();

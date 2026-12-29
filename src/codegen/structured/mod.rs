@@ -131,6 +131,8 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(super) enum LayoutError {
     StackDepth(String),
     ScratchOverlap { needed: usize },
+    /// A buffer starts at `base`, and what is kept below it needs it at `needed`.
+    UnderBuffer { needed: usize, base: usize },
     JoinDivergence(String),
     BudgetExceeded(String),
     Other(String),
@@ -148,6 +150,7 @@ impl std::fmt::Display for LayoutError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::ScratchOverlap { needed } => write!(f, "scratch requires an array base of at least {needed}"),
+            Self::UnderBuffer { needed, base } => write!(f, "a buffer starts at {base}, and what is kept below it needs it at {needed}"),
             Self::StackDepth(s) | Self::JoinDivergence(s) | Self::BudgetExceeded(s) | Self::Other(s) => f.write_str(s),
         }
     }
@@ -158,7 +161,7 @@ impl LayoutError {
     fn inside(self, body: usize) -> Self {
         let message = crate::site::Site::unit(body + 1).mark(&self);
         match self {
-            Self::ScratchOverlap { .. } => self,
+            Self::ScratchOverlap { .. } | Self::UnderBuffer { .. } => self,
             Self::StackDepth(_) => Self::StackDepth(message),
             Self::JoinDivergence(_) => Self::JoinDivergence(message),
             Self::BudgetExceeded(_) => Self::BudgetExceeded(message),
@@ -186,6 +189,16 @@ impl RelocSite {
     fn moved(self, by: usize) -> Self { Self { at: self.at + by, ..self } }
 }
 
+/// A buffer that has to start higher.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Raise {
+    /// Which one it is, in the order of the graph.
+    pub buffer: usize,
+    /// Where it has to start, and how many words higher that is.
+    pub base: usize,
+    pub words: usize,
+}
+
 #[derive(Clone)]
 pub struct Structured {
     relocs: Vec<RelocSite>,
@@ -204,6 +217,8 @@ pub struct Structured {
     /// below it, the same for every form of the kernel.
     pub gas_at: u64,
     pub code: Vec<u8>,
+    /// The buffers that have to start higher for this layout (`Options::under`).
+    pub under: Vec<Raise>,
     /// Modelled gas of the costlier path.
     pub gas: u64,
     pub plan: Plan,
@@ -1056,6 +1071,13 @@ struct Emitter<'a> {
     /// The operation before a buffer that a loop writes first, with the head of
     /// the loop (`Builder::eves`).
     eves: HashMap<usize, usize>,
+    /// The start of the buffer that is open at an operation, and the bytes of
+    /// the words in front of it.
+    leads: HashMap<usize, (usize, usize)>,
+    /// The lowest base of a buffer for what is kept below it.
+    least: BTreeMap<usize, usize>,
+    /// The buffers that open while words are in memory.
+    crossed: BTreeSet<usize>,
     /// The heads of ordered loops laid out so far (`turns.rs`).
     heads: HashMap<usize, turns::Turn>,
     /// The ways out of their turns, each with what it keeps beside the words

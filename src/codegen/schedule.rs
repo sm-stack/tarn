@@ -23,7 +23,7 @@ pub(super) fn movable(op: &Op, reads: bool) -> bool {
     // An optional load can move within a straight read-only run, never
     // across a branch or store. Only accept the exact instruction shapes.
     if read(op) {
-        return reads && op.traits.is_none_or(|t| t.writes == super::MemDomain::NONE
+        return reads && op.traits.is_none_or(|t| t.writes == super::MemDomain::NONE && t.buffer.is_none()
             && t.cost == super::CostClass::O1);
     }
     if let Some(t) = op.traits {
@@ -312,7 +312,7 @@ mod tests {
             for read_schedule in [false, true] {
                 let mut need = vec![1; 22];
                 plan.iter().flat_map(Op::values).for_each(|v| need[v as usize] += 1);
-                let start = State { stack: (1..17).collect(), cost: 0, code: None, mem: Vec::new(), top: 0 };
+                let start = State { stack: (1..17).collect(), cost: 0, code: None, mem: Vec::new(), top: 0, below: 0 };
                 let opt = Options { read_schedule, sweep: true, ..Options::default() };
 
                 // Act

@@ -44,6 +44,13 @@ pub(super) struct Builder<'a> {
     /// The operations from the start of a buffer to what takes its bytes, each
     /// with the buffer.
     pub(super) open: HashMap<usize, Buffer>,
+    /// The effect right before each buffer and the words between the two, with
+    /// the buffer.
+    pub(super) eve: HashMap<usize, Buffer>,
+    /// `Options::under`.
+    pub(super) free: bool,
+    /// Each word that is in memory already where an operation would store it.
+    pub(super) reused: Vec<(usize, usize)>,
     /// The words of memory below each buffer that hold something while it is
     /// open (`held`), by the operation that opens it.
     pub(super) under: HashMap<usize, BTreeSet<usize>>,
@@ -103,6 +110,9 @@ pub(crate) struct Turns {
     pub steady: u32,
 }
 
+/// How many words can wait below a buffer for a moment where it can start higher.
+const MOMENT: usize = 64;
+
 /// Bytes of any length in memory from `base` on: the operation that opens
 /// them, the one that takes them, and the first that writes some, none where only
 /// the words of a `Built` are written.
@@ -112,6 +122,10 @@ pub(super) struct Buffer {
     pub base: usize,
     pub first: usize,
     pub end: usize,
+    /// The bytes of the words in front of its own.
+    pub lead: usize,
+    /// How many words have room below those, from `Builder::keep_from` on.
+    pub places: u16,
 }
 
 /// All operations between an `Open` and what takes its bytes after it. They are
@@ -120,12 +134,13 @@ fn opened(low: &Lowered) -> HashMap<usize, Buffer> {
     use crate::graph::Effect::{Built, Open, Over};
     let mut open = HashMap::new();
     for (end, op) in low.ops.iter().enumerate() {
-        let LOp::Effect(Built(..) | Over(_), _, mut before) = *op else { continue };
+        let LOp::Effect(taken @ (Built(..) | Over(_)), _, mut before) = *op else { continue };
+        let lead = if let Built(_, span) = taken { 32 * span.stored() } else { 0 };
         let mut first = usize::MAX;
         while let Some(id) = before {
             let LOp::Effect(op, _, prev) = low.ops[id as usize] else { break };
             if let Open(base) = op {
-                let buffer = Buffer { start: id as usize, base: base.into(), first, end };
+                let buffer = Buffer { start: id as usize, base: base.into(), first, end, lead, places: 0 };
                 open.extend((id as usize..=end).map(|id| (id, buffer)));
                 break;
             }
@@ -134,6 +149,12 @@ fn opened(low: &Lowered) -> HashMap<usize, Buffer> {
         }
     }
     open
+}
+
+/// Whether a word can be kept below a buffer: with `Options::under` below each,
+/// and else below one that has more than `end` bytes in front of its words.
+pub(super) fn has_room(low: &Lowered, opt: &Options, end: usize) -> bool {
+    opened(low).values().any(|buffer| opt.under || buffer.base - buffer.lead > end)
 }
 
 impl<'a> Builder<'a> {
@@ -183,6 +204,9 @@ impl<'a> Builder<'a> {
             ahead,
             held: HashMap::new(),
             open: opened(low),
+            eve: HashMap::new(),
+            free: opt.under,
+            reused: Vec::new(),
             under: HashMap::new(),
             regions: Vec::new(),
             forgetful: false,
@@ -201,6 +225,26 @@ impl<'a> Builder<'a> {
             array_base: opt.array_base,
             rom_scratch: opt.rom_scratch,
             external_rom: opt.external_rom,
+        }
+    }
+
+    /// Words are kept in memory from `from` on.
+    pub(super) fn keep_from(&mut self, from: usize) {
+        use crate::graph::Effect::{Carry, Check, Head, Panic, Refuse};
+        for buffer in self.open.values_mut() {
+            let room = (buffer.base - buffer.lead).saturating_sub(from) / 32;
+            buffer.places = if self.free { u16::MAX } else { room.min(usize::from(u16::MAX)) as u16 };
+        }
+        for buffer in self.open.values().filter(|buffer| buffer.places > 0) {
+            let LOp::Effect(_, _, mut before) = self.low.ops[buffer.start] else { continue };
+            while let Some(id) = before.map(|id| id as usize) {
+                let LOp::Effect(op, _, prev) = self.low.ops[id] else { break };
+                if op == Carry { before = prev; continue; }
+                // What a test puts in memory is read before its jump.
+                let first = id + usize::from(matches!(op, Check | Head | Panic(..) | Refuse(..)));
+                self.eve.extend((first..buffer.start).map(|id| (id, *buffer)));
+                break;
+            }
         }
     }
 
@@ -722,6 +766,7 @@ impl<'a> Builder<'a> {
             let at = from + 32 * i;
             held.resize(held.len().max(at + 32), None);
             if (0..32).all(|j| held[at + j].is_some_and(|(v, byte)| byte as usize == j && self.same_word(v, word))) {
+                self.reused.push((id, at));
                 continue;
             }
             self.emit(ops, &[word], false, false, None, 0x52, 3, Some(U256::from(at)));
@@ -762,7 +807,8 @@ impl<'a> Builder<'a> {
     pub(super) fn asides(&self) -> HashMap<usize, Vec<usize>> {
         self.open.iter().filter(|(&id, buffer)| id != buffer.end).map(|(&id, buffer)| {
             let held = self.under.get(&buffer.start);
-            let free = (0..buffer.base / 32).filter(|word| held.is_none_or(|held| !held.contains(word)));
+            let end = if self.free { buffer.base / 32 + usize::from(MOMENT) } else { buffer.base / 32 };
+            let free = (0..end).filter(|word| held.is_none_or(|held| !held.contains(word)));
             (id, free.map(|word| 32 * word).collect())
         }).collect()
     }
