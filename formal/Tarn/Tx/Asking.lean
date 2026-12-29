@@ -979,16 +979,19 @@ private def asksFor (i : Nat) : Except String Nat := do
     and what is after them. -/
 def rowsOf : Nat → (start out : Nat) → Flow → Except String (List Row × Nat × Nat × Flow)
   | 0,start,out,p => .ok ([],start,out,p)
-  | 1,_,out,.method (.require i [] p) => do
-    unless (lines.getD (i+1) "").startsWith "effect Check " do throw s!"line {i+1} is no check"
-    return ([⟨← asksFor nodes i,i+2,out,p⟩],out+1,out,fails)
-  | n+1,_,out,p => do
-    let (.choose i a p) := (marked p).1 | throw "the table has fewer methods"
-    let (x,y,z) ← select lines out
-    unless x == i && z+1 == out do throw s!"line {out} is another choice"
-    let a := (marked a).1
-    let (rows,rest) ← rowsOf n (y+1) z p
-    return (⟨← asksFor nodes i,i+1,y,a⟩::rows,rest)
+  | n+1,_,out,p => match n,(marked p).1 with
+    -- The last method has no mark of its own where it goes two ways: each of
+    -- them has one.
+    | 0,.require i [] p => do
+      unless (lines.getD (i+1) "").startsWith "effect Check " do throw s!"line {i+1} is no check"
+      return ([⟨← asksFor nodes i,i+2,out,p⟩],out+1,out,fails)
+    | n,.choose i a p => do
+      let (x,y,z) ← select lines out
+      unless x == i && z+1 == out do throw s!"line {out} is another choice"
+      let a := (marked a).1
+      let (rows,rest) ← rowsOf n (y+1) z p
+      return (⟨← asksFor nodes i,i+1,y,a⟩::rows,rest)
+    | _,_ => throw "the table has fewer methods"
 
 /-- The table in the order `t`, and its last line. -/
 private def layTable (front : Moves) (key : Nat) (rows : Array Row) (miss : Row) (once : Bool) : Asks → Lay (Flow × Nat)
