@@ -473,6 +473,7 @@ impl<'a> Builder<'a> {
                         args.reverse();
                         self.emit(ops, &args, false, false, None, 0x52, 3, None);
                     }
+                    Peek => self.emit(ops, &args, false, false, r, 0x51, 3, None),
                     // From the bottom: length, offset, where the bytes go, and
                     // for the MSTORE before them zero and their last word.
                     PutBytes => {
