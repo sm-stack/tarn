@@ -1,0 +1,26 @@
+/- Two nodes for one sum, one with its terms turned around, and a span that ends
+   with it. The generator takes the node that what follows reads. A contract
+   where that decides is tests/names: `brief` and `itemSeen` add 100 to a word
+   from either side. -/
+import Tarn.Tx.Generate
+
+namespace Test.Tx.Twins
+open Tarn Tarn.Tx.DAG Tarn.Kernel
+
+/-- The first word of the calldata, 100, and their sum both ways round. -/
+private def nodes : Witness := ⟨[.word 0,.num 100,.op .add [0,1],.op .add [1,0]],[],[],[],[],[]⟩
+
+/-- PUSH1 100, PUSH0, CALLDATALOAD, ADD. -/
+private def code : List Nat := [0x60,100,0x5f,0x35,0x01]
+
+/-- The stack where the span ends, if what follows takes the nodes `ids`. -/
+private def ends (ids : List Nat) : Option (List Tag) :=
+  (span nodes code ⟨0,[],[]⟩ (some code.length) (takes := fun t => t.pc == code.length && ids.any (t.tags == [.is ·]))).toOption.map (·.2.tags)
+
+#guard ends [2] == some [.is 2]
+#guard ends [3] == some [.is 3]
+#guard ends [2,3] == some [.is 2]
+-- Where neither will do, the end is the one that it was without the question.
+#guard ends [] == some [.is 2]
+
+end Test.Tx.Twins
