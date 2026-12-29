@@ -219,7 +219,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Interface",
-        "752dff2083acd46514c67fb6154a200dca757f8513daddc289261ccaeec43a35",
+        "fa38928b1a5fad49ae046b652a4f123ee47197a71adbfa6bad9c95ce1b3319ac",
         HashOnly,
     ),
     (

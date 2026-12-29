@@ -208,8 +208,8 @@ private def wordsOf (x : Ident) (type : Term) (narrow := false) : CommandElabM (
   let type ← if narrow then leafType f.sol else scalarType f.sol
   return (f.sol,type,#[← fieldWord f.sol x],(← fits? f.sol x).toArray)
 
-/-- What a call or an event writes of a part of the calldata: what `encoded`
-    takes of it, what goes before that, and whether a loop does. -/
+set_option genInjectivity false in set_option genSizeOfSpec false in -- They would use `Classical.choice`.
+/-- What is written of a part of the calldata, what goes before it and if a loop does. -/
 private structure Lying where
   parts : Array Term
   first : Term → CommandElabM Term := pure
