@@ -107,6 +107,7 @@ export default defineConfig({
         { text: 'How Translation Validation Works', link: '/verification/how-it-works' },
         { text: 'TCB & Axiom Policy', link: '/verification/tcb-and-axioms' },
         { text: 'Proving Contract Specs with Tarn.Spec', link: '/verification/tarn-spec' },
+        { text: 'Specs of Stateful Contracts', link: '/verification/stateful-specs' },
         { text: 'Verified Bridges', link: '/verification/bridges' },
         { text: 'Auditing Deployed Bytecode', link: '/verification/auditing' },
       ],
@@ -114,6 +115,7 @@ export default defineConfig({
     {
       text: 'Language Guide',
       items: [
+        { text: 'Idiomatic Tarn', link: '/guide/idiomatic-tarn' },
         { text: 'tarn_do Imperative DSL', link: '/guide/tarn-do' },
         { text: 'Numeric Types & Checked Arithmetic', link: '/guide/types' },
         { text: 'Attributes & Strict ABI', link: '/guide/attributes-and-abi' },

@@ -718,4 +718,6 @@ is committed: it pins revm, and the gas figures depend on it.
 
 See [the design index](docs/README.md) before changing a subsystem.
 Keep design documents focused on current behavior, proof obligations
-and regression tests. Put worked examples in [the user guide](docs/user-guide.md).
+and regression tests. Put worked examples in [the user guide](docs/user-guide.md)
+and what is good style in [Idiomatic Tarn](docs/idiomatic-tarn.md), whose
+examples and table of refused Lean a test holds to the compiler.

@@ -214,6 +214,71 @@ fn a_change_of_join_after_asks_for_a_build() {
     assert_eq!((clean, code()), (joined, twice), "the key from nothing, and the option before it");
 }
 
+/// The guide on style: what it calls idiomatic builds and is proved, with the
+/// claims of its Spec, and what its table calls refused is refused in the
+/// words that the table gives.
+#[test]
+fn the_style_guide_says_what_tarn_does() {
+    // Arrange
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let guide = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/idiomatic-tarn.md")).unwrap();
+    let blocks: Vec<_> = guide.split("\n```").skip(1).step_by(2).filter_map(|b| b.strip_prefix("lean\n")).collect();
+    let [before, after, pure, storage, main, spec] = blocks[..] else { panic!("{blocks:#?}") };
+    let tmp = tempfile::tempdir().unwrap();
+    let project = tmp.path().join("till");
+    tarn(tmp.path(), &["init", "--tx", "till", "--local"], true);
+    let source = project.join("formal/Main.lean");
+    let (rest, table) = main.split_once("\ntx_dispatch ").unwrap();
+    let upto = |text: &str, start: &str| text.split_once(start).unwrap().0.to_owned();
+    let withdraw = "@[external \"withdraw(uint256)\"]";
+
+    // Act and assert: the pieces are those of the whole, and the one before
+    // compiles as well.
+    for piece in after.split("\n\n").chain(storage.split("\n\n")) {
+        assert!(main.contains(piece.trim_end()), "not in the contract:\n{piece}");
+    }
+    fs::write(&source, format!("{}{before}\ntx_dispatch {table}", upto(rest, withdraw))).unwrap();
+    tarn(&project, &["check"], true);
+
+    // Each row of the table, in place of the body of `feeBps`.
+    let rows = guide.split_once("### Lean that Tarn refuses\n").unwrap().1;
+    let rows: Vec<_> = rows.lines().filter(|l| l.starts_with("| ") && !l.contains("---")).skip(1)
+        .map(|l| l.split(" | ").nth(1).unwrap().trim_matches('`')).collect();
+    let refused = [
+        ("", "let new := Word256.ofNat (old.val + 1)"),
+        ("", "let i : Int := (old.val : Int) + 1\n  let new := Word256.ofNat i.toNat"),
+        ("def sum : List Nat → Nat\n  | [] => 0\n  | x :: xs => wadd x (sum xs)\n", "let new := Word256.ofNat (sum [old.val, 2])"),
+        ("", "let mut new := old\n  while new < 9 do\n    new ← new + (1 : U256)"),
+        ("", "for i in [0:3] do\n    if old = 7 then return old\n  let new := old"),
+        ("", "let new ← try old + (1 : U256) catch _ => pure 0"),
+        ("", "let o : Option U256 := if old = 3 then some 1 else none\n  let new ← match o with\n    | some x => pure x\n    | none => throw []"),
+        ("def ping : IO Unit := pure ()\n", "ping\n  let new := old"),
+        ("class Rate (α : Type) where\n  rate : U256\nstructure Low\ninstance : Rate Low := ⟨1⟩\n\
+          def rateOf (α : Type) [Rate α] : U256 := Rate.rate α\n", "let new ← old + rateOf Low"),
+    ];
+    assert_eq!(rows.len(), refused.len(), "{rows:?}");
+    for (says, (helper, body)) in rows.into_iter().zip(refused) {
+        fs::write(&source, format!("{}{helper}@[external \"probe()(uint256)\"]\ndef probe : Tx U256 := tarn_do\n  \
+            let old ← Till.feeBps.get\n  {body}\n  return new\n\ntx_dispatch dispatch [probe]\n", upto(rest, "/-! ### The shell -/"))).unwrap();
+        let log = tarn(&project, &["check"], false);
+        assert!(log.contains(says), "{says}\n{log}");
+    }
+
+    // The contract, its proof and its Spec.
+    fs::write(&source, main).unwrap();
+    fs::write(project.join("formal/Spec.lean"), spec).unwrap();
+    let lakefile = project.join("formal/lakefile.toml");
+    let text = fs::read_to_string(&lakefile).unwrap();
+    fs::write(&lakefile, text.replace("\"Creation\"]", "\"Creation\", \"Spec\"]")).unwrap();
+    tarn(&project, &["build"], true);
+    let log = tarn(&project, &["audit", "--claim", "Spec.deployed_setFee"], true);
+    assert!(log.contains("  Tarn.EVM.Runs  Tarn/Machine.lean:") && log.contains("Classical.choice is not used"), "{log}");
+
+    tarn(tmp.path(), &["init", "plain", "--local"], true);
+    fs::write(tmp.path().join("plain/src/Main.lean"), pure).unwrap();
+    tarn(&tmp.path().join("plain"), &["check"], true);
+}
+
 /// The tutorial of the guide as its reader follows it: each command as it
 /// stands there, and each piece of code put where the text says. Of the vault
 /// at its end only the first command runs here. `make -C examples/vault check`

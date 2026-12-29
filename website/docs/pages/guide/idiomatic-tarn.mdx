@@ -1,0 +1,207 @@
+---
+title: Idiomatic Tarn
+description: "How to structure stateless and stateful Tarn contracts: a pure core, the standard modules, checks before effects before calls, storage layout, the Lean that compiles and what to leave to the compiler."
+showAskAi: false
+---
+
+# Idiomatic Tarn [Write plain Lean, keep effects at the edge, prove what you mean]
+
+This page is about style: which feature to reach for, and what to leave to the
+compiler. The full text, with a whole contract and its Spec that a test builds
+and proves, is
+[docs/idiomatic-tarn.md](https://github.com/sm-stack/tarn/blob/main/docs/idiomatic-tarn.md).
+
+:::note
+[Stateful projects](/getting-started/stateful) came after `v0.1.0-beta.1`. Build
+`tarn` from source for them.
+:::
+
+## Do and don't
+
+| Do | Don't |
+| --- | --- |
+| Put math and validation in small helpers that touch no storage | Compute in the middle of reads, writes and calls |
+| Give each helper the least type: a plain function, `View`, `Query`, then `Tx` | Make every helper a `Tx` |
+| Use `Ownable`, `ReentrancyGuard` and `SafeERC20` of `Tarn.Tx.Std` | Write owner checks, locks and token calls by hand |
+| Check, write, then call | Call first and write afterwards |
+| Declare calls with `interface!` and errors with `error!` | Write selectors as numbers and revert with no data |
+| Declare storage with `storage!` and `struct!` | Pack and mask words yourself |
+| Bind every step with `←` | Name an action with `:=` and expect it to run |
+| Use checked `+`, `-`, `*`, `/` and `%` on `U256` | Wrap where no bound is proved |
+| Write `for i in [0:n]` and leave it with `break` | Recurse, or use `while` |
+| Write the plain source and measure it | Order or repeat statements for gas |
+| State `Tx.Succeeds` beside each `Tx.OnSuccess` | Prove only what a call that returns has done |
+
+## Pure core, stateful shell
+
+Keep what a contract computes apart from what it touches. A helper that only
+computes has a claim of one line, and the method around it reads as a list of
+effects.
+
+**Before.** This compiles, and says little of what it means. The rounding is
+hidden, the books change after the call, the answer of the token is dropped and
+no revert says why:
+
+```lean
+@[external "withdraw(uint256)"]
+def withdraw (amount : U256) : Tx Unit := tarn_do
+  let taken ← tload 0
+  Core.req (taken = 0) []
+  tstore 0 1
+  let sender ← caller
+  let credit ← Till.accounts.credit.get (Address.ofWord sender)
+  Core.req (amount ≤ credit) []
+  let bps ← Till.feeBps.get
+  let fee ← (← amount * bps) / (10000 : U256)
+  let sent ← amount - fee
+  let token ← Till.token.get
+  let _ ← Tx.call token.val 0 (W - 1) (callData 0xa9059cbb [sender, sent.val])
+  let left ← credit - amount
+  Till.accounts.credit.set (Address.ofWord sender) left
+  tstore 0 0
+```
+
+**After.** The fee has a name and a rounding. The lock and the transfer are the
+library's, and the order is checks, effects, interactions:
+
+```lean
+/-- The fee on `amount`, rounded down. -/
+def feeOn (amount feeBps : U256) : View U256 := tarn_do
+  let scaled ← amount * feeBps
+  let fee ← scaled / (10000 : U256)
+  return fee
+
+@[external "withdraw(uint256)"]
+def withdraw (amount : U256) : Tx Unit := tarn_do
+  ReentrancyGuard.guarded lock do
+    -- Checks
+    let who := Address.ofWord (← caller)
+    let account ← Till.accounts.at who
+    let credit ← Account.credit.getAt account
+    Core.req (amount ≤ credit) (NotEnough credit amount)
+    let fee ← feeOn amount (← Till.feeBps.get)
+    -- Effects
+    let sent ← amount - fee
+    let left ← credit - amount
+    let paid ← (← Account.paid.getAt account) + fee
+    Account.credit.setAt account left
+    Account.paid.setAt account paid
+    Withdrawn.emit who amount fee
+    -- Interactions
+    SafeERC20.transfer (← Till.token.get) who sent
+```
+
+In a stateless contract the same split is a method that validates and a
+`Pure` helper that computes:
+
+```lean
+/-- What `amount` is worth in shares, rounded down. -/
+def sharesFor (amount supply assets : U256) : Pure U256 := tarn_do
+  let scaled ← amount * supply
+  let shares ← scaled / assets
+  return shares
+
+@[external]
+def quote (amount fee supply assets : U256) : Pure U256 := tarn_do
+  require! assets != 0, stringPayload "no assets"
+  let net ← amount - fee
+  let shares ← sharesFor net supply assets
+  return shares
+```
+
+`Pure` is for stateless projects alone and does not typecheck in a `Tx`. The core
+of a stateful contract is a `View` that reads no storage, or a plain function
+such as `U256 → U256`.
+
+## Take the standard modules
+
+`import Tarn.Tx.Std` gives plain functions over your own field, slot or address:
+
+| Write | Instead of |
+| --- | --- |
+| `Ownable.only Till.owner.field` | A read of the owner, a comparison and an error |
+| `ReentrancyGuard.guarded lock do ..` | `tload`, `tstore` and a test at both ends |
+| `SafeERC20.transfer token to amount` | `Tx.call`, a selector and the cases of the answer |
+
+Your constructor sets the first owner. Each method that writes what the lock
+protects has to take it, and no lemma checks that you did.
+
+## Checks, effects, interactions
+
+Read and test, write and log, then call. A lock does not replace the order: it
+stops the methods that take it, and a getter without `ReentrancyGuard.unlocked`
+still answers in the middle.
+
+What the other contract may do is an assumption, and a claim names it. See
+[what other contracts may answer](/verification/stateful-specs#what-other-contracts-may-answer).
+
+## Storage layout
+
+```lean
+struct! Account { credit : U128, paid : U128 }
+
+storage! Till { owner : Address, feeBps : U16, token : Address, accounts : Mapping Address Account }
+```
+
+- Fields are packed in the order of their declaration, as in Solidity. Put those
+  that a method uses together into one slot.
+- `let account ← Till.accounts.at who` hashes the key once for all fields of the
+  struct.
+- Compute new values first and set the fields of one slot one after the other.
+  They then take one `SSTORE`.
+- Commit `storage.lock.json` with the theorem `layoutLocked` before you deploy
+  something that will be upgraded. A field that moves then fails the build.
+
+## The Lean that Tarn compiles
+
+| Use | For |
+| --- | --- |
+| `U256`, `I8` to `I256`, `Address`, `Bool`, `Bytes32` | Arguments and results, and fields together with `U8` to `U248` |
+| `CallBytes`, `CallArray` | Bytes and arrays of the calldata |
+| `storage!`, `struct!`, `Mapping K V`, `Vector T n` | Storage |
+| `View` | Reads of storage, and arithmetic |
+| `Query` | The same with tests and static calls. It has no loops |
+| `Tx` | Writes, events, calls and loops |
+| `for i in [0:n]` with `break` | Loops. Bound `n` yourself: no theorem speaks of gas |
+| `Nat` | Loop indices, constants, and everything in a Spec |
+
+What `tarn check` refuses in a method:
+
+| Refused | Write |
+| --- | --- |
+| `Nat` arithmetic on `.val`, and `Int` | `+` on `U256`, and `I8` to `I256` |
+| A helper that calls itself, `while` | `for` with the most turns it takes, and `break` |
+| `return` inside a loop | A `let mut` and `break` |
+| `try` | `tryCall` of an `interface!` method |
+| `match` on an `Option` that a test chose | `if` on words |
+| `IO` and `StateM` | `Tx` and storage |
+| In a `Tx`, a helper over a type class of yours | A function for each type |
+
+`tarn audit` refuses a project with `sorry`, `native_decide` or `axiom` in it, and
+an instance over the library's types alone, such as another `+` of `U256`.
+
+## Write no knobs
+
+Tarn chooses the layout and proves the one it chose. The order of methods in
+`tx_dispatch`, a helper repeated by hand or a contract cut in two has no place in
+the source. A stateful build with no key in `Tarn.toml`:
+
+- inlines helpers, and shares repeated code where the contract would not fit,
+- finds a method by halves of the selector where there are enough of them,
+- moves methods into facets behind a router if the code is still over 24,576
+  bytes. `Statements.lean` then imports `Bundled`, and a call of a method that moved
+  costs about 2,900 gas more,
+- decides how to cut its own proof.
+
+A stateless project asks for the split with
+[`split = "auto"`](/reference/manifest). Weights, `optimizer_runs`, `opt` and
+`max_regress` are for what the compiler cannot know. Set one when you have
+measured.
+
+## Say what you mean
+
+`tarn build` proves that the bytecode does what your Lean says. Whether the Lean
+says what you meant is for a Spec: pair `Tx.Succeeds` with `Tx.OnSuccess`, end at a
+theorem about `Verified.code`, and read it with `tarn audit --claim`. See
+[Specs of Stateful Contracts](/verification/stateful-specs), and
+[Proving Contract Specs with Tarn.Spec](/verification/tarn-spec) for stateless ones.

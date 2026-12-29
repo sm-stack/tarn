@@ -1,0 +1,165 @@
+---
+title: Specs of Stateful Contracts
+description: State what a method with storage, events and calls does with the five claims of Tarn.Tx.Claims, prove it with tx_spec, carry it to the deployed bytecode and read it with tarn audit --claim.
+showAskAi: false
+---
+
+# Specs of Stateful Contracts [Claim, prove and read what a `Tx` method does]
+
+`tarn build` proves that the bytecode of a [stateful project](/getting-started/stateful)
+does what `Main.lean` says. What you meant by it goes into `formal/Spec.lean`:
+
+```lean
+import Statements
+import Tarn.Tx.Spec.Auto
+
+open Tarn hiding dispatch
+open Tarn.Tx
+
+def fee (s : Own) : Nat := (Till.feeBps.field.value s).val
+def owner (s : Own) : Nat := (Till.owner.field.value s).val
+
+/-- The owner can set any fee of up to a tenth. -/
+theorem setFee_succeeds (bps : U256) :
+    Tx.Succeeds .any (fun cd s => cd.static = false ∧ cd.sender = owner s ∧ bps.val ≤ 1000) (setFee bps)
+      fun _ _ _ t => fee t = bps.val := by
+  tx_spec [fee, owner]
+```
+
+A claim has the answers of other contracts, a condition on the call `cd` and the
+state `s` before it, the method, and what holds of the result and the state `t`
+after it. The contract is the one of
+[Idiomatic Tarn](https://github.com/sm-stack/tarn/blob/main/docs/idiomatic-tarn.md#a-whole-contract).
+
+## Five claims
+
+[Tarn.Tx.Claims](https://github.com/sm-stack/tarn/blob/main/formal/Tarn/Tx/Claims.lean)
+is 51 lines of definitions, and pinned:
+
+| Claim | Each call with the condition |
+| --- | --- |
+| `Tx.Succeeds allowed P x Q` | Returns, with `Q` |
+| `Tx.OnSuccess allowed P x Q` | Has `Q` if it returns. It may revert instead |
+| `Tx.Reverts allowed P x` | Reverts, with any bytes |
+| `Tx.RevertsWith allowed P x e` | Reverts with exactly the bytes `e cd s` |
+| `Tx.Keeps I P x` | Leaves the invariant `I` true, if it was, and if each contract it calls does |
+
+:::warning[Pair `Tx.OnSuccess` with `Tx.Succeeds`]
+A method that always reverts has every `Tx.OnSuccess` and every `Tx.Keeps`. State a
+`Tx.Succeeds` beside each, with the conditions under which the call has to return.
+`tarn audit` warns if `formal/Spec.lean` has only claims that allow a revert.
+:::
+
+So `setFee` gets two more. One says what every call that returned has done, and
+one what everybody else gets:
+
+```lean
+/-- A call of `setFee` that returned was the owner's, and set the fee alone. -/
+theorem setFee_result (bps : U256) :
+    Tx.OnSuccess .any (fun _ _ => True) (setFee bps) fun cd s _ t =>
+      cd.sender = owner s ∧ bps.val ≤ 1000 ∧ fee t = bps.val ∧ owner t = owner s := by
+  tx_spec [fee, owner]
+
+/-- Anyone else is refused, with their address in the error. -/
+theorem setFee_refused (bps : U256) :
+    Tx.RevertsWith .any (fun cd s => cd.sender ≠ owner s) (setFee bps)
+      fun cd _ => Ownable.unauthorized (Address.ofWord cd.sender) := by
+  tx_spec [owner]
+```
+
+Two more traps have a theorem each in
+[Test/Tx/Claims.lean](https://github.com/sm-stack/tarn/blob/main/formal/Test/Tx/Claims.lean):
+
+- Conditions that no call meets, and answers that no contract gives, prove
+  anything.
+- A write in a STATICCALL halts, which is no revert. `Tx.Reverts` is false of it,
+  and `Tx.Succeeds` needs `cd.static = false` for a method that writes.
+
+## What other contracts may answer
+
+| `allowed` | The claim holds for |
+| --- | --- |
+| `.any` | Every answer, and any change of your storage meanwhile |
+| `Reentered dispatch` | A contract that changes your storage only by calls of your own methods |
+| `Locked lock` | A contract that leaves your storage as it is while the transient word `lock` is 1 |
+| `Preserves I` | A contract that finds your state with `I` and leaves it so |
+
+Each but the first is an assumption that the claim shows.
+[examples/vault](https://github.com/sm-stack/tarn/blob/main/examples/vault/formal/Spec.lean)
+claims `deposit` under `Reentered dispatch` and proves in `token_keeps` what its
+lock makes of that.
+[tests/std](https://github.com/sm-stack/tarn/blob/main/tests/std/formal/Spec.lean)
+claims `withdraw` under `Locked lock`.
+
+## Prove it with `tx_spec`
+
+| Write | For |
+| --- | --- |
+| `tx_spec [fee, owner]` | The whole proof. In brackets go the definitions of your Spec and lemmas to rewrite with |
+| `tx_spec [-callAsset]` | The same, and `callAsset` stays closed for a lemma of yours about it |
+| `tx_spec?` | Also prints the steps, to put in its place |
+| `tx_open` and `tx_close` | Its first and its last step by themselves |
+
+What it cannot close it leaves as a goal about numbers. The proof rests on
+`[propext, Quot.sound]`: `tx_spec` refuses a step that would bring
+`Classical.choice` in. Loops need an invariant, and calls through `SafeERC20` the
+lemmas of `Tarn.Tx.StdProof`. The
+[user guide](https://github.com/sm-stack/tarn/blob/main/docs/user-guide.md#say-what-a-method-does)
+has both.
+
+## End at the bytecode
+
+The claims so far are lemmas about Lean functions. `.runs` joins one with
+`Verified.bytecode`, and the result is about the code that you deploy:
+
+```lean
+/-- The deployed code, called with `setFee(uint256)` as Solidity encodes it. -/
+theorem deployed_setFee (bps : U256) (cd : TxCall) (s : Own) (unpaid : cd.value = 0) (writes : cd.static = false)
+    (byOwner : cd.sender = owner s) (small : bps.val ≤ 1000) :
+    let input := External.input dispatch.methods[2] [.num bps.val] cd
+    ∃ r, Runs input s Verified.code r ∧ r.wp .any fun
+      | .returns out t => out = [] ∧ fee t = bps.val
+      | _ => False :=
+  have ⟨r, ran, ends⟩ := (setFee_succeeds bps).runs (fun _ => []) (Verified.bytecode _ s)
+    (External.encoded_hit (m := dispatch.methods[2]) dispatch.distinct (List.getElem_mem _) [.word bps] (.inr unpaid) rfl
+      (ABI.Arg.decode [.word bps]) rfl) ⟨writes, byOwner, small⟩
+  ⟨r, ran, ends.imp fun
+    | .returns .. => fun ⟨_, h⟩ => h
+    | .raw .. | .reverts _ | .halts | .destroys .. => False.elim⟩
+```
+
+`External.encoded_hit`, of `Tarn.Tx.Spec.Encoded`, says that a call with this
+encoding runs this method. It takes words, addresses and flags. `Runs` is the
+EVM of `Machine.lean`, without gas.
+
+| A theorem about | Says | Name it as |
+| --- | --- | --- |
+| `Tx.Succeeds .any P (setFee bps) Q` | What a Lean function does | A lemma |
+| `Runs input s Verified.code r` | What the deployed bytes do | The result |
+
+## Read it with `tarn audit --claim`
+
+```sh
+tarn audit --claim Spec.setFee_succeeds
+```
+
+The report says what the theorem assumes, prints the pinned definition of each
+word that the claim is made with, lists every definition it reaches and ends with
+the axioms of the proof:
+
+```text
+assumptions (what a reader grants, from the type of the compiled theorem)
+  for every   bps : Tarn.U256
+  concludes   Tarn.Tx.Tx.Succeeds, a definition (def) that is shown below
+  machine     does not reach Tarn.EVM.Runs: the statement is about no run of bytecode in the model
+
+definitions (what the words of the claim mean, from files with the pinned hash)
+  Tarn.Tx.Tx.Succeeds  Tarn/Tx/Claims.lean:27-29
+  | /-- A call with `P` returns, and what it returns and leaves has `Q`. -/
+  | def Succeeds (allowed : Allowed) (P : TxCall → Own → Prop) (x : Tx α) (Q : TxCall → Own → α → Own → Prop) : Prop :=
+  |   ∀ cd s, P cd s → (x cd s).ends allowed (Q cd s) fun _ => False
+```
+
+That is an excerpt. The line `machine` tells a lemma about the source from a
+result about bytecode. See
+[Auditing Deployed Bytecode](/verification/auditing#read-one-theorem) for the rest.
