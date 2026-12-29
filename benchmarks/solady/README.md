@@ -545,6 +545,10 @@ The steps, the constants and the rounding are the original's. These differ:
   original of `union` copies the rest of one array after its loop.
 - The decimal digits of a length are a branch for each number of digits. The
   original has a loop.
+- The table of `sort` lists its methods in another order than LibSort.sol has
+  them, and so does the Solidity beside it. The nine are asked for one after
+  another, 22 gas each, so another order moves a call by at most 176 gas and the
+  method alone by none. Each row of LibSort is lower by 285 gas or more.
 - `hash` of a part cuts `end` to the length by a branch. The original has a
   formula without one, which Tarn [refuses](#what-tarn-cannot-do-yet).
 - `Words.lean` names the operations on words, `add` or `shl`, since the source
