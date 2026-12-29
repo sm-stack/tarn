@@ -1587,7 +1587,7 @@ A contract with storage, events or external calls is a project with
 | `Tarn.toml` | The name, the entry and the constructor |
 | `formal/lakefile.toml` | A Lake package. Its `[[require]]` is the one place that names the library. It may set no compiler options, each `srcDir` has to be inside `formal/`, and only `tarn` may come from git, at a release tag or a full commit of its `main` |
 | `formal/Main.lean` | Your contract |
-| `formal/Statements.lean` | The theorems about the generated code |
+| `formal/Statements.lean` | The theorems about the generated code, each written out in an `example` |
 | `test/Mycounter.t.sol` | A Foundry test of the exported contract |
 | `foundry.toml` | Puts Foundry's output in `forge-out/`, so that `forge clean` leaves Tarn's `out/` alone |
 | `.gitignore` | The generated files. Take out its last lines to commit the proved bytecode |
@@ -1606,6 +1606,10 @@ its place.
   stateful project has no `[[test]]` cases: Foundry tests what the build wrote.
 - An editor marks `Witness` and `Creation` in `Statements.lean` as missing until
   the first `tarn build`, which writes them.
+- With `immutables` in `Tarn.toml` the theorem has two premises more, and with an
+  embedded contract it is about more bytes. Write the `example` of `Statements.lean`
+  as [the reading guide](tcb-guide.md#reading-one-contract) has it, or leave it out:
+  the theorem is the same without it.
 - After you add a method, name it in `tx_dispatch`. `Statements.lean` stays as
   it is: `tx_segments` calls each block of the code after its method, and a block
   after a call `<method>1`, `<method>2` and so on. Where a file of yours refers

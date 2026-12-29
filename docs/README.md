@@ -14,6 +14,7 @@
 - [Load complete calldata](user-guide.md#load-complete-calldata) for tests and benchmarks.
 - Review the expanded entry with `tarn audit --expanded` and read the
   [precompile failure policy](user-guide.md#call-an-osaka-precompile).
+- Audit a contract: [which files give its theorem a meaning](tcb-guide.md), in the order to read them.
 - Read [what Tarn promises](policies.md) about ABI input, gas and call depth, and versions.
 - Check [the EthLib bridge](../bridges/ethlib/README.md) for frame refinement at Osaka and Glamsterdam.
 
@@ -24,7 +25,7 @@ specification boundary and testing for the parallel `make check-smoke` gate.
 
 | Topic | Guides |
 | --- | --- |
-| Semantics and trust | [Architecture](design/architecture.md) · [Layers](design/layers.md) · [Kernel check](design/kernel-check.md) |
+| Semantics and trust | [What a proof rests on](tcb-guide.md) · [Architecture](design/architecture.md) · [Layers](design/layers.md) · [Kernel check](design/kernel-check.md) |
 | Source programs | [Language](design/language.md) · [Reader](design/reader.md) · [Surface DSL](design/ux-surface-dsl.md) · [SWAR](design/swar-library.md) |
 | Execution | [Memory](design/memory.md) · [Calls](design/calls.md) · [Control flow](design/control-flow.md) |
 | Bytecode | [Layout](design/layout.md) · [Automatic partitioning](design/auto-partitioning.md) · [Verbatim](design/verbatim.md) · [Gas of the Tx projects](design/tx-gas.md) · [Baseline of the stateless benchmarks](design/stateless-baseline.md) |

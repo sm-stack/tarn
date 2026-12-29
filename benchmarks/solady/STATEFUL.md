@@ -4,6 +4,7 @@
 [Solady](https://github.com/Vectorized/solady) in Lean, each as a contract with
 storage. [README.md](README.md) has the libraries, the pin of the original, its
 builds and the licence, which are the same here.
+[What a proof rests on](../../docs/tcb-guide.md) says how to read their theorems.
 
 The original of all but `WETH` is abstract: a contract inherits it. So each
 stands here as the smallest contract that has all of it, and
