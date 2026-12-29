@@ -1,6 +1,6 @@
-/- What the reader makes of the turns of a loop that tests a lot. It reads one
-   here with the kernel, and nothing is compiled: tests/ticks has loops with a
-   witness. -/
+/- What the reader makes of the turns of a loop that tests a lot. It reads both
+   here with the kernel, and nothing is compiled: tests/ticks and tests/lists
+   have loops with a witness. -/
 import Tarn.Tx.Dispatch
 
 namespace Test.Tx.Turns
@@ -50,5 +50,34 @@ def climb (turns n : U256) : Tx U256 := do
 tx_dispatch many [climb]
 /-- info: 'Test.Tx.Turns.many.stdCore' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms many.stdCore
+
+/-! ### A list where a turn has a test of two numbers
+
+`Vector.at` tests its index, and `0 < 65535` is two literals. A list keeps the
+tests of its turn, and no code has one of these. -/
+
+struct! Seen { time : U32, on : Bool }
+storage! S { seen : Vector Seen 65535 }
+
+@[external "times(uint256)(uint256[])"]
+def times (n : U256) : Tx (List Nat) := do
+  Core.req (decide (n.val < 2^64)) []
+  let mut out : List Nat := []
+  for i in [0:n.val] do
+    let next ← S.seen.at (Word256.ofNat i)
+    let o ← if (← Seen.on.getAt next) then pure next else S.seen.at 0
+    out := out ++ [(← Seen.time.getAt o).val]
+  returnBytes (wordsBytes [0x20,n.val] ++ wordsBytes out)
+
+tx_dispatch dispatch [times]
+
+/-- The nodes that compare two numbers. -/
+private def settled (g : Nodes) : List Kernel.Node := g.filter fun
+  | .op .lt [x,y] => (g[x]?.any (· matches .num _)) && (g[y]?.any (· matches .num _))
+  | _ => false
+#guard settled dispatch.specialized.read.nodes == []
+
+/-- info: 'Test.Tx.Turns.dispatch.stdCore' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms dispatch.stdCore
 
 end Test.Tx.Turns

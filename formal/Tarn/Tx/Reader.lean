@@ -2704,6 +2704,20 @@ private def tabled (e : Expr) : MetaM (Option Simp.Result) := do
         return ← known (mkAppN (mkConst ``Link.table_in) #[t,xs,i,is,yes,mkAppN (mkConst ``Link.mask_lt) #[i.appFn!.appArg!,i.appArg!,n,yes]])
   known (mkAppN (mkConst ``Link.table_eq) #[t,xs,mkNatLit found.size,i,is,yes,← mkEqRefl (mkNatLit found.size)])
 
+/-- A comparison of two numbers that are literals, as True. A list that a loop
+    writes keeps each test of its turn, and no code tests a literal. -/
+private def compared (e : Expr) : MetaM (Option Simp.Result) := do
+  unless e.isAppOfArity ``LT.lt 4 || e.isAppOfArity ``LE.le 4 do return none
+  unless (e.getArg! 0).isConstOf ``Nat do return none
+  let number (x : Expr) : MetaM (Option Nat) := do
+    if x.isAppOfArity ``Word256.val 2 then return literal? x.appArg!
+    if let some n := x.rawNatLit? then return some n
+    getNatValue? x
+  let some a ← number (e.getArg! 2) | return none
+  let some b ← number (e.getArg! 3) | return none
+  unless (if e.isAppOf ``LT.lt then decide (a < b) else decide (a ≤ b)) do return none
+  return some {expr := mkConst ``True,proof? := some (← mkAppM ``eq_true #[← mkDecideProof e])}
+
 /-- A checked product, quotient or remainder as a test and a word. A literal
     other than zero is the operand to divide by, and needs no test. -/
 private def arithmetic (e : Expr) : MetaM (Option Simp.Result) := do
@@ -3178,6 +3192,7 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
         let r : Simp.Result := {expr := e,proof? := some h}
         return if done then .done r else .visit r
       if let some r ← folded e then return .visit r
+      if let some r ← compared e then return .visit r
       if let some r ← arithmetic e then return .visit r
       if let some r ← tabled e then return .visit r
       if let some r ← signed e then return .visit r
