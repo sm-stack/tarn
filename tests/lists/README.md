@@ -11,6 +11,7 @@ The names are of no contract.
 | `deep` | three loops, of which the innermost calls, adds to the list and starts it again |
 | `two` | two lists, a loop in the turn that adds to the upper one, and loops after the turns that add to the lower one or to none |
 | `more` | a loop that goes on with the list on one way of an `if` |
+| `chain` | a list of each turn, hashed there, in a loop that writes no list itself |
 
 A loop in the turn of one that writes a list either leaves it as it is or carries
 where it ends, as the loop around does. The proof has to know that all turns

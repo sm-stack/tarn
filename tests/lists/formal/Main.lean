@@ -1,6 +1,6 @@
 /- Lists that are open while another loop runs: one in the turn of the loop that
-   writes the list, which may add to it, and one after that loop. The names are
-   of no contract. -/
+   writes the list, which may add to it, and one after that loop. In `chain` the
+   loop around writes none. The names are of no contract. -/
 import Tarn.Tx.Dispatch
 
 open Tarn hiding dispatch
@@ -44,7 +44,6 @@ def observe (ago : CallArray U256) (n : U256) : Tx (List Nat) := tarn_do
     first one, behind the length of its own array. -/
 @[external "both(uint256[],uint256)(uint256[],uint256[])"]
 def both (ago : CallArray U256) (n : U256) : Tx (List Nat) := tarn_do
-  Core.req (decide (ago.len < 2^59)) []
   let mut out : List Nat := []
   for i in [0:ago.len] do
     out := out ++ [(← search (← ago.item i) n).val]
@@ -149,6 +148,19 @@ def more (xs ys : CallArray U256) (all : Bool) : Tx Unit := tarn_do
   else
     logBytes [1] (wordsBytes out)
 
-tx_dispatch dispatch [set, observe, both, chunks, orders, deep, two, more]
+/-- The loop around writes no list. Each turn has one of its own and hashes it
+    behind the hash of the turn before. -/
+@[external "chain(uint256[],uint256[])(uint256)"]
+def chain (salts xs : CallArray U256) : Tx U256 := tarn_do
+  let mut last : U256 := 0
+  for i in [0:salts.len] do
+    let salt ← salts.item i
+    let mut out : List Nat := []
+    for j in [0:xs.len] do
+      out := out ++ [(← xs.item j).val, salt.val]
+    last := Word256.ofNat (← hashBytes (wordsBytes [last.val] ++ wordsBytes out))
+  return last
+
+tx_dispatch dispatch [set, observe, both, chunks, orders, deep, two, more, chain]
 
 end Lists

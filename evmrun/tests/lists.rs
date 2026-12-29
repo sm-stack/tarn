@@ -248,3 +248,21 @@ fn one_way_goes_on_with_the_list() {
         }
     }
 }
+
+#[test]
+#[ignore = "requires the generated witness, run make -C tests/lists check"]
+fn each_turn_hashes_a_list_of_its_own() {
+    for salts in COUNTS {
+        for width in COUNTS {
+            let (salts, xs) = (items(salts, 1), items(width, 60));
+            let last = salts.iter().fold(n(0), |last, salt| {
+                let pairs = xs.iter().flat_map(|x| [*x, *salt]);
+                hash(&[last].into_iter().chain(pairs).collect::<Vec<_>>())
+            });
+
+            let result = call(&mut world(ECHOES), "chain(uint256[],uint256[])", &[&salts, &xs], &[]);
+
+            assert_eq!(output(&result), words(&[last]), "{} {width}", salts.len());
+        }
+    }
+}
