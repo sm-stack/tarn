@@ -103,10 +103,12 @@ plain_kernel entry
 
 end Alone
 
-/-! An order is for the table that the build made it for. -/
+/-! An order is for the table that the build made it for. `Twice.table` has two
+methods. The order for the 32 asks for numbers 0 and 5 in its first leaf, `supply`
+and `approve`. -/
 namespace Another
 
-/-- error: the order of Twice.table: the table has fewer methods -/
+/-- error: the order of Twice.table: no method 5 -/
 #guard_msgs in tx_segments Twice.table Verified.code Verified.witness Verified.cuts Verified.states
 
 end Another
