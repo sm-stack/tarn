@@ -129,6 +129,35 @@ def propose (src : Nodes) (graph ir factsText : String) (gone : List Nat := []) 
   unless certified src w do throw "invalid Tx rewrite or lowering facts"
   return w
 
+/-- The same where each lowered node that reads no word of an effect comes before
+    all of these, and any other right after the last one that it reads. A loop
+    keeps on the stack what stands before the words that it binds. The optimizer
+    writes a node where it is first read, which can be right behind them. -/
+private def Witness.early (src : Nodes) (w : Witness) : Except String Witness := do
+  let mut last : Array Nat := #[]
+  for n in w.low, i in [0:w.low.length] do
+    let at_ (xs : List Nat) := xs.foldl (fun m x => max m (last.getD x 0)) 0
+    last := last.push <| match n with
+      | .wvar _ => i
+      | .num _ | .word _ => 0
+      | .op _ xs | .keccak xs | .hash xs _ => at_ xs
+      | .read x => at_ [x]
+      | .ite c x y => at_ [c,x,y]
+      | _ => i
+  let order := (List.range w.low.length).mergeSort fun i j =>
+    Nat.blt (last.getD i 0) (last.getD j 0) || Nat.beq (last.getD i 0) (last.getD j 0) && Nat.ble i j
+  let mut to := Array.replicate w.low.length 0
+  for i in order, k in [0:w.low.length] do to := to.set! i k
+  let on (i : Nat) := to.getD i i
+  let low := w.low.toArray
+  let named : Kernel.Node → Kernel.Node
+    | .ite c x y => .ite (on c) (on x) (on y)
+    | n => Tidying.rename on n
+  let w := {w with low := order.map fun i => named (low.getD i (.num 0)), ids := w.ids.map on,
+                   facts := w.facts.map fun | .node f => .node {f with w := on f.w} | e => e}
+  unless certified src w do throw "invalid order of the lowered nodes"
+  return w
+
 /-- How often `span` goes back to an earlier choice. -/
 private def retries := 64
 
@@ -458,6 +487,31 @@ private def passed (g : Nodes) (w : Witness) (code : List Nat) (l : Layout) (bas
   let (xs,u) ← takes [f.off,size] (fun _ a l => operands g w [a,l] [f.off,size]) s
   return (spans ++ xs,u)
 
+/-- What `Grow.check` asks of the counts of loops, before any code is looked at:
+    the search for a head state would lose which count it is. -/
+def uncounted (g : Nodes) (inner : Bool := false) : Grow → List Nat → Option String
+  | .read _ j p,fs | .look _ j p,fs => uncounted g inner p (kept g [j] fs)
+  | .require i _ p,fs => uncounted g inner p (learn (bare g) 16 true i fs)
+  | .fork i a b,fs => uncounted g inner a (learn (bare g) 16 true i fs) <|> uncounted g inner b (learn (bare g) 16 false i fs)
+  | .put _ _ p,fs | .under _ _ p,fs | .bytes _ _ _ _ p,fs | .raw _ _ _ p,fs | .part _ _ _ _ p,fs | .reply _ _ _ _ p,fs
+  | .clear _ p,fs => uncounted g inner p fs
+  | .loop h _ pace a p,fs =>
+    let c := bare g
+    let most := atMost c fs h.count
+    let first := "check it first, as in `Core.req (decide (n < 2^64)) []`"
+    if !(pace.free || few c fs h.count) then some s!"a loop that writes a list ends at a count the path knows nothing of: {first}"
+    else if pace.room != 0 && most > (if inner then 2^64 else 2^160) then
+      some s!"a loop {if inner then "in a turn of another " else ""}adds to a list up to a count that is not known to be small: {first}"
+    -- What the turns of all loops add, one in another, has to fit the memory.
+    else if most * pace.room > 2^240 then
+      some s!"the turns of loops in loops can add more to a list than memory has room for. The count of each has to be small: {first}"
+    else uncounted g true a (kept g h.ids fs) <|> uncounted g inner p (kept g h.ids fs)
+  | .built _ _ wide b _ o p,fs => (if wide.any fun w => !few (bare g) fs w.count then
+      some "two lists grow in a loop up to a count the path knows nothing of: check it first, as in `Core.req (decide (n < 2^64)) []`" else none) <|>
+    uncounted g inner b fs <|> uncounted g inner p (kept g (b.binds ++ o.binds) fs)
+  | .take _ _ o p,fs => uncounted g inner p (kept g o.binds fs)
+  | .done _,_ | .next _ _,_ | .leave _ _,_ | .relay _,_ => none
+
 /-- `discover` while a buffer is open from `base` on, where `stop` has the
     nodes of the ends and `over` what it lies on. `fin` goes on from the state in which
     the bytes are complete. -/
@@ -531,13 +585,12 @@ partial def grown (g : Nodes) (w : Witness) (code : List Nat) (l : Layout) (base
         else place (α := CState) w code l ([len].map w.atN).max? what (· == EVM.Instr.retcopy) put s
       on xs p fs {stop with top := stop'} t
     | .loop h at_ pace body rest => do
-      unless elem h.count fs do throw "a loop that writes a list ends at a count the path knows nothing of: check it first, as in `Core.req (decide (n < 2^64)) []`"
       let head : Stop := {stop with top := at_, low := stop.low.map h.heir}
       unless stop.leads head g h body.binds pace do throw s!"the end of the buffer in the loop of word {h.i}"
       headed g w code l h body.binds true s (fun j => do
         let (f,u) ← reach w code l j (some (w.atN h.test))
         let some (x,y) := fork g w code u h.test | throw s!"loop test at PC {u.pc}, {Gen.state u}"
-        let inner ← grown g w code l base fin over body [] head x (some ⟨head.after pace,0,turned w h j,head,y,settles w h.js body.binds y⟩)
+        let inner ← grown g w code l base fin over body (kept g h.ids fs) head x (some ⟨head.after pace,0,turned w h j,head,y,settles w h.js body.binds y⟩)
         return ({inner with spans := f ++ inner.spans},y)) fun y => on [] rest (kept g h.ids fs) head y
     | .next js ys => do
       let some q := turn | throw "a turn ends outside a loop"
@@ -550,7 +603,6 @@ partial def grown (g : Nodes) (w : Witness) (code : List Nat) (l : Layout) (base
       let end_ := wide.elim stop.top (·.roof)
       if let some ⟨roof,each,count⟩ := wide then
         if stop.low.isSome then throw "a list grows under another that lies on one"
-        unless elem count fs do throw "two lists grow in a loop up to a count the path knows nothing of: check it first, as in `Core.req (decide (n < 2^64)) []`"
         unless reserved c roof stop.top each count do throw s!"node {roof} does not leave room for a list that grows under another"
       unless beyond c start end_ (32*room) do throw s!"bytes at node {start} do not start behind those that are open"
       unless s.tags.all flat do throw s!"a word on the stack at PC {s.pc} is of the open buffer, {Gen.state s}"
@@ -604,6 +656,7 @@ partial def discover (a : Entry) (w : Witness) (code : List Nat) (l : Layout) (r
     if let some names := landing p then
       return ← land a.nodes w code l s goal names
     if let .built base start b xs o p := p then
+      if let some why := uncounted a.nodes false b fs then throw why
       let some t := begin a.nodes base start s | throw s!"the buffer from byte {base} on at PC {s.pc}, {Gen.state s}"
       return ← grown a.nodes w code l base (fun fs stop size s => do
         let (f,u) ← passed a.nodes w code l base none {lead := xs} stop.top size fs o s
@@ -924,7 +977,11 @@ def emitEntry (graphName file : String) (a : Entry) (image := 0) (ns := "Verifie
   let code := Gen.fromHex (← IO.FS.readFile (path ++ ".hex")).trimAscii.toString
   let w ← IO.ofExcept (propose a.nodes graph ir facts gone)
   let sites ← IO.ofExcept (← sitesOf (path ++ ".sites"))
-  let d ← IO.ofExcept (discover a w code (layout [] [] image sites) none a.body (cut 0 []) none)
+  let found (w : Witness) := return (w,← discover a w code (layout [] [] image sites) none a.body (cut 0 []) none)
+  -- The second order is for the few that need it: any other keeps its witness.
+  let (w,d) ← IO.ofExcept <| match found w with
+    | .ok x => .ok x
+    | .error e => (w.early a.nodes >>= found).mapError fun _ => e
   let named := (d.spans.map (·.1) ++ d.joins.map (·.1)).map (· % 65536)
   let sites := sites.filter fun (pc,_) => named.contains pc || (opcode code pc).any (·.1 == EVM.ofStock .jump)
   let l := layout d.spans d.joins image sites

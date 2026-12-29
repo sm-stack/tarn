@@ -1,6 +1,7 @@
-/- Loops in loops that the reader refuses, and two that it reads: one whose count
-   is a literal, and one with a `break` in the innermost loop alone. What
-   compiles is in tests/nested. -/
+/- Loops in loops: one that the reader refuses, and three that it reads. One has a
+   literal as its count, one a `break` in the innermost loop alone and one lies in
+   the turn of a loop that writes a list. What compiles is in tests/nested and
+   tests/lists. -/
 import Tarn.Tx.Dispatch
 
 open Tarn hiding dispatch
@@ -10,7 +11,7 @@ storage! NestedTest { next : Mapping U256 U256 }
 
 namespace Test.Tx.Nested
 
--- The answer of each turn needs a loop, as in an oracle that returns an array.
+/-- The answer of each turn needs a loop, as in an oracle that returns an array. -/
 @[external "listed(uint256[])(uint256[])"]
 def listed (ages : CallArray U256) : Tx (List Nat) := tarn_do
   Core.req (decide (ages.len < 2^59)) []
@@ -22,9 +23,6 @@ def listed (ages : CallArray U256) : Tx (List Nat) := tarn_do
       found ← NestedTest.next.get found
     out := out ++ [found.val]
   returnBytes (encoded [.ofWords out])
-/--
-error: while a loop writes a list, and until the list is handed over for the last time, a method can read, check, choose, hash, log, call and end. It writes no storage, reads no word of a reply, and no other loop starts
--/
 #guard_msgs in tx_dispatch listeds [listed]
 
 -- An end of the method from inside a loop.

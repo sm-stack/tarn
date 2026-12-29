@@ -197,7 +197,7 @@ def enters (g : Nodes) (w : Witness) (code : List Nat) (f : Info) (ps xs fs : Li
     ps.all (fun p => !elem p f.binds) &&
     seats g w ps xs ts f.entry.tags &&
     f.low.all fun i => elem i (kept g ps fs) || (ps.zip xs).any fun (p,x) => Nat.beq i p && elem x fs &&
-      Nat.blt p g.length && decide ((bare w.low).node (w.atN p) = some (.wvar p))
+      Nat.blt p g.length && !isTest (bare g) p && decide ((bare w.low).node (w.atN p) = some (.wvar p))
   | _ => false
 
 /-- State `s` is where region `f` goes back to: at the number that is the
@@ -295,7 +295,7 @@ private theorem all_mem {xs ys : List Nat} (h : xs.all (elem · ys) = true) : �
   fun j m => elem_iff.mp (List.all_eq_true.mp h j m)
 
 private theorem all_low {cd e} {fs xs : List Nat} (h : xs.all (elem · fs) = true) (lo : Low g cd e fs) :
-    Low g cd e xs := fun i m => lo i (all_mem h i m)
+    Low g cd e xs := ⟨fun i m => lo.small i (all_mem h i m),fun i m => lo.tests i (all_mem h i m)⟩
 
 /-- From a label that is `deaf` the buffer at the start does not matter. -/
 theorem deaf_from (v cd) (ex : Extra) (d : List Nat) : ∀ (bs : List Block),
@@ -401,16 +401,22 @@ private theorem enters_facts {f : Info} {ps xs fs s} (sm : g.all wordy = true)
   split at h <;> try contradiction
   simp only [Bool.and_eq_true,decide_eq_true_eq,List.all_eq_true,Bool.not_eq_true'] at h
   obtain ⟨⟨⟨⟨_,_,_,_,_,nd,len⟩,vars⟩,_⟩,low⟩ := h
-  refine ⟨fun he => bound_to sm he nd len,fun p m h => ?_,fun {cd e} v he lo i m => ?_⟩
+  refine ⟨fun he => bound_to sm he nd len,fun p m h => ?_,fun {cd e} v he lo => ⟨fun i m => ?_,fun i m t => ?_⟩⟩
   · simpa [elem_iff.mpr h] using vars p.1 (List.of_mem_zip m).1
   · rcases Bool.or_eq_true_iff.mp (low i m) with h | h
-    · exact kept_ok lo (same_assign e ps _) i (elem_iff.mp h)
+    · exact (kept_ok lo (same_assign e ps _)).small i (elem_iff.mp h)
     · obtain ⟨p,at_,h⟩ := List.any_eq_true.mp h
       simp only [Bool.and_eq_true,decide_eq_true_eq] at h
-      obtain ⟨⟨⟨eq,said⟩,lt⟩,node⟩ := h
+      obtain ⟨⟨⟨⟨eq,said⟩,lt⟩,_⟩,node⟩ := h
       cases Nat.eq_of_beq_eq_true eq
       rw [own_word v (args_lt he) (Nat.blt_eq.mp lt) node,bound_to sm he nd len p at_]
-      exact lo _ (elem_iff.mp said)
+      exact lo.small _ (elem_iff.mp said)
+  · rcases Bool.or_eq_true_iff.mp (low i m) with h | h
+    · exact (kept_ok lo (same_assign e ps _)).tests i (elem_iff.mp h) t
+    · obtain ⟨p,_,h⟩ := List.any_eq_true.mp h
+      simp only [Bool.and_eq_true,Bool.not_eq_true'] at h
+      cases Nat.eq_of_beq_eq_true h.1.1.1.1
+      exact absurd t (by rw [h.1.2]; nofun)
 
 /-- CALL. What the region does for every caller, it does for this one: all
     parameters are bound at once, to what the arguments are here. -/

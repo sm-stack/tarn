@@ -828,7 +828,7 @@ def _root_.Tarn.Tx.DAG.Grow.near (g : Nodes) : Grow → List Nat → List Bool
   | .fork i a b,fs => a.near g (learn (bare g) 16 true i fs) ++ b.near g (learn (bare g) 16 false i fs)
   | .put _ _ p,fs | .under _ _ p,fs | .bytes _ _ _ _ p,fs | .raw _ _ _ p,fs | .part _ _ _ _ p,fs | .reply _ _ _ _ p,fs
   | .clear _ p,fs => p.near g fs
-  | .loop h _ _ a p,fs => a.near g [] ++ p.near g (kept g h.ids fs)
+  | .loop h _ _ a p,fs => a.near g (kept g h.ids fs) ++ p.near g (kept g h.ids fs)
   | .built _ _ _ b _ o p,fs =>
     let after := kept g b.binds fs
     b.near g fs ++ o.near (bare g) after ++ p.near g (kept g o.binds after)
@@ -879,7 +879,7 @@ def _root_.Tarn.Tx.DAG.Grow.lengths (g : Nodes) (same : Nat → Nat → Bool) : 
   | .fork i a b,fs => a.lengths g same (learn (bare g) 16 true i fs) ++ b.lengths g same (learn (bare g) 16 false i fs)
   | .bytes _ x _ _ p,fs | .raw _ x _ p,fs | .reply _ x _ _ p,fs => (x,fs.any (same x)) :: p.lengths g same fs
   | .put _ _ p,fs | .under _ _ p,fs | .part _ _ _ _ p,fs | .clear _ p,fs => p.lengths g same fs
-  | .loop h _ _ a p,fs => (h.count,fs.any (same h.count)) :: a.lengths g same [] ++ p.lengths g same (kept g h.ids fs)
+  | .loop h _ _ a p,fs => (h.count,fs.any (same h.count)) :: a.lengths g same (kept g h.ids fs) ++ p.lengths g same (kept g h.ids fs)
   | .built _ _ w b _ o p,fs => (w.elim [] fun w => [(w.count,fs.any (same w.count))]) ++ b.lengths g same fs ++ p.lengths g same (kept g (b.binds ++ o.binds) fs)
   | .take _ _ o p,fs => p.lengths g same (kept g o.binds fs)
   | .next .. ,_ | .leave ..,_ | .done _,_ | .relay _,_ => []
