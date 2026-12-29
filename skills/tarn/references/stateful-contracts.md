@@ -90,7 +90,7 @@ tx_constructor create := construct
   }
   ```
 
-  `let held ← IERC20.balanceOf token self`. To go on after a failure use `IERC20.transfer.tryCall token to amount (fun ok => ..) (fun data => ..)`. For tokens prefer `SafeERC20`: it also takes one that returns nothing. A parameter may also be a `CallBytes`, a `CallArray` of words or of an `abi_struct!`, or an `abi_struct!` with one of these as a member: pass on the argument that the method got.
+  `let held ← IERC20.balanceOf token self`. To go on after a failure use `IERC20.transfer.tryCall token to amount (fun ok => ..) (fun data => ..)`. For tokens prefer `SafeERC20`: it also takes one that returns nothing. A parameter may also be a `CallBytes`, a `CallArray` of words or of an `abi_struct!`, or an `abi_struct!` with one of these as a member: pass on the argument that the method got. An answer may be one of these or several values, `: (CallArray Item) × Address`: read it before the next call, with `xs.item i`, `xs.count` and `Item.id.ofReply p`.
 - **Layout lock**: commit `storage.lock.json` and state `theorem layoutLocked : Till.layout = include_str "../storage.lock.json" := rfl` in `Statements.lean` before you deploy, if a later version has to read the same storage.
 - **Helpers of another module** need `tx_inline <helper>` before `tx_dispatch`.
 - `tarn audit --expanded [name]` prints what the macros defined. `E019` marks source that the reader does not take and says what to write.

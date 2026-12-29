@@ -436,6 +436,11 @@ def Grow.copies {σ : Type} (c : Pairing σ) (fin : σ → Bool) :
       let st := c.wants q.args q'.args st
       decide (q' = q.map (c.at_ st)) && q.args.all (c.has st) && (c.both st j j').any (copies c fin p p' turn)
     | _ => false
+  | .said off j p,b,turn,st => match b with
+    | .said off' j' p' =>
+      let st := c.wants [off] [off'] st
+      decide (off' = c.at_ st off) && c.has st off && (c.both st j j').any (copies c fin p p' turn)
+    | _ => false
   | .require i d p,b,turn,st => match b with
     | .require i' d' p' =>
       let st := c.wants [i] [i'] st

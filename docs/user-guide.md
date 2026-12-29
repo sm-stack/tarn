@@ -2358,7 +2358,8 @@ interface! ISignatureValidator {
   of these declarations alone: elsewhere `Bytes4` is `Tarn.Surface.Bytes4`, another
   type, where that namespace is open.
 - None of them can be `indexed`, and an `error!` takes none.
-- An answer is one word. One that is `bytes` or an array has no form.
+- An answer may be one of these too, see
+  [Answers with structs and lists](#answers-with-structs-and-lists).
 
 [tests/encode](../tests/encode/README.md) has the events and calls of a Safe, and
 [tests/zones](../tests/zones/README.md) those with structs and lists in each other.
@@ -2542,8 +2543,42 @@ To go on after a call that failed, give two functions:
 
 `data` is what the call reverted with. As with `try` in Solidity, an answer that
 does not decode reverts and does not reach the second function. For a call with
-value or less gas, or one that answers with several words, use `call` or
-`static` with `callData`, and read the answer with `replyWord`.
+value or less gas use `call` or `static` with `callData`, and read the answer with
+`replyWord`.
+
+#### Answers with structs and lists
+
+An answer may be an `abi_struct!`, `CallBytes`, a `CallArray` or several values. Write
+several as `A × B`, and an array in parentheses:
+
+```lean
+abi_struct! SpentItem { kind : U8, token : Address, id : U256, amount : U256 }
+
+interface! IOfferer {
+  "offered(uint256)((uint8,address,uint256,uint256)[],address)" view (id : U256) : (CallArray SpentItem) × Address
+}
+
+  let (items,owner) ← IOfferer.offered offerer id
+  let mut total : U256 := 0
+  for i in [0:items.count] do
+    let item ← items.item i
+    total ← total + (← SpentItem.amount.ofReply item)
+```
+
+- A word is a value, `owner` here. Any other answer is a place in the reply, and
+  nothing is copied. `Item.id.ofReply p` reads a member of a struct, `items.item i` an
+  element, `items.count` is the length, and an element that is a word is read with
+  `uint256`, `address` or `bytes32`, as in `(← prices.item i).uint256`.
+- `wordAt i` of `bytes` is the word at byte `i`. `bytes` of a reply are no argument of
+  another call. `replyBytes` with `returnBytes` or `encoded` passes a whole reply on.
+- A part is tested when you read it, as with a `calldata` struct in Solidity. An
+  offset or a length past the end, or no value of the type, reverts with no data.
+- The next call of any contract replaces the reply. Read what you need before it, or
+  keep it in a list. In a loop that calls, read the answer in the same turn.
+- A `view` method with such an answer is still a STATICCALL, but works in a `Tx` alone.
+
+[tests/replies](../tests/replies/README.md) reads two lists of structs, a struct with a
+list and `bytes`, a list of words and several values, beside the same in Solidity.
 
 ### Say what a method does
 

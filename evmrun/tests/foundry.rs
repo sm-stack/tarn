@@ -62,6 +62,7 @@ fn the_abi_is_the_one_solc_gives_for_the_interface() {
         ("Market", &["function", "event", "error"]),
         ("Places", &["function", "error"]),
         ("Zones", &["function", "event"]),
+        ("Replies", &["function", "event"]),
     ] {
         let ours = read(&format!("src/{name}.abi.json"));
         let solc = read(&format!("forge/I{name}.sol/I{name}.json"));

@@ -226,7 +226,7 @@ private def scratch (nodes : Array Kernel.Node) (lines : Array String) (since : 
   for i in [since:nodes.size] do
     if let "effect"::op::_::xs := (lines.getD i "").splitOn " " then
       todo := xs.filterMap (·.toNat?) ++ todo
-      if op.startsWith "Data(" then most := max most 32
+      if op.startsWith "Data(" || op == "ReplyWord" then most := max most 32
   let mut seen : Array Bool := Array.replicate nodes.size false
   for _ in [0:nodes.size + 1] do
     let mut more := []
@@ -707,7 +707,7 @@ private def Arms.adds (k : Nat) : Arms → List (Bool × Nat)
 def Arms.carries (turn : Arms) : Bool := !(turn.handings.isEmpty && turn.steady)
 
 private def openly : String := "while a loop writes a list, and until the list is handed over for the last time, a method can " ++
-  "read, check, choose, loop, hash, log, call and end. It writes no storage, reads no word of a reply, and no two of its paths meet"
+  "read, check, choose, loop, hash, log, call and end. It writes no storage, and no two of its paths meet"
 
 /-- A flow as steps of an open region, with what takes the bytes at the end and
     what follows that, if the flow comes to it. Where each turn adds one word,
@@ -715,6 +715,7 @@ private def openly : String := "while a loop writes a list, and until the list i
 private def Flow.steps (asides : Array (Grow → Grow)) (last : Option Nat) : Flow → Except String (Grow × Option (Nat × Lead × Out × Flow))
   | .read q j p => return (← p.steps asides last).map (.read q j) id
   | .look q j p => return (← p.steps asides last).map (.look q j) id
+  | .reply off j p => return (← p.steps asides last).map (.said off j) id
   | .require i d p => return (← p.steps asides last).map (.require i d) id
   | .choose i a b => do
     let (a,x) ← a.steps asides last
@@ -743,7 +744,7 @@ private def Grow.adds (n : Nat) : Grow → Nat
   | .clear _ p => p.adds 0
   | .fork _ a b => max (a.adds n) (b.adds n)
   | .loop _ _ pace _ p => p.adds (n + (2^64+1) * pace.room)
-  | .read _ _ p | .look _ _ p | .require _ _ p | .built _ _ _ _ _ _ p | .take _ _ _ p => p.adds n
+  | .read _ _ p | .look _ _ p | .said _ _ p | .require _ _ p | .built _ _ _ _ _ _ p | .take _ _ _ p => p.adds n
   | .next .. | .leave .. | .done _ | .relay _ => n
 
 /-- The code of a `Panic` that `p` reverts with. -/

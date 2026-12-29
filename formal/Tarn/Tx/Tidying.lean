@@ -214,6 +214,7 @@ def _root_.Tarn.Tx.DAG.Grow.map (f : Nat → Nat) : Grow → Grow
   | .done n => .done (f n)
   | .read q j p => .read (q.map f) (f j) (p.map f)
   | .look q j p => .look (q.map f) (f j) (p.map f)
+  | .said off j p => .said (f off) (f j) (p.map f)
   | .require i d p => .require (f i) d (p.map f)
   | .fork i a b => .fork (f i) (a.map f) (b.map f)
   | .put x s p => .put (f x) (f s) (p.map f)
@@ -281,6 +282,7 @@ def _root_.Tarn.Tx.DAG.Grow.names : Grow → List Nat
   | .done n => [n]
   | .read q j p => q.args ++ j :: p.names
   | .look q j p => q.args ++ j :: p.names
+  | .said off j p => off :: j :: p.names
   | .require i _ p => i :: p.names
   | .fork i a b => i :: a.names ++ b.names
   | .put x s p | .under x s p => x :: s :: p.names
@@ -299,7 +301,7 @@ def _root_.Tarn.Tx.DAG.Grow.names : Grow → List Nat
     front of it lie. -/
 def _root_.Tarn.Tx.DAG.Grow.ends : Grow → List Nat
   | .done _ | .next .. | .leave .. | .relay _ => []
-  | .read _ _ p | .look _ _ p | .require _ _ p => p.ends
+  | .read _ _ p | .look _ _ p | .said _ _ p | .require _ _ p => p.ends
   | .fork _ a b => a.ends ++ b.ends
   | .put _ s p | .under _ s p | .raw _ _ s p | .part _ _ _ s p | .clear s p => s :: p.ends
   | .bytes _ _ l s p | .reply _ _ l s p => l :: s :: p.ends
@@ -313,6 +315,7 @@ def _root_.Tarn.Tx.DAG.Grow.sizes (f : Nat → Nat) : Grow → Grow
   | .done n => .done (f n)
   | .read q j p => .read q j (p.sizes f)
   | .look q j p => .look q j (p.sizes f)
+  | .said off j p => .said off j (p.sizes f)
   | .require i d p => .require i d (p.sizes f)
   | .fork i a b => .fork i (a.sizes f) (b.sizes f)
   | .put x s p => .put x s (p.sizes f)
@@ -330,7 +333,7 @@ def _root_.Tarn.Tx.DAG.Grow.sizes (f : Nat → Nat) : Grow → Grow
 /-- The nodes for how many bytes are handed over. -/
 def _root_.Tarn.Tx.DAG.Grow.counts : Grow → List Nat
   | .done n => [n]
-  | .read _ _ p | .look _ _ p | .require _ _ p | .put _ _ p | .under _ _ p | .bytes _ _ _ _ p | .raw _ _ _ p
+  | .read _ _ p | .look _ _ p | .said _ _ p | .require _ _ p | .put _ _ p | .under _ _ p | .bytes _ _ _ _ p | .raw _ _ _ p
   | .part _ _ _ _ p | .reply _ _ _ _ p | .clear _ p => p.counts
   | .fork _ a b | .loop _ _ _ a b | .built _ _ _ a _ _ b => a.counts ++ b.counts
   | .take _ n _ p => n :: p.counts
@@ -340,7 +343,7 @@ def _root_.Tarn.Tx.DAG.Grow.counts : Grow → List Nat
 def _root_.Tarn.Tx.DAG.Grow.goes : Grow → Bool
   | .done _ => true
   | .next .. | .leave .. | .relay _ => false
-  | .read _ _ p | .look _ _ p | .require _ _ p | .put _ _ p | .under _ _ p | .bytes _ _ _ _ p | .raw _ _ _ p
+  | .read _ _ p | .look _ _ p | .said _ _ p | .require _ _ p | .put _ _ p | .under _ _ p | .bytes _ _ _ _ p | .raw _ _ _ p
   | .part _ _ _ _ p | .reply _ _ _ _ p | .clear _ p | .loop _ _ _ _ p => p.goes
   | .fork _ a b => a.goes || b.goes
   | .built _ _ _ _ _ o p | .take _ _ o p => !o.ends && p.goes
@@ -349,7 +352,7 @@ def _root_.Tarn.Tx.DAG.Grow.goes : Grow → Bool
     out. The choice that ends each stands after all that follows it. -/
 def _root_.Tarn.Tx.DAG.Grow.loops : Grow → Nat
   | .loop _ _ _ _ p => p.loops+1
-  | .read _ _ p | .look _ _ p | .require _ _ p | .put _ _ p | .under _ _ p | .bytes _ _ _ _ p | .raw _ _ _ p
+  | .read _ _ p | .look _ _ p | .said _ _ p | .require _ _ p | .put _ _ p | .under _ _ p | .bytes _ _ _ _ p | .raw _ _ _ p
   | .part _ _ _ _ p | .reply _ _ _ _ p | .take _ _ _ p | .clear _ p => p.loops
   | .built _ _ _ b _ _ p => b.loops + p.loops
   | .fork _ a b => cond a.goes (a.loops+1) (cond b.goes (b.loops+1) 0)
@@ -359,7 +362,7 @@ def _root_.Tarn.Tx.DAG.Grow.loops : Grow → Nat
 def _root_.Tarn.Tx.DAG.Grow.lines : Grow → Nat
   | .done _ => 0
   | .relay _ => 1
-  | .read _ _ p | .look _ _ p | .require _ _ p | .put _ _ p | .under _ _ p | .bytes _ _ _ _ p | .raw _ _ _ p
+  | .read _ _ p | .look _ _ p | .said _ _ p | .require _ _ p | .put _ _ p | .under _ _ p | .bytes _ _ _ _ p | .raw _ _ _ p
   | .part _ _ _ _ p | .reply _ _ _ _ p => p.lines+1
   | .fork _ a b => a.lines + cond a.goes 0 a.loops + b.lines + cond b.goes 0 b.loops + cond (a.goes || b.goes) 0 1
   | .loop h _ _ a p => h.js.length + 2 + a.lines + a.loops + p.lines
@@ -381,6 +384,7 @@ def _root_.Tarn.Tx.DAG.Grow.past {σ : Type} (c : Pairing σ) : Grow → Grow �
   | .done _,_,st => some st
   | .read q j p,.read q' j' p',st => (c.both (c.wants q.args q'.args st) j j').bind (past c p p')
   | .look q j p,.look q' j' p',st => (c.both (c.wants q.args q'.args st) j j').bind (past c p p')
+  | .said off j p,.said off' j' p',st => (c.both (c.wants [off] [off'] st) j j').bind (past c p p')
   | .require i _ p,.require i' _ p',st => past c p p' (c.wants [i] [i'] st)
   | .fork i p q,.fork i' p' q',st => let st := c.wants [i] [i'] st; (past c p p' st).or (past c q q' st)
   | .put x _ p,.put x' _ p',st | .under x _ p,.under x' _ p',st | .part _ x _ _ p,.part _ x' _ _ p',st | .reply _ x _ _ p,.reply _ x' _ _ p',st =>
@@ -445,7 +449,7 @@ private def before (src : Array Kernel.Node) (lo hi : Nat) (fs : List Flow) : Na
 def _root_.Tarn.Tx.DAG.Grow.low (c : Ctx) : Grow → List Nat → List Nat
   | .require i _ p,fs => p.low c (learn c 16 true i fs)
   | .fork i a b,fs => b.low c (learn c 16 false i (a.low c (learn c 16 true i fs)))
-  | .read _ _ p,fs | .look _ _ p,fs | .put _ _ p,fs | .under _ _ p,fs | .bytes _ _ _ _ p,fs | .raw _ _ _ p,fs | .part _ _ _ _ p,fs
+  | .read _ _ p,fs | .look _ _ p,fs | .said _ _ p,fs | .put _ _ p,fs | .under _ _ p,fs | .bytes _ _ _ _ p,fs | .raw _ _ _ p,fs | .part _ _ _ _ p,fs
   | .reply _ _ _ _ p,fs | .clear _ p,fs | .loop _ _ _ _ p,fs | .built _ _ _ _ _ _ p,fs | .take _ _ _ p,fs => p.low c fs
   | .next .. ,fs | .leave ..,fs | .done _,fs | .relay _,fs => fs
 
@@ -823,7 +827,7 @@ def _root_.Tarn.Tx.DAG.Out.calls : Out → List Nat
 
 /-- `near` while a buffer is open. -/
 def _root_.Tarn.Tx.DAG.Grow.near (g : Nodes) : Grow → List Nat → List Bool
-  | .read _ j p,fs | .look _ j p,fs => p.near g (kept g [j] fs)
+  | .read _ j p,fs | .look _ j p,fs | .said _ j p,fs => p.near g (kept g [j] fs)
   | .require i _ p,fs => p.near g (learn (bare g) 16 true i fs)
   | .fork i a b,fs => a.near g (learn (bare g) 16 true i fs) ++ b.near g (learn (bare g) 16 false i fs)
   | .put _ _ p,fs | .under _ _ p,fs | .bytes _ _ _ _ p,fs | .raw _ _ _ p,fs | .part _ _ _ _ p,fs | .reply _ _ _ _ p,fs
@@ -836,7 +840,7 @@ def _root_.Tarn.Tx.DAG.Grow.near (g : Nodes) : Grow → List Nat → List Bool
   | .next .. ,_ | .leave ..,_ | .done _,_ | .relay _,_ => []
 
 def _root_.Tarn.Tx.DAG.Grow.calls : Grow → List Nat
-  | .read _ _ p | .look _ _ p | .require _ _ p | .put _ _ p | .under _ _ p | .bytes _ _ _ _ p | .raw _ _ _ p | .part _ _ _ _ p
+  | .read _ _ p | .look _ _ p | .said _ _ p | .require _ _ p | .put _ _ p | .under _ _ p | .bytes _ _ _ _ p | .raw _ _ _ p | .part _ _ _ _ p
   | .reply _ _ _ _ p | .clear _ p => p.calls
   | .fork _ a b | .loop _ _ _ a b => a.calls ++ b.calls
   | .built _ _ _ b _ o p => b.calls ++ o.calls ++ p.calls
@@ -874,7 +878,7 @@ def calls : Flow → List Nat
 
 /-- `lengths` while a buffer is open. -/
 def _root_.Tarn.Tx.DAG.Grow.lengths (g : Nodes) (same : Nat → Nat → Bool) : Grow → List Nat → List (Nat × Bool)
-  | .read _ j p,fs | .look _ j p,fs => p.lengths g same (kept g [j] fs)
+  | .read _ j p,fs | .look _ j p,fs | .said _ j p,fs => p.lengths g same (kept g [j] fs)
   | .require i _ p,fs => p.lengths g same (learn (bare g) 16 true i fs)
   | .fork i a b,fs => a.lengths g same (learn (bare g) 16 true i fs) ++ b.lengths g same (learn (bare g) 16 false i fs)
   | .bytes _ x _ _ p,fs | .raw _ x _ p,fs | .reply _ x _ _ p,fs => (x,fs.any (same x)) :: p.lengths g same fs

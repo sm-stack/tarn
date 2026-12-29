@@ -31,6 +31,7 @@ private def steps (f : Grow → Grow) : Grow → Grow
   | .done n => f (.done n)
   | .read q j p => f (.read q j (steps f p))
   | .look q j p => f (.look q j (steps f p))
+  | .said o j p => f (.said o j (steps f p))
   | .require i d p => f (.require i d (steps f p))
   | .fork i a b => f (.fork i (steps f a) (steps f b))
   | .put x s p => f (.put x s (steps f p))

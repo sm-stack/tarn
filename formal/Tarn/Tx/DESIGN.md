@@ -1238,7 +1238,8 @@ A place is a byte of the calldata and, for a list and for bytes, a length.
 `member k` and `item i` go to a part, through the decoder of `External` where the
 head has an offset. A struct of words has `Item.id.getAt` as well, for a place
 of one inside another type. A parameter of the table is `Scalar.tuple Order.abi`
-or `Scalar.array (.tuple Order.abi)`.
+or `Scalar.array (.tuple Order.abi)`. In the answer of a call the same type is a
+[`ReplyPlace`](#stubs-of-other-contracts).
 
 - Decoding is lazy. `tx_dispatch` tests the offset of the argument and that the
   head of its struct, or the heads of all elements, lie in the calldata. A part
@@ -1449,8 +1450,9 @@ method can say all of
   words that a loop writes, and the elements those of the next one.
 - Ask for the length of a list where turns add different numbers of words, as
   `encoded [.ofWords out]` does. The loop counts them in a variable.
-- Store or read a word of a reply before the list is handed over for the last
-  time.
+- Store before the list is handed over for the last time.
+- Read a reply in a turn after a later call: that call has replaced it. A turn
+  that calls reads the answer before the next one does.
 - Grow three lists in one turn, or put two that did into the same bytes. Of two,
   hand over or start anew the one that lies below while the other is open.
 - Hand a list over with other bytes behind it and then with fewer. Those bytes
@@ -1463,6 +1465,15 @@ method can say all of
   does. For a count from storage or a reply the source says
   `Core.req (decide (n < 2^64)) []` before the loop. The search asks for it,
   since only it knows the path.
+
+**A word of a reply.** `Grow.said` in [Buffer](Buffer.lean) reads one while a
+list is open. RETURNDATACOPY needs memory, and the code has the word at zero for
+it, so the search starts the buffer of a method that reads one at 32 or later
+(`scratch` in [Export](Export.lean)). The rule asks that the word ends below the
+buffer. A place in the reply that is a constant sum of the turn, as `32 + 32 * i`
+for a buffer at 32, can be taken for a place in the buffer: the search then finds no
+witness and the build fails. Places that `ReplyPlace` computes start at a word of the
+reply and do not meet this.
 
 **Beside the rest of the contract.** Tidy copies the steps of a buffer as they
 are and what comes before and after them as always, so an index that a turn tests
@@ -1833,9 +1844,33 @@ bytes of a call that failed, and reverts without data where the reply is
 shorter than a word or its word is no value of the type. An argument narrower
 than 256 bits is a `U256` in the source and is checked before the call. In
 `f.tryCall` the function for failure gets the bytes of a call that failed and
-nothing else. An answer of several words, a value and a dynamic answer have no
-form here. For the last one the bytes of a reply from a place that the reply
-names would have to be a definition of `Calls` and a step of `Buffer`.
+nothing else.
+
+**Answers that are no word.** `(CallArray Item) × U256`, a struct of
+`abi_struct!`, `CallBytes` or a list is an ABI tuple in the reply. A word of it is
+decoded at once. Any other value is a `ReplyPlace` of its type, the byte of the
+reply where it starts and a length, as a [`Place`](#structs-with-lists-and-lists-of-structs)
+is one of the calldata, and `Item.id.ofReply p` reads a member. [Place](Place.lean) has
+the definitions: `answer`, `member` and `item` are made of `replySize`, `replyWord`
+and `Core.req`, and [the tests](../../Test/Tx/Interface.lean) state by `rfl` what a
+stub is made of.
+
+- An offset and a length lead to no byte past the end of the reply. An offset need
+  not be a multiple of 32, as in solc.
+- Decoding is lazy. solc copies the answer to memory and tests all of it, and here a
+  member that nothing reads is not tested. A method that reads all of an answer
+  reverts for the same replies: [tests/replies](../../../tests/replies/README.md)
+  compares the two for words that are changed one at a time.
+- What does not decode reverts with no data. solc has `Panic(0x41)` for a length of
+  2^64 or more.
+- The next call replaces the reply, and `replyWord` of the one before has no rule then.
+  Read what you need first. A list that a loop wrote can keep it.
+- Such an answer of a `view` method is a STATICCALL in `Tx`: a `Query` has no loop.
+- `bytes` are read a word at a time, with `wordAt`. A part of a reply is not copied,
+  so they are no argument of a call or an event. An array of arrays has no form, and
+  neither has a `Bytes4` among several values.
+- No theorem says that these parts are the values that Solidity encoded, as
+  [AbiPlace](../Proof/AbiPlace.lean) does for the calldata. The tests do.
 
 **Bytes and arrays.** An argument of any length is one of the calldata. `event!`
 then gives `logBytes` of `encoded`, and a stub the selector and `encoded`. One

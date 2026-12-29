@@ -28,7 +28,7 @@ private def Grow.tables : Grow → Bool
   | .read (.data ..) _ _ => true
   | .fork _ a b | .loop _ _ _ a b => tables a || tables b
   | .built _ _ _ b _ _ p => tables b || tables p
-  | .require _ _ p | .read _ _ p | .look _ _ p | .put _ _ p | .under _ _ p | .bytes _ _ _ _ p | .raw _ _ _ p | .part _ _ _ _ p
+  | .require _ _ p | .read _ _ p | .look _ _ p | .said _ _ p | .put _ _ p | .under _ _ p | .bytes _ _ _ _ p | .raw _ _ _ p | .part _ _ _ _ p
   | .reply _ _ _ _ p | .clear _ p | .take _ _ _ p => tables p
   | .done _ | .next _ _ | .leave _ _ | .relay _ => false
 

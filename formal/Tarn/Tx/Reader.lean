@@ -4,6 +4,7 @@ import Tarn.Tx.SignedLink
 import Tarn.Tx.Immutable
 import Tarn.Tx.Turns
 import Tarn.Tx.Written
+import Tarn.Tx.Place
 import Tarn.Tx.Joining
 import Tarn.Tx.Export
 import Tarn.Tx.Parts
@@ -1460,6 +1461,7 @@ private partial def stepRun (t : Expr) (ends := false) (loops := false) : MetaM 
   | ``DAG.Grow.require => return some {step := ``DAG.Flow.require, all := #[v,cd,ex,k,e,s] ++ xs, go, run := t}
   | ``DAG.Grow.fork => return some {step := ``DAG.Flow.choose, all := #[v,cd,ex,k,e,s] ++ xs, go, run := t}
   | ``DAG.Grow.look => return some {step := ``DAG.Flow.look, all := #[v,cd,ex,k,e,s] ++ xs, go, run := t}
+  | ``DAG.Grow.said => return some {step := ``DAG.Flow.reply, all := #[v,cd,ex,k,e,s] ++ xs, go, run := t}
   | ``DAG.Grow.done =>
     let upper := k.isAppOfArity ``closesUpper 7
     unless upper || k.isAppOfArity ``closes 8 do return none
@@ -1730,7 +1732,7 @@ private def Lists.arms (l : Lists) (yes no : Expr) : Lists × Lists :=
 private def Grow.lists : DAG.Grow → List Writes
   | .built _ room none b _ _ p => (if b matches .loop .. then [{base := 0, carries := true, on := some room}] else []) ++ lists b ++ lists p
   | .built _ _ _ b _ _ p | .fork _ b p | .loop _ _ _ b p => lists b ++ lists p
-  | .read _ _ p | .look _ _ p | .require _ _ p | .put _ _ p | .under _ _ p | .bytes _ _ _ _ p | .raw _ _ _ p | .part _ _ _ _ p
+  | .read _ _ p | .look _ _ p | .said _ _ p | .require _ _ p | .put _ _ p | .under _ _ p | .bytes _ _ _ _ p | .raw _ _ _ p | .part _ _ _ _ p
   | .reply _ _ _ _ p | .take _ _ _ p | .clear _ p => lists p
   | .done _ | .next .. | .leave .. | .relay _ => []
 
@@ -2470,6 +2472,11 @@ private theorem zero_fits {β : Type} (n : Nat) (d : List Nat) (k : Unit → Tx 
     (Core.req (decide (0 ≤ n)) d >>= k) = k () := by
   rw [decide_eq_true (Nat.zero_le n)]
   simp [Core.req]
+/-- `CallBytes` of no bytes, `⟨0,0⟩`: no test of the length and no copy. -/
+private theorem no_bytes {β : Type} (off : Nat) (k : List Nat → Tx β) : (Link.copied off 0 >>= k) = k [] := by
+  have none (d) : bytesAt d off 0 = [] := by simp [bytesAt]
+  rw [Link.copied,decide_eq_true (by decide : 0 < 2^64)]; funext cd s; simp only [none,Core.req]; rfl
+private theorem no_tail : Arg.ofBytes [] = .tail (wordsBytes [0]) := rfl
 
 private theorem addr_word (n : Nat) : (Address.ofWord n).val = wand n (2^160-1) := rfl
 private theorem small_word (x : Nat) : (Fp.ofWord x : Fp 256).val = wmod x 256 := rfl
@@ -3126,6 +3133,11 @@ private def settled (e : Expr) : Simp.SimpM (Option (Expr × Expr × Bool)) := d
   let rest := mkLambda n .default u (b.instantiate1 (get (.bvar 0)))
   return some (← mkAppM ``Bind.bind #[word,rest],h,type == u)
 
+/-- What reads a place in a reply. Each is made of the actions of `Calls`. -/
+private def replied : Array Name := #[``dynamic,``dynamic.any,``memberType,``ReplyPlace.answer,``ReplyPlace.pointer,``ReplyPlace.elements,
+  ``ReplyPlace.part,``ReplyPlace.member,``ReplyPlace.item,``ReplyPlace.uint256,``ReplyPlace.bytes32,``ReplyPlace.address,``ReplyPlace.bool,
+  ``ReplyPlace.uint,``ReplyPlace.int,``ReplyPlace.wordAt]
+
 /-- Normalize typed actions before reification. External tables supply the
     decoder equations in addition to the common source rules. The table is
     normalized with its `handlers` closed. A rule in `first` goes before one
@@ -3144,7 +3156,7 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
     let decls := decls ++ (← helpers roots at_).filter (!handlers.contains ·)
     let mut rules : SimpTheorems := {}
     for n in first.push ``Link.bool_slt do rules ← rules.addConst n (prio := 1100)
-    for n in rulesABI ++ #[``not_flag,``throw_bind,``view_throw,``kept_view,``kept_query,``kept_may,``kept_pure,``zero_word,``zero_addr,``zero_fits,``flag_word,``flag_nat,``addr_word,``small_word,``hash_word,``field_word,``of_word,``with_word,
+    for n in rulesABI ++ #[``not_flag,``throw_bind,``view_throw,``kept_view,``kept_query,``kept_may,``kept_pure,``zero_word,``zero_addr,``zero_fits,``no_bytes,``no_tail,``flag_word,``flag_nat,``addr_word,``small_word,``hash_word,``field_word,``of_word,``with_word,
         ``View.lift_pure,``View.lift_bind,``View.lift_word,``View.lift_size,``View.lift_value,
         ``View.need_eq,``View.slot_eq,``View.arg_eq,``View.caller_eq,``View.address_eq,``View.map_eq,
         ``View.bind_eq,``View.pure_eq,``View.lift_eq,
@@ -3178,7 +3190,7 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
         ``List.cons_append,``List.nil_append,``List.length_cons,``List.length_nil,
         ``Tx.bind_assoc,``Tx.pure_bind,``eq_self,``ite_true,``ite_false,``Bool.false_eq_true] do
       rules ← rules.addConst n
-    for n in (accessors.getState (← getEnv)) ++ decls ++
+    for n in (accessors.getState (← getEnv)) ++ decls ++ replied ++
         #[``Tx.tryCall,``Tx.tryCreate,``Tx.forward,``Link.product,``Link.quotient,``Link.remainder,``CallArray.item,``CallArray.slice,``CallArray.wordAt,``Element.read,``instElementU256,``instElementBytes32,``instElementAddress,``signExtend] ++ casts do
       rules ← rules.addDeclToUnfold n
     let config : Simp.Config := {maxSteps := 1000000}

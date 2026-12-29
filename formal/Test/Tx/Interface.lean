@@ -202,6 +202,48 @@ example (c : Address) (signed : Signed) : Desk.file c signed = (do
     succeed r
     pure ()) := rfl
 
+/-! ### Answers that are no word -/
+
+struct! Shelf { count : U256 }
+
+interface! Shop {
+  "stock(uint256)((uint8,address,uint256)[],uint256,bytes)" (n : U256) : (CallArray Item) × U256 × CallBytes
+  "best()((uint8,address,uint256))" view : Item
+  "tags()(bytes32[])" view : (CallArray Bytes32) }
+
+example (c : Address) (n : U256) : Shop.stock c n = (do
+    let left ← gas
+    let r ← call c.val 0 left (callData Shop.stock.selector [n.val])
+    succeed r
+    let all ← ReplyPlace.answer (ts := [.dynArray (.tuple Item.abi),.uint 256,.bytes]) r.2
+    let items ← ReplyPlace.member all 0
+    let count ← ReplyPlace.member all 1 >>= ReplyPlace.uint256
+    let note ← ReplyPlace.member all 2
+    pure (items,count,note)) := rfl
+
+-- Its only value is a place in the reply. A STATICCALL has the same gas in `Tx`.
+example (c : Address) : Shop.best c = (do
+    let r ← static c.val (W - 2) (callData Shop.best.selector [])
+    succeed r
+    let all ← ReplyPlace.answer (ts := [.tuple Item.abi]) r.2
+    let item ← ReplyPlace.member all 0
+    pure item : Tx (ReplyPlace (.tuple Item.abi))) := rfl
+
+example (c : Address) (ok : ReplyPlace (.dynArray (.fixedBytes 32)) → Tx Unit) (fail : List Nat → Tx Unit) :
+    Shop.tags.tryCall c ok fail = (static c.val (W - 2) (callData Shop.tags.selector []) >>= fun r =>
+      if r.1 then (ReplyPlace.answer (ts := [.dynArray (.fixedBytes 32)]) r.2 >>= fun all => ReplyPlace.member all 0 >>= pure) >>= ok
+        else fail r.2) := rfl
+
+-- A member of a struct of words and one of a struct with lists.
+example (p : ReplyPlace (.tuple Item.abi)) : Item.token.ofReply p = (ReplyPlace.member p 1 >>= ReplyPlace.address) := rfl
+example (p : ReplyPlace (.tuple Item.abi)) : Item.kind.ofReply p = (ReplyPlace.member p 0 >>= ReplyPlace.uint) := rfl
+example (p : ReplyPlace (.tuple Order.abi)) : Order.items.ofReply p = ReplyPlace.member p 2 := rfl
+
+/-- error: declare Test.Tx.Interface.Shelf with abi_struct! to have it as an answer: struct! is for storage -/
+#guard_msgs in interface! Bad { "f()(uint256)" : Shelf }
+/-- error: the parameters and the answer are those of f()(uint256,bytes), not of f()(uint256) -/
+#guard_msgs in interface! Bad { "f()(uint256)" : U256 × CallBytes }
+
 /-! ### What is refused -/
 
 /-- error: an indexed parameter is a word and no struct, no bytes and no array -/
