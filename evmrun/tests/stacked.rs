@@ -58,6 +58,10 @@ fn logged(result: &ExecutionResult) -> Vec<Logged> {
     result.logs().iter().map(|l| (l.address, l.topics().iter().map(|t| (*t).into()).collect(), l.data.data.to_vec())).collect()
 }
 
+fn stored(world: &World, slot: u64) -> U256 {
+    world.storage(TARGET).get(&n(slot)).copied().unwrap_or_default()
+}
+
 fn output(result: &ExecutionResult) -> Vec<u8> {
     let ExecutionResult::Success { output, .. } = result else { panic!("{result:?}") };
     output.data().to_vec()
@@ -274,6 +278,46 @@ fn a_turn_hashes_sends_and_logs_bytes_of_any_length() {
             let result = call(&mut world(ECHOES, ECHOES), "noted(uint256[],address,bytes)", &xs, &[who(ONE), n(96 + 32 * (1 + count))], &tail);
 
             assert_eq!((output(&result), logged(&result)), (keccak(&hashes).to_vec(), expected), "{count} {len}");
+        }
+    }
+}
+
+/// Two words a turn behind the number of them, as `answered` and `changed`
+/// write them.
+fn numbered(xs: &[U256]) -> Vec<U256> {
+    std::iter::once(n(xs.len() as u64)).chain(xs.iter().zip(0..).flat_map(|(x, i)| [*x, n(i)])).collect()
+}
+
+#[test]
+#[ignore = "requires the generated witness, run make -C tests/stacked check"]
+fn an_answer_is_read_after_the_list() {
+    // Nothing, and the first word of what it got.
+    for (callee, answers) in [("00", false), (ECHOES, true)] {
+        for count in COUNTS {
+            let xs = items(count);
+            let mut world = world(callee, ECHOES);
+
+            let result = call(&mut world, "answered(uint256[],address)", &xs, &[who(ONE)], &[]);
+
+            let expected = if answers { vec![(ONE, vec![], words(&numbered(&xs)))] } else { vec![] };
+            assert_eq!(logged(&result), expected, "{count}");
+            assert_eq!(stored(&world, 1), n(if answers { count } else { 0 }));
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires the generated witness, run make -C tests/stacked check"]
+fn a_word_changes_after_the_log() {
+    for count in COUNTS {
+        for more in [0, 1] {
+            let xs = items(count);
+            let mut world = world(ECHOES, ECHOES);
+
+            let result = call(&mut world, "changed(uint256[],bool)", &xs, &[n(more)], &[]);
+
+            assert_eq!(logged(&result), [(TARGET, vec![n(1)], words(&numbered(&xs)))], "{count}");
+            assert_eq!((stored(&world, 1), stored(&world, 3)), (n(7 + more), n(4 * more)));
         }
     }
 }

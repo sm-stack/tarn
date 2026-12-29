@@ -14,6 +14,8 @@ The names are of no contract.
 | `behind` | bytes of the calldata behind the words of a loop |
 | `either` | a list for a second call where the first one failed, and a whole reply as the answer |
 | `noted` | a hash, a call and a log of bytes of any length in a turn |
+| `answered` | a reply to the bytes of a list that is read only where it is long enough |
+| `changed` | a word that one way of an `if` changes after the list has gone |
 
 Where each turn adds one word, and one that leaves adds none, the index says
 where the list ends. Elsewhere the loop carries the end as a word of its own.

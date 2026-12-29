@@ -1716,6 +1716,18 @@ private partial def linkAction (cd hash eq : Expr) (lists : Lists) (s src : Expr
   -- what comes after the loop only where paths meet: in the arm of a join, or
   -- if a join comes later.
   let track := run
+  let opening (rest : Expr) : MetaM (Option (Track × Step)) := do
+    let some t := track | return none
+    unless t.whole && (!t.joins.isEmpty || (rest.find? (·.isConstOf ``Link.joined)).isSome) do return none
+    return (← stepRun t.run (loops := true)).bind fun r => if r.step == ``DAG.Grow.loop then some (t,r) else none
+  let after (opened : Option (Track × Step)) (i? : Option Expr) (ys bs s : Expr) : MetaM (Option Track) := do
+    let some (t,{all, ..}) := opened | return none
+    let #[v,cd,ex,k,e,_,_,_,steps,l,o,p] := all | return none
+    let #[h,_,_,_,steps] := steps.getAppArgs | return none
+    let e1 ← mkAppM ``DAG.fill #[e,natList []]
+    let count := i?.getD (mkApp2 v e1 (mkApp (mkConst ``DAG.Head.count) h)).headBeta
+    let e2 ← mkAppM ``DAG.fill #[mkApp4 (mkConst ``DAG.Head.env) h e1 count ys,bs]
+    return some {t with run := mkAppN (evalOf steps) #[v,cd,ex,steps,mkAppN (mkConst ``closes) #[v,cd,ex,k,l,o,p,e],e2,s]}
   let grownLoop (type n init turn rest : Expr) (breaks : Bool) : MetaM Expr := do
     let inst ← synthInstance (← mkAppM ``Carried #[type])
     let list := toTypeExpr (List Nat)
@@ -1747,18 +1759,7 @@ private partial def linkAction (cd hash eq : Expr) (lists : Lists) (s src : Expr
           let to ← without ws h "a turn uses its list other than to add a word"
           if nexts.any (to.containsFVar ·.fvarId!) then throwError "a turn uses its list other than to add a word"
           return (← mkLambdaFVars (#[i,ys,bs] ++ ks ++ #[s]) to,← mkLambdaFVars (#[i,ys,ws,bs] ++ nexts ++ ks ++ #[hk] ++ ho ++ #[s]) h)
-    let meets := track.any fun t => t.whole && (!t.joins.isEmpty || (rest.find? (·.isConstOf ``Link.joined)).isSome)
-    let opened ← if !meets then pure none else match track with
-      | some t => pure ((← stepRun t.run (loops := true)).bind fun r => if r.step == ``DAG.Grow.loop then some (t,r) else none)
-      | none => pure none
-    let after (i? : Option Expr) (ys bs s : Expr) : MetaM (Option Track) := do
-      let some (t,{all, ..}) := opened | return none
-      let #[v,cd,ex,k,e,_,_,_,steps,l,o,p] := all | return none
-      let #[h,_,_,_,steps] := steps.getAppArgs | return none
-      let e1 ← mkAppM ``DAG.fill #[e,natList []]
-      let count := i?.getD (mkApp2 v e1 (mkApp (mkConst ``DAG.Head.count) h)).headBeta
-      let e2 ← mkAppM ``DAG.fill #[mkApp4 (mkConst ``DAG.Head.env) h e1 count ys,bs]
-      return some {t with run := mkAppN (evalOf steps) #[v,cd,ex,steps,mkAppN (mkConst ``closes) #[v,cd,ex,k,l,o,p,e],e2,s]}
+    let opened ← opening rest
     -- After a `break` there are as many words as turns before it.
     let counted (go : Array Expr → MetaM (Expr × Expr)) : MetaM (Expr × Expr) :=
       if breaks then withLocalDeclD `i (mkConst ``Nat) fun i => go #[i] else go #[]
@@ -1766,7 +1767,7 @@ private partial def linkAction (cd hash eq : Expr) (lists : Lists) (s src : Expr
       withLocalDeclD `is (← mkEq bs (mkApp (mkConst ``wordsBytes) ws)) fun is => do
       withLocalDeclD `len (← mkEq (mkApp2 (mkConst ``List.length [0]) (mkConst ``Nat) ws) (i[0]?.getD n)) fun len =>
       withLocalDeclD `s own fun s => do
-        let h ← linkAction cd hash eq {lists with now := some ⟨ws,false,none⟩} s (rest.beta #[whole ys ws]) (← after i[0]? ys bs s)
+        let h ← linkAction cd hash eq {lists with now := some ⟨ws,false,none⟩} s (rest.beta #[whole ys ws]) (← after opened i[0]? ys bs s)
         let to ← without ws h "a list that a loop wrote is only hashed, logged, sent or returned"
         return (← mkLambdaFVars (i ++ #[ys,bs,s]) to,← mkLambdaFVars (i ++ #[ys,ws,bs,is,len,s]) h)
     let h := mkAppN (mkConst (if breaks then ``Link.broken else ``Link.grown)) #[type,inst,cd,s,n,partOf init 0,turn,rest,B,R,hb,hr]
@@ -1787,24 +1788,27 @@ private partial def linkAction (cd hash eq : Expr) (lists : Lists) (s src : Expr
     let turn ← if breaks then pure turn else
       withLocalDeclD `i nat fun i => withLocalDeclD `a state fun a => withLocalDeclD `next turned fun next =>
         withLocalDeclD `out turned fun out => mkLambdaFVars #[i,a,next,out] (turn.beta #[i,a,next])
-    withLocalDeclD `i nat fun i => withLocalDeclD `ys list fun ys => withLocalDeclD `ws list fun ws => withLocalDeclD `bs list fun bs => do
-    let same ← mkEq bs (mkApp (mkConst ``wordsBytes) ws)
-    let ends := some (ys,base)
-    let (B,hb) ← withLocalDeclD `next turned fun next => withLocalDeclD `out turned fun out => withLocalDeclD `k goes fun k =>
-        withLocalDeclD `o goes fun o => withLocalDeclD `is same fun is => withLocalDeclD `hn (leads ws bs next k) fun hn =>
-        withLocalDeclD `ho (leads ws bs out o) fun ho => withLocalDeclD `s own fun s => do
-        let h ← linkAction cd hash eq {lists with now := some ⟨ws,true,ends⟩} s (turn.beta #[i,whole ys ws,next,out])
-        let what := "a turn uses its list other than to add words, start it again and hand it over as bytes"
-        let to ← without ws h what
-        if [next,out].any (to.containsFVar ·.fvarId!) then throwError what
-        return (← mkLambdaFVars #[i,ys,bs,k,o,s] to,← mkLambdaFVars #[i,ys,ws,bs,next,out,k,o,is,hn,ho,s] h)
-    let (R,hr) ← withLocalDeclD `is same fun is => withLocalDeclD `s own fun s => do
-      let src := rest.beta #[whole ys ws]
-      let l : Listed := ⟨ws,false,none⟩
-      let h ← linkAction cd hash eq {lists with now := some {l with apart := !l.used src}} s src
-      let to ← without ws h "a list that a loop wrote is only hashed, logged, sent or returned"
-      return (← mkLambdaFVars #[i,ys,bs,s] to,← mkLambdaFVars #[i,ys,ws,bs,is,s] h)
-    return mkAppN (mkConst ``Link.heaped) #[type,inst,cd,s,n,partOf init 0,mkRawNatLit base,turn,rest,B,R,hb,hr]
+    let opened ← opening rest
+    let h ← withLocalDeclD `i nat fun i => withLocalDeclD `ys list fun ys => withLocalDeclD `ws list fun ws => withLocalDeclD `bs list fun bs => do
+      let same ← mkEq bs (mkApp (mkConst ``wordsBytes) ws)
+      let ends := some (ys,base)
+      let (B,hb) ← withLocalDeclD `next turned fun next => withLocalDeclD `out turned fun out => withLocalDeclD `k goes fun k =>
+          withLocalDeclD `o goes fun o => withLocalDeclD `is same fun is => withLocalDeclD `hn (leads ws bs next k) fun hn =>
+          withLocalDeclD `ho (leads ws bs out o) fun ho => withLocalDeclD `s own fun s => do
+          let h ← linkAction cd hash eq {lists with now := some ⟨ws,true,ends⟩} s (turn.beta #[i,whole ys ws,next,out])
+          let what := "a turn uses its list other than to add words, start it again and hand it over as bytes"
+          let to ← without ws h what
+          if [next,out].any (to.containsFVar ·.fvarId!) then throwError what
+          return (← mkLambdaFVars #[i,ys,bs,k,o,s] to,← mkLambdaFVars #[i,ys,ws,bs,next,out,k,o,is,hn,ho,s] h)
+      let (R,hr) ← withLocalDeclD `is same fun is => withLocalDeclD `s own fun s => do
+        let src := rest.beta #[whole ys ws]
+        let l : Listed := ⟨ws,false,none⟩
+        let h ← linkAction cd hash eq {lists with now := some {l with apart := !l.used src}} s src (← after opened (some i) ys bs s)
+        let to ← without ws h "a list that a loop wrote is only hashed, logged, sent or returned"
+        return (← mkLambdaFVars #[i,ys,bs,s] to,← mkLambdaFVars #[i,ys,ws,bs,is,s] h)
+      return mkAppN (mkConst ``Link.heaped) #[type,inst,cd,s,n,partOf init 0,mkRawNatLit base,turn,rest,B,R,hb,hr]
+    let some (t,{run := on, same := some same, ..}) := opened | return h
+    return eqTrans (mkApp2 src cd s) on t.run h (mkAppN (mkConst ``Eq.symm [1]) #[mkConst ``Run,t.run,on,same])
   if let .letE _ _ v body _ := e then return ← linkAction cd hash eq lists s (body.instantiate1 v) run
   if let some t := run then
     if let some (_,h) := t.joins.find? (·.1 == e.getAppFn) then return ← arrived h e.appArg! s t.run
