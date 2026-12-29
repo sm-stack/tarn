@@ -116,7 +116,9 @@ CLAIMS_erc20 := TokenSpec.TokenSpec.permit_result Spec.ERC20Spec.runtime_every_c
 CLAIMS_weth := Spec.WETHSpec.runtime_solvent Spec.WETHSpec.runtime_withdraw
 CLAIMS_erc721 := Spec.NftSpec.runtime_every_call Spec.NftSpec.runtime_stranger Spec.NftSpec.runtime_transferFrom \
   Spec.NftSpec.runtime_unwilling
-# Those of mint and redeem are of the form of deposit and withdraw.
+# Four of the nine are left out, so that the nightly stays below its 240 minutes:
+# runtime_mint and runtime_redeem, which are of the form of deposit and withdraw,
+# runtime_worth and runtime_create. All nine passed --strict-axioms by hand.
 CLAIMS_erc4626 := $(addprefix Spec.VaultSpec.runtime_,every_call stranger deposit withdraw round_trip)
 CLAIMS_sha2 := Spec.Sha.sha2_word Spec.Sha.sha2_all Spec.Sha.sha2_part Spec.Sha.sha2_from
 

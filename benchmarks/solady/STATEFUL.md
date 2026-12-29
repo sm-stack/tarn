@@ -479,3 +479,6 @@ the source:
    size of a contract. What that costs is [above](#size-and-deployment).
 11. The rules of `tx_spec` have none for `Tx.gas`, and one in each Spec is of three
    lines.
+12. `tx_dispatch` of `ERC4626`, a table of 28 methods, stands under
+   `set_option maxRecDepth 65536`, where the reader gives itself 16,000. This is a limit
+   of Lean's elaborator: no theorem names it and the kernel does not see it.
