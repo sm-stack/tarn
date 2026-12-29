@@ -140,10 +140,14 @@ impl Op {
         self.traits.is_some_and(|t| t.writes.intersects(crate::lower::MemDomain::UNKNOWN))
     }
 
-    /// Whether it takes or continues bytes of any length that are in memory
-    /// already.
-    pub(super) fn continues(&self) -> bool {
-        self.traits.is_some_and(|t| t.reads.intersects(crate::lower::MemDomain::UNKNOWN))
+    /// The buffer that is open where it runs.
+    pub(super) fn buffer(&self) -> Option<crate::lower::Beneath> {
+        self.traits.and_then(|t| t.buffer)
+    }
+
+    /// That one and the one that opens after it.
+    pub(super) fn buffers(&self) -> impl Iterator<Item = crate::lower::Beneath> {
+        self.traits.into_iter().flat_map(|t| [t.buffer, t.opens]).flatten()
     }
 
     pub(super) fn relocate(&mut self, kind: RelocKind, start: usize, len: usize) {

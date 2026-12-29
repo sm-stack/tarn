@@ -302,7 +302,7 @@ fn hot_prices_extra_nested_trips_and_respects_the_runtime_limit() {
 
 #[test]
 fn only_dominating_spills_stay_parked_below_the_transient_area() {
-    let mut state = State { stack: vec![], mem: vec![(2, 0), (3, 1), (4, 2)], top: 3, cost: 0, code: None };
+    let mut state = State { stack: vec![], mem: vec![(2, 0), (3, 1), (4, 2)], top: 3, below: 0, cost: 0, code: None };
     let mut bytes = vec![];
     let mut stack = vec![];
     // Slot 1 holds p, and slot 2 overflows into the transient area.
@@ -1521,6 +1521,72 @@ fn what_takes_a_buffer_gets_its_words_and_bytes() {
     }
 }
 
+/// `live` words of storage that no slot gives a second time, bytes of three
+/// words that start at `base` with one in front of them, and then a sum of
+/// their hash and every word twice.
+fn across_a_buffer(live: usize, base: usize) -> (Lowered, crate::words::Words) {
+    let mut text = (0..live).map(|i| format!("W {}\n", 32 * i)).collect::<String>();
+    text += &format!("U {base:x}\nU {:x}\nU 60\nU 3\n", base + 32);
+    for i in 0..live {
+        text += &format!("effect SLoad {} {i}\n", if i == 0 { "-".into() } else { (live + 3 + i).to_string() });
+    }
+    let word = |i: usize| live + 4 + i;
+    let next = word(live);
+    text += &format!("effect SStore {} 0 1\neffect Open({base}) {next}\neffect Put {} {live} {}\neffect Put {} {} {}\n",
+        next - 1, next + 1, word(0), next + 2, live + 1, word(1));
+    text += &format!("effect HashBytes({base},1,0) {} {} {}\n", next + 3, live + 2, word(2));
+    let mut sum = next + 4;
+    for i in 0..2 * live {
+        text += &format!("wmul {sum} {}\nwadd {} {}\n", live + 3, next + 5 + 2 * i, word(i % live));
+        sum = next + 6 + 2 * i;
+    }
+    text += &format!("effect Return {} {sum}\nO {}\n", next + 4, sum + 1);
+    lowered_with_stops(&text, true)
+}
+
+#[test]
+fn words_are_kept_below_a_buffer_that_leaves_room_for_them() {
+    // Arrange: 24 words outlive the buffer, more than the stack has.
+    let live = 24;
+    let lay = |base: usize, under: bool| {
+        let (low, words) = across_a_buffer(live, base);
+        emit_structured(&low, &words.places, &Options { under, ..Options::default() }, 0)
+    };
+    let slots: Vec<U256> = (0..live).map(|i| U256::from(1000 + i)).collect();
+    let input: Vec<u8> = slots.iter().flat_map(|w| w.to_be_bytes::<32>()).collect();
+    let value = |i: usize| U256::from_be_bytes(evmrun::keccak(&[i as u8]));
+
+    // Act: where the buffer leaves none there is no layout, and one asks for it.
+    let (none, asked) = (lay(64, false).err().unwrap(), lay(64, true).unwrap().under);
+
+    // Assert: the layout is there once the buffer starts where that one asks.
+    assert!(none.contains("no stack arrangement"), "{none}");
+    let &[Raise { buffer: 0, base: needed, .. }] = &asked[..] else { panic!("{asked:?}") };
+    assert!(needed.is_multiple_of(32) && needed > 64, "{needed}");
+    for base in [needed, needed + 320] {
+        let built = lay(base, false).unwrap();
+        assert!(built.under.is_empty());
+        let mut world = evmrun::World::new(&built.linked());
+        for (i, &slot) in slots.iter().enumerate() { world.set_storage(evmrun::TARGET, slot, value(i)); }
+        let (out, trace) = world.profile(&input);
+        let bytes: Vec<u8> = [2, 0, 1].into_iter().flat_map(|i| value(i).to_be_bytes::<32>()).collect();
+        let sum = (0..2 * live).fold(U256::from_be_bytes(evmrun::keccak(&bytes)), |sum, i| sum.wrapping_mul(U256::from(3)).wrapping_add(value(i % live)));
+        assert_eq!((out.reverted, out.output), (false, sum.to_be_bytes::<32>().to_vec()), "{base}");
+        assert!(trace.steps.iter().filter(|s| s.1 == 0x51).count() > 0, "{base}: words come back from memory");
+    }
+}
+
+#[test]
+fn a_frame_that_keeps_no_word_below_a_buffer_asks_for_no_room() {
+    for live in [3, 8] {
+        let (low, words) = across_a_buffer(live, 64);
+        let lay = |under| emit_structured(&low, &words.places, &Options { under, ..Options::default() }, 0).unwrap();
+        let (given, free) = (lay(false), lay(true));
+
+        assert_eq!((free.linked(), free.under), (given.linked(), vec![]), "{live} words");
+    }
+}
+
 #[test]
 fn bytes_past_those_of_a_buffer_are_taken_from_where_they_start() {
     // Arrange: a callee in word 0, a length in word 32 and that many bytes in a
@@ -2224,7 +2290,7 @@ fn leaving_preserves_both_spill_maps_for_the_continuing_arm() {
     low.ops = vec![LOp::Var(0), LOp::Var(1), LOp::Var(2), LOp::Ite(0, 1, 2)];
     let opt = Options { keep_spills: true, kept_from: 96, places: 15, ..Options::default() };
     let mut e = Emitter {
-        here: usize::MAX, asides: HashMap::new(), eves: HashMap::new(),
+        here: usize::MAX, asides: HashMap::new(), eves: HashMap::new(), leads: HashMap::new(), least: BTreeMap::new(), crossed: BTreeSet::new(),
         mended: &[], reloaded: Default::default(), heads: Default::default(), quits: Default::default(), sweeps: false, reads_in: Default::default(), read_at: Default::default(), exits: Default::default(), joins: Default::default(), met: vec![], strays: vec![], adrift: vec![],
         low: &low, opt: &opt, body_opt: opt, functions: &BTreeMap::new(), inner: &[], numbers: &[],
         memory: 0, nested: vec![], keeps_p: false, sites: vec![], rets: vec![], calls: vec![],
@@ -3246,7 +3312,7 @@ fn malformed_layout_inputs_return_errors() {
     assert!(emit(&low, None, &opt).is_err());
     assert!(emit_fragment(&low, &[], &opt).is_err());
     assert!(emit_structured(&low, &words.places, &opt, 0).is_err());
-    let mut state = State { stack: vec![], mem: vec![(1, 0)], top: 1, cost: 0, code: None };
+    let mut state = State { stack: vec![], mem: vec![(1, 0)], top: 1, below: 0, cost: 0, code: None };
     assert!(finish_spills(&mut state, &mut vec![], &mut vec![], usize::MAX, 32, 32, 0).is_err());
 }
 

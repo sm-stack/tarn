@@ -160,6 +160,7 @@ pub(super) fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: 
     let capacity = if reserve { parking.unwrap_or(n.min(MAX_PARKED)) } else { 0 };
     let (park_from, kept_from) = map.reserve(capacity);
     let opt = &Options { kept_from, ..*opt };
+    b.keep_from(kept_from);
 
     // An arm is what the outputs reach only through one edge of an `Ite`,
     // or of every `Ite` laid out as one branch with it (`grouped`). A node
@@ -803,6 +804,9 @@ pub(super) fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: 
         direct_returns,
         here: usize::MAX,
         asides: b.asides(),
+        leads: b.open.iter().map(|(&id, buffer)| (id, (buffer.start, buffer.lead))).collect(),
+        least: BTreeMap::new(),
+        crossed: BTreeSet::new(),
         eves: if opt.mends { b.eves() } else { HashMap::new() },
         heads: HashMap::new(),
         quits,
@@ -1157,6 +1161,30 @@ pub(super) fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: 
         .collect();
     e.methods.iter_mut().filter_map(|m| m.entry.as_mut()).for_each(|at| *at = e.labels[*at] - e.base);
     verify_ir::candidate(map.verify(e.mem_top as usize, memory_top))?;
+    // Words are kept where some buffer leaves room. A word in front of one that
+    // serves another stays where it is, and is known there.
+    let kept_end = if e.mem_top > 0 { MemoryMap::slot(opt.kept_from, e.mem_top as usize) } else { 0 };
+    if kept_end > 0 && b.open.values().any(|buffer| buffer.places > 0) {
+        for (id, _) in &b.reused {
+            if let Some(&(start, lead)) = e.leads.get(id) {
+                let least = e.least.entry(start).or_insert(0);
+                *least = (kept_end + lead).max(*least);
+            }
+        }
+    }
+    // The words in front of an earlier buffer are known when the next one opens.
+    let mut before = 0;
+    let mut under = Vec::new();
+    let opens = low.ops.iter().enumerate().filter_map(|(id, op)| match *op { LOp::Effect(crate::graph::Effect::Open(base), ..) => Some((id, usize::from(base))), _ => None });
+    for (k, (id, base)) in opens.enumerate() {
+        let lead = e.leads.get(&id).map_or(0, |lead| lead.1);
+        let known = if e.crossed.contains(&id) { before + lead } else { 0 };
+        let needed = MemoryMap::aligned(e.least.get(&id).copied().unwrap_or(0).max(known));
+        if lead > 0 { before = before.max(needed.max(base)); }
+        if needed <= base { continue; }
+        if !opt.under { return Err(LayoutError::UnderBuffer { needed, base }); }
+        under.push(Raise { buffer: k, base: needed, words: (needed - base) / 32 });
+    }
     if opt.places > 0 || opt.mends {
         memory_top = memory_top.max(e.inner_end);
         if e.mem_top > 0 { memory_top = memory_top.max(MemoryMap::slot(opt.kept_from, e.mem_top as usize)); }
@@ -1167,5 +1195,5 @@ pub(super) fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: 
     let caller_end = if opt.project {
         highest.max(map.caller_end(e.mem_top as usize, e.inner_end, memory_top))
     } else { 0 };
-    Ok(Laid::Whole(Structured { caller_end, variant, shapes: shapes.to_vec(), objects: false, rom: Vec::new(), external_rom: Vec::new(), notes: Vec::new(), gas_at, code: e.code, relocs: e.relocs, gas, plan: e.plan.into(), data: e.data, refs: e.refs, turns: e.turns, places: e.loops.iter().map(|ids| ids.ranges()).collect(), paths: e.paths, methods: e.methods, whole: e.whole, jumps, calls: e.calls, memory_end: memory_top, table_end, loops_at: e.loops_at, marks, memory, trace: e.trace.pop().expect("the kernel's steps"), top: highest, grows: false, scores: e.scores, thin: Vec::new() }))
+    Ok(Laid::Whole(Structured { under, caller_end, variant, shapes: shapes.to_vec(), objects: false, rom: Vec::new(), external_rom: Vec::new(), notes: Vec::new(), gas_at, code: e.code, relocs: e.relocs, gas, plan: e.plan.into(), data: e.data, refs: e.refs, turns: e.turns, places: e.loops.iter().map(|ids| ids.ranges()).collect(), paths: e.paths, methods: e.methods, whole: e.whole, jumps, calls: e.calls, memory_end: memory_top, table_end, loops_at: e.loops_at, marks, memory, trace: e.trace.pop().expect("the kernel's steps"), top: highest, grows: false, scores: e.scores, thin: Vec::new() }))
 }

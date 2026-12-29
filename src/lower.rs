@@ -183,6 +183,22 @@ pub struct OpTraits {
     pub reads: MemDomain,
     pub writes: MemDomain,
     pub speculatable: bool,
+    /// Of an instruction while a buffer of bytes of any length is open.
+    pub buffer: Option<Beneath>,
+    /// The buffer that opens right after it. What is read from memory once it has
+    /// run is read while that one is open.
+    pub opens: Option<Beneath>,
+}
+
+/// What memory a buffer leaves to the words that outlast it.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct Beneath {
+    /// The operation that opens it.
+    pub start: u32,
+    /// How many words have room below it and the words in front of its bytes.
+    pub places: u16,
+    /// Whether there may be bytes in it already.
+    pub filled: bool,
 }
 
 impl OpTraits {
@@ -219,10 +235,10 @@ impl LOp {
         use LOp::*;
         use MemDomain as M;
         let pure = OpTraits { pure: true, may_trap: false, cost: O1,
-            reads: M::NONE, writes: M::NONE, speculatable: true };
+            reads: M::NONE, writes: M::NONE, speculatable: true, buffer: None, opens: None };
         let pinned = OpTraits { speculatable: false, ..pure };
         let memory = |reads, writes, cost| OpTraits {
-            pure: false, may_trap: true, reads, writes, cost, speculatable: false,
+            pure: false, may_trap: true, reads, writes, cost, speculatable: false, buffer: None, opens: None,
         };
         let arrays = M::ARRAYS;
         let hash = M::HASH_SCRATCH;
@@ -1578,8 +1594,9 @@ impl Lowered {
     /// to or read them from: inputs, logs, answers, what a frame ends with.
     /// A word spilled below them could be gone before it is read, or be
     /// where one of theirs was. What an effect copies over its words is not
-    /// counted, since no spilled word is read after the copy.
-    pub fn windows(&self, image: usize) -> usize {
+    /// counted, since no spilled word is read after the copy. `under` leaves the
+    /// buffers out.
+    pub fn windows(&self, image: usize, under: bool) -> usize {
         use crate::graph::{Effect::*, Form};
         self.ops.iter().map(|op| match *op {
             LOp::Effect(effect, xs, _) => {
@@ -1597,7 +1614,7 @@ impl Lowered {
                     Recover => 32 * (input + 1),
                     LogWords(n) | CodeCopy(n) => 32 * n as usize,
                     // Nothing lies above a buffer, and the words of its bytes are below.
-                    Open(base) => usize::from(base),
+                    Open(base) if !under => usize::from(base),
                     Log | CodeArg(_) | ReplyWord => 32,
                     _ => 0,
                 }

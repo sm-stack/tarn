@@ -462,7 +462,7 @@ impl<'a> Emitter<'a> {
         }
         let back = layout(&ids.out, ids.ctr2);
         let done = |stack: &[u32]| stack.iter().map(|v| named.get(v).unwrap_or(v)).eq(back.iter());
-        let start = State { stack: layout(&ids.state, ids.ctr), cost: 0, code: None, mem: at.mem.clone(), top: self.mem_top };
+        let start = State { stack: layout(&ids.state, ids.ctr), cost: 0, code: None, mem: at.mem.clone(), top: self.mem_top, below: 0 };
         let beam = match ops.is_empty() {
             true => vec![start],
             false => schedule_segment(&ops, vec![start], &mut reads, self.p, &self.turn_options(l), false)?,
