@@ -147,19 +147,24 @@ def heads : List Item → Nat → List Nat
   | .word x :: as, n => x :: heads as n
   | .tail bs :: as, n => n :: heads as (total n bs)
 
-theorem head_word (x : Nat) {as : List Item} {n : Nat} {hs : List Nat} (h : heads as n = hs) :
-    heads (.word x :: as) n = x :: hs := congrArg (x :: ·) h
-theorem head_tail (bs : List Bit) {as : List Item} {n p : Nat} {hs : List Nat} (is : n = p) (h : heads as (total n bs) = hs) :
-    heads (.tail bs :: as) n = p :: hs := by subst is; exact congrArg (n :: ·) h
+/-- The head as the code has it. A word is cut to 32 bytes, so a place may be
+    any number that is the same modulo 2^256. -/
+def Head (as : List Item) (n : Nat) (hs : List Nat) : Prop := wordsBytes (heads as n) = wordsBytes hs
+
+theorem head_word (x : Nat) {as : List Item} {n : Nat} {hs : List Nat} (h : Head as n hs) :
+    Head (.word x :: as) n (x :: hs) := congrArg (bytesOf 32 x ++ ·) h
+theorem head_tail (bs : List Bit) {as : List Item} {n p : Nat} {hs : List Nat} (is : n % W = p % W) (h : Head as (total n bs) hs) :
+    Head (.tail bs :: as) n (p :: hs) := by
+  show bytesOf 32 n ++ _ = bytesOf 32 p ++ _
+  rw [← DAG.bytes_mod n,is,DAG.bytes_mod]; exact congrArg (bytesOf 32 p ++ ·) h
 
 def tails : List Item → List Bit
   | [] => []
   | .word _ :: as => tails as
   | .tail bs :: as => bs ++ tails as
 
-theorem encoded_bits (cd : TxCall) (as : List Item) {hs : List Nat} (is : heads as (32 * as.length) = hs) :
+theorem encoded_bits (cd : TxCall) (as : List Item) {hs : List Nat} (is : Head as (32 * as.length) hs) :
     encoded (as.map (Item.arg cd)) = flat cd (hs.map .word ++ tails as) := by
-  subst is
   unfold encoded
   have head : ∀ (as : List Item) n, Arg.head (as.map (Item.arg cd)) n = heads as n := by
     intro as
@@ -182,7 +187,7 @@ theorem encoded_bits (cd : TxCall) (as : List Item) {hs : List Nat} (is : heads 
       | tail bs =>
         show flat cd bs ++ Arg.tails _ = flat cd (bs ++ tails as)
         rw [ih,flat_append]
-  rw [head,rest,List.length_map,flat_append,← flat_words]
+  rw [head,rest,List.length_map,flat_append,← flat_words,← is]
 
 theorem of_bytes (cd : TxCall) (off len : Nat) :
     Arg.ofBytes (bytesAt cd.data off len) = (Item.tail [.word len,.bytes off len]).arg cd := by
@@ -227,69 +232,68 @@ theorem of_known (cd : TxCall) {a : List Nat} {b z : List Bit} (n : Nat) (is : a
   rw [size,flat_append,← is,← zeros,List.append_assoc]
   simp only [wordsBytes,List.append_nil]; rfl
 
-def Small : List Bit → Prop
-  | [] => True
-  | .word _ :: bs => Small bs
-  | .bytes _ len :: bs | .raw _ len :: bs => len < 2^64 ∧ Small bs
-  | .part n _ :: bs => n ≤ 32 ∧ Small bs
-  | .held _ :: _ | .reply .. :: _ => False
+/-- How many bytes a piece has: a number, or a word that the code has. -/
+inductive Span where
+  | fixed (n : Nat)
+  | word (x : Nat)
+
+def Span.size : Span → Nat
+  | .fixed n | .word n => n
+
+/-- The pieces have so many bytes, modulo 2^256. -/
+def Spans : List Bit → List Span → Prop
+  | [], [] => True
+  | b::bs, s::ss => b.size % W = s.size % W ∧ Spans bs ss
+  | _, _ => False
+
+theorem same_size {a b : Nat} (h : a = b) : a % W = b % W := congrArg (· % W) h
+
+theorem span_bytes (off : Nat) {len : Nat} (small : len < 2^64) :
+    (Bit.bytes off len).size % W = (Span.word (wand (wadd len 31) (W-32))).size % W :=
+  congrArg (· % W) (DAG.fill_eq (Nat.lt_trans small (by decide))).symm
+
+theorem span_held {ws : List Nat} {n : Nat} (len : ws.length = n) : (Bit.held ws).size % W = (Span.word (wmul 32 n)).size % W := by
+  subst len; exact (Nat.mod_mod _ _).symm
 
 private def more : Option Nat → Nat → Nat
   | none, x => x
   | some a, x => wadd a x
 
 /-- `total n bs` as the code has it: the lengths first, then one constant. -/
-def place : Nat → Option Nat → List Bit → Nat
+def place : Nat → Option Nat → List Span → Nat
   | n, a, [] => match a with
     | none => n
     | some a => wadd n a
-  | n, a, .word _ :: bs => place (n+32) a bs
-  | n, a, .bytes _ len :: bs => place n (some (more a (wand (wadd len 31) (W-32)))) bs
-  | n, a, .raw _ len :: bs => place n (some (more a len)) bs
-  | n, a, .part k _ :: bs => place (n+k) a bs
-  | n, _, .held _ :: _ | n, _, .reply .. :: _ => n
+  | n, a, .fixed k :: ss => place (n+k) a ss
+  | n, a, .word x :: ss => place n (some (more a x)) ss
 
-private theorem more_eq {a : Option Nat} {x : Nat} (h : a.getD 0 + x < W) : more a x = a.getD 0 + x := by
-  cases a with
-  | none => exact (Nat.zero_add x).symm
-  | some a => exact Nat.mod_eq_of_lt h
+private theorem total_mod : ∀ (bs : List Bit) {n m : Nat}, n % W = m % W → total n bs % W = total m bs % W
+  | [],_,_,h => h
+  | _::bs,_,_,h => total_mod bs (by rw [Nat.add_mod,h,← Nat.add_mod])
 
-private theorem joined {n a : Nat} (h : n + a < W) : wadd n a = n + a := Nat.mod_eq_of_lt h
+private theorem more_mod (n x : Nat) : ∀ a : Option Nat, (n + more a x) % W = (n + a.getD 0 + x) % W
+  | none => rfl
+  | some a => by
+    show (n + (a + x) % W) % W = (n + a + x) % W
+    rw [Nat.add_mod_mod,Nat.add_assoc]
 
-theorem place_eq : ∀ (bs : List Bit) (n : Nat) (a : Option Nat), Small bs → n + a.getD 0 + bs.length * 2^65 < W →
-    place n a bs = total (n + a.getD 0) bs
-  | [],n,none,_,_ => rfl
-  | [],n,some a,_,h => by
-    simp only [Option.getD_some,List.length_nil,Nat.zero_mul,Nat.add_zero] at h
-    exact joined h
-  | .word x :: bs,n,a,s,h => by
-    rw [List.length_cons] at h
-    show place (n+32) a bs = total (n + a.getD 0 + 32) bs
-    rw [place_eq bs (n+32) a s (by omega)]
-    congr 1; omega
-  | .part k x :: bs,n,a,⟨l,s⟩,h => by
-    rw [List.length_cons] at h
-    show place (n+k) a bs = total (n + a.getD 0 + k) bs
-    rw [place_eq bs (n+k) a s (by omega)]
-    congr 1; omega
-  | .bytes o len :: bs,n,a,⟨l,s⟩,h => by
-    rw [List.length_cons] at h
-    show place n (some (more a (wand (wadd len 31) (W-32)))) bs = total (n + a.getD 0 + (len + (32 - len % 32) % 32)) bs
-    have pad : (32 - len % 32) % 32 < 32 := Nat.mod_lt _ (by decide)
-    have is := DAG.fill_eq (n := len) (by omega)
-    rw [is,more_eq (by omega),place_eq bs n _ s (by rw [Option.getD_some]; omega)]
-    congr 1; rw [Option.getD_some]; omega
-  | .raw o len :: bs,n,a,⟨l,s⟩,h => by
-    rw [List.length_cons] at h
-    show place n (some (more a len)) bs = total (n + a.getD 0 + len) bs
-    rw [more_eq (by omega),place_eq bs n _ s (by rw [Option.getD_some]; omega)]
-    congr 1; rw [Option.getD_some]; omega
+private theorem place_eq : ∀ {bs : List Bit} {ss : List Span} (n : Nat) (a : Option Nat), Spans bs ss →
+    total (n + a.getD 0) bs % W = place n a ss % W
+  | [],[],_,none,_ => rfl
+  | [],[],_,some _,_ => (Nat.mod_mod _ _).symm
+  | [],_::_,_,_,h | _::_,[],_,_,h => h.elim
+  | b::bs,.fixed k::ss,n,a,⟨h,r⟩ => by
+    refine .trans (total_mod bs ?_) (place_eq (n+k) a r)
+    rw [Nat.add_mod,h,← Nat.add_mod]
+    exact congrArg (· % W) (Nat.add_right_comm n _ k)
+  | b::bs,.word x::ss,n,a,⟨h,r⟩ => by
+    refine .trans (total_mod bs ?_) (place_eq n (some (more a x)) r)
+    rw [Nat.add_mod,h,← Nat.add_mod]
+    exact (more_mod n x a).symm
 
 /-- One place of a head. `n` are the bytes before the first piece. -/
-theorem placed (n k : Nat) (bs : List Bit) (few : Nat.ble (n + k * 2^65) (2^255) = true) (count : bs.length = k)
-    (s : Small bs) : total n bs = place n none bs :=
-  (place_eq bs n none s (by
-    rw [count]; exact Nat.lt_of_le_of_lt (Nat.le_of_ble_eq_true few) (by decide))).symm
+theorem placed (n : Nat) {bs : List Bit} (ss : List Span) (h : Spans bs ss) : total n bs % W = place n none ss % W :=
+  place_eq n none h
 
 /-! ### What takes the bytes -/
 
@@ -801,5 +805,5 @@ end Tarn.Tx
 #guard_msgs in #print axioms Tarn.Tx.Link.range_filled
 /-- info: 'Tarn.Tx.Link.of_known' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Tarn.Tx.Link.of_known
-/-- info: 'Tarn.Tx.Link.placed' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tarn.Tx.Link.placed' depends on axioms: [propext] -/
 #guard_msgs in #print axioms Tarn.Tx.Link.placed
