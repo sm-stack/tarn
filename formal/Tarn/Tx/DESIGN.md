@@ -2004,6 +2004,14 @@ theorems it had.
   there. In a turn each part has what `checkIn` has as `past`, the word that says
   that a turn leaves and the state after the loop. In `swap` of Uniswap V3 one turn
   took more than 4 GB before.
+- **A list.** The steps that fill an open region go in parts by themselves.
+  `opens` says where they start. What `Grow.check` knows at a step is a `Stage`,
+  and `Grow.walks_ok`, `Grow.ways_ok` and `Grow.round_ok` go on from one: along
+  the steps, both ways of a `fork`, and a turn with what follows the loop. The
+  last part has the instruction that takes the bytes (`Flow.closing`), and the
+  flow goes on from there (`opens_ok`) or has its end (`opens_last`). A list on
+  top of another, and what is taken of an open one, are in one part with all
+  steps after them. In `observe` of Uniswap V3 one list took more than 4 GB before.
 - **The graph.** The reader has checked the trie of `dispatch.read` as
   `read.valid`. `fuses` and `tidyFits` use that theorem, and `tidiedValid` for
   the nodes of `tidied`. Past 1,024 nodes such a theorem is put together from
@@ -2036,8 +2044,8 @@ no proof needs that. One too deep for the compiler stays without code, and
 
 `set_option tarn.parts n` checks an entry of any size this way, in parts of `n`
 instructions and without code. [tests/join](../../../tests/join/Parts.lean)
-uses it for every kind of part but those of a loop, which
-[tests/nested](../../../tests/nested/Parts.lean) has, and those of a region, which
+uses it for every kind of part but those of a loop and a list, which
+[tests/lists](../../../tests/lists/Parts.lean) has, and those of a region, which
 [tests/region/loop](../../../tests/region/loop/Parts.lean) has.
 
 **Over several modules.** Lean keeps what each declaration of a module leaves, so

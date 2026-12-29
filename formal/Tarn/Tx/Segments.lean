@@ -66,6 +66,11 @@ deriving instance ToExpr for Tries
 deriving instance ToExpr for Kernel.Place
 deriving instance ToExpr for Kernel.Seg
 deriving instance ToExpr for Kernel.CState
+deriving instance ToExpr for Room
+deriving instance ToExpr for Stop
+deriving instance ToExpr for Stand
+deriving instance ToExpr, DecidableEq for Turn
+deriving instance ToExpr for Stage
 deriving instance ToExpr for Exit
 deriving instance ToExpr for Block
 deriving instance ToExpr for Info
@@ -330,20 +335,40 @@ private def addParts (name : Name) (a : Shared) (p fs s goal : Term) (found : Pa
   let count ← IO.mkRef 0
   let fresh (kind : String) : CommandElabM Ident := do
     return mkIdent (name.appendAfter s!"{kind}{← count.modifyGet fun i => (i,i+1)}")
-  let part (type : Term) : CommandElabM Term := do
+  let claim (type : Term) : CommandElabM Term := do
     let id ← fresh "Part"
-    elabCommand (← `(theorem $id : $type = true := by decide +kernel))
+    elabCommand (← `(theorem $id : $type := by decide +kernel))
     return id
-  let spot (x : Spot) : CommandElabM Term := do
+  let part (type : Term) := do claim (← `($type = true))
+  let literal (type : Name) (x : Expr) : CommandElabM Term := do
     let id ← fresh "At"
-    discard <| addLiteral id (mkConst ``Spot) (toExpr x)
+    discard <| addLiteral id (mkConst type) x
     return id
+  let spot (x : Spot) := literal ``Spot (toExpr x)
+  let stage (x : Stage) := literal ``Stage (toExpr x)
+  let steps (ds : List Bool) : CommandElabM Term := do
+    ds.foldrM (fun d t => do `($(if d then mkCIdent ``true else mkCIdent ``false) :: $t)) (← `([]))
   let (g,w,l,code) := (← `(($(a.entry)).nodes),a.witness,a.layout,a.code)
+  let rec fill (base fin up turn p x : Term) : Fill → CommandElabM Term
+    | .whole => do part (← `(grows $g $w $l $code $base $fin $up $turn $p $x))
+    | .walk ds y rest => do
+      let (at_,way) := (← stage y,← steps ds)
+      let first ← claim (← `(($p).walks $g $w $l $code $base $fin $up $turn $way $x = some $at_))
+      `(Grow.walks_ok $first $(← fill base fin up turn (← `(($p).along $way)) at_ rest))
+    | .fork y z yes no => do
+      let (u,v) := (← stage y,← stage z)
+      let first ← claim (← `(($p).ways $g $w $l $code $base $x = some ($u,$v)))
+      `(Grow.ways_ok $first $(← fill base fin up turn (← `(($p).onto true)) u yes) $(← fill base fin up turn (← `(($p).onto false)) v no))
+    | .turn y z on back body rest => do
+      let (u,v,on,back) := (← stage y,← stage z,← literal ``Stand (toExpr on),← literal ``Turn (toExpr back))
+      let first ← claim (← `(($p).round $g $w $l $code $base $up $x = some (($u,$v),$on,$back)))
+      `(Grow.round_ok $first $(← fill base (← `(nowhere)) on (← `(some $back)) (← `(($p).inside)) u body)
+        $(← fill base fin up turn (← `(($p).onto true)) v rest))
   let rec go (p fs s goal past : Term) : Part → CommandElabM Term
     | .whole => do part (← `(checkIn none $g $w $l $code $p $fs $s $goal $past))
     | .walk ds x rest => do
       let at_ ← spot x
-      let way : Term ← ds.foldrM (fun d t => do `($(if d then mkCIdent ``true else mkCIdent ``false) :: $t)) (← `([]))
+      let way ← steps ds
       let first ← part (← `(walked none $g $w $l $code $goal $past $way $p $fs $s $at_))
       `(walked_ok $first $(← go (← `(($p).past $way)) (← `(($at_).1)) (← `(($at_).2)) goal past rest))
     | .fork x y yes no => do
@@ -363,6 +388,17 @@ private def addParts (name : Name) (a : Shared) (p fs s goal : Term) (found : Pa
       let first ← part (← `(turns $g $w $l $code $p $fs $s $u $v ($z).2))
       `(turns_ok $first $(← go (← `(($p).inside)) (← `(($u).1)) (← `(($u).2)) (← `(some ($z).2)) (← `(($p).leaves ($v).2)) turn)
         $(← go (← `(($p).onto true)) (← `(($v).1)) (← `(($v).2)) goal past rest))
+    | .opens y filled rest => do
+      let at_ ← stage y
+      let first ← part (← `(opens $g $w $p $fs $s $at_))
+      let base ← `(($p).base)
+      let inside (x : Term) : CommandElabM Term := do
+        fill base (← `(($p).closing $g $w $code $x)) (← `(⟨none,$base+1⟩)) (← `(none)) (← `(($p).fills)) at_ filled
+      match rest with
+      | none => `(opens_last $first $(← inside (← `(none))))
+      | some (x,rest) => do
+        let u ← spot x
+        `(opens_ok (x := $u) $first $(← inside (← `(some $u))) $(← go (← `(($p).onto true)) (← `(($u).1)) (← `(($u).2)) goal past rest))
   go p fs s goal (← `(none)) found
 
 /-- The arms inside the method `m`, in the order of `Flow.methods`. -/

@@ -1,5 +1,6 @@
 /- Where a check in parts goes on from, in codes written by hand: the places
-   that `walked`, `forked`, `meets` and `turns` take, and others that they refuse.
+   that `walked`, `forked`, `meets` and `turns` take, and others that they
+   refuse. Those in an open region are in tests/lists/Parts.lean.
    Artifacts in parts are those of the larger projects, tests/pool among them. -/
 import Tarn.Tx.Generate
 import Tarn.Tx.Parts
