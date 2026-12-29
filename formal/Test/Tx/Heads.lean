@@ -1,62 +1,64 @@
-/- The order in which the generator tries the head states of a loop. It is
-   compared with a list of all of them, sorted. That each is then checked is
-   in the projects with a loop: tests/ticks/carried has eight words. -/
+/- What the generator makes of a loop's head state while it does not know which
+   slot has which word. The namings that it can reach are compared with a list
+   of all of them. That each is then checked is in the projects with a loop:
+   tests/slots has twelve words that all start as zero. -/
 import Tarn.Tx.Generate
 
 namespace Test.Tx.Heads
 open Tarn Tarn.Tx.DAG Tarn.Kernel
 
-/-- A stack from the bottom up, each slot with the words that it can be. -/
-private abbrev Slots := List (List Nat)
+/-- Slots from the top down with the words that each can be. Slot `i` can also
+    be what it holds, `.lit i`, where `stays` has it. -/
+private def start (s : List (List Nat)) (stays : List Nat) : Heads :=
+  {names := (s.flatten.eraseDups).map .is
+   slots := s.zipIdx.map fun (can,i) => can.map .is ++ if stays.contains i then [.lit i] else []}
 
-private def slots (s : Slots) : List (Tag × List (Nat × Tag)) :=
-  s.zipIdx.map fun (names,i) => (.lit i,names.map fun j => (j,.is j))
+/-- Every naming that is left, where each step picks for the first open slot. -/
+private def reached : Nat → Heads → List (List Tag)
+  | 0,_ => []
+  | fuel+1,h => match h.open? with
+    | none => [h.tags 0]
+    | some k => (h.pick k).flatMap (reached fuel)
 
-/-- The first `n` head states that are asked for. -/
-private def first (n : Nat) (s : Slots) (ids : List Nat) : List (List Tag) := Id.run do
-  let mut left := Heads.from (slots s) ids
-  let mut out := []
-  for _ in [:n] do
-    let some (tags,more) := Heads.next left | break
-    left := more
-    out := tags :: out
-  return out.reverse
+/-- One choice for each slot, where no word is taken twice. -/
+private def every (h : Heads) : List (List Tag) :=
+  let all := h.slots.foldr (fun can rest => can.flatMap fun t => rest.map (t::·)) [[]]
+  all.filter fun tags =>
+    let own := tags.filter h.names.contains
+    own.eraseDups.length == own.length
 
-/-- Each slot without a word, and then with each that is not taken yet, the last
-    one first. -/
-private def every : List (Tag × List (Nat × Tag)) → List Nat → List (List Tag)
-  | [],_ => [[]]
-  | (a,names)::rest,ids =>
-    (every rest ids).map (a::·) ++
-      (names.filter (ids.contains ·.1)).reverse.flatMap fun (i,t) => (every rest (ids.erase i)).map (t::·)
+/-- The search leaves out no naming and makes none twice. -/
+private def whole (s : List (List Nat)) (stays : List Nat) : Bool :=
+  let h := start s stays
+  (h.settle.map (reached (s.length+1))).getD [] == every h
 
-private def named (tags : List Tag) : Nat := (tags.filter fun | .is _ => true | _ => false).length
-
-/-- All of them come, each once, those with the most words first and in the
-    order of the list where they have as many. -/
-private def sorted (s : Slots) (ids : List Nat) : Bool :=
-  let all := (every (slots s) ids).map List.reverse
-  first (all.length+1) s ids == all.mergeSort fun x y => decide (named y ≤ named x)
-
-#guard sorted [] [] && sorted [] [0] && sorted [[]] [0] && sorted [[0]] [0]
-#guard sorted [[0],[0,1],[1]] [0,1]
+#guard whole [] [] && whole [[]] [0] && whole [[0]] [] && whole [[0]] [0]
+#guard whole [[0],[0,1],[1]] [0,1,2]
 -- Two words that start alike, and copies of them that stay.
-#guard sorted [[0,1],[],[0,1],[2],[0,1]] [0,1,2]
-#guard sorted [[0,1,2],[3],[0,1,2],[3,4],[0,1,2],[4]] [0,1,2,3,4]
--- The slot that the first word could take is the only one of the second.
-#guard sorted [[1,0],[0],[2,1]] [0,1,2] && sorted [[0,1],[0]] [1,0]
--- More words than slots, and a word that no slot has.
-#guard sorted [[0,1,2,3]] [0,1,2,3] && sorted [[0],[0]] [0,1]
+#guard whole [[0,1],[],[0,1],[2],[0,1]] [0,1,2,3,4]
+#guard whole [[0,1,2],[3],[0,1,2],[3,4],[0,1,2],[4]] [1,3,5]
+-- Fewer words than slots, where none stays, have no naming.
+#guard whole [[0,1],[0,1],[0,1]] [] && (every (start [[0,1],[0,1],[0,1]] [])).isEmpty
 
-/-! Sixteen words over thirty slots. A list of them all has more than 10^10, so
-this ends only where they are made one by one. -/
+-- One name that is known settles the others, as far as it goes.
+#guard ((start [[0],[0,1],[0,1,2]] []).settle.map (·.tags 0)) == some [.is 0,.is 1,.is 2]
+#guard ((start [[0],[0]] []).settle.map (·.tags 0)) == none
 
-/-- Eight pairs of words that start alike, each pair in three slots or four. -/
-private def swap : Slots := (List.range 8 ++ List.range 8 ++ List.range 14).map fun i => [2*(i%8),2*(i%8)+1]
-#guard (first 3 swap (List.range 16)).map named == [16,16,16]
--- No slot is left for the last word: the most is one less, and that comes first.
-#guard (first 1 swap (List.range 17)).map named == [16]
-#guard (first 1 (List.replicate 30 [0,1,2]) (List.range 16)).map named == [3]
+/-! ### The end of a turn
+
+Slots 0 and 1 are open, with the tags `.word open0` and `.word (open0+1)`. Word 0 comes
+round as node 7 and word 1 as node 8. -/
+
+private def open0 := 2^256
+private def fits (a t : Tag) : Bool := (a,t) == (.is 7,.is 0) || (a,t) == (.is 8,.is 1)
+private def after (stack : List Tag) : List (List Tag) := ((start [[0,1],[0,1]] [0,1]).narrow open0 fits stack).slots
+#guard after [.is 7,.is 8] == [[.is 0],[.is 1]]
+-- One that is as it was is no word of the loop. What another one has says nothing.
+#guard after [.word open0,.is 8] == [[.lit 0],[.is 1]]
+#guard after [.word (open0+1),.is 8] == [[.is 0,.is 1,.lit 0],[.is 1]]
+-- A node that no word comes round as leaves the slot with nothing.
+#guard after [.is 9,.is 8] == [[],[.is 1]]
+#guard after [.is 7] == [[.is 0,.is 1,.lit 0],[.is 0,.is 1,.lit 1]]
 
 /-! ### A loop that has none
 
@@ -74,10 +76,10 @@ private def stuck (n : Nat) : String :=
   let body : Flow := .loop h (.next js js) (.finish [0])
   match discover ⟨g,body⟩ w (List.replicate n 0x5f ++ [0x5b,0x00]) (layout []) none body (cut 0 []) none with
   | .ok _ => "found"
-  | .error e => e
--- Eight words have 40,320 orders. The error says where the loop is and why the last one failed.
-#guard (stuck 8).startsWith "no head state for the loop at PC 8 among the first 1024, the last one: loop test at PC 9, "
--- Three words have 34 states in all, so none is left out.
+  | .error e => e.said
+-- Eight words have 40,320 orders. The STOP takes none of them, so that one try
+-- is enough and nothing is said of a limit.
+#guard (stuck 8).startsWith "loop test at PC 9, "
 #guard (stuck 3).startsWith "loop test at PC 4, "
 
 end Test.Tx.Heads

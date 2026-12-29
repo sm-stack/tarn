@@ -320,7 +320,7 @@ def alone (d : Spans × Joins) : Bool × List String × Bool :=
     | _,_ => (false,[],false)
 
 /-- The spans of such a code. A step that fails one check is gone past. -/
-partial def follow (p : Grow) (fs : List Nat) (stop : Nat) (s : CState) : Except String Discovery := do
+partial def follow (p : Grow) (fs : List Nat) (stop : Nat) (s : CState) : Except Fault Discovery := do
   let nearly (s : CState) := let (ps,stop',t) := c.asks p fs stop s
     if ps.refused.length ≤ 1 then t.map (stop',·) else none
   let l := layout []
@@ -694,7 +694,7 @@ private def opens (mem : List Seg) := (begin tail.g 64 4 {cut 0 [] with mem}).ma
 /-- The loop where the guard says only what the count is not. -/
 private def loose : Case := {slots 5 true with g := (slots 5 true).g.set 2 (.op .eq [0,1]), code := (slots 5 true).code.set 11 0x14}
 private def said (c : Case) : Option String :=
-  match discover ⟨c.g,c.flow⟩ c.w c.code (layout []) none c.flow (cut 0 []) none with | .ok _ => none | .error why => some why
+  match discover ⟨c.g,c.flow⟩ c.w c.code (layout []) none c.flow (cut 0 []) none with | .ok _ => none | .error why => some why.said
 #guard said (slots 5 true) == none
 #guard (said loose).any (·.startsWith "a loop that writes a list ends at a count the path knows nothing of")
 
@@ -1035,7 +1035,7 @@ private def code (c : Turns) : List Nat :=
 private def flow (c : Turns) : Flow := .loop c.head c.body (.finish [])
 
 /-- The spans that the search finds where a turn knows `fs`. -/
-private def find (c : Turns) (fs : List Nat) : Except String (Spans × Joins) := do
+private def find (c : Turns) (fs : List Nat) : Except Fault (Spans × Joins) := do
   let search (p : Flow) (x : CState) (turn : Option CState) (fs : List Nat) :=
     discover ⟨turnNodes,c.flow⟩ turnWitness c.code (layout []) none p x none (turn.map (·,none)) fs
   let d ← headed turnNodes turnWitness c.code (layout []) c.head c.body.binds false (cut 0 []) (fun j => do

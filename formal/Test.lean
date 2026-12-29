@@ -52,6 +52,7 @@ import Test.Tx.Rules
 import Test.Tx.Signed
 import Test.Tx.Spec
 import Test.Tx.Try
+import Test.Tx.Turns
 import Test.Tx.Twins
 import Test.Tx.Fork
 import Test.Tx.Fuse

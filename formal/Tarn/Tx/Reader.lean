@@ -1372,6 +1372,19 @@ private theorem past_pass : DAG.Flow.pass.eval v cd ex k e s = k e s := rfl
     join. The arms go on with `k` itself and not with the empty rest. -/
 private theorem past_branch (i a b) : (DAG.Flow.branch i a b .pass).eval v cd ex k e s =
     if v e i = 0 then b.eval v cd ex k e s else a.eval v cd ex k e s := rfl
+/-- By `rfl` where it is used the kernel would unfold the turn, and follow both
+    ways of each join in it to the end of the turn. -/
+private theorem past_loop (h b p) : (DAG.Flow.loop h b p).eval v cd ex k e s =
+    h.eval v (DAG.Flow.eval v cd ex b) (DAG.Flow.eval v cd ex p k) e s := rfl
+private theorem past_choose (i a b) : (DAG.Flow.choose i a b).eval v cd ex k e s =
+    if v e i = 0 then b.eval v cd ex k e s else a.eval v cd ex k e s := rfl
+private theorem past_require (i bs p) : (DAG.Flow.require i bs p).eval v cd ex k e s =
+    if v e i = 0 then .reverts bs else p.eval v cd ex k e s := rfl
+-- The same in an open buffer.
+private theorem past_fork (i a b) : (DAG.Grow.fork i a b).eval v cd ex k e s =
+    if v e i = 0 then b.eval v cd ex k e s else a.eval v cd ex k e s := rfl
+private theorem past_need (i bs p) : (DAG.Grow.require i bs p).eval v cd ex k e s =
+    if v e i = 0 then .reverts bs else p.eval v cd ex k e s := rfl
 private theorem past_hash (e2 : Kernel.Env) (x y b l j p)
     (h : ∀ k : DAG.Tail, b.eval v cd ex k (DAG.fill e []) s = k e2 s) :
     (DAG.Flow.built x y b l (.hash j) p).eval v cd ex k e s =
@@ -2162,6 +2175,7 @@ private partial def linkAction (cd hash eq : Expr) (lists : Lists) (s src : Expr
     let own := mkConst ``Own
     let nat := mkConst ``Nat
     let looped ← Track.here run ``DAG.Flow.loop
+    let whole := if looped.isSome then run else none
     let run ← mkArrow list (← mkArrow own (mkConst ``Run))
     let (B,hb) ← withLocalDeclD `i (mkConst ``Nat) fun i => withLocalDeclD `ys list fun ys =>
       withLocalDeclD `k run fun k => withLocalDeclD `s own fun s => do
@@ -2183,7 +2197,13 @@ private partial def linkAction (cd hash eq : Expr) (lists : Lists) (s src : Expr
         {t with run := goOn all all[8]! (mkApp4 (mkConst ``DAG.Head.env) all[6]! all[4]! count ys) s}
       let h ← linkAction cd hash eq lists s (rest.beta #[make ys]) on
       return (← mkLambdaFVars (at_ ++ #[ys,s]) (← inferType h).appArg!,← mkLambdaFVars (at_ ++ #[ys,s]) h)
-    return mkAppN (mkConst (if quits then ``left_early else ``Link.turned)) #[type,inst,cd,s,n,init,turn,rest,B,R,hb,hr]
+    let h := mkAppN (mkConst (if quits then ``left_early else ``Link.turned)) #[type,inst,cd,s,n,init,turn,rest,B,R,hb,hr]
+    let some t := whole | return h
+    let some r ← stepRun t.run | return h
+    let is := mkAppN (mkConst ``past_loop) r.all
+    let some (_,_,to) := (← inferType is).eq? | throwError "expected an equation"
+    let is := r.same.elim is fun same => eqTrans t.run r.run to same is
+    return eqTrans (mkApp2 e cd s) to t.run h (mkAppN (mkConst ``Eq.symm [1]) #[mkConst ``Run,t.run,to,is])
   if e.isAppOfArity ``Link.joined 4 then
     let #[type,_,after,arms] := e.getAppArgs | throwError "expected two paths that meet"
     let some (t,all) ← Track.here run ``DAG.Flow.branch | throwError "no rule for paths that meet here"
@@ -2241,10 +2261,18 @@ private partial def linkAction (cd hash eq : Expr) (lists : Lists) (s src : Expr
   -- `rfl` the kernel would follow every path of the arms to where they end.
   let parted (h : Expr) : MetaM Expr := do
     let some t := run | return h
-    let some {step := ``DAG.Flow.branch, all, ..} ← stepRun t.run | return h
-    unless all[9]!.isConstOf ``DAG.Flow.pass do return h
-    let is := mkAppN (mkConst ``past_branch) (all[:9].toArray)
+    unless t.whole do return h
+    let some r ← stepRun t.run | return h
+    let grows := r.run.isAppOf ``DAG.Grow.eval
+    let is ← match r.step with
+      | ``DAG.Flow.branch =>
+        unless r.all[9]!.isConstOf ``DAG.Flow.pass do return h
+        pure (mkAppN (mkConst ``past_branch) (r.all[:9].toArray))
+      | ``DAG.Flow.choose => pure (mkAppN (mkConst (if grows then ``past_fork else ``past_choose)) r.all)
+      | ``DAG.Flow.require => pure (mkAppN (mkConst (if grows then ``past_need else ``past_require)) r.all)
+      | _ => return h
     let some (_,_,ways) := (← inferType is).eq? | throwError "expected an equation"
+    let is := r.same.elim is fun same => eqTrans t.run r.run ways same is
     return eqTrans (mkApp2 src cd s) ways t.run h (mkAppN (mkConst ``Eq.symm [1]) #[mkConst ``Run,t.run,ways,is])
   let continueWith (rule : Expr) (door : Option Door := none) : MetaM Expr := do
     let .forallE _ _ (.forallE _ premise concl _) _ ← inferType rule | throwError "expected a rule"
@@ -2257,7 +2285,8 @@ private partial def linkAction (cd hash eq : Expr) (lists : Lists) (s src : Expr
         rest s src (at? (runs.map fun (no,yes) => if test.appArg!.isBVar then yes else no)
           (if door.isSome then 0 else next)) door
       else linkAction cd hash eq lists s src run
-    return mkApp2 rule (← inferType pr).appArg! pr
+    let h := mkApp2 rule (← inferType pr).appArg! pr
+    if test.isAppOfArity ``_root_.ite 5 then parted h else return h
   let changeWith (rule : Expr) (to : Option Expr := none) : MetaM Expr := do
     let alone : MetaM Expr := do
       let h ← continueWith rule
@@ -2674,6 +2703,20 @@ private def tabled (e : Expr) : MetaM (Option Simp.Result) := do
       if k < found.size then
         return ← known (mkAppN (mkConst ``Link.table_in) #[t,xs,i,is,yes,mkAppN (mkConst ``Link.mask_lt) #[i.appFn!.appArg!,i.appArg!,n,yes]])
   known (mkAppN (mkConst ``Link.table_eq) #[t,xs,mkNatLit found.size,i,is,yes,← mkEqRefl (mkNatLit found.size)])
+
+/-- A comparison of two numbers that are literals, as True. A list that a loop
+    writes keeps each test of its turn, and no code tests a literal. -/
+private def compared (e : Expr) : MetaM (Option Simp.Result) := do
+  unless e.isAppOfArity ``LT.lt 4 || e.isAppOfArity ``LE.le 4 do return none
+  unless (e.getArg! 0).isConstOf ``Nat do return none
+  let number (x : Expr) : MetaM (Option Nat) := do
+    if x.isAppOfArity ``Word256.val 2 then return literal? x.appArg!
+    if let some n := x.rawNatLit? then return some n
+    getNatValue? x
+  let some a ← number (e.getArg! 2) | return none
+  let some b ← number (e.getArg! 3) | return none
+  unless (if e.isAppOf ``LT.lt then decide (a < b) else decide (a ≤ b)) do return none
+  return some {expr := mkConst ``True,proof? := some (← mkAppM ``eq_true #[← mkDecideProof e])}
 
 /-- A checked product, quotient or remainder as a test and a word. A literal
     other than zero is the operand to divide by, and needs no test. -/
@@ -3149,6 +3192,7 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
         let r : Simp.Result := {expr := e,proof? := some h}
         return if done then .done r else .visit r
       if let some r ← folded e then return .visit r
+      if let some r ← compared e then return .visit r
       if let some r ← arithmetic e then return .visit r
       if let some r ← tabled e then return .visit r
       if let some r ← signed e then return .visit r

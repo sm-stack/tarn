@@ -4,16 +4,11 @@
 the `swap` of Uniswap V3 does. What it computes means nothing.
 
 The witness says which slot of the stack holds which word at the head of the
-loop, and the generator finds that by trying. Where several slots start with the
-same word there are thousands of ways. `Heads` in
-[Generate](../../../formal/Tarn/Tx/Generate.lean) makes one at a time and
-begins with those that name the most words, and
-[a test](../../../formal/Test/Tx/Heads.lean) compares their order with a list of
-all of them. Before, that list was made first, and the ways that name every word
-came late in it. Of the ways that name as many words, those come first that
-have them in the upper slots of the stack, the last word of the loop before the
-others. After 1,024 ways without a head state that holds the build stops with
-an error that says so.
+loop. Where several slots start with the same word there are thousands of ways.
+The generator leaves such a slot open and goes through the turn. An instruction
+that takes an open slot says what it wants there, and `headed` in
+[Generate](../../../formal/Tarn/Tx/Generate.lean) tries the words for that slot
+alone. [zeros](../zeros/README.md) has ten words that all start alike.
 
 `keyed` has a hash of packed parts, of which the check of a loop has to know
 that it is a word: it asks so of every node of the contract.

@@ -220,3 +220,46 @@ fn a_packed_hash_stands_beside_the_loop() {
 
     assert_eq!(answers, [Ok(vec![n(7)]), Ok(vec![n(0)])]);
 }
+
+/// What tests/ticks/zeros returns and the turns that it runs.
+fn sums(words: &[(U256, U256)], [turns, limit, fee, key]: [U256; 4]) -> ([U256; 10], u64) {
+    let get = |k: U256| words.iter().find(|w| w.0 == k).map_or(U256::ZERO, |w| w.1);
+    let mut carried = [U256::ZERO; 10];
+    let stays = [limit, fee, key];
+    let mut ran = 0;
+    while ran < turns.to::<u64>() && get(carried[0]) != limit {
+        ran += 1;
+        let step = get(carried[0]);
+        for j in 0..10 {
+            carried[j] = carried[j].wrapping_add(carried[(j + 1) % 10] ^ (step & stays[j % 3]));
+        }
+    }
+    (carried, ran)
+}
+
+/// Each of the ten words that start alike comes back in its own place.
+#[test]
+#[ignore = "requires the generated witness, run make -C tests/ticks check"]
+fn ten_words_that_start_as_zero_are_carried() {
+    let code = load_code("../tests/ticks/zeros/formal/Witness.hex");
+    let words = [(n(0), U256::MAX - n(3)), (n(3), n(5)), (n(9), n(77))];
+    let mut left = [0, 0, 0];
+    for turns in [0, 1, 2, 7, 40] {
+        for stays in [[100, 0xffff, 3], [1, 2, 4], [0, 0xf0f0, 9]].map(|a| a.map(n)).into_iter().chain([[U256::MAX - n(3), n(4), n(3)]]) {
+            let args = [n(turns), stays[0], stays[1], stays[2]];
+            let mut world = World::new(&code);
+            for (k, v) in words {
+                world.set_storage(TARGET, entry(k, 0), v);
+            }
+
+            let answer = send(&mut world, "sums(uint256,uint256,uint256,uint256)", &args);
+
+            let (carried, ran) = sums(&words, args);
+            assert_eq!(answer, Ok(carried.to_vec()), "{args:?}");
+            assert_eq!(world.storage(TARGET).get(&entry(stays[2], 0)).copied().unwrap_or_default(), carried[1], "{args:?}");
+            left[if ran == turns { 0 } else if ran == 0 { 1 } else { 2 }] += 1;
+        }
+    }
+    // By the count, by the break before any turn, and by the break after one.
+    assert!(left.iter().all(|&calls| calls > 0), "{left:?}");
+}

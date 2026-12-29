@@ -158,6 +158,87 @@ private def Witness.early (src : Nodes) (w : Witness) : Except String Witness :=
   unless certified src w do throw "invalid order of the lowered nodes"
   return w
 
+/-! ### Slots without a name
+
+A slot of a loop's head can hold one of several words, as long as they start
+alike. `headed` leaves it open until something shows which it is. Its tag is
+then the word at an offset that no calldata has. To every rule that is a word
+like any other, which no turn changes, and no node has it, so that nothing can
+be computed from it. -/
+
+/-- Why the search did not lead on. -/
+structure Fault where
+  said : String
+  /-- The open slots that the instruction there would take. Where there are none
+      no choice of theirs changes that it fails. None where it is not known. -/
+  waits : Option (List Nat) := none
+  /-- The stack where a turn ends, and the words of the loop with the node that
+      each has to be there. -/
+  ends : Option (List Tag × List (Nat × Nat)) := none
+  deriving Inhabited
+
+instance : Coe String Fault := ⟨fun said => {said}⟩
+instance : MonadExceptOf String (Except Fault) where
+  throw said := .error {said}
+  tryCatch x f := match x with | .error e => f e.said | x => x
+instance : ToString Fault := ⟨Fault.said⟩
+instance : MonadLift (Except Fault) (Except String) := ⟨(·.mapError (·.said))⟩
+
+/-- `a`, where `b` was another way that did not lead on either. -/
+private def Fault.or (a b : Fault) : Fault :=
+  {said := a.said, waits := do return (← a.waits) ++ (← b.waits)}
+
+/-- The open slot that a tag stands for. -/
+private def gap? : Tag → Option Nat
+  | .word o => if 2^256 ≤ o then some o else none
+  | _ => none
+
+/-- How many words an instruction takes. -/
+private def operandsOf : EVM.Instr → Nat
+  | .add | .mul | .sub | .div | .sdiv | .mod | .smod | .exp | .signextend | .lt | .gt | .slt | .sgt | .eq | .and | .or | .xor
+  | .byte | .shl | .shr | .sar | .keccak | .mstore | .mstore8 | .sstore | .tstore | .jumpi | .ret | .revert => 2
+  | .addmod | .mulmod | .cdcopy | .codecopy | .retcopy | .mcopy | .create => 3
+  | .not | .iszero | .clz | .balance | .cdload | .extcodesize | .extcodehash | .blockhash | .blobhash | .pop | .mload | .sload
+  | .tload | .jump | .selfdestruct => 1
+  | .extcodecopy | .create2 => 4
+  | .call | .callcode => 7
+  | .delegatecall | .staticcall => 6
+  | .log n => n + 2
+  | _ => 0
+
+/-- Whether an instruction reads a stretch of memory. MLOAD puts what it reads on
+    the stack, where the next one takes it. -/
+private def readsMemory : EVM.Instr → Bool
+  | .keccak | .ret | .revert | .mcopy | .create | .create2 | .call | .callcode | .delegatecall | .staticcall | .log _ => true
+  | _ => false
+
+/-- The instruction at `s` did not do what the flow asks for. Where it takes no
+    open slot, one in the memory that it reads can be why. -/
+private def stopped (code : List Nat) (s : CState) (said : String) : Fault :=
+  let op := (opcode code s.pc).map (·.1)
+  let taken := (s.tags.take ((op.map operandsOf).getD 0)).filterMap gap?
+  {said, waits := some (if taken.isEmpty && op.any readsMemory then s.mem.filterMap (gap? ·.tag) else taken)}
+
+/-- The same where a rule reads more than one instruction, as that of a call with
+    its arguments does. What the later ones take is on the stack at `s` or in
+    memory, and any open slot there can be it. -/
+private def halted (code : List Nat) (s : CState) (said : String) : Fault :=
+  match stopped code s said with
+  | ⟨said,some [],ends⟩ => ⟨said,some ((s.tags ++ s.mem.map (·.tag)).filterMap gap?).eraseDups,ends⟩
+  | why => why
+
+/-- The open slots where the words `xs` should lie in memory from `off` on. With
+    another word at one of their places it is none of them. -/
+private def unpaid (w : Witness) (mem : List Seg) (off : Nat) (xs : List Nat) : List Nat :=
+  let bad := xs.zipIdx.filterMap fun (x,i) => match lookupWord mem (off+32*i) with
+    | some t => if exactIs P (bare w.low) t (w.atN x) then none else some (gap? t)
+    | none => some none
+  if bad.contains none then [] else bad.filterMap id
+
+/-- What a turn did not leave as the head has it. The JUMP takes the word on top. -/
+private def unlike (t j : CState) (js ys : List Nat) (what : String) : Fault :=
+  {said := s!"{what} at PC {t.pc}, {Gen.state t}, goes on at {Gen.state j}", ends := some (t.tags.drop 1,js.zip ys)}
+
 /-- How often `span` goes back to an earlier choice. -/
 private def retries := 64
 
@@ -169,7 +250,7 @@ private def retries := 64
 -- by one name. If no choice leads to such an end, the first one stays.
 def span (w : Witness) (code : List Nat) (start : CState) (endPc : Option Nat) (focus : Option Nat := none)
     (counts : Bool := false) (takes : CState → Bool := fun _ => true) :
-    Except String (Span × CState) := do
+    Except Fault (Span × CState) := do
   let bs := drop start.pc code
   -- An end that lies behind the start is reached by a JUMP. An end at 0 is
   -- wherever the source ends: `generateLoop` looks for it.
@@ -200,7 +281,7 @@ def span (w : Witness) (code : List Nat) (start : CState) (endPc : Option Nat) (
   -- The choices so far: the state before each, and the nodes not tried there.
   let mut choices : List (CState × Array Nat × Nat × List Nat) := []
   let mut left := retries
-  let mut why := none
+  let mut why : Option Fault := none
   let mut first := none
   for _ in [:len*(retries+1)] do
     let ended := s.pc == len || counts && (drop s.pc bs).take 2 == [0x5f,0x51]
@@ -217,14 +298,17 @@ def span (w : Witness) (code : List Nat) (start : CState) (endPc : Option Nat) (
         if let .next t _ := cstep P c s [] then
           (s,count) := (t,count+1)
           continue
-        why := why <|> some s!"no witness at PC {start.pc+s.pc}, {Gen.state s}, focus {focus}"
+        let fault := stopped code {s with pc := start.pc+s.pc}
+        why := some <| match why with
+          | none => fault s!"no witness at PC {start.pc+s.pc}, {Gen.state s}, focus {focus}"
+          | some why => why.or (fault "")
       while found.isNone && left > 0 do
         let (s',ids',count',rest)::more := choices | break
         (s,ids,count,choices,left) := (s',ids',count',more,left-1)
         found := guess s rest
     let some (js,t,rest) := found |
       if first.isSome then break
-      throw (why.getD "no witness")
+      .error (why.getD "no witness")
     choices := (s,ids,count,rest)::choices
     (s,ids,count) := (t,ids ++ js,count+1)
   if let some end_ := first then (s,ids,count) := end_
@@ -238,64 +322,56 @@ private def seek (code : List Nat) (p : Nat → Bool) : Nat → Nat → Option N
   | 0, _ => none
   | n+1, pc => if p pc then some pc else (opcode code pc).bind fun (_,q) => seek code p n q
 
-/-- Gives slot `s` one of the words `can s`, where `taken` says which slot has
-    a word. A slot that has one may take another for it. -/
-private partial def settle (can : Nat → List Nat) (s : Nat) (seen : List Nat) (taken : List (Nat × Nat)) :
-    List Nat × Option (List (Nat × Nat)) :=
-  (can s).foldl (init := (seen,none)) fun (seen,found) i =>
-    if found.isSome || seen.contains i then (seen,found) else
-      let put (xs : List (Nat × Nat)) := (i,s) :: xs.filter (·.1 != i)
-      match taken.lookup i with
-      | none => (i::seen,some (put taken))
-      | some other => let (seen,moved) := settle can other (i::seen) taken; (seen,moved.map put)
-
-/-- How many slots can have a word of their own, of those that each may have. -/
-private def matched (slots : List (List Nat)) : Nat :=
-  ((List.range slots.length).foldl (init := []) fun taken s =>
-    (settle (slots[·]?.getD []) s [] taken).2.getD taken).length
-
-/-- A head state in the making. `tags` are the slots that are settled, from the
-    last one down, and `rest` those above them, from the bottom up, each with
-    the words of the loop whose first value it holds. -/
+/-- What each slot of a loop's head can be, from the top down: words of the loop
+    that start as what it holds, or that itself where no turn changes it. One
+    with a single choice left is settled. -/
 structure Heads where
-  tags : List Tag := []
-  rest : List (Tag × List (Nat × Tag))
-  /-- The words without a slot, and how many of them have to get one yet. -/
-  free : List Nat
-  left : Nat
+  slots : List (List Tag)
+  /-- The names of the words. No two slots have the same one. -/
+  names : List Tag
 
-private def Heads.fits (h : Heads) : Bool :=
-  h.left == 0 || h.left ≤ matched (h.rest.map fun (_,names) => (names.map (·.1)).filter h.free.contains)
+/-- Takes the name of a settled slot from all others, until that settles no
+    more. None if it leaves a slot with nothing. -/
+partial def Heads.settle (h : Heads) : Option Heads := do
+  let own := h.slots.filterMap fun | [t] => if h.names.contains t then some t else none | _ => none
+  _root_.guard (own.eraseDups.length == own.length)
+  let slots := h.slots.map fun | [t] => [t] | can => can.filter (!own.contains ·)
+  _root_.guard (slots.all (!·.isEmpty))
+  if slots == h.slots then return h
+  settle {h with slots}
 
-/-- The next head state and what is left to try. Only what fits is kept, so no
-    step is lost on states that cannot be. -/
-partial def Heads.next : List Heads → Option (List Tag × List Heads)
-  | [] => none
-  | h::more => match h.rest with
-    | [] => some (h.tags,more)
-    | (a,names)::rest =>
-      let named := if h.left == 0 then [] else (names.filter (h.free.contains ·.1)).map fun (i,t) =>
-        {tags := t::h.tags, rest, free := h.free.erase i, left := h.left-1}
-      next (({h with tags := a::h.tags, rest} :: named.reverse).filter Heads.fits ++ more)
+/-- Slot `k` with each of its choices. -/
+def Heads.pick (h : Heads) (k : Nat) : List Heads :=
+  ((h.slots[k]?).getD []).filterMap fun t => {h with slots := h.slots.set k [t]}.settle
 
-/-- All of them. Those that name the most words come first: the code reads a
-    word of the loop from its slot. Of as many, the upper slots have the words
-    and the last ones come first, since that is how the layout by the present
-    scheduler has them. The order decides how long the search takes and nothing
-    else. They are many, so each is made when it is asked for. -/
-def Heads.from (rest : List (Tag × List (Nat × Tag))) (free : List Nat) : List Heads :=
-  (List.range (matched (rest.map (·.2.map (·.1))) + 1)).reverse.map fun left => {rest, free, left}
+/-- The first slot that is not settled. -/
+def Heads.open? (h : Heads) : Option Nat := h.slots.findIdx? (·.length != 1)
 
-/-- How many of them are tried. The loops of tests/ take 24 at most, and a loop
-    that has none would else be searched for hours. One that has a head state
-    can reach the limit too, if many of its words start with the same value. -/
+/-- The head state, where slot `k` has the tag `base + k` while it is open. -/
+def Heads.tags (h : Heads) (base : Nat) : List Tag :=
+  h.slots.mapIdx fun k can => match can with | [t] => t | _ => .word (base+k)
+
+/-- What the end of a turn leaves of the choices. `fits a t` is whether a slot
+    named `t` can hold `a` there. One that still is as it was is no word that a
+    turn changes, and what another open slot has says nothing yet. -/
+def Heads.narrow (h : Heads) (base : Nat) (fits : Tag → Tag → Bool) (stack : List Tag) : Heads :=
+  if stack.length != h.slots.length then h else
+    {h with slots := (h.slots.zip stack).mapIdx fun k (can,a) =>
+      if can.length == 1 || (gap? a).any (· != base+k) then can
+      else can.filter fun t => if a == .word (base+k) then !h.names.contains t || fits t t else h.names.contains t && fits a t}
+
+/-- How often a loop is gone through to find its head state. -/
 def Heads.limit : Nat := 1024
 
-/-- The head states a loop can have: each of `ids` names one slot that holds
-    its first value, or none. -/
-private def heads (g : Nodes) (w : Witness) (tags : List Tag) (ids : List (Nat × Nat)) : List Heads :=
-  Heads.from (tags.reverse.map fun a =>
-    (a,(ids.filter fun p => operands g w [a] [p.2]).map fun p => (p.1,.is (w.atN p.1)))) (ids.map (·.1))
+/-- What the slots can be: each of `ids` names one that holds its first value,
+    or none. The last one comes first, since that is how the layout by the
+    present scheduler has them. Below `n` no node changes in a turn. -/
+private def heads (g : Nodes) (w : Witness) (n : Nat) (tags : List Tag) (ids : List (Nat × Nat)) : Option Heads :=
+  Heads.settle {
+    names := ids.map fun p => .is (w.atN p.1)
+    slots := tags.map fun a =>
+      ((ids.filter fun p => operands g w [a] [p.2]).map fun p => Tag.is (w.atN p.1)).reverse ++
+        if lasting n a then [a] else []}
 
 /-- How a flow and its region know each other. -/
 inductive Role where
@@ -353,7 +429,7 @@ private def lastBefore (code : List Nat) (stop : Nat) : Nat → Nat → Nat
 
 /-- The spans from `s` on through the JUMPs into shared code and out of it. -/
 private partial def reach (w : Witness) (code : List Nat) (l : Layout) (s : CState) (focus : Option Nat := none) :
-    Except String (Spans × CState) := do
+    Except Fault (Spans × CState) := do
   let (b,t) ← span w code s none focus
   if l.sites.get t.pc != some 0 then return ([(l.key s,b)],t)
   let some u := hop code t | return ([(l.key s,b)],t)
@@ -372,75 +448,122 @@ private def cross (w : Witness) (code : List Nat) (l : Layout) (s : CState) (goa
   let (b,t) ← (span w code s none).toOption
   return ([(l.key s,b)],← hop code t)
 
+/-- The open slots that keep a stack from being that of a join: each lies where
+    the other one has another word. `from_` is the stack before
+    its words got their new names. A word that a loop binds and that is not there
+    can be in any open slot, and then it is not known which. -/
+private def parting (w : Witness) (names : List (Nat × Nat)) (from_ xs ys : List Tag) : Option (List Nat) :=
+  let taken := (xs.zip ys).flatMap fun (x,y) => if x == y then [] else [x,y].filterMap gap?
+  let sure := names.all fun p => from_.contains (.is (w.atN p.1)) || !(w.low[w.atN p.1]? matches some (.wvar _))
+  if xs.length == ys.length && (sure || !taken.isEmpty) then some taken else none
+
 /-- The end of an arm at a join, with the words named as late as can be:
     at the JUMP, or one instruction before the code falls into the join. -/
 private def land (g : Nodes) (w : Witness) (code : List Nat) (l : Layout) (s : CState) (goal : Option CState)
-    (names : List (Nat × Nat)) : Except String Discovery := do
+    (names : List (Nat × Nat)) : Except Fault Discovery := do
   let named (t : CState) := names.foldl (fun ts (y,j) => ts.flatMap (rename g w · y j)) [t]
+  -- A word that is nowhere can only be in a slot that is open.
+  let hidden (t : CState) := if (named t).isEmpty then t.tags.filterMap gap? else []
   let focus := names.head?.map fun p => w.atN p.1
   let (b,t) ← span w code s (goal.map (·.pc)) focus
   if let some j := goal then
     if t.pc == j.pc then
       let q := lastBefore code j.pc code.length s.pc
       let (b,t) ← span w code s (some q) focus
+      let mut waits := some (hidden t)
       for u in named t do
         if let .ok (f,r) := span w code u (some j.pc) then
           if cut r.pc r.tags == j then
             return {spans := if q == s.pc then [(l.key u,f)] else [(l.key s,b),(l.key u,f)], exit := goal}
-      throw s!"no words at the join at PC {j.pc}"
-  let ends ← (named t).filterMapM fun u => do
+          waits := do return (← waits) ++ (← parting w names t.tags r.tags j.tags)
+        else waits := none
+      .error {said := s!"no words at the join at PC {j.pc}", waits}
+  let all ← (named t).mapM fun u => do
     let some j := jump u | throw s!"jump at PC {u.pc}"
-    return if goal.all (· == j) then some j else none
-  let j::others := ends | throw s!"no words for the join at PC {t.pc}, {Gen.state t}"
+    return j
+  let j::others := all.filter fun j => goal.all (· == j)
+    | .error {said := s!"no words for the join at PC {t.pc}, {Gen.state t}", waits := if all.isEmpty then some (hidden t) else do (← all.mapM (parting w names t.tags ·.tags (← goal).tags)).flatten}
   return {spans := [(l.key s,b),(l.key t,⟨0,[]⟩)], exit := some j, others}
 
 /-- A loop from `s` on, where `turn` goes through a turn from a head state and
     gives the state after the loop, and `rest` goes on from there. While a
     buffer is open a head state says nothing of the bytes in it. -/
 partial def headed (g : Nodes) (w : Witness) (code : List Nat) (l : Layout) (h : Head) (binds : List Nat) (built : Bool) (s : CState)
-    (turn : CState → Except String (Discovery × CState)) (rest : CState → Except String Discovery) : Except String Discovery := do
+    (turn : CState → Except Fault (Discovery × CState)) (rest : CState → Except Fault Discovery) : Except Fault Discovery := do
   -- A guard right before the loop ends at a JUMPDEST of its own.
   let dest pc := opcode code pc == some (.jumpdest,pc+1)
   let some first := seek code dest code.length s.pc | throw s!"no loop head after PC {s.pc}"
   let later := if first == s.pc then seek code dest code.length (s.pc+1) else none
-  let mut failed := ""
+  let mut failed : Fault := ""
+  -- The open slots of the loops around this one that some way here waits for.
+  let mut waits := some []
   for head in first :: later.toList do
     let (b,t) ← span w code s (some head) (h.xs.head?.map w.atN)
-    failed := s!"no head state at PC {t.pc}, {Gen.state t}"
-    let known := steadyWords (w.low.takeWhile (avoids (h.ids ++ binds))).length t.mem
+    let n := (w.low.takeWhile (avoids (h.ids ++ binds))).length
+    let known := steadyWords n t.mem
     let known := if built then remember flat known else known
+    let base := 2^256 + 1024*t.pc
+    let slotOf (r : Nat) : Option Nat := if base ≤ r && r < base+1024 then some (r-base) else none
     -- The word that says whether a turn leaves is read by nothing in the code.
-    let mut states := heads g w t.tags ((h.ids.zip (h.start::h.xs)).filter fun x => h.flag != some x.1)
+    let some start := heads g w n t.tags ((h.ids.zip (h.start::h.xs)).filter fun x => h.flag != some x.1)
+      | failed := s!"no head state at PC {t.pc}, {Gen.state t}"
+        waits := none
+        continue
+    let mut left := [start]
+    -- Names for a slot that no failure asked for. They wait until none is left
+    -- of a slot that one did, since a wrong name there can be all that failed.
+    let mut guesses := []
     for _ in [:Heads.limit] do
-      let some (tags,more) := Heads.next states | break
-      states := more
+      if left.isEmpty then (left,guesses) := (guesses.take 1,guesses.drop 1)
+      let now::more := left | break
+      left := more
       let mut mem := known
       -- Each turn that leaves less in memory has the head tried again.
       for _ in [:known.length+1] do
-        let j : CState := ⟨t.pc,tags,mem⟩
-        unless headOk g w h binds t j && (!built || tags.all flat) do break
+        let j : CState := ⟨t.pc,now.tags base,mem⟩
+        if now.open?.isNone && !headOk g w h binds t j || built && !j.tags.all flat then
+          failed := s!"no head state at PC {t.pc}, {Gen.state t}"
+          break
         match turn j with
         | .error e =>
           failed := e
+          let own := (e.waits.getD []).filterMap slotOf
+          if let some k := own.head? then left := now.pick k ++ left
+          else if let some rs := e.waits then waits := waits.map (· ++ rs)
+          else if let some k := now.open? then
+            let next := match e.ends with
+              | none => now
+              | some (stack,to) => now.narrow base (fun a t => ((h.i,h.up)::to).any fun p =>
+                  Tag.is (w.atN p.1) == t && operands g w [a] [p.2]) stack
+            if next.slots == now.slots then guesses := guesses ++ now.pick k
+            else left := next.settle.toList ++ left
+          else waits := none
           break
         | .ok (inner,y) =>
           unless inner.lost.isEmpty do
             mem := mem.filter (!inner.lost.contains ·)
             continue
+          if let some k := now.open? then
+            -- No turn reads or changes these, so they are what they were.
+            let same := {now with slots := now.slots.zip t.tags |>.map fun (can,a) => if List.contains can a then [a] else can}
+            left := (if same.slots == now.slots then now.pick k else same.settle.toList) ++ left
+            break
           let next ← rest y
           return {next with spans := (l.key s,b)::inner.spans ++ next.spans, joins := (l.key t,j)::inner.joins ++ next.joins}
-    if (Heads.next states).isSome then
-      failed := s!"no head state for the loop at PC {t.pc} among the first {Heads.limit}, the last one: {failed}"
+    unless left.isEmpty && guesses.isEmpty do
+      failed := {failed with said := s!"no head state for the loop at PC {t.pc} among the first {Heads.limit}, the last one: {failed.said}"}
+      waits := none
+  failed := {said := failed.said, waits}
   -- A guard that ends in shared code goes back from there first.
-  let some (xs,u) := cross w code l s none | throw failed
-  if u.pc == s.pc then throw failed
+  let some (xs,u) := cross w code l s none | .error failed
+  if u.pc == s.pc then .error failed
   let next ← headed g w code l h binds built u turn rest
   return {next with spans := xs ++ next.spans}
 
 /-- The first PC from `s` on at which `is` holds and that `rule` allows. A
     span goes through other writes of memory, so each is tried. -/
 partial def placeAt {α : Type} (w : Witness) (code : List Nat) (l : Layout) (focus : Option Nat) (what : String)
-    (is : Nat → Bool) (rule : CState → Option α) (s : CState) : Except String (Spans × α) := do
+    (is : Nat → Bool) (rule : CState → Option α) (s : CState) : Except Fault (Spans × α) := do
   let bs := drop s.pc code
   let last := s.pc + width bs.length bs
   let mut pc := s.pc
@@ -457,7 +580,7 @@ partial def placeAt {α : Type} (w : Witness) (code : List Nat) (l : Layout) (fo
 
 /-- The same for an instruction. -/
 def place {α : Type} (w : Witness) (code : List Nat) (l : Layout) (focus : Option Nat) (what : String)
-    (op : EVM.Instr → Bool) : (CState → Option α) → CState → Except String (Spans × α) :=
+    (op : EVM.Instr → Bool) : (CState → Option α) → CState → Except Fault (Spans × α) :=
   placeAt w code l focus what fun pc => (opcode code pc).any (op ·.1)
 
 /-- The instruction that takes the bytes of an open buffer. -/
@@ -471,8 +594,8 @@ private def Out.op : Out → EVM.Instr
 /-- From `s` to where `o` takes the region that ends at node `stop`, and the
     state after it unless the run ends there. -/
 private def passed (g : Nodes) (w : Witness) (code : List Nat) (l : Layout) (base : Nat) (over : Option (Nat × Nat)) (f : Front)
-    (stop size : Nat) (fs : List Nat) (o : Out) (s : CState) : Except String (Spans × Option CState) := do
-  let takes (ids : List Nat) (lies : CState → Tag → Tag → Bool) (s : CState) : Except String (Spans × Option CState) := do
+    (stop size : Nat) (fs : List Nat) (o : Out) (s : CState) : Except Fault (Spans × Option CState) := do
+  let takes (ids : List Nat) (lies : CState → Tag → Tag → Bool) (s : CState) : Except Fault (Spans × Option CState) := do
     -- The last of all the words it takes, not of the length alone, which can
     -- stand for a constant from long before them.
     let (xs,t) ← place w code l (ids.map w.atN).max? s!"no {repr o} of node {size} bytes" (· == o.op)
@@ -520,8 +643,8 @@ def uncounted (g : Nodes) (inner : Bool := false) : Grow → List Nat → Option
     nodes of the ends and `over` what it lies on. `fin` goes on from the state in which
     the bytes are complete. -/
 partial def grown (g : Nodes) (w : Witness) (code : List Nat) (l : Layout) (base : Nat)
-    (fin : List Nat → Stop → Nat → CState → Except String Discovery) (over : Option (Nat × Nat)) :
-    Grow → List Nat → Stop → CState → Option Turn → Except String Discovery
+    (fin : List Nat → Stop → Nat → CState → Except Fault Discovery) (over : Option (Nat × Nat)) :
+    Grow → List Nat → Stop → CState → Option Turn → Except Fault Discovery
   | p,fs,stop,s,turn => do
     let c := bare g
     let on (xs : Spans) (p : Grow) (fs : List Nat) (stop : Stop) (s : CState) := do
@@ -529,15 +652,14 @@ partial def grown (g : Nodes) (w : Witness) (code : List Nat) (l : Layout) (base
       return {next with spans := xs ++ next.spans}
     let to (i : Nat) := reach w code l s (some (w.atN i))
     let write (what : String) (op : Tarn.Instr) (ids : List Nat) := place (α := CState) w code l (ids.map w.atN).max? what (· == EVM.ofStock op)
-    let known (len : Nat) : Except String Unit := do
+    let known (len : Nat) : Except Fault Unit := do
       unless elem len fs do throw s!"node {len} says how many bytes to copy, and no test before the copy leaves it below 2^64"
-    let back (what : String) (head : CState) (goal : Stop) (js ys : List Nat) : Except String Discovery := do
+    let back (what : String) (head : CState) (goal : Stop) (js ys : List Nat) : Except Fault Discovery := do
       unless comes g stop.top goal.top js ys && heirs (comes g · · js ys) stop.low goal.low do
         throw s!"{what} with other bytes than node {goal.top} says"
       let (xs,t) ← reach w code l s
       let (held,lost) := head.mem.partition fun s => memSub [s] t.mem
-      unless endsB g w stop goal code t {head with mem := held} js ys do
-        throw s!"{what} at PC {t.pc}, {Gen.state t}, head {Gen.state head}"
+      unless endsB g w stop goal code t {head with mem := held} js ys do .error (unlike t head js ys what)
       return {spans := xs, lost}
     match p with
     | .done size => fin fs stop size s
@@ -546,21 +668,21 @@ partial def grown (g : Nodes) (w : Witness) (code : List Nat) (l : Layout) (base
       on xs p (kept g [j] fs) stop u
     | .read q j p => do
       let (xs,t) ← reach w code l s
-      let some u := loadB g w stop code base fs t q j | throw s!"read {repr q} at PC {t.pc} with a buffer open"
+      let some u := loadB g w stop code base fs t q j | .error (halted code t s!"read {repr q} at PC {t.pc} with a buffer open")
       on xs p (kept g [j] fs) stop u
     | .look q j p => do
       let (xs,t) ← reach w code l s (q.args.head?.map w.atN)
-      let some u := lookB g w stop code t q j | throw s!"question {repr q} at PC {t.pc} with a buffer open"
+      let some u := lookB g w stop code t q j | .error (halted code t s!"question {repr q} at PC {t.pc} with a buffer open")
       on xs p (kept g [j] fs) stop u
     | .require i data p => do
       let (xs,t) ← to i
-      let some (u,v) := fork g w code t i | throw s!"guard {i} at PC {t.pc}, {Gen.state t}"
+      let some (u,v) := fork g w code t i | .error (stopped code t s!"guard {i} at PC {t.pc}, {Gen.state t}")
       let (ys,r) ← reach w code l v
-      unless reverts w code r data do throw s!"revert payload at PC {r.pc}"
+      unless reverts w code r data do .error (stopped code r s!"revert payload at PC {r.pc}")
       on (xs ++ ys) p (learn c 16 true i fs) stop u
     | .fork i a b => do
       let (xs,t) ← to i
-      let some (u,v) := fork g w code t i | throw s!"condition {i} at PC {t.pc}, {Gen.state t}"
+      let some (u,v) := fork g w code t i | .error (stopped code t s!"condition {i} at PC {t.pc}, {Gen.state t}")
       let yes ← on xs a (learn c 16 true i fs) stop u
       let no ← on [] b (learn c 16 false i fs) stop v
       -- What follows the last hand-over is in one of the two.
@@ -596,7 +718,7 @@ partial def grown (g : Nodes) (w : Witness) (code : List Nat) (l : Layout) (base
       unless stop.leads head g h body.binds pace do throw s!"the end of the buffer in the loop of word {h.i}"
       headed g w code l h body.binds true s (fun j => do
         let (f,u) ← reach w code l j (some (w.atN h.test))
-        let some (x,y) := fork g w code u h.test | throw s!"loop test at PC {u.pc}, {Gen.state u}"
+        let some (x,y) := fork g w code u h.test | .error (stopped code u s!"loop test at PC {u.pc}, {Gen.state u}")
         let inner ← grown g w code l base fin over body (kept g h.ids fs) head x (some ⟨head.after pace,0,turned w h j,head,y,settles w h.js body.binds y⟩)
         return ({inner with spans := f ++ inner.spans},y)) fun y => on [] rest (kept g h.ids fs) head y
     | .next js ys => do
@@ -627,7 +749,7 @@ partial def grown (g : Nodes) (w : Witness) (code : List Nat) (l : Layout) (base
       on xs p (kept g out.binds fs) stop u
     | .relay ok => do
       let (xs,t) ← reach w code l s
-      unless relays code t ok do throw s!"relay at PC {t.pc}"
+      unless relays code t ok do .error (halted code t s!"relay at PC {t.pc}")
       return {spans := xs}
     | .clear stop' p => do
       unless Stand.starts ⟨over,0⟩ g base stop' do throw s!"node {stop'} is not where the bytes start"
@@ -635,7 +757,7 @@ partial def grown (g : Nodes) (w : Witness) (code : List Nat) (l : Layout) (base
 
 partial def discover (a : Entry) (w : Witness) (code : List Nat) (l : Layout) (role : Option Role) :
     Flow → CState → Option CState → (turn : Option (CState × Option (Nat × CState)) := none) → (fs : List Nat := []) → (entered : Bool := false) →
-      Except String Discovery
+      Except Fault Discovery
   | p,s,goal,turn,fs,entered => do
     if let some (.caller base params steps) := role then
       if Sharing.begins base p then
@@ -675,7 +797,7 @@ partial def discover (a : Entry) (w : Witness) (code : List Nat) (l : Layout) (r
       let next ← discover a w code l role p u goal turn (kept a.nodes [j] fs)
       return {next with spans := f ++ next.spans}
     let c := bare a.nodes
-    let stop (what : String) (p : Nat → Bool) : Except String (Option Nat) := do
+    let stop (what : String) (p : Nat → Bool) : Except Fault (Option Nat) := do
       let some pc := seek code p code.length s.pc | throw s!"no {what} after PC {s.pc}"
       return some pc
     -- Whether what is next reads its words from this state. The end of a turn
@@ -721,32 +843,32 @@ partial def discover (a : Entry) (w : Witness) (code : List Nat) (l : Layout) (r
         let inner ← discover a w code l role p s goal turn fs
         return {inner with methods := s :: inner.methods}
       | .require i data p => do
-        let some (u,v) := fork a.nodes w code t i | throw s!"guard {i} at PC {t.pc}, {Gen.state t}"
+        let some (u,v) := fork a.nodes w code t i | .error (stopped code t s!"guard {i} at PC {t.pc}, {Gen.state t}")
         let (f,r) ← reach w code l v
-        unless reverts w code r data do throw s!"revert payload at PC {r.pc}"
+        unless reverts w code r data do .error (stopped code r s!"revert payload at PC {r.pc}")
         let next ← discover a w code l role p u goal turn (learn c 16 true i fs)
         pure {next with spans := f ++ next.spans}
       | .revert x => do
-        unless raises a.nodes w code t x do throw s!"revert at PC {t.pc}, {Gen.state t}"
+        unless raises a.nodes w code t x do .error (halted code t s!"revert at PC {t.pc}, {Gen.state t}")
         pure {}
       | .choose i y n => do
-        let some (u,v) := fork a.nodes w code t i | throw s!"condition {i} at PC {t.pc}, {Gen.state t}"
+        let some (u,v) := fork a.nodes w code t i | .error (stopped code t s!"condition {i} at PC {t.pc}, {Gen.state t}")
         let yes ← discover a w code l role y u goal turn (learn c 16 true i fs)
         let no ← discover a w code l role n v (goal <|> yes.exit) turn (learn c 16 false i fs)
         pure {spans := yes.spans ++ no.spans, joins := yes.joins ++ no.joins, lost := yes.lost ++ no.lost,
               exit := yes.exit <|> no.exit, others := yes.others ++ no.others,
               methods := yes.methods ++ no.methods, calls := yes.calls ++ no.calls}
       | .read q j p => do
-        let some u := reads a.nodes w code t fs q j | throw s!"read {repr q} at PC {t.pc}"
+        let some u := reads a.nodes w code t fs q j | .error (stopped code t s!"read {repr q} at PC {t.pc}, {Gen.state t}")
         discover a w code l role p u goal turn (cond q.narrow (address c j (kept a.nodes [j] fs)) (kept a.nodes [j] fs))
       | .write temp x y p => do
-        let some u := store a.nodes w code t temp x y | throw s!"write at PC {t.pc}"
+        let some u := store a.nodes w code t temp x y | .error (stopped code t s!"write at PC {t.pc}")
         discover a w code l role p u goal turn fs
       | .log d ts p => do
-        let some u := record a.nodes w code t d ts | throw s!"log at PC {t.pc}"
+        let some u := record a.nodes w code t d ts | .error (stopped code t s!"log at PC {t.pc}")
         discover a w code l role p u goal turn fs
       | .branch i y n p => do
-        let some (u,v) := fork a.nodes w code t i | throw s!"fork at PC {t.pc}"
+        let some (u,v) := fork a.nodes w code t i | .error (stopped code t s!"fork at PC {t.pc}")
         -- The arm after the JUMPI jumps to the join, and the other one can
         -- fall into it.
         let arm (yes : Bool) (goal : Option CState) :=
@@ -757,17 +879,24 @@ partial def discover (a : Entry) (w : Witness) (code : List Nat) (l : Layout) (r
         let one ← arm first none
         let (first,left) ← if one.exit.isSome then pure (first,one) else pure (!first,← arm (!first) none)
         let some j := left.exit | throw "missing join"
-        let mut failed := ""
-        let mut later := ""
+        let mut failed : Option Fault := none
+        let mut later : Option Fault := none
+        -- A word that is open has to get a name wherever the paths meet. With one
+        -- each join is tried again, so nothing is left out.
+        let named (e : Fault) : Except Fault Unit := if e.waits.any (!·.isEmpty) then .error e else .ok ()
         for (j,again) in (j,false)::left.others.map (·,true) do
-          let arms : Except String (Discovery × Discovery) := do
+          let arms : Except Fault (Discovery × Discovery) := do
             -- A way inside the arm may have to leave the words as `j` has them.
             return (← if again then arm first (some j) else pure left,← arm (!first) (some j))
           match arms with
-          | .error e => failed := if failed.isEmpty then e else failed
+          | .error e =>
+            named e
+            failed := (failed.map (·.or e)).getD e
           | .ok (left,right) =>
             match discover a w code l role p j goal turn (kept a.nodes (y.binds ++ n.binds) fs) with
-            | .error e => later := if later.isEmpty then e else later
+            | .error e =>
+              named e
+              later := (later.map (·.or e)).getD e
             | .ok tail =>
               let (yes,no) := cond first (left,right) (right,left)
               return {tail with spans := (l.key s,b)::left.spans ++ right.spans ++ tail.spans,
@@ -775,7 +904,7 @@ partial def discover (a : Entry) (w : Witness) (code : List Nat) (l : Layout) (r
                                 joins := (l.key t,j)::(left.joins ++ right.joins ++ tail.joins),
                                 lost := left.lost ++ right.lost ++ tail.lost}
         -- Where both arms come to a join, what fails is behind it.
-        throw (if later.isEmpty then failed else later)
+        .error (match later,failed with | some e,some e' => e.or e' | some e,none | none,some e => e | none,none => {said := "missing join"})
       | .pass => do
         let at_ := goal.map (·.pc)
         if let (some (.region link),.is r :: _) := (role,t.tags) then
@@ -783,36 +912,37 @@ partial def discover (a : Entry) (w : Witness) (code : List Nat) (l : Layout) (r
         let j ← if at_ == some t.pc || at_ == some 0 then pure (cut t.pc t.tags) else
           let some j := jump t | throw s!"jump at PC {t.pc}"
           pure j
-        unless goal.all fun g => g.tags.isEmpty || g == j do throw s!"another stack at the join at PC {t.pc}, {Gen.state j}"
+        unless goal.all fun g => g.tags.isEmpty || g == j do
+          .error {said := s!"another stack at the join at PC {t.pc}, {Gen.state j}", waits := goal.bind (parting w [] t.tags j.tags ·.tags)}
         pure {exit := some j}
       | .recover xs j p => do
-        let some u := recover a.nodes w code t xs j | throw s!"ecrecover at PC {t.pc}, {Gen.state t}"
+        let some u := recover a.nodes w code t xs j | .error (halted code t s!"ecrecover at PC {t.pc}, {Gen.state t}")
         discover a w code l role p u goal turn (kept a.nodes [j] fs)
       | .ask q x j p => do
-        let some u := ask a.nodes w code t q x j (elem · fs) | throw s!"call {repr q} at PC {t.pc}, {Gen.state t}"
+        let some u := ask a.nodes w code t q x j (elem · fs) | .error (halted code t s!"call {repr q} at PC {t.pc}, {Gen.state t}")
         discover a w code l role p u goal turn (kept a.nodes [j] fs)
       | .create v salt x j p => do
-        let some u := make a.nodes w code l.image t v salt x j | throw s!"creation at PC {t.pc}, {Gen.state t}"
+        let some u := make a.nodes w code l.image t v salt x j | .error (halted code t s!"creation at PC {t.pc}, {Gen.state t}")
         discover a w code l role p u goal turn (address c j (kept a.nodes [j] fs))
       | .look q j p => do
-        let some u := look a.nodes w code t q j | throw s!"question {repr q} at PC {t.pc}, {Gen.state t}"
+        let some u := look a.nodes w code t q j | .error (stopped code t s!"question {repr q} at PC {t.pc}, {Gen.state t}")
         discover a w code l role p u goal turn (kept a.nodes [j] fs)
       | .code i off js p => do
-        let some u := codeCopy a.nodes w code t i off js | throw s!"copy of code at PC {t.pc}, {Gen.state t}"
+        let some u := codeCopy a.nodes w code t i off js | .error (halted code t s!"copy of code at PC {t.pc}, {Gen.state t}")
         discover a w code l role p u goal turn (kept a.nodes js fs)
       | .destroys i => do
-        unless destroys a.nodes w code t i do throw s!"SELFDESTRUCT at PC {t.pc}, {Gen.state t}"
+        unless destroys a.nodes w code t i do .error (stopped code t s!"SELFDESTRUCT at PC {t.pc}, {Gen.state t}")
         pure {}
       | .reply i j p => do
-        let some u := copy a.nodes w code t i j | throw s!"copy of a reply at PC {t.pc}, {Gen.state t}"
+        let some u := copy a.nodes w code t i j | .error (halted code t s!"copy of a reply at PC {t.pc}, {Gen.state t}")
         discover a w code l role p u goal turn (kept a.nodes [j] fs)
       | .relay ok => do
-        unless relays code t ok do throw s!"relay at PC {t.pc}"
+        unless relays code t ok do .error (halted code t s!"relay at PC {t.pc}")
         pure {}
       | .loop h body rest => do
         return ← headed a.nodes w code l h body.binds false s (fun j => do
           let (f,u) ← reach w code l j (some (w.atN h.test))
-          let some (x,y) := fork a.nodes w code u h.test | throw s!"loop test at PC {u.pc}, {Gen.state u}"
+          let some (x,y) := fork a.nodes w code u h.test | .error (stopped code u s!"loop test at PC {u.pc}, {Gen.state u}")
           let inner ← discover a w code l role body x none (some (turned w h j,h.flag.map (·,y))) (kept a.nodes h.ids fs)
           return ({inner with spans := f ++ inner.spans},y)) fun y =>
             discover a w code l role rest y goal turn (kept a.nodes h.ids fs)
@@ -821,7 +951,7 @@ partial def discover (a : Entry) (w : Witness) (code : List Nat) (l : Layout) (r
         -- as the checker does, the first slot there.
         let bs := drop s.pc code
         let stopAt := s.pc + width bs.length bs
-        let mut failed := s!"node {y} has no slot after PC {s.pc}, {Gen.state s}"
+        let mut failed : Option Fault := none
         let mut pc := s.pc
         for _ in [:code.length] do
           if pc > stopAt then break
@@ -833,35 +963,40 @@ partial def discover (a : Entry) (w : Witness) (code : List Nat) (l : Layout) (r
             for u in rename a.nodes w t y j do
               match discover a w code l role p u goal turn (kept a.nodes [j] fs) with
               | .ok next => return if pc == s.pc then next else {next with spans := (l.key s,b)::next.spans}
-              | .error e => failed := e
+              | .error e =>
+                if e.waits.any (!·.isEmpty) then .error e
+                failed := (failed.map (·.or e)).getD e
           let some (_,q) := opcode code pc | break
           pc := q
-        throw failed
+        .error (failed.getD {said := s!"node {y} has no slot after PC {s.pc}, {Gen.state s}", waits := some (s.tags.filterMap gap?)})
       | .next js ys => do
         let some (j,past) := turn | throw "a turn ends outside a loop"
         let j := match past with
           | some (_,b) => cond (isNum c (ys.headD 0) 1) b j
           | none => j
         let (held,lost) := j.mem.partition fun s => memSub [s] t.mem
-        unless ends a.nodes w code t {j with mem := held} js ys do
-          throw s!"end of a turn at PC {t.pc}, {Gen.state t}, goes on at {Gen.state j}"
+        unless ends a.nodes w code t {j with mem := held} js ys do .error (unlike t j js ys "end of a turn")
         pure {lost}
       | .buffer dyn xs => do
-        unless counted a.nodes w code t dyn xs do throw s!"buffer at PC {t.pc}"
+        unless counted a.nodes w code t dyn xs do .error (halted code t s!"buffer at PC {t.pc}")
         pure {}
       | .arg i j p => do
-        let some u := arg w code t l.image i j | throw s!"argument {i} at PC {t.pc}, {Gen.state t}"
+        let some u := arg w code t l.image i j | .error (halted code t s!"argument {i} at PC {t.pc}, {Gen.state t}")
         discover a w code l role p u goal turn (kept a.nodes [j] fs)
       | .deploy xs => do
-        unless installs a.nodes w code t l.image xs do throw s!"deploy at PC {t.pc}, {Gen.state t}"
+        unless installs a.nodes w code t l.image xs do .error (halted code t s!"deploy at PC {t.pc}, {Gen.state t}")
         pure {}
       | .finish xs => do
         if finish a.nodes w code t xs then pure {}
         else
-          let some j := jump t | throw s!"return at PC {t.pc}, {Gen.state t}"
-          unless pass code t j do throw s!"return jump at PC {t.pc}"
+          if let (some (.ret,_),.lit off :: .lit _ :: _) := (opcode code t.pc,t.tags) then
+            .error {said := s!"return at PC {t.pc}, {Gen.state t}", waits := some (unpaid w t.mem off xs)}
+          let some j := jump t | .error (stopped code t s!"return at PC {t.pc}, {Gen.state t}")
+          unless pass code t j do .error (stopped code t s!"return jump at PC {t.pc}")
           let (f,r) ← reach w code l j
-          unless finish a.nodes w code r xs do throw s!"joined return at PC {r.pc}"
+          unless finish a.nodes w code r xs do
+            let waits := match r.tags with | .lit off :: _ => some (unpaid w r.mem off xs) | _ => none
+            .error {said := s!"joined return at PC {r.pc}, {Gen.state r}", waits}
           pure {spans := f}
     return {rest with spans := (l.key s,b)::rest.spans}
 
@@ -992,7 +1127,9 @@ def emitEntry (graphName file : String) (a : Entry) (image := 0) (ns := "Verifie
   -- The second order is for the few that need it: any other keeps its witness.
   let (w,d) ← IO.ofExcept <| match found w with
     | .ok x => .ok x
-    | .error e => (w.early a.nodes >>= found).mapError fun _ => e
+    | .error e => match w.early a.nodes with
+      | .ok w => (found w).mapError fun _ => e
+      | .error _ => .error e
   let named := (d.spans.map (·.1) ++ d.joins.map (·.1)).map (· % 65536)
   let sites := sites.filter fun (pc,_) => named.contains pc || (opcode code pc).any (·.1 == EVM.ofStock .jump)
   let l := layout d.spans d.joins image sites

@@ -1,0 +1,4 @@
+kind = "tx"
+name = "zeros"
+entry = "dispatch"
+optimizer_runs = 200
