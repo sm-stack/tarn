@@ -543,6 +543,10 @@ impl<'a> Finder<'a> {
         } else {
             let mut shapes = Vec::new();
             for (k, &a) in body.anext.iter().enumerate() {
+                // What it allocates has a length that no argument says.
+                if let Some(n) = end.length_floors(a).into_iter().max().filter(|_| self.fixed) {
+                    shapes.push((Bound::Le(Side::num(n), Side::one(Qty::Len(a))), None, k));
+                }
                 for from in 0..arrays {
                     shapes.push((
                         Bound::Le(Side::one(Qty::Ghost(from as u32)), Side::one(Qty::Len(a))),
@@ -582,6 +586,9 @@ impl<'a> Finder<'a> {
                     continue;
                 }
                 let out = match (j, via.clone()) {
+                    (None, Bound::Le(Side { ts, k: n }, _)) if ts.is_empty() => {
+                        left(k).map(|len| Bound::Le(Side::num(n), Side::one(len)))
+                    }
                     (None, Bound::Le(Side { ts, .. }, _)) => match (ts[0].0, left(k)) {
                         (Qty::Ghost(i), Some(len)) => {
                             Some(Bound::Le(Side::one(ghosts[i as usize]), Side::one(len)))

@@ -1059,6 +1059,14 @@ fn a_length_passes_through_the_array_a_helper_returns() {
 }
 
 #[test]
+fn a_helper_s_own_array_has_its_length_where_it_returns() {
+    // The helper makes four entries, however many of them it is asked to fill.
+    let read = |i: usize| inside(&frame_fill_sites(&format!("W 4\nxcall 1 a 0 0 |\nU {i}\naget 1 2\nO 3"), "", 4), 0);
+
+    assert_eq!((read(3), read(4)), (0, 1));
+}
+
+#[test]
 fn a_shared_helper_has_the_least_length_of_its_callers() {
     // It is given 48 entries first, then 40, and reads 40.
     let text = "B;WV 0;WV 1;AV 0;AV 1;WV 2;wsub 1 4;E 0 5;Z 6;aget 2 5;wadd 8 0;aset 2 5 9;U 0;Q 7;AN 10 3;N 0 1;B;WV 0;AV 0;AV 1;U 28;U 28;XL 0 3 a 0 0 4 | 1 2;Q ran:5;AN 5 2;N ;W 4;U 30;anew 1 0;U 28;anew 3 0;W 36;xcall 1 a 0 5 | 2 4;xcall 1 a 1 5 | 2 4;W 68;xcall 1 a 0 8 | 7 6;xcall 1 a 1 8 | 7 6;U 3;aget 10 11;U 2f;aget 10 13;U 27;aget 9 15;O 12 14 16;Q ran:6 ran:9;";
