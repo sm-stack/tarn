@@ -1,7 +1,7 @@
 //! The runtime of tests/pieces: pieces shorter than a word, what a call
 //! returned in the data of a return and of a revert, a list whose loop stops
-//! early, also in tests/pieces/marked, the loop of tests/pieces/crowded and the
-//! hashes of tests/pieces/words. Run by `make -C tests/pieces check`.
+//! early, also in tests/pieces/marked, the loops of tests/pieces/crowded and
+//! tests/pieces/kept and the hashes of tests/pieces/words. Run by `make -C tests/pieces check`.
 use evmrun::{from_hex, keccak, load_code, World, TARGET};
 use revm::context::result::ExecutionResult;
 use revm::primitives::{address, Address, U256};
@@ -249,6 +249,25 @@ fn more_words_than_the_stack_has_outlive_a_hash() {
         let out = w[1..].iter().fold(hash ^ w[0], |out, &x| out.wrapping_mul(n(3)).wrapping_add(x));
         assert_eq!(output(&result), words(&[hash, out]));
         assert_eq!(world.storage(TARGET).get(&from).copied().unwrap_or(n(0)), n(0));
+    }
+}
+
+#[test]
+#[ignore = "requires the generated witness, run make -C tests/pieces check"]
+fn more_words_than_the_stack_has_outlive_a_list_of_any_length() {
+    let from = n(100);
+    let w: Vec<U256> = (0..18).map(mixed).collect();
+    let through = |x: U256| w.iter().fold(x, |x, &w| x.wrapping_mul(n(3)).wrapping_add(w));
+    for len in [0u64, 1, 2, 7, 40] {
+        let mut world = running("kept/formal", ECHOES);
+        w.iter().enumerate().for_each(|(i, &x)| world.set_storage(TARGET, from + n(i as u64), x));
+        let xs: Vec<U256> = (0..len).map(|i| mixed(50 + i)).collect();
+
+        let result = call(&mut world, "mixed(uint256,uint256[])", &[words(&[from, n(64), n(len)]), words(&xs)].concat());
+
+        let hash = U256::from_be_bytes(keccak(&words(&xs.iter().map(|&x| through(x)).collect::<Vec<_>>())));
+        assert_eq!(output(&result), words(&[hash, through(hash)]), "{len}");
+        assert_eq!(world.storage(TARGET).get(&from).copied().unwrap_or(n(0)), n(0), "{len}");
     }
 }
 

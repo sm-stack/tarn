@@ -227,9 +227,8 @@ later schedule may leave all its words on the stack, and a layout through memory
 would be taken in its place. [tests/join/turns](../../tests/join/README.md) has a
 loop of this kind.
 
-No word waits above the start of a buffer while it is open: it would go over the
-bytes, and the checker allows no memory there that it remembers (`hold` in
-Buffer). `Builder::asides` says which words below the buffer hold nothing that
+No word waits above the start of a buffer while it is open
+([below](#words-kept-across-a-buffer)). `Builder::asides` says which words below the buffer hold nothing that
 is read later, and `dug_out` takes those alone. Where they are too few, the
 words are put in the order of the loop right before the operation that comes
 before the buffer (`Emitter::settle_ahead`), when memory is still free. At the
@@ -254,13 +253,49 @@ It outlives a call that sends words, and still what is read after one goes to
 memory only where the stack has no arrangement for it: a load each costs more
 than the moves. [beam.rs](../../src/codegen/beam.rs)
 leaves on the stack what is read after the next effect that forgets. A layout
-that fails for it says how many words those are. While bytes of any length are
-put into a buffer no word leaves the stack, not even for a moment: a slot may
-lie under them. A frame that no schedule lays out so is tried once more with the
-one that keeps the fewest words at a time
-([tests/pieces/crowded](../../tests/pieces/README.md)). Spills lie above
+that fails for it says how many words those are. Spills lie above
 `Lowered::windows`, the words that effects store or read from offset 0, so
 that no input or error is overwritten between its words.
+
+### Words kept across a buffer
+
+Bytes of any length go from the base of their buffer upward, so a word that is
+read while it is open, or once it opens, has to lie below. Each instruction says
+which buffer that is and how many words have room under it (`OpTraits.buffer` and
+`opens`, a `Beneath`). The checker sets two conditions:
+
+- From the start of a buffer on it holds nothing at or above the base (`hold` in
+  [Buffer](../../formal/Tarn/Tx/Buffer.lean)).
+- Where a buffer opens it keeps what it knows of memory only if all of that lies
+  below the base (`begin`). One spill above it on the way there loses every word.
+
+So all spills are counted from below the buffers as soon as one leaves room
+(`has_room`), and a word that outlives an `Open` asks for a base above every place
+that was used before (`Emitter::keep_below`). Most buffers leave none. Then the
+places are above them as in a frame without a buffer, and no word is kept across.
+
+The base says nothing about what the source computes: `Flow.eval` does not read
+it. So the witness may put a buffer higher. A frame that no schedule lays out is
+tried again in this order, until one gives a layout that needs no other base:
+
+1. with the fewest words at a time ([crowded](../../tests/pieces/README.md)),
+2. with as many places below each buffer as it takes (`Options::under`),
+3. with both.
+
+The second and the third say in `Structured::under` which buffers have to start
+where. The optimizer writes that to `<name>.under`, a number for each `Open` in
+the order of the graph, and ends with no layout. `roomy` in `TxExport.lean` makes
+the graph again with those bases and runs it once more, four times at most.
+[Tidying](../../formal/Tarn/Tx/Tidying.lean) moves the numbers that say where the
+buffer ends, `tidyOk` compares the result with the source, and the witness has the
+bases as `under`. Each word that a buffer starts higher costs 3 gas in a call, and
+a PUSH of an offset above 255 a byte. In [crowded](../../tests/pieces/README.md) and
+[tests/witness](../../tests/witness/README.md) the layout in place costs less, so a frame
+that has one keeps it.
+
+[tests/pieces/kept](../../tests/pieces/README.md) has a loop of this kind. A
+constructor has no second run: one that keeps more words than the stack has over a
+buffer is not laid out.
 
 Array payloads must begin above the scratch used by the chosen code.
 [variants.rs](../../src/codegen/structured/variants.rs) probes demand,
@@ -428,6 +463,7 @@ no layout or does not fit. How the first try ended decides:
 
 | It ended with | Exit code of the optimizer | The build |
 | --- | --- | --- |
+| no layout, and `<name>.under` asks for a higher buffer | 1 | runs again with the buffer there |
 | no layout, or a region of a form that nothing can enter | 1 | takes the other code |
 | a file that could not be read or written | 2 | fails |
 | a panic, a crash, or a check of its own that failed | any other | fails, as an internal error |

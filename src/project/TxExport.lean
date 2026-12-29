@@ -8,7 +8,7 @@ open scoped Tarn.Tx.DAG
 /-- What a build with a region has beside `Witness`: `Shared` is its code and
     what calls the region, and `Shared.region` the region. -/
 def beside : List String :=
-  (["hex","lean","gas","plan","sites","unified"] ++ ["graph","low","ir","facts","rewrite"].flatMap fun x => [x,"region." ++ x]).map ("../out/Shared." ++ ·)
+  (["hex","lean","gas","plan","sites","unified","under"] ++ ["graph","low","ir","facts","rewrite"].flatMap fun x => [x,"region." ++ x]).map ("../out/Shared." ++ ·)
 
 def drop (files : List String) : IO Unit := do
   for file in files do if ← System.FilePath.pathExists file then IO.FS.removeFile file
@@ -32,6 +32,29 @@ def refusal (strict : Bool) (what : String) (why : IO.Error) : IO String := do
   if strict && said != noLayout then
     throw (.otherError 1 s!"the checker did not follow {what}, and a strict build takes no other code: {said}")
   return said
+
+/-- Where the optimizer says that the buffers have to start for a layout, in
+    the order of the graph. It says so in a file, and ends with no layout. -/
+def higher (name : String) (under : List Nat) : IO (Option (List Nat)) := do
+  let file := s!"../out/{name}.under"
+  unless ← System.FilePath.pathExists file do return none
+  let some least := ((← IO.FS.readFile file).trimAscii.toString.splitOn " ").mapM (·.toNat?)
+    | throw (.protocolError 1 s!"the room below the buffers is not read: {file}")
+  let next := least.zipIdx.map fun (from_,i) => max from_ (under.getD i 0)
+  return if next == under then none else some next
+
+/-- Have `run` lay out `name` with every buffer where the source has it, and
+    then with those higher that leave too little room for the words that are kept
+    in memory across them. What it gives says where. -/
+partial def roomy (name : String) (run : List Nat → IO Unit) (under : List Nat := []) (left := 4) : IO (List Nat) := do
+  try run under; return under
+  catch why =>
+    let .userError said := why | throw why
+    if said != noLayout || left == 0 then throw why
+    let some next ← higher name under | throw why
+    IO.println s!"  [room] the buffers start at {next} or higher"
+    (← IO.getStdout).flush
+    roomy name run next (left-1)
 
 /-- What a build starts from: the entry, its graph and what the witness says
     of the order that it asks for the methods in. -/
@@ -80,16 +103,27 @@ partial def region (strict : Bool) (args : List String) (optimize : List String 
     if !over && !loops.isEmpty then
       IO.println s!"  [region] none: a loop in {", ".intercalate loops}"
       return none
-    let made ← match Tarn.Tx.DAG.Sharing.find start.entry start.graph.nodes.toArray with
+    let find (under : List Nat) := Tarn.Tx.DAG.Sharing.find start.entry start.graph.nodes.toArray under
+    let first ← match find [] with
       | .ok (some made) => pure made
       | .ok none => IO.println "  [region] none: no steps that three places share"; return none
       | .error why => IO.println s!"  [region] none: {why}"; return none
-    Tarn.Tx.DAG.writeRegion "Shared" start.graph made
-    (← IO.getStdout).flush
-    match args with
-    | cmd :: _ :: out :: _ :: options =>
-      optimize ([cmd,"../out/Shared.graph",out,"Shared"] ++ options ++ ["--region","../out/Shared.region.graph","--beside","../out/Witness.price"])
-    | _ => throw (.otherError 1 "expected a graph, a directory and a name")
+    let made ← IO.mkRef first
+    discard <| roomy "Shared" fun under => do
+      unless under.isEmpty do
+        -- The region has no buffer: else its callers have fewer than the entry.
+        unless under.length == first.tidied.entry.body.buffers do throw (.userError "a buffer in the region has no room below it")
+        match find under with
+        | .ok (some more) => made.set more
+        | .ok none => throw (.userError "no region once the buffers start higher")
+        | .error why => throw (.userError why)
+      Tarn.Tx.DAG.writeRegion "Shared" start.graph (← made.get)
+      (← IO.getStdout).flush
+      match args with
+      | cmd :: _ :: out :: _ :: options =>
+        optimize ([cmd,"../out/Shared.graph",out,"Shared"] ++ options ++ ["--region","../out/Shared.region.graph","--beside","../out/Witness.price"])
+      | _ => throw (.otherError 1 "expected a graph, a directory and a name")
+    let made ← made.get
     unless ← System.FilePath.pathExists "../out/Shared.hex" do drop beside; return none
     Tarn.Tx.DAG.emitRegion "Shared" made (ns := "@NAMESPACE@") (more := start.asks)
     drop ["../out/Witness.unified"]
@@ -125,13 +159,15 @@ def main (args : List String) : IO Unit := do
   let small := (args.dropWhile (· != "--small"))[1]? == some "1"
   let build (start : Start) : IO Nat := do
     drop beside
-    let graph ← IO.ofExcept (Tarn.Tx.DAG.redraw start.entry start.graph)
-    IO.FS.withFile "../out/Witness.graph" .write fun h => do
-      let out ← IO.setStdout (.ofHandle h)
-      try graph.print finally discard <| IO.setStdout out
-    let emit := Tarn.Tx.DAG.emitEntry "Witness" "Witness" start.entry image.length "@NAMESPACE@" start.asks
-    (← IO.getStdout).flush
-    optimize args
+    let under ← roomy "Witness" fun under => do
+      let graph ← IO.ofExcept (Tarn.Tx.DAG.redraw start.entry start.graph under)
+      IO.FS.withFile "../out/Witness.graph" .write fun h => do
+        let out ← IO.setStdout (.ofHandle h)
+        try graph.print finally discard <| IO.setStdout out
+      (← IO.getStdout).flush
+      optimize args
+    drop ["../out/Witness.under"]
+    let emit := Tarn.Tx.DAG.emitEntry "Witness" "Witness" start.entry image.length "@NAMESPACE@" start.asks under
     let over := ((← IO.FS.readFile "../out/Witness.price").splitOn "\n").contains "over 1"
     let region (args : List String) := if image.isEmpty && (small || over) then region strict args optimize start over else pure none
     if !image.isEmpty && (small || over) then
@@ -160,7 +196,7 @@ def main (args : List String) : IO Unit := do
     IO.println s!"  [proof] {steps} steps in the largest declaration that follows the source{(of.map fun id => ", of " ++ named (some id)).getD ""}"
     -- The entry that `tx_segments` checks: `Tidying.find`'s, or what `fuse`
     -- leaves. tarn compares the number with the names in Statements.
-    return blocks.getD start.entry.tidied.1.body.methods.length
+    return blocks.getD (start.entry.tidied under).1.body.methods.length
   let blocks ← match ← ordered cmd (args.drop 4) source with
     | none => build source
     | some start =>
