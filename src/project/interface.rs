@@ -155,9 +155,38 @@ pub(super) fn abi(text: &str, constructor: bool) -> Result<(Vec<Value>, Argument
             distinct.push(item);
         }
     }
+    name_tuples(&mut distinct);
     check(&distinct, &listed)?;
     declarable(&distinct)?;
     Ok((distinct, arguments))
+}
+
+/// A tuple that no struct in Lean stands for, as in the results of a method that
+/// returns a list of words, gets the name that the Solidity interface declares
+/// for it: `Tuple1`, `Tuple2` and so on, each after those within it.
+fn name_tuples(abi: &mut [Value]) {
+    fn visit(param: &mut Value, taken: &str, made: &mut usize) {
+        param.get_mut("components").and_then(Value::as_array_mut).into_iter().flatten().for_each(|p| visit(p, taken, made));
+        let Some(suffix) = param["type"].as_str().and_then(|ty| ty.strip_prefix("tuple")) else { return };
+        if param.get("internalType").is_some() {
+            return;
+        }
+        let name = loop {
+            *made += 1;
+            let name = format!("Tuple{made}");
+            if ["\"{}\"", "\"struct {}\"", "\"struct {}["].iter().all(|at| !taken.contains(&at.replace("{}", &name))) {
+                break name;
+            }
+        };
+        param["internalType"] = json!(format!("struct {name}{suffix}"));
+    }
+    let taken = json!(abi).to_string();
+    let mut made = 0;
+    for f in abi.iter_mut().filter(|item| item["type"] == "function") {
+        for list in ["inputs", "outputs"] {
+            f.get_mut(list).and_then(Value::as_array_mut).into_iter().flatten().for_each(|p| visit(p, &taken, &mut made));
+        }
+    }
 }
 
 /// Hold the ABI as it is written to the report behind `tarn audit --summary`: each
@@ -214,7 +243,7 @@ fn declarable(abi: &[Value]) -> Result<()> {
     while let Some(param) = rest.pop() {
         rest.extend(members(param, "components"));
         let Some(name) = param["internalType"].as_str().and_then(|ty| ty.strip_prefix("struct ")) else { continue };
-        let name = name.trim_end_matches("[]");
+        let name = name.split('[').next().unwrap_or(name);
         if abi.iter().any(|item| item["name"] == name) {
             return Err(format!("a Solidity interface cannot declare {name} as a struct and as {}",
                 abi.iter().find(|item| item["name"] == name).map_or("", |item| item["type"].as_str().unwrap_or_default())).into());
@@ -318,13 +347,30 @@ mod tests {
 
         let (abi, _) = of(json!([sig]), json!([])).unwrap();
 
-        assert_eq!(abi[0]["inputs"], json!([{"name":"order", "type":"tuple", "components":[
+        assert_eq!(abi[0]["inputs"], json!([{"name":"order", "type":"tuple", "internalType":"struct Tuple2", "components":[
             {"name":"payer", "type":"address"},
-            {"name":"payouts", "type":"tuple[]", "components":[{"name":"field0", "type":"uint256"}, {"name":"field1", "type":"address"}]}]}]));
+            {"name":"payouts", "type":"tuple[]", "internalType":"struct Tuple1[]", "components":[{"name":"field0", "type":"uint256"}, {"name":"field1", "type":"address"}]}]}]));
         // Only the table says that a handler decodes nothing.
         for (raw, params) in [(json!([]), json!([])), (json!([sig]), json!([["order", null]]))] {
             assert!(of(raw, params).unwrap_err().to_string().contains("other parameters than its handler"));
         }
+    }
+
+    #[test]
+    fn a_tuple_without_a_struct_has_the_name_that_the_interface_declares() {
+        let tuple = |suffix: &str, members: Value| json!({"type":format!("tuple{suffix}"), "name":"r0", "components":members});
+        let word = json!({"type":"uint256", "name":"field0"});
+        let named = json!({"type":"tuple", "name":"a0", "internalType":"struct Tuple2", "components":[word]});
+        let mut all = vec![json!({"type":"function", "name":"Tuple1", "stateMutability":"view", "inputs":[named],
+            "outputs":[tuple("[]", json!([word, tuple("[2]", json!([word]))])), tuple("", json!([word]))]})];
+
+        name_tuples(&mut all);
+
+        let out = &all[0]["outputs"];
+        assert_eq!([&out[0]["components"][1], &out[0], &out[1]].map(|p| p["internalType"].as_str().unwrap()),
+            ["struct Tuple3[2]", "struct Tuple4[]", "struct Tuple5"]);
+        assert_eq!(all[0]["inputs"][0], named);
+        assert!(declarable(&all).is_ok());
     }
 
     #[test]
