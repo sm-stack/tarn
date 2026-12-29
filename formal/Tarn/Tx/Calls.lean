@@ -164,6 +164,18 @@ def encoded (as : List Arg) : List Nat := wordsBytes (Arg.head as (32 * as.lengt
 def Arg.ofBytes (bs : List Nat) : Arg := .tail (wordsBytes [bs.length] ++ bs ++ Tx.padding bs.length)
 def Arg.ofWords (ws : List Nat) : Arg := .tail (wordsBytes (ws.length :: ws))
 
+/-- A struct with a member that has a tail. It is laid out as arguments are,
+    and its places count from its own start. A struct of words has no tail: its
+    members are words of the head that it is in. -/
+def Arg.ofStruct (members : List Arg) : Arg := .tail (encoded members)
+
+/-- An array of `n` elements without tails, which are the bytes `bs`. -/
+def Arg.ofItems (n : Nat) (bs : List Nat) : Arg := .tail (wordsBytes [n] ++ bs)
+
+/-- An array of `n` elements that have tails each. Their places count from
+    behind the length. -/
+def Arg.ofArray (n : Nat) (items : List Arg) : Arg := .tail (wordsBytes [n] ++ encoded items)
+
 /-- Go on after a call that succeeded. A failed one reverts with its data. -/
 def succeed (r : Bool × List Nat) : Tx Unit := if r.1 then pure () else bubble r.2
 

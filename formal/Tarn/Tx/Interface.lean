@@ -190,13 +190,13 @@ private def fits? (sol : String) (x : Term) : CommandElabM (Option Term) := do
     numbers fit. A struct is a tuple, and has a word for each member. Without
     `narrow` the caller has no place for a test, and takes no U8 to U248. -/
 private def wordsOf (x : Ident) (type : Term) (narrow := false) : CommandElabM (String × Term × Array Term × Array Term) := do
-  unless type.raw.isIdent do throwErrorAt type "expected the name of a type, CallArray Address, CallArray U256 or CallArray Bytes32"
+  unless type.raw.isIdent do throwErrorAt type "expected the name of a type or a CallArray"
   let type : Ident := ⟨type.raw⟩
   let env ← getEnv
   if narrow && type.getId == `Bytes4 then return ("bytes4",← `(Bytes32),#[← `(($x).val)],(← fits? "bytes4" x).toArray)
   let named ← liftCoreM <| try some <$> realizeGlobalConstNoOverload type catch _ => pure none
   if let some (name,members) := named.bind fun n => (structs.getState env).find? (·.1 == n) then
-    unless flat members do throwErrorAt type "{name} is a place in the calldata, which an event, an error and a call do not write"
+    unless flat members do throwErrorAt type "{name} is a place in the calldata, which an error does not write"
     let parts ← members.mapM fun (field,ty) => return (ty,← `($(mkIdent (`_root_ ++ name ++ .mkSimple field)) $x))
     let bounds ← parts.filterMapM fun (ty,x) => fits? ty x
     if !narrow && !bounds.isEmpty then
@@ -208,28 +208,73 @@ private def wordsOf (x : Ident) (type : Term) (narrow := false) : CommandElabM (
   let type ← if narrow then leafType f.sol else scalarType f.sol
   return (f.sol,type,#[← fieldWord f.sol x],(← fits? f.sol x).toArray)
 
-/-- A parameter of any length, which is an argument of the method: its type in
-    the signature, what `encoded` takes of it, and what goes before that. An
-    array is copied from the calldata as it lies there. So its length is
-    bounded, and each address is read once, which reverts for a word that is
-    none. Every word is a U256 and a Bytes32. -/
-private def tailOf? (x : Ident) (type : Term) : CommandElabM (Option (String × Term × (Term → CommandElabM Term))) := do
-  match type with
-  | `($t:ident) =>
-    unless t.getId == `CallBytes do return none
-    return some ("bytes",← `(Arg.ofBytes $x),fun rest => `(liftM (CallArray.bytes $x) >>= fun $x => $rest))
-  | `(CallArray $t:ident) =>
-    let some sol := [(`Address,"address"),(`U256,"uint256"),(`Bytes32,"bytes32")].lookup t.getId
-      | throwErrorAt t "an array to write is one of Address, U256 or Bytes32"
-    let words := mkIdent (← liftCoreM <| MonadQuotation.addMacroScope x.getId)
-    let copy (rest : Term) : CommandElabM Term :=
-      `(liftM (CallArray.bytes ⟨($x).off,wmul 32 ($x).len⟩) >>= fun $words => $rest)
-    return some (sol ++ "[]",← `(Arg.tail (wordsBytes [($x).len] ++ $words)),fun rest => do
-      let rest ← copy rest
-      let rest ← if sol != "address" then pure rest else
-        `(forIn [0:($x).len] () (fun i _ => liftM (CallArray.item $x i) >>= fun _ => pure (ForInStep.yield ())) >>= fun _ => $rest)
-      `(Core.req (decide (($x).len < $(quote (2^59)))) [] >>= fun _ => $rest))
-  | _ => return none
+set_option genInjectivity false in set_option genSizeOfSpec false in -- They would use `Classical.choice`.
+/-- What is written of a part of the calldata, what goes before it and if a loop does. -/
+private structure Lying where
+  parts : Array Term
+  first : Term → CommandElabM Term := pure
+  loops : Bool := false
+
+/-- The types of the words and tails in `sol`. -/
+private def leaves (sol : String) : List String :=
+  ((sol.split fun c => c == '(' || c == ')' || c == ',').toStringList).filter (· != "")
+/-- Whether `sol` has a tail: `bytes` or an array. One of fixed length counts, though it has none. -/
+private def tailed (sol : String) : Bool := (leaves sol).any fun ty => ty == "bytes" || ty.endsWith "]"
+
+/-- An array of `n` elements of type `sol` from byte `start` on, copied as it
+    lies there. So its length is bounded, and `item i` reads each element once
+    if not every word is a value of its type. An element has `each` words. -/
+private def copied (sol : String) (start n : Term) (each : Nat) (item : Ident → CommandElabM Term) : CommandElabM Lying := do
+  let words := mkIdent (← liftCoreM <| mkFreshUserName `words)
+  let loops := !(leaves sol).all ["uint256","bytes32","int256"].contains
+  return {parts := #[← `(Arg.ofItems $n $words)],loops,first := fun rest => do
+    let rest ← `(liftM (CallArray.bytes ⟨$start,wmul $(quote (32*each)) $n⟩) >>= fun $words => $rest)
+    let i := mkIdent (← liftCoreM <| mkFreshUserName `i)
+    let rest ← if !loops then pure rest else `(forIn [0:$n] () (fun $i _ => $(← item i)) >>= fun _ => $rest)
+    `(Core.req (decide ($n < $(quote (2^59)))) [] >>= fun _ => $rest)}
+
+/-- The value of type `sol` at the place that `p` gives. `Place` reads each word
+    of it, and reverts for one that is no value of its type. -/
+private partial def lying (sol : String) (p : Term) : CommandElabM Lying := do
+  let x := mkIdent (← liftCoreM <| mkFreshUserName `x)
+  let bind (p : Term) (l : Lying) : Lying := {l with first := fun rest => do `(liftM $p >>= fun $x => $(← l.first rest))}
+  if let some each := (sol.dropSuffix? "[]").map (·.toString) then
+    if tailed each then throwError "a call and an event write no array of {each}, whose elements have tails. Write it with `encoded`"
+    let element (i : Term) := do lying each (← `(Place.item $x $i))
+    let words := (← element (quote 0)).parts.size
+    return bind p (← copied each (← `(($x).at_)) (← `(($x).count)) words fun i => do
+      (← element i).first (← `(pure (ForInStep.yield ()))))
+  if let some (_,members) := (structs.getState (← getEnv)).find? (tupleType ·.2 == sol) then
+    let parts ← members.mapIdxM fun k (_,ty) => do lying ty (← `(Place.member $x $(quote k)))
+    let args := parts.flatMap (·.parts)
+    return bind p {
+      parts := ← if tailed sol then pure #[← `(Arg.ofStruct [$args,*])] else pure args
+      first := fun rest => parts.foldrM (·.first ·) rest
+      loops := parts.any (·.loops)}
+  if sol == "bytes" then
+    return bind (← `($p >>= Place.bytes >>= CallArray.bytes)) {parts := #[← `(Arg.ofBytes $x)]}
+  let kind := if (unsignedBits? sol).any (· < 256) then "uint" else if (ABI.signedBits? sol).isSome then "int" else sol
+  return bind (← `($p >>= $(mkCIdent (``Place ++ .mkSimple kind)))) {parts := #[← `(Arg.word $(← fieldWord sol x))]}
+
+/-- A parameter that lies in the calldata, which is an argument of the method:
+    its type in the signature and in Lean, and what is written of it. It is
+    `CallBytes`, a struct with a tail, or an array of words or of structs. -/
+private def tailOf? (x : Ident) (type : Term) : CommandElabM (Option (String × Term × Lying)) := do
+  let (t,list) := match type with | `(CallArray $t:ident) => (t.raw,true) | t => (t.raw,false)
+  if !list && t.getId == `CallBytes then
+    return some ("bytes",type,{parts := #[← `(Arg.ofBytes $x)],first := fun rest => `(liftM (CallArray.bytes $x) >>= fun $x => $rest)})
+  let env ← getEnv
+  let named ← liftCoreM <| try some <$> realizeGlobalConstNoOverload t catch _ => pure none
+  if let some (name,members) := named.bind fun n => (structs.getState env).find? (·.1 == n) then
+    let (sol,abi) := (tupleType members,mkIdent (`_root_ ++ name ++ `abi))
+    if list then return some (sol ++ "[]",← `(Places $abi),← lying (sol ++ "[]") (← `((pure $x : View (Places $abi)))))
+    if flat members then return none
+    return some (sol,type,← lying sol (← `((pure $x : View (Place (.tuple $abi))))))
+  unless list do return none
+  let some sol := [(`Address,"address"),(`U256,"uint256"),(`Bytes32,"bytes32")].lookup t.getId
+    | throwErrorAt t "an array to write is one of Address, U256, Bytes32 or an abi_struct!"
+  return some (sol ++ "[]",type,← copied sol (← `(($x).off)) (← `(($x).len)) 1 fun i =>
+    `(liftM (CallArray.item $x $i) >>= fun _ => pure (ForInStep.yield ())))
 
 -- Solidity event fields. The signature follows declaration order,
 -- while indexed and non-indexed words form two separate ordered streams.
@@ -250,9 +295,9 @@ elab "event! " id:ident args:("(" (&"indexed")? (ident <|> &"from" <|> &"to") " 
     let x ← paramName arg.raw[2] names
     let type : Term := ⟨arg.raw[4]⟩
     let tail ← tailOf? x type
-    let (sol,type,vs,fit) ← if let some (sol,part,first) := tail then
-        parts := parts.push part
-        tails := tails.push first
+    let (sol,type,vs,fit) ← if let some (sol,type,l) := tail then
+        parts := parts ++ l.parts
+        tails := tails.push l.first
         pure (sol,type,#[],#[])
       else wordsOf x type (narrow := true)
     bounds := bounds ++ fit
@@ -354,12 +399,12 @@ private def stub (ns : Ident) (sig : TSyntax `str) (view : Bool) (params : Array
   let mut parts : Array Term := #[]
   for (x,type) in params do
     let x ← paramName x (own ++ names)
-    if let some (sol,part,first) ← tailOf? x type then
-      if view && sol == "address[]" then throwErrorAt type "a view method takes no array of addresses: a Query has no loop to test them"
-      tails := tails.push (sol,x,first)
-      parts := parts.push part
+    if let some (sol,kind,l) ← tailOf? x type then
+      if view && l.loops then throwErrorAt type "a view method takes no array with an address or a narrow number: a Query has no loop to test them"
+      tails := tails.push (sol,x,l.first)
+      parts := parts ++ l.parts
       types := types.push sol
-      kinds := kinds.push type
+      kinds := kinds.push kind
     else
       let (sol,kind,ws,fit) ← wordsOf x type (narrow := true)
       types := types.push sol
@@ -429,8 +474,9 @@ private def stub (ns : Ident) (sig : TSyntax `str) (view : Bool) (params : Array
 
 /-- Methods of a contract that is called, each with its signature, its
     parameters and its answer: `"balanceOf(address)(uint256)" view (who :
-    Address) : U256`. The selector is computed. `CallBytes` and `CallArray`
-    send bytes and an array of the calldata on, and `Unit` is no answer. -/
+    Address) : U256`. The selector is computed. `CallBytes`, a
+    `CallArray` and an `abi_struct!` with one of these send what lies in the
+    calldata on, and `Unit` is no answer. -/
 elab "interface! " ns:ident " {" methods:(str (&" view")? ("(" (ident <|> &"from" <|> &"to") " : " term ")")* " : " ident)* "}" : command => do
   for m in methods do
     let params := m.raw[2].getArgs.map fun p => (p[1],(⟨p[3]⟩ : Term))

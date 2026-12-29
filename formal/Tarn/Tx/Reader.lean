@@ -417,7 +417,7 @@ private partial def typed? (e : Expr) : MetaM (Option (Expr × Expr × Expr)) :=
 
 mutual
 /-- `e` before `after`. -/
-private partial def laid (p : Option Proving) (first : Bool) (e : Expr) (after : Laid) : MetaM Laid := do
+private partial def laid (p : Option Proving) (e : Expr) (after : Laid) : MetaM Laid := do
   let e := e.consumeMData
   let whole := appended e after.whole
   let done (parts : List Part) (rule : MetaM Expr) : MetaM Laid := do
@@ -437,8 +437,8 @@ private partial def laid (p : Option Proving) (first : Bool) (e : Expr) (after :
       unless n == m || (← isDefEq n m) do throwError "zeros fill up other bytes than those before them"
       return ← done (part true rest.parts) (mkAppM ``Link.put_filled #[d,rest.proof])
   if let some (a,b) := append? e then
-    let b ← laid p (first && a.isAppOf ``List.nil) b after
-    let a ← laid p first a b
+    let b ← laid p b after
+    let a ← laid p a b
     let some _ := p | return {a with whole}
     return {a with whole, proof := ← mkAppM ``Link.put_joined #[a.proof]}
   if after.zeros.isSome then throwError "`Tx.padding` follows bytes of an argument or of a reply, and nothing else"
@@ -456,7 +456,7 @@ private partial def laid (p : Option Proving) (first : Bool) (e : Expr) (after :
     let (behind,is) ← match append? list with
       | some (a,b) => do
         let bytes (x : Expr) := mkApp (mkConst ``wordsBytes) x
-        let r ← laid p false (appended (bytes a) (bytes b)) after
+        let r ← laid p (appended (bytes a) (bytes b)) after
         pure (r.parts,← if p.isSome then mkAppM ``Link.put_split #[a,b,r.proof] else pure default)
       | none => pure (⟨``Link.Bit.held,#[list]⟩::after.parts,← if p.isSome then mkAppM ``Link.put_held #[list,after.proof] else pure default)
     let mut is := is
@@ -468,15 +468,14 @@ private partial def laid (p : Option Proving) (first : Bool) (e : Expr) (after :
     let proof := is
     return ← done (words ++ behind) (pure proof)
   if e.isAppOfArity ``encoded 1 then
-    let (parts,h) ← encodedParts p first e.appArg!
+    let (parts,h) ← encodedParts p e.appArg!
     return ← done (parts ++ after.parts) (mkAppM ``Link.put_some #[h,after.proof])
   if (← getMVars e).isEmpty && !e.isFVar && !e.isAppOfArity ``replyBytes 1 then
-    if let some e' ← unfoldDefinition? e then return ← laid p first e' after
+    if let some e' ← unfoldDefinition? e then return ← laid p e' after
   notBytes e
 
-/-- The parts of `encoded as`, and why. Only at the start of the bytes can a
-    tail begin where the length of another says. -/
-private partial def encodedParts (p : Option Proving) (first : Bool) (as : Expr) : MetaM (List Part × Expr) := do
+/-- The parts of `encoded as`, and why. -/
+private partial def encodedParts (p : Option Proving) (as : Expr) : MetaM (List Part × Expr) := do
   let rec args (e : Expr) : MetaM (List Expr) := do
     let e := e.consumeMData
     if e.isAppOf ``List.nil then return []
@@ -504,7 +503,7 @@ private partial def encodedParts (p : Option Proving) (first : Bool) (as : Expr)
           | some p => pure (mkApp2 (mkConst ``Link.of_reply) p.cd d)
           | none => pure default
         return (.inr [⟨``Link.Bit.word,#[n]⟩,⟨``Link.Bit.reply,#[toExpr true,n,d]⟩],is)
-      let bs ← laid p false a.appArg! nil
+      let bs ← laid p a.appArg! nil
       if bs.zeros.isSome then throwError "`Arg.ofBytes` adds the zeros after its bytes"
       if let [⟨``Link.Bit.held,#[list]⟩] := bs.parts then
         let (n,is) ← match p with
@@ -536,13 +535,13 @@ private partial def encodedParts (p : Option Proving) (first : Bool) (as : Expr)
             pure (n,← mkAppM ``Link.of_held #[p.cd,list,h])
         return (.inr [⟨``Link.Bit.word,#[n]⟩,⟨``Link.Bit.held,#[list]⟩],is)
     if a.isAppOfArity ``Arg.tail 1 then
-      let bs ← laid p false a.appArg! nil
+      let bs ← laid p a.appArg! nil
       if bs.zeros.isSome then throwError "`Tx.padding` follows bytes of an argument, and nothing else"
       let is ← match p with
         | some p => mkAppM ``Link.of_tail #[p.cd,← mkAppM ``Link.put_last #[bs.proof]]
         | none => pure default
       return (.inr bs.parts,is)
-    let some a' ← unfoldDefinition? a | throwError "an argument of `encoded` is `Arg.word`, `Arg.ofBytes`, `Arg.ofWords` or `Arg.tail`, not {a}"
+    let some a' ← unfoldDefinition? a | throwError "an argument of `encoded` is `Arg.word`, `Arg.tail` or one of the `Arg.of` functions, not {a}"
     item a'.consumeMData
   let items ← as.mapM item
   let itemExpr : Sum Expr (List Part) → Expr
@@ -557,47 +556,54 @@ private partial def encodedParts (p : Option Proving) (first : Bool) (as : Expr)
     | [] =>
       let nothing := natList []
       let is ← if p.isNone then pure default else
-        mkExpectedTypeHint (← mkEqRefl nothing) (← mkEq (mkApp2 (mkConst ``Link.heads) (listOf (mkConst ``Link.Item) []) at_) nothing)
+        mkExpectedTypeHint (← mkEqRefl (mkApp (mkConst ``wordsBytes) nothing)) (mkApp3 (mkConst ``Link.Head) (listOf (mkConst ``Link.Item) []) at_ nothing)
       return ([],is)
     | .inl x :: rest =>
       let (hs,h) ← heads rest at_ n since
       return (x::hs,← if p.isSome then mkAppM ``Link.head_word #[x,h] else pure default)
     | .inr ps :: rest =>
       let (now,is) ← if since.isEmpty then pure (mkNatLit n,default) else do
-        if since.any (·.held) then throwError "in `encoded` the list that a loop wrote is the last tail. Write the places of the others as words, and what follows the list behind it"
         if since.any (·.reply) then throwError "the bytes of a reply are the last tail of `encoded`"
-        unless first do throwError "a tail inside another one starts where the length of an argument says"
         let sum (a b : Expr) := mkApp2 (mkConst ``wadd) a b
         let mut lens : Option Expr := none
         let mut most := n
+        let mut spans := #[]
         for q in since do
-          let more ← match q.kind with
-            | ``Link.Bit.word | ``Link.Bit.part => most := most + q.fixed.getD 0; continue
-            | ``Link.Bit.raw => pure q.args[1]!
-            | _ => pure (mkApp2 (mkConst ``wand) (sum q.args[1]! (mkRawNatLit 31)) (mkRawNatLit (W-32)))
-          lens := some ((lens.map (sum · more)).getD more)
+          if let some k := q.fixed then
+            most := most + k
+            spans := spans.push (mkApp (mkConst ``Link.Span.fixed) (mkRawNatLit k),← mkEqRefl (mkNatLit k))
+            continue
+          let (size,is) ← match q.kind with
+            | ``Link.Bit.raw => pure (q.args[1]!,← mkEqRefl q.args[1]!)
+            | ``Link.Bit.held => match p with
+              | none => pure (mkApp2 (mkConst ``wmul) (mkRawNatLit 32) (← lengthOf q.args[0]!),default)
+              | some p =>
+                let some (_,n,h) := p.lists.find? (·.1 == q.args[0]!) | throwError "a list of unknown length"
+                pure (mkApp2 (mkConst ``wmul) (mkRawNatLit 32) n,← mkAppM ``Link.span_held #[h])
+            | _ =>
+              let size := mkApp2 (mkConst ``wand) (sum q.args[1]! (mkRawNatLit 31)) (mkRawNatLit (W-32))
+              let some p := p | pure (size,default)
+              let some (_,h) := p.small.find? (·.1 == q.args[1]!) | throwError "the length {q.args[1]!} has no bound. Take the bytes with `bytes`"
+              pure (size,← mkAppM ``Link.span_bytes #[q.args[0]!,h])
+          lens := some ((lens.map (sum · size)).getD size)
+          spans := spans.push (mkApp (mkConst ``Link.Span.word) size,is)
         let place := sum (mkRawNatLit most) lens.get!
-        let is ← match p with
-          | none => pure default
-          | some p => do
-            let mut small := mkConst ``True.intro
-            let mut type := mkConst ``True
-            for q in since.reverse do
-              if q.kind == ``Link.Bit.word then continue
-              let len := q.args[1]!
-              let h ← if let (``Link.Bit.part,some n) := (q.kind,q.fixed) then mkDecideProof (← mkAppM ``LE.le #[mkNatLit n,mkNatLit 32]) else do
-                let some (_,h) := p.small.find? (·.1 == len) | throwError "the length {len} has no bound. Take the bytes with `bytes`"
-                pure h
-              let one ← inferType h
-              small := mkApp4 (mkConst ``And.intro) one type h small
-              type := mkAnd one type
-            let bs := partList since
-            let all ← mkExpectedTypeHint small (mkApp (mkConst ``Link.Small) bs)
-            let k := mkRawNatLit since.length
-            pure (mkAppN (mkConst ``Link.placed) #[mkRawNatLit n,k,bs,← mkEqRefl (mkConst ``Bool.true),← mkEqRefl k,all])
+        let is ← if p.isNone then pure default else do
+          let mod (x : Expr) := mkAppM ``HMod.hMod #[x,mkConst ``W]
+          let mut all := mkConst ``True.intro
+          for (q,span,is) in (since.toArray.zip spans).reverse do
+            let is ← if q.held || q.kind == ``Link.Bit.bytes then pure is else mkAppM ``Link.same_size #[is]
+            let same ← mkEq (← mod (mkApp (mkConst ``Link.Bit.size) q.expr)) (← mod (mkApp (mkConst ``Link.Span.size) span))
+            all := mkApp4 (mkConst ``And.intro) same (← inferType all) (← mkExpectedTypeHint is same) all
+          let bs := partList since
+          let list := listOf (mkConst ``Link.Span) (spans.map (·.1)).toList
+          let whole ← mkExpectedTypeHint all (mkApp2 (mkConst ``Link.Spans) bs list)
+          pure (mkAppN (mkConst ``Link.placed) #[mkRawNatLit n,bs,list,whole])
         pure (place,is)
-      let is ← if p.isNone then pure default else if since.isEmpty then
-        mkExpectedTypeHint (← mkEqRefl now) (← mkEq at_ now) else mkExpectedTypeHint is (← mkEq at_ now)
+      let is ← if p.isNone then pure default else do
+        let mod (x : Expr) := mkAppM ``HMod.hMod #[x,mkConst ``W]
+        let is ← if since.isEmpty then mkAppM ``Link.same_size #[← mkExpectedTypeHint (← mkEqRefl now) (← mkEq at_ now)] else pure is
+        mkExpectedTypeHint is (← mkEq (← mod at_) (← mod now))
       let known (ps : List Part) := (ps.takeWhile (·.fixed.isSome)).foldl (fun n q => n + q.fixed.getD 0) n
       let (hs,h) ← heads rest (mkApp2 (mkConst ``Link.total) at_ (partList ps)) (if since.isEmpty then known ps else n)
         (if since.isEmpty then ps.dropWhile (·.fixed.isSome) else since ++ ps)
@@ -615,7 +621,7 @@ private partial def encodedParts (p : Option Proving) (first : Bool) (as : Expr)
   let list := listOf (mkConst ``Link.Item) (all.map itemExpr)
   let len := mkApp2 (mkConst ``List.length [0]) (mkConst ``Link.Item) list
   let start ← mkAppM ``HMul.hMul #[mkNatLit 32,len]
-  let h ← mkExpectedTypeHint h (← mkEq (mkApp2 (mkConst ``Link.heads) list start) (natList hs))
+  let h ← mkExpectedTypeHint h (mkApp3 (mkConst ``Link.Head) list start (natList hs))
   let is ← mkAppM ``Link.encoded_bits #[p.cd,list,h]
   let whole := mkApp (mkConst ``encoded) (listOf type as)
   let eq ← mkCongrArg (mkConst ``encoded) same
@@ -635,7 +641,7 @@ private def layBytes (p : Option Proving) (e : Expr) : MetaM (Option Expr × Lis
   let nil : Laid := ⟨natList [],[],← match p with
     | some p => mkEqRefl (mkApp2 (mkConst ``Link.flat) p.cd (partList []))
     | none => pure default,none⟩
-  let out ← laid p true body nil
+  let out ← laid p body nil
   if out.zeros.isSome then throwError "`Tx.padding` follows bytes of an argument or of a reply, and nothing else"
   let xs := (out.parts.takeWhile (·.words)).map (·.args[0]!)
   let ps := out.parts.dropWhile (·.words)

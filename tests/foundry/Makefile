@@ -1,4 +1,4 @@
-# check   the Solidity export of eleven stateful projects: `tarn build` of the
+# check   the Solidity export of twelve stateful projects: `tarn build` of the
 #         bytes in each, the calls of test/ through what it wrote, and each
 #         JSON ABI against the one that solc gives for the interface. Then a
 #         stateless bundle and the check of its codes.
@@ -7,7 +7,7 @@
 # The root Makefile checks the projects first. Alone, an export builds
 # what is missing.
 TARN := ../../target/release/tarn
-PROJECTS := erc20 errors calls vault deployer factory/factory market flash signed ticks places
+PROJECTS := erc20 errors calls vault deployer factory/factory market flash signed ticks places zones
 
 # A bundle with one satellite. The copy keeps `out/` out of the fixture.
 BUNDLE := ../fixtures/satellite-loop

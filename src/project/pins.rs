@@ -219,7 +219,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Interface",
-        "85b8e3ceb51a515fe6afc4e781b3be3cd4f5d87200fa3cb1fb55fd507bfc2443",
+        "0ee589143c3f07c0819ad195be272c6a8f03c9d91c965fccf852c210d19418ce",
         HashOnly,
     ),
     (
@@ -329,7 +329,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Calls",
-        "56aa561ba276079476aa049df64f1814904a3d4880b894bda433e9fa3c61a6ca",
+        "1effecc6979fdf668a878c92a0753051ae731604e7d5bcfb6eae900ab13bb20f",
         Statement,
     ),
     (
@@ -399,7 +399,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Reader",
-        "4a8fbefee7a6e8648afb5e9e99fabd45a751d99fcec2a8bb581c64c5de257e9f",
+        "7e79ba4fb651253e96f8d9a048566b3f1a38c52556d41afa78806add4bb56a26",
         HashOnly,
     ),
     (

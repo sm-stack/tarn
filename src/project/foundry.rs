@@ -84,10 +84,10 @@ impl Interface {
     }
 
     /// Declare the struct of `param`, once, after those of its members. `name`
-    /// ends in `[]` for an array of them. The caller has compared structs that
+    /// ends in `[]` or `[2]` for an array of them. The caller has compared structs that
     /// have one name.
     fn declare(&mut self, name: &str, param: &Value) -> Result<()> {
-        let head = format!("    struct {} {{ ", name.trim_end_matches("[]"));
+        let head = format!("    struct {} {{ ", name.split('[').next().unwrap_or(name));
         if self.structs.contains(&head) {
             return Ok(());
         }

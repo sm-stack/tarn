@@ -2193,8 +2193,8 @@ A part is tested when it is read. That the whole head of a struct and the heads
 of all elements of an array are there is tested first, and what the method never
 reads may be anything. As for every argument an offset has to be a multiple of
 32. An index past the end reverts with no data. `string`, arrays of fixed length
-and arrays of arrays have no type here, and `event!`, `error!` and `interface!`
-take no struct with such a member.
+and arrays of arrays have no type here, and `error!` takes no struct with such a
+member. [`event!` and `interface!`](#bytes-and-arrays-of-an-event-or-a-call) do.
 [tests/places](../tests/places/README.md) is a whole contract.
 
 #### A method that reads its calldata itself
@@ -2241,6 +2241,11 @@ def extSloads (slots : CallArray Bytes32) : Tx (List Nat) := tarn_do
   returnBytes (encoded [.ofWords out])
 ```
 
+- A struct with a tail is `.ofStruct [.word a, .ofBytes bs]`, and an array of two
+  such structs `.ofArray 2 [.ofStruct [..], .ofStruct [..]]`. They nest as the
+  types do. A struct of words is no tail: write its members as `.word`s. An array
+  of elements without tails that the calldata has is `.ofItems n bs`, with the
+  bytes of all `n` elements.
 - `data.bytes` reverts for a length of 2^64 or more. `data.slice i n` is a part,
   and `data.wordAt i` a word. Both revert where they reach past the end.
 - `hashBytes bs` is the hash of just these bytes, `logBytes topics bs` a log and
@@ -2281,9 +2286,13 @@ def extSloads (slots : CallArray Bytes32) : Tx (List Nat) := tarn_do
   second and a loop for that, as `both` in
   [tests/lists](../tests/lists/README.md).
 - `.ofBytes (wordsBytes out)` returns the list as `bytes` where `.ofWords out`
-  returns it as an array. In `encoded` it is the last tail, and each turn has to
-  add one word. Count the words in a variable where that does not hold, and
-  return `wordsBytes [32, count.val] ++ wordsBytes out`.
+  returns it as an array. In `encoded` words come before the list, other tails
+  can follow it, and each turn has to add one word. Count the words in a variable
+  where that does not hold, and return
+  `wordsBytes [32, count.val] ++ wordsBytes out`.
+- An array whose length is not known and whose elements have tails is a list of
+  words too: a loop for the place of each element, and a second one that goes on
+  with the elements, as `batch` in [tests/zones](../tests/zones/README.md).
 
 Bytes are joined with `++`, and a piece can be shorter than a word. `bytesOf n x`
 is the last `n` bytes of a word, here the two that EIP-712 puts first:
@@ -2308,8 +2317,10 @@ def execute (to : Address) (data : CallBytes) : Tx (List Nat) := do
 
 #### Bytes and arrays of an event or a call
 
-`event!` and `interface!` take a `CallBytes` and a `CallArray` of `Address`,
-`U256` or `Bytes32`, any number of them and anywhere among the words:
+`event!` and `interface!` take a `CallBytes`, a `CallArray` of `Address`, `U256`,
+`Bytes32` or of an `abi_struct!` of words, and an `abi_struct!` that has one of
+these or such a struct as a member. There can be any number of them, anywhere
+among the words:
 
 ```lean
 event! SafeSetup (indexed initiator : Address) (owners : CallArray Address) (threshold : U256)
@@ -2322,9 +2333,22 @@ interface! ISignatureValidator {
 
 - They are arguments of the method that logs or calls, and are copied from the
   calldata. A list that a loop wrote goes through `logBytes` or `call`.
-- An address in an array that is none reverts with no data, as in Solidity.
-  Each is read before the copy, in a loop. A `Query` has no loops, so a `view`
-  method takes no array of addresses.
+- A `CallArray Item` is a `Places Item.abi` in Lean, as the method that sends it has
+  it, and a struct with a tail is an `Order`:
+
+  ```lean
+  interface! IZone {
+    "authorizeOrder((address,(address,uint256)[],bytes))(bytes4)" (order : Order) : Bytes4
+  }
+
+  let answer ← IZone.authorizeOrder zone order
+  ```
+
+- An address or a narrow number that is none reverts with no data, as in
+  Solidity. Those of an array are read before the copy, in a loop. A `Query` has no
+  loops, so a `view` method takes no array with one.
+- An array of elements with tails, as `Order[]`, has no form. Write it as said
+  [above](#bytes-and-arrays-that-a-method-writes).
 - `Bytes4` is a `Bytes32` in Lean, with zeros behind the first four bytes. A
   value or an answer with anything else there reverts with no data. It is a name
   of these declarations alone: elsewhere `Bytes4` is `Tarn.Surface.Bytes4`, another
@@ -2332,7 +2356,8 @@ interface! ISignatureValidator {
 - None of them can be `indexed`, and an `error!` takes none.
 - An answer is one word. One that is `bytes` or an array has no form.
 
-[tests/encode](../tests/encode/README.md) has the events and calls of a Safe.
+[tests/encode](../tests/encode/README.md) has the events and calls of a Safe, and
+[tests/zones](../tests/zones/README.md) those with structs and lists in each other.
 
 [tests/dynamic](../tests/dynamic/README.md) has more of these, `getOwners` of a
 Safe among them, and what they cost beside Solidity.

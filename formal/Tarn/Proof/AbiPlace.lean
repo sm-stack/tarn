@@ -213,7 +213,7 @@ private theorem write_at : ∀ {cs vs off h t}, (∀ c ∈ cs, Good c) → write
 /-! ### What `Place` knows of a type -/
 
 mutual
-private theorem dynamic_eq : ∀ {t c}, codec t = some c → Tarn.Tx.dynamic t = c.dynamic
+theorem dynamic_eq : ∀ {t c}, codec t = some c → Tarn.Tx.dynamic t = c.dynamic
   | .uint n,c,e | .int n,c,e | .fixedBytes n,c,e => by
     simp only [codec,Option.ite_none_right_eq_some,Option.some.injEq] at e
     rw [← e.2]; rfl
@@ -234,7 +234,7 @@ private theorem dynamic_eq : ∀ {t c}, codec t = some c → Tarn.Tx.dynamic t =
     obtain ⟨_,cs,h,rfl⟩ := e
     rw [Tarn.Tx.dynamic,any_eq h]; rfl
 
-private theorem any_eq : ∀ {ts cs}, codecs ts = some cs → Tarn.Tx.dynamic.any ts = cs.any Codec.dynamic
+theorem any_eq : ∀ {ts cs}, codecs ts = some cs → Tarn.Tx.dynamic.any ts = cs.any Codec.dynamic
   | [],cs,e => by cases e; rfl
   | t::ts,cs,e => by
     simp only [codecs,bind,pure,Option.bind_eq_some_iff,Option.some.injEq] at e
