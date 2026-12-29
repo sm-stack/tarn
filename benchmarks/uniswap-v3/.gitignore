@@ -4,6 +4,7 @@ forge-cache/
 cache/
 out/
 formal/Witness.lean
+formal/Witness/
 formal/Witness.hex
 
 # Fetched, patched and built by `make fetch` and `make reference`

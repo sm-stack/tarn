@@ -270,8 +270,12 @@ theorem of such a bundle is in `Bundled/Theorem.lean`. `Bundled/Constructor.lean
 and `Statements.lean` states `tx_deploys` of it. `Bundled.lean` imports both and
 has nothing else, so that each is replayed by itself. The Lake package in `formal/` supplies
 `Main.lean` and `Statements.lean`. Reserve `Witness.lean`, `Witness.hex` and
-`Creation.lean` for generation, and `Bundled.lean` with `Bundled/` where the contract
-is split. With `namespace = "Safe"` they are
+`Creation.lean` for generation, `Bundled.lean` with `Bundled/` where the contract
+is split, and `Witness/` where the code has 8 KB or more: there `parts.rs` puts the
+witness (`Code.lean`) and the checks of `tx_segments` in modules of 300 theorems
+(`Part1.lean` and on), and `Witness.lean` only imports the last. `TARN_PARTS=0,3`
+does so in a test for any size, with three theorems each. With
+`namespace = "Safe"` they are
 `Safe/Witness.lean` and `Safe/Creation.lean`, so that one module can import
 the witnesses of several projects.
 `tarn init --tx <dir>` writes such a project with a Foundry test, whose output

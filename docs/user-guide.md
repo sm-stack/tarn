@@ -1289,7 +1289,10 @@ the proof of the frames that the manifest asks for.
 
 If a build swaps, run `LEAN_NUM_THREADS=1 tarn build -j 1`. `--opt-jobs N` bounds
 the layout searches, which take the CPUs up to eight. A stateful project has no
-`-j` and no `--trial-memory`, and `LEAN_NUM_THREADS` bounds its proofs. If memory still runs out, change
+`-j` and no `--trial-memory`, and `LEAN_NUM_THREADS` bounds its proofs. The proof of
+a stateful contract of 8 KB or more goes over several modules by itself, so that no
+Lean process keeps all of it: `tarn build` writes them as `formal/Witness/`, and
+`formal/Statements.lean` stays as it is. If memory still runs out, change
 the shape of the source:
 
 - **Do not unroll a large loop in the source.** A `for` is proved once for all its

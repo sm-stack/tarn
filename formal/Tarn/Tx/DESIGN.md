@@ -1883,17 +1883,37 @@ claim. A module that imports that one runs the same line and goes on, since
 `tx_segments` makes no declaration that is there already (`Resume`). `Statements`
 is the last, has the line without the option and states the claim.
 
-This is internal to the library and its tests. An author of a contract writes no
-such module and no `tarn.checks`: how a proof is divided is no part of a source.
-That `tarn build` writes the modules and chooses where each ends is still to be
-done, and until then a contract whose proof needs them has no support.
+An author of a contract writes no such module and no `tarn.checks`: how a proof is
+divided is no part of a source. `tarn build` writes the modules
+([parts.rs](../../../src/project/parts.rs)) for a code of 8 KB or more:
+
+- `Witness/Code.lean` has what is in `Witness.lean` otherwise.
+- `Witness/Part1.lean` and on have the line `tx_segments` of Statements under
+  `tarn.checks 300`, each over the one before it. Each is written and compiled in
+  turn. `Resume` says at the end of a module whether more than the claim is left,
+  and the first with no more is the last.
+- `Witness.lean` imports the last one and has nothing else. So `Statements`, a Spec
+  and every other module import `Witness` as ever.
+
+Where Statements has that line in another namespace or under an option, the build
+says so and the proof stays in one module.
+
+This bounds what a Lean process keeps from one check to the next, and no single
+check. In the proof of [benchmarks/safe](../../../benchmarks/safe/README.md) a process
+has 1.5 GB when it starts, 2.6 GB after the first 15 checks and 3.1 GB at the end of
+one module. The largest check of all takes 1.8 GB by itself, so there the peak is
+that check's, 3.4 GB in one module and in three. It is a loop with its whole body: a
+loop is one step of a block, which no part divides yet.
 
 A declaration of an earlier module is not trusted for its name. Each use states
 what it needs, so one of another type or value is refused
 ([tests/join](../../../tests/join/Resumed.lean)). Each module finds the
 entry and its parts again, a fixed cost, but not those of a block that is there.
-An audit compiles these modules anew, with `Statements`, and
-[replays each](#replay-in-an-audit) by itself.
+An audit takes a part only with the very text that a build writes for the line of
+Statements: one with an axiom, another theorem, other code or another import is
+refused before Lean reads it, and so is a part that is missing or one too many. It
+keeps their objects as it does that of `Statements` and [replays
+each](#replay-in-an-audit) by itself.
 
 #### Replay in an audit
 

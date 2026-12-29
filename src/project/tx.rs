@@ -348,7 +348,7 @@ fn optimized(command: &mut Command, strict: bool) -> Result<Vec<u8>> {
 /// An error of the proof of a code that shares parts, and the build to try.
 fn shared(e: Box<dyn std::error::Error>, sites: bool) -> Box<dyn std::error::Error> {
     let said = e.to_string();
-    if !sites || e.is::<diag::Failure>() || !said.contains("Statements.lean") { return e; }
+    if !sites || e.is::<diag::Failure>() || !["Statements.lean", "Witness/Part"].iter().any(|file| said.contains(file)) { return e; }
     format!("{said}\nThe code has shared parts (opt = \"size\", max_regress, or a code that was over the EIP-170 limit). If its own proof fails and not yours, 'tarn build --opt gas' without max_regress makes a code without them, if it is within the limit.").into()
 }
 
@@ -367,7 +367,7 @@ const EXPORTED: &str = ".lake/exported";
 pub(super) fn kept(namespace: Option<&str>, roots: &[&str]) -> Result<Vec<String>> {
     let within = |name: &str| namespace.map_or(name.to_owned(), |space| format!("{space}.{name}"));
     let own = imports::Own::read()?;
-    let kept = [vec!["Statements".to_owned(), within("Witness"), within("Creation")], own.under(&within("Bundled"))].concat();
+    let kept = [vec!["Statements".to_owned(), within("Creation")], own.under(&within("Witness")), own.under(&within("Bundled"))].concat();
     if own.reaches(roots, &kept) {
         return Ok(vec![]);
     }
@@ -585,10 +585,9 @@ impl TxProject {
             key.add(layout::LOCK);
             key.add(lock);
         }
-        let made = ["Witness", "Creation"].map(|name| Path::new(".").join(audit::module_path(&self.module(name))));
-        let bundled = Path::new(".").join(audit::module_path(&self.module("Bundled")));
+        let made = ["Witness", "Creation", "Bundled"].map(|name| Path::new(".").join(audit::module_path(&self.module(name))));
         for path in imports::Own::read()?.reached(&["Main", "Statements"]).into_values() {
-            if !made.contains(path) && *path != bundled && !path.starts_with(bundled.with_extension("")) {
+            if !made.iter().any(|file| path == file || path.starts_with(file.with_extension(""))) {
                 key.file(path)?;
             }
         }
@@ -670,7 +669,7 @@ impl TxProject {
         let creation = self.creation(&bytes)?;
         let (code, tail) = self.parts(&bytes)?;
         let files = [self.module("Witness"), self.module("Creation")];
-        let claim = audit::Claim { code, embedded: &tail, immutables: self.immutables, creation: creation.as_ref(), files: &files, bundle: None, export: false };
+        let claim = audit::Claim { code, embedded: &tail, immutables: self.immutables, creation: creation.as_ref(), files: &files, parts: None, bundle: None, export: false };
         ethlib::audit(&sources, target, invariant, &self.name, &self.entry, &claim, &report)
     }
 
@@ -696,9 +695,17 @@ impl TxProject {
     /// runtime and, with a constructor, the creation code before arguments.
     fn prove(&self, supplied: Option<Vec<u8>>, fresh: bool, export: bool) -> Result<(String, Vec<u8>, Option<Vec<u8>>)> {
         let created = self.constructor.is_some() && !Path::new("../out/Creation.hex").exists();
-        if created || !Path::new("../out/Witness.hex").exists() {
+        let absent = created || !Path::new("../out/Witness.hex").exists();
+        if absent {
             audit::tx_main(&self.entry, self.raw_entry, fresh)?;
             self.build(self.asked(&Default::default()))?;
+        }
+        let parts = parts::Parts::of(&self.module("Witness"), &self.inside("Witness", "Verified"), &self.entry)?;
+        if let Some(parts) = parts.as_ref().filter(|_| absent && fresh) {
+            // An audit takes them as they are. Of objects that came with the
+            // project none may be there when Lean compiles against them.
+            objects::clear(Path::new("."), &[])?;
+            parts.make()?;
         }
         let bytes = audit::input("../out/Witness.hex")?;
         self.sized(&bytes)?;
@@ -711,7 +718,7 @@ impl TxProject {
         let (code, tail) = self.parts(&bytes)?;
         let files = [self.module("Witness"), self.module("Creation")];
         let bundle = self.bundle()?;
-        let claim = audit::Claim { code, embedded: &tail, immutables: self.immutables, creation: creation.as_ref(), files: &files, bundle: bundle.as_ref(), export };
+        let claim = audit::Claim { code, embedded: &tail, immutables: self.immutables, creation: creation.as_ref(), files: &files, parts: parts.as_ref(), bundle: bundle.as_ref(), export };
         let report = audit::tx(&self.entry, self.raw_entry, claim, fresh)?;
         let init = creation.map(|c| [&c.prologue[..], &bytes].concat());
         Ok((report, bytes, init))
@@ -850,6 +857,7 @@ impl TxProject {
             .replace("@NAMESPACE@", &self.inside("Witness", "Verified"));
         write_changed(".lake/TxExport.lean", &script)?;
         facets::remove(&self.module("Bundled"))?;
+        parts::remove(&self.module("Witness"))?;
         let (trace, size) = self.within(asked, |asked| self.lay_out(asked, &weights))?;
         write_new("../out/Witness.trace", &trace)?;
         if self.deposit(size) > facets::limit() && !self.allow_oversize {
@@ -867,7 +875,8 @@ impl TxProject {
             return Err(e);
         }
         let tail = fs::read_to_string("../out/Embedded.hex")?;
-        self.install("Witness", "../out/Witness.lean")?;
+        let code = audit::input("../out/Witness.hex")?.len();
+        parts::Parts::install(&self.module("Witness"), &self.inside("Witness", "Verified"), &self.entry, &fs::read_to_string("../out/Witness.lean")?, code)?;
         if tail.is_empty() {
             fs::remove_file("../out/Embedded.hex")?;
         } else {
@@ -1313,7 +1322,7 @@ mod tests {
             assert_eq!(profile[key].as_str(), Some(value));
         }
         let ignored = fs::read_to_string(dir.join(".gitignore")).unwrap();
-        for line in ["formal/.lake/", "formal/Witness.lean", "formal/Witness.hex", "formal/Creation.lean", "out/", "forge-out/", "forge-cache/"] {
+        for line in ["formal/.lake/", "formal/Witness.lean", "formal/Witness/", "formal/Witness.hex", "formal/Creation.lean", "out/", "forge-out/", "forge-cache/"] {
             assert!(ignored.lines().any(|l| l == line), "{line}");
         }
         // The names are those that an export gives its files.

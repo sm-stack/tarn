@@ -33,7 +33,7 @@ RUNS := 200 625 800
 
 check:
 	$(TARN) build
-	grep -q '^def asks' formal/Witness.lean
+	grep -q '^def asks' out/Witness.lean
 	cd formal && lake build +Spec
 
 fetch:
