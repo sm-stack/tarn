@@ -865,14 +865,15 @@ private def sitesOf (file : String) : IO (Except String (List (Nat × Nat))) := 
 -- certificate is of the entry that `tidied` gives, as the graph is. One with
 -- methods has its blocks as well, and another is a block.
 -- `more` is what else the witness defines.
-def emitEntry (graphName file : String) (a : Entry) (image := 0) (ns := "Verified") (more := "") : IO Unit := do
+def emitEntry (graphName file : String) (a : Entry) (image := 0) (ns := "Verified") (more := "")
+    (under : List Nat := []) : IO Unit := do
   let path := "../out/" ++ file
   let rew := path ++ ".rewrite"
   let graph ← IO.FS.readFile (if ← System.FilePath.pathExists rew then rew else "../out/" ++ graphName ++ ".graph")
   let ir ← IO.FS.readFile (path ++ ".ir")
   let facts ← IO.FS.readFile (path ++ ".facts")
   let source := (← IO.FS.readFile ("../out/" ++ graphName ++ ".graph")).splitOn "\n"
-  let (a,skipped) := a.tidied
+  let (a,skipped) := a.tidied under
   if let some why := skipped then IO.println s!"  {why}"
   -- What `fuse` alone left out still has a node.
   let gone := (a.nodes.zip source).zipIdx.filterMap fun ((n,line),i) =>
@@ -891,7 +892,8 @@ def emitEntry (graphName file : String) (a : Entry) (image := 0) (ns := "Verifie
     else IO.ofExcept ((blocksOf a w code l).elim (.error invalid) .ok)
   let runtime := (← IO.FS.readFile (path ++ ".lean")).replace "Verified" ns
   let runtime := if blocks.isEmpty then runtime else runtime.replace "import Tarn.Tx.Flow\n" s!"import Tarn.Tx.Cfg\n{if more.isEmpty then "" else "import Tarn.Tx.Asking\n"}"
-  IO.FS.writeFile (path ++ ".lean") (runtime ++ "open Tarn.Tx.DAG\n" ++ render ns code "" w d (image := image) (sites := sites) (blocks := blocks) (more := more))
+  IO.FS.writeFile (path ++ ".lean") (runtime ++ "open Tarn.Tx.DAG\n" ++ render ns code "" w d (image := image) (sites := sites) (blocks := blocks)
+    (more := more ++ if under.isEmpty then "" else s!"def under : List Nat := {under}\n"))
 
 /-! ### An entry with a region
 
@@ -1090,7 +1092,7 @@ def emitRegion (file : String) (made : Sharing.Made) (image := 0) (ns := "Verifi
   let sites := sites.filter fun (pc,_) => named.contains pc || (opcode code pc).any (·.1 == EVM.ofStock .jump)
   let r := made.regions
   let runtime := (← read ".lean").replace "Verified" ns |>.replace "import Tarn.Tx.Flow\n" s!"import Tarn.Tx.Sharing\n{if more.isEmpty then "" else "import Tarn.Tx.Asking\n"}"
-  let regions := s!"def regions : Sharing.Regions := \{joins := {r.joins}, forms := {r.forms}, sites := ⟨{r.sites.starts},{r.sites.steps}⟩, rets := {rets}, more := {Gen.list (extra.map Gen.node)}}\n"
+  let regions := s!"def regions : Sharing.Regions := \{joins := {r.joins}, forms := {r.forms}{if r.under.isEmpty then "" else s!", under := {r.under}"}, sites := ⟨{r.sites.starts},{r.sites.steps}⟩, rets := {rets}, more := {Gen.list (extra.map Gen.node)}}\n"
   IO.FS.writeFile (path ++ ".lean") (runtime ++ "open Tarn.Tx.DAG\n" ++
     render ns code "" w d (image := image) (sites := sites) (blocks := blocks) (more := more ++ regions))
 

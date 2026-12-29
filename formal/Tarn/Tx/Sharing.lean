@@ -798,6 +798,8 @@ def follow_ (a b : Entry) (orig : Array (Option Nat) := #[]) (base : Option Nat 
 structure Regions where
   joins : List Nat
   forms : List Nat
+  /-- Where its buffers start at least, in their order. -/
+  under : List Nat := []
   sites : Sites
   rets : List Nat := []
   more : Nodes := []
@@ -822,17 +824,14 @@ private def retold (r : Tidying.Result) (lines : Array String) : Except String (
   let before := r.follows old
   if lines.isEmpty then return #[] else r.lines.mapM fun
     | none => return ""
-    | some j => do
-      let "effect"::op::prev::xs := old.getD j [] | throw s!"line {j} is no effect"
-      let xs := xs.map fun x => ((x.toNat?.bind fun x => r.moved.getD x none).map toString).getD "?"
-      return " ".intercalate ("effect"::op::before prev::xs)
+    | some j => r.tell old before (fun x => pure (((x.toNat?.bind fun x => r.moved.getD x none).map toString).getD "?")) j
 
 /-- The entries for a region that is known. Without `lines` they have no text. -/
 def make (a : Entry) (lines : Array String) (r : Regions) (tidied : Option Tidying.Result := none) : Except String Made := do
   let j ← rejoined a lines r.joins
   let t ← match tidied with
     | some t => pure t
-    | none => Tidying.find ((j.map (·.entry)).getD a) r.forms
+    | none => Tidying.find ((j.map (·.entry)).getD a) r.forms r.under
   return ⟨r,j,t,← split t.entry (← retold t ((j.map (·.lines)).getD lines)) r.sites⟩
 
 /-- The entry of a region with the numbers that the code gives. -/
@@ -874,13 +873,13 @@ def every (a : Entry) : List Nat := match treeOf a with
   | .error _ => []
 
 /-- A region for the entry, or none. `lines` is the text of `a`. -/
-partial def find (a : Entry) (lines : Array String) : Except String (Option Made) := do
+partial def find (a : Entry) (lines : Array String) (under : List Nat := []) : Except String (Option Made) := do
   let rec go (joins forms : List Nat) : Nat → Except String (Option Made)
     | 0 => throw "no region that stays"
     | n+1 => do
       let j ← rejoined a lines joins
       let e := (j.map (·.entry)).getD a
-      let r ← Tidying.find e forms
+      let r ← Tidying.find e forms under
       let t ← treeOf r.entry
       let some s := choose r.entry.nodes.toArray t | return none
       -- Only the `branch`es in the region are wanted.
@@ -900,7 +899,7 @@ partial def find (a : Entry) (lines : Array String) : Except String (Option Made
       let near := Tidying.near r.entry.nodes (fenced s t).2 []
       let wide := ((Tidying.calls e.body).zip near).filterMap fun (x,ok) => if ok || forms.contains x then none else some x
       if !wide.isEmpty then return ← go joins (forms ++ wide.eraseDups) n
-      return some (← make a lines {joins, forms, sites := s} (some r))
+      return some (← make a lines {joins, forms, under, sites := s} (some r))
   go (every a) [] 8
 where
   all : Tree → List Nat
