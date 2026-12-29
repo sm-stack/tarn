@@ -120,6 +120,12 @@ listed under WARNING with its place and the constant that led to it. That
 includes this library's own unpinned modules, such as Frame. An axiom or
 opaque constant in the statement is named wherever it comes from.
 
+`definitions` stands before `closure`, with the text of the few definitions that carry
+the meaning of a claim: those of `Claims` and, by name, `Runs`, `Run.wp`,
+`Resolved`, `Preserves`, `Leaves`, `Locked` and `Reentered`. It has only those that
+the closure reaches in a file with the pinned hash, so a definition of the same
+name in a project or an edited file is never shown as the library's.
+
 `axioms` enters every proof under the theorem and does not take the list that
 an object file carries for `#print axioms`. What is not allowed is an error
 and not a warning. The allowed set decides, since Lean 4.36 mints an axiom of
