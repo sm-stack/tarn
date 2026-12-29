@@ -32,6 +32,10 @@
 #         a pull request that does not touch the benchmark.
 # check-safe  the build and the proofs of benchmarks/safe, some 22 minutes. Of
 #         CI only the nightly and the release run it.
+# check-seaport  the build and the proofs of benchmarks/seaport, some 22 minutes.
+#         Of CI only the nightly and the release run it.
+# audit-seaport  the same, its audit and the claims of its Spec, some two hours.
+#         The nightly calls `make audit` there.
 # check-univ3, check-univ3-code, check-univ3-proof  the same three for
 #         benchmarks/uniswap-v3. They need no network: its `make compare`
 #         fetches the original.
@@ -116,7 +120,7 @@ RERUN_JOBS ?= 4
 export LEAN_NUM_THREADS ?= 2
 
 .PHONY: test-units test-project test-project-a test-project-b test-programs prepare-queue check-queue check-shard-tx-a check-shard-tx-b \
-  check-shard-stateless check-shard-fixtures check-shards list-shards check-tx-gas check-morpho-code check-morpho-proof check-safe \
+  check-shard-stateless check-shard-fixtures check-shards list-shards check-tx-gas check-morpho-code check-morpho-proof check-safe check-seaport audit-seaport \
   check-univ3-code check-univ3-proof check-solady check-desk
 .PHONY: build test check-tx check-smoke check-abi check-tutorial check-bridge check-ethlib check-ethlib-glamsterdam check-ethlib-shared check-ethlib-mutants check-ethlib-morpho check-ethlib-morpho-glamsterdam check-morpho check-univ3 lean opcodes prepare rules check rerun $(addprefix check@,$(ALL) $(GOALS)) $(addprefix rerun@,$(ALL))
 
@@ -310,6 +314,12 @@ check-morpho-proof:
 
 check-safe: build lean
 	$(MAKE) -C benchmarks/safe check
+
+check-seaport: build lean
+	$(MAKE) -C benchmarks/seaport check
+
+audit-seaport: build lean
+	$(MAKE) -C benchmarks/seaport audit
 
 check-desk: build lean
 	$(MAKE) -C tests/desk check
