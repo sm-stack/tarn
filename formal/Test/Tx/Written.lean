@@ -1,7 +1,7 @@
 /- Sources that write bytes in a way that no buffer has a rule for: each is
    refused where it is read, with the reason. The loop whose count nothing
    bounds is refused by the search (Test/Tx/Buffer). What compiles is in
-   tests/dynamic, tests/pieces, tests/stacked and tests/pair. -/
+   tests/dynamic, tests/pieces, tests/stacked, tests/pair and tests/lists. -/
 import Tarn.Tx.Dispatch
 
 namespace Test.Tx.Written
@@ -118,7 +118,7 @@ def store (slots : CallArray Bytes32) : Tx (List Nat) := tarn_do
     out := out ++ [s.val]
   returnBytes (encoded [.ofWords out])
 /--
-error: while a loop writes a list, and until the list is handed over for the last time, a method can read, check, choose, hash, log, call and end. It writes no storage, reads no word of a reply, and no other loop starts
+error: while a loop writes a list, and until the list is handed over for the last time, a method can read, check, choose, loop, hash, log, call and end. It writes no storage, reads no word of a reply, and no two of its paths meet
 -/
 #guard_msgs in tx_dispatch stores [store]
 
@@ -132,7 +132,7 @@ def word_ (slots : CallArray Bytes32) (to : Address) : Tx Unit := do
     out := out ++ [(← replyWord r.2 0).val, i]
   logBytes [1] (wordsBytes out)
 /--
-error: while a loop writes a list, and until the list is handed over for the last time, a method can read, check, choose, hash, log, call and end. It writes no storage, reads no word of a reply, and no other loop starts
+error: while a loop writes a list, and until the list is handed over for the last time, a method can read, check, choose, loop, hash, log, call and end. It writes no storage, reads no word of a reply, and no two of its paths meet
 -/
 #guard_msgs in tx_dispatch words_ [word_]
 
@@ -274,22 +274,71 @@ error: a list was handed over with other bytes behind it before. Those lie there
 -/
 #guard_msgs in tx_dispatch lesses [less]
 
--- A list in each turn of another loop.
-@[external "inner(bytes32[])()"]
-def inner (slots : CallArray Bytes32) : Tx Unit := do
-  Core.req (decide (slots.len < 2^59)) []
-  let mut sum : U256 := 0
+-- A loop in the turn adds to the list that is handed over last.
+@[external "lower(bytes32[])()"]
+def lower (slots : CallArray Bytes32) : Tx Unit := tarn_do
+  let mut out : List Nat := []
+  let mut other : List Nat := []
   for i in [0:slots.len] do
-    let mut out : List Nat := []
+    out := out ++ [i]
+    for j in [0:slots.len] do
+      other := other ++ [(← slots.item j).val]
+  logBytes [1] (wordsBytes out)
+  logBytes [2] (wordsBytes other)
+/--
+error: of two lists that a loop writes the one that is handed over last lies under the other. A turn only adds words to it: it neither starts it again nor hands it over
+-/
+#guard_msgs in tx_dispatch lowers [lower]
+
+-- A list in a turn that writes a list, itself in a turn that writes a list.
+@[external "third(bytes32[])()"]
+def third (slots : CallArray Bytes32) : Tx Unit := tarn_do
+  let mut out : List Nat := []
+  for i in [0:slots.len] do
+    let mut mid : List Nat := []
+    for j in [0:slots.len] do
+      let mut own : List Nat := []
+      for k in [0:slots.len] do
+        own := own ++ [(← slots.item k).val, i, j]
+      mid := mid ++ [← hashBytes (wordsBytes own)]
+    out := out ++ [← hashBytes (wordsBytes mid)]
+  logBytes [1] (wordsBytes out)
+/-- error: a loop writes a list while two others lie open -/
+#guard_msgs in tx_dispatch thirds [third]
+
+-- Two lists of a turn while the list of all turns lies open.
+@[external "twoOn(bytes32[])()"]
+def twoOn (slots : CallArray Bytes32) : Tx Unit := tarn_do
+  let mut out : List Nat := []
+  for i in [0:slots.len] do
+    let mut a : List Nat := []
+    let mut b : List Nat := []
     for j in [0:slots.len] do
       let s ← slots.item j
-      out := out ++ [s.val, i]
-    let h ← hashBytes (wordsBytes out)
-    sum := Word256.ofNat (wadd sum.val h)
-  logBytes [1] (wordsBytes [sum.val])
+      a := a ++ [s.val]
+      b := b ++ [i, j]
+    out := out ++ [← hashBytes (wordsBytes a), ← hashBytes (wordsBytes b)]
+  logBytes [1] (wordsBytes out)
+/-- error: a loop that writes two lists starts while another list lies open -/
+#guard_msgs in tx_dispatch twoOns [twoOn]
+
+-- Paths meet while the list lies open and another loop is to come.
+set_option tarn.joins 0 in
+@[external "meets(bytes32[])()"]
+def meets (slots : CallArray Bytes32) : Tx Unit := tarn_do
+  let mut out : List Nat := []
+  let mut sum : U256 := 0
+  for i in [0:slots.len] do
+    out := out ++ [(← slots.item i).val]
+  for i in [0:slots.len] do
+    if i = 3 then sum := 1
+    out := out ++ [i, sum.val]
+  logBytes [1] (wordsBytes out)
+  if sum = 1 then sstore 1 1 else sstore 2 1
+  sstore 3 sum.val
 /--
-error: a loop that writes a list is in no other loop
+error: no rule for a second loop between one that writes a list and a place where paths meet. Hand the list over before it
 -/
-#guard_msgs in tx_dispatch inners [inner]
+#guard_msgs in set_option tarn.joins 0 in tx_dispatch meetings [meets]
 
 end Test.Tx.Written

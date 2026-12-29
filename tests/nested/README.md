@@ -21,9 +21,9 @@ loop carries a word that says whether a turn leaves, and the check of a turn
 that does goes on where the test of the loop leads after the last one. The code
 has no such word. It jumps there. The rule is the same at any depth.
 
-Two forms are refused where they are read, each with its message in
-[Test/Tx/Nested](../../formal/Test/Tx/Nested.lean): a loop in the turn of one that
-writes a list, and a `return` in a turn.
+A `return` in a turn is refused where it is read, with its message in
+[Test/Tx/Nested](../../formal/Test/Tx/Nested.lean). A loop in the turn of one that
+writes a list is in [tests/lists](../lists/README.md).
 
 [Statements.lean](formal/Statements.lean) proves the runtime for calldata of any
 length and any storage. It says nothing of gas, and the slots of a mapping are

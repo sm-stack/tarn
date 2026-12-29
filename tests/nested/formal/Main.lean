@@ -3,8 +3,8 @@
    of a price oracle: for each age asked for, a binary search over checkpoints
    in storage. Nothing here is what a contract would be for.
 
-   Not here: a loop inside one that writes a list, and a `return` from a
-   loop. The reader refuses both. -/
+   Not here: a loop inside one that writes a list, which tests/lists has, and a
+   `return` from a loop, which the reader refuses. -/
 import Tarn.Tx.Dispatch
 
 open Tarn hiding dispatch

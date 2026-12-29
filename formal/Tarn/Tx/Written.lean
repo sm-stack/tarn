@@ -16,6 +16,8 @@ def DAG.listed (_ : Nat) : List Nat := []
 def DAG.heaped : List Nat := []
 /-- The second of two lists that a loop writes. -/
 def DAG.second (_ : List Nat) : List Nat := []
+/-- The list of a loop that runs while another list lies open. -/
+def DAG.upon (_ : List Nat) : List Nat := []
 
 /-- The first `n` bytes of the reply `d`, where a source took the length of
     all of it as `n`. -/
@@ -586,30 +588,70 @@ theorem Leads.anew [Carried τ] {ws bs : List Nat} {us : Nat → List Nat} {next
     (h : Leads ws bs us next k) (a : τ) (z : Nat) (xs : List Nat) (s : Own) {l : List Nat} (is : l = xs) :
     next (a,l) s = k (z :: Carried.words a) (pushed [] xs) us s := by rw [is]; exact h.2 a z xs s
 
-theorem heaped [Carried τ] (cd : TxCall) (s : Own) (n : Nat) (init : τ) (z : Nat)
+/-- What the end of a turn leads to does not depend on what the list is. -/
+theorem Leads.move [Carried τ] {ws bs vs cs : List Nat} {us : Nat → List Nat} {next : τ × List Nat → Own → Run} {k : Grows}
+    (h : Leads ws bs us next k) (is : cs = wordsBytes vs) : Leads vs cs us next k :=
+  ⟨fun a z xs s => by rw [is,pushed_eq,h.2,show ([] : List Nat) = wordsBytes [] from rfl,pushed_eq]; rfl,h.2⟩
+
+theorem pushed_on {ws bs l : List Nat} (xs : List Nat) (is : bs = wordsBytes ws) (h : l = ws ++ xs) : pushed bs xs = wordsBytes l := by
+  rw [is,h,pushed_eq]
+
+/-- A loop that goes on with list `l`, over regions `us` that it leaves alone. -/
+theorem continued [Carried τ] (cd : TxCall) (s : Own) (n : Nat) (init : τ) (z : Nat)
     (turn : Nat → τ × List Nat → (τ × List Nat → Own → Run) → (τ × List Nat → Own → Run) → Entry) (rest : τ × List Nat → Entry)
-    {B : Nat → List Nat → List Nat → (Nat → List Nat) → Grows → Grows → Own → Run} {R : Nat → Grows}
-    (hb : ∀ i ys ws bs us (next out : τ × List Nat → Own → Run) (k o : Grows), bs = wordsBytes ws →
+    {B : Nat → List Nat → List Nat → (Nat → List Nat) → Grows → Grows → Own → Run} {R : Nat → Grows} {us : Nat → List Nat}
+    {l b0 : List Nat} (here : b0 = wordsBytes l)
+    (hb : ∀ i ys ws bs (next out : τ × List Nat → Own → Run) (k o : Grows), bs = wordsBytes ws →
       Leads ws bs us next k → Leads ws bs us out o → ∀ s, turn i (Carried.make ys.tail,ws) next out cd s = B i ys bs us k o s)
-    (hr : ∀ i ys ws bs us, bs = wordsBytes ws → ∀ s, rest (Carried.make ys.tail,ws) cd s = R i ys bs us s) :
-    filled n (init,[]) turn rest cd s =
-      DAG.grow (fun i ys bs us k => B i ys bs us k (R i)) (R n) n n (z :: Carried.words init) [] (fun _ => []) s := by
+    (hr : ∀ i ys ws bs, bs = wordsBytes ws → ∀ s, rest (Carried.make ys.tail,ws) cd s = R i ys bs us s) :
+    filled n (init,l) turn rest cd s =
+      DAG.grow (fun i ys bs us k => B i ys bs us k (R i)) (R n) n n (z :: Carried.words init) b0 us s := by
+  subst here
   unfold filled loop
-  generalize (fun _ => [] : Nat → List Nat) = us
   have leads {ws bs : List Nat} (is : bs = wordsBytes ws) {next : τ × List Nat → Own → Run} {k : Grows}
       (h : ∀ a z ws s, next (a,ws) s = k (z :: Carried.words a) (wordsBytes ws) us s) : Leads ws bs us next k :=
     ⟨fun a z xs s => by rw [is,pushed_eq]; exact h ..,fun a z xs s => by
       rw [show ([] : List Nat) = wordsBytes [] from rfl,pushed_eq]; exact h ..⟩
   suffices ∀ r a z ws s,
       loopFrom n (fun i a next => turn i a next fun b => rest b cd) rest cd r (a,ws) s =
-        DAG.grow (fun i ys bs us k => B i ys bs us k (R i)) (R n) n r (z :: Carried.words a) (wordsBytes ws) us s from this n init z [] s
+        DAG.grow (fun i ys bs us k => B i ys bs us k (R i)) (R n) n r (z :: Carried.words a) (wordsBytes ws) us s from this n init z l s
   intro r
   induction r with
-  | zero => intro a z ws s; rw [loopFrom,DAG.grow,← hr n _ ws _ us rfl,List.tail_cons,Carried.law]
+  | zero => intro a z ws s; rw [loopFrom,DAG.grow,← hr n _ ws _ rfl,List.tail_cons,Carried.law]
   | succ r ih =>
     intro a z ws s
-    rw [loopFrom,DAG.grow,← hb _ _ ws _ us (loopFrom n _ rest cd r) (fun b => rest b cd) _ _ rfl (leads rfl ih)
-      (leads rfl fun a z ws s => by rw [← hr _ _ ws _ us rfl,List.tail_cons,Carried.law]),List.tail_cons,Carried.law]
+    rw [loopFrom,DAG.grow,← hb _ _ ws _ (loopFrom n _ rest cd r) (fun b => rest b cd) _ _ rfl (leads rfl ih)
+      (leads rfl fun a z ws s => by rw [← hr _ _ ws _ rfl,List.tail_cons,Carried.law]),List.tail_cons,Carried.law]
+
+theorem heaped [Carried τ] (cd : TxCall) (s : Own) (n : Nat) (init : τ) (z : Nat) (us : Nat → List Nat)
+    (turn : Nat → τ × List Nat → (τ × List Nat → Own → Run) → (τ × List Nat → Own → Run) → Entry) (rest : τ × List Nat → Entry)
+    {B : Nat → List Nat → List Nat → (Nat → List Nat) → Grows → Grows → Own → Run} {R : Nat → Grows}
+    (hb : ∀ i ys ws bs us (next out : τ × List Nat → Own → Run) (k o : Grows), bs = wordsBytes ws →
+      Leads ws bs us next k → Leads ws bs us out o → ∀ s, turn i (Carried.make ys.tail,ws) next out cd s = B i ys bs us k o s)
+    (hr : ∀ i ys ws bs us, bs = wordsBytes ws → ∀ s, rest (Carried.make ys.tail,ws) cd s = R i ys bs us s) :
+    filled n (init,[]) turn rest cd s =
+      DAG.grow (fun i ys bs us k => B i ys bs us k (R i)) (R n) n n (z :: Carried.words init) [] us s :=
+  continued cd s n init z turn rest rfl (fun i ys ws bs => hb i ys ws bs _) (fun i ys ws bs => hr i ys ws bs _)
+
+/-- A loop that leaves the lists alone while they lie open. -/
+theorem beside {α : Type} [Carried α] (cd : TxCall) (s : Own) (n : Nat) (init : α)
+    (turn : Nat → α → (α → Own → Run) → (α → Own → Run) → Entry) (rest : α → Entry)
+    {B : Nat → List Nat → List Nat → (Nat → List Nat) → Grows → Grows → Own → Run} {R : Nat → Grows}
+    {bs : List Nat} {us : Nat → List Nat}
+    (hb : ∀ i ys (next out : α → Own → Run) (k o : Grows), (∀ a s, next a s = k (Carried.words a) bs us s) →
+      (∀ a s, out a s = o (Carried.words a) bs us s) → ∀ s, turn i (Carried.make ys) next out cd s = B i ys bs us k o s)
+    (hr : ∀ i ys s, rest (Carried.make ys) cd s = R i ys bs us s) :
+    filled n init turn rest cd s =
+      DAG.grow (fun i ys bs us k => B i ys bs us k (R i)) (R n) n n (Carried.words init) bs us s := by
+  unfold filled loop
+  suffices ∀ r a s, loopFrom n (fun i a next => turn i a next fun b => rest b cd) rest cd r a s =
+      DAG.grow (fun i ys bs us k => B i ys bs us k (R i)) (R n) n r (Carried.words a) bs us s from this n init s
+  intro r
+  induction r with
+  | zero => intro a s; rw [loopFrom,DAG.grow,← hr n,Carried.law]
+  | succ r ih =>
+    intro a s
+    rw [loopFrom,DAG.grow,← hb _ _ (loopFrom n _ rest cd r) (fun b => rest b cd) _ _ ih fun a s => by rw [← hr,Carried.law],Carried.law]
 
 /-! Two lists that grow in one loop. One lies on the other in memory: `ws` and
 `bs` are the upper one, which a turn can start again, and `vs` the one under
@@ -638,6 +680,10 @@ theorem Both.on [Carried τ] {swap ws vs bs us} {next : τ × (List Nat × List 
 theorem Both.anew [Carried τ] {swap ws vs bs us} {next : τ × (List Nat × List Nat) → Own → Run} {k : Grows}
     (h : Both swap ws vs bs us next k) (a : τ) (z y : Nat) (xs zs : List Nat) (s : Own) {l m : List Nat} (is : l = xs) (is' : m = vs ++ zs) :
     next (a,two swap l m) s = k (z :: y :: Carried.words a) (pushed [] xs) (laid us zs) s := by rw [is,is']; exact h.2 a z y xs zs s
+
+theorem Both.move [Carried τ] {swap ws vs bs us} {ws' bs' : List Nat} {next : τ × (List Nat × List Nat) → Own → Run} {k : Grows}
+    (h : Both swap ws vs bs us next k) (is : bs' = wordsBytes ws') : Both swap ws' vs bs' us next k :=
+  ⟨fun a z y xs zs s => by rw [is,pushed_eq,h.2 a z y,show ([] : List Nat) = wordsBytes [] from rfl,pushed_eq]; rfl,h.2⟩
 
 theorem doubled [Carried τ] (cd : TxCall) (s : Own) (n : Nat) (init : τ) (z y : Nat) (swap : Bool)
     (turn : Nat → τ × (List Nat × List Nat) → (τ × (List Nat × List Nat) → Own → Run) → (τ × (List Nat × List Nat) → Own → Run) → Entry)
@@ -704,6 +750,10 @@ end Tarn.Tx
 #guard_msgs in #print axioms Tarn.Tx.Link.broken
 /-- info: 'Tarn.Tx.Link.heaped' depends on axioms: [propext] -/
 #guard_msgs in #print axioms Tarn.Tx.Link.heaped
+/-- info: 'Tarn.Tx.Link.continued' depends on axioms: [propext] -/
+#guard_msgs in #print axioms Tarn.Tx.Link.continued
+/-- info: 'Tarn.Tx.Link.beside' does not depend on any axioms -/
+#guard_msgs in #print axioms Tarn.Tx.Link.beside
 /-- info: 'Tarn.Tx.Link.doubled' depends on axioms: [propext] -/
 #guard_msgs in #print axioms Tarn.Tx.Link.doubled
 /-- info: 'Tarn.Tx.Link.range_filled' depends on axioms: [propext, Quot.sound] -/
