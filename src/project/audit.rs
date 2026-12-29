@@ -356,7 +356,7 @@ fn bytecode_axioms(report: &str) -> Result<&str> {
     }
 }
 
-fn library_hashes(core: &Path, extra: &'static [Pin]) -> Result<Vec<(String, String)>> {
+fn library_hashes(core: &Path, extra: &'static [Pin]) -> Result<Vec<(String, String, Role)>> {
     let mut hashes = Vec::new();
     for &(stem, expected, role) in pins::all().chain(extra) {
         let name = format!("{stem}.lean");
@@ -369,13 +369,31 @@ fn library_hashes(core: &Path, extra: &'static [Pin]) -> Result<Vec<(String, Str
             .into());
         }
         match role {
-            Role::Statement => source::library(&name, std::str::from_utf8(&source)?)?,
+            Role::Semantic | Role::Proved => source::library(&name, std::str::from_utf8(&source)?)?,
             Role::Plain => source::unpinned(Path::new(&name), std::str::from_utf8(&source)?)?,
             Role::HashOnly => {}
         }
-        hashes.push((name, actual));
+        hashes.push((name, actual, role));
     }
     Ok(hashes)
+}
+
+/// What the report of an audit calls the pinned files, in the order to read them.
+const GROUPS: [(&[Role], &str); 3] = [
+    (&[Role::Semantic, Role::Plain], "Semantic definitions, trusted · hash and token scan"),
+    (&[Role::Proved], "Checker and lemmas, proved and not trusted · hash and token scan"),
+    (&[Role::HashOnly], "Syntax, macros, proof production and the definitions beside them · hash alone. Trust and read those that --claim lists"),
+];
+
+/// The pinned files below what each is to a theorem. Each is in one group.
+fn library_report(hashes: &[(String, String, Role)]) -> Vec<String> {
+    let mut lines = vec![];
+    for (roles, title) in GROUPS {
+        let files: Vec<_> = hashes.iter().filter(|(.., role)| roles.contains(role)).collect();
+        lines.push(format!("  {title} · {} files", files.len()));
+        lines.extend(files.iter().map(|(name, digest, _)| format!("    {name} SHA-256 {digest}")));
+    }
+    lines
 }
 
 /// Each pinned file has to be what its module is compiled from.
@@ -735,9 +753,7 @@ pub(super) fn tx(entry: &str, raw: bool, claimed: Claim, fresh: bool) -> Result<
     eprintln!("Replaying every proof in a fresh kernel. This may take a minute or more.");
     replay::every(&report, &seal)?;
     let hashes = library_hashes(&core, pins::TX)?;
-    for (name, digest) in &hashes {
-        println!("  {name} SHA-256 {digest}");
-    }
+    library_report(&hashes).iter().for_each(|line| println!("{line}"));
     println!("  {claim}");
     created.iter().for_each(|line| println!("  {line}"));
     lock.iter().for_each(|line| println!("  {line}"));
@@ -876,9 +892,7 @@ impl Project {
             pins::CORE.len(),
             hashes.len()
         );
-        for (name, hash) in hashes {
-            println!("  {name} SHA-256 {hash}");
-        }
+        library_report(&hashes).iter().for_each(|line| println!("{line}"));
         Ok(())
     }
 }
@@ -969,17 +983,57 @@ mod tests {
             names.sort_unstable();
             names
         };
-        let statement = vec![
+        let semantic = vec![
             "Tx/Actions", "Tx/External", "Tx/Calls", "Tx/Answers", "Tx/Run", "Tx/ImageDef", "Tx/Recover", "Tx/Query",
             "Tx/Signed", "Tx/Claims", "Tx/Ghost", "Tx/Bundle",
         ];
         let plain = vec!["Tx/Field", "Tx/Place", "Tx/Std", "Tx/Std/Ownable", "Tx/Std/ReentrancyGuard", "Tx/Std/SafeERC20"];
-        assert_eq!(sorted(tx(Role::Statement)), sorted(statement));
+        assert_eq!(sorted(tx(Role::Semantic)), sorted(semantic));
         assert_eq!(sorted(tx(Role::Plain)), sorted(plain));
-        assert!(pins::CORE.iter().all(|p| p.2 == Role::Statement));
+        let core = |role: Role| pins::CORE.iter().filter(|p| p.2 == role).map(|p| p.0).collect::<Vec<_>>();
+        assert_eq!(core(Role::Semantic), ["Lang", "Plain", "Tx/Tree", "Machine", "Core", "DynamicReturnDef", "IR"]);
+        assert_eq!(core(Role::Proved), ["Check", "Proof/WordBounds"]);
+        assert_eq!(tx(Role::Proved), [""; 0]);
         assert!(pins::SURFACE.iter().all(|p| p.2 == Role::HashOnly));
         let names = sorted(pins::all().chain(pins::TX).map(|p| p.0).collect());
         assert!(names.windows(2).all(|w| w[0] != w[1]), "a file has two pins");
+    }
+
+    /// A file of lemmas has no definition, and the soundness of the checker is a
+    /// theorem over the machine that Proof/Machine relates to `Runs`.
+    #[test]
+    fn what_is_called_proved_is_no_definition_or_has_a_soundness_proof() {
+        let read = |stem: &str| fs::read_to_string(format!("formal/Tarn/{stem}.lean")).unwrap();
+        let commands = |stem: &str| read(stem).lines().filter_map(|l| l.split_whitespace().next().filter(|_| !l.starts_with(' ')).map(str::to_owned)).collect::<Vec<_>>();
+        let bounds = commands("Proof/WordBounds");
+        assert!(bounds.iter().any(|c| c == "theorem"));
+        assert!(["def", "abbrev", "structure", "inductive", "class", "instance", "opaque"].iter().all(|c| !bounds.contains(&c.to_string())));
+        assert!(read("Proof/Sound").contains("import Tarn.Check\n"));
+        // No file of definitions reads the checker.
+        for &(stem, _, role) in pins::all().chain(pins::TX) {
+            if matches!(role, Role::Semantic | Role::Plain) {
+                assert!(!read(stem).lines().any(|l| l == "import Tarn.Check"), "{stem}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_report_has_each_pin_once_below_what_it_is() {
+        for (extra, counts) in [(&[][..], [7, 2, 20]), (pins::TX, [25, 2, 65])] {
+            let hashes = library_hashes(Path::new("formal/Tarn"), extra).unwrap();
+            let report = library_report(&hashes);
+            let (titles, files): (Vec<_>, Vec<_>) = report.iter().partition(|line| !line.starts_with("    "));
+            assert_eq!(files.len(), hashes.len());
+            for (name, digest, _) in &hashes {
+                assert_eq!(files.iter().filter(|l| ***l == format!("    {name} SHA-256 {digest}")).count(), 1, "{name}");
+            }
+            for ((title, (_, begin)), count) in titles.iter().zip(GROUPS).zip(counts) {
+                assert_eq!(**title, format!("  {begin} · {count} files"));
+            }
+            let at = |line: &str| report.iter().position(|l| l.trim_start().starts_with(line)).unwrap();
+            assert!(at("Machine.lean") < at("Checker and lemmas") && at("Checker and lemmas") < at("Check.lean"));
+            assert!(at("Check.lean") < at("Syntax, macros") && at("Syntax, macros") < at("Prelude.lean"));
+        }
     }
 
     /// The pin is of the edited file, as after an edit that updates both.

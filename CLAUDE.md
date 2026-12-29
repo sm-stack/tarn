@@ -147,7 +147,8 @@ inside the project. Omit selectors, argument lists and function names.
 ### Trust Boundary
 
 Read the proposition in `Statements.lean` and follow the definitions it
-uses. `tarn audit --claim <Module.theorem>` prints that list for one theorem,
+uses. `docs/tcb-guide.md` is the short form of this section for an outside
+auditor. `tarn audit --claim <Module.theorem>` prints that list for one theorem,
 stateless or stateful, from the project's directory or from a Lake package:
 
 - `assumptions` sums up the premises, the code that they give an account with

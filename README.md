@@ -107,6 +107,7 @@ and on-chain `tarn audit deployed.hex`.
   version, checks `[propext, Quot.sound]`, and replays with
   `leanchecker --fresh` (plus optional
   `--checker both` dual-kernel replay with `leap-kernel`).
+  [What a proof rests on](docs/tcb-guide.md) says which files to read, in order.
 - For standard `@[external]` contracts, `tarn audit --summary` shows the routing
   table used by [`Tarn.ABI.dispatch`](formal/Tarn/Surface/Dispatch.lean).
   `tarn build` generates `Verified.encodedCall` to relate a canonical

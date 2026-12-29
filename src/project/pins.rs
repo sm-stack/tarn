@@ -1,15 +1,22 @@
 //! Reviewed files relative to formal/Tarn. Shared by the build and audit.
 use Role::*;
 
-/// What the audit does with the text of a pinned file besides its hash. A
-/// file that a statement or a Spec says something with is scanned, unless it
-/// defines elaborators, as Tx/Immutable and Tx/Constructor do.
+/// What a pinned file is to a theorem, and what the audit does with its text
+/// besides its hash. `Semantic` and `Proved` have the same scan: a file that a
+/// statement or a Spec says something with is scanned, and so are the checker
+/// and the bounds beside it. One that defines elaborators, as Tx/Immutable and
+/// Tx/Constructor do, has its hash alone.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Role {
+    /// Definitions that a statement or a Spec can name: a reviewer reads them.
     /// Scanned by `source::library`.
-    Statement,
-    /// Ordinary definitions and nothing else. Scanned by `source::unpinned`,
-    /// as an import without a pin is: no instance and no attribute.
+    Semantic,
+    /// A checker with a proof of its own, or lemmas alone: what a theorem says
+    /// does not rest on them. Scanned by `source::library` too.
+    Proved,
+    /// As `Semantic`, and ordinary definitions and nothing else. Scanned by
+    /// `source::unpinned`, as an import without a pin is: no instance and no
+    /// attribute.
     Plain,
     /// Elaborators and proof production. The hash is all it has.
     HashOnly,
@@ -23,47 +30,47 @@ pub const CORE: &[Pin] = &[
     (
         "Lang",
         "7ab1e775b0ae2dc523ac8dfd69186f3d1917471c88dca171ae938a6fb04f2020",
-        Statement,
+        Semantic,
     ),
     (
         "Plain",
         "a05764acaf374f76e1338038bef023cf31a53783720ab44f64f7bc8b7eb26dbd",
-        Statement,
+        Semantic,
     ),
     (
         "Tx/Tree",
         "418eef4ff2fff0d9dcc98b9b3582ecd29a240e6b8de51dac81ffd4b179887875",
-        Statement,
+        Semantic,
     ),
     (
         "Machine",
         "4ffa4897bc0cc02c276f318411b09396534c352519b687e6af374fd9580eab6b",
-        Statement,
+        Semantic,
     ),
     (
         "Check",
         "44af97142eb43edb1f25cd621c3b0496d695b012b0a0915c80e275952476dd3b",
-        Statement,
+        Proved,
     ),
     (
         "Core",
         "385f3b51434c044f15eec26e92759508576ce86c973f1c93a5b97bebc2c05112",
-        Statement,
+        Semantic,
     ),
     (
         "DynamicReturnDef",
         "f5f1cbb8d65d42d0fe596c8ff0f4f7bc18e59a0f6e16358b38c16cdf6f2661f6",
-        Statement,
+        Semantic,
     ),
     (
         "IR",
         "ce755626f5125cc20052302dc30dcbe65291c952d2b60ad8db96f7918144beaf",
-        Statement,
+        Semantic,
     ),
     (
         "Proof/WordBounds",
         "3969b1d2cb3fb4d0bb9cda849452a60e68bc4d04e8d42c914e3bf4b29bd1a141",
-        Statement,
+        Proved,
     ),
 ];
 
@@ -190,7 +197,7 @@ pub const TX: &[Pin] = &[
     (
         "Tx/Run",
         "7f0ba5761d057d5defb5622671b813c463299357d60ef24b2a74dca886859e92",
-        Statement,
+        Semantic,
     ),
     (
         "Tx/Lift",
@@ -200,17 +207,17 @@ pub const TX: &[Pin] = &[
     (
         "Tx/Answers",
         "3347bf42d484ae8fd337f6dcd6a280c64a82077148a704ba2f92ece2ba244428",
-        Statement,
+        Semantic,
     ),
     (
         "Tx/Claims",
         "b56351f8755f3827335766bff05709b6ebcc1cec5f880d7b28e91128b1bad842",
-        Statement,
+        Semantic,
     ),
     (
         "Tx/Ghost",
         "987a2f7b4ef2ab78f7fceb590a42a7b29f031153d7b608e345e92c866a1517b3",
-        Statement,
+        Semantic,
     ),
     (
         "Tx/Tables",
@@ -230,7 +237,7 @@ pub const TX: &[Pin] = &[
     (
         "Tx/ImageDef",
         "9b0ef0f91b7e520cb0e734a460355bd7e8d91a5f6128d1d9737093fd708701f3",
-        Statement,
+        Semantic,
     ),
     (
         "Tx/Image",
@@ -295,7 +302,7 @@ pub const TX: &[Pin] = &[
     (
         "Tx/Recover",
         "e25ed43d81e1caace7116bfb55c47c35dca57f62a8ede31122a68769e1d890b4",
-        Statement,
+        Semantic,
     ),
     (
         "Tx/Create",
@@ -320,22 +327,22 @@ pub const TX: &[Pin] = &[
     (
         "Tx/Actions",
         "aa7b95a35c10056c6cd58a0630335e80a0368a38827b6570fc9bfe800a9ccd2c",
-        Statement,
+        Semantic,
     ),
     (
         "Tx/Signed",
         "7e4c99ffe92099aa373135a4bc675cef113176fa531835ba9548d93c60697eb5",
-        Statement,
+        Semantic,
     ),
     (
         "Tx/Calls",
         "1effecc6979fdf668a878c92a0753051ae731604e7d5bcfb6eae900ab13bb20f",
-        Statement,
+        Semantic,
     ),
     (
         "Tx/Query",
         "fcc9339b5b196773520e324b856aab521e654d1a9d699fc24bc8a6ca14b2eccf",
-        Statement,
+        Semantic,
     ),
     (
         "Tx/Reenter",
@@ -350,7 +357,7 @@ pub const TX: &[Pin] = &[
     (
         "Tx/External",
         "76f3bd9f286e35c512c89c7684c285580df06e3f0406b0ac7ae434339281639c",
-        Statement,
+        Semantic,
     ),
     (
         "Tx/Constructor",
@@ -370,7 +377,7 @@ pub const TX: &[Pin] = &[
     (
         "Tx/Bundle",
         "b4ada09454cc811a6a829b46e1a40f03d35aee3e1f0bdde7326c15717e8d65ba",
-        Statement,
+        Semantic,
     ),
     (
         "Tx/Std",

@@ -39,12 +39,13 @@ fn audit_rejects_hidden_tokens_and_shadow_declarations() {
     }
 }
 
-/// What the scan of the files that a stateful statement reads lets through:
-/// each as it is, and in Actions and Query the one command it runs.
+/// What the scan of the files that a statement reads, and of the checker and the
+/// lemmas beside them, lets through: each as it is, and in Actions and Query the
+/// one command it runs.
 #[test]
-fn stateful_statement_files_are_scanned() {
+fn semantic_and_proved_files_have_the_same_scan() {
     let hole = concat!("sor", "ry");
-    for &(stem, ..) in pins::TX.iter().filter(|p| p.2 == pins::Role::Statement) {
+    for &(stem, ..) in pins::all().chain(pins::TX).filter(|p| matches!(p.2, pins::Role::Semantic | pins::Role::Proved)) {
         let name = format!("{stem}.lean");
         let good = fs::read_to_string(format!("formal/Tarn/{name}")).unwrap();
         source::library(&name, &good).unwrap();
