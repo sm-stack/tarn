@@ -1302,6 +1302,7 @@ struct with a tail is `.tail (encoded members)` and an array of such elements
 `.tail (wordsBytes [n] ++ encoded items)`: `Arg.ofStruct` and `Arg.ofArray` are
 these terms, and `Arg.ofItems` an array whose elements are bytes already. Each
 `encoded` counts its places from its own start, as Solidity does.
+Nothing in [Calls](Calls.lean) holds `n` to the number of elements: the source gives it.
 `encoded_eq` in [AbiArgs](../Proof/AbiArgs.lean) proves it for values of every type
 of the ABI: where `SolidityABI.encode?` gives bytes, `encoded` of `Arg.ofAll` gives
 the same. `encode?` is the codec that `encodedCall` is stated with, and has not been

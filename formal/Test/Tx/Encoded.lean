@@ -24,7 +24,7 @@ example : (encode? types values).map (·.map UInt8.toNat) = some (encoded (Arg.o
   | some b => rw [encoded_eq h]; rfl
 
 -- An array of words is that of its items.
-example (ws : List Nat) : Arg.ofItems ws.length (wordsBytes ws) = .ofArray ws.length (ws.map .word) := Arg.ofItems_eq ws
+example (n : Nat) (ws : List Nat) : Arg.ofItems n (wordsBytes ws) = .ofArray n (ws.map .word) := Arg.ofItems_eq n ws
 
 -- A number that is none of its type has no encoding.
 example : encode? [.uint 8] [.num 256] = none := by decide +kernel

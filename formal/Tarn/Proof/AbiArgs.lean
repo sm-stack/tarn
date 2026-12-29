@@ -255,8 +255,8 @@ theorem encoded_eq {ts : List AbiType} {vs : List AbiValue} {b : Bytes} (e : enc
   obtain ⟨cs,h,e⟩ := e
   exact put_rows (all_rows h (put_length e)) e
 
-/-- An array of words, copied or written one by one. -/
-theorem Arg.ofItems_eq (ws : List Nat) : Arg.ofItems ws.length (wordsBytes ws) = .ofArray ws.length (ws.map .word) := by
+/-- An array of words, copied or written one by one, whatever its length says. -/
+theorem Arg.ofItems_eq (n : Nat) (ws : List Nat) : Arg.ofItems n (wordsBytes ws) = .ofArray n (ws.map .word) := by
   rw [Arg.ofItems,Arg.ofArray,encoded_words]
 
 /-- info: 'Tarn.Tx.encoded_eq' depends on axioms: [propext, Quot.sound] -/

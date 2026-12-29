@@ -215,10 +215,10 @@ private structure Lying where
   first : Term → CommandElabM Term := pure
   loops : Bool := false
 
-/-- The types of the words and tails in `sol`. A type with a tail has `bytes`
-    or an array. -/
+/-- The types of the words and tails in `sol`. -/
 private def leaves (sol : String) : List String :=
   ((sol.split fun c => c == '(' || c == ')' || c == ',').toStringList).filter (· != "")
+/-- Whether `sol` has a tail: `bytes` or an array. One of fixed length counts, though it has none. -/
 private def tailed (sol : String) : Bool := (leaves sol).any fun ty => ty == "bytes" || ty.endsWith "]"
 
 /-- An array of `n` elements of type `sol` from byte `start` on, copied as it
