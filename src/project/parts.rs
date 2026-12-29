@@ -113,7 +113,7 @@ impl Parts {
     }
 
     fn part(&self, i: usize) -> String {
-        format!("{}.Part{i}", self.witness)
+        part(&self.witness, i)
     }
 
     /// What part `i` says.
@@ -159,34 +159,46 @@ impl Parts {
     }
 
     /// The modules, each after what it imports, if every one of them is what a
-    /// build writes and there is no other.
+    /// build writes. `tx::nothing_else` refuses any other.
     pub(super) fn checked(&self) -> Result<Vec<String>> {
-        let again = |what: String| format!("{what}. Run tarn build --proof-only");
-        let dir = audit::module_path(&self.witness).with_extension("");
-        let files = fs::read_dir(&dir)?.map(|entry| Ok(entry?.file_name().to_string_lossy().into_owned())).collect::<Result<Vec<_>>>()?;
-        let parts = files.iter().filter(|name| name.ends_with(".lean")).count().saturating_sub(1);
-        if parts == 0 {
-            return Err(again(format!("{} has no part of the proof", dir.display())).into());
+        let again = |file: PathBuf, what: &str| Err(format!("formal/{} {what}. Run tarn build --proof-only", file.display()).into());
+        let last = last(&self.witness);
+        if last == 0 {
+            return again(audit::module_path(&self.witness), "imports no part of the proof");
         }
-        let mut modules = vec![code(&self.witness)];
-        for i in 0..=parts {
+        for i in 0..=last {
             let file = audit::module_path(&if i == 0 { code(&self.witness) } else { self.part(i) });
             if !file.is_file() {
-                return Err(again(format!("{} is not there, and {} has {} files of a proof", file.display(), dir.display(), parts + 1)).into());
+                return again(file, &format!("is not there, and the proof has {last} parts"));
             }
-            if i == 0 { continue; }
-            if fs::read_to_string(&file)? != self.text(i) {
-                return Err(again(format!("{} is not what tarn build writes for formal/Statements.lean", file.display())).into());
+            if i > 0 && fs::read_to_string(&file)? != self.text(i) {
+                return again(file, "is not what tarn build writes for formal/Statements.lean");
             }
-            modules.push(self.part(i));
         }
-        let file = audit::module_path(&self.witness);
-        if fs::read_to_string(&file)? != hub(&self.part(parts)) {
-            return Err(again(format!("{} does not import the last of {parts} parts", file.display())).into());
-        }
-        modules.push(self.witness.clone());
-        Ok(modules)
+        Ok(modules(&self.witness))
     }
+}
+
+/// The module `witness` after those that it says it is divided into.
+pub(super) fn modules(witness: &str) -> Vec<String> {
+    let mut modules = vec![];
+    if data(witness) != witness {
+        modules.push(code(witness));
+        modules.extend((1..=last(witness)).map(|i| part(witness, i)));
+    }
+    modules.push(witness.into());
+    modules
+}
+
+/// Which part the module `witness` imports, or 0 if it is not the text that a
+/// build writes for one.
+fn last(witness: &str) -> usize {
+    let text = fs::read_to_string(audit::module_path(witness)).unwrap_or_default();
+    (1..=MOST).find(|&i| text == hub(&part(witness, i))).unwrap_or(0)
+}
+
+fn part(witness: &str, i: usize) -> String {
+    format!("{witness}.Part{i}")
 }
 
 fn code(witness: &str) -> String {

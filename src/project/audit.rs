@@ -703,7 +703,8 @@ pub(super) fn tx(entry: &str, raw: bool, claimed: Claim, fresh: bool) -> Result<
         parts.make()?;
         checks = parts.checked()?;
     }
-    let files = [&checks[..], &files[..], &bundle.map(Bundle::modules).unwrap_or_default()].concat();
+    let files = tx::written(&files[0], bundle.map(Bundle::modules).unwrap_or_default());
+    tx::nothing_else(&claimed.files[0], &files)?;
     let mut locked = None;
     if fresh {
         // Statements may read the lock, and the generated modules no file.

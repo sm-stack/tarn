@@ -1130,7 +1130,7 @@ fn execute(args: &[String]) -> Result<()> {
         Some(cli::Look::Claim(claim)) => return claim.execute(),
         Some(cli::Look::Package(module)) => {
             lakefile::check(Path::new("."))?;
-            objects::clear(Path::new("."), &tx::kept(None, &[module])?)?;
+            objects::clear(Path::new("."), &tx::kept("Witness", vec![], &[module])?)?;
             return inspect::tx(module);
         }
         _ => {}
@@ -1143,9 +1143,10 @@ fn execute(args: &[String]) -> Result<()> {
         };
         let supplied = audit::input(runtime)?;
         lakefile::check(Path::new("."))?;
-        objects::clear(Path::new("."), &tx::kept(None, &["Main"])?)?;
+        objects::clear(Path::new("."), &tx::kept("Witness", vec![], &["Main"])?)?;
         clone::renew(Path::new("."), false)?;
-        return audit::tx(entry, raw, audit::Claim { code: &supplied, embedded: &[], immutables: 0, creation: None, parts: None, bundle: None, files: &["Witness".into(), "Creation".into()], export: false }, true).map(drop);
+        let parts = parts::Parts::of("Witness", "Verified", entry)?;
+        return audit::tx(entry, raw, audit::Claim { code: &supplied, embedded: &[], immutables: 0, creation: None, parts: parts.as_ref(), bundle: None, files: &["Witness".into(), "Creation".into()], export: false }, true).map(drop);
     }
     match (cmd, rest) {
         ("init", _) => return create(rest),

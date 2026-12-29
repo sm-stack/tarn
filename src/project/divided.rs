@@ -49,6 +49,11 @@ fn a_build_divides_a_proof_and_an_audit_refuses_every_other_part() {
     let log = tarn(root, &["audit"], true);
     assert!(log.contains("fresh Tx replay passed") && !log.contains("In one process"), "{log}");
     assert_eq!(objects(), before);
+    // So it does by the name of the entry alone.
+    let raw = ["audit", "--tx", "dispatch", "../out/Witness.hex"];
+    let log = tarn(&formal, &raw, true);
+    assert!(log.contains("fresh Tx replay passed"), "{log}");
+    assert_eq!(objects(), before);
 
     // A text that no build writes, before anything is compiled.
     let refused = |file: &str, text: Option<&str>, why: &str| {
@@ -81,10 +86,10 @@ fn a_build_divides_a_proof_and_an_audit_refuses_every_other_part() {
     refused(&parts[1], Some(&second.replace("import Witness.Part1", "import Witness.Code")), &format!("Part2.lean {other}"));
     refused("Witness/Code.lean", None, "Code.lean is not there");
     refused(&parts[0], None, "Part1.lean is not there");
-    refused(&parts[last - 1], None, &format!("does not import the last of {} parts", last - 1));
-    refused("Witness.lean", Some(&hub.replace(&format!("Part{last}"), "Part1")), "does not import the last of");
-    refused("Witness.lean", Some(&hub.replace(&format!("Part{last}"), "Code")), "does not import the last of");
-    refused("Witness/Other.lean", Some("def harmless := 1\n"), &format!("Part{}.lean is not there", last + 1));
+    refused(&parts[last - 1], None, &format!("Part{last}.lean is not there"));
+    refused("Witness.lean", Some(&hub.replace(&format!("Part{last}"), "Part1")), "formal/Witness/Part2.lean is no module of the last build");
+    refused("Witness.lean", Some(&hub.replace(&format!("Part{last}"), "Code")), "imports no part of the proof");
+    refused("Witness/Other.lean", Some("def harmless := 1\n"), "formal/Witness/Other.lean is no module of the last build");
     // The names are those of Statements.
     let named = statements.replacen("code witness cuts states", "code witness cuts states [other]", 1);
     assert_ne!(named, statements);
@@ -118,10 +123,34 @@ fn a_build_divides_a_proof_and_an_audit_refuses_every_other_part() {
         fs::write(olean(module), honest).unwrap();
     }
 
+    // A module that no build writes, however deep, with its object.
+    let extra = || {
+        fs::create_dir_all(formal.join("Witness/Sub")).unwrap();
+        fs::write(formal.join("Witness/Sub/Extra.lean"), "def extra := 1\n").unwrap();
+        let out = lake(&formal).args(["build", "+Witness.Sub.Extra"]).output().unwrap();
+        assert!(out.status.success() && olean("Witness.Sub.Extra").exists(), "{}", String::from_utf8_lossy(&out.stdout));
+    };
+    let stray = "formal/Witness/Sub/Extra.lean is no module of the last build";
+    for (dir, args) in [(root, &["audit"][..]), (&formal, &raw)] {
+        extra();
+        let log = tarn(dir, args, false);
+        assert!(log.contains(stray) && !log.contains("fresh Tx replay passed"), "{args:?}\n{log}");
+        assert!(!olean("Witness.Sub.Extra").exists(), "{args:?} kept its object");
+    }
+    fs::remove_dir_all(formal.join("Witness/Sub")).unwrap();
+
     // A build puts back what it wrote, and one of a small code has no parts.
     fs::write(formal.join(&parts[0]), "axiom free : False\n").unwrap();
     tarn(root, &["build", "--proof-only"], true);
     assert_eq!(read(&parts[0]), first);
     super::tarn_command(root, &["build", "--no-verify"], true);
     assert!(!formal.join("Witness").exists() && read("Witness.lean").contains("def code"));
+
+    // Nor may such a module be beside a proof that has no parts.
+    for (dir, args) in [(root, &["audit"][..]), (&formal, &raw)] {
+        extra();
+        let log = tarn(dir, args, false);
+        assert!(log.contains(stray) && !log.contains("fresh Tx replay passed"), "{args:?}\n{log}");
+        assert!(!olean("Witness.Sub.Extra").exists(), "{args:?} kept its object");
+    }
 }

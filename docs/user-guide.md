@@ -1292,8 +1292,10 @@ the layout searches, which take the CPUs up to eight. A stateful project has no
 `-j` and no `--trial-memory`, and `LEAN_NUM_THREADS` bounds its proofs. The proof of
 a stateful contract of 8 KB or more goes over several modules by itself, so that no
 Lean process keeps all of it: `tarn build` writes them as `formal/Witness/`, and
-`formal/Statements.lean` stays as it is. If memory still runs out, change
-the shape of the source:
+`formal/Statements.lean` stays as it is. A contract that is split into a router and
+facets is divided by those instead and has no `Witness/Part1.lean`. Put no file of
+your own in `formal/Witness/` or `formal/Bundled/`: `tarn audit` refuses it. If
+memory still runs out, change the shape of the source:
 
 - **Do not unroll a large loop in the source.** A `for` is proved once for all its
   turns, while each written copy of its body is laid out and proved again. The

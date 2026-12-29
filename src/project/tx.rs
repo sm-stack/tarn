@@ -361,13 +361,35 @@ const LOCKED: &str = "storage.lock.json";
 /// There too: the digest of the source and the files of the last export.
 const EXPORTED: &str = ".lake/exported";
 
+/// The modules that the last build wrote, each by its name: the module
+/// `witness` with its parts, the creation code beside it and, of a router, the
+/// modules `bundled`. An audit keeps the objects of these and Statements, and
+/// goes by this list wherever it has to know them.
+pub(super) fn written(witness: &str, bundled: Vec<String>) -> Vec<String> {
+    [parts::modules(witness), vec![beside(witness, "Creation")], bundled].concat()
+}
+
+/// The module `name` where `witness` is.
+fn beside(witness: &str, name: &str) -> String {
+    format!("{}{name}", witness.strip_suffix("Witness").unwrap_or_default())
+}
+
+/// Refuse a source at or below the names that a build writes, however deep, if
+/// it is none of the modules `written`. Called in `formal/`.
+pub(super) fn nothing_else(witness: &str, written: &[String]) -> Result<()> {
+    let own = imports::Own::read()?;
+    let found = [witness, &beside(witness, "Bundled")].iter().flat_map(|name| own.under(name)).find(|name| !written.contains(name));
+    found.map_or(Ok(()), |name| {
+        Err(format!("formal/{} is no module of the last build, and its name is one that only tarn build writes. Run tarn build again, or remove the file if it is yours", audit::module_path(&name).display()).into())
+    })
+}
+
 /// The modules whose objects an audit keeps (`objects.rs`): those with the
 /// long proofs, unless what it compiles from the modules `roots` imports one.
 /// An object without a source is none of them. Called in `formal/`.
-pub(super) fn kept(namespace: Option<&str>, roots: &[&str]) -> Result<Vec<String>> {
-    let within = |name: &str| namespace.map_or(name.to_owned(), |space| format!("{space}.{name}"));
+pub(super) fn kept(witness: &str, bundled: Vec<String>, roots: &[&str]) -> Result<Vec<String>> {
     let own = imports::Own::read()?;
-    let kept = [vec!["Statements".to_owned(), within("Creation")], own.under(&within("Witness")), own.under(&within("Bundled"))].concat();
+    let kept = [vec!["Statements".to_owned()], written(witness, bundled)].concat();
     if own.reaches(roots, &kept) {
         return Ok(vec![]);
     }
@@ -492,7 +514,9 @@ impl TxProject {
 
     /// Remove the project's objects before the modules `roots` are compiled.
     pub(super) fn clear(&self, roots: &[&str]) -> Result<()> {
-        objects::clear(Path::new("."), &kept(self.namespace.as_deref(), roots)?)
+        // Of facets that do not fit their build none is kept.
+        let bundled = self.bundle().ok().flatten().map(|b| b.modules()).unwrap_or_default();
+        objects::clear(Path::new("."), &kept(&self.module("Witness"), bundled, roots)?)
     }
 
     /// What of the keys about gas and bytes does not go together.

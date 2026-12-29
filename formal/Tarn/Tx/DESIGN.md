@@ -1896,7 +1896,8 @@ divided is no part of a source. `tarn build` writes the modules
   and every other module import `Witness` as ever.
 
 Where Statements has that line in another namespace or under an option, the build
-says so and the proof stays in one module.
+says so and the proof stays in one module. A contract that is a router and facets
+is divided by those already: it has `Bundled/` and no `Witness/Part1.lean`.
 
 This bounds what a Lean process keeps from one check to the next, and no single
 check. In the proof of [benchmarks/safe](../../../benchmarks/safe/README.md) a process
@@ -1911,9 +1912,12 @@ what it needs, so one of another type or value is refused
 entry and its parts again, a fixed cost, but not those of a block that is there.
 An audit takes a part only with the very text that a build writes for the line of
 Statements: one with an axiom, another theorem, other code or another import is
-refused before Lean reads it, and so is a part that is missing or one too many. It
+refused before Lean reads it, and so is a part that is missing. It
 keeps their objects as it does that of `Statements` and [replays
-each](#replay-in-an-audit) by itself.
+each](#replay-in-an-audit) by itself. One list (`written` in
+[tx.rs](../../../src/project/tx.rs)) says which modules the last build wrote. The
+audit keeps the objects of these and Statements alone, and refuses any other source
+in `Witness/` or `Bundled/`, however deep.
 
 #### Replay in an audit
 
