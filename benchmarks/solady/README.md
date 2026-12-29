@@ -1,13 +1,13 @@
-# Seven libraries of Solady beside the original
+# Eight libraries of Solady beside the original
 
 `FixedPointMathLib`, `LibBit`, `MerkleProofLib`, `DateTimeLib`, `ECDSA`,
-`EfficientHashLib` and `LibSort` of
-[Solady](https://github.com/Vectorized/solady) in Lean, as seven contracts. Each
+`EfficientHashLib`, `LibSort` and `Base64` of
+[Solady](https://github.com/Vectorized/solady) in Lean, as eight contracts. Each
 function of the original's library is one external method, and a Solidity
 contract with the same methods over the original's libraries stands beside it.
 The licence is MIT, that of the original: see [LICENSE](LICENSE).
 
-The SHA2-256 helpers of `EfficientHashLib` are an eighth contract, [sha2](sha2/src/Main.lean),
+The SHA2-256 helpers of `EfficientHashLib` are a ninth contract, [sha2](sha2/src/Main.lean),
 built as one without storage. [What it does](#sha2) is in a section of its own.
 
 Six contracts with storage, `Ownable`, `OwnableRoles`, `ERC20`, `WETH`, `ERC721` and
@@ -25,10 +25,11 @@ The original is pinned at `213c210e269b143b8e5728ac823aa71dbad2719d`.
 | [ecdsa](ecdsa/formal/Main.lean) | `recover` and `tryRecover` in four forms each, `toEthSignedMessageHash` of a word and of bytes, `canonicalHash` in four forms | [Spec.lean](ecdsa/formal/Spec.lean): all 14 |
 | [hash](hash/formal/Main.lean) | `hash` of 1 to 14 words and of `bytes32[]`, `eq` both ways, `hash` and `hashCalldata` of bytes and of a part of them | [Spec.lean](hash/formal/Spec.lean): all 23 |
 | [sort](sort/formal/Main.lean) | `isSorted`, `isSortedAndUniquified`, `searchSorted`, `inSorted`, `reverse`, `uniquifySorted`, `difference`, `intersection`, `union` | [Spec.lean](sort/formal/Spec.lean): all nine |
+| [base64](base64/formal/Main.lean) | `encode` in three forms and `decode` | [Spec.lean](base64/formal/Spec.lean) proves all four |
 
 `rpow` is in FixedPointMathLib in the original too, not in LibBit. The other
 functions of these libraries, such as `cbrt`, `log2` or those of `bytes` in
-memory, are not here. Of the last three these are left out:
+memory, are not here. The other omissions are as follows.
 
 - `ECDSA`: `emptySignature`, which makes an argument for a call inside of
   Solidity.
@@ -75,10 +76,13 @@ of these have the same gas as the one above them, since the call takes the same
 path: `sqrt` of 256 bits, `expWad` and `lnWad` below 1 and `rpow` with exponent
 1.
 
-Of the 46 methods of the last three it is lower in each of the 103 rows, as
-called and with the method alone. The tables leave out 11 of these, LibSort with
-2 elements and one more with none. The rows Tarn loses are in the tables and
-[below](#where-tarn-loses).
+Of the 46 methods of ECDSA, EfficientHashLib and LibSort it is lower in each
+of the 103 rows, as called and with the method alone. The tables leave out 11
+of these, LibSort with 2 elements and one more with none.
+
+Of the 16 rows of Base64 it is lower in five, as called and with the method
+alone. These are both empty inputs and the three encodings of one group.
+The rows Tarn loses are in the tables and [below](#where-tarn-loses).
 
 ### FixedPointMathLib
 
@@ -271,6 +275,31 @@ array of the same length, whose elements are in part those of the first.
 | intersection, 32 and as many | **10471** | 12350 | 12343 | 12244 | 12244 | -14.4% | **10276** | 12146 | -15.3% |
 | union, 32 and as many | **14626** | 17637 | 17630 | 17446 | 17446 | -16.1% | **14412** | 17326 | -16.8% |
 
+### Base64
+
+The number is that of the input bytes. The first six rows take just the
+bytes, the seventh a flag as well and the next two both flags. The last
+two decode the encodings of 32 and 1,024 bytes.
+
+| Osaka | Tarn | upstream | osaka | ir | ir-clz | Against the lowest | Tarn, method alone | Lowest, method alone | Method alone |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| encode, 0 | **455** | 952 | 933 | 669 | 669 | -32.0% | **399** | 593 | -32.7% |
+| encode, 1 | **933** | 1435 | 1336 | 1061 | 1061 | -12.1% | **877** | 985 | -11.0% |
+| encode, 2 | **933** | 1435 | 1336 | 1061 | 1061 | -12.1% | **877** | 985 | -11.0% |
+| encode, 3 | **933** | 1435 | 1336 | 1061 | 1061 | -12.1% | **877** | 985 | -11.0% |
+| encode, 32 | 5328 | 3130 | 2935 | **2710** | **2710** | +96.6% | 5272 | **2634** | +100.2% |
+| encode, 1024 | 151003 | 60127 | **56154** | 57584 | 57584 | +168.9% | 150947 | **56058** | +169.3% |
+| encode, 32, file safe | 5665 | 3260 | 3065 | **2847** | **2847** | +99.0% | 5587 | **2727** | +104.9% |
+| encode, 32, no padding | 6040 | 3334 | 3139 | **2925** | **2925** | +106.5% | 5940 | **2786** | +113.2% |
+| encode, 32, file safe, no padding | 6040 | 3334 | 3139 | **2925** | **2925** | +106.5% | 5940 | **2786** | +113.2% |
+| decode, 0 | **623** | 879 | 863 | 657 | 657 | -5.2% | **504** | 559 | -9.8% |
+| decode, 4, two pads | 1216 | 1351 | 1257 | **1092** | **1092** | +11.4% | 1097 | **994** | +10.4% |
+| decode, 4, one pad | 1216 | 1351 | 1257 | **1092** | **1092** | +11.4% | 1097 | **994** | +10.4% |
+| decode, 4 | 1216 | 1351 | 1257 | **1092** | **1092** | +11.4% | 1097 | **994** | +10.4% |
+| decode, 3, file safe | 1216 | 1305 | 1210 | **1040** | **1040** | +16.9% | 1097 | **942** | +16.5% |
+| decode, 44 | 6752 | 2940 | 2846 | **2761** | **2761** | +144.5% | 6633 | **2663** | +149.1% |
+| decode, 1368 | 191253 | 58145 | **55695** | 58258 | 58258 | +243.4% | 191134 | **55577** | +243.9% |
+
 ### For each level and each turn
 
 The difference of two rows, so without the entry, the arguments and the return:
@@ -296,6 +325,11 @@ ir-clz is the same as ir here.
   turn, tests the end at the head of the loop and hashes a pair behind a
   branch. The original counts a pointer up, tests at the foot and finds the
   place of each word by arithmetic.
+- Base64 takes 151,003 gas to encode 1,024 bytes and 191,253 to decode
+  the result. Osaka takes 56,154 and 55,695. Each character costs two
+  lookups by BYTE to encode and three to decode. The original has one
+  MLOAD for each. Tarn also keeps a partial word and tests at each turn
+  whether it has a whole one to write.
 - By the entry alone, `popCount` (+7.9% as called), `sqrt` (+22.6%), `lnWad`
   (+0.2%, and +13.2% where it reverts) and `expWad` that is too large (+2.3%).
   By itself each takes less: -13.5%, -10.7%, -10.1%, -22.0% and -29.0%.
@@ -350,6 +384,7 @@ since that path has only a check in Rust and no theorem.
 | ECDSA | 3,188 | 2,966 | 2,854 | **2,383** | **2,383** | +33.8% |
 | EfficientHashLib | **2,431** | 3,782, less two | 3,662, less two | 2,594 | 2,594 | -6.3% |
 | LibSort | 2,354 | 1,910 | 1,876 | **1,782** | **1,782** | +32.1% |
+| Base64 | 2,455 | 1,407 | **1,348** | 1,741 | 1,741 | +82.1% |
 
 What the bytes cost under Glamsterdam at 1,530 gas each. This is computed from
 the sizes and not measured, and is without the rest of a creation:
@@ -363,10 +398,11 @@ the sizes and not measured, and is without the rest of a creation:
 | ECDSA | 4,877,640 | **3,645,990** | +1,231,650 |
 | EfficientHashLib | **3,719,430** | 3,968,820 | -249,390 |
 | LibSort | 3,601,620 | **2,726,460** | +875,160 |
+| Base64 | 3,756,150 | **2,062,440** | +1,693,710 |
 
-FixedPointMathLib is larger than one of the four builds, and ECDSA and LibSort
-are larger than all of them. All of Tarn's are builds for gas: one with `opt =
-"size"` was not measured.
+FixedPointMathLib is larger than one of the four builds. ECDSA, LibSort and
+Base64 are larger than all of them. All of Tarn's are builds for gas.
+A build with `opt = "size"` was not measured.
 
 The figures are of these codes, which `make check` compares with what it built:
 
@@ -379,6 +415,7 @@ The figures are of these codes, which `make check` compares with what it built:
 | ecdsa | `2d31c952591c6ee8140521484111ffe14752cde1e79d2c83302716ef160dbae6` |
 | hash | `d682cc362e9be67eae2e6c7fb288f51f7259442f6079ad00e3f3a68f05e1f00f` |
 | sort | `228a43aec855462b4d8e7faf2364b0b0be88e58be684e5840a9d854b408a2c51` |
+| base64 | `2004974cba8aeb9c2d7a1291bfcf8be43297034608bd5dbe4732d15330c6e97b` |
 | sha2, of `.tarn/out/sha2.hex` | `9777e60b03b837ce03c2e26f2bcb60e4a7be3b8cd663eaa74b7b7fe20df121e0` |
 
 ## What is checked by running
@@ -387,7 +424,7 @@ The figures are of these codes, which `make check` compares with what it built:
 builds of the original, and asks for the same end and the same bytes, revert
 data included:
 
-- 24 fuzz tests of 5,000 runs each with a fixed seed, over all 77 methods.
+- 26 fuzz tests of 5,000 runs each with a fixed seed, over all 81 methods.
   They also cut words to random sizes, since random words alone are nearly all
   of 250 bits, and take products next to 2^256, quotients that fit by one,
   squares with their neighbours, real dates, and proofs with one bit
@@ -402,16 +439,18 @@ data included:
   digit.
 - For LibSort all arrays of up to four of the words 0, 1, 2 and the last one,
   also in no order, and fuzzed arrays of up to 255 words, in order and not.
-- For 24 of the methods, calldata of every length from none to all of it, with
+- For Base64 the vectors of RFC 4648, every length from 0 to 100 and one of
+  4,097 bytes, both alphabets with and without padding, and the comma of RFC
+  3501. Each encoding is decoded again. The decoder also gets mixed alphabets,
+  short tails and misplaced equals signs.
+- For 28 of the methods, calldata of every length from none to all of it, with
   bytes after the arguments, and a call with value.
 - Each custom error by its selector: `MulWadFailed`, `DivWadFailed`,
   `FullMulDivFailed`, `ExpOverflow`, `LnWadUndefined` and `RPowOverflow`.
 
-Every argument but one is a full word, `uint256`, `int256` or `bytes32`. So no
-other argument has upper bits that could be dirty, and all other words are
-valid. The one is the `uint8` of `recover`, `tryRecover` and `canonicalHash`:
-both revert above 255. Words that are no date or no month have the same answers
-as in the original.
+The `uint8` of `recover`, `tryRecover` and `canonicalHash` reverts above 255 in
+both, and the flags of `encode` above 1. Words that are no date or no month
+have the same answers as in the original.
 
 Three differences are in what no encoder writes, for arrays and for bytes. The
 tests `testFuzz_encoding` hold Tarn to this and to the same answer everywhere
@@ -424,7 +463,9 @@ else:
 | An array or `bytes` that the original has in memory, with a length that is too large for it | reverts with Panic(0x41) | reverts with no data |
 
 The first two are Tarn's ABI decoder, as [the user
-guide](../../docs/user-guide.md) says, and no choice of these contracts.
+guide](../../docs/user-guide.md) says. The reader of `decode(string)` is in
+Main.lean itself and takes unaligned offsets and a string without the zeros
+after it, as solc does.
 
 Two more are in the functions of ECDSA:
 
@@ -444,7 +485,8 @@ alone:
 - `Verified.bytecode`: the runtime computes `dispatch` of Main.lean, for every
   call.
 - `Verified.encodedCall`: calldata as Solidity encodes it reaches the method
-  with those arguments.
+  with those arguments. The table leaves the string of `decode` to the
+  method itself. Its theorem below starts at the selector.
 
 Spec.lean of each says what the bytes return when they are called with
 Solidity's encoding of the arguments and no value. All of it has the same two
@@ -475,19 +517,30 @@ axioms, and the storage stays as it was:
 | `reverse_runs` | The elements from the last to the first |
 | `uniquifySorted_runs` | For an array in order: a strictly ascending array of the same elements |
 | `difference_runs`, `intersection_runs`, `union_runs` | For two strictly ascending arrays: a strictly ascending array of what is in the first alone, in both, or in one of them |
+| `Base64.runtime_encode` | The bytes of RFC 4648, with `+` and `/` or `-` and `_`. The length is four times the number of groups of up to three bytes, or `(4*n+2)/3` rounded down without padding |
+| `Base64.runtime_decode` | Three bytes from each four characters of either alphabet, also with `,` for 63. Each of the last two positions that holds `=` removes a byte for whole groups. A short group of two or three gives one or two bytes |
+| `Base64.runtime_round_trip` | A second call that gives the string of the first to `decode` returns the original bytes in all four modes |
 | `isSupportedDate` | 1 for the dates from 1970 to the end of year 2^32 - 1, and 0 for all other words |
 
 [DateProof.lean](date-time/formal/DateProof.lean) says of the source that the
 numbers of the days are those of the calendar: 1970-01-01 is 0 and the date
 after another has the next number.
 
-The theorems of the last three contracts are about the bytes and the words that
-the caller gives, not only where the decoder finds them:
-[Given.lean](hash/formal/Given.lean) has that step. They take `Canonical`, that
+For ECDSA, EfficientHashLib, LibSort and the three forms of `encode` the
+theorems use [Given.lean](hash/formal/Given.lean) to recover the bytes and
+words that the caller gives. They take `Canonical`, that
 the arguments have an encoding of less than 2^256 bytes, and an array or bytes
 of a length below 2^64, of both arrays together in a merge, and of `bytes32[]`
 to hash below 2^59. For arrays in no order the source theorems `*_exact` say which
 function of [Sets.lean](sort/formal/Sets.lean) runs.
+
+For `decode(string)` the offset and length are below 2^64 and the string
+fits in the calldata. [Alphabet.lean](base64/formal/Alphabet.lean) checks
+all 64 digits of both alphabets and the inverse table on every byte.
+[Decoding.lean](base64/formal/Decoding.lean) proves
+`plain (text bs safe bare) = bs` for every list of bytes, without a length
+bound. The original leaves the answer on invalid text undefined. The
+theorem gives Tarn's answer there too.
 
 What this does not cover:
 
@@ -506,8 +559,9 @@ What this does not cover:
   tested.
 - Keccak-256. The hash is a parameter of the model, and nothing is said of
   collisions or of trees whose inner nodes pass as leaves.
-- The theorems of Spec.lean are about calldata as Solidity encodes it. Of any
-  other `Verified.bytecode` says that the bytes do what the source does.
+- Except for `decode`, the theorems of Spec.lean are about calldata as
+  Solidity encodes it. Of any other `Verified.bytecode` says that the bytes
+  do what the source does.
 - Gas is outside the model.
 
 ## sha2
@@ -599,6 +653,12 @@ The audits of bit and date-time were taken on an earlier version of the library.
 Their code is the same to the byte. Most of the time of sort is the search of the
 optimizer.
 
+For Base64 the times were taken after the search at 1,000 runs.
+`tarn build --proof-only` took 111 s and `lake build +Spec` another 11 s,
+with peaks of 3,755 / 3,807 MB. The checks of the witness are in three
+modules before Statements to bound the memory of the kernel. The audit
+with both replays, apart from the build, took 948 s and 3,782 / 3,823 MB.
+
 ## How the source differs from the Solidity
 
 The steps, the constants and the rounding are the original's. These differ:
@@ -610,6 +670,9 @@ The steps, the constants and the rounding are the original's. These differ:
   a constant, as [above](#what-a-gain-is-not).
 - `recover`, `hash`, `eq` and the methods of LibSort read the calldata, and
   `reverse` and `uniquifySorted` return a new array.
+- Base64 reads the calldata, looks up characters with BYTE and collects the
+  answer a word at a time. The original has its tables in memory and writes
+  four or three bytes at a time.
 - `search` is a `for` of 256 turns and `union`, `difference` and `intersection`
   one of as many turns as both arrays have elements, for want of a `while`. The
   original of `union` copies the rest of one array after its loop.
@@ -630,6 +693,7 @@ The steps, the constants and the rounding are the original's. These differ:
 | --- | --- | --- |
 | Each operation of Words.lean is in `tx_inline` | [Words.lean](fixed-point/formal/Words.lean) | The reader takes no operators on words that a project defines. Without the attribute it says "cannot read the number 2^256", which does not name the cause |
 | `difference`, `intersection` and `union` test the length of both arrays together against 2^64 first | [sort](sort/formal/Main.lean) | The build asks for a bound of the bytes that a loop writes, and the decoder tests each array alone. On a real chain no array is that long |
+| `decode(string)` reads the offset and length itself | [base64](base64/formal/Main.lean) | The table takes `bytes` but has no argument `string`. The layout is the same and the selector differs |
 | Words.lean, Encoded.lean and Given.lean are copies in several projects | [Makefile](Makefile) | A project reads only its own directory. `make copies` compares them |
 
 ### What Tarn cannot do yet
@@ -661,7 +725,7 @@ Met on the way and left as it is, with no change of the compiler:
 From the root run `make build lean` once, then here:
 
 ```sh
-make check      # Builds, theorems and Spec.lean of all fourteen. No network
+make check      # Builds, theorems and Spec.lean of all fifteen. No network
 make fetch      # The libraries of Solady, compared with the hashes here
 make reference  # The four builds of the original, and their sizes
 make compare    # Tarn beside them: edges, fuzzed inputs and the gas tables
@@ -675,7 +739,7 @@ make audit      # `tarn audit`, the main claims and a fresh replay of the proofs
 ## License and attribution
 
 No source or test of the original is in this repository. `make fetch` downloads
-the 17 files of [upstream.sha256](reference/upstream.sha256), compares each and
+the 18 files of [upstream.sha256](reference/upstream.sha256), compares each and
 puts it where git ignores it. The contracts of [reference/src](reference/src)
 are ours and call the original's libraries or inherit its contracts.
 
