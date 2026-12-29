@@ -1757,8 +1757,8 @@ no rule for the call of a facet yet. If you deploy by hand, send the facets firs
 
 A contract of this size takes long to build, since the build looks for one code
 that fits before it splits. [tests/desk](../tests/desk/README.md), with 24 KB in
-the runtime and 19 KB in a facet, takes up to 1 h 45 min to build and prove, in
-3.3 GB of memory, and some 30 minutes to audit.
+the runtime and 19 KB in a facet, takes 90 minutes to build and prove, in
+3.4 GB of memory, and 25 minutes to audit.
 
 #### A contract that is to be small
 
