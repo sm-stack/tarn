@@ -980,7 +980,8 @@ def compare (o : Tarn.Op) (key v : Nat) : Lay Nat := do
     modify fun s => {s with nodes := s.nodes.push n, lines := s.lines.push line}
   return (← get).nodes.size-1
 
-/-- The selector that the test `i` of the source asks for. -/
+/-- The selector that the test `i` of the source asks for. It does not look at the
+    word that is compared: the checker does, by `twin` in `tests`. -/
 private def asksFor (i : Nat) : Except String Nat := match nodes[i]? with
   | some (.op .eq [_,x]) => match nodes[x]? with
     | some (.num s) => return s

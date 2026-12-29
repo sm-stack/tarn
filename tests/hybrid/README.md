@@ -47,6 +47,11 @@ Its [Negative.lean](zero/formal/Negative.lean) lets the test ask of the size of 
 calldata, of the value and of the node before the selector, turns its ways around
 and leaves the method out.
 
+[zero/split](zero/split/formal/Main.lean) is a smaller contract with that selector over a
+limit made up in the Makefile. It is built and proved twice: with the method first in
+the table, where it stays in the router, and inside the table, where it leaves for the
+facet.
+
 `make check` runs each method once in revm, `receive`, and selectors next to
 those of the table, with a handler and without
 ([test](../../evmrun/tests/hybrid.rs)). There the model that the build chooses
