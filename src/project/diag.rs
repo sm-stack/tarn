@@ -549,7 +549,9 @@ impl<'a> Diag<'a> {
                 return Some(Self { code, location, message, hint });
             }
         }
-        let mut other = Self::classify(message)?;
+        // A code that is not split is over the limit first, whatever else is said.
+        let size = message.split_once(super::facets::NO_SPLIT).and_then(|(size, _)| Self::classify(size));
+        let mut other = size.map(|size| Self { message, ..size }).or_else(|| Self::classify(message))?;
         if other.location.starts_with("src") {
             other.location = other.location.replacen("src", "formal", 1);
         }
@@ -1068,6 +1070,9 @@ mod tests {
         let oversize = Diag::classify_tx("the runtime has 24577 B and exceeds EIP-170 (24576 B)").unwrap().to_string();
         assert!(oversize.starts_with("[E009] formal/Main.lean"), "{oversize}");
         assert!(oversize.contains("opt = \"size\"") && oversize.contains("--allow-oversize"), "{oversize}");
+        let unsplit = crate::project::facets::no_split(24577, 24576, "asked for Facet0: no stack arrangement");
+        let unsplit = Diag::classify_tx(&unsplit).unwrap().to_string();
+        assert!(unsplit.starts_with("[E009]") && unsplit.contains("--allow-oversize") && unsplit.contains("no stack arrangement"), "{unsplit}");
     }
 
     #[test]

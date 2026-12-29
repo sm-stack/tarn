@@ -28,6 +28,16 @@ pub fn limit() -> usize {
     given.map_or(super::CODE_LIMIT, |n: usize| n.min(super::CODE_LIMIT))
 }
 
+/// What stands between the size of a code and why it is not split.
+pub const NO_SPLIT: &str = ". No split into facets: ";
+
+/// What is wrong with a code of `size` bytes, its immutable words included, that
+/// is over the limit and that no split helps, since `why`.
+pub fn no_split(size: usize, limit: usize, why: &str) -> String {
+    let over = super::deployable(size).err().map_or_else(|| format!("the runtime has {size} B, and a code may have {limit}"), |e| e.to_string());
+    format!("{over}{NO_SPLIT}{why}")
+}
+
 /// Whether the last build is a router and facets.
 pub fn built() -> bool {
     Path::new(BUILT).exists()
@@ -209,6 +219,17 @@ mod tests {
         assert_eq!(cut, [vec![0, 1], vec![2, 3]]);
         // One method alone is a facet, also over the limit: the layout says.
         assert_eq!(plan(&all[..1], |_| 1, 4000, Tried { gone: 0, size: 4000 }, 2000).unwrap(), [[0]]);
+    }
+
+    #[test]
+    fn a_code_that_no_split_helps_is_still_one_over_the_size_limit() {
+        // Act
+        let real = no_split(25794, 24576, "the words are too many");
+        let made_up = no_split(780, 520, "the words are too many");
+
+        // Assert: the limit of a test is not that of EIP-170.
+        assert_eq!(real, "the runtime has 25794 B and exceeds EIP-170 (24576 B). No split into facets: the words are too many");
+        assert_eq!(made_up, "the runtime has 780 B, and a code may have 520. No split into facets: the words are too many");
     }
 
     #[test]
