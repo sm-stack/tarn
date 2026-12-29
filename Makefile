@@ -35,8 +35,8 @@
 # check-univ3, check-univ3-code, check-univ3-proof  the same three for
 #         benchmarks/uniswap-v3. They need no network: its `make compare`
 #         fetches the original.
-# check-solady  the builds and the proofs of the seven contracts of
-#         benchmarks/solady, about nine minutes. Not part of check: CI has a job of
+# check-solady  the builds and the proofs of the eleven contracts of
+#         benchmarks/solady, about eleven minutes. Not part of check: CI has a job of
 #         its own for it.
 # check-desk  the build and the proofs of tests/desk, a contract too large for one
 #         code, some two hours and a half. No CI job runs it.

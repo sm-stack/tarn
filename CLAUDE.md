@@ -49,7 +49,7 @@ make check-ethlib-morpho               # The audit of benchmarks/morpho-blue, 35
 make check-morpho                      # Build and proofs of benchmarks/morpho-blue alone, not part of check
 make check-safe                        # Build and proofs of benchmarks/safe alone, not part of check
 make check-desk                        # tests/desk, a contract that is split at the real limit: two hours and a half, in no CI job
-make check-solady                      # Builds and proofs of the seven contracts of benchmarks/solady, not part of check
+make check-solady                      # Builds and proofs of the eleven contracts of benchmarks/solady, not part of check
 make -C tests/do check                 # Lean proofs, tamper rejection, EVM comparison and packaging
 make -C tests/do regen                 # Rebuild the proved artifact
 make -C tests/do proofs                # Rewrite only its Lean proof
@@ -89,10 +89,11 @@ the Rust check (`lift.rs`) runs first.
   the SWAR example in `examples/highlevel/baby` and measurements in
   `examples/swar`.
 - `benchmarks/` has the stateful erc20, morpho-blue and safe, the math of a
-  pool in uniswap-v3 (its proof peaks at 3.0 GB), seven libraries of solady with
-  proofs of what they compute, and 11 stateless benchmarks covering
-  airbender, broadcaster, curve-stableswap, falcon512, lean-sphincs-144,
-  lean-sphincs-160, lean-xmss-160, mldsa, nitro-p384, ziren and zklighter.
+  pool in uniswap-v3 (its proof peaks at 3.0 GB), seven libraries and four
+  stateful contracts of solady with proofs of what they do, and 11 stateless
+  benchmarks covering airbender, broadcaster, curve-stableswap, falcon512,
+  lean-sphincs-144, lean-sphincs-160, lean-xmss-160, mldsa, nitro-p384, ziren
+  and zklighter.
 - `tests/` contains straight, control, hash, do, array and meaning rule
   suites plus project fixtures. `tests/foundry` uses the Solidity export of
   stateful projects under `forge test`.

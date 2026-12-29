@@ -157,6 +157,16 @@ alone. Most of what `verify` and the methods of LibSort gain is that the origina
 copies its array from calldata to memory and Tarn does not: `verifyCalldata` is
 the row without that copy.
 
+Four more are [contracts with storage](solady/STATEFUL.md): `Ownable`,
+`OwnableRoles`, `ERC20` with EIP-2612 and `WETH`. Tarn is lower in 69 of 78 rows
+as called and in 74 of 77 with the method alone, and its code is 9 to 23% smaller
+than the smallest build of the original. The nine rows that lose as called do so by
+5 to 23 gas: five of WETH, three of Ownable and one of OwnableRoles.
+Proved are, among others, that nobody but the owner can give a role or the
+ownership away, that after any call of ERC20 the supply is still the sum of the
+balances, and that WETH holds the ether for its whole supply through any
+reentrancy.
+
 ## How to read the results
 
 Each project uses its own call format and meter. The optimizer can use the

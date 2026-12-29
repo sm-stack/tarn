@@ -7,6 +7,9 @@ function of the original's library is one external method, and a Solidity
 contract with the same methods over the original's libraries stands beside it.
 The licence is MIT, that of the original: see [LICENSE](LICENSE).
 
+Four contracts with storage, `Ownable`, `OwnableRoles`, `ERC20` and `WETH`, are here
+as well. [STATEFUL.md](STATEFUL.md) is about them, and this page about the libraries.
+
 The original is pinned at `213c210e269b143b8e5728ac823aa71dbad2719d`.
 
 | Contract | Functions | Claims about the bytes |
@@ -584,7 +587,7 @@ Met on the way and left as it is, with no change of the compiler:
 From the root run `make build lean` once, then here:
 
 ```sh
-make check      # Builds, theorems and Spec.lean of the seven. No network
+make check      # Builds, theorems and Spec.lean of all eleven. No network
 make fetch      # The libraries of Solady, compared with the hashes here
 make reference  # The four builds of the original, and their sizes
 make compare    # Tarn beside them: edges, fuzzed inputs and the gas tables
@@ -598,9 +601,9 @@ make audit      # `tarn audit`, the main claims and a fresh replay of the proofs
 ## License and attribution
 
 No source or test of the original is in this repository. `make fetch` downloads
-the ten files of [upstream.sha256](reference/upstream.sha256), compares each and
+the 14 files of [upstream.sha256](reference/upstream.sha256), compares each and
 puts it where git ignores it. The contracts of [reference/src](reference/src)
-are ours and call the original's libraries.
+are ours and call the original's libraries or inherit its contracts.
 
 The proof that `fullMulDiv` is exact has its number theory from
 [FullMathProof.lean](../uniswap-v3/formal/FullMathProof.lean) of this
