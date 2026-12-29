@@ -364,7 +364,8 @@ The default runtime is `out/Witness.hex`.
    normalization and the Rust optimizer produce or check witnesses. `Inverse`,
    `Cases`, `Reenter`, `Questions` and `Patch` serve the Spec and Negative files of projects,
    and so do `Proof/AbiPlace` (what a `Place` reads of a call that Solidity
-   encodes), `FieldProof`, `StdProof` with `Std/*Proof`, `Rules`, `Frame`, `Triples`,
+   encodes), `Proof/AbiArgs` (`encoded` gives what the codec of `SolidityABI` does),
+   `FieldProof`, `StdProof` with `Std/*Proof`, `Rules`, `Frame`, `Triples`,
    `RuleSets` and the modules under `Tx/Spec/` (invariants through calls, sums over
    accounts, and in `Auto` the tactic `tx_spec` and the lemmas `.runs`). State what a method
    does with the claims of `Claims` and prove it `by tx_spec [..]`, with the
@@ -574,7 +575,7 @@ two close. They hold for every change to what a contract can be written with:
    | File under `formal/Tarn/` | Lines at most |
    | --- | ---: |
    | `Tx/Schema.lean` | 237 |
-   | `Tx/Interface.lean` | 450 |
+   | `Tx/Interface.lean` | 496 |
    | `Tx/Dispatch.lean` | 299 |
    | `Surface/StdDo.lean` | 345 |
    | `Surface/Forward.lean` | 140 |
@@ -593,9 +594,9 @@ two close. They hold for every change to what a contract can be written with:
    bytes in an event, a call or an answer. A parameter that is an array
    or `bytes`, or has one inside, reverts so for a length of 2^64 or more, before
    the method runs or where it reads the one inside. An event or a call with an
-   array reverts so for a length of 2^59 or more and for an element that is no
-   address. The table of tx_dispatch shows the tests of a parameter and a
-   result, and `tarn audit --expanded` all of them.
+   array reverts so for a length of 2^59 or more and for a word of an element
+   or of a struct that is no value of its type. The table of tx_dispatch shows the
+   tests of a parameter and a result, and `tarn audit --expanded` all of them.
 
 ### Checking in the Kernel
 

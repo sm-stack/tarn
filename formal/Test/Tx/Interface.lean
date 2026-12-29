@@ -152,18 +152,75 @@ example (data : Nat → Nat) (off n : Nat) :
   rw [len n off]
   simp [wordsBytes]
 
+/-! ### Structs with a tail and arrays of structs -/
+
+abi_struct! Range { low : U256, high : U256 }
+abi_struct! Item { kind : U8, token : Address, id : U256 }
+abi_struct! Order { maker : Address, ranges : CallArray Range, items : CallArray Item, fee : Range, note : CallBytes }
+abi_struct! Signed { salt : Bytes32, order : Order }
+
+interface! Desk {
+  "spans((uint256,uint256)[],uint256)(uint256)" view (ranges : CallArray Range) (n : U256) : U256
+  "file((bytes32,(address,(uint256,uint256)[],(uint8,address,uint256)[],(uint256,uint256),bytes)))()" (signed : Signed) : Unit }
+
+-- Words that may be anything are copied, 64 bytes for each range.
+example (c : Address) (ranges : Places Range.abi) (n : U256) : Desk.spans c ranges n = (do
+    Core.req (decide (ranges.count < 2^59)) []
+    let xs ← CallArray.bytes ⟨ranges.at_,wmul 64 ranges.count⟩
+    let r ← Query.static c.val (W - 2) (bytesOf 4 Desk.spans.selector ++ encoded [.ofItems ranges.count xs,.word n.val])
+    Query.succeed r
+    let size ← Query.replySize r.2
+    Core.req (decide (32 ≤ size)) []
+    Query.replyWord r.2 0 >>= fun w => pure w : Query U256) := rfl
+
+-- Each member is read as the method itself would, and in the order of the
+-- struct. The numbers of a struct of words are among those around it.
+example (c : Address) (signed : Signed) : Desk.file c signed = (do
+    let salt ← signed.salt
+    let order ← signed.order
+    let maker ← order.maker
+    let ranges ← order.ranges
+    Core.req (decide (ranges.count < 2^59)) []
+    let rs ← CallArray.bytes ⟨ranges.at_,wmul 64 ranges.count⟩
+    let items ← order.items
+    Core.req (decide (items.count < 2^59)) []
+    for i in [0:items.count] do
+      let item ← items.item i
+      let _ ← Item.kind.getAt item
+      let _ ← Item.token.getAt item
+      let _ ← Item.id.getAt item
+    let xs ← CallArray.bytes ⟨items.at_,wmul 96 items.count⟩
+    let fee ← order.fee
+    let low ← Range.low.getAt fee
+    let high ← Range.high.getAt fee
+    let note ← (do (← order.note).bytes : View (List Nat))
+    let size ← codeSize c.val
+    Core.req (decide (size ≠ 0)) []
+    let left ← gas
+    let r ← call c.val 0 left (bytesOf 4 Desk.file.selector ++ encoded [.ofStruct [.word salt.val,.ofStruct
+      [.word maker.val,.ofItems ranges.count rs,.ofItems items.count xs,.word low.val,.word high.val,.ofBytes note]]])
+    succeed r
+    pure ()) := rfl
+
 /-! ### What is refused -/
 
 /-- error: an indexed parameter is a word and no struct, no bytes and no array -/
 #guard_msgs in event! Bad (indexed data : CallBytes)
-/-- error: an array to write is one of Address, U256 or Bytes32 -/
+/-- error: an array to write is one of Address, U256, Bytes32 or an abi_struct! -/
 #guard_msgs in event! Bad (flags : CallArray Bool)
-/-- error: expected the name of a type, CallArray Address, CallArray U256 or CallArray Bytes32 -/
+/-- error: expected the name of a type or a CallArray -/
 #guard_msgs in event! Bad (x : Mapping Address U256)
-/-- error: a view method takes no array of addresses: a Query has no loop to test them -/
+/-- error: a view method takes no array with an address or a narrow number: a Query has no loop to test them -/
 #guard_msgs in interface! Bad { "f(address[])(uint256)" view (to : CallArray Address) : U256 }
 /-- error: the parameters and the answer are those of f(bytes)(bytes4), not of f(bytes)(bytes32) -/
 #guard_msgs in interface! Bad { "f(bytes)(bytes32)" view (data : CallBytes) : Bytes4 }
+
+/-- error: a call and an event write no array of (address,(uint256,uint256)[],(uint8,address,uint256)[],(uint256,uint256),bytes), whose elements have tails. Write it with `encoded` -/
+#guard_msgs in event! Bad (orders : CallArray Order)
+/-- error: a view method takes no array with an address or a narrow number: a Query has no loop to test them -/
+#guard_msgs in interface! Bad { "f((uint8,address,uint256)[])(uint256)" view (items : CallArray Item) : U256 }
+/-- error: Test.Tx.Interface.Order is a place in the calldata, which an error does not write -/
+#guard_msgs in error! Bad (order : Order)
 
 -- As `cast sig` gives them.
 #guard Guard.check.selector == 0x35a1a96c && Guard.mid.selector == 0x948122fc && Signer.isValidSignature.selector == 0x20c13b0b &&

@@ -75,8 +75,8 @@ example (p : Place (.dynArray .address)) (i : Nat) (h : ¬ i < p.count) (cd own)
   unfold Place.item View.need; rw [decide_eq_false h]; rfl
 example (base slot words cd own) : Place.part base slot words .string cd own = .error [] := rfl
 
-/-- error: PlacesTest.Order is a place in the calldata, which an event, an error and a call do not write -/
-#guard_msgs in event! Placed (order : Order)
+/-- error: PlacesTest.Order is a place in the calldata, which an error does not write -/
+#guard_msgs in error! Placed (order : Order)
 
 @[external "wrong((address,uint256,bool)[])"]
 def wrong (orders : Places Order.abi) : Tx Unit := Core.req (orders.count ≠ 0) []
