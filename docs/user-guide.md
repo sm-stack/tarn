@@ -1755,6 +1755,11 @@ replays every proof. `tarn audit --ethlib` refuses such a contract: its bridge h
 no rule for the call of a facet yet. If you deploy by hand, send the facets first.
 `out/facets.json` has the address of each.
 
+A contract of this size takes long to build, since the build looks for one code
+that fits before it splits. [tests/desk](../tests/desk/README.md), with 24 KB in
+the runtime and 19 KB in a facet, takes up to 1 h 45 min to build and prove, in
+3.3 GB of memory, and some 30 minutes to audit.
+
 #### A contract that is to be small
 
 A contract that is deployed often and called rarely can ask for the fewest bytes

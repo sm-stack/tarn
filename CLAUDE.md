@@ -48,6 +48,7 @@ make check-ethlib-mutants              # Changes to the code of tests/permit tha
 make check-ethlib-morpho               # The audit of benchmarks/morpho-blue, 35 minutes, after check-bridge and check-morpho; -glamsterdam for the other fork
 make check-morpho                      # Build and proofs of benchmarks/morpho-blue alone, not part of check
 make check-safe                        # Build and proofs of benchmarks/safe alone, not part of check
+make check-desk                        # tests/desk, a contract that is split at the real limit: two hours and a half, in no CI job
 make check-solady                      # Builds and proofs of the seven contracts of benchmarks/solady, not part of check
 make -C tests/do check                 # Lean proofs, tamper rejection, EVM comparison and packaging
 make -C tests/do regen                 # Rebuild the proved artifact
