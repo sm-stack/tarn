@@ -2471,6 +2471,11 @@ private theorem zero_fits {β : Type} (n : Nat) (d : List Nat) (k : Unit → Tx 
     (Core.req (decide (0 ≤ n)) d >>= k) = k () := by
   rw [decide_eq_true (Nat.zero_le n)]
   simp [Core.req]
+/-- `CallBytes` of no bytes, `⟨0,0⟩`: no test of the length and no copy. -/
+private theorem no_bytes {β : Type} (off : Nat) (k : List Nat → Tx β) : (Link.copied off 0 >>= k) = k [] := by
+  have none (d) : bytesAt d off 0 = [] := by simp [bytesAt]
+  rw [Link.copied,decide_eq_true (by decide : 0 < 2^64)]; funext cd s; simp only [none,Core.req]; rfl
+private theorem no_tail : Arg.ofBytes [] = .tail (wordsBytes [0]) := rfl
 
 private theorem addr_word (n : Nat) : (Address.ofWord n).val = wand n (2^160-1) := rfl
 private theorem small_word (x : Nat) : (Fp.ofWord x : Fp 256).val = wmod x 256 := rfl
@@ -3145,7 +3150,7 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
     let decls := decls ++ (← helpers roots at_).filter (!handlers.contains ·)
     let mut rules : SimpTheorems := {}
     for n in first.push ``Link.bool_slt do rules ← rules.addConst n (prio := 1100)
-    for n in rulesABI ++ #[``not_flag,``throw_bind,``view_throw,``kept_view,``kept_query,``kept_may,``kept_pure,``zero_word,``zero_addr,``zero_fits,``flag_word,``flag_nat,``addr_word,``small_word,``hash_word,``field_word,``of_word,``with_word,
+    for n in rulesABI ++ #[``not_flag,``throw_bind,``view_throw,``kept_view,``kept_query,``kept_may,``kept_pure,``zero_word,``zero_addr,``zero_fits,``no_bytes,``no_tail,``flag_word,``flag_nat,``addr_word,``small_word,``hash_word,``field_word,``of_word,``with_word,
         ``View.lift_pure,``View.lift_bind,``View.lift_word,``View.lift_size,``View.lift_value,
         ``View.need_eq,``View.slot_eq,``View.arg_eq,``View.caller_eq,``View.address_eq,``View.map_eq,
         ``View.bind_eq,``View.pure_eq,``View.lift_eq,
