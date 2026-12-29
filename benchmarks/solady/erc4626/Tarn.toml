@@ -1,0 +1,6 @@
+kind = "tx"
+name = "erc4626"
+entry = "dispatch"
+constructor = "create"
+immutables = 1
+optimizer_runs = 1000
