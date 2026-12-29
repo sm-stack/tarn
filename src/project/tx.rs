@@ -889,6 +889,13 @@ impl TxProject {
         let image = tail.trim().len() / 2;
         // No later step may take it for the last build.
         fs::remove_file("../out/Witness.hex")?;
+        let limit = facets::limit();
+        let room = limit.saturating_sub(self.deposit(image));
+        if room == 0 {
+            // Each router ends in them, whatever leaves it.
+            let why = format!("the {} B of immutable words and embedded initcode after the code leave no room for a router", self.deposit(image));
+            return Err(facets::no_split(self.deposit(size), limit, &why).into());
+        }
         let bundled = self.module("Bundled");
         progress::lake_build(&["+Tarn.Tx.Splitting"])?;
         let script = include_str!("TxSplit.lean")
@@ -897,8 +904,6 @@ impl TxProject {
             .replace("@WITNESS@", &self.module("Witness"))
             .replace("@SPACE@", &bundled);
         write_changed(".lake/TxSplit.lean", &script)?;
-        let limit = facets::limit();
-        let room = limit.saturating_sub(self.deposit(image));
         let said = optimized(
             lake_command()
                 .args(["env", "lean", "--run", ".lake/TxSplit.lean"])
@@ -906,7 +911,11 @@ impl TxProject {
                 .args([size - image, room, limit].map(|n| n.to_string()))
                 .args(self.objective(asked, weights)),
             self.strict,
-        ).map_err(|why| if no_split(&*why) { format!("the runtime has {} B, and a code may have {limit}. No split into facets: {why}", self.deposit(size)).into() } else { why })?;
+        ).map_err(|why| {
+            // What it tried last is no build either.
+            let _ = fs::remove_file("../out/Witness.hex");
+            if no_split(&*why) { facets::no_split(self.deposit(size), limit, &why.to_string()).into() } else { why }
+        })?;
         let said = String::from_utf8(said)?;
         let (trace, facets) = facets::Facet::read(&said)?;
         println!("{}", with_names(&trace, &methods));

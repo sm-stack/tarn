@@ -2706,8 +2706,9 @@ fn tx_export_requires_a_proof_of_the_exact_bytes() {
 }
 
 /// Bytes that pass the EIP-170 limit once the immutable words follow them. The
-/// code itself is short. Only a build with the flag takes them, and neither an
-/// audit nor a deployment does, with the flag or without.
+/// code itself is short. Where no split into facets helps, only a build with the
+/// flag takes them, and neither an audit nor a deployment does, with the flag or
+/// without.
 #[test]
 fn tx_code_over_the_size_limit_is_for_measuring_only() {
     // Arrange
@@ -2723,6 +2724,7 @@ fn tx_code_over_the_size_limit_is_for_measuring_only() {
     words(800);
     let log = tarn(root, &build, false);
     assert!(log.contains("exceeds EIP-170 (24576 B)") && log.contains("--allow-oversize"), "{log}");
+    assert!(log.contains("No split into facets: the 25603 B of immutable words"), "{log}");
     assert!(!hex.exists(), "a refused build left its bytes");
     tarn(root, &[&build[..], &["--allow-oversize"]].concat(), true);
     let code = fs::read_to_string(&hex).unwrap();
@@ -2742,12 +2744,26 @@ fn tx_code_over_the_size_limit_is_for_measuring_only() {
     }
     assert!(!root.join("out/FaultDeploy.sol").exists());
 
-    // The limit itself passes, and one word more does not.
+    // The limit itself passes. With one word more a method leaves for a facet.
+    // The contract has a method `held`, as the library has a name.
+    let facets = root.join("out/facets.json");
     let most = (24576 - code.trim().len() / 2) / 32;
     words(most);
     tarn(root, &build, true);
+    assert!(!facets.exists());
     words(most + 1);
-    refused(root, &build, "exceeds EIP-170");
+    let log = tarn(root, &build, true);
+    assert!(facets.exists() && log.contains("[facets] the router"), "{log}");
+    let router = fs::read_to_string(&hex).unwrap().trim().len() / 2;
+    assert!(router + 32 * (most + 1) <= 24576, "a router of {router} B");
+
+    // 32 B are too few for any router, which only its layouts say.
+    words(767);
+    let log = tarn(root, &build, false);
+    for said in ["exceeds EIP-170 (24576 B)", "--allow-oversize", "No split into facets", "no method left to move"] {
+        assert!(log.contains(said), "{said}\n{log}");
+    }
+    assert!(!hex.exists() && !facets.exists(), "a refused build left its bytes");
 }
 
 /// A stateful project over a copy of the bridge's sources without EthLib. No
