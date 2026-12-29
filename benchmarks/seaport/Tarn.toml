@@ -1,0 +1,6 @@
+kind = "tx"
+name = "seaport"
+entry = "Seaport.dispatch"
+constructor = "Seaport.create"
+immutables = 4
+optimizer_runs = 200

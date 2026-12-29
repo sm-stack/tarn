@@ -99,6 +99,26 @@ two others go through `fallback` to a handler and cost up to 48 gas more.
 Tarn wraps where solc 0.7.6 does and the builds of 0.8.34 check their arithmetic, so
 a part of the gain on those is checks that it does not make.
 
+[Seaport 1.6](seaport/README.md), under MIT, has its basic orders so far: both names
+of `fulfillBasicOrder` with all six routes, `incrementCounter` and the views. The
+other ways to fill an order, `cancel` and `validate` are not there. It is proved
+that the bytecode computes Main.lean, that a call which commits fills one open
+order, raises the sender's own counter or changes nothing in storage, and that no
+call changes anything while an order is being filled. Gas is counted as for Safe.
+The original with the same methods alone is built with the settings of its authors
+and with 200 runs:
+
+| Osaka | Tarn | solc 0.8.24, authors | solc 0.8.34, 200 runs |
+| --- | ---: | ---: | ---: |
+| ETH to ERC721, 1 recipient | **61,418** | 62,388 | 62,485 |
+| ERC20 to ERC721, 3 recipients | **87,134** | 87,947 | 88,228 |
+| ERC721 to ERC20, no recipient | **58,693** | 59,871 | 60,071 |
+| ERC20 to ERC721, one conduit for both | **85,346** | 86,844 | 87,149 |
+| ETH to ERC721, 1 recipient, zone | **89,036** | 89,273 | 89,394 |
+| incrementCounter | **23,839** | 23,965 | 23,970 |
+| name | 190 | **80** | 83 |
+| Runtime bytes | 17,655 | 8,581 | **7,333** |
+
 [Uniswap v3](uniswap-v3/README.md), under GPL-2.0-or-later, has the math of a
 pool so far, 15 functions as methods of one contract, and two builds of the
 original pool to measure against. It is proved that the bytecode computes

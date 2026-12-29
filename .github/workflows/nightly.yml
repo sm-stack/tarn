@@ -149,8 +149,11 @@ jobs:
     runs-on: ubuntu-latest
     # morpho-blue proves its table once and replays it, and then runs the
     # original's tests and 120,078 random calls. safe searches for a layout for
-    # half an hour before its proof. The three listed after it are split over two
-    # or three contracts or over 219 proof modules: about an hour each.
+    # half an hour before its proof. seaport proves its table once and
+    # compiles it again for its audit and for each of six claims: two hours on a
+    # laptop, up to three on a runner. airbender, ziren and lean-sphincs-144 are
+    # split over two or three contracts or over 219 proof modules: about an hour
+    # each.
     # solady audits eleven contracts one after another.
     timeout-minutes: ${{ matrix.minutes || 90 }}
     strategy:
@@ -163,6 +166,7 @@ jobs:
           - morpho-blue
           - uniswap-v3
           - safe
+          - seaport
           - solady
           - airbender
           - ziren
@@ -172,6 +176,8 @@ jobs:
             minutes: 180
           - bench: safe
             minutes: 180
+          - bench: seaport
+            minutes: 300
           - bench: solady
             minutes: 150
           - bench: airbender
@@ -219,7 +225,7 @@ jobs:
           make lean
 
       - name: Build, verify, audit, and Forge-test ${{ matrix.bench }}
-        if: matrix.bench != 'morpho-blue' && matrix.bench != 'uniswap-v3' && matrix.bench != 'safe' && matrix.bench != 'solady'
+        if: matrix.bench != 'morpho-blue' && matrix.bench != 'uniswap-v3' && matrix.bench != 'safe' && matrix.bench != 'seaport' && matrix.bench != 'solady'
         working-directory: benchmarks/${{ matrix.bench }}
         run: |
           export PATH="$GITHUB_WORKSPACE/target/release:$PATH"
@@ -229,7 +235,7 @@ jobs:
           forge test -vv
 
       - name: Fetch the versions of solc
-        if: matrix.bench == 'morpho-blue' || matrix.bench == 'safe' || matrix.bench == 'solady'
+        if: matrix.bench == 'morpho-blue' || matrix.bench == 'safe' || matrix.bench == 'seaport' || matrix.bench == 'solady'
         run: |
           while read -r version commit sha; do
             dir="$RUNNER_TEMP/svm/$version"
@@ -240,6 +246,7 @@ jobs:
             chmod +x "$dir/solc-$version"
           done <<'EOF'
           0.8.19 7dd6d404 7a5c1d3dc9a8eba62bb2ec37192c9178ae5fe8a54a56e5573fd3c9c17cd9eb48
+          0.8.24 e11b9ed9 fb03a29a517452b9f12bcf459ef37d0a543765bb3bbc911e70a87d6a37c30d5f
           0.8.34 80d5c536 d40adc6f9fdbb22a97d32a02fa05688bf2ee7886affc48c9851b0afd4a726b39
           0.8.36 8a079791 c8d35afdddc3cd2743ee88b8f25e0fecd16e2bdd5f2120f37e52cd9cc45ae0e6
           EOF
@@ -255,6 +262,13 @@ jobs:
       - name: Audit Safe and compare it with the original
         if: matrix.bench == 'safe'
         working-directory: benchmarks/safe
+        run: |
+          make audit
+          make compare SVM="$RUNNER_TEMP/svm"
+
+      - name: Audit the basic orders of Seaport and compare them with the original
+        if: matrix.bench == 'seaport'
+        working-directory: benchmarks/seaport
         run: |
           make audit
           make compare SVM="$RUNNER_TEMP/svm"

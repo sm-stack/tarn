@@ -1,0 +1,24 @@
+# Tarn writes the proved bytecode and the exported Solidity into out/, so
+# Foundry has directories of its own. `forge clean` removes only those.
+[profile.default]
+src = "out"
+test = "test"
+out = "forge-out"
+cache_path = "forge-cache"
+libs = []
+remappings = [
+  "seaport-core/=reference/upstream/seaport-core/",
+  "seaport-types/=reference/upstream/seaport-types/",
+]
+fs_permissions = [{ access = "read", path = "reference/upstream/out" }, { access = "read-write", path = "out" }]
+# The EVM that Tarn's model describes.
+evm_version = "osaka"
+solc_version = "0.8.34"
+via_ir = true
+optimizer = true
+# Each call is a transaction of its own: cold accounts and slots, refunds and
+# what a transaction costs by itself are in the gas.
+isolate = true
+# A test calls Seaport a few hundred times, each time from the same state.
+gas_limit = "18446744073709551615"
+fuzz = { runs = 200, seed = "0x5ea" }

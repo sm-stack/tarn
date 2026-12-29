@@ -162,6 +162,8 @@ jobs:
             goal: check-morpho
           - name: Safe
             goal: check-safe
+          - name: Seaport basic orders
+            goal: check-seaport
     steps:
       - *checkout
       - *rust
