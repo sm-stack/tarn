@@ -19,6 +19,7 @@ mod repeats;
 mod schedule;
 mod search;
 mod stack;
+mod stores;
 mod structured;
 #[cfg(test)]
 mod tests;

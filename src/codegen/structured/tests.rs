@@ -4394,3 +4394,30 @@ fn a_method_leaves_the_number_it_was_asked_by_where_it_lies() {
     let (before, after) = (run(&given), run(&idle));
     assert_eq!((before.output, before.gas), (after.output, after.gas + 2));
 }
+
+#[test]
+fn a_value_to_store_is_made_before_the_hash_that_is_its_slot() {
+    // Arrange: a word stored in a mapping, which a log reads again or not.
+    for (then, saved) in [("effect Finish 4 0\nO 5\n", 3), ("effect LogWords(1) 4 3\neffect Finish 5 0\nO 6\n", 3)] {
+        let (low, words) = lowered_with_stops(&format!("W 0\nU 2\nhash 0:0:32 1:0:32\nW 32\neffect SStore - 2 3\n{then}"), true);
+        let lay = |form| {
+            let options = Options { shapes: false, ..crate::codegen::form(&Options::default(), form) };
+            emit_structured(&low, &words.places, &options, 0).unwrap()
+        };
+
+        // Act
+        let run = |built: &Structured| {
+            let mut world = evmrun::World::new(&built.linked());
+            let input = [5u64, 9].map(|w| U256::from(w).to_be_bytes::<32>()).concat();
+            let gas = world.call(&input).gas;
+            world.transact(Default::default(), U256::ZERO, &input);
+            (world.storage(evmrun::TARGET), gas)
+        };
+        let ((stored, gas), (same, less)) = (run(&lay(0)), run(&lay(EITHER)));
+
+        // Assert
+        let slot = evmrun::keccak(&[5u64, 2].map(|w| U256::from(w).to_be_bytes::<32>()).concat());
+        assert_eq!(stored, [(U256::from_be_bytes(slot), U256::from(9))].into());
+        assert_eq!((same, less), (stored, gas - saved), "{then}");
+    }
+}

@@ -152,6 +152,12 @@ storage or without. Each of these is one more schedule beside those that were
 there, and a mix of them is taken only where no way that returns gets dearer
 (`improves_ways`).
 
+- **A value before its slot** (`Options::ahead`,
+  [stores.rs](../../src/codegen/stores.rs)). SSTORE takes the slot from on top of
+  the value. Where the source has the slot first, its hash lies under the value
+  and a SWAP1 follows. A value that needs neither the slot nor memory is made
+  before the words that the slot is hashed from, and copied there if it is read
+  again. The schedules with `EITHER` try both orders in each stretch with a write.
 - **A dead word stays** (`Options::idle`). The search ranks a stack by what it
   takes to drop its dead words, and so pops the selector at the start of a method
   that does not read it. No frame that ends has to drop one. The two schedules
