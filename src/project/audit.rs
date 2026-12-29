@@ -542,6 +542,8 @@ pub(super) struct Claim<'a> {
     pub(super) creation: Option<&'a Creation>,
     /// The modules that hold the generated code and prologue.
     pub(super) files: &'a [String; 2],
+    /// The modules that have the checks of a large code.
+    pub(super) parts: Option<&'a parts::Parts>,
     /// The facets, where `code` is their router's.
     pub(super) bundle: Option<&'a Bundle>,
     /// Whether the report has to say what a Solidity interface declares.
@@ -676,12 +678,19 @@ pub(super) fn tx_main(entry: &str, raw: bool, fresh: bool) -> Result<()> {
 // Check the entry, the generated runtime, the compiled claim and fresh replay.
 // The report is what the probe said of them.
 pub(super) fn tx(entry: &str, raw: bool, claimed: Claim, fresh: bool) -> Result<String> {
-    let Claim { code: supplied, embedded, immutables, creation, files, bundle, .. } = claimed;
+    let Claim { code: supplied, embedded, immutables, creation, files, parts, bundle, .. } = claimed;
     if fresh {
         deployable(supplied.len() + embedded.len() + 32 * immutables)?;
     }
+    // Before anything else reads them: an audit takes the parts as they are,
+    // and a build writes them again.
+    let mut checks = match parts {
+        Some(parts) if fresh => parts.checked()?,
+        Some(parts) => { parts.restore()?; vec![] }
+        None => vec![],
+    };
     let (core, loaded) = tx_sources(entry, &["Main", "Statements"], fresh)?;
-    let witness = fs::read_to_string(module_path(&files[0]))?;
+    let witness = fs::read_to_string(module_path(&parts::data(&files[0])))?;
     compare(supplied, &literal(&witness)?)?;
     if let Some(c) = creation {
         if !c.entry.split('.').all(valid_name) {
@@ -690,7 +699,12 @@ pub(super) fn tx(entry: &str, raw: bool, claimed: Claim, fresh: bool) -> Result<
         compare(&c.prologue, &literal(&fs::read_to_string(module_path(&files[1]))?)?)?;
     }
     bundle.map_or(Ok(()), Bundle::compared)?;
-    let files = [&files[..], &bundle.map(Bundle::modules).unwrap_or_default()].concat();
+    if let Some(parts) = parts.filter(|_| !fresh) {
+        parts.make()?;
+        checks = parts.checked()?;
+    }
+    let files = tx::written(&files[0], bundle.map(Bundle::modules).unwrap_or_default());
+    tx::nothing_else(&claimed.files[0], &files)?;
     let mut locked = None;
     if fresh {
         // Statements may read the lock, and the generated modules no file.
@@ -701,7 +715,7 @@ pub(super) fn tx(entry: &str, raw: bool, claimed: Claim, fresh: bool) -> Result<
         let kept = [&["Statements".to_owned()], &files[..]].concat();
         objects::settle(&kept, &tx::apart(loaded.clone(), &kept)?)?;
     }
-    for module in bundle.map(Bundle::modules).unwrap_or_default() {
+    for module in checks.into_iter().chain(bundle.map(Bundle::modules).unwrap_or_default()) {
         progress::lake_build(&[&format!("+{module}")])?;
     }
     let (report, seal) = tx_probe(entry, raw, &core, Some(claimed), locked.is_some(), &loaded)?;

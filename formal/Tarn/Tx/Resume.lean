@@ -15,13 +15,15 @@ private def limit : CommandElabM Nat := return (← getOptions).get `tarn.checks
 /-- Whether another module goes on after this one. -/
 def partly : CommandElabM Bool := return (← limit) != 0
 
-/-- The end of what this module proves. -/
-def stop {α : Type} : CommandElabM α := throw (.error .missing (.tagged `tarn.checks "the rest is for another module"))
+/-- The end of what this module proves, with what it leaves. A build reads that
+    and writes one more module, or none where the claim is all that is left. -/
+def stop {α : Type} (left := "the claim is for another module") : CommandElabM α :=
+  throw (.error .missing (.tagged `tarn.checks left))
 
-/-- Run `x` up to its end or to where `tarn.checks` ends it. -/
+/-- Run `x` up to its end or to where `tarn.checks` ends it, and say why. -/
 def upTo (x : CommandElabM Unit) : CommandElabM Unit := do
   try x catch
-    | .error at_ m => unless m.hasTag (· == `tarn.checks) do throw (.error at_ m)
+    | .error at_ m => if m.hasTag (· == `tarn.checks) then logInfo m else throw (.error at_ m)
     | e => throw e
 
 /-- Whether `name` is still to be made here. The claim is what a command makes
@@ -41,7 +43,7 @@ private def made : CommandElabM Nat := do
 /-- Make the theorem `name` by `x`, unless it is there. -/
 def once (name : Name) (x : CommandElabM Unit) : CommandElabM Unit := do
   unless ← missing name do return
-  if (← partly) && (← limit) ≤ (← made) then stop
+  if (← partly) && (← limit) ≤ (← made) then stop "the rest is for another module"
   x
 
 /-- The name that `c` declares. -/

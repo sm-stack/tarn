@@ -98,9 +98,11 @@ impl Own {
         self.files.contains_key(name)
     }
 
-    /// The module `name` and those whose names begin with it.
+    /// The module `name` and those whose names begin with it, in any case of
+    /// its letters: a file system may take two for one.
     pub(super) fn under(&self, name: &str) -> Vec<String> {
-        self.files.keys().filter(|own| own.strip_prefix(name).is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))).cloned().collect()
+        let within = |own: &str| own.split_at_checked(name.len()).is_some_and(|(first, rest)| first.eq_ignore_ascii_case(name) && (rest.is_empty() || rest.starts_with('.')));
+        self.files.keys().filter(|own| within(own)).cloned().collect()
     }
 
     pub(super) fn reaches(&self, roots: &[&str], modules: &[String]) -> bool {

@@ -920,7 +920,7 @@ mod tests {
     #[test]
     fn the_module_of_labels_without_a_closed_call_asks_nothing_of_one() {
         let code = [0x60, 5, 0x60, 7, 0x56, 0x5b, 0x00, 0x5b, 0x5f, 0x50, 0x56];
-        let claim = audit::Claim { code: &code, embedded: &[], immutables: 2, creation: None, files: &Default::default(), bundle: None, export: false };
+        let claim = audit::Claim { code: &code, embedded: &[], immutables: 2, creation: None, files: &Default::default(), parts: None, bundle: None, export: false };
         for (fork, without) in [(Fork::Osaka, ""), (Fork::Glamsterdam, " (makes := false)")] {
             let test = Test::choose(fork, &code, true, 2, true).unwrap();
 
@@ -1002,7 +1002,7 @@ mod tests {
 
     #[test]
     fn the_summary_says_where_each_premise_comes_from() {
-        let claim = audit::Claim { code: &[0], embedded: &[], immutables: 0, creation: None, files: &Default::default(), bundle: None, export: false };
+        let claim = audit::Claim { code: &[0], embedded: &[], immutables: 0, creation: None, files: &Default::default(), parts: None, bundle: None, export: false };
         let test = |makes| Test { name: "tightCode", copies: vec![], makes, labels: None };
         let of = |fork, test: Option<&Test>| summary(fork, "p", &statement(None, 0), test, None, &claim);
         let assumes = |text: &str| text.contains("small: each CREATE and CREATE2");

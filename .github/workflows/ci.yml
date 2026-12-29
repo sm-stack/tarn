@@ -407,6 +407,8 @@ jobs:
             git ls-files src/main.rs src/project.rs src/project
             git ls-files "$PROJECT/formal" "$PROJECT/Tarn.toml" "$PROJECT/storage.lock.json"
             printf "$PROJECT/formal/%s\n" Witness.lean Witness.hex
+            # Where a large one has its data.
+            find "$PROJECT/formal/Witness" -name '*.lean' 2>/dev/null || true
             # Only a project with a constructor has one.
             if grep -q '^constructor' "$PROJECT/Tarn.toml"; then echo "$PROJECT/formal/Creation.lean"; fi
           } | LC_ALL=C sort -u | xargs sha256sum | sha256sum | cut -d' ' -f1)

@@ -271,9 +271,12 @@ and that of the code with the one on chain, and needs solc 0.8.34. `make compare
 then runs all builds and fails where a figure here is another. `make audit`
 is `tarn audit`.
 
-`make record`, the build with its proof, took 29 minutes with one thread of Lean.
-It has 3.3 GB at its peak, 3.6 GB with all that runs beside it. The audit of this
-code took eight minutes and 3.2 GB.
+With one thread of Lean the search for the code took 21 minutes and the proof
+eight. `tarn build` puts the checks in three modules, `formal/Witness/Part1.lean` to
+`Part3.lean`. The proof has 3.2 to 3.4 GB at its peak, and at most 3.5 GB with all that
+runs beside it. In one module it has 3.4: the peak is that of one check, the loop over the
+signatures in `checkSignatures`. The audit replays each module in a process of its
+own and took eight minutes and 3.0 GB.
 
 | Proved file, as text | SHA-256 |
 | --- | --- |

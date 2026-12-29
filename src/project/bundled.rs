@@ -1,7 +1,7 @@
 //! What `tarn audit` refuses of a contract that is a router and facets: code of
 //! a facet that is not the proved one, a theorem with a premise more, and a
 //! constructor that looks for other code. tests/facets has what it takes.
-use super::{tarn_command, LAKE};
+use super::{lake, tarn_command, LAKE};
 use std::{fs, path::Path, process::Command};
 
 /// `tarn` with a limit that tests/facets is over.
@@ -118,6 +118,18 @@ fn an_audit_of_a_router_refuses_other_codes_premises_and_constructors() {
         ("formal/Statements.lean", "import Bundled\n", "import Bundled.Theorem\n"), ("formal/Statements.lean", "import Tarn.Tx.Constructor\n", ""),
         ("formal/Statements.lean", &split[split.find("namespace Created").unwrap()..], "")],
         "Statements must import Tarn.Tx.Constructor");
+
+    // A module that no build writes, however deep, with its object.
+    let formal = root.join("formal");
+    let object = formal.join(".lake/build/lib/lean/Bundled/Sub/Extra.olean");
+    fs::create_dir(formal.join("Bundled/Sub")).unwrap();
+    fs::write(formal.join("Bundled/Sub/Extra.lean"), "def extra := 1\n").unwrap();
+    let out = lake(&formal).args(["build", "+Bundled.Sub.Extra"]).output().unwrap();
+    assert!(out.status.success() && object.exists(), "{}", String::from_utf8_lossy(&out.stdout));
+    let log = tarn(root, &["audit"], false);
+    assert!(log.contains("formal/Bundled/Sub/Extra.lean is no module of the last build") && !log.contains("fresh Tx replay passed"), "{log}");
+    assert!(!object.exists(), "the audit kept its object");
+    fs::remove_dir_all(formal.join("Bundled/Sub")).unwrap();
 
     // What it was still passes, and no bridge knows a router.
     tarn(root, &["build", "--proof-only"], true);

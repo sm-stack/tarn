@@ -167,9 +167,10 @@ Tarn commit, the flags of the build if there were any, and the SHA-256 of the
 runtime.
 
 Keep the generated files too, and nobody has to repeat the search. In a stateful
-project these are `out/`, `formal/Witness.lean`, `formal/Witness.hex` and
-`formal/Creation.lean`: take the last lines out of the `.gitignore` that `tarn
-init --tx` wrote and commit them. In a stateless project archive `.tarn/out`.
+project these are `out/`, `formal/Witness.lean`, `formal/Witness/` where there is
+one, `formal/Witness.hex` and `formal/Creation.lean`: take the last lines out of
+the `.gitignore` that `tarn init --tx` wrote and commit them. In a stateless
+project archive `.tarn/out`.
 
 With the `tarn` of that commit, in a clean checkout:
 
