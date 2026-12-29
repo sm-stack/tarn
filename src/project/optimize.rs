@@ -1589,6 +1589,7 @@ impl Project {
     /// The layouts to deploy or, where there is none and `--allow-oversize`
     /// says so, those over the EIP-170 limit to look at.
     fn lay_out(&self, fast: bool, runs: u64, stats: &mut Trials, start: std::time::Instant) -> Result<Ranking> {
+        let _phase = crate::Phase::start("Rust layout");
         match self.compete(fast, runs, stats, start) {
             // A bug, a failed test or a mistake in the manifest stays one.
             Err(e) if self.allow_oversize && !e.is::<diag::Failure>() && fatal(&e.to_string()).is_none() => {

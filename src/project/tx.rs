@@ -743,6 +743,7 @@ impl TxProject {
         let files = [self.module("Witness"), self.module("Creation")];
         let bundle = self.bundle()?;
         let claim = audit::Claim { code, embedded: &tail, immutables: self.immutables, creation: creation.as_ref(), files: &files, parts: parts.as_ref(), bundle: bundle.as_ref(), export };
+        let _phase = crate::Phase::start("Lean proof");
         let report = audit::tx(&self.entry, self.raw_entry, claim, fresh)?;
         let init = creation.map(|c| [&c.prologue[..], &bytes].concat());
         Ok((report, bytes, init))

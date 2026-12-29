@@ -214,6 +214,7 @@ impl Project {
         if plan::Record::of(&record.plan, module)? != record {
             eprintln!("note: the source gives another graph than the one of these bytes. If the proof is refused, run tarn build");
         }
+        let _phase = crate::Phase::start("Lean proof");
         let threshold = self.proof_split_segments.unwrap_or(24);
         let segments = if has("plan") {
             fs::read_to_string(format!("{base}.plan"))?

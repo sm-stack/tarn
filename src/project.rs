@@ -903,6 +903,7 @@ roots = {roots}
     }
 
     fn export(&self, plan: &ExportPlan) -> Result<&'static str> {
+        let _phase = crate::Phase::start("Lean export");
         let module = plan.module();
         let check = plan.form == Form::Check;
         let (src, offset, main) = self.export_source(plan, module)?;
