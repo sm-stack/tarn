@@ -312,6 +312,37 @@ fn computed_returns_and_shared_records() {
     }
 }
 
+/// The length of an array that a function returns reaches the functions that
+/// read it, so their loops test no index.
+#[test]
+fn a_returned_array_is_read_without_a_test_of_its_index() {
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    // Arrange
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    fixture(dir, "tests/fixtures/returned-array");
+    let words: [u64; 16] = std::array::from_fn(|i| 977 * i as u64 + 7);
+    let row = |a: &[u64], b: &[u64], i: usize| (0..8).fold(0, |s, j| (s + a[j]) * b[(i + j) % 8] % 2130706433);
+    let rows = |a: &[u64], b: &[u64]| (0..8).fold(0, |acc, i| acc ^ row(a, b, i));
+    let (a, b) = words.split_at(8);
+    let expected = U256::from(rows(a, b) ^ 3 * rows(b, a));
+
+    // Act
+    run(dir, &["build", "--strict-trials", "--fast", "-j", "1"]);
+    let code = evmrun::from_hex(&fs::read_to_string(dir.join(".tarn/out/ReturnedArray.hex")).unwrap());
+    let data: Vec<u8> = words.iter().flat_map(|&w| U256::from(w).to_be_bytes::<32>()).collect();
+    let (out, trace) = evmrun::World::new(&code).profile(&data);
+    run(dir, &["build", "--proof-only", "-j", "1"]);
+    let audit = run(dir, &["audit", "--test-reuse-lib", "-j", "1"]);
+
+    // Assert
+    assert_eq!(out.error, None);
+    assert_eq!(out.output, expected.to_be_bytes::<32>());
+    assert_eq!(trace.ops["MLOAD"].1, 256);
+    assert!(!trace.ops.contains_key("LT"), "{:?}", trace.ops);
+    assert!(audit.contains("[propext, Quot.sound]") && audit.contains("kernel replay passed"), "{audit}");
+}
+
 /// `aliased` and `chosen` once read an array from memory that a write to
 /// another had reached, and `unread` once reduced a word no function reads.
 #[test]
