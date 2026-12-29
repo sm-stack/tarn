@@ -274,7 +274,7 @@ jobs:
     needs: [changes, build-lean]
     if: needs.changes.outputs.tx_b == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - *checkout
       - *rust

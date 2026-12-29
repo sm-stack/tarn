@@ -100,9 +100,10 @@ FOUNDRY_READS := $(addprefix tests/,erc20 errors calls vault deployer factory ma
 # The queue in four parts, for CI. Written out, so that a new directory fails
 # `check-shards` until someone says where it runs. One that needs another's
 # check goes beside it: tests/do reads tests/control.
-SHARD_TX_A      := $(FOUNDRY_READS) tests/foundry
+# The job `tx-b` of ci.yml packs the Gas.hex of tests/region.
+SHARD_TX_A      := $(FOUNDRY_READS) tests/foundry tests/lists tests/tables tests/pieces tests/outline
 SHARD_TX_B      := tests/pool tests/wide tests/tx tests/phaseb tests/batch tests/erc721 tests/permit \
-  tests/router tests/evm tests/create tests/payouts tests/checked tests/hybrid tests/join tests/nested tests/names tests/arms tests/sides tests/flags tests/refund tests/pieces tests/stacked tests/pair tests/lists tests/tables tests/raw tests/packed tests/unread tests/witness tests/outline tests/region tests/facets tests/weights tests/std tests/dynamic tests/encode tests/vector
+  tests/router tests/evm tests/create tests/payouts tests/checked tests/hybrid tests/join tests/nested tests/names tests/arms tests/sides tests/flags tests/refund tests/stacked tests/pair tests/raw tests/packed tests/unread tests/witness tests/region tests/facets tests/weights tests/std tests/dynamic tests/encode tests/vector
 SHARD_STATELESS := tests/array tests/control tests/do tests/hash tests/straight tests/meaning \
   examples/clz examples/rom examples/vault check-abi benchmarks/erc20
 SHARD_FIXTURES  := examples/highlevel check-tutorial
