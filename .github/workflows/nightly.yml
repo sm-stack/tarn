@@ -154,7 +154,7 @@ jobs:
     # laptop, up to three on a runner. airbender, ziren and lean-sphincs-144 are
     # split over two or three contracts or over 219 proof modules: about an hour
     # each.
-    # solady audits eleven contracts one after another.
+    # solady audits fourteen contracts one after another.
     timeout-minutes: ${{ matrix.minutes || 90 }}
     strategy:
       fail-fast: false
@@ -179,7 +179,7 @@ jobs:
           - bench: seaport
             minutes: 300
           - bench: solady
-            minutes: 150
+            minutes: 240
           - bench: airbender
             minutes: 150
           - bench: ziren

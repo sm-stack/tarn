@@ -101,7 +101,7 @@ jobs:
             # What lays out a large table compiles both of them. Only a change
             # of the benchmark itself proves it here: the proofs of Morpho Blue
             # alone take longer than any other job. A push to main runs both,
-            # and nightly.yml audits both. Those of Solady are eleven small tables.
+            # and nightly.yml audits both. Those of Solady are fourteen small tables.
             if grep -qE '^(formal/Tarn/Tx/|src/codegen|src/project/[Tt]x|Makefile$|\.github/workflows/ci\.yml$)' <<< "$changed"; then
               want="${want}morpho univ3 solady "
             fi
@@ -468,14 +468,14 @@ jobs:
       - *bench-proof
       - *bench-remember
 
-  # Eleven small contracts: each is built and proved in one step. The comparison
+  # Fourteen small contracts: each is built and proved in one step. The comparison
   # with the original needs the network and is `make compare` there.
   solady-check:
     name: Solady libraries build & proofs
     needs: [changes, build-lean]
     if: needs.changes.outputs.solady == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 75
     steps:
       - *checkout
       - *rust

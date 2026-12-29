@@ -153,7 +153,7 @@ package of its authors, which is fetched and not committed.
 `benchmarks/seaport` is a port of the basic-order path of Seaport 1.6 and is under
 its licence, MIT. Its LICENSE has the notice. The Solidity is fetched at pinned
 commits and not committed.
-`benchmarks/solady` is a port of seven libraries and four contracts of Solady and is under its
+`benchmarks/solady` is a port of seven libraries and six contracts of Solady and is under its
 licence, MIT. Its LICENSE has the notice. The Solidity is fetched at a pinned
 commit and not committed.
 Check benchmark-specific licenses and the EthLib pin independently.
