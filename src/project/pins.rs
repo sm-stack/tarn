@@ -329,7 +329,7 @@ pub const TX: &[Pin] = &[
     ),
     (
         "Tx/Calls",
-        "56aa561ba276079476aa049df64f1814904a3d4880b894bda433e9fa3c61a6ca",
+        "1effecc6979fdf668a878c92a0753051ae731604e7d5bcfb6eae900ab13bb20f",
         Statement,
     ),
     (

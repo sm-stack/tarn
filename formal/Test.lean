@@ -34,6 +34,7 @@ import Test.Tx.Chain
 import Test.Tx.Claims
 import Test.Tx.Conditions
 import Test.Tx.Data
+import Test.Tx.Encoded
 import Test.Tx.Frontend
 import Test.Tx.Heads
 import Test.Tx.Interface
