@@ -640,6 +640,69 @@ pub(super) fn stores_early(cascade: bool, b: &Builder, mine: &[usize], stays: &d
     }
 }
 
+/// Count live uses once, then propagate removals only through operations
+/// that lose their last reader. This avoids two full walks per branch.
+pub(super) struct Reads<'a> {
+    low: &'a Lowered,
+    /// Each operation reads `all[from[id]..from[id + 1]]`. A choice reads
+    /// its test, then its true and false operands.
+    all: Vec<u32>,
+    from: Vec<usize>,
+    /// Live incoming edges, including the roots of the graph.
+    uses: Vec<u32>,
+    /// Edges to remove, then restore before the next query.
+    gone: Vec<u32>,
+}
+
+impl<'a> Reads<'a> {
+    /// `reached` is what `reach` finds with every edge.
+    pub(super) fn of(low: &'a Lowered, reached: &[bool]) -> Self {
+        debug_assert_eq!(reached, reach(low, &[]));
+        let (mut all, mut from) = (Vec::new(), vec![0]);
+        for op in &low.ops {
+            match *op {
+                LOp::Ite(c, x, y) => all.extend([c, x, y]),
+                LOp::LoopOut(l, _) => all.extend(low.loops[l as usize].init.iter().chain(&low.loops[l as usize].count)),
+                op => all.extend(op.reads(false).into_iter().map(|(x, _)| x)),
+            }
+            from.push(all.len());
+        }
+        let mut uses: Vec<u32> = reach_from(low).into_iter().map(u32::from).collect();
+        for id in (0..low.ops.len()).filter(|&id| reached[id]) {
+            all[from[id]..from[id + 1]].iter().for_each(|&x| uses[x as usize] += 1);
+        }
+        Reads { low, all, from, uses, gone: Vec::new() }
+    }
+
+    /// Operations that become unreachable after removing the distinct
+    /// choice edges in `skip`, sorted as in the original reachability walk.
+    pub(super) fn lost(&mut self, reached: &[bool], skip: &[(usize, bool)]) -> Vec<usize> {
+        let mut lost = Vec::new();
+        let gone = &mut self.gone;
+        gone.clear();
+        for &(id, taken) in skip.iter().filter(|edge| reached[edge.0]) {
+            gone.push(self.all[self.from[id] + if taken { 1 } else { 2 }]);
+        }
+        let mut at = 0;
+        while at < gone.len() {
+            let id = gone[at] as usize;
+            at += 1;
+            self.uses[id] -= 1;
+            if self.uses[id] > 0 { continue; }
+            lost.push(id);
+            // A skipped edge was removed up front, even if its source
+            // subsequently loses its last reader.
+            let choice = matches!(self.low.ops[id], LOp::Ite(..));
+            for (k, &x) in self.all[self.from[id]..self.from[id + 1]].iter().enumerate() {
+                if !(choice && k > 0 && skip.contains(&(id, k == 1))) { gone.push(x); }
+            }
+        }
+        gone.iter().for_each(|&id| self.uses[id as usize] += 1);
+        lost.sort_unstable();
+        lost
+    }
+}
+
 /// The region of each operation, and the two sides of each branch by its
 /// first choice: (taken where nonzero, the other). A side is what the
 /// outputs reach only through that edge of the branch's choices, and an
@@ -650,11 +713,11 @@ pub(super) fn sides(low: &Lowered, all: &[bool], groups: &[Vec<usize>], pairs: &
     let mut size = vec![usize::MAX; n];
     let mut arms = HashMap::new();
     let mut regions = 1;
+    let mut reads = Reads::of(low, all);
     for group in groups {
         for taken in [true, false] {
             let skip: Vec<(usize, bool)> = group.iter().map(|&id| (id, taken)).collect();
-            let without = reach(low, &skip);
-            let arm: Vec<usize> = (0..n).filter(|&i| all[i] && !without[i]).collect();
+            let arm = reads.lost(all, &skip);
             for &i in &arm {
                 if arm.len() < size[i] {
                     size[i] = arm.len();
@@ -669,8 +732,7 @@ pub(super) fn sides(low: &Lowered, all: &[bool], groups: &[Vec<usize>], pairs: &
     // the taken side of the first: the block both lead to.
     for &(first, second) in pairs {
         let skip: Vec<(usize, bool)> = groups[first].iter().chain(&groups[second]).map(|&id| (id, true)).collect();
-        let without = reach(low, &skip);
-        let block: Vec<usize> = (0..n).filter(|&i| all[i] && !without[i]).collect();
+        let block = reads.lost(all, &skip);
         for &i in &block {
             if block.len() < size[i] {
                 size[i] = block.len();
@@ -694,15 +756,18 @@ pub(super) fn check_shared_guards(low: &Lowered, all: &[bool], groups: &[Vec<usi
         owner[a] = group[0];
         owner[b] = group[0];
     }
-    for (test, leaders) in choices.into_iter().filter(|(_, v)| v.len() > 1) {
+    choices.retain(|_, leaders| leaders.len() > 1);
+    if choices.is_empty() { return Ok(()); }
+    let mut reads = Reads::of(low, all);
+    for (test, leaders) in choices {
         for taken in [true, false] {
             let skip: Vec<_> = groups.iter().filter(|g| leaders.contains(&g[0]))
                 .flatten().map(|&id| (id, taken)).collect();
-            let without = reach(low, &skip);
-            for (i, op) in low.ops.iter().enumerate() {
+            for i in reads.lost(all, &skip) {
+                let op = &low.ops[i];
                 // The first scratch address is a literal PUSH. Sibling
                 // precompiles can share it without sharing either call.
-                if !all[i] || without[i] || op.traits().speculatable || matches!(op, LOp::Base(None)) { continue; }
+                if op.traits().speculatable || matches!(op, LOp::Base(None)) { continue; }
                 let mut side = region[i];
                 loop {
                     if side == 0 { return Err(format!("operation {i} requires grouped test {test}")); }

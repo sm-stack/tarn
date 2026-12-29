@@ -9,6 +9,7 @@
 use super::*;
 use super::guards::revert_with;
 use crate::graph::{Effect, Parts};
+use rustc_hash::{FxHashMap, FxHashSet};
 
 /// Have the tests of `c = ISZERO(x)` test `x` where nothing else reads `c`,
 /// and leave `c` out. `forks` are the terminal branches. An EQ goes the same
@@ -21,21 +22,29 @@ pub(super) fn plan(low: &mut Lowered, forks: &[usize]) {
             LOp::Eq(a, b) => low.ops.iter().position(|op| *op == LOp::Xor(a, b)).map(|x| (c as u32, x as u32, true)),
             _ => None,
         }).collect();
+    // What reads each of them. A test that is changed below reads `x` too.
+    let mut readers: FxHashMap<u32, Vec<usize>> = zeros.iter().map(|zero| (zero.0, Vec::new())).collect();
+    for (id, op) in low.ops.iter().enumerate() {
+        for (v, _) in op.reads(false) {
+            if let Some(by) = readers.get_mut(&v) { by.push(id); }
+        }
+    }
     for (c, x, pair) in zeros {
         let only = |words: &[u32]| words.iter().filter(|&&v| v == c).count() == 1;
         let mut tests = Vec::new();
-        let read = low.ops.iter().enumerate().any(|(id, op)| {
-            let (test, rest) = match op {
+        let read = readers[&c].iter().any(|&id| {
+            let (test, rest) = match &low.ops[id] {
                 LOp::Effect(Effect::Check | Effect::Panic(_), xs, _) => (only(&xs.words()), false),
                 LOp::Effect(_, xs, _) => (false, xs.words().contains(&c)),
                 &LOp::Ite(t, y, n) if forks.contains(&id) => (t == c && !pair && only(&[t, y, n]), [y, n].contains(&c) || pair && t == c),
                 op => (false, op.reads(false).iter().any(|r| r.0 == c)),
             };
-            if test { tests.push(id); }
+            if test && !tests.contains(&id) { tests.push(id); }
             rest
         });
         if read || tests.is_empty() || low.outputs.contains(&c) { continue; }
         for id in tests {
+            if let Some(by) = readers.get_mut(&x) { by.push(id); }
             low.ops[id] = match low.ops[id] {
                 LOp::Ite(_, y, n) => LOp::Ite(x, n, y),
                 LOp::Effect(op, _, prev) => LOp::Effect(Effect::Refuse(match op { Effect::Panic(n) => Some(n), _ => None }), Parts::new(&[x], &[(0, 32)]), prev),
@@ -44,7 +53,7 @@ pub(super) fn plan(low: &mut Lowered, forks: &[usize]) {
         }
         low.ops[c as usize] = LOp::Num(U256::ZERO);
     }
-    let read: HashSet<u32> = low.ops.iter().flat_map(|op| match op {
+    let read: FxHashSet<u32> = low.ops.iter().flat_map(|op| match op {
         LOp::Effect(_, xs, _) => xs.words(),
         op => op.reads(false).iter().map(|r| r.0).collect(),
     }).chain(low.outputs.iter().copied()).collect();

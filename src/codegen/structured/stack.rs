@@ -7,6 +7,13 @@ fn mended(opt: &Options) -> usize {
     17 * if opt.pressure { 3 } else { 2 }
 }
 
+/// Group by region, preserving the input order within each group.
+pub(super) fn by_region<T: Clone>(region: &[usize], each: impl Iterator<Item = (usize, T)>) -> Vec<Vec<T>> {
+    let mut by = vec![Vec::new(); region.iter().max().map_or(0, |last| last + 1)];
+    each.for_each(|(id, what)| by[region[id]].push(what));
+    by
+}
+
 impl<'a> Emitter<'a> {
     pub(super) fn label(&mut self) -> usize {
         self.labels.push(usize::MAX);
@@ -82,13 +89,17 @@ impl<'a> Emitter<'a> {
         self.plan.extend(piece.plan);
     }
 
+    /// The operations of `region` alone.
+    pub(super) fn within(&self, region: usize) -> &[usize] {
+        self.within.get(region).map_or(&[], Vec::as_slice)
+    }
+
     /// What the operations of `region` and of the sides of its branches
     /// cost, taking the costlier side of each.
     pub(super) fn weight(&self, region: usize) -> u32 {
         let tests = self.asks.get(&region).map_or(0, |asks| asks.iter().filter(|ask| matches!(ask.2, Ask::Here(_))).count() as u32);
-        (0..self.low.ops.len())
-            .filter(|&id| self.region[id] == region)
-            .map(|id| {
+        self.within(region).iter()
+            .map(|&id| {
                 let own: u32 = self.ops[id].iter().map(|op| op.gas).sum();
                 own + self.arms.get(&id).map_or(0, |&(taken, other)| 13 + self.weight(taken).max(self.weight(other)))
             })

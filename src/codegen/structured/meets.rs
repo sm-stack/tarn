@@ -57,7 +57,7 @@ pub(super) fn plan(low: &mut Lowered) {
 impl Emitter<'_> {
     /// Whether each way through `region` ends the frame.
     pub(super) fn ends(&self, region: usize) -> bool {
-        (0..self.low.ops.len()).filter(|&id| self.region[id] == region).all(|id| match self.low.ops[id] {
+        self.within(region).iter().all(|&id| match self.low.ops[id] {
             LOp::Effect(Pass(join), ..) => self.met.iter().all(|open| open.id != join as usize),
             LOp::Effect(Next(head) | Quit(head), ..) => !self.heads.contains_key(&(head as usize)),
             _ => self.arms.get(&id).is_none_or(|&(taken, other)| self.ends(taken) && self.ends(other)),
@@ -66,8 +66,8 @@ impl Emitter<'_> {
 
     /// Whether `region` does nothing but come to a join.
     pub(super) fn passes(&self, region: usize) -> bool {
-        let mut own = (0..self.low.ops.len()).filter(|&id| self.region[id] == region && matches!(self.low.ops[id], LOp::Effect(..) | LOp::Ite(..)));
-        own.next().is_some_and(|id| matches!(self.low.ops[id], LOp::Effect(Pass(_), ..)))
+        let mut own = self.within(region).iter().filter(|&&id| matches!(self.low.ops[id], LOp::Effect(..) | LOp::Ite(..)));
+        own.next().is_some_and(|&id| matches!(self.low.ops[id], LOp::Effect(Pass(_), ..)))
     }
 
     /// The branch `id`, after the operations `pending`, and its sides: where

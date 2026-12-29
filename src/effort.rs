@@ -58,8 +58,10 @@ pub fn done() -> Effort {
     DONE.get()
 }
 
-pub(crate) fn layout() {
-    count(|done| done.layouts += 1);
+/// Charge a batch of visits, stopping one past the limit as for single visits.
+pub(crate) fn layouts(n: u64) {
+    let last = LIMIT.get().0.layouts.saturating_add(1);
+    count(|done| done.layouts = done.layouts.saturating_add(n).min(last));
 }
 
 pub(crate) fn sum() {
@@ -119,7 +121,7 @@ mod tests {
         limit(Effort { layouts: 2, sums: 1 }, |done| panic!("ended at {done}"));
 
         // Act
-        let ended = std::panic::catch_unwind(|| { layout(); sum(); layout(); layout() }).unwrap_err();
+        let ended = std::panic::catch_unwind(|| { layouts(1); sum(); layouts(1); layouts(40) }).unwrap_err();
 
         // Assert
         assert_eq!(ended.downcast_ref::<String>().unwrap(), "ended at 3 1");

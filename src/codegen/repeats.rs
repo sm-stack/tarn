@@ -11,8 +11,7 @@ use std::cell::RefCell;
 /// A stack, what the moves to it cost and their bytes.
 pub(super) type Arranged = (Vec<u32>, u32, Vec<u8>);
 
-/// How many bytes one thread keeps at most. What comes later is searched for
-/// each time.
+/// Per-thread byte budget for each cache. Once full, search again.
 const ROOM: usize = 128 << 20;
 /// A slot is one byte: the place of its value in `names`, or this and the
 /// number of an immediate.
@@ -22,6 +21,7 @@ const PUSHED: u8 = 0x80;
 pub(super) struct Repeat {
     key: Vec<u8>,
     names: Vec<u32>,
+    small: bool,
 }
 
 /// The arrangements in one piece: for each the length of its stack and of
@@ -36,6 +36,10 @@ struct Found {
 struct Kept {
     found: FxHashMap<Box<[u8]>, Found>,
     size: usize,
+    // Keep misses separate so they never displace a cached answer. A miss
+    // still counts against both the search budget and the trial limit.
+    misses: FxHashMap<Box<[u8]>, (bool, u64, u64)>,
+    miss_size: usize,
 }
 
 thread_local! {
@@ -74,13 +78,20 @@ impl Repeat {
             key.push(name(&names, v)?);
             key.extend(place.to_le_bytes());
         }
-        Some(Self { key, names })
+        Some(Self { key, names, small: opt.small })
     }
 
     /// What the search found and the work it took, where it was made before.
-    pub(super) fn known(&self) -> Option<(Vec<Arranged>, u64)> {
+    /// A cached miss still needs direct placement with the current inputs.
+    pub(super) fn known(&self) -> Option<(Option<Vec<Arranged>>, u64)> {
         KEPT.with_borrow(|kept| {
-            let found = kept.found.get(&self.key[..])?;
+            let Some(found) = kept.found.get(&self.key[..]) else {
+                // A retry for size may change the cost of a constant.
+                let &(small, work, layouts) = kept.misses.get(&self.key[..])?;
+                if small != self.small { return None; }
+                crate::effort::layouts(layouts);
+                return Some((None, work));
+            };
             let mut all = &found.all[..];
             let mut next = |len: u16| { let (part, rest) = all.split_at(len.into()); all = rest; part };
             let each = found.each.iter().map(|&(slots, len, cost)| {
@@ -90,11 +101,21 @@ impl Repeat {
                 });
                 (stack.collect(), cost, next(len).to_vec())
             });
-            Some((each.collect(), found.work))
+            Some((Some(each.collect()), found.work))
         })
     }
 
-    pub(super) fn keep(self, found: &[Arranged], work: u64) {
+    pub(super) fn keep(self, found: Option<&[Arranged]>, work: u64, layouts: u64) {
+        let Some(found) = found else {
+            let size = self.key.len() + size_of::<(Box<[u8]>, (bool, u64, u64))>();
+            KEPT.with_borrow_mut(|kept| {
+                if kept.miss_size + size <= ROOM {
+                    kept.miss_size += size;
+                    kept.misses.insert(self.key.into(), (self.small, work, layouts));
+                }
+            });
+            return;
+        };
         let mut all = Vec::new();
         let mut each = Vec::with_capacity(found.len());
         for (stack, cost, bytes) in found {
@@ -121,4 +142,26 @@ fn name(names: &[u32], slot: u32) -> Option<u8> {
         _ => ((slot & !IMM) as usize, PUSHED),
     };
     u8::try_from(at).ok().filter(|&at| at < PUSHED).map(|at| at | flag)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_cached_miss_replays_the_search_effort() {
+        // Arrange
+        let ask = |small| Repeat { key: vec![1], names: vec![], small };
+        ask(false).keep(None, 10, 17);
+        let before = crate::effort::done().layouts;
+
+        // Act
+        let retry = ask(true).known();
+        let hit = ask(false).known();
+
+        // Assert
+        assert_eq!(retry, None);
+        assert_eq!(hit, Some((None, 10)));
+        assert_eq!(crate::effort::done().layouts - before, 17);
+    }
 }
