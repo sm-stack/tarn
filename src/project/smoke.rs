@@ -10,6 +10,7 @@ mod costs;
 #[path = "../regression/budget.rs"]
 mod budget;
 mod bundled;
+mod divided;
 mod faults;
 mod lifecycle;
 mod security;
