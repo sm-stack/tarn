@@ -1919,8 +1919,9 @@ layout (`no stack arrangement within reach`) or takes minutes.
 
 A loop may stand in the turn of another, and a `break` leaves the one it is
 written in: [tests/nested](../tests/nested/README.md) searches checkpoints for each
-of several times. A loop in the turn of one that writes a list is refused, and so
-is `return` inside a loop.
+of several times. The loop around may write a list, and so may the one inside
+([Bytes and arrays that a method writes](#bytes-and-arrays-that-a-method-writes)).
+A `return` inside a loop is refused.
 
 Definitions of the same file that a method uses need no mark. For a helper from
 another module write `tx_inline <helper>` before `tx_dispatch`. A helper that
@@ -2255,9 +2256,30 @@ def extSloads (slots : CallArray Bytes32) : Tx (List Nat) := tarn_do
 - As many turns as an argument has elements are fine: an array or `bytes` of
   2^64 elements or more reverts before the method runs. Bound any other count
   before the loop, as in `Core.req (decide (n < 2^64)) []`.
-- While the list grows a turn may hash, log and call, and a list can go to
-  several logs and calls. Nothing is stored, and no other loop starts, until it
-  is handed over for the last time.
+- While the list grows a turn may hash, log, call and loop, and a list can go to
+  several logs and calls. Nothing is stored until it is handed over for the last
+  time.
+- A loop in the turn may add to the list, leave it alone or write one of its
+  own that the turn then hashes, logs or sends. A later loop may go on with the
+  list too:
+
+  ```lean
+  for i in [0:orders.len] do
+    let order ← orders.item i
+    let mut items : List Nat := []
+    for j in [0:offer.len] do
+      items := items ++ [(← offer.item j).val]
+    all := all ++ [order.val, ← hashBytes (wordsBytes items)]
+    for j in [0:offer.len] do
+      all := all ++ [(← offer.item j).val, i]
+  ```
+
+  Bound the count of such a loop as well, where it is no length of an argument.
+  Of two lists that a loop writes, the loop in its turn adds to the one that is
+  handed over first. In a turn that has a list of its own, a third one is refused.
+- Two arrays in one answer are one list: a loop for the first, the length of the
+  second and a loop for that, as `both` in
+  [tests/lists](../tests/lists/README.md).
 - `.ofBytes (wordsBytes out)` returns the list as `bytes` where `.ofWords out`
   returns it as an array. In `encoded` it is the last tail, and each turn has to
   add one word. Count the words in a variable where that does not hold, and
@@ -2316,8 +2338,9 @@ interface! ISignatureValidator {
 Safe among them, and what they cost beside Solidity.
 [tests/pieces](../tests/pieces/README.md) has the pieces, the replies and a page
 of a linked list, [tests/stacked](../tests/stacked/README.md) the lists that
-are open while a turn does other things, and
-[tests/pair](../tests/pair/README.md) the loops whose turns write two lists.
+are open while a turn does other things,
+[tests/pair](../tests/pair/README.md) the loops whose turns write two lists and
+[tests/lists](../tests/lists/README.md) those with other loops in their turns.
 
 ### Structs in storage
 

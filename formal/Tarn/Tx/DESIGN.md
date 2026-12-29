@@ -1003,9 +1003,9 @@ loop in that form. No instruction is made for the flag: `turns::unread` drops
 its nodes, and the code jumps.
 
 [tests/nested](../../../tests/nested/README.md) has two and three loops in one
-another, a binary search in a turn among them. A loop in the turn of one that
-writes a list and a `return` from a loop are refused where they are read
-([Nested](../../Test/Tx/Nested.lean)).
+another, a binary search in a turn among them. Where the loop around writes a list
+the inner one is a step of the [open buffer](#bytes-of-any-length). A `return` from
+a loop is refused where it is read ([Nested](../../Test/Tx/Nested.lean)).
 
 A loop carries words. For an `Address`, `Bool`, `Bytes32` or signed variable the
 reader changes the loop first: a `Lane` in [Turns](Turns.lean) has a word for
@@ -1247,8 +1247,8 @@ them, the bytes alone, or a loop whose turns add some. No other write reaches
 `base` until RETURN, REVERT, LOG, KECCAK256 or a call takes the bytes, with the
 words of `Lead` before them. The end is below 2^241 before each step, which a
 guard on each length gives.
-`Flow.built` is all of this as one step of a flow. A second loop within the first
-one and ways that meet while the buffer is open have no rule.
+`Flow.built` is all of this as one step of a flow. Ways that meet while the buffer
+is open have no rule.
 
 **Where a loop ends the list.** `Pace` is how the checker knows. With `words`
 each turn adds one word, and the end is `32 * i` past the start: a node of the
@@ -1267,6 +1267,34 @@ neither emptied nor taken before the upper one has gone for the last time
 (`Stop`). A turn may empty the upper one and hand it over. Room that the lower
 list does not fill stays as it was, and it is paid for as memory. Three lists have
 no rule.
+
+**A loop while a list lies open.** It stands in a turn of the loop that writes the
+list, or after that loop, and is `Grow.loop` again. If it adds to the list it
+carries the end, as the loop around it does. If it leaves the list alone the end
+is one node all along, which no word of the loop may change (`Head.heeds`), and
+there its count can be any word. It may also have a list of its own: that is a
+region on the open one, which starts where that ends and is closed before the
+turn is over.
+
+What a turn can add is bounded before the turn runs, so the bound of the outer
+loop has to cover all that the inner one adds: its count times the bytes of one
+of its turns (`far` in `Grow.check`). A count below 2^160 is not enough for that,
+since two such counts multiply to more than memory has. `atMost` takes the least
+number that a test on the way compares the count with, and [Narrow](Narrow.lean)
+keeps such a test as a fact until the word is bound again. For an array the test is
+that of the decoder, a length below 2^64. The exporter gives an inner loop room for
+that many turns, and `uncounted` in [Generate](Generate.lean) says so where the
+source has no such test. A turn starts with what was known before its loop.
+
+`Link.continued`, `Link.beside` and `Link.heaped` in [Written](Written.lean) are the
+three forms on the side of the source.
+[tests/lists](../../../tests/lists/README.md) has them, with up to three loops in one
+another. These have no rule:
+
+- a loop that adds to the lower of two lists while the upper one is open;
+- a loop that writes two lists while another list is open, and a list of its own
+  while two are;
+- a second loop between one that writes a list and a place where paths meet.
 
 **A region on another.** What a turn hashes, sends, logs or ends with is put
 together in a region of its own, `Grow.built`, that starts where the open one
@@ -1312,8 +1340,9 @@ the bytes start and how many they are, and its words are `Put` like the rest. A
 method can say all of
 [tests/dynamic](../../../tests/dynamic/README.md),
 [tests/pieces](../../../tests/pieces/README.md),
-[tests/stacked](../../../tests/stacked/README.md) and
-[tests/pair](../../../tests/pair/README.md). It cannot do this, and
+[tests/stacked](../../../tests/stacked/README.md),
+[tests/pair](../../../tests/pair/README.md) and
+[tests/lists](../../../tests/lists/README.md). It cannot do this, and
 [Test/Tx/Written](../../Test/Tx/Written.lean) has the message of each:
 
 - Write a number that is no byte, or a list of a reply that `replyBytes` does
@@ -1323,8 +1352,8 @@ method can say all of
   behind it.
 - Ask for the length of a list where turns add different numbers of words, as
   `encoded [.ofWords out]` does. The loop counts them in a variable.
-- Store, read a word of a reply or start another loop before the list is handed
-  over for the last time. A list in a turn of another loop is refused too.
+- Store or read a word of a reply before the list is handed over for the last
+  time.
 - Grow three lists in one turn, or put two that did into the same bytes. Of two,
   hand over or start anew the one that lies below while the other is open.
 - Hand a list over with other bytes behind it and then with fewer. Those bytes
@@ -2149,8 +2178,9 @@ address of a node on the list as it is, and the length of
 begins, and a node leaves it when a word is bound that it may read. A turn of
 a loop starts with what was known before the loop, less the nodes that may
 read the index or a carried word: `loop_ok` gives a turn an environment that
-differs from the one before the loop in those words alone. A turn that adds a
-word to a list starts with nothing.
+differs from the one before the loop in those words alone. The same holds in a
+loop that writes a list, and there a test that came out true and compares a word
+with a number up to 2^128 is a fact as well (`isTest`, `caps`).
 
 Of the length of bytes, or the count of a loop that writes a list, the checker
 takes what a test said and not what a mask says. `x & 0xffffffff < 2^64` always
