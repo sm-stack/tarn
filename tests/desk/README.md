@@ -21,20 +21,20 @@ exported library, with rates that rise and with two reverts of a facet.
 
 ## What it takes
 
-On an Apple silicon Mac with one Lean thread, other builds beside it. The memory
-is all processes together, sampled twice a second in a run of that step alone.
+On an Apple silicon Mac with one Lean thread, from nothing. The memory is all
+processes together, sampled twice a second.
 
 | | time | peak |
 | --- | ---: | ---: |
-| the search for a layout | 69 min | 2.8 GB |
-| the proofs | 33 min | 3.3 GB |
-| of them, that the router's code does what the router does | 19 min | 3.3 GB |
-| `tarn audit` | 36 min | 2.8 GB |
+| `tarn build` | 90 min | 3.4 GB |
+| of it, the search for a layout | 62 min | |
+| of it, the proofs | 28 min | |
+| `tarn audit` | 25 min | 2.7 GB |
 
-The first two are one `tarn build` that starts from nothing. With less beside it
-the search took 50 minutes, that proof of the router 18 and the audit 27. The
+The proof that the router's code does what the router does is 19 of the 28. With
+other builds beside it the search took up to 69 minutes and the audit 36. The
 search goes over the whole contract twice before it splits, once for gas and once
-for size, which was 34 of the 50.
+for size, and that is more than half of it.
 
 `make check` does all of it, and `make check-desk` at the root builds the
 compiler first. No CI job runs it.
