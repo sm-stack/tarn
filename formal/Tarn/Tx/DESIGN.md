@@ -2790,7 +2790,9 @@ The constructor is `Bundled.create` in the generated `Bundled/Constructor.lean`,
 which `tx_constructor` makes of the body that Main has with a test before it for
 each facet: `codeHash` of its address is the hash of its code, or it reverts.
 `Created.bytecode` is about that constructor. A code that is there stays: since
-EIP-6780 an account loses its code only in the transaction that made it. The hash is a
+EIP-6780 an account loses its code only in the transaction that made it. In that one
+transaction a facet can: if a method in it has an open DELEGATECALL or CALLCODE,
+a direct call of the facet can run a SELFDESTRUCT there. The hash is a
 number in the theorem, since Keccak-256 is a parameter of the model. That it is
 the hash of the facet's code is for `tarn audit` to compute. A project without a
 constructor has creation code with the same tests, which no theorem speaks of, as
