@@ -100,6 +100,12 @@ Of the 39 calls Tarn is the lowest on 38 and loses on one.
   items of the recipients are written again for each call.
 - `name` costs 110 gas more. It stands last of the eight methods of the table, and a
   call pays 22 gas for each one before its own.
+- That order is the order of the source, and a known gap of the compiler. The build
+  says `[dispatch] in the order of the source: a test of the table compares
+  otherwise`, and makes no binary search. The selector of
+  `fulfillBasicOrder_efficient_6GL6yc` is `0x00000000`, so its test is one for zero,
+  and `asksFor` in `Tx/Asking.lean` knows only a comparison with a number. So the
+  place in the list decides what each method pays before it starts, `name` included.
 - The runtime is more than twice that of the same methods from solc, and 6,921 bytes
   below the limit of EIP-170. The one body behind both names of `fulfillBasicOrder` is
   in it twice, and Tarn is built for gas (`opt = "gas"`, 200 runs).
@@ -146,6 +152,8 @@ Not proved:
 - that whoever fills an order was allowed to. The order is hashed and its signature
   is checked as in the original, but no theorem says so.
 - that the offerer and the recipients get what the order says.
+- that a valid order is filled. What is proved of a fill is about calls that commit,
+  and says nothing of when one does.
 - anything about `cancel` and `validate`, which are not here.
 - Keccak-256 and ecrecover, which are parameters of the model, and gas, whose
   values are answers that the model leaves open.
@@ -167,7 +175,9 @@ In what a caller can see:
   argument. The original asks the controller for it, and a constructor of Tarn
   makes no call.
 - The guard is always transient. The original has a form in storage for chains
-  without EIP-1153.
+  without EIP-1153, and asks its immutable `_tstoreInitialSupport` at each use of the
+  guard which one it is. That is a few dozen gas of what a fill costs less here, by
+  the prices of the opcodes and not measured by itself.
 
 What the language has no form for yet is written in another way, with the same
 result:
@@ -183,6 +193,10 @@ result:
 - The transfers with a conduit and those without have a loop each. The first amount
   is checked before the item of the NFT is sent, since the original checks it before
   it sends what it has gathered.
+- `prepareBasicFulfillment` asks for `total < 2^59` before the loop over the signed
+  recipients. The two checks before it say so already: `count` is at least `total`
+  and below 2^59. The line is there because the compiler does not yet carry that
+  bound from `count` to `total`. No call reverts for it.
 - `BadSignatureV(uint8)` is written with its selector: `error!` has no type of
   eight bits.
 - The two names of `fulfillBasicOrder` read the struct from the calldata by its
@@ -197,7 +211,9 @@ elaborator: no theorem names it and the kernel does not see it.
 `make check` builds, proves and compares the storage with its lock. It needs no
 network. `make fetch` takes the 45 files of the original that the builds read, and
 its licence, at three commits, and compares each with
-[upstream.sha256](reference/upstream.sha256). None of them is in this repository.
+[upstream.sha256](reference/upstream.sha256). None of these files is in this
+repository. [P1.sol](reference/P1.sol) is, and it repeats the bodies of the methods
+that it keeps, `_name()` of `Seaport.sol` among them.
 `make reference` builds them with solc 0.8.24 and 0.8.34. `make compare` then runs
 all builds and fails where a figure here is another. `make audit` is `check`,
 `tarn audit`, `tarn audit --claim` with `--strict-axioms` for each theorem of

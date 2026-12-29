@@ -46,7 +46,6 @@ error! TokenTransferGenericFailure (token : Address) (from : Address) (to : Addr
 error! UnusedItemParameters
 /-- `BadSignatureV(uint8)`, whose argument `error!` has no type for. -/
 def BadSignatureV (v : Nat) : List Nat := callData 0x1f003d0a [v]
-tx_inline BadSignatureV
 
 /-! ### ConsiderationConstants.sol -/
 
@@ -94,9 +93,6 @@ abbrev recipientsData : Nat := 0x284
 def word (at_ : Nat) : View Nat := do return (← View.argument at_).val
 def addressAt (at_ : Nat) : View Address := do return Address.ofWord (← word at_)
 def sender : View Address := do return Address.ofWord (← View.caller)
-tx_inline word
-tx_inline addressAt
-tx_inline sender
 
 /-! ### ReentrancyGuard.sol -/
 
@@ -358,14 +354,12 @@ def execute (conduitKey : Nat) (itemType : Nat) (token from_ to : Address) (iden
   let conduit ← deriveConduit conduitKey
   checkConduit conduitKey conduit (← Tx.call conduit.val 0 (← gas)
     (callData EXECUTE [0x20, 1, itemType, token.val, from_.val, to.val, identifier.val, amount.val]))
-tx_inline item
 
 /-! ### ZoneInteraction.sol and ConsiderationEncoder.sol -/
 
 /-- One `ReceivedItem`, for the additional recipient at a place. -/
 def receivedItem (itemType token : Nat) (at_ : Nat) : View (List Nat) := do
   return [itemType, token, 0, ← word at_, ← word (wadd at_ 32)]
-tx_inline receivedItem
 
 /-- `isRestrictedAndCallerNotZone`. -/
 def callsZone (orderType : Nat) : View Bool := do
@@ -389,7 +383,6 @@ def callZone (selector : Nat) (orderHash : Nat) (offered received additional tok
     revertWithReasonIfAny reply.2
     throw (InvalidRestrictedOrder (Word256.ofNat orderHash))
   Core.req (decide ((← firstWord reply.2).val = wshl 224 selector)) (InvalidRestrictedOrder (Word256.ofNat orderHash))
-tx_inline callsZone
 
 /-! ### BasicOrderFulfiller.sol -/
 
