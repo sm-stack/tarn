@@ -1788,7 +1788,7 @@ their own that the runtime calls with DELEGATECALL, so they read and write the
 same storage and see the same caller. No key asks for this:
 
 ```text
-  [facets] Facet0 at 0xbf23…, 399 B, with a fork: 0x01681a62, 0x55b775ea, 0x6014cddf, 0x70a08231, 0xce7c2ac2, 0xa035b1fe
+  [facets] Facet0 at 0xd375…, 398 B, with a fork: 0x01681a62, 0x55b775ea, 0x6014cddf, 0x70a08231, 0xce7c2ac2, 0xa035b1fe
   [facets] Facet1 at 0x7b84…, 198 B: 0xb6b55f25
   [facets] the router, 436 B: 3 of 10 methods
 ```

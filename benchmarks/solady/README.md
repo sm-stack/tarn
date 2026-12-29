@@ -483,19 +483,22 @@ FixedPointMathLib is larger than three of the four builds. ECDSA, LibSort and
 Base64 are larger than all of them. All of Tarn's are builds for gas.
 A build with `opt = "size"` was not measured.
 
-The figures are of these codes, which `make check` compares with what it built:
+`make check` compares what it built with these codes. Six of them are newer than the
+figures above: all but `merkle` and `sha2` changed with the
+[schedules of an ordered frame](../../docs/design/layout.md#schedules-of-an-ordered-frame).
+The page is to be measured again. No row of the tables above got dearer:
 
-| Code | SHA-256 of `out/Witness.hex` |
-| --- | --- |
-| fixed-point | `fd2e2a36a4950f64d1d5e5dc6a2ee3bd8bd8f22d2b6412dedbd356781ca52afa` |
-| bit | `9079933ac0b73d8919d983e4c36d8a0f74159f8f6942dbcfff3b2052a3ebd1f8` |
-| merkle | `0f65537f27cba0f705637db8f9a36b54754588194fe53ccb04a3c741ba952280` |
-| date-time | `0f1e10b08aa2f05d2c7d93b06d879dbd96189d2640d12c578e8191abb577e20a` |
-| ecdsa | `2d31c952591c6ee8140521484111ffe14752cde1e79d2c83302716ef160dbae6` |
-| hash | `d682cc362e9be67eae2e6c7fb288f51f7259442f6079ad00e3f3a68f05e1f00f` |
-| sort | `7c95c720cc5ccc823cccd78ac9692cfd14d10aa6aaef78a749006ff2a7239154` |
-| base64 | `2004974cba8aeb9c2d7a1291bfcf8be43297034608bd5dbe4732d15330c6e97b` |
-| sha2, of `.tarn/out/sha2.hex` | `9777e60b03b837ce03c2e26f2bcb60e4a7be3b8cd663eaa74b7b7fe20df121e0` |
+| Code | Bytes now | SHA-256 of the code |
+| --- | ---: | --- |
+| fixed-point | 2,047 | `6c5bae96f1216cf9a9d00a0ad5bc30cf7fa6cdaa8c0a58bf88eae570f8f4d292` |
+| bit | 943 | `7126a5decb18c712764870408960e524099b9edc654f160a949585d5d48e52ea` |
+| merkle | 347 | `0f65537f27cba0f705637db8f9a36b54754588194fe53ccb04a3c741ba952280` |
+| date-time | 783 | `104e527207e56101fc82a7fc6ab1286e93993383155fb93be5d2e27288c33fec` |
+| ecdsa | 3,078 | `829e4966b04f2212c429e3ca301f82fddf427e27db562f7525079fde5be7f4b8` |
+| hash | 2,422 | `f599fbb6c9e5fdae4cacf3c92f63026ae1c7b6393a53ce60c95709944c993a0e` |
+| sort | 2,347 | `9ff385a020498ed1ba10dbfca6cba5dc15e8f9b3a58089a299d60d4265978f8b` |
+| base64 | 2,522 | `2004974cba8aeb9c2d7a1291bfcf8be43297034608bd5dbe4732d15330c6e97b` |
+| sha2, of `.tarn/out/sha2.hex` | 644 | `9777e60b03b837ce03c2e26f2bcb60e4a7be3b8cd663eaa74b7b7fe20df121e0` |
 
 ## What is checked by running
 

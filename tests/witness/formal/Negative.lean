@@ -16,19 +16,19 @@ private def stood := stands tidied.nodes witness cuts code infos
 
 -- The mask and the test that the length is below 2^64, and the copy of so many
 -- bytes.
-private def bound := [0x16,0x93,0x84,0x10]
-private def copy := [0x84,0x82,0x60,0x80,0x37]
+private def bound := [0x16,0x85,0x81,0x10]
+private def copy := [0x82,0x82,0x60,0x80,0x37]
 
 theorem originalAsked : (stood askedBlock askedInfo bound && stood askedBlock askedInfo copy) = true := by decide +kernel
 
 /-- A comparison the other way, and with the word below. -/
 theorem rejectBound :
-    (refused askedBlock askedInfo bound [0x16,0x93,0x84,0x11] &&
-     refused askedBlock askedInfo bound [0x16,0x93,0x85,0x10]) = true := by decide +kernel
+    (refused askedBlock askedInfo bound [0x16,0x85,0x81,0x11] &&
+     refused askedBlock askedInfo bound [0x16,0x85,0x82,0x10]) = true := by decide +kernel
 /-- The bytes a word further on, and from the reply. -/
 theorem rejectCopy :
-    (refused askedBlock askedInfo copy [0x84,0x82,0x60,0xa0,0x37] &&
-     refused askedBlock askedInfo copy [0x84,0x82,0x60,0x80,0x3e]) = true := by decide +kernel
+    (refused askedBlock askedInfo copy [0x82,0x82,0x60,0xa0,0x37] &&
+     refused askedBlock askedInfo copy [0x82,0x82,0x60,0x80,0x3e]) = true := by decide +kernel
 
 /-! ### The lists -/
 

@@ -40,7 +40,7 @@ end Created
     a call of an account without code would succeed and do nothing. -/
 theorem looks (image args : List Nat) : Bundled.create image args =
     Constructor.unpaid (Constructor.addr args 0 fun owner => Constructor.word args 1 fun cap =>
-      (codeHash Bundled.Facet0.address >>= fun h => Tarn.Core.req (decide (h = 0x5d38994bb2ea1218173985cac8a12e5c7d69a051afb6a57f3fb366b5268fb45c)) [] >>= fun _ =>
+      (codeHash Bundled.Facet0.address >>= fun h => Tarn.Core.req (decide (h = 0x839005f677d1e26f42c4892fb1b6f61679758b436a8fd2ec18c907e3c2a35719)) [] >>= fun _ =>
         codeHash Bundled.Facet1.address >>= fun h => Tarn.Core.req (decide (h = 0xeedf51a0b781dc291b6ced8567ba7d605dcbaa4d102952912fecf12d5f93bfa8)) [] >>= fun _ =>
           Facets.construct owner cap) >>= deploy image) := by
   unfold Bundled.create Bundled.construct Bundled.Facet0.address Bundled.Facet1.address
