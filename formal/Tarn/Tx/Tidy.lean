@@ -389,24 +389,23 @@ def boths : List Nat → List Nat → σ → Option σ
   | j::js,q::qs,st => (c.both st j q).bind (boths js qs)
   | _,_,_ => none
 
-/-- Whether two loops start from another first word. It is where the list ends
-    in memory, and both lists need not lie in one place. -/
-def freed (xs ys : List Nat) (st : σ) : Bool :=
-  match xs,ys with
-  | x::_,y::_ => !(c.has st x && Nat.beq (c.at_ st x) y)
-  | _,_ => false
+/-- With how many first words two loops start that are not the same. They are
+    where the lists end in memory, and those of both loops need not lie in one
+    place. -/
+def freed : List Nat → List Nat → σ → Nat
+  | x::xs,y::ys,st => cond (c.has st x && Nat.beq (c.at_ st x) y) 0 (freed xs ys st + 1)
+  | _,_,_ => 0
 
-/-- The words of a turn, of which the first can differ where `free`. -/
-def turns (free : Bool) (js qs : List Nat) (st : σ) : Option σ :=
-  match free,js,qs with
-  | true,j::js,q::qs => (c.apart st j q).bind (c.boths js qs)
-  | true,_,_ => none
-  | false,js,qs => c.boths js qs st
+/-- The words of a turn, of which the first `free` can differ. -/
+def turns : Nat → List Nat → List Nat → σ → Option σ
+  | n+1,j::js,q::qs,st => (c.apart st j q).bind (turns n js qs)
+  | _+1,_,_,_ => none
+  | 0,js,qs,st => c.boths js qs st
 
 end Pairing
 
 /-- The words that have to be the same. -/
-def besides (free : Bool) (xs : List Nat) : List Nat := cond free xs.tail xs
+def besides (free : Nat) (xs : List Nat) : List Nat := xs.drop free
 
 /-- The same words before the bytes, and the same instruction takes them. `fin`
     checks what follows. -/
@@ -419,10 +418,10 @@ def Pairing.hands {σ : Type} (c : Pairing σ) (fin : σ → Bool) (l l' : Lead)
     | .ask q j,.ask q' j' => decide (q' = q.map (c.at_ st)) && (c.both st j j').any fin
     | _,_ => false
 
-/-- `turn` has the words that a turn of the loop around ends with and whether
-    the first can differ, and `fin` checks what follows the last step. -/
+/-- `turn` has the words that a turn of the loop around ends with and how many
+    of the first can differ, and `fin` checks what follows the last step. -/
 def Grow.copies {σ : Type} (c : Pairing σ) (fin : σ → Bool) :
-    Grow → Grow → Option (Bool × List Nat × List Nat) → σ → Bool
+    Grow → Grow → Option (Nat × List Nat × List Nat) → σ → Bool
   | .done _,b,turn,st => match b with
     | .done _ => turn.isNone && fin st
     | _ => false
@@ -448,6 +447,11 @@ def Grow.copies {σ : Type} (c : Pairing σ) (fin : σ → Bool) :
     | _ => false
   | .put x _ p,b,turn,st => match b with
     | .put x' _ p' =>
+      let st := c.wants [x] [x'] st
+      decide (x' = c.at_ st x) && c.has st x && copies c fin p p' turn st
+    | _ => false
+  | .under x _ p,b,turn,st => match b with
+    | .under x' _ p' =>
       let st := c.wants [x] [x'] st
       decide (x' = c.at_ st x) && c.has st x && copies c fin p p' turn st
     | _ => false
@@ -480,8 +484,8 @@ def Grow.copies {σ : Type} (c : Pairing σ) (fin : σ → Bool) :
         ((c.both st h.i h'.i).bind (c.turns free h.js h'.js)).any fun st =>
           copies c fin p p' (some (free,h.js,h'.js)) st && copies c fin q q' turn st
     | _ => false
-  | .built _ _ p l o q,b,turn,st => match b with
-    | .built _ _ p' l' o' q' => copies c (c.hands (copies c fin q q' turn) l.lead l'.lead o o') p p' none st
+  | .built _ _ wide p l o q,b,turn,st => match b with
+    | .built _ _ wide' p' l' o' q' => Bool.beq wide'.isSome wide.isSome && copies c (c.hands (copies c fin q q' turn) l.lead l'.lead o o') p p' none st
     | _ => false
   | .take l _ o p,b,turn,st => match b with
     | .take l' _ o' p' => c.hands (copies c fin p p' turn) l.lead l'.lead o o' st

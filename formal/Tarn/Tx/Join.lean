@@ -20,10 +20,11 @@ def over (e : Kernel.Env) (f : Nat → Nat) (lo mid hi : Nat) : Kernel.Env :=
 def Grow.lands (lo hi : Nat) : Grow → Bool
   | .done _ | .relay _ => true
   | .read _ j p | .look _ j p => inside j && p.lands lo hi
-  | .require _ _ p | .put _ _ p | .bytes _ _ _ _ p | .raw _ _ _ p | .part _ _ _ _ p | .reply _ _ _ _ p => p.lands lo hi
+  | .require _ _ p | .put _ _ p | .under _ _ p | .bytes _ _ _ _ p | .raw _ _ _ p | .part _ _ _ _ p
+  | .reply _ _ _ _ p => p.lands lo hi
   | .fork _ a b => a.lands lo hi && b.lands lo hi
   | .loop h _ _ _ rest => h.ids.all inside && rest.lands lo hi
-  | .built _ _ b _ o p => b.lands lo hi && o.binds.all inside && p.lands lo hi
+  | .built _ _ _ b _ o p => b.lands lo hi && o.binds.all inside && p.lands lo hi
   | .take _ _ o p => o.binds.all inside && p.lands lo hi
   | .clear _ p => p.lands lo hi
   | .next _ _ | .leave _ _ => false
@@ -105,7 +106,7 @@ private theorem grow_lands (v cd) (ex : Extra) (o : Tail) (full : ∀ e a, z e �
     split
     · exact grow_lands v cd ex o full b k k' e s h.2 he hk
     · exact grow_lands v cd ex o full a k k' e s h.1 he hk
-  | .put _ _ p,k,k',e,s,h,he,hk | .bytes _ _ _ _ p,k,k',e,s,h,he,hk | .raw _ _ _ p,k,k',e,s,h,he,hk
+  | .put _ _ p,k,k',e,s,h,he,hk | .under _ _ p,k,k',e,s,h,he,hk | .bytes _ _ _ _ p,k,k',e,s,h,he,hk | .raw _ _ _ p,k,k',e,s,h,he,hk
   | .part _ _ _ _ p,k,k',e,s,h,he,hk =>
     grow_lands v cd ex o full p k k' _ s h (full _ _ he) hk
   | .reply _ _ _ _ p,k,k',e,s,h,he,hk => by
@@ -115,10 +116,10 @@ private theorem grow_lands (v cd) (ex : Extra) (o : Tail) (full : ∀ e a, z e �
     · rfl
   | .loop l _ _ a p,k,k',e,s,h,he,hk => by
     simp only [Grow.lands,Head.ids,List.all_cons,Bool.and_eq_true] at h
-    have last (m ys bs) : p.run v cd ex o k (fill (l.env e m ys) bs) = p.run v cd ex o k' (fill (l.env e m ys) bs) := funext fun s =>
+    have last (m ys a) : p.run v cd ex o k (refill (l.env e m ys) a) = p.run v cd ex o k' (refill (l.env e m ys) a) := funext fun s =>
       grow_lands v cd ex o full p k k' _ s h.2 (full _ _ (lands_carry step l.js ys _ h.1.2 (step _ _ _ h.1.1 he))) hk
     simp only [Grow.run,Head.evalB,last]
-  | .built _ _ b f o' p,k,k',e,s,h,he,hk => by
+  | .built _ _ _ b f o' p,k,k',e,s,h,he,hk => by
     simp only [Grow.lands,Bool.and_eq_true] at h
     simp only [Grow.run]
     exact grow_lands v cd ex _ full b _ _ _ s h.1.1 (full _ _ he) fun a s ha => out_lands step v cd ex _ ha h.1.2 fun d a s _ ha =>
