@@ -35,6 +35,23 @@ Run `tarn audit --expanded` if you also want to review the macro-expanded entry 
 it prints every definition that the entry is made of with all implicit arguments, and
 `tarn audit --expanded <name>` starts from one of them.
 
+## Read one theorem
+
+```sh
+tarn audit --claim Spec.deployed_setFee
+```
+
+| Section | Says |
+| --- | --- |
+| `assumptions` | The premises, the code they pin, whether the theorem is about a run of bytecode at all, and the axioms |
+| `definitions` | The text of the claims of `Tarn.Tx.Claims` that the theorem uses, and of `Runs`, `Run.wp` and what other contracts may answer |
+| `closure` | Every definition that the statement reaches, and under `WARNING` each one that no pin covers: the ones to read in the project |
+| `axioms` | What the proof rests on. Any other than `propext`, `Quot.sound` and `Classical.choice` fails |
+
+`definitions` shows a text only where its file has the hash that `tarn` holds for
+it. A definition from an edited file, or one of the project with the same name,
+stays under `WARNING`. The command replays no proof. `tarn audit` does.
+
 ## Library pins
 
 `tarn audit` verifies **29 SHA-256 pins** under `formal/Tarn/`:

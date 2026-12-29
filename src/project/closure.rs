@@ -6,11 +6,14 @@
 //!
 //! The second one is for a person too. It lists every definition that the
 //! statement reaches, so that none can hide behind another, and marks those
-//! that no pin covers. The last one is judged: an axiom outside the allowed
-//! set is an error. Under a compiler claim or `--strict-axioms` so is a pinned
-//! module that was edited, wherever it is imported, a definition of the
-//! library in the statement that no pin covers, and another toolchain than the
-//! library's. No section replays a proof, as a plain `audit` does.
+//! that no pin covers. Between them stand the pinned definitions of the words
+//! that a claim is made with, as their files have them, so that `OnSuccess` is
+//! read with what it says and leaves open. The last one is judged: an axiom
+//! outside the allowed set is an error. Under a compiler claim or
+//! `--strict-axioms` so is a pinned module that was edited, wherever it is
+//! imported, a definition of the library in the statement that no pin covers,
+//! and another toolchain than the library's. No section replays a proof, as a
+//! plain `audit` does.
 use super::{doctor::PIN, *};
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeSet, fmt::Write};
@@ -19,6 +22,12 @@ const USAGE: &str = "expected audit --claim <Module.theorem> [--strict-axioms]";
 
 const STRICT: &[&str] = &["propext", "Quot.sound"];
 const CHOICE: &str = "Classical.choice";
+/// The module whose definitions are the claims of a stateful Spec, and those of
+/// other modules that say what a claim or a theorem about the bytecode means.
+const CLAIMS: &str = "Tarn.Tx.Claims";
+const WORDS: &[&str] = &["Tarn.EVM.Runs", "Tarn.Tx.Run.wp", "Tarn.Tx.Resolved", "Tarn.Tx.Preserves", "Tarn.Tx.Leaves", "Tarn.Tx.Locked", "Tarn.Tx.Reentered"];
+/// The module of the EVM that a theorem about the bytecode is about.
+const MACHINE: &str = "Tarn.Machine";
 /// The type of a fork in EthLib.
 const FORK: &str = "EthLib.Base.Fork";
 
@@ -144,6 +153,8 @@ struct Source {
     shown: String,
     lines: usize,
     owner: Owner,
+    /// The text that has the pinned hash, if there is one.
+    pinned: Option<String>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -210,14 +221,16 @@ fn source(m: &Module, path: &Path, root: &Path, main: Option<&Embedded>) -> Resu
         .and_then(|(path, tail)| path.strip_suffix(tail))
         .map(|p| PathBuf::from(p.trim_end_matches('/')))
         .ok_or_else(|| format!("unexpected object path for {}: {}", m.name, m.olean.display()))?;
-    let owner = owner(&m.name, &package, &env::current_dir()?.canonicalize()?, &fs::read(path)?);
+    let text = fs::read_to_string(path)?;
+    let owner = owner(&m.name, &package, &env::current_dir()?.canonicalize()?, text.as_bytes());
+    let pinned = (owner == Owner::Pinned).then_some(text);
     let (path, lines) = match main.filter(|e| e.module == m.name) {
         Some(e) => (root.join("src/Main.lean"), e.lines),
         None => (path.to_owned(), read_lines(path)?),
     };
     let base = if m.name.starts_with("Tarn.") { &package } else { root };
     let shown = path.strip_prefix(base).unwrap_or(&path).display().to_string();
-    Ok(Source { path, shown, lines, owner })
+    Ok(Source { path, shown, lines, owner, pinned })
 }
 
 /// `file:first-last`, or why there is none.
@@ -293,7 +306,38 @@ fn brief(text: &str, most: usize) -> String {
     }
 }
 
-fn assumptions(report: &Report, price: &str) -> String {
+/// The lines `a` to `b` of a file, counted from 1, if that is a range.
+fn cut(text: &str, (a, b): (usize, usize)) -> Option<Vec<&str>> {
+    (0 < a && a <= b).then(|| text.lines().skip(a - 1).take(b - a + 1).collect())
+}
+
+/// The words of a claim that the statement reaches, nearest first, each with
+/// its lines in a file that has the pinned hash. A definition of the same name
+/// elsewhere, or in an edited file, is none of them: the closure warns of it.
+fn words<'a>(report: &'a Report, sources: &'a [Option<Source>]) -> Vec<(&'a Constant, &'a Source, Vec<&'a str>)> {
+    report.closure.iter().filter(|c| !part(c) && (report.modules[c.module].name == CLAIMS || WORDS.contains(&&*c.name))).filter_map(|c| {
+        let source = sources[c.module].as_ref()?;
+        Some((c, source, cut(source.pinned.as_ref()?, c.lines?)?))
+    }).collect()
+}
+
+fn meanings(words: &[(&Constant, &Source, Vec<&str>)]) -> String {
+    if words.is_empty() {
+        return String::new();
+    }
+    let mut out = String::from("definitions (what the words of the claim mean, from files with the pinned hash)\n");
+    for (c, source, text) in words {
+        writeln!(out, "  {}  {}", c.name, place(c, source, None)).unwrap();
+        for line in text {
+            writeln!(out, "  | {line}").unwrap();
+        }
+    }
+    out.push('\n');
+    out
+}
+
+/// `opened` has the definitions that the report shows below.
+fn assumptions(report: &Report, sources: &[Option<Source>], price: &str, opened: &[&str]) -> String {
     let mut out = String::from("assumptions (what a reader grants, from the type of the compiled theorem)\n");
     let mut row = |head: &str, text: &str| writeln!(out, "  {head:<11} {text}").unwrap();
     let said = &report.said;
@@ -303,6 +347,7 @@ fn assumptions(report: &Report, price: &str) -> String {
     row("concludes", &match &said.head {
         None => "a term with no constant at its head".into(),
         Some((name, kind)) if matches!(kind.as_str(), "inductive" | "structure" | "class") => name.clone(),
+        Some((name, kind)) if opened.contains(&&**name) => format!("{name}, a definition ({kind}) that is shown below"),
         // It may hold premises of its own.
         Some((name, kind)) => format!("{name}, a definition ({kind}) that is not opened here. Read it"),
     });
@@ -328,10 +373,12 @@ fn assumptions(report: &Report, price: &str) -> String {
     }
 
     let reached = |name: &str| report.closure.iter().any(|c| c.name == name);
-    row("machine", if reached("Tarn.EVM.Runs") {
-        "reaches Tarn.EVM.Runs, a run of the model, which has no gas and names no fork"
-    } else {
-        "does not reach Tarn.EVM.Runs: the statement is about no run of bytecode in the model"
+    // The name alone says nothing: another file may define it too.
+    row("machine", &match report.closure.iter().find(|c| c.name == "Tarn.EVM.Runs") {
+        None => "does not reach Tarn.EVM.Runs: the statement is about no run of bytecode in the model".into(),
+        Some(c) if report.modules[c.module].name == MACHINE && sources[c.module].as_ref().is_some_and(|s| s.owner == Owner::Pinned) =>
+            "reaches Tarn.EVM.Runs, a run of the model, which has no gas and names no fork".into(),
+        Some(c) => format!("reaches a Tarn.EVM.Runs of {}, which is not the pinned {MACHINE}. Read that definition", report.modules[c.module].name),
     });
     // `invoked` is the handler applied to decoded arguments, in `encodedCall`.
     if reached("Tarn.Tx.External.invoked") && !report.undecoded.is_empty() {
@@ -540,7 +587,9 @@ impl Request {
         }
         let at = sources[report.claim.module].as_ref().map_or("Lean".into(), |s| place(&report.claim, s, main));
         println!("Claim {}  {at}\n{active}\n", report.claim.name);
-        println!("{}", assumptions(&report, price));
+        let words = words(&report, &sources);
+        println!("{}", assumptions(&report, &sources, price, &words.iter().map(|(c, ..)| &*c.name).collect::<Vec<_>>()));
+        print!("{}", meanings(&words));
         println!("{}", closure(&report, &sources, main));
         let (section, edited) = imported(&report, &sources);
         println!("{section}");
@@ -672,7 +721,7 @@ mod tests {
             { "name": name, "type": "A\n  B", "premise": premise, "names": names, "opens": opens, "code": code });
         let literal = |length: usize, number: &str| serde_json::json!({ "text": "bytesOf", "bytes": { "length": length, "number": number } });
         let mut json = serde_json::json!({
-            "claim": at("f", "theorem"), "statement": "", "modules": [], "closure": [at("Tarn.EVM.Runs", "def")],
+            "claim": at("f", "theorem"), "statement": "", "modules": [{ "name": MACHINE, "olean": "", "core": false }], "closure": [at("Tarn.EVM.Runs", "def")],
             "axioms": [at("Classical.choice", "axiom"), at("own", "axiom"), at("Quot.sound", "axiom"), at("propext", "axiom")],
             "said": { "head": ["Tarn.EVM.Runs", "def"], "names": false, "binders": [
                 binder("cd", false, false, None, serde_json::Value::Null),
@@ -684,7 +733,9 @@ mod tests {
             ] },
             "forks": [["fusaka", "f"], ["glamsterdam", "Good"]], "undecoded": ["1", "fb0f3ee1"],
         });
-        let say = |json: &serde_json::Value| assumptions(&serde_json::from_value(json.clone()).unwrap(), "P");
+        let file = |owner| [Some(Source { path: "".into(), shown: String::new(), lines: 0, owner, pinned: None })];
+        let by = |json: &serde_json::Value, owner| assumptions(&serde_json::from_value(json.clone()).unwrap(), &file(owner), "P", &[]);
+        let say = |json: &serde_json::Value| by(json, Owner::Pinned);
         let hash = |code: &[u8]| format!("{:x}", Sha256::digest(code));
 
         let said = say(&json);
@@ -705,6 +756,13 @@ mod tests {
             assert!(said.lines().any(|l| l == line), "{line}\n{said}");
         }
 
+        // The name in an edited file, or in another module, is not the machine.
+        for (module, owner) in [(MACHINE, Owner::Edited), ("Own", Owner::Project), ("Tarn.Tx.Run", Owner::Pinned)] {
+            json["modules"][0]["name"] = module.into();
+            let line = format!("  machine     reaches a Tarn.EVM.Runs of {module}, which is not the pinned Tarn.Machine. Read that definition");
+            assert!(by(&json, owner).lines().any(|l| l == line), "{line}");
+        }
+
         assert!(!said.contains("  arguments"), "{said}");
         json["closure"] = serde_json::json!([at("Tarn.Tx.External.invoked", "def")]);
         assert!(say(&json).lines().any(|l| l == "  arguments   0x00000001, 0xfb0f3ee1: none decoded. The statement says nothing of those that the signature has"));
@@ -721,6 +779,48 @@ mod tests {
         assert!(say(&json).contains("  code        no premise says") && say(&json).contains("none given, though"));
         json["closure"] = serde_json::json!([]);
         assert!(say(&json).contains("the statement reaches no fork of EthLib"));
+    }
+
+    #[test]
+    fn the_words_of_a_claim_are_shown_from_pinned_files_alone() {
+        // Arrange: a claim, a constructor of it and a definition of no claim
+        // in one module, and a word of a claim in another.
+        let at = |name: &str, kind: &str, lines: Option<(usize, usize)>, module: usize| serde_json::json!(
+            { "name": name, "kind": kind, "via": "f", "lines": lines, "module": module });
+        let module = |name: &str| serde_json::json!({ "name": name, "olean": "", "core": false });
+        let claim = "Tarn.Tx.Tx.OnSuccess";
+        let report: Report = serde_json::from_value(serde_json::json!({
+            "claim": at("f", "theorem", None, 0), "statement": "", "axioms": [], "forks": [], "undecoded": [],
+            "said": { "head": [claim, "def"], "names": false, "binders": [] },
+            "modules": [module(CLAIMS), module("Tarn.Machine")],
+            "closure": [at(claim, "def", Some((2, 3)), 0), at("Tarn.Tx.Tx.OnSuccess.match_1", "def", None, 0),
+                at("Tarn.EVM.Runs", "def", Some((1, 1)), 1), at("Tarn.EVM.step", "def", Some((2, 2)), 1)],
+        })).unwrap();
+        let file = |shown: &str, text: &str, owner| Some(Source {
+            path: shown.into(), shown: shown.into(), lines: 3, owner, pinned: (owner == Owner::Pinned).then(|| text.into()) });
+        let sources = |owner| [file("Claims.lean", "import A\n/-- May revert. -/\ndef OnSuccess\n", owner), file("Machine.lean", "def Runs\ndef step\n", Owner::Pinned)];
+
+        // Act
+        let (pinned, edited) = (sources(Owner::Pinned), sources(Owner::Edited));
+        let (shown, less) = (words(&report, &pinned), words(&report, &edited));
+
+        // Assert
+        assert_eq!(meanings(&shown), "definitions (what the words of the claim mean, from files with the pinned hash)\n  \
+            Tarn.Tx.Tx.OnSuccess  Claims.lean:2-3\n  | /-- May revert. -/\n  | def OnSuccess\n  \
+            Tarn.EVM.Runs  Machine.lean:1\n  | def Runs\n\n");
+        assert!(!meanings(&less).contains("OnSuccess") && meanings(&less).contains("Runs"));
+        assert_eq!(meanings(&[]), "");
+        assert!(assumptions(&report, &pinned, "P", &[claim]).contains(&format!("  concludes   {claim}, a definition (def) that is shown below\n")));
+        assert!(assumptions(&report, &pinned, "P", &[]).contains("that is not opened here. Read it"));
+    }
+
+    #[test]
+    fn only_a_range_of_lines_is_cut() {
+        let text = "a\nb\nc\n";
+        assert_eq!(cut(text, (2, 3)), Some(vec!["b", "c"]));
+        assert_eq!(cut(text, (3, 9)), Some(vec!["c"]));
+        assert_eq!(cut(text, (1, usize::MAX)).map(|l| l.len()), Some(3));
+        assert!(cut(text, (0, 2)).is_none() && cut(text, (3, 2)).is_none());
     }
 
     // Lean 4.36 gives each `native_decide` an axiom of its own and has none of

@@ -2142,6 +2142,91 @@ fn claim_closure_enters_definitions_and_instances() {
     assert!(log.starts_with("Claim Hidden.inside (private)  formal/Spec.lean:"), "{log}");
 }
 
+/// The claims of `Tx/Claims`, each of a small method, and one about bytes. The
+/// report has to give their definitions as the pinned files have them.
+#[test]
+fn a_claim_of_a_stateful_spec_shows_what_its_words_mean() {
+    // Arrange
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let tmp = tx_project(
+        "import Tarn.Tx.Dispatch\nopen Tarn hiding dispatch\nopen Tarn.Tx\nstorage! Counter { value : U256 }\n\
+         def increase (amount : U256) : Tx U256 := tarn_do\n  let old ← Counter.value.get\n  let new ← old + amount\n  \
+         Core.req (new ≤ 100) []\n  Counter.value.set new\n  return new\n\
+         def dispatch : Tx (List Nat) := increase 1 >>= fun x => pure [x.val]\n",
+        "def harmless := 1",
+        true,
+    );
+    let formal = tmp.path().join("formal");
+    let lakefile = fs::read_to_string(formal.join("lakefile.toml")).unwrap();
+    fs::write(formal.join("lakefile.toml"), lakefile.replace("'Witness'", "'Witness','Spec'")).unwrap();
+    fs::write(formal.join("Spec.lean"), "import Main\nimport Tarn.Tx.Spec.Auto\nopen Tarn hiding dispatch\nopen Tarn.Tx\n\
+        def value (s : Own) : Nat := (Counter.value.field.value s).val\n\
+        def small (_ : TxCall) (s : Own) : Prop := value s ≤ 100\n\
+        theorem succeeds (n : U256) : Tx.Succeeds .any (fun cd s => cd.static = false ∧ value s + n.val ≤ 100) (increase n)\n    \
+          fun _ s out t => out.val = value s + n.val ∧ value t = out.val := by tx_spec [value]\n\
+        theorem result (n : U256) : Tx.OnSuccess .any (fun _ _ => True) (increase n) fun _ _ out _ => out.val ≤ 100 := by tx_spec [value]\n\
+        theorem reverts (n : U256) : Tx.Reverts .any (fun _ s => 100 < value s + n.val) (increase n) := by tx_spec [value]\n\
+        theorem refused (n : U256) : Tx.RevertsWith .any (fun _ s => 100 < value s + n.val ∧ value s + n.val < W) (increase n)\n    \
+          fun _ _ => [] := by tx_spec [value]\n\
+        theorem keeps (n : U256) : Tx.Keeps (value · ≤ 100) (fun _ _ => True) (increase n) := by tx_spec [value]\n\
+        theorem runs (code : List Nat) (model : ∀ cd s, Runs cd s code (dispatch cd s)) (cd : TxCall) (s : Own) :\n    \
+          ∃ r, Runs cd s code r ∧ r.wp .any fun | .returns out _ => ∃ x : U256, out = [x.val] ∧ x.val ≤ 100 | .reverts _ | .halts => True | .raw .. | .destroys .. => False :=\n  \
+          (result 1).runs (fun x => [x.val]) (model cd s) rfl trivial\n\
+        theorem plain : small = small := rfl\n").unwrap();
+    // The text below each name, with the lines that the report says it is at.
+    let shown = |log: &str| -> Vec<(String, String)> {
+        let Some((_, rest)) = log.split_once("\ndefinitions (") else { return vec![] };
+        let mut found: Vec<(String, String)> = vec![];
+        for line in rest.lines().skip(1).take_while(|line| !line.is_empty()) {
+            match line.strip_prefix("  | ") {
+                Some(text) => { let last = &mut found.last_mut().unwrap().1; last.push_str(text); last.push('\n'); }
+                None => {
+                    let (name, at) = line.trim().split_once("  ").unwrap();
+                    let (file, lines) = at.rsplit_once(':').unwrap();
+                    let (from, to) = lines.split_once('-').unwrap_or((lines, lines));
+                    let library = fs::read_to_string(Path::new("formal").join(file)).unwrap();
+                    let (from, to): (usize, usize) = (from.parse().unwrap(), to.parse().unwrap());
+                    found.push((name.into(), String::new()));
+                    let text: String = library.lines().skip(from - 1).take(to + 1 - from).map(|line| format!("{line}\n")).collect();
+                    assert!(log.contains(&text.lines().map(|line| format!("  | {line}\n")).collect::<String>()), "{name} is not as {file} has it\n{log}");
+                }
+            }
+        }
+        found
+    };
+
+    for (theorem, claim, says, others) in [
+        ("succeeds", "Tarn.Tx.Tx.Succeeds", "fun _ => False", &["Tarn.Tx.RunWith.ends", "Tarn.Tx.Allowed.any"][..]),
+        ("result", "Tarn.Tx.Tx.OnSuccess", "method that always does has every such claim", &["Tarn.Tx.RunWith.ends", "Tarn.Tx.Allowed.any"]),
+        ("reverts", "Tarn.Tx.Tx.Reverts", "which is no revert", &["Tarn.Tx.RunWith.ends", "Tarn.Tx.Allowed.any"]),
+        ("refused", "Tarn.Tx.Tx.RevertsWith", "with exactly these bytes", &["Tarn.Tx.RunWith.ends", "Tarn.Tx.Allowed.any"]),
+        ("keeps", "Tarn.Tx.Tx.Keeps", "comes back with it", &["Tarn.Tx.RunWith.ends", "Tarn.Tx.Preserves", "Tarn.Tx.Leaves"]),
+    ] {
+        // Act
+        let log = tarn(tmp.path(), &["audit", "--claim", &format!("Spec.{theorem}")], true);
+
+        // Assert
+        let found = shown(&log);
+        assert_eq!(found[0].0, claim, "{log}");
+        assert!(found[0].1.contains(says) && found[0].1.contains("def "), "{log}");
+        assert!(others.iter().all(|name| found.iter().any(|(shown, text)| shown == name && text.contains("def "))), "{log}");
+        assert_eq!(granted(&log, "concludes"), [format!("{claim}, a definition (def) that is shown below")], "{log}");
+    }
+
+    // A theorem about the code: the run and the paths of its tree.
+    let log = tarn(tmp.path(), &["audit", "--claim", "Spec.runs"], true);
+    let found = shown(&log);
+    for name in ["Tarn.EVM.Runs", "Tarn.Tx.Run.wp", "Tarn.Tx.Resolved"] {
+        assert!(found.iter().any(|(shown, _)| shown == name), "no {name} in\n{log}");
+    }
+    assert!(!found.iter().any(|(name, _)| name.starts_with("Tarn.Tx.Tx.")), "{log}");
+    assert_eq!(tarn(tmp.path(), &["audit", "--claim", "Spec.runs"], true), log);
+
+    // One that has none of these words, about a definition of the project.
+    let log = tarn(tmp.path(), &["audit", "--claim", "Spec.plain"], true);
+    assert!(shown(&log).is_empty() && unpinned(&log, "small").is_some(), "{log}");
+}
+
 #[test]
 fn claim_axioms_fail_closed() {
     let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());

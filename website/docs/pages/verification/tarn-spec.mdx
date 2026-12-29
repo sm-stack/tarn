@@ -19,6 +19,9 @@ Because `Verified.bytecode` and `Verified.encodedCall` still mention your Lean `
 - **0 lines of `Main.lean` implementation in the final theorem.**
 - **0 lines of hand-written ABI glue** for canonical `@[external]` calls, because `Verified.encodedCall` already connects `SolidityABI.encodeCall` to your handler.
 
+This page is about stateless contracts. For storage, events and calls see
+[Specs of Stateful Contracts](/verification/stateful-specs).
+
 ## Step-by-step: writing your first spec
 
 Keep your contract and its specification in **separate files** so `Verified.bytecode` and `Verified.encodedCall` never pull `Tarn.Spec` (`Classical.choice`) into their axioms.

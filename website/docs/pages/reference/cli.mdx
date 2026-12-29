@@ -244,7 +244,9 @@ definition that the entry is made of, and takes the name of one to start from.
 
 `--claim` lists every definition that the statement of a theorem reaches, and fails
 on an axiom other than `propext`, `Quot.sound` and `Classical.choice`. With
-`--strict-axioms` it refuses `Classical.choice` too.
+`--strict-axioms` it refuses `Classical.choice` too. Where the theorem uses the
+claims of `Tarn.Tx.Claims`, `Runs` or what other contracts may answer, it prints
+their pinned definitions: see [Read one theorem](/verification/auditing#read-one-theorem).
 
 ### `tarn deploy`
 
