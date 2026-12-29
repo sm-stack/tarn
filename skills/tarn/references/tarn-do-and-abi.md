@@ -51,7 +51,7 @@ def readCallAt (xs : CallArray U256) (i : Nat) : Pure U256 := tarn_do
   ```
 - **`Cursor`**: sequential bounds-checked parsing (`Cursor.u8`..`u256`, `Cursor.takeBytes`, `Cursor.takeWords`, `Cursor.skip`, `Cursor.remaining`).
 - **`buffer!`**: named word offsets inside one flat scratch array (`buffer! State [valid : 1, point : 4, cache : 128]`).
-- **`table!`**: compile-time evaluated constant arrays with kernel-checked `*_eq` and `*_lt` bound theorems. Set `[build] external_rom = true` to serve tables via `EXTCODECOPY` from a pinned data contract.
+- **`table!`**: compile-time evaluated constant arrays with kernel-checked `*_eq` and `*_lt` bound theorems. Set `[build] external_rom = true` to serve tables via `EXTCODECOPY` from a pinned data contract. In a `Tx` contract import `Tarn.Surface.Table` and read with `let x ← Core.tableGet T i.val`: the table lies behind the code and `external_rom` does not apply.
 
 ## Precompiles (`import Tarn.Precompiles`)
 
