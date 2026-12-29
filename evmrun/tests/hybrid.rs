@@ -314,3 +314,55 @@ fn a_last_method_of_several_ways_is_found_by_halves() {
         assert_eq!(got, answer, "{selector:08x} {args:?}");
     }
 }
+
+const ZERO: [&str; 11] = [
+    "base()", "setBase(uint256)", "note(uint256)", "put(uint256,uint256)", "twice(uint256)", "wycpnbqcyf()", "paid()",
+    "either(uint256)", "clear(uint256)", "less(uint256,uint256)", "same(uint256)",
+];
+
+#[test]
+#[ignore = "requires the generated witness, run make -C tests/hybrid check"]
+fn the_selector_0_is_a_method_like_any_other() {
+    // Arrange
+    let mut world = World::new(&load_code("../tests/hybrid/zero/formal/Witness.hex"));
+    world.fund(ANN, n(1000));
+    let known = ZERO.map(selector);
+    assert_eq!(known[5], 0);
+    let one = |x: u64| Ok(words(&[n(x)]));
+    let empty = || Ok(vec![]);
+    let no_base = || Err(keccak(b"NoBase()")[..4].to_vec());
+    // With a base of 0 the fallback reverts, and with 70 it answers that.
+    let mut calls = vec![
+        (0, vec![1, 0, 0, 0], no_base()),
+        (0, vec![0, 0, 0], no_base()),
+        (0, encode(0, &[]), one(1)),
+        (0, encode(known[1], &[n(70)]), empty()),
+        (0, encode(known[0], &[]), one(70)),
+        (0, encode(known[3], &[n(3), n(8)]), empty()),
+        (0, encode(known[2], &[n(3)]), one(8)),
+        (0, encode(known[7], &[n(3)]), one(3)),
+        (0, encode(known[8], &[n(3)]), empty()),
+        (0, encode(known[7], &[n(3)]), one(70)),
+        (0, encode(known[4], &[n(21)]), one(42)),
+        (0, encode(known[9], &[n(9), n(4)]), one(5)),
+        (0, encode(known[10], &[n(6)]), one(6)),
+        // Empty calldata is `receive`, though its first word is 0 as well.
+        (5, vec![], empty()),
+        (0, encode(known[6], &[]), one(5)),
+        // Fewer than four bytes of 0 are no selector.
+        (0, vec![0], one(70)),
+        (0, vec![0, 0, 0], one(70)),
+        (0, encode(0, &[n(1)]), one(71)),
+        (1, encode(0, &[]), Err(vec![])),
+        (0, encode(known[0], &[]), one(71)),
+    ];
+    let near = known.iter().flat_map(|&s| [s.wrapping_sub(1), s.wrapping_add(1), s ^ 1 << 31]);
+    calls.extend(near.filter(|s| !known.contains(s)).map(|s| (0, encode(s, &[n(1); 3]), one(71))));
+    for (value, data, answer) in calls {
+        // Act
+        let got = send(&mut world, ANN, value, &data);
+
+        // Assert
+        assert_eq!(got, answer, "{data:02x?} with {value}");
+    }
+}

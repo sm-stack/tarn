@@ -488,9 +488,11 @@ def number (c : Ctx) (x : Nat) : Option Nat := match c.node x with
   | some (.num v) => some v
   | _ => none
 
-/-- The number that node `x` compares the key `k` with. -/
+/-- The number that node `x` compares the key `k` with. The reader has a
+    comparison with 0 as an `iszero`. -/
 def tests (o : Tarn.Op) (c : Ctx) (k x : Nat) : Option Nat := match c.node x with
   | some (.op p [a,b]) => cond (decide (p = o) && Nat.blt a x && Nat.blt b x && twin c 8 a k) (number c b) none
+  | some (.op .iszero [a]) => cond (decide (o = .eq) && Nat.blt a x && twin c 8 a k) (some 0) none
   | _ => none
 
 /-- A revert without data. The last test of a table that has no more to say
@@ -575,6 +577,14 @@ private theorem tests_ok (hc : CtxOk g c) {o k x v} (h : tests o c k x = some v)
       refine (Kernel.den_op _ _ _ _ _ (ctx_node hc eq) ⟨la,lb,trivial⟩).trans ?_
       show p.eval [value g cd e a,value g cd e b] = _
       rw [twin_ok hc e 8 a k t,number_ok hc h]
+  · rename_i a eq
+    cases t : decide (o = .eq) && Nat.blt a x && twin c 8 a k <;> rw [t] at h <;> cases h
+    simp only [Bool.and_eq_true,decide_eq_true_eq,Nat.blt_eq] at t
+    obtain ⟨⟨rfl,la⟩,t⟩ := t
+    refine (Kernel.den_op _ _ _ _ _ (ctx_node hc eq) ⟨la,trivial⟩).trans ?_
+    show Tarn.Op.eval .iszero [value g cd e a] = _
+    rw [twin_ok hc e 8 a k t]
+    rfl
   · cases h
 
 theorem eq_test (hc : CtxOk g c) {k x v} (h : tests .eq c k x = some v) :
@@ -961,19 +971,22 @@ def select (out : Nat) : Except String (Nat × Nat × Nat) := do
   let (some x,some a,some b) := (x.toNat?,a.toNat?,b.toNat?) | throw s!"line {out} is no choice"
   return (x,a,b)
 
-/-- The key against a number, by nodes of their own. -/
+/-- The key against a number, by nodes of their own, and against 0 as the
+    reader has it. -/
 def compare (o : Tarn.Op) (key v : Nat) : Lay Nat := do
   let i := (← get).nodes.size
-  for n in [Kernel.Node.num v,.op o [key,i]] do
+  for n in if o = .eq ∧ v = 0 then [.op .iszero [key]] else [Kernel.Node.num v,.op o [key,i]] do
     let line ← liftM (exportKernelNode n)
     modify fun s => {s with nodes := s.nodes.push n, lines := s.lines.push line}
-  return i+1
+  return (← get).nodes.size-1
 
 /-- The selector that the test `i` of the source asks for. -/
-private def asksFor (i : Nat) : Except String Nat := do
-  let some (.op .eq [_,x]) := nodes[i]? | throw "a test of the table compares otherwise"
-  let some (.num s) := nodes[x]? | throw "a test of the table names no selector"
-  return s
+private def asksFor (i : Nat) : Except String Nat := match nodes[i]? with
+  | some (.op .eq [_,x]) => match nodes[x]? with
+    | some (.num s) => return s
+    | _ => throw "a test of the table names no selector"
+  | some (.op .iszero [_]) => return 0
+  | _ => throw "a test of the table compares otherwise"
 
 /-- The first `n` parts of a table that starts at `start` and ends at `out`,
     and what is after them. -/
@@ -1037,7 +1050,7 @@ def arrange (a : Entry) (g : Tarn.Graph) (first : Bool) (methods : Nat) (t : Ask
       let f ← copy nodes lines front (i+1) y
       modify fun s => {s with moves := s.moves.push (some f)}
       pure (front,some (i,Tidying.Flow.map f.at_ r,(← get).nodes.size-1),y+1,z,p)
-    let some (.op _ [k,_]) := (test? p).bind (nodes[·]?) | throw "a test of the table compares nothing"
+    let some (.op _ (k::_)) := (test? p).bind (nodes[·]?) | throw "a test of the table compares nothing"
     let (rows,start',stop,q) ← liftM (rowsOf nodes lines methods start last p)
     -- What is no plain revert is a fallback.
     let once := q != fails
@@ -1077,32 +1090,48 @@ def selectors (a : Entry) (first : Bool) (n : Nat) : Except String (List Nat) :=
     | _,_ => throw "the table has fewer methods"
   go n p
 
-/-- The method that a test of node `i` leads to, where it is in none yet. -/
-private def under (a : Entry) (i : Nat) (id : Option Nat) : Option Nat :=
-  id.orElse fun _ => (asksFor a.nodes.toArray i).toOption
+/-- The word that a table compares. The door of `receive` before it asks for
+    the size. -/
+private def keyOf (c : Ctx) : Flow → Option Nat
+  | .method p => keyOf c p
+  | .choose i _ p | .branch i _ p _ | .require i _ p =>
+    let key := match c.node i with
+      | some (.op .eq [k,x]) | some (.op .lt [k,x]) => (number c x).map fun _ => k
+      | some (.op .iszero [k]) => some k
+      | _ => none
+    (key.filter fun k => !(c.node k matches some .size)).orElse fun _ => keyOf c p
+  | _ => none
+
+/-- The selector that a test of the table is of, by its node. A method and a
+    fallback compare other words. -/
+private def routed (a : Entry) : Nat → Option Nat :=
+  let c := bare a.nodes
+  match keyOf c a.body with
+  | some k => tests .eq c k
+  | none => fun _ => none
 
 /-- Where the entry has a loop: the selector of each such method, or none where
     no test of the table leads there. -/
-partial def looped (a : Entry) : List (Option Nat) := (go none a.body).eraseDups
+partial def looped (a : Entry) : List (Option Nat) := (go (routed a) none a.body).eraseDups
 where
-  go (id : Option Nat) : Flow → List (Option Nat)
+  go (of : Nat → Option Nat) (id : Option Nat) : Flow → List (Option Nat)
     | .loop .. => [id]
-    | .choose i p q => go (under a i id) p ++ go id q
-    | .require i _ p => go (under a i id) p
-    | .branch _ p q r => go id p ++ go id q ++ go id r
-    | p => (p.rest?.map (go id)).getD []
+    | .choose i p q => go of (id.orElse fun _ => of i) p ++ go of id q
+    | .require i _ p => go of (id.orElse fun _ => of i) p
+    | .branch _ p q r => go of id p ++ go of id q ++ go of id r
+    | p => (p.rest?.map (go of id)).getD []
 
 /-- The most steps that one declaration of `Segments` follows, and the method
     that they are of. It cuts at the `choose`s that lead a part of more than
     `limit` steps, and the kernel keeps what it computes until one ends. -/
-partial def longest (a : Entry) (limit := 80) : Nat × Option Nat := go none a.fuse.body
+partial def longest (a : Entry) (limit := 80) : Nat × Option Nat := go (routed a) none a.fuse.body
 where
-  go (id : Option Nat) (p : Flow) : Nat × Option Nat := match p with
+  go (of : Nat → Option Nat) (id : Option Nat) (p : Flow) : Nat × Option Nat := match p with
     | .choose i x y =>
       if p.steps ≤ limit then (p.steps,id) else
-        let (x,y) := (go (under a i id) x,go id y)
+        let (x,y) := (go of (id.orElse fun _ => of i) x,go of id y)
         if x.1 < y.1 then y else x
-    | .method (.require i _ p) => (p.steps+1,under a i id)
+    | .method (.require i _ p) => (p.steps+1,id.orElse fun _ => of i)
     | _ => (p.steps,id)
 
 /-- The arms that have to be alike, with their nodes in lists. -/

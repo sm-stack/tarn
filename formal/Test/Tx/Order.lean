@@ -1,7 +1,7 @@
 /- Tables whose last method goes two ways, by an `if` or in a loop, in another
    order than the source's. Such a method has no mark of its own in the flow,
-   since each of its ways has one. The others are here to compare. What
-   compiles is in tests/hybrid. -/
+   since each of its ways has one. The others are here to compare. Then tables
+   with a method whose selector is 0. What compiles is in tests/hybrid. -/
 import Tarn.Tx.Dispatch
 import Tarn.Tx.Asking
 
@@ -94,5 +94,49 @@ private def names (body : Arms) : Option (Nat × Nat) := do
 private def says (x : Except String Nat) : String := match x with | .ok n => toString n | .error e => e
 #guard says (arms ofEither.ap (.first 1 (.first 0 .miss))) == "the order is not of the same methods"
 #guard says (arms ofWalk.ap (.first 1 (.first 0 .miss))) == "the order is not of the same methods"
+
+/-! ### The selector 0
+
+The test of it is an `iszero`, as the one before `receive` is. -/
+
+@[external "wycpnbqcyf()(uint256)"]
+def zero : Tx U256 := OrderTest.held.get 0
+
+/-- The same selector, and a loop. -/
+@[external "wycpnbqcyf()()"]
+def zeroTurns : Tx Unit := tarn_do
+  let n ← OrderTest.held.get 0
+  for i in [0:n.val] do
+    OrderTest.held.set (Word256.ofNat i) 0
+
+/-- A loop behind a test of another word against 0. -/
+def filled : Tx Unit := tarn_do
+  let n ← OrderTest.held.get 1
+  if n = 0 then return
+  for i in [0:n.val] do
+    OrderTest.held.set (Word256.ofNat i) 1
+
+tx_dispatch zeroFirst [zero, held, put]
+tx_dispatch zeroInside [held, zero, put]
+tx_dispatch zeroLast [held, put, zero]
+tx_dispatch zeroLoop [held, zeroTurns, put]
+tx_dispatch zeroDoor [held, zero, put] receive filled
+tx_dispatch zeroBehind [zero, held, put] fallback filled
+
+#guard taken zeroFirst.ap
+#guard taken zeroInside.ap
+#guard taken zeroLast.ap
+#guard taken zeroLoop.ap
+#guard taken zeroBehind.ap
+
+/-- The selectors that are read, and the methods that have a loop. -/
+private def told (body : Arms) (first : Bool) : Option (List Nat × List (Option Nat)) := do
+  let (a,_) ← (lowerMany body).toOption
+  return (← (selectors a first 3).toOption,looped a)
+#guard (told zeroInside.ap false).any fun x => x.1[1]? == some 0 && x.2 == []
+#guard (told zeroLoop.ap false).any fun x => x.1[1]? == some 0 && x.2 == [some 0]
+-- That of `receive` and that of the fallback are in no method.
+#guard (told zeroDoor.ap true).any fun x => x.1[1]? == some 0 && x.2 == [none]
+#guard (told zeroBehind.ap false).any fun x => x.1[0]? == some 0 && x.2 == [none]
 
 end Test.Tx.Order
