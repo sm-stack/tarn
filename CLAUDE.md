@@ -48,7 +48,7 @@ make check-ethlib-mutants              # Changes to the code of tests/permit tha
 make check-ethlib-morpho               # The audit of benchmarks/morpho-blue, 35 minutes, after check-bridge and check-morpho; -glamsterdam for the other fork
 make check-morpho                      # Build and proofs of benchmarks/morpho-blue alone, not part of check
 make check-safe                        # Build and proofs of benchmarks/safe alone, not part of check
-make check-solady                      # Builds and proofs of the four contracts of benchmarks/solady, not part of check
+make check-solady                      # Builds and proofs of the seven contracts of benchmarks/solady, not part of check
 make -C tests/do check                 # Lean proofs, tamper rejection, EVM comparison and packaging
 make -C tests/do regen                 # Rebuild the proved artifact
 make -C tests/do proofs                # Rewrite only its Lean proof
@@ -88,7 +88,7 @@ the Rust check (`lift.rs`) runs first.
   the SWAR example in `examples/highlevel/baby` and measurements in
   `examples/swar`.
 - `benchmarks/` has the stateful erc20, morpho-blue and safe, the math of a
-  pool in uniswap-v3 (its proof peaks at 3.0 GB), four libraries of solady with
+  pool in uniswap-v3 (its proof peaks at 3.0 GB), seven libraries of solady with
   proofs of what they compute, and 11 stateless benchmarks covering
   airbender, broadcaster, curve-stableswap, falcon512, lean-sphincs-144,
   lean-sphincs-160, lean-xmss-160, mldsa, nitro-p384, ziren and zklighter.
