@@ -1,7 +1,7 @@
 //! A proof over several modules, for a contract that is small: `tarn build`
 //! writes them, and `tarn audit` takes them as they were written alone and
 //! replays each. benchmarks/safe has a proof that needs them.
-use super::LAKE;
+use super::{lake, LAKE};
 use std::{fs, path::Path, process::Command};
 
 /// `tarn` where every proof has parts, of three theorems each.
@@ -110,7 +110,7 @@ fn a_build_divides_a_proof_and_an_audit_refuses_every_other_part() {
             let (data,_) ← readModuleData {path:?}\n  \
             let first := data.constants.findSome? fun | .thmInfo t => some t.name | _ => none\n  \
             saveModuleData {path:?} `{module} {{ data with {fields} }}\n", path = olean(module).display().to_string())).unwrap();
-        let out = Command::new("lake").args(["env", "lean", ".lake/Forge.lean"]).current_dir(&formal).output().unwrap();
+        let out = lake(&formal).args(["env", "lean", ".lake/Forge.lean"]).output().unwrap();
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
         assert_ne!(fs::read(olean(module)).unwrap(), honest);
         let log = tarn(root, &["audit"], false);
