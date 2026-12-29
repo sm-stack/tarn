@@ -894,8 +894,7 @@ private partial def retell (r : Tidying.Result) (g : Tarn.Graph) : Except String
     return toString i
   let tell (n : Kernel.Node) (j : Option Nat) : Except String String := do
     let some j := j | exportKernelNode n
-    let "effect"::op::prev::xs := old.getD j [] | throw s!"line {j} is no effect"
-    return " ".intercalate ("effect"::op::before prev::(← xs.mapM move))
+    r.tell old before move j
   let mut out := #[]
   for n in r.entry.nodes, j in r.lines do out := out.push (← tell n j)
   return {g with nodes := out.toList, outs := ← g.outs.mapM fun x => do
@@ -904,9 +903,11 @@ private partial def retell (r : Tidying.Result) (g : Tarn.Graph) : Except String
 
 /-- The text for the entry that `fuse` leaves. An alias is a `Carry`. A
     write that is gone leaves a number, and what followed it follows what
-    was before it. -/
-def redraw (a : Entry) (g : Tarn.Graph) : Except String Tarn.Graph := do
-  if let .ok r := Tidying.find a then return ← retell r g
+    was before it. The buffers start at `under` or higher. -/
+def redraw (a : Entry) (g : Tarn.Graph) (under : List Nat := []) : Except String Tarn.Graph := do
+  match Tidying.find a (under := under) with
+  | .ok r => return ← retell r g
+  | .error why => unless under.isEmpty do throw s!"no room below a buffer: {why}"
   unless a.plain do return g
   let c := bare a.nodes
   let n := a.nodes.length

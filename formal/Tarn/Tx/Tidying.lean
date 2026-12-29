@@ -11,6 +11,15 @@ open Kernel
 
 namespace Tidying
 
+/-- A buffer that may start higher than in the source: the line that opens it,
+    where it started and starts, and for each node of the source that was both the
+    end of the region and how many bytes it has, the node for the second. -/
+structure Raise where
+  line : Nat
+  base : Nat
+  to : Nat
+  counts : List (Nat × Nat) := []
+
 /-- The second entry so far. `lines` has the source node of each effect. -/
 private structure Work where
   m : Match
@@ -35,6 +44,9 @@ private structure Work where
   lines : Array (Option Nat) := #[]
   bits : Array (Nat × Nat) := #[]
   pos : Nat := 0
+  /-- The least base of each buffer that is still to come. -/
+  under : List Nat := []
+  raised : Array Raise := #[]
 
 /-- What a path knows, and the nodes it can use again. -/
 private structure Path where
@@ -172,6 +184,11 @@ private def line (j : Nat) : Walk Nat := do
   send j t
   return t
 
+/-- Node `t` is worth what node `n` of the source is where the buffer opened last
+    is where it was there. -/
+private def counted_ (n t : Nat) : Walk Unit := modify fun w =>
+  {w with raised := w.raised.modify (w.raised.size-1) fun r => {r with counts := (n,t) :: r.counts}}
+
 private def bind (v j : Nat) (p : Path) : Walk (Nat × Path) := do
   bound j v
   let t ← line j
@@ -275,6 +292,46 @@ def _root_.Tarn.Tx.DAG.Grow.names : Grow → List Nat
   | .clear s p => s :: p.names
   | .relay _ => []
 
+/-- The nodes that say where a region or a part of one ends, or where words in
+    front of it lie. -/
+def _root_.Tarn.Tx.DAG.Grow.ends : Grow → List Nat
+  | .done _ | .next .. | .leave .. | .relay _ => []
+  | .read _ _ p | .look _ _ p | .require _ _ p => p.ends
+  | .fork _ a b => a.ends ++ b.ends
+  | .put _ s p | .raw _ _ s p | .part _ _ _ s p | .clear s p => s :: p.ends
+  | .bytes _ _ l s p | .reply _ _ l s p => l :: s :: p.ends
+  | .loop _ a l b p => a :: l.last a :: (b.ends ++ p.ends)
+  | .built i _ b l _ p => i :: (b.ends ++ over l ++ p.ends)
+  | .take l _ _ p => over l ++ p.ends
+where over (l : Front) : List Nat := cond l.places.isEmpty [] (l.off::l.places)
+
+/-- How many bytes are handed over, by `f`. -/
+def _root_.Tarn.Tx.DAG.Grow.sizes (f : Nat → Nat) : Grow → Grow
+  | .done n => .done (f n)
+  | .read q j p => .read q j (p.sizes f)
+  | .look q j p => .look q j (p.sizes f)
+  | .require i d p => .require i d (p.sizes f)
+  | .fork i a b => .fork i (a.sizes f) (b.sizes f)
+  | .put x s p => .put x s (p.sizes f)
+  | .bytes o n l s p => .bytes o n l s (p.sizes f)
+  | .raw o n s p => .raw o n s (p.sizes f)
+  | .part n x y s p => .part n x y s (p.sizes f)
+  | .reply full n l s p => .reply full n l s (p.sizes f)
+  | .loop h a l b p => .loop h a l (b.sizes f) (p.sizes f)
+  | .built i n b l o p => .built i n (b.sizes f) l o (p.sizes f)
+  | .take l n o p => .take l (f n) o (p.sizes f)
+  | .clear s p => .clear s (p.sizes f)
+  | p => p
+
+/-- The nodes for how many bytes are handed over. -/
+def _root_.Tarn.Tx.DAG.Grow.counts : Grow → List Nat
+  | .done n => [n]
+  | .read _ _ p | .look _ _ p | .require _ _ p | .put _ _ p | .bytes _ _ _ _ p | .raw _ _ _ p | .part _ _ _ _ p
+  | .reply _ _ _ _ p | .clear _ p => p.counts
+  | .fork _ a b | .loop _ _ _ a b | .built _ _ a _ _ b => a.counts ++ b.counts
+  | .take _ n _ p => n :: p.counts
+  | .next .. | .leave .. | .relay _ => []
+
 /-- Whether what takes the bytes follows, and not only ways out. -/
 def _root_.Tarn.Tx.DAG.Grow.goes : Grow → Bool
   | .done _ => true
@@ -327,7 +384,8 @@ def _root_.Tarn.Tx.DAG.Grow.past {σ : Type} (c : Pairing σ) : Grow → Grow �
   | .bytes off len _ _ p,.bytes off' len' _ _ p',st | .raw off len _ p,.raw off' len' _ p',st =>
     past c p p' (c.wants [off,len] [off',len'] st)
   | .loop h _ _ _ p,.loop h' _ _ _ p',st =>
-    ((c.both (c.wants (h.count::h.xs) (h'.count::h'.xs) st) h.i h'.i).bind (c.boths h.js h'.js)).bind (past c p p')
+    let st := c.wants (h.count::h.xs) (h'.count::h'.xs) st
+    ((c.both st h.i h'.i).bind (c.turns (c.freed h.xs h'.xs st) h.js h'.js)).bind (past c p p')
   | .built _ _ b l o p,.built _ _ b' l' o' p',st =>
     cond o.ends none (((past c b b' st).bind (c.after l.lead l'.lead o o')).bind (past c p p'))
   | .take l _ o p,.take l' _ o' p',st => cond o.ends none ((c.after l.lead l'.lead o o' st).bind (past c p p'))
@@ -447,23 +505,44 @@ private partial def walk (c : Ctx) (n : Nat) : Flow → Path → Walk (Flow × P
         return ({p with st := {st with done := mark st.done j, same := (j,y)::st.same}},id,true)
     | .built base i s l o r => do
       -- What is computed while the buffer is open stays as it is: its rules
-      -- go by the form of the nodes that say where it ends.
+      -- go by the form of the nodes that say where it ends. Where it is to
+      -- start higher, the numbers among those are higher too.
       let (j,p) ← effect p
       let hi := j
+      let more := ((← get).under.headD 0) - base
+      modify fun w => {w with under := w.under.tail, raised := w.raised.push {line := j, base, to := base+more}}
+      let src : Array Kernel.Node := (← get).src
+      let ends := if more == 0 then [] else i :: s.ends
+      let counts := if more == 0 then [] else s.counts
+      let offs := counts.filterMap fun (n : Nat) => match src[n]? with
+        | some (Kernel.Node.op .sub [a,b]) => if ends.contains a && !ends.contains b then some b else none
+        | _ => none
       let copy (j : Nat) : Walk Unit := do
         let w ← get
         for k in [w.pos:j] do
           let some n := w.src[k]? | throw "a node is missing"
-          let t ← push (rename (← get).m.at_ n)
+          let at_ := (← get).m.at_
+          let t ← push (match n with
+            | .num v => .num (if ends.contains k || offs.contains k then v+more else v)
+            | n => rename at_ n)
           send k t
+          if ends.contains k && counts.contains k then
+            let t ← match n with
+              | .num v => push (.num v)
+              | _ => push (.op .sub [t,← push (.num more)])
+            counted_ k t
         discard <| line j
+        if ends.contains j && counts.contains j then
+          let t ← push (.op .sub [(← get).m.at_ j,← push (.num more)])
+          counted_ j t
         modify fun w => {w with pos := j+1, run := j}
       copy j
       for _ in [0:s.lines + cond s.goes 1 0] do copy (← ahead)
       let w ← get
       let f := w.m.at_
-      let (s',l',o') := (s.map f,l.map f,o.map f)
-      let made := Flow.built base (f i) s' l' o'
+      let count t := (((w.raised.back?.map (·.counts)).getD []).find? fun (n,_) => f n == t).elim t (·.2)
+      let (s',l',o') := (cond (more == 0) (s.map f) ((s.map f).sizes count),l.map f,o.map f)
+      let made := Flow.built (base+more) (f i) s' l' o'
       if o.ends then
         for _ in [0:s.loops] do copy (← ahead)
         return (made .pass,.step lo hi false .done .done)
@@ -639,6 +718,7 @@ structure Result where
   lines : Array (Option Nat)
   /-- The nodes that a fact was found by, with what they read. -/
   asked : List Nat
+  raised : Array Raise
 
 /-- What the effect of each line follows now, where `old` is the text of the
     source and `p` what it followed there. What followed an effect that is gone
@@ -656,6 +736,20 @@ def Result.follows (r : Result) (old : Array (List String)) : String → String 
     | _,_ => p
   before old.size
 
+/-- The text of line `j` of the source, `old`, for the entry. `before` is what
+    `follows` gives, and `move` the text of a node. -/
+def Result.tell (r : Result) (old : Array (List String)) (before : String → String) (move : String → Except String String)
+    (j : Nat) : Except String String := do
+  let "effect"::op::prev::xs := old.getD j [] | throw s!"line {j} is no effect"
+  let some b := (r.raised.filter (·.line ≤ j)).back? | return " ".intercalate ("effect"::op::before prev::(← xs.mapM move))
+  if j == b.line then return " ".intercalate ("effect"::s!"Open({b.to})"::before prev::(← xs.mapM move))
+  let (was,is) := (s!"Bytes({b.base},",s!"Bytes({b.to},")
+  if (op.splitOn was).length == 1 then return " ".intercalate ("effect"::op::before prev::(← xs.mapM move))
+  let xs ← xs.mapM fun x => match b.counts.find? (toString ·.1 == x) with
+    | some (_,t) => pure (toString t)
+    | none => move x
+  return " ".intercalate ("effect"::op.replace was is::before prev::xs)
+
 /-- Nodes `xs` and what they read. -/
 private def within (src : Array Kernel.Node) (xs : List Nat) : List Nat := Id.run do
   let mut some_ := Array.replicate src.size false
@@ -665,7 +759,8 @@ private def within (src : Array Kernel.Node) (xs : List Nat) : List Nat := Id.ru
     if some_.getD i false then for x in args (src.getD i (.num 0)) do some_ := some_.setIfInBounds x true
   return (List.range src.size).filter (some_.getD · false)
 
-def guess (a : Entry) (form : List Nat := []) (merged : Option (List Nat) := none) (sized : List Nat := []) : Except String Result := do
+def guess (a : Entry) (form : List Nat := []) (merged : Option (List Nat) := none) (sized : List Nat := [])
+    (under : List Nat := []) : Except String Result := do
   unless a.plain do throw "words have other numbers than their nodes"
   let c := bare a.nodes
   let n := a.nodes.length
@@ -677,7 +772,7 @@ def guess (a : Entry) (form : List Nat := []) (merged : Option (List Nat) := non
   let all := if sized.isEmpty then [] else List.range n
   let merged := merged.map (within src (all.filter is) ++ ·)
   let form := form ++ all.filter fun x => (learn c 16 true x []).any is || (learn c 16 false x []).any is
-  let start : Work := {m := ⟨c,⟨.nil,0,.nil,0,[],[]⟩,.nil,.nil⟩, src, uses := counted src a.fuse.body, form, sized, merged}
+  let start : Work := {m := ⟨c,⟨.nil,0,.nil,0,[],[]⟩,.nil,.nil⟩, src, uses := counted src a.fuse.body, form, sized, merged, under}
   let ((b,plan),w) ← (walk c n first {}).run start
   -- What nothing reads goes, from the last node to the first. An arm reads
   -- what it names for the join only if something reads the word of the join.
@@ -711,7 +806,8 @@ def guess (a : Entry) (form : List Nat := []) (merged : Option (List Nat) := non
       lines := lines.push (w.lines.getD i none)
   let (b,plan) := drop (fun j => !live.getD j false) b plan
   let to := (List.range n).map fun i => (w.m.to.get i).bind fun t => moved.getD t none
-  return ⟨⟨nodes.toList,Flow.map f b⟩,⟨to,w.bits.toList,plan⟩,to.toArray,lines,within src w.asked⟩
+  return ⟨⟨nodes.toList,Flow.map f b⟩,⟨to,w.bits.toList,plan⟩,to.toArray,lines,within src w.asked,
+    w.raised.map fun r => {r with counts := r.counts.map fun (n,t) => (n,f t)}⟩
 
 def _root_.Tarn.Tx.DAG.Out.near (c : Ctx) (fs : List Nat) : Out → List Bool
   | .ask q _ => [narrow c q.addr || fs.contains q.addr]
@@ -801,8 +897,9 @@ def lengths (g : Nodes) (same : Nat → Nat → Bool) : Flow → List Nat → Li
   | .alias _ j p,fs => lengths g same p (kept g [j] fs)
   | _,_ => []
 
-/-- The simpler entry for `a`. The nodes `fixed` keep their form as well. -/
-def find (a : Entry) (fixed : List Nat := []) : Except String Result := do
+/-- The simpler entry for `a`. The nodes `fixed` keep their form as well.
+    Its buffers start at `under` or higher, in their order. -/
+def find (a : Entry) (fixed : List Nat := []) (under : List Nat := []) : Except String Result := do
   let wide (r : Result) := ((calls a.body).zip (near r.entry.nodes r.entry.body [])).filterMap fun (x,ok) =>
     if ok then none else some x
   -- Those that a test bounds in `a` and none in the simpler entry.
@@ -811,24 +908,33 @@ def find (a : Entry) (fixed : List Nat := []) : Except String Result := do
     fun ((x,was),(_,ok)) => if was && !ok then some x else none
   -- Equal nodes are one at first, so that a test is found again. Then only
   -- those that led to something are, and the optimizer decides on the others.
-  let first ← guess a
+  let first ← guess a (under := under)
   let mut form := fixed ++ wide first
   let mut sized := short first
-  let mut r ← guess a form first.asked sized
+  let mut r ← guess a form first.asked sized under
   for _ in [0:3] do
     let (more,longer) := (wide r,short r)
     if more.all form.contains && longer.all sized.contains then break
     (form,sized) := (more ++ form,longer ++ sized)
-    r ← guess a form first.asked sized
+    r ← guess a form first.asked sized under
   unless tidyOk a.fuse r.entry r.tidy do throw "the simpler entry does not pass"
   return r
 
 end Tidying
 
+/-- How many buffers it opens. -/
+def Flow.buffers : Flow → Nat
+  | .built _ _ _ _ _ p => p.buffers + 1
+  | .choose _ a b | .loop _ a b => a.buffers + b.buffers
+  | .branch _ a b p => a.buffers + b.buffers + p.buffers
+  | .read _ _ p | .write _ _ _ p | .log _ _ p | .require _ _ p | .method p | .arg _ _ p | .recover _ _ p
+  | .ask _ _ _ p | .look _ _ p | .code _ _ _ p | .create _ _ _ _ p | .reply _ _ p | .alias _ _ p => p.buffers
+  | _ => 0
+
 /-- The entry that is lowered: a simpler one, or what `fuse` leaves with a
     line for the trace that says why. -/
-def Entry.tidied (a : Entry) : Entry × Option String :=
-  match Tidying.find a with
+def Entry.tidied (a : Entry) (under : List Nat := []) : Entry × Option String :=
+  match Tidying.find a (under := under) with
   | .ok r => (r.entry,none)
   | .error why => (a.fuse,some s!"tidy skipped: {why}")
 

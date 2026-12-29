@@ -155,8 +155,9 @@ structure CheckedEntry where
     does. `fused` is what `fuse` leaves. `tidied` is the simpler one that is
     compared with it, where there is one. For a region, `value`
     is what `read` stands for, which has no code then, and `forms` are the
-    addresses of `Tidying.find` that keep their bits. -/
-def addEntry (read : Ident) (value : Option Entry := none) (forms : List Nat := []) : CommandElabM CheckedEntry := do
+    addresses of `Tidying.find` that keep their bits. The buffers of
+    `tidied` start at `under` or higher. -/
+def addEntry (read : Ident) (value : Option Entry := none) (forms under : List Nat := []) : CommandElabM CheckedEntry := do
   let (fused,fuses) := (mkIdent `fused,mkIdent `fuses)
   let source ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo read
   let a ← match value with
@@ -181,7 +182,7 @@ def addEntry (read : Ident) (value : Option Entry := none) (forms : List Nat := 
   else
     elabCommand (← `(theorem $fuses : ($fused).Same $read :=
       fused_same (fuse_of_body (p := ($fused).body) (by decide +kernel))))
-  let .ok r := Tidying.find a forms | return ⟨fused,fuses,⟨a.nodes,body⟩,runs,if known then some (origin ++ `graph,origin ++ `valid) else none⟩
+  let .ok r := Tidying.find a forms under | return ⟨fused,fuses,⟨a.nodes,body⟩,runs,if known then some (origin ++ `graph,origin ++ `valid) else none⟩
   let (tidied,tidies,tidy) := (mkIdent `tidied,mkIdent `tidies,mkIdent `tidy)
   let runs ← addLiteral tidied (mkConst ``Entry) (toExpr r.entry) (run := true)
   let entry : CheckedEntry := {name := tidied, same := tidies, value := r.entry, runs}
@@ -234,7 +235,7 @@ def addEntry (read : Ident) (value : Option Entry := none) (forms : List Nat := 
 private def addRegion (read : Name) (source : Entry) (r : Sharing.Regions) : CommandElabM (CheckedEntry × Option Sharing.Split) := do
   let limit := (← forced).getD portion
   let joined ← Sharing.addJoined read source r limit
-  let a ← addEntry (mkIdent (`_root_ ++ joined.name)) (some joined.value) r.forms
+  let a ← addEntry (mkIdent (`_root_ ++ joined.name)) (some joined.value) r.forms r.under
   let here ← getCurrNamespace
   let (b,split) ← Sharing.addShared read joined ⟨here ++ a.name.getId,a.value,some a.same⟩ r limit
   return (⟨mkIdent b.name,mkIdent `sharedSame,b.value,false,some (b.name ++ `graph,b.name ++ `valid)⟩,some split)
@@ -575,8 +576,8 @@ syntax nameList := " [" ident,* "]"
     block at a time. The names are those of the arms, and without the list
     `blockNames`. The blocks are what the witness has as `blocks`, or the entry
     as one. With `asks` in the witness the methods are asked for in that order,
-    by `Regional`'s `asked`, and with `regions` the entry is its `shared`. The
-    names are in the order of the source for either. -/
+    by `Regional`'s `asked`, and with `regions` the entry is its `shared`. `under`
+    says where its buffers start at least. The names are in the order of the source for either. -/
 elab "tx_segments " source:ident runtime:ident w:ident l:ident states:ident names:(nameList)? : command => Read.withRoom (serial := true) <| Resume.upTo do
   unless ← Resume.missing `bytecode do throwErrorAt source "a module imported here has stated bytecode already"
   let src ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo source
@@ -593,8 +594,10 @@ elab "tx_segments " source:ident runtime:ident w:ident l:ident states:ident name
     | .error e => throwErrorAt source "the order of {src}: {e}"
     | .ok r => pure (some (← Sharing.addAsked read a r ((← forced).getD portion),t))
   let start := (asked.map (·.1.name)).getD read
-  let (entry,split) ← if !(← getEnv).contains (beside ++ `regions) then
-      pure (← addEntry (mkIdent (`_root_ ++ start)) (asked.map (·.1.value)),none)
+  let (entry,split) ← if !(← getEnv).contains (beside ++ `regions) then do
+      let under ← if !(← getEnv).contains (beside ++ `under) then pure [] else liftTermElabM do
+        unsafe Term.evalTerm (List Nat) (toTypeExpr (List Nat)) (mkCIdent (beside ++ `under))
+      pure (← addEntry (mkIdent (`_root_ ++ start)) (asked.map (·.1.value)) (under := under),none)
     else do
       let r ← liftTermElabM do unsafe Term.evalTerm Sharing.Regions (mkConst ``Sharing.Regions) (mkCIdent (beside ++ `regions))
       addRegion start (← match asked with | some (x,_) => pure x.value | none => value) r

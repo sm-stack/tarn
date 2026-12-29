@@ -407,6 +407,37 @@ private def copied : Flow := .built 128 11 (.raw 0 2 12 (.done 2)) {} (.log []) 
 -- A fact about a word goes when the word is bound again.
 example : kept [.word 4,.wvar 1,.op .add [0,1]] [1] [0,1,2] = [0] := by decide +kernel
 
+-- A buffer may start higher than in the source. Where it ends moves with it, as
+-- the word that a loop carries does, and how many bytes it has does not.
+private def ends : Nodes :=
+  [.word 4,.num 0,.num 32,.num 1,.wvar 4,.num 64,.wvar 6,.wvar 7,.op .lt [6,0],.op .add [6,3],.op .sub [7,5],.wvar 11,.wvar 12,
+   .op .add [7,2]] ++ (List.range 12).map fun k => .wvar (14+k)
+/-- Lists the slots 0, 1 and on, as many as the call says, or `x` in place of each. -/
+private def listed (x : Nat := 12) (size : Nat := 10) : DAG.Entry := ⟨ends,.built 64 5
+  (.loop ⟨6,1,8,9,0,[7],[5],false⟩ 7 (.bytes 32) (.read (.slot 6) 12 (.put x 13 (.next [7] [13]))) (.done size)) {} (.log []) (.finish [])⟩
+private def raised (a : DAG.Entry) (to : Nat) : Option (DAG.Entry × DAG.Tidy) :=
+  match Tidying.find a (under := [to]) with
+  | .ok r => if tidyOk a r.entry r.tidy then some (r.entry,r.tidy) else none
+  | .error _ => none
+private def starts (b : DAG.Entry) (base : Nat) : Bool := match b.body with
+  | .built at_ i (.loop h ..) .. => at_ == base && b.nodes[i]? == some (.num base) && h.xs == [i]
+  | .built at_ i .. => at_ == base && b.nodes[i]? == some (.num base)
+  | _ => false
+
+#guard [64,320].all fun to => (raised listed to).any (starts ·.1 to)
+-- Lower than it was there is no such start.
+#guard (raised listed 32).any (starts ·.1 64)
+-- The list may not have its own end as a word: from another start that is
+-- another one.
+#guard (tidied (listed 7)).isSome && (raised (listed 7) 320).isNone
+-- Where the end is also how many bytes are handed over, that stays as it was.
+#guard (raised (listed 12 7) 320).any fun (b,_) => match b.body with
+  | .built _ _ (.loop _ _ _ _ (.done n)) .. => match b.nodes[n]? with
+    | some (.op .sub [7,k]) => b.nodes[k]? == some (.num 256)
+    | _ => false
+  | _ => false
+#guard (raised listed 320).any fun (b,t) => [listed 7,listed 6].all fun o => !tidyOk o b t
+
 /-- info: 'Tarn.Tx.DAG.tidy_eval' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Tarn.Tx.DAG.tidy_eval
 
