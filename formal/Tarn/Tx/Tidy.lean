@@ -248,6 +248,13 @@ def both (v j : Nat) : Option Seen :=
       ((m.one st v j).map fun st => {st with done := mark st.done j, tip := t+1}) none
   | none => none
 
+/-- The same with a word of `b` that can have another value. -/
+def apart (v j : Nat) : Option Seen :=
+  match m.to.get j with
+  | some t => cond (Nat.ble st.tip t && decide (m.b.node t = some (.wvar t)))
+      ((m.one st v j).map fun st => {st with tip := t+1}) none
+  | none => none
+
 /-- Whole words, one after another. -/
 def boths : List Nat → Seen → Option Seen
   | [],st => some st
@@ -361,6 +368,8 @@ structure Pairing (σ : Type) where
   at_ : σ → Nat → Nat
   learn : σ → Nat → Nat → σ
   both : σ → Nat → Nat → Option σ
+  /-- Binds both words, which can differ. -/
+  apart : σ → Nat → Nat → Option σ
 
 namespace Pairing
 variable {σ : Type} (c : Pairing σ)
@@ -380,7 +389,24 @@ def boths : List Nat → List Nat → σ → Option σ
   | j::js,q::qs,st => (c.both st j q).bind (boths js qs)
   | _,_,_ => none
 
+/-- Whether two loops start from another first word. It is where the list ends
+    in memory, and both lists need not lie in one place. -/
+def freed (xs ys : List Nat) (st : σ) : Bool :=
+  match xs,ys with
+  | x::_,y::_ => !(c.has st x && Nat.beq (c.at_ st x) y)
+  | _,_ => false
+
+/-- The words of a turn, of which the first can differ where `free`. -/
+def turns (free : Bool) (js qs : List Nat) (st : σ) : Option σ :=
+  match free,js,qs with
+  | true,j::js,q::qs => (c.apart st j q).bind (c.boths js qs)
+  | true,_,_ => none
+  | false,js,qs => c.boths js qs st
+
 end Pairing
+
+/-- The words that have to be the same. -/
+def besides (free : Bool) (xs : List Nat) : List Nat := cond free xs.tail xs
 
 /-- The same words before the bytes, and the same instruction takes them. `fin`
     checks what follows. -/
@@ -393,10 +419,10 @@ def Pairing.hands {σ : Type} (c : Pairing σ) (fin : σ → Bool) (l l' : Lead)
     | .ask q j,.ask q' j' => decide (q' = q.map (c.at_ st)) && (c.both st j j').any fin
     | _,_ => false
 
-/-- `turn` has the words that a turn of the loop around ends with, and `fin`
-    checks what follows the last step. -/
+/-- `turn` has the words that a turn of the loop around ends with and whether
+    the first can differ, and `fin` checks what follows the last step. -/
 def Grow.copies {σ : Type} (c : Pairing σ) (fin : σ → Bool) :
-    Grow → Grow → Option (List Nat × List Nat) → σ → Bool
+    Grow → Grow → Option (Bool × List Nat × List Nat) → σ → Bool
   | .done _,b,turn,st => match b with
     | .done _ => turn.isNone && fin st
     | _ => false
@@ -448,10 +474,11 @@ def Grow.copies {σ : Type} (c : Pairing σ) (fin : σ → Bool) :
   | .loop h _ _ p q,b,turn,st => match b with
     | .loop h' _ _ p' q' =>
       let st := c.wants (h.count::h.xs) (h'.count::h'.xs) st
-      decide (h'.count = c.at_ st h.count ∧ h'.xs = h.xs.map (c.at_ st) ∧ h.js.Nodup ∧ h'.js.Nodup ∧
-        h.js.length = h'.js.length) && c.has st h.count && h.xs.all (c.has st) &&
-        ((c.both st h.i h'.i).bind (c.boths h.js h'.js)).any fun st =>
-          copies c fin p p' (some (h.js,h'.js)) st && copies c fin q q' turn st
+      let free := c.freed h.xs h'.xs st
+      decide (h'.count = c.at_ st h.count ∧ besides free h'.xs = (besides free h.xs).map (c.at_ st) ∧ h.js.Nodup ∧
+        h'.js.Nodup ∧ h.js.length = h'.js.length) && c.has st h.count && (besides free h.xs).all (c.has st) &&
+        ((c.both st h.i h'.i).bind (c.turns free h.js h'.js)).any fun st =>
+          copies c fin p p' (some (free,h.js,h'.js)) st && copies c fin q q' turn st
     | _ => false
   | .built _ _ p l o q,b,turn,st => match b with
     | .built _ _ p' l' o' q' => copies c (c.hands (copies c fin q q' turn) l.lead l'.lead o o') p p' none st
@@ -466,14 +493,16 @@ def Grow.copies {σ : Type} (c : Pairing σ) (fin : σ → Bool) :
     | .clear _ p' => copies c fin p p' turn st
     | _ => false
   | .next js ys,b,turn,st => match b,turn with
-    | .next js' ys',some (us,vs) =>
+    | .next js' ys',some (free,us,vs) =>
       let st := c.wants ys ys' st
-      decide (ys' = ys.map (c.at_ st) ∧ js = us ∧ js' = vs ∧ ys.length = js.length) && ys.all (c.has st)
+      decide (besides free ys' = (besides free ys).map (c.at_ st) ∧ js = us ∧ js' = vs ∧ ys.length = js.length ∧
+        ys'.length = js'.length) && (besides free ys).all (c.has st)
     | _,_ => false
   | .leave js ys,b,turn,st => match b,turn with
-    | .leave js' ys',some (us,vs) =>
+    | .leave js' ys',some (free,us,vs) =>
       let st := c.wants ys ys' st
-      decide (ys' = ys.map (c.at_ st) ∧ js = us ∧ js' = vs ∧ ys.length = js.length) && ys.all (c.has st)
+      decide (besides free ys' = (besides free ys).map (c.at_ st) ∧ js = us ∧ js' = vs ∧ ys.length = js.length ∧
+        ys'.length = js'.length) && (besides free ys).all (c.has st)
     | _,_ => false
 
 /-- The same with the words below the buffer and what takes the bytes. -/
@@ -506,6 +535,7 @@ def Match.pairing (m : Match) : Pairing Seen where
   at_ _ x := m.at_ x
   learn st x _ := m.visit x st
   both st j q := cond (Nat.beq q (m.at_ j)) (m.both st (W-1) j) none
+  apart st j q := cond (Nat.beq q (m.at_ j)) (m.apart st (W-1) j) none
 
 /-! ### Side by side -/
 
