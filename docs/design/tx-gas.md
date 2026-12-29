@@ -405,50 +405,50 @@ length](#what-the-bound-of-a-length-costs).
 | std | unknown selector | reverts | 192 | 192 |
 | std | a byte short | reverts | 203 | 203 |
 | std | value where none is taken | reverts | 203 | 203 |
-| names | chain | ok | 303 | 303 |
-| names | sides, one side | ok | 22491 | 110411 |
-| names | sides, the other | ok | 27369 | 122389 |
-| names | turns, 3 | ok | 743 | 743 |
+| names | chain | ok | 371 | 371 |
+| names | sides, one side | ok | 22536 | 110456 |
+| names | sides, the other | ok | 27414 | 122434 |
+| names | turns, 3 | ok | 766 | 766 |
 | names | returned | ok | 577 | 577 |
 | names | returned, refused | reverts | 159 | 159 |
-| names | masked | ok | 324 | 324 |
-| names | seen | ok | 2466 | 2466 |
-| names | signed, below | ok | 22390 | 110310 |
-| names | signed | ok | 5288 | 12388 |
-| names | digest, one side | ok | 5288 | 12388 |
-| names | digest, the other | ok | 278 | 278 |
-| names | put, first | ok | 22379 | 110299 |
-| names | put, later | ok | 5279 | 12379 |
-| names | put, past the last slot | reverts | 311 | 311 |
-| names | item | ok | 2405 | 2405 |
-| names | itemSeen | ok | 2405 | 2405 |
-| names | bump | ok | 5342 | 12542 |
-| names | brief | ok | 685 | 685 |
-| names | entry, first | ok | 22556 | 110576 |
-| names | entry, later | ok | 5456 | 12656 |
-| names | noneThen | ok | 409 | 409 |
-| names | noneThen, thrown | reverts | 401 | 401 |
-| names | noneElse | ok | 432 | 432 |
-| names | noneElse, thrown | reverts | 422 | 422 |
-| names | lowThen | ok | 453 | 453 |
-| names | lowThen, thrown | reverts | 479 | 479 |
-| names | lowElse | ok | 476 | 476 |
-| names | lowElse, thrown | reverts | 500 | 500 |
-| names | early | ok | 22689 | 110609 |
-| names | early, thrown after a write | reverts | 27652 | 24752 |
-| names | nested | ok | 22705 | 110625 |
-| names | nested, the inner side | reverts | 540 | 540 |
-| names | nested, the outer side | reverts | 523 | 523 |
-| names | nestedSeen | ok | 2666 | 2666 |
-| names | nestedSeen, thrown | reverts | 589 | 589 |
-| names | stop, 3 | ok | 864 | 864 |
-| names | stop, thrown in the turn | reverts | 1274 | 1274 |
-| names | named, one side | ok | 22717 | 110637 |
-| names | named, the other | ok | 621 | 621 |
-| names | named, thrown | reverts | 645 | 645 |
-| names | unknown selector | reverts | 541 | 541 |
-| names | a byte short | reverts | 65 | 65 |
-| names | value where none is taken | reverts | 65 | 65 |
+| names | masked | ok | 304 | 304 |
+| names | seen | ok | 2424 | 2424 |
+| names | signed, below | ok | 22347 | 110267 |
+| names | signed | ok | 5245 | 12345 |
+| names | digest, one side | ok | 5201 | 12301 |
+| names | digest, the other | ok | 191 | 191 |
+| names | put, first | ok | 22293 | 110213 |
+| names | put, later | ok | 5193 | 12293 |
+| names | put, past the last slot | reverts | 225 | 225 |
+| names | item | ok | 2296 | 2296 |
+| names | itemSeen | ok | 2275 | 2275 |
+| names | bump | ok | 5207 | 12407 |
+| names | brief | ok | 490 | 490 |
+| names | entry, first | ok | 22361 | 110381 |
+| names | entry, later | ok | 5261 | 12461 |
+| names | noneThen | ok | 191 | 191 |
+| names | noneThen, thrown | reverts | 183 | 183 |
+| names | noneElse | ok | 190 | 190 |
+| names | noneElse, thrown | reverts | 180 | 180 |
+| names | lowThen | ok | 209 | 209 |
+| names | lowThen, thrown | reverts | 235 | 235 |
+| names | lowElse | ok | 208 | 208 |
+| names | lowElse, thrown | reverts | 232 | 232 |
+| names | early | ok | 22402 | 110322 |
+| names | early, thrown after a write | reverts | 27365 | 24465 |
+| names | nested | ok | 22395 | 110315 |
+| names | nested, the inner side | reverts | 230 | 230 |
+| names | nested, the outer side | reverts | 213 | 213 |
+| names | nestedSeen | ok | 2334 | 2334 |
+| names | nestedSeen, thrown | reverts | 257 | 257 |
+| names | stop, 3 | ok | 491 | 491 |
+| names | stop, thrown in the turn | reverts | 901 | 901 |
+| names | named, one side | ok | 22340 | 110260 |
+| names | named, the other | ok | 244 | 244 |
+| names | named, thrown | reverts | 268 | 268 |
+| names | unknown selector | reverts | 148 | 148 |
+| names | a byte short | reverts | 133 | 133 |
+| names | value where none is taken | reverts | 133 | 133 |
 | arms | payBoth, first | ok | 12591 | 20191 |
 | arms | payBoth, later | ok | 9791 | 10191 |
 | arms | payBoth, the first alone | ok | 9422 | 9822 |
@@ -554,7 +554,7 @@ length](#what-the-bound-of-a-length-costs).
 | signed | 2987 | 597400 | 4570110 |
 | ticks | 1920 | 384000 | 2937600 |
 | std | 927 | 185400 | 1418310 |
-| names | 1939 | 387800 | 2966670 |
+| names | 1946 | 389200 | 2977380 |
 | arms | 919 | 183800 | 1406070 |
 | region | 544 | 108800 | 832320 |
 | region, for gas | 1034 | 206800 | 1582020 |
@@ -563,14 +563,14 @@ length](#what-the-bound-of-a-length-costs).
 
 ## What the order of the table costs
 
-Beside the same projects in the order of the source, 47 of the 431 rows above
-that are not of `region/bytes` or `dynamic` cost more, 149 less and 235 the same,
-under both forks:
+Beside the same projects in the order of the source, 47 of the 387 rows above
+that are not of `region/bytes`, `dynamic` or `names` cost more, 149 less and 191 the
+same, under both forks:
 
 | Rows | More | Less | Same | Most more | Most less |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| calls that return | 24 | 76 | 139 | 68 | 419 |
-| calls that revert | 19 | 72 | 93 | 68 | 437 |
+| calls that return | 24 | 76 | 110 | 68 | 419 |
+| calls that revert | 19 | 72 | 78 | 68 | 437 |
 | creations | 4 | 1 | 3 | below | below |
 
 `signed`, with a table of 26 methods, has the largest of each. A method that the
@@ -580,6 +580,12 @@ last no longer waits for all the others.
 Of the 30 rows of `dynamic` 10 cost more in the order that the build chose and 20
 less. The most more are `total` with 46 gas and `fill` with 27, the other eight
 pay 1, and the most less is `ask` with 175. Its runtime has 43 bytes more.
+
+Of the 44 rows of `names`, a table of 24 methods, 6 cost more, 36 less and 2
+the same. `chain`, a call that is a byte short and one that sends value pay 68
+more, either side of `sides` 45 and `turns` 23. The most less is 393, for an
+unknown selector, and 377 of the calls that return, for `named`. Its runtime has
+7 bytes more.
 
 A fork is 9.5 bytes, which a creation pays for once. These have
 `optimizer_runs = 2000`:
