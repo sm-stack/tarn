@@ -1191,6 +1191,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
     let opt = &codegen::Options {
         dynamic_return: pair_return || text.lines().any(|l| l == "DYNAMIC_RETURN"),
         pair_return,
+        raw_return: text.lines().find_map(|l| l.strip_prefix("RAW_RETURN ")).map(|n| n.parse().expect("a number of bytes")),
         ..*opt
     };
     make_dir(outdir);
@@ -1356,7 +1357,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
     // With `--places`, a kernel in a straight line is laid out as one that
     // is more, its values sent to memory past that many on the stack: to
     // measure that layout where the other builds. No Rust check then.
-    let straight_line = !opt.dynamic_return && !opt.counted_return && kernel.source.graph.plain() && kernel.source.requires.is_empty() && opt.places == 0;
+    let straight_line = !opt.dynamic_return && opt.raw_return.is_none() && !opt.counted_return && kernel.source.graph.plain() && kernel.source.requires.is_empty() && opt.places == 0;
     // A hint for a kernel that is more is a hint for one of its functions.
     if let (false, Some(path)) = (straight_line, hint) {
         kernel.hint(path);
@@ -2223,7 +2224,26 @@ fn counted_return_checks_capacity_before_scaling() {
 }
 
 #[test]
+fn raw_return_takes_the_first_bytes_of_its_words() {
+    let build = |bytes| {
+        let k = Kernel::try_of(tarn::graph::parse("W 4\nW 36\nO 0 1\n"), sharing(&[])).unwrap();
+        let opts = codegen::Options { raw_return: Some(bytes), shapes: false, ..Default::default() };
+        k.try_structured(&opts, 0, "test")
+    };
+    let input: Vec<u8> = (0..68).collect();
+    for bytes in [33, 40, 63, 64] {
+        let (built, _) = build(bytes).unwrap();
+        assert!(built.plan.iter().any(|s| s.starts_with("END_RAW ") && s.contains(&format!(" {bytes} :"))));
+        let out = evmrun::World::new(&built.linked()).call(&input);
+        assert_eq!((out.error, out.output.as_slice()), (None, &input[4..][..bytes as usize]));
+    }
+    // One word is too few for the first, and two are too many for the last.
+    assert!(build(65).is_none() && build(32).is_none());
+}
+
+#[test]
 fn dynamic_return_copies_only_live_bytes() {
+
     let graph = tarn::graph::parse("W 4\nW 36\nW 68\nW 100\nW 132\nO 0 1 2 3 4\n");
     let k = Kernel::try_of(graph, sharing(&[])).unwrap();
     let opts = codegen::Options { dynamic_return: true, shapes: false, ..Default::default() };

@@ -238,6 +238,7 @@ impl<'a> Emitter<'a> {
             ("LOOP" | "ONCE" | "SKIP", Some(id)) => PlanLine::Numbered { head: match head {
                 "ONCE" => "ONCE", "SKIP" => "SKIP", _ => "LOOP"
             }, id, rest: format!("{more} {steps} : {witness}") },
+            ("END_RAW", Some(bytes)) => PlanLine::Raw(format!("END_RAW {steps} {bytes} : {witness}")),
             _ => PlanLine::Raw(format!("{head} {steps} : {witness}")),
         });
         self.steps = 0;

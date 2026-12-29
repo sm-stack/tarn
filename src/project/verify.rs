@@ -369,9 +369,14 @@ impl Project {
         // The value names the call `cd`, as the stock theorem does. In the
         // unified theorem that is the data and chain of a frame's call.
         let (claim, value) = spec.split_once(' ').ok_or("missing Lean statement")?;
+        // `Raw n` returns the first `n` bytes of what its kernel means.
+        let raw = (claim == "Raw").then(|| value.split_once(' ')).flatten();
+        let result = raw.map(|(n, _)| format!("_root_.Tarn.Kernel.RawReturn.result {n}"));
+        let of_raw = raw.map(|(_, value)| format!("({} {value})", result.as_deref().unwrap_or_default()));
+        let value = of_raw.as_deref().unwrap_or(value);
         let paired = claim == "Pair";
         let dynamic = paired || claim == "Dynamic";
-        let claim = if dynamic { "Runs" } else { claim };
+        let claim = if dynamic || raw.is_some() { "Runs" } else { claim };
         let (meaning, link) = match claim {
             "Runs" => ("outcome", "runs"),
             "Returns" => ("denote", "returns"),
@@ -444,6 +449,8 @@ impl Project {
             format!("(_root_.Tarn.Kernel.DynamicReturn.Pair.result cd {kernel})")
         } else if dynamic {
             format!("(_root_.Tarn.Kernel.DynamicReturn.result cd {kernel})")
+        } else if let Some(result) = &result {
+            format!("({result} {kernel})")
         } else {
             kernel
         };

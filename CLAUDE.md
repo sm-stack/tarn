@@ -184,10 +184,10 @@ high-level project, divide the reading list into three categories:
      `Evm.lean` is in no statement: `Check.lean` is proved against that
      stock machine, `Verified.stock` states its result, and
      `Proof/Machine.lean` takes it over (`runs_of_pins`).
-   - `DynamicReturnDef.lean` (49 lines at `formal/Tarn/DynamicReturnDef.lean`:
+   - `DynamicReturnDef.lean` (58 lines at `formal/Tarn/DynamicReturnDef.lean`:
      `count`, `limit`, `payload`, `encode`, `result`, `Pair.encode`,
-     `Pair.result`, where slice length wraps by `n % 2^248`) — only for
-     dynamic-slice returns.
+     `Pair.result`, where slice length wraps by `n % 2^248`, and
+     `RawReturn` with its `result`): only for dynamic-slice and raw returns.
    - `IR.lean` (552 lines: internal graph IR `Op`, `Node`, `Loops`, `evalNode`,
      `Compiled`, `outcomeOf`, and helper lemmas) — only for low-level `Build`
      kernels, never in high-level `Verified.bytecode`.

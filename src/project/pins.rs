@@ -59,7 +59,7 @@ pub const CORE: &[Pin] = &[
     ),
     (
         "DynamicReturnDef",
-        "f5f1cbb8d65d42d0fe596c8ff0f4f7bc18e59a0f6e16358b38c16cdf6f2661f6",
+        "f702241e05d50f722e685ecbd6df649daf9e6ebb03b406cc2bf946dc62054d88",
         Semantic,
     ),
     (

@@ -420,6 +420,29 @@ left-aligned bytes followed by 27 zero bytes. Keep
 subranges inside the decoded input. See the [mixed results](../tests/fixtures/mixed-returns/src/Main.lean)
 and [round-trip tests](../tools/bench/src/fixtures.rs) for supported shapes.
 
+### Return a number of bytes
+
+An entry without ABI methods can return a fixed number of bytes that need not
+be a multiple of 32. Give it the type `Pure (RawReturn n)`, with a literal `n`,
+and return the words that the bytes lie in, the first byte highest:
+
+```lean
+/-- A word and eight bytes. -/
+def total : Pure (RawReturn 40) := tarn_do
+  let sum ← Pure.loadWord 0
+  let count ← Pure.loadWord 32
+  return [sum, Tarn.wshl 192 count]
+```
+
+Name it as the `entry` in `Tarn.toml`, and write the type out: an alias of it is
+read as a list of whole words. The build refuses a list that has not
+exactly the words for `n` bytes. The theorem states
+`RawReturn.result n (Outcome.of (total ..))`: the first `n` bytes of the words,
+and a revert as it is. The rest of the last word is not returned, whatever it
+holds. A method with `@[external]` cannot return so, `returns` in a `[[test]]`
+lists whole words only, and `Tarn.Spec` has no rule that lifts such a result.
+See the [fixture](../tests/fixtures/raw-return/src/Main.lean).
+
 ## Write typed contracts
 
 ### Choose the least context a helper needs

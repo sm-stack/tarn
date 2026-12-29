@@ -343,6 +343,61 @@ fn a_returned_array_is_read_without_a_test_of_its_index() {
     assert!(audit.contains("[propext, Quot.sound]") && audit.contains("kernel replay passed"), "{audit}");
 }
 
+/// An entry returns 40 bytes, and one with an array returns two whole words.
+#[test]
+fn an_entry_returns_the_bytes_that_its_type_says() {
+    let _guard = LAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let word = |x: u64| U256::from(x).to_be_bytes::<32>();
+    let call = |code: &[u8], words: &[u64]| evmrun::World::new(code).call(&words.iter().flat_map(|&w| word(w)).collect::<Vec<_>>());
+    let build = |name: &str, file: &str| {
+        let tmp = tempfile::tempdir().unwrap();
+        fixture(tmp.path(), name);
+        run(tmp.path(), &["build", "--strict-trials", "--fast", "-j", "1"]);
+        let path = tmp.path().join(format!(".tarn/out/{file}.hex"));
+        let code = evmrun::from_hex(fs::read_to_string(&path).unwrap().trim());
+        (tmp, path, code)
+    };
+
+    // Arrange
+    let (words, _, whole) = build("tests/fixtures/raw-return/array", "RawArray");
+    let (bytes, path, part) = build("tests/fixtures/raw-return", "RawReturn");
+    let dir = bytes.path();
+
+    // Act
+    let sum = call(&part, &[3, 2130706432, 5, 6]);
+    let none = call(&part, &[0]);
+    let many = call(&part, &[65]);
+    let pair = call(&whole, &[1, 0, 0, 0, 0, 0, 0, 2]);
+    run(words.path(), &["build", "--proof-only", "-j", "1"]);
+    run(dir, &["build", "--proof-only", "-j", "1"]);
+    let audit = run(dir, &["audit", "--test-reuse-lib", "-j", "1"]);
+    // The same code with a RETURN of 39 bytes.
+    let honest = fs::read_to_string(&path).unwrap();
+    assert!(honest.trim().ends_with("60285ff3"), "{honest}");
+    fs::write(&path, honest.replace("60285ff3", "60275ff3")).unwrap();
+    let shorter = fail(dir, &["build", "--proof-only", "-j", "1"], &[]);
+
+    // Assert
+    assert_eq!((sum.error, sum.output), (None, [&word(10)[..], &3u64.to_be_bytes()].concat()));
+    assert_eq!((none.error, none.output), (None, vec![0; 40]));
+    assert!(many.error.is_some() && many.output == [7]);
+    // x is 2, 6, .., 2 * 3^6 and then one more, y the XOR of them all.
+    let xs: Vec<u64> = (0..8).scan(0, |x, i| { *x = 3 * *x + [2, 0, 0, 0, 0, 0, 0, 1][i]; Some(*x) }).collect();
+    assert_eq!((pair.error, pair.output), (None, [word(xs[7]), word(xs.iter().fold(0, |y, x| y ^ x))].concat()));
+    assert!(audit.contains("[propext, Quot.sound]") && audit.contains("kernel replay passed"), "{audit}");
+    assert!(shorter.contains("invalid dynamic return descriptor or instructions"), "{shorter}");
+    for (from, to, said) in [
+        ("RawReturn 40", "RawReturn 65", "RawReturn 65 takes 3 words, not 2"),
+        ("def total", "@[external \"total()(uint256,uint256)\"]\ndef total", "a record at the ABI boundary needs Word fields"),
+    ] {
+        let source = fs::read_to_string("tests/fixtures/raw-return/src/Main.lean").unwrap();
+        assert!(source.contains(from));
+        fs::write(dir.join("src/Main.lean"), source.replace(from, to)).unwrap();
+        let log = fail(dir, &["build", "--fast", "-j", "1"], &[]);
+        assert!(log.contains(said), "{log}");
+    }
+}
+
 /// `aliased` and `chosen` once read an array from memory that a write to
 /// another had reached, and `unread` once reduced a word no function reads.
 #[test]

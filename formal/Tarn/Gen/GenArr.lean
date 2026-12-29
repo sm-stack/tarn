@@ -3332,7 +3332,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) (plan : Plan)
       let (st, finalName, proof, _, pre) ← j.walk v facts steps wit s name h
       unless j.mode.check j.μ v.c st do throw "invalid dynamic return descriptor or instructions"
       let i ← fresh
-      addCheck s!"last{i}" s!"{j.mode.prefixName}check μ {v.name} {finalName}"
+      addCheck s!"last{i}" s!"{j.mode.checkText} μ {v.name} {finalName}"
       return pre ++ atGoal j v s!"{j.mode.prefixName}last_asked {v.ok} last{i} ({proof}).1 {← lift (asked j v facts)}"
     let w ← lift (j.witness v wit)
     let labels ← lift (j.labels v wit)
@@ -5495,7 +5495,7 @@ private def structuredOf (k : Kernel.Compiled) (t : Target) (codeHex factsText p
   let t := if rw?.isSome then { t with kernel := "intermediate", imports := t.imports ++ ["Tarn.Proof.Rewrite"] ++ (if witness.startsWith "UNROLL\n" || witness.startsWith "EDIT " then ["Tarn.Surface.Read"] else []) } else t
   let (j, plan) ← jobOf k codeHex factsText planText lowText
   let j := { j with blocks, share := splitProof, remotes, rom }
-  let t := if j.mode.dynamic then { t with imports := "Tarn.Surface.DynamicReturn" :: t.imports } else t
+  let t := if j.mode.dynamic then { t with imports := j.mode.module :: t.imports } else t
   let sides ← j.sides
   let job : GenM String := do
     if graphOnly then return ""

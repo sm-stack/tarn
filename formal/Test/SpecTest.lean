@@ -111,4 +111,9 @@ example (cd : TxCall) (own t : Own) (res : List Nat) (run : EVM.Runs cd own code
   obtain ⟨_,eq,rfl⟩ := pair_total.onSuccess.returns_pair bytecode cd own trivial res t run
   exact eq
 
+-- A raw return: some bytes of the last word, whole words, and a revert.
+example : Kernel.RawReturn.result 34 (.returns [1, 0x0203 * 2 ^ 240]) = .raw (List.replicate 31 0 ++ [1, 2, 3]) := rfl
+example : Kernel.RawReturn.result 32 (.returns [5, 6]) = .returns [5] := rfl
+example : Kernel.RawReturn.result 34 (.reverts [7]) = .reverts [7] := rfl
+
 end SpecTest

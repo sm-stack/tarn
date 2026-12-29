@@ -1,5 +1,6 @@
 /-
-Statement-level definitions for checked dynamic-slice returns.
+Statement-level definitions for checked dynamic-slice returns and for a
+return of a fixed number of bytes.
 The exit bytecode and soundness proofs live separately in
 `Tarn/Surface/DynamicReturn.lean`.
 -/
@@ -47,3 +48,11 @@ def result (cd : Call) : Outcome → Outcome
 
 end Pair
 end Tarn.Kernel.DynamicReturn
+
+/-- The words of a raw return: the call returns their first `n` bytes. -/
+abbrev Tarn.Surface.RawReturn (_n : Nat) := List Nat
+
+/-- The machine gives whole words as words and any other length as bytes. -/
+def Tarn.Kernel.RawReturn.result (n : Nat) : Outcome → Outcome
+  | .returns ws => if n % 32 = 0 then .returns (ws.take (n / 32)) else .raw ((wordsBytes ws).take n)
+  | x => x

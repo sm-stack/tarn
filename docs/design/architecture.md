@@ -55,7 +55,7 @@ The following modules answer different review questions.
 | Which entry, imports and handlers participate? | Project manifest, user modules and `tarn audit --summary` |
 | What does a surface operation compute? | `PreludeSpec`, `Types`, `Pure`, `Cursor` |
 | What input checks run? | Expanded wrapper and `PreludeABI` |
-| What output reaches the caller? | Entry, `asWords` or `response`, `DynamicReturn` |
+| What output reaches the caller? | Entry, `asWords` or `response`, `DynamicReturn`, `RawReturn` |
 | Can subcall failure be accepted? | `Precompiles` and each explicit `tryWord` |
 | What constitutes a call and its result? | `Lang`, `Plain` |
 | How do the bytes execute? | `Machine` over `Tx/Tree`, including chain inputs and fuel |

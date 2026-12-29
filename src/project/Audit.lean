@@ -16,6 +16,7 @@ run_meta do
   let f ← Tarn.Read.sourceEntry entry
   let (call, n, kind) ← Tarn.Read.signature f
   let dynamic := (Tarn.Prelude.returnSlots src).isSome
+  let raw ← Tarn.Kernel.RawReturn.bytes? entry
   let compiled ← Lean.importModules #[{ module := `Statements }] {}
   Instances.check compiled f
   let some (.thmInfo thm) := compiled.find? `Verified.bytecode
@@ -40,6 +41,9 @@ run_meta do
         | .list => pure (returns value)
         | .outcome => pure value
         | .may => pure (mkApp (mkConst `Tarn.Outcome.of) value)
+    let result := match raw with
+      | some n => mkApp2 (mkConst `Tarn.Kernel.RawReturn.result) (mkRawNatLit n) result
+      | none => result
     let mut goal := mkApp4 (mkConst `Tarn.EVM.Runs) frame own (mkConst `Verified.code)
       (mkApp2 (mkConst `Tarn.EVM.ended) own result)
     for (addr, len, num) in pins.reverse do
