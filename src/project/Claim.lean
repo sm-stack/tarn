@@ -1,4 +1,5 @@
-  let raw ← liftTermElabM <| Tarn.Kernel.RawReturn.bytes? @SOURCE@
+-- @RAW_TYPE@
+  let raw ← liftTermElabM <| rawReturn? @SOURCE@
   let f ← liftTermElabM <| sourceEntry @SOURCE@
   let (call, n, kind) ← liftTermElabM <| signature f
   let args := (if call then " cd" else "") ++

@@ -5,18 +5,9 @@ RETURN takes the first `n` bytes of them. What the call returns is stated
 by `RawReturn.result` in `Tarn/DynamicReturnDef.lean`. No method of an ABI
 table returns so.
 -/
-import Lean
 import Tarn.Proof.CountedReturn
 
 namespace Tarn.Kernel.RawReturn
-
-/-- The bytes that the type of an entry says it returns. -/
-def bytes? (entry : Lean.Name) : Lean.MetaM (Option Nat) := do
-  let type := (← Lean.getConstInfo entry).type.getForallBody
-  let some t := type.find? (·.isAppOfArity ``Surface.RawReturn 1) | return none
-  let n ← Lean.Meta.whnf t.appArg!
-  let some n := n.rawNatLit? <|> n.nat? | throwError "{entry}: RawReturn takes a literal number of bytes"
-  return some n
 
 def program (n : Nat) : List Instr := [.push n, .push 0]
 

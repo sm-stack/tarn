@@ -282,6 +282,7 @@ impl Project {
         )).unwrap_or_default();
         let gen = include_str!("Gen.lean")
             .replace("@CLAIM@", &include_str!("Claim.lean").replace("@SOURCE@", "`@ENTRY@"))
+            .replace(RAW_TYPE.0, RAW_TYPE.1)
             .replace("@MODULE@", module)
             .replace("@ENTRY@", entry)
             .replace("@LIB@", lib)

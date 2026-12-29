@@ -261,7 +261,7 @@ pub(super) fn oracle(entry: &str, batch: String, limit: Option<Duration>) -> Res
     // One at a time: the files have fixed names, and trials run in parallel.
     static LEAN: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _guard = LEAN.lock().unwrap_or_else(|e| e.into_inner());
-    write_changed("Fuzz.lean", &include_str!("Fuzz.lean").replace("@ENTRY@", &lean_entry(entry, "Export")?))?;
+    write_changed("Fuzz.lean", &include_str!("Fuzz.lean").replace(RAW_TYPE.0, RAW_TYPE.1).replace("@ENTRY@", &lean_entry(entry, "Export")?))?;
     write_new("fuzz.inputs", batch)?;
     let out = within_limit(lean()?.arg("Fuzz.lean"), limit)
         .map_err(|e| Unfinished(format!("cannot run lean Fuzz.lean: {e}")))?

@@ -16,7 +16,8 @@ run_meta do
   let f ← Tarn.Read.sourceEntry entry
   let (call, n, kind) ← Tarn.Read.signature f
   let dynamic := (Tarn.Prelude.returnSlots src).isSome
-  let raw ← Tarn.Kernel.RawReturn.bytes? entry
+-- @RAW_TYPE@
+  let raw ← rawReturn? entry
   let compiled ← Lean.importModules #[{ module := `Statements }] {}
   Instances.check compiled f
   let some (.thmInfo thm) := compiled.find? `Verified.bytecode

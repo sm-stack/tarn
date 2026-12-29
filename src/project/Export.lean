@@ -1,6 +1,5 @@
 import Tarn.Surface.PreludeSpans
 import Tarn.Surface.Export
-import Tarn.Surface.RawReturn
 @CODEC@
 @LIBRARY@
 @MAIN@
@@ -30,7 +29,8 @@ run_cmd do
     let discover := mkIdent `Tarn.Read.discoverFrames
     elabCommand (← `(run_cmd ($discover:ident $(quote f))))
   if (← get).messages.hasErrors then return
-  let raw ← liftTermElabM <| Tarn.Kernel.RawReturn.bytes? f
+-- @RAW_TYPE@
+  let raw ← liftTermElabM <| rawReturn? f
   Tarn.Project.writeSpans f @OFFSET@ "@MODULE@.source"
   unless ← @PREPARE@ do
     IO.FS.writeFile "@MODULE@.frames" ""
@@ -54,7 +54,8 @@ run_cmd do
   let paired := Tarn.Prelude.pairedReturn (← getEnv)
   let kernel := mkIdent (f ++ `kernel)
   if let some n := raw then
-    let words := (n + 31) / 32
+    -- The operators may be those of words here, by an `open` of the source.
+    let words := Nat.div (Nat.add n 31) 32
     elabCommand (← `(#eval show IO Unit from do
       unless ($kernel).outs.length == $(quote words) do
         throw <| IO.userError s!"RawReturn {$(quote n)} takes {$(quote words)} words, not {($kernel).outs.length}"))

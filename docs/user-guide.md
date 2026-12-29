@@ -434,9 +434,9 @@ def total : Pure (RawReturn 40) := tarn_do
   return [sum, Tarn.wshl 192 count]
 ```
 
-Name it as the `entry` in `Tarn.toml`, and write the type out: an alias of it is
-read as a list of whole words. The build refuses a list that has not
-exactly the words for `n` bytes. The theorem states
+Name it as the `entry` in `Tarn.toml`. An `abbrev` for `RawReturn n` says the
+same, and `RawReturn 0` returns no bytes for the list `[]`. The build refuses a
+list that has not exactly the words for `n` bytes. The theorem states
 `RawReturn.result n (Outcome.of (total ..))`: the first `n` bytes of the words,
 and a revert as it is. The rest of the last word is not returned, whatever it
 holds. A method with `@[external]` cannot return so, `returns` in a `[[test]]`

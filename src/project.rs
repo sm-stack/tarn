@@ -134,6 +134,10 @@ fn lean_name(name: &str) -> bool {
     })
 }
 
+/// The line of a Lean driver where it reads how many bytes an entry returns,
+/// and the text for it. It is of this binary, not of a library.
+const RAW_TYPE: (&str, &str) = ("-- @RAW_TYPE@\n", include_str!("project/RawType.lean"));
+
 fn export_offset() -> usize {
     include_str!("project/Export.lean").lines().position(|l| l == "@MAIN@").unwrap()
 }
@@ -768,6 +772,7 @@ roots = {roots}
         };
         let src = template
             .replace("@DATA@", &data)
+            .replace(RAW_TYPE.0, RAW_TYPE.1)
             .replace("@EMPTY_DATA@", if native {
                 "IO.FS.writeFile \"@MODULE@.kernel.json\" \"\"\n    IO.FS.writeFile \"@MODULE@.spec\" \"\""
             } else { "pure ()" })

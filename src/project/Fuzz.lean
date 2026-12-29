@@ -15,9 +15,10 @@ run_cmd do
     | .list => `(Tarn.Outcome.returns $call)
     | .outcome => pure call
     | .may => `(Tarn.Outcome.of $call)
+-- @RAW_TYPE@
   let body ← if (Tarn.Prelude.returnSlots (← getEnv)).isSome then
     `($(mkIdent (name ++ `response)) $cd)
-  else match ← liftTermElabM <| Tarn.Kernel.RawReturn.bytes? `@ENTRY@ with
+  else match ← liftTermElabM <| rawReturn? `@ENTRY@ with
     | some n => `(Tarn.Kernel.RawReturn.result $(quote n) $body)
     | none => pure body
   elabCommand (← `(def $(mkIdent `tarnOracle) ($cd : Tarn.Call) : Tarn.Outcome := $body))

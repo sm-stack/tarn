@@ -2,9 +2,12 @@
 import Tarn.Prelude
 open Tarn.Surface
 
+/-- The type that the entry returns, by another name. -/
+abbrev Out := RawReturn 40
+
 /-- The sum of `n` words modulo a prime, then `n` as eight bytes. More than
     64 words revert with one byte. -/
-def total : Pure (RawReturn 40) := tarn_do
+def total : Pure Out := tarn_do
   let n ← Pure.loadWord 0
   if n > 64 then throw [7]
   let mut sum := 0

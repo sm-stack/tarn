@@ -2225,11 +2225,12 @@ fn counted_return_checks_capacity_before_scaling() {
 
 #[test]
 fn raw_return_takes_the_first_bytes_of_its_words() {
-    let build = |bytes| {
-        let k = Kernel::try_of(tarn::graph::parse("W 4\nW 36\nO 0 1\n"), sharing(&[])).unwrap();
+    let of = |graph: &str, bytes| {
+        let k = Kernel::try_of(tarn::graph::parse(graph), sharing(&[])).unwrap();
         let opts = codegen::Options { raw_return: Some(bytes), shapes: false, ..Default::default() };
         k.try_structured(&opts, 0, "test")
     };
+    let build = |bytes| of("W 4\nW 36\nO 0 1\n", bytes);
     let input: Vec<u8> = (0..68).collect();
     for bytes in [33, 40, 63, 64] {
         let (built, _) = build(bytes).unwrap();
@@ -2237,13 +2238,17 @@ fn raw_return_takes_the_first_bytes_of_its_words() {
         let out = evmrun::World::new(&built.linked()).call(&input);
         assert_eq!((out.error, out.output.as_slice()), (None, &input[4..][..bytes as usize]));
     }
-    // One word is too few for the first, and two are too many for the last.
-    assert!(build(65).is_none() && build(32).is_none());
+    // No words and no bytes: PUSH0 PUSH0 RETURN.
+    let (none, _) = of("W 4\nO \n", 0).unwrap();
+    let out = evmrun::World::new(&none.linked()).call(&input);
+    assert!(none.linked().ends_with(&[0x5f, 0x5f, 0xf3]));
+    assert_eq!((out.error, out.output), (None, vec![]));
+    // One word is too few for the first, and two are too many for the others.
+    assert!(build(65).is_none() && build(32).is_none() && build(0).is_none());
 }
 
 #[test]
 fn dynamic_return_copies_only_live_bytes() {
-
     let graph = tarn::graph::parse("W 4\nW 36\nW 68\nW 100\nW 132\nO 0 1 2 3 4\n");
     let k = Kernel::try_of(graph, sharing(&[])).unwrap();
     let opts = codegen::Options { dynamic_return: true, shapes: false, ..Default::default() };
