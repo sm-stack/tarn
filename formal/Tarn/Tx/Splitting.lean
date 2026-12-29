@@ -415,7 +415,7 @@ def bundleText (space code : String) (r : Cut) (o : Routed) (source : String) (f
   let door := match o.door with | none => "none" | some f => s!"(some {f})"
   let to := facets.map fun (_,addr,takes) => s!"({address addr},{takes})"
   let image := f.image.getD "[]"
-  let front := if f.image.isSome then s!"code ++ {image}" else "code"
+  let front := if f.image.isSome then s!"{code}.code ++ {image}" else s!"{code}.code"
   let whole := if f.words.isSome then front ++ " ++ data" else front
   let data := match f.words with | none => "" | some n => s!"(data : List Nat) (size : data.length = 32*{n}) "
   let own := if f.words.isSome then s!"    (own : cd.chain.codeAt (cd.self % 2^160) = {whole})\n" else ""
@@ -427,7 +427,7 @@ def bundleText (space code : String) (r : Cut) (o : Routed) (source : String) (f
     s!"  · rw [front]; exact Split.ready_ok (by decide +kernel) (by decide +kernel) at{i} {ns}.isMarked {ns}.takes\n"
   s!"namespace {router}\n{limits}{codeText router code r}{matchText source}" ++
   s!"def routed : Split.Routed := ⟨{o.methods},{o.arms},{o.key},{o.key'},{o.front},{door},{o.miss}⟩\n" ++
-  s!"def to : List (Nat × List Nat) := [{", ".intercalate to}]\n" ++ checks ++ s!"end {router}\n\nnamespace {space}\nopen {code}\n" ++
+  s!"def to : List (Nat × List Nat) := [{", ".intercalate to}]\n" ++ checks ++ s!"end {router}\n\nnamespace {space}\n" ++
   s!"/-- The contract is the router, called with facets that hold these codes. -/\n" ++
   s!"theorem bytecode {data}(cd : TxCall) (pre : Own) (real : cd.Padded)\n{own}{String.join known}    :" ++
   s!" RunsBundle cd pre ({whole}) ({source} cd pre) := by\n" ++

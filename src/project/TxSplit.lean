@@ -9,8 +9,10 @@
 import Main
 import Tarn.Tx.Splitting
 import Tarn.Tx.Segments
-open scoped Tarn.Tx.DAG
-open Tarn.Tx.DAG
+
+/- A namespace of the library and no `open`, since a contract can have any name
+   at the root. A name that both have is this one here, and never ambiguous. -/
+namespace Tarn.Tx.DAG.Splits
 
 open Lean Elab Term in
 /-- The name of the initcode after the code of a source, if it has one. -/
@@ -64,7 +66,7 @@ structure Facet where
   runtime : List Nat
   address : Nat
 
-def main (args : List String) : IO Unit := do
+def run (args : List String) : IO Unit := do
   let cmd :: whole :: room :: limit :: options := args | throw (.userError "expected the optimizer command, two sizes and a limit")
   let some limit := limit.toNat? | throw (.userError "a limit")
   let some room := room.toNat? | throw (.userError "a limit of the router")
@@ -165,3 +167,7 @@ def main (args : List String) : IO Unit := do
     IO.FS.writeFile s!"../out/Facet{i}.hex" (hex f.runtime)
     IO.FS.removeFile s!"../out/Facet{i}.runtime.hex"
     IO.println s!"facet {Split.address f.address} Facet{i}.hex {" ".intercalate (f.takes.map (Split.hexOf 4))}"
+
+end Tarn.Tx.DAG.Splits
+
+def main := Tarn.Tx.DAG.Splits.run
