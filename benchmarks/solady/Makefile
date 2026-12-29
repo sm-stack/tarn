@@ -17,7 +17,7 @@ OUT  := $(UP)/out
 SVM  ?= $(HOME)/Library/Application Support/svm
 SOLC ?= $(SVM)/0.8.34/solc-0.8.34
 SOLC36 ?= $(SVM)/0.8.36/solc-0.8.36
-LIBS := fixed-point bit merkle date-time ecdsa hash sort
+LIBS := fixed-point bit merkle date-time ecdsa hash sort ownable ownable-roles erc20 weth
 
 .PHONY: check $(LIBS:%=check-%) copies digest record fetch reference compare audit $(LIBS:%=audit-%)
 # Lean runs one at a time: a build takes 2.3 GB.
@@ -36,11 +36,13 @@ copies:
 	@for file in Words Encoded; do for lib in bit date-time; do \
 	  cmp fixed-point/formal/$$file.lean $$lib/formal/$$file.lean || exit 1; done; done
 	@for lib in ecdsa sort; do cmp hash/formal/Given.lean $$lib/formal/Given.lean || exit 1; done
+	@for file in Owned OwnedSpec; do cmp ownable/formal/$$file.lean ownable-roles/formal/$$file.lean || exit 1; done
+	@for file in Token TokenSpec; do cmp erc20/formal/$$file.lean weth/formal/$$file.lean || exit 1; done
 
 digest:
 	@shasum -a 256 -c --quiet proved.sha256 || { echo "out/ is not the code that was proved. Run make check"; exit 1; }
-	@while read -r sum file; do grep -q "$$sum" README.md || \
-	  { echo "README.md has the figures of another $$file than proved.sha256"; exit 1; }; done < proved.sha256
+	@while read -r sum file; do grep -q "$$sum" README.md STATEFUL.md || \
+	  { echo "The figures in README.md or STATEFUL.md are of another $$file than proved.sha256"; exit 1; }; done < proved.sha256
 
 record: $(LIBS:%=check-%)
 	shasum -a 256 $(LIBS:%=%/out/Witness.hex) > proved.sha256
@@ -61,7 +63,10 @@ fetch:
 # has metadata, as Tarn writes none. A line of reference/src that ends in `// IR` is
 # left out without the IR, where solc finds the stack too deep.
 FLAGS := --optimize --optimize-runs 1000 --metadata-hash none --no-cbor-metadata --bin-runtime --bin --overwrite
-WRAP  := FixedPoint Bit Merkle DateTime Signature Hash Sort
+# One for each directory, since a file of the original that imports its neighbour is
+# itself below `solady/`.
+MAPS  := $(foreach d,utils auth tokens,solady/$(d)/=solady/src/$(d)/)
+WRAP  := FixedPoint Bit Merkle DateTime Signature Hash Sort Owned Roles Token Wrapped
 
 reference: fetch
 	@rm -rf $(UP)/src $(UP)/clz $(UP)/plain $(UP)/plain-clz && mkdir -p $(UP)/src $(UP)/clz $(UP)/plain $(UP)/plain-clz $(OUT)
@@ -70,7 +75,7 @@ reference: fetch
 	    reference/src/$$w.sol > $(UP)/clz/$$w.sol && \
 	  sed "/\/\/ IR$$/d" $(UP)/src/$$w.sol > $(UP)/plain/$$w.sol && \
 	  sed "/\/\/ IR$$/d" $(UP)/clz/$$w.sol > $(UP)/plain-clz/$$w.sol || exit 1; done
-	@build() { "$$1" --base-path $(UP) solady/=solady/src/ $(FLAGS) $$4 -o $(OUT)/$$2 $(UP)/$$3/*.sol \
+	@build() { "$$1" --base-path $(UP) $(MAPS) $(FLAGS) $$4 -o $(OUT)/$$2 $(UP)/$$3/*.sol \
 	    2> $(OUT)/$$2.log || { cat $(OUT)/$$2.log; exit 1; }; }; \
 	  build "$(SOLC36)" upstream plain "--evm-version paris"; \
 	  build "$(SOLC36)" osaka plain-clz "--evm-version osaka"; \
@@ -92,6 +97,11 @@ CLAIMS_date-time := Spec.Spec.date_round_trip Spec.Spec.time_round_trip
 CLAIMS_ecdsa := Spec.Ecdsa.recover_bytes Spec.Ecdsa.message Spec.Ecdsa.canonical_bytes
 CLAIMS_hash := Spec.Hash.hash_words Spec.Hash.hash_part Spec.Hash.eq_iff
 CLAIMS_sort := Spec.Sorted.searchSorted_finds Spec.Sorted.union_runs
+CLAIMS_ownable := OwnedSpec.OwnedSpec.complete_result Spec.OwnableSpec.runtime_stranger Spec.OwnableSpec.runtime_create
+CLAIMS_ownable-roles := Spec.RolesSpec.grant_result Spec.RolesSpec.owner_check Spec.RolesSpec.runtime_stranger
+CLAIMS_erc20 := TokenSpec.TokenSpec.permit_result Spec.ERC20Spec.runtime_every_call Spec.ERC20Spec.runtime_transferFrom \
+  Spec.ERC20Spec.runtime_permit
+CLAIMS_weth := Spec.WETHSpec.runtime_solvent Spec.WETHSpec.runtime_withdraw
 
 audit: $(LIBS:%=audit-%)
 	@$(MAKE) --no-print-directory digest
@@ -134,6 +144,16 @@ METHODS_hash := hash($(W)) hash($(W),$(W)) hash($(W),$(W),$(W)) hash($(W),$(W),$
 METHODS_sort := isSorted(uint256[]) isSortedAndUniquified(uint256[]) searchSorted(uint256[],uint256) \
   inSorted(uint256[],uint256) reverse(uint256[]) uniquifySorted(uint256[]) difference(uint256[],uint256[]) \
   intersection(uint256[],uint256[]) union(uint256[],uint256[])
+METHODS_ownable := transferOwnership(address) renounceOwnership() requestOwnershipHandover() \
+  cancelOwnershipHandover() completeOwnershipHandover(address) owner() ownershipHandoverExpiresAt(address)
+METHODS_ownable-roles := $(METHODS_ownable) grantRoles(address,uint256) revokeRoles(address,uint256) \
+  renounceRoles(uint256) rolesOf(address) hasAnyRole(address,uint256) hasAllRoles(address,uint256) \
+  checkRoles(uint256) checkOwnerOrRoles(uint256) checkRolesOrOwner(uint256)
+METHODS_token := name() symbol() decimals() totalSupply() balanceOf(address) allowance(address,address) \
+  approve(address,uint256) transfer(address,uint256) transferFrom(address,address,uint256) nonces(address) \
+  permit(address,address,uint256,uint256,uint8,bytes32,bytes32) DOMAIN_SEPARATOR()
+METHODS_erc20 := $(METHODS_token) mint(address,uint256) burn(uint256)
+METHODS_weth := $(METHODS_token) deposit() withdraw(uint256)
 WRAP_fixed-point := FixedPoint
 WRAP_bit := Bit
 WRAP_merkle := Merkle
@@ -141,6 +161,10 @@ WRAP_date-time := DateTime
 WRAP_ecdsa := Signature
 WRAP_hash := Hash
 WRAP_sort := Sort
+WRAP_ownable := Owned
+WRAP_ownable-roles := Roles
+WRAP_erc20 := Token
+WRAP_weth := Wrapped
 
 .PHONY: entry $(LIBS:%=entry-%)
 entry:
