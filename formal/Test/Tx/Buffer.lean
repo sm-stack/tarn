@@ -935,6 +935,76 @@ bars two 32 all (.under 22 24) 20 one [] by comes couple.g 24 20 [19,20] [23,20]
 -- The lower region starts again while the upper one lies on it.
 example : Case.holds (two 32 all (fun p => .clear 4 (.under 22 24 p)) 24 one on32) (found% Case.search couple) = false := by decide +kernel
 
+/-! ### A loop in the turn of a loop that writes the list
+
+The inner loop puts its index at the end that both loops carry. What a turn of
+the outer one can add is counted by how often the inner one turns, which has to
+be known: by a constant, or by a test on the way. -/
+
+/-- As many turns as word 0 says, each with `count` words: that is a node, which
+    `size` puts on the stack. A turn of the outer loop has `room` bytes. -/
+private def nested (count : Nat) (size : List Nat) (room : Nat) (ends : Nat := 21) : Case where
+  g := nodes 64 [.wvar 13,.num 1,.op .add [13,14],.wvar 16,.op .lt [13,1],.num 2,.wvar 19,.op .add [19,14],.wvar 21,.op .lt [19,count],
+    .op .add [21,5]]
+  code :=
+    let last := lead ++ [0x50,0x5f,0xf3]
+    let turn := 31 + last.length
+    let inner := turn + 2
+    let step := inner + size.length + 13
+    front ++ P 64 ++ [0x5f,0x5b] ++ len ++ [0x81,0x10] ++ P turn ++ [0x57] ++ last ++
+      [0x5b,0x5f] ++ [0x5b] ++ size ++ [0x81,0x10] ++ P step ++ [0x57,0x50] ++ P 1 ++ [0x01] ++ P 23 ++ [0x56] ++
+      [0x5b,0x80,0x83,0x52] ++ P 1 ++ [0x01,0x91] ++ P 32 ++ [0x01,0x91] ++ P inner ++ [0x56]
+  base := 64
+  steps := .loop ⟨13,12,17,15,1,[16],[4],false⟩ 16 (.bytes room)
+    (.loop ⟨19,12,22,20,count,[21],[16],false⟩ 21 (.bytes 32) (.put 19 23 (.next [21] [23])) (.next [16] [ends])) (.done 16)
+  lead := words
+  at_ := .step 0
+
+private def twice (room : Nat) := nested 18 (P 2) room
+private def often (room : Nat) := nested 1 len room
+
+found twice 96 on (data 0)
+found twice 96 on (data 3)
+found often ((2^64+1)*32) on (data 0)
+found often ((2^64+1)*32) on (data 3)
+-- What flows here is the same, so each is true of its code. The room is less
+-- than two words and the end behind them take.
+example : Case.holds (twice 64) (found% Case.search (twice 96)) = false := by decide +kernel
+-- Room for two words is not enough where word 0 says how many there are.
+example : Case.holds (often 96) (found% Case.search (often ((2^64+1)*32))) = false := by decide +kernel
+-- A turn leaves the end from before the loop in it.
+example : Case.holds (nested 18 (P 2) 96 16) (found% Case.search (twice 96)) = false := by decide +kernel
+-- The inner loop writes each word where the one before it is.
+bars edit (twice 96) (31 + (lead ++ [0x50,0x5f,0xf3]).length + 2 + 2 + 13 + 9) 0 by plus (bare (twice 96).g) 23 21 0
+  under twice 96 on (data 3)
+
+/-- What the generator says of the counts before it looks at the code, where the
+    path knows `fs`. -/
+private def told (c : Case) (fs : List Nat) : Option String := uncounted c.g false c.steps fs
+private def guard_ (c : Case) : List Nat := learn (bare c.g) 16 true 3 []
+
+#guard (told (twice 96) (guard_ (twice 96)),told (often ((2^64+1)*32)) (guard_ (often 0))) == (none,none)
+-- Nothing is known of word 0. Then the inner loop has another count, the index
+-- of the outer one, and then the outer one has room for more than memory has.
+#guard told (twice 96) [] ==
+  some "a loop adds to a list up to a count that is not known to be small: check it first, as in `Core.req (decide (n < 2^64)) []`"
+#guard told (nested 13 [0x81] 96) (guard_ (twice 96)) ==
+  some "a loop in a turn of another adds to a list up to a count that is not known to be small: check it first, as in `Core.req (decide (n < 2^64)) []`"
+#guard told (twice (2^200)) (guard_ (twice 96)) ==
+  some "the turns of loops in loops can add more to a list than memory has room for. The count of each has to be small: check it first, as in `Core.req (decide (n < 2^64)) []`"
+
+/-! How many turns a loop has at most: a constant says it, and so does a test of
+its count that came out true, until the count is another word. -/
+private def counts : Nodes := [.wvar 0,.num 7,.op .lt [0,1],.op .iszero [2],.op .lt [1,0],.op .iszero [4],.wvar 6]
+private def most (fs : List Nat) (n : Nat) : Nat := atMost (bare counts) fs n
+
+example : (most [] 1,most [] 0,most (learn (bare counts) 16 true 2 []) 0,most (learn (bare counts) 16 true 5 []) 0) = (7,W,7,7) := by decide +kernel
+-- The other way of each test bounds nothing.
+example : (most (learn (bare counts) 16 false 2 []) 0,most (learn (bare counts) 16 true 4 []) 0) = (W,W) := by decide +kernel
+-- It is the bound of word 0 and of no other, and ends where word 0 does.
+example : (most (learn (bare counts) 16 true 2 []) 6,most (kept counts [0] (learn (bare counts) 16 true 2 [])) 0) = (W,W) := by decide +kernel
+example : (few (bare counts) [] 0,few (bare counts) [] 1,few (bare counts) (learn (bare counts) 16 true 2 []) 0) = (false,true,true) := by decide +kernel
+
 /-! ### A length that is known before a loop
 
 Each turn writes the hash of bytes and starts at PC 1 or 3. That a length is
