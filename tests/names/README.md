@@ -12,6 +12,10 @@ What the reader takes as it is written, in
   that each path costs the same gas from the start of the method.
 - `readSlot`, `sload` and `tload` take a slot that the method computed, as
   `sstore` and `tstore` do.
+  `brief` takes `100 + i` and `i + 100`, which are two nodes of one word, and
+  `itemSeen` the first alone. The code has the methods by halves of their
+  selectors and `brief` before `itemSeen`, so the witness has to take the node
+  that each read asks for.
 - `throw []` and `throw` of an `error!` stand on either side of an `if`, as a
   term or as an early exit of a `do`.
 
