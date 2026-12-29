@@ -1,0 +1,50 @@
+name = "sha2"
+tarn_path = "../../.."
+optimizer_runs = 1000
+
+# The answers are those of FIPS 180-4, and of `shasum -a 256` for the parts.
+[[test]]
+name = "a word of zeros"
+selector = "07283091"
+args = [0]
+returns = ["0x66687aadf862bd776c8fc18b8e9f8e20089714856ee233b3902a591d0d5f2925"]
+
+[[test]]
+name = "abc"
+selector = "aba0456d"
+args = [32, 3, "0x6162630000000000000000000000000000000000000000000000000000000000"]
+returns = ["0xba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"]
+
+[[test]]
+name = "no bytes"
+selector = "aba0456d"
+args = [32, 0]
+returns = ["0xe3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"]
+
+[[test]]
+name = "56 bytes, two blocks"
+selector = "aba0456d"
+args = [
+    32, 56,
+    "0x6162636462636465636465666465666765666768666768696768696a68696a6b",
+    "0x696a6b6c6a6b6c6d6b6c6d6e6c6d6e6f6d6e6f706e6f70710000000000000000"
+]
+returns = ["0x248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"]
+
+[[test]]
+name = "abc from 1 on"
+selector = "cfe72f32"
+args = [64, 1, 3, "0x6162630000000000000000000000000000000000000000000000000000000000"]
+returns = ["0x1e0bbd6c686ba050b8eb03ffeedc64fdc9d80947fce821abbe5d6dc8d252c5ac"]
+
+[[test]]
+name = "abc from 1 to 2"
+selector = "a9ebe2d3"
+args = [96, 1, 2, 3, "0x6162630000000000000000000000000000000000000000000000000000000000"]
+returns = ["0x3e23e8160039594a33894f6564e1b1348bbd7a0088d42c4acb73eeaed59c009d"]
+
+[[test]]
+name = "a part that ends before it starts is empty"
+selector = "a9ebe2d3"
+args = [96, 2, 1, 3, "0x6162630000000000000000000000000000000000000000000000000000000000"]
+returns = ["0xe3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"]
