@@ -502,36 +502,36 @@ length](#what-the-bound-of-a-length-costs).
 | region/bytes | unknown selector | reverts | 126 | 126 |
 | region/bytes | a byte short | reverts | 90 | 90 |
 | region/bytes | value where none is taken | reverts | 90 | 90 |
-| dynamic | extSloads, 0 | ok | 371 | 371 |
-| dynamic | announce, 0 | ok | 1701 | 1701 |
-| dynamic | balances, 0 | ok | 413 | 413 |
-| dynamic | extSloads, 1 | ok | 2579 | 2579 |
-| dynamic | announce, 1 | ok | 2093 | 2093 |
-| dynamic | balances, 1 | ok | 649 | 649 |
-| dynamic | extSloads, 10 | ok | 22451 | 22451 |
-| dynamic | announce, 10 | ok | 5621 | 5621 |
-| dynamic | balances, 10 | ok | 2773 | 2773 |
-| dynamic | total, 10 | ok | 22219 | 22219 |
-| dynamic | fill, 2 | ok | 44652 | 220492 |
-| dynamic | getOwners, 3 of 3 | ok | 11357 | 11357 |
-| dynamic | getOwners, 3 of 5 | ok | 11583 | 11583 |
-| dynamic | getOwners, more than it says | reverts | 9099 | 9099 |
-| dynamic | note, 32 bytes | ok | 1990 | 1990 |
-| dynamic | digest, 32 bytes | ok | 474 | 474 |
-| dynamic | twice, 32 bytes each | ok | 847 | 847 |
-| dynamic | ask, 32 bytes each | ok | 3713 | 4213 |
-| dynamic | note, 1024 bytes | ok | 10114 | 10114 |
-| dynamic | digest, 1024 bytes | ok | 848 | 848 |
-| dynamic | twice, 1024 bytes each | ok | 1228 | 1228 |
-| dynamic | ask, 1024 bytes each | ok | 4094 | 4594 |
-| dynamic | part, 50 of 100 bytes | ok | 634 | 634 |
-| dynamic | digestPart, 50 of 100 bytes | ok | 604 | 604 |
-| dynamic | wordOf, 100 bytes | ok | 543 | 543 |
-| dynamic | wordOf, past the end | reverts | 529 | 529 |
-| dynamic | announce, a word that is no address | reverts | 483 | 483 |
-| dynamic | unknown selector | reverts | 311 | 311 |
-| dynamic | a byte short | reverts | 274 | 274 |
-| dynamic | value where none is taken | reverts | 274 | 274 |
+| dynamic | extSloads, 0 | ok | 372 | 372 |
+| dynamic | announce, 0 | ok | 1658 | 1658 |
+| dynamic | balances, 0 | ok | 395 | 395 |
+| dynamic | extSloads, 1 | ok | 2580 | 2580 |
+| dynamic | announce, 1 | ok | 2050 | 2050 |
+| dynamic | balances, 1 | ok | 631 | 631 |
+| dynamic | extSloads, 10 | ok | 22452 | 22452 |
+| dynamic | announce, 10 | ok | 5578 | 5578 |
+| dynamic | balances, 10 | ok | 2755 | 2755 |
+| dynamic | total, 10 | ok | 22265 | 22265 |
+| dynamic | fill, 2 | ok | 44679 | 220519 |
+| dynamic | getOwners, 3 of 3 | ok | 11358 | 11358 |
+| dynamic | getOwners, 3 of 5 | ok | 11584 | 11584 |
+| dynamic | getOwners, more than it says | reverts | 9100 | 9100 |
+| dynamic | note, 32 bytes | ok | 1943 | 1943 |
+| dynamic | digest, 32 bytes | ok | 388 | 388 |
+| dynamic | twice, 32 bytes each | ok | 689 | 689 |
+| dynamic | ask, 32 bytes each | ok | 3538 | 4038 |
+| dynamic | note, 1024 bytes | ok | 10067 | 10067 |
+| dynamic | digest, 1024 bytes | ok | 762 | 762 |
+| dynamic | twice, 1024 bytes each | ok | 1070 | 1070 |
+| dynamic | ask, 1024 bytes each | ok | 3919 | 4419 |
+| dynamic | part, 50 of 100 bytes | ok | 522 | 522 |
+| dynamic | digestPart, 50 of 100 bytes | ok | 495 | 495 |
+| dynamic | wordOf, 100 bytes | ok | 411 | 411 |
+| dynamic | wordOf, past the end | reverts | 394 | 394 |
+| dynamic | announce, a word that is no address | reverts | 440 | 440 |
+| dynamic | unknown selector | reverts | 137 | 137 |
+| dynamic | a byte short | reverts | 275 | 275 |
+| dynamic | value where none is taken | reverts | 275 | 275 |
 
 | Project | Runtime bytes | Deposit, Osaka | Deposit, Glamsterdam |
 | --- | --- | --- | --- |
@@ -559,7 +559,7 @@ length](#what-the-bound-of-a-length-costs).
 | region | 544 | 108800 | 832320 |
 | region, for gas | 1034 | 206800 | 1582020 |
 | region/bytes | 540 | 108000 | 826200 |
-| dynamic | 2252 | 450400 | 3445560 |
+| dynamic | 2295 | 459000 | 3511350 |
 
 ## What the order of the table costs
 
@@ -576,6 +576,10 @@ under both forks:
 `signed`, with a table of 26 methods, has the largest of each. A method that the
 source lists first waits for forks that it did not have, and one that it lists
 last no longer waits for all the others.
+
+Of the 30 rows of `dynamic` 10 cost more in the order that the build chose and 20
+less. The most more are `total` with 46 gas and `fill` with 27, the other eight
+pay 1, and the most less is `ask` with 175. Its runtime has 43 bytes more.
 
 A fork is 9.5 bytes, which a creation pays for once. These have
 `optimizer_runs = 2000`:
