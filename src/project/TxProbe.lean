@@ -682,8 +682,10 @@ def main (root target : Name) (claimed : Option (Nat × Nat × Nat × (Nat × Na
   let within ← closure env root
   -- Kernel expressions refer to declarations by name. Require the actual
   -- entry and model imports before interpreting those names in Statements.
-  if let some (_,_,_,_,_,bundle) := claimed then
-    for n in [`Main, `Tarn.Tx.Run, `Tarn.Tx.Tree, `Tarn.Lang, `Tarn.Machine] ++ (if bundle.isSome then [`Tarn.Tx.Bundle] else []) do
+  if let some (_,_,_,_,creation,bundle) := claimed then
+    -- `guarded` names what the constructor of a router is made of.
+    let more := if bundle.isNone then [] else `Tarn.Tx.Bundle :: if creation.isSome then [`Tarn.Tx.Constructor] else []
+    for n in [`Main, `Tarn.Tx.Run, `Tarn.Tx.Tree, `Tarn.Lang, `Tarn.Machine] ++ more do
       unless (env.getModuleIdx? n).any within.contains do stop s!"Statements must import {n}"
   let modules ← closure env `Main
   imports `Main (names modules)

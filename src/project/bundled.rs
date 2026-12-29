@@ -111,6 +111,14 @@ fn an_audit_of_a_router_refuses_other_codes_premises_and_constructors() {
     refused(&[("formal/Bundled/Constructor.lean", &hash, &wrong), ("formal/Creation.lean", &hash, &wrong), ("out/Creation.hex", &hash, &wrong), ("formal/Statements.lean", &hash, &wrong)],
         "Bundled.create is not the constructor of Main after a test of each facet");
 
+    // The names of that test, where nothing says that they are the library's.
+    let main = fs::read_to_string(root.join("formal/Main.lean")).unwrap();
+    let made = main.lines().find(|l| l.starts_with("tx_constructor create ")).unwrap();
+    refused(&[("formal/Main.lean", "import Tarn.Tx.Constructor\n", ""), ("formal/Main.lean", made, "def create (_ _ : List Nat) : Tx (List Nat) := pure []"),
+        ("formal/Statements.lean", "import Bundled\n", "import Bundled.Theorem\n"), ("formal/Statements.lean", "import Tarn.Tx.Constructor\n", ""),
+        ("formal/Statements.lean", &split[split.find("namespace Created").unwrap()..], "")],
+        "Statements must import Tarn.Tx.Constructor");
+
     // What it was still passes, and no bridge knows a router.
     tarn(root, &["build", "--proof-only"], true);
     let log = tarn(root, &["audit", "--ethlib"], false);
