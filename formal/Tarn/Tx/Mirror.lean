@@ -95,6 +95,10 @@ def both (j q : Nat) : Option Twin :=
   cond (Nat.ble st.top j && Nat.ble st.tip q && decide (m.a.node j = some (.wvar j)) && decide (m.b.node q = some (.wvar q)))
     (some {st with to := st.to.put (j+1) j q, top := j+1, tip := q+1}) none
 
+/-- The two are bound, each to its own value. -/
+def apart (j q : Nat) : Option Twin :=
+  cond (Nat.ble st.top j && Nat.ble st.tip q) (some {st with top := j+1, tip := q+1}) none
+
 def boths : List Nat → List Nat → Twin → Option Twin
   | [],[],st => some st
   | j::js,q::qs,st => (st.both m j q).bind (boths js qs)
@@ -114,6 +118,7 @@ def Match.mirrors (m : Match) : Pairing Twin where
   at_ := Twin.at_
   learn st x y := (Twin.run m x y 1 st).getD st
   both st j q := st.both m j q
+  apart st j q := st.apart j q
 
 /-- What is known after a `branch`, besides what was before it. -/
 structure Meet where
@@ -377,6 +382,19 @@ private theorem both_fits {st st' : Twin} {more} {e e' : Kernel.Env} {j q}
     (Nat.le_succ_of_le le) (Nat.le_succ_of_le le') fun k => k.put (Nat.lt_succ_self j) (Nat.lt_succ_self q)
     (by rw [bound_word ha nj,bound_word hb nq])
 
+include na nb in
+private theorem apart_fits {st st' : Twin} {more} {e e' : Kernel.Env} {j q}
+    (h : st.Fits more (value g cd e) (value g' cd e')) (o : st.apart j q = some st') (a b : Nat) :
+    st'.Fits more (value g cd (bindWord e j a)) (value g' cd (bindWord e' q b)) := by
+  unfold Twin.apart at o
+  cases ok : Nat.ble st.top j && Nat.ble st.tip q <;> rw [ok] at o <;> cases o
+  obtain ⟨le,le'⟩ := Bool.and_eq_true_iff.mp ok
+  have le := Nat.ble_eq.mp le
+  have le' := Nat.ble_eq.mp le'
+  exact h.move (A' := value g cd (bindWord e j a)) (B' := value g' cd (bindWord e' q b))
+    (fun x lt => value_bind na (by omega) _ _) (fun x lt => value_bind nb (by omega) _ _)
+    (Nat.le_succ_of_le le) (Nat.le_succ_of_le le') fun k => k
+
 include hb nb in
 private theorem alone_fits {st st' : Twin} {more} {e e' : Kernel.Env} {x q}
     (h : st.Fits more (value g cd e) (value g' cd e')) (lt : x < st.top) (o : st.alone m x q = some st') :
@@ -548,6 +566,7 @@ private theorem mirrors_law {more} (wa : g.all wordy = true) (wb : g'.all wordy 
     | none => exact h
     | some st' => exact ⟨h.1.run (graphs ha hb cd e e') 1 o,h.2⟩
   both h o lt := ⟨both_fits ha hb na nb h.1 o _,h.2.bind _ lt⟩
+  apart h o _ lt := ⟨apart_fits na nb h.1 o _ _,h.2.bind _ lt⟩
   fill {st e e'} a a' h := ⟨by
     rw [funext (fill_value wa cd e a),funext (fill_value wb cd e' a')]; exact h.1,h.2⟩
 

@@ -76,6 +76,7 @@ def pairing (f : Moves) : Pairing Unit where
   at_ _ := f.at_
   learn st _ _ := st
   both st j q := cond (f.has [j] && Nat.beq q (f.at_ j)) (some st) none
+  apart _ _ _ := none
 
 /-- All that `p` names is moved. `on` says whether something may follow. -/
 def covers (f : Moves) : Bool → Flow → Bool
@@ -311,6 +312,7 @@ private theorem moves_law (r : f.rises 0 0 = true) {v v' : Kernel.Env → Nat �
     · obtain ⟨has,eq⟩ := Bool.and_eq_true_iff.mp c
       cases Nat.eq_of_beq_eq_true eq
       exact h.bind r has a
+  apart _ o := by cases o
   fill _ _ h := h
 
 /-- That the steps of `sw` bind the word that they stand for. They can change

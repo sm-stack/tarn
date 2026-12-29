@@ -817,6 +817,26 @@ theorem both_ok {ga gb : Nodes} {tc : TxCall} {e e' : Kernel.Env} (ha : CtxOk ga
     simp [bindWord_eq,put]
   · cases o
 
+/-- And in both, with a value for each. -/
+theorem both_apart {ga gb : Nodes} {tc : TxCall} {e e' : Kernel.Env} (ha : CtxOk ga m.a)
+    (hn : named 0 ga = true) (hn' : named 0 gb = true)
+    (h : Fits m st (value ga tc e) (value gb tc e')) {v j a st'} (o : m.apart st v j = some st') (w : Within a v) (b : Nat) :
+    Fits m st' (value ga tc (bindWord e j a)) (value gb tc (bindWord e' (m.at_ j) b)) := by
+  unfold Match.apart at o
+  split at o
+  · rename_i t eq
+    have at_ : m.at_ j = t := by unfold Match.at_; rw [eq]; rfl
+    cases ok : Nat.ble st.tip t && decide (m.b.node t = some (.wvar t)) <;> rw [ok] at o
+    · cases o
+    obtain ⟨s,ho,rfl⟩ := Option.map_eq_some_iff.mp o
+    have le := Nat.ble_eq.mp (Bool.and_eq_true_iff.mp ok).1
+    obtain ⟨f,_,_⟩ := one_ok ha hn h ho w
+    have tip := one_top ho
+    rw [at_]
+    exact (f.move (A' := value ga tc (bindWord e j a)) (B' := value gb tc (bindWord e' t b)) (fun _ _ => rfl)
+      fun x hx => value_bind hn' (by rw [tip.1] at hx; omega) _ _).raise (b := t+1) (Nat.le_refl _) (by omega)
+  · cases o
+
 end steps
 
 /-! ### No run changes -/
@@ -966,6 +986,8 @@ structure Pairing.Law {σ : Type} (c : Pairing σ) (A B : Kernel.Env → Nat →
   count : ∀ {st e e' x a}, rel st e e' → c.has st x = true → a ≤ A e x → P a
   learn : ∀ {st e e'} x y, rel st e e' → rel (c.learn st x y) e e'
   both : ∀ {st st' e e' j q a}, rel st e e' → c.both st j q = some st' → P a → rel st' (bindWord e j a) (bindWord e' q a)
+  apart : ∀ {st st' e e' j q a b}, rel st e e' → c.apart st j q = some st' → P a → P b →
+    rel st' (bindWord e j a) (bindWord e' q b)
   fill : ∀ {st e e'} a a', rel st e e' → rel st (refill e a) (refill e' a')
 
 private theorem folded {α β : Type} {f : β → α → β} {p : β → Prop} (h : ∀ x b, p b → p (f b x)) : ∀ (xs : List α) b, p b → p (xs.foldl f b)
@@ -1000,16 +1022,33 @@ theorem carry (l : c.Law A B rel P) : ∀ js qs xs {st st' e e'}, rel st e e' �
     obtain ⟨s,o1,o2⟩ := Option.bind_eq_some_iff.mp o
     exact l.carry js qs xs.tail (l.both h o1 (l.words (Nat.mod_lt _ (by decide)))) o2
 
+theorem turns (l : c.Law A B rel P) {free js qs xs ys st st' e e'} (h : rel st e e') (o : c.turns free js qs st = some st')
+    (same : besides free xs = besides free ys) : rel st' (DAG.carry e js xs) (DAG.carry e' qs ys) := by
+  unfold Pairing.turns at o
+  split at o
+  · obtain ⟨s,o1,o2⟩ := Option.bind_eq_some_iff.mp o
+    unfold DAG.carry
+    rw [show xs.tail = ys.tail from same]
+    exact l.carry _ _ _ (l.apart h o1 (l.words (Nat.mod_lt _ (by decide))) (l.words (Nat.mod_lt _ (by decide)))) o2
+  · cases o
+  · rw [show xs = ys from same]
+    exact l.carry _ _ _ h o
+
 end Pairing.Law
+
+private theorem besides_map (free : Bool) (f : Nat → Nat) (xs : List Nat) : besides free (xs.map f) = (besides free xs).map f := by
+  cases free
+  · rfl
+  · exact (List.map_tail).symm
 
 /-- Tails that do the same after the steps, or after a turn: `o` where it
     leaves the loop and `k` where the next one follows. -/
 private def Goes {σ : Type} (rel : σ → Kernel.Env → Kernel.Env → Prop) (fin : σ → Bool) (o o' k k' : Tail) :
-    Option (List Nat × List Nat) → Prop
+    Option (Bool × List Nat × List Nat) → Prop
   | none => ∀ st e e' s, fin st = true → rel st e e' → contents e = contents e' → k e s = k' e' s
-  | some (us,vs) => us.Nodup ∧ vs.Nodup ∧ us.length = vs.length ∧
-      (∀ e e' s, us.map e.word = vs.map e'.word → contents e = contents e' → k e s = k' e' s) ∧
-      ∀ e e' s, us.map e.word = vs.map e'.word → contents e = contents e' → o e s = o' e' s
+  | some (free,us,vs) => us.Nodup ∧ vs.Nodup ∧ us.length = vs.length ∧
+      (∀ e e' s, besides free (us.map e.word) = besides free (vs.map e'.word) → contents e = contents e' → k e s = k' e' s) ∧
+      ∀ e e' s, besides free (us.map e.word) = besides free (vs.map e'.word) → contents e = contents e' → o e s = o' e' s
 
 private theorem assign_arr : ∀ (js xs : List Nat) (e : Kernel.Env), (assign e js xs).arr = e.arr
   | [],_,_ | _::_,[],_ => rfl
@@ -1218,24 +1257,28 @@ theorem Grow.copies_ok {σ : Type} {c : Pairing σ} {A B : Kernel.Env → Nat �
       simp only [Bool.and_eq_true,decide_eq_true_eq,Option.any_eq_true] at ok
       obtain ⟨⟨⟨⟨hc,hx,nd,nd',len⟩,sc⟩,sx⟩,st',bo,cp,cq⟩ := ok
       obtain ⟨st1,o1,o2⟩ := Option.bind_eq_some_iff.mp bo
-      have env (m ys bs) (le : m ≤ A e h.count) : rel st' (fill (h.env e m ys) bs) (fill (h'.env e' m ys) bs) :=
-        l.fill _ _ (l.carry _ _ _ (l.both r o1 (l.count r sc le)) o2)
+      have env (m ys ys' bs) (le : m ≤ A e h.count) (w : besides _ ys = besides _ ys') :
+          rel st' (fill (h.env e m ys) bs) (fill (h'.env e' m ys') bs) :=
+        l.fill _ _ (l.turns (l.both r o1 (l.count r sc le)) o2 w)
+      have first := (besides_map _ (A e) h.xs).trans ((map_same (l.all r sx)).symm.trans
+        ((congrArg (List.map (B e')) hx).symm.trans (besides_map _ (B e') h'.xs).symm))
       simp only [Grow.run,Head.evalB]
-      rw [hc,← l.has r sc,hx,map_same (l.all r sx),eq]
+      rw [hc,← l.has r sc,eq]
       generalize A e h.count = n at env
-      suffices ∀ r ys bs s, r ≤ n → _ = _ from this n _ _ s (Nat.le_refl _)
+      suffices ∀ (r : Nat) (ys ys' bs : List Nat) (s : Own), r ≤ n → besides _ ys = besides _ ys' →
+          grow _ _ n r ys bs s = grow _ _ n r ys' bs s from this n _ _ _ s (Nat.le_refl _) first
       intro r
       induction r with
-      | zero => intro ys bs s _; exact ihq _ _ _ _ _ _ _ _ _ _ _ _ cq (env n ys bs (Nat.le_refl _)) rfl go
+      | zero => intro ys ys' bs s _ w; exact ihq _ _ _ _ _ _ _ _ _ _ _ _ cq (env n ys ys' bs (Nat.le_refl _) w) rfl go
       | succ r ih =>
-        intro ys bs s le
-        refine ihp _ _ _ _ _ _ _ _ _ _ _ _ cp (env _ ys bs (Nat.sub_le _ _)) rfl ⟨nd,nd',len,fun e e' s w same => ?_,fun e e' s w same => ?_⟩
+        intro ys ys' bs s le w
+        refine ihp _ _ _ _ _ _ _ _ _ _ _ _ cp (env _ ys ys' bs (Nat.sub_le _ _) w) rfl ⟨nd,nd',len,fun e e' s w same => ?_,fun e e' s w same => ?_⟩
         · show grow _ _ n r _ _ s = grow _ _ n r _ _ s
-          rw [w,same]
-          exact ih _ _ s (by omega)
+          rw [same]
+          exact ih _ _ _ s (by omega) w
         · dsimp only
-          rw [w,same]
-          exact ihq _ _ _ _ _ _ _ _ _ _ _ _ cq (env _ _ _ (Nat.sub_le _ _)) rfl go
+          rw [same]
+          exact ihq _ _ _ _ _ _ _ _ _ _ _ _ cq (env _ _ _ _ (Nat.sub_le _ _) w) rfl go
     · cases ok
   | built _ _ p f out q ihp ihq =>
     intro b turn st o o' k k' e e' s h r eq go
@@ -1268,19 +1311,20 @@ theorem Grow.copies_ok {σ : Type} {c : Pairing σ} {A B : Kernel.Env → Nat �
     intro b turn st o o' k k' e e' s h r eq go
     unfold copies at h
     split at h
-    · rename_i qs _ _ _
+    · rename_i qs zs free _ _
       dsimp only at h
       have known := fun zs => l.wants ys zs r
       generalize now : c.wants ys _ _ = st at h
       have r : rel st e e' := by rw [← now]; exact known _
       clear known
       simp only [Bool.and_eq_true,decide_eq_true_eq] at h
-      obtain ⟨⟨rfl,rfl,rfl,len⟩,has⟩ := h
+      obtain ⟨⟨to,rfl,rfl,len,len'⟩,has⟩ := h
       obtain ⟨nd,nd',same,go,past⟩ := go
       simp only [Grow.run]
-      have words : js.map (assign e js (ys.map (A e))).word = qs.map (assign e' qs ((ys.map (c.at_ st)).map (B e'))).word := by
-        rw [map_same (l.all r has),map_assign nd (by simpa using len.symm),map_assign nd' (by simp; omega)]
-      have bytes : contents (assign e js (ys.map (A e))) = contents (assign e' qs ((ys.map (c.at_ st)).map (B e'))) := by
+      have words : besides free (js.map (assign e js (ys.map (A e))).word) = besides free (qs.map (assign e' qs (zs.map (B e'))).word) := by
+        rw [map_assign nd (by simpa using len.symm),map_assign nd' (by simpa using len'.symm),besides_map,besides_map,to]
+        exact (map_same (l.all r has)).symm
+      have bytes : contents (assign e js (ys.map (A e))) = contents (assign e' qs (zs.map (B e'))) := by
         rw [contents,contents,assign_arr,assign_arr]; exact eq
       first
         | exact go _ _ s words bytes
@@ -1308,6 +1352,10 @@ theorem Match.law {ga gb : Nodes} {m : Match} {cd : TxCall} (ha : CtxOk ga m.a) 
     obtain ⟨eq,bound⟩ := of_cond (show cond (Nat.beq q (m.at_ j)) (m.both st (W-1) j) none = some st' from o)
     cases beq_iff.mp eq
     exact both_ok ha hb hn hn' h bound (within_word.mpr lt)
+  apart {st st' _ _ j q _ b} h o lt _ := by
+    obtain ⟨eq,bound⟩ := of_cond (show cond (Nat.beq q (m.at_ j)) (m.apart st (W-1) j) none = some st' from o)
+    cases beq_iff.mp eq
+    exact both_apart ha hn hn' h bound (within_word.mpr lt) b
   fill a a' h := h.move (fun x _ => fill_value wa cd _ a x) fun x _ => fill_value wb cd _ a' x
 
 section run
