@@ -1082,6 +1082,19 @@ would unfold the turn on both sides and follow both ways of each `if` to its end
 twenty `if`s one after the other are 2^20 ways
 ([a test](../../Test/Tx/Turns.lean)).
 
+**What the slots of the head hold.** The checker takes a state for the head, and
+[Generate](Generate.lean) has to find it. A slot can hold each word of the loop
+that starts as what it holds, so ten words that start as zero have 3,628,800
+orders. `headed` does not list them. A slot with more than one choice stays open
+and has a tag that no rule can compute from. Where the turn does not lead on, the
+error says which open slots the instruction, the join or the word of a return
+there would take, and only those get a name. With none among them the names
+before were wrong, whatever the open ones are. The end of a turn says what each
+word comes round as and leaves the choices that fit. Only what gives no such
+reason is tried in turn, up to `Heads.limit` states. The checker sees the state
+alone and not how it was found
+([zeros](../../../tests/ticks/zeros/README.md)).
+
 A turn may call, create or use ecrecover, see
 [the return buffer](#the-return-buffer-where-paths-meet).
 
