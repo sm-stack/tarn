@@ -381,7 +381,8 @@ after it (`fused`, `tidied`, regions, blocks) starts from `asked`. The proof is
 `asked_same`. `Tables.pairs` follows both tables, keeps what the comparisons
 before a place say of the selector and refuses a place without a method unless
 they rule out each method of the source. A comparison with any number is sound,
-so nothing rests on the order of the selectors. It gives the pairs of arms that
+so nothing rests on the order of the selectors. That with 0 is an `iszero` of the
+selector, in both tables ([tests/hybrid/zero](../../../tests/hybrid/zero/formal/Main.lean)). It gives the pairs of arms that
 must be alike, and `same` checks one pair: the arm of `asked` is that of
 `read` with its nodes moved, each node the same over the nodes moved. Large
 arms have a declaration each.

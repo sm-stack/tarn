@@ -100,12 +100,10 @@ Of the 39 calls Tarn is the lowest on 38 and loses on one.
   items of the recipients are written again for each call.
 - `name` costs 110 gas more. It stands last of the eight methods of the table, and a
   call pays 22 gas for each one before its own.
-- That order is the order of the source, and a known gap of the compiler. The build
-  says `[dispatch] in the order of the source: a test of the table compares
-  otherwise`, and makes no binary search. The selector of
-  `fulfillBasicOrder_efficient_6GL6yc` is `0x00000000`, so its test is one for zero,
-  and `asksFor` in `Tx/Asking.lean` knows only a comparison with a number. So the
-  place in the list decides what each method pays before it starts, `name` included.
+- That order is the order of the source. The build weighs a search by halves of the
+  selectors against it: three forks save 22 gas a call in the mean of the eight
+  methods, and at 200 runs their bytes cost more than that. So the place in the list
+  decides what each method pays before it starts, `name` included.
 - The runtime is more than twice that of the same methods from solc, and 6,921 bytes
   below the limit of EIP-170. The one body behind both names of `fulfillBasicOrder` is
   in it twice, and Tarn is built for gas (`opt = "gas"`, 200 runs).

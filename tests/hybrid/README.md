@@ -39,6 +39,19 @@ them goes several ways: an `if` with a return, and a loop with a `break` and an
 [Negative.lean](last/formal/Negative.lean) turns the ways of that method around
 and leaves the method out.
 
+[zero](zero/formal/Main.lean) has eleven methods, one with the selector `0x00000000`,
+with a `receive` and a `fallback`. The reader has a comparison with 0 as an
+`iszero`, and so has the table that is searched by halves. The fallback asks of a
+word from storage whether it is 0, which is no test of the table.
+Its [Negative.lean](zero/formal/Negative.lean) lets the test ask of the size of the
+calldata, of the value and of the node before the selector, turns its ways around
+and leaves the method out.
+
+[zero/split](zero/split/formal/Main.lean) is a smaller contract with that selector over a
+limit made up in the Makefile. It is built and proved twice: with the method first in
+the table, where it stays in the router, and inside the table, where it leaves for the
+facet.
+
 `make check` runs each method once in revm, `receive`, and selectors next to
 those of the table, with a handler and without
 ([test](../../evmrun/tests/hybrid.rs)). There the model that the build chooses

@@ -85,7 +85,7 @@ private def opened (a : Entry) (g : Tarn.Graph) (first : Bool) (methods : Nat) :
     let (x,y,z) ← select lines out
     unless x == i && z+1 == out do throw "receive is another choice"
     pure (some (i,y,(marked r).1),y+1,z,p)
-  let some (.op _ [k,_]) := (test? p).bind (nodes[·]?) | throw "a test of the table compares nothing"
+  let some (.op _ (k::_)) := (test? p).bind (nodes[·]?) | throw "a test of the table compares nothing"
   let (rows,from_,stop,q) ← rowsOf nodes lines methods start last (closed methods p)
   return {door, rows := rows.toArray, miss := ⟨0,from_,stop,q⟩, start, key := k}
 

@@ -1,0 +1,11 @@
+kind = "tx"
+name = "split"
+entry = "Split.dispatch"
+constructor = "Split.create"
+immutables = 1
+
+# `mix` is called least, so it leaves for the facet.
+[weights]
+wycpnbqcyf = 2
+mix = 1
+fold = 3

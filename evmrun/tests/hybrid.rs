@@ -2,9 +2,9 @@
 //! for first and those found by halves, `receive`, and selectors beside those
 //! of the table, which go to the fallback. Then what the build's model of a table
 //! says of each method, beside the run. Run by `make -C tests/hybrid check`.
-use evmrun::{frames::instructions, keccak, load_code, World, TARGET};
-use revm::context::result::ExecutionResult;
-use revm::primitives::{address, Address, U256};
+use evmrun::{frames::instructions, init_code, keccak, load_code, World, TARGET};
+use revm::context::result::{ExecutionResult, Output};
+use revm::primitives::{address, Address, TxKind, U256};
 
 const ANN: Address = address!("f39fd6e51aad88f6f4ce6ab8827279cfffb92266");
 const BOB: Address = address!("70997970c51812dc3a010c7d01b50e0d17dc79c8");
@@ -312,5 +312,105 @@ fn a_last_method_of_several_ways_is_found_by_halves() {
 
         // Assert
         assert_eq!(got, answer, "{selector:08x} {args:?}");
+    }
+}
+
+const ZERO: [&str; 11] = [
+    "base()", "setBase(uint256)", "note(uint256)", "put(uint256,uint256)", "twice(uint256)", "wycpnbqcyf()", "paid()",
+    "either(uint256)", "clear(uint256)", "less(uint256,uint256)", "same(uint256)",
+];
+
+#[test]
+#[ignore = "requires the generated witness, run make -C tests/hybrid check"]
+fn the_selector_0_is_a_method_like_any_other() {
+    // Arrange
+    let mut world = World::new(&load_code("../tests/hybrid/zero/formal/Witness.hex"));
+    world.fund(ANN, n(1000));
+    let known = ZERO.map(selector);
+    assert_eq!(known[5], 0);
+    let one = |x: u64| Ok(words(&[n(x)]));
+    let empty = || Ok(vec![]);
+    let no_base = || Err(keccak(b"NoBase()")[..4].to_vec());
+    // With a base of 0 the fallback reverts, and with 70 it answers that.
+    let mut calls = vec![
+        (0, vec![1, 0, 0, 0], no_base()),
+        (0, vec![0, 0, 0], no_base()),
+        (0, encode(0, &[]), one(1)),
+        (0, encode(known[1], &[n(70)]), empty()),
+        (0, encode(known[0], &[]), one(70)),
+        (0, encode(known[3], &[n(3), n(8)]), empty()),
+        (0, encode(known[2], &[n(3)]), one(8)),
+        (0, encode(known[7], &[n(3)]), one(3)),
+        (0, encode(known[8], &[n(3)]), empty()),
+        (0, encode(known[7], &[n(3)]), one(70)),
+        (0, encode(known[4], &[n(21)]), one(42)),
+        (0, encode(known[9], &[n(9), n(4)]), one(5)),
+        (0, encode(known[10], &[n(6)]), one(6)),
+        // Empty calldata is `receive`, though its first word is 0 as well.
+        (5, vec![], empty()),
+        (0, encode(known[6], &[]), one(5)),
+        // Fewer than four bytes of 0 are no selector.
+        (0, vec![0], one(70)),
+        (0, vec![0, 0, 0], one(70)),
+        (0, encode(0, &[n(1)]), one(71)),
+        (1, encode(0, &[]), Err(vec![])),
+        (0, encode(known[0], &[]), one(71)),
+    ];
+    let near = known.iter().flat_map(|&s| [s.wrapping_sub(1), s.wrapping_add(1), s ^ 1 << 31]);
+    calls.extend(near.filter(|s| !known.contains(s)).map(|s| (0, encode(s, &[n(1); 3]), one(71))));
+    for (value, data, answer) in calls {
+        // Act
+        let got = send(&mut world, ANN, value, &data);
+
+        // Assert
+        assert_eq!(got, answer, "{data:02x?} with {value}");
+    }
+}
+
+/// The router of the split build in `dir` with 7 as its immutable word, and what
+/// it answers to `data`. The facet comes first, since the constructor looks for it.
+fn split(dir: &str) -> impl FnMut(u64, &[u8]) -> Result<Vec<u8>, Vec<u8>> {
+    let out = |file: &str| load_code(&format!("../tests/hybrid/{dir}/out/{file}"));
+    let mut world = World::new(&[]);
+    world.fund(ANN, n(1000));
+    world.create(&[0; 32], &init_code(&out("Facet0.hex"))).unwrap();
+    let init = [out("Creation.hex"), words(&[n(7)])].concat();
+    let ExecutionResult::Success { output: Output::Create(_, Some(at)), .. } =
+        world.transact_to(TxKind::Create, ANN, U256::ZERO, &init).0 else { panic!("no router in {dir}") };
+    move |value, data| match world.transact_to(TxKind::Call(at), ANN, n(value), data).0 {
+        ExecutionResult::Success { output, .. } => Ok(output.data().to_vec()),
+        ExecutionResult::Revert { output, .. } => Err(output.to_vec()),
+        ExecutionResult::Halt { reason, .. } => panic!("{data:02x?}: {reason:?}"),
+    }
+}
+
+#[test]
+#[ignore = "requires the generated witness, run make -C tests/hybrid check"]
+fn a_router_and_its_facet_have_the_selector_0() {
+    for dir in ["zero/split", "out/inside"] {
+        // Arrange
+        let mut call = split(dir);
+        let known = ["wycpnbqcyf()", "mix(uint256,uint256)", "fold(uint256)"].map(selector);
+        assert_eq!(known[0], 0);
+        let folded = (0..4).fold(5, |out, i| out * 5 + i);
+        for (value, data, answer) in [
+            (0, encode(0, &[]), Ok(words(&[n((7 * 7 + 7) * 7 * 7)]))),
+            (0, encode(0, &[n(1)]), Ok(words(&[n((7 * 7 + 7) * 7 * 7)]))),
+            (0, encode(known[1], &[n(2), n(3)]), Ok(words(&[n((17 * 17 - 2) / 3)]))),
+            (0, encode(known[2], &[n(5)]), Ok(words(&[n(folded)]))),
+            // Too few bytes for a selector, value, and selectors of no method.
+            (0, vec![], Err(vec![])),
+            (0, vec![0; 3], Err(vec![])),
+            (1, encode(0, &[]), Err(vec![])),
+            (0, encode(1, &[n(1); 2]), Err(vec![])),
+            (0, encode(1 << 31, &[n(1); 2]), Err(vec![])),
+            (0, encode(known[1] + 1, &[n(1); 2]), Err(vec![])),
+        ] {
+            // Act
+            let got = call(value, &data);
+
+            // Assert
+            assert_eq!(got, answer, "{dir}: {data:02x?} with {value}");
+        }
     }
 }
