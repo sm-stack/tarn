@@ -316,7 +316,8 @@ The default runtime is `out/Witness.hex`.
    A source that uses `Tarn.Tx.Std` also reads those of its modules that it
    calls. A source that compares two `Address` also uses the `DecidableEq` of
    `Schema`, and one with `+`, `-`, `*`, `/` or `%` the `May` operators of
-   `Surface/Checked`. With signed words also read `Signed`: the casts, `ofInt`,
+   `Surface/Checked`. One that indexes an array in memory uses `Checked.get` and
+   `Checked.set` there. With signed words also read `Signed`: the casts, `ofInt`,
    `neg` and the field of a storage word. A theorem about a router and its
    facets (`RunsBundle`) also reads `Bundle`: the closed DELEGATECALL, and
    `TxCall.Padded`, what it assumes of the calldata. For ecrecover also read

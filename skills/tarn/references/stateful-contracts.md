@@ -81,6 +81,7 @@ tx_constructor create := construct
 - **Storage**: `Bank.total.get`, `.set x`, `Bank.credit.get who`, `Bank.credit.set who x`. `Bank.total.field` is a `Field` to pass to a function, with `.add n`, `.sub n`, `.update f`.
 - **Structs**: `Till.accounts.credit.get who` for one field, `let a ← Till.accounts.at who` with `Account.credit.getAt a` and `.setAt a x` for several.
 - **Fixed arrays**: `Vector T n` in `storage!`, with `.get i` and `.set i x`, `Panic(0x32)` past the end. Elements of 16 bytes or less, nested arrays and arrays whose length changes are refused.
+- **Arrays in memory**: `let mut t : Array U256 := #[]`, one loop whose turns end with `t := t.push x`, then `Checked.get t i` and `t ← Checked.set t i x` (`Panic(0x32)` past the end). Hash, log, send or return it as `t.toList.map (·.val)`. One at a time. Before its last use a turn may read storage, calldata and a word of a reply, hash, log and call, but not write storage, let paths meet or write a list of words.
 - **Calls**: declare them, then bind the answer. A call that fails reverts with the bytes that came back:
 
   ```lean
