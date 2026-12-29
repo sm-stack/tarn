@@ -2,7 +2,7 @@ Licence of benchmarks/solady
 
 SPDX-License-Identifier: MIT
 
-The Lean under */formal/ is a port of four libraries of Solady, and all files
+The Lean under */formal/ is a port of seven libraries of Solady, and all files
 of this directory that the repository tracks are under the licence of the
 original. The Solidity is fetched by `make fetch` and not tracked.
 
@@ -38,4 +38,5 @@ What the original credits in the functions ported here:
 - FixedPointMathLib: Solmate, from which it is modified
 - LibBit: Sean Eron Anderson's Bit Twiddling Hacks
 - MerkleProofLib: Solmate and OpenZeppelin
+- ECDSA: Solmate and OpenZeppelin
 - DateTimeLib: BokkyPooBah's DateTime Library, and Howard Hinnant's algorithms
