@@ -1,0 +1,8 @@
+# Tarn writes into out/, so Foundry has directories of its own.
+[profile.default]
+src = "out"
+test = "test"
+out = "forge-out"
+cache_path = "forge-cache"
+libs = []
+evm_version = "osaka"

@@ -38,6 +38,8 @@
 # check-solady  the builds and the proofs of the seven contracts of
 #         benchmarks/solady, about nine minutes. Not part of check: CI has a job of
 #         its own for it.
+# check-desk  the build and the proofs of tests/desk, a contract too large for one
+#         code, some two hours and a half. No CI job runs it.
 # check-tx-gas  the comparison at the end of check-tx alone. Every stateful
 #         project has to be built.
 # check-queue  check without running the Rust tests: it only builds them.
@@ -73,7 +75,7 @@ TX_TESTS := tests/tx tests/erc20 tests/phaseb tests/vault tests/batch tests/erc7
 # What a large table costs to check. It takes no rule that the others do not,
 # so `check` alone runs it.
 WIDE     := tests/wide
-TESTS    := $(filter-out tests/fixtures $(WIDE) $(TX_TESTS),$(patsubst %/Makefile,%,$(wildcard tests/*/Makefile))) $(TX_TESTS)
+TESTS    := $(filter-out tests/fixtures tests/desk $(WIDE) $(TX_TESTS),$(patsubst %/Makefile,%,$(wildcard tests/*/Makefile))) $(TX_TESTS)
 # The one benchmark that `check` builds and proves.
 BENCHES  := benchmarks/erc20
 ALL      := $(TESTS) $(WIDE) $(EXAMPLES) $(BENCHES)
@@ -115,7 +117,7 @@ export LEAN_NUM_THREADS ?= 2
 
 .PHONY: test-units test-project test-project-a test-project-b test-programs prepare-queue check-queue check-shard-tx-a check-shard-tx-b \
   check-shard-stateless check-shard-fixtures check-shards list-shards check-tx-gas check-morpho-code check-morpho-proof check-safe \
-  check-univ3-code check-univ3-proof check-solady
+  check-univ3-code check-univ3-proof check-solady check-desk
 .PHONY: build test check-tx check-smoke check-abi check-tutorial check-bridge check-ethlib check-ethlib-glamsterdam check-ethlib-shared check-ethlib-mutants check-ethlib-morpho check-ethlib-morpho-glamsterdam check-morpho check-univ3 lean opcodes prepare rules check rerun $(addprefix check@,$(ALL) $(GOALS)) $(addprefix rerun@,$(ALL))
 
 build:
@@ -308,6 +310,9 @@ check-morpho-proof:
 
 check-safe: build lean
 	$(MAKE) -C benchmarks/safe check
+
+check-desk: build lean
+	$(MAKE) -C tests/desk check
 
 check-univ3: build lean
 	$(MAKE) -C benchmarks/uniswap-v3 check
