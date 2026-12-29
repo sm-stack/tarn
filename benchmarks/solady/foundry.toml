@@ -16,6 +16,10 @@ fs_permissions = [
   { access = "read", path = "ecdsa/out" },
   { access = "read", path = "hash/out" },
   { access = "read", path = "sort/out" },
+  { access = "read", path = "ownable/out" },
+  { access = "read", path = "ownable-roles/out" },
+  { access = "read", path = "erc20/out" },
+  { access = "read", path = "weth/out" },
 ]
 # The EVM that Tarn's model describes.
 evm_version = "osaka"
