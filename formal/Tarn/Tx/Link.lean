@@ -836,6 +836,15 @@ theorem word_eq (a b : Word256 d) : (a = b) = (a.val = b.val) := propext (Word25
 theorem word_ne (a b : Word256 d) : (a ≠ b) = (a.val ≠ b.val) := congrArg Not (word_eq a b)
 theorem word_beq (a b : Word256 d) : (a == b) = decide (a.val = b.val) := rfl
 theorem word_bne (a b : Word256 d) : (a != b) = !decide (a.val = b.val) := rfl
+-- The operators of a word as a number with its bound, which every place for a
+-- word takes. A literal operand stays a word, and no number modulo 2^256.
+theorem word_and (a b : Word256 d) : a &&& b = ⟨wand a.val b.val,(a &&& b).bound⟩ := rfl
+theorem word_or (a b : Word256 d) : a ||| b = ⟨wor a.val b.val,(a ||| b).bound⟩ := rfl
+theorem word_xor (a b : Word256 d) : a ^^^ b = ⟨wxor a.val b.val,(a ^^^ b).bound⟩ := rfl
+theorem word_shl (a b : Word256 d) : a <<< b = ⟨wshl b.val a.val,(a <<< b).bound⟩ := rfl
+theorem word_shr (a b : Word256 d) : a >>> b = ⟨wshr b.val a.val,(a >>> b).bound⟩ := rfl
+theorem word_shl_nat (a : Word256 d) (n : Nat) : a <<< n = a <<< (Word256.ofNat n : Word256 d) := rfl
+theorem word_shr_nat (a : Word256 d) (n : Nat) : a >>> n = a >>> (Word256.ofNat n : Word256 d) := rfl
 private theorem addressEq (a b : Address) : (a = b) ↔ (a.val = b.val) := by cases a; cases b; simp
 theorem addr_lt (a b : Address) : (a < b) = (a.val < b.val) := rfl
 theorem addr_le (a b : Address) : (a ≤ b) = (a.val ≤ b.val) := rfl

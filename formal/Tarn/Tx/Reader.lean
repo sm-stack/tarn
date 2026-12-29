@@ -3062,6 +3062,7 @@ def specializeTx (name : Name) (decls rulesABI : Array Name) (methods : Array (N
         ``Link.may_viewed,``Link.may_asked,``Link.may_bind,``Link.may_pure,``Link.may_throw,``Link.may_split,
         ``Link.add_checked,``Link.sub_checked,``Link.mul_checked,``Link.div_checked,``Link.mod_checked,
         ``Link.word_lt,``Link.word_le,``Link.word_eq,``Link.word_ne,``Link.word_beq,``Link.word_bne,
+        ``Link.word_and,``Link.word_or,``Link.word_xor,``Link.word_shl,``Link.word_shr,``Link.word_shl_nat,``Link.word_shr_nat,
         ``Link.bool_eq,``Link.bool_ne,``Link.bool_lt,``Link.bool_le,``Link.bool_not,``Link.bool_and,``Link.bool_or,
         ``Link.flag_neg,``Link.flag_both,``Link.flag_either,``Link.word_ite,``Link.int_ite,``Link.addr_ite,``Link.flag_ite,``Link.flag_if,
         ``Link.flag_beq,``Link.flag_bne,``Link.flag_held,

@@ -25,6 +25,7 @@ import Test.SurfaceSafetyTest
 import Test.SwarTest
 import Test.TxTest
 import Test.Tx.Arms
+import Test.Tx.Bits
 import Test.Tx.Buffer
 import Test.Tx.Bundle
 import Test.Tx.Split
