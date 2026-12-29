@@ -380,6 +380,13 @@ must be alike, and `same` checks one pair: the arm of `asked` is that of
 `read` with its nodes moved, each node the same over the nodes moved. Large
 arms have a declaration each.
 
+The last method of a table without a fallback has no `method` mark in `read`
+where it goes two ways, by an `if` or in a loop with a `break`: its ways have the
+marks. In `asked` it has one, as every other arm, and so its block is one more to
+name in a list after `states`. [Order](../../Test/Tx/Order.lean) puts such tables
+in other orders, and [tests/hybrid/last](../../../tests/hybrid/last/formal/Main.lean)
+is one that is proved and run.
+
 A `fallback` stands once. The table is a `branch` whose ways without a method
 are a `pass`, with the fallback after it. For the blocks `Entry.opened` gives
 each such way the fallback, over the same nodes, and the ways lead to one block

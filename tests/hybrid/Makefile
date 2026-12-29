@@ -1,13 +1,13 @@
-# check   the layout lock, the builds, the theorems, both Negative, and every
+# check   the layout lock, the builds, the theorems, each Negative, and every
 #         method, `receive` and selectors of no method in revm.
-# audit   check, then `tarn audit` of both runtimes.
+# audit   check, then `tarn audit` of the three runtimes.
 RUNS ?= 2000
 TARN := ../../target/release/tarn
 
 # The table of ends is searched by halves too, or it shows nothing.
-.PHONY: check layout regen ends audit
+.PHONY: check layout regen ends last audit
 
-check: regen ends
+check: regen ends last
 	cd formal && lake build +Negative
 	cd ../.. && cargo test --offline --release -p evmrun --test hybrid -- --ignored
 
@@ -25,7 +25,14 @@ ends:
 	grep -q 'fork' ends/formal/Witness.lean
 	cd ends/formal && lake build +Negative
 
+# The same of a table whose last method goes several ways.
+last:
+	cd last && ../$(TARN) build
+	grep -q 'fork' last/formal/Witness.lean
+	cd last/formal && lake build +Negative
+
 audit: check
 	$(TARN) audit --summary
 	$(TARN) audit
 	cd ends && ../$(TARN) audit
+	cd last && ../$(TARN) audit
