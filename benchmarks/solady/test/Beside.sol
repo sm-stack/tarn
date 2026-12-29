@@ -7,6 +7,8 @@ interface Vm {
     function toString(uint256 value) external pure returns (string memory);
     function toString(int256 value) external pure returns (string memory);
     function etch(address target, bytes calldata code) external;
+    function sign(uint256 key, bytes32 digest) external pure returns (uint8 v, bytes32 r, bytes32 s);
+    function addr(uint256 key) external pure returns (address);
 }
 
 /// The proved bytes of one library beside four builds of the original: each
@@ -19,6 +21,10 @@ abstract contract Beside {
     address constant TARN = address(0x7A);
     address constant NOTHING = address(0x01618);
     uint256 constant MAX = type(uint256).max;
+
+    /// The builds that are compared start here. The two without the IR come first,
+    /// and leave out what solc has no stack for.
+    uint256 internal first;
 
     /// Forge prints it as a line of a log.
     event log(string line);
@@ -53,7 +59,7 @@ abstract contract Beside {
 
     function sameCall(string memory name, bytes memory input) internal view returns (bool ok, bytes memory out) {
         (ok, out) = TARN.staticcall(input);
-        for (uint256 i = 0; i < 4; i++) {
+        for (uint256 i = first; i < 4; i++) {
             (bool returned, bytes memory wanted) = original(i).staticcall(input);
             require(ok == returned, string.concat(name, ": one of them reverts"));
             require(keccak256(out) == keccak256(wanted), string.concat(name, ": another answer"));
@@ -114,7 +120,10 @@ abstract contract Beside {
         uint256 ours = spent(TARN, input) - none;
         string memory line = string.concat("| ", name, " | ", vm.toString(ours));
         uint256 least = MAX;
-        for (uint256 i = 0; i < 4; i++) {
+        for (uint256 i = 0; i < first; i++) {
+            line = string.concat(line, " | none");
+        }
+        for (uint256 i = first; i < 4; i++) {
             uint256 used = spent(original(i), input) - none;
             if (used < least) least = used;
             line = string.concat(line, " | ", vm.toString(used));

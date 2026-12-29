@@ -1,7 +1,8 @@
-# Four libraries of Solady beside the original
+# Seven libraries of Solady beside the original
 
-`FixedPointMathLib`, `LibBit`, `MerkleProofLib` and `DateTimeLib` of
-[Solady](https://github.com/Vectorized/solady) in Lean, as four contracts. Each
+`FixedPointMathLib`, `LibBit`, `MerkleProofLib`, `DateTimeLib`, `ECDSA`,
+`EfficientHashLib` and `LibSort` of
+[Solady](https://github.com/Vectorized/solady) in Lean, as seven contracts. Each
 function of the original's library is one external method, and a Solidity
 contract with the same methods over the original's libraries stands beside it.
 The licence is MIT, that of the original: see [LICENSE](LICENSE).
@@ -14,10 +15,23 @@ The original is pinned at `213c210e269b143b8e5728ac823aa71dbad2719d`.
 | [bit](bit/formal/Main.lean) | `fls`, `clz`, `ffs`, `popCount`, `countZeroBytes`, `isPo2`, `reverseBits`, `reverseBytes`, `commonBitPrefix`, `commonNibblePrefix`, `commonBytePrefix` | [Spec.lean](bit/formal/Spec.lean): six of the eleven |
 | [merkle](merkle/formal/Main.lean) | `verify`, `verifyCalldata` | [Spec.lean](merkle/formal/Spec.lean): both |
 | [date-time](date-time/formal/Main.lean) | `dateToEpochDay`, `epochDayToDate`, `dateToTimestamp`, `timestampToDate`, `isLeapYear`, `daysInMonth`, `weekday`, `isSupportedDate` | [Spec.lean](date-time/formal/Spec.lean): both round trips and the last four |
+| [ecdsa](ecdsa/formal/Main.lean) | `recover` and `tryRecover` in four forms each, `toEthSignedMessageHash` of a word and of bytes, `canonicalHash` in four forms | [Spec.lean](ecdsa/formal/Spec.lean): all 14 |
+| [hash](hash/formal/Main.lean) | `hash` of 1 to 14 words and of `bytes32[]`, `eq` both ways, `hash` and `hashCalldata` of bytes and of a part of them | [Spec.lean](hash/formal/Spec.lean): all 23 |
+| [sort](sort/formal/Main.lean) | `isSorted`, `isSortedAndUniquified`, `searchSorted`, `inSorted`, `reverse`, `uniquifySorted`, `difference`, `intersection`, `union` | [Spec.lean](sort/formal/Spec.lean): all nine |
 
 `rpow` is in FixedPointMathLib in the original too, not in LibBit. The other
-functions of the four libraries, such as `cbrt`, `log2` or those of `bytes` in
-memory, are not here.
+functions of these libraries, such as `cbrt`, `log2` or those of `bytes` in
+memory, are not here. Of the last three these are left out:
+
+- `ECDSA`: `emptySignature`, which makes an argument for a call inside of
+  Solidity.
+- `EfficientHashLib`: `malloc`, `set` and `free`, which are about the memory of
+  a caller in Solidity, and `sha2`. The overloads of `uint256` are the same
+  functions as those of `bytes32`.
+- `LibSort`: `sort` and what else changes or groups an array (`insertionSort`,
+  `groupSum`, `hasDuplicate`, `copy`, `clean`), since a loop of Tarn carries no
+  array that it writes in place, and the overloads of `int256[]`, `address[]`
+  and `bytes32[]`.
 
 ## Four builds of the original
 
@@ -27,6 +41,10 @@ memory, are not here.
 | osaka | solc 0.8.36 without the IR, for Osaka: its profile `post_osaka` | `src/utils/clz` where there is one |
 | ir | solc 0.8.34 via IR, for Osaka | `src/utils` |
 | ir-clz | solc 0.8.34 via IR, for Osaka | `src/utils/clz` where there is one |
+
+Without the IR solc finds the stack too deep for `hash` of 13 and of 14 words,
+so upstream and osaka are without these two, in the tables of gas and in their
+size.
 
 All have 1,000 optimizer runs, as Solady sets, and so does Tarn. None has
 metadata. The libraries of `src/utils/clz` use CLZ (EIP-7939) as the Lean does,
@@ -44,11 +62,16 @@ which is the order of a table and says nothing of the function: the same calls,
 less the gas up to and with the jump to the method (`make entry`). The lowest
 there is of the build with the least gas in that column.
 
-Of the 31 methods Tarn is lower in every row of 25 as called, and of 29 with the
-method alone. That is 44 and 48 of 59 rows. Four rows have the same gas as the
-one above them, since the call takes the same path: `sqrt` of 256 bits, `expWad`
-and `lnWad` below 1 and `rpow` with exponent 1. The rows Tarn loses are in the
-tables and [below](#where-tarn-loses).
+Of the 31 methods of the first four contracts Tarn is lower in every row of 25
+as called, and of 29 with the method alone. That is 44 and 48 of 59 rows. Four
+of these have the same gas as the one above them, since the call takes the same
+path: `sqrt` of 256 bits, `expWad` and `lnWad` below 1 and `rpow` with exponent
+1.
+
+Of the 46 methods of the last three it is lower in every row of 43 as called,
+and of all with the method alone: 99 and all of 103 rows. The tables leave out 11
+of these, LibSort with 2 elements and one more with none. The rows Tarn loses are
+in the tables and [below](#where-tarn-loses).
 
 ### FixedPointMathLib
 
@@ -129,6 +152,118 @@ tables and [below](#where-tarn-loses).
 | weekday | **245** | 389 | 386 | 336 | 336 | -27.1% | **74** | 101 | -26.7% |
 | isSupportedDate | **358** | 574 | 568 | 408 | 408 | -12.3% | **168** | 258 | -34.9% |
 
+### ECDSA
+
+| Osaka | Tarn | upstream | osaka | ir | ir-clz | Against the lowest | Tarn, method alone | Lowest, method alone | Method alone |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| recover, 65 bytes | **3571** | 4063 | 4052 | 3830 | 3830 | -6.7% | **3523** | 3732 | -5.6% |
+| recover, 64 bytes | **3586** | 4064 | 4054 | 3834 | 3834 | -6.4% | **3538** | 3736 | -5.2% |
+| recover, 63 bytes, reverts | **305** | 752 | 744 | 598 | 598 | -48.9% | **257** | 500 | -48.6% |
+| recoverCalldata, 65 bytes | **3593** | 3927 | 3915 | 3901 | 3901 | -7.8% | **3523** | 3561 | -1.0% |
+| recoverCalldata, 64 bytes | **3608** | 3952 | 3941 | 3926 | 3926 | -8.0% | **3538** | 3586 | -1.3% |
+| recover of r and vs | **3392** | 3687 | 3678 | 3644 | 3644 | -6.9% | **3300** | 3370 | -2.0% |
+| recover of v, r and s | **3411** | 3715 | 3705 | 3676 | 3676 | -7.2% | **3297** | 3380 | -2.4% |
+| recover of v, r and s, no signer, reverts | **3408** | 3603 | 3593 | 3641 | 3641 | -5.1% | **3294** | 3345 | -1.5% |
+| tryRecover, 65 bytes | **3642** | 4055 | 4044 | 4072 | 4072 | -9.9% | **3506** | 3754 | -6.6% |
+| tryRecover, 64 bytes | **3657** | 4056 | 4046 | 4076 | 4076 | -9.6% | **3521** | 3758 | -6.3% |
+| tryRecover, 63 bytes | **391** | 837 | 830 | 849 | 849 | -52.8% | **255** | 531 | -51.9% |
+| tryRecoverCalldata, 65 bytes | **3664** | 3923 | 3911 | 3763 | 3763 | -2.6% | **3506** | 3577 | -1.9% |
+| tryRecoverCalldata, 64 bytes | **3679** | 3948 | 3937 | 3788 | 3788 | -2.8% | **3521** | 3602 | -2.2% |
+| tryRecover of r and vs | **3463** | 3642 | 3633 | 3498 | 3498 | -1.0% | **3283** | 3356 | -2.1% |
+| tryRecover of v, r and s | **3484** | 3760 | 3750 | 3486 | 3486 | -0.0% | **3282** | 3366 | -2.4% |
+| tryRecover of v, r and s, no signer | **3484** | 3760 | 3750 | 3486 | 3486 | -0.0% | **3282** | 3366 | -2.4% |
+| toEthSignedMessageHash of a word | 347 | 450 | 446 | 346 | 346 | +0.2% | **123** | 138 | -10.8% |
+| toEthSignedMessageHash, 5 bytes | **596** | 894 | 885 | 832 | 832 | -28.3% | **350** | 602 | -41.8% |
+| toEthSignedMessageHash, 50 bytes | **682** | 977 | 968 | 929 | 929 | -26.5% | **436** | 699 | -37.6% |
+| toEthSignedMessageHash, 500 bytes | **913** | 1210 | 1201 | 1176 | 1176 | -22.3% | **667** | 946 | -29.4% |
+| toEthSignedMessageHash, 5000 bytes | **2712** | 3018 | 3009 | 2998 | 2998 | -9.5% | **2466** | 2768 | -10.9% |
+| toEthSignedMessageHash, 50000 bytes | **24372** | 24712 | 24703 | 24706 | 24706 | -1.3% | **24126** | 24476 | -1.4% |
+| toEthSignedMessageHash, 500000 bytes | **665296** | 665916 | 665907 | 665924 | 665924 | -0.0% | **665050** | 665694 | -0.0% |
+| canonicalHash, 65 bytes | **672** | 913 | 904 | 686 | 686 | -2.0% | **404** | 610 | -33.7% |
+| canonicalHash, 65 bytes, the higher s | **685** | 940 | 931 | 719 | 719 | -4.7% | **417** | 643 | -35.1% |
+| canonicalHash, 64 bytes | **691** | 945 | 936 | 730 | 730 | -5.3% | **423** | 654 | -35.3% |
+| canonicalHash, 63 bytes | **598** | 972 | 963 | 752 | 752 | -20.4% | **330** | 676 | -51.1% |
+| canonicalHashCalldata, 65 bytes | **694** | 831 | 821 | 799 | 799 | -13.1% | **404** | 440 | -8.1% |
+| canonicalHashCalldata, 64 bytes | **713** | 869 | 859 | 849 | 849 | -16.0% | **423** | 490 | -13.6% |
+| canonicalHash of r and vs | 479 | 494 | 490 | 445 | 445 | +7.6% | **167** | 193 | -13.4% |
+| canonicalHash of v, r and s | 518 | 598 | 590 | 392 | 392 | +32.1% | **172** | 228 | -24.5% |
+| canonicalHash of v, r and s, the higher s | 527 | 629 | 621 | 433 | 433 | +21.7% | **181** | 269 | -32.7% |
+
+Most of `recover` is the call of the precompile, 3,000 gas for its work.
+
+### EfficientHashLib
+
+| Osaka | Tarn | upstream | osaka | ir | ir-clz | Against the lowest | Tarn, method alone | Lowest, method alone | Method alone |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| hash, 1 word | **194** | 393 | 390 | 638 | 638 | -50.2% | **92** | 122 | -24.5% |
+| hash, 2 words | **217** | 471 | 467 | 348 | 348 | -37.6% | **113** | 140 | -19.2% |
+| hash, 3 words | **237** | 538 | 533 | 653 | 653 | -55.5% | **134** | 181 | -25.9% |
+| hash, 4 words | **258** | 571 | 565 | 460 | 460 | -43.9% | **155** | 208 | -25.4% |
+| hash, 5 words | **281** | 600 | 594 | 333 | 333 | -15.6% | **176** | 235 | -25.1% |
+| hash, 6 words | **322** | 646 | 638 | 712 | 712 | -49.5% | **197** | 262 | -24.8% |
+| hash, 7 words | **343** | 696 | 688 | 585 | 585 | -41.3% | **218** | 289 | -24.5% |
+| hash, 8 words | **382** | 723 | 714 | 590 | 590 | -35.2% | **238** | 316 | -24.6% |
+| hash, 9 words | **386** | 795 | 785 | 529 | 529 | -27.0% | **260** | 343 | -24.1% |
+| hash, 10 words | **385** | 822 | 811 | 710 | 710 | -45.7% | **281** | 370 | -24.0% |
+| hash, 11 words | **446** | 871 | 859 | 627 | 627 | -28.8% | **301** | 397 | -24.1% |
+| hash, 12 words | **447** | 940 | 927 | 962 | 962 | -51.7% | **323** | 424 | -23.8% |
+| hash, 13 words | **448** | none | none | 571 | 571 | -21.5% | **344** | 451 | -23.7% |
+| hash, 14 words | **491** | none | none | 642 | 642 | -23.5% | **365** | 478 | -23.6% |
+| hash of bytes32[], 0 | **425** | 723 | 720 | 565 | 565 | -24.7% | **280** | 423 | -33.8% |
+| hash of bytes32[], 1 | **434** | 819 | 816 | 639 | 639 | -32.0% | **289** | 497 | -41.8% |
+| hash of bytes32[], 8 | **518** | 1491 | 1488 | 1157 | 1157 | -55.2% | **373** | 1015 | -63.2% |
+| hash of bytes32[], 32 | **808** | 3797 | 3794 | 2935 | 2935 | -72.4% | **663** | 2793 | -76.2% |
+| eq of a word and bytes | **366** | 831 | 825 | 866 | 866 | -55.6% | **263** | 460 | -42.8% |
+| eq of a word and bytes, another length | **366** | 837 | 831 | 872 | 872 | -55.9% | **263** | 466 | -43.5% |
+| eq of bytes and a word | **388** | 848 | 842 | 888 | 888 | -53.9% | **263** | 460 | -42.8% |
+| hash, 256 bytes | **473** | 883 | 878 | 915 | 915 | -46.1% | **347** | 553 | -37.2% |
+| hash, 256 bytes from 100 | **527** | 941 | 935 | 983 | 983 | -43.6% | **374** | 599 | -37.5% |
+| hash, 256 bytes from 300 | **417** | 911 | 905 | 953 | 953 | -53.9% | **264** | 569 | -53.6% |
+| hash, 256 bytes from 100 to 200 | **520** | 988 | 981 | 707 | 707 | -26.4% | **387** | 631 | -38.6% |
+| hash, 256 bytes from 100 to 300 | **535** | 994 | 987 | 713 | 713 | -24.9% | **402** | 637 | -36.8% |
+| hashCalldata, 256 bytes | **489** | 775 | 768 | 700 | 700 | -30.1% | **344** | 382 | -9.9% |
+| hashCalldata, 256 bytes from 100 | **526** | 834 | 826 | 970 | 970 | -36.3% | **374** | 413 | -9.4% |
+| hashCalldata, 256 bytes from 300 | **416** | 777 | 769 | 913 | 913 | -45.9% | **264** | 356 | -25.8% |
+| hashCalldata, 256 bytes from 100 to 200 | **540** | 875 | 866 | 930 | 930 | -37.6% | **387** | 436 | -11.2% |
+| hashCalldata, 256 bytes from 100 to 300 | **555** | 887 | 878 | 942 | 942 | -36.7% | **402** | 448 | -10.2% |
+
+### LibSort
+
+The number is that of the elements, all in order. "And as many" is a second
+array of the same length, whose elements are in part those of the first.
+
+| Osaka | Tarn | upstream | osaka | ir | ir-clz | Against the lowest | Tarn, method alone | Lowest, method alone | Method alone |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| isSorted, 0 | **275** | 729 | 725 | 634 | 634 | -56.6% | **234** | 426 | -45.0% |
+| isSortedAndUniquified, 0 | **297** | 730 | 726 | 589 | 589 | -49.5% | **234** | 425 | -44.9% |
+| searchSorted, 0 | **429** | 1024 | 1011 | 768 | 768 | -44.1% | **344** | 582 | -40.8% |
+| inSorted, 0 | **404** | 1055 | 1042 | 689 | 689 | -41.3% | **297** | 547 | -45.7% |
+| reverse, 0 | **398** | 848 | 844 | 765 | 765 | -47.9% | **269** | 535 | -49.7% |
+| uniquifySorted, 0 | **413** | 870 | 866 | 790 | 790 | -47.7% | **262** | 541 | -51.5% |
+| difference, 0 and as many | **636** | 1402 | 1395 | 1115 | 1115 | -42.9% | **463** | 1039 | -55.4% |
+| intersection, 0 and as many | **658** | 1400 | 1393 | 1103 | 1103 | -40.3% | **463** | 1005 | -53.9% |
+| union, 0 and as many | **692** | 1470 | 1463 | 1182 | 1182 | -41.4% | **478** | 1062 | -54.9% |
+| isSorted, 10 | **1449** | 2227 | 2223 | 2052 | 2052 | -29.3% | **1408** | 1844 | -23.6% |
+| isSortedAndUniquified, 10 | **1480** | 2086 | 2082 | 1981 | 1981 | -25.2% | **1417** | 1817 | -22.0% |
+| searchSorted, 10 | **906** | 1986 | 1973 | 1720 | 1720 | -47.3% | **821** | 1534 | -46.4% |
+| searchSorted, 10, not there | **1051** | 2118 | 2105 | 1847 | 1847 | -43.0% | **966** | 1661 | -41.8% |
+| inSorted, 10 | **895** | 2017 | 2004 | 1641 | 1641 | -45.4% | **788** | 1499 | -47.4% |
+| reverse, 10 | **1608** | 2771 | 2767 | 2737 | 2737 | -41.2% | **1479** | 2507 | -41.0% |
+| uniquifySorted, 10 | **2113** | 3313 | 3309 | 3271 | 3271 | -35.4% | **1962** | 3022 | -35.0% |
+| difference, 10 and as many | **4437** | 5386 | 5379 | 5303 | 5303 | -16.3% | **4264** | 5227 | -18.4% |
+| intersection, 10 and as many | **3668** | 4751 | 4744 | 4516 | 4516 | -18.7% | **3473** | 4418 | -21.3% |
+| union, 10 and as many | **5084** | 6498 | 6491 | 6246 | 6246 | -18.6% | **4870** | 6126 | -20.5% |
+| isSorted, 32 | **4133** | 5661 | 5657 | 5244 | 5244 | -21.1% | **4092** | 5036 | -18.7% |
+| isSortedAndUniquified, 32 | **4186** | 5146 | 5142 | 5107 | 5107 | -18.0% | **4123** | 4943 | -16.5% |
+| searchSorted, 32 | **1316** | 3790 | 3777 | 3490 | 3490 | -62.2% | **1231** | 3304 | -62.7% |
+| searchSorted, 32, not there | **1461** | 3922 | 3909 | 3617 | 3617 | -59.6% | **1376** | 3431 | -59.8% |
+| inSorted, 32 | **1305** | 3821 | 3808 | 3411 | 3411 | -61.7% | **1198** | 3269 | -63.3% |
+| reverse, 32 | **4272** | 6904 | 6900 | 7002 | 7002 | -38.0% | **4143** | 6738 | -38.5% |
+| uniquifySorted, 32 | **5855** | 8755 | 8751 | 8779 | 8779 | -33.0% | **5704** | 8530 | -33.1% |
+| difference, 32 and as many | **12743** | 14204 | 14197 | 14560 | 14560 | -10.2% | **12570** | 14078 | -10.7% |
+| intersection, 32 and as many | **10471** | 12350 | 12343 | 12244 | 12244 | -14.4% | **10276** | 12146 | -15.3% |
+| union, 32 and as many | **14626** | 17637 | 17630 | 17446 | 17446 | -16.1% | **14412** | 17326 | -16.8% |
+
 ### For each level and each turn
 
 The difference of two rows, so without the entry, the arguments and the return:
@@ -154,6 +289,13 @@ ir-clz is the same as ir here.
   turn, tests the end at the head of the loop and hashes a pair behind a
   branch. The original counts a pointer up, tests at the foot and finds the
   place of each word by arithmetic.
+- `canonicalHash` of `v`, `r` and `s` (+32.1%, and +21.7% with the higher `s`),
+  that of `r` and `vs` (+7.6%) and `toEthSignedMessageHash` of a word (+0.2%, 1
+  gas), all by the entry alone: by themselves they take 10.8% to 32.7% less. The
+  table of ecdsa has 14 methods and is still asked one after another, since its
+  search by halves was [refused](#what-tarn-cannot-do-yet). These are its last two
+  methods and the ninth. By the entries of a build with that search all four would
+  be lower than the original, which is computed and not measured.
 - By the entry alone, `popCount` (+7.9% as called), `sqrt` (+22.6%), `lnWad`
   (+0.2%, and +13.2% where it reverts) and `expWad` that is too large (+2.3%).
   By itself each takes less: -13.5%, -10.7%, -10.1%, -22.0% and -29.0%.
@@ -162,10 +304,10 @@ The entry of FixedPointMathLib asks for its 10 methods one after another in the
 order of the source, 22 gas each, so `sqrt` is found last, for 228 gas. The best
 build finds it for 120. This is what the compiler chooses at 1,000 runs: by its
 model a search by halves would save 37 gas of the mean call and cost 29 bytes
-more, which at 1,530 gas a byte is 44 gas a call. From 11 methods on it takes the
-halves. Over the ten methods the entry takes 132 gas on the mean, and 150 to 175
-in the original's builds. Neither the order nor the runs were set to better these
-rows.
+more, which at 1,530 gas a byte is 44 gas a call. From 11 methods on it takes
+the halves where it can. Over the ten methods the entry takes 132 gas on the
+mean, and 150 to 175 in the original's builds. Neither the order nor the runs
+were set to better these rows.
 
 ### What a gain is not
 
@@ -179,6 +321,18 @@ rows.
   has the mask as a constant.
 - `fullMulDiv` that is too large reverts before it finds the remainder and the
   power of 2 in `d`. The original finds both first.
+- The arrays of LibSort, that of `hash(bytes32[])` and the bytes of `recover`,
+  `tryRecover`, `canonicalHash`, `hash`, `eq` and `toEthSignedMessageHash` are
+  in memory in the original, and solc copies them there first. Tarn's reads the
+  calldata. For an array that copy is most of the gain: `hash(bytes32[])` takes
+  74 to 96 gas for each element more in the original, and hashing it is 6 of
+  these. So the loops by themselves, over arrays that already are in memory, are
+  likely lower in the original. One more element in both arrays of `difference`
+  (10 to 32) takes 378 gas in Tarn and 401 in osaka, which with two copies of up
+  to 90 would leave about 220. That is an estimate: no build without the copy
+  was measured. The rows that end in `Calldata` compare without one.
+- `reverse` and `uniquifySorted` change the array in place in the original. Here
+  both return a new one, and so does the Solidity beside it.
 - The two compilers choose the order of their tables apart. The columns with the
   method alone leave that out.
 
@@ -193,6 +347,9 @@ since that path has only a check in Rust and no theorem.
 | LibBit | **974** | 2,100 | 1,258 | 1,857 | 1,338 | -22.6% |
 | MerkleProofLib | **347** | 686 | 662 | 496 | 496 | -30.0% |
 | DateTimeLib | **794** | 1,204 | 1,177 | 865 | 865 | -8.2% |
+| ECDSA | 3,142 | 2,966 | 2,854 | **2,383** | **2,383** | +31.9% |
+| EfficientHashLib | **2,431** | 3,782, less two | 3,662, less two | 2,594 | 2,594 | -6.3% |
+| LibSort | 2,354 | 1,910 | 1,876 | **1,782** | **1,782** | +32.1% |
 
 What the bytes cost under Glamsterdam at 1,530 gas each. This is computed from
 the sizes and not measured, and is without the rest of a creation:
@@ -203,9 +360,13 @@ the sizes and not measured, and is without the rest of a creation:
 | LibBit | **1,490,220** | 1,924,740 | -434,520 |
 | MerkleProofLib | **530,910** | 758,880 | -227,970 |
 | DateTimeLib | **1,214,820** | 1,323,450 | -108,630 |
+| ECDSA | 4,807,260 | **3,645,990** | +1,161,270 |
+| EfficientHashLib | **3,719,430** | 3,968,820 | -249,390 |
+| LibSort | 3,601,620 | **2,726,460** | +875,160 |
 
-FixedPointMathLib is larger than one of the four builds. All of Tarn's are builds
-for gas: one with `opt = "size"` was not measured.
+FixedPointMathLib is larger than one of the four builds, and ECDSA and LibSort
+are larger than all of them. All of Tarn's are builds for gas: one with `opt =
+"size"` was not measured.
 
 The figures are of these codes, which `make check` compares with what it built:
 
@@ -215,6 +376,9 @@ The figures are of these codes, which `make check` compares with what it built:
 | bit | `9079933ac0b73d8919d983e4c36d8a0f74159f8f6942dbcfff3b2052a3ebd1f8` |
 | merkle | `0f65537f27cba0f705637db8f9a36b54754588194fe53ccb04a3c741ba952280` |
 | date-time | `0f1e10b08aa2f05d2c7d93b06d879dbd96189d2640d12c578e8191abb577e20a` |
+| ecdsa | `fb9f45ea177668e968b30f93530c0cdf4adef8037f02f1abede733326cc993f4` |
+| hash | `d682cc362e9be67eae2e6c7fb288f51f7259442f6079ad00e3f3a68f05e1f00f` |
+| sort | `228a43aec855462b4d8e7faf2364b0b0be88e58be684e5840a9d854b408a2c51` |
 
 ## What is checked by running
 
@@ -222,7 +386,7 @@ The figures are of these codes, which `make check` compares with what it built:
 builds of the original, and asks for the same end and the same bytes, revert
 data included:
 
-- Eleven fuzz tests of 5,000 runs each with a fixed seed, over all 31 methods.
+- 24 fuzz tests of 5,000 runs each with a fixed seed, over all 77 methods.
   They also cut words to random sizes, since random words alone are nearly all
   of 250 bits, and take products next to 2^256, quotients that fit by one,
   squares with their neighbours, real dates, and proofs with one bit
@@ -231,25 +395,45 @@ data included:
   `rpow`, every bit by itself, both ends of `expWad`, the end of February in
   each year from 1599 to 2401, and proofs of words that are equal, 0 or the
   largest.
-- For 10 of the methods, calldata of every length from none to all of it, with
+- For ECDSA signatures that hold, in every form and with `N - s`, the same with
+  bits changed, words at the ends of the order and of the field, every length of
+  a signature up to 100, and messages on both sides of each length with one more
+  digit.
+- For LibSort all arrays of up to four of the words 0, 1, 2 and the last one,
+  also in no order, and fuzzed arrays of up to 255 words, in order and not.
+- For 24 of the methods, calldata of every length from none to all of it, with
   bytes after the arguments, and a call with value.
 - Each custom error by its selector: `MulWadFailed`, `DivWadFailed`,
   `FullMulDivFailed`, `ExpOverflow`, `LnWadUndefined` and `RPowOverflow`.
 
-Every argument here is a full word, `uint256`, `int256` or `bytes32`. So no
-argument has upper bits that could be dirty, and all words are valid. Words that
-are no date or no month have the same answers as in the original.
+Every argument but one is a full word, `uint256`, `int256` or `bytes32`. So no
+other argument has upper bits that could be dirty, and all other words are
+valid. The one is the `uint8` of `recover`, `tryRecover` and `canonicalHash`:
+both revert above 255. Words that are no date or no month have the same answers
+as in the original.
 
-Two differences are in what no encoder writes, for the array of `verify` and
-`verifyCalldata`. `testFuzz_encoding` holds Tarn to this and to the same answer everywhere else:
+Three differences are in what no encoder writes, for arrays and for bytes. The
+tests `testFuzz_encoding` hold Tarn to this and to the same answer everywhere
+else:
 
 | Calldata | The original from solc | Tarn |
 | --- | --- | --- |
 | The offset of the array is no multiple of 32, or points into the three words before it | takes it where the array lies in the calldata | reverts with no data |
-| `verify`, a length that is too large for memory | reverts with Panic(0x41) | reverts with no data |
+| The zeros that fill `bytes` up to whole words are cut off | takes it | reverts with no data |
+| An array or `bytes` that the original has in memory, with a length that is too large for it | reverts with Panic(0x41) | reverts with no data |
 
-The first is Tarn's ABI decoder, as [the user guide](../../docs/user-guide.md)
-says, and is no choice of this contract.
+The first two are Tarn's ABI decoder, as [the user
+guide](../../docs/user-guide.md) says, and no choice of these contracts.
+
+Two more are in the functions of ECDSA:
+
+| Case | The original from solc | Tarn |
+| --- | --- | --- |
+| `toEthSignedMessageHash` of 1,000,000 bytes or more | spends all gas | reverts with no data |
+| The call of ecrecover fails, which on a real chain is only for want of gas | `InvalidSignature` in `recover`, and 0 in `tryRecover` | reverts with no data |
+
+The second is the model's: a closed call of a precompile that fails has to
+revert. No test reaches it.
 
 ## What is proved
 
@@ -278,11 +462,31 @@ axioms, and the storage stays as it was:
 | `date_round_trip` | `timestampToDate` gives back the date of `dateToTimestamp`, at any second of its day |
 | `time_round_trip` | Each time up to the last one of the range has a date, and that gives the start of its day |
 | `isLeapYear`, `daysInMonth`, `weekday` | The Gregorian rule, the days of a month or 0, and 1 for Monday to 7 for Sunday |
+| `recover_bytes`, `recover_short`, `recover_parts` | `recover` asks ecrecover for the `v`, `r` and `s` that the caller's signature has, for 65 bytes, 64 bytes or words, and returns the address of the answer. `InvalidSignature` for the answer 0 and for bytes of another length |
+| `tryRecover_*` | The same with 0 for the error |
+| `short_is_long` | The 64 bytes of ERC-2098 are the same signature as its 65 bytes |
+| `message`, `message_hash` | The hash of the prefix of EIP-191, the length in decimal digits and the message, below a million bytes. A longer one reverts |
+| `canonical_bytes`, `canonical_short`, `canonical_parts` | The hash of `r`, the lower `s` and its `v`. With `canonical_same` both signatures of a message with `s` and `N - s` have one hash |
+| `hash_words`, `hash_array`, `hash_bytes`, `hash_part`, `hash_from` | The hash of exactly the given words or bytes, or of those from `start` up to `end`, both cut to the length |
+| `eq_iff` | 1 if the bytes are the 32 of the word, and else 0 |
+| `isSorted_iff`, `isSortedAndUniquified_iff` | 1 if no element is below one before it, or if each is above all before it, for any array |
+| `searchSorted_finds`, `inSorted_iff` | For an array in order: whether the element is there, and an index of it, or that of the last element below it, or 0 |
+| `reverse_runs` | The elements from the last to the first |
+| `uniquifySorted_runs` | For an array in order: a strictly ascending array of the same elements |
+| `difference_runs`, `intersection_runs`, `union_runs` | For two strictly ascending arrays: a strictly ascending array of what is in the first alone, in both, or in one of them |
 | `isSupportedDate` | 1 for the dates from 1970 to the end of year 2^32 - 1, and 0 for all other words |
 
 [DateProof.lean](date-time/formal/DateProof.lean) says of the source that the
 numbers of the days are those of the calendar: 1970-01-01 is 0 and the date
 after another has the next number.
+
+The theorems of the last three contracts are about the bytes and the words that
+the caller gives, not only where the decoder finds them:
+[Given.lean](hash/formal/Given.lean) has that step. They take `Canonical`, that
+the arguments have an encoding of less than 2^256 bytes, and an array or bytes
+of a length below 2^64, of both arrays together in a merge, and of `bytes32[]`
+to hash below 2^59. For arrays in no order the source theorems `*_exact` say which
+function of [Sets.lean](sort/formal/Sets.lean) runs.
 
 What this does not cover:
 
@@ -294,6 +498,9 @@ What this does not cover:
   theorem that the bytes do what the source does, and the tests above.
 - `dateToEpochDay` in the bytes, which DateProof.lean has in the source, and
   `epochDayToDate` by itself: `timestampToDate` is the same function of a day.
+- Whether an address signed anything. The answer of ecrecover is a parameter of
+  the model, as the hash is. `canonicalHash` of `r` and `vs` leaves an `s` in
+  the upper half as it is, as the original does.
 - That these are Solady's functions. No theorem mentions its Solidity: that is
   tested.
 - Keccak-256. The hash is a parameter of the model, and nothing is said of
@@ -314,9 +521,13 @@ together.
 | bit | 52 s | 2,161 / 2,224 MB | 250 s | 2,286 / 2,333 MB |
 | merkle | 28 s | 1,826 / 1,879 MB | 308 s | 2,052 / 2,112 MB |
 | date-time | 53 s | 2,501 / 2,554 MB | 256 s | 2,583 / 2,659 MB |
+| ecdsa | 64 s | 2,119 / 2,218 MB | 554 s | 2,205 / 2,264 MB |
+| hash | 72 s | 1,968 / 2,061 MB | 424 s | 2,219 / 2,283 MB |
+| sort | 202 s | 2,366 / 2,737 MB | 723 s | 2,482 / 2,735 MB |
 
 The audits of bit and date-time were taken on an earlier version of the library.
-Their code is the same to the byte.
+Their code is the same to the byte. Most of the time of sort is the search of the
+optimizer.
 
 ## How the source differs from the Solidity
 
@@ -327,6 +538,15 @@ The steps, the constants and the rounding are the original's. These differ:
 - `verify` reads the calldata.
 - `fullMulDiv` tests the quotient first, and the first mask of `reverseBytes` is
   a constant, as [above](#what-a-gain-is-not).
+- `recover`, `hash`, `eq` and the methods of LibSort read the calldata, and
+  `reverse` and `uniquifySorted` return a new array.
+- `search` is a `for` of 256 turns and `union`, `difference` and `intersection`
+  one of as many turns as both arrays have elements, for want of a `while`. The
+  original of `union` copies the rest of one array after its loop.
+- The decimal digits of a length are a branch for each number of digits. The
+  original has a loop.
+- `hash` of a part cuts `end` to the length by a branch. The original has a
+  formula without one, which Tarn [refuses](#what-tarn-cannot-do-yet).
 - `Words.lean` names the operations on words, `add` or `shl`, since the source
   is a formula of the EVM as the original's assembly is.
 
@@ -335,7 +555,8 @@ The steps, the constants and the rounding are the original's. These differ:
 | What | Where | Why |
 | --- | --- | --- |
 | Each operation of Words.lean is in `tx_inline` | [Words.lean](fixed-point/formal/Words.lean) | The reader takes no operators on words that a project defines. Without the attribute it says "cannot read the number 2^256", which does not name the cause |
-| Words.lean and Encoded.lean are copies in three projects | [Makefile](Makefile) | A project reads only its own directory. `make copies` compares them |
+| `difference`, `intersection` and `union` test the length of both arrays together against 2^64 first | [sort](sort/formal/Main.lean) | The build asks for a bound of the bytes that a loop writes, and the decoder tests each array alone. On a real chain no array is that long |
+| Words.lean, Encoded.lean and Given.lean are copies in three projects | [Makefile](Makefile) | A project reads only its own directory. `make copies` compares them |
 
 ### What Tarn cannot do yet
 
@@ -344,8 +565,11 @@ Met on the way and left as it is, with no change of the compiler:
 1. A loop whose count is computed from a value that the loop also carries, with
    a branch in its turn, stops with "no head state at PC". That was `rpow` with
    `256 - clz(y)` turns.
-2. Where a table is found by halves and `rpow` is its last method, the build stops
-   with "the table has fewer methods".
+2. A search by halves is refused with "the table has fewer methods" where the last
+   method of the table has an `if` or a loop, and the build keeps the order of the
+   source. It was so with `rpow` last, and is for ecdsa. With its last two methods
+   exchanged ecdsa has the search, and its entry takes 121 gas on the mean and not
+   192, and 150 at most and not 346. The order here is not changed for that.
 3. Loops over calldata have no counted pointer and no test at the foot, and the
    pair of a Merkle tree is hashed behind a branch. These are what
    `verifyCalldata` loses.
@@ -356,7 +580,11 @@ Met on the way and left as it is, with no change of the compiler:
 5. `let` in a pure helper is copied to each use, so a helper that names a value
    has to be in `Tx`.
 6. There is no `while`.
-7. Offsets of arrays that solc takes and Tarn refuses, as in
+7. A length that is a formula of other values, such as `(first < end) * (end -
+   first)`, can be refused where bytes are hashed. The bound of 2^64 is then
+   known for one of two equal nodes and asked of the other ("invalid certificate
+   for Witness").
+8. Offsets of arrays that solc takes and Tarn refuses, as in
    [the table above](#what-is-checked-by-running).
 
 ## Reproduce
@@ -364,7 +592,7 @@ Met on the way and left as it is, with no change of the compiler:
 From the root run `make build lean` once, then here:
 
 ```sh
-make check      # Builds, theorems and Spec.lean of the four. No network
+make check      # Builds, theorems and Spec.lean of the seven. No network
 make fetch      # The libraries of Solady, compared with the hashes here
 make reference  # The four builds of the original, and their sizes
 make compare    # Tarn beside them: edges, fuzzed inputs and the gas tables
@@ -378,9 +606,9 @@ make audit      # `tarn audit`, the main claims and a fresh replay of the proofs
 ## License and attribution
 
 No source or test of the original is in this repository. `make fetch` downloads
-the seven files of [upstream.sha256](reference/upstream.sha256), compares each and puts
-it where git ignores it. The contracts of [reference/src](reference/src) are
-ours and call the original's libraries.
+the ten files of [upstream.sha256](reference/upstream.sha256), compares each and
+puts it where git ignores it. The contracts of [reference/src](reference/src)
+are ours and call the original's libraries.
 
 The proof that `fullMulDiv` is exact has its number theory from
 [FullMathProof.lean](../uniswap-v3/formal/FullMathProof.lean) of this

@@ -116,11 +116,13 @@ Main.lean and that `mulDiv` is exact:
 Of solc it is the lower of 200 and 800 runs. A method alone is without what the
 entry spends to find it, which depends on its place in the table.
 
-[Solady](solady/README.md), under MIT, is four of its stateless libraries as
-contracts, 31 methods: 10 of `FixedPointMathLib`, 11 of `LibBit`, 2 of
-`MerkleProofLib` and 8 of `DateTimeLib`. It is proved that the bytecode computes
-each Main.lean, and of 21 methods what the bytes return, such as that `sqrt` and
-`fullMulDiv` are exact and that a date survives the way to its timestamp and back.
+[Solady](solady/README.md), under MIT, is seven of its stateless libraries as
+contracts, 77 methods: 10 of `FixedPointMathLib`, 11 of `LibBit`, 2 of
+`MerkleProofLib`, 8 of `DateTimeLib`, 14 of `ECDSA`, 23 of `EfficientHashLib` and
+9 of `LibSort`. It is proved that the bytecode computes each Main.lean, and of 67
+methods what the bytes return, such as that `sqrt` and `fullMulDiv` are exact,
+that a date survives the way to its timestamp and back and that `union` of two
+ascending arrays is the ascending array of what is in either.
 solc is the lowest of four builds of the original, with Solady's own settings and
 via IR, all with 1,000 runs:
 
@@ -136,17 +138,25 @@ via IR, all with 1,000 runs:
 | verifyCalldata, 1 level | **463** | 508 | 411 | **405** |
 | verifyCalldata, 32 levels | 5,178 | **4,352** | 5,126 | **4,249** |
 | timestampToDate | **419** | 606 | **314** | 412 |
+| recover, 65 bytes | **3,571** | 3,830 | **3,523** | 3,732 |
+| canonicalHash of v, r and s | 518 | **392** | **172** | 228 |
+| hash, 4 words | **258** | 460 | **155** | 208 |
+| union, 32 elements and as many | **14,626** | 17,446 | **14,412** | 17,326 |
 | Runtime bytes, FixedPointMathLib | 2,049 | **1,847** | | |
-| Runtime bytes, the three others together | **2,115** | 2,619 | | |
+| Runtime bytes, LibBit, MerkleProofLib and DateTimeLib together | **2,115** | 2,619 | | |
+| Runtime bytes, ECDSA | 3,142 | **2,383** | | |
+| Runtime bytes, EfficientHashLib | **2,431** | 2,594 | | |
+| Runtime bytes, LibSort | 2,354 | **1,782** | | |
 
-Of the 31 methods it is lower in every row of 25 as called and of 29 with the
-method alone, which is 44 and 48 of 59 rows. Four of those rows have the same gas
-as another, since the call takes the same path. `rpow` with a long exponent and
-`verifyCalldata` lose by themselves, the second from 3 levels on as called too,
-and `sqrt`, `lnWad`, `popCount` and an `expWad` that overflows by the entry
-alone. Most of what `verify` gains is that the original copies its proof from
-calldata to memory and Tarn does not: `verifyCalldata` is the row without that
-copy.
+Of the 77 methods it is lower in every row of 68 as called and of 75 with the
+method alone, which is 143 and 151 of 162 rows. Four of those rows have the same
+gas as another, since the call takes the same path. `rpow` with a long exponent
+and `verifyCalldata` lose by themselves, the second from 3 levels on as called
+too, and `sqrt`, `lnWad`, `popCount`, an `expWad` that overflows, `canonicalHash`
+of words and `toEthSignedMessageHash` of a word by the entry alone. Most of what
+`verify` and the methods of LibSort gain is that the original copies its array
+from calldata to memory and Tarn does not: `verifyCalldata` is the row without
+that copy.
 
 ## How to read the results
 

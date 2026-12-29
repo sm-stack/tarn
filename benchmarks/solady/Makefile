@@ -1,4 +1,4 @@
-# check      the four builds with their theorems, the proofs of Spec.lean in
+# check      the builds with their theorems, the proofs of Spec.lean in
 #            each, and that the code is the one of proved.sha256. Needs no
 #            network.
 # record     the same, and writes proved.sha256.
@@ -17,7 +17,7 @@ OUT  := $(UP)/out
 SVM  ?= $(HOME)/Library/Application Support/svm
 SOLC ?= $(SVM)/0.8.34/solc-0.8.34
 SOLC36 ?= $(SVM)/0.8.36/solc-0.8.36
-LIBS := fixed-point bit merkle date-time
+LIBS := fixed-point bit merkle date-time ecdsa hash sort
 
 .PHONY: check $(LIBS:%=check-%) copies digest record fetch reference compare audit $(LIBS:%=audit-%)
 # Lean runs one at a time: a build takes 2.3 GB.
@@ -35,6 +35,7 @@ $(LIBS:%=check-%): check-%: copies
 copies:
 	@for file in Words Encoded; do for lib in bit date-time; do \
 	  cmp fixed-point/formal/$$file.lean $$lib/formal/$$file.lean || exit 1; done; done
+	@for lib in ecdsa sort; do cmp hash/formal/Given.lean $$lib/formal/Given.lean || exit 1; done
 
 digest:
 	@shasum -a 256 -c --quiet proved.sha256 || { echo "out/ is not the code that was proved. Run make check"; exit 1; }
@@ -53,23 +54,26 @@ fetch:
 	  done < ../../upstream.sha256; \
 	  shasum -a 256 -c --quiet ../../upstream.sha256; }
 
-# The four builds. `upstream` and `osaka` are the profiles `default` and
+# The four builds of the original. `upstream` and `osaka` are the profiles `default` and
 # `post_osaka` of Solady's foundry.toml: solc 0.8.36, 1,000 runs, not via IR,
 # for Paris and for Osaka. `ir` is solc 0.8.34 via IR for Osaka. `osaka` and
 # `ir-clz` take the libraries of src/utils/clz where there are any. No build
-# has metadata, as Tarn writes none.
+# has metadata, as Tarn writes none. A line of reference/src that ends in `// IR` is
+# left out without the IR, where solc finds the stack too deep.
 FLAGS := --optimize --optimize-runs 1000 --metadata-hash none --no-cbor-metadata --bin-runtime --bin --overwrite
-WRAP  := FixedPoint Bit Merkle DateTime
+WRAP  := FixedPoint Bit Merkle DateTime Signature Hash Sort
 
 reference: fetch
-	@rm -rf $(UP)/src $(UP)/clz && mkdir -p $(UP)/src $(UP)/clz $(OUT)
+	@rm -rf $(UP)/src $(UP)/clz $(UP)/plain $(UP)/plain-clz && mkdir -p $(UP)/src $(UP)/clz $(UP)/plain $(UP)/plain-clz $(OUT)
 	@for w in $(WRAP); do cp reference/src/$$w.sol $(UP)/src/ && \
 	  sed -e 's#utils/FixedPointMathLib#utils/clz/FixedPointMathLib#' -e 's#utils/LibBit#utils/clz/LibBit#' -e 's/Lib.clz(/Lib.clz_(/' \
-	    reference/src/$$w.sol > $(UP)/clz/$$w.sol || exit 1; done
+	    reference/src/$$w.sol > $(UP)/clz/$$w.sol && \
+	  sed "/\/\/ IR$$/d" $(UP)/src/$$w.sol > $(UP)/plain/$$w.sol && \
+	  sed "/\/\/ IR$$/d" $(UP)/clz/$$w.sol > $(UP)/plain-clz/$$w.sol || exit 1; done
 	@build() { "$$1" --base-path $(UP) solady/=solady/src/ $(FLAGS) $$4 -o $(OUT)/$$2 $(UP)/$$3/*.sol \
 	    2> $(OUT)/$$2.log || { cat $(OUT)/$$2.log; exit 1; }; }; \
-	  build "$(SOLC36)" upstream src "--evm-version paris"; \
-	  build "$(SOLC36)" osaka clz "--evm-version osaka"; \
+	  build "$(SOLC36)" upstream plain "--evm-version paris"; \
+	  build "$(SOLC36)" osaka plain-clz "--evm-version osaka"; \
 	  build "$(SOLC)" ir src "--evm-version osaka --via-ir"; \
 	  build "$(SOLC)" ir-clz clz "--evm-version osaka --via-ir"
 	@echo "| Runtime bytes | upstream | osaka | ir | ir-clz |"; echo "| --- | ---: | ---: | ---: | ---: |"; \
@@ -85,6 +89,9 @@ CLAIMS_fixed-point := Spec.Spec.sqrt Spec.Spec.fullMulDiv Spec.Spec.mulWad
 CLAIMS_bit := Spec.Spec.popCount Spec.Spec.fls
 CLAIMS_merkle := Spec.Merkle.runtime
 CLAIMS_date-time := Spec.Spec.date_round_trip Spec.Spec.time_round_trip
+CLAIMS_ecdsa := Spec.Ecdsa.recover_bytes Spec.Ecdsa.message Spec.Ecdsa.canonical_bytes
+CLAIMS_hash := Spec.Hash.hash_words Spec.Hash.hash_part Spec.Hash.eq_iff
+CLAIMS_sort := Spec.Sorted.searchSorted_finds Spec.Sorted.union_runs
 
 audit: $(LIBS:%=audit-%)
 	@$(MAKE) --no-print-directory digest
@@ -107,10 +114,33 @@ METHODS_merkle := verify(bytes32[],bytes32,bytes32) verifyCalldata(bytes32[],byt
 METHODS_date-time := dateToEpochDay(uint256,uint256,uint256) epochDayToDate(uint256) \
   dateToTimestamp(uint256,uint256,uint256) timestampToDate(uint256) isLeapYear(uint256) \
   daysInMonth(uint256,uint256) weekday(uint256) isSupportedDate(uint256,uint256,uint256)
+METHODS_ecdsa := recover(bytes32,bytes) recoverCalldata(bytes32,bytes) recover(bytes32,bytes32,bytes32) \
+  recover(bytes32,uint8,bytes32,bytes32) tryRecover(bytes32,bytes) tryRecoverCalldata(bytes32,bytes) \
+  tryRecover(bytes32,bytes32,bytes32) tryRecover(bytes32,uint8,bytes32,bytes32) toEthSignedMessageHash(bytes32) \
+  toEthSignedMessageHash(bytes) canonicalHash(bytes) canonicalHashCalldata(bytes) canonicalHash(bytes32,bytes32) \
+  canonicalHash(uint8,bytes32,bytes32)
+W := bytes32
+METHODS_hash := hash($(W)) hash($(W),$(W)) hash($(W),$(W),$(W)) hash($(W),$(W),$(W),$(W)) \
+  hash($(W),$(W),$(W),$(W),$(W)) hash($(W),$(W),$(W),$(W),$(W),$(W)) \
+  hash($(W),$(W),$(W),$(W),$(W),$(W),$(W)) hash($(W),$(W),$(W),$(W),$(W),$(W),$(W),$(W)) \
+  hash($(W),$(W),$(W),$(W),$(W),$(W),$(W),$(W),$(W)) \
+  hash($(W),$(W),$(W),$(W),$(W),$(W),$(W),$(W),$(W),$(W)) \
+  hash($(W),$(W),$(W),$(W),$(W),$(W),$(W),$(W),$(W),$(W),$(W)) \
+  hash($(W),$(W),$(W),$(W),$(W),$(W),$(W),$(W),$(W),$(W),$(W),$(W)) \
+  hash($(W),$(W),$(W),$(W),$(W),$(W),$(W),$(W),$(W),$(W),$(W),$(W),$(W)) \
+  hash($(W),$(W),$(W),$(W),$(W),$(W),$(W),$(W),$(W),$(W),$(W),$(W),$(W),$(W)) \
+  hash(bytes32[]) eq(bytes32,bytes) eq(bytes,bytes32) hash(bytes,uint256,uint256) hash(bytes,uint256) hash(bytes) \
+  hashCalldata(bytes,uint256,uint256) hashCalldata(bytes,uint256) hashCalldata(bytes)
+METHODS_sort := isSorted(uint256[]) isSortedAndUniquified(uint256[]) searchSorted(uint256[],uint256) \
+  inSorted(uint256[],uint256) reverse(uint256[]) uniquifySorted(uint256[]) difference(uint256[],uint256[]) \
+  intersection(uint256[],uint256[]) union(uint256[],uint256[])
 WRAP_fixed-point := FixedPoint
 WRAP_bit := Bit
 WRAP_merkle := Merkle
 WRAP_date-time := DateTime
+WRAP_ecdsa := Signature
+WRAP_hash := Hash
+WRAP_sort := Sort
 
 .PHONY: entry $(LIBS:%=entry-%)
 entry:
