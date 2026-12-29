@@ -19,7 +19,7 @@ def over (e : Kernel.Env) (f : Nat → Nat) (lo mid hi : Nat) : Kernel.Env :=
 /-- The same words are all that an open buffer binds. -/
 def Grow.lands (lo hi : Nat) : Grow → Bool
   | .done _ | .relay _ => true
-  | .read _ j p | .look _ j p => inside j && p.lands lo hi
+  | .read _ j p | .look _ j p | .said _ j p => inside j && p.lands lo hi
   | .require _ _ p | .put _ _ p | .under _ _ p | .bytes _ _ _ _ p | .raw _ _ _ p | .part _ _ _ _ p
   | .reply _ _ _ _ p => p.lands lo hi
   | .fork _ a b => a.lands lo hi && b.lands lo hi
@@ -95,6 +95,12 @@ private theorem grow_lands (v cd) (ex : Extra) (o : Tail) (full : ∀ e a, z e �
     congr 1
     funext n
     exact grow_lands v cd ex o full p k k' _ s h.2 (step _ _ _ h.1 he) hk
+  | .said _ _ p,k,k',e,s,h,he,hk => by
+    simp only [Grow.lands,Bool.and_eq_true] at h
+    simp only [Grow.run]
+    split
+    · exact grow_lands v cd ex o full p k k' _ s h.2 (step _ _ _ h.1 he) hk
+    · rfl
   | .require _ _ p,k,k',e,s,h,he,hk => by
     simp only [Grow.run]
     split

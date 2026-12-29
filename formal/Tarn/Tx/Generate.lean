@@ -617,7 +617,7 @@ private def passed (g : Nodes) (w : Witness) (code : List Nat) (l : Layout) (bas
 /-- What `Grow.check` asks of the counts of loops, before any code is looked at:
     the search for a head state would lose which count it is. -/
 def uncounted (g : Nodes) (inner : Bool := false) : Grow → List Nat → Option String
-  | .read _ j p,fs | .look _ j p,fs => uncounted g inner p (kept g [j] fs)
+  | .read _ j p,fs | .look _ j p,fs | .said _ j p,fs => uncounted g inner p (kept g [j] fs)
   | .require i _ p,fs => uncounted g inner p (learn (bare g) 16 true i fs)
   | .fork i a b,fs => uncounted g inner a (learn (bare g) 16 true i fs) <|> uncounted g inner b (learn (bare g) 16 false i fs)
   | .put _ _ p,fs | .under _ _ p,fs | .bytes _ _ _ _ p,fs | .raw _ _ _ p,fs | .part _ _ _ _ p,fs | .reply _ _ _ _ p,fs
@@ -673,6 +673,10 @@ partial def grown (g : Nodes) (w : Witness) (code : List Nat) (l : Layout) (base
     | .look q j p => do
       let (xs,t) ← reach w code l s (q.args.head?.map w.atN)
       let some u := lookB g w stop code t q j | .error (halted code t s!"question {repr q} at PC {t.pc} with a buffer open")
+      on xs p (kept g [j] fs) stop u
+    | .said off j p => do
+      let (xs,t) ← reach w code l s (some (w.atN off))
+      let some u := sayB g w stop code base t off j | throw s!"copy of a reply at PC {t.pc} with a buffer open"
       on xs p (kept g [j] fs) stop u
     | .require i data p => do
       let (xs,t) ← to i

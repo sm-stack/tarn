@@ -37,7 +37,7 @@ private theorem Same.carry : ∀ (js xs : List Nat) {e e'}, Same ids e e' → Sa
 def Grow.apart (ids : List Nat) : Grow → Bool
   | .loop h _ _ a p => h.js.all (!elem · ids) && a.apart ids && p.apart ids
   | .fork _ a b => a.apart ids && b.apart ids
-  | .read _ _ p | .look _ _ p | .require _ _ p | .put _ _ p | .under _ _ p | .bytes _ _ _ _ p | .raw _ _ _ p
+  | .read _ _ p | .look _ _ p | .said _ _ p | .require _ _ p | .put _ _ p | .under _ _ p | .bytes _ _ _ _ p | .raw _ _ _ p
   | .part _ _ _ _ p | .reply _ _ _ _ p => p.apart ids
   | .built _ _ _ b _ _ p => b.apart ids && p.apart ids
   | .take _ _ _ p | .clear _ p => p.apart ids
@@ -121,6 +121,11 @@ private theorem Grow.quiet_run (hv : ∀ {e e'}, Same ids e e' → v e' = v e) (
     congr 1
     funext n
     exact quiet_run hv ex p o o' k k' h ho hk _ _ _ (he.bind _ _)
+  | .said _ _ p,o,o',k,k',h,ho,hk,e,e',s,he => by
+    simp only [Grow.run,hv he]
+    split
+    · exact quiet_run hv ex p o o' k k' h ho hk _ _ _ (he.bind _ _)
+    · rfl
   | .require _ _ p,o,o',k,k',h,ho,hk,e,e',s,he => by
     simp only [Grow.run,hv he]
     split

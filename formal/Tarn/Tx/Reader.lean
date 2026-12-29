@@ -1460,6 +1460,7 @@ private partial def stepRun (t : Expr) (ends := false) (loops := false) : MetaM 
   | ``DAG.Grow.require => return some {step := ``DAG.Flow.require, all := #[v,cd,ex,k,e,s] ++ xs, go, run := t}
   | ``DAG.Grow.fork => return some {step := ``DAG.Flow.choose, all := #[v,cd,ex,k,e,s] ++ xs, go, run := t}
   | ``DAG.Grow.look => return some {step := ``DAG.Flow.look, all := #[v,cd,ex,k,e,s] ++ xs, go, run := t}
+  | ``DAG.Grow.said => return some {step := ``DAG.Flow.reply, all := #[v,cd,ex,k,e,s] ++ xs, go, run := t}
   | ``DAG.Grow.done =>
     let upper := k.isAppOfArity ``closesUpper 7
     unless upper || k.isAppOfArity ``closes 8 do return none
@@ -1730,7 +1731,7 @@ private def Lists.arms (l : Lists) (yes no : Expr) : Lists × Lists :=
 private def Grow.lists : DAG.Grow → List Writes
   | .built _ room none b _ _ p => (if b matches .loop .. then [{base := 0, carries := true, on := some room}] else []) ++ lists b ++ lists p
   | .built _ _ _ b _ _ p | .fork _ b p | .loop _ _ _ b p => lists b ++ lists p
-  | .read _ _ p | .look _ _ p | .require _ _ p | .put _ _ p | .under _ _ p | .bytes _ _ _ _ p | .raw _ _ _ p | .part _ _ _ _ p
+  | .read _ _ p | .look _ _ p | .said _ _ p | .require _ _ p | .put _ _ p | .under _ _ p | .bytes _ _ _ _ p | .raw _ _ _ p | .part _ _ _ _ p
   | .reply _ _ _ _ p | .take _ _ _ p | .clear _ p => lists p
   | .done _ | .next .. | .leave .. | .relay _ => []
 

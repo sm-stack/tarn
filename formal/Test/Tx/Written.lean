@@ -118,10 +118,11 @@ def store (slots : CallArray Bytes32) : Tx (List Nat) := tarn_do
     out := out ++ [s.val]
   returnBytes (encoded [.ofWords out])
 /--
-error: while a loop writes a list, and until the list is handed over for the last time, a method can read, check, choose, loop, hash, log, call and end. It writes no storage, reads no word of a reply, and no two of its paths meet
+error: while a loop writes a list, and until the list is handed over for the last time, a method can read, check, choose, loop, hash, log, call and end. It writes no storage, and no two of its paths meet
 -/
 #guard_msgs in tx_dispatch stores [store]
 
+-- A word of the reply that the same turn asked for.
 @[external "word(bytes32[],address)()"]
 def word_ (slots : CallArray Bytes32) (to : Address) : Tx Unit := do
   Core.req (decide (slots.len < 2^59)) []
@@ -131,10 +132,7 @@ def word_ (slots : CallArray Bytes32) (to : Address) : Tx Unit := do
     let r ← Tx.call to.val 0 (← gas) (wordsBytes [s.val])
     out := out ++ [(← replyWord r.2 0).val, i]
   logBytes [1] (wordsBytes out)
-/--
-error: while a loop writes a list, and until the list is handed over for the last time, a method can read, check, choose, loop, hash, log, call and end. It writes no storage, reads no word of a reply, and no two of its paths meet
--/
-#guard_msgs in tx_dispatch words_ [word_]
+tx_dispatch words_ [word_]
 
 -- The reply of the call before the loop is gone in the second turn.
 @[external "gone(bytes32[],address)()"]
