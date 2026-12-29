@@ -575,15 +575,16 @@ partial def placed (env : Environment) (modules : Array ModuleIdx) (name : Name)
   return (name, (match name with | .str _ s => s | _ => "", found)) :: inner
 
 /-- What an `emit` writes, after the tests that a narrow number, the length of
-    an array and its addresses fit. The bytes of an argument stand there as
-    the argument that they are of. -/
+    an array and its elements fit. What is read of an argument stands there as
+    the term that reads it, and its bytes as the argument that they are of. -/
 partial def logs (e : Expr) : Expr :=
   if e.isAppOfArity ``Bind.bind 6 && e.appArg!.isLambda then
     let first := e.getArg! 4
     let rest := e.appArg!.bindingBody!
     if first.isAppOf `Tarn.Core.req || first.isAppOf ``ForIn.forIn then logs (rest.instantiate1 (mkConst ``Unit.unit))
-    else if first.isAppOf ``liftM && first.appArg!.isAppOfArity `Tarn.CallArray.bytes 1 then
-      logs (rest.instantiate1 first.appArg!.appArg!)
+    else if first.isAppOf ``liftM then
+      let read := first.appArg!
+      logs (rest.instantiate1 (if read.isAppOfArity `Tarn.CallArray.bytes 1 then read.appArg! else read))
     else e
   else e
 
@@ -597,8 +598,8 @@ def indexed? (emit : Expr) (tuples : List (Option Struct)) : Option (List Bool) 
   let written ← if body.isAppOf `Tarn.Tx.logWords then some (elements body.appArg!) else do
     guard (body.appArg!.isAppOfArity `Tarn.Tx.encoded 1)
     let args := elements body.appArg!.appArg!
-    guard (args.all fun a => [`Tarn.Tx.Arg.word, `Tarn.Tx.Arg.ofBytes, `Tarn.Tx.Arg.tail].any (a.isAppOfArity · 1))
-    pure (args.map (·.appArg!))
+    guard (args.all fun a => (`Tarn.Tx.Arg).isPrefixOf (a.getAppFn.constName?.getD .anonymous))
+    pure args
   let position (e : Expr) := match (List.range n).filter fun i => e.hasLooseBVar (n-1-i) with
     | [i] => some i
     | _ => none
@@ -630,6 +631,17 @@ def solidity (env : Environment) (modules : Array ModuleIdx) (entry : Name) (cre
   let some table := definition? env modules (entry ++ `methods) | stop s!"missing table {entry}"
   let mut functions : Array (String × Nat × String × List (String × Option Struct)) := #[]
   let mut places : List (Name × Struct) := []
+  -- The struct of each parameter of `f`, also of one that is a place, with the
+  -- structs that places are of.
+  let inputs (f : Expr) (of : Name) : IO (List (Option Struct) × List (Name × Struct)) := do
+    let mut (tuples, inner) := ([], [])
+    for type in types f, word in structs env f do
+      let some (name, suffix) := place? env type | tuples := tuples ++ [word]
+      let some all := placed env modules name | stop s!"cannot tell the members of {name} in {of}"
+      inner := inner ++ all
+      tuples := tuples ++ [all.head?.map fun (_, short, members) => (short ++ suffix, members)]
+    return (tuples, inner)
+  let join (places more : List (Name × Struct)) := more.foldl (fun all p => if all.any (·.1 == p.1) then all else all ++ [p]) places
   for handler in handlers, m in elements table.value do
     let some (_, sig) := (rows Tarn.ABI.routes env modules).find? (·.1 == handler) | stop s!"missing route {handler}"
     let some sel ← pure (literal? ((m.getArg! 0).getArg! 1)) | stop s!"nonliteral selector {handler}"
@@ -641,12 +653,8 @@ def solidity (env : Environment) (modules : Array ModuleIdx) (entry : Name) (cre
       | ``true => pure "payable"
       | ``false => pure (if result.isAppOf `Tarn.Tx.View || result.isAppOf `Tarn.Tx.Query then "view" else "nonpayable")
       | _ => stop s!"invalid method {handler}"
-    let mut tuples := []
-    for type in types h.type, of in structs env h.type do
-      let some (name, suffix) := place? env type | tuples := tuples ++ [of]
-      let some all := placed env modules name | stop s!"cannot tell the members of {name} in {handler}"
-      places := places ++ all.filter fun p => !places.any (·.1 == p.1)
-      tuples := tuples ++ [all.head?.map fun (_, short, members) => (short ++ suffix, members)]
+    let (tuples, inner) ← inputs h.type handler
+    places := join places inner
     functions := functions.push (sig, sel, mutability, (parameters h.type).zip tuples)
   let mut doors : Array (String × String) := #[]
   if d.value.isAppOfArity `Tarn.Tx.External.route 3 then
@@ -659,8 +667,9 @@ def solidity (env : Environment) (modules : Array ModuleIdx) (entry : Name) (cre
   for (sig, topic) in rows Tarn.Tx.events env modules do
     unless used.contains topic do continue
     let some emit := definition? env modules (topic.getPrefix ++ `emit) | stop s!"missing emit of {topic}"
-    let tuples := structs env emit.value
-    let some flags := indexed? emit.value tuples | stop s!"cannot tell the indexed parameters of {topic.getPrefix}"
+    let (tuples, inner) ← inputs emit.value topic.getPrefix
+    places := join places inner
+    let some flags := indexed? emit.value (structs env emit.value) | stop s!"cannot tell the indexed parameters of {topic.getPrefix}"
     events := events.push (sig, (parameters emit.value).zip (flags.zip tuples))
   let errors ← (rows Tarn.Tx.errors env modules).filterMapM fun (sig, name, _) => do
     unless used.contains name do return none

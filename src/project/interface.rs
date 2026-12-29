@@ -20,8 +20,8 @@ struct Report {
     events: Vec<(String, Vec<(String, (bool, Option<Struct>))>)>,
     /// Signature, and each parameter's name and its struct.
     errors: Vec<(String, Vec<(String, Option<Struct>)>)>,
-    /// The structs that a method takes as a place, by their names in Lean, and
-    /// those in them.
+    /// The structs that a method or an event takes as a place, by their names
+    /// in Lean, and those in them.
     #[serde(default)]
     places: Places,
     /// Types and names, or nothing for a constructor of any other shape.
@@ -133,7 +133,7 @@ pub(super) fn abi(text: &str, constructor: bool) -> Result<(Vec<Value>, Argument
             return Err(format!("event {} has other parameters than its emit", sig.name).into());
         }
         let inputs = sig.inputs.iter().zip(params).map(|(p, (name, (indexed, of)))| {
-            let mut input = parameter(&p.ty, name, of, &vec![])?;
+            let mut input = parameter(&p.ty, name, of, &report.places)?;
             input["indexed"] = json!(indexed);
             Ok(input)
         }).collect::<Result<Vec<_>>>()?;
