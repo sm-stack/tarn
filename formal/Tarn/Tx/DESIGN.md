@@ -1316,9 +1316,12 @@ share one keep it, whatever other methods write: [tests/region/bytes](../../../t
 An arm with a buffer moves with the table when the build orders it: `Asking.same`
 compares the steps over the moved nodes, and
 [Mutants](../../../tests/region/bytes/Mutants.lean) changes them.
-In the optimizer no word is spilled between `Open` and what takes the bytes,
-where its place could be one of theirs. A kernel that needs more words there
-than the stack reaches is not laid out.
+In the optimizer a word that is kept in memory between `Open` and what takes the
+bytes lies below `base`. Where the source leaves too little room the witness has a
+higher one (`under`): a flow means the same for every `base`, and Tidy compares the
+two. The words that say where the bytes end differ then, also the one that a loop
+carries for it (`Pairing.turns`), and nothing else may read those. See
+[the layout](../../../docs/design/layout.md#words-kept-across-a-buffer).
 
 [Test/Tx/Buffer](../../Test/Tx/Buffer.lean) has the rules on codes written by
 hand, with a mutant for each check.

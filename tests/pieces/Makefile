@@ -1,12 +1,12 @@
-# check   the build, the theorems and Negative, those of marked and words too, the
-#         build of crowded, and the four runtimes in revm.
+# check   the build, the theorems and Negative, those of marked, words and kept too,
+#         the build of crowded, and the five runtimes in revm.
 # audit   check, then `tarn audit` of each.
 RUNS ?= 200
 TARN := ../../target/release/tarn
 
-.PHONY: check regen marked words crowded audit
+.PHONY: check regen marked words crowded kept audit
 
-check: regen marked words crowded
+check: regen marked words crowded kept
 	cd formal && lake build +Negative
 	cd ../.. && cargo test --offline --release -p evmrun --test pieces -- --ignored
 
@@ -27,9 +27,16 @@ crowded:
 	cd crowded && ../$(TARN) build --runs $(RUNS)
 	grep -q 'with the fewest words at a time: [0-9]* B' crowded/out/Witness.trace
 
+# No word of its loop has a place until the list starts higher, and the log says so.
+kept:
+	cd kept && ../$(TARN) build --runs $(RUNS)
+	grep -q '\[room\] the buffers start at' kept/out/Witness.trace
+	cd kept/formal && lake build +Negative
+
 audit: check
 	$(TARN) audit --summary
 	$(TARN) audit
 	cd marked && ../$(TARN) audit
 	cd words && ../$(TARN) audit
 	cd crowded && ../$(TARN) audit
+	cd kept && ../$(TARN) audit

@@ -142,6 +142,14 @@ fn is_candidate() -> bool {
     std::env::args().nth(1).as_deref() == Some("__candidate")
 }
 
+/// Where a build says which buffers have to start higher for a layout.
+static ROOM: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+fn ask_room(outdir: &str, name: &str) {
+    let file = ROOM.get_or_init(|| format!("{outdir}/{name}.under"));
+    remove(file);
+}
+
 /// An error of a layout. The project driver resolves the places in it, and
 /// a graph named on the command line has no sources to resolve them in.
 fn said(why: impl Display) -> String {
@@ -631,6 +639,18 @@ impl Kernel {
         })
     }
 
+    /// What each buffer of the graph has to start at for `built`, in the file
+    /// that says so (`ROOM`): the graph is made again with it if there is no
+    /// other layout.
+    fn asks_room(&self, built: &codegen::Structured, opens: usize, label: &str) {
+        let mut under = vec![0; self.source.graph.opens()];
+        if opens != under.len() { return; }
+        for raise in &built.under { under[raise.buffer] = raise.base; }
+        let under = under.iter().map(usize::to_string).collect::<Vec<_>>().join(" ");
+        println!("  [{label}] room for the words kept below the buffers: {under}");
+        if let Some(file) = ROOM.get() { write(file, under + "\n"); }
+    }
+
     fn try_structured(&self, opt: &codegen::Options, base: usize, label: &str) -> Option<(codegen::Structured, tarn::words::Words)> {
         let again = || {
             println!("  [{label}] no copy laid out: again, with each operation where it is first needed");
@@ -773,6 +793,36 @@ impl Kernel {
             }
             lowered.push(Some((low, words, spent)));
         }
+        // A frame that none of these lays out has more words than the stack has
+        // room for. By the schedule that keeps the fewest words at a time it may
+        // have a layout. Else they are kept below the buffers, some of which then
+        // start higher.
+        for (under, fewest) in [(false, true), (true, false), (true, true)] {
+            if !ordered || best.as_ref().is_some_and(|(built, _)| built.under.is_empty()) { break; }
+            let raised = |built: &codegen::Structured| price(built) + built.under.iter().map(|raise| 3 * raise.words as u128 * opt.runs as u128).sum::<u128>();
+            let trial = codegen::Options { under, pressure: fewest || opt.pressure, remat: fewest || opt.remat, shapes: opt.shapes && !fewest, ..*opt };
+            let what = match (under, fewest) {
+                (false, _) => "with the fewest words at a time",
+                (true, false) => "with words below the buffers",
+                (true, true) => "with the fewest words at a time, some below the buffers",
+            };
+            for (at, &(copy, _)) in forms.iter().enumerate() {
+                let Some((low, words, _)) = &lowered[at] else { continue };
+                let how = self.copies[copy].how;
+                match codegen::worked(|| codegen::emit_structured(low, &words.places, &trial, base)).0 {
+                    Ok(built) => {
+                        println!("  [{label}, {how}] {what}: {} B, modelled gas {}{}", built.linked().len(), built.gas, if built.under.is_empty() { String::new() } else { format!(", {} of them higher", built.under.len()) });
+                        if best.as_ref().is_none_or(|(kept, _)| raised(&built) < raised(kept)) { best = Some((built, at)); }
+                    }
+                    Err(why) => println!("  [{label}, {how}] {what}: {}", said(why)),
+                }
+            }
+        }
+        if best.as_ref().is_some_and(|(built, _)| !built.under.is_empty()) {
+            let (built, at) = best?;
+            self.asks_room(&built, self.copies[forms[at].0].shared.graph.opens(), label);
+            return None;
+        }
         for (at, &(copy, jumps)) in forms.iter().enumerate() {
             let how = &if jumps { format!("{}, a turn's choices as branches", self.copies[copy].how) } else { self.copies[copy].how.to_string() };
             let Some((low, words, spent)) = &lowered[at] else { continue };
@@ -791,23 +841,6 @@ impl Kernel {
                 }
                 Ok(built) => println!("  [{label}, {how}] swaps to any depth: {} B, modelled gas {}, not cheaper or dearer some way through", built.linked().len(), built.gas),
                 Err(why) => println!("  [{label}, {how}] swaps to any depth: {}", said(why)),
-            }
-        }
-        // An ordered frame that none of these lays out, by the schedule that keeps
-        // the fewest words at a time: where bytes go to a buffer, no word leaves
-        // the stack.
-        if ordered && best.is_none() {
-            for (at, &(copy, _)) in forms.iter().enumerate() {
-                let Some((low, words, _)) = &lowered[at] else { continue };
-                let trial = codegen::Options { pressure: true, remat: true, shapes: false, ..*opt };
-                let how = self.copies[copy].how;
-                match codegen::worked(|| codegen::emit_structured(low, &words.places, &trial, base)).0 {
-                    Ok(built) => {
-                        println!("  [{label}, {how}] with the fewest words at a time: {} B, modelled gas {}", built.linked().len(), built.gas);
-                        if best.as_ref().is_none_or(|(kept, _)| price(&built) < price(kept)) { best = Some((built, at)); }
-                    }
-                    Err(why) => println!("  [{label}, {how}] with the fewest words at a time: {}", said(why)),
-                }
             }
         }
         // The copy that is kept, once more with no copy of a last read:
@@ -1161,6 +1194,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
         ..*opt
     };
     make_dir(outdir);
+    ask_room(outdir, name);
     let sidecar = format!("{outdir}/{name}.rewrite");
     // A later build with no rewrite must not pick up an old certificate.
     remove(&sidecar);
@@ -1775,6 +1809,7 @@ impl Price {
 /// has both. Its files are there only if it is better by the same objective.
 fn lean_region(path: &str, region: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Copies, beside: &str) {
     make_dir(outdir);
+    ask_room(outdir, name);
     let old = Price::read(&read(beside)).unwrap_or_else(|| refuse(&format!("{beside} is no price of a build")));
     let below = format!("{name}.region");
     let file = |name: &str, ext: &str| format!("{outdir}/{name}.{ext}");
@@ -1991,6 +2026,7 @@ fn options(args: &[String]) -> Result<codegen::Options, String> {
             "--image" => opt.image = value,
             "--counted-return" => opt.counted_return = value != 0,
             "--places" => opt.places = value,
+            "--under" => opt.under = value != 0,
             "--turn-jumps" => opt.turn_jumps = value != 0,
             "--reach" => opt.reach = value,
             "--shapes" => opt.shapes = value != 0,
